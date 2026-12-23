@@ -1,5 +1,5 @@
 # META
-source_lines=2741
+source_lines=2711
 stages=DESUGAR,MARK
 # SOURCE
 {- | The prelude: the types, interfaces, and functions every Medaka program
@@ -267,7 +267,7 @@ export impl Ord Float where
   gte a b = a >= b
 
 export impl Ord String where
-  compare a b = if a < b then Lt else if a > b then Gt else Eq
+  compare a b = stringCompare a b
 
 export impl Ord Char where
   compare a b = if a < b then Lt else if a > b then Gt else Eq
@@ -2577,36 +2577,6 @@ prop "foldThen with Some agrees with a pure fold" (xs : List Int) =
       other module).  Every existing prop in this file already uses `eq` for
       that reason; these follow suit. -}
 
--- Draw `n` independent values from an `Arbitrary` instance.
-drawN : Arbitrary a => Int -> <Rand> List a
-drawN n = if n <= 0 then [] else arbitrary () :: drawN (n - 1)
-
--- `Arbitrary Int`'s declared range.
-inIntRange : Int -> Bool
-inIntRange x = x >= -1000 && x <= 1000
-
-optInRange : Option Int -> Bool
-optInRange None = True
-optInRange (Some x) = inIntRange x
-
-listInRange : List Int -> Bool
-listInRange xs = length xs <= 10 && all inIntRange xs
-
--- LAW: `Arbitrary (List a)` must DELEGATE to the element instance (every
--- element inside `Arbitrary Int`'s own range), must respect the documented
--- length bound, and must not be the degenerate always-empty generator — that
--- last clause is why 50 draws are taken rather than one.
-prop "Arbitrary (List a) delegates, bounds length, and is not degenerate" (_n : Int) =
-  let draws : List (List Int) = drawN 50
-  all listInRange draws && any (xs => not (isEmpty xs)) draws
-
--- LAW: `Arbitrary (Option a)` must produce BOTH constructors — a generator
--- that only ever yielded `None` would satisfy every payload law vacuously —
--- and its `Some` payload must come from the element instance.
-prop "Arbitrary (Option a) draws both constructors and delegates" (_n : Int) =
-  let draws : List (Option Int) = drawN 50
-  all optInRange draws && any isSome draws && any isNone draws
-
 -- LAW: `shrink` must return strictly smaller values.  `None` is the only
 -- `Option` smaller than a `Some`, and nothing is smaller than `None`.
 prop "Arbitrary (Option a) shrinks Some to None and None no further" (x : Int) =
@@ -2782,7 +2752,7 @@ export extern data VmValue
 (DTypeSig false "compareNaN" (TyFun (TyCon "Float") (TyFun (TyCon "Float") (TyCon "Ordering"))))
 (DFunDef false "compareNaN" ((PVar "a") (PVar "b")) (EIf (EBinOp "&&" (EBinOp "/=" (EVar "a") (EVar "a")) (EBinOp "/=" (EVar "b") (EVar "b"))) (EApp (EApp (EVar "compareBySign") (EVar "a")) (EVar "b")) (EIf (EBinOp "/=" (EVar "a") (EVar "a")) (EIf (EApp (EVar "floatSignBit") (EVar "a")) (EVar "Lt") (EVar "Gt")) (EIf (EVar "otherwise") (EIf (EApp (EVar "floatSignBit") (EVar "b")) (EVar "Gt") (EVar "Lt")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DImpl true "Ord" ((TyCon "Float")) () ((im "compare" ((PVar "a") (PVar "b")) (EIf (EBinOp "<" (EVar "a") (EVar "b")) (EVar "Lt") (EIf (EBinOp ">" (EVar "a") (EVar "b")) (EVar "Gt") (EIf (EBinOp "==" (EVar "a") (EVar "b")) (EVar "Eq") (EApp (EApp (EVar "compareNaN") (EVar "a")) (EVar "b")))))) (im "lt" ((PVar "a") (PVar "b")) (EBinOp "<" (EVar "a") (EVar "b"))) (im "gt" ((PVar "a") (PVar "b")) (EBinOp ">" (EVar "a") (EVar "b"))) (im "lte" ((PVar "a") (PVar "b")) (EBinOp "<=" (EVar "a") (EVar "b"))) (im "gte" ((PVar "a") (PVar "b")) (EBinOp ">=" (EVar "a") (EVar "b")))))
-(DImpl true "Ord" ((TyCon "String")) () ((im "compare" ((PVar "a") (PVar "b")) (EIf (EBinOp "<" (EVar "a") (EVar "b")) (EVar "Lt") (EIf (EBinOp ">" (EVar "a") (EVar "b")) (EVar "Gt") (EVar "Eq"))))))
+(DImpl true "Ord" ((TyCon "String")) () ((im "compare" ((PVar "a") (PVar "b")) (EApp (EApp (EVar "stringCompare") (EVar "a")) (EVar "b")))))
 (DImpl true "Ord" ((TyCon "Char")) () ((im "compare" ((PVar "a") (PVar "b")) (EIf (EBinOp "<" (EVar "a") (EVar "b")) (EVar "Lt") (EIf (EBinOp ">" (EVar "a") (EVar "b")) (EVar "Gt") (EVar "Eq"))))))
 (DImpl true "Ord" ((TyTuple (TyVar "a") (TyVar "b"))) ((req "Ord" ((TyVar "a"))) (req "Ord" ((TyVar "b")))) ((im "compare" ((PTuple (PVar "a1") (PVar "b1")) (PTuple (PVar "a2") (PVar "b2"))) (EMatch (EApp (EApp (EVar "compare") (EVar "a1")) (EVar "a2")) (arm (PCon "Eq") () (EApp (EApp (EVar "compare") (EVar "b1")) (EVar "b2"))) (arm (PVar "o") () (EVar "o"))))))
 (DImpl true "Ord" ((TyTuple (TyVar "a") (TyVar "b") (TyVar "c"))) ((req "Ord" ((TyVar "a"))) (req "Ord" ((TyVar "b"))) (req "Ord" ((TyVar "c")))) ((im "compare" ((PTuple (PVar "a1") (PVar "b1") (PVar "c1")) (PTuple (PVar "a2") (PVar "b2") (PVar "c2"))) (EMatch (EApp (EApp (EVar "compare") (EVar "a1")) (EVar "a2")) (arm (PCon "Eq") () (EMatch (EApp (EApp (EVar "compare") (EVar "b1")) (EVar "b2")) (arm (PCon "Eq") () (EApp (EApp (EVar "compare") (EVar "c1")) (EVar "c2"))) (arm (PVar "o") () (EVar "o")))) (arm (PVar "o") () (EVar "o"))))))
@@ -3201,17 +3171,6 @@ export extern data VmValue
 (DProp false "map3 on Some matches direct application" ((pp "a" (TyCon "Int")) (pp "b" (TyCon "Int")) (pp "c" (TyCon "Int"))) (EApp (EApp (EVar "eq") (EApp (EApp (EApp (EApp (EVar "map3") (ELam ((PVar "x") (PVar "y") (PVar "z")) (EBinOp "+" (EBinOp "+" (EVar "x") (EVar "y")) (EVar "z")))) (EApp (EVar "Some") (EVar "a"))) (EApp (EVar "Some") (EVar "b"))) (EApp (EVar "Some") (EVar "c")))) (EApp (EVar "Some") (EBinOp "+" (EBinOp "+" (EVar "a") (EVar "b")) (EVar "c")))))
 (DProp false "mapFirst on Result generalizes mapErr" ((pp "n" (TyCon "Int"))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "mapFirst") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (EAnnot (EApp (EVar "Err") (EVar "n")) (TyApp (TyApp (TyCon "Result") (TyCon "Int")) (TyCon "Int"))))) (EApp (EApp (EVar "mapErr") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (EApp (EVar "Err") (EVar "n")))))
 (DProp false "foldThen with Some agrees with a pure fold" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EVar "eq") (EApp (EApp (EApp (EVar "foldThen") (ELam ((PVar "acc") (PVar "x")) (EApp (EVar "Some") (EBinOp "+" (EVar "acc") (EVar "x"))))) (ELit (LInt 0))) (EVar "xs"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (ELit (LInt 0))) (EVar "xs")))))
-(DTypeSig false "drawN" (TyConstrained ((cstr "Arbitrary" (TyVar "a"))) (TyFun (TyCon "Int") (TyEffect ("Rand") None (TyApp (TyCon "List") (TyVar "a"))))))
-(DFunDef false "drawN" ((PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EBinOp "::" (EApp (EVar "arbitrary") (ELit LUnit)) (EApp (EVar "drawN") (EBinOp "-" (EVar "n") (ELit (LInt 1)))))))
-(DTypeSig false "inIntRange" (TyFun (TyCon "Int") (TyCon "Bool")))
-(DFunDef false "inIntRange" ((PVar "x")) (EBinOp "&&" (EBinOp ">=" (EVar "x") (EUnOp "-" (ELit (LInt 1000)))) (EBinOp "<=" (EVar "x") (ELit (LInt 1000)))))
-(DTypeSig false "optInRange" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyCon "Bool")))
-(DFunDef false "optInRange" ((PCon "None")) (EVar "True"))
-(DFunDef false "optInRange" ((PCon "Some" (PVar "x"))) (EApp (EVar "inIntRange") (EVar "x")))
-(DTypeSig false "listInRange" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bool")))
-(DFunDef false "listInRange" ((PVar "xs")) (EBinOp "&&" (EBinOp "<=" (EApp (EVar "length") (EVar "xs")) (ELit (LInt 10))) (EApp (EApp (EVar "all") (EVar "inIntRange")) (EVar "xs"))))
-(DProp false "Arbitrary (List a) delegates, bounds length, and is not degenerate" ((pp "_n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "draws") (EAnnot (EApp (EVar "drawN") (ELit (LInt 50))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int"))))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "all") (EVar "listInRange")) (EVar "draws")) (EApp (EApp (EVar "any") (ELam ((PVar "xs")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "xs"))))) (EVar "draws"))))))
-(DProp false "Arbitrary (Option a) draws both constructors and delegates" ((pp "_n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "draws") (EAnnot (EApp (EVar "drawN") (ELit (LInt 50))) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Int"))))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "all") (EVar "optInRange")) (EVar "draws")) (EApp (EApp (EVar "any") (EVar "isSome")) (EVar "draws"))) (EApp (EApp (EVar "any") (EVar "isNone")) (EVar "draws"))))))
 (DProp false "Arbitrary (Option a) shrinks Some to None and None no further" ((pp "x" (TyCon "Int"))) (EBlock (DoLet false false (PVar "none") (EAnnot (EVar "None") (TyApp (TyCon "Option") (TyCon "Int")))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "eq") (EApp (EVar "shrink") (EApp (EVar "Some") (EVar "x")))) (EListLit (EVar "none"))) (EApp (EApp (EVar "eq") (EApp (EVar "shrink") (EVar "none"))) (EListLit))))))
 (DProp false "Eq/Debug on Rep reach through RRecord into a nested field" ((pp "n" (TyCon "Int")) (pp "nm" (TyCon "String"))) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "RRecord") (ELit (LString "R"))) (EListLit (ERecordCreate "RField" ((fa "fieldName" (EVar "nm")) (fa "fieldRep" (EApp (EVar "RInt") (EVar "n")))))))) (DoLet false false (PVar "b") (EApp (EApp (EVar "RRecord") (ELit (LString "R"))) (EListLit (ERecordCreate "RField" ((fa "fieldName" (EVar "nm")) (fa "fieldRep" (EApp (EVar "RInt") (EVar "n")))))))) (DoLet false false (PVar "c") (EApp (EApp (EVar "RRecord") (ELit (LString "R"))) (EListLit (ERecordCreate "RField" ((fa "fieldName" (EVar "nm")) (fa "fieldRep" (EApp (EVar "RInt") (EBinOp "+" (EVar "n") (ELit (LInt 1)))))))))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "eq") (EVar "a")) (EVar "b")) (EApp (EVar "not") (EApp (EApp (EVar "eq") (EVar "a")) (EVar "c")))) (EApp (EApp (EVar "eq") (EApp (EVar "debug") (EVar "a"))) (EApp (EVar "debug") (EVar "b")))) (EApp (EVar "not") (EApp (EApp (EVar "eq") (EApp (EVar "debug") (EVar "a"))) (EApp (EVar "debug") (EVar "c"))))))))
 (DProp false "Eq Rep separates the primitive leaves" ((pp "n" (TyCon "Int"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "eq") (EApp (EVar "RInt") (EVar "n"))) (EApp (EVar "RInt") (EVar "n"))) (EApp (EVar "not") (EApp (EApp (EVar "eq") (EApp (EVar "RInt") (EVar "n"))) (EVar "RUnit")))) (EApp (EVar "not") (EApp (EApp (EVar "eq") (EApp (EApp (EVar "RCon") (ELit (LString "A"))) (EListLit))) (EApp (EApp (EVar "RCon") (ELit (LString "B"))) (EListLit))))) (EApp (EVar "not") (EApp (EApp (EVar "eq") (EApp (EApp (EVar "RCon") (ELit (LString "A"))) (EListLit (EApp (EVar "RInt") (EVar "n"))))) (EApp (EApp (EVar "RCon") (ELit (LString "A"))) (EListLit))))))
@@ -3271,7 +3230,7 @@ export extern data VmValue
 (DTypeSig false "compareNaN" (TyFun (TyCon "Float") (TyFun (TyCon "Float") (TyCon "Ordering"))))
 (DFunDef false "compareNaN" ((PVar "a") (PVar "b")) (EIf (EBinOp "&&" (EBinOp "/=" (EVar "a") (EVar "a")) (EBinOp "/=" (EVar "b") (EVar "b"))) (EApp (EApp (EVar "compareBySign") (EVar "a")) (EVar "b")) (EIf (EBinOp "/=" (EVar "a") (EVar "a")) (EIf (EApp (EVar "floatSignBit") (EVar "a")) (EVar "Lt") (EVar "Gt")) (EIf (EVar "otherwise") (EIf (EApp (EVar "floatSignBit") (EVar "b")) (EVar "Gt") (EVar "Lt")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DImpl true "Ord" ((TyCon "Float")) () ((im "compare" ((PVar "a") (PVar "b")) (EIf (EBinOp "<" (EVar "a") (EVar "b")) (EVar "Lt") (EIf (EBinOp ">" (EVar "a") (EVar "b")) (EVar "Gt") (EIf (EBinOp "==" (EVar "a") (EVar "b")) (EVar "Eq") (EApp (EApp (EVar "compareNaN") (EVar "a")) (EVar "b")))))) (im "lt" ((PVar "a") (PVar "b")) (EBinOp "<" (EVar "a") (EVar "b"))) (im "gt" ((PVar "a") (PVar "b")) (EBinOp ">" (EVar "a") (EVar "b"))) (im "lte" ((PVar "a") (PVar "b")) (EBinOp "<=" (EVar "a") (EVar "b"))) (im "gte" ((PVar "a") (PVar "b")) (EBinOp ">=" (EVar "a") (EVar "b")))))
-(DImpl true "Ord" ((TyCon "String")) () ((im "compare" ((PVar "a") (PVar "b")) (EIf (EBinOp "<" (EVar "a") (EVar "b")) (EVar "Lt") (EIf (EBinOp ">" (EVar "a") (EVar "b")) (EVar "Gt") (EVar "Eq"))))))
+(DImpl true "Ord" ((TyCon "String")) () ((im "compare" ((PVar "a") (PVar "b")) (EApp (EApp (EVar "stringCompare") (EVar "a")) (EVar "b")))))
 (DImpl true "Ord" ((TyCon "Char")) () ((im "compare" ((PVar "a") (PVar "b")) (EIf (EBinOp "<" (EVar "a") (EVar "b")) (EVar "Lt") (EIf (EBinOp ">" (EVar "a") (EVar "b")) (EVar "Gt") (EVar "Eq"))))))
 (DImpl true "Ord" ((TyTuple (TyVar "a") (TyVar "b"))) ((req "Ord" ((TyVar "a"))) (req "Ord" ((TyVar "b")))) ((im "compare" ((PTuple (PVar "a1") (PVar "b1")) (PTuple (PVar "a2") (PVar "b2"))) (EMatch (EApp (EApp (EMethodRef "compare") (EVar "a1")) (EVar "a2")) (arm (PCon "Eq") () (EApp (EApp (EMethodRef "compare") (EVar "b1")) (EVar "b2"))) (arm (PVar "o") () (EVar "o"))))))
 (DImpl true "Ord" ((TyTuple (TyVar "a") (TyVar "b") (TyVar "c"))) ((req "Ord" ((TyVar "a"))) (req "Ord" ((TyVar "b"))) (req "Ord" ((TyVar "c")))) ((im "compare" ((PTuple (PVar "a1") (PVar "b1") (PVar "c1")) (PTuple (PVar "a2") (PVar "b2") (PVar "c2"))) (EMatch (EApp (EApp (EMethodRef "compare") (EVar "a1")) (EVar "a2")) (arm (PCon "Eq") () (EMatch (EApp (EApp (EMethodRef "compare") (EVar "b1")) (EVar "b2")) (arm (PCon "Eq") () (EApp (EApp (EMethodRef "compare") (EVar "c1")) (EVar "c2"))) (arm (PVar "o") () (EVar "o")))) (arm (PVar "o") () (EVar "o"))))))
@@ -3690,17 +3649,6 @@ export extern data VmValue
 (DProp false "map3 on Some matches direct application" ((pp "a" (TyCon "Int")) (pp "b" (TyCon "Int")) (pp "c" (TyCon "Int"))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EApp (EApp (EDictApp "map3") (ELam ((PVar "x") (PVar "y") (PVar "z")) (EBinOp "+" (EBinOp "+" (EVar "x") (EVar "y")) (EVar "z")))) (EApp (EVar "Some") (EVar "a"))) (EApp (EVar "Some") (EVar "b"))) (EApp (EVar "Some") (EVar "c")))) (EApp (EVar "Some") (EBinOp "+" (EBinOp "+" (EVar "a") (EVar "b")) (EVar "c")))))
 (DProp false "mapFirst on Result generalizes mapErr" ((pp "n" (TyCon "Int"))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EMethodRef "mapFirst") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (EAnnot (EApp (EVar "Err") (EVar "n")) (TyApp (TyApp (TyCon "Result") (TyCon "Int")) (TyCon "Int"))))) (EApp (EApp (EVar "mapErr") (ELam ((PVar "$sec$s")) (EBinOp "+" (EVar "$sec$s") (ELit (LInt 1))))) (EApp (EVar "Err") (EVar "n")))))
 (DProp false "foldThen with Some agrees with a pure fold" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EApp (EDictApp "foldThen") (ELam ((PVar "acc") (PVar "x")) (EApp (EVar "Some") (EBinOp "+" (EVar "acc") (EVar "x"))))) (ELit (LInt 0))) (EVar "xs"))) (EApp (EVar "Some") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (ELit (LInt 0))) (EVar "xs")))))
-(DTypeSig false "drawN" (TyConstrained ((cstr "Arbitrary" (TyVar "a"))) (TyFun (TyCon "Int") (TyEffect ("Rand") None (TyApp (TyCon "List") (TyVar "a"))))))
-(DFunDef false "drawN" ((PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EBinOp "::" (EApp (EMethodRef "arbitrary") (ELit LUnit)) (EApp (EDictApp "drawN") (EBinOp "-" (EVar "n") (ELit (LInt 1)))))))
-(DTypeSig false "inIntRange" (TyFun (TyCon "Int") (TyCon "Bool")))
-(DFunDef false "inIntRange" ((PVar "x")) (EBinOp "&&" (EBinOp ">=" (EVar "x") (EUnOp "-" (ELit (LInt 1000)))) (EBinOp "<=" (EVar "x") (ELit (LInt 1000)))))
-(DTypeSig false "optInRange" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyCon "Bool")))
-(DFunDef false "optInRange" ((PCon "None")) (EVar "True"))
-(DFunDef false "optInRange" ((PCon "Some" (PVar "x"))) (EApp (EVar "inIntRange") (EVar "x")))
-(DTypeSig false "listInRange" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bool")))
-(DFunDef false "listInRange" ((PVar "xs")) (EBinOp "&&" (EBinOp "<=" (EApp (EMethodRef "length") (EVar "xs")) (ELit (LInt 10))) (EApp (EApp (EDictApp "all") (EVar "inIntRange")) (EVar "xs"))))
-(DProp false "Arbitrary (List a) delegates, bounds length, and is not degenerate" ((pp "_n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "draws") (EAnnot (EApp (EDictApp "drawN") (ELit (LInt 50))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int"))))) (DoExpr (EBinOp "&&" (EApp (EApp (EDictApp "all") (EVar "listInRange")) (EVar "draws")) (EApp (EApp (EDictApp "any") (ELam ((PVar "xs")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "xs"))))) (EVar "draws"))))))
-(DProp false "Arbitrary (Option a) draws both constructors and delegates" ((pp "_n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "draws") (EAnnot (EApp (EDictApp "drawN") (ELit (LInt 50))) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Int"))))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EDictApp "all") (EVar "optInRange")) (EVar "draws")) (EApp (EApp (EDictApp "any") (EVar "isSome")) (EVar "draws"))) (EApp (EApp (EDictApp "any") (EVar "isNone")) (EVar "draws"))))))
 (DProp false "Arbitrary (Option a) shrinks Some to None and None no further" ((pp "x" (TyCon "Int"))) (EBlock (DoLet false false (PVar "none") (EAnnot (EVar "None") (TyApp (TyCon "Option") (TyCon "Int")))) (DoExpr (EBinOp "&&" (EApp (EApp (EMethodRef "eq") (EApp (EMethodRef "shrink") (EApp (EVar "Some") (EVar "x")))) (EListLit (EVar "none"))) (EApp (EApp (EMethodRef "eq") (EApp (EMethodRef "shrink") (EVar "none"))) (EListLit))))))
 (DProp false "Eq/Debug on Rep reach through RRecord into a nested field" ((pp "n" (TyCon "Int")) (pp "nm" (TyCon "String"))) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "RRecord") (ELit (LString "R"))) (EListLit (ERecordCreate "RField" ((fa "fieldName" (EVar "nm")) (fa "fieldRep" (EApp (EVar "RInt") (EVar "n")))))))) (DoLet false false (PVar "b") (EApp (EApp (EVar "RRecord") (ELit (LString "R"))) (EListLit (ERecordCreate "RField" ((fa "fieldName" (EVar "nm")) (fa "fieldRep" (EApp (EVar "RInt") (EVar "n")))))))) (DoLet false false (PVar "c") (EApp (EApp (EVar "RRecord") (ELit (LString "R"))) (EListLit (ERecordCreate "RField" ((fa "fieldName" (EVar "nm")) (fa "fieldRep" (EApp (EVar "RInt") (EBinOp "+" (EVar "n") (ELit (LInt 1)))))))))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EMethodRef "eq") (EVar "a")) (EVar "b")) (EApp (EVar "not") (EApp (EApp (EMethodRef "eq") (EVar "a")) (EVar "c")))) (EApp (EApp (EMethodRef "eq") (EApp (EMethodRef "debug") (EVar "a"))) (EApp (EMethodRef "debug") (EVar "b")))) (EApp (EVar "not") (EApp (EApp (EMethodRef "eq") (EApp (EMethodRef "debug") (EVar "a"))) (EApp (EMethodRef "debug") (EVar "c"))))))))
 (DProp false "Eq Rep separates the primitive leaves" ((pp "n" (TyCon "Int"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EMethodRef "eq") (EApp (EVar "RInt") (EVar "n"))) (EApp (EVar "RInt") (EVar "n"))) (EApp (EVar "not") (EApp (EApp (EMethodRef "eq") (EApp (EVar "RInt") (EVar "n"))) (EVar "RUnit")))) (EApp (EVar "not") (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "RCon") (ELit (LString "A"))) (EListLit))) (EApp (EApp (EVar "RCon") (ELit (LString "B"))) (EListLit))))) (EApp (EVar "not") (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "RCon") (ELit (LString "A"))) (EListLit (EApp (EVar "RInt") (EVar "n"))))) (EApp (EApp (EVar "RCon") (ELit (LString "A"))) (EListLit))))))

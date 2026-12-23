@@ -1,5 +1,5 @@
 # META
-source_lines=2741
+source_lines=2711
 stages=TYPES
 diagnostics=TYPES
 # SOURCE
@@ -268,7 +268,7 @@ export impl Ord Float where
   gte a b = a >= b
 
 export impl Ord String where
-  compare a b = if a < b then Lt else if a > b then Gt else Eq
+  compare a b = stringCompare a b
 
 export impl Ord Char where
   compare a b = if a < b then Lt else if a > b then Gt else Eq
@@ -2578,36 +2578,6 @@ prop "foldThen with Some agrees with a pure fold" (xs : List Int) =
       other module).  Every existing prop in this file already uses `eq` for
       that reason; these follow suit. -}
 
--- Draw `n` independent values from an `Arbitrary` instance.
-drawN : Arbitrary a => Int -> <Rand> List a
-drawN n = if n <= 0 then [] else arbitrary () :: drawN (n - 1)
-
--- `Arbitrary Int`'s declared range.
-inIntRange : Int -> Bool
-inIntRange x = x >= -1000 && x <= 1000
-
-optInRange : Option Int -> Bool
-optInRange None = True
-optInRange (Some x) = inIntRange x
-
-listInRange : List Int -> Bool
-listInRange xs = length xs <= 10 && all inIntRange xs
-
--- LAW: `Arbitrary (List a)` must DELEGATE to the element instance (every
--- element inside `Arbitrary Int`'s own range), must respect the documented
--- length bound, and must not be the degenerate always-empty generator — that
--- last clause is why 50 draws are taken rather than one.
-prop "Arbitrary (List a) delegates, bounds length, and is not degenerate" (_n : Int) =
-  let draws : List (List Int) = drawN 50
-  all listInRange draws && any (xs => not (isEmpty xs)) draws
-
--- LAW: `Arbitrary (Option a)` must produce BOTH constructors — a generator
--- that only ever yielded `None` would satisfy every payload law vacuously —
--- and its `Some` payload must come from the element instance.
-prop "Arbitrary (Option a) draws both constructors and delegates" (_n : Int) =
-  let draws : List (Option Int) = drawN 50
-  all optInRange draws && any isSome draws && any isNone draws
-
 -- LAW: `shrink` must return strictly smaller values.  `None` is the only
 -- `Option` smaller than a `Some`, and nothing is smaller than `None`.
 prop "Arbitrary (Option a) shrinks Some to None and None no further" (x : Int) =
@@ -2914,7 +2884,3 @@ pipe : (a -> <b> c) -> (c -> <b> d) -> a -> <b> d
 apply : (a -> <b> c) -> a -> <b> c
 arbitraryString : Unit -> <Rand> String
 arbitraryList : (Unit -> <Rand> a) -> Int -> <Rand> List a
-drawN : Arbitrary a => Int -> <Rand> List a
-inIntRange : Int -> Bool
-optInRange : Option Int -> Bool
-listInRange : List Int -> Bool

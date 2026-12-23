@@ -173,10 +173,11 @@ test "a memory fault beside a stack with room is not a stack overflow" = withScr
     Err e => fail e
     Ok bin => match boundedVerbSeconds 60 bin []
       Err e => fail "could not run the built program: \{e}"
-      Ok (_, out, err) =>
+      Ok (139, out, err) =>
         expectEqual
           (
             "",
             "runtime error [E-FATAL-SIGNAL]: fatal memory fault (segmentation fault)\n",
           )
-          (out, err))
+          (out, err)
+      Ok (code, out, err) => fail "exited \{intToString code}: \{out}\{err}")

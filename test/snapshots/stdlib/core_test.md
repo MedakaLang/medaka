@@ -1,5 +1,5 @@
 # META
-source_lines=1305
+source_lines=1337
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the list and array rendering and string indexing in
@@ -189,6 +189,38 @@ test "xor of False and True is True" = expectTrue (xor False True)
 test "xor of False and False is False" = expectFalse (xor False False)
 
 -- # Tuple ordering
+
+test "string compare orders by byte, a prefix before what extends it" =
+  expectEqual
+    [Eq, Eq, Lt, Gt, Lt, Gt, Lt, Gt, Lt, Gt, Lt, Gt]
+    [
+      compare "" "",
+      compare "abc" "abc",
+      compare "" "a",
+      compare "a" "",
+      compare "ab" "abc",
+      compare "abc" "ab",
+      compare "abc" "abd",
+      compare "b" "abc",
+      compare "Z" "a",
+      compare "é" "z",
+      compare "z" "é",
+      compare "😀" "é",
+    ]
+
+-- The operators and `compare` are separate runtime entries; a sort that mixes
+-- them needs one order.
+prop "string compare agrees with the comparison operators" (a : String) (b : String) =
+  match compare a b
+    Lt => a < b && not (a > b) && a /= b
+    Gt => a > b && not (a < b) && a /= b
+    Eq => a == b && not (a < b) && not (a > b)
+
+prop "string compare of a shared first character agrees with the operators" (a : String) (b : String) =
+  match compare ("k" ++ a) ("k" ++ b)
+    Lt => a < b
+    Gt => a > b
+    Eq => a == b
 
 test "pair compare decides on the first field" =
   expectEqual [Lt, Gt] [compare (1, 9) (2, 0), compare (3, 0) (2, 9)]
@@ -1363,6 +1395,9 @@ prop "Arbitrary (Option a) draws both constructors and delegates" (_n : Int) =
 (DTest false "xor of True and False is True" (EApp (EVar "expectTrue") (EApp (EApp (EVar "xor") (EVar "True")) (EVar "False"))))
 (DTest false "xor of False and True is True" (EApp (EVar "expectTrue") (EApp (EApp (EVar "xor") (EVar "False")) (EVar "True"))))
 (DTest false "xor of False and False is False" (EApp (EVar "expectFalse") (EApp (EApp (EVar "xor") (EVar "False")) (EVar "False"))))
+(DTest false "string compare orders by byte, a prefix before what extends it" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Eq") (EVar "Eq") (EVar "Lt") (EVar "Gt") (EVar "Lt") (EVar "Gt") (EVar "Lt") (EVar "Gt") (EVar "Lt") (EVar "Gt") (EVar "Lt") (EVar "Gt"))) (EListLit (EApp (EApp (EVar "compare") (ELit (LString ""))) (ELit (LString ""))) (EApp (EApp (EVar "compare") (ELit (LString "abc"))) (ELit (LString "abc"))) (EApp (EApp (EVar "compare") (ELit (LString ""))) (ELit (LString "a"))) (EApp (EApp (EVar "compare") (ELit (LString "a"))) (ELit (LString ""))) (EApp (EApp (EVar "compare") (ELit (LString "ab"))) (ELit (LString "abc"))) (EApp (EApp (EVar "compare") (ELit (LString "abc"))) (ELit (LString "ab"))) (EApp (EApp (EVar "compare") (ELit (LString "abc"))) (ELit (LString "abd"))) (EApp (EApp (EVar "compare") (ELit (LString "b"))) (ELit (LString "abc"))) (EApp (EApp (EVar "compare") (ELit (LString "Z"))) (ELit (LString "a"))) (EApp (EApp (EVar "compare") (ELit (LString "é"))) (ELit (LString "z"))) (EApp (EApp (EVar "compare") (ELit (LString "z"))) (ELit (LString "é"))) (EApp (EApp (EVar "compare") (ELit (LString "😀"))) (ELit (LString "é"))))))
+(DProp false "string compare agrees with the comparison operators" ((pp "a" (TyCon "String")) (pp "b" (TyCon "String"))) (EMatch (EApp (EApp (EVar "compare") (EVar "a")) (EVar "b")) (arm (PCon "Lt") () (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EVar "a") (EVar "b")) (EApp (EVar "not") (EBinOp ">" (EVar "a") (EVar "b")))) (EBinOp "/=" (EVar "a") (EVar "b")))) (arm (PCon "Gt") () (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "a") (EVar "b")) (EApp (EVar "not") (EBinOp "<" (EVar "a") (EVar "b")))) (EBinOp "/=" (EVar "a") (EVar "b")))) (arm (PCon "Eq") () (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "a") (EVar "b")) (EApp (EVar "not") (EBinOp "<" (EVar "a") (EVar "b")))) (EApp (EVar "not") (EBinOp ">" (EVar "a") (EVar "b")))))))
+(DProp false "string compare of a shared first character agrees with the operators" ((pp "a" (TyCon "String")) (pp "b" (TyCon "String"))) (EMatch (EApp (EApp (EVar "compare") (EBinOp "++" (ELit (LString "k")) (EVar "a"))) (EBinOp "++" (ELit (LString "k")) (EVar "b"))) (arm (PCon "Lt") () (EBinOp "<" (EVar "a") (EVar "b"))) (arm (PCon "Gt") () (EBinOp ">" (EVar "a") (EVar "b"))) (arm (PCon "Eq") () (EBinOp "==" (EVar "a") (EVar "b")))))
 (DTest false "pair compare decides on the first field" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Lt") (EVar "Gt"))) (EListLit (EApp (EApp (EVar "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 9)))) (ETuple (ELit (LInt 2)) (ELit (LInt 0)))) (EApp (EApp (EVar "compare") (ETuple (ELit (LInt 3)) (ELit (LInt 0)))) (ETuple (ELit (LInt 2)) (ELit (LInt 9)))))))
 (DTest false "pair compare falls through to the second field on a tie" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Lt") (EVar "Gt") (EVar "Eq"))) (EListLit (EApp (EApp (EVar "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 2)))) (ETuple (ELit (LInt 1)) (ELit (LInt 3)))) (EApp (EApp (EVar "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 3)))) (ETuple (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EVar "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 2)))) (ETuple (ELit (LInt 1)) (ELit (LInt 2)))))))
 (DTest false "triple compare decides on each field in turn" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Lt") (EVar "Lt") (EVar "Gt") (EVar "Eq"))) (EListLit (EApp (EApp (EVar "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 9)) (ELit (LInt 9)))) (ETuple (ELit (LInt 2)) (ELit (LInt 0)) (ELit (LInt 0)))) (EApp (EApp (EVar "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 1)) (ELit (LInt 9)))) (ETuple (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 0)))) (EApp (EApp (EVar "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 9)))) (ETuple (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 0)))) (EApp (EApp (EVar "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (ETuple (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))))))
@@ -1644,6 +1679,9 @@ prop "Arbitrary (Option a) draws both constructors and delegates" (_n : Int) =
 (DTest false "xor of True and False is True" (EApp (EVar "expectTrue") (EApp (EApp (EVar "xor") (EVar "True")) (EVar "False"))))
 (DTest false "xor of False and True is True" (EApp (EVar "expectTrue") (EApp (EApp (EVar "xor") (EVar "False")) (EVar "True"))))
 (DTest false "xor of False and False is False" (EApp (EVar "expectFalse") (EApp (EApp (EVar "xor") (EVar "False")) (EVar "False"))))
+(DTest false "string compare orders by byte, a prefix before what extends it" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Eq") (EVar "Eq") (EVar "Lt") (EVar "Gt") (EVar "Lt") (EVar "Gt") (EVar "Lt") (EVar "Gt") (EVar "Lt") (EVar "Gt") (EVar "Lt") (EVar "Gt"))) (EListLit (EApp (EApp (EMethodRef "compare") (ELit (LString ""))) (ELit (LString ""))) (EApp (EApp (EMethodRef "compare") (ELit (LString "abc"))) (ELit (LString "abc"))) (EApp (EApp (EMethodRef "compare") (ELit (LString ""))) (ELit (LString "a"))) (EApp (EApp (EMethodRef "compare") (ELit (LString "a"))) (ELit (LString ""))) (EApp (EApp (EMethodRef "compare") (ELit (LString "ab"))) (ELit (LString "abc"))) (EApp (EApp (EMethodRef "compare") (ELit (LString "abc"))) (ELit (LString "ab"))) (EApp (EApp (EMethodRef "compare") (ELit (LString "abc"))) (ELit (LString "abd"))) (EApp (EApp (EMethodRef "compare") (ELit (LString "b"))) (ELit (LString "abc"))) (EApp (EApp (EMethodRef "compare") (ELit (LString "Z"))) (ELit (LString "a"))) (EApp (EApp (EMethodRef "compare") (ELit (LString "é"))) (ELit (LString "z"))) (EApp (EApp (EMethodRef "compare") (ELit (LString "z"))) (ELit (LString "é"))) (EApp (EApp (EMethodRef "compare") (ELit (LString "😀"))) (ELit (LString "é"))))))
+(DProp false "string compare agrees with the comparison operators" ((pp "a" (TyCon "String")) (pp "b" (TyCon "String"))) (EMatch (EApp (EApp (EMethodRef "compare") (EVar "a")) (EVar "b")) (arm (PCon "Lt") () (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EVar "a") (EVar "b")) (EApp (EVar "not") (EBinOp ">" (EVar "a") (EVar "b")))) (EBinOp "/=" (EVar "a") (EVar "b")))) (arm (PCon "Gt") () (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "a") (EVar "b")) (EApp (EVar "not") (EBinOp "<" (EVar "a") (EVar "b")))) (EBinOp "/=" (EVar "a") (EVar "b")))) (arm (PCon "Eq") () (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "a") (EVar "b")) (EApp (EVar "not") (EBinOp "<" (EVar "a") (EVar "b")))) (EApp (EVar "not") (EBinOp ">" (EVar "a") (EVar "b")))))))
+(DProp false "string compare of a shared first character agrees with the operators" ((pp "a" (TyCon "String")) (pp "b" (TyCon "String"))) (EMatch (EApp (EApp (EMethodRef "compare") (EBinOp "++" (ELit (LString "k")) (EVar "a"))) (EBinOp "++" (ELit (LString "k")) (EVar "b"))) (arm (PCon "Lt") () (EBinOp "<" (EVar "a") (EVar "b"))) (arm (PCon "Gt") () (EBinOp ">" (EVar "a") (EVar "b"))) (arm (PCon "Eq") () (EBinOp "==" (EVar "a") (EVar "b")))))
 (DTest false "pair compare decides on the first field" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Lt") (EVar "Gt"))) (EListLit (EApp (EApp (EMethodRef "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 9)))) (ETuple (ELit (LInt 2)) (ELit (LInt 0)))) (EApp (EApp (EMethodRef "compare") (ETuple (ELit (LInt 3)) (ELit (LInt 0)))) (ETuple (ELit (LInt 2)) (ELit (LInt 9)))))))
 (DTest false "pair compare falls through to the second field on a tie" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Lt") (EVar "Gt") (EVar "Eq"))) (EListLit (EApp (EApp (EMethodRef "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 2)))) (ETuple (ELit (LInt 1)) (ELit (LInt 3)))) (EApp (EApp (EMethodRef "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 3)))) (ETuple (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EApp (EMethodRef "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 2)))) (ETuple (ELit (LInt 1)) (ELit (LInt 2)))))))
 (DTest false "triple compare decides on each field in turn" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Lt") (EVar "Lt") (EVar "Gt") (EVar "Eq"))) (EListLit (EApp (EApp (EMethodRef "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 9)) (ELit (LInt 9)))) (ETuple (ELit (LInt 2)) (ELit (LInt 0)) (ELit (LInt 0)))) (EApp (EApp (EMethodRef "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 1)) (ELit (LInt 9)))) (ETuple (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 0)))) (EApp (EApp (EMethodRef "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 9)))) (ETuple (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 0)))) (EApp (EApp (EMethodRef "compare") (ETuple (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))) (ETuple (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)))))))
