@@ -1,0 +1,38 @@
+#!/bin/sh
+# st.sh: store on (cold record, no change, leaf, typechecker edit), then store off (no change, leaf, typechecker edit).
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+O=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt
+S=$O/st; rm -rf "$S"; mkdir -p "$S"
+cd "$R" || exit 1
+rm -rf "$R/.medaka/module-store"
+b() { # label store(on|off)
+  if [ "$2" = off ]; then export MEDAKA_MODULE_STORE=; else unset MEDAKA_MODULE_STORE; fi
+  MEDAKA_STAGE_COUNTS= MEDAKA_SCRATCH="$O/lp-hot/scratch" MEDAKA_BUILD_CACHE_DIR= MEDAKA_CODEGEN_JOBS=4 MEDAKA_PCG_TIMES=1 \
+    sh /var/tmp/medaka-build-slots/run.sh /usr/bin/time -v sh test/build_native_medaka.sh > "$S/$1.log" 2>&1
+  rc=$?
+  u=$(awk '/User time/{print $NF}' "$S/$1.log"); s=$(awk '/System time/{print $NF}' "$S/$1.log")
+  echo "$1 store=$2 rc=$rc wall=$(awk '/Elapsed/{print $NF}' "$S/$1.log") cpu=$(echo "$u + $s" | bc) rss_GB=$(awk '/Maximum resident/{printf "%.2f", $NF/1048576}' "$S/$1.log") load=$(cut -d' ' -f1 /proc/loadavg) | $(grep -E 'stage B: built' "$S/$1.log" | sed 's/.*(//' | cut -c1-60)"
+  printf 'main = println (debug (map (x => x + 1) [1, 2, 3]))\n' > "$S/smoke.mdk"
+  ./medaka build "$S/smoke.mdk" -o "$S/smoke.bin" > "$S/smoke.out" 2>&1
+  echo "   smoke: run=$(./medaka run "$S/smoke.mdk" 2>&1 | head -1) build=$("$S/smoke.bin" 2>&1 | head -1)"
+}
+one() { # label store file sed-expr
+  cp "$3" "$S/keep.$1"; sed -i "$4" "$3"
+  cmp -s "$3" "$S/keep.$1" && echo "EDIT DID NOT APPLY: $1"
+  b "$1" "$2"; cp "$S/keep.$1" "$3"
+}
+LEAF='s|^logMcp s = ePutStrLn (stringConcat \["\[mcp\] ", s\])$|logMcp s = ePutStrLn (stringConcat ["[mcp] ", s, ""])|'
+TC='s|^  dedup (map (o => o.pred.iface.irName) onVar)$|  dedup (map (o => o.pred.iface.irName ++ "") onVar)|'
+b on.first on
+b on.nochange on
+one on.leaf on compiler/tools/mcp.mdk "$LEAF"
+b on.restore1 on
+one on.tc on compiler/types/tc_unify.mdk "$TC"
+b on.restore2 on
+b off.nochange off
+one off.leaf off compiler/tools/mcp.mdk "$LEAF"
+b off.restore1 off
+one off.tc off compiler/types/tc_unify.mdk "$TC"
+b off.restore2 off
+du -sh "$R/.medaka/module-store" | cut -f1
+git status --short
