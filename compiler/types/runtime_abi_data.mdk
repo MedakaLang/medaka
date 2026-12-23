@@ -663,7 +663,7 @@ runtimeAbiRows = [
     "runCommand",
     CallableShape {
       writtenValueArity = 2,
-      loweredCoreArity = 2,
+      loweredCoreArity = 3,
       parameterHeads = ["String", "List"],
       resultHead = "Result",
       canonicalSignature =
@@ -674,7 +674,7 @@ runtimeAbiRows = [
     "runCommandBatch",
     CallableShape {
       writtenValueArity = 3,
-      loweredCoreArity = 3,
+      loweredCoreArity = 4,
       parameterHeads = ["String", "Int", "List"],
       resultHead = "List",
       canonicalSignature =
@@ -2678,7 +2678,7 @@ runtimeAbiRows = [
     "processSubmitRaw",
     CallableShape {
       writtenValueArity = 8,
-      loweredCoreArity = 8,
+      loweredCoreArity = 9,
       parameterHeads =
         ["String", "List", "String", "List", "Int", "Int", "Int", "Int"],
       resultHead = "Result",
@@ -2690,7 +2690,7 @@ runtimeAbiRows = [
     "processStartRaw",
     CallableShape {
       writtenValueArity = 8,
-      loweredCoreArity = 8,
+      loweredCoreArity = 9,
       parameterHeads =
         ["String", "List", "String", "List", "Int", "Int", "Int", "Int"],
       resultHead = "Result",

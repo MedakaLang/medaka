@@ -44,6 +44,7 @@ import frontend.ast.{
 }
 import types.private_mangle.{mangledName}
 import types.publish.{TcReport(..), CheckedProgram(..), EntryOutcome(..)}
+import types.effect_rows.{runtimeBoundLabels}
 import types.program_facts.{ProgramFacts(..)}
 import types.tc_types.{DriveInputs(..)}
 import types.capability_manifest.{
@@ -467,15 +468,14 @@ heldRun bounds run =
     run
     bounds
 
--- The primitive that runs a thunk under a bound of the file label [label], as
+-- The primitive that runs a thunk under a bound of the label [label], as
 -- the typechecker's elaboration spells it (`fileBoundExpr`,
 -- `compiler/types/tc_elab.mdk`).
 runBoundName : String -> String
 runBoundName label = "$with\{label}Bound"
 
 isRunBound : String -> Bool
-isRunBound name =
-  name == runBoundName "FileRead" || name == runBoundName "FileWrite"
+isRunBound name = elem name (map runBoundName runtimeBoundLabels)
 
 pinAsyncDriver : EntryKey -> (String, List Decl) -> (String, List Decl)
 pinAsyncDriver driver (mid, decls) =

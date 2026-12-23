@@ -400,3 +400,50 @@ test "a Product carries its schema: axes of one name in two schemas are two doma
         (drender (PProduct [("Host", pat "a.com/x*")]))
         (drender (extendParam lifted1)),
     ]
+
+program : String -> Param
+program s = PProgram (Some s)
+
+test "a program name and a path are two programs, and neither covers the other" = expectAll
+  [
+    expectFalse (dsub (program "./git") (program "git")),
+    expectFalse (dsub (program "git") (program "./git")),
+    expectFalse (dsub (program "git") (program "./*")),
+    expectFalse (dsub (program "git/x") (program "git*")),
+    expectFalse (dsub (program "/usr/bin/git") (program "git")),
+    expectTrue (dsub (program "git") (program "git")),
+    expectTrue (dsub (program "git") (program "git*")),
+    expectTrue (dsub (program "git-lfs*") (program "git*")),
+    expectFalse (dsub (program "git*") (program "git")),
+    expectFalse (dsub (program "hg") (program "git*")),
+    expectTrue (dsub (program "git") (program "*")),
+    expectTrue (dsub (program "./git") (program "*")),
+    expectTrue (dsub (program "./git") (program ".//git")),
+    expectTrue (dsub (program "/usr/bin/./env") (program "/usr/bin/*")),
+    expectFalse (dsub (program "/usr/bin/../x") (program "/usr/bin/*")),
+  ]
+
+test "a program renders as the element it is read back as" = expectAll [
+  expectEqual " \"./git\"" (drender (program "./git")),
+  expectEqual " \"./git\"" (drender (program "././/git")),
+  expectEqual " \"./g*\"" (drender (program "./g*")),
+  expectEqual " \"./*\"" (drender (program "./*")),
+  expectEqual " \"./..\"" (drender (program "./..")),
+  expectEqual " \"git\"" (drender (program "git")),
+  expectEqual " \"*\"" (drender (program "*")),
+  expectEqual " \"bin/git\"" (drender (program "./bin/git")),
+  expectEqual " \"git*\"" (drender (extendParam (program "git"))),
+  expectEqual " \"git/x\"" (drender (appendParam "/x" (program "git"))),
+]
+
+test "a join keeps a name and a path of one spelling apart" = expectAll [
+  expectEqual
+    [" \"./git\"", " \"git\""]
+    (map drender (dantichain (map program ["git", "./git", "git"]))),
+  expectEqual
+    [" \"./*\"", " \"git*\""]
+    (map drender (dantichain (map program ["git", "./git", "git*", "./*"]))),
+  expectEqual " \"git*\"" (drender (djoin (program "git") (program "gitk"))),
+  expectEqual "" (drender (djoin (program "git") (program "./git"))),
+  expectEqual "" (drender (djoin (program "git/x") (program "gitk"))),
+]

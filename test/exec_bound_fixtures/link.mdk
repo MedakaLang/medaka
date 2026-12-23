@@ -1,0 +1,7 @@
+import string.{trim}
+
+-- An exact element admits what the link names, so `main`'s own row admits the
+-- program, and only a policy that names the link's directory refuses it.
+main = match runCommand "./bin/leak" []
+  Err e => println "Err \{e}"
+  Ok (_, out, _) => println (trim out)

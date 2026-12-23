@@ -1,0 +1,44 @@
+import process.{
+  ProcessError(..), StartError(..), dispose, pollExit, start, submit
+}
+import process.{SpawnOptions(..), PipeChoice(..), GroupChoice(..)}
+
+options : SpawnOptions
+options = SpawnOptions {
+  arguments = [],
+  workDir = "/",
+  environment = [],
+  stdin = Null,
+  stdout = Null,
+  stderr = Null,
+  group = SameGroup,
+}
+
+started : String -> <Clock, Exec "/usr/bin/*"> String
+started name = match start ("/usr/bin/" ++ name) options
+  Ok p => finished p 500
+  Err (StartRejected (e@(SpawnFailed _ cause))) =>
+    "\{debug cause.kind}: \{display e}"
+  Err e => display e
+
+submitted : String -> <Exec "/usr/bin/*"> String
+submitted name = match submit ("/usr/bin/" ++ name) options
+  Ok _ => "submitted"
+  Err e => display e
+
+finished : Process p -> Int -> <Clock, Exec p> String
+finished p left = match pollExit p
+  Err e => display e
+  Ok (Some status) =>
+    let _ = dispose p
+    debug status
+  Ok None if left > 0 =>
+    sleepMs 10
+    finished p (left - 1)
+  Ok None => "still running"
+
+main =
+  println (started "true")
+  println (started "../lib/absent")
+  println (started "absent")
+  println (submitted "../lib/absent")

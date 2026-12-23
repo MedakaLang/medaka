@@ -11,7 +11,8 @@ import frontend.ast.{TyConOrigin(..)}
 import string.{trimLeft}
 import support.char.{isControlChar}
 import types.effect_domain.{
-  canonParam, drender, isSubTop, Param(..), pathClimbs, pathSpelling
+  canonParam, drender, isSubTop, Param(..), pathClimbs, pathSpelling,
+  programSpelling
 }
 import types.effect_authority.{authConsts}
 import types.effect_param_decode.{decodeSetParam}
@@ -605,6 +606,7 @@ paramToml : Param -> String
 paramToml p = match canonParam p
   PPrefix (Some s) => tomlQuote s
   PPath (Some s) => tomlQuote (pathSpelling s)
+  PProgram (Some s) => tomlQuote (programSpelling s)
   PSet (Some xs) => "[\{joinWith ", " (map tomlQuote xs)}]"
   PProduct ax if not (isSubTop (PProduct ax)) => "{ \{productTomlInline ax} }"  -- WS-4 inline table
   _ => "true"
@@ -881,6 +883,7 @@ paramAllowTok : String -> Param -> String
 paramAllowTok label p = match canonParam p
   PPrefix (Some s) => "\{label}=\{s}"
   PPath (Some s) => "\{label}=\{pathSpelling s}"
+  PProgram (Some s) => "\{label}=\{programSpelling s}"
   PSet (Some xs) => "\{label}={\{joinWith "," xs}}"
   PProduct ax if not (isSubTop (PProduct ax)) =>
     "\{label}=\{productAllowRhs ax}"  -- WS-4 round-trip form

@@ -545,7 +545,7 @@ checkFileValueFlow mctx (loc, upper, lower) =
       loc
       ("a function's file bound cannot change inside a container or a function's parameter: "
         ++ ppMonosShared [lower, upper]
-        ++ "; annotate the function with the FileRead or FileWrite bound it is used at, where it is written, before it is packed or passed")
+        ++ "; annotate the function with the FileRead, FileWrite or Exec bound it is used at, where it is written, before it is packed or passed")
 
 -- [packed] is a position no wrapper reaches: inside a container, and a
 -- function's parameter, whose argument is supplied later by other code.  A

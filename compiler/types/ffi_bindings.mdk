@@ -329,6 +329,7 @@ atomParamIsTop a = match atomConst a
 paramIsTopDomain : Param -> Bool
 paramIsTopDomain (PPrefix None) = True
 paramIsTopDomain (PPath None) = True
+paramIsTopDomain (PProgram None) = True
 paramIsTopDomain (PSet None) = True
 paramIsTopDomain (p@(PProduct _)) = isSubTop p
 paramIsTopDomain _ = False

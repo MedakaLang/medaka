@@ -1,0 +1,21 @@
+import string.{trim}
+
+-- How many descriptors a started program finds open.
+inherited : Unit -> <Exec "/bin/sh"> String
+inherited () = match runCommand "/bin/sh" ["-c", "ls /dev/fd | wc -l"]
+  Err e => e
+  Ok (_, out, _) => trim out
+
+connected : Unit -> <Net "127.0.0.1"> Result String Unit
+connected () = do
+  listener <- netTcpListen "127.0.0.1" 0
+  port <- netListenPort listener
+  client <- netTcpConnect "127.0.0.1" port
+  _ <- netTcpAccept listener
+  Ok ()
+
+main =
+  let before = inherited ()
+  match connected ()
+    Err e => println e
+    Ok _ => println (inherited () == before)

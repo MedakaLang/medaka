@@ -1,0 +1,167 @@
+{- | An `Exec` bound holds while the program runs (EFFECTS-SEMANTICS section
+   2.3), in a built binary and under `medaka run --policy`.
+
+   Each test lays out a tree of small scripts, starts a program of
+   `test/exec_bound_fixtures/` in it with `late` and `bin` first in `PATH`,
+   and compares what it prints: the script that ran, or the refusal. The
+   programs hold the cases, one per line of output.
+
+   Runs under `medaka test --native`: it spawns `medaka` and what it builds. -}
+
+import string.{unlines}
+import test.{Expectation, expectEach, expectEqual, fail}
+import test_process.{
+  boundedVerbSeconds, expectSpawnFails, makeSymlink, medakaBin, underRoot,
+  withScratchDir
+}
+
+fixture : String -> <Env "MEDAKA_ROOT"> String
+fixture name = underRoot "test/exec_bound_fixtures/\{name}.mdk"
+
+-- A script that prints where the tree keeps it, then its arguments.
+script : String -> String -> <FileWrite> Result String Unit
+script dir at =
+  writeFileMode "\{dir}/\{at}" 493 "#!/bin/sh\necho \"\{at}\" $*\n"
+
+each : (a -> <e> Result String Unit) -> List a -> <e> Result String Unit
+each _ [] = Ok ()
+each act (x :: xs) = do
+  act x
+  each act xs
+
+layOut : String -> <FileWrite, FileLink> Result String Unit
+layOut dir = do
+  each (d => makeDir "\{dir}/\{d}") ["bin", "other", "late"]
+  each (script dir) [
+    "bin/tool", "bin/toolkit", "bin/solo", "solo", "other/outside"
+  ]
+  makeSymlink "../other/outside" "\{dir}/bin/leak"
+  makeSymlink "../other/outside" "\{dir}/bin/toleak"
+
+-- [command] run from [dir], as (exit code, stdout); stderr is given when it fails.
+inTree : String -> String -> List String -> <Exec> Result String (Int, String)
+inTree dir command args =
+  let shell = "cd \"$1\" && shift && PATH=late:bin:/usr/bin:/bin exec \"$@\""
+  match boundedVerbSeconds 120 "sh" (["-c", shell, "sh", dir, command] ++ args)
+    Err e => Err e
+    Ok (0, out, _) => Ok (0, out)
+    Ok (code, out, err) => Ok (code, out ++ err)
+
+build : String -> String -> <Exec, Env> Result String Unit
+build name bin =
+  match boundedVerbSeconds 600 (medakaBin ()) ["build", fixture name, "-o", bin]
+    Err e => Err e
+    Ok (0, _, _) => Ok ()
+    Ok (_, out, err) => Err (out ++ err)
+
+-- What the fixture [name] prints when it is built, and under a policy that
+-- grants the programs [exec].
+expectRuns : String ->
+  String ->
+  String ->
+  String ->
+  <Exec, Env, FileLink, FileRead, FileWrite> Expectation
+expectRuns name exec native vm = withScratchDir (dir =>
+  let ready = do
+    layOut dir
+    writeFile "\{dir}/policy.toml" (policy exec)
+    build name "\{dir}/program"
+  match ready
+    Err e => fail e
+    Ok _ => expectEach [
+      (
+        "built",
+        expectEqual (Ok (0, native)) (inTree dir "\{dir}/program" []),
+      ),
+      (
+        "under a policy",
+        expectEqual
+          (Ok (0, vm))
+          (inTree dir (medakaBin ()) [
+            "run",
+            "--policy",
+            "policy.toml",
+            fixture name,
+          ]),
+      ),
+    ])
+
+policy : String -> String
+policy exec = unlines [
+  "[agent.capabilities]",
+  "Stdout = true",
+  "Clock = true",
+  "FileRead = \"bin/solo\"",
+  "FileWrite = \"late/solo\"",
+  "Exec = [\{exec}]",
+]
+
+refused : String -> String -> String
+refused program elements =
+  "Err ENOTCAPABLE: \{program} is outside the granted authority [\{elements}]"
+
+bounds : String
+bounds = unlines [
+  "exact path: bin/tool",
+  "in a directory: bin/toolkit",
+  "climbs out: \{refused "./bin/../other/outside" "\"./bin/*\""}",
+  "link out: \{refused "./bin/leak" "\"./bin/*\""}",
+  "link itself, under main's pattern: \{refused "./bin/leak" mainElements}",
+  "link under a narrower bound: \{refused "./bin/leak" "\"./bin/*\""}",
+  "name: bin/solo",
+  "path in the working directory: solo",
+  "name pattern: bin/tool, bin/toolkit",
+  "name pattern, link out: \{refused "toleak" "\"to*\""}",
+  "name pattern, path: \{refused "to../bin/tool" "\"to*\""}",
+  "started by: sh",
+  "missing name: exit 127: \"\"",
+  "missing under a pattern: exit 127: \"\"",
+  "missing path: exit 127: \"\"",
+  "missing path outside: \{refused "./bin/../other/absent" "\"./bin/*\""}",
+  "batch refused: \{refused "./bin/leak" "\"./bin/*\""}; \{refused "./bin/leak" "\"./bin/*\""}",
+  "batch: bin/tool a; bin/tool b",
+  "planted earlier in PATH: \{refused "solo" "\"solo\""}",
+  "entered afterwards: \{refused "solo" mainElements}",
+]
+
+mainElements : String
+mainElements =
+  "\"./solo\", \"./bin/*\", \"no-such-*\", \"sh\", \"solo\", \"to*\""
+
+test "a call and the bounds around it admit the real file that would run" =
+  expectRuns
+    "bounds"
+    "\"./bin/*\", \"solo\", \"./solo\", \"to*\", \"no-such-*\", \"sh\""
+    bounds
+    bounds
+
+test "an exact element admits what a link names, and a policy's directory refuses the link" =
+  expectRuns
+    "link"
+    "\"./bin/*\""
+    "other/outside\n"
+    (refused "./bin/leak" "\"./bin/*\"" ++ "\n")
+
+test "process.start and process.submit report a refusal as NotCapable" =
+  expectRuns "start" "\"/usr/bin/*\"" starts starts
+
+starts : String
+starts = unlines [
+  "Exited 0",
+  "NotCapable: could not start the program: checking the program and options failed: /usr/bin/../lib/absent is outside the granted authority [\"/usr/bin/*\"]",
+  "NotFound: could not start the program: running it failed: /usr/bin/absent: no such file or directory",
+  "could not start the program: checking the program and options failed: /usr/bin/../lib/absent is outside the granted authority [\"/usr/bin/*\"]",
+]
+
+-- `medaka run` opens no socket, so this one is built only.
+test "a started program inherits no socket" = withScratchDir (dir =>
+  let bin = "\{dir}/program"
+  match build "sockets" bin
+    Err e => fail e
+    Ok () => expectEqual (Ok (0, "True\n")) (inTree dir bin []))
+
+test "the checker keeps ./name apart from name" =
+  expectSpawnFails
+    (medakaBin ())
+    ["check", fixture "reject_name_as_path"]
+    "performs <Exec \"./solo\"> where only <Exec \"solo\", Stdout> is allowed"

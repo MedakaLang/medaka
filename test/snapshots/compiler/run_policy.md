@@ -48,7 +48,7 @@ import types.capability_policy.{ioNotGranted, qualifiedLabel}
 import types.effect_domain.{Param(..)}
 import types.effect_param_decode.{dtopIn, writtenParam}
 import types.effect_authority.{Authority(..), GrantShape(..), authGrantShape}
-import types.effect_rows.{EffLabel(..)}
+import types.effect_rows.{EffLabel(..), runtimeBoundLabels}
 import support.util.{lookupAssoc}
 import map as M
 
@@ -240,7 +240,7 @@ policyEntries policy atom = match policyKey policy atom
     optionOr [] (map (written atom.domainTop) (lookupAssoc key policy.grants))
   None => []
 
--- The file bounds [policy] grants, as (label, elements): what a run held to it
+-- The file and program bounds [policy] grants, as (label, elements): what a run held to it
 -- may reach, as real paths.  A label granted whole, or not at all, has none:
 -- the first needs no bound and a program that performs the second does not
 -- start.
@@ -260,7 +260,7 @@ policyFileBounds domains policy =
           GrantBottom => [(label, [""])]
           _ => []
       _ => [])
-    ["FileRead", "FileWrite"]
+    runtimeBoundLabels
 
 written : Param -> Grant -> List EffParamTy
 written _ Whole = [EPTop]
@@ -300,7 +300,7 @@ alternatives schema ((axis, elements) :: rest) =
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "dtopIn" false) (mem "writtenParam" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "GrantShape" true) (mem "authGrantShape" false))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "runtimeBoundLabels" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false))))
 (DUse false (UseAlias ("map") "M"))
 (DTypeAlias true "AxisGrants" () (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -353,7 +353,7 @@ alternatives schema ((axis, elements) :: rest) =
 (DTypeSig true "policyEntries" (TyFun (TyCon "RunPolicy") (TyFun (TyCon "FrozenAtom") (TyApp (TyCon "List") (TyCon "EffParamTy")))))
 (DFunDef false "policyEntries" ((PVar "policy") (PVar "atom")) (EMatch (EApp (EApp (EVar "policyKey") (EVar "policy")) (EVar "atom")) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "map") (EApp (EVar "written") (EFieldAccess (EVar "atom") "domainTop"))) (EApp (EApp (EVar "lookupAssoc") (EVar "key")) (EFieldAccess (EVar "policy") "grants"))))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "policyFileBounds" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "policyFileBounds" ((PVar "domains") (PVar "policy")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "label")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "label")) (EFieldAccess (EVar "policy") "grants")) (arm (PCon "Some" (PCon "Elements" (PVar "elements"))) () (EBlock (DoLet false false (PVar "top") (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EApp (EApp (EVar "EffLabel") (EVar "label")) (EVar "OriginBuiltin")))) (DoLet false false (PVar "granted") (EApp (EVar "AJoin") (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EApp (EVar "AConst") (EApp (EApp (EVar "writtenParam") (EVar "top")) (EApp (EVar "EPLit") (EVar "e")))))) (EVar "elements")))) (DoExpr (EMatch (EApp (EVar "authGrantShape") (EVar "granted")) (arm (PCon "GrantParts" (PAs "parts" (PCons PWild PWild)) PWild) () (EListLit (ETuple (EVar "label") (EVar "parts")))) (arm (PCon "GrantBottom") () (EListLit (ETuple (EVar "label") (EListLit (ELit (LString "")))))) (arm PWild () (EListLit)))))) (arm PWild () (EListLit))))) (EListLit (ELit (LString "FileRead")) (ELit (LString "FileWrite")))))
+(DFunDef false "policyFileBounds" ((PVar "domains") (PVar "policy")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "label")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "label")) (EFieldAccess (EVar "policy") "grants")) (arm (PCon "Some" (PCon "Elements" (PVar "elements"))) () (EBlock (DoLet false false (PVar "top") (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EApp (EApp (EVar "EffLabel") (EVar "label")) (EVar "OriginBuiltin")))) (DoLet false false (PVar "granted") (EApp (EVar "AJoin") (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EApp (EVar "AConst") (EApp (EApp (EVar "writtenParam") (EVar "top")) (EApp (EVar "EPLit") (EVar "e")))))) (EVar "elements")))) (DoExpr (EMatch (EApp (EVar "authGrantShape") (EVar "granted")) (arm (PCon "GrantParts" (PAs "parts" (PCons PWild PWild)) PWild) () (EListLit (ETuple (EVar "label") (EVar "parts")))) (arm (PCon "GrantBottom") () (EListLit (ETuple (EVar "label") (EListLit (ELit (LString "")))))) (arm PWild () (EListLit)))))) (arm PWild () (EListLit))))) (EVar "runtimeBoundLabels")))
 (DTypeSig false "written" (TyFun (TyCon "Param") (TyFun (TyCon "Grant") (TyApp (TyCon "List") (TyCon "EffParamTy")))))
 (DFunDef false "written" (PWild (PCon "Whole")) (EListLit (EVar "EPTop")))
 (DFunDef false "written" ((PCon "PSet" PWild) (PCon "Elements" (PVar "elements"))) (EListLit (EApp (EVar "EPSet") (EVar "elements"))))
@@ -376,7 +376,7 @@ alternatives schema ((axis, elements) :: rest) =
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "dtopIn" false) (mem "writtenParam" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "GrantShape" true) (mem "authGrantShape" false))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "runtimeBoundLabels" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false))))
 (DUse false (UseAlias ("map") "M"))
 (DTypeAlias true "AxisGrants" () (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -429,7 +429,7 @@ alternatives schema ((axis, elements) :: rest) =
 (DTypeSig true "policyEntries" (TyFun (TyCon "RunPolicy") (TyFun (TyCon "FrozenAtom") (TyApp (TyCon "List") (TyCon "EffParamTy")))))
 (DFunDef false "policyEntries" ((PVar "policy") (PVar "atom")) (EMatch (EApp (EApp (EVar "policyKey") (EVar "policy")) (EVar "atom")) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EMethodRef "map") (EApp (EVar "written") (EFieldAccess (EVar "atom") "domainTop"))) (EApp (EApp (EVar "lookupAssoc") (EVar "key")) (EFieldAccess (EVar "policy") "grants"))))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "policyFileBounds" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "policyFileBounds" ((PVar "domains") (PVar "policy")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "label")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "label")) (EFieldAccess (EVar "policy") "grants")) (arm (PCon "Some" (PCon "Elements" (PVar "elements"))) () (EBlock (DoLet false false (PVar "top") (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EApp (EApp (EVar "EffLabel") (EVar "label")) (EVar "OriginBuiltin")))) (DoLet false false (PVar "granted") (EApp (EVar "AJoin") (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EApp (EVar "AConst") (EApp (EApp (EVar "writtenParam") (EVar "top")) (EApp (EVar "EPLit") (EVar "e")))))) (EVar "elements")))) (DoExpr (EMatch (EApp (EVar "authGrantShape") (EVar "granted")) (arm (PCon "GrantParts" (PAs "parts" (PCons PWild PWild)) PWild) () (EListLit (ETuple (EVar "label") (EVar "parts")))) (arm (PCon "GrantBottom") () (EListLit (ETuple (EVar "label") (EListLit (ELit (LString "")))))) (arm PWild () (EListLit)))))) (arm PWild () (EListLit))))) (EListLit (ELit (LString "FileRead")) (ELit (LString "FileWrite")))))
+(DFunDef false "policyFileBounds" ((PVar "domains") (PVar "policy")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "label")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "label")) (EFieldAccess (EVar "policy") "grants")) (arm (PCon "Some" (PCon "Elements" (PVar "elements"))) () (EBlock (DoLet false false (PVar "top") (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EApp (EApp (EVar "EffLabel") (EVar "label")) (EVar "OriginBuiltin")))) (DoLet false false (PVar "granted") (EApp (EVar "AJoin") (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EApp (EVar "AConst") (EApp (EApp (EVar "writtenParam") (EVar "top")) (EApp (EVar "EPLit") (EVar "e")))))) (EVar "elements")))) (DoExpr (EMatch (EApp (EVar "authGrantShape") (EVar "granted")) (arm (PCon "GrantParts" (PAs "parts" (PCons PWild PWild)) PWild) () (EListLit (ETuple (EVar "label") (EVar "parts")))) (arm (PCon "GrantBottom") () (EListLit (ETuple (EVar "label") (EListLit (ELit (LString "")))))) (arm PWild () (EListLit)))))) (arm PWild () (EListLit))))) (EVar "runtimeBoundLabels")))
 (DTypeSig false "written" (TyFun (TyCon "Param") (TyFun (TyCon "Grant") (TyApp (TyCon "List") (TyCon "EffParamTy")))))
 (DFunDef false "written" (PWild (PCon "Whole")) (EListLit (EVar "EPTop")))
 (DFunDef false "written" ((PCon "PSet" PWild) (PCon "Elements" (PVar "elements"))) (EListLit (EApp (EVar "EPSet") (EVar "elements"))))

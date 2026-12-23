@@ -1,5 +1,5 @@
 # META
-source_lines=898
+source_lines=900
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{SymbolOrigin(..), CoreSymbolOrigins(..)}
@@ -882,6 +882,8 @@ toManifestParam (SAtom "unit") = PUnit
 toManifestParam (SList [SAtom "prefix", value]) =
   PPrefix (toManifestString value)
 toManifestParam (SList [SAtom "path", value]) = PPath (toManifestString value)
+toManifestParam (SList [SAtom "program", value]) =
+  PProgram (toManifestString value)
 toManifestParam (SList [SAtom "set", SAtom "none"]) = PSet None
 toManifestParam (SList [SAtom "set", SList ((SAtom "some") :: members)]) =
   PSet (Some (map toStr members))
@@ -1216,6 +1218,7 @@ toManifestString other =
 (DFunDef false "toManifestParam" ((PCon "SAtom" (PLit (LString "unit")))) (EVar "PUnit"))
 (DFunDef false "toManifestParam" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "prefix"))) (PVar "value")))) (EApp (EVar "PPrefix") (EApp (EVar "toManifestString") (EVar "value"))))
 (DFunDef false "toManifestParam" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "path"))) (PVar "value")))) (EApp (EVar "PPath") (EApp (EVar "toManifestString") (EVar "value"))))
+(DFunDef false "toManifestParam" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "program"))) (PVar "value")))) (EApp (EVar "PProgram") (EApp (EVar "toManifestString") (EVar "value"))))
 (DFunDef false "toManifestParam" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "set"))) (PCon "SAtom" (PLit (LString "none")))))) (EApp (EVar "PSet") (EVar "None")))
 (DFunDef false "toManifestParam" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "set"))) (PCon "SList" (PCons (PCon "SAtom" (PLit (LString "some"))) (PVar "members")))))) (EApp (EVar "PSet") (EApp (EVar "Some") (EApp (EApp (EVar "map") (EVar "toStr")) (EVar "members")))))
 (DFunDef false "toManifestParam" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "axes"))) (PVar "axes")))) (EApp (EVar "PProduct") (EApp (EApp (EVar "map") (ELam ((PVar "axis")) (EMatch (EVar "axis") (arm (PCon "SList" (PList (PVar "name") (PVar "value"))) () (ETuple (EApp (EVar "toStr") (EVar "name")) (EApp (EVar "toManifestParam") (EVar "value")))) (arm PWild () (EApp (EVar "panic") (ELit (LString "core_ir_sexp_parse: bad manifest domain axis"))))))) (EVar "axes"))))
@@ -1540,6 +1543,7 @@ toManifestString other =
 (DFunDef false "toManifestParam" ((PCon "SAtom" (PLit (LString "unit")))) (EVar "PUnit"))
 (DFunDef false "toManifestParam" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "prefix"))) (PVar "value")))) (EApp (EVar "PPrefix") (EApp (EVar "toManifestString") (EVar "value"))))
 (DFunDef false "toManifestParam" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "path"))) (PVar "value")))) (EApp (EVar "PPath") (EApp (EVar "toManifestString") (EVar "value"))))
+(DFunDef false "toManifestParam" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "program"))) (PVar "value")))) (EApp (EVar "PProgram") (EApp (EVar "toManifestString") (EVar "value"))))
 (DFunDef false "toManifestParam" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "set"))) (PCon "SAtom" (PLit (LString "none")))))) (EApp (EVar "PSet") (EVar "None")))
 (DFunDef false "toManifestParam" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "set"))) (PCon "SList" (PCons (PCon "SAtom" (PLit (LString "some"))) (PVar "members")))))) (EApp (EVar "PSet") (EApp (EVar "Some") (EApp (EApp (EMethodRef "map") (EVar "toStr")) (EVar "members")))))
 (DFunDef false "toManifestParam" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "axes"))) (PVar "axes")))) (EApp (EVar "PProduct") (EApp (EApp (EMethodRef "map") (ELam ((PVar "axis")) (EMatch (EVar "axis") (arm (PCon "SList" (PList (PVar "name") (PVar "value"))) () (ETuple (EApp (EVar "toStr") (EVar "name")) (EApp (EVar "toManifestParam") (EVar "value")))) (arm PWild () (EApp (EVar "panic") (ELit (LString "core_ir_sexp_parse: bad manifest domain axis"))))))) (EVar "axes"))))

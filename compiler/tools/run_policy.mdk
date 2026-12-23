@@ -44,7 +44,7 @@ import types.capability_policy.{ioNotGranted, qualifiedLabel}
 import types.effect_domain.{Param(..)}
 import types.effect_param_decode.{dtopIn, writtenParam}
 import types.effect_authority.{Authority(..), GrantShape(..), authGrantShape}
-import types.effect_rows.{EffLabel(..)}
+import types.effect_rows.{EffLabel(..), runtimeBoundLabels}
 import support.util.{lookupAssoc}
 import map as M
 
@@ -236,7 +236,7 @@ policyEntries policy atom = match policyKey policy atom
     optionOr [] (map (written atom.domainTop) (lookupAssoc key policy.grants))
   None => []
 
--- The file bounds [policy] grants, as (label, elements): what a run held to it
+-- The file and program bounds [policy] grants, as (label, elements): what a run held to it
 -- may reach, as real paths.  A label granted whole, or not at all, has none:
 -- the first needs no bound and a program that performs the second does not
 -- start.
@@ -256,7 +256,7 @@ policyFileBounds domains policy =
           GrantBottom => [(label, [""])]
           _ => []
       _ => [])
-    ["FileRead", "FileWrite"]
+    runtimeBoundLabels
 
 written : Param -> Grant -> List EffParamTy
 written _ Whole = [EPTop]

@@ -48,6 +48,7 @@ import frontend.ast.{
 }
 import types.private_mangle.{mangledName}
 import types.publish.{TcReport(..), CheckedProgram(..), EntryOutcome(..)}
+import types.effect_rows.{runtimeBoundLabels}
 import types.program_facts.{ProgramFacts(..)}
 import types.tc_types.{DriveInputs(..)}
 import types.capability_manifest.{
@@ -471,15 +472,14 @@ heldRun bounds run =
     run
     bounds
 
--- The primitive that runs a thunk under a bound of the file label [label], as
+-- The primitive that runs a thunk under a bound of the label [label], as
 -- the typechecker's elaboration spells it (`fileBoundExpr`,
 -- `compiler/types/tc_elab.mdk`).
 runBoundName : String -> String
 runBoundName label = "$with\{label}Bound"
 
 isRunBound : String -> Bool
-isRunBound name =
-  name == runBoundName "FileRead" || name == runBoundName "FileWrite"
+isRunBound name = elem name (map runBoundName runtimeBoundLabels)
 
 pinAsyncDriver : EntryKey -> (String, List Decl) -> (String, List Decl)
 pinAsyncDriver driver (mid, decls) =
@@ -515,6 +515,7 @@ asyncPinImport driver =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Pat" true) (mem "Lit" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "TyConOrigin" true) (mem "UsePath" true) (mem "UseMember" true) (mem "mkIdent" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangledName" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcReport" true) (mem "CheckedProgram" true) (mem "EntryOutcome" true))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "runtimeBoundLabels" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true) (mem "ManifestSelector" true) (mem "ManifestRequirement" true) (mem "InvocationProtocol" true))))
@@ -618,7 +619,7 @@ asyncPinImport driver =
 (DTypeSig false "runBoundName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "runBoundName" ((PVar "label")) (EBinOp "++" (EBinOp "++" (ELit (LString "$with")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "Bound"))))
 (DTypeSig false "isRunBound" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isRunBound" ((PVar "name")) (EBinOp "||" (EBinOp "==" (EVar "name") (EApp (EVar "runBoundName") (ELit (LString "FileRead")))) (EBinOp "==" (EVar "name") (EApp (EVar "runBoundName") (ELit (LString "FileWrite"))))))
+(DFunDef false "isRunBound" ((PVar "name")) (EApp (EApp (EVar "elem") (EVar "name")) (EApp (EApp (EVar "map") (EVar "runBoundName")) (EVar "runtimeBoundLabels"))))
 (DTypeSig false "pinAsyncDriver" (TyFun (TyCon "EntryKey") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "pinAsyncDriver" ((PVar "driver") (PTuple (PVar "mid") (PVar "decls"))) (EIf (EBinOp "==" (EVar "mid") (EFieldAccess (EVar "driver") "moduleId")) (ETuple (EVar "mid") (EBinOp "++" (EVar "decls") (EApp (EApp (EApp (EVar "pinnedCopies") (EFieldAccess (EVar "driver") "binding")) (EVar "asyncMainPinName")) (EVar "decls")))) (ETuple (EVar "mid") (EVar "decls"))))
 (DTypeSig false "wrapAsyncEntry" (TyFun (TyCon "EntryKey") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))
@@ -633,6 +634,7 @@ asyncPinImport driver =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Pat" true) (mem "Lit" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "TyConOrigin" true) (mem "UsePath" true) (mem "UseMember" true) (mem "mkIdent" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangledName" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcReport" true) (mem "CheckedProgram" true) (mem "EntryOutcome" true))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "runtimeBoundLabels" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true) (mem "ManifestSelector" true) (mem "ManifestRequirement" true) (mem "InvocationProtocol" true))))
@@ -736,7 +738,7 @@ asyncPinImport driver =
 (DTypeSig false "runBoundName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "runBoundName" ((PVar "label")) (EBinOp "++" (EBinOp "++" (ELit (LString "$with")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "Bound"))))
 (DTypeSig false "isRunBound" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isRunBound" ((PVar "name")) (EBinOp "||" (EBinOp "==" (EVar "name") (EApp (EVar "runBoundName") (ELit (LString "FileRead")))) (EBinOp "==" (EVar "name") (EApp (EVar "runBoundName") (ELit (LString "FileWrite"))))))
+(DFunDef false "isRunBound" ((PVar "name")) (EApp (EApp (EDictApp "elem") (EVar "name")) (EApp (EApp (EMethodRef "map") (EVar "runBoundName")) (EVar "runtimeBoundLabels"))))
 (DTypeSig false "pinAsyncDriver" (TyFun (TyCon "EntryKey") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "pinAsyncDriver" ((PVar "driver") (PTuple (PVar "mid") (PVar "decls"))) (EIf (EBinOp "==" (EVar "mid") (EFieldAccess (EVar "driver") "moduleId")) (ETuple (EVar "mid") (EBinOp "++" (EVar "decls") (EApp (EApp (EApp (EVar "pinnedCopies") (EFieldAccess (EVar "driver") "binding")) (EVar "asyncMainPinName")) (EVar "decls")))) (ETuple (EVar "mid") (EVar "decls"))))
 (DTypeSig false "wrapAsyncEntry" (TyFun (TyCon "EntryKey") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))

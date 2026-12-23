@@ -19,12 +19,16 @@ There are three statements, and they are not equally strong.
    `IO` is shorthand for every host label, both file labels included, over every
    file. The exceptions are listed under
    [Known holes](#known-holes).
-3. **`Net` and `Exec` parameters.** The compiler checks them, on strings. Nothing
+3. **Which programs start.** An `Exec` parameter is checked by the compiler, and
+   again by the runtime against the real file that would run, with `PATH`
+   searched and links resolved. What a started program does is not limited at
+   all.
+4. **`Net` parameters.** The compiler checks them, on strings. Nothing
    checks them again when the program runs. `<Net "api.example.com/*">` tells you
    which hosts the code names, and it is not yet a limit the runtime holds a
    connection to.
 
-Everything below is the detail behind those three.
+Everything below is the detail behind those four.
 
 ## What is checked before the program runs
 
@@ -69,7 +73,7 @@ nothing on disk: see "A link you made inside a granted directory" below.
 
 ## What is checked while the program runs
 
-Only the two file labels have a run-time check. Each call of a file operation
+The two file labels and `Exec` have a run-time check. Each call of a file operation
 carries the bound its call site was checked against, and the runtime refuses a
 path that the bound does not admit once the path is resolved:
 
@@ -117,6 +121,12 @@ gives in full:
   read only the text before it. That holds for a file, a host, a program and an
   environment variable.
 
+Starting a program is checked the same way. A name such as `git` is looked up in
+`PATH` first, and the file found is the one that is compared and the one that
+runs. `Exec "git"` names the file `PATH` gave for `git` when the bound was
+entered, and `Exec "./git"` a file in the working directory. A bound such as
+`Exec "/opt/tools/*"` refuses a link in `/opt/tools` that leads out of it.
+
 The same check runs in a built binary and under `medaka run`. The tree
 evaluator, `medaka run --engine eval`, compares text where the others compare
 bytes, and so it refuses every path that passes through a name that is not valid
@@ -139,7 +149,8 @@ system:
 - **The policy reader**, for `medaka run --policy`.
 - **The operating system, and the environment the program is started in.** A few
   things are read from the environment without a label: the random generator's
-  seed from `MEDAKA_SEED`, the directory `makeTempDir` uses from `TMPDIR`, and
+  seed from `MEDAKA_SEED`, the directory `makeTempDir` uses from `TMPDIR`, the
+  directories a program name is looked up in from `PATH`, and
   the diagnostic variables the runtime itself reads. Whoever starts a program
   controls these.
 
@@ -158,7 +169,10 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   do anything the process can. See
   [Calling C](foreign-functions.md#the-label-and-what-it-does-not-promise).
 - **`Exec`.** The label says which program is started. It says nothing about
-  what that program does, and a started program is not confined at all. Granting
+  what that program does, and a started program is not confined at all. It
+  inherits the working directory, the environment and the standard input of a
+  caller that uses `runCommand`, which reads the child's output back through two
+  temporary files under `/tmp` and needs no file label to do it. Granting
   `Exec "git"` grants whatever `git` can do, with any arguments: many tools
   have an option that runs another program. The caller also chooses the child's
   environment, and a tool may read a variable that does the same
@@ -285,11 +299,9 @@ These are open, and each is the thing to search the tracker for.
   bound at run time, and a host is not normalized. On the wasm target
   `fetchText` follows redirects.
   [#3592](https://github.com/MedakaLang/medaka/issues/3592)
-- **An `Exec` bound holds of strings only.** `runCommand` with a bare name
-  searches `PATH`, follows a link at the program's path, and hands the child the
-  parent's environment, working directory, standard input and open sockets. It
-  also writes the child's output to temporary files.
-  [#5299](https://github.com/MedakaLang/medaka/issues/5299)
+- **A program is checked, then started.** Something else that replaces the file
+  between the check and the start changes what runs. It is the same gap as for
+  files. [#3585](https://github.com/MedakaLang/medaka/issues/3585)
 - **A path that climbs out with `..` shows whether a directory exists.** A path
   is judged by where the file system says it leads, so the system walks it
   before the check. A program bounded to `granted/*` opens nothing outside it.

@@ -279,6 +279,8 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
     [MDK_BC_WITH_FILE_WRITE] = &&file_bound,
     [MDK_BC_TAIL_FILE_READ] = &&file_bound,
     [MDK_BC_TAIL_FILE_WRITE] = &&file_bound,
+    [MDK_BC_WITH_EXEC] = &&file_bound,
+    [MDK_BC_TAIL_EXEC] = &&file_bound,
     [MDK_BC_EXTERN_CALL] = &&external_call,
     [MDK_BC_CONSTRUCTOR] = &&constructor, [MDK_BC_TEST_TAG] = &&test_tag,
     [MDK_BC_SWITCH_HEADER] = &&switch_header,
@@ -939,14 +941,17 @@ file_bound:
   frame->pc = pc;
   {
     size_t source = stack.word_count - 2;
-    int tail = opcode == MDK_BC_TAIL_FILE_READ || opcode == MDK_BC_TAIL_FILE_WRITE;
-    int write = opcode == MDK_BC_WITH_FILE_WRITE || opcode == MDK_BC_TAIL_FILE_WRITE;
+    int tail = opcode == MDK_BC_TAIL_FILE_READ || opcode == MDK_BC_TAIL_FILE_WRITE ||
+               opcode == MDK_BC_TAIL_EXEC;
+    int kind = opcode == MDK_BC_WITH_EXEC || opcode == MDK_BC_TAIL_EXEC ? MDK_BOUND_EXEC
+             : opcode == MDK_BC_WITH_FILE_WRITE || opcode == MDK_BC_TAIL_FILE_WRITE ? MDK_BOUND_WRITE
+             : MDK_BOUND_READ;
     if (tail && source != frame->operands) { reason = "tail file bound leaves operands"; goto failed; }
     mdk_vm_word grant = stack.words[source], thunk = stack.words[source + 1];
     if (!mdk_vm_string_list(grant)) { reason = "invalid file bound grant"; goto failed; }
     struct mdk_file_bound *scope = GC_malloc(sizeof(*scope));
     if (!scope) { reason = "file bound allocation failed"; goto failed; }
-    if (!mdk_file_bound_push(scope, write, grant)) {
+    if (!mdk_file_bound_push(scope, kind, grant)) {
       stack.words[source] = thunk;
       stack.words[source + 1] = 1;
       apply_count = 1;

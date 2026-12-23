@@ -123,9 +123,9 @@ buildCommit	UNTRACKED	-	A constant of the binary (EFFECTS-SEMANTICS, "The invoca
 buildDate	UNTRACKED	-	A constant of the binary (EFFECTS-SEMANTICS, "The invocation summary").
 
 # Child processes
-runCommand	PENDING	<Exec program>	#5299 Runs the program as a child with this process's environment, working directory, stdin and open sockets, and reads its output back through two temporary files under /tmp. A bare name is searched for on PATH, so the label names a search. A program or argument holding a NUL is refused.
-runCommandBatch	PENDING	<Exec program>	#5299 runCommand for each argument list, at most the given number at once.
-processSubmitRaw	EXACT	<Exec program>	Queues the launch of an absolute program path with exactly the environment and working directory given; a NUL or a relative path is refused, and the child keeps no descriptor above 2. The path is not resolved against a grant (#5299).
+runCommand	LISTED	<Exec program>	Runs the program as a child with this process's environment, working directory and stdin, and reads its output back through two temporary files under /tmp. The file that would run, after the PATH search a bare name makes, is judged against the call's grant and the bounds in force, and is the file executed. No socket is inherited. A program or argument holding a NUL is refused.
+runCommandBatch	LISTED	<Exec program>	runCommand for each argument list, at most the given number at once.
+processSubmitRaw	EXACT	<Exec program>	Queues the launch of an absolute program path with exactly the environment and working directory given; a NUL or a relative path is refused, and the child keeps no descriptor above 2. The path is resolved and judged at the call, as runCommand's is, and the file judged is the one executed.
 processStartRaw	EXACT	<Exec program>	processSubmitRaw, waiting for the launch.
 processRetryStartRaw	EXACT	<Exec p>	Acts only on the child the handle was returned for, through the descriptors and pidfd the handle stores.
 processCheckStartRaw	EXACT	<Exec p>	Acts only on the child the handle was returned for, through the descriptors and pidfd the handle stores.

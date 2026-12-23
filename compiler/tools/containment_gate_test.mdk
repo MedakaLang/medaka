@@ -33,8 +33,9 @@
    The elements are resolved before the run, since a bound names what its
    elements named when the program started. The paths are resolved when the run
    has ended, so one that went through a link the program itself replaced or
-   removed is judged as the run left it. A program name (`Exec`) and a host
-   (`Net`) are compared as text, which is all their bounds promise.
+   removed is judged as the run left it. A program (`Exec`) and a host (`Net`)
+   are compared as text. That is all a `Net` bound promises; the file an `Exec`
+   bound admits is tested by `test/exec_bound_test.mdk`.
 
    The programs are those of test/containment_fixtures/ and, in the sweep, the
    ones other tests keep. The sweep takes a fixed sample of them; the whole of
@@ -415,8 +416,8 @@ admits : String ->
   <FileRead> Result String Unit
 admits cwd name label text grant = match domainOf label
   Files => fileWithin cwd name text grant.reaches
-  Programs =>
-    asText (e => dsub (PPath (Some text)) (PPath (Some e)) || withinText text e)
+  Programs => asText (e =>
+    dsub (PProgram (Some text)) (PProgram (Some e)) || withinText text e)
   Prefixes => asText (e => dsub (PPrefix (Some text)) (PPrefix (Some e)))
   Names => asText (== text)
   where

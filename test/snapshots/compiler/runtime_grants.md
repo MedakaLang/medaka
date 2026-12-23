@@ -1,5 +1,5 @@
 # META
-source_lines=55
+source_lines=59
 stages=DESUGAR,MARK
 # SOURCE
 import support.ordmap.{OrdMap, omEmpty, omFromPairs}
@@ -45,6 +45,10 @@ runtimePathCount "setFileMode" = 1
 runtimePathCount "readLink" = 1
 runtimePathCount "createSymlink" = 1
 runtimePathCount "setModifiedTime" = 1
+runtimePathCount "runCommand" = 1
+runtimePathCount "runCommandBatch" = 1
+runtimePathCount "processSubmitRaw" = 1
+runtimePathCount "processStartRaw" = 1
 runtimePathCount _ = 0
 
 export
@@ -99,6 +103,10 @@ fileGrantExterns =
 (DFunDef false "runtimePathCount" ((PLit (LString "readLink"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "createSymlink"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "setModifiedTime"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "runCommand"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "runCommandBatch"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "processSubmitRaw"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "processStartRaw"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" (PWild) (ELit (LInt 0)))
 (DTypeSig true "fileGrantExterns" (TyApp (TyCon "OrdMap") (TyTuple (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "fileGrantExterns" () (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "name") (PVar "shape"))) (EBlock (DoLet false false (PVar "paths") (EApp (EVar "runtimePathCount") (EVar "name"))) (DoExpr (EIf (EBinOp "==" (EVar "paths") (ELit (LInt 0))) (EListLit) (EListLit (ETuple (EVar "name") (ETuple (EFieldAccess (EVar "shape") "writtenValueArity") (EVar "paths"))))))))) (EVar "runtimeAbiRows"))) (EVar "omEmpty")))
@@ -144,6 +152,10 @@ fileGrantExterns =
 (DFunDef false "runtimePathCount" ((PLit (LString "readLink"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "createSymlink"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "setModifiedTime"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "runCommand"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "runCommandBatch"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "processSubmitRaw"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "processStartRaw"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" (PWild) (ELit (LInt 0)))
 (DTypeSig true "fileGrantExterns" (TyApp (TyCon "OrdMap") (TyTuple (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "fileGrantExterns" () (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "name") (PVar "shape"))) (EBlock (DoLet false false (PVar "paths") (EApp (EVar "runtimePathCount") (EVar "name"))) (DoExpr (EIf (EBinOp "==" (EVar "paths") (ELit (LInt 0))) (EListLit) (EListLit (ETuple (EVar "name") (ETuple (EFieldAccess (EVar "shape") "writtenValueArity") (EVar "paths"))))))))) (EVar "runtimeAbiRows"))) (EVar "omEmpty")))

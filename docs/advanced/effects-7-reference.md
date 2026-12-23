@@ -123,10 +123,11 @@ search for.
   program passes. A host part such as `a.com/../x`, a percent-encoded byte, or a
   `.` segment is not normalized, and the socket externs receive no grant.
   [#3592](https://github.com/MedakaLang/medaka/issues/3592)
-- **An `Exec` bound holds of strings only.** The compiler reads the program as
-  a path, so `..` cannot leave a bound, and nothing checks the program again
-  when it is started.
-  [#5299](https://github.com/MedakaLang/medaka/issues/5299)
+- **An `Exec` bound says which program file starts, and nothing about what it
+  does.** The runtime checks the real file, after the `PATH` search and with
+  links resolved. The started program is not confined. A file that something
+  else replaces between the check and the start is not caught.
+  [#3585](https://github.com/MedakaLang/medaka/issues/3585)
 
 [What the Check Guarantees](effects-8-threat-model.md) lists these beside what
 the system does guarantee, and is the page to read before relying on a row.

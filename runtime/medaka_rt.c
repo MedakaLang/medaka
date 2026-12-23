@@ -3868,6 +3868,7 @@ long long mdk_runtime_string(const char *s) {
  *     canonical `<dir>` followed by `/<stem>`, and a pattern whose stem is empty
  *     also admits `<dir>` itself; a pattern with no `/` has the working
  *     directory as its `<dir>`, and `*` alone admits every path.
+ * An `Exec` element that names no path is read by `mdk_fix_programs` instead.
  * A refused path is reported as "<path> is outside the granted authority
  * [<elements>]": an Err from an extern that returns a Result, a panic from
  * fileExists and canonicalizePath.  The interpreter's confinePath in
@@ -4256,11 +4257,135 @@ static struct mdk_fixed_element *mdk_fix_elements(long long grant) {
   return fixed;
 }
 
+/* The list a program name is looked up in: PATH, or the system's own when it
+ * is unset.  `standard` holds the latter. */
+static const char *mdk_search_path(char *standard, size_t size) {
+  const char *path = getenv("PATH");
+  if (path) return path;
+  size_t n = confstr(_CS_PATH, standard, size);
+  return n > 0 && n <= size ? standard : "/bin:/usr/bin";
+}
+
+/* The directory `*at` starts with into `dir`, `*at` moved past it; 0 at the end
+ * of the list.  One too long to be a path is given as empty with *fits 0. */
+static int mdk_search_next(const char **at, char *dir, int *fits) {
+  if (!*at) return 0;
+  const char *end = strchr(*at, ':');
+  size_t n = end ? (size_t)(end - *at) : strlen(*at);
+  *fits = n < PATH_MAX;
+  if (n == 0) strcpy(dir, ".");
+  else if (*fits) { memcpy(dir, *at, n); dir[n] = '\0'; }
+  *at = end ? end + 1 : 0;
+  return 1;
+}
+
+/* The program file posix_spawnp finds for a name without a `/`, into `file`: the
+ * first directory of the list that holds a regular file of that name this
+ * process may execute, an empty directory being the working one.  Otherwise 0,
+ * with errno the reason a search that fails gives: EACCES when some directory
+ * holds the name, else ENOENT. */
+static int mdk_find_program(const char *name, char *file) {
+  char standard[256], dir[PATH_MAX];
+  int held = 0, fits;
+  if (name[0] == '\0') { errno = ENOENT; return 0; }
+  const char *at = mdk_search_path(standard, sizeof standard);
+  while (mdk_search_next(&at, dir, &fits)) {
+    struct stat st;
+    if (!fits || !mdk_path_append(dir, name)) continue;
+    if (stat(dir, &st) != 0) { if (errno == EACCES) held = 1; continue; }
+    if (S_ISREG(st.st_mode) && faccessat(AT_FDCWD, dir, X_OK, AT_EACCESS) == 0) {
+      strcpy(file, dir);
+      return 1;
+    }
+    held = 1;
+  }
+  errno = held ? EACCES : ENOENT;
+  return 0;
+}
+
+/* The elements of an `Exec` authority as the file system reads them now.  One
+ * with a `/` before any trailing `*` is a path, read as a file element is.  An
+ * exact name is the file PATH gives for it, and a pattern `s*` is the pattern
+ * `d/s*` for each directory `d` of PATH.  Either also has a form of its text,
+ * MDK_NAME_EXACT or MDK_NAME_PATTERN, for a name that leads to no program. */
+enum { MDK_NAME_EXACT = 3, MDK_NAME_PATTERN = 4 };
+
+struct mdk_program_forms { size_t count, room; struct mdk_fixed_element *at; };
+
+static void mdk_program_form(struct mdk_program_forms *forms, int kind,
+                             const char *followed, const char *named) {
+  if (forms->count == forms->room) {
+    size_t room = forms->room ? 2 * forms->room : 4;
+    struct mdk_fixed_element *wider = GC_malloc(room * sizeof *wider);
+    if (forms->count) memcpy(wider, forms->at, forms->count * sizeof *wider);
+    forms->at = wider; forms->room = room;
+  }
+  forms->at[forms->count++] = (struct mdk_fixed_element){
+      kind, followed ? mdk_form_text(1, followed) : 0, named ? mdk_form_text(1, named) : 0};
+}
+
+static void mdk_program_path_form(struct mdk_program_forms *forms, const char *elem,
+                                  long long length) {
+  struct mdk_element_form form;
+  mdk_element_resolve(elem, length, 0, &form);
+  mdk_program_form(forms, form.kind, form.has_followed ? form.followed : 0,
+                   form.has_named ? form.named : 0);
+}
+
+static struct mdk_fixed_element *mdk_fix_programs(long long grant) {
+  struct mdk_program_forms forms = {0, 0, 0};
+  for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2]) {
+    long long cell = ((const long long *)g)[1];
+    const char *text = (const char *)cell + 24;
+    long long length = ((const long long *)cell)[1];
+    char name[PATH_MAX], file[PATH_MAX];
+    if (length <= 0 || length >= PATH_MAX - 1 || memchr(text, 0, (size_t)length)) continue;
+    if ((length == 1 && text[0] == '*') || memchr(text, '/', (size_t)length)) {
+      mdk_program_path_form(&forms, text, length);
+      continue;
+    }
+    memcpy(name, text, (size_t)length);
+    name[length] = '\0';
+    if (name[length - 1] != '*') {
+      if (mdk_find_program(name, file))
+        mdk_program_path_form(&forms, file, (long long)strlen(file));
+      mdk_program_form(&forms, MDK_NAME_EXACT, 0, name);
+      continue;
+    }
+    char standard[256];
+    int fits;
+    const char *at = mdk_search_path(standard, sizeof standard);
+    while (mdk_search_next(&at, file, &fits))
+      if (fits && mdk_path_append(file, name))
+        mdk_program_path_form(&forms, file, (long long)strlen(file));
+    name[length - 1] = '\0';
+    mdk_program_form(&forms, MDK_NAME_PATTERN, 0, name);
+  }
+  mdk_program_form(&forms, -1, 0, 0);
+  return forms.at;
+}
+
+/* Whether some form admits the program file `canon`, or, when `canon` is NULL,
+ * the name `name` that leads to none. */
+static int mdk_program_admits(const struct mdk_fixed_element *forms, const char *canon,
+                              const char *name) {
+  for (const struct mdk_fixed_element *f = forms; f->kind >= 0; f++) {
+    if (f->kind == 0) return 1;
+    if (canon && f->kind < MDK_NAME_EXACT
+        && mdk_form_admits(f->kind, f->followed, f->named, canon, 0)) return 1;
+    if (!canon && f->kind == MDK_NAME_EXACT && strcmp(f->named, name) == 0) return 1;
+    if (!canon && f->kind == MDK_NAME_PATTERN && strncmp(name, f->named, strlen(f->named)) == 0)
+      return 1;
+  }
+  return 0;
+}
+
 /* The forms last taken for a few grants, and the count of host operations when
  * each was taken. */
 #define MDK_TAKEN_FORMS 8
 static struct {
   long long grant, operations;
+  int programs;
   struct mdk_fixed_element *forms;
 } mdk_taken_forms[MDK_TAKEN_FORMS];
 static int mdk_taken_next;
@@ -4272,20 +4397,23 @@ static pthread_mutex_t mdk_taken_lock = PTHREAD_MUTEX_INITIALIZER;
  * child process or the host.  A loop that enters a bound and performs nothing
  * keeps the forms its first entry took, which are older and so no wider than
  * the program was started with. */
-static struct mdk_fixed_element *mdk_bound_forms(long long grant) {
+static struct mdk_fixed_element *mdk_bound_forms(int kind, long long grant) {
+  int programs = kind == MDK_BOUND_EXEC;
   long long now = __atomic_load_n(&mdk_host_operations, __ATOMIC_RELAXED);
   struct mdk_fixed_element *forms = 0;
   pthread_mutex_lock(&mdk_taken_lock);
   for (int i = 0; i < MDK_TAKEN_FORMS && !forms; i++)
     if (mdk_taken_forms[i].forms && mdk_taken_forms[i].operations == now &&
+        mdk_taken_forms[i].programs == programs &&
         mdk_same_file_grant(mdk_taken_forms[i].grant, grant))
       forms = mdk_taken_forms[i].forms;
   pthread_mutex_unlock(&mdk_taken_lock);
   if (forms) return forms;
-  forms = mdk_fix_elements(grant);
+  forms = programs ? mdk_fix_programs(grant) : mdk_fix_elements(grant);
   pthread_mutex_lock(&mdk_taken_lock);
   mdk_taken_forms[mdk_taken_next].grant = grant;
   mdk_taken_forms[mdk_taken_next].operations = now;
+  mdk_taken_forms[mdk_taken_next].programs = programs;
   mdk_taken_forms[mdk_taken_next].forms = forms;
   mdk_taken_next = (mdk_taken_next + 1) % MDK_TAKEN_FORMS;
   pthread_mutex_unlock(&mdk_taken_lock);
@@ -4299,18 +4427,18 @@ struct mdk_file_bound *mdk_file_bound_checkpoint(void) {
 /* Whether entering the bound adds no restriction: it grants everything, or an
  * equal one is in force.  Emitted code asks before a call in tail position, which
  * stays a tail call when it does. */
-long long mdk_file_bound_active(long long write, long long grant) {
+long long mdk_file_bound_active(long long kind, long long grant) {
   if (grant == mdk_nil()) return 1;
   for (struct mdk_file_bound *b = mdk_file_bounds; b; b = b->parent)
-    if (b->write == (int)write && mdk_same_file_grant(b->grant, grant))
+    if (b->kind == (int)kind && mdk_same_file_grant(b->grant, grant))
       return 1;
   return 0;
 }
 
-int mdk_file_bound_push(struct mdk_file_bound *storage, int write, long long grant) {
-  if (mdk_file_bound_active(write, grant)) return 0;
-  *storage = (struct mdk_file_bound){write, grant, mdk_file_bounds,
-                                     mdk_bound_forms(grant)};
+int mdk_file_bound_push(struct mdk_file_bound *storage, int kind, long long grant) {
+  if (mdk_file_bound_active(kind, grant)) return 0;
+  *storage = (struct mdk_file_bound){kind, grant, mdk_file_bounds,
+                                     mdk_bound_forms(kind, grant)};
   mdk_file_bounds = storage;
   return 1;
 }
@@ -4348,9 +4476,9 @@ void mdk_recover_leave(struct mdk_recover_scope *scope) {
   mdk_active_recover = scope->previous;
 }
 
-long long mdk_with_file_bound(long long write, long long grant, long long thunk) {
+long long mdk_with_file_bound(long long kind, long long grant, long long thunk) {
   struct mdk_file_bound frame;
-  if (!mdk_file_bound_push(&frame, (int)write, grant))
+  if (!mdk_file_bound_push(&frame, (int)kind, grant))
     return __mdk_apply(thunk, 1, &mdk_file_bound_unit);
   long long result = __mdk_apply(thunk, 1, &mdk_file_bound_unit);
   mdk_file_bound_restore(frame.parent);
@@ -4363,7 +4491,7 @@ static long long mdk_confine_bounds(long long path, long long grant, int entry, 
     char canon[PATH_MAX];
     int ok = -1;
     for (struct mdk_file_bound *b = mdk_file_bounds; !refused && b; b = b->parent) {
-      if (b->write != write) continue;
+      if (b->kind != write) continue;
       if (ok < 0) ok = mdk_canon_path((const char *)path + 24, entry, canon);
       if (!ok || !mdk_file_bound_admits(b, canon, entry))
         refused = mdk_refusal(path, b->grant, ok);
@@ -4371,6 +4499,38 @@ static long long mdk_confine_bounds(long long path, long long grant, int entry, 
   }
   if (refused) mdk_performed_line("refused\n", 8);
   return refused;
+}
+
+/* A program is judged by the real file that would run, as a path is by its
+ * canonical form: a name with a `/` is a path, and one without is the file PATH
+ * gives for it.  The caller executes `file`, not the name, so that a second
+ * lookup cannot find another. */
+enum mdk_program_verdict mdk_program_judge(long long program, long long grant, char *file,
+                                           int *error, long long *refusal) {
+  int bounded = grant != mdk_nil();
+  for (struct mdk_file_bound *b = mdk_file_bounds; !bounded && b; b = b->parent)
+    bounded = b->kind == MDK_BOUND_EXEC;
+  if (!bounded) return MDK_PROGRAM_OPEN;
+  const char *name = (const char *)program + 24;
+  char found[PATH_MAX];
+  int resolved = 1, missing = 0;
+  if (strchr(name, '/')) resolved = mdk_canon_path(name, 0, file);
+  else if (mdk_find_program(name, found)) resolved = mdk_canon_path(found, 0, file);
+  else { missing = 1; *error = errno; }
+  const char *canon = missing ? 0 : file;
+  long long refused = 0;
+  if (grant != mdk_nil()
+      && !(resolved && mdk_program_admits(mdk_fix_programs(grant), canon, name)))
+    refused = grant;
+  for (struct mdk_file_bound *b = mdk_file_bounds; !refused && b; b = b->parent)
+    if (b->kind == MDK_BOUND_EXEC
+        && !(resolved && mdk_program_admits(b->fixed, canon, name))) refused = b->grant;
+  if (refused) {
+    mdk_performed_line("refused\n", 8);
+    *refusal = mdk_refusal(program, refused, resolved);
+    return MDK_PROGRAM_REFUSED;
+  }
+  return missing ? MDK_PROGRAM_MISSING : MDK_PROGRAM_JUDGED;
 }
 
 /* An Err text read from the host begins with a token: "TOKEN: message".  The
@@ -5550,24 +5710,48 @@ static pid_t mdk_cmd_spawn(const char *prog, char **argv, int out_fd, int err_fd
   return pid;
 }
 
+/* Ok (code, out, err), the value of a run that ended. */
+static long long mdk_cmd_ended(int code, long long out, long long err) {
+  long long *tup = (long long *)mdk_alloc(4 * 8);
+  tup[0] = MDK_TUPLE_TAG;
+  tup[1] = ((long long)code << 1) | 1;  /* tagged int */
+  tup[2] = out;
+  tup[3] = err;
+  return mdk_ok((long long)tup);
+}
+
 /* Starts the program named by the String prog_w with the Medaka List String
  * args, its stdout and stderr redirected to fresh temp files.  Returns 0 once
- * the child is running.  Otherwise stores in *err the Err value runCommand
- * reports and returns fork's errno, or -1 when mkstemp failed or a name holds
- * a NUL (EINVAL).  An exec failure is not reported here: the child writes
- * strerror to its captured stderr and exits 127, so it reads back as an
- * ordinary exit. */
-static int mdk_cmd_start(long long prog_w, long long args_w, mdk_cmd_child *c,
-                         long long *err) {
+ * the child is running.  Otherwise stores in *err the value runCommand reports
+ * and returns fork's errno, or -1 when mkstemp failed, a name holds a NUL
+ * (EINVAL), the authority refuses the program, or a confined name leads to no
+ * program (the value an exec failure gives, with no child made).  An exec
+ * failure is not reported here: the child writes strerror to its captured
+ * stderr and exits 127, so it reads back as an ordinary exit. */
+static int mdk_cmd_start(long long prog_w, long long args_w, long long grant,
+                         mdk_cmd_child *c, long long *err) {
   mdk_session_withheld("start a subprocess", MDK_SESSION_EXEC_INSTEAD);
   if (mdk_name_has_nul(prog_w) || mdk_names_have_nul(args_w)) {
     *err = mdk_err_errno(EINVAL);
     return -1;
   }
   const char *prog = (const char *)prog_w + 24;
+  char file[PATH_MAX];
+  int missing = 0;
+  long long refusal = 0;
+  switch (mdk_program_judge(prog_w, grant, file, &missing, &refusal)) {
+  case MDK_PROGRAM_OPEN: break;
+  case MDK_PROGRAM_JUDGED: prog = file; break;
+  case MDK_PROGRAM_MISSING:
+    *err = mdk_cmd_ended(127, mdk_str_cstr(""), mdk_str_cstr(strerror(missing)));
+    return -1;
+  case MDK_PROGRAM_REFUSED:
+    *err = mdk_err_token("ENOTCAPABLE", refusal);
+    return -1;
+  }
   int argc = 0;
   char **argv = mdk_list_to_argv(args_w, &argc);
-  argv[0] = (char *)prog;
+  argv[0] = (char *)prog_w + 24;
 
   strcpy(c->out_path, "/tmp/mdk_cmd_out_XXXXXX");
   strcpy(c->err_path, "/tmp/mdk_cmd_err_XXXXXX");
@@ -5618,12 +5802,7 @@ static long long mdk_cmd_finish(mdk_cmd_child *c, int wstatus) {
   long long stderr_s = mdk_read_temp(c->err_path);
   unlink(c->out_path); unlink(c->err_path);
 
-  long long *tup = (long long *)mdk_alloc(4 * 8);
-  tup[0] = MDK_TUPLE_TAG;
-  tup[1] = ((long long)code << 1) | 1;  /* tagged int */
-  tup[2] = stdout_s;
-  tup[3] = stderr_s;
-  return mdk_ok((long long)tup);
+  return mdk_cmd_ended(code, stdout_s, stderr_s);
 }
 
 /* The Err for a started child whose status waitpid could not deliver, failing
@@ -5642,14 +5821,14 @@ static pid_t mdk_cmd_waitpid(pid_t pid, int *wstatus, int flags) {
   return r;
 }
 
-long long mdk_run_command(long long prog_w, long long args_w) {
+long long mdk_run_command_granted(long long prog_w, long long args_w, long long grant) {
   mdk_performed_extern("runCommand", 1, prog_w);
   mdk_stdout_sync();
   struct sigaction old;
   mdk_cmd_sigchld_default(&old);
   mdk_cmd_child c;
   long long err = 0;
-  if (mdk_cmd_start(prog_w, args_w, &c, &err)) {
+  if (mdk_cmd_start(prog_w, args_w, grant, &c, &err)) {
     mdk_cmd_sigchld_restore(&old);
     return err;
   }
@@ -5659,6 +5838,12 @@ long long mdk_run_command(long long prog_w, long long args_w) {
   mdk_cmd_sigchld_restore(&old);
   if (r < 0) return mdk_cmd_wait_failed(&c, saved_errno);
   return mdk_cmd_finish(&c, wstatus);
+}
+
+/* The entries without a grant are what a compiler older than it calls: the seed,
+ * and a kept builder. */
+long long mdk_run_command(long long prog_w, long long args_w) {
+  return mdk_run_command_granted(prog_w, args_w, mdk_nil());
 }
 
 /* runCommandBatch : String -> Int -> List (List String)
@@ -5672,8 +5857,8 @@ long long mdk_run_command(long long prog_w, long long args_w) {
  *
  * Children are reaped by pid with WNOHANG, never with waitpid(-1), so a child
  * this call did not start keeps its exit status for whoever waits on it. */
-long long mdk_run_command_batch(long long prog_w, long long jobs_w,
-                                long long argvs_w) {
+long long mdk_run_command_batch_granted(long long prog_w, long long jobs_w,
+                                        long long argvs_w, long long grant) {
   mdk_performed_extern("runCommandBatch", 1, prog_w);
   mdk_stdout_sync();
   long long jobs = jobs_w >> 1;  /* tagged int */
@@ -5701,7 +5886,7 @@ long long mdk_run_command_batch(long long prog_w, long long jobs_w,
   while (next < n || running > 0) {
     while (running < jobs && next < n) {
       long long err = 0;
-      int failed = mdk_cmd_start(prog_w, rows[next], &kids[next], &err);
+      int failed = mdk_cmd_start(prog_w, rows[next], grant, &kids[next], &err);
       if (failed == EAGAIN && running > 0) break;
       if (failed) {
         kids[next].pid = 0;
@@ -5742,6 +5927,11 @@ long long mdk_run_command_batch(long long prog_w, long long jobs_w,
   long long acc = mdk_nil();
   for (long long k = n - 1; k >= 0; k--) acc = mdk_cons(res[k], acc);
   return acc;
+}
+
+long long mdk_run_command_batch(long long prog_w, long long jobs_w,
+                                long long argvs_w) {
+  return mdk_run_command_batch_granted(prog_w, jobs_w, argvs_w, mdk_nil());
 }
 
 /* executablePath : Unit -> String — absolute path of the running executable,
@@ -6703,6 +6893,32 @@ static long long mdk_err_port(void) {
   return mdk_err_token("EINVAL", mdk_str_cstr("not a port: write a number from 0 to 65535"));
 }
 
+/* A socket no started program inherits.  Linux makes it so in the call; where
+ * there is no such call, a child another thread starts between the two can
+ * still hold it. */
+#ifndef __linux__
+static int mdk_keep_from_children(int fd) {
+  if (fd >= 0) fcntl(fd, F_SETFD, FD_CLOEXEC);
+  return fd;
+}
+#endif
+
+static int mdk_open_socket(const struct addrinfo *ai) {
+#ifdef __linux__
+  return socket(ai->ai_family, ai->ai_socktype | SOCK_CLOEXEC, ai->ai_protocol);
+#else
+  return mdk_keep_from_children(socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol));
+#endif
+}
+
+static int mdk_accept(int listener) {
+#ifdef __linux__
+  return accept4(listener, NULL, NULL, SOCK_CLOEXEC);
+#else
+  return mdk_keep_from_children(accept(listener, NULL, NULL));
+#endif
+}
+
 /* netTcpConnect : host -> port -> Result String Int (connected fd). */
 long long mdk_net_tcp_connect(long long host_cell, long long port_tagged) {
   mdk_performed_extern("netTcpConnect", 1, host_cell);
@@ -6719,7 +6935,7 @@ long long mdk_net_tcp_connect(long long host_cell, long long port_tagged) {
   if (gai != 0) return mdk_err_gai(gai);
   int fd = -1, last = 0;
   for (ai = res; ai; ai = ai->ai_next) {
-    fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+    fd = mdk_open_socket(ai);
     if (fd < 0) { last = errno; continue; }
     if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0) break;
     last = errno; close(fd); fd = -1;
@@ -6746,7 +6962,7 @@ long long mdk_net_tcp_listen(long long addr_cell, long long port_tagged) {
   hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM; hints.ai_flags = AI_PASSIVE;
   int gai = getaddrinfo(addr[0] ? addr : NULL, port, &hints, &res);
   if (gai != 0) return mdk_err_gai(gai);
-  int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+  int fd = mdk_open_socket(res);
   if (fd < 0) { int e = errno; freeaddrinfo(res); return mdk_err_errno(e); }
   { int on = 1; setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on); }
   if (bind(fd, res->ai_addr, res->ai_addrlen) != 0 || listen(fd, 128) != 0) {
@@ -6777,7 +6993,7 @@ long long mdk_net_tcp_accept(long long lis_tagged) {
   mdk_performed_extern("netTcpAccept", 0);
   mdk_socket *s = mdk_socket_acquire(lis_tagged);
   if (!s) return mdk_err_errno(EBADF);
-  int c = accept(s->fd, NULL, NULL);
+  int c = mdk_accept(s->fd);
   int err = mdk_socket_release(s, c < 0 ? errno : 0);
   if (err) {
     if (c >= 0) close(c);
@@ -7269,7 +7485,7 @@ long long mdk_net_connect_start(long long host_cell, long long port_tagged) {
   if (gai != 0) return mdk_err_gai(gai);
   int fd = -1, last = 0;
   for (ai = res; ai; ai = ai->ai_next) {
-    fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+    fd = mdk_open_socket(ai);
     if (fd < 0) { last = errno; continue; }
     int flags = fcntl(fd, F_GETFL, 0);
     if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
@@ -7321,7 +7537,7 @@ long long mdk_net_try_accept(long long lis_tagged) {
   mdk_performed_extern("netTryAccept", 0);
   mdk_socket *s = mdk_socket_acquire(lis_tagged);
   if (!s) return mdk_err_errno(EBADF);
-  int c = accept(s->fd, NULL, NULL);
+  int c = mdk_accept(s->fd);
   int err = mdk_socket_release(s, c < 0 ? errno : 0);
   if (err) {
     if (c >= 0) close(c);
@@ -7909,7 +8125,7 @@ static int mdk_stream_bounds_admit(const char *canonical, long long grant,
                                    int writing) {
   if (!mdk_stream_grant_admits(canonical, grant)) return 0;
   for (struct mdk_file_bound *bound = mdk_file_bounds; bound; bound = bound->parent)
-    if (bound->write == writing && !mdk_file_bound_admits(bound, canonical, 0))
+    if (bound->kind == writing && !mdk_file_bound_admits(bound, canonical, 0))
       return 0;
   return 1;
 }
