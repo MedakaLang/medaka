@@ -68,7 +68,8 @@
 #   3. MIN-OF-K (K>=5) per measurement. Runner noise is ONE-SIDED — a scheduling
 #      stall can only make a run SLOWER, never spuriously faster — so the minimum
 #      over K samples converges on the true cost FROM ABOVE (same principle as
-#      PERF-RESULTS.md's "min-of-10, quiet machine").
+#      PERF-RESULTS.md's "min-of-10, quiet machine"). A row that still fails is
+#      measured a second time and graded on both sets (grade_time_twice, #2440).
 #
 #   4. A PER-STAGE FLOOR (TIME_FLOOR, 200ms). A stage whose absolute time at the
 #      LARGEST N is under the floor is too small to time reliably; its ratio is
@@ -1746,6 +1747,13 @@ esac
 # reads empty as OFF, so this is belt-and-braces. Keep both: the two halves fail open
 # independently.) `env -u` also strips an AMBIENT value from the caller's shell, which
 # is what stops a developer's exported MEDAKA_PERF_WASM from quietly re-pricing CI.
+min_per_stage() {
+  awk '
+      { if (!($1 in m) || $2 + 0 < m[$1] + 0) m[$1] = $2 }
+      END { for (st in m) printf "%s %s\n", st, m[st] }
+    '
+}
+
 stage_times_min() {
   fixture="$1"; k="$2"; wasm="${3:-0}"
   i=0
@@ -1759,10 +1767,37 @@ stage_times_min() {
         "$PROFILE" "$RUNTIME" "$CORE" "$fixture" 2>&1
     fi | awk '/^\[perf\] / { t = $3; gsub(/s$/, "", t); printf "%s %s\n", $2, t }'
     i=$((i+1))
-  done | awk '
-      { if (!($1 in m) || $2 + 0 < m[$1] + 0) m[$1] = $2 }
-      END { for (st in m) printf "%s %s\n", st, m[st] }
-    '
+  done | min_per_stage
+}
+
+# Record the samples on stdin in the "<stage> <seconds>" file $1. A file that already
+# holds samples keeps each stage's minimum over both sets.
+record_times() {
+  if [ -f "$1" ]; then
+    cat - "$1" | min_per_stage | sort > "$1.both"
+    mv "$1.both" "$1"
+  else
+    sort > "$1"
+  fi
+}
+
+# Run "$@", a function that measures through record_times and grades TIME rows. If a row
+# fails, undo the verdict and run it once more, which grades the minimum over both sets
+# (#2440): noise only adds time, so a second set moves every size toward its true cost,
+# and a stage that is really superlinear fails again. The verdict goes to $time_lines,
+# with the first grading's failing lines above it. Call directly, never in a subshell.
+grade_time_twice() {
+  fail0="$fail"; known0="$known"; graded0="$backend_graded"
+  time_bad=0; time_lines=""
+  "$@"
+  [ "$fail" -ne "$fail0" ] || [ "$time_bad" = "1" ] || return 0
+  first_failures="$(printf '%s\n' "$time_lines" | grep -E '\*\*|NO MEASUREMENT')"
+  fail="$fail0"; known="$known0"; backend_graded="$graded0"
+  time_bad=0; time_lines=""
+  "$@"
+  time_lines="           time: failed on min-of-${PERF_K}, so measured again and graded on both sets. First grading:
+$(printf '%s\n' "$first_failures" | sed 's/^ */             was: /')
+${time_lines}"
 }
 
 # Same, but through the MULTI-MODULE driver. Args: <entry.mdk> <root> <k>.
@@ -1774,10 +1809,7 @@ stage_times_min_modules() {
       "$PROFILE_MODULES" "$RUNTIME" "$CORE" "$entry" "$root" 2>&1 \
       | awk '/^\[perf\] / { t = $3; gsub(/s$/, "", t); printf "%s %s\n", $2, t }'
     i=$((i+1))
-  done | awk '
-      { if (!($1 in m) || $2 + 0 < m[$1] + 0) m[$1] = $2 }
-      END { for (st in m) printf "%s %s\n", st, m[st] }
-    '
+  done | min_per_stage
 }
 
 # ── OP-COUNT sampling (issue #884) ───────────────────────────────────────────
@@ -3111,9 +3143,9 @@ grade_wasm_row() {
       [ -f "$wf2" ] || "gen_$shape" "$wn2" "$wf2"
       [ -f "$wf3" ] || "gen_$shape" "$wn3" "$wf3"
       WW1="$WORK/${shape}_w1"; WW2="$WORK/${shape}_w2"; WW3="$WORK/${shape}_w3"
-      stage_times_min "$wf1" "$PERF_K" 1 | sort > "$WW1"
-      stage_times_min "$wf2" "$PERF_K" 1 | sort > "$WW2"
-      stage_times_min "$wf3" "$PERF_K" 1 | sort > "$WW3"
+      stage_times_min "$wf1" "$PERF_K" 1 | record_times "$WW1"
+      stage_times_min "$wf2" "$PERF_K" 1 | record_times "$WW2"
+      stage_times_min "$wf3" "$PERF_K" 1 | record_times "$WW3"
       grade_time_stage "$shape" wasm-emit \
         "$(awk '$1=="wasm-emit"{print $2}' "$WW1")" \
         "$(awk '$1=="wasm-emit"{print $2}' "$WW2")" \
@@ -3121,6 +3153,22 @@ grade_wasm_row() {
         "$wn1" "$wn2" "$wn3"
       ;;
   esac
+}
+
+# Measure and grade the loop's current shape: every TIME stage, then its wasm row. Reads
+# the loop's $shape, $f1..$f3, $n1..$n3, $main_wasm and $TF1..$TF3.
+time_shape() {
+  stage_times_min "$f1" "$PERF_K" "$main_wasm" | record_times "$TF1"
+  stage_times_min "$f2" "$PERF_K" "$main_wasm" | record_times "$TF2"
+  stage_times_min "$f3" "$PERF_K" "$main_wasm" | record_times "$TF3"
+  for st in $TIME_STAGES; do
+    grade_time_stage "$shape" "$st" \
+      "$(awk -v s="$st" '$1==s{print $2}' "$TF1")" \
+      "$(awk -v s="$st" '$1==s{print $2}' "$TF2")" \
+      "$(awk -v s="$st" '$1==s{print $2}' "$TF3")" \
+      "$n1" "$n2" "$n3"
+  done
+  grade_wasm_row "$shape" "$n1" "$n2" "$n3"
 }
 
 printf '%-10s %8s %10s %10s %10s  %6s %6s  %s\n' \
@@ -3430,17 +3478,7 @@ for shape in $SHAPES; do
       xref)  [ "$XREF_N" = "$XREF_WASM_N" ] && main_wasm=1 || main_wasm=0 ;;
       *)     main_wasm=0 ;;
     esac
-    stage_times_min "$f1" "$PERF_K" "$main_wasm" | sort > "$TF1"
-    stage_times_min "$f2" "$PERF_K" "$main_wasm" | sort > "$TF2"
-    stage_times_min "$f3" "$PERF_K" "$main_wasm" | sort > "$TF3"
-    for st in $TIME_STAGES; do
-      grade_time_stage "$shape" "$st" \
-        "$(awk -v s="$st" '$1==s{print $2}' "$TF1")" \
-        "$(awk -v s="$st" '$1==s{print $2}' "$TF2")" \
-        "$(awk -v s="$st" '$1==s{print $2}' "$TF3")" \
-        "$n1" "$n2" "$n3"
-    done
-    grade_wasm_row "$shape" "$n1" "$n2" "$n3"
+    grade_time_twice time_shape
     fi
     ;;
   esac
@@ -4179,6 +4217,97 @@ gen_modules "$mn3" "$md3" "$MOD_K"
 # So BOTH the dead-instrument arms of this row are observed: a silent profiler
 # lands on NEGATIVE, a junk-emitting one lands here.
 
+# Grade the `modules` shape's typecheck TIME from $mt1/$mt2/$mt3, printing its rows.
+grade_modules_time() {
+  if [ -z "$mt1" ] || [ -z "$mt2" ] || [ -z "$mt3" ]; then
+    echo "           time typecheck: NO MEASUREMENT from the profiler (harness bug)"
+    fail=$((fail+1))
+  else
+    # ⚠️ A LEDGERED STAGE MAY NOT SKIP — same contract as grade_time_stage: dropping under
+    # the floor is not an absence of signal for a KNOWN_SLOW_TIME row, it IS the signal
+    # that the stage got too fast to measure, which is what "fixed" looks like.
+    mledger=0
+    is_known_time "modules:typecheck" && mledger=1
+    below="$(awk -v v="$mt3" -v f="$TIME_FLOOR" 'BEGIN{print (v + 0 < f + 0) ? 1 : 0}')"
+    if [ "$below" = "1" ] && [ "$mledger" = "1" ]; then
+      ms3="$(awk -v v="$mt3" 'BEGIN{printf "%.0f", v*1000}')"
+      fail=$((fail+1))
+      printf '           time typecheck: ** PROMOTE: now under the time floor ** %s ms at N=%s\n' "$ms3" "$mn3"
+      printf '           Remove "modules:typecheck" from KNOWN_SLOW_TIME — this arm can no longer see the bug.\n'
+    elif [ "$below" = "1" ]; then
+      ms3="$(awk -v v="$mt3" 'BEGIN{printf "%.0f", v*1000}')"
+      msf="$(awk -v f="$TIME_FLOOR" 'BEGIN{printf "%.0f", f*1000}')"
+      # ⚠️ NOT "(linear since #154 PR-C)", which is what this line used to assert: the Ir
+      # arm measures a live quadratic term here (stage_ir_scaling's `modules:typecheck`
+      # KNOWN_SLOW row).  Below the floor this arm declines to grade; it does not certify.
+      printf '           time typecheck: SKIP — too small to time-gate: %s ms at N=%s < %s ms floor (NOT a linearity claim — see stage_ir_scaling modules:typecheck)\n' "$ms3" "$mn3" "$msf"
+    else
+      mtr1="$(awk -v a="$mt1" -v b="$mt2" 'BEGIN{printf "%.2f", b/a}')"
+      mtr2="$(awk -v a="$mt2" -v b="$mt3" 'BEGIN{printf "%.2f", b/a}')"
+      # 🚨 THE FAILURE TEXT MUST NAME THE CLAUSE THAT FIRED.  It used to print
+      # "(> ${THRESH}x)" unconditionally, so #1879 — which failed on the CLIMBING
+      # clause at r1≈2.1 r2≈2.67, comfortably BELOW 3.0 — was told it had exceeded
+      # 3.0x.  Anyone reading that line went looking for a 3x regression that did not
+      # exist.  Same disjunction, same two clauses, as the ALLOC arm above.
+      tverdict="$(awk -v r1="$mtr1" -v r2="$mtr2" -v th="$THRESH" -v cr="$PERF_CLIMB_R" -v cm="$PERF_CLIMB_MIN" 'BEGIN{
+        climbing = (r2 > r1 * cr && r2 > cm)
+        bad = (r2 > th || climbing)
+        printf "%d %s", bad, ((r2 > th) ? "threshold" : (climbing ? "climbing" : "-"))
+      }')"
+      tbad="$(echo "$tverdict" | cut -d' ' -f1)"
+      twhy="$(echo "$tverdict" | cut -d' ' -f2)"
+      tclause="$(clause_of "$twhy")"
+      if [ "$mledger" = "1" ]; then
+        # `:-` under `set -u` (:109) — an unset ceiling would kill the gate mid-run with
+        # exit 2, which run_gates.sh reads as a skip candidate. Same hazard, same guard,
+        # as grade_time_stage's ledger arm.
+        eval "mtceil=\${KNOWN_TCEIL_modules_typecheck:-}"
+        eval "mtfixed=\${KNOWN_TFIXED_modules_typecheck:-}"
+        if [ -z "$mtceil" ] || [ -z "$mtfixed" ]; then
+          fail=$((fail+1))
+          printf '           time typecheck: ** MALFORMED LEDGER ROW ** no KNOWN_TCEIL_modules_typecheck / KNOWN_TFIXED_modules_typecheck pair.\n'
+          printf '           A ledger row without both halves cannot drain itself — that is a skip-list, not a pin.\n'
+        elif [ "$(awk -v r="$mtr2" -v c="$mtceil" 'BEGIN{print (r > c) ? 1 : 0}')" = "1" ]; then
+          fail=$((fail+1))
+          printf '           time typecheck: ** KNOWN-SLOW, AND GOT WORSE ** r1=%s r2=%s (ceiling %s, N=%s->%s->%s)\n' \
+            "$mtr1" "$mtr2" "$mtceil" "$mn1" "$mn2" "$mn3"
+        elif [ "$(awk -v r="$mtr2" -v f="$mtfixed" 'BEGIN{print (r < f) ? 1 : 0}')" = "1" ]; then
+          fail=$((fail+1))
+          printf '           time typecheck: ** PROMOTE: now scales LINEARLY ** r2=%s (< %s, N=%s->%s->%s)\n' \
+            "$mtr2" "$mtfixed" "$mn1" "$mn2" "$mn3"
+          printf '           Remove "modules:typecheck" from KNOWN_SLOW_TIME — the bug is FIXED.\n'
+        else
+          known=$((known+1))
+          printf '           time typecheck: known-slow (TIME) r1=%s r2=%s N=%s->%s->%s — ledgered (#1879), alloc is blind to it\n' \
+            "$mtr1" "$mtr2" "$mn1" "$mn2" "$mn3"
+        fi
+      elif [ "$tbad" = "1" ]; then
+        fail=$((fail+1))
+        printf '           time typecheck: ** SUPERLINEAR (TIME) ** %ss -> %ss -> %ss  r1=%s r2=%s (%s)\n' \
+          "$mt1" "$mt2" "$mt3" "$mtr1" "$mtr2" "$tclause"
+      else
+        printf '           time typecheck: ok  %ss -> %ss -> %ss  r1=%s r2=%s (min-of-%s, heap pinned)\n' \
+          "$mt1" "$mt2" "$mt3" "$mtr1" "$mtr2" "$PERF_K"
+      fi
+    fi
+  fi
+}
+
+# Measure and grade it, for grade_time_twice. typecheck is the one stage worth a TIME row
+# here: load/mark/desugar scale linearly and sit under the floor at these N.
+time_modules() {
+  MT1="$WORK/modules_t1"; MT2="$WORK/modules_t2"; MT3="$WORK/modules_t3"
+  stage_times_min_modules "$md1/entry.mdk" "$md1" "$PERF_K" | record_times "$MT1"
+  stage_times_min_modules "$md2/entry.mdk" "$md2" "$PERF_K" | record_times "$MT2"
+  stage_times_min_modules "$md3/entry.mdk" "$md3" "$PERF_K" | record_times "$MT3"
+  mt1="$(awk '$1=="typecheck"{print $2}' "$MT1")"
+  mt2="$(awk '$1=="typecheck"{print $2}' "$MT2")"
+  mt3="$(awk '$1=="typecheck"{print $2}' "$MT3")"
+  # A redirect, not a pipe or $(...): the grading must run in this shell to count.
+  grade_modules_time > "$WORK/modules_rows"
+  time_lines="$(cat "$WORK/modules_rows")"
+}
+
 if want modules; then   # PERF_ONLY unit: modules
 # Own baseline: this driver's fixed prelude cost differs from the single-file one.
 MBASE_DIR="$WORK/modules_base"; mkdir -p "$MBASE_DIR"
@@ -4196,17 +4325,6 @@ case "$MBASE_ALLOC$ma1$ma2$ma3" in
     echo "FAIL modules: profiler produced no allocation figure (harness bug)"
     fail=$((fail+1)) ;;
   *)
-    # typecheck-stage TIME, min-of-K, heap pinned (rule 2/3). The other stages
-    # (load/mark/desugar) scale linearly and sit under the 200ms floor at these N,
-    # so typecheck is the one time signal worth grading — and the one the ledger
-    # names.
-    mt1=""; mt2=""; mt3=""
-    if [ "$TIME_ARM" = "1" ]; then
-    mt1="$(stage_times_min_modules "$md1/entry.mdk" "$md1" "$PERF_K" | awk '$1=="typecheck"{print $2}')"
-    mt2="$(stage_times_min_modules "$md2/entry.mdk" "$md2" "$PERF_K" | awk '$1=="typecheck"{print $2}')"
-    mt3="$(stage_times_min_modules "$md3/entry.mdk" "$md3" "$PERF_K" | awk '$1=="typecheck"{print $2}')"
-    fi
-
     mnet1="$(awk -v a="$ma1" -v b="$MBASE_ALLOC" 'BEGIN{printf "%.1f", a-b}')"
     mnet2="$(awk -v a="$ma2" -v b="$MBASE_ALLOC" 'BEGIN{printf "%.1f", a-b}')"
     mnet3="$(awk -v a="$ma3" -v b="$MBASE_ALLOC" 'BEGIN{printf "%.1f", a-b}')"
@@ -4320,77 +4438,9 @@ case "$MBASE_ALLOC$ma1$ma2$ma3" in
     # by raising THRESH or flooring the stage out.
     if [ "$TIME_ARM" != "1" ]; then
       echo "           time typecheck: (TIME arm off — nightly grades it, see TIME_ARM; stage_ir_scaling grades modules:typecheck in instructions)"
-    elif [ -z "$mt1" ] || [ -z "$mt2" ] || [ -z "$mt3" ]; then
-      echo "           time typecheck: NO MEASUREMENT from the profiler (harness bug)"
-      fail=$((fail+1))
     else
-      # ⚠️ A LEDGERED STAGE MAY NOT SKIP — same contract as grade_time_stage: dropping under
-      # the floor is not an absence of signal for a KNOWN_SLOW_TIME row, it IS the signal
-      # that the stage got too fast to measure, which is what "fixed" looks like.
-      mledger=0
-      is_known_time "modules:typecheck" && mledger=1
-      below="$(awk -v v="$mt3" -v f="$TIME_FLOOR" 'BEGIN{print (v + 0 < f + 0) ? 1 : 0}')"
-      if [ "$below" = "1" ] && [ "$mledger" = "1" ]; then
-        ms3="$(awk -v v="$mt3" 'BEGIN{printf "%.0f", v*1000}')"
-        fail=$((fail+1))
-        printf '           time typecheck: ** PROMOTE: now under the time floor ** %s ms at N=%s\n' "$ms3" "$mn3"
-        printf '           Remove "modules:typecheck" from KNOWN_SLOW_TIME — this arm can no longer see the bug.\n'
-      elif [ "$below" = "1" ]; then
-        ms3="$(awk -v v="$mt3" 'BEGIN{printf "%.0f", v*1000}')"
-        msf="$(awk -v f="$TIME_FLOOR" 'BEGIN{printf "%.0f", f*1000}')"
-        # ⚠️ NOT "(linear since #154 PR-C)", which is what this line used to assert: the Ir
-        # arm measures a live quadratic term here (stage_ir_scaling's `modules:typecheck`
-        # KNOWN_SLOW row).  Below the floor this arm declines to grade; it does not certify.
-        printf '           time typecheck: SKIP — too small to time-gate: %s ms at N=%s < %s ms floor (NOT a linearity claim — see stage_ir_scaling modules:typecheck)\n' "$ms3" "$mn3" "$msf"
-      else
-        mtr1="$(awk -v a="$mt1" -v b="$mt2" 'BEGIN{printf "%.2f", b/a}')"
-        mtr2="$(awk -v a="$mt2" -v b="$mt3" 'BEGIN{printf "%.2f", b/a}')"
-        # 🚨 THE FAILURE TEXT MUST NAME THE CLAUSE THAT FIRED.  It used to print
-        # "(> ${THRESH}x)" unconditionally, so #1879 — which failed on the CLIMBING
-        # clause at r1≈2.1 r2≈2.67, comfortably BELOW 3.0 — was told it had exceeded
-        # 3.0x.  Anyone reading that line went looking for a 3x regression that did not
-        # exist.  Same disjunction, same two clauses, as the ALLOC arm above.
-        tverdict="$(awk -v r1="$mtr1" -v r2="$mtr2" -v th="$THRESH" -v cr="$PERF_CLIMB_R" -v cm="$PERF_CLIMB_MIN" 'BEGIN{
-          climbing = (r2 > r1 * cr && r2 > cm)
-          bad = (r2 > th || climbing)
-          printf "%d %s", bad, ((r2 > th) ? "threshold" : (climbing ? "climbing" : "-"))
-        }')"
-        tbad="$(echo "$tverdict" | cut -d' ' -f1)"
-        twhy="$(echo "$tverdict" | cut -d' ' -f2)"
-        tclause="$(clause_of "$twhy")"
-        if [ "$mledger" = "1" ]; then
-          # `:-` under `set -u` (:109) — an unset ceiling would kill the gate mid-run with
-          # exit 2, which run_gates.sh reads as a skip candidate. Same hazard, same guard,
-          # as grade_time_stage's ledger arm.
-          eval "mtceil=\${KNOWN_TCEIL_modules_typecheck:-}"
-          eval "mtfixed=\${KNOWN_TFIXED_modules_typecheck:-}"
-          if [ -z "$mtceil" ] || [ -z "$mtfixed" ]; then
-            fail=$((fail+1))
-            printf '           time typecheck: ** MALFORMED LEDGER ROW ** no KNOWN_TCEIL_modules_typecheck / KNOWN_TFIXED_modules_typecheck pair.\n'
-            printf '           A ledger row without both halves cannot drain itself — that is a skip-list, not a pin.\n'
-          elif [ "$(awk -v r="$mtr2" -v c="$mtceil" 'BEGIN{print (r > c) ? 1 : 0}')" = "1" ]; then
-            fail=$((fail+1))
-            printf '           time typecheck: ** KNOWN-SLOW, AND GOT WORSE ** r1=%s r2=%s (ceiling %s, N=%s->%s->%s)\n' \
-              "$mtr1" "$mtr2" "$mtceil" "$mn1" "$mn2" "$mn3"
-          elif [ "$(awk -v r="$mtr2" -v f="$mtfixed" 'BEGIN{print (r < f) ? 1 : 0}')" = "1" ]; then
-            fail=$((fail+1))
-            printf '           time typecheck: ** PROMOTE: now scales LINEARLY ** r2=%s (< %s, N=%s->%s->%s)\n' \
-              "$mtr2" "$mtfixed" "$mn1" "$mn2" "$mn3"
-            printf '           Remove "modules:typecheck" from KNOWN_SLOW_TIME — the bug is FIXED.\n'
-          else
-            known=$((known+1))
-            printf '           time typecheck: known-slow (TIME) r1=%s r2=%s N=%s->%s->%s — ledgered (#1879), alloc is blind to it\n' \
-              "$mtr1" "$mtr2" "$mn1" "$mn2" "$mn3"
-          fi
-        elif [ "$tbad" = "1" ]; then
-          fail=$((fail+1))
-          printf '           time typecheck: ** SUPERLINEAR (TIME) ** %ss -> %ss -> %ss  r1=%s r2=%s (%s)\n' \
-            "$mt1" "$mt2" "$mt3" "$mtr1" "$mtr2" "$tclause"
-        else
-          printf '           time typecheck: ok  %ss -> %ss -> %ss  r1=%s r2=%s (min-of-%s, heap pinned)\n' \
-            "$mt1" "$mt2" "$mt3" "$mtr1" "$mtr2" "$PERF_K"
-        fi
-      fi
+      grade_time_twice time_modules
+      printf '%s\n' "$time_lines"
     fi ;;
 esac
 

@@ -46,3 +46,15 @@ _link_rows() {
     /^link = "/ { if (r != "") print r, $2 }
   ' "$ROOT/test/gates.toml" 2>/dev/null
 }
+
+# `_oracle_rows()`: one line per gate that names oracles, "<repo-relative run path>
+# <oracle> <oracle> ...", from the registry's `oracles` field.
+_oracle_rows() {
+  awk -F'"' '
+    function flush() { if (r != "" && o != "") print r o; r=""; o="" }
+    /^\[\[/ { flush() }
+    /^run = "/  { r = $2 }
+    /^oracles = \[/ { for (i = 2; i <= NF; i += 2) o = o " " $i }
+    END { flush() }
+  ' "$ROOT/test/gates.toml" 2>/dev/null
+}
