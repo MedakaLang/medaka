@@ -1343,6 +1343,28 @@ f n = match top
 main = f 4
 """)
 
+-- `top` is on the same cycle, but its field is `helper`'s name: its initialiser
+-- runs nothing, so the initialisation order asks nothing of where it stands.
+test "R8 source: a top-level value on a cycle that holds a function's name is read through" =
+  expectCase
+    "(CDecision (CVar \"top\" AGlobal) ((arm (PCon \"Box\" (PVar \"g\")) () (CApp (CVar \"g\" AGlobal) ((CVar \"n\" AGlobal)) CallDynamic true))) (CTSwitch ((CTBranch (HCon \"Box\" 1) (CTLeaf 0))) CTFail))"
+    "(CBlock (CSExpr (CApp (CVar \"helper\" AGlobal) ((CVar \"n\" AGlobal)) CallDynamic true)))"
+    "12"
+    (passCase
+      simplify
+      "f"
+      """
+data Box = Box (Int -> Int)
+helper : Int -> Int
+helper x = if x > 100 then f 0 else x * 3
+top : Box
+top = Box helper
+f : Int -> Int
+f n = match top
+  Box g => g n
+main = f 4
+""")
+
 -- A method reaches every impl entry of it, in any module: `top` reaches `f`
 -- through `tri`'s entry, and `f` reads `top`.
 test "R8 source: a top-level value on a cycle through a method is not read through" =

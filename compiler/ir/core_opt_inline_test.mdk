@@ -16,7 +16,7 @@ import ir.core_ir.{
   CArm(..), CBind(..), CClause(..), CExpr(..), CProgram(..), CTree(..),
   CallMode(..), CallSite(..), FailSite(..), mkApp, noDeclFacts
 }
-import ir.core_walk.{foldExpr}
+import ir.core_walk.{foldExpr, readsFallthrough}
 import ir.core_ir_lower.{
   lowerProgramEmitChecked, noInlineFnNames, wholeProgramConfig
 }
@@ -30,7 +30,6 @@ import ir.core_opt_inline.{
   fallsThrough,
   inlineCallsFor,
   inlineSmallCalls,
-  readsFallthrough,
   settledByLiterals,
   skipOtherwise,
 }
@@ -373,6 +372,8 @@ shiftWith body = Callee {
   ceFallsThrough = readsFallthrough body,
   ceEntry = False,
   ceRaises = False,
+  ceForwards = False,
+  ceUnwraps = False,
 }
 
 intRows : Option BinderTypeTable
