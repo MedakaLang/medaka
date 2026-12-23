@@ -154,6 +154,9 @@ static const char refused_name[] = "an environment variable's name is empty or h
 static const char refused_twice[] = "the environment names a variable twice";
 static const char refused_loader[] = "the environment gives the child a variable that loads code into it (`LD_*`, `DYLD_*` or `GCONV_PATH`), with a value this program does not have itself";
 static const char refused_memory[] = "out of memory";
+static const char refused_profile[] = "the launch thread could not take the run's kernel profile";
+/* The hook alone must not extract the runtime's archive member. */
+extern int mdk_confine_thread(void) __attribute__((weak));
 
 /* Whether a variable makes a program run code from a library it did not choose.
    The dynamic loader reads `LD_*` on Linux and `DYLD_*` on macOS, and glibc's
@@ -673,6 +676,7 @@ static void *submission_worker(void *unused) {
       if (!atomic_compare_exchange_strong_explicit(&q->phase, &expected, SUBMISSION_WORKING,
                                                     memory_order_acquire, memory_order_relaxed)) continue;
       const char *refused = snapshot_submission(i);
+      if (!refused && mdk_confine_thread && !mdk_confine_thread()) refused = refused_profile;
       if (refused) q->launch.failure = (MdkProcessError){0, 0, refused};
       else GC_do_blocking(construct_native, &q->launch);
       atomic_store_explicit(&q->phase, SUBMISSION_DONE, memory_order_release);
