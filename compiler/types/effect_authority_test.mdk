@@ -3517,3 +3517,53 @@ test "a row that does not state what the step or its callback performs is refuse
           bad _ = make (_ => lookup "HOME") "cfg/a"
           """),
   ]
+
+-- Two steps joined at one index, whose closed row the declared result writes out.
+stepPairs : String
+stepPairs =
+  steps
+    ++ """
+      paired : Step e -> Step d -> Step (e | d)
+      paired (Step f) (Step g) = Step (_ => f () + g ())
+      """
+
+test "a join's every row variable that covers a callback keeps its atoms" = expectAll
+  [
+    accepts
+      (stepPairs
+        ++ """
+          ok : Unit -> <Store "cfg/a"> Step <Store "cfg/a">
+          ok _ = paired (Step (_ => 1)) (make (_ => load "cfg/a") "cfg/a")
+          """),
+    accepts
+      (stepPairs
+        ++ """
+          ok : Unit -> <Store "cfg/a"> Step <Store "cfg/a">
+          ok _ = paired (make (_ => load "cfg/a") "cfg/a") (Step (_ => 1))
+          """),
+    accepts
+      (stepPairs
+        ++ """
+          ok : Unit -> <Store "cfg/a"> Step <Store "cfg/a">
+          ok _ = paired (make (_ => load "cfg/a") "cfg/a") (make (_ => load "cfg/a") "cfg/a")
+          """),
+    -- the second step's callback loads when the step is made
+    diagnosed
+      (stepPairs
+        ++ """
+          bad : Unit -> Step <Store "cfg/a">
+          bad _ = paired (Step (_ => 1)) (make (_ => load "cfg/a") "cfg/a")
+          """),
+    diagnosed
+      (stepPairs
+        ++ """
+          bad : Unit -> <Store "cfg/a"> Step <Store "cfg/a">
+          bad _ = paired (Step (_ => 1)) (make (_ => load "etc/x") "cfg/a")
+          """),
+    diagnosed
+      (stepPairs
+        ++ """
+          bad : Unit -> <Store "cfg/a"> Step <Store "cfg/a">
+          bad _ = paired (Step (_ => lookup "HOME")) (make (_ => load "cfg/a") "cfg/a")
+          """),
+  ]

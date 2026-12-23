@@ -973,11 +973,12 @@ twice n = n + n
       ]
       match ran
         Err e => fail e
-        Ok (code, out, err) => expectAll [
-          expectEqual 1 code,
+        Ok (1, out, err) => expectAll [
           expectTextContainsAll ["d.mdk:1", "type mismatch"] (out ++ err),
           expectFalse (contains "medaka_build_" (out ++ err)),
         ]
+        Ok (code, out, err) =>
+          fail "expected exit 1, got \{display code}: \{out}\{err}"
 
 test "native probe: a relative TMPDIR puts no scratch path in a diagnostic" =
   withScratchDir relativeScratchRow
