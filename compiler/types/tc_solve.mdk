@@ -1541,7 +1541,7 @@ givenRulesOut mctx rigidIds iface args scope row =
           True
           (vectorUnifies mctx rigidIds args vector)
           (headsUnifier mctx.mcGraph rigidIds args (freshRowHeads mctx row)))
-  anyList outside (ifaceVectorsAt mctx iface scope)
+  anyList outside (ifaceVectorsAt mctx iface args scope)
 
 -- Whether the goal can still be instantiated to a predicate in scope.
 export
@@ -1554,7 +1554,7 @@ givenReachable : ModuleCtx ->
 givenReachable mctx rigidIds iface args scope =
   anyList
     (vector => vectorUnifies mctx rigidIds args vector (Ref []))
-    (ifaceVectorsAt mctx iface scope)
+    (ifaceVectorsAt mctx iface args scope)
 
 -- Whether [args] and the vector of a predicate in scope unify under [scratch], the
 -- variables in [rigidIds] and the declared ones of the vector held rigid.

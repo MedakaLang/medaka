@@ -893,7 +893,9 @@ exactly one candidate remains, and no predicate in scope at `π` is another type
 `π` could have (a given of `C`, its own variables rigid, that unifies with `π` and
 no longer does once `π` takes that head; a given whose every variable is absent from
 its declaration's type, the `Sz a` of `Sz a => Int -> Int`, is no type `π` can have,
-since nothing in the body has type `a`), `π` is unified with a fresh instance of
+since nothing in the body has type `a`; nor is one that names a variable only the
+scheme of a generalized local has, since what that local's body left open is the
+enclosing boundary's, `test/dict_fixtures/determine-closed-local-context.mdk`), `π` is unified with a fresh instance of
 its head, the fresh variables minted at the
 group's own level so that a goal variable unified with one still generalizes.
 Otherwise nothing is committed. So under `f : Pick Int b => b -> String` the goal
@@ -1381,6 +1383,12 @@ tracked as #1082, gated on this clause).
   `test/dict_fixtures/g5-intermediate-type.mdk`). A use that leaves such a variable
   undetermined is ambiguous at the use
   (`test/dict_fixtures/g5-omitted-param-use-ambiguous.mdk`).
+
+  A goal enters the context with all its positions. Its projection onto the first
+  one (`J b` for `J b Bool c`), which the boundary poses to judge the receiver on its
+  own, is no goal of the context: a use would need a dictionary for it that several
+  instances can supply, or whose superinterfaces cannot be read
+  (`test/dict_fixtures/g5-intermediate-type-whole-goal.mdk`).
 
   The rule is one for a top-level group, a local binding and a group of mutually
   recursive locals (`test/dict_fixtures/g5-omitted-param-recursive-group.mdk`).
