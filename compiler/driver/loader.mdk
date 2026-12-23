@@ -458,6 +458,12 @@ export
 textEntry : String
 textEntry = "<source>"
 
+-- The path of a file the user typed: a file named `<source>` is spelled so that
+-- the load does not read it as `textEntry`.
+export
+typedFile : String -> String
+typedFile path = if path == textEntry then "./\{path}" else path
+
 -- The directory the entry [entry] is found from, or `None` for `textEntry`,
 -- which has none.  An entry with no directory is admitted under the stdlib
 -- root, the last root of its load, and its imports resolve there; it reads no
@@ -3296,8 +3302,21 @@ walkJudged parseFn read typed roots =
     Err e => JudgedWalk { jwJudged = judged, jwWalked = Err e }
     Ok (entry, graph) => JudgedWalk {
       jwJudged = judged,
-      jwWalked = walkGraph parseFn read roots entry graph,
+      jwWalked = match namelessFault entry
+        Some e => Err e
+        None => walkGraph parseFn read roots entry graph,
     }
+
+-- The fault of an entry file named `.mdk`: the module it would be has no name.
+export
+namelessFault : String -> Option LoadError
+namelessFault entry =
+  if baseOf entry == ".mdk" then
+    Some
+      (LoadMsg
+        "\{entry}: a source file needs a name before `.mdk`; rename it, for example to `main.mdk`")
+  else
+    None
 
 walkGraph : ModuleParser ->
   (String -> <FileRead> Option String) ->

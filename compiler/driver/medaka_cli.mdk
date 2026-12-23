@@ -131,9 +131,9 @@ import frontend.resolve.{TrustClasses}
 import tools.target_parse.{parsedTarget, parseTargetResult}
 import driver.loader.{
   loadProgramFilesLocatedE, loadProgramFilesUsing, readSourceE, readVerbTarget,
-  targetSearchRoots, sourceNotUtf8Message, dropPathTriple, modIdToPath,
-  findProjectRoot, foreignFiles, projectTrust, heldTrust, stdlibOwnership,
-  EntryTrust
+  typedFile, targetSearchRoots, sourceNotUtf8Message, dropPathTriple,
+  modIdToPath, findProjectRoot, foreignFiles, projectTrust, heldTrust,
+  stdlibOwnership, EntryTrust
 }
 import driver.front_gate.{
   GateAsk(..),
@@ -710,7 +710,8 @@ runCheckCmd argv =
     [target] if not jsonMode
       && isOk (listDir target) => runCheckManyTargets manyFlags [target]
     _ :: _ :: _ if not jsonMode => runCheckManyTargets manyFlags a.positionals
-    [target] =>
+    [typed] =>
+      let target = typedFile typed
       perfArm perfT0
       let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
       let stdlibDir = root ++ "/stdlib"
@@ -2228,7 +2229,7 @@ finishBuildArgs : List String ->
   Result String (String, Option String, BuildTarget)
 finishBuildArgs [] _ _ =
   Err "usage: medaka build [--target <profile>] <file.mdk> [-o <out>]"
-finishBuildArgs [input] out target = Ok (input, out, target)
+finishBuildArgs [input] out target = Ok (typedFile input, out, target)
 finishBuildArgs _ _ _ = Err "error: medaka build takes exactly one input file"
 
 -- ── test ──────────────────────────────────────────────────────────────────
@@ -2306,9 +2307,9 @@ runTestTargets options report seedOpt jsonMode a = match a.positionals
   [target] => match listDir target
     Err _ =>
       if jsonMode then
-        runTestJsonCmd options target
+        runTestJsonCmd options (typedFile target)
       else
-        runTestOne options report target
+        runTestOne options report (typedFile target)
     Ok _ =>
       if jsonMode then
         testDie

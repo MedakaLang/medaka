@@ -46,9 +46,9 @@ import frontend.desugar_cache.{desugaredPrelude}
 import frontend.desugar.{desugarIn}
 import driver.loader.{
   loadProgramFilesUsing, stdinEntry, readStdinProgram, stdinReadOverride,
-  targetEntryRoots, dropPathTriple, modIdToPath, projectTrust, heldTrust,
-  foreignFiles, heldEntryTrust, stdlibOwnership, scratchOwnership, LoadedDecls,
-  loadedSourceOf, loadedSourceDigest, readSourceE
+  typedFile, targetEntryRoots, dropPathTriple, modIdToPath, projectTrust,
+  heldTrust, foreignFiles, heldEntryTrust, stdlibOwnership, scratchOwnership,
+  LoadedDecls, loadedSourceOf, loadedSourceDigest, readSourceE
 }
 import driver.front_gate.{cliStdlibExports, ppParseError}
 import driver.diagnostics.{
@@ -437,7 +437,7 @@ prepareInvocation invocation sourcesMatch argv =
         "error: `<stdin>` is not a file; use `medaka run -` to read the program from standard input"
     rawTarget :: progArgs =>
       let isStdin = rawTarget == "-"
-      let target = if isStdin then stdinEntry else rawTarget
+      let target = if isStdin then stdinEntry else typedFile rawTarget
       let stdinText = if isStdin then orExit (readStdinProgram ()) else ""
       perfArm perfT0
       let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
