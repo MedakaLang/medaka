@@ -25,7 +25,7 @@
 --     agree on the slot and no cell-layout question is smuggled in.
 -- 🚨 AND IT IS NAMED `Zcount`, NOT `ACount`, FOR THE ORDERING REASON `entry.mdk`
 -- DOCUMENTS.  `fieldOwnerNames` returns the owners of `dx` `sortUniqS`ed and
--- `resolveFieldAmbiguous` takes `headL`, so `mkA.dx` lands on the right record only
+-- `resolveFieldOwnersNarrowed` takes `headL`, so `mkA.dx` lands on the right record only
 -- while `Dup` sorts FIRST among them.  The owner set is now `Dup`, `Wrec`, `Zcount`;
 -- an `A…` spelling would sort ahead of `Dup` and change which record `headL` picks --
 -- loudly, but for a reason having nothing to do with the narrowing this cell guards.

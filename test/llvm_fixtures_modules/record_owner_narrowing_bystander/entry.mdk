@@ -1,5 +1,5 @@
 -- THE "FEATURE PRESENT, UNRELATED CODE STILL BEHAVES" CELL for the identity
--- narrowing added to `resolveFieldAmbiguous`'s concrete-receiver arm.  It must be
+-- narrowing added to `resolveFieldOwnersNarrowed`'s concrete-receiver arm.  It must be
 -- green BEFORE and AFTER that change; that is the property, not a drain.
 --
 -- ⚠️ WHAT IT IS FOR.  The narrowing runs on EVERY `.field` access whose receiver
