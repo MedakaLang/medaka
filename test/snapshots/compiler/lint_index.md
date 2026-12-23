@@ -1,5 +1,5 @@
 # META
-source_lines=1324
+source_lines=1325
 stages=DESUGAR,MARK
 # SOURCE
 -- The declaration index lint rules query about modules other than the one they
@@ -316,8 +316,8 @@ unsignedRow m signed seen pub name loc
 
 -- A signature's own spans point into the file that declared it and answer
 -- nothing an index query asks, so a row's type carries none: every `Loc` in it
--- is dropped, in type constructors, effect atoms and constraint arguments
--- alike.  This keeps an edit that only moves lines from changing any row's
+-- is dropped, in type constructors, effect atoms, and constraints and
+-- their arguments alike.  This keeps an edit that only moves lines from changing any row's
 -- digest.
 export
 stripTy : Ty -> Ty
@@ -339,7 +339,8 @@ stripAtom : EffAtomTy -> EffAtomTy
 stripAtom a = { a | eatLoc = None }
 
 stripConstraint : Constraint -> Constraint
-stripConstraint c = { c | constraintArgs = map stripTy c.constraintArgs }
+stripConstraint c =
+  { c | constraintArgs = map stripTy c.constraintArgs, constraintLoc = None }
 
 -- The rows the stdlib scope keeps: the exported ones, plus the host primitives
 -- of `runtime`.  A primitive is in scope in every program though `runtime.mdk`
@@ -403,7 +404,7 @@ rowsDigest rows =
 -- Bump when the shard schema changes in a way an old shard would decode into
 -- something wrong rather than fail to decode.
 rowFormatVersion : Int
-rowFormatVersion = 4
+rowFormatVersion = 5
 
 sexpOptLoc : Option Loc -> SExp
 sexpOptLoc None = SList []
@@ -1413,7 +1414,7 @@ localModOfKey key = match readQuery "" key
 (DTypeSig false "stripAtom" (TyFun (TyCon "EffAtomTy") (TyCon "EffAtomTy")))
 (DFunDef false "stripAtom" ((PVar "a")) (ERecordUpdate (EVar "a") ((fa "eatLoc" (EVar "None")))))
 (DTypeSig false "stripConstraint" (TyFun (TyCon "Constraint") (TyCon "Constraint")))
-(DFunDef false "stripConstraint" ((PVar "c")) (ERecordUpdate (EVar "c") ((fa "constraintArgs" (EApp (EApp (EVar "map") (EVar "stripTy")) (EFieldAccess (EVar "c") "constraintArgs"))))))
+(DFunDef false "stripConstraint" ((PVar "c")) (ERecordUpdate (EVar "c") ((fa "constraintArgs" (EApp (EApp (EVar "map") (EVar "stripTy")) (EFieldAccess (EVar "c") "constraintArgs"))) (fa "constraintLoc" (EVar "None")))))
 (DTypeSig true "stdlibKeptRows" (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyApp (TyCon "List") (TyCon "IndexRow"))))
 (DFunDef false "stdlibKeptRows" ((PVar "rows")) (EApp (EApp (EVar "filterList") (EVar "keptInStdlib")) (EVar "rows")))
 (DTypeSig false "keptInStdlib" (TyFun (TyCon "IndexRow") (TyCon "Bool")))
@@ -1440,7 +1441,7 @@ localModOfKey key = match readQuery "" key
 (DTypeSig false "rowsDigest" (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyCon "String")))
 (DFunDef false "rowsDigest" ((PVar "rows")) (EBlock (DoLet false false (PVar "joined") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EApp (EApp (EVar "map") (EVar "rowKeyText")) (EVar "rows")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "hashStringHex") (EVar "joined")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "stringLength") (EVar "joined")))) (ELit (LString ""))))))
 (DTypeSig false "rowFormatVersion" (TyCon "Int"))
-(DFunDef false "rowFormatVersion" () (ELit (LInt 4)))
+(DFunDef false "rowFormatVersion" () (ELit (LInt 5)))
 (DTypeSig false "sexpOptLoc" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "SExp")))
 (DFunDef false "sexpOptLoc" ((PCon "None")) (EApp (EVar "SList") (EListLit)))
 (DFunDef false "sexpOptLoc" ((PCon "Some" (PCon "Loc" PWild (PVar "a") (PVar "b") (PVar "c") (PVar "d")))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EApp (EVar "intToString") (EVar "a"))) (EApp (EVar "SAtom") (EApp (EVar "intToString") (EVar "b"))) (EApp (EVar "SAtom") (EApp (EVar "intToString") (EVar "c"))) (EApp (EVar "SAtom") (EApp (EVar "intToString") (EVar "d"))))))
@@ -1759,7 +1760,7 @@ localModOfKey key = match readQuery "" key
 (DTypeSig false "stripAtom" (TyFun (TyCon "EffAtomTy") (TyCon "EffAtomTy")))
 (DFunDef false "stripAtom" ((PVar "a")) (ERecordUpdate (EVar "a") ((fa "eatLoc" (EVar "None")))))
 (DTypeSig false "stripConstraint" (TyFun (TyCon "Constraint") (TyCon "Constraint")))
-(DFunDef false "stripConstraint" ((PVar "c")) (ERecordUpdate (EVar "c") ((fa "constraintArgs" (EApp (EApp (EMethodRef "map") (EVar "stripTy")) (EFieldAccess (EVar "c") "constraintArgs"))))))
+(DFunDef false "stripConstraint" ((PVar "c")) (ERecordUpdate (EVar "c") ((fa "constraintArgs" (EApp (EApp (EMethodRef "map") (EVar "stripTy")) (EFieldAccess (EVar "c") "constraintArgs"))) (fa "constraintLoc" (EVar "None")))))
 (DTypeSig true "stdlibKeptRows" (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyApp (TyCon "List") (TyCon "IndexRow"))))
 (DFunDef false "stdlibKeptRows" ((PVar "rows")) (EApp (EApp (EVar "filterList") (EVar "keptInStdlib")) (EVar "rows")))
 (DTypeSig false "keptInStdlib" (TyFun (TyCon "IndexRow") (TyCon "Bool")))
@@ -1786,7 +1787,7 @@ localModOfKey key = match readQuery "" key
 (DTypeSig false "rowsDigest" (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyCon "String")))
 (DFunDef false "rowsDigest" ((PVar "rows")) (EBlock (DoLet false false (PVar "joined") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EApp (EApp (EMethodRef "map") (EVar "rowKeyText")) (EVar "rows")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "hashStringHex") (EVar "joined")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "stringLength") (EVar "joined")))) (ELit (LString ""))))))
 (DTypeSig false "rowFormatVersion" (TyCon "Int"))
-(DFunDef false "rowFormatVersion" () (ELit (LInt 4)))
+(DFunDef false "rowFormatVersion" () (ELit (LInt 5)))
 (DTypeSig false "sexpOptLoc" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "SExp")))
 (DFunDef false "sexpOptLoc" ((PCon "None")) (EApp (EVar "SList") (EListLit)))
 (DFunDef false "sexpOptLoc" ((PCon "Some" (PCon "Loc" PWild (PVar "a") (PVar "b") (PVar "c") (PVar "d")))) (EApp (EVar "SList") (EListLit (EApp (EVar "SAtom") (EApp (EVar "intToString") (EVar "a"))) (EApp (EVar "SAtom") (EApp (EVar "intToString") (EVar "b"))) (EApp (EVar "SAtom") (EApp (EVar "intToString") (EVar "c"))) (EApp (EVar "SAtom") (EApp (EVar "intToString") (EVar "d"))))))

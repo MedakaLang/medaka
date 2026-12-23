@@ -2067,9 +2067,8 @@ runBuildModes a = match flagValue "--emit-rt-obj" a
 -- The plain-text `medaka build` body (parse args -> prelude check ->
 -- emit+clang), kept separate from `runBuildJsonEntry` to avoid interleaving
 -- argument-parsing dispatch at the same indent level.  This process reads the
--- entry, to refuse one it cannot read, and the two prelude files, for
--- `readPreludeSources`'s missing-stdlib and prelude parse-error messages, and
--- does no other front-end work: the emitter
+-- two prelude files, for `readPreludeSources`'s missing-stdlib and prelude
+-- parse-error messages, and does no other front-end work: the emitter
 -- child loads, parses, resolves and typechecks the program once, under the
 -- front-end gate `runBuild` asks it for (`driver/front_gate.frontGate`), and a
 -- refusal reaches this process as the child's diagnostic.
@@ -2083,7 +2082,8 @@ runBuildPlainCmd a =
       if not (fileExists input) then
         dieMsg ("error: no such file: " ++ input)
       else
-        let _ = orExit (readVerbTarget "build" input)
+        if isDir input == Ok True then
+          dieMsg "medaka build: \{input}: Is a directory"
         let target = buildTargetOrDie a input
         perfArm perfT0
         let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())

@@ -312,8 +312,8 @@ unsignedRow m signed seen pub name loc
 
 -- A signature's own spans point into the file that declared it and answer
 -- nothing an index query asks, so a row's type carries none: every `Loc` in it
--- is dropped, in type constructors, effect atoms and constraint arguments
--- alike.  This keeps an edit that only moves lines from changing any row's
+-- is dropped, in type constructors, effect atoms, and constraints and
+-- their arguments alike.  This keeps an edit that only moves lines from changing any row's
 -- digest.
 export
 stripTy : Ty -> Ty
@@ -335,7 +335,8 @@ stripAtom : EffAtomTy -> EffAtomTy
 stripAtom a = { a | eatLoc = None }
 
 stripConstraint : Constraint -> Constraint
-stripConstraint c = { c | constraintArgs = map stripTy c.constraintArgs }
+stripConstraint c =
+  { c | constraintArgs = map stripTy c.constraintArgs, constraintLoc = None }
 
 -- The rows the stdlib scope keeps: the exported ones, plus the host primitives
 -- of `runtime`.  A primitive is in scope in every program though `runtime.mdk`
@@ -399,7 +400,7 @@ rowsDigest rows =
 -- Bump when the shard schema changes in a way an old shard would decode into
 -- something wrong rather than fail to decode.
 rowFormatVersion : Int
-rowFormatVersion = 4
+rowFormatVersion = 5
 
 sexpOptLoc : Option Loc -> SExp
 sexpOptLoc None = SList []
