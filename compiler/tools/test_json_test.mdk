@@ -28,7 +28,6 @@ twoEngineReport engines =
       doctests = map (e => (e, oneEngineRun)) engines,
       props = [],
       tests = [],
-      typecheckSkipped = False,
     })
 
 intAt : List String -> Json -> Option Int

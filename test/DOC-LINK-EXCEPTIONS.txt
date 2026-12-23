@@ -164,8 +164,6 @@ REF	compiler/X.md	fictional example filename in test/gen_docs_index.sh's row-for
 REF	stdlib/X.mdk	fictional example filename in test/check_agent_doc_symbols.sh's documentation
 REF	test/foo.sh	fictional example gate name in test/diff_compiler_ci_shard_coverage.sh's invocation-detection documentation
 REF	test/foo_test.mdk	fictional example gate name in test/diff_compiler_ci_shard_coverage.sh's stem-keying documentation
-REF	test/x_test.mdk	fictional example filename in compiler/tools/test_gate.mdk's documentation
-REF	compiler/types/x_test.mdk	fictional example filename in compiler/tools/test_gate.mdk's documentation
 REF	test/lint_fixtures/foo.mdk	fictional example path in compiler/tools/lint.mdk, naming what the stdlib path test must NOT match
 REF	test/fuzz_failures/seed_N.mdk	template path with an N placeholder, printed by test/fuzz_diff.sh — no literal seed_N.mdk is ever written
 REF	test/tidy.sh	fixture script that test/diff_compiler_gate_registry.sh WRITES into a temp registry tree at run time; never on disk in this repo

@@ -182,8 +182,7 @@ file target.
 
 A file is typechecked before any of its tests run, so a type error in a test is
 reported as `check` reports it, once and at its line, and no test of that file
-runs. The exception is `--engines eval` on a file with tests or properties and
-no doctests: the tree evaluator runs it untyped, and `medaka test` says so.
+runs, whichever engine was asked for.
 
 The body of a property is a `Bool`, where a named test's is an `Expectation`.
 To state a property with the assertions of the `test` module, wrap the

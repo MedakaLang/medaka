@@ -259,7 +259,7 @@ The `protocolVersion` a client asks for in `initialize` decides it (#848):
 | Tool | `structuredContent` |
 |------|---------------------|
 | `medaka_check`, `medaka_lint` | `{"files": [{"file", "diagnostics"}]}` |
-| `medaka_test` | the report: `file`, `engine`, `typeError`?, `typeDiagnostics`?, `typecheckSkipped`?, `testDeclsSkipped`, `doctests`, `properties`, `summary` (the text form's `note` is left out) |
+| `medaka_test` | the report: `file`, `engine`, `typeError`?, `typeDiagnostics`?, `testDeclsSkipped`, `doctests`, `properties`, `summary` (the text form's `note` is left out) |
 | `medaka_symbols` with `file` alone | `{"symbols": […], "origin", "completeness", "stop", "invalidRegions", "diagnostics"}` |
 | `medaka_symbols` with `query` | `{"snapshot", "total", "symbols": [{"handle", "name", "kind", "module", "owner"?, "public", "uri", "range", "signature", "doc"?, "body"?}], "nextCursor"?, "incomplete"?}` |
 | `medaka_definition` | a hit is `{"locations": [{"uri", "range"}]}`; a miss is `{"matches": [], "note", "identifiersOnLine"?}`; an ambiguous `symbol` is `{"ambiguous", "symbol", "matches": [{"col", "result"}]}`; several candidates for one name are `{"ambiguous", "note", "matches": [a symbol row]}` |
@@ -446,9 +446,8 @@ A job keeps its first 50 failures, 2000 characters of any text, and reads at mos
 of report per file. A finished job is kept for an hour, the last 20 of them. No job
 outlives its connection.
 
-A job is no truer than `medaka test`: under `eval` a file without doctests is run without
-checking its types (#1445), which a remark says, and doctests that need a module's own
-identity through an import can be wrong (#1223).
+A job is no truer than `medaka test`: doctests that need a module's own identity through
+an import can be wrong (#1223).
 
 #### Which compiler it was
 
