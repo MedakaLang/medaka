@@ -146,7 +146,7 @@ unplaced _ (SList [SAtom file, SAtom a, SAtom b, SAtom c, SAtom d])
 unplaced mid (SList [SAtom owner, SAtom n])
   | owner == mid && isNumber n = SAtom "b"
 unplaced mid (SList items) = SList (map (unplaced mid) items)
-unplaced _ atom = atom
+unplaced _ (atom@(SAtom _)) = atom
 
 isNumber : String -> Bool
 isNumber text = isSome (stringToInt text)

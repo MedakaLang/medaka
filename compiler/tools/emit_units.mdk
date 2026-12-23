@@ -407,9 +407,8 @@ unitKey run state mid decls = match run.runStore
     let others = filter (/= mid) (map fst (visibleTo run mid))
     let seen =
       filterMap
-        (other => match omLookup other state.stIfaces
-          Some digest => Some "\{other}=\{digest}"
-          None => None)
+        (other =>
+          map (digest => "\{other}=\{digest}") (omLookup other state.stIfaces))
         others
     match omLookup mid store.storeSources
       Some source if length seen == length others =>
@@ -654,8 +653,8 @@ fillStore run jobs pending state =
     Ok _ =>
       let started =
         map (_ => startWorker run claims pending state) (range 1 jobs)
-      let worked = work run claims pending [] state
-      if any (pid => pid < 0) started || medakaUnitJoin () /= 0 then
+      let worked = work run claims pending state
+      if any (< 0) started || medakaUnitJoin () /= 0 then
         refuse "units: a lowering process failed"
         worked
       else
@@ -681,32 +680,32 @@ startWorker : UnitRun ->
 startWorker run claims pending state =
   let pid = medakaUnitFork ()
   if pid == 0 then
-    let _ = work run claims pending [] state
+    let _ = work run claims pending state
     medakaUnitExit 0
     0
   else
     pid
 
 -- One pass over [pending], then again over what it left, until nothing is
--- left that this process or another can still store.  [waiting] are the units
--- another process claimed, with their keys: when a pass gets nowhere, the
--- process sleeps until the store holds one of them.
+-- left that this process or another can still store.  When a pass gets nowhere,
+-- the process sleeps until the store holds a unit another process claimed.
 work : UnitRun ->
   String ->
   List (String, List Decl) ->
-  List (String, String) ->
   UnitState ->
   <IO, FFI "c"> UnitState
-work _ _ [] _ state = state
-work run claims pending _ state =
-  let pass = fold (attempt run claims) (Pass state [] [] False) pending
-  if pass.passMoved then
-    work run claims (reverse pass.passLeft) pass.passWaiting pass.passState
-  else match pass.passWaiting
-    [] => pass.passState
-    waiting =>
-      awaitStored run waiting
-      work run claims (reverse pass.passLeft) waiting pass.passState
+work run claims pending0 state0 = go pending0 state0
+  where
+    go [] state = state
+    go pending state =
+      let pass = fold (attempt run claims) (Pass state [] [] False) pending
+      if pass.passMoved then
+        go (reverse pass.passLeft) pass.passState
+      else match pass.passWaiting
+        [] => pass.passState
+        waiting =>
+          awaitStored run waiting
+          go (reverse pass.passLeft) pass.passState
 
 -- What one pass over the pending units made of them.
 data Pass = Pass {
@@ -765,15 +764,17 @@ attempt run claims pass (mid, decls) =
 -- that made it is gone, since the claim it waits on may never be stored; the
 -- one that made the others is the one that says so.
 awaitStored : UnitRun -> List (String, String) -> <IO, FFI "c"> Unit
-awaitStored run waiting =
-  if any ((_, key) => isSome (storedUnit run (Some key))) waiting then
-    ()
-  else match medakaUnitFailed ()
-    0 =>
-      sleepMs 5
-      awaitStored run waiting
-    2 => medakaUnitExit 1
-    _ => refuse "units: a lowering process failed"
+awaitStored run waiting = poll ()
+  where
+    poll () =
+      if any ((_, key) => isSome (storedUnit run (Some key))) waiting then
+        ()
+      else match medakaUnitFailed ()
+        0 =>
+          sleepMs 5
+          poll ()
+        2 => medakaUnitExit 1
+        _ => refuse "units: a lowering process failed"
 
 refuse : String -> <IO> Unit
 refuse message =
