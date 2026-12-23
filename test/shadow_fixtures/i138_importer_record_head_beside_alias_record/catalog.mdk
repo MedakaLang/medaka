@@ -1,0 +1,9 @@
+public export data Column = Column { name : String, notNull : Bool }
+
+export
+columnName : Column -> String
+columnName c = c.name
+
+export
+named : String -> Column
+named s = Column { name = s, notNull = True }

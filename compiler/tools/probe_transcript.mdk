@@ -140,14 +140,23 @@ recordWithheld _ = match getEnv testRecordEnv
   None => []
   Some _ => ["\{testRecordEnv}="]
 
+-- Whether a spawned probe or worker gets an empty standard input.  Under
+-- `medaka test` it reads the user's, as the program under test would.  `medaka
+-- mcp` sets this: its own standard input is the client's request stream.
+export
+emptyInputRef : Ref Bool
+emptyInputRef = Ref False
+
 -- `env` run with the run's seed assignment ahead of [assignmentsAndCommand], and
 -- without the record this run was asked for.
 export
 runUnderSeed : List String -> <IO> Result String (Int, String, String)
 runUnderSeed assignmentsAndCommand =
-  runCommand
-    "env"
-    (seedAssignments () ++ recordWithheld () ++ assignmentsAndCommand)
+  let words = seedAssignments () ++ recordWithheld () ++ assignmentsAndCommand
+  if !emptyInputRef then
+    runCommand "sh" (["-c", "exec env \"$@\" < /dev/null", "sh"] ++ words)
+  else
+    runCommand "env" words
 
 -- The tag of a sentinel line under `prefix`, or None for an ordinary output
 -- line.

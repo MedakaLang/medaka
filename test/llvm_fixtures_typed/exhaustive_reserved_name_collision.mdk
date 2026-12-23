@@ -1,12 +1,12 @@
 -- #2848 REGRESSION PIN (EXHAUSTIVENESS, sibling of rep_reserved_name_collision,
 -- which pins the REPRESENTATION question on the same collision).
--- The reserved constructor spellings are exempt from module mangling
--- (compiler/types/private_mangle.mdk), so a USER type declaring `Nil`/`Cons`
--- reaches the emitter under the bare names.  A roster lookup that answered the
--- RESERVED table first would read `partial`'s covered set ["Nil","Cons"] as the
--- complete two-constructor LIST roster, call the switch exhaustive, and drop the
--- `@mdk_nonexhaustive_match` abort from a match that `Text` really can fall out
--- of -- a silent wrong value on `build` where `run` aborts.
+-- A user type may declare `Nil`/`Cons`, the words the emitter itself uses for the
+-- list.  A roster lookup that took them for the list's would read `partial`'s
+-- covered set ["Nil","Cons"] as the complete two-constructor LIST roster, call
+-- the switch exhaustive, and drop the `@mdk_nonexhaustive_match` abort from a
+-- match that `Text` really can fall out of -- a silent wrong value on `build`
+-- where `run` aborts.  The module mangler (compiler/types/private_mangle.mdk)
+-- renames both, so they no longer reach the emitter under the bare names.
 --
 -- Every match here is written in `match` EXPRESSION form on purpose: the
 -- exhaustiveness elision lives in the CTSwitch lowering, and multi-CLAUSE

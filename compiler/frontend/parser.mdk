@@ -317,10 +317,66 @@ parseLam : Parser Expr
 parseLam = ParserE (ctx pos =>
   runPWith
     ctx
-    (defer
-      e <- parsePipe
-      lamOpt pos e)
+    (exprThenPat parsePipe (lamOpt pos) lamParamPats TFatArrow (ps =>
+      located (lamBody ps)))
     pos)
+
+-- A lambda's parameters read as patterns: one constructor pattern, or one atom
+-- for each parameter, as `exprToParams` divides an application.
+lamParamPats : Parser (List Pat)
+lamParamPats = defer
+  t <- peekP
+  match t
+    TUpper _ => deferMap (p => [p]) parsePat
+    _ => many parsePatAtom
+
+-- The left side of what may be a binding is read as an expression, [asExpr],
+-- because only the arrow after it says that it is a binding, and [onExpr] turns
+-- it into a pattern.  A record pattern's `...` is the one token of a pattern that
+-- no expression has: when the expression stops at one, the text is read again as
+-- a pattern, [asPat], and [onPat] goes on from the [arrow] after it.  With no
+-- arrow there, what the expression made of the text stands, its failure included.
+exprThenPat : Parser Expr ->
+  (Expr -> Parser b) ->
+  Parser a ->
+  Token ->
+  (a -> Parser b) ->
+  Parser b
+exprThenPat asExpr onExpr asPat arrow onPat = ParserE (ctx pos =>
+  let atStart = mark ctx
+  let read = runPWith ctx asExpr pos
+  if stoppedAtRest ctx (endOf read) then
+    let afterRead = mark ctx
+    rewind atStart
+    match runPWith ctx asPat pos
+      POk p q if peekTok (contextTokens ctx) q == arrow =>
+        runPWith ctx (onPat p) q
+      _ =>
+        rewind afterRead
+        thenPR ctx read onExpr
+  else
+    thenPR ctx read onExpr)
+
+thenPR : ParseContext -> PR a -> (a -> Parser b) -> PR b
+thenPR ctx (POk x q) k = runPWith ctx (k x) q
+thenPR _ (PErr f q) _ = PErr f q
+thenPR _ (PFatal f q) _ = PFatal f q
+
+endOf : PR a -> Int
+endOf (POk _ q) = q
+endOf (PErr _ q) = q
+endOf (PFatal _ q) = q
+
+-- Did a parse that ended at [end] meet a `...` there, or drop an item that met
+-- one further on (`many`)?
+stoppedAtRest : ParseContext -> Int -> Bool
+stoppedAtRest ctx end =
+  let furthest = option end snd (discardedBeyond ctx end)
+  isEllipsisTok (peekTok (contextTokens ctx) furthest)
+
+isEllipsisTok : Token -> Bool
+isEllipsisTok TEllipsis = True
+isEllipsisTok _ = False
 
 lamTail : Int -> Expr -> Parser Expr
 lamTail start e = located (lamTailRaw start e)
@@ -334,6 +390,15 @@ lamTailRaw : Int -> Expr -> Parser Expr
 lamTailRaw start e = defer
   expectTok TFatArrow
   ps <- patOrFail start (exprToParams e)
+  lamRhs ps
+
+lamBody : List Pat -> Parser Expr
+lamBody ps = defer
+  expectTok TFatArrow
+  lamRhs ps
+
+lamRhs : List Pat -> Parser Expr
+lamRhs ps = defer
   body <- parseRhsExpr
   deferPure (ELam ps body)
 
@@ -4288,19 +4353,25 @@ parseGuard : Parser Guard
 parseGuard = ParserE (ctx pos =>
   runPWith
     ctx
-    (defer
-      e <- parseOr
-      t <- peekP
-      guardFor pos e t)
+    (exprThenPat
+      parseOr
+      (e => deferThen peekP (guardFor pos e))
+      parsePat
+      TLArrow
+      (p => deferThen advance (_ => guardBind p)))
     pos)
 
 guardFor : Int -> Expr -> Token -> Parser Guard
 guardFor start e TLArrow = defer
   advance
   p <- patOrFail start (exprToPat e)
+  guardBind p
+guardFor _ e _ = deferPure (GBool e)
+
+guardBind : Pat -> Parser Guard
+guardBind p = defer
   rhs <- parseOr
   deferPure (GBind p rhs)
-guardFor _ e _ = deferPure (GBool e)
 
 -- ── data / record declarations ──────────────────────────────────────────
 lowerNameP : Parser String
@@ -5128,9 +5199,18 @@ curryLam (p :: ps) body = ELam [p] (curryLam ps body)
 parseExprStmt : Parser (List DoStmt)
 parseExprStmt = defer
   startPos <- getPos
-  e <- parseExpr
-  t <- peekP
-  exprStmtFor startPos e t
+  exprThenPat
+    parseExpr
+    (e => deferThen peekP (exprStmtFor startPos e))
+    parsePat
+    TLArrow
+    restBindStmt
+
+restBindStmt : Pat -> Parser (List DoStmt)
+restBindStmt p = defer
+  advance
+  rhs <- parseRhsExpr
+  deferPure [DoBind p rhs]
 
 exprStmtFor : Int -> Expr -> Token -> Parser (List DoStmt)
 exprStmtFor startPos e TLArrow = defer

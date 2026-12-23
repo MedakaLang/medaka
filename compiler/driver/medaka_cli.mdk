@@ -192,7 +192,7 @@ import tools.doctest.{Engine(..)}
 import tools.repl.{initSession, judgeReplProject, replLoop}
 import tools.repl_vm.{openHost, newSession, sessionLoop}
 import tools.lsp.{runServer}
-import tools.mcp.{runMcpServer}
+import tools.mcp.{runMcpEvalTest, runMcpServer}
 import tools.test_record.{closeTestRecord, openTestRecord, recordSelected}
 import tools.doc.{
   runDoc,
@@ -373,6 +373,9 @@ checkSourceStaleness _ ("test" :: "--eval-worker" :: _)
 checkSourceStaleness _ ("test" :: "--vm-probe" :: _)
   | envOr "MEDAKA_STRICT" "" == "" = ()
 checkSourceStaleness _ ("test" :: "--group-probe" :: _)
+  | envOr "MEDAKA_STRICT" "" == "" = ()
+-- The child of an MCP server, which says so in every result it sends.
+checkSourceStaleness _ ("mcp" :: "--eval-test" :: _)
   | envOr "MEDAKA_STRICT" "" == "" = ()
 checkSourceStaleness (StaleSources compilerDir) argv =
   let msg =
@@ -3839,6 +3842,9 @@ runMcpCmd ("--help" :: _) =
 runMcpCmd ("-h" :: _) =
   putStrLn mcpUsageLine
   stageExit 0
+-- Internal: the child in which the server's test tool runs a file under the
+-- interpreter.
+runMcpCmd ["--eval-test", path] = runMcpEvalTestFromEnv path
 runMcpCmd (bad :: _) =
   -- C2: `mcp` takes no flags either.
   ePutStrLn (unknownFlagMessage mcpArgSpec bad)
@@ -3858,6 +3864,17 @@ runMcpServerFromEnv _ =
         stdlibDir
         buildSources
         medakaVersion)
+  match r
+    Err msg => dieMsg msg
+    Ok v => v
+
+runMcpEvalTestFromEnv : String -> <IO> Unit
+runMcpEvalTestFromEnv path =
+  let stdlibDir = joinPath (envOr "MEDAKA_ROOT" (defaultMedakaRoot ())) "stdlib"
+  let r = do
+    prelude <- readPreludeSources stdlibDir
+    let _ = seedCheckPrelude prelude
+    runMcpEvalTest prelude.pnRuntimeSrc prelude.pnCoreSrc stdlibDir path
   match r
     Err msg => dieMsg msg
     Ok v => v
