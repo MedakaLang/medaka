@@ -1825,6 +1825,9 @@ fact is not the runtime contract. The contract has three parts:
 - **The grant.** The authority the type checker grants a parameterized file extern
   at a call reaches the runtime as a hidden argument, for confinement only (§2.3).
   It can refuse the call, and cannot otherwise change a value a program computes.
+  The grant at a join of authorities is the union of their grants, each element
+  once and the whole domain if one of them is, so a function that calls itself at a
+  join of its own parameters keeps grants of a fixed size.
   The runtime checks the call's path against that grant (its α) and against
   every active closed declared row for the operation's file label. Declared
   bounds apply during the body's execution, including helper calls, and checked

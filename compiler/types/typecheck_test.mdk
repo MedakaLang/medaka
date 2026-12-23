@@ -11,6 +11,7 @@ import test.{
   expectEach,
   expectEqual,
   expectFalse,
+  expectTextContainsAll,
   expectGreaterThan,
   expectLessThan,
   expectSatisfies,
@@ -1869,16 +1870,18 @@ bindNameOf : CBind -> String
 bindNameOf (CBind n _ _ _) = n
 
 test "the join of two authority variables lists them in the order the signature quantifies them" =
-  expectTrue
-    (S.contains
-      "(CBinPrim \"++\" (CBinPrim \"++\" (CList) (CVar \"$auth_inner_0\" AGlobal)) (CVar \"$auth_inner_1\" AGlobal))"
-      (loweredBindText
-        (joinNl [
-          "inner : (a : String) -> (b : String) -> <FileRead a, FileRead b> Unit",
-          "inner a b = ()",
-          "main = inner \"a\" \"b\"",
-        ])
-        "inner"))
+  expectTextContainsAll
+    [
+      "(CLet false (PVar \"$grant_arg_0\") (CVar \"$auth_inner_0\" AGlobal)",
+      "(CBinPrim \"++\" (CBinPrim \"++\" (CList) (CVar \"$grant_arg_0\" AGlobal)) (CApp (CVar \"$grant_arg_2\" AGlobal) ((CVar \"$auth_inner_1\" AGlobal)) CallExact false))",
+    ]
+    (loweredBindText
+      (joinNl [
+        "inner : (a : String) -> (b : String) -> <FileRead a, FileRead b> Unit",
+        "inner a b = ()",
+        "main = inner \"a\" \"b\"",
+      ])
+      "inner")
 
 test "method occurrence freezes declared arity before higher-order specialization" =
   expectEqual

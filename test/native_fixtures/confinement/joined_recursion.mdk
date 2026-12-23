@@ -1,0 +1,36 @@
+-- A function that hands itself a join of its own parameters holds each element of
+-- their grants once: a long loop keeps the grants of its first turn, and is confined
+-- by them on its last.  The union takes part in every rule a grant has: a parameter
+-- held at the whole domain makes it the whole domain.
+swap : (p : String) ->
+  (q : String) ->
+  Int ->
+  <FileRead p, FileRead q> Result String String
+swap p q n =
+  if n <= 0 then
+    readFile p
+  else
+    let even = isEven n
+    swap (if even then p else q) (if even then q else p) (n - 1)
+
+literal : (p : String) ->
+  Int ->
+  <FileRead p, FileRead "cfg/a.txt"> Result String String
+literal p n =
+  if n <= 0 then
+    readFile p
+  else
+    literal (if isEven n then p else "cfg/a.txt") (n - 1)
+
+up : Unit -> String
+up _ = "../secret.txt"
+
+anyName : Unit -> String
+anyName _ = "secret.txt"
+
+main =
+  println (swap "cfg/a.txt" "cfg/b.txt" 1000)
+  println (swap ("cfg/" ++ up ()) "cfg/a.txt" 0)
+  println (swap ("cfg/" ++ up ()) "cfg/a.txt" 1000)
+  println (swap (anyName ()) "cfg/a.txt" 1000)
+  println (literal ("cfg/" ++ up ()) 1000)

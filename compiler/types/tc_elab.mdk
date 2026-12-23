@@ -123,6 +123,7 @@ import frontend.ast.{
   isI32Head,
   isI64Head,
   isU64Head,
+  isUnminted,
   mapFunClause,
   mkIdent,
   noBinderId,
@@ -1159,12 +1160,11 @@ saturateGrants st head arity grants args =
         (map (b => EVar (fst b)) bound ++ map EVar missing ++ grants)
     fold
       (body (x, a) => letFirst x a body)
-      (ELam (map (x => PVar x (Loc "" 0 0 0 0) noBinderId) missing) call)
+      (ELam (map grantPat missing) call)
       (reverse bound)
 
 letFirst : String -> Expr -> Expr -> Expr
-letFirst x rhs body =
-  ELet noDeclLoc False (PVar x (Loc "" 0 0 0 0) noBinderId) rhs body
+letFirst x rhs body = ELet noDeclLoc False (grantPat x) rhs body
 
 freshGrantName : GrantState -> Unit -> String
 freshGrantName st _ =
@@ -1185,10 +1185,10 @@ fileBoundValue gctx chain ty0 expr0 = go ty0 expr0
           ELet
             noDeclLoc
             False
-            (PVar fn (Loc "" 0 0 0 0) noBinderId)
+            (grantPat fn)
             e
             (ELam
-              [PVar arg (Loc "" 0 0 0 0) noBinderId]
+              [grantPat arg]
               (fileBoundExpr
                 gctx
                 chain
@@ -1299,7 +1299,7 @@ grantTerms gctx occ = match occ.goRecIds
 
 -- The whole domain is the empty list, the empty authority a list holding only the
 -- empty element (it admits no path), and a set of elements joined with the
--- parameters of enclosing binders is their concatenation.  A variable is the
+-- parameters of enclosing binders is their union (`joinGrants`).  A variable is the
 -- parameter of the innermost enclosing binder that quantifies it.  Two kinds of
 -- variable have no caller to supply them, an opened existential and an instance
 -- head's index (`markSourceless`), and each is the whole domain: the escape check
@@ -1325,13 +1325,75 @@ grantTerm gctx chain a = match authGrantShape a
         p :: rest =>
           fold
             (acc param => topAbsorbs param acc)
-            -- Generated after inference: the list identity supplies the operand
-            -- representation that a hidden grant parameter alone cannot carry.
-            (fold
-              (acc q => EBinOp "++" acc q unwrittenOp)
-              (EListLit [])
-              (p :: rest))
+            (fold (joinGrants gctx.graphRun.grants) p rest)
             (dedup params)
+
+-- The members of [held], then those of [more] it does not have.  A recursive
+-- function can hand a join of its parameters to itself, so a repeated member would
+-- grow the grant on every turn.
+joinGrants : GrantState -> Expr -> Expr -> Expr
+joinGrants st held more =
+  let keep = freshGrantName st ()
+  let has = freshGrantName st ()
+  let missing = freshGrantName st ()
+  let x = freshGrantName st ()
+  let y = freshGrantName st ()
+  let rest = freshGrantName st ()
+  let call f a = EApp (EVar f) a
+  let isX = EAnnot (EBinOp "==" (EVar y) (EVar x) unwrittenOp) stringTag
+  let hasClause =
+    listWalk
+      [grantPat x]
+      y
+      rest
+      (ELit (LBool False))
+      (EIf isX (ELit (LBool True)) (EApp (call has (EVar x)) (EVar rest)))
+  let missingRest = call missing (EVar rest)
+  let missingClause =
+    listWalk
+      []
+      x
+      rest
+      (EListLit [])
+      (EIf
+        (EApp (call has (EVar x)) (EVar keep))
+        missingRest
+        (EBinOp "::" (EVar x) missingRest unwrittenOp))
+  -- Generated after inference: the list identity supplies the operand
+  -- representation that a hidden grant parameter alone cannot carry.
+  let union =
+    EBinOp
+      "++"
+      (EBinOp "++" (EListLit []) (EVar keep) unwrittenOp)
+      (call missing more)
+      unwrittenOp
+  letFirst
+    keep
+    held
+    (ELetGroup
+      [grantFn has hasClause]
+      (ELetGroup [grantFn missing missingClause] union))
+
+-- A function clause over [params] and then a list, which is matched: [none] for the
+-- empty list, [some] with its head and tail bound to [x] and [rest].
+listWalk : List Pat -> String -> String -> Expr -> Expr -> FunClause
+listWalk params x rest none some =
+  let walked = "\{rest}$list"
+  FunClause
+    (params ++ [grantPat walked])
+    (EMatch (EVar walked) [
+      Arm (PList []) [] none,
+      Arm (PCons (grantPat x) (grantPat rest)) [] some,
+    ])
+
+grantFn : String -> FunClause -> LetBind
+grantFn name clause = LetBind name [clause] noDeclLoc noBinderId
+
+grantPat : String -> Pat
+grantPat x = PVar x (Loc "" 0 0 0 0) noBinderId
+
+stringTag : Ty
+stringTag = tyConBuiltin "String" None
 
 -- The parameters a join's variables are, or None when one of them has no caller
 -- to supply it and so makes the join the whole domain.  A variable whose binder
@@ -1349,7 +1411,7 @@ grantVarParams gctx chain xs0 acc0 = go xs0 acc0
       None => if isSourceless gctx (authvarId v) then None else go rest acc
 
 -- A parameter holding the whole domain makes a join it is part of the whole
--- domain; concatenation alone would narrow it to the other parts.
+-- domain; the union alone would narrow it to the other parts.
 topAbsorbs : String -> Expr -> Expr
 topAbsorbs param join =
   EMatch (EVar param) [Arm (PList []) [] (EListLit []), Arm PWild [] join]
@@ -1409,6 +1471,9 @@ rewriteBinopExpr mctx pe (EBinOp op l r (place@(OpPlace _ ev))) =
     route => binopMethodApp mctx pe op l r route
 -- A written annotation on an operator has done its work, and left in place it would be
 -- read as the scalar tag above.
+-- The comparison `joinGrants` generates has no evidence site and is given its tag there.
+rewriteBinopExpr _ _ (e@(EAnnot (EBinOp "==" _ _ (OpPlace _ ev)) _))
+  | isUnminted ev = e
 rewriteBinopExpr _ _ (EAnnot (binop@(EBinOp _ _ _ _)) _) = binop
 -- PLAN.md #11: re-tag a source integer literal to its inferred runtime rep, a 3-way
 -- decision.  setNumlitFloats already
