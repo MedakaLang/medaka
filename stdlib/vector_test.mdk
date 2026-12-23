@@ -331,6 +331,45 @@ prop "filterInPlace agrees with filter on the list" (xs : List Int) =
   V.filterInPlace (x => x % 3 == 0) v
   eq (toList v) (filter (x => x % 3 == 0) xs)
 
+-- # a callback that changes the vector
+
+-- A vector of four at its capacity, and a function that pushes thirty more on its first
+-- call, which replaces the storage.
+growing : Unit -> (V.Vector Int, Unit -> Unit)
+growing _ =
+  let v = V.fromList [4, 1, 3, 2]
+  let done = Ref False
+  let grow _ =
+    if not !done then
+      done := True
+      each (_ => V.pushInPlace 9 v) [1..=30]
+  (v, grow)
+
+test "an in-place function keeps to the elements at the call when its callback grows the vector" =
+  let (mapped, grow1) = growing ()
+  V.mapInPlace
+    (x =>
+      grow1 ()
+      x * 10)
+    mapped
+  let (filtered, grow2) = growing ()
+  V.filterInPlace
+    (x =>
+      grow2 ()
+      isEven x)
+    filtered
+  let (sorted, grow3) = growing ()
+  V.sortInPlaceBy
+    (a b =>
+      grow3 ()
+      compare a b)
+    sorted
+  expectEach [
+    ("mapInPlace", expectEqual [40, 10, 30, 20] (toList mapped)),
+    ("filterInPlace", expectEqual [4, 2] (toList filtered)),
+    ("sortInPlaceBy", expectEqual [1, 2, 3, 4] (toList sorted)),
+  ]
+
 -- # adjustInPlace
 
 test "adjustInPlace changes only the element at the index" =
