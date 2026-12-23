@@ -1,5 +1,5 @@
 # META
-source_lines=6510
+source_lines=6513
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -2306,8 +2306,11 @@ splitMemberErrors (DImpl { methods, ... }) =
       (run => match run
         (ImplMethod n _ body) :: _ => Some (n, firstExprLoc body)
         [] => None)
-      (groupBy ((ImplMethod a _ _) (ImplMethod b _ _) => a == b) methods))
+      (groupBy sameMember methods))
 splitMemberErrors _ = []
+
+sameMember : ImplMethod -> ImplMethod -> Bool
+sameMember (ImplMethod a _ _) (ImplMethod b _ _) = a == b
 
 repeatedSignatureErrors : List IfaceMethod -> List ResError
 repeatedSignatureErrors methods = go omEmpty methods
@@ -7007,8 +7010,10 @@ stampOneModule mid answer prog =
 (DTypeSig false "splitMemberErrors" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "ResError"))))
 (DFunDef false "splitMemberErrors" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "splitMemberErrors") (EVar "d")))
 (DFunDef false "splitMemberErrors" ((PRec "DInterface" ((rf "methods" None)) true)) (EBinOp "++" (EApp (EVar "repeatedSignatureErrors") (EVar "methods")) (EApp (EVar "reopenedGroupErrors") (EApp (EApp (EVar "filterMap") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" PWild) (PVar "loc")) () (EApp (EVar "Some") (ETuple (EVar "n") (EVar "loc")))) (arm (PCon "IfaceMethod" PWild PWild (PCon "None") PWild) () (EVar "None"))))) (EVar "methods")))))
-(DFunDef false "splitMemberErrors" ((PRec "DImpl" ((rf "methods" None)) true)) (EApp (EVar "reopenedGroupErrors") (EApp (EApp (EVar "filterMap") (ELam ((PVar "run")) (EMatch (EVar "run") (arm (PCons (PCon "ImplMethod" (PVar "n") PWild (PVar "body")) PWild) () (EApp (EVar "Some") (ETuple (EVar "n") (EApp (EVar "firstExprLoc") (EVar "body"))))) (arm (PList) () (EVar "None"))))) (EApp (EApp (EVar "groupBy") (ELam ((PCon "ImplMethod" (PVar "a") PWild PWild) (PCon "ImplMethod" (PVar "b") PWild PWild)) (EBinOp "==" (EVar "a") (EVar "b")))) (EVar "methods")))))
+(DFunDef false "splitMemberErrors" ((PRec "DImpl" ((rf "methods" None)) true)) (EApp (EVar "reopenedGroupErrors") (EApp (EApp (EVar "filterMap") (ELam ((PVar "run")) (EMatch (EVar "run") (arm (PCons (PCon "ImplMethod" (PVar "n") PWild (PVar "body")) PWild) () (EApp (EVar "Some") (ETuple (EVar "n") (EApp (EVar "firstExprLoc") (EVar "body"))))) (arm (PList) () (EVar "None"))))) (EApp (EApp (EVar "groupBy") (EVar "sameMember")) (EVar "methods")))))
 (DFunDef false "splitMemberErrors" (PWild) (EListLit))
+(DTypeSig false "sameMember" (TyFun (TyCon "ImplMethod") (TyFun (TyCon "ImplMethod") (TyCon "Bool"))))
+(DFunDef false "sameMember" ((PCon "ImplMethod" (PVar "a") PWild PWild) (PCon "ImplMethod" (PVar "b") PWild PWild)) (EBinOp "==" (EVar "a") (EVar "b")))
 (DTypeSig false "repeatedSignatureErrors" (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyCon "ResError"))))
 (DFunDef false "repeatedSignatureErrors" ((PVar "methods")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PCon "IfaceMethod" PWild (PCon "TyVar" (PLit (LString "_"))) PWild PWild) (PVar "rest"))) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest"))) (clause ((PVar "seen") (PCons (PCon "IfaceMethod" (PVar "n") PWild PWild (PVar "loc")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "seen")) (arm (PCon "Some" (PVar "first")) () (EBinOp "::" (EApp (EApp (EApp (EVar "DuplicateSignature") (EVar "n")) (EVar "loc")) (EVar "first")) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "loc")) (EVar "seen"))) (EVar "rest"))))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "methods"))))
 (DTypeSig false "checkLetBind" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "ResError")))))))
@@ -8623,8 +8628,10 @@ stampOneModule mid answer prog =
 (DTypeSig false "splitMemberErrors" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "ResError"))))
 (DFunDef false "splitMemberErrors" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "splitMemberErrors") (EVar "d")))
 (DFunDef false "splitMemberErrors" ((PRec "DInterface" ((rf "methods" None)) true)) (EBinOp "++" (EApp (EVar "repeatedSignatureErrors") (EVar "methods")) (EApp (EVar "reopenedGroupErrors") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" PWild) (PVar "loc")) () (EApp (EVar "Some") (ETuple (EVar "n") (EVar "loc")))) (arm (PCon "IfaceMethod" PWild PWild (PCon "None") PWild) () (EVar "None"))))) (EVar "methods")))))
-(DFunDef false "splitMemberErrors" ((PRec "DImpl" ((rf "methods" None)) true)) (EApp (EVar "reopenedGroupErrors") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "run")) (EMatch (EVar "run") (arm (PCons (PCon "ImplMethod" (PVar "n") PWild (PVar "body")) PWild) () (EApp (EVar "Some") (ETuple (EVar "n") (EApp (EVar "firstExprLoc") (EVar "body"))))) (arm (PList) () (EVar "None"))))) (EApp (EApp (EVar "groupBy") (ELam ((PCon "ImplMethod" (PVar "a") PWild PWild) (PCon "ImplMethod" (PVar "b") PWild PWild)) (EBinOp "==" (EVar "a") (EVar "b")))) (EVar "methods")))))
+(DFunDef false "splitMemberErrors" ((PRec "DImpl" ((rf "methods" None)) true)) (EApp (EVar "reopenedGroupErrors") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "run")) (EMatch (EVar "run") (arm (PCons (PCon "ImplMethod" (PVar "n") PWild (PVar "body")) PWild) () (EApp (EVar "Some") (ETuple (EVar "n") (EApp (EVar "firstExprLoc") (EVar "body"))))) (arm (PList) () (EVar "None"))))) (EApp (EApp (EVar "groupBy") (EVar "sameMember")) (EVar "methods")))))
 (DFunDef false "splitMemberErrors" (PWild) (EListLit))
+(DTypeSig false "sameMember" (TyFun (TyCon "ImplMethod") (TyFun (TyCon "ImplMethod") (TyCon "Bool"))))
+(DFunDef false "sameMember" ((PCon "ImplMethod" (PVar "a") PWild PWild) (PCon "ImplMethod" (PVar "b") PWild PWild)) (EBinOp "==" (EVar "a") (EVar "b")))
 (DTypeSig false "repeatedSignatureErrors" (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyCon "ResError"))))
 (DFunDef false "repeatedSignatureErrors" ((PVar "methods")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PCon "IfaceMethod" PWild (PCon "TyVar" (PLit (LString "_"))) PWild PWild) (PVar "rest"))) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest"))) (clause ((PVar "seen") (PCons (PCon "IfaceMethod" (PVar "n") PWild PWild (PVar "loc")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "seen")) (arm (PCon "Some" (PVar "first")) () (EBinOp "::" (EApp (EApp (EApp (EVar "DuplicateSignature") (EVar "n")) (EVar "loc")) (EVar "first")) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "loc")) (EVar "seen"))) (EVar "rest"))))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "methods"))))
 (DTypeSig false "checkLetBind" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "ResError")))))))

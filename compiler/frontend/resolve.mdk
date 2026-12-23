@@ -2302,8 +2302,11 @@ splitMemberErrors (DImpl { methods, ... }) =
       (run => match run
         (ImplMethod n _ body) :: _ => Some (n, firstExprLoc body)
         [] => None)
-      (groupBy ((ImplMethod a _ _) (ImplMethod b _ _) => a == b) methods))
+      (groupBy sameMember methods))
 splitMemberErrors _ = []
+
+sameMember : ImplMethod -> ImplMethod -> Bool
+sameMember (ImplMethod a _ _) (ImplMethod b _ _) = a == b
 
 repeatedSignatureErrors : List IfaceMethod -> List ResError
 repeatedSignatureErrors methods = go omEmpty methods
