@@ -46,7 +46,7 @@ import tools.test_gate.{
 import tools.test_options.{
   Report(..), TestOptions, engineNotReady, enginesReady
 }
-import tools.test_props.{nativePropPhase, propsReportPinned}
+import tools.test_props.{nativePropPhase, propLineTests, propsReportPinned}
 import tools.test_report.{
   GradedReport(..), Tally(..), cliCountFailedGradedProps,
   cliCountFailedGradedTests, cliCountPassedGradedProps,
@@ -603,6 +603,7 @@ reportMulti options prelude target pins =
       GradedReport {
         doctests = doctests,
         props = props,
+        propLines = reportedPropLines target props,
         tests = tests,
       })
     gated
@@ -640,8 +641,14 @@ reportSingle options prelude target held pins =
   GradedReport {
     doctests = doctests,
     props = props,
+    propLines = reportedPropLines target props,
     tests = tests,
   }
+
+-- The lines a report's property rows need: none when it has no such row.
+reportedPropLines : TestTarget -> List a -> List (String, Int)
+reportedPropLines _ [] = []
+reportedPropLines target _ = propLineTests target.source
 
 -- Original single-file path, unchanged: read <MEDAKA_ROOT>/stdlib sources,
 -- build search roots, run `runTest`, exit 1 on any failure/read-error.

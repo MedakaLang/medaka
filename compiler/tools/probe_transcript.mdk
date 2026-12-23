@@ -67,7 +67,7 @@ import frontend.lexer.{
 }
 import support.util.{joinNl, listLen, reverseL, splitNl, startsWith}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
-import string.{indexOf, replaceAll, trimAscii}
+import string.{contains, indexOf, replaceAll, trimAscii}
 import int as Int
 import list.{last}
 
@@ -468,13 +468,23 @@ abortLine stderrLines =
 -- a unit function, not a value: a top-level value other than `main` must have
 -- an empty effect row, and the target's `main` may perform effects.  Nothing
 -- in a probe calls it, so dead-code elimination drops it.
-export
 userMainName : String
 userMainName = "__probe_user_main__"
 
--- `src` with its top-level `main` turned into the unit function
--- `userMainName`: a clause head `main ...` becomes `userMainName () ...`, and
--- `main : T` becomes `userMainName : Unit -> T` with the `Unit ->` right after
+-- `userMainName`, or the first `userMainName` with a number after it that [src]
+-- has nowhere.
+freshMainName : String -> String
+freshMainName src
+  | contains userMainName src = go 2
+  | otherwise = userMainName
+  where
+    go n =
+      let name = "\{userMainName}\{intToString n}"
+      if contains name src then go (n + 1) else name
+
+-- `src` with its top-level `main` turned into a unit function `m`, named by
+-- `freshMainName`: a clause head `main ...` becomes `m () ...`, and
+-- `main : T` becomes `m : Unit -> T` with the `Unit ->` right after
 -- the colon wherever the signature's lines break.  `src` itself when it
 -- defines no top-level `main`.
 export
@@ -486,7 +496,12 @@ renameUserMain src =
     [] => blankShebang src
     heads =>
       blankShebang
-        (joinNl (applyEdits 1 (flatMap headEdits heads) (splitNl src)))
+        (joinNl
+          (applyEdits
+            (freshMainName src)
+            1
+            (flatMap headEdits heads)
+            (splitNl src)))
 
 -- Where a probe holds the target's source: the probe line the target's first
 -- line is on, how many lines the target has, and the regions that reprint a
@@ -632,17 +647,23 @@ isLayout TIndent = True
 isLayout TDedent = True
 isLayout _ = False
 
--- [lines] numbered from [n]; each line takes the edits on it in list order.
-applyEdits : Int -> List HeadEdit -> List String -> List String
-applyEdits _ [] lines = lines
-applyEdits _ _ [] = []
-applyEdits n edits (l :: ls) =
-  let edited =
-    fold (acc e => if editLine e == n then applyEdit e acc else acc) l edits
-  edited :: applyEdits (n + 1) (filter (e => editLine e > n) edits) ls
+-- [lines0] numbered from [first]; each line takes the edits on it in list
+-- order, a `main` renamed [name].
+applyEdits : String -> Int -> List HeadEdit -> List String -> List String
+applyEdits name first edits0 lines0 = go first edits0 lines0
+  where
+    go _ [] lines = lines
+    go _ _ [] = []
+    go n edits (l :: ls) =
+      let edited =
+        fold
+          (acc e => if editLine e == n then applyEdit name e acc else acc)
+          l
+          edits
+      edited :: go (n + 1) (filter (e => editLine e > n) edits) ls
 
-applyEdit : HeadEdit -> String -> String
-applyEdit (RenameMain _ suffix) l =
-  "\{userMainName}\{suffix}\{stringSlice (stringLength "main") (stringLength l) l}"
-applyEdit (UnitArg _ col) l =
+applyEdit : String -> HeadEdit -> String -> String
+applyEdit name (RenameMain _ suffix) l =
+  "\{name}\{suffix}\{stringSlice (stringLength "main") (stringLength l) l}"
+applyEdit _ (UnitArg _ col) l =
   "\{stringSlice 0 (col + 1) l} Unit ->\{stringSlice (col + 1) (stringLength l) l}"

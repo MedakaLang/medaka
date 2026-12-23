@@ -231,6 +231,50 @@ test "medaka doc: library mode refuses a duplicate module basename" = withScratc
         Ok _ => fail "duplicate basename wrote samename.md before refusing"
         Err _ => pass)
 
+-- Two projects documented in one run, each of a target of its own.  `narrow`
+-- performs what `<IO>` is under its project's target, so its row is `<IO>` on the
+-- native one's page and the browser host's labels on the other's.
+ownProfileRun : String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Result String (String, String)
+ownProfileRun base order = do
+  let project (name, profile) = do
+    _ <- mapErr display (makeDirAll "\{base}/\{name}")
+    _ <- writeFile
+      "\{base}/\{name}/medaka.toml"
+      "[package]\nname = \"\{name}\"\n\n[target]\nprofile = \"\{profile}\"\n"
+    writeFile
+      "\{base}/\{name}/\{name}.mdk"
+      "act : Int -> <IO> Unit\nact _ = println \"x\"\n\nexport\nnarrow f = act 1\n"
+  _ <- project ("native", "llvm/native-posix")
+  _ <- project ("browser", "wasmgc/browser-worker")
+  res <- boundedVerb
+    (medakaBin ())
+    (["doc", "--out", "\{base}/out"]
+      ++ map (name => "\{base}/\{name}/\{name}.mdk") order)
+  out <- libExit "\{base}/out" res
+  native <- readFile "\{out}/native.md"
+  browser <- readFile "\{out}/browser.md"
+  Ok (native, browser)
+
+test "medaka doc: library mode documents each target under its own project's profile" =
+  expectEach
+    (map
+      (order => (
+        debug order,
+        withScratchDir (base => match ownProfileRun base order
+          Err e => fail e
+          Ok (native, browser) => expectAll [
+            expectTextContainsAll ["narrow : a -> <IO> Unit"] native,
+            expectTextContainsAll
+              [
+                "narrow : a -> <Clock, FileLink, FileRead, FileWrite, Rand, Stderr, Stdout> Unit",
+              ]
+              browser,
+          ]),
+      ))
+      [["native", "browser"], ["browser", "native"]])
+
 -- `--out` names a path that already exists: a directory is reused, anything
 -- else (a regular file, a dangling link, a path under a file) is refused with
 -- the line `medaka doc: --out <out>: <host text>` on stderr. Graded on the exit

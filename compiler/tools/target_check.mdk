@@ -6,11 +6,15 @@ import types.capability_manifest.{
 import types.capability_policy.{
   Permit(..), manifestAllowed, manifestAllowedBy, permitAmong, qualifiedLabel
 }
+import types.effect_domain.{setCardCap}
 import driver.main_autoprint.{mainEntryKey}
 import tools.check_policy.{
   GrantLine(..), capabilityGrants, frozenAtomText, policyLabels
 }
-import tools.run_policy.{RunPolicy(..), policyEntries, policyKey, qualifiedKeys}
+import tools.run_policy.{
+  RunPolicy(..), decidingEntries, entryCount, policyEntries, policyKey,
+  qualifiedKeys
+}
 -- compiler/tools/target_check.mdk — does a program fit a target profile?
 -- Three rules.  The entry's invocation summary, cut to the labels a profile
 -- gates, is judged by the same subsumption `check-policy` uses, and a refusal
@@ -267,7 +271,7 @@ policyRefusal terms analysis = do
     analysis.tiOutputs.doManifests)
     Published manifest =>
       let domains = analysis.tiOutputs.doEffectDomains
-      let granted = policyEntries policy
+      let granted = decidingEntries domains policy
       let held = { manifest |
         atoms = filter (isHeld terms.asker policy) manifest.atoms,
       }
@@ -423,7 +427,8 @@ chainTo analysis wanted refused =
 
 refusedByPolicy : RunPolicy -> TargetInputs -> FrozenAtom -> List (Atom -> Bool)
 refusedByPolicy policy analysis =
-  refusedLike analysis.tiOutputs.doEffectDomains (policyEntries policy)
+  let domains = analysis.tiOutputs.doEffectDomains
+  refusedLike domains (decidingEntries domains policy)
 
 withHelp : Option String -> Diag -> Diag
 withHelp help (Diag sev code msg loc _ fix) = Diag sev code msg loc help fix
@@ -507,20 +512,20 @@ grantNote : RunPolicy -> List (String, List String) -> GrantLine -> String
 grantNote policy wide (GrantLine { granted, key, line }) =
   let label = granted.label
   -- A key the policy does not have yet is new, whatever else grants the label.
+  let keyed = if key == label then label else qualifiedLabel granted
   let held =
-    filter
-      (e => fst e == (if key == label then label else qualifiedLabel granted))
-      (entriesUsed policy [granted])
+    policyKey policy granted == Some keyed && entryCount policy granted > 0
   let whole = endsWith " = true" line
-  match (whole, optionOr [] (lookup label wide), held)
-    (True, names@(_ :: _), []) =>
+  let writable = held && entryCount policy granted <= shownEntries
+  match (whole, optionOr [] (lookup label wide))
+    (True, names@(_ :: _)) if not writable =>
       "; \{signatureNote label names}; naming there only the values \{performers names} lets a narrower grant cover it, and so does naming the parameter that carries a value passed in, \{parameterForm label}"
-    (True, names@(_ :: _), _) =>
-      "; \{signatureNote label names}; if \{performers names} no more than the policy grants, write that there, `<\{joinWith ", " (policyLabels held)}>`, and the policy covers it as it is; for a value passed in, name the parameter that carries it, \{parameterForm label}, and each call performs only the value it passes"
-    (_, _, []) => ""
-    (True, [], _) =>
+    (True, names@(_ :: _)) =>
+      "; \{signatureNote label names}; if \{performers names} no more than the policy grants, write that there, `<\{grantedEntries policy keyed granted}>`, and the policy covers it as it is; for a value passed in, name the parameter that carries it, \{parameterForm label}, and each call performs only the value it passes"
+    _ if not held => ""
+    (True, []) =>
       "; `\{key}` takes `true` because no narrower value covers what the program does"
-    (False, _, _) => "; `\{key}` takes a list, so keep the values it has"
+    (False, _) => "; `\{key}` takes a list, so keep the values it has"
 
 signatureNote : String -> List String -> String
 signatureNote label names =
@@ -601,24 +606,44 @@ declaredText policy refused =
 -- labels it has none for.
 grantedText : RunPolicy -> List FrozenAtom -> String
 grantedText policy refused =
-  let grants = match entriesUsed policy refused
+  let grants = match grantsUsed policy refused
     [] => []
-    held => ["grants \{joinWith ", " (policyLabels held)}"]
-  let ungranted = filter (a => isEmpty (policyEntries policy a)) refused
+    held => ["grants \{joinWith ", " held}"]
+  let ungranted = filter (a => entryCount policy a == 0) refused
   let lacks = match dedup (map (a => a.label) ungranted)
     [] => []
     named => ["has no entry for \{joinWith ", " named}"]
   "the policy \{joinWith " and " (grants ++ lacks)}"
 
--- The entries of the policy that [atoms] are compared with, each under its key,
--- in the policy's order.
-entriesUsed : RunPolicy -> List FrozenAtom -> List (String, EffParamTy)
-entriesUsed policy atoms =
-  flatMap
-    ((key, _) => match find (a => policyKey policy a == Some key) atoms
-      Some atom => map (p => (key, p)) (policyEntries policy atom)
-      None => [])
+-- What the policy grants [atoms], each key's entries in the policy's order.
+grantsUsed : RunPolicy -> List FrozenAtom -> List String
+grantsUsed policy atoms =
+  filterMap
+    ((key, _) => do
+      atom <- find (a => policyKey policy a == Some key) atoms
+      if entryCount policy atom == 0 then
+        None
+      else
+        Some (grantedEntries policy key atom))
     policy.grants
+
+-- How many entries of one key are written out: as many as a signature may
+-- write of one label.
+shownEntries : Int
+shownEntries = setCardCap
+
+-- The entries of [policy] for [atom] under its key [key], or, past
+-- `shownEntries`, their number: a product's are every combination of its axes'
+-- values.
+grantedEntries : RunPolicy -> String -> FrozenAtom -> String
+grantedEntries policy key atom =
+  let count = entryCount policy atom
+  if count <= shownEntries then
+    joinWith
+      ", "
+      (policyLabels (map (p => (key, p)) (policyEntries policy atom)))
+  else
+    "\{key} in \{intToString count} entries"
 
 -- ── the binding rule ────────────────────────────────────────────────────────
 -- Every user extern of every module that the program reaches (`dce`'s reach,
