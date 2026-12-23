@@ -1,5 +1,5 @@
 # META
-source_lines=658
+source_lines=663
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted method_marker stage.
@@ -53,6 +53,7 @@ import frontend.ast.{
   Decl(..),
 }
 import frontend.desugar.{mapExpr, mapDecl}
+import frontend.visibility.{directIn, nsValues}
 import support.util.{anyList, contains}
 import support.ordmap.{OrdMap, omHasKey, omFromNames, omEmpty}
 
@@ -221,10 +222,14 @@ preludeStandaloneShadows prelude prog =
 
 -- The prelude operand, hoisted: a caller folding over MANY modules against ONE
 -- prelude (`foldModuleTc`) builds this once instead of rescanning the prelude
--- per module.
+-- per module.  Only a function the prelude exports is in scope to be shadowed.
 export
 preludeStandaloneSet : List Decl -> OrdMap Unit
-preludeStandaloneSet prelude = omFromNames (preludePlainFnNames prelude) omEmpty
+preludeStandaloneSet prelude =
+  let exported = omFromNames (directIn nsValues prelude) omEmpty
+  omFromNames
+    (filter (n => omHasKey n exported) (preludePlainFnNames prelude))
+    omEmpty
 
 export
 preludeStandaloneShadowsWith : OrdMap Unit ->
@@ -663,6 +668,7 @@ markerFor preludeProg =
 # DESUGAR
 (DUse false (UseGroup ("frontend" "ast") ((mem "ifaceMethodName" false) (mem "patBindings" false) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Route" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Loc" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapExpr" false) (mem "mapDecl" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "directIn" false) (mem "nsValues" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omEmpty" false))))
 (DTypeSig false "interfaceMethodNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
@@ -725,7 +731,7 @@ markerFor preludeProg =
 (DTypeSig true "preludeStandaloneShadows" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "preludeStandaloneShadows" ((PVar "prelude") (PVar "prog")) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EApp (EVar "preludeStandaloneSet") (EVar "prelude"))) (EVar "prog")))
 (DTypeSig true "preludeStandaloneSet" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
-(DFunDef false "preludeStandaloneSet" ((PVar "prelude")) (EApp (EApp (EVar "omFromNames") (EApp (EVar "preludePlainFnNames") (EVar "prelude"))) (EVar "omEmpty")))
+(DFunDef false "preludeStandaloneSet" ((PVar "prelude")) (EBlock (DoLet false false (PVar "exported") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "directIn") (EVar "nsValues")) (EVar "prelude"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "filter") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "exported")))) (EApp (EVar "preludePlainFnNames") (EVar "prelude")))) (EVar "omEmpty")))))
 (DTypeSig true "preludeStandaloneShadowsWith" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "preludeStandaloneShadowsWith" (PWild (PList)) (EListLit))
 (DFunDef false "preludeStandaloneShadowsWith" ((PVar "pool") (PCons (PRec "DInterface" ((rf "name" None) (rf "methods" None)) true) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EApp (EVar "shadowedMethodsOf") (EVar "pool")) (EVar "name")) (EVar "methods")) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EVar "pool")) (EVar "rest"))))
@@ -978,6 +984,7 @@ markerFor preludeProg =
 # MARK
 (DUse false (UseGroup ("frontend" "ast") ((mem "ifaceMethodName" false) (mem "patBindings" false) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Route" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Loc" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapExpr" false) (mem "mapDecl" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "directIn" false) (mem "nsValues" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omEmpty" false))))
 (DTypeSig false "interfaceMethodNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
@@ -1040,7 +1047,7 @@ markerFor preludeProg =
 (DTypeSig true "preludeStandaloneShadows" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "preludeStandaloneShadows" ((PVar "prelude") (PVar "prog")) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EApp (EVar "preludeStandaloneSet") (EVar "prelude"))) (EVar "prog")))
 (DTypeSig true "preludeStandaloneSet" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
-(DFunDef false "preludeStandaloneSet" ((PVar "prelude")) (EApp (EApp (EVar "omFromNames") (EApp (EVar "preludePlainFnNames") (EVar "prelude"))) (EVar "omEmpty")))
+(DFunDef false "preludeStandaloneSet" ((PVar "prelude")) (EBlock (DoLet false false (PVar "exported") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "directIn") (EVar "nsValues")) (EVar "prelude"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "exported")))) (EApp (EVar "preludePlainFnNames") (EVar "prelude")))) (EVar "omEmpty")))))
 (DTypeSig true "preludeStandaloneShadowsWith" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "preludeStandaloneShadowsWith" (PWild (PList)) (EListLit))
 (DFunDef false "preludeStandaloneShadowsWith" ((PVar "pool") (PCons (PRec "DInterface" ((rf "name" None) (rf "methods" None)) true) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EApp (EVar "shadowedMethodsOf") (EVar "pool")) (EVar "name")) (EVar "methods")) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EVar "pool")) (EVar "rest"))))

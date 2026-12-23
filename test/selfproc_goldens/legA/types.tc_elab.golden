@@ -39,6 +39,7 @@ grantBody : GraphCtx -> PassEvidence -> Expr -> Expr
 grantDecl : GraphCtx -> PassEvidence -> String -> Decl -> Decl
 grantExpr : GraphCtx -> PassEvidence -> Expr -> Expr
 grantExprInner : GraphCtx -> PassEvidence -> Expr -> Expr
+grantFn : String -> FunClause -> LetBind
 grantIdTerm : GraphCtx -> List GrantBinder -> Int -> Expr
 grantIfaceMethod : GraphCtx -> PassEvidence -> String -> IfaceMethod -> IfaceMethod
 grantImplMethod : GraphCtx -> PassEvidence -> String -> ImplMethod -> ImplMethod
@@ -49,6 +50,7 @@ grantParamFor : GraphCtx -> List GrantBinder -> Int -> Option String
 grantParamName : String -> Int -> String
 grantParamPats : List a -> String -> List Pat
 grantPass : GraphCtx -> PassEvidence -> String -> List Decl -> List Decl
+grantPat : String -> Pat
 grantSpine : Expr -> List Expr -> (Expr, List Expr)
 grantSpineInOrder : GraphCtx -> PassEvidence -> Expr -> Expr
 grantStmt : GraphCtx -> PassEvidence -> DoStmt -> DoStmt
@@ -72,8 +74,10 @@ isOperation : Expr -> Bool
 isReference : Expr -> Bool
 isSourceless : GraphCtx -> Int -> Bool
 isSpine : Expr -> Bool
+joinGrants : GrantState -> Expr -> Expr -> Expr
 letBindDictSites : PassEvidence -> LetBind -> List String
 letFirst : String -> Expr -> Expr -> Expr
+listWalk : List Pat -> String -> String -> Expr -> Expr -> FunClause
 literalRouteHead : String -> String
 localAbsFor : GraphCtx -> String -> Option LocalAbs
 localDictPat : String -> Pat
@@ -130,6 +134,7 @@ sigPredicateSlot : (IfaceRef, List String) -> PredicateSlot
 siteRDictName : Route -> List String
 siteRDictNamesL : List Route -> List String
 spineNode : Expr -> SpineNode
+stringTag : Ty
 topAbsorbs : String -> Expr -> Expr
 topGrantIds : GraphCtx -> String -> String -> List Int
 transitiveImporters : Map String (Map String Unit) -> String -> List (String, List Decl) -> List (String, List Decl)

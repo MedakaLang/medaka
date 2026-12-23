@@ -15,10 +15,9 @@
 --   An implementation MAY ADDITIONALLY WARN at declaration time on (a)-violations as
 --   an early diagnostic, BUT ACCEPTANCE IS PER-GOAL."
 --
--- OBSERVED (F-3d, #614/#311 -- THE DRAIN): check/run/build all ACCEPT and both
--- engines print 3. The declaration-time (a) sweep still fires, DEMOTED to the
--- `W-INCOMPARABLE-IMPLS` warning §6.1 licenses, naming the ⊑-incomparable pair
--- `Pair a Int` / `Pair Int b`. CONFORMANT on verdict, value AND diagnostic class.
+-- No goal that matches the first two heads is without a minimum, so there is no
+-- `W-INCOMPARABLE-IMPLS` warning either: s6-1c-gap-unposed-warned is the program that
+-- has one.
 --
 -- ⚠️ THIS ROW WAS PINNED TO THE REJECT UNTIL 2026-08-01 (as
 -- s6-1c-per-goal-unique-min-REJECTED.mdk). It is renamed rather than re-labelled

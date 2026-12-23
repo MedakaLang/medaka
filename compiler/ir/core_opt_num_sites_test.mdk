@@ -1,0 +1,131 @@
+import test.{Expectation, expectAll, expectEqual, labelFail}
+import frontend.ast.{
+  Addr(..), Lit(..), Loc(..), Route(..), noBinderId, noDeclLoc
+}
+import ir.core_ir.{
+  CBind(..),
+  CClause(..),
+  CExpr(..),
+  CImplBody(..),
+  CImplEntry(..),
+  CProgram(..),
+  CallMode(..),
+  CallSite(..),
+  MethodEvidence(..),
+  noDeclFacts,
+  noImplSym,
+}
+import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
+import ir.core_opt_num_sites.{siteGenericInt}
+import support.symbol_encoding.{hashName}
+-- Sibling test module for `compiler/ir/core_opt_num_sites.mdk` ([P-TEST-SIBLING]).
+
+site : Loc
+site = Loc "user.mdk" 4 2 4 7
+
+var : String -> CExpr
+var name = CVar name AGlobal
+
+numMethod : String -> Route -> CExpr
+numMethod name route = CMethod name (MethodEvidence "core::Num" 2 route [] [])
+
+call : Loc -> Route -> String -> List CExpr -> CExpr
+call loc route name args =
+  CApp (numMethod name route) args (CallSite CallDynamic True loc)
+
+given : Route
+given = RDict "d"
+
+-- [body] after the pass, in a program whose `Num` instances are [keys].
+rewritten : List String -> CExpr -> CExpr
+rewritten keys body =
+  let bind = CBind "f" [CClause [] body] noDeclLoc noBinderId
+  match (siteGenericInt
+    (CProgram [bind] [] [] (map instanceOf keys) [] noDeclFacts))
+    CProgram [CBind _ [CClause _ after] _ _] _ _ _ _ _ => after
+    _ => panic "the pass changed the shape of the program"
+
+instanceOf : String -> CImplEntry
+instanceOf key =
+  CImplEntry
+    "add"
+    0
+    2
+    (CImplTagged "T" key "core::Num" noImplSym [0] [] (var "x"))
+
+intKey : String
+intKey = "core::Num|Int|"
+
+expectRewrite : List String -> CExpr -> CExpr -> Expectation
+expectRewrite keys want body =
+  expectEqual
+    (cexprSexp defaultSexpMode want)
+    (cexprSexp defaultSexpMode (rewritten keys body))
+
+expectUnchanged : List String -> CExpr -> Expectation
+expectUnchanged keys body = expectRewrite keys body body
+
+intTest : String -> CExpr
+intTest name =
+  CApp
+    (var "$isIntNum")
+    [numMethod name given]
+    (CallSite CallDynamic False noDeclLoc)
+
+test "a located operator on a given Num tests for Int first" = expectAll [
+  labelFail
+    "operands that are names are read by both arms"
+    (expectRewrite
+      [intKey, "core::Num|Float|"]
+      (CIf
+        (intTest "div")
+        (CBinPrim "/" (var "a") (var "b") "Int" site)
+        (call site given "div" [var "a", var "b"]))
+      (call site given "div" [var "a", var "b"])),
+  labelFail
+    "negate is a subtraction from 0"
+    (expectRewrite
+      [intKey]
+      (CIf
+        (intTest "negate")
+        (CBinPrim "-" (CLit (LInt 0)) (var "a") "Int" site)
+        (call site given "negate" [var "a"]))
+      (call site given "negate" [var "a"])),
+]
+
+-- The primitive carries the operator's own location, which no printed form of
+-- the tree shows.
+test "the primitive operator traps at the operator" =
+  match rewritten [intKey] (call site given "rem" [var "a", var "b"])
+    CIf _ (CBinPrim op _ _ tag (Loc file line col _ _)) _ =>
+      expectEqual ("%", "Int", "user.mdk", 4, 2) (op, tag, file, line, col)
+    _ => expectEqual "a test on the dictionary" "another expression"
+
+test "what the pass leaves alone" =
+  let args = [var "a", var "b"]
+  expectAll [
+    labelFail
+      "a call without a location"
+      (expectUnchanged [intKey] (call noDeclLoc given "div" args)),
+    labelFail
+      "a statically selected instance"
+      (expectUnchanged [intKey] (call site (RKey intKey [] []) "div" args)),
+    labelFail
+      "a method that is no operator"
+      (expectUnchanged [intKey] (call site given "fromInt" [var "a"])),
+    labelFail
+      "a partial application"
+      (expectUnchanged [intKey] (call site given "div" [var "a"])),
+    labelFail
+      "a program without Num Int"
+      (expectUnchanged ["core::Num|Float|"] (call site given "div" args)),
+  ]
+
+-- `n` `t` and `o` `S` hash alike in DJB2: 33 * 110 + 116 = 33 * 111 + 83.
+test "an instance that shares Num Int's header disables the test" =
+  let twin = "core::Num|IoS|"
+  let body = call site given "div" [var "a", var "b"]
+  expectAll [
+    expectEqual (hashName intKey) (hashName twin),
+    expectUnchanged [intKey, twin] body,
+  ]

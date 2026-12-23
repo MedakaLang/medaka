@@ -647,7 +647,7 @@ impl Arbitrary HeadSpec where
 data HeadCase = HeadCase (List HeadSpec)
 
 impl Arbitrary HeadCase where
-  arbitrary () = HeadCase (drawN (randomInt 2 4))
+  arbitrary () = HeadCase (map (_ => arbitrary ()) [1..=randomInt 2 4])
   shrink (HeadCase heads) = match heads
     _ :: rest if length rest >= 2 => [HeadCase rest]
     _ => []

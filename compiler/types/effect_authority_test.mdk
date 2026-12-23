@@ -35,12 +35,12 @@ import string as S
 prelude : String
 prelude =
   """
-    effect Store Prefix
-    effect Var Set
-    extern load : (path : String) -> <Store path> Int
-    extern move : (src : String) -> (dst : String) -> <Store src, Store dst> Unit
-    extern lookup : (name : String) -> <Var name> Int
-    extern anyStore : Unit -> <Store> Int
+    export effect Store Prefix
+    export effect Var Set
+    export extern load : (path : String) -> <Store path> Int
+    export extern move : (src : String) -> (dst : String) -> <Store src, Store dst> Unit
+    export extern lookup : (name : String) -> <Var name> Int
+    export extern anyStore : Unit -> <Store> Int
     """
 
 codes : String -> List String
@@ -2238,9 +2238,9 @@ test "a concatenation extends a Product's primary axis; a literal chain is a lit
 httpPrelude : String
 httpPrelude =
   """
-    effect Http Product (Host : Prefix, Method : Set)
-    extern request : (host : String) -> (method : String) -> <Http Host=host Method=method> Int
-    extern whole : (u : String) -> <Http u> Int
+    export effect Http Product (Host : Prefix, Method : Set)
+    export extern request : (host : String) -> (method : String) -> <Http Host=host Method=method> Int
+    export extern whole : (u : String) -> <Http u> Int
     """
 
 test "every axis takes a binder: each argument is charged on its own axis" = expectAll
@@ -2526,18 +2526,18 @@ test "the formatter prints a binder's written domain back" =
 jobPrelude : String
 jobPrelude =
   """
-    data Job (e : Effect) a =
+    public export data Job (e : Effect) a =
       | Done a
       | Suspend (Unit -> <e> Job e a)
-    thenJob : Job e a -> (a -> <e> Job e b) -> Job e b
+    export thenJob : Job e a -> (a -> <e> Job e b) -> Job e b
     thenJob (Done a) k = Suspend (u => k a)
     thenJob (Suspend t) k = Suspend (u => thenJob (t u) k)
-    data Key (k : Authority Store) = Key (String @k)
-    step : (p : String) -> Job <Store p | e> Int
+    public export data Key (k : Authority Store) = Key (String @k)
+    export step : (p : String) -> Job <Store p | e> Int
     step p = Suspend (u => Done (load p))
-    readKey : Key k -> Job <Store k | e> Int
+    export readKey : Key k -> Job <Store k | e> Int
     readKey (Key p) = step p
-    varStep : (n : String) -> Job <Var n | e> Int
+    export varStep : (n : String) -> Job <Var n | e> Int
     varStep n = Suspend (u => Done (lookup n))
     """
 

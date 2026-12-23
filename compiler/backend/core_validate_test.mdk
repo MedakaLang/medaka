@@ -748,7 +748,7 @@ test "(j) ordinals out of declared position are refused" = expectEach [
 -- Typechecked against a two-method prelude, as a build would.
 i2078Prelude : String
 i2078Prelude =
-  "interface Num a where\n  fromInt : Int -> a\n  add : a -> a -> a\nimpl Num Int where\n  fromInt n = n\n  add a b = a"
+  "export interface Num a where\n  fromInt : Int -> a\n  add : a -> a -> a\nimpl Num Int where\n  fromInt n = n\n  add a b = a"
 
 i2078Src : String
 i2078Src =

@@ -55,11 +55,12 @@ import compiler_cli_test_support.{
   verdictOf,
 }
 import fs.{expectUnitCount, fixtureFilesIn}
+import io.{runVerb}
 import list.{somes, sort, zipWith}
 import path.{stem}
 import string.{contains, endsWith, join, lines, padRight, trim, unlines}
 import test.{Expectation, expectEqual, fail, pass}
-import test_process.{medakaBin, medakaRoot}
+import test_process.{medakaBin, medakaRoot, withScratchDir}
 
 -- Fixtures are located through MEDAKA_ROOT rather than the working
 -- directory: `medaka gate run` exports it and inherits whatever cwd the
@@ -222,7 +223,7 @@ test "every fixture pins exactly one of ACCEPT or REJECT" = match mdkFixtures ()
    anti-vacuity floor only catches one that emptied). Growing the corpus is
    expected: raise this number in the same commit that adds the fixture. -}
 declaredFixtureCount : Int
-declaredFixtureCount = 483
+declaredFixtureCount = 486
 
 test "check, run and build agree with every fixture's pinned verdict and value" =
   match mdkFixtures ()
@@ -353,28 +354,25 @@ compileRefusals = [
 u64Range : String
 u64Range = "U64 (0..18446744073709551615)"
 
+-- The built binary locates the refusal as `medaka run` does: at the `panic` of
+-- an imported module's `fromInt` (`u8`, `u32`), and at the program's own call
+-- of the prelude's (`U64`).
 fromIntRefused : String -> String -> RuntimeOutcome
-fromIntRefused n range = Aborts "E-PANIC" "fromInt: \{n} does not fit \{range}"
-
--- The same refusal from a `fromInt` whose `panic` sits in an imported module
--- (`u8`, `u32`), which the built binary locates at that `panic` just as
--- `medaka run` does. `U64`'s `fromInt` is in the prelude, which stays unlocated.
-fromIntRefusedAt : String -> String -> RuntimeOutcome
-fromIntRefusedAt n range =
+fromIntRefused n range =
   AbortsLocated "E-PANIC" "fromInt: \{n} does not fit \{range}"
 
 -- `in_range_control` is load-bearing: without it, a check "fixed" into
 -- refusing every fixed-width value would leave this whole section green.
 runtimeRefusals : List (String, RuntimeOutcome)
 runtimeRefusals = [
-  ("fromint_u8_computed_300", fromIntRefusedAt "300" "U8 (0..255)"),
-  ("fromint_u8_negative", fromIntRefusedAt "-2" "U8 (0..255)"),
-  ("fromint_u32_2p32", fromIntRefusedAt "4294967296" "U32 (0..4294967295)"),
+  ("fromint_u8_computed_300", fromIntRefused "300" "U8 (0..255)"),
+  ("fromint_u8_negative", fromIntRefused "-2" "U8 (0..255)"),
+  ("fromint_u32_2p32", fromIntRefused "4294967296" "U32 (0..4294967295)"),
   ("fromint_u64_negative", fromIntRefused "-1" u64Range),
-  ("generic_literal_u8_300", fromIntRefusedAt "300" "U8 (0..255)"),
-  ("local_helper_literal_u8_300", fromIntRefusedAt "300" "U8 (0..255)"),
-  ("emitu8_computed_300", fromIntRefusedAt "300" "U8 (0..255)"),
-  ("setinplace_computed_256", fromIntRefusedAt "256" "U8 (0..255)"),
+  ("generic_literal_u8_300", fromIntRefused "300" "U8 (0..255)"),
+  ("local_helper_literal_u8_300", fromIntRefused "300" "U8 (0..255)"),
+  ("emitu8_computed_300", fromIntRefused "300" "U8 (0..255)"),
+  ("setinplace_computed_256", fromIntRefused "256" "U8 (0..255)"),
   (
     "bytes_in_range_control",
     Prints "[|255, 200|]\n[|255, 7|]\nBytes \"1fff\"",
@@ -447,3 +445,27 @@ test "an out-of-range fixed-width literal is refused by check, run and build" =
 
 test "a computed out-of-range fixed-width value panics on run and build, never stored" =
   fatalOutcomeSweep (refusalCorpus ()) (length runtimeRefusals) runtimeRefusals
+
+-- # A copy of the prelude
+
+-- A verb that compiled the copy as the prelude itself would report an operator's
+-- missing instance, or nothing, and not the interface.
+test "a copy of the prelude with a main is refused by check, run and build, at its first interface" = withScratchDir
+  (dir =>
+    let entry = "\{dir}/copy.mdk"
+    let written = match readFile "\{medakaRoot ()}/stdlib/core.mdk"
+      Err e => Err (display e)
+      Ok core => writeFile entry "\{core}\nmain = 1\n" |> mapErr display
+    match written
+      Err e => fail e
+      Ok _ =>
+        let refused = verbRefusalFailure [
+          "copy.mdk:",
+          "`Eq` is a prelude interface",
+        ]
+        let spawned = map (runVerb (medakaBin ())) [
+          ["check", "--allow-internal", entry],
+          ["run", "--allow-internal", entry],
+          ["build", "--allow-internal", entry, "-o", "\{dir}/copy.bin"],
+        ]
+        expectEqual [] (somes (zipWith refused refusalVerbs spawned)))

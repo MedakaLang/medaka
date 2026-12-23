@@ -1090,8 +1090,9 @@ recordArm dir built =
         Err
           "the record's interface (\{length (toChars recorded)} characters) is not the .mdkp file (\{length (toChars wanted)})")
 
--- port_02 calls string.lines: an interface that lacks the row or holds it with
--- another arity is refused at compile time, naming the row and its referrer.
+-- port_02 calls regex.findAll, which is too large to inline: an interface that
+-- lacks the row or holds it with another arity is refused at compile time, naming
+-- the row and its referrer.
 rowMutation : String ->
   BuiltPackage ->
   String ->
@@ -1494,8 +1495,8 @@ runEntryNamedLikeStdlib dir =
     ])
     outcome
 
-stringLinesRow : Int -> String
-stringLinesRow arity = "(string lines m737472696e67__lines (fn \{arity}) 0)"
+findAllRow : Int -> String
+findAllRow arity = "(regex findAll m7265676578__findAll (fn \{arity}) 0)"
 
 packageArmVerdict : String -> <Exec, IO, FileRead, FileWrite> Expectation
 packageArmVerdict dir = match (
@@ -1553,18 +1554,18 @@ packageChecks dir built = expectEach [
     rowMutation
       dir
       built
-      (stringLinesRow 1)
-      (stringLinesRow 5)
-      "string.lines: exported as a function of arity 5, wanted a function of arity 1, referenced by main",
+      (findAllRow 2)
+      (findAllRow 5)
+      "regex.findAll: exported as a function of arity 5, wanted a function of arity 2, referenced by m656e747279__group1",
   ),
   (
     "row removed",
     rowMutation
       dir
       built
-      " \{stringLinesRow 1}"
+      " \{findAllRow 2}"
       ""
-      "string.lines: not exported, referenced by main",
+      "regex.findAll: not exported, referenced by m656e747279__group1",
   ),
 ]
 

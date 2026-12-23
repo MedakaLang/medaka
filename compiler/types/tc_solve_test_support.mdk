@@ -131,7 +131,7 @@ traced sink = { defaultDriveInputs | diTrace = Some sink }
 export
 numericPreludeSource : String
 numericPreludeSource = joinNl [
-  "interface Num a where",
+  "export interface Num a where",
   "  fromInt : Int -> a",
   "impl Num Int where",
   "  fromInt n = n",

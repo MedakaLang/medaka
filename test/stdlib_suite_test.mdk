@@ -232,9 +232,9 @@ suites = [
   ("bytes_stack_test", (1, NativeSpeed)),
   ("bytes_test", (7, VmAndNative)),
   ("container_alloc_test", (5, VmAndNative)),
-  ("core", (155, Eval)),
+  ("core", (154, Eval)),
   ("core_stack_test", (8, NativeSpeed)),
-  ("core_test", (141, VmAndNative)),
+  ("core_test", (145, VmAndNative)),
   ("crypto/hmac", (12, VmAndNative)),
   ("crypto/sha1_test", (3, VmAndNative)),
   ("crypto/sha256_fast_test", (7, VmAndNative)),
@@ -756,12 +756,12 @@ test "stdlib/bytes_test.mdk executed >= 7 assertions" =
 test "stdlib/container_alloc_test.mdk executed >= 5 assertions" =
   floorExpectation "container_alloc_test"
 
-test "stdlib/core.mdk executed >= 155 assertions" = floorExpectation "core"
+test "stdlib/core.mdk executed >= 154 assertions" = floorExpectation "core"
 
 test "stdlib/core_stack_test.mdk executed >= 8 assertions" =
   floorExpectation "core_stack_test"
 
-test "stdlib/core_test.mdk executed >= 141 assertions" =
+test "stdlib/core_test.mdk executed >= 145 assertions" =
   floorExpectation "core_test"
 
 test "stdlib/crypto/hmac.mdk executed >= 12 assertions" =

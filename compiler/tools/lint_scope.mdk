@@ -12,6 +12,7 @@
 -- expression constructor that binds a name is the one case this walk must learn.
 
 import frontend.ast.{
+  guardMissName,
   Arm(..),
   Constraint(..),
   EffAtomTy(..),
@@ -394,7 +395,8 @@ public export data NameSite = NameSite String Loc SiteKind
 -- binder (`mintFrame` joins equal names).
 export
 patNameSites : Pat -> List NameSite
-patNameSites (PVar x l _) = [NameSite x l SitePlain]
+patNameSites (PVar x l _) =
+  if x == guardMissName then [] else [NameSite x l SitePlain]
 patNameSites PWild = []
 patNameSites (PLit _) = []
 patNameSites (PCon _ _ ps) = flatMap patNameSites ps

@@ -1,0 +1,5 @@
+import string.{nextChar, sliceBetween, startCursor}
+main = match nextChar (startCursor "abc")
+  Some (_, after) =>
+    println (sliceBetween after (startCursor "abc"))
+  None => println "empty"

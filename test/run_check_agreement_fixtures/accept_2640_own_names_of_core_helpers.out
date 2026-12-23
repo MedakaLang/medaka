@@ -1,0 +1,9 @@
+Pair (Move (-3)) Dot
+Pair (Move (-3)) Dot
+[Some (Pair (Move (-3)) Dot)]
+(True, False)
+True
+(False, 7)
+(12, 5)
+(0, 1)
+(2, [2, 3])

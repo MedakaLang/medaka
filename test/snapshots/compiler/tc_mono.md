@@ -1,5 +1,5 @@
 # META
-source_lines=2461
+source_lines=2471
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -1323,6 +1323,16 @@ cohOverlap : List Mono -> List Mono -> Bool
 cohOverlap xs ys
   | listLen xs == listLen ys = cohOverlapGo (Ref []) (zipL xs ys)
   | otherwise = False
+
+-- The most general instance of both vectors, `None` when they have none.
+export
+cohCommonInstance : List Mono -> List Mono -> Option (List Mono)
+cohCommonInstance xs ys =
+  let subst = Ref []
+  if listLen xs == listLen ys && cohOverlapGo subst (zipL xs ys) then
+    Some (map (cohApply subst) xs)
+  else
+    None
 
 export
 cohOverlapGo : Ref (List (Int, Mono)) -> List (Mono, Mono) -> Bool
@@ -2821,6 +2831,8 @@ implDeclWithReqs _ = []
 (DFunDef false "nthMono" ((PVar "k") (PCons (PVar "x") (PVar "rest"))) (EIf (EBinOp "<=" (EVar "k") (ELit (LInt 0))) (EApp (EVar "Some") (EVar "x")) (EApp (EApp (EVar "nthMono") (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EVar "rest"))))
 (DTypeSig true "cohOverlap" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))
 (DFunDef false "cohOverlap" ((PVar "xs") (PVar "ys")) (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "xs")) (EApp (EVar "listLen") (EVar "ys"))) (EApp (EApp (EVar "cohOverlapGo") (EApp (EVar "Ref") (EListLit))) (EApp (EApp (EVar "zipL") (EVar "xs")) (EVar "ys"))) (EIf (EVar "otherwise") (EVar "False") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "cohCommonInstance" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono"))))))
+(DFunDef false "cohCommonInstance" ((PVar "xs") (PVar "ys")) (EBlock (DoLet false false (PVar "subst") (EApp (EVar "Ref") (EListLit))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "listLen") (EVar "xs")) (EApp (EVar "listLen") (EVar "ys"))) (EApp (EApp (EVar "cohOverlapGo") (EVar "subst")) (EApp (EApp (EVar "zipL") (EVar "xs")) (EVar "ys")))) (EApp (EVar "Some") (EApp (EApp (EVar "map") (EApp (EVar "cohApply") (EVar "subst"))) (EVar "xs"))) (EVar "None")))))
 (DTypeSig true "cohOverlapGo" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Mono"))) (TyCon "Bool"))))
 (DFunDef false "cohOverlapGo" (PWild (PList)) (EVar "True"))
 (DFunDef false "cohOverlapGo" ((PVar "subst") (PCons (PTuple (PVar "a") (PVar "b")) (PVar "rest"))) (EIf (EApp (EApp (EApp (EVar "cohGo") (EVar "subst")) (EVar "a")) (EVar "b")) (EApp (EApp (EVar "cohOverlapGo") (EVar "subst")) (EVar "rest")) (EIf (EVar "otherwise") (EVar "False") (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -3469,6 +3481,8 @@ implDeclWithReqs _ = []
 (DFunDef false "nthMono" ((PVar "k") (PCons (PVar "x") (PVar "rest"))) (EIf (EBinOp "<=" (EVar "k") (ELit (LInt 0))) (EApp (EVar "Some") (EVar "x")) (EApp (EApp (EVar "nthMono") (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EVar "rest"))))
 (DTypeSig true "cohOverlap" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))
 (DFunDef false "cohOverlap" ((PVar "xs") (PVar "ys")) (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "xs")) (EApp (EVar "listLen") (EVar "ys"))) (EApp (EApp (EVar "cohOverlapGo") (EApp (EVar "Ref") (EListLit))) (EApp (EApp (EVar "zipL") (EVar "xs")) (EVar "ys"))) (EIf (EVar "otherwise") (EVar "False") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "cohCommonInstance" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono"))))))
+(DFunDef false "cohCommonInstance" ((PVar "xs") (PVar "ys")) (EBlock (DoLet false false (PVar "subst") (EApp (EVar "Ref") (EListLit))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "listLen") (EVar "xs")) (EApp (EVar "listLen") (EVar "ys"))) (EApp (EApp (EVar "cohOverlapGo") (EVar "subst")) (EApp (EApp (EVar "zipL") (EVar "xs")) (EVar "ys")))) (EApp (EVar "Some") (EApp (EApp (EMethodRef "map") (EApp (EVar "cohApply") (EVar "subst"))) (EVar "xs"))) (EVar "None")))))
 (DTypeSig true "cohOverlapGo" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Mono"))) (TyCon "Bool"))))
 (DFunDef false "cohOverlapGo" (PWild (PList)) (EVar "True"))
 (DFunDef false "cohOverlapGo" ((PVar "subst") (PCons (PTuple (PVar "a") (PVar "b")) (PVar "rest"))) (EIf (EApp (EApp (EApp (EVar "cohGo") (EVar "subst")) (EVar "a")) (EVar "b")) (EApp (EApp (EVar "cohOverlapGo") (EVar "subst")) (EVar "rest")) (EIf (EVar "otherwise") (EVar "False") (EApp (EVar "$fallthrough") (ELit LUnit)))))

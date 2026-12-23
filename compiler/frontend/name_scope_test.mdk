@@ -124,11 +124,12 @@ bareVarsOf n = varsNamed (== n)
 preludeSrc : String
 preludeSrc =
   """
-interface Filterable f where
+export interface Filterable f where
   filter : (a -> Bool) -> f a -> f a
   filterMap : (a -> Option b) -> f a -> f b
-interface Foldable t where
+export interface Foldable t where
   length : t a -> Int
+export
 optionOr : a -> Option a -> a
 optionOr d _ = d
 """
@@ -797,10 +798,10 @@ test "retained scopes keep their own prelude methods and values" =
       (coreExports
         (declsOf
           """
-interface Measured a where
+export interface Measured a where
   size : a -> Int
-length = 1
-otherValue = 1
+export length = 1
+export otherValue = 1
 """))
   expectEach [
     (

@@ -140,6 +140,7 @@ frontend.parser tupleCtorTyName "__tuple5__" spellable	1
 frontend.resolve dbName "" unspellable	1
 frontend.resolve dupSigName "" unspellable	1
 frontend.resolve dvbName "" unspellable	1
+ir.core_ir intNumTestName "$isIntNum" unspellable	1
 ir.core_ir siteSentinelName "$site" unspellable	1
 ir.core_ir_eval PVar "$d0" unspellable	1
 ir.core_ir_eval PVar "$d1" unspellable	1

@@ -32,7 +32,6 @@ import frontend.visibility.{
   ValueDecl(..),
   buildExportsWith,
   coreExports,
-  coreImportSurface,
   corePrivateNames,
   declExportsCtors,
   declExportsIn,
@@ -903,7 +902,7 @@ export interface Sized a where
 """
 
 test "a core use-path may name what core exports, interface methods included, and no other name" =
-  let imports = coreImportSurface (declsOf corePreludeSrc)
+  let imports = coreExports (declsOf corePreludeSrc)
   expectAll [
     expectEqual ["shown", "size"] imports.expValues,
     expectEqual ["hidden"] (imports.unexportedNames ()),

@@ -248,7 +248,7 @@ inlang-ir-core-ir-sexp-test:
 ## and dictionary specialization.
 ## No entry imports these siblings.
 inlang-ir-core-opt-unfold-test:
-	./medaka test compiler/ir/core_opt_unfold_test.mdk compiler/ir/core_opt_simplify_test.mdk compiler/ir/core_opt_inline_test.mdk compiler/ir/core_opt_lift_test.mdk compiler/ir/core_opt_static_test.mdk compiler/ir/core_opt_devirt_test.mdk compiler/ir/core_opt_static_args_test.mdk compiler/ir/occurrence_work_test.mdk compiler/ir/core_specialize_test.mdk
+	./medaka test compiler/ir/core_opt_unfold_test.mdk compiler/ir/core_opt_simplify_test.mdk compiler/ir/core_opt_inline_test.mdk compiler/ir/core_opt_lift_test.mdk compiler/ir/core_opt_num_sites_test.mdk compiler/ir/core_opt_static_test.mdk compiler/ir/core_opt_devirt_test.mdk compiler/ir/core_opt_static_args_test.mdk compiler/ir/occurrence_work_test.mdk compiler/ir/core_specialize_test.mdk
 
 inlang-eval-eval-test:
 	./medaka test compiler/eval/eval_test.mdk

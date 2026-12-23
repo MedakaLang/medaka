@@ -1,0 +1,2 @@
+main =
+  println "abc".[1..9]

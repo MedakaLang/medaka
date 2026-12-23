@@ -62,6 +62,7 @@ const long long MDK_ABI_SYMBOL = MDK_ABI_VERSION;
 #include <unistd.h>
 #include <sys/wait.h>
 #include <signal.h>
+#include <sys/ucontext.h>
 #include <spawn.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -2260,7 +2261,8 @@ noreturn void mdk_let_refute(void) { mdk_let_refute_at(0); }
 
 static noreturn void mdk_div_zero_located(unsigned long long site, const struct mdk_source_location *source) {
   mdk_flush_run_stdout_on_abort();
-  mdk_abort_coded_source(site, source, "E-DIV-ZERO", "division by zero", 0, 0, 0);
+  struct mdk_source_location inherited;
+  mdk_abort_coded_source(site, call_source(site, source, &inherited), "E-DIV-ZERO", "division by zero", 0, 0, 0);
   exit(1);
 }
 noreturn void mdk_div_zero_at(unsigned long long site) {
@@ -2271,7 +2273,8 @@ noreturn void mdk_div_zero_source(const struct mdk_source_location *source) {
 }
 static noreturn void mdk_mod_zero_located(unsigned long long site, const struct mdk_source_location *source) {
   mdk_flush_run_stdout_on_abort();
-  mdk_abort_coded_source(site, source, "E-MOD-ZERO", "modulo by zero", 0, 0, 0);
+  struct mdk_source_location inherited;
+  mdk_abort_coded_source(site, call_source(site, source, &inherited), "E-MOD-ZERO", "modulo by zero", 0, 0, 0);
   exit(1);
 }
 noreturn void mdk_mod_zero_at(unsigned long long site) {
@@ -2294,7 +2297,8 @@ static noreturn void mdk_int_overflow_located(long long op, long long a, long lo
   }
   mdk_abuf_str(&buf, " overflows Int");
   mdk_flush_run_stdout_on_abort();
-  mdk_abort_coded_source(site, source, "E-INT-OVERFLOW", buf.b, 0, 0, 0);
+  struct mdk_source_location inherited;
+  mdk_abort_coded_source(site, call_source(site, source, &inherited), "E-INT-OVERFLOW", buf.b, 0, 0, 0);
   exit(1);
 }
 noreturn void mdk_int_overflow_at(long long op, long long a, long long b, unsigned long long site) {
@@ -2317,7 +2321,8 @@ noreturn void mdk_nonexhaustive_match_source(const struct mdk_source_location *s
 }
 static noreturn void mdk_let_refute_located(unsigned long long site, const struct mdk_source_location *source) {
   mdk_flush_run_stdout_on_abort();
-  mdk_abort_coded_source(site, source, "E-LET-REFUTE", "let pattern match failed", 0, 0, 0);
+  struct mdk_source_location inherited;
+  mdk_abort_coded_source(site, call_source(site, source, &inherited), "E-LET-REFUTE", "let pattern match failed", 0, 0, 0);
   exit(1);
 }
 noreturn void mdk_let_refute_at(unsigned long long site) {
@@ -2328,7 +2333,8 @@ static noreturn void mdk_variant_update_miss_located(long long w, unsigned long 
   const char *cell = (const char *)w;
   long long byte_len = ((const long long *)cell)[1];
   mdk_flush_run_stdout_on_abort();
-  mdk_abort_coded_source(site, source, "E-VARIANT-UPDATE", "variant update expects a value built by constructor ", cell + 24, (size_t)byte_len, 0);
+  struct mdk_source_location inherited;
+  mdk_abort_coded_source(site, call_source(site, source, &inherited), "E-VARIANT-UPDATE", "variant update expects a value built by constructor ", cell + 24, (size_t)byte_len, 0);
   exit(1);
 }
 noreturn void mdk_variant_update_miss_at(long long w, unsigned long long site) {
@@ -3183,8 +3189,10 @@ long long mdk_string_codepoint_at_byte(long long s, long long b_t) {
 /* stringSliceBytes : Int -> Int -> String -> String.  The byte range
  * [lo, hi) of the cell, as a fresh well-formed cell.  Both offsets must lie
  * in [0, byte_len], lo <= hi, and neither may land on a continuation byte, so
- * the result is whole codepoints of a well-formed cell; anything else panics. */
-long long mdk_string_slice_bytes(long long lo_t, long long hi_t, long long s) {
+ * the result is whole codepoints of a well-formed cell; anything else panics
+ * at the packed trap site `site` (0 for none). */
+long long mdk_string_slice_bytes_at(long long lo_t, long long hi_t, long long s,
+                                    unsigned long long site) {
   const char *cell = (const char *)s;
   long long byte_len = ((const long long *)cell)[1];
   const char *bytes = cell + 24;
@@ -3195,9 +3203,13 @@ long long mdk_string_slice_bytes(long long lo_t, long long hi_t, long long s) {
     static const char msg[] =
       "stdlib/string.mdk sliceBetween: the cursors do not bound a slice of "
       "one string (offset out of range, reversed, or inside a character)";
-    mdk_panic(mdk_str_lit(msg, (long long)(sizeof msg - 1)));
+    mdk_panic_at(mdk_str_lit(msg, (long long)(sizeof msg - 1)), site);
   }
   return mdk_str_cell(bytes + lo, hi - lo, mdk_utf8_cp_count(bytes + lo, hi - lo));
+}
+
+long long mdk_string_slice_bytes(long long lo_t, long long hi_t, long long s) {
+  return mdk_string_slice_bytes_at(lo_t, hi_t, s, 0);
 }
 
 /* ── native extern catalog slice 14: ASCII char classification + case mapping ── */
@@ -7884,6 +7896,35 @@ static int mdk_addr_near_stack(void *addr) {
   return a >= (mdk_stack_lo - (1 << 20)) && a <= mdk_stack_hi;
 }
 
+/* The stack pointer of the code a signal interrupted, or NULL on a target whose
+   context layout is not listed. */
+static char *mdk_interrupted_sp(void *uctx) {
+  if (!uctx) return NULL;
+  ucontext_t *uc = (ucontext_t *)uctx;
+#if defined(__linux__) && defined(__x86_64__)
+  return (char *)(uintptr_t)uc->uc_mcontext.gregs[REG_RSP];
+#elif defined(__linux__) && defined(__aarch64__)
+  return (char *)(uintptr_t)uc->uc_mcontext.sp;
+#elif defined(__APPLE__) && defined(__x86_64__)
+  return (char *)(uintptr_t)uc->uc_mcontext->__ss.__rsp;
+#elif defined(__APPLE__) && defined(__aarch64__)
+  return (char *)(uintptr_t)__darwin_arm_thread_state64_get_sp(uc->uc_mcontext->__ss);
+#else
+  (void)uc;
+  return NULL;
+#endif
+}
+
+/* An overflowing thread faults on its own stack, so its stack pointer has reached
+   the low end too.  The collector's heap can end a few KiB below the worker stack,
+   and a fault there with stack to spare is an ordinary memory fault.  The margin
+   covers a frame that is touched before the pointer moves past the guard. */
+static int mdk_fault_is_stack_overflow(void *addr, void *uctx) {
+  if (!mdk_addr_near_stack(addr)) return 0;
+  char *sp = mdk_interrupted_sp(uctx);
+  return !sp || sp <= mdk_stack_lo + (64 << 10);
+}
+
 static void mdk_chain_previous(int sig, siginfo_t *info, void *uctx) {
   struct sigaction *old = (sig == SIGBUS) ? &mdk_old_bus : &mdk_old_segv;
   if (old->sa_flags & SA_SIGINFO) {
@@ -7935,7 +7976,7 @@ void mdk_session_withheld(const char *what, const char *instead) {
 }
 
 static void mdk_fault_handler(int sig, siginfo_t *info, void *uctx) {
-  if (mdk_addr_near_stack(info ? info->si_addr : NULL)) {
+  if (mdk_fault_is_stack_overflow(info ? info->si_addr : NULL, uctx)) {
     mdk_flush_run_stdout_on_abort();
     mdk_flush_build_stdout_on_fatal_signal();
     /* No frame below this handler can be resumed. */

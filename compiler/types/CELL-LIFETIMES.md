@@ -166,7 +166,7 @@ Columns: `name | holds | lifetime | owner-today | writers | reset | target | int
 | ModuleCells.methodScopeMemoRef | methodScopeAt answers for spellings read in this module | module | ModuleCtx | methodScopeHere | freshModuleCtx | ModuleCtx | no | - | #2563 |
 | ModuleCells.aliasMethodOriginsRef | alias-qualified method spellings mapped to origin method names | module | ModuleCtx | checkBodyImpl | freshModuleCtx | ModuleCtx | no | - | #1386 |
 | ModuleCells.implObls | windowed impl obligation channel | module | ModuleCtx | checkMethodBodyAgainst, inferUserImplBodies, pushExactReturnObl | freshModuleCtx | ModuleCtx | no | - | #841 |
-| ModuleCells.poisonedVars | type variables poisoned by a mismatch, to suppress follow-on errors | module | ModuleCtx | checkSigVarGoal, poisonMismatchVars, propagatePoison | freshModuleCtx | ModuleCtx | no | - | - |
+| ModuleCells.poisonedVars | type variables poisoned by a mismatch or standing for a misapplied alias, to suppress follow-on errors | module | ModuleCtx | checkSigVarGoal, implBodyHead, poisonMismatchVars, propagatePoison | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.deferrableVarIds | quantified variable ids of generalized schemes; undetermined goals on them defer into the scheme | module | ModuleCtx | registerSchemeObligations | freshModuleCtx | ModuleCtx | no | - | #838 |
 | ModuleCells.liveMemberMonosRef | types of closed top-level members that left a variable open | module | ModuleCtx | liveMemberIds | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.quiescentGoalsRef | goals on live-member variables with their boundary data | module | ModuleCtx | judgeQuiescentGoals, undeterminedVectorVerdict | freshModuleCtx | ModuleCtx | no | - | - |

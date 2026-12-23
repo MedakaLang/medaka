@@ -1,5 +1,5 @@
 # META
-source_lines=1297
+source_lines=1337
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the list and array rendering and string indexing in
@@ -790,8 +790,16 @@ baseHasTopLevelSpace chars i n depth =
     else
       baseHasTopLevelSpace chars (i + 1) n depth
 
+-- The scan's answer through the prelude's exported wrapper.  The leading `,` is no
+-- space, no bracket and no quote, so the wrapper decides by the scan alone, and a
+-- quote after it opens a literal as one at the start of a text does.
+scannedBy : (String -> String) -> String -> Bool
+scannedBy wrap s =
+  let text = "," ++ s
+  wrap text /= text
+
 newScan : String -> Bool
-newScan s = derivedHasTopLevelSpace (stringToChars s) 0 (stringLength s) 0 (-1)
+newScan s = scannedBy derivedDisplayWrap s
 
 baseScan : String -> Bool
 baseScan s = baseHasTopLevelSpace (stringToChars s) 0 (stringLength s) 0
@@ -1118,7 +1126,7 @@ test "display keeps the quote-blind wrap around quotes and brackets" = expectAll
 -- # The quote-aware scan against a per-character reference
 
 quoteScan : String -> Bool
-quoteScan s = derivedHasTopLevelSpace (stringToChars s) 0 (stringLength s) 0 0
+quoteScan s = scannedBy derivedDebugWrap s
 
 -- Whether a quote after this character opens a literal: the characters the
 -- prelude's renderers print before one.
@@ -1299,6 +1307,38 @@ test "the quote-aware scan agrees with the reference on pseudo-random strings" =
     expectTrue (length found < 380),
     expectTrue (length blindOnly > 20),
   ]
+
+-- # What `Arbitrary` draws
+
+-- Draw `n` independent values from an `Arbitrary` instance.
+drawN : Arbitrary a => Int -> <Rand> List a
+drawN n = if n <= 0 then [] else arbitrary () :: drawN (n - 1)
+
+-- `Arbitrary Int`'s declared range.
+inIntRange : Int -> Bool
+inIntRange x = x >= -1000 && x <= 1000
+
+optInRange : Option Int -> Bool
+optInRange None = True
+optInRange (Some x) = inIntRange x
+
+listInRange : List Int -> Bool
+listInRange xs = length xs <= 10 && all inIntRange xs
+
+-- LAW: `Arbitrary (List a)` must DELEGATE to the element instance (every
+-- element inside `Arbitrary Int`'s own range), must respect the documented
+-- length bound, and must not be the degenerate always-empty generator — that
+-- last clause is why 50 draws are taken rather than one.
+prop "Arbitrary (List a) delegates, bounds length, and is not degenerate" (_n : Int) =
+  let draws : List (List Int) = drawN 50
+  all listInRange draws && any (xs => not (isEmpty xs)) draws
+
+-- LAW: `Arbitrary (Option a)` must produce BOTH constructors — a generator
+-- that only ever yielded `None` would satisfy every payload law vacuously —
+-- and its `Some` payload must come from the element instance.
+prop "Arbitrary (Option a) draws both constructors and delegates" (_n : Int) =
+  let draws : List (Option Int) = drawN 50
+  all optInRange draws && any isSome draws && any isNone draws
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false) (mem "expectFalse" false) (mem "expectAll" false) (mem "expectAtLeast" false) (mem "Expectation" false))))
@@ -1468,8 +1508,10 @@ test "the quote-aware scan agrees with the reference on pseudo-random strings" =
 (DTest false "debug of Some around 100000 characters with a space only at the end parenthesizes" (EBlock (DoLet false false (PVar "text") (EApp (EVar "debug") (EApp (EVar "Some") (EApp (EVar "Spaced") (ELit (LInt 99997)))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 100007))) (EApp (EVar "stringLength") (EVar "text"))) (EApp (EApp (EVar "expectEqual") (ELit (LString "Some ([x"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 8))) (EVar "text"))))))))
 (DTypeSig false "baseHasTopLevelSpace" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool"))))))
 (DFunDef false "baseHasTopLevelSpace" ((PVar "chars") (PVar "i") (PVar "n") (PVar "depth")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "False") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "chars"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar " "))) (EBinOp "==" (EVar "depth") (ELit (LInt 0)))) (EVar "True") (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "("))) (EBinOp "==" (EVar "c") (ELit (LChar "[")))) (EBinOp "==" (EVar "c") (ELit (LChar "{")))) (EApp (EApp (EApp (EApp (EVar "baseHasTopLevelSpace") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar ")"))) (EBinOp "==" (EVar "c") (ELit (LChar "]")))) (EBinOp "==" (EVar "c") (ELit (LChar "}")))) (EApp (EApp (EApp (EApp (EVar "baseHasTopLevelSpace") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EVar "baseHasTopLevelSpace") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EVar "depth")))))))))
+(DTypeSig false "scannedBy" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "scannedBy" ((PVar "wrap") (PVar "s")) (EBlock (DoLet false false (PVar "text") (EBinOp "++" (ELit (LString ",")) (EVar "s"))) (DoExpr (EBinOp "/=" (EApp (EVar "wrap") (EVar "text")) (EVar "text")))))
 (DTypeSig false "newScan" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "newScan" ((PVar "s")) (EApp (EApp (EApp (EApp (EApp (EVar "derivedHasTopLevelSpace") (EApp (EVar "stringToChars") (EVar "s"))) (ELit (LInt 0))) (EApp (EVar "stringLength") (EVar "s"))) (ELit (LInt 0))) (EUnOp "-" (ELit (LInt 1)))))
+(DFunDef false "newScan" ((PVar "s")) (EApp (EApp (EVar "scannedBy") (EVar "derivedDisplayWrap")) (EVar "s")))
 (DTypeSig false "baseScan" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "baseScan" ((PVar "s")) (EApp (EApp (EApp (EApp (EVar "baseHasTopLevelSpace") (EApp (EVar "stringToChars") (EVar "s"))) (ELit (LInt 0))) (EApp (EVar "stringLength") (EVar "s"))) (ELit (LInt 0))))
 (DTypeSig false "scanPieces" (TyApp (TyCon "Array") (TyCon "String")))
@@ -1545,7 +1587,7 @@ test "the quote-aware scan agrees with the reference on pseudo-random strings" =
 (DTest false "debug of a derived record with named fields is not wrapped" (EApp (EApp (EVar "expectEqual") (ELit (LString "LoudNamed { items = [\")\", \"b\"] }"))) (EApp (EVar "debug") (ERecordCreate "LoudNamed" ((fa "items" (EListLit (ELit (LString ")")) (ELit (LString "b")))))))))
 (DTest false "display keeps the quote-blind wrap around quotes and brackets" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "Some (don't stop)"))) (EApp (EVar "display") (EApp (EVar "Some") (ELit (LString "don't stop"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "Some (it's (a) b)"))) (EApp (EVar "display") (EApp (EVar "Some") (ELit (LString "it's (a) b"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "Ok (say \"hi\" now)"))) (EApp (EVar "display") (EAnnot (EApp (EVar "Ok") (ELit (LString "say \"hi\" now"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "Some [a b, c]"))) (EApp (EVar "display") (EApp (EVar "Some") (EListLit (ELit (LString "a b")) (ELit (LString "c")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "Some (x'y z'w)"))) (EApp (EVar "display") (EApp (EVar "Some") (ELit (LString "x'y z'w"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "Some ([), b])"))) (EApp (EVar "display") (EApp (EVar "Some") (EListLit (ELit (LString ")")) (ELit (LString "b")))))))))
 (DTypeSig false "quoteScan" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "quoteScan" ((PVar "s")) (EApp (EApp (EApp (EApp (EApp (EVar "derivedHasTopLevelSpace") (EApp (EVar "stringToChars") (EVar "s"))) (ELit (LInt 0))) (EApp (EVar "stringLength") (EVar "s"))) (ELit (LInt 0))) (ELit (LInt 0))))
+(DFunDef false "quoteScan" ((PVar "s")) (EApp (EApp (EVar "scannedBy") (EVar "derivedDebugWrap")) (EVar "s")))
 (DTypeSig false "refOpener" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "refOpener" ((PVar "c")) (EApp (EApp (EVar "elem") (EVar "c")) (EListLit (ELit (LChar " ")) (ELit (LChar "(")) (ELit (LChar "[")) (ELit (LChar "{")) (ELit (LChar "|")) (ELit (LChar ",")) (ELit (LChar ":")))))
 (DTypeSig false "refStep" (TyFun (TyTuple (TyCon "Bool") (TyCon "Int") (TyCon "Int") (TyCon "Char")) (TyFun (TyCon "Char") (TyTuple (TyCon "Bool") (TyCon "Int") (TyCon "Int") (TyCon "Char")))))
@@ -1570,6 +1612,17 @@ test "the quote-aware scan agrees with the reference on pseudo-random strings" =
 (DTypeSig false "quoteScanStrings" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "quoteScanStrings" () (EApp (EVar "scanStringsFrom") (EVar "quotePieces")))
 (DTest false "the quote-aware scan agrees with the reference on pseudo-random strings" (EBlock (DoLet false false (PVar "disagreeing") (EApp (EApp (EVar "filter") (ELam ((PVar "s")) (EBinOp "/=" (EApp (EVar "quoteScan") (EVar "s")) (EApp (EVar "refQuoteScan") (EVar "s"))))) (EVar "quoteScanStrings"))) (DoLet false false (PVar "found") (EApp (EApp (EVar "filter") (EVar "quoteScan")) (EVar "quoteScanStrings"))) (DoLet false false (PVar "blindOnly") (EApp (EApp (EVar "filter") (ELam ((PVar "s")) (EBinOp "/=" (EApp (EVar "newScan") (EVar "s")) (EApp (EVar "quoteScan") (EVar "s"))))) (EVar "quoteScanStrings"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit)) (EVar "disagreeing")) (EApp (EApp (EVar "expectEqual") (EBinOp "*" (EApp (EVar "length") (EVar "scanSeeds")) (EApp (EVar "length") (EVar "scanLengths")))) (EApp (EVar "length") (EVar "quoteScanStrings"))) (EApp (EVar "expectTrue") (EBinOp ">" (EApp (EVar "length") (EVar "found")) (ELit (LInt 20)))) (EApp (EVar "expectTrue") (EBinOp "<" (EApp (EVar "length") (EVar "found")) (ELit (LInt 380)))) (EApp (EVar "expectTrue") (EBinOp ">" (EApp (EVar "length") (EVar "blindOnly")) (ELit (LInt 20)))))))))
+(DTypeSig false "drawN" (TyConstrained ((cstr "Arbitrary" (TyVar "a"))) (TyFun (TyCon "Int") (TyEffect ("Rand") None (TyApp (TyCon "List") (TyVar "a"))))))
+(DFunDef false "drawN" ((PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EBinOp "::" (EApp (EVar "arbitrary") (ELit LUnit)) (EApp (EVar "drawN") (EBinOp "-" (EVar "n") (ELit (LInt 1)))))))
+(DTypeSig false "inIntRange" (TyFun (TyCon "Int") (TyCon "Bool")))
+(DFunDef false "inIntRange" ((PVar "x")) (EBinOp "&&" (EBinOp ">=" (EVar "x") (EUnOp "-" (ELit (LInt 1000)))) (EBinOp "<=" (EVar "x") (ELit (LInt 1000)))))
+(DTypeSig false "optInRange" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyCon "Bool")))
+(DFunDef false "optInRange" ((PCon "None")) (EVar "True"))
+(DFunDef false "optInRange" ((PCon "Some" (PVar "x"))) (EApp (EVar "inIntRange") (EVar "x")))
+(DTypeSig false "listInRange" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bool")))
+(DFunDef false "listInRange" ((PVar "xs")) (EBinOp "&&" (EBinOp "<=" (EApp (EVar "length") (EVar "xs")) (ELit (LInt 10))) (EApp (EApp (EVar "all") (EVar "inIntRange")) (EVar "xs"))))
+(DProp false "Arbitrary (List a) delegates, bounds length, and is not degenerate" ((pp "_n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "draws") (EAnnot (EApp (EVar "drawN") (ELit (LInt 50))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int"))))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "all") (EVar "listInRange")) (EVar "draws")) (EApp (EApp (EVar "any") (ELam ((PVar "xs")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "xs"))))) (EVar "draws"))))))
+(DProp false "Arbitrary (Option a) draws both constructors and delegates" ((pp "_n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "draws") (EAnnot (EApp (EVar "drawN") (ELit (LInt 50))) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Int"))))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "all") (EVar "optInRange")) (EVar "draws")) (EApp (EApp (EVar "any") (EVar "isSome")) (EVar "draws"))) (EApp (EApp (EVar "any") (EVar "isNone")) (EVar "draws"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectTrue" false) (mem "expectFalse" false) (mem "expectAll" false) (mem "expectAtLeast" false) (mem "Expectation" false))))
@@ -1739,8 +1792,10 @@ test "the quote-aware scan agrees with the reference on pseudo-random strings" =
 (DTest false "debug of Some around 100000 characters with a space only at the end parenthesizes" (EBlock (DoLet false false (PVar "text") (EApp (EMethodRef "debug") (EApp (EVar "Some") (EApp (EVar "Spaced") (ELit (LInt 99997)))))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 100007))) (EApp (EVar "stringLength") (EVar "text"))) (EApp (EApp (EVar "expectEqual") (ELit (LString "Some ([x"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 8))) (EVar "text"))))))))
 (DTypeSig false "baseHasTopLevelSpace" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool"))))))
 (DFunDef false "baseHasTopLevelSpace" ((PVar "chars") (PVar "i") (PVar "n") (PVar "depth")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "False") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "chars"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar " "))) (EBinOp "==" (EVar "depth") (ELit (LInt 0)))) (EVar "True") (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "("))) (EBinOp "==" (EVar "c") (ELit (LChar "[")))) (EBinOp "==" (EVar "c") (ELit (LChar "{")))) (EApp (EApp (EApp (EApp (EVar "baseHasTopLevelSpace") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar ")"))) (EBinOp "==" (EVar "c") (ELit (LChar "]")))) (EBinOp "==" (EVar "c") (ELit (LChar "}")))) (EApp (EApp (EApp (EApp (EVar "baseHasTopLevelSpace") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EVar "baseHasTopLevelSpace") (EVar "chars")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EVar "depth")))))))))
+(DTypeSig false "scannedBy" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "scannedBy" ((PVar "wrap") (PVar "s")) (EBlock (DoLet false false (PVar "text") (EBinOp "++" (ELit (LString ",")) (EVar "s"))) (DoExpr (EBinOp "/=" (EApp (EVar "wrap") (EVar "text")) (EVar "text")))))
 (DTypeSig false "newScan" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "newScan" ((PVar "s")) (EApp (EApp (EApp (EApp (EApp (EVar "derivedHasTopLevelSpace") (EApp (EVar "stringToChars") (EVar "s"))) (ELit (LInt 0))) (EApp (EVar "stringLength") (EVar "s"))) (ELit (LInt 0))) (EUnOp "-" (ELit (LInt 1)))))
+(DFunDef false "newScan" ((PVar "s")) (EApp (EApp (EVar "scannedBy") (EVar "derivedDisplayWrap")) (EVar "s")))
 (DTypeSig false "baseScan" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "baseScan" ((PVar "s")) (EApp (EApp (EApp (EApp (EVar "baseHasTopLevelSpace") (EApp (EVar "stringToChars") (EVar "s"))) (ELit (LInt 0))) (EApp (EVar "stringLength") (EVar "s"))) (ELit (LInt 0))))
 (DTypeSig false "scanPieces" (TyApp (TyCon "Array") (TyCon "String")))
@@ -1816,7 +1871,7 @@ test "the quote-aware scan agrees with the reference on pseudo-random strings" =
 (DTest false "debug of a derived record with named fields is not wrapped" (EApp (EApp (EVar "expectEqual") (ELit (LString "LoudNamed { items = [\")\", \"b\"] }"))) (EApp (EMethodRef "debug") (ERecordCreate "LoudNamed" ((fa "items" (EListLit (ELit (LString ")")) (ELit (LString "b")))))))))
 (DTest false "display keeps the quote-blind wrap around quotes and brackets" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LString "Some (don't stop)"))) (EApp (EMethodRef "display") (EApp (EVar "Some") (ELit (LString "don't stop"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "Some (it's (a) b)"))) (EApp (EMethodRef "display") (EApp (EVar "Some") (ELit (LString "it's (a) b"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "Ok (say \"hi\" now)"))) (EApp (EMethodRef "display") (EAnnot (EApp (EVar "Ok") (ELit (LString "say \"hi\" now"))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "Some [a b, c]"))) (EApp (EMethodRef "display") (EApp (EVar "Some") (EListLit (ELit (LString "a b")) (ELit (LString "c")))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "Some (x'y z'w)"))) (EApp (EMethodRef "display") (EApp (EVar "Some") (ELit (LString "x'y z'w"))))) (EApp (EApp (EVar "expectEqual") (ELit (LString "Some ([), b])"))) (EApp (EMethodRef "display") (EApp (EVar "Some") (EListLit (ELit (LString ")")) (ELit (LString "b")))))))))
 (DTypeSig false "quoteScan" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "quoteScan" ((PVar "s")) (EApp (EApp (EApp (EApp (EApp (EVar "derivedHasTopLevelSpace") (EApp (EVar "stringToChars") (EVar "s"))) (ELit (LInt 0))) (EApp (EVar "stringLength") (EVar "s"))) (ELit (LInt 0))) (ELit (LInt 0))))
+(DFunDef false "quoteScan" ((PVar "s")) (EApp (EApp (EVar "scannedBy") (EVar "derivedDebugWrap")) (EVar "s")))
 (DTypeSig false "refOpener" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "refOpener" ((PVar "c")) (EApp (EApp (EDictApp "elem") (EVar "c")) (EListLit (ELit (LChar " ")) (ELit (LChar "(")) (ELit (LChar "[")) (ELit (LChar "{")) (ELit (LChar "|")) (ELit (LChar ",")) (ELit (LChar ":")))))
 (DTypeSig false "refStep" (TyFun (TyTuple (TyCon "Bool") (TyCon "Int") (TyCon "Int") (TyCon "Char")) (TyFun (TyCon "Char") (TyTuple (TyCon "Bool") (TyCon "Int") (TyCon "Int") (TyCon "Char")))))
@@ -1841,3 +1896,14 @@ test "the quote-aware scan agrees with the reference on pseudo-random strings" =
 (DTypeSig false "quoteScanStrings" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "quoteScanStrings" () (EApp (EVar "scanStringsFrom") (EVar "quotePieces")))
 (DTest false "the quote-aware scan agrees with the reference on pseudo-random strings" (EBlock (DoLet false false (PVar "disagreeing") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "s")) (EBinOp "/=" (EApp (EVar "quoteScan") (EVar "s")) (EApp (EVar "refQuoteScan") (EVar "s"))))) (EVar "quoteScanStrings"))) (DoLet false false (PVar "found") (EApp (EApp (EMethodRef "filter") (EVar "quoteScan")) (EVar "quoteScanStrings"))) (DoLet false false (PVar "blindOnly") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "s")) (EBinOp "/=" (EApp (EVar "newScan") (EVar "s")) (EApp (EVar "quoteScan") (EVar "s"))))) (EVar "quoteScanStrings"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit)) (EVar "disagreeing")) (EApp (EApp (EVar "expectEqual") (EBinOp "*" (EApp (EMethodRef "length") (EVar "scanSeeds")) (EApp (EMethodRef "length") (EVar "scanLengths")))) (EApp (EMethodRef "length") (EVar "quoteScanStrings"))) (EApp (EVar "expectTrue") (EBinOp ">" (EApp (EMethodRef "length") (EVar "found")) (ELit (LInt 20)))) (EApp (EVar "expectTrue") (EBinOp "<" (EApp (EMethodRef "length") (EVar "found")) (ELit (LInt 380)))) (EApp (EVar "expectTrue") (EBinOp ">" (EApp (EMethodRef "length") (EVar "blindOnly")) (ELit (LInt 20)))))))))
+(DTypeSig false "drawN" (TyConstrained ((cstr "Arbitrary" (TyVar "a"))) (TyFun (TyCon "Int") (TyEffect ("Rand") None (TyApp (TyCon "List") (TyVar "a"))))))
+(DFunDef false "drawN" ((PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EBinOp "::" (EApp (EMethodRef "arbitrary") (ELit LUnit)) (EApp (EDictApp "drawN") (EBinOp "-" (EVar "n") (ELit (LInt 1)))))))
+(DTypeSig false "inIntRange" (TyFun (TyCon "Int") (TyCon "Bool")))
+(DFunDef false "inIntRange" ((PVar "x")) (EBinOp "&&" (EBinOp ">=" (EVar "x") (EUnOp "-" (ELit (LInt 1000)))) (EBinOp "<=" (EVar "x") (ELit (LInt 1000)))))
+(DTypeSig false "optInRange" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyCon "Bool")))
+(DFunDef false "optInRange" ((PCon "None")) (EVar "True"))
+(DFunDef false "optInRange" ((PCon "Some" (PVar "x"))) (EApp (EVar "inIntRange") (EVar "x")))
+(DTypeSig false "listInRange" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bool")))
+(DFunDef false "listInRange" ((PVar "xs")) (EBinOp "&&" (EBinOp "<=" (EApp (EMethodRef "length") (EVar "xs")) (ELit (LInt 10))) (EApp (EApp (EDictApp "all") (EVar "inIntRange")) (EVar "xs"))))
+(DProp false "Arbitrary (List a) delegates, bounds length, and is not degenerate" ((pp "_n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "draws") (EAnnot (EApp (EDictApp "drawN") (ELit (LInt 50))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int"))))) (DoExpr (EBinOp "&&" (EApp (EApp (EDictApp "all") (EVar "listInRange")) (EVar "draws")) (EApp (EApp (EDictApp "any") (ELam ((PVar "xs")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "xs"))))) (EVar "draws"))))))
+(DProp false "Arbitrary (Option a) draws both constructors and delegates" ((pp "_n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "draws") (EAnnot (EApp (EDictApp "drawN") (ELit (LInt 50))) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Int"))))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EDictApp "all") (EVar "optInRange")) (EVar "draws")) (EApp (EApp (EDictApp "any") (EVar "isSome")) (EVar "draws"))) (EApp (EApp (EDictApp "any") (EVar "isNone")) (EVar "draws"))))))

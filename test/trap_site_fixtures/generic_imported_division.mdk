@@ -1,0 +1,2 @@
+import xmod_generic.lib.{tenOver}
+main = println (tenOver 0)

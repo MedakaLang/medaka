@@ -247,6 +247,7 @@ runtimeDecls = [
   fn "i64" "mdk_string_slice" ["i64", "i64", "i64"],
   fn "i64" "mdk_string_codepoint_at_byte" ["i64", "i64"],
   fn "i64" "mdk_string_slice_bytes" ["i64", "i64", "i64"],
+  fn "i64" "mdk_string_slice_bytes_at" ["i64", "i64", "i64", "i64"],
   fn "i64" "mdk_char_is_alpha" ["i64"],
   fn "i64" "mdk_char_is_space" ["i64"],
   fn "i64" "mdk_char_is_upper" ["i64"],

@@ -6,7 +6,7 @@ import frontend.ast.{
   Loc(..), Expr(..), Decl(..), orElseLoc, noBinderId, noDeclLoc, Ty(..),
   Pat(..), UseMember(..), Guard(..), Arm(..), ImplMethod(..), DoStmt(..),
   Section(..), InterpPart(..), GuardArm(..), FieldAssign(..), LetBind(..),
-  FunClause(..), Ns(..), bareDecl
+  FunClause(..), Ns(..), bareDecl, guardMissName
 }
 import frontend.name_scope.{spellingNs}
 import frontend.parser.{
@@ -546,6 +546,7 @@ matchBodyOnBareParam pats body = match unwrapLoc body
 export
 patIsWild : Pat -> Bool
 patIsWild PWild = True
+patIsWild (PVar n _ _) = n == guardMissName
 patIsWild _ = False
 
 -- position of the first bare-`PVar p` parameter

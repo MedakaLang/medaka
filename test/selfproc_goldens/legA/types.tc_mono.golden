@@ -29,6 +29,7 @@ cellIdSet : List (Ref Effvar) -> Map Int Unit
 cellIdSetGo : List (Ref Effvar) -> Map Int Unit -> Map Int Unit
 cohApply : Ref (List (Int, Mono)) -> Mono -> Mono
 cohBind : Ref (List (Int, Mono)) -> Int -> Mono -> Bool
+cohCommonInstance : List Mono -> List Mono -> Option (List Mono)
 cohEqMono : Mono -> Mono -> Bool
 cohEqR : Mono -> Mono -> Bool
 cohGo : Ref (List (Int, Mono)) -> Mono -> Mono -> Bool

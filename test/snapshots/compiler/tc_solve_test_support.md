@@ -135,7 +135,7 @@ traced sink = { defaultDriveInputs | diTrace = Some sink }
 export
 numericPreludeSource : String
 numericPreludeSource = joinNl [
-  "interface Num a where",
+  "export interface Num a where",
   "  fromInt : Int -> a",
   "impl Num Int where",
   "  fromInt n = n",
@@ -369,7 +369,7 @@ matchWarningsNow mctx = match mctx.mcCells.matchWarnings.value
 (DTypeSig true "traced" (TyFun (TyCon "TraceSink") (TyCon "DriveInputs")))
 (DFunDef false "traced" ((PVar "sink")) (ERecordUpdate (EVar "defaultDriveInputs") ((fa "diTrace" (EApp (EVar "Some") (EVar "sink"))))))
 (DTypeSig true "numericPreludeSource" (TyCon "String"))
-(DFunDef false "numericPreludeSource" () (EApp (EVar "joinNl") (EListLit (ELit (LString "interface Num a where")) (ELit (LString "  fromInt : Int -> a")) (ELit (LString "impl Num Int where")) (ELit (LString "  fromInt n = n")))))
+(DFunDef false "numericPreludeSource" () (EApp (EVar "joinNl") (EListLit (ELit (LString "export interface Num a where")) (ELit (LString "  fromInt : Int -> a")) (ELit (LString "impl Num Int where")) (ELit (LString "  fromInt n = n")))))
 (DTypeSig true "absentReturnSource" (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyCon "String"))))
 (DFunDef false "absentReturnSource" ((PVar "reverseImpls") (PVar "ambient")) (EBlock (DoLet false false (PVar "charImpl") (EApp (EVar "joinNl") (EListLit (ELit (LString "impl Hidden Int Char where")) (ELit (LString "  hidden _ = 22"))))) (DoLet false false (PVar "boolImpl") (EApp (EVar "joinNl") (EListLit (ELit (LString "impl Hidden Int Bool where")) (ELit (LString "  hidden _ = 12"))))) (DoLet false false (PVar "impls") (EIf (EVar "reverseImpls") (EListLit (EVar "boolImpl") (EVar "charImpl")) (EListLit (EVar "charImpl") (EVar "boolImpl")))) (DoExpr (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "interface Hidden a b where")) (ELit (LString "  hidden : Unit -> a"))) (EVar "impls")) (EIf (EVar "ambient") (EListLit (ELit (LString "useHidden : Hidden a b => b -> a")) (ELit (LString "useHidden witness = hidden ()")) (ELit (LString "value : Int")) (ELit (LString "value = useHidden True : Int"))) (EListLit (ELit (LString "value : Int")) (ELit (LString "value = hidden ()")))))))))
 (DTypeSig true "modErrorCount" (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyCon "Int")))
@@ -481,7 +481,7 @@ matchWarningsNow mctx = match mctx.mcCells.matchWarnings.value
 (DTypeSig true "traced" (TyFun (TyCon "TraceSink") (TyCon "DriveInputs")))
 (DFunDef false "traced" ((PVar "sink")) (ERecordUpdate (EVar "defaultDriveInputs") ((fa "diTrace" (EApp (EVar "Some") (EVar "sink"))))))
 (DTypeSig true "numericPreludeSource" (TyCon "String"))
-(DFunDef false "numericPreludeSource" () (EApp (EVar "joinNl") (EListLit (ELit (LString "interface Num a where")) (ELit (LString "  fromInt : Int -> a")) (ELit (LString "impl Num Int where")) (ELit (LString "  fromInt n = n")))))
+(DFunDef false "numericPreludeSource" () (EApp (EVar "joinNl") (EListLit (ELit (LString "export interface Num a where")) (ELit (LString "  fromInt : Int -> a")) (ELit (LString "impl Num Int where")) (ELit (LString "  fromInt n = n")))))
 (DTypeSig true "absentReturnSource" (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyCon "String"))))
 (DFunDef false "absentReturnSource" ((PVar "reverseImpls") (PVar "ambient")) (EBlock (DoLet false false (PVar "charImpl") (EApp (EVar "joinNl") (EListLit (ELit (LString "impl Hidden Int Char where")) (ELit (LString "  hidden _ = 22"))))) (DoLet false false (PVar "boolImpl") (EApp (EVar "joinNl") (EListLit (ELit (LString "impl Hidden Int Bool where")) (ELit (LString "  hidden _ = 12"))))) (DoLet false false (PVar "impls") (EIf (EVar "reverseImpls") (EListLit (EVar "boolImpl") (EVar "charImpl")) (EListLit (EVar "charImpl") (EVar "boolImpl")))) (DoExpr (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "interface Hidden a b where")) (ELit (LString "  hidden : Unit -> a"))) (EVar "impls")) (EIf (EVar "ambient") (EListLit (ELit (LString "useHidden : Hidden a b => b -> a")) (ELit (LString "useHidden witness = hidden ()")) (ELit (LString "value : Int")) (ELit (LString "value = useHidden True : Int"))) (EListLit (ELit (LString "value : Int")) (ELit (LString "value = hidden ()")))))))))
 (DTypeSig true "modErrorCount" (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyCon "Int")))

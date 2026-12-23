@@ -20,11 +20,11 @@ import types.tc_solve_test_support.{matchWarningsNow}
 
 preludeSrc : String
 preludeSrc = joinNl [
-  "interface Num a where",
+  "export interface Num a where",
   "  fromInt : Int -> a",
   "impl Num Int where",
   "  fromInt _ = 0",
-  "data Option a = None | Some a",
+  "public export data Option a = None | Some a",
 ]
 
 seededSrc : String
