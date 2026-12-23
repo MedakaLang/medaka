@@ -62,16 +62,17 @@ dceFilter decls = filterReachable (reachableNames decls) decls
 -- it resolves to through any import form, and not a same-named declaration of
 -- another module or a local binder.  `builtins`, when given, is a module every
 -- unit sees without an import (`scopeUnitNames`), and its externs are reported
--- under its module name.
+-- under its module name.  `roots` says what the reach starts from.
 export
-reachedExternChains : Option (String, List Decl) ->
+reachedExternChains : ReachRoots ->
+  Option (String, List Decl) ->
   List Decl ->
   List (String, List Decl) ->
   List ((String, String), List String)
-reachedExternChains builtins core modules =
+reachedExternChains roots builtins core modules =
   map
     ((key, route) => (key, map snd route))
-    (reachedExternRoutes EmittedRoots builtins core modules)
+    (reachedExternRoutes roots builtins core modules)
 
 -- What a reach starts from.  `EmittedRoots` is what an emitter lowers whether
 -- or not `main` calls it: `main`, every top-level value, and every impl method,
@@ -79,7 +80,12 @@ reachedExternChains builtins core modules =
 -- interpreter evaluates: `main`, and an impl method or interface default only
 -- once a reached name can dispatch to it (`dispatchedNames`); a top-level let
 -- group is a binding like a function, reached when its binder is.
-public export data ReachRoots = EmittedRoots | DispatchedRoots
+-- `StartupRoots` adds the top-level values the interpreter evaluates before
+-- `main` (`valueRoots`).  An initialiser performs nothing, so it can only name
+-- an effectful extern: harmless for a built-in, which every engine holds a cell
+-- for, and a failure at startup for a user extern, which the interpreter holds
+-- none for.
+public export data ReachRoots = EmittedRoots | DispatchedRoots | StartupRoots
 
 -- The same chains with each name's module, `""` for a name no module of the
 -- program declares (a prelude binding or a method name), reached from `roots`.
@@ -94,7 +100,12 @@ reachedExternRoutes roots builtins core modules =
   let scoped unit = map unit.scopeDecl unit.unitDecls
   let reach = match roots
     EmittedRoots => reachableNames (scoped prelude ++ flatMap scoped units)
-    DispatchedRoots => dispatchedNames prelude units
+    DispatchedRoots => dispatchedNames [] prelude units
+    StartupRoots =>
+      dispatchedNames
+        (valueRoots (scoped prelude ++ flatMap scoped units))
+        prelude
+        units
   let declared = new ()
   let externs =
     flatMap (unit => filterMap (routeName declared unit) unit.unitDecls) units
@@ -400,8 +411,12 @@ dispatchUnit index isModule unit = filterMap visit unit.unitDecls
     visit (d@(DUse _ _ _)) = Some d
     visit _ = None
 
-dispatchedNames : ScopedUnit -> List ScopedUnit -> HashMap String String
-dispatchedNames prelude units =
+-- `values` are the top-level values taken as roots after `main`.
+dispatchedNames : List String ->
+  ScopedUnit ->
+  List ScopedUnit ->
+  HashMap String String
+dispatchedNames values prelude units =
   let index = DispatchBodies {
     defined = new (),
     functions = new (),
@@ -430,7 +445,10 @@ dispatchedNames prelude units =
       "",
       map
         (canonRef index.defined)
-        ("main" :: flatMap entryRefs (filterMap classify core) ++ moduleRoots),
+        ("main"
+          :: values
+            ++ flatMap entryRefs (filterMap classify core)
+            ++ moduleRoots),
     ),
   ]
   dispatchUntilStable index expand (filterMap onceNamed moduleEntries)

@@ -1941,31 +1941,24 @@ test "every fixture in the corpus is wired into the table" =
    the two static fixtures in `test/binpanic_fixtures/` (a real binary that
    panics after printing, and its clean counterpart) through the same
    `checkRunBuild` the sweep uses, and asserts both of `binaryRanClean`'s
-   branches directly, outside the "every cell grades ok" sweep.
-
-   Declared BEFORE the heavy sweep below, and it leaves its `scratchDir ()` in
-   place: this test never removes the root. -}
-test "binaryRanClean distinguishes a panicking binary from a clean one" =
-  let binpanicCorpus = "\{medakaRoot ()}/test/binpanic_fixtures"
-  match scratchDir ()
-    Err e => fail "could not make a scratch directory: \{e}"
-    Ok scratch =>
-      match checkRunBuild "\{binpanicCorpus}/panics.mdk" "\{scratch}/panics.bin"
-        Err e => fail "checkRunBuild panics.mdk: \{e}"
-        Ok panicAgree =>
-          match (checkRunBuild
-            "\{binpanicCorpus}/clean.mdk"
-            "\{scratch}/clean.bin")
-            Err e => fail "checkRunBuild clean.mdk: \{e}"
-            Ok cleanAgree =>
-              if binaryRanClean panicAgree then
-                fail
-                  "expected binaryRanClean False for a panicking binary, got True (binCode=\{intToString panicAgree.binCode} binErr=\{debug panicAgree.binErr})"
-              else if not (binaryRanClean cleanAgree) then
-                fail
-                  "expected binaryRanClean True for a clean binary, got False (binCode=\{intToString cleanAgree.binCode} binErr=\{debug cleanAgree.binErr})"
-              else
-                pass
+   branches directly, outside the "every cell grades ok" sweep. -}
+test "binaryRanClean distinguishes a panicking binary from a clean one" = withScratchDir
+  (scratch =>
+    let binpanicCorpus = "\{medakaRoot ()}/test/binpanic_fixtures"
+    match checkRunBuild "\{binpanicCorpus}/panics.mdk" "\{scratch}/panics.bin"
+      Err e => fail "checkRunBuild panics.mdk: \{e}"
+      Ok panicAgree =>
+        match checkRunBuild "\{binpanicCorpus}/clean.mdk" "\{scratch}/clean.bin"
+          Err e => fail "checkRunBuild clean.mdk: \{e}"
+          Ok cleanAgree =>
+            if binaryRanClean panicAgree then
+              fail
+                "expected binaryRanClean False for a panicking binary, got True (binCode=\{intToString panicAgree.binCode} binErr=\{debug panicAgree.binErr})"
+            else if not (binaryRanClean cleanAgree) then
+              fail
+                "expected binaryRanClean True for a clean binary, got False (binCode=\{intToString cleanAgree.binCode} binErr=\{debug cleanAgree.binErr})"
+            else
+              pass)
 
 -- # Spawning a sweep side by side
 
