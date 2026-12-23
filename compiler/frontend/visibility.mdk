@@ -351,6 +351,12 @@ public export data ModuleExports = ModuleExports {
   ctorSet : OrdMap Unit,
   typeSet : OrdMap Unit,
   ifaceSet : OrdMap Unit,
+  -- `originsByName` of the three origin lists: each exported constructor, type
+  -- and interface name to its distinct declaring modules.  Every import of the
+  -- module reads them, so they are built once here.  Filled by `indexExports` only.
+  ctorDeclarers : OrdMap (List String),
+  typeDeclarers : OrdMap (List String),
+  ifaceDeclarers : OrdMap (List String),
 }
 -- public type → its exported ctors
 -- (field, owner type/ctor)
@@ -412,6 +418,9 @@ indexExports exp = { exp |
   ctorSet = omFromNames (importableCtors exp) omEmpty,
   typeSet = omFromNames exp.expTypes omEmpty,
   ifaceSet = omFromNames exp.expInterfaces omEmpty,
+  ctorDeclarers = originsByName exp.expCtorOrigins,
+  typeDeclarers = originsByName exp.expTypeOrigins,
+  ifaceDeclarers = originsByName exp.expIfaceOrigins,
 }
 
 export
@@ -836,6 +845,9 @@ coreExports preludeDecls =
       ctorSet = omEmpty,
       typeSet = omEmpty,
       ifaceSet = omEmpty,
+      ctorDeclarers = omEmpty,
+      typeDeclarers = omEmpty,
+      ifaceDeclarers = omEmpty,
     }
 
 -- The prelude's own value rows: a name an interface of the prelude declares is
@@ -1465,6 +1477,9 @@ buildSurface view coreExp known modId prog ifaceVals =
     ctorSet = omEmpty,
     typeSet = omEmpty,
     ifaceSet = omEmpty,
+    ctorDeclarers = omEmpty,
+    typeDeclarers = omEmpty,
+    ifaceDeclarers = omEmpty,
   }
 
 -- The names [prog] declares that [view] leaves out; see `unexportedNames`.

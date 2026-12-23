@@ -44,7 +44,7 @@ count = 4
 [[entry]]
 file = "compiler/backend/llvm_emit.mdk"
 rule = "rule-comment-emoji"
-count = 10
+count = 9
 
 [[entry]]
 file = "compiler/backend/llvm_emit.mdk"
@@ -225,16 +225,6 @@ count = 1
 file = "compiler/entries/lint_main.mdk"
 rule = "rule-comment-shout"
 count = 1
-
-[[entry]]
-file = "compiler/entries/llvm_emit_modules_main.mdk"
-rule = "rule-comment-emoji"
-count = 1
-
-[[entry]]
-file = "compiler/entries/llvm_emit_modules_main.mdk"
-rule = "rule-comment-shout"
-count = 2
 
 [[entry]]
 file = "compiler/entries/native_doctest_probe_main.mdk"
@@ -428,16 +418,6 @@ count = 3
 
 [[entry]]
 file = "compiler/support/timer.mdk"
-rule = "rule-comment-shout"
-count = 2
-
-[[entry]]
-file = "compiler/support/util.mdk"
-rule = "rule-comment-emoji"
-count = 3
-
-[[entry]]
-file = "compiler/support/util.mdk"
 rule = "rule-comment-shout"
 count = 2
 

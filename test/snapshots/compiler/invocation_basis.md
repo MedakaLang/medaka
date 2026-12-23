@@ -1,5 +1,5 @@
 # META
-source_lines=248
+source_lines=260
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -7,7 +7,8 @@ import frontend.ast.{
 }
 import types.tc_types.{
   TcEnv(..), ModuleCtx(..), InvocationView(..), PublishedInvocationView(..),
-  DriveOutputs(..), DriveInputs(..), Polarity(..), Kind(..), manifestDriverFor
+  DriveOutputs(..), DriveInputs(..), Polarity(..), Kind(..), PolarityTable,
+  manifestDriverFor
 }
 import types.publish.{PubScheme(..), freezePub, zonkScheme, emptyZonk}
 import types.repr.{Scheme(..), Mono(..), normalize, spineParts}
@@ -195,14 +196,26 @@ refKey = tabKeyOf NsType OriginBuiltin "Ref"
 arrayKey : TabKey
 arrayKey = tabKeyOf NsType OriginBuiltin "Array"
 
--- The one whole-table writer for `dataParamPolarityRef`: it keeps the name index
--- in step with the list.
+-- The one whole-table writer for `dataParamPolarityRef`: the table arrives with
+-- its name index, so the two cells stay in step.
 export
-setPolarityTable : ModuleCtx -> List (TabKey, List Polarity) -> Unit
-setPolarityTable mctx tab =
+setPolarityTable : ModuleCtx -> PolarityTable -> Unit
+setPolarityTable mctx (tab, idx) =
   mctx.mcCells.dataParamPolarityRef := tab
-  mctx.mcCells.dataParamPolarityIdxRef :=
-    fold pushIndexed omEmpty (reverseL tab)
+  mctx.mcCells.dataParamPolarityIdxRef := idx
+
+-- The table of [rows] alone.
+export
+polarityTableOf : List (TabKey, List Polarity) -> PolarityTable
+polarityTableOf rows = extendPolarityTable rows ([], omEmpty)
+
+-- [entries] in order, ahead of [table]'s rows.
+export
+extendPolarityTable : List (TabKey, List Polarity) ->
+  PolarityTable ->
+  PolarityTable
+extendPolarityTable entries (tab, idx) =
+  (entries ++ tab, fold pushIndexed idx (reverseL entries))
 
 -- Prepend one entry, so it shadows an older entry for the same type.
 export
@@ -213,13 +226,12 @@ pushPolarityEntry mctx entry = pushPolarityEntries mctx [entry]
 export
 pushPolarityEntries : ModuleCtx -> List (TabKey, List Polarity) -> Unit
 pushPolarityEntries mctx entries =
-  mctx.mcCells.dataParamPolarityRef :=
-    entries ++ mctx.mcCells.dataParamPolarityRef.value
-  mctx.mcCells.dataParamPolarityIdxRef :=
-    fold
-      pushIndexed
-      mctx.mcCells.dataParamPolarityIdxRef.value
-      (reverseL entries)
+  setPolarityTable
+    mctx
+    (extendPolarityTable entries (
+      mctx.mcCells.dataParamPolarityRef.value,
+      mctx.mcCells.dataParamPolarityIdxRef.value,
+    ))
 
 pushIndexed : OrdMap (List (TabKey, List Polarity)) ->
   (TabKey, List Polarity) ->
@@ -252,7 +264,7 @@ completionInvocationViews entry core views =
       ]
 # DESUGAR
 (DUse false (UseGroup ("frontend" "ast") ((mem "TabKey" false) (mem "Ns" true) (mem "TyConOrigin" true) (mem "tabKeyOf" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "lookupTab" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "TcEnv" true) (mem "ModuleCtx" true) (mem "InvocationView" true) (mem "PublishedInvocationView" true) (mem "DriveOutputs" true) (mem "DriveInputs" true) (mem "Polarity" true) (mem "Kind" true) (mem "manifestDriverFor" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "TcEnv" true) (mem "ModuleCtx" true) (mem "InvocationView" true) (mem "PublishedInvocationView" true) (mem "DriveOutputs" true) (mem "DriveInputs" true) (mem "Polarity" true) (mem "Kind" true) (mem "PolarityTable" false) (mem "manifestDriverFor" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "PubScheme" true) (mem "freezePub" false) (mem "zonkScheme" false) (mem "emptyZonk" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" true) (mem "Mono" true) (mem "normalize" false) (mem "spineParts" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authNorm" false) (mem "authvarId" false))))
@@ -308,12 +320,16 @@ completionInvocationViews entry core views =
 (DFunDef false "refKey" () (EApp (EApp (EApp (EVar "tabKeyOf") (EVar "NsType")) (EVar "OriginBuiltin")) (ELit (LString "Ref"))))
 (DTypeSig false "arrayKey" (TyCon "TabKey"))
 (DFunDef false "arrayKey" () (EApp (EApp (EApp (EVar "tabKeyOf") (EVar "NsType")) (EVar "OriginBuiltin")) (ELit (LString "Array"))))
-(DTypeSig true "setPolarityTable" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyCon "Unit"))))
-(DFunDef false "setPolarityTable" ((PVar "mctx") (PVar "tab")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityRef")) (EVar "tab"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityIdxRef")) (EApp (EApp (EApp (EVar "fold") (EVar "pushIndexed")) (EVar "omEmpty")) (EApp (EVar "reverseL") (EVar "tab")))))))
+(DTypeSig true "setPolarityTable" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "PolarityTable") (TyCon "Unit"))))
+(DFunDef false "setPolarityTable" ((PVar "mctx") (PTuple (PVar "tab") (PVar "idx"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityRef")) (EVar "tab"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityIdxRef")) (EVar "idx")))))
+(DTypeSig true "polarityTableOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyCon "PolarityTable")))
+(DFunDef false "polarityTableOf" ((PVar "rows")) (EApp (EApp (EVar "extendPolarityTable") (EVar "rows")) (ETuple (EListLit) (EVar "omEmpty"))))
+(DTypeSig true "extendPolarityTable" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyFun (TyCon "PolarityTable") (TyCon "PolarityTable"))))
+(DFunDef false "extendPolarityTable" ((PVar "entries") (PTuple (PVar "tab") (PVar "idx"))) (ETuple (EBinOp "++" (EVar "entries") (EVar "tab")) (EApp (EApp (EApp (EVar "fold") (EVar "pushIndexed")) (EVar "idx")) (EApp (EVar "reverseL") (EVar "entries")))))
 (DTypeSig true "pushPolarityEntry" (TyFun (TyCon "ModuleCtx") (TyFun (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity"))) (TyCon "Unit"))))
 (DFunDef false "pushPolarityEntry" ((PVar "mctx") (PVar "entry")) (EApp (EApp (EVar "pushPolarityEntries") (EVar "mctx")) (EListLit (EVar "entry"))))
 (DTypeSig true "pushPolarityEntries" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyCon "Unit"))))
-(DFunDef false "pushPolarityEntries" ((PVar "mctx") (PVar "entries")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityRef")) (EBinOp "++" (EVar "entries") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityRef") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityIdxRef")) (EApp (EApp (EApp (EVar "fold") (EVar "pushIndexed")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityIdxRef") "value")) (EApp (EVar "reverseL") (EVar "entries")))))))
+(DFunDef false "pushPolarityEntries" ((PVar "mctx") (PVar "entries")) (EApp (EApp (EVar "setPolarityTable") (EVar "mctx")) (EApp (EApp (EVar "extendPolarityTable") (EVar "entries")) (ETuple (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityRef") "value") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityIdxRef") "value")))))
 (DTypeSig false "pushIndexed" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity"))))) (TyFun (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity"))))))))
 (DFunDef false "pushIndexed" ((PVar "idx") (PVar "entry")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "tabKeyName") (EApp (EVar "fst") (EVar "entry")))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EBinOp "::" (EVar "entry") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "idx"))))) (EVar "idx")))))
 (DTypeSig true "frozenInvocationOps" (TyFun (TyFun (TyCon "DriveOutputs") (TyCon "InvocationOps")) (TyFun (TyCon "DriveOutputs") (TyFun (TyCon "InvocationView") (TyCon "InvocationOps")))))
@@ -322,7 +338,7 @@ completionInvocationViews entry core views =
 (DFunDef false "completionInvocationViews" ((PVar "entry") (PVar "core") (PVar "views")) (EBinOp "::" (ETuple (EVar "ShippedPrelude") (EVar "core")) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "view"))) (ETuple (EApp (EVar "SourceModule") (EVar "mid")) (EVar "view")))) (EVar "views")) (EListLit (ETuple (EApp (EVar "SourceModule") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "entry") "mcCells") "currentModuleRef") "value")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "entry") "mcCells") "invocationViewRef") "value"))))))
 # MARK
 (DUse false (UseGroup ("frontend" "ast") ((mem "TabKey" false) (mem "Ns" true) (mem "TyConOrigin" true) (mem "tabKeyOf" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "lookupTab" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "TcEnv" true) (mem "ModuleCtx" true) (mem "InvocationView" true) (mem "PublishedInvocationView" true) (mem "DriveOutputs" true) (mem "DriveInputs" true) (mem "Polarity" true) (mem "Kind" true) (mem "manifestDriverFor" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "TcEnv" true) (mem "ModuleCtx" true) (mem "InvocationView" true) (mem "PublishedInvocationView" true) (mem "DriveOutputs" true) (mem "DriveInputs" true) (mem "Polarity" true) (mem "Kind" true) (mem "PolarityTable" false) (mem "manifestDriverFor" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "PubScheme" true) (mem "freezePub" false) (mem "zonkScheme" false) (mem "emptyZonk" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" true) (mem "Mono" true) (mem "normalize" false) (mem "spineParts" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authNorm" false) (mem "authvarId" false))))
@@ -378,12 +394,16 @@ completionInvocationViews entry core views =
 (DFunDef false "refKey" () (EApp (EApp (EApp (EVar "tabKeyOf") (EVar "NsType")) (EVar "OriginBuiltin")) (ELit (LString "Ref"))))
 (DTypeSig false "arrayKey" (TyCon "TabKey"))
 (DFunDef false "arrayKey" () (EApp (EApp (EApp (EVar "tabKeyOf") (EVar "NsType")) (EVar "OriginBuiltin")) (ELit (LString "Array"))))
-(DTypeSig true "setPolarityTable" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyCon "Unit"))))
-(DFunDef false "setPolarityTable" ((PVar "mctx") (PVar "tab")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityRef")) (EVar "tab"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityIdxRef")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "pushIndexed")) (EVar "omEmpty")) (EApp (EVar "reverseL") (EVar "tab")))))))
+(DTypeSig true "setPolarityTable" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "PolarityTable") (TyCon "Unit"))))
+(DFunDef false "setPolarityTable" ((PVar "mctx") (PTuple (PVar "tab") (PVar "idx"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityRef")) (EVar "tab"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityIdxRef")) (EVar "idx")))))
+(DTypeSig true "polarityTableOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyCon "PolarityTable")))
+(DFunDef false "polarityTableOf" ((PVar "rows")) (EApp (EApp (EVar "extendPolarityTable") (EVar "rows")) (ETuple (EListLit) (EVar "omEmpty"))))
+(DTypeSig true "extendPolarityTable" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyFun (TyCon "PolarityTable") (TyCon "PolarityTable"))))
+(DFunDef false "extendPolarityTable" ((PVar "entries") (PTuple (PVar "tab") (PVar "idx"))) (ETuple (EBinOp "++" (EVar "entries") (EVar "tab")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "pushIndexed")) (EVar "idx")) (EApp (EVar "reverseL") (EVar "entries")))))
 (DTypeSig true "pushPolarityEntry" (TyFun (TyCon "ModuleCtx") (TyFun (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity"))) (TyCon "Unit"))))
 (DFunDef false "pushPolarityEntry" ((PVar "mctx") (PVar "entry")) (EApp (EApp (EVar "pushPolarityEntries") (EVar "mctx")) (EListLit (EVar "entry"))))
 (DTypeSig true "pushPolarityEntries" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))) (TyCon "Unit"))))
-(DFunDef false "pushPolarityEntries" ((PVar "mctx") (PVar "entries")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityRef")) (EBinOp "++" (EVar "entries") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityRef") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityIdxRef")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "pushIndexed")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityIdxRef") "value")) (EApp (EVar "reverseL") (EVar "entries")))))))
+(DFunDef false "pushPolarityEntries" ((PVar "mctx") (PVar "entries")) (EApp (EApp (EVar "setPolarityTable") (EVar "mctx")) (EApp (EApp (EVar "extendPolarityTable") (EVar "entries")) (ETuple (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityRef") "value") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamPolarityIdxRef") "value")))))
 (DTypeSig false "pushIndexed" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity"))))) (TyFun (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity"))))))))
 (DFunDef false "pushIndexed" ((PVar "idx") (PVar "entry")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "tabKeyName") (EApp (EVar "fst") (EVar "entry")))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EBinOp "::" (EVar "entry") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "idx"))))) (EVar "idx")))))
 (DTypeSig true "frozenInvocationOps" (TyFun (TyFun (TyCon "DriveOutputs") (TyCon "InvocationOps")) (TyFun (TyCon "DriveOutputs") (TyFun (TyCon "InvocationView") (TyCon "InvocationOps")))))

@@ -1,5 +1,5 @@
 # META
-source_lines=808
+source_lines=842
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `countOn`, `groupOn`, the `Hashable`, `Foldable`, `Eq` and `Ord` instances and
@@ -171,6 +171,40 @@ filterWalker seen m = filter (v => record seen v (v > 2)) m
 
 test "the two builders hold the same entries" =
   expectEqual (M.entries (ascending 13)) (M.entries (insertedOneByOne 13))
+
+-- `fromList` sorts an unsorted list in runs of eight pairs and merges the runs,
+-- so the lengths below cross one run, an odd run left over by a merge pass and
+-- several passes. Key `i * 7 % m` repeats once `i` passes `m`, and the value is
+-- the pair's position, so a wrong winner among equal keys shows in the entries.
+scrambled : Int -> Int -> List (Int, Int)
+scrambled m n = map (i => (i * 7 % m, i)) [1..=n]
+
+insertedInOrder : List (Int, Int) -> M.Map Int Int
+insertedInOrder xs =
+  fold (m (k, v) => M.insert k v m) (M.fromList ([] : List (Int, Int))) xs
+
+builtLikeInserts : Int -> Int -> Expectation
+builtLikeInserts m n =
+  let built = M.fromList (scrambled m n)
+  expectAll [
+    expectEqual (M.entries (insertedInOrder (scrambled m n))) (M.entries built),
+    expectTrue (M.wellFormed built),
+  ]
+
+test "fromList of an unsorted list holds what inserting each pair in order holds, for 2 to 70 pairs" =
+  expectAll (map (builtLikeInserts 1000) [2..=70])
+
+test "fromList keeps the last value of a repeated key, for 2 to 70 pairs on 5 keys" =
+  expectAll (map (builtLikeInserts 5) [2..=70])
+
+test "fromList of 100000 unsorted pairs on 30000 keys" =
+  builtLikeInserts 30000 100000
+
+prop "fromList holds what inserting each pair in order holds" (xs : List (Int, Int)) =
+  let narrow = map ((k, v) => (k % 16, v)) xs
+  M.entries (M.fromList narrow) == M.entries (insertedInOrder narrow)
+    && M.entries (M.fromList xs) == M.entries (insertedInOrder xs)
+    && M.wellFormed (M.fromList narrow)
 
 test "mapWithKey calls the function once per entry in ascending key order" =
   onceEach mapWithKeyWalker [(1, 11), (2, 22), (3, 33), (4, 44), (5, 55)]
@@ -860,6 +894,16 @@ prop "restrictKeys and withoutKeys split a map and stay well formed" (xs : List 
 (DTypeSig false "filterWalker" (TyCon "Walker"))
 (DFunDef false "filterWalker" ((PVar "seen") (PVar "m")) (EApp (EApp (EVar "filter") (ELam ((PVar "v")) (EApp (EApp (EApp (EVar "record") (EVar "seen")) (EVar "v")) (EBinOp ">" (EVar "v") (ELit (LInt 2)))))) (EVar "m")))
 (DTest false "the two builders hold the same entries" (EApp (EApp (EVar "expectEqual") (EApp (EVar "M.entries") (EApp (EVar "ascending") (ELit (LInt 13))))) (EApp (EVar "M.entries") (EApp (EVar "insertedOneByOne") (ELit (LInt 13))))))
+(DTypeSig false "scrambled" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "scrambled" ((PVar "m") (PVar "n")) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ETuple (EBinOp "%" (EBinOp "*" (EVar "i") (ELit (LInt 7))) (EVar "m")) (EVar "i")))) (ERangeList (ELit (LInt 1)) (EVar "n") true)))
+(DTypeSig false "insertedInOrder" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int"))))
+(DFunDef false "insertedInOrder" ((PVar "xs")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PTuple (PVar "k") (PVar "v"))) (EApp (EApp (EApp (EVar "M.insert") (EVar "k")) (EVar "v")) (EVar "m")))) (EApp (EVar "M.fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))) (EVar "xs")))
+(DTypeSig false "builtLikeInserts" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Expectation"))))
+(DFunDef false "builtLikeInserts" ((PVar "m") (PVar "n")) (EBlock (DoLet false false (PVar "built") (EApp (EVar "M.fromList") (EApp (EApp (EVar "scrambled") (EVar "m")) (EVar "n")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "M.entries") (EApp (EVar "insertedInOrder") (EApp (EApp (EVar "scrambled") (EVar "m")) (EVar "n"))))) (EApp (EVar "M.entries") (EVar "built"))) (EApp (EVar "expectTrue") (EApp (EVar "M.wellFormed") (EVar "built"))))))))
+(DTest false "fromList of an unsorted list holds what inserting each pair in order holds, for 2 to 70 pairs" (EApp (EVar "expectAll") (EApp (EApp (EVar "map") (EApp (EVar "builtLikeInserts") (ELit (LInt 1000)))) (ERangeList (ELit (LInt 2)) (ELit (LInt 70)) true))))
+(DTest false "fromList keeps the last value of a repeated key, for 2 to 70 pairs on 5 keys" (EApp (EVar "expectAll") (EApp (EApp (EVar "map") (EApp (EVar "builtLikeInserts") (ELit (LInt 5)))) (ERangeList (ELit (LInt 2)) (ELit (LInt 70)) true))))
+(DTest false "fromList of 100000 unsorted pairs on 30000 keys" (EApp (EApp (EVar "builtLikeInserts") (ELit (LInt 30000))) (ELit (LInt 100000))))
+(DProp false "fromList holds what inserting each pair in order holds" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "narrow") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "k") (PVar "v"))) (ETuple (EBinOp "%" (EVar "k") (ELit (LInt 16))) (EVar "v")))) (EVar "xs"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "M.entries") (EApp (EVar "M.fromList") (EVar "narrow"))) (EApp (EVar "M.entries") (EApp (EVar "insertedInOrder") (EVar "narrow")))) (EBinOp "==" (EApp (EVar "M.entries") (EApp (EVar "M.fromList") (EVar "xs"))) (EApp (EVar "M.entries") (EApp (EVar "insertedInOrder") (EVar "xs"))))) (EApp (EVar "M.wellFormed") (EApp (EVar "M.fromList") (EVar "narrow")))))))
 (DTest false "mapWithKey calls the function once per entry in ascending key order" (EApp (EApp (EVar "onceEach") (EVar "mapWithKeyWalker")) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 11))) (ETuple (ELit (LInt 2)) (ELit (LInt 22))) (ETuple (ELit (LInt 3)) (ELit (LInt 33))) (ETuple (ELit (LInt 4)) (ELit (LInt 44))) (ETuple (ELit (LInt 5)) (ELit (LInt 55))))))
 (DTest false "mapWithKey walks two shapes of one map in ascending key order" (EApp (EApp (EVar "twoShapes") (EVar "mapWithKeyWalker")) (EApp (EApp (EVar "map") (ELam ((PVar "k")) (ETuple (EVar "k") (EBinOp "*" (EVar "k") (ELit (LInt 11)))))) (ERangeList (ELit (LInt 1)) (ELit (LInt 13)) true))))
 (DTest false "filterWithKey calls the predicate once per entry in ascending key order" (EApp (EApp (EVar "onceEach") (EVar "filterWithKeyWalker")) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 3)) (ELit (LInt 3))) (ETuple (ELit (LInt 5)) (ELit (LInt 5))))))
@@ -1014,6 +1058,16 @@ prop "restrictKeys and withoutKeys split a map and stay well formed" (xs : List 
 (DTypeSig false "filterWalker" (TyCon "Walker"))
 (DFunDef false "filterWalker" ((PVar "seen") (PVar "m")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "v")) (EApp (EApp (EApp (EVar "record") (EVar "seen")) (EVar "v")) (EBinOp ">" (EVar "v") (ELit (LInt 2)))))) (EVar "m")))
 (DTest false "the two builders hold the same entries" (EApp (EApp (EVar "expectEqual") (EApp (EVar "M.entries") (EApp (EVar "ascending") (ELit (LInt 13))))) (EApp (EVar "M.entries") (EApp (EVar "insertedOneByOne") (ELit (LInt 13))))))
+(DTypeSig false "scrambled" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "scrambled" ((PVar "m") (PVar "n")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ETuple (EBinOp "%" (EBinOp "*" (EVar "i") (ELit (LInt 7))) (EVar "m")) (EVar "i")))) (ERangeList (ELit (LInt 1)) (EVar "n") true)))
+(DTypeSig false "insertedInOrder" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int"))))
+(DFunDef false "insertedInOrder" ((PVar "xs")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PTuple (PVar "k") (PVar "v"))) (EApp (EApp (EApp (EVar "M.insert") (EVar "k")) (EVar "v")) (EVar "m")))) (EApp (EVar "M.fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))) (EVar "xs")))
+(DTypeSig false "builtLikeInserts" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Expectation"))))
+(DFunDef false "builtLikeInserts" ((PVar "m") (PVar "n")) (EBlock (DoLet false false (PVar "built") (EApp (EVar "M.fromList") (EApp (EApp (EVar "scrambled") (EVar "m")) (EVar "n")))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "M.entries") (EApp (EVar "insertedInOrder") (EApp (EApp (EVar "scrambled") (EVar "m")) (EVar "n"))))) (EApp (EVar "M.entries") (EVar "built"))) (EApp (EVar "expectTrue") (EApp (EVar "M.wellFormed") (EVar "built"))))))))
+(DTest false "fromList of an unsorted list holds what inserting each pair in order holds, for 2 to 70 pairs" (EApp (EVar "expectAll") (EApp (EApp (EMethodRef "map") (EApp (EVar "builtLikeInserts") (ELit (LInt 1000)))) (ERangeList (ELit (LInt 2)) (ELit (LInt 70)) true))))
+(DTest false "fromList keeps the last value of a repeated key, for 2 to 70 pairs on 5 keys" (EApp (EVar "expectAll") (EApp (EApp (EMethodRef "map") (EApp (EVar "builtLikeInserts") (ELit (LInt 5)))) (ERangeList (ELit (LInt 2)) (ELit (LInt 70)) true))))
+(DTest false "fromList of 100000 unsorted pairs on 30000 keys" (EApp (EApp (EVar "builtLikeInserts") (ELit (LInt 30000))) (ELit (LInt 100000))))
+(DProp false "fromList holds what inserting each pair in order holds" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "narrow") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "k") (PVar "v"))) (ETuple (EBinOp "%" (EVar "k") (ELit (LInt 16))) (EVar "v")))) (EVar "xs"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "M.entries") (EApp (EVar "M.fromList") (EVar "narrow"))) (EApp (EVar "M.entries") (EApp (EVar "insertedInOrder") (EVar "narrow")))) (EBinOp "==" (EApp (EVar "M.entries") (EApp (EVar "M.fromList") (EVar "xs"))) (EApp (EVar "M.entries") (EApp (EVar "insertedInOrder") (EVar "xs"))))) (EApp (EVar "M.wellFormed") (EApp (EVar "M.fromList") (EVar "narrow")))))))
 (DTest false "mapWithKey calls the function once per entry in ascending key order" (EApp (EApp (EVar "onceEach") (EVar "mapWithKeyWalker")) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 11))) (ETuple (ELit (LInt 2)) (ELit (LInt 22))) (ETuple (ELit (LInt 3)) (ELit (LInt 33))) (ETuple (ELit (LInt 4)) (ELit (LInt 44))) (ETuple (ELit (LInt 5)) (ELit (LInt 55))))))
 (DTest false "mapWithKey walks two shapes of one map in ascending key order" (EApp (EApp (EVar "twoShapes") (EVar "mapWithKeyWalker")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (ETuple (EVar "k") (EBinOp "*" (EVar "k") (ELit (LInt 11)))))) (ERangeList (ELit (LInt 1)) (ELit (LInt 13)) true))))
 (DTest false "filterWithKey calls the predicate once per entry in ascending key order" (EApp (EApp (EVar "onceEach") (EVar "filterWithKeyWalker")) (EListLit (ETuple (ELit (LInt 1)) (ELit (LInt 1))) (ETuple (ELit (LInt 3)) (ELit (LInt 3))) (ETuple (ELit (LInt 5)) (ELit (LInt 5))))))

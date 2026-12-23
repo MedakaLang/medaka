@@ -21,6 +21,7 @@ import types.tc_decls_variance.{
 import types.invocation_basis.{
   paramPolaritiesByName,
   paramPolaritiesIn,
+  polarityTableOf,
   pushPolarityEntries,
   pushPolarityEntry,
   setPolarityTable,
@@ -47,7 +48,7 @@ moduleOf ord src = DeclEnvModule {
 -- The published polarities of every declared type, by bare name, after the chain over [mods].
 chainRows : List DeclEnvModule -> List (String, List String)
 chainRows mods =
-  let (entries, _) = declEnvPolarityChain mods ([], omEmpty)
+  let ((entries, _), _) = declEnvPolarityChain mods (([], omEmpty), omEmpty)
   map (e => (tabKeyName (fst e), map polName (snd e))) entries
 
 -- The published polarities of [name] in one module whose source is [src].
@@ -264,12 +265,14 @@ disagreements m = filter (a => fst a /= snd a) (polAnswers m)
 test "the polarity name index answers as the table list does after every writer" =
   let m = blankModuleCtx (probeGraphCtx ()) "probe"
   let start = disagreements m
-  setPolarityTable m [
-    polEntry 0 PCo,
-    polEntry 1 PInv,
-    polEntry 0 PContra,
-    polEntry 3 PCo,
-  ]
+  setPolarityTable
+    m
+    (polarityTableOf [
+      polEntry 0 PCo,
+      polEntry 1 PInv,
+      polEntry 0 PContra,
+      polEntry 3 PCo,
+    ])
   let afterSet = disagreements m
   pushPolarityEntry m (polEntry 0 PPhantom)
   let afterPush = disagreements m

@@ -1,0 +1,16 @@
+gcalt  default-gc instr 62.057 G cycles 72.683 G cpu 25.34 s wall 19.18 s rss 2121 MB
+cand5  default-gc instr 57.261 G cycles 67.243 G cpu 23.25 s wall 17.54 s rss 2040 MB
+gcalt  default-gc instr 62.633 G cycles 69.711 G cpu 24.04 s wall 17.74 s rss 2125 MB
+cand5  default-gc instr 57.252 G cycles 67.048 G cpu 23.24 s wall 17.37 s rss 2040 MB
+gcalt  default-gc instr 62.623 G cycles 73.248 G cpu 25.35 s wall 19.16 s rss 2126 MB
+cand5  default-gc instr 57.258 G cycles 70.355 G cpu 24.42 s wall 18.77 s rss 2039 MB
+gcalt  default-gc instr 62.615 G cycles 69.692 G cpu 24.16 s wall 18.17 s rss 2126 MB
+cand5  default-gc instr 57.260 G cycles 67.481 G cpu 23.58 s wall 17.78 s rss 2040 MB
+gcalt  default-gc instr 62.623 G cycles 72.283 G cpu 24.98 s wall 18.56 s rss 2126 MB
+cand5  default-gc instr 57.273 G cycles 66.882 G cpu 23.25 s wall 17.46 s rss 2042 MB
+gcalt  default-gc instr 62.227 G cycles 75.313 G cpu 26.48 s wall 19.90 s rss 2141 MB
+cand5  default-gc instr 57.255 G cycles 69.326 G cpu 24.48 s wall 18.67 s rss 2040 MB
+gcalt  default-gc instr 62.620 G cycles 71.094 G cpu 25.23 s wall 19.04 s rss 2126 MB
+cand5  default-gc instr 57.257 G cycles 69.308 G cpu 24.83 s wall 18.79 s rss 2040 MB
+gcalt  default-gc instr 62.624 G cycles 73.240 G cpu 26.26 s wall 19.82 s rss 2125 MB
+cand5  default-gc instr 57.253 G cycles 66.031 G cpu 23.55 s wall 17.61 s rss 2040 MB

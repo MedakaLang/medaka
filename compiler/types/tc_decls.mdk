@@ -343,7 +343,8 @@ buildDeclEnvs gctx acc coreRow modRows =
     -- prelude-only key would pin whichever reading the first analyze in the
     -- process happened to take.  See `DeclEnvAcc`.
     deAtomsBefore =
-      snd (declEnvRowAtomsChain gctx mods ([], omInsert "" [] omEmpty)),
+      snd
+        (declEnvRowAtomsChain gctx mods (omEmpty, omInsert "" omEmpty omEmpty)),
     deOwnersBefore = a.daSeeds.dsOwners,
     -- #1597: the two halves of the field-owner REACHABILITY filter.  Both are
     -- whole-graph and reader-independent (the reader is applied at the READ, in
@@ -436,12 +437,15 @@ declEnvSeedChain gctx (m :: rest) s =
 -- from a cached prefix, though: see `deAtomsBefore`'s note in `buildDeclEnvs`.
 declEnvRowAtomsChain : GraphCtx ->
   List DeclEnvModule ->
-  (List (TabKey, List (List Atom)), OrdMap (List (TabKey, List (List Atom)))) ->
-  (List (TabKey, List (List Atom)), OrdMap (List (TabKey, List (List Atom))))
+  (OrdMap (List (TabKey, List (List Atom))), OrdMap (OrdMap (List (TabKey, List (List Atom))))) ->
+  (OrdMap (List (TabKey, List (List Atom))), OrdMap (OrdMap (List (TabKey, List (List Atom)))))
 declEnvRowAtomsChain _gctx [] s = s
 declEnvRowAtomsChain gctx (m :: rest) (aacc, am) =
   let entries = declEnvRowAtomsEntries gctx (m.demOrd + 1) m
-  declEnvRowAtomsChain gctx rest (entries ++ aacc, omInsert m.demId aacc am)
+  declEnvRowAtomsChain gctx rest (
+    tabNameIndexOnto entries aacc,
+    omInsert m.demId aacc am,
+  )
 
 -- The atom entries of row [m] a reader at ordinal [cur] may see — the peer of
 -- `declEnvRowKindEntries` and `declEnvRowPolarityEntries`, composed from the
@@ -624,14 +628,16 @@ declEnvSeedDataUniverse mctx mid envs =
   -- MISS here is fail-SILENT in the same direction the kind half is (an absent
   -- row makes `unifyN`'s variance gate abstain, i.e. today's leniency) — it can
   -- lose a rejection, never manufacture one.
-  setPolarityTable mctx (optionOr [] (omLookup mid envs.dePolaritiesBefore))
+  setPolarityTable
+    mctx
+    (optionOr ([], omEmpty) (omLookup mid envs.dePolaritiesBefore))
   -- The ATOM-GUARANTEE half of the same seed, read under the same
   -- key.  A MISS here is fail-LOUD, not fail-silent like the two above: an
   -- absent row reads as "this declaration guarantees nothing", which is the
   -- pre-#2110 behaviour, so it can only over-reject.  That is why the table
   -- shipped without a seed at all and why the gap was recoverable.
   mctx.mcCells.dataParamRowAtomsRef :=
-    optionOr [] (omLookup mid envs.deAtomsBefore)
+    optionOr omEmpty (omLookup mid envs.deAtomsBefore)
   mctx.mcCells.fieldOwnersRef :=
     optionOr omEmpty (omLookup mid envs.deOwnersBefore)
   mctx.mcCells.fieldOwnerModulesRef := envs.deOwnerModules
@@ -820,7 +826,8 @@ addAliasDecl name o params rhs ord pub att env =
 -- miss (`None`) already says exactly that.
 export
 paramRowAtomsOf : ModuleCtx -> TabKey -> Option (List (List Atom))
-paramRowAtomsOf mctx key = lookupTab key mctx.mcCells.dataParamRowAtomsRef.value
+paramRowAtomsOf mctx key =
+  tabNameLookup mctx.mcCells.dataParamRowAtomsRef.value key
 
 -- WS-1c: the tyvar names appearing in a signature's `=>` CONSTRAINTS (not the value
 -- type).  `tyVarNames` deliberately skips TyConstrained's constraints, so a constraint
@@ -1697,7 +1704,7 @@ recordParamRowAtoms : ModuleCtx ->
 recordParamRowAtoms mctx o name atomss =
   let entry = (tyTabKey o name, atomss)
   mctx.mcCells.dataParamRowAtomsRef :=
-    entry :: mctx.mcCells.dataParamRowAtomsRef.value
+    tabNameIndexOnto [entry] mctx.mcCells.dataParamRowAtomsRef.value
 
 -- Per parameter, the atoms GUARANTEED at every one of its occurrences in the
 -- declaration's fields.  Mirrors the kind pass and `inferParamPolarities`'
