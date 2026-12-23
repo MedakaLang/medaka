@@ -1,0 +1,17 @@
+base 1   instr 57.862 G  cpu 20.03 s  wall 15.65 s  rss 2039 MB
+cand 1   instr 55.503 G  cpu 20.76 s  wall 15.26 s  rss 2040 MB
+base 2   instr 57.885 G  cpu 20.73 s  wall 14.97 s  rss 2038 MB
+cand 2   instr 55.502 G  cpu 20.14 s  wall 14.96 s  rss 2040 MB
+base 3   instr 57.893 G  cpu 21.28 s  wall 15.91 s  rss 2040 MB
+cand 3   instr 55.511 G  cpu 19.31 s  wall 14.12 s  rss 2040 MB
+base 4   instr 57.891 G  cpu 22.04 s  wall 16.33 s  rss 2039 MB
+cand 4   instr 55.549 G  cpu 21.34 s  wall 15.48 s  rss 2047 MB
+base 5   instr 57.882 G  cpu 22.46 s  wall 16.53 s  rss 2039 MB
+cand 5   instr 55.514 G  cpu 19.99 s  wall 14.50 s  rss 2040 MB
+base 6   instr 57.881 G  cpu 21.92 s  wall 16.42 s  rss 2040 MB
+cand 6   instr 55.509 G  cpu 21.54 s  wall 15.88 s  rss 2041 MB
+base 7   instr 57.895 G  cpu 20.54 s  wall 14.92 s  rss 2039 MB
+cand 7   instr 55.514 G  cpu 21.61 s  wall 16.08 s  rss 2040 MB
+     14 2ce19bcaa67d7b244ac32f71329071fe
+
+[exited with code 0]
