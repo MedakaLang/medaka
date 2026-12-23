@@ -106,6 +106,7 @@ test "padding counts columns, never passing the target" = expectEach [
   ("already wide enough", expectEqual "日本語" (G.padRight 4 '.' "日本語")),
   ("a wide pad stops short", expectEqual "日日a" (G.padLeft 6 '日' "a")),
   ("a zero-width pad adds nothing", expectEqual "a" (G.padLeft 4 '\u{0301}' "a")),
+  ("the least width", expectEqual "ab" (G.padLeft intMinBound 'x' "ab")),
 ]
 
 prop "no cluster takes more than two columns" (s : String) =
