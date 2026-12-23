@@ -1533,6 +1533,7 @@ siblingCases = [
   ("pcarry", "7\n5\n40\n[]\n3\n"),
   ("pdup", "40\n"),
   ("pladder", "30\n"),
+  ("pownm", "30\n40\n"),
 ]
 
 siblingVerb : String -> String -> <Exec, IO> Result String (Int, String, String)

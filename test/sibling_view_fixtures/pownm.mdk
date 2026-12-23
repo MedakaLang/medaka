@@ -1,0 +1,15 @@
+-- A subject that imports `weigh`'s interface plainly and declares an interface
+-- of its own with a method of the same spelling.
+import weigh.{Weighed}
+
+export data Box = Box Int
+
+export interface Heavy a where
+  weight : a -> Int
+
+export impl Heavy Box where
+  weight (Box n) = n * 10
+
+export
+viaSubject : Box -> Int
+viaSubject b = weight b
