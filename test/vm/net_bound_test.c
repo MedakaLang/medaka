@@ -7,6 +7,7 @@
 #include <gc.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 extern long long mdk_str_lit(const char *, long long);
 extern long long mdk_cons(long long, long long);
@@ -32,14 +33,21 @@ static long long only(long long element) { return mdk_cons(element, mdk_nil()); 
 
 static long long listener, port;
 
-/* How many connections reached the listener since the last call. */
-static int reached(void) {
+/* How many connections reached the listener since the last call, waiting up to
+   two seconds for `expected` of them: a connection made is not at once one the
+   listener can accept. */
+static int reached(int expected) {
   int count = 0;
-  for (;;) {
+  for (int waits = 0;;) {
     long long got = mdk_net_try_accept(listener);
-    if (!is_ok(got) || field(got) == mdk_none()) return count;
-    mdk_net_close(field(field(got)));
-    count++;
+    if (is_ok(got) && field(got) != mdk_none()) {
+      mdk_net_close(field(field(got)));
+      count++;
+    } else if (count >= expected || waits++ == 200) {
+      return count;
+    } else {
+      nanosleep(&(struct timespec){0, 10000000}, NULL);
+    }
   }
 }
 
@@ -52,9 +60,9 @@ static int admits(long long host, long long grant) {
   long long opened = mdk_net_tcp_listen_granted(host, TAG(0), grant);
   int refused = is_refused(made[0]) + is_refused(made[1]) + is_refused(found) + is_refused(opened);
   int allowed = is_ok(made[0]) + is_ok(made[1]) + is_ok(found) + is_ok(opened);
+  int connections = reached(is_ok(made[0]) + is_ok(made[1]));
   for (int i = 0; i < 2; i++) if (is_ok(made[i])) mdk_net_close(field(made[i]));
   if (is_ok(opened)) mdk_net_close(field(opened));
-  int connections = reached();
   if (allowed == 4 && connections == 2) return 1;
   return refused == 4 && connections == 0 ? 0 : -1;
 }
@@ -99,9 +107,9 @@ int vm_net_bound_tests(void) {
   for (size_t i = 0; i < sizeof spelled / sizeof spelled[0]; i++) {
     long long made = mdk_net_tcp_connect_granted(spelled[i][0], port, only(spelled[i][1]));
     if (is_refused(made)) { fprintf(stderr, "Net bound: spelling %zu refused\n", i); failed = 1; }
+    reached(is_ok(made));
     if (is_ok(made)) mdk_net_close(field(made));
   }
-  reached();
 
   long long every = mdk_net_tcp_listen_granted(TEXT(""), TAG(0), only(address));
   if (!is_refused(every)) { fprintf(stderr, "Net bound: listened on every interface\n"); failed = 1; }
@@ -123,7 +131,7 @@ int vm_net_bound_tests(void) {
   mdk_file_bound_push(&inner, MDK_BOUND_NET, only(TEXT("127.0.0.2")));
   failed |= judge("under a narrower bound", 0, address, only(address));
   failed |= judge("under a narrower bound, no grant", 0, address, nil);
-  if (!is_refused(mdk_net_tcp_connect(address, port)) || reached()) {
+  if (!is_refused(mdk_net_tcp_connect(address, port)) || reached(0)) {
     fprintf(stderr, "Net bound: a call that gives no grant left the bound\n"); failed = 1;
   }
   mdk_file_bound_restore(&outer);
