@@ -1,0 +1,14 @@
+cold rc=0 wall=3:15.40 cpu=510.99 load=14.68 |   codegen: partition 6s; compile 50s (0 of 1587 partitions from the partition cache); ThinLTO link 62s. | thinlto-mod-auto-hot, 180s for emit + link).
+   smoke: run=[2, 3, 4] strict=0
+nochange rc=0 wall=1:38.28 cpu=114.06 load=16.87 |   codegen: partition 7s; compile 3s (1587 of 1587 partitions from the partition cache); ThinLTO link 7s. | thinlto-mod-auto-hot, 96s for emit + link).
+   smoke: run=[2, 3, 4] strict=0
+leaf rc=0 wall=1:10.18 cpu=77.72 load=14.69 |   codegen: partition 6s; compile 2s (1585 of 1587 partitions from the partition cache); ThinLTO link 7s. | thinlto-mod-auto-hot, 56s for emit + link).
+   smoke: run=[2, 3, 4] strict=0
+tc rc=0 wall=1:40.28 cpu=112.02 load=8.94 |   codegen: partition 5s; compile 3s (1586 of 1587 partitions from the partition cache); ThinLTO link 8s. | thinlto-mod-auto-hot, 87s for emit + link).
+   smoke: run=[2, 3, 4] strict=0
+hub rc=0 wall=2:04.03 cpu=166.77 load=7.18 |   codegen: partition 6s; compile 2s (1585 of 1587 partitions from the partition cache); ThinLTO link 18s. | thinlto-mod-auto-hot, 110s for emit + link).
+   smoke: run=[2, 3, 4] strict=0
+restore rc=0 wall=1:28.13 cpu=97.73 load=7.75 |   codegen: partition 6s; compile 2s (1587 of 1587 partitions from the partition cache); ThinLTO link 5s. | thinlto-mod-auto-hot, 76s for emit + link).
+   smoke: run=[2, 3, 4] strict=0
+nochange2 rc=0 wall=0:51.87 cpu=60.87 load=7.03 |   codegen: partition 6s; compile 2s (1587 of 1587 partitions from the partition cache); ThinLTO link 5s. | thinlto-mod-auto-hot, 50s for emit + link).
+   smoke: run=[2, 3, 4] strict=0

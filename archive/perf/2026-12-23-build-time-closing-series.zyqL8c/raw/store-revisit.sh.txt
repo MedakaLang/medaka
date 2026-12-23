@@ -1,0 +1,20 @@
+#!/bin/sh
+# aba.sh: over the closing series' store, the builder's emit of the sources as they are, with the hub edit, and restored.
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/s7
+cd "$R" || exit 1
+e() { # label
+  MEDAKA_STAGE_COUNTS=1 MEDAKA_MODULE_STORE="$S/scratch/medaka-module-store" MEDAKA_EMIT_AUDIT=0 MEDAKA_CORE_LINT=0 MEDAKA_EMITTER_MODE=1 MEDAKA_NO_RUN_CACHE=1 \
+    systemd-run --user --scope -q -p MemoryMax=12G -p MemorySwapMax=0 timeout 900 \
+    /usr/bin/time -f "wall=%e user=%U" "$R/.medaka/builder/medaka_emitter" stdlib/runtime.mdk stdlib/core.mdk compiler/driver/medaka_cli.mdk compiler stdlib > "$S/aba.$1.ll" 2> "$S/aba.$1.err"
+  echo "$1 rc=$? $(grep -E '^wall=' "$S/aba.$1.err") sha=$(sha256sum < "$S/aba.$1.ll" | cut -c1-12) files=$(find "$S/scratch/medaka-module-store" -type f | wc -l) | $(grep -E 'modstore' "$S/aba.$1.err" | tr '\n' ' ' | cut -c1-300)"
+  rm -f "$S/aba.$1.ll"
+}
+e as-is
+cp compiler/support/util.mdk "$S/keep.aba"
+sed -i 's|^joinNl xs = joinWith "\\n" xs$|joinNl xs = joinWith "\\n" xs ++ ""|' compiler/support/util.mdk
+cmp -s compiler/support/util.mdk "$S/keep.aba" && echo "EDIT DID NOT APPLY"
+e hub
+cp "$S/keep.aba" compiler/support/util.mdk
+e restored
+git status --short
