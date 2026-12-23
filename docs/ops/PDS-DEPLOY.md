@@ -509,11 +509,13 @@ not a holder, and a stray file under `<data>/.lock` that no server wrote is
 ignored rather than refused.
 
 The holder writes a heartbeat into its own `owner` file about twice a second,
-and a lock is graded by that heartbeat and not by its existence — `mkdir(2)`
-gives no release on death, so a killed process always leaves its generation
-behind. A holder whose heartbeat has stopped for three seconds is reclaimed
-by the next start on its own, which is why an ordinary `systemctl restart
-pds` needs no flag and costs a few seconds of extra startup. The startup line
+until its last connection has closed: a server that is draining after SIGTERM
+still holds the directory, and a second start is refused. A lock is graded by
+that heartbeat and not by its existence — `mkdir(2)` gives no release on
+death, so a killed process always leaves its generation behind. A holder
+whose heartbeat has stopped for three seconds is reclaimed by the next start
+on its own, which is why an ordinary `systemctl restart pds` needs no flag
+and costs a few seconds of extra startup. The startup line
 says which happened:
 
 ```
