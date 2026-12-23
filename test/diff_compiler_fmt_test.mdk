@@ -1639,10 +1639,11 @@ captureIn oracle dir = do
 captureRefused : String -> String -> <Exec, IO> Expectation
 captureRefused oracle needle = withScratchDir (dir => match captureIn oracle dir
   Err e => fail e
-  Ok (code, err, golden) => expectAll [
-    expectEqual (1, "old\n") (code, golden),
-    expectTextContainsAll ["ends in no summary line", needle] err,
-  ])
+  Ok (code, err, golden) =>
+    if code == 1 && golden == "old\n" then
+      expectTextContainsAll ["ends in no summary line", needle] err
+    else
+      fail "exit \{intToString code}, golden \{debug golden}: \{err}")
 
 test "a `medaka test` report is captured whole or not at all" = expectEach [
   (

@@ -386,11 +386,14 @@ thenPR (PFatal f q) _ = PFatal f q
 
 -- Did an expression reading that began at [start] fail past its first token, drop
 -- an item that failed further on (`many`), or stop at a token that only a pattern
--- has there?  Text that begins no expression begins no pattern.
+-- has there?  Text that begins no expression begins no pattern, and text nested past
+-- the cap is past it as a pattern too: without that case each of the enclosing
+-- brackets would read the whole text again.
 gaveUp : ParseContext -> Int -> PR a -> Bool
 gaveUp ctx _ (POk _ q) =
   isPatOnlyTok (peekTok (contextTokens ctx) q) || isSome (discardedBeyond ctx q)
 gaveUp ctx start (PErr _ q) = q > start || isSome (discardedBeyond ctx start)
+gaveUp _ _ (PFatal (FailMsg msg) _) = msg /= nestTooDeepMsg
 gaveUp _ _ (PFatal _ _) = True
 
 isPatOnlyTok : Token -> Bool

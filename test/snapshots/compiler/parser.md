@@ -1,5 +1,5 @@
 # META
-source_lines=5845
+source_lines=5848
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_locate.{locateOffset, locateTokenDiagnostic}
@@ -390,11 +390,14 @@ thenPR (PFatal f q) _ = PFatal f q
 
 -- Did an expression reading that began at [start] fail past its first token, drop
 -- an item that failed further on (`many`), or stop at a token that only a pattern
--- has there?  Text that begins no expression begins no pattern.
+-- has there?  Text that begins no expression begins no pattern, and text nested past
+-- the cap is past it as a pattern too: without that case each of the enclosing
+-- brackets would read the whole text again.
 gaveUp : ParseContext -> Int -> PR a -> Bool
 gaveUp ctx _ (POk _ q) =
   isPatOnlyTok (peekTok (contextTokens ctx) q) || isSome (discardedBeyond ctx q)
 gaveUp ctx start (PErr _ q) = q > start || isSome (discardedBeyond ctx start)
+gaveUp _ _ (PFatal (FailMsg msg) _) = msg /= nestTooDeepMsg
 gaveUp _ _ (PFatal _ _) = True
 
 isPatOnlyTok : Token -> Bool
@@ -5934,6 +5937,7 @@ parseResultWith mode src tokList offList =
 (DTypeSig false "gaveUp" (TyFun (TyCon "ParseContext") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "PR") (TyVar "a")) (TyCon "Bool")))))
 (DFunDef false "gaveUp" ((PVar "ctx") PWild (PCon "POk" PWild (PVar "q"))) (EBinOp "||" (EApp (EVar "isPatOnlyTok") (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "q"))) (EApp (EVar "isSome") (EApp (EApp (EVar "discardedBeyond") (EVar "ctx")) (EVar "q")))))
 (DFunDef false "gaveUp" ((PVar "ctx") (PVar "start") (PCon "PErr" PWild (PVar "q"))) (EBinOp "||" (EBinOp ">" (EVar "q") (EVar "start")) (EApp (EVar "isSome") (EApp (EApp (EVar "discardedBeyond") (EVar "ctx")) (EVar "start")))))
+(DFunDef false "gaveUp" (PWild PWild (PCon "PFatal" (PCon "FailMsg" (PVar "msg")) PWild)) (EBinOp "/=" (EVar "msg") (EVar "nestTooDeepMsg")))
 (DFunDef false "gaveUp" (PWild PWild (PCon "PFatal" PWild PWild)) (EVar "True"))
 (DTypeSig false "isPatOnlyTok" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "isPatOnlyTok" ((POr (PCon "TEllipsis") (PCon "TDotDot") (PCon "TDotDotEq"))) (EVar "True"))
@@ -7579,6 +7583,7 @@ parseResultWith mode src tokList offList =
 (DTypeSig false "gaveUp" (TyFun (TyCon "ParseContext") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "PR") (TyVar "a")) (TyCon "Bool")))))
 (DFunDef false "gaveUp" ((PVar "ctx") PWild (PCon "POk" PWild (PVar "q"))) (EBinOp "||" (EApp (EVar "isPatOnlyTok") (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "q"))) (EApp (EVar "isSome") (EApp (EApp (EVar "discardedBeyond") (EVar "ctx")) (EVar "q")))))
 (DFunDef false "gaveUp" ((PVar "ctx") (PVar "start") (PCon "PErr" PWild (PVar "q"))) (EBinOp "||" (EBinOp ">" (EVar "q") (EVar "start")) (EApp (EVar "isSome") (EApp (EApp (EVar "discardedBeyond") (EVar "ctx")) (EVar "start")))))
+(DFunDef false "gaveUp" (PWild PWild (PCon "PFatal" (PCon "FailMsg" (PVar "msg")) PWild)) (EBinOp "/=" (EVar "msg") (EVar "nestTooDeepMsg")))
 (DFunDef false "gaveUp" (PWild PWild (PCon "PFatal" PWild PWild)) (EVar "True"))
 (DTypeSig false "isPatOnlyTok" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "isPatOnlyTok" ((POr (PCon "TEllipsis") (PCon "TDotDot") (PCon "TDotDotEq"))) (EVar "True"))
