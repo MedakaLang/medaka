@@ -527,7 +527,14 @@ prepareInvocation invocation sourcesMatch argv =
         if cacheable then
           runSlot RunSlotFacts {
             slotFlags = take (length argv - length progArgs - 1) argv,
-            slotPolicy = map (source => source.psText) policy,
+            slotPolicy =
+              map
+                (source =>
+                  if confine then
+                    "<medaka-confine>\n" ++ source.psText
+                  else
+                    source.psText)
+                policy,
             slotTarget = target,
             slotStdlib = stdlibDir,
             slotRoots = roots,
