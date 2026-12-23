@@ -472,6 +472,65 @@ export interface B a requires A a where
     "error: main.mdk:1:0: \{cycle}",
   ]
 
+test "an overlap is not reported once an impl in scope ranks the two" =
+  let shape =
+    "public export data Pair a b = Pair a b\n\nexport interface C a where\n  c : a -> Int\n"
+  let oneModule =
+    decls => [("main.mdk", "\{shape}\n\{decls}main = println \"x\"\n")]
+  let intFirst = "impl C (Pair Int b) where\n  c _ = 1\n\n"
+  let intSecond = "impl C (Pair a Int) where\n  c _ = 2\n\n"
+  let twoModules =
+    both => [
+      ("shape.mdk", shape),
+      (
+        "ma.mdk",
+        "import shape.*\n\npublic export data TA = TA\n\nimpl C (Pair TA b) where\n  c _ = 1\n",
+      ),
+      (
+        "mb.mdk",
+        "import shape.*\nimport ma.*\n\npublic export data TB = TB\n\nimpl C (Pair a TB) where\n  c _ = 2\n\n\{both}",
+      ),
+      ("main.mdk", "import mb\n\nmain = println \"x\"\n"),
+    ]
+  let overlapping = "overlapping impls of C: neither"
+  expectEach [
+    (
+      "ranked in one module",
+      headlines
+        (oneModule
+          "\{intFirst}\{intSecond}impl C (Pair Int Int) where\n  c _ = 3\n\n")
+        [],
+    ),
+    (
+      "an impl below only one of the two",
+      headlines (oneModule
+        "\{intFirst}\{intSecond}impl C (Pair Int Bool) where\n  c _ = 3\n\n") [
+        "warning: main.mdk:9:8: \{overlapping} Pair a Int nor Pair Int b is more specific than the other, so a goal matching both has no impl to pick",
+      ],
+    ),
+    (
+      "ranked across two modules",
+      headlines (twoModules "impl C (Pair TA TB) where\n  c _ = 3\n") [],
+    ),
+    (
+      "an overlap across two modules",
+      headlines (twoModules "") [
+        "warning: <unknown location>: overlapping impls of C (defined in `ma` and `mb`): neither Pair a TB nor Pair TA b is more specific than the other, so a goal matching both has no impl to pick",
+      ],
+    ),
+    (
+      "the prelude's impl ranked",
+      headlines
+        [
+          (
+            "main.mdk",
+            "data Tok = Tok\n\nimpl Index (List Tok) k Tok where\n  index _ _ = Tok\n\nimpl Index (List Tok) Int Tok where\n  index _ _ = Tok\n\nmain = println \"x\"\n",
+          ),
+        ]
+        [],
+    ),
+  ]
+
 test "a match warning's range ends where a match that ends in a field access does" =
   let files = [
     (

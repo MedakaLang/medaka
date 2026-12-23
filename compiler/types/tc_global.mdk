@@ -57,6 +57,7 @@ import types.tc_mono.{
   authOrderIn,
   authOrderRow,
   cohEqMono,
+  cohCommonInstance,
   cohOverlap,
   cohPpPair,
   containsI,
@@ -137,12 +138,14 @@ import types.tc_env.{
   kindOfParams,
   declGradedScope,
   extendVars,
+  ieRowIface,
   ieRowInst,
   ieRowLoc,
   ieRowOrd,
   ieRowsAll,
   ieRowsOwnedBy,
   ieRowTriple,
+  ieScopedFor,
   ifaceTabKey,
   instRefMid,
   methodLevelConstraintVarNames,
@@ -747,17 +750,35 @@ cohStrictlyMoreSpecific a b = cohSubsumes b a && not (cohSubsumes a b)
 
 -- [impls] are paired with each other; each is also paired with every one of [fixed]
 -- (the prelude's impls), which are never paired with one another.
-cohScan : CohSweep -> List CohImpl -> List CohImpl -> CohScan
-cohScan sweep impls fixed = cohScanOuter sweep impls fixed (CohScan None None)
+-- [ranked] says of two incomparable impls that another impl ranks them (`cohRanked`).
+cohScan : CohSweep ->
+  (CohImpl -> CohImpl -> Bool) ->
+  List CohImpl ->
+  List CohImpl ->
+  CohScan
+cohScan sweep ranked impls fixed =
+  cohScanOuter sweep ranked impls fixed (CohScan None None)
 
-cohScanOuter : CohSweep -> List CohImpl -> List CohImpl -> CohScan -> CohScan
-cohScanOuter sweep xs0 fixed acc0 = go xs0 acc0
+cohScanOuter : CohSweep ->
+  (CohImpl -> CohImpl -> Bool) ->
+  List CohImpl ->
+  List CohImpl ->
+  CohScan ->
+  CohScan
+cohScanOuter sweep ranked xs0 fixed acc0 = go xs0 acc0
   where
     go [] acc = acc
     go (e :: rest) acc
       | cohScanDone acc = acc
       | otherwise =
-        go rest (cohScanInner sweep e fixed (cohScanInner sweep e rest acc))
+        go
+          rest
+          (cohScanInner
+            sweep
+            ranked
+            e
+            fixed
+            (cohScanInner sweep ranked e rest acc))
 
 -- both classes already witnessed ⇒ nothing later can change what is reported.
 cohScanDone : CohScan -> Bool
@@ -789,21 +810,44 @@ cohScanDone _ = False
 cohSameIface : IfaceRef -> IfaceRef -> Bool
 cohSameIface a b = sameTyConHead a.irName a.irOrigin b.irName b.irOrigin
 
-cohScanInner : CohSweep -> CohImpl -> List CohImpl -> CohScan -> CohScan
-cohScanInner sweep (e1@(CohImpl if1 xs mid1 _)) l0 acc0 = go l0 acc0
+cohScanInner : CohSweep ->
+  (CohImpl -> CohImpl -> Bool) ->
+  CohImpl ->
+  List CohImpl ->
+  CohScan ->
+  CohScan
+cohScanInner sweep ranked (e1@(CohImpl if1 xs _ _)) l0 acc0 = go l0 acc0
   where
     go [] acc = acc
-    go ((CohImpl if2 ys mid2 _) :: rest) acc
+    go ((e2@(CohImpl if2 ys _ _)) :: rest) acc
       | cohScanDone acc = acc
       | cohSameIface if1 if2 && cohOverlap xs ys =
-        go rest (cohClassify sweep e1 xs ys mid1 mid2 acc)
+        go rest (cohClassify sweep ranked e1 e2 acc)
       | otherwise = go rest acc
+
+-- Whether an impl at the two heads' common instance is in scope wherever both of
+-- [e1] and [e2] are.  It is then more specific than both at every goal that matches
+-- both, so no such goal is ambiguous (DICT-SEMANTICS §6 C1).  A module that sees both
+-- impls sees all that the later-declared one's module does.
+cohRanked : ModuleCtx -> ImplEnv -> CohImpl -> CohImpl -> Bool
+cohRanked mctx env (CohImpl iface xs mid1 _) (CohImpl _ ys mid2 _) =
+  match cohCommonInstance xs ys
+    None => False
+    Some common =>
+      let envs = mctx.mcGraph.declEnvsRef.value
+      let reader =
+        if mid1 == mid2 || cohReaches envs.deReach mid1 mid2 then mid1 else mid2
+      let ranks row =
+        cohSameIface iface (ieRowIface row)
+          && (match cohImplOfRow mctx row
+            CohImpl _ zs _ _ => cohMutuallySubsumes common zs)
+      any ranks (ieRowsAll (ieScopedFor reader envs env))
 
 -- classify ONE overlapping pair.  A strict specialization either way is coherent
 -- (most-specific-wins ranks it) and contributes nothing.  The remaining two cases
 -- are exhaustive and disjoint: `cohStrictlyMoreSpecific a b = cohSubsumes b a && not
 -- (cohSubsumes a b)`, so if neither direction is strict then `cohSubsumes` holds
--- BOTH ways (mutual ⇒ HARD) or NEITHER way (incomparable ⇒ SOFT).
+-- BOTH ways (mutual ⇒ HARD) or NEITHER way (incomparable ⇒ SOFT, unless [ranked]).
 -- Keep-first per class mirrors the old "first conflict wins" reporting.
 --
 -- Why the hard arm cannot simply move to the goal site, stated because "then fix
@@ -828,14 +872,12 @@ cohScanInner sweep (e1@(CohImpl if1 xs mid1 _)) l0 acc0 = go l0 acc0
 -- user `impl Display String` is rejected at the program's impl.  A strictly more
 -- specific program impl is coherent and wins on every engine.
 cohClassify : CohSweep ->
+  (CohImpl -> CohImpl -> Bool) ->
   CohImpl ->
-  List Mono ->
-  List Mono ->
-  String ->
-  String ->
+  CohImpl ->
   CohScan ->
   CohScan
-cohClassify sweep e1 xs ys mid1 mid2 (CohScan hard soft)
+cohClassify sweep ranked (e1@(CohImpl _ xs mid1 _)) (e2@(CohImpl _ ys mid2 _)) (CohScan hard soft)
   | cohStrictlyMoreSpecific xs ys = CohScan hard soft
   | cohStrictlyMoreSpecific ys xs = CohScan hard soft
   | cohMutuallySubsumes xs ys && cohHardInScope sweep mid1 mid2 =
@@ -858,6 +900,7 @@ cohClassify sweep e1 xs ys mid1 mid2 (CohScan hard soft)
           cohImplLoc e1,
         )))
       soft
+  | ranked e1 e2 = CohScan hard soft
   | otherwise =
     CohScan
       hard
@@ -986,8 +1029,7 @@ cohIsCrossModule mid1 mid2 = mid1 /= "" && mid2 /= "" && mid1 /= mid2
 -- in the user's own vocabulary (these two heads, this interface), says the acceptance
 -- consequence rather than asserting the program is wrong — because under (c) it may
 -- not be — and puts the SPEC's remedy first.  It does not advise making the heads
--- disjoint or wrapping one type in a newtype: that is the wrong fix here (#614), and
--- adding the ranking impl changes nothing.
+-- disjoint or wrapping one type in a newtype: that is the wrong fix here (#614).
 -- A pair with the prelude names the prelude's impl as such rather than by module id,
 -- as `cohPreludeOverlapMsg` does: the program's own module id differs between verbs.
 cohIncomparableMsg : String ->
@@ -1058,6 +1100,7 @@ checkCoherence : ModuleCtx -> ImplEnv -> Int -> Unit
 checkCoherence mctx env cur =
   match (cohScan
     CohSweepOwn
+    (cohRanked mctx env)
     (reverse (map (cohImplOfRow mctx) (cohRowsOwnedBy cur env)))
     (map (cohImplOfRow mctx) (cohPreludeRows env)))
     CohScan hard soft =>
@@ -1515,6 +1558,7 @@ globalCoherenceConflict : ModuleCtx ->
 globalCoherenceConflict mctx reach env =
   match (cohScan
     (CohSweepGlobal reach)
+    (cohRanked mctx env)
     (reverse (map (cohImplOfRow mctx) (cohRowsOf env)))
     [])
     CohScan hard soft => (map fst hard, map fst soft)
