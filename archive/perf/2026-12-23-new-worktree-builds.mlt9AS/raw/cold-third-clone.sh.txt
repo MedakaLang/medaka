@@ -1,0 +1,15 @@
+#!/bin/sh
+# sbE.sh: a third clean clone of origin/main with an empty private build cache: a cold start from the seed, now that the link cache holds entries made under the relative runtime names.
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+O=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt
+W=/var/tmp/medaka-scratch/claude-0/s/008116583886
+C=$O/sbE-cache; rm -rf "$C" "$W/sbE"
+git clone -q --shared --no-checkout "$R" "$W/sbE" || exit 1
+git -C "$W/sbE" fetch -q "$R" 'refs/remotes/origin/main:refs/remotes/origin/main' || exit 1
+git -C "$W/sbE" checkout -q --detach a4ccd91fc || exit 1
+cp "$R/test/build_native_medaka.sh" "$W/sbE/test/build_native_medaka.sh"
+cp "$R/test/lib/builder_share.sh" "$W/sbE/test/lib/builder_share.sh"
+( cd "$W/sbE" && MEDAKA_BUILD_CACHE_DIR="$C" MEDAKA_CODEGEN_JOBS=4 MEDAKA_PCG_TIMES=1 \
+  sh /var/tmp/medaka-build-slots/run.sh /usr/bin/time -v sh "$W/sbE/test/build_native_medaka.sh" > "$O/sb.E.log" 2>&1 )
+echo "E rc=$? wall=$(awk '/Elapsed/{print $NF}' "$O/sb.E.log") cpu=$(awk '/User time/{u=$NF} /System time/{s=$NF} END{print u+s}' "$O/sb.E.log") rss_GB=$(awk '/Maximum resident/{printf "%.2f", $NF/1048576}' "$O/sb.E.log") load=$(cut -d' ' -f1 /proc/loadavg)"
+grep -E "codegen: partition|^cold start|^stage A: (not|rebuilt)|^stage B: (built|builder|package)|^builder:" "$O/sb.E.log" | cut -c1-200

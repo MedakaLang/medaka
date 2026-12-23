@@ -1,5 +1,5 @@
 # META
-source_lines=1259
+source_lines=1344
 stages=DESUGAR,MARK
 # SOURCE
 -- Receipts are reusable values: their presence in a buffer, rather than the
@@ -1145,6 +1145,91 @@ finishWholeText audit =
               gaps
         if isEmpty defects then Ok stripped else Err defects
 
+-- ── the text with no audit ──────────────────────────────────────────────────
+
+-- [finishCheckedText] without its audit: for a module that one accepts, the
+-- same text. A marker that is not exactly a receipt's, or a quote left open,
+-- goes to the audit, which says what is wrong with it.
+export
+finishUncheckedText : CoveragePolicy ->
+  SymbolRegistry ->
+  CallCoverage ->
+  String ->
+  Result (List SymbolDefect) String
+finishUncheckedText policy reg coverage text = match stripReceipts coverage text
+  Some stripped => Ok stripped
+  None => finishCheckedText policy reg coverage text
+
+-- [text] with each receipt's marker replaced by its output, or None when the
+-- markers cannot be read.
+stripReceipts : CallCoverage -> String -> Option String
+stripReceipts (CallCoverage _ entries _) text =
+  stripGo text (byteBlockFromString text) entries 0 0 []
+
+-- Reads quotes and comments as `scan` does, so a marker byte inside either
+-- stays as it is. Every byte that opens one of them ends a word there too.
+stripGo : String ->
+  ByteBlock ->
+  OrdMap Receipt ->
+  Int ->
+  Int ->
+  List String ->
+  Option String
+-- Bound: a where-local go would take 6 parameters and captures on a loop that runs once per byte of the module.
+-- lint-disable-next-line rule-threaded-invariant
+stripGo text bytes entries i copied chunks =
+  let c = byte bytes i
+  if c > 59 then
+    stripGo text bytes entries (i + 1) copied chunks
+  else if c == -1 then
+    Some (joinWith "" (reverseL (stringSliceBytes copied i text :: chunks)))
+  else if c == 30 then match receiptAt text bytes entries i
+    None => None
+    Some (receipt, end) =>
+      stripGo
+        text
+        bytes
+        entries
+        (end + 1)
+        (end + 1)
+        (receipt.output :: stringSliceBytes copied i text :: chunks)
+  else if c == 31 then
+    None
+  else if c == 59 then
+    stripGo text bytes entries (lineEnd bytes i) copied chunks
+  else if c == 34 then match quotedEnd bytes (i + 1)
+    Err _ => None
+    Ok end => stripGo text bytes entries end copied chunks
+  else
+    stripGo text bytes entries (i + 1) copied chunks
+
+-- The receipt whose marker opens at [i] and the offset of the byte that closes
+-- it, under the conditions `scan` sets on a marker.
+receiptAt : String ->
+  ByteBlock ->
+  OrdMap Receipt ->
+  Int ->
+  Option (Receipt, Int)
+receiptAt text bytes entries i =
+  if byte bytes (i + 1) /= 76 || not (boundary (byte bytes (i - 1))) then
+    None
+  else
+    let endKey = keyEnd bytes (i + 2)
+    let key = stringSliceBytes (i + 2) endKey text
+    if key == "" || byte bytes endKey /= 58 then
+      None
+    else do
+      receipt <- omLookup key entries
+      let start = endKey + 1
+      let end = start + stringByteLength receipt.text
+      if end >= byteBlockLength bytes
+        || byte bytes end /= 31
+        || not (boundary (byte bytes (end + 1)))
+        || stringSliceBytes start end text /= receipt.text then
+        None
+      else
+        Some (receipt, end)
+
 -- ── fastcc for functions only this module calls ─────────────────────────────
 
 -- A `tailcc` callee pops its own argument area, and x86-64 pads that area to 8
@@ -1478,6 +1563,14 @@ retuneReceipt fast r = match (r.sym, r.shape)
 (DFunDef false "balanced" ((PCons (PCon "Token" (PVar "text") PWild PWild) (PVar "rest")) (PVar "depth")) (EIf (EBinOp "==" (EVar "text") (ELit (LString "("))) (EApp (EApp (EVar "balanced") (EVar "rest")) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EIf (EBinOp "==" (EVar "text") (ELit (LString ")"))) (EBinOp "&&" (EBinOp ">" (EVar "depth") (ELit (LInt 0))) (EApp (EApp (EVar "balanced") (EVar "rest")) (EBinOp "-" (EVar "depth") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EApp (EVar "balanced") (EVar "rest")) (EVar "depth")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "finishWholeText" (TyFun (TyCon "Audit") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "SymbolDefect"))) (TyCon "String"))))
 (DFunDef false "finishWholeText" ((PVar "audit")) (EBlock (DoLet false false (PVar "expected") (EFieldAccess (EVar "audit") "expected")) (DoLet false false (PVar "gaps") (EFieldAccess (EVar "audit") "gaps")) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scan") (EFieldAccess (EVar "audit") "moduleText")) (EFieldAccess (EVar "audit") "moduleBytes")) (EFieldAccess (EVar "audit") "entries")) (EVar "Module")) (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "audit") "registry") (EVar "expected")))) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit)) (EListLit)) (arm (PCon "Err" (PVar "d")) () (EApp (EVar "Err") (EListLit (EVar "d")))) (arm (PCon "Ok" (PTuple (PVar "raw") (PVar "stripped"))) () (EMatch (EApp (EApp (EApp (EVar "inventory") (EVar "raw")) (EVar "expected")) (EVar "omEmpty")) (arm (PCon "Err" (PVar "d")) () (EApp (EVar "Err") (EListLit (EVar "d")))) (arm (PCon "Ok" (PVar "seen")) () (EBlock (DoLet false false (PVar "uses") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "useDefects") (EVar "raw")) (EVar "expected")) (EVar "seen")) (EVar "gaps")) (EVar "omEmpty")) (EVar "moduleOrigin")) (EListLit)) (EListLit))) (DoLet false false (PVar "defects") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "uses") "uncovered") (EApp (EApp (EApp (EVar "missingDeclarations") (EVar "expected")) (EVar "seen")) (EVar "gaps"))) (EFieldAccess (EVar "uses") "undefined")) (EApp (EApp (EApp (EVar "wholeDeclarations") (EApp (EVar "registryScope") (EFieldAccess (EVar "audit") "registry"))) (EApp (EVar "declarations") (EFieldAccess (EVar "audit") "registry"))) (EVar "gaps")))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "defects")) (EApp (EVar "Ok") (EVar "stripped")) (EApp (EVar "Err") (EVar "defects"))))))))))))
+(DTypeSig true "finishUncheckedText" (TyFun (TyCon "CoveragePolicy") (TyFun (TyCon "SymbolRegistry") (TyFun (TyCon "CallCoverage") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "SymbolDefect"))) (TyCon "String")))))))
+(DFunDef false "finishUncheckedText" ((PVar "policy") (PVar "reg") (PVar "coverage") (PVar "text")) (EMatch (EApp (EApp (EVar "stripReceipts") (EVar "coverage")) (EVar "text")) (arm (PCon "Some" (PVar "stripped")) () (EApp (EVar "Ok") (EVar "stripped"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "finishCheckedText") (EVar "policy")) (EVar "reg")) (EVar "coverage")) (EVar "text")))))
+(DTypeSig false "stripReceipts" (TyFun (TyCon "CallCoverage") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "stripReceipts" ((PCon "CallCoverage" PWild (PVar "entries") PWild) (PVar "text")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "stripGo") (EVar "text")) (EApp (EVar "byteBlockFromString") (EVar "text"))) (EVar "entries")) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit)))
+(DTypeSig false "stripGo" (TyFun (TyCon "String") (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Receipt")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))))))
+(DFunDef false "stripGo" ((PVar "text") (PVar "bytes") (PVar "entries") (PVar "i") (PVar "copied") (PVar "chunks")) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "byte") (EVar "bytes")) (EVar "i"))) (DoExpr (EIf (EBinOp ">" (EVar "c") (ELit (LInt 59))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "stripGo") (EVar "text")) (EVar "bytes")) (EVar "entries")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "copied")) (EVar "chunks")) (EIf (EBinOp "==" (EVar "c") (EUnOp "-" (ELit (LInt 1)))) (EApp (EVar "Some") (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EVar "reverseL") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "copied")) (EVar "i")) (EVar "text")) (EVar "chunks"))))) (EIf (EBinOp "==" (EVar "c") (ELit (LInt 30))) (EMatch (EApp (EApp (EApp (EApp (EVar "receiptAt") (EVar "text")) (EVar "bytes")) (EVar "entries")) (EVar "i")) (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PTuple (PVar "receipt") (PVar "end"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "stripGo") (EVar "text")) (EVar "bytes")) (EVar "entries")) (EBinOp "+" (EVar "end") (ELit (LInt 1)))) (EBinOp "+" (EVar "end") (ELit (LInt 1)))) (EBinOp "::" (EFieldAccess (EVar "receipt") "output") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "copied")) (EVar "i")) (EVar "text")) (EVar "chunks")))))) (EIf (EBinOp "==" (EVar "c") (ELit (LInt 31))) (EVar "None") (EIf (EBinOp "==" (EVar "c") (ELit (LInt 59))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "stripGo") (EVar "text")) (EVar "bytes")) (EVar "entries")) (EApp (EApp (EVar "lineEnd") (EVar "bytes")) (EVar "i"))) (EVar "copied")) (EVar "chunks")) (EIf (EBinOp "==" (EVar "c") (ELit (LInt 34))) (EMatch (EApp (EApp (EVar "quotedEnd") (EVar "bytes")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "end")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "stripGo") (EVar "text")) (EVar "bytes")) (EVar "entries")) (EVar "end")) (EVar "copied")) (EVar "chunks")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "stripGo") (EVar "text")) (EVar "bytes")) (EVar "entries")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "copied")) (EVar "chunks")))))))))))
+(DTypeSig false "receiptAt" (TyFun (TyCon "String") (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Receipt")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyTuple (TyCon "Receipt") (TyCon "Int"))))))))
+(DFunDef false "receiptAt" ((PVar "text") (PVar "bytes") (PVar "entries") (PVar "i")) (EIf (EBinOp "||" (EBinOp "/=" (EApp (EApp (EVar "byte") (EVar "bytes")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (ELit (LInt 76))) (EApp (EVar "not") (EApp (EVar "boundary") (EApp (EApp (EVar "byte") (EVar "bytes")) (EBinOp "-" (EVar "i") (ELit (LInt 1))))))) (EVar "None") (EBlock (DoLet false false (PVar "endKey") (EApp (EApp (EVar "keyEnd") (EVar "bytes")) (EBinOp "+" (EVar "i") (ELit (LInt 2))))) (DoLet false false (PVar "key") (EApp (EApp (EApp (EVar "stringSliceBytes") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "endKey")) (EVar "text"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "key") (ELit (LString ""))) (EBinOp "/=" (EApp (EApp (EVar "byte") (EVar "bytes")) (EVar "endKey")) (ELit (LInt 58)))) (EVar "None") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "entries"))) (ELam ((PVar "receipt")) (ELet false (PVar "start") (EBinOp "+" (EVar "endKey") (ELit (LInt 1))) (ELet false (PVar "end") (EBinOp "+" (EVar "start") (EApp (EVar "stringByteLength") (EFieldAccess (EVar "receipt") "text"))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp ">=" (EVar "end") (EApp (EVar "byteBlockLength") (EVar "bytes"))) (EBinOp "/=" (EApp (EApp (EVar "byte") (EVar "bytes")) (EVar "end")) (ELit (LInt 31)))) (EApp (EVar "not") (EApp (EVar "boundary") (EApp (EApp (EVar "byte") (EVar "bytes")) (EBinOp "+" (EVar "end") (ELit (LInt 1))))))) (EBinOp "/=" (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "end")) (EVar "text")) (EFieldAccess (EVar "receipt") "text"))) (EVar "None") (EApp (EVar "Some") (ETuple (EVar "receipt") (EVar "end")))))))))))))
 (DTypeSig true "fastDefines" (TyFun (TyCon "SymbolRegistry") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CallCoverage") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "fastDefines" ((PVar "reg") (PVar "internal") (PCon "CallCoverage" PWild (PVar "entries") PWild)) (EBlock (DoLet false false (PVar "receipts") (EApp (EVar "values") (EVar "entries"))) (DoLet false false (PVar "pointerTails") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "caller"))) (EApp (EApp (EVar "filter") (EVar "isPointerTail")) (EVar "receipts")))) (EVar "omEmpty"))) (DoLet false false (PVar "signatures") (EApp (EApp (EApp (EApp (EVar "fastSignatures") (EVar "reg")) (EApp (EApp (EVar "omFromNames") (EVar "internal")) (EVar "omEmpty"))) (EVar "pointerTails")) (EApp (EVar "declarations") (EVar "reg")))) (DoExpr (EApp (EApp (EApp (EVar "chooseFast") (EApp (EApp (EVar "tailGraph") (EVar "receipts")) (EVar "omEmpty"))) (EVar "signatures")) (EApp (EVar "omKeys") (EVar "signatures"))))))
 (DTypeSig false "isPointerTail" (TyFun (TyCon "Receipt") (TyCon "Bool")))
@@ -1715,6 +1808,14 @@ retuneReceipt fast r = match (r.sym, r.shape)
 (DFunDef false "balanced" ((PCons (PCon "Token" (PVar "text") PWild PWild) (PVar "rest")) (PVar "depth")) (EIf (EBinOp "==" (EVar "text") (ELit (LString "("))) (EApp (EApp (EVar "balanced") (EVar "rest")) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EIf (EBinOp "==" (EVar "text") (ELit (LString ")"))) (EBinOp "&&" (EBinOp ">" (EVar "depth") (ELit (LInt 0))) (EApp (EApp (EVar "balanced") (EVar "rest")) (EBinOp "-" (EVar "depth") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EApp (EVar "balanced") (EVar "rest")) (EVar "depth")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "finishWholeText" (TyFun (TyCon "Audit") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "SymbolDefect"))) (TyCon "String"))))
 (DFunDef false "finishWholeText" ((PVar "audit")) (EBlock (DoLet false false (PVar "expected") (EFieldAccess (EVar "audit") "expected")) (DoLet false false (PVar "gaps") (EFieldAccess (EVar "audit") "gaps")) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scan") (EFieldAccess (EVar "audit") "moduleText")) (EFieldAccess (EVar "audit") "moduleBytes")) (EFieldAccess (EVar "audit") "entries")) (EVar "Module")) (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "audit") "registry") (EVar "expected")))) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit)) (EListLit)) (arm (PCon "Err" (PVar "d")) () (EApp (EVar "Err") (EListLit (EVar "d")))) (arm (PCon "Ok" (PTuple (PVar "raw") (PVar "stripped"))) () (EMatch (EApp (EApp (EApp (EVar "inventory") (EVar "raw")) (EVar "expected")) (EVar "omEmpty")) (arm (PCon "Err" (PVar "d")) () (EApp (EVar "Err") (EListLit (EVar "d")))) (arm (PCon "Ok" (PVar "seen")) () (EBlock (DoLet false false (PVar "uses") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "useDefects") (EVar "raw")) (EVar "expected")) (EVar "seen")) (EVar "gaps")) (EVar "omEmpty")) (EVar "moduleOrigin")) (EListLit)) (EListLit))) (DoLet false false (PVar "defects") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "uses") "uncovered") (EApp (EApp (EApp (EVar "missingDeclarations") (EVar "expected")) (EVar "seen")) (EVar "gaps"))) (EFieldAccess (EVar "uses") "undefined")) (EApp (EApp (EApp (EVar "wholeDeclarations") (EApp (EVar "registryScope") (EFieldAccess (EVar "audit") "registry"))) (EApp (EVar "declarations") (EFieldAccess (EVar "audit") "registry"))) (EVar "gaps")))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "defects")) (EApp (EVar "Ok") (EVar "stripped")) (EApp (EVar "Err") (EVar "defects"))))))))))))
+(DTypeSig true "finishUncheckedText" (TyFun (TyCon "CoveragePolicy") (TyFun (TyCon "SymbolRegistry") (TyFun (TyCon "CallCoverage") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "SymbolDefect"))) (TyCon "String")))))))
+(DFunDef false "finishUncheckedText" ((PVar "policy") (PVar "reg") (PVar "coverage") (PVar "text")) (EMatch (EApp (EApp (EVar "stripReceipts") (EVar "coverage")) (EVar "text")) (arm (PCon "Some" (PVar "stripped")) () (EApp (EVar "Ok") (EVar "stripped"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "finishCheckedText") (EVar "policy")) (EVar "reg")) (EVar "coverage")) (EVar "text")))))
+(DTypeSig false "stripReceipts" (TyFun (TyCon "CallCoverage") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "stripReceipts" ((PCon "CallCoverage" PWild (PVar "entries") PWild) (PVar "text")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "stripGo") (EVar "text")) (EApp (EVar "byteBlockFromString") (EVar "text"))) (EVar "entries")) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit)))
+(DTypeSig false "stripGo" (TyFun (TyCon "String") (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Receipt")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))))))
+(DFunDef false "stripGo" ((PVar "text") (PVar "bytes") (PVar "entries") (PVar "i") (PVar "copied") (PVar "chunks")) (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "byte") (EVar "bytes")) (EVar "i"))) (DoExpr (EIf (EBinOp ">" (EVar "c") (ELit (LInt 59))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "stripGo") (EVar "text")) (EVar "bytes")) (EVar "entries")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "copied")) (EVar "chunks")) (EIf (EBinOp "==" (EVar "c") (EUnOp "-" (ELit (LInt 1)))) (EApp (EVar "Some") (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EVar "reverseL") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "copied")) (EVar "i")) (EVar "text")) (EVar "chunks"))))) (EIf (EBinOp "==" (EVar "c") (ELit (LInt 30))) (EMatch (EApp (EApp (EApp (EApp (EVar "receiptAt") (EVar "text")) (EVar "bytes")) (EVar "entries")) (EVar "i")) (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PTuple (PVar "receipt") (PVar "end"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "stripGo") (EVar "text")) (EVar "bytes")) (EVar "entries")) (EBinOp "+" (EVar "end") (ELit (LInt 1)))) (EBinOp "+" (EVar "end") (ELit (LInt 1)))) (EBinOp "::" (EFieldAccess (EVar "receipt") "output") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "copied")) (EVar "i")) (EVar "text")) (EVar "chunks")))))) (EIf (EBinOp "==" (EVar "c") (ELit (LInt 31))) (EVar "None") (EIf (EBinOp "==" (EVar "c") (ELit (LInt 59))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "stripGo") (EVar "text")) (EVar "bytes")) (EVar "entries")) (EApp (EApp (EVar "lineEnd") (EVar "bytes")) (EVar "i"))) (EVar "copied")) (EVar "chunks")) (EIf (EBinOp "==" (EVar "c") (ELit (LInt 34))) (EMatch (EApp (EApp (EVar "quotedEnd") (EVar "bytes")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "end")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "stripGo") (EVar "text")) (EVar "bytes")) (EVar "entries")) (EVar "end")) (EVar "copied")) (EVar "chunks")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "stripGo") (EVar "text")) (EVar "bytes")) (EVar "entries")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "copied")) (EVar "chunks")))))))))))
+(DTypeSig false "receiptAt" (TyFun (TyCon "String") (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Receipt")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyTuple (TyCon "Receipt") (TyCon "Int"))))))))
+(DFunDef false "receiptAt" ((PVar "text") (PVar "bytes") (PVar "entries") (PVar "i")) (EIf (EBinOp "||" (EBinOp "/=" (EApp (EApp (EVar "byte") (EVar "bytes")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (ELit (LInt 76))) (EApp (EVar "not") (EApp (EVar "boundary") (EApp (EApp (EVar "byte") (EVar "bytes")) (EBinOp "-" (EVar "i") (ELit (LInt 1))))))) (EVar "None") (EBlock (DoLet false false (PVar "endKey") (EApp (EApp (EVar "keyEnd") (EVar "bytes")) (EBinOp "+" (EVar "i") (ELit (LInt 2))))) (DoLet false false (PVar "key") (EApp (EApp (EApp (EVar "stringSliceBytes") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "endKey")) (EVar "text"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "key") (ELit (LString ""))) (EBinOp "/=" (EApp (EApp (EVar "byte") (EVar "bytes")) (EVar "endKey")) (ELit (LInt 58)))) (EVar "None") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "entries"))) (ELam ((PVar "receipt")) (ELet false (PVar "start") (EBinOp "+" (EVar "endKey") (ELit (LInt 1))) (ELet false (PVar "end") (EBinOp "+" (EVar "start") (EApp (EVar "stringByteLength") (EFieldAccess (EVar "receipt") "text"))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp ">=" (EVar "end") (EApp (EVar "byteBlockLength") (EVar "bytes"))) (EBinOp "/=" (EApp (EApp (EVar "byte") (EVar "bytes")) (EVar "end")) (ELit (LInt 31)))) (EApp (EVar "not") (EApp (EVar "boundary") (EApp (EApp (EVar "byte") (EVar "bytes")) (EBinOp "+" (EVar "end") (ELit (LInt 1))))))) (EBinOp "/=" (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "end")) (EVar "text")) (EFieldAccess (EVar "receipt") "text"))) (EVar "None") (EApp (EVar "Some") (ETuple (EVar "receipt") (EVar "end")))))))))))))
 (DTypeSig true "fastDefines" (TyFun (TyCon "SymbolRegistry") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CallCoverage") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "fastDefines" ((PVar "reg") (PVar "internal") (PCon "CallCoverage" PWild (PVar "entries") PWild)) (EBlock (DoLet false false (PVar "receipts") (EApp (EVar "values") (EVar "entries"))) (DoLet false false (PVar "pointerTails") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "caller"))) (EApp (EApp (EMethodRef "filter") (EVar "isPointerTail")) (EVar "receipts")))) (EVar "omEmpty"))) (DoLet false false (PVar "signatures") (EApp (EApp (EApp (EApp (EVar "fastSignatures") (EVar "reg")) (EApp (EApp (EVar "omFromNames") (EVar "internal")) (EVar "omEmpty"))) (EVar "pointerTails")) (EApp (EVar "declarations") (EVar "reg")))) (DoExpr (EApp (EApp (EApp (EVar "chooseFast") (EApp (EApp (EVar "tailGraph") (EVar "receipts")) (EVar "omEmpty"))) (EVar "signatures")) (EApp (EVar "omKeys") (EVar "signatures"))))))
 (DTypeSig false "isPointerTail" (TyFun (TyCon "Receipt") (TyCon "Bool")))

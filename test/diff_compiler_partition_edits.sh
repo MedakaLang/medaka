@@ -18,7 +18,9 @@
 # Every emit is also made a second time over one module store
 # (compiler/driver/module_store.mdk) carried through the whole run, and must
 # write the same bytes: the store serves the modules an edit left alone, so this
-# is the check that a served module lowers to what its own check lowers to.
+# is the check that a served module lowers to what its own check lowers to. The
+# second emit also runs with MEDAKA_EMIT_AUDIT=0, as the builder's does, so it
+# checks that the emitter's self-checks do not change the bytes.
 #
 # Usage: sh test/diff_compiler_partition_edits.sh
 # Exit:  0 every check held, 1 a check failed, 2 no emitter built.
@@ -30,7 +32,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 EMITTER="${MEDAKA_EMITTER:-$ROOT/medaka_emitter}"
 FIX="$ROOT/test/partition_edit_fixtures"
 [ -x "$EMITTER" ] || { echo "build native first: make medaka (missing $EMITTER)"; exit 2; }
-unset MEDAKA_EMIT_HALF MEDAKA_MODULE_STORE MEDAKA_STAGE_COUNTS
+unset MEDAKA_EMIT_HALF MEDAKA_MODULE_STORE MEDAKA_STAGE_COUNTS MEDAKA_EMIT_AUDIT
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -65,7 +67,7 @@ snapshot() {
     cat "$WORK/$1.err"
     return 1
   fi
-  if ! MEDAKA_MODULE_STORE="$WORK/store" MEDAKA_STAGE_COUNTS=1 \
+  if ! MEDAKA_MODULE_STORE="$WORK/store" MEDAKA_STAGE_COUNTS=1 MEDAKA_EMIT_AUDIT=0 \
       "$EMITTER" "$ROOT/stdlib/runtime.mdk" "$ROOT/stdlib/core.mdk" \
       "$PROJ/main.mdk" "$PROJ" "$ROOT/stdlib" > "$WORK/$1.stored.ll" 2> "$WORK/$1.stored.err"; then
     cat "$WORK/$1.stored.err"
@@ -74,7 +76,7 @@ snapshot() {
   if cmp -s "$WORK/$1.ll" "$WORK/$1.stored.ll"; then
     rm -f "$WORK/$1.stored.ll"
   else
-    bad store "$1: the IR differs when the emit runs over a module store"
+    bad store "$1: the IR differs over a module store with the emit audit off"
     diff "$WORK/$1.ll" "$WORK/$1.stored.ll" | grep '^[<>]' | head -10 | cut -c1-200
   fi
   split_ir "$1"

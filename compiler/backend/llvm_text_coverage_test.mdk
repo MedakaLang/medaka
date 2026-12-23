@@ -1,7 +1,8 @@
 import backend.llvm_text_coverage.{
   CallModifier(..), CoveragePolicy(..), CallCoverage, checkedCall,
   checkedCallWithConvention, checkedClosureCall, checkedNativeIndirectCall,
-  emptyCoverage, enterDefine, fastDefines, finishCheckedText, retuneCoverage
+  emptyCoverage, enterDefine, fastDefines, finishCheckedText,
+  finishUncheckedText, retuneCoverage
 }
 import backend.llvm_symbols.{
   CallConvention(..), LlvmSymbol(..), LlvmParam(..), Prototype(..),
@@ -1101,3 +1102,89 @@ test "LLVM a module longer than one audit chunk is judged as a whole" =
               (Err ["E-PHYS-UNDEFINED"])
               (codes (finishCheckedText ClosedOutput two emptyCoverage unknown)),
           ]
+
+-- Both finishers over one text: the unchecked one must print what the audit
+-- prints for a module the audit accepts.
+expectSameFinish : SymbolRegistry -> CallCoverage -> String -> Expectation
+expectSameFinish reg coverage source =
+  expectOkThen
+    (checked =>
+      expectEqual
+        (Ok checked)
+        (codes (finishUncheckedText ClosedOutput reg coverage source)))
+    (codes (finishCheckedText ClosedOutput reg coverage source))
+
+test "LLVM the unchecked finisher prints the audited text for receipts" = withCall
+  OrdinaryCall
+  (reg coverage fragment => expectEach [
+    (
+      "one receipt",
+      expectSameFinish reg coverage (moduleText "  %r = \{fragment}"),
+    ),
+    (
+      "a reused receipt",
+      expectSameFinish
+        reg
+        coverage
+        (moduleText "  %a = \{fragment}\n  %b = \{fragment}"),
+    ),
+    (
+      "marker bytes in a comment and in quoted text",
+      expectSameFinish
+        reg
+        coverage
+        ("; a \" quote and \u{1e}L99:fake\u{1f} in a comment\n"
+          ++ moduleText
+            "  %\"\u{1e};\u{1f}\\22\" = add i64 %x, 1\n  %r = \{fragment} ; \u{1e}"),
+    ),
+  ])
+
+test "LLVM the unchecked finisher prints the audited text for fastcc calls" =
+  expectStep
+    ((reg, coverage) =>
+      let fast = fastDefines reg ["f", "g"] coverage
+      let fragment = resultOr "" fastPairCall
+      expectSameFinish
+        (retuneRegistry fast reg)
+        (retuneCoverage (omFromNames fast omEmpty) coverage)
+        (fastText "fastcc" fragment ""))
+    fastPair
+
+test "LLVM the unchecked finisher returns a text with no receipts as it is" =
+  expectStep
+    (reg => expectAll [
+      expectSameFinish reg emptyCoverage (moduleText "  %t = add i64 %x, 1"),
+      expectEqual
+        (Ok (moduleText "  %r = call i64 @unreceipted(i64 %x)"))
+        (codes
+          (finishUncheckedText
+            ClosedOutput
+            reg
+            emptyCoverage
+            (moduleText "  %r = call i64 @unreceipted(i64 %x)"))),
+    ])
+    registry
+
+test "LLVM the unchecked finisher leaves a marker it cannot read to the audit" = withCall
+  OrdinaryCall
+  (reg coverage fragment =>
+    expectEach
+      (map
+        ((label, changed) => (
+          label,
+          expectErrContains
+            "E-PHYS-UNCHECKED"
+            (codes
+              (finishUncheckedText
+                ClosedOutput
+                reg
+                coverage
+                (moduleText ("  %r = " ++ changed)))),
+        ))
+        [
+          ("changed operand", replaceFirst "%x" "%y" fragment),
+          ("forged id", replaceFirst "L0:" "L99:" fragment),
+          ("truncated", stringSlice 0 (stringLength fragment - 1) fragment),
+          ("token splice", "not" ++ fragment),
+          ("stray end", "\u{1f}"),
+        ]))
