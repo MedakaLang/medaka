@@ -1774,18 +1774,19 @@ h = do
   ]
 
 -- A binding position the parser reads as an expression first (lambda parameter, `do` bind,
--- guard bind) must reject text that is not a pattern, at that text, not read it as `_`.
+-- guard bind) must reject text that is not a pattern, at the first token no pattern has
+-- there, not read it as `_`.
 nonPatternRows : List (String, String, (Int, Int))
 nonPatternRows = [
-  ("lambda", "f = (1 + 2) => 5\n", (1, 4)),
-  ("multi-parameter lambda", "f = a (1 + 2) => a\n", (1, 4)),
+  ("lambda", "f = (1 + 2) => 5\n", (1, 7)),
+  ("multi-parameter lambda", "f = a (1 + 2) => a\n", (1, 9)),
   (
     "do bind",
     """f = do
   (1 + 2) <- Some 7
   pure 1
 """,
-    (2, 2),
+    (2, 5),
   ),
   (
     "annotated do bind",
@@ -1793,7 +1794,7 @@ nonPatternRows = [
   (1 + 2) : Int <- Some 7
   pure 1
 """,
-    (2, 2),
+    (2, 5),
   ),
   (
     "guard bind",
@@ -1801,15 +1802,20 @@ nonPatternRows = [
   | (n + 1) <- x = 1
   | otherwise = 2
 """,
-    (2, 4),
+    (2, 7),
   ),
-  ("nested constructor argument", "f = (Some (g 1)) => 5\n", (1, 4)),
-  ("set-literal form", "f = B { 1 } => 1\n", (1, 4)),
-  ("negated literal", "f = (-1) => 1\n", (1, 4)),
+  ("nested constructor argument", "f = (Some (g 1)) => 5\n", (1, 13)),
+  ("set-literal form", "f = B { 1 } => 1\n", (1, 8)),
+  ("negated literal", "f = (-1) => 1\n", (1, 7)),
   ("interpolated string", "f = \"a\\{b}\" => 1\n", (1, 4)),
-  ("field access", "f = r.name => 1\n", (1, 4)),
-  ("variables in parentheses", "f = (x y) => x\n", (1, 4)),
-  ("computed range bound", "f = [a..b] => 1\n", (1, 4)),
+  ("field access", "f = r.name => 1\n", (1, 5)),
+  ("variables in parentheses", "f = (x y) => x\n", (1, 7)),
+  ("computed range bound", "f = [a..b] => 1\n", (1, 6)),
+  (
+    "argument of a lambda inside an application",
+    "f = g ((a (1 + 2) => a) 4 5)\n",
+    (1, 13),
+  ),
 ]
 
 nonPatternRow : (String, String, (Int, Int)) -> (String, Expectation)
