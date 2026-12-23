@@ -5,6 +5,9 @@ plus a client for `medaka lsp`); `install-vscode.sh` copies it into VS Code's an
 extension folders. The tree-sitter grammar lives beside it at `../tree-sitter-medaka`. See
 `vscode-medaka/README.md` for features and settings.
 
+Claude Code has its own client: the plugin in `../plugins/medaka-lsp` registers the same
+server for `.mdk` files (`docs/ops/MCP.md`, "Diagnostics with no call").
+
 The language server finds the stdlib beside its own binary, as every `medaka` verb does,
 and `MEDAKA_ROOT` overrides that for the server and the verbs alike. The VS Code client
 sets `MEDAKA_ROOT` only from its `medaka.root` setting, so a project folder is never taken

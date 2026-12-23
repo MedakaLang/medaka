@@ -1,0 +1,11 @@
+{
+  "name": "medaka",
+  "owner": { "name": "The Medaka project" },
+  "plugins": [
+    {
+      "name": "medaka-lsp",
+      "source": "./plugins/medaka-lsp",
+      "description": "The Medaka language server for .mdk files: a file's errors and warnings after each edit, with no tool call."
+    }
+  ]
+}
