@@ -30,6 +30,7 @@ declaresUnconstrained	Decl	2/14
 derivingTypeLoc	Decl	3/14
 directIfaceSchemeRows	Decl	1/14
 doChainIsDeferred	Expr	3/43
+endsInLambda	Expr	7/43
 exprLoc	Expr	2/43
 extensionBase	Expr	1/43
 fileValueShape	Expr	6/43
@@ -50,6 +51,7 @@ importedContextRows	Decl	2/14
 infer	Expr	30/43
 inferExpected	Expr	1/43
 inferOneIfaceDefaults	Decl	2/14
+inferTails	Expr	6/43
 interfaceRow	Decl	2/14
 isAliasDecl	Decl	2/14
 isDirectInterfaceDecl	Decl	1/14

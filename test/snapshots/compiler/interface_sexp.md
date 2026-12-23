@@ -1,5 +1,5 @@
 # META
-source_lines=1903
+source_lines=1912
 stages=DESUGAR,MARK
 # SOURCE
 -- The scheme-level interface codec: every type a published scheme is built
@@ -134,7 +134,7 @@ import types.tc_types.{
   PublishedInvocationView(..), Kind(..), Polarity(..)
 }
 import types.effect_rows.{EffRow(..), Effvar(..), Atom(..), EffLabel(..)}
-import types.effect_authority.{Authority(..), Authvar(..)}
+import types.effect_authority.{AuthBinder(..), Authority(..), Authvar(..)}
 import types.effect_domain.{Param(..)}
 import frontend.ast.{
   TyConOrigin(..), Ty(..), EffAtomTy(..), EffParamTy(..), Constraint(..),
@@ -185,12 +185,12 @@ unzonked what = panic "interface_sexp: \{what} reached the printer unzonked"
 authNode : Authority -> SExp
 authNode (AConst p) = tagged "const" [paramNode p]
 authNode (AVar cell) = match !cell
-  AUnbound id lvl top pat name => tagged "av" [
+  AUnbound id lvl top pat binder => tagged "av" [
     intNode id,
     intNode lvl,
     paramNode top,
     boolNode pat,
-    optNode name,
+    optionSExp binderNode binder,
   ]
   ALink id _ _ => unzonked "the linked authority variable \{id}"
 authNode (AJoin members) = tagged "ajoin" [SList (map authNode members)]
@@ -200,6 +200,9 @@ authNode (AProduct axes) =
 labelNode : EffLabel -> SExp
 labelNode (EffLabel name origin) =
   tagged "label" [SAtom name, originNode origin]
+
+binderNode : AuthBinder -> SExp
+binderNode b = pairSExp SAtom SAtom (b.abName, b.abDomain)
 
 atomNode : Atom -> SExp
 atomNode (Atom label auth) = tagged "atom" [labelNode label, authNode auth]
@@ -703,18 +706,24 @@ decParamAxis path node =
       path
       node)
 
+decBinder : String -> SExp -> Result SexpError AuthBinder
+decBinder path node =
+  map
+    ((n, d) => AuthBinder { abName = n, abDomain = d })
+    (pairOfSExp expectAtom expectAtom path node)
+
 authHeads : List (String, Int)
 authHeads = [("const", 1), ("av", 5), ("ajoin", 1), ("aproduct", 1)]
 
 decAuth : ZState -> String -> SExp -> Dec Authority
 decAuth z path (SList [SAtom "const", p]) =
   map (q => (z, AConst q)) (decParam (at path "const" 1) p)
-decAuth z path (node@(SList [SAtom "av", i, l, top, pat, name])) = do
+decAuth z path (node@(SList [SAtom "av", i, l, top, pat, written])) = do
   id <- atomInt (at path "av" 1) i
   lvl <- atomInt (at path "av" 2) l
   domain <- decParam (at path "av" 3) top
   patterned <- atomBool (at path "av" 4) pat
-  binder <- decOpt (at path "av" 5) name
+  binder <- optionOfSExp decBinder (at path "av" 5) written
   match IdMap.get id z.zAuths
     Some c => same path node (authNode (AVar c)) (z, AVar c)
     None =>
@@ -1470,7 +1479,7 @@ public export data PreludeInterfaceFile = PreludeInterfaceFile {
 
 export
 interfaceFormatVersion : Int
-interfaceFormatVersion = 8
+interfaceFormatVersion = 9
 
 export
 cacheOfSections : List InterfaceSection ->
@@ -1921,7 +1930,7 @@ decodeParsed _ _ top =
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Tyvar" true) (mem "Scheme" true) (mem "AuthResidual" true) (mem "VecObl" true) (mem "IfaceRef" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "RecordInfo" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "MethodPredicateSlot" true) (mem "CDeclaredPrefix" true) (mem "BuiltinClasses" true) (mem "PublishedInvocationView" true) (mem "Kind" true) (mem "Polarity" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "Atom" true) (mem "EffLabel" true))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "AuthBinder" true) (mem "Authority" true) (mem "Authvar" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Constraint" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "Ident" true) (mem "Ns" true) (mem "TabKey" true) (mem "DataVis" true) (mem "identOriginFold" false) (mem "mkIdent" false))))
 (DTypeSig true "tagged" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyCon "SExp"))))
@@ -1950,11 +1959,13 @@ decodeParsed _ _ top =
 (DFunDef false "unzonked" ((PVar "what")) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "interface_sexp: ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " reached the printer unzonked")))))
 (DTypeSig false "authNode" (TyFun (TyCon "Authority") (TyCon "SExp")))
 (DFunDef false "authNode" ((PCon "AConst" (PVar "p"))) (EApp (EApp (EVar "tagged") (ELit (LString "const"))) (EListLit (EApp (EVar "paramNode") (EVar "p")))))
-(DFunDef false "authNode" ((PCon "AVar" (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "lvl") (PVar "top") (PVar "pat") (PVar "name")) () (EApp (EApp (EVar "tagged") (ELit (LString "av"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "intNode") (EVar "lvl")) (EApp (EVar "paramNode") (EVar "top")) (EApp (EVar "boolNode") (EVar "pat")) (EApp (EVar "optNode") (EVar "name"))))) (arm (PCon "ALink" (PVar "id") PWild PWild) () (EApp (EVar "unzonked") (EBinOp "++" (EBinOp "++" (ELit (LString "the linked authority variable ")) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString "")))))))
+(DFunDef false "authNode" ((PCon "AVar" (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "lvl") (PVar "top") (PVar "pat") (PVar "binder")) () (EApp (EApp (EVar "tagged") (ELit (LString "av"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "intNode") (EVar "lvl")) (EApp (EVar "paramNode") (EVar "top")) (EApp (EVar "boolNode") (EVar "pat")) (EApp (EApp (EVar "optionSExp") (EVar "binderNode")) (EVar "binder"))))) (arm (PCon "ALink" (PVar "id") PWild PWild) () (EApp (EVar "unzonked") (EBinOp "++" (EBinOp "++" (ELit (LString "the linked authority variable ")) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString "")))))))
 (DFunDef false "authNode" ((PCon "AJoin" (PVar "members"))) (EApp (EApp (EVar "tagged") (ELit (LString "ajoin"))) (EListLit (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "authNode")) (EVar "members"))))))
 (DFunDef false "authNode" ((PCon "AProduct" (PVar "axes"))) (EApp (EApp (EVar "tagged") (ELit (LString "aproduct"))) (EListLit (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "authNode"))) (EVar "axes")))))
 (DTypeSig false "labelNode" (TyFun (TyCon "EffLabel") (TyCon "SExp")))
 (DFunDef false "labelNode" ((PCon "EffLabel" (PVar "name") (PVar "origin"))) (EApp (EApp (EVar "tagged") (ELit (LString "label"))) (EListLit (EApp (EVar "SAtom") (EVar "name")) (EApp (EVar "originNode") (EVar "origin")))))
+(DTypeSig false "binderNode" (TyFun (TyCon "AuthBinder") (TyCon "SExp")))
+(DFunDef false "binderNode" ((PVar "b")) (EApp (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "SAtom")) (ETuple (EFieldAccess (EVar "b") "abName") (EFieldAccess (EVar "b") "abDomain"))))
 (DTypeSig false "atomNode" (TyFun (TyCon "Atom") (TyCon "SExp")))
 (DFunDef false "atomNode" ((PCon "Atom" (PVar "label") (PVar "auth"))) (EApp (EApp (EVar "tagged") (ELit (LString "atom"))) (EListLit (EApp (EVar "labelNode") (EVar "label")) (EApp (EVar "authNode") (EVar "auth")))))
 (DTypeSig false "rowNode" (TyFun (TyCon "EffRow") (TyCon "SExp")))
@@ -2164,11 +2175,13 @@ decodeParsed _ _ top =
 (DFunDef false "decParam" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EVar "paramHeads")) (EVar "node")))
 (DTypeSig false "decParamAxis" (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyTuple (TyCon "String") (TyCon "Param"))))))
 (DFunDef false "decParamAxis" ((PVar "path") (PVar "node")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EApp (EApp (EApp (EVar "decNamed") (ELit (LString "expected an axis (NAME PARAM)"))) (EApp (EVar "stateless") (EVar "decParam"))) (EVar "emptyZonk")) (EVar "path")) (EVar "node"))))
+(DTypeSig false "decBinder" (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "AuthBinder")))))
+(DFunDef false "decBinder" ((PVar "path") (PVar "node")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "n") (PVar "d"))) (ERecordCreate "AuthBinder" ((fa "abName" (EVar "n")) (fa "abDomain" (EVar "d")))))) (EApp (EApp (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EVar "expectAtom")) (EVar "path")) (EVar "node"))))
 (DTypeSig false "authHeads" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))
 (DFunDef false "authHeads" () (EListLit (ETuple (ELit (LString "const")) (ELit (LInt 1))) (ETuple (ELit (LString "av")) (ELit (LInt 5))) (ETuple (ELit (LString "ajoin")) (ELit (LInt 1))) (ETuple (ELit (LString "aproduct")) (ELit (LInt 1)))))
 (DTypeSig false "decAuth" (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyCon "Authority"))))))
 (DFunDef false "decAuth" ((PVar "z") (PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "const"))) (PVar "p")))) (EApp (EApp (EVar "map") (ELam ((PVar "q")) (ETuple (EVar "z") (EApp (EVar "AConst") (EVar "q"))))) (EApp (EApp (EVar "decParam") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "const"))) (ELit (LInt 1)))) (EVar "p"))))
-(DFunDef false "decAuth" ((PVar "z") (PVar "path") (PAs "node" (PCon "SList" (PList (PCon "SAtom" (PLit (LString "av"))) (PVar "i") (PVar "l") (PVar "top") (PVar "pat") (PVar "name"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "av"))) (ELit (LInt 1)))) (EVar "i"))) (ELam ((PVar "id")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "av"))) (ELit (LInt 2)))) (EVar "l"))) (ELam ((PVar "lvl")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decParam") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "av"))) (ELit (LInt 3)))) (EVar "top"))) (ELam ((PVar "domain")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "av"))) (ELit (LInt 4)))) (EVar "pat"))) (ELam ((PVar "patterned")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decOpt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "av"))) (ELit (LInt 5)))) (EVar "name"))) (ELam ((PVar "binder")) (EMatch (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EFieldAccess (EVar "z") "zAuths")) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EApp (EApp (EVar "same") (EVar "path")) (EVar "node")) (EApp (EVar "authNode") (EApp (EVar "AVar") (EVar "c")))) (ETuple (EVar "z") (EApp (EVar "AVar") (EVar "c"))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "c") (EApp (EVar "Ref") (EApp (EApp (EApp (EApp (EApp (EVar "AUnbound") (EVar "id")) (EVar "lvl")) (EVar "domain")) (EVar "patterned")) (EVar "binder")))) (DoExpr (EApp (EVar "Ok") (ETuple (ERecordUpdate (EVar "z") ((fa "zAuths" (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (EVar "c")) (EFieldAccess (EVar "z") "zAuths"))))) (EApp (EVar "AVar") (EVar "c")))))))))))))))))))
+(DFunDef false "decAuth" ((PVar "z") (PVar "path") (PAs "node" (PCon "SList" (PList (PCon "SAtom" (PLit (LString "av"))) (PVar "i") (PVar "l") (PVar "top") (PVar "pat") (PVar "written"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "av"))) (ELit (LInt 1)))) (EVar "i"))) (ELam ((PVar "id")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "av"))) (ELit (LInt 2)))) (EVar "l"))) (ELam ((PVar "lvl")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decParam") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "av"))) (ELit (LInt 3)))) (EVar "top"))) (ELam ((PVar "domain")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "av"))) (ELit (LInt 4)))) (EVar "pat"))) (ELam ((PVar "patterned")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "optionOfSExp") (EVar "decBinder")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "av"))) (ELit (LInt 5)))) (EVar "written"))) (ELam ((PVar "binder")) (EMatch (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EFieldAccess (EVar "z") "zAuths")) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EApp (EApp (EVar "same") (EVar "path")) (EVar "node")) (EApp (EVar "authNode") (EApp (EVar "AVar") (EVar "c")))) (ETuple (EVar "z") (EApp (EVar "AVar") (EVar "c"))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "c") (EApp (EVar "Ref") (EApp (EApp (EApp (EApp (EApp (EVar "AUnbound") (EVar "id")) (EVar "lvl")) (EVar "domain")) (EVar "patterned")) (EVar "binder")))) (DoExpr (EApp (EVar "Ok") (ETuple (ERecordUpdate (EVar "z") ((fa "zAuths" (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (EVar "c")) (EFieldAccess (EVar "z") "zAuths"))))) (EApp (EVar "AVar") (EVar "c")))))))))))))))))))
 (DFunDef false "decAuth" ((PVar "z") (PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "ajoin"))) (PVar "members")))) (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ETuple (EApp (EVar "fst") (EVar "r")) (EApp (EVar "AJoin") (EApp (EVar "snd") (EVar "r")))))) (EApp (EApp (EApp (EApp (EVar "decEach") (EVar "decAuth")) (EVar "z")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "ajoin"))) (ELit (LInt 1)))) (EVar "members"))))
 (DFunDef false "decAuth" ((PVar "z") (PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "aproduct"))) (PVar "axes")))) (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ETuple (EApp (EVar "fst") (EVar "r")) (EApp (EVar "AProduct") (EApp (EVar "snd") (EVar "r")))))) (EApp (EApp (EApp (EApp (EVar "decEach") (EVar "decAuthAxis")) (EVar "z")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "aproduct"))) (ELit (LInt 1)))) (EVar "axes"))))
 (DFunDef false "decAuth" (PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EVar "authHeads")) (EVar "node")))
@@ -2459,7 +2472,7 @@ decodeParsed _ _ top =
 (DData Public "InterfaceSection" () ((variant "InterfaceSection" (ConNamed (field "isJoins" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom")))) (field "isInterface" (TyCon "PreludeInterface"))))) ())
 (DData Public "PreludeInterfaceFile" () ((variant "PreludeInterfaceFile" (ConNamed (field "ifKey" (TyCon "InterfaceKey")) (field "ifSections" (TyApp (TyCon "List") (TyCon "InterfaceSection")))))) ())
 (DTypeSig true "interfaceFormatVersion" (TyCon "Int"))
-(DFunDef false "interfaceFormatVersion" () (ELit (LInt 8)))
+(DFunDef false "interfaceFormatVersion" () (ELit (LInt 9)))
 (DTypeSig true "cacheOfSections" (TyFun (TyApp (TyCon "List") (TyCon "InterfaceSection")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "PreludeInterface")))))
 (DFunDef false "cacheOfSections" () (EApp (EVar "map") (ELam ((PVar "s")) (ETuple (EFieldAccess (EVar "s") "isJoins") (EFieldAccess (EVar "s") "isInterface")))))
 (DTypeSig true "mergeSections" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "PreludeInterface"))) (TyApp (TyCon "List") (TyCon "InterfaceSection"))))
@@ -2591,7 +2604,7 @@ decodeParsed _ _ top =
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Tyvar" true) (mem "Scheme" true) (mem "AuthResidual" true) (mem "VecObl" true) (mem "IfaceRef" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "RecordInfo" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "MethodPredicateSlot" true) (mem "CDeclaredPrefix" true) (mem "BuiltinClasses" true) (mem "PublishedInvocationView" true) (mem "Kind" true) (mem "Polarity" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "Atom" true) (mem "EffLabel" true))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "AuthBinder" true) (mem "Authority" true) (mem "Authvar" true))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Constraint" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "Ident" true) (mem "Ns" true) (mem "TabKey" true) (mem "DataVis" true) (mem "identOriginFold" false) (mem "mkIdent" false))))
 (DTypeSig true "tagged" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyCon "SExp"))))
@@ -2620,11 +2633,13 @@ decodeParsed _ _ top =
 (DFunDef false "unzonked" ((PVar "what")) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "interface_sexp: ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " reached the printer unzonked")))))
 (DTypeSig false "authNode" (TyFun (TyCon "Authority") (TyCon "SExp")))
 (DFunDef false "authNode" ((PCon "AConst" (PVar "p"))) (EApp (EApp (EVar "tagged") (ELit (LString "const"))) (EListLit (EApp (EVar "paramNode") (EVar "p")))))
-(DFunDef false "authNode" ((PCon "AVar" (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "lvl") (PVar "top") (PVar "pat") (PVar "name")) () (EApp (EApp (EVar "tagged") (ELit (LString "av"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "intNode") (EVar "lvl")) (EApp (EVar "paramNode") (EVar "top")) (EApp (EVar "boolNode") (EVar "pat")) (EApp (EVar "optNode") (EVar "name"))))) (arm (PCon "ALink" (PVar "id") PWild PWild) () (EApp (EVar "unzonked") (EBinOp "++" (EBinOp "++" (ELit (LString "the linked authority variable ")) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString "")))))))
+(DFunDef false "authNode" ((PCon "AVar" (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "lvl") (PVar "top") (PVar "pat") (PVar "binder")) () (EApp (EApp (EVar "tagged") (ELit (LString "av"))) (EListLit (EApp (EVar "intNode") (EVar "id")) (EApp (EVar "intNode") (EVar "lvl")) (EApp (EVar "paramNode") (EVar "top")) (EApp (EVar "boolNode") (EVar "pat")) (EApp (EApp (EVar "optionSExp") (EVar "binderNode")) (EVar "binder"))))) (arm (PCon "ALink" (PVar "id") PWild PWild) () (EApp (EVar "unzonked") (EBinOp "++" (EBinOp "++" (ELit (LString "the linked authority variable ")) (EApp (EVar "$core.display") (EVar "id"))) (ELit (LString "")))))))
 (DFunDef false "authNode" ((PCon "AJoin" (PVar "members"))) (EApp (EApp (EVar "tagged") (ELit (LString "ajoin"))) (EListLit (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "authNode")) (EVar "members"))))))
 (DFunDef false "authNode" ((PCon "AProduct" (PVar "axes"))) (EApp (EApp (EVar "tagged") (ELit (LString "aproduct"))) (EListLit (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "authNode"))) (EVar "axes")))))
 (DTypeSig false "labelNode" (TyFun (TyCon "EffLabel") (TyCon "SExp")))
 (DFunDef false "labelNode" ((PCon "EffLabel" (PVar "name") (PVar "origin"))) (EApp (EApp (EVar "tagged") (ELit (LString "label"))) (EListLit (EApp (EVar "SAtom") (EVar "name")) (EApp (EVar "originNode") (EVar "origin")))))
+(DTypeSig false "binderNode" (TyFun (TyCon "AuthBinder") (TyCon "SExp")))
+(DFunDef false "binderNode" ((PVar "b")) (EApp (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "SAtom")) (ETuple (EFieldAccess (EVar "b") "abName") (EFieldAccess (EVar "b") "abDomain"))))
 (DTypeSig false "atomNode" (TyFun (TyCon "Atom") (TyCon "SExp")))
 (DFunDef false "atomNode" ((PCon "Atom" (PVar "label") (PVar "auth"))) (EApp (EApp (EVar "tagged") (ELit (LString "atom"))) (EListLit (EApp (EVar "labelNode") (EVar "label")) (EApp (EVar "authNode") (EVar "auth")))))
 (DTypeSig false "rowNode" (TyFun (TyCon "EffRow") (TyCon "SExp")))
@@ -2834,11 +2849,13 @@ decodeParsed _ _ top =
 (DFunDef false "decParam" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EVar "paramHeads")) (EVar "node")))
 (DTypeSig false "decParamAxis" (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyTuple (TyCon "String") (TyCon "Param"))))))
 (DFunDef false "decParamAxis" ((PVar "path") (PVar "node")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EApp (EApp (EApp (EVar "decNamed") (ELit (LString "expected an axis (NAME PARAM)"))) (EApp (EVar "stateless") (EVar "decParam"))) (EVar "emptyZonk")) (EVar "path")) (EVar "node"))))
+(DTypeSig false "decBinder" (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "AuthBinder")))))
+(DFunDef false "decBinder" ((PVar "path") (PVar "node")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "n") (PVar "d"))) (ERecordCreate "AuthBinder" ((fa "abName" (EVar "n")) (fa "abDomain" (EVar "d")))))) (EApp (EApp (EApp (EApp (EVar "pairOfSExp") (EVar "expectAtom")) (EVar "expectAtom")) (EVar "path")) (EVar "node"))))
 (DTypeSig false "authHeads" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))
 (DFunDef false "authHeads" () (EListLit (ETuple (ELit (LString "const")) (ELit (LInt 1))) (ETuple (ELit (LString "av")) (ELit (LInt 5))) (ETuple (ELit (LString "ajoin")) (ELit (LInt 1))) (ETuple (ELit (LString "aproduct")) (ELit (LInt 1)))))
 (DTypeSig false "decAuth" (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyCon "Authority"))))))
 (DFunDef false "decAuth" ((PVar "z") (PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "const"))) (PVar "p")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "q")) (ETuple (EVar "z") (EApp (EVar "AConst") (EVar "q"))))) (EApp (EApp (EVar "decParam") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "const"))) (ELit (LInt 1)))) (EVar "p"))))
-(DFunDef false "decAuth" ((PVar "z") (PVar "path") (PAs "node" (PCon "SList" (PList (PCon "SAtom" (PLit (LString "av"))) (PVar "i") (PVar "l") (PVar "top") (PVar "pat") (PVar "name"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "av"))) (ELit (LInt 1)))) (EVar "i"))) (ELam ((PVar "id")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "av"))) (ELit (LInt 2)))) (EVar "l"))) (ELam ((PVar "lvl")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decParam") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "av"))) (ELit (LInt 3)))) (EVar "top"))) (ELam ((PVar "domain")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "av"))) (ELit (LInt 4)))) (EVar "pat"))) (ELam ((PVar "patterned")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decOpt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "av"))) (ELit (LInt 5)))) (EVar "name"))) (ELam ((PVar "binder")) (EMatch (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EFieldAccess (EVar "z") "zAuths")) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EApp (EApp (EVar "same") (EVar "path")) (EVar "node")) (EApp (EVar "authNode") (EApp (EVar "AVar") (EVar "c")))) (ETuple (EVar "z") (EApp (EVar "AVar") (EVar "c"))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "c") (EApp (EVar "Ref") (EApp (EApp (EApp (EApp (EApp (EVar "AUnbound") (EVar "id")) (EVar "lvl")) (EVar "domain")) (EVar "patterned")) (EVar "binder")))) (DoExpr (EApp (EVar "Ok") (ETuple (ERecordUpdate (EVar "z") ((fa "zAuths" (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (EVar "c")) (EFieldAccess (EVar "z") "zAuths"))))) (EApp (EVar "AVar") (EVar "c")))))))))))))))))))
+(DFunDef false "decAuth" ((PVar "z") (PVar "path") (PAs "node" (PCon "SList" (PList (PCon "SAtom" (PLit (LString "av"))) (PVar "i") (PVar "l") (PVar "top") (PVar "pat") (PVar "written"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "av"))) (ELit (LInt 1)))) (EVar "i"))) (ELam ((PVar "id")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "av"))) (ELit (LInt 2)))) (EVar "l"))) (ELam ((PVar "lvl")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decParam") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "av"))) (ELit (LInt 3)))) (EVar "top"))) (ELam ((PVar "domain")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "av"))) (ELit (LInt 4)))) (EVar "pat"))) (ELam ((PVar "patterned")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "optionOfSExp") (EVar "decBinder")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "av"))) (ELit (LInt 5)))) (EVar "written"))) (ELam ((PVar "binder")) (EMatch (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EFieldAccess (EVar "z") "zAuths")) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EApp (EApp (EVar "same") (EVar "path")) (EVar "node")) (EApp (EVar "authNode") (EApp (EVar "AVar") (EVar "c")))) (ETuple (EVar "z") (EApp (EVar "AVar") (EVar "c"))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "c") (EApp (EVar "Ref") (EApp (EApp (EApp (EApp (EApp (EVar "AUnbound") (EVar "id")) (EVar "lvl")) (EVar "domain")) (EVar "patterned")) (EVar "binder")))) (DoExpr (EApp (EVar "Ok") (ETuple (ERecordUpdate (EVar "z") ((fa "zAuths" (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (EVar "c")) (EFieldAccess (EVar "z") "zAuths"))))) (EApp (EVar "AVar") (EVar "c")))))))))))))))))))
 (DFunDef false "decAuth" ((PVar "z") (PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "ajoin"))) (PVar "members")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ETuple (EApp (EVar "fst") (EVar "r")) (EApp (EVar "AJoin") (EApp (EVar "snd") (EVar "r")))))) (EApp (EApp (EApp (EApp (EVar "decEach") (EVar "decAuth")) (EVar "z")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "ajoin"))) (ELit (LInt 1)))) (EVar "members"))))
 (DFunDef false "decAuth" ((PVar "z") (PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "aproduct"))) (PVar "axes")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ETuple (EApp (EVar "fst") (EVar "r")) (EApp (EVar "AProduct") (EApp (EVar "snd") (EVar "r")))))) (EApp (EApp (EApp (EApp (EVar "decEach") (EVar "decAuthAxis")) (EVar "z")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "aproduct"))) (ELit (LInt 1)))) (EVar "axes"))))
 (DFunDef false "decAuth" (PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EVar "authHeads")) (EVar "node")))
@@ -3129,7 +3146,7 @@ decodeParsed _ _ top =
 (DData Public "InterfaceSection" () ((variant "InterfaceSection" (ConNamed (field "isJoins" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom")))) (field "isInterface" (TyCon "PreludeInterface"))))) ())
 (DData Public "PreludeInterfaceFile" () ((variant "PreludeInterfaceFile" (ConNamed (field "ifKey" (TyCon "InterfaceKey")) (field "ifSections" (TyApp (TyCon "List") (TyCon "InterfaceSection")))))) ())
 (DTypeSig true "interfaceFormatVersion" (TyCon "Int"))
-(DFunDef false "interfaceFormatVersion" () (ELit (LInt 8)))
+(DFunDef false "interfaceFormatVersion" () (ELit (LInt 9)))
 (DTypeSig true "cacheOfSections" (TyFun (TyApp (TyCon "List") (TyCon "InterfaceSection")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "PreludeInterface")))))
 (DFunDef false "cacheOfSections" () (EApp (EMethodRef "map") (ELam ((PVar "s")) (ETuple (EFieldAccess (EVar "s") "isJoins") (EFieldAccess (EVar "s") "isInterface")))))
 (DTypeSig true "mergeSections" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "PreludeInterface"))) (TyApp (TyCon "List") (TyCon "InterfaceSection"))))

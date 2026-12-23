@@ -1,5 +1,5 @@
 import test.{expectAll, expectEqual}
-import types.effect_infer.{captureEffects, recordEffect, alphaOf}
+import types.effect_infer.{AlphaEnv(..), captureEffects, recordEffect, alphaOf}
 import types.effect_rows.{
   EffRow(..), Effvar(..), effrowLabels, atomBuiltin, renderAtoms
 }
@@ -7,8 +7,8 @@ import types.effect_domain.{Param(..)}
 import types.effect_authority.{Authority(..), authIsTop}
 import types.repr.{Mono(..), ppAuthority}
 import frontend.ast.{
-  noBinderId, Expr(..), Lit(..), Pat(..), DoStmt(..), Loc(..), TyConOrigin(..),
-  unwrittenOp, preludeQualified
+  noBinderId, Arm(..), EvId(..), Expr(..), Lit(..), Pat(..), DoStmt(..),
+  Loc(..), TyConOrigin(..), unwrittenOp, preludeQualified
 }
 import support.util.{listLen}
 
@@ -23,8 +23,12 @@ alphaPrefixWith displayIsPrelude varType e =
   let q =
     alphaOf
       (PPrefix None)
-      varType
-      displayIsPrelude
+      AlphaEnv {
+        aeVarType = varType,
+        aeFieldType = fieldTypeIn,
+        aeDisplayIsPrelude = displayIsPrelude,
+        aeStringsOnly = False,
+      }
       []
       e
       (TCon "String" OriginBuiltin)
@@ -35,6 +39,16 @@ qualifiedNames : String -> Option Mono
 qualifiedNames "dir" = Some (TQual (TCon "String" OriginBuiltin) dataDir)
 qualifiedNames "n" = Some (TQual (TCon "Int" OriginBuiltin) dataDir)
 qualifiedNames _ = None
+
+-- `s` is a store, whose field `root` is what `dir` is and `size` what `n` is.
+storeNames : String -> Option Mono
+storeNames "s" = Some (TCon "Store" OriginBuiltin)
+storeNames _ = None
+
+fieldTypeIn : Mono -> String -> Option Mono
+fieldTypeIn (TCon "Store" _) "root" = qualifiedNames "dir"
+fieldTypeIn (TCon "Store" _) "size" = qualifiedNames "n"
+fieldTypeIn _ _ = None
 
 dataDir : Authority
 dataDir = AConst (PPrefix (Some "data/*"))
@@ -178,3 +192,42 @@ test "pure occurrences do not grow the capture buffer" =
   recordEffect ambient (EffRow [] None)
   recordEffect ambient (EffRow [] None)
   expectEqual 0 (listLen !ambient)
+
+field : String -> Expr -> Expr
+field f e = EFieldAccess e f (EvId "test" 0)
+
+letIn : String -> Expr -> Expr -> Expr
+letIn x rhs body = ELet at False (PVar x at noBinderId) rhs body
+
+test "a field of a known type reads as its qualifier" =
+  let known = alphaPrefixWith True storeNames
+  let root = field "root" (EVar "s")
+  expectAll [
+    expectEqual "\"data/*\"" (known root),
+    expectEqual
+      "\"data/*\""
+      (known (interp [str "", part root, str "/", part (EVar "leaf"), str ""])),
+    expectEqual
+      "\"data/*\""
+      (known (letIn "t" (EVar "s") (field "root" (EVar "t")))),
+    expectEqual
+      "top"
+      (known (interp [str "", part (field "size" (EVar "s")), str "/x"])),
+    expectEqual "top" (known (field "root" (EVar "other"))),
+    expectEqual "top" (known (field "root" (EApp (EVar "open") (EVar "s")))),
+  ]
+
+-- `s` is bound again inside the argument, so the type known of the outer one is not
+-- its type.
+test "a name an argument binds again does not read the outer binder's type" =
+  let known = alphaPrefixWith True storeNames
+  let root = field "root" (EVar "s")
+  expectAll [
+    expectEqual "top" (known (letIn "s" (EVar "other") root)),
+    expectEqual
+      "top"
+      (known
+        (EMatch (EVar "pair") [
+          Arm (PTuple [PVar "s" at noBinderId, PWild]) [] root,
+        ])),
+  ]

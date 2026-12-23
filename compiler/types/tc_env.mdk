@@ -18,8 +18,8 @@
 -- `tc_global`, `tc_stamp`, `tc_module`.
 
 import types.tc_mono.{
-  argMentions, entryHeadMatches, headTyconTy, matchTyMonos, nthTy, schemeBodyOf,
-  schemeIds, tyAppSpine, tyVarNames
+  argMentions, entryHeadMatches, headTyconTy, matchTyMonos, nthTy, schemeIds,
+  tyAppSpine, tyVarNames
 }
 import types.tc_state.{
   builtinCtors,
@@ -1820,11 +1820,16 @@ methodRowCanCarry row =
         (dispatchTyparams row.msrTyparams)
         (methodArgs row.msrType))
 
--- The checked type of a name in scope, for the abstraction's variable rule.
+-- The checked type of a name in scope, for the abstraction's variable rule.  A
+-- name whose scheme quantifies has no one type: each use has its own, and the
+-- scheme's variables are not a use's to unify.
 export
 envVarType : TcEnv -> String -> Option Mono
-envVarType env x =
-  map (b => schemeBodyOf b.ebValue.vsScheme) (lookupBinding env x)
+envVarType env x = do
+  b <- lookupBinding env x
+  match b.ebValue.vsScheme
+    Forall [] [] [] _ _ ty => Some ty
+    _ => None
 
 -- The record declared latest under the spelling [name], for a reader with no
 -- identity to ask by.
