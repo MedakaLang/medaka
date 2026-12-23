@@ -79,12 +79,7 @@ rows = [
   ),
   ("slice_oob_string_half", oob "2..98"),
   ("slice_oob_string_negative", oob "-2..1"),
-  -- the walk that finds the end of a list calls itself, so a built binary
-  -- cannot give its refusal the slice's location
-  (
-    "slice_oob_list_half",
-    Aborts "E-SLICE-OOB" "slice [2..98] out of bounds",
-  ),
+  ("slice_oob_list_half", oob "2..98"),
   ("slice_oob_list_negative", oob "-2..1"),
   (
     "slice_ok_string",

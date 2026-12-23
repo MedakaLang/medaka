@@ -1,8 +1,8 @@
 # META
-source_lines=11304
+source_lines=11287
 stages=DESUGAR,MARK
 # SOURCE
-import backend.package_identity.{IdentityPlan(..), packSite, sitePackable}
+import backend.package_identity.{IdentityPlan(..), packSite}
 import ir.constructor_facts.{
   ConstructorFacts, declaredCtorArity, declaredCtorOwner, declaredCtorOrdinal,
   declaredRuntimeType
@@ -5801,7 +5801,7 @@ emitIntNumTestW prog _ _ _ =
   gapLP prog "wasm: a Num Int test takes one method occurrence"
 
 -- A string extern called at [loc].  The byte slice is the one that can refuse
--- its operands, and a located call of it names the call.
+-- its operands, with a message that names the call when it is located.
 emitSitedStrExternRef : Prog ->
   Env ->
   Int ->
@@ -5809,31 +5809,17 @@ emitSitedStrExternRef : Prog ->
   String ->
   List CExpr ->
   List String
-emitSitedStrExternRef prog env d loc "stringSliceBytes" [lo, hi, s]
-  | sitePackable loc =
-    let site = sitePackedW (progEmit prog) loc
-    emitStrSliceOperands prog env d lo hi s
-      ++ [
-        "i64.const " ++ intToString site,
-        rtCallW prog "mdk_str_slice_bytes_at" 4,
-      ]
+emitSitedStrExternRef prog env d loc "stringSliceBytes" [lo, hi, s] =
+  emitStrSliceOperands prog env d lo hi s
+    ++ [
+      "i64.const " ++ intToString (sitePackedW (progEmit prog) loc),
+      rtCallW prog "mdk_str_slice_bytes_at" 4,
+    ]
 emitSitedStrExternRef prog env d _ name args =
   emitStrExternRef prog env d name args
 
--- A string slice call: `lo`/`hi` are i31 Ints unboxed to i32, `s` a `$str`,
--- and `callee` the runtime helper (named without its `$`) taking them in that
--- order.
-emitStrSliceCall : Prog ->
-  Env ->
-  Int ->
-  String ->
-  CExpr ->
-  CExpr ->
-  CExpr ->
-  List String
-emitStrSliceCall prog env d callee lo hi s =
-  emitStrSliceOperands prog env d lo hi s ++ [rtCallW prog callee 3]
-
+-- The operands of a string slice call: `lo`/`hi` are i31 Ints unboxed to i32,
+-- `s` a `$str`.
 emitStrSliceOperands : Prog ->
   Env ->
   Int ->
@@ -5925,7 +5911,7 @@ emitStrExternRef prog _env _d "stringConcat" _ =
   gapLP prog "wasm W8: stringConcat takes exactly one argument"
 -- stringSlice lo hi s : lo/hi are i31 Int codepoint indices, s a $str.
 emitStrExternRef prog env d "stringSlice" [lo, hi, s] =
-  emitStrSliceCall prog env d "mdk_str_slice" lo hi s
+  emitStrSliceOperands prog env d lo hi s ++ [rtCallW prog "mdk_str_slice" 3]
 emitStrExternRef prog _env _d "stringSlice" _ =
   gapLP prog "wasm W8: stringSlice takes exactly three arguments"
 -- stringCodepointAtByte s b : s a $str, b an i31 Int byte offset; the packed
@@ -5942,9 +5928,6 @@ emitStrExternRef prog env d "stringCodepointAtByte" [s, b] =
     ]
 emitStrExternRef prog _env _d "stringCodepointAtByte" _ =
   gapLP prog "wasm: stringCodepointAtByte takes exactly two arguments"
--- stringSliceBytes lo hi s : lo/hi are i31 Int byte offsets, s a $str.
-emitStrExternRef prog env d "stringSliceBytes" [lo, hi, s] =
-  emitStrSliceCall prog env d "mdk_str_slice_bytes" lo hi s
 emitStrExternRef prog _env _d "stringSliceBytes" _ =
   gapLP prog "wasm: stringSliceBytes takes exactly three arguments"
 emitStrExternRef prog env d "stringToUpper" [s] =
@@ -11308,7 +11291,7 @@ hasFamilyW prog symbol tag =
     None => False
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("backend" "package_identity") ((mem "IdentityPlan" true) (mem "packSite" false) (mem "sitePackable" false))))
+(DUse false (UseGroup ("backend" "package_identity") ((mem "IdentityPlan" true) (mem "packSite" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "declaredCtorArity" false) (mem "declaredCtorOwner" false) (mem "declaredCtorOrdinal" false) (mem "declaredRuntimeType" false))))
 (DUse false (UseGroup ("frontend" "runtime_constructors") ((mem "RuntimeOwner" true) (mem "RuntimeCtorId" true) (mem "namedRuntimeCtor" false) (mem "runtimeCtorFact" false) (mem "runtimeRoster" false) (mem "runtimeCtorName" false) (mem "runtimeOwnerWord" false))))
 (DUse false (UseAlias ("backend" "wasm_symbol_names") "WN"))
@@ -12257,10 +12240,8 @@ hasFamilyW prog symbol tag =
 (DFunDef false "emitIntNumTestW" ((PVar "prog") (PVar "env") (PVar "d") (PList (PCon "CMethod" PWild (PVar "ev")))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "routeWitness") (EVar "prog")) (EVar "env")) (EVar "d")) (EFieldAccess (EVar "ev") "meDispatch")) (EListLit (ELit (LString "ref.cast (ref $dict)")) (ELit (LString "struct.get $dict 0")) (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EApp (EVar "dictTag") (EVar "intNumKey")))) (ELit (LString "i32.eq")) (ELit (LString "ref.i31")))))
 (DFunDef false "emitIntNumTestW" ((PVar "prog") PWild PWild PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm: a Num Int test takes one method occurrence"))))
 (DTypeSig false "emitSitedStrExternRef" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "emitSitedStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PVar "loc") (PLit (LString "stringSliceBytes")) (PList (PVar "lo") (PVar "hi") (PVar "s"))) (EIf (EApp (EVar "sitePackable") (EVar "loc")) (EBlock (DoLet false false (PVar "site") (EApp (EApp (EVar "sitePackedW") (EApp (EVar "progEmit") (EVar "prog"))) (EVar "loc"))) (DoExpr (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitStrSliceOperands") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "lo")) (EVar "hi")) (EVar "s")) (EListLit (EBinOp "++" (ELit (LString "i64.const ")) (EApp (EVar "intToString") (EVar "site"))) (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_str_slice_bytes_at"))) (ELit (LInt 4))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "emitSitedStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PVar "loc") (PLit (LString "stringSliceBytes")) (PList (PVar "lo") (PVar "hi") (PVar "s"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitStrSliceOperands") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "lo")) (EVar "hi")) (EVar "s")) (EListLit (EBinOp "++" (ELit (LString "i64.const ")) (EApp (EVar "intToString") (EApp (EApp (EVar "sitePackedW") (EApp (EVar "progEmit") (EVar "prog"))) (EVar "loc")))) (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_str_slice_bytes_at"))) (ELit (LInt 4))))))
 (DFunDef false "emitSitedStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") PWild (PVar "name") (PVar "args")) (EApp (EApp (EApp (EApp (EApp (EVar "emitStrExternRef") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "name")) (EVar "args")))
-(DTypeSig false "emitStrSliceCall" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String"))))))))))
-(DFunDef false "emitStrSliceCall" ((PVar "prog") (PVar "env") (PVar "d") (PVar "callee") (PVar "lo") (PVar "hi") (PVar "s")) (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitStrSliceOperands") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "lo")) (EVar "hi")) (EVar "s")) (EListLit (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (EVar "callee")) (ELit (LInt 3))))))
 (DTypeSig false "emitStrSliceOperands" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))))))
 (DFunDef false "emitStrSliceOperands" ((PVar "prog") (PVar "env") (PVar "d") (PVar "lo") (PVar "hi") (PVar "s")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "lo")) (EListLit (ELit (LString "ref.cast (ref i31)")) (ELit (LString "i31.get_s")))) (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "hi"))) (EListLit (ELit (LString "ref.cast (ref i31)")) (ELit (LString "i31.get_s")))) (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "s"))) (EListLit (ELit (LString "ref.cast (ref $str)")))))
 (DTypeSig false "emitStrExternRef" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "List") (TyCon "String"))))))))
@@ -12283,11 +12264,10 @@ hasFamilyW prog symbol tag =
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "charToStr")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm W8: charToStr takes exactly one argument"))))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PLit (LString "stringConcat")) (PList (PVar "a"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "a")) (EListLit (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_str_concat"))) (ELit (LInt 1))))))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "stringConcat")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm W8: stringConcat takes exactly one argument"))))
-(DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PLit (LString "stringSlice")) (PList (PVar "lo") (PVar "hi") (PVar "s"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitStrSliceCall") (EVar "prog")) (EVar "env")) (EVar "d")) (ELit (LString "mdk_str_slice"))) (EVar "lo")) (EVar "hi")) (EVar "s")))
+(DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PLit (LString "stringSlice")) (PList (PVar "lo") (PVar "hi") (PVar "s"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitStrSliceOperands") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "lo")) (EVar "hi")) (EVar "s")) (EListLit (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_str_slice"))) (ELit (LInt 3))))))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "stringSlice")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm W8: stringSlice takes exactly three arguments"))))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PLit (LString "stringCodepointAtByte")) (PList (PVar "s") (PVar "b"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "s")) (EListLit (ELit (LString "ref.cast (ref $str)")))) (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "b"))) (EListLit (ELit (LString "ref.cast (ref i31)")) (ELit (LString "i31.get_s")) (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_str_cp_at_byte"))) (ELit (LInt 2))) (ELit (LString "ref.i31")))))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "stringCodepointAtByte")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm: stringCodepointAtByte takes exactly two arguments"))))
-(DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PLit (LString "stringSliceBytes")) (PList (PVar "lo") (PVar "hi") (PVar "s"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitStrSliceCall") (EVar "prog")) (EVar "env")) (EVar "d")) (ELit (LString "mdk_str_slice_bytes"))) (EVar "lo")) (EVar "hi")) (EVar "s")))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "stringSliceBytes")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm: stringSliceBytes takes exactly three arguments"))))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PLit (LString "stringToUpper")) (PList (PVar "s"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "s")) (EListLit (ELit (LString "ref.cast (ref $str)")) (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_str_upper"))) (ELit (LInt 1))))))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "stringToUpper")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm W8: stringToUpper takes exactly one argument"))))
@@ -13047,7 +13027,7 @@ hasFamilyW prog symbol tag =
 (DFunDef false "hasFamilyW" ((PVar "prog") (PVar "symbol") (PVar "tag")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EApp (EApp (EVar "runtimeNameW") (EVar "prog")) (EVar "symbol"))) (EFieldAccess (EApp (EVar "emitDemandW") (EApp (EVar "progEmit") (EVar "prog"))) "catalogFamilies")) (arm (PCon "Some" (PVar "family")) () (EBinOp "==" (EApp (EVar "WD.wasmFamilyTag") (EVar "family")) (EVar "tag"))) (arm (PCon "None") () (EVar "False"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("backend" "package_identity") ((mem "IdentityPlan" true) (mem "packSite" false) (mem "sitePackable" false))))
+(DUse false (UseGroup ("backend" "package_identity") ((mem "IdentityPlan" true) (mem "packSite" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "declaredCtorArity" false) (mem "declaredCtorOwner" false) (mem "declaredCtorOrdinal" false) (mem "declaredRuntimeType" false))))
 (DUse false (UseGroup ("frontend" "runtime_constructors") ((mem "RuntimeOwner" true) (mem "RuntimeCtorId" true) (mem "namedRuntimeCtor" false) (mem "runtimeCtorFact" false) (mem "runtimeRoster" false) (mem "runtimeCtorName" false) (mem "runtimeOwnerWord" false))))
 (DUse false (UseAlias ("backend" "wasm_symbol_names") "WN"))
@@ -13996,10 +13976,8 @@ hasFamilyW prog symbol tag =
 (DFunDef false "emitIntNumTestW" ((PVar "prog") (PVar "env") (PVar "d") (PList (PCon "CMethod" PWild (PVar "ev")))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "routeWitness") (EVar "prog")) (EVar "env")) (EVar "d")) (EFieldAccess (EVar "ev") "meDispatch")) (EListLit (ELit (LString "ref.cast (ref $dict)")) (ELit (LString "struct.get $dict 0")) (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EApp (EVar "dictTag") (EVar "intNumKey")))) (ELit (LString "i32.eq")) (ELit (LString "ref.i31")))))
 (DFunDef false "emitIntNumTestW" ((PVar "prog") PWild PWild PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm: a Num Int test takes one method occurrence"))))
 (DTypeSig false "emitSitedStrExternRef" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "emitSitedStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PVar "loc") (PLit (LString "stringSliceBytes")) (PList (PVar "lo") (PVar "hi") (PVar "s"))) (EIf (EApp (EVar "sitePackable") (EVar "loc")) (EBlock (DoLet false false (PVar "site") (EApp (EApp (EVar "sitePackedW") (EApp (EVar "progEmit") (EVar "prog"))) (EVar "loc"))) (DoExpr (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitStrSliceOperands") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "lo")) (EVar "hi")) (EVar "s")) (EListLit (EBinOp "++" (ELit (LString "i64.const ")) (EApp (EVar "intToString") (EVar "site"))) (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_str_slice_bytes_at"))) (ELit (LInt 4))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "emitSitedStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PVar "loc") (PLit (LString "stringSliceBytes")) (PList (PVar "lo") (PVar "hi") (PVar "s"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitStrSliceOperands") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "lo")) (EVar "hi")) (EVar "s")) (EListLit (EBinOp "++" (ELit (LString "i64.const ")) (EApp (EVar "intToString") (EApp (EApp (EVar "sitePackedW") (EApp (EVar "progEmit") (EVar "prog"))) (EVar "loc")))) (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_str_slice_bytes_at"))) (ELit (LInt 4))))))
 (DFunDef false "emitSitedStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") PWild (PVar "name") (PVar "args")) (EApp (EApp (EApp (EApp (EApp (EVar "emitStrExternRef") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "name")) (EVar "args")))
-(DTypeSig false "emitStrSliceCall" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String"))))))))))
-(DFunDef false "emitStrSliceCall" ((PVar "prog") (PVar "env") (PVar "d") (PVar "callee") (PVar "lo") (PVar "hi") (PVar "s")) (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitStrSliceOperands") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "lo")) (EVar "hi")) (EVar "s")) (EListLit (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (EVar "callee")) (ELit (LInt 3))))))
 (DTypeSig false "emitStrSliceOperands" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))))))
 (DFunDef false "emitStrSliceOperands" ((PVar "prog") (PVar "env") (PVar "d") (PVar "lo") (PVar "hi") (PVar "s")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "lo")) (EListLit (ELit (LString "ref.cast (ref i31)")) (ELit (LString "i31.get_s")))) (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "hi"))) (EListLit (ELit (LString "ref.cast (ref i31)")) (ELit (LString "i31.get_s")))) (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "s"))) (EListLit (ELit (LString "ref.cast (ref $str)")))))
 (DTypeSig false "emitStrExternRef" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "List") (TyCon "String"))))))))
@@ -14022,11 +14000,10 @@ hasFamilyW prog symbol tag =
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "charToStr")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm W8: charToStr takes exactly one argument"))))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PLit (LString "stringConcat")) (PList (PVar "a"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "a")) (EListLit (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_str_concat"))) (ELit (LInt 1))))))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "stringConcat")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm W8: stringConcat takes exactly one argument"))))
-(DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PLit (LString "stringSlice")) (PList (PVar "lo") (PVar "hi") (PVar "s"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitStrSliceCall") (EVar "prog")) (EVar "env")) (EVar "d")) (ELit (LString "mdk_str_slice"))) (EVar "lo")) (EVar "hi")) (EVar "s")))
+(DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PLit (LString "stringSlice")) (PList (PVar "lo") (PVar "hi") (PVar "s"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitStrSliceOperands") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "lo")) (EVar "hi")) (EVar "s")) (EListLit (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_str_slice"))) (ELit (LInt 3))))))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "stringSlice")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm W8: stringSlice takes exactly three arguments"))))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PLit (LString "stringCodepointAtByte")) (PList (PVar "s") (PVar "b"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "s")) (EListLit (ELit (LString "ref.cast (ref $str)")))) (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "b"))) (EListLit (ELit (LString "ref.cast (ref i31)")) (ELit (LString "i31.get_s")) (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_str_cp_at_byte"))) (ELit (LInt 2))) (ELit (LString "ref.i31")))))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "stringCodepointAtByte")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm: stringCodepointAtByte takes exactly two arguments"))))
-(DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PLit (LString "stringSliceBytes")) (PList (PVar "lo") (PVar "hi") (PVar "s"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitStrSliceCall") (EVar "prog")) (EVar "env")) (EVar "d")) (ELit (LString "mdk_str_slice_bytes"))) (EVar "lo")) (EVar "hi")) (EVar "s")))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "stringSliceBytes")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm: stringSliceBytes takes exactly three arguments"))))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "env") (PVar "d") (PLit (LString "stringToUpper")) (PList (PVar "s"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "emitRefExpr") (EVar "prog")) (EVar "env")) (EVar "d")) (EVar "s")) (EListLit (ELit (LString "ref.cast (ref $str)")) (EApp (EApp (EApp (EVar "rtCallW") (EVar "prog")) (ELit (LString "mdk_str_upper"))) (ELit (LInt 1))))))
 (DFunDef false "emitStrExternRef" ((PVar "prog") (PVar "_env") (PVar "_d") (PLit (LString "stringToUpper")) PWild) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "wasm W8: stringToUpper takes exactly one argument"))))

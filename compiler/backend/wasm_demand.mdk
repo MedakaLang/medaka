@@ -1719,8 +1719,7 @@ runtimeRoots ctx acc loc symbol args =
     Some key if contains key ["shiftRight", "intShiftRight"] =>
       needInt acc "right"
     Some "panic" => locatedTrap acc loc
-    Some "stringSliceBytes" if sitePackable loc =>
-      need (needSite acc) "strSliceAtRuntimeLines"
+    Some "stringSliceBytes" => need (needSite acc) "strSliceAtRuntimeLines"
     Some "indexError" => locatedTrap acc loc
     Some key if key == "indexErrorAt" || key == "sliceError" =>
       need (locatedTrap acc loc) "trapIntRuntimeLines"
