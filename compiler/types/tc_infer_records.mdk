@@ -62,7 +62,9 @@ import types.effect_authority.{
   Authority(..), Authvar(..), authIsTop, authTop, authvarDomain, authvarId
 }
 import types.effect_rows.{EffRow(..), Effvar(..), effvarId}
-import frontend.ast.{Expr(..), FieldAssign(..), Ident(..), TabKey(..)}
+import frontend.ast.{
+  Expr(..), FieldAssign(..), Ident(..), TabKey(..), TyConOrigin(..)
+}
 import types.registry.{
   HeadKey(..),
   headKeyTag,
@@ -96,6 +98,7 @@ import support.util.{
 }
 import list.{elemIndex, head}
 import types.private_mangle.{isReservedCtor, mangledName}
+import types.route_key.{typeTagOf}
 import frontend.exhaust.{oGetCtors}
 import map as IdMap
 
@@ -575,14 +578,20 @@ resolveFieldRecord mctx te fname = match headTyconNameMono te
   Some r => match lookupRecordForReceiver mctx te r
     Some ri => Some (r, ri)
     None =>
-      if omHasKey
-        (receiverTypeWord te r)
-        mctx.mcGraph.abstractRecordTypesRef.value then
+      if fieldsHiddenHere mctx (receiverTypeWord te r) r then
         pushTypeError mctx TAbstractField (abstractFieldMsg r fname)
         None
       else
         resolveFieldByOwners mctx te fname
   None => resolveFieldByOwners mctx te fname
+
+-- Whether [r], whose type word is [word], is exported abstractly by another
+-- module.  An abstract export hides the fields from importers, not from the
+-- module that declares the type.
+fieldsHiddenHere : ModuleCtx -> String -> String -> Bool
+fieldsHiddenHere mctx word r =
+  omHasKey word mctx.mcGraph.abstractRecordTypesRef.value
+    && word /= typeTagOf (OriginModule mctx.mcCells.currentModuleRef.value) r
 
 -- ── #1111 Stage A-2 unit A-2.13 (#1319 unit 3): one entry, two questions ────
 --

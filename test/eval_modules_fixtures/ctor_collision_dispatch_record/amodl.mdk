@@ -1,0 +1,10 @@
+-- One half of the collision: a type whose record constructor is spelled `Box`.
+import labeliface.{Label, label}
+
+public export data TA = Box { v : Int }
+
+export impl Label TA where
+  label _ = "amod"
+
+export mkA : Int -> TA
+mkA n = Box { v = n }

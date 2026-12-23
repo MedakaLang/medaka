@@ -1,0 +1,9 @@
+-- `accept_5841_own_abstract_record_field` through an import-bearing graph, which
+-- `run` and `build` elaborate through another driver entry: 41 + 1.
+import lib.arf_helper.{bump}
+
+export data T =
+  | A { x : Int }
+  | B { x : Int }
+
+main = println (bump ((A { x = 41 }).x))

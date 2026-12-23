@@ -263,7 +263,7 @@ rows = [
     prelude = [coreMod],
     shape = DirFixture "main_*.mdk" "main.eval.golden",
     batched = False,
-    fixtures = 19,
+    fixtures = 20,
   },
   Row {
     gate = "diff_compiler_core_ir_modules",
@@ -272,7 +272,7 @@ rows = [
     prelude = [coreMod],
     shape = DirFixture "main_*.mdk" "main.eval.golden",
     batched = False,
-    fixtures = 19,
+    fixtures = 20,
   },
   Row {
     gate = "diff_compiler_eval_typed_modules",

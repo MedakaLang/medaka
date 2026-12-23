@@ -1,0 +1,38 @@
+-- A record pattern's `...` in each place that is read as an expression before
+-- the arrow shows it is a binding: an equation guard, a match-arm guard, a `do`
+-- bind and a lambda's parameters.
+-- guard: Circle w=1 -> 1, Sq -> 0.  nested: Some (Circle h=2) -> 2.
+-- arm: 1.  bind: Some 11.  lambda: [1].  two: 1 + 5 = 6.
+data Shape = Circle { w : Int, h : Int } | Sq
+
+data Size = Size { wide : Int, high : Int }
+
+guarded : Shape -> Int
+guarded s
+  | Circle { w = r, ... } <- s = r
+  | otherwise = 0
+
+nested : Option Shape -> Int
+nested o
+  | (Some (Circle { h, ... })) <- o, h > 1 = h
+  | otherwise = 0
+
+arm : Shape -> Int
+arm s = match s
+  x if Circle { w, ... } <- x => w
+  _ => 0
+
+bound : Option Size -> Option Int
+bound o = do
+  Size { wide = r, ... } <- o
+  Some (r + 10)
+
+main =
+  let c = Circle { w = 1, h = 2 }
+  println (guarded c, guarded Sq)
+  println (nested (Some c), nested None)
+  println (arm c, arm Sq)
+  println (bound (Some Size { wide = 1, high = 2 }))
+  println (map ((Size { wide, ... }) => wide) [Size { wide = 1, high = 2 }])
+  let add = (Size { wide, ... }) n => wide + n
+  println (add Size { wide = 1, high = 2 } 5)
