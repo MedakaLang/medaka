@@ -3681,10 +3681,20 @@ long long mdk_string_join(long long sep, long long list) {
   return (long long)out;
 }
 
-long long mdk_string_compare(long long a, long long b) {
+/* The three-way compare behind `Ord String`'s `compare`.  A map keyed by strings
+ * compares keys that mostly differ in their first byte, so that byte is tested
+ * before memcmp is called.  The test is here and not in mdk_string_compare_raw:
+ * a caller that asks `<` and then `>` of the same pair inlines that function
+ * twice, and LLVM merges the two memcmp calls only while neither copy returns
+ * early. */
+MDK_HOT long long mdk_string_compare(long long a, long long b) {
   const char *ac = (const char *)a, *bc = (const char *)b;
   long long al = ((const long long *)ac)[1], bl = ((const long long *)bc)[1];
   long long m = al < bl ? al : bl;
+  if (m > 0) {
+    unsigned char x = (unsigned char)ac[24], y = (unsigned char)bc[24];
+    if (x != y) return x < y ? mdk_lt() : mdk_gt();
+  }
   int c = memcmp(ac + 24, bc + 24, (size_t)m);
   if (c == 0) c = (al < bl) ? -1 : (al > bl) ? 1 : 0;
   return c < 0 ? mdk_lt() : c > 0 ? mdk_gt() : mdk_eq();

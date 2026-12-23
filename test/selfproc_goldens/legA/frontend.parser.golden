@@ -396,6 +396,7 @@ parseLam : ParserE <> Expr
 parseLet : ParserE <> Expr
 parseLetGroupDecl : Bool -> ParserE <> Decl
 parseLetStmt : ParserE <> DoStmt
+parseLexed : ParseMode -> String -> LexedSource -> Result ParseError (List Decl)
 parseListE : ParserE <> Expr
 parseLocated : String -> List Decl
 parseLocatedResult : String -> Result ParseError (List Decl)
@@ -424,6 +425,7 @@ parseProgram : ParserE <> (List Decl)
 parseProp : Bool -> ParserE <> Decl
 parseRecordUpdate : ParserE <> Expr
 parseResult : String -> Result ParseError (List Decl)
+parseResultOver : ParseMode -> String -> Array Int -> Array Token -> Array Int -> Array (Int, Int) -> Result ParseError (List Decl)
 parseResultPairs : String -> List Token -> List (Int, Int) -> Result ParseError (List Decl)
 parseResultWith : ParseMode -> String -> List Token -> List (Int, Int) -> Result ParseError (List Decl)
 parseRhsExpr : ParserE <> Expr

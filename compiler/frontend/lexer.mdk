@@ -79,6 +79,46 @@ tokenizeWithOffsetPairs s =
   let pairs = map ((t, s, e) => (s, e)) triples
   (toks, pairs)
 
+-- `tokenizeWithOffsetPairs` as arrays, beside the source's characters and each
+-- token's start offset on its own.
+public export data LexedSource = LexedSource {
+  lexChars : Array Char,
+  lexTokens : Array Token,
+  lexStarts : Array Int,
+  lexSpans : Array (Int, Int),
+}
+
+export
+lexSource : String -> LexedSource
+lexSource s =
+  let src = stringToChars s
+  let triples = layoutWithOffsetPairs src (arrayLength src)
+  let n = length triples
+  let toks = arrayMake n TEof
+  let starts = arrayMake n 0
+  let spans = arrayMake n (0, 0)
+  fillLexed toks starts spans triples
+  LexedSource {
+    lexChars = src,
+    lexTokens = toks,
+    lexStarts = starts,
+    lexSpans = spans,
+  }
+
+fillLexed : Array Token ->
+  Array Int ->
+  Array (Int, Int) ->
+  List (Token, Int, Int) ->
+  Unit
+fillLexed toks starts spans triples0 = go 0 triples0
+  where
+    go _ [] = ()
+    go i ((t, s, e) :: rest) =
+      arraySetUnsafe i t toks
+      arraySetUnsafe i s starts
+      arraySetUnsafe i (s, e) spans
+      go (i + 1) rest
+
 -- Convert a 0-based char offset into `s` to a (1-based line, 0-based column)
 -- pair, mirroring the OCaml pos_lnum / pos_cnum - pos_bol reported by the
 -- parse-error oracle.  Reuses `posLineColFrom` (the comment side-channel's

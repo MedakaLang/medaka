@@ -1,0 +1,7 @@
+base   mutator instructions 45.883 G  allocated 10057 MB
+cand1  mutator instructions 45.108 G  allocated 9829 MB
+cand2  mutator instructions 47.407 G  allocated 9830 MB
+cand3  mutator instructions 47.084 G  allocated 9830 MB
+cand4  mutator instructions 44.062 G  allocated 9830 MB
+cand5  mutator instructions 46.066 G  allocated 9828 MB
+cand6  mutator instructions 43.719 G  allocated 9775 MB

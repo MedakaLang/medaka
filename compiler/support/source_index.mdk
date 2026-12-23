@@ -149,28 +149,35 @@ utf16PositionToOffset (SourceIndex starts ends prefixes) line column =
     else
       Some offset
 
--- Precompute the sorted array of line-start char offsets for a source string:
--- offset 0, plus the offset after each LF, CRLF, or lone CR. One O(N) scan. Fed to
--- `offsetToLineColFast` so the located-parse pass can resolve each offset in
--- O(log N) instead of re-walking from 0 (which made `locOfSpan` O(N²)).
+-- The sorted array of line-start char offsets of a source: offset 0, plus the
+-- offset after each LF, CRLF or lone CR.
 export
 lineStartsOf : String -> Array Int
-lineStartsOf s =
-  let src = stringToChars s
-  let len = arrayLength src
-  arrayFromList (0 :: lineStartsGo src len 0)
+lineStartsOf s = lineStartsOfChars (stringToChars s)
+
+-- `lineStartsOf` over the characters a caller already holds.
+export
+lineStartsOfChars : Array Char -> Array Int
+lineStartsOfChars src =
+  arrayFromList (0 :: lineStartsGo src (arrayLength src) 0)
 
 lineStartsGo : Array Char -> Int -> Int -> List Int
 lineStartsGo src len i0 = go i0
   where
     go i
       | i >= len = []
-      | arrayGetUnsafe i src == '\r'
-        && i + 1 < len
-        && arrayGetUnsafe (i + 1) src == '\n' = i + 2 :: go (i + 2)
-      | arrayGetUnsafe i src == '\r' = i + 1 :: go (i + 1)
-      | arrayGetUnsafe i src == '\n' = i + 1 :: go (i + 1)
-      | otherwise = go (i + 1)
+      | otherwise =
+        let c = arrayGetUnsafe i src
+        if c > '\r' then
+          go (i + 1)
+        else if c == '\n' then
+          i + 1 :: go (i + 1)
+        else if c /= '\r' then
+          go (i + 1)
+        else if i + 1 < len && arrayGetUnsafe (i + 1) src == '\n' then
+          i + 2 :: go (i + 2)
+        else
+          i + 1 :: go (i + 1)
 
 -- Resolve a 0-based char offset to a (1-based line, 0-based column) pair using a
 -- precomputed line-starts array (`lineStartsOf`), by binary search.  This is
