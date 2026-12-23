@@ -40,13 +40,13 @@ import types.tc_types.{
   funSlotTableWithout, setFunConstraintDeclared, setMethodPredicateSlots,
   ScopeClass(..), BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
   ConstraintReg(..), DeclaringBinder(..), WrittenContext(..), DeclEnvModule(..),
-  DeclEnvs(..), OverlayHit(..), DrainFinding(..), EnvBinding(..), GoalKind(..),
-  GraphCtx(..), GraphMarks(..), GroupCtx(..), HeldVerdict(..), ImplEnv(..),
-  LiveGoal(..), LocalBinder(..), MethodPredicateSlot(..), ModuleBindings(..),
-  ModuleCtx(..), ModuleMarking(..), ModuleSeed(..), NumBoundary(..),
-  NumBoundaryDisposition(..), NumGuard(..), ObligationSite(..), RecordInfo(..),
-  ScopedMember(..), ScopedScheme(..), StampCtx(..), TcEnv(..), UObligation(..),
-  dynFor
+  DynCtx(..), DeclEnvs(..), OverlayHit(..), DrainFinding(..), EnvBinding(..),
+  GoalKind(..), GraphCtx(..), GraphMarks(..), GroupCtx(..), HeldVerdict(..),
+  ImplEnv(..), LiveGoal(..), LocalBinder(..), MethodPredicateSlot(..),
+  ModuleBindings(..), ModuleCtx(..), ModuleMarking(..), ModuleSeed(..),
+  NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..), ObligationSite(..),
+  RecordInfo(..), ScopedMember(..), ScopedScheme(..), StampCtx(..), TcEnv(..),
+  UObligation(..), dynFor
 }
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), VecObl(..)}
 import map.{Map}
@@ -90,8 +90,8 @@ import types.tc_mono.{
   unquantifiedAuthIds
 }
 import support.util.{
-  anyList, contains, dedup, dedupBy, filterList, isNonEmptyL, listLen,
-  orElseOpt, reverseL
+  allList, anyList, contains, dedup, dedupBy, filterList, isEmptyL, isNonEmptyL,
+  listLen, orElseOpt, reverseL
 }
 import types.tc_occurrence.{
   argDispatchIndicesById, binopDispatchMethod, dropResolvedNumlits, unopMethod
@@ -104,8 +104,8 @@ import types.value_main.{
   MainSpelling(..), definesTopMain, mainUseSite, mainUsedMsg
 }
 import types.tc_solve.{
-  determineByUniqueInstance, goalsMark, goalsSince, improveByUniqueImpl,
-  outerRigidIds, refileDeterminedRows, uOblArgs
+  determineByUniqueInstance, goalsMark, goalsSince, goalWindowOf,
+  improveByUniqueImpl, outerRigidIds, refileDeterminedRows, uOblArgs
 }
 import types.effect_authority.{authvarId, authVars}
 import types.tc_effects.{
@@ -156,16 +156,16 @@ import types.tc_decls_types.{
 }
 import types.tc_infer.{
   checkDeferredMatches, checkFixedWidthLiterals, checkWideLiterals,
-  declareRigidVars, inferExpected, inferMemberClauses, preunifySigsEx,
-  valueSpanLoc
+  contractBinding, declareRigidVars, inferExpected, inferMemberClauses,
+  preunifySigsEx, valueSpanLoc
 }
 import types.tc_groups.{
   GoalMarks(..), checkLetRecDecls, checkRecursiveValue, checkSigsEscaped,
   checkSigsFixedByExpansive, checkSigsOverExpansive, checkSigsTooGeneral,
   declRefNames, depGraphMap, groupCallGoals, groupClauses, groupNames,
-  isLetrecGroup, memberForce, memberVerdicts, nestedRequireGoals,
-  quantifiableAuthorities, registerSchemeObligations, sccProtectedSignatureIds,
-  sccSchemes
+  isLetrecGroup, isSyntacticLambda, memberForce, memberVerdicts,
+  nestedRequireGoals, quantifiableAuthorities, registerSchemeObligations,
+  sccProtectedSignatureIds, sccSchemes
 }
 import types.tc_diag_text.{
   cyclicSuperIfaceMsg, cyclicValueMsg, ordinalSentinelMsg, topLevelEffectMsg
@@ -1034,6 +1034,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- here on any driver any more: the Float literal stamp is `SSNumlitFloats`,
   -- first step of the graph-end drain every Module-arm driver now runs.
   settleFieldReads mctx True
+  settleLiveGoals mctx ()
   let heldWritten =
     settleWrittenGoals
       mctx
@@ -1190,6 +1191,34 @@ extendPropParams env ((PropParam x _ _ ty) :: rest) =
         ty)
   extendPropParams (extendLocalVar env x scheme) rest
 
+-- The settle sequence at the module's quiescence (DICT-SEMANTICS §3, §6.2 T4), over the
+-- goals on a variable a non-generalized member left open.  Such a variable in an
+-- argument position belongs to no group, so no group's boundary determined a goal on
+-- it; with every group closed the module does.  A variable a scheme quantifies is its
+-- callers' and is held rigid.
+settleLiveGoals : ModuleCtx -> Unit -> Unit
+settleLiveGoals mctx _ =
+  let liveIds =
+    idSetOf
+      (flatMap (liveVarIdsOf mctx) mctx.mcCells.liveMemberMonosRef.value)
+      Map.empty
+  if not (IdMap.isEmpty liveIds) then
+    let openIds = o => flatMap monoUnboundIds (uOblArgs mctx.mcGraph o)
+    let goals =
+      filterList
+        (o => anyList (i => IdMap.has i liveIds) (openIds o))
+        (mctx.mcCells.implObls.items.value ++ mctx.mcCells.obls.items.value)
+    let quantified =
+      omFromNames
+        (map
+          intToString
+          (filterList
+            (i => IdMap.has i mctx.mcCells.deferrableVarIds.value)
+            (flatMap openIds goals)))
+        omEmpty
+    improveByUniqueImpl (dynFor mctx) quantified goals
+    determineByUniqueInstance mctx quantified goals
+
 -- Records, at the module's end, the variables its non-generalized members still
 -- leave open, for the graph-end drain (`GraphRun.liveRoots`).
 recordLiveRoots : ModuleCtx -> List (WrittenContext, UObligation) -> Unit
@@ -1204,32 +1233,40 @@ recordLiveRoots mctx heldWritten =
         ++ numCallObls mctx.mcGraph mctx.mcCells.obls.items.value
     let numIds =
       filterList (i => containsI i liveIds) (numConstrainedIds numObls)
+    let onNumRoot =
+      o =>
+        any
+          (i => elem i numIds)
+          (flatMap monoUnboundIds (uOblArgs mctx.mcGraph o))
     let numRoots = filterMap (i => liveNumVarGo i numObls) (dedupI numIds)
     let g = mctx.mcGraph.graphRun
     g.liveRoots :=
       filterMap (findTvarInMonos members) liveIds ++ g.liveRoots.value
     g.liveGoals :=
-      reverseL (liveGoalsOf mctx members heldWritten) ++ g.liveGoals.value
+      reverseL
+          (liveGoalsOf
+            mctx
+            members
+            (filterList
+              (o => o.pred.iface.irName == "Num" && onNumRoot o)
+              numObls)
+            heldWritten)
+        ++ g.liveGoals.value
     if isNonEmptyL numRoots then
       g.liveNumRoots := numRoots ++ g.liveNumRoots.value
-      g.liveNumGoals :=
-        filterList
-            (o =>
-              any
-                (i => elem i numIds)
-                (flatMap monoUnboundIds (uOblArgs mctx.mcGraph o)))
-            goals
-          ++ g.liveNumGoals.value
+      g.liveNumGoals := filterList onNumRoot goals ++ g.liveNumGoals.value
 
 -- The module's held goals that a live root still leaves open, in the order they
 -- were held, each under the first of [members] whose type mentions one of its live
 -- variables.  A goal a later group grounded is the module's obligation check's.
+-- [numGoals] are the `Num` ones, which no boundary holds, since defaulting closes them.
 -- [heldWritten] are the ones a written context has still to give.
 liveGoalsOf : ModuleCtx ->
   List Mono ->
+  List UObligation ->
   List (WrittenContext, UObligation) ->
   List LiveGoal
-liveGoalsOf mctx members heldWritten =
+liveGoalsOf mctx members numGoals heldWritten =
   let mid = mctx.mcCells.currentModuleRef.value
   let owners = memberOfIds mctx members
   let openIds = o => flatMap monoUnboundIds (uOblArgs mctx.mcGraph o)
@@ -1254,6 +1291,9 @@ liveGoalsOf mctx members heldWritten =
       ((rigidIds, window, o) =>
         held (HeldUndetermined (withoutLive (openIds o) rigidIds) window) o)
       (reverseL mctx.mcCells.heldLiveGoalsRef.value)
+    ++ filterMap
+      (held (HeldUndetermined omEmpty (goalWindowOf mctx.mcGraph [])))
+      numGoals
     ++ filterMap ((ctx, o) => held (HeldWritten ctx) o) heldWritten
 
 -- Each live variable of [members] under the index of the first member whose type
@@ -1478,8 +1518,8 @@ processTopGroups env sigs defs names exported =
   env.teDyn.dcModule.mcCells.sigNameSetRef := sigNamesToSet sigs omEmpty
   env.teDyn.dcModule.mcCells.sigTyMapRef := omFromPairs (reverseL sigs) omEmpty
   let grouped = groupClauses defs
-  let ordered = tarjanSCCs names (depGraphMap names grouped)
-  let result = processSCCs env sigs grouped ordered
+  let deps = depGraphMap names grouped
+  let result = processSCCs env sigs deps grouped (tarjanSCCs names deps)
   resolvePendingJoins env.teDyn 0
   let failures =
     EffectSolver.closeRootAuthorities
@@ -1553,26 +1593,155 @@ reportUnsolvedExport mctx grouped seen (name, ids) =
       "exported binding `\{name}` has an authority in its type that nothing in this module determines; give `\{name}`, or the value it uses, a type signature that names the authority"
     IdMap.union seen ids
 
--- process each SCC as a letrec group in topological order.  The clause map is
--- threaded through and returned: a Module-arm group's clauses come back MARKED
--- (`processSCC`), and `checkBodyImpl` writes them back into the module's tree.
+-- process each SCC in topological order, as the letrec groups `bindingGroups` splits
+-- it into.  The clause map is threaded through and returned: a Module-arm group's
+-- clauses come back MARKED (`processSCC`), and `checkBodyImpl` writes them back into
+-- the module's tree.
 processSCCs : TcEnv ->
   List (String, Ty) ->
+  OrdMap (List String) ->
   OrdMap (List (List Pat, Expr)) ->
   List (List String) ->
   (List (String, Scheme), OrdMap (List (List Pat, Expr)))
-processSCCs _env _ grouped [] = ([], grouped)
-processSCCs env sigs grouped (scc :: rest) =
-  let (env2, schemes, grouped2) = processSCC env sigs grouped scc
-  let (restSchemes, grouped3) = processSCCs env2 sigs grouped2 rest
-  (schemes ++ restSchemes, grouped3)
+processSCCs outer sigs deps grouped0 sccs = go outer grouped0 sccs
+  where
+    go _ grouped [] = ([], grouped)
+    go env grouped (scc :: rest) =
+      let (contracted, groups) = bindingGroups env deps grouped scc
+      let marks = goalMarks env.teDyn.dcModule
+      let (env2, schemes, grouped2) = goGroups contracted grouped groups
+      settleAwaited env.teDyn marks (awaitedTypes groups schemes)
+      let (restSchemes, grouped3) = go env2 grouped2 rest
+      (schemes ++ restSchemes, grouped3)
+
+    goGroups env grouped [] = (env, [], grouped)
+    goGroups env grouped (group :: rest) =
+      let (env2, schemes, grouped2) = processSCC env sigs grouped group
+      let (env3, restSchemes, grouped3) = goGroups env2 grouped2 rest
+      (env3, schemes ++ restSchemes, grouped3)
+
+-- One letrec group.  [bgAwaited]: signed members of its SCC use it and are inferred
+-- after it, so a use can still determine what its members' types leave open.
+data BindingGroup = BindingGroup { bgMembers : List String, bgAwaited : Bool }
+
+goalMarks : ModuleCtx -> GoalMarks
+goalMarks mctx = GoalMarks {
+  gmGoals = goalsMark mctx.mcGraph (),
+  gmObls = wMark mctx.mcCells.implObls,
+  gmCalls = wMark mctx.mcCells.obls,
+}
+
+awaitedTypes : List BindingGroup -> List (String, Scheme) -> List Mono
+awaitedTypes groups schemes =
+  let awaited =
+    omFromNames
+      (flatMap (g => g.bgMembers) (filterList (g => g.bgAwaited) groups))
+      omEmpty
+  filterMap
+    ((name, Forall _ _ _ _ _ t) =>
+      if omHasKey name awaited then Some t else None)
+    schemes
+
+-- The settle sequence at the end of an SCC (DICT-SEMANTICS §6.3 D1, D3), over the
+-- variables its awaited members [types] still leave open: a member that does not
+-- generalize keeps them live, and with the signed members inferred no use in the SCC is
+-- still to fix one.  [marks] are where the SCC's goals begin.
+settleAwaited : DynCtx -> GoalMarks -> List Mono -> Unit
+settleAwaited dyn marks types =
+  let mctx = dyn.dcModule
+  let members = filterList (t => isNonEmptyL (liveVarIdsOf mctx t)) types
+  if isNonEmptyL members then
+    let liveIds = idSetOf (flatMap (liveVarIdsOf mctx) members) Map.empty
+    let addedObls = wWindow mctx.mcCells.implObls marks.gmObls
+    let goals = addedObls ++ callUOblsWindow mctx marks.gmCalls
+    let numObls = addedObls ++ calleeNumObls mctx marks.gmCalls marks.gmGoals
+    let othersIds =
+      omFromNames
+        (map
+          intToString
+          (filterList
+            (i => not (IdMap.has i liveIds))
+            (flatMap monoUnboundIds (flatMap (uOblArgs mctx.mcGraph) goals)
+              ++ numConstrainedIds numObls)))
+        omEmpty
+    let unownedIds =
+      omFromNames (map intToString (groupArgUnboundIds members)) othersIds
+    let guard = NumGuard {
+      ngGoals = goals,
+      ngRigidIds = othersIds,
+      ngOuterBelow = None,
+    }
+    let determine =
+      _ =>
+        improveByUniqueImpl dyn othersIds goals
+        determineByUniqueInstance mctx unownedIds goals
+    determine ()
+    let withheld = finalizeNumBoundary dyn NumBoundary {
+      nbDisposition = NumBoundaryOwnedScc (mctx.mcCells.currentLevel.value + 1),
+      nbMembers = members,
+      nbSurvivingIds = tiedSurvivors mctx.mcGraph members guard othersIds,
+      nbDefaultObls = numObls,
+      nbAmbiguityObls = [],
+      nbGuard = guard,
+    }
+    determine ()
+    rejectWithheldAmbiguity mctx unownedIds withheld goals
+
+-- HM-CORE-SEMANTICS §5: the groups an SCC is inferred in, dependencies first, and the
+-- environment they are inferred in.  A signed member is in scope at its contract, so
+-- a reference to it is no dependency, and an unsigned member generalizes before the
+-- signed ones that use it.
+bindingGroups : TcEnv ->
+  OrdMap (List String) ->
+  OrdMap (List (List Pat, Expr)) ->
+  List String ->
+  (TcEnv, List BindingGroup)
+bindingGroups env _ _ [member] =
+  (env, [BindingGroup { bgMembers = [member], bgAwaited = False }])
+bindingGroups env deps grouped members =
+  let contracts = flatMap (memberContract env.teDyn.dcModule grouped) members
+  let signed = omFromNames (map fst contracts) omEmpty
+  let inferred =
+    omFromNames (filterList (m => not (omHasKey m signed)) members) omEmpty
+  let edges =
+    m => filterList (d => omHasKey d inferred) (optionOr [] (omLookup m deps))
+  if isEmptyL contracts then
+    (env, [BindingGroup { bgMembers = members, bgAwaited = False }])
+  else
+    (
+      extendBindings env contracts,
+      map
+        (group => BindingGroup {
+          bgMembers = group,
+          bgAwaited = anyList (m => omHasKey m inferred) group,
+        })
+        (tarjanSCCs
+          members
+          (omFromPairs (map (m => (m, edges m)) members) omEmpty)),
+    )
+
+-- The contract of a signed member that is a function where it stands.  A signature
+-- does not say what forcing any other member performs, so a reference to one depends
+-- on its body.
+memberContract : ModuleCtx ->
+  OrdMap (List (List Pat, Expr)) ->
+  String ->
+  List (String, EnvBinding)
+memberContract mctx grouped name =
+  let isFunction =
+    clause => isNonEmptyL (fst clause) || isSyntacticLambda (snd clause)
+  match omLookup name mctx.mcCells.sigTyMapRef.value
+    Some ty if allList isFunction (clausesOf name grouped) =>
+      let binding = contractBinding mctx ty None
+      [(name, bindingWithStandalone binding binding.ebValue)]
+    _ => []
 
 processSCC : TcEnv ->
   List (String, Ty) ->
   OrdMap (List (List Pat, Expr)) ->
-  List String ->
+  BindingGroup ->
   (TcEnv, List (String, Scheme), OrdMap (List (List Pat, Expr)))
-processSCC outer sigs grouped0 members =
+processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited }) =
   -- The group's own checks (generalization, defaulting, its signatures'
   -- coverage) are located at its members' clause bodies.
   let env = envAtIfSome (membersSpanLoc grouped0 members) outer
@@ -1673,11 +1842,20 @@ processSCC outer sigs grouped0 members =
   let addedObls = wWindow env.teDyn.dcModule.mcCells.implObls oblN0
   let groupObls = addedObls ++ callUOblsWindow env.teDyn.dcModule callN0
   -- Determination holds rigid exactly the variables this group does not own: the
-  -- declared ones and those the caller supplies by argument (`groupArgUnboundIds`).
-  -- A result-position or body-local variable is the group's.
+  -- declared ones, those the caller supplies by argument (`groupArgUnboundIds`), and
+  -- every variable of an awaited member's type, which the signed members inferred
+  -- after it can fix by calling it; no more is it a defaulting candidate
+  -- (DICT-SEMANTICS §6.3 D3).  Any other result-position or body-local variable is
+  -- the group's.
+  let awaitedIds =
+    if bgAwaited then
+      map intToString (flatMap (snd >> monoUnboundIds) placeholders)
+    else
+      []
   let unownedIds =
     omFromNames
-      (map intToString (groupArgUnboundIds (map snd placeholders)))
+      (map intToString (groupArgUnboundIds (map snd placeholders))
+        ++ awaitedIds)
       protectedSigIds
   improveByUniqueImpl env.teDyn protectedSigIds addedObls
   improveByUniqueImpl
@@ -1707,7 +1885,7 @@ processSCC outer sigs grouped0 members =
           env.teDyn.dcModule.mcGraph
           (map snd placeholders)
           sccGuard
-          protectedSigIds,
+          (omFromNames awaitedIds protectedSigIds),
       nbDefaultObls = defaultObls,
       nbAmbiguityObls = addedObls,
       nbGuard = sccGuard,

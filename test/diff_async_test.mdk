@@ -654,7 +654,7 @@ lookalikeMain = unlines [
 ]
 
 lookalikeRefusal : String
-lookalikeRefusal = "no impl of Display for Async a Unit"
+lookalikeRefusal = "no impl of Display for Async _ Unit"
 
 -- The three verbs' refusals of one program, written into `dir`.
 gradeLookalike : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation

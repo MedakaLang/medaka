@@ -456,3 +456,28 @@ test "diff_compiler_check_policy: a test sibling sees its subject's private name
         "compiler analysis failed"
         "module `counter` has no export `step`",
     ]
+
+-- `core.mdk` as the program itself, beside the prelude of the same name: its
+-- two derived `Generic` impls overlap, which is an error of the file on each
+-- verb that typechecks before it judges or runs.
+test "the prelude's own source as the entry is refused with a located error, not a panic: manifest, check-policy, run" =
+  let core = underRoot "stdlib/core.mdk"
+  let refused argv = match boundedVerb (medakaBin ()) argv
+    Err e => fail "could not spawn: \{e}"
+    Ok (code, out, err) =>
+      let text = out ++ err
+      expectAll [
+        if code /= 0 then pass else fail "it was accepted",
+        expectTextContainsAll
+          ["core.mdk:", "overlapping impls of Generic"]
+          text,
+        if contains "E-PANIC" text then fail "it panicked: \{text}" else pass,
+      ]
+  expectEach [
+    ("manifest", refused ["manifest", core]),
+    (
+      "check-policy",
+      refused ["check-policy", core, "--allow", "Stdout", "--fn", "map"],
+    ),
+    ("run", refused ["run", "--allow-internal", core]),
+  ]

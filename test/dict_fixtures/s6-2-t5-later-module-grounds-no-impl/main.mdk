@@ -1,0 +1,5 @@
+import a.{e}
+
+data Op = Op deriving (Debug)
+
+main = println (e [Op])

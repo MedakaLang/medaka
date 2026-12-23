@@ -11,6 +11,7 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
+  PinWatch(..),
   SigVars(..),
   BuiltinClass(..),
   CohSweep(..),
@@ -47,6 +48,7 @@ import types.tc_types.{
   siteFor,
 }
 import types.tc_mono.{
+  spineHeadMono,
   allArrowEffs,
   allConcreteHeads,
   anyConcreteHead,
@@ -155,10 +157,12 @@ import types.tc_env.{
 }
 import types.tc_diag.{
   erredDuring,
+  pushNamingIface,
   pushTypeError,
   pushTypeErrorAt,
   pushTypeErrorOnceAt,
   pushTypeErrorOncePerSite,
+  writtenIfaceHere,
 }
 import types.tc_unify.{
   openScope,
@@ -279,8 +283,8 @@ import frontend.ast.{
   sameTyConHead,
 }
 import types.repr.{
-  IfaceRef(..), Mono(..), lookupAssocI, normalize, ppEach, ppTy, ppTyAtom,
-  qualifiedIfaceLabel
+  effvarNameKey, IfaceRef(..), Mono(..), lookupAssocI, normalize, ppEach, ppTy,
+  ppTyAtom, qualifiedIfaceLabel
 }
 import map.{Map}
 import support.ordmap.{omEmpty, omFromNames, omHasKey, omKeys, omLookup, OrdMap}
@@ -1297,9 +1301,10 @@ reportMissingSuperImpl mctx sc sup supArgs =
   let subject = sc.scSubject
   let derived = sc.scDerived
   let named = superNamed sc
-  let goal = "\{sup.irName} \{join " " (ppEach named (Ref 0) 3 supArgs)}"
+  let written = writtenIfaceHere mctx sup
+  let goal = "\{written.wiName} \{join " " (ppEach named (Ref 0) 3 supArgs)}"
   let missing = "requires the superinterface `\{goal}`, which no impl covers"
-  pushTypeErrorOnceAt mctx TMissingSuperImpl sc.scLoc (if not derived then
+  pushNamingIface mctx TMissingSuperImpl sc.scLoc written (if not derived then
     "`\{subject}` \{missing}; add an `impl \{goal}` covering it, or add `requires \{goal}` to the impl"
   else if derivableIface sup.irName then
     "`\{subject}` (derived) \{missing}; add `\{sup.irName}` to the type's `deriving` clause, or add an `impl \{goal}`"
@@ -1325,18 +1330,21 @@ reportSuperContextLeaf mctx sc sup supArgs (iface, args) =
   let superGoal =
     "\{qualifiedIfaceLabel sup} \{join " " (ppEach named (Ref 0) 3 supArgs)}"
   let pred = "\{qualifiedIfaceLabel iface} \{argsText}"
-  let predBare = "\{iface.irName} \{argsText}"
+  let written = writtenIfaceHere mctx iface
+  let predBare = "\{written.wiName} \{argsText}"
   if isEmptyL ids then
-    pushTypeErrorOnceAt
+    pushNamingIface
       mctx
       TNoImpl
       loc
+      written
       (superContextNoImplMsg subject derived superGoal pred predBare)
   else if allList (i => containsI i (map snd sc.scRoots)) ids then
-    pushTypeErrorOnceAt
+    pushNamingIface
       mctx
       TImplMissingRequires
       loc
+      written
       (superContextUndeclaredMsg subject derived superGoal pred predBare)
 
 -- ── P0-17: impl-completeness check ─────────────────────────────────────────
@@ -2119,9 +2127,14 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   -- off the occurrence counter, not off `listLen typeErrors`.  The region is the
   -- whole body check, which also pushes T-EFFECT-LAUNDER and contains its own gated
   -- unify, so no unify-level failure signal could answer it.
+  let pins = PinWatch {
+    pwVars = Ref (namedTypeRoots headBefore ++ typeVarNames inst.mbiSurvivors),
+    pwPins = Ref [],
+  }
+  let bodyEnv = { env | teDyn = { env.teDyn | dcPins = Some pins } }
   let (bodyErred, check) = erredDuring env.teDyn.dcModule (_ =>
     checkMethodBodyAgainst
-      env
+      bodyEnv
       iface
       kind
       mname
@@ -2203,15 +2216,17 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
       mty
       headMonos
       inst.mbiSurvivors
+      pins
       loc
   match kind
     ImplBody site =>
       checkImplHeadRigidity
         env.teDyn.dcModule
         subject
-        iface.irName
+        (writtenIfaceHere env.teDyn.dcModule iface).wiName
         site
         headBefore
+        pins
         (orElseLoc (firstExprLoc body) loc)
     DefaultBody => ()
   match kind
@@ -2725,22 +2740,34 @@ checkMethodRigidityCore : ModuleCtx ->
   Ty ->
   List Mono ->
   List (String, Mono) ->
+  PinWatch ->
   Option Loc ->
   Bool
-checkMethodRigidityCore mctx subject mty headMonos extraMap loc =
+checkMethodRigidityCore mctx subject mty headMonos extraMap pins loc =
   let pinned = map fst (filterList (p => not (isUnboundTvar (snd p))) extraMap)
   let survivors = sigTvarIds (map snd extraMap)
   let refuse =
-    message =>
-      pushTypeErrorOnceAt mctx TImplTooSpecific loc message
+    names message =>
+      pushTypeErrorOnceAt
+        mctx
+        TImplTooSpecific
+        (pinnedAt names pins loc)
+        message
       False
   if isNonEmptyL pinned then
-    refuse (pinsTyvarMsg subject mty pinned)
+    refuse pinned (pinsTyvarMsg subject mty pinned)
   else if hasDupI survivors
     || anyContainsI survivors (flatMap monoTyvarIds headMonos) then
-    refuse (collapsesTyvarsMsg subject mty)
+    refuse (map fst extraMap) (collapsesTyvarsMsg subject mty)
   else
     True
+
+-- Where the body first fixed one of [names], else [loc].
+pinnedAt : List String -> PinWatch -> Option Loc -> Option Loc
+pinnedAt names pins loc =
+  match find (p => contains (fst p) names) pins.pwPins.value
+    Some (_, at) => orElseLoc at loc
+    None => loc
 
 -- A default body's survivor set: [tvs] is sigToSchemeTvs' name→scheme-var map and
 -- [subst] instantiateTracked's scheme-var-id→fresh-mono subst; crossing them
@@ -2779,6 +2806,17 @@ implHeadTypeVarRoots implTvMap =
       RowVarRoot _ => [])
     (implHeadVarRoots implTvMap)
 
+typeVarNames : List (String, Mono) -> List (Int, String)
+typeVarNames vars = map ((n, id) => (id, n)) (implHeadTypeVarRoots vars)
+
+namedTypeRoots : List (String, HeadVarRoot) -> List (Int, String)
+namedTypeRoots roots =
+  flatMap
+    ((n, root) => match root
+      TypeVarRoot id => [(id, n)]
+      RowVarRoot _ => [])
+    roots
+
 -- The head variables this body narrowed: each one that was a variable before the
 -- body and is now fixed to a constructed type or a row with atoms or a closed
 -- tail, or now shares its root with another
@@ -2811,17 +2849,46 @@ checkImplHeadRigidity : ModuleCtx ->
   String ->
   ImplBodySite ->
   List (String, HeadVarRoot) ->
+  PinWatch ->
   Option Loc ->
   Unit
-checkImplHeadRigidity mctx subject iface site before loc =
+checkImplHeadRigidity mctx subject iface site before pins loc =
   match headVarsNarrowedBy before (implHeadVars site)
     [] => ()
     narrowed =>
       pushTypeErrorOnceAt
         mctx
         TImplTooSpecific
-        loc
-        (narrowsImplHeadMsg subject narrowed (narrowedImplHead iface site))
+        (pinnedAt narrowed pins loc)
+        (narrowsImplHeadMsg
+          subject
+          narrowed
+          (narrowedImplHead iface site)
+          (not (anyList (rowInPartialType mctx) site.ibHeadMonos)))
+
+-- Whether [m] applies a type to fewer arguments than it takes, one of them a row.
+rowInPartialType : ModuleCtx -> Mono -> Bool
+rowInPartialType mctx m =
+  let args = spineArgs m
+  let takes = match spineHeadMono m
+    TCon n o =>
+      map
+        listLen
+        (lookupTab (tyTabKey o n) mctx.mcCells.dataParamKindsRef.value)
+    _ => None
+  anyList (rowInPartialType mctx) args
+    || takes /= Some (listLen args) && isSome takes && anyList isRowMono args
+
+isRowMono : Mono -> Bool
+isRowMono m = match normalize m
+  TEff _ => True
+  _ => False
+
+-- The arguments a type is applied to, the last first.
+spineArgs : Mono -> List Mono
+spineArgs m = match peelQual m
+  TApp f x => x :: spineArgs f
+  _ => []
 
 -- A method variable an older binding now holds (`escapedVariables`): each use
 -- chooses it afresh, but that binding has one type.
@@ -2862,7 +2929,12 @@ checkHeadVarsEscaped mctx iface implTvMap headSig =
 -- written name.
 narrowedImplHead : String -> ImplBodySite -> String
 narrowedImplHead iface site =
-  let named = map (p => (snd p, fst p)) (implHeadTypeVarRoots site.ibImplTvMap)
+  let named =
+    map
+      ((n, root) => match root
+        TypeVarRoot id => (id, n)
+        RowVarRoot id => (effvarNameKey id, n))
+      (implHeadVarRoots (implHeadVars site))
   join " " ("impl" :: iface :: ppEach (Ref named) (Ref 0) 3 site.ibHeadMonos)
 
 -- The constraint axis of W3-inst: every predicate this body leaves on head variables
@@ -3021,15 +3093,16 @@ reportImplHeadResidual mctx subject roots loc (iface, args) =
   let headIds = map snd roots
   let named = map (p => (snd p, fst p)) roots
   let rendered = ppEach (Ref named) (Ref 0) 3 args
-  let pred = "\{iface.irName} \{join " " rendered}"
+  let written = writtenIfaceHere mctx iface
+  let pred = "\{written.wiName} \{join " " rendered}"
   if isEmptyL ids || not (anyList (i => containsI i headIds) ids) then
     ()
   else if allList (i => containsI i headIds) ids then
     let msg = match (map normalize args, rendered)
       ([TVar _], [vname]) =>
-        undeclaredImplPrerequisiteMsg subject iface.irName vname
+        undeclaredImplPrerequisiteMsg subject written.wiName vname
       _ => undeclaredImplPredicateMsg subject pred
-    pushTypeErrorOnceAt mctx TImplMissingRequires loc msg
+    pushNamingIface mctx TImplMissingRequires loc written msg
   else if answeredOnlyByBindingHead
     mctx
     (omFromNames (map (r => intToString (snd r)) roots) omEmpty)

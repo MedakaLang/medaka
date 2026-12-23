@@ -120,7 +120,9 @@ import types.tc_env.{
   extendLocalVar, extendLocalVars, funClausePair, lookupLocalFlag,
   lookupHeadRecord, lookupMethodRow, lookupVar, seedAlphaLets
 }
-import types.tc_diag.{pushTypeError, pushTypeErrorHelpFixAt, recordTypeError}
+import types.tc_diag.{
+  erredDuring, pushTypeError, pushTypeErrorHelpFixAt, recordTypeError
+}
 import types.tc_unify.{
   openScope,
   applicationRowTyped,
@@ -1881,7 +1883,7 @@ inferAppArgsAgainst env appSoFar ft (x :: rest) =
         pats
         body
     None => inferExpected env x (funDomain env.teDyn.dcModule (normalize ft))
-  let res = inferApp env (EApp appSoFar x) ft xt
+  let res = inferCall env appSoFar x ft xt
   inferAppArgsAgainst env (EApp appSoFar x) res rest
 
 inferAppExpr : TcEnv -> Expr -> Expr -> Mono
@@ -1898,21 +1900,32 @@ inferAppExpr env f x = match lamUnderLoc x
   None =>
     let ft = infer env f
     let xt = infer env x
-    -- Detect `f(1, 2)` on the PRISTINE ft (before inferApp unifies
-    -- its domain with the tuple), then record the residual result so a
-    -- downstream no-impl / mismatch can surface the tailored hint.
-    let pend = tupleCallShapeHint f x ft
-    let res = inferApp env (EApp f x) ft xt
+    let res = inferCall env f x ft xt
     -- An argument fixes what an earlier one left open: the receiver of a field
     -- read inside a lambda takes its type from the list the lambda is mapped over.
     settleFieldReads env.teDyn.dcModule False
-    match pend
-      Some (help, fix) =>
-        env.teDyn.dcModule.mcCells.tupleCallCandidates :=
-          (res, help, fix)
-            :: env.teDyn.dcModule.mcCells.tupleCallCandidates.value
-      None => ()
     res
+
+-- `f x`, where [x] may be the tuple of a call written `f(a, b)`.  A domain that is no
+-- tuple meets it here, and that mismatch carries the hint; the result is then
+-- explained.  A domain that takes any type accepts it, and the hint is kept for an
+-- error on the residual type.
+inferCall : TcEnv -> Expr -> Expr -> Mono -> Mono -> Mono
+inferCall env f x ft xt = match tupleCallShapeHint f x ft
+  None => inferApp env (EApp f x) ft xt
+  Some (help, fix) =>
+    let mctx = env.teDyn.dcModule
+    let hinted =
+      { env | teDyn = { env.teDyn | dcTupleCall = Some (help, fix) } }
+    let (erred, res) = erredDuring mctx (_ => inferApp hinted (EApp f x) ft xt)
+    if erred then
+      let explained = freshVar mctx ()
+      poisonMismatchVars mctx explained explained
+      explained
+    else
+      mctx.mcCells.tupleCallCandidates :=
+        (res, help, fix) :: mctx.mcCells.tupleCallCandidates.value
+      res
 
 -- peek through an ELoc wrapper to a lambda; returns its loc, params and body.
 -- Non-lambda arguments (the common case) take the ordinary inference path.
@@ -3292,39 +3305,12 @@ preunifySigsEx mctx xs0 = go xs0
           member.smDeclaredAuths :=
             authRowRoots (optionOr pureRow forceBound) valueAuths
           member.smForceBound := forceBound
-          let (declaredScheme, declaredTvs, declaredSigVars) =
-            sigToSchemeTvs mctx ty
-          let (Forall ids eids aids _ declaredForce declaredValue) =
-            declaredScheme
-          let slots =
-            declaredPredicateSlots
-              (constraintVarIfaceMonos (sigConstraints ty) declaredTvs)
-              (constraintVarArgMonos
-                mctx
-                (sigConstraintArgTys ty)
-                declaredSigVars
-                declaredTvs)
-          member.smRecursive := Some EnvBinding {
-            ebValue = ValueScheme {
-              vsScheme =
-                Forall
-                  ids
-                  eids
-                  aids
-                  []
-                  (match forceBound
-                    Some _ => declaredForce
-                    None => optionOr pureRow member.smForce)
-                  declaredValue,
-              vsDeclared = Some CDeclared {
-                cdSlots = predicateSlotCSlots slots,
-                cdPrefix = CDPLen (listLen slots),
-                cdArgs = predicateSlotArgs slots,
-              },
-            },
-            ebMethodRow = None,
-            ebStandalone = None,
-          }
+          member.smRecursive :=
+            Some
+              (contractBinding mctx ty (if isSome forceBound then
+                None
+              else
+                member.smForce))
           bindFrom (dynFor mctx) v signedMono
           let reg = ConstraintReg {
             crName = m,
@@ -3343,6 +3329,36 @@ preunifySigsEx mctx xs0 = go xs0
         None =>
           unify mctx v member.smOwned.bsValue
           (restRegs, restTvs)
+
+-- The environment entry a signature [ty] alone determines, before its binding's
+-- body is inferred: the scheme it declares and the predicates of its context.
+-- Forcing the binding performs the row the signature leads with, or
+-- [inferredForce] where it writes none.
+export
+contractBinding : ModuleCtx -> Ty -> Option EffRow -> EnvBinding
+contractBinding mctx ty inferredForce =
+  let (Forall ids eids aids _ declaredForce declaredValue, tvs, sigVars) =
+    sigToSchemeTvs mctx ty
+  let slots = writtenPredicates mctx ty tvs sigVars
+  EnvBinding {
+    ebValue = ValueScheme {
+      vsScheme =
+        Forall
+          ids
+          eids
+          aids
+          []
+          (optionOr declaredForce inferredForce)
+          declaredValue,
+      vsDeclared = Some CDeclared {
+        cdSlots = predicateSlotCSlots slots,
+        cdPrefix = CDPLen (listLen slots),
+        cdArgs = predicateSlotArgs slots,
+      },
+    },
+    ebMethodRow = None,
+    ebStandalone = None,
+  }
 
 -- The span of the expression whose value [e] is: a `let … in`, which has no
 -- span of its own, returns its body's value, and a block returns its last

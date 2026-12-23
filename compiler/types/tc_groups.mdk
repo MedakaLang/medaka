@@ -755,6 +755,7 @@ letGroupComponents binds =
       (tarjanSCCs names (depGraphMap names grouped))
 
 -- A recursive binding must be a syntactic lambda, locations aside.
+export
 isSyntacticLambda : Expr -> Bool
 isSyntacticLambda e = match stripLocE e
   ELam _ _ => True

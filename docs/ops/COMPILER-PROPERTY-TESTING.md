@@ -206,7 +206,7 @@ verdicts and every transformation over the enumerated domains.
 | HM-CORE §4 lambda versus let (#2555) | prop `a lambda-bound variable is monomorphic and its let-bound twin is polymorphic` | A lambda parameter is a monotype; the let twin is a scheme |
 | HM-CORE §5 group monomorphism (#2555) | prop `a binding group is monomorphic inside the group and generalized after it` | `letrec`: members are monotypes inside the group, generalized at its exit |
 | HM-CORE §5 polymorphic recursion (#2555) | prop `a signature admits polymorphic recursion` | Unsigned recursion at `C[α]` is an occurs failure in the model; a signed member is instantiated afresh (Mycroft) |
-| HM-CORE §5 signatures and dependency (#2555) | pin #3955 (eval and native) on prop `every member of a group with a signed member generalizes at its principal type` | Haskell 2010 §4.5.2: a reference to a signed member adds no dependency, so the unsigned member keeps its principal type. HM-CORE §5 has not decided this boundary |
+| HM-CORE §5 signatures and dependency (#2555) | prop `every member of a group with a signed member generalizes at its principal type` | Haskell 2010 §4.5.2: a reference to a signed member adds no dependency, so the unsigned member keeps its principal type |
 
 The HM-core rows live in
 [hm_core_property_test.mdk](../../compiler/types/hm_core_property_test.mdk).
@@ -284,13 +284,15 @@ Never commit the mutation or capture its result as a correct golden.
 Keep a broken law's assertion and independent oracle intact. The project-local
 `medaka-test-pins.toml` ledger records its file, declaration kind, name, engine
 and underlying issue. A property pin also fixes the seed and case budget that
-witness the defect. A unit-test pin records the exact assertion detail.
+witness the defect, and records the counterexample they shrink to. A unit-test
+pin records the exact assertion detail.
 
 The runner executes pinned tests and reports known-red outcomes separately.
 A pin holds only for the declared failure kind: a law returning False cannot
 be replaced by a generation error, compiler error, trap or malformed probe.
-An unexpected pass, changed assertion failure or stale declaration name makes
-the run fail. Filters select declarations; they do not turn missing ledger
+An unexpected pass, a changed counterexample or assertion failure, or a stale
+declaration name makes the run fail. A law that fails at another counterexample
+fails for a reason the pin does not name: read it before you record it. Filters select declarations; they do not turn missing ledger
 names into a silent skip.
 
 A ledger has a schema version and one row per engine. For example, a law whose
@@ -308,11 +310,14 @@ engine = "native"
 issue = 123
 seed = 20261005
 cases = 400
+detail_lines = ["left = [1], right = []"]
 failure = "false"
 ```
 
+`detail_lines` holds the lines of the counterexample as the run prints it.
+
 For a `test` declaration, use `kind = "test"`, `failure = "assertion"`, and
-replace `seed` and `cases` with `detail_lines`, an array containing the exact
+leave out `seed` and `cases`; `detail_lines` is then an array containing the exact
 assertion message lines. Unknown fields and duplicate selectors are
 errors. A second engine needs its own row because its observed failure may be
 different. An absent ledger means there are no pins; an unreadable or malformed

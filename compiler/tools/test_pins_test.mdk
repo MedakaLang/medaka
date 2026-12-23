@@ -23,6 +23,7 @@ engine = "native"
 issue = 42
 seed = -7
 cases = 30
+detail_lines = ["n = 1", "m = 2"]
 failure = "false"
 """
 
@@ -81,8 +82,14 @@ test "property pins retain negative seeds and require the exact law failure" =
       expectEqual (Some 30) pin.pinCases,
     ),
     (
-      "a law failure holds",
-      expectEqual (PinHeld 42) (classifyPin pin PinLawFailure),
+      "the recorded counterexample holds",
+      expectEqual (PinHeld 42) (classifyPin pin (PinLawFailure "n = 1\nm = 2")),
+    ),
+    (
+      "another counterexample is a change, and is named",
+      expectEqual
+        (PinChanged 42 "counterexample changed: n = 1")
+        (classifyPin pin (PinLawFailure "n = 1")),
     ),
     ("a pass drains", expectEqual (PinDrained 42) (classifyPin pin PinPassed)),
     (
@@ -122,7 +129,7 @@ test "test pins match their complete assertion detail and only that detail" =
     ),
     (
       "a law failure cannot satisfy a test pin",
-      expectFalse (pinVerdictPassed (classifyPin pin PinLawFailure)),
+      expectFalse (pinVerdictPassed (classifyPin pin (PinLawFailure "n = 1"))),
     ),
     (
       "a runtime error cannot satisfy a test pin",

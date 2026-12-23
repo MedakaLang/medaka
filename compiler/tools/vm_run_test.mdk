@@ -564,7 +564,7 @@ test "VM CLI rejects unavailable operations before effects" = withScratchDir
           Ok (code, out, err) => expectAll [
             expectEqual 1 code,
             expectEqual "" out,
-            expectTextContainsAll ["netResolve", "does not provide"] err,
+            expectTextContainsAll ["netResolve", "refuses it on purpose"] err,
           ]
           Err reason => fail reason)
 

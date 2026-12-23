@@ -2559,7 +2559,14 @@ constraintTail lhs = defer
   deferWhen indented (defer
     skipNewlines
     expectTok TDedent)
-  deferPure (TyConstrained (extractConstraints lhs) rhs)
+  deferPure (constrainedTy (extractConstraints lhs) rhs)
+
+-- One `TyConstrained` holds a type's whole context: `C a => D b => t` is
+-- `(C a, D b) => t`, its constraints in source order.  Consumers read the
+-- outermost node only, and the order is the order of the dictionaries.
+constrainedTy : List Constraint -> Ty -> Ty
+constrainedTy cs (TyConstrained inner t) = TyConstrained (cs ++ inner) t
+constrainedTy cs t = TyConstrained cs t
 
 extractConstraints : Ty -> List Constraint
 extractConstraints (TyApp f a) = match tyAppSpine (TyApp f a)

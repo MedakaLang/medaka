@@ -127,7 +127,7 @@ test "the eval engine reads no link verdict" =
 
 test "a rejected entry cannot become an executable run program" =
   let decls = parse "main = missingBinding\n"
-  let front = fileFront (_ => []) "app" False TrustNoProject "" "" decls
+  let front = fileFront (_ => []) "app" False False TrustNoProject "" "" decls
   let program =
     checkedRunProgram
       [("app", "app.mdk")]

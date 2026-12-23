@@ -2,6 +2,7 @@ assignName : Ref (List (Int, String)) -> Ref Int -> Int -> String
 commaStr : Int -> String
 contextText : List String -> List String -> String
 effStr : List Atom -> String
+effvarNameKey : Int -> Int
 ifaceLabelAmong : List IfaceRef -> IfaceRef -> String
 letters : String
 lookupAssocI : Int -> List (Int, a) -> Option a

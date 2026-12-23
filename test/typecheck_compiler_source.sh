@@ -842,6 +842,9 @@ echo "checking #1110 Mono.TCon mint set ..."
 #     `isOptionOf` (`compiler/types/tc_diag_text.mdk`): whether one side of a refused
 #     mismatch is the prelude's `Option` of the other. A READER of the origin that
 #     words a hint; it decides nothing about acceptance.
+#   `TCon n o =>`  — `rowInPartialType` (`compiler/types/tc_global.mdk`): reads the
+#     origin to look up how many arguments the type takes, for the words of a
+#     T-IMPL-TOO-SPECIFIC already raised.
 #
 # 🚨 THIS LIST IS THE ONLY PLACE THE COMPARISON SET IS ENUMERATED MECHANICALLY.
 # ANY further comparison added without listing it here FAILS this gate, which is the
@@ -850,6 +853,7 @@ echo "checking #1110 Mono.TCon mint set ..."
 # seventh" while the list already held more than that — an ordinal is a count.)
 mono_tcon_allowed="| TCon String TyConOrigin
 TCon n o => Some (headKeyOfCon o n)
+TCon n o =>
 (TCon n1 o1, TCon n2 o2) =>
 TCon \"Async\" (OriginModule \"async\") => True
 TCon \"Expectation\" (OriginModule \"test\") => True
@@ -1455,18 +1459,20 @@ if grep -Fq 'recordArithSite :' "$tc_union_src"; then
   exit 1
 fi
 
-# Every numeric boundary supplies one explicit descriptor. All eight boundaries name
+# Every numeric boundary supplies one explicit descriptor. All boundaries name
 # their ambiguity owner; the one method-body driver captures it inside its own balanced
 # inference window. SCC defaulting remains explicitly unrestricted while its ambiguity channel owns
 # the just-exited level. A test or property body settles as a method body does, after
 # its caller (`inferClosedBody`) has exited the body's level, so
-# its owner is the level just exited.
+# its owner is the level just exited.  So is the owner of the variables that a recursive
+# group's awaited members leave open, settled when the group has ended.
 numeric_boundaries='blockRecLet blockLet NumBoundaryOwnedMember
 blockLet inferRecordCreate NumBoundaryOwnedMember
 inferRecLet registerLocalScheme NumBoundaryOwnedMember
 inferLetSimple inferLetBody NumBoundaryOwnedMember
 processLetGroup inferLetBinds NumBoundaryOwnedGroup
 processSCC sccSchemes NumBoundaryOwnedScc
+settleAwaited bindingGroups NumBoundaryOwnedScc
 inferMethodBody openMethodBodyScope NumBoundaryOwnedMethodBody
 settleClosedBody extendPropParams NumBoundaryOwnedMethodBody'
 printf '%s\n' "$numeric_boundaries" | while read -r reader next disposition; do
@@ -1483,6 +1489,10 @@ printf '%s\n' "$numeric_boundaries" | while read -r reader next disposition; do
     require_typecheck_arm_flat inferClosedBody settleClosedBody 'settleClosedBody mctx bodyTy'
     require_typecheck_arm "$reader" "$next" 'let level = mctx.mcCells.currentLevel.value + 1'
     require_typecheck_arm "$reader" "$next" 'NumBoundaryOwnedMethodBody level'
+    continue
+  fi
+  if [ "$reader" = settleAwaited ]; then
+    require_typecheck_arm "$reader" "$next" 'NumBoundaryOwnedScc (mctx.mcCells.currentLevel.value + 1)'
     continue
   fi
   require_typecheck_arm "$reader" "$next" 'exitLevel env.teDyn.dcModule ()'

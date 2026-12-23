@@ -1,0 +1,9 @@
+-- The refused twin of `recursive-group-unsigned-member-principal.mdk`: `g` is
+-- inferred first and needs `Debug b`, which `f` calls it at `a` without having.
+f : Int -> a -> String
+f 0 _ = "z"
+f n x = g (n - 1) x
+
+g n y = if n == 0 then debug y else f n y
+
+main = println (f 1 2)

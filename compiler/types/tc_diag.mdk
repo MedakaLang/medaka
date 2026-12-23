@@ -13,12 +13,27 @@
 -- `tc_global`, `tc_stamp`, `tc_module`.
 
 import support.diag_codes.{DiagCode(..)}
-import types.tc_mono.{headTyconMono, headTyconNameMono, monoUnboundIds}
+import types.tc_mono.{
+  headTyconMono, headTyconNameMono, matchTyMonos, monoUnboundIds
+}
 import types.tc_state.{wPush}
-import types.tc_env.{ceRowIface, malformedHeadReaches}
+import types.tc_env.{
+  ceRowIface,
+  ceRowMethods,
+  ceRowOrd,
+  ieRowOfIface,
+  ieRowsAll,
+  ieRowTys,
+  importerMethodRows,
+  malformedHeadReaches,
+}
+import types.iface_spelling.{
+  ifaceHome, IfaceView(..), WrittenIface(..), writtenIface
+}
 import types.impl_orphan.{builtinImplHome}
 import frontend.ast.{
   Ident(..),
+  identModule,
   identOriginFold,
   identOriginOf,
   Loc(..),
@@ -29,9 +44,11 @@ import types.repr.{
   IfaceRef(..), Mono(..), ifaceLabelAmong, normalize, ppMono, tupleSpine
 }
 import types.tc_types.{
+  CeRow,
   GraphCtx(..),
   ModuleCtx(..),
 }
+import list.{findMap}
 import map as IdMap
 export import types.publish.{tcCode, TcDiag(..), tcLoc, tcMsg}
 import support.ordmap.{omEmpty, omHasKey, omInsert, omLookup, OrdMap}
@@ -48,6 +65,7 @@ import types.tc_diag_text.{
   noImplAdvice,
   noImplFoundMsg,
   noImplImportAdvice,
+  otherIfaceNote,
   tupleImplArity,
   tupleImplIface,
   tupleImplLimitHint,
@@ -380,23 +398,23 @@ boundaryOwnsOpen mctx rigidIds i =
 -- scan — same bare-name question, same answer) returns no value, so it cannot
 -- select the wrong module's row; the worst a collision can do is offer
 -- applicable advice for the right reason under the wrong module's declaration.
-noImplHint : ModuleCtx -> IfaceRef -> String -> List Mono -> Option String
-noImplHint mctx iface label [arg] = match tupleSpine arg
+noImplHint : ModuleCtx -> IfaceRef -> List Mono -> Option String
+noImplHint mctx iface [arg] = match tupleSpine arg
   Some items if listLen items > tupleImplArity
-    && tupleImplIface label
+    && tupleImplIface iface.irName
     && ifaceIsStdlibOwned mctx.mcGraph iface =>
-    Some (tupleImplLimitHint label (listLen items))
-  _ => noImplHintNamed mctx iface label arg
-noImplHint _mctx _ _ _ = None
+    Some (tupleImplLimitHint iface.irName (listLen items))
+  _ => noImplHintNamed mctx iface arg
+noImplHint _mctx _ _ = None
 
-noImplHintNamed : ModuleCtx -> IfaceRef -> String -> Mono -> Option String
-noImplHintNamed mctx iface label arg = do
+noImplHintNamed : ModuleCtx -> IfaceRef -> Mono -> Option String
+noImplHintNamed mctx iface arg = do
   n <- headTyconNameMono arg
   if ifaceIsStdlibOwned mctx.mcGraph iface
     && headIsStdlibOwned mctx.mcGraph arg then
     unimportedImplHint mctx iface.irName n
   else
-    noImplHintFor mctx label n (appliedArgs arg) (implModules mctx iface arg)
+    noImplHintFor mctx iface n (appliedArgs arg) (implModules mctx iface arg)
 
 -- The import that brings a builtin type's impl of [iface] into the scope of the
 -- module being checked, when that is all the goal lacks.
@@ -458,7 +476,7 @@ ifaceIsStdlibOwned gctx iface = match identOriginOf iface.irOrigin
   None => False
 
 noImplHintFor : ModuleCtx ->
-  String ->
+  IfaceRef ->
   String ->
   Int ->
   List String ->
@@ -470,18 +488,110 @@ noImplHintFor mctx iface n applied homes
   -- the same keys, kept in lockstep at every dataParamKindsRef write site —
   -- see the field's comment on `ModuleCtx`), answered via `omHasKey` instead.
   | omHasKey n mctx.mcCells.dataParamNameIndexRef.value =
-    Some (noImplAdvice iface n applied homes)
+    -- An impl that goes in another module is written with that module's names.
+    let written = match homes
+      [] => writtenIfaceHere mctx iface
+      _ => WrittenIface { wiName = iface.irName, wiImport = None }
+    Some (noImplAdvice written.wiName written.wiImport n applied homes)
   | otherwise = None
 
--- The plain `noImplFoundMsg` and, when applicable, its hint, which is the
--- diagnostic's help and is not repeated in the message.
-noImplFoundMsgHinted : ModuleCtx ->
+-- How the module being checked writes [iface].
+export
+writtenIfaceHere : ModuleCtx -> IfaceRef -> WrittenIface
+writtenIfaceHere mctx iface = match mctx.mcCells.methodScopeCtxRef.value
+  None => WrittenIface { wiName = iface.irName, wiImport = None }
+  Some (decls, ord) =>
+    let rows =
+      filterList
+        (r => (ceRowIface r).irName == iface.irName)
+        mctx.mcGraph.declEnvsRef.value.deIfaces.ceRows
+    let home = ifaceHome iface
+    let isIt = r => ifaceHome (ceRowIface r) == home
+    let others = filterList (r => not (isIt r)) rows
+    let carriedBy = picked mid => anyList (moduleCarries mctx mid) picked
+    writtenIface
+      IfaceView {
+        ivHome = home,
+        ivOwn = anyList (r => isIt r && ceRowOrd r == ord) rows,
+        ivOwnOther = anyList (r => ceRowOrd r == ord) others,
+        ivCarries = carriedBy (filterList isIt rows),
+        ivOther = carriedBy others,
+      }
+      decls
+      iface.irName
+
+-- Whether the module [mid] declares the interface of [row] or re-exports it, which
+-- its methods' identities show.
+moduleCarries : ModuleCtx -> String -> CeRow -> Bool
+moduleCarries mctx mid row =
+  let home = ifaceHome (ceRowIface row)
+  let names = map ((m, _, _) => m) (ceRowMethods row)
+  let here = mctx.mcCells.currentModuleRef.value
+  mid == home
+    || anyList
+      ((_, i@(Ident _ _ n)) => identModule i == home && elem n names)
+      (importerMethodRows mctx.mcGraph here mid)
+
+-- Another interface that [args] implement and that declares a method of [iface]'s
+-- by the same name: the impl the program has, for a call that means the other one.
+sameMethodElsewhere : ModuleCtx ->
   IfaceRef ->
-  String ->
   List Mono ->
-  (String, Option String)
-noImplFoundMsgHinted mctx iface label args =
-  (noImplFoundMsg label args, noImplHint mctx iface label args)
+  Option (IfaceRef, String)
+sameMethodElsewhere mctx iface args =
+  let rows = mctx.mcGraph.declEnvsRef.value.deIfaces.ceRows
+  let home = ifaceHome iface
+  let isIt =
+    r =>
+      (ceRowIface r).irName == iface.irName && ifaceHome (ceRowIface r) == home
+  let names = map ((m, _, _) => m) (flatMap ceRowMethods (filterList isIt rows))
+  let impls = ieRowsAll mctx.mcCells.bodyImplEnvRef.value
+  let implemented =
+    r =>
+      anyList
+        (row =>
+          ieRowOfIface (ceRowIface r) row
+            && isSome (matchTyMonos (ieRowTys row) args))
+        impls
+  findMap
+    (r => do
+      (m, _, _) <- find ((m, _, _) => elem m names) (ceRowMethods r)
+      if not (isIt r) && implemented r then Some (ceRowIface r, m) else None)
+    rows
+
+-- The help of a `T-NO-IMPL`: the impl to add, and the impl the program has of an
+-- interface the call may have meant.
+noImplHelp : ModuleCtx -> IfaceRef -> List Mono -> Option String
+noImplHelp mctx iface args =
+  let note =
+    map
+      ((other, method) =>
+        otherIfaceNote (ifaceLabelHere mctx other) args method)
+      (sameMethodElsewhere mctx iface args)
+  match (noImplHint mctx iface args, note)
+    (Some hint, Some n) => Some "\{hint}; \{n}"
+    (hint, None) => hint
+    (None, _) => note
+
+-- Pushes [msg], whose remedy writes the interface [written], once.  An interface the
+-- module cannot name yet needs its import too, which is the help.
+export
+pushNamingIface : ModuleCtx ->
+  DiagCode ->
+  Option Loc ->
+  WrittenIface ->
+  String ->
+  Unit
+pushNamingIface mctx code loc written msg = match written.wiImport
+  None => pushTypeErrorOnceAt mctx code loc msg
+  Some line =>
+    pushTypeErrorHelpFixAt
+      mctx
+      code
+      loc
+      msg
+      "add `\{line}`, so that `\{written.wiName}` names the interface here"
+      None
 
 -- Push a `No impl of …` type error, appending + recording the actionable-fix
 -- hint (via `pushTypeErrorHelpFixAt`) when one applies; otherwise behaves
@@ -492,9 +602,29 @@ pushNoImplError mctx iface loc args =
   if malformedImplAnswers mctx iface args then
     noteMalformedImplAnswer mctx loc
   else
-    let rows = mctx.mcGraph.declEnvsRef.value.deIfaces.ceRows
-    let label = ifaceLabelAmong (map ceRowIface rows) iface
-    pushNoImplErrorAs mctx iface label loc args
+    pushNoImplErrorAs mctx iface loc args args
+
+-- `pushNoImplError` for a goal [args] whose open variables nothing determines,
+-- printed as [shown].
+export
+pushUndeterminedNoImpl : ModuleCtx ->
+  IfaceRef ->
+  Option Loc ->
+  List Mono ->
+  List Mono ->
+  Unit
+pushUndeterminedNoImpl mctx iface loc args shown =
+  if malformedImplAnswers mctx iface args then
+    noteMalformedImplAnswer mctx loc
+  else
+    pushNoImplErrorAs mctx iface loc args shown
+
+-- [iface] in prose: its spelling, with its module where the program has another.
+export
+ifaceLabelHere : ModuleCtx -> IfaceRef -> String
+ifaceLabelHere mctx iface =
+  let rows = mctx.mcGraph.declEnvsRef.value.deIfaces.ceRows
+  ifaceLabelAmong (map ceRowIface rows) iface
 
 -- An impl whose head misapplies an alias is rejected where it is written, and a goal
 -- it may have been meant for is not reported a second time.
@@ -517,21 +647,19 @@ noteMalformedImplAnswer mctx loc =
     mctx.mcCells.explainedSpans :=
       locKey loc :: mctx.mcCells.explainedSpans.value
 
--- `pushNoImplError` with the interface written as `label` in the message.
 pushNoImplErrorAs : ModuleCtx ->
   IfaceRef ->
-  String ->
   Option Loc ->
   List Mono ->
+  List Mono ->
   Unit
-pushNoImplErrorAs mctx iface label loc args = match firstTupleCallHint mctx args
+pushNoImplErrorAs mctx iface loc args shown = match firstTupleCallHint mctx args
   -- P0-16: the un-implementable type IS a tuple-call residual (e.g. `println
   -- (add(1, 2))` → `No impl of Display for ((Int, Int) -> (Int, Int))`) — append
   -- the "call with spaces, not parentheses" hint + machine fix.
-  Some (help, fix) =>
-    pushTypeErrorHelpFixAt mctx TNoImpl loc (noImplFoundMsg label args) help fix
-  None =>
-    let (msg, mhint) = noImplFoundMsgHinted mctx iface label args
-    match mhint
-      Some hint => pushTypeErrorHelpFixAt mctx TNoImpl loc msg hint None
-      None => pushTypeErrorOnceAt mctx TNoImpl loc msg
+  Some (help, fix) => pushTypeErrorHelpFixAt mctx TNoImpl loc msg help fix
+  None => match noImplHelp mctx iface args
+    Some hint => pushTypeErrorHelpFixAt mctx TNoImpl loc msg hint None
+    None => pushTypeErrorOnceAt mctx TNoImpl loc msg
+  where
+    msg = noImplFoundMsg (ifaceLabelHere mctx iface) shown

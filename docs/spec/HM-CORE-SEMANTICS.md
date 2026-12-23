@@ -149,12 +149,22 @@ stated as its own rule. From `W2-C` §2.4–2.5.
 
 Conformance fixtures: [hm_core_property_test.mdk](../../compiler/types/hm_core_property_test.mdk) props `a generalized binding is usable at two distinct instances and at no non-instance` and `a lambda-bound variable is monomorphic and its let-bound twin is polymorphic`.
 
-## 5. Binding groups — owed (#2555)
+## 5. Binding groups — partly owed (#2555)
 
-Tarjan SCCs over the reference graph; the per-group order infer → exit level → default →
+Tarjan SCCs over the reference graph, dependencies first, where a reference to a **signed
+member that is a function where it stands** adds no edge (Haskell 2010 §4.5.1-2). Such a
+member is in scope at the scheme it declares while the SCC it belongs to is inferred, so an
+unsigned member generalizes before the signed ones that use it: under `f : a -> a`,
+`f x = const2 x (g (Box x))` and `g y = const2 y (f y)`, `g : b -> b`
+(`test/dict_fixtures/recursive-group-unsigned-member-principal.mdk`). A member is a function
+where it stands when every clause has a parameter or is a lambda. A signature does not say
+what forcing any other member performs, so a reference to one keeps its edge
+(`bindingGroups`, `compiler/types/tc_module.mdk`).
+
+Owed: the per-group order infer → exit level → default →
 ambiguity → generalize, which is `DICT-SEMANTICS.md` §6.3 D1 realized. From `W2-C` §2.8.
 
-Conformance fixtures: [hm_core_property_test.mdk](../../compiler/types/hm_core_property_test.mdk) props `a binding group is monomorphic inside the group and generalized after it`, `a signature admits polymorphic recursion` and `every member of a group with a signed member generalizes at its principal type` (pinned, #3955). That last law asserts the Haskell 2010 §4.5.2 reading, where a reference to a signed member is dropped from the dependency graph; this section has not yet decided between that reading and plain SCCs over every reference.
+Conformance fixtures: [hm_core_property_test.mdk](../../compiler/types/hm_core_property_test.mdk) props `a binding group is monomorphic inside the group and generalized after it`, `a signature admits polymorphic recursion` and `every member of a group with a signed member generalizes at its principal type`.
 
 ## 6. Defaulting — owed (#2555)
 

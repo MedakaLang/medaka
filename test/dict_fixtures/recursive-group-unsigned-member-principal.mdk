@@ -1,0 +1,14 @@
+-- HM-CORE-SEMANTICS §5: a signed member is no dependency, so `g` is inferred before
+-- `f` and generalizes at `Debug b => Int -> b -> String`, though `f` calls it at
+-- `Option a`.  `f`'s call passes `Debug (Option a)`, built from its own `Debug a`.
+-- Hand-derived: `g 2 True` = `f 1 (Some True)` through `g`, = `f 0 (Some (Some True))`,
+-- so `Some (Some True)`; `g 1 "s"` = `f 0 (Some "s")`, so `Some "s"`.
+f : Debug a => Int -> a -> String
+f 0 x = debug x
+f n x = g (n - 1) (Some x)
+
+g n y = f n y
+
+main =
+  println (g 2 True)
+  println (g 1 "s")

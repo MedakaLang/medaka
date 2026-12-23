@@ -1304,3 +1304,283 @@ test "a module's own empty is the binding its tests read, on both engines" = inT
         "1/2 passed (1 failed, 0 errors",
       ]
       ["E-PANIC", "could not build"])
+
+-- `main` performs `FileRead`, which `wasmgc/edge` does not grant. A file that
+-- declares no `main` is no program of that target, and its tests run.
+targetFixtures : List (String, String)
+targetFixtures = [
+  (
+    "edge/medaka.toml",
+    """
+      [package]
+      name = "edge"
+
+      [target]
+      profile = "wasmgc/edge"
+      """,
+  ),
+  (
+    "edge/lib.mdk",
+    """
+      -- > double 3
+      -- 6
+      export double : Int -> Int
+      double x = x * 2
+      """,
+  ),
+  (
+    "edge/main.mdk",
+    """
+      import lib.{double}
+
+      main = match readFile "x"
+        Ok text => println text
+        Err e => println e
+
+      -- > double two
+      -- 4
+      two : Int
+      two = 2
+      """,
+  ),
+  (
+    "edge/alone.mdk",
+    """
+      main = match readFile "x"
+        Ok text => println text
+        Err e => println e
+
+      -- > two
+      -- 2
+      two : Int
+      two = 2
+      """,
+  ),
+  (
+    "edge/lib_test.mdk",
+    """
+      import lib.{double}
+      import test.{expectEqual}
+
+      test "double" = expectEqual 4 (double 2)
+      """,
+  ),
+]
+
+targetRefusalText : String
+targetRefusalText =
+  "`main` performs <FileRead \"x\">, and the target `wasmgc/edge` does not grant FileRead"
+
+test "a program its target profile refuses is refused by `medaka test` as by `medaka check`, and a file with no `main` is run: single file, graph, library, test module" = inTree
+  targetFixtures
+  (dir => expectEach [
+    (
+      "the control: `medaka check` refuses it",
+      match boundedVerb (medakaBin ()) ["check", "\{dir}/edge/main.mdk"]
+        Ok (1, out, err) =>
+          expectTextContainsAll [targetRefusalText] (out ++ err)
+        _ => fail "`medaka check` did not refuse the program",
+    ),
+    (
+      "a graph",
+      docCaseOnBoth "\{dir}/edge/main.mdk" 1 [targetRefusalText] ["1/1 passed"],
+    ),
+    (
+      "a single file",
+      docCaseOnBoth "\{dir}/edge/alone.mdk" 1 [targetRefusalText] ["1/1 passed"],
+    ),
+    (
+      "a library",
+      docCaseOnBoth
+        "\{dir}/edge/lib.mdk"
+        0
+        ["1/1 passed"]
+        ["does not grant", "no `main`"],
+    ),
+    (
+      "a test module",
+      docCaseOnBoth
+        "\{dir}/edge/lib_test.mdk"
+        0
+        ["1/1 passed"]
+        ["does not grant", "no `main`"],
+    ),
+  ])
+
+-- The standard library owns `MutBytes`, `U8` and both classes, so no module
+-- here can hold the impl.
+ownedFixtures : List (String, String)
+ownedFixtures = [
+  (
+    "owned/missing.mdk",
+    """
+      import mut_bytes.{MutBytes}
+
+      -- > one
+      -- 1
+      one : Int
+      one = 1
+
+      both : MutBytes -> MutBytes -> MutBytes
+      both a b = a + b
+      """,
+  ),
+  (
+    "owned/orphan.mdk",
+    """
+      -- > one
+      -- 1
+      one : Int
+      one = 1
+
+      impl Semigroup U8 where
+        append a _ = a
+      """,
+  ),
+]
+
+test "`medaka test` knows which declarations the standard library owns: an impl it cannot suggest, an impl it refuses" = inTree
+  ownedFixtures
+  (dir => expectEach [
+    ("a missing impl", agreeCase "\{dir}/owned/missing.mdk"),
+    (
+      "a missing impl names no impl to write",
+      docCaseOnBoth
+        "\{dir}/owned/missing.mdk"
+        1
+        ["no impl of Num for MutBytes"]
+        ["write `impl Num MutBytes`"],
+    ),
+    ("an orphan impl", agreeCase "\{dir}/owned/orphan.mdk"),
+    (
+      "an orphan impl is refused",
+      docCaseOnBoth
+        "\{dir}/owned/orphan.mdk"
+        1
+        ["Semigroup", "U8"]
+        ["1/1 passed"],
+    ),
+  ])
+
+-- Line 1 and line 7 of each file open an example, and the second one's panic is
+-- in the body of the file's own function.
+panicFixtures : List (String, String)
+panicFixtures = [
+  (
+    "panic/example.mdk",
+    """
+      -- > one
+      -- 1
+      one : Int
+      one = 1
+
+      -- > (panic "in the example" : Int)
+      -- 1
+      """,
+  ),
+  (
+    "panic/several.mdk",
+    """
+      -- > one
+      -- 1
+      one : Int
+      one = 1
+
+      -- > match one
+      -- >   1 => panic "in the lines"
+      -- >   n => n
+      -- 1
+      """,
+  ),
+  (
+    "panic/beside.mdk",
+    """
+      import test.{expectTrue}
+
+      -- > one
+      -- 1
+      one : Int
+      one = 1
+
+      -- > (panic "in the example" : Int)
+      -- 1
+      two : Int
+      two = 2
+
+      test "beside" = expectTrue (two == 2)
+      """,
+  ),
+  (
+    "panic/body.mdk",
+    """
+      -- > boom 3
+      -- 3
+      boom : Int -> Int
+      boom n = if n > 2 then panic "in the body" else n
+      """,
+  ),
+]
+
+test "a doctest that panics is located at the example, or in the body it called: example, several lines, beside a test, body" = inTree
+  panicFixtures
+  (dir => expectEach [
+    (
+      "an example",
+      gateCase
+        "\{dir}/panic/example.mdk"
+        []
+        1
+        ["example.mdk:6 (in the doctest there,", "in the example"]
+        ["in the generated probe,"],
+    ),
+    (
+      "an example of several lines",
+      gateCase
+        "\{dir}/panic/several.mdk"
+        []
+        1
+        ["several.mdk:6 (in the doctest there,", "in the lines"]
+        ["in the generated probe,"],
+    ),
+    (
+      "beside a test, in the probe they share",
+      gateCase
+        "\{dir}/panic/beside.mdk"
+        []
+        1
+        ["beside.mdk:8 (in the doctest there,", "in the example"]
+        ["in the generated probe,"],
+    ),
+    (
+      "a body",
+      gateCase
+        "\{dir}/panic/body.mdk"
+        []
+        1
+        ["body.mdk:4:23: runtime error [E-PANIC]: in the body"]
+        ["in the generated probe,"],
+    ),
+  ])
+
+-- `expectEqual` compares two values of one type, so the test is a type error of
+-- the file and no engine sees it.
+untypedFixtures : List (String, String)
+untypedFixtures = [
+  (
+    "untyped/bad_test.mdk",
+    """
+      import test.{expectEqual}
+
+      test "bad" = expectEqual 1 "a"
+      """,
+  ),
+]
+
+test "an ill-typed test is a located error of its file on both engines" = inTree
+  untypedFixtures
+  (dir =>
+    docCaseOnBoth
+      "\{dir}/untyped/bad_test.mdk"
+      1
+      ["untyped/bad_test.mdk:3:", "type mismatch"]
+      ["E-PANIC", "compiler/eval", "passed"])

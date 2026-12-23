@@ -489,10 +489,10 @@ renameUserMain src =
 public export data Splice = Splice Int Int (List Region) deriving (Eq, Debug)
 
 -- A stretch of the probe that reprints a declaration of the target whose body
--- is reachable only as an `Expr`, such as a test's: its first probe line, its
--- line count, the target line the declaration is on, and what the declaration
--- is ("test", "property").  The reprint does not keep the target's layout, so
--- a probe line inside it names the declaration's line and no column.
+-- is reachable only as an `Expr`, such as a test's, or an example of a doc
+-- comment: its first probe line, its line count, the target line it is on, and
+-- what it is ("test", "property", "doctest").  The reprint does not keep the
+-- target's layout, so a probe line inside it names that line and no column.
 public export data Region = Region Int Int Int String deriving (Eq, Debug)
 
 -- The splice of a probe that holds no copy of the target.

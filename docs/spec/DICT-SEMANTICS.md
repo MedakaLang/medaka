@@ -862,8 +862,10 @@ against the head's rigid `a`, so the dictionary that runs is the impl's own
 
 **Rule.** At the same group close, after improvement, let `π = C τ̄` be a goal
 of any arity that is not closed. The group's **unowned** variables are
-its declared signatures' variables and the variables in an argument position of
-a member's type that every member's type mentions (§6.3 D3); every other variable
+its declared signatures' variables, the variables in an argument position of
+a member's type that every member's type mentions (§6.3 D3), and every variable of the
+type of an unsigned member that signed members of its recursive group, still to be
+inferred, use (`HM-CORE-SEMANTICS.md` §5); every other variable
 of `π` (a result-position or body-local one, or an argument's that some member's type
 lacks) the group owns
 (`test/dict_fixtures/d3-group-variable-missing-determined.mdk`). Let `U` be the instances of `C` whose heads unify with `π`,
@@ -912,6 +914,14 @@ is determined by the same rule: `ignore2 zero` against the one instance
 (`test/dict_fixtures/undetermined-sole-headed-determined.mdk`), and the one
 instance `impl Sz a` is the evidence every engine dispatches through for an
 open `Sz ?a` (`test/dict_fixtures/undetermined-sole-headless-determined.mdk`).
+
+A goal over an unowned variable that no scheme quantifies, an argument of a member that
+does not generalize, is determined by the same rule once every group of its module has
+closed (§6.2 T4), beside the module's other goals on such variables:
+`e = double >> conv` against the one instance `impl Conv Float String` is
+`e : Float -> String` (`settleLiveGoals`;
+`test/dict_fixtures/quiescence-determines-argument-variable.mdk`,
+`test/dict_fixtures/quiescence-argument-variable-two-instances.mdk`).
 
 The commit is a function of `IE`, `π` and the goals that share `π`'s variables:
 with one candidate no order of solving can produce a different answer, because
@@ -2264,7 +2274,11 @@ an implementation matter.
   module's goal. `cell = Ref None` with `shown u = display !cell` is accepted when
   the same module grounds `cell` (`cell := Some 1`) and rejected at the `display`
   when only an importing module does
-  (`test/dict_fixtures/s6-2-t5-later-module-does-not-determine`).
+  (`test/dict_fixtures/s6-2-t5-later-module-does-not-determine`). A goal a later module
+  closes at a type with no instance in the goal's own module is ambiguous there too,
+  whatever the later module declares
+  (`test/dict_fixtures/s6-2-t5-later-module-grounds-no-impl`,
+  `test/dict_fixtures/s6-2-t5-later-module-grounds-literal`).
 
   This clause read the other way until 2026-11-17: quiescence was the whole graph's
   and the module-boundary freeze was the rejected alternative, on the grounds that it
@@ -2395,7 +2409,10 @@ where it sits, which variables it may touch, and what it is not allowed to do.
   syntactic position, because the available channels differ by binder kind. The
   channels are: an **argument** the caller supplies, closed under connection (below);
   the binding's own **result**, when the binding's type is a *declared* scheme
-  somebody else instantiates; and a
+  somebody else instantiates, or when signed members of its recursive group that use it
+  are still to be inferred (`HM-CORE-SEMANTICS.md` §5), a channel that closes with the
+  group (`settleAwaited`;
+  `test/dict_fixtures/recursive-group-awaited-value-defaults.mdk`); and a
   **dictionary** — an abstracted `d̄` (§4 `gen`), the method dictionary of an
   `impl`-method body, or the matcher `φ` of the instance head that body is checked at
   (§3 `inst`) — each of which lets a caller or a construction goal choose the
@@ -3375,7 +3392,7 @@ not this paragraph.
 | §6 uniform resolution corollary | no single dedicated site — structural consequence of every resolution position sharing `entail:11892` | all resolution positions agree on the same-goal evidence | audit-level claim, not an independently-checkable function |
 | §6.2 **T1** (groups = SCCs of the reference graph, topological order) | `processTopGroups` → `tarjanSCCs` over `depGraphMap` → `processSCCs` → `processSCC` (`compiler/types/tc_groups.mdk`, `compiler/types/tc_module.mdk`); `isLetrecGroup` distinguishes a multi-member group from a singleton | dependency-first group order; one shared `λd̄.` per mutually-recursive group | ⚠️ the graph's node set is **top-level value bindings only** — `depsOf` builds edges from `allEVars` over `clausesOf`, so `impl` bodies, `default` bodies, prop and test bodies are **not nodes**. They are inferred after every SCC has generalized (`processTopGroups`, then `inferUserImplBodies` — since #2705 on every driver), which satisfies T1 for them only because nothing schedules them at all |
 | §6.2 **T2** (a later group observes only the earlier group's scheme) | structural: `processSCCs:15600` threads the environment forward as `snd er ++ …` over `fst er`, and the only thing added is `extendVars env (dropSchemesNamed …) schemes` (`:15782`) | no evidence, route, or instance choice crosses a group boundary — only schemes | keyed by binder name into the environment. The second half of T2 (a non-generalized binding's monotype carries **live** metavariables into later groups) is structural too: `genBindingRestricted:3606`'s non-value arm returns `monoScheme t` after `lowerToCurrent:3582`, i.e. the same cells |
-| §6.2 **T3/T4** (`inst` commits only on a closed goal; non-closed goals resolve at their module's quiescence) ⚠️ the schedule this row describes is one drain at graph end, written when T4 was whole-graph. A goal of one module grounded only by a later module is rejected (`test/dict_fixtures/s6-2-t5-later-module-does-not-determine`); that no other shape lets the graph-end drain determine an earlier module's goal is not established | ✅ the main graph driver queues one `StampCtx` per module in `checkModuleFullImpl` and runs the single `moduleStampOrder` through `drainStampQueue` at graph end (`driveGraphK`) | one graph-end resolution schedule after every module has inferred; a goal still open is determined by its one unifying instance or rejected (§4.2 OD3's row) | an open goal with no stable minimum is rejected at the selector and at the boundary that owns its variable (R-SC3), never committed by declaration order. ⚠️ the keyed module-chain memo may drain a closed prefix before snapshotting it; that explicitly documented cache schedule is the remaining path to audit against T4, not a second checking mode. ⚠️ the unkeyed drive keeps what its drain raises in the sticky accumulator (the keyed chain's tail and the memo paths still roll it back through `checkGraphFinish`), but `check` renders only the per-module diagnostics collected before the drain, so the drain's own verdict on a scheme-quantified goal is pinned in-process (`compiler/types/typecheck_test.mdk`, over the `test/dict_fixtures/s6-drain-quiescence-*.mdk` programs) rather than by `check` |
+| §6.2 **T3/T4** (`inst` commits only on a closed goal; non-closed goals resolve at their module's quiescence) ⚠️ the schedule this row describes is one drain at graph end, written when T4 was whole-graph. A goal of one module grounded only by a later module is rejected (`test/dict_fixtures/s6-2-t5-later-module-does-not-determine`); one other shape is accepted: a goal over an argument of a non-generalized export (`export e = map debug`) that a later module closes at a type the goal's own module has an instance for (`judgeGroundedGoal`) | ✅ the main graph driver queues one `StampCtx` per module in `checkModuleFullImpl` and runs the single `moduleStampOrder` through `drainStampQueue` at graph end (`driveGraphK`) | one graph-end resolution schedule after every module has inferred; a goal still open is determined by its one unifying instance or rejected (§4.2 OD3's row) | an open goal with no stable minimum is rejected at the selector and at the boundary that owns its variable (R-SC3), never committed by declaration order. ⚠️ the keyed module-chain memo may drain a closed prefix before snapshotting it; that explicitly documented cache schedule is the remaining path to audit against T4, not a second checking mode. ⚠️ the unkeyed drive keeps what its drain raises in the sticky accumulator (the keyed chain's tail and the memo paths still roll it back through `checkGraphFinish`), but `check` renders only the per-module diagnostics collected before the drain, so the drain's own verdict on a scheme-quantified goal is pinned in-process (`compiler/types/typecheck_test.mdk`, over the `test/dict_fixtures/s6-drain-quiescence-*.mdk` programs) rather than by `check` |
 | §6.2 **T5** (the module boundary freezes) | the boundary that owns a goal's variable rejects it when the module closes (R-SC3, the T3/T4 row) | a goal no group of its module closes is `T-AMBIGUOUS-INSTANCE` at the goal | one shape pinned (`test/dict_fixtures/s6-2-t5-later-module-does-not-determine`); see the T3/T4 row's ⚠️ |
 | §6.3 **D1** (defaulting placement) | `finalizeNumBoundary` is the one sequencer for the five local/member boundaries, the SCC boundary, and the method-body driver `inferMethodBody` (impl and default kinds); it runs the boundary's numeric defaulting primitive before `registerAmbiguousConstraintsOwnedBy`. Each method path finalizes only after body inference and rigidity, and before the later obligation drains | defaulting is the last determination step at its boundary | ✅ ENFORCED by one operation over `NumBoundary`; callers choose a policy/owner, but cannot reverse defaulting and ambiguity rejection |
 | §6.3 **D2** (defaulting substitutes, never discharges) | `groundNumVars:9273` grounds by `unify m (TCon "Int")` (`:9277`) — an ordinary unification, so the now-ground predicate is checked by whatever would have checked it | a defaulted variable's obligations are still obligations | ENFORCED by mechanism (substitution, not removal). Note the *choice* this encodes: the target is always `Int`, with no `default`-declaration analogue and no fall-through to a second type |

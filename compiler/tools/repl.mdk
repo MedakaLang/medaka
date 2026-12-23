@@ -29,20 +29,25 @@
 
 import frontend.ast.{Decl(..), DataVis(..), Ns(..)}
 import frontend.parser.{
-  parseResult, ParseError, parseErrorLine, parseErrorCol, parseErrorMessage
+  parseLocatedResult, parseResult, ParseError, parseErrorLine, parseErrorCol,
+  parseErrorMessage
 }
 import frontend.desugar.{desugar}
 import frontend.resolve.{
-  ResolveWalk(..), TrustClass(..), ownClasses, openWalk, resolveFile,
-  resolvedErrors
+  ResolveWalk(..), TrustClass(..), TrustClasses, ownClasses, openWalk,
+  resolveGraph, resolvedErrors
 }
 import types.repr.{Mono(..), Scheme(..), normalize}
 import types.typecheck.{driveInputsFor, elaborateModulesWithSchemes}
 import types.publish.{PubScheme(..), ppPubScheme}
 import driver.interface_files.{withHeldPrelude}
-import driver.diagnostics.{loadErrorText, resDiagText, tcDiagText}
+import driver.diagnostics.{
+  desugaredModPairs, loadErrorText, resDiagText, tcDiagText
+}
 import driver.loader.{
-  EntryTrust(..), entryTrust, packageFaultsOf, targetSearchRoots
+  EntryTrust(..), LoadedDecls, dropPathTriple, entryTrust, loadErrorMessage,
+  loadProgramFilesLocatedCachedSourcesNotesE, packageFaultsOf, projectTrust,
+  stdinEntry, stdlibOwnership, targetEntryRoots, targetSearchRoots
 }
 import driver.profile_select.{carryManifestProfile}
 import types.target_profile.{selectedProfile}
@@ -50,14 +55,16 @@ import types.private_mangle.{mangleCtorCollisionsPair}
 import types.program_facts.{factsOfElab}
 import eval.eval.{
   Value(..),
-  evalOneRootEnvFacts,
+  evalModulesRootEnvFacts,
   testCapableExterns,
   renderValue,
   lookupBinding,
   force,
   applyValue,
 }
+import support.ordmap.{OrdMap, omEmpty}
 import support.path.{canonicalOrSelf, joinPath}
+import tools.doctest.{hasUseDecls}
 import support.util.{contains, joinWith, startsWith, lookupAssoc}
 import string.{
   split as splitString,
@@ -80,8 +87,11 @@ userBindingsRef = Ref []
 -- What the session resolves against, set once by `initSession`: the runtime and
 -- prelude declarations, and whether the session module may reference
 -- internal-only externs with the class of the directory it runs in for the
--- remedy of a refusal.
+-- remedy of a refusal.  `seStdlibDir` is the stdlib its imports resolve against,
+-- `seParsed` the parses of the modules they loaded.
 data Session = Session {
+  seStdlibDir : String,
+  seParsed : Ref (OrdMap (List Decl)),
   seRuntime : List Decl,
   sePrelude : List Decl,
   seTrust : EntryTrust,
@@ -89,18 +99,23 @@ data Session = Session {
 
 sessionRef : Ref Session
 sessionRef = Ref Session {
+  seStdlibDir = "",
+  seParsed = Ref omEmpty,
   seRuntime = [],
   sePrelude = [],
   seTrust = EntryTrust { etTrusted = False, etClass = TrustNoProject },
 }
 
--- The session over [runtimeDecls] and [preludeDecls], whose own module is
+-- The session over [runtimeDecls] and [preludeDecls] of the stdlib at
+-- [stdlibDir], whose own module is
 -- trusted with internal-only externs when [trust] says so (`judgeReplProject`'s
 -- judgement).
 export
-initSession : List Decl -> List Decl -> EntryTrust -> Unit
-initSession runtimeDecls preludeDecls trust =
+initSession : String -> List Decl -> List Decl -> EntryTrust -> Unit
+initSession stdlibDir runtimeDecls preludeDecls trust =
   sessionRef := Session {
+    seStdlibDir = stdlibDir,
+    seParsed = Ref omEmpty,
     seRuntime = runtimeDecls,
     sePrelude = preludeDecls,
     seTrust = trust,
@@ -171,6 +186,7 @@ declTypeAnnotations ((DData { dataName = n }) :: rest) =
   ("type", n) :: declTypeAnnotations rest
 declTypeAnnotations ((DInterface { name = n, ... }) :: rest) =
   ("interface", n) :: declTypeAnnotations rest
+declTypeAnnotations ((DAttrib _ d) :: rest) = declTypeAnnotations (d :: rest)
 declTypeAnnotations (_ :: rest) = declTypeAnnotations rest
 
 startsWithAt : String -> Bool
@@ -190,13 +206,93 @@ sessionModuleId : String
 sessionModuleId = "__repl__"
 
 -- The walk a session line resolves under: the internal-extern guard on, the
--- session module exempt from it when [trust] says so.
-sessionWalk : EntryTrust -> List Decl -> List Decl -> ResolveWalk
-sessionWalk trust runtimeDecls preludeDecls = { openWalk runtimeDecls preludeDecls |
+-- session module exempt from it when [trust] says so, and the modules it imports
+-- judged as [imported] says.
+export
+sessionWalk : EntryTrust -> Imported -> List Decl -> List Decl -> ResolveWalk
+sessionWalk trust imported runtimeDecls preludeDecls = { openWalk runtimeDecls preludeDecls |
   rwAllowInternal = False,
-  rwTrusted = if trust.etTrusted then [sessionModuleId] else [],
-  rwClasses = ownClasses trust.etClass,
+  rwTrusted =
+    if trust.etTrusted then
+      sessionModuleId :: imported.trusted
+    else
+      imported.trusted,
+  rwClasses = imported.classes,
 }
+
+-- The modules the session's imports load, dependency-first and desugared; the
+-- ones among them that may reference internal-only externs, with every
+-- module's class; and the ones the standard library owns.
+public export data Imported = Imported {
+  modules : List (String, List Decl),
+  trusted : List String,
+  classes : TrustClasses,
+  owned : List String,
+}
+
+-- What a session that imports nothing holds.
+export
+nothingImported : EntryTrust -> Imported
+nothingImported trust = Imported {
+  modules = [],
+  trusted = [],
+  classes = ownClasses trust.etClass,
+  owned = [],
+}
+
+-- The modules the imports of [source] load under [roots], as a program read
+-- from standard input loads them, without the entry and the prelude, and the
+-- text of each file read.
+export
+importedModules : List String ->
+  Ref (OrdMap (List Decl)) ->
+  String ->
+  <IO> Result String (List LoadedDecls, OrdMap String)
+importedModules roots parsed source =
+  let (loaded, sources) =
+    loadProgramFilesLocatedCachedSourcesNotesE
+      (_ text => parseLocatedResult text)
+      parsed
+      (path => if path == stdinEntry then Some source else None)
+      stdinEntry
+      roots
+  match loaded
+    Err fault => Err (loadErrorMessage fault)
+    Ok (modules, _) => Ok (
+      filter ((mid, path, _) => path /= stdinEntry && mid /= "core") modules,
+      sources,
+    )
+
+-- The roots the imports of a session resolve against: the working directory's
+-- project, then the stdlib at [stdlibDir].
+export
+importRoots : String -> <IO> List String
+importRoots stdlibDir = targetEntryRoots stdlibDir stdinEntry ++ [stdlibDir]
+
+-- What the imports among [inputs] load.
+sessionImports : Session ->
+  List (String, List Decl) ->
+  <IO> Result String Imported
+sessionImports session inputs =
+  match filter ((_, decls) => hasUseDecls decls) inputs
+    [] => Ok (nothingImported session.seTrust)
+    importing => do
+      let roots = importRoots session.seStdlibDir
+      (loaded, _) <- importedModules
+        roots
+        session.seParsed
+        (joinWith "" (map fst importing))
+      let pairs = map dropPathTriple loaded
+      let (trusted, classes) =
+        projectTrust stdinEntry roots session.seStdlibDir pairs
+      let (_, owned) =
+        stdlibOwnership stdinEntry roots session.seStdlibDir pairs
+      Ok Imported {
+        modules = desugaredModPairs loaded,
+        trusted = trusted,
+        classes = classes,
+        owned = owned,
+      }
 
 -- The file the working directory's project is judged through: an entry there
 -- that imports nothing, spelled relative as a typed `check` argument is.
@@ -222,20 +318,31 @@ judgeReplProject stdlibDir =
         (carryManifestProfile stdlibDir replEntry)
       Ok (entryTrust (joinPath (canonicalOrSelf ".") "repl") stdlibDir)
 
-runPipeline : List Decl ->
-  <IO> (List String, List (String, PubScheme), List (String, Value <IO>))
-runPipeline combined =
+-- What an input comes to: its errors, or none with the schemes of the session's
+-- own names and the values the session sees.
+type PipelineResult = (List String, List (String, PubScheme), List (String, Value <IO>))
+
+-- The session with the declarations [newDecls] of the text [src] after it.
+runPipeline : String -> List Decl -> <IO> PipelineResult
+runPipeline src newDecls =
   let session = !sessionRef
-  let runtimeDecls = session.seRuntime
+  let inputs = !accumulatedRef ++ [(src, newDecls)]
+  match sessionImports session inputs
+    Err msg => ([msg], [], [])
+    -- A qualified name is lowered by the import that binds its qualifier, which an
+    -- earlier input may hold, so the inputs are desugared as the one module they are.
+    Ok imported => runSession session imported (desugar (flatMap snd inputs))
+
+runSession : Session -> Imported -> List Decl -> <IO> PipelineResult
+runSession session imported combined =
   let preludeDecls = session.sePrelude
   let resolved =
-    resolveFile
-      (sessionWalk session.seTrust runtimeDecls preludeDecls)
-      sessionModuleId
-      combined
+    resolveGraph
+      (sessionWalk session.seTrust imported session.seRuntime preludeDecls)
+      (imported.modules ++ [(sessionModuleId, combined)])
   let resErrs = resolvedErrors resolved
   match resErrs
-    e :: _ => (map resDiagText resErrs, [], [])
+    _ :: _ => (map resDiagText resErrs, [], [])
     [] =>
       -- One drive yields the diagnostics, the entry's own schemes and the
       -- elaborated trees.  The prelude stays whole: a session definition
@@ -244,33 +351,24 @@ runPipeline combined =
         elaborateModulesWithSchemes
           (withHeldPrelude
             preludeDecls
-            (driveInputsFor !selectedProfile False []))
+            (driveInputsFor !selectedProfile False imported.owned))
           False
           resolved
-      let coreE = elab.erCore
-      let modulesE = elab.erModules
-      let diagsE = elab.erPerModule
-      let tcErrs = flatMap (d => fst (snd d)) diagsE
+      let tcErrs = flatMap (d => fst (snd d)) elab.erPerModule
       match tcErrs
-        e :: _ => (map tcDiagText tcErrs, [], [])
+        _ :: _ => (map tcDiagText tcErrs, [], [])
         [] =>
-          let (coreM, modulesM) = mangleCtorCollisionsPair [] (coreE, modulesE)
-          let facts = factsOfElab elab
-          let bindings = evalOneRootEnvFacts facts (testCapableExterns
-            ()) coreM (
-            "__repl__",
-            flatMap snd modulesM,
-          )
+          let (coreM, modulesM) =
+            mangleCtorCollisionsPair [] (elab.erCore, elab.erModules)
+          -- The prelude is global and the session's names are the root module's:
+          -- the frame is its locals, its imports and the globals, by name.
+          let bindings =
+            evalModulesRootEnvFacts
+              (factsOfElab elab)
+              (testCapableExterns ())
+              coreM
+              modulesM
           ([], allSchemes, bindings)
--- DRIVER-COLLAPSE Phase 3/4: eval via the 1-module wrapper (evalOneRootEnvFacts
--- = evalModulesRootEnvFacts over [("__repl__", combined)]) instead of the flat
--- evalProgram (preludeDecls ++ combined).  The prelude is installed
--- GLOBALLY and the session decls as the root module's LOCALS; the returned
--- frame is local ∪ imports ∪ globals — the same by-name surface evalProgram
--- exposed (so the `__repl__` lookup + `:browse`/`:env` are unchanged).
-
-combinedDecls : List Decl -> List Decl
-combinedDecls newDecls = flatMap snd !accumulatedRef ++ newDecls
 
 -- ── Output helpers ────────────────────────────────────────────────────────
 printErr : String -> <IO> Unit
@@ -374,8 +472,7 @@ processDeclParsed src newDecls =
 -- found the new declarations start cleanly.
 acceptDecls : String -> List Decl -> <IO> Unit
 acceptDecls src newDecls =
-  let combined = combinedDecls newDecls
-  let (errs, allSchemes, _bindings) = runPipeline combined
+  let (errs, allSchemes, _bindings) = runPipeline src newDecls
   match errs
     e :: _ => mapIO_ printErr errs
     [] =>
@@ -421,8 +518,7 @@ replResultScheme published = match published.psScheme
 
 processExprParsed : List Decl -> <IO> Unit
 processExprParsed newDecls =
-  let combined = combinedDecls newDecls
-  let (errs, allSchemes, bindings) = runPipeline combined
+  let (errs, allSchemes, bindings) = runPipeline "" newDecls
   match errs
     e :: _ => mapIO_ printErr errs
     [] =>
@@ -444,12 +540,11 @@ processTypeCmd commandLen exprSrc =
     ePutStrLn ":type requires an expression"
   else match parseResult (replWrap exprSrc)
     Err e => printParseErr (replWrapLen - commandLen) e
-    Ok raw => processTypeParsed (desugar raw)
+    Ok raw => processTypeParsed raw
 
 processTypeParsed : List Decl -> <IO> Unit
 processTypeParsed newDecls =
-  let combined = combinedDecls newDecls
-  let (errs, allSchemes, _) = runPipeline combined
+  let (errs, allSchemes, _) = runPipeline "" newDecls
   match errs
     e :: _ => mapIO_ printErr errs
     [] => match lookupAssoc "__repl__" allSchemes
@@ -559,10 +654,10 @@ dispatchInput src =
     -- At the prompt it requests the value of the annotated expression.
     let expression = parseResult (replWrap src)
     match expression
-      Ok [expr] => processExprParsed (desugar [expr])
+      Ok [expr] => processExprParsed [expr]
       _ => match parseResult src
         Ok [] => ()
-        Ok decls => processDeclParsed src (desugar decls)
+        Ok decls => processDeclParsed src decls
         Err declError => match expression
           Err exprError => printInputError declError exprError
           _ => printParseErr 0 declError

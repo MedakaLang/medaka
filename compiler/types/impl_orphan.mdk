@@ -14,22 +14,19 @@ import list.{unique}
 
 -- Who declares the impl.  The sized integers and `Array` are the stdlib's: any module
 -- the stdlib owns may declare an impl for one, and a user module may not.  Whether
--- the stdlib owns a module is the loader's fact, which not every driver supplies;
--- where it is missing the module is taken as allowed, so a driver that cannot tell
--- never rejects the stdlib's own impls.
--- Three constructors over a module id is a shape other types share; these are
+-- the stdlib owns a module is the loader's fact, which every driver of stdlib
+-- source supplies: a module no driver named as the stdlib's is a user's.
+-- Two constructors over a module id is a shape other types share; these are
 -- ownership facts and convert to none of them.
 -- lint-disable-next-line rule-clone-type
 public export data ImplOwner =
   | UserModule String
   | StdlibModule String
-  | UnknownOwner String
   deriving (Eq, Debug)
 
 ownerId : ImplOwner -> String
 ownerId (UserModule m) = m
 ownerId (StdlibModule m) = m
-ownerId (UnknownOwner m) = m
 
 public export data ImplPlacement =
   | PlacedByIface
@@ -91,7 +88,6 @@ homeOwnedBy : ImplOwner -> Home -> Bool
 homeOwnedBy owner (DeclaredIn m) = m == preludeIfEmpty (ownerId owner)
 homeOwnedBy (UserModule _) (StdlibShared _) = False
 homeOwnedBy (StdlibModule _) (StdlibShared _) = True
-homeOwnedBy (UnknownOwner _) (StdlibShared _) = True
 
 -- Every type constructor written in a type, left to right, with its declaring module.
 tyHeads : Ty -> List (String, Home)

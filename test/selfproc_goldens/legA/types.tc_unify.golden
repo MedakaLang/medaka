@@ -121,6 +121,7 @@ monoUnboundVarLevels : Mono -> List (Int, Int)
 namedArgDomains : Ty -> List (String, Option EffAtomTy)
 newTyvarId : GraphCtx -> Unit -> Int
 noteNumlitCtx : ModuleCtx -> Mono -> Mono -> JoinContext -> Unit
+notePin : DynCtx -> Ref Tyvar -> Mono -> Unit
 obligationSiteHere : ModuleCtx -> Bool -> ObligationSite
 occursAdjust : ModuleCtx -> Int -> Int -> Mono -> Unit
 occursAdjustUnbound : ModuleCtx -> Int -> Int -> Ref Tyvar -> Int -> Int -> Unit

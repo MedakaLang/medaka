@@ -87,7 +87,7 @@ import support.source_index.{
 }
 import driver.diagnostics.{
   checkJsonText,
-  checkJsonFile,
+  checkJsonFileParts,
   CheckFiles(..),
   ppCheckJson,
   cjAllToJson,
@@ -96,6 +96,7 @@ import driver.diagnostics.{
   diagIsError,
   Diag(..),
 }
+import tools.target_gate.{checkTargetJson, entryTargetRefusal}
 import tools.lsp.{
   typeAtPoint,
   typeAtPointsWithIndex,
@@ -770,11 +771,11 @@ cannotReadFile tool path e =
 -- "<source>" and its imports resolving over the stdlib alone.  `file` is
 -- readFile'd FIRST (#333, as medaka_find and
 -- medaka_explain do) so a nonexistent/unreadable path returns a
--- clean "cannot read file" toolArgError instead of falling into checkJsonFile's
+-- clean "cannot read file" toolArgError instead of falling into checkJsonFileParts'
 -- import loader, which otherwise misreports it as an unknown-module R-MODULE-LOAD
--- diagnostic (checkJsonFile reads the path itself via readFileSafe, which swallows
+-- diagnostic (checkJsonFileParts reads the path itself via readFileSafe, which swallows
 -- the error as "" — this guard only validates readability; the content it reads is
--- discarded and checkJsonFile re-reads `path` for the real run, full import
+-- discarded and checkJsonFileParts re-reads `path` for the real run, full import
 -- resolution).
 runCheckTool : Session -> Toolchain -> Json -> <IO> ToolReply
 runCheckTool session toolchain args = match (
@@ -1097,7 +1098,23 @@ checkPath runtimeSrc coreSrc stdlibDir note path =
     cfHeads = servedHeadsUnlessProfile,
     cfTrace = None,
   }
-  checkJsonFile files False runtimeSrc coreSrc path stdlibDir
+  let (json, hasErr, drive) =
+    checkJsonFileParts files False runtimeSrc coreSrc path stdlibDir
+  let refused =
+    if hasErr then
+      None
+    else
+      checkTargetJson
+        entryTargetRefusal
+        runtimeSrc
+        coreSrc
+        path
+        stdlibDir
+        json
+        drive
+  match refused
+    Some refusal => (ppCheckJson refusal, True)
+    None => (ppCheckJson json, hasErr)
 
 -- Several `{"files": [...]}` documents as one, with one entry for each file.  What a
 -- check says of a file can depend on the program that loaded it, since an import may read

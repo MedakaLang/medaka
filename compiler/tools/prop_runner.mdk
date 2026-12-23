@@ -1619,10 +1619,8 @@ propResultOf planEnv plans cases seed line name (PropFailed run shrunk fuelExhau
       lineDetailPrefix line,
       "failed after ",
       intToString run,
-      if run == 1 then
-        " test; counterexample: "
-      else
-        " tests; counterexample: ",
+      if run == 1 then " test" else " tests",
+      counterexampleLead,
       renderCounterexample planEnv plans shrunk,
       if fuelExhausted then
         " (WARNING: shrink fuel exhausted, counterexample may not be minimal — see #1307)"
@@ -1631,6 +1629,25 @@ propResultOf planEnv plans cases seed line name (PropFailed run shrunk fuelExhau
     ])
     seed
     cases
+
+counterexampleLead : String
+counterexampleLead = "; counterexample: "
+
+-- The counterexample a failed law's detail names, without the declaration's
+-- line and the case number the interpreter's runner puts before it.
+export
+propResultCounterexample : PropResult -> String
+propResultCounterexample raw =
+  let detail = propResultDetail raw
+  if propResultEngine raw /= "eval" then
+    detail
+  else match stringIndexOf counterexampleLead detail
+    Some at =>
+      stringSlice
+        (at + stringLength counterexampleLead)
+        (stringLength detail)
+        detail
+    None => detail
 
 lineDetailPrefix : Int -> String
 lineDetailPrefix 0 = ""

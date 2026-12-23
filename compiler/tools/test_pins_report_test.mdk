@@ -71,7 +71,8 @@ pinned =
   resultOr
     omEmpty
     (buildPinIndex [
-      pin PropPin "law" "native" None,
+      pin PropPin "law" "native" (Some "n = 0"),
+      pin PropPin "law" "eval" (Some "n = 0"),
       pin TestPin "assertion" "eval" (Some "expected detail"),
       errorPin,
     ])
@@ -90,7 +91,7 @@ test "a law false is held while an XPASS and engine error remain failures" =
       "law"
       PropFailedResult
       (Some PropLawFalse)
-      "false"
+      "n = 0"
       (0 - 9)
       8,
   ]
