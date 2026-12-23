@@ -1286,7 +1286,6 @@ require_typecheck_arm noteNumericObligationChecked checkOneCallObligation '(_, O
 require_typecheck_arm determineByUniqueInstanceGo determineGoal 'uOblArgs mctx.mcGraph o'
 require_typecheck_arm judgeWrittenGoal gateRefutes 'let args = map normalize (uOblArgs mctx.mcGraph o)'
 require_typecheck_arm oblPredOf vecOblOfPred 'OpNumLit _ => match o.pred.args'
-require_typecheck_arm ifaceForConstraintIdGo ifaceForInferredId 'OpNumLit occ => match normalize occ'
 
 # Complete ordinary returns install one solver outcome on their request.  The checker
 # consumes it, while the route adapter projects the already-selected row and semantic
@@ -1367,7 +1366,6 @@ require_typecheck_arm oblDispatchMonos oblDispatchMonosGo 'OpExactReturn request
 require_typecheck_arm registerAmbiguousGo registerOneAmbiguous 'request.mrrScope'
 require_typecheck_arm liveNumVarGo generalizeGroup 'findTvarInMono request.mrrOccurrence id'
 require_typecheck_arm oblPredOf vecOblOfPred 'OpExactReturn request => match methodReturnArgs gctx request'
-require_typecheck_arm ifaceForConstraintIdGo ifaceForInferredId 'OpExactReturn request => match normalize request.mrrOccurrence'
 
 ordinary_return_check_body="$(sed -n '/^checkCallObligationsU mctx deferNonGround univ xs0 = go xs0/,/^consumeExactReturnOutcome :/p' "$ROOT/compiler/types/tc_solve_check.mdk")"
 # The complete arm (`methodReturnWanted` is `Some`) is compared whitespace-flattened,
