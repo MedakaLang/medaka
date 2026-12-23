@@ -340,8 +340,7 @@ recordTopFunBinderType gctx schemes signed n bid arity =
 --
 -- The miss arm is an abstention, and it is the one place this could go
 -- LOUD→SILENT.  An edge whose target is not in `CE` at this ordinal yields `None` and
--- the walk stops — the same disposition `ifaceSupersOf`'s `None` arm already had
--- ("unknown interface, reported elsewhere"), and resolve rejects an interface naming
+-- the walk stops: resolve rejects an interface naming
 -- an unknown superinterface before typecheck runs.  A super whose identity fails to
 -- resolve MISSES where a bare name would hit.  That is
 -- why the abstention arm needs a POSITIVE control -- a shape whose edge MUST still be
@@ -634,22 +633,6 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- registerAllData universe (#154 PR-A): the Module path builds no such concatenation
   -- here — prior modules' public data lives in the persistent DATA-universe accumulators
   -- (universeCtorPop/universeRecordPop), loaded+overlaid at the `dataEnv` binding below.
-  -- (#6, #1457) superDeclsRef: unified body OWNS it — Flat = coreProg ++ userProg, Module =
-  -- `prog ++ implDecls`.  [implDecls] is core + every EARLIER module ONLY (foldModules never
-  -- folds a module into its own universe), so binding it alone EXCLUDED this module's own
-  -- `interface F t requires L t` decl from ifaceSelfAndSupers/survivorObligationEntailed and
-  -- false-rejected every legal superclass-default body (#1457).  Folding `prog` in matches the
-  -- graph path, whose universe includes this module itself.
-  -- Operand order is load-bearing, BOTH ways:
-  --   * cost — Medaka is strict, so `xs ++ ys` copies xs and shares ys.  [implDecls] is the
-  --     growing accumulator, so it MUST be the right operand: `prog ++ implDecls` is O(|prog|)
-  --     per module = O(N) overall, whereas `implDecls ++ prog` would resurrect #154 PR-C's
-  --     O(modules²) per-module concat.
-  --   * meaning — ifaceSupersOf/ifaceSelfAndSupers is a FIRST-MATCH scan, so `prog` first makes
-  --     THIS module's own same-spelled interface decl outrank an earlier module's, which is the
-  --     precedence the old single-program path had.
-  let superDecls = prog ++ implDecls
-  mctx.mcCells.superDeclsRef := superDecls
   -- (BREAK #3) effect domains: FLAT populates inline; MODULE relies on the driver
   -- preamble (graphPreamble / elaborateModules) populating ONCE over the whole
   -- import graph — a per-module populate would wipe another module's domains.
@@ -2024,7 +2007,7 @@ checkModuleFull prev seedVars prog = elabModuleStamp prev "" seedVars prog prog
 -- E5: like checkModuleFull but takes [implDecls] (core + every EARLIER module — NOT this
 -- module: foldModules only grows the accumulator for LATER modules, so a module is never in
 -- its own [implDecls]; a caller that needs this module's own decls too must fold [prog] in
--- itself, as the `superDecls` binding in checkBodyImpl does for #1457) as the impl-body
+-- itself) as the impl-body
 -- inference universe.  It ALSO infers THIS module's parametric impl
 -- bodies, so their
 -- ARG-position ELEMENT dispatch (`eq`/`compare`/… on the impl head tyvar) reaches

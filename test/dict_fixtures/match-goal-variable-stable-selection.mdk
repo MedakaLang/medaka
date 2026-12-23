@@ -1,0 +1,19 @@
+-- `Cv (Box a) b` may still become `Cv (Box a) a`, so `g` leaves the choice to its callers;
+-- `Cv (Box a) (Box b)` never can when `a` is `Int`.
+interface Tag a where
+  tag : a -> String
+impl Tag Bool where
+  tag _ = "B"
+data Box a = Box a
+interface Cv a b where
+  cv : a -> b -> String
+impl Cv (Box x) x requires Tag x where
+  cv (Box a) _ = "same" ++ tag a
+impl Cv (Box x) y where
+  cv _ _ = "gen"
+f x y = cv (Box x) (Box y)
+g x y = cv (Box x) y
+main =
+  println (f (2 : Int) True)
+  println (g True True)
+  println (g True 'c')

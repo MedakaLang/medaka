@@ -691,9 +691,8 @@ public export data ImplAcc = ImplAcc { iaEnv : ImplEnv, iaSeq : Int }
 -- than re-derives: *"CE's declaration environments hold the DECLARATION as
 -- declared, not as elaborated.  CE stores raw Ty/Variant/Field keyed by
 -- identity.  Elaboration to Scheme/Mono/RecordInfo stays where it is today."*
--- Every CE-side table stores raw `Ty`, never an elaborated `Scheme`/`Mono`/`RecordInfo`
--- (`superDeclsRef : Ref (List Decl)` is one); derive the live set from `CrossRun`
--- rather than from a list here.  `ceMethodTyAt` (in `compiler/types/typecheck.mdk`) returns raw `Ty`
+-- Every CE-side table stores raw `Ty`, never an elaborated `Scheme`/`Mono`/`RecordInfo`; derive
+-- the live set from `CrossRun` rather than from a list here.  `ceMethodTyAt` (in `compiler/types/typecheck.mdk`) returns raw `Ty`
 -- and every use site elaborates on demand via `fromAstTypeE`.  This
 -- construction mirrors that exactly, and hits the identical wall A-3.2a's
 -- `DataEnv` construction hit: elaborating a method signature would call
@@ -2256,7 +2255,7 @@ public export data ModuleCells = ModuleCells {
   heldLiveGoalsRef : Ref (List (OrdMap Unit, GoalWindow, UObligation)),  -- the goals a boundary held without a verdict because it owns none of their variables and one is such a variable, newest first, with the same boundary data (`recordLiveRoots`)
   heldWrittenGoalsRef : Ref (List HeldWrittenGoal),  -- the goals over a written context's variables that were open at its binder's close, newest first (`settleWrittenGoals`)
   determinedRowsRef : Ref (Map Int (List (ImplRow, List Mono))),  -- the instance each determination commit chose, with the committed goal's arguments, filed under the variable heading the goal (`fileDeterminedRow`)
-  declaredSigVarIds : Ref (OrdMap Unit),  -- every variable a closed binder declares, which `matchEqPairs` and determination hold rigid: a top-level signature's, an impl head's, an impl method's and a generalized local's quantified variables (an annotated local's included); `declareRigidVars` adds them. A default body's and an expression annotation's variables are held only at their own close (`checkWrittenContext`)
+  declaredSigVarIds : Ref (OrdMap Unit),  -- every variable a closed binder declares, which `matchEqPairs` and determination hold rigid: a top-level signature's, an impl head's, a method's and a generalized local's quantified variables (an annotated local's included), and a default body's receiver variables; `declareRigidVars` adds them. An expression annotation's variables are held only at their own close (`checkWrittenContext`)
   tupleCallCandidates : Ref (List (Mono, String, Option (Loc, String))),
   numlitVarLocs : Ref (List (Mono, Loc)),  -- keeps every literal: `numlitReframeLoc` and `tagLitLocsWithRoot` need the complete list, and only the `numlitUntainted` worklist drops tainted ones
   patLitPending : Ref (List (Mono, Int, Option Loc)),  -- integer literal PATTERNS inferred since the enclosing pattern site began, awaiting `settlePatLits`
@@ -2304,7 +2303,6 @@ public export data ModuleCells = ModuleCells {
   occursCheckFailed : Ref Bool,
   currentLevel : Ref Int,
   markingRef : Ref (Option ModuleMarking),
-  superDeclsRef : Ref (List Decl),
   standaloneValuesRef : Ref (OrdMap Unit),
   methodDispatchIdxByIdRef : Ref (List ((IfaceRef, String), Int)),
   matchOracle : Ref Oracle,
@@ -2827,7 +2825,8 @@ public export data RecordSubst =
 --   * member: roots in one member, excluding its arguments; a root its type does
 --     not mention is handed to the enclosing boundary (`handOffNumVars`);
 --   * group (a where component): none; every root outside the arrows of its
---     members' types is handed to the enclosing boundary;
+--     members' types is handed to the enclosing boundary, as is a variable of a goal
+--     that one member's type has and another's lacks (`handOffPartialVars`);
 --   * SCC: the group rule plus the existing per-member fallback;
 --   * body-local: roots absent from the boundary's explicit surviving-channel set.
 public export data NumBoundaryDisposition =
@@ -3678,12 +3677,10 @@ public export data StampStep =
 --
 -- The module-input fields differ from the live record, because each is a per-module
 -- table whose size grows with the graph, and holding every module's until the drain
--- would keep them all live and re-marked by every collection.  `superDeclsRef` holds
--- the impl universe reduced to its interface declarations, the only decls
--- `ifaceSupersOf` (super-expansion's reader of `superDeclsRef`) matches, and
--- `currentModuleRef` the module id (`stampCtxOf`).  `standaloneValuesRef` and
+-- would keep them all live and re-marked by every collection.  `currentModuleRef` holds
+-- the module id (`stampCtxOf`).  `standaloneValuesRef` and
 -- `methodDispatchIdxByIdRef` are placeholders: the drain reads the record current
--- when it began for those two (`enterStampCtx`).  The other five are empty: nothing
+-- when it began for those two (`enterStampCtx`).  The others are empty: nothing
 -- the drain runs after `enterStampCtx` reads them, a reachability claim that, unlike
 -- the run fields', rests on the drain's call graph and must be re-made when it grows.
 -- That call graph includes the closure `scInit` holds, whose body is `tc_module`'s

@@ -1,0 +1,15 @@
+-- As `where-group-partial-variable-from-use.mdk`, with no use that fixes the variable.
+interface Fresh a where
+  fresh : a
+impl Fresh (Ref (Option a)) where
+  fresh = Ref None
+impl Fresh Int where
+  fresh = 3
+data P a b = P a b
+two (P _ b) = b
+go : Int -> <Stdout> Unit
+go n = println (two q n)
+  where
+    f x = if x == 0 then two q x else debug x
+    q = P fresh f
+main = go 5

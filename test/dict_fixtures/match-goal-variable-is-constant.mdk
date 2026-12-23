@@ -1,0 +1,25 @@
+-- `Cv (a, b) Int` is matched by no instance until a caller fixes `a = Int`, so `f` keeps the
+-- goal in its scheme and `f 2 True` builds it.
+interface Tag a where
+  tag : a -> String
+
+impl Tag Bool where
+  tag _ = "B"
+
+interface Cv a b where
+  cv : a -> b -> String
+
+impl Cv (x, y) x requires Tag y where
+  cv (_, b) _ = "c" ++ tag b
+
+data K a b = K a b
+
+interface Go k where
+  go : k -> String
+
+impl Go (K a b) requires Cv (a, b) Int where
+  go (K x y) = cv (x, y) (1 : Int)
+
+f x y = go (K x y)
+
+main = println (f (2 : Int) True)

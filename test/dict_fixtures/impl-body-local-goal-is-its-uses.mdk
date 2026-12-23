@@ -1,0 +1,33 @@
+-- `h`, `g` and `n` keep goals over their own variables and the head's; each use poses one
+-- that `requires` gives, or that reduces to one it gives.
+interface C a b where
+  c : a -> b -> String
+impl C Int String where
+  c _ _ = "is"
+impl C Bool String where
+  c _ _ = "bs"
+data Box a = Box a
+interface D a where
+  d : a -> String
+impl D String where
+  d s = "d" ++ s
+impl C (Box x) a requires D a where
+  c _ a = "box " ++ d a
+interface I a where
+  i : a -> String
+  k : a -> String
+impl I (Option a) requires C Int a, C Bool a, D a where
+  i o = match o
+    None => "n"
+    Some x => h (3 : Int) ++ h True ++ g 'c' where
+      h p = c p x
+      g p = c (Box p) x
+  k o = match o
+    None => "n"
+    Some x => m (1 : Int) where
+      m p =
+        let n q = c q x
+        n p ++ n True
+main =
+  println (i (Some "z"))
+  println (k (Some "z"))

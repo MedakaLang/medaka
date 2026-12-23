@@ -462,8 +462,8 @@ matchedInstance mctx iface args =
   let rigidIds =
     omFromNames (map intToString (flatMap monoUnboundIds args)) omEmpty
   let candidates = goalCandidates mctx rigidIds args (goalRows mctx iface args)
-  match goalReach mctx args candidates
-    ReachOne row if rowHeadMatches mctx args row => Some row
+  match goalReach args candidates
+    ReachOne row if rowHeadMatches args row => Some row
     _ => determinedGoalInstance mctx iface args
 
 -- The clauses of the method [name] at the instance [row], with the module they are
@@ -959,7 +959,7 @@ requireGoalsBelow mctx enter rigidIds liveIds (o, walk) =
       if goalIsProjection args rows then
         ReachMany
       else
-        goalReach mctx args (goalCandidates mctx rigidIds args rows)
+        goalReach args (goalCandidates mctx rigidIds args rows)
     match reach
       ReachOne row =>
         let goalsOf =

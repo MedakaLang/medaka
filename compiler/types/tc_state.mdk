@@ -104,9 +104,7 @@ export
 enterStampCtx : ModuleCtx -> StampCtx -> ModuleCtx
 enterStampCtx saved ctx =
   -- Deferred goals read `gGiven` through their captured scopes;
-  -- the record's `currentModuleRef` is the legacy routing context, and its
-  -- `superDeclsRef` the interface decls of the module's universe (`stampCtxOf`), the
-  -- only decls the stampers' super-expansion reads.
+  -- the record's `currentModuleRef` is the legacy routing context.
   let s = ctx.scModuleCtx
   moduleCtxFrom False s s saved s
 
@@ -938,7 +936,6 @@ freshModuleCells seed mid = ModuleCells {
   occursCheckFailed = Ref False,
   currentLevel = Ref 0,
   markingRef = Ref None,
-  superDeclsRef = Ref [],
   standaloneValuesRef = Ref omEmpty,
   methodDispatchIdxByIdRef = Ref [],
   matchOracle = Ref seed.crsOracle,
@@ -976,8 +973,7 @@ blankModuleCtx gctx mid =
 --     record's, minted in the graph it is given; a stamp context takes the
 --     module's own (shared); the drain's enter takes the stamp context's.
 --   [tables] — the module's declared tables and its match oracle and warnings.  A carry
---     copies the module's; a stamp context drops them (its `superDeclsRef` holds the
---     interface decls of the module's universe instead).
+--     copies the module's; a stamp context drops them.
 --   [drain] — the two tables the stampers read (`standaloneValuesRef`,
 --     `methodDispatchIdxByIdRef`).  As [tables], except that the drain's enter takes the
 --     live record's: a stamp context holds none of its own.
@@ -1011,7 +1007,6 @@ moduleCellsFrom : Bool ->
   ModuleCells ->
   ModuleCells
 moduleCellsFrom detach run tables drain ident = { run |
-  superDeclsRef = refFrom detach tables.superDeclsRef,
   sigNameSetRef = refFrom detach tables.sigNameSetRef,
   sigTyMapRef = refFrom detach tables.sigTyMapRef,
   matchOracle = refFrom detach tables.matchOracle,

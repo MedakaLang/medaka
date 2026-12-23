@@ -282,7 +282,6 @@ stampCtxOf : ModuleCtx ->
   StampCtx
 stampCtxOf mctx mid implDecls init goals numlits =
   let dropped = blankModuleCtx mctx.mcGraph mid
-  dropped.mcCells.superDeclsRef := filterList isInterfaceDecl implDecls
   StampCtx {
     scModule = mid,
     scModuleCtx = moduleCtxFrom False mctx dropped dropped dropped,

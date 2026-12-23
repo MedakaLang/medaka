@@ -3251,7 +3251,7 @@ inferLetBinds env ((LetBind name clauses _ _, (_, owned)) :: rest) =
   lscope :: inferLetBinds env rest
 
 -- A binder's declared variables join the set every instance-head matcher holds
--- rigid (`matchEqPairs`), from the binder's close on.
+-- rigid (`declaredSigVarIds`), from the binder's close on.
 export
 declareRigidVars : ModuleCtx -> List String -> Unit
 declareRigidVars _mctx [] = ()

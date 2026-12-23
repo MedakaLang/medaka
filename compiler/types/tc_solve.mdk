@@ -166,6 +166,7 @@ import types.tc_solve_entail.{
   routeOfD,
   rowCountsFor,
   rowHeadMatches,
+  rowHeadMatchesByBinding,
   rowRouteKey,
   selectedCallSupers,
   selectedRowReqMatch,
@@ -1346,7 +1347,7 @@ methodReturnPrerequisitesMatch (left :: ls) (right :: rs) =
 methodReturnPrerequisitesMatch _ _ = False
 
 -- Impl-based improvement (DICT-SEMANTICS §3 "Improvement by the one matching
--- instance"): when the head matcher (`implHeadSubst`) accepts a goal by binding
+-- instance"): when a head (`rowHeadMatchesByBinding`) accepts a goal by binding
 -- the goal's own free variables through a repeated head variable, and that
 -- instance is the only one of the interface whose head unifies with the goal,
 -- the binding is committed, so selection sees the goal the instance determined.
@@ -1676,8 +1677,7 @@ siblingStaysSatisfiable mctx scratch bound s =
     not (monoVectorClosed after)
       || anyList
         (row =>
-          listLen (ieRowTys row) > listLen after
-            || rowHeadMatches mctx after row)
+          listLen (ieRowTys row) > listLen after || rowHeadMatches after row)
         (filterList (ieRowOfIface s.pred.iface) (improvementPool mctx after))
 
 improveGoal : DynCtx -> OrdMap Unit -> IfaceRef -> List Mono -> Unit
@@ -1686,7 +1686,7 @@ improveGoal dyn sigIds iface args
   | otherwise =
     let rows =
       filterList (ieRowOfIface iface) (improvementPool dyn.dcModule args)
-    match filterList (rowHeadMatches dyn.dcModule args) rows
+    match filterList (rowHeadMatchesByBinding dyn.dcModule args) rows
       [row] => match repeatedGoalPairs (ieRowTys row) args
         [] => ()
         pairs =>

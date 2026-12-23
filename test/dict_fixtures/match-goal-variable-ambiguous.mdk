@@ -1,0 +1,9 @@
+-- `Pick (List a) (List Int)` with `a` fixed by nothing: `a = Int` would pick one instance and
+-- any other type the other.
+interface Pick a b where
+  pick : a -> b -> String
+impl Pick a a where
+  pick _ _ = "same"
+impl Pick a b where
+  pick _ _ = "any"
+main = println (pick [] [1 : Int])

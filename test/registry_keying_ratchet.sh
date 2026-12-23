@@ -1282,7 +1282,6 @@ sigNameSetRef W -- OrdMap Unit keyed by bare name of this module`s own signature
 sigTyMapRef W -- OrdMap keyed by bare name of this module`s own signatures
 standaloneValuesRef W -- OrdMap Unit keyed by bare value name: this module`s standalone values, read by the stampers through the drain class of moduleCtxFrom
 statedContextRef W -- keyed by the binder`s body-scope ordinal, minted once per graph by its scope store; a name is never a key
-superDeclsRef W -- list of interface decls of this module`s universe; not keyed
 tupleCallCandidates W -- list; not keyed
 typeErrorKeySetRef W -- OrdMap keyed by the (code, location, message) triple of this module`s own diagnostics
 typeErrorMsgSetRef W -- OrdMap Unit keyed by rendered message and by message-at-site: a membership index over typeErrors of this record
