@@ -1,0 +1,33 @@
+load average: 13.31, 13.74, 13.54
+old1: 24.44 wall 28.75 user 4.33 sys
+  12.4 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <tree>/medaka ...
+  16.9   codegen: 453 units and the entry; 0 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 4s.
+  16.9 stage B: link done (thinlto-mod-auto-hot, 453 partitions, 4s).
+  24.4 BUILT <tree>/medaka
+old2: 17.36 wall 16.03 user 3.05 sys
+  12.2 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <tree>/medaka ...
+  16.9   codegen: 453 units and the entry; 0 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 5s.
+  16.9 stage B: link done (thinlto-mod-auto-hot, 453 partitions, 5s).
+  17.3 BUILT <tree>/medaka
+new1: 24.33 wall 23.85 user 3.75 sys
+  12.3 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <tree>/medaka ...
+  16.5   codegen: 453 units and the entry; 0 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 4s.
+  16.5 stage B: link done (thinlto-mod-auto-hot, 453 partitions, 4s).
+  24.3 BUILT <tree>/medaka
+new2: 15.43 wall 14.06 user 2.98 sys
+  12.9 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <tree>/medaka ...
+  14.8   codegen: 453 units and the entry; 0 lowered, 0 compiled, the entry hit, in 1s; ThinLTO link 1s.
+  14.8 stage B: link done (thinlto-mod-auto-hot, 453 partitions, 2s).
+  15.4 BUILT <tree>/medaka
+new3: 15.00 wall 13.65 user 3.07 sys
+  12.7 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <tree>/medaka ...
+  14.5   codegen: 453 units and the entry; 0 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 2s.
+  14.5 stage B: link done (thinlto-mod-auto-hot, 453 partitions, 2s).
+  15.0 BUILT <tree>/medaka
+old1 == old2
+<scratch>/rtpair.a/medaka.old2 <scratch>/rtpair.a/medaka.new1 differ: byte 25, line 1
+new1 == new2 (objects from the cache)
+new2 == new3
+load average: 12.23, 13.02, 13.29
+
+[exited with code 0]

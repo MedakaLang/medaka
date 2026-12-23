@@ -1088,11 +1088,10 @@ fi
 #   pcg_link <in.ll> <out-binary> <-O level> <errfile> [extra clang args ...]
 #
 # Partition the module by source module, compile each partition to ThinLTO bitcode
-# concurrently, then let clang drive one ThinLTO link — which is also where
-# runtime/medaka_rt.c is compiled, so the trailing args reach that compile exactly
-# as they do on the plain path. Stage B passes its provenance object that way; with
-# -flto=thin the C file becomes thin bitcode too, while that object stays a plain
-# one, which is the point of it (see stage B).
+# concurrently, then let clang drive one ThinLTO link. The C runtime joins that
+# link as thin bitcode too (rt_objects), while the trailing args are objects that
+# stay plain ones: stage B passes its provenance object that way, which is the
+# point of it (see stage B).
 #
 # Returns nonzero on any failure with the reason appended to <errfile>; both call
 # sites treat that exactly as they treat a clang failure, so a partition that
@@ -1251,6 +1250,90 @@ pcg_fetch_hits() {
   awk 'NR % 2 == 1' fetch | xargs touch 2>/dev/null || true
 }
 
+# ---- THE C RUNTIME, COMPILED ONCE -----------------------------------------------
+#
+# A ThinLTO link that is handed the runtime's C sources compiles them itself, one
+# after another, in every link: 3.5 s of a 6 s link of the compiler (2026-12-23).
+# rt_objects compiles each source to thin bitcode instead, several at once, and
+# keeps the objects beside the partitions' (pcg_cached_compile), so a link whose
+# runtime another link has compiled takes them as they are. The sources stay in the
+# LTO unit: a link is given the bitcode it used to make.
+#
+#   rt_objects <-O level> <runtime dir> <errfile>
+#
+# Run in a link's working directory, with the runtime named as the link names it
+# (./runtime-src, see pcg_link): bitcode carries its source's name. It leaves
+# ./rtobjs, the objects one a line in the order the sources are linked.
+#
+# An object is a function of its source, the headers it includes and clang's
+# arguments. The key takes the first two as $FP_RUNTIME, the digest of every
+# runtime source, and the include path of the collector with this tree's root
+# taken out of it, so trees with the same runtime share objects. An object is kept
+# only when no runtime source moved since that digest was taken.
+rt_objects() {
+  _ro_opt="$1"; _ro_rtd="$2"; _ro_err="$3"
+  _ro_hot=
+  [ "$PCG_IMPORT" = hot ] && _ro_hot="-DMDK_LTO_IMPORT_HOT"
+  mkdir -p rt || return 1
+  : > rtobjs; : > rttodo
+  _ro_inc="$(printf '%s' "$GC_CFLAGS" | sed "s|$ROOT|<root>|g")"
+  _ro_n=0
+  for _ro_src in "$_ro_rtd/medaka_rt.c" "$_ro_rtd"/vm/*.c "$_ro_rtd/medaka_process.c" "$_ro_rtd/medaka_stdio.c"; do
+    _ro_obj="rt/$_ro_n.o"
+    _ro_n=$(( _ro_n + 1 ))
+    printf '%s\n' "$_ro_obj" >> rtobjs
+    _ro_key=
+    if [ -n "$PCG_OBJECT_CACHE_DIR" ]; then
+      _ro_key="$(pcg_key_text runtime-bitcode-v1 "$FP_RUNTIME" "$_ro_inc" -pthread "$_ro_opt" -flto=thin $_ro_hot $GC_SECTION_CFLAGS -c "$_ro_src" | pcg_digest)" || _ro_key=
+    fi
+    if [ -n "$_ro_key" ] \
+       && [ -f "$PCG_OBJECT_CACHE_DIR/$_ro_key.o" ] && [ -f "$PCG_OBJECT_CACHE_DIR/$_ro_key.sha" ] \
+       && cp "$PCG_OBJECT_CACHE_DIR/$_ro_key.o" "$_ro_obj" 2>/dev/null && [ -s "$_ro_obj" ] \
+       && [ "$(pcg_digest < "$_ro_obj")" = "$(cat "$PCG_OBJECT_CACHE_DIR/$_ro_key.sha" 2>/dev/null)" ]; then
+      touch "$PCG_OBJECT_CACHE_DIR/$_ro_key.o" 2>/dev/null || true
+      continue
+    fi
+    rm -f "$_ro_obj"
+    printf '%s\n%s\n%s\n' "$_ro_src" "$_ro_obj" "${_ro_key:--}" >> rttodo
+  done
+  [ -s rttodo ] || return 0
+  # A pool of $MEDAKA_CODEGEN_JOBS workers, as the partitions are compiled.
+  _ro_j=0
+  while [ "$_ro_j" -lt "$MEDAKA_CODEGEN_JOBS" ]; do
+    (
+      _ro_k=0
+      while IFS= read -r _ro_src && IFS= read -r _ro_obj && IFS= read -r _ro_key; do
+        if [ $(( _ro_k % MEDAKA_CODEGEN_JOBS )) = "$_ro_j" ]; then
+          # $_ro_hot and the GC flag vars are deliberately unquoted word lists.
+          "$CC" -pthread "$_ro_opt" -flto=thin $_ro_hot $GC_SECTION_CFLAGS $GC_CFLAGS -c "$_ro_src" -o "$_ro_obj" 2>"rt/err.$_ro_k" \
+            && [ -s "$_ro_obj" ] || : > "rt/failed.$_ro_k"
+        fi
+        _ro_k=$(( _ro_k + 1 ))
+      done < rttodo
+    ) &
+    _ro_j=$(( _ro_j + 1 ))
+  done
+  wait
+  for _ro_f in rt/failed.*; do
+    [ -e "$_ro_f" ] || continue
+    echo "runtime: a C source produced no ThinLTO object:" >>"$_ro_err"
+    cat "rt/err.${_ro_f#rt/failed.}" >>"$_ro_err" 2>/dev/null
+    return 1
+  done
+  # What was compiled was read after $FP_RUNTIME was taken.
+  [ -n "$PCG_OBJECT_CACHE_DIR" ] && ! runtime_moved || return 0
+  while IFS= read -r _ro_src && IFS= read -r _ro_obj && IFS= read -r _ro_key; do
+    [ "$_ro_key" != - ] || continue
+    _ro_tmp="$(mktemp "$PCG_OBJECT_CACHE_DIR/.pcg.XXXXXXXXXX" 2>/dev/null)" || continue
+    if cp "$_ro_obj" "$_ro_tmp.o" 2>/dev/null && pcg_digest < "$_ro_tmp.o" > "$_ro_tmp.sha" && [ -s "$_ro_tmp.sha" ]; then
+      mv -f "$_ro_tmp.o" "$PCG_OBJECT_CACHE_DIR/$_ro_key.o" 2>/dev/null \
+        && mv -f "$_ro_tmp.sha" "$PCG_OBJECT_CACHE_DIR/$_ro_key.sha" 2>/dev/null || true
+    fi
+    rm -f "$_ro_tmp" "$_ro_tmp.o" "$_ro_tmp.sha" 2>/dev/null || true
+  done < rttodo
+  return 0
+}
+
 pcg_link() {
   _ll="$1"; _pout="$2"; _popt="$3"; _perr="$4"
   shift 4
@@ -1340,8 +1423,8 @@ pcg_link() {
 
     _pcg_t2="$(date +%s)"
     _pcg_hits=$(( $(wc -l < hits | tr -d ' ') + $(ls | grep -c '\.hit$') ))
-    # The C runtime becomes thin bitcode in this link, and bitcode carries the name
-    # its source was given. A partition that imports from the runtime is keyed in the
+    # The C runtime is thin bitcode in this link, and bitcode carries the name its
+    # source was given. A partition that imports from the runtime is keyed in the
     # link cache by the runtime's bytes, so under an absolute path no two trees share
     # an entry: the link of a new worktree ran 40 s with every partition cached,
     # where a second link in one tree runs 5 (2026-12-22). Named through a link in
@@ -1349,9 +1432,10 @@ pcg_link() {
     _rtd="$ROOT/runtime"
     rm -f runtime-src
     ln -s "$ROOT/runtime" runtime-src 2>/dev/null && [ -f runtime-src/medaka_rt.c ] && _rtd=runtime-src
+    rt_objects "$_popt" "$_rtd" "$_perr" || exit 1
     # $_objs, $PCG_LTO_LDFLAGS and the GC flag vars are deliberately unquoted word lists.
     "$CC" -pthread "$_popt" -flto=thin $PCG_LTO_LDFLAGS "$@" $GC_SECTION_CFLAGS $GC_CFLAGS \
-          $_objs "$_rtd/medaka_rt.c" "$_rtd"/vm/*.c "$_rtd/medaka_process.c" "$_rtd/medaka_stdio.c" $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$_pout" 2>>"$_perr"
+          $_objs @rtobjs $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$_pout" 2>>"$_perr"
     _pcg_rc=$?
     echo "  codegen: partition $(( _pcg_t1 - _pcg_t0 ))s; compile $(( _pcg_t2 - _pcg_t1 ))s ($_pcg_hits of $PCG_PARTS_USED partitions from the partition cache); ThinLTO link $(( $(date +%s) - _pcg_t2 ))s."
     exit "$_pcg_rc"
@@ -1508,9 +1592,10 @@ unit_link() {
     _rtd="$ROOT/runtime"
     rm -f runtime-src
     ln -s "$ROOT/runtime" runtime-src 2>/dev/null && [ -f runtime-src/medaka_rt.c ] && _rtd=runtime-src
+    rt_objects "$_uopt" "$_rtd" "$_uerr" || exit 1
     # $PCG_LTO_LDFLAGS and the GC flag vars are deliberately unquoted word lists.
     "$CC" -pthread "$_uopt" -flto=thin $PCG_LTO_LDFLAGS "$@" $GC_SECTION_CFLAGS $GC_CFLAGS \
-          @objs entry.ll.o "$_rtd/medaka_rt.c" "$_rtd"/vm/*.c "$_rtd/medaka_process.c" "$_rtd/medaka_stdio.c" $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$_uout" 2>>"$_uerr"
+          @objs entry.ll.o @rtobjs $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$_uout" 2>>"$_uerr"
     _urc=$?
     echo "  codegen: $PCG_PARTS_USED units and the entry; $(wc -l < tohash | tr -d ' ') lowered, $(( $(wc -l < todo | tr -d ' ') / 2 )) compiled, the entry $PCG_LAST, in $(( _ut1 - _ut0 ))s; ThinLTO link $(( $(date +%s) - _ut1 ))s."
     exit "$_urc"

@@ -1,0 +1,3 @@
+  18.4   codegen: 453 units and the entry; 0 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 6s.
+  18.8 BUILT <tree>/medaka
+old (dirty tree) == new: byte-identical

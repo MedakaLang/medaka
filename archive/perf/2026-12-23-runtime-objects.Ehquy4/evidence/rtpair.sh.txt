@@ -1,0 +1,29 @@
+#!/bin/sh
+# rtpair.sh <label>: relink the unedited tree (unit build, warm stores, build cache off) with the build script
+# of HEAD and with the one that takes the C runtime as cached objects; compare the binaries byte for byte.
+R=<tree>
+S=<scratch>
+L=$S/rtpair.$1; rm -rf $L; mkdir -p $L
+run() {
+  label=$1
+  rm -f "$R/.medaka.srcstamp"
+  /usr/bin/time -f "%e wall %U user %S sys" -o "$L/$label.time" env MEDAKA_BUILD_CACHE_DIR= MEDAKA_BUILD_UNITS=1 MEDAKA_STORE_CUTOFF=1 python3 -I $S/tsrun.py systemd-run --user --scope -q -p MemoryMax=20G -p MemorySwapMax=0 sh /var/tmp/medaka-build-slots/run.sh make -C "$R" medaka > "$L/$label.log" 2>&1
+  printf '%s: ' "$label"; cat "$L/$label.time"
+  grep "thinlto-mod-auto-hot codegen\|codegen:\|link done\|BUILT\|FAIL\|rror" "$L/$label.log" | cut -c1-150
+  cp "$R/medaka" "$L/medaka.$label"
+}
+( cd "$R" && git diff --quiet -- ':(glob)compiler/**/*.mdk' ':(glob)stdlib/**/*.mdk' ) || { echo "tree has source edits"; exit 1; }
+uptime | sed 's/.*load/load/'
+( cd "$R" && git checkout -q test/build_native_medaka.sh )
+run old1
+run old2
+cp $S/build_native_medaka.rtobj.sh "$R/test/build_native_medaka.sh"
+run new1
+run new2
+run new3
+cmp "$L/medaka.old1" "$L/medaka.old2" && echo "old1 == old2"
+cmp "$L/medaka.old2" "$L/medaka.new1" && echo "old == new (objects compiled)"
+cmp "$L/medaka.new1" "$L/medaka.new2" && echo "new1 == new2 (objects from the cache)"
+cmp "$L/medaka.new2" "$L/medaka.new3" && echo "new2 == new3"
+uptime | sed 's/.*load/load/'
+( cd "$R" && git status --short | head -5 )

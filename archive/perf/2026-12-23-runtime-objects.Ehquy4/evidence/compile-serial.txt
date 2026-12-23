@@ -1,0 +1,13 @@
+# clang -pthread -O2 -flto=thin -DMDK_LTO_IMPORT_HOT -ffunction-sections -fdata-sections -I runtime/bdwgc/prefix/include -c <file>
+# one file after another, load average 18; seconds
+1.241 runtime/medaka_rt.c
+0.487 runtime/vm/link.c
+0.232 runtime/vm/externs.c
+0.195 runtime/vm/interp.c
+0.188 runtime/medaka_process.c
+0.104 runtime/vm/exports.c
+0.104 runtime/vm/number.c
+0.099 runtime/vm/enter.c
+(13 more files below 0.1 s each)
+all 21 files, one after another: 3.50 s
+the same with -E -P (preprocess only): 0.85 s
