@@ -251,9 +251,22 @@ projectMember key result =
     project :: _ => optionOr JNull (get key project)
     [] => JNull
 
-test "a call out of time makes the checks its file needs, counts the others, and goes on later" =
+-- `lib` with a test and a program whose `main` gives a value, which a check of the
+-- program judges.
+valueFiles : List (String, String)
+valueFiles = [
+  ("medaka.toml", "[project]\nname = \"values\"\n"),
+  ("lib.mdk", "export size : String\nsize = \"\"\n"),
+  ("main.mdk", "import lib.{size}\n\nmain = size\n"),
+  (
+    "lib_test.mdk",
+    "import lib.{size}\nimport test.{expectEqual}\n\ntest \"a size\" = expectEqual \"\" size\n",
+  ),
+]
+
+test "the dependents are checked in one load, and a program whose `main` gives a value on its own while there is time" =
   let result = withTempDir "medaka-check-" (dir =>
-    if all isOk (map (writeIn dir) dependentFiles) then
+    if all isOk (map (writeIn dir) valueFiles) then
       let session = newSession ()
       let ask more =
         checkedIn
@@ -262,15 +275,74 @@ test "a call out of time makes the checks its file needs, counts the others, and
             ++ more)
       let short = ask [("seconds", JInt 0)]
       let whole = ask []
+      [
+        (
+          "out of time, the one load is made and the program is named",
+          expectEqual
+            (JInt 1, JInt 2, jArray [JString "\{dir}/main.mdk"], JInt 0)
+            (
+              projectMember "checksMade" short,
+              projectMember "checkedTogether" short,
+              projectMember "asModulesOnly" short,
+              projectMember "checksLeft" short,
+            ),
+        ),
+        (
+          "which the text says, with every dependent checked",
+          expectEach [
+            (
+              "the count",
+              expectTrue
+                (contains
+                  "Checked 1 file and the 2 files that depend on it"
+                  (textOf short)),
+            ),
+            (
+              "the program",
+              expectTrue
+                (contains
+                  "These programs were checked as modules only, so whether what their `main` gives can be shown was not judged (the same call goes on from here): \{dir}/main.mdk"
+                  (textOf short)),
+            ),
+          ],
+        ),
+        (
+          "with time, the program is checked too",
+          expectEqual
+            (JInt 2, jArray [], False)
+            (
+              projectMember "checksMade" whole,
+              projectMember "asModulesOnly" whole,
+              contains "as modules only" (textOf whole),
+            ),
+        ),
+      ]
+    else
+      [("setup", fail "cannot write the project")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the project's directory"
+
+test "a call out of time makes the checks its file needs, counts the others, and goes on later" =
+  let result = withTempDir "medaka-check-" (dir =>
+    if all isOk (map (writeIn dir) files) then
+      let session = newSession ()
+      let ask more =
+        checkedIn
+          session
+          ([("file", JString "\{dir}/shared.mdk"), ("dependents", JBool True)]
+            ++ more)
+      let short = ask [("seconds", JInt 0)]
+      let whole = ask []
       let again = ask [("seconds", JInt 0)]
       let bound = checked [
-        ("file", JString "\{dir}/lib.mdk"),
+        ("file", JString "\{dir}/shared.mdk"),
         ("dependents", JBool True),
         ("limit", JInt 1),
       ]
       [
         (
-          "the file's own test is checked, and the program is not",
+          "one program is checked, and the other is not",
           expectEqual
             (JInt 1, JInt 1, JInt 0)
             (
@@ -293,7 +365,7 @@ test "a call out of time makes the checks its file needs, counts the others, and
               "the file",
               expectTrue
                 (contains
-                  "NOT checked (that takes 1 more check of a program; this call made 1 and started no other after 0 s, and the same call goes on from here while no file changes): \{dir}/main.mdk"
+                  "NOT checked (that takes 1 more check of a program; this call made 1 and started no other after 0 s, and the same call goes on from here while no file changes): \{dir}/b/main.mdk"
                   (textOf short)),
             ),
           ],
@@ -319,7 +391,7 @@ test "a call out of time makes the checks its file needs, counts the others, and
           "a bound on files says what would lift it",
           expectTrue
             (contains
-              "NOT checked (that takes 1 more check of a program; this call made 1, and a larger `limit` makes more): \{dir}/main.mdk"
+              "NOT checked (that takes 1 more check of a program; this call made 1, and a larger `limit` makes more): \{dir}/b/main.mdk"
               (textOf bound)),
         ),
       ]
