@@ -532,9 +532,8 @@ fi
 # Before the multicall it was one medaka build + clang per oracle, which on a 2-core
 # CI runner took 18+ minutes.
 #
-# But no gate needs every oracle. A gate names its oracle as `test/bin/<name>`, so
-# the set is derivable from the gate scripts themselves — no hand-maintained mapping
-# to drift. In CI the `oracles` job builds the multicall once and a row downloads it
+# But no gate needs every oracle. A gate names its oracle as `test/bin/<name>`, or in its
+# registry row's `oracles`, so the set is derived from those two (`_gate_oracles` below). In CI the `oracles` job builds the multicall once and a row downloads it
 # (ORACLE_MULTICALL_PROVIDED=1), so a row builds only the single-build oracles its
 # gates read. A local `--for` builds the whole multicall plus those singles, because
 # the multicall is one binary and not divisible. `test/preflight.sh` uses the same
@@ -625,10 +624,21 @@ if [ "${1:-}" = "--for" ]; then
     echo "  list every gate name a pattern resolves to (builds nothing): $0 --for --list '<pattern>' ..." >&2
     exit 1
   fi
+  # The oracles one gate reads: the `test/bin/<name>` paths in its text, plus its registry
+  # row's `oracles`. The row covers a gate that reaches a probe through a helper and so
+  # never spells the path. `medaka gate` selects from the same union.
+  _oracle_table="$(_oracle_rows)"
+  _gate_oracles() {
+    {
+      grep -ohE 'test/bin/[a-z_0-9]+' "$1" 2>/dev/null | sed 's|test/bin/||'
+      printf '%s\n' "$_oracle_table" |
+        awk -v r="${1#"$ROOT"/}" '$1 == r { for (i = 2; i <= NF; i++) print $i }'
+    } | sort -u
+  }
   _sel=""
   _foreign=""
   for _g in $_gates; do
-    for _o in $(grep -ohE 'test/bin/[a-z_0-9]+' "$_g" 2>/dev/null | sed 's|test/bin/||' | sort -u); do
+    for _o in $(_gate_oracles "$_g"); do
       # only accept names that are real entries — a gate may mention a path we
       # don't build, and silently "building" a non-entry would be a lie.
       case " $ENTRIES " in
