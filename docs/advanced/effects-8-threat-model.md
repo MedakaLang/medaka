@@ -68,6 +68,13 @@ the link are refused with `ENOTCAPABLE` while it runs. The programs a policy
 grants bound the run the same way: under `Exec "tools/*"`, a program reached
 through a link in `tools/` that leads out of it does not start.
 
+Some grants look like a bound and are not one. `medaka run --policy` prints a
+warning, and runs the program all the same, when the policy's elements grant
+writing a file that its `Exec` elements grant starting, when they grant
+writing the policy file or the program's source, and when a `Net` element is a
+host pattern. "Allowed on purpose" below says why each matters. A label
+granted whole, such as `FileWrite = true`, gets no warning: it claims no bound.
+
 A built binary takes no policy. Check its source before you build it:
 [`medaka check-policy`](effects-3-labels.md#checking-a-policy) compares a
 program's row with the effects you allow, and `medaka build --target` compares

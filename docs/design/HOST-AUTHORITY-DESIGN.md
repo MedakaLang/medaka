@@ -137,6 +137,15 @@ say when a grant is not a bound.
   admits other domains);
 - a bare `FileWrite` on Linux (it reaches files that are processes).
 
+Built so far: `run --policy` warns on three of these, where the policy's
+elements grant a file to both `FileWrite` and `Exec`, grant writing the policy
+file or the program's source, or grant a `Net` host pattern
+(`policyRemarks`, `compiler/tools/run_policy.mdk`). A label granted whole is
+not remarked on at a run: the warning would print on every run of a program
+whose path comes from its arguments, and nothing in the policy could answer
+it. The whole grants, `FFI` and `FileLink` belong in what `manifest` and
+`check-policy` print for a reviewer, which is not built.
+
 ## 4. What each measure closes
 
 | | Today | The statement | Rule 1 | Rule 2 |
