@@ -1,0 +1,4 @@
+hundredOver : Num a => a -> a
+hundredOver n =
+  100 / n
+main = println (map hundredOver [1, 0])

@@ -26,6 +26,7 @@ import ir.core_ir.{
   CTBranch(..),
   CTree(..),
   DeclFacts(..),
+  intNumTestName,
   runtimeBoundHeads,
   siteSentinelName,
 }
@@ -55,8 +56,9 @@ lintProgram (CProgram binds ctors _ impls _ facts) =
 
 -- Names a program reads without declaring them: the runtime-owned constructors
 -- (a program lowered without the prelude, as the typed emitter entries do, never
--- declares `Lt` or `True`), the trap-site sentinel a native lowering packs, and
--- the heads the checker wraps around a declared bound.
+-- declares `Lt` or `True`), the trap-site sentinel a native lowering packs, the
+-- test for `Num Int`'s dictionary, and the heads the checker wraps around a
+-- declared bound.
 builtinCtors : List String
 builtinCtors =
   filterMap
@@ -64,7 +66,7 @@ builtinCtors =
       (flatMap runtimeRoster [
         RuntimeList, RuntimeOption, RuntimeResult, RuntimeOrdering, RuntimeBool
       ])
-    ++ [siteSentinelName]
+    ++ [siteSentinelName, intNumTestName]
     ++ map fst runtimeBoundHeads
 
 lintBind : OrdMap Unit -> CBind -> List String
