@@ -33,7 +33,7 @@ import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 import driver.loader.{loadedSourceDigest, loadedSourceOf}
 import driver.prelude_write.{writeAllAtomically}
 import frontend.ast.{BinderId(..), Decl(..), Loc(..), noDeclLoc}
-import frontend.decl_heads.{observedDecls}
+import frontend.observed_decls.{observedDecls}
 import frontend.desugar.{freshBinderId}
 import frontend.visibility.{useModuleIds}
 import ir.core_ir.{
@@ -430,7 +430,7 @@ unitKey run state mid decls = match run.runStore
 -- The digest of everything a unit that sees the unit [mid] is lowered from:
 -- its rows and its emitter facts as the store holds them, the ids the program
 -- gives its types and its file, and its declarations as another module reads
--- them (`frontend.decl_heads.observedDecls`).
+-- them (`frontend.observed_decls.observedDecls`).
 interfaceDigest : UnitRun -> String -> List Decl -> String -> String -> String
 interfaceDigest run mid decls rowsText factsText =
   sha256Hex

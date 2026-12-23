@@ -18,7 +18,7 @@ import frontend.visibility.{useModuleIds}
 import types.effect_rows.{Atom}
 import types.module_interface.{
   FileKey(..), ModuleKey(..), ModuleInterface(..), ModuleTrees(..),
-  fileKeysFromDigests, fileKeyText, moduleInterfaceIdentity, moduleSourceKey,
+  fileKeysFromDigests, moduleInterfaceIdentity, moduleSourceKey,
   seedModuleInterfaces, forgetModuleInterfaces, moduleKeyText
 }
 import types.module_interface_sexp.{
@@ -42,7 +42,8 @@ import frontend.parser.{parseLocatedResult}
 import types.tc_types.{DriveInputs(..)}
 import types.invocation_basis.{captureModulesOf}
 import types.serve_policy.{fileServable, headedModules, ServedLibraries(..)}
-import frontend.decl_heads.{declHeads, observedDecls}
+import frontend.decl_heads.{declHeads}
+import frontend.observed_decls.{observedDecls}
 import driver.main_autoprint.{isDriverPin}
 import types.publish.{TcDiag}
 import support.sexp_value.{SExp(..), parseSExp, renderSExp}
@@ -999,7 +1000,7 @@ seedModules source keyed =
 -- case.  Returns the seeded identities and each candidate with its key.  Without
 -- a held prelude nothing is seeded.  With [cutoff] a module's key holds, for each
 -- import, a digest of the declarations its importers read
--- (`frontend.decl_heads.observedDecls`, and the same of its own imports) in place
+-- (`frontend.observed_decls.observedDecls`, and the same of its own imports) in place
 -- of a digest of its source, so a change to an import that no importer observes
 -- leaves the module's files where they are found.  Whether they are served is
 -- decided by identity: the file beside them (`observedPath`) holds the identity
