@@ -4907,10 +4907,13 @@ static long long mdk_err_gai(int gai) {
 /* A name holding a NUL (a path, a host, a program, an argument, a variable)
  * is one string to the checker, which judged the whole of it, and another to
  * the system call, which stops at the NUL.  So every extern that hands the host
- * a name refuses one holding a NUL before it judges a grant or makes the call. */
+ * a name refuses one holding a NUL before it judges a grant or makes the call,
+ * and the performed log says that the call it last named was refused. */
 static int mdk_name_has_nul(long long name) {
   long long length = ((const long long *)name)[1];
-  return length < 0 || memchr((const char *)name + 24, 0, (size_t)length) != NULL;
+  if (length >= 0 && !memchr((const char *)name + 24, 0, (size_t)length)) return 0;
+  mdk_performed_line("refused\n", 8);
+  return 1;
 }
 
 #define MDK_CONFINE(path, grant, entry, write)                       \

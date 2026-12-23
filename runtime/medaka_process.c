@@ -206,12 +206,16 @@ static const char *measure_inputs(long long program, long long argv, long long c
   }
   size->bytes = used; return NULL;
 }
-/* A copy of the string, or NULL with *why set to the reason there is none. */
+/* A copy of the string, or NULL with *why set to the reason there is none.  The
+   performed log says that a call given a NUL was refused. */
 static char *copy_or_why(long long word, const char **why) {
   errno = 0;
   char *copy = copy_string(word);
-  if (!copy) *why = errno == EINVAL ? refused_nul : refused_memory;
-  return copy;
+  if (copy) return copy;
+  int nul = errno == EINVAL;
+  if (nul) mdk_performed_line("refused\n", 8);
+  *why = nul ? refused_nul : refused_memory;
+  return NULL;
 }
 /* NULL when the spec is filled, otherwise why the options are refused. */
 static const char *fill_spec(MdkSpawnSpec *s, long long program, long long argv,
