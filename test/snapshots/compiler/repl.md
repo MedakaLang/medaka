@@ -1,5 +1,5 @@
 # META
-source_lines=678
+source_lines=681
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted Medaka REPL (Stage 4, Phase B.9)
@@ -320,7 +320,10 @@ judgeReplProject stdlibDir =
       bestEffort
         "the package graph judged the manifest above"
         (carryManifestProfile stdlibDir replEntry)
-      Ok (entryTrust (joinPath (canonicalOrSelf ".") "repl") stdlibDir)
+      let trust = entryTrust (joinPath (canonicalOrSelf ".") "repl") stdlibDir
+      Ok (match trust.etClass
+        TrustNoProject => { trust | etClass = TrustWorkingDirectory }
+        _ => trust)
 
 -- What an input comes to: its errors, or none with the schemes of the session's
 -- own names and the values the session sees.
@@ -754,7 +757,7 @@ printInputError declError exprError =
 (DTypeSig false "replEntry" (TyCon "String"))
 (DFunDef false "replEntry" () (ELit (LString "./repl")))
 (DTypeSig true "judgeReplProject" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "EntryTrust")))))
-(DFunDef false "judgeReplProject" ((PVar "stdlibDir")) (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "replEntry")) (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "replEntry"))) (arm (PCon "Some" (PVar "le")) () (EApp (EVar "Err") (EApp (EApp (EApp (EApp (EVar "loadErrorText") (EApp (EVar "Some") (EVar "stdlibDir"))) (ELit (LString ""))) (EVar "replEntry")) (EVar "le")))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the package graph judged the manifest above"))) (EApp (EApp (EVar "carryManifestProfile") (EVar "stdlibDir")) (EVar "replEntry")))) (DoExpr (EApp (EVar "Ok") (EApp (EApp (EVar "entryTrust") (EApp (EApp (EVar "joinPath") (EApp (EVar "canonicalOrSelf") (ELit (LString ".")))) (ELit (LString "repl")))) (EVar "stdlibDir"))))))))
+(DFunDef false "judgeReplProject" ((PVar "stdlibDir")) (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "replEntry")) (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "replEntry"))) (arm (PCon "Some" (PVar "le")) () (EApp (EVar "Err") (EApp (EApp (EApp (EApp (EVar "loadErrorText") (EApp (EVar "Some") (EVar "stdlibDir"))) (ELit (LString ""))) (EVar "replEntry")) (EVar "le")))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the package graph judged the manifest above"))) (EApp (EApp (EVar "carryManifestProfile") (EVar "stdlibDir")) (EVar "replEntry")))) (DoLet false false (PVar "trust") (EApp (EApp (EVar "entryTrust") (EApp (EApp (EVar "joinPath") (EApp (EVar "canonicalOrSelf") (ELit (LString ".")))) (ELit (LString "repl")))) (EVar "stdlibDir"))) (DoExpr (EApp (EVar "Ok") (EMatch (EFieldAccess (EVar "trust") "etClass") (arm (PCon "TrustNoProject") () (ERecordUpdate (EVar "trust") ((fa "etClass" (EVar "TrustWorkingDirectory"))))) (arm PWild () (EVar "trust")))))))))
 (DTypeAlias false "PipelineResult" () (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyRow ("IO") None))))))
 (DTypeSig false "runPipeline" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyCon "PipelineResult")))))
 (DFunDef false "runPipeline" ((PVar "src") (PVar "newDecls")) (EBlock (DoLet false false (PVar "session") (EUnOp "!" (EVar "sessionRef"))) (DoLet false false (PVar "inputs") (EBinOp "++" (EUnOp "!" (EVar "accumulatedRef")) (EListLit (ETuple (EVar "src") (EVar "newDecls"))))) (DoExpr (EMatch (EApp (EApp (EVar "sessionImports") (EVar "session")) (EVar "inputs")) (arm (PCon "Err" (PVar "msg")) () (ETuple (EListLit (EVar "msg")) (EListLit) (EListLit))) (arm (PCon "Ok" (PVar "imported")) () (EApp (EApp (EApp (EVar "runSession") (EVar "session")) (EVar "imported")) (EApp (EVar "desugar") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "inputs")))))))))
@@ -906,7 +909,7 @@ printInputError declError exprError =
 (DTypeSig false "replEntry" (TyCon "String"))
 (DFunDef false "replEntry" () (ELit (LString "./repl")))
 (DTypeSig true "judgeReplProject" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "EntryTrust")))))
-(DFunDef false "judgeReplProject" ((PVar "stdlibDir")) (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "replEntry")) (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "replEntry"))) (arm (PCon "Some" (PVar "le")) () (EApp (EVar "Err") (EApp (EApp (EApp (EApp (EVar "loadErrorText") (EApp (EVar "Some") (EVar "stdlibDir"))) (ELit (LString ""))) (EVar "replEntry")) (EVar "le")))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the package graph judged the manifest above"))) (EApp (EApp (EVar "carryManifestProfile") (EVar "stdlibDir")) (EVar "replEntry")))) (DoExpr (EApp (EVar "Ok") (EApp (EApp (EVar "entryTrust") (EApp (EApp (EVar "joinPath") (EApp (EVar "canonicalOrSelf") (ELit (LString ".")))) (ELit (LString "repl")))) (EVar "stdlibDir"))))))))
+(DFunDef false "judgeReplProject" ((PVar "stdlibDir")) (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "replEntry")) (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "replEntry"))) (arm (PCon "Some" (PVar "le")) () (EApp (EVar "Err") (EApp (EApp (EApp (EApp (EVar "loadErrorText") (EApp (EVar "Some") (EVar "stdlibDir"))) (ELit (LString ""))) (EVar "replEntry")) (EVar "le")))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the package graph judged the manifest above"))) (EApp (EApp (EVar "carryManifestProfile") (EVar "stdlibDir")) (EVar "replEntry")))) (DoLet false false (PVar "trust") (EApp (EApp (EVar "entryTrust") (EApp (EApp (EVar "joinPath") (EApp (EVar "canonicalOrSelf") (ELit (LString ".")))) (ELit (LString "repl")))) (EVar "stdlibDir"))) (DoExpr (EApp (EVar "Ok") (EMatch (EFieldAccess (EVar "trust") "etClass") (arm (PCon "TrustNoProject") () (ERecordUpdate (EVar "trust") ((fa "etClass" (EVar "TrustWorkingDirectory"))))) (arm PWild () (EVar "trust")))))))))
 (DTypeAlias false "PipelineResult" () (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyRow ("IO") None))))))
 (DTypeSig false "runPipeline" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyCon "PipelineResult")))))
 (DFunDef false "runPipeline" ((PVar "src") (PVar "newDecls")) (EBlock (DoLet false false (PVar "session") (EUnOp "!" (EVar "sessionRef"))) (DoLet false false (PVar "inputs") (EBinOp "++" (EUnOp "!" (EVar "accumulatedRef")) (EListLit (ETuple (EVar "src") (EVar "newDecls"))))) (DoExpr (EMatch (EApp (EApp (EVar "sessionImports") (EVar "session")) (EVar "inputs")) (arm (PCon "Err" (PVar "msg")) () (ETuple (EListLit (EVar "msg")) (EListLit) (EListLit))) (arm (PCon "Ok" (PVar "imported")) () (EApp (EApp (EApp (EVar "runSession") (EVar "session")) (EVar "imported")) (EApp (EVar "desugar") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "inputs")))))))))

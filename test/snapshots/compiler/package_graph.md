@@ -1,5 +1,5 @@
 # META
-source_lines=2118
+source_lines=2122
 stages=DESUGAR,MARK
 # SOURCE
 -- The packages of one load and what each may import.
@@ -74,7 +74,9 @@ import support.manifest.{
   tryReadManifestAt,
   withoutBom,
 }
-import support.util.{joinWith, reverseL, splitNl, startsWith, sortUniqS}
+import support.util.{
+  joinWith, reverseL, splitNl, splitOnChar, startsWith, sortUniqS
+}
 import toml.{TomlValue(..)}
 import driver.manifest_keys.{
   KeyFault(..), packageKeyFaults, packageNameOf, rootKeyFaults
@@ -938,7 +940,8 @@ rawValAfterEq line = match stringIndexOf "=" line
   None => ""
 
 -- A manifest path joined onto its manifest's directory [root].  An absolute
--- path is kept; `..` is left for the operating system to resolve.
+-- path is kept.  A `.` segment names no directory and is dropped, so a message
+-- spells the joined path one way; `..` is left for the operating system to resolve.
 -- `rule-stdlib-reimpl` matches on the declared signature alone, which
 -- `path.joinPath` shares; that one appends an absolute [p] under [root].
 export
@@ -947,10 +950,11 @@ joinPathL : String -> String -> String
 joinPathL root p =
   if startsWith "/" p then
     p
-  else if root == "" then
-    p
   else
-    stringConcat [root, "/", p]
+    let start = if root == "" then [] else [root]
+    match start ++ filter (/= ".") (splitOnChar '/' p)
+      [] => "."
+      steps => joinWith "/" steps
 
 -- ── faults ───────────────────────────────────────────────────────────────────
 
@@ -2130,7 +2134,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseAlias ("char") "Char"))
 (DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "Opener" false) (mem "controlIn" false) (mem "isDependenciesSection" false) (mem "lineKey" false) (mem "manifestThere" false) (mem "readManifestAt" false) (mem "readManifestText" false) (mem "tryReadManifestAt" false) (mem "withoutBom" false))))
-(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "reverseL" false) (mem "splitNl" false) (mem "startsWith" false) (mem "sortUniqS" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "reverseL" false) (mem "splitNl" false) (mem "splitOnChar" false) (mem "startsWith" false) (mem "sortUniqS" false))))
 (DUse false (UseGroup ("toml") ((mem "TomlValue" true))))
 (DUse false (UseGroup ("driver" "manifest_keys") ((mem "KeyFault" true) (mem "packageKeyFaults" false) (mem "packageNameOf" false) (mem "rootKeyFaults" false))))
 (DData Public "DepLine" () ((variant "DepLine" (ConNamed (field "dlManifest" (TyCon "String")) (field "dlLine" (TyCon "Int")) (field "dlName" (TyCon "String")) (field "dlPath" (TyCon "String")) (field "dlSource" (TyCon "DepSource")) (field "dlRoot" (TyCon "String"))))) ())
@@ -2317,7 +2321,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "rawValAfterEq" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "rawValAfterEq" ((PVar "line")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "="))) (EVar "line")) (arm (PCon "Some" (PVar "i")) () (EApp (EVar "Str.trimAscii") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "line"))) (EVar "line")))) (arm (PCon "None") () (ELit (LString "")))))
 (DTypeSig true "joinPathL" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "joinPathL" ((PVar "root") (PVar "p")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p")) (EVar "p") (EIf (EBinOp "==" (EVar "root") (ELit (LString ""))) (EVar "p") (EApp (EVar "stringConcat") (EListLit (EVar "root") (ELit (LString "/")) (EVar "p"))))))
+(DFunDef false "joinPathL" ((PVar "root") (PVar "p")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p")) (EVar "p") (EBlock (DoLet false false (PVar "start") (EIf (EBinOp "==" (EVar "root") (ELit (LString ""))) (EListLit) (EListLit (EVar "root")))) (DoExpr (EMatch (EBinOp "++" (EVar "start") (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "."))))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "p")))) (arm (PList) () (ELit (LString "."))) (arm (PVar "steps") () (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EVar "steps"))))))))
 (DData Public "ShadowOwner" () ((variant "DeclaringPackage" (ConPos)) (variant "RootPackage" (ConPos)) (variant "StdlibPackage" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "ShadowOwner")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "DeclaringPackage") (PCon "DeclaringPackage")) () (EVar "True")) (arm (PTuple (PCon "RootPackage") (PCon "RootPackage")) () (EVar "True")) (arm (PTuple (PCon "StdlibPackage") (PCon "StdlibPackage")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "ShadowOwner")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "DeclaringPackage") () (ELit (LString "DeclaringPackage"))) (arm (PCon "RootPackage") () (ELit (LString "RootPackage"))) (arm (PCon "StdlibPackage") () (ELit (LString "StdlibPackage")))))))
@@ -2553,7 +2557,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DUse false (UseAlias ("string") "Str"))
 (DUse false (UseAlias ("char") "Char"))
 (DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "Opener" false) (mem "controlIn" false) (mem "isDependenciesSection" false) (mem "lineKey" false) (mem "manifestThere" false) (mem "readManifestAt" false) (mem "readManifestText" false) (mem "tryReadManifestAt" false) (mem "withoutBom" false))))
-(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "reverseL" false) (mem "splitNl" false) (mem "startsWith" false) (mem "sortUniqS" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "reverseL" false) (mem "splitNl" false) (mem "splitOnChar" false) (mem "startsWith" false) (mem "sortUniqS" false))))
 (DUse false (UseGroup ("toml") ((mem "TomlValue" true))))
 (DUse false (UseGroup ("driver" "manifest_keys") ((mem "KeyFault" true) (mem "packageKeyFaults" false) (mem "packageNameOf" false) (mem "rootKeyFaults" false))))
 (DData Public "DepLine" () ((variant "DepLine" (ConNamed (field "dlManifest" (TyCon "String")) (field "dlLine" (TyCon "Int")) (field "dlName" (TyCon "String")) (field "dlPath" (TyCon "String")) (field "dlSource" (TyCon "DepSource")) (field "dlRoot" (TyCon "String"))))) ())
@@ -2740,7 +2744,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "rawValAfterEq" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "rawValAfterEq" ((PVar "line")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "="))) (EVar "line")) (arm (PCon "Some" (PVar "i")) () (EApp (EVar "Str.trimAscii") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "line"))) (EVar "line")))) (arm (PCon "None") () (ELit (LString "")))))
 (DTypeSig true "joinPathL" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "joinPathL" ((PVar "root") (PVar "p")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p")) (EVar "p") (EIf (EBinOp "==" (EVar "root") (ELit (LString ""))) (EVar "p") (EApp (EVar "stringConcat") (EListLit (EVar "root") (ELit (LString "/")) (EVar "p"))))))
+(DFunDef false "joinPathL" ((PVar "root") (PVar "p")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p")) (EVar "p") (EBlock (DoLet false false (PVar "start") (EIf (EBinOp "==" (EVar "root") (ELit (LString ""))) (EListLit) (EListLit (EVar "root")))) (DoExpr (EMatch (EBinOp "++" (EVar "start") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "."))))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "p")))) (arm (PList) () (ELit (LString "."))) (arm (PVar "steps") () (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EVar "steps"))))))))
 (DData Public "ShadowOwner" () ((variant "DeclaringPackage" (ConPos)) (variant "RootPackage" (ConPos)) (variant "StdlibPackage" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "ShadowOwner")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "DeclaringPackage") (PCon "DeclaringPackage")) () (EVar "True")) (arm (PTuple (PCon "RootPackage") (PCon "RootPackage")) () (EVar "True")) (arm (PTuple (PCon "StdlibPackage") (PCon "StdlibPackage")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "ShadowOwner")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "DeclaringPackage") () (ELit (LString "DeclaringPackage"))) (arm (PCon "RootPackage") () (ELit (LString "RootPackage"))) (arm (PCon "StdlibPackage") () (ELit (LString "StdlibPackage")))))))

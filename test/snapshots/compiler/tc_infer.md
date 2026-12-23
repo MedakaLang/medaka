@@ -1,5 +1,5 @@
 # META
-source_lines=3477
+source_lines=3461
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer: the expression inference recursion (variables, application, lambda, let and rec-let,
@@ -17,7 +17,7 @@ stages=DESUGAR,MARK
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_elab`, `tc_global`,
 -- `tc_stamp`, `tc_module`.
 
-import types.registry.{spLookup}
+import types.registry.{HeadKey(..), headKeyOfCon, spLookup}
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
   refBindingId,
@@ -60,6 +60,7 @@ import types.tc_mono.{
   expectedParamTypes,
   funArity,
   headMonoNode,
+  headTyconMono,
   headTyconNameMono,
   joinCellOf,
   litType,
@@ -322,6 +323,7 @@ import frontend.ast.{
   intMinLiteralMsg,
   isI64Head,
   isPreludeSpelling,
+  preludeQualified,
   isU64Head,
   letBindName,
   orElseLoc,
@@ -363,7 +365,6 @@ import map.{Map}
 import support.util.{
   allList,
   anyList,
-  contains,
   isEmptyL,
   joinWith,
   listLen,
@@ -679,7 +680,7 @@ inferStmtAt _env _ = panic "typecheck: unsupported block statement"
 -- one-token `fix` (`let _ = `) for the intentional-discard case.
 checkStmtNotDiscarded : DynCtx -> List UObligation -> Mono -> Expr -> Unit
 checkStmtNotDiscarded dyn stmtObls t e
-  | isExemptInPlaceSetIndex t e = ()
+  | isInPlaceIndexAssign t e = ()
   | otherwise = match normalize t
     TCon "Unit" _ => ()
     TVar cell => match !cell
@@ -695,64 +696,43 @@ checkStmtNotDiscarded dyn stmtObls t e
     nt => pushDiscardedValueError dyn.dcModule nt e
 
 -- `a[i] := v` desugars to `setIndex a i v` (`rewriteAssignIndex`, desugar.mdk), and
--- `IndexMut.setIndex : c -> k -> v -> c` (core.mdk) returns the container BY
--- INTERFACE CONTRACT so a caller can chain — but every current impl (`Array`,
--- `Vector` in vector.mdk) mutates in place and returns the SAME value, so the
--- bare-statement idiom `arr[i] := v` (real code: sqlite/lib/dbwriter.mdk,
--- gzip/lib/{huffman,inflate}.mdk) never actually loses anything by discarding it.
---
--- NOT exempted by callee name alone: `setIndex` is not a reserved word and
--- method names are not globally unique — a user's OWN unrelated
--- binding named `setIndex` (e.g. `setIndex : HashMap -> String -> Int -> Bool`,
--- an existed-already probe) would silently dodge the discard check too, which
--- is exactly the bug this check exists to catch. `isExemptInPlaceSetIndex`
--- therefore also requires the DISCARDED VALUE's own head type constructor to be
--- one of the two real in-place `IndexMut` impls (`Array`/`Vector`) — since
--- `setIndex : c -> k -> v -> c`, that head IS the receiver's head, so this reads
--- the receiver's type off the statement's own already-inferred `t` for free,
--- no separate route/interface lookup needed. A future persistent-container
--- `IndexMut` impl (`setIndex` returning a NEW value) would need EXCLUDING from
--- `exemptInPlaceIndexMutHeads`, not just narrowing further.
--- `setIndex` is an `IndexMut` interface method, so which node shape this walk
--- is handed depends on the driver: this file has two output selections of the one
--- graph driver, `driveGraphK` (`checkModulesDiagsChain`'s `None` arm, for `check`, vs
--- `elaborateModules` for `build`/`run`; see harden-typechecker skill).  Both run the dict pre-pass
--- (#2705), which rewrites the call to
--- `EMethodAt "setIndex" …` BEFORE this check runs; before that only the
--- elaborate driver marked, and a bare-`EVar` node reached here under `check` —
--- reproduced: `medaka check` on
--- sqlite/lib/dbwriter.mdk was clean while `medaka build` rejected the same
--- file, because `stmtCalleeName` didn't yet cover `EMethodAt`/`EDictAt`. So it
--- must cover the stamped forms alongside the bare ones, where `appSpineName`
--- (this file's other spine-name walk, used elsewhere) covers neither.
-stmtCalleeName : Expr -> Option String
-stmtCalleeName (ELoc _ e) = stmtCalleeName e
-stmtCalleeName (EDoOrigin _ e) = stmtCalleeName e
-stmtCalleeName (EAnnot e _) = stmtCalleeName e
-stmtCalleeName (EApp f _) = stmtCalleeName f
-stmtCalleeName (EVar n) = Some n
-stmtCalleeName (ERef n _) = Some n
-stmtCalleeName (EVarAt n _) = Some n
-stmtCalleeName (EMethodRef n) = Some n
-stmtCalleeName (EMethodAt n _ _) = Some n
-stmtCalleeName (EDictAt n _ _) = Some n
-stmtCalleeName _ = None
+-- `IndexMut.setIndex : c -> k -> v -> c` (core.mdk) returns the container.  The
+-- impls for `Array` and for the stdlib's `Vector` update their argument in place and
+-- return it, so a statement may drop the result.  Any other impl may return a new
+-- container and leave its argument alone, where dropping the result loses the update,
+-- so the exemption reads the type's identity, not its spelling: a program's own
+-- `Vector` is not the stdlib's.
+isInPlaceIndexAssign : Mono -> Expr -> Bool
+isInPlaceIndexAssign t e =
+  isSetIndexMethod e && anyList (== headTyconMono t) inPlaceIndexMutTypes
 
-exemptInPlaceIndexMutHeads : List String
-exemptInPlaceIndexMutHeads = ["Array", "Vector"]
+inPlaceIndexMutTypes : List (Option HeadKey)
+inPlaceIndexMutTypes = [
+  Some (headKeyOfCon OriginBuiltin "Array"),
+  Some (headKeyOfCon (OriginModule "vector") "Vector"),
+]
 
-isExemptInPlaceSetIndex : Mono -> Expr -> Bool
-isExemptInPlaceSetIndex t e = match headTyconNameMono t
-  Some hd =>
-    any (isPreludeSpelling "setIndex") (stmtCalleeName e)
-      && contains hd exemptInPlaceIndexMutHeads
-  None => False
+-- Whether a statement is a call of the `IndexMut` method: what `:=` on an index
+-- desugars to, or the method by its bare name.  A function of the program's own
+-- that is named `setIndex` is neither.
+isSetIndexMethod : Expr -> Bool
+isSetIndexMethod (ELoc _ e) = isSetIndexMethod e
+isSetIndexMethod (EDoOrigin _ e) = isSetIndexMethod e
+isSetIndexMethod (EAnnot e _) = isSetIndexMethod e
+isSetIndexMethod (EApp f _) = isSetIndexMethod f
+isSetIndexMethod (EMethodRef n) = isPreludeSpelling "setIndex" n
+isSetIndexMethod (EMethodAt n _ _) = isPreludeSpelling "setIndex" n
+isSetIndexMethod (EVar n) = n == preludeQualified "setIndex"
+isSetIndexMethod (ERef n _) = n == preludeQualified "setIndex"
+isSetIndexMethod (EVarAt n _) = n == preludeQualified "setIndex"
+isSetIndexMethod _ = False
 
 -- A discarded `Result` or `Option` is a positive (R26): the help names the propagation or
 -- the `bestEffort` discard, not `let _ =`, which would throw the error away unread.  A
 -- discarded `test.Expectation` is a check its test would skip, so its help names
--- `expectAll`.  None of the three carries the `let _ =` edit as a machine fix, which an
--- editor applies unread.
+-- `expectAll`.  A discarded index assignment may hold the only copy of the update, so
+-- its help names the binding.  None of the four carries the `let _ =` edit as a machine
+-- fix, which an editor applies unread.
 pushDiscardedValueError : ModuleCtx -> Mono -> Expr -> Unit
 pushDiscardedValueError mctx nt e =
   let (help, fix) = match headTyconNameMono nt
@@ -777,6 +757,10 @@ otherDiscardHelp : Mono -> Expr -> (String, Option (Loc, String))
 otherDiscardHelp nt e
   | isTestExpectation nt = (
     "a test has one expectation, its value, so this check would be skipped; combine the checks with `expectAll [...]`",
+    None,
+  )
+  | isSetIndexMethod e = (
+    "assigning to an index returns the updated `\{ppMono nt}`; bind it, as in `let updated = c[k] := v`",
     None,
   )
   | otherwise = (
@@ -3481,10 +3465,10 @@ peelOntoParams dyn (Some src) patTypes pats =
   zipBindFrom dyn patTypes (peelArrows (listLen pats) src)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "registry") ((mem "spLookup" false))))
+(DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyOfCon" false) (mem "spLookup" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "refBindingId" false) (mem "BuiltinClass" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "WrittenContext" true) (mem "DoCtx" true) (mem "DynCtx" true) (mem "EnvBinding" true) (mem "GoalKind" true) (mem "HeldFieldRead" true) (mem "JoinContext" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "SiteKind" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "ValueScheme" true) (mem "dynFor" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" false) (mem "RecordSubst" false) (mem "ScopedMember" false) (mem "SigVars" false) (mem "PredicateSlot" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "authRoots" false) (mem "authRowRoots" false) (mem "containerParamScalarArg" false) (mem "monoUnboundIds" false) (mem "containsI" false) (mem "domainIsTupleOfArity" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "expectedParamTypes" false) (mem "funArity" false) (mem "headMonoNode" false) (mem "headTyconNameMono" false) (mem "joinCellOf" false) (mem "litType" false) (mem "matchCol0Type" false) (mem "monoHasArrowInSlot" false) (mem "monoIsBool" false) (mem "monoScheme" false) (mem "peelArrows" false) (mem "peelQual" false) (mem "resultAfterArrows" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "tupleMono" false) (mem "tyVarNames" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "authRoots" false) (mem "authRowRoots" false) (mem "containerParamScalarArg" false) (mem "monoUnboundIds" false) (mem "containsI" false) (mem "domainIsTupleOfArity" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "expectedParamTypes" false) (mem "funArity" false) (mem "headMonoNode" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "joinCellOf" false) (mem "litType" false) (mem "matchCol0Type" false) (mem "monoHasArrowInSlot" false) (mem "monoIsBool" false) (mem "monoScheme" false) (mem "peelArrows" false) (mem "peelQual" false) (mem "resultAfterArrows" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "tupleMono" false) (mem "tyVarNames" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "annotationRowMsg" false) (mem "appSpineName" false) (mem "bangOnBoolHelp" false) (mem "bangOnBoolMsg" false) (mem "binderNonExhaustiveMsg" false) (mem "bindOutsideDoMsg" false) (mem "calleeSpelling" false) (mem "containerArgHint" false) (mem "containerArgMsg" false) (mem "discardedValueFix" false) (mem "discardedValueMsg" false) (mem "doBindArgHint" false) (mem "doBindArgMsg" false) (mem "thenableArgHint" false) (mem "thenableArgMsg" false) (mem "i64RangeText" false) (mem "locKey" false) (mem "nonExhaustiveMatchWarning" false) (mem "lambdaCallMeantHelp" false) (mem "lambdaWhereValueMsg" false) (mem "notAFunctionHint" false) (mem "notAFunctionMsg" false) (mem "notAFunctionMsgFor" false) (mem "overAppliedMsg" false) (mem "renderCallArgs" false) (mem "tyOfMsg" false) (mem "u64RangeText" false) (mem "unknownFieldMsg" false) (mem "unreachableAltWarning" false) (mem "unreachableArmWarning" false) (mem "wideAnnotateHelp" false) (mem "writtenDiag" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "currentScopeStore" false) (mem "dynAtIfSome" false) (mem "envAt" false) (mem "envAtIfSome" false) (mem "mctxAt" false) (mem "wMark" false) (mem "wWindow" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "extendLocalVar" false) (mem "extendLocalVars" false) (mem "funClausePair" false) (mem "lookupLocalFlag" false) (mem "lookupHeadRecord" false) (mem "lookupMethodRow" false) (mem "lookupVar" false) (mem "seedAlphaLets" false))))
@@ -3502,7 +3486,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DUse false (UseGroup ("types" "tc_groups") ((mem "GoalMarks" true) (mem "checkAnnotTooGeneral" false) (mem "checkLetGroupCycles" false) (mem "checkRecBindNonFunction" false) (mem "checkRecursiveValue" false) (mem "constraintVarArgMonos" false) (mem "constraintVarIfaceMonos" false) (mem "exprLoc" false) (mem "genBindingRestricted" false) (mem "generalizeGroup" false) (mem "isNonexpansive" false) (mem "letBindGeneralizes" false) (mem "letGroupComponents" false) (mem "localIsValue" false) (mem "deferQuantified" false) (mem "recordSchemeContext" false) (mem "registerSchemeObligations" false) (mem "residualsOf" false) (mem "schemeContext" false) (mem "sccProtectedSignatureIds" false) (mem "sigConstraintArgTys" false) (mem "sigConstraints" false))))
 (DUse false (UseGroup ("types" "tc_pat") ((mem "closeExistentialScope" false) (mem "inferPat" false) (mem "inferPats" false) (mem "openExistentialScope" false) (mem "patOpensExistentials" false) (mem "recordLetBindType" false) (mem "recordLocalBind" false) (mem "settlePatLits" false) (mem "takeOpenedExistentials" false) (mem "takePatLits" false))))
 (DUse false (UseGroup ("types" "tc_infer_records") ((mem "assignedFieldNames" false) (mem "checkMissingFields" false) (mem "checkRepeatedFields" false) (mem "fieldAssignNamePair" false) (mem "fieldReadWaits" false) (mem "fieldSelectionWellTyped" false) (mem "firstFieldName" false) (mem "inferFieldOfRecord" false) (mem "instantiateRecordPacking" false) (mem "instantiateRecordUpdate" false) (mem "recordFieldMap" false) (mem "recordFieldNames" false) (mem "receiverDeclaresField" false) (mem "recordUpdateWellTyped" false) (mem "resolveFieldRecord" false) (mem "stampedRecordHead" false) (mem "substRecordField" false) (mem "unknownRecordFresh" false) (mem "valueReadWaits" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "stripLocE" false) (mem "noDeclLoc" false) (mem "Arm" true) (mem "BinderId" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "Guard" true) (mem "Ident" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "intMinLiteralHelp" false) (mem "intMinLiteralMsg" false) (mem "isI64Head" false) (mem "isPreludeSpelling" false) (mem "isU64Head" false) (mem "letBindName" false) (mem "orElseLoc" false) (mem "taggedFixedRange" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "stripLocE" false) (mem "noDeclLoc" false) (mem "Arm" true) (mem "BinderId" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "Guard" true) (mem "Ident" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "intMinLiteralHelp" false) (mem "intMinLiteralMsg" false) (mem "isI64Head" false) (mem "isPreludeSpelling" false) (mem "preludeQualified" false) (mem "isU64Head" false) (mem "letBindName" false) (mem "orElseLoc" false) (mem "taggedFixedRange" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "collectRows" false) (mem "effrowLabels" false) (mem "joinRows" false) (mem "pureRow" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "VecObl" false) (mem "normalize" false) (mem "ppMono" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authDomainTop" false))))
@@ -3514,7 +3498,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "zipL" false) (mem "filterList" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "zipL" false) (mem "filterList" false))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "captureEffects" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "desugarPat" false) (mem "Oracle" false) (mem "oracleForPats" false) (mem "patHasRange" false) (mem "patUnreachable" false) (mem "renderWitness" false) (mem "useful" false) (mem "usefulWitness" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "exprSpanLoc" false))))
@@ -3609,27 +3593,26 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DFunDef false "inferStmtAt" ((PVar "env") (PCon "DoBind" (PVar "pat") (PVar "e"))) (EBlock (DoLet false false (PVar "t") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "e"))) (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "TBindOutsideDo")) (EVar "bindOutsideDoMsg"))) (DoLet false false (PVar "lits") (EApp (EApp (EVar "takePatLits") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELit LUnit))) (DoLet false false (PVar "pr") (EApp (EApp (EVar "inferPat") (EVar "env")) (EVar "pat"))) (DoExpr (EApp (EApp (EApp (EVar "bindFrom") (EFieldAccess (EVar "env") "teDyn")) (EApp (EVar "fst") (EVar "pr"))) (EVar "t"))) (DoExpr (EApp (EApp (EVar "settlePatLits") (EFieldAccess (EVar "env") "teDyn")) (EVar "lits"))) (DoExpr (EApp (EApp (EVar "extendLocalVars") (EVar "env")) (EApp (EVar "snd") (EVar "pr"))))))
 (DFunDef false "inferStmtAt" ((PVar "_env") PWild) (EApp (EVar "panic") (ELit (LString "typecheck: unsupported block statement"))))
 (DTypeSig false "checkStmtNotDiscarded" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyFun (TyCon "Mono") (TyFun (TyCon "Expr") (TyCon "Unit"))))))
-(DFunDef false "checkStmtNotDiscarded" ((PVar "dyn") (PVar "stmtObls") (PVar "t") (PVar "e")) (EIf (EApp (EApp (EVar "isExemptInPlaceSetIndex") (EVar "t")) (EVar "e")) (ELit LUnit) (EIf (EVar "otherwise") (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TCon" (PLit (LString "Unit")) PWild) () (ELit LUnit)) (arm (PCon "TVar" (PVar "cell")) () (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Unbound" (PVar "id") PWild) () (EIf (EApp (EApp (EVar "containsI") (EVar "id")) (EApp (EVar "numConstrainedIds") (EVar "stmtObls"))) (EApp (EApp (EApp (EVar "pushDiscardedValueDesc") (EFieldAccess (EVar "dyn") "dcModule")) (ELit (LString "a number"))) (EVar "e")) (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "t")) (EApp (EVar "tconBuiltin") (ELit (LString "Unit")))))) (arm (PCon "Link" PWild) () (EApp (EVar "panic") (ELit (LString "checkStmtNotDiscarded: normalize left a Link")))))) (arm (PVar "nt") () (EApp (EApp (EApp (EVar "pushDiscardedValueError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "nt")) (EVar "e")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "stmtCalleeName" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "stmtCalleeName" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "stmtCalleeName") (EVar "e")))
-(DFunDef false "stmtCalleeName" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "stmtCalleeName") (EVar "e")))
-(DFunDef false "stmtCalleeName" ((PCon "EAnnot" (PVar "e") PWild)) (EApp (EVar "stmtCalleeName") (EVar "e")))
-(DFunDef false "stmtCalleeName" ((PCon "EApp" (PVar "f") PWild)) (EApp (EVar "stmtCalleeName") (EVar "f")))
-(DFunDef false "stmtCalleeName" ((PCon "EVar" (PVar "n"))) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "stmtCalleeName" ((PCon "ERef" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "stmtCalleeName" ((PCon "EVarAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "stmtCalleeName" ((PCon "EMethodRef" (PVar "n"))) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "stmtCalleeName" ((PCon "EMethodAt" (PVar "n") PWild PWild)) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "stmtCalleeName" ((PCon "EDictAt" (PVar "n") PWild PWild)) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "stmtCalleeName" (PWild) (EVar "None"))
-(DTypeSig false "exemptInPlaceIndexMutHeads" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "exemptInPlaceIndexMutHeads" () (EListLit (ELit (LString "Array")) (ELit (LString "Vector"))))
-(DTypeSig false "isExemptInPlaceSetIndex" (TyFun (TyCon "Mono") (TyFun (TyCon "Expr") (TyCon "Bool"))))
-(DFunDef false "isExemptInPlaceSetIndex" ((PVar "t") (PVar "e")) (EMatch (EApp (EVar "headTyconNameMono") (EVar "t")) (arm (PCon "Some" (PVar "hd")) () (EBinOp "&&" (EApp (EApp (EVar "any") (EApp (EVar "isPreludeSpelling") (ELit (LString "setIndex")))) (EApp (EVar "stmtCalleeName") (EVar "e"))) (EApp (EApp (EVar "contains") (EVar "hd")) (EVar "exemptInPlaceIndexMutHeads")))) (arm (PCon "None") () (EVar "False"))))
+(DFunDef false "checkStmtNotDiscarded" ((PVar "dyn") (PVar "stmtObls") (PVar "t") (PVar "e")) (EIf (EApp (EApp (EVar "isInPlaceIndexAssign") (EVar "t")) (EVar "e")) (ELit LUnit) (EIf (EVar "otherwise") (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TCon" (PLit (LString "Unit")) PWild) () (ELit LUnit)) (arm (PCon "TVar" (PVar "cell")) () (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Unbound" (PVar "id") PWild) () (EIf (EApp (EApp (EVar "containsI") (EVar "id")) (EApp (EVar "numConstrainedIds") (EVar "stmtObls"))) (EApp (EApp (EApp (EVar "pushDiscardedValueDesc") (EFieldAccess (EVar "dyn") "dcModule")) (ELit (LString "a number"))) (EVar "e")) (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "t")) (EApp (EVar "tconBuiltin") (ELit (LString "Unit")))))) (arm (PCon "Link" PWild) () (EApp (EVar "panic") (ELit (LString "checkStmtNotDiscarded: normalize left a Link")))))) (arm (PVar "nt") () (EApp (EApp (EApp (EVar "pushDiscardedValueError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "nt")) (EVar "e")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "isInPlaceIndexAssign" (TyFun (TyCon "Mono") (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "isInPlaceIndexAssign" ((PVar "t") (PVar "e")) (EBinOp "&&" (EApp (EVar "isSetIndexMethod") (EVar "e")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "headTyconMono") (EVar "t"))))) (EVar "inPlaceIndexMutTypes"))))
+(DTypeSig false "inPlaceIndexMutTypes" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "HeadKey"))))
+(DFunDef false "inPlaceIndexMutTypes" () (EListLit (EApp (EVar "Some") (EApp (EApp (EVar "headKeyOfCon") (EVar "OriginBuiltin")) (ELit (LString "Array")))) (EApp (EVar "Some") (EApp (EApp (EVar "headKeyOfCon") (EApp (EVar "OriginModule") (ELit (LString "vector")))) (ELit (LString "Vector"))))))
+(DTypeSig false "isSetIndexMethod" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isSetIndexMethod" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "isSetIndexMethod") (EVar "e")))
+(DFunDef false "isSetIndexMethod" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "isSetIndexMethod") (EVar "e")))
+(DFunDef false "isSetIndexMethod" ((PCon "EAnnot" (PVar "e") PWild)) (EApp (EVar "isSetIndexMethod") (EVar "e")))
+(DFunDef false "isSetIndexMethod" ((PCon "EApp" (PVar "f") PWild)) (EApp (EVar "isSetIndexMethod") (EVar "f")))
+(DFunDef false "isSetIndexMethod" ((PCon "EMethodRef" (PVar "n"))) (EApp (EApp (EVar "isPreludeSpelling") (ELit (LString "setIndex"))) (EVar "n")))
+(DFunDef false "isSetIndexMethod" ((PCon "EMethodAt" (PVar "n") PWild PWild)) (EApp (EApp (EVar "isPreludeSpelling") (ELit (LString "setIndex"))) (EVar "n")))
+(DFunDef false "isSetIndexMethod" ((PCon "EVar" (PVar "n"))) (EBinOp "==" (EVar "n") (EApp (EVar "preludeQualified") (ELit (LString "setIndex")))))
+(DFunDef false "isSetIndexMethod" ((PCon "ERef" (PVar "n") PWild)) (EBinOp "==" (EVar "n") (EApp (EVar "preludeQualified") (ELit (LString "setIndex")))))
+(DFunDef false "isSetIndexMethod" ((PCon "EVarAt" (PVar "n") PWild)) (EBinOp "==" (EVar "n") (EApp (EVar "preludeQualified") (ELit (LString "setIndex")))))
+(DFunDef false "isSetIndexMethod" (PWild) (EVar "False"))
 (DTypeSig false "pushDiscardedValueError" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Expr") (TyCon "Unit")))))
 (DFunDef false "pushDiscardedValueError" ((PVar "mctx") (PVar "nt") (PVar "e")) (EBlock (DoLet false false (PTuple (PVar "help") (PVar "fix")) (EMatch (EApp (EVar "headTyconNameMono") (EVar "nt")) (arm (PCon "Some" (PLit (LString "Result"))) () (ETuple (ELit (LString "propagate the error, or name the discard with `bestEffort \"<reason>\"`")) (EVar "None"))) (arm (PCon "Some" (PLit (LString "Option"))) () (ETuple (ELit (LString "handle the `None` case, rather than discarding the value")) (EVar "None"))) (arm PWild () (EApp (EApp (EVar "otherDiscardHelp") (EVar "nt")) (EVar "e"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TDiscardedValue")) (EApp (EVar "exprSpanLoc") (EVar "e"))) (EApp (EVar "discardedValueMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "nt")))) (ELit (LString "`"))))) (EVar "help")) (EVar "fix")))))
 (DTypeSig false "otherDiscardHelp" (TyFun (TyCon "Mono") (TyFun (TyCon "Expr") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String")))))))
-(DFunDef false "otherDiscardHelp" ((PVar "nt") (PVar "e")) (EIf (EApp (EVar "isTestExpectation") (EVar "nt")) (ETuple (ELit (LString "a test has one expectation, its value, so this check would be skipped; combine the checks with `expectAll [...]`")) (EVar "None")) (EIf (EVar "otherwise") (ETuple (ELit (LString "bind it with `let _ = ...` if dropping the value is intentional")) (EApp (EVar "discardedValueFix") (EApp (EVar "exprLoc") (EVar "e")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "otherDiscardHelp" ((PVar "nt") (PVar "e")) (EIf (EApp (EVar "isTestExpectation") (EVar "nt")) (ETuple (ELit (LString "a test has one expectation, its value, so this check would be skipped; combine the checks with `expectAll [...]`")) (EVar "None")) (EIf (EApp (EVar "isSetIndexMethod") (EVar "e")) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "assigning to an index returns the updated `")) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "nt")))) (ELit (LString "`; bind it, as in `let updated = c[k] := v`"))) (EVar "None")) (EIf (EVar "otherwise") (ETuple (ELit (LString "bind it with `let _ = ...` if dropping the value is intentional")) (EApp (EVar "discardedValueFix") (EApp (EVar "exprLoc") (EVar "e")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "isTestExpectation" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "isTestExpectation" ((PVar "t")) (EMatch (EApp (EVar "headMonoNode") (EVar "t")) (arm (PCon "TCon" (PLit (LString "Expectation")) (PCon "OriginModule" (PLit (LString "test")))) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "pushDiscardedValueDesc" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Unit")))))
@@ -4051,10 +4034,10 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DFunDef false "peelOntoParams" ((PVar "dyn") (PCon "Some" (PVar "src")) (PVar "patTypes") (PVar "pats")) (EApp (EApp (EApp (EVar "zipBindFrom") (EVar "dyn")) (EVar "patTypes")) (EApp (EApp (EVar "peelArrows") (EApp (EVar "listLen") (EVar "pats"))) (EVar "src"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "registry") ((mem "spLookup" false))))
+(DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyOfCon" false) (mem "spLookup" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "refBindingId" false) (mem "BuiltinClass" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "WrittenContext" true) (mem "DoCtx" true) (mem "DynCtx" true) (mem "EnvBinding" true) (mem "GoalKind" true) (mem "HeldFieldRead" true) (mem "JoinContext" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "SiteKind" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "ValueScheme" true) (mem "dynFor" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" false) (mem "RecordSubst" false) (mem "ScopedMember" false) (mem "SigVars" false) (mem "PredicateSlot" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "authRoots" false) (mem "authRowRoots" false) (mem "containerParamScalarArg" false) (mem "monoUnboundIds" false) (mem "containsI" false) (mem "domainIsTupleOfArity" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "expectedParamTypes" false) (mem "funArity" false) (mem "headMonoNode" false) (mem "headTyconNameMono" false) (mem "joinCellOf" false) (mem "litType" false) (mem "matchCol0Type" false) (mem "monoHasArrowInSlot" false) (mem "monoIsBool" false) (mem "monoScheme" false) (mem "peelArrows" false) (mem "peelQual" false) (mem "resultAfterArrows" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "tupleMono" false) (mem "tyVarNames" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "authRoots" false) (mem "authRowRoots" false) (mem "containerParamScalarArg" false) (mem "monoUnboundIds" false) (mem "containsI" false) (mem "domainIsTupleOfArity" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "expectedParamTypes" false) (mem "funArity" false) (mem "headMonoNode" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "joinCellOf" false) (mem "litType" false) (mem "matchCol0Type" false) (mem "monoHasArrowInSlot" false) (mem "monoIsBool" false) (mem "monoScheme" false) (mem "peelArrows" false) (mem "peelQual" false) (mem "resultAfterArrows" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "tupleMono" false) (mem "tyVarNames" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "annotationRowMsg" false) (mem "appSpineName" false) (mem "bangOnBoolHelp" false) (mem "bangOnBoolMsg" false) (mem "binderNonExhaustiveMsg" false) (mem "bindOutsideDoMsg" false) (mem "calleeSpelling" false) (mem "containerArgHint" false) (mem "containerArgMsg" false) (mem "discardedValueFix" false) (mem "discardedValueMsg" false) (mem "doBindArgHint" false) (mem "doBindArgMsg" false) (mem "thenableArgHint" false) (mem "thenableArgMsg" false) (mem "i64RangeText" false) (mem "locKey" false) (mem "nonExhaustiveMatchWarning" false) (mem "lambdaCallMeantHelp" false) (mem "lambdaWhereValueMsg" false) (mem "notAFunctionHint" false) (mem "notAFunctionMsg" false) (mem "notAFunctionMsgFor" false) (mem "overAppliedMsg" false) (mem "renderCallArgs" false) (mem "tyOfMsg" false) (mem "u64RangeText" false) (mem "unknownFieldMsg" false) (mem "unreachableAltWarning" false) (mem "unreachableArmWarning" false) (mem "wideAnnotateHelp" false) (mem "writtenDiag" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "currentScopeStore" false) (mem "dynAtIfSome" false) (mem "envAt" false) (mem "envAtIfSome" false) (mem "mctxAt" false) (mem "wMark" false) (mem "wWindow" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "extendLocalVar" false) (mem "extendLocalVars" false) (mem "funClausePair" false) (mem "lookupLocalFlag" false) (mem "lookupHeadRecord" false) (mem "lookupMethodRow" false) (mem "lookupVar" false) (mem "seedAlphaLets" false))))
@@ -4072,7 +4055,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DUse false (UseGroup ("types" "tc_groups") ((mem "GoalMarks" true) (mem "checkAnnotTooGeneral" false) (mem "checkLetGroupCycles" false) (mem "checkRecBindNonFunction" false) (mem "checkRecursiveValue" false) (mem "constraintVarArgMonos" false) (mem "constraintVarIfaceMonos" false) (mem "exprLoc" false) (mem "genBindingRestricted" false) (mem "generalizeGroup" false) (mem "isNonexpansive" false) (mem "letBindGeneralizes" false) (mem "letGroupComponents" false) (mem "localIsValue" false) (mem "deferQuantified" false) (mem "recordSchemeContext" false) (mem "registerSchemeObligations" false) (mem "residualsOf" false) (mem "schemeContext" false) (mem "sccProtectedSignatureIds" false) (mem "sigConstraintArgTys" false) (mem "sigConstraints" false))))
 (DUse false (UseGroup ("types" "tc_pat") ((mem "closeExistentialScope" false) (mem "inferPat" false) (mem "inferPats" false) (mem "openExistentialScope" false) (mem "patOpensExistentials" false) (mem "recordLetBindType" false) (mem "recordLocalBind" false) (mem "settlePatLits" false) (mem "takeOpenedExistentials" false) (mem "takePatLits" false))))
 (DUse false (UseGroup ("types" "tc_infer_records") ((mem "assignedFieldNames" false) (mem "checkMissingFields" false) (mem "checkRepeatedFields" false) (mem "fieldAssignNamePair" false) (mem "fieldReadWaits" false) (mem "fieldSelectionWellTyped" false) (mem "firstFieldName" false) (mem "inferFieldOfRecord" false) (mem "instantiateRecordPacking" false) (mem "instantiateRecordUpdate" false) (mem "recordFieldMap" false) (mem "recordFieldNames" false) (mem "receiverDeclaresField" false) (mem "recordUpdateWellTyped" false) (mem "resolveFieldRecord" false) (mem "stampedRecordHead" false) (mem "substRecordField" false) (mem "unknownRecordFresh" false) (mem "valueReadWaits" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "stripLocE" false) (mem "noDeclLoc" false) (mem "Arm" true) (mem "BinderId" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "Guard" true) (mem "Ident" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "intMinLiteralHelp" false) (mem "intMinLiteralMsg" false) (mem "isI64Head" false) (mem "isPreludeSpelling" false) (mem "isU64Head" false) (mem "letBindName" false) (mem "orElseLoc" false) (mem "taggedFixedRange" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "stripLocE" false) (mem "noDeclLoc" false) (mem "Arm" true) (mem "BinderId" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "Guard" true) (mem "Ident" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "intMinLiteralHelp" false) (mem "intMinLiteralMsg" false) (mem "isI64Head" false) (mem "isPreludeSpelling" false) (mem "preludeQualified" false) (mem "isU64Head" false) (mem "letBindName" false) (mem "orElseLoc" false) (mem "taggedFixedRange" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "collectRows" false) (mem "effrowLabels" false) (mem "joinRows" false) (mem "pureRow" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "VecObl" false) (mem "normalize" false) (mem "ppMono" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authDomainTop" false))))
@@ -4084,7 +4067,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "zipL" false) (mem "filterList" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "zipL" false) (mem "filterList" false))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "captureEffects" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "desugarPat" false) (mem "Oracle" false) (mem "oracleForPats" false) (mem "patHasRange" false) (mem "patUnreachable" false) (mem "renderWitness" false) (mem "useful" false) (mem "usefulWitness" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "exprSpanLoc" false))))
@@ -4179,27 +4162,26 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DFunDef false "inferStmtAt" ((PVar "env") (PCon "DoBind" (PVar "pat") (PVar "e"))) (EBlock (DoLet false false (PVar "t") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "e"))) (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "TBindOutsideDo")) (EVar "bindOutsideDoMsg"))) (DoLet false false (PVar "lits") (EApp (EApp (EVar "takePatLits") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ELit LUnit))) (DoLet false false (PVar "pr") (EApp (EApp (EVar "inferPat") (EVar "env")) (EVar "pat"))) (DoExpr (EApp (EApp (EApp (EVar "bindFrom") (EFieldAccess (EVar "env") "teDyn")) (EApp (EVar "fst") (EVar "pr"))) (EVar "t"))) (DoExpr (EApp (EApp (EVar "settlePatLits") (EFieldAccess (EVar "env") "teDyn")) (EVar "lits"))) (DoExpr (EApp (EApp (EVar "extendLocalVars") (EVar "env")) (EApp (EVar "snd") (EVar "pr"))))))
 (DFunDef false "inferStmtAt" ((PVar "_env") PWild) (EApp (EVar "panic") (ELit (LString "typecheck: unsupported block statement"))))
 (DTypeSig false "checkStmtNotDiscarded" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyFun (TyCon "Mono") (TyFun (TyCon "Expr") (TyCon "Unit"))))))
-(DFunDef false "checkStmtNotDiscarded" ((PVar "dyn") (PVar "stmtObls") (PVar "t") (PVar "e")) (EIf (EApp (EApp (EVar "isExemptInPlaceSetIndex") (EVar "t")) (EVar "e")) (ELit LUnit) (EIf (EVar "otherwise") (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TCon" (PLit (LString "Unit")) PWild) () (ELit LUnit)) (arm (PCon "TVar" (PVar "cell")) () (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Unbound" (PVar "id") PWild) () (EIf (EApp (EApp (EVar "containsI") (EVar "id")) (EApp (EVar "numConstrainedIds") (EVar "stmtObls"))) (EApp (EApp (EApp (EVar "pushDiscardedValueDesc") (EFieldAccess (EVar "dyn") "dcModule")) (ELit (LString "a number"))) (EVar "e")) (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "t")) (EApp (EVar "tconBuiltin") (ELit (LString "Unit")))))) (arm (PCon "Link" PWild) () (EApp (EVar "panic") (ELit (LString "checkStmtNotDiscarded: normalize left a Link")))))) (arm (PVar "nt") () (EApp (EApp (EApp (EVar "pushDiscardedValueError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "nt")) (EVar "e")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "stmtCalleeName" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "stmtCalleeName" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "stmtCalleeName") (EVar "e")))
-(DFunDef false "stmtCalleeName" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "stmtCalleeName") (EVar "e")))
-(DFunDef false "stmtCalleeName" ((PCon "EAnnot" (PVar "e") PWild)) (EApp (EVar "stmtCalleeName") (EVar "e")))
-(DFunDef false "stmtCalleeName" ((PCon "EApp" (PVar "f") PWild)) (EApp (EVar "stmtCalleeName") (EVar "f")))
-(DFunDef false "stmtCalleeName" ((PCon "EVar" (PVar "n"))) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "stmtCalleeName" ((PCon "ERef" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "stmtCalleeName" ((PCon "EVarAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "stmtCalleeName" ((PCon "EMethodRef" (PVar "n"))) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "stmtCalleeName" ((PCon "EMethodAt" (PVar "n") PWild PWild)) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "stmtCalleeName" ((PCon "EDictAt" (PVar "n") PWild PWild)) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "stmtCalleeName" (PWild) (EVar "None"))
-(DTypeSig false "exemptInPlaceIndexMutHeads" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "exemptInPlaceIndexMutHeads" () (EListLit (ELit (LString "Array")) (ELit (LString "Vector"))))
-(DTypeSig false "isExemptInPlaceSetIndex" (TyFun (TyCon "Mono") (TyFun (TyCon "Expr") (TyCon "Bool"))))
-(DFunDef false "isExemptInPlaceSetIndex" ((PVar "t") (PVar "e")) (EMatch (EApp (EVar "headTyconNameMono") (EVar "t")) (arm (PCon "Some" (PVar "hd")) () (EBinOp "&&" (EApp (EApp (EDictApp "any") (EApp (EVar "isPreludeSpelling") (ELit (LString "setIndex")))) (EApp (EVar "stmtCalleeName") (EVar "e"))) (EApp (EApp (EVar "contains") (EVar "hd")) (EVar "exemptInPlaceIndexMutHeads")))) (arm (PCon "None") () (EVar "False"))))
+(DFunDef false "checkStmtNotDiscarded" ((PVar "dyn") (PVar "stmtObls") (PVar "t") (PVar "e")) (EIf (EApp (EApp (EVar "isInPlaceIndexAssign") (EVar "t")) (EVar "e")) (ELit LUnit) (EIf (EVar "otherwise") (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TCon" (PLit (LString "Unit")) PWild) () (ELit LUnit)) (arm (PCon "TVar" (PVar "cell")) () (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Unbound" (PVar "id") PWild) () (EIf (EApp (EApp (EVar "containsI") (EVar "id")) (EApp (EVar "numConstrainedIds") (EVar "stmtObls"))) (EApp (EApp (EApp (EVar "pushDiscardedValueDesc") (EFieldAccess (EVar "dyn") "dcModule")) (ELit (LString "a number"))) (EVar "e")) (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "t")) (EApp (EVar "tconBuiltin") (ELit (LString "Unit")))))) (arm (PCon "Link" PWild) () (EApp (EVar "panic") (ELit (LString "checkStmtNotDiscarded: normalize left a Link")))))) (arm (PVar "nt") () (EApp (EApp (EApp (EVar "pushDiscardedValueError") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "nt")) (EVar "e")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "isInPlaceIndexAssign" (TyFun (TyCon "Mono") (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "isInPlaceIndexAssign" ((PVar "t") (PVar "e")) (EBinOp "&&" (EApp (EVar "isSetIndexMethod") (EVar "e")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "headTyconMono") (EVar "t"))))) (EVar "inPlaceIndexMutTypes"))))
+(DTypeSig false "inPlaceIndexMutTypes" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "HeadKey"))))
+(DFunDef false "inPlaceIndexMutTypes" () (EListLit (EApp (EVar "Some") (EApp (EApp (EVar "headKeyOfCon") (EVar "OriginBuiltin")) (ELit (LString "Array")))) (EApp (EVar "Some") (EApp (EApp (EVar "headKeyOfCon") (EApp (EVar "OriginModule") (ELit (LString "vector")))) (ELit (LString "Vector"))))))
+(DTypeSig false "isSetIndexMethod" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isSetIndexMethod" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "isSetIndexMethod") (EVar "e")))
+(DFunDef false "isSetIndexMethod" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "isSetIndexMethod") (EVar "e")))
+(DFunDef false "isSetIndexMethod" ((PCon "EAnnot" (PVar "e") PWild)) (EApp (EVar "isSetIndexMethod") (EVar "e")))
+(DFunDef false "isSetIndexMethod" ((PCon "EApp" (PVar "f") PWild)) (EApp (EVar "isSetIndexMethod") (EVar "f")))
+(DFunDef false "isSetIndexMethod" ((PCon "EMethodRef" (PVar "n"))) (EApp (EApp (EVar "isPreludeSpelling") (ELit (LString "setIndex"))) (EVar "n")))
+(DFunDef false "isSetIndexMethod" ((PCon "EMethodAt" (PVar "n") PWild PWild)) (EApp (EApp (EVar "isPreludeSpelling") (ELit (LString "setIndex"))) (EVar "n")))
+(DFunDef false "isSetIndexMethod" ((PCon "EVar" (PVar "n"))) (EBinOp "==" (EVar "n") (EApp (EVar "preludeQualified") (ELit (LString "setIndex")))))
+(DFunDef false "isSetIndexMethod" ((PCon "ERef" (PVar "n") PWild)) (EBinOp "==" (EVar "n") (EApp (EVar "preludeQualified") (ELit (LString "setIndex")))))
+(DFunDef false "isSetIndexMethod" ((PCon "EVarAt" (PVar "n") PWild)) (EBinOp "==" (EVar "n") (EApp (EVar "preludeQualified") (ELit (LString "setIndex")))))
+(DFunDef false "isSetIndexMethod" (PWild) (EVar "False"))
 (DTypeSig false "pushDiscardedValueError" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "Expr") (TyCon "Unit")))))
 (DFunDef false "pushDiscardedValueError" ((PVar "mctx") (PVar "nt") (PVar "e")) (EBlock (DoLet false false (PTuple (PVar "help") (PVar "fix")) (EMatch (EApp (EVar "headTyconNameMono") (EVar "nt")) (arm (PCon "Some" (PLit (LString "Result"))) () (ETuple (ELit (LString "propagate the error, or name the discard with `bestEffort \"<reason>\"`")) (EVar "None"))) (arm (PCon "Some" (PLit (LString "Option"))) () (ETuple (ELit (LString "handle the `None` case, rather than discarding the value")) (EVar "None"))) (arm PWild () (EApp (EApp (EVar "otherDiscardHelp") (EVar "nt")) (EVar "e"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TDiscardedValue")) (EApp (EVar "exprSpanLoc") (EVar "e"))) (EApp (EVar "discardedValueMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "nt")))) (ELit (LString "`"))))) (EVar "help")) (EVar "fix")))))
 (DTypeSig false "otherDiscardHelp" (TyFun (TyCon "Mono") (TyFun (TyCon "Expr") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String")))))))
-(DFunDef false "otherDiscardHelp" ((PVar "nt") (PVar "e")) (EIf (EApp (EVar "isTestExpectation") (EVar "nt")) (ETuple (ELit (LString "a test has one expectation, its value, so this check would be skipped; combine the checks with `expectAll [...]`")) (EVar "None")) (EIf (EVar "otherwise") (ETuple (ELit (LString "bind it with `let _ = ...` if dropping the value is intentional")) (EApp (EVar "discardedValueFix") (EApp (EVar "exprLoc") (EVar "e")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "otherDiscardHelp" ((PVar "nt") (PVar "e")) (EIf (EApp (EVar "isTestExpectation") (EVar "nt")) (ETuple (ELit (LString "a test has one expectation, its value, so this check would be skipped; combine the checks with `expectAll [...]`")) (EVar "None")) (EIf (EApp (EVar "isSetIndexMethod") (EVar "e")) (ETuple (EBinOp "++" (EBinOp "++" (ELit (LString "assigning to an index returns the updated `")) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "nt")))) (ELit (LString "`; bind it, as in `let updated = c[k] := v`"))) (EVar "None")) (EIf (EVar "otherwise") (ETuple (ELit (LString "bind it with `let _ = ...` if dropping the value is intentional")) (EApp (EVar "discardedValueFix") (EApp (EVar "exprLoc") (EVar "e")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "isTestExpectation" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "isTestExpectation" ((PVar "t")) (EMatch (EApp (EVar "headMonoNode") (EVar "t")) (arm (PCon "TCon" (PLit (LString "Expectation")) (PCon "OriginModule" (PLit (LString "test")))) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "pushDiscardedValueDesc" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Unit")))))

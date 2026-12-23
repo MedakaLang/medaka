@@ -1,0 +1,38 @@
+-- A guard that binds a name an outer local, a where function or an outer capture has:
+-- the next arm, and the arms of the lambda and of the value binding, read the outer one.
+f : Option Int -> Int -> Int
+f o y = match o
+  None if (Some y) <- Some 7, y > 10 => y
+  _ => y
+
+g : Int -> Int -> Int
+g x n = go n
+  where
+    go y = if y == 0 then x else h y
+    h x = go (x - 1)
+
+k : Int -> Option Int -> Int
+k y o =
+  let fn =
+    n => match o
+      Some z if (Some y) <- Some (z + n), y > 100 => y
+      Some z if y <- z * 2, y > 50 => y
+      _ => y
+  fn 1 + y
+
+p : Int -> Int
+p n = v + h 1
+  where
+    h a = a + n
+    v = match Some n
+      Some q if (Some h) <- Some (q + 1), h > 3 => h
+      _ => 0
+
+main =
+  println (f None 1)
+  println (g 5 3)
+  println (k 4 (Some 200))
+  println (k 4 (Some 30))
+  println (k 4 (Some 2))
+  println (p 9)
+  println (p 1)
