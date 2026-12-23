@@ -472,6 +472,10 @@ method and an interface default. A group whose clauses differ is the error
 `R-CLAUSE-ARITY`, reported at the first clause that differs and naming both counts. A
 single clause written without parameters (`f = x => ...`) is not a group of two.
 
+A clause that the earlier ones already cover warns `W-UNREACHABLE-CLAUSE`, as a `match`
+arm does: a literal covers only its value, a range covers nothing, and neither does a
+clause whose guard can fall through.
+
 Guards (arm fires only if every comma-separated qualifier holds; else fall through).
 ⚠️ An **equation** (function-clause) guard is introduced by a leading **`|`** — a
 **match-arm** guard uses **`if`** instead (see "Match-arm guards" below). The two
@@ -1124,6 +1128,11 @@ newtype UserId = UserId Int
 newtype Age = Age Int deriving (Eq)
 ```
 
+Every type variable a `data`, `newtype` or `type` declaration uses is one of its
+parameters: `data T = T a` and `type Q = List a` are refused (`R-UNBOUND-TYPE-VAR`), and the
+only existential a constructor binds is an authority (`EFFECTS-SEMANTICS.md`). A parameter the declaration does not use
+(`data T a = T`) is allowed.
+
 ## Declared parameter kinds (`(p : Kind)` on a head)
 
 A type parameter's kind is written on the declaration head; `Kind ::= Type | Effect
@@ -1195,7 +1204,10 @@ The clauses of an `impl`'s method are held to the same rule, and an interface me
 one signature.
 
 The arguments of a superinterface are type parameters of the interface that requires it:
-`interface Sub a requires Sup b` is refused (`R-UNBOUND-TYPE-VAR`).
+`interface Sub a requires Sup b` is refused (`R-UNBOUND-TYPE-VAR`), and so is an `impl`'s
+`requires` clause that names a variable its head does not. An interface takes one type
+per parameter wherever it is named, in an `impl` head, a constraint or a `requires`
+clause: `impl Display Int Int` is refused (`T-WRITTEN-KIND-MISMATCH`).
 
 An impl method body accepts the same equation-guard shapes as a top-level
 multi-clause function — inline `| cond = body`, an indented `| … = …` arm

@@ -28,6 +28,7 @@ import frontend.exhaust.{
   usefulWitness,
 }
 import frontend.parser.{parse, parseLocated}
+import support.diag_codes.{DiagCode(..)}
 import fs.{fixtureFiles}
 import list.{sort, take}
 import path.{dirname, stem}
@@ -648,3 +649,231 @@ main =
       f x = x) }
   println t
 """)
+
+-- The line of each unreachable clause of [src].
+deadClauses : String -> List Int
+deadClauses src =
+  flatMap
+    ((code, _, loc) => match (code, loc)
+      (WUnreachableClause, Some (Loc _ l _ _ _)) => [l]
+      _ => [])
+    (checkGuardExhaustivenessWith
+      otherwiseUnbound
+      (_ => False)
+      []
+      (parseLocated src))
+
+test "a clause the earlier ones cover is unreachable" = expectEach [
+  (
+    "a repeated constructor",
+    expectEqual [2] (deadClauses """
+    f True = 1
+    f True = 2
+    f False = 3
+    """),
+  ),
+  (
+    "a literal under a variable",
+    expectEqual [2] (deadClauses """
+    f x = 1
+    f 3 = 2
+    """),
+  ),
+  (
+    "a repeated literal",
+    expectEqual [2] (deadClauses """
+    f "a" = 1
+    f "a" = 2
+    f _ = 3
+    """),
+  ),
+  (
+    "or-patterns together",
+    expectEqual
+      [4]
+      (deadClauses
+        """
+    data T = A | B
+    f (A | B) A = 1
+    f _ B = 2
+    f (A | B) (A | B) = 3
+    """),
+  ),
+  (
+    "record fields",
+    expectEqual
+      [4]
+      (deadClauses
+        """
+    data R = R { x : Int, y : Bool }
+    f (R { x = 1, ... }) = 1
+    f (R { y = True, ... }) = 2
+    f (R { x = 1, y = True }) = 3
+    f _ = 4
+    """),
+  ),
+  (
+    "list shapes",
+    expectEqual
+      [4]
+      (deadClauses """
+    f [] = 0
+    f [_] = 1
+    f (_ :: _ :: _) = 2
+    f (_ :: _) = 3
+    """),
+  ),
+  (
+    "under a guard of its own",
+    expectEqual [2] (deadClauses """
+    f x = 1
+    f x | x > 3 = 2
+    """),
+  ),
+  (
+    "a `where` clause",
+    expectEqual
+      [5]
+      (deadClauses
+        """
+    f y = go y
+      where
+        go True = 1
+        go False = 2
+        go _ = 3
+    """),
+  ),
+]
+
+-- The body `x + 0` has no span of its own.
+test "an unreachable clause is reported at its own body" = expectEach [
+  (
+    "an operator's application",
+    expectEqual [3] (deadClauses """
+    f 0 = 1 + 2
+    f x = x + 0
+    f 1 = 3 + 4
+    """),
+  ),
+  (
+    "under a `where`",
+    expectEqual
+      [4]
+      (deadClauses
+        """
+    f x = x + k
+      where
+        k = 1
+    f 1 = k
+      where
+        k = 2
+    """),
+  ),
+]
+
+test "a guard above a `where` can fall through" = expectAll [
+  expectEqual
+    []
+    (deadClauses """
+    f (Some n)
+      | n > k = 1
+      where
+        k = 3
+    f _ = 2
+    """),
+  expectEqual
+    ["Warning: guards may not be exhaustive"]
+    (map
+      ((_, msg, _) => msg)
+      (checkGuardExhaustivenessWith
+        otherwiseUnbound
+        (_ => False)
+        []
+        (parse """
+    f x
+      | x > k = 1
+      where
+        k = 3
+    """))),
+]
+
+test "a clause some value reaches is not reported" = expectEach [
+  (
+    "clauses standing apart, which is resolve's error",
+    expectEqual [] (deadClauses """
+    f x = 1
+    g = 2
+    f x = 2
+    """),
+  ),
+  (
+    "a second signature, which is resolve's error",
+    expectEqual
+      []
+      (deadClauses """
+    f : Int -> Int
+    f x = 1
+    f : Int -> Int
+    f x = 2
+    """),
+  ),
+  (
+    "after a guard that can fall through",
+    expectEqual [] (deadClauses """
+    f x | x > 3 = 1
+    f x = 2
+    """),
+  ),
+  (
+    "two guards on one pattern",
+    expectEqual
+      []
+      (deadClauses
+        """
+    f (Some n) | n > 3 = 1
+    f (Some n) | n < 0 = 2
+    f (Some _) = 3
+    f None = 4
+    """),
+  ),
+  (
+    "a literal inside an earlier range",
+    expectEqual
+      []
+      (deadClauses """
+    f 'a'..='c' = 1
+    f 'b' = 2
+    f 'a'..='z' = 3
+    f _ = 4
+    """),
+  ),
+  (
+    "one column of two",
+    expectEqual
+      []
+      (deadClauses """
+    data T = A | B
+    f (A | B) A = 1
+    f A B = 2
+    f B B = 3
+    """),
+  ),
+  (
+    "a record whose fields are not known",
+    expectEqual
+      []
+      (deadClauses
+        """
+    f (S { x = 1, ... }) = 1
+    f (S { x = 2, ... }) = 2
+    f _ = 3
+    """),
+  ),
+  (
+    "a definition written twice, which is resolve's error",
+    expectEqual [] (deadClauses """
+    x = 1
+    x = 2
+    """),
+  ),
+]

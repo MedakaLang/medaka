@@ -74,7 +74,7 @@ checkRecField : Option Loc -> Env -> String -> (String, String) -> RecPatField -
 checkRecPat : Option Loc -> Env -> String -> List RecPatField -> List ResError
 checkRecordCreate : Option Loc -> Env -> Scope -> String -> List FieldAssign -> List ResError
 checkRecordUpdate : Option Loc -> Env -> Scope -> Expr -> List FieldAssign -> List ResError
-checkRequire : Env -> Require -> List ResError
+checkRequire : Env -> String -> List String -> Require -> List ResError
 checkSection : Option Loc -> Env -> Scope -> Section -> List ResError
 checkStmt : Option Loc -> Env -> Scope -> DoStmt -> (List ResError, Scope)
 checkStmts : Option Loc -> Env -> Scope -> List DoStmt -> List ResError
@@ -149,6 +149,8 @@ firstDeclaringIface : String -> List (String, List String) -> Option String
 firstOwnDecl : String -> List Decl -> Option OwnDecl
 foldImports : Map String ModuleExports -> List (UsePath, Loc) -> ImportAdds
 foreignKeywordNotes : List (String, String)
+freeTyVars : List String -> Ty -> List String
+freeTyVarsAt : Option Loc -> List String -> List Ty -> List (String, Option Loc)
 funClauseArity : Option Loc -> FunClause -> (Int, Option Loc)
 guardedPrimitive : Env -> String -> Option String
 hasCtor : Env -> String -> Bool
@@ -348,6 +350,7 @@ resolvedScopes : ResolvedProgram -> Map String NameScope
 respelledCtors : (String -> String) -> Decl -> Decl
 restrictResolved : List String -> ResolvedProgram -> ResolvedProgram
 rewriteNonRec : List String -> ResError -> ResError
+rowNames : Ty -> List String
 sameBinders : List String -> List String -> Bool
 sameCase : Bool -> Bool -> Bool
 sameMember : ImplMethod -> ImplMethod -> Bool
@@ -422,11 +425,13 @@ topBinderNames : List Decl -> List String
 topClauseArityErrors : List Decl -> List ResError
 tupleCtorTyNames : List String
 twinIn : String -> (String, List String) -> Option (String, String)
+tyNames : Ty -> List String
 typeDeclarer : Env -> String -> String -> String
 typeOnlyCtorErrs : Env -> String -> Option Loc -> List ResError
 typeSpelledCtorErrs : Env -> String -> Option Loc -> List ResError
 unboundBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
 unboundCtorErrs : Env -> String -> Option Loc -> List ResError
+unboundHeadVariables : String -> String -> List String -> List (String, Option Loc) -> List ResError
 unboundVarErrors : Option Loc -> Env -> Scope -> String -> List ResError
 unexportedBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
 unknownCtorErrors : Env -> String -> Option Loc -> List ResError
@@ -466,6 +471,7 @@ useStubNames : UsePath -> List String
 userModuleId : String
 userValueNames : List Decl -> List String
 valueBinderNames : Decl -> List String
+variantFreeVars : Option Loc -> List String -> List Variant -> List (List (String, KindAnn)) -> List (Option Loc) -> List (String, Option Loc)
 variantName : Variant -> String
 whenL : Bool -> List a -> List a
 withResErrorLoc : Loc -> ResError -> ResError

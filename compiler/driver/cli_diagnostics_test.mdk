@@ -1516,3 +1516,93 @@ main =
     ("no annotation", prints (program "") "1\n"),
     ("the type", prints (program " : Bool -> Int") "1\n"),
   ]
+
+test "a match and a clause name a constructor imported under an alias as the module writes it" =
+  let program =
+    decl => [
+      ("m.mdk", "public export data Col = Red | Green\n"),
+      ("n.mdk", "public export data Shade = Red | Dark\n"),
+      (
+        "main.mdk",
+        "import m as M\nimport n.{Shade(..)}\n\n\{decl}\n\nmain = println \"x\"\n",
+      ),
+    ]
+  let warns =
+    decl expected => reports (program decl) "main.mdk" ["check"] 0 expected
+  expectEach [
+    (
+      "a match",
+      warns "f : M.Col -> Int\nf c = match c\n  M.Red => 1" [
+        "warning: main.mdk:5:6: non-exhaustive match on `Col`: missing `M.Green`",
+      ],
+    ),
+    (
+      "a repeated clause",
+      warns "f : M.Col -> Int\nf M.Red = 1\nf M.Red = 2\nf _ = 3" [
+        "warning: main.mdk:6:10: unreachable clause of `f`; earlier clauses already cover it",
+      ],
+    ),
+    (
+      "two constructors of one name",
+      warns
+        "f : Shade -> M.Col -> Int\nf Red M.Red = 1\nf Dark M.Red = 2\nf _ M.Green = 3"
+        [],
+    ),
+  ]
+
+test "a call written f(a, b) c is one error with the call to write" =
+  advises
+    (only
+      "add3 : Int -> Int -> Int -> Int\nadd3 a b c = a + b + c\n\nmain = println (add3(1, 2) 3)\n")
+    ["error: main.mdk:4:20: type mismatch: Int vs (a, b)"]
+    [
+      "Medaka calls functions with spaces, not parentheses: `add3(1, 2)` passes the single tuple `(1, 2)`; did you mean `add3 1 2`?",
+    ]
+    (only
+      "add3 : Int -> Int -> Int -> Int\nadd3 a b c = a + b + c\n\nmain = println (add3 1 2 3)\n")
+
+test "a unary operator is reported from the operator, as a binary one from its left operand" = expectEach
+  [
+    (
+      "a minus",
+      checks (only "main = println (- \"abc\")\n") [
+        "error: main.mdk:1:16: no impl of Num for String",
+      ],
+    ),
+    (
+      "a minus apart from its operand",
+      checks (only "f : a -> a\nf x = -   x\n\nmain = println 1\n") [
+        "error: main.mdk:2:6: the body of `f` requires `Num a`, which its signature does not declare; add `Num a =>`",
+      ],
+    ),
+    (
+      "a binary operator",
+      checks (only "main = println (\"x\" * \"abc\")\n") [
+        "error: main.mdk:1:16: no impl of Num for String",
+      ],
+    ),
+  ]
+
+test "a prelude-shaped entry with no main is refused for that by every verb that runs it" =
+  let core =
+    "data Ordering = Lt\n\ninterface Foldable t where\n  toList : t a -> List a\n"
+  let refused =
+    verb => withScratchDir (dir =>
+      let entry = "\{dir}/main.mdk"
+      let words = map (w => if w == "OUT" then "\{dir}/out" else w) verb
+      let ran = do
+        _ <- writeFiles dir (only core)
+        boundedVerb (medakaBin ()) (words ++ [entry])
+      match ran
+        Err e => fail e
+        Ok (code, _, err) =>
+          expectEqual
+            (
+              1,
+              ["error: \{entry}: no `main` in this file; add `main = ...`"],
+            )
+            (code, filter (startsWith "error: ") (split "\n" err)))
+  verbs
+    |> filter ((name, _) => name /= "check")
+    |> map ((name, verb) => (name, refused verb))
+    |> expectEach

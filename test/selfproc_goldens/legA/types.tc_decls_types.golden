@@ -82,6 +82,7 @@ fromAstTypeE : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Mono
 fromAstTypeVarApp : ModuleCtx -> SigVars -> List (String, Mono) -> String -> List Ty -> Ty -> Ty -> Mono
 headKindError : KindJudge -> Bool -> Option Kind -> String -> Bool -> Option Loc -> List Kind -> List Ty -> Option KindError
 headParamKinds : KindScope -> TyConOrigin -> String -> List String -> List (String, Kind)
+ifaceArityError : KindScope -> TyConOrigin -> String -> Option Loc -> Int -> Option KindError
 implOwnerOf : GraphCtx -> String -> ImplOwner
 isEPName : EffParamTy -> Bool
 isEPProduct : EffParamTy -> Bool
@@ -135,6 +136,7 @@ recoveredWrittenType : ModuleCtx -> Ty -> (Ty, List String)
 registerEffectDomain : GraphCtx -> EffLabel -> Option String -> List (String, String) -> Unit
 rejectedAlias : ModuleCtx -> KindJudge -> TyConOrigin -> String -> List Kind -> List Ty -> Bool
 reportBinderDomains : ModuleCtx -> Ty -> List (String, Param) -> Unit
+reportIfaceArity : ModuleCtx -> KindScope -> TyConOrigin -> String -> Option Loc -> Int -> Bool
 reportUnboundAuthorityNames : ModuleCtx -> Ty -> SigVars -> Unit
 reportUnboundAuthorityNamesAs : (String -> String) -> ModuleCtx -> Ty -> SigVars -> Unit
 reportUnboundAuthorityNamesIn : ModuleCtx -> List Ty -> SigVars -> Unit

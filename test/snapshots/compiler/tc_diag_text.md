@@ -561,7 +561,7 @@ constrainedApplicationText app plain ifaces =
 -- that exists today can reach this arm.  (The other in-tree source of two
 -- identically-rendering sides, the `__tupleN__` rigid-vs-builtin forgery at
 -- `unifyN`'s cross-population arms, is a `TRigid`: it carries no origin, so it
--- yields `None` here and its message is untouched.  That residual is #1243.)
+-- yields `None` here and its message is untouched.)
 -- A program's own type may shadow a prelude type (#3465), so two sides whose
 -- heads share a spelling but not an identity can also differ in shape
 -- (`Result vs Result a b`): their heads are compared as well.

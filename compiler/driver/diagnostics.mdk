@@ -2755,6 +2755,7 @@ isRawPassCode RCannotDerive = True
 isRawPassCode WGuardInexhaustive = True
 isRawPassCode WNonexhaustiveClauses = True
 isRawPassCode WPreludeMethodShadow = True
+isRawPassCode WUnreachableClause = True
 isRawPassCode _ = False
 
 -- The rows of [diags] that `rawTreeDiags` gave, in the form a file carries.
