@@ -6531,6 +6531,17 @@ table = [
     pinned = "1\n",
     codes = [],
   },
+  Row {
+    entry = "super-clause-unbound-variable-rejected.mdk",
+    label =
+      "§2: a superinterface argument that is no parameter of the requiring interface has no type to build a dictionary at (#4118)",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "R-UNBOUND-TYPE-VAR"],
+  },
 ]
 
 {- | How many rows `table` owes.
@@ -6542,7 +6553,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 581
+tableRows = 582
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —
