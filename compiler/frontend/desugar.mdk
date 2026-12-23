@@ -50,7 +50,7 @@ import frontend.ast.{
   qualifiedLocal,
   preludeAlias,
   preludeQualified,
-  guardMissName,
+  guardMiss,
   programIsCore,
   tyConUnresolved,
   dImplUnresolved,
@@ -316,9 +316,6 @@ guardChain onArm quals0 body els = go quals0
       | onArm || patHasOr p =
         eraseMatchAnnots e [Arm p qs body, Arm guardMiss [] els]
       | otherwise = eraseMatchAnnots e [Arm p [] (go qs), Arm guardMiss [] els]
-
-guardMiss : Pat
-guardMiss = genPVar guardMissName
 
 -- ── Pattern annotations ───────────────────────────────────────────────────
 -- `(p : T)` in a binding position is checked as the expression annotation

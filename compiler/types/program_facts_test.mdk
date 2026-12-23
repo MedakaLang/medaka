@@ -124,11 +124,11 @@ entryOutcomePrelude =
   desugar
     (parseLocated
       (joinNl [
-        "interface Display a where",
+        "export interface Display a where",
         "  display : a -> String",
         "impl Display Int where",
         "  display _ = \"int\"",
-        "println : Display a => a -> Unit",
+        "export println : Display a => a -> Unit",
         "println x = let _ = display x in ()",
       ]))
 

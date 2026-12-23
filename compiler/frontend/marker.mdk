@@ -49,6 +49,7 @@ import frontend.ast.{
   Decl(..),
 }
 import frontend.desugar.{mapExpr, mapDecl}
+import frontend.visibility.{directIn, nsValues}
 import support.util.{anyList, contains}
 import support.ordmap.{OrdMap, omHasKey, omFromNames, omEmpty}
 
@@ -217,10 +218,14 @@ preludeStandaloneShadows prelude prog =
 
 -- The prelude operand, hoisted: a caller folding over MANY modules against ONE
 -- prelude (`foldModuleTc`) builds this once instead of rescanning the prelude
--- per module.
+-- per module.  Only a function the prelude exports is in scope to be shadowed.
 export
 preludeStandaloneSet : List Decl -> OrdMap Unit
-preludeStandaloneSet prelude = omFromNames (preludePlainFnNames prelude) omEmpty
+preludeStandaloneSet prelude =
+  let exported = omFromNames (directIn nsValues prelude) omEmpty
+  omFromNames
+    (filter (n => omHasKey n exported) (preludePlainFnNames prelude))
+    omEmpty
 
 export
 preludeStandaloneShadowsWith : OrdMap Unit ->

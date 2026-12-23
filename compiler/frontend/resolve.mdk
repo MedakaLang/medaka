@@ -103,7 +103,7 @@ import support.ordmap.{
   omMapValues,
 }
 import frontend.ast_walk.{firstExprLoc}
-import list.{findMap}
+import list.{findMap, take}
 import support.opcount.{opBump}
 import support.util.{
   contains, editDistance, minI, maxI, listLen, escStr, joinNl, joinWith,
@@ -120,7 +120,6 @@ import frontend.visibility.{
   ctorNames,
   ifaceMethodNm,
   interfaceList,
-  preludeValueNames,
   fieldOwnersOf,
   useModId,
   useModuleIds,
@@ -137,7 +136,6 @@ import frontend.visibility.{
   pubUsesLocated,
   expandMemberNames,
   coreExports,
-  coreImportSurface,
   nsValues,
   nsTypes,
   nsFieldOwners,
@@ -2026,7 +2024,6 @@ test "the value pool memo is empty until the first fuzzy lookup, then holds one"
         []
         [])
       []
-      []
       (coreExports [])
       []
       openGuard
@@ -2045,7 +2042,6 @@ test "the type pool memo is empty until the first fuzzy lookup, then holds one" 
         (preludeNamesOf omEmpty builtinNames (coreExports []))
         []
         [])
-      []
       []
       (coreExports [])
       []
@@ -2737,21 +2733,28 @@ useStubNames (UseAlias _ _) = []
 -- The name set is core's exported values, as an alias of any module binds the
 -- module's exports, so `C.indexGo` reaches no private helper.  Pinned by
 -- `test/shadow_fixtures/x21_prelude_alias_private_helper_reject.mdk`.
-coreAliasNames : List String -> UsePath -> List String
-coreAliasNames vals (UseAlias _ a) = map (qualifiedLocal a) vals
-coreAliasNames vals (UseGroup _ ms) = flatMap (coreRenamedMember vals) ms
-coreAliasNames _ _ = []
+--
+-- A name core does not export is bound where it is written, as an import of any
+-- module binds one: `coreUseErrors` refuses it at the import, and a use of it is
+-- not a second error.
+coreAliasNames : ModuleExports -> UsePath -> List String
+coreAliasNames exp (UseAlias _ a) = map (qualifiedLocal a) exp.expValues
+coreAliasNames exp (UseGroup _ ms) = flatMap (coreMemberName exp) ms
+coreAliasNames exp (UseName ns) = match singleImportName ns
+  Some n if not (isPubExp exp n) => [n]
+  _ => []
+coreAliasNames _ (UseWild _) = []
 
--- a member rename binds its LOCAL name when the ORIGIN is a core value the prelude
--- really exports; a plain member (no `as`) binds nothing, as it did before.
-coreRenamedMember : List String -> UseMember -> List String
-coreRenamedMember vals m = match useMemberAlias m
-  None => []
-  Some local => if contains (useMemberOrigin m) vals then [local] else []
+coreMemberName : ModuleExports -> UseMember -> List String
+coreMemberName exp m
+  | not (isPubExp exp (useMemberOrigin m)) = [useMemberLocal m]
+  | contains (useMemberOrigin m) exp.expValues =
+    option [] (local => [local]) (useMemberAlias m)
+  | otherwise = []
 
--- every alias/rename binding the program's `core` use-paths contribute.
-coreAliasImports : List String -> List Decl -> List String
-coreAliasImports vals prog = flatMap (coreAliasNames vals) (coreUsePaths prog)
+-- The names the program's `core` use-paths contribute.
+coreAliasImports : ModuleExports -> List Decl -> List String
+coreAliasImports exp prog = flatMap (coreAliasNames exp) (coreUsePaths prog)
 
 coreUsePaths : List Decl -> List UsePath
 coreUsePaths prog = filterList (p => useModId p == "core") (usePathsOf prog)
@@ -2764,24 +2767,22 @@ lastOf (_ :: rest) = lastOf rest
 -- ── build_env ─────────────────────────────────────────────────────────────
 buildEnv : NameScope ->
   List Decl ->
-  List Decl ->
   ModuleExports ->
   List Decl ->
   InternalGuard ->
   Env
-buildEnv scope runtimeDecls preludeDecls coreImports prog (InternalGuard cls guardedNames) =
+buildEnv scope runtimeDecls coreExp prog (InternalGuard cls guardedNames) =
   let seed = not (programIsCore prog)
-  let pTypes = whenL seed (dataRecordNames preludeDecls)
-  let pCtors = whenL seed (ctorNames preludeDecls)
-  let pIfaces = whenL seed (interfaceList preludeDecls)
-  let pValues = whenL seed (preludeValueNames preludeDecls)
-  let pFieldOwners = whenL seed (fieldOwnersOf preludeDecls)
+  let pTypes = whenL seed coreExp.expTypes
+  let pCtors = whenL seed coreExp.expCtors
+  let pIfaces = whenL seed coreExp.expIfaceMethods
+  let pValues = whenL seed coreExp.expValues
+  let pFieldOwners = whenL seed coreExp.expFieldOwners
   let owners = ownedBy "core" pFieldOwners ++ ownedBy "" (fieldOwnersOf prog)
   let ownValues = userValueNames prog
   let uIfaces = interfaceList prog
   let imported =
-    importedNames prog
-      ++ whenL seed (coreAliasImports coreImports.expValues prog)
+    importedNames prog ++ whenL seed (coreAliasImports coreExp prog)
   let valuesM =
     omFromNames
       (externNames runtimeDecls ++ pValues ++ ownValues ++ imported)
@@ -2807,9 +2808,9 @@ buildEnv scope runtimeDecls preludeDecls coreImports prog (InternalGuard cls gua
     effects = effectNames prog,
     imported = importedM,
     importedModuleValues = [],
-    aliasModules = [],
+    aliasModules = flatMap aliasModuleOf (usePathsOf prog),
     bareScope = scope,
-    exportsOf = _ => None,
+    exportsOf = mid => if mid == "core" then Some coreExp else None,
     aliasAbstractCtor = [],
     typeOnlyCtorTable = [],
     refusedCtors = omEmpty,
@@ -2880,7 +2881,7 @@ buildErrors scope preludeDecls coreExp prog =
 --
 -- Non-core paths are NOT validated here — they need the loader's `known` exports, which
 -- buildErrors does not have; the multi-module path validates them in `oneImport`.
--- `coreExp` is the caller's `coreImportSurface` (the memoised `psCoreImports` on
+-- `coreExp` is the caller's `coreExports` (the memoised `psCoreExports` on
 -- the module path), so the surface is built once, not per module.
 coreUseErrors : ModuleExports -> List Decl -> List ResError
 coreUseErrors coreExp prog = flatMap (coreUseErrorsOf coreExp) prog
@@ -3169,13 +3170,16 @@ externWithBodyErrors externs prog = filterMap bodyError prog
 -- by its spelling downstream (#3471), and shadowing covers types only (an
 -- interface is out of #3465's scope).  Each report is located at the
 -- declaration's name; a constructor's report at its type's name, since a
--- variant carries no span of its own.
+-- variant carries no span of its own.  The prelude itself reserves nothing, and a
+-- program that copies it (`copiesPrelude`) is refused at its first interface.
 duplicateErrors : List Decl -> List Decl -> List ResError
 duplicateErrors preludeDecls prog =
   let seed = not (programIsCore prog)
   let types = namedLocs dataRecordNames prog
   let ctors = namedLocs ctorNames prog
   let ifaces = namedLocs (ds => map fst (interfaceList ds)) prog
+  let preludeIfaces = map fst (interfaceList preludeDecls)
+  let ifaceClashes = reservedClashes "prelude interface" preludeIfaces ifaces
   -- `IO` in a row is shorthand for the host's labels, never one label
   reservedClashes "built-in effect label" ["IO"] (namedLocs effectNames prog)
     ++ reservedClashes "built-in type" primitiveTypes types
@@ -3186,12 +3190,22 @@ duplicateErrors preludeDecls prog =
       (whenL seed (ctorNames preludeDecls))
       ctors
     ++ ownDups "constructor" ctors omEmpty
-    ++ reservedClashes
-      "prelude interface"
-      (whenL seed (map fst (interfaceList preludeDecls)))
-      ifaces
+    ++ (if seed then
+      ifaceClashes
+    else if copiesPrelude preludeIfaces prog then
+      take 1 ifaceClashes
+    else
+      [])
     ++ ownDups "interface" ifaces omEmpty
     ++ ifaceMethodCollisions prog
+
+-- Whether [prog] declares every interface of the prelude and a `main`, which the
+-- prelude does not: a literal or an operator in it would name two classes.
+copiesPrelude : List String -> List Decl -> Bool
+copiesPrelude preludeIfaces prog =
+  let own = map fst (interfaceList prog)
+  contains "main" (userValueNames prog)
+    && all (n => contains n own) preludeIfaces
 
 -- Every declaration of a name in [reserved], as a [kind] clash.
 reservedClashes : String ->
@@ -3528,23 +3542,20 @@ fileModule : InternalGuard ->
 fileModule internalGuard runtimeDecls preludeDecls name prog =
   stageBump "resolve"
   let coreExp = coreExports preludeDecls
-  let coreImports = coreImportSurface preludeDecls
   let externs = omFromNames (externNames runtimeDecls) omEmpty
   let surfaces =
     flatMap
-      (importedSurfaces (mid =>
-        if mid == "core" then Some coreImports else None))
+      (importedSurfaces (mid => if mid == "core" then Some coreExp else None))
       prog
   -- The names of `psNames` (`preludeScopeOf`), without the rest of its record,
   -- which a single file never reads and the record would build eagerly; a change
   -- to how the prelude rung's names are built goes to both.
   let prelude = preludeNamesOf externs builtinNames coreExp
   let scope = nameScopeWith name prelude prog surfaces
-  let env =
-    buildEnv scope runtimeDecls preludeDecls coreImports prog internalGuard
+  let env = buildEnv scope runtimeDecls coreExp prog internalGuard
   let errs =
     dedupResErrors
-      (buildErrors scope preludeDecls coreImports prog
+      (buildErrors scope preludeDecls coreExp prog
         ++ importOwnNameErrors prog scope
         ++ flatMap (checkDecl env) prog)
   ResolvedModule name prog errs None scope
@@ -4456,8 +4467,6 @@ data PreludeScope = PreludeScope {
   psFieldOwners : OrdMap (List (String, String)),
   psCoreExports : ModuleExports,
   psNames : PreludeNames,
-  -- what a `core` use-path may name, narrower than `psCoreExports`
-  psCoreImports : ModuleExports,
 }
 
 preludeScopeMemoRef : Ref (Option ((Int, Int), PreludeScope))
@@ -4475,7 +4484,6 @@ preludeScopeOf runtimeDecls preludeDecls =
     psFieldOwners = indexOwners (ownedBy "core" coreExp.expFieldOwners) omEmpty,
     psCoreExports = coreExp,
     psNames = preludeNamesOf externsM builtinNames coreExp,
-    psCoreImports = coreImportSurface preludeDecls,
   }
 
 -- The key is the `desugaredPreludeKey` generation pair the typechecker's own
@@ -4529,8 +4537,7 @@ buildEnvMM scope ps known prog adds (InternalGuard cls guardedNames) =
   let ctorsM = omFromNames (ctorNames prog ++ adds.iaCtors) omEmpty
   -- `oneImport` gives `core` no adds at all; its alias/rename bindings come from the
   -- prelude scope instead, which is the only place this path holds core's surface.
-  let coreAliased =
-    whenL seed (coreAliasImports ps.psCoreImports.expValues prog)
+  let coreAliased = whenL seed (coreAliasImports ps.psCoreExports prog)
   let importedM = omFromNames (adds.iaImported ++ coreAliased) omEmpty
   let ownM = omFromNames ownValues omEmpty
   Env {
@@ -4570,7 +4577,7 @@ surfaceOfModule : PreludeScope ->
   String ->
   Option ModuleExports
 surfaceOfModule ps known mid
-  | mid == "core" = Some ps.psCoreImports
+  | mid == "core" = Some ps.psCoreExports
   | otherwise = findExports mid known
 
 -- An explicit import of a name the module declares in the same namespace
@@ -4709,7 +4716,7 @@ resolveModuleUnder : Bool ->
 resolveModuleUnder checked internalGuard subject preludeKey runtimeDecls preludeDecls known modId prog =
   stageBump "resolve"
   let ps = preludeScopeFor preludeKey runtimeDecls preludeDecls
-  let seen = withSubjectView ps.psCoreImports known subject
+  let seen = withSubjectView ps.psCoreExports known subject
   let scope =
     nameScopeWith
       modId
@@ -4726,7 +4733,7 @@ resolveModuleUnder checked internalGuard subject preludeKey runtimeDecls prelude
       importErrs
     else
       let env = buildEnvMM scope ps seen prog adds internalGuard
-      buildErrors scope preludeDecls ps.psCoreImports prog
+      buildErrors scope preludeDecls ps.psCoreExports prog
         ++ importErrs
         ++ flatMap (checkDecl env) prog
   let errs =
@@ -4734,7 +4741,7 @@ resolveModuleUnder checked internalGuard subject preludeKey runtimeDecls prelude
       (map
         (hintPastSubject known subject << privateAmbiguity known subject)
         errors)
-  (buildExports ps.psCoreImports known modId prog, errs, scope)
+  (buildExports ps.psCoreExports known modId prog, errs, scope)
 
 -- The test subject of importer [mid] among [siblings]: the subject's id and its
 -- decls among [mods].

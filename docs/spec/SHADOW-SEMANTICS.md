@@ -75,10 +75,13 @@ An `export import m.{...}` carries constructors only through `T(..)`.
   `let`, local `let rec`); (2) the module's own top-level declarations, including the
   methods of interfaces it declares; (3) explicit imports (`import m.{x}`, or
   `import m.{y as x}` binding `x`); (4) wildcard imports (`import m.*`: every exported
-  value and every method of every exported interface); (5) the prelude (its values, the runtime catalog's `extern` names as values (`Ident NsValue runtime n`), and its
-  interface methods alike: a name only the prelude binds as a function is that function at
-  rung 5, and no import of an interface name changes that). `import m.{I}` (an interface
-  name) and `import m as A` bind no bare method name. Record fields are not
+  value and every method of every exported interface); (5) the prelude (the values `core`
+  exports, the runtime catalog's `extern` names as values (`Ident NsValue runtime n`), and
+  its interface methods alike: a name only the prelude binds as a function is that function
+  at rung 5, and no import of an interface name changes that). A name `core` declares
+  without `export` is bound at no rung outside `core`: it is unbound in a program, the
+  program's own declaration of that spelling shadows nothing, and generated code (L6) names
+  `core`'s exports only. `import m.{I}` (an interface name) and `import m as A` bind no bare method name. Record fields are not
   bare bindings: `data W = W { size : Int }` defines no function `size`; `w.size` reads
   the field and the bare `size` is whatever the ladder says without the field. An own
   `extern`, an own top-level function and a local `let rec` each take their rung (an own

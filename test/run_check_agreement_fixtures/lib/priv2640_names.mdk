@@ -1,0 +1,8 @@
+-- Exports two names core keeps to itself.
+export
+listChunkSize : Int -> Int
+listChunkSize n = n + 1
+
+export
+listRevMap : (a -> b) -> List a -> List b
+listRevMap f xs = map f xs

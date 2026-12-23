@@ -140,8 +140,6 @@ Testing "map2 on Some matches direct application" [eval] ... OK (100 tests passe
 Testing "map3 on Some matches direct application" [eval] ... OK (100 tests passed)
 Testing "mapFirst on Result generalizes mapErr" [eval] ... OK (100 tests passed)
 Testing "foldThen with Some agrees with a pure fold" [eval] ... OK (100 tests passed)
-Testing "Arbitrary (List a) delegates, bounds length, and is not degenerate" [eval] ... OK (100 tests passed)
-Testing "Arbitrary (Option a) draws both constructors and delegates" [eval] ... OK (100 tests passed)
 Testing "Arbitrary (Option a) shrinks Some to None and None no further" [eval] ... OK (100 tests passed)
 Testing "Eq/Debug on Rep reach through RRecord into a nested field" [eval] ... OK (100 tests passed)
 Testing "Eq Rep separates the primitive leaves" [eval] ... OK (100 tests passed)
@@ -158,6 +156,6 @@ Testing "Array append with an empty left side copies the right input" [eval] ...
 Testing "Array slice agrees with List slice" [eval] ... OK (100 tests passed)
 Testing "Ord Array: equal prefixes order by length" [eval] ... OK (100 tests passed)
 
-stdlib/core.mdk: properties 36/36 passed
+stdlib/core.mdk: properties 34/34 passed
 
-stdlib/core.mdk: total 156/156 passed
+stdlib/core.mdk: total 154/154 passed

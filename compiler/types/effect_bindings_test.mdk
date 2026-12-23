@@ -21,9 +21,10 @@ import support.util.{contains, lookupAssoc}
 import string.{lines}
 
 effectPrelude : String
-effectPrelude = """
-  effect Audit
-  extern emitAudit : Unit -> <Audit> Unit
+effectPrelude =
+  """
+  export effect Audit
+  export extern emitAudit : Unit -> <Audit> Unit
   """
 
 test "recursive declared contracts keep universal type variables" =
@@ -691,7 +692,7 @@ errorsFor source =
 numPrelude : String
 numPrelude =
   """
-    interface Num a where
+    export interface Num a where
       add : a -> a -> a
       sub : a -> a -> a
       mul : a -> a -> a
@@ -2725,11 +2726,11 @@ test "a row-wrapped alias contributes its row where it is written" = expectAll [
 rowBoundPrelude : String
 rowBoundPrelude =
   """
-    apply : (a -> <e> b) -> a -> <e> b
+    export apply : (a -> <e> b) -> a -> <e> b
     apply f x = f x
-    step : Unit -> Unit
+    export step : Unit -> Unit
     step u = u
-    pureOnly : (Unit -> Unit) -> Unit
+    export pureOnly : (Unit -> Unit) -> Unit
     pureOnly k = k ()
     """
 

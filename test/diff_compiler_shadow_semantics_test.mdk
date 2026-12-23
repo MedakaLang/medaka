@@ -1357,7 +1357,7 @@ table = [
     expBuild = "REJECT",
     mode = NoValue,
     pinned = "",
-    diag = "unbound variable",
+    diag = "module `core` has no export `indexGo`",
   },
   accepts
     "x22_prelude_alias_constrained_standalone.mdk"

@@ -794,7 +794,9 @@ classify n = match n
 A refutable pattern in a `let`, a lambda parameter, or a `do`/`defer` bind gets
 `W-NONEXHAUSTIVE` from `check`, the same verdict a `match` gets, and traps at run
 time if the value misses it. `if let`, guard qualifiers (`pat <- e`) and match arms
-are where refutation is intended, so they never warn for being refutable.
+are where refutation is intended, so they never warn for being refutable. An `if let`
+or a guard qualifier whose pattern always matches does not warn either: its `else`, or
+the next guard, is not reported as an unreachable arm.
 Irrefutable binders (a tuple of irrefutable patterns, a single-constructor data,
 `_`, a variable, `()`) never warn.
 

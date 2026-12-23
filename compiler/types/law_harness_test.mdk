@@ -40,11 +40,11 @@ export
 lawPrelude : String
 lawPrelude =
   """
-interface Num a where
+export interface Num a where
   fromInt : Int -> a
 impl Num Int where
   fromInt n = n
-extern Ref : a -> Ref a
+export extern Ref : a -> Ref a
 """
 
 -- A checker verdict: accepted means no error diagnostics.

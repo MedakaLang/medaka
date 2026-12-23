@@ -680,7 +680,7 @@ operandValue OStr = "\"s\""
 preludeClass : Op -> String
 preludeClass OpEq =
   """
-interface Eq a where
+export interface Eq a where
   eq : a -> a -> Bool
 impl Eq Int where
   eq x y = True
@@ -688,7 +688,7 @@ impl Eq Int where
 
 preludeClass OpOrd =
   """
-interface Ord a where
+export interface Ord a where
   compare : a -> a -> Int
 impl Ord Int where
   compare x y = 0
@@ -696,7 +696,7 @@ impl Ord Int where
 
 preludeClass OpAppend =
   """
-interface Semigroup a where
+export interface Semigroup a where
   append : a -> a -> a
 impl Semigroup Int where
   append x y = x

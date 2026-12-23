@@ -691,7 +691,7 @@ test "an interface parameter takes its kind from a head it is passed to and from
         (moduleErrors
           """
             public export data Option a = None | Some a
-            interface Mappable f where
+            export interface Mappable f where
               map : (a -> b) -> f a -> f b
             impl Mappable Option where
               map g (Some x) = Some (g x)

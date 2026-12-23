@@ -53,12 +53,12 @@ import support.ordmap.{omEmpty}
 prelude : String
 prelude =
   """
-interface Num a where
+export interface Num a where
   fromInt : Int -> a
 impl Num Int where
   fromInt n = n
-extern u32Truncate : Int -> U32
-extern u32ToInt : U32 -> Int
+export extern u32Truncate : Int -> U32
+export extern u32ToInt : U32 -> Int
 impl Num U32 where
   fromInt n = u32Truncate n
 """

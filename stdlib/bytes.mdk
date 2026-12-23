@@ -242,7 +242,8 @@ export impl Slice Bytes where
     -- `hi < lo` rather than `hi - lo < 0`, as in `Slice (Array a)`: the
     -- difference overflows once `lo` and `hi` are far enough apart.
     if lo < 0 || hi > byteBlockLength bb || hi < lo then
-      sliceError lo (sliceLastIndex hi)
+      -- the inclusive last index, except that `intMinBound - 1` has no `Int`
+      sliceError lo (if hi == intMinBound then hi else hi - 1)
     else
       let dst = byteBlockMake (hi - lo)
       byteBlockBlit bb lo dst 0 (hi - lo)
