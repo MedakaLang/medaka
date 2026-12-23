@@ -88,6 +88,7 @@ import frontend.ast.{
   ExternDecl(..),
   authTermNames,
   effParamNames,
+  implIfaceLoc,
 }
 import support.ordmap.{
   OrdMap,
@@ -549,15 +550,6 @@ resErrorIsPrivateName : ResError -> Bool
 resErrorIsPrivateName (PrivateNameAccess _ _ _ _) = True
 resErrorIsPrivateName _ = False
 
--- True for an UnknownInterface. A constraint, superclass or impl head has no
--- span of its own, so the error's location, when it has one, belongs to
--- something beside the name, and a did-you-mean fix placed from it would
--- rewrite other text.
-export
-resErrorLocIsNotTheName : ResError -> Bool
-resErrorLocIsNotTheName (UnknownInterface _ _) = True
-resErrorLocIsNotTheName _ = False
-
 -- The source span carried by a ResError (Stage B): consumed by diagnostics.mdk
 -- to position the Diag (was uniformly `None` pre-Stage-B).
 export
@@ -924,16 +916,8 @@ checkTypeGo bound0 cur env x0 = go bound0 x0
             (authTermNames ps),
         b1,
       )
-    -- The predicates are checked with `cur` widened by the constrained type's own
-    -- first span, not with the bare `cur`.  A `Constraint` carries no `Loc` (see
-    -- `ambiguousIfaceErrors`), and at DECL level `cur` is `None`, so `f : Speak a =>
-    -- a -> String` had no span anywhere for an interface-position diagnostic to use —
-    -- the constrained body does, one token away.  `cur` still wins where it exists (it
-    -- is the nearer enclosing span, from an `EAnnot` inside a body).  This also
-    -- narrows the pre-existing `UnknownInterface` at this site from `<unknown
-    -- location>` to the signature it was written in.
     go bound (TyConstrained cs t) =
-      let errs = flatMap (checkConstraint (orElseLoc cur (firstTyLoc t)) env) cs
+      let errs = flatMap (checkConstraint cur env) cs
       let (e2, b2) = go bound t
       (errs ++ e2, b2)
     -- A bare row atom (#997) wraps no inner type, but its labels are the same
@@ -1092,28 +1076,8 @@ ctorHomeIn env n mid = match andThen (env.exportsOf mid) (typeOfCtor n)
   Some t => [(typeDeclarer env mid t, t)]
   None => []
 
--- The interface peer, shared by all four interface-occurrence positions.
---
--- 🚨 LOCATING AN INTERFACE OCCURRENCE IS BEST-EFFORT, AND THE RESIDUAL IS
--- STRUCTURAL — none of the four occurrence carriers (`Constraint`, `Super`,
--- `Require`, `DImpl.iface`) carries a `Loc`, so there is no span for the head
--- itself anywhere in the AST.  What each caller passes is the nearest real span it
--- can reach, in this order: the `Ty`s written beside the head (`firstTyLocList`),
--- then the enclosing expression span, then — for a `=>` predicate — the constrained
--- type's own first span (`checkType`'s `TyConstrained` arm).
---
--- Two residuals survive that chain, both pre-existing and both shared with the
--- sibling `UnknownInterface` at the same site:
---   * `checkSuper` — `Super` carries `superParams : List String` (type-parameter
---     NAMES, not `Ty`s), so it has NO `Ty` position at all and nothing to borrow.
---   * a predicate whose every type is a variable AND whose constrained body is too
---     (`f : Speak a => a -> a`) — there is no `Loc` in that signature to find.
--- Both are fixed by giving these nodes a `Loc`, which is an AST carrier change and
--- not this unit's.  Reporting them unlocated beats not reporting them: each IS a
--- use site, and silence there is the strictly worse failure.
---
--- The `Require` / `DImpl.iface` locators are a strict IMPROVEMENT on their
--- co-located `UnknownInterface`, which passes a literal `None`.
+-- The interface peer, shared by all four interface-occurrence positions.  [loc]
+-- is the span of the interface name at the occurrence.
 ambiguousIfaceErrors : Env -> String -> Option Loc -> List ResError
 ambiguousIfaceErrors env n loc =
   match ambiguousSpaceImporters env.bareScope NsIface n
@@ -1121,13 +1085,13 @@ ambiguousIfaceErrors env n loc =
     None => []
 
 checkConstraint : Option Loc -> Env -> Constraint -> List ResError
-checkConstraint cur env (Constraint { constraintHead = iface, constraintArgs = args }) =
+checkConstraint cur env (Constraint { constraintHead = iface, constraintArgs = args, constraintLoc = loc }) =
   (if contains iface env.interfaces then
-      ambiguousIfaceErrors env iface (orElseLoc (firstTyLocList args) cur)
+      ambiguousIfaceErrors env iface loc
     else if hasType env iface || omHasKey iface env.imported then
-      [TypeAsInterface iface cur]
+      [TypeAsInterface iface loc]
     else
-      [UnknownInterface iface cur])
+      [UnknownInterface iface loc])
     ++ flatMap (checkType cur env) args
 
 -- ── check_pat ─────────────────────────────────────────────────────────────
@@ -2572,8 +2536,8 @@ checkDecl env (DProp _ _ params body) = checkProp env params body
 checkDecl env (DTest _ _ body) = checkExpr None env emptyScope body
 checkDecl env (DInterface { supers, methods, ... }) =
   checkInterfaceDecl env supers methods
-checkDecl env (DImpl { iface, tys, reqs, methods, ... }) =
-  checkImplDecl env iface tys reqs methods
+checkDecl env (DImpl { iface, tys, reqs, methods, implSource, ... }) =
+  checkImplDecl env iface (implIfaceLoc implSource) tys reqs methods
 checkDecl env (DTypeAlias { tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs }) =
   checkKindLabels env ks ++ checkTypeIn (authorityParams ps ks) None env rhs
 checkDecl env (DNewtype { newtypeParams = ps, newtypeParamKinds = ks, newtypeCtorBinders = bs, newtypeFieldTy = fty }) =
@@ -2641,13 +2605,12 @@ checkInterfaceDecl : Env -> List Super -> List IfaceMethod -> List ResError
 checkInterfaceDecl env supers methods =
   flatMap (checkSuper env) supers ++ flatMap (checkIfaceMethod env) methods
 
--- ⚠️ The `None` is structural, not an oversight — see `ambiguousIfaceErrors`.
 checkSuper : Env -> Super -> List ResError
-checkSuper env (Super { superHead = iface }) =
+checkSuper env (Super { superHead = iface, superLoc = loc }) =
   if contains iface env.interfaces then
-    ambiguousIfaceErrors env iface None
+    ambiguousIfaceErrors env iface loc
   else
-    [UnknownInterface iface None]
+    [UnknownInterface iface loc]
 
 checkIfaceMethod : Env -> IfaceMethod -> List ResError
 checkIfaceMethod env (IfaceMethod _ t None _) = checkType None env t
@@ -2662,18 +2625,7 @@ checkClauseBody env pats body =
   flatMap (checkPat (firstExprLoc body) env) pats
     ++ checkExpr None env (mkScope (patsBindings pats)) body
 
--- `firstTyLocList tyargs` is the impl HEAD's own span (`impl Iface Ty1 Ty2…`) —
--- the locator `firstTyLoc`'s doc comment names for exactly this position, and the
--- best one available for an occurrence carrier that has no `Loc` of its own.
---
--- ⚠️ THE AMBIGUITY CHECK FOR `DImpl.iface` IS HERE, not in `checkImplIface` beside
--- its `UnknownInterface` where the other three occurrence positions put theirs, for
--- two reasons.  `tyargs` — the only span this diagnostic can be located from — is in
--- scope HERE and not there; and threading it in would have added a parameter to
--- `checkImplIface`, whose signature is pinned in
--- `test/selfproc_goldens/legA/frontend.resolve.golden`, forfeiting the
--- ADDITIVE-ONLY recapture that makes this arc's goldens mechanically reviewable
--- (#1211/#1219/#1225 each moved that file additively; so does this).
+-- [loc] is the span of the interface name in the head.
 --
 -- No `contains iface env.interfaces` guard is needed to keep this from
 -- double-reporting alongside `UnknownInterface`: the scope's interface
@@ -2688,14 +2640,15 @@ checkClauseBody env pats body =
 -- interface was imported first, and report a member of the other as foreign.
 checkImplDecl : Env ->
   String ->
+  Option Loc ->
   List Ty ->
   List Require ->
   List ImplMethod ->
   List ResError
-checkImplDecl env iface tyargs reqs methods =
-  let ambiguous = ambiguousIfaceErrors env iface (firstTyLocList tyargs)
+checkImplDecl env iface loc tyargs reqs methods =
+  let ambiguous = ambiguousIfaceErrors env iface loc
   let membership = match ambiguous
-    [] => checkImplIface env iface methods
+    [] => checkImplIface env iface loc methods
     _ => []
   flatMap (checkType None env) tyargs
     ++ flatMap (checkRequire env) reqs
@@ -2704,19 +2657,19 @@ checkImplDecl env iface tyargs reqs methods =
     ++ ambiguous
 
 checkRequire : Env -> Require -> List ResError
-checkRequire env (Require { requireHead = iface, requireArgs = tys }) =
+checkRequire env (Require { requireHead = iface, requireArgs = tys, requireLoc = loc }) =
   (if contains iface env.interfaces then
-      ambiguousIfaceErrors env iface (firstTyLocList tys)
+      ambiguousIfaceErrors env iface loc
     else
-      [UnknownInterface iface None])
+      [UnknownInterface iface loc])
     ++ flatMap (checkType None env) tys
 
 checkImplMethod : Env -> ImplMethod -> List ResError
 checkImplMethod env (ImplMethod _ pats body) = checkClauseBody env pats body
 
-checkImplIface : Env -> String -> List ImplMethod -> List ResError
-checkImplIface env iface methods
-  | not (contains iface env.interfaces) = [UnknownInterface iface None]
+checkImplIface : Env -> String -> Option Loc -> List ImplMethod -> List ResError
+checkImplIface env iface loc methods
+  | not (contains iface env.interfaces) = [UnknownInterface iface loc]
   | otherwise =
     flatMap
       (checkMethodMember iface (ifaceMethodsOf iface env.ifaceMethods))

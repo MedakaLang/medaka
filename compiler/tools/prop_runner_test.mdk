@@ -157,6 +157,7 @@ genericTreeArbitrary = DImpl {
       requireHead = "Arbitrary",
       requireArgs = [TyVar "a"],
       requireOrigin = OriginModule "core",
+      requireLoc = None,
     },
   ],
   methods = [],

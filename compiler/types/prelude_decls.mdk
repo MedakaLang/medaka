@@ -73,7 +73,7 @@ preludeDeclsOf runtime core = match (binderSpan runtime, binderSpan core)
 
 -- Distinct from every other framed file's version.
 declsFormatVersion : Int
-declsFormatVersion = 9
+declsFormatVersion = 10
 
 -- The key a decls file is validated against: the interface file's key with
 -- this file's own format version.
@@ -219,7 +219,7 @@ moduleDeclsTag : String
 moduleDeclsTag = "medaka-module-syntax"
 
 moduleDeclsVersion : Int
-moduleDeclsVersion = 1
+moduleDeclsVersion = 2
 
 export
 moduleDeclsKey : String -> String -> String -> InterfaceKey

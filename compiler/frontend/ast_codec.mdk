@@ -719,8 +719,8 @@ sexpEffParamTy (EPProduct a0) = SList [
 ]
 
 sexpConstraint : Constraint -> SExp
-sexpConstraint (Constraint { constraintHead = a0, constraintArgs = a1, constraintOrigin = a2 }) =
-  SList [sexpString a0, sexpList sexpTy a1, sexpTyConOrigin a2]
+sexpConstraint (Constraint { constraintHead = a0, constraintArgs = a1, constraintOrigin = a2, constraintLoc = a3 }) = SList
+  [sexpString a0, sexpList sexpTy a1, sexpTyConOrigin a2, sexpOpt sexpLoc a3]
 
 sexpKindAnn : KindAnn -> SExp
 sexpKindAnn KindType = tagAtom (tagKindType ())
@@ -1007,12 +1007,17 @@ sexpIfaceMethod (IfaceMethod a0 a1 a2 a3) = SList [
 ]
 
 sexpSuper : Super -> SExp
-sexpSuper (Super { superHead = a0, superParams = a1, superOrigin = a2 }) =
-  SList [sexpString a0, sexpList sexpString a1, sexpTyConOrigin a2]
+sexpSuper (Super { superHead = a0, superParams = a1, superOrigin = a2, superLoc = a3 }) = SList
+  [
+    sexpString a0,
+    sexpList sexpString a1,
+    sexpTyConOrigin a2,
+    sexpOpt sexpLoc a3,
+  ]
 
 sexpRequire : Require -> SExp
-sexpRequire (Require { requireHead = a0, requireArgs = a1, requireOrigin = a2 }) =
-  SList [sexpString a0, sexpList sexpTy a1, sexpTyConOrigin a2]
+sexpRequire (Require { requireHead = a0, requireArgs = a1, requireOrigin = a2, requireLoc = a3 }) = SList
+  [sexpString a0, sexpList sexpTy a1, sexpTyConOrigin a2, sexpOpt sexpLoc a3]
 
 sexpImplMethod : ImplMethod -> SExp
 sexpImplMethod (ImplMethod a0 a1 a2) =
@@ -1082,7 +1087,7 @@ sexpDecl (DFunDef a0 a1 a2 a3 a4 a5) = SList [
   sexpLoc a4,
   sexpBinderId a5,
 ]
-sexpDecl (DData { dataVis = a0, dataName = a1, dataParams = a2, dataParamKinds = a3, dataCtors = a4, dataCtorBinders = a5, dataDerives = a6, dataOrigin = a7, dataExtern = a8, dataNameLoc = a9 }) = SList
+sexpDecl (DData { dataVis = a0, dataName = a1, dataParams = a2, dataParamKinds = a3, dataCtors = a4, dataCtorBinders = a5, dataDerives = a6, dataOrigin = a7, dataExtern = a8, dataNameLoc = a9, dataCtorLocs = a10 }) = SList
   [
     tagAtom (tagDData ()),
     sexpDataVis a0,
@@ -1095,6 +1100,7 @@ sexpDecl (DData { dataVis = a0, dataName = a1, dataParams = a2, dataParamKinds =
     sexpTyConOrigin a7,
     sexpBool a8,
     sexpOpt sexpLoc a9,
+    sexpList (sexpOpt sexpLoc) a10,
   ]
 sexpDecl (DUse a0 a1 a2) =
   SList [tagAtom (tagDUse ()), sexpBool a0, sexpUsePath a1, sexpLoc a2]
@@ -1399,8 +1405,14 @@ readConstraint cur =
   let a0 = readString cur
   let a1 = cursorList readTy cur
   let a2 = readTyConOrigin cur
+  let a3 = readOpt readLoc cur
   cursorClose cur
-  Constraint { constraintHead = a0, constraintArgs = a1, constraintOrigin = a2 }
+  Constraint {
+    constraintHead = a0,
+    constraintArgs = a1,
+    constraintOrigin = a2,
+    constraintLoc = a3,
+  }
 
 readKindAnn : SexpCursor -> KindAnn
 readKindAnn cur = readTagged readKindAnnTagged readKindAnnBare cur
@@ -1963,8 +1975,9 @@ readSuper cur =
   let a0 = readString cur
   let a1 = cursorList readString cur
   let a2 = readTyConOrigin cur
+  let a3 = readOpt readLoc cur
   cursorClose cur
-  Super { superHead = a0, superParams = a1, superOrigin = a2 }
+  Super { superHead = a0, superParams = a1, superOrigin = a2, superLoc = a3 }
 
 readRequire : SexpCursor -> Require
 readRequire cur =
@@ -1972,8 +1985,14 @@ readRequire cur =
   let a0 = readString cur
   let a1 = cursorList readTy cur
   let a2 = readTyConOrigin cur
+  let a3 = readOpt readLoc cur
   cursorClose cur
-  Require { requireHead = a0, requireArgs = a1, requireOrigin = a2 }
+  Require {
+    requireHead = a0,
+    requireArgs = a1,
+    requireOrigin = a2,
+    requireLoc = a3,
+  }
 
 readImplMethod : SexpCursor -> ImplMethod
 readImplMethod cur =
@@ -2115,6 +2134,7 @@ readDeclTagged t cur
     let a7 = readTyConOrigin cur
     let a8 = readBool cur
     let a9 = readOpt readLoc cur
+    let a10 = cursorList (readOpt readLoc) cur
     DData {
       dataVis = a0,
       dataName = a1,
@@ -2126,6 +2146,7 @@ readDeclTagged t cur
       dataOrigin = a7,
       dataExtern = a8,
       dataNameLoc = a9,
+      dataCtorLocs = a10,
     }
   | t == tagDUse () =
     let a0 = readBool cur

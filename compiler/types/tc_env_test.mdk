@@ -845,6 +845,7 @@ ceSuperEq = Super {
   superHead = "Eq",
   superParams = ["a"],
   superOrigin = OriginModule "core",
+  superLoc = None,
 }
 
 ceSameDeclIn : String -> List IfaceMethod -> Decl

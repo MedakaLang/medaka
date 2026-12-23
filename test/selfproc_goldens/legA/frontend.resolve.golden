@@ -61,8 +61,8 @@ checkFunClause : Option Loc -> Env -> Scope -> FunClause -> List ResError
 checkGuard : Option Loc -> Env -> Scope -> Guard -> List ResError
 checkGuardArm : Option Loc -> Env -> Scope -> GuardArm -> List ResError
 checkIfaceMethod : Env -> IfaceMethod -> List ResError
-checkImplDecl : Env -> String -> List Ty -> List Require -> List ImplMethod -> List ResError
-checkImplIface : Env -> String -> List ImplMethod -> List ResError
+checkImplDecl : Env -> String -> Option Loc -> List Ty -> List Require -> List ImplMethod -> List ResError
+checkImplIface : Env -> String -> Option Loc -> List ImplMethod -> List ResError
 checkImplMethod : Env -> ImplMethod -> List ResError
 checkInterfaceDecl : Env -> List Super -> List IfaceMethod -> List ResError
 checkInterp : Option Loc -> Env -> Scope -> InterpPart -> List ResError
@@ -320,7 +320,6 @@ resErrorDidYouMean : ResError -> Option (String, String)
 resErrorHelp : ResError -> Option String
 resErrorIsPrivateName : ResError -> Bool
 resErrorLoc : ResError -> Option Loc
-resErrorLocIsNotTheName : ResError -> Bool
 resErrorSexp : ResError -> String
 resErrorText : ResError -> String
 resImportHelp : ResError -> Option String

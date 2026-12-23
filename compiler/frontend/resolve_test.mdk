@@ -3772,3 +3772,65 @@ flip Lt = LT
 flip GT = Lt
 flip o = o
 """)))
+
+-- The `(line, column, end line, end column)` and message of each
+-- R-UNKNOWN-INTERFACE error of [src].
+interfaceSpans : String -> List (Option (Int, Int, Int, Int), String)
+interfaceSpans src =
+  map
+    (e => (
+      map ((Loc _ l c el ec) => (l, c, el, ec)) (resErrorLoc e),
+      ppResError e,
+    ))
+    (filterList
+      (e => codeText (resErrorCode e) == "R-UNKNOWN-INTERFACE")
+      (resolveProgram [] [] (desugar (parseLocated src))))
+
+test "an unknown interface is located at its own name wherever it is written" = expectEach
+  [
+    (
+      "a constraint",
+      expectEqual
+        [(Some (1, 7, 1, 14), "unknown interface `Sizable`")]
+        (interfaceSpans "size : Sizable a => a -> Int\nsize _ = 1\n"),
+    ),
+    (
+      "two constraints",
+      expectEqual
+        [
+          (Some (1, 5, 1, 8), "unknown interface `Eqq`"),
+          (Some (1, 12, 1, 16), "unknown interface `Ordd`"),
+        ]
+        (interfaceSpans "f : (Eqq a, Ordd a) => a -> a\nf x = x\n"),
+    ),
+    (
+      "a superinterface",
+      expectEqual
+        [(Some (1, 27, 1, 35), "unknown interface `Sizeable`")]
+        (interfaceSpans
+          """
+          interface Shape a requires Sizeable a where
+            area : a -> Int
+          """),
+    ),
+    (
+      "an impl head and its `requires`",
+      expectEqual
+        [
+          (Some (2, 31, 2, 34), "unknown interface `Eqq`"),
+          (Some (2, 5, 2, 13), "unknown interface `Showable`"),
+        ]
+        (interfaceSpans
+          """
+          data Box a = Box a
+          impl Showable (Box a) requires Eqq a where
+            render _ = "box"
+          """),
+    ),
+    (
+      "a type where an interface goes",
+      expectEqual
+        [(Some (1, 9, 1, 12), typeAsInterfaceMessage "Int")]
+        (interfaceSpans "f = (x : Int => x)\n"),
+    ),
+  ]

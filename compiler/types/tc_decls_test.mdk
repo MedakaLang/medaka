@@ -849,6 +849,7 @@ deKindDataFixture vis name ctor = DData {
   dataOrigin = OriginModule "m",
   dataExtern = False,
   dataNameLoc = None,
+  dataCtorLocs = [],
 }
 
 deKindNewtypeFixture : Decl
@@ -965,6 +966,7 @@ deNameIdxAlpha = DData {
   dataOrigin = OriginModule "modA",
   dataExtern = False,
   dataNameLoc = None,
+  dataCtorLocs = [],
 }
 
 deNameIdxSharedA : Decl
@@ -979,6 +981,7 @@ deNameIdxSharedA = DData {
   dataOrigin = OriginModule "modA",
   dataExtern = False,
   dataNameLoc = None,
+  dataCtorLocs = [],
 }
 
 deNameIdxBeta : Decl
@@ -993,6 +996,7 @@ deNameIdxBeta = DData {
   dataOrigin = OriginModule "modB",
   dataExtern = False,
   dataNameLoc = None,
+  dataCtorLocs = [],
 }
 
 deNameIdxSharedB : Decl
@@ -1007,6 +1011,7 @@ deNameIdxSharedB = DData {
   dataOrigin = OriginModule "modB",
   dataExtern = False,
   dataNameLoc = None,
+  dataCtorLocs = [],
 }
 
 deNameIdxModA : GraphCtx -> DeclEnvModule
@@ -1154,6 +1159,7 @@ deFieldOwnerFixtureA = DData {
   dataOrigin = OriginModule "m",
   dataExtern = False,
   dataNameLoc = None,
+  dataCtorLocs = [],
 }
 
 deFieldOwnerFixtureB : Decl
@@ -1169,6 +1175,7 @@ deFieldOwnerFixtureB = DData {
   dataOrigin = OriginModule "n",
   dataExtern = False,
   dataNameLoc = None,
+  dataCtorLocs = [],
 }
 
 -- Same DECLARED NAME as fixture A ("Pt"), different module.  This is the case
@@ -1193,6 +1200,7 @@ deFieldOwnerFixtureC = DData {
   dataOrigin = OriginModule "n",
   dataExtern = False,
   dataNameLoc = None,
+  dataCtorLocs = [],
 }
 
 deFieldOwnerCollisionEnv : GraphCtx -> DataEnv
@@ -1235,6 +1243,7 @@ deRecordOrderFixtureA = DData {
   dataOrigin = OriginModule "m",
   dataExtern = False,
   dataNameLoc = None,
+  dataCtorLocs = [],
 }
 
 deRecordOrderFixtureB : Decl
@@ -1250,6 +1259,7 @@ deRecordOrderFixtureB = DData {
   dataOrigin = OriginModule "n",
   dataExtern = False,
   dataNameLoc = None,
+  dataCtorLocs = [],
 }
 
 -- Two modules in ORDINAL order, so "P1" is declared strictly before "P2".

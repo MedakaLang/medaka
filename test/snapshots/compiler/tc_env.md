@@ -1,5 +1,5 @@
 # META
-source_lines=4346
+source_lines=4347
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -4258,6 +4258,7 @@ methodRowTestConstraint moduleId name args = Constraint {
   constraintHead = name,
   constraintArgs = args,
   constraintOrigin = OriginModule moduleId,
+  constraintLoc = None,
 }
 
 export
@@ -5180,7 +5181,7 @@ methodRowSameNameView rows =
 (DTypeSig true "methodRowTestIface" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyCon "Decl"))))))
 (DFunDef false "methodRowTestIface" ((PVar "moduleId") (PVar "name") (PVar "typarams") (PVar "methods")) (ERecordCreate "DInterface" ((fa "pub" (EVar "False")) (fa "def" (EVar "False")) (fa "name" (EVar "name")) (fa "typarams" (EVar "typarams")) (fa "typaramKinds" (EApp (EApp (EVar "map") (ELam (PWild) (EVar "None"))) (EVar "typarams"))) (fa "supers" (EListLit)) (fa "methods" (EVar "methods")) (fa "ifaceOrigin" (EApp (EVar "OriginModule") (EVar "moduleId"))) (fa "ifaceNameLoc" (EVar "None")))))
 (DTypeSig true "methodRowTestConstraint" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Constraint")))))
-(DFunDef false "methodRowTestConstraint" ((PVar "moduleId") (PVar "name") (PVar "args")) (ERecordCreate "Constraint" ((fa "constraintHead" (EVar "name")) (fa "constraintArgs" (EVar "args")) (fa "constraintOrigin" (EApp (EVar "OriginModule") (EVar "moduleId"))))))
+(DFunDef false "methodRowTestConstraint" ((PVar "moduleId") (PVar "name") (PVar "args")) (ERecordCreate "Constraint" ((fa "constraintHead" (EVar "name")) (fa "constraintArgs" (EVar "args")) (fa "constraintOrigin" (EApp (EVar "OriginModule") (EVar "moduleId"))) (fa "constraintLoc" (EVar "None")))))
 (DTypeSig true "methodRowTestFoldMapDecl" (TyCon "Decl"))
 (DFunDef false "methodRowTestFoldMapDecl" () (EApp (EApp (EApp (EApp (EVar "methodRowTestIface") (ELit (LString "foldable-test"))) (ELit (LString "Foldable"))) (EListLit (ELit (LString "t")))) (EListLit (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (ELit (LString "foldMap"))) (EApp (EApp (EVar "TyConstrained") (EListLit (EApp (EApp (EApp (EVar "methodRowTestConstraint") (ELit (LString "monoid-test"))) (ELit (LString "Monoid"))) (EListLit (EApp (EVar "TyVar") (ELit (LString "m"))))))) (EApp (EApp (EVar "TyFun") (EApp (EApp (EVar "TyFun") (EApp (EVar "TyVar") (ELit (LString "a")))) (EApp (EVar "TyVar") (ELit (LString "m"))))) (EApp (EApp (EVar "TyFun") (EApp (EApp (EVar "TyApp") (EApp (EVar "TyVar") (ELit (LString "t")))) (EApp (EVar "TyVar") (ELit (LString "a"))))) (EApp (EVar "TyVar") (ELit (LString "m"))))))) (EVar "None")) (EVar "None")))))
 (DTypeSig true "methodRowTestConstantDecl" (TyCon "Decl"))
@@ -6027,7 +6028,7 @@ methodRowSameNameView rows =
 (DTypeSig true "methodRowTestIface" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyCon "Decl"))))))
 (DFunDef false "methodRowTestIface" ((PVar "moduleId") (PVar "name") (PVar "typarams") (PVar "methods")) (ERecordCreate "DInterface" ((fa "pub" (EVar "False")) (fa "def" (EVar "False")) (fa "name" (EVar "name")) (fa "typarams" (EVar "typarams")) (fa "typaramKinds" (EApp (EApp (EMethodRef "map") (ELam (PWild) (EVar "None"))) (EVar "typarams"))) (fa "supers" (EListLit)) (fa "methods" (EVar "methods")) (fa "ifaceOrigin" (EApp (EVar "OriginModule") (EVar "moduleId"))) (fa "ifaceNameLoc" (EVar "None")))))
 (DTypeSig true "methodRowTestConstraint" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Constraint")))))
-(DFunDef false "methodRowTestConstraint" ((PVar "moduleId") (PVar "name") (PVar "args")) (ERecordCreate "Constraint" ((fa "constraintHead" (EVar "name")) (fa "constraintArgs" (EVar "args")) (fa "constraintOrigin" (EApp (EVar "OriginModule") (EVar "moduleId"))))))
+(DFunDef false "methodRowTestConstraint" ((PVar "moduleId") (PVar "name") (PVar "args")) (ERecordCreate "Constraint" ((fa "constraintHead" (EVar "name")) (fa "constraintArgs" (EVar "args")) (fa "constraintOrigin" (EApp (EVar "OriginModule") (EVar "moduleId"))) (fa "constraintLoc" (EVar "None")))))
 (DTypeSig true "methodRowTestFoldMapDecl" (TyCon "Decl"))
 (DFunDef false "methodRowTestFoldMapDecl" () (EApp (EApp (EApp (EApp (EVar "methodRowTestIface") (ELit (LString "foldable-test"))) (ELit (LString "Foldable"))) (EListLit (ELit (LString "t")))) (EListLit (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (ELit (LString "foldMap"))) (EApp (EApp (EVar "TyConstrained") (EListLit (EApp (EApp (EApp (EVar "methodRowTestConstraint") (ELit (LString "monoid-test"))) (ELit (LString "Monoid"))) (EListLit (EApp (EVar "TyVar") (ELit (LString "m"))))))) (EApp (EApp (EVar "TyFun") (EApp (EApp (EVar "TyFun") (EApp (EVar "TyVar") (ELit (LString "a")))) (EApp (EVar "TyVar") (ELit (LString "m"))))) (EApp (EApp (EVar "TyFun") (EApp (EApp (EVar "TyApp") (EApp (EVar "TyVar") (ELit (LString "t")))) (EApp (EVar "TyVar") (ELit (LString "a"))))) (EApp (EVar "TyVar") (ELit (LString "m"))))))) (EVar "None")) (EVar "None")))))
 (DTypeSig true "methodRowTestConstantDecl" (TyCon "Decl"))
