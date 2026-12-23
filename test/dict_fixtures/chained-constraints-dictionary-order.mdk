@@ -1,0 +1,29 @@
+-- `C a => D b => t` is `(C a, D b) => t` (docs/spec/SYNTAX.md, "Type annotations
+-- & signatures"): one dictionary per constraint, in source order.
+-- Hand-derived: `both Box Tag` reads `sizeOf` at `Box` (1) and `rank` at `Tag`
+-- (7), so 17; `three` adds `rank Box` (5) from its innermost constraint, so 175.
+-- Dictionaries passed in another order would read `Rank Tag` as a `Sized`.
+interface Sized a where
+  sizeOf : a -> Int
+interface Rank a where
+  rank : a -> Int
+data Box = Box
+data Tag = Tag
+impl Sized Box where
+  sizeOf _ = 1
+impl Sized Tag where
+  sizeOf _ = 2
+impl Rank Box where
+  rank _ = 5
+impl Rank Tag where
+  rank _ = 7
+
+both : Sized a => Rank b => a -> b -> Int
+both x y = sizeOf x * 10 + rank y
+
+three : Sized a => Rank b => Rank a => a -> b -> Int
+three x y = both x y * 10 + rank x
+
+main =
+  println (both Box Tag)
+  println (three Box Tag)

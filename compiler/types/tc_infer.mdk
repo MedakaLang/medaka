@@ -3292,39 +3292,12 @@ preunifySigsEx mctx xs0 = go xs0
           member.smDeclaredAuths :=
             authRowRoots (optionOr pureRow forceBound) valueAuths
           member.smForceBound := forceBound
-          let (declaredScheme, declaredTvs, declaredSigVars) =
-            sigToSchemeTvs mctx ty
-          let (Forall ids eids aids _ declaredForce declaredValue) =
-            declaredScheme
-          let slots =
-            declaredPredicateSlots
-              (constraintVarIfaceMonos (sigConstraints ty) declaredTvs)
-              (constraintVarArgMonos
-                mctx
-                (sigConstraintArgTys ty)
-                declaredSigVars
-                declaredTvs)
-          member.smRecursive := Some EnvBinding {
-            ebValue = ValueScheme {
-              vsScheme =
-                Forall
-                  ids
-                  eids
-                  aids
-                  []
-                  (match forceBound
-                    Some _ => declaredForce
-                    None => optionOr pureRow member.smForce)
-                  declaredValue,
-              vsDeclared = Some CDeclared {
-                cdSlots = predicateSlotCSlots slots,
-                cdPrefix = CDPLen (listLen slots),
-                cdArgs = predicateSlotArgs slots,
-              },
-            },
-            ebMethodRow = None,
-            ebStandalone = None,
-          }
+          member.smRecursive :=
+            Some
+              (contractBinding mctx ty (if isSome forceBound then
+                None
+              else
+                member.smForce))
           bindFrom (dynFor mctx) v signedMono
           let reg = ConstraintReg {
             crName = m,
@@ -3343,6 +3316,36 @@ preunifySigsEx mctx xs0 = go xs0
         None =>
           unify mctx v member.smOwned.bsValue
           (restRegs, restTvs)
+
+-- The environment entry a signature [ty] alone determines, before its binding's
+-- body is inferred: the scheme it declares and the predicates of its context.
+-- Forcing the binding performs the row the signature leads with, or
+-- [inferredForce] where it writes none.
+export
+contractBinding : ModuleCtx -> Ty -> Option EffRow -> EnvBinding
+contractBinding mctx ty inferredForce =
+  let (Forall ids eids aids _ declaredForce declaredValue, tvs, sigVars) =
+    sigToSchemeTvs mctx ty
+  let slots = writtenPredicates mctx ty tvs sigVars
+  EnvBinding {
+    ebValue = ValueScheme {
+      vsScheme =
+        Forall
+          ids
+          eids
+          aids
+          []
+          (optionOr declaredForce inferredForce)
+          declaredValue,
+      vsDeclared = Some CDeclared {
+        cdSlots = predicateSlotCSlots slots,
+        cdPrefix = CDPLen (listLen slots),
+        cdArgs = predicateSlotArgs slots,
+      },
+    },
+    ebMethodRow = None,
+    ebStandalone = None,
+  }
 
 -- The span of the expression whose value [e] is: a `let … in`, which has no
 -- span of its own, returns its body's value, and a block returns its last

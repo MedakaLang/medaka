@@ -40,6 +40,7 @@ composedCallAt : TcEnv -> Expr -> Mono -> Unit
 composedSlot : String -> Expr -> Expr -> Mono -> Mono -> Option (Expr, Mono, Mono)
 consOp : DynCtx -> Mono -> Mono -> Mono
 containerParamIsThenable : TcEnv -> Mono -> Bool
+contractBinding : ModuleCtx -> Ty -> Option EffRow -> EnvBinding
 deadAltIndexes : Oracle -> Option TabKey -> List (List Pat) -> Bool -> List (List Pat) -> Int -> List Pat -> List Int
 declareQuantified : ModuleCtx -> Scheme -> Unit
 declareRigidVars : ModuleCtx -> List String -> Unit

@@ -279,6 +279,9 @@ p1 = 5 : Int  -- annotation in expression position
 p2 = let y : Int = 5 in y + 1  -- annotated let
 ```
 
+Constraints may also be chained: `Eq a => Ord b => a -> b -> Bool` means
+`(Eq a, Ord b) => a -> b -> Bool`, and `medaka fmt` writes it that way.
+
 A signature wraps after an arrow, with the continuation lines indented, and its
 type may begin on the line after the `:`. `medaka fmt` starts the type on the
 `:` line and wraps only a signature too long for one line.

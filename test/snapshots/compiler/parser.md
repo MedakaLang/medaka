@@ -1,5 +1,5 @@
 # META
-source_lines=5907
+source_lines=5914
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_locate.{locateOffset, locateTokenDiagnostic}
@@ -2563,7 +2563,14 @@ constraintTail lhs = defer
   deferWhen indented (defer
     skipNewlines
     expectTok TDedent)
-  deferPure (TyConstrained (extractConstraints lhs) rhs)
+  deferPure (constrainedTy (extractConstraints lhs) rhs)
+
+-- One `TyConstrained` holds a type's whole context: `C a => D b => t` is
+-- `(C a, D b) => t`, its constraints in source order.  Consumers read the
+-- outermost node only, and the order is the order of the dictionaries.
+constrainedTy : List Constraint -> Ty -> Ty
+constrainedTy cs (TyConstrained inner t) = TyConstrained (cs ++ inner) t
+constrainedTy cs t = TyConstrained cs t
 
 extractConstraints : Ty -> List Constraint
 extractConstraints (TyApp f a) = match tyAppSpine (TyApp f a)
@@ -6721,7 +6728,10 @@ parseResultOver mode src lineStarts toks offs spans =
 (DTypeSig false "parseTy" (TyApp (TyCon "Parser") (TyCon "Ty")))
 (DFunDef false "parseTy" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "parseTyFun")) (ELam ((PVar "lhs")) (EApp (EApp (EVar "parseOrElse") (EApp (EVar "constraintTail") (EVar "lhs"))) (EApp (EVar "deferPure") (EVar "lhs")))))) (EVar "pos")))))
 (DTypeSig false "constraintTail" (TyFun (TyCon "Ty") (TyApp (TyCon "Parser") (TyCon "Ty"))))
-(DFunDef false "constraintTail" ((PVar "lhs")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TFatArrow"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "tyArrowSkipLayout") (EVar "t"))) (ELam ((PVar "indented")) (EApp (EApp (EVar "$core.deferThen") (EVar "parseTy")) (ELam ((PVar "rhs")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "deferWhen") (EVar "indented")) (EApp (EApp (EVar "$core.deferThen") (EVar "skipNewlines")) (ELam (PWild) (EApp (EVar "expectTok") (EVar "TDedent")))))) (ELam (PWild) (EApp (EVar "deferPure") (EApp (EApp (EVar "TyConstrained") (EApp (EVar "extractConstraints") (EVar "lhs"))) (EVar "rhs"))))))))))))))
+(DFunDef false "constraintTail" ((PVar "lhs")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TFatArrow"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "tyArrowSkipLayout") (EVar "t"))) (ELam ((PVar "indented")) (EApp (EApp (EVar "$core.deferThen") (EVar "parseTy")) (ELam ((PVar "rhs")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "deferWhen") (EVar "indented")) (EApp (EApp (EVar "$core.deferThen") (EVar "skipNewlines")) (ELam (PWild) (EApp (EVar "expectTok") (EVar "TDedent")))))) (ELam (PWild) (EApp (EVar "deferPure") (EApp (EApp (EVar "constrainedTy") (EApp (EVar "extractConstraints") (EVar "lhs"))) (EVar "rhs"))))))))))))))
+(DTypeSig false "constrainedTy" (TyFun (TyApp (TyCon "List") (TyCon "Constraint")) (TyFun (TyCon "Ty") (TyCon "Ty"))))
+(DFunDef false "constrainedTy" ((PVar "cs") (PCon "TyConstrained" (PVar "inner") (PVar "t"))) (EApp (EApp (EVar "TyConstrained") (EBinOp "++" (EVar "cs") (EVar "inner"))) (EVar "t")))
+(DFunDef false "constrainedTy" ((PVar "cs") (PVar "t")) (EApp (EApp (EVar "TyConstrained") (EVar "cs")) (EVar "t")))
 (DTypeSig false "extractConstraints" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Constraint"))))
 (DFunDef false "extractConstraints" ((PCon "TyApp" (PVar "f") (PVar "a"))) (EMatch (EApp (EVar "tyAppSpine") (EApp (EApp (EVar "TyApp") (EVar "f")) (EVar "a"))) (arm (PCon "Some" (PTuple (PVar "iface") (PVar "args") (PVar "loc"))) () (EListLit (EApp (EApp (EApp (EVar "constraintUnresolved") (EVar "iface")) (EVar "args")) (EVar "loc")))) (arm (PCon "None") () (EListLit))))
 (DFunDef false "extractConstraints" ((PRec "TyCon" ((rf "tyConName" (PVar "iface")) (rf "tyConLoc" (PVar "loc"))) false)) (EListLit (EApp (EApp (EApp (EVar "constraintUnresolved") (EVar "iface")) (EListLit)) (EVar "loc"))))
@@ -8374,7 +8384,10 @@ parseResultOver mode src lineStarts toks offs spans =
 (DTypeSig false "parseTy" (TyApp (TyCon "Parser") (TyCon "Ty")))
 (DFunDef false "parseTy" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "parseTyFun")) (ELam ((PVar "lhs")) (EApp (EApp (EVar "parseOrElse") (EApp (EVar "constraintTail") (EVar "lhs"))) (EApp (EMethodRef "deferPure") (EVar "lhs")))))) (EVar "pos")))))
 (DTypeSig false "constraintTail" (TyFun (TyCon "Ty") (TyApp (TyCon "Parser") (TyCon "Ty"))))
-(DFunDef false "constraintTail" ((PVar "lhs")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TFatArrow"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "tyArrowSkipLayout") (EVar "t"))) (ELam ((PVar "indented")) (EApp (EApp (EVar "$core.deferThen") (EVar "parseTy")) (ELam ((PVar "rhs")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EDictApp "deferWhen") (EVar "indented")) (EApp (EApp (EVar "$core.deferThen") (EVar "skipNewlines")) (ELam (PWild) (EApp (EVar "expectTok") (EVar "TDedent")))))) (ELam (PWild) (EApp (EMethodRef "deferPure") (EApp (EApp (EVar "TyConstrained") (EApp (EVar "extractConstraints") (EVar "lhs"))) (EVar "rhs"))))))))))))))
+(DFunDef false "constraintTail" ((PVar "lhs")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TFatArrow"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "tyArrowSkipLayout") (EVar "t"))) (ELam ((PVar "indented")) (EApp (EApp (EVar "$core.deferThen") (EVar "parseTy")) (ELam ((PVar "rhs")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EDictApp "deferWhen") (EVar "indented")) (EApp (EApp (EVar "$core.deferThen") (EVar "skipNewlines")) (ELam (PWild) (EApp (EVar "expectTok") (EVar "TDedent")))))) (ELam (PWild) (EApp (EMethodRef "deferPure") (EApp (EApp (EVar "constrainedTy") (EApp (EVar "extractConstraints") (EVar "lhs"))) (EVar "rhs"))))))))))))))
+(DTypeSig false "constrainedTy" (TyFun (TyApp (TyCon "List") (TyCon "Constraint")) (TyFun (TyCon "Ty") (TyCon "Ty"))))
+(DFunDef false "constrainedTy" ((PVar "cs") (PCon "TyConstrained" (PVar "inner") (PVar "t"))) (EApp (EApp (EVar "TyConstrained") (EBinOp "++" (EVar "cs") (EVar "inner"))) (EVar "t")))
+(DFunDef false "constrainedTy" ((PVar "cs") (PVar "t")) (EApp (EApp (EVar "TyConstrained") (EVar "cs")) (EVar "t")))
 (DTypeSig false "extractConstraints" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Constraint"))))
 (DFunDef false "extractConstraints" ((PCon "TyApp" (PVar "f") (PVar "a"))) (EMatch (EApp (EVar "tyAppSpine") (EApp (EApp (EVar "TyApp") (EVar "f")) (EVar "a"))) (arm (PCon "Some" (PTuple (PVar "iface") (PVar "args") (PVar "loc"))) () (EListLit (EApp (EApp (EApp (EVar "constraintUnresolved") (EVar "iface")) (EVar "args")) (EVar "loc")))) (arm (PCon "None") () (EListLit))))
 (DFunDef false "extractConstraints" ((PRec "TyCon" ((rf "tyConName" (PVar "iface")) (rf "tyConLoc" (PVar "loc"))) false)) (EListLit (EApp (EApp (EApp (EVar "constraintUnresolved") (EVar "iface")) (EListLit)) (EVar "loc"))))

@@ -1,5 +1,5 @@
 # META
-source_lines=2204
+source_lines=2205
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_groups: binding-group analysis and the generalization policy at a binding boundary: the
@@ -759,6 +759,7 @@ letGroupComponents binds =
       (tarjanSCCs names (depGraphMap names grouped))
 
 -- A recursive binding must be a syntactic lambda, locations aside.
+export
 isSyntacticLambda : Expr -> Bool
 isSyntacticLambda e = match stripLocE e
   ELam _ _ => True
@@ -2355,7 +2356,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "checkAnnotTooGeneral" ((PVar "mctx") (PVar "ty") (PVar "resolved")) (EBlock (DoLet false false (PVar "ids") (EApp (EVar "sigTvarIds") (EVar "resolved"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EApp (EVar "listLen") (EVar "ids")) (EApp (EVar "listLen") (EVar "resolved"))) (EApp (EVar "hasDupI") (EVar "ids"))) (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TTypeTooGeneral")) (EApp (EVar "annotTooGeneralMsg") (EVar "ty"))) (ELit LUnit)))))
 (DTypeSig true "letGroupComponents" (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "LetBind")))))
 (DFunDef false "letGroupComponents" ((PVar "binds")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "map") (EVar "letBindName")) (EVar "binds"))) (DoLet false false (PTuple PWild (PVar "indexed")) (EApp (EApp (EApp (EVar "fold") (ELam ((PTuple (PVar "i") (PVar "rows")) (PVar "b")) (ETuple (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "letBindName") (EVar "b"))) (ETuple (EVar "i") (EVar "b"))) (EVar "rows"))))) (ETuple (ELit (LInt 0)) (EVar "omEmpty"))) (EVar "binds"))) (DoExpr (EIf (EBinOp "<" (EApp (EVar "omSize") (EVar "indexed")) (EApp (EVar "listLen") (EVar "names"))) (EListLit (EVar "binds")) (EBlock (DoLet false false (PVar "grouped") (EApp (EApp (EVar "omMapValues") (ELam ((PTuple PWild (PCon "LetBind" PWild (PVar "clauses") PWild PWild))) (EApp (EApp (EVar "map") (EVar "funClausePair")) (EVar "clauses")))) (EVar "indexed"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "component")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "flatMap") (ELam ((PVar "n")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "indexed")) (arm (PCon "Some" (PVar "row")) () (EListLit (EVar "row"))) (arm (PCon "None") () (EListLit))))) (EVar "component"))) (DoExpr (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "sortBy") (ELam ((PVar "a") (PVar "b")) (EApp (EApp (EVar "compare") (EApp (EVar "fst") (EVar "a"))) (EApp (EVar "fst") (EVar "b"))))) (EVar "rows"))))))) (EApp (EApp (EVar "tarjanSCCs") (EVar "names")) (EApp (EApp (EVar "depGraphMap") (EVar "names")) (EVar "grouped"))))))))))
-(DTypeSig false "isSyntacticLambda" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DTypeSig true "isSyntacticLambda" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isSyntacticLambda" ((PVar "e")) (EMatch (EApp (EVar "stripLocE") (EVar "e")) (arm (PCon "ELam" PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig true "checkLetRecDecls" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
 (DFunDef false "checkLetRecDecls" ((PVar "_mctx") (PList)) (ELit LUnit))
@@ -2869,7 +2870,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "checkAnnotTooGeneral" ((PVar "mctx") (PVar "ty") (PVar "resolved")) (EBlock (DoLet false false (PVar "ids") (EApp (EVar "sigTvarIds") (EVar "resolved"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EApp (EVar "listLen") (EVar "ids")) (EApp (EVar "listLen") (EVar "resolved"))) (EApp (EVar "hasDupI") (EVar "ids"))) (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TTypeTooGeneral")) (EApp (EVar "annotTooGeneralMsg") (EVar "ty"))) (ELit LUnit)))))
 (DTypeSig true "letGroupComponents" (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "LetBind")))))
 (DFunDef false "letGroupComponents" ((PVar "binds")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EMethodRef "map") (EVar "letBindName")) (EVar "binds"))) (DoLet false false (PTuple PWild (PVar "indexed")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PTuple (PVar "i") (PVar "rows")) (PVar "b")) (ETuple (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "letBindName") (EVar "b"))) (ETuple (EVar "i") (EVar "b"))) (EVar "rows"))))) (ETuple (ELit (LInt 0)) (EVar "omEmpty"))) (EVar "binds"))) (DoExpr (EIf (EBinOp "<" (EApp (EVar "omSize") (EVar "indexed")) (EApp (EVar "listLen") (EVar "names"))) (EListLit (EVar "binds")) (EBlock (DoLet false false (PVar "grouped") (EApp (EApp (EVar "omMapValues") (ELam ((PTuple PWild (PCon "LetBind" PWild (PVar "clauses") PWild PWild))) (EApp (EApp (EMethodRef "map") (EVar "funClausePair")) (EVar "clauses")))) (EVar "indexed"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "component")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "n")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "indexed")) (arm (PCon "Some" (PVar "row")) () (EListLit (EVar "row"))) (arm (PCon "None") () (EListLit))))) (EVar "component"))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EVar "sortBy") (ELam ((PVar "a") (PVar "b")) (EApp (EApp (EMethodRef "compare") (EApp (EVar "fst") (EVar "a"))) (EApp (EVar "fst") (EVar "b"))))) (EVar "rows"))))))) (EApp (EApp (EVar "tarjanSCCs") (EVar "names")) (EApp (EApp (EVar "depGraphMap") (EVar "names")) (EVar "grouped"))))))))))
-(DTypeSig false "isSyntacticLambda" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DTypeSig true "isSyntacticLambda" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isSyntacticLambda" ((PVar "e")) (EMatch (EApp (EVar "stripLocE") (EVar "e")) (arm (PCon "ELam" PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig true "checkLetRecDecls" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
 (DFunDef false "checkLetRecDecls" ((PVar "_mctx") (PList)) (ELit LUnit))

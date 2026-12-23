@@ -1,0 +1,11 @@
+-- The refused twin of `chained-constraints-dictionary-order.mdk`: the chain states
+-- `Sized a` and `Sized b`, and the body also needs `Rank b`.
+interface Sized a where
+  sizeOf : a -> Int
+interface Rank a where
+  rank : a -> Int
+
+both : Sized a => Sized b => a -> b -> Int
+both x y = sizeOf x + rank y
+
+main = println "no"

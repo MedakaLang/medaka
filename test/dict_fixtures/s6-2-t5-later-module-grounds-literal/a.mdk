@@ -1,0 +1,2 @@
+-- `Num ?a` stays open here: `e` does not generalize and nothing fixes its element.
+export e = map (x => x + 1)
