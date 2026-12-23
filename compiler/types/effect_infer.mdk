@@ -13,7 +13,10 @@ import frontend.ast.{
   Expr(..), Lit(..), Pat(..), Arm(..), Guard(..), LetBind(..), FunClause(..),
   DoStmt(..), TyConOrigin(..), patBoundNames, sameTyConHead, preludeQualified
 }
-import support.util.{reverseL, mapOption}
+import support.util.{listLen, reverseL, mapOption}
+import list.{take}
+import map.{Map}
+import map as IdMap
 
 export
 recordEffect : Ref (List EffRow) -> EffRow -> Unit
@@ -49,9 +52,16 @@ alphaOf : Param ->
   Expr ->
   Mono ->
   Authority
-alphaOf top env lets e ty = match alphaSyntax top env lets e
-  Some q => q
-  None => typeAuthority top ty
+alphaOf top env lets e ty =
+  let outer = OuterLets {
+    olLets = lets,
+    olCount = listLen lets,
+    olVarType = env.aeVarType,
+    olRead = Ref IdMap.empty,
+  }
+  match alphaSyntax top { env | aeOuter = outer } lets e
+    Some q => q
+    None => typeAuthority top ty
 
 -- What the abstraction knows about the names an argument mentions.
 public export data AlphaEnv = AlphaEnv {
@@ -59,6 +69,26 @@ public export data AlphaEnv = AlphaEnv {
   aeFieldType : Mono -> String -> Option Mono,  -- the type a field has in a value of a type
   aeDisplayIsPrelude : Bool,  -- whether `display`, where nothing inside the argument rebinds it, is the prelude method
   aeStringsOnly : Bool,  -- inside a `display` operand, where only a `String` keeps its qualifier
+  aeOuter : OuterLets,  -- the scope the argument stands in, which `alphaOf` fills
+}
+
+-- The bindings an argument stands in, each read once however often the ones
+-- after it mention it: [olRead] holds what a definition came to, by the count
+-- of entries older than it and whether only a `String` counted.
+export data OuterLets = OuterLets {
+  olLets : List (String, AlphaBinder),
+  olCount : Int,
+  olVarType : String -> Option Mono,
+  olRead : Ref (Map Int (Option Authority)),
+}
+
+export
+noOuterLets : OuterLets
+noOuterLets = OuterLets {
+  olLets = [],
+  olCount = 0,
+  olVarType = _ => None,
+  olRead = Ref IdMap.empty,
 }
 
 -- A binder in the abstraction's scope, innermost first: a let with its
@@ -321,14 +351,41 @@ varAuthority : Param ->
   String ->
   Option Authority
 varAuthority top env lets x = match letInScope x lets
-  Some (ALet rhs, older) =>
-    let outside = untyped (map fst (boundSince x lets)) env
-    match alphaSyntax top outside older rhs
-      Some q => Some q
-      None => typedAuthority top env x
+  Some (ALet rhs, older) => match letAuthority top env lets x rhs older
+    Some q => Some q
+    None => typedAuthority top env x
   Some (AOpaque, _) => None
   Some (AParam, _) => typedAuthority top env x
   None => typedAuthority top env x
+
+-- What the definition [rhs] of [x] comes to, in the scope [older] it was bound in.
+-- One outside the argument is the same definition wherever the argument
+-- mentions it, so what the argument binds itself does not enter into it.
+letAuthority : Param ->
+  AlphaEnv ->
+  List (String, AlphaBinder) ->
+  String ->
+  Expr ->
+  List (String, AlphaBinder) ->
+  Option Authority
+letAuthority top env lets x rhs older =
+  let outer = env.aeOuter
+  let position = listLen older
+  let key = 2 * position + (if env.aeStringsOnly then 1 else 0)
+  if position >= outer.olCount then
+    alphaSyntax top (untyped (map fst (boundSince x lets)) env) older rhs
+  else match IdMap.get key !outer.olRead
+    Some known => known
+    None =>
+      let since = map fst (take (outer.olCount - position) outer.olLets)
+      let q =
+        alphaSyntax
+          top
+          (untyped since { env | aeVarType = outer.olVarType })
+          older
+          rhs
+      outer.olRead := IdMap.insert key q !outer.olRead
+      q
 
 -- [env] knows a name by the type of its innermost binder outside the argument.
 -- It is not the type of a name the argument binds again, nor, in a definition,

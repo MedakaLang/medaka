@@ -1,5 +1,7 @@
 import test.{expectAll, expectEqual}
-import types.effect_infer.{AlphaEnv(..), captureEffects, recordEffect, alphaOf}
+import types.effect_infer.{
+  AlphaEnv(..), captureEffects, noOuterLets, recordEffect, alphaOf
+}
 import types.effect_rows.{
   EffRow(..), Effvar(..), effrowLabels, atomBuiltin, renderAtoms
 }
@@ -28,6 +30,7 @@ alphaPrefixWith displayIsPrelude varType e =
         aeFieldType = fieldTypeIn,
         aeDisplayIsPrelude = displayIsPrelude,
         aeStringsOnly = False,
+        aeOuter = noOuterLets,
       }
       []
       e

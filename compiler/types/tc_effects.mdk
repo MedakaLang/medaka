@@ -168,7 +168,7 @@ import types.effect_values.{producedInputTypes}
 import types.effect_solver as EffectSolver
 import map as IdMap
 import types.scopes.{ScopeOwner(..)}
-import types.effect_infer.{AlphaEnv(..), alphaOf, typeAuthority}
+import types.effect_infer.{AlphaEnv(..), alphaOf, noOuterLets, typeAuthority}
 import types.effect_domain.{Param(..)}
 import types.tc_scope.{methodEntryHere}
 import types.tc_grants.{finishFileValueScope, registerLocalGrants}
@@ -1168,6 +1168,7 @@ alphaEnvOf fieldType env = AlphaEnv {
   aeFieldType = fieldType,
   aeDisplayIsPrelude = displayIsPrelude env,
   aeStringsOnly = False,
+  aeOuter = noOuterLets,
 }
 
 -- Record, for a report of a bound this argument fails (`boundFailureMsg`),

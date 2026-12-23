@@ -45,6 +45,7 @@ effectSiteKey : String -> String -> String
 enterLevel : ModuleCtx -> Unit -> Unit
 escapedVariables : ModuleCtx -> List (String, Mono) -> List String
 exitLevel : ModuleCtx -> Unit -> Unit
+flexibleAuthvar : ModuleCtx -> Ref Authvar -> Bool
 flexibleIndex : ModuleCtx -> Ref Authvar -> Authority -> Bool
 flowSides : DynCtx -> Mono -> Mono -> (Mono, Mono)
 forceInstantiation : ModuleCtx -> String -> MethodTrackedInstantiation -> Mono
@@ -155,6 +156,7 @@ qualSchemeOblsFor : ModuleCtx -> String -> Option (List VecObl)
 quantifiesNothing : ModuleCtx -> Mono -> Bool
 quantifyFree : ModuleCtx -> List AuthResidual -> EffRow -> Mono -> Scheme
 raiseAuthvarLevel : Int -> Ref Authvar -> Unit
+reachedAuthority : ModuleCtx -> Ref Authvar -> Authority
 recordAbsorptions : ModuleCtx -> List Atom -> Ref Effvar -> Unit
 recordAtomSites : ModuleCtx -> EffRow -> Unit
 recordDoMonadError : ModuleCtx -> DoCtx -> Unit

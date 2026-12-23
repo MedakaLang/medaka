@@ -1,5 +1,5 @@
 # META
-source_lines=2090
+source_lines=2099
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -149,10 +149,9 @@ export
 renderFlatRow : (List Atom, List (Ref Effvar)) -> String
 renderFlatRow f =
   let ctx = Ref []
-  let cnt = Ref 0
   ppEffArgFmt
     (renderAtomsOrEmpty (fst f))
-    (joinWith " | " (map (m => ppEffvarName ctx cnt m) (snd f)))
+    (joinWith " | " (map (m => ppEffvarName ctx m) (snd f)))
 
 renderAtomsOrEmpty : List Atom -> String
 renderAtomsOrEmpty [] = ""
@@ -734,6 +733,16 @@ export
 binderNoDomainMsg : String -> String
 binderNoDomainMsg n =
   "the qualifier names `\{n}`, but no binder domain, effect atom or index in this signature gives it a domain; write one on the binder, `(\{n} : String @FileRead)`, or name the label it bounds, `<FileRead \{n}>`"
+
+export
+fieldBinderMsg : String -> String
+fieldBinderMsg n =
+  "`\{n}` is used as an authority, but an argument of a field's type binds none; give the type an `Authority` parameter, such as `(\{n} : Authority FileRead)`, and write the argument as `String @\{n}`"
+
+export
+nestedBinderMsg : String -> String
+nestedBinderMsg n =
+  "`\{n}` is used as an authority, but only a signature's own arguments bind one, not those of a function type inside it; bind `\{n}` on the signature, `(\{n} : String) ->`, and write the inner argument as `String @\{n}`"
 
 export
 joinDomainMsg : List String -> String
@@ -2117,7 +2126,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig true "patternIndexMsg" (TyFun (TyCon "Authority") (TyCon "String")))
 (DFunDef false "patternIndexMsg" ((PVar "term")) (EBlock (DoLet false false (PVar "t") (EApp (EApp (EApp (EVar "authorityTermTextIn") (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EVar "term"))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "a pattern-ranging `Authority L*` index is equated with ")) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString ", which is not a pattern; write a pattern there, such as `\"data/*\"` or `*`"))))))
 (DTypeSig true "renderFlatRow" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyCon "String")))
-(DFunDef false "renderFlatRow" ((PVar "f")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "ppEffArgFmt") (EApp (EVar "renderAtomsOrEmpty") (EApp (EVar "fst") (EVar "f")))) (EApp (EApp (EVar "joinWith") (ELit (LString " | "))) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "ppEffvarName") (EVar "ctx")) (EVar "cnt")) (EVar "m")))) (EApp (EVar "snd") (EVar "f"))))))))
+(DFunDef false "renderFlatRow" ((PVar "f")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EVar "ppEffArgFmt") (EApp (EVar "renderAtomsOrEmpty") (EApp (EVar "fst") (EVar "f")))) (EApp (EApp (EVar "joinWith") (ELit (LString " | "))) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EApp (EApp (EVar "ppEffvarName") (EVar "ctx")) (EVar "m")))) (EApp (EVar "snd") (EVar "f"))))))))
 (DTypeSig false "renderAtomsOrEmpty" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))
 (DFunDef false "renderAtomsOrEmpty" ((PList)) (ELit (LString "")))
 (DFunDef false "renderAtomsOrEmpty" ((PVar "ls")) (EApp (EVar "renderAtoms") (EVar "ls")))
@@ -2290,6 +2299,10 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "qualifierBinderTypeMsg" ((PVar "n") (PVar "ty")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "named argument `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` has type `"))) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString "`, but a qualifier names it as an authority, and only a `String` argument has one; qualify by a `String` argument or drop `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` from the qualifier"))))
 (DTypeSig true "binderNoDomainMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "binderNoDomainMsg" ((PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the qualifier names `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`, but no binder domain, effect atom or index in this signature gives it a domain; write one on the binder, `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : String @FileRead)`, or name the label it bounds, `<FileRead "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ">`"))))
+(DTypeSig true "fieldBinderMsg" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "fieldBinderMsg" ((PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is used as an authority, but an argument of a field's type binds none; give the type an `Authority` parameter, such as `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : Authority FileRead)`, and write the argument as `String @"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
+(DTypeSig true "nestedBinderMsg" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "nestedBinderMsg" ((PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is used as an authority, but only a signature's own arguments bind one, not those of a function type inside it; bind `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` on the signature, `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : String) ->`, and write the inner argument as `String @"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
 (DTypeSig true "joinDomainMsg" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "joinDomainMsg" ((PVar "ns")) (EBinOp "++" (EBinOp "++" (ELit (LString "the joined qualifier ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "qualifierSource") (EVar "escStr")) (EApp (EApp (EVar "map") (EVar "EPName")) (EVar "ns"))))) (ELit (LString " joins authorities from different domains; qualify by authorities of one label's domain"))))
 (DTypeSig true "nameNotAuthorityMsg" (TyFun (TyCon "String") (TyCon "String")))
@@ -2740,7 +2753,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig true "patternIndexMsg" (TyFun (TyCon "Authority") (TyCon "String")))
 (DFunDef false "patternIndexMsg" ((PVar "term")) (EBlock (DoLet false false (PVar "t") (EApp (EApp (EApp (EVar "authorityTermTextIn") (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EVar "term"))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "a pattern-ranging `Authority L*` index is equated with ")) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString ", which is not a pattern; write a pattern there, such as `\"data/*\"` or `*`"))))))
 (DTypeSig true "renderFlatRow" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyCon "String")))
-(DFunDef false "renderFlatRow" ((PVar "f")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "ppEffArgFmt") (EApp (EVar "renderAtomsOrEmpty") (EApp (EVar "fst") (EVar "f")))) (EApp (EApp (EVar "joinWith") (ELit (LString " | "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "ppEffvarName") (EVar "ctx")) (EVar "cnt")) (EVar "m")))) (EApp (EVar "snd") (EVar "f"))))))))
+(DFunDef false "renderFlatRow" ((PVar "f")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EVar "ppEffArgFmt") (EApp (EVar "renderAtomsOrEmpty") (EApp (EVar "fst") (EVar "f")))) (EApp (EApp (EVar "joinWith") (ELit (LString " | "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EApp (EApp (EVar "ppEffvarName") (EVar "ctx")) (EVar "m")))) (EApp (EVar "snd") (EVar "f"))))))))
 (DTypeSig false "renderAtomsOrEmpty" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))
 (DFunDef false "renderAtomsOrEmpty" ((PList)) (ELit (LString "")))
 (DFunDef false "renderAtomsOrEmpty" ((PVar "ls")) (EApp (EVar "renderAtoms") (EVar "ls")))
@@ -2913,6 +2926,10 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "qualifierBinderTypeMsg" ((PVar "n") (PVar "ty")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "named argument `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` has type `"))) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString "`, but a qualifier names it as an authority, and only a `String` argument has one; qualify by a `String` argument or drop `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` from the qualifier"))))
 (DTypeSig true "binderNoDomainMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "binderNoDomainMsg" ((PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the qualifier names `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`, but no binder domain, effect atom or index in this signature gives it a domain; write one on the binder, `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : String @FileRead)`, or name the label it bounds, `<FileRead "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ">`"))))
+(DTypeSig true "fieldBinderMsg" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "fieldBinderMsg" ((PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is used as an authority, but an argument of a field's type binds none; give the type an `Authority` parameter, such as `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : Authority FileRead)`, and write the argument as `String @"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
+(DTypeSig true "nestedBinderMsg" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "nestedBinderMsg" ((PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is used as an authority, but only a signature's own arguments bind one, not those of a function type inside it; bind `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` on the signature, `("))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " : String) ->`, and write the inner argument as `String @"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
 (DTypeSig true "joinDomainMsg" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "joinDomainMsg" ((PVar "ns")) (EBinOp "++" (EBinOp "++" (ELit (LString "the joined qualifier ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "qualifierSource") (EVar "escStr")) (EApp (EApp (EMethodRef "map") (EVar "EPName")) (EVar "ns"))))) (ELit (LString " joins authorities from different domains; qualify by authorities of one label's domain"))))
 (DTypeSig true "nameNotAuthorityMsg" (TyFun (TyCon "String") (TyCon "String")))

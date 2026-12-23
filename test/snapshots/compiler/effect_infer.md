@@ -1,5 +1,5 @@
 # META
-source_lines=412
+source_lines=469
 stages=DESUGAR,MARK
 # SOURCE
 -- Scoped effect collection. A capture observes performed rows without solving
@@ -17,7 +17,10 @@ import frontend.ast.{
   Expr(..), Lit(..), Pat(..), Arm(..), Guard(..), LetBind(..), FunClause(..),
   DoStmt(..), TyConOrigin(..), patBoundNames, sameTyConHead, preludeQualified
 }
-import support.util.{reverseL, mapOption}
+import support.util.{listLen, reverseL, mapOption}
+import list.{take}
+import map.{Map}
+import map as IdMap
 
 export
 recordEffect : Ref (List EffRow) -> EffRow -> Unit
@@ -53,9 +56,16 @@ alphaOf : Param ->
   Expr ->
   Mono ->
   Authority
-alphaOf top env lets e ty = match alphaSyntax top env lets e
-  Some q => q
-  None => typeAuthority top ty
+alphaOf top env lets e ty =
+  let outer = OuterLets {
+    olLets = lets,
+    olCount = listLen lets,
+    olVarType = env.aeVarType,
+    olRead = Ref IdMap.empty,
+  }
+  match alphaSyntax top { env | aeOuter = outer } lets e
+    Some q => q
+    None => typeAuthority top ty
 
 -- What the abstraction knows about the names an argument mentions.
 public export data AlphaEnv = AlphaEnv {
@@ -63,6 +73,26 @@ public export data AlphaEnv = AlphaEnv {
   aeFieldType : Mono -> String -> Option Mono,  -- the type a field has in a value of a type
   aeDisplayIsPrelude : Bool,  -- whether `display`, where nothing inside the argument rebinds it, is the prelude method
   aeStringsOnly : Bool,  -- inside a `display` operand, where only a `String` keeps its qualifier
+  aeOuter : OuterLets,  -- the scope the argument stands in, which `alphaOf` fills
+}
+
+-- The bindings an argument stands in, each read once however often the ones
+-- after it mention it: [olRead] holds what a definition came to, by the count
+-- of entries older than it and whether only a `String` counted.
+export data OuterLets = OuterLets {
+  olLets : List (String, AlphaBinder),
+  olCount : Int,
+  olVarType : String -> Option Mono,
+  olRead : Ref (Map Int (Option Authority)),
+}
+
+export
+noOuterLets : OuterLets
+noOuterLets = OuterLets {
+  olLets = [],
+  olCount = 0,
+  olVarType = _ => None,
+  olRead = Ref IdMap.empty,
 }
 
 -- A binder in the abstraction's scope, innermost first: a let with its
@@ -325,14 +355,41 @@ varAuthority : Param ->
   String ->
   Option Authority
 varAuthority top env lets x = match letInScope x lets
-  Some (ALet rhs, older) =>
-    let outside = untyped (map fst (boundSince x lets)) env
-    match alphaSyntax top outside older rhs
-      Some q => Some q
-      None => typedAuthority top env x
+  Some (ALet rhs, older) => match letAuthority top env lets x rhs older
+    Some q => Some q
+    None => typedAuthority top env x
   Some (AOpaque, _) => None
   Some (AParam, _) => typedAuthority top env x
   None => typedAuthority top env x
+
+-- What the definition [rhs] of [x] comes to, in the scope [older] it was bound in.
+-- One outside the argument is the same definition wherever the argument
+-- mentions it, so what the argument binds itself does not enter into it.
+letAuthority : Param ->
+  AlphaEnv ->
+  List (String, AlphaBinder) ->
+  String ->
+  Expr ->
+  List (String, AlphaBinder) ->
+  Option Authority
+letAuthority top env lets x rhs older =
+  let outer = env.aeOuter
+  let position = listLen older
+  let key = 2 * position + (if env.aeStringsOnly then 1 else 0)
+  if position >= outer.olCount then
+    alphaSyntax top (untyped (map fst (boundSince x lets)) env) older rhs
+  else match IdMap.get key !outer.olRead
+    Some known => known
+    None =>
+      let since = map fst (take (outer.olCount - position) outer.olLets)
+      let q =
+        alphaSyntax
+          top
+          (untyped since { env | aeVarType = outer.olVarType })
+          older
+          rhs
+      outer.olRead := IdMap.insert key q !outer.olRead
+      q
 
 -- [env] knows a name by the type of its innermost binder outside the argument.
 -- It is not the type of a name the argument binds again, nor, in a definition,
@@ -421,15 +478,21 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authJoin" false) (mem "authTop" false) (mem "authExtend" false) (mem "authAppend" false) (mem "authWidenValue" false) (mem "authDomainTop" false) (mem "authRetag" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "normalize" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Expr" true) (mem "Lit" true) (mem "Pat" true) (mem "Arm" true) (mem "Guard" true) (mem "LetBind" true) (mem "FunClause" true) (mem "DoStmt" true) (mem "TyConOrigin" true) (mem "patBoundNames" false) (mem "sameTyConHead" false) (mem "preludeQualified" false))))
-(DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "mapOption" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false) (mem "mapOption" false))))
+(DUse false (UseGroup ("list") ((mem "take" false))))
+(DUse false (UseGroup ("map") ((mem "Map" false))))
+(DUse false (UseAlias ("map") "IdMap"))
 (DTypeSig true "recordEffect" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "EffRow"))) (TyFun (TyCon "EffRow") (TyCon "Unit"))))
 (DFunDef false "recordEffect" (PWild (PCon "EffRow" (PList) (PCon "None"))) (ELit LUnit))
 (DFunDef false "recordEffect" ((PVar "ambient") (PVar "row")) (EApp (EApp (EVar "$setRef") (EVar "ambient")) (EBinOp "::" (EVar "row") (EUnOp "!" (EVar "ambient")))))
 (DTypeSig true "captureEffects" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "EffRow"))) (TyFun (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyFun (TyFun (TyCon "Unit") (TyVar "a")) (TyTuple (TyVar "a") (TyCon "EffRow"))))))
 (DFunDef false "captureEffects" ((PVar "ambient") (PVar "makeJoin") (PVar "body")) (EBlock (DoLet false false (PVar "saved") (EUnOp "!" (EVar "ambient"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "ambient")) (EListLit))) (DoLet false false (PVar "result") (EApp (EVar "body") (ELit LUnit))) (DoLet false false (PVar "performed") (EApp (EApp (EVar "collectRows") (EVar "makeJoin")) (EApp (EVar "reverseL") (EUnOp "!" (EVar "ambient"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "ambient")) (EVar "saved"))) (DoExpr (ETuple (EVar "result") (EVar "performed")))))
 (DTypeSig true "alphaOf" (TyFun (TyCon "Param") (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyCon "Authority")))))))
-(DFunDef false "alphaOf" ((PVar "top") (PVar "env") (PVar "lets") (PVar "e") (PVar "ty")) (EMatch (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (EVar "env")) (EVar "lets")) (EVar "e")) (arm (PCon "Some" (PVar "q")) () (EVar "q")) (arm (PCon "None") () (EApp (EApp (EVar "typeAuthority") (EVar "top")) (EVar "ty")))))
-(DData Public "AlphaEnv" () ((variant "AlphaEnv" (ConNamed (field "aeVarType" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Mono")))) (field "aeFieldType" (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Mono"))))) (field "aeDisplayIsPrelude" (TyCon "Bool")) (field "aeStringsOnly" (TyCon "Bool"))))) ())
+(DFunDef false "alphaOf" ((PVar "top") (PVar "env") (PVar "lets") (PVar "e") (PVar "ty")) (EBlock (DoLet false false (PVar "outer") (ERecordCreate "OuterLets" ((fa "olLets" (EVar "lets")) (fa "olCount" (EApp (EVar "listLen") (EVar "lets"))) (fa "olVarType" (EFieldAccess (EVar "env") "aeVarType")) (fa "olRead" (EApp (EVar "Ref") (EVar "IdMap.empty")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (ERecordUpdate (EVar "env") ((fa "aeOuter" (EVar "outer"))))) (EVar "lets")) (EVar "e")) (arm (PCon "Some" (PVar "q")) () (EVar "q")) (arm (PCon "None") () (EApp (EApp (EVar "typeAuthority") (EVar "top")) (EVar "ty")))))))
+(DData Public "AlphaEnv" () ((variant "AlphaEnv" (ConNamed (field "aeVarType" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Mono")))) (field "aeFieldType" (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Mono"))))) (field "aeDisplayIsPrelude" (TyCon "Bool")) (field "aeStringsOnly" (TyCon "Bool")) (field "aeOuter" (TyCon "OuterLets"))))) ())
+(DData Abstract "OuterLets" () ((variant "OuterLets" (ConNamed (field "olLets" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder")))) (field "olCount" (TyCon "Int")) (field "olVarType" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Mono")))) (field "olRead" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Option") (TyCon "Authority")))))))) ())
+(DTypeSig true "noOuterLets" (TyCon "OuterLets"))
+(DFunDef false "noOuterLets" () (ERecordCreate "OuterLets" ((fa "olLets" (EListLit)) (fa "olCount" (ELit (LInt 0))) (fa "olVarType" (ELam (PWild) (EVar "None"))) (fa "olRead" (EApp (EVar "Ref") (EVar "IdMap.empty"))))))
 (DData Public "AlphaBinder" () ((variant "ALet" (ConPos (TyCon "Expr"))) (variant "AParam" (ConPos)) (variant "AOpaque" (ConPos))) ())
 (DTypeSig true "typeAuthority" (TyFun (TyCon "Param") (TyFun (TyCon "Mono") (TyCon "Authority"))))
 (DFunDef false "typeAuthority" ((PVar "top") (PVar "ty")) (EMatch (EApp (EVar "normalize") (EVar "ty")) (arm (PCon "TQual" PWild (PVar "q")) () (EApp (EApp (EVar "qualifierIn") (EVar "top")) (EVar "q"))) (arm PWild () (EApp (EVar "authTop") (EVar "top")))))
@@ -508,7 +571,9 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DTypeSig false "emptyString" (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "Expr") (TyCon "Bool")))))
 (DFunDef false "emptyString" ((PVar "env") (PVar "lets") (PVar "e")) (EMatch (EApp (EApp (EApp (EVar "exactString") (EVar "env")) (EVar "lets")) (EVar "e")) (arm (PCon "Some" (PVar "s")) () (EBinOp "==" (EVar "s") (ELit (LString "")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "varAuthority" (TyFun (TyCon "Param") (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Authority")))))))
-(DFunDef false "varAuthority" ((PVar "top") (PVar "env") (PVar "lets") (PVar "x")) (EMatch (EApp (EApp (EVar "letInScope") (EVar "x")) (EVar "lets")) (arm (PCon "Some" (PTuple (PCon "ALet" (PVar "rhs")) (PVar "older"))) () (EBlock (DoLet false false (PVar "outside") (EApp (EApp (EVar "untyped") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "boundSince") (EVar "x")) (EVar "lets")))) (EVar "env"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (EVar "outside")) (EVar "older")) (EVar "rhs")) (arm (PCon "Some" (PVar "q")) () (EApp (EVar "Some") (EVar "q"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "typedAuthority") (EVar "top")) (EVar "env")) (EVar "x"))))))) (arm (PCon "Some" (PTuple (PCon "AOpaque") PWild)) () (EVar "None")) (arm (PCon "Some" (PTuple (PCon "AParam") PWild)) () (EApp (EApp (EApp (EVar "typedAuthority") (EVar "top")) (EVar "env")) (EVar "x"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "typedAuthority") (EVar "top")) (EVar "env")) (EVar "x")))))
+(DFunDef false "varAuthority" ((PVar "top") (PVar "env") (PVar "lets") (PVar "x")) (EMatch (EApp (EApp (EVar "letInScope") (EVar "x")) (EVar "lets")) (arm (PCon "Some" (PTuple (PCon "ALet" (PVar "rhs")) (PVar "older"))) () (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "letAuthority") (EVar "top")) (EVar "env")) (EVar "lets")) (EVar "x")) (EVar "rhs")) (EVar "older")) (arm (PCon "Some" (PVar "q")) () (EApp (EVar "Some") (EVar "q"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "typedAuthority") (EVar "top")) (EVar "env")) (EVar "x"))))) (arm (PCon "Some" (PTuple (PCon "AOpaque") PWild)) () (EVar "None")) (arm (PCon "Some" (PTuple (PCon "AParam") PWild)) () (EApp (EApp (EApp (EVar "typedAuthority") (EVar "top")) (EVar "env")) (EVar "x"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "typedAuthority") (EVar "top")) (EVar "env")) (EVar "x")))))
+(DTypeSig false "letAuthority" (TyFun (TyCon "Param") (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyApp (TyCon "Option") (TyCon "Authority")))))))))
+(DFunDef false "letAuthority" ((PVar "top") (PVar "env") (PVar "lets") (PVar "x") (PVar "rhs") (PVar "older")) (EBlock (DoLet false false (PVar "outer") (EFieldAccess (EVar "env") "aeOuter")) (DoLet false false (PVar "position") (EApp (EVar "listLen") (EVar "older"))) (DoLet false false (PVar "key") (EBinOp "+" (EBinOp "*" (ELit (LInt 2)) (EVar "position")) (EIf (EFieldAccess (EVar "env") "aeStringsOnly") (ELit (LInt 1)) (ELit (LInt 0))))) (DoExpr (EIf (EBinOp ">=" (EVar "position") (EFieldAccess (EVar "outer") "olCount")) (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (EApp (EApp (EVar "untyped") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "boundSince") (EVar "x")) (EVar "lets")))) (EVar "env"))) (EVar "older")) (EVar "rhs")) (EMatch (EApp (EApp (EVar "IdMap.get") (EVar "key")) (EUnOp "!" (EFieldAccess (EVar "outer") "olRead"))) (arm (PCon "Some" (PVar "known")) () (EVar "known")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "since") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "take") (EBinOp "-" (EFieldAccess (EVar "outer") "olCount") (EVar "position"))) (EFieldAccess (EVar "outer") "olLets")))) (DoLet false false (PVar "q") (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (EApp (EApp (EVar "untyped") (EVar "since")) (ERecordUpdate (EVar "env") ((fa "aeVarType" (EFieldAccess (EVar "outer") "olVarType")))))) (EVar "older")) (EVar "rhs"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "outer") "olRead")) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "key")) (EVar "q")) (EUnOp "!" (EFieldAccess (EVar "outer") "olRead"))))) (DoExpr (EVar "q")))))))))
 (DTypeSig false "untyped" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "AlphaEnv") (TyCon "AlphaEnv"))))
 (DFunDef false "untyped" ((PVar "names") (PVar "env")) (ERecordUpdate (EVar "env") ((fa "aeVarType" (ELam ((PVar "x")) (EIf (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "x")))) (EVar "names")) (EVar "None") (EApp (EFieldAccess (EVar "env") "aeVarType") (EVar "x"))))))))
 (DTypeSig false "fieldType" (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "Expr") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Mono")))))))
@@ -543,15 +608,21 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authJoin" false) (mem "authTop" false) (mem "authExtend" false) (mem "authAppend" false) (mem "authWidenValue" false) (mem "authDomainTop" false) (mem "authRetag" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "normalize" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Expr" true) (mem "Lit" true) (mem "Pat" true) (mem "Arm" true) (mem "Guard" true) (mem "LetBind" true) (mem "FunClause" true) (mem "DoStmt" true) (mem "TyConOrigin" true) (mem "patBoundNames" false) (mem "sameTyConHead" false) (mem "preludeQualified" false))))
-(DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "mapOption" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false) (mem "mapOption" false))))
+(DUse false (UseGroup ("list") ((mem "take" false))))
+(DUse false (UseGroup ("map") ((mem "Map" false))))
+(DUse false (UseAlias ("map") "IdMap"))
 (DTypeSig true "recordEffect" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "EffRow"))) (TyFun (TyCon "EffRow") (TyCon "Unit"))))
 (DFunDef false "recordEffect" (PWild (PCon "EffRow" (PList) (PCon "None"))) (ELit LUnit))
 (DFunDef false "recordEffect" ((PVar "ambient") (PVar "row")) (EApp (EApp (EVar "$setRef") (EVar "ambient")) (EBinOp "::" (EVar "row") (EUnOp "!" (EVar "ambient")))))
 (DTypeSig true "captureEffects" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "EffRow"))) (TyFun (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyFun (TyFun (TyCon "Unit") (TyVar "a")) (TyTuple (TyVar "a") (TyCon "EffRow"))))))
 (DFunDef false "captureEffects" ((PVar "ambient") (PVar "makeJoin") (PVar "body")) (EBlock (DoLet false false (PVar "saved") (EUnOp "!" (EVar "ambient"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "ambient")) (EListLit))) (DoLet false false (PVar "result") (EApp (EVar "body") (ELit LUnit))) (DoLet false false (PVar "performed") (EApp (EApp (EVar "collectRows") (EVar "makeJoin")) (EApp (EVar "reverseL") (EUnOp "!" (EVar "ambient"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "ambient")) (EVar "saved"))) (DoExpr (ETuple (EVar "result") (EVar "performed")))))
 (DTypeSig true "alphaOf" (TyFun (TyCon "Param") (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyCon "Authority")))))))
-(DFunDef false "alphaOf" ((PVar "top") (PVar "env") (PVar "lets") (PVar "e") (PVar "ty")) (EMatch (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (EVar "env")) (EVar "lets")) (EVar "e")) (arm (PCon "Some" (PVar "q")) () (EVar "q")) (arm (PCon "None") () (EApp (EApp (EVar "typeAuthority") (EVar "top")) (EVar "ty")))))
-(DData Public "AlphaEnv" () ((variant "AlphaEnv" (ConNamed (field "aeVarType" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Mono")))) (field "aeFieldType" (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Mono"))))) (field "aeDisplayIsPrelude" (TyCon "Bool")) (field "aeStringsOnly" (TyCon "Bool"))))) ())
+(DFunDef false "alphaOf" ((PVar "top") (PVar "env") (PVar "lets") (PVar "e") (PVar "ty")) (EBlock (DoLet false false (PVar "outer") (ERecordCreate "OuterLets" ((fa "olLets" (EVar "lets")) (fa "olCount" (EApp (EVar "listLen") (EVar "lets"))) (fa "olVarType" (EFieldAccess (EVar "env") "aeVarType")) (fa "olRead" (EApp (EVar "Ref") (EVar "IdMap.empty")))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (ERecordUpdate (EVar "env") ((fa "aeOuter" (EVar "outer"))))) (EVar "lets")) (EVar "e")) (arm (PCon "Some" (PVar "q")) () (EVar "q")) (arm (PCon "None") () (EApp (EApp (EVar "typeAuthority") (EVar "top")) (EVar "ty")))))))
+(DData Public "AlphaEnv" () ((variant "AlphaEnv" (ConNamed (field "aeVarType" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Mono")))) (field "aeFieldType" (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Mono"))))) (field "aeDisplayIsPrelude" (TyCon "Bool")) (field "aeStringsOnly" (TyCon "Bool")) (field "aeOuter" (TyCon "OuterLets"))))) ())
+(DData Abstract "OuterLets" () ((variant "OuterLets" (ConNamed (field "olLets" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder")))) (field "olCount" (TyCon "Int")) (field "olVarType" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Mono")))) (field "olRead" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Option") (TyCon "Authority")))))))) ())
+(DTypeSig true "noOuterLets" (TyCon "OuterLets"))
+(DFunDef false "noOuterLets" () (ERecordCreate "OuterLets" ((fa "olLets" (EListLit)) (fa "olCount" (ELit (LInt 0))) (fa "olVarType" (ELam (PWild) (EVar "None"))) (fa "olRead" (EApp (EVar "Ref") (EVar "IdMap.empty"))))))
 (DData Public "AlphaBinder" () ((variant "ALet" (ConPos (TyCon "Expr"))) (variant "AParam" (ConPos)) (variant "AOpaque" (ConPos))) ())
 (DTypeSig true "typeAuthority" (TyFun (TyCon "Param") (TyFun (TyCon "Mono") (TyCon "Authority"))))
 (DFunDef false "typeAuthority" ((PVar "top") (PVar "ty")) (EMatch (EApp (EVar "normalize") (EVar "ty")) (arm (PCon "TQual" PWild (PVar "q")) () (EApp (EApp (EVar "qualifierIn") (EVar "top")) (EVar "q"))) (arm PWild () (EApp (EVar "authTop") (EVar "top")))))
@@ -630,7 +701,9 @@ collectBinds ((LetBind n clauses _ _) :: rest) acc = match clauses
 (DTypeSig false "emptyString" (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "Expr") (TyCon "Bool")))))
 (DFunDef false "emptyString" ((PVar "env") (PVar "lets") (PVar "e")) (EMatch (EApp (EApp (EApp (EVar "exactString") (EVar "env")) (EVar "lets")) (EVar "e")) (arm (PCon "Some" (PVar "s")) () (EBinOp "==" (EVar "s") (ELit (LString "")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "varAuthority" (TyFun (TyCon "Param") (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Authority")))))))
-(DFunDef false "varAuthority" ((PVar "top") (PVar "env") (PVar "lets") (PVar "x")) (EMatch (EApp (EApp (EVar "letInScope") (EVar "x")) (EVar "lets")) (arm (PCon "Some" (PTuple (PCon "ALet" (PVar "rhs")) (PVar "older"))) () (EBlock (DoLet false false (PVar "outside") (EApp (EApp (EVar "untyped") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "boundSince") (EVar "x")) (EVar "lets")))) (EVar "env"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (EVar "outside")) (EVar "older")) (EVar "rhs")) (arm (PCon "Some" (PVar "q")) () (EApp (EVar "Some") (EVar "q"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "typedAuthority") (EVar "top")) (EVar "env")) (EVar "x"))))))) (arm (PCon "Some" (PTuple (PCon "AOpaque") PWild)) () (EVar "None")) (arm (PCon "Some" (PTuple (PCon "AParam") PWild)) () (EApp (EApp (EApp (EVar "typedAuthority") (EVar "top")) (EVar "env")) (EVar "x"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "typedAuthority") (EVar "top")) (EVar "env")) (EVar "x")))))
+(DFunDef false "varAuthority" ((PVar "top") (PVar "env") (PVar "lets") (PVar "x")) (EMatch (EApp (EApp (EVar "letInScope") (EVar "x")) (EVar "lets")) (arm (PCon "Some" (PTuple (PCon "ALet" (PVar "rhs")) (PVar "older"))) () (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "letAuthority") (EVar "top")) (EVar "env")) (EVar "lets")) (EVar "x")) (EVar "rhs")) (EVar "older")) (arm (PCon "Some" (PVar "q")) () (EApp (EVar "Some") (EVar "q"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "typedAuthority") (EVar "top")) (EVar "env")) (EVar "x"))))) (arm (PCon "Some" (PTuple (PCon "AOpaque") PWild)) () (EVar "None")) (arm (PCon "Some" (PTuple (PCon "AParam") PWild)) () (EApp (EApp (EApp (EVar "typedAuthority") (EVar "top")) (EVar "env")) (EVar "x"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "typedAuthority") (EVar "top")) (EVar "env")) (EVar "x")))))
+(DTypeSig false "letAuthority" (TyFun (TyCon "Param") (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyApp (TyCon "Option") (TyCon "Authority")))))))))
+(DFunDef false "letAuthority" ((PVar "top") (PVar "env") (PVar "lets") (PVar "x") (PVar "rhs") (PVar "older")) (EBlock (DoLet false false (PVar "outer") (EFieldAccess (EVar "env") "aeOuter")) (DoLet false false (PVar "position") (EApp (EVar "listLen") (EVar "older"))) (DoLet false false (PVar "key") (EBinOp "+" (EBinOp "*" (ELit (LInt 2)) (EVar "position")) (EIf (EFieldAccess (EVar "env") "aeStringsOnly") (ELit (LInt 1)) (ELit (LInt 0))))) (DoExpr (EIf (EBinOp ">=" (EVar "position") (EFieldAccess (EVar "outer") "olCount")) (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (EApp (EApp (EVar "untyped") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "boundSince") (EVar "x")) (EVar "lets")))) (EVar "env"))) (EVar "older")) (EVar "rhs")) (EMatch (EApp (EApp (EVar "IdMap.get") (EVar "key")) (EUnOp "!" (EFieldAccess (EVar "outer") "olRead"))) (arm (PCon "Some" (PVar "known")) () (EVar "known")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "since") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "take") (EBinOp "-" (EFieldAccess (EVar "outer") "olCount") (EVar "position"))) (EFieldAccess (EVar "outer") "olLets")))) (DoLet false false (PVar "q") (EApp (EApp (EApp (EApp (EVar "alphaSyntax") (EVar "top")) (EApp (EApp (EVar "untyped") (EVar "since")) (ERecordUpdate (EVar "env") ((fa "aeVarType" (EFieldAccess (EVar "outer") "olVarType")))))) (EVar "older")) (EVar "rhs"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "outer") "olRead")) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "key")) (EVar "q")) (EUnOp "!" (EFieldAccess (EVar "outer") "olRead"))))) (DoExpr (EVar "q")))))))))
 (DTypeSig false "untyped" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "AlphaEnv") (TyCon "AlphaEnv"))))
 (DFunDef false "untyped" ((PVar "names") (PVar "env")) (ERecordUpdate (EVar "env") ((fa "aeVarType" (ELam ((PVar "x")) (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "x")))) (EVar "names")) (EVar "None") (EApp (EFieldAccess (EVar "env") "aeVarType") (EVar "x"))))))))
 (DTypeSig false "fieldType" (TyFun (TyCon "AlphaEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "AlphaBinder"))) (TyFun (TyCon "Expr") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Mono")))))))

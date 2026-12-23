@@ -71,6 +71,7 @@ leftmostPart	Expr	1/43
 methodConstraintNamesOfDecl	Decl	2/14
 nameArguments	Expr	4/43
 negatedI32Lit	Expr	3/43
+noteChainedOp	Expr	1/43
 occurrenceName	Expr	1/43
 occurrenceSchemes	Expr	1/43
 overlayCachedRows	Decl	1/14
