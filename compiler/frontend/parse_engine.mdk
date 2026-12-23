@@ -1,7 +1,7 @@
 import frontend.lex_token.{Token(..), describeToken, peekTok as tokenPeekTok}
 import frontend.ast.{Loc(..)}
 import frontend.parse_diagnostic.{ParseDiagnosticKind(..), renderParseProblem}
-import frontend.parse_positions.{locOfSpanWith}
+import frontend.parse_positions.{locOfSpanLines, tokenLineIndexes}
 import support.source_index.{lineStartsOf}
 import support.util.{reverseL}
 
@@ -21,6 +21,8 @@ export data ParseContext = {
   pcTokens : Array Token,
   pcOffsets : Array (Int, Int),
   pcLineStarts : Array Int,
+  -- `tokenLineIndexes` of the tokens when `pcLocated`, else two empty arrays.
+  pcTokenLines : (Array Int, Array Int),
   pcHasTab : Bool,
   pcLocated : Bool,
   pcGuardPositions : Bool,
@@ -47,24 +49,42 @@ newParseContextWith : ParseMode ->
   Array Token ->
   Array (Int, Int) ->
   ParseContext
-newParseContextWith mode src toks offs = ParseContext {
-  pcTokens = toks,
-  pcOffsets = offs,
-  pcLineStarts = lineStartsOf src,
-  pcHasTab = isSome (stringIndexOf "\t" src),
-  pcLocated = match mode
+newParseContextWith mode src toks offs =
+  newParseContextLines mode src (lineStartsOf src) toks offs
+
+-- `newParseContextWith` for a caller that holds `lineStartsOf src` already.
+export
+newParseContextLines : ParseMode ->
+  String ->
+  Array Int ->
+  Array Token ->
+  Array (Int, Int) ->
+  ParseContext
+newParseContextLines mode src lineStarts toks offs =
+  let located = match mode
     LocatedSyntax => True
     LocatedChecked => True
-    _ => False,
-  pcGuardPositions = match mode
-    UnlocatedChecked => True
-    LocatedChecked => True
-    _ => False,
-  pcDepth = Ref 0,
-  pcCommas = Ref [],
-  pcUnits = Ref [],
-  pcDiscarded = Ref None,
-}
+    _ => False
+  ParseContext {
+    pcTokens = toks,
+    pcOffsets = offs,
+    pcLineStarts = lineStarts,
+    pcTokenLines =
+      if located then
+        tokenLineIndexes offs lineStarts
+      else
+        (arrayFromList [], arrayFromList []),
+    pcHasTab = isSome (stringIndexOf "\t" src),
+    pcLocated = located,
+    pcGuardPositions = match mode
+      UnlocatedChecked => True
+      LocatedChecked => True
+      _ => False,
+    pcDepth = Ref 0,
+    pcCommas = Ref [],
+    pcUnits = Ref [],
+    pcDiscarded = Ref None,
+  }
 
 export
 contextTokens : ParseContext -> Array Token
@@ -157,9 +177,9 @@ advance = ParserE (ctx pos => match peekTok ctx.pcTokens pos
 
 export
 emit : a -> ParserE e a
-emit x = defer
-  advance
-  deferPure x
+emit x = ParserE (ctx pos => match peekTok ctx.pcTokens pos
+  TEof => PErr (FailProblem UnexpectedEnd) pos
+  _ => POk x (pos + 1))
 
 export
 expectTok : Token -> ParserE e Unit
@@ -213,26 +233,36 @@ rewind (ParseMark ctx depth commas units) =
   ctx.pcCommas := commas
   ctx.pcUnits := units
 
+-- `rewind` without a `ParseMark`: `orElse` and `many` run once per alternative
+-- and per item, and hold the three values in locals instead.
+restore : ParseContext -> Int -> List (Int, Int) -> List (Int, Int, Int) -> Unit
+restore ctx depth commas units =
+  ctx.pcDepth := depth
+  ctx.pcCommas := commas
+  ctx.pcUnits := units
+
 export
 orElse : ParserE e a -> ParserE e a -> ParserE e a
 orElse pa pb = ParserE (ctx pos =>
-  let saved = mark ctx
+  let depth = !ctx.pcDepth
+  let commas = !ctx.pcCommas
+  let units = !ctx.pcUnits
   match runPWith ctx pa pos
     r@(POk _ _) => r
     r@(PFatal _ _) =>
-      rewind saved
+      restore ctx depth commas units
       r
     PErr ea qa =>
-      rewind saved
+      restore ctx depth commas units
       match runPWith ctx pb pos
         r@(POk _ qb) =>
           if qb == pos && qa > pos then noteDiscarded ctx ea qa
           r
         r@(PFatal _ _) =>
-          rewind saved
+          restore ctx depth commas units
           r
         PErr eb qb =>
-          rewind saved
+          restore ctx depth commas units
           if qa > qb then PErr ea qa else PErr eb qb)
 
 -- A repetition ends at the first item that fails, and an optional construct
@@ -283,20 +313,22 @@ manyGo : ParserE e a -> ParseContext -> Int -> List a -> <e> PR (List a)
 manyGo p ctx pos0 acc0 = go pos0 acc0
   where
     go pos acc =
-      let saved = mark ctx
+      let depth = !ctx.pcDepth
+      let commas = !ctx.pcCommas
+      let units = !ctx.pcUnits
       match runPWith ctx p pos
         POk x q =>
           if q > pos then
             go q (x :: acc)
           else
-            rewind saved
+            restore ctx depth commas units
             POk (reverseL (x :: acc)) q
         PFatal e q =>
-          rewind saved
+          restore ctx depth commas units
           PFatal e q
         PErr f q =>
           if q > pos then noteDiscarded ctx f q
-          rewind saved
+          restore ctx depth commas units
           POk (reverseL acc) pos
 
 export
@@ -316,7 +348,7 @@ export
 locOfSpan : ParseContext -> Int -> Int -> Loc
 locOfSpan ctx start end =
   if ctx.pcLocated then
-    locOfSpanWith ctx.pcOffsets ctx.pcLineStarts start end
+    locOfSpanLines ctx.pcOffsets ctx.pcLineStarts ctx.pcTokenLines start end
   else
     Loc "" 1 0 1 0
 

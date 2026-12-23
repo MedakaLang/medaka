@@ -1,5 +1,5 @@
 # META
-source_lines=188
+source_lines=228
 stages=DESUGAR,MARK
 # SOURCE
 -- Tokenize Medaka source and apply indentation-sensitive layout.
@@ -82,6 +82,46 @@ tokenizeWithOffsetPairs s =
   let toks = map ((t, _s, _e) => t) triples
   let pairs = map ((t, s, e) => (s, e)) triples
   (toks, pairs)
+
+-- `tokenizeWithOffsetPairs` as arrays, beside the source's characters and each
+-- token's start offset on its own.
+public export data LexedSource = LexedSource {
+  lexChars : Array Char,
+  lexTokens : Array Token,
+  lexStarts : Array Int,
+  lexSpans : Array (Int, Int),
+}
+
+export
+lexSource : String -> LexedSource
+lexSource s =
+  let src = stringToChars s
+  let triples = layoutWithOffsetPairs src (arrayLength src)
+  let n = length triples
+  let toks = arrayMake n TEof
+  let starts = arrayMake n 0
+  let spans = arrayMake n (0, 0)
+  fillLexed toks starts spans triples
+  LexedSource {
+    lexChars = src,
+    lexTokens = toks,
+    lexStarts = starts,
+    lexSpans = spans,
+  }
+
+fillLexed : Array Token ->
+  Array Int ->
+  Array (Int, Int) ->
+  List (Token, Int, Int) ->
+  Unit
+fillLexed toks starts spans triples0 = go 0 triples0
+  where
+    go _ [] = ()
+    go i ((t, s, e) :: rest) =
+      arraySetUnsafe i t toks
+      arraySetUnsafe i s starts
+      arraySetUnsafe i (s, e) spans
+      go (i + 1) rest
 
 -- Convert a 0-based char offset into `s` to a (1-based line, 0-based column)
 -- pair, mirroring the OCaml pos_lnum / pos_cnum - pos_bol reported by the
@@ -211,6 +251,11 @@ collectComments s =
 (DFunDef false "tokenizeWithOffsets" ((PVar "s")) (EBlock (DoLet false false (PVar "src") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "len") (EApp (EVar "arrayLength") (EVar "src"))) (DoLet false false (PVar "pairs") (EApp (EApp (EVar "layoutWithOffsets") (EVar "src")) (EVar "len"))) (DoLet false false (PVar "toks") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "pairs"))) (DoLet false false (PVar "offs") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "pairs"))) (DoExpr (ETuple (EVar "toks") (EVar "offs")))))
 (DTypeSig true "tokenizeWithOffsetPairs" (TyFun (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
 (DFunDef false "tokenizeWithOffsetPairs" ((PVar "s")) (EBlock (DoLet false false (PVar "src") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "len") (EApp (EVar "arrayLength") (EVar "src"))) (DoLet false false (PVar "triples") (EApp (EApp (EVar "layoutWithOffsetPairs") (EVar "src")) (EVar "len"))) (DoLet false false (PVar "toks") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "t") (PVar "_s") (PVar "_e"))) (EVar "t"))) (EVar "triples"))) (DoLet false false (PVar "pairs") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "t") (PVar "s") (PVar "e"))) (ETuple (EVar "s") (EVar "e")))) (EVar "triples"))) (DoExpr (ETuple (EVar "toks") (EVar "pairs")))))
+(DData Public "LexedSource" () ((variant "LexedSource" (ConNamed (field "lexChars" (TyApp (TyCon "Array") (TyCon "Char"))) (field "lexTokens" (TyApp (TyCon "Array") (TyCon "Token"))) (field "lexStarts" (TyApp (TyCon "Array") (TyCon "Int"))) (field "lexSpans" (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))))))) ())
+(DTypeSig true "lexSource" (TyFun (TyCon "String") (TyCon "LexedSource")))
+(DFunDef false "lexSource" ((PVar "s")) (EBlock (DoLet false false (PVar "src") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "triples") (EApp (EApp (EVar "layoutWithOffsetPairs") (EVar "src")) (EApp (EVar "arrayLength") (EVar "src")))) (DoLet false false (PVar "n") (EApp (EVar "length") (EVar "triples"))) (DoLet false false (PVar "toks") (EApp (EApp (EVar "arrayMake") (EVar "n")) (EVar "TEof"))) (DoLet false false (PVar "starts") (EApp (EApp (EVar "arrayMake") (EVar "n")) (ELit (LInt 0)))) (DoLet false false (PVar "spans") (EApp (EApp (EVar "arrayMake") (EVar "n")) (ETuple (ELit (LInt 0)) (ELit (LInt 0))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "fillLexed") (EVar "toks")) (EVar "starts")) (EVar "spans")) (EVar "triples"))) (DoExpr (ERecordCreate "LexedSource" ((fa "lexChars" (EVar "src")) (fa "lexTokens" (EVar "toks")) (fa "lexStarts" (EVar "starts")) (fa "lexSpans" (EVar "spans")))))))
+(DTypeSig false "fillLexed" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Token") (TyCon "Int") (TyCon "Int"))) (TyCon "Unit"))))))
+(DFunDef false "fillLexed" ((PVar "toks") (PVar "starts") (PVar "spans") (PVar "triples0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (ELit LUnit)) (clause ((PVar "i") (PCons (PTuple (PVar "t") (PVar "s") (PVar "e")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "t")) (EVar "toks"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "s")) (EVar "starts"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (ETuple (EVar "s") (EVar "e"))) (EVar "spans"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "triples0"))))
 (DTypeSig true "offsetToLineCol" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyTuple (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "offsetToLineCol" ((PVar "s") (PVar "off")) (EApp (EApp (EApp (EApp (EApp (EVar "posLineColFrom") (EApp (EVar "stringToChars") (EVar "s"))) (EVar "off")) (ELit (LInt 0))) (ELit (LInt 1))) (ELit (LInt 0))))
 (DTypeSig true "offsetsToLines" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
@@ -260,6 +305,11 @@ collectComments s =
 (DFunDef false "tokenizeWithOffsets" ((PVar "s")) (EBlock (DoLet false false (PVar "src") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "len") (EApp (EVar "arrayLength") (EVar "src"))) (DoLet false false (PVar "pairs") (EApp (EApp (EVar "layoutWithOffsets") (EVar "src")) (EVar "len"))) (DoLet false false (PVar "toks") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "pairs"))) (DoLet false false (PVar "offs") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "pairs"))) (DoExpr (ETuple (EVar "toks") (EVar "offs")))))
 (DTypeSig true "tokenizeWithOffsetPairs" (TyFun (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
 (DFunDef false "tokenizeWithOffsetPairs" ((PVar "s")) (EBlock (DoLet false false (PVar "src") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "len") (EApp (EVar "arrayLength") (EVar "src"))) (DoLet false false (PVar "triples") (EApp (EApp (EVar "layoutWithOffsetPairs") (EVar "src")) (EVar "len"))) (DoLet false false (PVar "toks") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "t") (PVar "_s") (PVar "_e"))) (EVar "t"))) (EVar "triples"))) (DoLet false false (PVar "pairs") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "t") (PVar "s") (PVar "e"))) (ETuple (EVar "s") (EVar "e")))) (EVar "triples"))) (DoExpr (ETuple (EVar "toks") (EVar "pairs")))))
+(DData Public "LexedSource" () ((variant "LexedSource" (ConNamed (field "lexChars" (TyApp (TyCon "Array") (TyCon "Char"))) (field "lexTokens" (TyApp (TyCon "Array") (TyCon "Token"))) (field "lexStarts" (TyApp (TyCon "Array") (TyCon "Int"))) (field "lexSpans" (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))))))) ())
+(DTypeSig true "lexSource" (TyFun (TyCon "String") (TyCon "LexedSource")))
+(DFunDef false "lexSource" ((PVar "s")) (EBlock (DoLet false false (PVar "src") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "triples") (EApp (EApp (EVar "layoutWithOffsetPairs") (EVar "src")) (EApp (EVar "arrayLength") (EVar "src")))) (DoLet false false (PVar "n") (EApp (EMethodRef "length") (EVar "triples"))) (DoLet false false (PVar "toks") (EApp (EApp (EVar "arrayMake") (EVar "n")) (EVar "TEof"))) (DoLet false false (PVar "starts") (EApp (EApp (EVar "arrayMake") (EVar "n")) (ELit (LInt 0)))) (DoLet false false (PVar "spans") (EApp (EApp (EVar "arrayMake") (EVar "n")) (ETuple (ELit (LInt 0)) (ELit (LInt 0))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "fillLexed") (EVar "toks")) (EVar "starts")) (EVar "spans")) (EVar "triples"))) (DoExpr (ERecordCreate "LexedSource" ((fa "lexChars" (EVar "src")) (fa "lexTokens" (EVar "toks")) (fa "lexStarts" (EVar "starts")) (fa "lexSpans" (EVar "spans")))))))
+(DTypeSig false "fillLexed" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Token") (TyCon "Int") (TyCon "Int"))) (TyCon "Unit"))))))
+(DFunDef false "fillLexed" ((PVar "toks") (PVar "starts") (PVar "spans") (PVar "triples0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (ELit LUnit)) (clause ((PVar "i") (PCons (PTuple (PVar "t") (PVar "s") (PVar "e")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "t")) (EVar "toks"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "s")) (EVar "starts"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (ETuple (EVar "s") (EVar "e"))) (EVar "spans"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "triples0"))))
 (DTypeSig true "offsetToLineCol" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyTuple (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "offsetToLineCol" ((PVar "s") (PVar "off")) (EApp (EApp (EApp (EApp (EApp (EVar "posLineColFrom") (EApp (EVar "stringToChars") (EVar "s"))) (EVar "off")) (ELit (LInt 0))) (ELit (LInt 1))) (ELit (LInt 0))))
 (DTypeSig true "offsetsToLines" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))

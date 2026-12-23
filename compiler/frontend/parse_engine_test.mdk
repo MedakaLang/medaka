@@ -5,7 +5,13 @@ import frontend.parse_engine.{
   withDepth, recordTrailingComma, recordUnitStart, forgetLatestUnitStart,
   contextCues, renderFail
 }
-import support.source_index.{offsetToLineColFast}
+import support.source_index.{
+  offsetToLineColFast, lineStartsOf, lineStartsOfChars
+}
+import frontend.parse_positions.{
+  locOfSpanWith, locOfSpanLines, tokenLineIndexes
+}
+import frontend.lexer.{LexedSource(..), lexSource}
 import frontend.lex_token.{Token(..)}
 import frontend.parse_result.{
   makeParseMetadata, metadataTrailingCommas, metadataUnitStarts
@@ -230,3 +236,53 @@ tokLineCol ctx i =
     offsetToLineColFast ctx.pcLineStarts (fst (arrayGetUnsafe i ctx.pcOffsets))
   else
     (0, 0)
+
+-- Every (start, end) token-index pair from one before the first token to two past
+-- the last.
+spanPairs : Int -> List (Int, Int)
+spanPairs n = flatMap (i => map (j => (i, j)) [i..=n + 2]) [0 - 1..=n + 2]
+
+-- The spans whose location read off the per-token line indexes differs from the
+-- one the line-start search gives.
+spanMismatches : Array (Int, Int) -> Array Int -> List (Int, Int)
+spanMismatches offs lineStarts =
+  let lines = tokenLineIndexes offs lineStarts
+  filter
+    ((i, j) =>
+      locOfSpanLines offs lineStarts lines i j
+        /= locOfSpanWith offs lineStarts i j)
+    (spanPairs (arrayLength offs))
+
+test "a span's location is the same read off the token line indexes as searched" =
+  expectEach
+    (map
+      (src =>
+        let lexed = lexSource src
+        (
+          debug src,
+          expectEqual
+            []
+            (spanMismatches lexed.lexSpans (lineStartsOfChars lexed.lexChars)),
+        ))
+      [
+        "",
+        "x = 1\n",
+        "f x =\n  let y = x\n  y + 1\n\n\n-- note\ng = [1, 2,\n  3]\n",
+        "main =\r\n  println \"é\\{1}😀\"\r\n",
+        "a = 1\rb = 2\r",
+        "x = 1\ny = \"never\n  closed\n",
+      ])
+
+test "token line indexes follow an offset that steps back or passes the last line" =
+  let lineStarts = lineStartsOf "ab\ncd\n\nef"
+  let offs = arrayFromList [(0, 1), (7, 9), (3, 4), (4, 4), (8, 30), (2, 3)]
+  expectEqual [] (spanMismatches offs lineStarts)
+
+test "lineStartsOfChars is lineStartsOf of the same text" =
+  expectEach
+    (map
+      (src => (
+        debug src,
+        expectEqual (lineStartsOf src) (lineStartsOfChars (stringToChars src)),
+      ))
+      ["", "a", "\n", "a\nb", "a\r\nb\r\n", "a\rb\r", "\r\r\n\n", "é\n😀\tx\n"])

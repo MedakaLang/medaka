@@ -1,6 +1,6 @@
 import frontend.lexer.{
-  Token(..), tokenToString, describeToken, tokenize, tokenizeWithLines,
-  tokenizeWithOffsets, tokenizeWithOffsetPairs
+  Token(..), LexedSource(..), tokenToString, describeToken, tokenize,
+  tokenizeWithLines, tokenizeWithOffsets, tokenizeWithOffsetPairs, lexSource
 }
 import test.{Expectation, expectEqual, expectAll, expectEach}
 import list.{zip, filterMap, take, drop}
@@ -577,3 +577,33 @@ test "a block may start with a quote, be empty, or end in an escaped quote" = ex
     expectEqual ["a", "b"] (rawBodies "x = f \"\"\"a\"\"\" \"b\""),
     expectEqual None (quoteAfterBlockAt "x = \"\"\"a\\\"\"\"\""),
   ]
+
+-- Sources whose tokens cover every layout token, a lexer error and non-ASCII text.
+lexedSamples : List String
+lexedSamples = [
+  "",
+  "x = 1\n",
+  "f x =\n  let y = x\n  y + 1\n\ng = [1, 2,\n  3]\n",
+  "main =\r\n  println \"é\\{1}😀\"\r\n",
+  "a = 1\rb = 2\r",
+  "x = \"never closed\n",
+]
+
+test "lexSource holds the tokens, starts and spans of tokenizeWithOffsetPairs" =
+  expectEach
+    (map
+      (src =>
+        let (tokens, spans) = tokenizeWithOffsetPairs src
+        let lexed = lexSource src
+        (
+          debug src,
+          expectEqual
+            (True, map fst spans, spans, stringToChars src)
+            (
+              tokens == toList lexed.lexTokens,
+              toList lexed.lexStarts,
+              toList lexed.lexSpans,
+              lexed.lexChars,
+            ),
+        ))
+      lexedSamples)
