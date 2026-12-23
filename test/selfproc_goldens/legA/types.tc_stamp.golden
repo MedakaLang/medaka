@@ -20,6 +20,7 @@ isLiveSpan : Map String Unit -> Option Loc -> Bool
 judgeCells : Array (Option EvCell) -> Int -> Int -> List (String, TcDiag) -> List (String, TcDiag)
 judgeEvidence : GraphCtx -> List StampCtx -> List (String, TcDiag)
 judgeGoal : String -> Obligation -> List (String, TcDiag)
+judgeHeldGoal : ModuleCtx -> LiveGoal -> Unit
 judgeLiveGoal : ModuleCtx -> Map String StampCtx -> (List DrainFinding, Map String Unit) -> LiveGoal -> (List DrainFinding, Map String Unit)
 judgeLiveGoals : ModuleCtx -> List StampCtx -> List DrainFinding
 liveLocsOf : ModuleCtx -> List Obligation -> List String
