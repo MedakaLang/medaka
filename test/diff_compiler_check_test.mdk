@@ -116,9 +116,11 @@ import test.{Expectation, expectEach, fail, pass}
 import test_process.{
   boundedVerb,
   expectSpawnFailsAll,
+  makeSymlink,
   medakaBin,
   medakaRoot,
   scratchDir,
+  withScratchDir,
 }
 
 -- # The table
@@ -1466,6 +1468,48 @@ test "check-policy reports a missing absolute path with its verb and path" =
 
 test "manifest reports a missing absolute path with its verb and path" =
   missingAbsolutePathCase "manifest" ["/no/such/file.mdk"]
+
+test "test and lint report an unreadable file with their verb and its path" = withScratchDir
+  (dir =>
+    let link = "\{dir}/dangling.mdk"
+    match makeSymlink "nowhere.mdk" link
+      Err e => fail e
+      Ok _ =>
+        let refusal verb target =
+          expectVerbExitStartsWithAndContains
+            verb
+            [target]
+            1
+            "medaka \{verb}: \{link}: No such file or directory"
+            []
+        expectEach [
+          ("test", refusal "test" link),
+          ("lint of its directory", refusal "lint" dir),
+        ])
+
+test "a directory given or imported as a source file is named in the refusal" = withScratchDir
+  (dir =>
+    let folder = "\{dir}/folder.mdk"
+    let entry = "\{dir}/entry.mdk"
+    let files = [
+      ("folder.mdk/inner.txt", ""),
+      ("entry.mdk", "import folder.{a}\n\nmain = println a\n"),
+    ]
+    match writeTree dir files
+      Err e => fail e
+      Ok _ =>
+        let refusal (verb, target, text) = (
+          "\{verb} \{target}",
+          expectVerbExitStartsWithAndContains verb [target] 1 text [],
+        )
+        expectEach
+          (map refusal [
+            ("run", folder, "medaka run: \{folder}: Is a directory"),
+            ("build", folder, "medaka build: \{folder}: Is a directory"),
+            ("check", entry, "\{folder}: Is a directory"),
+            ("run", entry, "\{folder}: Is a directory"),
+            ("build", entry, "\{folder}: Is a directory"),
+          ]))
 
 test "run names a missing path containing a space in full" =
   expectRunInDir

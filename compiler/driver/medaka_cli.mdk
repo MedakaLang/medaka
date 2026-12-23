@@ -130,10 +130,9 @@ import frontend.desugar.{desugarIn}
 import frontend.resolve.{TrustClasses}
 import tools.target_parse.{parsedTarget, parseTargetResult}
 import driver.loader.{
-  loadProgramFilesLocatedE, loadProgramFilesUsing, readSource, readSourceE,
-  readVerbTarget, targetSearchRoots, sourceNotUtf8Message, dropPathTriple,
-  modIdToPath, findProjectRoot, projectTrust, heldTrust, stdlibOwnership,
-  EntryTrust
+  loadProgramFilesLocatedE, loadProgramFilesUsing, readSourceE, readVerbTarget,
+  targetSearchRoots, sourceNotUtf8Message, dropPathTriple, modIdToPath,
+  findProjectRoot, projectTrust, heldTrust, stdlibOwnership, EntryTrust
 }
 import driver.front_gate.{
   GateAsk(..),
@@ -2068,8 +2067,9 @@ runBuildModes a = match flagValue "--emit-rt-obj" a
 -- The plain-text `medaka build` body (parse args -> prelude check ->
 -- emit+clang), kept separate from `runBuildJsonEntry` to avoid interleaving
 -- argument-parsing dispatch at the same indent level.  This process reads the
--- two prelude files, for `readPreludeSources`'s missing-stdlib and prelude
--- parse-error messages, and does no other front-end work: the emitter
+-- entry, to refuse one it cannot read, and the two prelude files, for
+-- `readPreludeSources`'s missing-stdlib and prelude parse-error messages, and
+-- does no other front-end work: the emitter
 -- child loads, parses, resolves and typechecks the program once, under the
 -- front-end gate `runBuild` asks it for (`driver/front_gate.frontGate`), and a
 -- refusal reaches this process as the child's diagnostic.
@@ -2083,6 +2083,7 @@ runBuildPlainCmd a =
       if not (fileExists input) then
         dieMsg ("error: no such file: " ++ input)
       else
+        let _ = orExit (readVerbTarget "build" input)
         let target = buildTargetOrDie a input
         perfArm perfT0
         let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
@@ -2485,7 +2486,7 @@ runTestJsonCmd options path =
   let r = do
     inputs <- readPreludeSources stdlibDir
     let _ = seedCheckPrelude inputs
-    source <- readSource path
+    source <- readVerbTarget "test" path
     _ <- parseTargetOrRefuse path source
     let target = parsedTarget stdlibDir path source
     let _ =
