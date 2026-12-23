@@ -48,24 +48,31 @@ import frontend.ast_walk.{childExprs}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omSize
 }
-import support.util.{initList, joinDot, splitOnChar}
+import support.path.{baseOf, stripMdk}
+import support.util.{initList, joinDot, splitOnChar, startsWith}
 
 -- The qualifier the module [mid] is written with: the last segment of its id,
--- each `_`-separated word capitalized and the words joined.
+-- each `_`-separated word capitalized and the words joined.  The id of a module
+-- keyed by its file is the file's path (`moduleKey`, frontend/ast.mdk), whose
+-- last segment is the file's name.
 --
 -- > moduleQualifier "hash_map"
 -- "HashMap"
 -- > moduleQualifier "crypto.sha256"
 -- "Sha256"
+-- > moduleQualifier "/project/time/day_span.mdk"
+-- "DaySpan"
 export
 moduleQualifier : String -> String
 moduleQualifier mid =
   stringConcat (map capitalized (splitOnChar '_' (lastSegment mid)))
 
 lastSegment : String -> String
-lastSegment mid = match stringLastIndexOf "." mid
-  Some i => stringSlice (i + 1) (stringLength mid) mid
-  None => mid
+lastSegment mid
+  | startsWith "/" mid = stripMdk (baseOf mid)
+  | otherwise = match stringLastIndexOf "." mid
+    Some i => stringSlice (i + 1) (stringLength mid) mid
+    None => mid
 
 capitalized : String -> String
 capitalized "" = ""

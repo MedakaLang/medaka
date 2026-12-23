@@ -831,6 +831,108 @@ errorSpan e = match resErrorLoc e
   Some (Loc _ line col _ endCol) => [(line, col, endCol)]
   None => []
 
+-- A pattern has no span.  A `let`'s is located at the `let` keyword, and a guard's
+-- at the value it matches.
+test "an error in a pattern is located whatever holds the pattern" =
+  expectEach
+    (map
+      ((label, code, want, src) =>
+        let errs = resolveProgram [] [] (desugar (parseLocated src))
+        let found = filterList (e => codeText (resErrorCode e) == code) errs
+        (label, expectEqual [want] (flatMap errorSpan found)))
+      [
+        (
+          "constructor head in a block",
+          "R-UNKNOWN-CTOR",
+          (2, 2, 5),
+          """
+        f r =
+          let Aq n = r
+          n
+        """,
+        ),
+        (
+          "record head in a block",
+          "R-UNKNOWN-CTOR",
+          (2, 2, 5),
+          """
+        f r =
+          let Rq { n } = r
+          n
+        """,
+        ),
+        (
+          "`let` with `in`",
+          "R-UNKNOWN-CTOR",
+          (1, 6, 9),
+          """
+        f r = let Aq n = r in n
+        """,
+        ),
+        (
+          "`let` inside another call's argument",
+          "R-UNKNOWN-CTOR",
+          (3, 2, 5),
+          """
+        f r = g r (x =>
+          1
+          let Aq n = x
+          n)
+        g a b = b
+        """,
+        ),
+        (
+          "a repeated binder",
+          "R-DUP-BINDER",
+          (2, 2, 5),
+          """
+        f r =
+          let (n, n) = r
+          n
+        """,
+        ),
+        (
+          "alternatives that bind different names",
+          "R-OR-PATTERN-BINDERS",
+          (2, 2, 5),
+          """
+        f r =
+          let ((n, _) | _) = r
+          n
+        """,
+        ),
+        (
+          "a local function's parameter",
+          "R-UNKNOWN-CTOR",
+          (2, 2, 5),
+          """
+        f r =
+          let g (Aq n) = n
+          g r
+        """,
+        ),
+        (
+          "a function guard",
+          "R-UNKNOWN-CTOR",
+          (2, 12, 13),
+          """
+        f r
+          | Aq n <- r = n
+          | otherwise = r
+        """,
+        ),
+        (
+          "a match arm's guard",
+          "R-UNKNOWN-CTOR",
+          (2, 15, 16),
+          """
+        f r = match r
+          x if Aq n <- x => n
+          _ => r
+        """,
+        ),
+      ])
+
 test "an orphan signature is located at its name" = expectEach [
   (
     "type variables only",
