@@ -2006,6 +2006,7 @@ frozenAnnotationGoal mctx ctx o = match ctx.wcBinder
             ctx.wcVarMaps,
         wcVars = ids,
         wcRigid = ids,
+        wcGivens = map (slotAt freeze) ctx.wcGivens,
       },
       { o |
         pred = Predicate {
@@ -2015,6 +2016,12 @@ frozenAnnotationGoal mctx ctx o = match ctx.wcBinder
         oblProj = OpProjected,
       },
     )
+
+-- [slot] with each argument it knows put through [f].
+slotAt : (Mono -> Mono) -> PredicateSlot -> PredicateSlot
+slotAt f slot = match slot.psArgs
+  PSArgsKnown args => { slot | psArgs = PSArgsKnown (map f args) }
+  PSArgsUnknown => slot
 
 -- The module's held goals, judged again.  Every group has closed, so a variable that is
 -- still open is a live root's, one of [liveIds], which only the graph can bind, or is
@@ -2077,7 +2084,9 @@ judgeWrittenGoal mctx ctx o =
   let given = match ctx.wcBinder
     DeclaredByAnnotation outer =>
       let inner = slotsGivenWithin mctx.mcGraph outer o.uoScope
-      goal vector => anyList (slotStates goal vector) inner
+      goal vector =>
+        anyList (slotStates goal vector) inner
+          || anyList (givenAnswers goal vector) ctx.wcGivens
     DeclaredBySignature | DeclaredByMethod _ _ =>
       goal vector =>
         goalGivenAt mctx.mcGraph goal vector o.uoScope

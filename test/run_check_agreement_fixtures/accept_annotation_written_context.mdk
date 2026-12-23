@@ -1,0 +1,8 @@
+-- An annotation's context states what its expression may need, a superinterface included.
+main =
+  let same : Eq a => a -> a -> Bool = x y => x == y
+  let least : Ord a => a -> a -> Bool = x y => x == y || x < y
+  println (same 1 2)
+  println (same "a" "a")
+  println (least 1.5 2.5)
+  println (((x y => x == y) : Eq a => a -> a -> Bool) True False)

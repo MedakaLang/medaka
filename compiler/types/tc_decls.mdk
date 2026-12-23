@@ -1054,7 +1054,7 @@ rejectCyclicAliases mctx prog =
 -- converts: its kind error is reported here, and what the judgement rejects
 -- converts as a variable (`recoveredScope`).
 export
-astTypeFreshTbl : ModuleCtx -> Ty -> (Mono, List (String, Mono))
+astTypeFreshTbl : ModuleCtx -> Ty -> (Mono, List (String, Mono), SigVars)
 astTypeFreshTbl mctx ty =
   reportWrittenKinds mctx (kindScopeOf mctx) [] None [(Some KType, ty)]
   freshTblWith recoveredScope mctx ty
@@ -1064,14 +1064,14 @@ astTypeFreshTbl mctx ty =
 freshTblWith : (ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mono))) ->
   ModuleCtx ->
   Ty ->
-  (Mono, List (String, Mono))
+  (Mono, List (String, Mono), SigVars)
 freshTblWith written outer ty = atSignature outer ty (mctx =>
   let (tyVars, rows, auths) =
     signatureNames mctx (qualifiedKindScope mctx [] ty) ty
   let etbl = sigVarsForWith mctx ty rows auths
   let tvs = freshTvMap mctx tyVars
   let (converted, scope) = written mctx tvs ty
-  (fromAstTypeE mctx etbl scope converted, tvs))
+  (fromAstTypeE mctx etbl scope converted, tvs, etbl))
 
 -- The head-pin's target type: if the annotation's head is a TyCon with a known
 -- declared arity (from `dataParamKindsRef`), rebuild it at that arity with fresh
@@ -1085,8 +1085,13 @@ headAnnotTy mctx ty = match tyAppSpine ty
   (TyCon { tyConName = n, tyConOrigin = o }, _) =>
     match tabNameLookup mctx.mcCells.dataParamNameIndexRef.value (tyTabKey o n)
       Some kinds => applyParams (tconFrom o n) (freshVars mctx (listLen kinds))
-      None => fst (freshTblWith asWritten mctx ty)
-  _ => fst (freshTblWith asWritten mctx ty)
+      None => writtenMono mctx ty
+  _ => writtenMono mctx ty
+
+writtenMono : ModuleCtx -> Ty -> Mono
+writtenMono mctx ty =
+  let (mono, _, _) = freshTblWith asWritten mctx ty
+  mono
 
 asWritten : ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mono))
 asWritten _ tvs ty = (ty, tvs)

@@ -774,6 +774,10 @@ is held the same way, at its binder's close:
 - A variable written in an expression annotation, for the annotated expression:
   a goal of the expression that an instance answers only by binding one is
   rejected at its site (`test/dict_fixtures/sig-var-rigid-annotation-var.mdk`).
+  Only a variable that is the annotation's own is held. One that meets a variable
+  of an enclosing binder is that binder's, and its goals are held to the binder's
+  context: `sum2 : Num a => a -> a -> a` may write `let z : a = x + y`
+  (`test/run_check_agreement_fixtures/accept_annotation_enclosing_variable.mdk`).
   Past the expression the variable is its binder's: an annotated local that
   generalizes quantifies it (next item), and one that does not leaves it to the
   binder that will.
@@ -1051,11 +1055,16 @@ Reading.
   importing modules can still ground, of the graph. What is still open there is
   chosen by no one: such a goal is undetermined (§6.2 T4), and the hole it leaves in
   the evidence is the reject. A method's context and an expression annotation are
-  judged the same way, an annotation's goals once improvement (§3) has run on them
+  judged the same way, an annotation's goals once improvement (§3) has run on them.
+  An annotation abstracts over no dictionary: a context it writes says which goals
+  over its own variables the expression may pose, and they stay the enclosing
+  boundary's to discharge
   (`test/run_check_agreement_fixtures/reject_open_goal_undeclared.mdk`,
   `test/run_check_agreement_fixtures/accept_open_goal_declared.mdk`,
   `test/run_check_agreement_fixtures/reject_open_goal_annotation.mdk`,
-  `test/run_check_agreement_fixtures/reject_improved_goal_annotation.mdk`).
+  `test/run_check_agreement_fixtures/reject_improved_goal_annotation.mdk`,
+  `test/run_check_agreement_fixtures/accept_annotation_written_context.mdk`,
+  `test/run_check_agreement_fixtures/reject_annotation_context_too_small.mdk`).
   When `Q_sig` is empty the rule degenerates to the ordinary monomorphic-signature
   case, and `gen-sig` still fires (a signed binding with no `⇒` has principal
   context `∅`, so a body that infers **any** predicate on `ā` is rejected — the

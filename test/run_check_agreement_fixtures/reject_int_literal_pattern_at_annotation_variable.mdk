@@ -1,7 +1,7 @@
 -- The same at a variable of an expression's annotation.
 f =
-  x => match x
+  (x => match x
     0 => "hit"
-    _ => "miss" : a -> String
+    _ => "miss") : a -> String
 
 main = println "ran"
