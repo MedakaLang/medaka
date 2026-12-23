@@ -1,0 +1,13 @@
+-- A lambda that captures a local of its caller, and a local function to lift.
+
+import a.{mapList, bump}
+
+export
+shifted : Int -> Int -> List Int
+shifted k n = mapList (x => x + k + 1) [n, n + 1, bump n]
+
+export
+countDown : Int -> Int -> Int
+countDown step n = drainSteps n 0
+  where
+    drainSteps i acc = if i <= 0 then acc else drainSteps (i - 1) (acc + step)

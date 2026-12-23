@@ -3,7 +3,7 @@ import backend.native_call_plan.{
 }
 import backend.package_identity.{
   PackageSiteMap, packageRangeToken, packageRangeRows, IdentityPlan(..),
-  IdentityDefect, packSite, packageFileBase
+  IdentityDefect, packSite
 }
 import backend.runtime_layout.{
   abiVersion, ctorTagShift, reservedTypeBase, closureCodeSlot,
@@ -19,8 +19,7 @@ import frontend.runtime_constructors.{
 import types.symbol_origins.{CoreSymbolOrigins}
 import types.symbol_origins as SO
 import backend.llvm_symbol_names as LN
-import support.symbol_encoding.{encodeComponent}
-import support.symbol_encoding.{encodePair}
+import support.symbol_encoding.{encodeComponent, encodePair, hashName}
 import ir.core_walk.{fieldExpr, foldExpr, guardBinders, patBinders}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 -- Core IR -> textual LLVM IR, the native backend (STAGE2-DESIGN.md §2.4).  It
@@ -278,7 +277,6 @@ import backend.trmc_analysis.{
   clauseArityOf,
   lastStmtExpr,
 }
-import types.private_mangle.{hashName}
 import backend.impl_groups.{ImplClauseGroup(..)}
 import backend.global_plan.{ModuleInit(..), initialisedModules}
 import backend.package_plan.{
@@ -823,7 +821,7 @@ data Emit = Emit {
   -- the defined arity of every top-level binding, constructor and impl entry of
   -- the program being emitted (`core_ir_lower.programArities`)
   arities : ArityEnv,
-  globalsReg : Ref (List (String, (Bool, LTy))),
+  globalsReg : Ref (OrdMap (Bool, LTy)),
   gapMode : GapMode,
   gapLog : Ref (List String),
   curGapBind : Ref String,
@@ -866,12 +864,12 @@ data Emit = Emit {
   -- constant dict / closure cells already emitted, keyed by `constCellKey`
   -- (scope word + initializer text), so a cell is deduped only WITHIN the scope
   -- that minted it — see `constCellKey`.
-  dictConstCache : Ref (List (String, String)),
+  dictConstCache : Ref (OrdMap String),
   staticCells : Option (Ref (List (String, Int))),
   -- String-literal cells already emitted, keyed by `constCellKey` (scope word +
   -- literal text) and mapping to the minted global's name — see `emitLit`.
   strLitCache : Ref (OrdMap String),
-  closConstCache : Ref (List (String, String)),
+  closConstCache : Ref (OrdMap String),
   floatFwSet : Ref (List (String, (Int, List Int))),
   floatClosureFns : Ref (List String),
   -- the functions with a raw worker (`rawWorkerOf`), by name; built once per
@@ -974,6 +972,12 @@ generatedName e family subject =
 scopeProgram : String
 scopeProgram = "program"
 
+-- The scope of the image's registration tables.  They list every module's
+-- constant cells, so they change whenever any module gains or loses one; in a
+-- scope of their own, nothing imports from the partition that changes.
+scopeImage : String
+scopeImage = "image"
+
 setScope : Emit -> String -> Unit
 setScope e s = e.curModule := s
 
@@ -985,21 +989,27 @@ setScope e s = e.curModule := s
 -- make one module's ids depend on another module's demand order, which is the
 -- coupling #2726 exists to remove.
 withProgramScope : Emit -> (Unit -> Unit) -> Unit
-withProgramScope e act =
+withProgramScope e act = withScope e scopeProgram act
+
+withScope : Emit -> String -> (Unit -> Unit) -> Unit
+withScope e scope act =
   let saved = !e.curModule
-  setScope e scopeProgram
+  setScope e scope
   let _ = act ()
   setScope e saved
 
--- attribute what follows to the module that owns `bindName`.
+-- Attribute what follows to the module that owns `bindName`.  A generated
+-- function goes with the function it was made for: a copy's name is a digest of
+-- the caller's own code, so in `program` every edit of that code would change the
+-- one partition that all the others import from.
 setScopeOfBind : Emit -> String -> Unit
 setScopeOfBind e bind = match e.symbolOrigins
   None => setScope e scopeProgram
   Some origins => match omLookup bind origins.functions
-    Some (SO.ModuleOrigin mid _) =>
-      setScope e ("module." ++ encodeComponent mid)
-    Some _ => setScope e scopeProgram
     None => panic ("llvm: missing symbol origin for " ++ bind)
+    Some _ => match SO.ownerModule origins.functions bind
+      Some mid => setScope e ("module." ++ encodeComponent mid)
+      None => setScope e scopeProgram
 
 -- The marker line that precedes every TOP-LEVEL entity, naming the scope its
 -- gensyms were drawn from.  `;` is LLVM's line comment, so it is inert IR and a
@@ -1586,21 +1596,14 @@ ctorTypeOf e name = declaredCtorOwner e.constructorFacts name
 -- `emitVar` consults it (via lookupVarG) to lower a value-binding reference to a
 -- `load i64, ptr @mdk_g_<name>`; a module's initialiser computes each rhs and
 -- flips its flag.
-globalsRegRef : Emit -> Ref (List (String, (Bool, LTy)))
+globalsRegRef : Emit -> Ref (OrdMap (Bool, LTy))
 globalsRegRef e = e.globalsReg
 
--- mark a global initialised, recording the static type its rhs computed to.  Drops
--- any prior (uninitialised) entry for the name and prepends the resolved one.
+-- mark a global initialised, recording the static type its rhs computed to.
 markGlobalInit : Emit -> String -> LTy -> Unit
 markGlobalInit e name ty =
   let gr = globalsRegRef e
-  gr := (name, (True, ty)) :: dropAssoc name !gr
-
--- drop the first entry keyed `k` from an assoc list (keeps the rest in order).
-dropAssoc : String -> List (String, (Bool, LTy)) -> List (String, (Bool, LTy))
-dropAssoc _ [] = []
-dropAssoc k ((n, v) :: rest) =
-  if n == k then rest else (n, v) :: dropAssoc k rest
+  gr := omInsert name (True, ty) !gr
 
 ctorsOfType : Emit -> String -> List String
 ctorsOfType e ty = match omLookup ty e.constructorFacts.rosters
@@ -1858,7 +1861,7 @@ lookupVarG e env x = match omLookup x env
   Some (reg, LTU32U) => (tagU32 e reg, LTInt)
   Some (reg, LTI32U) => (tagI32 e reg, LTInt)
   Some vt => vt
-  None => match lookupAssoc x (globalsRegRef e).value
+  None => match omLookup x (globalsRegRef e).value
     Some (True, ty) =>
       let r = freshReg e
       let g = symRef e (LN.llvmName (LN.LUserGlobal x))
@@ -4445,9 +4448,9 @@ emitDivZeroGuard e op ri site =
 
 -- ── trap sites ──────────────────────────────────────────────────────────────
 -- A located trap calls the `_at` twin of its runtime abort with one more
--- argument, the packed site `(file + 1) << 44 | line << 20 | col` (16, 24 and
--- 20 bits), where `file` numbers the program's `@mdk_site_files` table.  The
--- runtime prints `file:line:col: ` before the abort's own line.  A site of 0
+-- argument, the packed site `file << 44 | line << 20 | col` (16, 24 and
+-- 20 bits), where `file` is an id in the program's `@mdk_binary_sites` table.
+-- The runtime prints `file:line:col: ` before the abort's own line.  A site of 0
 -- means no location and calls the plain abort, so an unlocated program's IR is
 -- what it was.
 
@@ -4507,45 +4510,43 @@ siteTrapDeclares e =
       None => gapStr e ("unknown located trap: " ++ fn))
     (reverseL !e.siteTraps)
 
--- The site file table, a NULL-terminated array of the files' paths behind the
--- `mdk_site_files` pointer the runtime reads (a weak null there when a program
--- defines none). The prelude half never defines a table, and neither does a
--- library package: its interface supplies the additional paths for each
--- linked bytecode object. Keep writable linkage for bytecode hosts built
--- against runtimes that install those paths in the host table.
+-- The site file table, the runtime's `struct mdk_site_file_table` with one row
+-- per file sorted by id, behind the `mdk_binary_sites` pointer the runtime reads
+-- (a weak null there when a program defines none). The prelude half never
+-- defines a table, and neither does a library package: its interface supplies
+-- the additional paths for each linked bytecode object. Keep writable linkage
+-- for bytecode hosts that install a table of their own.
 siteFileTable : Emit -> List String
 siteFileTable e =
   match if libraryHalf e.input then [] else (identityOf e).orderedFiles
     [] => []
     files =>
-      let n = listLen files
+      let n = intToString (listLen files)
       let linkage = if !e.loadsObjects then "global" else "constant"
-      if !e.loadsObjects && n >= packageFileBase then
-        gapU
-          e
-          "the program has \{intToString n} files; a library package numbers its own from \{intToString packageFileBase}"
-      registerGlobal e False ".sitefiles" "[\{intToString (n + 1)} x ptr]"
-      registerGlobal e False "mdk_site_files" "ptr"
+      let rowsTy = "[\{n} x { i32, ptr, i32 }]"
+      let tableTy = "{ i32, ptr, ptr, i32, ptr }"
+      registerGlobal e False ".siterows" rowsTy
+      registerGlobal e False ".sitetable" tableTy
+      registerGlobal e False "mdk_binary_sites" "ptr"
+      let strings = siteFileStrings e 0 files
       ["; mdk-module \{scopeProgram}"]
-        ++ siteFileStrings e 0 files
+        ++ map fst strings
         ++ [
-          "@.sitefiles = private unnamed_addr constant [\{intToString (n + 1)} x ptr] [\{siteFileElems 0 n}ptr null]",
-          "@mdk_site_files = \{linkage} ptr @.sitefiles",
+          "@.siterows = private unnamed_addr constant \{rowsTy} [\{joinWith ", " (map snd strings)}]",
+          "@.sitetable = private unnamed_addr constant \{tableTy} { i32 \{n}, ptr @.siterows, ptr null, i32 0, ptr null }",
+          "@mdk_binary_sites = \{linkage} ptr @.sitetable",
         ]
 
--- the table's first [n] elements, from [i], each followed by ", ".
-siteFileElems : Int -> Int -> String
-siteFileElems i n
-  | i >= n = ""
-  | otherwise = "ptr @.sitef.\{intToString i}, \{siteFileElems (i + 1) n}"
-
-siteFileStrings : Emit -> Int -> List String -> List String
+-- each file's path constant, from the [i]th, with the row naming it.
+siteFileStrings : Emit -> Int -> List (Int, String) -> List (String, String)
 siteFileStrings _ _ [] = []
-siteFileStrings e i (f :: rest) =
+siteFileStrings e i ((id, f) :: rest) =
   let sym = ".sitef.\{intToString i}"
-  let (ty, constant) = cStringConstant f
+  let (size, ty, constant) = cStringParts f
   registerGlobal e False sym ty
-  "@\{sym} = \{constant}" :: siteFileStrings e (i + 1) rest
+  let row =
+    "{ i32, ptr, i32 } { i32 \{intToString id}, ptr @\{sym}, i32 \{intToString size} }"
+  ("@\{sym} = \{constant}", row) :: siteFileStrings e (i + 1) rest
 
 -- A NUL-terminated byte string's array type and its private constant.
 cStringConstant : String -> (String, String)
@@ -7709,14 +7710,14 @@ emitConstDictCell e headTag reqWords =
   let initBody =
     "\{ty} [i64 \{intToString headTag}\{constDictReqInits reqWords}]"
   let key = constCellKey e initBody
-  match lookupAssoc key !e.dictConstCache
+  match omLookup key !e.dictConstCache
     Some gname => "ptrtoint (ptr @" ++ symRef e gname ++ " to i64)"
     None =>
       let gname = generatedName e LN.GenDictCell ""
       registerGlobal e False gname ty
       emitGlobal e "@\{gname} = internal constant \{initBody}"
       noteStaticCell e gname (n + 1)
-      e.dictConstCache := (key, gname) :: !e.dictConstCache
+      e.dictConstCache := omInsert key gname !e.dictConstCache
       "ptrtoint (ptr @" ++ symRef e gname ++ " to i64)"
 
 -- The constant-cell cache key.  #2753 review S2-1: keying on the initializer text
@@ -8305,19 +8306,8 @@ emitClosureCell e hdr fields =
 --
 -- Cached by `constCellKey` in its own cache (NOT `dictConstCache` — different
 -- value domain, and sharing it would let a dict and a closure alias one global).
--- ⚠️ In practice this cache can never HIT: `lamName` is always minted from
--- `freshId` at the call site (`emitGroupBind`'s `mdk_lam.<scope>.<id>`,
--- `emitLamGo`'s and `emitLamPat`'s own for a capture-free user lambda, each
--- eta-wrapper's `mdk_eta_<name>.<scope>.<id>` / `mdk_etac_<name>.<scope>.<id>`),
--- so `initBody`'s
--- `ptrtoint` operand is globally unique per closure and no two initializers can
--- ever match.  Measured cost of the miss-only lookups (re-measured after S-1
--- routed capture-free user lambdas through this path too, not just eta-wrappers):
--- 902 `@mdk_cc_` globals in a full self-hosting `llvm_emit_modules_main` build of
--- this compiler, so up to ~406K miss comparisons (a linear scan against an
--- ever-growing list before each miss) — still a linear list scan per call, not
--- worth removing or restructuring, but the cache is dead weight, not working
--- dedup.
+-- In practice this cache never hits: `lamName` is minted from `freshId` at each
+-- call site, so the `ptrtoint` operand in `initBody` is unique per closure.
 emitConstClosureCell : Emit -> String -> Int -> String
 emitConstClosureCell e lamName arity =
   let codePtr = "ptrtoint (ptr @" ++ symRef e lamName ++ " to i64)"
@@ -8325,14 +8315,14 @@ emitConstClosureCell e lamName arity =
   let initBody =
     "[3 x i64] [i64 \{intToString arity}, i64 \{codePtr}, i64 \{vectorPtr}]"
   let key = constCellKey e initBody
-  match lookupAssoc key !e.closConstCache
+  match omLookup key !e.closConstCache
     Some gname => "ptrtoint (ptr @" ++ symRef e gname ++ " to i64)"
     None =>
       let gname = generatedName e LN.GenCtorCell ""
       registerGlobal e False gname "[3 x i64]"
       emitGlobal e "@\{gname} = internal constant \{initBody}"
       noteStaticCell e gname 3
-      e.closConstCache := (key, gname) :: !e.closConstCache
+      e.closConstCache := omInsert key gname !e.closConstCache
       "ptrtoint (ptr @" ++ symRef e gname ++ " to i64)"
 
 -- emitConstClosureCell as a closure value: the drop-in replacement for
@@ -12580,18 +12570,19 @@ valBinds (b :: rest) = if isFnBind b then valBinds rest else b :: valBinds rest
 -- the initial globals registry: every value binding's name registered
 -- UNinitialised (`False`) with a placeholder LTy.  Its module's initialiser flips
 -- each to `(True, <its rhs LTy>)` as it emits the rhs (`emitTopGlobals`).
-initGlobalsReg : List CBind -> List (String, (Bool, LTy))
-initGlobalsReg [] = []
-initGlobalsReg (b :: rest) = (bindName b, (False, LTInt)) :: initGlobalsReg rest
+initGlobalsReg : List CBind -> OrdMap (Bool, LTy)
+initGlobalsReg [] = omEmpty
+initGlobalsReg (b :: rest) =
+  omInsert (bindName b) (False, LTInt) (initGlobalsReg rest)
 
 -- a fully-initialised globals registry: every value binding registered `True` with
 -- a placeholder LTy.  The D4 gaps probe uses this so a function body referencing a
 -- top-level value binding resolves to a global load (no spurious gap) — the probe
 -- discards the emitted text, so the placeholder LTy is immaterial.
-initGlobalsRegReady : List CBind -> List (String, (Bool, LTy))
-initGlobalsRegReady [] = []
+initGlobalsRegReady : List CBind -> OrdMap (Bool, LTy)
+initGlobalsRegReady [] = omEmpty
 initGlobalsRegReady (b :: rest) =
-  (bindName b, (True, LTInt)) :: initGlobalsRegReady rest
+  omInsert (bindName b) (True, LTInt) (initGlobalsRegReady rest)
 
 -- emit a zero-initialised module global `@mdk_g_<name> = global i64 0` for each
 -- value binding (into the side buffer, like string-literal globals — LLVM module
@@ -13436,7 +13427,7 @@ optOmSize None = 0
 tableStats : Emit -> List (String, Int)
 tableStats e = [
   ("implEntries", listLen !e.implEntries),
-  ("globalsReg", listLen !e.globalsReg),
+  ("globalsReg", omSize !e.globalsReg),
   ("ctorType", omSize e.constructorFacts.owners),
   ("externArity", omSize e.externFacts),
   ("knownFnMap", optOmSize !e.knownFnMap),
@@ -13508,7 +13499,7 @@ emitImageRegistration e =
   let ranges = match e.packageSites
     Some sites => map packageRangeRow (packageRangeRows !sites)
     None => []
-  withProgramScope e (_ =>
+  withScope e scopeImage (_ =>
     if isSome e.staticCells || libraryHalf e.input then
       if not (isEmptyL cells && isEmptyL vectors && isEmptyL ranges) then
         emitRegistrationThunk e cells vectors ranges
@@ -14194,7 +14185,7 @@ emitProgramRecord input plan cp = emitProgramMode Record input plan cp
 -- default silently overwritten afterward (packet S-emit-input-record §5).
 data EmitStateConfig = EmitStateConfig {
   counter0 : Int,
-  globalsReg0 : List (String, (Bool, LTy)),
+  globalsReg0 : OrdMap (Bool, LTy),
   gapMode : GapMode,
   trmc : TrmcVerdicts,
   methodResults : OrdMap (OrdMap MethodResultFact),
@@ -14309,10 +14300,10 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     superCountGlobals = Ref omEmpty,
     sharedCallHelpers = Ref omEmpty,
     vectorArities = Ref [],
-    dictConstCache = Ref [],
+    dictConstCache = Ref omEmpty,
     staticCells = if hostsVm then Some (Ref []) else None,
     strLitCache = Ref omEmpty,
-    closConstCache = Ref [],
+    closConstCache = Ref omEmpty,
     floatFwSet = Ref [],
     floatClosureFns = Ref [],
     rawWorkers = Ref omEmpty,
@@ -14334,8 +14325,6 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     internalDefines = Ref omEmpty,
     orScope = Ref None,
   }
-  e.dictConstCache := []
-  e.closConstCache := []
   installKnownFnMap e (collectFns groups)
   installSigMap e (programSigs e (fnBinds groups))
   -- #990: group the flat impl-entry list by interface method ONCE, so every per-site
@@ -14526,12 +14515,12 @@ emitModuleInitIn e bindMap row =
   else if half == emitHalfProgram then
     emitModuleInit e bindMap row
 
--- An initialiser and everything it lifts are attributed to `program`, as
--- `@mdk_program_main`, its only caller, is: a module's gensym ordinals then do not
--- depend on its values' initialisers.
+-- An initialiser and everything it lifts are attributed to its own module, so
+-- editing one of the module's values changes that module's partition and not
+-- `program`, which only calls the initialiser.
 emitModuleInit : Emit -> OrdMap CBind -> ModuleInit -> Unit
 emitModuleInit e bindMap row =
-  setScope e scopeProgram
+  setScope e ("module." ++ encodeComponent row.module)
   let sym = LN.llvmName (LN.LModuleInit row.module)
   e.symOrigin := SymbolOrigin sym "" 0 0
   let _ = beginDefine e

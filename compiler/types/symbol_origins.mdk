@@ -2,9 +2,14 @@ import frontend.ast.{BinderId(..), Decl(..), LetBind(..), variantName}
 import types.route_key.{typeTagOf, implRouteKeyWord}
 import support.ordmap.{OrdMap, omEmpty, omLookup, omInsert}
 import support.symbol_encoding.{encodeComponent}
-import support.util.{joinWith}
+import support.util.{joinWith, startsWith}
 import map.{Map, get, insert}
+import list.{reverse}
 
+-- A generated function's parts are its own name and then, when it has one, its
+-- owner, last: the function it was made for (the caller a copy was specialized
+-- for, the function a local was lifted out of), or a `moduleOwner` when it was
+-- made for an impl.  `ownerModule` reads it.
 public export data SymbolOrigin =
   | ModuleOrigin String String
   | SingleOrigin String
@@ -44,6 +49,36 @@ originKey (BuiltinOrigin tag) = "b." ++ encodeComponent tag
 originKey (GeneratedOrigin family parts) =
   let encoded = joinWith "." (map encodeComponent parts)
   "g.\{encodeComponent family}.\{intToString (length parts)}.\{encoded}"
+
+-- The module whose code the function [name] is part of: the one that declares
+-- it, or for a generated function the module of the function it was made for.
+-- `None` for a function no module owns, such as a local lifted out of an impl.
+export
+ownerModule : OrdMap SymbolOrigin -> String -> Option String
+ownerModule functions name = go 16 name
+  where
+    go fuel n =
+      if fuel == 0 then
+        None
+      else match omLookup n functions
+        Some (ModuleOrigin mid _) => Some mid
+        Some (GeneratedOrigin _ parts) => match reverse parts
+          owner :: _ :: _ =>
+            if startsWith modulePrefix owner then
+              Some (stringSlice 1 (stringLength owner) owner)
+            else
+              go (fuel - 1) owner
+          _ => None
+        Some (SingleOrigin _) | Some (BuiltinOrigin _) | None => None
+
+-- The owner part of a function generated for an impl that the module [mid]
+-- declares.  No function's name starts with `@`.
+export
+moduleOwner : String -> String
+moduleOwner mid = modulePrefix ++ mid
+
+modulePrefix : String
+modulePrefix = "@"
 
 ordinal : BinderId -> Int
 ordinal (BinderId _ i) = i

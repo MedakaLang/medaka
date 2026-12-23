@@ -290,8 +290,8 @@ define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_4
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
-  %t1 = notail call fastcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f416e696d616c.636f6465(i64 8589934593)
-  %t2 = notail call fastcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f436f6c6f72.636f6465(i64 17179869187)
+  %t1 = notail call fastcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f416e696d616c.636f6465(i64 221027606986753)
+  %t2 = notail call fastcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f436f6c6f72.636f6465(i64 171798691843)
   %t3 = sub i64 %t2, 1
   %t4 = notail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t1, i64 %t3)
   %t5 = extractvalue { i64, i1 } %t4, 0
@@ -311,7 +311,7 @@ intok7:
 define internal fastcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f416e696d616c.636f6465(i64 %arg0) {
 entry:
   %t0 = alloca i64
-  %t3 = icmp eq i64 %arg0, 8589934593
+  %t3 = icmp eq i64 %arg0, 221027606986753
   br i1 %t3, label %conyes4, label %connext4
 conyes4:
   store i64 3, ptr %t0
@@ -319,7 +319,7 @@ conyes4:
 connext4:
   br label %clause2
 clause2:
-  %t5 = icmp eq i64 %arg0, 8589934595
+  %t5 = icmp eq i64 %arg0, 221027606986755
   br i1 %t5, label %conyes6, label %connext6
 conyes6:
   store i64 5, ptr %t0
@@ -336,7 +336,7 @@ decend1:
 define internal fastcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f436f6c6f72.636f6465(i64 %arg0) {
 entry:
   %t0 = alloca i64
-  %t3 = icmp eq i64 %arg0, 17179869185
+  %t3 = icmp eq i64 %arg0, 171798691841
   br i1 %t3, label %conyes4, label %connext4
 conyes4:
   store i64 7, ptr %t0
@@ -344,7 +344,7 @@ conyes4:
 connext4:
   br label %clause2
 clause2:
-  %t5 = icmp eq i64 %arg0, 17179869187
+  %t5 = icmp eq i64 %arg0, 171798691843
   br i1 %t5, label %conyes6, label %connext6
 conyes6:
   store i64 9, ptr %t0

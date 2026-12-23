@@ -1,0 +1,21 @@
+-- The hub: a recursive higher-order function, a function kept out of line, and
+-- a top-level value.  diff_compiler_partition_edits.sh edits these lines.
+
+export
+mapList : (Int -> Int) -> List Int -> List Int
+mapList _ [] = []
+mapList f (x :: xs) = f x :: mapList f xs
+
+@noinline
+export
+bump : Int -> Int
+bump n = n * 3 + 1
+
+export
+total : List Int -> Int
+total [] = 0
+total (x :: xs) = x + total xs
+
+export
+limit : Int
+limit = bump 13

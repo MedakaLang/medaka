@@ -38,8 +38,8 @@ import frontend.ast.{
 }
 import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
-  setFunConstraintDeclared, setMethodPredicateSlots, ScopeClass(..),
-  BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
+  funSlotTableWithout, setFunConstraintDeclared, setMethodPredicateSlots,
+  ScopeClass(..), BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
   ConstraintReg(..), DeclaringBinder(..), WrittenContext(..), DeclEnvModule(..),
   DeclEnvs(..), OverlayHit(..), DrainFinding(..), EnvBinding(..), GoalKind(..),
   GraphCtx(..), GraphMarks(..), GroupCtx(..), ImplEnv(..), LiveGoal(..),
@@ -107,12 +107,12 @@ import types.tc_decls.{
   rejectCyclicAliases, seedNumLitFromIntAnchor, sigToScheme
 }
 import types.tc_scope.{
-  aliasConstraintEntries, aliasMethodSpellings, aliasQualifiedMethodEntries,
-  annotateImportedMethodRows, applyCtorScopeOverrides,
-  applyRecordScopeOverrides, declCtorNamed, importedMemberBindingNames,
-  insertCtorPop, insertRecordPop, isPreludeMid, nameableIfaceMethodSet,
-  nameableIfaceRows, reportAmbiguousImportsIn, resolveMemberRows,
-  schemeOblEntriesFor
+  withoutAliasRows, isAliasRowName, aliasConstraintEntries,
+  aliasMethodSpellings, aliasQualifiedMethodEntries, annotateImportedMethodRows,
+  applyCtorScopeOverrides, applyRecordScopeOverrides, declCtorNamed,
+  importedMemberBindingNames, insertCtorPop, insertRecordPop, isPreludeMid,
+  nameableIfaceMethodSet, nameableIfaceRows, reportAmbiguousImportsIn,
+  resolveMemberRows, schemeOblEntriesFor
 }
 import types.tc_mono.{
   containsI, dedupI, findTvarInMonos, monoArgUnboundIds, monoScheme,
@@ -1063,16 +1063,18 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- #1425: restore the rows the per-module view masked (see `selfNameRows`) — the view
   -- must not propagate as a graph-wide deletion into the next module's seed.
   gctx.crossRun.crossModuleFunPredicateSlotsRef :=
-    funSlotTableAfterPass
-      mctx
-      (declaredFnNames prog)
-      gctx.crossRun.crossModuleFunPredicateSlotsRef.value
+    funSlotTableWithout
+      (isAliasRowName prog)
+      (funSlotTableAfterPass
+        mctx
+        (declaredFnNames prog)
+        gctx.crossRun.crossModuleFunPredicateSlotsRef.value)
   gctx.crossRun.crossModuleFunPredicateSlotsQualRef :=
     attributeModuleEntries mid prog mctx.mcCells.funPredicateSlotsRef.value
       ++ gctx.crossRun.crossModuleFunPredicateSlotsQualRef.value
   -- The sidecar's two snapshots, paired with the ids snapshots above.
   gctx.crossRun.crossModuleFunConstraintDeclaredRef :=
-    mctx.mcCells.funConstraintDeclaredRef.value
+    withoutAliasRows prog mctx.mcCells.funConstraintDeclaredRef.value
       ++ selfNameRows
         prog
         gctx.crossRun.crossModuleFunConstraintDeclaredRef.value

@@ -56,6 +56,8 @@ data Candidate = Candidate {
 data Selection = Selection {
   workers : List CBind,
   names : OrdMap String,
+  -- each worker's name to the function it is a copy of
+  sources : OrdMap String,
   counts : OrdMap Int,
   usedWorkers : Int,
   usedExpressions : Int,
@@ -104,6 +106,7 @@ specializeRun reporting budget excluded (prog@(CProgram binds ca ct impls mc fac
   let state = Ref Selection {
     workers = [],
     names = omEmpty,
+    sources = omEmpty,
     counts = omEmpty,
     usedWorkers = 0,
     usedExpressions = 0,
@@ -125,7 +128,10 @@ specializeRun reporting budget excluded (prog@(CProgram binds ca ct impls mc fac
         fold
           (acc worker =>
             let name = bindName worker
-            omInsert name (GeneratedOrigin "dictionary-worker" [name]) acc)
+            let parts = match omLookup name (!state).sources
+              Some source => [name, source]
+              None => [name]
+            omInsert name (GeneratedOrigin "dictionary-worker" parts) acc)
           origins.functions
           workers
       (
@@ -317,6 +323,7 @@ selectSite kind budget candidates occupied state caller scope (e@(CApp (CDict na
                       state := { old |
                         workers = clone :: old.workers,
                         names = omInsert identity worker old.names,
+                        sources = omInsert worker name old.sources,
                         counts =
                           omInsert
                             name

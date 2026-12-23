@@ -285,10 +285,10 @@ declare void @mdk_stash_run_stdout(i64)
 declare void @mdk_set_abort_report(i64, i64)
 declare void @mdk_enable_run_stdout_flush(i64)
 
-; mdk-module program
+; mdk-module module.5f5f757365725f5f
 define internal fastcc void @mdk.init.5f5f757365725f5f() {
 entry:
-  %t0 = call fastcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f33615f5f33615f44656661756c745f37635f5f32385f5f35665f5f35665f757365725f35665f5f35665f5f32655f426f785f32305f615f32395f5f37635f.646566(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64))
+  %t0 = call fastcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f33615f5f33615f44656661756c745f37635f5f32385f5f35665f5f35665f757365725f35665f5f35665f5f32655f426f785f32305f615f32395f5f37635f.646566(i64 ptrtoint (ptr @mdk.gen.dictcell.6d6f64756c652e35663566373537333635373235663566..0 to i64))
   store i64 %t0, ptr @mdk.global.6d356635663735373336353732356635665f5f74686556616c
   ret void
 }
@@ -314,7 +314,7 @@ entry:
   %t4 = inttoptr i64 %arg0 to ptr
   %t5 = select i1 %t3, ptr %t4, ptr @mdk_disc_none
   %t6 = load i64, ptr %t5
-  %t7 = icmp eq i64 %t6, 4294967296
+  %t7 = icmp eq i64 %t6, 215706142507008
   br i1 %t7, label %conyes8, label %connext8
 conyes8:
   %t9 = inttoptr i64 %arg0 to ptr
@@ -344,7 +344,7 @@ define internal fastcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665
 entry:
   %t0 = tail call fastcc i64 @mdk.slotcall.1(i64 %arg0, i64 0) ; slot __user__::Default.def
   %t1 = notail call ptr @mdk_alloc_fields(i64 16)
-  store i64 4294967296, ptr %t1
+  store i64 215706142507008, ptr %t1
   %t2 = getelementptr i8, ptr %t1, i64 8
   store i64 %t0, ptr %t2
   %t3 = ptrtoint ptr %t1 to i64
@@ -400,8 +400,8 @@ entry:
 
 ; mdk-module program
 @mdk.slotclosure.5f5f757365725f5f3a3a44656661756c747c285f5f757365725f5f2e426f7820496e74297c.646566 = internal constant [3 x i64] [i64 1, i64 ptrtoint (ptr @mdk.slot.5f5f757365725f5f3a3a44656661756c747c285f5f757365725f5f2e426f7820496e74297c.646566 to i64), i64 ptrtoint (ptr @mdk.vectorcall.1 to i64)]
-; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..0 = internal constant [2 x i64] [i64 -3679987837389335393, i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a44656661756c747c285f5f757365725f5f2e426f7820496e74297c.646566 to i64)]
+; mdk-module module.5f5f757365725f5f
+@mdk.gen.dictcell.6d6f64756c652e35663566373537333635373235663566..0 = internal constant [2 x i64] [i64 -3679987837389335393, i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a44656661756c747c285f5f757365725f5f2e426f7820496e74297c.646566 to i64)]
 ; mdk-module program
 define internal fastcc i64 @mdk.slotcall.1(i64 %dict, i64 %field) alwaysinline {
 entry:
@@ -447,8 +447,8 @@ apend13:
 }
 
 ; mdk-module impl.5f5f757365725f5f3a3a44656661756c747c285f5f757365725f5f2e426f7820496e74297c.646566
-@mdk.gen.dictcell.696d706c2e35663566373537333635373235663566336133613434363536363631373536633734376332383566356637353733363537323566356632653432366637383230343936653734323937632e363436353636..0 = internal constant [2 x i64] [i64 4294967296, i64 85]
-; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..1 = internal constant [1 x { ptr, ptr, i64 }] [{ ptr, ptr, i64 } { ptr @mdk.vectorcall.1, ptr @mdk.vectortail.1, i64 1 }]
-; mdk-module program
-@mdk_program_tail_vectors = constant { ptr, ptr, i64 } { ptr null, ptr @mdk.gen.dictcell.70726f6772616d..1, i64 1 }
+@mdk.gen.dictcell.696d706c2e35663566373537333635373235663566336133613434363536363631373536633734376332383566356637353733363537323566356632653432366637383230343936653734323937632e363436353636..0 = internal constant [2 x i64] [i64 215706142507008, i64 85]
+; mdk-module image
+@mdk.gen.dictcell.696d616765..0 = internal constant [1 x { ptr, ptr, i64 }] [{ ptr, ptr, i64 } { ptr @mdk.vectorcall.1, ptr @mdk.vectortail.1, i64 1 }]
+; mdk-module image
+@mdk_program_tail_vectors = constant { ptr, ptr, i64 } { ptr null, ptr @mdk.gen.dictcell.696d616765..0, i64 1 }

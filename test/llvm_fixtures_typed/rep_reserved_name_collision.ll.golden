@@ -291,7 +291,7 @@ entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_4
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
   %t1 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f69734e696c(i64 562949953421315)
-  %t2 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f69734e696c(i64 8589934595)
+  %t2 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f69734e696c(i64 449940773928963)
   %t3 = sub i64 21, 1
   %t4 = ashr i64 %t2, 1
   %t5 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t4, i64 %t3)
@@ -366,7 +366,7 @@ intovf50:
   notail call void @mdk_int_overflow(i64 0, i64 %t51, i64 %t52)
   unreachable
 intok50:
-  %t53 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f72656e646572(i64 8589934595)
+  %t53 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f72656e646572(i64 449940773928963)
   %t54 = sub i64 20001, 1
   %t55 = ashr i64 %t53, 1
   %t56 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t55, i64 %t54)
@@ -391,7 +391,7 @@ intovf67:
   notail call void @mdk_int_overflow(i64 0, i64 %t68, i64 %t69)
   unreachable
 intok67:
-  %t70 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f72656e646572(i64 8589934597)
+  %t70 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f72656e646572(i64 449940773928965)
   %t71 = sub i64 200001, 1
   %t72 = ashr i64 %t70, 1
   %t73 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t72, i64 %t71)
@@ -562,7 +562,7 @@ discbox13:
   br label %disccont13
 disccont13:
   %t19 = phi i64 [ %t16, %discimm13 ], [ %t18, %discbox13 ]
-  %t20 = icmp eq i64 %t19, 4294967297
+  %t20 = icmp eq i64 %t19, 224970386964481
   br i1 %t20, label %conyes21, label %connext21
 conyes21:
   store i64 3, ptr %t0
@@ -582,7 +582,7 @@ discbox23:
   br label %disccont23
 disccont23:
   %t29 = phi i64 [ %t26, %discimm23 ], [ %t28, %discbox23 ]
-  %t30 = icmp eq i64 %t29, 4294967298
+  %t30 = icmp eq i64 %t29, 224970386964482
   br i1 %t30, label %conyes31, label %connext31
 conyes31:
   store i64 5, ptr %t0
@@ -602,7 +602,7 @@ discbox33:
   br label %disccont33
 disccont33:
   %t39 = phi i64 [ %t36, %discimm33 ], [ %t38, %discbox33 ]
-  %t40 = icmp eq i64 %t39, 4294967299
+  %t40 = icmp eq i64 %t39, 224970386964483
   br i1 %t40, label %conyes41, label %connext41
 conyes41:
   %t42 = inttoptr i64 %arg0 to ptr
@@ -628,7 +628,7 @@ discbox48:
   br label %disccont48
 disccont48:
   %t54 = phi i64 [ %t51, %discimm48 ], [ %t53, %discbox48 ]
-  %t55 = icmp eq i64 %t54, 4294967300
+  %t55 = icmp eq i64 %t54, 224970386964484
   br i1 %t55, label %conyes56, label %connext56
 conyes56:
   %t57 = inttoptr i64 %arg0 to ptr
@@ -730,13 +730,13 @@ decend1:
 ; mdk-module program
 @mdk.gen.string.70726f6772616d..0 = private unnamed_addr constant { i64, i64, i64, [2 x i8] } { i64 1, i64 1, i64 1, [2 x i8] c"\78\00" }
 ; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..1 = internal constant [2 x i64] [i64 4294967299, i64 ptrtoint (ptr @mdk.gen.string.70726f6772616d..0 to i64)]
+@mdk.gen.dictcell.70726f6772616d..1 = internal constant [2 x i64] [i64 224970386964483, i64 ptrtoint (ptr @mdk.gen.string.70726f6772616d..0 to i64)]
 ; mdk-module program
 @mdk.gen.string.70726f6772616d..2 = private unnamed_addr constant { i64, i64, i64, [2 x i8] } { i64 1, i64 1, i64 1, [2 x i8] c"\79\00" }
 ; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..3 = internal constant [2 x i64] [i64 4294967299, i64 ptrtoint (ptr @mdk.gen.string.70726f6772616d..2 to i64)]
+@mdk.gen.dictcell.70726f6772616d..3 = internal constant [2 x i64] [i64 224970386964483, i64 ptrtoint (ptr @mdk.gen.string.70726f6772616d..2 to i64)]
 ; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..4 = internal constant [3 x i64] [i64 4294967300, i64 562949953421315, i64 8589934595]
+@mdk.gen.dictcell.70726f6772616d..4 = internal constant [3 x i64] [i64 224970386964484, i64 562949953421315, i64 449940773928963]
 ; mdk-module program
 @mdk.gen.dictcell.70726f6772616d..5 = internal constant [3 x i64] [i64 281474976710656, i64 9, i64 562949953421315]
 ; mdk-module program

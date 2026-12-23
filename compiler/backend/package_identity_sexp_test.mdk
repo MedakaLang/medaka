@@ -19,7 +19,7 @@ import support.ordmap.{omEmpty}
 import test.{pass}
 import backend.package_identity.{
   PackageIdentity(..), IdentityPlan(..), planPackageIdentity,
-  planProgramIdentity, renderIdentityDefect, packSite
+  planProgramIdentity, packSite, homeSlot
 }
 import backend.package_identity_sexp.{
   encodePackageIdentity, decodePackageIdentity as decodeIdentity,
@@ -28,7 +28,7 @@ import backend.package_identity_sexp.{
 import frontend.ast.{Loc(..), Lit(..), noBinderId}
 import ir.core_ir.{CProgram(..), CBind(..), CClause(..), CExpr(..), noDeclFacts}
 import support.ordmap.{omLookup, omInsert}
-import backend.runtime_layout.{reservedTypeBase, abiVersion, siteFileBits}
+import backend.runtime_layout.{reservedTypeBase, abiVersion}
 import support.sexp_value.{SExp(..), renderSExp}
 import crypto.sha256_fast as Sha256Fast
 import bytes.{encodeUtf8}
@@ -108,7 +108,11 @@ test "stale and truncated metadata are refused" =
 test "duplicate numeric identities, ABI and exhausted bounds are refused" =
   expectOkThen
     (p =>
-      let invalidTypes = omInsert "other.T" 1 (p : PackageIdentity).types
+      let invalidTypes =
+        omInsert
+          "other.T"
+          (homeSlot (1, 65535) "pkg.T")
+          (p : PackageIdentity).types
       let reject package =
         map
           (_ => ())
@@ -153,6 +157,10 @@ consumer extra =
     noDeclFacts
 
 test "reloaded identities survive independently planned consumers" =
+  let first = homeSlot (1, 65535) "pkg.T"
+  let second = homeSlot (1, 65535) "pkg.U"
+  let site =
+    homeSlot (1, 32767) "pkg.mdk" * shiftLeft 1 44 + 2 * shiftLeft 1 20 + 3
   expectOkThen
     (p =>
       expectOkThen
@@ -162,19 +170,15 @@ test "reloaded identities survive independently planned consumers" =
               expectOkThen
                 (b => expectAll [
                   expectEqual
-                    (Some 1)
+                    (Some first)
                     (omLookup "pkg.T" (a : IdentityPlan).types),
                   expectEqual
-                    (Some 1)
+                    (Some first)
                     (omLookup "pkg.T" (b : IdentityPlan).types),
-                  expectEqual
-                    17592188141571
-                    (packSite a (Loc "pkg.mdk" 2 3 2 4)),
-                  expectEqual
-                    17592188141571
-                    (packSite b (Loc "pkg.mdk" 2 3 2 4)),
-                  expectEqual (Some 2) (omLookup "pkg.U" a.types),
-                  expectEqual (Some 2) (omLookup "pkg.U" b.types),
+                  expectEqual site (packSite a (Loc "pkg.mdk" 2 3 2 4)),
+                  expectEqual site (packSite b (Loc "pkg.mdk" 2 3 2 4)),
+                  expectEqual (Some second) (omLookup "pkg.U" a.types),
+                  expectEqual (Some second) (omLookup "pkg.U" b.types),
                 ])
                 (planProgramIdentity q (consumer True)))
             (planProgramIdentity q (consumer False)))
@@ -302,9 +306,14 @@ test "persisted identity is accepted by both emitters" =
         (q =>
           let (ll, wat) =
             emitPhysical q (physicalProgram ExtendedConsumer ReturnValue)
+          -- the nullary constructor of pkg.T is an immediate word, the
+          -- constructor of pkg.U a cell header
+          let immediate =
+            intToString (homeSlot (1, 65535) "pkg.T" * 8589934592 + 1)
+          let header = intToString (homeSlot (1, 65535) "pkg.U" * 4294967296)
           expectAll [
             expectOkThen
-              (text => expectTextContainsAll ["8589934593", "8589934592"] text)
+              (text => expectTextContainsAll [immediate, header] text)
               ll,
             expectOkThen (_ => pass) wat,
           ])
@@ -382,20 +391,3 @@ test "persisted identity executes on both physical targets" = withScratchDir
     physicalRun dir OriginalConsumer DivideByZero,
     physicalRun dir ExtendedConsumer DivideByZero,
   ])
-
-test "allocation rejects exhausted imported ranges" =
-  expectOkThen
-    (p =>
-      let reject pkg =
-        mapErr
-          (es => stringJoin "; " (map renderIdentityDefect es))
-          (map (_ => ()) (planProgramIdentity pkg (consumer True)))
-      expectAll [
-        expectErrContains
-          "type IDs exhausted"
-          (reject { p | typeHigh = reservedTypeBase - 1 }),
-        expectErrContains
-          "file IDs exhausted"
-          (reject { p | fileHigh = shiftLeft 1 siteFileBits - 1 }),
-      ])
-    (planPackageIdentity "pkg" sample)

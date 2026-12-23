@@ -326,7 +326,7 @@ entry:
   %t4 = inttoptr i64 %arg0 to ptr
   %t5 = select i1 %t3, ptr %t4, ptr @mdk_disc_none
   %t6 = load i64, ptr %t5
-  %t7 = icmp eq i64 %t6, 4294967296
+  %t7 = icmp eq i64 %t6, 215706142507008
   br i1 %t7, label %conyes8, label %connext8
 conyes8:
   %t9 = inttoptr i64 %arg0 to ptr

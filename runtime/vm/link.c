@@ -977,14 +977,13 @@ static void package_header(reader *r, mdk_vm_program *p, const mdk_vm_package *l
   p->site_files.ranges = mdk_vm_package_sites(library);
   uint32_t files = count(r, 8);
   if (!files) return;
-  size_t binary_files = mdk_binary_site_file_count();
   struct mdk_site_file *rows = heap_table(r, files, sizeof(*rows), 0);
   for (uint32_t i = 0; i < files && !r->failed; ++i) {
     rows[i].id = word(r);
     rows[i].path = identity(r, &rows[i].size);
     if (r->failed) return;
     if (!rows[i].id || rows[i].id >= 1u << 16) reject(r, "site file id out of range");
-    else if (rows[i].id <= binary_files) reject(r, "site file id is at or below the binary's own files");
+    else if (mdk_binary_has_site_file(rows[i].id)) reject(r, "site file id is one of the binary's own");
   }
   if (r->failed) return;
   qsort(rows, files, sizeof(*rows), site_file_order);
