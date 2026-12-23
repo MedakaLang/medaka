@@ -1,5 +1,5 @@
 # META
-source_lines=4293
+source_lines=4294
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -331,6 +331,7 @@ export
 domainHasPatterns : Param -> Bool
 domainHasPatterns (PPrefix _) = True
 domainHasPatterns (PPath _) = True
+domainHasPatterns (PProgram _) = True
 domainHasPatterns (PProduct ((_, axis) :: _)) = domainHasPatterns axis
 domainHasPatterns _ = False
 
@@ -4345,6 +4346,7 @@ methodRowSameNameView rows =
 (DTypeSig true "domainHasPatterns" (TyFun (TyCon "Param") (TyCon "Bool")))
 (DFunDef false "domainHasPatterns" ((PCon "PPrefix" PWild)) (EVar "True"))
 (DFunDef false "domainHasPatterns" ((PCon "PPath" PWild)) (EVar "True"))
+(DFunDef false "domainHasPatterns" ((PCon "PProgram" PWild)) (EVar "True"))
 (DFunDef false "domainHasPatterns" ((PCon "PProduct" (PCons (PTuple PWild (PVar "axis")) PWild))) (EApp (EVar "domainHasPatterns") (EVar "axis")))
 (DFunDef false "domainHasPatterns" (PWild) (EVar "False"))
 (DTypeSig true "rangedOver" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "EffLabel") (TyFun (TyCon "Bool") (TyCon "Bool")))))
@@ -5188,6 +5190,7 @@ methodRowSameNameView rows =
 (DTypeSig true "domainHasPatterns" (TyFun (TyCon "Param") (TyCon "Bool")))
 (DFunDef false "domainHasPatterns" ((PCon "PPrefix" PWild)) (EVar "True"))
 (DFunDef false "domainHasPatterns" ((PCon "PPath" PWild)) (EVar "True"))
+(DFunDef false "domainHasPatterns" ((PCon "PProgram" PWild)) (EVar "True"))
 (DFunDef false "domainHasPatterns" ((PCon "PProduct" (PCons (PTuple PWild (PVar "axis")) PWild))) (EApp (EVar "domainHasPatterns") (EVar "axis")))
 (DFunDef false "domainHasPatterns" (PWild) (EVar "False"))
 (DTypeSig true "rangedOver" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "EffLabel") (TyFun (TyCon "Bool") (TyCon "Bool")))))
