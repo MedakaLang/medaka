@@ -82,6 +82,7 @@ import driver.diagnostics.{
   withOverrideNotes,
   projectEntryAnalysisOr,
   ProjectLoad(..),
+  rootsOwnership,
   checkQuery,
   GraphId,
   graphIdSame,
@@ -90,11 +91,10 @@ import driver.diagnostics.{
   internalFrontWalk,
 }
 import driver.loader.{
-  LoadError(..), stdlibOwnership, dropPathTriple, entryFileFrom,
-  parseCachedLocated, retainParsed, clearLoadedSourceRecords, GraphJudged,
-  judgeGraphFrom, overrideNotesOf, targetSearchRootsOf, loadErrorMessage,
-  EntryTrust(..), entryTrustFrom, DerivedProject(..), deriveProject,
-  projectDirOf, projectRootFrom, textEntry
+  LoadError(..), stdlibHolds, entryFileFrom, parseCachedLocated, retainParsed,
+  clearLoadedSourceRecords, GraphJudged, judgeGraphFrom, overrideNotesOf,
+  targetSearchRootsOf, loadErrorMessage, EntryTrust(..), entryTrustFrom,
+  DerivedProject(..), deriveProject, projectDirOf, projectRootFrom, textEntry
 }
 import driver.package_graph.{
   PackageError, faultSites, faultManifests, rootDependent, graphPackages,
@@ -147,6 +147,7 @@ import types.publish.{
   ppPubScheme,
   publishedEntrySchemes,
 }
+import tools.target_gate.{withTargetRefusal}
 import types.typecheck.{driveInputsFor, checkOneReportK, entrySplit}
 import types.target_profile.{selectedProfile}
 import tools.fmt.{formatSourceChecked}
@@ -879,14 +880,10 @@ editorProjectLoad prelude placement opens docs =
   let roots = match placement
     OnDisk _ derived => [projectDirOf derived, prelude.pnStdlibDir]
     NoFile _ => [prelude.pnStdlibDir]
+  let ownership = rootsOwnership entryFile roots
   let prepare =
     receipts mods =>
-      let (flat, owned) =
-        stdlibOwnership
-          entryFile
-          roots
-          prelude.pnStdlibDir
-          (map dropPathTriple mods)
+      let (flat, owned) = ownership mods
       let files = seedSessionFacts receipts notice prelude owned mods
       (driveInputsFor !selectedProfile flat owned, files)
   ProjectLoad {
@@ -894,6 +891,7 @@ editorProjectLoad prelude placement opens docs =
     plParseCache = projectParseCache,
     plParse = stdlibModuleParser True notice prelude,
     plFacts = map prepare cache.ecFiles,
+    plOwnership = ownership,
     plRead = read,
     plEntry = entryFile,
     plRoots = roots,
@@ -1738,24 +1736,37 @@ initializeResultFor serverVersion = jObject [
 -- Single-document diagnostics over the buffer's located decls, through
 -- `frontEnd`, with the typecheck drive's report: `None` when resolve rejected
 -- the buffer and nothing was driven.  The internal-extern guard is lifted only
--- for a document `placedTrust` trusts.
+-- for a document `placedTrust` trusts.  A clean buffer that declares a `main`
+-- the selected profile refuses carries the refusal.
 singleDocumentDiagnostics : String ->
   String ->
   String ->
-  EntryTrust ->
+  Placement ->
   List Decl ->
   <IO> (List Diag, Option TcReport)
-singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir trust decls =
+singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir placement decls =
+  let trust = placedTrust stdlibDir placement
+  let ofStdlib = match placement
+    OnDisk file _ => stdlibHolds stdlibDir file
+    NoFile _ => False
   let front =
     fileFront
       (stdlibExportsReader stdlibDir)
       ""
+      ofStdlib
       trust.etTrusted
       trust.etClass
       runtimeSrc
       coreSrc
       decls
-  (flatMap snd front.foDiags, map (_ => front.foReport) front.foDriven)
+  let judged =
+    withTargetRefusal
+      runtimeSrc
+      coreSrc
+      (placedName placement)
+      front.foDriven
+      front.foDiags
+  (flatMap snd judged, map (_ => front.foReport) front.foDriven)
 
 -- ── B.10.5: project-wide (multi-file) diagnostics ───────────────────────────
 --
@@ -1910,10 +1921,15 @@ projectAnalysis runtimeSrc coreSrc stdlibDir placement uri text opens docs =
     analyzeProjectKeyedSources
       (stdlibExportsReader stdlibDir)
       (checkQuery load stdlibDir)
-  let named =
-    map
-      (b => if fst b == load.plEntry then (rootFile, snd b) else b)
+  let judged =
+    withTargetRefusal
+      runtimeSrc
+      coreSrc
+      load.plEntry
+      analysed.saDrive
       analysed.saDiags
+  let named =
+    map (b => if fst b == load.plEntry then (rootFile, snd b) else b) judged
   let (project, files) = match placement
     OnDisk _ derived =>
       let projectDir = projectDirOf derived
@@ -2151,12 +2167,7 @@ analyzeDocument runtimeSrc coreSrc stdlibDir placement uri text opens docs =
         -- a one-module graph: the parse memo keeps this buffer's parse alone
         retainParsed projectParseCache [text]
         let (diags, driven) =
-          singleDocumentDiagnostics
-            runtimeSrc
-            coreSrc
-            stdlibDir
-            (placedTrust stdlibDir placement)
-            decls
+          singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir placement decls
         let kept = do
           report <- driven
           if report.trPartial.paModule == userModuleId then

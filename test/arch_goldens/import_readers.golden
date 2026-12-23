@@ -34,7 +34,6 @@ tools.refindex DUse	7
 tools.refindex UseMember	8
 tools.repl_session DUse	18
 tools.repl_session UseMember	13
-tools.repl_vm DUse	1
 tools.syntax_queries DUse	2
 types.annotate DUse	1
 types.annotate UseMember	1

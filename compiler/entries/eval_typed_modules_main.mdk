@@ -22,10 +22,11 @@ import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import driver.loader.{loadProgram}
 import frontend.resolve.{openWalk, resolveGraph}
-import types.typecheck.{defaultDriveInputs, elaborateModules}
+import types.typecheck.{elaborateModules}
 import eval.eval.{evalModulesOutputFacts}
 import types.program_facts.{factsOfElab}
-import entries.entry_support.{rootsOrDefault, desugarPair}
+import types.tc_types.{DriveInputs}
+import entries.entry_support.{rootsOrDefault, desugarPair, loadedInputs}
 
 export
 oracleMain : Unit -> <IO> Unit
@@ -45,15 +46,20 @@ run runtimeP coreP entry roots = match readFile runtimeP
       Err e => ePutStrLn e
       Ok mods =>
         runElab
+          (loadedInputs coreP entry roots mods)
           (desugar (parse rsrc))
           (desugar (parse csrc))
           (map desugarPair mods)
 
-runElab : List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit
-runElab runtimeDecls coreDecls modules =
+runElab : DriveInputs ->
+  List Decl ->
+  List Decl ->
+  List (String, List Decl) ->
+  <IO> Unit
+runElab inputs runtimeDecls coreDecls modules =
   let elab =
     elaborateModules
-      defaultDriveInputs
+      inputs
       (resolveGraph (openWalk runtimeDecls coreDecls) modules)
   let coreE = elab.erCore
   let modulesE = elab.erModules

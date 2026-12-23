@@ -497,6 +497,31 @@ test "a String literal survives the round trip, control and wide characters incl
         "",
       ])
 
+-- A Char literal is held as the text of its one character.
+charOf : Option CExpr -> Option String
+charOf (Some (CLit (LChar c))) = Some c
+charOf _ = None
+
+test "a Char literal survives the round trip, control and wide characters included" =
+  expectEach
+    (map
+      (c => (
+        escStr c,
+        expectEqual (Some c) (charOf (roundTrip (CLit (LChar c)))),
+      ))
+      [
+        "\0",
+        "\u{01}",
+        "\u{08}",
+        "\u{7f}",
+        "\n",
+        "'",
+        "\"",
+        "\\",
+        "é",
+        "😀",
+      ])
+
 -- A hand-written escape in a dump: [QQQ] in the printed program is replaced by
 -- [escaped], then the program is parsed and its string read back.
 readEscaped : String -> Option String

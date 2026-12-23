@@ -1,5 +1,5 @@
 # META
-source_lines=507
+source_lines=508
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/native_probe.mdk — one native probe build for all the native
@@ -76,6 +76,7 @@ import tools.doctest.{
 import tools.native_doctest.{
   doctestProbePrefixes,
   doctestRendered,
+  doctestRegions,
   doctestSection,
   runNativeDoctests,
 }
@@ -328,7 +329,7 @@ sectionImports section = section.secImports
 sectionDecls : Section -> List String
 sectionDecls section = section.secDecls ++ [""]
 
--- The regions of the merged probe that reprint a test's or a property's body,
+-- The regions of the merged probe that reprint a test, a property or an example,
 -- the sections' declarations starting on probe line [start] in the order
 -- `mergedSource` writes them, [tsrc] the target's source.
 armRegions : String -> String -> Int -> List (Arm, Section) -> List Region
@@ -340,7 +341,7 @@ armRegions nonce tsrc = go
         TestArm first tests => testRegions nonce first tests start
         PropArm plan _ =>
           propRegions nonce tsrc plan (sectionDecls section) start
-        DocArm _ => []
+        DocArm batch => doctestRegions nonce batch.examples batch.bindings start
       here ++ go (start + linesIn (sectionDecls section)) rest
 
 distinctLines : List String -> OrdMap Unit -> List String
@@ -521,7 +522,7 @@ propResult _ = None
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeBackendOf" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbeWith" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Region" false) (mem "Section" true) (mem "Splice" false) (mem "declsStart" false) (mem "linesIn" false) (mem "freshProbeNonce" false) (mem "mintNonce" false) (mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeShimModule" false) (mem "envAlias" false) (mem "envShimModule" false) (mem "spliceAfter" false) (mem "withRegions" false) (mem "withTarget" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "DoctestBatch" true) (mem "Engine" false) (mem "ExResult" false) (mem "RunResult" true) (mem "buildDetailsFrom" false))))
-(DUse false (UseGroup ("tools" "native_doctest") ((mem "doctestProbePrefixes" false) (mem "doctestRendered" false) (mem "doctestSection" false) (mem "runNativeDoctests" false))))
+(DUse false (UseGroup ("tools" "native_doctest") ((mem "doctestProbePrefixes" false) (mem "doctestRendered" false) (mem "doctestRegions" false) (mem "doctestSection" false) (mem "runNativeDoctests" false))))
 (DUse false (UseGroup ("tools" "native_test_decls") ((mem "runNativeTests" false) (mem "testProbePrefixes" false) (mem "testRegions" false) (mem "testResultsResumed" false) (mem "testSection" false))))
 (DUse false (UseGroup ("tools" "native_props") ((mem "NativePropPlan" false) (mem "nativePropsSettled" false) (mem "planNativePropRequests" false) (mem "propProbePrefixes" false) (mem "propRegions" false) (mem "propResultsFromRun" false) (mem "propSection" false) (mem "runNativePlannedPropRequests" false) (mem "runNativePropPlan" false))))
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanModule" false))))
@@ -565,7 +566,7 @@ propResult _ = None
 (DTypeSig false "sectionDecls" (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "sectionDecls" ((PVar "section")) (EBinOp "++" (EFieldAccess (EVar "section") "secDecls") (EListLit (ELit (LString "")))))
 (DTypeSig false "armRegions" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Arm") (TyCon "Section"))) (TyApp (TyCon "List") (TyCon "Region")))))))
-(DFunDef false "armRegions" ((PVar "nonce") (PVar "tsrc")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "start") (PCons (PTuple (PVar "arm") (PVar "section")) (PVar "rest"))) (EBlock (DoLet false false (PVar "here") (EMatch (EVar "arm") (arm (PCon "TestArm" (PVar "first") (PVar "tests")) () (EApp (EApp (EApp (EApp (EVar "testRegions") (EVar "nonce")) (EVar "first")) (EVar "tests")) (EVar "start"))) (arm (PCon "PropArm" (PVar "plan") PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "propRegions") (EVar "nonce")) (EVar "tsrc")) (EVar "plan")) (EApp (EVar "sectionDecls") (EVar "section"))) (EVar "start"))) (arm (PCon "DocArm" PWild) () (EListLit)))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "start") (EApp (EVar "linesIn") (EApp (EVar "sectionDecls") (EVar "section"))))) (EVar "rest")))))))) (EVar "go")))
+(DFunDef false "armRegions" ((PVar "nonce") (PVar "tsrc")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "start") (PCons (PTuple (PVar "arm") (PVar "section")) (PVar "rest"))) (EBlock (DoLet false false (PVar "here") (EMatch (EVar "arm") (arm (PCon "TestArm" (PVar "first") (PVar "tests")) () (EApp (EApp (EApp (EApp (EVar "testRegions") (EVar "nonce")) (EVar "first")) (EVar "tests")) (EVar "start"))) (arm (PCon "PropArm" (PVar "plan") PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "propRegions") (EVar "nonce")) (EVar "tsrc")) (EVar "plan")) (EApp (EVar "sectionDecls") (EVar "section"))) (EVar "start"))) (arm (PCon "DocArm" (PVar "batch")) () (EApp (EApp (EApp (EApp (EVar "doctestRegions") (EVar "nonce")) (EFieldAccess (EVar "batch") "examples")) (EFieldAccess (EVar "batch") "bindings")) (EVar "start"))))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "start") (EApp (EVar "linesIn") (EApp (EVar "sectionDecls") (EVar "section"))))) (EVar "rest")))))))) (EVar "go")))
 (DTypeSig false "distinctLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "distinctLines" ((PList) PWild) (EListLit))
 (DFunDef false "distinctLines" ((PCons (PVar "l") (PVar "rest")) (PVar "seen")) (EIf (EBinOp "||" (EBinOp "==" (EVar "l") (ELit (LString ""))) (EApp (EApp (EVar "omHasKey") (EVar "l")) (EVar "seen"))) (EApp (EApp (EVar "distinctLines") (EVar "rest")) (EVar "seen")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "l") (EApp (EApp (EVar "distinctLines") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "l")) (ELit LUnit)) (EVar "seen")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -628,7 +629,7 @@ propResult _ = None
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeBackendOf" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbeWith" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Region" false) (mem "Section" true) (mem "Splice" false) (mem "declsStart" false) (mem "linesIn" false) (mem "freshProbeNonce" false) (mem "mintNonce" false) (mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeShimModule" false) (mem "envAlias" false) (mem "envShimModule" false) (mem "spliceAfter" false) (mem "withRegions" false) (mem "withTarget" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "DoctestBatch" true) (mem "Engine" false) (mem "ExResult" false) (mem "RunResult" true) (mem "buildDetailsFrom" false))))
-(DUse false (UseGroup ("tools" "native_doctest") ((mem "doctestProbePrefixes" false) (mem "doctestRendered" false) (mem "doctestSection" false) (mem "runNativeDoctests" false))))
+(DUse false (UseGroup ("tools" "native_doctest") ((mem "doctestProbePrefixes" false) (mem "doctestRendered" false) (mem "doctestRegions" false) (mem "doctestSection" false) (mem "runNativeDoctests" false))))
 (DUse false (UseGroup ("tools" "native_test_decls") ((mem "runNativeTests" false) (mem "testProbePrefixes" false) (mem "testRegions" false) (mem "testResultsResumed" false) (mem "testSection" false))))
 (DUse false (UseGroup ("tools" "native_props") ((mem "NativePropPlan" false) (mem "nativePropsSettled" false) (mem "planNativePropRequests" false) (mem "propProbePrefixes" false) (mem "propRegions" false) (mem "propResultsFromRun" false) (mem "propSection" false) (mem "runNativePlannedPropRequests" false) (mem "runNativePropPlan" false))))
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanModule" false))))
@@ -672,7 +673,7 @@ propResult _ = None
 (DTypeSig false "sectionDecls" (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "sectionDecls" ((PVar "section")) (EBinOp "++" (EFieldAccess (EVar "section") "secDecls") (EListLit (ELit (LString "")))))
 (DTypeSig false "armRegions" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Arm") (TyCon "Section"))) (TyApp (TyCon "List") (TyCon "Region")))))))
-(DFunDef false "armRegions" ((PVar "nonce") (PVar "tsrc")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "start") (PCons (PTuple (PVar "arm") (PVar "section")) (PVar "rest"))) (EBlock (DoLet false false (PVar "here") (EMatch (EVar "arm") (arm (PCon "TestArm" (PVar "first") (PVar "tests")) () (EApp (EApp (EApp (EApp (EVar "testRegions") (EVar "nonce")) (EVar "first")) (EVar "tests")) (EVar "start"))) (arm (PCon "PropArm" (PVar "plan") PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "propRegions") (EVar "nonce")) (EVar "tsrc")) (EVar "plan")) (EApp (EVar "sectionDecls") (EVar "section"))) (EVar "start"))) (arm (PCon "DocArm" PWild) () (EListLit)))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "start") (EApp (EVar "linesIn") (EApp (EVar "sectionDecls") (EVar "section"))))) (EVar "rest")))))))) (EVar "go")))
+(DFunDef false "armRegions" ((PVar "nonce") (PVar "tsrc")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "start") (PCons (PTuple (PVar "arm") (PVar "section")) (PVar "rest"))) (EBlock (DoLet false false (PVar "here") (EMatch (EVar "arm") (arm (PCon "TestArm" (PVar "first") (PVar "tests")) () (EApp (EApp (EApp (EApp (EVar "testRegions") (EVar "nonce")) (EVar "first")) (EVar "tests")) (EVar "start"))) (arm (PCon "PropArm" (PVar "plan") PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "propRegions") (EVar "nonce")) (EVar "tsrc")) (EVar "plan")) (EApp (EVar "sectionDecls") (EVar "section"))) (EVar "start"))) (arm (PCon "DocArm" (PVar "batch")) () (EApp (EApp (EApp (EApp (EVar "doctestRegions") (EVar "nonce")) (EFieldAccess (EVar "batch") "examples")) (EFieldAccess (EVar "batch") "bindings")) (EVar "start"))))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "start") (EApp (EVar "linesIn") (EApp (EVar "sectionDecls") (EVar "section"))))) (EVar "rest")))))))) (EVar "go")))
 (DTypeSig false "distinctLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "distinctLines" ((PList) PWild) (EListLit))
 (DFunDef false "distinctLines" ((PCons (PVar "l") (PVar "rest")) (PVar "seen")) (EIf (EBinOp "||" (EBinOp "==" (EVar "l") (ELit (LString ""))) (EApp (EApp (EVar "omHasKey") (EVar "l")) (EVar "seen"))) (EApp (EApp (EVar "distinctLines") (EVar "rest")) (EVar "seen")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "l") (EApp (EApp (EVar "distinctLines") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "l")) (ELit LUnit)) (EVar "seen")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))

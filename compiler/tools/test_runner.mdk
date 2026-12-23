@@ -149,6 +149,24 @@ uncapableExternNames corpus bound tests =
           tests)
       filterList (n => has n seen) unbound
 
+-- `uncapableExterns` of one top-level binding at a time: the externs the binding
+-- a name is asked for reaches that [env] does not bind.  The reference graph is
+-- built once, for every question.
+export
+uncapableExternsReached : List Decl ->
+  List (String, Value e) ->
+  String ->
+  List String
+uncapableExternsReached corpus env =
+  match unboundExternNames corpus (boundNameSet env)
+    [] => _ => []
+    unbound =>
+      let graph = refGraph corpus
+      name =>
+        let seen = new ()
+        markReachable graph seen [name]
+        filterList (n => has n seen) unbound
+
 thd3 : (a, b, c) -> c
 thd3 (_, _, c) = c
 

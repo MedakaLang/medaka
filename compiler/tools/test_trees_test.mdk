@@ -70,6 +70,7 @@ mainAfterHelperDiags _ =
     runtime = [],
     core = [],
     modules = methodProgram,
+    ownership = (False, []),
   }
   let facts = factsOfElab elab
   let bindings = evalOneFacts facts coreE ("helper_probe", flatMap snd modulesE)

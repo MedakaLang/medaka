@@ -8,6 +8,7 @@ engine = "eval"
 issue = 1134
 seed = 20261009
 cases = 25
+detail_lines = ["use = UseUnderGiven, blanket = False"]
 failure = "false"
 
 [[pin]]
@@ -18,4 +19,5 @@ engine = "native"
 issue = 1134
 seed = 20261009
 cases = 500
+detail_lines = ["use = UseUnderGiven", "blanket = False"]
 failure = "false"

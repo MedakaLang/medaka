@@ -1,5 +1,5 @@
 # META
-source_lines=237
+source_lines=244
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_decls.mdk — the `test "…"` phase: a file's declarations with
@@ -84,6 +84,13 @@ export
 uncapableExternsMsg : String -> List String -> String
 uncapableExternsMsg target names =
   "\{target}: `test \"…\"` declarations reach \{externWord names} \{joinCommas names}, which `medaka test` does not provide under the interpreter, so no test was run; run them natively with `medaka test --native \{target}`"
+
+-- The same refusal for one doctest example, [label], of [target]: an example is
+-- judged alone, so the others still run.
+export
+uncapableExampleMsg : String -> String -> List String -> String
+uncapableExampleMsg target label names =
+  "could not evaluate: \{label}: it reaches \{externWord names} \{joinCommas names}, which `medaka test` does not provide under the interpreter; run it natively with `medaka test --native \{target}`"
 
 externWord : List String -> String
 externWord [_] = "the extern"
@@ -264,6 +271,8 @@ testRowsForPins ((engine, name, line, result) :: rest) =
 (DFunDef false "attachRawLines" ((PCons (PTuple PWild (PVar "l") PWild) (PVar "rawRest")) (PCons (PTuple (PVar "name") PWild (PVar "body")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "name") (EVar "l") (EVar "body")) (EApp (EApp (EVar "attachRawLines") (EVar "rawRest")) (EVar "rest"))))
 (DTypeSig true "uncapableExternsMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "uncapableExternsMsg" ((PVar "target") (PVar "names")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": `test \"…\"` declarations reach "))) (EApp (EVar "$core.display") (EApp (EVar "externWord") (EVar "names")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "joinCommas") (EVar "names")))) (ELit (LString ", which `medaka test` does not provide under the interpreter, so no test was run; run them natively with `medaka test --native "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "`"))))
+(DTypeSig true "uncapableExampleMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "uncapableExampleMsg" ((PVar "target") (PVar "label") (PVar "names")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not evaluate: ")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString ": it reaches "))) (EApp (EVar "$core.display") (EApp (EVar "externWord") (EVar "names")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "joinCommas") (EVar "names")))) (ELit (LString ", which `medaka test` does not provide under the interpreter; run it natively with `medaka test --native "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "`"))))
 (DTypeSig false "externWord" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "externWord" ((PList PWild)) (ELit (LString "the extern")))
 (DFunDef false "externWord" (PWild) (ELit (LString "the externs")))
@@ -321,6 +330,8 @@ testRowsForPins ((engine, name, line, result) :: rest) =
 (DFunDef false "attachRawLines" ((PCons (PTuple PWild (PVar "l") PWild) (PVar "rawRest")) (PCons (PTuple (PVar "name") PWild (PVar "body")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "name") (EVar "l") (EVar "body")) (EApp (EApp (EVar "attachRawLines") (EVar "rawRest")) (EVar "rest"))))
 (DTypeSig true "uncapableExternsMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "uncapableExternsMsg" ((PVar "target") (PVar "names")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": `test \"…\"` declarations reach "))) (EApp (EVar "$core.display") (EApp (EVar "externWord") (EVar "names")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "joinCommas") (EVar "names")))) (ELit (LString ", which `medaka test` does not provide under the interpreter, so no test was run; run them natively with `medaka test --native "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "`"))))
+(DTypeSig true "uncapableExampleMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "uncapableExampleMsg" ((PVar "target") (PVar "label") (PVar "names")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not evaluate: ")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString ": it reaches "))) (EApp (EVar "$core.display") (EApp (EVar "externWord") (EVar "names")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "joinCommas") (EVar "names")))) (ELit (LString ", which `medaka test` does not provide under the interpreter; run it natively with `medaka test --native "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "`"))))
 (DTypeSig false "externWord" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "externWord" ((PList PWild)) (ELit (LString "the extern")))
 (DFunDef false "externWord" (PWild) (ELit (LString "the externs")))

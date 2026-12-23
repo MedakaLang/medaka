@@ -831,6 +831,33 @@ probes = [
     grade = gradeProject,
   },
   Probe {
+    name = "target-profile-refusal",
+    files = edgeFiles,
+    requests =
+      dir =>
+        let alone = "file://\{dir}/alone.mdk"
+        let importing = "file://\{dir}/importing.mdk"
+        let importingSrc = "import lib_clean.{double}\n\n" ++ edgeAloneSrc
+        [
+          initBare,
+          didOpenMsg alone edgeAloneSrc,
+          didChangeMsg alone (edgeAloneSrc ++ "\nx = 1\n"),
+          didOpenMsg importing importingSrc,
+          didChangeMsg importing (importingSrc ++ "\nx = 1\n"),
+          didOpenMsg "file://\{dir}/lib_clean.mdk" libCleanSrc,
+          bye,
+        ],
+    oracle = NoOracle,
+    grade = gradeTargetRefusal,
+  },
+  Probe {
+    name = "library-owned-orphan-impl",
+    files = [],
+    requests = _ => [initBare, didOpenMsg "file:///orphan.mdk" orphanSrc, bye],
+    oracle = NoOracle,
+    grade = gradeOrphan,
+  },
+  Probe {
     name = "b3-providers",
     files = [],
     requests = _ => [initCaps, bye],
@@ -1307,6 +1334,71 @@ gradeDidChange s = match publishes s.objs
   pubs => [
     "expected two publishes — one per notification — got \{intToString (length pubs)}",
   ]
+
+-- | A program `wasmgc/edge` does not grant `FileRead` to, alone and importing,
+-- and the library it imports, which declares no `main`.
+edgeAloneSrc : String
+edgeAloneSrc =
+  """
+    main = match readFile "x"
+      Ok text => println text
+      Err e => println e
+    """
+
+edgeFiles : List (String, String)
+edgeFiles = [
+  (
+    "medaka.toml",
+    """
+      [package]
+      name = "edge"
+
+      [target]
+      profile = "wasmgc/edge"
+      """,
+  ),
+  ("lib_clean.mdk", libCleanSrc),
+  ("alone.mdk", edgeAloneSrc),
+  ("importing.mdk", "import lib_clean.{double}\n\n" ++ edgeAloneSrc),
+]
+
+-- | Each program is refused each time it is judged: a second publication of
+-- one session says what the first did.
+gradeTargetRefusal : Seen -> List String
+gradeTargetRefusal s =
+  let said file =
+    publishes s.objs
+      |> filter (p => basename (uriOf p) == file)
+      |> map (p => map (strField "message") (diagsOf p))
+  let refusal =
+    "`main` performs <FileRead \"x\">, and the target `wasmgc/edge` does not grant FileRead"
+  somes [
+    unless
+      (said "alone.mdk" == [[refusal], [refusal]])
+      "alone.mdk was not refused at each publication: \{debug (said "alone.mdk")}",
+    unless
+      (said "importing.mdk" == [[refusal], [refusal]])
+      "importing.mdk was not refused at each publication: \{debug (said "importing.mdk")}",
+    unless
+      (all (== []) (said "lib_clean.mdk"))
+      "lib_clean.mdk has no `main` and was refused: \{debug (said "lib_clean.mdk")}",
+  ]
+
+-- | An impl of a library class for a library type, in a buffer of the user's.
+orphanSrc : String
+orphanSrc = """
+    impl Semigroup U8 where
+      append a _ = a
+    """
+
+gradeOrphan : Seen -> List String
+gradeOrphan s = match flatMap diagsOf (publishes s.objs)
+  [d] => somes [
+    unless
+      (strField "code" d == "T-ORPHAN-IMPL")
+      "the orphan impl's diagnostic is \{strField "code" d}: \{strField "message" d}",
+  ]
+  ds => ["expected one diagnostic, got \{intToString (length ds)}"]
 
 gradeProject : Seen -> List String
 gradeProject s =

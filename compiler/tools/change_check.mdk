@@ -35,6 +35,7 @@ import tools.agent_symbols.{
   projectSources, snapshotRoot, sourceText, writtenImports
 }
 import tools.diagnostic_delta.{Delta(..), Finding(..), Matching, deltaOf}
+import tools.target_gate.{withTargetRefusal}
 import tools.text_edits.{FileEdit(..)}
 import types.target_profile.{profileName, selectedProfile}
 import types.typecheck.{driveInputsFor}
@@ -540,7 +541,7 @@ checkEntry toolchain snap parses textAt entry =
     let (flat, names) =
       stdlibOwnership entry roots stdlibDir (map dropPathTriple mods)
     (
-      { driveInputsFor !selectedProfile flat names | diOwnershipKnown = True },
+      driveInputsFor !selectedProfile flat names,
       omEmpty,
     )
   let load = { freshLoad read entry roots toolchain.tcRuntimeSrc toolchain.tcCoreSrc |
@@ -551,10 +552,17 @@ checkEntry toolchain snap parses textAt entry =
     analyzeProjectResolved
       (stdlibExportsReader stdlibDir)
       (checkQuery load stdlibDir)
+  let judged =
+    withTargetRefusal
+      toolchain.tcRuntimeSrc
+      toolchain.tcCoreSrc
+      entry
+      analysis.paDrive
+      analysis.paDiags
   let found =
     map
       ((path, diags) => (optionOr path (pathInSnapshot snap path), diags))
-      analysis.paDiags
+      judged
   let clean = not (any ((_, diags) => any diagIsError diags) found)
   let shape = match andThen (textAt entry) (parseLocatedResult >> toOption)
     Some decls if clean => [(entry, mainShapeWarnings [] [] [] decls)]

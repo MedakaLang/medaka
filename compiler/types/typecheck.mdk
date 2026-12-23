@@ -507,8 +507,8 @@ hadMatchWarnings o = o.doHadMatchWarnings
 --
 -- No ownership means every `extern` is stamped (#2072, `ffiStampModeOwned`), and that
 -- direction is the safe one on purpose: a driver that passes no ownership suppresses
--- nothing, so the worst it can do is render an `FFI` atom on the stdlib catalog when
--- someone points it at stdlib source.  The inverse default would leave #2072's hole
+-- nothing: pointed at stdlib source it renders an `FFI` atom on the catalog and calls
+-- the stdlib's own impls orphans.  The inverse default would leave #2072's hole
 -- (a user `extern f : Int -> <> Int` typing pure) open on every such path, which is
 -- a soundness hole rather than a cosmetic one.
 export
@@ -520,7 +520,6 @@ defaultDriveInputs = DriveInputs {
   diIncrements = omEmpty,
   diCompiled = omEmpty,
   diFlatEntryIsStdlib = False,
-  diOwnershipKnown = False,
   diTrace = None,
   diIoJoinGrants = ioJoinGrants None,
   diProfileName = "",

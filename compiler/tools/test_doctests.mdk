@@ -21,10 +21,12 @@ import tools.native_doctest.{runNativeDoctests}
 import tools.native_probe.{NativeArmResults(..), armResultsFor}
 import tools.probe_backend.{ProbeBackend, probeBackendOf}
 import support.ordmap.{OrdMap, omLookup}
+import tools.test_decls.{uncapableExampleMsg}
 import tools.test_options.{TestOptions}
+import tools.test_runner.{uncapableExternsReached}
 import tools.test_trees.{
   ProgramTrees, TestPrelude, exampleDiagLines, injectedExampleDiags,
-  livePreludeOf, resolveSingle, singleRootId, testDriveInputs
+  livePreludeOf, resolveSingle, singleOwnership, singleRootId, testDriveInputs
 }
 
 -- What the DOCTEST phase's interpreter arm evaluates.  The two shapes are not
@@ -57,7 +59,7 @@ runChosenOn : Engine ->
   DoctestBatch ->
   <IO> RunResult
 runChosenOn engine target trees merged batch = match probeBackendOf engine
-  None => runChosen trees batch
+  None => runChosen target.path trees batch
   Some backend => compiledDoctests engine backend target merged batch
 
 -- A compiled engine's doctests: the merged probe's result when that engine
@@ -87,9 +89,9 @@ compiledDoctests engine backend target merged batch =
 -- the shape `evalOneRootEnvFacts` consumes (`elaborateOne`'s), keeping the module's
 -- diagnostics for the examples, and its root frame carries the examples' synth
 -- bindings the same way the pair arm's does.
-runChosen : DoctestTrees -> DoctestBatch -> <IO> RunResult
-runChosen (DtPair (Err e)) batch = buildDetailsFrom (Err e) batch
-runChosen (DtPair (Ok trees)) batch =
+runChosen : String -> DoctestTrees -> DoctestBatch -> <IO> RunResult
+runChosen _ (DtPair (Err e)) batch = buildDetailsFrom (Err e) batch
+runChosen path (DtPair (Ok trees)) batch =
   -- The root's full env (locals, imports, globals); an example's synth binding
   -- is in its local cells, first in this flattened list.
   let rendered =
@@ -99,9 +101,15 @@ runChosen (DtPair (Ok trees)) batch =
         (testCapableExterns ())
         trees.core
         trees.modules
-    renderExamples env injectedExampleDiags.value batch
+    let corpus =
+      trees.written.runtime ++ trees.core ++ flatMap snd trees.modules
+    renderExamples
+      env
+      (uncapableExample path (uncapableExternsReached corpus env))
+      injectedExampleDiags.value
+      batch
   buildDetailsFrom (Ok rendered) batch
-runChosen (DtSingle prelude target examplesProgram) batch =
+runChosen path (DtSingle prelude target examplesProgram) batch =
   let allUser = target.decls ++ buildSynthDecls batch.bindings
   let isCore = programIsCore target.decls
   let livePrelude = livePreludeOf prelude.coreDecls target.decls
@@ -114,7 +122,10 @@ runChosen (DtSingle prelude target examplesProgram) batch =
         (singleRootId target.roots target.path)
         allUser
   modulePathMap := [("__main__", target.path)]
-  let elab = elaborateModules (testDriveInputs [] livePrelude) resolved
+  let elab =
+    elaborateModules
+      (testDriveInputs (singleOwnership prelude target) [] livePrelude)
+      resolved
   let coreE = elab.erCore
   let modulesE = elab.erModules
   let perModule = elab.erPerModule
@@ -131,33 +142,30 @@ runChosen (DtSingle prelude target examplesProgram) batch =
           "__main__",
           flatMap snd modulesE,
         )
-    renderExamples env (exampleDiagLines perModule) batch
+    let corpus = prelude.runtimeDecls ++ coreE ++ flatMap snd modulesE
+    renderExamples
+      env
+      (uncapableExample path (uncapableExternsReached corpus env))
+      (exampleDiagLines perModule)
+      batch
   buildDetailsFrom (Ok rendered) batch
 
 -- The interpreter's adapter onto `buildDetailsFrom` (`tools/doctest.mdk`), which
 -- wants one rendered actual per example, or one whole-file error, not a raw
 -- interpreter env.  For each example i this looks up its synthesized unit
 -- function, `synthBinderName i`, in the post-run env, applies it to `()`, and
--- renders the result.
+-- renders the result.  [refused] is `uncapableExample`'s answer for example i.
 renderExamples : List (String, Value e) ->
+  (Int -> Example -> Option String) ->
   OrdMap String ->
   DoctestBatch ->
   <e> List (Result String String)
-renderExamples env diags batch =
-  renderExamplesGo env diags batch.bindings 0 batch.examples
-
-renderExamplesGo : List (String, Value e) ->
-  OrdMap String ->
-  List (Result String (List Decl)) ->
-  Int ->
-  List Example ->
-  <e> List (Result String String)
-renderExamplesGo env diags srs0 i0 exs0 = go srs0 i0 exs0
+renderExamples env refused diags batch = go batch.bindings 0 batch.examples
   where
     go _ _ [] = []
     go [] _ (_ :: _) = []
     go (sr :: srRest) i (ex :: rest) =
-      renderOneExample env diags sr i ex :: go srRest (i + 1) rest
+      renderOneExample env refused diags sr i ex :: go srRest (i + 1) rest
 
 -- An example whose synth result is `Err` (it did not parse, or resolve rejected
 -- it) has no binding of its own, so it is never looked up.  Its verdict is that
@@ -168,20 +176,36 @@ renderExamplesGo env diags srs0 i0 exs0 = go srs0 i0 exs0
 -- same way the interpreter always has: "could not evaluate: <expr>".
 --
 -- An example the typechecker reported an error on ([diags], `exampleDiagLines`) is
--- that error, never forced: its binding may carry an unrouted dictionary.
+-- that error, never forced: its binding may carry an unrouted dictionary.  Nor is
+-- one [refused] names an extern for: the evaluator's failure at an unbound extern
+-- is a panic, which would end the run before any example is reported.
 renderOneExample : List (String, Value e) ->
+  (Int -> Example -> Option String) ->
   OrdMap String ->
   Result String (List Decl) ->
   Int ->
   Example ->
   <e> Result String String
-renderOneExample _ _ (Err synthMsg) _ _ = Err synthMsg
-renderOneExample env diags (Ok _) i ex =
+renderOneExample _ _ _ (Err synthMsg) _ _ = Err synthMsg
+renderOneExample env refused diags (Ok _) i ex =
   match omLookup (intToString (exampleLine ex)) diags
     Some msg => Err "could not evaluate: \{exampleLabel ex}: \{msg}"
-    None => match lookupBinding (synthBinderName i) env
-      None => Err ("could not evaluate: " ++ exampleLabel ex)
-      Some v => Ok (ppValue (force (applyValue (force v) VUnit)))
+    None => match refused i ex
+      Some msg => Err msg
+      None => match lookupBinding (synthBinderName i) env
+        None => Err ("could not evaluate: " ++ exampleLabel ex)
+        Some v => Ok (ppValue (force (applyValue (force v) VUnit)))
+
+-- The refusal of example [i] of [target] when its binding reaches an extern the
+-- run's capabilities do not bind; [reached] is `uncapableExternsReached`.
+uncapableExample : String ->
+  (String -> List String) ->
+  Int ->
+  Example ->
+  Option String
+uncapableExample target reached i ex = match reached (synthBinderName i)
+  [] => None
+  names => Some (uncapableExampleMsg target (exampleLabel ex) names)
 
 -- The doctest phase as data: what each requested engine made of [batch], and
 -- nothing printed.  A file with no doctests yields an empty result for every

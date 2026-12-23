@@ -726,6 +726,7 @@ analyzeFrom exportsFor modName runtimeSrc coreSrc raw =
     (fileFront
       exportsFor
       modName
+      False
       True
       TrustNoProject
       runtimeSrc
@@ -736,31 +737,32 @@ analyzeFrom exportsFor modName runtimeSrc coreSrc raw =
 -- drive's report: the faces that render only diagnostics (the LSP's
 -- single-document path, the playground, `check --json`'s inline source).
 -- `allowInternal` lifts the internal-extern guard; where it does not, [cls] is
--- the file's class for the guard's remedy.  No loader saw the file, so no module
--- is stdlib-owned; the profile is the one the process selected.
+-- the file's class for the guard's remedy.  No loader saw the file, so
+-- [ofStdlib] is the caller's word that it is a stdlib module's text; the profile
+-- is the one the process selected.
 export
 fileFront : (List String -> <e> List (String, List String)) ->
   String ->
+  Bool ->
   Bool ->
   TrustClass ->
   String ->
   String ->
   List Decl ->
-  <e> FrontOutput Unit
-fileFront exportsFor modName allowInternal cls runtimeSrc coreSrc raw =
-  frontEnd
-    exportsFor
-    (d => unkept (checkReportOf NoSteps "" d))
-    FrontInput {
-      fiInputs = driveInputsFor !selectedProfile False [],
-      fiAllowInternal = allowInternal,
-      fiTrusted = [],
-      fiClasses = ownClasses cls,
-      fiRuntimeSrc = runtimeSrc,
-      fiCoreSrc = coreSrc,
-      fiPolicy = NeverDriveRejected,
-      fiProgram = FrontFile (modName, "", raw),
-    }
+  <e> FrontOutput CheckDrive
+fileFront exportsFor modName ofStdlib allowInternal cls runtimeSrc coreSrc raw = frontEnd
+  exportsFor
+  (checkDriveReport "")
+  FrontInput {
+    fiInputs = driveInputsFor !selectedProfile ofStdlib [],
+    fiAllowInternal = allowInternal,
+    fiTrusted = [],
+    fiClasses = ownClasses cls,
+    fiRuntimeSrc = runtimeSrc,
+    fiCoreSrc = coreSrc,
+    fiPolicy = NeverDriveRejected,
+    fiProgram = FrontFile (modName, "", raw),
+  }
 
 -- What a check drive leaves for the target verdict, taken straight off it so no
 -- second elaboration is needed: the entry's own schemes and the prelude's
@@ -802,22 +804,29 @@ graphCheckDrive r outputs modPairs paths = CheckDrive {
 modOwnSchemes : ModDiags -> (String, List (String, PubScheme))
 modOwnSchemes (mid, (schemes, _, _)) = (mid, schemes)
 
+-- [inputs] for a drive over [modules] whose outputs the selected profile judges:
+-- they ask for the manifest of the entry's `main`, which `targetRefusal` reads.
+-- Under no profile nothing reads it.
+export
+judgedInputs : DriveInputs -> List (String, List Decl) -> DriveInputs
+judgedInputs inputs modules =
+  if inputs.diProfileName == "" then
+    inputs
+  else
+    executedMainInputs
+      inputs
+      EntryKey { moduleId = "async", binding = "runMain" }
+      modules
+
 -- The check drive's report beside its outputs: a single file's entry drive, or a
 -- graph's keyed drive under `chainKey` (`checkChainReport`).
 export
 checkReportOf : ChainSteps -> String -> FrontDriveIn -> (TcReport, DriveOutputs)
 checkReportOf steps chainKey original =
-  let d =
-    if original.fdInputs.diProfileName == "" then
-      original
-    else
-      { original |
-        fdInputs =
-          executedMainInputs
-            original.fdInputs
-            EntryKey { moduleId = "async", binding = "runMain" }
-            (resolvedModules original.fdResolved),
-      }
+  let d = { original |
+    fdInputs =
+      judgedInputs original.fdInputs (resolvedModules original.fdResolved),
+  }
   let r = d.fdResolved
   let core = resolvedCore r
   match (d.fdMods, resolvedModules r)
@@ -840,18 +849,27 @@ checkDriveReport : String ->
   (CheckDrive, TcReport, DriveOutputs)
 checkDriveReport chainKey d =
   let (r, outputs) = checkReportOf NoSteps chainKey d
-  let drive = match (d.fdMods, resolvedModules d.fdResolved)
-    ([], [up]) =>
-      let (coreSchemes, schemes, _, _) = entrySplit r
-      CheckDrive {
-        cdEntrySchemes = pubSchemes schemes,
-        cdCoreSchemes = pubSchemes coreSchemes,
-        cdOutputs = outputs,
-        cdMods = [up],
-        cdPaths = [],
-      }
-    (mods, pairs) => graphCheckDrive r outputs pairs (map modIdToPath mods)
-  (drive, r, outputs)
+  (checkDriveOf d.fdMods d.fdResolved r outputs, r, outputs)
+
+-- The `CheckDrive` of a drive over [resolved] that returned [r] and [outputs];
+-- [mods] is the loaded graph, `[]` for a single file no loader read.
+export
+checkDriveOf : List LoadedDecls ->
+  ResolvedProgram ->
+  TcReport ->
+  DriveOutputs ->
+  CheckDrive
+checkDriveOf mods resolved r outputs = match (mods, resolvedModules resolved)
+  ([], [up]) =>
+    let (coreSchemes, schemes, _, _) = entrySplit r
+    CheckDrive {
+      cdEntrySchemes = pubSchemes schemes,
+      cdCoreSchemes = pubSchemes coreSchemes,
+      cdOutputs = outputs,
+      cdMods = [up],
+      cdPaths = [],
+    }
+  (_, pairs) => graphCheckDrive r outputs pairs (map modIdToPath mods)
 
 -- `check`'s drive, the arm `frontEnd` runs for it.  A single file's renders the
 -- entry's `name : scheme` lines inside the drive, before any later elaboration:
@@ -1157,9 +1175,6 @@ public export data FrontOutput a = FrontOutput {
 }
 
 -- A drive that keeps nothing beside its report and outputs.
-unkept : (TcReport, DriveOutputs) -> (Unit, TcReport, DriveOutputs)
-unkept (r, o) = ((), r, o)
-
 -- A drive that keeps the resolved program it ran over beside its report and
 -- outputs.
 keptResolved : ChainSteps ->
@@ -1560,6 +1575,7 @@ seedBucket f buckets = match lookupBucket f buckets
 -- EVERY diag (each `++` O(len existing so far)) — O(n^2) over an n-diag
 -- batch. One bulk `existing ++ ds` is a single O(len existing) traversal,
 -- same resulting order (existing diags, then the batch, in original order).
+export
 pushDiags : String ->
   List Diag ->
   List (String, List Diag) ->
@@ -1696,12 +1712,14 @@ loadErrorText stdlibDir tsrc target le =
 -- One project-analysis load: the caches and reader it goes through, the entry and
 -- search roots it walks from, and the runtime/core prelude sources it checks
 -- against.  `plCache` persists last-good sources across calls; `plParseCache` lets
--- an unchanged module skip re-parsing.
+-- an unchanged module skip re-parsing.  `plOwnership` is the stdlib ownership of
+-- the graph the load reads.
 public export data ProjectLoad = ProjectLoad {
   plCache : Ref (List (String, String)),
   plParseCache : Ref (OrdMap (List Decl)),
   plParse : ModuleParser,
   plFacts : Option (List LoadedDecls -> <IO> (DriveInputs, OrdMap String)),
+  plOwnership : List LoadedDecls -> <IO> (Bool, List String),
   plRead : String -> <FileRead> Option String,
   plEntry : String,
   plRoots : List String,
@@ -1732,12 +1750,25 @@ freshLoad read entry roots runtimeSrc coreSrc = ProjectLoad {
   plParseCache = Ref omEmpty,
   plParse = sourceCheckFiles.cfParse,
   plFacts = None,
+  plOwnership = rootsOwnership entry roots,
   plRead = read,
   plEntry = entry,
   plRoots = roots,
   plRuntimeSrc = runtimeSrc,
   plCoreSrc = coreSrc,
 }
+
+-- The stdlib ownership of a graph loaded from [entry] over [roots], whose last
+-- is the stdlib's directory.
+export
+rootsOwnership : String ->
+  List String ->
+  List LoadedDecls ->
+  <IO> (Bool, List String)
+rootsOwnership entry roots mods = match last roots
+  Some stdlibDir =>
+    stdlibOwnership entry roots stdlibDir (map dropPathTriple mods)
+  None => (False, [])
 
 -- The query that trusts every module: `allowInternal` set, no trusted-module list.
 export
@@ -1838,10 +1869,11 @@ analyzeProjectKeyed exportsFor query =
 -- What the project analysis hands back: the check of the graph with the identity
 -- of what it read, the graph as its resolve read it (the one tree the check
 -- drive ran over; `None` when the load failed or resolve rejected the program),
--- and the diagnostics by file.
+-- what that drive leaves for the target verdict, and the diagnostics by file.
 public export data ProjectAnalysis = ProjectAnalysis {
   paKeyed : Option ((TcReport, DriveOutputs), GraphId),
   paResolved : Option ResolvedProgram,
+  paDrive : Option CheckDrive,
   paDiags : List (String, List Diag),
 }
 
@@ -1869,6 +1901,7 @@ analyzeProjectResolved exportsFor query =
 -- path it named the file at, and the judgement of the load's package graph.
 public export data SourcesAnalysis = SourcesAnalysis {
   saKeyed : Option ((TcReport, DriveOutputs), GraphId),
+  saDrive : Option CheckDrive,
   saDiags : List (String, List Diag),
   saSources : OrdMap String,
   saJudged : GraphJudged,
@@ -1882,6 +1915,7 @@ analyzeProjectKeyedSources exportsFor query =
   let (loaded, analysis) = keyedLoad exportsFor query
   SourcesAnalysis {
     saKeyed = analysis.paKeyed,
+    saDrive = analysis.paDrive,
     saDiags = analysis.paDiags,
     saSources = loaded.jlSources,
     saJudged = loaded.jlJudged,
@@ -1926,7 +1960,7 @@ projectKeyedFromLoad exportsFor query staleRef (Ok (mods, notes)) =
   let (allowInternal, trusted, classes) = queryTrust query.pqTrustRoot load mods
   let chainKey = chainKeyOf load.plEntry roots
   let (inputs, steps) = match load.plFacts
-    None => (driveInputsFor !selectedProfile False [], RecordSteps)
+    None => (ownedInputs load mods, RecordSteps)
     Some prepare =>
       let (config, files) = prepare mods
       (config, RecordFiles files)
@@ -1945,13 +1979,27 @@ projectKeyedFromLoad exportsFor query staleRef (Ok (mods, notes)) =
   ProjectAnalysis {
     paKeyed = Some ((front.foReport, front.foOutputs), graphIdOf mods),
     paResolved = front.foDriven,
+    paDrive =
+      map
+        (resolved => checkDriveOf mods resolved front.foReport front.foOutputs)
+        front.foDriven,
     paDiags = appendStale staleRef (withOverrideNotes notes front.foDiags),
   }
 
+-- The inputs of a drive over the graph [mods] that [load] read.
+ownedInputs : ProjectLoad -> List LoadedDecls -> <IO> DriveInputs
+ownedInputs load mods =
+  let (flat, owned) = load.plOwnership mods
+  driveInputsFor !selectedProfile flat owned
+
 -- A load that failed: no check, no graph, the diagnostics it left.
 failedAnalysis : List (String, List Diag) -> ProjectAnalysis
-failedAnalysis diags =
-  ProjectAnalysis { paKeyed = None, paResolved = None, paDiags = diags }
+failedAnalysis diags = ProjectAnalysis {
+  paKeyed = None,
+  paResolved = None,
+  paDrive = None,
+  paDiags = diags,
+}
 
 -- A requirement the root manifest replaced, as the warning of the manifest that
 -- holds it, at the line of the requirement.
@@ -2058,7 +2106,7 @@ projectEntryAnalysisOr exportsFor kept load =
             mods
             (desugarGraph mods)
         let (inputs, files) = match load.plFacts
-          None => (driveInputsFor !selectedProfile False [], omEmpty)
+          None => (ownedInputs load mods, omEmpty)
           Some prepare => prepare mods
         let config = { inputs | diSibling = sibling }
         if omSize files == 0 then
@@ -3806,7 +3854,6 @@ checkJsonFileParts files allowInternal rsrc csrc target stdlibDir =
       let served = files.cfSeed ownedStdlib modsWithPath
       let chainKey = chainKeyOf target roots
       let inputs = { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
-        diOwnershipKnown = True,
         diSibling = siblingPairsOf roots modsWithPath,
         diTrace = files.cfTrace,
       }
@@ -3892,7 +3939,6 @@ preludeDriveInputs : Option TargetProfile ->
   List SiblingPair ->
   DriveInputs
 preludeDriveInputs profile rsrc csrc flatEntry owned sibling = { driveInputsFor profile flatEntry owned |
-  diOwnershipKnown = True,
   diPreludeKey = Some (preludeGeneration rsrc csrc),
   diSibling = sibling,
 }

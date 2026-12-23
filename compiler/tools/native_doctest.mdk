@@ -75,13 +75,16 @@ import string.{indexOf, startsWith, take}
 import map as M
 import tools.probe_transcript.{
   Chunk(..),
+  Region(..),
   Section(..),
   Splice,
   chunksOf,
+  declsStart,
   decodeValue,
   endTag,
   freshProbeNonce,
   firstNonEmptyLine,
+  linesIn,
   lookupChunk,
   mintNonce,
   noSplice,
@@ -95,6 +98,7 @@ import tools.probe_transcript.{
   spliceAfter,
   tagsInOrder,
   valuePrintExprWith,
+  withRegions,
   withTarget,
 }
 import tools.doctest.{
@@ -103,6 +107,7 @@ import tools.doctest.{
   DoctestBatch(..),
   buildDetailsFrom,
   exampleExpected,
+  exampleLine,
   synthSrcNamed,
 }
 
@@ -310,9 +315,14 @@ writeAndRun : DoctestProbe ->
 writeAndRun probe mayRetry synthResults =
   let section = doctestSection probe.dpNonce probe.dpExamples synthResults
   let source = probeSource probe.dpSource section
-  let written = { probe |
-    dpSplice = spliceAfter section.secImports probe.dpSource,
-  }
+  let splice = spliceAfter section.secImports probe.dpSource
+  let regions =
+    doctestRegions
+      probe.dpNonce
+      probe.dpExamples
+      synthResults
+      (declsStart splice)
+  let written = { probe | dpSplice = withRegions splice regions }
   match writeFile probe.dpEntry source
     Err e =>
       Err
@@ -577,6 +587,24 @@ synthLines nonce i (ex :: rest) ((Ok _) :: srRest) =
     :: synthLines nonce (i + 1) rest srRest
 synthLines nonce i (_ :: rest) ((Err _) :: srRest) =
   synthLines nonce (i + 1) rest srRest
+
+-- Where, in a probe whose doctest section's declarations start on probe line
+-- [start], each example's binding is: the regions `probeNamed` names a position
+-- in by the example's own line.
+export
+doctestRegions : String ->
+  List Example ->
+  List (Result String (List Decl)) ->
+  Int ->
+  List Region
+doctestRegions nonce examples synthResults start = go 0 start examples synthResults
+  where
+    go i at (ex :: rest) ((Ok _) :: srRest) =
+      let count = linesIn [synthSrcNamed (probeBindingName nonce i) ex]
+      Region at count (exampleLine ex) "doctest"
+        :: go (i + 1) (at + count) rest srRest
+    go i at (_ :: rest) ((Err _) :: srRest) = go (i + 1) at rest srRest
+    go _ _ _ _ = []
 
 -- Per example: the sentinel, the example run, the value's sentinel, then the
 -- value.  The example runs before the value's sentinel, so whatever it prints

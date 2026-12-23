@@ -924,9 +924,6 @@ public export data TcConfig = TcConfig {
   tcIoJoinProfile : String,
   tcStdlibOwned : OrdMap Unit,
   tcFlatEntryIsStdlib : Bool,
-  -- Whether the driver supplied the two ownership facts above.  A driver that did
-  -- not leaves them empty, which is not the same as "no module is the stdlib's".
-  tcOwnershipKnown : Bool,
   -- `DriveInputs.diIncrements`. `tcKey` leaves it out: it decides only where
   -- an increment may declare an impl, and an increment's check is served to
   -- no other drive.
@@ -1006,7 +1003,6 @@ public export data DriveInputs = DriveInputs {
   -- the compiled code has already fixed, so each is its own graph end.
   diCompiled : OrdMap Unit,
   diFlatEntryIsStdlib : Bool,
-  diOwnershipKnown : Bool,
   diTrace : Option TraceSink,
   diIoJoinGrants : List (String, EffParamTy),
   diProfileName : String,

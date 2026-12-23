@@ -81,6 +81,13 @@ uncapableExternsMsg : String -> List String -> String
 uncapableExternsMsg target names =
   "\{target}: `test \"…\"` declarations reach \{externWord names} \{joinCommas names}, which `medaka test` does not provide under the interpreter, so no test was run; run them natively with `medaka test --native \{target}`"
 
+-- The same refusal for one doctest example, [label], of [target]: an example is
+-- judged alone, so the others still run.
+export
+uncapableExampleMsg : String -> String -> List String -> String
+uncapableExampleMsg target label names =
+  "could not evaluate: \{label}: it reaches \{externWord names} \{joinCommas names}, which `medaka test` does not provide under the interpreter; run it natively with `medaka test --native \{target}`"
+
 externWord : List String -> String
 externWord [_] = "the extern"
 externWord _ = "the externs"
