@@ -1,0 +1,285 @@
+# Host authority: where the effect system meets the operating system
+
+**Status:** direction chosen by Val on 2026-12-23: name the limits and remark
+on them at policy time now, then a Linux prototype of Rule 2, then Rule 1. The
+decisions of §6 after the first are open. Epic #5690 (EPIC: checkable agents),
+after milestone C1.
+
+## 1. The problem, stated once
+
+A parameterised label judges a **name**: a path, a program name, a host name.
+The operating system acts on **what the name leads to**: a file, a running
+program, a machine. The process that runs a Medaka program always holds the
+whole authority of the user who started it; the effect system is a check that
+sits in front of Medaka's own primitives. Each hole of this kind found in C1 is
+a place where the user's authority reaches the world by a way that does not
+pass that check as the row describes it.
+
+C1 treated them one at a time: bounds fixed at entry, `FileLink`, the `rename`
+split, the loader variables, `PATH` taken at entry. The threat model names the
+rest. That works, and each new instance costs a hunt pass to find.
+
+## 2. Four ways the host exceeds a row
+
+| Class | What happens | Instances known |
+|---|---|---|
+| **Alias** | A name leads somewhere the text does not show | symbolic links, `..`, a second name the host gave a file (hard link, mount), `/proc/self/fd/N`; `PATH`, a link to a program; the address a host name has, the port |
+| **Stale check** | The name is resolved to be judged, then resolved again to be used | #3585 (check-then-use race) for files and for the program that starts; a name server that answers twice |
+| **Handoff** | The operation gives the process's whole authority to something no row describes | a started program (`Exec`), foreign code (`FFI`), a file that something later runs or obeys (a hook, a shell startup file, the policy file, the program's own source, the run cache, on Linux the memory of a process under `/proc`), a server that acts on request (a local service, a proxy) |
+| **Unlabelled input** | The runtime reads something the host set, with no label | `PATH`, `TMPDIR`, `MEDAKA_SEED`, the working directory, the umask, inherited descriptors, the terminal |
+
+Every entry of the threat model's "allowed on purpose" and "known holes" lists
+that concerns the host falls in one of the four. Per label:
+
+| Label | Alias | Stale check | Handoff |
+|---|---|---|---|
+| `FileRead`, `FileWrite` | handled by canonical paths; a host-made second name is named | open: #3585 | open: a write grant over anything that is later run or obeyed |
+| `FileLink` | it is the permission to make an alias | n/a | with a write grant, moves a later run's bounds (named) |
+| `Exec` | handled like a path; `PATH` taken at entry | open: #3585 | **the whole label**: arguments, environment, working directory, what the program itself starts |
+| `Net` | not handled by design: the bound holds names, not addresses; ports are not bounded at all | a name looked up twice may differ | a host that forwards or acts on request |
+| `Env` | exact names; `/proc/self/environ` is a file (named) | n/a | n/a |
+
+The table is the point: files had three hunts' worth of attention on the first
+two columns, and the third column is open for every label that has one.
+
+## 3. Two rules and one statement
+
+### Rule 1. Resolve a name once, hold the object, act on the object
+
+Inside the process, every primitive that takes a name turns it into a kernel
+object once, judges that object, and acts through it.
+
+- **Files.** The stream primitives already do this: `mdk_file_open_stream`
+  opens, compares the opened file's device and inode with the canonical path,
+  and only then truncates. The whole-file primitives (`readFile`, `writeFile`,
+  `removeFile`, `rename`, `makeDir`, `listDir`, …) check a path and then hand
+  the same text to the system. They move to: open (the file, or for an entry
+  operation its directory), judge the descriptor, then `fstat`/`read`/`write`
+  on it or `unlinkat`/`renameat`/`mkdirat` beneath it.
+- **Programs.** Open the program file, judge the descriptor, execute the
+  descriptor (`fexecve`, `execveat`).
+- **Hosts.** Judge the name, look it up once, connect to that answer. This is
+  what the runtime does today.
+
+A stronger form for files keeps a directory descriptor for each element of a
+bound when the bound is entered and resolves every path beneath it
+(`openat2` with `RESOLVE_BENEATH` on Linux 5.6 and later; a walk one component
+at a time elsewhere). It also removes the existence oracle of #3644 (a `..`
+that climbs out and back), because the kernel refuses the climb before it
+looks outside.
+
+What it closes: the alias and stale-check classes for everything the process
+does itself, at every bound and not only `main`'s. What it does not touch: the
+handoff class.
+
+### Rule 2. The manifest is the operating system's limit on the process tree
+
+When `main`'s bounds are entered, the runtime gives the same bounds to the
+kernel, for this process and everything it starts:
+
+- **Linux:** Landlock (files since kernel 5.13, TCP ports since ABI 4, this
+  box reports ABI 6), with a small seccomp filter for what Landlock does not
+  cover on the running kernel (socket families when the row has no `Net`).
+- **macOS:** a Seatbelt profile (`sandbox_init`), which is what Chromium and
+  the coding-agent tools use; the interface is deprecated and still supported.
+- **wasm:** the host is already the only way out.
+
+A restriction of this kind is inherited by every child and cannot be dropped.
+So:
+
+- `Exec "git"` means "the program `git`, **inside this program's own file
+  grants**". A hook, a pager, an alias in a configuration file all run, and
+  none of them reads or writes outside the manifest. This is the only measure
+  here that touches the handoff class for `Exec` and `FFI`.
+- A row with no `Net` means no socket for the whole tree. A row with no
+  `FileLink` means no child makes a symbolic link either (Landlock has that
+  right separately).
+- A bug in the checker, the runtime or the VM stops being an escape from the
+  file and network parts of the manifest: the kernel refuses the system call.
+  "What the guarantee rests on" loses its first three entries for those
+  labels.
+- #3585 (check-then-use race) is closed at the level of the manifest by the
+  kernel, whatever Rule 1 does for inner bounds.
+
+Medaka's position is better than a hand-written sandbox profile: the profile
+is derived, and the checker has already shown the program fits inside it. A
+correct program never meets the kernel's refusal, so a refusal is a caught bug
+or a caught attack, never a configuration error.
+
+Limits, to be stated as plainly as the current ones:
+
+- The kernel judges objects at the grain it has. A pattern with a stem
+  (`"logs/app-*"`) becomes its directory; the in-language check keeps the
+  exact pattern for Medaka's own calls.
+- Neither kernel judges a host name. For Medaka's own sockets the in-language
+  check stays. For children the choice is all of the network or none, unless a
+  proxy is added later.
+- A child needs to read and execute the system's own directories to start at
+  all. That baseline is part of the claim and has to be written down.
+- Landlock needs `no_new_privs`, so a child cannot gain privileges through a
+  set-user-id program (`sudo` stops working inside the tree).
+- Labels with no kernel object (`Clock`, `Rand`, `Env`, the standard streams)
+  stay an in-language guarantee only.
+- A kernel without the interface: the run says so and refuses, or runs with
+  the in-language checks alone, by a flag. Never silently.
+
+### The statement. A grant that hands authority on is marked
+
+Cheap, static, no kernel: `medaka manifest`, `check-policy` and `run --policy`
+say when a grant is not a bound.
+
+- an `Exec` grant, when the run is not confined by Rule 2;
+- `FFI`;
+- a write grant that admits a file an `Exec` grant names, a directory of
+  `PATH`, the policy file, the program's own sources, or Medaka's own files;
+- `FileLink` beside a write grant;
+- a `Net` pattern other than `*` on a host (a text prefix of a host name
+  admits other domains);
+- a bare `FileWrite` on Linux (it reaches files that are processes).
+
+Built so far: `run --policy` warns on three of these, where the policy's
+elements grant a file to both `FileWrite` and `Exec`, grant writing the policy
+file or the program's source, or grant a `Net` host pattern
+(`policyRemarks`, `compiler/tools/run_policy.mdk`). A label granted whole is
+not remarked on at a run: the warning would print on every run of a program
+whose path comes from its arguments, and nothing in the policy could answer
+it. The whole grants, `FFI` and `FileLink` belong in what `manifest` and
+`check-policy` print for a reviewer, which is not built.
+
+## 4. What each measure closes
+
+| | Today | The statement | Rule 1 | Rule 2 |
+|---|---|---|---|---|
+| Link or `..` out of a bound | closed | | | closed again by the kernel |
+| #3585 (check-then-use race), files | open | | closed at every bound | closed at the manifest |
+| #3585, the program that starts | open | | closed | closed at the manifest |
+| #3644 (existence oracle) | open | | closed (strong form) | |
+| A started program reads or writes anything | open, named | flagged | | **closed to the manifest plus the system baseline** |
+| A started program uses the network | open, named | flagged | | closed when the row has no `Net` |
+| Write grant overlaps an `Exec` grant | open, unnamed | flagged | | the written program is still confined |
+| Policy file or source inside a write grant | open, unnamed | flagged | | |
+| `Net` host pattern admits other domains | open, unnamed | flagged | | |
+| Checker or runtime bug | a hole | | | not an escape for files and network |
+| Port, address behind a name | open, named | | | ports can be limited (TCP) |
+
+## 5. Order of work
+
+1. **Now, no decision needed beyond wording:** name the unstated interactions
+   in the threat model; add the policy-time remarks of §3 as warnings.
+2. **Prototype Rule 2 on Linux under `medaka run --policy`:** one C file in
+   `runtime/`, installed after the program is loaded and before `main` runs.
+   Measure what a child needs (the baseline), what breaks in the dogfood
+   scripts, and the cost.
+3. **Rule 1 for the whole-file primitives:** closes #3585 for inner bounds.
+4. **macOS, then built binaries** (a binary knows its own row).
+
+## 6. Decisions for Val
+
+1. Whether the manifest becomes a kernel-enforced limit on the process tree
+   (Rule 2). This changes what the public claim can say about `Exec`.
+   **Decided 2026-12-23: yes, starting with a prototype.**
+2. After the prototype (§8), one at a time: what a started program may read
+   by default (the baseline of §8, `/proc` in or out, a temporary
+   directory of the run's own); whether confinement is on by default under
+   `--policy`; what a run does on a kernel that lacks it; whether a built
+   binary confines itself.
+3. Independently: warn or refuse for the policy-time remarks.
+
+## 7. Not proposed
+
+- **Bounds on arguments** (`Exec "git" ["status"]`). Every tool has its own
+  ways to run another program; a list of safe argument shapes is the
+  loader-variable list again, per tool.
+- **A longer list of refused environment variables.** The list
+  (`LD_*`, `DYLD_*`, `GCONV_PATH`) is already incomplete by nature: libraries
+  load code by their own variables. Under Rule 2 the list stops mattering.
+- **Refusing to follow links** (step 3 of FILE-LINKS-DESIGN.md). Rule 1 gets
+  the same result without breaking host links.
+
+## 8. What the prototype measured
+
+Branch `proto/os-confinement` (not for merging as it is), 2026-12-23, on Linux
+6.12 with Landlock ABI 6. Under `MEDAKA_CONFINE=1`, `medaka run --policy`
+wraps `main` in one more frame that carries the policy; when the frame is
+entered the runtime installs a Landlock rule set and, with no `Net` grant, a
+seccomp filter that refuses internet sockets. Everything below was run; each
+"refused" is the kernel's answer to a program started by `runCommand`, which
+the in-language checks do not see.
+
+**What it holds.** Policy: `FileRead = "notes/*"`, `FileWrite = "out/*"`,
+`Exec = "sh"`.
+
+| A started program | Without | With the profile |
+|---|---|---|
+| reads a file outside `notes/` | read | refused |
+| reads through a link in `notes/` that leads out | read | refused |
+| writes a file outside `out/` | written | refused |
+| moves a file from `out/` to outside it | moved | refused |
+| writes a program into `out/` and starts it | runs | refused |
+| the same, with `Exec` also granting `out/*` | runs | runs, and holds the same profile |
+| makes a symbolic link (no `FileLink` grant) | made | refused |
+| sends a signal to a process outside the run | sent | refused |
+| opens a TCP socket (no `Net` grant) | opened | refused |
+| `git commit` whose hook writes outside the grant | hook writes | hook's write refused |
+| connects to a Unix socket by its path, outside the grants | connects | **connects** |
+
+The last row is a limit of this kernel: Landlock judges a socket's path from
+ABI 9 on. A service that listens on such a socket and acts for its callers is
+reachable by a started program until then.
+
+**What still runs.** The four test files that drive `run --policy`
+(`test/guide_scripts_test.mdk`, `test/exec_bound_test.mdk`,
+`compiler/tools/containment_gate_test.mdk`,
+`compiler/tools/agent_rename_test.mdk`) pass with the profile on, 73 tests of
+73, as they do without it. The five guide programs that run under a policy
+print their recorded output.
+
+**What a started program needs.** With a narrow `Exec` grant the profile adds
+a baseline for started programs: `/usr`, `/bin`, `/sbin`, `/lib*` read and
+executed, `/etc` read, and six device files (`/dev/null`, `zero`, `full`,
+`random`, `urandom`, `tty`). Twenty command lines were tried (`sh`, `git`,
+`python3`, `node`, `cc`, `curl`, `make`, `ssh`, `sort`, `mktemp`, `id`, `date`,
+`getent`, `nproc`, `ps`):
+
+- Without `/etc`, `node`, `ssh`, `id`, `getent hosts` and reading
+  `/etc/hostname` fail. `/etc` belongs in the baseline.
+- Without `/sys`, all twenty run. Without `/proc`, `ps` fails and `node`
+  counts no processors (`os.cpus()` is empty, with no error); the rest run.
+  `/proc` also holds the environment of the user's other processes, so
+  whether it is in the baseline is a choice with a cost either way.
+- **Temporary files.** `cc`, `mktemp`, `sort` on a large input and Python's
+  `tempfile` fail: the temporary directory is outside the grants. With a
+  directory of its own granted and named by `TMPDIR`, all four pass. A run
+  needs a temporary directory that is its own.
+- **Configuration in the home directory.** `git status` fails until the policy
+  grants reading `~/.gitconfig`. A tool's own configuration is outside the
+  baseline, and the policy has to name it.
+- A hook under `.git/hooks/` starts only when `Exec` grants that directory.
+  The runtime's check of `Exec` covers the program Medaka starts; what that
+  program starts in turn is held by the profile alone, to the baseline and
+  the `Exec` elements.
+
+**What the runtime itself had to change.** It kept a started program's output
+in two files under `/tmp` and staged `copyFile` through a temporary file; both
+moved to files no path names (`memfd_create`). The log
+`MEDAKA_PERFORMED_LOG` names is opened before the profile is installed. A
+kept run is keyed by whether it is confined.
+
+**Cost.** 100 kept runs, three rounds each way: 32.8 ms of CPU a run without,
+33.6 ms with, a difference inside the spread between rounds (30.8 to 35.6).
+
+**Gaps of the prototype, to close before it is more than a prototype.**
+
+- Landlock restricts the thread that asks and what it starts. The program's
+  thread is restricted; the threads of `medaka` that exist before it (the one
+  that waits, the collector's) are not. They run none of the program's code.
+- An element is given to the kernel as its directory, or as the nearest
+  directory that exists when the run starts, which is wider than the element.
+  The in-language check keeps the exact element for Medaka's own calls.
+- `Exec = true` gives started programs the whole file system to read and
+  execute. Whether a whole `Exec` should mean that is part of decision 2.
+- `Net` is all or none for a started program; no host reaches the kernel.
+- Linux only. On another system `MEDAKA_CONFINE=1` stops the run with a
+  message. A built binary does not confine itself.
+- As root, `sudo` still works: `no_new_privs` takes nothing from a process
+  that is already root. The file and network rules hold for root too.
