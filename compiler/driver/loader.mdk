@@ -20,6 +20,7 @@ import support.ordmap.{
   OrdMap,
   omEmpty,
   omFromNames,
+  omHasKey,
   omInsert,
   omLookup,
   omFromPairs,
@@ -79,7 +80,7 @@ import driver.package_graph.{
   shadowedBy,
 }
 import string as Str
-import list.{head, last, sortOn, take}
+import list.{drop, head, last, sortOn, take}
 import support.manifest.{
   ManifestLine(..),
   Opener(..),
@@ -2382,6 +2383,31 @@ stdlibOwnership : String ->
 stdlibOwnership entry roots stdlibRoot mods =
   let owned = stdlibOwnedMods entry roots stdlibRoot mods
   (contains (entryModIdOf mods) owned, owned)
+
+-- The files of the modules a program reads from outside its own project: the stdlib's
+-- and its dependencies'.  The entry, which the loader puts last, is the program's own
+-- wherever it lies.
+export
+foreignFiles : String ->
+  List String ->
+  String ->
+  List (String, String, List Decl) ->
+  <IO> OrdMap Unit
+foreignFiles entry roots stdlibRoot mods =
+  let imported = reverseL (drop 1 (reverseL mods))
+  let deps = match entryProjectRoot roots entry
+    Some projectRoot => readDeps projectRoot
+    None => []
+  let judged = stdlibJudged deps roots stdlibRoot (map dropPathTriple imported)
+  let outside =
+    omFromNames
+      (map (j => j.mjMod) (filter (j => j.mjTrusted || j.mjForeign) judged))
+      omEmpty
+  omFromNames
+    (map
+      ((_, path, _) => path)
+      (filter ((mid, _, _) => omHasKey mid outside) imported))
+    omEmpty
 
 -- The ownership of a graph whose entry is a scratch copy standing for [real]: the
 -- copy sits outside the stdlib root, so the loader's path test calls it a user

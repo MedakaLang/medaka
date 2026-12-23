@@ -1,0 +1,8 @@
+-- By hand: g is n, 5; k is "1" then 5; gr runs its argument, 4; m is 3 + 5.
+import lib.{g, k, gr, m}
+main : <Stdout> Unit
+main =
+  println (g [True])
+  println (k 1)
+  println (gr (() => 4))
+  println (m 3)

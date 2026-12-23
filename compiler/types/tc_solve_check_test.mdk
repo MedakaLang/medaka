@@ -155,12 +155,20 @@ knownOf : PredicateSlotArgs -> List Mono
 knownOf PSArgsUnknown = []
 knownOf (PSArgsKnown args) = args
 
-test "a declared predicate with no abstract variable is no slot, and the vectors stay in step" =
+test "a declared predicate whose variables the body fixed is no slot, and the vectors stay in step" =
   let slots =
     declaredPredicateSlots
       [(ifaceOf "A", [intM]), (ifaceOf "B", [varM 7])]
       [[intM], [varM 7]]
   expectEqual [("B", [7])] (map (s => (s.psIface.irName, s.psBoundIds)) slots)
+
+test "a declared predicate that names no variable is a slot with no ids and its vector" =
+  let slots = declaredPredicateSlots [(ifaceOf "A", [])] [[boolM]]
+  expectEqual
+    [("A", [], ["Bool"])]
+    (map
+      (s => (s.psIface.irName, s.psBoundIds, map ppMono (knownOf s.psArgs)))
+      slots)
 
 test "a declared predicate with no vector supplied is a slot whose vector is unknown" =
   let slots = declaredPredicateSlots [(ifaceOf "A", [varM 3])] []

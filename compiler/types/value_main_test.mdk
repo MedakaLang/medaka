@@ -49,3 +49,20 @@ test "a declaration that does not use main is no use" =
   expectEqual
     None
     (useAt (ERef "other" (Global (Ident NsValue identOriginBuiltin "other"))))
+
+-- A tuple of a local `main`'s occurrence and the top-level one's.
+shadowThenUse : Expr
+shadowThenUse = ETuple [
+  ELoc (Loc "m.mdk" 4 10 4 14) (ERef "main" (Local noBinderId)),
+  ELoc (Loc "m.mdk" 5 2 5 6) stampedMain,
+]
+
+test "a local of that name is no use, and does not hide a use beside it" = expectAll
+  [
+    labelFail
+      "the local alone"
+      (expectEqual None (useAt (ERef "main" (Local noBinderId)))),
+    labelFail
+      "the local, then the top-level main"
+      (expectEqual (Some (Some "5:2")) (useAt shadowThenUse)),
+  ]

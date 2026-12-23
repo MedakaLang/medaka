@@ -4663,6 +4663,17 @@ table = [
     codes = [],
   },
   Row {
+    entry = "signed-member-goal-stays-its-own.mdk",
+    label =
+      "§4.2 OD2 in a recursive group: a signed member's goal on a variable an unsigned member does not quantify is no part of the unsigned member's context",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "t\n(7,t)(7,t)t\n(4,5)5\n",
+    codes = [],
+  },
+  Row {
     entry = "match-goal-variable-ambiguous.mdk",
     label =
       "§6.2 T4 at a repeated head variable: an open goal that one instance matches only by binding is ambiguous, not answered by the other",
@@ -6455,6 +6466,202 @@ table = [
     pinned = "ok\n",
     codes = [],
   },
+  Row {
+    entry = "requires-two-growing-branches-rejected.mdk",
+    label =
+      "§3 W2: two impls that each require both of two larger goals; the walk stops at the goal with no fuel left and judges no other branch, so the refusal is immediate (#5827)",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-REQUIRES-DEPTH"],
+  },
+  Row {
+    entry = "requires-two-shared-branches-no-impl.mdk",
+    label =
+      "§3 W2: 24 steps whose two branches reach the same smaller goal, judged once each; the one goal with no instance is the refusal (#5827)",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-NO-IMPL", Absent "T-REQUIRES-DEPTH"],
+  },
+  Row {
+    entry = "requires-two-shared-branches.mdk",
+    label = "§3 W2: the control for the row above, every goal with an instance",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "zzbbbbbbbbbbb\n",
+    codes = [],
+  },
+  Row {
+    entry = "annotation-literal-behind-join-rejected.mdk",
+    label =
+      "§3 improvement: a literal pattern whose type reaches the annotation's variable through a deferred join of the scrutinee is refused like a direct one (#5828)",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-TYPE-TOO-GENERAL"],
+  },
+  Row {
+    entry = "annotation-literal-behind-join.mdk",
+    label =
+      "the control for the row above: the same expression annotated at Int",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "z\n",
+    codes = [],
+  },
+  Row {
+    entry = "super-instance-other-row-rejected.mdk",
+    label =
+      "§3 W-super with EFFECTS §6.9: the superinterface's instance holds at another row than the impl's head, so the impl has no superinterface dictionary (#5805)",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-MISSING-SUPER-IMPL"],
+  },
+  Row {
+    entry = "super-instance-same-row.mdk",
+    label =
+      "the control for the row above: the superinterface's instance is at the head's own row",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "1\n",
+    codes = [],
+  },
+  Row {
+    entry = "super-clause-unbound-variable-rejected.mdk",
+    label =
+      "§2: a superinterface argument that is no parameter of the requiring interface has no type to build a dictionary at (#4118)",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "R-UNBOUND-TYPE-VAR"],
+  },
+  Row {
+    entry = "context-row-only.mdk",
+    label =
+      "§3 assum: a context over a row variable alone is a given of the body and is supplied by the caller (#5802)",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "1\n",
+    codes = [],
+  },
+  Row {
+    entry = "context-row-only-caller-rejected.mdk",
+    label =
+      "§4 var: the caller of the row above instantiates the row to one with no instance",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
+  Row {
+    entry = "context-closed-given.mdk",
+    label =
+      "§4 gen-sig: a context over no type variable is abstracted by every form of binding and supplied at every use (#5802)",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n5\n6\n1\n5\n5\n6\n7\n[5, 6]\n",
+    codes = [],
+  },
+  Row {
+    entry = "context-closed-super-and-group.mdk",
+    label =
+      "§3 super, §4 gen-rec: a given over no type variable projects its superinterfaces and is passed around a recursive group",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "9\n9\n11\n",
+    codes = [],
+  },
+  Row {
+    entry = "context-closed-caller-rejected.mdk",
+    label =
+      "§4 var: a caller with no instance for the closed predicate its callee declares is refused at the call",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "context-closed-method-caller-rejected.mdk",
+    label = "§4 var: the same for a predicate in a method's own context",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "context-closed-xmod/main.mdk",
+    label =
+      "§8 I7: an importer supplies the closed and the row-only predicates an imported binding or method declares",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n15\n4\n8\n",
+    codes = [],
+  },
+  Row {
+    entry = "context-closed-expansive-rejected.mdk",
+    label =
+      "§4.1 G2: a context over no type variable on a body that is not a value is refused: the body would run again at every use",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-SIG-OVER-EXPANSIVE"],
+  },
+  Row {
+    entry = "context-main-rejected.mdk",
+    label =
+      "§4 var: `main` writes no context, since nothing uses it to supply one",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-SIG-OVER-EXPANSIVE"],
+  },
+  Row {
+    entry = "context-closed-reference-value.mdk",
+    label =
+      "§4.1 G2 (a): a context over no type variable makes the binding abstract a dictionary, so a reference that takes evidence is a value in it",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "None\n",
+    codes = [],
+  },
 ]
 
 {- | How many rows `table` owes.
@@ -6466,7 +6673,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 574
+tableRows = 593
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —
@@ -6953,7 +7160,7 @@ schemeTable = [
   },
 ]
 
--- # Section 5 -- the DEMOTED warning reaches every verb, and NOTHING ELSE does
+-- # Section 5 -- a warning or a reject reaches every verb
 --
 -- Lifted from the shell gate's `VERBS` table (F-3d / #614/#311: a hard
 -- `T-CONFLICTING-IMPL` became the `W-INCOMPARABLE-IMPLS` warning, and a
@@ -6961,12 +7168,8 @@ schemeTable = [
 -- `build`). `verb` names which spawn a row grades; `assertion` grades that
 -- spawn's STDERR ALONE -- an imported module's warnings, since the entry
 -- module's own warnings land on `check`'s stdout instead (`checkRoute`'s
--- multi-module arm), which Section 1 already grades. `AEmpty` rows are half
--- the section and the more easily lost half: the first fix for the silence
--- surfaced the whole `matchWarnings` channel (issue 1185's cross-module
--- constructor-oracle spew, measured 0 -> 4896 stderr lines on
--- `compiler/driver/medaka_cli.mdk`), so a clean program getting NOTHING on
--- run/build stderr is what pins that the filter stayed narrow.
+-- multi-module arm), which Section 1 already grades. `AEmpty` rows pin that a clean
+-- program gets nothing on the run and build stderr.
 
 data VAssertion =
   | AEmpty
@@ -7221,7 +7424,7 @@ verbTable = [
   VerbRow {
     ventry = "s6-t4-channel-multimodule/main.mdk",
     vlabel =
-      "...and ONLY the error: lib.mdk also carries a deliberate `W-NONEXHAUSTIVE`, an imported modules NON-allowlisted warning, which must not reach `run`s stderr -- #1185s 0 -> 4896 stderr lines",
+      "...and ONLY the error: lib.mdk also carries a deliberate `W-NONEXHAUSTIVE`, and a rejected program reports its errors alone",
     verb = "run",
     assertion = ANot "non-exhaustive",
   },
@@ -7235,14 +7438,13 @@ verbTable = [
   },
   VerbRow {
     ventry = "s6-t4-channel-multimodule/main.mdk",
-    vlabel =
-      "...and `build` withholds that imported `W-NONEXHAUSTIVE`, the same negative half",
+    vlabel = "...and `build` withholds the warning beside the error too",
     verb = "build",
     assertion = ANot "non-exhaustive",
   },
   VerbRow {
     ventry = "s6-t4-channel-multimodule/main.mdk",
-    vlabel = "`check` withholds the imported `W-NONEXHAUSTIVE` from stderr too",
+    vlabel = "`check` withholds the warning beside the error too",
     verb = "check",
     assertion = ANot "non-exhaustive",
   },
@@ -7290,28 +7492,28 @@ verbTable = [
   VerbRow {
     ventry = "s6-1c-multimodule-overlap/main.mdk",
     vlabel =
-      "🚨 THE REGRESSION `cohSoftInScope` TRADED FOR THE DE-DUPLICATION: human `check` reported the pair for the ENTRY and for the split-across-modules case but NOTHING AT ALL when it sat in an imported module -- 0 occurrences on either channel while --json/run/build all said 1. Measured across all seven graph positions a pair can occupy. `dropEntryTriple` closes it; this row is the only thing that grades `check` for a NON-ENTRY module",
+      "🚨 THE REGRESSION `cohSoftInScope` TRADED FOR THE DE-DUPLICATION: human `check` reported the pair for the ENTRY and for the split-across-modules case but NOTHING AT ALL when it sat in an imported module -- 0 occurrences on either channel while --json/run/build all said 1. Measured across all seven graph positions a pair can occupy. This row is the only thing that grades `check` for a NON-ENTRY module",
     verb = "check",
     assertion = AOnce "lib.mdk:[0-9]+:[0-9]+: overlapping impls of C",
   },
   VerbRow {
     ventry = "s6-1c-multimodule-overlap/main.mdk",
     vlabel =
-      "...and ONLY the demoted code: lib.mdk also carries a deliberate W-NONEXHAUSTIVE, an IMPORTED module`s non-coherence warning, which `check` must NOT pull onto stderr. This is what makes the multi-module rows able to fail -- every other fixture in the corpus is clean, so an EMPTY row could not tell \"one code\" from \"the whole channel\"",
+      "...and that module`s other warnings are reported with it, once and at its own span: lib.mdk also carries a deliberate W-NONEXHAUSTIVE",
     verb = "check",
-    assertion = ANot "non-exhaustive",
+    assertion = AOnce "lib.mdk:[0-9]+:[0-9]+: non-exhaustive match on .Colour.",
   },
   VerbRow {
     ventry = "s6-1c-multimodule-overlap/main.mdk",
-    vlabel = "...nor may `run` surface that imported W-NONEXHAUSTIVE",
+    vlabel = "...`run` reports that imported W-NONEXHAUSTIVE too",
     verb = "run",
-    assertion = ANot "non-exhaustive",
+    assertion = AOnce "lib.mdk:[0-9]+:[0-9]+: non-exhaustive match on .Colour.",
   },
   VerbRow {
     ventry = "s6-1c-multimodule-overlap/main.mdk",
-    vlabel = "...nor `build`",
+    vlabel = "...and so does `build`",
     verb = "build",
-    assertion = ANot "non-exhaustive",
+    assertion = AOnce "lib.mdk:[0-9]+:[0-9]+: non-exhaustive match on .Colour.",
   },
   VerbRow {
     ventry = "s6-1c-multimodule-overlap/main.mdk",
@@ -7335,15 +7537,13 @@ verbTable = [
   },
   VerbRow {
     ventry = "s6-1c-unrelated-warning-not-surfaced.mdk",
-    vlabel =
-      "S-warning-parity (#2400/F4, this diff): single-file `run` now surfaces the FULL warning channel, not just the coherence allowlist -- #1185`s cross-module constructor-oracle spew this row used to guard against cannot fire single-file (no imported constructor universe to draw from), so `W-NONEXHAUSTIVE` correctly reaches `run` here now. This row FLIPPED from EMPTY; see the fixture`s own header for the updated spec derivation",
+    vlabel = "single-file `run` surfaces the full warning channel",
     verb = "run",
     assertion = AHas "non-exhaustive match on .Colour.",
   },
   VerbRow {
     ventry = "s6-1c-unrelated-warning-not-surfaced.mdk",
-    vlabel =
-      "...and the same on `build` -- single-file `build` shares the widened arm, and #1185`s spew (the 0 -> 4896 lines measurement this row`s name refers to) is a MULTI-MODULE-only failure mode, unaffected here",
+    vlabel = "...and so does `build`",
     verb = "build",
     assertion = AHas "non-exhaustive match on .Colour.",
   },
@@ -7951,8 +8151,8 @@ spanTable = [
   SpanRow {
     entry = "undetermined-nested-class-value-main.mdk",
     label =
-      "§6.2 T4: a value `main` whose body carries no location of its own is reported at the `main` binding, not at line 1",
-    want = "5:0",
+      "§6.2 T4: a value `main` whose body is a constructor application is reported at the start of that body, not at line 1",
+    want = "5:7",
   },
   SpanRow {
     entry = "undetermined-method-goal-default-body.mdk",

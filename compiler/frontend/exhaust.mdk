@@ -58,7 +58,7 @@ import frontend.ast.{
   lookupTab,
   guardMissName,
 }
-import list.{drop, findMap, replicate, take}
+import list.{drop, findMap, last, replicate, take}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -74,7 +74,7 @@ import support.util.{
   reverseL,
   joinNl,
   joinWith,
-  reverseL,
+  splitOnChar,
 }
 
 -- ── small helpers ─────────────────────────────────────────────────────────
@@ -132,13 +132,19 @@ digitVal c = charCode c - charCode '0'
 
 -- ── constructor keys ──────────────────────────────────────────────────────
 -- The key of the constructor [name] whose declaring module is [origin]: its
--- `ifaceIdentity` once resolve has answered, else the spelling.  A tree is read
--- either before resolve or after it, so its patterns and its declarations are
--- keyed alike.  A constructor the language provides has the spelling alone.
+-- `ifaceIdentity` once resolve has answered, else the spelling.  A constructor the
+-- language provides has the spelling alone.  A pattern read before resolve is keyed
+-- through the oracle's `spelledKeys`.
 export
 ctorKey : TyConOrigin -> String -> String
 ctorKey (OriginModule m) name = ifaceIdentity (OriginModule m) name
 ctorKey _ name = name
+
+-- The key of the constructor a pattern spells [c].
+patCtorKey : Oracle -> TyConOrigin -> String -> String
+patCtorKey oracle OriginUnresolved c =
+  optionOr c (omLookup c oracle.spelledKeys)
+patCtorKey _ origin c = ctorKey origin c
 
 -- ── the constructor oracle ────────────────────────────────────────────────
 -- type → its constructors; ctor → arity; ctor → its type.  User data first so
@@ -181,6 +187,11 @@ public export data Oracle = Oracle {
   -- a head gets no coverage claim, only resolve's error.  Every oracle but the
   -- guard pass's knows of none.
   rejectedCtor : String -> Bool,
+  -- The key of the constructor a pattern resolve has not stamped spells, and the
+  -- spelling the module under check has for a key.  Only the guard pass, which
+  -- reads such patterns, fills them.
+  spelledKeys : OrdMap String,
+  keySpellings : OrdMap String,
 }
 
 -- The answer for a module known not to bind `otherwise`: a guard spelled
@@ -237,6 +248,8 @@ buildOracle decls =
     scanOr = True,
     otherwiseBound = otherwiseUnbound,
     rejectedCtor = _ => False,
+    spelledKeys = omEmpty,
+    keySpellings = omEmpty,
   }
 
 hasConstructors : Decl -> Bool
@@ -313,6 +326,8 @@ buildOracleOver acc front =
     scanOr = True,
     otherwiseBound = otherwiseUnbound,
     rejectedCtor = _ => False,
+    spelledKeys = omEmpty,
+    keySpellings = omEmpty,
   }
 
 -- [oracle] for a match whose patterns are [pats]: when none holds an or-pattern,
@@ -455,7 +470,7 @@ desugarPat _ (PLit l) = PLit l
 desugarPat oracle (PTuple ps) =
   PCon (tupleCtorName (listLen ps)) OriginBuiltin (map (desugarPat oracle) ps)
 desugarPat oracle (PCon c org args) =
-  PCon (ctorKey org c) org (map (desugarPat oracle) args)
+  PCon (patCtorKey oracle org c) org (map (desugarPat oracle) args)
 desugarPat oracle (PCons h t) =
   PCon listConsCtor OriginBuiltin [desugarPat oracle h, desugarPat oracle t]
 desugarPat _ (PList []) = PCon listNilCtor OriginBuiltin []
@@ -466,7 +481,7 @@ desugarPat oracle (PList (h :: rest)) = PCon listConsCtor OriginBuiltin [
 desugarPat oracle (PAs _ _ _ p) = desugarPat oracle p
 desugarPat oracle (PAnn p _) = desugarPat oracle p
 desugarPat oracle (PRec name org fields _) =
-  desugarRecPat oracle (ctorKey org name) org fields
+  desugarRecPat oracle (patCtorKey oracle org name) org fields
 desugarPat _ (PRng lo hi incl) = PRng lo hi incl
 desugarPat oracle (POr alts) = POr (map (desugarPat oracle) alts)
 
@@ -1053,11 +1068,22 @@ nonExhaustiveClausesMsg oracle name arity rows =
     rows
     1)
     Some (w :: _) =>
-      let witnessStr = renderClauseWitness arity w
+      let witnessStr = renderClauseWitness arity (respelledWitness oracle w)
       let hint = "add a `\{witnessStr}` clause"
       "Warning: non-exhaustive clauses of `\{name}`: missing `\{witnessStr}`; \{hint}"
     _ =>
       "Warning: non-exhaustive clauses of `\{name}`: not all cases are covered"
+
+-- [w] with each constructor as the module under check spells it.
+respelledWitness : Oracle -> Pat -> Pat
+respelledWitness oracle (PCon c org args) =
+  PCon
+    (optionOr c (omLookup c oracle.keySpellings))
+    org
+    (map (respelledWitness oracle) args)
+-- A witness holds only constructors and wildcards.
+-- lint-disable-next-line rule-walker-wildcard
+respelledWitness _ p = p
 
 -- Arity-1 witnesses are a 1-tuple wrapper around the single missing pattern;
 -- unwrap so the rendered case is the bare pattern.  Higher arities render as the
@@ -1278,10 +1304,10 @@ interpBinds (InterpExpr e) = collectLetBinds e
 -- them.  Each warning carries an optional per-group loc.
 --
 -- This pass runs before resolve, so a pattern has a spelling and no declaring
--- module, and the tables are keyed by spelling (`keyedBySpelling`).
--- `oracleDecls` therefore spells an alias import's constructors `A.C`
--- (`resolve.importedCtorDeclsStep`), and `checkDecls` comes first because a
--- module's own declaration of a spelling answers over an imported one.
+-- module.  `oracleDecls` therefore spells an alias import's constructors `A.C` and
+-- names each decl's module (`resolve.importedCtorDeclsStep`): `withSpellings` reads
+-- a pattern's key from them.  `checkDecls` comes first because a module's own
+-- declaration of a spelling answers over an imported one.
 export
 checkGuardExhaustivenessWith : (Unit -> Bool) ->
   (String -> Bool) ->
@@ -1290,7 +1316,8 @@ checkGuardExhaustivenessWith : (Unit -> Bool) ->
   List (DiagCode, String, Option Loc)
 checkGuardExhaustivenessWith bound rejected oracleDecls checkDecls =
   stageBump "exhaust.guards"
-  let oracle = { buildOracle (map keyedBySpelling (checkDecls ++ oracleDecls)) |
+  let decls = checkDecls ++ oracleDecls
+  let oracle = { withSpellings decls (buildOracle (map keyedByName decls)) |
     otherwiseBound = bound,
     rejectedCtor = rejected,
   }
@@ -1302,16 +1329,48 @@ checkGuardExhaustivenessWith bound rejected oracleDecls checkDecls =
       (groupByName (topFunDefClauses checkDecls))
     ++ flatMap (declBodyWarnings oracle) checkDecls
 
--- [d] with no declaring module, so its constructors' keys are their spellings.
-keyedBySpelling : Decl -> Decl
-keyedBySpelling (d@(DData { dataOrigin = (OriginModule _) })) =
-  DData { d | dataOrigin = OriginUnresolved }
-keyedBySpelling (d@(DNewtype { newtypeOrigin = (OriginModule _) })) =
-  DNewtype { d | newtypeOrigin = OriginUnresolved }
-keyedBySpelling (DAttrib attrs d) = DAttrib attrs (keyedBySpelling d)
+-- [oracle] reading a pattern's constructor by the spelling a decl of [decls] gives
+-- it, the first decl of a spelling answering.  A constructor of several spellings
+-- is written back by the first that denotes it.
+withSpellings : List Decl -> Oracle -> Oracle
+withSpellings decls oracle =
+  let pairs =
+    flatMap declSpellings (filter hasConstructors (map bareDecl decls))
+  let keys = oracleMap pairs
+  let denoting = filter ((s, k) => omLookup s keys == Some k) pairs
+  { oracle |
+    spelledKeys = keys,
+    keySpellings = oracleMap (map ((s, k) => (k, s)) denoting),
+  }
+
+-- (spelling, key) for each constructor of [d].
+declSpellings : Decl -> List (String, String)
+declSpellings (DData { dataOrigin, dataCtors, ... }) =
+  map
+    (v =>
+      (variantName v, ctorKey dataOrigin (declaredCtorName (variantName v))))
+    dataCtors
+declSpellings (DNewtype { newtypeOrigin, newtypeCtor, ... }) =
+  [(newtypeCtor, ctorKey newtypeOrigin (declaredCtorName newtypeCtor))]
+-- `hasConstructors` keeps no other declaration.
+-- lint-disable-next-line rule-walker-wildcard
+declSpellings _ = []
+
+-- The name a constructor spelled [c], through an alias or not, is declared under.
+declaredCtorName : String -> String
+declaredCtorName c = optionOr c (last (splitOnChar '.' c))
+
+-- [d] with its constructors under their declared names.
+keyedByName : Decl -> Decl
+keyedByName (d@(DData { dataCtors, ... })) = DData { d |
+  dataCtors = map ((Variant n p) => Variant (declaredCtorName n) p) dataCtors,
+}
+keyedByName (d@(DNewtype { newtypeCtor, ... })) =
+  DNewtype { d | newtypeCtor = declaredCtorName newtypeCtor }
+keyedByName (DAttrib attrs d) = DAttrib attrs (keyedByName d)
 -- No other declaration declares a constructor.
 -- lint-disable-next-line rule-walker-wildcard
-keyedBySpelling d = d
+keyedByName d = d
 
 checkNamedGroup : Oracle ->
   (String, List (List Pat, Expr)) ->

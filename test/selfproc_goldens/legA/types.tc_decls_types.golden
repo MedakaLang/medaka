@@ -9,7 +9,7 @@ anyRowSlotArg : SigVars -> List (String, Mono) -> List Ty -> Bool
 appFallback : ModuleCtx -> SigVars -> List (String, Mono) -> TyConOrigin -> String -> List Ty -> Mono
 appKindError : KindJudge -> Bool -> Option Kind -> String -> Bool -> Option Loc -> List Kind -> List Ty -> Option KindError
 argKindErrors : KindJudge -> List Kind -> List Ty -> Option KindError
-argsCarry : GraphCtx -> List TabKey -> String -> TabKey -> Int -> List Ty -> Bool
+argsCarry : ModuleCtx -> List TabKey -> String -> TabKey -> Int -> List Ty -> Bool
 atomAuthorityName : GraphCtx -> EffAtomTy -> List (String, Option Loc)
 atomOfWrittenIn : GraphCtx -> SigVars -> EffAtomTy -> Atom
 atomsOfWritten : GraphCtx -> List EffAtomTy -> List Atom
@@ -54,7 +54,10 @@ checkOneEffectParam : ModuleCtx -> String -> Param -> EffParamTy -> Unit
 checkPhantomAuthorityExport : ModuleCtx -> DataVis -> String -> List String -> List (Variant, Option Loc) -> Unit
 checkSuperKinds : ModuleCtx -> KindScope -> List Decl -> String -> List (String, Kind) -> List IfaceMethod -> List Super -> Unit
 checkWrittenElementCap : ModuleCtx -> List EffAtomTy -> Unit
-constraintKindError : KindJudge -> Constraint -> Option KindError
+clashingVars : KindJudge -> List Constraint -> List String
+constraintArgKinds : KindJudge -> Constraint -> List (Option Kind, Ty)
+constraintKindError : KindJudge -> List String -> Constraint -> Option KindError
+constraintVarKinds : KindJudge -> Constraint -> List (String, Kind)
 ctorsAt : Option Loc -> List (Option Loc) -> List Variant -> List (Variant, Option Loc)
 declaredAuthority : GraphCtx -> (String, Option KindAnn) -> List (String, Param)
 declaresIface : List Decl -> String -> Bool
@@ -84,6 +87,7 @@ isEPSet : EffParamTy -> Bool
 isOrdinaryBinder : SigVars -> String -> Bool
 isRowSlotArg : SigVars -> List (String, Mono) -> Ty -> Bool
 isStringTy : Ty -> Bool
+isTypeNotRow : Ty -> Bool
 isWrittenKindError : TcDiag -> Bool
 judgedAt : Option Kind -> Bool
 kauthArgVarNames : GraphCtx -> List Kind -> List Ty -> List (String, Param)
@@ -103,7 +107,7 @@ namedAtomBinders : GraphCtx -> Ty -> List (String, Param)
 ordinaryBinderIn : SigVars -> Bool -> Ty -> Option String
 orphanHeadText : List Ty -> String
 orphanRowCheck : ModuleCtx -> (String -> Bool) -> ImplOwner -> ImplRow -> Unit
-paramCarries : GraphCtx -> List TabKey -> TabKey -> Int -> Bool
+paramCarries : ModuleCtx -> List TabKey -> TabKey -> Int -> Bool
 patternArgVarNames : List Kind -> List Ty -> List String
 patternSlotNamesIn : ModuleCtx -> Ty -> List String
 payloadTypesE : ModuleCtx -> SigVars -> List (String, Mono) -> ConPayload -> List Mono
@@ -156,7 +160,7 @@ substRowVars : GraphCtx -> List (String, Mono) -> List (String, Ref Effvar)
 substTyVars : List (String, Ty) -> Ty -> Ty
 tailCell : GraphCtx -> SigVars -> List String -> Option (Ref Effvar)
 tailCellsOf : SigVars -> List String -> List (Ref Effvar)
-tyCarries : GraphCtx -> List TabKey -> String -> Ty -> Bool
+tyCarries : ModuleCtx -> List TabKey -> String -> Ty -> Bool
 tyVarTypeOcc : ModuleCtx -> String -> Ty -> Bool
 tyVarTypeOccSlots : ModuleCtx -> String -> List Kind -> List Ty -> Bool
 typeHeadsOf : Ty -> List TabKey

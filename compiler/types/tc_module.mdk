@@ -177,7 +177,8 @@ import types.tc_foreign.{
   ffiCheckExternsCrossable, ffiCheckExternsLabelled, ffiCheckExternsShadow,
   ffiStampMode, nonGeneratedExternDecls
 }
-import frontend.resolve.{firstExprLoc, stampDeclWith, stampTopScope}
+import frontend.ast_walk.{firstExprLoc}
+import frontend.resolve.{stampDeclWith, stampTopScope}
 import list.{findMap, updateAt}
 import types.effect_bindings.{newBindingSummary}
 import types.tc_diag.{pushTypeError, pushTypeErrorAt, pushTypeErrorOnce}
@@ -1730,6 +1731,12 @@ processSCC outer sigs grouped0 members =
     sccSchemes env2 sigs (isLetrecGroup members) residuals 0 verdicts
   let scopedSchemes = alignScopedSchemes scopedMembers schemes
   checkSigsOverExpansive env2 verdicts
+  -- From here on every instance-head matcher holds this group's declared variables
+  -- rigid; the group's own generalization above reads them as free variables, so a
+  -- goal `checkWrittenContext` rejected is not reported a second time.  The members'
+  -- contexts are inferred with them declared: a goal on a signed member's variable
+  -- that an unsigned one does not quantify is the signed member's.
+  declareRigidVars env.teDyn.dcModule (omKeys protectedSigIds)
   -- #23 two-hop forward: also record constraints FORWARDED from a constrained
   -- callee (living on the call delta, never in addedObls) into schemeObligationsRef,
   -- so a caller of this group re-instantiates them and its own group can ground the
@@ -1764,10 +1771,6 @@ processSCC outer sigs grouped0 members =
     callOblsDelta
     addedObls
     scopedSchemes
-  -- From here on every instance-head matcher holds this group's declared variables
-  -- rigid; the group's own generalization above reads them as free variables, so a
-  -- goal `checkWrittenContext` rejected is not reported a second time.
-  declareRigidVars env.teDyn.dcModule (omKeys protectedSigIds)
   dropResolvedNumlits env.teDyn.dcModule
   -- The group's own occurrences of the members it just promoted (see
   -- `markRecursiveOccurrences`); Flat marks nothing here.

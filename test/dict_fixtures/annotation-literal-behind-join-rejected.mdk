@@ -1,0 +1,8 @@
+-- An annotation holds the expression to every value of its variables.  The scrutinee
+-- `y :: []` joins the type of `y` with the list's only once the group's values are known,
+-- and the literal pattern makes that type a number: `a` is not one.
+f =
+  (y => match y :: []
+    [0] => "z"
+    _ => "n") : a -> String
+main = println (f 0)

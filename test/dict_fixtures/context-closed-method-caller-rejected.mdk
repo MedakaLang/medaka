@@ -1,0 +1,8 @@
+-- §4 var: a method's context over no type variable is owed by the method's callers.
+interface N a where
+  n : a -> Int
+interface M a where
+  m : N (List Bool) => a -> Int
+impl M Int where
+  m x = n [False]
+main = println (m 3)

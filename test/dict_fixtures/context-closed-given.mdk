@@ -1,0 +1,40 @@
+-- §4 gen-sig: a predicate over no type variable is a parameter of the binding that
+-- declares it: passed on, beside another predicate, unused, on a value, on a method, on a
+-- default body, on a recursive function and on a partial application.
+-- By hand: 5, 5, 6, 1, 5, 5, 6, 7, [5, 6].
+interface N a where
+  n : a -> Int
+impl N (List Bool) where
+  n xs = 5
+g : N (List Bool) => List Bool -> Int
+g x = n x
+h : N (List Bool) => List Bool -> Int
+h x = g x
+k : (N (List Bool), Num a) => a -> a
+k x = x + 1
+v : N (List Bool) => Int
+v = 1
+interface M a where
+  m : N (List Bool) => a -> Int
+  d : N (List Bool) => a -> Int
+  d x = n [True]
+impl M Int where
+  m x = n [False]
+r : N (List Bool) => Int -> Int
+r 0 = n [True]
+r k = 1 + r (k - 1)
+loc : N (List Bool) => Int -> Int
+loc x = q x
+  where
+    q y = y + n [True]
+main : <Stdout> Unit
+main =
+  println (g [True])
+  println (h [True])
+  println (k 5)
+  println v
+  println (m 3)
+  println (d 3)
+  println (r 1)
+  println (loc 2)
+  println (map r [0, 1])

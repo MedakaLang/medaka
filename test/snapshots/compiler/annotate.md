@@ -1,5 +1,5 @@
 # META
-source_lines=293
+source_lines=294
 stages=DESUGAR,MARK
 # SOURCE
 -- annotate.mdk — Lexical-addressing EMISSION pass (STAGE2-DESIGN §2.0).
@@ -102,6 +102,7 @@ annotateExpr _ (EMethodAt name r ev) = EMethodAt name r ev
 annotateExpr _ (EDictAt name r ev) = EDictAt name r ev
 annotateExpr _ (EVarAt n a) = EVarAt n a
 annotateExpr fr (EVar n) = EVarAt n (addrOf fr n)
+annotateExpr fr (ERef n _) = EVarAt n (addrOf fr n)
 annotateExpr fr (EApp f x) = EApp (annotateExpr fr f) (annotateExpr fr x)
 annotateExpr fr (ELam pats body) =
   ELam pats (annotateExpr (paramFrames pats ++ fr) body)
@@ -318,6 +319,7 @@ annotateProgram prog = map annotateDecl prog
 (DFunDef false "annotateExpr" (PWild (PCon "EDictAt" (PVar "name") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EDictAt") (EVar "name")) (EVar "r")) (EVar "ev")))
 (DFunDef false "annotateExpr" (PWild (PCon "EVarAt" (PVar "n") (PVar "a"))) (EApp (EApp (EVar "EVarAt") (EVar "n")) (EVar "a")))
 (DFunDef false "annotateExpr" ((PVar "fr") (PCon "EVar" (PVar "n"))) (EApp (EApp (EVar "EVarAt") (EVar "n")) (EApp (EApp (EVar "addrOf") (EVar "fr")) (EVar "n"))))
+(DFunDef false "annotateExpr" ((PVar "fr") (PCon "ERef" (PVar "n") PWild)) (EApp (EApp (EVar "EVarAt") (EVar "n")) (EApp (EApp (EVar "addrOf") (EVar "fr")) (EVar "n"))))
 (DFunDef false "annotateExpr" ((PVar "fr") (PCon "EApp" (PVar "f") (PVar "x"))) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "f"))) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "x"))))
 (DFunDef false "annotateExpr" ((PVar "fr") (PCon "ELam" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "ELam") (EVar "pats")) (EApp (EApp (EVar "annotateExpr") (EBinOp "++" (EApp (EVar "paramFrames") (EVar "pats")) (EVar "fr"))) (EVar "body"))))
 (DFunDef false "annotateExpr" ((PVar "fr") (PCon "ELet" (PVar "m") (PVar "isRec") (PVar "pat") (PVar "e1") (PVar "e2"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "annotateLet") (EVar "fr")) (EVar "m")) (EVar "isRec")) (EVar "pat")) (EVar "e1")) (EVar "e2")))
@@ -425,6 +427,7 @@ annotateProgram prog = map annotateDecl prog
 (DFunDef false "annotateExpr" (PWild (PCon "EDictAt" (PVar "name") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EDictAt") (EVar "name")) (EVar "r")) (EVar "ev")))
 (DFunDef false "annotateExpr" (PWild (PCon "EVarAt" (PVar "n") (PVar "a"))) (EApp (EApp (EVar "EVarAt") (EVar "n")) (EVar "a")))
 (DFunDef false "annotateExpr" ((PVar "fr") (PCon "EVar" (PVar "n"))) (EApp (EApp (EVar "EVarAt") (EVar "n")) (EApp (EApp (EVar "addrOf") (EVar "fr")) (EVar "n"))))
+(DFunDef false "annotateExpr" ((PVar "fr") (PCon "ERef" (PVar "n") PWild)) (EApp (EApp (EVar "EVarAt") (EVar "n")) (EApp (EApp (EVar "addrOf") (EVar "fr")) (EVar "n"))))
 (DFunDef false "annotateExpr" ((PVar "fr") (PCon "EApp" (PVar "f") (PVar "x"))) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "f"))) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "x"))))
 (DFunDef false "annotateExpr" ((PVar "fr") (PCon "ELam" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "ELam") (EVar "pats")) (EApp (EApp (EVar "annotateExpr") (EBinOp "++" (EApp (EVar "paramFrames") (EVar "pats")) (EVar "fr"))) (EVar "body"))))
 (DFunDef false "annotateExpr" ((PVar "fr") (PCon "ELet" (PVar "m") (PVar "isRec") (PVar "pat") (PVar "e1") (PVar "e2"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "annotateLet") (EVar "fr")) (EVar "m")) (EVar "isRec")) (EVar "pat")) (EVar "e1")) (EVar "e2")))

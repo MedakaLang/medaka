@@ -10,6 +10,7 @@ aliasCtx : List String -> (Ns -> String -> Option NameRef) -> AliasCtx
 aliasIfaceMethods : UsePath -> List (String, List String) -> List (String, List String)
 aliasModuleOf : UsePath -> List (String, String)
 aliasOfUsePath : UsePath -> List String
+aliasRecordCtors : Map String ModuleExports -> UsePath -> List String
 aliasStampHead : List String -> Ty -> String -> TyConOrigin -> (Ty, Bool)
 ambigDecl : Env -> Ident -> AmbigDecl
 ambigModPhrase : List String -> String
@@ -58,7 +59,7 @@ checkIfaceMethod : Env -> IfaceMethod -> List ResError
 checkImplDecl : Env -> String -> Option Loc -> List Ty -> List Require -> List ImplMethod -> List ResError
 checkImplIface : Env -> String -> Option Loc -> List ImplMethod -> List ResError
 checkImplMethod : Env -> ImplMethod -> List ResError
-checkInterfaceDecl : Env -> List Super -> List IfaceMethod -> List ResError
+checkInterfaceDecl : Env -> String -> List String -> List Super -> List IfaceMethod -> List ResError
 checkInterp : Option Loc -> Env -> Scope -> InterpPart -> List ResError
 checkKindLabel : Env -> Option KindAnn -> List ResError
 checkKindLabels : Env -> List (Option KindAnn) -> List ResError
@@ -77,7 +78,7 @@ checkRequire : Env -> Require -> List ResError
 checkSection : Option Loc -> Env -> Scope -> Section -> List ResError
 checkStmt : Option Loc -> Env -> Scope -> DoStmt -> (List ResError, Scope)
 checkStmts : Option Loc -> Env -> Scope -> List DoStmt -> List ResError
-checkSuper : Env -> Super -> List ResError
+checkSuper : Env -> String -> List String -> Super -> List ResError
 checkType : Option Loc -> Env -> Ty -> List ResError
 checkTypeGo : List String -> Option Loc -> Env -> Ty -> (List ResError, List String)
 checkTypeIn : List String -> Option Loc -> Env -> Ty -> List ResError
@@ -107,6 +108,7 @@ declClauseArityErrors : Decl -> List ResError
 declDeclaresCtorIn : Map String Unit -> Decl -> Bool
 declLoc : Decl -> Option Loc
 declRemedy : String -> (String -> String) -> List AmbigDecl -> String
+declaredIn : String -> Decl -> Decl
 declaresCtor : Env -> String -> (String, TypeDeclKind) -> Bool
 declsDeclaringCtorIn : Map String (Map String Unit) -> Map String (List Decl) -> String -> List Decl
 dedupResErrors : List ResError -> List ResError
@@ -141,14 +143,8 @@ filterIfaceMethods : Map String Unit -> List (String, List String) -> List (Stri
 filterOutNamesIn : List String -> (ResError -> String) -> List ResError -> List ResError
 findDups : List String -> List String -> List String
 findDupsGo : Map String Unit -> List String -> List String
-firstBindLoc : List LetBind -> Option Loc
-firstClauseLoc : List FunClause -> Option Loc
 firstDeclaringIface : String -> List (String, List String) -> Option String
-firstExprLoc : Expr -> Option Loc
-firstLocList : List Expr -> Option Loc
-firstLocOrExpr : Option Loc -> Expr -> Option Loc
 firstOwnDecl : String -> List Decl -> Option OwnDecl
-firstStmtLoc : List DoStmt -> Option Loc
 foldImports : Map String ModuleExports -> List (UsePath, Loc) -> ImportAdds
 foreignKeywordNotes : List (String, String)
 funClauseArity : Option Loc -> FunClause -> (Int, Option Loc)
@@ -293,6 +289,7 @@ realImport : Map String ModuleExports -> ModuleExports -> UsePath -> Loc -> Impo
 recCreateHead : Option Loc -> Env -> String -> List FieldAssign -> List ResError
 recFieldSub : Option Loc -> Env -> RecPatField -> List ResError
 recUpdateField : Option Loc -> Env -> Scope -> FieldAssign -> List ResError
+recordCtorsOf : Map String ModuleExports -> String -> List String
 reexportLeaks : ModuleExports -> ModuleExports -> (UsePath, Loc) -> List ResError
 refusedCtorOccurrence : Env -> String -> Bool
 renamedHint : List (String, List String) -> String -> Option Loc -> Option String -> ResError
@@ -395,7 +392,6 @@ stampTyHead : List String -> (Ns -> String -> Option NameRef) -> Ty -> (Ty, Bool
 stampTyOrigins : (Ns -> String -> Option NameRef) -> List Decl -> List Decl
 stampTyOriginsWith : (String -> Option NameRef) -> (Ns -> String -> Option NameRef) -> List Decl -> List Decl
 startsUpper : String -> Bool
-stmtLoc : DoStmt -> Option Loc
 storeSugPool : Ref (Option (List SugCand)) -> List SugCand -> List SugCand
 stubOrUnknown : Map String ModuleExports -> UsePath -> String -> Loc -> ImportAdds
 sugCandOf : String -> SugCand

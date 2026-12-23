@@ -1409,7 +1409,7 @@ tyParamSources (p :: ps) [] = p :: tyParamSources ps []
 --
 -- ⚠️ The `Expr` walkers are deliberately NOT here.  There are five of them
 -- (`exprLoc` in types/typecheck.mdk AND a differently-behaved `exprLoc` in
--- frontend/desugar.mdk, `firstExprLoc` in frontend/resolve.mdk,
+-- frontend/desugar.mdk, `firstExprLoc` in frontend/ast_walk.mdk,
 -- `clauseBodyLoc` in frontend/exhaust.mdk, `implBodyLoc` in
 -- types/typecheck.mdk) and they are five DIFFERENT judgments — shallow vs
 -- app-head-descending vs deep pre-order vs guard-arm-descending vs
@@ -1421,6 +1421,23 @@ export
 orElseLoc : Option Loc -> Option Loc -> Option Loc
 orElseLoc (Some l) _ = Some l
 orElseLoc None fallback = fallback
+
+-- Whether a written constraint takes a dictionary parameter: every predicate does, over
+-- type variables, over a row alone or over neither, so that the binder's own given
+-- answers the goal it states (DICT-SEMANTICS §3).  A constraint with no argument is not
+-- a predicate.
+export
+constraintTakesSlot : Constraint -> Bool
+constraintTakesSlot c = not (isEmpty c.constraintArgs)
+
+-- The constraints a method type writes in its own context, in declaration order: one
+-- dictionary parameter each.
+export
+methodLevelConstraints : Ty -> List Constraint
+methodLevelConstraints (TyConstrained cs t) =
+  filter constraintTakesSlot cs ++ methodLevelConstraints t
+methodLevelConstraints (TyEffect _ _ t) = methodLevelConstraints t
+methodLevelConstraints _ = []
 
 -- First `Loc` in a PRE-ORDER walk of a `Ty`, keep-first, `None` if the type
 -- carries none.  Only `TyCon` and `TyRow` carry a span of their own; `TyVar`

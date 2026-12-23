@@ -94,7 +94,7 @@ dtopFor : GraphCtx -> EffLabel -> Param
 effTailNames : Ty -> List String
 emptyDeclEnvAcc : DeclEnvAcc
 emptyImplAcc : ImplAcc
-emptyMethodModulePredicateSlot : String -> IfaceRef -> List String -> IfaceMethod -> List ((String, String), List MethodPredicateSlot)
+emptyMethodModulePredicateSlot : String -> IfaceRef -> IfaceMethod -> List ((String, String), List MethodPredicateSlot)
 emptyMethodModulePredicateSlots : String -> List Decl -> List ((String, String), List MethodPredicateSlot)
 envAlphaLets : TcEnv -> List (String, AlphaBinder)
 envFor : ModuleCtx -> TcEnv
@@ -232,6 +232,8 @@ lookupMethodRowById : IfaceRef -> String -> Registry MethodSchemeRow -> Option M
 lookupRecordByName : ModuleCtx -> String -> Option RecordInfo
 lookupStandaloneValue : TcEnv -> String -> Option ValueScheme
 lookupVar : TcEnv -> String -> Option Scheme
+malformedHeadReaches : List (TabKey, AliasDecl) -> ImplEnv -> IfaceRef -> List Mono -> Bool
+markMalformedHeads : List (TabKey, AliasDecl) -> ImplEnv -> ImplEnv
 memberBinding : UseMember -> (String, String)
 mergeByDeclIdx : List KeyEntry -> List KeyEntry -> List KeyEntry
 methodArgs : Ty -> List Ty
@@ -263,6 +265,10 @@ narrowRowToNamed : List String -> (String, List String) -> List (String, List St
 nthKindList : Int -> List (List Kind) -> Option (List Kind)
 oblIfaceKey : IfaceRef -> TabKey
 oblIfaceKeys : IfaceRef -> List TabKey
+openAlias : List (TabKey, AliasDecl) -> String -> Ty -> Ty
+openAliases : List (TabKey, AliasDecl) -> String -> List Ty -> List Ty
+openHeadMatches : List (TabKey, AliasDecl) -> List Ty -> List Mono -> Bool
+openMalformedHead : List (TabKey, AliasDecl) -> ImplEnv -> ImplRow -> List Ty
 ordOfIndex : String -> Map String Int -> Int
 ordinaryEnvBinding : Scheme -> EnvBinding
 ordinaryValueScheme : Scheme -> ValueScheme
@@ -304,6 +310,7 @@ tabNameLookup : Map String (List (TabKey, a)) -> TabKey -> Option a
 takesConstructor : Kind -> Bool
 takesPosition : Ty -> Bool
 tcClauseDef : String -> FunClause -> (String, (List Pat, Expr))
+tyHoldsAlias : List (TabKey, AliasDecl) -> Ty -> Bool
 tyTabKey : TyConOrigin -> String -> TabKey
 univReceiverTag : List Ty -> Option HeadKey
 useModuleId : Decl -> List String

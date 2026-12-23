@@ -1,0 +1,10 @@
+-- DICT §2: a superinterface's arguments are parameters of the interface requiring it.
+interface Sup a where
+  s : a -> Int
+interface Sub a requires Sup b where
+  t : a -> Int
+impl Sup Int where
+  s n = n
+impl Sub Int where
+  t n = n + 1
+main = println (t 1)

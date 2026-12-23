@@ -28,8 +28,7 @@ builtinClassesOf : List Decl -> BuiltinClasses
 constraintAliasNormalForm : List (TabKey, (List String, Ty)) -> List TabKey -> Constraint -> Constraint
 constraintArgVarNames : Constraint -> List String
 constraintIface : Constraint -> String
-constraintIsMethodLevel : List String -> Constraint -> Bool
-constraintMethodPredicateSlot : ModuleCtx -> List String -> List (String, Mono) -> SigVars -> List Int -> Constraint -> List MethodPredicateSlot
+constraintMethodPredicateSlot : ModuleCtx -> List (String, Mono) -> SigVars -> List Int -> Constraint -> MethodPredicateSlot
 constraintNameMonos : List String -> List (String, Mono) -> List Mono
 constraintVarNames : Constraint -> List String
 constraintVarNamesTy : Ty -> List String
@@ -90,7 +89,7 @@ loadDataUniverse : ModuleCtx -> Int -> Unit
 locateTyAt : Option Loc -> Ty -> Ty
 methodDictArityOf : ModuleCtx -> String -> Int
 methodInterfacePredicateTemplate : List String -> List (String, Mono) -> List (Option Mono)
-methodPredicateSlotsOfType : ModuleCtx -> List String -> Ty -> List (String, Mono) -> SigVars -> List Int -> List MethodPredicateSlot
+methodPredicateSlotsOfType : ModuleCtx -> Ty -> List (String, Mono) -> SigVars -> List Int -> List MethodPredicateSlot
 methodRowNumObservation : ModuleCtx -> String -> List Decl -> List Decl -> NumAnchorTestObservation
 methodSchemeRows : ModuleCtx -> List (String, List Kind) -> IfaceRef -> List String -> List IfaceMethod -> List MethodSchemeRow
 methodSchemesPure : ModuleCtx -> List (String, List Kind) -> List IfaceMethod -> List (String, Scheme)

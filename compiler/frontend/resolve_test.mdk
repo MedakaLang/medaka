@@ -47,6 +47,7 @@ import frontend.name_scope.{
   NameRung(..),
   bareBinding,
 }
+import frontend.ast_walk.{firstExprLoc}
 import frontend.resolve.{
   ResError(..),
   ResolvedProgram,
@@ -59,7 +60,6 @@ import frontend.resolve.{
   buildFieldOwnerIndex,
   fieldOwnerIndexOver,
   findExports,
-  firstExprLoc,
   hintableUnboundNames,
   withStdlibExports,
   mapOriginsInDecl,

@@ -662,9 +662,10 @@ test "a variable a constraint repeats is named once" = withFirstSig
   "f : Conv a a => a -> a"
   (t => expectEqual [("Conv", ["a"])] (sigNames t))
 
-test "a constraint with no type variable carries no slot, and an unconstrained signature has none" = expectAll
+test "a constraint with no type variable is a slot that names none, and an unconstrained signature has none" = expectAll
   [
-    withFirstSig "f : Eq Int => Int -> Int" (t => expectEqual [] (sigNames t)),
+    withFirstSig "f : Eq Int => Int -> Int" (t =>
+      expectEqual [("Eq", [])] (sigNames t)),
     withFirstSig "f : a -> a" (t => expectEqual [] (sigNames t)),
   ]
 
@@ -680,14 +681,14 @@ tyName (TyVar v) = v
 tyName (TyCon { tyConName = n }) = n
 tyName _ = panic "tyName: neither a variable nor a constructor"
 
-test "a slot survives when one of its variables is instantiated, with the monos that are" =
+test "every constraint keeps its slot, with the monos of the variables that are instantiated" =
   let eq = ifaceOf "Eq"
   let monos =
     constraintVarIfaceMonos
       [(eq, ["a"]), (eq, ["z"]), (eq, ["a", "z", "b"])]
       [("a", intM), ("b", boolM)]
   expectEqual
-    [("Eq", ["Int"]), ("Eq", ["Int", "Bool"])]
+    [("Eq", ["Int"]), ("Eq", []), ("Eq", ["Int", "Bool"])]
     (map (r => ((fst r).irName, map ppMono (snd r))) monos)
 
 test "the protected signature ids are the unbound variables of every declared variable" =
@@ -949,6 +950,7 @@ interface T a where
 
 -- The interface names of the goals `nestedRequireGoals` follows from `R (List v)` over the
 -- impls in [impls], after `requireInterfaces`, nested [depth] lists deep.
+-- `v`'s id is above every id the walk mints.
 requireGoalNames : String -> Int -> List String
 requireGoalNames impls depth =
   let m = inRootScope (fresh ())
@@ -956,7 +958,7 @@ requireGoalNames impls depth =
   m.mcCells.bodyImplEnvRef := ie
   let list = x => TApp (tconBuiltin "List") x
   let goal =
-    oblOver (ifaceOf "R") [fold (acc _ => list acc) (varM 1) (range 0 depth)]
+    oblOver (ifaceOf "R") [fold (acc _ => list acc) (varM 1000) (range 0 depth)]
   map (o => o.pred.iface.irName) (nestedRequireGoals m omEmpty omEmpty [goal])
 
 test "the goals one impl requires are followed in the order the impl lists them" = expectAll

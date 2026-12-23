@@ -102,6 +102,7 @@ import support.ordmap.{
   omSize,
   omMapValues,
 }
+import frontend.ast_walk.{firstExprLoc}
 import list.{findMap}
 import support.opcount.{opBump}
 import support.util.{
@@ -414,6 +415,10 @@ public export data ResError =
   -- Authority names are lexically bound, never implicitly quantified: a typo
   -- would otherwise silently become "any authority".
   | UnboundAuthority String (Option Loc)
+  -- a type variable of an interface's `requires` clause that is not one of the
+  -- interface's parameters: interface, variable, parameters.  A dictionary of the
+  -- interface has no type to build that superinterface's dictionary at.
+  | UnboundSuperVariable String String (List String) (Option Loc)
   -- a `(name : T)` binder somewhere other than an arrow's domain.
   | MisplacedAuthorityBinder String (Option Loc)
   -- an internal-only array-kernel extern (arrayGetUnsafe, …) referenced from a
@@ -578,6 +583,7 @@ resErrorLoc (AmbiguousType _ _ l) = l
 resErrorLoc (AmbiguousInterface _ _ l) = l
 resErrorLoc (AmbiguousEffect _ _ l) = l
 resErrorLoc (UnboundAuthority _ l) = l
+resErrorLoc (UnboundSuperVariable _ _ _ l) = l
 resErrorLoc (MisplacedAuthorityBinder _ l) = l
 resErrorLoc (InternalExternAccess _ _ l) = l
 resErrorLoc (InternalExternWrapped _ _ _ l) = l
@@ -1198,11 +1204,13 @@ checkExpr _ _ _ (ENumLit _ _ _) = []  -- PLAN.md #11: a literal, nothing to bind
 checkExpr _ _ _ (EWideLit _ _ _ _) = []
 checkExpr _ _ _ (EMethodRef _) = []
 checkExpr _ _ _ (EDictApp _) = []
--- EVarAt/EMethodAt/EDictAt are elaborated nodes introduced by annotateProgram /
--- typecheck AFTER resolve; checkExpr's input is the desugared pre-resolve AST, so
--- these arms are unreachable.
+-- EVarAt/ERef/EMethodAt/EDictAt are elaborated nodes introduced by annotateProgram /
+-- the stamping walk / typecheck AFTER this check; checkExpr's input is the desugared
+-- pre-resolve AST, so these arms are unreachable.
 checkExpr _ _ _ (EVarAt _ _) =
   panic "unreachable: EVarAt is introduced by annotateProgram after resolve"
+checkExpr _ _ _ (ERef _ _) =
+  panic "unreachable: ERef is introduced by stampExpr after the check"
 checkExpr _ _ _ (EMethodAt _ _ _) =
   panic
     "unreachable: EMethodAt is introduced by typecheck elaboration after resolve"
@@ -2489,8 +2497,8 @@ checkDecl env (DData { dataParams = ps, dataParamKinds = ks, dataCtors = vs, dat
     ++ checkVariants env (authorityParams ps ks) vs (padBinders vs bs)
 checkDecl env (DProp _ _ params body) = checkProp env params body
 checkDecl env (DTest _ _ body) = checkExpr None env emptyScope body
-checkDecl env (DInterface { supers, methods, ... }) =
-  checkInterfaceDecl env supers methods
+checkDecl env (DInterface { name, typarams, supers, methods, ... }) =
+  checkInterfaceDecl env name typarams supers methods
 checkDecl env (DImpl { iface, tys, reqs, methods, implSource, ... }) =
   checkImplDecl env iface (implIfaceLoc implSource) tys reqs methods
 checkDecl env (DTypeAlias { tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs }) =
@@ -2556,16 +2564,25 @@ checkProp env params body =
 checkPropParamTy : Env -> PropParam -> List ResError
 checkPropParamTy env (PropParam _ _ _ t) = checkType None env t
 
-checkInterfaceDecl : Env -> List Super -> List IfaceMethod -> List ResError
-checkInterfaceDecl env supers methods =
-  flatMap (checkSuper env) supers ++ flatMap (checkIfaceMethod env) methods
+checkInterfaceDecl : Env ->
+  String ->
+  List String ->
+  List Super ->
+  List IfaceMethod ->
+  List ResError
+checkInterfaceDecl env name typarams supers methods =
+  flatMap (checkSuper env name typarams) supers
+    ++ flatMap (checkIfaceMethod env) methods
 
-checkSuper : Env -> Super -> List ResError
-checkSuper env (Super { superHead = iface, superLoc = loc }) =
-  if contains iface env.interfaces then
-    ambiguousIfaceErrors env iface loc
-  else
-    [UnknownInterface iface loc]
+checkSuper : Env -> String -> List String -> Super -> List ResError
+checkSuper env name typarams (Super { superHead = iface, superParams = params, superLoc = loc, ... }) =
+  let unbound = filterList (p => not (contains p typarams)) (dedup params)
+  let headErrors =
+    if contains iface env.interfaces then
+      ambiguousIfaceErrors env iface loc
+    else
+      [UnknownInterface iface loc]
+  headErrors ++ map (v => UnboundSuperVariable name v typarams loc) unbound
 
 checkIfaceMethod : Env -> IfaceMethod -> List ResError
 checkIfaceMethod env (IfaceMethod _ t None _) = checkType None env t
@@ -3134,72 +3151,6 @@ declLoc (DAttrib _ d) = declLoc d
 declLoc (DFunDef _ _ _ body _ _) = firstExprLoc body
 declLoc _ = None
 
--- First ELoc span in a pre-order traversal of an expr (None if the subtree has
--- no ELoc wrapper).  Pre-order so it matches map_expr's outermost-first order.
--- Exported for `tools/test_runner.mdk`'s `exprLine`, which needs exactly this
--- deep-pre-order judgment to locate a `test "…"`/`prop "…"` body whose head is
--- a `let`/`match`/lambda and therefore carries no `ELoc` of its own.
-export
-firstExprLoc : Expr -> Option Loc
-firstExprLoc (ELoc l _) = Some l
-firstExprLoc (EApp f x) = firstLocOrExpr (firstExprLoc f) x
-firstExprLoc (ELam _ body) = firstExprLoc body
-firstExprLoc (ELet _ _ _ e1 e2) = firstLocOrExpr (firstExprLoc e1) e2
-firstExprLoc (ELetGroup binds body) = firstLocOrExpr (firstBindLoc binds) body
-firstExprLoc (EMatch e0 _) = firstExprLoc e0
-firstExprLoc (EIf c t el) = firstLocList [c, t, el]
-firstExprLoc (EBinOp _ a b _) = firstLocOrExpr (firstExprLoc a) b
-firstExprLoc (EUnOp _ a _) = firstExprLoc a
-firstExprLoc (EInfix _ a b) = firstLocOrExpr (firstExprLoc a) b
-firstExprLoc (EFieldAccess e0 _ _) = firstExprLoc e0
-firstExprLoc (ETuple es) = firstLocList es
-firstExprLoc (EListLit es) = firstLocList es
-firstExprLoc (EArrayLit es) = firstLocList es
-firstExprLoc (EAnnot e0 _) = firstExprLoc e0
-firstExprLoc (EHeadAnnot e0 _) = firstExprLoc e0
-firstExprLoc (ERangeList lo hi _) = firstLocOrExpr (firstExprLoc lo) hi
-firstExprLoc (ERangeArray lo hi _) = firstLocOrExpr (firstExprLoc lo) hi
-firstExprLoc (EIndex e0 i) = firstLocOrExpr (firstExprLoc e0) i
-firstExprLoc (ESlice e0 lo hi _) = firstLocList [e0, lo, hi]
-firstExprLoc (EBlock stmts) = firstStmtLoc stmts
-firstExprLoc (EDo _ stmts) = firstStmtLoc stmts
-firstExprLoc (EDoOrigin _ e) = firstExprLoc e
-firstExprLoc (ELit _ | EVar _ | ESection _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
-  None
-
-firstLocOrExpr : Option Loc -> Expr -> Option Loc
-firstLocOrExpr None expr = firstExprLoc expr
-firstLocOrExpr found _ = found
-
-firstLocList : List Expr -> Option Loc
-firstLocList exprs = findMap firstExprLoc exprs
-
--- A let-group's BOUND expressions, left to right.  Pre-order means the binds
--- come before the body: `let c = f x` on the line after a `prop`'s `=` is the
--- only located sub-expression that decl has, and skipping it left the whole
--- group unlocated.
-firstBindLoc : List LetBind -> Option Loc
-firstBindLoc binds =
-  findMap ((LetBind _ clauses _ _) => firstClauseLoc clauses) binds
-
-firstClauseLoc : List FunClause -> Option Loc
-firstClauseLoc clauses =
-  findMap ((FunClause _ body) => firstExprLoc body) clauses
-
--- A statement block's own expressions, in order.  A layout block headed by a
--- `let` statement parses as `EBlock`, which carries no `ELoc` of its own — so
--- without this arm a `test`/`prop`/function body written that way had no
--- recoverable line at all.
-firstStmtLoc : List DoStmt -> Option Loc
-firstStmtLoc stmts = findMap stmtLoc stmts
-
-stmtLoc : DoStmt -> Option Loc
-stmtLoc (DoExpr e) = firstExprLoc e
-stmtLoc (DoBind _ e) = firstExprLoc e
-stmtLoc (DoLet _ _ _ e _) = firstExprLoc e
-stmtLoc (DoAssign _ e) = firstExprLoc e
-stmtLoc (DoFieldAssign _ _ e) = firstExprLoc e
-
 externWithBodyErrors : List String -> List Decl -> List ResError
 externWithBodyErrors [] _ = []
 externWithBodyErrors externs prog = filterMap bodyError prog
@@ -3500,6 +3451,8 @@ resErrorSexp (AmbiguousInterface n mods _) =
 resErrorSexp (AmbiguousEffect n mods _) =
   "(AmbiguousEffect " ++ joinWith " " (escStr n :: map escStr mods) ++ ")"
 resErrorSexp (UnboundAuthority n _) = "(UnboundAuthority " ++ escStr n ++ ")"
+resErrorSexp (UnboundSuperVariable iface v _ _) =
+  "(UnboundSuperVariable \{escStr iface} \{escStr v})"
 resErrorSexp (MisplacedAuthorityBinder n _) =
   "(MisplacedAuthorityBinder " ++ escStr n ++ ")"
 resErrorSexp (ReassignImmutable n _) = "(ReassignImmutable " ++ escStr n ++ ")"
@@ -3786,6 +3739,8 @@ ppResError (AmbiguousType n mods _) =
 -- exist and not that one.
 ppResError (UnboundAuthority n _) =
   "unknown authority `\{n}`: an authority name must be bound to its left in the same signature, such as `(\{n} : String) -> <FileRead \{n}>`; bind it there or write the label bare"
+ppResError (UnboundSuperVariable iface v params _) =
+  "`\{v}` in the `requires` clause of interface `\{iface}` is not one of its type parameters; a superinterface takes the parameters of the interface that requires it (here \{S.join ", " (map (p => "`\{p}`") params)})"
 ppResError (MisplacedAuthorityBinder n _) =
   "a named argument `(\{n} : ...)` can only be the argument of an arrow; move it to an arrow's argument position or drop the name"
 ppResError (AmbiguousEffect n mods _) =
@@ -3870,6 +3825,7 @@ resErrorCode (AmbiguousType _ _ _) = RAmbiguousType
 resErrorCode (AmbiguousInterface _ _ _) = RAmbiguousInterface
 resErrorCode (AmbiguousEffect _ _ _) = RAmbiguousEffect
 resErrorCode (UnboundAuthority _ _) = RUnboundAuthority
+resErrorCode (UnboundSuperVariable _ _ _ _) = RUnboundTypeVar
 resErrorCode (MisplacedAuthorityBinder _ _) = RMisplacedAuthorityBinder
 resErrorCode (InternalExternAccess _ _ _) = RInternalExtern
 resErrorCode (InternalExternWrapped _ _ _ _) = RInternalExtern
@@ -4088,7 +4044,9 @@ collectImports known prog = foldImports known (usePathLocsOf prog)
 -- module's same-spelled constructor answers whenever its module comes first.
 --
 -- An alias import's decls spell their constructors as this module writes them,
--- `A.C`, so a constructor two aliased modules declare has one row for each.
+-- `A.C`, so a constructor two aliased modules declare has one row for each.  Every
+-- decl carries its declaring module, so two spellings of one constructor (`C` and
+-- `A.C`, from two imports of one module) are known for one.
 --
 -- `importedCtorDeclsLast` answers for the LAST of [mods]; the modules before it
 -- only contribute their exports.
@@ -4196,8 +4154,19 @@ declsDeclaringCtorIn byDeclarer pool m = match (
   omLookup m byDeclarer,
   omLookup m pool,
 )
-  (Some names, Some decls) => filterList (declDeclaresCtorIn names) decls
+  (Some names, Some decls) =>
+    map (declaredIn m) (filterList (declDeclaresCtorIn names) decls)
   _ => []
+
+-- [d], which declares a constructor, under the identity of its module [m].
+declaredIn : String -> Decl -> Decl
+declaredIn m (d@(DData { ... })) = DData { d | dataOrigin = OriginModule m }
+declaredIn m (d@(DNewtype { ... })) =
+  DNewtype { d | newtypeOrigin = OriginModule m }
+declaredIn m (DAttrib attrs d) = DAttrib attrs (declaredIn m d)
+-- No other declaration declares a constructor.
+-- lint-disable-next-line rule-walker-wildcard
+declaredIn _ d = d
 
 declDeclaresCtorIn : OrdMap Unit -> Decl -> Bool
 declDeclaresCtorIn names d = anyList (n => omHasKey n names) (ctorNames [d])
@@ -5078,23 +5047,32 @@ resolveGraphModule checked walk subject known mid written =
   ResolvedModule mid prog errs (Some exp) scope
 
 -- The record constructors a punned `Name { a, b }` in [prog] may name beyond its
--- own: those of the modules it imports, and every record of its test subject,
--- whose private names a test sibling sees.  A constructor an import does not
--- bring is still refused at the occurrence, as a record built with `=` is.
+-- own: those of the modules it imports, bare and through an alias, and every record
+-- of its test subject, whose private names a test sibling sees.  A constructor an
+-- import does not bring is still refused at the occurrence, as a record built with `=`
+-- is.
 importedRecordCtors : OrdMap ModuleExports ->
   Option (String, List Decl) ->
   List Decl ->
   List String
 importedRecordCtors known subject prog =
   let imported =
-    flatMap
-      (mid => match findExports mid known
-        Some exp => map snd exp.expFieldOwners
-        None => [])
-      (useModuleIds prog)
+    flatMap (recordCtorsOf known) (useModuleIds prog)
+      ++ flatMap (aliasRecordCtors known) (usePathsOf prog)
   match subject
     Some (_, own) => collectRecordNames own ++ imported
     None => imported
+
+recordCtorsOf : OrdMap ModuleExports -> String -> List String
+recordCtorsOf known mid = match findExports mid known
+  Some exp => map snd exp.expFieldOwners
+  None => []
+
+-- The record constructors `import m as A` brings, as `A.C`.
+aliasRecordCtors : OrdMap ModuleExports -> UsePath -> List String
+aliasRecordCtors known (path@(UseAlias _ a)) =
+  map (qualifiedLocal a) (recordCtorsOf known (useModId path))
+aliasRecordCtors _ _ = []
 
 -- [prog], resolved under [walk], with its last module resolved again from
 -- [decls]: what `resolveGraph walk` gives for the same modules with the last

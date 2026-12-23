@@ -1,0 +1,355 @@
+-- Sibling test for `compiler/driver/cli_diagnostics.mdk`: what `check`, `run` and
+-- `build` print about a program of several modules.  Each case writes a project,
+-- runs a verb on its `main.mdk` and grades the whole of standard error, so an
+-- added, missing or repeated diagnostic fails it.
+
+import test.{Expectation(..), expectEach, expectEqual, fail}
+import test_process.{boundedVerb, medakaBin, withScratchDir}
+import fs.{makeDirAll}
+import list.{head}
+import string.{split, join, replaceAll}
+import support.path.{dirOf}
+
+-- A project's files, by path under its directory.
+type Files = List (String, String)
+
+writeFiles : String -> Files -> <FileWrite, FileRead> Result String Unit
+writeFiles _ [] = Ok ()
+writeFiles dir ((name, text) :: rest) = do
+  let path = "\{dir}/\{name}"
+  _ <- mapErr display (makeDirAll (dirOf path))
+  _ <- mapErr display (writeFile path text)
+  writeFiles dir rest
+
+-- The diagnostics of [text]: its lines that name a position under [dir], without
+-- the directory, the source excerpts and the help.
+located : String -> String -> List String
+located dir text =
+  map (replaceAll "\{dir}/" "") (filter (isLocated dir) (split "\n" text))
+
+isLocated : String -> String -> Bool
+isLocated dir line =
+  length (split "\{dir}/" line) > 1 && length (split "|" line) == 1
+
+-- The exit code and standard output of [verb] on [entry] of the project [files],
+-- and the diagnostics on its standard error.
+runVerb : String ->
+  Files ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Result String (Int, String, List String)
+runVerb dir files entry verb = do
+  _ <- writeFiles dir files
+  let words = map (w => if w == "OUT" then "\{dir}/out" else w) verb
+  (code, out, err) <- boundedVerb (medakaBin ()) (words ++ ["\{dir}/\{entry}"])
+  pure (code, out, located dir err)
+
+-- Whether [verb] on [files] exits [code] with exactly the diagnostics [expected].
+reports : Files ->
+  String ->
+  List String ->
+  Int ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+reports files entry verb code expected = withScratchDir
+  (dir => match runVerb dir files entry verb
+    Err e => fail "could not run \{join " " verb}: \{e}"
+    Ok (got, _, diags) => expectEqual (code, expected) (got, diags))
+
+checks : Files -> List String -> <Exec, IO, FileRead, FileWrite> Expectation
+checks files expected =
+  reports
+    files
+    "main.mdk"
+    ["check"]
+    (if isEmpty expected then 0 else 1)
+    expected
+
+partialLib : String
+partialLib =
+  """
+public export data T = A | B
+
+export
+f : T -> Int
+f t = match t
+  A => 1
+"""
+
+partialMain : String
+partialMain = """
+import lib.{T(..), f}
+
+main = println (f A)
+"""
+
+partialWarning : String -> String
+partialWarning file =
+  "warning: \{file}:5:6: non-exhaustive match on `T`: missing `B`"
+
+verbs : List (String, List String)
+verbs = [
+  ("check", ["check"]),
+  ("run", ["run"]),
+  ("run on the tree evaluator", ["run", "--engine", "eval"]),
+  ("build", ["build", "-o", "OUT"]),
+]
+
+test "every verb reports a warning in a module of the program, at its place" =
+  let files = [("lib.mdk", partialLib), ("main.mdk", partialMain)]
+  expectEach
+    (map
+      ((name, verb) =>
+        (name, reports files "main.mdk" verb 0 [partialWarning "lib.mdk"]))
+      verbs)
+
+test "a dependency's warnings stay out of every verb's report" =
+  let files = [
+    ("dep/medaka.toml", "[package]\nname = \"dep\"\n"),
+    ("dep/lib.mdk", partialLib),
+    (
+      "app/medaka.toml",
+      "[package]\nname = \"app\"\n\n[dependencies]\ndep = \"../dep\"\n",
+    ),
+    ("app/main.mdk", replaceAll "import lib." "import dep.lib." partialMain),
+  ]
+  expectEach
+    (map ((name, verb) => (name, reports files "app/main.mdk" verb 0 [])) verbs)
+
+test "the program's output is the same with and without a warning" = withScratchDir
+  (dir =>
+    let files = [("lib.mdk", partialLib), ("main.mdk", partialMain)]
+    match runVerb dir files "main.mdk" ["run"]
+      Err e => fail e
+      Ok (code, out, _) => expectEqual (0, "1\n") (code, out))
+
+-- ── one report for one fault, across modules ──────────────────────────────
+
+test "a goal a misapplied alias's impl may have been meant for is not a second error" =
+  let program =
+    arg => [
+      (
+        "main.mdk",
+        """
+interface C a where
+  c : a -> String
+
+type P a b = (a, b)
+
+impl C (P Int) where
+  c _ = "P"
+
+impl C (List (P Int)) where
+  c _ = "L"
+
+main = println (c \{arg})
+""",
+      ),
+    ]
+  let arity =
+    "error: main.mdk:6:5: type alias `P` takes 2 arguments but is applied to 1"
+  expectEach [
+    ("inside a list", checks (program "[(1, 2)]") [arity]),
+    ("the whole head", checks (program "(1, 2)") [arity]),
+  ]
+
+test "a misapplied alias in an imported impl is one error in the program" =
+  checks
+    [
+      (
+        "i.mdk",
+        """
+export interface C a where
+  c : a -> String
+
+export type P a b = (a, b)
+""",
+      ),
+      (
+        "imp.mdk",
+        """
+import i.{C, P}
+
+public export data Z = Z
+
+export impl C (Z, P Int) where
+  c _ = "P"
+""",
+      ),
+      (
+        "main.mdk",
+        """
+import i.{c}
+import imp.{Z(..)}
+
+main = println (c (Z, 2))
+""",
+      ),
+    ]
+    [
+      "error: imp.mdk:5:12: type alias `P` takes 2 arguments but is applied to 1",
+    ]
+
+boxedThing : String -> String
+boxedThing use =
+  """
+interface Thing a where
+  make : Unit -> a
+
+data Box a = Box a
+
+unbox : Box a -> a
+unbox (Box x) = x
+
+impl Thing (Box Int) where
+  make _ = Box 1
+
+impl Thing (Box Bool) where
+  make _ = Box True
+
+\{use}
+"""
+
+test "an open goal two impls would accept is ambiguous, not without an impl" = expectEach
+  [
+    (
+      "at a method's result",
+      checks
+        [
+          (
+            "main.mdk",
+            boxedThing "main = println (map (_ => 0) [unbox (make ())])",
+          ),
+        ]
+        [
+          "error: main.mdk:15:37: ambiguous instance for `Thing (Box a)`: nothing here fixes `a`, so the type does not determine which impl applies; add a type annotation",
+        ],
+    ),
+    (
+      "at a type no impl accepts",
+      checks
+        [
+          (
+            "main.mdk",
+            boxedThing "main = println (unbox (make ()) ++ \"x\")",
+          ),
+        ]
+        ["error: main.mdk:15:23: no impl of Thing for Box String"],
+    ),
+  ]
+
+test "a value main that cannot be printed is one error, at its body" =
+  let program =
+    params => [("main.mdk", "data Foo \{params} = Foo b\n\nmain = Foo ()\n")]
+  expectEach [
+    (
+      "a phantom parameter",
+      checks (program "a b") [
+        "error: main.mdk:3:7: no impl of Display for Foo a Unit",
+      ],
+    ),
+    (
+      "no phantom parameter",
+      checks (program "b") [
+        "error: main.mdk:3:7: no impl of Display for Foo Unit",
+      ],
+    ),
+  ]
+
+test "a binding that shadows main and also uses the top-level one is reported" =
+  let used =
+    "`main` is the program body, not a value: it is never initialised, so another binding cannot use it; move the shared value into its own binding and use that from `main` and here"
+  let program =
+    rest => [
+      (
+        "main.mdk",
+        "main = println 1\n\ng u =\n  let f = main => main\n  f \{rest}\n",
+      ),
+    ]
+  expectEach [
+    (
+      "a use outside the shadow",
+      checks (program "main") ["error: main.mdk:5:4: \{used}"],
+    ),
+    ("the shadow alone", checks (program "u") []),
+  ]
+
+-- ── two declarations of one name ──────────────────────────────────────────
+
+shModule : String -> String
+shModule method = """
+export interface Sh a where
+  \{method} : a -> String
+"""
+
+test "a context over two interfaces of one name shows both, each with its module" = withScratchDir
+  (dir =>
+    let files = [
+      ("a.mdk", shModule "sa"),
+      ("b.mdk", shModule "sb"),
+      (
+        "main.mdk",
+        """
+import a.{sa}
+import b.{sb}
+
+f x = sa x ++ sb x
+
+main = println "x"
+""",
+      ),
+    ]
+    match runVerb dir files "main.mdk" ["check"]
+      Err e => fail e
+      Ok (code, out, diags) =>
+        expectEqual
+          (0, Some "f : (a.Sh a, b.Sh a) => a -> String", [])
+          (code, head (split "\n" out), diags))
+
+test "a missing impl names the module of an interface whose name is shared" =
+  checks
+    [
+      (
+        "a.mdk",
+        shModule "sa" ++ "\nexport impl Sh Int where\n  sa _ = \"a\"\n",
+      ),
+      ("b.mdk", shModule "sb"),
+      (
+        "main.mdk",
+        """
+import a.{sa}
+import b.{sb}
+
+main = println (sa 1 ++ sb 1)
+""",
+      ),
+    ]
+    ["error: main.mdk:4:24: no impl of b.Sh for Int"]
+
+test "an effect row that differs only in where its label is declared says so" =
+  let effectModule =
+    """
+export effect E
+
+export extern op : Unit -> <FFI "c", E> Unit
+"""
+  checks
+    [
+      ("a.mdk", effectModule),
+      ("b.mdk", "export effect E\n"),
+      (
+        "main.mdk",
+        """
+import a.{op}
+import b.{E}
+
+g : Unit -> <FFI "c", E> Unit
+g u = op u
+
+main = println "x"
+""",
+      ),
+    ]
+    [
+      "error: main.mdk:5:9: performs <E> where only <E, FFI \"c\"> is allowed; two different effects share the name `E`: the performed one comes from module `a`, the allowed one from module `b`",
+    ]

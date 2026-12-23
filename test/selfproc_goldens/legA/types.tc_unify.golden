@@ -139,6 +139,7 @@ poisonMismatchVars : ModuleCtx -> Mono -> Mono -> Unit
 polarityAt : List Polarity -> Int -> Polarity
 postponePendingJoins : ModuleCtx -> Int -> Unit
 predicateSlotArgs : List PredicateSlot -> List (List Mono)
+predicateSlotCSlot : PredicateSlot -> CSlot
 predicateSlotCSlots : List PredicateSlot -> List CSlot
 producedSlotCovariants : ModuleCtx -> Mono -> List Bool
 propagatePoison : ModuleCtx -> Ref Tyvar -> Mono -> Unit

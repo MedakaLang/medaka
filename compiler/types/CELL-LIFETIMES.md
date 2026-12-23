@@ -228,6 +228,7 @@ Columns: `name | holds | lifetime | owner-today | writers | reset | target | int
 | ModuleCells.ambiguitySitesRef | spans holding a T-AMBIGUOUS-INSTANCE | module | ModuleCtx | pushAmbiguityAt | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.ambiguityVarsRef | boundary-owned variables already reported ambiguous | module | ModuleCtx | pushBoundaryAmbiguity | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.errorsDetected | control signal counting detected type errors | module | ModuleCtx | noteTypeErrorDetected | freshModuleCtx | ModuleCtx | no | - | #1146 |
+| ModuleCells.explainedSpans | spans of goals left unreported beside the diagnostic of an impl with a misapplied alias in its head | module | ModuleCtx | noteMalformedImplAnswer | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.occursCheckFailed | set by bindVar on an occurs failure, read and cleared by the caller | run | ModuleCtx | bindValueUpper, bindVar, occursAdjustUnbound | freshModuleCtx | TcEnv | n/a | - | - |
 | ModuleCells.currentLevel | inference level counter | run | ModuleCtx | enterLevel, exitLevel, lowerToCurrent | freshModuleCtx | TcEnv | n/a | - | - |
 | ModuleCells.markingRef | module marking from beginModuleMarking | module | ModuleCtx | beginModuleMarking | freshModuleCtx | ModuleCtx | no | - | - |

@@ -31,10 +31,12 @@ import types.effect_rows.{
 }
 import frontend.ast.{
   Ty(..), Constraint(..), TyConOrigin(..), EffAtomTy(..), effAtomSurface,
-  binderDomainSurface, qualifierSource, authTermsSurface
+  binderDomainSurface, qualifierSource, authTermsSurface, sameTyConHead
 }
 import string.{stripPrefix}
-import support.util.{listLen, filterList, isEmptyL, joinWith, sortUniqS, escStr}
+import support.util.{
+  anyList, listLen, filterList, isEmptyL, joinWith, sortUniqS, escStr
+}
 
 -- ── monotypes & schemes ───────────────────────────────────────────────────
 public export data Mono =
@@ -421,10 +423,8 @@ ppSchemeCon cons (Forall _ _ _ residual force t) =
 -- a predicate renders with its WHOLE argument vector — `Ix a i =>`, not the
 -- `(Ix a, Ix i) =>` two-1-ary-facts rendering the shattered representation produced
 -- before #607.
--- Renders the SPELLING (`voIface.irName`).  U1b (#1482) gave this payload an
--- identity-carrying interface half; every DISPLAY surface must keep printing the name
--- the user wrote, or every `Num a => …` in `check --types`, LSP hover, inlay hints and
--- the snapshot corpus moves.
+-- An interface prints as its spelling, qualified by its declaring module only when
+-- the context holds another interface of that spelling.
 export
 renderConstraintCtx : Ref (List (Int, String)) ->
   Ref Int ->
@@ -432,6 +432,7 @@ renderConstraintCtx : Ref (List (Int, String)) ->
   List String
 renderConstraintCtx ctx cnt xs0 = go xs0
   where
+    labelOf = ifaceLabelAmong (map (o => o.voIface) xs0)
     go [] = []
     go (o :: rest) =
       -- #1161: a vector-carrying entry renders its WHOLE argument vector under the SAME
@@ -450,10 +451,35 @@ renderConstraintCtx ctx cnt xs0 = go xs0
         if isEmptyL o.voArgs then
           joinWith
             " "
-            (o.voIface.irName :: map (id => nameOf ctx cnt id) o.voIds)
+            (labelOf o.voIface :: map (id => nameOf ctx cnt id) o.voIds)
         else
-          joinWith " " (o.voIface.irName :: map (ppGo ctx cnt 3) o.voArgs)
+          joinWith " " (labelOf o.voIface :: map (ppGo ctx cnt 3) o.voArgs)
       s :: go rest
+
+-- [ir]'s name, qualified by its declaring module when [others] holds a different
+-- interface of the same spelling.
+export
+ifaceLabelAmong : List IfaceRef -> IfaceRef -> String
+ifaceLabelAmong others ir =
+  if anyList (sharesSpelling ir) others then
+    qualifiedIfaceLabel ir
+  else
+    ir.irName
+
+sharesSpelling : IfaceRef -> IfaceRef -> Bool
+sharesSpelling a b =
+  a.irName == b.irName
+    && not (sameTyConHead a.irName a.irOrigin b.irName b.irOrigin)
+
+-- An interface's name qualified by its declaring module (`mb.Sz`).  An interface
+-- with no module origin renders bare, and so does one declared by the flat
+-- single-file entry: `"__user__"` is a synthetic id, not a name the user wrote.
+export
+qualifiedIfaceLabel : IfaceRef -> String
+qualifiedIfaceLabel ir = match ir.irOrigin
+  OriginModule "__user__" => ir.irName
+  OriginModule m => "\{m}.\{ir.irName}"
+  _ => ir.irName
 
 export
 ppMono : Mono -> String

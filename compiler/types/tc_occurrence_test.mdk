@@ -1072,12 +1072,12 @@ methodReturnSlotOwnershipProbe _ =
 
 test "method row slots take allocation-order scheme ids and one slot each" =
   expectEqual
-    ([0, 1, 2], [[1]], [[1]], [[1]], [[1]])
+    ([1, 2, 3], [[2]], [[1]], [[2]], [[2]])
     (methodRowSlotAllocationProbe ())
 
 test "each method row elaboration allocates fresh ids and keeps its own slots" =
   expectEqual
-    ((0, 3, 6, [0, 1, 2], [3, 4, 5]), ([[1]], [[4]], [[1]]))
+    ((1, 4, 7, [1, 2, 3], [4, 5, 6]), ([[2]], [[5]], [[2]]))
     (methodRowFreshnessProbe ())
 
 test "method rows keep declaration order per interface and constants own no slots" =

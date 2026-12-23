@@ -2,6 +2,7 @@ assignName : Ref (List (Int, String)) -> Ref Int -> Int -> String
 commaStr : Int -> String
 contextText : List String -> List String -> String
 effStr : List Atom -> String
+ifaceLabelAmong : List IfaceRef -> IfaceRef -> String
 letters : String
 lookupAssocI : Int -> List (Int, a) -> Option a
 nameOf : Ref (List (Int, String)) -> Ref Int -> Int -> String
@@ -39,8 +40,10 @@ ppTy : Ty -> String
 ppTyAtom : Ty -> String
 ppTyFunArg : Ty -> String
 ppVar : Ref (List (Int, String)) -> Ref Int -> Ref Tyvar -> String
+qualifiedIfaceLabel : IfaceRef -> String
 renderConstraintCtx : Ref (List (Int, String)) -> Ref Int -> List VecObl -> List String
 renderResiduals : Ref (List (Int, String)) -> Ref Int -> List AuthResidual -> List String
+sharesSpelling : IfaceRef -> IfaceRef -> Bool
 spineParts : Mono -> (Mono, List Mono)
 standInId : String -> Option Int
 standInName : Int -> String

@@ -2829,7 +2829,7 @@ unparsedRun dir =
     Ok [checked, text] => expectAll [
       expectEqual (Some (JBool False)) (answerIsError checked),
       expectTextContainsAll
-        ["bad.mdk: not formatted, it does not parse", "bad.mdk:3:0", "P-PARSE"]
+        ["bad.mdk: not formatted, it does not parse", "bad.mdk:2:19", "P-PARSE"]
         (resultText checked),
       expectFalse (contains "Style:" (resultText checked)),
       expectFalse (contains "Formatted already" (resultText checked)),

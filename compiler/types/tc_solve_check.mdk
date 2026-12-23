@@ -121,7 +121,6 @@ import types.tc_diag_text.{
   ambiguousImplMsg,
   elselessIfHelp,
   ordinalWord,
-  qualifiedIfaceLabel,
   requiresUnroutedMsg,
   sigVarGoalMsg,
   uncoveredGoalMsg,
@@ -138,18 +137,17 @@ import types.tc_env.{
   ieHeadCandidateExists,
   ieRowOfIface,
   ieRowTys,
-  methodLevelConstraintVarNames,
   methodSlotKey,
   oblIfaceKey,
   sameIfaceDecl,
 }
 import types.tc_diag.{
   boundaryOwnsOpen,
-  erredDuring,
+  malformedImplAnswers,
+  noteMalformedImplAnswer,
   pushAmbiguityAt,
   pushBoundaryAmbiguity,
   pushNoImplError,
-  pushNoImplErrorAs,
   pushTypeErrorHelpFixAt,
   pushTypeErrorOnceAt,
   pushTypeErrorOncePerSite,
@@ -213,7 +211,7 @@ import types.tc_solve.{
   methodReturnResolutionValid,
   methodReturnWanted,
   noteMethodReturnTrace,
-  noteWalkGoalDischarged,
+  noteWalkGoalJudged,
   occurrenceDispatchMonos,
   outerRigidIds,
   pushLocalDictApp,
@@ -225,7 +223,7 @@ import types.tc_solve.{
   superGoalClosure,
   uOblArgs,
   walkDispatch,
-  walkGoalDischarged,
+  walkGoalJudged,
 }
 import types.solver_contract.{
   SolverOutcome(..),
@@ -233,7 +231,8 @@ import types.solver_contract.{
   ClassPredicate(..),
 }
 import frontend.ast.{
-  Decl(..), Loc(..), Require(..), Super(..), Ty(..), implMethodName
+  methodLevelConstraints, Decl(..), Loc(..), Require(..), Super(..), Ty(..),
+  implMethodName
 }
 import types.evidence.{
   SolverEvidence(..),
@@ -337,6 +336,7 @@ reqWalkReported mctx loc (ReqCycle parentIface parentArgs iface args) =
 reqWalkReported mctx loc (ReqDeep iface args) =
   pushTypeErrorOncePerSite mctx TRequiresDepth loc (requiresDepthMsg iface args)
   None
+reqWalkReported _mctx _ ReqStopped = None
 
 -- After a candidate local generalized: the predicates its scheme quantifies become
 -- its dictionary parameters, registered as givens of its own scope so the sites in
@@ -1304,11 +1304,17 @@ consumeExactReturnOutcome mctx univ request resolution =
         (map prerequisiteObligation prerequisites)
     Deferred _ _ => ()
     Insoluble wanted MissingInstance =>
-      pushNoImplError
-        mctx
-        wanted.predicate.predicateInterface
-        request.mrrLoc
-        wanted.predicate.predicateArguments
+      let iface = wanted.predicate.predicateInterface
+      let args = map normalize wanted.predicate.predicateArguments
+      if goalIsAmbiguous mctx iface args request.mrrScope then
+        checkUndeterminedObligations
+          mctx
+          iface
+          args
+          request.mrrLoc
+          request.mrrScope
+      else
+        pushNoImplError mctx iface request.mrrLoc args
     Insoluble _ (AmbiguousInstances _) =>
       panic "ordinary return solver produced an unrendered ambiguity"
     Insoluble _ (ResolutionCycle _) =>
@@ -1592,6 +1598,8 @@ checkOneCallObligationNoImpl mctx iface args loc scope =
     (flatMap monoUnboundIds args) then
     -- A variable of the goal is one an earlier diagnostic explained.
     ()
+  else if goalIsAmbiguous mctx iface args scope then
+    checkUndeterminedObligations mctx iface args loc scope
   else
     -- reportNumOrNoImpl is a strict superset
     -- of pushNoImplError — it reframes a ground `Num`-obligation tracing to a numeric
@@ -1665,6 +1673,31 @@ checkUndeterminedObligations mctx iface args loc scope =
       scope
       loc
 
+-- Whether an unmatched goal is an undetermined one with two impls or more to choose
+-- between (`reportUndeterminedGoal`).  The matchers bind no variable of a goal, so an
+-- open goal several impls would accept fails to match just as one no impl accepts does.
+goalIsAmbiguous : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
+goalIsAmbiguous mctx iface args scope =
+  let rigidIds = mctx.mcCells.declaredSigVarIds.value
+  match goalCandidates mctx rigidIds args (goalRows mctx iface args)
+    [] => False
+    unifying =>
+      isEmptyL (sigCellsOf rigidIds (flatMap monoVarCells args))
+        && not (undeterminedGoalExempt mctx iface args scope)
+        && reachesMany
+          (verdictReach
+            mctx
+            rigidIds
+            (goalWindowOf mctx.mcGraph [])
+            iface
+            args
+            scope
+            unifying)
+
+reachesMany : GoalReach -> Bool
+reachesMany ReachMany = True
+reachesMany _ = False
+
 -- The candidates an undetermined goal's verdict counts: `determinationCandidates`,
 -- or, when a sibling refutes every one of them, every candidate `rowCountsFor`
 -- keeps.  Such a goal has no type that satisfies the boundary's goals together,
@@ -1736,24 +1769,23 @@ reportUndeterminedGoal mctx rigidIds window iface args scope loc =
         ReachMany => pushBoundaryAmbiguity mctx rigidIds args loc iface.irName
         _ => ()
 
--- DIAGNOSTIC-CODES-DESIGN `T-NO-IMPL` for an undetermined goal.  A one-position
--- goal names its interface by its declaring module, so the diagnostic says which
--- of two same-spelled declarations lacks an impl; a vector renders each variable
--- as `_`.
+-- DIAGNOSTIC-CODES-DESIGN `T-NO-IMPL` for an undetermined goal.  A vector renders
+-- each variable as `_`.
 export
 reportUndeterminedNoImpl : ModuleCtx ->
   IfaceRef ->
   List Mono ->
   Option Loc ->
   Unit
-reportUndeterminedNoImpl mctx iface [a] loc =
-  pushNoImplErrorAs mctx iface (qualifiedIfaceLabel iface) loc [a]
-reportUndeterminedNoImpl mctx iface args loc =
-  pushTypeErrorOnceAt
-    mctx
-    TNoImpl
-    loc
-    (undeterminedNoImplMsg mctx.mcGraph iface.irName args)
+reportUndeterminedNoImpl mctx iface [a] loc = pushNoImplError mctx iface loc [a]
+reportUndeterminedNoImpl mctx iface args loc
+  | malformedImplAnswers mctx iface args = noteMalformedImplAnswer mctx loc
+  | otherwise =
+    pushTypeErrorOnceAt
+      mctx
+      TNoImpl
+      loc
+      (undeterminedNoImplMsg mctx.mcGraph iface.irName args)
 
 -- The verdict on a boundary's goals that determination left open, once the
 -- group's schemes are registered.  A goal is this boundary's to judge when it has a
@@ -2252,25 +2284,20 @@ checkNestedReqs : SiteCtx ->
 checkNestedReqs sx univ walk iface args loc scope =
   match reqWalkReported sx.sxModule loc (reqWalkEnter walk iface args)
     None => ()
-    -- A goal this walk already checked clean is not checked again (`WalkMemo`): every
+    -- A goal this walk already checked is not checked again (`WalkMemo`): every
     -- diagnostic below it is pushed at the walk's one [loc], so a repeat can only
     -- repeat a push.
-    Some next if walkGoalDischarged next iface args => ()
+    Some next if walkGoalJudged next iface args => ()
     Some next =>
-      let (erred, _) = erredDuring sx.sxModule (_ =>
-        checkEnteredReqs sx univ next iface args loc scope
-        each
-          (e => match givenVectorAt sx.sxModule.mcGraph e.sgIface e.sgArgs scope
-            Some given =>
-              reportGivenQualifiers
-                { sx | sxSite = loc }
-                e.sgIface
-                given
-                e.sgArgs
-            None =>
-              checkEnteredReqs sx univ e.sgWalk e.sgIface e.sgArgs loc scope)
-          (superGoalsEntered sx.sxModule univ walk loc [] iface args))
-      if erred then () else noteWalkGoalDischarged next iface args
+      checkEnteredReqs sx univ next iface args loc scope
+      each
+        (e => match givenVectorAt sx.sxModule.mcGraph e.sgIface e.sgArgs scope
+          Some given =>
+            reportGivenQualifiers { sx | sxSite = loc } e.sgIface given e.sgArgs
+          None =>
+            checkEnteredReqs sx univ e.sgWalk e.sgIface e.sgArgs loc scope)
+        (superGoalsEntered sx.sxModule univ walk loc [] iface args)
+      noteWalkGoalJudged next iface args
 
 -- R-SUPER-CARRY (DICT-SEMANTICS §6.1.4 point 4).  A dictionary for a goal carries one
 -- for each of its interface's supers at the same arguments, transitively, each built
@@ -2675,8 +2702,7 @@ methodDictArityInClassEnv : ModuleCtx ->
   Int
 methodDictArityInClassEnv mctx ce cur iface method =
   match ceMethodTyAt iface method cur ce
-    Some (typarams, ty, _) =>
-      listLen (methodLevelConstraintVarNames typarams ty)
+    Some (_, ty, _) => listLen (methodLevelConstraints ty)
     None => methodDictArityOf mctx (methodSlotKey iface method)
 
 -- a method registers an element dict if it is return-position (rpNames) or — on
@@ -2799,10 +2825,9 @@ registerMember mctx m scope ifaceMonos argVecs =
 -- (`constraintNameMonos`/`constraintVarArgMonos`).  Each entry of [monos] is therefore
 -- always a `TVar` at the signature instantiation, never a structured mono, even when the
 -- predicate's own argument was structured.  The slot survives when at
--- least one of them is still abstract after body inference (a predicate ALL of whose
--- variables the body forced concrete takes no dict, as before), and it is keyed on the
--- FIRST such id — the same "first dispatch variable" rule the method-level channel has
--- used since #818 (`constraintSlotDispatchVar`).
+-- least one of them is still abstract after body inference (a predicate all of whose
+-- variables the body forced concrete takes no dict), or when the predicate names no type
+-- variable at all, and it is keyed on the first such id, if it has one.
 --
 -- A predicate the context writes twice is one slot (`dedupPredicateSlots`).
 export
@@ -2822,25 +2847,16 @@ writtenPredicateSlots : List (IfaceRef, List Mono) ->
   List (List Mono) ->
   List PredicateSlot
 writtenPredicateSlots [] _ = []
-writtenPredicateSlots ((iface, monos) :: rest) [] = match abstractSlotIds monos
-  [] => writtenPredicateSlots rest []
-  id :: more =>
-    PredicateSlot {
-        psIface = iface,
-        psArgs = PSArgsUnknown,
-        psBoundIds = id :: more,
-      }
-      :: writtenPredicateSlots rest []
-writtenPredicateSlots ((iface, monos) :: rest) (args :: argRest) =
-  match abstractSlotIds monos
-    [] => writtenPredicateSlots rest argRest
-    id :: more =>
-      PredicateSlot {
-          psIface = iface,
-          psArgs = PSArgsKnown args,
-          psBoundIds = id :: more,
-        }
-        :: writtenPredicateSlots rest argRest
+writtenPredicateSlots ((iface, monos) :: rest) argVecs =
+  let (args, argRest) = match argVecs
+    [] => (PSArgsUnknown, [])
+    v :: vs => (PSArgsKnown v, vs)
+  let ids = abstractSlotIds monos
+  if isNonEmptyL monos && isEmptyL ids then
+    writtenPredicateSlots rest argRest
+  else
+    PredicateSlot { psIface = iface, psArgs = args, psBoundIds = ids }
+      :: writtenPredicateSlots rest argRest
 
 -- ── inferred-constraint promotion (unsignatured `=>` — the two-pass layer) ──
 -- After a group is generalized, an UNSIGNATURED eligible member that uses a

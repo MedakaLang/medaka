@@ -39,6 +39,7 @@ import ir.core_pass.{
   runPasses
 }
 import frontend.ast.{
+  methodLevelConstraints,
   isWildPat,
   variantArity,
   letBindName,
@@ -593,6 +594,7 @@ treeablePat (PAs _ _ _ p) = treeablePat p
 treeablePat (PRng _ _ _) = True
 treeablePat (PRec _ _ _ _) = True
 treeablePat (POr ps) = allList treeablePat ps
+treeablePat (PAnn _ _) = False
 
 compileArms : FailSite -> List Arm -> CTree
 compileArms site arms =
@@ -863,6 +865,7 @@ canonPat (PRec _ _ _ _) = PWild
 -- were one to reach it, a wildcard re-tested at a guarded leaf
 -- (`patNeedsGuard`) would still select the right arm.
 canonPat (POr _) = PWild
+canonPat (PAnn p _) = canonPat p
 
 -- ── matrix predicates / column analysis ────────────────────────────────────
 allWild : List Pat -> Bool
@@ -3878,37 +3881,9 @@ methodContextRows _ = []
 
 methodContextRow : String -> IfaceMethod -> List (String, Int)
 methodContextRow ifaceWord (IfaceMethod mname mty _ _) =
-  match listLen (methodLevelConstraintIfaces mty)
+  match listLen (methodLevelConstraints mty)
     0 => []
     n => [(ifaceMethodArityKey ifaceWord mname, n)]
-
--- the interface name of each method-level constraint in [ty], in declaration
--- order (peels TyConstrained/TyEffect like methodConstraintSlotIds).
-methodLevelConstraintIfaces : Ty -> List String
-methodLevelConstraintIfaces (TyConstrained cs t) =
-  flatMap constraintIfaceIfMethodLevel cs ++ methodLevelConstraintIfaces t
-methodLevelConstraintIfaces (TyEffect _ _ t) = methodLevelConstraintIfaces t
-methodLevelConstraintIfaces _ = []
-
-constraintIfaceIfMethodLevel : Constraint -> List String
-constraintIfaceIfMethodLevel (Constraint { constraintHead = ifaceName, constraintArgs = args })
-  | anyList tyMentionsTyVar args = [ifaceName]
-  | otherwise = []
-
--- does [t] mention an ordinary type variable?  Exactly typecheck's `tyVarNames`
--- being non-empty: a row atom's tail is an effect-namespace name, not a tyvar.
-tyMentionsTyVar : Ty -> Bool
-tyMentionsTyVar (TyVar _) = True
-tyMentionsTyVar (TyCon { tyConName = _ }) = False
-tyMentionsTyVar (TyApp a b) = tyMentionsTyVar a || tyMentionsTyVar b
-tyMentionsTyVar (TyFun a b) = tyMentionsTyVar a || tyMentionsTyVar b
-tyMentionsTyVar (TyTuple ts) = anyList tyMentionsTyVar ts
-tyMentionsTyVar (TyEffect _ _ t) = tyMentionsTyVar t
-tyMentionsTyVar (TyRow _ _ _) = False
-tyMentionsTyVar (TyAuth _ _) = False
-tyMentionsTyVar (TyConstrained _ t) = tyMentionsTyVar t
-tyMentionsTyVar (TyNamed _ t _) = tyMentionsTyVar t
-tyMentionsTyVar (TyQual t _ _) = tyMentionsTyVar t
 
 -- ── constructor → DECLARED field type-head names (native backend, Gap E2) ────
 -- Per data-constructor name: the head type-name of each declared field, IN

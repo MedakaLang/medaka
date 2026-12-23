@@ -1,5 +1,5 @@
 # META
-source_lines=3615
+source_lines=3641
 stages=DESUGAR,MARK
 # SOURCE
 -- Parse a root .mdk file's transitive imports and return
@@ -24,6 +24,7 @@ import support.ordmap.{
   OrdMap,
   omEmpty,
   omFromNames,
+  omHasKey,
   omInsert,
   omLookup,
   omFromPairs,
@@ -83,7 +84,7 @@ import driver.package_graph.{
   shadowedBy,
 }
 import string as Str
-import list.{head, last, sortOn, take}
+import list.{drop, head, last, sortOn, take}
 import support.manifest.{
   ManifestLine(..),
   Opener(..),
@@ -2387,6 +2388,31 @@ stdlibOwnership entry roots stdlibRoot mods =
   let owned = stdlibOwnedMods entry roots stdlibRoot mods
   (contains (entryModIdOf mods) owned, owned)
 
+-- The files of the modules a program reads from outside its own project: the stdlib's
+-- and its dependencies'.  The entry, which the loader puts last, is the program's own
+-- wherever it lies.
+export
+foreignFiles : String ->
+  List String ->
+  String ->
+  List (String, String, List Decl) ->
+  <IO> OrdMap Unit
+foreignFiles entry roots stdlibRoot mods =
+  let imported = reverseL (drop 1 (reverseL mods))
+  let deps = match entryProjectRoot roots entry
+    Some projectRoot => readDeps projectRoot
+    None => []
+  let judged = stdlibJudged deps roots stdlibRoot (map dropPathTriple imported)
+  let outside =
+    omFromNames
+      (map (j => j.mjMod) (filter (j => j.mjTrusted || j.mjForeign) judged))
+      omEmpty
+  omFromNames
+    (map
+      ((_, path, _) => path)
+      (filter ((mid, _, _) => omHasKey mid outside) imported))
+    omEmpty
+
 -- The ownership of a graph whose entry is a scratch copy standing for [real]: the
 -- copy sits outside the stdlib root, so the loader's path test calls it a user
 -- module, and it is the stdlib's exactly when the file it stands for is.
@@ -3623,7 +3649,7 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "dirOf" false) (mem "baseOf" false) (mem "relativeBetween" false) (mem "stripMdk" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("fs") ((mem "errCode" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omFromPairs" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omFromPairs" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "bareDecl" false) (mem "UsePath" true) (mem "Loc" false) (mem "ModuleHome" true) (mem "ModuleId" true) (mem "moduleKey" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseResult" false) (mem "parseLocated" false) (mem "parseLocatedResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false))))
@@ -3631,7 +3657,7 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "FormFault" true) (mem "ImportTarget" true) (mem "PackageCtx" false) (mem "PackageError" true) (mem "PackageGraph" false) (mem "ShadowKind" true) (mem "ShadowOwner" true) (mem "Shadowed" true) (mem "Unnamed" true) (mem "Unread" true) (mem "GraphReading" false) (mem "contextOf" false) (mem "declaredContext" false) (mem "declaredNamesOf" false) (mem "entryDirOf" false) (mem "entryDirOfRoots" false) (mem "faultManifests" false) (mem "findManifestDir" false) (mem "inDependency" false) (mem "isName" false) (mem "judgePackageGraphBy" false) (mem "packageCacheRoot" false) (mem "readDepLines" false) (mem "readPackageName" false) (mem "resolveImport" false) (mem "rootName" false) (mem "rootOverrides" false) (mem "rootPackageDir" false) (mem "shadowedBy" false))))
 (DUse false (UseAlias ("string") "Str"))
-(DUse false (UseGroup ("list") ((mem "head" false) (mem "last" false) (mem "sortOn" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "head" false) (mem "last" false) (mem "sortOn" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "Opener" true) (mem "codePointText" false) (mem "controlsEscaped" false) (mem "manifestThere" false) (mem "readManifestAt" false))))
 (DUse false (UseGroup ("driver" "manifest_keys") ((mem "KeyFault" true) (mem "allowsInternalOf" false) (mem "keyFaultText" false) (mem "lintInternalOf" false) (mem "siteRootOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "reverseL" false) (mem "startsWith" false) (mem "endsWith" false) (mem "joinDot" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "sortUniqS" false) (mem "testFileSuffix" false))))
@@ -4114,6 +4140,8 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DFunDef false "stdlibJudged" ((PVar "deps") (PVar "roots") (PVar "stdlibRoot") (PVar "mods")) (EApp (EApp (EApp (EApp (EApp (EVar "judgedModsGo") (EVar "deps")) (EVar "roots")) (EVar "stdlibRoot")) (EListLit (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot")))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "mods"))))
 (DTypeSig true "stdlibOwnership" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String")))))))))
 (DFunDef false "stdlibOwnership" ((PVar "entry") (PVar "roots") (PVar "stdlibRoot") (PVar "mods")) (EBlock (DoLet false false (PVar "owned") (EApp (EApp (EApp (EApp (EVar "stdlibOwnedMods") (EVar "entry")) (EVar "roots")) (EVar "stdlibRoot")) (EVar "mods"))) (DoExpr (ETuple (EApp (EApp (EVar "contains") (EApp (EVar "entryModIdOf") (EVar "mods"))) (EVar "owned")) (EVar "owned")))))
+(DTypeSig true "foreignFiles" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))))
+(DFunDef false "foreignFiles" ((PVar "entry") (PVar "roots") (PVar "stdlibRoot") (PVar "mods")) (EBlock (DoLet false false (PVar "imported") (EApp (EVar "reverseL") (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EApp (EVar "reverseL") (EVar "mods"))))) (DoLet false false (PVar "deps") (EMatch (EApp (EApp (EVar "entryProjectRoot") (EVar "roots")) (EVar "entry")) (arm (PCon "Some" (PVar "projectRoot")) () (EApp (EVar "readDeps") (EVar "projectRoot"))) (arm (PCon "None") () (EListLit)))) (DoLet false false (PVar "judged") (EApp (EApp (EApp (EApp (EVar "stdlibJudged") (EVar "deps")) (EVar "roots")) (EVar "stdlibRoot")) (EApp (EApp (EVar "map") (EVar "dropPathTriple")) (EVar "imported")))) (DoLet false false (PVar "outside") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (ELam ((PVar "j")) (EFieldAccess (EVar "j") "mjMod"))) (EApp (EApp (EVar "filter") (ELam ((PVar "j")) (EBinOp "||" (EFieldAccess (EVar "j") "mjTrusted") (EFieldAccess (EVar "j") "mjForeign")))) (EVar "judged")))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (ELam ((PTuple PWild (PVar "path") PWild)) (EVar "path"))) (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "mid") PWild PWild)) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "outside")))) (EVar "imported")))) (EVar "omEmpty")))))
 (DTypeSig true "scratchOwnership" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String"))) (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String")))))))))
 (DFunDef false "scratchOwnership" (PWild (PCon "None") PWild (PVar "ownership")) (EVar "ownership"))
 (DFunDef false "scratchOwnership" ((PVar "stdlibRoot") (PCon "Some" (PVar "real")) (PVar "loaded") (PTuple (PVar "flat") (PVar "owned"))) (EBlock (DoLet false false (PVar "standsForStdlib") (EApp (EApp (EVar "startsWith") (EBinOp "++" (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot")) (ELit (LString "/")))) (EApp (EVar "canonicalOrSelf") (EVar "real")))) (DoExpr (EMatch (EApp (EVar "last") (EVar "loaded")) (arm (PCon "Some" (PTuple (PVar "entryId") PWild)) () (EIf (EVar "standsForStdlib") (ETuple (EVar "True") (EBinOp "::" (EVar "entryId") (EVar "owned"))) (ETuple (EVar "flat") (EVar "owned")))) (arm (PCon "None") () (ETuple (EVar "flat") (EVar "owned")))))))
@@ -4317,7 +4345,7 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "dirOf" false) (mem "baseOf" false) (mem "relativeBetween" false) (mem "stripMdk" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("fs") ((mem "errCode" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omFromPairs" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omFromPairs" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "bareDecl" false) (mem "UsePath" true) (mem "Loc" false) (mem "ModuleHome" true) (mem "ModuleId" true) (mem "moduleKey" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseResult" false) (mem "parseLocated" false) (mem "parseLocatedResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false))))
@@ -4325,7 +4353,7 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "FormFault" true) (mem "ImportTarget" true) (mem "PackageCtx" false) (mem "PackageError" true) (mem "PackageGraph" false) (mem "ShadowKind" true) (mem "ShadowOwner" true) (mem "Shadowed" true) (mem "Unnamed" true) (mem "Unread" true) (mem "GraphReading" false) (mem "contextOf" false) (mem "declaredContext" false) (mem "declaredNamesOf" false) (mem "entryDirOf" false) (mem "entryDirOfRoots" false) (mem "faultManifests" false) (mem "findManifestDir" false) (mem "inDependency" false) (mem "isName" false) (mem "judgePackageGraphBy" false) (mem "packageCacheRoot" false) (mem "readDepLines" false) (mem "readPackageName" false) (mem "resolveImport" false) (mem "rootName" false) (mem "rootOverrides" false) (mem "rootPackageDir" false) (mem "shadowedBy" false))))
 (DUse false (UseAlias ("string") "Str"))
-(DUse false (UseGroup ("list") ((mem "head" false) (mem "last" false) (mem "sortOn" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "head" false) (mem "last" false) (mem "sortOn" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "Opener" true) (mem "codePointText" false) (mem "controlsEscaped" false) (mem "manifestThere" false) (mem "readManifestAt" false))))
 (DUse false (UseGroup ("driver" "manifest_keys") ((mem "KeyFault" true) (mem "allowsInternalOf" false) (mem "keyFaultText" false) (mem "lintInternalOf" false) (mem "siteRootOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "reverseL" false) (mem "startsWith" false) (mem "endsWith" false) (mem "joinDot" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "sortUniqS" false) (mem "testFileSuffix" false))))
@@ -4808,6 +4836,8 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DFunDef false "stdlibJudged" ((PVar "deps") (PVar "roots") (PVar "stdlibRoot") (PVar "mods")) (EApp (EApp (EApp (EApp (EApp (EVar "judgedModsGo") (EVar "deps")) (EVar "roots")) (EVar "stdlibRoot")) (EListLit (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot")))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "mods"))))
 (DTypeSig true "stdlibOwnership" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String")))))))))
 (DFunDef false "stdlibOwnership" ((PVar "entry") (PVar "roots") (PVar "stdlibRoot") (PVar "mods")) (EBlock (DoLet false false (PVar "owned") (EApp (EApp (EApp (EApp (EVar "stdlibOwnedMods") (EVar "entry")) (EVar "roots")) (EVar "stdlibRoot")) (EVar "mods"))) (DoExpr (ETuple (EApp (EApp (EVar "contains") (EApp (EVar "entryModIdOf") (EVar "mods"))) (EVar "owned")) (EVar "owned")))))
+(DTypeSig true "foreignFiles" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))))
+(DFunDef false "foreignFiles" ((PVar "entry") (PVar "roots") (PVar "stdlibRoot") (PVar "mods")) (EBlock (DoLet false false (PVar "imported") (EApp (EVar "reverseL") (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EApp (EVar "reverseL") (EVar "mods"))))) (DoLet false false (PVar "deps") (EMatch (EApp (EApp (EVar "entryProjectRoot") (EVar "roots")) (EVar "entry")) (arm (PCon "Some" (PVar "projectRoot")) () (EApp (EVar "readDeps") (EVar "projectRoot"))) (arm (PCon "None") () (EListLit)))) (DoLet false false (PVar "judged") (EApp (EApp (EApp (EApp (EVar "stdlibJudged") (EVar "deps")) (EVar "roots")) (EVar "stdlibRoot")) (EApp (EApp (EMethodRef "map") (EVar "dropPathTriple")) (EVar "imported")))) (DoLet false false (PVar "outside") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (ELam ((PVar "j")) (EFieldAccess (EVar "j") "mjMod"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "j")) (EBinOp "||" (EFieldAccess (EVar "j") "mjTrusted") (EFieldAccess (EVar "j") "mjForeign")))) (EVar "judged")))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (ELam ((PTuple PWild (PVar "path") PWild)) (EVar "path"))) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "mid") PWild PWild)) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "outside")))) (EVar "imported")))) (EVar "omEmpty")))))
 (DTypeSig true "scratchOwnership" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String"))) (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String")))))))))
 (DFunDef false "scratchOwnership" (PWild (PCon "None") PWild (PVar "ownership")) (EVar "ownership"))
 (DFunDef false "scratchOwnership" ((PVar "stdlibRoot") (PCon "Some" (PVar "real")) (PVar "loaded") (PTuple (PVar "flat") (PVar "owned"))) (EBlock (DoLet false false (PVar "standsForStdlib") (EApp (EApp (EVar "startsWith") (EBinOp "++" (EApp (EVar "canonicalOrSelf") (EVar "stdlibRoot")) (ELit (LString "/")))) (EApp (EVar "canonicalOrSelf") (EVar "real")))) (DoExpr (EMatch (EApp (EVar "last") (EVar "loaded")) (arm (PCon "Some" (PTuple (PVar "entryId") PWild)) () (EIf (EVar "standsForStdlib") (ETuple (EVar "True") (EBinOp "::" (EVar "entryId") (EVar "owned"))) (ETuple (EDictApp "flat") (EVar "owned")))) (arm (PCon "None") () (ETuple (EDictApp "flat") (EVar "owned")))))))

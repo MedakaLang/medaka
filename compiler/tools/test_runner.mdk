@@ -17,7 +17,7 @@ import frontend.ast.{
   Decl(..), ExternDecl(..), Expr(..), Loc(..), noDeclLoc, noBinderId
 }
 import frontend.marker.{declRefs, localBoundNames}
-import frontend.resolve.{firstExprLoc}
+import frontend.ast_walk.{firstExprLoc}
 import eval.eval.{
   Value(..), EvalEnv(..), EnvFrame(..), eval, extendEnv, envFrameCells, force,
   ppValue

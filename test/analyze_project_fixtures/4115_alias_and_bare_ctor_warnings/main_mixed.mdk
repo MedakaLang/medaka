@@ -1,0 +1,34 @@
+-- `S.Foo`, `Shapes.Foo` and `Foo` are one constructor, so clauses may mix the
+-- spellings.  This module's own `Bar` is another, and `S.Bar` is not reached by it.
+--   total    nothing: `Foo` and `S.Foo` are one row
+--   twice    nothing, one level down
+--   gap      `Baz _ _`, by the first spelling the imports give it
+--   ownBar   `S.Bar`: bare `Bar` is this module's
+import shapes.*
+import shapes as S
+
+data U = Bar | Own
+
+total : S.T -> Int
+total (S.Foo n) = n
+total S.Bar = 0
+total (Baz { n, ... }) = n
+
+twice : S.T -> U -> Int
+twice (Foo n) _ = n
+twice S.Bar Bar = 0
+twice S.Bar Own = 1
+twice (S.Baz { inner = (Foo n), ... }) _ = n
+twice (Baz { inner = (S.Baz { ... } | S.Bar), ... }) _ = 2
+
+gap : S.T -> Int
+gap (Foo n) = n
+gap S.Bar = 0
+
+ownBar : U -> S.T -> Int
+ownBar Bar (Foo n) = n
+ownBar _ (S.Baz { ... }) = 1
+ownBar Own (S.Foo _) = 2
+
+aliasPun : Int -> S.T -> S.T
+aliasPun n inner = S.Baz { n, inner }

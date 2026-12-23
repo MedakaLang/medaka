@@ -1874,7 +1874,7 @@ parseRefusalRow dir root = withSpawn (underStaleRoot root "" [
   expectEqual [] (seedLines (lines err)),
   expectTrue
     (contains
-      "error: \{dir}/bad.mdk:2:0: expected a complete parenthesized expression"
+      "error: \{dir}/bad.mdk:1:5: expected a complete parenthesized expression"
       err),
 ]))
 
@@ -2151,7 +2151,7 @@ name = "app"
         ("app/p_test.mdk", testBodyImporting "broken.{bad}"),
       ]
       "app/p_test.mdk"
-      ["broken.mdk:4:0: expected a complete parenthesized expression"])
+      ["broken.mdk:3:7: expected a complete parenthesized expression"])
 
 -- The same import faults in a target that carries a doctest are refused by the
 -- same load gate, with the same text.

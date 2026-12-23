@@ -152,6 +152,13 @@ isDeep : (Int, Option ReqStep) -> Expectation
 isDeep (_, Some (ReqDeep _ _)) = pass
 isDeep _ = fail "the walk did not stop on a deep step"
 
+test "no branch of a walk is entered once a goal has spent its fuel" =
+  let seed = reqWalkSeed (ifaceOf "Seed") [intM]
+  let deep = firstStop seed (flatGoals 200)
+  match reqWalkEnter seed (ifaceOf "Other") [intM]
+    ReqStopped => isDeep deep
+    _ => fail "expected the walk to be stopped"
+
 test "the steps taken before the cut-off are the fuel the walk starts with" =
   let (steps, _) =
     firstStop (reqWalkSeed (ifaceOf "Seed") [intM]) (flatGoals 200)

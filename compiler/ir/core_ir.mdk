@@ -975,6 +975,7 @@ mapPatBinders _ _ (PRng lo hi incl) = PRng lo hi incl
 mapPatBinders f _ (POr ps) = POr (map (mapPatBinders f None) ps)
 mapPatBinders f _ (PRec name org fields rest) =
   PRec name org (map (mapRecFieldBinders f) fields) rest
+mapPatBinders f _ (PAnn p t) = PAnn (mapPatBinders f None p) t
 
 mapRecFieldBinders : BinderWalk -> RecPatField -> RecPatField
 mapRecFieldBinders (BinderWalk _ f) (RecPatField n l bid None) =

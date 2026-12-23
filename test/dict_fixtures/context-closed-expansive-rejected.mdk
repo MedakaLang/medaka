@@ -1,0 +1,7 @@
+-- §4.1 G2, HM-CORE §1 clause 4: with its context `r` would be a function of a dictionary,
+-- and each use would make another cell: `!r` would be 0 after the assignment.
+r : Eq Int => Ref Int
+r = Ref 0
+main =
+  r := 1
+  println !r

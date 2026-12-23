@@ -1,0 +1,5 @@
+public export data T =
+  | Foo Int
+  | Bar
+  | Baz { n : Int, inner : T }
+  deriving (Eq, Debug)

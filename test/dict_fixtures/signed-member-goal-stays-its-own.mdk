@@ -1,0 +1,20 @@
+-- `pair` declares `N a` and `N b`, so its goal `N (a, b)` is built from them where it
+-- stands.  `walk` is in the same recursive group and its type has `b` alone, so its
+-- context cannot mention `a`: `walk : N b => b -> Int -> String`.
+interface N a where
+  nn : a -> String
+impl N Int where
+  nn n = "\{n}"
+impl N Bool where
+  nn b = if b then "t" else "f"
+impl N (a, b) requires N a, N b where
+  nn (x, y) = "(" ++ nn x ++ "," ++ nn y ++ ")"
+impl N (a, a) requires N a where
+  nn (x, y) = "2(" ++ nn x ++ "," ++ nn y ++ ")"
+pair : (N a, N b) => a -> b -> Int -> String
+pair x y n = nn (x, y) ++ walk y (n - 1)
+walk y n = if n <= 0 then nn y else pair 7 y (n - 1)
+main =
+  println (walk True 0)
+  println (walk True 3)
+  println (pair 4 5 1)

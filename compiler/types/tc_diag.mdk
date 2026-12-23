@@ -15,6 +15,7 @@
 import support.diag_codes.{DiagCode(..)}
 import types.tc_mono.{headTyconMono, headTyconNameMono, monoUnboundIds}
 import types.tc_state.{wPush}
+import types.tc_env.{ceRowIface, malformedHeadReaches}
 import frontend.ast.{
   Ident(..),
   identOriginFold,
@@ -23,7 +24,9 @@ import frontend.ast.{
   orElseLoc,
   TabKey(..),
 }
-import types.repr.{IfaceRef(..), Mono(..), normalize, ppMono, tupleSpine}
+import types.repr.{
+  IfaceRef(..), Mono(..), ifaceLabelAmong, normalize, ppMono, tupleSpine
+}
 import types.tc_types.{
   GraphCtx(..),
   ModuleCtx(..),
@@ -107,6 +110,7 @@ recordTypeError mctx raw =
 -- (detected, suppressed as a duplicate).  It deliberately does NOT arm
 -- `typeErrorsSticky`: a short-circuit means an identical message is already in the
 -- channel, which armed it at its own push, and nothing clears it within the drive.
+-- A goal another report explains (`malformedImplAnswers`) is the same case.
 noteTypeErrorDetected : ModuleCtx -> Unit -> Unit
 noteTypeErrorDetected mctx _ =
   mctx.mcCells.errorsDetected := mctx.mcCells.errorsDetected.value + 1
@@ -441,10 +445,36 @@ noImplFoundMsgHinted mctx iface label args =
 -- exactly like the previous plain `pushTypeErrorOnceAt "T-NO-IMPL" …` call.
 export
 pushNoImplError : ModuleCtx -> IfaceRef -> Option Loc -> List Mono -> Unit
-pushNoImplError mctx iface = pushNoImplErrorAs mctx iface iface.irName
+pushNoImplError mctx iface loc args =
+  if malformedImplAnswers mctx iface args then
+    noteMalformedImplAnswer mctx loc
+  else
+    let rows = mctx.mcGraph.declEnvsRef.value.deIfaces.ceRows
+    let label = ifaceLabelAmong (map ceRowIface rows) iface
+    pushNoImplErrorAs mctx iface label loc args
+
+-- An impl whose head misapplies an alias is rejected where it is written, and a goal
+-- it may have been meant for is not reported a second time.
+export
+malformedImplAnswers : ModuleCtx -> IfaceRef -> List Mono -> Bool
+malformedImplAnswers mctx iface args =
+  malformedHeadReaches
+    mctx.mcGraph.declEnvsRef.value.deData.deAliases
+    mctx.mcCells.bodyImplEnvRef.value
+    iface
+    args
+
+-- Leaves the goal at [loc] unreported, for `malformedImplAnswers`.  Its span is kept,
+-- so the evidence hole it leaves is dropped beside the impl's own diagnostic too.
+export
+noteMalformedImplAnswer : ModuleCtx -> Option Loc -> Unit
+noteMalformedImplAnswer mctx loc =
+  noteTypeErrorDetected mctx ()
+  if isSome loc then
+    mctx.mcCells.explainedSpans :=
+      locKey loc :: mctx.mcCells.explainedSpans.value
 
 -- `pushNoImplError` with the interface written as `label` in the message.
-export
 pushNoImplErrorAs : ModuleCtx ->
   IfaceRef ->
   String ->

@@ -21,11 +21,8 @@ export
 libPick : Int
 libPick = sh (Q 1 True [])
 
--- DELIBERATELY NON-EXHAUSTIVE, and an ASSERTION rather than sloppiness -- the same
--- device `s6-1c-multimodule-overlap/lib.mdk` uses. An imported module's NON-allowlisted
--- warning is what lets the `run`/`build` rows fail: without it those rows could not
--- tell "the allowlisted code is surfaced" from "the whole `matchWarnings` channel is
--- surfaced". Never called from main, so it changes no value.
+-- Deliberately non-exhaustive: a program with an error reports its errors alone, so
+-- this module's `W-NONEXHAUSTIVE` must not appear beside the reject.
 export
 libHue : Colour -> Int
 libHue c = match c

@@ -58,6 +58,7 @@ collapsesTyvarsMsg : String -> Ty -> String
 constrainedApplicationText : Mono -> Mono -> List String -> String
 containerArgHint : Option String -> String -> String
 containerArgMsg : Option String -> String -> String
+contextOverExpansiveMsg : String -> Ty -> String
 contraRowMsg : List Atom -> List Atom -> List Atom -> String
 countTypeArguments : Int -> String
 cyclicSuperIfaceMsg : List String -> String
@@ -133,12 +134,14 @@ joinDomainMsg : List String -> String
 joinMismatchMsg : String -> String -> String
 kindDomainName : Kind -> String
 kindName : Kind -> String
+labelOriginPhrase : Atom -> String
 lambdaCallMeantHelp : String -> List String -> String
 lambdaWhereValueMsg : Option (List String) -> Int -> String -> String
 letRecNonFunctionMsg : String -> String
 locGoalKey : Option Loc -> String
 locKey : Option Loc -> String
 localCyclicValueMsg : String -> List String -> String
+mainContextMsg : Ty -> String
 methodBodyLaunderMsg : MethodBodyKind -> String -> String -> List Atom -> String
 methodBodySubject : MethodBodyKind -> String -> String -> String
 missingArgNames : List String
@@ -176,7 +179,6 @@ pinsTyvarMsg : String -> Ty -> List String -> String
 prependConflict : Option String -> List TcDiag -> List TcDiag
 prependDiagOpt : DiagCode -> Int -> Option String -> Option String -> List TcDiag -> List TcDiag
 prependIncomparable : Option String -> List TcDiag -> List TcDiag
-qualifiedIfaceLabel : IfaceRef -> String
 qualifierBinderTypeMsg : String -> String -> String
 quotedNames : List String -> String
 renderAtomsOrEmpty : List Atom -> String
@@ -195,6 +197,8 @@ rowText : String -> String
 sameSpellingHint : Mono -> Mono -> Option String
 shadowIfaceLabel : IfaceRef -> String
 shapeMismatchHint : Mono -> Mono -> Option String
+sharedLabelClause : String -> List Atom -> String -> List Atom -> String
+sharesLabelSpelling : Atom -> Atom -> Bool
 siblingSharedSigVarMsg : String -> String -> String -> String
 sigOverExpansiveMsg : String -> Ty -> Option String -> String
 sigTooGeneralMsg : String -> Ty -> String

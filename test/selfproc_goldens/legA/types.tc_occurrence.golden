@@ -13,7 +13,6 @@ bindingDeclaredAt : TcEnv -> String -> MethodTrackedInstantiation -> Option CDec
 binopDispatchMethod : String -> Option String
 binopMethod : String -> Option String
 calleeIsGeneralized : ModuleCtx -> String -> Option (List CSlot) -> List (Int, Mono) -> Bool
-constraintsHaveMethodLevel : List String -> List Constraint -> Bool
 ctorHeadShaped : String -> Bool
 declaredConstraintIds : ModuleCtx -> String -> List Int
 dropResolvedNumlits : ModuleCtx -> Unit
@@ -22,7 +21,7 @@ exactReturnRow : TcEnv -> String -> Scheme -> Option MethodSchemeRow
 firstDispatchIdx : List String -> Int -> List Ty -> Option Int
 firstMethodRow : List MethodSchemeRow -> MethodSchemeRow
 freshEvId : ModuleCtx -> Unit -> EvId
-hasMethodLevelConstraint : List String -> Ty -> Bool
+hasMethodLevelConstraint : Ty -> Bool
 hasPredicateSlots : String -> PredicateSlotIndex -> Bool
 indexWithSlot : Ref (Array (Option a)) -> Int -> Array (Option a)
 inferDeclaredDictAt : ModuleCtx -> String -> EvId -> CDeclared -> (Mono, List (Int, Mono)) -> Mono
@@ -49,7 +48,7 @@ isSyntacticValue : (Option Ident -> String -> Bool) -> Expr -> Bool
 mangledCtorShaped : Array Char -> Int -> Int -> Bool
 markNumlitOpTaint : ModuleCtx -> Mono -> Unit
 maybeStandaloneValueMono : TcEnv -> String -> Option Mono
-methodConstraintNameOf : List String -> IfaceMethod -> List String
+methodConstraintNameOf : IfaceMethod -> List String
 methodConstraintNames : List Decl -> List String
 methodConstraintNamesOfDecl : Decl -> List String
 methodOmittedVars : ModuleCtx -> String -> List (String, Mono)

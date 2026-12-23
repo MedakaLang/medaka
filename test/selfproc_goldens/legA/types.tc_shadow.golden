@@ -1,8 +1,9 @@
 admittedReceiverMono : ModuleCtx -> String -> List IfaceRef -> Mono -> Option Mono
 callArgVecsV : GraphCtx -> List (CSlot, List Mono) -> List (Int, Mono) -> List (List Mono)
+callSlotMono : List (Int, Mono) -> (CSlot, List Mono) -> Option Mono
+callSlotMonos : List (CSlot, List Mono) -> List (Int, Mono) -> List Mono
 checkAdmittedOccObl : ModuleCtx -> ImplEnv -> (String, Mono, Option Loc) -> Unit
 checkAdmittedOccObls : ModuleCtx -> Unit -> Unit
-constraintMonosOf : List Int -> List (Int, Mono) -> List Mono
 declaredConstraintFor : ModuleCtx -> String -> CDeclared
 declaredEffectsAt : GraphCtx -> MethodTrackedInstantiation -> Option CDeclared -> Option CDeclared
 declaredRowsAt : GraphCtx -> MethodTrackedInstantiation -> CDeclared -> CDeclared

@@ -280,6 +280,7 @@ emptyImplEnv = ImplEnv {
   ieHeadless = mregEmpty,
   ieByHead = mregEmpty,
   ieScope = ScopeAll,
+  ieMalformedHeads = False,
 }
 
 export
@@ -737,7 +738,8 @@ renderEvidenceBinder gctx (EvidenceBinderId sid ordinal) =
 export
 freshGraphRun : Unit -> GraphRun
 freshGraphRun _ = GraphRun {
-  tyvarCounter = Ref 0,
+  -- From 1: `CSlot.csId` 0 is a predicate over no type variable.
+  tyvarCounter = Ref 1,
   effvarCounter = Ref 0,
   ctorExistentialsRef = Ref Map.empty,
   patternAuthIdsRef = Ref Map.empty,
@@ -933,6 +935,7 @@ freshModuleCells seed mid = ModuleCells {
   ambiguitySitesRef = Ref omEmpty,
   ambiguityVarsRef = Ref Map.empty,
   errorsDetected = Ref 0,
+  explainedSpans = Ref [],
   occursCheckFailed = Ref False,
   currentLevel = Ref 0,
   markingRef = Ref None,

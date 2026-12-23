@@ -36,8 +36,9 @@ import types.tc_mono.{
 import types.tc_state.{currentScopeStore, renderEvidenceBinder}
 import types.tc_env.{oblIfaceKey, sameIfaceDecl, superLookup}
 import types.tc_decls_types.{fromAstTypeE}
-import types.tc_decls.{constraintIface, constraintIsMethodLevel}
+import types.tc_decls.{constraintIface}
 import frontend.ast.{
+  methodLevelConstraints,
   Constraint(..),
   Route(..),
   Super(..),
@@ -188,31 +189,22 @@ predicateSlotKnownArgs (PSArgsKnown args) = args
 
 export
 methodLevelPredicateSlots : ModuleCtx ->
-  List String ->
   Ty ->
   SigVars ->
   List (String, Mono) ->
   List PredicateSlot
-methodLevelPredicateSlots mctx typarams x0 sigVars tvMap = go x0
-  where
-    go (TyConstrained cs t) =
-      flatMap (methodLevelPredicateSlot mctx typarams sigVars tvMap) cs ++ go t
-    go (TyEffect _ _ t) = go t
-    go _ = []
+methodLevelPredicateSlots mctx mty sigVars tvMap =
+  map (methodLevelPredicateSlot mctx sigVars tvMap) (methodLevelConstraints mty)
 
 methodLevelPredicateSlot : ModuleCtx ->
-  List String ->
   SigVars ->
   List (String, Mono) ->
   Constraint ->
-  List PredicateSlot
-methodLevelPredicateSlot mctx typarams sigVars tvMap c
-  | not (constraintIsMethodLevel typarams c) = []
-  | otherwise = [
-    knownPredicateSlot
-      IfaceRef { irName = constraintIface c, irOrigin = c.constraintOrigin }
-      (map (fromAstTypeE mctx sigVars tvMap) c.constraintArgs),
-  ]
+  PredicateSlot
+methodLevelPredicateSlot mctx sigVars tvMap c =
+  knownPredicateSlot
+    IfaceRef { irName = constraintIface c, irOrigin = c.constraintOrigin }
+    (map (fromAstTypeE mctx sigVars tvMap) c.constraintArgs)
 
 -- The given that answers the goal [iface args] posed in [scope] (DICT-SEMANTICS §3, the
 -- assumption and superinterface rules): one in scope that states the whole predicate,
@@ -335,22 +327,16 @@ goalGivenAt gctx iface args scope = isSome (givenFor gctx iface args scope)
 -- The method's own `=>` context, given in the body's scope with its supers.
 export
 publishMethodPredGivens : ModuleCtx ->
-  List String ->
   Ty ->
   MethodBodyInstance ->
   ScopeId ->
   Unit
-publishMethodPredGivens mctx params mty inst scope =
+publishMethodPredGivens mctx mty inst scope =
   registerSlotPredGivens
     mctx.mcGraph
     scope
     0
-    (methodLevelPredicateSlots
-      mctx
-      params
-      mty
-      inst.mbiSigVars
-      inst.mbiNamedVars)
+    (methodLevelPredicateSlots mctx mty inst.mbiSigVars inst.mbiNamedVars)
 
 export
 givenAnswers : IfaceRef -> List Mono -> PredicateSlot -> Bool
