@@ -1,0 +1,554 @@
+-- Sibling test module for `compiler/ir/core_codec.mdk` ([P-TEST-SIBLING]).
+--
+-- Every type reachable from `CBind` and `CImplEntry`, with its constructors and
+-- fields.  Each constructor is built below and matched back field by field.
+--
+--   type (constructors)     constructor: fields                          covered
+--   CExpr (24)              CLit: lit; CVar: name, addr; CApp: head,        ✓
+--                           args, site; CLam: pats, body; CLet: rec, pat,
+--                           rhs, body; CLetGroup: binds, body; CMatch:
+--                           scrut, arms; CDecision: scrut, arms, tree; CIf:
+--                           cond, then, else; CBinPrim: op, l, r, tag, loc;
+--                           CUnOp: op, arg, tag, loc; CTuple, CList, CArray:
+--                           elems; CRecord: name, fields; CFieldAccess: arg,
+--                           label, record, ordinal; CRecordUpdate,
+--                           CVariantUpdate: name, base, fields; CRangeList,
+--                           CRangeArray: lo, hi, inclusive; CBlock: stmts;
+--                           CMethod: name, evidence; CDict: name, routes;
+--                           CStatic: expr
+--   MethodEvidence (1)      iface, arity, dispatch, prereqs, context        ✓
+--   CallSite (1)            mode, tail, loc                                 ✓
+--   CallMode (4)            CallExact; CallPartial: n; CallOver: n;         ✓
+--                           CallDynamic
+--   CField (1)              label, ordinal, expr                            ✓
+--   CArm (2)                CArm: pat, guards, body; CArmAlt: pat, guards,  ✓
+--                           owner
+--   CGuard (2)              CGBool: expr; CGBind: pat, expr                 ✓
+--   CTree (5)               CTFail: site; CTLeaf: arm; CTGuard: arm, fail;  ✓
+--                           CTSwitch: branches, default; CTDrop: rest
+--   FailSite (3)            NoArm: loc; LetRefuted: loc; VariantMiss: loc,  ✓
+--                           ctor
+--   CTBranch (1)            head, tree                                      ✓
+--   CHead (6)               HCon: name, arity; HTuple: arity; HCons; HNil;  ✓
+--                           HUnit; HLit: lit
+--   CStmt (3)               CSExpr: expr; CSLet: rec, pat, expr; CSAssign:  ✓
+--                           name, expr
+--   CBind (1)               name, clauses, loc, binder id                   ✓
+--   CClause (1)             pats, body                                      ✓
+--   CImplEntry (1)          method, score, arity, body                      ✓
+--   CImplBody (2)           CImplTagged: tag, key, iface, sym, positions,   ✓
+--                           pats, body; CImplDefault: iface, tag, key, sym,
+--                           positions, pats, body
+--   ImplSym (1)             tag, iface, key                                 ✓
+--   Lit (9)                 LInt, LFloat, LU64 (hi, lo), LI64 (hi, lo),     ✓
+--                           LString, LChar, LByte, LBool, LUnit
+--   Loc (1)                 file, line, col, end line, end col              ✓
+--   BinderId (1)            module, ordinal                                 ✓
+--   Addr (2)                ALocal: frame, slot; AGlobal                    ✓
+--   Route (6)               RNone; RKey: key, requires, supers; RDict,      ✓
+--                           RDictFwd, RScalar: name; RProj: route, path
+--   Pat (12)                PVar: name, loc, id; PWild; PLit; PCon: name,   ✓
+--                           origin, args; PCons; PTuple; PList; PAs: name,
+--                           loc, id, pat; POr; PRng: lo, hi, inclusive;
+--                           PRec: name, origin, fields, rest; PAnn: pat, ty
+--   RecPatField (1)         name, loc, id, sub-pattern                      ✓
+--   TyConOrigin (3)         OriginUnresolved; OriginBuiltin; OriginModule   ✓
+--   Ty (11)                 TyCon: name, loc, origin; TyVar; TyApp; TyFun;  ✓
+--                           TyTuple; TyEffect: atoms, vars, ty;
+--                           TyConstrained: constraints, ty; TyNamed: name,
+--                           ty, atom; TyQual: ty, terms, loc; TyRow: atoms,
+--                           vars, loc; TyAuth: terms, loc
+--   Constraint (1)          head, args, origin, loc                         ✓
+--   EffAtomTy (1)           label, origin, param, loc, pattern              ✓
+--   EffParamTy (5)          EPTop; EPLit; EPName; EPSet; EPProduct          ✓
+--
+-- `Ty` and the four types under it are reachable only through `PAnn`.
+
+import test.{Expectation, expectAll, expectTrue, expectEqual}
+import frontend.ast.{
+  Lit(..),
+  Loc(..),
+  TyConOrigin(..),
+  Ty(..),
+  Constraint(..),
+  EffAtomTy(..),
+  EffParamTy(..),
+  Route(..),
+  BinderId(..),
+  Addr(..),
+  Pat(..),
+  RecPatField(..),
+  noBinderId,
+  noDeclLoc,
+}
+import ir.core_ir.{
+  CExpr(..),
+  MethodEvidence(..),
+  CallMode(..),
+  CallSite(..),
+  CField(..),
+  CArm(..),
+  CGuard(..),
+  CTree(..),
+  FailSite(..),
+  CTBranch(..),
+  CHead(..),
+  CStmt(..),
+  CBind(..),
+  CClause(..),
+  CImplEntry(..),
+  CImplBody(..),
+  ImplSym(..),
+}
+import ir.core_codec.{encodeBodies, decodeBodies}
+
+-- ── helpers ─────────────────────────────────────────────────────────────────
+
+-- [binds] and [entries] through the codec, or `None` when decoding fails or the
+-- decoded value encodes to other text.
+round : List CBind -> List CImplEntry -> Option (List CBind, List CImplEntry)
+round binds entries =
+  let text = encodeBodies binds entries
+  match decodeBodies text
+    Ok (binds2, entries2) =>
+      if encodeBodies binds2 entries2 == text then
+        Some (binds2, entries2)
+      else
+        None
+    Err _ => None
+
+roundExpr : CExpr -> Option CExpr
+roundExpr e = match round [CBind "f" [CClause [] e] noDeclLoc noBinderId] []
+  Some ([CBind "f" [CClause [] e2] _ _], []) => Some e2
+  _ => None
+
+roundPat : Pat -> Option Pat
+roundPat p = match roundExpr (CLam [p] unit)
+  Some (CLam [p2] _) => Some p2
+  _ => None
+
+unit : CExpr
+unit = CLit LUnit
+
+var : String -> CExpr
+var x = CVar x AGlobal
+
+loc : Loc
+loc = Loc "dir/a b.mdk" 3 4 5 6
+
+bid : BinderId
+bid = BinderId "mod.sub" 17
+
+floatBits : Float -> List Int
+floatBits f = toList (floatToBytes64 f)
+
+-- A string holding a space, a newline, a colon, a quote, a backslash, a NUL,
+-- digits that read as a length, and two-, three- and four-byte characters.
+awkward : String
+awkward = "a b\n:\"\\ 12:é€😀 \t" ++ optionOr "" (map charToStr (charFromCode 0))
+
+litText : Lit -> String
+litText (LInt n) = "LInt \{intToString n}"
+litText (LFloat f) = "LFloat \{debug (floatBits f)}"
+litText (LU64 hi lo) = "LU64 \{intToString hi} \{intToString lo}"
+litText (LI64 hi lo) = "LI64 \{intToString hi} \{intToString lo}"
+litText (LString v) = "LString \{debug v}"
+litText (LChar v) = "LChar \{debug v}"
+litText (LByte n) = "LByte \{intToString n}"
+litText (LBool v) = "LBool \{debug v}"
+litText LUnit = "LUnit"
+
+litRoundTrips : Lit -> Expectation
+litRoundTrips l = expectEqual (Some (litText l)) (match roundExpr (CLit l)
+  Some (CLit decoded) => Some (litText decoded)
+  _ => None)
+
+floatOfBytes : Array Int -> Float
+floatOfBytes bs = bytesToFloat64 bs 0
+
+-- ── leaves ──────────────────────────────────────────────────────────────────
+
+test "integer literals round-trip, the Int bounds included" =
+  expectAll
+    (map
+      (n => litRoundTrips (LInt n))
+      [0, 1, -1, 9, 10, -10, 123456789, intMaxBound, intMinBound])
+
+test "float literals round-trip bit for bit" =
+  expectAll
+    (map
+      (f => litRoundTrips (LFloat f))
+      [
+        0.0,
+        0.1,
+        -2.5,
+        1e+308,
+        5e-324,
+        floatOfBytes [|128, 0, 0, 0, 0, 0, 0, 0|],
+        floatOfBytes [|127, 240, 0, 0, 0, 0, 0, 0|],
+        floatOfBytes [|127, 248, 0, 0, 0, 0, 0, 1|],
+        floatOfBytes [|255, 248, 0, 0, 0, 0, 0, 2|],
+        floatOfBytes [|255, 255, 255, 255, 255, 255, 255, 255|],
+      ])
+
+test "the other literals round-trip" =
+  expectAll
+    (map
+      (l => litRoundTrips l)
+      [
+        LU64 4294967295 0,
+        LU64 1 4294967295,
+        LI64 2147483648 7,
+        LString "",
+        LString awkward,
+        LChar "é",
+        LChar ":",
+        LByte 0,
+        LByte 255,
+        LBool True,
+        LBool False,
+        LUnit,
+      ])
+
+test "addresses, binder ids and locations keep every field" = expectAll [
+  expectTrue (match roundExpr (CVar awkward (ALocal 2 9))
+    Some (CVar name (ALocal 2 9)) => name == awkward
+    _ => False),
+  expectTrue (match roundExpr (var "g")
+    Some (CVar "g" AGlobal) => True
+    _ => False),
+  expectTrue (match roundPat (PVar "x" loc bid)
+    Some (PVar "x" (Loc "dir/a b.mdk" 3 4 5 6) (BinderId "mod.sub" 17)) => True
+    _ => False),
+  expectTrue (match roundPat (PVar "y" noDeclLoc noBinderId)
+    Some (PVar "y" (Loc "" 1 0 1 0) (BinderId "" n)) => n == -1
+    _ => False),
+]
+
+test "every route form, nested" =
+  let route =
+    RKey
+      "k|List"
+      [RDict "$dict_a", RProj (RKey "j" [] [RNone]) [0, -1, 2]]
+      [RDictFwd "fwd", RScalar "Int"]
+  expectTrue (match roundExpr (CDict "d" [route, RNone, RProj RNone []])
+    Some (CDict "d" [RKey "k|List" [RDict "$dict_a", RProj (RKey "j" [] [RNone]) [0, n, 2]] [RDictFwd "fwd", RScalar "Int"], RNone, RProj RNone []]) =>
+      n == -1
+    _ => False)
+
+test "method evidence keeps all five fields" =
+  let ev = MethodEvidence {
+    meIface = "core::Num",
+    meArity = 2,
+    meDispatch = RDict "a",
+    mePrereqs = [RDict "b", RNone],
+    meContext = [RDict "c"],
+  }
+  expectTrue (match roundExpr (CMethod "add" ev)
+    Some (CMethod "add" (MethodEvidence "core::Num" 2 (RDict "a") [RDict "b", RNone] [RDict "c"])) =>
+      True
+    _ => False)
+
+-- ── patterns and types ──────────────────────────────────────────────────────
+
+test "every pattern form" = expectAll [
+  expectTrue (match roundPat PWild
+    Some PWild => True
+    _ => False),
+  expectTrue (match roundPat (PLit (LString "s t"))
+    Some (PLit (LString "s t")) => True
+    _ => False),
+  expectTrue (match roundPat (PCon "Just" (OriginModule "core") [PWild])
+    Some (PCon "Just" (OriginModule "core") [PWild]) => True
+    _ => False),
+  expectTrue (match roundPat (PCon "T" OriginBuiltin [])
+    Some (PCon "T" OriginBuiltin []) => True
+    _ => False),
+  expectTrue (match roundPat (PCons PWild (PList []))
+    Some (PCons PWild (PList [])) => True
+    _ => False),
+  expectTrue (match roundPat (PTuple [PWild, PList [PWild]])
+    Some (PTuple [PWild, PList [PWild]]) => True
+    _ => False),
+  expectTrue (match roundPat (PAs "all" loc bid PWild)
+    Some (PAs "all" (Loc "dir/a b.mdk" 3 4 5 6) (BinderId "mod.sub" 17) PWild) =>
+      True
+    _ => False),
+  expectTrue (match roundPat (POr [PLit (LInt 1), PLit (LInt (-2))])
+    Some (POr [PLit (LInt 1), PLit (LInt n)]) => n == -2
+    _ => False),
+  expectTrue (match roundPat (PRng (LChar "a") (LChar "z") True)
+    Some (PRng (LChar "a") (LChar "z") True) => True
+    _ => False),
+  expectTrue (match roundPat (PRng (LInt 0) (LInt 9) False)
+    Some (PRng (LInt 0) (LInt 9) False) => True
+    _ => False),
+]
+
+test "record patterns keep origin, ids, sub-patterns and the rest flag" =
+  let pat =
+    PRec
+      "R"
+      OriginUnresolved
+      [
+        RecPatField "a" loc bid None,
+        RecPatField "b" noDeclLoc noBinderId (Some PWild),
+      ]
+      True
+  expectTrue (match roundPat pat
+    Some (PRec "R" OriginUnresolved [RecPatField "a" (Loc "dir/a b.mdk" 3 4 5 6) (BinderId "mod.sub" 17) None, RecPatField "b" (Loc "" 1 0 1 0) (BinderId "" n) (Some PWild)] True) =>
+      n == -1
+    _ => False)
+
+atom : EffAtomTy
+atom = EffAtomTy {
+  eatLabel = "FileRead",
+  eatOrigin = OriginModule "fs",
+  eatParam = EPProduct [("host", EPLit "a.com/*"), ("port", EPTop)],
+  eatLoc = Some loc,
+  eatPattern = True,
+}
+
+test "every type form under an annotated pattern" =
+  let con = TyCon {
+    tyConName = "Int",
+    tyConLoc = Some loc,
+    tyConOrigin = OriginBuiltin,
+  }
+  let bare = TyCon {
+    tyConName = "T",
+    tyConLoc = None,
+    tyConOrigin = OriginModule "m",
+  }
+  let constraint = Constraint {
+    constraintHead = "Eq",
+    constraintArgs = [TyVar "a"],
+    constraintOrigin = OriginModule "core",
+    constraintLoc = Some loc,
+  }
+  let terms = [EPTop, EPName "p", EPSet ["x", "y"]]
+  let ty =
+    TyFun
+      (TyNamed "path" (TyApp con bare) (Some atom))
+      (TyConstrained
+        [constraint]
+        (TyEffect
+          [atom]
+          ["e"]
+          (TyTuple [
+            TyQual (TyVar "a") terms (Some loc),
+            TyRow [] ["r", "s"] None,
+            TyAuth [EPLit ""] (Some noDeclLoc),
+            TyNamed "n" (TyVar "b") None,
+          ])))
+  expectTrue (match roundPat (PAnn PWild ty)
+    Some (PAnn PWild (TyFun (TyNamed "path" (TyApp (TyCon "Int" (Some (Loc "dir/a b.mdk" 3 4 5 6)) OriginBuiltin) (TyCon "T" None (OriginModule "m"))) (Some (EffAtomTy "FileRead" (OriginModule "fs") (EPProduct [("host", EPLit "a.com/*"), ("port", EPTop)]) (Some (Loc "dir/a b.mdk" 3 4 5 6)) True))) (TyConstrained [Constraint "Eq" [TyVar "a"] (OriginModule "core") (Some (Loc "dir/a b.mdk" 3 4 5 6))] (TyEffect [EffAtomTy "FileRead" _ _ _ True] ["e"] (TyTuple [TyQual (TyVar "a") [EPTop, EPName "p", EPSet ["x", "y"]] (Some (Loc "dir/a b.mdk" 3 4 5 6)), TyRow [] ["r", "s"] None, TyAuth [EPLit ""] (Some (Loc "" 1 0 1 0)), TyNamed "n" (TyVar "b") None]))))) =>
+      True
+    _ => False)
+
+-- ── expressions ─────────────────────────────────────────────────────────────
+
+test "applications keep every call mode, the tail flag and the site" =
+  let app mode tail = CApp (var "f") [var "x", var "y"] (CallSite mode tail loc)
+  expectAll [
+    expectTrue (match roundExpr (app CallExact True)
+      Some (CApp (CVar "f" AGlobal) [CVar "x" _, CVar "y" _] (CallSite CallExact True (Loc "dir/a b.mdk" 3 4 5 6))) =>
+        True
+      _ => False),
+    expectTrue (match roundExpr (app (CallPartial 2) False)
+      Some (CApp _ _ (CallSite (CallPartial 2) False _)) => True
+      _ => False),
+    expectTrue (match roundExpr (app (CallOver 3) True)
+      Some (CApp _ _ (CallSite (CallOver 3) True _)) => True
+      _ => False),
+    expectTrue (match roundExpr (app CallDynamic False)
+      Some (CApp _ _ (CallSite CallDynamic False _)) => True
+      _ => False),
+  ]
+
+test "lambdas, lets, groups, conditionals and operators" =
+  let inner =
+    CBind "g" [CClause [PWild] (var "a"), CClause [] (var "b")] loc bid
+  expectAll [
+    expectTrue (match roundExpr (CLam [PWild, PWild] (var "b"))
+      Some (CLam [PWild, PWild] (CVar "b" _)) => True
+      _ => False),
+    expectTrue (match roundExpr (CLet True PWild (var "r") (var "b"))
+      Some (CLet True PWild (CVar "r" _) (CVar "b" _)) => True
+      _ => False),
+    expectTrue (match roundExpr (CLetGroup [inner] (var "c"))
+      Some (CLetGroup [CBind "g" [CClause [PWild] (CVar "a" _), CClause [] (CVar "b" _)] (Loc "dir/a b.mdk" 3 4 5 6) (BinderId "mod.sub" 17)] (CVar "c" _)) =>
+        True
+      _ => False),
+    expectTrue (match roundExpr (CIf (var "c") (var "t") (var "e"))
+      Some (CIf (CVar "c" _) (CVar "t" _) (CVar "e" _)) => True
+      _ => False),
+    expectTrue (match roundExpr (CBinPrim "+" (var "l") (var "r") "U8" loc)
+      Some (CBinPrim "+" (CVar "l" _) (CVar "r" _) "U8" (Loc "dir/a b.mdk" 3 4 5 6)) =>
+        True
+      _ => False),
+    expectTrue (match roundExpr (CUnOp "-" (var "x") "" loc)
+      Some (CUnOp "-" (CVar "x" _) "" (Loc "dir/a b.mdk" 3 4 5 6)) => True
+      _ => False),
+    expectTrue (match roundExpr (CStatic (CList [unit]))
+      Some (CStatic (CList [CLit LUnit])) => True
+      _ => False),
+  ]
+
+test "data, record, array, range and block forms" =
+  let fields = [CField "a" 0 (var "x"), CField "b" (-1) (var "y")]
+  let stmts = [
+    CSExpr (var "e"),
+    CSLet True PWild (var "v"),
+    CSLet False PWild (var "w"),
+    CSAssign "r" (var "z"),
+  ]
+  expectAll [
+    expectTrue (match roundExpr (CTuple [unit, var "a"])
+      Some (CTuple [CLit LUnit, CVar "a" _]) => True
+      _ => False),
+    expectTrue (match roundExpr (CList [])
+      Some (CList []) => True
+      _ => False),
+    expectTrue (match roundExpr (CArray [var "a"])
+      Some (CArray [CVar "a" _]) => True
+      _ => False),
+    expectTrue (match roundExpr (CRecord "R" fields)
+      Some (CRecord "R" [CField "a" 0 (CVar "x" _), CField "b" n (CVar "y" _)]) =>
+        n == -1
+      _ => False),
+    expectTrue (match roundExpr (CFieldAccess (var "r") "lbl" "Rec" 3)
+      Some (CFieldAccess (CVar "r" _) "lbl" "Rec" 3) => True
+      _ => False),
+    expectTrue (match roundExpr (CRecordUpdate "R" (var "base") fields)
+      Some (CRecordUpdate "R" (CVar "base" _) [CField "a" 0 _, _]) => True
+      _ => False),
+    expectTrue (match roundExpr (CVariantUpdate "Con" (var "base") fields)
+      Some (CVariantUpdate "Con" (CVar "base" _) [_, CField "b" n _]) => n == -1
+      _ => False),
+    expectTrue (match roundExpr (CRangeList (var "l") (var "h") True)
+      Some (CRangeList (CVar "l" _) (CVar "h" _) True) => True
+      _ => False),
+    expectTrue (match roundExpr (CRangeArray (var "l") (var "h") False)
+      Some (CRangeArray (CVar "l" _) (CVar "h" _) False) => True
+      _ => False),
+    expectTrue (match roundExpr (CBlock stmts)
+      Some (CBlock [CSExpr (CVar "e" _), CSLet True PWild (CVar "v" _), CSLet False PWild (CVar "w" _), CSAssign "r" (CVar "z" _)]) =>
+        True
+      _ => False),
+  ]
+
+test "matches, arms, guards and every decision-tree node" =
+  let arms = [
+    CArm PWild [CGBool (var "c"), CGBind PWild (var "s")] (var "b"),
+    CArmAlt PWild [] 0,
+  ]
+  let branches = [
+    CTBranch (HCon "C" 2) (CTLeaf 1),
+    CTBranch (HTuple 3) (CTGuard 4 (CTFail (NoArm loc))),
+    CTBranch HCons (CTFail (LetRefuted loc)),
+    CTBranch HNil (CTFail (VariantMiss noDeclLoc "Con")),
+    CTBranch HUnit (CTDrop (CTLeaf 0)),
+    CTBranch (HLit (LString "k")) (CTLeaf 5),
+  ]
+  let tree = CTSwitch branches (CTSwitch [] (CTLeaf 6))
+  expectAll [
+    expectTrue (match roundExpr (CMatch (var "s") arms)
+      Some (CMatch (CVar "s" _) [CArm PWild [CGBool (CVar "c" _), CGBind PWild (CVar "s" _)] (CVar "b" _), CArmAlt PWild [] 0]) =>
+        True
+      _ => False),
+    expectTrue (match roundExpr (CDecision (var "s") [] tree)
+      Some (CDecision (CVar "s" _) [] (CTSwitch [CTBranch (HCon "C" 2) (CTLeaf 1), CTBranch (HTuple 3) (CTGuard 4 (CTFail (NoArm (Loc "dir/a b.mdk" 3 4 5 6)))), CTBranch HCons (CTFail (LetRefuted (Loc "dir/a b.mdk" 3 4 5 6))), CTBranch HNil (CTFail (VariantMiss (Loc "" 1 0 1 0) "Con")), CTBranch HUnit (CTDrop (CTLeaf 0)), CTBranch (HLit (LString "k")) (CTLeaf 5)] (CTSwitch [] (CTLeaf 6)))) =>
+        True
+      _ => False),
+  ]
+
+test "impl entries, both bodies, and several binds" =
+  let sym = ImplSym "tg" "if" "ky"
+  let tagged =
+    CImplEntry
+      "show"
+      3
+      1
+      (CImplTagged "List" "key|1" "core::Show" sym [0, 2] [PWild] (var "a"))
+  let inherited =
+    CImplEntry
+      "neq"
+      (-1)
+      2
+      (CImplDefault "core::Eq" "Int" "key|2" (ImplSym "" "" "") [] [] (var "b"))
+  let binds = [
+    CBind "one" [] loc bid,
+    CBind "two" [CClause [] unit] noDeclLoc noBinderId,
+  ]
+  expectTrue (match round binds [tagged, inherited]
+    Some ([CBind "one" [] (Loc "dir/a b.mdk" 3 4 5 6) (BinderId "mod.sub" 17), CBind "two" [CClause [] (CLit LUnit)] _ (BinderId "" none)], [CImplEntry "show" 3 1 (CImplTagged "List" "key|1" "core::Show" (ImplSym "tg" "if" "ky") [0, 2] [PWild] (CVar "a" _)), CImplEntry "neq" score 2 (CImplDefault "core::Eq" "Int" "key|2" (ImplSym "" "" "") [] [] (CVar "b" _))]) =>
+      none == -1 && score == -1
+    _ => False)
+
+-- ── format and refusals ─────────────────────────────────────────────────────
+
+test "the empty program is the version, an empty table and two empty lists" =
+  expectEqual "mdkcore1 0 0 0 0" (encodeBodies [] [])
+
+test "a repeated string is written once" =
+  let text =
+    encodeBodies [CBind "dup" [CClause [] (var "dup")] noDeclLoc noBinderId] []
+  expectEqual "mdkcore1 2 3:dup 0: 1 0 1 0 1 0 1 1 1 0 1 0 1 -1 0 0" text
+
+isRefused : String -> Bool
+isRefused text = match decodeBodies text
+  Err _ => True
+  Ok _ => False
+
+-- The text is in the pair so a failure names it.
+refused : String -> Expectation
+refused text = expectEqual (text, True) (text, isRefused text)
+
+test "malformed text is refused" =
+  expectAll
+    (map
+      (t => refused t)
+      [
+        "",
+        "m",
+        "mdkcore",
+        "mdkcore2 0 0 0 0",
+        "mdkcore10 0 0 0 0",
+        "mdkcore1",
+        "mdkcore1 0 0 0",
+        "mdkcore1 0 0 0 0 ",
+        "mdkcore1 0 0 0 0 0",
+        "mdkcore1 0 0 0 1",
+        "mdkcore1 0  0 0 0",
+        "mdkcore1 0 x 0 0",
+        "mdkcore1 0 - 0 0",
+        "mdkcore1 0 -1 0 0",
+        "mdkcore1 999999999 0 0 0",
+        "mdkcore1 0 99999999999999999999 0 0",
+        "mdkcore1 1 50:ab 0 0 0",
+        "mdkcore1 1 -1: 0 0 0",
+        "mdkcore1 1 1:é 0 0 0",
+        "mdkcore1 1 2 ab 0 0 0",
+        -- a CExpr tag, and a string index, that name nothing
+        "mdkcore1 1 0: 1 0 1 0 99 0 1 0 1 0 0 -1 0 0",
+        "mdkcore1 1 0: 1 7 1 0 0 8 0 1 0 1 0 0 -1 0 0",
+      ])
+
+-- Every proper prefix, cut at each codepoint of a text that holds every width
+-- of character.
+properPrefixes : String -> List String
+properPrefixes text =
+  let chars = stringToChars text
+  let prefix n = stringFromChars (arrayMakeWith n (i => arrayGetUnsafe i chars))
+  map prefix [0..arrayLength chars - 1]
+
+test "every truncation of a text is refused" =
+  let text =
+    encodeBodies
+      [CBind awkward [CClause [PWild] (CLit (LString awkward))] loc bid]
+      []
+  expectAll [
+    expectEqual (text, False) (text, isRefused text),
+    expectEqual [] (filter (p => not (isRefused p)) (properPrefixes text)),
+  ]

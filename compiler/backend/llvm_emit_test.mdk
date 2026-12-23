@@ -1,0 +1,220 @@
+-- Sibling test module for `compiler/backend/llvm_emit.mdk` ([P-TEST-SIBLING]):
+-- the codec of what the emitter learned of a unit (`UnitFacts`).
+
+import test.{expectAll, expectTrue, expectEqual}
+import backend.llvm_symbols.{CallConvention(..), LlvmParam(..), Prototype(..)}
+import ir.core_ir.{CExpr(..), CImplEntry(..), CImplBody(..), ImplSym(..)}
+import frontend.ast.{Lit(..), Pat(..)}
+import support.ordmap.{omEmpty, omFromPairs, omKeys, omLookup}
+import backend.llvm_emit.{
+  UnitFacts(..),
+  LTy(..),
+  FnSig(..),
+  ForeignFn(..),
+  RawKind(..),
+  RawWorker(..),
+  noUnitFacts,
+  encodeUnitFacts,
+  decodeUnitFacts,
+}
+
+-- [facts] through the codec, or `None` when decoding fails or the decoded value
+-- encodes to other text.
+round : UnitFacts -> Option UnitFacts
+round facts =
+  let text = encodeUnitFacts facts
+  match decodeUnitFacts text
+    Ok back => if encodeUnitFacts back == text then Some back else None
+    Err _ => None
+
+everyTy : List LTy
+everyTy = [
+  LTInt,
+  LTFloat,
+  LTBool,
+  LTCon,
+  LTClosure,
+  LTStr,
+  LTUnit,
+  LTChar,
+  LTUnknown,
+  LTNum,
+  LTFloatU,
+  LTU64,
+  LTI64,
+  LTU64U,
+  LTU32U,
+  LTI32U,
+]
+
+tyName : LTy -> String
+tyName LTInt = "Int"
+tyName LTFloat = "Float"
+tyName LTBool = "Bool"
+tyName LTCon = "Con"
+tyName LTClosure = "Closure"
+tyName LTStr = "Str"
+tyName LTUnit = "Unit"
+tyName LTChar = "Char"
+tyName LTUnknown = "Unknown"
+tyName LTNum = "Num"
+tyName LTFloatU = "FloatU"
+tyName LTU64 = "U64"
+tyName LTI64 = "I64"
+tyName LTU64U = "U64U"
+tyName LTU32U = "U32U"
+tyName LTI32U = "I32U"
+
+kindName : RawKind -> String
+kindName RawWord = "w"
+kindName RawU64 = "u64"
+kindName RawU32 = "u32"
+kindName RawI32 = "i32"
+
+fnText : ForeignFn -> String
+fnText (ForeignFn arity (FnSig params ret) raw float floatClosure) =
+  let rawText = match raw
+    None => "-"
+    Some (RawWorker n kinds result) =>
+      "\{intToString n} \{debug (map kindName kinds)} \{kindName result}"
+  "\{intToString arity} \{debug (map tyName params)} \{tyName ret} [\{rawText}] \{debug float} \{debug floatClosure}"
+
+test "functions keep every field, type and raw kind, keys in order" =
+  let full =
+    ForeignFn
+      16
+      (FnSig everyTy LTI32U)
+      (Some (RawWorker 4 [RawWord, RawU64, RawU32, RawI32] RawU64))
+      (Some (2, [0, 1]))
+      True
+  let bare = ForeignFn 0 (FnSig [] LTInt) None None False
+  let empties =
+    ForeignFn
+      1
+      (FnSig [LTNum] LTStr)
+      (Some (RawWorker 0 [] RawI32))
+      (Some (0, []))
+      False
+  let facts = { noUnitFacts |
+    ufFunctions =
+      omFromPairs [("z", full), ("a", bare), ("m.n$0", empties)] omEmpty,
+  }
+  match round facts
+    Some back => expectAll [
+      expectEqual ["a", "m.n$0", "z"] (omKeys back.ufFunctions),
+      expectEqual
+        (Some (fnText full))
+        (map fnText (omLookup "z" back.ufFunctions)),
+      expectEqual
+        (Some (fnText bare))
+        (map fnText (omLookup "a" back.ufFunctions)),
+      expectEqual
+        (Some (fnText empties))
+        (map fnText (omLookup "m.n$0" back.ufFunctions)),
+    ]
+    None => expectTrue False
+
+valueText : (LTy, Option LTy) -> String
+valueText (init, stamp) = "\{tyName init} \{debug (map tyName stamp)}"
+
+test "values keep the initialiser type and both arms of the stamp" =
+  let facts = { noUnitFacts |
+    ufValues =
+      omFromPairs [("v", (LTU64, Some LTI64)), ("u", (LTCon, None))] omEmpty,
+  }
+  match round facts
+    Some back => expectAll [
+      expectEqual ["u", "v"] (omKeys back.ufValues),
+      expectEqual
+        (Some (valueText (LTU64, Some LTI64)))
+        (map valueText (omLookup "v" back.ufValues)),
+      expectEqual
+        (Some (valueText (LTCon, None)))
+        (map valueText (omLookup "u" back.ufValues)),
+    ]
+    None => expectTrue False
+
+test "both prototypes and every calling convention" =
+  let func convention =
+    FuncProto
+      convention
+      "i64"
+      [LlvmParam "i64" "%a b", LlvmParam "ptr" ""]
+      " noinline"
+  let rows = [
+    ("c", func CCall),
+    ("t", func TailCC),
+    ("f", func FastCC),
+    ("d", DataProto "[2 x i64]"),
+    ("e", FuncProto CCall "void" [] ""),
+  ]
+  match round { noUnitFacts | ufSymbols = omFromPairs rows omEmpty }
+    Some back =>
+      expectAll
+        (expectEqual ["c", "d", "e", "f", "t"] (omKeys back.ufSymbols)
+          :: map
+            ((name, proto) =>
+              expectEqual (Some proto) (omLookup name back.ufSymbols))
+            rows)
+    None => expectTrue False
+
+test "impl heads and the initialiser order are kept" =
+  let sym = ImplSym "tg" "if" "ky"
+  let lit = CLit (LInt 0)
+  let facts = { noUnitFacts |
+    ufImpls = [
+      CImplEntry "show" 3 1 (CImplTagged "T" "k" "Show" sym [0] [PWild] lit),
+      CImplEntry "neq" (-1) 2 (CImplDefault "Eq" "Int" "k2" sym [] [] lit),
+    ],
+    ufInits = ["z.last", "a.first", "z.last"],
+  }
+  match round facts
+    Some back => expectAll [
+      expectEqual ["z.last", "a.first", "z.last"] back.ufInits,
+      expectTrue (match back.ufImpls
+        [CImplEntry "show" 3 1 (CImplTagged "T" "k" "Show" (ImplSym "tg" "if" "ky") [0] [PWild] (CLit (LInt 0))), CImplEntry "neq" score 2 (CImplDefault "Eq" "Int" "k2" _ [] [] (CLit (LInt 0)))] =>
+          score == -1
+        _ => False),
+    ]
+    None => expectTrue False
+
+-- The texts of [texts] the decoder takes.
+accepted : List String -> List String
+accepted texts = filter (t => isOk (decodeUnitFacts t)) texts
+
+test "no facts are five empty lists" =
+  expectEqual "mdkfacts1 0 0 0 0 0 0 0" (encodeUnitFacts noUnitFacts)
+
+test "malformed text is refused" =
+  expectEqual
+    []
+    (accepted
+      [
+        "",
+        "mdkfacts1",
+        "mdkfacts2 0 0 0 0 0 0 0",
+        "mdkcore1 0 0 0 0",
+        "mdkfacts1 0 0 0 0 0 0",
+        "mdkfacts1 0 0 0 0 0 0 1",
+        "mdkfacts1 0 0 0 0 0 0 0 0",
+        -- an LTy, a Prototype, a CallConvention and a RawKind that name nothing
+        "mdkfacts1 1 0: 0 1 0 99 0 0 0 0 0",
+        "mdkfacts1 1 0: 0 0 1 0 7 0 0 0",
+        "mdkfacts1 1 0: 0 0 1 0 0 9 0 0 0 0 0 0",
+        "mdkfacts1 1 0: 1 0 0 0 0 1 0 0 9 0 0 0 0 0 0",
+      ])
+
+test "every truncation of a text is refused" =
+  let text = encodeUnitFacts { noUnitFacts |
+    ufFunctions =
+      omFromPairs
+        [("é", ForeignFn 1 (FnSig [LTInt] LTInt) None (Some (1, [0])) True)]
+        omEmpty,
+    ufInits = ["m"],
+  }
+  let chars = stringToChars text
+  let prefix n = stringFromChars (arrayMakeWith n (i => arrayGetUnsafe i chars))
+  expectAll [
+    expectEqual [text] (accepted [text]),
+    expectEqual [] (accepted (map prefix [0..arrayLength chars - 1])),
+  ]

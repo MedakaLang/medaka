@@ -1,4 +1,4 @@
-import test.{Expectation, expectAll, expectEqual, labelFail}
+import test.{Expectation, expectAll, expectEqual, expectNotEqual, labelFail}
 import frontend.ast.{
   Addr(..), Lit(..), Loc(..), Route(..), noBinderId, noDeclLoc
 }
@@ -11,12 +11,14 @@ import ir.core_ir.{
   CProgram(..),
   CallMode(..),
   CallSite(..),
+  DeclFacts(..),
+  LinkedRows(..),
   MethodEvidence(..),
   noDeclFacts,
   noImplSym,
 }
 import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
-import ir.core_opt_num_sites.{siteGenericInt}
+import ir.core_opt_num_sites.{numTestClash, siteGenericInt}
 import support.symbol_encoding.{hashName}
 -- Sibling test module for `compiler/ir/core_opt_num_sites.mdk` ([P-TEST-SIBLING]).
 
@@ -36,14 +38,24 @@ call loc route name args =
 given : Route
 given = RDict "d"
 
--- [body] after the pass, in a program whose `Num` instances are [keys].
+-- [body] after the pass, in a whole program whose `Num` instances are [keys].
 rewritten : List String -> CExpr -> CExpr
-rewritten keys body =
+rewritten keys body = rewrittenIn True noDeclFacts keys body
+
+rewrittenIn : Bool -> DeclFacts -> List String -> CExpr -> CExpr
+rewrittenIn whole facts keys body =
   let bind = CBind "f" [CClause [] body] noDeclLoc noBinderId
   match (siteGenericInt
-    (CProgram [bind] [] [] (map instanceOf keys) [] noDeclFacts))
+    whole
+    (CProgram [bind] [] [] (map instanceOf keys) [] facts))
     CProgram [CBind _ [CClause _ after] _ _] _ _ _ _ _ => after
     _ => panic "the pass changed the shape of the program"
+
+-- The facts of a program that is one unit of several.
+unitFacts : DeclFacts
+unitFacts =
+  let linked = noDeclFacts.factLinked
+  { noDeclFacts | factLinked = { linked | linkedUnit = Some "m" } }
 
 instanceOf : String -> CImplEntry
 instanceOf key =
@@ -128,4 +140,39 @@ test "an instance that shares Num Int's header disables the test" =
   expectAll [
     expectEqual (hashName intKey) (hashName twin),
     expectUnchanged [intKey, twin] body,
+  ]
+
+test "an ordinary Num key and Num Int's own are no clash" =
+  expectEqual
+    None
+    (numTestClash [intKey, "core::Num|Float|", "core::Num|Ratio|"])
+
+-- `u` `m` and `v` `L` hash alike in DJB2: 33 * 117 + 109 = 33 * 118 + 76.
+test "another interface's key with Num Int's header is no clash" =
+  let other = "core::NvL|Int|"
+  expectAll [
+    expectEqual (hashName intKey) (hashName other),
+    expectEqual None (numTestClash [intKey, other]),
+  ]
+
+test "the Num instance that shares Num Int's header is the clash" =
+  expectEqual
+    (Some "core::Num|IoS|")
+    (numTestClash [intKey, "core::Num|Float|", "core::Num|IoS|"])
+
+test "a unit is rewritten though it holds no Num instance, another part is not" =
+  let body = call site given "div" [var "a", var "b"]
+  expectAll [
+    labelFail
+      "one unit of several"
+      (expectNotEqual
+        (cexprSexp defaultSexpMode body)
+        (cexprSexp defaultSexpMode (rewrittenIn False unitFacts [] body))),
+    labelFail
+      "a part that is no unit"
+      (expectEqual
+        (cexprSexp defaultSexpMode body)
+        (cexprSexp
+          defaultSexpMode
+          (rewrittenIn False noDeclFacts [intKey] body))),
   ]

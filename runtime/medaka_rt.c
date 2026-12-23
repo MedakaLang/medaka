@@ -8215,6 +8215,80 @@ static void mdk_record_stack_bounds(void) {
 #endif
 }
 
+/* Process-level parallelism for the compiler's unit driver
+ * (compiler/tools/emit_units.mdk), which binds these three through the C FFI:
+ * it forks after the front end, each child lowers a share of the units into
+ * the unit store and leaves, and the parent reads the store.
+ *
+ * The program runs on a worker thread, and the collector may have marker
+ * threads; only the forking thread exists in the child.  GC_atfork_prepare
+ * takes the collector's locks and quiets its markers, and GC_atfork_child
+ * drops every other thread from its table, so the child collects on its own.
+ * stdio is flushed first so that no buffered byte is written twice.
+ *
+ * medakaUnitFork: 0 in the child, the child's pid in the parent, -1 when no
+ * process could be made.
+ * medakaUnitFailed: without waiting, 1 when a process this one made ended
+ * other than by exit 0 or none could be made, and, in a made process, 2 when
+ * the process that made it is gone; else 0.
+ * medakaUnitJoin: waits until every process this one made has ended, or one
+ * has failed; answers as medakaUnitFailed does.
+ * medakaUnitExit: ends the calling process at once, running no exit handler,
+ * so a child flushes and removes nothing the parent owns. */
+static int mdk_unit_live = 0;
+static int mdk_unit_failed = 0;
+static pid_t mdk_unit_maker = 0;
+
+int64_t medakaUnitFork(void) {
+  pid_t self = getpid();
+  fflush(NULL);
+  GC_atfork_prepare();
+  pid_t pid = fork();
+  if (pid == 0) {
+    GC_atfork_child();
+    mdk_unit_maker = self;
+    mdk_unit_live = 0;
+    mdk_unit_failed = 0;
+  } else {
+    GC_atfork_parent();
+    if (pid > 0) mdk_unit_live++;
+    else mdk_unit_failed = 1;
+  }
+  return (int64_t)pid;
+}
+
+static void mdk_unit_reap(int flags) {
+  while (mdk_unit_live > 0 && !mdk_unit_failed) {
+    int status = 0;
+    pid_t pid = waitpid(-1, &status, flags);
+    if (pid < 0 && errno == EINTR) continue;
+    if (pid == 0) break;
+    if (pid < 0) {
+      mdk_unit_live = 0;
+      mdk_unit_failed = 1;
+      break;
+    }
+    mdk_unit_live--;
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) mdk_unit_failed = 1;
+  }
+}
+
+int64_t medakaUnitFailed(void) {
+  if (mdk_unit_maker != 0 && getppid() != mdk_unit_maker) return 2;
+  mdk_unit_reap(WNOHANG);
+  return mdk_unit_failed;
+}
+
+int64_t medakaUnitJoin(void) {
+  mdk_unit_reap(0);
+  return mdk_unit_failed;
+}
+
+void medakaUnitExit(int64_t code) {
+  fflush(NULL);
+  _exit((int)code);
+}
+
 static void *mdk_main_thread(void *p) {
   struct mdk_main_args *a = (struct mdk_main_args *)p;
   mdk_record_stack_bounds();

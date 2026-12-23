@@ -7,8 +7,8 @@
 import tools.emitter_cmd.{runEmitter, emitModulesProgram}
 
 export
-oracleMain : Unit -> <IO> Unit
+oracleMain : Unit -> <IO, FFI "c"> Unit
 oracleMain () = emitModulesProgram ()
 
-main : <IO, FileRead> Unit
+main : <IO, FileRead, FFI "c"> Unit
 main = runEmitter ()

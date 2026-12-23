@@ -48,11 +48,14 @@ import entries.entry_support.{
   emitAuditOfEnv,
   lowerForEmit,
   stampSiteFiles,
+  siteFilesOf,
+  emitPreludeSources,
 }
 import support.timer.{statsEnabled, emitStats}
 import support.util.{filterList}
 import driver.main_autoprint.{autoPrintPinName}
 import tools.package_build.{buildPackageAt}
+import tools.emit_units.{emitUnits, unitStoreOfEnv}
 import support.stage_count.{stageCountInit, stageDump}
 import types.program_facts.{ProgramFacts}
 
@@ -60,7 +63,7 @@ import types.program_facts.{ProgramFacts}
 -- stages; its stderr reaches the user through the parent's
 -- `forwardEmitterStderr`.  A caller must run nothing that prints before this.
 export
-runEmitter : Unit -> <IO, FileRead> Unit
+runEmitter : Unit -> <IO, FileRead, FFI "c"> Unit
 runEmitter () =
   stageCountInit ()
   sayEmitterStamp ()
@@ -71,7 +74,7 @@ runEmitter () =
 
 -- One whole program, or one half of it, from the command line.
 export
-emitModulesProgram : Unit -> <IO> Unit
+emitModulesProgram : Unit -> <IO, FFI "c"> Unit
 emitModulesProgram () = driveEmitLocated emitTail
 
 -- The entry module's path is the third argument; a program with no `main` is
@@ -127,8 +130,31 @@ emitTail : List (String, String, List Decl) ->
   List Decl ->
   List Decl ->
   List (String, List Decl) ->
+  <IO, FFI "c"> Unit
+emitTail mods requirement outputs facts runtimeDecls coreD modules1 =
+  match getEnv "MEDAKA_EMIT_UNITS"
+    Some "1" =>
+      emitUnits
+        (optionOr "." (getEnv "MEDAKA_UNIT_DIR"))
+        (unitStoreOfEnv (emitPreludeSources ()) mods)
+        requirement
+        (passConfigOfEnv ())
+        (runtimeDomain (externDecls runtimeDecls))
+        facts
+        (srcNameFromArgs (args ()))
+        (siteFilesOf mods)
+        (("core", coreD) :: stampSiteFiles mods modules1)
+    _ => emitWhole mods requirement outputs facts runtimeDecls coreD modules1
+
+emitWhole : List (String, String, List Decl) ->
+  ManifestRequirement ->
+  DriveOutputs ->
+  ProgramFacts ->
+  List Decl ->
+  List Decl ->
+  List (String, List Decl) ->
   <IO> Unit
-emitTail mods requirement _outputs facts runtimeDecls coreD modules1 =
+emitWhole mods requirement _outputs facts runtimeDecls coreD modules1 =
   let half = emitHalfOfEnv ()
   let modules2 = stampSiteFiles mods modules1
   let allDecls0 = coreD ++ flatMap snd modules2

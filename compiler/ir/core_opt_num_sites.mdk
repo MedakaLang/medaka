@@ -13,7 +13,6 @@ import ir.core_ir.{
   undecidedCall,
 }
 import ir.core_walk.{rewriteProgram}
-import support.ordmap.{omFromNames, omEmpty, omKeys}
 import support.symbol_encoding.{hashName}
 import types.private_mangle.{dictTag}
 -- Arithmetic on a type known only through a `Num` dictionary, where the source
@@ -28,13 +27,16 @@ import types.private_mangle.{dictTag}
 --
 -- A dictionary carries a hash of its instance key as its header, so the test is
 -- exact only while no other instance of `Num` in the program shares `Num Int`'s
--- hash.  The rewrite is left out of a program where one does, and the caller
--- runs the pass on whole programs only.
+-- hash.  The rewrite is left out of a whole program ([whole]) where one does.
+-- A unit of several (`LinkedRows.linkedUnit`) does not hold every instance, so
+-- it is rewritten, and the driver that lowers the units refuses a program
+-- where an instance shares the header (`numTestClash`).  Any other part of a
+-- program is left as it is.
 
 export
-siteGenericInt : CProgram -> CProgram
-siteGenericInt (prog@(CProgram _ _ _ impls _ _)) =
-  if testIsExact impls then
+siteGenericInt : Bool -> CProgram -> CProgram
+siteGenericInt whole (prog@(CProgram _ _ _ impls _ facts)) =
+  if isSome facts.factLinked.linkedUnit || whole && testIsExact impls then
     let fresh = Ref 0
     rewriteProgram (siteCall fresh) prog
   else
@@ -44,14 +46,18 @@ siteGenericInt (prog@(CProgram _ _ _ impls _ _)) =
 -- dictionary header on either backend.
 testIsExact : List CImplEntry -> Bool
 testIsExact impls =
+  let keys = map entryKey impls
+  elem intNumKey keys && isNone (numTestClash keys)
+
+-- The first of the instance [keys] that is a `Num` instance other than
+-- `Num Int`'s and has its dictionary header on either backend.
+export
+numTestClash : List String -> Option String
+numTestClash keys =
   let iface = ifaceWordOfKey intNumKey
-  let keys =
-    omKeys
-      (omFromNames
-        (filter (key => ifaceWordOfKey key == iface) (map entryKey impls))
-        omEmpty)
-  elem intNumKey keys
-    && not (any (key => key /= intNumKey && sharesHeader key) keys)
+  find
+    (key => key /= intNumKey && ifaceWordOfKey key == iface && sharesHeader key)
+    keys
 
 sharesHeader : String -> Bool
 sharesHeader key =

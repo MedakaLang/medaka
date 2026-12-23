@@ -28,8 +28,8 @@ import driver.loader.{LoadedDecls, ModuleParser, loadedSourceDigest}
 import driver.prelude_write.{elaborateCore, writeAllAtomically}
 import driver.interface_files.{
   PreludeInputs(..), LoadedModule(..), FileVerdict(..), driveJoin,
-  highWaterOfSections, interfacesDisabled, loadPreludeElab, preludeInterfaceKey,
-  seedStoredTreeFiles, shippedInputsFor
+  encodeObserved, observedPath, highWaterOfSections, interfacesDisabled,
+  loadPreludeElab, preludeInterfaceKey, seedStoredTreeFiles, shippedInputsFor
 }
 import frontend.ast.{Decl}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
@@ -60,6 +60,7 @@ import types.prelude_interface.{
 }
 import support.sexp_value.{SExp(..), renderSExp}
 import types.target_profile.{selectedProfile}
+import types.tc_state.{interfaceHighWater}
 import types.tc_types.{StepKeys(..)}
 import types.typecheck.{checkModulesDiagsChain, driveInputsFor}
 
@@ -68,6 +69,13 @@ import types.typecheck.{checkModulesDiagsChain, driveInputsFor}
 export
 moduleStoreEnv : String
 moduleStoreEnv = "MEDAKA_MODULE_STORE"
+
+-- `MEDAKA_STORE_CUTOFF=1`: a module's stored files are found by its source and
+-- the declarations its importers read of its imports, and served when its
+-- imports are what it was checked against, whatever their sources
+-- (`interface_files.seedStoredTreeFiles`).
+storeCutoffEnv : String
+storeCutoffEnv = "MEDAKA_STORE_CUTOFF"
 
 -- A store: its directory and the identity its files are keyed by.
 public export data ModuleStore = ModuleStore {
@@ -249,6 +257,7 @@ public export data StorePending = StorePending {
   spStore : ModuleStore,
   spModules : List (LoadedModule, FileKey, String),
   spSeeded : OrdMap String,
+  spContent : OrdMap String,
   spParsed : List ParsedMiss,
 }
 
@@ -263,12 +272,18 @@ seedStore : ModuleStore ->
   List ParsedMiss ->
   <IO> StorePending
 seedStore store inputs loaded desugared parsed =
-  let (seeded, keyed) =
-    seedStoredTreeFiles (storedModulePath store) inputs loaded desugared
+  let (seeded, content, keyed) =
+    seedStoredTreeFiles
+      (getEnv storeCutoffEnv == Some "1")
+      (storedModulePath store)
+      inputs
+      loaded
+      desugared
   StorePending {
     spStore = store,
     spModules = map ((m, key) => (m, key, storedModulePath store key)) keyed,
     spSeeded = seeded,
+    spContent = content,
     spParsed = parsed,
   }
 
@@ -315,12 +330,31 @@ persistModule join recorded seeded writable (m, key, base) =
       || isNone mi.miTrees => writable
     Some mi =>
       ensureDirs [dirOf base]
-      storeWrite writable (_ =>
-        let sections = [ModuleSection { msJoins = [join], msInterface = mi }]
-        let high = highWaterOfSections sections
-        let facts = encodeModuleFileCarrying factsFileCodec key high [] sections
-        let trees = encodeModuleFileWith (treeFileCodec facts) key high sections
-        [("\{base}i", facts), ("\{base}e", trees)])
+      storeWrite
+        writable
+        (_ =>
+          let sections = [ModuleSection { msJoins = [join], msInterface = mi }]
+          -- every id this process minted or read is below its counters, so a
+          -- later process that reads the files mints none of them again
+          let high = max (highWaterOfSections sections) (interfaceHighWater ())
+          let facts =
+            encodeModuleFileCarrying factsFileCodec key high [] sections
+          let trees =
+            encodeModuleFileWith (treeFileCodec facts) key high sections
+          let observed =
+            if mi.miContent == "" then
+              []
+            else
+              [
+                (
+                  observedPath base,
+                  encodeObserved
+                    mi.miContent
+                    (filter ((_, ident) => ident /= "") mi.miKey.mkImports)
+                    facts,
+                ),
+              ]
+          [("\{base}i", facts), ("\{base}e", trees)] ++ observed)
 
 persistParse : ModuleStore -> Bool -> ParsedMiss -> <IO> Bool
 persistParse store writable (ParsedMiss file digest decls) = storeWrite

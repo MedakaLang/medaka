@@ -73,6 +73,7 @@ import support.sexp_value.{
 }
 import types.effect_rows.{Atom}
 import types.interface_frame as F
+import types.interface_ids.{canonicalIds, effIdsTag}
 import types.interface_frame.{
   InterfaceFault(..), framedFilePrefix, openFramed, openFramedPrefix, sha256Hex,
   verifyDigest
@@ -230,7 +231,7 @@ optionList (Some x) = SList [x]
 -- build error here until it has an arm.  The fields the module header notes as
 -- not written are bound to `_`.
 interfaceNode : ModuleInterface -> SExp
-interfaceNode (ModuleInterface _key _keyText _serial row exports _private dispatchIdx dataCtors ctorPop recordPop funSlots funSlotsQual declared declaredQual methodSlots methodSlotsQual schemeObls existentials patternAuth anyEx _evTable binders topIds grants sticky _view _trees) = tagged
+interfaceNode (ModuleInterface _key _keyText _serial _content row exports _private dispatchIdx dataCtors ctorPop recordPop funSlots funSlotsQual declared declaredQual methodSlots methodSlotsQual schemeObls existentials patternAuth anyEx _evTable binders topIds grants sticky _view _trees) = tagged
   "module-interface"
   [
     modDiagsNode row,
@@ -260,6 +261,52 @@ interfaceNode (ModuleInterface _key _keyText _serial row exports _private dispat
     listSExp (pairSExp SAtom grantNode) grants,
     listSExp (pairSExp SAtom diagNode) sticky,
   ]
+
+-- What an importer's check observes of [mi], as text: its interface without
+-- the binder rows and the diagnostics, which no importer reads, with every
+-- variable id renamed by first appearance (`interface_ids.canonicalIds`) and
+-- a sticky diagnostic without its location.  Two checks of a module give one
+-- text exactly when they leave its importers the same interface.
+export
+observedInterfaceText : ModuleInterface -> String
+observedInterfaceText mi =
+  let (mid, (schemes, _, _)) = mi.miRow
+  let effIds = ids => tagged effIdsTag [listSExp intNode ids]
+  renderSExp
+    (canonicalIds
+      (tagged "observed" [
+        interfaceNode { mi |
+          miRow = (mid, (schemes, [], [])),
+          miBinders = [],
+          miExistentials = [],
+          miPatternAuth = [],
+          miTopIds = [],
+          miSticky = [],
+        },
+        effIds mi.miExistentials,
+        effIds mi.miPatternAuth,
+        listSExp (pairSExp SAtom effIds) mi.miTopIds,
+        listSExp (pairSExp SAtom stickyNode) mi.miSticky,
+      ]))
+
+stickyNode : TcDiag -> SExp
+stickyNode (TcDiag code severity _ message _ _) =
+  SList [SAtom (codeText code), intNode severity, SAtom message]
+
+-- The identity of a module whose declarations as an importer reads them have
+-- the digest [decls], whose check left the interface text [observed]
+-- (`observedInterfaceText`), and whose imports have the identities [imports]:
+-- what `ModuleInterface.miContent` holds.
+export
+observedIdentity : String -> String -> List (String, String) -> String
+observedIdentity decls observed imports =
+  sha256Hex
+    (S.join
+      "\n"
+      ("mdk-observed-1"
+        :: decls
+        :: sha256Hex observed
+        :: map ((i, ident) => "\{i}=\{ident}") imports))
 
 sectionLine : ModuleSection -> String
 sectionLine s =
@@ -458,6 +505,7 @@ decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, 
       miKey = key,
       miKeyText = moduleKeyText key,
       miSerial = freshModuleSerial (),
+      miContent = "",
       miRow = row,
       miExports = exports,
       miPrivate = [],

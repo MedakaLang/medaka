@@ -1,0 +1,26 @@
+#!/bin/sh
+# useries5.sh <label> [VAR=value ...]: builds through make with units after edits that touch one module.
+# Each build waits for a build slot; the wall of the build proper is the "stage B: built ... (Ns for emit + link)" line.
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+T=$1; shift
+L=$S/useries5.$T; rm -rf $L; mkdir -p $L
+run() {
+  label=$1; shift
+  /usr/bin/time -f "%e wall %U user %S sys" -o "$L/$label.time" env MEDAKA_BUILD_UNITS=1 "$@" python3 -I $S/tsrun.py systemd-run --user --scope -q -p MemoryMax=20G -p MemorySwapMax=0 sh /var/tmp/medaka-build-slots/run.sh make -C "$R" medaka > "$L/$label.log" 2>&1
+  printf '%s: ' "$label"; cat "$L/$label.time"
+  grep "units:\|codegen:\|stage B: built\|rejects\|rror\|slot" "$L/$label.log" | cut -c1-200
+}
+edit() { before=$(sha256sum < "$R/$1"); sed -i "$2" "$R/$1"; [ "$before" != "$(sha256sum < "$R/$1")" ] || echo "EDIT DID NOT APPLY: $1"; }
+revert() { ( cd "$R" && git checkout -q compiler/types/tc_unify.mdk compiler/support/util.mdk compiler/tools/mcp.mdk ); }
+( cd "$R" && git diff --quiet ) || { echo "tree has edits"; exit 1; }
+run 0-base "$@"
+:
+printf '%s\n' '-- another probe comment at the end' >> "$R/compiler/support/util.mdk"
+run 2-hub-comment-at-end "$@"; revert
+:
+edit compiler/types/tc_unify.mdk '0,/; \\{note}"/s|; \\{note}"|;   \\{note}"|'
+run 4-mid-big-body "$@"; revert
+:
+:
+( cd "$R" && git status --short | head -5 )

@@ -1,0 +1,13 @@
+#!/bin/sh
+# chk.sh <binary> [runs]: instructions:u of `check compiler/driver/medaka_cli.mdk` on the private root, one marker thread.
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+b=$1; n=${2:-2}; i=0
+while [ $i -lt $n ]; do
+  systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 \
+    env MEDAKA_ROOT="$S/root" GC_MARKERS=1 perf stat -x, -e instructions:u -o "$S/chk.perf" \
+    "$b" check "$R/compiler/driver/medaka_cli.mdk" > "$S/chk.out" 2>&1
+  rc=$?
+  awk -F, -v b="$(basename "$b")" -v rc=$rc '/instructions/ {printf "%s rc=%s %.2f G\n", b, rc, $1/1e9}' "$S/chk.perf"
+  i=$((i+1))
+done

@@ -1206,10 +1206,11 @@ lowerProgramWith facts dispositions pins linked prog =
       (instanceReqCounts prog)
       (declaredMethodArities prog)
       dispositions
-      (linkedInstanceKeys linked)
+      (heirsOf linked prog)
       prog
   let symbols = projectOrigins origins groups ctorTypes impls
-  stampImplSymbols
+  stampImplSymbolsWith
+    (isSome linked.linkedUnit)
     pins
     (CProgram groups (ctorArities prog) ctorTypes impls (methodContextSlotCounts
       prog) { noDeclFacts |
@@ -1505,28 +1506,71 @@ lowerProgramEmitPasses : List (CorePass PassCtx) ->
   PassRun
 lowerProgramEmitPasses passes config linked facts pins prog =
   let sited = siteTrapCalls facts linked prog
-  let dispositions = facts.pfDispositions
-  -- An emitting lowering is untyped exactly when no elaboration published the
-  -- disposition table it lowered against (`lowerProgramWith`).
-  let lowering = match dispositions
-    Some _ => TypedLowering
-    None => UntypedLowering
   runPasses
     config
-    PassCtx {
-      pcFacts = facts,
-      pcDecls = prog,
-      pcSited = sited,
-      pcLowering = lowering,
-      pcFieldOrders = declaredRecordFieldOrders prog,
-      pcNoInline = noInlineFnNames prog ++ config.noInline,
-      pcWholeProgram = config.wholeProgram,
-      pcInterpreted = config.interpreted,
-      pcJitted = config.jitted,
-      pcLinked = linked,
-    }
+    (emitPassCtx config linked facts sited prog)
     passes
-    (lowerProgramWith facts dispositions pins linked sited)
+    (lowerProgramWith facts facts.pfDispositions pins linked sited)
+
+emitPassCtx : PassConfig ->
+  LinkedRows ->
+  ProgramFacts ->
+  List Decl ->
+  List Decl ->
+  PassCtx
+emitPassCtx config linked facts sited prog = PassCtx {
+  pcFacts = facts,
+  pcDecls = prog,
+  pcSited = sited,
+  -- An emitting lowering is untyped exactly when no elaboration published the
+  -- disposition table it lowered against (`lowerProgramWith`).
+  pcLowering = match facts.pfDispositions
+    Some _ => TypedLowering
+    None => UntypedLowering,
+  pcFieldOrders = declaredRecordFieldOrders prog,
+  pcNoInline = noInlineFnNames prog ++ config.noInline,
+  pcWholeProgram = config.wholeProgram,
+  pcInterpreted = config.interpreted,
+  pcJitted = config.jitted,
+  pcLinked = linked,
+}
+
+-- The emitting lowering of one unit of a program emitted a unit at a time,
+-- against the rows [linked] of the units before it.  The second program is the
+-- unit as the optimising passes left it, before the passes that prepare it for
+-- a backend: the bodies it exposes to the units after it
+-- (`core_ir.exposeBodies`).  A fault panics naming its pass.
+export
+lowerUnit : LinkedRows ->
+  PassConfig ->
+  ProgramFacts ->
+  List Decl ->
+  (CProgram, CProgram)
+lowerUnit linked config facts prog =
+  let unitConfig = { config | wholeProgram = False }
+  let sited = siteTrapCalls facts linked prog
+  let ctx = emitPassCtx unitConfig linked facts sited prog
+  let (optimising, preparing) = passesUpTo "direct-sole-impl" emitPasses []
+  let optimised =
+    programOrPanic
+      (runPasses
+        unitConfig
+        ctx
+        optimising
+        (lowerProgramWith facts facts.pfDispositions [] linked sited))
+  (programOrPanic (runPasses unitConfig ctx preparing optimised), optimised)
+
+-- [passes] split before the pass named [name].
+passesUpTo : String ->
+  List (CorePass PassCtx) ->
+  List (CorePass PassCtx) ->
+  (List (CorePass PassCtx), List (CorePass PassCtx))
+passesUpTo _ [] before = (reverseL before, [])
+passesUpTo name (pass :: rest) before =
+  if pass.passName == name then
+    (reverseL before, pass :: rest)
+  else
+    passesUpTo name rest (pass :: before)
 
 -- The declaration facts an emitting lowering publishes (see `DeclFacts`): every
 -- instance's `requires` count, and the super count of each of their interfaces,
@@ -1541,7 +1585,12 @@ emitDeclFacts : ProgramFacts ->
 emitDeclFacts facts decls symbols linked =
   let reqs = instanceReqCounts decls
   let table = optionOr emptyDispositionTable facts.pfDispositions
-  let words = omKeys (omFromNames (map ifaceWordOfKey (omKeys reqs)) omEmpty)
+  -- A unit may load a slot of an interface no unit before it has an instance
+  -- of, so it counts the supers of every interface declared.
+  let declared =
+    if isSome linked.linkedUnit then declaredIfaceWords decls else []
+  let words =
+    omKeys (omFromNames (map ifaceWordOfKey (omKeys reqs) ++ declared) omEmpty)
   withLinkedRows linked DeclFacts {
     factSymbolOrigins = symbols,
     factInitOrder = map (lowerInitOrders symbols) facts.pfInitOrders,
@@ -1554,6 +1603,15 @@ emitDeclFacts facts decls symbols linked =
     factManifests = facts.pfManifests,
     factLinked = noLinkedRows,
   }
+
+-- The word of every interface [decls] declare.
+declaredIfaceWords : List Decl -> List String
+declaredIfaceWords decls = flatMap wordOf decls
+  where
+    wordOf (DAttrib _ d) = wordOf d
+    wordOf (DInterface { name = ifaceName, ifaceOrigin = o, ... }) =
+      [ifaceWordOf o ifaceName]
+    wordOf _ = []
 
 -- The carried initialisation order in Core names: each module's source names
 -- through the Core functions' origins (`ModuleOrigin mid src`), keeping only the
@@ -1874,10 +1932,7 @@ emitPassesWith specialize =
         if c.pcInterpreted then
           p
         else
-          typedOnly
-            c.pcLowering
-            (wholeProgramOnly c.pcWholeProgram siteGenericInt)
-            p),
+          typedOnly c.pcLowering (siteGenericInt c.pcWholeProgram) p),
       namedPass "mark-static-data" (c p =>
         typedOnly c.pcLowering (q => markStaticData (planConstructors q) q) p),
     ]
@@ -3239,8 +3294,22 @@ ifaceImplHeadEntries _ = []
 -- must not rename a symbol `prelude.o` already exports.
 export
 stampImplSymbols : List (String, String, String) -> CProgram -> CProgram
-stampImplSymbols pins (CProgram groups ctorArs ctorTypes impls mctx facts) =
-  let collide = collidingHeads (map implEntryRow impls) omEmpty omEmpty
+stampImplSymbols pins program = stampImplSymbolsWith False pins program
+
+-- `stampImplSymbols`, or with [byKey] every entry named by its canonical key:
+-- a unit cannot count the keys the other units hold at a head, so it takes the
+-- name that needs no count.
+stampImplSymbolsWith : Bool ->
+  List (String, String, String) ->
+  CProgram ->
+  CProgram
+stampImplSymbolsWith byKey pins (CProgram groups ctorArs ctorTypes impls mctx facts) =
+  let rows = map implEntryRow impls
+  let collide =
+    if byKey then
+      omFromNames (map ((m, tag, _) => implHeadKey m tag) rows) omEmpty
+    else
+      collidingHeads rows omEmpty omEmpty
   let pinned = pinTable pins omEmpty
   CProgram
     groups
@@ -3349,19 +3418,40 @@ lowerImplsWithFacts : ProgramFacts ->
 lowerImplsWithFacts facts disp reqCounts arities dispositions prog =
   map
     (refoldImpl noLetCheck)
-    (lowerImplsRaw facts disp reqCounts arities dispositions omEmpty prog)
+    (lowerImplsRaw facts disp reqCounts arities dispositions (_ => True) prog)
 
--- [linked] holds the instance keys a linked library owns: an interface lowers no
--- inherited default for them, since the library's own entry is linked instead.
+-- Whether an interface lowers its inherited defaults for the instance with a
+-- key.  A unit lowers them for the instances it declares: every other instance
+-- has its entries in the unit that declares it.  A whole program lowers them
+-- for every instance a linked library does not own, since the library's own
+-- entry is linked instead.
+heirsOf : LinkedRows -> List Decl -> String -> Bool
+heirsOf linked prog =
+  if isSome linked.linkedUnit then
+    let own = declaredInstanceWords prog
+    word => omHasKey word own
+  else
+    let owned = linkedInstanceKeys linked
+    word => not (omHasKey word owned)
+
+-- The instance key of every `impl` [prog] declares.
+declaredInstanceWords : List Decl -> OrdMap Unit
+declaredInstanceWords prog = omFromNames (flatMap wordOf prog) omEmpty
+  where
+    wordOf (DAttrib _ d) = wordOf d
+    wordOf (DImpl { iface = ifaceName, implOrigin = o, tys = typeArgs, ... }) =
+      [implRouteKeyWord o ifaceName typeArgs None]
+    wordOf _ = []
+
 lowerImplsRaw : ProgramFacts ->
   List ((String, String, String), List Int) ->
   OrdMap Int ->
   OrdMap Int ->
   Option DispositionTable ->
-  OrdMap Unit ->
+  (String -> Bool) ->
   List Decl ->
   List CImplEntry
-lowerImplsRaw facts disp reqCounts arities dispositions linked prog =
+lowerImplsRaw facts disp reqCounts arities dispositions heir prog =
   flatMap
     (lowerDeclImpl
       facts
@@ -3369,7 +3459,7 @@ lowerImplsRaw facts disp reqCounts arities dispositions linked prog =
       reqCounts
       arities
       dispositions
-      linked)
+      heir)
     prog
 
 -- The instance keys of [linked], as a set.
@@ -3424,10 +3514,10 @@ lowerDeclImpl : ProgramFacts ->
   OrdMap Int ->
   OrdMap Int ->
   Option DispositionTable ->
-  OrdMap Unit ->
+  (String -> Bool) ->
   Decl ->
   List CImplEntry
-lowerDeclImpl facts disp reqCounts arities dt linked decl0 = go decl0
+lowerDeclImpl facts disp reqCounts arities dt heir decl0 = go decl0
   where
     -- #1037: an attribute is metadata: it must never change which impls exist.  A
     -- decl attribute parses to `DAttrib attrs <decl>` (parser.parseAttrib wraps ANY
@@ -3459,7 +3549,7 @@ lowerDeclImpl facts disp reqCounts arities dt linked decl0 = go decl0
               reqCounts
               arities
               t
-              linked
+              heir
               o
               ifaceName)
             methods
@@ -3503,13 +3593,13 @@ lowerInheritedDefault : ProgramFacts ->
   OrdMap Int ->
   OrdMap Int ->
   DispositionTable ->
-  OrdMap Unit ->
+  (String -> Bool) ->
   TyConOrigin ->
   String ->
   IfaceMethod ->
   List CImplEntry
 lowerInheritedDefault _ _ _ _ _ _ _ _ (IfaceMethod _ _ None _) = []
-lowerInheritedDefault facts disp reqCounts arities dt linked o ifaceName (IfaceMethod mname _ (Some (MethodDefault clauses)) _) =
+lowerInheritedDefault facts disp reqCounts arities dt heir o ifaceName (IfaceMethod mname _ (Some (MethodDefault clauses)) _) =
   flatMap
     (c => match c
       FunClause pats body =>
@@ -3519,7 +3609,7 @@ lowerInheritedDefault facts disp reqCounts arities dt linked o ifaceName (IfaceM
           reqCounts
           arities
           dt
-          linked
+          heir
           o
           ifaceName
           mname
@@ -3532,19 +3622,17 @@ lowerDefaultClause : ProgramFacts ->
   OrdMap Int ->
   OrdMap Int ->
   DispositionTable ->
-  OrdMap Unit ->
+  (String -> Bool) ->
   TyConOrigin ->
   String ->
   String ->
   List Pat ->
   Expr ->
   List CImplEntry
-lowerDefaultClause facts disp reqCounts arities dt linked o ifaceName mname pats body =
+lowerDefaultClause facts disp reqCounts arities dt heir o ifaceName mname pats body =
   let ifaceWord = ifaceWordOf o ifaceName
   let heirs =
-    filter
-      (shape => not (omHasKey shape.isWord linked))
-      (inheritorsOf ifaceWord mname dt)
+    filter (shape => heir shape.isWord) (inheritorsOf ifaceWord mname dt)
   if isEmptyL heirs then
     []
   else

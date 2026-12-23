@@ -117,6 +117,7 @@ import backend.wasm_emit.{
 import backend.wasm_symbols.{SymbolDefect, defectCode}
 import backend.llvm_emit.{
   EmitInput,
+  emitUnit as llvmUnitChecked,
   emitProgram as llvmStrictChecked,
   emitProgramWithStats as llvmStatsChecked,
   emitProgramWithVmBridges as llvmVmBridgesChecked,
@@ -163,6 +164,12 @@ textOrCodes (Err defects) = joinNl (map (d => codeText (defectCode d)) defects)
 llvmStrict : EmitInput -> EmitPlan -> CProgram -> String
 llvmStrict li plan cp = match llvmStrictChecked li plan cp
   Ok text => text
+  Err defects => joinNl (llvmCodes defects)
+
+-- A unit's renderer over an input that names no unit: the module a program gets.
+llvmUnit : EmitInput -> EmitPlan -> CProgram -> String
+llvmUnit li plan cp = match llvmUnitChecked li plan cp
+  Ok (text, _) => text
   Err defects => joinNl (llvmCodes defects)
 
 llvmStats : EmitInput -> EmitPlan -> CProgram -> (String, List (String, Int))
@@ -235,7 +242,7 @@ test "gateway emission seams refuse F1-F6 and a mismatched target before returni
           ++ map
             (route =>
               ("\{route}/not-provided", emissionRefused route "not-provided"))
-            ["llvm-strict", "wasm-strict", "wasm-unchecked"])
+            ["llvm-unit", "llvm-strict", "wasm-strict", "wasm-unchecked"])
 
 test "missing-extern-abi is a fatal metadata defect before target gaps" =
   let (CProgram groups ca ct impls mc facts) = lowered "main = intToString 42"
@@ -2562,9 +2569,9 @@ controlMarker route
 
 emissionRoutes : List String
 emissionRoutes = [
-  "llvm-stats", "llvm-strict", "llvm-vm-bridges", "llvm-vm-interop",
-  "llvm-vm-exports", "llvm-package", "llvm-record", "llvm-census",
-  "wasm-strict", "wasm-unchecked", "wasm-record", "wasm-census"
+  "llvm-unit", "llvm-stats", "llvm-strict", "llvm-vm-bridges",
+  "llvm-vm-interop", "llvm-vm-exports", "llvm-package", "llvm-record",
+  "llvm-census", "wasm-strict", "wasm-unchecked", "wasm-record", "wasm-census"
 ]
 
 physicalVictims : List String
@@ -2667,6 +2674,7 @@ typeMentions name (TyQual ty _ _) = typeMentions name ty
 typeMentions _ (TyVar _ | TyRow _ _ _ | TyAuth _ _) = False
 
 rendererRoute : String -> String
+rendererRoute "llvm-unit" = "llvm/emitUnit"
 rendererRoute "llvm-stats" = "llvm/emitProgramWithStats"
 rendererRoute "llvm-strict" = "llvm/emitProgram"
 rendererRoute "llvm-vm-bridges" = "llvm/emitProgramWithVmBridges"
@@ -2736,6 +2744,7 @@ emissionText route victim =
       let (text, stats) = llvmStats li plan cp
       putStrLn ("EMISSION_STATS_SENTINEL" ++ intToString (listLen stats))
       text
+    "llvm-unit" => llvmUnit li plan cp
     "llvm-strict" => llvmStrict li plan cp
     "llvm-vm-bridges" => llvmVmBridges li plan cp
     "llvm-vm-interop" => llvmVmInterop li plan cp

@@ -53,7 +53,7 @@ import types.capability_manifest.{CapabilityManifest}
 
 import frontend.ast.{
   Lit(..),
-  Loc,
+  Loc(..),
   Pat(..),
   RecPatField(..),
   Addr,
@@ -438,6 +438,25 @@ intNumTestName = "$isIntNum"
 export
 intNumKey : String
 intNumKey = "core::Num|Int|"
+
+-- A location that stands for entry [index] of the site table [table]: where a
+-- body one unit hands another says its trap sites are.  The table is the
+-- owning unit's, so the body's text holds no line of the module it came from
+-- and a unit that inlines it is not lowered again when those lines move
+-- (`tools.emit_units`).  The file of such a location starts with `@`, which no
+-- source path does.
+export
+siteRef : String -> Int -> Loc
+siteRef table index = Loc ("@" ++ table) index 0 0 0
+
+-- The table and index a location stands for when it is a `siteRef`.
+export
+siteRefOf : Loc -> Option (String, Int)
+siteRefOf (Loc file index _ _ _) =
+  if startsWith "@" file then
+    Some (stringSlice 1 (stringLength file) file, index)
+  else
+    None
 public export data CClause = CClause (List Pat) CExpr
 
 -- ── typeclass impls (slice 5) ───────────────────────────────────────────────
@@ -622,6 +641,19 @@ public export data LinkedRows = LinkedRows {
   linkedInstances : List LinkedInstance,
   linkedUnfoldings : List LinkedUnfolding,
   linkedTables : LinkedTables,
+  -- The module the program is, when it is one unit of several, each emitted as
+  -- its own object (`unitRows`): an instance it does not declare belongs to
+  -- another unit, which may come after it, its symbols are named without
+  -- regard to what the other units hold, and a function a pass makes in it
+  -- carries its name (`unitTag`).
+  linkedUnit : Option String,
+  -- The functions and impl entries the units before this one expose, as their
+  -- owners optimised them (`exposeBodies`): a function by its Core name, an
+  -- instance's entries of one method by `entryArityKey`, in clause order.  A
+  -- pass that copies a callee's body reads a callee its program does not hold
+  -- from here, as GHC reads an unfolding from an interface.
+  linkedBodies : OrdMap CBind,
+  linkedEntryBodies : OrdMap (List CImplEntry),
 }
 
 -- The rows' tables: each binding's physical arity and leading dictionary count
@@ -654,7 +686,43 @@ linkedRowsOf bindings instances unfoldings =
       ltEntries = omFromPairs (flatMap linkedEntryRows instances) omEmpty,
       ltLeast = fold leastLinkedArity omEmpty instances,
     },
+    linkedUnit = None,
+    linkedBodies = omEmpty,
+    linkedEntryBodies = omEmpty,
   }
+
+-- [rows] with the functions [binds] and the impl entries [entries] exposed.
+export
+exposeBodies : LinkedRows -> List CBind -> List CImplEntry -> LinkedRows
+exposeBodies rows binds entries = { rows |
+  linkedBodies =
+    fold
+      (acc (b@(CBind name _ _ _)) => omInsert name b acc)
+      rows.linkedBodies
+      binds,
+  linkedEntryBodies =
+    fold
+      (acc ent =>
+        let key = entryArityKey (entryMethod ent) (entryKey ent)
+        omInsert key (optionOr [] (omLookup key acc) ++ [ent]) acc)
+      rows.linkedEntryBodies
+      entries,
+}
+
+-- [rows] for the unit that module [mid] is (`LinkedRows.linkedUnit`).
+export
+unitRows : String -> LinkedRows -> LinkedRows
+unitRows mid rows = { rows | linkedUnit = Some mid }
+
+-- What the name of a function a pass makes ends with: nothing in a whole
+-- program, and the unit's module in a unit.  Two units that make a copy of
+-- one function each define their own, as two GHC modules each define their
+-- own specialization of an imported function.
+export
+unitTag : LinkedRows -> String
+unitTag rows = match rows.linkedUnit
+  Some mid => "$unit$\{mid}"
+  None => ""
 
 -- Later bindings shadow earlier counts just as in linkedRowsOf. The package
 -- supplies the instance tables for every input in the session.

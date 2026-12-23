@@ -1,0 +1,27 @@
+#!/bin/sh
+# shift.sh <store-of-CLI-graph>: check the modules of check_main in their own process (other module
+# order, other id counters) into a fresh store, then compare each module's recorded identity with the
+# one the CLI-graph run recorded.  An identity that differs names a module whose observed interface text
+# is not invariant under renumbering of variable ids.
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+A=$1; D=$S/shift; rm -rf $D; mkdir -p $D/M $D/U
+sh $S/uemit.sh $R/compiler/entries/check_main.mdk $D/out MEDAKA_UNIT_STORE=$D/U MEDAKA_MODULE_STORE=$D/M MEDAKA_UNIT_JOBS=4 MEDAKA_STORE_CUTOFF=1
+python3 -I - "$A/modules" "$D/M/modules" <<'PY'
+import sys,os,re,collections
+def ids(root):
+    out=collections.defaultdict(set)
+    for d in os.listdir(root):
+        for f in os.listdir(os.path.join(root,d)):
+            if f.endswith('.mdkp'):
+                t=open(os.path.join(root,d,f)).read()
+                m=re.match(r'\(observed (\S+) ',t)
+                out[f[:-5]].add(m.group(1))
+    return out
+a=ids(sys.argv[1]); b=ids(sys.argv[2])
+same=[m for m in b if b[m] & a.get(m,set())]
+diff=[m for m in b if m in a and not (b[m] & a[m])]
+only=[m for m in b if m not in a]
+print('modules in the small graph: %d; same identity: %d; different: %d; not in the big graph: %d' % (len(b),len(same),len(diff),len(only)))
+print('different:', ' '.join(sorted(diff)[:40]))
+PY

@@ -19,6 +19,7 @@ import frontend.runtime_constructors.{
 import types.symbol_origins.{CoreSymbolOrigins}
 import types.symbol_origins as SO
 import backend.llvm_symbol_names as LN
+import ir.core_locs.{mapEntryLocs}
 import support.symbol_encoding.{encodeComponent, encodePair, hashName}
 import ir.core_walk.{fieldExpr, foldExpr, guardBinders, patBinders}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
@@ -164,6 +165,7 @@ import ir.core_ir.{
   CallSite(..),
   intNumKey,
   intNumTestName,
+  siteRefOf,
   siteSentinelName,
   leadingDictParams,
   entryBody,
@@ -172,8 +174,28 @@ import ir.core_ir.{
   entryMethod,
   ifaceWordOfKey,
 }
+import ir.unit_rows.{binderlessEntry}
+import ir.core_codec.{
+  Writer,
+  Reader,
+  encodeStream,
+  decodeStream,
+  refuse,
+  wInt,
+  wStr,
+  wBool,
+  wList,
+  wOpt,
+  wEntry,
+  rInt,
+  rStr,
+  rBool,
+  rList,
+  rOpt,
+  rEntry,
+}
 import ir.core_ir_lower.{
-  ArityEnv,
+  ArityEnv(..),
   callModeFor,
   compileTree,
   canonPat,
@@ -200,6 +222,7 @@ import support.util.{
   isEmptyL,
   u64HalvesHex,
   joinWith,
+  splitOnChar,
 }
 import backend.llvm_vm_bridge.{
   VmBridge, planVmBridges, packageVmBridges, clauseReturnsCallback,
@@ -227,6 +250,7 @@ import backend.llvm_symbols.{
   prototypeText,
   retuneRegistry,
   unresolved,
+  waitingNames,
 }
 import backend.llvm_text_coverage.{
   CallCoverage, CallModifier(..), CoveragePolicy(..), checkedCallWithConvention,
@@ -244,6 +268,7 @@ import backend.core_validate.{
 }
 import support.ordmap.{
   OrdMap,
+  omDelete,
   omInsert,
   omLookup,
   omHasKey,
@@ -253,6 +278,7 @@ import support.ordmap.{
   omSize,
   omEmpty,
   omKeys,
+  restrictedPairs,
 }
 -- backend-agnostic TRMC eligibility analysis (lifted out per WASMGC-TRMC-DESIGN §5/§7-Stage-0;
 -- also consumed by wasm_emit.mdk from Stage 1).  The structural CExpr helpers (freeVars/
@@ -724,6 +750,9 @@ data EmitInputData = EmitInputData {
   noMain : Bool,
   -- whether the emitter validates its Core and audits its text
   selfChecks : Bool,
+  -- the unit this emission is, when the program is emitted a module at a time
+  -- (`withUnit`)
+  unitInput : Option UnitInput,
 }
 
 -- The constructor is intentionally private: callers supply raw declaration facts
@@ -750,6 +779,7 @@ makeEmitInput requirement domain ctorFieldTypes emitHalf preludeBinds preludeImp
   noInlineFns = omEmpty,
   noMain = False,
   selfChecks = True,
+  unitInput = None,
 }
 
 -- With [on] False the emitter skips the two checks that only a compiler defect
@@ -815,6 +845,9 @@ data Emit = Emit {
   -- the `; mdk-module` marker carries: a module id, an impl
   -- group's own key (`impl:List_eq`), or `program`.
   curModule : Ref String,
+  -- the define head of the binding being emitted, when a unit gives it one of
+  -- its own (`unitLinkage`)
+  bindLinkage : Ref String,
   -- one gensym counter PER scope, keyed by `curModule`'s word.
   counters : Ref (OrdMap Int),
   buf : Ref (List String),
@@ -896,6 +929,8 @@ data Emit = Emit {
   packageSites : Option (Ref PackageSiteMap),
   packageCallbacks : Option PackageCallbacks,
   siteTraps : Ref (List String),
+  -- the symbol of each site table of another unit this unit's text loads from
+  siteRefs : Ref (OrdMap Unit),
   -- A bytecode host reserves the package's file-id range and keeps the
   -- writable site-table symbol expected by earlier ABI-compatible runtimes.
   loadsObjects : Ref Bool,
@@ -910,6 +945,10 @@ data Emit = Emit {
   hiddenDefines : Ref (Option (List (String, Prototype))),
   -- each `define internal` header written, by name: its prototype
   internalDefines : Ref (OrdMap Prototype),
+  -- a unit's defines and globals with external linkage, by symbol
+  exported : Ref (OrdMap Prototype),
+  -- the impl entries of other units, by `foreignImplKey`
+  foreignImpls : OrdMap Unit,
   -- the or-pattern join blocks of the decision tree being emitted (`emitTreeShared`)
   orScope : Ref (Option OrScope),
 }
@@ -995,7 +1034,9 @@ scopeImage : String
 scopeImage = "image"
 
 setScope : Emit -> String -> Unit
-setScope e s = e.curModule := s
+setScope e s =
+  e.curModule := s
+  e.bindLinkage := ""
 
 -- Run `act` attributed to `program` and restore the demanding scope afterwards.
 -- The callers are the demand-emitted WHOLE-PROGRAM entities — method-table slot
@@ -1010,9 +1051,11 @@ withProgramScope e act = withScope e scopeProgram act
 withScope : Emit -> String -> (Unit -> Unit) -> Unit
 withScope e scope act =
   let saved = !e.curModule
+  let linkage = !e.bindLinkage
   setScope e scope
   let _ = act ()
   setScope e saved
+  e.bindLinkage := linkage
 
 -- Attribute what follows to the module that owns `bindName`.  A generated
 -- function goes with the function it was made for: a copy's name is a digest of
@@ -1023,9 +1066,23 @@ setScopeOfBind e bind = match e.symbolOrigins
   None => setScope e scopeProgram
   Some origins => match omLookup bind origins.functions
     None => panic ("llvm: missing symbol origin for " ++ bind)
-    Some _ => match SO.ownerModule origins.functions bind
-      Some mid => setScope e ("module." ++ encodeComponent mid)
-      None => setScope e scopeProgram
+    Some origin =>
+      match SO.ownerModule origins.functions bind
+        Some mid => setScope e ("module." ++ encodeComponent mid)
+        None => setScope e scopeProgram
+      e.bindLinkage := unitLinkage e.input origin
+
+-- The head a unit defines a function of [origin] with, `""` for the unit's
+-- ordinary one.  A local the lift pass made top level is named from its
+-- function alone, and an inlined copy of that function in another unit lifts
+-- a local of the same name, so it stays internal.
+unitLinkage : EmitInput -> SO.SymbolOrigin -> String
+unitLinkage input origin =
+  if unitMode input then match origin
+    SO.GeneratedOrigin "lifted-local" _ => "define internal"
+    _ => ""
+  else
+    ""
 
 -- The marker line that precedes every TOP-LEVEL entity, naming the scope its
 -- gensyms were drawn from.  `;` is LLVM's line comment, so it is inert IR and a
@@ -1133,7 +1190,8 @@ data DefineSite = TopLevelDefine | LiftedDefine
 -- written.  Inside `emitAsDeclares` a top-level define is the other half's, so it
 -- is registered as declared and kept for the `declare` it becomes.
 defineHeader : Emit -> DefineSite -> String -> Prototype -> Unit
-defineHeader e site sym proto = defineHeaderAs e (defineHead e) site sym proto
+defineHeader e site sym proto =
+  defineHeaderAs e (defineHeadAt e site) site sym proto
 
 defineHeaderAs : Emit -> String -> DefineSite -> String -> Prototype -> Unit
 defineHeaderAs e head site sym proto =
@@ -1147,6 +1205,8 @@ defineHeaderAs e head site sym proto =
       registerL e (defineSymbol (Generated sym) proto origin)
       if head == "define internal" then
         e.internalDefines := omInsert sym proto !e.internalDefines
+      else if unitMode e.input then
+        e.exported := omInsert sym proto !e.exported
   emit e "\{head} \{prototypeText sym proto} {"
 
 -- A function returning an i64 word, with no attributes.
@@ -3280,7 +3340,7 @@ emitExternApplied loc e env symbol args =
   let site = siteImm e loc
   if fname == "stringSliceBytes" && site /= "0" then
     let r = freshReg e
-    let ops = emitArgs e env args ++ [site]
+    let ops = emitArgs e env args ++ [siteOperand e site]
     emit e (rtLine e r "i64" "mdk_string_slice_bytes_at" (i64Ops ops))
     (r, LTStr)
   else match llvmFamily fname
@@ -4488,7 +4548,56 @@ emitDivZeroGuard e op ri site =
 -- The packed site of [l], or "0" when [l] names no file, is the placeholder span,
 -- or does not fit its fields.  The prelude half defines no table of its own.
 siteImm : Emit -> Loc -> String
-siteImm e l = intToString (sitePacked e l)
+siteImm e l = match siteRefOf l
+  Some (table, index) =>
+    let symbol = LN.llvmName (LN.LSiteTable table)
+    e.siteRefs := omInsert symbol () !e.siteRefs
+    "\{siteRefMark}\{intToString index} \{symbol}"
+  None => intToString (sitePacked e l)
+
+-- What a site that is a reference into a site table starts with where an
+-- immediate would stand: `siteOperand` loads it.  No immediate holds a letter.
+siteRefMark : String
+siteRefMark = "ref "
+
+-- The i64 operand of the packed [site] in a call: the immediate, or the word a
+-- reference into a site table loads.  A body another unit handed on carries
+-- such references (`ir.core_ir.siteRef`), and the table is that unit's.
+siteOperand : Emit -> String -> String
+siteOperand e site =
+  if startsWith siteRefMark site then match splitOnChar ' ' site
+    [_, index, symbol] =>
+      let reg = freshReg e
+      emit
+        e
+        "  \{reg} = load i64, ptr getelementptr inbounds (i64, ptr @\{symbol}, i64 \{index})"
+      reg
+    _ => gapStr e ("malformed site reference: " ++ site)
+  else
+    site
+
+-- A unit's site tables, and the `declare` of each table of another unit its
+-- text loads from.  Entry n of a table is the packed site of the n-th location
+-- a handed-on body refers to.
+siteTableLines : Emit -> List String
+siteTableLines e = match e.input.unitInput
+  None => []
+  Some unit =>
+    let own =
+      map
+        ((table, sites) =>
+          let symbol = LN.llvmName (LN.LSiteTable table)
+          let words = map (l => "i64 " ++ intToString (sitePacked e l)) sites
+          (
+            symbol,
+            "@\{symbol} = constant [\{intToString (listLen sites)} x i64] [\{joinWith ", " words}]",
+          ))
+        unit.unitSites
+    let defined = omFromNames (map fst own) omEmpty
+    map snd own
+      ++ map
+        (symbol => "@\{symbol} = external constant [0 x i64]")
+        (filter (symbol => not (omHasKey symbol defined)) (omKeys !e.siteRefs))
 
 sitePacked : Emit -> Loc -> Int
 sitePacked e loc =
@@ -4503,7 +4612,9 @@ sitePacked e loc =
 -- Native packed sites retain the start of the literal's full source range.
 emitSiteLiteral : Emit -> List CExpr -> (String, LTy)
 emitSiteLiteral e args = match siteLiteralLocOf args
-  Some l => emitLit e (LInt (sitePacked e l))
+  Some l => match siteRefOf l
+    Some _ => (tagInt e (siteOperand e (siteImm e l)), LTInt)
+    None => emitLit e (LInt (sitePacked e l))
   None => gapE e "a trap-site literal takes a file and four range coordinates"
 
 -- `call void @<fn>(<args>)` on i64 words, or its `_at` twin with the packed
@@ -4528,7 +4639,8 @@ emitSiteTrapCall e fn args site = match siteTrapDecl fn
           (runtimePrototype decl)
           !e.symOrigin)
       e.siteTraps := fn :: !e.siteTraps
-    emit e (rtLine e "" "void" (fn ++ "_at") (i64Ops (args ++ [site])))
+    let operand = siteOperand e site
+    emit e (rtLine e "" "void" (fn ++ "_at") (i64Ops (args ++ [operand])))
 
 -- The `declare` of each `_at` twin the program calls.  They go ahead of the
 -- preamble, so every partition sees them.
@@ -6735,7 +6847,512 @@ packageMode input = input.noMain
 -- Whether the module is a library half, which defines no program entry: the
 -- prelude half or a library package.
 libraryHalf : EmitInput -> Bool
-libraryHalf input = input.emitHalf == emitHalfPrelude || packageMode input
+libraryHalf input =
+  input.emitHalf == emitHalfPrelude || packageMode input || unitLibrary input
+
+-- ── units ───────────────────────────────────────────────────────────────────
+-- A unit is one module emitted as an LLVM module of its own, as GHC compiles a
+-- module to its own object.  Its top-level defines and its globals have
+-- external linkage.  What another unit defines it reaches through that unit's
+-- facts (`UnitFacts`), which stand where the other unit's bindings would in
+-- every table a call or a read consults, and it declares each such symbol its
+-- text names (`declareForeign`).  The entry unit holds `@mdk_program_main`,
+-- which calls every unit's initialiser; every other unit is a library half.
+
+-- What a call of another unit's function reads of it: its physical arity, its
+-- parameter and result types, its raw and float workers, and whether it
+-- returns a closure that returns a Float.
+data ForeignFn = ForeignFn {
+  ffArity : Int,
+  ffSig : FnSig,
+  ffRaw : Option RawWorker,
+  ffFloat : Option (Int, List Int),
+  ffFloatClosure : Bool,
+}
+
+-- What the units emitted so far tell the next: each function's `ForeignFn` and
+-- each value's initialiser type and stamp type by Core name, each exported
+-- symbol's prototype, each impl entry without its body, and the modules that
+-- have an initialiser, in the order they run.
+export data UnitFacts = UnitFacts {
+  ufFunctions : OrdMap ForeignFn,
+  ufValues : OrdMap (LTy, Option LTy),
+  ufSymbols : OrdMap Prototype,
+  ufImpls : List CImplEntry,
+  ufInits : List String,
+}
+
+export
+noUnitFacts : UnitFacts
+noUnitFacts = UnitFacts {
+  ufFunctions = omEmpty,
+  ufValues = omEmpty,
+  ufSymbols = omEmpty,
+  ufImpls = [],
+  ufInits = [],
+}
+
+-- [earlier] and the facts of a unit emitted after it.
+export
+addUnitFacts : UnitFacts -> UnitFacts -> UnitFacts
+addUnitFacts earlier later = UnitFacts {
+  ufFunctions = omAddAll earlier.ufFunctions later.ufFunctions,
+  ufValues = omAddAll earlier.ufValues later.ufValues,
+  ufSymbols = omAddAll earlier.ufSymbols later.ufSymbols,
+  ufImpls = earlier.ufImpls ++ later.ufImpls,
+  ufInits = earlier.ufInits ++ later.ufInits,
+}
+
+omAddAll : OrdMap a -> OrdMap a -> OrdMap a
+omAddAll base more =
+  fold
+    (acc key => match omLookup key more
+      Some row => omInsert key row acc
+      None => acc)
+    base
+    (omKeys more)
+
+-- The impl entries [facts] describe, each with a placeholder body: a unit's
+-- program holds them beside its own so that a call or a dictionary finds them.
+export
+unitImplHeads : UnitFacts -> List CImplEntry
+unitImplHeads facts = facts.ufImpls
+
+-- The exact text of [facts], under `ir.core_codec`'s token conventions.  Each
+-- map is its (key, value) rows in key order; an impl head keeps its
+-- placeholder body.
+export
+encodeUnitFacts : UnitFacts -> String
+encodeUnitFacts facts = encodeStream "mdkfacts1" (wUnitFacts facts)
+
+-- The inverse.  `Err` names what was malformed and roughly where (token index).
+export
+decodeUnitFacts : String -> Result String UnitFacts
+decodeUnitFacts text = decodeStream "mdkfacts1" rUnitFacts text
+
+wUnitFacts : UnitFacts -> Writer -> Unit
+wUnitFacts (UnitFacts functions values symbols impls inits) w =
+  wMap wForeignFn w functions
+  wMap wValueTys w values
+  wMap wPrototype w symbols
+  wList wEntry w impls
+  wList wStr w inits
+
+rUnitFacts : Reader -> UnitFacts
+rUnitFacts r =
+  let functions = rMap rForeignFn r
+  let values = rMap rValueTys r
+  let symbols = rMap rPrototype r
+  let impls = rList rEntry r
+  let inits = rList rStr r
+  UnitFacts {
+    ufFunctions = functions,
+    ufValues = values,
+    ufSymbols = symbols,
+    ufImpls = impls,
+    ufInits = inits,
+  }
+
+wMap : (Writer -> a -> Unit) -> Writer -> OrdMap a -> Unit
+wMap f w rows = wList (wRow f) w (restrictedPairs (omKeys rows) rows)
+
+wRow : (Writer -> a -> Unit) -> Writer -> (String, a) -> Unit
+wRow f w (key, value) =
+  wStr w key
+  f w value
+
+rMap : (Reader -> a) -> Reader -> OrdMap a
+rMap f r = omFromPairs (rList (rRow f) r) omEmpty
+
+rRow : (Reader -> a) -> Reader -> (String, a)
+rRow f r =
+  let key = rStr r
+  let value = f r
+  (key, value)
+
+wForeignFn : Writer -> ForeignFn -> Unit
+wForeignFn w (ForeignFn arity sig raw float floatClosure) =
+  wInt w arity
+  wFnSig w sig
+  wOpt wRawWorker w raw
+  wOpt wFloatWorker w float
+  wBool w floatClosure
+
+rForeignFn : Reader -> ForeignFn
+rForeignFn r =
+  let arity = rInt r
+  let sig = rFnSig r
+  let raw = rOpt rRawWorker r
+  let float = rOpt rFloatWorker r
+  let floatClosure = rBool r
+  ForeignFn {
+    ffArity = arity,
+    ffSig = sig,
+    ffRaw = raw,
+    ffFloat = float,
+    ffFloatClosure = floatClosure,
+  }
+
+wFnSig : Writer -> FnSig -> Unit
+wFnSig w (FnSig params ret) =
+  wList wLTy w params
+  wLTy w ret
+
+rFnSig : Reader -> FnSig
+rFnSig r =
+  let params = rList rLTy r
+  let ret = rLTy r
+  FnSig params ret
+
+wRawWorker : Writer -> RawWorker -> Unit
+wRawWorker w (RawWorker arity params ret) =
+  wInt w arity
+  wList wRawKind w params
+  wRawKind w ret
+
+rRawWorker : Reader -> RawWorker
+rRawWorker r =
+  let arity = rInt r
+  let params = rList rRawKind r
+  let ret = rRawKind r
+  RawWorker arity params ret
+
+wFloatWorker : Writer -> (Int, List Int) -> Unit
+wFloatWorker w (arity, positions) =
+  wInt w arity
+  wList wInt w positions
+
+rFloatWorker : Reader -> (Int, List Int)
+rFloatWorker r =
+  let arity = rInt r
+  let positions = rList rInt r
+  (arity, positions)
+
+wValueTys : Writer -> (LTy, Option LTy) -> Unit
+wValueTys w (init, stamp) =
+  wLTy w init
+  wOpt wLTy w stamp
+
+rValueTys : Reader -> (LTy, Option LTy)
+rValueTys r =
+  let init = rLTy r
+  let stamp = rOpt rLTy r
+  (init, stamp)
+
+wRawKind : Writer -> RawKind -> Unit
+wRawKind w RawWord = wInt w 0
+wRawKind w RawU64 = wInt w 1
+wRawKind w RawU32 = wInt w 2
+wRawKind w RawI32 = wInt w 3
+
+rRawKind : Reader -> RawKind
+rRawKind r = match rInt r
+  0 => RawWord
+  1 => RawU64
+  2 => RawU32
+  3 => RawI32
+  _ => refuse r "bad RawKind tag" RawWord
+
+wLTy : Writer -> LTy -> Unit
+wLTy w LTInt = wInt w 0
+wLTy w LTFloat = wInt w 1
+wLTy w LTBool = wInt w 2
+wLTy w LTCon = wInt w 3
+wLTy w LTClosure = wInt w 4
+wLTy w LTStr = wInt w 5
+wLTy w LTUnit = wInt w 6
+wLTy w LTChar = wInt w 7
+wLTy w LTUnknown = wInt w 8
+wLTy w LTNum = wInt w 9
+wLTy w LTFloatU = wInt w 10
+wLTy w LTU64 = wInt w 11
+wLTy w LTI64 = wInt w 12
+wLTy w LTU64U = wInt w 13
+wLTy w LTU32U = wInt w 14
+wLTy w LTI32U = wInt w 15
+
+rLTy : Reader -> LTy
+rLTy r = match rInt r
+  0 => LTInt
+  1 => LTFloat
+  2 => LTBool
+  3 => LTCon
+  4 => LTClosure
+  5 => LTStr
+  6 => LTUnit
+  7 => LTChar
+  8 => LTUnknown
+  9 => LTNum
+  10 => LTFloatU
+  11 => LTU64
+  12 => LTI64
+  13 => LTU64U
+  14 => LTU32U
+  15 => LTI32U
+  _ => refuse r "bad LTy tag" LTInt
+
+wPrototype : Writer -> Prototype -> Unit
+wPrototype w (FuncProto convention ret params attrs) =
+  wInt w 0
+  wConvention w convention
+  wStr w ret
+  wList wParam w params
+  wStr w attrs
+wPrototype w (DataProto ty) =
+  wInt w 1
+  wStr w ty
+
+rPrototype : Reader -> Prototype
+rPrototype r = match rInt r
+  0 =>
+    let convention = rConvention r
+    let ret = rStr r
+    let params = rList rParam r
+    let attrs = rStr r
+    FuncProto convention ret params attrs
+  1 => DataProto (rStr r)
+  _ => refuse r "bad Prototype tag" (DataProto "")
+
+wConvention : Writer -> CallConvention -> Unit
+wConvention w CCall = wInt w 0
+wConvention w TailCC = wInt w 1
+wConvention w FastCC = wInt w 2
+
+rConvention : Reader -> CallConvention
+rConvention r = match rInt r
+  0 => CCall
+  1 => TailCC
+  2 => FastCC
+  _ => refuse r "bad CallConvention tag" CCall
+
+wParam : Writer -> LlvmParam -> Unit
+wParam w (LlvmParam ty register) =
+  wStr w ty
+  wStr w register
+
+rParam : Reader -> LlvmParam
+rParam r =
+  let ty = rStr r
+  let register = rStr r
+  LlvmParam ty register
+
+data UnitInput = UnitInput {
+  unitEntry : Bool,
+  unitForeign : UnitFacts,
+  -- The site tables the unit defines: a name and the sites it holds, in order
+  -- (`siteTableLines`).
+  unitSites : List (String, List Loc),
+}
+
+-- [input] for one unit: [entry] says it holds the program's `main`, [foreign]
+-- holds the facts of the units emitted before it, and [sites] are the site
+-- tables it defines for the bodies it hands on.
+export
+withUnit : Bool ->
+  UnitFacts ->
+  List (String, List Loc) ->
+  EmitInput ->
+  EmitInput
+withUnit entry foreign sites input = { input |
+  unitInput = Some UnitInput {
+    unitEntry = entry,
+    unitForeign = foreign,
+    unitSites = sites,
+  },
+}
+
+unitMode : EmitInput -> Bool
+unitMode input = isSome input.unitInput
+
+-- a unit other than the entry's, which defines no program entry
+unitLibrary : EmitInput -> Bool
+unitLibrary input = match input.unitInput
+  Some unit => not unit.unitEntry
+  None => False
+
+foreignFacts : EmitInput -> UnitFacts
+foreignFacts input = match input.unitInput
+  Some unit => unit.unitForeign
+  None => noUnitFacts
+
+-- [foreign] without the functions and values [groups] bind: a unit's own
+-- copy of a worker another unit also made is the one it reads.
+withoutOwn : List CBind -> UnitFacts -> UnitFacts
+withoutOwn groups foreign = { foreign |
+  ufFunctions =
+    fold (acc b => omDelete (bindName b) acc) foreign.ufFunctions groups,
+  ufValues = fold (acc b => omDelete (bindName b) acc) foreign.ufValues groups,
+}
+
+foreignSig : UnitFacts -> String -> FnSig
+foreignSig foreign name = match omLookup name foreign.ufFunctions
+  Some fn => fn.ffSig
+  None => FnSig [] (runtimeLTy RTValue)
+
+foreignFloatWorkers : UnitFacts -> List (String, (Int, List Int))
+foreignFloatWorkers foreign =
+  flatMap
+    (name => match omLookup name foreign.ufFunctions
+      Some fn => match fn.ffFloat
+        Some worker => [(name, worker)]
+        None => []
+      None => [])
+    (omKeys foreign.ufFunctions)
+
+foreignFloatClosures : UnitFacts -> List String
+foreignFloatClosures foreign =
+  filter
+    (name => match omLookup name foreign.ufFunctions
+      Some fn => fn.ffFloatClosure
+      None => False)
+    (omKeys foreign.ufFunctions)
+
+-- [own] and the raw workers of other units' functions.
+withForeignRaw : Emit -> OrdMap RawWorker -> OrdMap RawWorker
+withForeignRaw e own =
+  let foreign = foreignFacts e.input
+  fold
+    (acc name => match omLookup name foreign.ufFunctions
+      Some fn => match fn.ffRaw
+        Some worker => omInsert name worker acc
+        None => acc
+      None => acc)
+    own
+    (omKeys foreign.ufFunctions)
+
+withForeignArities : UnitFacts -> ArityEnv -> ArityEnv
+withForeignArities foreign (ArityEnv binds ctors entries least) =
+  ArityEnv
+    (fold
+      (acc name => match omLookup name foreign.ufFunctions
+        Some fn => omInsert name fn.ffArity acc
+        None => acc)
+      binds
+      (omKeys foreign.ufFunctions))
+    ctors
+    entries
+    least
+
+foreignImplKey : String -> String -> String
+foreignImplKey method key = "\{method}\n\{key}"
+
+foreignImplGroup : Emit -> ImplGroup -> Bool
+foreignImplGroup e (ImplGroup method _ key _ _ _ _ _) =
+  omHasKey (foreignImplKey method key) e.foreignImpls
+
+-- Declare each symbol the unit's text names and another unit defines.  A name
+-- no unit exports stays waiting, and the registry reports it.
+declareForeign : Emit -> Unit
+declareForeign e = match e.input.unitInput
+  None => ()
+  Some unit =>
+    setScope e scopeProgram
+    markScope e
+    each
+      (name => match omLookup name unit.unitForeign.ufSymbols
+        None => ()
+        Some proto =>
+          registerL e (declareSymbol (Generated name) proto moduleOrigin)
+          emit e (match proto
+            DataProto ty => "@\{name} = external global \{ty}"
+            FuncProto _ _ _ _ => "declare \{prototypeText name proto}"))
+      (waitingNames !e.symbols)
+
+-- What the unit just emitted tells the units after it.
+unitFactsOf : Emit -> EmitPlan -> List CBind -> List CImplEntry -> UnitFacts
+unitFactsOf e plan groups implEntries = UnitFacts {
+  ufFunctions =
+    fold
+      (acc b =>
+        let name = bindName b
+        omInsert
+          name
+          ForeignFn {
+            ffArity = bindClauseArity b,
+            ffSig = foreignSigOf e name,
+            ffRaw = omLookup name !e.rawWorkers,
+            ffFloat = lookupAssoc name !e.floatFwSet,
+            ffFloatClosure = contains name !e.floatClosureFns,
+          }
+          acc)
+      omEmpty
+      (filter (b => not (internalBind e (bindName b))) (fnBinds groups)),
+  ufValues =
+    fold
+      (acc b =>
+        let name = bindName b
+        let ty = match omLookup name !e.globalsReg
+          Some (True, known) => known
+          _ => LTInt
+        omInsert name (ty, omLookup name e.globalTys) acc)
+      omEmpty
+      (valBinds groups),
+  ufSymbols = !e.exported,
+  ufImpls =
+    map
+      implHead
+      (filter
+        (ent =>
+          not
+            (omHasKey
+              (foreignImplKey (entryMethod ent) (entryKey ent))
+              e.foreignImpls))
+        implEntries),
+  ufInits = map (row => row.module) (initialisedModules plan.globalInit),
+}
+
+-- whether a unit keeps the function [name] to itself (`unitLinkage`)
+internalBind : Emit -> String -> Bool
+internalBind e name = match e.symbolOrigins
+  Some origins => match omLookup name origins.functions
+    Some origin => unitLinkage e.input origin == "define internal"
+    None => False
+  None => False
+
+foreignSigOf : Emit -> String -> FnSig
+foreignSigOf e name = match sigLookup e name
+  Some sig => sig
+  None => FnSig [] (runtimeLTy RTValue)
+
+bindClauseArity : CBind -> Int
+bindClauseArity (CBind _ ((CClause pats _) :: _) _ _) = lengthS pats
+bindClauseArity (CBind _ [] _ _) = 0
+
+-- An impl entry as the units after its own read it: no body, no binder and no
+-- location, so that the text does not change when the lines of its module do.
+implHead : CImplEntry -> CImplEntry
+implHead (CImplEntry method a b (CImplTagged iface head key sym positions pats _)) =
+  unlocatedHead
+    (CImplEntry
+      method
+      a
+      b
+      (CImplTagged iface head key sym positions pats (CLit (LInt 0))))
+implHead (CImplEntry method a b (CImplDefault iface head key sym positions pats _)) =
+  unlocatedHead
+    (CImplEntry
+      method
+      a
+      b
+      (CImplDefault iface head key sym positions pats (CLit (LInt 0))))
+
+unlocatedHead : CImplEntry -> CImplEntry
+unlocatedHead entry = mapEntryLocs (_ => noDeclLoc) (binderlessEntry entry)
+
+-- One unit's text and what it tells the units after it.
+export
+emitUnit : EmitInput ->
+  EmitPlan ->
+  CProgram ->
+  Result (List SymbolDefect) (String, UnitFacts)
+emitUnit input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts)) =
+  let found = unprovidedExterns Strict input plan cp
+  let cfg = programEmitConfig Strict input plan groups
+  let e = buildEmitState cfg input groups ctorArs ctorTypes implEntries facts
+  noteUnprovidedExterns e found
+  map
+    (text => (text, unitFactsOf e plan groups implEntries))
+    (runStrictEmission e input plan groups implEntries)
 
 -- [kind] (`global`, `constant`) with the linkage a package's definitions take.
 packageLinkage : Emit -> String -> String
@@ -6751,7 +7368,19 @@ packageLinkage e kind = if packageMode e.input then "internal \{kind}" else kind
 -- these to hidden visibility, as it does `internal` globals.
 defineHead : Emit -> String
 defineHead e =
-  if e.input.emitHalf == emitHalfWhole then "define internal" else "define"
+  if e.input.emitHalf == emitHalfWhole && not (unitMode e.input) then
+    "define internal"
+  else
+    "define"
+
+-- The head of a define at [site].  A unit's lifted defines are its own, so
+-- they stay internal; its top-level ones are what other units call.
+defineHeadAt : Emit -> DefineSite -> String
+defineHeadAt e LiftedDefine =
+  if unitMode e.input then "define internal" else defineHead e
+defineHeadAt e TopLevelDefine = match !e.bindLinkage
+  "" => defineHead e
+  head => head
 
 -- The gensym-id base for the PROGRAM half.  `freshId` names every LIFTED define —
 -- `@mdk_lam_<scope>_N`, `@mdk_eta_*_<scope>_N`, `@mdk_pap_*` — and in the two
@@ -7852,7 +8481,9 @@ emitGroups e (g :: rest) =
   e.symOrigin := implGroupOrigin g
   -- PROGRAM half (issue #118): same treatment as a prelude fn bind — see emitFns.
   let _ =
-    if hiddenImplGroup e g then
+    if foreignImplGroup e g then
+      ()
+    else if hiddenImplGroup e g then
       emitAsDeclares e (_ => emitGroup e g)
     else
       emitGroup e g
@@ -11233,7 +11864,7 @@ gDispLabel m = "gdisp_" ++ encodeComponent m
 -- so each of its members is an entry.
 emitGDispFor : Emit -> DispGroup -> String -> Unit
 emitGDispFor e grp name =
-  if packageMode e.input || hasGroupDefine grp name then
+  if packageMode e.input || unitMode e.input || hasGroupDefine grp name then
     if dispRootOf grp == name then tmcGroupMarkers e name (dispMembersOf grp)
     emitGDispGroup e grp name
 
@@ -11946,7 +12577,7 @@ rawWorkerOf _ _ _ = None
 collectRawWorkers : Emit -> List CBind -> OrdMap RawWorker
 collectRawWorkers e binds =
   let first = collectRawWorkersPass e False binds
-  e.rawWorkers := first
+  e.rawWorkers := withForeignRaw e first
   refineRawWorkers e binds (rawWorkerKey first) 20
 
 refineRawWorkers : Emit -> List CBind -> String -> Int -> OrdMap RawWorker
@@ -11958,7 +12589,7 @@ refineRawWorkers e binds prevKey fuel =
   if key == prevKey || fuel <= 0 then
     next
   else
-    e.rawWorkers := next
+    e.rawWorkers := withForeignRaw e next
     refineRawWorkers e binds key (fuel - 1)
 
 -- a textual key of a worker map, to see a pass change nothing.
@@ -12651,6 +13282,9 @@ emitGlobalDecls e ((CBind name _ site _) :: rest) =
   -- prelude.o, so the program half only declares it (issue #118).
   let external = hiddenBind e name
   registerGlobal e external (LN.llvmName (LN.LUserGlobal name)) "i64"
+  if unitMode e.input then
+    e.exported :=
+      omInsert (LN.llvmName (LN.LUserGlobal name)) (DataProto "i64") !e.exported
   let linkage = packageLinkage e "global"
   let line =
     if external then
@@ -13794,6 +14428,7 @@ runStrictEmissionBridges bridges extra e input plan groups implEntries =
   extra e
   emitImageRegistration e
   preludeIdSpaceGuard e
+  declareForeign e
   -- every call has met its symbol, or the module is refused before it is text
   let siteFiles = siteFileTable e
   match symbolDefectsL e True
@@ -13811,7 +14446,8 @@ runStrictEmissionBridges bridges extra e input plan groups implEntries =
           (["; mdk-abi-version \{intToString abiVersion}"]
             ++ siteTrapDeclares e
             ++ map (retuneHeader headers) (reverseL !e.buf ++ reverseL !e.lams)
-            ++ siteFiles))
+            ++ siteFiles
+            ++ siteTableLines e))
     defects => Err defects
 
 -- The `define internal` line of each function in [names] as written, mapped to
@@ -14296,6 +14932,7 @@ buildEmitState : EmitStateConfig ->
   Emit
 buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
   let rows = binderRowsOf facts.factBinders
+  let foreign = withoutOwn groups (foreignFacts input)
   -- Bytecode entry checks the storage bounds of native literals just as it
   -- checks collector-owned cells. Record the literals of a program hosting it.
   let hostsVm =
@@ -14314,23 +14951,39 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     methodResults = cfg.methodResults,
     constructorFacts = cfg.constructorFacts,
     curModule = Ref scopeProgram,
+    bindLinkage = Ref "",
     counters = Ref omEmpty,
     buf = Ref [],
-    fnNames = Ref (collectFns groups),
+    fnNames = Ref (collectFns groups ++ omKeys foreign.ufFunctions),
     binderRows = rows,
     symbolOrigins = facts.factSymbolOrigins,
     externFacts = requirementFacts cfg.externRequirements,
     nativePrototypes = cfg.externRequirements.nativePrototypes,
     superCounts = omFromPairs facts.factSupers omEmpty,
-    globalTys = globalStampTys rows (filter (b => not (isFnBind b)) groups),
+    globalTys =
+      fold
+        (acc name => match omLookup name foreign.ufValues
+          Some (_, Some stamp) => omInsert name stamp acc
+          _ => acc)
+        (globalStampTys rows (filter (b => not (isFnBind b)) groups))
+        (omKeys foreign.ufValues),
     lams = Ref [],
     entryAllocas = Ref [],
     implEntries = Ref implEntries,
     implGroups = Ref [],
     arities =
-      programArities
-        (CProgram groups ctorArs ctorTypes implEntries [] noDeclFacts),
-    globalsReg = Ref cfg.globalsReg0,
+      withForeignArities
+        foreign
+        (programArities
+          (CProgram groups ctorArs ctorTypes implEntries [] noDeclFacts)),
+    globalsReg =
+      Ref
+        (fold
+          (acc name => match omLookup name foreign.ufValues
+            Some (ty, _) => omInsert name (True, ty) acc
+            None => acc)
+          cfg.globalsReg0
+          (omKeys foreign.ufValues)),
     gapMode = cfg.gapMode,
     gapLog = Ref [],
     curGapBind = Ref "?",
@@ -14368,10 +15021,12 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     packageCallbacks = None,
     packageSites = if packageMode input then Some (Ref BM.empty) else None,
     siteTraps = Ref [],
+    siteRefs = Ref omEmpty,
     loadsObjects = Ref False,
     symbols =
       Ref
-        (emptyRegistry (if input.emitHalf == emitHalfWhole then
+        (emptyRegistry (if input.emitHalf == emitHalfWhole
+          && not (unitMode input) then
           WholeModule
         else
           ModuleHalf)),
@@ -14381,10 +15036,22 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     symOrigin = Ref moduleOrigin,
     hiddenDefines = Ref None,
     internalDefines = Ref omEmpty,
+    exported = Ref omEmpty,
+    foreignImpls =
+      omFromNames
+        (map
+          (ent => foreignImplKey (entryMethod ent) (entryKey ent))
+          foreign.ufImpls)
+        omEmpty,
     orScope = Ref None,
   }
-  installKnownFnMap e (collectFns groups)
-  installSigMap e (programSigs e (fnBinds groups))
+  installKnownFnMap e (collectFns groups ++ omKeys foreign.ufFunctions)
+  installSigMap
+    e
+    (programSigs e (fnBinds groups)
+      ++ map
+        (name => (name, foreignSig foreign name))
+        (omKeys foreign.ufFunctions))
   -- #990: group the flat impl-entry list by interface method ONCE, so every per-site
   -- dispatch scan (implsOf) is O(bucket) not
   -- O(impls) — byte-identical IR, O(N²)→O(N log N) emit on dispatch-heavy code.
@@ -14397,8 +15064,10 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
   -- group path emits no `__fw` define, so a float-context caller would call a
   -- nonexistent symbol).
   installDispatchState e cfg.dispGroups (fnBinds groups)
-  e.floatClosureFns := collectFloatClosureFns e (fnBinds groups)
-  e.rawWorkers := collectRawWorkers e (fnBinds groups)
+  e.floatFwSet := !e.floatFwSet ++ foreignFloatWorkers foreign
+  e.floatClosureFns :=
+    collectFloatClosureFns e (fnBinds groups) ++ foreignFloatClosures foreign
+  e.rawWorkers := withForeignRaw e (collectRawWorkers e (fnBinds groups))
   e
 
 emitProgramMode : GapMode ->
@@ -14487,16 +15156,17 @@ emitProgramMain e plan groups mainRhs =
     e
     (rtLine e "" "void" "mdk_set_args" [("i32", "%argc"), ("ptr", "%argv")])
   each
-    (row =>
+    (mid =>
       emit
         e
         ("  "
           ++ directCall
             e
-            (Generated (LN.llvmName (LN.LModuleInit row.module)))
+            (Generated (LN.llvmName (LN.LModuleInit mid)))
             "void"
             []))
-    (initialisedModules plan.globalInit)
+    ((foreignFacts e.input).ufInits
+      ++ map (row => row.module) (initialisedModules plan.globalInit))
   let (mv, mty) = emitExpr e omEmpty mainRhs
   -- A Unit-returning `main` produces output ONLY through explicit print calls (or
   -- a panic); never auto-print its `()` result.  Detected by `main`'s own stamp

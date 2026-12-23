@@ -1,0 +1,309 @@
+-- One walk over the Core structures a compilation unit hands on, rewriting the
+-- source locations or the binder ids they carry.
+--
+-- A unit's rows are stored as text that must not change when a module's lines
+-- shift, so the walk reaches every location `ir.core_codec` and `ir.unit_rows`
+-- write: each `Loc`, and the trap-site literal.  It reaches every `BinderId`
+-- they write too, whose ordinals are those of the process that made them.
+-- `core_ir.mapProgramBinders` is a walk of binders in the program's sense: it
+-- leaves the id of a record field that has a sub-pattern, and has no `PAnn`
+-- arm, so it is not used here.
+--
+-- `ir.unit_rows` records binder ids in the order the walk meets them, so each
+-- clause that rewrites more than one thing sequences them with `let`, left to
+-- right.
+--
+-- Every match over a type that can hold a location or a binder id is exhaustive
+-- with no wildcard arm.
+
+import list.{drop, take}
+import frontend.ast.{
+  Lit(..),
+  Loc(..),
+  BinderId,
+  Ty(..),
+  Constraint(..),
+  EffAtomTy(..),
+  Pat(..),
+  RecPatField(..),
+}
+import ir.core_ir.{
+  CExpr(..),
+  CallSite(..),
+  CField(..),
+  CArm(..),
+  CGuard(..),
+  CTree(..),
+  FailSite(..),
+  CTBranch(..),
+  CStmt(..),
+  CBind(..),
+  CClause(..),
+  CImplEntry(..),
+  CImplBody(..),
+  Unfolding(..),
+  LinkedUnfolding(..),
+  siteSentinelName,
+}
+
+-- What the walk applies to each location and to each binder id.
+data Marks = Marks { onLoc : Loc -> Loc, onBinder : BinderId -> BinderId }
+
+locMarks : (Loc -> Loc) -> Marks
+locMarks f = Marks { onLoc = f, onBinder = identity }
+
+binderMarks : (BinderId -> BinderId) -> Marks
+binderMarks f = Marks { onLoc = identity, onBinder = f }
+
+export
+mapBindLocs : (Loc -> Loc) -> CBind -> CBind
+mapBindLocs f bind = mapBind (locMarks f) bind
+
+export
+mapEntryLocs : (Loc -> Loc) -> CImplEntry -> CImplEntry
+mapEntryLocs f entry = mapEntry (locMarks f) entry
+
+export
+mapUnfoldingLocs : (Loc -> Loc) -> LinkedUnfolding -> LinkedUnfolding
+mapUnfoldingLocs f row = { row | luUnfolding = mapUnfolding f row.luUnfolding }
+
+export
+mapBindBinderIds : (BinderId -> BinderId) -> CBind -> CBind
+mapBindBinderIds f bind = mapBind (binderMarks f) bind
+
+export
+mapEntryBinderIds : (BinderId -> BinderId) -> CImplEntry -> CImplEntry
+mapEntryBinderIds f entry = mapEntry (binderMarks f) entry
+
+mapUnfolding : (Loc -> Loc) -> Unfolding -> Unfolding
+mapUnfolding _ (Literal lit) = Literal lit
+mapUnfolding _ (NullaryCtor name) = NullaryCtor name
+mapUnfolding _ Identity = Identity
+mapUnfolding f (Forward arity head site) = Forward arity head (f site)
+mapUnfolding f (ForwardAtLeast slot bound arity head site) =
+  ForwardAtLeast slot bound arity head (f site)
+mapUnfolding f (ForwardWithLiteral lit arity head site) =
+  ForwardWithLiteral lit arity head (f site)
+
+-- ── patterns ────────────────────────────────────────────────────────────────
+
+mapPat : Marks -> Pat -> Pat
+mapPat m (PVar name loc bid) = PVar name (m.onLoc loc) (m.onBinder bid)
+mapPat _ PWild = PWild
+mapPat _ (PLit lit) = PLit lit
+mapPat m (PCon name origin ps) = PCon name origin (map (mapPat m) ps)
+mapPat m (PCons h t) =
+  let h2 = mapPat m h
+  PCons h2 (mapPat m t)
+mapPat m (PTuple ps) = PTuple (map (mapPat m) ps)
+mapPat m (PList ps) = PList (map (mapPat m) ps)
+mapPat m (PAs name loc bid inner) =
+  let bid2 = m.onBinder bid
+  PAs name (m.onLoc loc) bid2 (mapPat m inner)
+mapPat m (POr ps) = POr (map (mapPat m) ps)
+mapPat _ (PRng lo hi inclusive) = PRng lo hi inclusive
+mapPat m (PRec name origin fields rest) =
+  PRec name origin (map (mapRecField m) fields) rest
+mapPat m (PAnn inner ty) =
+  let inner2 = mapPat m inner
+  PAnn inner2 (mapTy m.onLoc ty)
+
+mapRecField : Marks -> RecPatField -> RecPatField
+mapRecField m (RecPatField name loc bid sub) =
+  let bid2 = m.onBinder bid
+  RecPatField name (m.onLoc loc) bid2 (map (mapPat m) sub)
+
+-- ── types ───────────────────────────────────────────────────────────────────
+
+mapTy : (Loc -> Loc) -> Ty -> Ty
+mapTy f (TyCon name loc origin) = TyCon {
+  tyConName = name,
+  tyConLoc = map f loc,
+  tyConOrigin = origin,
+}
+mapTy _ (TyVar name) = TyVar name
+mapTy f (TyApp head arg) = TyApp (mapTy f head) (mapTy f arg)
+mapTy f (TyFun a b) = TyFun (mapTy f a) (mapTy f b)
+mapTy f (TyTuple tys) = TyTuple (map (mapTy f) tys)
+mapTy f (TyEffect atoms vars inner) =
+  TyEffect (map (mapEffAtom f) atoms) vars (mapTy f inner)
+mapTy f (TyConstrained constraints inner) =
+  TyConstrained (map (mapConstraint f) constraints) (mapTy f inner)
+mapTy f (TyNamed name inner domain) =
+  TyNamed name (mapTy f inner) (map (mapEffAtom f) domain)
+mapTy f (TyQual inner terms loc) = TyQual (mapTy f inner) terms (map f loc)
+mapTy f (TyRow atoms vars loc) =
+  TyRow (map (mapEffAtom f) atoms) vars (map f loc)
+mapTy f (TyAuth terms loc) = TyAuth terms (map f loc)
+
+mapConstraint : (Loc -> Loc) -> Constraint -> Constraint
+mapConstraint f c = Constraint { c |
+  constraintArgs = map (mapTy f) c.constraintArgs,
+  constraintLoc = map f c.constraintLoc,
+}
+
+mapEffAtom : (Loc -> Loc) -> EffAtomTy -> EffAtomTy
+mapEffAtom f atom = EffAtomTy { atom | eatLoc = map f atom.eatLoc }
+
+-- ── Core ────────────────────────────────────────────────────────────────────
+
+mapBind : Marks -> CBind -> CBind
+mapBind m (CBind name clauses site bid) =
+  let clauses2 = map (mapClause m) clauses
+  CBind name clauses2 (m.onLoc site) (m.onBinder bid)
+
+mapClause : Marks -> CClause -> CClause
+mapClause m (CClause pats body) =
+  let pats2 = map (mapPat m) pats
+  CClause pats2 (mapExpr m body)
+
+mapEntry : Marks -> CImplEntry -> CImplEntry
+mapEntry m (CImplEntry method score arity body) =
+  CImplEntry method score arity (mapBody m body)
+
+mapBody : Marks -> CImplBody -> CImplBody
+mapBody m (CImplTagged tag key iface sym positions pats body) =
+  let pats2 = map (mapPat m) pats
+  CImplTagged tag key iface sym positions pats2 (mapExpr m body)
+mapBody m (CImplDefault iface tag key sym positions pats body) =
+  let pats2 = map (mapPat m) pats
+  CImplDefault iface tag key sym positions pats2 (mapExpr m body)
+
+mapExpr : Marks -> CExpr -> CExpr
+mapExpr _ (CLit lit) = CLit lit
+mapExpr _ (CVar name addr) = CVar name addr
+mapExpr m (app@(CApp head args (CallSite mode isTail loc))) =
+  let head2 = mapExpr m head
+  let args2 = map (mapExpr m) args
+  let app2 = CApp head2 args2 (CallSite mode isTail (m.onLoc loc))
+  match trapSite app []
+    Some site => withSpineArgs (siteLiterals (m.onLoc site)) app2
+    None => app2
+mapExpr m (CLam pats body) =
+  let pats2 = map (mapPat m) pats
+  CLam pats2 (mapExpr m body)
+mapExpr m (CLet isRec pat rhs body) =
+  let pat2 = mapPat m pat
+  let rhs2 = mapExpr m rhs
+  CLet isRec pat2 rhs2 (mapExpr m body)
+mapExpr m (CLetGroup binds body) =
+  let binds2 = map (mapBind m) binds
+  CLetGroup binds2 (mapExpr m body)
+mapExpr m (CMatch scrut arms) =
+  let scrut2 = mapExpr m scrut
+  CMatch scrut2 (map (mapArm m) arms)
+mapExpr m (CDecision scrut arms tree) =
+  let scrut2 = mapExpr m scrut
+  let arms2 = map (mapArm m) arms
+  CDecision scrut2 arms2 (mapTree m.onLoc tree)
+mapExpr m (CIf cond yes no) =
+  let cond2 = mapExpr m cond
+  let yes2 = mapExpr m yes
+  CIf cond2 yes2 (mapExpr m no)
+mapExpr m (CBinPrim op l r tag site) =
+  let l2 = mapExpr m l
+  CBinPrim op l2 (mapExpr m r) tag (m.onLoc site)
+mapExpr m (CUnOp op x tag site) = CUnOp op (mapExpr m x) tag (m.onLoc site)
+mapExpr m (CTuple es) = CTuple (map (mapExpr m) es)
+mapExpr m (CList es) = CList (map (mapExpr m) es)
+mapExpr m (CRecord name fields) = CRecord name (map (mapField m) fields)
+mapExpr m (CFieldAccess x label record ordinal) =
+  CFieldAccess (mapExpr m x) label record ordinal
+mapExpr m (CRecordUpdate name base fields) =
+  let base2 = mapExpr m base
+  CRecordUpdate name base2 (map (mapField m) fields)
+mapExpr m (CVariantUpdate con base fields) =
+  let base2 = mapExpr m base
+  CVariantUpdate con base2 (map (mapField m) fields)
+mapExpr m (CArray es) = CArray (map (mapExpr m) es)
+mapExpr m (CRangeList lo hi inclusive) =
+  let lo2 = mapExpr m lo
+  CRangeList lo2 (mapExpr m hi) inclusive
+mapExpr m (CRangeArray lo hi inclusive) =
+  let lo2 = mapExpr m lo
+  CRangeArray lo2 (mapExpr m hi) inclusive
+mapExpr m (CBlock stmts) = CBlock (map (mapStmt m) stmts)
+mapExpr _ (CMethod name ev) = CMethod name ev
+mapExpr _ (CDict name routes) = CDict name routes
+mapExpr m (CStatic e) = CStatic (mapExpr m e)
+
+mapField : Marks -> CField -> CField
+mapField m (CField label ordinal e) = CField label ordinal (mapExpr m e)
+
+mapArm : Marks -> CArm -> CArm
+mapArm m (CArm pat guards body) =
+  let pat2 = mapPat m pat
+  let guards2 = map (mapGuard m) guards
+  CArm pat2 guards2 (mapExpr m body)
+mapArm m (CArmAlt pat guards owner) =
+  let pat2 = mapPat m pat
+  CArmAlt pat2 (map (mapGuard m) guards) owner
+
+mapGuard : Marks -> CGuard -> CGuard
+mapGuard m (CGBool e) = CGBool (mapExpr m e)
+mapGuard m (CGBind pat e) =
+  let pat2 = mapPat m pat
+  CGBind pat2 (mapExpr m e)
+
+mapTree : (Loc -> Loc) -> CTree -> CTree
+mapTree f (CTFail site) = CTFail (mapFailSite f site)
+mapTree _ (CTLeaf arm) = CTLeaf arm
+mapTree f (CTGuard arm onFail) = CTGuard arm (mapTree f onFail)
+mapTree f (CTSwitch branches fallback) =
+  CTSwitch (map (mapBranch f) branches) (mapTree f fallback)
+mapTree f (CTDrop rest) = CTDrop (mapTree f rest)
+
+mapFailSite : (Loc -> Loc) -> FailSite -> FailSite
+mapFailSite f (NoArm loc) = NoArm (f loc)
+mapFailSite f (LetRefuted loc) = LetRefuted (f loc)
+mapFailSite f (VariantMiss loc con) = VariantMiss (f loc) con
+
+mapBranch : (Loc -> Loc) -> CTBranch -> CTBranch
+mapBranch f (CTBranch head tree) = CTBranch head (mapTree f tree)
+
+mapStmt : Marks -> CStmt -> CStmt
+mapStmt m (CSExpr e) = CSExpr (mapExpr m e)
+mapStmt m (CSLet isRec pat e) =
+  let pat2 = mapPat m pat
+  CSLet isRec pat2 (mapExpr m e)
+mapStmt m (CSAssign name e) = CSAssign name (mapExpr m e)
+
+-- ── the trap-site literal ───────────────────────────────────────────────────
+-- A location held as five literals: `siteSentinelName` applied to the file and
+-- the four coordinates.  `backend.emit_support.siteLiteralLocOf` is the reader of
+-- the same shape, and like it these look through a curried or `CStatic` spine.
+
+-- The location [e], applied to [args], spells, if it is a trap-site literal.
+trapSite : CExpr -> List CExpr -> Option Loc
+trapSite (CApp head args _) rest = trapSite head (args ++ rest)
+trapSite (CStatic e) rest = trapSite e rest
+trapSite (CVar name _) args =
+  if name == siteSentinelName then siteArgsLoc args else None
+trapSite (CLit _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _ | CMethod _ _ | CDict _ _) _ =
+  None
+
+-- The location five trap-site arguments spell.  Any other argument list is not
+-- one, so this match on a `List` has a wildcard arm.
+siteArgsLoc : List CExpr -> Option Loc
+siteArgsLoc [CLit (LString file), CLit (LInt line), CLit (LInt col), CLit (LInt endLine), CLit (LInt endCol)] =
+  Some (Loc file line col endLine endCol)
+siteArgsLoc _ = None
+
+siteLiterals : Loc -> List CExpr
+siteLiterals (Loc file line col endLine endCol) = [
+  CLit (LString file),
+  CLit (LInt line),
+  CLit (LInt col),
+  CLit (LInt endLine),
+  CLit (LInt endCol),
+]
+
+-- The application spine [e] with [args] in place of its arguments, of which it
+-- has as many.
+withSpineArgs : List CExpr -> CExpr -> CExpr
+withSpineArgs args (CApp head own site) =
+  let before = length args - length own
+  CApp (withSpineArgs (take before args) head) (drop before args) site
+withSpineArgs args (CStatic e) = CStatic (withSpineArgs args e)
+withSpineArgs _ (head@(CLit _ | CVar _ _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _ | CMethod _ _ | CDict _ _)) =
+  head
