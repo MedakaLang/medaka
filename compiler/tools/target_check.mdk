@@ -829,16 +829,7 @@ refusedBuiltin terms profile file paths analysis name alike route =
     ((kind, why) =>
       if deliberateRefusal column kind name then
         let (msg, help) =
-          deliberateMessage
-            terms
-            profile
-            file
-            paths
-            analysis
-            name
-            why
-            alike
-            route
+          deliberateMessage terms profile file analysis name why alike route
         withHelp
           (Some help)
           (mkDiag
@@ -864,18 +855,17 @@ deliberateRefusal _ _ _ = False
 deliberateMessage : RunTerms ->
   TargetProfile ->
   String ->
-  List (String, String) ->
   TargetInputs ->
   String ->
   String ->
   List String ->
   List (String, String) ->
   (String, String)
-deliberateMessage (RunTerms { asker = TestVerb }) _ _ _ analysis name why alike route =
+deliberateMessage (RunTerms { asker = TestVerb }) _ _ analysis name why alike route =
   testRefusal name why alike (map snd route) (testPolicyLines analysis)
-deliberateMessage terms profile file paths analysis name why alike route =
+deliberateMessage terms profile file analysis name why alike route =
   let chain = map snd route
-  let located = match lastUserStep paths analysis route
+  let located = match lastUserStep analysis route
     Some _ => ""
     None =>
       "; no frame of your code is on the route, so this is located at the nearest frame"
@@ -969,26 +959,24 @@ userFrameLoc : List (String, String) ->
   TargetInputs ->
   List (String, String) ->
   Option Loc
-userFrameLoc paths analysis route = match lastUserStep paths analysis route
+userFrameLoc paths analysis route = match lastUserStep analysis route
   Some (mid, n) => do
     decls <- lookup mid analysis.tiModules
     l <- definitionLoc n decls
     Some (inFile (lookupAssoc mid paths) l)
   None => namingBindingLoc paths analysis route
 
-lastUserStep : List (String, String) ->
-  TargetInputs ->
-  List (String, String) ->
-  Option (String, String)
-lastUserStep paths analysis route =
-  last (filter (isUserStep paths analysis) (initList route))
+lastUserStep : TargetInputs -> List (String, String) -> Option (String, String)
+lastUserStep analysis route =
+  last (filter (isUserStep analysis) (initList route))
 
--- A step is the program's own code when the loader mapped its module to a file
--- and the module is not one the stdlib root owns.  The module's origin, not
--- its path: a user directory may itself be named stdlib.
-isUserStep : List (String, String) -> TargetInputs -> (String, String) -> Bool
-isUserStep paths analysis (mid, _) =
-  isSome (lookupAssoc mid paths) && not (contains mid analysis.tiStdlibOwned)
+-- A step is the program's own code when its module is one of the program's, which
+-- the prelude is not, and is not one the stdlib root owns.  The module's origin,
+-- not its path: a user directory may itself be named stdlib.
+isUserStep : TargetInputs -> (String, String) -> Bool
+isUserStep analysis (mid, _) =
+  isSome (lookup mid analysis.tiModules)
+    && not (contains mid analysis.tiStdlibOwned)
 
 -- Whether the program or the compiler is at fault, by the row's gap kind.
 gapCause : GapKind -> String
