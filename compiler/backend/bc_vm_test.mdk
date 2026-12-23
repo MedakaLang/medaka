@@ -319,6 +319,7 @@ buildProbeSources dir opt driver extra =
         root ++ "/test/vm/sequence_test.c",
         root ++ "/test/vm/file_bound_test.c",
         root ++ "/test/vm/net_handle_test.c",
+        root ++ "/test/vm/net_bound_test.c",
         root ++ "/test/vm/package_load_test.c",
         root ++ "/runtime/vm/interp.c",
         root ++ "/runtime/vm/link.c",

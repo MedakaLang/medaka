@@ -1978,7 +1978,7 @@ isWasmEtaExtern emit name = isSome (externFamilyW emit name)
 
 -- A declared bound's grant, thunk body and kind (`runtimeBoundKind`): the type
 -- checker writes `$withFileReadBound grant (_ => body)` around the body of a
--- binding whose row is closed and names a narrow file or program authority.  The
+-- binding whose row is closed and names a narrow file, program or network authority.  The
 -- body is emitted inline, in the enclosing function, between entering and leaving
 -- a host bound frame (`emitAppRef`, `emitAppTail`).  This target starts no
 -- program, so an `Exec` bound is its body alone.
@@ -6442,11 +6442,14 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
         ]
     go "sleepMs" _ = gapLP prog "wasm: sleepMs takes exactly one argument"
     -- fetchText pushes its url through the path channel and answers a Result through the
-    -- result channel, as readFile does; Net carries no grant argument.
-    go "fetchText" [u] =
+    -- result channel, as readFile does.
+    go "fetchText" [u, g] =
       emitRefExpr prog env d u
-        ++ ["ref.cast (ref $str)", rtCallW prog "mdk_fetch_text_io" 1]
-    go "fetchText" _ = gapLP prog "wasm: fetchText takes exactly one argument"
+        ++ ["ref.cast (ref $str)"]
+        ++ emitRefExpr prog env d g
+        ++ [rtCallW prog "mdk_fetch_text_io" 2]
+    go "fetchText" _ =
+      gapLP prog "wasm: fetchText takes exactly one argument and its grant"
     -- ioPoll: no wasm host binds descriptor readiness, so a call stops with a coded
     -- runtime error.  It traps at run time, not at build time, because the async
     -- scheduler's poller names ioPoll and calls it only when a task waits on

@@ -7,7 +7,7 @@ rely on a manifest.
 
 ## The claim
 
-There are three statements, and they are not equally strong.
+There are four statements, and they are not equally strong.
 
 1. **Labels.** A program performs no effect whose label is absent from the row
    of its `main`. The compiler proves this before the program runs, and it holds
@@ -23,10 +23,10 @@ There are three statements, and they are not equally strong.
    again by the runtime against the real file that would run, with `PATH`
    searched and links resolved. What a started program does is not limited at
    all.
-4. **`Net` parameters.** The compiler checks them, on strings. Nothing
-   checks them again when the program runs. `<Net "api.example.com/*">` tells you
-   which hosts the code names, and it is not yet a limit the runtime holds a
-   connection to.
+4. **Which hosts a program names.** A `Net` parameter is checked by the
+   compiler, and again by the runtime before a name is looked up or a socket is
+   opened. It bounds the name. Which address the name leads to is the system's
+   answer, and it is not checked.
 
 Everything below is the detail behind those four.
 
@@ -73,7 +73,7 @@ nothing on disk: see "A link you made inside a granted directory" below.
 
 ## What is checked while the program runs
 
-The two file labels and `Exec` have a run-time check. Each call of a file operation
+The two file labels, `Exec` and `Net` have a run-time check. Each call of a file operation
 carries the bound its call site was checked against, and the runtime refuses a
 path that the bound does not admit once the path is resolved:
 
@@ -126,6 +126,11 @@ Starting a program is checked the same way. A name such as `git` is looked up in
 runs. `Exec "git"` names the file `PATH` gave for `git` when the bound was
 entered, and `Exec "./git"` a file in the working directory. A bound such as
 `Exec "/opt/tools/*"` refuses a link in `/opt/tools` that leads out of it.
+
+A host is checked before it is looked up. Upper and lower case are the same, and
+so is a host written with one final dot. Nothing else is rewritten, so under
+`Net "127.0.0.1"` the host `localhost` is refused. Listening on the empty
+address, which is every interface, needs `Net` with no parameter.
 
 The same check runs in a built binary and under `medaka run`. The tree
 evaluator, `medaka run --engine eval`, compares text where the others compare
@@ -295,10 +300,11 @@ These are open, and each is the thing to search the tracker for.
 - **File confinement checks a path, then uses it.** A link swapped in between
   the check and the open can escape the bound.
   [#3585](https://github.com/MedakaLang/medaka/issues/3585)
-- **A `Net` bound holds of strings only.** The socket operations are given no
-  bound at run time, and a host is not normalized. On the wasm target
-  `fetchText` follows redirects.
-  [#3592](https://github.com/MedakaLang/medaka/issues/3592)
+- **A `Net` bound holds of names, not of addresses.** Whoever answers for a
+  name chooses the address: a name server, `/etc/hosts`, or a search domain in
+  the resolver's configuration. A host you granted can lead to a machine inside
+  your own network. Where that matters, limit addresses with the operating
+  system, or grant an address in place of a name.
 - **A program is checked, then started.** Something else that replaces the file
   between the check and the start changes what runs. It is the same gap as for
   files. [#3585](https://github.com/MedakaLang/medaka/issues/3585)

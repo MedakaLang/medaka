@@ -61,7 +61,7 @@ atomAuth (Atom _ a) = a
 -- name that says "file bound" means a bound on any of them.
 export
 runtimeBoundLabels : List String
-runtimeBoundLabels = ["FileRead", "FileWrite", "Exec"]
+runtimeBoundLabels = ["FileRead", "FileWrite", "Exec", "Net"]
 
 -- The file bounds the atoms of [row] name, as (label, elements): what a run
 -- of the row is held to when nothing is left to instantiate its tail.  The

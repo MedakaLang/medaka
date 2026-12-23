@@ -3654,8 +3654,9 @@ externBindings _ = [
   -- this table reaches no file, so a bound has nothing to hold
   ("$withFileReadBound", prim2 (_ thunk => apply thunk VUnit)),
   ("$withFileWriteBound", prim2 (_ thunk => apply thunk VUnit)),
-  -- This engine starts no program, so an `Exec` bound holds nothing here.
+  -- This engine starts no program and opens no socket, so these hold nothing.
   ("$withExecBound", prim2 (_ thunk => apply thunk VUnit)),
+  ("$withNetBound", prim2 (_ thunk => apply thunk VUnit)),
   ("randomInt", prim2M (pRandomInt rngDraw)),
   ("randomBool", prim1M (pRandomBool rngDraw)),
   ("randomFloat", prim1M (pRandomFloat rngDraw)),

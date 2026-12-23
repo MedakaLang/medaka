@@ -309,7 +309,10 @@ wasmHelperKeyRows = [
   ),
   (
     "fetchText",
-    ["mdk_path_reset", "mdk_path_push", "mdk_result_len", "mdk_result_byte"],
+    grantChannelKeys
+      ++ [
+        "mdk_path_reset", "mdk_path_push", "mdk_result_len", "mdk_result_byte"
+      ],
   ),
   (
     "writeFileBytes",
@@ -426,9 +429,9 @@ refusalPanicKeys = ["mdk_path_reset", "mdk_path_push"] ++ refusedPanicKeys
 refusedPanicKeys : List String
 refusedPanicKeys = ["mdk_result_len", "mdk_result_byte", "mdk_write_err_byte"]
 
--- A declared file bound (`$withFileReadBound`/`$withFileWriteBound`, which the
--- type checker writes around the body of a binding with a closed narrow file
--- row) is no extern, but its lowering pushes its grant and enters and leaves a
+-- A declared bound of a file label or of `Net` (`$withFileReadBound` and its
+-- like, which the type checker writes around the body of a binding with a
+-- closed narrow row) is no extern, but its lowering pushes its grant and enters and leaves a
 -- host bound frame, so a module reaching one imports these.
 export
 fileBoundHostKeys : List String
@@ -1257,17 +1260,17 @@ catalogRows = [
     stdioEvalUnavailable,
   ExternRow
     "netResolve"
-    (CSymbol LlvmNet "mdk_net_resolve")
+    (CSymbol LlvmNet "mdk_net_resolve_granted")
     (NotProvided GapPermanent wasmNoSockets)
     (NotProvided GapBug interpLlvmOnly),
   ExternRow
     "netTcpConnect"
-    (CSymbol LlvmNet "mdk_net_tcp_connect")
+    (CSymbol LlvmNet "mdk_net_tcp_connect_granted")
     (NotProvided GapPermanent wasmNoSockets)
     (NotProvided GapBug interpLlvmOnly),
   ExternRow
     "netTcpListen"
-    (CSymbol LlvmNet "mdk_net_tcp_listen")
+    (CSymbol LlvmNet "mdk_net_tcp_listen_granted")
     (NotProvided GapPermanent wasmNoSockets)
     (NotProvided GapBug interpLlvmOnly),
   ExternRow
@@ -1364,7 +1367,7 @@ catalogRows = [
     (NotProvided GapBug interpLlvmOnly),
   ExternRow
     "netConnectStart"
-    (CSymbol LlvmNet "mdk_net_connect_start")
+    (CSymbol LlvmNet "mdk_net_connect_start_granted")
     (NotProvided GapPermanent wasmNoSockets)
     (NotProvided GapBug interpLlvmOnly),
   ExternRow

@@ -121,7 +121,9 @@ enum mdk_bc_opcode {
   MDK_BC_ARRAY_INDEX = 114,
   MDK_BC_WITH_EXEC = 115,
   MDK_BC_TAIL_EXEC = 116,
-  MDK_BC_OPCODE_COUNT = 117
+  MDK_BC_WITH_NET = 117,
+  MDK_BC_TAIL_NET = 118,
+  MDK_BC_OPCODE_COUNT = 119
 };
 enum mdk_bc_value_kind {
   MDK_BC_KIND_INT = 0,
@@ -256,6 +258,8 @@ static inline const struct mdk_bc_shape *mdk_bc_shape_at(unsigned opcode) {
     {3, 1, 0, 0, 1, MDK_BC_FLOW_TAIL},
     {3, 1, 0, 1, 1, MDK_BC_FLOW_NEXT},
     {1, -1, 2, 1, 1, MDK_BC_FLOW_NEXT},
+    {0, -1, 2, 1, 1, MDK_BC_FLOW_NEXT},
+    {0, -1, 2, 0, 1, MDK_BC_FLOW_TAIL},
     {0, -1, 2, 1, 1, MDK_BC_FLOW_NEXT},
     {0, -1, 2, 0, 1, MDK_BC_FLOW_TAIL},
   };

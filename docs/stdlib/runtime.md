@@ -550,7 +550,7 @@ netTcpListen : (host : String) -> Int -> <Net host> Result String (ListenSocket 
 ```
 
 Starts listening for TCP connections on an address and port. Port `0`
-picks a free port.
+picks a free port. The empty address is every interface.
 
 ### `netListenPort`
 
@@ -809,9 +809,11 @@ fetchText : (url : String) -> <Net url> Result String String
 Fetches a URL with an HTTP GET. A 2xx response gives `Ok body`, decoding
 the body leniently when it is not valid UTF-8; any other status gives
 `Err "<status> <statusText>"`, and a request that fails to complete, or a URL
-that is not http or https, gives `Err <message>`. Available only on the
-`wasmgc/edge` target, under a host with JSPI; every other target refuses it
-at check time.
+that is not http or https, gives `Err <message>`. A URL outside a `Net`
+bound of the call is not fetched, and under a bound that leaves any URL out
+a redirect is not followed: both give an `Err` that begins `ENOTCAPABLE`.
+Available only on the `wasmgc/edge` target, under a host with JSPI; every
+other target refuses it at check time.
 
 ### `allocBytes`
 

@@ -3868,7 +3868,8 @@ long long mdk_runtime_string(const char *s) {
  *     canonical `<dir>` followed by `/<stem>`, and a pattern whose stem is empty
  *     also admits `<dir>` itself; a pattern with no `/` has the working
  *     directory as its `<dir>`, and `*` alone admits every path.
- * An `Exec` element that names no path is read by `mdk_fix_programs` instead.
+ * An `Exec` element that names no path is read by `mdk_fix_programs` instead,
+ * and a `Net` element, which is text, by `mdk_fix_hosts`.
  * A refused path is reported as "<path> is outside the granted authority
  * [<elements>]": an Err from an extern that returns a Result, a panic from
  * fileExists and canonicalizePath.  The interpreter's confinePath in
@@ -4380,12 +4381,49 @@ static int mdk_program_admits(const struct mdk_fixed_element *forms, const char 
   return 0;
 }
 
+/* A host as the bounds compare it: its ASCII letters in lower case, without the
+ * one dot that may end it when `whole`.  Nothing is decoded or looked up, so
+ * another spelling of an address is another name. */
+static char *mdk_host_normal(const char *text, size_t length, int whole) {
+  char *normal = GC_malloc_atomic(length + 1);
+  for (size_t i = 0; i < length; i++)
+    normal[i] = text[i] >= 'A' && text[i] <= 'Z' ? (char)(text[i] + ('a' - 'A')) : text[i];
+  if (whole && length > 1 && normal[length - 1] == '.') length--;
+  normal[length] = '\0';
+  return normal;
+}
+
+/* The elements of a `Net` authority: kind 0 for `*`, else MDK_NAME_EXACT or
+ * MDK_NAME_PATTERN over the normal form.  The empty element and one holding a
+ * NUL admit nothing and have no form. */
+static struct mdk_fixed_element *mdk_fix_hosts(long long grant) {
+  struct mdk_program_forms forms = {0, 0, 0};
+  for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2]) {
+    long long cell = ((const long long *)g)[1];
+    const char *text = (const char *)cell + 24;
+    long long length = ((const long long *)cell)[1];
+    if (length <= 0 || memchr(text, '\0', (size_t)length)) continue;
+    if (text[length - 1] != '*')
+      mdk_program_form(&forms, MDK_NAME_EXACT, 0, mdk_host_normal(text, (size_t)length, 1));
+    else if (length == 1)
+      mdk_program_form(&forms, 0, 0, 0);
+    else
+      mdk_program_form(&forms, MDK_NAME_PATTERN, 0,
+                       mdk_host_normal(text, (size_t)length - 1, 0));
+  }
+  mdk_program_form(&forms, -1, 0, 0);
+  return forms.at;
+}
+
+/* What a kind's elements are resolved against, so which forms they have. */
+enum mdk_form_class { MDK_FORMS_FILES, MDK_FORMS_PROGRAMS, MDK_FORMS_HOSTS };
+
 /* The forms last taken for a few grants, and the count of host operations when
  * each was taken. */
 #define MDK_TAKEN_FORMS 8
 static struct {
   long long grant, operations;
-  int programs;
+  enum mdk_form_class taken_as;
   struct mdk_fixed_element *forms;
 } mdk_taken_forms[MDK_TAKEN_FORMS];
 static int mdk_taken_next;
@@ -4396,24 +4434,27 @@ static pthread_mutex_t mdk_taken_lock = PTHREAD_MUTEX_INITIALIZER;
  * through could otherwise put a link there and move the bound, and so could a
  * child process or the host.  A loop that enters a bound and performs nothing
  * keeps the forms its first entry took, which are older and so no wider than
- * the program was started with. */
+ * the program was started with.  A host's forms are its text's, which nothing
+ * changes. */
 static struct mdk_fixed_element *mdk_bound_forms(int kind, long long grant) {
-  int programs = kind == MDK_BOUND_EXEC;
+  enum mdk_form_class taken_as = kind == MDK_BOUND_EXEC ? MDK_FORMS_PROGRAMS
+                               : kind == MDK_BOUND_NET ? MDK_FORMS_HOSTS : MDK_FORMS_FILES;
   long long now = __atomic_load_n(&mdk_host_operations, __ATOMIC_RELAXED);
   struct mdk_fixed_element *forms = 0;
   pthread_mutex_lock(&mdk_taken_lock);
   for (int i = 0; i < MDK_TAKEN_FORMS && !forms; i++)
-    if (mdk_taken_forms[i].forms && mdk_taken_forms[i].operations == now &&
-        mdk_taken_forms[i].programs == programs &&
+    if (mdk_taken_forms[i].forms && mdk_taken_forms[i].taken_as == taken_as &&
+        (mdk_taken_forms[i].operations == now || taken_as == MDK_FORMS_HOSTS) &&
         mdk_same_file_grant(mdk_taken_forms[i].grant, grant))
       forms = mdk_taken_forms[i].forms;
   pthread_mutex_unlock(&mdk_taken_lock);
   if (forms) return forms;
-  forms = programs ? mdk_fix_programs(grant) : mdk_fix_elements(grant);
+  forms = taken_as == MDK_FORMS_PROGRAMS ? mdk_fix_programs(grant)
+        : taken_as == MDK_FORMS_HOSTS ? mdk_fix_hosts(grant) : mdk_fix_elements(grant);
   pthread_mutex_lock(&mdk_taken_lock);
   mdk_taken_forms[mdk_taken_next].grant = grant;
   mdk_taken_forms[mdk_taken_next].operations = now;
-  mdk_taken_forms[mdk_taken_next].programs = programs;
+  mdk_taken_forms[mdk_taken_next].taken_as = taken_as;
   mdk_taken_forms[mdk_taken_next].forms = forms;
   mdk_taken_next = (mdk_taken_next + 1) % MDK_TAKEN_FORMS;
   pthread_mutex_unlock(&mdk_taken_lock);
@@ -4531,6 +4572,29 @@ enum mdk_program_verdict mdk_program_judge(long long program, long long grant, c
     return MDK_PROGRAM_REFUSED;
   }
   return missing ? MDK_PROGRAM_MISSING : MDK_PROGRAM_JUDGED;
+}
+
+static long long mdk_err_token(const char *token, long long message);
+
+/* 0 when the call's grant and the `Net` bounds in force admit the host, else the
+ * Err of the refusal.  Judged before the name is looked up.  The empty listen
+ * address is every interface, so `*` alone admits it. */
+static long long mdk_confine_host(long long host, long long grant) {
+  int bounded = grant != mdk_nil();
+  for (struct mdk_file_bound *b = mdk_file_bounds; !bounded && b; b = b->parent)
+    bounded = b->kind == MDK_BOUND_NET;
+  if (!bounded) return 0;
+  const char *name =
+      mdk_host_normal((const char *)host + 24, (size_t)((const long long *)host)[1], 1);
+  long long refused = 0;
+  if (grant != mdk_nil() && !mdk_program_admits(mdk_bound_forms(MDK_BOUND_NET, grant), 0, name))
+    refused = grant;
+  for (struct mdk_file_bound *b = mdk_file_bounds; !refused && b; b = b->parent)
+    if (b->kind == MDK_BOUND_NET && !mdk_program_admits(b->fixed, 0, name)) refused = b->grant;
+  if (!refused) return 0;
+  mdk_performed_line("refused\n", 8);
+  long long named = name[0] ? host : mdk_str_cstr("the empty host");
+  return mdk_err_token("ENOTCAPABLE", mdk_refusal(named, refused, 1));
 }
 
 /* An Err text read from the host begins with a token: "TOKEN: message".  The
@@ -6854,11 +6918,17 @@ static long long mdk_err_disguised_ipv4(void) {
     "not an IPv4 address: write four decimal numbers from 0 to 255 with no leading zeros"));
 }
 
+/* The calls that name a host take the `Net` authority of the call last, Nil for
+ * the whole domain.  The entries without one are what a compiler older than it
+ * calls: the seed, and a kept builder. */
+
 /* netResolve : String -> Result String (List String) — getaddrinfo -> numeric IPs. */
-long long mdk_net_resolve(long long host_cell) {
+long long mdk_net_resolve_granted(long long host_cell, long long grant) {
   mdk_performed_extern("netResolve", 1, host_cell);
   mdk_session_withheld("use the network", MDK_SESSION_BUILD_INSTEAD);
   if (mdk_name_has_nul(host_cell)) return mdk_err_errno(EINVAL);
+  long long refused = mdk_confine_host(host_cell, grant);
+  if (refused) return refused;
   const char *host = (const char *)host_cell + 24;
   if (mdk_host_is_disguised_ipv4(host)) return mdk_err_disguised_ipv4();
   struct addrinfo hints = {0}, *res, *ai;
@@ -6878,6 +6948,9 @@ long long mdk_net_resolve(long long host_cell) {
   }
   freeaddrinfo(res);
   return mdk_ok(acc);
+}
+long long mdk_net_resolve(long long host_cell) {
+  return mdk_net_resolve_granted(host_cell, mdk_nil());
 }
 
 /* The port as the text getaddrinfo reads, or 0 when it is no port number: getaddrinfo
@@ -6920,10 +6993,13 @@ static int mdk_accept(int listener) {
 }
 
 /* netTcpConnect : host -> port -> Result String Int (connected fd). */
-long long mdk_net_tcp_connect(long long host_cell, long long port_tagged) {
+long long mdk_net_tcp_connect_granted(long long host_cell, long long port_tagged,
+                                      long long grant) {
   mdk_performed_extern("netTcpConnect", 1, host_cell);
   mdk_session_withheld("use the network", MDK_SESSION_BUILD_INSTEAD);
   if (mdk_name_has_nul(host_cell)) return mdk_err_errno(EINVAL);
+  long long refused = mdk_confine_host(host_cell, grant);
+  if (refused) return refused;
   const char *host = (const char *)host_cell + 24;
   if (mdk_host_is_disguised_ipv4(host)) return mdk_err_disguised_ipv4();
   char port[16];
@@ -6948,12 +7024,18 @@ long long mdk_net_tcp_connect(long long host_cell, long long port_tagged) {
   long long opened = mdk_socket_open(fd);
   return opened ? mdk_ok(opened) : mdk_err_errno(errno);
 }
+long long mdk_net_tcp_connect(long long host_cell, long long port_tagged) {
+  return mdk_net_tcp_connect_granted(host_cell, port_tagged, mdk_nil());
+}
 
 /* netTcpListen : bindAddr -> port (0=ephemeral) -> Result String Int (listening fd). */
-long long mdk_net_tcp_listen(long long addr_cell, long long port_tagged) {
+long long mdk_net_tcp_listen_granted(long long addr_cell, long long port_tagged,
+                                     long long grant) {
   mdk_performed_extern("netTcpListen", 1, addr_cell);
   mdk_session_withheld("use the network", MDK_SESSION_BUILD_INSTEAD);
   if (mdk_name_has_nul(addr_cell)) return mdk_err_errno(EINVAL);
+  long long refused = mdk_confine_host(addr_cell, grant);
+  if (refused) return refused;
   const char *addr = (const char *)addr_cell + 24;
   if (mdk_host_is_disguised_ipv4(addr)) return mdk_err_disguised_ipv4();
   char port[16];
@@ -6971,6 +7053,9 @@ long long mdk_net_tcp_listen(long long addr_cell, long long port_tagged) {
   freeaddrinfo(res);
   long long opened = mdk_socket_open(fd);
   return opened ? mdk_ok(opened) : mdk_err_errno(errno);
+}
+long long mdk_net_tcp_listen(long long addr_cell, long long port_tagged) {
+  return mdk_net_tcp_listen_granted(addr_cell, port_tagged, mdk_nil());
 }
 
 /* netListenPort : fd -> Result String Int (actual bound port; for port-0 ephemeral). */
@@ -7470,10 +7555,13 @@ static int mdk_net_would_block(int e) {
  * Unlike mdk_net_tcp_connect this does NOT walk the whole address list to
  * completion — a caller cannot park on a descriptor it was never handed, so the
  * first address whose connect either succeeds or starts is the one returned. */
-long long mdk_net_connect_start(long long host_cell, long long port_tagged) {
+long long mdk_net_connect_start_granted(long long host_cell, long long port_tagged,
+                                        long long grant) {
   mdk_performed_extern("netConnectStart", 1, host_cell);
   mdk_session_withheld("use the network", MDK_SESSION_BUILD_INSTEAD);
   if (mdk_name_has_nul(host_cell)) return mdk_err_errno(EINVAL);
+  long long refused = mdk_confine_host(host_cell, grant);
+  if (refused) return refused;
   const char *host = (const char *)host_cell + 24;
   if (mdk_host_is_disguised_ipv4(host)) return mdk_err_disguised_ipv4();
   char port[16];
@@ -7502,6 +7590,9 @@ long long mdk_net_connect_start(long long host_cell, long long port_tagged) {
 #endif
   long long opened = mdk_socket_open(fd);
   return opened ? mdk_ok(opened) : mdk_err_errno(errno);
+}
+long long mdk_net_connect_start(long long host_cell, long long port_tagged) {
+  return mdk_net_connect_start_granted(host_cell, port_tagged, mdk_nil());
 }
 
 /* netConnectCheck : fd -> Result String (Option Unit) — None = still in flight.

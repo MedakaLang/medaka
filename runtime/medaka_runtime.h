@@ -195,11 +195,14 @@ long long mdk_nil(void);
 extern int mdk_stdin_legacy_read;
 extern int mdk_stdout_fd;
 
-/* What a bound holds of. The compiler writes the numbers (`runtimeBoundMode`,
+/* What a bound holds of. The compiler writes the numbers (`runtimeBoundKind`,
    compiler/ir/core_ir.mdk; the VM's bound opcodes). */
-enum mdk_bound_kind { MDK_BOUND_READ = 0, MDK_BOUND_WRITE = 1, MDK_BOUND_EXEC = 2 };
+enum mdk_bound_kind {
+  MDK_BOUND_READ = 0, MDK_BOUND_WRITE = 1, MDK_BOUND_EXEC = 2, MDK_BOUND_NET = 3
+};
 
-/* One element of a bound as the file system read it when the bound was entered;
+/* One element of a bound as the file system read it when the bound was entered,
+   or, for `Net`, the normal form of its text;
    the last of an array has kind -1. */
 struct mdk_fixed_element {
   int kind;

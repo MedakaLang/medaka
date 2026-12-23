@@ -220,6 +220,8 @@ opcodeRows = [
   row 114 "ARRAY_INDEX" [Site] (Fixed 2) 1 Next None,
   row 115 "WITH_EXEC" [] (Fixed 2) 1 Next None,
   row 116 "TAIL_EXEC" [] (Fixed 2) 0 Tail None,
+  row 117 "WITH_NET" [] (Fixed 2) 1 Next None,
+  row 118 "TAIL_NET" [] (Fixed 2) 0 Tail None,
 ]
 
 -- Primitive rows admit only representations with defined scalar operations.
@@ -365,6 +367,8 @@ runtimeOpcodeNames = S.fromList [
   "TAIL_FILE_WRITE",
   "WITH_EXEC",
   "TAIL_EXEC",
+  "WITH_NET",
+  "TAIL_NET",
   "LIST_BUILDER_NEW",
   "LIST_BUILDER_APPEND",
   "LIST_BUILDER_FINISH",

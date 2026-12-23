@@ -653,6 +653,10 @@ test/exec_bound_test.mdk       what an `Exec` bound admits when the program runs
                                `make test` runs it, and the `inlang_corpora` arm of
                                .github/workflows/ci.yml's classifier runs `inlang` for a PR that
                                touches it or its programs.
+test/net_bound_test.mdk        what a `Net` bound admits when the program runs, over loopback and the programs
+                               of test/net_bound_fixtures/. Not a test/gates.toml `run` target, for
+                               the reason given for test/exec_bound_test.mdk above, and run by the
+                               same Makefile target and `inlang_corpora` arm.
 test/run_opcount_test.mdk      `MEDAKA_PERF=1 medaka run`'s eval-row op count on a regex-census program: it repeats,
                                stays under a ceiling and above a floor. Deliberately not a test/gates.toml
                                `run` target, for the same reason as test/guide_scripts_test.mdk above: a

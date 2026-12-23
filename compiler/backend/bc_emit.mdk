@@ -200,6 +200,8 @@ emitLambda state output node = match node.functions
 
 boundOpcode : String -> Bool -> Int
 boundOpcode name tail = match (runtimeBoundKind name, tail)
+  (Some 3, False) => 117
+  (Some 3, True) => 118
   (Some 2, False) => 115
   (Some 2, True) => 116
   (Some 1, False) => 102

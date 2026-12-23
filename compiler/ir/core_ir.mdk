@@ -412,8 +412,12 @@ siteSentinelName = "$site"
 -- by (`enum mdk_bound_kind`, `runtime/medaka_runtime.h`).
 export
 runtimeBoundHeads : List (String, Int)
-runtimeBoundHeads =
-  [("$withFileReadBound", 0), ("$withFileWriteBound", 1), ("$withExecBound", 2)]
+runtimeBoundHeads = [
+  ("$withFileReadBound", 0),
+  ("$withFileWriteBound", 1),
+  ("$withExecBound", 2),
+  ("$withNetBound", 3),
+]
 
 export
 runtimeBoundKind : String -> Option Int

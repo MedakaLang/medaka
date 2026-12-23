@@ -1,5 +1,5 @@
 # META
-source_lines=403
+source_lines=407
 stages=DESUGAR,MARK
 # SOURCE
 {- | TCP connections and name resolution.
@@ -21,6 +21,10 @@ stages=DESUGAR,MARK
    accept, such as `127.1`, `010.0.0.1` and `2130706433`, are an error of
    kind `io_error.InvalidInput`: the system would read them as a different address
    from the one they seem to name.
+
+   A `Net` bound such as `<Net "example.com">` holds when the program runs. A
+   host outside it is an error of kind `io_error.NotCapable`, and is not looked
+   up. The bound is of the name, not of the addresses it resolves to.
 
    Networking works only in a program built for the native backend: the
    interpreter does not bind the `net` primitives, and the WebAssembly

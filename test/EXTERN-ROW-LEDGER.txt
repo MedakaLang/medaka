@@ -167,9 +167,9 @@ assertSnapshot	WIDE	<Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand,
 allocBytes	WIDE	<Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>	Reads the collector's count of bytes allocated, and touches nothing outside the process.
 
 # Network
-netResolve	EXACT	<Net host>	Asks the system resolver for the host's addresses, which reads the resolver's configuration and queries the servers it names. No grant reaches the runtime, so the bound is the checker's alone (#3592); a host holding a NUL is refused.
-netTcpConnect	EXACT	<Net host>	Resolves the host and connects to the first address that accepts. No grant reaches the runtime, so the bound is the checker's alone (#3592); a host holding a NUL is refused.
-netTcpListen	EXACT	<Net host>	Binds and listens on the address; an empty one is every interface. No grant reaches the runtime, so the bound is the checker's alone (#3592); a host holding a NUL is refused.
+netResolve	EXACT	<Net host>	Asks the system resolver for the host's addresses, which reads the resolver's configuration and queries the servers it names. The host is judged as text, in lower case and without one final dot, against the call's grant and the bounds in force before it is looked up; which address the name has is not judged. A host holding a NUL is refused.
+netTcpConnect	EXACT	<Net host>	Resolves the host and connects to the first address that accepts. The host is judged as text, in lower case and without one final dot, against the call's grant and the bounds in force before it is looked up; which address the name has is not judged. A host holding a NUL is refused.
+netTcpListen	EXACT	<Net host>	Binds and listens on the address; an empty one is every interface, which only the whole domain admits. The host is judged as text, in lower case and without one final dot, against the call's grant and the bounds in force before it is looked up; which address the name has is not judged. A host holding a NUL is refused.
 netListenPort	EXACT	<Net a>	Reads the port the listener is bound to. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
 netTcpAccept	EXACT	<Net a>	Waits for a connection on the listener. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one. An accepted socket is exercised at the listener's authority, whoever connects.
 netSend	EXACT	<Net h>	Sends the bytes on the socket. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
@@ -184,7 +184,7 @@ listenSocketFd	PURE	-	Answers the handle's token, which only ioPoll accepts.
 netSetNonblock	EXACT	<Net h>	Sets or clears the socket's non-blocking flag. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
 netSetNonblockListener	EXACT	<Net a>	Sets or clears the listener's non-blocking flag. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
 netTryAccept	EXACT	<Net a>	netTcpAccept, answering None instead of waiting. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
-netConnectStart	EXACT	<Net host>	Resolves the host and starts a non-blocking connect. No grant reaches the runtime, so the bound is the checker's alone (#3592); a host holding a NUL is refused.
+netConnectStart	EXACT	<Net host>	Resolves the host and starts a non-blocking connect. The host is judged as text, in lower case and without one final dot, against the call's grant and the bounds in force before it is looked up; which address the name has is not judged. A host holding a NUL is refused.
 netConnectCheck	EXACT	<Net h>	Asks whether the socket's connect has finished. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
 netTryRecv	EXACT	<Net h>	netRecv, answering None instead of waiting. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
 netTryRecvBytes	EXACT	<Net h>	netTryRecv, answering a block. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
@@ -192,7 +192,7 @@ netTrySend	EXACT	<Net h>	netSend, answering None instead of waiting. The handle 
 netTrySendFrom	EXACT	<Net h>	netSendFrom, answering None instead of waiting. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
 netSendBytesFrom	EXACT	<Net h>	Sends a window of the block on the socket. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one. The window is checked against the block's length.
 netTrySendBytesFrom	EXACT	<Net h>	netSendBytesFrom, answering None instead of waiting. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one. The window is checked against the block's length.
-fetchText	PENDING	<Net url>	#3592 Only the wasm host implements it, through the embedding host's fetch, which follows a redirect to another origin.
+fetchText	EXACT	<Net url>	Only the wasm host implements it, through the embedding host's fetch. The URL is judged as text against the call's grant and the bounds in force, and a redirect is followed only when they leave no URL out.
 
 # Signals, readiness and the clock
 signalWatchRaw	EXACT	<Signal>	(internal) Installs the runtime's handler for those of the signals that have their default effect, and answers the read end of the pipe it writes to. It sends no signal, and leaves an ignored one ignored.

@@ -1846,11 +1846,17 @@ emitPassesWith specialize =
               c.pcNoInline
               c.pcFacts.pfBinders)
             p),
-      namedPass "resimplify" (c p =>
-        if c.pcJitted then
-          p
-        else
-          typedOnly c.pcLowering (simplifyProgram c.pcFacts.pfBinders) p),
+      namedPass
+        "resimplify"
+        (c p =>
+          if c.pcJitted then
+            p
+          else
+            typedOnly c.pcLowering (simplifyProgram c.pcFacts.pfBinders) p),
+      -- the passes above put an extern where a local that named it stood, and
+      -- that local may have been applied to fewer arguments than it takes
+      namedPass "resaturate-extern-calls" (c p =>
+        saturateExternCalls c.pcFacts c.pcDecls p),
       namedPass "direct-sole-impl" (c p =>
         typedOnly
           c.pcLowering
