@@ -1216,6 +1216,18 @@ passConfigOfEnv () =
     jitted = jittedOn,
   }
 
+-- `MEDAKA_EMIT_AUDIT` (`1` on, `0` off; unset is on): whether the LLVM emitter
+-- validates the Core it is given and audits the calls and symbols of the text it
+-- prints (`backend.llvm_emit.withSelfChecks`).  The emitter entry reads it once
+-- per process.  A value outside those is a usage error naming the valid ones.
+export
+emitAuditOfEnv : Unit -> <IO> Bool
+emitAuditOfEnv () =
+  switchOrFail
+    "MEDAKA_EMIT_AUDIT"
+    (lintSwitch (getEnv "MEDAKA_EMIT_AUDIT"))
+    True
+
 -- `passConfigOfEnv` for an entry that lowers the entire program being compiled,
 -- never one half of a split build.
 export

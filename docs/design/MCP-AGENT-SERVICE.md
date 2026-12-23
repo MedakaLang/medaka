@@ -135,6 +135,10 @@ prerequisite above remains open for those two cases.
 
 Use MCP `structuredContent` with a concise text summary and negotiated compatibility
 for older clients. Do not simply emit an unrecognized raw JSON content block.
+Since 2026-12-22 the text is the whole answer and `structuredContent` is sent only
+under `MEDAKA_MCP_STRUCTURED`: Claude Code shows its model the document in place of
+the text when a result has both, so the summary was never read
+([MCP.md](../ops/MCP.md), "The form of a result").
 All semantic results identify workspace, toolchain, snapshot, target/engine where
 applicable, completeness, and whether they are current or baseline results.
 Large results use deterministic ordering, limits and continuation tokens bound to

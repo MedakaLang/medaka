@@ -1,15 +1,20 @@
-import docs_tools.{Library, ResultForm(..), newLibrary, searchDocs, showDocs}
+import async.{Async}
+import docs_tools.{
+  Library, ResultForm(..), formOf, newLibrary, searchDocs, showDocs, toolResult
+}
 import fs.{makeDirAll, writeFile}
 import io_error.{IoError}
-import json.{Json(..), asArray, asString, get, jObject, parse}
+import json.{Json(..), asArray, asString, get, jArray, jObject, parse}
 import list.{head, unique}
 import path.{dirname, join}
 import string as Str
+import supervisor.{Config(..), newSupervisor, speak}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectNone, expectSome,
   expectTextContainsAll, expectTrue, fail
 }
 import test_process.{underRoot, withScratchDir}
+import time.duration.{seconds}
 
 -- # The documents of this checkout
 
@@ -386,3 +391,47 @@ test "a long entry is shown in parts" = onBoth (dir library =>
           (showDocs library Structured (jObject [("id", JString "no-such")]))
         |> (s => andThen s (member "text"))),
   ])
+
+-- # The form of a result
+
+test "a result read as text is one text block and no document" =
+  let block = jObject [("type", JString "text"), ("text", JString "said")]
+  let answered isError =
+    toolResult Text isError "said" [("state", JString "ready")]
+  let plain isError =
+    jObject [("content", jArray [block]), ("isError", JBool isError)]
+  expectAll [
+    expectEqual (plain False) (answered False),
+    expectEqual (plain True) (answered True),
+  ]
+
+-- The form for a client of [revision], with [environment] configured.
+formFor : String -> List (String, String) -> <IO> ResultForm
+formFor revision environment = Async.run (defer
+  sup <- newSupervisor Config {
+    installed = None,
+    home = "",
+    environment = environment,
+    callLimit = seconds 1,
+    idleLimit = seconds 1,
+    workerLimit = 1,
+  }
+  let _ = speak sup revision
+  deferPure (formOf sup))
+
+test "the document is beside the text only when it is asked for" =
+  let asked = [("MEDAKA_MCP_STRUCTURED", "1")]
+  expectAll [
+    expectEqual "text" (formName (formFor "2025-06-18" [])),
+    expectEqual
+      "text"
+      (formName (formFor "2025-11-25" [("MEDAKA_MCP_STRUCTURED", "")])),
+    expectEqual "structured" (formName (formFor "2025-06-18" asked)),
+    expectEqual "json text" (formName (formFor "2025-03-26" asked)),
+    expectEqual "json text" (formName (formFor "2024-11-05" [])),
+  ]
+
+formName : ResultForm -> String
+formName JsonText = "json text"
+formName Text = "text"
+formName Structured = "structured"

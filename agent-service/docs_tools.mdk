@@ -16,7 +16,9 @@ import int as Int
 import json.{Json(..), jArray, jObject, asArray, asInt, asString, get, render}
 import list.{last, reverse, sortOn, take}
 import string as Str
-import supervisor.{Route(..), route, textArgument}
+import supervisor.{
+  Route(..), Supervisor, documented, route, structured, textArgument
+}
 import workspace.{Kind(..), Toolchain(..)}
 
 {- | The documents a server can answer from: those installed with it in the
@@ -92,10 +94,21 @@ consulted library arguments = do
       Err
         "\{r.root} is not a checkout of the Medaka compiler, so it has no Medaka documentation of its own; leave `toolchain` out"
 
-{- | How a result is sent. `Structured` has the answer as `structuredContent`
-   beside a text to read, and `JsonText` has it as a JSON document in the text,
-   for a client that does not know `structuredContent`. -}
-public export data ResultForm = JsonText | Structured
+{- | How a result is sent. `Text` is the answer in lines to read, `Structured`
+   has it as `structuredContent` too, and `JsonText` has it as a JSON document
+   in the text, for a client of a revision before answers were worded. -}
+public export data ResultForm = JsonText | Text | Structured
+
+{- | The form of results for the supervisor's client. -}
+export
+formOf : Supervisor -> ResultForm
+formOf sup =
+  if not (structured sup) then
+    JsonText
+  else if documented sup then
+    Structured
+  else
+    Text
 
 {- | Answers a call to `medaka_search`. -}
 export
@@ -139,6 +152,8 @@ toolResult Structured isError text members = jObject [
   ("structuredContent", jObject members),
   ("isError", JBool isError),
 ]
+toolResult Text isError text _ =
+  jObject [textContent text, ("isError", JBool isError)]
 toolResult JsonText isError _ members =
   jObject [textContent (render (jObject members)), ("isError", JBool isError)]
 

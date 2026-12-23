@@ -76,11 +76,10 @@ describe form waiting job waited =
         []
       else
         [("remarks", jArray (map JString remarks))])
-  let isError = match verdict
-    Some SomeFailed | Some (Broken _) => True
-    _ => False
+  -- A job that ran is a call that was done, whatever its verdict: the text leads
+  -- with it. A client shows an error's text cut short.
   let text = Str.join "\n" (textOf job verdict partial took counts ++ remarks)
-  withProvenance job compiler (toolResult form isError text members)
+  withProvenance job compiler (toolResult form False text members)
 
 verdictName : Verdict -> String
 verdictName AllPassed = "passed"
