@@ -1,0 +1,31 @@
+-- A variable declared `Effect -> Type -> Type` is applied at that kind wherever it is
+-- written (EFFECTS-SEMANTICS §4.1, §6.1): to an effect row and a type, no fewer and no
+-- more, as a constructor of the same kind is.
+data As (e : Effect) a = As (Unit -> <e> a)
+
+data Box a = Box a
+
+interface S (f : Effect -> Type -> Type) where
+  valid : f e Int -> <e> Int
+  typeInRowSlot : f Int -> Int
+
+bare : S f => f -> Int
+bare _ = 1
+
+partial : S f => f e -> <e> Int
+partial _ = 1
+
+tooMany : S f => f <> Int Int -> Int
+tooMany _ = 1
+
+unappliedArgument : S f => f <> Box -> Int
+unappliedArgument _ = 1
+
+asArgument : S f => Box f -> Int
+asArgument _ = 1
+
+constructorAlone : Box As -> Int
+constructorAlone _ = 1
+
+passedOn : S f => f <> Int -> Int
+passedOn x = valid x
