@@ -77,7 +77,7 @@ prependLocalDicts	Expr	2/43
 referenceText	Expr	4/43
 registerData	Decl	1/14
 returnPosOfDecl	Decl	1/14
-rewriteBinopExpr	Expr	4/43
+rewriteBinopExpr	Expr	5/43
 rewriteLocalDictExpr	Expr	4/43
 sourceBindingArity	Expr	6/43
 spineArguments	Expr	3/43
