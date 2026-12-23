@@ -5,6 +5,11 @@
 -- (`tools.change_check`).  A file with no manifest above it is a program of its own, in
 -- a directory whose other files say nothing about it: the caller checks it alone.
 --
+-- The checks the files asked for need are always made.  Each further one, which reaches
+-- more of their dependents, is started only within the caller's seconds, and the answer
+-- says how many are left: a snapshot keeps what its checks found, so the same call goes
+-- on from there.
+--
 -- An error is reported wherever it is.  A warning is reported in the files asked for,
 -- and counted elsewhere, since a change does not make the warnings of a file it leaves
 -- as it was.
@@ -71,11 +76,22 @@ public export data Changed = Changed {
 mostNamed : Int
 mostNamed = 20
 
--- The check of [files], each with the files of its project that depend on it.
+-- The check of [files], each with the files of its project that depend on it.  The
+-- checks load about [limit] files in all, and with [within] none that the files do not
+-- need is started after that many seconds.
 export
-checkWithDependents : Session -> Toolchain -> Int -> List String -> <IO> Changed
-checkWithDependents session toolchain limit files =
+checkWithDependents : Session ->
+  Toolchain ->
+  Int ->
+  Option Int ->
+  List String ->
+  <IO> Changed
+checkWithDependents session toolchain limit within files =
   let stdlibDir = toolchain.tcStdlibDir
+  let started = monotonicSec ()
+  let mayStart () = match within
+    Some seconds => monotonicSec () - started < intToFloat seconds
+    None => True
   let roots = hmNew ()
   let order = Ref []
   let alone = Ref []
@@ -95,6 +111,7 @@ checkWithDependents session toolchain limit files =
           session
           toolchain
           limit
+          (within, mayStart)
           (reverse (optionOr [] (hmGet root roots))))
       (reverse !order)
   let several = length reports > 1
@@ -124,13 +141,18 @@ data ProjectReport = ProjectReport {
   prOutside : List String,
 }
 
-projectReport : Session -> Toolchain -> Int -> List String -> <IO> ProjectReport
-projectReport session toolchain limit files =
+projectReport : Session ->
+  Toolchain ->
+  Int ->
+  (Option Int, Unit -> <IO> Bool) ->
+  List String ->
+  <IO> ProjectReport
+projectReport session toolchain limit (within, mayStart) files =
   let stdlibDir = toolchain.tcStdlibDir
   let snap = openSnapshot session stdlibDir (optionOr "." (head files))
   let held = filterMap (pathInSnapshot snap) files
   let outside = filter (f => isNone (pathInSnapshot snap f)) files
-  let check = checkScope toolchain snap limit held
+  let check = checkScope toolchain snap limit mayStart held
   let asked = hmNew ()
   each (p => hmSet p () asked) held
   let isAsked f = isSome (hmGet f.fdFile asked)
@@ -153,11 +175,26 @@ projectReport session toolchain limit files =
     (e, 0) => counted e "error"
     (0, w) => "no errors, \{counted w "warning"}"
     (e, w) => "\{counted e "error"}, \{counted w "warning"}"
+  let missed = hmNew ()
+  each (p => hmSet p () missed) check.skUnchecked
+  let reached = count (p => isNone (hmGet p missed)) check.skDependents
   let dependents = match length check.skDependents
     0 => "which no other file of the project depends on"
-    1 => "and the 1 file that depends on \{themOrIt (length held)}"
-    n =>
+    1 if reached == 1 =>
+      "and the 1 file that depends on \{themOrIt (length held)}"
+    n if reached == n =>
       "and the \{intToString n} files that depend on \{themOrIt (length held)}"
+    n =>
+      "and \{intToString reached} of the \{counted n "file"} that depend on \{themOrIt (length held)}"
+  let ran = length check.skEntries - check.skWaiting
+  let left = check.skWaiting + check.skLeft
+  let seconds = if check.skWaiting > 0 then within else None
+  let notChecked = match (left, seconds)
+    (0, _) => "the checks made did not read them"
+    (_, Some s) =>
+      "that takes \{counted left "more check"} of a program; this call made \{intToString ran} and started no other after \{intToString s} s, and the same call goes on from here while no file changes"
+    _ =>
+      "that takes \{counted left "more check"} of a program; this call made \{intToString ran}, and a larger `limit` makes more"
   let headline =
     "Checked \{counted (length held) "file"} \{dependents}, with this compiler\{profileText check.skProfile}: \{found}."
   let stale =
@@ -178,7 +215,7 @@ projectReport session toolchain limit files =
               "\{counted leftOut "warning"} in files that were not asked about \{wasOrWere leftOut} left out.",
             ])
           ++ listed
-            "INCOMPLETE: these files depend on the change and were NOT checked (a larger `limit` checks more)"
+            "INCOMPLETE: these files depend on the change and were NOT checked (\{notChecked})"
             check.skUnchecked
           ++ listed
             "The types of these files were not checked, because a name in them or in a file they import does not resolve"
@@ -191,6 +228,9 @@ projectReport session toolchain limit files =
       ("dependentCount", JInt (length check.skDependents)),
       ("entries", names check.skEntries),
       ("unchecked", names check.skUnchecked),
+      ("checksMade", JInt ran),
+      ("checksLeft", JInt left),
+      ("stoppedAfterSeconds", option JNull JInt seconds),
       ("untyped", names check.skUntyped),
       ("tests", names tests),
       ("warningsLeftOut", JInt leftOut),
