@@ -88,6 +88,7 @@ guardsAnnotsOut : List Guard -> Int -> List Guard
 guardsToCore : List GuardArm -> Expr
 hasDefault : IfaceMethod -> Bool
 hasPreludeRef : Expr -> Bool
+hasSignature : IfaceMethod -> Bool
 hashArm : (Int, Variant) -> Arm
 hashFold : Expr -> List String -> Expr
 indexFrom : Int -> List a -> List (Int, a)

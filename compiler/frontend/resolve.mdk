@@ -103,7 +103,7 @@ import support.ordmap.{
   omMapValues,
 }
 import frontend.ast_walk.{firstExprLoc}
-import list.{findMap, take}
+import list.{findMap, groupBy, take}
 import support.opcount.{opBump}
 import support.util.{
   contains, editDistance, minI, maxI, listLen, escStr, joinNl, joinWith,
@@ -2283,18 +2283,36 @@ reopenedGroupErrors runs = go omEmpty runs
       | omHasKey n seen = DuplicateBinding n loc :: go seen rest
       | otherwise = go (omInsert n () seen) rest
 
--- The defaults of an interface whose clauses another member's default
--- interrupts: `mergeIfaceMethods` (desugar.mdk) leaves those apart.
-splitDefaultErrors : Decl -> List ResError
-splitDefaultErrors (DAttrib _ d) = splitDefaultErrors d
-splitDefaultErrors (DInterface { methods, ... }) =
+-- The members of an interface or an impl whose clauses another member's
+-- interrupt, and a second signature of one interface member.  `mergeIfaceMethods`
+-- (desugar.mdk) leaves both kinds apart; an impl holds one entry per clause.
+splitMemberErrors : Decl -> List ResError
+splitMemberErrors (DAttrib _ d) = splitMemberErrors d
+splitMemberErrors (DInterface { methods, ... }) =
+  repeatedSignatureErrors methods
+    ++ reopenedGroupErrors
+      (filterMap
+        (m => match m
+          IfaceMethod n _ (Some _) loc => Some (n, loc)
+          IfaceMethod _ _ None _ => None)
+        methods)
+splitMemberErrors (DImpl { methods, ... }) =
   reopenedGroupErrors
     (filterMap
-      (m => match m
-        IfaceMethod n _ (Some _) loc => Some (n, loc)
-        IfaceMethod _ _ None _ => None)
-      methods)
-splitDefaultErrors _ = []
+      (run => match run
+        (ImplMethod n _ body) :: _ => Some (n, firstExprLoc body)
+        [] => None)
+      (groupBy ((ImplMethod a _ _) (ImplMethod b _ _) => a == b) methods))
+splitMemberErrors _ = []
+
+repeatedSignatureErrors : List IfaceMethod -> List ResError
+repeatedSignatureErrors methods = go omEmpty methods
+  where
+    go _ [] = []
+    go seen ((IfaceMethod _ (TyVar "_") _ _) :: rest) = go seen rest
+    go seen ((IfaceMethod n _ _ loc) :: rest) = match omLookup n seen
+      Some first => DuplicateSignature n loc first :: go seen rest
+      None => go (omInsert n loc seen) rest
 
 checkLetBind : Option Loc -> Env -> Scope -> LetBind -> List ResError
 checkLetBind cur env scope (LetBind _ [clause] _ _) =
@@ -2890,7 +2908,7 @@ buildErrors scope preludeDecls coreExp prog =
     ++ sigDups
     ++ orphanSignatureErrors prog
     ++ contigErrs
-    ++ flatMap splitDefaultErrors prog
+    ++ flatMap splitMemberErrors prog
     ++ dupValErrs
     ++ filterOutNamesIn nullaryDupNames dvbName (topClauseArityErrors prog)
     ++ flatMap declClauseArityErrors prog

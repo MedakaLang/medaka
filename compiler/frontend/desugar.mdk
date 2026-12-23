@@ -1314,7 +1314,8 @@ repOf x = EApp (preludeRef "toRep") (EVar x)
 -- default None) and a default-clause line (`f p = body`, type TyVar "_", Some)
 -- into two entries; merge them by name into one (first-seen position, the real
 -- type, the present default).  Default clauses that another member's default
--- interrupts stay apart, as `coalesceClauses` leaves a local group's, so the
+-- interrupts stay apart, as `coalesceClauses` leaves a local group's, and so does
+-- a second signature of one member, so the
 -- interface then holds two entries of one name, which resolve refuses.
 mergeIfaceDefaults : List Decl -> List Decl
 mergeIfaceDefaults prog = map mergeIfaceDecl prog
@@ -1368,6 +1369,8 @@ insertMethod acc m =
       order = name :: acc.order,
       lastDefault = last,
     }
+    Some prev if hasSignature prev && hasSignature m =>
+      { acc | apart = m :: acc.apart, lastDefault = last }
     Some prev if hasDefault prev
       && hasDefault m
       && acc.lastDefault /= name =>
@@ -1379,6 +1382,10 @@ insertMethod acc m =
 
 hasDefault : IfaceMethod -> Bool
 hasDefault (IfaceMethod _ _ def _) = isSome def
+
+hasSignature : IfaceMethod -> Bool
+hasSignature (IfaceMethod _ (TyVar "_") _ _) = False
+hasSignature _ = True
 
 mergeTwo : IfaceMethod -> IfaceMethod -> IfaceMethod
 mergeTwo (IfaceMethod n prevTy prevDef prevLoc) (IfaceMethod _ mTy mDef mLoc) =

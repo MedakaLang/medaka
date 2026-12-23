@@ -1,5 +1,5 @@
 # META
-source_lines=6492
+source_lines=6510
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -107,7 +107,7 @@ import support.ordmap.{
   omMapValues,
 }
 import frontend.ast_walk.{firstExprLoc}
-import list.{findMap, take}
+import list.{findMap, groupBy, take}
 import support.opcount.{opBump}
 import support.util.{
   contains, editDistance, minI, maxI, listLen, escStr, joinNl, joinWith,
@@ -2287,18 +2287,36 @@ reopenedGroupErrors runs = go omEmpty runs
       | omHasKey n seen = DuplicateBinding n loc :: go seen rest
       | otherwise = go (omInsert n () seen) rest
 
--- The defaults of an interface whose clauses another member's default
--- interrupts: `mergeIfaceMethods` (desugar.mdk) leaves those apart.
-splitDefaultErrors : Decl -> List ResError
-splitDefaultErrors (DAttrib _ d) = splitDefaultErrors d
-splitDefaultErrors (DInterface { methods, ... }) =
+-- The members of an interface or an impl whose clauses another member's
+-- interrupt, and a second signature of one interface member.  `mergeIfaceMethods`
+-- (desugar.mdk) leaves both kinds apart; an impl holds one entry per clause.
+splitMemberErrors : Decl -> List ResError
+splitMemberErrors (DAttrib _ d) = splitMemberErrors d
+splitMemberErrors (DInterface { methods, ... }) =
+  repeatedSignatureErrors methods
+    ++ reopenedGroupErrors
+      (filterMap
+        (m => match m
+          IfaceMethod n _ (Some _) loc => Some (n, loc)
+          IfaceMethod _ _ None _ => None)
+        methods)
+splitMemberErrors (DImpl { methods, ... }) =
   reopenedGroupErrors
     (filterMap
-      (m => match m
-        IfaceMethod n _ (Some _) loc => Some (n, loc)
-        IfaceMethod _ _ None _ => None)
-      methods)
-splitDefaultErrors _ = []
+      (run => match run
+        (ImplMethod n _ body) :: _ => Some (n, firstExprLoc body)
+        [] => None)
+      (groupBy ((ImplMethod a _ _) (ImplMethod b _ _) => a == b) methods))
+splitMemberErrors _ = []
+
+repeatedSignatureErrors : List IfaceMethod -> List ResError
+repeatedSignatureErrors methods = go omEmpty methods
+  where
+    go _ [] = []
+    go seen ((IfaceMethod _ (TyVar "_") _ _) :: rest) = go seen rest
+    go seen ((IfaceMethod n _ _ loc) :: rest) = match omLookup n seen
+      Some first => DuplicateSignature n loc first :: go seen rest
+      None => go (omInsert n loc seen) rest
 
 checkLetBind : Option Loc -> Env -> Scope -> LetBind -> List ResError
 checkLetBind cur env scope (LetBind _ [clause] _ _) =
@@ -2894,7 +2912,7 @@ buildErrors scope preludeDecls coreExp prog =
     ++ sigDups
     ++ orphanSignatureErrors prog
     ++ contigErrs
-    ++ flatMap splitDefaultErrors prog
+    ++ flatMap splitMemberErrors prog
     ++ dupValErrs
     ++ filterOutNamesIn nullaryDupNames dvbName (topClauseArityErrors prog)
     ++ flatMap declClauseArityErrors prog
@@ -6504,7 +6522,7 @@ stampOneModule mid answer prog =
 (DUse false (UseGroup ("frontend" "ast") ((mem "patBindings" false) (mem "patBinders" false) (mem "NameRef" true) (mem "BinderId" false) (mem "Ident" true) (mem "Ns" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "mkIdent" false) (mem "variantFieldTys" false) (mem "letBindName" false) (mem "declBinderNames" false) (mem "propParamName" false) (mem "Loc" true) (mem "declNameLoc" false) (mem "orElseLoc" false) (mem "Lit" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "mapTyInDecl" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "Constraint" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "implMethodName" false) (mem "noDeclLoc" false) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLocal" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "programIsCore" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "authTermNames" false) (mem "effParamNames" false) (mem "implIfaceLoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "groupBy" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "editDistance" false) (mem "minI" false) (mem "maxI" false) (mem "listLen" false) (mem "escStr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "filterList" false) (mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "splitOnChar" false) (mem "startsWith" false) (mem "sortUniqS" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
@@ -6986,10 +7004,13 @@ stampOneModule mid answer prog =
 (DFunDef false "firstClauseLoc" ((PList)) (EVar "None"))
 (DTypeSig false "reopenedGroupErrors" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "List") (TyCon "ResError"))))
 (DFunDef false "reopenedGroupErrors" ((PVar "runs")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PTuple (PVar "n") (PVar "loc")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "seen")) (EBinOp "::" (EApp (EApp (EVar "DuplicateBinding") (EVar "n")) (EVar "loc")) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "seen"))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "runs"))))
-(DTypeSig false "splitDefaultErrors" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "ResError"))))
-(DFunDef false "splitDefaultErrors" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "splitDefaultErrors") (EVar "d")))
-(DFunDef false "splitDefaultErrors" ((PRec "DInterface" ((rf "methods" None)) true)) (EApp (EVar "reopenedGroupErrors") (EApp (EApp (EVar "filterMap") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" PWild) (PVar "loc")) () (EApp (EVar "Some") (ETuple (EVar "n") (EVar "loc")))) (arm (PCon "IfaceMethod" PWild PWild (PCon "None") PWild) () (EVar "None"))))) (EVar "methods"))))
-(DFunDef false "splitDefaultErrors" (PWild) (EListLit))
+(DTypeSig false "splitMemberErrors" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "ResError"))))
+(DFunDef false "splitMemberErrors" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "splitMemberErrors") (EVar "d")))
+(DFunDef false "splitMemberErrors" ((PRec "DInterface" ((rf "methods" None)) true)) (EBinOp "++" (EApp (EVar "repeatedSignatureErrors") (EVar "methods")) (EApp (EVar "reopenedGroupErrors") (EApp (EApp (EVar "filterMap") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" PWild) (PVar "loc")) () (EApp (EVar "Some") (ETuple (EVar "n") (EVar "loc")))) (arm (PCon "IfaceMethod" PWild PWild (PCon "None") PWild) () (EVar "None"))))) (EVar "methods")))))
+(DFunDef false "splitMemberErrors" ((PRec "DImpl" ((rf "methods" None)) true)) (EApp (EVar "reopenedGroupErrors") (EApp (EApp (EVar "filterMap") (ELam ((PVar "run")) (EMatch (EVar "run") (arm (PCons (PCon "ImplMethod" (PVar "n") PWild (PVar "body")) PWild) () (EApp (EVar "Some") (ETuple (EVar "n") (EApp (EVar "firstExprLoc") (EVar "body"))))) (arm (PList) () (EVar "None"))))) (EApp (EApp (EVar "groupBy") (ELam ((PCon "ImplMethod" (PVar "a") PWild PWild) (PCon "ImplMethod" (PVar "b") PWild PWild)) (EBinOp "==" (EVar "a") (EVar "b")))) (EVar "methods")))))
+(DFunDef false "splitMemberErrors" (PWild) (EListLit))
+(DTypeSig false "repeatedSignatureErrors" (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyCon "ResError"))))
+(DFunDef false "repeatedSignatureErrors" ((PVar "methods")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PCon "IfaceMethod" PWild (PCon "TyVar" (PLit (LString "_"))) PWild PWild) (PVar "rest"))) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest"))) (clause ((PVar "seen") (PCons (PCon "IfaceMethod" (PVar "n") PWild PWild (PVar "loc")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "seen")) (arm (PCon "Some" (PVar "first")) () (EBinOp "::" (EApp (EApp (EApp (EVar "DuplicateSignature") (EVar "n")) (EVar "loc")) (EVar "first")) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "loc")) (EVar "seen"))) (EVar "rest"))))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "methods"))))
 (DTypeSig false "checkLetBind" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "ResError")))))))
 (DFunDef false "checkLetBind" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "LetBind" PWild (PList (PVar "clause")) PWild PWild)) (EApp (EApp (EApp (EApp (EVar "checkFunClause") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "clause")))
 (DFunDef false "checkLetBind" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild)) (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "letBindDupErrors") (EVar "cur")) (EVar "n")) (EVar "clauses")) (EApp (EApp (EVar "clauseArityErrors") (EVar "n")) (EApp (EApp (EVar "map") (EApp (EVar "funClauseArity") (EVar "cur"))) (EVar "clauses")))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "checkFunClause") (EVar "cur")) (EVar "env")) (EVar "scope"))) (EVar "clauses"))))
@@ -7153,7 +7174,7 @@ stampOneModule mid answer prog =
 (DTypeSig false "ownedBy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))))
 (DFunDef false "ownedBy" ((PVar "m") (PVar "pairs")) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EApp (EVar "fst") (EVar "p")) (ETuple (EApp (EVar "snd") (EVar "p")) (EVar "m"))))) (EVar "pairs")))
 (DTypeSig false "buildErrors" (TyFun (TyCon "NameScope") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError")))))))
-(DFunDef false "buildErrors" ((PVar "scope") (PVar "preludeDecls") (PVar "coreExp") (PVar "prog")) (EBlock (DoLet false false (PVar "dupValErrs") (EApp (EVar "dupValueBindingErrors") (EVar "prog"))) (DoLet false false (PVar "nullaryDupNames") (EApp (EApp (EVar "map") (EVar "dvbName")) (EVar "dupValErrs"))) (DoLet false false (PVar "sigDups") (EApp (EApp (EApp (EVar "filterOutNamesIn") (EVar "nullaryDupNames")) (EVar "dupSigName")) (EApp (EVar "dupSignatureErrors") (EVar "prog")))) (DoLet false false (PVar "sigDupNames") (EApp (EApp (EVar "map") (EVar "dupSigName")) (EVar "sigDups"))) (DoLet false false (PVar "contigErrs") (EApp (EApp (EApp (EVar "filterOutNamesIn") (EVar "sigDupNames")) (EVar "dbName")) (EApp (EVar "contiguityErrors") (EVar "prog")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "externWithBodyErrors") (EApp (EVar "externNames") (EVar "prog"))) (EVar "prog")) (EApp (EApp (EVar "duplicateErrors") (EVar "preludeDecls")) (EVar "prog"))) (EApp (EApp (EVar "methodValueCollisions") (EVar "scope")) (EVar "prog"))) (EApp (EApp (EVar "coreUseErrors") (EVar "coreExp")) (EVar "prog"))) (EVar "sigDups")) (EApp (EVar "orphanSignatureErrors") (EVar "prog"))) (EVar "contigErrs")) (EApp (EApp (EVar "flatMap") (EVar "splitDefaultErrors")) (EVar "prog"))) (EVar "dupValErrs")) (EApp (EApp (EApp (EVar "filterOutNamesIn") (EVar "nullaryDupNames")) (EVar "dvbName")) (EApp (EVar "topClauseArityErrors") (EVar "prog")))) (EApp (EApp (EVar "flatMap") (EVar "declClauseArityErrors")) (EVar "prog"))))))
+(DFunDef false "buildErrors" ((PVar "scope") (PVar "preludeDecls") (PVar "coreExp") (PVar "prog")) (EBlock (DoLet false false (PVar "dupValErrs") (EApp (EVar "dupValueBindingErrors") (EVar "prog"))) (DoLet false false (PVar "nullaryDupNames") (EApp (EApp (EVar "map") (EVar "dvbName")) (EVar "dupValErrs"))) (DoLet false false (PVar "sigDups") (EApp (EApp (EApp (EVar "filterOutNamesIn") (EVar "nullaryDupNames")) (EVar "dupSigName")) (EApp (EVar "dupSignatureErrors") (EVar "prog")))) (DoLet false false (PVar "sigDupNames") (EApp (EApp (EVar "map") (EVar "dupSigName")) (EVar "sigDups"))) (DoLet false false (PVar "contigErrs") (EApp (EApp (EApp (EVar "filterOutNamesIn") (EVar "sigDupNames")) (EVar "dbName")) (EApp (EVar "contiguityErrors") (EVar "prog")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "externWithBodyErrors") (EApp (EVar "externNames") (EVar "prog"))) (EVar "prog")) (EApp (EApp (EVar "duplicateErrors") (EVar "preludeDecls")) (EVar "prog"))) (EApp (EApp (EVar "methodValueCollisions") (EVar "scope")) (EVar "prog"))) (EApp (EApp (EVar "coreUseErrors") (EVar "coreExp")) (EVar "prog"))) (EVar "sigDups")) (EApp (EVar "orphanSignatureErrors") (EVar "prog"))) (EVar "contigErrs")) (EApp (EApp (EVar "flatMap") (EVar "splitMemberErrors")) (EVar "prog"))) (EVar "dupValErrs")) (EApp (EApp (EApp (EVar "filterOutNamesIn") (EVar "nullaryDupNames")) (EVar "dvbName")) (EApp (EVar "topClauseArityErrors") (EVar "prog")))) (EApp (EApp (EVar "flatMap") (EVar "declClauseArityErrors")) (EVar "prog"))))))
 (DTypeSig false "coreUseErrors" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "coreUseErrors" ((PVar "coreExp") (PVar "prog")) (EApp (EApp (EVar "flatMap") (EApp (EVar "coreUseErrorsOf") (EVar "coreExp"))) (EVar "prog")))
 (DTypeSig false "coreUseErrorsOf" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "ResError")))))
@@ -8117,7 +8138,7 @@ stampOneModule mid answer prog =
 (DUse false (UseGroup ("frontend" "ast") ((mem "patBindings" false) (mem "patBinders" false) (mem "NameRef" true) (mem "BinderId" false) (mem "Ident" true) (mem "Ns" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "mkIdent" false) (mem "variantFieldTys" false) (mem "letBindName" false) (mem "declBinderNames" false) (mem "propParamName" false) (mem "Loc" true) (mem "declNameLoc" false) (mem "orElseLoc" false) (mem "Lit" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "mapTyInDecl" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "Constraint" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "implMethodName" false) (mem "noDeclLoc" false) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLocal" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "programIsCore" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "authTermNames" false) (mem "effParamNames" false) (mem "implIfaceLoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "groupBy" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "editDistance" false) (mem "minI" false) (mem "maxI" false) (mem "listLen" false) (mem "escStr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "filterList" false) (mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "splitOnChar" false) (mem "startsWith" false) (mem "sortUniqS" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
@@ -8599,10 +8620,13 @@ stampOneModule mid answer prog =
 (DFunDef false "firstClauseLoc" ((PList)) (EVar "None"))
 (DTypeSig false "reopenedGroupErrors" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "List") (TyCon "ResError"))))
 (DFunDef false "reopenedGroupErrors" ((PVar "runs")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PTuple (PVar "n") (PVar "loc")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "seen")) (EBinOp "::" (EApp (EApp (EVar "DuplicateBinding") (EVar "n")) (EVar "loc")) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "seen"))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "runs"))))
-(DTypeSig false "splitDefaultErrors" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "ResError"))))
-(DFunDef false "splitDefaultErrors" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "splitDefaultErrors") (EVar "d")))
-(DFunDef false "splitDefaultErrors" ((PRec "DInterface" ((rf "methods" None)) true)) (EApp (EVar "reopenedGroupErrors") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" PWild) (PVar "loc")) () (EApp (EVar "Some") (ETuple (EVar "n") (EVar "loc")))) (arm (PCon "IfaceMethod" PWild PWild (PCon "None") PWild) () (EVar "None"))))) (EVar "methods"))))
-(DFunDef false "splitDefaultErrors" (PWild) (EListLit))
+(DTypeSig false "splitMemberErrors" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "ResError"))))
+(DFunDef false "splitMemberErrors" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "splitMemberErrors") (EVar "d")))
+(DFunDef false "splitMemberErrors" ((PRec "DInterface" ((rf "methods" None)) true)) (EBinOp "++" (EApp (EVar "repeatedSignatureErrors") (EVar "methods")) (EApp (EVar "reopenedGroupErrors") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" PWild) (PVar "loc")) () (EApp (EVar "Some") (ETuple (EVar "n") (EVar "loc")))) (arm (PCon "IfaceMethod" PWild PWild (PCon "None") PWild) () (EVar "None"))))) (EVar "methods")))))
+(DFunDef false "splitMemberErrors" ((PRec "DImpl" ((rf "methods" None)) true)) (EApp (EVar "reopenedGroupErrors") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "run")) (EMatch (EVar "run") (arm (PCons (PCon "ImplMethod" (PVar "n") PWild (PVar "body")) PWild) () (EApp (EVar "Some") (ETuple (EVar "n") (EApp (EVar "firstExprLoc") (EVar "body"))))) (arm (PList) () (EVar "None"))))) (EApp (EApp (EVar "groupBy") (ELam ((PCon "ImplMethod" (PVar "a") PWild PWild) (PCon "ImplMethod" (PVar "b") PWild PWild)) (EBinOp "==" (EVar "a") (EVar "b")))) (EVar "methods")))))
+(DFunDef false "splitMemberErrors" (PWild) (EListLit))
+(DTypeSig false "repeatedSignatureErrors" (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyCon "ResError"))))
+(DFunDef false "repeatedSignatureErrors" ((PVar "methods")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PCon "IfaceMethod" PWild (PCon "TyVar" (PLit (LString "_"))) PWild PWild) (PVar "rest"))) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest"))) (clause ((PVar "seen") (PCons (PCon "IfaceMethod" (PVar "n") PWild PWild (PVar "loc")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "seen")) (arm (PCon "Some" (PVar "first")) () (EBinOp "::" (EApp (EApp (EApp (EVar "DuplicateSignature") (EVar "n")) (EVar "loc")) (EVar "first")) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "loc")) (EVar "seen"))) (EVar "rest"))))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "methods"))))
 (DTypeSig false "checkLetBind" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "ResError")))))))
 (DFunDef false "checkLetBind" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "LetBind" PWild (PList (PVar "clause")) PWild PWild)) (EApp (EApp (EApp (EApp (EVar "checkFunClause") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "clause")))
 (DFunDef false "checkLetBind" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild)) (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "letBindDupErrors") (EVar "cur")) (EVar "n")) (EVar "clauses")) (EApp (EApp (EVar "clauseArityErrors") (EVar "n")) (EApp (EApp (EMethodRef "map") (EApp (EVar "funClauseArity") (EVar "cur"))) (EVar "clauses")))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "checkFunClause") (EVar "cur")) (EVar "env")) (EVar "scope"))) (EVar "clauses"))))
@@ -8766,7 +8790,7 @@ stampOneModule mid answer prog =
 (DTypeSig false "ownedBy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))))
 (DFunDef false "ownedBy" ((PVar "m") (PVar "pairs")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EApp (EVar "fst") (EVar "p")) (ETuple (EApp (EVar "snd") (EVar "p")) (EVar "m"))))) (EVar "pairs")))
 (DTypeSig false "buildErrors" (TyFun (TyCon "NameScope") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError")))))))
-(DFunDef false "buildErrors" ((PVar "scope") (PVar "preludeDecls") (PVar "coreExp") (PVar "prog")) (EBlock (DoLet false false (PVar "dupValErrs") (EApp (EVar "dupValueBindingErrors") (EVar "prog"))) (DoLet false false (PVar "nullaryDupNames") (EApp (EApp (EMethodRef "map") (EVar "dvbName")) (EVar "dupValErrs"))) (DoLet false false (PVar "sigDups") (EApp (EApp (EApp (EVar "filterOutNamesIn") (EVar "nullaryDupNames")) (EVar "dupSigName")) (EApp (EVar "dupSignatureErrors") (EVar "prog")))) (DoLet false false (PVar "sigDupNames") (EApp (EApp (EMethodRef "map") (EVar "dupSigName")) (EVar "sigDups"))) (DoLet false false (PVar "contigErrs") (EApp (EApp (EApp (EVar "filterOutNamesIn") (EVar "sigDupNames")) (EVar "dbName")) (EApp (EVar "contiguityErrors") (EVar "prog")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "externWithBodyErrors") (EApp (EVar "externNames") (EVar "prog"))) (EVar "prog")) (EApp (EApp (EVar "duplicateErrors") (EVar "preludeDecls")) (EVar "prog"))) (EApp (EApp (EVar "methodValueCollisions") (EVar "scope")) (EVar "prog"))) (EApp (EApp (EVar "coreUseErrors") (EVar "coreExp")) (EVar "prog"))) (EVar "sigDups")) (EApp (EVar "orphanSignatureErrors") (EVar "prog"))) (EVar "contigErrs")) (EApp (EApp (EDictApp "flatMap") (EVar "splitDefaultErrors")) (EVar "prog"))) (EVar "dupValErrs")) (EApp (EApp (EApp (EVar "filterOutNamesIn") (EVar "nullaryDupNames")) (EVar "dvbName")) (EApp (EVar "topClauseArityErrors") (EVar "prog")))) (EApp (EApp (EDictApp "flatMap") (EVar "declClauseArityErrors")) (EVar "prog"))))))
+(DFunDef false "buildErrors" ((PVar "scope") (PVar "preludeDecls") (PVar "coreExp") (PVar "prog")) (EBlock (DoLet false false (PVar "dupValErrs") (EApp (EVar "dupValueBindingErrors") (EVar "prog"))) (DoLet false false (PVar "nullaryDupNames") (EApp (EApp (EMethodRef "map") (EVar "dvbName")) (EVar "dupValErrs"))) (DoLet false false (PVar "sigDups") (EApp (EApp (EApp (EVar "filterOutNamesIn") (EVar "nullaryDupNames")) (EVar "dupSigName")) (EApp (EVar "dupSignatureErrors") (EVar "prog")))) (DoLet false false (PVar "sigDupNames") (EApp (EApp (EMethodRef "map") (EVar "dupSigName")) (EVar "sigDups"))) (DoLet false false (PVar "contigErrs") (EApp (EApp (EApp (EVar "filterOutNamesIn") (EVar "sigDupNames")) (EVar "dbName")) (EApp (EVar "contiguityErrors") (EVar "prog")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "externWithBodyErrors") (EApp (EVar "externNames") (EVar "prog"))) (EVar "prog")) (EApp (EApp (EVar "duplicateErrors") (EVar "preludeDecls")) (EVar "prog"))) (EApp (EApp (EVar "methodValueCollisions") (EVar "scope")) (EVar "prog"))) (EApp (EApp (EVar "coreUseErrors") (EVar "coreExp")) (EVar "prog"))) (EVar "sigDups")) (EApp (EVar "orphanSignatureErrors") (EVar "prog"))) (EVar "contigErrs")) (EApp (EApp (EDictApp "flatMap") (EVar "splitMemberErrors")) (EVar "prog"))) (EVar "dupValErrs")) (EApp (EApp (EApp (EVar "filterOutNamesIn") (EVar "nullaryDupNames")) (EVar "dvbName")) (EApp (EVar "topClauseArityErrors") (EVar "prog")))) (EApp (EApp (EDictApp "flatMap") (EVar "declClauseArityErrors")) (EVar "prog"))))))
 (DTypeSig false "coreUseErrors" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "coreUseErrors" ((PVar "coreExp") (PVar "prog")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "coreUseErrorsOf") (EVar "coreExp"))) (EVar "prog")))
 (DTypeSig false "coreUseErrorsOf" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "ResError")))))

@@ -1191,6 +1191,8 @@ typed against the method's signature, and they take the same number of parameter
 Function definitions). A clause may have equation guards, as a function's may. A clause
 of a member after another member's default is an error (`clauses of ... must be
 contiguous`); signatures between the clauses do not separate them.
+The clauses of an `impl`'s method are held to the same rule, and an interface member has
+one signature.
 
 The arguments of a superinterface are type parameters of the interface that requires it:
 `interface Sub a requires Sup b` is refused (`R-UNBOUND-TYPE-VAR`).

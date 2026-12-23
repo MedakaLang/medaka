@@ -298,6 +298,7 @@ renamedHint : List (String, List String) -> String -> Option Loc -> Option Strin
 renamedIn : Env -> String -> Option (String, List String)
 renderBinderSet : List String -> String
 reopenedGroupErrors : List (String, Option Loc) -> List ResError
+repeatedSignatureErrors : List IfaceMethod -> List ResError
 resErrorCode : ResError -> DiagCode
 resErrorDedupKey : ResError -> String
 resErrorDidYouMean : ResError -> Option (String, String)
@@ -358,9 +359,9 @@ sigEntryOf : Decl -> List (String, Option Loc)
 singleFileImportErrors : List Decl -> List ResError
 siteOrBody : Loc -> Expr -> Option Loc
 spannedLine : Loc -> Option Int
-splitDefaultErrors : Decl -> List ResError
 splitDotted : String -> (String, String)
 splitFunctionGroupErrors : Option Loc -> List LetBind -> List ResError
+splitMemberErrors : Decl -> List ResError
 stampArm : StampEnv -> Arm -> Arm
 stampBinders : (Ns -> String -> Option NameRef) -> List (String, KindAnn) -> List (String, KindAnn)
 stampBody : StampEnv -> List Pat -> Expr -> Expr

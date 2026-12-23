@@ -178,6 +178,7 @@ parsedModule : (String -> String -> <IO> Result ParseError (List Decl)) -> Strin
 pathFromManifest : String -> DepLine -> <IO> String
 projectDirOf : DerivedProject -> String
 projectRootFrom : DerivedProject -> String -> <IO> Option String
+projectRootOfPath : String -> String -> <IO> String
 projectTrust : String -> List String -> String -> List (String, List Decl) -> <IO> (List String, TrustClasses)
 readDeps : String -> <IO> List (String, String)
 readModuleAt : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> <FileRead> Option String) -> String -> <IO> Result LoadError (List Decl)

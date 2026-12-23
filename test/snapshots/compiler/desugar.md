@@ -1,5 +1,5 @@
 # META
-source_lines=1841
+source_lines=1848
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -1318,7 +1318,8 @@ repOf x = EApp (preludeRef "toRep") (EVar x)
 -- default None) and a default-clause line (`f p = body`, type TyVar "_", Some)
 -- into two entries; merge them by name into one (first-seen position, the real
 -- type, the present default).  Default clauses that another member's default
--- interrupts stay apart, as `coalesceClauses` leaves a local group's, so the
+-- interrupts stay apart, as `coalesceClauses` leaves a local group's, and so does
+-- a second signature of one member, so the
 -- interface then holds two entries of one name, which resolve refuses.
 mergeIfaceDefaults : List Decl -> List Decl
 mergeIfaceDefaults prog = map mergeIfaceDecl prog
@@ -1372,6 +1373,8 @@ insertMethod acc m =
       order = name :: acc.order,
       lastDefault = last,
     }
+    Some prev if hasSignature prev && hasSignature m =>
+      { acc | apart = m :: acc.apart, lastDefault = last }
     Some prev if hasDefault prev
       && hasDefault m
       && acc.lastDefault /= name =>
@@ -1383,6 +1386,10 @@ insertMethod acc m =
 
 hasDefault : IfaceMethod -> Bool
 hasDefault (IfaceMethod _ _ def _) = isSome def
+
+hasSignature : IfaceMethod -> Bool
+hasSignature (IfaceMethod _ (TyVar "_") _ _) = False
+hasSignature _ = True
 
 mergeTwo : IfaceMethod -> IfaceMethod -> IfaceMethod
 mergeTwo (IfaceMethod n prevTy prevDef prevLoc) (IfaceMethod _ mTy mDef mLoc) =
@@ -2286,9 +2293,12 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "methodAt" (TyFun (TyApp (TyCon "OrdMap") (TyCon "IfaceMethod")) (TyFun (TyCon "String") (TyCon "IfaceMethod"))))
 (DFunDef false "methodAt" ((PVar "byName") (PVar "n")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "mergeIfaceMethods: unreachable — name inserted but missing"))) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "byName"))))
 (DTypeSig false "insertMethod" (TyFun (TyCon "MergedMethods") (TyFun (TyCon "IfaceMethod") (TyCon "MergedMethods"))))
-(DFunDef false "insertMethod" ((PVar "acc") (PVar "m")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "methodName") (EVar "m"))) (DoLet false false (PVar "last") (EIf (EApp (EVar "hasDefault") (EVar "m")) (EVar "name") (EFieldAccess (EVar "acc") "lastDefault"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "acc") "byName")) (arm (PCon "None") () (ERecordUpdate (EVar "acc") ((fa "byName" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "m")) (EFieldAccess (EVar "acc") "byName"))) (fa "order" (EBinOp "::" (EVar "name") (EFieldAccess (EVar "acc") "order"))) (fa "lastDefault" (EVar "last"))))) (arm (PCon "Some" (PVar "prev")) ((GBool (EBinOp "&&" (EBinOp "&&" (EApp (EVar "hasDefault") (EVar "prev")) (EApp (EVar "hasDefault") (EVar "m"))) (EBinOp "/=" (EFieldAccess (EVar "acc") "lastDefault") (EVar "name"))))) (ERecordUpdate (EVar "acc") ((fa "apart" (EBinOp "::" (EVar "m") (EFieldAccess (EVar "acc") "apart"))) (fa "lastDefault" (EVar "last"))))) (arm (PCon "Some" (PVar "prev")) () (ERecordUpdate (EVar "acc") ((fa "byName" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EVar "mergeTwo") (EVar "prev")) (EVar "m"))) (EFieldAccess (EVar "acc") "byName"))) (fa "lastDefault" (EVar "last")))))))))
+(DFunDef false "insertMethod" ((PVar "acc") (PVar "m")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "methodName") (EVar "m"))) (DoLet false false (PVar "last") (EIf (EApp (EVar "hasDefault") (EVar "m")) (EVar "name") (EFieldAccess (EVar "acc") "lastDefault"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "acc") "byName")) (arm (PCon "None") () (ERecordUpdate (EVar "acc") ((fa "byName" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "m")) (EFieldAccess (EVar "acc") "byName"))) (fa "order" (EBinOp "::" (EVar "name") (EFieldAccess (EVar "acc") "order"))) (fa "lastDefault" (EVar "last"))))) (arm (PCon "Some" (PVar "prev")) ((GBool (EBinOp "&&" (EApp (EVar "hasSignature") (EVar "prev")) (EApp (EVar "hasSignature") (EVar "m"))))) (ERecordUpdate (EVar "acc") ((fa "apart" (EBinOp "::" (EVar "m") (EFieldAccess (EVar "acc") "apart"))) (fa "lastDefault" (EVar "last"))))) (arm (PCon "Some" (PVar "prev")) ((GBool (EBinOp "&&" (EBinOp "&&" (EApp (EVar "hasDefault") (EVar "prev")) (EApp (EVar "hasDefault") (EVar "m"))) (EBinOp "/=" (EFieldAccess (EVar "acc") "lastDefault") (EVar "name"))))) (ERecordUpdate (EVar "acc") ((fa "apart" (EBinOp "::" (EVar "m") (EFieldAccess (EVar "acc") "apart"))) (fa "lastDefault" (EVar "last"))))) (arm (PCon "Some" (PVar "prev")) () (ERecordUpdate (EVar "acc") ((fa "byName" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EVar "mergeTwo") (EVar "prev")) (EVar "m"))) (EFieldAccess (EVar "acc") "byName"))) (fa "lastDefault" (EVar "last")))))))))
 (DTypeSig false "hasDefault" (TyFun (TyCon "IfaceMethod") (TyCon "Bool")))
 (DFunDef false "hasDefault" ((PCon "IfaceMethod" PWild PWild (PVar "def") PWild)) (EApp (EVar "isSome") (EVar "def")))
+(DTypeSig false "hasSignature" (TyFun (TyCon "IfaceMethod") (TyCon "Bool")))
+(DFunDef false "hasSignature" ((PCon "IfaceMethod" PWild (PCon "TyVar" (PLit (LString "_"))) PWild PWild)) (EVar "False"))
+(DFunDef false "hasSignature" (PWild) (EVar "True"))
 (DTypeSig false "mergeTwo" (TyFun (TyCon "IfaceMethod") (TyFun (TyCon "IfaceMethod") (TyCon "IfaceMethod"))))
 (DFunDef false "mergeTwo" ((PCon "IfaceMethod" (PVar "n") (PVar "prevTy") (PVar "prevDef") (PVar "prevLoc")) (PCon "IfaceMethod" PWild (PVar "mTy") (PVar "mDef") (PVar "mLoc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EApp (EApp (EVar "mergedType") (EVar "prevTy")) (EVar "mTy"))) (EApp (EApp (EVar "mergedDefault") (EVar "prevDef")) (EVar "mDef"))) (EApp (EApp (EVar "mergedLoc") (EVar "prevLoc")) (EVar "mLoc"))))
 (DTypeSig false "mergedType" (TyFun (TyCon "Ty") (TyFun (TyCon "Ty") (TyCon "Ty"))))
@@ -2925,9 +2935,12 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "methodAt" (TyFun (TyApp (TyCon "OrdMap") (TyCon "IfaceMethod")) (TyFun (TyCon "String") (TyCon "IfaceMethod"))))
 (DFunDef false "methodAt" ((PVar "byName") (PVar "n")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "mergeIfaceMethods: unreachable — name inserted but missing"))) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "byName"))))
 (DTypeSig false "insertMethod" (TyFun (TyCon "MergedMethods") (TyFun (TyCon "IfaceMethod") (TyCon "MergedMethods"))))
-(DFunDef false "insertMethod" ((PVar "acc") (PVar "m")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "methodName") (EVar "m"))) (DoLet false false (PVar "last") (EIf (EApp (EVar "hasDefault") (EVar "m")) (EVar "name") (EFieldAccess (EVar "acc") "lastDefault"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "acc") "byName")) (arm (PCon "None") () (ERecordUpdate (EVar "acc") ((fa "byName" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "m")) (EFieldAccess (EVar "acc") "byName"))) (fa "order" (EBinOp "::" (EVar "name") (EFieldAccess (EVar "acc") "order"))) (fa "lastDefault" (EVar "last"))))) (arm (PCon "Some" (PVar "prev")) ((GBool (EBinOp "&&" (EBinOp "&&" (EApp (EVar "hasDefault") (EVar "prev")) (EApp (EVar "hasDefault") (EVar "m"))) (EBinOp "/=" (EFieldAccess (EVar "acc") "lastDefault") (EVar "name"))))) (ERecordUpdate (EVar "acc") ((fa "apart" (EBinOp "::" (EVar "m") (EFieldAccess (EVar "acc") "apart"))) (fa "lastDefault" (EVar "last"))))) (arm (PCon "Some" (PVar "prev")) () (ERecordUpdate (EVar "acc") ((fa "byName" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EVar "mergeTwo") (EVar "prev")) (EVar "m"))) (EFieldAccess (EVar "acc") "byName"))) (fa "lastDefault" (EVar "last")))))))))
+(DFunDef false "insertMethod" ((PVar "acc") (PVar "m")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "methodName") (EVar "m"))) (DoLet false false (PVar "last") (EIf (EApp (EVar "hasDefault") (EVar "m")) (EVar "name") (EFieldAccess (EVar "acc") "lastDefault"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "acc") "byName")) (arm (PCon "None") () (ERecordUpdate (EVar "acc") ((fa "byName" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "m")) (EFieldAccess (EVar "acc") "byName"))) (fa "order" (EBinOp "::" (EVar "name") (EFieldAccess (EVar "acc") "order"))) (fa "lastDefault" (EVar "last"))))) (arm (PCon "Some" (PVar "prev")) ((GBool (EBinOp "&&" (EApp (EVar "hasSignature") (EVar "prev")) (EApp (EVar "hasSignature") (EVar "m"))))) (ERecordUpdate (EVar "acc") ((fa "apart" (EBinOp "::" (EVar "m") (EFieldAccess (EVar "acc") "apart"))) (fa "lastDefault" (EVar "last"))))) (arm (PCon "Some" (PVar "prev")) ((GBool (EBinOp "&&" (EBinOp "&&" (EApp (EVar "hasDefault") (EVar "prev")) (EApp (EVar "hasDefault") (EVar "m"))) (EBinOp "/=" (EFieldAccess (EVar "acc") "lastDefault") (EVar "name"))))) (ERecordUpdate (EVar "acc") ((fa "apart" (EBinOp "::" (EVar "m") (EFieldAccess (EVar "acc") "apart"))) (fa "lastDefault" (EVar "last"))))) (arm (PCon "Some" (PVar "prev")) () (ERecordUpdate (EVar "acc") ((fa "byName" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EVar "mergeTwo") (EVar "prev")) (EVar "m"))) (EFieldAccess (EVar "acc") "byName"))) (fa "lastDefault" (EVar "last")))))))))
 (DTypeSig false "hasDefault" (TyFun (TyCon "IfaceMethod") (TyCon "Bool")))
 (DFunDef false "hasDefault" ((PCon "IfaceMethod" PWild PWild (PVar "def") PWild)) (EApp (EVar "isSome") (EVar "def")))
+(DTypeSig false "hasSignature" (TyFun (TyCon "IfaceMethod") (TyCon "Bool")))
+(DFunDef false "hasSignature" ((PCon "IfaceMethod" PWild (PCon "TyVar" (PLit (LString "_"))) PWild PWild)) (EVar "False"))
+(DFunDef false "hasSignature" (PWild) (EVar "True"))
 (DTypeSig false "mergeTwo" (TyFun (TyCon "IfaceMethod") (TyFun (TyCon "IfaceMethod") (TyCon "IfaceMethod"))))
 (DFunDef false "mergeTwo" ((PCon "IfaceMethod" (PVar "n") (PVar "prevTy") (PVar "prevDef") (PVar "prevLoc")) (PCon "IfaceMethod" PWild (PVar "mTy") (PVar "mDef") (PVar "mLoc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EApp (EApp (EVar "mergedType") (EVar "prevTy")) (EVar "mTy"))) (EApp (EApp (EVar "mergedDefault") (EVar "prevDef")) (EVar "mDef"))) (EApp (EApp (EVar "mergedLoc") (EVar "prevLoc")) (EVar "mLoc"))))
 (DTypeSig false "mergedType" (TyFun (TyCon "Ty") (TyFun (TyCon "Ty") (TyCon "Ty"))))
