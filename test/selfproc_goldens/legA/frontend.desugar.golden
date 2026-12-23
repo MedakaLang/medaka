@@ -85,7 +85,6 @@ genericRep : String -> ConPayload -> List String -> Expr
 guardBindNames : List Guard -> List String
 guardChain : Bool -> List Guard -> Expr -> Expr -> Expr
 guardHasAnnot : Guard -> Bool
-guardMiss : Pat
 guardsAnnotsOut : List Guard -> Int -> List Guard
 guardsToCore : List GuardArm -> Expr
 hasPreludeRef : Expr -> Bool

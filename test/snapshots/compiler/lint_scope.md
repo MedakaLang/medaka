@@ -1,5 +1,5 @@
 # META
-source_lines=633
+source_lines=635
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_scope.mdk — the per-file scope model of the lint rules: every
@@ -16,6 +16,7 @@ stages=DESUGAR,MARK
 -- expression constructor that binds a name is the one case this walk must learn.
 
 import frontend.ast.{
+  guardMissName,
   Arm(..),
   Constraint(..),
   EffAtomTy(..),
@@ -398,7 +399,8 @@ public export data NameSite = NameSite String Loc SiteKind
 -- binder (`mintFrame` joins equal names).
 export
 patNameSites : Pat -> List NameSite
-patNameSites (PVar x l _) = [NameSite x l SitePlain]
+patNameSites (PVar x l _) =
+  if x == guardMissName then [] else [NameSite x l SitePlain]
 patNameSites PWild = []
 patNameSites (PLit _) = []
 patNameSites (PCon _ _ ps) = flatMap patNameSites ps
@@ -636,7 +638,7 @@ walkAssign w scope loc x e =
   noteUse w scope loc x
   walkExpr w scope loc e
 # DESUGAR
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "EffAtomTy" true) (mem "Field" true) (mem "Require" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "Variant" true) (mem "ConPayload" true) (mem "deriveRefName" false) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "UseMember" true) (mem "UsePath" true) (mem "bareDecl" false) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "guardMissName" false) (mem "Arm" true) (mem "Constraint" true) (mem "EffAtomTy" true) (mem "Field" true) (mem "Require" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "Variant" true) (mem "ConPayload" true) (mem "deriveRefName" false) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "UseMember" true) (mem "UsePath" true) (mem "bareDecl" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
 (DUse false (UseGroup ("array") ((mem "make" false "arrayMake") (mem "get" false "arrayGet") (mem "setInPlace" false "arraySet"))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "insertInPlace" false) (mem "get" false))))
@@ -802,7 +804,7 @@ walkAssign w scope loc x e =
 (DImpl true "Eq" ((TyCon "SiteKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SitePlain") (PCon "SitePlain")) () (EVar "True")) (arm (PTuple (PCon "SitePun") (PCon "SitePun")) () (EVar "True")) (arm (PTuple (PCon "SiteAs") (PCon "SiteAs")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Public "NameSite" () ((variant "NameSite" (ConPos (TyCon "String") (TyCon "Loc") (TyCon "SiteKind")))) ())
 (DTypeSig true "patNameSites" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "NameSite"))))
-(DFunDef false "patNameSites" ((PCon "PVar" (PVar "x") (PVar "l") PWild)) (EListLit (EApp (EApp (EApp (EVar "NameSite") (EVar "x")) (EVar "l")) (EVar "SitePlain"))))
+(DFunDef false "patNameSites" ((PCon "PVar" (PVar "x") (PVar "l") PWild)) (EIf (EBinOp "==" (EVar "x") (EVar "guardMissName")) (EListLit) (EListLit (EApp (EApp (EApp (EVar "NameSite") (EVar "x")) (EVar "l")) (EVar "SitePlain")))))
 (DFunDef false "patNameSites" ((PCon "PWild")) (EListLit))
 (DFunDef false "patNameSites" ((PCon "PLit" PWild)) (EListLit))
 (DFunDef false "patNameSites" ((PCon "PCon" PWild PWild (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "patNameSites")) (EVar "ps")))
@@ -890,7 +892,7 @@ walkAssign w scope loc x e =
 (DTypeSig false "walkAssign" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyCon "Frame")) (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Unit")))))))
 (DFunDef false "walkAssign" ((PVar "w") (PVar "scope") (PVar "loc") (PVar "x") (PVar "e")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "noteUse") (EVar "w")) (EVar "scope")) (EVar "loc")) (EVar "x"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "walkExpr") (EVar "w")) (EVar "scope")) (EVar "loc")) (EVar "e")))))
 # MARK
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "EffAtomTy" true) (mem "Field" true) (mem "Require" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "Variant" true) (mem "ConPayload" true) (mem "deriveRefName" false) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "UseMember" true) (mem "UsePath" true) (mem "bareDecl" false) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "guardMissName" false) (mem "Arm" true) (mem "Constraint" true) (mem "EffAtomTy" true) (mem "Field" true) (mem "Require" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "Variant" true) (mem "ConPayload" true) (mem "deriveRefName" false) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "UseMember" true) (mem "UsePath" true) (mem "bareDecl" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
 (DUse false (UseGroup ("array") ((mem "make" false "arrayMake") (mem "get" false "arrayGet") (mem "setInPlace" false "arraySet"))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "insertInPlace" false) (mem "get" false))))
@@ -1056,7 +1058,7 @@ walkAssign w scope loc x e =
 (DImpl true "Eq" ((TyCon "SiteKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SitePlain") (PCon "SitePlain")) () (EVar "True")) (arm (PTuple (PCon "SitePun") (PCon "SitePun")) () (EVar "True")) (arm (PTuple (PCon "SiteAs") (PCon "SiteAs")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Public "NameSite" () ((variant "NameSite" (ConPos (TyCon "String") (TyCon "Loc") (TyCon "SiteKind")))) ())
 (DTypeSig true "patNameSites" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "NameSite"))))
-(DFunDef false "patNameSites" ((PCon "PVar" (PVar "x") (PVar "l") PWild)) (EListLit (EApp (EApp (EApp (EVar "NameSite") (EVar "x")) (EVar "l")) (EVar "SitePlain"))))
+(DFunDef false "patNameSites" ((PCon "PVar" (PVar "x") (PVar "l") PWild)) (EIf (EBinOp "==" (EVar "x") (EVar "guardMissName")) (EListLit) (EListLit (EApp (EApp (EApp (EVar "NameSite") (EVar "x")) (EVar "l")) (EVar "SitePlain")))))
 (DFunDef false "patNameSites" ((PCon "PWild")) (EListLit))
 (DFunDef false "patNameSites" ((PCon "PLit" PWild)) (EListLit))
 (DFunDef false "patNameSites" ((PCon "PCon" PWild PWild (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "patNameSites")) (EVar "ps")))

@@ -1,5 +1,5 @@
 # META
-source_lines=3241
+source_lines=3245
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -2069,9 +2069,13 @@ export
 preludeAlias : String
 preludeAlias = "$core"
 
--- The variable desugar writes as the pattern of the arm taken when a guard's bind
--- misses.  The bind may be irrefutable, and no one wrote the arm, so the
+-- The pattern of the arm taken when an `if let` (parser) or a guard's bind (desugar)
+-- misses.  The pattern tried may be irrefutable, and no one wrote the arm, so the
 -- redundancy check never reports it.
+export
+guardMiss : Pat
+guardMiss = PVar guardMissName (Loc "" 0 0 0 0) noBinderId
+
 export
 guardMissName : String
 guardMissName = "$guard$miss"
@@ -3676,6 +3680,8 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "qualifiedLocal" ((PVar "alias") (PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ""))))
 (DTypeSig true "preludeAlias" (TyCon "String"))
 (DFunDef false "preludeAlias" () (ELit (LString "$core")))
+(DTypeSig true "guardMiss" (TyCon "Pat"))
+(DFunDef false "guardMiss" () (EApp (EApp (EApp (EVar "PVar") (EVar "guardMissName")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))
 (DTypeSig true "guardMissName" (TyCon "String"))
 (DFunDef false "guardMissName" () (ELit (LString "$guard$miss")))
 (DTypeSig true "preludeQualified" (TyFun (TyCon "String") (TyCon "String")))
@@ -4376,6 +4382,8 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "qualifiedLocal" ((PVar "alias") (PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ""))))
 (DTypeSig true "preludeAlias" (TyCon "String"))
 (DFunDef false "preludeAlias" () (ELit (LString "$core")))
+(DTypeSig true "guardMiss" (TyCon "Pat"))
+(DFunDef false "guardMiss" () (EApp (EApp (EApp (EVar "PVar") (EVar "guardMissName")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))
 (DTypeSig true "guardMissName" (TyCon "String"))
 (DFunDef false "guardMissName" () (ELit (LString "$guard$miss")))
 (DTypeSig true "preludeQualified" (TyFun (TyCon "String") (TyCon "String")))
