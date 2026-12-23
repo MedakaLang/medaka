@@ -322,6 +322,19 @@ test "target_fixtures: a reached extern needs a binding for the target's host" =
       ["--target", "native"]
       "ffi_js_only.mdk",
     targetCase "run_refuses_ffi_value_only" "run" [] "ffi_value_only.mdk",
+    targetCase "run_accepts_ffi_impl_unused" "run" [] "ffi_impl_unused.mdk",
+    targetCase
+      "run_eval_accepts_ffi_impl_unused"
+      "run"
+      ["--engine", "eval"]
+      "ffi_impl_unused.mdk",
+    targetCase
+      "node_refuses_ffi_impl_unused"
+      "check"
+      ["--target", "wasmgc/node"]
+      "ffi_impl_unused.mdk",
+    targetCase "run_refuses_ffi_impl_used" "run" [] "ffi_impl_used.mdk",
+    targetCase "run_refuses_ffi_value_unread" "run" [] "ffi_value_unread.mdk",
     targetCase
       "native_accepts_ffi_dual"
       "check"

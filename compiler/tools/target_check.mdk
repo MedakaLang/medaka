@@ -544,6 +544,7 @@ grantedText entries labels =
 -- over the whole program the drive read, each reference resolved to the
 -- declaration it denotes) and that has no binding for the profile's host.  A
 -- catalog extern declared again runs the built-in, so it is not judged here.
+-- The reach starts from what the profile's column runs (`externRootsOf`).
 -- A program declaring no user extern skips the reach.
 bindingRefusals : TargetProfile ->
   List (String, String) ->
@@ -563,7 +564,12 @@ bindingRefusals profile paths analysis =
   match userExterns
     [] => []
     _ =>
-      let chains = reachedExternChains None analysis.tiCore analysis.tiModules
+      let chains =
+        reachedExternChains
+          (externRootsOf (profileColumn profile))
+          None
+          analysis.tiCore
+          analysis.tiModules
       filterMap (unboundReached profile paths chains) userExterns
 
 externDecls : List Decl -> List ExternDecl
@@ -708,6 +714,12 @@ reachRootsOf LlvmBackend = EmittedRoots
 reachRootsOf WasmBackend = EmittedRoots
 reachRootsOf VmBackend = EmittedRoots
 reachRootsOf EvalBackend = DispatchedRoots
+
+-- What it starts from for a user extern, which the interpreter holds no cell
+-- for: a top-level value that names one fails before `main` runs.
+externRootsOf : Backend -> ReachRoots
+externRootsOf EvalBackend = StartupRoots
+externRootsOf column = reachRootsOf column
 
 -- The module id the runtime's declarations are scoped under in the reach.  No
 -- import path spells it, so a user module named `runtime` keeps its own names
@@ -1001,13 +1013,13 @@ definitionLoc n ((DLetGroup _ binds) :: rest) =
 definitionLoc n (_ :: rest) = definitionLoc n rest
 
 -- How a reached name is reached: from `main`, or from a body the program
--- emits whatever `main` calls.
+-- emits, or a value it evaluates at startup, whatever `main` calls.
 reachRoute : List String -> String
 reachRoute [_] =
-  " from an impl method, interface default or top-level let group"
+  " from a top-level value, impl method, interface default or top-level let group"
 reachRoute ("main" :: rest) = " via `\{joinWith " → " ("main" :: rest)}`"
 reachRoute chain =
-  " from an impl method, interface default or top-level let group, via `\{joinWith " → " chain}`"
+  " from a top-level value, impl method, interface default or top-level let group, via `\{joinWith " → " chain}`"
 
 inFile : Option String -> Loc -> Loc
 inFile (Some f) (Loc _ sl sc el ec) = Loc f sl sc el ec

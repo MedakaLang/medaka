@@ -24,6 +24,7 @@ fieldOwnerReachable : ModuleCtx -> String -> Bool
 fieldReadWaits : ModuleCtx -> Mono -> String -> Bool
 fieldSelectionWellTyped : ModuleCtx -> Mono -> String -> RecordInfo -> String -> Mono -> Mono
 fieldTypeSame : Mono -> Mono -> Bool
+fieldsHiddenHere : ModuleCtx -> String -> String -> Bool
 firstCtorSiblingWithholding : ModuleCtx -> HeadKey -> String -> String -> List String -> Option String
 firstFieldName : List FieldAssign -> Option String
 firstSlotDisagreement : List (String, Int, RecordInfo) -> Option CtorFieldConflict

@@ -311,20 +311,20 @@ end4:
 define internal fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f656c656d(i64 %arg0, i64 %arg1, i64 %arg2) {
 entry:
   %t0 = alloca i64
-  %t2 = icmp eq i64 %arg2, 562949953421315
+  %t2 = icmp eq i64 %arg2, 282918085722113
   %t3 = and i64 %arg2, 1
   %t4 = icmp eq i64 %t3, 0
   %t5 = inttoptr i64 %arg2 to ptr
   %t6 = select i1 %t4, ptr %t5, ptr @mdk_disc_none
   %t7 = load i64, ptr %t6
-  %t8 = select i1 %t2, i64 281474976710657, i64 %t7
-  %t9 = icmp eq i64 %t8, 281474976710657
+  %t8 = select i1 %t2, i64 141459042861056, i64 %t7
+  %t9 = icmp eq i64 %t8, 141459042861056
   br i1 %t9, label %conyes10, label %connext10
 conyes10:
   store i64 1, ptr %t0
   br label %decend1
 connext10:
-  %t11 = icmp eq i64 %t8, 281474976710656
+  %t11 = icmp eq i64 %t8, 141459042861057
   br i1 %t11, label %conyes12, label %connext12
 conyes12:
   %t13 = inttoptr i64 %arg2 to ptr
@@ -361,20 +361,20 @@ decend1:
 define internal fastcc i64 @mdk.user.247370656369616c697a652432333a6d356635663735373336353732356635665f5f656c656d31373a5f5f757365725f5f3a3a45717c496e747c(i64 %arg0, i64 %arg1, i64 %arg2) {
 entry:
   %t0 = alloca i64
-  %t2 = icmp eq i64 %arg2, 562949953421315
+  %t2 = icmp eq i64 %arg2, 282918085722113
   %t3 = and i64 %arg2, 1
   %t4 = icmp eq i64 %t3, 0
   %t5 = inttoptr i64 %arg2 to ptr
   %t6 = select i1 %t4, ptr %t5, ptr @mdk_disc_none
   %t7 = load i64, ptr %t6
-  %t8 = select i1 %t2, i64 281474976710657, i64 %t7
-  %t9 = icmp eq i64 %t8, 281474976710657
+  %t8 = select i1 %t2, i64 141459042861056, i64 %t7
+  %t9 = icmp eq i64 %t8, 141459042861056
   br i1 %t9, label %conyes10, label %connext10
 conyes10:
   store i64 1, ptr %t0
   br label %decend1
 connext10:
-  %t11 = icmp eq i64 %t8, 281474976710656
+  %t11 = icmp eq i64 %t8, 141459042861057
   br i1 %t11, label %conyes12, label %connext12
 conyes12:
   %t13 = inttoptr i64 %arg2 to ptr
@@ -424,11 +424,11 @@ entry:
 ; mdk-module program
 @mdk_program_abi_4 = constant i64 4
 ; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..0 = internal constant [3 x i64] [i64 281474976710656, i64 7, i64 562949953421315]
+@mdk.gen.dictcell.70726f6772616d..0 = internal constant [3 x i64] [i64 141459042861057, i64 7, i64 282918085722113]
 ; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..1 = internal constant [3 x i64] [i64 281474976710656, i64 5, i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64)]
+@mdk.gen.dictcell.70726f6772616d..1 = internal constant [3 x i64] [i64 141459042861057, i64 5, i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64)]
 ; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..2 = internal constant [3 x i64] [i64 281474976710656, i64 3, i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..1 to i64)]
+@mdk.gen.dictcell.70726f6772616d..2 = internal constant [3 x i64] [i64 141459042861057, i64 3, i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..1 to i64)]
 ; mdk-module program
 define internal tailcc i64 @mdk.slot.5f5f757365725f5f3a3a45717c496e747c.6571(i64 %clos, i64 %dict, i64 %arg0, i64 %arg1) {
 entry:

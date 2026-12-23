@@ -1,0 +1,8 @@
+-- A top-level value names the extern, and `main` does not read the value: the
+-- interpreter evaluates it before `main`, and has nothing to put there.
+extern cMag : Int -> <FFI "c"> Int
+
+fns : List (Int -> <FFI "c"> Int)
+fns = [cMag]
+
+main = println "ok"

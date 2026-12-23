@@ -1,0 +1,7 @@
+exit=1
+--- stdout
+--- stderr
+error: <fixtures>/ffi_value_unread.mdk:3:7: the extern `cMag` is reached from a top-level value, impl method, interface default or top-level let group, via `fns → cMag`, and the target `eval/run` calls foreign code through no host (it binds `c`); build for a target whose host it binds
+  |
+3 | extern cMag : Int -> <FFI "c"> Int
+  |        ^

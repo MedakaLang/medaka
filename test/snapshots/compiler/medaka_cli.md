@@ -1,5 +1,5 @@
 # META
-source_lines=3860
+source_lines=3877
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_cmd.{runRunCmd, runHelpText, runVmProbeCmd}
@@ -196,7 +196,7 @@ import tools.doctest.{Engine(..)}
 import tools.repl.{initSession, judgeReplProject, replLoop}
 import tools.repl_vm.{openHost, newSession, sessionLoop}
 import tools.lsp.{runServer}
-import tools.mcp.{runMcpServer}
+import tools.mcp.{runMcpEvalTest, runMcpServer}
 import tools.test_record.{closeTestRecord, openTestRecord, recordSelected}
 import tools.doc.{
   runDoc,
@@ -377,6 +377,9 @@ checkSourceStaleness _ ("test" :: "--eval-worker" :: _)
 checkSourceStaleness _ ("test" :: "--vm-probe" :: _)
   | envOr "MEDAKA_STRICT" "" == "" = ()
 checkSourceStaleness _ ("test" :: "--group-probe" :: _)
+  | envOr "MEDAKA_STRICT" "" == "" = ()
+-- The child of an MCP server, which says so in every result it sends.
+checkSourceStaleness _ ("mcp" :: "--eval-test" :: _)
   | envOr "MEDAKA_STRICT" "" == "" = ()
 checkSourceStaleness (StaleSources compilerDir) argv =
   let msg =
@@ -3840,6 +3843,9 @@ runMcpCmd ("--help" :: _) =
 runMcpCmd ("-h" :: _) =
   putStrLn mcpUsageLine
   stageExit 0
+-- Internal: the child in which the server's test tool runs a file under the
+-- interpreter.
+runMcpCmd ["--eval-test", path] = runMcpEvalTestFromEnv path
 runMcpCmd (bad :: _) =
   -- C2: `mcp` takes no flags either.
   ePutStrLn (unknownFlagMessage mcpArgSpec bad)
@@ -3859,6 +3865,17 @@ runMcpServerFromEnv _ =
         stdlibDir
         buildSources
         medakaVersion)
+  match r
+    Err msg => dieMsg msg
+    Ok v => v
+
+runMcpEvalTestFromEnv : String -> <IO> Unit
+runMcpEvalTestFromEnv path =
+  let stdlibDir = joinPath (envOr "MEDAKA_ROOT" (defaultMedakaRoot ())) "stdlib"
+  let r = do
+    prelude <- readPreludeSources stdlibDir
+    let _ = seedCheckPrelude prelude
+    runMcpEvalTest prelude.pnRuntimeSrc prelude.pnCoreSrc stdlibDir path
   match r
     Err msg => dieMsg msg
     Ok v => v
@@ -3928,7 +3945,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("tools" "repl") ((mem "initSession" false) (mem "judgeReplProject" false) (mem "replLoop" false))))
 (DUse false (UseGroup ("tools" "repl_vm") ((mem "openHost" false) (mem "newSession" false) (mem "sessionLoop" false))))
 (DUse false (UseGroup ("tools" "lsp") ((mem "runServer" false))))
-(DUse false (UseGroup ("tools" "mcp") ((mem "runMcpServer" false))))
+(DUse false (UseGroup ("tools" "mcp") ((mem "runMcpEvalTest" false) (mem "runMcpServer" false))))
 (DUse false (UseGroup ("tools" "test_record") ((mem "closeTestRecord" false) (mem "openTestRecord" false) (mem "recordSelected" false))))
 (DUse false (UseGroup ("tools" "doc") ((mem "runDoc" false) (mem "docHelpText" false) (mem "docArgSpec" false) (mem "ModuleDoc" false) (mem "computeModuleDoc" false) (mem "docParseError" false) (mem "mdName" false) (mem "renderModulePage" false) (mem "renderIndex" false) (mem "renderInventory" false) (mem "rebucketLibraryImpls" false))))
 (DUse false (UseGroup ("tools" "lint") ((mem "StdlibIndex" false) (mem "StdlibIndexError" true) (mem "indexForRun" false) (mem "allRuleNames" false) (mem "splitLintNames" false))))
@@ -3952,6 +3969,7 @@ runMcpServerFromEnv _ =
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--eval-worker")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--vm-probe")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--group-probe")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "mcp")) (PCons (PLit (LString "--eval-test")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkSourceStaleness" ((PCon "StaleSources" (PVar "compilerDir")) (PVar "argv")) (EBlock (DoLet false false (PVar "msg") (EBinOp "++" (EBinOp "++" (ELit (LString "warning: this ./medaka was built from compiler source that differs from ")) (EVar "compilerDir")) (ELit (LString "; rebuild with `make medaka`")))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (EApp (EVar "dieMsg") (EVar "msg")) (EIf (EApp (EVar "envelopeOnStderrInvocation") (EVar "argv")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pendingStaleNotice")) (EApp (EVar "Some") (EVar "msg")))) (DoExpr (EApp (EApp (EVar "registerEarlyNotice") (EVar "argv")) (EVar "msg")))) (EApp (EVar "ePutStrLn") (EVar "msg")))))))
 (DFunDef false "checkSourceStaleness" (PWild PWild) (ELit LUnit))
 (DTypeSig false "loadCheckPrelude" (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -4370,9 +4388,12 @@ runMcpServerFromEnv _ =
 (DFunDef false "runMcpCmd" ((PList)) (EApp (EVar "runMcpServerFromEnv") (ELit LUnit)))
 (DFunDef false "runMcpCmd" ((PCons (PLit (LString "--help")) PWild)) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "mcpUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
 (DFunDef false "runMcpCmd" ((PCons (PLit (LString "-h")) PWild)) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "mcpUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
+(DFunDef false "runMcpCmd" ((PList (PLit (LString "--eval-test")) (PVar "path"))) (EApp (EVar "runMcpEvalTestFromEnv") (EVar "path")))
 (DFunDef false "runMcpCmd" ((PCons (PVar "bad") PWild)) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "unknownFlagMessage") (EVar "mcpArgSpec")) (EVar "bad")))) (DoExpr (EApp (EVar "dieMsg") (EVar "mcpUsageLine")))))
 (DTypeSig false "runMcpServerFromEnv" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "runMcpServerFromEnv" (PWild) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EVar "stdlibDir"))) (ELam ((PVar "prelude")) (ELet false PWild (EApp (EVar "loadCheckPrelude") (EVar "prelude")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "runMcpServer") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc")) (EVar "stdlibDir")) (EVar "buildSources")) (EVar "medakaVersion"))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
+(DTypeSig false "runMcpEvalTestFromEnv" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
+(DFunDef false "runMcpEvalTestFromEnv" ((PVar "path")) (EBlock (DoLet false false (PVar "stdlibDir") (EApp (EApp (EVar "joinPath") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (ELit (LString "stdlib")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EVar "stdlibDir"))) (ELam ((PVar "prelude")) (ELet false PWild (EApp (EVar "seedCheckPrelude") (EVar "prelude")) (EApp (EApp (EApp (EApp (EVar "runMcpEvalTest") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc")) (EVar "stdlibDir")) (EVar "path")))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("tools" "run_cmd") ((mem "runRunCmd" false) (mem "runHelpText" false) (mem "runVmProbeCmd" false))))
@@ -4439,7 +4460,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("tools" "repl") ((mem "initSession" false) (mem "judgeReplProject" false) (mem "replLoop" false))))
 (DUse false (UseGroup ("tools" "repl_vm") ((mem "openHost" false) (mem "newSession" false) (mem "sessionLoop" false))))
 (DUse false (UseGroup ("tools" "lsp") ((mem "runServer" false))))
-(DUse false (UseGroup ("tools" "mcp") ((mem "runMcpServer" false))))
+(DUse false (UseGroup ("tools" "mcp") ((mem "runMcpEvalTest" false) (mem "runMcpServer" false))))
 (DUse false (UseGroup ("tools" "test_record") ((mem "closeTestRecord" false) (mem "openTestRecord" false) (mem "recordSelected" false))))
 (DUse false (UseGroup ("tools" "doc") ((mem "runDoc" false) (mem "docHelpText" false) (mem "docArgSpec" false) (mem "ModuleDoc" false) (mem "computeModuleDoc" false) (mem "docParseError" false) (mem "mdName" false) (mem "renderModulePage" false) (mem "renderIndex" false) (mem "renderInventory" false) (mem "rebucketLibraryImpls" false))))
 (DUse false (UseGroup ("tools" "lint") ((mem "StdlibIndex" false) (mem "StdlibIndexError" true) (mem "indexForRun" false) (mem "allRuleNames" false) (mem "splitLintNames" false))))
@@ -4463,6 +4484,7 @@ runMcpServerFromEnv _ =
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--eval-worker")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--vm-probe")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--group-probe")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "mcp")) (PCons (PLit (LString "--eval-test")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkSourceStaleness" ((PCon "StaleSources" (PVar "compilerDir")) (PVar "argv")) (EBlock (DoLet false false (PVar "msg") (EBinOp "++" (EBinOp "++" (ELit (LString "warning: this ./medaka was built from compiler source that differs from ")) (EVar "compilerDir")) (ELit (LString "; rebuild with `make medaka`")))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (EApp (EVar "dieMsg") (EVar "msg")) (EIf (EApp (EVar "envelopeOnStderrInvocation") (EVar "argv")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pendingStaleNotice")) (EApp (EVar "Some") (EVar "msg")))) (DoExpr (EApp (EApp (EVar "registerEarlyNotice") (EVar "argv")) (EVar "msg")))) (EApp (EVar "ePutStrLn") (EVar "msg")))))))
 (DFunDef false "checkSourceStaleness" (PWild PWild) (ELit LUnit))
 (DTypeSig false "loadCheckPrelude" (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -4881,6 +4903,9 @@ runMcpServerFromEnv _ =
 (DFunDef false "runMcpCmd" ((PList)) (EApp (EVar "runMcpServerFromEnv") (ELit LUnit)))
 (DFunDef false "runMcpCmd" ((PCons (PLit (LString "--help")) PWild)) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "mcpUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
 (DFunDef false "runMcpCmd" ((PCons (PLit (LString "-h")) PWild)) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "mcpUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
+(DFunDef false "runMcpCmd" ((PList (PLit (LString "--eval-test")) (PVar "path"))) (EApp (EVar "runMcpEvalTestFromEnv") (EVar "path")))
 (DFunDef false "runMcpCmd" ((PCons (PVar "bad") PWild)) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "unknownFlagMessage") (EVar "mcpArgSpec")) (EVar "bad")))) (DoExpr (EApp (EVar "dieMsg") (EVar "mcpUsageLine")))))
 (DTypeSig false "runMcpServerFromEnv" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "runMcpServerFromEnv" (PWild) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EVar "stdlibDir"))) (ELam ((PVar "prelude")) (ELet false PWild (EApp (EVar "loadCheckPrelude") (EVar "prelude")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "runMcpServer") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc")) (EVar "stdlibDir")) (EVar "buildSources")) (EVar "medakaVersion"))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
+(DTypeSig false "runMcpEvalTestFromEnv" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
+(DFunDef false "runMcpEvalTestFromEnv" ((PVar "path")) (EBlock (DoLet false false (PVar "stdlibDir") (EApp (EApp (EVar "joinPath") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (ELit (LString "stdlib")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EVar "stdlibDir"))) (ELam ((PVar "prelude")) (ELet false PWild (EApp (EVar "seedCheckPrelude") (EVar "prelude")) (EApp (EApp (EApp (EApp (EVar "runMcpEvalTest") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc")) (EVar "stdlibDir")) (EVar "path")))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))

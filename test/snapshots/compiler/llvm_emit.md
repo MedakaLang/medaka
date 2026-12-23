@@ -1,5 +1,5 @@
 # META
-source_lines=14747
+source_lines=14745
 stages=DESUGAR,MARK
 # SOURCE
 import backend.native_call_plan.{
@@ -170,6 +170,7 @@ import ir.core_ir.{
   entryIdentity,
   entryKey,
   entryMethod,
+  ifaceWordOfKey,
 }
 import ir.core_ir_lower.{
   ArityEnv,
@@ -177,7 +178,6 @@ import ir.core_ir_lower.{
   compileTree,
   canonPat,
   definedArityOf,
-  ifaceWordOfKey,
   patNeedsGuard,
   programArities,
 }
@@ -10322,12 +10322,10 @@ rosterOwnedBy e ty roster =
 
 -- The roster a ctor NAME determines, or `None` when the name does not determine
 -- exactly one.  Asking `reservedRosterOf` FIRST is the wrong lookup for either
--- the REPRESENTATION or the EXHAUSTIVENESS question, because the
--- reserved constructor names are exempt from module mangling
--- (private_mangle.mdk), so a user type that declares one of them reaches the
--- emitter under the bare name too — compiler/tools/printer.mdk's `Doc` really
--- does declare a `Nil`, and reading it as the list `Nil` would make every
--- immediate `Doc` (Line/Softline/…) answer a low-bit test for `Nil`.  So: a name
+-- the REPRESENTATION or the EXHAUSTIVENESS question, because a driver that
+-- does not mangle (`compiler/entries/llvm_emit_main.mdk`) hands over a user type's own
+-- `Nil` under the bare name, and reading it as the list `Nil` would make every
+-- immediate of that type answer a low-bit test for `Nil`.  So: a name
 -- the ctor table knows is resolved through the table, and a name BOTH tables
 -- claim must have them agree.
 unambiguousRoster : Emit -> String -> Option (List String)
@@ -14769,8 +14767,8 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" true))))
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "externRuntimeKey" false))))
 (DUse false (UseGroup ("types" "runtime_abi_types") ((mem "CallableShape" true))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "givenNames" false) (mem "isGivenRooted" false) (mem "receiverEvidence" false) (mem "entryTag" false) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CStmt" true) (mem "CProgram" true) (mem "DeclFacts" false) (mem "MethodResultFact" false) (mem "noDeclFacts" false) (mem "CArm" true) (mem "CGuard" true) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "FailSite" true) (mem "CallMode" true) (mem "CallSite" true) (mem "siteSentinelName" false) (mem "leadingDictParams" false) (mem "entryBody" false) (mem "entryIdentity" false) (mem "entryKey" false) (mem "entryMethod" false))))
-(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "ArityEnv" false) (mem "callModeFor" false) (mem "compileTree" false) (mem "canonPat" false) (mem "definedArityOf" false) (mem "ifaceWordOfKey" false) (mem "patNeedsGuard" false) (mem "programArities" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "givenNames" false) (mem "isGivenRooted" false) (mem "receiverEvidence" false) (mem "entryTag" false) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CStmt" true) (mem "CProgram" true) (mem "DeclFacts" false) (mem "MethodResultFact" false) (mem "noDeclFacts" false) (mem "CArm" true) (mem "CGuard" true) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "FailSite" true) (mem "CallMode" true) (mem "CallSite" true) (mem "siteSentinelName" false) (mem "leadingDictParams" false) (mem "entryBody" false) (mem "entryIdentity" false) (mem "entryKey" false) (mem "entryMethod" false) (mem "ifaceWordOfKey" false))))
+(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "ArityEnv" false) (mem "callModeFor" false) (mem "compileTree" false) (mem "canonPat" false) (mem "definedArityOf" false) (mem "patNeedsGuard" false) (mem "programArities" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "binderOrdinal" false))))
 (DUse false (UseAlias ("map") "BM"))
 (DUse false (UseGroup ("support" "util") ((mem "preludeModuleId" false) (mem "reverseL" false) (mem "joinNl" false) (mem "lookupAssoc" false) (mem "listLen" false) (mem "contains" false) (mem "filterList" false) (mem "anyList" false) (mem "startsWith" false) (mem "dedup" false) (mem "dedupBy" false) (mem "lenKey" false) (mem "isNonEmptyL" false) (mem "isEmptyL" false) (mem "u64HalvesHex" false) (mem "joinWith" false))))
@@ -17214,8 +17212,8 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" true))))
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "externRuntimeKey" false))))
 (DUse false (UseGroup ("types" "runtime_abi_types") ((mem "CallableShape" true))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "givenNames" false) (mem "isGivenRooted" false) (mem "receiverEvidence" false) (mem "entryTag" false) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CStmt" true) (mem "CProgram" true) (mem "DeclFacts" false) (mem "MethodResultFact" false) (mem "noDeclFacts" false) (mem "CArm" true) (mem "CGuard" true) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "FailSite" true) (mem "CallMode" true) (mem "CallSite" true) (mem "siteSentinelName" false) (mem "leadingDictParams" false) (mem "entryBody" false) (mem "entryIdentity" false) (mem "entryKey" false) (mem "entryMethod" false))))
-(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "ArityEnv" false) (mem "callModeFor" false) (mem "compileTree" false) (mem "canonPat" false) (mem "definedArityOf" false) (mem "ifaceWordOfKey" false) (mem "patNeedsGuard" false) (mem "programArities" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "givenNames" false) (mem "isGivenRooted" false) (mem "receiverEvidence" false) (mem "entryTag" false) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CStmt" true) (mem "CProgram" true) (mem "DeclFacts" false) (mem "MethodResultFact" false) (mem "noDeclFacts" false) (mem "CArm" true) (mem "CGuard" true) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "FailSite" true) (mem "CallMode" true) (mem "CallSite" true) (mem "siteSentinelName" false) (mem "leadingDictParams" false) (mem "entryBody" false) (mem "entryIdentity" false) (mem "entryKey" false) (mem "entryMethod" false) (mem "ifaceWordOfKey" false))))
+(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "ArityEnv" false) (mem "callModeFor" false) (mem "compileTree" false) (mem "canonPat" false) (mem "definedArityOf" false) (mem "patNeedsGuard" false) (mem "programArities" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "binderOrdinal" false))))
 (DUse false (UseAlias ("map") "BM"))
 (DUse false (UseGroup ("support" "util") ((mem "preludeModuleId" false) (mem "reverseL" false) (mem "joinNl" false) (mem "lookupAssoc" false) (mem "listLen" false) (mem "contains" false) (mem "filterList" false) (mem "anyList" false) (mem "startsWith" false) (mem "dedup" false) (mem "dedupBy" false) (mem "lenKey" false) (mem "isNonEmptyL" false) (mem "isEmptyL" false) (mem "u64HalvesHex" false) (mem "joinWith" false))))

@@ -1,0 +1,11 @@
+-- `Nil` carries a payload here and none in `b`.
+public export data L = Nil Int | Other
+
+export
+fa : L -> Int
+fa (Nil n) = n
+fa Other = 0
+
+export
+mkA : L
+mkA = Nil 7

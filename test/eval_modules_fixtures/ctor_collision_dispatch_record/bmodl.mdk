@@ -1,0 +1,8 @@
+-- The other half: a different type with the same constructor spelling and
+-- another field.
+import labeliface.{Label, label}
+
+public export data TB = Box { w : Int }
+
+export impl Label TB where
+  label _ = "bmod"

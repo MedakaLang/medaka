@@ -634,16 +634,30 @@ def edited_manifest(bench):
 
 
 def real_crash(bench):
-    """#3834: a doctest the interpreter refuses ends the compiler, not the connection."""
+    """A crash of a tested program or of the compiler ends one call, not the connection."""
     root = bench.real('real-crash')
     probe = root / 'probe.mdk'
-    probe.write_text('-- > readFile "/nonexistent"\n-- Err ""\nf : Int\nf = 1\n')
     client = Client(bench.install(), root)
-    crashed = client.tool('medaka_test', file=str(probe), engine='eval')
-    # When the compiler learns to report this itself, use another crash here.
-    assert crashed['isError'] and 'E-PANIC' in text(crashed) and 'exited with status' in text(crashed), crashed
-    after = client.check(root, 'main = "x" + 1')
-    assert 'T-NO-IMPL' in text(after), after
+    # #3834: a doctest the interpreter refuses ends its own process, not the compiler.
+    probe.write_text('-- > readFile "/nonexistent"\n-- Err ""\nf : Int\nf = 1\n')
+    refused = client.tool('medaka_test', file=str(probe), engine='eval')
+    assert refused['isError'] and 'E-PANIC' in text(refused) and 'no test in it has a verdict' in text(refused), refused
+    compiler = running_from(root)
+    assert 'T-NO-IMPL' in text(client.check(root, 'main = "x" + 1'))
+    assert len(compiler) == 1 and running_from(root) == compiler, compiler
+    # The compiler itself, killed while a test runs.
+    probe.write_text('-- > spin 0\n-- 1\nspin : Int -> Int\nspin n = spin (n + 1)\n')
+    call = client.start('medaka_test', file=str(probe), engine='eval')
+    end = time.monotonic() + 10
+    while len(running_from(root)) < 2 and time.monotonic() < end:
+        time.sleep(0.01)
+    running = running_from(root)
+    assert len(running) == 2, running
+    os.kill(compiler[0], signal.SIGKILL)
+    crashed = client.wait(call)['result']
+    assert crashed['isError'] and 'killed by signal 9' in text(crashed), crashed
+    await_dead(running)
+    assert 'T-NO-IMPL' in text(client.check(root, 'main = "x" + 1'))
     client.finish()
 
 

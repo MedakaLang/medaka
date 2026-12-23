@@ -1,0 +1,20 @@
+-- A c-only extern named only where `main` never arrives: an impl method, an
+-- interface default, a let group and a function a total value holds. An
+-- emitter lowers the impl, the default and the group; the interpreter runs
+-- none of them.
+extern cMag : Int -> <FFI "c"> Int
+
+interface Mag a where
+  mag : a -> <FFI "c"> Int
+  twice : a -> <FFI "c"> Int
+  twice _ = cMag 2
+
+impl Mag Int where
+  mag n = cMag n
+
+let rec grouped x = cMag x
+
+held : List (Int -> <FFI "c"> Int)
+held = [(n => cMag n)]
+
+main = println "hi"

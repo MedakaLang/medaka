@@ -1,0 +1,1 @@
+public export data Column = Column { colName : String, isPrimaryKey : Bool }

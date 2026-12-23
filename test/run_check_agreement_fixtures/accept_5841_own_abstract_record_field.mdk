@@ -1,0 +1,19 @@
+-- An abstract export hides a type's fields from importers, not from the module
+-- that declares it, whatever the constructor is called: 3, 7, 4.
+export data Crate = Box { size : Int }
+
+export data Load = Full { weight : Int } | Part { weight : Int, share : Int }
+
+sizeOf : Crate -> Int
+sizeOf b = b.size
+
+grown : Crate -> Crate
+grown b = { b | size = b.size + 1 }
+
+weightOf : Load -> Int
+weightOf l = l.weight
+
+main =
+  println (sizeOf Box { size = 3 })
+  println (weightOf Part { weight = 7, share = 9 })
+  println (sizeOf (grown Box { size = 3 }))

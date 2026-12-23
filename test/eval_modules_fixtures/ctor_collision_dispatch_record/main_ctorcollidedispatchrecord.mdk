@@ -1,0 +1,11 @@
+-- Two modules each declare a record constructor `Box`, for the types `TA` and
+-- `TB`.  A value's impl is the one of the type its own module's `Box` builds.
+-- Both orders are read, so a table that keeps one `Box` fails one of the lines.
+-- The golden is written from these semantics, not captured (#2319).
+import labeliface.{Label, label}
+import amodl.{TA, mkA}
+import bmodl.{TB(..)}
+
+main =
+  println (label (mkA 7))
+  println (label (Box { w = 5 }))

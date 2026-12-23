@@ -65,8 +65,11 @@ import ir.core_ir.{
   noImplSym,
   CTree(..),
   DeclFacts(..),
+  LinkedInstance(..),
+  LinkedRows(..),
   mkApp,
   noDeclFacts,
+  noLinkedRows,
   MethodResultFact(..),
   EntryFact(..),
   synthBind,
@@ -1898,6 +1901,41 @@ test "each slot of an instance's table names the one group that fills it" =
       "an instance with no entries has no table",
       expectEqual [] (fillsOf tables "m::Shape|Tri|"),
     ),
+  ]
+
+test "an instance of an interface with no methods has an empty table" =
+  let (CProgram binds ctors records impls contexts facts) = shapeProgram
+  let linkedKey = "lib::Marker|Int|"
+  let linkedInstance = LinkedInstance {
+    liKey = linkedKey,
+    liIface = "lib::Marker",
+    liSupers = 0,
+    liRequires = 0,
+    liSlots = 0,
+    liMethods = [],
+  }
+  let program = CProgram binds ctors records impls contexts { facts |
+    factRequires = [
+      ("m::Shape|Sq|", 0),
+      ("m::Shape|Tri|", 0),
+      ("m::Marker|(List a)|", 1),
+      (linkedKey, 0),
+    ],
+    factLinked = { noLinkedRows | linkedInstances = [linkedInstance] },
+  }
+  let tables = (buildEmitPlan VmBackend PreludeFreeRuntime program).methodTables
+  expectAll [
+    labelFail
+      "a linked instance and an instance missing its methods have no table"
+      (expectEqual
+        ["m::Marker|(List a)|", "m::Shape|Ci|", "m::Shape|Sq|"]
+        (sort (omKeys tables.instances))),
+    expectEqual [] (fillsOf tables "m::Marker|(List a)|"),
+    expectEqual
+      (Some "m::Marker")
+      (map
+        (table => (table : InstanceTable).iface)
+        (omLookup "m::Marker|(List a)|" tables.instances)),
   ]
 
 test "reached wasm inventories sites before reach filtering" =
