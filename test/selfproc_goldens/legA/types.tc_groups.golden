@@ -31,9 +31,8 @@ constrainsVariable : Constraint -> Bool
 constraintArgMono : Ty -> List (String, Mono) -> Option Mono
 constraintArgMonos : List Ty -> List (String, Mono) -> Option (List Mono)
 constraintArgVarName : Ty -> Option String
-constraintTyVarArgs : Constraint -> List (List Ty)
-constraintTyVars : Constraint -> List (IfaceRef, List String)
-constraintVarArgMonos : ModuleCtx -> List (IfaceRef, List String) -> List (List Ty) -> SigVars -> List (String, Mono) -> List (List Mono)
+constraintTyVars : Constraint -> (IfaceRef, List String)
+constraintVarArgMonos : ModuleCtx -> List (List Ty) -> SigVars -> List (String, Mono) -> List (List Mono)
 constraintVarIfaceMonos : List (IfaceRef, List String) -> List (String, Mono) -> List (IfaceRef, List Mono)
 contractSchemeOf : ScopedMember -> Option Scheme
 declRefNames : Decl -> List String
@@ -59,7 +58,6 @@ fieldAssignEVars : FieldAssign -> List String
 filterNonSelf : String -> List String -> List String
 fixedSibling : Int -> List (Int, String) -> Option String
 followRequireGoal : ModuleCtx -> Map String Unit -> Map String Unit -> (UObligation, ReqWalk) -> List (UObligation, ReqWalk)
-followRequireLevel : ModuleCtx -> Map String Unit -> Map String Unit -> List (UObligation, ReqWalk) -> List UObligation -> List (List (UObligation, ReqWalk)) -> (List UObligation, List (UObligation, ReqWalk))
 forwardedVecObls : ModuleCtx -> Bool -> List Int -> List (IfaceRef, List Mono, Option Loc) -> List VecObl
 freeArmEVars : Map String Unit -> Arm -> List String
 freeEVars : Map String Unit -> Expr -> List String
@@ -122,13 +120,11 @@ memberForce : ScopedMember -> EffRow
 memberIsValue : TcEnv -> Map String (List (List Pat, Expr)) -> ScopedMember -> Bool
 memberRole : Bool -> Bool -> BindingRole
 memberVerdicts : TcEnv -> GoalMarks -> Map String (List (List Pat, Expr)) -> List ScopedMember -> List (ScopedMember, Option Obstacle)
+mergeLevels : List (List a) -> List (List a) -> List (List a)
 methodAtIsValue : ModuleCtx -> String -> Mono -> Option (List Mono) -> Bool
 methodDefault : String -> IfaceMethod -> Option (List FunClause)
 methodGoalIsValue : ModuleCtx -> String -> Obligation -> Bool
 nestedRequireGoals : ModuleCtx -> Map String Unit -> Map String Unit -> List UObligation -> List UObligation
-nestedRequireGoalsGo : ModuleCtx -> Map String Unit -> Map String Unit -> List (UObligation, ReqWalk) -> List UObligation
-nestedRequireGoalsOnce : ModuleCtx -> Map String Unit -> Map String Unit -> List (UObligation, ReqWalk) -> List UObligation
-prerequisiteUnreported : ReqWalk -> UObligation -> List (UObligation, ReqWalk)
 quantifiableAuthorities : TcEnv -> Map String (List (List Pat, Expr)) -> List ScopedMember -> ScopeRoles
 recordSchemeContext : ModuleCtx -> Map String Int -> String -> List VecObl -> Unit
 refIsValue : TcEnv -> Map Int (List Obligation) -> Expr -> Bool
@@ -137,8 +133,7 @@ regSigVarsFor : String -> List ConstraintReg -> Option SigVars
 registerSchemeObligations : ModuleCtx -> Map String Int -> List ConstraintReg -> List (String, Ty, List (String, Mono)) -> List (IfaceRef, List Mono, Option Loc) -> List UObligation -> List (String, Scheme) -> Unit
 reportLocalCycle : ModuleCtx -> Map String (Option Loc) -> InitViolation -> Unit
 requireGoalAt : UObligation -> List Int -> (IfaceRef, List Mono) -> List UObligation
-requireGoalSeeds : GraphCtx -> List UObligation -> List (UObligation, ReqWalk)
-requireGoalsBelow : ModuleCtx -> (ReqWalk -> UObligation -> List (UObligation, ReqWalk)) -> Map String Unit -> Map String Unit -> (UObligation, ReqWalk) -> List (UObligation, ReqWalk)
+requireGoalsBelow : ModuleCtx -> Map String Unit -> Map String Unit -> (UObligation, ReqWalk) -> List (UObligation, ReqWalk)
 residualOblArgs : List Int -> List Mono -> List Mono
 residualVecObls : ModuleCtx -> Bool -> List Int -> IfaceRef -> List Mono -> Option Loc -> List VecObl
 residualsOf : Int -> List (Int, AuthResidual) -> List AuthResidual
@@ -148,11 +143,11 @@ sccSchemes : TcEnv -> List (String, Ty) -> Bool -> List (Int, AuthResidual) -> I
 schemeContext : ModuleCtx -> List ConstraintReg -> List (String, Ty, List (String, Mono)) -> List (IfaceRef, List Mono, Option Loc) -> List UObligation -> String -> Scheme -> List VecObl
 schemeObligationsOf : ModuleCtx -> Bool -> List Int -> List UObligation -> List VecObl
 sectionEVars : Section -> List String
-selectedRequireGoals : ModuleCtx -> Map String Unit -> Map String Unit -> (UObligation, ReqWalk) -> List (UObligation, ReqWalk)
 sigConstraintArgTys : Ty -> List (List Ty)
 sigConstraints : Ty -> List (IfaceRef, List String)
 sigTvMapUnboundIds : (String, Ty, List (String, Mono)) -> List Int
 sigVarFixedBy : List (Int, String) -> List (String, Mono) -> Option (String, String)
+slotConstraintsOf : Ty -> List Constraint
 takesEvidence : Expr -> Bool
 tyVarArgNames : List Ty -> List String
 uOblGoalArgs : GraphCtx -> UObligation -> List Mono

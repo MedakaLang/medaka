@@ -94,7 +94,7 @@ dtopFor : GraphCtx -> EffLabel -> Param
 effTailNames : Ty -> List String
 emptyDeclEnvAcc : DeclEnvAcc
 emptyImplAcc : ImplAcc
-emptyMethodModulePredicateSlot : String -> IfaceRef -> List String -> IfaceMethod -> List ((String, String), List MethodPredicateSlot)
+emptyMethodModulePredicateSlot : String -> IfaceRef -> IfaceMethod -> List ((String, String), List MethodPredicateSlot)
 emptyMethodModulePredicateSlots : String -> List Decl -> List ((String, String), List MethodPredicateSlot)
 envAlphaLets : TcEnv -> List (String, AlphaBinder)
 envFor : ModuleCtx -> TcEnv
