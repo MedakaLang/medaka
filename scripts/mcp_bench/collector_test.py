@@ -103,7 +103,7 @@ class CollectorTest(unittest.TestCase):
                 self.assertEqual(outcome, reconcile(events, status)['outcome'])
 
     def test_missing_and_invalid_trace_are_observer_failures(self):
-        request = b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"medaka_fmt","arguments":{"source":"secret"}}}\n'
+        request = b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"medaka_check","arguments":{"source":"secret"}}}\n'
         response = 'print(' + repr(RESPONSE) + ')'
         for code in (response, 'import os; open(os.environ["MEDAKA_MCP_TRACE"], "w").write("bad\\n"); ' + response):
             run = run_process([sys.executable, '-c', code], {}, request, {})
@@ -346,21 +346,21 @@ for _ in range(2):
         for field in ('tool', 'classification'):
             bad = dict(finish, **{field: 'other' if field == 'tool' else 'organic'})
             self.assertEqual('observer_failure', reconcile([start, bad], 0)['outcome'])
-        request = b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"medaka_fmt"}}\n'
-        start = dict(start, session_id='collector', request_id='0', tool='medaka_fmt')
-        finish = dict(finish, session_id='collector', request_id='0', tool='medaka_fmt')
+        request = b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"medaka_check"}}\n'
+        start = dict(start, session_id='collector', request_id='0', tool='medaka_check')
+        finish = dict(finish, session_id='collector', request_id='0', tool='medaka_check')
         extra_start = dict(start, request_id='1', tool='forged-extra')
         extra_finish = dict(finish, request_id='1', tool='forged-extra')
-        for events in ([start, finish, extra_start, extra_finish], [dict(start, tool='medaka_check'), dict(finish, tool='medaka_check')],
+        for events in ([start, finish, extra_start, extra_finish], [dict(start, tool='medaka_find'), dict(finish, tool='medaka_find')],
                        [start, finish, dict(start, event='cancel_requested')], [start]):
             code = 'import os,json; open(os.environ["MEDAKA_MCP_TRACE"],"w").write(' + repr(''.join(json.dumps(e) + '\n' for e in events)) + '); print(' + repr(RESPONSE) + ')'
             self.assertEqual('observer_failure', run_process([sys.executable, '-c', code], {}, request, {})['outcome'])
 
     def test_serial_lifecycle_full_process(self):
         requests = b''.join(json.dumps({'jsonrpc': '2.0', 'id': i, 'method': 'tools/call',
-                                        'params': {'name': 'medaka_fmt'}}).encode() + b'\n' for i in (1, 2))
-        starts = [dict(event('start'), session_id='collector', request_id=str(i), tool='medaka_fmt') for i in range(2)]
-        finishes = [dict(event('finish', 'success'), session_id='collector', request_id=str(i), tool='medaka_fmt') for i in range(2)]
+                                        'params': {'name': 'medaka_check'}}).encode() + b'\n' for i in (1, 2))
+        starts = [dict(event('start'), session_id='collector', request_id=str(i), tool='medaka_check') for i in range(2)]
+        finishes = [dict(event('finish', 'success'), session_id='collector', request_id=str(i), tool='medaka_check') for i in range(2)]
         responses = ''.join(json.dumps({'jsonrpc': '2.0', 'id': i, 'result': {}}) + '\n' for i in (1, 2))
         for events, expected in (([starts[0], starts[1], finishes[0], finishes[1]], 'observer_failure'),
                                  ([starts[0], finishes[0], starts[1], finishes[1]], 'success')):
@@ -369,10 +369,10 @@ for _ in range(2):
             self.assertEqual(expected, run_process([sys.executable, '-c', code], {}, requests, {})['outcome'])
 
     def test_cancel_order_full_process(self):
-        requests = (b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"medaka_fmt"}}\n'
+        requests = (b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"medaka_check"}}\n'
                     b'{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}\n')
-        start = dict(event('start'), session_id='collector', request_id='0', tool='medaka_fmt')
-        finish = dict(event('finish', 'success'), session_id='collector', request_id='0', tool='medaka_fmt')
+        start = dict(event('start'), session_id='collector', request_id='0', tool='medaka_check')
+        finish = dict(event('finish', 'success'), session_id='collector', request_id='0', tool='medaka_check')
         cancel = dict(event('cancel_requested'), session_id='collector', request_id='1', tool='protocol')
         for events, expected in (([start, cancel, finish], 'observer_failure'),
                                  ([start, finish, cancel], 'success')):
@@ -381,10 +381,10 @@ for _ in range(2):
             self.assertEqual(expected, run_process([sys.executable, '-c', code], {}, requests, {})['outcome'])
 
     def test_cancel_order_across_idle_boundary(self):
-        call = lambda i: {'jsonrpc': '2.0', 'id': i, 'method': 'tools/call', 'params': {'name': 'medaka_fmt'}}
+        call = lambda i: {'jsonrpc': '2.0', 'id': i, 'method': 'tools/call', 'params': {'name': 'medaka_check'}}
         cancel_request = {'jsonrpc': '2.0', 'method': 'notifications/cancelled', 'params': {'requestId': 1}}
-        start = lambda i: dict(event('start'), session_id='collector', request_id=str(i), tool='medaka_fmt')
-        finish = lambda i: dict(event('finish', 'success'), session_id='collector', request_id=str(i), tool='medaka_fmt')
+        start = lambda i: dict(event('start'), session_id='collector', request_id=str(i), tool='medaka_check')
+        finish = lambda i: dict(event('finish', 'success'), session_id='collector', request_id=str(i), tool='medaka_check')
         cancel = lambda i: dict(event('cancel_requested'), session_id='collector', request_id=str(i), tool='protocol')
         cases = [
             ([call(1), call(2), cancel_request], [start(0), finish(0), cancel(2), start(1), finish(1)], 'observer_failure'),

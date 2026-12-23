@@ -43,7 +43,7 @@ The hook derives its rule lists from the binary (`medaka lint --list-rules --nam
 with no hook edit, and it runs ONE `medaka lint --cache --internal` process per commit over the
 staged files plus the project roots (the roots replay from the cache). Internal-scope rules
 (this repository's conventions; `--list-rules --scope=internal`) run only under `--internal`
-or a manifest whose `[lint]` section says `internal = true`, in the CLI and in `medaka_lint`
+or a manifest whose `[lint]` section says `internal = true`, in the CLI and in `medaka_check` with `lint`
 over MCP alike. Adding a rule: `.claude/skills/add-lint-rule/SKILL.md`.
 
 ## [H-SNAPSHOT] what the snapshot check actually covers

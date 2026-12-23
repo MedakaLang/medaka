@@ -2,7 +2,7 @@
 -- mcp.mdk (`[P-TEST-SIBLING]`, AGENTS.md).
 --
 -- #2701 leg 3: `rule-duplicate-body` (a `ProjectRule`) never reached
--- `medaka lint --json` or the medaka_lint MCP tool — both surfaces looped
+-- `medaka lint --json` or the medaka_check MCP tool — both surfaces looped
 -- the per-file diag-triple builder alone and never called
 -- `runProjectRules`.  This property pins the gap AND the fix, over the
 -- SHARED `test/lint_crossfile_fixtures` corpus (`[T-SHARED-CORPUS]`):

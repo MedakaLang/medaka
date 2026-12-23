@@ -164,7 +164,7 @@ resultLines r =
 
 failureLine : Failure -> String
 failureLine f =
-  let line = option "" (n => " at 0-based line \{Int.toString n}") f.line
+  let line = option "" (n => " at line \{Int.toString (n + 1)}") f.line
   let seed = option "" (n => " (property seed \{Int.toString n})") f.seed
   "  \{f.kind} \{debug f.name}\{line}: \{f.status}: \{f.detail}\{seed}"
 

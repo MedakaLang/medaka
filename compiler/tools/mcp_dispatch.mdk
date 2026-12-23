@@ -1,4 +1,4 @@
--- compiler/tools/mcp_dispatch.mdk — the MCP tool `medaka_explain_dispatch`: its input
+-- compiler/tools/mcp_dispatch.mdk — the MCP tool `medaka_explain`: its input
 -- schema, the check it observes, and its answer as JSON and as text.  What a position
 -- belongs to and what may be said of it is `tools/agent_explain.mdk`'s.
 import driver.diagnostics.{
@@ -23,7 +23,6 @@ import tools.agent_explain.{
 import tools.lsp.{fieldStr, mcpDocumentKey, uriOfPath}
 import tools.lsp_positions.{locToLspRange}
 import tools.mcp_schema.{objectSchema, property}
-import tools.mcp_summary.{positionsNote}
 import types.dispatch_evidence.{
   DispatchSite(..), Evidence(..), GivenFacts(..), Goal(..), ImplFacts(..),
   ImplHead(..), InstanceFacts(..), InterfaceId(..), MethodBody(..),
@@ -45,8 +44,8 @@ explainSchema =
   objectSchema
     [
       property "file" "string" "The .mdk file.",
-      property "line" "integer" "0-based.",
-      property "col" "integer" "0-based, in UTF-16 units.",
+      property "line" "integer" "From 1.",
+      property "col" "integer" "From 0, in UTF-16 units.",
       property
         "symbol"
         "string"
@@ -69,8 +68,7 @@ explainReply runtimeSrc coreSrc stdlibDir args = match (
   (Some file, Some line) => do
     at <- atOf args
     src <- mapErr
-      (e =>
-        "medaka_explain_dispatch: cannot read file '\{file}': \{hostTextAt file e}")
+      (e => "medaka_explain: cannot read file '\{file}': \{hostTextAt file e}")
       (readFile file)
     let index = indexSource src
     let tokens = tokensOf src
@@ -85,7 +83,7 @@ explainReply runtimeSrc coreSrc stdlibDir args = match (
           (_, BySymbol token) => several token columns answers)
   _ =>
     Err
-      "medaka_explain_dispatch: missing or invalid argument: requires 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string)"
+      "medaka_explain: missing or invalid argument: requires 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string)"
 
 -- Two ways to say where on a line, neither a failure of the other.
 -- lint-disable-next-line rule-clone-type
@@ -97,7 +95,7 @@ atOf args = match (intField "col" args, fieldStr "symbol" args)
   (None, Some token) if token /= "" => Ok (BySymbol token)
   _ =>
     Err
-      "medaka_explain_dispatch: provide exactly one of 'col' (integer) or 'symbol' (string)"
+      "medaka_explain: provide exactly one of 'col' (integer) or 'symbol' (string)"
 
 intField : String -> Json -> Option Int
 intField key args = andThen (get key args) asInt
@@ -198,8 +196,8 @@ sitesOf record id = match filter (m => m.mdModule == id) record
 missing : String -> Int -> At -> List (Int, String) -> (String, Json)
 missing file line at tokens =
   let what = match at
-    ByColumn col => "position \{line}:\{col}"
-    BySymbol token => "token `\{token}` on line \{line}"
+    ByColumn col => "position \{line + 1}:\{col}"
+    BySymbol token => "token `\{token}` on line \{line + 1}"
   let reason = "'\{file}' has no \{what}"
   let onLine =
     joinedOr "none" ", " (map ((col, text) => "`\{text}` (col \{col})") tokens)
@@ -256,7 +254,7 @@ answerAt checked index tokens file line col =
         (
           join
             "\n"
-            ("\{headline (length here) (length named)} \{positionsNote}"
+            (headline (length here) (length named)
               :: fst errors
                 ++ flatMap (findingLines index sources) (here ++ named)),
           jObject
@@ -274,7 +272,7 @@ answerAt checked index tokens file line col =
         let others = dispatchesOnLine checked index line
         refusal
           "no_dispatch"
-          "no interface method, operator or literal is dispatched at \{line}:\{col}, in a program without errors"
+          "no interface method, operator or literal is dispatched at \{line + 1}:\{col}, in a program without errors"
           ["On this line: \{joinedOr "none" ", " (map fst others)}."]
           [("dispatchesOnLine", jArray (map snd others))]
       NotKnown beside count =>
@@ -286,14 +284,14 @@ answerAt checked index tokens file line col =
               :: flatMap (findingLines index sources) beside
         refusal
           "not_known"
-          "no dispatch was recorded at \{line}:\{col} itself, but the compiler does not record the token of a method called for a notation (`x <- e`, `a[i]`, an interpolated string), and \{counted count "use" "uses"} of this module may belong to this one"
+          "no dispatch was recorded at \{line + 1}:\{col} itself, but the compiler does not record the token of a method called for a notation (`x <- e`, `a[i]`, an interpolated string), and \{counted count "use" "uses"} of this module may belong to this one"
           shown
           (listField "possible" (map (findingJson index sources) beside))
       ErrorsHide =>
         let (lines, fields) = errorPart checked place
         refusal
           "withheld"
-          "no dispatch was recorded at \{line}:\{col}, and the program has errors, so one may be missing"
+          "no dispatch was recorded at \{line + 1}:\{col}, and the program has errors, so one may be missing"
           lines
           fields
       NotObserved =>
@@ -512,7 +510,7 @@ startText range = optionOr "?" (do
   start <- get "start" range
   line <- intField "line" start
   col <- intField "character" start
-  Some "\{line}:\{col}")
+  Some "\{line + 1}:\{col}")
 
 rangeText : Json -> String
 rangeText range =

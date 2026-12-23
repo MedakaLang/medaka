@@ -1,5 +1,5 @@
 # META
-source_lines=1592
+source_lines=1595
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/agent_symbols.mdk — symbol search and navigation over one snapshot
@@ -256,6 +256,9 @@ openSnapshot : Session -> String -> String -> <IO> Snapshot
 openSnapshot session stdlibDir path =
   snapshotOf session stdlibDir (rootOf stdlibDir path)
 
+-- The directory of the project a file or a directory at [path] is in: the one that
+-- holds its manifest, or its own when no manifest is above it.
+export
 rootOf : String -> String -> <IO> String
 rootOf stdlibDir path =
   let entry = match listDir path
@@ -1656,7 +1659,7 @@ sliceLines rows first last =
 (DFunDef false "walkLimit" () (ELit (LInt 100000)))
 (DTypeSig true "openSnapshot" (TyFun (TyCon "Session") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Snapshot"))))))
 (DFunDef false "openSnapshot" ((PVar "session") (PVar "stdlibDir") (PVar "path")) (EApp (EApp (EApp (EVar "snapshotOf") (EVar "session")) (EVar "stdlibDir")) (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EVar "path"))))
-(DTypeSig false "rootOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
+(DTypeSig true "rootOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "rootOf" ((PVar "stdlibDir") (PVar "path")) (EBlock (DoLet false false (PVar "entry") (EMatch (EApp (EVar "listDir") (EVar "path")) (arm (PCon "Ok" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/main.mdk")))) (arm (PCon "Err" PWild) () (EVar "path")))) (DoExpr (EApp (EVar "projectDirOf") (EApp (EApp (EVar "deriveProject") (EVar "stdlibDir")) (EVar "entry"))))))
 (DTypeSig false "snapshotOf" (TyFun (TyCon "Session") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Snapshot"))))))
 (DFunDef false "snapshotOf" ((PVar "session") (PVar "stdlibDir") (PVar "root")) (EBlock (DoLet false false (PVar "files") (EApp (EApp (EVar "gatherFiles") (EVar "stdlibDir")) (EVar "root"))) (DoLet false false (PVar "id") (EApp (EApp (EVar "digestOf") (EVar "root")) (EVar "files"))) (DoExpr (EMatch (EApp (EApp (EVar "find") (ELam ((PVar "s")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "s") "snId") (EVar "id")) (EBinOp "==" (EFieldAccess (EVar "s") "snRoot") (EVar "root"))))) (EUnOp "!" (EVar "session"))) (arm (PCon "Some" (PVar "snap")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "session")) (EBinOp "::" (EVar "snap") (EApp (EApp (EVar "filter") (ELam ((PVar "s")) (EBinOp "/=" (EFieldAccess (EVar "s") "snId") (EVar "id")))) (EUnOp "!" (EVar "session")))))) (DoExpr (EVar "snap")))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "session")) (EApp (EApp (EVar "take") (EBinOp "-" (EVar "keptSnapshots") (ELit (LInt 1)))) (EApp (EApp (EVar "filter") (ELam ((PVar "s")) (EBinOp "/=" (EFieldAccess (EVar "s") "snRoot") (EVar "root")))) (EUnOp "!" (EVar "session")))))) (DoLet false false (PVar "snap") (EApp (EApp (EApp (EApp (EVar "buildSnapshot") (EVar "stdlibDir")) (EVar "root")) (EVar "id")) (EVar "files"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "session")) (EBinOp "::" (EVar "snap") (EUnOp "!" (EVar "session"))))) (DoExpr (EVar "snap"))))))))
@@ -1970,7 +1973,7 @@ sliceLines rows first last =
 (DFunDef false "walkLimit" () (ELit (LInt 100000)))
 (DTypeSig true "openSnapshot" (TyFun (TyCon "Session") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Snapshot"))))))
 (DFunDef false "openSnapshot" ((PVar "session") (PVar "stdlibDir") (PVar "path")) (EApp (EApp (EApp (EVar "snapshotOf") (EVar "session")) (EVar "stdlibDir")) (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EVar "path"))))
-(DTypeSig false "rootOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
+(DTypeSig true "rootOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "rootOf" ((PVar "stdlibDir") (PVar "path")) (EBlock (DoLet false false (PVar "entry") (EMatch (EApp (EVar "listDir") (EVar "path")) (arm (PCon "Ok" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "/main.mdk")))) (arm (PCon "Err" PWild) () (EVar "path")))) (DoExpr (EApp (EVar "projectDirOf") (EApp (EApp (EVar "deriveProject") (EVar "stdlibDir")) (EVar "entry"))))))
 (DTypeSig false "snapshotOf" (TyFun (TyCon "Session") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Snapshot"))))))
 (DFunDef false "snapshotOf" ((PVar "session") (PVar "stdlibDir") (PVar "root")) (EBlock (DoLet false false (PVar "files") (EApp (EApp (EVar "gatherFiles") (EVar "stdlibDir")) (EVar "root"))) (DoLet false false (PVar "id") (EApp (EApp (EVar "digestOf") (EVar "root")) (EVar "files"))) (DoExpr (EMatch (EApp (EApp (EDictApp "find") (ELam ((PVar "s")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "s") "snId") (EVar "id")) (EBinOp "==" (EFieldAccess (EVar "s") "snRoot") (EVar "root"))))) (EUnOp "!" (EVar "session"))) (arm (PCon "Some" (PVar "snap")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "session")) (EBinOp "::" (EVar "snap") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "s")) (EBinOp "/=" (EFieldAccess (EVar "s") "snId") (EVar "id")))) (EUnOp "!" (EVar "session")))))) (DoExpr (EVar "snap")))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "session")) (EApp (EApp (EVar "take") (EBinOp "-" (EVar "keptSnapshots") (ELit (LInt 1)))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "s")) (EBinOp "/=" (EFieldAccess (EVar "s") "snRoot") (EVar "root")))) (EUnOp "!" (EVar "session")))))) (DoLet false false (PVar "snap") (EApp (EApp (EApp (EApp (EVar "buildSnapshot") (EVar "stdlibDir")) (EVar "root")) (EVar "id")) (EVar "files"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "session")) (EBinOp "::" (EVar "snap") (EUnOp "!" (EVar "session"))))) (DoExpr (EVar "snap"))))))))

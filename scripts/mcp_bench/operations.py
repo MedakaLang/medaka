@@ -76,14 +76,14 @@ def cases(tasks, root):
     changed['files']['main.mdk'] = 'main = 1 + 2\n'
     return [
         case('import-definition', 'import-definition', [
-            call(1, 'medaka_definition', {'file': 'main.mdk', 'line': 2, 'col': 9}),
-            call(2, 'medaka_definition', {'file': 'main.mdk', 'line': 2, 'col': 19})]),
+            call(1, 'medaka_find', {'file': 'main.mdk', 'line': 3, 'col': 9, 'what': 'definition'}),
+            call(2, 'medaka_find', {'file': 'main.mdk', 'line': 3, 'col': 19, 'what': 'definition'})]),
         case('shadow-references', 'shadow-references', [
-            call(1, 'medaka_references', {'file': 'main.mdk', 'line': 0, 'col': 0}),
-            call(2, 'medaka_definition', {'file': 'main.mdk', 'line': 1, 'col': 6})]),
+            call(1, 'medaka_find', {'file': 'main.mdk', 'line': 1, 'col': 0}),
+            call(2, 'medaka_find', {'file': 'main.mdk', 'line': 2, 'col': 6, 'what': 'definition'})]),
         case('stdlib-filter', 'stdlib-filter', [
-            call(1, 'medaka_symbols', {'file': str(Path(root) / 'stdlib/core.mdk')}),
-            call(2, 'medaka_symbols', {'file': str(Path(root) / 'stdlib/list.mdk')})]),
+            call(1, 'medaka_find', {'file': str(Path(root) / 'stdlib/core.mdk')}),
+            call(2, 'medaka_find', {'file': str(Path(root) / 'stdlib/list.mdk')})]),
         case('repair-diagnostic', 'repair-diagnostic', [
             call(1, 'medaka_check', {'file': 'main.mdk'}),
             call(2, 'medaka_check', {'file': 'incomplete.mdk'}),
@@ -91,7 +91,7 @@ def cases(tasks, root):
         {'id': 'changed-source', 'task': changed, 'requests': [init,
             call(1, 'medaka_check', {'file': 'main.mdk'})]},
         case('dispatch', 'dispatch', [
-            call(1, 'medaka_type_at', {'file': 'main.mdk', 'line': 9, 'symbol': 'describe'}),
+            call(1, 'medaka_explain', {'file': 'main.mdk', 'line': 10, 'symbol': 'describe'}),
             call(2, 'medaka_check', {'file': 'main.mdk'})]),
         case('worktree-validation', 'worktree-validation', [
             call(1, 'medaka_check', {'source': 'main = 0'})]),

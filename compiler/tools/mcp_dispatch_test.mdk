@@ -1,4 +1,4 @@
--- mcp_dispatch_test: what medaka_explain_dispatch says of programs on disk, checked with
+-- mcp_dispatch_test: what medaka_explain says of programs on disk, checked with
 -- the real prelude.  The answers are DICT sections 3, 4 and 6's, not a recording.  A
 -- dispatch reads `<use>: <goal> <- <evidence>`; a place is a line, found by its text, and a
 -- token on it.
@@ -391,7 +391,7 @@ test "a file checked alone is named by its file, and its impl is placed in it" =
       expectEqual
         ["method one: One Int <- impl One Int in alone"]
         (brief (Ok (said, doc))),
-      expectTextContainsAll ["alone.mdk:2:5"] said,
+      expectTextContainsAll ["alone.mdk:3:5"] said,
     ]
     Err e => fail e)
 

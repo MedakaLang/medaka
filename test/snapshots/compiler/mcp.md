@@ -1,5 +1,5 @@
 # META
-source_lines=2172
+source_lines=2318
 stages=DESUGAR,MARK
 # SOURCE
 import support.path.{canonicalOrSelf, dirOf, hostText, hostTextAt, joinPath}
@@ -56,6 +56,7 @@ import json.{
   asString,
   asInt,
   asArray,
+  asObject,
 }
 import hash_map as H
 import list.{unique}
@@ -70,16 +71,16 @@ import tools.mcp_edits.{
   renameReply, renameSchema
 }
 import tools.text_edits.{lineEdits}
-import tools.mcp_schema.{objectSchema, property}
-import tools.mcp_summary.{counted}
+import tools.mcp_summary.{counted, diagnosticsSummary}
+import tools.mcp_changed.{Changed(..), changedFiles, checkWithDependents}
 import tools.mcp_navigation.{
-  asksForSearch, definitionReply, definitionSchema, identifiersOnLine,
-  implementationsReply, implementationsSchema, referencesReply,
-  referencesSchema, searchReply, symbolsSchema
+  asksForSearch, definitionReply, findSchema, identifiersOnLine,
+  implementationsReply, referencesReply, searchReply
 }
 import tools.mcp_identity.{identityKey, identityRequested, workerIdentity}
 import tools.mcp_reply.{
-  ReplyBody(..), ReplyStyle(..), ToolReply(..), replyStyle, toolResult
+  ReplyBody(..), ReplyStyle(..), ToolReply(..), replyStyle, structuredParts,
+  toolResult
 }
 import tools.mcp_telemetry.{
   TraceContext(..), TraceSettings(..), beginCall, finishCall, recordProtocol
@@ -398,11 +399,11 @@ export
 serverInstructions : String
 serverInstructions = joinWith " " [
   "The Medaka compiler, as tools, for work on `.mdk` files.",
-  "medaka_check checks several files in one process, which is much faster than a shell loop of `medaka check`.",
-  "medaka_references and medaka_definition take a `name` and answer by binder with the source line of each use: right where grep is not, under shadowing and for names several modules declare.",
-  "medaka_rename renames in the whole project and writes the files, checked; medaka_fmt formats files in place.",
-  "medaka_explain_dispatch says which `impl` a call uses and why.",
-  "Answers are text; a line:col in them is zero-based.",
+  "After an edit, call medaka_check with no argument: it checks the files that changed and every file that depends on them in one process, which is much faster than a shell loop of `medaka check`; `fix` formats them too.",
+  "medaka_find takes a `name` and answers by binder, with the source line of each use: right where grep is not, under shadowing and for names several modules declare.",
+  "medaka_rename renames in the whole project and writes the files, checked.",
+  "medaka_explain gives the type at a place, and which `impl` a call there uses and why.",
+  "Answers are text. A place in them is `path:line:col`, as `medaka check` prints it: the line from 1, the column from 0.",
 ]
 
 -- tools/list response: { tools: [ {name,description,inputSchema}, ... ] } — the
@@ -438,60 +439,39 @@ mcpTools : List McpTool
 mcpTools = [
   McpTool
     "medaka_check"
-    "Type-check Medaka: diagnostics with codes, places (0-based, UTF-16) and `fix` edits. Use it instead of `medaka check`, and instead of a shell loop over files: `paths` checks them in one process. Give one of `file`, `paths` or `source`. Files that import the checked one are not checked; `medaka_preview_edit` does that."
+    "Type-check Medaka: diagnostics as `path:line:col`, with codes and help. With no argument it checks your change: the .mdk files that differ from the last commit and every file of their project that depends on them, in one process, and it names the tests that reach them. Call it after an edit, instead of `medaka check` in a shell loop. Or give `paths` or `source`."
     medakaCheckSchema
-    runCheckTool,
+    (proposing runCheckTool),
   McpTool
-    "medaka_type_at"
-    "The type of the name at a position, as `name : type`. Give `file`, `line`, and `col` or `symbol`."
-    medakaTypeAtSchema
-    runTypeAtTool,
-  McpTool
-    "medaka_explain_dispatch"
-    explainDescription
-    explainSchema
-    runExplainDispatchTool,
-  McpTool
-    "medaka_symbols"
-    "With `file`: its outline, even when it has errors. With `query`: finds declarations by name in the whole project, or the library, with signature, location and a `handle` that other tools take. Use it instead of grepping for a declaration."
-    symbolsSchema
-    runSymbolsTool,
-  McpTool
-    "medaka_definition"
-    "Where a name is defined, in the project, its dependencies or the standard library, with the line. By binder, not by spelling. Give a `name`; or `file`, `line`, and `col` or `symbol`. Several candidates are all returned, each with the `name` that means it alone."
-    definitionSchema
-    (stateless DefinitionAnswer definitionReply),
-  McpTool
-    "medaka_references"
-    "Every use of a name in the project, by binder, each with its source line: right under shadowing, aliases and equal names, where grep is not. Give a `name`; or `file`, `line`, and `col` or `symbol`. An answer that may lack something says INCOMPLETE and what."
-    referencesSchema
-    (stateless ReferencesAnswer referencesReply),
-  McpTool
-    "medaka_implementations"
-    "The `impl`s of an interface, a type or one interface method, derived and library ones included. Give a `name` or a position."
-    implementationsSchema
-    (stateless ImplementationsAnswer implementationsReply),
-  McpTool
-    "medaka_preview_edit"
-    previewDescription
-    previewSchema
-    (proposing previewReply),
+    "medaka_find"
+    "Find by meaning, not by spelling. `name`: where it is declared and every use of it in the project, each with its source line: right under shadowing, aliases and equal names, where grep is not. `what` narrows that to the definition or to `impl`s. `query`: declarations by a part of their name. `file` alone: its outline."
+    findSchema
+    runFindTool,
+  McpTool "medaka_explain" explainDescription explainSchema runExplainTool,
   McpTool
     "medaka_rename"
     renameDescription
     renameSchema
     (proposing renameReply),
   McpTool
-    "medaka_fmt"
-    "Format Medaka files where they are, as `medaka fmt --write` does. Give `file`, `paths` or `source`."
-    medakaFmtSchema
-    runFmtTool,
-  McpTool
-    "medaka_lint"
-    "Style findings for `paths`, in the form of `medaka_check`'s diagnostics."
-    medakaLintSchema
-    runLintTool,
+    "medaka_preview_edit"
+    previewDescription
+    previewSchema
+    (proposing previewReply),
   McpTool "medaka_test" mcpTestDescription medakaTestSchema runTestTool,
+]
+
+-- The tools this server had under another name, and the one that answers for each now.
+renamedTools : List (String, String)
+renamedTools = [
+  ("medaka_symbols", "medaka_find, with `query` or `file`"),
+  ("medaka_definition", "medaka_find, with `what: \"definition\"`"),
+  ("medaka_references", "medaka_find"),
+  ("medaka_implementations", "medaka_find, with `what: \"impls\"`"),
+  ("medaka_type_at", "medaka_explain"),
+  ("medaka_explain_dispatch", "medaka_explain"),
+  ("medaka_fmt", "medaka_check, with `fix`"),
+  ("medaka_lint", "medaka_check, with `lint`"),
 ]
 
 -- The `tools/list` descriptor for one tool: { name, description, inputSchema }.
@@ -501,17 +481,6 @@ toolDescriptor (McpTool name desc schema _) = jObject [
   ("description", JString desc),
   ("inputSchema", schema),
 ]
-
--- A navigation tool as a table handler: one call over a session of its own.
-stateless : (Json -> ReplyBody) ->
-  (Session -> String -> Json -> <IO> Result String Json) ->
-  String ->
-  String ->
-  String ->
-  Json ->
-  <IO> ToolReply
-stateless body reply _runtimeSrc _coreSrc stdlibDir args =
-  navigated body (reply (newSession ()) stdlibDir args)
 
 navigated : (Json -> ReplyBody) -> Result String Json -> ToolReply
 navigated body (Ok json) = succeeded (body json)
@@ -543,32 +512,72 @@ callTool : Ref McpSyntaxState ->
   String ->
   Json ->
   <IO> Option ToolReply
-callTool state runtimeSrc coreSrc stdlibDir name args =
+callTool state runtimeSrc coreSrc stdlibDir name given =
   let toolchain = Toolchain {
     tcStdlibDir = stdlibDir,
     tcRuntimeSrc = runtimeSrc,
     tcCoreSrc = coreSrc,
   }
-  map
-    ((McpTool _ _ _ handler) =>
-      let (McpSyntaxState _ _ _ session) = !state
-      if name == "medaka_symbols" then
-        runSymbolsCached state stdlibDir args
-      else if name == "medaka_definition" then
-        navigated DefinitionAnswer (definitionReply session stdlibDir args)
-      else if name == "medaka_references" then
-        navigated ReferencesAnswer (referencesReply session stdlibDir args)
-      else if name == "medaka_implementations" then
-        navigated
-          ImplementationsAnswer
-          (implementationsReply session stdlibDir args)
-      else if name == "medaka_preview_edit" then
-        previewReply session toolchain args
-      else if name == "medaka_rename" then
-        renameReply session toolchain args
-      else
-        handler runtimeSrc coreSrc stdlibDir args)
-    (lookupTool name mcpTools)
+  let (McpSyntaxState _ _ _ session) = !state
+  let args = lineFromZero given
+  match lookupTool name mcpTools
+    Some (McpTool _ _ _ handler) => Some (if name == "medaka_find" then
+      findReply state stdlibDir args
+    else if name == "medaka_preview_edit" then
+      previewReply session toolchain args
+    else if name == "medaka_rename" then
+      renameReply session toolchain args
+    else if name == "medaka_check" then
+      runCheckTool session toolchain args
+    else
+      handler runtimeSrc coreSrc stdlibDir args)
+    None =>
+      map
+        (now => toolArgError "\{name} is \{now} in this server")
+        (lookup name renamedTools)
+
+-- A caller counts lines from 1, as a file reader and `medaka check` do; what answers
+-- counts them from 0, as the language server does.
+lineFromZero : Json -> Json
+lineFromZero args = match (asObject args, fieldInt "line" args)
+  (Some members, Some line) =>
+    jObject
+      (map
+        ((key, value) =>
+          if key == "line" then (key, JInt (line - 1)) else (key, value))
+        (toList members))
+  _ => args
+
+-- medaka_find: a name's declaration and uses, declarations by a part of their name,
+-- or a file's outline.
+findReply : Ref McpSyntaxState -> String -> Json -> <IO> ToolReply
+findReply state stdlibDir args =
+  let (McpSyntaxState _ _ _ session) = !state
+  let isGiven key = match get key args
+    None | Some JNull | Some (JString "") => False
+    Some _ => True
+  if not (any isGiven ["name", "line", "handle"]) then
+    if isGiven "query" || isGiven "file" then
+      runSymbolsCached state stdlibDir args
+    else
+      toolArgError
+        "medaka_find: give a `name`, a `query`, or a `file` to outline"
+  else match optionOr "uses" (fieldStr "what" args)
+    "uses" =>
+      navigated ReferencesAnswer (referencesReply session stdlibDir args)
+    "definition" =>
+      navigated DefinitionAnswer (definitionReply session stdlibDir args)
+    "impls" =>
+      navigated
+        ImplementationsAnswer
+        (implementationsReply session stdlibDir args)
+    other =>
+      toolArgError
+        "medaka_find: `what` is \"uses\", \"definition\" or \"impls\", not \"\{other}\""
+
+runFindTool : String -> String -> String -> Json -> <IO> ToolReply
+runFindTool _runtimeSrc _coreSrc stdlibDir args =
+  findReply (Ref (emptyMcpSyntaxState ())) stdlibDir args
 
 lookupTool : String -> List McpTool -> Option McpTool
 lookupTool _ [] = None
@@ -653,6 +662,60 @@ medakaCheckSchema = jObject [
         ],
       ),
       (
+        "dependents",
+        jObject [
+          ("type", JString "boolean"),
+          (
+            "description",
+            JString
+              "With `file` or `paths`: also check the files that depend on them.",
+          ),
+        ],
+      ),
+      (
+        "since",
+        jObject [
+          ("type", JString "string"),
+          (
+            "description",
+            JString
+              "With no file: the commit to compare with. Default HEAD; `origin/main` checks a branch's whole change.",
+          ),
+        ],
+      ),
+      (
+        "fix",
+        jObject [
+          ("type", JString "boolean"),
+          (
+            "description",
+            JString
+              "Format the files in place first, as `medaka fmt --write` does.",
+          ),
+        ],
+      ),
+      (
+        "lint",
+        jObject [
+          ("type", JString "boolean"),
+          (
+            "description",
+            JString "Add the style findings of `medaka lint` for the files.",
+          ),
+        ],
+      ),
+      (
+        "limit",
+        jObject [
+          ("type", JString "integer"),
+          (
+            "description",
+            JString
+              "The most files the checks of dependents may load. Default 5000.",
+          ),
+        ],
+      ),
+      (
         "source",
         jObject [
           ("type", JString "string"),
@@ -698,67 +761,276 @@ cannotReadFile tool path e =
 -- Inline `source` is checked WITHOUT touching disk
 -- (checkJsonText), its diagnostics carrying the stable synthetic filename
 -- "<source>" and its imports resolving over the stdlib alone.  `file` is
--- readFile'd FIRST (#333 — mirrors medaka_symbols/
--- medaka_type_at/medaka_definition) so a nonexistent/unreadable path returns a
+-- readFile'd FIRST (#333, as medaka_find and
+-- medaka_explain do) so a nonexistent/unreadable path returns a
 -- clean "cannot read file" toolArgError instead of falling into checkJsonFile's
 -- import loader, which otherwise misreports it as an unknown-module R-MODULE-LOAD
 -- diagnostic (checkJsonFile reads the path itself via readFileSafe, which swallows
 -- the error as "" — this guard only validates readability; the content it reads is
 -- discarded and checkJsonFile re-reads `path` for the real run, full import
 -- resolution).
-runCheckTool : String -> String -> String -> Json -> <IO> ToolReply
-runCheckTool runtimeSrc coreSrc stdlibDir args = match (
+runCheckTool : Session -> Toolchain -> Json -> <IO> ToolReply
+runCheckTool session toolchain args = match (
   fieldStr "file" args,
   get "paths" args,
   fieldStr "source" args,
 )
   (None, None, None) =>
-    toolArgError
-      "medaka_check: missing argument — provide exactly one of 'file', 'paths' or 'source'"
-  (Some path, None, None) => checkPaths runtimeSrc coreSrc stdlibDir [path]
+    match changedFiles "." (optionOr "HEAD" (fieldStr "since" args))
+      Err why =>
+        toolArgError
+          "medaka_check: no `paths` were given, and \{why}. Pass `paths`."
+      Ok [] =>
+        succeeded
+          (PlainText
+            "Nothing to check: no .mdk file under the working directory differs from \{optionOr "HEAD" (fieldStr "since" args)}, and none is untracked. Pass `paths` to check files all the same.")
+      Ok files => withStyle True toolchain args files (() =>
+        checkChanged
+          session
+          toolchain
+          args
+          [
+            "Changed: \{joinWith ", " (take mostChangedNamed files)}\{andMore (length files - mostChangedNamed)}",
+          ]
+          files)
+  (Some path, None, None) => checkAsked session toolchain args [path]
   (None, Some _, None) => match pathsArg args
     None | Some [] =>
       toolArgError "medaka_check: 'paths' is a non-empty array of strings"
-    Some paths => checkPaths runtimeSrc coreSrc stdlibDir paths
+    Some paths => checkAsked session toolchain args paths
+  (None, None, Some _) if any
+    (key => fieldBoolOr key False args)
+    [
+      "fix",
+      "lint",
+      "dependents",
+    ] =>
+    toolArgError
+      "medaka_check: `fix`, `lint` and `dependents` are for files; `source` is text, checked alone"
   (None, None, Some src) =>
     -- Inline source belongs to no project, and this server has analyzed other
     -- projects' files before it.
     selectedProfile := None
-    let (cj, _) = checkJsonText stdlibDir runtimeSrc coreSrc src
+    let (cj, _) =
+      checkJsonText
+        toolchain.tcStdlibDir
+        toolchain.tcRuntimeSrc
+        toolchain.tcCoreSrc
+        src
     succeeded (DiagnosticFiles (ppCheckJson cj))
   _ =>
     toolArgError
-      "medaka_check: provide exactly one of 'file', 'paths' or 'source'"
+      "medaka_check: provide one of 'file', 'paths' or 'source', or none of them to check the files that changed"
 
--- Each of [paths] checked as a program of its own, under its own project's profile.
-checkPaths : String -> String -> String -> List String -> <IO> ToolReply
-checkPaths runtimeSrc coreSrc stdlibDir paths = match firstUnreadable paths
+mostChangedNamed : Int
+mostChangedNamed = 20
+
+-- The files the checks of a change may load, a file counted once for each program that
+-- reads it.  A test file is a program, so the bound is several of them and what they
+-- import.
+dependentsLimit : Int
+dependentsLimit = 5000
+
+{- | `medaka check --changed`: the answer of a `medaka_check` with no file, for the
+   files that differ from the commit [since], and whether it holds an error.
+   `Err` says why no check was made. -}
+export
+checkChangedText : String ->
+  String ->
+  String ->
+  String ->
+  <IO> Result String (String, Bool)
+checkChangedText runtimeSrc coreSrc stdlibDir since =
+  let reply =
+    runCheckTool
+      (newSession ())
+      Toolchain {
+        tcStdlibDir = stdlibDir,
+        tcRuntimeSrc = runtimeSrc,
+        tcCoreSrc = coreSrc,
+      }
+      (jObject [("since", JString since)])
+  let (text, doc) = structuredParts reply.body
+  let hasError =
+    any
+      (file =>
+        any
+          (d => andThen (get "severity" d) asInt == Some 1)
+          (option [] toList (andThen (get "diagnostics" file) asArray)))
+      (option [] toList (andThen (andThen doc (get "files")) asArray))
+  if reply.isError then Err text else Ok (text, hasError)
+
+andMore : Int -> String
+andMore n = if n > 0 then " and \{intToString n} more" else ""
+
+-- The files the caller named: each as a program of its own, or under `dependents`
+-- with the files of its project that depend on it.
+checkAsked : Session -> Toolchain -> Json -> List String -> <IO> ToolReply
+checkAsked session toolchain args paths = match firstUnreadable paths
   Some (path, e) => cannotReadFile "medaka_check" path e
   None =>
-    let notices = Ref []
-    let note = msg => notices := msg :: !notices
-    let checked =
-      map (checkPath runtimeSrc coreSrc stdlibDir note) (distinctFiles paths)
-    let body = match checked
-      [(json, _)] => json
-      _ => mergedFiles (map fst checked)
-    let unchecked = hasManifestFault body
-    match reverse !notices |> unique
-      [] => ToolReply {
-        body = DiagnosticFiles body,
-        isError = unchecked,
-        notices = [],
-      }
-      messages =>
-        let reason = joinWith "\n" messages
-        if envOr "MEDAKA_STRICT" "" /= "" then
-          toolArgError reason
+    let files = distinctFiles paths
+    withStyle False toolchain args files (() =>
+      if fieldBoolOr "dependents" False args then
+        checkChanged session toolchain args [] files
+      else match checkedAlone toolchain paths
+        Err reply => reply
+        Ok (body, notices) => ToolReply {
+          body = DiagnosticFiles body,
+          isError = hasManifestFault body,
+          notices = notices,
+        })
+
+-- A check of [files] with what `fix` and `lint` ask for: the files are formatted
+-- before they are checked, and their style findings follow the check's.  Under
+-- [says] a check that formats nothing still says which files are not formatted.
+withStyle : Bool ->
+  Toolchain ->
+  Json ->
+  List String ->
+  (Unit -> <IO> ToolReply) ->
+  <IO> ToolReply
+withStyle says toolchain args files check =
+  let fix = fieldBoolOr "fix" False args
+  let formatting =
+    if fix || says then
+      let reply = fmtFiles (not fix) files
+      if fix || reply.isError || wouldChange reply then
+        [("format", reply)]
+      else
+        []
+    else
+      []
+  let checked = check ()
+  let style =
+    if fieldBoolOr "lint" False args
+      && not checked.isError then match filter parses files
+      [] => []
+      parsed => [
+        (
+          "lint",
+          runLintTool
+            toolchain.tcRuntimeSrc
+            toolchain.tcCoreSrc
+            toolchain.tcStdlibDir
+            (jObject [("paths", jArray (map JString parsed))]),
+        ),
+      ]
+    else
+      []
+  if checked.isError then checked else joined formatting checked style
+
+parses : String -> <IO> Bool
+parses path = match readFile path
+  Err _ => False
+  Ok src => isNone (formattedParseFault src)
+
+wouldChange : ToolReply -> Bool
+wouldChange reply =
+  any
+    (file => get "changed" file == Some (JBool True))
+    (option
+      []
+      toList
+      (andThen
+        (andThen (snd (structuredParts reply.body)) (get "files"))
+        asArray))
+
+-- One answer of a check and of what was done before and after it: the texts in
+-- order, each part's document under its name beside the check's own members.
+joined : List (String, ToolReply) ->
+  ToolReply ->
+  List (String, ToolReply) ->
+  ToolReply
+joined before checked after =
+  let parts = before ++ after
+  if isEmpty parts then
+    checked
+  else
+    let (text, doc) = structuredParts checked.body
+    let titled (name, reply) =
+      let said = fst (structuredParts reply.body)
+      if name == "lint" then "Style: \{said}" else said
+    let own = option [] toList (andThen doc asObject)
+    let others =
+      filterMap
+        ((name, reply) =>
+          map (d => (name, d)) (snd (structuredParts reply.body)))
+        parts
+    ToolReply {
+      body =
+        Worded
+          (joinWith "\n" (map titled before ++ [text] ++ map titled after))
+          (jObject (own ++ others)),
+      isError = any ((_, reply) => reply.isError) parts,
+      notices = checked.notices ++ flatMap ((_, reply) => reply.notices) parts,
+    }
+
+-- [files] with the files that depend on them, after the lines [said] first.
+checkChanged : Session ->
+  Toolchain ->
+  Json ->
+  List String ->
+  List String ->
+  <IO> ToolReply
+checkChanged session toolchain args said files =
+  let limit = max 1 (optionOr dependentsLimit (fieldInt "limit" args))
+  let found = checkWithDependents session toolchain limit files
+  let alone = match found.cdAlone
+    [] => Ok ("{\"files\":[]}", [])
+    paths => checkedAlone toolchain paths
+  match alone
+    Err reply => reply
+    Ok (body, notices) =>
+      let own = match parse body
+        Ok doc => doc
+        Err _ => jObject [("files", jArray [])]
+      let ownLines =
+        if isEmpty found.cdAlone then
+          []
         else
-          ToolReply {
-            body = DiagnosticFiles body,
-            isError = unchecked,
-            notices = [("staleStdlibInterfaces", JString reason)],
-          }
+          [
+            "Checked alone, with no project manifest above \{if length found.cdAlone == 1 then "it" else "them"}: \{joinWith ", " found.cdAlone}",
+            diagnosticsSummary own,
+          ]
+      let files =
+        found.cdFiles ++ option [] toList (andThen (get "files" own) asArray)
+      ToolReply {
+        body =
+          Worded
+            (joinWith "\n" (said ++ found.cdLines ++ ownLines))
+            (jObject [
+              ("files", jArray files),
+              ("projects", jArray found.cdProjects),
+            ]),
+        isError = hasManifestFault body,
+        notices = notices,
+      }
+
+-- Each of [paths] checked as a program of its own, under its own project's profile:
+-- the `{"files": [...]}` document as text, and the notices of the check.
+checkedAlone : Toolchain ->
+  List String ->
+  <IO> Result ToolReply (String, List (String, Json))
+checkedAlone toolchain paths =
+  let stdlibDir = toolchain.tcStdlibDir
+  let notices = Ref []
+  let note = msg => notices := msg :: !notices
+  let checked =
+    map
+      (checkPath toolchain.tcRuntimeSrc toolchain.tcCoreSrc stdlibDir note)
+      (distinctFiles paths)
+  let body = match checked
+    [(json, _)] => json
+    _ => mergedFiles (map fst checked)
+  match reverse !notices |> unique
+    [] => Ok (body, [])
+    messages =>
+      let reason = joinWith "\n" messages
+      if envOr "MEDAKA_STRICT" "" /= "" then
+        Err (toolArgError reason)
+      else
+        Ok (body, [("staleStdlibInterfaces", JString reason)])
 
 -- Whether a `{"files": [...]}` document holds a fault of a project's manifest.  No
 -- file of such a project was checked, so the call was not done: its diagnostic says
@@ -846,7 +1118,7 @@ mergedFiles documents =
   render (jObject [("files", jArray (map entryOf (reverse !order)))])
 
 -- ── symbol-name addressing ──────────────────────────────────────────────────
--- `medaka_type_at` accepts an alternative to a numeric `col`: a `symbol` name to
+-- `medaka_explain` accepts an alternative to a numeric `col`: a `symbol` name to
 -- locate on `line`, so a caller that cannot reliably count characters names the
 -- identifier instead of computing an offset.  A miss names the identifiers that are
 -- on the line, so a wrong guess is self-correcting.
@@ -902,62 +1174,9 @@ identColDesc : (String, Int) -> String
 identColDesc pair =
   stringConcat [fst pair, " (col ", intToString (snd pair), ")"]
 
--- ── medaka_type_at tool ───────────────────────────────────────────────────────
+-- ── medaka_explain tool ───────────────────────────────────────────────────────
 
--- inputSchema: `file` (path) plus `line`, the 0-based LSP-style line, plus
--- EXACTLY ONE of `col` (0-based column) or `symbol` (a name to locate on
--- that line — #849).  `file`/`line` are required; `col`/`symbol` are each
--- optional in the schema (JSON Schema can't express "exactly one of"), so
--- the handler enforces that.
-medakaTypeAtSchema : Json
-medakaTypeAtSchema = jObject [
-  ("type", JString "object"),
-  (
-    "properties",
-    jObject [
-      (
-        "file",
-        jObject [
-          ("type", JString "string"),
-          ("description", JString "The .mdk file."),
-        ],
-      ),
-      (
-        "line",
-        jObject [
-          ("type", JString "integer"),
-          (
-            "description",
-            JString "0-based.",
-          ),
-        ],
-      ),
-      (
-        "col",
-        jObject [
-          ("type", JString "integer"),
-          (
-            "description",
-            JString "0-based, in UTF-16 units.",
-          ),
-        ],
-      ),
-      (
-        "symbol",
-        jObject [
-          ("type", JString "string"),
-          (
-            "description",
-            JString "The name on `line`, instead of `col`.",
-          ),
-        ],
-      ),
-    ],
-  ),
-  ("required", jArray [JString "file", JString "line"]),
-]
-
--- medaka_type_at handler: read `file` from disk and infer the type at `line`
+-- medaka_explain handler: read `file` from disk and infer the type at `line`
 -- plus either `col` (UTF-16) or `symbol` (#849 — resolved to a column by
 -- searching the line's own text, so a caller never has to count characters).
 -- `symbol` matching MORE than one identifier on the line reports each match
@@ -968,49 +1187,49 @@ medakaTypeAtSchema = jObject [
 -- text this used to return with no further recourse.  A missing file or bad
 -- arguments ⇒ an isError result (the arguments were malformed, not the
 -- call).
-runTypeAtTool : String -> String -> String -> Json -> <IO> ToolReply
-runTypeAtTool runtimeSrc coreSrc stdlibDir args = match (
+typeAt : String -> String -> String -> Json -> <IO> TypeAt
+typeAt runtimeSrc coreSrc stdlibDir args = match (
   fieldStr "file" args,
   fieldInt "line" args,
 )
   (Some path, Some line) => match readFile path
-    Err e => cannotReadFile "medaka_type_at" path e
+    Err e => TypeRefused (cannotReadFile "medaka_explain" path e)
     Ok src => match (fieldInt "col" args, fieldSymbol args)
       (Some _, Some _) =>
-        toolArgError
-          "medaka_type_at: provide exactly one of 'col' (integer) or 'symbol' (string), not both"
+        TypeRefused
+          (toolArgError
+            "medaka_explain: provide exactly one of 'col' (integer) or 'symbol' (string), not both")
       (None, None) =>
-        toolArgError
-          "medaka_type_at: missing argument — provide 'col' (integer) or 'symbol' (string)"
+        TypeRefused
+          (toolArgError
+            "medaka_explain: missing argument — provide 'col' (integer) or 'symbol' (string)")
       (Some col, None) =>
         typeAtOneCol runtimeSrc coreSrc stdlibDir path src line col
       (None, Some symbol) =>
         let index = indexSource src
         match lineTextAtIndexed index src line
           None =>
-            succeeded
-              (PlainText
-                (stringConcat [
-                  "medaka_type_at: line ",
-                  intToString line,
-                  " does not exist in '",
-                  path,
-                  "'",
-                ]))
+            NoNameThere
+              (stringConcat [
+                "medaka_explain: line ",
+                intToString (line + 1),
+                " does not exist in '",
+                path,
+                "'",
+              ])
           Some _ => match symbolColumns src line symbol
             [] =>
-              succeeded
-                (PlainText
-                  (stringConcat [
-                    "no identifier named '",
-                    symbol,
-                    "' on line ",
-                    intToString line,
-                    " of '",
-                    path,
-                    "' — identifiers on this line: ",
-                    describeIdentifiers (identifiersOnLine src line),
-                  ]))
+              NoNameThere
+                (stringConcat [
+                  "no identifier named '",
+                  symbol,
+                  "' on line ",
+                  intToString (line + 1),
+                  " of '",
+                  path,
+                  "' — identifiers on this line: ",
+                  describeIdentifiers (identifiersOnLine src line),
+                ])
             [col] => typeAtOneCol runtimeSrc coreSrc stdlibDir path src line col
             cols =>
               typeAtManyCols
@@ -1024,8 +1243,9 @@ runTypeAtTool runtimeSrc coreSrc stdlibDir args = match (
                 symbol
                 cols
   _ =>
-    toolArgError
-      "medaka_type_at: missing or invalid argument — require 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string)"
+    TypeRefused
+      (toolArgError
+        "medaka_explain: missing or invalid argument — require 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string)")
 
 -- Resolve one (line, col) via the existing stateless hover harness
 -- (tools.lsp.typeAtPoint).  A miss is enriched with the identifiers actually
@@ -1038,23 +1258,23 @@ typeAtOneCol : String ->
   String ->
   Int ->
   Int ->
-  <IO> ToolReply
+  <IO> TypeAt
 typeAtOneCol runtimeSrc coreSrc stdlibDir path src line col =
   match typeAtPoint runtimeSrc coreSrc stdlibDir path src line col
-    Some ty => succeeded (PlainText ty)
-    None => succeeded (PlainText (typeAtMissNote src line col))
+    Some ty => TypeIs ty
+    None => NoNameThere (typeAtMissNote src line col)
 
 typeAtMissNote : String -> Int -> Int -> String
 typeAtMissNote src line col = match lineTextAt src line
   None => stringConcat [
     "no symbol at line ",
-    intToString line,
+    intToString (line + 1),
     " col ",
     intToString col,
   ]
   Some _ => stringConcat [
     "no symbol at line ",
-    intToString line,
+    intToString (line + 1),
     " col ",
     intToString col,
     " — identifiers on this line: ",
@@ -1073,14 +1293,14 @@ typeAtManyCols : SourceIndex ->
   Int ->
   String ->
   List Int ->
-  <IO> ToolReply
+  <IO> TypeAt
 typeAtManyCols index runtimeSrc coreSrc stdlibDir path src line symbol cols =
   let header = stringConcat
     [
       "'",
       symbol,
       "' is ambiguous on line ",
-      intToString line,
+      intToString (line + 1),
       " — ",
       intToString (length cols),
       " matches:",
@@ -1089,21 +1309,49 @@ typeAtManyCols index runtimeSrc coreSrc stdlibDir path src line symbol cols =
   let answers =
     typeAtPointsWithIndex index runtimeSrc coreSrc stdlibDir path src line cols
   let bodies = zipWith typeAtColLine cols answers
-  succeeded (PlainText (joinWith "\n" (header :: bodies)))
+  TypeIs (joinWith "\n" (header :: bodies))
 
 typeAtColLine : Int -> Option String -> String
 typeAtColLine col (Some ty) = stringConcat ["  col ", intToString col, ": ", ty]
 typeAtColLine col None = stringConcat ["  col ", intToString col, ": no symbol"]
 
--- ── medaka_explain_dispatch tool ──────────────────────────────────────────────
+-- ── medaka_explain tool: dispatch ──────────────────────────────────────────────
 
-runExplainDispatchTool : String -> String -> String -> Json -> <IO> ToolReply
-runExplainDispatchTool runtimeSrc coreSrc stdlibDir args =
-  match explainReply runtimeSrc coreSrc stdlibDir args
-    Ok (text, doc) => succeeded (Worded text doc)
-    Err message => toolArgError message
+-- medaka_explain: the type of the name at a place, and the dispatch there when the
+-- typechecker recorded one.
+runExplainTool : String -> String -> String -> Json -> <IO> ToolReply
+runExplainTool runtimeSrc coreSrc stdlibDir args =
+  match typeAt runtimeSrc coreSrc stdlibDir args
+    TypeRefused reply => reply
+    found =>
+      let dispatch = match explainReply runtimeSrc coreSrc stdlibDir args
+        Ok (text, doc) if saysDispatch doc => Some (text, doc)
+        _ => None
+      match (found, dispatch)
+        (TypeIs ty, Some (text, doc)) =>
+          succeeded
+            (Worded
+              "\{ty}\n\{text}"
+              (jObject [("type", JString ty), ("dispatch", doc)]))
+        (TypeIs ty, None) => succeeded (PlainText ty)
+        (NoNameThere _, Some (text, doc)) =>
+          succeeded (Worded text (jObject [("dispatch", doc)]))
+        (NoNameThere why, None) => succeeded (PlainText why)
+        (TypeRefused reply, _) => reply
 
--- ── medaka_symbols tool ───────────────────────────────────────────────────────
+-- What the type lookup found at a place.  [NoNameThere] says what names the line
+-- has: an operator or a literal is such a place, and may have a dispatch all the same.
+data TypeAt = TypeIs String | NoNameThere String | TypeRefused ToolReply
+
+saysDispatch : Json -> Bool
+saysDispatch doc =
+  let dispatches d = get "answer" d == Some (JString "dispatches")
+  dispatches doc
+    || any
+      (place => option False dispatches (get "result" place))
+      (option [] toList (andThen (get "matches" doc) asArray))
+
+-- ── medaka_find tool: outline ───────────────────────────────────────────────────────
 
 reasonName : InvalidReason -> String
 reasonName InvalidDeclaration = "invalidDeclaration"
@@ -1176,12 +1424,8 @@ symbolsResult path src revision syntax =
     ("diagnostics", jArray diagnostics),
   ]
   match symbolsFromRecovered revision syntax
-    Err _ => toolArgError "medaka_symbols: snapshot mismatch"
+    Err _ => toolArgError "medaka_find: snapshot mismatch"
     Ok symbols => succeeded (Outline symbols parse)
-
-runSymbolsTool : String -> String -> String -> Json -> <IO> ToolReply
-runSymbolsTool _runtimeSrc _coreSrc stdlibDir args =
-  runSymbolsCached (Ref (emptyMcpSyntaxState ())) stdlibDir args
 
 runSymbolsCached : Ref McpSyntaxState -> String -> Json -> <IO> ToolReply
 runSymbolsCached state stdlibDir args =
@@ -1195,39 +1439,14 @@ outlineFile : Ref McpSyntaxState -> Json -> <IO> ToolReply
 outlineFile state args = match fieldStr "file" args
   None =>
     toolArgError
-      "medaka_symbols: missing or invalid argument — require 'file' (string), or 'query' (string) to search the project"
+      "medaka_find: missing or invalid argument — require 'file' (string), or 'query' (string) to search the project"
   Some path => match readFile path
-    Err e => cannotReadFile "medaka_symbols" path e
+    Err e => cannotReadFile "medaka_find" path e
     Ok src =>
       let (revision, prepared) = mcpPrepared state path src
       symbolsResult path src revision prepared
 
--- ── medaka_fmt tool ───────────────────────────────────────────────────────────
-
--- inputSchema: one of `file`, `paths` or `source`; optional `check`.
-medakaFmtSchema : Json
-medakaFmtSchema =
-  objectSchema
-    [
-      property "file" "string" "One .mdk file to format in place.",
-      (
-        "paths",
-        jObject [
-          ("type", JString "array"),
-          ("items", jObject [("type", JString "string")]),
-          ("description", JString "Several .mdk files to format in place."),
-        ],
-      ),
-      property
-        "source"
-        "string"
-        "Source text instead of a file; the formatted text is returned.",
-      property
-        "check"
-        "boolean"
-        "Write nothing; only say what is not formatted.",
-    ]
-    []
+-- ── medaka_check tool: `fix` ───────────────────────────────────────────────────────────
 
 -- Boolean field accessor with a default: absent key or a non-boolean JSON
 -- value both fall back to `dflt` (an argument-shape error, not a crash — the
@@ -1236,17 +1455,6 @@ fieldBoolOr : String -> Bool -> Json -> Bool
 fieldBoolOr key dflt j = match get key j
   Some (JBool b) => b
   _ => dflt
-
--- Format (or format-check) source text given in the call.  The source is lexed
--- once and `formatSourceChecked` both checks it and formats it, so a source that
--- does not parse is an error result with the place, never a silent no-op.
-fmtResult : Bool -> String -> ToolReply
-fmtResult check src = match fmtOutcome src
-  Err why => toolArgError "medaka_fmt: source \{why}"
-  Ok formatted => succeeded (if check then
-    FormatVerdict (formatted == src)
-  else
-    PlainText formatted)
 
 -- The formatted text, or why there is none: the source does not parse.
 fmtOutcome : String -> Result String String
@@ -1264,7 +1472,11 @@ fmtOutcome src = match tokenizeWithOffsetPairs src
 
 -- What became of one file.  [Reformatted] counts the runs of lines that changed,
 -- and is a file that was written, or under `check` one that would be.
-data Formatting = Reformatted Int | Formatted | Unformattable String
+data Formatting =
+  | Reformatted Int
+  | Formatted
+  | Unparsed String
+  | Unformattable String
 
 -- Formats the file at [path] where it is, as `medaka fmt --write` does: a
 -- byte-pinned file and formatted text that does not parse are left as they are.
@@ -1272,7 +1484,7 @@ formatFile : Bool -> String -> <IO> Formatting
 formatFile check path = match readFile path
   Err e => Unformattable "cannot be read: \{hostTextAt path e}"
   Ok src => match fmtOutcome src
-    Err why => Unformattable why
+    Err why => Unparsed why
     Ok formatted if formatted == src => Formatted
     Ok formatted =>
       let runs = length (lineEdits src formatted)
@@ -1295,6 +1507,7 @@ formattingJson (path, outcome) =
       :: (match outcome
         Reformatted runs => [("changed", JBool True), ("runs", JInt runs)]
         Formatted => [("changed", JBool False)]
+        Unparsed why => [("failed", JString why)]
         Unformattable why => [("failed", JString why)]))
 
 -- One line for each file that was not formatted already.
@@ -1308,11 +1521,14 @@ formattingLine check (path, outcome) = match outcome
         "formatted, \{counted runs "place"} changed"
     ["\{path}: \{said}"]
   Formatted => []
+  Unparsed _ =>
+    if check then [] else ["\{path}: not formatted, it does not parse"]
   Unformattable why => ["\{path}: FAILED, it \{why}"]
 
 -- Formats [paths] where they are, or under [check] says which are not formatted.
 -- A file that could not be formatted makes the result an error, and the others
--- are formatted all the same.
+-- are formatted all the same.  A file that does not parse is not such a file: the
+-- check that follows reports it, with the place.
 fmtFiles : Bool -> List String -> <IO> ToolReply
 fmtFiles check paths =
   let outcomes = map (path => (path, formatFile check path)) paths
@@ -1322,7 +1538,11 @@ fmtFiles check paths =
   let hasFailed (_, outcome) = match outcome
     Unformattable _ => True
     _ => False
-  let total = length outcomes
+  let isUnparsed (_, outcome) = match outcome
+    Unparsed _ => True
+    _ => False
+  let unparsed = count isUnparsed outcomes
+  let total = length outcomes - unparsed
   let clean = count isClean outcomes
   let failures = count hasFailed outcomes
   let changed = total - clean - failures
@@ -1331,7 +1551,7 @@ fmtFiles check paths =
       if changed + failures == 0 then
         "Formatted already: \{counted total "file"}. Nothing was written."
       else
-        "\{counted changed "file"} of \{intToString total} not formatted. Nothing was written; call again without `check` to format."
+        "\{counted changed "file"} of \{intToString total} not formatted. Nothing was written; call again with `fix` to format."
     else if changed + failures == 0 then
       "Formatted already: \{counted total "file"}. Nothing needed writing."
     else
@@ -1343,9 +1563,11 @@ fmtFiles check paths =
       Worded
         (joinWith
           "\n"
-          (headline :: failed ++ flatMap (formattingLine check) outcomes))
+          ((if total == 0 then [] else [headline])
+            ++ failed
+            ++ flatMap (formattingLine check) outcomes))
         (jObject [
-          ("clean", JBool (changed + failures == 0)),
+          ("clean", JBool (changed + failures + unparsed == 0)),
           ("written", JBool (not check && changed > 0)),
           ("files", jArray (map formattingJson outcomes)),
         ]),
@@ -1353,83 +1575,7 @@ fmtFiles check paths =
     notices = [],
   }
 
--- medaka_fmt handler.  A file is formatted where it is; `check` writes nothing;
--- `source` gets its formatted text back.
-runFmtTool : String -> String -> String -> Json -> <IO> ToolReply
-runFmtTool _runtimeSrc _coreSrc _stdlibDir args =
-  let check = fieldBoolOr "check" False args
-  match (fieldStr "file" args, get "paths" args, fieldStr "source" args)
-    _ if isSome (get "edits" args) =>
-      toolArgError
-        "medaka_fmt: there is no 'edits' any more: the tool formats the file where it is, and `check` only reports"
-    (Some path, None, None) => fmtFiles check [path]
-    (None, Some _, None) => match pathsArg args
-      None | Some [] =>
-        toolArgError "medaka_fmt: 'paths' is a non-empty array of strings"
-      Some paths => fmtFiles check (distinctFiles paths)
-    (None, None, Some src) => fmtResult check src
-    (None, None, None) =>
-      toolArgError
-        "medaka_fmt: missing argument — provide exactly one of 'file', 'paths' or 'source'"
-    _ =>
-      toolArgError
-        "medaka_fmt: provide exactly one of 'file', 'paths' or 'source'"
-
--- ── medaka_lint tool ──────────────────────────────────────────────────────────
-
--- inputSchema: `paths` (array of file path strings, required) plus the
--- lint CLI's rule-name-list flags as comma-separated strings — `deny`/`only`/
--- `disable` (mirrors --deny/--only/--disable). Report-only (#249): no `--fix`
--- equivalent — a suggesting rule must prove its fix compiles (TOOLING.md /
--- #56) and report-only sidesteps that for v1.
-medakaLintSchema : Json
-medakaLintSchema = jObject [
-  ("type", JString "object"),
-  (
-    "properties",
-    jObject [
-      (
-        "paths",
-        jObject [
-          ("type", JString "array"),
-          ("items", jObject [("type", JString "string")]),
-          ("description", JString "The .mdk files."),
-        ],
-      ),
-      (
-        "deny",
-        jObject [
-          ("type", JString "string"),
-          (
-            "description",
-            JString "Rule names, by comma, to report as errors.",
-          ),
-        ],
-      ),
-      (
-        "only",
-        jObject [
-          ("type", JString "string"),
-          (
-            "description",
-            JString "Rule names, by comma, to report alone.",
-          ),
-        ],
-      ),
-      (
-        "disable",
-        jObject [
-          ("type", JString "string"),
-          (
-            "description",
-            JString "Rule names, by comma, to leave out.",
-          ),
-        ],
-      ),
-    ],
-  ),
-  ("required", jArray [JString "paths"]),
-]
+-- ── medaka_check tool: `lint` ──────────────────────────────────────────────────────────
 
 -- `paths` -> `List String`, or `None` if missing, not a JSON array, or
 -- containing any non-string element — a malformed `paths` is reported as an
@@ -1512,7 +1658,7 @@ projectMcpFindings idx disable only deny quads =
   let suppressed = applySuppressionsMulti (map quadToSrc quads) raw
   applyFindingDeny deny suppressed
 
--- medaka_lint handler: run the lint pipeline (all rules, inline
+-- The handler of `lint`: run the lint pipeline (all rules, inline
 -- `-- lint-disable-*` suppression, then the `disable`/`only`/`deny` filters)
 -- over every path in `paths` and return the SAME `{"files":[...]}` envelope
 -- `medaka_check`/`medaka lint --json` emit (via `cjAllToJson`) — one schema
@@ -1529,9 +1675,9 @@ runLintTool : String -> String -> String -> Json -> <IO> ToolReply
 runLintTool _runtimeSrc _coreSrc _stdlibDir args = match pathsArg args
   None =>
     toolArgError
-      "medaka_lint: missing or invalid argument — require 'paths' (array of strings)"
+      "medaka_check: missing or invalid argument — require 'paths' (array of strings)"
   Some paths => match firstUnreadable paths
-    Some (path, e) => cannotReadFile "medaka_lint" path e
+    Some (path, e) => cannotReadFile "medaka_check" path e
     None => lintReadable paths args
 
 -- The first of [paths] that is not a readable file. The lint pipeline takes one
@@ -2185,7 +2331,7 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DUse false (UseGroup ("tools" "lsp_diagnostics") ((mem "diagnosticJsonOr" false))))
 (DUse false (UseGroup ("driver" "parse_diag_adapter") ((mem "parseDiagnosticToDiag" false))))
 (DUse false (UseGroup ("frontend" "recovery_result") ((mem "SourceExtent" true) (mem "InvalidReason" true) (mem "RecoveryStop" true) (mem "RecoveryCompleteness" true) (mem "invalidExtent" false) (mem "invalidReason" false) (mem "invalidRegions" false) (mem "recoveredDiagnostics" false) (mem "recoveredCompleteness" false))))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "render" false) (mem "parse" false) (mem "get" false) (mem "asString" false) (mem "asInt" false) (mem "asArray" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "render" false) (mem "parse" false) (mem "get" false) (mem "asString" false) (mem "asInt" false) (mem "asArray" false) (mem "asObject" false))))
 (DUse false (UseAlias ("hash_map") "H"))
 (DUse false (UseGroup ("list") ((mem "unique" false))))
 (DUse false (UseGroup ("string") ((mem "stripCR" false) (mem "stripPrefix" false) (mem "byteLength" false))))
@@ -2196,11 +2342,11 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DUse false (UseGroup ("tools" "change_check") ((mem "Toolchain" true))))
 (DUse false (UseGroup ("tools" "mcp_edits") ((mem "previewDescription" false) (mem "previewReply" false) (mem "previewSchema" false) (mem "renameDescription" false) (mem "renameReply" false) (mem "renameSchema" false))))
 (DUse false (UseGroup ("tools" "text_edits") ((mem "lineEdits" false))))
-(DUse false (UseGroup ("tools" "mcp_schema") ((mem "objectSchema" false) (mem "property" false))))
-(DUse false (UseGroup ("tools" "mcp_summary") ((mem "counted" false))))
-(DUse false (UseGroup ("tools" "mcp_navigation") ((mem "asksForSearch" false) (mem "definitionReply" false) (mem "definitionSchema" false) (mem "identifiersOnLine" false) (mem "implementationsReply" false) (mem "implementationsSchema" false) (mem "referencesReply" false) (mem "referencesSchema" false) (mem "searchReply" false) (mem "symbolsSchema" false))))
+(DUse false (UseGroup ("tools" "mcp_summary") ((mem "counted" false) (mem "diagnosticsSummary" false))))
+(DUse false (UseGroup ("tools" "mcp_changed") ((mem "Changed" true) (mem "changedFiles" false) (mem "checkWithDependents" false))))
+(DUse false (UseGroup ("tools" "mcp_navigation") ((mem "asksForSearch" false) (mem "definitionReply" false) (mem "findSchema" false) (mem "identifiersOnLine" false) (mem "implementationsReply" false) (mem "referencesReply" false) (mem "searchReply" false))))
 (DUse false (UseGroup ("tools" "mcp_identity") ((mem "identityKey" false) (mem "identityRequested" false) (mem "workerIdentity" false))))
-(DUse false (UseGroup ("tools" "mcp_reply") ((mem "ReplyBody" true) (mem "ReplyStyle" true) (mem "ToolReply" true) (mem "replyStyle" false) (mem "toolResult" false))))
+(DUse false (UseGroup ("tools" "mcp_reply") ((mem "ReplyBody" true) (mem "ReplyStyle" true) (mem "ToolReply" true) (mem "replyStyle" false) (mem "structuredParts" false) (mem "toolResult" false))))
 (DUse false (UseGroup ("tools" "mcp_telemetry") ((mem "TraceContext" true) (mem "TraceSettings" true) (mem "beginCall" false) (mem "finishCall" false) (mem "recordProtocol" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "sourcePositionToOffset" false) (mem "offsetToUtf16Position" false) (mem "clampSourcePositionToOffset" false) (mem "sourceEndUtf16Position" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "checkJsonText" false) (mem "checkJsonFile" false) (mem "CheckFiles" true) (mem "ppCheckJson" false) (mem "cjAllToJson" false) (mem "cjFileEntry" false) (mem "parseErrDiag" false) (mem "diagIsError" false) (mem "Diag" true))))
@@ -2261,23 +2407,29 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DTypeSig false "initializeResultFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Json"))))
 (DFunDef false "initializeResultFor" ((PVar "protocolVersion") (PVar "serverVersion")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "protocolVersion")) (EApp (EVar "JString") (EVar "protocolVersion"))) (ETuple (ELit (LString "capabilities")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "tools")) (EApp (EVar "jObject") (EListLit)))))) (ETuple (ELit (LString "serverInfo")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (ELit (LString "medaka")))) (ETuple (ELit (LString "version")) (EApp (EVar "JString") (EVar "serverVersion")))))) (ETuple (ELit (LString "instructions")) (EApp (EVar "JString") (EVar "serverInstructions"))))))
 (DTypeSig true "serverInstructions" (TyCon "String"))
-(DFunDef false "serverInstructions" () (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EListLit (ELit (LString "The Medaka compiler, as tools, for work on `.mdk` files.")) (ELit (LString "medaka_check checks several files in one process, which is much faster than a shell loop of `medaka check`.")) (ELit (LString "medaka_references and medaka_definition take a `name` and answer by binder with the source line of each use: right where grep is not, under shadowing and for names several modules declare.")) (ELit (LString "medaka_rename renames in the whole project and writes the files, checked; medaka_fmt formats files in place.")) (ELit (LString "medaka_explain_dispatch says which `impl` a call uses and why.")) (ELit (LString "Answers are text; a line:col in them is zero-based.")))))
+(DFunDef false "serverInstructions" () (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EListLit (ELit (LString "The Medaka compiler, as tools, for work on `.mdk` files.")) (ELit (LString "After an edit, call medaka_check with no argument: it checks the files that changed and every file that depends on them in one process, which is much faster than a shell loop of `medaka check`; `fix` formats them too.")) (ELit (LString "medaka_find takes a `name` and answers by binder, with the source line of each use: right where grep is not, under shadowing and for names several modules declare.")) (ELit (LString "medaka_rename renames in the whole project and writes the files, checked.")) (ELit (LString "medaka_explain gives the type at a place, and which `impl` a call there uses and why.")) (ELit (LString "Answers are text. A place in them is `path:line:col`, as `medaka check` prints it: the line from 1, the column from 0.")))))
 (DTypeSig false "toolsListResult" (TyCon "Json"))
 (DFunDef false "toolsListResult" () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "tools")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "toolDescriptor")) (EVar "mcpTools")))))))
 (DData Private "McpTool" () ((variant "McpTool" (ConPos (TyCon "String") (TyCon "String") (TyCon "Json") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply"))))))))) ())
 (DTypeSig false "mcpTools" (TyApp (TyCon "List") (TyCon "McpTool")))
-(DFunDef false "mcpTools" () (EListLit (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_check"))) (ELit (LString "Type-check Medaka: diagnostics with codes, places (0-based, UTF-16) and `fix` edits. Use it instead of `medaka check`, and instead of a shell loop over files: `paths` checks them in one process. Give one of `file`, `paths` or `source`. Files that import the checked one are not checked; `medaka_preview_edit` does that."))) (EVar "medakaCheckSchema")) (EVar "runCheckTool")) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_type_at"))) (ELit (LString "The type of the name at a position, as `name : type`. Give `file`, `line`, and `col` or `symbol`."))) (EVar "medakaTypeAtSchema")) (EVar "runTypeAtTool")) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_explain_dispatch"))) (EVar "explainDescription")) (EVar "explainSchema")) (EVar "runExplainDispatchTool")) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_symbols"))) (ELit (LString "With `file`: its outline, even when it has errors. With `query`: finds declarations by name in the whole project, or the library, with signature, location and a `handle` that other tools take. Use it instead of grepping for a declaration."))) (EVar "symbolsSchema")) (EVar "runSymbolsTool")) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_definition"))) (ELit (LString "Where a name is defined, in the project, its dependencies or the standard library, with the line. By binder, not by spelling. Give a `name`; or `file`, `line`, and `col` or `symbol`. Several candidates are all returned, each with the `name` that means it alone."))) (EVar "definitionSchema")) (EApp (EApp (EVar "stateless") (EVar "DefinitionAnswer")) (EVar "definitionReply"))) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_references"))) (ELit (LString "Every use of a name in the project, by binder, each with its source line: right under shadowing, aliases and equal names, where grep is not. Give a `name`; or `file`, `line`, and `col` or `symbol`. An answer that may lack something says INCOMPLETE and what."))) (EVar "referencesSchema")) (EApp (EApp (EVar "stateless") (EVar "ReferencesAnswer")) (EVar "referencesReply"))) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_implementations"))) (ELit (LString "The `impl`s of an interface, a type or one interface method, derived and library ones included. Give a `name` or a position."))) (EVar "implementationsSchema")) (EApp (EApp (EVar "stateless") (EVar "ImplementationsAnswer")) (EVar "implementationsReply"))) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_preview_edit"))) (EVar "previewDescription")) (EVar "previewSchema")) (EApp (EVar "proposing") (EVar "previewReply"))) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_rename"))) (EVar "renameDescription")) (EVar "renameSchema")) (EApp (EVar "proposing") (EVar "renameReply"))) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_fmt"))) (ELit (LString "Format Medaka files where they are, as `medaka fmt --write` does. Give `file`, `paths` or `source`."))) (EVar "medakaFmtSchema")) (EVar "runFmtTool")) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_lint"))) (ELit (LString "Style findings for `paths`, in the form of `medaka_check`'s diagnostics."))) (EVar "medakaLintSchema")) (EVar "runLintTool")) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_test"))) (EVar "mcpTestDescription")) (EVar "medakaTestSchema")) (EVar "runTestTool"))))
+(DFunDef false "mcpTools" () (EListLit (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_check"))) (ELit (LString "Type-check Medaka: diagnostics as `path:line:col`, with codes and help. With no argument it checks your change: the .mdk files that differ from the last commit and every file of their project that depends on them, in one process, and it names the tests that reach them. Call it after an edit, instead of `medaka check` in a shell loop. Or give `paths` or `source`."))) (EVar "medakaCheckSchema")) (EApp (EVar "proposing") (EVar "runCheckTool"))) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_find"))) (ELit (LString "Find by meaning, not by spelling. `name`: where it is declared and every use of it in the project, each with its source line: right under shadowing, aliases and equal names, where grep is not. `what` narrows that to the definition or to `impl`s. `query`: declarations by a part of their name. `file` alone: its outline."))) (EVar "findSchema")) (EVar "runFindTool")) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_explain"))) (EVar "explainDescription")) (EVar "explainSchema")) (EVar "runExplainTool")) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_rename"))) (EVar "renameDescription")) (EVar "renameSchema")) (EApp (EVar "proposing") (EVar "renameReply"))) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_preview_edit"))) (EVar "previewDescription")) (EVar "previewSchema")) (EApp (EVar "proposing") (EVar "previewReply"))) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_test"))) (EVar "mcpTestDescription")) (EVar "medakaTestSchema")) (EVar "runTestTool"))))
+(DTypeSig false "renamedTools" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
+(DFunDef false "renamedTools" () (EListLit (ETuple (ELit (LString "medaka_symbols")) (ELit (LString "medaka_find, with `query` or `file`"))) (ETuple (ELit (LString "medaka_definition")) (ELit (LString "medaka_find, with `what: \"definition\"`"))) (ETuple (ELit (LString "medaka_references")) (ELit (LString "medaka_find"))) (ETuple (ELit (LString "medaka_implementations")) (ELit (LString "medaka_find, with `what: \"impls\"`"))) (ETuple (ELit (LString "medaka_type_at")) (ELit (LString "medaka_explain"))) (ETuple (ELit (LString "medaka_explain_dispatch")) (ELit (LString "medaka_explain"))) (ETuple (ELit (LString "medaka_fmt")) (ELit (LString "medaka_check, with `fix`"))) (ETuple (ELit (LString "medaka_lint")) (ELit (LString "medaka_check, with `lint`")))))
 (DTypeSig false "toolDescriptor" (TyFun (TyCon "McpTool") (TyCon "Json")))
 (DFunDef false "toolDescriptor" ((PCon "McpTool" (PVar "name") (PVar "desc") (PVar "schema") PWild)) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EVar "name"))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (EVar "desc"))) (ETuple (ELit (LString "inputSchema")) (EVar "schema")))))
-(DTypeSig false "stateless" (TyFun (TyFun (TyCon "Json") (TyCon "ReplyBody")) (TyFun (TyFun (TyCon "Session") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")))))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply")))))))))
-(DFunDef false "stateless" ((PVar "body") (PVar "reply") (PVar "_runtimeSrc") (PVar "_coreSrc") (PVar "stdlibDir") (PVar "args")) (EApp (EApp (EVar "navigated") (EVar "body")) (EApp (EApp (EApp (EVar "reply") (EApp (EVar "newSession") (ELit LUnit))) (EVar "stdlibDir")) (EVar "args"))))
 (DTypeSig false "navigated" (TyFun (TyFun (TyCon "Json") (TyCon "ReplyBody")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")) (TyCon "ToolReply"))))
 (DFunDef false "navigated" ((PVar "body") (PCon "Ok" (PVar "json"))) (EApp (EVar "succeeded") (EApp (EVar "body") (EVar "json"))))
 (DFunDef false "navigated" (PWild (PCon "Err" (PVar "message"))) (EApp (EVar "toolArgError") (EVar "message")))
 (DTypeSig false "proposing" (TyFun (TyFun (TyCon "Session") (TyFun (TyCon "Toolchain") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply"))))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply"))))))))
 (DFunDef false "proposing" ((PVar "reply") (PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "args")) (EApp (EApp (EApp (EVar "reply") (EApp (EVar "newSession") (ELit LUnit))) (ERecordCreate "Toolchain" ((fa "tcStdlibDir" (EVar "stdlibDir")) (fa "tcRuntimeSrc" (EVar "runtimeSrc")) (fa "tcCoreSrc" (EVar "coreSrc"))))) (EVar "args")))
 (DTypeSig false "callTool" (TyFun (TyApp (TyCon "Ref") (TyCon "McpSyntaxState")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "ToolReply"))))))))))
-(DFunDef false "callTool" ((PVar "state") (PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "name") (PVar "args")) (EBlock (DoLet false false (PVar "toolchain") (ERecordCreate "Toolchain" ((fa "tcStdlibDir" (EVar "stdlibDir")) (fa "tcRuntimeSrc" (EVar "runtimeSrc")) (fa "tcCoreSrc" (EVar "coreSrc"))))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PCon "McpTool" PWild PWild PWild (PVar "handler"))) (EBlock (DoLet false false (PCon "McpSyntaxState" PWild PWild PWild (PVar "session")) (EUnOp "!" (EVar "state"))) (DoExpr (EIf (EBinOp "==" (EVar "name") (ELit (LString "medaka_symbols"))) (EApp (EApp (EApp (EVar "runSymbolsCached") (EVar "state")) (EVar "stdlibDir")) (EVar "args")) (EIf (EBinOp "==" (EVar "name") (ELit (LString "medaka_definition"))) (EApp (EApp (EVar "navigated") (EVar "DefinitionAnswer")) (EApp (EApp (EApp (EVar "definitionReply") (EVar "session")) (EVar "stdlibDir")) (EVar "args"))) (EIf (EBinOp "==" (EVar "name") (ELit (LString "medaka_references"))) (EApp (EApp (EVar "navigated") (EVar "ReferencesAnswer")) (EApp (EApp (EApp (EVar "referencesReply") (EVar "session")) (EVar "stdlibDir")) (EVar "args"))) (EIf (EBinOp "==" (EVar "name") (ELit (LString "medaka_implementations"))) (EApp (EApp (EVar "navigated") (EVar "ImplementationsAnswer")) (EApp (EApp (EApp (EVar "implementationsReply") (EVar "session")) (EVar "stdlibDir")) (EVar "args"))) (EIf (EBinOp "==" (EVar "name") (ELit (LString "medaka_preview_edit"))) (EApp (EApp (EApp (EVar "previewReply") (EVar "session")) (EVar "toolchain")) (EVar "args")) (EIf (EBinOp "==" (EVar "name") (ELit (LString "medaka_rename"))) (EApp (EApp (EApp (EVar "renameReply") (EVar "session")) (EVar "toolchain")) (EVar "args")) (EApp (EApp (EApp (EApp (EVar "handler") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "args")))))))))))) (EApp (EApp (EVar "lookupTool") (EVar "name")) (EVar "mcpTools"))))))
+(DFunDef false "callTool" ((PVar "state") (PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "name") (PVar "given")) (EBlock (DoLet false false (PVar "toolchain") (ERecordCreate "Toolchain" ((fa "tcStdlibDir" (EVar "stdlibDir")) (fa "tcRuntimeSrc" (EVar "runtimeSrc")) (fa "tcCoreSrc" (EVar "coreSrc"))))) (DoLet false false (PCon "McpSyntaxState" PWild PWild PWild (PVar "session")) (EUnOp "!" (EVar "state"))) (DoLet false false (PVar "args") (EApp (EVar "lineFromZero") (EVar "given"))) (DoExpr (EMatch (EApp (EApp (EVar "lookupTool") (EVar "name")) (EVar "mcpTools")) (arm (PCon "Some" (PCon "McpTool" PWild PWild PWild (PVar "handler"))) () (EApp (EVar "Some") (EIf (EBinOp "==" (EVar "name") (ELit (LString "medaka_find"))) (EApp (EApp (EApp (EVar "findReply") (EVar "state")) (EVar "stdlibDir")) (EVar "args")) (EIf (EBinOp "==" (EVar "name") (ELit (LString "medaka_preview_edit"))) (EApp (EApp (EApp (EVar "previewReply") (EVar "session")) (EVar "toolchain")) (EVar "args")) (EIf (EBinOp "==" (EVar "name") (ELit (LString "medaka_rename"))) (EApp (EApp (EApp (EVar "renameReply") (EVar "session")) (EVar "toolchain")) (EVar "args")) (EIf (EBinOp "==" (EVar "name") (ELit (LString "medaka_check"))) (EApp (EApp (EApp (EVar "runCheckTool") (EVar "session")) (EVar "toolchain")) (EVar "args")) (EApp (EApp (EApp (EApp (EVar "handler") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "args")))))))) (arm (PCon "None") () (EApp (EApp (EVar "map") (ELam ((PVar "now")) (EApp (EVar "toolArgError") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " is "))) (EApp (EVar "$core.display") (EVar "now"))) (ELit (LString " in this server")))))) (EApp (EApp (EVar "lookup") (EVar "name")) (EVar "renamedTools"))))))))
+(DTypeSig false "lineFromZero" (TyFun (TyCon "Json") (TyCon "Json")))
+(DFunDef false "lineFromZero" ((PVar "args")) (EMatch (ETuple (EApp (EVar "asObject") (EVar "args")) (EApp (EApp (EVar "fieldInt") (ELit (LString "line"))) (EVar "args"))) (arm (PTuple (PCon "Some" (PVar "members")) (PCon "Some" (PVar "line"))) () (EApp (EVar "jObject") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "key") (PVar "value"))) (EIf (EBinOp "==" (EVar "key") (ELit (LString "line"))) (ETuple (EVar "key") (EApp (EVar "JInt") (EBinOp "-" (EVar "line") (ELit (LInt 1))))) (ETuple (EVar "key") (EVar "value"))))) (EApp (EVar "toList") (EVar "members"))))) (arm PWild () (EVar "args"))))
+(DTypeSig false "findReply" (TyFun (TyApp (TyCon "Ref") (TyCon "McpSyntaxState")) (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply"))))))
+(DFunDef false "findReply" ((PVar "state") (PVar "stdlibDir") (PVar "args")) (EBlock (DoLet false false (PCon "McpSyntaxState" PWild PWild PWild (PVar "session")) (EUnOp "!" (EVar "state"))) (DoLet false true (PVar "isGiven") (ELam ((PVar "key")) (EMatch (EApp (EApp (EVar "get") (EVar "key")) (EVar "args")) (arm (POr (PCon "None") (PCon "Some" (PCon "JNull")) (PCon "Some" (PCon "JString" (PLit (LString ""))))) () (EVar "False")) (arm (PCon "Some" PWild) () (EVar "True"))))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "any") (EVar "isGiven")) (EListLit (ELit (LString "name")) (ELit (LString "line")) (ELit (LString "handle"))))) (EIf (EBinOp "||" (EApp (EVar "isGiven") (ELit (LString "query"))) (EApp (EVar "isGiven") (ELit (LString "file")))) (EApp (EApp (EApp (EVar "runSymbolsCached") (EVar "state")) (EVar "stdlibDir")) (EVar "args")) (EApp (EVar "toolArgError") (ELit (LString "medaka_find: give a `name`, a `query`, or a `file` to outline")))) (EMatch (EApp (EApp (EVar "optionOr") (ELit (LString "uses"))) (EApp (EApp (EVar "fieldStr") (ELit (LString "what"))) (EVar "args"))) (arm (PLit (LString "uses")) () (EApp (EApp (EVar "navigated") (EVar "ReferencesAnswer")) (EApp (EApp (EApp (EVar "referencesReply") (EVar "session")) (EVar "stdlibDir")) (EVar "args")))) (arm (PLit (LString "definition")) () (EApp (EApp (EVar "navigated") (EVar "DefinitionAnswer")) (EApp (EApp (EApp (EVar "definitionReply") (EVar "session")) (EVar "stdlibDir")) (EVar "args")))) (arm (PLit (LString "impls")) () (EApp (EApp (EVar "navigated") (EVar "ImplementationsAnswer")) (EApp (EApp (EApp (EVar "implementationsReply") (EVar "session")) (EVar "stdlibDir")) (EVar "args")))) (arm (PVar "other") () (EApp (EVar "toolArgError") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka_find: `what` is \"uses\", \"definition\" or \"impls\", not \"")) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "\""))))))))))
+(DTypeSig false "runFindTool" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply")))))))
+(DFunDef false "runFindTool" ((PVar "_runtimeSrc") (PVar "_coreSrc") (PVar "stdlibDir") (PVar "args")) (EApp (EApp (EApp (EVar "findReply") (EApp (EVar "Ref") (EApp (EVar "emptyMcpSyntaxState") (ELit LUnit)))) (EVar "stdlibDir")) (EVar "args")))
 (DTypeSig false "lookupTool" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "McpTool")) (TyApp (TyCon "Option") (TyCon "McpTool")))))
 (DFunDef false "lookupTool" (PWild (PList)) (EVar "None"))
 (DFunDef false "lookupTool" ((PVar "name") (PCons (PVar "t") (PVar "ts"))) (EMatch (EVar "t") (arm (PCon "McpTool" (PVar "n") PWild PWild PWild) () (EIf (EBinOp "==" (EVar "n") (EVar "name")) (EApp (EVar "Some") (EVar "t")) (EApp (EApp (EVar "lookupTool") (EVar "name")) (EVar "ts"))))))
@@ -2288,7 +2440,7 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DTypeSig false "mcpPrepared" (TyFun (TyApp (TyCon "Ref") (TyCon "McpSyntaxState")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyCon "SourceRevision") (TyCon "PreparedSyntax")))))))
 (DFunDef false "mcpPrepared" ((PVar "state") (PVar "path") (PVar "src")) (EBlock (DoLet false false (PVar "uri") (EApp (EVar "uriOfPath") (EVar "path"))) (DoLet false false (PCon "McpSyntaxState" (PVar "cache") (PVar "entries") (PVar "next") (PVar "session")) (EUnOp "!" (EVar "state"))) (DoLet false false (PVar "found") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookup") (EVar "uri")) (EVar "entries"))) (ELam ((PVar "generation")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "lookupSyntax") (EApp (EApp (EVar "SnapshotId") (EVar "uri")) (EVar "generation"))) (EVar "None")) (EVar "defaultParseOptions")) (EVar "cache"))) (ELam ((PVar "prepared")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "snapshotSyntaxSource") (EVar "prepared"))) (ELam ((PVar "syntax")) (EIf (EBinOp "==" (EApp (EVar "syntaxSourceText") (EVar "syntax")) (EVar "src")) (EApp (EVar "Some") (ETuple (EVar "generation") (EVar "prepared"))) (EVar "None"))))))))) (DoExpr (EMatch (EVar "found") (arm (PCon "Some" (PTuple (PVar "generation") (PVar "prepared"))) () (ETuple (EApp (EApp (EApp (EApp (EVar "SourceRevision") (EVar "uri")) (EVar "None")) (EVar "generation")) (EVar "src")) (EVar "prepared"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "revision") (EApp (EApp (EApp (EApp (EVar "SourceRevision") (EVar "uri")) (EVar "None")) (EVar "next")) (EVar "src"))) (DoLet false false (PVar "prepared") (EApp (EVar "parseSnapshotSyntax") (EVar "revision"))) (DoLet false false (PVar "entries2") (EApp (EApp (EVar "take") (ELit (LInt 4))) (EBinOp "::" (ETuple (EVar "uri") (EVar "next")) (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "key") PWild)) (EBinOp "/=" (EVar "key") (EVar "uri")))) (EVar "entries"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "state")) (EApp (EApp (EApp (EApp (EVar "McpSyntaxState") (EApp (EApp (EApp (EVar "insertSyntax") (EVar "defaultParseOptions")) (EVar "prepared")) (EVar "cache"))) (EVar "entries2")) (EBinOp "+" (EVar "next") (ELit (LInt 1)))) (EVar "session")))) (DoExpr (ETuple (EVar "revision") (EVar "prepared")))))))))
 (DTypeSig false "medakaCheckSchema" (TyCon "Json"))
-(DFunDef false "medakaCheckSchema" () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "object")))) (ETuple (ELit (LString "properties")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "One .mdk file."))))))) (ETuple (ELit (LString "paths")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "array")))) (ETuple (ELit (LString "items")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string"))))))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "Several .mdk files, each with what it imports."))))))) (ETuple (ELit (LString "source")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "Source text instead of a file.")))))))))))))
+(DFunDef false "medakaCheckSchema" () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "object")))) (ETuple (ELit (LString "properties")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "One .mdk file."))))))) (ETuple (ELit (LString "paths")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "array")))) (ETuple (ELit (LString "items")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string"))))))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "Several .mdk files, each with what it imports."))))))) (ETuple (ELit (LString "dependents")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "boolean")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "With `file` or `paths`: also check the files that depend on them."))))))) (ETuple (ELit (LString "since")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "With no file: the commit to compare with. Default HEAD; `origin/main` checks a branch's whole change."))))))) (ETuple (ELit (LString "fix")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "boolean")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "Format the files in place first, as `medaka fmt --write` does."))))))) (ETuple (ELit (LString "lint")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "boolean")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "Add the style findings of `medaka lint` for the files."))))))) (ETuple (ELit (LString "limit")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "integer")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "The most files the checks of dependents may load. Default 5000."))))))) (ETuple (ELit (LString "source")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "Source text instead of a file.")))))))))))))
 (DTypeSig false "succeeded" (TyFun (TyCon "ReplyBody") (TyCon "ToolReply")))
 (DFunDef false "succeeded" ((PVar "body")) (ERecordCreate "ToolReply" ((fa "body" (EVar "body")) (fa "isError" (EVar "False")) (fa "notices" (EListLit)))))
 (DTypeSig false "failed" (TyFun (TyCon "ReplyBody") (TyCon "ToolReply")))
@@ -2297,10 +2449,30 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DFunDef false "toolArgError" ((PVar "msg")) (EApp (EVar "failed") (EApp (EVar "PlainText") (EVar "msg"))))
 (DTypeSig false "cannotReadFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ToolReply")))))
 (DFunDef false "cannotReadFile" ((PVar "tool") (PVar "path") (PVar "e")) (EApp (EVar "toolArgError") (EApp (EVar "stringConcat") (EListLit (EVar "tool") (ELit (LString ": cannot read file '")) (EVar "path") (ELit (LString "': ")) (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "e"))))))
-(DTypeSig false "runCheckTool" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply")))))))
-(DFunDef false "runCheckTool" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "args")) (EMatch (ETuple (EApp (EApp (EVar "fieldStr") (ELit (LString "file"))) (EVar "args")) (EApp (EApp (EVar "get") (ELit (LString "paths"))) (EVar "args")) (EApp (EApp (EVar "fieldStr") (ELit (LString "source"))) (EVar "args"))) (arm (PTuple (PCon "None") (PCon "None") (PCon "None")) () (EApp (EVar "toolArgError") (ELit (LString "medaka_check: missing argument — provide exactly one of 'file', 'paths' or 'source'")))) (arm (PTuple (PCon "Some" (PVar "path")) (PCon "None") (PCon "None")) () (EApp (EApp (EApp (EApp (EVar "checkPaths") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EListLit (EVar "path")))) (arm (PTuple (PCon "None") (PCon "Some" PWild) (PCon "None")) () (EMatch (EApp (EVar "pathsArg") (EVar "args")) (arm (POr (PCon "None") (PCon "Some" (PList))) () (EApp (EVar "toolArgError") (ELit (LString "medaka_check: 'paths' is a non-empty array of strings")))) (arm (PCon "Some" (PVar "paths")) () (EApp (EApp (EApp (EApp (EVar "checkPaths") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "paths"))))) (arm (PTuple (PCon "None") (PCon "None") (PCon "Some" (PVar "src"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "selectedProfile")) (EVar "None"))) (DoLet false false (PTuple (PVar "cj") PWild) (EApp (EApp (EApp (EApp (EVar "checkJsonText") (EVar "stdlibDir")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "src"))) (DoExpr (EApp (EVar "succeeded") (EApp (EVar "DiagnosticFiles") (EApp (EVar "ppCheckJson") (EVar "cj"))))))) (arm PWild () (EApp (EVar "toolArgError") (ELit (LString "medaka_check: provide exactly one of 'file', 'paths' or 'source'"))))))
-(DTypeSig false "checkPaths" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "ToolReply")))))))
-(DFunDef false "checkPaths" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "paths")) (EMatch (EApp (EVar "firstUnreadable") (EVar "paths")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "e"))) () (EApp (EApp (EApp (EVar "cannotReadFile") (ELit (LString "medaka_check"))) (EVar "path")) (EVar "e"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "notices") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "note") (ELam ((PVar "msg")) (EApp (EApp (EVar "$setRef") (EVar "notices")) (EBinOp "::" (EVar "msg") (EUnOp "!" (EVar "notices")))))) (DoLet false false (PVar "checked") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EVar "checkPath") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "note"))) (EApp (EVar "distinctFiles") (EVar "paths")))) (DoLet false false (PVar "body") (EMatch (EVar "checked") (arm (PList (PTuple (PVar "json") PWild)) () (EVar "json")) (arm PWild () (EApp (EVar "mergedFiles") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "checked")))))) (DoLet false false (PVar "unchecked") (EApp (EVar "hasManifestFault") (EVar "body"))) (DoExpr (EMatch (EBinOp "|>" (EApp (EVar "reverse") (EUnOp "!" (EVar "notices"))) (EVar "unique")) (arm (PList) () (ERecordCreate "ToolReply" ((fa "body" (EApp (EVar "DiagnosticFiles") (EVar "body"))) (fa "isError" (EVar "unchecked")) (fa "notices" (EListLit))))) (arm (PVar "messages") () (EBlock (DoLet false false (PVar "reason") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EVar "messages"))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (EApp (EVar "toolArgError") (EVar "reason")) (ERecordCreate "ToolReply" ((fa "body" (EApp (EVar "DiagnosticFiles") (EVar "body"))) (fa "isError" (EVar "unchecked")) (fa "notices" (EListLit (ETuple (ELit (LString "staleStdlibInterfaces")) (EApp (EVar "JString") (EVar "reason")))))))))))))))))
+(DTypeSig false "runCheckTool" (TyFun (TyCon "Session") (TyFun (TyCon "Toolchain") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply"))))))
+(DFunDef false "runCheckTool" ((PVar "session") (PVar "toolchain") (PVar "args")) (EMatch (ETuple (EApp (EApp (EVar "fieldStr") (ELit (LString "file"))) (EVar "args")) (EApp (EApp (EVar "get") (ELit (LString "paths"))) (EVar "args")) (EApp (EApp (EVar "fieldStr") (ELit (LString "source"))) (EVar "args"))) (arm (PTuple (PCon "None") (PCon "None") (PCon "None")) () (EMatch (EApp (EApp (EVar "changedFiles") (ELit (LString "."))) (EApp (EApp (EVar "optionOr") (ELit (LString "HEAD"))) (EApp (EApp (EVar "fieldStr") (ELit (LString "since"))) (EVar "args")))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "toolArgError") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka_check: no `paths` were given, and ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ". Pass `paths`."))))) (arm (PCon "Ok" (PList)) () (EApp (EVar "succeeded") (EApp (EVar "PlainText") (EBinOp "++" (EBinOp "++" (ELit (LString "Nothing to check: no .mdk file under the working directory differs from ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (ELit (LString "HEAD"))) (EApp (EApp (EVar "fieldStr") (ELit (LString "since"))) (EVar "args"))))) (ELit (LString ", and none is untracked. Pass `paths` to check files all the same.")))))) (arm (PCon "Ok" (PVar "files")) () (EApp (EApp (EApp (EApp (EApp (EVar "withStyle") (EVar "True")) (EVar "toolchain")) (EVar "args")) (EVar "files")) (ELam ((PLit LUnit)) (EApp (EApp (EApp (EApp (EApp (EVar "checkChanged") (EVar "session")) (EVar "toolchain")) (EVar "args")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Changed: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "take") (EVar "mostChangedNamed")) (EVar "files"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "andMore") (EBinOp "-" (EApp (EVar "length") (EVar "files")) (EVar "mostChangedNamed"))))) (ELit (LString ""))))) (EVar "files"))))))) (arm (PTuple (PCon "Some" (PVar "path")) (PCon "None") (PCon "None")) () (EApp (EApp (EApp (EApp (EVar "checkAsked") (EVar "session")) (EVar "toolchain")) (EVar "args")) (EListLit (EVar "path")))) (arm (PTuple (PCon "None") (PCon "Some" PWild) (PCon "None")) () (EMatch (EApp (EVar "pathsArg") (EVar "args")) (arm (POr (PCon "None") (PCon "Some" (PList))) () (EApp (EVar "toolArgError") (ELit (LString "medaka_check: 'paths' is a non-empty array of strings")))) (arm (PCon "Some" (PVar "paths")) () (EApp (EApp (EApp (EApp (EVar "checkAsked") (EVar "session")) (EVar "toolchain")) (EVar "args")) (EVar "paths"))))) (arm (PTuple (PCon "None") (PCon "None") (PCon "Some" PWild)) ((GBool (EApp (EApp (EVar "any") (ELam ((PVar "key")) (EApp (EApp (EApp (EVar "fieldBoolOr") (EVar "key")) (EVar "False")) (EVar "args")))) (EListLit (ELit (LString "fix")) (ELit (LString "lint")) (ELit (LString "dependents")))))) (EApp (EVar "toolArgError") (ELit (LString "medaka_check: `fix`, `lint` and `dependents` are for files; `source` is text, checked alone")))) (arm (PTuple (PCon "None") (PCon "None") (PCon "Some" (PVar "src"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "selectedProfile")) (EVar "None"))) (DoLet false false (PTuple (PVar "cj") PWild) (EApp (EApp (EApp (EApp (EVar "checkJsonText") (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (EFieldAccess (EVar "toolchain") "tcRuntimeSrc")) (EFieldAccess (EVar "toolchain") "tcCoreSrc")) (EVar "src"))) (DoExpr (EApp (EVar "succeeded") (EApp (EVar "DiagnosticFiles") (EApp (EVar "ppCheckJson") (EVar "cj"))))))) (arm PWild () (EApp (EVar "toolArgError") (ELit (LString "medaka_check: provide one of 'file', 'paths' or 'source', or none of them to check the files that changed"))))))
+(DTypeSig false "mostChangedNamed" (TyCon "Int"))
+(DFunDef false "mostChangedNamed" () (ELit (LInt 20)))
+(DTypeSig false "dependentsLimit" (TyCon "Int"))
+(DFunDef false "dependentsLimit" () (ELit (LInt 5000)))
+(DTypeSig true "checkChangedText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Bool")))))))))
+(DFunDef false "checkChangedText" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "since")) (EBlock (DoLet false false (PVar "reply") (EApp (EApp (EApp (EVar "runCheckTool") (EApp (EVar "newSession") (ELit LUnit))) (ERecordCreate "Toolchain" ((fa "tcStdlibDir" (EVar "stdlibDir")) (fa "tcRuntimeSrc" (EVar "runtimeSrc")) (fa "tcCoreSrc" (EVar "coreSrc"))))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "since")) (EApp (EVar "JString") (EVar "since"))))))) (DoLet false false (PTuple (PVar "text") (PVar "doc")) (EApp (EVar "structuredParts") (EFieldAccess (EVar "reply") "body"))) (DoLet false false (PVar "hasError") (EApp (EApp (EVar "any") (ELam ((PVar "file")) (EApp (EApp (EVar "any") (ELam ((PVar "d")) (EBinOp "==" (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "get") (ELit (LString "severity"))) (EVar "d"))) (EVar "asInt")) (EApp (EVar "Some") (ELit (LInt 1)))))) (EApp (EApp (EApp (EVar "option") (EListLit)) (EVar "toList")) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "get") (ELit (LString "diagnostics"))) (EVar "file"))) (EVar "asArray")))))) (EApp (EApp (EApp (EVar "option") (EListLit)) (EVar "toList")) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "andThen") (EVar "doc")) (EApp (EVar "get") (ELit (LString "files"))))) (EVar "asArray"))))) (DoExpr (EIf (EFieldAccess (EVar "reply") "isError") (EApp (EVar "Err") (EVar "text")) (EApp (EVar "Ok") (ETuple (EVar "text") (EVar "hasError")))))))
+(DTypeSig false "andMore" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "andMore" ((PVar "n")) (EIf (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString " and ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " more"))) (ELit (LString ""))))
+(DTypeSig false "checkAsked" (TyFun (TyCon "Session") (TyFun (TyCon "Toolchain") (TyFun (TyCon "Json") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "ToolReply")))))))
+(DFunDef false "checkAsked" ((PVar "session") (PVar "toolchain") (PVar "args") (PVar "paths")) (EMatch (EApp (EVar "firstUnreadable") (EVar "paths")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "e"))) () (EApp (EApp (EApp (EVar "cannotReadFile") (ELit (LString "medaka_check"))) (EVar "path")) (EVar "e"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "files") (EApp (EVar "distinctFiles") (EVar "paths"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "withStyle") (EVar "False")) (EVar "toolchain")) (EVar "args")) (EVar "files")) (ELam ((PLit LUnit)) (EIf (EApp (EApp (EApp (EVar "fieldBoolOr") (ELit (LString "dependents"))) (EVar "False")) (EVar "args")) (EApp (EApp (EApp (EApp (EApp (EVar "checkChanged") (EVar "session")) (EVar "toolchain")) (EVar "args")) (EListLit)) (EVar "files")) (EMatch (EApp (EApp (EVar "checkedAlone") (EVar "toolchain")) (EVar "paths")) (arm (PCon "Err" (PVar "reply")) () (EVar "reply")) (arm (PCon "Ok" (PTuple (PVar "body") (PVar "notices"))) () (ERecordCreate "ToolReply" ((fa "body" (EApp (EVar "DiagnosticFiles") (EVar "body"))) (fa "isError" (EApp (EVar "hasManifestFault") (EVar "body"))) (fa "notices" (EVar "notices"))))))))))))))
+(DTypeSig false "withStyle" (TyFun (TyCon "Bool") (TyFun (TyCon "Toolchain") (TyFun (TyCon "Json") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "ToolReply"))) (TyEffect ("IO") None (TyCon "ToolReply"))))))))
+(DFunDef false "withStyle" ((PVar "says") (PVar "toolchain") (PVar "args") (PVar "files") (PVar "check")) (EBlock (DoLet false false (PVar "fix") (EApp (EApp (EApp (EVar "fieldBoolOr") (ELit (LString "fix"))) (EVar "False")) (EVar "args"))) (DoLet false false (PVar "formatting") (EIf (EBinOp "||" (EVar "fix") (EVar "says")) (EBlock (DoLet false false (PVar "reply") (EApp (EApp (EVar "fmtFiles") (EApp (EVar "not") (EVar "fix"))) (EVar "files"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EVar "fix") (EFieldAccess (EVar "reply") "isError")) (EApp (EVar "wouldChange") (EVar "reply"))) (EListLit (ETuple (ELit (LString "format")) (EVar "reply"))) (EListLit)))) (EListLit))) (DoLet false false (PVar "checked") (EApp (EVar "check") (ELit LUnit))) (DoLet false false (PVar "style") (EIf (EBinOp "&&" (EApp (EApp (EApp (EVar "fieldBoolOr") (ELit (LString "lint"))) (EVar "False")) (EVar "args")) (EApp (EVar "not") (EFieldAccess (EVar "checked") "isError"))) (EMatch (EApp (EApp (EVar "filter") (EVar "parses")) (EVar "files")) (arm (PList) () (EListLit)) (arm (PVar "parsed") () (EListLit (ETuple (ELit (LString "lint")) (EApp (EApp (EApp (EApp (EVar "runLintTool") (EFieldAccess (EVar "toolchain") "tcRuntimeSrc")) (EFieldAccess (EVar "toolchain") "tcCoreSrc")) (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "paths")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "JString")) (EVar "parsed"))))))))))) (EListLit))) (DoExpr (EIf (EFieldAccess (EVar "checked") "isError") (EVar "checked") (EApp (EApp (EApp (EVar "joined") (EVar "formatting")) (EVar "checked")) (EVar "style"))))))
+(DTypeSig false "parses" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
+(DFunDef false "parses" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" (PVar "src")) () (EApp (EVar "isNone") (EApp (EVar "formattedParseFault") (EVar "src"))))))
+(DTypeSig false "wouldChange" (TyFun (TyCon "ToolReply") (TyCon "Bool")))
+(DFunDef false "wouldChange" ((PVar "reply")) (EApp (EApp (EVar "any") (ELam ((PVar "file")) (EBinOp "==" (EApp (EApp (EVar "get") (ELit (LString "changed"))) (EVar "file")) (EApp (EVar "Some") (EApp (EVar "JBool") (EVar "True")))))) (EApp (EApp (EApp (EVar "option") (EListLit)) (EVar "toList")) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "andThen") (EApp (EVar "snd") (EApp (EVar "structuredParts") (EFieldAccess (EVar "reply") "body")))) (EApp (EVar "get") (ELit (LString "files"))))) (EVar "asArray")))))
+(DTypeSig false "joined" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ToolReply"))) (TyFun (TyCon "ToolReply") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ToolReply"))) (TyCon "ToolReply")))))
+(DFunDef false "joined" ((PVar "before") (PVar "checked") (PVar "after")) (EBlock (DoLet false false (PVar "parts") (EBinOp "++" (EVar "before") (EVar "after"))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "parts")) (EVar "checked") (EBlock (DoLet false false (PTuple (PVar "text") (PVar "doc")) (EApp (EVar "structuredParts") (EFieldAccess (EVar "checked") "body"))) (DoLet false true (PVar "titled") (ELam ((PTuple (PVar "name") (PVar "reply"))) (EBlock (DoLet false false (PVar "said") (EApp (EVar "fst") (EApp (EVar "structuredParts") (EFieldAccess (EVar "reply") "body")))) (DoExpr (EIf (EBinOp "==" (EVar "name") (ELit (LString "lint"))) (EBinOp "++" (EBinOp "++" (ELit (LString "Style: ")) (EApp (EVar "$core.display") (EVar "said"))) (ELit (LString ""))) (EVar "said")))))) (DoLet false false (PVar "own") (EApp (EApp (EApp (EVar "option") (EListLit)) (EVar "toList")) (EApp (EApp (EVar "andThen") (EVar "doc")) (EVar "asObject")))) (DoLet false false (PVar "others") (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "name") (PVar "reply"))) (EApp (EApp (EVar "map") (ELam ((PVar "d")) (ETuple (EVar "name") (EVar "d")))) (EApp (EVar "snd") (EApp (EVar "structuredParts") (EFieldAccess (EVar "reply") "body")))))) (EVar "parts"))) (DoExpr (ERecordCreate "ToolReply" ((fa "body" (EApp (EApp (EVar "Worded") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (EVar "titled")) (EVar "before")) (EListLit (EVar "text"))) (EApp (EApp (EVar "map") (EVar "titled")) (EVar "after"))))) (EApp (EVar "jObject") (EBinOp "++" (EVar "own") (EVar "others"))))) (fa "isError" (EApp (EApp (EVar "any") (ELam ((PTuple PWild (PVar "reply"))) (EFieldAccess (EVar "reply") "isError"))) (EVar "parts"))) (fa "notices" (EBinOp "++" (EFieldAccess (EVar "checked") "notices") (EApp (EApp (EVar "flatMap") (ELam ((PTuple PWild (PVar "reply"))) (EFieldAccess (EVar "reply") "notices"))) (EVar "parts"))))))))))))
+(DTypeSig false "checkChanged" (TyFun (TyCon "Session") (TyFun (TyCon "Toolchain") (TyFun (TyCon "Json") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "ToolReply"))))))))
+(DFunDef false "checkChanged" ((PVar "session") (PVar "toolchain") (PVar "args") (PVar "said") (PVar "files")) (EBlock (DoLet false false (PVar "limit") (EApp (EApp (EVar "max") (ELit (LInt 1))) (EApp (EApp (EVar "optionOr") (EVar "dependentsLimit")) (EApp (EApp (EVar "fieldInt") (ELit (LString "limit"))) (EVar "args"))))) (DoLet false false (PVar "found") (EApp (EApp (EApp (EApp (EVar "checkWithDependents") (EVar "session")) (EVar "toolchain")) (EVar "limit")) (EVar "files"))) (DoLet false false (PVar "alone") (EMatch (EFieldAccess (EVar "found") "cdAlone") (arm (PList) () (EApp (EVar "Ok") (ETuple (ELit (LString "{\"files\":[]}")) (EListLit)))) (arm (PVar "paths") () (EApp (EApp (EVar "checkedAlone") (EVar "toolchain")) (EVar "paths"))))) (DoExpr (EMatch (EVar "alone") (arm (PCon "Err" (PVar "reply")) () (EVar "reply")) (arm (PCon "Ok" (PTuple (PVar "body") (PVar "notices"))) () (EBlock (DoLet false false (PVar "own") (EMatch (EApp (EVar "parse") (EVar "body")) (arm (PCon "Ok" (PVar "doc")) () (EVar "doc")) (arm (PCon "Err" PWild) () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "files")) (EApp (EVar "jArray") (EListLit)))))))) (DoLet false false (PVar "ownLines") (EIf (EApp (EVar "isEmpty") (EFieldAccess (EVar "found") "cdAlone")) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Checked alone, with no project manifest above ")) (EApp (EVar "$core.display") (EIf (EBinOp "==" (EApp (EVar "length") (EFieldAccess (EVar "found") "cdAlone")) (ELit (LInt 1))) (ELit (LString "it")) (ELit (LString "them"))))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EFieldAccess (EVar "found") "cdAlone")))) (ELit (LString ""))) (EApp (EVar "diagnosticsSummary") (EVar "own"))))) (DoLet false false (PVar "files") (EBinOp "++" (EFieldAccess (EVar "found") "cdFiles") (EApp (EApp (EApp (EVar "option") (EListLit)) (EVar "toList")) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "get") (ELit (LString "files"))) (EVar "own"))) (EVar "asArray"))))) (DoExpr (ERecordCreate "ToolReply" ((fa "body" (EApp (EApp (EVar "Worded") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "++" (EBinOp "++" (EVar "said") (EFieldAccess (EVar "found") "cdLines")) (EVar "ownLines")))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "files")) (EApp (EVar "jArray") (EVar "files"))) (ETuple (ELit (LString "projects")) (EApp (EVar "jArray") (EFieldAccess (EVar "found") "cdProjects"))))))) (fa "isError" (EApp (EVar "hasManifestFault") (EVar "body"))) (fa "notices" (EVar "notices")))))))))))
+(DTypeSig false "checkedAlone" (TyFun (TyCon "Toolchain") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "ToolReply")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))))))
+(DFunDef false "checkedAlone" ((PVar "toolchain") (PVar "paths")) (EBlock (DoLet false false (PVar "stdlibDir") (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (DoLet false false (PVar "notices") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "note") (ELam ((PVar "msg")) (EApp (EApp (EVar "$setRef") (EVar "notices")) (EBinOp "::" (EVar "msg") (EUnOp "!" (EVar "notices")))))) (DoLet false false (PVar "checked") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EVar "checkPath") (EFieldAccess (EVar "toolchain") "tcRuntimeSrc")) (EFieldAccess (EVar "toolchain") "tcCoreSrc")) (EVar "stdlibDir")) (EVar "note"))) (EApp (EVar "distinctFiles") (EVar "paths")))) (DoLet false false (PVar "body") (EMatch (EVar "checked") (arm (PList (PTuple (PVar "json") PWild)) () (EVar "json")) (arm PWild () (EApp (EVar "mergedFiles") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "checked")))))) (DoExpr (EMatch (EBinOp "|>" (EApp (EVar "reverse") (EUnOp "!" (EVar "notices"))) (EVar "unique")) (arm (PList) () (EApp (EVar "Ok") (ETuple (EVar "body") (EListLit)))) (arm (PVar "messages") () (EBlock (DoLet false false (PVar "reason") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EVar "messages"))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (EApp (EVar "Err") (EApp (EVar "toolArgError") (EVar "reason"))) (EApp (EVar "Ok") (ETuple (EVar "body") (EListLit (ETuple (ELit (LString "staleStdlibInterfaces")) (EApp (EVar "JString") (EVar "reason"))))))))))))))
 (DTypeSig false "hasManifestFault" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "hasManifestFault" ((PVar "document")) (EMatch (EApp (EVar "parse") (EVar "document")) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" (PVar "doc")) () (EApp (EApp (EVar "any") (ELam ((PVar "file")) (EApp (EApp (EVar "any") (ELam ((PVar "d")) (EBinOp "==" (EApp (EApp (EVar "get") (ELit (LString "code"))) (EVar "d")) (EApp (EVar "Some") (EApp (EVar "JString") (ELit (LString "R-PACKAGE-MANIFEST"))))))) (EApp (EApp (EApp (EVar "option") (EListLit)) (EVar "toList")) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "get") (ELit (LString "diagnostics"))) (EVar "file"))) (EVar "asArray")))))) (EApp (EApp (EApp (EVar "option") (EListLit)) (EVar "toList")) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "get") (ELit (LString "files"))) (EVar "doc"))) (EVar "asArray")))))))
 (DTypeSig false "distinctFiles" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
@@ -2324,21 +2496,22 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DFunDef false "describeIdentifiers" ((PVar "ids")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "identColDesc")) (EVar "ids"))))
 (DTypeSig false "identColDesc" (TyFun (TyTuple (TyCon "String") (TyCon "Int")) (TyCon "String")))
 (DFunDef false "identColDesc" ((PVar "pair")) (EApp (EVar "stringConcat") (EListLit (EApp (EVar "fst") (EVar "pair")) (ELit (LString " (col ")) (EApp (EVar "intToString") (EApp (EVar "snd") (EVar "pair"))) (ELit (LString ")")))))
-(DTypeSig false "medakaTypeAtSchema" (TyCon "Json"))
-(DFunDef false "medakaTypeAtSchema" () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "object")))) (ETuple (ELit (LString "properties")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "The .mdk file."))))))) (ETuple (ELit (LString "line")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "integer")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "0-based."))))))) (ETuple (ELit (LString "col")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "integer")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "0-based, in UTF-16 units."))))))) (ETuple (ELit (LString "symbol")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "The name on `line`, instead of `col`.")))))))))) (ETuple (ELit (LString "required")) (EApp (EVar "jArray") (EListLit (EApp (EVar "JString") (ELit (LString "file"))) (EApp (EVar "JString") (ELit (LString "line")))))))))
-(DTypeSig false "runTypeAtTool" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply")))))))
-(DFunDef false "runTypeAtTool" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "args")) (EMatch (ETuple (EApp (EApp (EVar "fieldStr") (ELit (LString "file"))) (EVar "args")) (EApp (EApp (EVar "fieldInt") (ELit (LString "line"))) (EVar "args"))) (arm (PTuple (PCon "Some" (PVar "path")) (PCon "Some" (PVar "line"))) () (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EVar "cannotReadFile") (ELit (LString "medaka_type_at"))) (EVar "path")) (EVar "e"))) (arm (PCon "Ok" (PVar "src")) () (EMatch (ETuple (EApp (EApp (EVar "fieldInt") (ELit (LString "col"))) (EVar "args")) (EApp (EVar "fieldSymbol") (EVar "args"))) (arm (PTuple (PCon "Some" PWild) (PCon "Some" PWild)) () (EApp (EVar "toolArgError") (ELit (LString "medaka_type_at: provide exactly one of 'col' (integer) or 'symbol' (string), not both")))) (arm (PTuple (PCon "None") (PCon "None")) () (EApp (EVar "toolArgError") (ELit (LString "medaka_type_at: missing argument — provide 'col' (integer) or 'symbol' (string)")))) (arm (PTuple (PCon "Some" (PVar "col")) (PCon "None")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "typeAtOneCol") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "path")) (EVar "src")) (EVar "line")) (EVar "col"))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "symbol"))) () (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "src"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "lineTextAtIndexed") (EVar "index")) (EVar "src")) (EVar "line")) (arm (PCon "None") () (EApp (EVar "succeeded") (EApp (EVar "PlainText") (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka_type_at: line ")) (EApp (EVar "intToString") (EVar "line")) (ELit (LString " does not exist in '")) (EVar "path") (ELit (LString "'"))))))) (arm (PCon "Some" PWild) () (EMatch (EApp (EApp (EApp (EVar "symbolColumns") (EVar "src")) (EVar "line")) (EVar "symbol")) (arm (PList) () (EApp (EVar "succeeded") (EApp (EVar "PlainText") (EApp (EVar "stringConcat") (EListLit (ELit (LString "no identifier named '")) (EVar "symbol") (ELit (LString "' on line ")) (EApp (EVar "intToString") (EVar "line")) (ELit (LString " of '")) (EVar "path") (ELit (LString "' — identifiers on this line: ")) (EApp (EVar "describeIdentifiers") (EApp (EApp (EVar "identifiersOnLine") (EVar "src")) (EVar "line")))))))) (arm (PList (PVar "col")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "typeAtOneCol") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "path")) (EVar "src")) (EVar "line")) (EVar "col"))) (arm (PVar "cols") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "typeAtManyCols") (EVar "index")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "path")) (EVar "src")) (EVar "line")) (EVar "symbol")) (EVar "cols"))))))))))))) (arm PWild () (EApp (EVar "toolArgError") (ELit (LString "medaka_type_at: missing or invalid argument — require 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string)"))))))
-(DTypeSig false "typeAtOneCol" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyCon "ToolReply"))))))))))
-(DFunDef false "typeAtOneCol" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "path") (PVar "src") (PVar "line") (PVar "col")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "typeAtPoint") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "path")) (EVar "src")) (EVar "line")) (EVar "col")) (arm (PCon "Some" (PVar "ty")) () (EApp (EVar "succeeded") (EApp (EVar "PlainText") (EVar "ty")))) (arm (PCon "None") () (EApp (EVar "succeeded") (EApp (EVar "PlainText") (EApp (EApp (EApp (EVar "typeAtMissNote") (EVar "src")) (EVar "line")) (EVar "col")))))))
+(DTypeSig false "typeAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "TypeAt")))))))
+(DFunDef false "typeAt" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "args")) (EMatch (ETuple (EApp (EApp (EVar "fieldStr") (ELit (LString "file"))) (EVar "args")) (EApp (EApp (EVar "fieldInt") (ELit (LString "line"))) (EVar "args"))) (arm (PTuple (PCon "Some" (PVar "path")) (PCon "Some" (PVar "line"))) () (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "TypeRefused") (EApp (EApp (EApp (EVar "cannotReadFile") (ELit (LString "medaka_explain"))) (EVar "path")) (EVar "e")))) (arm (PCon "Ok" (PVar "src")) () (EMatch (ETuple (EApp (EApp (EVar "fieldInt") (ELit (LString "col"))) (EVar "args")) (EApp (EVar "fieldSymbol") (EVar "args"))) (arm (PTuple (PCon "Some" PWild) (PCon "Some" PWild)) () (EApp (EVar "TypeRefused") (EApp (EVar "toolArgError") (ELit (LString "medaka_explain: provide exactly one of 'col' (integer) or 'symbol' (string), not both"))))) (arm (PTuple (PCon "None") (PCon "None")) () (EApp (EVar "TypeRefused") (EApp (EVar "toolArgError") (ELit (LString "medaka_explain: missing argument — provide 'col' (integer) or 'symbol' (string)"))))) (arm (PTuple (PCon "Some" (PVar "col")) (PCon "None")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "typeAtOneCol") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "path")) (EVar "src")) (EVar "line")) (EVar "col"))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "symbol"))) () (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "src"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "lineTextAtIndexed") (EVar "index")) (EVar "src")) (EVar "line")) (arm (PCon "None") () (EApp (EVar "NoNameThere") (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka_explain: line ")) (EApp (EVar "intToString") (EBinOp "+" (EVar "line") (ELit (LInt 1)))) (ELit (LString " does not exist in '")) (EVar "path") (ELit (LString "'")))))) (arm (PCon "Some" PWild) () (EMatch (EApp (EApp (EApp (EVar "symbolColumns") (EVar "src")) (EVar "line")) (EVar "symbol")) (arm (PList) () (EApp (EVar "NoNameThere") (EApp (EVar "stringConcat") (EListLit (ELit (LString "no identifier named '")) (EVar "symbol") (ELit (LString "' on line ")) (EApp (EVar "intToString") (EBinOp "+" (EVar "line") (ELit (LInt 1)))) (ELit (LString " of '")) (EVar "path") (ELit (LString "' — identifiers on this line: ")) (EApp (EVar "describeIdentifiers") (EApp (EApp (EVar "identifiersOnLine") (EVar "src")) (EVar "line"))))))) (arm (PList (PVar "col")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "typeAtOneCol") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "path")) (EVar "src")) (EVar "line")) (EVar "col"))) (arm (PVar "cols") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "typeAtManyCols") (EVar "index")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "path")) (EVar "src")) (EVar "line")) (EVar "symbol")) (EVar "cols"))))))))))))) (arm PWild () (EApp (EVar "TypeRefused") (EApp (EVar "toolArgError") (ELit (LString "medaka_explain: missing or invalid argument — require 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string)")))))))
+(DTypeSig false "typeAtOneCol" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyCon "TypeAt"))))))))))
+(DFunDef false "typeAtOneCol" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "path") (PVar "src") (PVar "line") (PVar "col")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "typeAtPoint") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "path")) (EVar "src")) (EVar "line")) (EVar "col")) (arm (PCon "Some" (PVar "ty")) () (EApp (EVar "TypeIs") (EVar "ty"))) (arm (PCon "None") () (EApp (EVar "NoNameThere") (EApp (EApp (EApp (EVar "typeAtMissNote") (EVar "src")) (EVar "line")) (EVar "col"))))))
 (DTypeSig false "typeAtMissNote" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
-(DFunDef false "typeAtMissNote" ((PVar "src") (PVar "line") (PVar "col")) (EMatch (EApp (EApp (EVar "lineTextAt") (EVar "src")) (EVar "line")) (arm (PCon "None") () (EApp (EVar "stringConcat") (EListLit (ELit (LString "no symbol at line ")) (EApp (EVar "intToString") (EVar "line")) (ELit (LString " col ")) (EApp (EVar "intToString") (EVar "col"))))) (arm (PCon "Some" PWild) () (EApp (EVar "stringConcat") (EListLit (ELit (LString "no symbol at line ")) (EApp (EVar "intToString") (EVar "line")) (ELit (LString " col ")) (EApp (EVar "intToString") (EVar "col")) (ELit (LString " — identifiers on this line: ")) (EApp (EVar "describeIdentifiers") (EApp (EApp (EVar "identifiersOnLine") (EVar "src")) (EVar "line"))))))))
-(DTypeSig false "typeAtManyCols" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyEffect ("IO") None (TyCon "ToolReply"))))))))))))
-(DFunDef false "typeAtManyCols" ((PVar "index") (PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "path") (PVar "src") (PVar "line") (PVar "symbol") (PVar "cols")) (EBlock (DoLet false false (PVar "header") (EApp (EVar "stringConcat") (EListLit (ELit (LString "'")) (EVar "symbol") (ELit (LString "' is ambiguous on line ")) (EApp (EVar "intToString") (EVar "line")) (ELit (LString " — ")) (EApp (EVar "intToString") (EApp (EVar "length") (EVar "cols"))) (ELit (LString " matches:"))))) (DoLet false false (PVar "answers") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "typeAtPointsWithIndex") (EVar "index")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "path")) (EVar "src")) (EVar "line")) (EVar "cols"))) (DoLet false false (PVar "bodies") (EApp (EApp (EApp (EVar "zipWith") (EVar "typeAtColLine")) (EVar "cols")) (EVar "answers"))) (DoExpr (EApp (EVar "succeeded") (EApp (EVar "PlainText") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "::" (EVar "header") (EVar "bodies"))))))))
+(DFunDef false "typeAtMissNote" ((PVar "src") (PVar "line") (PVar "col")) (EMatch (EApp (EApp (EVar "lineTextAt") (EVar "src")) (EVar "line")) (arm (PCon "None") () (EApp (EVar "stringConcat") (EListLit (ELit (LString "no symbol at line ")) (EApp (EVar "intToString") (EBinOp "+" (EVar "line") (ELit (LInt 1)))) (ELit (LString " col ")) (EApp (EVar "intToString") (EVar "col"))))) (arm (PCon "Some" PWild) () (EApp (EVar "stringConcat") (EListLit (ELit (LString "no symbol at line ")) (EApp (EVar "intToString") (EBinOp "+" (EVar "line") (ELit (LInt 1)))) (ELit (LString " col ")) (EApp (EVar "intToString") (EVar "col")) (ELit (LString " — identifiers on this line: ")) (EApp (EVar "describeIdentifiers") (EApp (EApp (EVar "identifiersOnLine") (EVar "src")) (EVar "line"))))))))
+(DTypeSig false "typeAtManyCols" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyEffect ("IO") None (TyCon "TypeAt"))))))))))))
+(DFunDef false "typeAtManyCols" ((PVar "index") (PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "path") (PVar "src") (PVar "line") (PVar "symbol") (PVar "cols")) (EBlock (DoLet false false (PVar "header") (EApp (EVar "stringConcat") (EListLit (ELit (LString "'")) (EVar "symbol") (ELit (LString "' is ambiguous on line ")) (EApp (EVar "intToString") (EBinOp "+" (EVar "line") (ELit (LInt 1)))) (ELit (LString " — ")) (EApp (EVar "intToString") (EApp (EVar "length") (EVar "cols"))) (ELit (LString " matches:"))))) (DoLet false false (PVar "answers") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "typeAtPointsWithIndex") (EVar "index")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "path")) (EVar "src")) (EVar "line")) (EVar "cols"))) (DoLet false false (PVar "bodies") (EApp (EApp (EApp (EVar "zipWith") (EVar "typeAtColLine")) (EVar "cols")) (EVar "answers"))) (DoExpr (EApp (EVar "TypeIs") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "::" (EVar "header") (EVar "bodies")))))))
 (DTypeSig false "typeAtColLine" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "typeAtColLine" ((PVar "col") (PCon "Some" (PVar "ty"))) (EApp (EVar "stringConcat") (EListLit (ELit (LString "  col ")) (EApp (EVar "intToString") (EVar "col")) (ELit (LString ": ")) (EVar "ty"))))
 (DFunDef false "typeAtColLine" ((PVar "col") (PCon "None")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "  col ")) (EApp (EVar "intToString") (EVar "col")) (ELit (LString ": no symbol")))))
-(DTypeSig false "runExplainDispatchTool" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply")))))))
-(DFunDef false "runExplainDispatchTool" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "args")) (EMatch (EApp (EApp (EApp (EApp (EVar "explainReply") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "args")) (arm (PCon "Ok" (PTuple (PVar "text") (PVar "doc"))) () (EApp (EVar "succeeded") (EApp (EApp (EVar "Worded") (EVar "text")) (EVar "doc")))) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "toolArgError") (EVar "message")))))
+(DTypeSig false "runExplainTool" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply")))))))
+(DFunDef false "runExplainTool" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "args")) (EMatch (EApp (EApp (EApp (EApp (EVar "typeAt") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "args")) (arm (PCon "TypeRefused" (PVar "reply")) () (EVar "reply")) (arm (PVar "found") () (EBlock (DoLet false false (PVar "dispatch") (EMatch (EApp (EApp (EApp (EApp (EVar "explainReply") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "args")) (arm (PCon "Ok" (PTuple (PVar "text") (PVar "doc"))) ((GBool (EApp (EVar "saysDispatch") (EVar "doc")))) (EApp (EVar "Some") (ETuple (EVar "text") (EVar "doc")))) (arm PWild () (EVar "None")))) (DoExpr (EMatch (ETuple (EVar "found") (EVar "dispatch")) (arm (PTuple (PCon "TypeIs" (PVar "ty")) (PCon "Some" (PTuple (PVar "text") (PVar "doc")))) () (EApp (EVar "succeeded") (EApp (EApp (EVar "Worded") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "")))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (EVar "ty"))) (ETuple (ELit (LString "dispatch")) (EVar "doc"))))))) (arm (PTuple (PCon "TypeIs" (PVar "ty")) (PCon "None")) () (EApp (EVar "succeeded") (EApp (EVar "PlainText") (EVar "ty")))) (arm (PTuple (PCon "NoNameThere" PWild) (PCon "Some" (PTuple (PVar "text") (PVar "doc")))) () (EApp (EVar "succeeded") (EApp (EApp (EVar "Worded") (EVar "text")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "dispatch")) (EVar "doc"))))))) (arm (PTuple (PCon "NoNameThere" (PVar "why")) (PCon "None")) () (EApp (EVar "succeeded") (EApp (EVar "PlainText") (EVar "why")))) (arm (PTuple (PCon "TypeRefused" (PVar "reply")) PWild) () (EVar "reply"))))))))
+(DData Private "TypeAt" () ((variant "TypeIs" (ConPos (TyCon "String"))) (variant "NoNameThere" (ConPos (TyCon "String"))) (variant "TypeRefused" (ConPos (TyCon "ToolReply")))) ())
+(DTypeSig false "saysDispatch" (TyFun (TyCon "Json") (TyCon "Bool")))
+(DFunDef false "saysDispatch" ((PVar "doc")) (EBlock (DoLet false true (PVar "dispatches") (ELam ((PVar "d")) (EBinOp "==" (EApp (EApp (EVar "get") (ELit (LString "answer"))) (EVar "d")) (EApp (EVar "Some") (EApp (EVar "JString") (ELit (LString "dispatches"))))))) (DoExpr (EBinOp "||" (EApp (EVar "dispatches") (EVar "doc")) (EApp (EApp (EVar "any") (ELam ((PVar "place")) (EApp (EApp (EApp (EVar "option") (EVar "False")) (EVar "dispatches")) (EApp (EApp (EVar "get") (ELit (LString "result"))) (EVar "place"))))) (EApp (EApp (EApp (EVar "option") (EListLit)) (EVar "toList")) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "get") (ELit (LString "matches"))) (EVar "doc"))) (EVar "asArray"))))))))
 (DTypeSig false "reasonName" (TyFun (TyCon "InvalidReason") (TyCon "String")))
 (DFunDef false "reasonName" ((PCon "InvalidDeclaration")) (ELit (LString "invalidDeclaration")))
 (DFunDef false "reasonName" ((PCon "TerminalLexError")) (ELit (LString "terminalLexError")))
@@ -2355,34 +2528,24 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DTypeSig false "regionPosition" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Int") (TyCon "Json"))))
 (DFunDef false "regionPosition" ((PVar "index") (PVar "off")) (EMatch (EApp (EApp (EVar "offsetToUtf16Position") (EVar "index")) (EVar "off")) (arm (PCon "Some" (PTuple (PVar "line") (PVar "col"))) () (EApp (EApp (EVar "jPosition") (EVar "line")) (EVar "col"))) (arm (PCon "None") () (EVar "JNull"))))
 (DTypeSig false "symbolsResult" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "SourceRevision") (TyFun (TyCon "PreparedSyntax") (TyCon "ToolReply"))))))
-(DFunDef false "symbolsResult" ((PVar "path") (PVar "src") (PVar "revision") (PVar "syntax")) (EBlock (DoLet false false (PVar "result") (EApp (EVar "snapshotSyntaxResult") (EVar "syntax"))) (DoLet false false (PTuple (PVar "completeness") (PVar "stop")) (EMatch (EApp (EVar "recoveredCompleteness") (EVar "result")) (arm (PCon "Complete") () (ETuple (ELit (LString "complete")) (EVar "JNull"))) (arm (PCon "Partial" (PVar "why")) () (ETuple (ELit (LString "partial")) (EApp (EVar "JString") (EApp (EVar "stopName") (EVar "why"))))))) (DoLet false false (PTuple (PVar "regions") (PVar "diagnostics")) (EMatch (EApp (EVar "snapshotSyntaxSnapshot") (EVar "syntax")) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "line") (PVar "col")) (EApp (EVar "sourceEndUtf16Position") (EVar "src"))) (DoExpr (ETuple (EListLit (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "start")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (ELit (LInt 0)))) (ETuple (ELit (LString "character")) (EApp (EVar "JInt") (ELit (LInt 0))))))) (ETuple (ELit (LString "end")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EVar "line"))) (ETuple (ELit (LString "character")) (EApp (EVar "JInt") (EVar "col")))))) (ETuple (ELit (LString "reason")) (EApp (EVar "JString") (ELit (LString "recoveryBudget"))))))) (EListLit))))) (arm (PCon "Some" (PCon "SourceSnapshot" PWild PWild PWild PWild (PVar "index"))) () (ETuple (EApp (EApp (EVar "map") (ELam ((PVar "region")) (EMatch (EApp (EVar "invalidExtent") (EVar "region")) (arm (PCon "SourceExtent" (PVar "start") (PVar "end")) () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "start")) (EApp (EApp (EVar "regionPosition") (EVar "index")) (EVar "start"))) (ETuple (ELit (LString "end")) (EApp (EApp (EVar "regionPosition") (EVar "index")) (EVar "end"))) (ETuple (ELit (LString "reason")) (EApp (EVar "JString") (EApp (EVar "reasonName") (EApp (EVar "invalidReason") (EVar "region"))))))))))) (EApp (EVar "invalidRegions") (EVar "result"))) (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EApp (EApp (EApp (EVar "diagnosticJsonOr") (EVar "index")) (EVar "JNull")) (EApp (EApp (EVar "parseDiagnosticToDiag") (EVar "path")) (EVar "d"))))) (EApp (EVar "recoveredDiagnostics") (EVar "result"))))))) (DoLet false false (PVar "parse") (EListLit (ETuple (ELit (LString "origin")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EApp (EVar "uriOfPath") (EVar "path")))) (ETuple (ELit (LString "version")) (EVar "JNull")) (ETuple (ELit (LString "generation")) (EApp (EVar "JInt") (ELit (LInt 0))))))) (ETuple (ELit (LString "completeness")) (EApp (EVar "JString") (EVar "completeness"))) (ETuple (ELit (LString "stop")) (EVar "stop")) (ETuple (ELit (LString "invalidRegions")) (EApp (EVar "jArray") (EVar "regions"))) (ETuple (ELit (LString "diagnostics")) (EApp (EVar "jArray") (EVar "diagnostics"))))) (DoExpr (EMatch (EApp (EApp (EVar "symbolsFromRecovered") (EVar "revision")) (EVar "syntax")) (arm (PCon "Err" PWild) () (EApp (EVar "toolArgError") (ELit (LString "medaka_symbols: snapshot mismatch")))) (arm (PCon "Ok" (PVar "symbols")) () (EApp (EVar "succeeded") (EApp (EApp (EVar "Outline") (EVar "symbols")) (EVar "parse"))))))))
-(DTypeSig false "runSymbolsTool" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply")))))))
-(DFunDef false "runSymbolsTool" ((PVar "_runtimeSrc") (PVar "_coreSrc") (PVar "stdlibDir") (PVar "args")) (EApp (EApp (EApp (EVar "runSymbolsCached") (EApp (EVar "Ref") (EApp (EVar "emptyMcpSyntaxState") (ELit LUnit)))) (EVar "stdlibDir")) (EVar "args")))
+(DFunDef false "symbolsResult" ((PVar "path") (PVar "src") (PVar "revision") (PVar "syntax")) (EBlock (DoLet false false (PVar "result") (EApp (EVar "snapshotSyntaxResult") (EVar "syntax"))) (DoLet false false (PTuple (PVar "completeness") (PVar "stop")) (EMatch (EApp (EVar "recoveredCompleteness") (EVar "result")) (arm (PCon "Complete") () (ETuple (ELit (LString "complete")) (EVar "JNull"))) (arm (PCon "Partial" (PVar "why")) () (ETuple (ELit (LString "partial")) (EApp (EVar "JString") (EApp (EVar "stopName") (EVar "why"))))))) (DoLet false false (PTuple (PVar "regions") (PVar "diagnostics")) (EMatch (EApp (EVar "snapshotSyntaxSnapshot") (EVar "syntax")) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "line") (PVar "col")) (EApp (EVar "sourceEndUtf16Position") (EVar "src"))) (DoExpr (ETuple (EListLit (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "start")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (ELit (LInt 0)))) (ETuple (ELit (LString "character")) (EApp (EVar "JInt") (ELit (LInt 0))))))) (ETuple (ELit (LString "end")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EVar "line"))) (ETuple (ELit (LString "character")) (EApp (EVar "JInt") (EVar "col")))))) (ETuple (ELit (LString "reason")) (EApp (EVar "JString") (ELit (LString "recoveryBudget"))))))) (EListLit))))) (arm (PCon "Some" (PCon "SourceSnapshot" PWild PWild PWild PWild (PVar "index"))) () (ETuple (EApp (EApp (EVar "map") (ELam ((PVar "region")) (EMatch (EApp (EVar "invalidExtent") (EVar "region")) (arm (PCon "SourceExtent" (PVar "start") (PVar "end")) () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "start")) (EApp (EApp (EVar "regionPosition") (EVar "index")) (EVar "start"))) (ETuple (ELit (LString "end")) (EApp (EApp (EVar "regionPosition") (EVar "index")) (EVar "end"))) (ETuple (ELit (LString "reason")) (EApp (EVar "JString") (EApp (EVar "reasonName") (EApp (EVar "invalidReason") (EVar "region"))))))))))) (EApp (EVar "invalidRegions") (EVar "result"))) (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EApp (EApp (EApp (EVar "diagnosticJsonOr") (EVar "index")) (EVar "JNull")) (EApp (EApp (EVar "parseDiagnosticToDiag") (EVar "path")) (EVar "d"))))) (EApp (EVar "recoveredDiagnostics") (EVar "result"))))))) (DoLet false false (PVar "parse") (EListLit (ETuple (ELit (LString "origin")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EApp (EVar "uriOfPath") (EVar "path")))) (ETuple (ELit (LString "version")) (EVar "JNull")) (ETuple (ELit (LString "generation")) (EApp (EVar "JInt") (ELit (LInt 0))))))) (ETuple (ELit (LString "completeness")) (EApp (EVar "JString") (EVar "completeness"))) (ETuple (ELit (LString "stop")) (EVar "stop")) (ETuple (ELit (LString "invalidRegions")) (EApp (EVar "jArray") (EVar "regions"))) (ETuple (ELit (LString "diagnostics")) (EApp (EVar "jArray") (EVar "diagnostics"))))) (DoExpr (EMatch (EApp (EApp (EVar "symbolsFromRecovered") (EVar "revision")) (EVar "syntax")) (arm (PCon "Err" PWild) () (EApp (EVar "toolArgError") (ELit (LString "medaka_find: snapshot mismatch")))) (arm (PCon "Ok" (PVar "symbols")) () (EApp (EVar "succeeded") (EApp (EApp (EVar "Outline") (EVar "symbols")) (EVar "parse"))))))))
 (DTypeSig false "runSymbolsCached" (TyFun (TyApp (TyCon "Ref") (TyCon "McpSyntaxState")) (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply"))))))
 (DFunDef false "runSymbolsCached" ((PVar "state") (PVar "stdlibDir") (PVar "args")) (EIf (EApp (EVar "asksForSearch") (EVar "args")) (EBlock (DoLet false false (PCon "McpSyntaxState" PWild PWild PWild (PVar "session")) (EUnOp "!" (EVar "state"))) (DoExpr (EApp (EApp (EVar "navigated") (EVar "SearchAnswer")) (EApp (EApp (EApp (EVar "searchReply") (EVar "session")) (EVar "stdlibDir")) (EVar "args"))))) (EApp (EApp (EVar "outlineFile") (EVar "state")) (EVar "args"))))
 (DTypeSig false "outlineFile" (TyFun (TyApp (TyCon "Ref") (TyCon "McpSyntaxState")) (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply")))))
-(DFunDef false "outlineFile" ((PVar "state") (PVar "args")) (EMatch (EApp (EApp (EVar "fieldStr") (ELit (LString "file"))) (EVar "args")) (arm (PCon "None") () (EApp (EVar "toolArgError") (ELit (LString "medaka_symbols: missing or invalid argument — require 'file' (string), or 'query' (string) to search the project")))) (arm (PCon "Some" (PVar "path")) () (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EVar "cannotReadFile") (ELit (LString "medaka_symbols"))) (EVar "path")) (EVar "e"))) (arm (PCon "Ok" (PVar "src")) () (EBlock (DoLet false false (PTuple (PVar "revision") (PVar "prepared")) (EApp (EApp (EApp (EVar "mcpPrepared") (EVar "state")) (EVar "path")) (EVar "src"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "symbolsResult") (EVar "path")) (EVar "src")) (EVar "revision")) (EVar "prepared")))))))))
-(DTypeSig false "medakaFmtSchema" (TyCon "Json"))
-(DFunDef false "medakaFmtSchema" () (EApp (EApp (EVar "objectSchema") (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "file"))) (ELit (LString "string"))) (ELit (LString "One .mdk file to format in place."))) (ETuple (ELit (LString "paths")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "array")))) (ETuple (ELit (LString "items")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string"))))))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "Several .mdk files to format in place."))))))) (EApp (EApp (EApp (EVar "property") (ELit (LString "source"))) (ELit (LString "string"))) (ELit (LString "Source text instead of a file; the formatted text is returned."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "check"))) (ELit (LString "boolean"))) (ELit (LString "Write nothing; only say what is not formatted."))))) (EListLit)))
+(DFunDef false "outlineFile" ((PVar "state") (PVar "args")) (EMatch (EApp (EApp (EVar "fieldStr") (ELit (LString "file"))) (EVar "args")) (arm (PCon "None") () (EApp (EVar "toolArgError") (ELit (LString "medaka_find: missing or invalid argument — require 'file' (string), or 'query' (string) to search the project")))) (arm (PCon "Some" (PVar "path")) () (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EVar "cannotReadFile") (ELit (LString "medaka_find"))) (EVar "path")) (EVar "e"))) (arm (PCon "Ok" (PVar "src")) () (EBlock (DoLet false false (PTuple (PVar "revision") (PVar "prepared")) (EApp (EApp (EApp (EVar "mcpPrepared") (EVar "state")) (EVar "path")) (EVar "src"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "symbolsResult") (EVar "path")) (EVar "src")) (EVar "revision")) (EVar "prepared")))))))))
 (DTypeSig false "fieldBoolOr" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Json") (TyCon "Bool")))))
 (DFunDef false "fieldBoolOr" ((PVar "key") (PVar "dflt") (PVar "j")) (EMatch (EApp (EApp (EVar "get") (EVar "key")) (EVar "j")) (arm (PCon "Some" (PCon "JBool" (PVar "b"))) () (EVar "b")) (arm PWild () (EVar "dflt"))))
-(DTypeSig false "fmtResult" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyCon "ToolReply"))))
-(DFunDef false "fmtResult" ((PVar "check") (PVar "src")) (EMatch (EApp (EVar "fmtOutcome") (EVar "src")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "toolArgError") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka_fmt: source ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "formatted")) () (EApp (EVar "succeeded") (EIf (EVar "check") (EApp (EVar "FormatVerdict") (EBinOp "==" (EVar "formatted") (EVar "src"))) (EApp (EVar "PlainText") (EVar "formatted")))))))
 (DTypeSig false "fmtOutcome" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "fmtOutcome" ((PVar "src")) (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (arm (PTuple (PVar "toks") (PVar "pairs")) () (EMatch (EApp (EApp (EApp (EVar "formatSourceChecked") (EVar "src")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "src"))) (DoLet false false (PVar "offset") (EApp (EApp (EApp (EVar "clampSourcePositionToOffset") (EVar "index")) (EApp (EVar "parseErrorLine") (EVar "e"))) (EApp (EVar "parseErrorCol") (EVar "e")))) (DoLet false false (PVar "loc") (EMatch (EApp (EApp (EVar "offsetToUtf16Position") (EVar "index")) (EVar "offset")) (arm (PCon "Some" (PTuple (PVar "line") (PVar "col"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "line ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString ", col "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "col")))) (ELit (LString "")))) (arm (PCon "None") () (ELit (LString "unknown position"))))) (DoExpr (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "does not parse (")) (EApp (EVar "$core.display") (EVar "loc"))) (ELit (LString "): "))) (EApp (EVar "$core.display") (EApp (EVar "parseErrorMessage") (EVar "e")))) (ELit (LString ""))))))) (arm (PCon "Ok" (PVar "formatted")) () (EApp (EVar "Ok") (EVar "formatted")))))))
-(DData Private "Formatting" () ((variant "Reformatted" (ConPos (TyCon "Int"))) (variant "Formatted" (ConPos)) (variant "Unformattable" (ConPos (TyCon "String")))) ())
+(DData Private "Formatting" () ((variant "Reformatted" (ConPos (TyCon "Int"))) (variant "Formatted" (ConPos)) (variant "Unparsed" (ConPos (TyCon "String"))) (variant "Unformattable" (ConPos (TyCon "String")))) ())
 (DTypeSig false "formatFile" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Formatting")))))
-(DFunDef false "formatFile" ((PVar "check") (PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Unformattable") (EBinOp "++" (EBinOp "++" (ELit (LString "cannot be read: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "e")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "src")) () (EMatch (EApp (EVar "fmtOutcome") (EVar "src")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Unformattable") (EVar "why"))) (arm (PCon "Ok" (PVar "formatted")) ((GBool (EBinOp "==" (EVar "formatted") (EVar "src")))) (EVar "Formatted")) (arm (PCon "Ok" (PVar "formatted")) () (EBlock (DoLet false false (PVar "runs") (EApp (EVar "length") (EApp (EApp (EVar "lineEdits") (EVar "src")) (EVar "formatted")))) (DoExpr (EIf (EVar "check") (EApp (EVar "Reformatted") (EVar "runs")) (EMatch (ETuple (EApp (EVar "pinnedRefusal") (EVar "path")) (EApp (EVar "formattedParseFault") (EVar "formatted"))) (arm (PTuple (PCon "Some" (PVar "refusal")) PWild) () (EApp (EVar "Unformattable") (EApp (EApp (EVar "optionOr") (EVar "refusal")) (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " ")))) (EVar "refusal"))))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "fault"))) () (EApp (EVar "Unformattable") (EBinOp "++" (EBinOp "++" (ELit (LString "was not rewritten: the formatted text does not parse (")) (EApp (EVar "$core.display") (EVar "fault"))) (ELit (LString "). This is a fault in the formatter, and the file is unchanged"))))) (arm (PTuple (PCon "None") (PCon "None")) () (EMatch (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "formatted")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Unformattable") (EBinOp "++" (EBinOp "++" (ELit (LString "cannot be written: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "e")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Reformatted") (EVar "runs"))))))))))))))
+(DFunDef false "formatFile" ((PVar "check") (PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Unformattable") (EBinOp "++" (EBinOp "++" (ELit (LString "cannot be read: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "e")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "src")) () (EMatch (EApp (EVar "fmtOutcome") (EVar "src")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Unparsed") (EVar "why"))) (arm (PCon "Ok" (PVar "formatted")) ((GBool (EBinOp "==" (EVar "formatted") (EVar "src")))) (EVar "Formatted")) (arm (PCon "Ok" (PVar "formatted")) () (EBlock (DoLet false false (PVar "runs") (EApp (EVar "length") (EApp (EApp (EVar "lineEdits") (EVar "src")) (EVar "formatted")))) (DoExpr (EIf (EVar "check") (EApp (EVar "Reformatted") (EVar "runs")) (EMatch (ETuple (EApp (EVar "pinnedRefusal") (EVar "path")) (EApp (EVar "formattedParseFault") (EVar "formatted"))) (arm (PTuple (PCon "Some" (PVar "refusal")) PWild) () (EApp (EVar "Unformattable") (EApp (EApp (EVar "optionOr") (EVar "refusal")) (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " ")))) (EVar "refusal"))))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "fault"))) () (EApp (EVar "Unformattable") (EBinOp "++" (EBinOp "++" (ELit (LString "was not rewritten: the formatted text does not parse (")) (EApp (EVar "$core.display") (EVar "fault"))) (ELit (LString "). This is a fault in the formatter, and the file is unchanged"))))) (arm (PTuple (PCon "None") (PCon "None")) () (EMatch (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "formatted")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Unformattable") (EBinOp "++" (EBinOp "++" (ELit (LString "cannot be written: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "e")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Reformatted") (EVar "runs"))))))))))))))
 (DTypeSig false "formattingJson" (TyFun (TyTuple (TyCon "String") (TyCon "Formatting")) (TyCon "Json")))
-(DFunDef false "formattingJson" ((PTuple (PVar "path") (PVar "outcome"))) (EApp (EVar "jObject") (EBinOp "::" (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EVar "path"))) (EMatch (EVar "outcome") (arm (PCon "Reformatted" (PVar "runs")) () (EListLit (ETuple (ELit (LString "changed")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "runs")) (EApp (EVar "JInt") (EVar "runs"))))) (arm (PCon "Formatted") () (EListLit (ETuple (ELit (LString "changed")) (EApp (EVar "JBool") (EVar "False"))))) (arm (PCon "Unformattable" (PVar "why")) () (EListLit (ETuple (ELit (LString "failed")) (EApp (EVar "JString") (EVar "why")))))))))
+(DFunDef false "formattingJson" ((PTuple (PVar "path") (PVar "outcome"))) (EApp (EVar "jObject") (EBinOp "::" (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EVar "path"))) (EMatch (EVar "outcome") (arm (PCon "Reformatted" (PVar "runs")) () (EListLit (ETuple (ELit (LString "changed")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "runs")) (EApp (EVar "JInt") (EVar "runs"))))) (arm (PCon "Formatted") () (EListLit (ETuple (ELit (LString "changed")) (EApp (EVar "JBool") (EVar "False"))))) (arm (PCon "Unparsed" (PVar "why")) () (EListLit (ETuple (ELit (LString "failed")) (EApp (EVar "JString") (EVar "why"))))) (arm (PCon "Unformattable" (PVar "why")) () (EListLit (ETuple (ELit (LString "failed")) (EApp (EVar "JString") (EVar "why")))))))))
 (DTypeSig false "formattingLine" (TyFun (TyCon "Bool") (TyFun (TyTuple (TyCon "String") (TyCon "Formatting")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "formattingLine" ((PVar "check") (PTuple (PVar "path") (PVar "outcome"))) (EMatch (EVar "outcome") (arm (PCon "Reformatted" (PVar "runs")) () (EBlock (DoLet false false (PVar "said") (EIf (EVar "check") (EBinOp "++" (EBinOp "++" (ELit (LString "not formatted, ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "runs")) (ELit (LString "place"))))) (ELit (LString " would change"))) (EBinOp "++" (EBinOp "++" (ELit (LString "formatted, ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "runs")) (ELit (LString "place"))))) (ELit (LString " changed"))))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "said"))) (ELit (LString ""))))))) (arm (PCon "Formatted") () (EListLit)) (arm (PCon "Unformattable" (PVar "why")) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": FAILED, it "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))))))
+(DFunDef false "formattingLine" ((PVar "check") (PTuple (PVar "path") (PVar "outcome"))) (EMatch (EVar "outcome") (arm (PCon "Reformatted" (PVar "runs")) () (EBlock (DoLet false false (PVar "said") (EIf (EVar "check") (EBinOp "++" (EBinOp "++" (ELit (LString "not formatted, ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "runs")) (ELit (LString "place"))))) (ELit (LString " would change"))) (EBinOp "++" (EBinOp "++" (ELit (LString "formatted, ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "runs")) (ELit (LString "place"))))) (ELit (LString " changed"))))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "said"))) (ELit (LString ""))))))) (arm (PCon "Formatted") () (EListLit)) (arm (PCon "Unparsed" PWild) () (EIf (EVar "check") (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": not formatted, it does not parse")))))) (arm (PCon "Unformattable" (PVar "why")) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": FAILED, it "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))))))
 (DTypeSig false "fmtFiles" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "ToolReply")))))
-(DFunDef false "fmtFiles" ((PVar "check") (PVar "paths")) (EBlock (DoLet false false (PVar "outcomes") (EApp (EApp (EVar "map") (ELam ((PVar "path")) (ETuple (EVar "path") (EApp (EApp (EVar "formatFile") (EVar "check")) (EVar "path"))))) (EVar "paths"))) (DoLet false true (PVar "isClean") (ELam ((PTuple PWild (PVar "outcome"))) (EMatch (EVar "outcome") (arm (PCon "Formatted") () (EVar "True")) (arm PWild () (EVar "False"))))) (DoLet false true (PVar "hasFailed") (ELam ((PTuple PWild (PVar "outcome"))) (EMatch (EVar "outcome") (arm (PCon "Unformattable" PWild) () (EVar "True")) (arm PWild () (EVar "False"))))) (DoLet false false (PVar "total") (EApp (EVar "length") (EVar "outcomes"))) (DoLet false false (PVar "clean") (EApp (EApp (EVar "count") (EVar "isClean")) (EVar "outcomes"))) (DoLet false false (PVar "failures") (EApp (EApp (EVar "count") (EVar "hasFailed")) (EVar "outcomes"))) (DoLet false false (PVar "changed") (EBinOp "-" (EBinOp "-" (EVar "total") (EVar "clean")) (EVar "failures"))) (DoLet false false (PVar "headline") (EIf (EVar "check") (EIf (EBinOp "==" (EBinOp "+" (EVar "changed") (EVar "failures")) (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString "Formatted already: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "total")) (ELit (LString "file"))))) (ELit (LString ". Nothing was written."))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "changed")) (ELit (LString "file"))))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "total")))) (ELit (LString " not formatted. Nothing was written; call again without `check` to format.")))) (EIf (EBinOp "==" (EBinOp "+" (EVar "changed") (EVar "failures")) (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString "Formatted already: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "total")) (ELit (LString "file"))))) (ELit (LString ". Nothing needed writing."))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Formatted and wrote ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "changed")) (ELit (LString "file"))))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "total")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "clean")))) (ELit (LString " formatted already.")))))) (DoLet false false (PVar "failed") (EIf (EBinOp "==" (EVar "failures") (ELit (LInt 0))) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "failures")) (ELit (LString "file"))))) (ELit (LString " FAILED.")))))) (DoExpr (ERecordCreate "ToolReply" ((fa "body" (EApp (EApp (EVar "Worded") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "::" (EVar "headline") (EBinOp "++" (EVar "failed") (EApp (EApp (EVar "flatMap") (EApp (EVar "formattingLine") (EVar "check"))) (EVar "outcomes")))))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "clean")) (EApp (EVar "JBool") (EBinOp "==" (EBinOp "+" (EVar "changed") (EVar "failures")) (ELit (LInt 0))))) (ETuple (ELit (LString "written")) (EApp (EVar "JBool") (EBinOp "&&" (EApp (EVar "not") (EVar "check")) (EBinOp ">" (EVar "changed") (ELit (LInt 0)))))) (ETuple (ELit (LString "files")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "formattingJson")) (EVar "outcomes")))))))) (fa "isError" (EBinOp ">" (EVar "failures") (ELit (LInt 0)))) (fa "notices" (EListLit)))))))
-(DTypeSig false "runFmtTool" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply")))))))
-(DFunDef false "runFmtTool" ((PVar "_runtimeSrc") (PVar "_coreSrc") (PVar "_stdlibDir") (PVar "args")) (EBlock (DoLet false false (PVar "check") (EApp (EApp (EApp (EVar "fieldBoolOr") (ELit (LString "check"))) (EVar "False")) (EVar "args"))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "fieldStr") (ELit (LString "file"))) (EVar "args")) (EApp (EApp (EVar "get") (ELit (LString "paths"))) (EVar "args")) (EApp (EApp (EVar "fieldStr") (ELit (LString "source"))) (EVar "args"))) (arm PWild ((GBool (EApp (EVar "isSome") (EApp (EApp (EVar "get") (ELit (LString "edits"))) (EVar "args"))))) (EApp (EVar "toolArgError") (ELit (LString "medaka_fmt: there is no 'edits' any more: the tool formats the file where it is, and `check` only reports")))) (arm (PTuple (PCon "Some" (PVar "path")) (PCon "None") (PCon "None")) () (EApp (EApp (EVar "fmtFiles") (EVar "check")) (EListLit (EVar "path")))) (arm (PTuple (PCon "None") (PCon "Some" PWild) (PCon "None")) () (EMatch (EApp (EVar "pathsArg") (EVar "args")) (arm (POr (PCon "None") (PCon "Some" (PList))) () (EApp (EVar "toolArgError") (ELit (LString "medaka_fmt: 'paths' is a non-empty array of strings")))) (arm (PCon "Some" (PVar "paths")) () (EApp (EApp (EVar "fmtFiles") (EVar "check")) (EApp (EVar "distinctFiles") (EVar "paths")))))) (arm (PTuple (PCon "None") (PCon "None") (PCon "Some" (PVar "src"))) () (EApp (EApp (EVar "fmtResult") (EVar "check")) (EVar "src"))) (arm (PTuple (PCon "None") (PCon "None") (PCon "None")) () (EApp (EVar "toolArgError") (ELit (LString "medaka_fmt: missing argument — provide exactly one of 'file', 'paths' or 'source'")))) (arm PWild () (EApp (EVar "toolArgError") (ELit (LString "medaka_fmt: provide exactly one of 'file', 'paths' or 'source'"))))))))
-(DTypeSig false "medakaLintSchema" (TyCon "Json"))
-(DFunDef false "medakaLintSchema" () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "object")))) (ETuple (ELit (LString "properties")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "paths")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "array")))) (ETuple (ELit (LString "items")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string"))))))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "The .mdk files."))))))) (ETuple (ELit (LString "deny")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "Rule names, by comma, to report as errors."))))))) (ETuple (ELit (LString "only")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "Rule names, by comma, to report alone."))))))) (ETuple (ELit (LString "disable")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "Rule names, by comma, to leave out.")))))))))) (ETuple (ELit (LString "required")) (EApp (EVar "jArray") (EListLit (EApp (EVar "JString") (ELit (LString "paths")))))))))
+(DFunDef false "fmtFiles" ((PVar "check") (PVar "paths")) (EBlock (DoLet false false (PVar "outcomes") (EApp (EApp (EVar "map") (ELam ((PVar "path")) (ETuple (EVar "path") (EApp (EApp (EVar "formatFile") (EVar "check")) (EVar "path"))))) (EVar "paths"))) (DoLet false true (PVar "isClean") (ELam ((PTuple PWild (PVar "outcome"))) (EMatch (EVar "outcome") (arm (PCon "Formatted") () (EVar "True")) (arm PWild () (EVar "False"))))) (DoLet false true (PVar "hasFailed") (ELam ((PTuple PWild (PVar "outcome"))) (EMatch (EVar "outcome") (arm (PCon "Unformattable" PWild) () (EVar "True")) (arm PWild () (EVar "False"))))) (DoLet false true (PVar "isUnparsed") (ELam ((PTuple PWild (PVar "outcome"))) (EMatch (EVar "outcome") (arm (PCon "Unparsed" PWild) () (EVar "True")) (arm PWild () (EVar "False"))))) (DoLet false false (PVar "unparsed") (EApp (EApp (EVar "count") (EVar "isUnparsed")) (EVar "outcomes"))) (DoLet false false (PVar "total") (EBinOp "-" (EApp (EVar "length") (EVar "outcomes")) (EVar "unparsed"))) (DoLet false false (PVar "clean") (EApp (EApp (EVar "count") (EVar "isClean")) (EVar "outcomes"))) (DoLet false false (PVar "failures") (EApp (EApp (EVar "count") (EVar "hasFailed")) (EVar "outcomes"))) (DoLet false false (PVar "changed") (EBinOp "-" (EBinOp "-" (EVar "total") (EVar "clean")) (EVar "failures"))) (DoLet false false (PVar "headline") (EIf (EVar "check") (EIf (EBinOp "==" (EBinOp "+" (EVar "changed") (EVar "failures")) (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString "Formatted already: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "total")) (ELit (LString "file"))))) (ELit (LString ". Nothing was written."))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "changed")) (ELit (LString "file"))))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "total")))) (ELit (LString " not formatted. Nothing was written; call again with `fix` to format.")))) (EIf (EBinOp "==" (EBinOp "+" (EVar "changed") (EVar "failures")) (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString "Formatted already: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "total")) (ELit (LString "file"))))) (ELit (LString ". Nothing needed writing."))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Formatted and wrote ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "changed")) (ELit (LString "file"))))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "total")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "clean")))) (ELit (LString " formatted already.")))))) (DoLet false false (PVar "failed") (EIf (EBinOp "==" (EVar "failures") (ELit (LInt 0))) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "failures")) (ELit (LString "file"))))) (ELit (LString " FAILED.")))))) (DoExpr (ERecordCreate "ToolReply" ((fa "body" (EApp (EApp (EVar "Worded") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "++" (EBinOp "++" (EIf (EBinOp "==" (EVar "total") (ELit (LInt 0))) (EListLit) (EListLit (EVar "headline"))) (EVar "failed")) (EApp (EApp (EVar "flatMap") (EApp (EVar "formattingLine") (EVar "check"))) (EVar "outcomes"))))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "clean")) (EApp (EVar "JBool") (EBinOp "==" (EBinOp "+" (EBinOp "+" (EVar "changed") (EVar "failures")) (EVar "unparsed")) (ELit (LInt 0))))) (ETuple (ELit (LString "written")) (EApp (EVar "JBool") (EBinOp "&&" (EApp (EVar "not") (EVar "check")) (EBinOp ">" (EVar "changed") (ELit (LInt 0)))))) (ETuple (ELit (LString "files")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "formattingJson")) (EVar "outcomes")))))))) (fa "isError" (EBinOp ">" (EVar "failures") (ELit (LInt 0)))) (fa "notices" (EListLit)))))))
 (DTypeSig false "pathsArg" (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "pathsArg" ((PVar "args")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (ELit (LString "paths"))) (EVar "args"))) (ELam ((PVar "v")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "asArray") (EVar "v"))) (ELam ((PVar "arr")) (EApp (EVar "allJsonStrings") (EApp (EVar "toList") (EVar "arr"))))))))
 (DTypeSig false "allJsonStrings" (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
@@ -2395,7 +2558,7 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DTypeSig true "projectMcpFindings" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")) (TyCon "Positions") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Finding")))))))))
 (DFunDef false "projectMcpFindings" ((PVar "idx") (PVar "disable") (PVar "only") (PVar "deny") (PVar "quads")) (EBlock (DoLet false false (PVar "summaries") (EApp (EApp (EVar "map") (EApp (EApp (EVar "quadSummaries") (EVar "only")) (EVar "disable"))) (EVar "quads"))) (DoLet false false (PVar "raw") (EApp (EApp (EApp (EVar "dropInactiveInternalProject") (EVar "allProjectRules")) (EVar "False")) (EApp (EApp (EApp (EApp (EVar "runProjectRules") (EVar "only")) (EVar "disable")) (EVar "idx")) (EVar "summaries")))) (DoLet false false (PVar "suppressed") (EApp (EApp (EVar "applySuppressionsMulti") (EApp (EApp (EVar "map") (EVar "quadToSrc")) (EVar "quads"))) (EVar "raw"))) (DoExpr (EApp (EApp (EVar "applyFindingDeny") (EVar "deny")) (EVar "suppressed")))))
 (DTypeSig false "runLintTool" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply")))))))
-(DFunDef false "runLintTool" ((PVar "_runtimeSrc") (PVar "_coreSrc") (PVar "_stdlibDir") (PVar "args")) (EMatch (EApp (EVar "pathsArg") (EVar "args")) (arm (PCon "None") () (EApp (EVar "toolArgError") (ELit (LString "medaka_lint: missing or invalid argument — require 'paths' (array of strings)")))) (arm (PCon "Some" (PVar "paths")) () (EMatch (EApp (EVar "firstUnreadable") (EVar "paths")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "e"))) () (EApp (EApp (EApp (EVar "cannotReadFile") (ELit (LString "medaka_lint"))) (EVar "path")) (EVar "e"))) (arm (PCon "None") () (EApp (EApp (EVar "lintReadable") (EVar "paths")) (EVar "args")))))))
+(DFunDef false "runLintTool" ((PVar "_runtimeSrc") (PVar "_coreSrc") (PVar "_stdlibDir") (PVar "args")) (EMatch (EApp (EVar "pathsArg") (EVar "args")) (arm (PCon "None") () (EApp (EVar "toolArgError") (ELit (LString "medaka_check: missing or invalid argument — require 'paths' (array of strings)")))) (arm (PCon "Some" (PVar "paths")) () (EMatch (EApp (EVar "firstUnreadable") (EVar "paths")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "e"))) () (EApp (EApp (EApp (EVar "cannotReadFile") (ELit (LString "medaka_check"))) (EVar "path")) (EVar "e"))) (arm (PCon "None") () (EApp (EApp (EVar "lintReadable") (EVar "paths")) (EVar "args")))))))
 (DTypeSig false "firstUnreadable" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "firstUnreadable" ((PList)) (EVar "None"))
 (DFunDef false "firstUnreadable" ((PCons (PVar "path") (PVar "rest"))) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (ETuple (EVar "path") (EVar "e")))) (arm (PCon "Ok" PWild) () (EApp (EVar "firstUnreadable") (EVar "rest")))))
@@ -2498,7 +2661,7 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DUse false (UseGroup ("tools" "lsp_diagnostics") ((mem "diagnosticJsonOr" false))))
 (DUse false (UseGroup ("driver" "parse_diag_adapter") ((mem "parseDiagnosticToDiag" false))))
 (DUse false (UseGroup ("frontend" "recovery_result") ((mem "SourceExtent" true) (mem "InvalidReason" true) (mem "RecoveryStop" true) (mem "RecoveryCompleteness" true) (mem "invalidExtent" false) (mem "invalidReason" false) (mem "invalidRegions" false) (mem "recoveredDiagnostics" false) (mem "recoveredCompleteness" false))))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "render" false) (mem "parse" false) (mem "get" false) (mem "asString" false) (mem "asInt" false) (mem "asArray" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "jArray" false) (mem "render" false) (mem "parse" false) (mem "get" false) (mem "asString" false) (mem "asInt" false) (mem "asArray" false) (mem "asObject" false))))
 (DUse false (UseAlias ("hash_map") "H"))
 (DUse false (UseGroup ("list") ((mem "unique" false))))
 (DUse false (UseGroup ("string") ((mem "stripCR" false) (mem "stripPrefix" false) (mem "byteLength" false))))
@@ -2509,11 +2672,11 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DUse false (UseGroup ("tools" "change_check") ((mem "Toolchain" true))))
 (DUse false (UseGroup ("tools" "mcp_edits") ((mem "previewDescription" false) (mem "previewReply" false) (mem "previewSchema" false) (mem "renameDescription" false) (mem "renameReply" false) (mem "renameSchema" false))))
 (DUse false (UseGroup ("tools" "text_edits") ((mem "lineEdits" false))))
-(DUse false (UseGroup ("tools" "mcp_schema") ((mem "objectSchema" false) (mem "property" false))))
-(DUse false (UseGroup ("tools" "mcp_summary") ((mem "counted" false))))
-(DUse false (UseGroup ("tools" "mcp_navigation") ((mem "asksForSearch" false) (mem "definitionReply" false) (mem "definitionSchema" false) (mem "identifiersOnLine" false) (mem "implementationsReply" false) (mem "implementationsSchema" false) (mem "referencesReply" false) (mem "referencesSchema" false) (mem "searchReply" false) (mem "symbolsSchema" false))))
+(DUse false (UseGroup ("tools" "mcp_summary") ((mem "counted" false) (mem "diagnosticsSummary" false))))
+(DUse false (UseGroup ("tools" "mcp_changed") ((mem "Changed" true) (mem "changedFiles" false) (mem "checkWithDependents" false))))
+(DUse false (UseGroup ("tools" "mcp_navigation") ((mem "asksForSearch" false) (mem "definitionReply" false) (mem "findSchema" false) (mem "identifiersOnLine" false) (mem "implementationsReply" false) (mem "referencesReply" false) (mem "searchReply" false))))
 (DUse false (UseGroup ("tools" "mcp_identity") ((mem "identityKey" false) (mem "identityRequested" false) (mem "workerIdentity" false))))
-(DUse false (UseGroup ("tools" "mcp_reply") ((mem "ReplyBody" true) (mem "ReplyStyle" true) (mem "ToolReply" true) (mem "replyStyle" false) (mem "toolResult" false))))
+(DUse false (UseGroup ("tools" "mcp_reply") ((mem "ReplyBody" true) (mem "ReplyStyle" true) (mem "ToolReply" true) (mem "replyStyle" false) (mem "structuredParts" false) (mem "toolResult" false))))
 (DUse false (UseGroup ("tools" "mcp_telemetry") ((mem "TraceContext" true) (mem "TraceSettings" true) (mem "beginCall" false) (mem "finishCall" false) (mem "recordProtocol" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "sourcePositionToOffset" false) (mem "offsetToUtf16Position" false) (mem "clampSourcePositionToOffset" false) (mem "sourceEndUtf16Position" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "checkJsonText" false) (mem "checkJsonFile" false) (mem "CheckFiles" true) (mem "ppCheckJson" false) (mem "cjAllToJson" false) (mem "cjFileEntry" false) (mem "parseErrDiag" false) (mem "diagIsError" false) (mem "Diag" true))))
@@ -2574,23 +2737,29 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DTypeSig false "initializeResultFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Json"))))
 (DFunDef false "initializeResultFor" ((PVar "protocolVersion") (PVar "serverVersion")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "protocolVersion")) (EApp (EVar "JString") (EVar "protocolVersion"))) (ETuple (ELit (LString "capabilities")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "tools")) (EApp (EVar "jObject") (EListLit)))))) (ETuple (ELit (LString "serverInfo")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (ELit (LString "medaka")))) (ETuple (ELit (LString "version")) (EApp (EVar "JString") (EVar "serverVersion")))))) (ETuple (ELit (LString "instructions")) (EApp (EVar "JString") (EVar "serverInstructions"))))))
 (DTypeSig true "serverInstructions" (TyCon "String"))
-(DFunDef false "serverInstructions" () (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EListLit (ELit (LString "The Medaka compiler, as tools, for work on `.mdk` files.")) (ELit (LString "medaka_check checks several files in one process, which is much faster than a shell loop of `medaka check`.")) (ELit (LString "medaka_references and medaka_definition take a `name` and answer by binder with the source line of each use: right where grep is not, under shadowing and for names several modules declare.")) (ELit (LString "medaka_rename renames in the whole project and writes the files, checked; medaka_fmt formats files in place.")) (ELit (LString "medaka_explain_dispatch says which `impl` a call uses and why.")) (ELit (LString "Answers are text; a line:col in them is zero-based.")))))
+(DFunDef false "serverInstructions" () (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EListLit (ELit (LString "The Medaka compiler, as tools, for work on `.mdk` files.")) (ELit (LString "After an edit, call medaka_check with no argument: it checks the files that changed and every file that depends on them in one process, which is much faster than a shell loop of `medaka check`; `fix` formats them too.")) (ELit (LString "medaka_find takes a `name` and answers by binder, with the source line of each use: right where grep is not, under shadowing and for names several modules declare.")) (ELit (LString "medaka_rename renames in the whole project and writes the files, checked.")) (ELit (LString "medaka_explain gives the type at a place, and which `impl` a call there uses and why.")) (ELit (LString "Answers are text. A place in them is `path:line:col`, as `medaka check` prints it: the line from 1, the column from 0.")))))
 (DTypeSig false "toolsListResult" (TyCon "Json"))
 (DFunDef false "toolsListResult" () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "tools")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "toolDescriptor")) (EVar "mcpTools")))))))
 (DData Private "McpTool" () ((variant "McpTool" (ConPos (TyCon "String") (TyCon "String") (TyCon "Json") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply"))))))))) ())
 (DTypeSig false "mcpTools" (TyApp (TyCon "List") (TyCon "McpTool")))
-(DFunDef false "mcpTools" () (EListLit (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_check"))) (ELit (LString "Type-check Medaka: diagnostics with codes, places (0-based, UTF-16) and `fix` edits. Use it instead of `medaka check`, and instead of a shell loop over files: `paths` checks them in one process. Give one of `file`, `paths` or `source`. Files that import the checked one are not checked; `medaka_preview_edit` does that."))) (EVar "medakaCheckSchema")) (EVar "runCheckTool")) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_type_at"))) (ELit (LString "The type of the name at a position, as `name : type`. Give `file`, `line`, and `col` or `symbol`."))) (EVar "medakaTypeAtSchema")) (EVar "runTypeAtTool")) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_explain_dispatch"))) (EVar "explainDescription")) (EVar "explainSchema")) (EVar "runExplainDispatchTool")) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_symbols"))) (ELit (LString "With `file`: its outline, even when it has errors. With `query`: finds declarations by name in the whole project, or the library, with signature, location and a `handle` that other tools take. Use it instead of grepping for a declaration."))) (EVar "symbolsSchema")) (EVar "runSymbolsTool")) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_definition"))) (ELit (LString "Where a name is defined, in the project, its dependencies or the standard library, with the line. By binder, not by spelling. Give a `name`; or `file`, `line`, and `col` or `symbol`. Several candidates are all returned, each with the `name` that means it alone."))) (EVar "definitionSchema")) (EApp (EApp (EVar "stateless") (EVar "DefinitionAnswer")) (EVar "definitionReply"))) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_references"))) (ELit (LString "Every use of a name in the project, by binder, each with its source line: right under shadowing, aliases and equal names, where grep is not. Give a `name`; or `file`, `line`, and `col` or `symbol`. An answer that may lack something says INCOMPLETE and what."))) (EVar "referencesSchema")) (EApp (EApp (EVar "stateless") (EVar "ReferencesAnswer")) (EVar "referencesReply"))) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_implementations"))) (ELit (LString "The `impl`s of an interface, a type or one interface method, derived and library ones included. Give a `name` or a position."))) (EVar "implementationsSchema")) (EApp (EApp (EVar "stateless") (EVar "ImplementationsAnswer")) (EVar "implementationsReply"))) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_preview_edit"))) (EVar "previewDescription")) (EVar "previewSchema")) (EApp (EVar "proposing") (EVar "previewReply"))) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_rename"))) (EVar "renameDescription")) (EVar "renameSchema")) (EApp (EVar "proposing") (EVar "renameReply"))) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_fmt"))) (ELit (LString "Format Medaka files where they are, as `medaka fmt --write` does. Give `file`, `paths` or `source`."))) (EVar "medakaFmtSchema")) (EVar "runFmtTool")) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_lint"))) (ELit (LString "Style findings for `paths`, in the form of `medaka_check`'s diagnostics."))) (EVar "medakaLintSchema")) (EVar "runLintTool")) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_test"))) (EVar "mcpTestDescription")) (EVar "medakaTestSchema")) (EVar "runTestTool"))))
+(DFunDef false "mcpTools" () (EListLit (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_check"))) (ELit (LString "Type-check Medaka: diagnostics as `path:line:col`, with codes and help. With no argument it checks your change: the .mdk files that differ from the last commit and every file of their project that depends on them, in one process, and it names the tests that reach them. Call it after an edit, instead of `medaka check` in a shell loop. Or give `paths` or `source`."))) (EVar "medakaCheckSchema")) (EApp (EVar "proposing") (EVar "runCheckTool"))) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_find"))) (ELit (LString "Find by meaning, not by spelling. `name`: where it is declared and every use of it in the project, each with its source line: right under shadowing, aliases and equal names, where grep is not. `what` narrows that to the definition or to `impl`s. `query`: declarations by a part of their name. `file` alone: its outline."))) (EVar "findSchema")) (EVar "runFindTool")) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_explain"))) (EVar "explainDescription")) (EVar "explainSchema")) (EVar "runExplainTool")) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_rename"))) (EVar "renameDescription")) (EVar "renameSchema")) (EApp (EVar "proposing") (EVar "renameReply"))) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_preview_edit"))) (EVar "previewDescription")) (EVar "previewSchema")) (EApp (EVar "proposing") (EVar "previewReply"))) (EApp (EApp (EApp (EApp (EVar "McpTool") (ELit (LString "medaka_test"))) (EVar "mcpTestDescription")) (EVar "medakaTestSchema")) (EVar "runTestTool"))))
+(DTypeSig false "renamedTools" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
+(DFunDef false "renamedTools" () (EListLit (ETuple (ELit (LString "medaka_symbols")) (ELit (LString "medaka_find, with `query` or `file`"))) (ETuple (ELit (LString "medaka_definition")) (ELit (LString "medaka_find, with `what: \"definition\"`"))) (ETuple (ELit (LString "medaka_references")) (ELit (LString "medaka_find"))) (ETuple (ELit (LString "medaka_implementations")) (ELit (LString "medaka_find, with `what: \"impls\"`"))) (ETuple (ELit (LString "medaka_type_at")) (ELit (LString "medaka_explain"))) (ETuple (ELit (LString "medaka_explain_dispatch")) (ELit (LString "medaka_explain"))) (ETuple (ELit (LString "medaka_fmt")) (ELit (LString "medaka_check, with `fix`"))) (ETuple (ELit (LString "medaka_lint")) (ELit (LString "medaka_check, with `lint`")))))
 (DTypeSig false "toolDescriptor" (TyFun (TyCon "McpTool") (TyCon "Json")))
 (DFunDef false "toolDescriptor" ((PCon "McpTool" (PVar "name") (PVar "desc") (PVar "schema") PWild)) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EVar "name"))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (EVar "desc"))) (ETuple (ELit (LString "inputSchema")) (EVar "schema")))))
-(DTypeSig false "stateless" (TyFun (TyFun (TyCon "Json") (TyCon "ReplyBody")) (TyFun (TyFun (TyCon "Session") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")))))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply")))))))))
-(DFunDef false "stateless" ((PVar "body") (PVar "reply") (PVar "_runtimeSrc") (PVar "_coreSrc") (PVar "stdlibDir") (PVar "args")) (EApp (EApp (EVar "navigated") (EVar "body")) (EApp (EApp (EApp (EVar "reply") (EApp (EVar "newSession") (ELit LUnit))) (EVar "stdlibDir")) (EVar "args"))))
 (DTypeSig false "navigated" (TyFun (TyFun (TyCon "Json") (TyCon "ReplyBody")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")) (TyCon "ToolReply"))))
 (DFunDef false "navigated" ((PVar "body") (PCon "Ok" (PVar "json"))) (EApp (EVar "succeeded") (EApp (EVar "body") (EVar "json"))))
 (DFunDef false "navigated" (PWild (PCon "Err" (PVar "message"))) (EApp (EVar "toolArgError") (EVar "message")))
 (DTypeSig false "proposing" (TyFun (TyFun (TyCon "Session") (TyFun (TyCon "Toolchain") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply"))))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply"))))))))
 (DFunDef false "proposing" ((PVar "reply") (PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "args")) (EApp (EApp (EApp (EVar "reply") (EApp (EVar "newSession") (ELit LUnit))) (ERecordCreate "Toolchain" ((fa "tcStdlibDir" (EVar "stdlibDir")) (fa "tcRuntimeSrc" (EVar "runtimeSrc")) (fa "tcCoreSrc" (EVar "coreSrc"))))) (EVar "args")))
 (DTypeSig false "callTool" (TyFun (TyApp (TyCon "Ref") (TyCon "McpSyntaxState")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "ToolReply"))))))))))
-(DFunDef false "callTool" ((PVar "state") (PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "name") (PVar "args")) (EBlock (DoLet false false (PVar "toolchain") (ERecordCreate "Toolchain" ((fa "tcStdlibDir" (EVar "stdlibDir")) (fa "tcRuntimeSrc" (EVar "runtimeSrc")) (fa "tcCoreSrc" (EVar "coreSrc"))))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PCon "McpTool" PWild PWild PWild (PVar "handler"))) (EBlock (DoLet false false (PCon "McpSyntaxState" PWild PWild PWild (PVar "session")) (EUnOp "!" (EVar "state"))) (DoExpr (EIf (EBinOp "==" (EVar "name") (ELit (LString "medaka_symbols"))) (EApp (EApp (EApp (EVar "runSymbolsCached") (EVar "state")) (EVar "stdlibDir")) (EVar "args")) (EIf (EBinOp "==" (EVar "name") (ELit (LString "medaka_definition"))) (EApp (EApp (EVar "navigated") (EVar "DefinitionAnswer")) (EApp (EApp (EApp (EVar "definitionReply") (EVar "session")) (EVar "stdlibDir")) (EVar "args"))) (EIf (EBinOp "==" (EVar "name") (ELit (LString "medaka_references"))) (EApp (EApp (EVar "navigated") (EVar "ReferencesAnswer")) (EApp (EApp (EApp (EVar "referencesReply") (EVar "session")) (EVar "stdlibDir")) (EVar "args"))) (EIf (EBinOp "==" (EVar "name") (ELit (LString "medaka_implementations"))) (EApp (EApp (EVar "navigated") (EVar "ImplementationsAnswer")) (EApp (EApp (EApp (EVar "implementationsReply") (EVar "session")) (EVar "stdlibDir")) (EVar "args"))) (EIf (EBinOp "==" (EVar "name") (ELit (LString "medaka_preview_edit"))) (EApp (EApp (EApp (EVar "previewReply") (EVar "session")) (EVar "toolchain")) (EVar "args")) (EIf (EBinOp "==" (EVar "name") (ELit (LString "medaka_rename"))) (EApp (EApp (EApp (EVar "renameReply") (EVar "session")) (EVar "toolchain")) (EVar "args")) (EApp (EApp (EApp (EApp (EVar "handler") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "args")))))))))))) (EApp (EApp (EVar "lookupTool") (EVar "name")) (EVar "mcpTools"))))))
+(DFunDef false "callTool" ((PVar "state") (PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "name") (PVar "given")) (EBlock (DoLet false false (PVar "toolchain") (ERecordCreate "Toolchain" ((fa "tcStdlibDir" (EVar "stdlibDir")) (fa "tcRuntimeSrc" (EVar "runtimeSrc")) (fa "tcCoreSrc" (EVar "coreSrc"))))) (DoLet false false (PCon "McpSyntaxState" PWild PWild PWild (PVar "session")) (EUnOp "!" (EVar "state"))) (DoLet false false (PVar "args") (EApp (EVar "lineFromZero") (EVar "given"))) (DoExpr (EMatch (EApp (EApp (EVar "lookupTool") (EVar "name")) (EVar "mcpTools")) (arm (PCon "Some" (PCon "McpTool" PWild PWild PWild (PVar "handler"))) () (EApp (EVar "Some") (EIf (EBinOp "==" (EVar "name") (ELit (LString "medaka_find"))) (EApp (EApp (EApp (EVar "findReply") (EVar "state")) (EVar "stdlibDir")) (EVar "args")) (EIf (EBinOp "==" (EVar "name") (ELit (LString "medaka_preview_edit"))) (EApp (EApp (EApp (EVar "previewReply") (EVar "session")) (EVar "toolchain")) (EVar "args")) (EIf (EBinOp "==" (EVar "name") (ELit (LString "medaka_rename"))) (EApp (EApp (EApp (EVar "renameReply") (EVar "session")) (EVar "toolchain")) (EVar "args")) (EIf (EBinOp "==" (EVar "name") (ELit (LString "medaka_check"))) (EApp (EApp (EApp (EVar "runCheckTool") (EVar "session")) (EVar "toolchain")) (EVar "args")) (EApp (EApp (EApp (EApp (EVar "handler") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "args")))))))) (arm (PCon "None") () (EApp (EApp (EMethodRef "map") (ELam ((PVar "now")) (EApp (EVar "toolArgError") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " is "))) (EApp (EVar "$core.display") (EVar "now"))) (ELit (LString " in this server")))))) (EApp (EApp (EVar "lookup") (EVar "name")) (EVar "renamedTools"))))))))
+(DTypeSig false "lineFromZero" (TyFun (TyCon "Json") (TyCon "Json")))
+(DFunDef false "lineFromZero" ((PVar "args")) (EMatch (ETuple (EApp (EVar "asObject") (EVar "args")) (EApp (EApp (EVar "fieldInt") (ELit (LString "line"))) (EVar "args"))) (arm (PTuple (PCon "Some" (PVar "members")) (PCon "Some" (PVar "line"))) () (EApp (EVar "jObject") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "key") (PVar "value"))) (EIf (EBinOp "==" (EVar "key") (ELit (LString "line"))) (ETuple (EVar "key") (EApp (EVar "JInt") (EBinOp "-" (EVar "line") (ELit (LInt 1))))) (ETuple (EVar "key") (EVar "value"))))) (EApp (EMethodRef "toList") (EVar "members"))))) (arm PWild () (EVar "args"))))
+(DTypeSig false "findReply" (TyFun (TyApp (TyCon "Ref") (TyCon "McpSyntaxState")) (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply"))))))
+(DFunDef false "findReply" ((PVar "state") (PVar "stdlibDir") (PVar "args")) (EBlock (DoLet false false (PCon "McpSyntaxState" PWild PWild PWild (PVar "session")) (EUnOp "!" (EVar "state"))) (DoLet false true (PVar "isGiven") (ELam ((PVar "key")) (EMatch (EApp (EApp (EVar "get") (EVar "key")) (EVar "args")) (arm (POr (PCon "None") (PCon "Some" (PCon "JNull")) (PCon "Some" (PCon "JString" (PLit (LString ""))))) () (EVar "False")) (arm (PCon "Some" PWild) () (EVar "True"))))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EDictApp "any") (EVar "isGiven")) (EListLit (ELit (LString "name")) (ELit (LString "line")) (ELit (LString "handle"))))) (EIf (EBinOp "||" (EApp (EVar "isGiven") (ELit (LString "query"))) (EApp (EVar "isGiven") (ELit (LString "file")))) (EApp (EApp (EApp (EVar "runSymbolsCached") (EVar "state")) (EVar "stdlibDir")) (EVar "args")) (EApp (EVar "toolArgError") (ELit (LString "medaka_find: give a `name`, a `query`, or a `file` to outline")))) (EMatch (EApp (EApp (EVar "optionOr") (ELit (LString "uses"))) (EApp (EApp (EVar "fieldStr") (ELit (LString "what"))) (EVar "args"))) (arm (PLit (LString "uses")) () (EApp (EApp (EVar "navigated") (EVar "ReferencesAnswer")) (EApp (EApp (EApp (EVar "referencesReply") (EVar "session")) (EVar "stdlibDir")) (EVar "args")))) (arm (PLit (LString "definition")) () (EApp (EApp (EVar "navigated") (EVar "DefinitionAnswer")) (EApp (EApp (EApp (EVar "definitionReply") (EVar "session")) (EVar "stdlibDir")) (EVar "args")))) (arm (PLit (LString "impls")) () (EApp (EApp (EVar "navigated") (EVar "ImplementationsAnswer")) (EApp (EApp (EApp (EVar "implementationsReply") (EVar "session")) (EVar "stdlibDir")) (EVar "args")))) (arm (PVar "other") () (EApp (EVar "toolArgError") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka_find: `what` is \"uses\", \"definition\" or \"impls\", not \"")) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "\""))))))))))
+(DTypeSig false "runFindTool" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply")))))))
+(DFunDef false "runFindTool" ((PVar "_runtimeSrc") (PVar "_coreSrc") (PVar "stdlibDir") (PVar "args")) (EApp (EApp (EApp (EVar "findReply") (EApp (EVar "Ref") (EApp (EVar "emptyMcpSyntaxState") (ELit LUnit)))) (EVar "stdlibDir")) (EVar "args")))
 (DTypeSig false "lookupTool" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "McpTool")) (TyApp (TyCon "Option") (TyCon "McpTool")))))
 (DFunDef false "lookupTool" (PWild (PList)) (EVar "None"))
 (DFunDef false "lookupTool" ((PVar "name") (PCons (PVar "t") (PVar "ts"))) (EMatch (EVar "t") (arm (PCon "McpTool" (PVar "n") PWild PWild PWild) () (EIf (EBinOp "==" (EVar "n") (EVar "name")) (EApp (EVar "Some") (EVar "t")) (EApp (EApp (EVar "lookupTool") (EVar "name")) (EVar "ts"))))))
@@ -2601,7 +2770,7 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DTypeSig false "mcpPrepared" (TyFun (TyApp (TyCon "Ref") (TyCon "McpSyntaxState")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyCon "SourceRevision") (TyCon "PreparedSyntax")))))))
 (DFunDef false "mcpPrepared" ((PVar "state") (PVar "path") (PVar "src")) (EBlock (DoLet false false (PVar "uri") (EApp (EVar "uriOfPath") (EVar "path"))) (DoLet false false (PCon "McpSyntaxState" (PVar "cache") (PVar "entries") (PVar "next") (PVar "session")) (EUnOp "!" (EVar "state"))) (DoLet false false (PVar "found") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookup") (EVar "uri")) (EVar "entries"))) (ELam ((PVar "generation")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "lookupSyntax") (EApp (EApp (EVar "SnapshotId") (EVar "uri")) (EVar "generation"))) (EVar "None")) (EVar "defaultParseOptions")) (EVar "cache"))) (ELam ((PVar "prepared")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "snapshotSyntaxSource") (EVar "prepared"))) (ELam ((PVar "syntax")) (EIf (EBinOp "==" (EApp (EVar "syntaxSourceText") (EVar "syntax")) (EVar "src")) (EApp (EVar "Some") (ETuple (EVar "generation") (EVar "prepared"))) (EVar "None"))))))))) (DoExpr (EMatch (EVar "found") (arm (PCon "Some" (PTuple (PVar "generation") (PVar "prepared"))) () (ETuple (EApp (EApp (EApp (EApp (EVar "SourceRevision") (EVar "uri")) (EVar "None")) (EVar "generation")) (EVar "src")) (EVar "prepared"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "revision") (EApp (EApp (EApp (EApp (EVar "SourceRevision") (EVar "uri")) (EVar "None")) (EVar "next")) (EVar "src"))) (DoLet false false (PVar "prepared") (EApp (EVar "parseSnapshotSyntax") (EVar "revision"))) (DoLet false false (PVar "entries2") (EApp (EApp (EVar "take") (ELit (LInt 4))) (EBinOp "::" (ETuple (EVar "uri") (EVar "next")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "key") PWild)) (EBinOp "/=" (EVar "key") (EVar "uri")))) (EVar "entries"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "state")) (EApp (EApp (EApp (EApp (EVar "McpSyntaxState") (EApp (EApp (EApp (EVar "insertSyntax") (EVar "defaultParseOptions")) (EVar "prepared")) (EVar "cache"))) (EVar "entries2")) (EBinOp "+" (EVar "next") (ELit (LInt 1)))) (EVar "session")))) (DoExpr (ETuple (EVar "revision") (EVar "prepared")))))))))
 (DTypeSig false "medakaCheckSchema" (TyCon "Json"))
-(DFunDef false "medakaCheckSchema" () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "object")))) (ETuple (ELit (LString "properties")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "One .mdk file."))))))) (ETuple (ELit (LString "paths")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "array")))) (ETuple (ELit (LString "items")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string"))))))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "Several .mdk files, each with what it imports."))))))) (ETuple (ELit (LString "source")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "Source text instead of a file.")))))))))))))
+(DFunDef false "medakaCheckSchema" () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "object")))) (ETuple (ELit (LString "properties")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "One .mdk file."))))))) (ETuple (ELit (LString "paths")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "array")))) (ETuple (ELit (LString "items")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string"))))))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "Several .mdk files, each with what it imports."))))))) (ETuple (ELit (LString "dependents")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "boolean")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "With `file` or `paths`: also check the files that depend on them."))))))) (ETuple (ELit (LString "since")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "With no file: the commit to compare with. Default HEAD; `origin/main` checks a branch's whole change."))))))) (ETuple (ELit (LString "fix")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "boolean")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "Format the files in place first, as `medaka fmt --write` does."))))))) (ETuple (ELit (LString "lint")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "boolean")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "Add the style findings of `medaka lint` for the files."))))))) (ETuple (ELit (LString "limit")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "integer")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "The most files the checks of dependents may load. Default 5000."))))))) (ETuple (ELit (LString "source")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "Source text instead of a file.")))))))))))))
 (DTypeSig false "succeeded" (TyFun (TyCon "ReplyBody") (TyCon "ToolReply")))
 (DFunDef false "succeeded" ((PVar "body")) (ERecordCreate "ToolReply" ((fa "body" (EVar "body")) (fa "isError" (EVar "False")) (fa "notices" (EListLit)))))
 (DTypeSig false "failed" (TyFun (TyCon "ReplyBody") (TyCon "ToolReply")))
@@ -2610,10 +2779,30 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DFunDef false "toolArgError" ((PVar "msg")) (EApp (EVar "failed") (EApp (EVar "PlainText") (EVar "msg"))))
 (DTypeSig false "cannotReadFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "ToolReply")))))
 (DFunDef false "cannotReadFile" ((PVar "tool") (PVar "path") (PVar "e")) (EApp (EVar "toolArgError") (EApp (EVar "stringConcat") (EListLit (EVar "tool") (ELit (LString ": cannot read file '")) (EVar "path") (ELit (LString "': ")) (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "e"))))))
-(DTypeSig false "runCheckTool" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply")))))))
-(DFunDef false "runCheckTool" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "args")) (EMatch (ETuple (EApp (EApp (EVar "fieldStr") (ELit (LString "file"))) (EVar "args")) (EApp (EApp (EVar "get") (ELit (LString "paths"))) (EVar "args")) (EApp (EApp (EVar "fieldStr") (ELit (LString "source"))) (EVar "args"))) (arm (PTuple (PCon "None") (PCon "None") (PCon "None")) () (EApp (EVar "toolArgError") (ELit (LString "medaka_check: missing argument — provide exactly one of 'file', 'paths' or 'source'")))) (arm (PTuple (PCon "Some" (PVar "path")) (PCon "None") (PCon "None")) () (EApp (EApp (EApp (EApp (EVar "checkPaths") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EListLit (EVar "path")))) (arm (PTuple (PCon "None") (PCon "Some" PWild) (PCon "None")) () (EMatch (EApp (EVar "pathsArg") (EVar "args")) (arm (POr (PCon "None") (PCon "Some" (PList))) () (EApp (EVar "toolArgError") (ELit (LString "medaka_check: 'paths' is a non-empty array of strings")))) (arm (PCon "Some" (PVar "paths")) () (EApp (EApp (EApp (EApp (EVar "checkPaths") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "paths"))))) (arm (PTuple (PCon "None") (PCon "None") (PCon "Some" (PVar "src"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "selectedProfile")) (EVar "None"))) (DoLet false false (PTuple (PVar "cj") PWild) (EApp (EApp (EApp (EApp (EVar "checkJsonText") (EVar "stdlibDir")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "src"))) (DoExpr (EApp (EVar "succeeded") (EApp (EVar "DiagnosticFiles") (EApp (EVar "ppCheckJson") (EVar "cj"))))))) (arm PWild () (EApp (EVar "toolArgError") (ELit (LString "medaka_check: provide exactly one of 'file', 'paths' or 'source'"))))))
-(DTypeSig false "checkPaths" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "ToolReply")))))))
-(DFunDef false "checkPaths" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "paths")) (EMatch (EApp (EVar "firstUnreadable") (EVar "paths")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "e"))) () (EApp (EApp (EApp (EVar "cannotReadFile") (ELit (LString "medaka_check"))) (EVar "path")) (EVar "e"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "notices") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "note") (ELam ((PVar "msg")) (EApp (EApp (EVar "$setRef") (EVar "notices")) (EBinOp "::" (EVar "msg") (EUnOp "!" (EVar "notices")))))) (DoLet false false (PVar "checked") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EVar "checkPath") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "note"))) (EApp (EVar "distinctFiles") (EVar "paths")))) (DoLet false false (PVar "body") (EMatch (EVar "checked") (arm (PList (PTuple (PVar "json") PWild)) () (EVar "json")) (arm PWild () (EApp (EVar "mergedFiles") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "checked")))))) (DoLet false false (PVar "unchecked") (EApp (EVar "hasManifestFault") (EVar "body"))) (DoExpr (EMatch (EBinOp "|>" (EApp (EVar "reverse") (EUnOp "!" (EVar "notices"))) (EVar "unique")) (arm (PList) () (ERecordCreate "ToolReply" ((fa "body" (EApp (EVar "DiagnosticFiles") (EVar "body"))) (fa "isError" (EVar "unchecked")) (fa "notices" (EListLit))))) (arm (PVar "messages") () (EBlock (DoLet false false (PVar "reason") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EVar "messages"))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (EApp (EVar "toolArgError") (EVar "reason")) (ERecordCreate "ToolReply" ((fa "body" (EApp (EVar "DiagnosticFiles") (EVar "body"))) (fa "isError" (EVar "unchecked")) (fa "notices" (EListLit (ETuple (ELit (LString "staleStdlibInterfaces")) (EApp (EVar "JString") (EVar "reason")))))))))))))))))
+(DTypeSig false "runCheckTool" (TyFun (TyCon "Session") (TyFun (TyCon "Toolchain") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply"))))))
+(DFunDef false "runCheckTool" ((PVar "session") (PVar "toolchain") (PVar "args")) (EMatch (ETuple (EApp (EApp (EVar "fieldStr") (ELit (LString "file"))) (EVar "args")) (EApp (EApp (EVar "get") (ELit (LString "paths"))) (EVar "args")) (EApp (EApp (EVar "fieldStr") (ELit (LString "source"))) (EVar "args"))) (arm (PTuple (PCon "None") (PCon "None") (PCon "None")) () (EMatch (EApp (EApp (EVar "changedFiles") (ELit (LString "."))) (EApp (EApp (EVar "optionOr") (ELit (LString "HEAD"))) (EApp (EApp (EVar "fieldStr") (ELit (LString "since"))) (EVar "args")))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "toolArgError") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka_check: no `paths` were given, and ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ". Pass `paths`."))))) (arm (PCon "Ok" (PList)) () (EApp (EVar "succeeded") (EApp (EVar "PlainText") (EBinOp "++" (EBinOp "++" (ELit (LString "Nothing to check: no .mdk file under the working directory differs from ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (ELit (LString "HEAD"))) (EApp (EApp (EVar "fieldStr") (ELit (LString "since"))) (EVar "args"))))) (ELit (LString ", and none is untracked. Pass `paths` to check files all the same.")))))) (arm (PCon "Ok" (PVar "files")) () (EApp (EApp (EApp (EApp (EApp (EVar "withStyle") (EVar "True")) (EVar "toolchain")) (EVar "args")) (EVar "files")) (ELam ((PLit LUnit)) (EApp (EApp (EApp (EApp (EApp (EVar "checkChanged") (EVar "session")) (EVar "toolchain")) (EVar "args")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Changed: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "take") (EVar "mostChangedNamed")) (EVar "files"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "andMore") (EBinOp "-" (EApp (EMethodRef "length") (EVar "files")) (EVar "mostChangedNamed"))))) (ELit (LString ""))))) (EVar "files"))))))) (arm (PTuple (PCon "Some" (PVar "path")) (PCon "None") (PCon "None")) () (EApp (EApp (EApp (EApp (EVar "checkAsked") (EVar "session")) (EVar "toolchain")) (EVar "args")) (EListLit (EVar "path")))) (arm (PTuple (PCon "None") (PCon "Some" PWild) (PCon "None")) () (EMatch (EApp (EVar "pathsArg") (EVar "args")) (arm (POr (PCon "None") (PCon "Some" (PList))) () (EApp (EVar "toolArgError") (ELit (LString "medaka_check: 'paths' is a non-empty array of strings")))) (arm (PCon "Some" (PVar "paths")) () (EApp (EApp (EApp (EApp (EVar "checkAsked") (EVar "session")) (EVar "toolchain")) (EVar "args")) (EVar "paths"))))) (arm (PTuple (PCon "None") (PCon "None") (PCon "Some" PWild)) ((GBool (EApp (EApp (EDictApp "any") (ELam ((PVar "key")) (EApp (EApp (EApp (EVar "fieldBoolOr") (EVar "key")) (EVar "False")) (EVar "args")))) (EListLit (ELit (LString "fix")) (ELit (LString "lint")) (ELit (LString "dependents")))))) (EApp (EVar "toolArgError") (ELit (LString "medaka_check: `fix`, `lint` and `dependents` are for files; `source` is text, checked alone")))) (arm (PTuple (PCon "None") (PCon "None") (PCon "Some" (PVar "src"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "selectedProfile")) (EVar "None"))) (DoLet false false (PTuple (PVar "cj") PWild) (EApp (EApp (EApp (EApp (EVar "checkJsonText") (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (EFieldAccess (EVar "toolchain") "tcRuntimeSrc")) (EFieldAccess (EVar "toolchain") "tcCoreSrc")) (EVar "src"))) (DoExpr (EApp (EVar "succeeded") (EApp (EVar "DiagnosticFiles") (EApp (EVar "ppCheckJson") (EVar "cj"))))))) (arm PWild () (EApp (EVar "toolArgError") (ELit (LString "medaka_check: provide one of 'file', 'paths' or 'source', or none of them to check the files that changed"))))))
+(DTypeSig false "mostChangedNamed" (TyCon "Int"))
+(DFunDef false "mostChangedNamed" () (ELit (LInt 20)))
+(DTypeSig false "dependentsLimit" (TyCon "Int"))
+(DFunDef false "dependentsLimit" () (ELit (LInt 5000)))
+(DTypeSig true "checkChangedText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "Bool")))))))))
+(DFunDef false "checkChangedText" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "since")) (EBlock (DoLet false false (PVar "reply") (EApp (EApp (EApp (EVar "runCheckTool") (EApp (EVar "newSession") (ELit LUnit))) (ERecordCreate "Toolchain" ((fa "tcStdlibDir" (EVar "stdlibDir")) (fa "tcRuntimeSrc" (EVar "runtimeSrc")) (fa "tcCoreSrc" (EVar "coreSrc"))))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "since")) (EApp (EVar "JString") (EVar "since"))))))) (DoLet false false (PTuple (PVar "text") (PVar "doc")) (EApp (EVar "structuredParts") (EFieldAccess (EVar "reply") "body"))) (DoLet false false (PVar "hasError") (EApp (EApp (EDictApp "any") (ELam ((PVar "file")) (EApp (EApp (EDictApp "any") (ELam ((PVar "d")) (EBinOp "==" (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "get") (ELit (LString "severity"))) (EVar "d"))) (EVar "asInt")) (EApp (EVar "Some") (ELit (LInt 1)))))) (EApp (EApp (EApp (EVar "option") (EListLit)) (EMethodRef "toList")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "get") (ELit (LString "diagnostics"))) (EVar "file"))) (EVar "asArray")))))) (EApp (EApp (EApp (EVar "option") (EListLit)) (EMethodRef "toList")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EMethodRef "andThen") (EVar "doc")) (EApp (EVar "get") (ELit (LString "files"))))) (EVar "asArray"))))) (DoExpr (EIf (EFieldAccess (EVar "reply") "isError") (EApp (EVar "Err") (EVar "text")) (EApp (EVar "Ok") (ETuple (EVar "text") (EVar "hasError")))))))
+(DTypeSig false "andMore" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "andMore" ((PVar "n")) (EIf (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString " and ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " more"))) (ELit (LString ""))))
+(DTypeSig false "checkAsked" (TyFun (TyCon "Session") (TyFun (TyCon "Toolchain") (TyFun (TyCon "Json") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "ToolReply")))))))
+(DFunDef false "checkAsked" ((PVar "session") (PVar "toolchain") (PVar "args") (PVar "paths")) (EMatch (EApp (EVar "firstUnreadable") (EVar "paths")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "e"))) () (EApp (EApp (EApp (EVar "cannotReadFile") (ELit (LString "medaka_check"))) (EVar "path")) (EVar "e"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "files") (EApp (EVar "distinctFiles") (EVar "paths"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "withStyle") (EVar "False")) (EVar "toolchain")) (EVar "args")) (EVar "files")) (ELam ((PLit LUnit)) (EIf (EApp (EApp (EApp (EVar "fieldBoolOr") (ELit (LString "dependents"))) (EVar "False")) (EVar "args")) (EApp (EApp (EApp (EApp (EApp (EVar "checkChanged") (EVar "session")) (EVar "toolchain")) (EVar "args")) (EListLit)) (EVar "files")) (EMatch (EApp (EApp (EVar "checkedAlone") (EVar "toolchain")) (EVar "paths")) (arm (PCon "Err" (PVar "reply")) () (EVar "reply")) (arm (PCon "Ok" (PTuple (PVar "body") (PVar "notices"))) () (ERecordCreate "ToolReply" ((fa "body" (EApp (EVar "DiagnosticFiles") (EVar "body"))) (fa "isError" (EApp (EVar "hasManifestFault") (EVar "body"))) (fa "notices" (EVar "notices"))))))))))))))
+(DTypeSig false "withStyle" (TyFun (TyCon "Bool") (TyFun (TyCon "Toolchain") (TyFun (TyCon "Json") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "ToolReply"))) (TyEffect ("IO") None (TyCon "ToolReply"))))))))
+(DFunDef false "withStyle" ((PVar "says") (PVar "toolchain") (PVar "args") (PVar "files") (PVar "check")) (EBlock (DoLet false false (PVar "fix") (EApp (EApp (EApp (EVar "fieldBoolOr") (ELit (LString "fix"))) (EVar "False")) (EVar "args"))) (DoLet false false (PVar "formatting") (EIf (EBinOp "||" (EVar "fix") (EVar "says")) (EBlock (DoLet false false (PVar "reply") (EApp (EApp (EVar "fmtFiles") (EApp (EVar "not") (EVar "fix"))) (EVar "files"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EVar "fix") (EFieldAccess (EVar "reply") "isError")) (EApp (EVar "wouldChange") (EVar "reply"))) (EListLit (ETuple (ELit (LString "format")) (EVar "reply"))) (EListLit)))) (EListLit))) (DoLet false false (PVar "checked") (EApp (EVar "check") (ELit LUnit))) (DoLet false false (PVar "style") (EIf (EBinOp "&&" (EApp (EApp (EApp (EVar "fieldBoolOr") (ELit (LString "lint"))) (EVar "False")) (EVar "args")) (EApp (EVar "not") (EFieldAccess (EVar "checked") "isError"))) (EMatch (EApp (EApp (EMethodRef "filter") (EVar "parses")) (EVar "files")) (arm (PList) () (EListLit)) (arm (PVar "parsed") () (EListLit (ETuple (ELit (LString "lint")) (EApp (EApp (EApp (EApp (EVar "runLintTool") (EFieldAccess (EVar "toolchain") "tcRuntimeSrc")) (EFieldAccess (EVar "toolchain") "tcCoreSrc")) (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "paths")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "JString")) (EVar "parsed"))))))))))) (EListLit))) (DoExpr (EIf (EFieldAccess (EVar "checked") "isError") (EVar "checked") (EApp (EApp (EApp (EVar "joined") (EVar "formatting")) (EVar "checked")) (EVar "style"))))))
+(DTypeSig false "parses" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
+(DFunDef false "parses" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" (PVar "src")) () (EApp (EVar "isNone") (EApp (EVar "formattedParseFault") (EVar "src"))))))
+(DTypeSig false "wouldChange" (TyFun (TyCon "ToolReply") (TyCon "Bool")))
+(DFunDef false "wouldChange" ((PVar "reply")) (EApp (EApp (EDictApp "any") (ELam ((PVar "file")) (EBinOp "==" (EApp (EApp (EVar "get") (ELit (LString "changed"))) (EVar "file")) (EApp (EVar "Some") (EApp (EVar "JBool") (EVar "True")))))) (EApp (EApp (EApp (EVar "option") (EListLit)) (EMethodRef "toList")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EMethodRef "andThen") (EApp (EVar "snd") (EApp (EVar "structuredParts") (EFieldAccess (EVar "reply") "body")))) (EApp (EVar "get") (ELit (LString "files"))))) (EVar "asArray")))))
+(DTypeSig false "joined" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ToolReply"))) (TyFun (TyCon "ToolReply") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ToolReply"))) (TyCon "ToolReply")))))
+(DFunDef false "joined" ((PVar "before") (PVar "checked") (PVar "after")) (EBlock (DoLet false false (PVar "parts") (EBinOp "++" (EVar "before") (EVar "after"))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "parts")) (EVar "checked") (EBlock (DoLet false false (PTuple (PVar "text") (PVar "doc")) (EApp (EVar "structuredParts") (EFieldAccess (EVar "checked") "body"))) (DoLet false true (PVar "titled") (ELam ((PTuple (PVar "name") (PVar "reply"))) (EBlock (DoLet false false (PVar "said") (EApp (EVar "fst") (EApp (EVar "structuredParts") (EFieldAccess (EVar "reply") "body")))) (DoExpr (EIf (EBinOp "==" (EVar "name") (ELit (LString "lint"))) (EBinOp "++" (EBinOp "++" (ELit (LString "Style: ")) (EApp (EVar "$core.display") (EVar "said"))) (ELit (LString ""))) (EVar "said")))))) (DoLet false false (PVar "own") (EApp (EApp (EApp (EVar "option") (EListLit)) (EMethodRef "toList")) (EApp (EApp (EMethodRef "andThen") (EVar "doc")) (EVar "asObject")))) (DoLet false false (PVar "others") (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "name") (PVar "reply"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (ETuple (EVar "name") (EVar "d")))) (EApp (EVar "snd") (EApp (EVar "structuredParts") (EFieldAccess (EVar "reply") "body")))))) (EVar "parts"))) (DoExpr (ERecordCreate "ToolReply" ((fa "body" (EApp (EApp (EVar "Worded") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "titled")) (EVar "before")) (EListLit (EVar "text"))) (EApp (EApp (EMethodRef "map") (EVar "titled")) (EVar "after"))))) (EApp (EVar "jObject") (EBinOp "++" (EVar "own") (EVar "others"))))) (fa "isError" (EApp (EApp (EDictApp "any") (ELam ((PTuple PWild (PVar "reply"))) (EFieldAccess (EVar "reply") "isError"))) (EVar "parts"))) (fa "notices" (EBinOp "++" (EFieldAccess (EVar "checked") "notices") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple PWild (PVar "reply"))) (EFieldAccess (EVar "reply") "notices"))) (EVar "parts"))))))))))))
+(DTypeSig false "checkChanged" (TyFun (TyCon "Session") (TyFun (TyCon "Toolchain") (TyFun (TyCon "Json") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "ToolReply"))))))))
+(DFunDef false "checkChanged" ((PVar "session") (PVar "toolchain") (PVar "args") (PVar "said") (PVar "files")) (EBlock (DoLet false false (PVar "limit") (EApp (EApp (EMethodRef "max") (ELit (LInt 1))) (EApp (EApp (EVar "optionOr") (EVar "dependentsLimit")) (EApp (EApp (EVar "fieldInt") (ELit (LString "limit"))) (EVar "args"))))) (DoLet false false (PVar "found") (EApp (EApp (EApp (EApp (EVar "checkWithDependents") (EVar "session")) (EVar "toolchain")) (EVar "limit")) (EVar "files"))) (DoLet false false (PVar "alone") (EMatch (EFieldAccess (EVar "found") "cdAlone") (arm (PList) () (EApp (EVar "Ok") (ETuple (ELit (LString "{\"files\":[]}")) (EListLit)))) (arm (PVar "paths") () (EApp (EApp (EVar "checkedAlone") (EVar "toolchain")) (EVar "paths"))))) (DoExpr (EMatch (EVar "alone") (arm (PCon "Err" (PVar "reply")) () (EVar "reply")) (arm (PCon "Ok" (PTuple (PVar "body") (PVar "notices"))) () (EBlock (DoLet false false (PVar "own") (EMatch (EApp (EVar "parse") (EVar "body")) (arm (PCon "Ok" (PVar "doc")) () (EVar "doc")) (arm (PCon "Err" PWild) () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "files")) (EApp (EVar "jArray") (EListLit)))))))) (DoLet false false (PVar "ownLines") (EIf (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "found") "cdAlone")) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Checked alone, with no project manifest above ")) (EApp (EVar "$core.display") (EIf (EBinOp "==" (EApp (EMethodRef "length") (EFieldAccess (EVar "found") "cdAlone")) (ELit (LInt 1))) (ELit (LString "it")) (ELit (LString "them"))))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EFieldAccess (EVar "found") "cdAlone")))) (ELit (LString ""))) (EApp (EVar "diagnosticsSummary") (EVar "own"))))) (DoLet false false (PVar "files") (EBinOp "++" (EFieldAccess (EVar "found") "cdFiles") (EApp (EApp (EApp (EVar "option") (EListLit)) (EMethodRef "toList")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "get") (ELit (LString "files"))) (EVar "own"))) (EVar "asArray"))))) (DoExpr (ERecordCreate "ToolReply" ((fa "body" (EApp (EApp (EVar "Worded") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "++" (EBinOp "++" (EVar "said") (EFieldAccess (EVar "found") "cdLines")) (EVar "ownLines")))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "files")) (EApp (EVar "jArray") (EVar "files"))) (ETuple (ELit (LString "projects")) (EApp (EVar "jArray") (EFieldAccess (EVar "found") "cdProjects"))))))) (fa "isError" (EApp (EVar "hasManifestFault") (EVar "body"))) (fa "notices" (EVar "notices")))))))))))
+(DTypeSig false "checkedAlone" (TyFun (TyCon "Toolchain") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "ToolReply")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))))))
+(DFunDef false "checkedAlone" ((PVar "toolchain") (PVar "paths")) (EBlock (DoLet false false (PVar "stdlibDir") (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (DoLet false false (PVar "notices") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "note") (ELam ((PVar "msg")) (EApp (EApp (EVar "$setRef") (EVar "notices")) (EBinOp "::" (EVar "msg") (EUnOp "!" (EVar "notices")))))) (DoLet false false (PVar "checked") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EVar "checkPath") (EFieldAccess (EVar "toolchain") "tcRuntimeSrc")) (EFieldAccess (EVar "toolchain") "tcCoreSrc")) (EVar "stdlibDir")) (EVar "note"))) (EApp (EVar "distinctFiles") (EVar "paths")))) (DoLet false false (PVar "body") (EMatch (EVar "checked") (arm (PList (PTuple (PVar "json") PWild)) () (EVar "json")) (arm PWild () (EApp (EVar "mergedFiles") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "checked")))))) (DoExpr (EMatch (EBinOp "|>" (EApp (EVar "reverse") (EUnOp "!" (EVar "notices"))) (EVar "unique")) (arm (PList) () (EApp (EVar "Ok") (ETuple (EVar "body") (EListLit)))) (arm (PVar "messages") () (EBlock (DoLet false false (PVar "reason") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EVar "messages"))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (EApp (EVar "Err") (EApp (EVar "toolArgError") (EVar "reason"))) (EApp (EVar "Ok") (ETuple (EVar "body") (EListLit (ETuple (ELit (LString "staleStdlibInterfaces")) (EApp (EVar "JString") (EVar "reason"))))))))))))))
 (DTypeSig false "hasManifestFault" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "hasManifestFault" ((PVar "document")) (EMatch (EApp (EVar "parse") (EVar "document")) (arm (PCon "Err" PWild) () (EVar "False")) (arm (PCon "Ok" (PVar "doc")) () (EApp (EApp (EDictApp "any") (ELam ((PVar "file")) (EApp (EApp (EDictApp "any") (ELam ((PVar "d")) (EBinOp "==" (EApp (EApp (EVar "get") (ELit (LString "code"))) (EVar "d")) (EApp (EVar "Some") (EApp (EVar "JString") (ELit (LString "R-PACKAGE-MANIFEST"))))))) (EApp (EApp (EApp (EVar "option") (EListLit)) (EMethodRef "toList")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "get") (ELit (LString "diagnostics"))) (EVar "file"))) (EVar "asArray")))))) (EApp (EApp (EApp (EVar "option") (EListLit)) (EMethodRef "toList")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "get") (ELit (LString "files"))) (EVar "doc"))) (EVar "asArray")))))))
 (DTypeSig false "distinctFiles" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
@@ -2637,21 +2826,22 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DFunDef false "describeIdentifiers" ((PVar "ids")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "identColDesc")) (EVar "ids"))))
 (DTypeSig false "identColDesc" (TyFun (TyTuple (TyCon "String") (TyCon "Int")) (TyCon "String")))
 (DFunDef false "identColDesc" ((PVar "pair")) (EApp (EVar "stringConcat") (EListLit (EApp (EVar "fst") (EVar "pair")) (ELit (LString " (col ")) (EApp (EVar "intToString") (EApp (EVar "snd") (EVar "pair"))) (ELit (LString ")")))))
-(DTypeSig false "medakaTypeAtSchema" (TyCon "Json"))
-(DFunDef false "medakaTypeAtSchema" () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "object")))) (ETuple (ELit (LString "properties")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "The .mdk file."))))))) (ETuple (ELit (LString "line")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "integer")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "0-based."))))))) (ETuple (ELit (LString "col")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "integer")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "0-based, in UTF-16 units."))))))) (ETuple (ELit (LString "symbol")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "The name on `line`, instead of `col`.")))))))))) (ETuple (ELit (LString "required")) (EApp (EVar "jArray") (EListLit (EApp (EVar "JString") (ELit (LString "file"))) (EApp (EVar "JString") (ELit (LString "line")))))))))
-(DTypeSig false "runTypeAtTool" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply")))))))
-(DFunDef false "runTypeAtTool" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "args")) (EMatch (ETuple (EApp (EApp (EVar "fieldStr") (ELit (LString "file"))) (EVar "args")) (EApp (EApp (EVar "fieldInt") (ELit (LString "line"))) (EVar "args"))) (arm (PTuple (PCon "Some" (PVar "path")) (PCon "Some" (PVar "line"))) () (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EVar "cannotReadFile") (ELit (LString "medaka_type_at"))) (EVar "path")) (EVar "e"))) (arm (PCon "Ok" (PVar "src")) () (EMatch (ETuple (EApp (EApp (EVar "fieldInt") (ELit (LString "col"))) (EVar "args")) (EApp (EVar "fieldSymbol") (EVar "args"))) (arm (PTuple (PCon "Some" PWild) (PCon "Some" PWild)) () (EApp (EVar "toolArgError") (ELit (LString "medaka_type_at: provide exactly one of 'col' (integer) or 'symbol' (string), not both")))) (arm (PTuple (PCon "None") (PCon "None")) () (EApp (EVar "toolArgError") (ELit (LString "medaka_type_at: missing argument — provide 'col' (integer) or 'symbol' (string)")))) (arm (PTuple (PCon "Some" (PVar "col")) (PCon "None")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "typeAtOneCol") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "path")) (EVar "src")) (EVar "line")) (EVar "col"))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "symbol"))) () (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "src"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "lineTextAtIndexed") (EMethodRef "index")) (EVar "src")) (EVar "line")) (arm (PCon "None") () (EApp (EVar "succeeded") (EApp (EVar "PlainText") (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka_type_at: line ")) (EApp (EVar "intToString") (EVar "line")) (ELit (LString " does not exist in '")) (EVar "path") (ELit (LString "'"))))))) (arm (PCon "Some" PWild) () (EMatch (EApp (EApp (EApp (EVar "symbolColumns") (EVar "src")) (EVar "line")) (EVar "symbol")) (arm (PList) () (EApp (EVar "succeeded") (EApp (EVar "PlainText") (EApp (EVar "stringConcat") (EListLit (ELit (LString "no identifier named '")) (EVar "symbol") (ELit (LString "' on line ")) (EApp (EVar "intToString") (EVar "line")) (ELit (LString " of '")) (EVar "path") (ELit (LString "' — identifiers on this line: ")) (EApp (EVar "describeIdentifiers") (EApp (EApp (EVar "identifiersOnLine") (EVar "src")) (EVar "line")))))))) (arm (PList (PVar "col")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "typeAtOneCol") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "path")) (EVar "src")) (EVar "line")) (EVar "col"))) (arm (PVar "cols") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "typeAtManyCols") (EMethodRef "index")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "path")) (EVar "src")) (EVar "line")) (EVar "symbol")) (EVar "cols"))))))))))))) (arm PWild () (EApp (EVar "toolArgError") (ELit (LString "medaka_type_at: missing or invalid argument — require 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string)"))))))
-(DTypeSig false "typeAtOneCol" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyCon "ToolReply"))))))))))
-(DFunDef false "typeAtOneCol" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "path") (PVar "src") (PVar "line") (PVar "col")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "typeAtPoint") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "path")) (EVar "src")) (EVar "line")) (EVar "col")) (arm (PCon "Some" (PVar "ty")) () (EApp (EVar "succeeded") (EApp (EVar "PlainText") (EVar "ty")))) (arm (PCon "None") () (EApp (EVar "succeeded") (EApp (EVar "PlainText") (EApp (EApp (EApp (EVar "typeAtMissNote") (EVar "src")) (EVar "line")) (EVar "col")))))))
+(DTypeSig false "typeAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "TypeAt")))))))
+(DFunDef false "typeAt" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "args")) (EMatch (ETuple (EApp (EApp (EVar "fieldStr") (ELit (LString "file"))) (EVar "args")) (EApp (EApp (EVar "fieldInt") (ELit (LString "line"))) (EVar "args"))) (arm (PTuple (PCon "Some" (PVar "path")) (PCon "Some" (PVar "line"))) () (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "TypeRefused") (EApp (EApp (EApp (EVar "cannotReadFile") (ELit (LString "medaka_explain"))) (EVar "path")) (EVar "e")))) (arm (PCon "Ok" (PVar "src")) () (EMatch (ETuple (EApp (EApp (EVar "fieldInt") (ELit (LString "col"))) (EVar "args")) (EApp (EVar "fieldSymbol") (EVar "args"))) (arm (PTuple (PCon "Some" PWild) (PCon "Some" PWild)) () (EApp (EVar "TypeRefused") (EApp (EVar "toolArgError") (ELit (LString "medaka_explain: provide exactly one of 'col' (integer) or 'symbol' (string), not both"))))) (arm (PTuple (PCon "None") (PCon "None")) () (EApp (EVar "TypeRefused") (EApp (EVar "toolArgError") (ELit (LString "medaka_explain: missing argument — provide 'col' (integer) or 'symbol' (string)"))))) (arm (PTuple (PCon "Some" (PVar "col")) (PCon "None")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "typeAtOneCol") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "path")) (EVar "src")) (EVar "line")) (EVar "col"))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "symbol"))) () (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "src"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "lineTextAtIndexed") (EMethodRef "index")) (EVar "src")) (EVar "line")) (arm (PCon "None") () (EApp (EVar "NoNameThere") (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka_explain: line ")) (EApp (EVar "intToString") (EBinOp "+" (EVar "line") (ELit (LInt 1)))) (ELit (LString " does not exist in '")) (EVar "path") (ELit (LString "'")))))) (arm (PCon "Some" PWild) () (EMatch (EApp (EApp (EApp (EVar "symbolColumns") (EVar "src")) (EVar "line")) (EVar "symbol")) (arm (PList) () (EApp (EVar "NoNameThere") (EApp (EVar "stringConcat") (EListLit (ELit (LString "no identifier named '")) (EVar "symbol") (ELit (LString "' on line ")) (EApp (EVar "intToString") (EBinOp "+" (EVar "line") (ELit (LInt 1)))) (ELit (LString " of '")) (EVar "path") (ELit (LString "' — identifiers on this line: ")) (EApp (EVar "describeIdentifiers") (EApp (EApp (EVar "identifiersOnLine") (EVar "src")) (EVar "line"))))))) (arm (PList (PVar "col")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "typeAtOneCol") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "path")) (EVar "src")) (EVar "line")) (EVar "col"))) (arm (PVar "cols") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "typeAtManyCols") (EMethodRef "index")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "path")) (EVar "src")) (EVar "line")) (EVar "symbol")) (EVar "cols"))))))))))))) (arm PWild () (EApp (EVar "TypeRefused") (EApp (EVar "toolArgError") (ELit (LString "medaka_explain: missing or invalid argument — require 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string)")))))))
+(DTypeSig false "typeAtOneCol" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyCon "TypeAt"))))))))))
+(DFunDef false "typeAtOneCol" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "path") (PVar "src") (PVar "line") (PVar "col")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "typeAtPoint") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "path")) (EVar "src")) (EVar "line")) (EVar "col")) (arm (PCon "Some" (PVar "ty")) () (EApp (EVar "TypeIs") (EVar "ty"))) (arm (PCon "None") () (EApp (EVar "NoNameThere") (EApp (EApp (EApp (EVar "typeAtMissNote") (EVar "src")) (EVar "line")) (EVar "col"))))))
 (DTypeSig false "typeAtMissNote" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
-(DFunDef false "typeAtMissNote" ((PVar "src") (PVar "line") (PVar "col")) (EMatch (EApp (EApp (EVar "lineTextAt") (EVar "src")) (EVar "line")) (arm (PCon "None") () (EApp (EVar "stringConcat") (EListLit (ELit (LString "no symbol at line ")) (EApp (EVar "intToString") (EVar "line")) (ELit (LString " col ")) (EApp (EVar "intToString") (EVar "col"))))) (arm (PCon "Some" PWild) () (EApp (EVar "stringConcat") (EListLit (ELit (LString "no symbol at line ")) (EApp (EVar "intToString") (EVar "line")) (ELit (LString " col ")) (EApp (EVar "intToString") (EVar "col")) (ELit (LString " — identifiers on this line: ")) (EApp (EVar "describeIdentifiers") (EApp (EApp (EVar "identifiersOnLine") (EVar "src")) (EVar "line"))))))))
-(DTypeSig false "typeAtManyCols" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyEffect ("IO") None (TyCon "ToolReply"))))))))))))
-(DFunDef false "typeAtManyCols" ((PVar "index") (PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "path") (PVar "src") (PVar "line") (PVar "symbol") (PVar "cols")) (EBlock (DoLet false false (PVar "header") (EApp (EVar "stringConcat") (EListLit (ELit (LString "'")) (EVar "symbol") (ELit (LString "' is ambiguous on line ")) (EApp (EVar "intToString") (EVar "line")) (ELit (LString " — ")) (EApp (EVar "intToString") (EApp (EMethodRef "length") (EVar "cols"))) (ELit (LString " matches:"))))) (DoLet false false (PVar "answers") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "typeAtPointsWithIndex") (EMethodRef "index")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "path")) (EVar "src")) (EVar "line")) (EVar "cols"))) (DoLet false false (PVar "bodies") (EApp (EApp (EApp (EVar "zipWith") (EVar "typeAtColLine")) (EVar "cols")) (EVar "answers"))) (DoExpr (EApp (EVar "succeeded") (EApp (EVar "PlainText") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "::" (EVar "header") (EVar "bodies"))))))))
+(DFunDef false "typeAtMissNote" ((PVar "src") (PVar "line") (PVar "col")) (EMatch (EApp (EApp (EVar "lineTextAt") (EVar "src")) (EVar "line")) (arm (PCon "None") () (EApp (EVar "stringConcat") (EListLit (ELit (LString "no symbol at line ")) (EApp (EVar "intToString") (EBinOp "+" (EVar "line") (ELit (LInt 1)))) (ELit (LString " col ")) (EApp (EVar "intToString") (EVar "col"))))) (arm (PCon "Some" PWild) () (EApp (EVar "stringConcat") (EListLit (ELit (LString "no symbol at line ")) (EApp (EVar "intToString") (EBinOp "+" (EVar "line") (ELit (LInt 1)))) (ELit (LString " col ")) (EApp (EVar "intToString") (EVar "col")) (ELit (LString " — identifiers on this line: ")) (EApp (EVar "describeIdentifiers") (EApp (EApp (EVar "identifiersOnLine") (EVar "src")) (EVar "line"))))))))
+(DTypeSig false "typeAtManyCols" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyEffect ("IO") None (TyCon "TypeAt"))))))))))))
+(DFunDef false "typeAtManyCols" ((PVar "index") (PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "path") (PVar "src") (PVar "line") (PVar "symbol") (PVar "cols")) (EBlock (DoLet false false (PVar "header") (EApp (EVar "stringConcat") (EListLit (ELit (LString "'")) (EVar "symbol") (ELit (LString "' is ambiguous on line ")) (EApp (EVar "intToString") (EBinOp "+" (EVar "line") (ELit (LInt 1)))) (ELit (LString " — ")) (EApp (EVar "intToString") (EApp (EMethodRef "length") (EVar "cols"))) (ELit (LString " matches:"))))) (DoLet false false (PVar "answers") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "typeAtPointsWithIndex") (EMethodRef "index")) (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "path")) (EVar "src")) (EVar "line")) (EVar "cols"))) (DoLet false false (PVar "bodies") (EApp (EApp (EApp (EVar "zipWith") (EVar "typeAtColLine")) (EVar "cols")) (EVar "answers"))) (DoExpr (EApp (EVar "TypeIs") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "::" (EVar "header") (EVar "bodies")))))))
 (DTypeSig false "typeAtColLine" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "typeAtColLine" ((PVar "col") (PCon "Some" (PVar "ty"))) (EApp (EVar "stringConcat") (EListLit (ELit (LString "  col ")) (EApp (EVar "intToString") (EVar "col")) (ELit (LString ": ")) (EVar "ty"))))
 (DFunDef false "typeAtColLine" ((PVar "col") (PCon "None")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "  col ")) (EApp (EVar "intToString") (EVar "col")) (ELit (LString ": no symbol")))))
-(DTypeSig false "runExplainDispatchTool" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply")))))))
-(DFunDef false "runExplainDispatchTool" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "args")) (EMatch (EApp (EApp (EApp (EApp (EVar "explainReply") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "args")) (arm (PCon "Ok" (PTuple (PVar "text") (PVar "doc"))) () (EApp (EVar "succeeded") (EApp (EApp (EVar "Worded") (EVar "text")) (EVar "doc")))) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "toolArgError") (EVar "message")))))
+(DTypeSig false "runExplainTool" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply")))))))
+(DFunDef false "runExplainTool" ((PVar "runtimeSrc") (PVar "coreSrc") (PVar "stdlibDir") (PVar "args")) (EMatch (EApp (EApp (EApp (EApp (EVar "typeAt") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "args")) (arm (PCon "TypeRefused" (PVar "reply")) () (EVar "reply")) (arm (PVar "found") () (EBlock (DoLet false false (PVar "dispatch") (EMatch (EApp (EApp (EApp (EApp (EVar "explainReply") (EVar "runtimeSrc")) (EVar "coreSrc")) (EVar "stdlibDir")) (EVar "args")) (arm (PCon "Ok" (PTuple (PVar "text") (PVar "doc"))) ((GBool (EApp (EVar "saysDispatch") (EVar "doc")))) (EApp (EVar "Some") (ETuple (EVar "text") (EVar "doc")))) (arm PWild () (EVar "None")))) (DoExpr (EMatch (ETuple (EVar "found") (EVar "dispatch")) (arm (PTuple (PCon "TypeIs" (PVar "ty")) (PCon "Some" (PTuple (PVar "text") (PVar "doc")))) () (EApp (EVar "succeeded") (EApp (EApp (EVar "Worded") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ty"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "")))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (EVar "ty"))) (ETuple (ELit (LString "dispatch")) (EVar "doc"))))))) (arm (PTuple (PCon "TypeIs" (PVar "ty")) (PCon "None")) () (EApp (EVar "succeeded") (EApp (EVar "PlainText") (EVar "ty")))) (arm (PTuple (PCon "NoNameThere" PWild) (PCon "Some" (PTuple (PVar "text") (PVar "doc")))) () (EApp (EVar "succeeded") (EApp (EApp (EVar "Worded") (EVar "text")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "dispatch")) (EVar "doc"))))))) (arm (PTuple (PCon "NoNameThere" (PVar "why")) (PCon "None")) () (EApp (EVar "succeeded") (EApp (EVar "PlainText") (EVar "why")))) (arm (PTuple (PCon "TypeRefused" (PVar "reply")) PWild) () (EVar "reply"))))))))
+(DData Private "TypeAt" () ((variant "TypeIs" (ConPos (TyCon "String"))) (variant "NoNameThere" (ConPos (TyCon "String"))) (variant "TypeRefused" (ConPos (TyCon "ToolReply")))) ())
+(DTypeSig false "saysDispatch" (TyFun (TyCon "Json") (TyCon "Bool")))
+(DFunDef false "saysDispatch" ((PVar "doc")) (EBlock (DoLet false true (PVar "dispatches") (ELam ((PVar "d")) (EBinOp "==" (EApp (EApp (EVar "get") (ELit (LString "answer"))) (EVar "d")) (EApp (EVar "Some") (EApp (EVar "JString") (ELit (LString "dispatches"))))))) (DoExpr (EBinOp "||" (EApp (EVar "dispatches") (EVar "doc")) (EApp (EApp (EDictApp "any") (ELam ((PVar "place")) (EApp (EApp (EApp (EVar "option") (EVar "False")) (EVar "dispatches")) (EApp (EApp (EVar "get") (ELit (LString "result"))) (EVar "place"))))) (EApp (EApp (EApp (EVar "option") (EListLit)) (EMethodRef "toList")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "get") (ELit (LString "matches"))) (EVar "doc"))) (EVar "asArray"))))))))
 (DTypeSig false "reasonName" (TyFun (TyCon "InvalidReason") (TyCon "String")))
 (DFunDef false "reasonName" ((PCon "InvalidDeclaration")) (ELit (LString "invalidDeclaration")))
 (DFunDef false "reasonName" ((PCon "TerminalLexError")) (ELit (LString "terminalLexError")))
@@ -2668,34 +2858,24 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DTypeSig false "regionPosition" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Int") (TyCon "Json"))))
 (DFunDef false "regionPosition" ((PVar "index") (PVar "off")) (EMatch (EApp (EApp (EVar "offsetToUtf16Position") (EMethodRef "index")) (EVar "off")) (arm (PCon "Some" (PTuple (PVar "line") (PVar "col"))) () (EApp (EApp (EVar "jPosition") (EVar "line")) (EVar "col"))) (arm (PCon "None") () (EVar "JNull"))))
 (DTypeSig false "symbolsResult" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "SourceRevision") (TyFun (TyCon "PreparedSyntax") (TyCon "ToolReply"))))))
-(DFunDef false "symbolsResult" ((PVar "path") (PVar "src") (PVar "revision") (PVar "syntax")) (EBlock (DoLet false false (PVar "result") (EApp (EVar "snapshotSyntaxResult") (EVar "syntax"))) (DoLet false false (PTuple (PVar "completeness") (PVar "stop")) (EMatch (EApp (EVar "recoveredCompleteness") (EVar "result")) (arm (PCon "Complete") () (ETuple (ELit (LString "complete")) (EVar "JNull"))) (arm (PCon "Partial" (PVar "why")) () (ETuple (ELit (LString "partial")) (EApp (EVar "JString") (EApp (EVar "stopName") (EVar "why"))))))) (DoLet false false (PTuple (PVar "regions") (PVar "diagnostics")) (EMatch (EApp (EVar "snapshotSyntaxSnapshot") (EVar "syntax")) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "line") (PVar "col")) (EApp (EVar "sourceEndUtf16Position") (EVar "src"))) (DoExpr (ETuple (EListLit (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "start")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (ELit (LInt 0)))) (ETuple (ELit (LString "character")) (EApp (EVar "JInt") (ELit (LInt 0))))))) (ETuple (ELit (LString "end")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EVar "line"))) (ETuple (ELit (LString "character")) (EApp (EVar "JInt") (EVar "col")))))) (ETuple (ELit (LString "reason")) (EApp (EVar "JString") (ELit (LString "recoveryBudget"))))))) (EListLit))))) (arm (PCon "Some" (PCon "SourceSnapshot" PWild PWild PWild PWild (PVar "index"))) () (ETuple (EApp (EApp (EMethodRef "map") (ELam ((PVar "region")) (EMatch (EApp (EVar "invalidExtent") (EVar "region")) (arm (PCon "SourceExtent" (PVar "start") (PVar "end")) () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "start")) (EApp (EApp (EVar "regionPosition") (EMethodRef "index")) (EVar "start"))) (ETuple (ELit (LString "end")) (EApp (EApp (EVar "regionPosition") (EMethodRef "index")) (EVar "end"))) (ETuple (ELit (LString "reason")) (EApp (EVar "JString") (EApp (EVar "reasonName") (EApp (EVar "invalidReason") (EVar "region"))))))))))) (EApp (EVar "invalidRegions") (EVar "result"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EApp (EApp (EApp (EVar "diagnosticJsonOr") (EMethodRef "index")) (EVar "JNull")) (EApp (EApp (EVar "parseDiagnosticToDiag") (EVar "path")) (EVar "d"))))) (EApp (EVar "recoveredDiagnostics") (EVar "result"))))))) (DoLet false false (PVar "parse") (EListLit (ETuple (ELit (LString "origin")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EApp (EVar "uriOfPath") (EVar "path")))) (ETuple (ELit (LString "version")) (EVar "JNull")) (ETuple (ELit (LString "generation")) (EApp (EVar "JInt") (ELit (LInt 0))))))) (ETuple (ELit (LString "completeness")) (EApp (EVar "JString") (EVar "completeness"))) (ETuple (ELit (LString "stop")) (EVar "stop")) (ETuple (ELit (LString "invalidRegions")) (EApp (EVar "jArray") (EVar "regions"))) (ETuple (ELit (LString "diagnostics")) (EApp (EVar "jArray") (EVar "diagnostics"))))) (DoExpr (EMatch (EApp (EApp (EVar "symbolsFromRecovered") (EVar "revision")) (EVar "syntax")) (arm (PCon "Err" PWild) () (EApp (EVar "toolArgError") (ELit (LString "medaka_symbols: snapshot mismatch")))) (arm (PCon "Ok" (PVar "symbols")) () (EApp (EVar "succeeded") (EApp (EApp (EVar "Outline") (EVar "symbols")) (EVar "parse"))))))))
-(DTypeSig false "runSymbolsTool" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply")))))))
-(DFunDef false "runSymbolsTool" ((PVar "_runtimeSrc") (PVar "_coreSrc") (PVar "stdlibDir") (PVar "args")) (EApp (EApp (EApp (EVar "runSymbolsCached") (EApp (EVar "Ref") (EApp (EVar "emptyMcpSyntaxState") (ELit LUnit)))) (EVar "stdlibDir")) (EVar "args")))
+(DFunDef false "symbolsResult" ((PVar "path") (PVar "src") (PVar "revision") (PVar "syntax")) (EBlock (DoLet false false (PVar "result") (EApp (EVar "snapshotSyntaxResult") (EVar "syntax"))) (DoLet false false (PTuple (PVar "completeness") (PVar "stop")) (EMatch (EApp (EVar "recoveredCompleteness") (EVar "result")) (arm (PCon "Complete") () (ETuple (ELit (LString "complete")) (EVar "JNull"))) (arm (PCon "Partial" (PVar "why")) () (ETuple (ELit (LString "partial")) (EApp (EVar "JString") (EApp (EVar "stopName") (EVar "why"))))))) (DoLet false false (PTuple (PVar "regions") (PVar "diagnostics")) (EMatch (EApp (EVar "snapshotSyntaxSnapshot") (EVar "syntax")) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "line") (PVar "col")) (EApp (EVar "sourceEndUtf16Position") (EVar "src"))) (DoExpr (ETuple (EListLit (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "start")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (ELit (LInt 0)))) (ETuple (ELit (LString "character")) (EApp (EVar "JInt") (ELit (LInt 0))))))) (ETuple (ELit (LString "end")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EVar "line"))) (ETuple (ELit (LString "character")) (EApp (EVar "JInt") (EVar "col")))))) (ETuple (ELit (LString "reason")) (EApp (EVar "JString") (ELit (LString "recoveryBudget"))))))) (EListLit))))) (arm (PCon "Some" (PCon "SourceSnapshot" PWild PWild PWild PWild (PVar "index"))) () (ETuple (EApp (EApp (EMethodRef "map") (ELam ((PVar "region")) (EMatch (EApp (EVar "invalidExtent") (EVar "region")) (arm (PCon "SourceExtent" (PVar "start") (PVar "end")) () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "start")) (EApp (EApp (EVar "regionPosition") (EMethodRef "index")) (EVar "start"))) (ETuple (ELit (LString "end")) (EApp (EApp (EVar "regionPosition") (EMethodRef "index")) (EVar "end"))) (ETuple (ELit (LString "reason")) (EApp (EVar "JString") (EApp (EVar "reasonName") (EApp (EVar "invalidReason") (EVar "region"))))))))))) (EApp (EVar "invalidRegions") (EVar "result"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EApp (EApp (EApp (EVar "diagnosticJsonOr") (EMethodRef "index")) (EVar "JNull")) (EApp (EApp (EVar "parseDiagnosticToDiag") (EVar "path")) (EVar "d"))))) (EApp (EVar "recoveredDiagnostics") (EVar "result"))))))) (DoLet false false (PVar "parse") (EListLit (ETuple (ELit (LString "origin")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EApp (EVar "uriOfPath") (EVar "path")))) (ETuple (ELit (LString "version")) (EVar "JNull")) (ETuple (ELit (LString "generation")) (EApp (EVar "JInt") (ELit (LInt 0))))))) (ETuple (ELit (LString "completeness")) (EApp (EVar "JString") (EVar "completeness"))) (ETuple (ELit (LString "stop")) (EVar "stop")) (ETuple (ELit (LString "invalidRegions")) (EApp (EVar "jArray") (EVar "regions"))) (ETuple (ELit (LString "diagnostics")) (EApp (EVar "jArray") (EVar "diagnostics"))))) (DoExpr (EMatch (EApp (EApp (EVar "symbolsFromRecovered") (EVar "revision")) (EVar "syntax")) (arm (PCon "Err" PWild) () (EApp (EVar "toolArgError") (ELit (LString "medaka_find: snapshot mismatch")))) (arm (PCon "Ok" (PVar "symbols")) () (EApp (EVar "succeeded") (EApp (EApp (EVar "Outline") (EVar "symbols")) (EVar "parse"))))))))
 (DTypeSig false "runSymbolsCached" (TyFun (TyApp (TyCon "Ref") (TyCon "McpSyntaxState")) (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply"))))))
 (DFunDef false "runSymbolsCached" ((PVar "state") (PVar "stdlibDir") (PVar "args")) (EIf (EApp (EVar "asksForSearch") (EVar "args")) (EBlock (DoLet false false (PCon "McpSyntaxState" PWild PWild PWild (PVar "session")) (EUnOp "!" (EVar "state"))) (DoExpr (EApp (EApp (EVar "navigated") (EVar "SearchAnswer")) (EApp (EApp (EApp (EVar "searchReply") (EVar "session")) (EVar "stdlibDir")) (EVar "args"))))) (EApp (EApp (EVar "outlineFile") (EVar "state")) (EVar "args"))))
 (DTypeSig false "outlineFile" (TyFun (TyApp (TyCon "Ref") (TyCon "McpSyntaxState")) (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply")))))
-(DFunDef false "outlineFile" ((PVar "state") (PVar "args")) (EMatch (EApp (EApp (EVar "fieldStr") (ELit (LString "file"))) (EVar "args")) (arm (PCon "None") () (EApp (EVar "toolArgError") (ELit (LString "medaka_symbols: missing or invalid argument — require 'file' (string), or 'query' (string) to search the project")))) (arm (PCon "Some" (PVar "path")) () (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EVar "cannotReadFile") (ELit (LString "medaka_symbols"))) (EVar "path")) (EVar "e"))) (arm (PCon "Ok" (PVar "src")) () (EBlock (DoLet false false (PTuple (PVar "revision") (PVar "prepared")) (EApp (EApp (EApp (EVar "mcpPrepared") (EVar "state")) (EVar "path")) (EVar "src"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "symbolsResult") (EVar "path")) (EVar "src")) (EVar "revision")) (EVar "prepared")))))))))
-(DTypeSig false "medakaFmtSchema" (TyCon "Json"))
-(DFunDef false "medakaFmtSchema" () (EApp (EApp (EVar "objectSchema") (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "file"))) (ELit (LString "string"))) (ELit (LString "One .mdk file to format in place."))) (ETuple (ELit (LString "paths")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "array")))) (ETuple (ELit (LString "items")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string"))))))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "Several .mdk files to format in place."))))))) (EApp (EApp (EApp (EVar "property") (ELit (LString "source"))) (ELit (LString "string"))) (ELit (LString "Source text instead of a file; the formatted text is returned."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "check"))) (ELit (LString "boolean"))) (ELit (LString "Write nothing; only say what is not formatted."))))) (EListLit)))
+(DFunDef false "outlineFile" ((PVar "state") (PVar "args")) (EMatch (EApp (EApp (EVar "fieldStr") (ELit (LString "file"))) (EVar "args")) (arm (PCon "None") () (EApp (EVar "toolArgError") (ELit (LString "medaka_find: missing or invalid argument — require 'file' (string), or 'query' (string) to search the project")))) (arm (PCon "Some" (PVar "path")) () (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EApp (EVar "cannotReadFile") (ELit (LString "medaka_find"))) (EVar "path")) (EVar "e"))) (arm (PCon "Ok" (PVar "src")) () (EBlock (DoLet false false (PTuple (PVar "revision") (PVar "prepared")) (EApp (EApp (EApp (EVar "mcpPrepared") (EVar "state")) (EVar "path")) (EVar "src"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "symbolsResult") (EVar "path")) (EVar "src")) (EVar "revision")) (EVar "prepared")))))))))
 (DTypeSig false "fieldBoolOr" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Json") (TyCon "Bool")))))
 (DFunDef false "fieldBoolOr" ((PVar "key") (PVar "dflt") (PVar "j")) (EMatch (EApp (EApp (EVar "get") (EVar "key")) (EVar "j")) (arm (PCon "Some" (PCon "JBool" (PVar "b"))) () (EVar "b")) (arm PWild () (EVar "dflt"))))
-(DTypeSig false "fmtResult" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyCon "ToolReply"))))
-(DFunDef false "fmtResult" ((PVar "check") (PVar "src")) (EMatch (EApp (EVar "fmtOutcome") (EVar "src")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "toolArgError") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka_fmt: source ")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "formatted")) () (EApp (EVar "succeeded") (EIf (EVar "check") (EApp (EVar "FormatVerdict") (EBinOp "==" (EVar "formatted") (EVar "src"))) (EApp (EVar "PlainText") (EVar "formatted")))))))
 (DTypeSig false "fmtOutcome" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "fmtOutcome" ((PVar "src")) (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (arm (PTuple (PVar "toks") (PVar "pairs")) () (EMatch (EApp (EApp (EApp (EVar "formatSourceChecked") (EVar "src")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Err" (PVar "e")) () (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "src"))) (DoLet false false (PVar "offset") (EApp (EApp (EApp (EVar "clampSourcePositionToOffset") (EMethodRef "index")) (EApp (EVar "parseErrorLine") (EVar "e"))) (EApp (EVar "parseErrorCol") (EVar "e")))) (DoLet false false (PVar "loc") (EMatch (EApp (EApp (EVar "offsetToUtf16Position") (EMethodRef "index")) (EVar "offset")) (arm (PCon "Some" (PTuple (PVar "line") (PVar "col"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "line ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString ", col "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "col")))) (ELit (LString "")))) (arm (PCon "None") () (ELit (LString "unknown position"))))) (DoExpr (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "does not parse (")) (EApp (EVar "$core.display") (EVar "loc"))) (ELit (LString "): "))) (EApp (EVar "$core.display") (EApp (EVar "parseErrorMessage") (EVar "e")))) (ELit (LString ""))))))) (arm (PCon "Ok" (PVar "formatted")) () (EApp (EVar "Ok") (EVar "formatted")))))))
-(DData Private "Formatting" () ((variant "Reformatted" (ConPos (TyCon "Int"))) (variant "Formatted" (ConPos)) (variant "Unformattable" (ConPos (TyCon "String")))) ())
+(DData Private "Formatting" () ((variant "Reformatted" (ConPos (TyCon "Int"))) (variant "Formatted" (ConPos)) (variant "Unparsed" (ConPos (TyCon "String"))) (variant "Unformattable" (ConPos (TyCon "String")))) ())
 (DTypeSig false "formatFile" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Formatting")))))
-(DFunDef false "formatFile" ((PVar "check") (PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Unformattable") (EBinOp "++" (EBinOp "++" (ELit (LString "cannot be read: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "e")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "src")) () (EMatch (EApp (EVar "fmtOutcome") (EVar "src")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Unformattable") (EVar "why"))) (arm (PCon "Ok" (PVar "formatted")) ((GBool (EBinOp "==" (EVar "formatted") (EVar "src")))) (EVar "Formatted")) (arm (PCon "Ok" (PVar "formatted")) () (EBlock (DoLet false false (PVar "runs") (EApp (EMethodRef "length") (EApp (EApp (EVar "lineEdits") (EVar "src")) (EVar "formatted")))) (DoExpr (EIf (EVar "check") (EApp (EVar "Reformatted") (EVar "runs")) (EMatch (ETuple (EApp (EVar "pinnedRefusal") (EVar "path")) (EApp (EVar "formattedParseFault") (EVar "formatted"))) (arm (PTuple (PCon "Some" (PVar "refusal")) PWild) () (EApp (EVar "Unformattable") (EApp (EApp (EVar "optionOr") (EVar "refusal")) (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " ")))) (EVar "refusal"))))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "fault"))) () (EApp (EVar "Unformattable") (EBinOp "++" (EBinOp "++" (ELit (LString "was not rewritten: the formatted text does not parse (")) (EApp (EVar "$core.display") (EVar "fault"))) (ELit (LString "). This is a fault in the formatter, and the file is unchanged"))))) (arm (PTuple (PCon "None") (PCon "None")) () (EMatch (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "formatted")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Unformattable") (EBinOp "++" (EBinOp "++" (ELit (LString "cannot be written: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "e")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Reformatted") (EVar "runs"))))))))))))))
+(DFunDef false "formatFile" ((PVar "check") (PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Unformattable") (EBinOp "++" (EBinOp "++" (ELit (LString "cannot be read: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "e")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "src")) () (EMatch (EApp (EVar "fmtOutcome") (EVar "src")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Unparsed") (EVar "why"))) (arm (PCon "Ok" (PVar "formatted")) ((GBool (EBinOp "==" (EVar "formatted") (EVar "src")))) (EVar "Formatted")) (arm (PCon "Ok" (PVar "formatted")) () (EBlock (DoLet false false (PVar "runs") (EApp (EMethodRef "length") (EApp (EApp (EVar "lineEdits") (EVar "src")) (EVar "formatted")))) (DoExpr (EIf (EVar "check") (EApp (EVar "Reformatted") (EVar "runs")) (EMatch (ETuple (EApp (EVar "pinnedRefusal") (EVar "path")) (EApp (EVar "formattedParseFault") (EVar "formatted"))) (arm (PTuple (PCon "Some" (PVar "refusal")) PWild) () (EApp (EVar "Unformattable") (EApp (EApp (EVar "optionOr") (EVar "refusal")) (EApp (EApp (EVar "stripPrefix") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " ")))) (EVar "refusal"))))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "fault"))) () (EApp (EVar "Unformattable") (EBinOp "++" (EBinOp "++" (ELit (LString "was not rewritten: the formatted text does not parse (")) (EApp (EVar "$core.display") (EVar "fault"))) (ELit (LString "). This is a fault in the formatter, and the file is unchanged"))))) (arm (PTuple (PCon "None") (PCon "None")) () (EMatch (EApp (EApp (EVar "writeFile") (EVar "path")) (EVar "formatted")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Unformattable") (EBinOp "++" (EBinOp "++" (ELit (LString "cannot be written: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "e")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Reformatted") (EVar "runs"))))))))))))))
 (DTypeSig false "formattingJson" (TyFun (TyTuple (TyCon "String") (TyCon "Formatting")) (TyCon "Json")))
-(DFunDef false "formattingJson" ((PTuple (PVar "path") (PVar "outcome"))) (EApp (EVar "jObject") (EBinOp "::" (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EVar "path"))) (EMatch (EVar "outcome") (arm (PCon "Reformatted" (PVar "runs")) () (EListLit (ETuple (ELit (LString "changed")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "runs")) (EApp (EVar "JInt") (EVar "runs"))))) (arm (PCon "Formatted") () (EListLit (ETuple (ELit (LString "changed")) (EApp (EVar "JBool") (EVar "False"))))) (arm (PCon "Unformattable" (PVar "why")) () (EListLit (ETuple (ELit (LString "failed")) (EApp (EVar "JString") (EVar "why")))))))))
+(DFunDef false "formattingJson" ((PTuple (PVar "path") (PVar "outcome"))) (EApp (EVar "jObject") (EBinOp "::" (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EVar "path"))) (EMatch (EVar "outcome") (arm (PCon "Reformatted" (PVar "runs")) () (EListLit (ETuple (ELit (LString "changed")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "runs")) (EApp (EVar "JInt") (EVar "runs"))))) (arm (PCon "Formatted") () (EListLit (ETuple (ELit (LString "changed")) (EApp (EVar "JBool") (EVar "False"))))) (arm (PCon "Unparsed" (PVar "why")) () (EListLit (ETuple (ELit (LString "failed")) (EApp (EVar "JString") (EVar "why"))))) (arm (PCon "Unformattable" (PVar "why")) () (EListLit (ETuple (ELit (LString "failed")) (EApp (EVar "JString") (EVar "why")))))))))
 (DTypeSig false "formattingLine" (TyFun (TyCon "Bool") (TyFun (TyTuple (TyCon "String") (TyCon "Formatting")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "formattingLine" ((PVar "check") (PTuple (PVar "path") (PVar "outcome"))) (EMatch (EVar "outcome") (arm (PCon "Reformatted" (PVar "runs")) () (EBlock (DoLet false false (PVar "said") (EIf (EVar "check") (EBinOp "++" (EBinOp "++" (ELit (LString "not formatted, ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "runs")) (ELit (LString "place"))))) (ELit (LString " would change"))) (EBinOp "++" (EBinOp "++" (ELit (LString "formatted, ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "runs")) (ELit (LString "place"))))) (ELit (LString " changed"))))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "said"))) (ELit (LString ""))))))) (arm (PCon "Formatted") () (EListLit)) (arm (PCon "Unformattable" (PVar "why")) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": FAILED, it "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))))))
+(DFunDef false "formattingLine" ((PVar "check") (PTuple (PVar "path") (PVar "outcome"))) (EMatch (EVar "outcome") (arm (PCon "Reformatted" (PVar "runs")) () (EBlock (DoLet false false (PVar "said") (EIf (EVar "check") (EBinOp "++" (EBinOp "++" (ELit (LString "not formatted, ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "runs")) (ELit (LString "place"))))) (ELit (LString " would change"))) (EBinOp "++" (EBinOp "++" (ELit (LString "formatted, ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "runs")) (ELit (LString "place"))))) (ELit (LString " changed"))))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "said"))) (ELit (LString ""))))))) (arm (PCon "Formatted") () (EListLit)) (arm (PCon "Unparsed" PWild) () (EIf (EVar "check") (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": not formatted, it does not parse")))))) (arm (PCon "Unformattable" (PVar "why")) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": FAILED, it "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))))))
 (DTypeSig false "fmtFiles" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "ToolReply")))))
-(DFunDef false "fmtFiles" ((PVar "check") (PVar "paths")) (EBlock (DoLet false false (PVar "outcomes") (EApp (EApp (EMethodRef "map") (ELam ((PVar "path")) (ETuple (EVar "path") (EApp (EApp (EVar "formatFile") (EVar "check")) (EVar "path"))))) (EVar "paths"))) (DoLet false true (PVar "isClean") (ELam ((PTuple PWild (PVar "outcome"))) (EMatch (EVar "outcome") (arm (PCon "Formatted") () (EVar "True")) (arm PWild () (EVar "False"))))) (DoLet false true (PVar "hasFailed") (ELam ((PTuple PWild (PVar "outcome"))) (EMatch (EVar "outcome") (arm (PCon "Unformattable" PWild) () (EVar "True")) (arm PWild () (EVar "False"))))) (DoLet false false (PVar "total") (EApp (EMethodRef "length") (EVar "outcomes"))) (DoLet false false (PVar "clean") (EApp (EApp (EDictApp "count") (EVar "isClean")) (EVar "outcomes"))) (DoLet false false (PVar "failures") (EApp (EApp (EDictApp "count") (EVar "hasFailed")) (EVar "outcomes"))) (DoLet false false (PVar "changed") (EBinOp "-" (EBinOp "-" (EVar "total") (EVar "clean")) (EVar "failures"))) (DoLet false false (PVar "headline") (EIf (EVar "check") (EIf (EBinOp "==" (EBinOp "+" (EVar "changed") (EVar "failures")) (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString "Formatted already: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "total")) (ELit (LString "file"))))) (ELit (LString ". Nothing was written."))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "changed")) (ELit (LString "file"))))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "total")))) (ELit (LString " not formatted. Nothing was written; call again without `check` to format.")))) (EIf (EBinOp "==" (EBinOp "+" (EVar "changed") (EVar "failures")) (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString "Formatted already: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "total")) (ELit (LString "file"))))) (ELit (LString ". Nothing needed writing."))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Formatted and wrote ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "changed")) (ELit (LString "file"))))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "total")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "clean")))) (ELit (LString " formatted already.")))))) (DoLet false false (PVar "failed") (EIf (EBinOp "==" (EVar "failures") (ELit (LInt 0))) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "failures")) (ELit (LString "file"))))) (ELit (LString " FAILED.")))))) (DoExpr (ERecordCreate "ToolReply" ((fa "body" (EApp (EApp (EVar "Worded") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "::" (EVar "headline") (EBinOp "++" (EVar "failed") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "formattingLine") (EVar "check"))) (EVar "outcomes")))))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "clean")) (EApp (EVar "JBool") (EBinOp "==" (EBinOp "+" (EVar "changed") (EVar "failures")) (ELit (LInt 0))))) (ETuple (ELit (LString "written")) (EApp (EVar "JBool") (EBinOp "&&" (EApp (EVar "not") (EVar "check")) (EBinOp ">" (EVar "changed") (ELit (LInt 0)))))) (ETuple (ELit (LString "files")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "formattingJson")) (EVar "outcomes")))))))) (fa "isError" (EBinOp ">" (EVar "failures") (ELit (LInt 0)))) (fa "notices" (EListLit)))))))
-(DTypeSig false "runFmtTool" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply")))))))
-(DFunDef false "runFmtTool" ((PVar "_runtimeSrc") (PVar "_coreSrc") (PVar "_stdlibDir") (PVar "args")) (EBlock (DoLet false false (PVar "check") (EApp (EApp (EApp (EVar "fieldBoolOr") (ELit (LString "check"))) (EVar "False")) (EVar "args"))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "fieldStr") (ELit (LString "file"))) (EVar "args")) (EApp (EApp (EVar "get") (ELit (LString "paths"))) (EVar "args")) (EApp (EApp (EVar "fieldStr") (ELit (LString "source"))) (EVar "args"))) (arm PWild ((GBool (EApp (EVar "isSome") (EApp (EApp (EVar "get") (ELit (LString "edits"))) (EVar "args"))))) (EApp (EVar "toolArgError") (ELit (LString "medaka_fmt: there is no 'edits' any more: the tool formats the file where it is, and `check` only reports")))) (arm (PTuple (PCon "Some" (PVar "path")) (PCon "None") (PCon "None")) () (EApp (EApp (EVar "fmtFiles") (EVar "check")) (EListLit (EVar "path")))) (arm (PTuple (PCon "None") (PCon "Some" PWild) (PCon "None")) () (EMatch (EApp (EVar "pathsArg") (EVar "args")) (arm (POr (PCon "None") (PCon "Some" (PList))) () (EApp (EVar "toolArgError") (ELit (LString "medaka_fmt: 'paths' is a non-empty array of strings")))) (arm (PCon "Some" (PVar "paths")) () (EApp (EApp (EVar "fmtFiles") (EVar "check")) (EApp (EVar "distinctFiles") (EVar "paths")))))) (arm (PTuple (PCon "None") (PCon "None") (PCon "Some" (PVar "src"))) () (EApp (EApp (EVar "fmtResult") (EVar "check")) (EVar "src"))) (arm (PTuple (PCon "None") (PCon "None") (PCon "None")) () (EApp (EVar "toolArgError") (ELit (LString "medaka_fmt: missing argument — provide exactly one of 'file', 'paths' or 'source'")))) (arm PWild () (EApp (EVar "toolArgError") (ELit (LString "medaka_fmt: provide exactly one of 'file', 'paths' or 'source'"))))))))
-(DTypeSig false "medakaLintSchema" (TyCon "Json"))
-(DFunDef false "medakaLintSchema" () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "object")))) (ETuple (ELit (LString "properties")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "paths")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "array")))) (ETuple (ELit (LString "items")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string"))))))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "The .mdk files."))))))) (ETuple (ELit (LString "deny")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "Rule names, by comma, to report as errors."))))))) (ETuple (ELit (LString "only")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "Rule names, by comma, to report alone."))))))) (ETuple (ELit (LString "disable")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "string")))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (ELit (LString "Rule names, by comma, to leave out.")))))))))) (ETuple (ELit (LString "required")) (EApp (EVar "jArray") (EListLit (EApp (EVar "JString") (ELit (LString "paths")))))))))
+(DFunDef false "fmtFiles" ((PVar "check") (PVar "paths")) (EBlock (DoLet false false (PVar "outcomes") (EApp (EApp (EMethodRef "map") (ELam ((PVar "path")) (ETuple (EVar "path") (EApp (EApp (EVar "formatFile") (EVar "check")) (EVar "path"))))) (EVar "paths"))) (DoLet false true (PVar "isClean") (ELam ((PTuple PWild (PVar "outcome"))) (EMatch (EVar "outcome") (arm (PCon "Formatted") () (EVar "True")) (arm PWild () (EVar "False"))))) (DoLet false true (PVar "hasFailed") (ELam ((PTuple PWild (PVar "outcome"))) (EMatch (EVar "outcome") (arm (PCon "Unformattable" PWild) () (EVar "True")) (arm PWild () (EVar "False"))))) (DoLet false true (PVar "isUnparsed") (ELam ((PTuple PWild (PVar "outcome"))) (EMatch (EVar "outcome") (arm (PCon "Unparsed" PWild) () (EVar "True")) (arm PWild () (EVar "False"))))) (DoLet false false (PVar "unparsed") (EApp (EApp (EDictApp "count") (EVar "isUnparsed")) (EVar "outcomes"))) (DoLet false false (PVar "total") (EBinOp "-" (EApp (EMethodRef "length") (EVar "outcomes")) (EVar "unparsed"))) (DoLet false false (PVar "clean") (EApp (EApp (EDictApp "count") (EVar "isClean")) (EVar "outcomes"))) (DoLet false false (PVar "failures") (EApp (EApp (EDictApp "count") (EVar "hasFailed")) (EVar "outcomes"))) (DoLet false false (PVar "changed") (EBinOp "-" (EBinOp "-" (EVar "total") (EVar "clean")) (EVar "failures"))) (DoLet false false (PVar "headline") (EIf (EVar "check") (EIf (EBinOp "==" (EBinOp "+" (EVar "changed") (EVar "failures")) (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString "Formatted already: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "total")) (ELit (LString "file"))))) (ELit (LString ". Nothing was written."))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "changed")) (ELit (LString "file"))))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "total")))) (ELit (LString " not formatted. Nothing was written; call again with `fix` to format.")))) (EIf (EBinOp "==" (EBinOp "+" (EVar "changed") (EVar "failures")) (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString "Formatted already: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "total")) (ELit (LString "file"))))) (ELit (LString ". Nothing needed writing."))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Formatted and wrote ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "changed")) (ELit (LString "file"))))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "total")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "clean")))) (ELit (LString " formatted already.")))))) (DoLet false false (PVar "failed") (EIf (EBinOp "==" (EVar "failures") (ELit (LInt 0))) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "failures")) (ELit (LString "file"))))) (ELit (LString " FAILED.")))))) (DoExpr (ERecordCreate "ToolReply" ((fa "body" (EApp (EApp (EVar "Worded") (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "++" (EBinOp "++" (EIf (EBinOp "==" (EVar "total") (ELit (LInt 0))) (EListLit) (EListLit (EVar "headline"))) (EVar "failed")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "formattingLine") (EVar "check"))) (EVar "outcomes"))))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "clean")) (EApp (EVar "JBool") (EBinOp "==" (EBinOp "+" (EBinOp "+" (EVar "changed") (EVar "failures")) (EVar "unparsed")) (ELit (LInt 0))))) (ETuple (ELit (LString "written")) (EApp (EVar "JBool") (EBinOp "&&" (EApp (EVar "not") (EVar "check")) (EBinOp ">" (EVar "changed") (ELit (LInt 0)))))) (ETuple (ELit (LString "files")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "formattingJson")) (EVar "outcomes")))))))) (fa "isError" (EBinOp ">" (EVar "failures") (ELit (LInt 0)))) (fa "notices" (EListLit)))))))
 (DTypeSig false "pathsArg" (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "pathsArg" ((PVar "args")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (ELit (LString "paths"))) (EVar "args"))) (ELam ((PVar "v")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "asArray") (EVar "v"))) (ELam ((PVar "arr")) (EApp (EVar "allJsonStrings") (EApp (EMethodRef "toList") (EVar "arr"))))))))
 (DTypeSig false "allJsonStrings" (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
@@ -2708,7 +2888,7 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
 (DTypeSig true "projectMcpFindings" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")) (TyCon "Positions") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Finding")))))))))
 (DFunDef false "projectMcpFindings" ((PVar "idx") (PVar "disable") (PVar "only") (PVar "deny") (PVar "quads")) (EBlock (DoLet false false (PVar "summaries") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "quadSummaries") (EVar "only")) (EVar "disable"))) (EVar "quads"))) (DoLet false false (PVar "raw") (EApp (EApp (EApp (EVar "dropInactiveInternalProject") (EVar "allProjectRules")) (EVar "False")) (EApp (EApp (EApp (EApp (EVar "runProjectRules") (EVar "only")) (EVar "disable")) (EVar "idx")) (EVar "summaries")))) (DoLet false false (PVar "suppressed") (EApp (EApp (EVar "applySuppressionsMulti") (EApp (EApp (EMethodRef "map") (EVar "quadToSrc")) (EVar "quads"))) (EVar "raw"))) (DoExpr (EApp (EApp (EVar "applyFindingDeny") (EVar "deny")) (EVar "suppressed")))))
 (DTypeSig false "runLintTool" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyCon "ToolReply")))))))
-(DFunDef false "runLintTool" ((PVar "_runtimeSrc") (PVar "_coreSrc") (PVar "_stdlibDir") (PVar "args")) (EMatch (EApp (EVar "pathsArg") (EVar "args")) (arm (PCon "None") () (EApp (EVar "toolArgError") (ELit (LString "medaka_lint: missing or invalid argument — require 'paths' (array of strings)")))) (arm (PCon "Some" (PVar "paths")) () (EMatch (EApp (EVar "firstUnreadable") (EVar "paths")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "e"))) () (EApp (EApp (EApp (EVar "cannotReadFile") (ELit (LString "medaka_lint"))) (EVar "path")) (EVar "e"))) (arm (PCon "None") () (EApp (EApp (EVar "lintReadable") (EVar "paths")) (EVar "args")))))))
+(DFunDef false "runLintTool" ((PVar "_runtimeSrc") (PVar "_coreSrc") (PVar "_stdlibDir") (PVar "args")) (EMatch (EApp (EVar "pathsArg") (EVar "args")) (arm (PCon "None") () (EApp (EVar "toolArgError") (ELit (LString "medaka_check: missing or invalid argument — require 'paths' (array of strings)")))) (arm (PCon "Some" (PVar "paths")) () (EMatch (EApp (EVar "firstUnreadable") (EVar "paths")) (arm (PCon "Some" (PTuple (PVar "path") (PVar "e"))) () (EApp (EApp (EApp (EVar "cannotReadFile") (ELit (LString "medaka_check"))) (EVar "path")) (EVar "e"))) (arm (PCon "None") () (EApp (EApp (EVar "lintReadable") (EVar "paths")) (EVar "args")))))))
 (DTypeSig false "firstUnreadable" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") None (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "firstUnreadable" ((PList)) (EVar "None"))
 (DFunDef false "firstUnreadable" ((PCons (PVar "path") (PVar "rest"))) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (ETuple (EVar "path") (EVar "e")))) (arm (PCon "Ok" PWild) () (EApp (EVar "firstUnreadable") (EVar "rest")))))

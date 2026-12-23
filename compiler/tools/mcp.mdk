@@ -52,6 +52,7 @@ import json.{
   asString,
   asInt,
   asArray,
+  asObject,
 }
 import hash_map as H
 import list.{unique}
@@ -66,16 +67,16 @@ import tools.mcp_edits.{
   renameReply, renameSchema
 }
 import tools.text_edits.{lineEdits}
-import tools.mcp_schema.{objectSchema, property}
-import tools.mcp_summary.{counted}
+import tools.mcp_summary.{counted, diagnosticsSummary}
+import tools.mcp_changed.{Changed(..), changedFiles, checkWithDependents}
 import tools.mcp_navigation.{
-  asksForSearch, definitionReply, definitionSchema, identifiersOnLine,
-  implementationsReply, implementationsSchema, referencesReply,
-  referencesSchema, searchReply, symbolsSchema
+  asksForSearch, definitionReply, findSchema, identifiersOnLine,
+  implementationsReply, referencesReply, searchReply
 }
 import tools.mcp_identity.{identityKey, identityRequested, workerIdentity}
 import tools.mcp_reply.{
-  ReplyBody(..), ReplyStyle(..), ToolReply(..), replyStyle, toolResult
+  ReplyBody(..), ReplyStyle(..), ToolReply(..), replyStyle, structuredParts,
+  toolResult
 }
 import tools.mcp_telemetry.{
   TraceContext(..), TraceSettings(..), beginCall, finishCall, recordProtocol
@@ -394,11 +395,11 @@ export
 serverInstructions : String
 serverInstructions = joinWith " " [
   "The Medaka compiler, as tools, for work on `.mdk` files.",
-  "medaka_check checks several files in one process, which is much faster than a shell loop of `medaka check`.",
-  "medaka_references and medaka_definition take a `name` and answer by binder with the source line of each use: right where grep is not, under shadowing and for names several modules declare.",
-  "medaka_rename renames in the whole project and writes the files, checked; medaka_fmt formats files in place.",
-  "medaka_explain_dispatch says which `impl` a call uses and why.",
-  "Answers are text; a line:col in them is zero-based.",
+  "After an edit, call medaka_check with no argument: it checks the files that changed and every file that depends on them in one process, which is much faster than a shell loop of `medaka check`; `fix` formats them too.",
+  "medaka_find takes a `name` and answers by binder, with the source line of each use: right where grep is not, under shadowing and for names several modules declare.",
+  "medaka_rename renames in the whole project and writes the files, checked.",
+  "medaka_explain gives the type at a place, and which `impl` a call there uses and why.",
+  "Answers are text. A place in them is `path:line:col`, as `medaka check` prints it: the line from 1, the column from 0.",
 ]
 
 -- tools/list response: { tools: [ {name,description,inputSchema}, ... ] } — the
@@ -434,60 +435,39 @@ mcpTools : List McpTool
 mcpTools = [
   McpTool
     "medaka_check"
-    "Type-check Medaka: diagnostics with codes, places (0-based, UTF-16) and `fix` edits. Use it instead of `medaka check`, and instead of a shell loop over files: `paths` checks them in one process. Give one of `file`, `paths` or `source`. Files that import the checked one are not checked; `medaka_preview_edit` does that."
+    "Type-check Medaka: diagnostics as `path:line:col`, with codes and help. With no argument it checks your change: the .mdk files that differ from the last commit and every file of their project that depends on them, in one process, and it names the tests that reach them. Call it after an edit, instead of `medaka check` in a shell loop. Or give `paths` or `source`."
     medakaCheckSchema
-    runCheckTool,
+    (proposing runCheckTool),
   McpTool
-    "medaka_type_at"
-    "The type of the name at a position, as `name : type`. Give `file`, `line`, and `col` or `symbol`."
-    medakaTypeAtSchema
-    runTypeAtTool,
-  McpTool
-    "medaka_explain_dispatch"
-    explainDescription
-    explainSchema
-    runExplainDispatchTool,
-  McpTool
-    "medaka_symbols"
-    "With `file`: its outline, even when it has errors. With `query`: finds declarations by name in the whole project, or the library, with signature, location and a `handle` that other tools take. Use it instead of grepping for a declaration."
-    symbolsSchema
-    runSymbolsTool,
-  McpTool
-    "medaka_definition"
-    "Where a name is defined, in the project, its dependencies or the standard library, with the line. By binder, not by spelling. Give a `name`; or `file`, `line`, and `col` or `symbol`. Several candidates are all returned, each with the `name` that means it alone."
-    definitionSchema
-    (stateless DefinitionAnswer definitionReply),
-  McpTool
-    "medaka_references"
-    "Every use of a name in the project, by binder, each with its source line: right under shadowing, aliases and equal names, where grep is not. Give a `name`; or `file`, `line`, and `col` or `symbol`. An answer that may lack something says INCOMPLETE and what."
-    referencesSchema
-    (stateless ReferencesAnswer referencesReply),
-  McpTool
-    "medaka_implementations"
-    "The `impl`s of an interface, a type or one interface method, derived and library ones included. Give a `name` or a position."
-    implementationsSchema
-    (stateless ImplementationsAnswer implementationsReply),
-  McpTool
-    "medaka_preview_edit"
-    previewDescription
-    previewSchema
-    (proposing previewReply),
+    "medaka_find"
+    "Find by meaning, not by spelling. `name`: where it is declared and every use of it in the project, each with its source line: right under shadowing, aliases and equal names, where grep is not. `what` narrows that to the definition or to `impl`s. `query`: declarations by a part of their name. `file` alone: its outline."
+    findSchema
+    runFindTool,
+  McpTool "medaka_explain" explainDescription explainSchema runExplainTool,
   McpTool
     "medaka_rename"
     renameDescription
     renameSchema
     (proposing renameReply),
   McpTool
-    "medaka_fmt"
-    "Format Medaka files where they are, as `medaka fmt --write` does. Give `file`, `paths` or `source`."
-    medakaFmtSchema
-    runFmtTool,
-  McpTool
-    "medaka_lint"
-    "Style findings for `paths`, in the form of `medaka_check`'s diagnostics."
-    medakaLintSchema
-    runLintTool,
+    "medaka_preview_edit"
+    previewDescription
+    previewSchema
+    (proposing previewReply),
   McpTool "medaka_test" mcpTestDescription medakaTestSchema runTestTool,
+]
+
+-- The tools this server had under another name, and the one that answers for each now.
+renamedTools : List (String, String)
+renamedTools = [
+  ("medaka_symbols", "medaka_find, with `query` or `file`"),
+  ("medaka_definition", "medaka_find, with `what: \"definition\"`"),
+  ("medaka_references", "medaka_find"),
+  ("medaka_implementations", "medaka_find, with `what: \"impls\"`"),
+  ("medaka_type_at", "medaka_explain"),
+  ("medaka_explain_dispatch", "medaka_explain"),
+  ("medaka_fmt", "medaka_check, with `fix`"),
+  ("medaka_lint", "medaka_check, with `lint`"),
 ]
 
 -- The `tools/list` descriptor for one tool: { name, description, inputSchema }.
@@ -497,17 +477,6 @@ toolDescriptor (McpTool name desc schema _) = jObject [
   ("description", JString desc),
   ("inputSchema", schema),
 ]
-
--- A navigation tool as a table handler: one call over a session of its own.
-stateless : (Json -> ReplyBody) ->
-  (Session -> String -> Json -> <IO> Result String Json) ->
-  String ->
-  String ->
-  String ->
-  Json ->
-  <IO> ToolReply
-stateless body reply _runtimeSrc _coreSrc stdlibDir args =
-  navigated body (reply (newSession ()) stdlibDir args)
 
 navigated : (Json -> ReplyBody) -> Result String Json -> ToolReply
 navigated body (Ok json) = succeeded (body json)
@@ -539,32 +508,72 @@ callTool : Ref McpSyntaxState ->
   String ->
   Json ->
   <IO> Option ToolReply
-callTool state runtimeSrc coreSrc stdlibDir name args =
+callTool state runtimeSrc coreSrc stdlibDir name given =
   let toolchain = Toolchain {
     tcStdlibDir = stdlibDir,
     tcRuntimeSrc = runtimeSrc,
     tcCoreSrc = coreSrc,
   }
-  map
-    ((McpTool _ _ _ handler) =>
-      let (McpSyntaxState _ _ _ session) = !state
-      if name == "medaka_symbols" then
-        runSymbolsCached state stdlibDir args
-      else if name == "medaka_definition" then
-        navigated DefinitionAnswer (definitionReply session stdlibDir args)
-      else if name == "medaka_references" then
-        navigated ReferencesAnswer (referencesReply session stdlibDir args)
-      else if name == "medaka_implementations" then
-        navigated
-          ImplementationsAnswer
-          (implementationsReply session stdlibDir args)
-      else if name == "medaka_preview_edit" then
-        previewReply session toolchain args
-      else if name == "medaka_rename" then
-        renameReply session toolchain args
-      else
-        handler runtimeSrc coreSrc stdlibDir args)
-    (lookupTool name mcpTools)
+  let (McpSyntaxState _ _ _ session) = !state
+  let args = lineFromZero given
+  match lookupTool name mcpTools
+    Some (McpTool _ _ _ handler) => Some (if name == "medaka_find" then
+      findReply state stdlibDir args
+    else if name == "medaka_preview_edit" then
+      previewReply session toolchain args
+    else if name == "medaka_rename" then
+      renameReply session toolchain args
+    else if name == "medaka_check" then
+      runCheckTool session toolchain args
+    else
+      handler runtimeSrc coreSrc stdlibDir args)
+    None =>
+      map
+        (now => toolArgError "\{name} is \{now} in this server")
+        (lookup name renamedTools)
+
+-- A caller counts lines from 1, as a file reader and `medaka check` do; what answers
+-- counts them from 0, as the language server does.
+lineFromZero : Json -> Json
+lineFromZero args = match (asObject args, fieldInt "line" args)
+  (Some members, Some line) =>
+    jObject
+      (map
+        ((key, value) =>
+          if key == "line" then (key, JInt (line - 1)) else (key, value))
+        (toList members))
+  _ => args
+
+-- medaka_find: a name's declaration and uses, declarations by a part of their name,
+-- or a file's outline.
+findReply : Ref McpSyntaxState -> String -> Json -> <IO> ToolReply
+findReply state stdlibDir args =
+  let (McpSyntaxState _ _ _ session) = !state
+  let isGiven key = match get key args
+    None | Some JNull | Some (JString "") => False
+    Some _ => True
+  if not (any isGiven ["name", "line", "handle"]) then
+    if isGiven "query" || isGiven "file" then
+      runSymbolsCached state stdlibDir args
+    else
+      toolArgError
+        "medaka_find: give a `name`, a `query`, or a `file` to outline"
+  else match optionOr "uses" (fieldStr "what" args)
+    "uses" =>
+      navigated ReferencesAnswer (referencesReply session stdlibDir args)
+    "definition" =>
+      navigated DefinitionAnswer (definitionReply session stdlibDir args)
+    "impls" =>
+      navigated
+        ImplementationsAnswer
+        (implementationsReply session stdlibDir args)
+    other =>
+      toolArgError
+        "medaka_find: `what` is \"uses\", \"definition\" or \"impls\", not \"\{other}\""
+
+runFindTool : String -> String -> String -> Json -> <IO> ToolReply
+runFindTool _runtimeSrc _coreSrc stdlibDir args =
+  findReply (Ref (emptyMcpSyntaxState ())) stdlibDir args
 
 lookupTool : String -> List McpTool -> Option McpTool
 lookupTool _ [] = None
@@ -649,6 +658,60 @@ medakaCheckSchema = jObject [
         ],
       ),
       (
+        "dependents",
+        jObject [
+          ("type", JString "boolean"),
+          (
+            "description",
+            JString
+              "With `file` or `paths`: also check the files that depend on them.",
+          ),
+        ],
+      ),
+      (
+        "since",
+        jObject [
+          ("type", JString "string"),
+          (
+            "description",
+            JString
+              "With no file: the commit to compare with. Default HEAD; `origin/main` checks a branch's whole change.",
+          ),
+        ],
+      ),
+      (
+        "fix",
+        jObject [
+          ("type", JString "boolean"),
+          (
+            "description",
+            JString
+              "Format the files in place first, as `medaka fmt --write` does.",
+          ),
+        ],
+      ),
+      (
+        "lint",
+        jObject [
+          ("type", JString "boolean"),
+          (
+            "description",
+            JString "Add the style findings of `medaka lint` for the files.",
+          ),
+        ],
+      ),
+      (
+        "limit",
+        jObject [
+          ("type", JString "integer"),
+          (
+            "description",
+            JString
+              "The most files the checks of dependents may load. Default 5000.",
+          ),
+        ],
+      ),
+      (
         "source",
         jObject [
           ("type", JString "string"),
@@ -694,67 +757,276 @@ cannotReadFile tool path e =
 -- Inline `source` is checked WITHOUT touching disk
 -- (checkJsonText), its diagnostics carrying the stable synthetic filename
 -- "<source>" and its imports resolving over the stdlib alone.  `file` is
--- readFile'd FIRST (#333 — mirrors medaka_symbols/
--- medaka_type_at/medaka_definition) so a nonexistent/unreadable path returns a
+-- readFile'd FIRST (#333, as medaka_find and
+-- medaka_explain do) so a nonexistent/unreadable path returns a
 -- clean "cannot read file" toolArgError instead of falling into checkJsonFile's
 -- import loader, which otherwise misreports it as an unknown-module R-MODULE-LOAD
 -- diagnostic (checkJsonFile reads the path itself via readFileSafe, which swallows
 -- the error as "" — this guard only validates readability; the content it reads is
 -- discarded and checkJsonFile re-reads `path` for the real run, full import
 -- resolution).
-runCheckTool : String -> String -> String -> Json -> <IO> ToolReply
-runCheckTool runtimeSrc coreSrc stdlibDir args = match (
+runCheckTool : Session -> Toolchain -> Json -> <IO> ToolReply
+runCheckTool session toolchain args = match (
   fieldStr "file" args,
   get "paths" args,
   fieldStr "source" args,
 )
   (None, None, None) =>
-    toolArgError
-      "medaka_check: missing argument — provide exactly one of 'file', 'paths' or 'source'"
-  (Some path, None, None) => checkPaths runtimeSrc coreSrc stdlibDir [path]
+    match changedFiles "." (optionOr "HEAD" (fieldStr "since" args))
+      Err why =>
+        toolArgError
+          "medaka_check: no `paths` were given, and \{why}. Pass `paths`."
+      Ok [] =>
+        succeeded
+          (PlainText
+            "Nothing to check: no .mdk file under the working directory differs from \{optionOr "HEAD" (fieldStr "since" args)}, and none is untracked. Pass `paths` to check files all the same.")
+      Ok files => withStyle True toolchain args files (() =>
+        checkChanged
+          session
+          toolchain
+          args
+          [
+            "Changed: \{joinWith ", " (take mostChangedNamed files)}\{andMore (length files - mostChangedNamed)}",
+          ]
+          files)
+  (Some path, None, None) => checkAsked session toolchain args [path]
   (None, Some _, None) => match pathsArg args
     None | Some [] =>
       toolArgError "medaka_check: 'paths' is a non-empty array of strings"
-    Some paths => checkPaths runtimeSrc coreSrc stdlibDir paths
+    Some paths => checkAsked session toolchain args paths
+  (None, None, Some _) if any
+    (key => fieldBoolOr key False args)
+    [
+      "fix",
+      "lint",
+      "dependents",
+    ] =>
+    toolArgError
+      "medaka_check: `fix`, `lint` and `dependents` are for files; `source` is text, checked alone"
   (None, None, Some src) =>
     -- Inline source belongs to no project, and this server has analyzed other
     -- projects' files before it.
     selectedProfile := None
-    let (cj, _) = checkJsonText stdlibDir runtimeSrc coreSrc src
+    let (cj, _) =
+      checkJsonText
+        toolchain.tcStdlibDir
+        toolchain.tcRuntimeSrc
+        toolchain.tcCoreSrc
+        src
     succeeded (DiagnosticFiles (ppCheckJson cj))
   _ =>
     toolArgError
-      "medaka_check: provide exactly one of 'file', 'paths' or 'source'"
+      "medaka_check: provide one of 'file', 'paths' or 'source', or none of them to check the files that changed"
 
--- Each of [paths] checked as a program of its own, under its own project's profile.
-checkPaths : String -> String -> String -> List String -> <IO> ToolReply
-checkPaths runtimeSrc coreSrc stdlibDir paths = match firstUnreadable paths
+mostChangedNamed : Int
+mostChangedNamed = 20
+
+-- The files the checks of a change may load, a file counted once for each program that
+-- reads it.  A test file is a program, so the bound is several of them and what they
+-- import.
+dependentsLimit : Int
+dependentsLimit = 5000
+
+{- | `medaka check --changed`: the answer of a `medaka_check` with no file, for the
+   files that differ from the commit [since], and whether it holds an error.
+   `Err` says why no check was made. -}
+export
+checkChangedText : String ->
+  String ->
+  String ->
+  String ->
+  <IO> Result String (String, Bool)
+checkChangedText runtimeSrc coreSrc stdlibDir since =
+  let reply =
+    runCheckTool
+      (newSession ())
+      Toolchain {
+        tcStdlibDir = stdlibDir,
+        tcRuntimeSrc = runtimeSrc,
+        tcCoreSrc = coreSrc,
+      }
+      (jObject [("since", JString since)])
+  let (text, doc) = structuredParts reply.body
+  let hasError =
+    any
+      (file =>
+        any
+          (d => andThen (get "severity" d) asInt == Some 1)
+          (option [] toList (andThen (get "diagnostics" file) asArray)))
+      (option [] toList (andThen (andThen doc (get "files")) asArray))
+  if reply.isError then Err text else Ok (text, hasError)
+
+andMore : Int -> String
+andMore n = if n > 0 then " and \{intToString n} more" else ""
+
+-- The files the caller named: each as a program of its own, or under `dependents`
+-- with the files of its project that depend on it.
+checkAsked : Session -> Toolchain -> Json -> List String -> <IO> ToolReply
+checkAsked session toolchain args paths = match firstUnreadable paths
   Some (path, e) => cannotReadFile "medaka_check" path e
   None =>
-    let notices = Ref []
-    let note = msg => notices := msg :: !notices
-    let checked =
-      map (checkPath runtimeSrc coreSrc stdlibDir note) (distinctFiles paths)
-    let body = match checked
-      [(json, _)] => json
-      _ => mergedFiles (map fst checked)
-    let unchecked = hasManifestFault body
-    match reverse !notices |> unique
-      [] => ToolReply {
-        body = DiagnosticFiles body,
-        isError = unchecked,
-        notices = [],
-      }
-      messages =>
-        let reason = joinWith "\n" messages
-        if envOr "MEDAKA_STRICT" "" /= "" then
-          toolArgError reason
+    let files = distinctFiles paths
+    withStyle False toolchain args files (() =>
+      if fieldBoolOr "dependents" False args then
+        checkChanged session toolchain args [] files
+      else match checkedAlone toolchain paths
+        Err reply => reply
+        Ok (body, notices) => ToolReply {
+          body = DiagnosticFiles body,
+          isError = hasManifestFault body,
+          notices = notices,
+        })
+
+-- A check of [files] with what `fix` and `lint` ask for: the files are formatted
+-- before they are checked, and their style findings follow the check's.  Under
+-- [says] a check that formats nothing still says which files are not formatted.
+withStyle : Bool ->
+  Toolchain ->
+  Json ->
+  List String ->
+  (Unit -> <IO> ToolReply) ->
+  <IO> ToolReply
+withStyle says toolchain args files check =
+  let fix = fieldBoolOr "fix" False args
+  let formatting =
+    if fix || says then
+      let reply = fmtFiles (not fix) files
+      if fix || reply.isError || wouldChange reply then
+        [("format", reply)]
+      else
+        []
+    else
+      []
+  let checked = check ()
+  let style =
+    if fieldBoolOr "lint" False args
+      && not checked.isError then match filter parses files
+      [] => []
+      parsed => [
+        (
+          "lint",
+          runLintTool
+            toolchain.tcRuntimeSrc
+            toolchain.tcCoreSrc
+            toolchain.tcStdlibDir
+            (jObject [("paths", jArray (map JString parsed))]),
+        ),
+      ]
+    else
+      []
+  if checked.isError then checked else joined formatting checked style
+
+parses : String -> <IO> Bool
+parses path = match readFile path
+  Err _ => False
+  Ok src => isNone (formattedParseFault src)
+
+wouldChange : ToolReply -> Bool
+wouldChange reply =
+  any
+    (file => get "changed" file == Some (JBool True))
+    (option
+      []
+      toList
+      (andThen
+        (andThen (snd (structuredParts reply.body)) (get "files"))
+        asArray))
+
+-- One answer of a check and of what was done before and after it: the texts in
+-- order, each part's document under its name beside the check's own members.
+joined : List (String, ToolReply) ->
+  ToolReply ->
+  List (String, ToolReply) ->
+  ToolReply
+joined before checked after =
+  let parts = before ++ after
+  if isEmpty parts then
+    checked
+  else
+    let (text, doc) = structuredParts checked.body
+    let titled (name, reply) =
+      let said = fst (structuredParts reply.body)
+      if name == "lint" then "Style: \{said}" else said
+    let own = option [] toList (andThen doc asObject)
+    let others =
+      filterMap
+        ((name, reply) =>
+          map (d => (name, d)) (snd (structuredParts reply.body)))
+        parts
+    ToolReply {
+      body =
+        Worded
+          (joinWith "\n" (map titled before ++ [text] ++ map titled after))
+          (jObject (own ++ others)),
+      isError = any ((_, reply) => reply.isError) parts,
+      notices = checked.notices ++ flatMap ((_, reply) => reply.notices) parts,
+    }
+
+-- [files] with the files that depend on them, after the lines [said] first.
+checkChanged : Session ->
+  Toolchain ->
+  Json ->
+  List String ->
+  List String ->
+  <IO> ToolReply
+checkChanged session toolchain args said files =
+  let limit = max 1 (optionOr dependentsLimit (fieldInt "limit" args))
+  let found = checkWithDependents session toolchain limit files
+  let alone = match found.cdAlone
+    [] => Ok ("{\"files\":[]}", [])
+    paths => checkedAlone toolchain paths
+  match alone
+    Err reply => reply
+    Ok (body, notices) =>
+      let own = match parse body
+        Ok doc => doc
+        Err _ => jObject [("files", jArray [])]
+      let ownLines =
+        if isEmpty found.cdAlone then
+          []
         else
-          ToolReply {
-            body = DiagnosticFiles body,
-            isError = unchecked,
-            notices = [("staleStdlibInterfaces", JString reason)],
-          }
+          [
+            "Checked alone, with no project manifest above \{if length found.cdAlone == 1 then "it" else "them"}: \{joinWith ", " found.cdAlone}",
+            diagnosticsSummary own,
+          ]
+      let files =
+        found.cdFiles ++ option [] toList (andThen (get "files" own) asArray)
+      ToolReply {
+        body =
+          Worded
+            (joinWith "\n" (said ++ found.cdLines ++ ownLines))
+            (jObject [
+              ("files", jArray files),
+              ("projects", jArray found.cdProjects),
+            ]),
+        isError = hasManifestFault body,
+        notices = notices,
+      }
+
+-- Each of [paths] checked as a program of its own, under its own project's profile:
+-- the `{"files": [...]}` document as text, and the notices of the check.
+checkedAlone : Toolchain ->
+  List String ->
+  <IO> Result ToolReply (String, List (String, Json))
+checkedAlone toolchain paths =
+  let stdlibDir = toolchain.tcStdlibDir
+  let notices = Ref []
+  let note = msg => notices := msg :: !notices
+  let checked =
+    map
+      (checkPath toolchain.tcRuntimeSrc toolchain.tcCoreSrc stdlibDir note)
+      (distinctFiles paths)
+  let body = match checked
+    [(json, _)] => json
+    _ => mergedFiles (map fst checked)
+  match reverse !notices |> unique
+    [] => Ok (body, [])
+    messages =>
+      let reason = joinWith "\n" messages
+      if envOr "MEDAKA_STRICT" "" /= "" then
+        Err (toolArgError reason)
+      else
+        Ok (body, [("staleStdlibInterfaces", JString reason)])
 
 -- Whether a `{"files": [...]}` document holds a fault of a project's manifest.  No
 -- file of such a project was checked, so the call was not done: its diagnostic says
@@ -842,7 +1114,7 @@ mergedFiles documents =
   render (jObject [("files", jArray (map entryOf (reverse !order)))])
 
 -- ── symbol-name addressing ──────────────────────────────────────────────────
--- `medaka_type_at` accepts an alternative to a numeric `col`: a `symbol` name to
+-- `medaka_explain` accepts an alternative to a numeric `col`: a `symbol` name to
 -- locate on `line`, so a caller that cannot reliably count characters names the
 -- identifier instead of computing an offset.  A miss names the identifiers that are
 -- on the line, so a wrong guess is self-correcting.
@@ -898,62 +1170,9 @@ identColDesc : (String, Int) -> String
 identColDesc pair =
   stringConcat [fst pair, " (col ", intToString (snd pair), ")"]
 
--- ── medaka_type_at tool ───────────────────────────────────────────────────────
+-- ── medaka_explain tool ───────────────────────────────────────────────────────
 
--- inputSchema: `file` (path) plus `line`, the 0-based LSP-style line, plus
--- EXACTLY ONE of `col` (0-based column) or `symbol` (a name to locate on
--- that line — #849).  `file`/`line` are required; `col`/`symbol` are each
--- optional in the schema (JSON Schema can't express "exactly one of"), so
--- the handler enforces that.
-medakaTypeAtSchema : Json
-medakaTypeAtSchema = jObject [
-  ("type", JString "object"),
-  (
-    "properties",
-    jObject [
-      (
-        "file",
-        jObject [
-          ("type", JString "string"),
-          ("description", JString "The .mdk file."),
-        ],
-      ),
-      (
-        "line",
-        jObject [
-          ("type", JString "integer"),
-          (
-            "description",
-            JString "0-based.",
-          ),
-        ],
-      ),
-      (
-        "col",
-        jObject [
-          ("type", JString "integer"),
-          (
-            "description",
-            JString "0-based, in UTF-16 units.",
-          ),
-        ],
-      ),
-      (
-        "symbol",
-        jObject [
-          ("type", JString "string"),
-          (
-            "description",
-            JString "The name on `line`, instead of `col`.",
-          ),
-        ],
-      ),
-    ],
-  ),
-  ("required", jArray [JString "file", JString "line"]),
-]
-
--- medaka_type_at handler: read `file` from disk and infer the type at `line`
+-- medaka_explain handler: read `file` from disk and infer the type at `line`
 -- plus either `col` (UTF-16) or `symbol` (#849 — resolved to a column by
 -- searching the line's own text, so a caller never has to count characters).
 -- `symbol` matching MORE than one identifier on the line reports each match
@@ -964,49 +1183,49 @@ medakaTypeAtSchema = jObject [
 -- text this used to return with no further recourse.  A missing file or bad
 -- arguments ⇒ an isError result (the arguments were malformed, not the
 -- call).
-runTypeAtTool : String -> String -> String -> Json -> <IO> ToolReply
-runTypeAtTool runtimeSrc coreSrc stdlibDir args = match (
+typeAt : String -> String -> String -> Json -> <IO> TypeAt
+typeAt runtimeSrc coreSrc stdlibDir args = match (
   fieldStr "file" args,
   fieldInt "line" args,
 )
   (Some path, Some line) => match readFile path
-    Err e => cannotReadFile "medaka_type_at" path e
+    Err e => TypeRefused (cannotReadFile "medaka_explain" path e)
     Ok src => match (fieldInt "col" args, fieldSymbol args)
       (Some _, Some _) =>
-        toolArgError
-          "medaka_type_at: provide exactly one of 'col' (integer) or 'symbol' (string), not both"
+        TypeRefused
+          (toolArgError
+            "medaka_explain: provide exactly one of 'col' (integer) or 'symbol' (string), not both")
       (None, None) =>
-        toolArgError
-          "medaka_type_at: missing argument — provide 'col' (integer) or 'symbol' (string)"
+        TypeRefused
+          (toolArgError
+            "medaka_explain: missing argument — provide 'col' (integer) or 'symbol' (string)")
       (Some col, None) =>
         typeAtOneCol runtimeSrc coreSrc stdlibDir path src line col
       (None, Some symbol) =>
         let index = indexSource src
         match lineTextAtIndexed index src line
           None =>
-            succeeded
-              (PlainText
-                (stringConcat [
-                  "medaka_type_at: line ",
-                  intToString line,
-                  " does not exist in '",
-                  path,
-                  "'",
-                ]))
+            NoNameThere
+              (stringConcat [
+                "medaka_explain: line ",
+                intToString (line + 1),
+                " does not exist in '",
+                path,
+                "'",
+              ])
           Some _ => match symbolColumns src line symbol
             [] =>
-              succeeded
-                (PlainText
-                  (stringConcat [
-                    "no identifier named '",
-                    symbol,
-                    "' on line ",
-                    intToString line,
-                    " of '",
-                    path,
-                    "' — identifiers on this line: ",
-                    describeIdentifiers (identifiersOnLine src line),
-                  ]))
+              NoNameThere
+                (stringConcat [
+                  "no identifier named '",
+                  symbol,
+                  "' on line ",
+                  intToString (line + 1),
+                  " of '",
+                  path,
+                  "' — identifiers on this line: ",
+                  describeIdentifiers (identifiersOnLine src line),
+                ])
             [col] => typeAtOneCol runtimeSrc coreSrc stdlibDir path src line col
             cols =>
               typeAtManyCols
@@ -1020,8 +1239,9 @@ runTypeAtTool runtimeSrc coreSrc stdlibDir args = match (
                 symbol
                 cols
   _ =>
-    toolArgError
-      "medaka_type_at: missing or invalid argument — require 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string)"
+    TypeRefused
+      (toolArgError
+        "medaka_explain: missing or invalid argument — require 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string)")
 
 -- Resolve one (line, col) via the existing stateless hover harness
 -- (tools.lsp.typeAtPoint).  A miss is enriched with the identifiers actually
@@ -1034,23 +1254,23 @@ typeAtOneCol : String ->
   String ->
   Int ->
   Int ->
-  <IO> ToolReply
+  <IO> TypeAt
 typeAtOneCol runtimeSrc coreSrc stdlibDir path src line col =
   match typeAtPoint runtimeSrc coreSrc stdlibDir path src line col
-    Some ty => succeeded (PlainText ty)
-    None => succeeded (PlainText (typeAtMissNote src line col))
+    Some ty => TypeIs ty
+    None => NoNameThere (typeAtMissNote src line col)
 
 typeAtMissNote : String -> Int -> Int -> String
 typeAtMissNote src line col = match lineTextAt src line
   None => stringConcat [
     "no symbol at line ",
-    intToString line,
+    intToString (line + 1),
     " col ",
     intToString col,
   ]
   Some _ => stringConcat [
     "no symbol at line ",
-    intToString line,
+    intToString (line + 1),
     " col ",
     intToString col,
     " — identifiers on this line: ",
@@ -1069,14 +1289,14 @@ typeAtManyCols : SourceIndex ->
   Int ->
   String ->
   List Int ->
-  <IO> ToolReply
+  <IO> TypeAt
 typeAtManyCols index runtimeSrc coreSrc stdlibDir path src line symbol cols =
   let header = stringConcat
     [
       "'",
       symbol,
       "' is ambiguous on line ",
-      intToString line,
+      intToString (line + 1),
       " — ",
       intToString (length cols),
       " matches:",
@@ -1085,21 +1305,49 @@ typeAtManyCols index runtimeSrc coreSrc stdlibDir path src line symbol cols =
   let answers =
     typeAtPointsWithIndex index runtimeSrc coreSrc stdlibDir path src line cols
   let bodies = zipWith typeAtColLine cols answers
-  succeeded (PlainText (joinWith "\n" (header :: bodies)))
+  TypeIs (joinWith "\n" (header :: bodies))
 
 typeAtColLine : Int -> Option String -> String
 typeAtColLine col (Some ty) = stringConcat ["  col ", intToString col, ": ", ty]
 typeAtColLine col None = stringConcat ["  col ", intToString col, ": no symbol"]
 
--- ── medaka_explain_dispatch tool ──────────────────────────────────────────────
+-- ── medaka_explain tool: dispatch ──────────────────────────────────────────────
 
-runExplainDispatchTool : String -> String -> String -> Json -> <IO> ToolReply
-runExplainDispatchTool runtimeSrc coreSrc stdlibDir args =
-  match explainReply runtimeSrc coreSrc stdlibDir args
-    Ok (text, doc) => succeeded (Worded text doc)
-    Err message => toolArgError message
+-- medaka_explain: the type of the name at a place, and the dispatch there when the
+-- typechecker recorded one.
+runExplainTool : String -> String -> String -> Json -> <IO> ToolReply
+runExplainTool runtimeSrc coreSrc stdlibDir args =
+  match typeAt runtimeSrc coreSrc stdlibDir args
+    TypeRefused reply => reply
+    found =>
+      let dispatch = match explainReply runtimeSrc coreSrc stdlibDir args
+        Ok (text, doc) if saysDispatch doc => Some (text, doc)
+        _ => None
+      match (found, dispatch)
+        (TypeIs ty, Some (text, doc)) =>
+          succeeded
+            (Worded
+              "\{ty}\n\{text}"
+              (jObject [("type", JString ty), ("dispatch", doc)]))
+        (TypeIs ty, None) => succeeded (PlainText ty)
+        (NoNameThere _, Some (text, doc)) =>
+          succeeded (Worded text (jObject [("dispatch", doc)]))
+        (NoNameThere why, None) => succeeded (PlainText why)
+        (TypeRefused reply, _) => reply
 
--- ── medaka_symbols tool ───────────────────────────────────────────────────────
+-- What the type lookup found at a place.  [NoNameThere] says what names the line
+-- has: an operator or a literal is such a place, and may have a dispatch all the same.
+data TypeAt = TypeIs String | NoNameThere String | TypeRefused ToolReply
+
+saysDispatch : Json -> Bool
+saysDispatch doc =
+  let dispatches d = get "answer" d == Some (JString "dispatches")
+  dispatches doc
+    || any
+      (place => option False dispatches (get "result" place))
+      (option [] toList (andThen (get "matches" doc) asArray))
+
+-- ── medaka_find tool: outline ───────────────────────────────────────────────────────
 
 reasonName : InvalidReason -> String
 reasonName InvalidDeclaration = "invalidDeclaration"
@@ -1172,12 +1420,8 @@ symbolsResult path src revision syntax =
     ("diagnostics", jArray diagnostics),
   ]
   match symbolsFromRecovered revision syntax
-    Err _ => toolArgError "medaka_symbols: snapshot mismatch"
+    Err _ => toolArgError "medaka_find: snapshot mismatch"
     Ok symbols => succeeded (Outline symbols parse)
-
-runSymbolsTool : String -> String -> String -> Json -> <IO> ToolReply
-runSymbolsTool _runtimeSrc _coreSrc stdlibDir args =
-  runSymbolsCached (Ref (emptyMcpSyntaxState ())) stdlibDir args
 
 runSymbolsCached : Ref McpSyntaxState -> String -> Json -> <IO> ToolReply
 runSymbolsCached state stdlibDir args =
@@ -1191,39 +1435,14 @@ outlineFile : Ref McpSyntaxState -> Json -> <IO> ToolReply
 outlineFile state args = match fieldStr "file" args
   None =>
     toolArgError
-      "medaka_symbols: missing or invalid argument — require 'file' (string), or 'query' (string) to search the project"
+      "medaka_find: missing or invalid argument — require 'file' (string), or 'query' (string) to search the project"
   Some path => match readFile path
-    Err e => cannotReadFile "medaka_symbols" path e
+    Err e => cannotReadFile "medaka_find" path e
     Ok src =>
       let (revision, prepared) = mcpPrepared state path src
       symbolsResult path src revision prepared
 
--- ── medaka_fmt tool ───────────────────────────────────────────────────────────
-
--- inputSchema: one of `file`, `paths` or `source`; optional `check`.
-medakaFmtSchema : Json
-medakaFmtSchema =
-  objectSchema
-    [
-      property "file" "string" "One .mdk file to format in place.",
-      (
-        "paths",
-        jObject [
-          ("type", JString "array"),
-          ("items", jObject [("type", JString "string")]),
-          ("description", JString "Several .mdk files to format in place."),
-        ],
-      ),
-      property
-        "source"
-        "string"
-        "Source text instead of a file; the formatted text is returned.",
-      property
-        "check"
-        "boolean"
-        "Write nothing; only say what is not formatted.",
-    ]
-    []
+-- ── medaka_check tool: `fix` ───────────────────────────────────────────────────────────
 
 -- Boolean field accessor with a default: absent key or a non-boolean JSON
 -- value both fall back to `dflt` (an argument-shape error, not a crash — the
@@ -1232,17 +1451,6 @@ fieldBoolOr : String -> Bool -> Json -> Bool
 fieldBoolOr key dflt j = match get key j
   Some (JBool b) => b
   _ => dflt
-
--- Format (or format-check) source text given in the call.  The source is lexed
--- once and `formatSourceChecked` both checks it and formats it, so a source that
--- does not parse is an error result with the place, never a silent no-op.
-fmtResult : Bool -> String -> ToolReply
-fmtResult check src = match fmtOutcome src
-  Err why => toolArgError "medaka_fmt: source \{why}"
-  Ok formatted => succeeded (if check then
-    FormatVerdict (formatted == src)
-  else
-    PlainText formatted)
 
 -- The formatted text, or why there is none: the source does not parse.
 fmtOutcome : String -> Result String String
@@ -1260,7 +1468,11 @@ fmtOutcome src = match tokenizeWithOffsetPairs src
 
 -- What became of one file.  [Reformatted] counts the runs of lines that changed,
 -- and is a file that was written, or under `check` one that would be.
-data Formatting = Reformatted Int | Formatted | Unformattable String
+data Formatting =
+  | Reformatted Int
+  | Formatted
+  | Unparsed String
+  | Unformattable String
 
 -- Formats the file at [path] where it is, as `medaka fmt --write` does: a
 -- byte-pinned file and formatted text that does not parse are left as they are.
@@ -1268,7 +1480,7 @@ formatFile : Bool -> String -> <IO> Formatting
 formatFile check path = match readFile path
   Err e => Unformattable "cannot be read: \{hostTextAt path e}"
   Ok src => match fmtOutcome src
-    Err why => Unformattable why
+    Err why => Unparsed why
     Ok formatted if formatted == src => Formatted
     Ok formatted =>
       let runs = length (lineEdits src formatted)
@@ -1291,6 +1503,7 @@ formattingJson (path, outcome) =
       :: (match outcome
         Reformatted runs => [("changed", JBool True), ("runs", JInt runs)]
         Formatted => [("changed", JBool False)]
+        Unparsed why => [("failed", JString why)]
         Unformattable why => [("failed", JString why)]))
 
 -- One line for each file that was not formatted already.
@@ -1304,11 +1517,14 @@ formattingLine check (path, outcome) = match outcome
         "formatted, \{counted runs "place"} changed"
     ["\{path}: \{said}"]
   Formatted => []
+  Unparsed _ =>
+    if check then [] else ["\{path}: not formatted, it does not parse"]
   Unformattable why => ["\{path}: FAILED, it \{why}"]
 
 -- Formats [paths] where they are, or under [check] says which are not formatted.
 -- A file that could not be formatted makes the result an error, and the others
--- are formatted all the same.
+-- are formatted all the same.  A file that does not parse is not such a file: the
+-- check that follows reports it, with the place.
 fmtFiles : Bool -> List String -> <IO> ToolReply
 fmtFiles check paths =
   let outcomes = map (path => (path, formatFile check path)) paths
@@ -1318,7 +1534,11 @@ fmtFiles check paths =
   let hasFailed (_, outcome) = match outcome
     Unformattable _ => True
     _ => False
-  let total = length outcomes
+  let isUnparsed (_, outcome) = match outcome
+    Unparsed _ => True
+    _ => False
+  let unparsed = count isUnparsed outcomes
+  let total = length outcomes - unparsed
   let clean = count isClean outcomes
   let failures = count hasFailed outcomes
   let changed = total - clean - failures
@@ -1327,7 +1547,7 @@ fmtFiles check paths =
       if changed + failures == 0 then
         "Formatted already: \{counted total "file"}. Nothing was written."
       else
-        "\{counted changed "file"} of \{intToString total} not formatted. Nothing was written; call again without `check` to format."
+        "\{counted changed "file"} of \{intToString total} not formatted. Nothing was written; call again with `fix` to format."
     else if changed + failures == 0 then
       "Formatted already: \{counted total "file"}. Nothing needed writing."
     else
@@ -1339,9 +1559,11 @@ fmtFiles check paths =
       Worded
         (joinWith
           "\n"
-          (headline :: failed ++ flatMap (formattingLine check) outcomes))
+          ((if total == 0 then [] else [headline])
+            ++ failed
+            ++ flatMap (formattingLine check) outcomes))
         (jObject [
-          ("clean", JBool (changed + failures == 0)),
+          ("clean", JBool (changed + failures + unparsed == 0)),
           ("written", JBool (not check && changed > 0)),
           ("files", jArray (map formattingJson outcomes)),
         ]),
@@ -1349,83 +1571,7 @@ fmtFiles check paths =
     notices = [],
   }
 
--- medaka_fmt handler.  A file is formatted where it is; `check` writes nothing;
--- `source` gets its formatted text back.
-runFmtTool : String -> String -> String -> Json -> <IO> ToolReply
-runFmtTool _runtimeSrc _coreSrc _stdlibDir args =
-  let check = fieldBoolOr "check" False args
-  match (fieldStr "file" args, get "paths" args, fieldStr "source" args)
-    _ if isSome (get "edits" args) =>
-      toolArgError
-        "medaka_fmt: there is no 'edits' any more: the tool formats the file where it is, and `check` only reports"
-    (Some path, None, None) => fmtFiles check [path]
-    (None, Some _, None) => match pathsArg args
-      None | Some [] =>
-        toolArgError "medaka_fmt: 'paths' is a non-empty array of strings"
-      Some paths => fmtFiles check (distinctFiles paths)
-    (None, None, Some src) => fmtResult check src
-    (None, None, None) =>
-      toolArgError
-        "medaka_fmt: missing argument — provide exactly one of 'file', 'paths' or 'source'"
-    _ =>
-      toolArgError
-        "medaka_fmt: provide exactly one of 'file', 'paths' or 'source'"
-
--- ── medaka_lint tool ──────────────────────────────────────────────────────────
-
--- inputSchema: `paths` (array of file path strings, required) plus the
--- lint CLI's rule-name-list flags as comma-separated strings — `deny`/`only`/
--- `disable` (mirrors --deny/--only/--disable). Report-only (#249): no `--fix`
--- equivalent — a suggesting rule must prove its fix compiles (TOOLING.md /
--- #56) and report-only sidesteps that for v1.
-medakaLintSchema : Json
-medakaLintSchema = jObject [
-  ("type", JString "object"),
-  (
-    "properties",
-    jObject [
-      (
-        "paths",
-        jObject [
-          ("type", JString "array"),
-          ("items", jObject [("type", JString "string")]),
-          ("description", JString "The .mdk files."),
-        ],
-      ),
-      (
-        "deny",
-        jObject [
-          ("type", JString "string"),
-          (
-            "description",
-            JString "Rule names, by comma, to report as errors.",
-          ),
-        ],
-      ),
-      (
-        "only",
-        jObject [
-          ("type", JString "string"),
-          (
-            "description",
-            JString "Rule names, by comma, to report alone.",
-          ),
-        ],
-      ),
-      (
-        "disable",
-        jObject [
-          ("type", JString "string"),
-          (
-            "description",
-            JString "Rule names, by comma, to leave out.",
-          ),
-        ],
-      ),
-    ],
-  ),
-  ("required", jArray [JString "paths"]),
-]
+-- ── medaka_check tool: `lint` ──────────────────────────────────────────────────────────
 
 -- `paths` -> `List String`, or `None` if missing, not a JSON array, or
 -- containing any non-string element — a malformed `paths` is reported as an
@@ -1508,7 +1654,7 @@ projectMcpFindings idx disable only deny quads =
   let suppressed = applySuppressionsMulti (map quadToSrc quads) raw
   applyFindingDeny deny suppressed
 
--- medaka_lint handler: run the lint pipeline (all rules, inline
+-- The handler of `lint`: run the lint pipeline (all rules, inline
 -- `-- lint-disable-*` suppression, then the `disable`/`only`/`deny` filters)
 -- over every path in `paths` and return the SAME `{"files":[...]}` envelope
 -- `medaka_check`/`medaka lint --json` emit (via `cjAllToJson`) — one schema
@@ -1525,9 +1671,9 @@ runLintTool : String -> String -> String -> Json -> <IO> ToolReply
 runLintTool _runtimeSrc _coreSrc _stdlibDir args = match pathsArg args
   None =>
     toolArgError
-      "medaka_lint: missing or invalid argument — require 'paths' (array of strings)"
+      "medaka_check: missing or invalid argument — require 'paths' (array of strings)"
   Some paths => match firstUnreadable paths
-    Some (path, e) => cannotReadFile "medaka_lint" path e
+    Some (path, e) => cannotReadFile "medaka_check" path e
     None => lintReadable paths args
 
 -- The first of [paths] that is not a readable file. The lint pipeline takes one

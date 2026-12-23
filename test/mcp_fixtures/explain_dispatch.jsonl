@@ -1,5 +1,5 @@
 {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
 {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}
-{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "medaka_explain_dispatch", "arguments": {"file": "test/mcp_fixtures/explain_dispatch.mdk", "line": 12, "symbol": "tag"}}}
-{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "medaka_explain_dispatch", "arguments": {"file": "test/mcp_fixtures/explain_dispatch.mdk", "line": 12}}}
+{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "medaka_explain", "arguments": {"file": "test/mcp_fixtures/explain_dispatch.mdk", "line": 13, "symbol": "tag"}}}
+{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "medaka_explain", "arguments": {"file": "test/mcp_fixtures/explain_dispatch.mdk", "line": 13}}}
 {"jsonrpc": "2.0", "id": 99, "method": "shutdown", "params": {}}
