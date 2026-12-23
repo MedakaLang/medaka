@@ -8,6 +8,7 @@ defaultReceiverOrdinal : Int
 dictParamName : String -> Int -> String
 dynAt : Option Loc -> DynCtx -> DynCtx
 dynAtIfSome : Option Loc -> DynCtx -> DynCtx
+dynJudging : DynCtx -> DynCtx
 emptyBuiltinClasses : BuiltinClasses
 emptyClassEnv : ClassEnv
 emptyDataEnv : DataEnv

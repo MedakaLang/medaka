@@ -1,5 +1,5 @@
 # META
-source_lines=1723
+source_lines=1750
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_effects: the effect checks inference runs at binding boundaries and impl bodies (escape,
@@ -176,25 +176,36 @@ import types.effect_domain.{Param(..)}
 import types.tc_scope.{methodEntryHere}
 import types.tc_grants.{finishFileValueScope, registerLocalGrants}
 
--- The site a binding performed a label at that the report is about: the
--- first, in source order, whose authority does not lie within the bound
--- the label was admitted at, else the first site.  Two reads under
--- `<FileRead "config/*">`, the second of `/etc/passwd`, report the second.
+-- The site that performed the label [site]'s obligation fails over: the first,
+-- in source order, whose authority does not lie within the bound the label was
+-- admitted at.  Two reads under `<FileRead "config/*">`, the second of
+-- `/etc/passwd`, report the second.  Only a site inside the expression that
+-- posed the obligation, or inside the body it judges, can have broken it: the
+-- same label performed elsewhere in the binding is another obligation's.
 effectSiteOf : ModuleCtx ->
-  String ->
+  ObligationSite ->
   Option String ->
   Option Authority ->
   Option Loc
 effectSiteOf _mctx _ None _ = None
-effectSiteOf mctx fn (Some label) bound = do
-  sites <- omLookup (effectSiteKey fn label) mctx.mcCells.effectSitesRef.value
-  let ordered = reverseL sites
-  let offending = match bound
-    Some hi => filterList (site => not (authSub (fst site) hi)) ordered
-    None => []
-  match offending ++ ordered
-    site :: _ => snd site
-    [] => None
+effectSiteOf mctx site (Some label) bound = do
+  span <- orElseLoc site.osBody site.osLoc
+  sites <- omLookup
+    (effectSiteKey site.osFn label)
+    mctx.mcCells.effectSitesRef.value
+  findMap
+    ((auth, at) => match at
+      Some loc if locWithin span loc && not (withinBound auth bound) => at
+      _ => None)
+    (reverseL sites)
+
+withinBound : Authority -> Option Authority -> Bool
+withinBound _ None = False
+withinBound auth (Some hi) = authSub auth hi
+
+locWithin : Loc -> Loc -> Bool
+locWithin (Loc outerFile l1 c1 l2 c2) (Loc file la ca lb cb) =
+  outerFile == file && (l1, c1) <= (la, ca) && (lb, cb) <= (l2, c2)
 
 export
 beginEffectSummaryScope : ModuleCtx -> Unit -> Unit
@@ -383,7 +394,11 @@ reportSummaryFailure outer group failure =
   let mctx =
     mctxAt
       (orElseLoc
-        (effectSiteOf outer fn failure.esfLabel (failureBound failure))
+        (effectSiteOf
+          outer
+          failure.esfContext
+          failure.esfLabel
+          (failureBound failure))
         failure.esfContext.osLoc)
       outer
   match failure.esfAuthority
@@ -428,7 +443,9 @@ failureBound failure = match failure.esfAuthority
 -- read is not in that finding, and the walk's record that the body performs
 -- its label stands for it: the solver has since read the authority and is
 -- the one reporting.  A scope that closes inside the body is reported
--- before the walk has run, and names no signature.  With the row comes the
+-- before the walk has run, and names no signature.  Nor does a body that runs
+-- at a pure arrow of a signature whose effects are on another: it does declare
+-- effects, and the help says how to.  With the row comes the
 -- one row variable written on the signature's arguments, when its own row is
 -- closed: what an argument the body runs performs passes through that variable.
 signatureRow : ModuleCtx ->
@@ -440,7 +457,8 @@ signatureRow : ModuleCtx ->
 signatureRow mctx group fn escaping upper = do
   ctx <- group
   written <- omLookup fn mctx.mcCells.sigTyMapRef.value
-  let declared = declaredEffects mctx.mcGraph (expandReturnSpine mctx written)
+  (spine, body) <- lookupAssoc fn ctx.gcBodyRows.value
+  let declared = declaredEffects mctx.mcGraph spine
   -- The walk's finding, and what the body's row performs beyond the signature
   -- now that the group's solver has run: a label a row variable carried in is
   -- solved only after the walk saw the body.
@@ -448,24 +466,23 @@ signatureRow mctx group fn escaping upper = do
     match find (entry => entry.peMember == fn) ctx.gcPendingEscapes.value
       Some found => found.peExtras
       None => []
-  let solved = match lookupAssoc fn ctx.gcBodyRows.value
-    Some body => atomsEscape mctx.mcGraph (effrowLabels body) declared
-    None => []
+  let solved = atomsEscape mctx.mcGraph (effrowLabels body) declared
   let extras = walked ++ solved
   let unread = lessDeferred (deferredOf ctx fn) escaping
   if isEmptyL (atomsEscape mctx.mcGraph unread extras)
     && isEmptyL (atomsEscape mctx.mcGraph upper declared)
-    && isEmptyL (atomsEscape mctx.mcGraph declared upper) then
-    Some (declared, passedRow mctx written)
+    && isEmptyL (atomsEscape mctx.mcGraph declared upper)
+    && (isNonEmptyL declared || not (writesEffects mctx written)) then
+    Some (declared, passedRow mctx spine)
   else
     None
 
 -- The one row variable a closed signature's arguments carry, if there is
 -- exactly one.
 passedRow : ModuleCtx -> Ty -> Option String
-passedRow mctx written = match (
-  declaredEffectTail written,
-  dedup (declaredArgEffNames mctx written),
+passedRow mctx spine = match (
+  declaredEffectTail spine,
+  dedup (declaredArgEffNames mctx spine),
 )
   ([], [name]) => Some name
   _ => None
@@ -981,15 +998,30 @@ methodRet t = t
 -- so do `v : S` and `f : Int -> S` with `type S = <Stdout> Int`
 -- (`writtenBindingForce`, `returnRowE`).  An alias that expands to any other
 -- type stays unexpanded, since it carries no row to read.
-expandReturnSpine : ModuleCtx -> Ty -> Ty
-expandReturnSpine mctx ty = match expandAliasHeadTy mctx ty
-  TyFun a ret => TyFun a (expandReturnSpine mctx ret)
-  TyConstrained cs t => TyConstrained cs (expandReturnSpine mctx t)
+--
+-- A body runs when its last clause parameter is supplied, so the walks read the
+-- row on that arrow alone: the row of an earlier arrow is dropped, and the spine
+-- ends at the row of the arrow [arity] counts to, or at a type with none.
+bodySpine : ModuleCtx -> Int -> Ty -> Ty
+bodySpine mctx arity ty = match expandAliasHeadTy mctx ty
+  TyConstrained cs t => TyConstrained cs (bodySpine mctx arity t)
+  TyFun a ret if arity > 0 => TyFun a (bodySpine mctx (arity - 1) ret)
+  TyEffect _ _ t if arity > 0 => bodySpine mctx arity t
   row@(TyEffect _ _ _) => row
-  _ => ty
+  TyFun _ _ | TyCon {} | TyVar _ | TyApp _ _ | TyTuple _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _ =>
+    TyTuple []
+
+-- Whether some arrow of a signature declares a label.
+writesEffects : ModuleCtx -> Ty -> Bool
+writesEffects mctx ty = match expandAliasHeadTy mctx ty
+  TyConstrained _ t => writesEffects mctx t
+  TyFun _ ret => writesEffects mctx ret
+  TyEffect labels _ t => isNonEmptyL labels || writesEffects mctx t
+  TyCon {} | TyVar _ | TyApp _ _ | TyTuple _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _ =>
+    False
 
 -- the declared concrete effect set of a signature: labels on the first `<…>`
--- reached walking down the return side (Phase 79e escape check)
+-- reached walking down the return side of a `bodySpine`
 declaredEffects : GraphCtx -> Ty -> List Atom
 declaredEffects gctx (TyFun _ ret) = declaredEffects gctx ret
 declaredEffects gctx (TyEffect effs _ _) = atomsOfWritten gctx effs
@@ -1644,24 +1676,19 @@ memberEffectRoots member roots =
 -- doesn't declare; effect *variables* (polymorphic `<e>`) carry no labels and so
 -- never escape (Phase 79e)
 export
-checkEffectEscape : DynCtx ->
-  List (String, Ty) ->
-  String ->
-  List Atom ->
-  EffRow ->
-  Unit
-checkEffectEscape dyn sigs m effs body = match dyn.dcGroup
+checkEffectEscape : DynCtx -> Int -> String -> List Atom -> EffRow -> Unit
+checkEffectEscape dyn arity m effs body = match dyn.dcGroup
   None => ()
-  Some group => checkEffectEscapeIn dyn.dcModule group sigs m effs body
+  Some group => checkEffectEscapeIn dyn.dcModule group arity m effs body
 
 checkEffectEscapeIn : ModuleCtx ->
   GroupCtx ->
-  List (String, Ty) ->
+  Int ->
   String ->
   List Atom ->
   EffRow ->
   Unit
-checkEffectEscapeIn mctx group _sigs m effs body =
+checkEffectEscapeIn mctx group arity m effs body =
   match omLookup m mctx.mcCells.sigTyMapRef.value
     None => ()
     -- #797: a genuinely open declared row (free return-position tail var, no
@@ -1670,11 +1697,11 @@ checkEffectEscapeIn mctx group _sigs m effs body =
     -- here rather than widening `declaredEffects` keeps the CLOSED-row rejection
     -- (and its wording) byte-identical.
     Some written =>
-      let ty = expandReturnSpine mctx written
+      let ty = bodySpine mctx arity written
       if declaredEffectsOpen mctx ty then
         ()
       else
-        group.gcBodyRows := (m, body) :: group.gcBodyRows.value
+        group.gcBodyRows := (m, (ty, body)) :: group.gcBodyRows.value
         deferEscapes group m (filterList (atom => not (concreteAtom atom)) effs)
         match (atomsEscape
           mctx.mcGraph
@@ -1758,9 +1785,14 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "methodEntryHere" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "finishFileValueScope" false) (mem "registerLocalGrants" false))))
-(DTypeSig false "effectSiteOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Authority")) (TyApp (TyCon "Option") (TyCon "Loc")))))))
+(DTypeSig false "effectSiteOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ObligationSite") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Authority")) (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "effectSiteOf" ((PVar "_mctx") PWild (PCon "None") PWild) (EVar "None"))
-(DFunDef false "effectSiteOf" ((PVar "mctx") (PVar "fn") (PCon "Some" (PVar "label")) (PVar "bound")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "effectSiteKey") (EVar "fn")) (EVar "label"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSitesRef") "value"))) (ELam ((PVar "sites")) (ELet false (PVar "ordered") (EApp (EVar "reverseL") (EVar "sites")) (ELet false (PVar "offending") (EMatch (EVar "bound") (arm (PCon "Some" (PVar "hi")) () (EApp (EApp (EVar "filterList") (ELam ((PVar "site")) (EApp (EVar "not") (EApp (EApp (EVar "authSub") (EApp (EVar "fst") (EVar "site"))) (EVar "hi"))))) (EVar "ordered"))) (arm (PCon "None") () (EListLit))) (EMatch (EBinOp "++" (EVar "offending") (EVar "ordered")) (arm (PCons (PVar "site") PWild) () (EApp (EVar "snd") (EVar "site"))) (arm (PList) () (EVar "None"))))))))
+(DFunDef false "effectSiteOf" ((PVar "mctx") (PVar "site") (PCon "Some" (PVar "label")) (PVar "bound")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "orElseLoc") (EFieldAccess (EVar "site") "osBody")) (EFieldAccess (EVar "site") "osLoc"))) (ELam ((PVar "span")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "effectSiteKey") (EFieldAccess (EVar "site") "osFn")) (EVar "label"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSitesRef") "value"))) (ELam ((PVar "sites")) (EApp (EApp (EVar "findMap") (ELam ((PTuple (PVar "auth") (PVar "at"))) (EMatch (EVar "at") (arm (PCon "Some" (PVar "loc")) ((GBool (EBinOp "&&" (EApp (EApp (EVar "locWithin") (EVar "span")) (EVar "loc")) (EApp (EVar "not") (EApp (EApp (EVar "withinBound") (EVar "auth")) (EVar "bound")))))) (EVar "at")) (arm PWild () (EVar "None"))))) (EApp (EVar "reverseL") (EVar "sites"))))))))
+(DTypeSig false "withinBound" (TyFun (TyCon "Authority") (TyFun (TyApp (TyCon "Option") (TyCon "Authority")) (TyCon "Bool"))))
+(DFunDef false "withinBound" (PWild (PCon "None")) (EVar "False"))
+(DFunDef false "withinBound" ((PVar "auth") (PCon "Some" (PVar "hi"))) (EApp (EApp (EVar "authSub") (EVar "auth")) (EVar "hi")))
+(DTypeSig false "locWithin" (TyFun (TyCon "Loc") (TyFun (TyCon "Loc") (TyCon "Bool"))))
+(DFunDef false "locWithin" ((PCon "Loc" (PVar "outerFile") (PVar "l1") (PVar "c1") (PVar "l2") (PVar "c2")) (PCon "Loc" (PVar "file") (PVar "la") (PVar "ca") (PVar "lb") (PVar "cb"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "outerFile") (EVar "file")) (EBinOp "<=" (ETuple (EVar "l1") (EVar "c1")) (ETuple (EVar "la") (EVar "ca")))) (EBinOp "<=" (ETuple (EVar "lb") (EVar "cb")) (ETuple (EVar "l2") (EVar "c2")))))
 (DTypeSig true "beginEffectSummaryScope" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
 (DFunDef false "beginEffectSummaryScope" ((PVar "mctx") PWild) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes")) (EBinOp "::" (ERecordCreate "OpenEffectScope" ((fa "oesFlows" (EApp (EVar "wSnapshot") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows"))) (fa "oesImplObls" (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls"))) (fa "oesObls" (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls"))))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes") "value")))) (DoExpr (EApp (EApp (EApp (EVar "EffectSolver.openSummaryScope") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EApp (EApp (EVar "newEffvarId") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")))))
 (DTypeSig true "freshEffectSummary" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "EffRow"))))
@@ -1786,13 +1818,13 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DTypeSig true "reportEffectSummaryFailures" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "SummaryFailure") (TyCon "ObligationSite"))) (TyCon "Unit")))))
 (DFunDef false "reportEffectSummaryFailures" ((PVar "outer") (PVar "group") (PVar "failures")) (EApp (EApp (EVar "each") (EApp (EApp (EVar "reportSummaryFailure") (EVar "outer")) (EVar "group"))) (EVar "failures")))
 (DTypeSig false "reportSummaryFailure" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyApp (TyCon "SummaryFailure") (TyCon "ObligationSite")) (TyCon "Unit")))))
-(DFunDef false "reportSummaryFailure" ((PVar "outer") (PVar "group") (PVar "failure")) (EBlock (DoLet false false (PVar "fn") (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osFn")) (DoLet false false (PVar "mctx") (EApp (EApp (EVar "mctxAt") (EApp (EApp (EVar "orElseLoc") (EApp (EApp (EApp (EApp (EVar "effectSiteOf") (EVar "outer")) (EVar "fn")) (EFieldAccess (EVar "failure") "esfLabel")) (EApp (EVar "failureBound") (EVar "failure")))) (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osLoc"))) (EVar "outer"))) (DoExpr (EMatch (EFieldAccess (EVar "failure") "esfAuthority") (arm (PCon "Some" (PTuple (PVar "lo") (PVar "hi"))) () (EIf (EBinOp "||" (EApp (EApp (EVar "mentionsEscaped") (EVar "mctx")) (EVar "lo")) (EApp (EApp (EVar "mentionsEscaped") (EVar "mctx")) (EVar "hi"))) (ELit LUnit) (EIf (EFieldAccess (EVar "failure") "esfExact") (EApp (EApp (EApp (EApp (EApp (EVar "reportIndexFailure") (EVar "mctx")) (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osCovering")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "lo")) (EVar "hi")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthority")) (EFieldAccess (EVar "mctx") "mcLoc")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "authorityFailureMsg") (EVar "mctx")) (EVar "fn")) (EFieldAccess (EVar "failure") "esfLabel")) (EFieldAccess (EVar "failure") "esfResidualOf")) (EVar "lo")) (EVar "hi")) (EFieldAccess (EVar "failure") "esfWrittenUpper")))))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rowFailureReportedRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "fn")) (ELit LUnit)) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rowFailureReportedRef") "value")))) (DoExpr (EApp (EApp (EApp (EVar "reportRowFailure") (EVar "mctx")) (EVar "group")) (EVar "failure")))))))))
+(DFunDef false "reportSummaryFailure" ((PVar "outer") (PVar "group") (PVar "failure")) (EBlock (DoLet false false (PVar "fn") (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osFn")) (DoLet false false (PVar "mctx") (EApp (EApp (EVar "mctxAt") (EApp (EApp (EVar "orElseLoc") (EApp (EApp (EApp (EApp (EVar "effectSiteOf") (EVar "outer")) (EFieldAccess (EVar "failure") "esfContext")) (EFieldAccess (EVar "failure") "esfLabel")) (EApp (EVar "failureBound") (EVar "failure")))) (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osLoc"))) (EVar "outer"))) (DoExpr (EMatch (EFieldAccess (EVar "failure") "esfAuthority") (arm (PCon "Some" (PTuple (PVar "lo") (PVar "hi"))) () (EIf (EBinOp "||" (EApp (EApp (EVar "mentionsEscaped") (EVar "mctx")) (EVar "lo")) (EApp (EApp (EVar "mentionsEscaped") (EVar "mctx")) (EVar "hi"))) (ELit LUnit) (EIf (EFieldAccess (EVar "failure") "esfExact") (EApp (EApp (EApp (EApp (EApp (EVar "reportIndexFailure") (EVar "mctx")) (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osCovering")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "lo")) (EVar "hi")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthority")) (EFieldAccess (EVar "mctx") "mcLoc")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "authorityFailureMsg") (EVar "mctx")) (EVar "fn")) (EFieldAccess (EVar "failure") "esfLabel")) (EFieldAccess (EVar "failure") "esfResidualOf")) (EVar "lo")) (EVar "hi")) (EFieldAccess (EVar "failure") "esfWrittenUpper")))))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rowFailureReportedRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "fn")) (ELit LUnit)) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rowFailureReportedRef") "value")))) (DoExpr (EApp (EApp (EApp (EVar "reportRowFailure") (EVar "mctx")) (EVar "group")) (EVar "failure")))))))))
 (DTypeSig false "failureBound" (TyFun (TyApp (TyCon "SummaryFailure") (TyCon "ObligationSite")) (TyApp (TyCon "Option") (TyCon "Authority"))))
 (DFunDef false "failureBound" ((PVar "failure")) (EMatch (EFieldAccess (EVar "failure") "esfAuthority") (arm (PCon "Some" (PTuple PWild (PVar "hi"))) () (EApp (EVar "Some") (EVar "hi"))) (arm (PCon "None") () (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EVar "failure") "esfLabel")) (ELam ((PVar "label")) (EApp (EApp (EVar "map") (EVar "atomAuth")) (EApp (EApp (EVar "findAtom") (EVar "label")) (EApp (EVar "fst") (EApp (EVar "rowFlat") (EFieldAccess (EVar "failure") "esfUpper"))))))))))
 (DTypeSig false "signatureRow" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "Option") (TyCon "String"))))))))))
-(DFunDef false "signatureRow" ((PVar "mctx") (PVar "group") (PVar "fn") (PVar "escaping") (PVar "upper")) (EApp (EApp (EVar "$core.andThen") (EVar "group")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "fn")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "sigTyMapRef") "value"))) (ELam ((PVar "written")) (ELet false (PVar "declared") (EApp (EApp (EVar "declaredEffects") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EApp (EVar "expandReturnSpine") (EVar "mctx")) (EVar "written"))) (ELet false (PVar "walked") (EMatch (EApp (EApp (EVar "find") (ELam ((PVar "entry")) (EBinOp "==" (EFieldAccess (EVar "entry") "peMember") (EVar "fn")))) (EFieldAccess (EFieldAccess (EVar "ctx") "gcPendingEscapes") "value")) (arm (PCon "Some" (PVar "found")) () (EFieldAccess (EVar "found") "peExtras")) (arm (PCon "None") () (EListLit))) (ELet false (PVar "solved") (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "fn")) (EFieldAccess (EFieldAccess (EVar "ctx") "gcBodyRows") "value")) (arm (PCon "Some" (PVar "body")) () (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EVar "effrowLabels") (EVar "body"))) (EVar "declared"))) (arm (PCon "None") () (EListLit))) (ELet false (PVar "extras") (EBinOp "++" (EVar "walked") (EVar "solved")) (ELet false (PVar "unread") (EApp (EApp (EVar "lessDeferred") (EApp (EApp (EVar "deferredOf") (EVar "ctx")) (EVar "fn"))) (EVar "escaping")) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isEmptyL") (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "unread")) (EVar "extras"))) (EApp (EVar "isEmptyL") (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "upper")) (EVar "declared")))) (EApp (EVar "isEmptyL") (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "declared")) (EVar "upper")))) (EApp (EVar "Some") (ETuple (EVar "declared") (EApp (EApp (EVar "passedRow") (EVar "mctx")) (EVar "written")))) (EVar "None"))))))))))))
+(DFunDef false "signatureRow" ((PVar "mctx") (PVar "group") (PVar "fn") (PVar "escaping") (PVar "upper")) (EApp (EApp (EVar "$core.andThen") (EVar "group")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "fn")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "sigTyMapRef") "value"))) (ELam ((PVar "written")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupAssoc") (EVar "fn")) (EFieldAccess (EFieldAccess (EVar "ctx") "gcBodyRows") "value"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "spine") (PVar "body")) () (ELet false (PVar "declared") (EApp (EApp (EVar "declaredEffects") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "spine")) (ELet false (PVar "walked") (EMatch (EApp (EApp (EVar "find") (ELam ((PVar "entry")) (EBinOp "==" (EFieldAccess (EVar "entry") "peMember") (EVar "fn")))) (EFieldAccess (EFieldAccess (EVar "ctx") "gcPendingEscapes") "value")) (arm (PCon "Some" (PVar "found")) () (EFieldAccess (EVar "found") "peExtras")) (arm (PCon "None") () (EListLit))) (ELet false (PVar "solved") (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EVar "effrowLabels") (EVar "body"))) (EVar "declared")) (ELet false (PVar "extras") (EBinOp "++" (EVar "walked") (EVar "solved")) (ELet false (PVar "unread") (EApp (EApp (EVar "lessDeferred") (EApp (EApp (EVar "deferredOf") (EVar "ctx")) (EVar "fn"))) (EVar "escaping")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isEmptyL") (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "unread")) (EVar "extras"))) (EApp (EVar "isEmptyL") (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "upper")) (EVar "declared")))) (EApp (EVar "isEmptyL") (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "declared")) (EVar "upper")))) (EBinOp "||" (EApp (EVar "isNonEmptyL") (EVar "declared")) (EApp (EVar "not") (EApp (EApp (EVar "writesEffects") (EVar "mctx")) (EVar "written"))))) (EApp (EVar "Some") (ETuple (EVar "declared") (EApp (EApp (EVar "passedRow") (EVar "mctx")) (EVar "spine")))) (EVar "None"))))))))))))))))
 (DTypeSig false "passedRow" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "passedRow" ((PVar "mctx") (PVar "written")) (EMatch (ETuple (EApp (EVar "declaredEffectTail") (EVar "written")) (EApp (EVar "dedup") (EApp (EApp (EVar "declaredArgEffNames") (EVar "mctx")) (EVar "written")))) (arm (PTuple (PList) (PList (PVar "name"))) () (EApp (EVar "Some") (EVar "name"))) (arm PWild () (EVar "None"))))
+(DFunDef false "passedRow" ((PVar "mctx") (PVar "spine")) (EMatch (ETuple (EApp (EVar "declaredEffectTail") (EVar "spine")) (EApp (EVar "dedup") (EApp (EApp (EVar "declaredArgEffNames") (EVar "mctx")) (EVar "spine")))) (arm (PTuple (PList) (PList (PVar "name"))) () (EApp (EVar "Some") (EVar "name"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "deferredOf" (TyFun (TyCon "GroupCtx") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Atom")))))
 (DFunDef false "deferredOf" ((PVar "ctx") (PVar "fn")) (EApp (EApp (EVar "flatMap") (EVar "snd")) (EApp (EApp (EVar "filterList") (ELam ((PVar "entry")) (EBinOp "==" (EApp (EVar "fst") (EVar "entry")) (EVar "fn")))) (EFieldAccess (EFieldAccess (EVar "ctx") "gcDeferredEscapes") "value"))))
 (DTypeSig false "lessDeferred" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))
@@ -1842,8 +1874,10 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DFunDef false "methodRet" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "methodRet") (EVar "t")))
 (DFunDef false "methodRet" ((PCon "TyFun" PWild (PVar "b"))) (EApp (EVar "methodRet") (EVar "b")))
 (DFunDef false "methodRet" ((PVar "t")) (EVar "t"))
-(DTypeSig false "expandReturnSpine" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Ty"))))
-(DFunDef false "expandReturnSpine" ((PVar "mctx") (PVar "ty")) (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "ty")) (arm (PCon "TyFun" (PVar "a") (PVar "ret")) () (EApp (EApp (EVar "TyFun") (EVar "a")) (EApp (EApp (EVar "expandReturnSpine") (EVar "mctx")) (EVar "ret")))) (arm (PCon "TyConstrained" (PVar "cs") (PVar "t")) () (EApp (EApp (EVar "TyConstrained") (EVar "cs")) (EApp (EApp (EVar "expandReturnSpine") (EVar "mctx")) (EVar "t")))) (arm (PAs "row" (PCon "TyEffect" PWild PWild PWild)) () (EVar "row")) (arm PWild () (EVar "ty"))))
+(DTypeSig false "bodySpine" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Int") (TyFun (TyCon "Ty") (TyCon "Ty")))))
+(DFunDef false "bodySpine" ((PVar "mctx") (PVar "arity") (PVar "ty")) (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "ty")) (arm (PCon "TyConstrained" (PVar "cs") (PVar "t")) () (EApp (EApp (EVar "TyConstrained") (EVar "cs")) (EApp (EApp (EApp (EVar "bodySpine") (EVar "mctx")) (EVar "arity")) (EVar "t")))) (arm (PCon "TyFun" (PVar "a") (PVar "ret")) ((GBool (EBinOp ">" (EVar "arity") (ELit (LInt 0))))) (EApp (EApp (EVar "TyFun") (EVar "a")) (EApp (EApp (EApp (EVar "bodySpine") (EVar "mctx")) (EBinOp "-" (EVar "arity") (ELit (LInt 1)))) (EVar "ret")))) (arm (PCon "TyEffect" PWild PWild (PVar "t")) ((GBool (EBinOp ">" (EVar "arity") (ELit (LInt 0))))) (EApp (EApp (EApp (EVar "bodySpine") (EVar "mctx")) (EVar "arity")) (EVar "t"))) (arm (PAs "row" (PCon "TyEffect" PWild PWild PWild)) () (EVar "row")) (arm (POr (PCon "TyFun" PWild PWild) (PRec "TyCon" () false) (PCon "TyVar" PWild) (PCon "TyApp" PWild PWild) (PCon "TyTuple" PWild) (PCon "TyNamed" PWild PWild PWild) (PCon "TyQual" PWild PWild PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild)) () (EApp (EVar "TyTuple") (EListLit)))))
+(DTypeSig false "writesEffects" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Bool"))))
+(DFunDef false "writesEffects" ((PVar "mctx") (PVar "ty")) (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "ty")) (arm (PCon "TyConstrained" PWild (PVar "t")) () (EApp (EApp (EVar "writesEffects") (EVar "mctx")) (EVar "t"))) (arm (PCon "TyFun" PWild (PVar "ret")) () (EApp (EApp (EVar "writesEffects") (EVar "mctx")) (EVar "ret"))) (arm (PCon "TyEffect" (PVar "labels") PWild (PVar "t")) () (EBinOp "||" (EApp (EVar "isNonEmptyL") (EVar "labels")) (EApp (EApp (EVar "writesEffects") (EVar "mctx")) (EVar "t")))) (arm (POr (PRec "TyCon" () false) (PCon "TyVar" PWild) (PCon "TyApp" PWild PWild) (PCon "TyTuple" PWild) (PCon "TyNamed" PWild PWild PWild) (PCon "TyQual" PWild PWild PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild)) () (EVar "False"))))
 (DTypeSig false "declaredEffects" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Atom")))))
 (DFunDef false "declaredEffects" ((PVar "gctx") (PCon "TyFun" PWild (PVar "ret"))) (EApp (EApp (EVar "declaredEffects") (EVar "gctx")) (EVar "ret")))
 (DFunDef false "declaredEffects" ((PVar "gctx") (PCon "TyEffect" (PVar "effs") PWild PWild)) (EApp (EApp (EVar "atomsOfWritten") (EVar "gctx")) (EVar "effs")))
@@ -1970,10 +2004,10 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DFunDef false "effVarOccAtoms" ((PVar "_gctx") (POr (PRec "TyCon" () false) (PCon "TyVar" PWild) (PCon "TyAuth" PWild PWild))) (EListLit))
 (DTypeSig true "memberEffectRoots" (TyFun (TyCon "ScopedMember") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))))
 (DFunDef false "memberEffectRoots" ((PVar "member") (PVar "roots")) (EBlock (DoLet false false (PVar "inputs") (EIf (EFieldAccess (EFieldAccess (EVar "member") "smSigned") "value") (EVar "roots") (EApp (EApp (EVar "effectRoots") (EFieldAccess (EFieldAccess (EVar "member") "smOwned") "bsValue")) (EVar "roots")))) (DoExpr (EApp (EApp (EApp (EVar "IdMap.foldWithKey") (ELam ((PVar "acc") (PVar "id") PWild) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (ELit LUnit)) (EVar "acc")))) (EVar "inputs")) (EFieldAccess (EFieldAccess (EVar "member") "smDeclaredRoots") "value")))))
-(DTypeSig true "checkEffectEscape" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "EffRow") (TyCon "Unit")))))))
-(DFunDef false "checkEffectEscape" ((PVar "dyn") (PVar "sigs") (PVar "m") (PVar "effs") (PVar "body")) (EMatch (EFieldAccess (EVar "dyn") "dcGroup") (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "group")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkEffectEscapeIn") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "group")) (EVar "sigs")) (EVar "m")) (EVar "effs")) (EVar "body")))))
-(DTypeSig false "checkEffectEscapeIn" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "GroupCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "EffRow") (TyCon "Unit"))))))))
-(DFunDef false "checkEffectEscapeIn" ((PVar "mctx") (PVar "group") (PVar "_sigs") (PVar "m") (PVar "effs") (PVar "body")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "sigTyMapRef") "value")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "written")) () (EBlock (DoLet false false (PVar "ty") (EApp (EApp (EVar "expandReturnSpine") (EVar "mctx")) (EVar "written"))) (DoExpr (EIf (EApp (EApp (EVar "declaredEffectsOpen") (EVar "mctx")) (EVar "ty")) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "group") "gcBodyRows")) (EBinOp "::" (ETuple (EVar "m") (EVar "body")) (EFieldAccess (EFieldAccess (EVar "group") "gcBodyRows") "value")))) (DoExpr (EApp (EApp (EApp (EVar "deferEscapes") (EVar "group")) (EVar "m")) (EApp (EApp (EVar "filterList") (ELam ((PVar "atom")) (EApp (EVar "not") (EApp (EVar "concreteAtom") (EVar "atom"))))) (EVar "effs")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EApp (EVar "filterList") (EVar "concreteAtom")) (EVar "effs"))) (EApp (EApp (EVar "declaredEffects") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "ty"))) (arm (PList) () (ELit LUnit)) (arm (PVar "extras") () (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "group") "gcPendingEscapes")) (EBinOp "::" (ERecordCreate "PendingEscape" ((fa "peMember" (EVar "m")) (fa "peLoc" (EFieldAccess (EVar "mctx") "mcLoc")) (fa "peMessage" (EApp (EApp (EApp (EApp (EVar "effectEscapeMsg") (EVar "m")) (EApp (EApp (EVar "declaredEffects") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "ty"))) (EApp (EVar "declaredEffectTail") (EVar "ty"))) (EVar "extras"))) (fa "peExtras" (EVar "extras")))) (EFieldAccess (EFieldAccess (EVar "group") "gcPendingEscapes") "value")))))))))))))
+(DTypeSig true "checkEffectEscape" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "EffRow") (TyCon "Unit")))))))
+(DFunDef false "checkEffectEscape" ((PVar "dyn") (PVar "arity") (PVar "m") (PVar "effs") (PVar "body")) (EMatch (EFieldAccess (EVar "dyn") "dcGroup") (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "group")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkEffectEscapeIn") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "group")) (EVar "arity")) (EVar "m")) (EVar "effs")) (EVar "body")))))
+(DTypeSig false "checkEffectEscapeIn" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "GroupCtx") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "EffRow") (TyCon "Unit"))))))))
+(DFunDef false "checkEffectEscapeIn" ((PVar "mctx") (PVar "group") (PVar "arity") (PVar "m") (PVar "effs") (PVar "body")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "sigTyMapRef") "value")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "written")) () (EBlock (DoLet false false (PVar "ty") (EApp (EApp (EApp (EVar "bodySpine") (EVar "mctx")) (EVar "arity")) (EVar "written"))) (DoExpr (EIf (EApp (EApp (EVar "declaredEffectsOpen") (EVar "mctx")) (EVar "ty")) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "group") "gcBodyRows")) (EBinOp "::" (ETuple (EVar "m") (ETuple (EVar "ty") (EVar "body"))) (EFieldAccess (EFieldAccess (EVar "group") "gcBodyRows") "value")))) (DoExpr (EApp (EApp (EApp (EVar "deferEscapes") (EVar "group")) (EVar "m")) (EApp (EApp (EVar "filterList") (ELam ((PVar "atom")) (EApp (EVar "not") (EApp (EVar "concreteAtom") (EVar "atom"))))) (EVar "effs")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EApp (EVar "filterList") (EVar "concreteAtom")) (EVar "effs"))) (EApp (EApp (EVar "declaredEffects") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "ty"))) (arm (PList) () (ELit LUnit)) (arm (PVar "extras") () (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "group") "gcPendingEscapes")) (EBinOp "::" (ERecordCreate "PendingEscape" ((fa "peMember" (EVar "m")) (fa "peLoc" (EFieldAccess (EVar "mctx") "mcLoc")) (fa "peMessage" (EApp (EApp (EApp (EApp (EVar "effectEscapeMsg") (EVar "m")) (EApp (EApp (EVar "declaredEffects") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "ty"))) (EApp (EVar "declaredEffectTail") (EVar "ty"))) (EVar "extras"))) (fa "peExtras" (EVar "extras")))) (EFieldAccess (EFieldAccess (EVar "group") "gcPendingEscapes") "value")))))))))))))
 (DTypeSig false "deferEscapes" (TyFun (TyCon "GroupCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "Unit")))))
 (DFunDef false "deferEscapes" (PWild PWild (PList)) (ELit LUnit))
 (DFunDef false "deferEscapes" ((PVar "group") (PVar "m") (PVar "atoms")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "group") "gcDeferredEscapes")) (EBinOp "::" (ETuple (EVar "m") (EVar "atoms")) (EFieldAccess (EFieldAccess (EVar "group") "gcDeferredEscapes") "value"))))
@@ -2015,9 +2049,14 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "methodEntryHere" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "finishFileValueScope" false) (mem "registerLocalGrants" false))))
-(DTypeSig false "effectSiteOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Authority")) (TyApp (TyCon "Option") (TyCon "Loc")))))))
+(DTypeSig false "effectSiteOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ObligationSite") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Authority")) (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "effectSiteOf" ((PVar "_mctx") PWild (PCon "None") PWild) (EVar "None"))
-(DFunDef false "effectSiteOf" ((PVar "mctx") (PVar "fn") (PCon "Some" (PVar "label")) (PVar "bound")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "effectSiteKey") (EVar "fn")) (EVar "label"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSitesRef") "value"))) (ELam ((PVar "sites")) (ELet false (PVar "ordered") (EApp (EVar "reverseL") (EVar "sites")) (ELet false (PVar "offending") (EMatch (EVar "bound") (arm (PCon "Some" (PVar "hi")) () (EApp (EApp (EVar "filterList") (ELam ((PVar "site")) (EApp (EVar "not") (EApp (EApp (EVar "authSub") (EApp (EVar "fst") (EVar "site"))) (EVar "hi"))))) (EVar "ordered"))) (arm (PCon "None") () (EListLit))) (EMatch (EBinOp "++" (EVar "offending") (EVar "ordered")) (arm (PCons (PVar "site") PWild) () (EApp (EVar "snd") (EVar "site"))) (arm (PList) () (EVar "None"))))))))
+(DFunDef false "effectSiteOf" ((PVar "mctx") (PVar "site") (PCon "Some" (PVar "label")) (PVar "bound")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "orElseLoc") (EFieldAccess (EVar "site") "osBody")) (EFieldAccess (EVar "site") "osLoc"))) (ELam ((PVar "span")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "effectSiteKey") (EFieldAccess (EVar "site") "osFn")) (EVar "label"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSitesRef") "value"))) (ELam ((PVar "sites")) (EApp (EApp (EVar "findMap") (ELam ((PTuple (PVar "auth") (PVar "at"))) (EMatch (EVar "at") (arm (PCon "Some" (PVar "loc")) ((GBool (EBinOp "&&" (EApp (EApp (EVar "locWithin") (EVar "span")) (EVar "loc")) (EApp (EVar "not") (EApp (EApp (EVar "withinBound") (EVar "auth")) (EVar "bound")))))) (EVar "at")) (arm PWild () (EVar "None"))))) (EApp (EVar "reverseL") (EVar "sites"))))))))
+(DTypeSig false "withinBound" (TyFun (TyCon "Authority") (TyFun (TyApp (TyCon "Option") (TyCon "Authority")) (TyCon "Bool"))))
+(DFunDef false "withinBound" (PWild (PCon "None")) (EVar "False"))
+(DFunDef false "withinBound" ((PVar "auth") (PCon "Some" (PVar "hi"))) (EApp (EApp (EVar "authSub") (EVar "auth")) (EVar "hi")))
+(DTypeSig false "locWithin" (TyFun (TyCon "Loc") (TyFun (TyCon "Loc") (TyCon "Bool"))))
+(DFunDef false "locWithin" ((PCon "Loc" (PVar "outerFile") (PVar "l1") (PVar "c1") (PVar "l2") (PVar "c2")) (PCon "Loc" (PVar "file") (PVar "la") (PVar "ca") (PVar "lb") (PVar "cb"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "outerFile") (EVar "file")) (EBinOp "<=" (ETuple (EVar "l1") (EVar "c1")) (ETuple (EVar "la") (EVar "ca")))) (EBinOp "<=" (ETuple (EVar "lb") (EVar "cb")) (ETuple (EVar "l2") (EVar "c2")))))
 (DTypeSig true "beginEffectSummaryScope" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
 (DFunDef false "beginEffectSummaryScope" ((PVar "mctx") PWild) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes")) (EBinOp "::" (ERecordCreate "OpenEffectScope" ((fa "oesFlows" (EApp (EVar "wSnapshot") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows"))) (fa "oesImplObls" (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls"))) (fa "oesObls" (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls"))))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes") "value")))) (DoExpr (EApp (EApp (EApp (EVar "EffectSolver.openSummaryScope") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EApp (EApp (EVar "newEffvarId") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")))))
 (DTypeSig true "freshEffectSummary" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "EffRow"))))
@@ -2043,13 +2082,13 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DTypeSig true "reportEffectSummaryFailures" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "SummaryFailure") (TyCon "ObligationSite"))) (TyCon "Unit")))))
 (DFunDef false "reportEffectSummaryFailures" ((PVar "outer") (PVar "group") (PVar "failures")) (EApp (EApp (EDictApp "each") (EApp (EApp (EVar "reportSummaryFailure") (EVar "outer")) (EVar "group"))) (EVar "failures")))
 (DTypeSig false "reportSummaryFailure" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyApp (TyCon "SummaryFailure") (TyCon "ObligationSite")) (TyCon "Unit")))))
-(DFunDef false "reportSummaryFailure" ((PVar "outer") (PVar "group") (PVar "failure")) (EBlock (DoLet false false (PVar "fn") (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osFn")) (DoLet false false (PVar "mctx") (EApp (EApp (EVar "mctxAt") (EApp (EApp (EVar "orElseLoc") (EApp (EApp (EApp (EApp (EVar "effectSiteOf") (EVar "outer")) (EVar "fn")) (EFieldAccess (EVar "failure") "esfLabel")) (EApp (EVar "failureBound") (EVar "failure")))) (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osLoc"))) (EVar "outer"))) (DoExpr (EMatch (EFieldAccess (EVar "failure") "esfAuthority") (arm (PCon "Some" (PTuple (PVar "lo") (PVar "hi"))) () (EIf (EBinOp "||" (EApp (EApp (EVar "mentionsEscaped") (EVar "mctx")) (EVar "lo")) (EApp (EApp (EVar "mentionsEscaped") (EVar "mctx")) (EVar "hi"))) (ELit LUnit) (EIf (EFieldAccess (EVar "failure") "esfExact") (EApp (EApp (EApp (EApp (EApp (EVar "reportIndexFailure") (EVar "mctx")) (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osCovering")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "lo")) (EVar "hi")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthority")) (EFieldAccess (EVar "mctx") "mcLoc")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "authorityFailureMsg") (EVar "mctx")) (EVar "fn")) (EFieldAccess (EVar "failure") "esfLabel")) (EFieldAccess (EVar "failure") "esfResidualOf")) (EVar "lo")) (EVar "hi")) (EFieldAccess (EVar "failure") "esfWrittenUpper")))))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rowFailureReportedRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "fn")) (ELit LUnit)) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rowFailureReportedRef") "value")))) (DoExpr (EApp (EApp (EApp (EVar "reportRowFailure") (EVar "mctx")) (EVar "group")) (EVar "failure")))))))))
+(DFunDef false "reportSummaryFailure" ((PVar "outer") (PVar "group") (PVar "failure")) (EBlock (DoLet false false (PVar "fn") (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osFn")) (DoLet false false (PVar "mctx") (EApp (EApp (EVar "mctxAt") (EApp (EApp (EVar "orElseLoc") (EApp (EApp (EApp (EApp (EVar "effectSiteOf") (EVar "outer")) (EFieldAccess (EVar "failure") "esfContext")) (EFieldAccess (EVar "failure") "esfLabel")) (EApp (EVar "failureBound") (EVar "failure")))) (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osLoc"))) (EVar "outer"))) (DoExpr (EMatch (EFieldAccess (EVar "failure") "esfAuthority") (arm (PCon "Some" (PTuple (PVar "lo") (PVar "hi"))) () (EIf (EBinOp "||" (EApp (EApp (EVar "mentionsEscaped") (EVar "mctx")) (EVar "lo")) (EApp (EApp (EVar "mentionsEscaped") (EVar "mctx")) (EVar "hi"))) (ELit LUnit) (EIf (EFieldAccess (EVar "failure") "esfExact") (EApp (EApp (EApp (EApp (EApp (EVar "reportIndexFailure") (EVar "mctx")) (EFieldAccess (EFieldAccess (EVar "failure") "esfContext") "osCovering")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "lo")) (EVar "hi")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TAuthority")) (EFieldAccess (EVar "mctx") "mcLoc")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "authorityFailureMsg") (EVar "mctx")) (EVar "fn")) (EFieldAccess (EVar "failure") "esfLabel")) (EFieldAccess (EVar "failure") "esfResidualOf")) (EVar "lo")) (EVar "hi")) (EFieldAccess (EVar "failure") "esfWrittenUpper")))))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rowFailureReportedRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "fn")) (ELit LUnit)) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rowFailureReportedRef") "value")))) (DoExpr (EApp (EApp (EApp (EVar "reportRowFailure") (EVar "mctx")) (EVar "group")) (EVar "failure")))))))))
 (DTypeSig false "failureBound" (TyFun (TyApp (TyCon "SummaryFailure") (TyCon "ObligationSite")) (TyApp (TyCon "Option") (TyCon "Authority"))))
 (DFunDef false "failureBound" ((PVar "failure")) (EMatch (EFieldAccess (EVar "failure") "esfAuthority") (arm (PCon "Some" (PTuple PWild (PVar "hi"))) () (EApp (EVar "Some") (EVar "hi"))) (arm (PCon "None") () (EApp (EApp (EVar "$core.andThen") (EFieldAccess (EVar "failure") "esfLabel")) (ELam ((PVar "label")) (EApp (EApp (EMethodRef "map") (EVar "atomAuth")) (EApp (EApp (EVar "findAtom") (EVar "label")) (EApp (EVar "fst") (EApp (EVar "rowFlat") (EFieldAccess (EVar "failure") "esfUpper"))))))))))
 (DTypeSig false "signatureRow" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "Option") (TyCon "String"))))))))))
-(DFunDef false "signatureRow" ((PVar "mctx") (PVar "group") (PVar "fn") (PVar "escaping") (PVar "upper")) (EApp (EApp (EVar "$core.andThen") (EVar "group")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "fn")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "sigTyMapRef") "value"))) (ELam ((PVar "written")) (ELet false (PVar "declared") (EApp (EApp (EVar "declaredEffects") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EApp (EVar "expandReturnSpine") (EVar "mctx")) (EVar "written"))) (ELet false (PVar "walked") (EMatch (EApp (EApp (EDictApp "find") (ELam ((PVar "entry")) (EBinOp "==" (EFieldAccess (EVar "entry") "peMember") (EVar "fn")))) (EFieldAccess (EFieldAccess (EVar "ctx") "gcPendingEscapes") "value")) (arm (PCon "Some" (PVar "found")) () (EFieldAccess (EVar "found") "peExtras")) (arm (PCon "None") () (EListLit))) (ELet false (PVar "solved") (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "fn")) (EFieldAccess (EFieldAccess (EVar "ctx") "gcBodyRows") "value")) (arm (PCon "Some" (PVar "body")) () (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EVar "effrowLabels") (EVar "body"))) (EVar "declared"))) (arm (PCon "None") () (EListLit))) (ELet false (PVar "extras") (EBinOp "++" (EVar "walked") (EVar "solved")) (ELet false (PVar "unread") (EApp (EApp (EVar "lessDeferred") (EApp (EApp (EVar "deferredOf") (EVar "ctx")) (EVar "fn"))) (EVar "escaping")) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isEmptyL") (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "unread")) (EVar "extras"))) (EApp (EVar "isEmptyL") (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "upper")) (EVar "declared")))) (EApp (EVar "isEmptyL") (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "declared")) (EVar "upper")))) (EApp (EVar "Some") (ETuple (EVar "declared") (EApp (EApp (EVar "passedRow") (EVar "mctx")) (EVar "written")))) (EVar "None"))))))))))))
+(DFunDef false "signatureRow" ((PVar "mctx") (PVar "group") (PVar "fn") (PVar "escaping") (PVar "upper")) (EApp (EApp (EVar "$core.andThen") (EVar "group")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "fn")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "sigTyMapRef") "value"))) (ELam ((PVar "written")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupAssoc") (EVar "fn")) (EFieldAccess (EFieldAccess (EVar "ctx") "gcBodyRows") "value"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "spine") (PVar "body")) () (ELet false (PVar "declared") (EApp (EApp (EVar "declaredEffects") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "spine")) (ELet false (PVar "walked") (EMatch (EApp (EApp (EDictApp "find") (ELam ((PVar "entry")) (EBinOp "==" (EFieldAccess (EVar "entry") "peMember") (EVar "fn")))) (EFieldAccess (EFieldAccess (EVar "ctx") "gcPendingEscapes") "value")) (arm (PCon "Some" (PVar "found")) () (EFieldAccess (EVar "found") "peExtras")) (arm (PCon "None") () (EListLit))) (ELet false (PVar "solved") (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EVar "effrowLabels") (EVar "body"))) (EVar "declared")) (ELet false (PVar "extras") (EBinOp "++" (EVar "walked") (EVar "solved")) (ELet false (PVar "unread") (EApp (EApp (EVar "lessDeferred") (EApp (EApp (EVar "deferredOf") (EVar "ctx")) (EVar "fn"))) (EVar "escaping")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isEmptyL") (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "unread")) (EVar "extras"))) (EApp (EVar "isEmptyL") (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "upper")) (EVar "declared")))) (EApp (EVar "isEmptyL") (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "declared")) (EVar "upper")))) (EBinOp "||" (EApp (EVar "isNonEmptyL") (EVar "declared")) (EApp (EVar "not") (EApp (EApp (EVar "writesEffects") (EVar "mctx")) (EVar "written"))))) (EApp (EVar "Some") (ETuple (EVar "declared") (EApp (EApp (EVar "passedRow") (EVar "mctx")) (EVar "spine")))) (EVar "None"))))))))))))))))
 (DTypeSig false "passedRow" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "passedRow" ((PVar "mctx") (PVar "written")) (EMatch (ETuple (EApp (EVar "declaredEffectTail") (EVar "written")) (EApp (EVar "dedup") (EApp (EApp (EVar "declaredArgEffNames") (EVar "mctx")) (EVar "written")))) (arm (PTuple (PList) (PList (PVar "name"))) () (EApp (EVar "Some") (EVar "name"))) (arm PWild () (EVar "None"))))
+(DFunDef false "passedRow" ((PVar "mctx") (PVar "spine")) (EMatch (ETuple (EApp (EVar "declaredEffectTail") (EVar "spine")) (EApp (EVar "dedup") (EApp (EApp (EVar "declaredArgEffNames") (EVar "mctx")) (EVar "spine")))) (arm (PTuple (PList) (PList (PVar "name"))) () (EApp (EVar "Some") (EVar "name"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "deferredOf" (TyFun (TyCon "GroupCtx") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Atom")))))
 (DFunDef false "deferredOf" ((PVar "ctx") (PVar "fn")) (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EApp (EApp (EVar "filterList") (ELam ((PVar "entry")) (EBinOp "==" (EApp (EVar "fst") (EVar "entry")) (EVar "fn")))) (EFieldAccess (EFieldAccess (EVar "ctx") "gcDeferredEscapes") "value"))))
 (DTypeSig false "lessDeferred" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))
@@ -2099,8 +2138,10 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DFunDef false "methodRet" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "methodRet") (EVar "t")))
 (DFunDef false "methodRet" ((PCon "TyFun" PWild (PVar "b"))) (EApp (EVar "methodRet") (EVar "b")))
 (DFunDef false "methodRet" ((PVar "t")) (EVar "t"))
-(DTypeSig false "expandReturnSpine" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Ty"))))
-(DFunDef false "expandReturnSpine" ((PVar "mctx") (PVar "ty")) (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "ty")) (arm (PCon "TyFun" (PVar "a") (PVar "ret")) () (EApp (EApp (EVar "TyFun") (EVar "a")) (EApp (EApp (EVar "expandReturnSpine") (EVar "mctx")) (EVar "ret")))) (arm (PCon "TyConstrained" (PVar "cs") (PVar "t")) () (EApp (EApp (EVar "TyConstrained") (EVar "cs")) (EApp (EApp (EVar "expandReturnSpine") (EVar "mctx")) (EVar "t")))) (arm (PAs "row" (PCon "TyEffect" PWild PWild PWild)) () (EVar "row")) (arm PWild () (EVar "ty"))))
+(DTypeSig false "bodySpine" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Int") (TyFun (TyCon "Ty") (TyCon "Ty")))))
+(DFunDef false "bodySpine" ((PVar "mctx") (PVar "arity") (PVar "ty")) (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "ty")) (arm (PCon "TyConstrained" (PVar "cs") (PVar "t")) () (EApp (EApp (EVar "TyConstrained") (EVar "cs")) (EApp (EApp (EApp (EVar "bodySpine") (EVar "mctx")) (EVar "arity")) (EVar "t")))) (arm (PCon "TyFun" (PVar "a") (PVar "ret")) ((GBool (EBinOp ">" (EVar "arity") (ELit (LInt 0))))) (EApp (EApp (EVar "TyFun") (EVar "a")) (EApp (EApp (EApp (EVar "bodySpine") (EVar "mctx")) (EBinOp "-" (EVar "arity") (ELit (LInt 1)))) (EVar "ret")))) (arm (PCon "TyEffect" PWild PWild (PVar "t")) ((GBool (EBinOp ">" (EVar "arity") (ELit (LInt 0))))) (EApp (EApp (EApp (EVar "bodySpine") (EVar "mctx")) (EVar "arity")) (EVar "t"))) (arm (PAs "row" (PCon "TyEffect" PWild PWild PWild)) () (EVar "row")) (arm (POr (PCon "TyFun" PWild PWild) (PRec "TyCon" () false) (PCon "TyVar" PWild) (PCon "TyApp" PWild PWild) (PCon "TyTuple" PWild) (PCon "TyNamed" PWild PWild PWild) (PCon "TyQual" PWild PWild PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild)) () (EApp (EVar "TyTuple") (EListLit)))))
+(DTypeSig false "writesEffects" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Bool"))))
+(DFunDef false "writesEffects" ((PVar "mctx") (PVar "ty")) (EMatch (EApp (EApp (EVar "expandAliasHeadTy") (EVar "mctx")) (EVar "ty")) (arm (PCon "TyConstrained" PWild (PVar "t")) () (EApp (EApp (EVar "writesEffects") (EVar "mctx")) (EVar "t"))) (arm (PCon "TyFun" PWild (PVar "ret")) () (EApp (EApp (EVar "writesEffects") (EVar "mctx")) (EVar "ret"))) (arm (PCon "TyEffect" (PVar "labels") PWild (PVar "t")) () (EBinOp "||" (EApp (EVar "isNonEmptyL") (EVar "labels")) (EApp (EApp (EVar "writesEffects") (EVar "mctx")) (EVar "t")))) (arm (POr (PRec "TyCon" () false) (PCon "TyVar" PWild) (PCon "TyApp" PWild PWild) (PCon "TyTuple" PWild) (PCon "TyNamed" PWild PWild PWild) (PCon "TyQual" PWild PWild PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild)) () (EVar "False"))))
 (DTypeSig false "declaredEffects" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Atom")))))
 (DFunDef false "declaredEffects" ((PVar "gctx") (PCon "TyFun" PWild (PVar "ret"))) (EApp (EApp (EVar "declaredEffects") (EVar "gctx")) (EVar "ret")))
 (DFunDef false "declaredEffects" ((PVar "gctx") (PCon "TyEffect" (PVar "effs") PWild PWild)) (EApp (EApp (EVar "atomsOfWritten") (EVar "gctx")) (EVar "effs")))
@@ -2227,10 +2268,10 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DFunDef false "effVarOccAtoms" ((PVar "_gctx") (POr (PRec "TyCon" () false) (PCon "TyVar" PWild) (PCon "TyAuth" PWild PWild))) (EListLit))
 (DTypeSig true "memberEffectRoots" (TyFun (TyCon "ScopedMember") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))))
 (DFunDef false "memberEffectRoots" ((PVar "member") (PVar "roots")) (EBlock (DoLet false false (PVar "inputs") (EIf (EFieldAccess (EFieldAccess (EVar "member") "smSigned") "value") (EVar "roots") (EApp (EApp (EVar "effectRoots") (EFieldAccess (EFieldAccess (EVar "member") "smOwned") "bsValue")) (EVar "roots")))) (DoExpr (EApp (EApp (EApp (EVar "IdMap.foldWithKey") (ELam ((PVar "acc") (PVar "id") PWild) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (ELit LUnit)) (EVar "acc")))) (EVar "inputs")) (EFieldAccess (EFieldAccess (EVar "member") "smDeclaredRoots") "value")))))
-(DTypeSig true "checkEffectEscape" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "EffRow") (TyCon "Unit")))))))
-(DFunDef false "checkEffectEscape" ((PVar "dyn") (PVar "sigs") (PVar "m") (PVar "effs") (PVar "body")) (EMatch (EFieldAccess (EVar "dyn") "dcGroup") (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "group")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkEffectEscapeIn") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "group")) (EVar "sigs")) (EVar "m")) (EVar "effs")) (EVar "body")))))
-(DTypeSig false "checkEffectEscapeIn" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "GroupCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "EffRow") (TyCon "Unit"))))))))
-(DFunDef false "checkEffectEscapeIn" ((PVar "mctx") (PVar "group") (PVar "_sigs") (PVar "m") (PVar "effs") (PVar "body")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "sigTyMapRef") "value")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "written")) () (EBlock (DoLet false false (PVar "ty") (EApp (EApp (EVar "expandReturnSpine") (EVar "mctx")) (EVar "written"))) (DoExpr (EIf (EApp (EApp (EVar "declaredEffectsOpen") (EVar "mctx")) (EVar "ty")) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "group") "gcBodyRows")) (EBinOp "::" (ETuple (EVar "m") (EVar "body")) (EFieldAccess (EFieldAccess (EVar "group") "gcBodyRows") "value")))) (DoExpr (EApp (EApp (EApp (EVar "deferEscapes") (EVar "group")) (EVar "m")) (EApp (EApp (EVar "filterList") (ELam ((PVar "atom")) (EApp (EVar "not") (EApp (EVar "concreteAtom") (EVar "atom"))))) (EVar "effs")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EApp (EVar "filterList") (EVar "concreteAtom")) (EVar "effs"))) (EApp (EApp (EVar "declaredEffects") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "ty"))) (arm (PList) () (ELit LUnit)) (arm (PVar "extras") () (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "group") "gcPendingEscapes")) (EBinOp "::" (ERecordCreate "PendingEscape" ((fa "peMember" (EVar "m")) (fa "peLoc" (EFieldAccess (EVar "mctx") "mcLoc")) (fa "peMessage" (EApp (EApp (EApp (EApp (EVar "effectEscapeMsg") (EVar "m")) (EApp (EApp (EVar "declaredEffects") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "ty"))) (EApp (EVar "declaredEffectTail") (EVar "ty"))) (EVar "extras"))) (fa "peExtras" (EVar "extras")))) (EFieldAccess (EFieldAccess (EVar "group") "gcPendingEscapes") "value")))))))))))))
+(DTypeSig true "checkEffectEscape" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "EffRow") (TyCon "Unit")))))))
+(DFunDef false "checkEffectEscape" ((PVar "dyn") (PVar "arity") (PVar "m") (PVar "effs") (PVar "body")) (EMatch (EFieldAccess (EVar "dyn") "dcGroup") (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "group")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkEffectEscapeIn") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "group")) (EVar "arity")) (EVar "m")) (EVar "effs")) (EVar "body")))))
+(DTypeSig false "checkEffectEscapeIn" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "GroupCtx") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "EffRow") (TyCon "Unit"))))))))
+(DFunDef false "checkEffectEscapeIn" ((PVar "mctx") (PVar "group") (PVar "arity") (PVar "m") (PVar "effs") (PVar "body")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "sigTyMapRef") "value")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "written")) () (EBlock (DoLet false false (PVar "ty") (EApp (EApp (EApp (EVar "bodySpine") (EVar "mctx")) (EVar "arity")) (EVar "written"))) (DoExpr (EIf (EApp (EApp (EVar "declaredEffectsOpen") (EVar "mctx")) (EVar "ty")) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "group") "gcBodyRows")) (EBinOp "::" (ETuple (EVar "m") (ETuple (EVar "ty") (EVar "body"))) (EFieldAccess (EFieldAccess (EVar "group") "gcBodyRows") "value")))) (DoExpr (EApp (EApp (EApp (EVar "deferEscapes") (EVar "group")) (EVar "m")) (EApp (EApp (EVar "filterList") (ELam ((PVar "atom")) (EApp (EVar "not") (EApp (EVar "concreteAtom") (EVar "atom"))))) (EVar "effs")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EApp (EVar "filterList") (EVar "concreteAtom")) (EVar "effs"))) (EApp (EApp (EVar "declaredEffects") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "ty"))) (arm (PList) () (ELit LUnit)) (arm (PVar "extras") () (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "group") "gcPendingEscapes")) (EBinOp "::" (ERecordCreate "PendingEscape" ((fa "peMember" (EVar "m")) (fa "peLoc" (EFieldAccess (EVar "mctx") "mcLoc")) (fa "peMessage" (EApp (EApp (EApp (EApp (EVar "effectEscapeMsg") (EVar "m")) (EApp (EApp (EVar "declaredEffects") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "ty"))) (EApp (EVar "declaredEffectTail") (EVar "ty"))) (EVar "extras"))) (fa "peExtras" (EVar "extras")))) (EFieldAccess (EFieldAccess (EVar "group") "gcPendingEscapes") "value")))))))))))))
 (DTypeSig false "deferEscapes" (TyFun (TyCon "GroupCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "Unit")))))
 (DFunDef false "deferEscapes" (PWild PWild (PList)) (ELit LUnit))
 (DFunDef false "deferEscapes" ((PVar "group") (PVar "m") (PVar "atoms")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "group") "gcDeferredEscapes")) (EBinOp "::" (ETuple (EVar "m") (EVar "atoms")) (EFieldAccess (EFieldAccess (EVar "group") "gcDeferredEscapes") "value"))))

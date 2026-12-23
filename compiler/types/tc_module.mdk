@@ -126,8 +126,9 @@ import types.tc_grants.{
   recordTopGrants
 }
 import types.tc_state.{
-  callUOblsWindow, checkRunResidue, currentScopeStore, dynAtIfSome, envAtIfSome,
-  freshModuleCtx, mctxAt, plainModuleSeed, seedCheckRunOver, wMark, wWindow
+  callUOblsWindow, checkRunResidue, currentScopeStore, dynAtIfSome, dynJudging,
+  envAtIfSome, freshModuleCtx, mctxAt, plainModuleSeed, seedCheckRunOver, wMark,
+  wWindow
 }
 import frontend.exhaust.{OracleAcc}
 import types.tc_solve_check.{
@@ -1941,7 +1942,7 @@ inferMembers outer sigs grouped xs0 = go xs0
         unifyInto
           (dynAtIfSome
             (joinLocs (clauseSpans valueSpanLoc grouped [m]))
-            env.teDyn)
+            (dynJudging env.teDyn))
           True
           member.smMono
           member.smOwned.bsValue
@@ -1952,7 +1953,7 @@ inferMembers outer sigs grouped xs0 = go xs0
             ()
             (clausesOf m grouped)
           rowInto
-            env.teDyn
+            (dynJudging env.teDyn)
             True
             (effrowNorm bound)
             (effrowNorm (optionOr pureRow member.smForce))
@@ -1968,7 +1969,13 @@ inferMembers outer sigs grouped xs0 = go xs0
       -- A value signature constrains the returned value, not the cost of forcing
       -- its initializer. That cost travels on the binding and is checked at uses.
       match member.smForce
-        None => checkEffectEscape env.teDyn sigs m effs member.smOwned.bsBody
+        None =>
+          checkEffectEscape
+            env.teDyn
+            member.smOwned.bsArity
+            m
+            effs
+            member.smOwned.bsBody
         Some _ => ()
       go rest
 

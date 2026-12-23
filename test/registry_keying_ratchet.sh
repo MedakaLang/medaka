@@ -1241,8 +1241,9 @@ markingRef W -- one Option of the module`s marking; not a table
 matchChecksDeferred W -- list; not keyed
 matchOracle - -- one exhaustiveness oracle value; not a table of this record
 matchWarnings W -- list of warnings; not keyed
-mcCells - -- one ModuleCells value, the record that holds every other row of this list except mcGraph and mcLoc; not a table. Every copy of the module record shares it, so it is never assigned
+mcCells - -- one ModuleCells value, the record that holds every other row of this list except mcGraph, mcJudged and mcLoc; not a table. Every copy of the module record shares it, so it is never assigned
 mcGraph - -- one GraphCtx value, the drive's graph record the module is checked in; not a table. A ModuleCtx field, not a GraphCtx one: the module record names its graph, set by the mint and by moduleCtxFrom's run class, never assigned
+mcJudged - -- one Option Loc value, the span of the body being held to its declared type; not a table. Scoped as mcLoc is, so it is never assigned
 mcLoc - -- one Option Loc value, the span of the innermost construct around the check; not a table. A construct hands its sub-walk an updated copy of the record, so it is never assigned
 methodAliasEntriesRef W -- OrdMap keyed by the alias method spelling (`A.mth`) of this module`s own imports
 methodDispatchIdxByIdRef W -- assoc list keyed ((IfaceRef, String), Int): interface identity carries the origin, so same-spelled interfaces do not collide

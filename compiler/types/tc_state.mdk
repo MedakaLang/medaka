@@ -668,7 +668,7 @@ freshCrossRun ctors = CrossRun {
 -- is the module record's `mcLoc`.  A construct hands the checks below it a copy
 -- carrying its own span (`mctxAt`); nothing restores it, because the caller's copy
 -- never changed.  `IfSome` keeps the enclosing span when the construct has none.
--- The copy is the three-field record (the module's cells are one shared
+-- The copy is the four-field record (the module's cells are one shared
 -- `ModuleCells`), and a construct whose span is the enclosing one (an `ELoc` under
 -- a construct that names the same span) hands on the record it was given.
 export
@@ -699,6 +699,13 @@ export
 dynAtIfSome : Option Loc -> DynCtx -> DynCtx
 dynAtIfSome None dyn = dyn
 dynAtIfSome loc dyn = dynAt loc dyn
+
+-- The context a body meets its declared type in: an obligation posed here is
+-- about what the body, whose span [dyn] is at, performs.
+export
+dynJudging : DynCtx -> DynCtx
+dynJudging dyn =
+  { dyn | dcModule = { dyn.dcModule | mcJudged = dyn.dcModule.mcLoc } }
 
 export
 envAt : Option Loc -> TcEnv -> TcEnv
@@ -842,6 +849,7 @@ freshModuleCtx gctx seed mid = ModuleCtx {
   mcCells = freshModuleCells seed mid,
   mcGraph = gctx,
   mcLoc = None,
+  mcJudged = None,
 }
 
 freshModuleCells : CheckRunSeed -> String -> ModuleCells
@@ -993,6 +1001,7 @@ moduleCtxFrom detach run tables drain ident = ModuleCtx {
       ident.mcCells,
   mcGraph = run.mcGraph,
   mcLoc = run.mcLoc,
+  mcJudged = run.mcJudged,
 }
 
 moduleCellsFrom : Bool ->

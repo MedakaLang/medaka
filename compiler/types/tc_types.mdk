@@ -125,10 +125,12 @@ import types.capability_manifest.{
 import types.route_key.{EvIndex}
 
 -- Where an obligation the scoped solver holds was recorded, for its report:
--- the location, the binding, and whether an authority obligation is an index
--- row's coverage of an atom rather than one half of an index equality.
+-- the location, the body it judges when it is about what a whole body performs
+-- (`ModuleCtx.mcJudged`), the binding, and whether an authority obligation is an
+-- index row's coverage of an atom rather than one half of an index equality.
 public export data ObligationSite = ObligationSite {
   osLoc : Option Loc,
+  osBody : Option Loc,
   osFn : String,
   osCovering : Bool,
 }
@@ -2151,6 +2153,9 @@ public export data ModuleCtx = ModuleCtx {
   -- whole-record copy takes its run record's (none), and a post-inference pass
   -- runs in a module-level record.
   mcLoc : Option Loc,
+  -- The span of the body being held to its declared type (`dynJudging`), where
+  -- `mcLoc` is only the value that body returns.  `None` everywhere else.
+  mcJudged : Option Loc,
 }
 
 -- The cells of one module's state (`ModuleCtx.mcCells`).  This is a record OF Refs
@@ -2195,10 +2200,11 @@ public export data ModuleCells = ModuleCells {
   fileBoundCandidates : Ref (List FileBoundCandidate),
   rigidEffvarsRef : Ref (Map Int Unit),
   rigidAuthvarsRef : Ref (Map Int Unit),
-  -- Effect provenance: for each (binding, label key), the first site in that
-  -- binding that performed the label, so a failure about the label's
-  -- authority or its presence points at the call rather than at the body or
-  -- its last arm.  Keyed `fn\tlabelKey`; first site wins.
+  -- Effect provenance: for each (binding, label key), the sites in that
+  -- binding that performed the label, newest first, so a failure about the
+  -- label's authority or its presence points at the call rather than at the
+  -- body or its last arm (`effectSiteOf`).  Keyed `fn\tlabelKey`; the bodies
+  -- of one method share a key, and their spans tell them apart.
   effectSitesRef : Ref (OrdMap (List (Authority, Option Loc))),
   -- Binding names for which the scoped solver already reported a row
   -- failure, so the retained post-hoc escape walk does not report the same
@@ -2494,13 +2500,15 @@ public export data DoCtx = DoCtx {
 --   gcPendingEscapes — the retained post-hoc escape walk's findings, held until
 --     the group's solver scope has closed, so the scoped report (located at the
 --     call) wins and the walk adds only what the solver did not see.
+--   gcBodyRows — each member's signature up to the arrow its body runs at
+--     (`bodySpine`), with the row the body performs.
 --   gcDeferredEscapes — each member with the atoms its body performs at an
 --     authority the walk could not yet read.  The walk says nothing of them;
 --     the solver's report reads them to learn the body performed the label.
 public export data GroupCtx = GroupCtx {
   gcPendingEscapes : Ref (List PendingEscape),
   gcDeferredEscapes : Ref (List (String, List Atom)),
-  gcBodyRows : Ref (List (String, EffRow)),
+  gcBodyRows : Ref (List (String, (Ty, EffRow))),
 }
 
 -- One finding of the escape walk: the member, where it is reported, the

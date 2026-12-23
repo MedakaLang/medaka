@@ -18,6 +18,7 @@ import types.repr.{Scheme(..), ppScheme}
 import types.effect_rows.{effrowLabels, rowFlat}
 import types.effect_rows.{renderAtoms}
 import support.util.{contains, lookupAssoc}
+import string.{lines}
 
 effectPrelude : String
 effectPrelude = """
@@ -2718,3 +2719,313 @@ test "a row-wrapped alias contributes its row where it is written" = expectAll [
             n
           """)),
 ]
+
+-- Two callees with a pure and an audited callback, and a member that needs
+-- its callback to be pure.
+rowBoundPrelude : String
+rowBoundPrelude =
+  """
+    apply : (a -> <e> b) -> a -> <e> b
+    apply f x = f x
+    step : Unit -> Unit
+    step u = u
+    pureOnly : (Unit -> Unit) -> Unit
+    pureOnly k = k ()
+    """
+
+rowBoundErrors : String -> List String
+rowBoundErrors source = errorsFor (rowBoundPrelude ++ source)
+
+test "a pure call nested in a lambda that runs the caller's row checks alike however it is bound" = expectAll
+  [
+    expectEqual
+      []
+      (rowBoundErrors
+        """
+    direct : (Unit -> <e> Unit) -> Unit -> <e> Unit
+    direct key y = apply (x => apply step (key x)) y
+    """),
+    expectEqual
+      []
+      (rowBoundErrors
+        """
+    bound : (Unit -> <e> Unit) -> Unit -> <e> Unit
+    bound key y =
+      let s = apply (x => apply step (key x)) y
+      s
+    """),
+    expectEqual
+      []
+      (rowBoundErrors
+        """
+    whereValue : (Unit -> <e> Unit) -> Unit -> <e> Unit
+    whereValue key y = s
+      where
+        s = apply (x => apply step (key x)) y
+    """),
+    expectEqual
+      []
+      (rowBoundErrors
+        """
+    whereLoop : (Unit -> <e> Unit) -> List Unit -> <e> Unit
+    whereLoop key xs = go xs
+      where
+        go [] = ()
+        go (y :: ys) =
+          apply (x => apply step (key x)) y
+          go ys
+    """),
+    expectEqual
+      "(a -> <b> c) -> a -> <b> Unit"
+      (renderedFor
+        (rowBoundPrelude
+          ++ """
+        bound key y =
+          let s = apply (x => apply (z => ()) (key x)) y
+          s
+        """)
+        "bound"),
+    expectEqual
+      ["T-EFFECT-LAUNDER"]
+      (rowBoundErrors
+        """
+    loud : (Unit -> <e> Unit) -> Unit -> <e> Unit
+    loud key y =
+      let s = apply (x => apply emitAudit (key x)) y
+      s
+    """),
+    expectEqual
+      ["T-EFFECT-LAUNDER"]
+      (rowBoundErrors
+        """
+    closed : (Unit -> <e> Unit) -> Unit -> Unit
+    closed key y =
+      let s = apply (x => apply step (key x)) y
+      s
+    """),
+  ]
+
+test "an unsigned function's callback takes the row its uses bound it by" =
+  let group =
+    signature =>
+      """
+    signed : \{signature}
+    signed again o = if again then plain False o else o ()
+    plain again o = if again then signed False o else o ()
+    """
+  expectAll [
+    expectEqual
+      "Bool -> (Unit -> Unit) -> Unit"
+      (renderedFor
+        (rowBoundPrelude ++ "f again o = if again then pureOnly o else o ()\n")
+        "f"),
+    expectEqual
+      "Bool -> (Unit -> Unit) -> Unit"
+      (renderedFor (group "Bool -> (Unit -> Unit) -> Unit") "plain"),
+    expectEqual
+      "Bool -> (Unit -> <Audit> Unit) -> <Audit> Unit"
+      (renderedFor
+        (group "Bool -> (Unit -> <Audit> Unit) -> <Audit> Unit")
+        "plain"),
+    expectEqual
+      "Bool -> (Unit -> <a> Unit) -> <a> Unit"
+      (renderedFor (group "Bool -> (Unit -> <e> Unit) -> <e> Unit") "plain"),
+    expectEqual
+      []
+      (errorsFor
+        (group "Bool -> (Unit -> Unit) -> Unit"
+          ++ "quiet : Unit -> Unit\nquiet _ = plain True (_ => ())\n")),
+  ]
+
+test "a callback's bound refuses a louder callback wherever it arrives" = expectAll
+  [
+    expectEqual
+      ["T-EFFECT-LEAK"]
+      (rowBoundErrors
+        """
+    f o = pureOnly o
+    caller : Unit -> <Audit> Unit
+    caller _ = f emitAudit
+    """),
+    expectEqual
+      ["T-EFFECT-LEAK"]
+      (errorsFor
+        """
+    signed : Bool -> (Unit -> Unit) -> Unit
+    signed again o = if again then plain False emitAudit else o ()
+    plain again o = o ()
+    """),
+    expectEqual
+      ["T-EFFECT-LAUNDER"]
+      (rowBoundErrors """
+    f : (Unit -> <e> Unit) -> <e> Unit
+    f o = pureOnly o
+    """),
+    expectEqual
+      ["T-EFFECT-LEAK"]
+      (rowBoundErrors
+        """
+    extern Ref : a -> Ref a
+    extern readRef : Ref a -> a
+    extern writeRef : Ref a -> a -> Unit
+    f o =
+      let r = Ref o
+      let _ = pureOnly (readRef r)
+      writeRef r emitAudit
+    """),
+    expectTrue
+      (contains
+        "T-EFFECT-LEAK"
+        (errorsFor
+          """
+        signed : Bool -> (Unit -> Unit) -> Unit
+        signed again o = if again then plain False o else o ()
+        plain again o =
+          let _ = emitAudit ()
+          if again then signed False o else o ()
+        """)),
+  ]
+
+-- `use` runs its callback both itself and through the packed function, whose
+-- callback row is at the authority the arm opens.
+test "a callback's row is not solved to an authority a pattern opened" =
+  let source =
+    callerRow =>
+      """
+    data Box = Box (q : Authority FileRead) (String @q) ((Unit -> <FileRead q> Unit) -> <FileRead q> Unit)
+    use b o =
+      let _ = o ()
+      match b
+        Box _ g => g o
+    readB : Unit -> <FileRead "b"> Unit
+    readB _ = ()
+    caller : Box -> \{callerRow} Unit
+    """
+  expectAll [
+    expectEqual
+      "Box -> (Unit -> Unit) -> <FileRead> Unit"
+      (renderedFor
+        (source "<FileRead>" ++ "caller b = use b (_ => ())\n")
+        "use"),
+    expectEqual
+      ["T-EFFECT-LEAK"]
+      (errorsFor (source "<FileRead>" ++ "caller b = use b readB\n")),
+    expectEqual
+      ["T-EFFECT-LEAK"]
+      (errorsFor (source "<FileRead \"b\">" ++ "caller b = use b (_ => ())\n")),
+  ]
+
+test "a clause's effects are held to the row on its last parameter's arrow" =
+  let clocked = "effect Tick\nextern tick : Unit -> <Tick> Unit\n"
+  let signed = "\{clocked}f : Unit -> <Tick> Unit -> <Audit> Unit\n"
+  expectAll
+    [
+      expectEqual [] (errorsFor (signed ++ "f _ _ = emitAudit ()\n")),
+      expectEqual
+        []
+        (errorsFor (signed ++ """
+          f _ =
+            tick ()
+            _ => emitAudit ()
+          """)),
+      expectEqual
+        ["performs <Tick> where only <Audit> is allowed"]
+        (messagesFor (signed ++ "f _ _ = tick ()\n")),
+      expectEqual
+        ["performs <Audit> where only <Tick> is allowed"]
+        (messagesFor (signed ++ """
+          f _ =
+            emitAudit ()
+            _ => ()
+          """)),
+      expectEqual
+        ["performs <Audit> where only <> is allowed"]
+        (messagesFor
+          "f : Unit -> <Audit> Unit -> Unit\nf _ _ = emitAudit ()\n"),
+      -- The signature declares the label, on another arrow.
+      expectEqual
+        [None]
+        (helpsFor "f : Unit -> <Audit> Unit -> Unit\nf _ _ = emitAudit ()\n"),
+      -- An alias on the result spine is read through.
+      expectEqual
+        []
+        (errorsFor
+          (clocked
+            ++ """
+          type Last = Unit -> <Audit> Unit
+          f : Unit -> <Tick> Last
+          f _ _ = emitAudit ()
+          """)),
+    ]
+
+-- The start of each error of [source], in lines and columns of [source].
+startsFor : String -> List (Int, Int)
+startsFor source =
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] [])
+        "binding_effects"
+        (desugar (parseLocated (effectPrelude ++ source))))
+  let above = length (lines effectPrelude) - 1
+  map
+    (d =>
+      let (line, col, _, _) = diagSpan d
+      (line - above, col))
+    (filter (d => codeText (tcCode d) /= "T-TOPLEVEL-EFFECT") errors)
+
+test "a row failure is reported in the expression that posed it" = expectAll
+  [
+    -- An earlier statement performs the same label within its own bound.
+    expectEqual
+      [(6, 26)]
+      (startsFor
+        """
+    extern readOne : (p : String) -> <FileRead p> Unit
+    tight : (p : String) -> (Unit -> <FileRead p> Unit) -> <FileRead p> Unit
+    tight p k = k ()
+    twice _ =
+      tight "none" (_ => ())
+      tight "a" (_ => readOne "b")
+    """),
+    -- A later statement performs the label, which no bound forbids it.
+    expectEqual
+      [(5, 15)]
+      (startsFor
+        """
+    extern Ref : a -> Ref a
+    extern install : Ref (Unit -> <e> Unit) -> (Unit -> <e> Unit) -> Unit
+    run _ =
+      let cell = Ref (() => ())
+      install cell emitAudit
+      emitAudit ()
+    """),
+    -- A body is searched for the call, not located at the value it returns.
+    expectEqual
+      [(4, 12)]
+      (startsFor
+        """
+    quiet : Unit -> Unit
+    quiet _ =
+      let _ = ()
+      emitAudit ()
+      ()
+    """),
+  ]
+
+test "a refused method body is reported in the instance it belongs to" =
+  expectEqual
+    [(8, 24)]
+    (startsFor
+      """
+    extern readOne : (p : String) -> <FileRead p> Unit
+    interface Reads a where
+      base : a -> (p : String) -> <FileRead p> Unit
+    impl Reads Int where
+      base _ p = readOne p
+    impl Reads String where
+      base _ p =
+        let two q = readOne q
+        two "b"
+    """)

@@ -112,6 +112,7 @@ import types.tc_state.{
   currentScopeStore,
   defaultReceiverOrdinal,
   dynAtIfSome,
+  dynJudging,
   envAtIfSome,
   mctxAtIfSome,
   wMark,
@@ -2543,6 +2544,7 @@ checkMethodBodyAgainst env iface kind mname mty gscope inst contract loc pats bo
       pats
       body)
   let actual = fst inferred
+  let judging = dynJudging env.teDyn
   let check =
     if inferErred && gatesBodyCascade kind then
       MethodBodyCheck {
@@ -2554,7 +2556,7 @@ checkMethodBodyAgainst env iface kind mname mty gscope inst contract loc pats bo
       match kind
         ImplBody _ =>
           rowInto
-            env.teDyn
+            judging
             True
             (inst.mbiCheckedForce ())
             (effrowNorm (snd inferred))
@@ -2574,8 +2576,8 @@ checkMethodBodyAgainst env iface kind mname mty gscope inst contract loc pats bo
       let performedAt =
         if isEmptyL eager then None else performSiteIn sites actual
       let bodyDyn = match kind
-        DefaultBody => { env.teDyn | dcMethodMismatch = Some mname }
-        ImplBody _ => env.teDyn
+        DefaultBody => { judging | dcMethodMismatch = Some mname }
+        ImplBody _ => judging
       -- The body's type meets the signature at the value the body returns.
       let valueDyn = dynAtIfSome (valueSpanLoc body) bodyDyn
       let unifyDyn = match kind

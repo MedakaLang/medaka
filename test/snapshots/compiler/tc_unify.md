@@ -1,5 +1,5 @@
 # META
-source_lines=3313
+source_lines=3314
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify: fresh variables and levels (including level lowering, `lowerToCurrent`,
@@ -315,6 +315,7 @@ effectSiteKey fn label = "\{fn}\t\{label}"
 obligationSiteHere : ModuleCtx -> Bool -> ObligationSite
 obligationSiteHere mctx covering = ObligationSite {
   osLoc = mctx.mcLoc,
+  osBody = mctx.mcJudged,
   osFn = mctx.mcCells.currentFn.value,
   osCovering = covering,
 }
@@ -3378,7 +3379,7 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig true "effectSiteKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "effectSiteKey" ((PVar "fn") (PVar "label")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString ""))))
 (DTypeSig false "obligationSiteHere" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyCon "ObligationSite"))))
-(DFunDef false "obligationSiteHere" ((PVar "mctx") (PVar "covering")) (ERecordCreate "ObligationSite" ((fa "osLoc" (EFieldAccess (EVar "mctx") "mcLoc")) (fa "osFn" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")) (fa "osCovering" (EVar "covering")))))
+(DFunDef false "obligationSiteHere" ((PVar "mctx") (PVar "covering")) (ERecordCreate "ObligationSite" ((fa "osLoc" (EFieldAccess (EVar "mctx") "mcLoc")) (fa "osBody" (EFieldAccess (EVar "mctx") "mcJudged")) (fa "osFn" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")) (fa "osCovering" (EVar "covering")))))
 (DTypeSig false "deferEffectRelation" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Unit"))))))
 (DFunDef false "deferEffectRelation" ((PVar "mctx") (PVar "exact") (PVar "lower") (PVar "upper")) (EApp (EApp (EApp (EApp (EApp (EVar "EffectSolver.recordRelation") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EVar "exact")) (EApp (EApp (EVar "obligationSiteHere") (EVar "mctx")) (EVar "False"))) (EVar "lower")) (EVar "upper")))
 (DTypeSig false "unifyIndex" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))
@@ -3982,7 +3983,7 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig true "effectSiteKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "effectSiteKey" ((PVar "fn") (PVar "label")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString ""))))
 (DTypeSig false "obligationSiteHere" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyCon "ObligationSite"))))
-(DFunDef false "obligationSiteHere" ((PVar "mctx") (PVar "covering")) (ERecordCreate "ObligationSite" ((fa "osLoc" (EFieldAccess (EVar "mctx") "mcLoc")) (fa "osFn" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")) (fa "osCovering" (EVar "covering")))))
+(DFunDef false "obligationSiteHere" ((PVar "mctx") (PVar "covering")) (ERecordCreate "ObligationSite" ((fa "osLoc" (EFieldAccess (EVar "mctx") "mcLoc")) (fa "osBody" (EFieldAccess (EVar "mctx") "mcJudged")) (fa "osFn" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")) (fa "osCovering" (EVar "covering")))))
 (DTypeSig false "deferEffectRelation" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Unit"))))))
 (DFunDef false "deferEffectRelation" ((PVar "mctx") (PVar "exact") (PVar "lower") (PVar "upper")) (EApp (EApp (EApp (EApp (EApp (EVar "EffectSolver.recordRelation") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EVar "exact")) (EApp (EApp (EVar "obligationSiteHere") (EVar "mctx")) (EVar "False"))) (EVar "lower")) (EVar "upper")))
 (DTypeSig false "unifyIndex" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit")))))

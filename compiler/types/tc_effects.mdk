@@ -172,25 +172,36 @@ import types.effect_domain.{Param(..)}
 import types.tc_scope.{methodEntryHere}
 import types.tc_grants.{finishFileValueScope, registerLocalGrants}
 
--- The site a binding performed a label at that the report is about: the
--- first, in source order, whose authority does not lie within the bound
--- the label was admitted at, else the first site.  Two reads under
--- `<FileRead "config/*">`, the second of `/etc/passwd`, report the second.
+-- The site that performed the label [site]'s obligation fails over: the first,
+-- in source order, whose authority does not lie within the bound the label was
+-- admitted at.  Two reads under `<FileRead "config/*">`, the second of
+-- `/etc/passwd`, report the second.  Only a site inside the expression that
+-- posed the obligation, or inside the body it judges, can have broken it: the
+-- same label performed elsewhere in the binding is another obligation's.
 effectSiteOf : ModuleCtx ->
-  String ->
+  ObligationSite ->
   Option String ->
   Option Authority ->
   Option Loc
 effectSiteOf _mctx _ None _ = None
-effectSiteOf mctx fn (Some label) bound = do
-  sites <- omLookup (effectSiteKey fn label) mctx.mcCells.effectSitesRef.value
-  let ordered = reverseL sites
-  let offending = match bound
-    Some hi => filterList (site => not (authSub (fst site) hi)) ordered
-    None => []
-  match offending ++ ordered
-    site :: _ => snd site
-    [] => None
+effectSiteOf mctx site (Some label) bound = do
+  span <- orElseLoc site.osBody site.osLoc
+  sites <- omLookup
+    (effectSiteKey site.osFn label)
+    mctx.mcCells.effectSitesRef.value
+  findMap
+    ((auth, at) => match at
+      Some loc if locWithin span loc && not (withinBound auth bound) => at
+      _ => None)
+    (reverseL sites)
+
+withinBound : Authority -> Option Authority -> Bool
+withinBound _ None = False
+withinBound auth (Some hi) = authSub auth hi
+
+locWithin : Loc -> Loc -> Bool
+locWithin (Loc outerFile l1 c1 l2 c2) (Loc file la ca lb cb) =
+  outerFile == file && (l1, c1) <= (la, ca) && (lb, cb) <= (l2, c2)
 
 export
 beginEffectSummaryScope : ModuleCtx -> Unit -> Unit
@@ -379,7 +390,11 @@ reportSummaryFailure outer group failure =
   let mctx =
     mctxAt
       (orElseLoc
-        (effectSiteOf outer fn failure.esfLabel (failureBound failure))
+        (effectSiteOf
+          outer
+          failure.esfContext
+          failure.esfLabel
+          (failureBound failure))
         failure.esfContext.osLoc)
       outer
   match failure.esfAuthority
@@ -424,7 +439,9 @@ failureBound failure = match failure.esfAuthority
 -- read is not in that finding, and the walk's record that the body performs
 -- its label stands for it: the solver has since read the authority and is
 -- the one reporting.  A scope that closes inside the body is reported
--- before the walk has run, and names no signature.  With the row comes the
+-- before the walk has run, and names no signature.  Nor does a body that runs
+-- at a pure arrow of a signature whose effects are on another: it does declare
+-- effects, and the help says how to.  With the row comes the
 -- one row variable written on the signature's arguments, when its own row is
 -- closed: what an argument the body runs performs passes through that variable.
 signatureRow : ModuleCtx ->
@@ -436,7 +453,8 @@ signatureRow : ModuleCtx ->
 signatureRow mctx group fn escaping upper = do
   ctx <- group
   written <- omLookup fn mctx.mcCells.sigTyMapRef.value
-  let declared = declaredEffects mctx.mcGraph (expandReturnSpine mctx written)
+  (spine, body) <- lookupAssoc fn ctx.gcBodyRows.value
+  let declared = declaredEffects mctx.mcGraph spine
   -- The walk's finding, and what the body's row performs beyond the signature
   -- now that the group's solver has run: a label a row variable carried in is
   -- solved only after the walk saw the body.
@@ -444,24 +462,23 @@ signatureRow mctx group fn escaping upper = do
     match find (entry => entry.peMember == fn) ctx.gcPendingEscapes.value
       Some found => found.peExtras
       None => []
-  let solved = match lookupAssoc fn ctx.gcBodyRows.value
-    Some body => atomsEscape mctx.mcGraph (effrowLabels body) declared
-    None => []
+  let solved = atomsEscape mctx.mcGraph (effrowLabels body) declared
   let extras = walked ++ solved
   let unread = lessDeferred (deferredOf ctx fn) escaping
   if isEmptyL (atomsEscape mctx.mcGraph unread extras)
     && isEmptyL (atomsEscape mctx.mcGraph upper declared)
-    && isEmptyL (atomsEscape mctx.mcGraph declared upper) then
-    Some (declared, passedRow mctx written)
+    && isEmptyL (atomsEscape mctx.mcGraph declared upper)
+    && (isNonEmptyL declared || not (writesEffects mctx written)) then
+    Some (declared, passedRow mctx spine)
   else
     None
 
 -- The one row variable a closed signature's arguments carry, if there is
 -- exactly one.
 passedRow : ModuleCtx -> Ty -> Option String
-passedRow mctx written = match (
-  declaredEffectTail written,
-  dedup (declaredArgEffNames mctx written),
+passedRow mctx spine = match (
+  declaredEffectTail spine,
+  dedup (declaredArgEffNames mctx spine),
 )
   ([], [name]) => Some name
   _ => None
@@ -977,15 +994,30 @@ methodRet t = t
 -- so do `v : S` and `f : Int -> S` with `type S = <Stdout> Int`
 -- (`writtenBindingForce`, `returnRowE`).  An alias that expands to any other
 -- type stays unexpanded, since it carries no row to read.
-expandReturnSpine : ModuleCtx -> Ty -> Ty
-expandReturnSpine mctx ty = match expandAliasHeadTy mctx ty
-  TyFun a ret => TyFun a (expandReturnSpine mctx ret)
-  TyConstrained cs t => TyConstrained cs (expandReturnSpine mctx t)
+--
+-- A body runs when its last clause parameter is supplied, so the walks read the
+-- row on that arrow alone: the row of an earlier arrow is dropped, and the spine
+-- ends at the row of the arrow [arity] counts to, or at a type with none.
+bodySpine : ModuleCtx -> Int -> Ty -> Ty
+bodySpine mctx arity ty = match expandAliasHeadTy mctx ty
+  TyConstrained cs t => TyConstrained cs (bodySpine mctx arity t)
+  TyFun a ret if arity > 0 => TyFun a (bodySpine mctx (arity - 1) ret)
+  TyEffect _ _ t if arity > 0 => bodySpine mctx arity t
   row@(TyEffect _ _ _) => row
-  _ => ty
+  TyFun _ _ | TyCon {} | TyVar _ | TyApp _ _ | TyTuple _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _ =>
+    TyTuple []
+
+-- Whether some arrow of a signature declares a label.
+writesEffects : ModuleCtx -> Ty -> Bool
+writesEffects mctx ty = match expandAliasHeadTy mctx ty
+  TyConstrained _ t => writesEffects mctx t
+  TyFun _ ret => writesEffects mctx ret
+  TyEffect labels _ t => isNonEmptyL labels || writesEffects mctx t
+  TyCon {} | TyVar _ | TyApp _ _ | TyTuple _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _ =>
+    False
 
 -- the declared concrete effect set of a signature: labels on the first `<…>`
--- reached walking down the return side (Phase 79e escape check)
+-- reached walking down the return side of a `bodySpine`
 declaredEffects : GraphCtx -> Ty -> List Atom
 declaredEffects gctx (TyFun _ ret) = declaredEffects gctx ret
 declaredEffects gctx (TyEffect effs _ _) = atomsOfWritten gctx effs
@@ -1640,24 +1672,19 @@ memberEffectRoots member roots =
 -- doesn't declare; effect *variables* (polymorphic `<e>`) carry no labels and so
 -- never escape (Phase 79e)
 export
-checkEffectEscape : DynCtx ->
-  List (String, Ty) ->
-  String ->
-  List Atom ->
-  EffRow ->
-  Unit
-checkEffectEscape dyn sigs m effs body = match dyn.dcGroup
+checkEffectEscape : DynCtx -> Int -> String -> List Atom -> EffRow -> Unit
+checkEffectEscape dyn arity m effs body = match dyn.dcGroup
   None => ()
-  Some group => checkEffectEscapeIn dyn.dcModule group sigs m effs body
+  Some group => checkEffectEscapeIn dyn.dcModule group arity m effs body
 
 checkEffectEscapeIn : ModuleCtx ->
   GroupCtx ->
-  List (String, Ty) ->
+  Int ->
   String ->
   List Atom ->
   EffRow ->
   Unit
-checkEffectEscapeIn mctx group _sigs m effs body =
+checkEffectEscapeIn mctx group arity m effs body =
   match omLookup m mctx.mcCells.sigTyMapRef.value
     None => ()
     -- #797: a genuinely open declared row (free return-position tail var, no
@@ -1666,11 +1693,11 @@ checkEffectEscapeIn mctx group _sigs m effs body =
     -- here rather than widening `declaredEffects` keeps the CLOSED-row rejection
     -- (and its wording) byte-identical.
     Some written =>
-      let ty = expandReturnSpine mctx written
+      let ty = bodySpine mctx arity written
       if declaredEffectsOpen mctx ty then
         ()
       else
-        group.gcBodyRows := (m, body) :: group.gcBodyRows.value
+        group.gcBodyRows := (m, (ty, body)) :: group.gcBodyRows.value
         deferEscapes group m (filterList (atom => not (concreteAtom atom)) effs)
         match (atomsEscape
           mctx.mcGraph

@@ -521,18 +521,8 @@ validateRelations solver protected escape xs0 = go xs0
     go (rel :: rest) =
       if rowHasSummary rel.esrLower
         || rowHasSummary rel.esrUpper then match solver.essStack.value
-        _ :: parent :: _ =>
-          retainRowAt parent.essLevel rel.esrLower
-          retainRowAt parent.essLevel rel.esrUpper
-          parent.essRelations :=
-            RowRelation {
-                esrLower = rel.esrLower,
-                esrUpper = rel.esrUpper,
-                esrExact = rel.esrExact,
-                esrContext = rel.esrContext,
-                esrProtected = protected,
-              }
-              :: parent.essRelations.value
+        scope :: parent :: _ =>
+          handOutward scope parent protected rel
           go rest
         -- An unresolved summary relation at the outermost boundary is a real
         -- unsatisfied effect obligation, not a reason to reach for a nonexistent
@@ -741,7 +731,16 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
     escape
     makeJoin
     makeResidual
-  let unproven = filter (rel => not (relationProven escape rel)) residual0
+  let bounded = filter (rel => not (relationProven escape rel)) residual0
+  solveFromAbove
+    scope
+    frozen
+    (leafSet (snd (rowFlatMembers [] (M.values borrowed))))
+    escape
+    makeJoin
+    widen
+    (filter summaryFreeRelation bounded)
+  let unproven = filter (rel => not (relationProven escape rel)) bounded
   let failures = validateRelations solver frozen escape unproven
   -- Row validation may have derived new authority obligations; solve the
   -- variables they bound, then decide every obligation this scope owns.
@@ -761,6 +760,101 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
   ScopeOutcome {
     esoFailures = failures ++ authFailures,
     esoResiduals = residuals,
+  }
+
+-- What still fails after the least solutions may hold a flexible row this
+-- scope owns that is bounded only from above: the row of a callback an
+-- unsigned function runs where a declared row must cover it.  Such a row has a
+-- solution within its bounds.  An input's is the greatest one, so the function
+-- admits every callback its bounds do, and any other row's is the pure one.
+-- A relation whose upper row holds a flexible member fixes no bound.
+-- Substituting a row leaves a proven relation proven, and the caller checks
+-- the others afterwards, so a relation no row satisfies still fails.
+solveFromAbove : SummaryScope c ->
+  Map Int Unit ->
+  Map Int Unit ->
+  (Bool -> List Atom -> List Atom -> List Atom) ->
+  (List (Ref Effvar) -> Ref Effvar) ->
+  (Int -> Authority -> Authority) ->
+  List (RowRelation c) ->
+  Unit
+solveFromAbove scope frozen inputs escape makeJoin widen relations =
+  let bounds = fold (boundLeaves scope frozen escape widen) M.empty relations
+  M.foldWithKey
+    (_ id bound =>
+      let row = match M.values bound.ubMembers
+        _ if not (M.has id inputs) => EffRow [] None
+        [] => EffRow bound.ubAtoms None
+        [member] => EffRow bound.ubAtoms (Some member)
+        several => EffRow bound.ubAtoms (Some (makeJoin several))
+      linkRow bound.ubCell row)
+    ()
+    bounds
+
+-- The meet of the rows an owned flexible leaf is bounded by.
+data UpperBound = UpperBound {
+  ubCell : Ref Effvar,
+  ubAtoms : List Atom,
+  ubMembers : Map Int (Ref Effvar),
+}
+
+-- Each owned flexible leaf the relation's lower row has beyond its upper one,
+-- with its bound narrowed by that upper row.
+boundLeaves : SummaryScope c ->
+  Map Int Unit ->
+  (Bool -> List Atom -> List Atom -> List Atom) ->
+  (Int -> Authority -> Authority) ->
+  Map Int UpperBound ->
+  RowRelation c ->
+  Map Int UpperBound
+boundLeaves scope frozen escape widen bounds rel =
+  let (atoms, upperCells) = rowFlat rel.esrUpper
+  if anyList (eligibleUpper scope frozen) upperCells then
+    bounds
+  else
+    fold
+      (acc cell =>
+        let id = effvarId cell
+        let bound = visibleBound widen cell atoms upperCells
+        let met = option bound (meetBounds escape bound) (M.get id acc)
+        M.insert id met acc)
+      bounds
+      (filter (eligibleUpper scope frozen) (snd (rowFlat rel.esrLower)))
+
+-- The part of a row a leaf may be solved to.  An atom at an authority a
+-- pattern opened after the leaf was made is no part of it ([widen] moves such
+-- an authority): the leaf's binding would publish that authority as one its
+-- caller chooses.
+visibleBound : (Int -> Authority -> Authority) ->
+  Ref Effvar ->
+  List Atom ->
+  List (Ref Effvar) ->
+  UpperBound
+visibleBound widen cell atoms members =
+  let level = inclusionLevel cell
+  UpperBound {
+    ubCell = cell,
+    ubAtoms =
+      filter
+        (atom => authSub (widen level (atomAuth atom)) (atomAuth atom))
+        atoms,
+    ubMembers =
+      fold (acc member => M.insert (effvarId member) member acc) M.empty members,
+  }
+
+-- A row within both.  Two atoms of one label neither of which covers the other
+-- leave that label out.
+meetBounds : (Bool -> List Atom -> List Atom -> List Atom) ->
+  UpperBound ->
+  UpperBound ->
+  UpperBound
+meetBounds escape a b =
+  let within = bound atom => isEmptyL (escape False [atom] bound.ubAtoms)
+  UpperBound {
+    ubCell = a.ubCell,
+    ubAtoms =
+      atomsUnion (filter (within b) a.ubAtoms) (filter (within a) b.ubAtoms),
+    ubMembers = M.intersection a.ubMembers b.ubMembers,
   }
 
 -- ── authorities ────────────────────────────────────────────────────────────
@@ -1472,40 +1566,65 @@ transferAllowanceRelations : SummarySolver c ->
   List (RowRelation c)
 transferAllowanceRelations solver protected outward relations =
   match solver.essStack.value
-    _ :: parent :: _ =>
+    scope :: parent :: _ =>
       if M.isEmpty outward then
         relations
       else
         let work = indexTransferRelations relations 0 M.empty M.empty
         selectTransferRows work (M.keys outward)
-        partitionTransferred parent protected work.etwSelected.value 0 relations
+        partitionTransferred
+          scope
+          parent
+          protected
+          work.etwSelected.value
+          0
+          relations
     _ => relations
 
 partitionTransferred : SummaryScope c ->
+  SummaryScope c ->
   Map Int Unit ->
   Map Int Unit ->
   Int ->
   List (RowRelation c) ->
   List (RowRelation c)
-partitionTransferred parent protected selected id0 xs0 = go id0 xs0
+partitionTransferred scope parent protected selected id0 xs0 = go id0 xs0
   where
     go _ [] = []
     go id (rel :: rest) =
       if M.has id selected then
-        retainRowAt parent.essLevel rel.esrLower
-        retainRowAt parent.essLevel rel.esrUpper
-        parent.essRelations :=
-          RowRelation {
-              esrLower = rel.esrLower,
-              esrUpper = rel.esrUpper,
-              esrExact = rel.esrExact,
-              esrContext = rel.esrContext,
-              esrProtected = protected,
-            }
-            :: parent.essRelations.value
+        handOutward scope parent protected rel
         go (id + 1) rest
       else
         rel :: go (id + 1) rest
+
+-- A relation leaves [scope] with the inference choices it names: [parent]
+-- solves those, since a choice nothing registers there is never solved.  A
+-- tail [scope] merely observed stays a leaf.
+handOutward : SummaryScope c ->
+  SummaryScope c ->
+  Map Int Unit ->
+  RowRelation c ->
+  Unit
+handOutward scope parent protected rel =
+  retainRowAt parent.essLevel rel.esrLower
+  retainRowAt parent.essLevel rel.esrUpper
+  M.foldWithKey
+    (_ id _ => match M.get id scope.essExistentials.value
+      Some cell =>
+        parent.essExistentials := M.insert id cell parent.essExistentials.value
+      None => ())
+    ()
+    (relationRoots rel)
+  parent.essRelations :=
+    RowRelation {
+        esrLower = rel.esrLower,
+        esrUpper = rel.esrUpper,
+        esrExact = rel.esrExact,
+        esrContext = rel.esrContext,
+        esrProtected = protected,
+      }
+      :: parent.essRelations.value
 
 -- Transfer before solving: only original inference choices carry this role,
 -- never external leaves introduced by a solution's borrowed residual.
