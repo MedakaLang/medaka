@@ -1620,10 +1620,19 @@ determinationCandidates mctx window args unifying =
         && siblingsStaySatisfiable mctx window (snd cand))
     unifying
 
+-- [obls] as the goals a determination weighs together.  In a program with no `Num`
+-- class a literal still records a `Num` goal, by which it defaults, and which no
+-- instance can answer: it constrains nothing, so it is no sibling that could refute a
+-- candidate.
 export
 goalWindowOf : GraphCtx -> List UObligation -> GoalWindow
 goalWindowOf gctx obls =
-  let goals = indexed (distinctOpenGoals gctx obls)
+  let constraining =
+    if builtinClassPresent gctx BNum then
+      obls
+    else
+      filterList (o => o.pred.iface.irName /= "Num") obls
+  let goals = indexed (distinctOpenGoals gctx constraining)
   GoalWindow {
     gwGoals = goals,
     gwByIndex = fold (m (i, o) => IdMap.insert i o m) Map.empty goals,
