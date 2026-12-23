@@ -1,0 +1,30 @@
+#!/bin/sh
+# sb.sh: tree A = origin/main + this branch's build script, two-stage, should store a builder.
+#        tree B = the same + one edited leaf, no builder of its own, should take it and build in one stage.
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+O=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt
+W=/var/tmp/medaka-scratch/claude-0/s/008116583886
+C=$O/sb-cache; rm -rf "$C" "$W/sbA" "$W/sbB"
+mk() {
+  git clone -q --shared --no-checkout "$R" "$1" || return 1
+  git -C "$1" fetch -q "$R" 'refs/remotes/origin/main:refs/remotes/origin/main' || return 1
+  git -C "$1" checkout -q --detach origin/main || return 1
+  cp "$R/test/build_native_medaka.sh" "$1/test/build_native_medaka.sh"
+  cp "$R/test/lib/builder_share.sh" "$1/test/lib/builder_share.sh"
+}
+b() { # label tree
+  ( cd "$2" && MEDAKA_BUILD_CACHE_DIR="$C" MEDAKA_CODEGEN_JOBS=4 MEDAKA_PCG_TIMES=1 \
+    sh /var/tmp/medaka-build-slots/run.sh /usr/bin/time -v sh "$2/test/build_native_medaka.sh" > "$O/sb.$1.log" 2>&1 )
+  echo "$1 rc=$? wall=$(awk '/Elapsed/{print $NF}' "$O/sb.$1.log") cpu=$(awk '/User time/{u=$NF} /System time/{s=$NF} END{print u+s}' "$O/sb.$1.log") rss_GB=$(awk '/Maximum resident/{printf "%.2f", $NF/1048576}' "$O/sb.$1.log") load=$(cut -d' ' -f1 /proc/loadavg)"
+  grep -E "codegen: partition|stage B: package|^cold start|^stage A: (not|rebuilt)|^stage B: (built|builder|package|the builder)|^builder:|build cache: stored builder|FAIL" "$O/sb.$1.log" | cut -c1-200
+  printf 'main = println (debug (map (x => x + 1) [1, 2, 3]))\n' > "$O/sb.smoke.mdk"
+  echo "   smoke: run=$("$2/medaka" run "$O/sb.smoke.mdk" 2>&1 | head -1) strict=$(MEDAKA_STRICT=1 "$2/medaka" --version 2>&1 | head -1)"
+}
+mk "$W/sbA" || { echo "clone A failed"; exit 1; }
+b A "$W/sbA"
+ls "$C" | sed 's/-[0-9a-f]\{20,\}.*\./ … ./' | sort | uniq -c
+mk "$W/sbB" || { echo "clone B failed"; exit 1; }
+sed -i 's|^logMcp s = ePutStrLn (stringConcat \["\[mcp\] ", s\])$|logMcp s = ePutStrLn (stringConcat ["[mcp] ", s, ""])|' "$W/sbB/compiler/tools/mcp.mdk"
+git -C "$W/sbB" status --short | head -3
+b B "$W/sbB"
+b B2 "$W/sbB"
