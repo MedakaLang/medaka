@@ -1795,9 +1795,10 @@ a host is told about a program is what running it performs.
 text: the row `<FileRead "cfg/link/*">` lies within the grant `"cfg/*"` whatever
 `cfg/link` is on disk. A bound is a set of real paths (§2.3), and a link the
 host made at `cfg/link` gives the row's bound real paths outside `cfg/`. So
-`run --policy` also places the policy's `FileRead` and `FileWrite` elements
-around the run as bounds, outside every bound the program declares: each file
-the run reaches lies within the real paths the policy's elements name. A label
+`run --policy` also places the policy's elements around the run as bounds, at
+each label the runtime holds calls to (`FileRead`, `FileWrite`, `Exec`, `Net`),
+outside every bound the program declares: each file the run reaches, and each
+program it starts, lies within the real paths the policy's elements name. A label
 the policy grants whole has no such bound. `check-policy` has no run to bound,
 and a binary built after it is held by its own rows alone.
 
