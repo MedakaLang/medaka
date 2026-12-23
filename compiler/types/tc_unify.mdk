@@ -722,7 +722,7 @@ unifyIndexRowN dyn r1 r2
     let (left, right) = leaveSharedAtomsOpen dyn.dcModule r1 r2
     unifyIndexRowSolved dyn left right
 
--- The two rows to equate.  Where exactly one can take an atom in its tail and the rows
+-- The two rows to equate.  Where only one can take an atom in its tail and the rows
 -- share one, the equation does not decide that tail: `<FileRead p | ρ>` equals
 -- `<FileRead p | e>` for `ρ = e` and for `ρ = <FileRead p | e>` (EFFECTS-SEMANTICS
 -- §6.4).  A tail that must also cover another row, as a callback's parameter must cover
@@ -735,11 +735,22 @@ leaveSharedAtomsOpen mctx r1 r2 =
   let (atoms2, cells2) = rowFlat r2
   let takesAtoms = filterList (c => not (isRigidCell mctx c))
   match (takesAtoms cells1, takesAtoms cells2)
-    (tail :: _, []) if leavesOpen mctx tail atoms1 atoms2 =>
-      (splitTail mctx tail r1 r2, r2)
-    ([], tail :: _) if leavesOpen mctx tail atoms2 atoms1 =>
-      (r1, splitTail mctx tail r2 r1)
+    (tails@(_ :: _), []) if holdsSharedAtom mctx atoms1 atoms2 =>
+      (splitTails mctx tails r1 r2, r2)
+    ([], tails@(_ :: _)) if holdsSharedAtom mctx atoms2 atoms1 =>
+      (r1, splitTails mctx tails r2 r1)
     _ => (r1, r2)
+
+-- [open] with `ρ₁` in place of each member of [tails] that must cover another row: a
+-- join of two indices has a tail for each, and the callback may be under either.
+splitTails : ModuleCtx -> List (Ref Effvar) -> EffRow -> EffRow -> EffRow
+splitTails mctx tails open bound =
+  fold
+    (row tail => splitTail mctx tail row bound)
+    open
+    (filterList
+      (EffectSolver.coversAnotherRow mctx.mcCells.effectSummaries)
+      tails)
 
 -- [open] with `ρ₁` in place of its member [tail].
 splitTail : ModuleCtx -> Ref Effvar -> EffRow -> EffRow -> EffRow
@@ -754,11 +765,6 @@ splitTail mctx tail open bound =
   let others = filterList (c => effvarId c /= effvarId tail) cells
   bindRow tail (rowOfMembers mctx.mcGraph [] [rest, slack])
   rowOfMembers mctx.mcGraph atoms (rest :: others)
-
-leavesOpen : ModuleCtx -> Ref Effvar -> List Atom -> List Atom -> Bool
-leavesOpen mctx tail open bound =
-  holdsSharedAtom mctx open bound
-    && EffectSolver.coversAnotherRow mctx.mcCells.effectSummaries tail
 
 -- Does [bound], a row with no open tail, hold an atom of [open], a row with one, at
 -- the same authority?  An open authority κ may be solved by the answer, so every atom

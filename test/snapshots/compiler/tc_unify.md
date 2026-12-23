@@ -1,5 +1,5 @@
 # META
-source_lines=3441
+source_lines=3447
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify: fresh variables and levels (including level lowering, `lowerToCurrent`,
@@ -726,7 +726,7 @@ unifyIndexRowN dyn r1 r2
     let (left, right) = leaveSharedAtomsOpen dyn.dcModule r1 r2
     unifyIndexRowSolved dyn left right
 
--- The two rows to equate.  Where exactly one can take an atom in its tail and the rows
+-- The two rows to equate.  Where only one can take an atom in its tail and the rows
 -- share one, the equation does not decide that tail: `<FileRead p | ρ>` equals
 -- `<FileRead p | e>` for `ρ = e` and for `ρ = <FileRead p | e>` (EFFECTS-SEMANTICS
 -- §6.4).  A tail that must also cover another row, as a callback's parameter must cover
@@ -739,11 +739,22 @@ leaveSharedAtomsOpen mctx r1 r2 =
   let (atoms2, cells2) = rowFlat r2
   let takesAtoms = filterList (c => not (isRigidCell mctx c))
   match (takesAtoms cells1, takesAtoms cells2)
-    (tail :: _, []) if leavesOpen mctx tail atoms1 atoms2 =>
-      (splitTail mctx tail r1 r2, r2)
-    ([], tail :: _) if leavesOpen mctx tail atoms2 atoms1 =>
-      (r1, splitTail mctx tail r2 r1)
+    (tails@(_ :: _), []) if holdsSharedAtom mctx atoms1 atoms2 =>
+      (splitTails mctx tails r1 r2, r2)
+    ([], tails@(_ :: _)) if holdsSharedAtom mctx atoms2 atoms1 =>
+      (r1, splitTails mctx tails r2 r1)
     _ => (r1, r2)
+
+-- [open] with `ρ₁` in place of each member of [tails] that must cover another row: a
+-- join of two indices has a tail for each, and the callback may be under either.
+splitTails : ModuleCtx -> List (Ref Effvar) -> EffRow -> EffRow -> EffRow
+splitTails mctx tails open bound =
+  fold
+    (row tail => splitTail mctx tail row bound)
+    open
+    (filterList
+      (EffectSolver.coversAnotherRow mctx.mcCells.effectSummaries)
+      tails)
 
 -- [open] with `ρ₁` in place of its member [tail].
 splitTail : ModuleCtx -> Ref Effvar -> EffRow -> EffRow -> EffRow
@@ -758,11 +769,6 @@ splitTail mctx tail open bound =
   let others = filterList (c => effvarId c /= effvarId tail) cells
   bindRow tail (rowOfMembers mctx.mcGraph [] [rest, slack])
   rowOfMembers mctx.mcGraph atoms (rest :: others)
-
-leavesOpen : ModuleCtx -> Ref Effvar -> List Atom -> List Atom -> Bool
-leavesOpen mctx tail open bound =
-  holdsSharedAtom mctx open bound
-    && EffectSolver.coversAnotherRow mctx.mcCells.effectSummaries tail
 
 -- Does [bound], a row with no open tail, hold an atom of [open], a row with one, at
 -- the same authority?  An open authority κ may be solved by the answer, so every atom
@@ -3553,11 +3559,11 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig false "unifyIndexRowN" (TyFun (TyCon "DynCtx") (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Unit")))))
 (DFunDef false "unifyIndexRowN" ((PVar "dyn") (PVar "r1") (PVar "r2")) (EIf (EBinOp "||" (EApp (EVar "rowHasSummary") (EVar "r1")) (EApp (EVar "rowHasSummary") (EVar "r2"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "deferEffectRelation") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "True")) (EVar "r1")) (EVar "r2"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "deferEffectRelation") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "True")) (EVar "r2")) (EVar "r1")))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PTuple (PVar "left") (PVar "right")) (EApp (EApp (EApp (EVar "leaveSharedAtomsOpen") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "r1")) (EVar "r2"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIndexRowSolved") (EVar "dyn")) (EVar "left")) (EVar "right")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "leaveSharedAtomsOpen" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyTuple (TyCon "EffRow") (TyCon "EffRow"))))))
-(DFunDef false "leaveSharedAtomsOpen" ((PVar "mctx") (PVar "r1") (PVar "r2")) (EBlock (DoLet false false (PTuple (PVar "atoms1") (PVar "cells1")) (EApp (EVar "rowFlat") (EVar "r1"))) (DoLet false false (PTuple (PVar "atoms2") (PVar "cells2")) (EApp (EVar "rowFlat") (EVar "r2"))) (DoLet false false (PVar "takesAtoms") (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "isRigidCell") (EVar "mctx")) (EVar "c")))))) (DoExpr (EMatch (ETuple (EApp (EVar "takesAtoms") (EVar "cells1")) (EApp (EVar "takesAtoms") (EVar "cells2"))) (arm (PTuple (PCons (PVar "tail") PWild) (PList)) ((GBool (EApp (EApp (EApp (EApp (EVar "leavesOpen") (EVar "mctx")) (EVar "tail")) (EVar "atoms1")) (EVar "atoms2")))) (ETuple (EApp (EApp (EApp (EApp (EVar "splitTail") (EVar "mctx")) (EVar "tail")) (EVar "r1")) (EVar "r2")) (EVar "r2"))) (arm (PTuple (PList) (PCons (PVar "tail") PWild)) ((GBool (EApp (EApp (EApp (EApp (EVar "leavesOpen") (EVar "mctx")) (EVar "tail")) (EVar "atoms2")) (EVar "atoms1")))) (ETuple (EVar "r1") (EApp (EApp (EApp (EApp (EVar "splitTail") (EVar "mctx")) (EVar "tail")) (EVar "r2")) (EVar "r1")))) (arm PWild () (ETuple (EVar "r1") (EVar "r2")))))))
+(DFunDef false "leaveSharedAtomsOpen" ((PVar "mctx") (PVar "r1") (PVar "r2")) (EBlock (DoLet false false (PTuple (PVar "atoms1") (PVar "cells1")) (EApp (EVar "rowFlat") (EVar "r1"))) (DoLet false false (PTuple (PVar "atoms2") (PVar "cells2")) (EApp (EVar "rowFlat") (EVar "r2"))) (DoLet false false (PVar "takesAtoms") (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "isRigidCell") (EVar "mctx")) (EVar "c")))))) (DoExpr (EMatch (ETuple (EApp (EVar "takesAtoms") (EVar "cells1")) (EApp (EVar "takesAtoms") (EVar "cells2"))) (arm (PTuple (PAs "tails" (PCons PWild PWild)) (PList)) ((GBool (EApp (EApp (EApp (EVar "holdsSharedAtom") (EVar "mctx")) (EVar "atoms1")) (EVar "atoms2")))) (ETuple (EApp (EApp (EApp (EApp (EVar "splitTails") (EVar "mctx")) (EVar "tails")) (EVar "r1")) (EVar "r2")) (EVar "r2"))) (arm (PTuple (PList) (PAs "tails" (PCons PWild PWild))) ((GBool (EApp (EApp (EApp (EVar "holdsSharedAtom") (EVar "mctx")) (EVar "atoms2")) (EVar "atoms1")))) (ETuple (EVar "r1") (EApp (EApp (EApp (EApp (EVar "splitTails") (EVar "mctx")) (EVar "tails")) (EVar "r2")) (EVar "r1")))) (arm PWild () (ETuple (EVar "r1") (EVar "r2")))))))
+(DTypeSig false "splitTails" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "EffRow"))))))
+(DFunDef false "splitTails" ((PVar "mctx") (PVar "tails") (PVar "open") (PVar "bound")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "row") (PVar "tail")) (EApp (EApp (EApp (EApp (EVar "splitTail") (EVar "mctx")) (EVar "tail")) (EVar "row")) (EVar "bound")))) (EVar "open")) (EApp (EApp (EVar "filterList") (EApp (EVar "EffectSolver.coversAnotherRow") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries"))) (EVar "tails"))))
 (DTypeSig false "splitTail" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "EffRow"))))))
 (DFunDef false "splitTail" ((PVar "mctx") (PVar "tail") (PVar "open") (PVar "bound")) (EBlock (DoLet false false (PVar "level") (EApp (EVar "effvarLevel") (EVar "tail"))) (DoLet false false (PVar "rest") (EApp (EApp (EVar "freshEffvarAt") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "level"))) (DoLet false false (PVar "slack") (EApp (EApp (EVar "freshEffvarAt") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "level"))) (DoExpr (EApp (EApp (EVar "EffectSolver.registerExistential") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EVar "rest"))) (DoExpr (EApp (EApp (EVar "EffectSolver.registerExistential") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EVar "slack"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "deferEffectRelation") (EVar "mctx")) (EVar "False")) (EApp (EApp (EVar "EffRow") (EListLit)) (EApp (EVar "Some") (EVar "slack")))) (EVar "bound"))) (DoLet false false (PTuple (PVar "atoms") (PVar "cells")) (EApp (EVar "rowFlat") (EVar "open"))) (DoLet false false (PVar "others") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp "/=" (EApp (EVar "effvarId") (EVar "c")) (EApp (EVar "effvarId") (EVar "tail"))))) (EVar "cells"))) (DoExpr (EApp (EApp (EVar "bindRow") (EVar "tail")) (EApp (EApp (EApp (EVar "rowOfMembers") (EFieldAccess (EVar "mctx") "mcGraph")) (EListLit)) (EListLit (EVar "rest") (EVar "slack"))))) (DoExpr (EApp (EApp (EApp (EVar "rowOfMembers") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "atoms")) (EBinOp "::" (EVar "rest") (EVar "others"))))))
-(DTypeSig false "leavesOpen" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "Bool"))))))
-(DFunDef false "leavesOpen" ((PVar "mctx") (PVar "tail") (PVar "open") (PVar "bound")) (EBinOp "&&" (EApp (EApp (EApp (EVar "holdsSharedAtom") (EVar "mctx")) (EVar "open")) (EVar "bound")) (EApp (EApp (EVar "EffectSolver.coversAnotherRow") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EVar "tail"))))
 (DTypeSig false "holdsSharedAtom" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "Bool")))))
 (DFunDef false "holdsSharedAtom" ((PVar "mctx") (PVar "open") (PVar "bound")) (EBinOp "&&" (EApp (EVar "EffectSolver.hasSummaryScope") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "filterList") (EApp (EApp (EVar "holdsSameAtom") (EVar "mctx")) (EVar "bound"))) (EVar "open")))))
 (DTypeSig false "holdsSameAtom" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "Atom") (TyCon "Bool")))))
@@ -4175,11 +4181,11 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig false "unifyIndexRowN" (TyFun (TyCon "DynCtx") (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Unit")))))
 (DFunDef false "unifyIndexRowN" ((PVar "dyn") (PVar "r1") (PVar "r2")) (EIf (EBinOp "||" (EApp (EVar "rowHasSummary") (EVar "r1")) (EApp (EVar "rowHasSummary") (EVar "r2"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "deferEffectRelation") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "True")) (EVar "r1")) (EVar "r2"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "deferEffectRelation") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "True")) (EVar "r2")) (EVar "r1")))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PTuple (PVar "left") (PVar "right")) (EApp (EApp (EApp (EVar "leaveSharedAtomsOpen") (EFieldAccess (EVar "dyn") "dcModule")) (EVar "r1")) (EVar "r2"))) (DoExpr (EApp (EApp (EApp (EVar "unifyIndexRowSolved") (EVar "dyn")) (EVar "left")) (EVar "right")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "leaveSharedAtomsOpen" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyTuple (TyCon "EffRow") (TyCon "EffRow"))))))
-(DFunDef false "leaveSharedAtomsOpen" ((PVar "mctx") (PVar "r1") (PVar "r2")) (EBlock (DoLet false false (PTuple (PVar "atoms1") (PVar "cells1")) (EApp (EVar "rowFlat") (EVar "r1"))) (DoLet false false (PTuple (PVar "atoms2") (PVar "cells2")) (EApp (EVar "rowFlat") (EVar "r2"))) (DoLet false false (PVar "takesAtoms") (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "isRigidCell") (EVar "mctx")) (EVar "c")))))) (DoExpr (EMatch (ETuple (EApp (EVar "takesAtoms") (EVar "cells1")) (EApp (EVar "takesAtoms") (EVar "cells2"))) (arm (PTuple (PCons (PVar "tail") PWild) (PList)) ((GBool (EApp (EApp (EApp (EApp (EVar "leavesOpen") (EVar "mctx")) (EVar "tail")) (EVar "atoms1")) (EVar "atoms2")))) (ETuple (EApp (EApp (EApp (EApp (EVar "splitTail") (EVar "mctx")) (EVar "tail")) (EVar "r1")) (EVar "r2")) (EVar "r2"))) (arm (PTuple (PList) (PCons (PVar "tail") PWild)) ((GBool (EApp (EApp (EApp (EApp (EVar "leavesOpen") (EVar "mctx")) (EVar "tail")) (EVar "atoms2")) (EVar "atoms1")))) (ETuple (EVar "r1") (EApp (EApp (EApp (EApp (EVar "splitTail") (EVar "mctx")) (EVar "tail")) (EVar "r2")) (EVar "r1")))) (arm PWild () (ETuple (EVar "r1") (EVar "r2")))))))
+(DFunDef false "leaveSharedAtomsOpen" ((PVar "mctx") (PVar "r1") (PVar "r2")) (EBlock (DoLet false false (PTuple (PVar "atoms1") (PVar "cells1")) (EApp (EVar "rowFlat") (EVar "r1"))) (DoLet false false (PTuple (PVar "atoms2") (PVar "cells2")) (EApp (EVar "rowFlat") (EVar "r2"))) (DoLet false false (PVar "takesAtoms") (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "isRigidCell") (EVar "mctx")) (EVar "c")))))) (DoExpr (EMatch (ETuple (EApp (EVar "takesAtoms") (EVar "cells1")) (EApp (EVar "takesAtoms") (EVar "cells2"))) (arm (PTuple (PAs "tails" (PCons PWild PWild)) (PList)) ((GBool (EApp (EApp (EApp (EVar "holdsSharedAtom") (EVar "mctx")) (EVar "atoms1")) (EVar "atoms2")))) (ETuple (EApp (EApp (EApp (EApp (EVar "splitTails") (EVar "mctx")) (EVar "tails")) (EVar "r1")) (EVar "r2")) (EVar "r2"))) (arm (PTuple (PList) (PAs "tails" (PCons PWild PWild))) ((GBool (EApp (EApp (EApp (EVar "holdsSharedAtom") (EVar "mctx")) (EVar "atoms2")) (EVar "atoms1")))) (ETuple (EVar "r1") (EApp (EApp (EApp (EApp (EVar "splitTails") (EVar "mctx")) (EVar "tails")) (EVar "r2")) (EVar "r1")))) (arm PWild () (ETuple (EVar "r1") (EVar "r2")))))))
+(DTypeSig false "splitTails" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "EffRow"))))))
+(DFunDef false "splitTails" ((PVar "mctx") (PVar "tails") (PVar "open") (PVar "bound")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "row") (PVar "tail")) (EApp (EApp (EApp (EApp (EVar "splitTail") (EVar "mctx")) (EVar "tail")) (EVar "row")) (EVar "bound")))) (EVar "open")) (EApp (EApp (EVar "filterList") (EApp (EVar "EffectSolver.coversAnotherRow") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries"))) (EVar "tails"))))
 (DTypeSig false "splitTail" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "EffRow"))))))
 (DFunDef false "splitTail" ((PVar "mctx") (PVar "tail") (PVar "open") (PVar "bound")) (EBlock (DoLet false false (PVar "level") (EApp (EVar "effvarLevel") (EVar "tail"))) (DoLet false false (PVar "rest") (EApp (EApp (EVar "freshEffvarAt") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "level"))) (DoLet false false (PVar "slack") (EApp (EApp (EVar "freshEffvarAt") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "level"))) (DoExpr (EApp (EApp (EVar "EffectSolver.registerExistential") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EVar "rest"))) (DoExpr (EApp (EApp (EVar "EffectSolver.registerExistential") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EVar "slack"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "deferEffectRelation") (EVar "mctx")) (EVar "False")) (EApp (EApp (EVar "EffRow") (EListLit)) (EApp (EVar "Some") (EVar "slack")))) (EVar "bound"))) (DoLet false false (PTuple (PVar "atoms") (PVar "cells")) (EApp (EVar "rowFlat") (EVar "open"))) (DoLet false false (PVar "others") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp "/=" (EApp (EVar "effvarId") (EVar "c")) (EApp (EVar "effvarId") (EVar "tail"))))) (EVar "cells"))) (DoExpr (EApp (EApp (EVar "bindRow") (EVar "tail")) (EApp (EApp (EApp (EVar "rowOfMembers") (EFieldAccess (EVar "mctx") "mcGraph")) (EListLit)) (EListLit (EVar "rest") (EVar "slack"))))) (DoExpr (EApp (EApp (EApp (EVar "rowOfMembers") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "atoms")) (EBinOp "::" (EVar "rest") (EVar "others"))))))
-(DTypeSig false "leavesOpen" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "Bool"))))))
-(DFunDef false "leavesOpen" ((PVar "mctx") (PVar "tail") (PVar "open") (PVar "bound")) (EBinOp "&&" (EApp (EApp (EApp (EVar "holdsSharedAtom") (EVar "mctx")) (EVar "open")) (EVar "bound")) (EApp (EApp (EVar "EffectSolver.coversAnotherRow") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EVar "tail"))))
 (DTypeSig false "holdsSharedAtom" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "Bool")))))
 (DFunDef false "holdsSharedAtom" ((PVar "mctx") (PVar "open") (PVar "bound")) (EBinOp "&&" (EApp (EVar "EffectSolver.hasSummaryScope") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "filterList") (EApp (EApp (EVar "holdsSameAtom") (EVar "mctx")) (EVar "bound"))) (EVar "open")))))
 (DTypeSig false "holdsSameAtom" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "Atom") (TyCon "Bool")))))

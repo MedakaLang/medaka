@@ -106,7 +106,6 @@ keepFieldReadsMonomorphic : ModuleCtx -> Unit
 labelKeyName : String -> String
 labelsMissing : List Atom -> List Atom -> List Atom
 leaveSharedAtomsOpen : ModuleCtx -> EffRow -> EffRow -> (EffRow, EffRow)
-leavesOpen : ModuleCtx -> Ref Effvar -> List Atom -> List Atom -> Bool
 lookupQualPayload : String -> String -> List ((String, String), a) -> Option a
 lookupSchemeObls : String -> Int -> List ((String, Int), List VecObl) -> Option (List VecObl)
 lookupSchemeOblsByName : String -> List ((String, Int), List VecObl) -> Option (List VecObl)
@@ -190,6 +189,7 @@ slotVariance : ModuleCtx -> Mono -> SlotVariance
 solveFlexibleUpper : ModuleCtx -> Authority -> Authority -> Bool
 solvedUpper : ModuleCtx -> Option Authority -> Bool
 splitTail : ModuleCtx -> Ref Effvar -> EffRow -> EffRow -> EffRow
+splitTails : ModuleCtx -> List (Ref Effvar) -> EffRow -> EffRow -> EffRow
 substVecOblArgs : GraphCtx -> VecObl -> MethodInstantiationSubst -> Option (List Mono)
 substituteIndex : ModuleCtx -> Ref Authvar -> Authority -> Unit
 substituteIndexLinked : ModuleCtx -> Ref Authvar -> Authority -> Unit
