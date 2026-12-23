@@ -601,12 +601,11 @@ foreignFunction : Inliner -> String -> Option Callee
 foreignFunction inliner f = match omLookup f !inliner.inForeign
   Some found => found
   None =>
-    let found = match omLookup f inliner.inLinked.linkedBodies
-      Some bind =>
-        omLookup
-          f
-          (calleeRow omEmpty inliner.inTable inliner.inFacts bind omEmpty)
-      None => None
+    let found = do
+      bind <- omLookup f inliner.inLinked.linkedBodies
+      omLookup
+        f
+        (calleeRow omEmpty inliner.inTable inliner.inFacts bind omEmpty)
     inliner.inForeign := omInsert f found !inliner.inForeign
     found
 
@@ -614,16 +613,12 @@ foreignDictCallee : Inliner -> String -> Option (Int, Callee)
 foreignDictCallee inliner f = match omLookup f !inliner.inForeignDict
   Some found => found
   None =>
-    let found = match omLookup f inliner.inLinked.linkedBodies
-      Some bind => match unreadDictionaries bind
-        Some (count, stripped) =>
-          let row =
-            calleeRow omEmpty inliner.inTable inliner.inFacts stripped omEmpty
-          match omLookup f row
-            Some callee => Some (count, callee)
-            None => None
-        None => None
-      None => None
+    let found = do
+      bind <- omLookup f inliner.inLinked.linkedBodies
+      (count, stripped) <- unreadDictionaries bind
+      let row =
+        calleeRow omEmpty inliner.inTable inliner.inFacts stripped omEmpty
+      map (callee => (count, callee)) (omLookup f row)
     inliner.inForeignDict := omInsert f found !inliner.inForeignDict
     found
 
