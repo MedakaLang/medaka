@@ -9,7 +9,7 @@ import test.{
   expectEach, expectEqual, expectNotEqual, fail, expectTrue, expectFalse
 }
 import string.{contains}
-import tools.agent_symbols.{newSession}
+import tools.agent_symbols.{Session, newSession}
 import tools.change_check.{Toolchain(..)}
 import tools.mcp.{runCheckTool}
 import tools.mcp_changed.{changedFiles}
@@ -47,12 +47,15 @@ messages paths =
 
 -- The result of a call of the check tool, with its document.
 checked : List (String, Json) -> <IO> Json
-checked arguments =
+checked = checkedIn (newSession ())
+
+checkedIn : Session -> List (String, Json) -> <IO> Json
+checkedIn session arguments =
   let stdlibDir = canonicalOrSelf "stdlib"
   toolResult
     Structured
     (runCheckTool
-      (newSession ())
+      session
       Toolchain {
         tcStdlibDir = stdlibDir,
         tcRuntimeSrc = resultOr "" (readFile "\{stdlibDir}/runtime.mdk"),
@@ -234,6 +237,91 @@ test "a check applies the target profile's refusal to a program, and to no libra
         ),
         ("the library", expectEqual [] (messages [lib])),
         ("the library's dependents", expectTrue (contains refusal wide)),
+      ]
+    else
+      [("setup", fail "cannot write the project")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the project's directory"
+
+-- What the project's member of an answer says under [key].
+projectMember : String -> Json -> Json
+projectMember key result =
+  match elements "projects" (optionOr JNull (get "structuredContent" result))
+    project :: _ => optionOr JNull (get key project)
+    [] => JNull
+
+test "a call out of time makes the checks its file needs, counts the others, and goes on later" =
+  let result = withTempDir "medaka-check-" (dir =>
+    if all isOk (map (writeIn dir) dependentFiles) then
+      let session = newSession ()
+      let ask more =
+        checkedIn
+          session
+          ([("file", JString "\{dir}/lib.mdk"), ("dependents", JBool True)]
+            ++ more)
+      let short = ask [("seconds", JInt 0)]
+      let whole = ask []
+      let again = ask [("seconds", JInt 0)]
+      let bound = checked [
+        ("file", JString "\{dir}/lib.mdk"),
+        ("dependents", JBool True),
+        ("limit", JInt 1),
+      ]
+      [
+        (
+          "the file's own test is checked, and the program is not",
+          expectEqual
+            (JInt 1, JInt 1, JInt 0)
+            (
+              projectMember "checksMade" short,
+              projectMember "checksLeft" short,
+              projectMember "stoppedAfterSeconds" short,
+            ),
+        ),
+        (
+          "which the text says, with what was not checked",
+          expectEach [
+            (
+              "the count",
+              expectTrue
+                (contains
+                  "Checked 1 file and 1 of the 2 files that depend on it"
+                  (textOf short)),
+            ),
+            (
+              "the file",
+              expectTrue
+                (contains
+                  "NOT checked (that takes 1 more check of a program; this call made 1 and started no other after 0 s, and the same call goes on from here while no file changes): \{dir}/main.mdk"
+                  (textOf short)),
+            ),
+          ],
+        ),
+        (
+          "with time, every dependent is checked",
+          expectEqual
+            (JInt 2, JInt 0, JNull, True)
+            (
+              projectMember "checksMade" whole,
+              projectMember "checksLeft" whole,
+              projectMember "stoppedAfterSeconds" whole,
+              contains
+                "Checked 1 file and the 2 files that depend on it"
+                (textOf whole),
+            ),
+        ),
+        (
+          "what the session has checked needs no time",
+          expectEqual (textOf whole) (textOf again),
+        ),
+        (
+          "a bound on files says what would lift it",
+          expectTrue
+            (contains
+              "NOT checked (that takes 1 more check of a program; this call made 1, and a larger `limit` makes more): \{dir}/main.mdk"
+              (textOf bound)),
+        ),
       ]
     else
       [("setup", fail "cannot write the project")])

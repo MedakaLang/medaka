@@ -8,8 +8,10 @@
 -- dependents imports, and each one that reads other files on its own than below them.
 -- Checking those checks every dependent.
 --
--- The work is bounded by the number of files the checks load.  A dependent left out is
--- listed, never passed over.  So is one whose types were not checked, because a name in
+-- The work is bounded by the number of files the checks load, and a caller may bound
+-- its time: the checks a changed file needs are made whatever they take, and each other
+-- one is started only while the caller allows.  A dependent left out is listed, never
+-- passed over.  So is one whose types were not checked, because a name in
 -- it, or in a file it imports, does not resolve.
 
 import driver.diagnostic_value.{Diag(..), diagIdKind, diagIdText}
@@ -25,14 +27,14 @@ import frontend.ast.{Decl, Loc(..)}
 import frontend.parser.{parseLocatedResult}
 import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
 import hash_map as H
-import list.{head, reverse, sort, sortOn, unique}
+import list.{head, reverse, sort, sortOn, take, unique}
 import string.{endsWith, replaceAll, split}
 import support.ordmap.{OrdMap, omEmpty}
 import support.path.{dirOf}
 import support.util.{joinWith}
 import tools.agent_symbols.{
   Checked, Snapshot, Source(..), checkedOnce, importsByModule, pathInSnapshot,
-  projectSources, snapshotRoot, sourceText, writtenImports
+  projectSources, snapshotRoot, sourceText, wasChecked, writtenImports
 }
 import tools.diagnostic_delta.{Delta(..), Finding(..), Matching, deltaOf}
 import tools.target_gate.{withTargetRefusal}
@@ -49,7 +51,8 @@ public export data Toolchain = Toolchain {
 }
 
 -- [ccEntries] are the files whose check was asked for and [ccChecked] the project's
--- files those checks read.  [ccUnchecked] are the dependents the bound left out.
+-- files those checks read.  [ccUnchecked] are the dependents the bound left out, which
+-- [ccLeft] more checks would reach.
 -- [ccUntypedBefore] and [ccUntypedAfter] are files whose types were not checked on that
 -- side.  A diagnostic that is missing after the change from such a file is in
 -- [ccUnknown], not among the ones that are gone.
@@ -61,6 +64,7 @@ public export data ChangeCheck = ChangeCheck {
   ccUnchecked : List String,
   ccUntypedBefore : List String,
   ccUntypedAfter : List String,
+  ccLeft : Int,
   ccProfile : Option String,
 }
 
@@ -206,8 +210,12 @@ loadedBy : Graph -> String -> List String
 loadedBy graph entry = closure (graph.grReads entry) [entry]
 
 -- The files to check, the dependents of the change those checks reach, and the others.
+-- The first [scNeeded] of [scEntries] are the checks the changed files need, and
+-- [scLeft] says how many more checks would reach the dependents the bound left out.
 data Scope = Scope {
   scEntries : List String,
+  scNeeded : Int,
+  scLeft : Int,
   scReached : List String,
   scUnreached : List String,
 }
@@ -249,19 +257,27 @@ scopeIn graph limit changed =
     chEntries = Ref [],
   }
   coverChanged state entries changed
-  each
-    (coverWithin state)
-    (sortOn (e => (0 - length e.enCovers, e.enPath)) entries)
+  let needed = length !state.chEntries
+  let ranked = sortOn (e => (0 - length e.enCovers, e.enPath)) entries
+  each (coverWithin state) ranked
+  let chosen = reverse !state.chEntries
+  let reached = H.keys state.chDone
   let left = filter (brings state) entries
   let isLeft p = isNone (hmGet p state.chDone)
+  let unreached =
+    unique
+      (sort
+        (map (e => e.enPath) left
+          ++ filter isLeft (flatMap (e => e.enCovers) entries)))
+  -- The same choice with no bound says how many checks the bound left out.
+  state.chLeft := sum (map (e => e.enWeight) entries)
+  each (coverWithin state) ranked
   Scope {
-    scEntries = reverse !state.chEntries,
-    scReached = H.keys state.chDone,
-    scUnreached =
-      unique
-        (sort
-          (map (e => e.enPath) left
-            ++ filter isLeft (flatMap (e => e.enCovers) entries))),
+    scEntries = chosen,
+    scNeeded = needed,
+    scLeft = length !state.chEntries - length chosen,
+    scReached = reached,
+    scUnreached = unreached,
   }
 
 -- [path] as an entry, when its load reads a changed file.  [own] is what a load of a file
@@ -354,11 +370,13 @@ setOf xs =
 -- ── the checks ───────────────────────────────────────────────────────────────
 
 -- What the checks of one side found.  [sdRead] are the files read, [sdUntyped] those of
--- them whose types were not checked.
+-- them whose types were not checked, and [sdWaiting] the entries whose check was not
+-- started.
 data Side = Side {
   sdFindings : List Finding,
   sdRead : HashMap String Unit,
   sdUntyped : HashMap String Unit,
+  sdWaiting : List String,
 }
 
 -- The delta of [edits] over the dependents of the files they change.
@@ -378,15 +396,14 @@ checkChange toolchain snap limit matching edits =
   each (e => hmSet e.fePath e.feAfter texts) edits
   let parses = Ref omEmpty
   let check = checkEntry toolchain snap parses
-  let before = sideOf
-    graph
-    scope.scEntries
-    (entry => checkedOnce snap "\{optionOr "" profile}\t\{entry}" (() =>
-      check (sourceText snap) entry))
+  let before = sideOf graph scope.scEntries (entry =>
+    Some
+      (checkedOnce snap "\{optionOr "" profile}\t\{entry}" (() =>
+        check (sourceText snap) entry)))
   let textAfter path = match hmGet path texts
     Some text => Some text
     None => sourceText snap path
-  let after = sideOf graph scope.scEntries (check textAfter)
+  let after = sideOf graph scope.scEntries (Some << check textAfter)
   let found = deltaOf matching before.sdFindings after.sdFindings
   let isUnknown f = isSome (hmGet f.fdFile after.sdUntyped)
   let read = filter (isProjectFile snap) (H.keys before.sdRead)
@@ -404,16 +421,21 @@ checkChange toolchain snap limit matching edits =
       unique (sort (scope.scUnreached ++ filter isMissing scope.scReached)),
     ccUntypedBefore = sort (H.keys before.sdUntyped),
     ccUntypedAfter = sort (H.keys after.sdUntyped),
+    ccLeft = scope.scLeft,
     ccProfile = profile,
   }
 
 -- What a check of some files and of their dependents found, as the snapshot has them.
 -- [skDependents] are the files that may depend on the files asked for, [skUnchecked]
--- those of them the bound left out, and [skUntyped] the files whose types were not
--- checked.  [skFindings] are of every file the checks read.
+-- those of them the bounds left out, and [skUntyped] the files whose types were not
+-- checked.  [skFindings] are of every file the checks read.  Of the checks in
+-- [skEntries], [skWaiting] were not started, and [skLeft] more are beyond the bound on
+-- files.
 public export data ScopeCheck = ScopeCheck {
   skFindings : List Finding,
   skEntries : List String,
+  skWaiting : Int,
+  skLeft : Int,
   skChecked : List String,
   skDependents : List String,
   skUnchecked : List String,
@@ -422,23 +444,34 @@ public export data ScopeCheck = ScopeCheck {
 }
 
 -- The diagnostics of [files] and of every file of the project that depends on them.
+-- A check that [files] do not need, and that the snapshot does not hold, is started only
+-- when [mayStart] says so.
 export
-checkScope : Toolchain -> Snapshot -> Int -> List String -> <IO> ScopeCheck
-checkScope toolchain snap limit files =
+checkScope : Toolchain ->
+  Snapshot ->
+  Int ->
+  (Unit -> <IO> Bool) ->
+  List String ->
+  <IO> ScopeCheck
+checkScope toolchain snap limit mayStart files =
   let graph = graphOf toolchain.tcStdlibDir snap
   let scope = scopeIn graph limit files
   let profile = projectProfile toolchain (snapshotRoot snap)
   let check = checkEntry toolchain snap (Ref omEmpty) (sourceText snap)
-  let side = sideOf
-    graph
-    scope.scEntries
-    (entry =>
-      checkedOnce snap "\{optionOr "" profile}\t\{entry}" (() => check entry))
+  let needed = setOf (take scope.scNeeded scope.scEntries)
+  let side = sideOf graph scope.scEntries (entry =>
+    let key = "\{optionOr "" profile}\t\{entry}"
+    if isSome (hmGet entry needed) || wasChecked snap key || mayStart () then
+      Some (checkedOnce snap key (() => check entry))
+    else
+      None)
   let asked = setOf files
   let isRead p = isSome (hmGet p side.sdRead) || isSome (hmGet p side.sdUntyped)
   ScopeCheck {
     skFindings = side.sdFindings,
     skEntries = scope.scEntries,
+    skWaiting = length side.sdWaiting,
+    skLeft = scope.scLeft,
     skChecked = sort (filter (isProjectFile snap) (H.keys side.sdRead)),
     skDependents =
       filter
@@ -464,29 +497,39 @@ projectProfile toolchain root =
     -- the load reports the manifest
     Err _ => None
 
-sideOf : Graph -> List String -> (String -> <IO> Checked) -> <IO> Side
+-- [check] gives `None` for an entry whose check it does not start.
+sideOf : Graph -> List String -> (String -> <IO> Option Checked) -> <IO> Side
 sideOf graph entries check =
-  let side = Side { sdFindings = [], sdRead = hmNew (), sdUntyped = hmNew () }
+  let side = Side {
+    sdFindings = [],
+    sdRead = hmNew (),
+    sdUntyped = hmNew (),
+    sdWaiting = [],
+  }
   let seen = hmNew ()
+  let waiting = Ref []
   let findings =
     flatMap
-      (entry =>
-        let (loaded, found) = check entry
-        each ((p, _) => hmSet p () side.sdRead) found
-        each
-          (p => hmSet p () side.sdUntyped)
-          (if loaded then
-            untypedAmong graph entry found
-          else
-            loadedBy graph entry)
-        filter
-          (isFirst seen)
-          (flatMap
-            ((file, diags) =>
-              map (d => Finding { fdFile = file, fdDiag = d }) diags)
-            found))
+      (entry => match check entry
+        None =>
+          waiting := entry :: !waiting
+          []
+        Some (loaded, found) =>
+          each ((p, _) => hmSet p () side.sdRead) found
+          each
+            (p => hmSet p () side.sdUntyped)
+            (if loaded then
+              untypedAmong graph entry found
+            else
+              loadedBy graph entry)
+          filter
+            (isFirst seen)
+            (flatMap
+              ((file, diags) =>
+                map (d => Finding { fdFile = file, fdDiag = d }) diags)
+              found))
       entries
-  { side | sdFindings = findings }
+  { side | sdFindings = findings, sdWaiting = reverse !waiting }
 
 -- Files of several programs are reported once for each.
 isFirst : HashMap String Unit -> Finding -> Bool

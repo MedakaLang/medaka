@@ -1459,18 +1459,20 @@ if grep -Fq 'recordArithSite :' "$tc_union_src"; then
   exit 1
 fi
 
-# Every numeric boundary supplies one explicit descriptor. All eight boundaries name
+# Every numeric boundary supplies one explicit descriptor. All boundaries name
 # their ambiguity owner; the one method-body driver captures it inside its own balanced
 # inference window. SCC defaulting remains explicitly unrestricted while its ambiguity channel owns
 # the just-exited level. A test or property body settles as a method body does, after
 # its caller (`inferClosedBody`) has exited the body's level, so
-# its owner is the level just exited.
+# its owner is the level just exited.  So is the owner of the variables that a recursive
+# group's awaited members leave open, settled when the group has ended.
 numeric_boundaries='blockRecLet blockLet NumBoundaryOwnedMember
 blockLet inferRecordCreate NumBoundaryOwnedMember
 inferRecLet registerLocalScheme NumBoundaryOwnedMember
 inferLetSimple inferLetBody NumBoundaryOwnedMember
 processLetGroup inferLetBinds NumBoundaryOwnedGroup
 processSCC sccSchemes NumBoundaryOwnedScc
+settleAwaited bindingGroups NumBoundaryOwnedScc
 inferMethodBody openMethodBodyScope NumBoundaryOwnedMethodBody
 settleClosedBody extendPropParams NumBoundaryOwnedMethodBody'
 printf '%s\n' "$numeric_boundaries" | while read -r reader next disposition; do
@@ -1487,6 +1489,10 @@ printf '%s\n' "$numeric_boundaries" | while read -r reader next disposition; do
     require_typecheck_arm_flat inferClosedBody settleClosedBody 'settleClosedBody mctx bodyTy'
     require_typecheck_arm "$reader" "$next" 'let level = mctx.mcCells.currentLevel.value + 1'
     require_typecheck_arm "$reader" "$next" 'NumBoundaryOwnedMethodBody level'
+    continue
+  fi
+  if [ "$reader" = settleAwaited ]; then
+    require_typecheck_arm "$reader" "$next" 'NumBoundaryOwnedScc (mctx.mcCells.currentLevel.value + 1)'
     continue
   fi
   require_typecheck_arm "$reader" "$next" 'exitLevel env.teDyn.dcModule ()'

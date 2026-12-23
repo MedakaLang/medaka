@@ -42,7 +42,7 @@ Full argument schemas are self-described over `tools/list`; this is the short ve
 
 | Tool | Args | What it does |
 |------|------|---------------|
-| `medaka_check` | nothing; or `file`, `paths` or `source`; with `dependents?`, `since?`, `fix?`, `lint?`, `limit?` | Type-check and report diagnostics. With no file, check the change (below). `fix` formats first, `lint` adds the style findings |
+| `medaka_check` | nothing; or `file`, `paths` or `source`; with `dependents?`, `since?`, `fix?`, `lint?`, `limit?`, `seconds?` | Type-check and report diagnostics. With no file, check the change (below). `fix` formats first, `lint` adds the style findings |
 | `medaka_find` | `name`; or `file`, `line`, `col` \| `symbol`; or `handle`; with `what?`, `limit?` | Every use of a name (the default), its definition (`what: "definition"`) or the instances of an interface, a type or a method (`what: "impls"`), by binder identity, not spelling |
 | `medaka_find` | `query`, `file?`, `scope?`, `kind?`, `body?`, `limit?`, `cursor?` | Search the project's declared names (or the library's); each row has a signature, doc comment, location and `handle` |
 | `medaka_find` | `file` | The outline of a file: its top-level declarations with source ranges |
@@ -134,10 +134,19 @@ a tool error. The server continues handling subsequent requests.
   projects, each part starts `In <root>:`.
 - **Errors are reported wherever they are, warnings only in the files asked for.** A
   line counts the warnings left out elsewhere.
-- **`limit`** bounds the files the checks of dependents may load, 5000 by default. A
-  dependent left out is listed on a line that starts `INCOMPLETE:`. A larger `limit`
-  checks more. Files whose types were not checked, because a name does not resolve,
-  are listed too.
+- **Two bounds.** A file is checked through a program or a test that loads it, and
+  each further dependent may take a check of another program: a file that half of a
+  large project imports has a hundred of them, most of a minute each. The checks the
+  files asked for need are always made. A further one is started only within
+  `seconds` of the call's start, 60 by default, and only while the checks load no
+  more than `limit` files in all, 5000 by default. A dependent left out is listed on a
+  line that starts `INCOMPLETE:`, which says how many more checks reach the rest and
+  which bound stopped the call. A server keeps what its checks found while no file
+  changes, so the same call goes on from where the last one stopped. The project's
+  member of the document has `checksMade`, `checksLeft` and `stoppedAfterSeconds`,
+  which is `null` unless time stopped the call. `medaka check --changed` has no bound
+  of time. Files whose types were not checked, because a name does not resolve, are
+  listed too.
 - **Tests.** A last line names the `_test.mdk` files among the files checked and their
   dependents. The check does not run them.
 - **`fix: true`** formats the changed files in place before checking them, and its
@@ -302,8 +311,12 @@ answer.
   looks for an import in its entry's directory first, so a file that reads other files on
   its own than below a program is an entry too.
   `limit` (500 files) bounds one call; the changed file is always checked, and each
-  dependent the bound leaves out is in `incomplete.uncheckedDependents`. Read
-  `incomplete` before relying on an empty `new`. It also has
+  dependent the bound leaves out is in `incomplete.uncheckedDependents`, with the
+  number of further checks that would reach them in the text. After a rename such a
+  dependent is in `checked.notLoaded` instead and is no gap: the index places the
+  rename in every file of the project and compares what every name means, so only
+  the types of those files went unchecked, which `medaka_check` with them as `paths`
+  checks. Read `incomplete` before relying on an empty `new`. It also has
   `typesNotCheckedAfter` (a name does not resolve there or in something it imports, so
   its types were not looked at), `notSeenAfter` (diagnostics of before that such a file can no longer
   show), `unparsedFiles` and `dependentProjects`. Linting is not part of the delta.
