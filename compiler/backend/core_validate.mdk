@@ -226,6 +226,22 @@ validateForEmission backend domain requirement plan cp =
         bad => EmissionValidation { defects = bad, externFindings = [] }
     bad => EmissionValidation { defects = bad, externFindings = [] }
 
+-- The `externFindings` of [validateForEmission] for a program that passes every
+-- other check, none of which this runs.  The walk that names the findings runs
+-- only when the program refers to an extern the backend does not lower.
+export
+externFindingsOf : Backend -> CProgram -> List ExternFinding
+externFindingsOf backend (cp@(CProgram _ _ _ _ _ facts)) =
+  if any
+    (use =>
+      isUnprovidedOn
+        backend
+        (optionOr "" (externRuntimeKey facts.factExterns use.useSymbol)))
+    (collectExternUses cp) then
+    validateExterns (walkProgram backend cp)
+  else
+    []
+
 planDefects : Backend ->
   RuntimeExternDomain ->
   ManifestRequirement ->

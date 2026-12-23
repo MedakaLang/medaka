@@ -1448,9 +1448,17 @@ reseed_emitter() {
 # same passes over the same program in the tree's own compiler. Off, the emit of
 # the CLI graph took 47.7 s and 62.5 CPU-s against 55.2 s and 71 with it on
 # (2026-12-22, two alternating pairs), and printed the same IR.
+#
+# It also runs with MEDAKA_EMIT_AUDIT=0 unless that says otherwise: the emitter
+# then neither validates its Core nor audits the text it prints, both checks on
+# compiler defects that the tree's own compiler makes in CI. Off, the same emit,
+# with no module store, took 143.9 and 141.9 G instructions against 159.1 both
+# times, and 57.1 and 52.3 CPU-s against 64.3 and 61.2 (2026-12-22, two
+# alternating pairs), and printed the same IR.
 builder_emit() {
   MEDAKA_MODULE_STORE="${MEDAKA_MODULE_STORE-$ROOT/.medaka/module-store}" \
-    MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-0}" MEDAKA_EMITTER_MODE=1 "$1" "$RUNTIME" "$CORE" "$4" "$SELFHOST" "$STDLIB" > "$2" 2>"$3"
+    MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-0}" MEDAKA_EMIT_AUDIT="${MEDAKA_EMIT_AUDIT:-0}" \
+    MEDAKA_EMITTER_MODE=1 "$1" "$RUNTIME" "$CORE" "$4" "$SELFHOST" "$STDLIB" > "$2" 2>"$3"
   case "$?" in
     0) grep '^module store: ' "$3" >&2
        abi_matches "$2" && return 0

@@ -1141,6 +1141,91 @@ finishWholeText audit =
               gaps
         if isEmpty defects then Ok stripped else Err defects
 
+-- ── the text with no audit ──────────────────────────────────────────────────
+
+-- [finishCheckedText] without its audit: for a module that one accepts, the
+-- same text. A marker that is not exactly a receipt's, or a quote left open,
+-- goes to the audit, which says what is wrong with it.
+export
+finishUncheckedText : CoveragePolicy ->
+  SymbolRegistry ->
+  CallCoverage ->
+  String ->
+  Result (List SymbolDefect) String
+finishUncheckedText policy reg coverage text = match stripReceipts coverage text
+  Some stripped => Ok stripped
+  None => finishCheckedText policy reg coverage text
+
+-- [text] with each receipt's marker replaced by its output, or None when the
+-- markers cannot be read.
+stripReceipts : CallCoverage -> String -> Option String
+stripReceipts (CallCoverage _ entries _) text =
+  stripGo text (byteBlockFromString text) entries 0 0 []
+
+-- Reads quotes and comments as `scan` does, so a marker byte inside either
+-- stays as it is. Every byte that opens one of them ends a word there too.
+stripGo : String ->
+  ByteBlock ->
+  OrdMap Receipt ->
+  Int ->
+  Int ->
+  List String ->
+  Option String
+-- Bound: a where-local go would take 6 parameters and captures on a loop that runs once per byte of the module.
+-- lint-disable-next-line rule-threaded-invariant
+stripGo text bytes entries i copied chunks =
+  let c = byte bytes i
+  if c > 59 then
+    stripGo text bytes entries (i + 1) copied chunks
+  else if c == -1 then
+    Some (joinWith "" (reverseL (stringSliceBytes copied i text :: chunks)))
+  else if c == 30 then match receiptAt text bytes entries i
+    None => None
+    Some (receipt, end) =>
+      stripGo
+        text
+        bytes
+        entries
+        (end + 1)
+        (end + 1)
+        (receipt.output :: stringSliceBytes copied i text :: chunks)
+  else if c == 31 then
+    None
+  else if c == 59 then
+    stripGo text bytes entries (lineEnd bytes i) copied chunks
+  else if c == 34 then match quotedEnd bytes (i + 1)
+    Err _ => None
+    Ok end => stripGo text bytes entries end copied chunks
+  else
+    stripGo text bytes entries (i + 1) copied chunks
+
+-- The receipt whose marker opens at [i] and the offset of the byte that closes
+-- it, under the conditions `scan` sets on a marker.
+receiptAt : String ->
+  ByteBlock ->
+  OrdMap Receipt ->
+  Int ->
+  Option (Receipt, Int)
+receiptAt text bytes entries i =
+  if byte bytes (i + 1) /= 76 || not (boundary (byte bytes (i - 1))) then
+    None
+  else
+    let endKey = keyEnd bytes (i + 2)
+    let key = stringSliceBytes (i + 2) endKey text
+    if key == "" || byte bytes endKey /= 58 then
+      None
+    else do
+      receipt <- omLookup key entries
+      let start = endKey + 1
+      let end = start + stringByteLength receipt.text
+      if end >= byteBlockLength bytes
+        || byte bytes end /= 31
+        || not (boundary (byte bytes (end + 1)))
+        || stringSliceBytes start end text /= receipt.text then
+        None
+      else
+        Some (receipt, end)
+
 -- ── fastcc for functions only this module calls ─────────────────────────────
 
 -- A `tailcc` callee pops its own argument area, and x86-64 pads that area to 8
