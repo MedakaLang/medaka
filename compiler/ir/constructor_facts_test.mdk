@@ -1,7 +1,8 @@
 import ir.core_ir.{CProgram(..), noDeclFacts}
 import ir.constructor_facts.{
   ConstructorFacts(..), planConstructors, declaredCtorArity, declaredCtorOwner,
-  declaredCtorOrdinal, declaredTypeCtors, validateConstructorFacts
+  declaredCtorOrdinal, declaredRuntimeType, declaredTypeCtors,
+  validateConstructorFacts
 }
 import frontend.runtime_constructors.{
   RuntimeCtorId(..), namedRuntimeCtor, runtimeCtorFact
@@ -237,3 +238,32 @@ test "qualified declaration owners do not claim bare runtime roster order" =
         (Ok (validateConstructorFacts wrongArity (planConstructors wrongArity))),
     ),
   ]
+
+test "a type is a runtime type only when it declares exactly that type's constructors" =
+  let rows = [
+    ("None", "m.Option"),
+    ("Some", "m.Option"),
+    ("Ok", "Result"),
+    ("Err", "Result"),
+    ("Foo", "m.Mixed"),
+    ("Lt", "m.Partial"),
+    ("Gt", "m.Partial"),
+  ]
+  let facts =
+    planConstructors
+      (program
+        [
+          ("None", 0),
+          ("Some", 1),
+          ("Ok", 1),
+          ("Err", 1),
+          ("Foo", 0),
+          ("Lt", 0),
+          ("Gt", 0),
+        ]
+        rows)
+  expectEqual
+    [Some "Option", Some "Result", None, None, None]
+    (map (declaredRuntimeType facts) [
+      "m.Option", "Result", "m.Mixed", "m.Partial", "absent"
+    ])

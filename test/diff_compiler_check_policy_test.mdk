@@ -219,6 +219,33 @@ test "diff_compiler_check_policy: golden verdicts" = expectEach [
       "shout"
       "stdlib_import_accept",
   ),
+  (
+    "unprovided-builtin-accept",
+    policyCase
+      "unprovided-builtin-accept"
+      "test/check_policy_fixtures/unprovided_builtin_plugin.mdk"
+      "FileWrite=out/plug-*"
+      "transform"
+      "unprovided_builtin_accept",
+  ),
+  (
+    "unprovided-foreign-accept",
+    policyCase
+      "unprovided-foreign-accept"
+      "test/check_policy_fixtures/unprovided_foreign_plugin.mdk"
+      "FFI"
+      "shout"
+      "unprovided_foreign_accept",
+  ),
+  (
+    "unprovided-unreached-accept",
+    policyCase
+      "unprovided-unreached-accept"
+      "test/check_policy_fixtures/unprovided_foreign_plugin.mdk"
+      "Log"
+      "plain"
+      "unprovided_unreached_accept",
+  ),
 ]
 
 test "diff_compiler_check_policy: parameter-level compare (WS-1b)" = expectEach

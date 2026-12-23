@@ -10,7 +10,7 @@ import frontend.lexer.{tokenizeWithOffsetPairs}
 import json.{Json(..), asInt, get, jArray, jObject}
 import list.{last, lookup, sort, unique, zipWith}
 import path.{stem}
-import string.{join, trim}
+import string.{join, stripPrefix, trim}
 import support.path.{hostTextAt}
 import support.source_index.{
   SourceIndex, indexSource, offsetToSourcePosition, offsetToUtf16Position,
@@ -493,14 +493,17 @@ implKind : ImplSource -> String
 implKind (WrittenImpl _) = "impl"
 implKind (DerivedImpl _) = "derived impl"
 
+pathOf : String -> String
+pathOf uri = optionOr uri (stripPrefix "file://" uri)
+
 implText : Sources -> ImplFacts -> String
 implText sources facts =
   let context = match facts.implRequires
     [] => ""
     some => " requires \{join ", " some}"
   let place = match implPlace sources facts
-    Some (uri, Some range) => " at \{uri}:\{startText range}"
-    Some (uri, None) => " in \{uri}"
+    Some (uri, Some range) => " at \{pathOf uri}:\{startText range}"
+    Some (uri, None) => " in \{pathOf uri}"
     None => ""
   "`\{implKind facts.implSource} \{facts.implHead}\{context}` of module `\{sources.scNames facts.implModule}`\{place}"
 

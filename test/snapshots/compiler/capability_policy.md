@@ -1,5 +1,5 @@
 # META
-source_lines=157
+source_lines=175
 stages=DESUGAR,MARK
 # SOURCE
 -- Admission compares a frozen demand with constant grants; it never solves cells.
@@ -28,7 +28,17 @@ manifestAllowed : List (String, Param) ->
   List (String, EffParamTy) ->
   PolicyVerdict
 manifestAllowed domains manifest policy =
-  let judgments = map (a => (a, permitFrozen domains a policy)) manifest.atoms
+  manifestAllowedBy domains manifest (atom => entriesFor atom policy)
+
+-- `manifestAllowed` under a policy given as what it grants each atom.
+export
+manifestAllowedBy : List (String, Param) ->
+  CapabilityManifest ->
+  (FrozenAtom -> List EffParamTy) ->
+  PolicyVerdict
+manifestAllowedBy domains manifest granted =
+  let judgments =
+    map (a => (a, permitAmong domains a (granted a))) manifest.atoms
   let refused =
     filterList
       (j => match snd j
@@ -41,7 +51,7 @@ manifestAllowed domains manifest policy =
       PolicyRefused
         (map (j => (fst j).label) refused)
         (flatMap malformedLine judgments
-          ++ flatMap (notProvenLine policy) judgments)
+          ++ flatMap (notProvenLine granted) judgments)
 
 malformedLine : (FrozenAtom, Permit) -> List String
 malformedLine (a, Malformed message) =
@@ -53,19 +63,21 @@ permitFrozen : List (String, Param) ->
   FrozenAtom ->
   List (String, EffParamTy) ->
   Permit
-permitFrozen domains atom policy = match entriesFor atom policy
-  [] => Forbidden
-  written =>
-    match (allOk
-      (map
-        (decodeWrittenParam domains (EffLabel atom.label atom.origin))
-        written))
-      Err message => Malformed message
-      Ok grants =>
-        if within atom.authority (dantichain grants) then
-          Permitted
-        else
-          Forbidden
+permitFrozen domains atom policy =
+  permitAmong domains atom (entriesFor atom policy)
+
+-- Whether [entries], every entry a policy has for [atom], admits it.
+export
+permitAmong : List (String, Param) -> FrozenAtom -> List EffParamTy -> Permit
+permitAmong _ _ [] = Forbidden
+permitAmong domains atom entries =
+  match (allOk
+    (map
+      (decodeWrittenParam domains (EffLabel atom.label atom.origin))
+      entries))
+    Err message => Malformed message
+    Ok grants =>
+      if within atom.authority (dantichain grants) then Permitted else Forbidden
 
 -- The refusal of a policy that names `IO`: `IO` is shorthand a row is written
 -- with, and a policy states what is granted label by label.
@@ -108,22 +120,28 @@ authorityTop (FrozenJoin (m :: _)) = authorityTop m
 authorityTop (FrozenJoin []) = PUnit
 
 entriesFor : FrozenAtom -> List (String, EffParamTy) -> List EffParamTy
-entriesFor atom policy =
-  let qualified = match atom.origin
-    OriginModule m => "\{m}.\{atom.label}"
-    _ => atom.label
-  match entriesUnder qualified policy
-    [] => entriesUnder atom.label policy
-    entries => entries
+entriesFor atom policy = match entriesUnder (qualifiedLabel atom) policy
+  [] => entriesUnder atom.label policy
+  entries => entries
+
+-- The key that grants the label of [atom] alone: `module.Label`, or the bare
+-- name of one of the language's own.
+export
+qualifiedLabel : FrozenAtom -> String
+qualifiedLabel atom = match atom.origin
+  OriginModule m => "\{m}.\{atom.label}"
+  _ => atom.label
 
 entriesUnder : String -> List (String, EffParamTy) -> List EffParamTy
 entriesUnder key policy =
   map snd (filterList (entry => fst entry == key) policy)
 
-notProvenLine : List (String, EffParamTy) -> (FrozenAtom, Permit) -> List String
-notProvenLine policy (atom, Forbidden) =
+notProvenLine : (FrozenAtom -> List EffParamTy) ->
+  (FrozenAtom, Permit) ->
+  List String
+notProvenLine granted (atom, Forbidden) =
   let vars = M.values (variablesInto atom.authority M.empty)
-  match (vars, entriesFor atom policy)
+  match (vars, granted atom)
     ([], _) => []
     (_, []) => []
     _ =>
@@ -173,12 +191,17 @@ allOk ((Ok value) :: rest) = map (value :: _) (allOk rest)
 (DData Public "PolicyVerdict" () ((variant "PolicyAdmitted" (ConPos)) (variant "PolicyRefused" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))) ())
 (DData Public "Permit" () ((variant "Permitted" (ConPos)) (variant "Forbidden" (ConPos)) (variant "Malformed" (ConPos (TyCon "String")))) ())
 (DTypeSig true "manifestAllowed" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "CapabilityManifest") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyCon "PolicyVerdict")))))
-(DFunDef false "manifestAllowed" ((PVar "domains") (PVar "manifest") (PVar "policy")) (EBlock (DoLet false false (PVar "judgments") (EApp (EApp (EVar "map") (ELam ((PVar "a")) (ETuple (EVar "a") (EApp (EApp (EApp (EVar "permitFrozen") (EVar "domains")) (EVar "a")) (EVar "policy"))))) (EFieldAccess (EVar "manifest") "atoms"))) (DoLet false false (PVar "refused") (EApp (EApp (EVar "filterList") (ELam ((PVar "j")) (EMatch (EApp (EVar "snd") (EVar "j")) (arm (PCon "Permitted") () (EVar "False")) (arm PWild () (EVar "True"))))) (EVar "judgments"))) (DoExpr (EMatch (EVar "refused") (arm (PList) () (EVar "PolicyAdmitted")) (arm PWild () (EApp (EApp (EVar "PolicyRefused") (EApp (EApp (EVar "map") (ELam ((PVar "j")) (EFieldAccess (EApp (EVar "fst") (EVar "j")) "label"))) (EVar "refused"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "malformedLine")) (EVar "judgments")) (EApp (EApp (EVar "flatMap") (EApp (EVar "notProvenLine") (EVar "policy"))) (EVar "judgments")))))))))
+(DFunDef false "manifestAllowed" ((PVar "domains") (PVar "manifest") (PVar "policy")) (EApp (EApp (EApp (EVar "manifestAllowedBy") (EVar "domains")) (EVar "manifest")) (ELam ((PVar "atom")) (EApp (EApp (EVar "entriesFor") (EVar "atom")) (EVar "policy")))))
+(DTypeSig true "manifestAllowedBy" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "CapabilityManifest") (TyFun (TyFun (TyCon "FrozenAtom") (TyApp (TyCon "List") (TyCon "EffParamTy"))) (TyCon "PolicyVerdict")))))
+(DFunDef false "manifestAllowedBy" ((PVar "domains") (PVar "manifest") (PVar "granted")) (EBlock (DoLet false false (PVar "judgments") (EApp (EApp (EVar "map") (ELam ((PVar "a")) (ETuple (EVar "a") (EApp (EApp (EApp (EVar "permitAmong") (EVar "domains")) (EVar "a")) (EApp (EVar "granted") (EVar "a")))))) (EFieldAccess (EVar "manifest") "atoms"))) (DoLet false false (PVar "refused") (EApp (EApp (EVar "filterList") (ELam ((PVar "j")) (EMatch (EApp (EVar "snd") (EVar "j")) (arm (PCon "Permitted") () (EVar "False")) (arm PWild () (EVar "True"))))) (EVar "judgments"))) (DoExpr (EMatch (EVar "refused") (arm (PList) () (EVar "PolicyAdmitted")) (arm PWild () (EApp (EApp (EVar "PolicyRefused") (EApp (EApp (EVar "map") (ELam ((PVar "j")) (EFieldAccess (EApp (EVar "fst") (EVar "j")) "label"))) (EVar "refused"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "malformedLine")) (EVar "judgments")) (EApp (EApp (EVar "flatMap") (EApp (EVar "notProvenLine") (EVar "granted"))) (EVar "judgments")))))))))
 (DTypeSig false "malformedLine" (TyFun (TyTuple (TyCon "FrozenAtom") (TyCon "Permit")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "malformedLine" ((PTuple (PVar "a") (PCon "Malformed" (PVar "message")))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "   policy entry for ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "a") "label"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "\n")))))
 (DFunDef false "malformedLine" (PWild) (EListLit))
 (DTypeSig true "permitFrozen" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "FrozenAtom") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyCon "Permit")))))
-(DFunDef false "permitFrozen" ((PVar "domains") (PVar "atom") (PVar "policy")) (EMatch (EApp (EApp (EVar "entriesFor") (EVar "atom")) (EVar "policy")) (arm (PList) () (EVar "Forbidden")) (arm (PVar "written") () (EMatch (EApp (EVar "allOk") (EApp (EApp (EVar "map") (EApp (EApp (EVar "decodeWrittenParam") (EVar "domains")) (EApp (EApp (EVar "EffLabel") (EFieldAccess (EVar "atom") "label")) (EFieldAccess (EVar "atom") "origin")))) (EVar "written"))) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "Malformed") (EVar "message"))) (arm (PCon "Ok" (PVar "grants")) () (EIf (EApp (EApp (EVar "within") (EFieldAccess (EVar "atom") "authority")) (EApp (EVar "dantichain") (EVar "grants"))) (EVar "Permitted") (EVar "Forbidden")))))))
+(DFunDef false "permitFrozen" ((PVar "domains") (PVar "atom") (PVar "policy")) (EApp (EApp (EApp (EVar "permitAmong") (EVar "domains")) (EVar "atom")) (EApp (EApp (EVar "entriesFor") (EVar "atom")) (EVar "policy"))))
+(DTypeSig true "permitAmong" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "FrozenAtom") (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "Permit")))))
+(DFunDef false "permitAmong" (PWild PWild (PList)) (EVar "Forbidden"))
+(DFunDef false "permitAmong" ((PVar "domains") (PVar "atom") (PVar "entries")) (EMatch (EApp (EVar "allOk") (EApp (EApp (EVar "map") (EApp (EApp (EVar "decodeWrittenParam") (EVar "domains")) (EApp (EApp (EVar "EffLabel") (EFieldAccess (EVar "atom") "label")) (EFieldAccess (EVar "atom") "origin")))) (EVar "entries"))) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "Malformed") (EVar "message"))) (arm (PCon "Ok" (PVar "grants")) () (EIf (EApp (EApp (EVar "within") (EFieldAccess (EVar "atom") "authority")) (EApp (EVar "dantichain") (EVar "grants"))) (EVar "Permitted") (EVar "Forbidden")))))
 (DTypeSig true "ioNotGranted" (TyCon "String"))
 (DFunDef false "ioNotGranted" () (EBinOp "++" (EBinOp "++" (ELit (LString "`IO` is shorthand for a row in source and no label a policy grants; write the labels it stands for that the run may perform: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "hostLabels")))) (ELit (LString ""))))
 (DTypeSig false "within" (TyFun (TyCon "FrozenAuthority") (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyCon "Bool"))))
@@ -203,11 +226,13 @@ allOk ((Ok value) :: rest) = map (value :: _) (allOk rest)
 (DFunDef false "authorityTop" ((PCon "FrozenJoin" (PCons (PVar "m") PWild))) (EApp (EVar "authorityTop") (EVar "m")))
 (DFunDef false "authorityTop" ((PCon "FrozenJoin" (PList))) (EVar "PUnit"))
 (DTypeSig false "entriesFor" (TyFun (TyCon "FrozenAtom") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyApp (TyCon "List") (TyCon "EffParamTy")))))
-(DFunDef false "entriesFor" ((PVar "atom") (PVar "policy")) (EBlock (DoLet false false (PVar "qualified") (EMatch (EFieldAccess (EVar "atom") "origin") (arm (PCon "OriginModule" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EFieldAccess (EVar "atom") "label"))) (ELit (LString "")))) (arm PWild () (EFieldAccess (EVar "atom") "label")))) (DoExpr (EMatch (EApp (EApp (EVar "entriesUnder") (EVar "qualified")) (EVar "policy")) (arm (PList) () (EApp (EApp (EVar "entriesUnder") (EFieldAccess (EVar "atom") "label")) (EVar "policy"))) (arm (PVar "entries") () (EVar "entries"))))))
+(DFunDef false "entriesFor" ((PVar "atom") (PVar "policy")) (EMatch (EApp (EApp (EVar "entriesUnder") (EApp (EVar "qualifiedLabel") (EVar "atom"))) (EVar "policy")) (arm (PList) () (EApp (EApp (EVar "entriesUnder") (EFieldAccess (EVar "atom") "label")) (EVar "policy"))) (arm (PVar "entries") () (EVar "entries"))))
+(DTypeSig true "qualifiedLabel" (TyFun (TyCon "FrozenAtom") (TyCon "String")))
+(DFunDef false "qualifiedLabel" ((PVar "atom")) (EMatch (EFieldAccess (EVar "atom") "origin") (arm (PCon "OriginModule" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EFieldAccess (EVar "atom") "label"))) (ELit (LString "")))) (arm PWild () (EFieldAccess (EVar "atom") "label"))))
 (DTypeSig false "entriesUnder" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyApp (TyCon "List") (TyCon "EffParamTy")))))
 (DFunDef false "entriesUnder" ((PVar "key") (PVar "policy")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "filterList") (ELam ((PVar "entry")) (EBinOp "==" (EApp (EVar "fst") (EVar "entry")) (EVar "key")))) (EVar "policy"))))
-(DTypeSig false "notProvenLine" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyFun (TyTuple (TyCon "FrozenAtom") (TyCon "Permit")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "notProvenLine" ((PVar "policy") (PTuple (PVar "atom") (PCon "Forbidden"))) (EBlock (DoLet false false (PVar "vars") (EApp (EVar "M.values") (EApp (EApp (EVar "variablesInto") (EFieldAccess (EVar "atom") "authority")) (EVar "M.empty")))) (DoExpr (EMatch (ETuple (EVar "vars") (EApp (EApp (EVar "entriesFor") (EVar "atom")) (EVar "policy"))) (arm (PTuple (PList) PWild) () (EListLit)) (arm (PTuple PWild (PList)) () (EListLit)) (arm PWild () (EBlock (DoLet false false (PVar "demands") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "v")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "atom") "label"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "variableName") (EVar "v")))) (ELit (LString ""))))) (EVar "vars")))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "   not proven: ")) (EApp (EVar "$core.display") (EVar "demands"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EVar "variablesWhy") (EVar "vars")))) (ELit (LString ")\n")))))))))))
+(DTypeSig false "notProvenLine" (TyFun (TyFun (TyCon "FrozenAtom") (TyApp (TyCon "List") (TyCon "EffParamTy"))) (TyFun (TyTuple (TyCon "FrozenAtom") (TyCon "Permit")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "notProvenLine" ((PVar "granted") (PTuple (PVar "atom") (PCon "Forbidden"))) (EBlock (DoLet false false (PVar "vars") (EApp (EVar "M.values") (EApp (EApp (EVar "variablesInto") (EFieldAccess (EVar "atom") "authority")) (EVar "M.empty")))) (DoExpr (EMatch (ETuple (EVar "vars") (EApp (EVar "granted") (EVar "atom"))) (arm (PTuple (PList) PWild) () (EListLit)) (arm (PTuple PWild (PList)) () (EListLit)) (arm PWild () (EBlock (DoLet false false (PVar "demands") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "v")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "atom") "label"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "variableName") (EVar "v")))) (ELit (LString ""))))) (EVar "vars")))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "   not proven: ")) (EApp (EVar "$core.display") (EVar "demands"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EVar "variablesWhy") (EVar "vars")))) (ELit (LString ")\n")))))))))))
 (DFunDef false "notProvenLine" (PWild PWild) (EListLit))
 (DTypeSig false "variablesInto" (TyFun (TyCon "FrozenAuthority") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "FrozenVariable")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "FrozenVariable")))))
 (DFunDef false "variablesInto" ((PCon "FrozenVar" (PVar "v")) (PVar "vars")) (EApp (EApp (EApp (EVar "M.insert") (EFieldAccess (EVar "v") "localId")) (EVar "v")) (EVar "vars")))
@@ -236,12 +261,17 @@ allOk ((Ok value) :: rest) = map (value :: _) (allOk rest)
 (DData Public "PolicyVerdict" () ((variant "PolicyAdmitted" (ConPos)) (variant "PolicyRefused" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))) ())
 (DData Public "Permit" () ((variant "Permitted" (ConPos)) (variant "Forbidden" (ConPos)) (variant "Malformed" (ConPos (TyCon "String")))) ())
 (DTypeSig true "manifestAllowed" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "CapabilityManifest") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyCon "PolicyVerdict")))))
-(DFunDef false "manifestAllowed" ((PVar "domains") (PVar "manifest") (PVar "policy")) (EBlock (DoLet false false (PVar "judgments") (EApp (EApp (EMethodRef "map") (ELam ((PVar "a")) (ETuple (EVar "a") (EApp (EApp (EApp (EVar "permitFrozen") (EVar "domains")) (EVar "a")) (EVar "policy"))))) (EFieldAccess (EVar "manifest") "atoms"))) (DoLet false false (PVar "refused") (EApp (EApp (EVar "filterList") (ELam ((PVar "j")) (EMatch (EApp (EVar "snd") (EVar "j")) (arm (PCon "Permitted") () (EVar "False")) (arm PWild () (EVar "True"))))) (EVar "judgments"))) (DoExpr (EMatch (EVar "refused") (arm (PList) () (EVar "PolicyAdmitted")) (arm PWild () (EApp (EApp (EVar "PolicyRefused") (EApp (EApp (EMethodRef "map") (ELam ((PVar "j")) (EFieldAccess (EApp (EVar "fst") (EVar "j")) "label"))) (EVar "refused"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "malformedLine")) (EVar "judgments")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "notProvenLine") (EVar "policy"))) (EVar "judgments")))))))))
+(DFunDef false "manifestAllowed" ((PVar "domains") (PVar "manifest") (PVar "policy")) (EApp (EApp (EApp (EVar "manifestAllowedBy") (EVar "domains")) (EVar "manifest")) (ELam ((PVar "atom")) (EApp (EApp (EVar "entriesFor") (EVar "atom")) (EVar "policy")))))
+(DTypeSig true "manifestAllowedBy" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "CapabilityManifest") (TyFun (TyFun (TyCon "FrozenAtom") (TyApp (TyCon "List") (TyCon "EffParamTy"))) (TyCon "PolicyVerdict")))))
+(DFunDef false "manifestAllowedBy" ((PVar "domains") (PVar "manifest") (PVar "granted")) (EBlock (DoLet false false (PVar "judgments") (EApp (EApp (EMethodRef "map") (ELam ((PVar "a")) (ETuple (EVar "a") (EApp (EApp (EApp (EVar "permitAmong") (EVar "domains")) (EVar "a")) (EApp (EVar "granted") (EVar "a")))))) (EFieldAccess (EVar "manifest") "atoms"))) (DoLet false false (PVar "refused") (EApp (EApp (EVar "filterList") (ELam ((PVar "j")) (EMatch (EApp (EVar "snd") (EVar "j")) (arm (PCon "Permitted") () (EVar "False")) (arm PWild () (EVar "True"))))) (EVar "judgments"))) (DoExpr (EMatch (EVar "refused") (arm (PList) () (EVar "PolicyAdmitted")) (arm PWild () (EApp (EApp (EVar "PolicyRefused") (EApp (EApp (EMethodRef "map") (ELam ((PVar "j")) (EFieldAccess (EApp (EVar "fst") (EVar "j")) "label"))) (EVar "refused"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "malformedLine")) (EVar "judgments")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "notProvenLine") (EVar "granted"))) (EVar "judgments")))))))))
 (DTypeSig false "malformedLine" (TyFun (TyTuple (TyCon "FrozenAtom") (TyCon "Permit")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "malformedLine" ((PTuple (PVar "a") (PCon "Malformed" (PVar "message")))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "   policy entry for ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "a") "label"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "\n")))))
 (DFunDef false "malformedLine" (PWild) (EListLit))
 (DTypeSig true "permitFrozen" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "FrozenAtom") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyCon "Permit")))))
-(DFunDef false "permitFrozen" ((PVar "domains") (PVar "atom") (PVar "policy")) (EMatch (EApp (EApp (EVar "entriesFor") (EVar "atom")) (EVar "policy")) (arm (PList) () (EVar "Forbidden")) (arm (PVar "written") () (EMatch (EApp (EVar "allOk") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "decodeWrittenParam") (EVar "domains")) (EApp (EApp (EVar "EffLabel") (EFieldAccess (EVar "atom") "label")) (EFieldAccess (EVar "atom") "origin")))) (EVar "written"))) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "Malformed") (EVar "message"))) (arm (PCon "Ok" (PVar "grants")) () (EIf (EApp (EApp (EVar "within") (EFieldAccess (EVar "atom") "authority")) (EApp (EVar "dantichain") (EVar "grants"))) (EVar "Permitted") (EVar "Forbidden")))))))
+(DFunDef false "permitFrozen" ((PVar "domains") (PVar "atom") (PVar "policy")) (EApp (EApp (EApp (EVar "permitAmong") (EVar "domains")) (EVar "atom")) (EApp (EApp (EVar "entriesFor") (EVar "atom")) (EVar "policy"))))
+(DTypeSig true "permitAmong" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "FrozenAtom") (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "Permit")))))
+(DFunDef false "permitAmong" (PWild PWild (PList)) (EVar "Forbidden"))
+(DFunDef false "permitAmong" ((PVar "domains") (PVar "atom") (PVar "entries")) (EMatch (EApp (EVar "allOk") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "decodeWrittenParam") (EVar "domains")) (EApp (EApp (EVar "EffLabel") (EFieldAccess (EVar "atom") "label")) (EFieldAccess (EVar "atom") "origin")))) (EVar "entries"))) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "Malformed") (EVar "message"))) (arm (PCon "Ok" (PVar "grants")) () (EIf (EApp (EApp (EVar "within") (EFieldAccess (EVar "atom") "authority")) (EApp (EVar "dantichain") (EVar "grants"))) (EVar "Permitted") (EVar "Forbidden")))))
 (DTypeSig true "ioNotGranted" (TyCon "String"))
 (DFunDef false "ioNotGranted" () (EBinOp "++" (EBinOp "++" (ELit (LString "`IO` is shorthand for a row in source and no label a policy grants; write the labels it stands for that the run may perform: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "hostLabels")))) (ELit (LString ""))))
 (DTypeSig false "within" (TyFun (TyCon "FrozenAuthority") (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyCon "Bool"))))
@@ -266,11 +296,13 @@ allOk ((Ok value) :: rest) = map (value :: _) (allOk rest)
 (DFunDef false "authorityTop" ((PCon "FrozenJoin" (PCons (PVar "m") PWild))) (EApp (EVar "authorityTop") (EVar "m")))
 (DFunDef false "authorityTop" ((PCon "FrozenJoin" (PList))) (EVar "PUnit"))
 (DTypeSig false "entriesFor" (TyFun (TyCon "FrozenAtom") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyApp (TyCon "List") (TyCon "EffParamTy")))))
-(DFunDef false "entriesFor" ((PVar "atom") (PVar "policy")) (EBlock (DoLet false false (PVar "qualified") (EMatch (EFieldAccess (EVar "atom") "origin") (arm (PCon "OriginModule" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EFieldAccess (EVar "atom") "label"))) (ELit (LString "")))) (arm PWild () (EFieldAccess (EVar "atom") "label")))) (DoExpr (EMatch (EApp (EApp (EVar "entriesUnder") (EVar "qualified")) (EVar "policy")) (arm (PList) () (EApp (EApp (EVar "entriesUnder") (EFieldAccess (EVar "atom") "label")) (EVar "policy"))) (arm (PVar "entries") () (EVar "entries"))))))
+(DFunDef false "entriesFor" ((PVar "atom") (PVar "policy")) (EMatch (EApp (EApp (EVar "entriesUnder") (EApp (EVar "qualifiedLabel") (EVar "atom"))) (EVar "policy")) (arm (PList) () (EApp (EApp (EVar "entriesUnder") (EFieldAccess (EVar "atom") "label")) (EVar "policy"))) (arm (PVar "entries") () (EVar "entries"))))
+(DTypeSig true "qualifiedLabel" (TyFun (TyCon "FrozenAtom") (TyCon "String")))
+(DFunDef false "qualifiedLabel" ((PVar "atom")) (EMatch (EFieldAccess (EVar "atom") "origin") (arm (PCon "OriginModule" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EFieldAccess (EVar "atom") "label"))) (ELit (LString "")))) (arm PWild () (EFieldAccess (EVar "atom") "label"))))
 (DTypeSig false "entriesUnder" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyApp (TyCon "List") (TyCon "EffParamTy")))))
 (DFunDef false "entriesUnder" ((PVar "key") (PVar "policy")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EVar "filterList") (ELam ((PVar "entry")) (EBinOp "==" (EApp (EVar "fst") (EVar "entry")) (EVar "key")))) (EVar "policy"))))
-(DTypeSig false "notProvenLine" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyFun (TyTuple (TyCon "FrozenAtom") (TyCon "Permit")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "notProvenLine" ((PVar "policy") (PTuple (PVar "atom") (PCon "Forbidden"))) (EBlock (DoLet false false (PVar "vars") (EApp (EVar "M.values") (EApp (EApp (EVar "variablesInto") (EFieldAccess (EVar "atom") "authority")) (EVar "M.empty")))) (DoExpr (EMatch (ETuple (EVar "vars") (EApp (EApp (EVar "entriesFor") (EVar "atom")) (EVar "policy"))) (arm (PTuple (PList) PWild) () (EListLit)) (arm (PTuple PWild (PList)) () (EListLit)) (arm PWild () (EBlock (DoLet false false (PVar "demands") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "v")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "atom") "label"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "variableName") (EVar "v")))) (ELit (LString ""))))) (EVar "vars")))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "   not proven: ")) (EApp (EVar "$core.display") (EVar "demands"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EVar "variablesWhy") (EVar "vars")))) (ELit (LString ")\n")))))))))))
+(DTypeSig false "notProvenLine" (TyFun (TyFun (TyCon "FrozenAtom") (TyApp (TyCon "List") (TyCon "EffParamTy"))) (TyFun (TyTuple (TyCon "FrozenAtom") (TyCon "Permit")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "notProvenLine" ((PVar "granted") (PTuple (PVar "atom") (PCon "Forbidden"))) (EBlock (DoLet false false (PVar "vars") (EApp (EVar "M.values") (EApp (EApp (EVar "variablesInto") (EFieldAccess (EVar "atom") "authority")) (EVar "M.empty")))) (DoExpr (EMatch (ETuple (EVar "vars") (EApp (EVar "granted") (EVar "atom"))) (arm (PTuple (PList) PWild) () (EListLit)) (arm (PTuple PWild (PList)) () (EListLit)) (arm PWild () (EBlock (DoLet false false (PVar "demands") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "v")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "atom") "label"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "variableName") (EVar "v")))) (ELit (LString ""))))) (EVar "vars")))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "   not proven: ")) (EApp (EVar "$core.display") (EVar "demands"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EVar "variablesWhy") (EVar "vars")))) (ELit (LString ")\n")))))))))))
 (DFunDef false "notProvenLine" (PWild PWild) (EListLit))
 (DTypeSig false "variablesInto" (TyFun (TyCon "FrozenAuthority") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "FrozenVariable")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "FrozenVariable")))))
 (DFunDef false "variablesInto" ((PCon "FrozenVar" (PVar "v")) (PVar "vars")) (EApp (EApp (EApp (EVar "M.insert") (EFieldAccess (EVar "v") "localId")) (EVar "v")) (EVar "vars")))

@@ -8,7 +8,7 @@
 
 import fs.{makeDirAll, writeFile as writeText, withTempDir}
 import json.{Json(..), asString, get as member, jArray, jObject, render}
-import list.{findIndex, get, sortOn}
+import list.{findIndex, get, sort, sortOn}
 import string.{
   contains, indexOf, join, lines as textLines, replaceOnce, splitOnce, trim
 }
@@ -40,7 +40,10 @@ import tools.agent_symbols.{
   handleOf,
   identifierTokens,
   implementations,
+  kindName,
   leftOver,
+  lineAt,
+  named,
   newSession,
   openSnapshot,
   pathInSnapshot,
@@ -1553,6 +1556,86 @@ test "a handle names one symbol of one snapshot" =
         ),
       ])
 
+-- ── names ───────────────────────────────────────────────────────────────────
+
+test "a declared name is found whole, narrowed by a module, an owner or a kind" = inProject
+  projectFiles
+  (dir =>
+    let snap = openSnapshot (newSession ()) (library ()) "\{dir}/main.mdk"
+    let shownAs s =
+      let owner = match s.syOwner
+        Some o => "\{o}."
+        None => ""
+      "\{kindName s.syKind} \{s.syModule}.\{owner}\{s.syName}"
+    let found name = sort (map shownAs (named snap name))
+    let line name = match named snap name
+      [s] => andThen (definitionSite snap (OfSymbol s)) (lineAt snap)
+      _ => None
+    [
+      (
+        "every declaration of the name",
+        expectEqual ["value alpha.value", "value beta.value"] (found "value"),
+      ),
+      (
+        "by its module",
+        expectEqual ["value beta.value"] (found "beta.value"),
+      ),
+      (
+        "a field by its record",
+        expectEqual ["field beta.Circle.radius"] (found "Circle.radius"),
+      ),
+      (
+        "by module and record",
+        expectEqual ["field beta.Circle.radius"] (found "beta.Circle.radius"),
+      ),
+      (
+        "by kind",
+        expectEqual
+          ["field alpha.Shape.radius", "field beta.Circle.radius"]
+          (found "field radius"),
+      ),
+      ("a kind it does not have", expectEqual [] (found "type radius")),
+      ("a part of a name is no name", expectEqual [] (found "valu")),
+      (
+        "a name of the library when the project has none",
+        expectTrue (match named snap "list.sortOn"
+          [s] => s.syLibrary
+          _ => False),
+      ),
+      (
+        "the line a declaration is on",
+        expectEqual (Some "export onlyAlpha : Int -> Int") (line "onlyAlpha"),
+      ),
+    ])
+
+test "a field's declaration is its own, though another record of its module has the name" = inProject
+  ((
+      "pairs.mdk",
+      "public export data Person = { name : String }\n\npublic export data Town = { name : String, size : Int }\n",
+    )
+    :: projectFiles)
+  (dir =>
+    let snap = openSnapshot (newSession ()) (library ()) "\{dir}/main.mdk"
+    let declared name = match named snap name
+      [s] => map (shown snap) (references snap True (OfSymbol s)).rfSites
+      _ => ["not one declaration"]
+    [
+      (
+        "the first record's",
+        expectEqual
+          ["pairs.mdk: public export data Person = { ^name : String }"]
+          (declared "Person.name"),
+      ),
+      (
+        "the second's",
+        expectEqual
+          [
+            "pairs.mdk: public export data Town = { ^name : String, size : Int }",
+          ]
+          (declared "Town.name"),
+      ),
+    ])
+
 -- ── replies ──────────────────────────────────────────────────────────────────
 
 -- The text and the object of a reply in a session that takes both.  A client may
@@ -1597,6 +1680,10 @@ test "the text and the object of a navigation reply each stand alone" = inProjec
       ("line", JInt line),
       ("symbol", JString name),
     ]
+    let named name = jObject [
+      ("file", JString "\{dir}/main.mdk"),
+      ("name", JString name),
+    ]
     let ask body reply args = forms body (reply session (library ()) args)
     let searched fields =
       ask SearchAnswer searchReply (jObject (("file", JString dir) :: fields))
@@ -1632,7 +1719,7 @@ test "the text and the object of a navigation reply each stand alone" = inProjec
         "references cut short, in a project with a file that does not parse",
         inBoth
           ["broken.mdk"]
-          ["1 reference.", "INCOMPLETE: these are the first 1"]
+          ["1 reference in 1 file", "INCOMPLETE: these are the first 1"]
           ["\"limitReached\":1", "\"locations\""]
           (ask
             ReferencesAnswer
@@ -1648,9 +1735,42 @@ test "the text and the object of a navigation reply each stand alone" = inProjec
         "a field another field may be",
         inBoth
           []
-          ["INCOMPLETE", "may read this one or another"]
-          ["\"possibleFieldUses\""]
+          ["INCOMPLETE", "read a field of this name", "onlyBeta c = c.radius"]
+          ["\"possibleFieldUses\"", "\"possibleUses\""]
           (ask ReferencesAnswer referencesReply (place "beta.mdk" 3 "radius")),
+      ),
+      (
+        "uses by the name of what is declared, each with its line",
+        inBoth
+          ["alpha.mdk", "onlyAlpha n = onlyAlpha (n - 1)"]
+          ["references in", "each at the line:col it starts", "  13:14  "]
+          ["\"text\""]
+          (ask ReferencesAnswer referencesReply (named "onlyAlpha")),
+      ),
+      (
+        "a name of two declarations, and the name of each",
+        inBoth
+          ["alpha.value", "beta.value"]
+          ["AMBIGUOUS: 2 declarations are named `value`"]
+          ["\"ambiguous\":true", "\"address\""]
+          (ask ReferencesAnswer referencesReply (named "value")),
+      ),
+      (
+        "the definition of one of them, with its line",
+        inBoth
+          ["beta.mdk", "export value : Int"]
+          ["Defined at"]
+          ["\"locations\""]
+          (ask DefinitionAnswer definitionReply (named "beta.value")),
+      ),
+      (
+        "a name nothing declares",
+        expectTextContainsAll
+          [
+            "error: medaka_references",
+            "nothing is declared with the name `nowhere`"
+          ]
+          (fst (ask ReferencesAnswer referencesReply (named "nowhere"))),
       ),
       (
         "implementations",

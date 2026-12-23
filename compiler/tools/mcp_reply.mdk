@@ -1,10 +1,11 @@
 -- compiler/tools/mcp_reply.mdk — a tool's answer, and the result it becomes.
 --
--- `structuredContent` entered MCP in revision 2025-06-18. A session that named
--- that revision or a later one gets the JSON document there, with a summary of
--- it as the text block. Any other session gets the document rendered into the
--- text block. A client may show its model only one of the two parts, so each has
--- to stand on its own.
+-- A session that named revision 2025-06-18 or a later one gets the answer as
+-- text: lines a model reads and acts on. A client that is given both a text and
+-- `structuredContent` may show its model the document alone, which is several
+-- times the size, so the document is sent only to a server that was asked for it
+-- (`MEDAKA_MCP_STRUCTURED`). Any other session gets the document rendered into
+-- the text block.
 import json.{Json(..), asObject, asString, jArray, jObject, parse, render}
 import tools.mcp_summary.{
   definitionSummary, diagnosticsSummary, implementationsSummary, outlineSummary,
@@ -38,30 +39,35 @@ public export data ToolReply = ToolReply {
   notices : List (String, Json),
 }
 
-public export data ReplyStyle = JsonText | Structured
+-- `Text` is the answer in lines, `Structured` the same with the JSON document
+-- beside it, `JsonText` the document as the text.
+public export data ReplyStyle = JsonText | Text | Structured
 
 firstStructuredRevision : String
 firstStructuredRevision = "2025-06-18"
 
-{- | How to answer a session whose handshake asked for revision [asked].
+{- | How to answer a session whose handshake asked for revision [asked], in a
+   server that sends the document too when [withDocument].
 
    Revisions are ISO dates, so they compare as text. A client that named none
-   has not said it knows `structuredContent`. -}
+   gets the document as text, as it did before there was a summary. -}
 export
-replyStyle : Option String -> ReplyStyle
-replyStyle (Some revision)
-  | revision >= firstStructuredRevision = Structured
-replyStyle _ = JsonText
+replyStyle : Bool -> Option String -> ReplyStyle
+replyStyle withDocument (Some revision)
+  | revision >= firstStructuredRevision =
+    if withDocument then Structured else Text
+replyStyle _ _ = JsonText
 
 export
 toolResult : ReplyStyle -> ToolReply -> Json
 toolResult style reply =
   let (text, structured) = match style
     JsonText => jsonTextParts reply.body
+    Text => (fst (structuredParts reply.body), None)
     Structured => structuredParts reply.body
   let remarks = match style
     JsonText => []
-    Structured => filterMap (snd >> asString) reply.notices
+    _ => filterMap (snd >> asString) reply.notices
   jObject
     ([
         ("content", jArray (map textBlock (text :: remarks))),

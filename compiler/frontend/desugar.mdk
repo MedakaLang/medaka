@@ -50,6 +50,7 @@ import frontend.ast.{
   qualifiedLocal,
   preludeAlias,
   preludeQualified,
+  guardMissName,
   programIsCore,
   tyConUnresolved,
   dImplUnresolved,
@@ -313,8 +314,11 @@ guardChain onArm quals0 body els = go quals0
     -- spelling a name free in `els` would capture it (`onArm`).
     go ((GBind p e) :: qs)
       | onArm || patHasOr p =
-        eraseMatchAnnots e [Arm p qs body, Arm PWild [] els]
-      | otherwise = eraseMatchAnnots e [Arm p [] (go qs), Arm PWild [] els]
+        eraseMatchAnnots e [Arm p qs body, Arm guardMiss [] els]
+      | otherwise = eraseMatchAnnots e [Arm p [] (go qs), Arm guardMiss [] els]
+
+guardMiss : Pat
+guardMiss = genPVar guardMissName
 
 -- ── Pattern annotations ───────────────────────────────────────────────────
 -- `(p : T)` in a binding position is checked as the expression annotation

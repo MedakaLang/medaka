@@ -1,0 +1,2 @@
+accepted. transform requires only <FileWrite "out/plug-*">
+   no sample run: 'transform' reaches `writeFileMode`, which the sample run does not provide

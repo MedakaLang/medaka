@@ -1,0 +1,21 @@
+-- diff_wasm_modules.sh also runs this file as `core.mdk`: a user module so named is
+-- not the prelude, and its own `map` and the module `map` stay apart from it (#4915).
+import map.{Map}
+
+data Box a = Box a
+
+impl Display (Box a) requires Display a where
+  display (Box x) = "box \{x}"
+
+map : (Int -> Int) -> List Int -> List Int
+map f xs = match xs
+  [] => []
+  x :: rest => f x + 1 :: map f rest
+
+total : Map Int Int -> Int
+total m = sum (Map.values m)
+
+main =
+  println (Box (total (Map.fromList [(1, 2), (2, 5)])))
+  println (debug (map (n => n * 2) [1, 2]))
+  println (debug (filter (n => n > 1) [1, 2]))

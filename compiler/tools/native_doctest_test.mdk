@@ -5,8 +5,13 @@ import test.{expectAll, expectEqual}
 import map as M
 import tools.doctest.{Example(..)}
 import tools.native_doctest.{
-  bindingLines, doctestRendered, exampleBlames, probeBindingName
+  bindingLines,
+  doctestRendered,
+  exampleBlames,
+  probeBindingName,
+  sentinelBase,
 }
+import support.util.{joinNl}
 import tools.probe_backend.{ProbeBackend(..)}
 
 -- A probe of three examples as `probeSource` lays it out: the import, the
@@ -85,6 +90,43 @@ test "an error outside every example's binding blames no example" = expectAll [
     None
     (map M.entries (exampleBlames owners "/tmp/p/dt_a.mdk" "clang: not found")),
 ]
+
+-- The lines a probe prints for example [i]: its sentinel, what it [printed],
+-- its value's sentinel and its [value].
+exampleOutput : Int -> List String -> String -> List String
+exampleOutput i printed value =
+  ["\{sentinelBase}n@@ \{i}"]
+    ++ printed
+    ++ ["\{sentinelBase}n@@ \{i}.value", value]
+
+test "what an example prints is no part of its value" =
+  let examples = [
+    Example "println \"{}\"" (Some "()") 3,
+    Example "f 2" (Some "2") 6,
+  ]
+  let out =
+    exampleOutput 0 ["{}", ""] "\"()\""
+      ++ exampleOutput 1 ["\"9\"", ""] "\"2\""
+      ++ ["\{sentinelBase}n@@ END", ""]
+  expectEqual
+    (Ok [Ok "()", Ok "2"])
+    (doctestRendered NativeProbe "n" examples [Ok [], Ok []] 0 (joinNl out) "")
+
+test "an example that stops while it prints has no value" =
+  let examples = [Example "f 1" (Some "1") 3]
+  expectEqual
+    (Ok [
+      Err
+        "native doctest run ended (probe exit 1) before this example was reported — m.mdk:2:4: boom",
+    ])
+    (doctestRendered
+      NativeProbe
+      "n"
+      examples
+      [Ok []]
+      1
+      "\{sentinelBase}n@@ 0\n\"1\"\n"
+      "m.mdk:2:4: boom\n")
 
 test "a module that fails as it is initialised is told once, at the first example" =
   let examples = [Example "f 1" (Some "1") 3, Example "f 2" (Some "2") 6]

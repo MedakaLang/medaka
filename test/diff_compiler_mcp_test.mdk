@@ -38,23 +38,42 @@ import list.{drop, unsnoc, zipWith}
 corpus : Unit -> <IO> String
 corpus () = "\{medakaRoot ()}/test/mcp_fixtures"
 
+-- Whether a server's results carry `structuredContent`, as a shell statement
+-- run before it: every script says one, so an inherited value decides nothing.
+textForm : String
+textForm = "unset MEDAKA_MCP_STRUCTURED"
+
+structuredForm : String
+structuredForm = "export MEDAKA_MCP_STRUCTURED=1"
+
 -- Positional args: $1 repo root (cwd and MEDAKA_ROOT), $2 binary, $3 stdin
 -- source, $4 MEDAKA_MCP_LOG path ("" = unset); the rest are argv for `mcp`.
+mcpScriptIn : String -> String
+mcpScriptIn form =
+  "\{form}; export MEDAKA_ROOT=\"$1\"; cd \"$1\" || exit 1; bin=\"$2\"; input=\"$3\"; log=\"$4\"; shift 4; if [ -n \"$log\" ]; then MEDAKA_MCP_LOG=\"$log\"; export MEDAKA_MCP_LOG; else unset MEDAKA_MCP_LOG; fi; exec \"$bin\" mcp \"$@\" < \"$input\""
+
 mcpScript : String
-mcpScript =
-  "export MEDAKA_ROOT=\"$1\"; cd \"$1\" || exit 1; bin=\"$2\"; input=\"$3\"; log=\"$4\"; shift 4; if [ -n \"$log\" ]; then MEDAKA_MCP_LOG=\"$log\"; export MEDAKA_MCP_LOG; else unset MEDAKA_MCP_LOG; fi; exec \"$bin\" mcp \"$@\" < \"$input\""
+mcpScript = mcpScriptIn textForm
+
+mcpRunIn : String ->
+  Int ->
+  String ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead> Result String (Int, String, String)
+mcpRunIn form secs input logPath args =
+  boundedVerbSeconds
+    secs
+    "sh"
+    (["-c", mcpScriptIn form, "sh", medakaRoot (), medakaBin (), input, logPath]
+      ++ args)
 
 mcpRun : Int ->
   String ->
   String ->
   List String ->
   <Exec, IO, FileRead> Result String (Int, String, String)
-mcpRun secs input logPath args =
-  boundedVerbSeconds
-    secs
-    "sh"
-    (["-c", mcpScript, "sh", medakaRoot (), medakaBin (), input, logPath]
-      ++ args)
+mcpRun = mcpRunIn textForm
 
 -- #299: --help/-h print usage on stdout and exit 0 without reading the loop.
 usageRow : String -> List String -> <Exec, IO, FileRead> Expectation
@@ -612,10 +631,10 @@ x = 1
             [
               ("exit", expectEqual 0 code),
               (
-                "error envelope",
+                "every report is a call that was done",
                 expectEqual
                   (length paths)
-                  (length (split "\"isError\":true" out) - 1),
+                  (length (split "\"isError\":false" out) - 1),
               ),
               (
                 "ASCII",
@@ -771,8 +790,8 @@ main = 1
         (Some a) :: (Some b) :: (Some c) :: _ => expectEach [
           ("exit", expectEqual 0 code),
           (
-            "error envelopes",
-            expectEqual 2 (length (split "\"isError\":true" out) - 1),
+            "every report is a call that was done",
+            expectEqual 3 (length (split "\"isError\":false" out) - 1),
           ),
           (
             "single diagnostics",
@@ -1121,51 +1140,70 @@ test "mcp repeats symbols and local definition in one session" = withScratchDir
           _ => fail "expected four MCP responses"
       _ => fail "repeat fixture write failed")
 
--- `medaka_fmt` on a listed file that formatting would change is an error
--- carrying the refusal; `check` and an unlisted file are answered as before.
-test "mcp medaka_fmt refuses the rewrite of a byte-pinned file" = withScratchDir
-  (dir =>
-    let pinned = dir ++ "/pinned.mdk"
-    let free = dir ++ "/free.mdk"
-    let request = dir ++ "/fmt.jsonl"
-    let calls = [
-      coordinateCall 1 "medaka_fmt" (coordinateFile pinned),
-      coordinateCall
-        2
-        "medaka_fmt"
-        (jObject [("file", JString pinned), ("check", JBool True)]),
-      coordinateCall 3 "medaka_fmt" (coordinateFile free),
-    ]
-    match mapErr display (makeDirAll (dir ++ "/test"))
-      Err e => fail e
-      Ok () => match (
-        writeOk (dir ++ "/test/pinned_paths.txt") "pinned.mdk\n",
-        writeOk pinned "main=1\n",
-        writeOk free "main=1\n",
-        writeOk request (join "\n" calls ++ "\n"),
-      )
-        (Ok _, Ok _, Ok _, Ok _) => match mcpRun 30 request "" []
-          Err e => fail e
-          Ok (code, out, _) => match split "\n" out
-            refused :: check :: plain :: _ => expectEach [
-              ("exit", expectEqual 0 code),
-              (
-                "pinned file is an error naming the refusal",
-                expectTextContainsAll
-                  ["\"isError\":true", "byte-pinned", "not rewritten"]
-                  refused,
-              ),
-              (
-                "check is a verdict",
-                expectTextContainsAll ["clean\\\":false"] check,
-              ),
-              (
-                "unlisted file returns the text",
-                expectTextContainsAll ["main = 1"] plain,
-              ),
-            ]
-            _ => fail "expected three MCP responses"
-        _ => fail "fmt fixture write failed")
+-- `medaka_fmt` leaves a listed file that formatting would change as it was,
+-- and the result is an error naming why; `check` only reports, and the other
+-- files of the call are formatted all the same.
+pinnedFmtRun : String -> <Exec, IO, FileRead> Expectation
+pinnedFmtRun dir =
+  let pinned = dir ++ "/pinned.mdk"
+  let free = dir ++ "/free.mdk"
+  let request = dir ++ "/fmt.jsonl"
+  let calls = [
+    coordinateCall 1 "medaka_fmt" (coordinateFile pinned),
+    coordinateCall
+      2
+      "medaka_fmt"
+      (jObject [("file", JString pinned), ("check", JBool True)]),
+    coordinateCall
+      3
+      "medaka_fmt"
+      (jObject [("paths", jArray [JString pinned, JString free])]),
+  ]
+  match mapErr display (makeDirAll (dir ++ "/test"))
+    Err e => fail e
+    Ok () => match (
+      writeOk (dir ++ "/test/pinned_paths.txt") "pinned.mdk\n",
+      writeOk pinned "main=1\n",
+      writeOk free "main=1\n",
+      writeOk request (join "\n" calls ++ "\n"),
+    )
+      (Ok _, Ok _, Ok _, Ok _) => match mcpRun 30 request "" []
+        Err e => fail e
+        Ok (code, out, _) => match split "\n" out
+          refused :: checked :: both :: _ => expectEach [
+            ("exit", expectEqual 0 code),
+            (
+              "pinned file is an error naming the refusal",
+              expectTextContainsAll
+                ["\"isError\":true", "byte-pinned", "not rewritten"]
+                refused,
+            ),
+            (
+              "check is a verdict",
+              expectTextContainsAll
+                ["\"isError\":false", "clean\\\":false"]
+                checked,
+            ),
+            (
+              "a list with a pinned file is an error",
+              expectTextContainsAll
+                ["\"isError\":true", "byte-pinned", "changed\\\":true"]
+                both,
+            ),
+            (
+              "the pinned file is byte-identical",
+              expectEqual (Ok "main=1\n") (readFile pinned),
+            ),
+            (
+              "the other file of the list is formatted",
+              expectEqual (Ok "main = 1\n") (readFile free),
+            ),
+          ]
+          _ => fail "expected three MCP responses"
+      _ => fail "fmt fixture write failed"
+
+test "mcp medaka_fmt refuses the rewrite of a byte-pinned file" =
+  withScratchDir pinnedFmtRun
 
 telemetryTranscript : String
 telemetryTranscript =
@@ -1183,7 +1221,7 @@ telemetryCase dir =
     Err e => fail e
     Ok _ => match boundedVerbSeconds 30 "sh" [
       "-c",
-      "MEDAKA_MCP_TRACE=\"$1\" MEDAKA_MCP_TRACE_SESSION=test MEDAKA_MCP_TRACE_CLASS=probe MEDAKA_ROOT=\"$2\" \"$3\" mcp < \"$4\"",
+      "\{textForm}; MEDAKA_MCP_TRACE=\"$1\" MEDAKA_MCP_TRACE_SESSION=test MEDAKA_MCP_TRACE_CLASS=probe MEDAKA_ROOT=\"$2\" \"$3\" mcp < \"$4\"",
       "sh",
       trace,
       medakaRoot (),
@@ -1282,7 +1320,7 @@ traceSafetyScript =
   """
 export MEDAKA_ROOT="$1"
 bin="$2"; input="$3"; dir="$4"; mode="$5"
-unset MEDAKA_MCP_LOG MEDAKA_MCP_TRACE
+unset MEDAKA_MCP_LOG MEDAKA_MCP_TRACE MEDAKA_MCP_STRUCTURED
 output="$dir/stdout-$mode"; trace="$dir/trace-$mode"
 : > "$output"
 case "$mode" in
@@ -1509,8 +1547,13 @@ targetFaultRun dir =
               expectEach [
                 ("exit", expectEqual 0 code),
                 (
-                  "two error results",
-                  expectEqual 2 (length (split "\"isError\":true" out) - 1),
+                  "the check was not done, and the test's report was",
+                  expectEqual
+                    (1, 1)
+                    (
+                      length (split "\"isError\":true" out) - 1,
+                      length (split "\"isError\":false" out) - 1,
+                    ),
                 ),
                 (
                   "check code and range",
@@ -1556,7 +1599,7 @@ test "mcp check and test report an unknown [target] profile as the manifest's lo
 -- it. Positional args: $1 the project, $2 the binary, $3 the request stream.
 projectScript : String
 projectScript =
-  "cd \"$1\" || exit 1; exec env -u MEDAKA_ROOT \"$2\" mcp < \"$3\""
+  "cd \"$1\" || exit 1; exec env -u MEDAKA_ROOT -u MEDAKA_MCP_STRUCTURED \"$2\" mcp < \"$3\""
 
 sortByMain : String
 sortByMain =
@@ -1662,7 +1705,7 @@ f x = x
     Err e => fail e
     Ok _ => match boundedVerbSeconds 60 "sh" [
       "-c",
-      "cd \"$1\" || exit 1; MEDAKA_ROOT=\"$2\" exec \"$3\" mcp < \"$4\"",
+      "\{textForm}; cd \"$1\" || exit 1; MEDAKA_ROOT=\"$2\" exec \"$3\" mcp < \"$4\"",
       "sh",
       home,
       medakaRoot (),
@@ -1719,9 +1762,10 @@ f x = x
 test "mcp inline source: imports resolve over the stdlib alone, whatever the working directory holds" =
   withScratchDir inlineHomeCase
 
--- One `Location` as `medaka_references` prints it, one character wide.
-pathKeyLocation : String -> Int -> Int -> String
-pathKeyLocation uri line col = stringConcat [
+-- One `Location` as `medaka_references` prints it, one character wide, on a
+-- line whose source is [text].
+pathKeyLocation : String -> Int -> Int -> String -> String
+pathKeyLocation uri line col text = stringConcat [
   "{\"uri\":\"",
   uri,
   "\",\"range\":{\"start\":{\"line\":",
@@ -1732,7 +1776,9 @@ pathKeyLocation uri line col = stringConcat [
   intToString line,
   ",\"character\":",
   intToString (col + 1),
-  "}}}",
+  "}},\"text\":\"",
+  text,
+  "\"}",
 ]
 
 pathKeyLocations : List String -> String
@@ -1803,10 +1849,10 @@ pathKeyReply work request = match boundedVerbSeconds 60 "sh" [
     [typeAt, colonRefs, bareRefs, dotRefs] =>
       let aLocations =
         uri => pathKeyLocations [
-          pathKeyLocation uri 1 0,
-          pathKeyLocation uri 2 0,
-          pathKeyLocation uri 5 4,
-          pathKeyLocation uri 5 10,
+          pathKeyLocation uri 1 0 "f : Int -> Int",
+          pathKeyLocation uri 2 0 "f x = x + 1",
+          pathKeyLocation uri 5 4 "g = f 1 + f 2",
+          pathKeyLocation uri 5 10 "g = f 1 + f 2",
         ]
       expectEach [
         ("exit", if code == 0 then pass else fail "exit \{intToString code}"),
@@ -1818,10 +1864,18 @@ pathKeyReply work request = match boundedVerbSeconds 60 "sh" [
           "a colon in the first segment is a directory, not a scheme: references",
           expectEqual
             (pathKeyLocations [
-              pathKeyLocation "file://./proj%3Ax/main.mdk" 0 13,
-              pathKeyLocation "file://./proj%3Ax/main.mdk" 3 29,
-              pathKeyLocation "file://./proj%3Ax/util.mdk" 1 0,
-              pathKeyLocation "file://./proj%3Ax/util.mdk" 2 0,
+              pathKeyLocation
+                "file://./proj%3Ax/main.mdk"
+                0
+                13
+                "import util.{f}",
+              pathKeyLocation
+                "file://./proj%3Ax/main.mdk"
+                3
+                29
+                "main = println (intToString (f 1))",
+              pathKeyLocation "file://./proj%3Ax/util.mdk" 1 0 "f : Int -> Int",
+              pathKeyLocation "file://./proj%3Ax/util.mdk" 2 0 "f x = x + 1",
             ])
             colonRefs,
         ),
@@ -1843,8 +1897,9 @@ test "mcp references and type_at read a relative file as a path, never a scheme"
 -- be `matching` only for the tree the binary was built from: a root whose
 -- sources differ is `stale`, and one with no compiler sources is `unknown`,
 -- which a supervisor may not read as a match.
-identityScript : String
-identityScript = "export MEDAKA_ROOT=\"$1\"; exec \"$2\" mcp < \"$3\""
+identityScript : String -> String
+identityScript form =
+  "\{form}; export MEDAKA_ROOT=\"$1\"; exec \"$2\" mcp < \"$3\""
 
 identityRequest : String
 identityRequest = join "\n" [
@@ -1871,7 +1926,7 @@ statedSources out =
 identityRow : String -> String -> String -> <Exec, IO, FileRead> Expectation
 identityRow input root want = match boundedVerbSeconds 30 "sh" [
   "-c",
-  identityScript,
+  identityScript textForm,
   "sh",
   root,
   medakaBin (),
@@ -1933,7 +1988,7 @@ noticeCase dir =
   let ask =
     input => boundedVerbSeconds 30 "sh" [
       "-c",
-      identityScript,
+      identityScript structuredForm,
       "sh",
       root,
       medakaBin (),
@@ -1990,17 +2045,18 @@ initializeRequest revision = jObject [
 -- A fixture's responses after the one to `initialize`, its first request, when
 -- the stream opens by asking for [revision], or with no handshake.
 reopened : String ->
+  String ->
   Option String ->
   String ->
   <Exec, IO, FileRead> Result String (List String)
-reopened dir revision name = do
+reopened form dir revision name = do
   stream <- readFile "\{corpus ()}/\{name}.jsonl"
   let rest = drop 1 (split "\n" stream)
   let requests = match revision
     Some asked => initializeAsking asked :: rest
     None => rest
   input <- writeOk "\{dir}/\{name}.jsonl" (join "\n" requests)
-  (code, out, err) <- mcpRun 60 input "" []
+  (code, out, err) <- mcpRunIn form 60 input "" []
   let responses = dropLastEmpty (split "\n" out)
   if code /= 0 then
     Err "medaka mcp exited \{code}: \{err}"
@@ -2019,7 +2075,7 @@ textOnlyRow : String ->
   String ->
   <Exec, IO, FileRead> Expectation
 textOnlyRow dir revision name =
-  expectEqual (goldenResponses name) (reopened dir revision name)
+  expectEqual (goldenResponses name) (reopened textForm dir revision name)
 
 test "mcp results: an old revision, or no initialize, gets the text-only form byte for byte" = withScratchDir
   (dir =>
@@ -2078,8 +2134,8 @@ parsedMessage line = match parse line
 -- documents beside them are the ones the text-only form carries.
 test "mcp results: structuredContent holds the text-only form's document" = withScratchDir
   (dir => match (
-    reopened dir (Some "2025-03-26") "structured_results",
-    reopened dir (Some "2025-11-25") "structured_results",
+    reopened textForm dir (Some "2025-03-26") "structured_results",
+    reopened structuredForm dir (Some "2025-11-25") "structured_results",
   )
     (Ok old, Ok new) => expectAll [
       expectEqual (length old) (length new),
@@ -2087,6 +2143,307 @@ test "mcp results: structuredContent holds the text-only form's document" = with
       expectAll (zipWith sameAnswer old new),
     ]
     other => fail (debug other))
+
+textAlone : String -> String -> Expectation
+textAlone plain structured = match (
+  andThen (parsedMessage plain) (get "result"),
+  andThen (parsedMessage structured) (get "result"),
+)
+  (Some alone, Some both) => expectAll [
+    expectEqual None (get "structuredContent" alone),
+    expectEqual (get "content" both) (get "content" alone),
+    expectEqual (get "isError" both) (get "isError" alone),
+  ]
+  _ => fail "a response with no result: \{plain} / \{structured}"
+
+-- `shutdown`, the last request, answers `{}` in both forms.
+test "mcp results: by default 2025-06-18 gets the text alone, the same text" = withScratchDir
+  (dir => match (
+    reopened textForm dir (Some "2025-06-18") "structured_results",
+    reopened structuredForm dir (Some "2025-06-18") "structured_results",
+  )
+    (Ok plain, Ok structured) => match (unsnoc plain, unsnoc structured)
+      (Some (calls, _), Some (both, _)) => expectAll
+        [
+          expectEqual (length both) (length calls),
+          expectAtLeast 10 (length calls),
+          -- An argument or unreadable-file error has no document in either form.
+          expectAtLeast 10 (count (contains "\"structuredContent\"") both),
+          expectAll (zipWith textAlone calls both),
+        ]
+      _ => fail "no responses"
+    other => fail (debug other))
+
+-- The answers to [calls] of one session that asked for 2025-06-18, from a
+-- server whose working directory is [dir].
+sessionAnswers : String ->
+  List (String, Json) ->
+  <Exec, IO, FileRead> Result String (List Json)
+sessionAnswers dir calls = do
+  let requests =
+    initializeAsking "2025-06-18"
+      :: zipWith
+        (id (tool, args) => coordinateCall id tool args)
+        [2..=length calls + 1]
+        calls
+  input <- writeOk "\{dir}/session.jsonl" (unlines requests)
+  (code, out, err) <- boundedVerbSeconds 60 "sh" [
+    "-c",
+    projectScript,
+    "sh",
+    dir,
+    medakaBin (),
+    input,
+  ]
+  let answers = filterMap parsedMessage (lines out)
+  if code /= 0 then
+    Err "medaka mcp exited \{code}: \{err}"
+  else if length answers /= length requests then
+    Err "want \{length requests} answers, got: \{out}"
+  else
+    Ok (drop 1 answers)
+
+answerIsError : Json -> Option Json
+answerIsError message = andThen (get "result" message) (get "isError")
+
+-- What `medaka fmt --write` makes of [source], written to [path] for it.
+formattedByCli : String -> String -> <Exec, IO, FileRead> Result String String
+formattedByCli path source = do
+  _ <- writeOk path source
+  (code, _, err) <- boundedVerbSeconds 60 (medakaBin ()) [
+    "fmt", "--write", path
+  ]
+  if code == 0 then readFile path else Err "medaka fmt exited \{code}: \{err}"
+
+unformattedSource : String
+unformattedSource = "f   x=x+1\nmain = println (f 1)\n"
+
+fmtInPlaceRun : String -> <Exec, IO, FileRead> Expectation
+fmtInPlaceRun dir =
+  let messy = "\{dir}/messy.mdk"
+  let tidy = "\{dir}/tidy.mdk"
+  let fresh = "\{dir}/fresh.mdk"
+  let staged = do
+    _ <- writeOk messy unformattedSource
+    _ <- writeOk fresh unformattedSource
+    _ <- writeOk tidy "g = 1\n"
+    wanted <- formattedByCli "\{dir}/by_cli.mdk" unformattedSource
+    answers <- sessionAnswers dir [
+      (
+        "medaka_fmt",
+        jObject [("file", JString fresh), ("check", JBool True)],
+      ),
+      (
+        "medaka_fmt",
+        jObject [("file", JString fresh), ("edits", JBool True)],
+      ),
+      (
+        "medaka_fmt",
+        jObject [("paths", jArray [JString messy, JString tidy])],
+      ),
+    ]
+    Ok (wanted, answers)
+  match staged
+    Err e => fail e
+    Ok (wanted, [checked, refused, written]) => expectEach [
+      (
+        "check says what is not formatted",
+        expectAll [
+          expectTextContainsAll
+            ["1 file of 1 not formatted. Nothing was written"]
+            (resultText checked),
+          expectEqual (Some (JBool False)) (answerIsError checked),
+        ],
+      ),
+      (
+        "edits is refused",
+        expectAll [
+          expectTextContainsAll
+            ["there is no 'edits' any more"]
+            (resultText refused),
+          expectEqual (Some (JBool True)) (answerIsError refused),
+        ],
+      ),
+      (
+        "paths writes what changes",
+        expectAll [
+          expectTextContainsAll
+            ["Formatted and wrote 1 file of 2; 1 formatted already."]
+            (resultText written),
+          expectEqual (Some (JBool False)) (answerIsError written),
+        ],
+      ),
+      ("the CLI changes it", expectTrue (wanted /= unformattedSource)),
+      ("the written file", expectEqual (Ok wanted) (readFile messy)),
+      ("the formatted file", expectEqual (Ok "g = 1\n") (readFile tidy)),
+      (
+        "check and edits wrote nothing",
+        expectEqual (Ok unformattedSource) (readFile fresh),
+      ),
+    ]
+    Ok _ => fail "expected three answers"
+
+test "mcp medaka_fmt formats files where they are, and check writes nothing" =
+  withScratchDir fmtInPlaceRun
+
+isErrorRun : String -> <Exec, IO, FileRead> Expectation
+isErrorRun dir =
+  let failing = "\{dir}/failing.mdk"
+  let linted = "\{dir}/linted.mdk"
+  let staged = do
+    _ <- writeOk failing "-- > 1 + 1\n-- 3\nx = 1\n"
+    _ <- writeOk linted "f x = not (x == 1)\n"
+    sessionAnswers dir [
+      ("medaka_check", jObject [("source", JString "main = 1 + \"x\"\n")]),
+      ("medaka_check", coordinateFile "\{dir}/absent.mdk"),
+      (
+        "medaka_test",
+        jObject [("file", JString failing), ("engine", JString "eval")],
+      ),
+      (
+        "medaka_lint",
+        jObject [
+          ("paths", jArray [JString linted]),
+          ("deny", JString "rule-not-eq"),
+        ],
+      ),
+    ]
+  match staged
+    Err e => fail e
+    Ok [typeError, absent, failed, finding] => expectEach [
+      (
+        "which calls were not done",
+        expectEqual
+          [
+            Some (JBool False),
+            Some (JBool True),
+            Some (JBool False),
+            Some (JBool False),
+          ]
+          (map answerIsError [typeError, absent, failed, finding]),
+      ),
+      (
+        "the type error is reported",
+        expectTextContainsAll ["T-"] (resultText typeError),
+      ),
+      (
+        "the failed doctest is reported",
+        expectTextContainsAll ["1 + 1"] (resultText failed),
+      ),
+      (
+        "the finding is reported",
+        expectTextContainsAll ["rule-not-eq"] (resultText finding),
+      ),
+    ]
+    Ok _ => fail "expected four answers"
+
+test "mcp isError marks a call that could not be done, not what it found" =
+  withScratchDir isErrorRun
+
+instructionsOf : String -> Option String
+instructionsOf line = do
+  message <- parsedMessage line
+  result <- get "result" message
+  value <- get "instructions" result
+  asString value
+
+instructionsRun : String -> <Exec, IO, FileRead> Expectation
+instructionsRun dir =
+  let request = "\{dir}/init.jsonl"
+  match writeOk request (initializeAsking "2025-06-18" ++ "\n")
+    Err e => fail e
+    Ok input => match mcpRun 30 input "" []
+      Err e => fail e
+      Ok (_, out, _) => match dropLastEmpty (split "\n" out)
+        [line] => match instructionsOf line
+          None => fail "no instructions: \{line}"
+          Some said => expectAll [
+            expectTrue (stringLength said > 0),
+            expectTrue (stringLength said <= 4096),
+            expectTextContainsAll ["medaka_check", "medaka_rename"] said,
+          ]
+        _ => fail "expected one answer: \{out}"
+
+test "mcp initialize carries instructions a client will not cut off" =
+  withScratchDir instructionsRun
+
+byNameLib : String
+byNameLib =
+  """export greet : String -> String
+greet who = "hi " ++ who
+
+public export data Person = { name : String }
+
+public export data Town = { name : String, size : Int }
+"""
+
+byNameMain : String
+byNameMain =
+  """import lib.{greet, Person(..), Town(..)}
+
+main : <IO> Unit
+main = println (greet "x")
+"""
+
+named : String -> (String, Json)
+named name = ("medaka_references", jObject [("name", JString name)])
+
+byNameRun : String -> <Exec, IO, FileRead> Expectation
+byNameRun dir =
+  let staged = do
+    _ <- writeOk "\{dir}/medaka.toml" "[project]\nname = \"p\"\n"
+    _ <- writeOk "\{dir}/lib.mdk" byNameLib
+    _ <- writeOk "\{dir}/main.mdk" byNameMain
+    sessionAnswers dir [
+      named "greet",
+      named "name",
+      named "lib.Person.name",
+      named "nothingHere",
+    ]
+  match staged
+    Err e => fail e
+    Ok [greet, shared, narrowed, unknown] => expectEach [
+      (
+        "each use with its source line",
+        expectTextContainsAll
+          [
+            "4 references in 2 files, each at the line:col it starts.",
+            "  1:0  greet who = \"hi \" ++ who",
+            "  3:16  main = println (greet \"x\")",
+          ]
+          (resultText greet),
+      ),
+      (
+        "a shared name offers each of its declarations",
+        expectTextContainsAll
+          [
+            "AMBIGUOUS: 2 declarations", "`name`: lib.Person.name",
+            "`name`: lib.Town.name"
+          ]
+          (resultText shared),
+      ),
+      (
+        "an offered name is not ambiguous",
+        expectAll [
+          expectFalse (contains "AMBIGUOUS" (resultText narrowed)),
+          expectTextContainsAll
+            ["each at the line:col it starts."]
+            (resultText narrowed),
+        ],
+      ),
+      (
+        "an unknown name is an error",
+        expectAll [
+          expectEqual (Some (JBool True)) (answerIsError unknown),
+          expectTextContainsAll
+            ["nothing is declared with the name `nothingHere`"]
+            (resultText unknown),
+        ],
+      ),
+    ]
+    Ok _ => fail "expected four answers"
+
+test "mcp medaka_references takes a declared name" = withScratchDir byNameRun
 
 -- One session over five calls. The files under test end the interpreter or read
 -- standard input, so each later answer shows the server and its request stream
@@ -2150,7 +2507,7 @@ isolatedTestRun dir =
               expectTextContainsAll ["\"ok\":true", "\"engine\":\"eval\""] fifth,
             ),
             (
-              "isError",
+              "an abort gives no verdict, so it is an error",
               expectEqual
                 [Some False, Some False, Some True, Some True, Some False]
                 (map isErrorOf (dropLastEmpty (split "\n" out))),

@@ -25,19 +25,19 @@ import types.typecheck.{checkModulesEntryFullReportK, entrySplit, tcCode}
 prelude : String
 prelude =
   """
-  interface Num a where
+  export interface Num a where
     fromInt : Int -> a
   impl Num Int where
     fromInt n = n
-  interface Eq a where
+  export interface Eq a where
     eq : a -> a -> Bool
-  interface Ord a requires Eq a where
+  export interface Ord a requires Eq a where
     lt : a -> a -> Bool
   impl Eq Int where
     eq _ _ = True
   impl Ord Int where
     lt _ _ = True
-  interface Semigroup a where
+  export interface Semigroup a where
     append : a -> a -> a
   impl Semigroup String where
     append a _ = a

@@ -1,10 +1,11 @@
--- compiler/tools/mcp_edits.mdk — the MCP tools that propose a change: medaka_preview_edit
+-- compiler/tools/mcp_edits.mdk — the MCP tools that change sources: medaka_preview_edit
 -- and medaka_rename.  Their schemas, the decoding of their arguments, and their answers.
 --
--- Neither writes.  An answer is the edits, each file's with the digest of the text it was
--- computed from, and what they do to the diagnostics of the files that depend on them.
--- A project that changed while the call ran gets a refusal, not an answer about sources
--- that are gone.
+-- A preview writes nothing.  A rename writes its edits once they are checked, unless it
+-- is asked for a dry run.  An answer says what the edits do to the diagnostics of the
+-- files that depend on them, and the edits themselves where they were not written, each
+-- file's with the digest of the text it was computed from.  A project that changed while
+-- the call ran gets a refusal, not an answer about sources that are gone.
 
 import driver.diagnostics.{cjFileEntry, diagIsError}
 import frontend.ast.{Loc(..)}
@@ -23,9 +24,11 @@ import tools.declaration_edits.{Action(..), declarationEdit}
 import tools.diagnostic_delta.{
   Delta(..), Finding(..), Matching(..), Unclear(..)
 }
+import tools.field_uses.{FieldCheck(..)}
 import tools.lsp_positions.{jRangeOfLoc, lspPositionToOffset}
 import tools.mcp_navigation.{
-  documentUri, intField, location, placeProperties, targetOfCall, textField
+  boolField, documentUri, intField, location, placeProperties, targetOfCall,
+  textField
 }
 import tools.mcp_reply.{ReplyBody(..), ToolReply(..)}
 import tools.mcp_schema.{objectSchema, property}
@@ -108,12 +111,16 @@ previewSchema =
 export
 renameDescription : String
 renameDescription =
-  "The edits that rename a value, type, constructor, field, interface, method, effect or local in the whole project, by binder. The result is checked: it refuses, and says where, if a use would change its meaning or an error would appear. Writes nothing: apply each file's edits yourself if the file still has their `digest`. `mentions` in comments and strings stay as they are."
+  "Rename a value, type, constructor, field, interface, method, effect or local in the whole project, by binder, and write the files. Use it instead of sed: it is right under shadowing and equal names, and it is checked first. It refuses, writes nothing and says where, if a use would change its meaning or an error would appear. The word in comments and strings stays, and is listed."
 
 export
 renameSchema : Json
 renameSchema = objectSchema (placeProperties
-  ++ [property "newName" "string" "The new name.", limitProperty]) [
+  ++ [
+    property "newName" "string" "The new name.",
+    property "dryRun" "boolean" "Write nothing and return the edits instead.",
+    limitProperty,
+  ]) [
   "newName",
 ]
 
@@ -208,13 +215,15 @@ notSearched : Snapshot -> String
 notSearched snap =
   "An exported name changes. Only the project at \{snapshotRoot snap} was searched: not projects outside it that depend on it, and not directories whose name starts with `.`"
 
--- [isExported] says that a name other projects can import changes.
+-- [isExported] says that a name other projects can import changes.  The diagnostics the
+-- change leaves as they were are counted, and listed too when [listsKept].
 deltaReport : Snapshot ->
   List FileEdit ->
   ChangeCheck ->
   Bool ->
+  Bool ->
   <IO> DeltaReport
-deltaReport snap edits check isExported =
+deltaReport snap edits check isExported listsKept =
   let textBefore path = optionOr "" (sourceText snap path)
   let textAfter path = match find (e => e.fePath == path) edits
     Some e => e.feAfter
@@ -292,12 +301,15 @@ deltaReport snap edits check isExported =
                 b
               ++ section "After" a)
           unclear
-        ++ section
-          (if length kept > mostKept then
-            "Unchanged, the first \{intToString mostKept}"
-          else
-            "Unchanged")
-          keptFiles,
+        ++ (if listsKept then
+          section
+            (if length kept > mostKept then
+              "Unchanged, the first \{intToString mostKept}"
+            else
+              "Unchanged")
+            keptFiles
+        else
+          []),
   }
 
 names : List String -> Json
@@ -417,7 +429,8 @@ previewReply session toolchain args =
           maByMessage = True,
         }
         let check = checkChange toolchain snap (limitOf args) matching [edit]
-        let report = deltaReport snap [edit] check (changesExport snap edit)
+        let report =
+          deltaReport snap [edit] check (changesExport snap edit) True
         if not (isCurrent toolchain.tcStdlibDir snap) then
           filesChanged
         else
@@ -621,26 +634,95 @@ renameReply session toolchain args =
     (None, _) =>
       argumentError "medaka_rename: missing argument — give 'newName'"
     (_, Err why) => argumentError why
-    (Some new, Ok (snap, target)) => match planRename stdlibDir snap target new
-      Err r =>
-        refused r.rfCode r.rfWhy (map (location snap documentUri) r.rfPlaces) []
-      Ok plan => renamed toolchain snap (limitOf args) plan
+    (Some new, Ok (snap, target)) =>
+      let check = renameCheck toolchain snap (limitOf args) (Ref None)
+      match planRename (fieldCheck << check) stdlibDir snap target new
+        Err r =>
+          refused
+            r.rfCode
+            r.rfWhy
+            (map (location snap documentUri) r.rfPlaces)
+            []
+        Ok plan =>
+          renamed
+            toolchain.tcStdlibDir
+            snap
+            (boolField "dryRun" False args)
+            plan
+            (check plan.rnEdits)
 
-renamed : Toolchain -> Snapshot -> Int -> Rename -> <IO> ToolReply
-renamed toolchain snap limit plan =
-  let edits = plan.rnEdits
-  let check =
-    checkChange
-      toolchain
-      snap
-      limit
-      Matching { maMove = movesOf renamedLocs edits, maByMessage = False }
-      edits
+-- The check of a rename's edits.  A rename of a field asks for the check of several
+-- sets of edits, and the answer needs that of the last, which [last] keeps.
+renameCheck : Toolchain ->
+  Snapshot ->
+  Int ->
+  Ref (Option (List (String, String), ChangeCheck)) ->
+  List FileEdit ->
+  <IO> ChangeCheck
+renameCheck toolchain snap limit last edits =
+  let texts = map (e => (e.fePath, e.feAfter)) edits
+  match !last
+    Some (held, check) if held == texts => check
+    _ =>
+      let check =
+        checkChange
+          toolchain
+          snap
+          limit
+          Matching { maMove = movesOf renamedLocs edits, maByMessage = False }
+          edits
+      last := Some (texts, check)
+      check
+
+errorsAmong : List Finding -> List Finding
+errorsAmong = filter (f => diagIsError f.fdDiag)
+
+-- What a check says to the question of which uses read a renamed field.  Its errors
+-- tell only when they are all the rename's.  A file whose names do not resolve has no
+-- types checked, which is one round's state while the check has errors, and a file
+-- that went unread when it has none.
+fieldCheck : ChangeCheck -> FieldCheck
+fieldCheck check =
+  let delta = check.ccDelta
+  let before =
+    errorsAmong
+      (map fst delta.dlKept
+        ++ delta.dlGone
+        ++ check.ccUnknown
+        ++ flatMap (u => u.ucBefore) delta.dlUnclear)
   let errors =
-    filter
-      (f => diagIsError f.fdDiag)
+    errorsAmong (delta.dlNew ++ flatMap (u => u.ucAfter) delta.dlUnclear)
+  let untyped =
+    if isEmpty errors then check.ccUntypedBefore ++ check.ccUntypedAfter else []
+  let whyNot =
+    if isEmpty before then
+      None
+    else
+      Some
+        "the project has \{counted (length before) "error"} now, so the errors of a check would not tell: correct them and call again"
+  FieldCheck {
+    fcErrors = errors,
+    fcWhyNot = whyNot,
+    fcUnread = check.ccUnchecked ++ untyped,
+  }
+
+-- Writes each file's new text.  The files a failure names are as they were, and the
+-- others are renamed, which is said, since a project half renamed does not check.
+written : List FileEdit -> <IO> List (String, String)
+written edits =
+  filterMap
+    (e => match writeFile e.fePath e.feAfter
+      Ok _ => None
+      Err why => Some (e.fePath, hostTextAt e.fePath why))
+    edits
+
+renamed : String -> Snapshot -> Bool -> Rename -> ChangeCheck -> <IO> ToolReply
+renamed stdlibDir snap dryRun plan check =
+  let edits = plan.rnEdits
+  let errors =
+    errorsAmong
       (check.ccDelta.dlNew ++ flatMap (u => u.ucAfter) check.ccDelta.dlUnclear)
-  if not (isCurrent toolchain.tcStdlibDir snap) then
+  if not (isCurrent stdlibDir snap) then
     filesChanged
   else if not (isEmpty errors) then
     let textAfter path = match find (e => e.fePath == path) edits
@@ -652,31 +734,65 @@ renamed toolchain snap limit plan =
       []
       [("new", findingFiles textAfter errors)]
   else
-    let report = deltaReport snap edits check plan.rnExported
+    let report = deltaReport snap edits check plan.rnExported dryRun
     let files = map fileEditJson edits
     let mentions = map (location snap documentUri) plan.rnMentions
+    let failures = if dryRun then [] else written edits
     let doc =
       jObject
         (("renamed", JString plan.rnNames)
           :: ("newName", JString plan.rnNew)
+          :: ("written", JBool (not dryRun && isEmpty failures))
           :: ("files", jArray files)
+          :: ("keptUses", JInt (length plan.rnKept))
           :: ("mentionCount", JInt (length mentions))
           :: ("mentions", jArray (take mostNames mentions))
           :: report.drFields)
     let total = sum (map (e => length e.feEdits) edits)
     let said = match mentions
       [] => []
-      _ => [
-        "\{counted (length mentions) "comment or string place"} with `\{plan.rnOld}` stay as they are (a doctest among them would fail): \{join ", " (map locationText (take mostNames mentions))}.",
+      _ =>
+        "`\{plan.rnOld}` stays as it is in \{counted (length mentions) "comment or string place"} (a doctest among them would fail):"
+          :: map (m => "  \{mentionText m}") (take mostNames mentions)
+    let kept = match plan.rnKept
+      [] => []
+      uses => [
+        "\{counted (length uses) "other use"} of a field `\{plan.rnOld}` read another record or a `Ref`, as the check of each found, and keep the name.",
       ]
-    let lines =
-      "Renames \{plan.rnNames} to `\{plan.rnNew}`: \{counted total "edit"} in \{counted (length edits) "file"}. Every use still means what it meant."
-        :: report.drLines
-          ++ said
-          ++ ["Nothing was written. To make the change, apply all of:"]
-          ++ flatMap fileEditLines files
+    let size = "\{counted total "edit"} in \{counted (length edits) "file"}"
+    let subject = "\{plan.rnNames} to `\{plan.rnNew}`"
+    let lines = match failures
+      _ if dryRun =>
+        "Would rename \{subject}: \{size}. Every use still means what it meant."
+          :: report.drLines
+            ++ kept
+            ++ said
+            ++ [
+              "Nothing was written (`dryRun`). To make the change, apply all of:",
+            ]
+            ++ flatMap fileEditLines files
+      [] =>
+        "Renamed \{subject}: \{size}, written. Every use still means what it meant."
+          :: report.drLines
+            ++ kept
+            ++ said
+            ++ ("Files written:" :: map editedLine edits)
+      _ =>
+        "RENAMED IN PART: \{subject}. \{counted (length failures) "file"} of \{intToString (length edits)} could not be written and are as they were; the others are renamed, so the project does not check until these are done:"
+          :: map ((path, why) => "  \{path}: \{why}") failures
+            ++ ["The edits of every file:"]
+            ++ flatMap fileEditLines files
     ToolReply {
       body = Worded (join "\n" lines) doc,
-      isError = False,
+      isError = not (isEmpty failures),
       notices = [],
     }
+
+-- A mention with the line it is on.
+mentionText : Json -> String
+mentionText place = match andThen (get "text" place) asString
+  Some text => "\{locationText place}  \{text}"
+  None => locationText place
+
+editedLine : FileEdit -> String
+editedLine e = "  \{e.fePath} (\{intToString (length e.feEdits)})"

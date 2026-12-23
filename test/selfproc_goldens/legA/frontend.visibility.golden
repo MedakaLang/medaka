@@ -19,6 +19,7 @@ carriedTypeCtorsFrom : ModuleExports -> List String -> List String -> List (Stri
 carriedValueOriginsFrom : ModuleExports -> List (String, String) -> List (String, ValueDecl)
 carriedValuesFrom : ModuleExports -> List (String, String) -> List String
 coreExports : List Decl -> ModuleExports
+coreImportSurface : List Decl -> ModuleExports
 coreValueRows : List (String, List String) -> List String -> List (String, ValueDecl)
 ctorEntry : Loc -> String -> ExpandedMember
 ctorNames : List Decl -> List String
@@ -65,6 +66,7 @@ nsCtorOrigins : ExpNs (String, String)
 nsCtors : ExpNs String
 nsEffectOrigins : ExpNs (String, String)
 nsEffects : ExpNs String
+nsExterns : ExpNs String
 nsFieldOwners : ExpNs (String, String)
 nsIfaceMethods : ExpNs (String, List String)
 nsIfaceOrigins : ExpNs (String, String)

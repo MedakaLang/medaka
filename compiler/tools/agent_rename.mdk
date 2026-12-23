@@ -14,6 +14,7 @@
 --
 -- An alias keeps its name: after `import m.{old as f}`, uses of `f` are not touched.
 
+import driver.diagnostic_value.{Diag(..)}
 import frontend.ast.{Loc(..)}
 import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
 import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
@@ -59,6 +60,8 @@ import tools.agent_symbols.{
   unaccounted,
   withTexts,
 }
+import tools.field_uses.{FieldCheck(..), renamedAmong, settle, undecidedAll}
+import tools.diagnostic_delta.{Finding(..)}
 import tools.packed_index.{
   TokenRow(..), allLooseUses, looseUsesNamed, packedTexts, tokenRowsIn
 }
@@ -76,7 +79,8 @@ public export data Refusal = Refusal {
 
 -- [rnNames] says what is renamed.  [rnMentions] are the places where a comment or a
 -- string holds the old name; they are not edited.  [rnExported] says other projects can
--- import what is renamed.
+-- import what is renamed.  [rnKept] are the uses of a field of the old name that read
+-- another record, as a check found, and keep it.
 public export data Rename = Rename {
   rnNames : String,
   rnOld : String,
@@ -84,6 +88,7 @@ public export data Rename = Rename {
   rnEdits : List FileEdit,
   rnMentions : List Site,
   rnExported : Bool,
+  rnKept : List Site,
 }
 
 refuse : String -> String -> List Site -> Result Refusal a
@@ -91,14 +96,16 @@ refuse code why places =
   Err Refusal { rfCode = code, rfWhy = why, rfPlaces = places }
 
 -- The rename of [target] to [new] over the project of [snap], whose standard library is
--- at [stdlibDir].
+-- at [stdlibDir].  [check] is the compiler's word on the project with edits made, which
+-- decides the uses of a field that the index cannot (`tools.field_uses`).
 export
-planRename : String ->
+planRename : (List FileEdit -> <IO> FieldCheck) ->
+  String ->
   Snapshot ->
   Target ->
   String ->
   <IO> Result Refusal Rename
-planRename stdlibDir snap target new =
+planRename check stdlibDir snap target new =
   let targets = withTwin snap target
   let old = nameOf target
   do
@@ -109,9 +116,14 @@ planRename stdlibDir snap target new =
     checkManifests snap targets [old, new]
     checkClash snap targets new
     checkAliases snap targets new
-    checkFields snap targets new
-    edits <- editsOf snap targets old new
-    verified stdlibDir snap targets old new edits
+    undecided <- checkFields snap targets new
+    read <- match undecided
+      [] => Ok []
+      _ => decided check (editsOf snap targets old new) (old, new) undecided
+    edits <- editsOf snap targets old new read
+    let byUse = not (isEmpty undecided) || sharesKey snap targets
+    verified stdlibDir snap targets (old, new) byUse edits
+    let renamed = placesOf read
     Ok Rename {
       rnNames = join " and " (map targetText targets),
       rnOld = old,
@@ -119,7 +131,104 @@ planRename stdlibDir snap target new =
       rnEdits = edits,
       rnMentions = mentionsOf snap targets old,
       rnExported = any (s => s.syPublic) (symbolsAmong targets),
+      rnKept = filter (s => isNone (hmGet (siteText s) renamed)) undecided,
     }
+
+placesOf : List Site -> HashMap String Unit
+placesOf sites =
+  let table = hmNew ()
+  each (s => hmSet (siteText s) () table) sites
+  table
+
+-- Whether a renamed field has the key of a field that is not renamed: two records of
+-- one module with a field of the name.
+sharesKey : Snapshot -> List Target -> Bool
+sharesKey snap targets =
+  let fields = filter (s => s.syKind == KindField) (symbolsAmong targets)
+  let isRenamed t = any (s => s.syOrdinal == t.syOrdinal) fields
+  not (isEmpty fields)
+    && any
+      (t =>
+        t.syKind == KindField
+          && not (isRenamed t)
+          && any (s => s.syKey == t.syKey) fields)
+      (allSymbols snap)
+
+siteText : Site -> String
+siteText (Site path loc) = "\{path}\t\{startKey loc}"
+
+-- How many checks may decide the uses of one field.  Each turns the uses the last
+-- one's errors were at: one for the names that do not resolve, which hide the types of
+-- their file, one for the types, and one more for each use turned on a guess.
+fieldRounds : Int
+fieldRounds = 8
+
+-- The uses among [undecided] that read the renamed field: those that are errors until
+-- they have the new name.  [editsWith] are the rename's edits with a set of them made.
+decided : (List FileEdit -> <IO> FieldCheck) ->
+  (List Site -> Result Refusal (List FileEdit)) ->
+  (String, String) ->
+  List Site ->
+  <IO> Result Refusal (List Site)
+decided check editsWith (old, new) undecided = go 1
+  where
+    choices = undecidedAll undecided
+    undecidable why places =
+      refuse
+        "undecidedField"
+        "some uses of a field `\{old}` may read another record's field of that name or a `Ref`, where the type before the `.` decides, and \{why}"
+        places
+    go round =
+      let read = renamedAmong choices undecided
+      match editsWith read
+        Err refusal => Err refusal
+        Ok edits =>
+          let found = check edits
+          let places =
+            filterMap
+              (f => match f.fdDiag
+                Diag _ _ _ (Some loc) _ _ => Some (Site f.fdFile loc)
+                _ => None)
+              found.fcErrors
+          let first = match found.fcErrors
+            (Finding { fdDiag = (Diag _ _ message _ _ _) }) :: _ => message
+            [] => ""
+          let unread = hmNew ()
+          each (path => hmSet path () unread) found.fcUnread
+          let unseen =
+            filter ((Site path _) => isSome (hmGet path unread)) undecided
+          match found.fcWhyNot
+            Some why => undecidable why undecided
+            None if not (isEmpty unseen) =>
+              undecidable
+                "\{intToString (length unseen)} of them are in files that a check of the rename did not read: a higher `limit` checks more"
+                unseen
+            None if isEmpty found.fcErrors => Ok read
+            None if round >= fieldRounds =>
+              undecidable
+                "\{intToString fieldRounds} checks of the project did not settle which. The last has these errors, at places in the text as renamed so far, of which the first is: \{first}"
+                places
+            None if settle
+                old
+                new
+                (startAfter edits)
+                undecided
+                choices
+                found.fcErrors
+              == 0 =>
+              undecidable
+                "a check with the declaration renamed has errors that are at none of them. They are at these places in the text as renamed so far, and the first is: \{first}"
+                places
+            None => go (round + 1)
+
+-- Where a use starts once [edits] are made.  A rename moves nothing to another line.
+startAfter : List FileEdit -> Site -> (Int, Int)
+startAfter edits =
+  let rows = hmNew ()
+  each (e => hmSet e.fePath (linesOf e) rows) edits
+  (Site path (Loc _ line col _ _)) => match hmGet path rows
+    Some moved => (line, colAfter moved line col)
+    None => (line, col)
 
 -- ── what is renamed ──────────────────────────────────────────────────────────
 
@@ -441,12 +550,14 @@ textAfter snap (Site path (Loc _ line _ _ end)) = do
   Some (stringSlice end (stringLength row) row)
 
 -- A field is chosen by its record's type.  Where a file can reach two fields of one
--- name, the index cannot say which one a use reads.  The one field of the language, the
--- `.value` of a `Ref`, is reached everywhere.
-checkFields : Snapshot -> List Target -> String -> Result Refusal Unit
+-- name, the index cannot say which one a use reads, and those uses are the result: a
+-- check decides them.  The one field of the language, the `.value` of a `Ref`, is
+-- reached everywhere.  A new name that a reached record has already is refused, since
+-- then a use with the wrong name of the two need not be an error.
+checkFields : Snapshot -> List Target -> String -> Result Refusal (List Site)
 checkFields snap targets new =
   match filter (s => s.syKind == KindField) (symbolsAmong targets)
-    [] => Ok ()
+    [] => Ok []
     s :: _ =>
       let others name =
         filter
@@ -457,30 +568,14 @@ checkFields snap targets new =
             (allSymbols snap)
           |> reachedWith snap s
       let sites = filterMap (siteOf snap)
-      let same = filter (t => t.syModule == s.syModule) (others s.syName)
       let found = references snap False (OfSymbol s)
-      if not (isEmpty same) then
-        refuse
-          "undecidedField"
-          "`\{s.syModule}` declares another field `\{s.syName}`, and the record's type decides which one a use reads"
-          (sites same)
-      else if not (isEmpty found.rfPossible) then
-        let rival =
-          if s.syName == refField then
-            "read the field of a record or the `.\{refField}` of a `Ref`"
-          else
-            "are in files that reach another field of that name"
-        refuse
-          "undecidedField"
-          "some uses of a field `\{s.syName}` \{rival}, and the type before the `.` decides which"
-          (sites (others s.syName) ++ found.rfPossible)
-      else if new == refField then
+      if new == refField then
         refuse
           "undecidedField"
           "`.\{refField}` also reads a `Ref`, so a use of the renamed field would mean that one wherever the record's type is not written"
           (filter (followsDot snap) found.rfSites)
       else match others new
-        [] => Ok ()
+        [] => Ok found.rfPossible
         ts =>
           refuse
             "undecidedField"
@@ -489,19 +584,21 @@ checkFields snap targets new =
 
 -- ── edits ────────────────────────────────────────────────────────────────────
 
+-- [read] are the uses a check decided: they are edited with those the index knows.
 editsOf : Snapshot ->
   List Target ->
   String ->
   String ->
+  List Site ->
   Result Refusal (List FileEdit)
-editsOf snap targets old new =
+editsOf snap targets old new read =
   let found = map (references snap True) targets
   let unplaced = flatMap (r => r.rfUnplaced) found
   let byFile = hmNew ()
   each
     ((site@(Site path _)) =>
       hmSet path (site :: optionOr [] (hmGet path byFile)) byFile)
-    (flatMap (r => r.rfSites ++ r.rfImports) found)
+    (flatMap (r => r.rfSites ++ r.rfImports) found ++ read)
   let isField = any (t => kindOf t == Some KindField) targets
   if not (isEmpty unplaced) then
     refuse
@@ -582,20 +679,37 @@ data Occurrence = Occurrence Loc String
 
 -- What the edits do to the index: [reNames] is each renamed key's new one, [reOwners]
 -- the modules whose renamed type or interface owns members, [reFiles] the edited files.
+-- [reByUse] says a field of the old name is renamed use by use: an edited file may
+-- keep some, those at no place of [reEdited], and of the fields declared with one key,
+-- two records' of one module, only those of [reTargets] are renamed.
 data Renaming = Renaming {
   reNames : HashMap String String,
   reOld : String,
   reNew : String,
   reIsField : Bool,
+  reByUse : Bool,
+  reEdited : HashMap String Unit,
+  reTargets : HashMap Int Unit,
   reOwners : HashMap String Unit,
   reFiles : HashMap String FileEdit,
 }
 
-renamingOf : List Target -> String -> String -> List FileEdit -> Renaming
-renamingOf targets old new edits =
+renamingOf : List Target ->
+  (String, String) ->
+  Bool ->
+  List FileEdit ->
+  Renaming
+renamingOf targets (old, new) byUse edits =
   let names = hmNew ()
   let owners = hmNew ()
   let files = hmNew ()
+  let edited = hmNew ()
+  let ordinals = hmNew ()
+  each (s => hmSet s.syOrdinal () ordinals) (symbolsAmong targets)
+  each
+    (e =>
+      each (t => hmSet (siteText (Site e.fePath t.teAt)) () edited) e.feEdits)
+    edits
   each (t => hmSet (keyOf t) (renamedKey new (keyOf t)) names) targets
   each
     (s =>
@@ -608,6 +722,9 @@ renamingOf targets old new edits =
     reOld = old,
     reNew = new,
     reIsField = any (t => kindOf t == Some KindField) targets,
+    reByUse = byUse,
+    reEdited = edited,
+    reTargets = ordinals,
     reOwners = owners,
     reFiles = files,
   }
@@ -618,30 +735,46 @@ renamedKey new key = match split "\t" key
   _ => key
 
 -- A field's uses are filed under its name in the module they are in, so there the name
--- decides, in the files that are edited.
-keyAfter : Renaming -> String -> String -> String
-keyAfter r path key = match hmGet key r.reNames
-  Some renamed => renamed
-  None =>
-    if r.reIsField
-      && isSome (hmGet path r.reFiles)
-      && endsWith "\t\{nsField}\t\{r.reOld}" key then
-      renamedKey r.reNew key
-    else
-      key
+-- decides, in the files that are edited: of every use, or by use of the one at [at].
+keyAfter : Renaming -> String -> Option Loc -> String -> String
+keyAfter r path at key =
+  let isOldField = r.reIsField && endsWith "\t\{nsField}\t\{r.reOld}" key
+  let isEdited = match at
+    Some loc => isSome (hmGet (siteText (Site path loc)) r.reEdited)
+    None => False
+  if r.reByUse && isOldField then
+    filed r (if isEdited then renamedKey r.reNew key else key)
+  else match hmGet key r.reNames
+    Some renamed => renamed
+    None =>
+      if isOldField && isSome (hmGet path r.reFiles) then
+        renamedKey r.reNew key
+      else
+        key
+
+-- A use of a field is filed in its module when the module declares a field of the name,
+-- and with the names that have no declaration otherwise.  A rename by use can leave a
+-- module with uses of a name it no longer declares, or bring it uses of one it never
+-- did, so there the two names are compared as filed the second way.
+filed : Renaming -> String -> String
+filed r key = match split "\t" key
+  [_, ns, name] if r.reByUse
+    && ns == nsField
+    && (name == r.reOld || name == r.reNew) => "?ext\t\{ns}\t\{name}"
+  _ => key
 
 verified : String ->
   Snapshot ->
   List Target ->
-  String ->
-  String ->
+  (String, String) ->
+  Bool ->
   List FileEdit ->
   <IO> Result Refusal Unit
-verified stdlibDir snap targets old new edits =
+verified stdlibDir snap targets names byUse edits =
   let texts = hmNew ()
   each (e => hmSet e.fePath e.feAfter texts) edits
   let after = withTexts stdlibDir texts snap
-  let r = renamingOf targets old new edits
+  let r = renamingOf targets names byUse edits
   let before = (coverageOf snap).cvUnparsed
   let broken =
     filter (path => not (any (== path) before)) (coverageOf after).cvUnparsed
@@ -781,22 +914,29 @@ sameRows : (Snapshot, Snapshot) ->
   List Occurrence ->
   Result Refusal Unit
 sameRows (snap, after) r path rows before now =
-  let held = byPlace (map ((Occurrence loc key) => (spanKey loc, key)) now)
+  let held =
+    byPlace (map ((Occurrence loc key) => (spanKey loc, filed r key)) now)
   let labels =
     byPlace
       (map
-        ((loc, u) => (spanKey loc, keyAfter r path u.luKey))
+        ((loc, u) => (spanKey loc, filed r (keyAfter r path u.luAt u.luKey)))
         (labelsOf snap r path rows))
   let moved =
     map
-      ((Occurrence loc key) =>
-        (loc, spanKey (placeAfter r rows loc), key, keyAfter r path key))
+      ((Occurrence loc key) => (
+        loc,
+        spanKey (placeAfter r rows loc),
+        key,
+        filed r (keyAfter r path (Some loc) key),
+      ))
       before
   let wanted = byPlace (map ((_, at, _, key) => (at, key)) moved)
   let has table at key = any (== key) (optionOr [] (hmGet at table))
   let lost = find ((_, at, _, key) => not (has held at key)) moved
   let isNewcomer (Occurrence loc key) =
-    not (has wanted (spanKey loc) key || has labels (spanKey loc) key)
+    not
+      (has wanted (spanKey loc) (filed r key)
+        || has labels (spanKey loc) (filed r key))
   match (lost, find isNewcomer now)
     (Some (loc, at, was, key), _) =>
       Err
@@ -876,17 +1016,20 @@ sameLooseUses snap after r =
     (H.values r.reFiles)
   let isPun u = isSome u.luAt && isSome (hmGet (looseAt u) puns)
   let renamed u =
-    let key = keyAfter r u.luUri u.luKey
+    let key = keyAfter r u.luUri u.luAt u.luKey
     let name =
-      if key /= u.luKey && u.luName == r.reOld then r.reNew else u.luName
-    looseText name key u
+      if key /= filed r u.luKey && u.luName == r.reOld then
+        r.reNew
+      else
+        u.luName
+    looseText name (filed r key) u
   let counted = hmNew ()
   let add n text = hmSet text (optionOr 0 (hmGet text counted) + n) counted
   each
     (u => if own u && not (isPun u) then add 1 (renamed u))
     (allLooseUses (packedIndexOf snap))
   each
-    (u => if own u then add (-1) (looseText u.luName u.luKey u))
+    (u => if own u then add (-1) (looseText u.luName (filed r u.luKey) u))
     (allLooseUses (packedIndexOf after))
   -- A pun's label is afterwards a use with a place or one without, as its form has it.
   each
@@ -919,8 +1062,13 @@ looseText name key u = join "\t" [
 sameDeclarations : Snapshot -> Snapshot -> Renaming -> Result Refusal Unit
 sameDeclarations snap after r =
   let own snapshot = filter (s => not s.syLibrary) (allSymbols snapshot)
+  let isRenamed s = not r.reByUse || isSome (hmGet s.syOrdinal r.reTargets)
   let renamed s =
-    let key = optionOr s.syKey (hmGet s.syKey r.reNames)
+    let key =
+      if isRenamed s then
+        optionOr s.syKey (hmGet s.syKey r.reNames)
+      else
+        s.syKey
     let owner =
       if s.syOwner == Some r.reOld && isSome (hmGet s.syModule r.reOwners) then
         r.reNew

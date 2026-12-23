@@ -12,7 +12,7 @@
 import frontend.ast.{Loc(..)}
 import json.{Json(..), asInt, get, jArray, jObject}
 import list.{drop, lookup, span, take}
-import string.{join, split}
+import string.{join, split, trim}
 import support.path.{hostTextAt}
 import support.source_index.{
   SourceIndex, indexSource, offsetToUtf16Position, sourcePositionToOffset
@@ -44,6 +44,8 @@ import tools.agent_symbols.{
   isUnaccounted,
   manifests,
   kindName,
+  lineAt,
+  named,
   openSnapshot,
   pathInSnapshot,
   references,
@@ -51,7 +53,9 @@ import tools.agent_symbols.{
   search,
   siteOrder,
   snapshotId,
+  snapshotRoot,
   sourceText,
+  symbolKinds,
   targetAt,
   tokenAt,
   tokensOnLine,
@@ -66,14 +70,18 @@ import tools.mcp_schema.{objectSchema, property}
 export
 placeProperties : List (String, Json)
 placeProperties = [
-  property "file" "string" "The .mdk file.",
-  property "line" "integer" "0-based.",
+  property
+    "name"
+    "string"
+    "A declared name. To narrow it, write its module, its owner or a kind before it: `map.get`, `Gate.name`, `field Gate.name`.",
+  property
+    "file"
+    "string"
+    "With `line`: the .mdk file. With `name`: a place in the project to look in (default: the server's project).",
+  property "line" "integer" "0-based. For a local, or instead of `name`.",
   property "col" "integer" "0-based, in UTF-16 units.",
   property "symbol" "string" "The name on `line`, instead of `col`.",
-  property
-    "handle"
-    "string"
-    "A `handle` from medaka_symbols, instead of a position.",
+  property "handle" "string" "A `handle` from medaka_symbols.",
 ]
 
 limitProperty : String -> (String, Json)
@@ -138,6 +146,7 @@ intField key args = do
   v <- get key args
   asInt v
 
+export
 boolField : String -> Bool -> Json -> Bool
 boolField key fallback args = match get key args
   Some (JBool b) => b
@@ -154,9 +163,12 @@ limitOf : Int -> Int -> Json -> Int
 limitOf fallback most args =
   max 1 (min most (optionOr fallback (intField "limit" args)))
 
--- What a call is about: a declared symbol, or the identifiers a line and column or a
--- name pick out of a file.
-data Subject = BySymbol Snapshot Symbol | ByPlace Place
+-- What a call is about: a declared symbol, the identifiers a line and column or a
+-- name pick out of a file, or a name that several declarations have.
+data Subject =
+  | BySymbol Snapshot Symbol
+  | ByPlace Place
+  | Undecided Snapshot String (List Symbol)
 
 data Place = Place {
   plSnap : Snapshot,
@@ -178,7 +190,64 @@ subjectOf tool session stdlibDir args = match textField "handle" args
   Some handle => match resolveHandle session stdlibDir handle
     Ok (snap, symbol) => Ok (BySymbol snap symbol)
     Err e => Err "\{tool}: \{handleRefusal handle e}"
-  None => map ByPlace (placeOf tool session stdlibDir args)
+  None => match (textField "name" args, intField "line" args)
+    (Some name, None) =>
+      let snap =
+        openSnapshot session stdlibDir (optionOr "." (textField "file" args))
+      match named snap name
+        [] =>
+          Err
+            "\{tool}: nothing is declared with the name `\{trim name}` in the project at \{snapshotRoot snap} or in the library. medaka_symbols {\"query\": ...} finds names by a part; a local is addressed by `file`, `line` and `symbol`"
+        [symbol] => Ok (BySymbol snap symbol)
+        several => Ok (Undecided snap (trim name) several)
+    _ => map ByPlace (placeOf tool session stdlibDir args)
+
+-- The answer that a name stands for several declarations: each with its place, and
+-- the `name` that means it alone.
+undecided : Snapshot -> String -> List Symbol -> Json
+undecided snap name symbols = jObject [
+  ("ambiguous", JBool True),
+  (
+    "note",
+    JString
+      "\{intToString (length symbols)} declarations are named `\{name}`; call again with the `name` of one",
+  ),
+  (
+    "matches",
+    jArray
+      (map
+        (s =>
+          jObject
+            (("address", JString (addressOf symbols s))
+              :: symbolFields
+                snap
+                identity
+                s
+                (definitionSite snap (OfSymbol s))))
+        symbols),
+  ),
+]
+
+-- The shortest `name` that means [s] alone among [rivals]: by its module, then its
+-- owner too, then its kind too.
+addressOf : List Symbol -> Symbol -> String
+addressOf rivals s =
+  let others = filter (r => r.syOrdinal /= s.syOrdinal) rivals
+  let isAlone spell = not (any (r => spell r == spell s) others)
+  if isAlone byModule then
+    byModule s
+  else if isAlone byOwner then
+    byOwner s
+  else
+    "\{kindName s.syKind} \{byOwner s}"
+
+byModule : Symbol -> String
+byModule s = "\{s.syModule}.\{s.syName}"
+
+byOwner : Symbol -> String
+byOwner s = match s.syOwner
+  Some owner => "\{s.syModule}.\{owner}.\{s.syName}"
+  None => byModule s
 
 handleRefusal : String -> HandleError -> String
 handleRefusal handle MalformedHandle =
@@ -213,7 +282,7 @@ placeOf tool session stdlibDir args = match (
         }
   _ =>
     Err
-      "\{tool}: missing or invalid argument — require 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string); or a 'handle' (string)"
+      "\{tool}: missing or invalid argument — give a 'name' (string); or 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string); or a 'handle' (string)"
 
 atOf : String -> Json -> Result String At
 atOf tool args = match (intField "col" args, textField "symbol" args)
@@ -237,6 +306,9 @@ targetOfCall tool session stdlibDir args = do
   subject <- subjectOf tool session stdlibDir args
   match subject
     BySymbol snap symbol => Ok (snap, OfSymbol symbol)
+    Undecided _ name symbols =>
+      Err
+        "\{tool}: \{intToString (length symbols)} declarations are named `\{name}`; give `name` as one of \{join ", " (map (addressOf symbols) symbols)}"
     ByPlace place =>
       let answers = map (answerAt place) (columnsAsked place)
       let line = "line \{intToString place.plLine} of '\{place.plFile}'"
@@ -298,7 +370,25 @@ textRead snap path = match sourceText snap path
 export
 location : Snapshot -> (String -> String) -> Site -> Json
 location snap uri (site@(Site path _)) =
-  jObject [("uri", JString (uri path)), ("range", rangeOf snap site)]
+  jObject
+    ([("uri", JString (uri path)), ("range", rangeOf snap site)]
+      ++ lineField snap site)
+
+-- The line a site is on, so that a reader of the answer need not open the file.
+lineField : Snapshot -> Site -> List (String, Json)
+lineField snap site = match lineAt snap site
+  Some row => [("text", JString (shown (trim row)))]
+  None => []
+
+mostShown : Int
+mostShown = 200
+
+shown : String -> String
+shown row =
+  if stringLength row > mostShown then
+    "\{stringSlice 0 mostShown row}…"
+  else
+    row
 
 export
 documentUri : String -> String
@@ -311,10 +401,13 @@ locations snap ((Site path loc) :: rest) =
   let index = indexSource (optionOr "" (sourceText snap path))
   let (here, later) = span ((Site p _) => p == path) rest
   map
-      ((Site _ l) => jObject [
-        ("uri", JString (documentUri path)),
-        ("range", jRangeOfLoc index l),
-      ])
+      ((site@(Site _ l)) =>
+        jObject
+          ([
+              ("uri", JString (documentUri path)),
+              ("range", jRangeOfLoc index l),
+            ]
+            ++ lineField snap site))
       (Site path loc :: here)
     ++ locations snap later
 
@@ -419,6 +512,7 @@ definitionReply session stdlibDir args = do
   subject <- subjectOf "medaka_definition" session stdlibDir args
   Ok (match subject
     BySymbol snap symbol => definitionOf snap identity (OfSymbol symbol)
+    Undecided snap name symbols => undecided snap name symbols
     ByPlace place => match place.plAt
       AtColumn col => definitionAt place col
       AtName name => overColumns place name (definitionAt place))
@@ -534,6 +628,7 @@ referencesReply session stdlibDir args = do
       target
   Ok (match subject
     BySymbol snap symbol => answer snap (OfSymbol symbol)
+    Undecided snap name symbols => undecided snap name symbols
     ByPlace place =>
       let at col = match answerAt place col
         Names target => answer place.plSnap target
@@ -568,6 +663,10 @@ referencesOf snap withDefinition limit target =
       else
         [
           ("possibleFieldUses", JInt (length found.rfPossible)),
+          (
+            "possibleUses",
+            jArray (locations snap (take limit found.rfPossible)),
+          ),
           (
             "note",
             JString
@@ -611,6 +710,7 @@ implementationsReply session stdlibDir args = do
   let limit = limitOf 200 100000 args
   Ok (match subject
     BySymbol snap symbol => implementationsOf snap limit symbol
+    Undecided snap name symbols => undecided snap name symbols
     ByPlace place =>
       let at col = match answerAt place col
         Names (OfSymbol s) => implementationsOf place.plSnap limit s
@@ -722,17 +822,6 @@ scopeOf (Some "all") = Ok Everywhere
 scopeOf (Some other) =
   Err
     "medaka_symbols: 'scope' is \"project\", \"library\" or \"all\", not '\{other}'"
-
-symbolKinds : List SymbolKind
-symbolKinds = [
-  KindValue,
-  KindType,
-  KindInterface,
-  KindConstructor,
-  KindField,
-  KindMethod,
-  KindEffect,
-]
 
 kindOf : Option String -> Result String (Option SymbolKind)
 kindOf None = Ok None

@@ -1,0 +1,157 @@
+-- Which uses of a field's name read the record whose field is renamed, where the index
+-- cannot tell: two records of one name are in reach, and the type before the `.`
+-- decides.  The compiler is asked.  With the declaration renamed, a use that still has
+-- the old name and reads that record is an error, and so is a use that was given the new
+-- name and reads another.  A round turns those errors into choices, and the caller
+-- checks again until none is left.
+--
+-- The errors are a guide and not the proof.  Where the type before the `.` is known,
+-- the error says `no field` and is at that value.  Where it is known only later, the
+-- use is first taken for the one record that has the name, and the error is a mismatch
+-- at the code that says otherwise, further along the line.  A use is found from either
+-- by its place, which the compiler does not promise.  The proof is the last check: in a
+-- project that had no error, a renamed project with none reads every field from the
+-- record it read before, since a use with the wrong name of the two is an error.
+
+import driver.diagnostic_value.{Diag(..)}
+import frontend.ast.{Loc(..)}
+import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
+import hash_map as H
+import list.{reverse, take}
+import string.{startsWith}
+import tools.agent_symbols.{Site(..)}
+import tools.diagnostic_delta.{Finding(..)}
+
+-- What the compiler says of the project with a set of edits made.  [fcErrors] are the
+-- errors it would then have.  [fcWhyNot] says why its answer decides nothing: the
+-- project has errors without the edits.  [fcUnread] are the files the edits reach
+-- whose types the check did not look at, so that no error of theirs is known: a use
+-- in one of them stays undecided.
+public export data FieldCheck = FieldCheck {
+  fcErrors : List Finding,
+  fcWhyNot : Option String,
+  fcUnread : List String,
+}
+
+-- [Settled] is a use that was renamed and then read another record: it keeps its name
+-- whatever a later error says.
+public export data Choice = Kept | Renamed | Settled deriving (Eq)
+
+-- A table of the choice for each use, by its place.
+export type Choices = HashMap String Choice
+
+-- Every use keeps its name until an error says otherwise.
+export
+undecidedAll : List Site -> Choices
+undecidedAll sites =
+  let table = hmNew ()
+  each (s => hmSet (placeOf s) Kept table) sites
+  table
+
+-- The uses to rename, in the order of [sites].
+export
+renamedAmong : Choices -> List Site -> List Site
+renamedAmong choices = filter (s => hmGet (placeOf s) choices == Some Renamed)
+
+-- Takes the errors of a check of the project in which the uses [Renamed] have the new
+-- name, and changes the choices they call for.  The result is how many changed: at
+-- none, another check would say the same.  [startOf] is where a use starts in the
+-- text that was checked, a line and a column, which is where the errors are.
+--
+-- An unknown field of the old name is a use to rename, and one of the new name a use
+-- that was renamed and reads another record.  An error that is no unknown field may
+-- be either, so it turns one use: a kept one is renamed, a renamed one settled.  It is
+-- heard only in a file with none of those two, where it cannot be what follows from
+-- one.  No use is turned twice in a round.
+export
+settle : String ->
+  String ->
+  (Site -> (Int, Int)) ->
+  List Site ->
+  Choices ->
+  List Finding ->
+  Int
+settle old new startOf sites choices errors =
+  let having isIn =
+    byFile
+      (filter (s => isIn (optionOr Settled (hmGet (placeOf s) choices))) sites)
+  let kept = having (== Kept)
+  let renamed = having (== Renamed)
+  let open = having (/= Settled)
+  let unknownField name f =
+    let (Diag _ _ message _ _ _) = f.fdDiag
+    startsWith "no field `\{name}" message
+  let about name = unknownField "\{name}`"
+  let turned = hmNew ()
+  let turn s = match hmGet (placeOf s) choices
+    Some choice if isNone (hmGet (placeOf s) turned) =>
+      hmSet (placeOf s) () turned
+      hmSet (placeOf s) (if choice == Kept then Renamed else Settled) choices
+    _ => ()
+  let known = filter (f => about old f || about new f) errors
+  let files = hmNew ()
+  each (f => hmSet f.fdFile () files) known
+  each
+    (f => each turn (usesAt startOf (if about old f then kept else renamed) f))
+    known
+  each
+    (f => each turn (useNear startOf open f))
+    (filter
+      (f => isNone (hmGet f.fdFile files) && not (unknownField "" f))
+      errors)
+  H.size turned
+
+placeOf : Site -> String
+placeOf (Site path (Loc _ line col _ _)) = "\{path}\t\{line}:\{col}"
+
+byFile : List Site -> HashMap String (List Site)
+byFile sites =
+  let table = hmNew ()
+  each
+    ((site@(Site path _)) =>
+      hmSet path (site :: optionOr [] (hmGet path table)) table)
+    (reverse sites)
+  table
+
+-- The uses an unknown field is about, among [candidates]: the one read from the value
+-- the error is at; else those inside the error, a record that is built or updated; else
+-- the nearest before it on its line, and else those of the nearest line before it,
+-- since a pattern's error is at the code the pattern guards.
+usesAt : (Site -> (Int, Int)) ->
+  HashMap String (List Site) ->
+  Finding ->
+  List Site
+usesAt startOf candidates f = match f.fdDiag
+  Diag _ _ _ (Some (Loc _ sl sc el ec)) _ _ =>
+    let here = optionOr [] (hmGet f.fdFile candidates)
+    let inside =
+      filter (s => startOf s >= (sl, sc) && startOf s < (el, ec)) here
+    let above = filter (s => fst (startOf s) < sl) here
+    let lineAbove = match reverse above
+      [] => []
+      last :: _ => filter (s => fst (startOf s) == fst (startOf last)) above
+    optionOr
+      []
+      (find
+        (xs => not (isEmpty xs))
+        [inside, useNear startOf candidates f, lineAbove])
+  _ => []
+
+-- The one use an error is nearest to: the one read from the value it is at, else the
+-- last that starts before it on its first line, else the first after it there.
+useNear : (Site -> (Int, Int)) ->
+  HashMap String (List Site) ->
+  Finding ->
+  List Site
+useNear startOf candidates f = match f.fdDiag
+  Diag _ _ _ (Some (Loc _ sl sc el ec)) _ _ =>
+    let here = optionOr [] (hmGet f.fdFile candidates)
+    let onLine = filter (s => fst (startOf s) == sl) here
+    match (
+      filter (s => startOf s == (el, ec + 1)) here,
+      reverse (filter (s => snd (startOf s) < sc) onLine),
+    )
+      (read :: _, _) => [read]
+      (_, last :: _) => [last]
+      _ => take 1 onLine
+  _ => []

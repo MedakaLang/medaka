@@ -267,6 +267,7 @@ guardExpr : CGuard -> CExpr
 guardExpr (CGBool e) = e
 guardExpr (CGBind _ e) = e
 
+export
 stmtExpr : CStmt -> CExpr
 stmtExpr (CSExpr e) = e
 stmtExpr (CSLet _ _ e) = e

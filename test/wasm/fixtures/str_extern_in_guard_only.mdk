@@ -1,0 +1,6 @@
+-- One String extern, and it is in a match guard.
+g n = match n
+  x if stringLength (intToString x) == 1 => 1
+  _ => 0
+
+main = g 3

@@ -1222,6 +1222,47 @@ test "a do bind is judged by the pattern the user wrote" = expectEach [
   ),
 ]
 
+-- [want] warnings for a guarded function whose first guard is [guard] over `o`.
+guardBindCase : Int -> String -> String -> String -> <IO> Expectation
+guardBindCase want needle ty guard =
+  expectDiags
+    needle
+    want
+    """data Box = Box Int
+f : \{ty} -> Int
+f o
+  | \{guard} = 1
+  | otherwise = 0
+g : \{ty} -> Int
+g o = match o
+  x if (y, 0) <- (x, 1) => 1
+  _ => 0
+main = println 1
+"""
+
+test "a guard's bind that always matches leaves the next guard reachable" = expectEach
+  [
+    (
+      "a variable, then a condition",
+      guardBindCase 0 "W-" "Int" "k <- o * 2, k == 10",
+    ),
+    ("a variable", guardBindCase 0 "W-" "Int" "k <- o * 2"),
+    ("a tuple", guardBindCase 0 "W-" "(Int, Int)" "(a, b) <- o"),
+    ("a single constructor", guardBindCase 0 "W-" "Box" "Box a <- o, a > 3"),
+    (
+      "two binds, the second reads the first",
+      guardBindCase 0 "W-" "Int" "k <- o, j <- k, j > k",
+    ),
+    (
+      "a refutable bind",
+      guardBindCase 0 "W-" "Option Int" "(Some a) <- o, a > 3",
+    ),
+    (
+      "an alternative the one before it covers",
+      guardBindCase 1 "W-UNREACHABLE-ALT" "Option Int" "(Some _ | Some 1) <- o",
+    ),
+  ]
+
 -- [want] warnings for a `defer` block binding [pat] from [rhs].
 deferBindCase : Int -> String -> String -> <IO> Expectation
 deferBindCase want pat rhs =

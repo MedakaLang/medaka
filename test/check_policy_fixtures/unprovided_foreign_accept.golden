@@ -1,0 +1,2 @@
+accepted. shout requires only <FFI "c">
+   no sample run: 'shout' reaches `cUpper`, which the sample run does not provide

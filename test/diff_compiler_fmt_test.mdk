@@ -130,9 +130,12 @@ import string.{
   unlines,
 }
 import int
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectTextContainsAll, fail
+}
 import test_process.{
   boundedVerb, boundedVerbSeconds, medakaBin, medakaRoot, spawnTimeoutSeconds,
-  testJobs, underRoot
+  testJobs, underRoot, withScratchDir
 }
 
 -- | The stdlib modules `diff_compiler_lex_files` lexed, in its own order.
@@ -1609,6 +1612,60 @@ captureCorpusFailures () = match readFile (underRoot "test/capture_goldens.sh")
 
 test "capture_goldens.sh iterates the same corpora this module grades" =
   report "capture-corpus" (captureCorpusFailures ())
+
+{- | Runs a copy of `capture_goldens.sh --frozen test --only json` in the empty
+   directory `dir`, whose `test_main` is the shell script `oracle` and whose
+   committed golden reads "old": the exit code, stderr, and the golden after the
+   run. -}
+captureIn : String -> String -> <Exec, IO> Result String (Int, String, String)
+captureIn oracle dir = do
+  script <- readFile (underRoot "test/capture_goldens.sh")
+  let _ = runCommand "mkdir" ["-p", "\{dir}/test/bin", "\{dir}/stdlib"]
+  _ <- writeFile "\{dir}/test/capture_goldens.sh" script
+  _ <- writeFile "\{dir}/test/bin/test_main" "#!/bin/sh\n\{oracle}\n"
+  let _ = runCommand "chmod" ["+x", "\{dir}/test/bin/test_main"]
+  _ <- writeFile "\{dir}/stdlib/json.mdk" "x = 1\n"
+  _ <- writeFile "\{dir}/stdlib/json.test.golden" "old\n"
+  (code, _, err) <- boundedVerb "sh" [
+    "\{dir}/test/capture_goldens.sh",
+    "--frozen",
+    "test",
+    "--only",
+    "json",
+  ]
+  golden <- readFile "\{dir}/stdlib/json.test.golden"
+  Ok (code, err, golden)
+
+captureRefused : String -> String -> <Exec, IO> Expectation
+captureRefused oracle needle = withScratchDir (dir => match captureIn oracle dir
+  Err e => fail e
+  Ok (code, err, golden) =>
+    if code == 1 && golden == "old\n" then
+      expectTextContainsAll ["ends in no summary line", needle] err
+    else
+      fail "exit \{intToString code}, golden \{debug golden}: \{err}")
+
+test "a `medaka test` report is captured whole or not at all" = expectEach [
+  (
+    "the oracle prints nothing",
+    captureRefused "echo 'stale source' >&2; exit 1" "stale source",
+  ),
+  (
+    "the oracle stops after its doctests",
+    captureRefused
+      "echo 'json.mdk: 2/2 passed'; echo 'Testing \"p\" ...'; echo boom >&2; exit 1"
+      "boom",
+  ),
+  (
+    "a report with a failure is still a report",
+    withScratchDir (dir =>
+      expectEqual
+        (Ok (0, "", "json.mdk: 1/2 passed (1 failed, 0 errors)\n"))
+        (captureIn
+          "echo 'json.mdk: 1/2 passed (1 failed, 0 errors)'; echo '()'; exit 1"
+          dir)),
+  ),
+]
 
 test "reference-index dumps match binders, not strings" =
   report

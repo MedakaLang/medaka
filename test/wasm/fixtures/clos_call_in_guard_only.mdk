@@ -1,0 +1,9 @@
+-- The only calls through a function value are a `Pat <- e` guard and the guard after it.
+add a b = a + b
+
+pick : (Int -> Int) -> Int -> Int
+pick f n = match n
+  x if y <- f x, f y > 10 => y
+  _ => 0
+
+main = pick (add 4) 5 * 100 + pick (add 1) 2

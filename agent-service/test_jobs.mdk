@@ -17,7 +17,7 @@ import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
 import bytes.{decodeUtf8Lossy, encodeUtf8}
 import crypto.sha256_fast as Sha256
-import docs_tools.{ResultForm(..), textProperty, toolResult}
+import docs_tools.{formOf, textProperty, toolResult}
 import fs.{isFile, makeDir, makeDirAll, readFile, removeTree}
 import hex as Hex
 import int as Int
@@ -34,7 +34,7 @@ import string as Str
 import supervisor.{
   Outcome(..), Route(..), Slot, Supervisor, compilerStamp, compilerTrouble,
   homeOf, isForeignBuild, launchFor, notInstalled, route, slotFor, snapshot,
-  structured, takePlace, textArgument, vacate, workerLimit
+  takePlace, textArgument, vacate, workerLimit
 }
 import test_job.{
   Job(..), Phase(..), cancelJob, filesAtMost, finish, identityIn, isOver,
@@ -592,7 +592,7 @@ waitFor job most token = defer
 refusal : Jobs -> String -> Outcome
 refusal jobs why =
   Answered
-    (toolResult (formFor jobs) True "refused: \{why}" [
+    (toolResult (formOf jobs.sup) True "refused: \{why}" [
       ("state", JString "refused"),
       ("reason", JString why),
     ])
@@ -611,13 +611,10 @@ heldUp jobs job = match !job.phase
       "This job is waiting for a place for its compiler: \{Int.toString (workerLimit jobs.sup)} run at once (MEDAKA_MCP_WORKERS)."
   _ => None
 
-formFor : Jobs -> ResultForm
-formFor jobs = if structured jobs.sup then Structured else JsonText
-
 answered : Jobs -> Job -> Int -> Async <FileRead, Clock | e> Outcome
 answered jobs job waited = liftIO (_ =>
   lookAgain job
-  Answered (describe (formFor jobs) (heldUp jobs job) job waited))
+  Answered (describe (formOf jobs.sup) (heldUp jobs job) job waited))
 
 -- # What clients are told
 

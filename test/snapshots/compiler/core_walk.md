@@ -1,5 +1,5 @@
 # META
-source_lines=555
+source_lines=556
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/ir/core_walk.mdk — exhaustive traversal of Core IR: a bottom-up
@@ -271,6 +271,7 @@ guardExpr : CGuard -> CExpr
 guardExpr (CGBool e) = e
 guardExpr (CGBind _ e) = e
 
+export
 stmtExpr : CStmt -> CExpr
 stmtExpr (CSExpr e) = e
 stmtExpr (CSLet _ _ e) = e
@@ -690,7 +691,7 @@ renameStmts f s ((CSLet isRec pat e) :: rest) =
 (DTypeSig false "guardExpr" (TyFun (TyCon "CGuard") (TyCon "CExpr")))
 (DFunDef false "guardExpr" ((PCon "CGBool" (PVar "e"))) (EVar "e"))
 (DFunDef false "guardExpr" ((PCon "CGBind" PWild (PVar "e"))) (EVar "e"))
-(DTypeSig false "stmtExpr" (TyFun (TyCon "CStmt") (TyCon "CExpr")))
+(DTypeSig true "stmtExpr" (TyFun (TyCon "CStmt") (TyCon "CExpr")))
 (DFunDef false "stmtExpr" ((PCon "CSExpr" (PVar "e"))) (EVar "e"))
 (DFunDef false "stmtExpr" ((PCon "CSLet" PWild PWild (PVar "e"))) (EVar "e"))
 (DFunDef false "stmtExpr" ((PCon "CSAssign" PWild (PVar "e"))) (EVar "e"))
@@ -950,7 +951,7 @@ renameStmts f s ((CSLet isRec pat e) :: rest) =
 (DTypeSig false "guardExpr" (TyFun (TyCon "CGuard") (TyCon "CExpr")))
 (DFunDef false "guardExpr" ((PCon "CGBool" (PVar "e"))) (EVar "e"))
 (DFunDef false "guardExpr" ((PCon "CGBind" PWild (PVar "e"))) (EVar "e"))
-(DTypeSig false "stmtExpr" (TyFun (TyCon "CStmt") (TyCon "CExpr")))
+(DTypeSig true "stmtExpr" (TyFun (TyCon "CStmt") (TyCon "CExpr")))
 (DFunDef false "stmtExpr" ((PCon "CSExpr" (PVar "e"))) (EVar "e"))
 (DFunDef false "stmtExpr" ((PCon "CSLet" PWild PWild (PVar "e"))) (EVar "e"))
 (DFunDef false "stmtExpr" ((PCon "CSAssign" PWild (PVar "e"))) (EVar "e"))
