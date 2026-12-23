@@ -1,0 +1,6 @@
+-- `"./solo"` is the file in the working directory and `"solo"` the one `PATH`
+-- gives, so neither bound admits the other's program.
+main : <Exec "solo", Stdout> Unit
+main = match runCommand "./solo" []
+  Err e => println e
+  Ok (_, out, _) => println out

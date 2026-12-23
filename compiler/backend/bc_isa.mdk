@@ -218,6 +218,8 @@ opcodeRows = [
   row 112 "TAIL_EXACT_AT" [Function, Count, Site] (Counted 1 0) 0 Tail None,
   row 113 "CALL_OVER_AT" [Function, Count, Site] (Counted 1 0) 1 Next None,
   row 114 "ARRAY_INDEX" [Site] (Fixed 2) 1 Next None,
+  row 115 "WITH_EXEC" [] (Fixed 2) 1 Next None,
+  row 116 "TAIL_EXEC" [] (Fixed 2) 0 Tail None,
 ]
 
 -- Primitive rows admit only representations with defined scalar operations.
@@ -361,6 +363,8 @@ runtimeOpcodeNames = S.fromList [
   "WITH_FILE_WRITE",
   "TAIL_FILE_READ",
   "TAIL_FILE_WRITE",
+  "WITH_EXEC",
+  "TAIL_EXEC",
   "LIST_BUILDER_NEW",
   "LIST_BUILDER_APPEND",
   "LIST_BUILDER_FINISH",

@@ -87,8 +87,11 @@ nativeCallSpecs =
       nativeSpec "readAllBytes" [PassWord] ReturnWord,
       nativeSpec "readExactly" [PassWord] ReturnWord,
       nativeSpec "flushStdout" [PassWord] ReturnUnit,
-      nativeSpec "runCommand" [PassWord, PassWord] ReturnWord,
-      nativeSpec "runCommandBatch" [PassWord, PassWord, PassWord] ReturnWord,
+      nativeSpec "runCommand" [PassWord, PassWord, StringList] ReturnWord,
+      nativeSpec
+        "runCommandBatch"
+        [PassWord, PassWord, PassWord, StringList]
+        ReturnWord,
       nativeSpec "processSubmitRaw" launchArguments ReturnWord,
       nativeSpec "processStartRaw" launchArguments ReturnWord,
       nativeSpec "processRetryStartRaw" [PassWord] ReturnWord,
@@ -306,7 +309,7 @@ nativeCallSpecs =
 launchArguments : List NativeArgument
 launchArguments = [
   PassWord, StringList, PassWord, PassWord, PassWord, PassWord, PassWord,
-  PassWord
+  PassWord, StringList
 ]
 
 -- Socket and stdio leaves the LLVM emitter calls and the VM does not bind.  Every

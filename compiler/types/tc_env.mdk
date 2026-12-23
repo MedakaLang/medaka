@@ -373,6 +373,7 @@ export
 domainHasPatterns : Param -> Bool
 domainHasPatterns (PPrefix _) = True
 domainHasPatterns (PPath _) = True
+domainHasPatterns (PProgram _) = True
 domainHasPatterns (PProduct ((_, axis) :: _)) = domainHasPatterns axis
 domainHasPatterns _ = False
 

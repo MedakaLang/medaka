@@ -148,9 +148,11 @@ test "an axis granted whole is left out when the label has it and kept when it d
       (entriesOf [("Net", Axes [("Hots", None)])]),
   ]
 
--- The file labels' domains, as a checked program publishes them.
+-- The domains of the labels a run is bounded at, as a checked program
+-- publishes them.
 fileDomains : List (String, Param)
-fileDomains = [("FileRead", PPath None), ("FileWrite", PPath None)]
+fileDomains =
+  [("FileRead", PPath None), ("FileWrite", PPath None), ("Exec", PProgram None)]
 
 fileBoundsOf : List (String, Grant) -> List (String, List String)
 fileBoundsOf grants = policyFileBounds fileDomains RunPolicy {
@@ -159,12 +161,17 @@ fileBoundsOf grants = policyFileBounds fileDomains RunPolicy {
   declared = [],
 }
 
-test "a policy's file bounds are the elements of the file labels it narrows" = expectAll
+test "a policy's bounds are the elements of the file labels and Exec it narrows" = expectAll
   [
     expectEqual
-      [("FileRead", ["cfg/*", "notes/a.txt"]), ("FileWrite", ["out/*"])]
+      [
+        ("FileRead", ["cfg/*", "notes/a.txt"]),
+        ("FileWrite", ["out/*"]),
+        ("Exec", ["./git", "git"]),
+      ]
       (fileBoundsOf [
-        ("Exec", Elements ["git"]),
+        ("Env", Elements ["HOME"]),
+        ("Exec", Elements ["./git", "git"]),
         ("FileRead", Elements ["cfg/*", "notes/a.txt"]),
         ("FileWrite", Elements ["out/*"]),
       ]),

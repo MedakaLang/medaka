@@ -1007,14 +1007,14 @@ catalogRows = [
     Interpreted,
   ExternRow
     "runCommand"
-    (CSymbol LlvmFile "mdk_run_command")
+    (CSymbol LlvmFile "mdk_run_command_granted")
     (NotProvided
       GapPermanent
       "a subprocess has no WasmGC host equivalent: Exec is granted on native and run only, and no wasm profile grants it")
     execHeld,
   ExternRow
     "runCommandBatch"
-    (CSymbol LlvmFile "mdk_run_command_batch")
+    (CSymbol LlvmFile "mdk_run_command_batch_granted")
     (NotProvided
       GapPermanent
       "a subprocess has no WasmGC host equivalent: Exec is granted on native and run only, and no wasm profile grants it")
@@ -1152,12 +1152,12 @@ catalogRows = [
       "unimplemented in all 3 engines (see llvm/wasm TODO rows); no stdlib caller yet — a forward-declared snapshot-testing primitive (TESTING-DESIGN.md §4.7 \"medaka test --promote\"); recorded as a bug row for the interpreter although it is not an asymmetric regression against another engine"),
   ExternRow
     "processSubmitRaw"
-    (CSymbol LlvmNet "mdk_process_submit_group")
+    (CSymbol LlvmNet "mdk_process_submit_granted")
     processWasmUnavailable
     execHeld,
   ExternRow
     "processStartRaw"
-    (CSymbol LlvmNet "mdk_process_start_group")
+    (CSymbol LlvmNet "mdk_process_start_granted")
     processWasmUnavailable
     execHeld,
   ExternRow

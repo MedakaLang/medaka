@@ -289,7 +289,7 @@ runUnits dir out source ir processIr stdioIr =
     stdioPositive,
     vmPositive,
     expectMismatch
-      "mdk_process_start_group"
+      "mdk_process_start_granted"
       processRows
       (join
         "\n"
@@ -297,7 +297,7 @@ runUnits dir out source ir processIr stdioIr =
           (l =>
             not
               (startsWith "define " l
-                && contains "@mdk_process_start_group(" l))
+                && contains "@mdk_process_start_granted(" l))
           (lines processIr))),
     preamble,
     mutated

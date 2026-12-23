@@ -41,6 +41,10 @@ runtimePathCount "setFileMode" = 1
 runtimePathCount "readLink" = 1
 runtimePathCount "createSymlink" = 1
 runtimePathCount "setModifiedTime" = 1
+runtimePathCount "runCommand" = 1
+runtimePathCount "runCommandBatch" = 1
+runtimePathCount "processSubmitRaw" = 1
+runtimePathCount "processStartRaw" = 1
 runtimePathCount _ = 0
 
 export

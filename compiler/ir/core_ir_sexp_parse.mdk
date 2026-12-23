@@ -878,6 +878,8 @@ toManifestParam (SAtom "unit") = PUnit
 toManifestParam (SList [SAtom "prefix", value]) =
   PPrefix (toManifestString value)
 toManifestParam (SList [SAtom "path", value]) = PPath (toManifestString value)
+toManifestParam (SList [SAtom "program", value]) =
+  PProgram (toManifestString value)
 toManifestParam (SList [SAtom "set", SAtom "none"]) = PSet None
 toManifestParam (SList [SAtom "set", SList ((SAtom "some") :: members)]) =
   PSet (Some (map toStr members))

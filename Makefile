@@ -319,6 +319,11 @@ inlang-tools-target-native-tests:
 inlang-guide-scripts-test:
 	./medaka test --native test/guide_scripts_test.mdk
 
+## What a run may start under an `Exec` bound, built and under a policy.
+## Native: it spawns `medaka` and what it builds.
+inlang-exec-bound-test:
+	./medaka test --native test/exec_bound_test.mdk
+
 ## `MEDAKA_PERF=1 medaka run`'s eval row carries a deterministic op count; the
 ## test runs a regex-census program through the binary and grades the count.
 ## Native: it spawns `medaka`.

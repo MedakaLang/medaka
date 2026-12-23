@@ -1,0 +1,91 @@
+import string.{trim}
+
+-- Starts programs of the tree `test/exec_bound_test.mdk` lays out, from its
+-- directory, with `PATH` set to `late:bin:` and the system's directories.  Each
+-- one prints where it lies and its arguments.
+
+said : Result String (Int, String, String) -> String
+said (Err e) = "Err \{e}"
+said (Ok (0, out, _)) = trim out
+said (Ok (code, out, _)) = "exit \{intToString code}: \{debug out}"
+
+exactPath : Unit -> <Exec "./bin/tool"> String
+exactPath () = said (runCommand "./bin/tool" [])
+
+inDirectory : String -> <Exec "./bin/*"> String
+inDirectory name = said (runCommand ("./bin/" ++ name) [])
+
+-- The call's own grant is the link itself, which admits what it names.
+exactLink : Unit -> <Exec "./bin/leak"> String
+exactLink () = said (runCommand "./bin/leak" [])
+
+linkUnderDirectory : Unit -> <Exec "./bin/*"> String
+linkUnderDirectory () = said (runCommand "./bin/leak" [])
+
+searched : Unit -> <Exec "solo"> String
+searched () = said (runCommand "solo" [])
+
+working : Unit -> <Exec "./solo"> String
+working () = said (runCommand "./solo" [])
+
+searchedStem : String -> <Exec "to*"> String
+searchedStem rest = said (runCommand ("to" ++ rest) [])
+
+missingName : Unit -> <Exec "no-such-tool"> String
+missingName () = said (runCommand "no-such-tool" [])
+
+missingStem : String -> <Exec "no-such-*"> String
+missingStem rest = said (runCommand ("no-such-" ++ rest) [])
+
+missingPath : Unit -> <Exec "./bin/absent"> String
+missingPath () = said (runCommand "./bin/absent" [])
+
+batch : Unit -> <Exec "./bin/*"> List String
+batch () = map said (runCommandBatch "./bin/leak" 2 [["a"], ["b"]])
+
+admittedBatch : Unit -> <Exec "tool"> List String
+admittedBatch () = map said (runCommandBatch "tool" 2 [["a"], ["b"]])
+
+-- `late` comes before `bin` in `PATH`, and holds no `solo` when the bound is
+-- entered.
+plant : Unit -> <Exec "solo", FileRead "bin/solo", FileWrite "late/solo"> String
+plant () = match readFile "bin/solo"
+  Err e => e
+  Ok text => match writeFileMode "late/solo" 493 text
+    Err e => e
+    Ok _ => said (runCommand "solo" [])
+
+unplant : Unit -> <FileWrite "late/solo"> Unit
+unplant () = match removeFile "late/solo"
+  Err e => panic e
+  Ok _ => ()
+
+-- `sh` run by name reports the name it was started by.
+startedBy : Unit -> <Exec "sh"> String
+startedBy () = said (runCommand "sh" ["-c", "echo $0"])
+
+main =
+  println "exact path: \{exactPath ()}"
+  println "in a directory: \{inDirectory "toolkit"}"
+  println "climbs out: \{inDirectory "../other/outside"}"
+  println "link out: \{inDirectory "leak"}"
+  println "link itself, under main's pattern: \{exactLink ()}"
+  println "link under a narrower bound: \{linkUnderDirectory ()}"
+  println "name: \{searched ()}"
+  println "path in the working directory: \{working ()}"
+  println "name pattern: \{searchedStem "ol"}, \{searchedStem "olkit"}"
+  println "name pattern, link out: \{searchedStem "leak"}"
+  println "name pattern, path: \{searchedStem "../bin/tool"}"
+  println "started by: \{startedBy ()}"
+  println "missing name: \{missingName ()}"
+  println "missing under a pattern: \{missingStem "x"}"
+  println "missing path: \{missingPath ()}"
+  println "missing path outside: \{inDirectory "../other/absent"}"
+  println "batch refused: \{joined (batch ())}"
+  println "batch: \{joined (admittedBatch ())}"
+  println "planted earlier in PATH: \{plant ()}"
+  println "entered afterwards: \{searched ()}"
+  unplant ()
+
+joined : List String -> String
+joined xs = fold (acc x => if acc == "" then x else "\{acc}; \{x}") "" xs

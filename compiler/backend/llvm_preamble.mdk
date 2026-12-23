@@ -328,8 +328,8 @@ runtimeDecls = [
   fn "i64" "mdk_read_link" ["i64", "i64"],
   fn "i64" "mdk_create_symlink" ["i64", "i64", "i64"],
   fn "i64" "mdk_set_modified_time" ["i64", "double", "i64"],
-  fn "i64" "mdk_run_command" ["i64", "i64"],
-  fn "i64" "mdk_run_command_batch" ["i64", "i64", "i64"],
+  fn "i64" "mdk_run_command_granted" ["i64", "i64", "i64"],
+  fn "i64" "mdk_run_command_batch_granted" ["i64", "i64", "i64", "i64"],
   fn "i64" "mdk_executable_path" ["i64"],
   fn "i64" "mdk_current_dir" ["i64"],
   fn "i64" "mdk_environment" ["i64"],
@@ -343,11 +343,11 @@ runtimeDecls = [
   fn "i64" "mdk_build_fingerprint" ["i64"],
   fn "i64" "mdk_build_commit" ["i64"],
   fn "i64" "mdk_build_date" ["i64"],
-  fn "i64" "mdk_process_submit_group" [
-    "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64"
+  fn "i64" "mdk_process_submit_granted" [
+    "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64"
   ],
-  fn "i64" "mdk_process_start_group" [
-    "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64"
+  fn "i64" "mdk_process_start_granted" [
+    "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64"
   ],
   fn "i64" "mdk_process_signal" ["i64", "i64"],
   fn "i64" "mdk_process_retry_start" ["i64"],

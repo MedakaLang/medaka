@@ -26,6 +26,7 @@ import ir.core_ir.{
   CTBranch(..),
   CTree(..),
   DeclFacts(..),
+  runtimeBoundHeads,
   siteSentinelName,
 }
 import ir.core_walk.{bindNames, bindPats, foldExpr, implName}
@@ -55,7 +56,7 @@ lintProgram (CProgram binds ctors _ impls _ facts) =
 -- Names a program reads without declaring them: the runtime-owned constructors
 -- (a program lowered without the prelude, as the typed emitter entries do, never
 -- declares `Lt` or `True`), the trap-site sentinel a native lowering packs, and
--- the heads the checker wraps around a declared file bound.
+-- the heads the checker wraps around a declared bound.
 builtinCtors : List String
 builtinCtors =
   filterMap
@@ -63,7 +64,8 @@ builtinCtors =
       (flatMap runtimeRoster [
         RuntimeList, RuntimeOption, RuntimeResult, RuntimeOrdering, RuntimeBool
       ])
-    ++ [siteSentinelName, "$withFileReadBound", "$withFileWriteBound"]
+    ++ [siteSentinelName]
+    ++ map fst runtimeBoundHeads
 
 lintBind : OrdMap Unit -> CBind -> List String
 lintBind globals (CBind name clauses _ _) =

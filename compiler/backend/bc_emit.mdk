@@ -43,7 +43,7 @@ import frontend.runtime_constructors.{RuntimeCtorId(..), namedRuntimeCtor}
 import ir.core_ir.{
   CProgram(..), CBind(..), CClause(..), CExpr(..), CStmt(..), CField(..),
   CallSite(..), CallMode(..), originModule, DeclFacts, siteSentinelName,
-  LinkedInstance(..)
+  LinkedInstance(..), isRuntimeBoundHead, runtimeBoundKind
 }
 import set as Labels
 import map as M
@@ -198,6 +198,15 @@ emitLambda state output node = match node.functions
   [(0, frame)] => emitClosure state output frame
   _ => failure output "missing lambda frame"
 
+boundOpcode : String -> Bool -> Int
+boundOpcode name tail = match (runtimeBoundKind name, tail)
+  (Some 2, False) => 115
+  (Some 2, True) => 116
+  (Some 1, False) => 102
+  (Some 1, True) => 104
+  (_, False) => 101
+  (_, True) => 103
+
 emitCall : EmitState ->
   FunctionEmit ->
   FramedNode ->
@@ -208,14 +217,12 @@ emitCall state output node (CallSite mode requestedTail loc) = do
   head <- child output node AppHead
   let args = filter ((role, _) => role /= AppHead) node.children
   match head.source
-    CVar name _ if name == "$withFileReadBound"
-      || name == "$withFileWriteBound" =>
+    CVar name _ if isRuntimeBoundHead name =>
       if length args /= 2 then
         failure output "file bound requires a grant and thunk"
       else do
         emitMany state output args
-        let opcode = if name == "$withFileWriteBound" then 102 else 101
-        Ok (instruction output (opcode + (if tail then 2 else 0)) [])
+        Ok (instruction output (boundOpcode name tail) [])
     CMethod name evidence => do
       slots <- saveCallArguments state output args
       emitMethod

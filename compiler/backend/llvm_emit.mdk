@@ -139,6 +139,8 @@ import ir.core_ir.{
   MethodEvidence(..),
   givenNames,
   isGivenRooted,
+  isRuntimeBoundHead,
+  runtimeBoundKind,
   receiverEvidence,
   entryTag,
   CField(..),
@@ -5617,11 +5619,10 @@ emitAppBody e env app =
   let (hd, args, mode) = appParts app
   match hd
     CVar fname _ =>
-      if fname == "$withFileReadBound"
-        || fname == "$withFileWriteBound" then match emitArgs e env args
+      if isRuntimeBoundHead fname then match emitArgs e env args
         [grant, thunk] =>
           let r = freshReg e
-          let mode = if fname == "$withFileWriteBound" then "1" else "0"
+          let mode = intToString (optionOr 0 (runtimeBoundKind fname))
           emit
             e
             (rtLine
@@ -12382,11 +12383,11 @@ emitTailLeaf e env self ex orValue =
   else
     orValue ()
 
--- The mode (1 for FileWrite) and the grant and thunk of a file bound.
+-- The kind (`runtimeBoundKind`) and the grant and thunk of a declared bound.
 fileBoundArgs : CExpr -> Option (String, List CExpr)
 fileBoundArgs ex = match appParts ex
-  (CVar "$withFileReadBound" _, args, _) => Some ("0", args)
-  (CVar "$withFileWriteBound" _, args, _) => Some ("1", args)
+  (CVar name _, args, _) =>
+    map (kind => (intToString kind, args)) (runtimeBoundKind name)
   _ => None
 
 -- A file bound in tail position.  One already in force adds nothing, so its
@@ -12421,8 +12422,7 @@ closureTailOperands e env ex =
   match hd
     CVar name _ =>
       if isLocal env name
-        && name /= "$withFileReadBound"
-        && name /= "$withFileWriteBound"
+        && not (isRuntimeBoundHead name)
         && name /= siteSentinelName
         && not (isRefCellName e name) then
         let (cw, _) = emitExpr e env hd
@@ -12828,8 +12828,7 @@ typeOf e env app =
   let (hd, args) = flattenApp app []
   match hd
     CVar fname _ =>
-      if fname == "$withFileReadBound"
-        || fname == "$withFileWriteBound" then match args
+      if isRuntimeBoundHead fname then match args
         [_, CLam _ body] => typeOf e env body
         _ => runtimeLTy RTValue
       else if isLocal env fname then

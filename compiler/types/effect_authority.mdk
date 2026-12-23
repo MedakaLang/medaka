@@ -534,5 +534,6 @@ grantJoin _ _ _ = GrantTop
 paramElements : Param -> List String
 paramElements (PPrefix (Some s)) = [s]
 paramElements (PPath (Some s)) = [s]
+paramElements (PProgram (Some s)) = [s]
 paramElements (PSet (Some xs)) = xs
 paramElements p = [trimLeft (drender p)]
