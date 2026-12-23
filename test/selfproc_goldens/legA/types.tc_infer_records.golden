@@ -24,6 +24,7 @@ fieldOwnerReachFilter : ModuleCtx -> List String -> List String
 fieldOwnerReachable : ModuleCtx -> String -> Bool
 fieldReadWaits : ModuleCtx -> Mono -> String -> Bool
 fieldSelectionWellTyped : ModuleCtx -> Mono -> String -> RecordInfo -> String -> Mono -> Mono
+fieldTypeOf : DynCtx -> Mono -> String -> Option Mono
 fieldTypeSame : Mono -> Mono -> Bool
 fieldsHiddenHere : ModuleCtx -> String -> String -> Bool
 firstCtorSiblingWithholding : ModuleCtx -> HeadKey -> String -> String -> List String -> Option String
@@ -34,7 +35,7 @@ inferFieldOfRecord : DynCtx -> Mono -> String -> RecordInfo -> String -> Mono
 instantiateRecordAt : ModuleCtx -> (Int -> Option (Ref Authvar) -> Authority) -> RecordInfo -> (RecordSubst, Mono)
 instantiateRecordPacking : ModuleCtx -> RecordInfo -> (RecordSubst, Mono)
 instantiateRecordShared : ModuleCtx -> RecordInfo -> (RecordSubst, Mono)
-instantiateRecordUpdate : ModuleCtx -> String -> RecordInfo -> List String -> (RecordSubst, Mono)
+instantiateRecordUpdate : ModuleCtx -> String -> RecordInfo -> List String -> RecordUpdateAt
 keepBetterField : String -> Int -> Option (String, Int) -> Option (String, Int)
 keyFieldDecls : ModuleCtx -> String -> String -> List (String, RecordInfo)
 knownReceiver : Mono -> Option String
@@ -76,6 +77,6 @@ suggestField : String -> List String -> Option String
 typeOtherThan : GraphCtx -> String -> String -> RecordInfo -> Mono -> List (String, Int, RecordInfo) -> Option CtorFieldConflict
 unknownFieldFresh : ModuleCtx -> String -> String -> List String -> Mono
 unknownRecordFresh : ModuleCtx -> String -> Mono
-updateAuthority : ModuleCtx -> String -> List (String, Mono) -> List String -> Int -> Option (Ref Authvar) -> Authority
+updateAuthority : ModuleCtx -> String -> List (String, Mono) -> List String -> Int -> Option (Ref Authvar) -> (Authority, Authority)
 valueReadWaits : ModuleCtx -> Mono -> Bool
 visibleFieldDecls : ModuleCtx -> String -> List String -> List (String, RecordInfo)

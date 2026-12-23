@@ -1,83 +1,85 @@
-addrCell : List (String, Ref (Value a)) -> Int -> String -> Ref (Value a)
+addrCell : List (String, Ref (Value e)) -> Int -> String -> Ref (Value e)
 afterPrelude : List (String, List String) -> List (String, List String)
-anyTypedImpl : List (Value a) -> Bool
+anyTypedImpl : List (Value e) -> Bool
 appSpine : Expr -> List Expr -> (Expr, List Expr)
 appendComponent : String -> String -> String
-appendOutput : String -> <a> Value a
-appendVal : Value a -> Value a -> Value a
-apply : Value a -> Value a -> <a> Value a
-applyClosure : EvalEnv (Value a) -> List Pat -> Expr -> Loc -> Value a -> <a> Option (Value a)
-applyClosureF : EvalEnv (Value a) -> List Pat -> (EvalEnv (Value a) -> <a> Value a) -> Value a -> <a> Option (Value a)
-applyDicts : EvalEnv (Value a) -> Value a -> List Route -> <a> Value a
-applyDispatch : Value a -> Value a -> <a> Value a
-applyFieldUpdate : List (String, Value a) -> String -> Value a -> Value a
-applyMethodDicts : EvalEnv (Value a) -> String -> Route -> Value a -> List (Value a) -> List Route -> List Route -> <a> Value a
-applyOpt : Value a -> Value a -> <a> Option (Value a)
-applySpine : Value a -> List Expr -> List (Value a) -> <a> Value a
-applyTyped : String -> String -> List Int -> Int -> Value a -> Value a -> <a> Option (Value a)
-applyValue : Value a -> Value a -> <a> Value a
-applyValues : Value a -> List (Value a) -> <a> Value a
-applyVariantUpdates : List (String, Value a) -> List String -> List (Value a) -> List (Value a)
+appendOutput : String -> <e> Value e
+appendVal : Value e -> Value e -> Value e
+apply : Value e -> Value e -> <e> Value e
+applyClosure : EvalEnv (Value e) -> List Pat -> Expr -> Loc -> Value e -> <e> Option (Value e)
+applyClosureF : EvalEnv (Value e) -> List Pat -> (EvalEnv (Value e) -> <e> Value e) -> Value e -> <e> Option (Value e)
+applyDicts : EvalEnv (Value e) -> Value e -> List Route -> <e> Value e
+applyDispatch : Value e -> Value e -> <e> Value e
+applyFieldUpdate : List (String, Value e) -> String -> Value e -> Value e
+applyMethodDicts : EvalEnv (Value e) -> String -> Route -> Value e -> List (Value e) -> List Route -> List Route -> <e> Value e
+applyOpt : Value e -> Value e -> <e> Option (Value e)
+applySpine : Value e -> List Expr -> List (Value e) -> <e> Value e
+applyTyped : String -> String -> List Int -> Int -> Value e -> Value e -> <e> Option (Value e)
+applyValue : Value e -> Value e -> <e> Value e
+applyValues : Value e -> List (Value e) -> <e> Value e
+applyVariantUpdates : List (String, Value e) -> List String -> List (Value e) -> List (Value e)
 arrayToListG : Array a -> List a
 arrayToListGo : Array a -> Int -> Int -> List a
-asEvaluator : (Unit -> <a> b) -> <FileWrite | a> b
-awaitsArgs : Value a -> Bool
+asEvaluator : (Unit -> <e> a) -> <FileWrite | e> a
+awaitsArgs : Value e -> Bool
 begins : Option String -> String -> Bool
-bindNames : List (String, String) -> List (String, Ref (Value a)) -> List (String, Ref (Value a))
-blitGo : Array (Value a) -> Int -> Array (Value a) -> Int -> Int -> <a> Unit
-blockLet : Loc -> EvalEnv (Value a) -> Pat -> Expr -> List DoStmt -> <a> Value a
-blockLetLast : Loc -> EvalEnv (Value a) -> Pat -> Expr -> <a> Value a
-blockRecLet : EvalEnv (Value a) -> String -> Expr -> List DoStmt -> <a> Value a
+bindNames : List (String, String) -> List (String, Ref (Value e)) -> List (String, Ref (Value e))
+blitGo : Array (Value e) -> Int -> Array (Value e) -> Int -> Int -> <e> Unit
+blockLet : Loc -> EvalEnv (Value e) -> Pat -> Expr -> List DoStmt -> <e> Value e
+blockLetLast : Loc -> EvalEnv (Value e) -> Pat -> Expr -> <e> Value e
+blockRecLet : EvalEnv (Value e) -> String -> Expr -> List DoStmt -> <e> Value e
 boolEq : Bool -> Bool -> Bool
-boolSeeds : List (String, Value a)
+boolSeeds : List (String, Value e)
 boolToInt : Bool -> Int
 buildCtorFieldOrders : List Decl -> List (String, List String)
 buildMethodReqCounts : Option DispositionTable -> List Decl -> List ((String, String), Int)
-buildModInfos : ProgramFacts -> EnvFrame (Value a) -> List (String, Ref (Value a)) -> EnvFrame (Value a) -> ModExports (Value a) -> List SiblingPair -> List (String, ModExports (Value a)) -> List (String, ModExports (Value a)) -> List (String, List Decl) -> List (ModInfo (Value a))
-buildRootModuleStateWith : ProgramFacts -> List (String, Value a) -> List Decl -> List (String, List Decl) -> <a> (List (ModInfo (Value a)), List (String, Ref (Value a)))
-buildStampExterns : Unit -> List (String, Value a)
+buildModInfos : ProgramFacts -> EnvFrame (Value e) -> List (String, Ref (Value e)) -> EnvFrame (Value e) -> ModExports (Value e) -> List SiblingPair -> List (String, ModExports (Value e)) -> List (String, ModExports (Value e)) -> List (String, List Decl) -> List (ModInfo (Value e))
+buildRootModuleStateWith : ProgramFacts -> List (String, Value e) -> List Decl -> List (String, List Decl) -> <e> (List (ModInfo (Value e)), List (String, Ref (Value e)))
+buildStampExterns : Unit -> List (String, Value e)
 bytesBEGo : Array Int -> Int -> U64 -> U64
 bytesBEToU64 : Array Int -> U64
 cPathText : String -> String
-candIface : Value a -> String
-candIfaceKey : Value a -> (String, String)
-candKey : Value a -> String
-candOfIface : Bool -> String -> String -> Value a -> Bool
-canonFrom : Bool -> List String -> Int -> <FileRead | a> Option String
+candIface : Value e -> String
+candIfaceKey : Value e -> (String, String)
+candKey : Value e -> String
+candOfIface : Bool -> String -> String -> Value e -> Bool
+canonAdmitted : Bool -> List String -> String -> <FileRead, FileWrite | e> Bool
+canonFrom : Bool -> List String -> Int -> <FileRead | e> Option String
 canonHashFloat : Float -> Float
 canonNaN : Float
-canonPath : Bool -> String -> <FileRead | a> Option String
-cellOf : (String, Value a) -> (String, Ref (Value a))
-cellResult : (String, Ref (Value a)) -> (String, Value a)
+canonPath : Bool -> String -> <FileRead | e> Option String
+cellOf : (String, Value e) -> (String, Ref (Value e))
+cellResult : (String, Ref (Value e)) -> (String, Value e)
 charFromCodeUnsafe : Int -> Char
-charPred : (Char -> Bool) -> Value a -> <a> Value a
-charToVChar : Char -> Value a
+charPred : (Char -> Bool) -> Value e -> <e> Value e
+charToVChar : Char -> Value e
 charUpper : String -> String -> Bool -> Bool
-checkArgTagDecidable : List (Value a) -> Value a -> Unit
-checkedInt : String -> Int -> Int -> Option Int -> Value a
-clauseClosure : EvalEnv (Value a) -> Loc -> (List Pat, Expr, Loc) -> Value a
+checkArgTagDecidable : List (Value e) -> Value e -> Unit
+checkedInt : String -> Int -> Int -> Option Int -> Value e
+clauseClosure : EvalEnv (Value e) -> Loc -> (List Pat, Expr, Loc) -> Value e
 clauseDef : String -> Loc -> FunClause -> (String, (List Pat, Expr, Loc))
 clausesForName : String -> List (String, (List Pat, Expr, Loc)) -> List (List Pat, Expr, Loc)
-clausesValue : EvalEnv (Value a) -> List (List Pat, Expr, Loc) -> <a> Value a
-coalesceImpls : List (String, (Int, Value a)) -> List (String, Value a)
-coalesceOne : String -> List (String, (Int, Value a)) -> Value a
-collectCtors : List Decl -> List (String, Value a)
-collectPartials : List (Value a) -> List (Value a) -> Value a -> <a> Option (Value a)
-compareValueLists : List (Value a) -> List (Value a) -> Ordering
-composeBwd : Value a -> Value a -> Value a
-composeFwd : Value a -> Value a -> Value a
+clausesValue : EvalEnv (Value e) -> List (List Pat, Expr, Loc) -> <e> Value e
+closedStream : Value <IO> -> Value <IO> -> Value <IO>
+coalesceImpls : List (String, (Int, Value e)) -> List (String, Value e)
+coalesceOne : String -> List (String, (Int, Value e)) -> Value e
+collectCtors : List Decl -> List (String, Value e)
+collectPartials : List (Value e) -> List (Value e) -> Value e -> <e> Option (Value e)
+compareValueLists : List (Value e) -> List (Value e) -> Ordering
+composeBwd : Value e -> Value e -> Value e
+composeFwd : Value e -> Value e -> Value e
 concatList : List (List a) -> List a
-confineEnclosing : Bool -> Bool -> String -> List (Bool, List String, List ElementForm) -> <FileRead | a> Option String
-confineFileBounds : Bool -> Bool -> List String -> String -> <FileRead, FileWrite | a> Option String
-confineForms : Bool -> List String -> List ElementForm -> String -> <FileRead | a> Option String
-confinePath : Bool -> List String -> String -> <FileRead | a> Option String
+confineEnclosing : Bool -> Bool -> String -> List (Bool, List String, List ElementForm) -> <FileRead | e> Option String
+confineFileBounds : Bool -> Bool -> List String -> String -> <FileRead, FileWrite | e> Option String
+confineForms : Bool -> List String -> List ElementForm -> String -> <FileRead | e> Option String
+confinePath : Bool -> List String -> String -> <FileRead | e> Option String
 confined : Bool -> Confine -> Value <IO> -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
 confinedBy : Bool -> Confine -> List (Value <IO>) -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
-consVal : Value a -> Value a -> Value a
+consVal : Value e -> Value e -> Value e
 containsInt : Int -> List Int -> Bool
-coreAliasCells : UsePath -> ModExports (Value a) -> List (String, Ref (Value a))
-coreImportExports : List (String, Ref (Value a)) -> List (String, Ref (Value a)) -> List Decl -> ModExports (Value a)
-ctorEntry : Variant -> (String, Value a)
+coreAliasCells : UsePath -> ModExports (Value e) -> List (String, Ref (Value e))
+coreImportExports : List (String, Ref (Value e)) -> List (String, Ref (Value e)) -> List Decl -> ModExports (Value e)
+ctorEntry : Variant -> (String, Value e)
 ctorFieldOrderEntries : Decl -> List (String, List String)
 ctorFieldOrderFor : String -> List String
 ctorFieldOrdersRef : Ref (List (String, List String))
@@ -85,551 +87,556 @@ ctorNamesOfDecl : Decl -> List (String, List String)
 ctorToTypeRef : Ref (List (String, String))
 ctorsByTypeOf : List Decl -> List (String, List String)
 ctorsByTypeUnder : ExportView -> List Decl -> List (String, List String)
-ctorsOfDecl : Decl -> List (String, Value a)
+ctorsOfDecl : Decl -> List (String, Value e)
 currentEvalFile : Ref String
 currentEvalLoc : Ref Loc
-declImplEntries : Option DispositionTable -> EvalEnv (Value a) -> List ((String, String, String), List Int) -> Decl -> List (String, (Int, Value a))
+declImplEntries : Option DispositionTable -> EvalEnv (Value e) -> List ((String, String, String), List Int) -> Decl -> List (String, (Int, Value e))
 defaultNamesOf : IfaceMethod -> List String
-descriptorLink : String -> Int -> <FileRead | a> Option String
-dictOfRoute : EvalEnv (Value a) -> Route -> <a> Value a
-doSetRef : Ref (Value a) -> Value a -> <a> Value a
+descriptorLink : String -> Int -> <FileRead | e> Option String
+dictOfRoute : EvalEnv (Value e) -> Route -> <e> Value e
+doSetRef : Ref (Value e) -> Value e -> <e> Value e
 dropShadowed : List String -> List Decl -> List Decl
 dropShadowedExp : List String -> List Decl -> List Decl
 einvalKind : Int
-entropyU64 : Unit -> <Rand | a> U64
-entryPresent : String -> String -> <FileRead | a> Bool
+entropyU64 : Unit -> <Rand | e> U64
+entryPresent : String -> String -> <FileRead | e> Bool
 envFrameCells : EvalEnv a -> List (List (String, Ref a))
-eval : EvalEnv (Value a) -> Expr -> <a> Value a
-evalAnd : EvalEnv (Value a) -> Value a -> Expr -> <a> Value a
-evalApp : EvalEnv (Value a) -> Expr -> <a> Value a
-evalArith : String -> Value a -> Value a -> Value a
-evalArithAt : String -> String -> Value a -> Value a -> Value a
-evalArithI64 : String -> (Int, Int) -> (Int, Int) -> Value a
-evalArithU64 : String -> (Int, Int) -> (Int, Int) -> Value a
-evalBinop : EvalEnv (Value a) -> String -> Expr -> Expr -> <a> Value a
-evalBlock : EvalEnv (Value a) -> List DoStmt -> <a> Value a
+eval : EvalEnv (Value e) -> Expr -> <e> Value e
+evalAnd : EvalEnv (Value e) -> Value e -> Expr -> <e> Value e
+evalApp : EvalEnv (Value e) -> Expr -> <e> Value e
+evalArith : String -> Value e -> Value e -> Value e
+evalArithAt : String -> String -> Value e -> Value e -> Value e
+evalArithI64 : String -> (Int, Int) -> (Int, Int) -> Value e
+evalArithU64 : String -> (Int, Int) -> (Int, Int) -> Value e
+evalBinop : EvalEnv (Value e) -> String -> Expr -> Expr -> <e> Value e
+evalBlock : EvalEnv (Value e) -> List DoStmt -> <e> Value e
 evalCountOcc : String -> String -> Int
 evalCountOccGo : String -> String -> Int -> Int
 evalDepthLimit : Int
 evalDepthRef : Ref Int
-evalField : Value a -> String -> Value a
-evalFieldAssign : EvalEnv (Value a) -> FieldAssign -> <a> (String, Value a)
+evalField : Value e -> String -> Value e
+evalFieldAssign : EvalEnv (Value e) -> FieldAssign -> <e> (String, Value e)
 evalFileTagName : String
-evalIf : EvalEnv (Value a) -> Value a -> Expr -> Expr -> <a> Value a
+evalIf : EvalEnv (Value e) -> Value e -> Expr -> Expr -> <e> Value e
 evalLastIndexOf : String -> String -> Option Int
-evalLet : Loc -> EvalEnv (Value a) -> Pat -> Expr -> Expr -> <a> Value a
-evalLetGroup : EvalEnv (Value a) -> List LetBind -> Expr -> <a> Value a
+evalLet : Loc -> EvalEnv (Value e) -> Pat -> Expr -> Expr -> <e> Value e
+evalLetGroup : EvalEnv (Value e) -> List LetBind -> Expr -> <e> Value e
 evalMain : List Decl -> String
-evalMatch : Loc -> EvalEnv (Value a) -> Value a -> List Arm -> <a> Value a
-evalMethodAt : EvalEnv (Value a) -> String -> String -> Route -> List Route -> List Route -> <a> Value a
-evalMethodAtEv : EvalEnv (Value a) -> String -> (String, Int, Route, List Route, List Route) -> <a> Value a
+evalMatch : Loc -> EvalEnv (Value e) -> Value e -> List Arm -> <e> Value e
+evalMethodAt : EvalEnv (Value e) -> String -> String -> Route -> List Route -> List Route -> <e> Value e
+evalMethodAtEv : EvalEnv (Value e) -> String -> (String, Int, Route, List Route, List Route) -> <e> Value e
 evalModulesOutputFacts : ProgramFacts -> List Decl -> List (String, List Decl) -> String
 evalModulesOutputRunFacts : ProgramFacts -> List Decl -> List (String, List Decl) -> <IO> String
-evalModulesRootEnvFacts : ProgramFacts -> List (String, Value a) -> List Decl -> List (String, List Decl) -> <a> List (String, Value a)
-evalModulesRootEvalEnvFacts : ProgramFacts -> List (String, Value a) -> List Decl -> List (String, List Decl) -> <a> EvalEnv (Value a)
-evalModulesWith : ProgramFacts -> List (String, Value a) -> List Decl -> List (String, List Decl) -> <a> List (String, Value a)
-evalOneFacts : ProgramFacts -> List Decl -> (String, List Decl) -> <a> List (String, Value a)
+evalModulesRootEnvFacts : ProgramFacts -> List (String, Value e) -> List Decl -> List (String, List Decl) -> <e> List (String, Value e)
+evalModulesRootEvalEnvFacts : ProgramFacts -> List (String, Value e) -> List Decl -> List (String, List Decl) -> <e> EvalEnv (Value e)
+evalModulesWith : ProgramFacts -> List (String, Value e) -> List Decl -> List (String, List Decl) -> <e> List (String, Value e)
+evalOneFacts : ProgramFacts -> List Decl -> (String, List Decl) -> <e> List (String, Value e)
 evalOneOutputFacts : ProgramFacts -> List Decl -> (String, List Decl) -> String
-evalOneRootEnvFacts : ProgramFacts -> List (String, Value a) -> List Decl -> (String, List Decl) -> <a> List (String, Value a)
-evalOr : EvalEnv (Value a) -> Value a -> Expr -> <a> Value a
-evalOrArm : Loc -> EvalEnv (Value a) -> Value a -> List (Pat, List Guard) -> Expr -> List Arm -> <a> Value a
+evalOneRootEnvFacts : ProgramFacts -> List (String, Value e) -> List Decl -> (String, List Decl) -> <e> List (String, Value e)
+evalOr : EvalEnv (Value e) -> Value e -> Expr -> <e> Value e
+evalOrArm : Loc -> EvalEnv (Value e) -> Value e -> List (Pat, List Guard) -> Expr -> List Arm -> <e> Value e
 evalOutputWithFacts : ProgramFacts -> List Decl -> List Decl -> String
-evalRange : Value a -> Value a -> Bool -> (List Int -> Value a) -> Value a
-evalRecLet : EvalEnv (Value a) -> String -> Expr -> Expr -> <a> Value a
-evalRecordUpdate : Value a -> List (String, Value a) -> Value a
-evalSpineArgs : EvalEnv (Value a) -> List Expr -> <a> List (Value a)
-evalUnop : String -> Value a -> Value a
-evalUnopAt : Loc -> String -> Value a -> Value a
-evalValueField : Value a -> Value a
-evalVariantUpdate : String -> Value a -> List (String, Value a) -> Value a
-extendAbsent : String -> List String -> <FileRead | a> Option String
-extendEnv : EvalEnv (Value a) -> List (String, Value a) -> EvalEnv (Value a)
-externBindings : Unit -> List (String, Value a)
+evalRange : Value e -> Value e -> Bool -> (List Int -> Value e) -> Value e
+evalRecLet : EvalEnv (Value e) -> String -> Expr -> Expr -> <e> Value e
+evalRecordUpdate : Value e -> List (String, Value e) -> Value e
+evalSpineArgs : EvalEnv (Value e) -> List Expr -> <e> List (Value e)
+evalUnop : String -> Value e -> Value e
+evalUnopAt : Loc -> String -> Value e -> Value e
+evalValueField : Value e -> Value e
+evalVariantUpdate : String -> Value e -> List (String, Value e) -> Value e
+extendAbsent : String -> List String -> <FileRead | e> Option String
+extendEnv : EvalEnv (Value e) -> List (String, Value e) -> EvalEnv (Value e)
+externBindings : Unit -> List (String, Value e)
 externDeclNamesOfDecls : List Decl -> List String
-fallthroughToNone : Value a -> Option (Value a)
+fallthroughToNone : Value e -> Option (Value e)
 ffiExternNamesRef : Ref (List String)
-fieldListEq : List (String, Value a) -> List (String, Value a) -> Bool
-fieldOr : List (String, Value a) -> String -> Value a
+fieldListEq : List (String, Value e) -> List (String, Value e) -> Bool
+fieldOr : List (String, Value e) -> String -> Value e
 fileBounds : Ref (List (Bool, List String, List ElementForm))
-filterByTag : List (Value a) -> Value a -> List (Value a)
-filterByTagT : List (Value a) -> Option String -> List (Value a)
-findCell : List (String, Ref (Value a)) -> String -> Ref (Value a)
+filterByTag : List (Value e) -> Value e -> List (Value e)
+filterByTagT : List (Value e) -> Option String -> List (Value e)
+findCell : List (String, Ref (Value e)) -> String -> Ref (Value e)
 firstOrEmpty : List String -> String
-flattenEnv : EvalEnv (Value a) -> <a> List (String, Value a)
+flattenEnv : EvalEnv (Value e) -> <e> List (String, Value e)
 fmtSentinel : String
 fnvFold64 : List Int -> U64 -> U64
 fnvStep64 : U64 -> Int -> U64
-force : Value a -> <a> Value a
-forceThunks : Value a -> <a> Value a
+force : Value e -> <e> Value e
+forceThunks : Value e -> <e> Value e
 formAdmits : Bool -> String -> ElementForm -> Bool
-frameAtDepth : List (EnvFrame (Value a)) -> Int -> String -> EnvFrame (Value a)
+frameAtDepth : List (EnvFrame (Value e)) -> Int -> String -> EnvFrame (Value e)
 frameCells : EnvFrame a -> List (String, Ref a)
 funClauseToClause : Loc -> FunClause -> (List Pat, Expr, Loc)
 funDefs : List Decl -> List (String, (List Pat, Expr, Loc))
 funGroupNames : List (String, (List Pat, Expr, Loc)) -> Map String Unit -> List String
 funNamesOf : List Decl -> List String
-getByte64 : Int -> Array (Value a) -> Int -> Int
-globalFramesWith : List (String, Ref (Value a)) -> EnvFrame (Value a) -> List (EnvFrame (Value a))
+getByte64 : Int -> Array (Value e) -> Int -> Int
+globalFramesWith : List (String, Ref (Value e)) -> EnvFrame (Value e) -> List (EnvFrame (Value e))
 granted1 : Bool -> Confine -> (Value <IO> -> <IO> Value <IO>) -> Value <IO>
 granted2 : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 granted3 : (Value <IO> -> Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedCopy : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedEntry2 : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedLink : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedOpen : Bool -> (Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedPair : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
-grantedStream1 : Bool -> (Value <IO> -> <IO> Value <IO>) -> Value <IO>
-grantedStream3 : Bool -> (Value <IO> -> Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedStream : Bool -> (Value <IO> -> Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedStreamClose : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
-groupInit : EvalEnv (Value a) -> List (String, Ref (Value a)) -> (String, List (List Pat, Expr, Loc)) -> List (String, (Ref (Value a), Unit -> <a> Value a))
-groupInits : EvalEnv (Value a) -> List (String, Ref (Value a)) -> List (String, List (List Pat, Expr, Loc)) -> List (String, (Ref (Value a), Unit -> <a> Value a))
+groupInit : EvalEnv (Value e) -> List (String, Ref (Value e)) -> (String, List (List Pat, Expr, Loc)) -> List (String, (Ref (Value e), Unit -> <e> Value e))
+groupInits : EvalEnv (Value e) -> List (String, Ref (Value e)) -> List (String, List (List Pat, Expr, Loc)) -> List (String, (Ref (Value e), Unit -> <e> Value e))
 groupSite : List (List Pat, Expr, Loc) -> Loc
-groupValue : EvalEnv (Value a) -> List (List Pat, Expr, Loc) -> <a> Value a
+groupValue : EvalEnv (Value e) -> List (List Pat, Expr, Loc) -> <e> Value e
 groupsNamedIn : List String -> List (String, List (List Pat, Expr, Loc)) -> List (String, List (List Pat, Expr, Loc))
 groupsNotNamedIn : List String -> List (String, List (List Pat, Expr, Loc)) -> List (String, List (List Pat, Expr, Loc))
 groupsOf : List Decl -> List (String, List (List Pat, Expr, Loc))
-hasFunSite : Value a -> Bool
-hasKey : String -> Value a -> Bool
-hasLaterSlot : Value a -> Bool
-holdsNul : Value a -> Bool
-i64Value : (Int, Int) -> Value a
+hasFunSite : Value e -> Bool
+hasKey : String -> Value e -> Bool
+hasLaterSlot : Value e -> Bool
+holdsNul : Value e -> Bool
+i64Value : (Int, Int) -> Value e
 ifaceMethodNmE : IfaceMethod -> String
 ifaceRivalSeen : (String, String) -> List (String, String) -> Bool
 implDeclNames : Decl -> List String
 implDictRoutes : Option Int -> List Route -> List Route
-implMethodEntry : EvalEnv (Value a) -> List ((String, String, String), List Int) -> TyConOrigin -> String -> List Ty -> ImplMethod -> (String, (Int, Value a))
+implMethodEntry : EvalEnv (Value e) -> List ((String, String, String), List Int) -> TyConOrigin -> String -> List Ty -> ImplMethod -> (String, (Int, Value e))
 implMethodNames : List Decl -> List String
 implMethodReqCountEntry : String -> ImplMethod -> ((String, String), Int)
 implMethodReqCounts : Option DispositionTable -> Decl -> List ((String, String), Int)
-implMethodValue : EvalEnv (Value a) -> List Pat -> Expr -> Value a
-importFrameOf : ModExports (Value a) -> List (String, ModExports (Value a)) -> List Decl -> List (String, Ref (Value a))
-importsMapFor : List SiblingPair -> String -> List (String, ModExports (Value a)) -> List (String, ModExports (Value a)) -> List (String, ModExports (Value a))
+implMethodValue : EvalEnv (Value e) -> List Pat -> Expr -> Value e
+importFrameOf : ModExports (Value e) -> List (String, ModExports (Value e)) -> List Decl -> List (String, Ref (Value e))
+importsMapFor : List SiblingPair -> String -> List (String, ModExports (Value e)) -> List (String, ModExports (Value e)) -> List (String, ModExports (Value e))
 inCharRange : String -> String -> String -> Bool -> Bool
 inIntRange : Int -> Int -> Int -> Bool -> Bool
 indexedFrame : List (String, Ref a) -> EnvFrame a
 inexactText : String -> Bool
-inheritedDefaultEntries : EvalEnv (Value a) -> List ((String, String, String), List Int) -> DispositionTable -> TyConOrigin -> String -> IfaceMethod -> List (String, (Int, Value a))
+inheritedDefaultEntries : EvalEnv (Value e) -> List ((String, String, String), List Int) -> DispositionTable -> TyConOrigin -> String -> IfaceMethod -> List (String, (Int, Value e))
 inheritedDefaultReqCounts : DispositionTable -> String -> IfaceMethod -> List ((String, String), Int)
 inheritedEntryRef : Ref (Map String (Map String Int))
 inheritedEntryRows : Option DispositionTable -> Decl -> List ((String, String), Int)
-initProgramValues : ProgramFacts -> List (String, (Ref (Value a), Unit -> <a> Value a)) -> List (ModInfo (Value a)) -> <a> Unit
-initScope : ProgramFacts -> Bool -> String -> List (String, (Ref (Value a), Unit -> <a> Value a)) -> <a> Unit
-insertScore : (Int, Value a) -> List (Int, Value a) -> List (Int, Value a)
-installConsts : List (String, Ref (Value a)) -> List (String, Value a) -> <a> Unit
+initProgramValues : ProgramFacts -> List (String, (Ref (Value e), Unit -> <e> Value e)) -> List (ModInfo (Value e)) -> <e> Unit
+initScope : ProgramFacts -> Bool -> String -> List (String, (Ref (Value e), Unit -> <e> Value e)) -> <e> Unit
+insertScore : (Int, Value e) -> List (Int, Value e) -> List (Int, Value e)
+installConsts : List (String, Ref (Value e)) -> List (String, Value e) -> <e> Unit
 installDispatchTables : Option DispositionTable -> List Decl -> List ((String, String, String), List Int)
-installFrameConsts : EnvFrame (Value a) -> List (String, Value a) -> <a> Unit
-installGroup : EvalEnv (Value a) -> List (String, Ref (Value a)) -> List LetBind -> <a> Unit
-installGroups : EvalEnv (Value a) -> List (String, Ref (Value a)) -> List (String, List (List Pat, Expr, Loc)) -> <a> Unit
-installModGroups : List (ModInfo (Value a)) -> <a> Unit
-intOverflow : String -> Value a
+installFrameConsts : EnvFrame (Value e) -> List (String, Value e) -> <e> Unit
+installGroup : EvalEnv (Value e) -> List (String, Ref (Value e)) -> List LetBind -> <e> Unit
+installGroups : EvalEnv (Value e) -> List (String, Ref (Value e)) -> List (String, List (List Pat, Expr, Loc)) -> <e> Unit
+installModGroups : List (ModInfo (Value e)) -> <e> Unit
+intOverflow : String -> Value e
 intSeq : Int -> Int -> List Int
 intSeqIncl : Int -> Int -> List Int
 ioExternBindings : Unit -> List (String, Value <IO>)
 ioHostExterns : Unit -> List (String, Value <IO>)
 isAppSpine : Expr -> Bool
-isClauseGroup : List (Value a) -> Bool
-isClosureClause : Value a -> Bool
-isDispatching : Value a -> Bool
+isBoundary : String -> Int -> Bool
+isClauseGroup : List (Value e) -> Bool
+isClosureClause : Value e -> Bool
+isDispatching : Value e -> Bool
 isInheritedEntry : String -> String -> Bool
-isLastParamClause : Value a -> Bool
-isMethodBinding : Value a -> Bool
+isLastParamClause : Value e -> Bool
+isMethodBinding : Value e -> Bool
 isNullary : List Pat -> Bool
-isPartial : Value a -> Bool
+isPartial : Value e -> Bool
 joinComponents : Bool -> List String -> String
 joinSp : List String -> String
-keepCand : String -> Value a -> Bool
-keepOrAll : List (Value a) -> List (Value a) -> List (Value a)
+keepCand : String -> Value e -> Bool
+keepOrAll : List (Value e) -> List (Value e) -> List (Value e)
 lastOfList : List String -> String
 leadingImplDictPats : List Pat -> Int
-letBindCell : LetBind -> (String, Ref (Value a))
+letBindCell : LetBind -> (String, Ref (Value e))
 letGroupDefs : List LetBind -> List (String, (List Pat, Expr, Loc))
 letRefuted : Loc -> a
-lookupAtAddr : EvalEnv (Value a) -> String -> Addr -> <a> Value a
-lookupBinding : String -> List (String, Value a) -> Option (Value a)
-lookupCells : List (String, Ref (Value a)) -> String -> Option (Ref (Value a))
-lookupEnv : EvalEnv (Value a) -> String -> <a> Value a
-lookupEnvOpt : EvalEnv (Value a) -> String -> <a> Option (Value a)
-lookupFrameCell : EnvFrame (Value a) -> String -> Option (Ref (Value a))
-lookupFrames : List (EnvFrame (Value a)) -> String -> <a> Value a
-lookupFramesOpt : List (EnvFrame (Value a)) -> String -> <a> Option (Value a)
-lookupMethod : EvalEnv (Value a) -> String -> <a> Value a
-lookupMethodFrames : List (EnvFrame (Value a)) -> List (EnvFrame (Value a)) -> String -> <a> Value a
+lookupAtAddr : EvalEnv (Value e) -> String -> Addr -> <e> Value e
+lookupBinding : String -> List (String, Value e) -> Option (Value e)
+lookupCells : List (String, Ref (Value e)) -> String -> Option (Ref (Value e))
+lookupEnv : EvalEnv (Value e) -> String -> <e> Value e
+lookupEnvOpt : EvalEnv (Value e) -> String -> <e> Option (Value e)
+lookupFrameCell : EnvFrame (Value e) -> String -> Option (Ref (Value e))
+lookupFrames : List (EnvFrame (Value e)) -> String -> <e> Value e
+lookupFramesOpt : List (EnvFrame (Value e)) -> String -> <e> Option (Value e)
+lookupMethod : EvalEnv (Value e) -> String -> <e> Value e
+lookupMethodFrames : List (EnvFrame (Value e)) -> List (EnvFrame (Value e)) -> String -> <e> Value e
 lookupMethodReqCountOpt : String -> String -> Option Int
 lookupPositions : String -> String -> String -> List ((String, String, String), List Int) -> List Int
-lookupRuntimeBinding : EvalEnv (Value a) -> String -> <a> Value a
-lookupRuntimeBindingFrames : List (EnvFrame (Value a)) -> String -> Option (Ref (Value a)) -> <a> Value a
+lookupRuntimeBinding : EvalEnv (Value e) -> String -> <e> Value e
+lookupRuntimeBindingFrames : List (EnvFrame (Value e)) -> String -> Option (Ref (Value e)) -> <e> Value e
 lowByte : Int -> Int
-makeCtor : String -> Int -> Value a
-makeCtorGo : String -> Int -> List (Value a) -> Value a
+makeCtor : String -> Int -> Value e
+makeCtorGo : String -> Int -> List (Value e) -> Value e
 mapResultOk : (a -> b) -> Result String a -> Result String b
-markFunSite : Value a -> <a> Unit
-markPerformed : String -> <FileWrite | a> Unit
+markFunSite : Value e -> <e> Unit
+markPerformed : String -> <FileWrite | e> Unit
 markTrapSite : Expr -> Unit
-matchAs : String -> Pat -> Value a -> Option (List (String, Value a))
-matchCons : Pat -> Pat -> Value a -> List (Value a) -> Option (List (String, Value a))
-matchPat : Pat -> Value a -> Option (List (String, Value a))
-matchPats : List Pat -> List (Value a) -> Option (List (String, Value a))
-matchRecField : String -> Option Pat -> Value a -> List RecPatField -> List (String, Value a) -> Option (List (String, Value a))
-matchRecFields : List RecPatField -> List (String, Value a) -> Option (List (String, Value a))
-matchesTag : String -> Value a -> Bool
+matchAs : String -> Pat -> Value e -> Option (List (String, Value e))
+matchCons : Pat -> Pat -> Value e -> List (Value e) -> Option (List (String, Value e))
+matchPat : Pat -> Value e -> Option (List (String, Value e))
+matchPats : List Pat -> List (Value e) -> Option (List (String, Value e))
+matchRecField : String -> Option Pat -> Value e -> List RecPatField -> List (String, Value e) -> Option (List (String, Value e))
+matchRecFields : List RecPatField -> List (String, Value e) -> Option (List (String, Value e))
+matchesTag : String -> Value e -> Bool
 memberBind : UseMember -> (String, String)
-memberCells : ModExports (Value a) -> UseMember -> List (String, Ref (Value a))
-mergeField : List (String, Value a) -> (String, Value a) -> (String, Value a)
-methodAtNarrow : EvalEnv (Value a) -> String -> Value a -> Route -> <a> (Value a, List (Value a))
-methodCell : List (String, Ref (Value a)) -> String -> List (String, Ref (Value a))
-methodCellsOf : List (String, Ref (Value a)) -> Map String Unit -> List Decl -> List (String, Ref (Value a))
+memberCells : ModExports (Value e) -> UseMember -> List (String, Ref (Value e))
+mergeField : List (String, Value e) -> (String, Value e) -> (String, Value e)
+methodAtNarrow : EvalEnv (Value e) -> String -> Value e -> Route -> <e> (Value e, List (Value e))
+methodCell : List (String, Ref (Value e)) -> String -> List (String, Ref (Value e))
+methodCellsOf : List (String, Ref (Value e)) -> Map String Unit -> List Decl -> List (String, Ref (Value e))
 methodReqCountIndex : List ((String, String), Int) -> Map String (Map String Int)
 methodReqCountIndexGo : List ((String, String), Int) -> Map String (Map String Int) -> Map String (Map String Int)
 methodReqCountRef : Ref (Map String (Map String Int))
 mkGroup : List (String, (List Pat, Expr, Loc)) -> String -> (String, List (List Pat, Expr, Loc))
-modImplEntries : ProgramFacts -> List ((String, String, String), List Int) -> ModInfo (Value a) -> List (String, (Int, Value a))
-moduleCoreExports : ModExports (Value a) -> List (String, Ref (Value a)) -> List Decl -> ModExports (Value a)
-moduleExports : ExportView -> ModExports (Value a) -> List (String, ModExports (Value a)) -> EnvFrame (Value a) -> EnvFrame (Value a) -> List (String, Ref (Value a)) -> List Decl -> ModExports (Value a)
+modImplEntries : ProgramFacts -> List ((String, String, String), List Int) -> ModInfo (Value e) -> List (String, (Int, Value e))
+moduleCoreExports : ModExports (Value e) -> List (String, Ref (Value e)) -> List Decl -> ModExports (Value e)
+moduleExports : ExportView -> ModExports (Value e) -> List (String, ModExports (Value e)) -> EnvFrame (Value e) -> EnvFrame (Value e) -> List (String, Ref (Value e)) -> List Decl -> ModExports (Value e)
 moduleFileOf : String -> String
-moduleGlobalFrames : List (String, Ref (Value a)) -> EnvFrame (Value a) -> List Decl -> List (EnvFrame (Value a))
+moduleGlobalFrames : List (String, Ref (Value e)) -> EnvFrame (Value e) -> List Decl -> List (EnvFrame (Value e))
 moduleMethodNames : List Decl -> List String
 moduleMethodNamesOf : Decl -> List String
 modulePathMap : Ref (List (String, String))
-namedCtorFields : String -> List (Value a) -> Option (List (String, Value a))
+namedCtorFields : String -> List (Value e) -> Option (List (String, Value e))
 namesEntry : String -> Bool
 namesEvidence : Expr -> Bool
-narrowMethod : EvalEnv (Value a) -> String -> Value a -> String -> <a> Value a
-narrowToIface : String -> Value a -> Value a
-narrowedWord : EvalEnv (Value a) -> Route -> Value a -> <a> String
+narrowMethod : EvalEnv (Value e) -> String -> Value e -> String -> <e> Value e
+narrowToIface : String -> Value e -> Value e
+narrowedWord : EvalEnv (Value e) -> Route -> Value e -> <e> String
 negFloatIEEE : Float -> Float
-noCandidateMatched : List (Value a) -> Option (Value a)
+noCandidateMatched : List (Value e) -> Option (Value e)
 noMainMsg : String
 notCapableKind : Int
 nulMessage : String
-nulRefused : Confine -> Value a
-nulStreamErr : Value a
+nulRefused : Confine -> Value e
+nulStreamErr : Value e
 oneModuleFacts : ProgramFacts -> List Decl -> String -> ProgramFacts
-oneOrMulti : List (Value a) -> Value a
-oneOrMultiV : List (Value a) -> List (Value a) -> Value a
-optionToValue : Option (Value a) -> Value a
+oneOrMulti : List (Value e) -> Value e
+oneOrMultiV : List (Value e) -> List (Value e) -> Value e
+openedOutside : Bool -> Value <IO> -> Value <IO> -> <FileRead, FileWrite | e> Option String
+openedStream : Value <IO> -> Value <IO> -> <IO> Value <IO>
+optionToValue : Option (Value e) -> Value e
 orClause : (List Pat, Expr, Loc) -> List (List Pat, Expr, Loc)
 orClauses : List (List Pat, Expr, Loc) -> List (List Pat, Expr, Loc)
 orMethod : ImplMethod -> List ImplMethod
 ordGt : Ordering -> Bool
 ordLt : Ordering -> Bool
-orderBinds : List String -> List (String, Value a) -> List (String, Value a)
-orderingToValue : Ordering -> Value a
+orderBinds : List String -> List (String, Value e) -> List (String, Value e)
+orderingToValue : Ordering -> Value e
 outputChunks : Ref (List String)
 overflowOperand : Int -> String
 overflowOperands : String -> Int -> Int -> String
-pAcos : Value a -> <a> Value a
-pAllocBytes : Value a -> <a> Value a
-pAllocBytesIO : Value a -> <IO | a> Value a
-pAppendFile : Value a -> Value a -> <FileWrite | a> Value a
-pAppendFileExceptStdout : Value a -> Value a -> <FileWrite | a> Value a
-pArgs : Value a -> Value a
-pArrayBlit : Value a -> Value a -> Value a -> Value a -> Value a -> <a> Value a
-pArrayCopy : Value a -> <a> Value a
-pArrayFill : Value a -> Value a -> <a> Value a
-pArrayFromList : Value a -> <a> Value a
-pArrayGetUnsafe : Value a -> Value a -> <a> Value a
-pArrayLength : Value a -> <a> Value a
-pArrayMake : Value a -> Value a -> <a> Value a
-pArrayMakeWith : Value a -> Value a -> <a> Value a
-pArraySetUnsafe : Value a -> Value a -> Value a -> <a> Value a
-pAsin : Value a -> <a> Value a
-pAtan : Value a -> <a> Value a
-pAtan2 : Value a -> Value a -> <a> Value a
-pBitAnd : Value a -> Value a -> <a> Value a
-pBitNot : Value a -> <a> Value a
-pBitOr : Value a -> Value a -> <a> Value a
-pBitXor : Value a -> Value a -> <a> Value a
-pBuildCommit : Value a -> Value a
-pBuildDate : Value a -> Value a
-pBuildFingerprint : Value a -> Value a
-pBuildTarget : Value a -> Value a
-pByteBlockBlit : Value a -> Value a -> Value a -> Value a -> Value a -> <a> Value a
-pByteBlockCopyUnsafe : Value a -> Value a -> <a> Value a
-pByteBlockFromIntArray : Value a -> <a> Value a
-pByteBlockFromString : Value a -> <a> Value a
-pByteBlockGetUnsafe : Value a -> Value a -> <a> Value a
-pByteBlockLength : Value a -> <a> Value a
-pByteBlockMake : Value a -> <a> Value a
-pByteBlockSetUnsafe : Value a -> Value a -> Value a -> <a> Value a
-pByteBlockToIntArray : Value a -> <a> Value a
-pByteBlockToString : Value a -> <a> Value a
-pByteBlockWriteStderr : Value a -> <Stderr | a> Value a
-pByteBlockWriteStdout : Value a -> <a> Value a
-pByteBlockWriteStdoutIO : Value a -> <Stdout | a> Value a
-pBytesToFloat64 : Value a -> Value a -> <a> Value a
-pCanonicalizePath : Value a -> <FileRead | a> Value a
-pCbrt : Value a -> <a> Value a
-pCeil : Value a -> <a> Value a
-pCharCode : Value a -> <a> Value a
-pCharFromCode : Value a -> <a> Value a
-pCharToLower : Value a -> <a> Value a
-pCharToStr : Value a -> <a> Value a
-pCharToUpper : Value a -> <a> Value a
-pCopyFile : Value a -> Value a -> <FileRead, FileWrite | a> Value a
-pCos : Value a -> <a> Value a
-pCosh : Value a -> <a> Value a
-pCpuCount : Value a -> <Env | a> Value a
-pCreatePrivateEntry : Value a -> Value a -> <FileWrite | a> Value a
-pCreateSymlink : Value a -> Value a -> <FileLink, FileWrite | a> Value a
-pCurrentDir : Value a -> <Env | a> Value a
-pDebugCharLit : Value a -> <a> Value a
-pDebugStringLit : Value a -> <a> Value a
-pDiscard : Value a -> <a> Value a
-pEPutStr : Value a -> <Stderr | a> Value a
-pEPutStrLn : Value a -> <Stderr | a> Value a
-pEnableRunStdoutFlush : Value a -> <a> Value a
-pEnvironment : Value a -> <Env | a> Value a
-pExecutablePath : Value a -> <Env | a> Value a
-pExit : Value a -> <Stderr | a> Value a
-pExp : Value a -> <a> Value a
-pFileCloseRead : Value a -> Value a -> <FileRead | a> Value a
-pFileCloseWrite : Value a -> Value a -> <FileWrite | a> Value a
-pFileExists : Value a -> <FileRead | a> Value a
-pFileMode : Value a -> <FileRead | a> Value a
-pFileOpenAppend : Value a -> <FileWrite | a> Value a
-pFileOpenRead : Value a -> <FileRead | a> Value a
-pFileOpenWrite : Value a -> <FileWrite | a> Value a
-pFileRead : Value a -> Value a -> Value a -> <FileRead | a> Value a
-pFileSeekRead : Value a -> Value a -> Value a -> <FileRead | a> Value a
-pFileSeekWrite : Value a -> Value a -> Value a -> <FileWrite | a> Value a
-pFileWrite : Value a -> Value a -> Value a -> <FileWrite | a> Value a
-pFileWriteBlock : Value a -> Value a -> Value a -> <FileWrite | a> Value a
-pFixedToInt : Value a -> <a> Value a
-pFloatRem : Value a -> Value a -> <a> Value a
-pFloatToBytes64 : Value a -> <a> Value a
-pFloatToFixed : Value a -> Value a -> <a> Value a
-pFloatToInt : Value a -> <a> Value a
-pFloatToSignificant : Value a -> Value a -> <a> Value a
-pFloatToString : Value a -> <a> Value a
-pFloor : Value a -> <a> Value a
-pFlushStdout : Value a -> <a> Value a
-pFsync : Value a -> <FileWrite | a> Value a
-pGetEnv : Value a -> <Env | a> Value a
-pHashBool : Value a -> <a> Value a
-pHashChar : Value a -> <a> Value a
-pHashFile : Value a -> <FileRead | a> Value a
-pHashFloat : Value a -> <a> Value a
-pHashInt : Value a -> <a> Value a
-pHashString : Value a -> <a> Value a
-pHashStringHex : Value a -> <a> Value a
-pHostName : Value a -> <Env | a> Value a
-pHypot : Value a -> Value a -> <a> Value a
-pI32Truncate : Value a -> <a> Value a
-pI64FromBits : Value a -> <a> Value a
-pI64ToBits : Value a -> <a> Value a
-pIndexErrorAt : Value a -> <a> Value a
-pIndexErrorAtSite : Value a -> Value a -> <a> Value a
-pIntBitsToFloat : Value a -> <a> Value a
-pIntToFloat : Value a -> <a> Value a
-pIntToString : Value a -> <a> Value a
-pIsSymlink : Value a -> <FileRead | a> Value a
-pIsTerminalFd : Value a -> <a> Value a
-pListDir : Value a -> <FileRead | a> Value a
-pLog : Value a -> <a> Value a
-pLog10 : Value a -> <a> Value a
-pLog2 : Value a -> <a> Value a
-pMakeDir : Value a -> <FileWrite | a> Value a
-pMakeTempDir : Value a -> <FileWrite | a> Value a
-pMonotonicSec : Value a -> <a> Value a
-pMonotonicSecIO : Value a -> <Clock | a> Value a
-pOsEntropyBytes : Value a -> <Rand | a> Value a
-pPanic : Value a -> <a> b
-pPanicAt : Value a -> Value a -> <a> b
-pPathEntryExists : Value a -> <FileRead | a> Value a
-pPow : Value a -> Value a -> <a> Value a
-pProcessId : Value a -> <Env | a> Value a
-pPutStr : Value a -> <a> Value a
-pPutStrLn : Value a -> <a> Value a
-pRandomBool : (Unit -> <a> U64) -> Value a -> <a> Value a
-pRandomChar : (Unit -> <a> U64) -> Value a -> <a> Value a
-pRandomFloat : (Unit -> <a> U64) -> Value a -> <a> Value a
-pRandomInt : (Unit -> <a> U64) -> Value a -> Value a -> <a> Value a
-pRandomState : Ref U64 -> Value a -> <a> Value a
-pReadAll : Value a -> <Stdin | a> Value a
-pReadAllBytes : Value a -> <Stdin | a> Value a
-pReadExactly : Value a -> <Stdin | a> Value a
-pReadFile : Value a -> <FileRead | a> Value a
-pReadFileBytes : Value a -> <FileRead | a> Value a
-pReadLine : Value a -> <Stdin | a> Value a
-pReadLineOpt : Value a -> <Stdin | a> Value a
-pReadLink : Value a -> <FileRead | a> Value a
-pRef : Value a -> <a> Value a
-pRemoveDir : Value a -> <FileWrite | a> Value a
-pRemoveFile : Value a -> <FileWrite | a> Value a
-pRename : Value a -> Value a -> <FileWrite | a> Value a
-pRenameLink : Value a -> Value a -> <FileLink, FileWrite | a> Value a
-pRestoreRandomState : Ref U64 -> Value a -> <a> Value a
-pRound : Value a -> <a> Value a
-pSetAbortReport : Value a -> Value a -> <a> Value a
-pSetFileMode : Value a -> Value a -> <FileWrite | a> Value a
-pSetModifiedTime : Value a -> Value a -> <FileWrite | a> Value a
-pSetRef : Value a -> Value a -> <a> Value a
-pSetSeed : Ref U64 -> Value a -> <a> Value a
-pSha256Native : Value a -> <a> Value a
-pShiftLeft : Value a -> Value a -> <a> Value a
-pShiftRight : Value a -> Value a -> <a> Value a
-pSin : Value a -> <a> Value a
-pSinh : Value a -> <a> Value a
-pSleepMs : Value a -> <a> Value a
-pSleepMsIO : Value a -> <Clock | a> Value a
-pSliceError : Value a -> Value a -> <a> Value a
-pSqrt : Value a -> <a> Value a
-pStashRunStdout : Value a -> <a> Value a
-pStatFile : Value a -> <FileRead | a> Value a
-pStringByteLength : Value a -> <a> Value a
-pStringCodepointAtByte : Value a -> Value a -> <a> Value a
-pStringCompare : Value a -> Value a -> <a> Value a
-pStringConcat : Value a -> <a> Value a
-pStringCountOccurrences : Value a -> Value a -> <a> Value a
-pStringEndsWith : Value a -> Value a -> <a> Value a
-pStringFindBytesFrom : Value a -> Value a -> Value a -> <a> Value a
-pStringFromChars : Value a -> <a> Value a
-pStringFromUtf8Bytes : Value a -> <a> Value a
-pStringIndexOf : Value a -> Value a -> <a> Value a
-pStringJoin : Value a -> Value a -> <a> Value a
-pStringLastIndexOf : Value a -> Value a -> <a> Value a
-pStringLength : Value a -> <a> Value a
-pStringReverse : Value a -> <a> Value a
-pStringSlice : Value a -> Value a -> Value a -> <a> Value a
-pStringSliceBytes : Value a -> Value a -> Value a -> <a> Value a
-pStringStartsWith : Value a -> Value a -> <a> Value a
-pStringToChars : Value a -> <a> Value a
-pStringToFloat : Value a -> <a> Value a
-pStringToInt : Value a -> <a> Value a
-pStringToLower : Value a -> <a> Value a
-pStringToUpper : Value a -> <a> Value a
-pStringToUtf8Bytes : Value a -> <a> Value a
-pTan : Value a -> <a> Value a
-pTanh : Value a -> <a> Value a
-pTerminalHeightFd : Value a -> <a> Value a
-pTerminalWidthFd : Value a -> <a> Value a
-pTrunc : Value a -> <a> Value a
-pTruncateBits : Int -> Value a -> <a> Value a
-pU64Bin : ((Int, Int) -> (Int, Int) -> (Int, Int)) -> Value a -> Value a -> <a> Value a
-pU64Shift : ((Int, Int) -> Int -> (Int, Int)) -> Value a -> Value a -> <a> Value a
-pU64Truncate : Value a -> <a> Value a
-pU64TruncateToInt : Value a -> <a> Value a
-pWallTimeSec : Value a -> <a> Value a
-pWallTimeSecIO : Value a -> <Clock | a> Value a
-pWriteFile : Value a -> Value a -> <FileWrite | a> Value a
-pWriteFileBytes : Value a -> Value a -> <FileWrite | a> Value a
-pWriteFileMode : Value a -> Value a -> Value a -> <FileWrite | a> Value a
+pAcos : Value e -> <e> Value e
+pAllocBytes : Value e -> <e> Value e
+pAllocBytesIO : Value e -> <IO | e> Value e
+pAppendFile : Value e -> Value e -> <FileWrite | e> Value e
+pAppendFileExceptStdout : Value e -> Value e -> <FileWrite | e> Value e
+pArgs : Value e -> Value e
+pArrayBlit : Value e -> Value e -> Value e -> Value e -> Value e -> <e> Value e
+pArrayCopy : Value e -> <e> Value e
+pArrayFill : Value e -> Value e -> <e> Value e
+pArrayFromList : Value e -> <e> Value e
+pArrayGetUnsafe : Value e -> Value e -> <e> Value e
+pArrayLength : Value e -> <e> Value e
+pArrayMake : Value e -> Value e -> <e> Value e
+pArrayMakeWith : Value e -> Value e -> <e> Value e
+pArraySetUnsafe : Value e -> Value e -> Value e -> <e> Value e
+pAsin : Value e -> <e> Value e
+pAtan : Value e -> <e> Value e
+pAtan2 : Value e -> Value e -> <e> Value e
+pBitAnd : Value e -> Value e -> <e> Value e
+pBitNot : Value e -> <e> Value e
+pBitOr : Value e -> Value e -> <e> Value e
+pBitXor : Value e -> Value e -> <e> Value e
+pBuildCommit : Value e -> Value e
+pBuildDate : Value e -> Value e
+pBuildFingerprint : Value e -> Value e
+pBuildTarget : Value e -> Value e
+pByteBlockBlit : Value e -> Value e -> Value e -> Value e -> Value e -> <e> Value e
+pByteBlockCopyUnsafe : Value e -> Value e -> <e> Value e
+pByteBlockFromIntArray : Value e -> <e> Value e
+pByteBlockFromString : Value e -> <e> Value e
+pByteBlockGetUnsafe : Value e -> Value e -> <e> Value e
+pByteBlockLength : Value e -> <e> Value e
+pByteBlockMake : Value e -> <e> Value e
+pByteBlockSetUnsafe : Value e -> Value e -> Value e -> <e> Value e
+pByteBlockToIntArray : Value e -> <e> Value e
+pByteBlockToString : Value e -> <e> Value e
+pByteBlockWriteStderr : Value e -> <Stderr | e> Value e
+pByteBlockWriteStdout : Value e -> <e> Value e
+pByteBlockWriteStdoutIO : Value e -> <Stdout | e> Value e
+pBytesToFloat64 : Value e -> Value e -> <e> Value e
+pCanonicalizePath : Value e -> <FileRead | e> Value e
+pCbrt : Value e -> <e> Value e
+pCeil : Value e -> <e> Value e
+pCharCode : Value e -> <e> Value e
+pCharFromCode : Value e -> <e> Value e
+pCharToLower : Value e -> <e> Value e
+pCharToStr : Value e -> <e> Value e
+pCharToUpper : Value e -> <e> Value e
+pCopyFile : Value e -> Value e -> <FileRead, FileWrite | e> Value e
+pCos : Value e -> <e> Value e
+pCosh : Value e -> <e> Value e
+pCpuCount : Value e -> <Env | e> Value e
+pCreatePrivateEntry : Value e -> Value e -> <FileWrite | e> Value e
+pCreateSymlink : Value e -> Value e -> <FileLink, FileWrite | e> Value e
+pCurrentDir : Value e -> <Env | e> Value e
+pDebugCharLit : Value e -> <e> Value e
+pDebugStringLit : Value e -> <e> Value e
+pDiscard : Value e -> <e> Value e
+pEPutStr : Value e -> <Stderr | e> Value e
+pEPutStrLn : Value e -> <Stderr | e> Value e
+pEnableRunStdoutFlush : Value e -> <e> Value e
+pEnvironment : Value e -> <Env | e> Value e
+pExecutablePath : Value e -> <Env | e> Value e
+pExit : Value e -> <Stderr | e> Value e
+pExp : Value e -> <e> Value e
+pFileCloseRead : Value e -> Value e -> <FileRead | e> Value e
+pFileCloseWrite : Value e -> Value e -> <FileWrite | e> Value e
+pFileExists : Value e -> <FileRead | e> Value e
+pFileMode : Value e -> <FileRead | e> Value e
+pFileOpenAppend : Value e -> <FileWrite | e> Value e
+pFileOpenRead : Value e -> <FileRead | e> Value e
+pFileOpenWrite : Value e -> <FileWrite | e> Value e
+pFileRead : Value e -> Value e -> Value e -> <FileRead | e> Value e
+pFileSeekRead : Value e -> Value e -> Value e -> <FileRead | e> Value e
+pFileSeekWrite : Value e -> Value e -> Value e -> <FileWrite | e> Value e
+pFileWrite : Value e -> Value e -> Value e -> <FileWrite | e> Value e
+pFileWriteBlock : Value e -> Value e -> Value e -> <FileWrite | e> Value e
+pFixedToInt : Value e -> <e> Value e
+pFloatRem : Value e -> Value e -> <e> Value e
+pFloatToBytes64 : Value e -> <e> Value e
+pFloatToFixed : Value e -> Value e -> <e> Value e
+pFloatToInt : Value e -> <e> Value e
+pFloatToSignificant : Value e -> Value e -> <e> Value e
+pFloatToString : Value e -> <e> Value e
+pFloor : Value e -> <e> Value e
+pFlushStdout : Value e -> <e> Value e
+pFsync : Value e -> <FileWrite | e> Value e
+pGetEnv : Value e -> <Env | e> Value e
+pHashBool : Value e -> <e> Value e
+pHashChar : Value e -> <e> Value e
+pHashFile : Value e -> <FileRead | e> Value e
+pHashFloat : Value e -> <e> Value e
+pHashInt : Value e -> <e> Value e
+pHashString : Value e -> <e> Value e
+pHashStringHex : Value e -> <e> Value e
+pHostName : Value e -> <Env | e> Value e
+pHypot : Value e -> Value e -> <e> Value e
+pI32Truncate : Value e -> <e> Value e
+pI64FromBits : Value e -> <e> Value e
+pI64ToBits : Value e -> <e> Value e
+pIndexErrorAt : Value e -> <e> Value e
+pIndexErrorAtSite : Value e -> Value e -> <e> Value e
+pIntBitsToFloat : Value e -> <e> Value e
+pIntToFloat : Value e -> <e> Value e
+pIntToString : Value e -> <e> Value e
+pIsSymlink : Value e -> <FileRead | e> Value e
+pIsTerminalFd : Value e -> <e> Value e
+pListDir : Value e -> <FileRead | e> Value e
+pLog : Value e -> <e> Value e
+pLog10 : Value e -> <e> Value e
+pLog2 : Value e -> <e> Value e
+pMakeDir : Value e -> <FileWrite | e> Value e
+pMakeTempDir : Value e -> <FileWrite | e> Value e
+pMonotonicSec : Value e -> <e> Value e
+pMonotonicSecIO : Value e -> <Clock | e> Value e
+pOsEntropyBytes : Value e -> <Rand | e> Value e
+pPanic : Value e -> <e> a
+pPanicAt : Value e -> Value e -> <e> a
+pPathEntryExists : Value e -> <FileRead | e> Value e
+pPow : Value e -> Value e -> <e> Value e
+pProcessId : Value e -> <Env | e> Value e
+pPutStr : Value e -> <e> Value e
+pPutStrLn : Value e -> <e> Value e
+pRandomBool : (Unit -> <e> U64) -> Value e -> <e> Value e
+pRandomChar : (Unit -> <e> U64) -> Value e -> <e> Value e
+pRandomFloat : (Unit -> <e> U64) -> Value e -> <e> Value e
+pRandomInt : (Unit -> <e> U64) -> Value e -> Value e -> <e> Value e
+pRandomState : Ref U64 -> Value e -> <e> Value e
+pReadAll : Value e -> <Stdin | e> Value e
+pReadAllBytes : Value e -> <Stdin | e> Value e
+pReadExactly : Value e -> <Stdin | e> Value e
+pReadFile : Value e -> <FileRead | e> Value e
+pReadFileBytes : Value e -> <FileRead | e> Value e
+pReadLine : Value e -> <Stdin | e> Value e
+pReadLineOpt : Value e -> <Stdin | e> Value e
+pReadLink : Value e -> <FileRead | e> Value e
+pRef : Value e -> <e> Value e
+pRemoveDir : Value e -> <FileWrite | e> Value e
+pRemoveFile : Value e -> <FileWrite | e> Value e
+pRename : Value e -> Value e -> <FileWrite | e> Value e
+pRenameLink : Value e -> Value e -> <FileLink, FileWrite | e> Value e
+pRestoreRandomState : Ref U64 -> Value e -> <e> Value e
+pRound : Value e -> <e> Value e
+pSetAbortReport : Value e -> Value e -> <e> Value e
+pSetFileMode : Value e -> Value e -> <FileWrite | e> Value e
+pSetModifiedTime : Value e -> Value e -> <FileWrite | e> Value e
+pSetRef : Value e -> Value e -> <e> Value e
+pSetSeed : Ref U64 -> Value e -> <e> Value e
+pSha256Native : Value e -> <e> Value e
+pShiftLeft : Value e -> Value e -> <e> Value e
+pShiftRight : Value e -> Value e -> <e> Value e
+pSin : Value e -> <e> Value e
+pSinh : Value e -> <e> Value e
+pSleepMs : Value e -> <e> Value e
+pSleepMsIO : Value e -> <Clock | e> Value e
+pSliceError : Value e -> Value e -> <e> Value e
+pSqrt : Value e -> <e> Value e
+pStashRunStdout : Value e -> <e> Value e
+pStatFile : Value e -> <FileRead | e> Value e
+pStringByteLength : Value e -> <e> Value e
+pStringCodepointAtByte : Value e -> Value e -> <e> Value e
+pStringCompare : Value e -> Value e -> <e> Value e
+pStringConcat : Value e -> <e> Value e
+pStringCountOccurrences : Value e -> Value e -> <e> Value e
+pStringEndsWith : Value e -> Value e -> <e> Value e
+pStringFindBytesFrom : Value e -> Value e -> Value e -> <e> Value e
+pStringFromChars : Value e -> <e> Value e
+pStringFromUtf8Bytes : Value e -> <e> Value e
+pStringIndexOf : Value e -> Value e -> <e> Value e
+pStringJoin : Value e -> Value e -> <e> Value e
+pStringLastIndexOf : Value e -> Value e -> <e> Value e
+pStringLength : Value e -> <e> Value e
+pStringReverse : Value e -> <e> Value e
+pStringSlice : Value e -> Value e -> Value e -> <e> Value e
+pStringSliceBytes : Value e -> Value e -> Value e -> <e> Value e
+pStringStartsWith : Value e -> Value e -> <e> Value e
+pStringToChars : Value e -> <e> Value e
+pStringToFloat : Value e -> <e> Value e
+pStringToInt : Value e -> <e> Value e
+pStringToLower : Value e -> <e> Value e
+pStringToUpper : Value e -> <e> Value e
+pStringToUtf8Bytes : Value e -> <e> Value e
+pTan : Value e -> <e> Value e
+pTanh : Value e -> <e> Value e
+pTerminalHeightFd : Value e -> <e> Value e
+pTerminalWidthFd : Value e -> <e> Value e
+pTrunc : Value e -> <e> Value e
+pTruncateBits : Int -> Value e -> <e> Value e
+pU64Bin : ((Int, Int) -> (Int, Int) -> (Int, Int)) -> Value e -> Value e -> <e> Value e
+pU64Shift : ((Int, Int) -> Int -> (Int, Int)) -> Value e -> Value e -> <e> Value e
+pU64Truncate : Value e -> <e> Value e
+pU64TruncateToInt : Value e -> <e> Value e
+pWallTimeSec : Value e -> <e> Value e
+pWallTimeSecIO : Value e -> <Clock | e> Value e
+pWriteFile : Value e -> Value e -> <FileWrite | e> Value e
+pWriteFileBytes : Value e -> Value e -> <FileWrite | e> Value e
+pWriteFileMode : Value e -> Value e -> Value e -> <FileWrite | e> Value e
 pathComponents : String -> List String
 pathMax : Int
 payloadArity : ConPayload -> Int
 pendingRunDiags : Ref (List (String, String, List Diag))
 performedLog : Ref String
-pickByKey : List (Value a) -> String -> <a> Value a
-plainBind : List (String, List String) -> (String, String) -> List (String, Ref (Value a)) -> List (String, Ref (Value a))
+pickByKey : List (Value e) -> String -> <e> Value e
+plainBind : List (String, List String) -> (String, String) -> List (String, Ref (Value e)) -> List (String, Ref (Value e))
 positionsById : String -> String -> List ((String, String, String), List Int) -> Option (List Int)
 positionsByName : String -> String -> List ((String, String, String), List Int) -> List Int
-ppField : (Bool -> String) -> (String, Value a) -> String
-ppRecord : (Bool -> String) -> String -> List (String, Value a) -> String
-ppValue : Value a -> String
-ppValueAtom : (Bool -> String) -> Value a -> String
+ppField : (Bool -> String) -> (String, Value e) -> String
+ppRecord : (Bool -> String) -> String -> List (String, Value e) -> String
+ppValue : Value e -> String
+ppValueAtom : (Bool -> String) -> Value e -> String
 preludeShadowNames : List Decl -> List String
-prim1 : (Value a -> <a> Value a) -> Value a
-prim1M : (Value a -> <a> Value a) -> Value a
-prim2 : (Value a -> Value a -> <a> Value a) -> Value a
-prim2M : (Value a -> Value a -> <a> Value a) -> Value a
-prim3 : (Value a -> Value a -> Value a -> <a> Value a) -> Value a
-prim3M : (Value a -> Value a -> Value a -> <a> Value a) -> Value a
-prim5M : (Value a -> Value a -> Value a -> Value a -> Value a -> <a> Value a) -> Value a
+prim1 : (Value e -> <e> Value e) -> Value e
+prim1M : (Value e -> <e> Value e) -> Value e
+prim2 : (Value e -> Value e -> <e> Value e) -> Value e
+prim2M : (Value e -> Value e -> <e> Value e) -> Value e
+prim3 : (Value e -> Value e -> Value e -> <e> Value e) -> Value e
+prim3M : (Value e -> Value e -> Value e -> <e> Value e) -> Value e
+prim5M : (Value e -> Value e -> Value e -> Value e -> Value e -> <e> Value e) -> Value e
 progArgsRef : Ref (List String)
-projectDict : Value a -> List Int -> Value a
-publicExternCells : List (String, Ref (Value a)) -> Map String Unit -> List Decl -> List (String, Ref (Value a))
-publicExternCellsGo : Map String (Ref (Value a)) -> List String -> List (String, Ref (Value a))
-pushFrame : EvalEnv (Value a) -> List (String, Ref (Value a)) -> EvalEnv (Value a)
-qualifyCell : String -> (String, Ref (Value a)) -> (String, Ref (Value a))
-rangeArrayMk : List Int -> Value a
-rangeListMk : List Int -> Value a
-reTag : String -> String -> List Int -> Int -> Value a -> Value a
-readCell : Ref (Value a) -> String -> <a> Value a
-readOutput : Unit -> <a> String
-receiverOf : EvalEnv (Value a) -> Route -> List Route -> <a> Value a
-recordCreateVals : String -> List String -> List (String, Value a) -> List (Value a)
-recordCreateValue : String -> List (String, Value a) -> Value a
-reexport : ModExports (Value a) -> List (String, ModExports (Value a)) -> UsePath -> List (String, Ref (Value a))
+projectDict : Value e -> List Int -> Value e
+publicExternCells : List (String, Ref (Value e)) -> Map String Unit -> List Decl -> List (String, Ref (Value e))
+publicExternCellsGo : Map String (Ref (Value e)) -> List String -> List (String, Ref (Value e))
+pushFrame : EvalEnv (Value e) -> List (String, Ref (Value e)) -> EvalEnv (Value e)
+qualifyCell : String -> (String, Ref (Value e)) -> (String, Ref (Value e))
+rangeArrayMk : List Int -> Value e
+rangeListMk : List Int -> Value e
+reTag : String -> String -> List Int -> Int -> Value e -> Value e
+readCell : Ref (Value e) -> String -> <e> Value e
+readOutput : Unit -> <e> String
+receiverOf : EvalEnv (Value e) -> Route -> List Route -> <e> Value e
+recordCreateVals : String -> List String -> List (String, Value e) -> List (Value e)
+recordCreateValue : String -> List (String, Value e) -> Value e
+reexport : ModExports (Value e) -> List (String, ModExports (Value e)) -> UsePath -> List (String, Ref (Value e))
 refusedCopy : Value <IO> -> String -> <IO> Value <IO>
-renderValue : (Bool -> String) -> Value a -> String
-reportIfUndecidable : String -> List (Value a) -> Unit
+renderValue : (Bool -> String) -> Value e -> String
+reportIfUndecidable : String -> List (Value e) -> Unit
 requireMethodRoute : String -> String -> Route -> Route
-resetOutput : Unit -> <a> Unit
-resolveElement : Bool -> String -> <FileRead | a> ElementForm
-resolveMembers : UsePath -> ModExports (Value a) -> List (String, Ref (Value a))
-resolvePath : String -> <FileRead | a> Option String
-resultToValue : Result String (Value a) -> Value a
+resetOutput : Unit -> <e> Unit
+resolveElement : Bool -> String -> <FileRead | e> ElementForm
+resolveMembers : UsePath -> ModExports (Value e) -> List (String, Ref (Value e))
+resolvePath : String -> <FileRead | e> Option String
+resultToValue : Result String (Value e) -> Value e
 rngDraw : Unit -> U64
 rngStateRef : Ref Int
 rngStep : Ref U64 -> U64
 rngU64Ref : Ref U64
-rootFullEnv : ProgramFacts -> List (ModInfo (Value a)) -> List (String, Ref (Value a)) -> <a> List (String, Value a)
-rootFullEvalEnv : ProgramFacts -> List (ModInfo (Value a)) -> List (String, Ref (Value a)) -> EvalEnv (Value a)
-rootLocals : List (ModInfo (Value a)) -> <a> List (String, Value a)
-routeTag : EvalEnv (Value a) -> Route -> <a> String
-runGuards : EvalEnv (Value a) -> List Guard -> <a> Option (EvalEnv (Value a))
-runInit : Map String (Ref (Value a), Unit -> <a> Value a) -> String -> <a> Unit
-runInits : List (String, (Ref (Value a), Unit -> <a> Value a)) -> List String -> <a> Unit
+rootFullEnv : ProgramFacts -> List (ModInfo (Value e)) -> List (String, Ref (Value e)) -> <e> List (String, Value e)
+rootFullEvalEnv : ProgramFacts -> List (ModInfo (Value e)) -> List (String, Ref (Value e)) -> EvalEnv (Value e)
+rootLocals : List (ModInfo (Value e)) -> <e> List (String, Value e)
+routeTag : EvalEnv (Value e) -> Route -> <e> String
+runGuards : EvalEnv (Value e) -> List Guard -> <e> Option (EvalEnv (Value e))
+runInit : Map String (Ref (Value e), Unit -> <e> Value e) -> String -> <e> Unit
+runInits : List (String, (Ref (Value e), Unit -> <e> Value e)) -> List String -> <e> Unit
 runJsonMode : Ref Bool
-runMainForEffect : List (String, Value a) -> <a> Value a
-runRandomState : Value a -> <Env, FileWrite, Rand | a> Value a
-runRngDraw : Unit -> <Env, FileWrite, Rand | a> U64
-runRngEnsure : Unit -> <Env, FileWrite, Rand | a> Unit
+runMainForEffect : List (String, Value e) -> <e> Value e
+runRandomState : Value e -> <Env, FileWrite, Rand | e> Value e
+runRngDraw : Unit -> <Env, FileWrite, Rand | e> U64
+runRngEnsure : Unit -> <Env, FileWrite, Rand | e> Unit
 runRngRef : Ref U64
 runRngSeeded : Ref Bool
-runSeeds : (Value a -> <a> Value a) -> Value a -> <a> Value a
-runtimeCellsOf : List (String, Value a) -> <a> List (String, Ref (Value a))
+runSeeds : (Value e -> <e> Value e) -> Value e -> <e> Value e
+runtimeCellsOf : List (String, Value e) -> <e> List (String, Ref (Value e))
 runtimePanic : DiagCode -> String -> a
-runtimeTypeTag : Value a -> Option String
+runtimeTypeTag : Value e -> Option String
 scopedFileBound : Bool -> Value <IO>
 seedRunRng : Int -> Unit
-selectByName : String -> List (String, (Int, Value a)) -> List (Int, Value a)
-selectedImplBody : Value a -> Value a
+selectByName : String -> List (String, (Int, Value e)) -> List (Int, Value e)
+selectedImplBody : Value e -> Value e
 selfBind : String -> (String, String)
 shadowedFun : List String -> Decl -> Bool
-sharedDefaultValue : EvalEnv (Value a) -> List Pat -> Expr -> String -> Value a
+sharedDefaultValue : EvalEnv (Value e) -> List Pat -> Expr -> String -> Value e
 signExtend32 : Int -> Int
-sortByScore : List (Int, Value a) -> List (Int, Value a)
-sortGo : List (Int, Value a) -> List (Int, Value a) -> List (Int, Value a)
-stampDefiningFile : EvalEnv (Value a) -> <a> Unit
+sortByScore : List (Int, Value e) -> List (Int, Value e)
+sortGo : List (Int, Value e) -> List (Int, Value e) -> List (Int, Value e)
+stampDefiningFile : EvalEnv (Value e) -> <e> Unit
 startsWithAt : String -> Bool
-statTuple : (Int, Bool, Bool, Float) -> Value a
+statTuple : (Int, Bool, Bool, Float) -> Value e
+streamAnswer : Option String -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
 streamConfined : Bool -> Value <IO> -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
-streamResult : (a -> Value b) -> Result (Int, String) a -> Value b
-stripBody : Value a -> Value a -> <a> Value a
-stripResolved : Value a -> <a> Value a
+streamPaths : HashMap Int String
+streamResult : (a -> Value e) -> Result (Int, String) a -> Value e
+stripBody : Value e -> Value e -> <e> Value e
+stripResolved : Value e -> <e> Value e
 subClampZero : Int -> Int -> Int
 takeN : Int -> List a -> List a
 testCapableExterns : Unit -> List (String, Value <IO>)
-tokenErr : String -> String -> Value a
-topClausesValue : EvalEnv (Value a) -> String -> List (List Pat, Expr, Loc) -> Value a
-topGroupValue : EvalEnv (Value a) -> String -> List (List Pat, Expr, Loc) -> Value a
-twoDistinctKeys : List (Value a) -> List (String, String) -> Bool
+tokenErr : String -> String -> Value e
+topClausesValue : EvalEnv (Value e) -> String -> List (List Pat, Expr, Loc) -> Value e
+topGroupValue : EvalEnv (Value e) -> String -> List (List Pat, Expr, Loc) -> Value e
+twoDistinctKeys : List (Value e) -> List (String, String) -> Bool
 u64Finalize : U64 -> U64
 u64Golden : U64
 u64Low30 : U64 -> Int
 u64Mix : U64 -> U64
 u64ShapeMismatch : Unit -> a
-u64Value : (Int, Int) -> Value a
-unChar : Value a -> Char
-unInt : Value a -> Int
-unIntArray : Value a -> Array Int
-unString : Value a -> String
-undecidableCand : String -> Value a -> Bool
-uninitialisedRead : String -> <a> Value a
-unitResultToValue : Result String Unit -> Value a
+u64Value : (Int, Int) -> Value e
+unChar : Value e -> Char
+unInt : Value e -> Int
+unIntArray : Value e -> Array Int
+unString : Value e -> String
+undecidableCand : String -> Value e -> Bool
+uninitialisedRead : String -> <e> Value e
+unitResultToValue : Result String Unit -> Value e
 updateEvalLoc : Loc -> Unit
-useImports : ModExports (Value a) -> List (String, ModExports (Value a)) -> Decl -> List (String, Ref (Value a))
+useImports : ModExports (Value e) -> List (String, ModExports (Value e)) -> Decl -> List (String, Ref (Value e))
 useModuleId : UsePath -> String
-vIntArray : Array Int -> Value a
-vOptionString : Option String -> Value a
-vStringList : List String -> Value a
-valueCompare : Value a -> Value a -> Ordering
-valueEq : Value a -> Value a -> Bool
-valueListEq : List (Value a) -> List (Value a) -> Bool
-valueTag : Value a -> Int
+vIntArray : Array Int -> Value e
+vOptionString : Option String -> Value e
+vStringList : List String -> Value e
+valueCompare : Value e -> Value e -> Ordering
+valueEq : Value e -> Value e -> Bool
+valueListEq : List (Value e) -> List (Value e) -> Bool
+valueTag : Value e -> Int
 variantFieldOrder : Variant -> List (String, List String)
-variantReceiver : Loc -> String -> Value a -> Value a
+variantReceiver : Loc -> String -> Value e -> Value e
 variantUpdateMiss : Loc -> String -> a
-withCallFile : EvalEnv (Value a) -> (Unit -> <a> Value a) -> <a> Value a
-withSubjectFull : List SiblingPair -> String -> ModExports (Value a) -> List (String, ModExports (Value a)) -> List (String, ModExports (Value a))
-zipFieldOrder : List String -> List (Value a) -> List (String, Value a)
+withCallFile : EvalEnv (Value e) -> (Unit -> <e> Value e) -> <e> Value e
+withSubjectFull : List SiblingPair -> String -> ModExports (Value e) -> List (String, ModExports (Value e)) -> List (String, ModExports (Value e))
+zipFieldOrder : List String -> List (Value e) -> List (String, Value e)

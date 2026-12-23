@@ -439,7 +439,7 @@ lsp.d_hover.exit	0
 lsp.d_hover.desugar	2
 lsp.d_hover.exhaust.guards	2
 lsp.d_hover.exhaust.oracle	5
-lsp.d_hover.lex.pairs	4
+lsp.d_hover.lex.pairs	5
 lsp.d_hover.load.cached	2
 lsp.d_hover.parse.positions	1
 lsp.d_hover.parse.prescan	3
@@ -451,7 +451,7 @@ lsp.e_leaf_edit.exit	0
 lsp.e_leaf_edit.desugar	6
 lsp.e_leaf_edit.exhaust.guards	8
 lsp.e_leaf_edit.exhaust.oracle	17
-lsp.e_leaf_edit.lex.pairs	8
+lsp.e_leaf_edit.lex.pairs	9
 lsp.e_leaf_edit.load.cached	3
 lsp.e_leaf_edit.parse.positions	1
 lsp.e_leaf_edit.parse.prescan	7

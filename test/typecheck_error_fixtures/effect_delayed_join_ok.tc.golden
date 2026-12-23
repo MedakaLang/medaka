@@ -1,5 +1,5 @@
 runPure : (Unit -> Unit) -> Unit
-choose : Bool -> (Unit -> <a> Unit) -> (Unit -> Unit) -> Unit -> <a> Unit
+choose : Bool -> (Unit -> <e> Unit) -> (Unit -> Unit) -> Unit -> <e> Unit
 loud : Unit -> <IO> Unit
 quiet : Unit -> Unit
 use : Unit -> <IO> Unit

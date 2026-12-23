@@ -61,10 +61,10 @@ test "arrow rendering preserves open tails and shared row identities" =
     TFun callback (EffRow [atomBuiltin "Audit" PUnit] (Some joined)) unit
   expectAll [
     expectEqual
-      "(Unit -> <a> Unit) -> <Audit | a | b> Unit"
+      "(Unit -> <e> Unit) -> <Audit | e | e2> Unit"
       (ppScheme (Forall [] [7, 8] [] [] (EffRow [] None) body)),
     expectEqual
-      "<a> ((Unit -> <a> Unit) -> <Audit | a | b> Unit)"
+      "<e> ((Unit -> <e> Unit) -> <Audit | e | e2> Unit)"
       (ppScheme (Forall [] [7, 8] [] [] (EffRow [] (Some input)) body)),
   ]
 
@@ -99,9 +99,9 @@ test "force and value indices share rendered quantified row names" =
   let row = EffRow [] (Some cell)
   let body = TApp (TRigid "Box") (TEff row)
   expectAll [
-    expectEqual "<a> Box a" (ppScheme (Forall [] [7] [] [] row body)),
+    expectEqual "<e> Box e" (ppScheme (Forall [] [7] [] [] row body)),
     expectEqual
-      "<Audit | a> Box a"
+      "<Audit | e> Box e"
       (ppScheme
         (Forall
           []

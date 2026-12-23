@@ -74,7 +74,7 @@ main = println (debug blank)
 ```
 
 ```
-error: select.mdk:10:22: ambiguous instance for `Blank`: the type here does not determine which impl applies; add a type annotation
+error: select.mdk:10:22: ambiguous instance for `Blank`: the type here does not determine whether `impl Blank Int` or `impl Blank String` applies; add a type annotation
   |
 10 | main = println (debug blank)
   |                       ^

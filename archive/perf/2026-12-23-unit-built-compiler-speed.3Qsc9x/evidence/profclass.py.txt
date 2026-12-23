@@ -1,0 +1,17 @@
+import sys,re,collections
+def load(p):
+    d=collections.Counter()
+    for l in open(p):
+        m=re.match(r'\s*([\d.]+)%\s+(\d+)\s+\[.\]\s+(.*)',l)
+        if not m: continue
+        s=re.split(r'\s{2,}',m.group(3).strip())[0]
+        if s.startswith('GC_') or s.startswith('GC ') : c='gc'
+        elif s.startswith('mdk_alloc') or 'pthread_mutex' in s or s.startswith('__GI___pthread_mutex'): c='alloc'
+        elif s.startswith('mdk.'): c='medaka'
+        elif s.startswith('0x'): c='kernel?'
+        else: c='runtime+libc'
+        d[c]+=int(m.group(2))
+    return d
+for p in sys.argv[1:]:
+    d=load(p); t=sum(d.values())
+    print('%-22s total %6.2f  medaka %6.2f  runtime+libc %5.2f  alloc %5.2f  gc %6.2f  other %4.2f'%(p.split('/')[-1],t/1e9,d['medaka']/1e9,d['runtime+libc']/1e9,d['alloc']/1e9,d['gc']/1e9,d['kernel?']/1e9))

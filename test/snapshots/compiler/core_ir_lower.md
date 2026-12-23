@@ -1,5 +1,5 @@
 # META
-source_lines=4303
+source_lines=4306
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -182,7 +182,7 @@ import support.ordmap.{
   omKeys,
 }
 import types.private_mangle.{
-  externDeclaredName,
+  externNamesApart,
   injectiveIdent,
   displayCtorName,
 }
@@ -1961,12 +1961,17 @@ nativeOnly : PassCtx -> (CProgram -> CProgram) -> CProgram -> CProgram
 nativeOnly c f p = if wrapsFunctions c then typedOnly c.pcLowering f p else p
 
 -- The lowering splits wrapped functions and inlines through them: a whole
--- program for the native backend.  A package is left as written: the VM follows
--- a tail call of an export or of a callback by the shape of the body it is in
--- (`llvm_vm_bridge.tailsToExport`, `callbackBody`), which a call inlined through
--- a wrapper no longer has, and a worker has no package row.
+-- program for the native backend, or a unit of one, whose workers have rows
+-- like its other functions and whose wrappers are among the bodies it exposes.
+-- A package is left as written: the VM follows a tail call of an export or of a
+-- callback by the shape of the body it is in (`llvm_vm_bridge.tailsToExport`,
+-- `callbackBody`), which a call inlined through a wrapper no longer has, and a
+-- worker has no package row.
 wrapsFunctions : PassCtx -> Bool
-wrapsFunctions c = c.pcWholeProgram && not c.pcInterpreted && not c.pcJitted
+wrapsFunctions c =
+  (c.pcWholeProgram || isSome c.pcLinked.linkedUnit)
+    && not c.pcInterpreted
+    && not c.pcJitted
 
 -- The calls the inliner takes for the backend the program is lowered for.
 inlineReach : PassCtx -> InlineReach
@@ -4173,9 +4178,7 @@ validateFfiExternTypeNames : List (String, (List (String, String), (List String,
   List (String, (List (String, String), (List String, String)))
 validateFfiExternTypeNames rows =
   -- The guard is over the finished projection so duplicate C symbols are rejected.
-  let declared =
-    map (r => (externDeclaredName (fst r) (fst (snd r)), snd r)) rows
-  ffiCheckExternRowsDistinct omEmpty (hostRows "c" declared)
+  ffiCheckExternRowsDistinct omEmpty (hostRows "c" rows)
   rows
 
 -- One C symbol is one C function, so it has one signature, however many
@@ -4216,7 +4219,7 @@ ffiCheckExternRowsDistinct seen ((n, (sym, sh)) :: rest) =
     Some (_, prev) if prev == k => ffiCheckExternRowsDistinct seen rest
     Some (prevName, prev) =>
       panic
-        "foreign declaration collision: the C symbol `\{sym}` is declared twice with different signatures.\ncolliding symbol: \{sym}\nMedaka names: \{prevName}, \{n}\ndeclaration 1: \{prev}\ndeclaration 2: \{k}\nTwo foreign declarations bind ONE C symbol (by name or by a `bind c` clause), so they name ONE C function and only one of these two signatures can describe it. The other declaration's calls would be marshalled through the wrong signature -- a wrong value at exit 0, or a memory fault. Give the two declarations the same signature, or bind the differing one to a differently-named C symbol."
+        "foreign declaration collision: the C symbol `\{sym}` is declared twice with different signatures.\ncolliding symbol: \{sym}\nMedaka names: \{externNamesApart sym prevName n}\ndeclaration 1: \{prev}\ndeclaration 2: \{k}\nTwo foreign declarations bind ONE C symbol (by name or by a `bind c` clause), so they name ONE C function and only one of these two signatures can describe it. The other declaration's calls would be marshalled through the wrong signature -- a wrong value at exit 0, or a memory fault. Give the two declarations the same signature, or bind the differing one to a differently-named C symbol."
 
 -- The rendered `(argument heads, return head)` row, for the collision message and
 -- the comparison behind it.  Same projection the index itself stores, so the guard
@@ -4338,7 +4341,7 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("types" "expr_loc") ((mem "exprStartLoc" false) (mem "isNoLoc" false))))
 (DUse false (UseGroup ("list") ((mem "replicate" false) (mem "take" false) (mem "drop" false) (mem "range" false) (mem "sortBy" false) (mem "isSortedBy" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omKeys" false))))
-(DUse false (UseGroup ("types" "private_mangle") ((mem "externDeclaredName" false) (mem "injectiveIdent" false) (mem "displayCtorName" false))))
+(DUse false (UseGroup ("types" "private_mangle") ((mem "externNamesApart" false) (mem "injectiveIdent" false) (mem "displayCtorName" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "allList" false) (mem "anyList" false) (mem "noneHeadTag" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "reverseL" false) (mem "fallthroughName" false))))
 (DTypeSig false "composeVar" (TyCon "String"))
 (DFunDef false "composeVar" () (ELit (LString "$cf")))
@@ -4843,7 +4846,7 @@ nodeTag _ = "?"
 (DTypeSig false "nativeOnly" (TyFun (TyCon "PassCtx") (TyFun (TyFun (TyCon "CProgram") (TyCon "CProgram")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
 (DFunDef false "nativeOnly" ((PVar "c") (PVar "f") (PVar "p")) (EIf (EApp (EVar "wrapsFunctions") (EVar "c")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EVar "f")) (EVar "p")) (EVar "p")))
 (DTypeSig false "wrapsFunctions" (TyFun (TyCon "PassCtx") (TyCon "Bool")))
-(DFunDef false "wrapsFunctions" ((PVar "c")) (EBinOp "&&" (EBinOp "&&" (EFieldAccess (EVar "c") "pcWholeProgram") (EApp (EVar "not") (EFieldAccess (EVar "c") "pcInterpreted"))) (EApp (EVar "not") (EFieldAccess (EVar "c") "pcJitted"))))
+(DFunDef false "wrapsFunctions" ((PVar "c")) (EBinOp "&&" (EBinOp "&&" (EBinOp "||" (EFieldAccess (EVar "c") "pcWholeProgram") (EApp (EVar "isSome") (EFieldAccess (EFieldAccess (EVar "c") "pcLinked") "linkedUnit"))) (EApp (EVar "not") (EFieldAccess (EVar "c") "pcInterpreted"))) (EApp (EVar "not") (EFieldAccess (EVar "c") "pcJitted"))))
 (DTypeSig false "inlineReach" (TyFun (TyCon "PassCtx") (TyCon "InlineReach")))
 (DFunDef false "inlineReach" ((PVar "c")) (EIf (EFieldAccess (EVar "c") "pcInterpreted") (EVar "EverySmallCall") (EIf (EApp (EVar "wrapsFunctions") (EVar "c")) (EVar "ThroughWrappers") (EVar "PayingCalls"))))
 (DTypeSig true "emitPassNames" (TyApp (TyCon "List") (TyCon "String")))
@@ -5546,10 +5549,10 @@ nodeTag _ = "?"
 (DTypeSig false "applyRowEdit" (TyFun (TyApp (TyApp (TyCon "BM.Map") (TyCon "Int")) (TyCon "RowEdit")) (TyFun (TyCon "BinderRow") (TyCon "BinderRow"))))
 (DFunDef false "applyRowEdit" ((PVar "edits") (PVar "row")) (EMatch (EApp (EApp (EVar "BM.get") (EApp (EVar "binderOrdinal") (EFieldAccess (EVar "row") "brId"))) (EVar "edits")) (arm (PCon "Some" (PCon "RowEdit" (PVar "ty") (PVar "ret"))) () (ERecordCreate "BinderRow" ((fa "brId" (EFieldAccess (EVar "row") "brId")) (fa "brName" (EFieldAccess (EVar "row") "brName")) (fa "brType" (EApp (EApp (EVar "optionOr") (EFieldAccess (EVar "row") "brType")) (EVar "ty"))) (fa "brReturns" (EMatch (EVar "ret") (arm (PCon "Some" (PVar "t")) () (EApp (EVar "Some") (EVar "t"))) (arm (PCon "None") () (EFieldAccess (EVar "row") "brReturns")))) (fa "brSigned" (EFieldAccess (EVar "row") "brSigned"))))) (arm (PCon "None") () (EVar "row"))))
 (DTypeSig true "validateFfiExternTypeNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))))
-(DFunDef false "validateFfiExternTypeNames" ((PVar "rows")) (EBlock (DoLet false false (PVar "declared") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ETuple (EApp (EApp (EVar "externDeclaredName") (EApp (EVar "fst") (EVar "r"))) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "r")))) (EApp (EVar "snd") (EVar "r"))))) (EVar "rows"))) (DoExpr (EApp (EApp (EVar "ffiCheckExternRowsDistinct") (EVar "omEmpty")) (EApp (EApp (EVar "hostRows") (ELit (LString "c"))) (EVar "declared")))) (DoExpr (EVar "rows"))))
+(DFunDef false "validateFfiExternTypeNames" ((PVar "rows")) (EBlock (DoExpr (EApp (EApp (EVar "ffiCheckExternRowsDistinct") (EVar "omEmpty")) (EApp (EApp (EVar "hostRows") (ELit (LString "c"))) (EVar "rows")))) (DoExpr (EVar "rows"))))
 (DTypeSig false "ffiCheckExternRowsDistinct" (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))) (TyCon "Unit"))))
 (DFunDef false "ffiCheckExternRowsDistinct" (PWild (PList)) (ELit LUnit))
-(DFunDef false "ffiCheckExternRowsDistinct" ((PVar "seen") (PCons (PTuple (PVar "n") (PTuple (PVar "sym") (PVar "sh"))) (PVar "rest"))) (EBlock (DoLet false false (PVar "k") (EApp (EVar "ffiRowShapeKey") (EVar "sh"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "sym")) (EVar "seen")) (arm (PCon "None") () (EApp (EApp (EVar "ffiCheckExternRowsDistinct") (EApp (EApp (EApp (EVar "omInsert") (EVar "sym")) (ETuple (EVar "n") (EVar "k"))) (EVar "seen"))) (EVar "rest"))) (arm (PCon "Some" (PTuple PWild (PVar "prev"))) ((GBool (EBinOp "==" (EVar "prev") (EVar "k")))) (EApp (EApp (EVar "ffiCheckExternRowsDistinct") (EVar "seen")) (EVar "rest"))) (arm (PCon "Some" (PTuple (PVar "prevName") (PVar "prev"))) () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration collision: the C symbol `")) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString "` is declared twice with different signatures.\ncolliding symbol: "))) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString "\nMedaka names: "))) (EApp (EVar "$core.display") (EVar "prevName"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "\ndeclaration 1: "))) (EApp (EVar "$core.display") (EVar "prev"))) (ELit (LString "\ndeclaration 2: "))) (EApp (EVar "$core.display") (EVar "k"))) (ELit (LString "\nTwo foreign declarations bind ONE C symbol (by name or by a `bind c` clause), so they name ONE C function and only one of these two signatures can describe it. The other declaration's calls would be marshalled through the wrong signature -- a wrong value at exit 0, or a memory fault. Give the two declarations the same signature, or bind the differing one to a differently-named C symbol.")))))))))
+(DFunDef false "ffiCheckExternRowsDistinct" ((PVar "seen") (PCons (PTuple (PVar "n") (PTuple (PVar "sym") (PVar "sh"))) (PVar "rest"))) (EBlock (DoLet false false (PVar "k") (EApp (EVar "ffiRowShapeKey") (EVar "sh"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "sym")) (EVar "seen")) (arm (PCon "None") () (EApp (EApp (EVar "ffiCheckExternRowsDistinct") (EApp (EApp (EApp (EVar "omInsert") (EVar "sym")) (ETuple (EVar "n") (EVar "k"))) (EVar "seen"))) (EVar "rest"))) (arm (PCon "Some" (PTuple PWild (PVar "prev"))) ((GBool (EBinOp "==" (EVar "prev") (EVar "k")))) (EApp (EApp (EVar "ffiCheckExternRowsDistinct") (EVar "seen")) (EVar "rest"))) (arm (PCon "Some" (PTuple (PVar "prevName") (PVar "prev"))) () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration collision: the C symbol `")) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString "` is declared twice with different signatures.\ncolliding symbol: "))) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString "\nMedaka names: "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "externNamesApart") (EVar "sym")) (EVar "prevName")) (EVar "n")))) (ELit (LString "\ndeclaration 1: "))) (EApp (EVar "$core.display") (EVar "prev"))) (ELit (LString "\ndeclaration 2: "))) (EApp (EVar "$core.display") (EVar "k"))) (ELit (LString "\nTwo foreign declarations bind ONE C symbol (by name or by a `bind c` clause), so they name ONE C function and only one of these two signatures can describe it. The other declaration's calls would be marshalled through the wrong signature -- a wrong value at exit 0, or a memory fault. Give the two declarations the same signature, or bind the differing one to a differently-named C symbol.")))))))))
 (DTypeSig false "ffiRowShapeKey" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")) (TyCon "String")))
 (DFunDef false "ffiRowShapeKey" ((PTuple (PVar "args") (PVar "ret"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EVar "args")))) (ELit (LString " -> "))) (EApp (EVar "$core.display") (EVar "ret"))) (ELit (LString ""))))
 (DTypeSig false "methodRetTy" (TyFun (TyCon "Ty") (TyCon "Ty")))
@@ -5624,7 +5627,7 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("types" "expr_loc") ((mem "exprStartLoc" false) (mem "isNoLoc" false))))
 (DUse false (UseGroup ("list") ((mem "replicate" false) (mem "take" false) (mem "drop" false) (mem "range" false) (mem "sortBy" false) (mem "isSortedBy" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omKeys" false))))
-(DUse false (UseGroup ("types" "private_mangle") ((mem "externDeclaredName" false) (mem "injectiveIdent" false) (mem "displayCtorName" false))))
+(DUse false (UseGroup ("types" "private_mangle") ((mem "externNamesApart" false) (mem "injectiveIdent" false) (mem "displayCtorName" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "allList" false) (mem "anyList" false) (mem "noneHeadTag" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "reverseL" false) (mem "fallthroughName" false))))
 (DTypeSig false "composeVar" (TyCon "String"))
 (DFunDef false "composeVar" () (ELit (LString "$cf")))
@@ -6129,7 +6132,7 @@ nodeTag _ = "?"
 (DTypeSig false "nativeOnly" (TyFun (TyCon "PassCtx") (TyFun (TyFun (TyCon "CProgram") (TyCon "CProgram")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
 (DFunDef false "nativeOnly" ((PVar "c") (PVar "f") (PVar "p")) (EIf (EApp (EVar "wrapsFunctions") (EVar "c")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EVar "f")) (EVar "p")) (EVar "p")))
 (DTypeSig false "wrapsFunctions" (TyFun (TyCon "PassCtx") (TyCon "Bool")))
-(DFunDef false "wrapsFunctions" ((PVar "c")) (EBinOp "&&" (EBinOp "&&" (EFieldAccess (EVar "c") "pcWholeProgram") (EApp (EVar "not") (EFieldAccess (EVar "c") "pcInterpreted"))) (EApp (EVar "not") (EFieldAccess (EVar "c") "pcJitted"))))
+(DFunDef false "wrapsFunctions" ((PVar "c")) (EBinOp "&&" (EBinOp "&&" (EBinOp "||" (EFieldAccess (EVar "c") "pcWholeProgram") (EApp (EVar "isSome") (EFieldAccess (EFieldAccess (EVar "c") "pcLinked") "linkedUnit"))) (EApp (EVar "not") (EFieldAccess (EVar "c") "pcInterpreted"))) (EApp (EVar "not") (EFieldAccess (EVar "c") "pcJitted"))))
 (DTypeSig false "inlineReach" (TyFun (TyCon "PassCtx") (TyCon "InlineReach")))
 (DFunDef false "inlineReach" ((PVar "c")) (EIf (EFieldAccess (EVar "c") "pcInterpreted") (EVar "EverySmallCall") (EIf (EApp (EVar "wrapsFunctions") (EVar "c")) (EVar "ThroughWrappers") (EVar "PayingCalls"))))
 (DTypeSig true "emitPassNames" (TyApp (TyCon "List") (TyCon "String")))
@@ -6832,10 +6835,10 @@ nodeTag _ = "?"
 (DTypeSig false "applyRowEdit" (TyFun (TyApp (TyApp (TyCon "BM.Map") (TyCon "Int")) (TyCon "RowEdit")) (TyFun (TyCon "BinderRow") (TyCon "BinderRow"))))
 (DFunDef false "applyRowEdit" ((PVar "edits") (PVar "row")) (EMatch (EApp (EApp (EVar "BM.get") (EApp (EVar "binderOrdinal") (EFieldAccess (EVar "row") "brId"))) (EVar "edits")) (arm (PCon "Some" (PCon "RowEdit" (PVar "ty") (PVar "ret"))) () (ERecordCreate "BinderRow" ((fa "brId" (EFieldAccess (EVar "row") "brId")) (fa "brName" (EFieldAccess (EVar "row") "brName")) (fa "brType" (EApp (EApp (EVar "optionOr") (EFieldAccess (EVar "row") "brType")) (EVar "ty"))) (fa "brReturns" (EMatch (EVar "ret") (arm (PCon "Some" (PVar "t")) () (EApp (EVar "Some") (EVar "t"))) (arm (PCon "None") () (EFieldAccess (EVar "row") "brReturns")))) (fa "brSigned" (EFieldAccess (EVar "row") "brSigned"))))) (arm (PCon "None") () (EVar "row"))))
 (DTypeSig true "validateFfiExternTypeNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))))
-(DFunDef false "validateFfiExternTypeNames" ((PVar "rows")) (EBlock (DoLet false false (PVar "declared") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ETuple (EApp (EApp (EVar "externDeclaredName") (EApp (EVar "fst") (EVar "r"))) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "r")))) (EApp (EVar "snd") (EVar "r"))))) (EVar "rows"))) (DoExpr (EApp (EApp (EVar "ffiCheckExternRowsDistinct") (EVar "omEmpty")) (EApp (EApp (EVar "hostRows") (ELit (LString "c"))) (EVar "declared")))) (DoExpr (EVar "rows"))))
+(DFunDef false "validateFfiExternTypeNames" ((PVar "rows")) (EBlock (DoExpr (EApp (EApp (EVar "ffiCheckExternRowsDistinct") (EVar "omEmpty")) (EApp (EApp (EVar "hostRows") (ELit (LString "c"))) (EVar "rows")))) (DoExpr (EVar "rows"))))
 (DTypeSig false "ffiCheckExternRowsDistinct" (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))) (TyCon "Unit"))))
 (DFunDef false "ffiCheckExternRowsDistinct" (PWild (PList)) (ELit LUnit))
-(DFunDef false "ffiCheckExternRowsDistinct" ((PVar "seen") (PCons (PTuple (PVar "n") (PTuple (PVar "sym") (PVar "sh"))) (PVar "rest"))) (EBlock (DoLet false false (PVar "k") (EApp (EVar "ffiRowShapeKey") (EVar "sh"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "sym")) (EVar "seen")) (arm (PCon "None") () (EApp (EApp (EVar "ffiCheckExternRowsDistinct") (EApp (EApp (EApp (EVar "omInsert") (EVar "sym")) (ETuple (EVar "n") (EVar "k"))) (EVar "seen"))) (EVar "rest"))) (arm (PCon "Some" (PTuple PWild (PVar "prev"))) ((GBool (EBinOp "==" (EVar "prev") (EVar "k")))) (EApp (EApp (EVar "ffiCheckExternRowsDistinct") (EVar "seen")) (EVar "rest"))) (arm (PCon "Some" (PTuple (PVar "prevName") (PVar "prev"))) () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration collision: the C symbol `")) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString "` is declared twice with different signatures.\ncolliding symbol: "))) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString "\nMedaka names: "))) (EApp (EVar "$core.display") (EVar "prevName"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "\ndeclaration 1: "))) (EApp (EVar "$core.display") (EVar "prev"))) (ELit (LString "\ndeclaration 2: "))) (EApp (EVar "$core.display") (EVar "k"))) (ELit (LString "\nTwo foreign declarations bind ONE C symbol (by name or by a `bind c` clause), so they name ONE C function and only one of these two signatures can describe it. The other declaration's calls would be marshalled through the wrong signature -- a wrong value at exit 0, or a memory fault. Give the two declarations the same signature, or bind the differing one to a differently-named C symbol.")))))))))
+(DFunDef false "ffiCheckExternRowsDistinct" ((PVar "seen") (PCons (PTuple (PVar "n") (PTuple (PVar "sym") (PVar "sh"))) (PVar "rest"))) (EBlock (DoLet false false (PVar "k") (EApp (EVar "ffiRowShapeKey") (EVar "sh"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "sym")) (EVar "seen")) (arm (PCon "None") () (EApp (EApp (EVar "ffiCheckExternRowsDistinct") (EApp (EApp (EApp (EVar "omInsert") (EVar "sym")) (ETuple (EVar "n") (EVar "k"))) (EVar "seen"))) (EVar "rest"))) (arm (PCon "Some" (PTuple PWild (PVar "prev"))) ((GBool (EBinOp "==" (EVar "prev") (EVar "k")))) (EApp (EApp (EVar "ffiCheckExternRowsDistinct") (EVar "seen")) (EVar "rest"))) (arm (PCon "Some" (PTuple (PVar "prevName") (PVar "prev"))) () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration collision: the C symbol `")) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString "` is declared twice with different signatures.\ncolliding symbol: "))) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString "\nMedaka names: "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "externNamesApart") (EVar "sym")) (EVar "prevName")) (EVar "n")))) (ELit (LString "\ndeclaration 1: "))) (EApp (EVar "$core.display") (EVar "prev"))) (ELit (LString "\ndeclaration 2: "))) (EApp (EVar "$core.display") (EVar "k"))) (ELit (LString "\nTwo foreign declarations bind ONE C symbol (by name or by a `bind c` clause), so they name ONE C function and only one of these two signatures can describe it. The other declaration's calls would be marshalled through the wrong signature -- a wrong value at exit 0, or a memory fault. Give the two declarations the same signature, or bind the differing one to a differently-named C symbol.")))))))))
 (DTypeSig false "ffiRowShapeKey" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")) (TyCon "String")))
 (DFunDef false "ffiRowShapeKey" ((PTuple (PVar "args") (PVar "ret"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EVar "args")))) (ELit (LString " -> "))) (EApp (EVar "$core.display") (EVar "ret"))) (ELit (LString ""))))
 (DTypeSig false "methodRetTy" (TyFun (TyCon "Ty") (TyCon "Ty")))

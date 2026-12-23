@@ -1,0 +1,9 @@
+#!/bin/sh
+# prof.sh <binary> <label>: perf profile (instructions:u) of the check workload, per symbol, to prof.<label>.txt
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 \
+  env MEDAKA_ROOT="$S/root" MEDAKA_NO_INTERFACE=1 GC_MARKERS=1 perf record -q -e instructions:u -c 2000003 -o "$S/prof.$2.data" \
+  "$1" check "$R/compiler/driver/medaka_cli.mdk" > /dev/null 2>&1
+perf report -i "$S/prof.$2.data" --sort symbol --stdio -F overhead,period,sym 2>/dev/null | grep -v "^#" | grep -v "^$" > "$S/prof.$2.txt"
+wc -l < "$S/prof.$2.txt"

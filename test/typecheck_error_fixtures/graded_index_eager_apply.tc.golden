@@ -1,2 +1,2 @@
-TYPE ERROR: `gmap` runs the caller-chosen row <a> where only <> is allowed; declare it on the arrow that runs it, `-> <a> ...`
+TYPE ERROR: `gmap` runs the caller-chosen row <e> where only <> is allowed; declare it on the arrow that runs it, `-> <e> ...`
 TYPE ERROR: impl of `gmap` for `GMap` performs the effect variable <e> at call time, but the signature charges <e> only in a result index, `f e ...`; defer it under the container's own <e> thunk, or charge the method's arrow, `-> <e> ...`

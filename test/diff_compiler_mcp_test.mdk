@@ -1660,7 +1660,7 @@ stdlibTypeAtReply dir request =
         fail "medaka mcp exited \{intToString code}"
       else
         expectTextContainsAll
-          ["sortBy : (a -> a -> <b> Ordering) -> List a -> <b> List a"]
+          ["sortBy : (a -> a -> <e> Ordering) -> List a -> <e> List a"]
           (join "\n" (filterMap coordinateResponse (split "\n" out)))
 
 test "mcp medaka_explain names a stdlib function for a server started in a project" =

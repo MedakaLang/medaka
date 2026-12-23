@@ -1,0 +1,21 @@
+#!/bin/sh
+# importvar.sh <label>: the tree as it stands built two-stage and whole (medaka.w.<label>), then by units into a
+# fresh private store under the default import policy (medaka.u.<label>), then linked again from the same store
+# with MEDAKA_LTO_IMPORT=full (medaka.uf.<label>); `check` measured on each with no interface file read.
+label=$1
+cd /root/medaka/.claude/worktrees/silly-noodling-ullman || exit 1
+run() { systemd-run --user --scope -q -p MemoryMax=20G -p MemorySwapMax=0 env "$@" sh /var/tmp/medaka-build-slots/run.sh make -C /root/medaka/.claude/worktrees/silly-noodling-ullman medaka; }
+run MEDAKA_BUILD_CACHE_DIR= > /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/iv.$label.whole.log 2>&1; echo "whole rc=$?"
+cp /root/medaka/.claude/worktrees/silly-noodling-ullman/medaka /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/medaka.w.$label
+rm -rf /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/ustore.var; mkdir -p /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/ustore.var
+/usr/bin/time -f "units(hot) wall %e user %U sys %S" env true 2>/dev/null
+t0=$(date +%s); run MEDAKA_BUILD_CACHE_DIR= MEDAKA_BUILD_UNITS=1 MEDAKA_UNIT_STORE=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/ustore.var > /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/iv.$label.hot.log 2>&1; echo "units hot rc=$? wall $(( $(date +%s) - t0 ))s"
+grep "codegen:" /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/iv.$label.hot.log | cut -c1-160
+cp /root/medaka/.claude/worktrees/silly-noodling-ullman/medaka /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/medaka.u.$label
+t0=$(date +%s); run MEDAKA_BUILD_CACHE_DIR= MEDAKA_BUILD_UNITS=1 MEDAKA_UNIT_STORE=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/ustore.var MEDAKA_LTO_IMPORT=full > /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/iv.$label.full.log 2>&1; echo "units full rc=$? wall $(( $(date +%s) - t0 ))s"
+grep "codegen:" /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/iv.$label.full.log | cut -c1-160
+cp /root/medaka/.claude/worktrees/silly-noodling-ullman/medaka /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/medaka.uf.$label
+sh /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/chk2.sh /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/medaka.w.$label 1
+sh /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/chk2.sh /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/medaka.u.$label 1
+sh /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/chk2.sh /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/medaka.uf.$label 2
+ls -la /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/medaka.w.$label /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/medaka.u.$label /var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0/medaka.uf.$label | awk '{print $5, $9}'

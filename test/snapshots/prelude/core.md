@@ -2739,34 +2739,34 @@ fromInt : Int -> a
 rem : a -> a -> a
 minBound : a
 maxBound : a
-map : (a -> <b> c) -> d a -> <b> d c
+map : (a -> <e> b) -> c a -> <e> c b
 pure : a -> b a
 ap : a (b -> c) -> a b -> a c
-andThen : a b -> (b -> <c> a d) -> <c> a d
-deferMap : (a -> <b> c) -> d b a -> d b c
-deferPure : a -> b c a
-deferAp : a b (c -> d) -> a b c -> a b d
-deferThen : a b c -> (c -> <b> a b d) -> a b d
+andThen : a b -> (b -> <e> a c) -> <e> a c
+deferMap : (a -> <e> b) -> c e a -> c e b
+deferPure : a -> b e a
+deferAp : a e (b -> c) -> a e b -> a e c
+deferThen : a e b -> (b -> <e> a e c) -> a e c
 noMatch : a b
 orElse : a b -> a b -> a b
-orElseWith : a b -> (Unit -> <c> a b) -> <c> a b
-bimap : (a -> <b> c) -> (d -> <b> e) -> f a d -> <b> f c e
-mapFirst : (a -> <b> c) -> d a e -> <b> d c e
-mapSecond : (a -> <b> c) -> d e a -> <b> d e c
-fold : (a -> b -> <c> a) -> a -> d b -> <c> a
-foldRight : (a -> b -> <c> b) -> b -> d a -> <c> b
-foldMap : (a -> <b> c) -> d a -> <b> c
-foldUntil : (a -> b -> <c> ControlFlow a) -> a -> d b -> <c> a
+orElseWith : a b -> (Unit -> <e> a b) -> <e> a b
+bimap : (a -> <e> b) -> (c -> <e> d) -> f a c -> <e> f b d
+mapFirst : (a -> <e> b) -> c a d -> <e> c b d
+mapSecond : (a -> <e> b) -> c d a -> <e> c d b
+fold : (a -> b -> <e> a) -> a -> c b -> <e> a
+foldRight : (a -> b -> <e> b) -> b -> c a -> <e> b
+foldMap : (a -> <e> b) -> c a -> <e> b
+foldUntil : (a -> b -> <e> ControlFlow a) -> a -> c b -> <e> a
 toList : a b -> List b
 isEmpty : a b -> Bool
 length : a b -> Int
-filterMap : (a -> <b> Option c) -> d a -> <b> d c
-filter : (a -> <b> Bool) -> c a -> <b> c a
+filterMap : (a -> <e> Option b) -> c a -> <e> c b
+filter : (a -> <e> Bool) -> b a -> <e> b a
 fromEntries : List a -> b
 index : a -> b -> c
 setIndex : a -> b -> c -> a
 slice : a -> Int -> Int -> a
-traverse : (a -> <b> c d) -> e a -> <b> c (e d)
+traverse : (a -> <e> b c) -> d a -> <e> b (d c)
 sequence : a (b c) -> b (a c)
 arbitrary : Unit -> <Rand> a
 shrink : a -> List a
@@ -2781,7 +2781,7 @@ otherwise : Bool
 compareNaN : Float -> Float -> Ordering
 listChunkSize : Unit -> Int
 listChunkOf : (a -> String) -> Int -> List a -> List String -> (List String, List a)
-listRevMap : (a -> <b> c) -> List a -> List c -> <b> List c
+listRevMap : (a -> <e> b) -> List a -> List b -> <e> List b
 identity : a -> a
 listChunksFrom : (a -> String) -> List a -> List String
 listItemsChunked : (a -> String) -> List a -> List String
@@ -2789,9 +2789,9 @@ debugListItems : Debug a => List a -> List String
 debugArrayItems : Debug a => Array a -> Int -> Int -> List String -> List String
 eqGo : Eq a => Array a -> Array a -> Int -> Int -> Bool
 arrToListGo : Array a -> Int -> List a -> List a
-arrFoldUntilGo : (a -> b -> <c> ControlFlow a) -> Array b -> Int -> Int -> a -> <c> a
-arrFoldGo : (a -> b -> <c> a) -> Array b -> Int -> Int -> a -> <c> a
-arrFoldRightGo : (a -> b -> <c> b) -> Array a -> Int -> b -> <c> b
+arrFoldUntilGo : (a -> b -> <e> ControlFlow a) -> Array b -> Int -> Int -> a -> <e> a
+arrFoldGo : (a -> b -> <e> a) -> Array b -> Int -> Int -> a -> <e> a
+arrFoldRightGo : (a -> b -> <e> b) -> Array a -> Int -> b -> <e> b
 displayListItems : Display a => List a -> List String
 displayArrayItems : Display a => Array a -> Int -> Int -> List String -> List String
 derivedOpensLit : Array Char -> Int -> Bool
@@ -2814,19 +2814,19 @@ mulOverflows : Int -> Int -> Bool
 checkedMul : Int -> Int -> Option Int
 mapConst : Mappable b => a -> b c -> b a
 map2 : Applicative d => (a -> b -> c) -> d a -> d b -> d c
-map3 : Applicative e => (a -> b -> c -> d) -> e a -> e b -> e c -> e d
-flatMap : Thenable c => (a -> <b> c d) -> c a -> <b> c d
+map3 : Applicative f => (a -> b -> c -> d) -> f a -> f b -> f c -> f d
+flatMap : Thenable b => (a -> <e> b c) -> b a -> <e> b c
 flat : Thenable a => a (a b) -> a b
 when : Thenable a => Bool -> a Unit -> a Unit
 unless : Thenable a => Bool -> a Unit -> a Unit
-deferFlatMap : DeferredThenable c => (a -> <b> c b d) -> c b a -> c b d
-deferWhen : DeferredApplicative a => Bool -> a b Unit -> a b Unit
-deferUnless : DeferredApplicative a => Bool -> a b Unit -> a b Unit
-foldThen : Thenable d => (a -> b -> <c> d a) -> a -> List b -> <c> d a
+deferFlatMap : DeferredThenable b => (a -> <e> b e c) -> b e a -> b e c
+deferWhen : DeferredApplicative a => Bool -> a e Unit -> a e Unit
+deferUnless : DeferredApplicative a => Bool -> a e Unit -> a e Unit
+foldThen : Thenable c => (a -> b -> <e> c a) -> a -> List b -> <e> c a
 repeatThen : Thenable a => Int -> a b -> a (List b)
-filterThen : Thenable c => (a -> <b> c Bool) -> List a -> <b> c (List a)
-forEach : Thenable c => (a -> <b> c Unit) -> List a -> <b> c Unit
-each : Foldable c => (a -> <b> Unit) -> c a -> <b> Unit
+filterThen : Thenable b => (a -> <e> b Bool) -> List a -> <e> b (List a)
+forEach : Thenable b => (a -> <e> b Unit) -> List a -> <e> b Unit
+each : Foldable b => (a -> <e> Unit) -> b a -> <e> Unit
 runEach : Thenable a => List (a b) -> a Unit
 guard : Alternative a => Bool -> a Unit
 arrayIndexAt : Int -> Array a -> Int -> a
@@ -2838,14 +2838,14 @@ sliceLastIndex : Int -> Int
 sliceInclusiveEnd : Int -> Int
 sliceListGo : List a -> Int -> Int -> Int -> List a
 listFoldMapGo : Monoid a => a -> List a -> a
-foldUntilList : (a -> b -> <c> ControlFlow a) -> a -> List b -> <c> a
+foldUntilList : (a -> b -> <e> ControlFlow a) -> a -> List b -> <e> a
 anyMiss : ControlFlow Bool
 allMiss : ControlFlow Bool
 findMiss : ControlFlow (Option a)
-any : Foldable c => (a -> <b> Bool) -> c a -> <b> Bool
-all : Foldable c => (a -> <b> Bool) -> c a -> <b> Bool
-find : Foldable c => (a -> <b> Bool) -> c a -> <b> Option a
-count : Foldable c => (a -> <b> Bool) -> c a -> <b> Int
+any : Foldable b => (a -> <e> Bool) -> b a -> <e> Bool
+all : Foldable b => (a -> <e> Bool) -> b a -> <e> Bool
+find : Foldable b => (a -> <e> Bool) -> b a -> <e> Option a
+count : Foldable b => (a -> <e> Bool) -> b a -> <e> Int
 sum : (Foldable a, Num b) => a b -> b
 product : (Foldable a, Num b) => a b -> b
 elem : (Eq a, Foldable b) => a -> b a -> Bool
@@ -2858,29 +2858,29 @@ xor : Bool -> Bool -> Bool
 isSome : Option a -> Bool
 isNone : Option a -> Bool
 optionOr : a -> Option a -> a
-optionOrElse : (Unit -> <a> b) -> Option b -> <a> b
+optionOrElse : (Unit -> <e> a) -> Option a -> <e> a
 optionOrPanic : String -> Option a -> a
-option : a -> (b -> <c> a) -> Option b -> <c> a
+option : a -> (b -> <e> a) -> Option b -> <e> a
 okOr : a -> Option b -> Result a b
 toOption : Result a b -> Option b
 isOk : Result a b -> Bool
 isErr : Result a b -> Bool
 resultOr : a -> Result b a -> a
-resultOrElse : (a -> <b> c) -> Result a c -> <b> c
+resultOrElse : (a -> <e> b) -> Result a b -> <e> b
 resultOrPanic : Display a => String -> Result a b -> b
 bestEffort : String -> Result a b -> Unit
-result : (a -> <b> c) -> (d -> <b> c) -> Result a d -> <b> c
-mapErr : (a -> <b> c) -> Result a d -> <b> Result c d
+result : (a -> <e> b) -> (c -> <e> b) -> Result a c -> <e> b
+mapErr : (a -> <e> b) -> Result a c -> <e> Result b c
 fst : (a, b) -> a
 snd : (a, b) -> b
 const : a -> b -> a
-flip : (a -> b -> <c> d) -> b -> a -> <c> d
-on : (a -> a -> <b> c) -> (d -> a) -> d -> d -> <b> c
-curry : ((a, b) -> <c> d) -> a -> b -> <c> d
-uncurry : (a -> b -> <c> d) -> (a, b) -> <c> d
+flip : (a -> b -> <e> c) -> b -> a -> <e> c
+on : (a -> a -> <e> b) -> (c -> a) -> c -> c -> <e> b
+curry : ((a, b) -> <e> c) -> a -> b -> <e> c
+uncurry : (a -> b -> <e> c) -> (a, b) -> <e> c
 discard : Mappable a => a b -> a Unit
-compose : (a -> <b> c) -> (d -> <b> a) -> d -> <b> c
-pipe : (a -> <b> c) -> (c -> <b> d) -> a -> <b> d
-apply : (a -> <b> c) -> a -> <b> c
+compose : (a -> <e> b) -> (c -> <e> a) -> c -> <e> b
+pipe : (a -> <e> b) -> (b -> <e> c) -> a -> <e> c
+apply : (a -> <e> b) -> a -> <e> b
 arbitraryString : Unit -> <Rand> String
 arbitraryList : (Unit -> <Rand> a) -> Int -> <Rand> List a

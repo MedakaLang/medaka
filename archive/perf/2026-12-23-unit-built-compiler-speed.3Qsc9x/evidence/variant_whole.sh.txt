@@ -1,0 +1,16 @@
+#!/bin/sh
+# variant_whole.sh <label> <file> <sed-expr>: a measurement-only variant of the compiler, built whole.
+# Applies the edit, builds two-stage with no build cache (so stage B is emitted by the edited emitter),
+# measures `check`, then reverts the edit. The variant binary is kept as medaka.var.<label>.
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+label=$1; file=$2; expr=$3
+cd "$R" || exit 1
+git diff --quiet || { echo "tree has edits"; exit 1; }
+before=$(sha256sum < "$R/$file"); sed -i "$expr" "$R/$file"
+[ "$before" != "$(sha256sum < "$R/$file")" ] || { echo "EDIT DID NOT APPLY"; exit 1; }
+git diff --stat | cat
+systemd-run --user --scope -q -p MemoryMax=20G -p MemorySwapMax=0 env MEDAKA_BUILD_CACHE_DIR= MEDAKA_TWO_STAGE=1 sh /var/tmp/medaka-build-slots/run.sh make -C "$R" medaka > "$S/var.$label.stage.log" 2>&1; echo "two-stage rc=$?"
+cp "$R/medaka" "$S/medaka.var.$label"
+git checkout -q "$file"
+sh "$S/chk.sh" "$S/medaka.var.$label" 2

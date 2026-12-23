@@ -1301,7 +1301,8 @@ require_typecheck_arm uOblArgs callOblsWindow 'OpNumLit _ => o.pred.args'
 require_typecheck_arm numObligIds finalizeNumBoundary 'OpNumLit occ => monoUnboundIds occ'
 require_typecheck_arm oblDispatchMonos oblDispatchMonosGo 'OpNumLit _ => []'
 require_typecheck_arm registerAmbiguousGo registerOneAmbiguous 'OpNumLit _ => ()'
-require_typecheck_arm liveNumVarGo generalizeGroup 'OpNumLit occ => match findTvarInMono occ id'
+require_typecheck_arm numOccurrence bucketRecvMatch 'OpNumLit occ => Some occ'
+require_typecheck_arm liveNumGoalOn numOccurrence 'm <- findTvarInMono occ id'
 require_typecheck_arm noteNumericObligationChecked checkOneCallObligation '(_, OpNumLit _) =>'
 require_typecheck_arm determineByUniqueInstanceGo determineGoal 'uOblArgs mctx.mcGraph o'
 require_typecheck_arm judgeWrittenGoal gateRefutes 'let args = map normalize (uOblArgs mctx.mcGraph o)'
@@ -1384,7 +1385,7 @@ require_typecheck_arm recordMethodLevelSlotsOwned recordInstantiatedMethodLevelS
 require_typecheck_arm numObligIds finalizeNumBoundary 'monoUnboundIds request.mrrOccurrence'
 require_typecheck_arm oblDispatchMonos oblDispatchMonosGo 'OpExactReturn request =>'
 require_typecheck_arm registerAmbiguousGo registerOneAmbiguous 'request.mrrScope'
-require_typecheck_arm liveNumVarGo generalizeGroup 'findTvarInMono request.mrrOccurrence id'
+require_typecheck_arm numOccurrence bucketRecvMatch 'Some request.mrrOccurrence'
 require_typecheck_arm oblPredOf vecOblOfPred 'OpExactReturn request => match methodReturnArgs gctx request'
 
 ordinary_return_check_body="$(sed -n '/^checkCallObligationsU mctx deferNonGround univ xs0 = go xs0/,/^consumeExactReturnOutcome :/p' "$ROOT/compiler/types/tc_solve_check.mdk")"

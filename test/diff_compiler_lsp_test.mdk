@@ -76,6 +76,8 @@ test "formatting a byte-pinned file answers an error, not edits" = withScratchDi
    | `b4-inlayhint` | didOpen, inlayHint over the buffer | one `: <ty>` hint per UNSIGNATURED top-level binding, at the real end-of-name column |
    | `b4-hover-shadowed-local` | didOpen, hover on a local shadowing a prelude name | the LOCAL's type (#2092, an S0: the prelude's scheme was answered instead) |
    | `b4-hover-no-local-control` | didOpen, hover where no local is in scope | the PRELUDE's scheme — proving #2092's fix is position-scoped, not "locals always win" |
+   | `hover-binder-in-scope` | hover on uses of names two scopes bind, and on text that names nothing | a sibling arm's binder does not answer for the prelude's `count` (#2254); a qualified name answers as its module's; a record's field, a string's text and a helper no scheme was captured for answer nothing |
+   | `hover-own-profile` | hover, inlay hints and completion in a project after a second project was analysed | the row of the document's own target, not of the last one analysed (#4253) |
    | `kept-sibling-other-buffer` | didOpen a project entry, hover, didOpen its sibling with new text, hover | the second hover reads the sibling's BUFFER, not the analysis the entry's publish kept |
    | `hover-contexts` | hover on imported and local names | the constraints each was generalized under, and an imported `count`'s own type rather than the prelude's |
    | `kept-value-main` | hover on `main` in `main = []`, single-file and project | `main : List a`, the same answer an un-retained drive gives |
@@ -161,7 +163,7 @@ import json.{
   render,
 }
 import list.{drop, mapWithIndex, unique, reverse, somes, sort, take}
-import path.{basename}
+import path.{basename, dirname}
 import string.{
   contains, countOccurrences, join, lines, split, startsWith, trim, unlines
 }
@@ -383,6 +385,63 @@ shadowSrc = """
     let count = 5
     println count
   """
+
+-- | Names bound in one arm, clause or field and used where that binding does not
+-- reach, a qualified name, and a word inside a string's text.
+binderScopeSrc : String
+binderScopeSrc =
+  """
+  import map as M
+
+  data R = R { size : Int }
+
+  arms : Option Int -> Int
+  arms o = match o
+    Some count => count
+    None => count (x => x > 0) [1]
+
+  look : Option Int
+  look = M.get "a" (M.fromList [("a", 1)])
+
+  size : R -> Int
+  size r = r.size
+
+  text : String -> String
+  text name = "name \\{name}"
+
+  count2 : Int -> Int
+  count2 n = length n
+    where
+      length k = k
+  """
+
+-- | A project whose [target] is [profile].
+targetManifest : String -> String -> (String, String)
+targetManifest dir profile = (
+  "\{dir}/medaka.toml",
+  """
+  [package]
+  name = "\{dir}"
+
+  [target]
+  profile = "\{profile}"
+  """,
+)
+
+-- | `narrow` performs what `<IO>` is under the document's target.
+ownProfileSrc : String
+ownProfileSrc =
+  """
+  act : Int -> <IO> Unit
+  act _ = println "x"
+
+  narrow f = act 1
+  """
+
+-- | The same with a name that does not resolve, so that no analysis is kept for
+-- a request to read.
+ownProfileDrivenSrc : String
+ownProfileDrivenSrc = "\{ownProfileSrc}\nbad = nope\n"
 
 -- | The same name with NO local in scope — the prelude's `count` is the
 -- right answer here.
@@ -1013,6 +1072,77 @@ probes = [
       ],
     oracle = NoOracle,
     grade = gradeNoLocalControl,
+  },
+  Probe {
+    name = "hover-binder-in-scope",
+    files = [manifest, ("main.mdk", binderScopeSrc)],
+    requests =
+      dir =>
+        let uri = "file://\{dir}/main.mdk"
+        let hover (id, line, col) =
+          rpc id "textDocument/hover" (posParams uri line col)
+        [initCaps, didOpenMsg uri binderScopeSrc]
+          ++ map hover [
+            (2, 6, 16),
+            (3, 7, 10),
+            (4, 10, 9),
+            (5, 13, 11),
+            (6, 13, 0),
+            (7, 16, 13),
+            (8, 16, 20),
+            (9, 19, 11),
+          ]
+          ++ [bye],
+    oracle = NoOracle,
+    grade =
+      s => somes [
+        hoverIs s 2 "count : Int",
+        hoverIs s 3 "count : Foldable b => (a -> <e> Bool) -> b a -> <e> Int",
+        hoverIs s 4 "get : Ord a => a -> Map a b -> Option b",
+        hoverIs s 5 "",
+        hoverIs s 6 "size : R -> Int",
+        hoverIs s 7 "",
+        hoverIs s 8 "name : String",
+        hoverIs s 9 "",
+      ],
+  },
+  Probe {
+    name = "hover-own-profile",
+    files = [
+      targetManifest "native" "llvm/native-posix",
+      targetManifest "browser" "wasmgc/browser-worker",
+      ("native/m.mdk", ownProfileDrivenSrc),
+      ("browser/m.mdk", ownProfileSrc),
+    ],
+    requests =
+      dir =>
+        let native = "file://\{dir}/native/m.mdk"
+        let browser = "file://\{dir}/browser/m.mdk"
+        [
+          initCaps,
+          didOpenMsg native ownProfileDrivenSrc,
+          didOpenMsg browser ownProfileSrc,
+          rpc 2 "textDocument/hover" (posParams native 3 0),
+          didOpenMsg browser "\{ownProfileSrc}\n",
+          rpc 3 "textDocument/inlayHint" (inlayParams native),
+          didOpenMsg browser "\{ownProfileSrc}\n\n",
+          rpc 4 "textDocument/completion" (posParams native 3 3),
+          bye,
+        ],
+    oracle = NoOracle,
+    grade =
+      s =>
+        let hints = hintLabels 3 3 s
+        let details = map (strField "detail") (itemsOf (resultTo 4 s.objs))
+        somes [
+          hoverIs s 2 "narrow : a -> <IO> Unit",
+          unless
+            (hints == [": a -> <IO> Unit"])
+            "`narrow` earned the hints \{debug hints}",
+          unless
+            (elem "a -> <IO> Unit" details)
+            "completing `nar` offered \{debug details}",
+        ],
   },
   Probe {
     name = "kept-sibling-other-buffer",
@@ -4445,9 +4575,12 @@ layOut dir files = match makeDirAll dir
 
 writeAll : String -> List (String, String) -> <FileWrite, IO> Result String Unit
 writeAll _ [] = Ok ()
-writeAll dir ((rel, text) :: rest) = match writeFile "\{dir}/\{rel}" text
-  Err e => Err "could not write \{dir}/\{rel}: \{e}"
-  Ok _ => writeAll dir rest
+writeAll dir ((rel, text) :: rest) = do
+  let path = "\{dir}/\{rel}"
+  () <- makeDirAll (dirname path)
+    |> mapErr (e => "could not make the directory of \{path}: \{e}")
+  _ <- mapErr (e => "could not write \{path}: \{e}") (writeFile path text)
+  writeAll dir rest
 
 decodeAndGrade : Probe -> String -> <FileRead, IO> List String
 decodeAndGrade p out = match decodeFrames out

@@ -47,13 +47,12 @@ instantiates them fresh at each use.
 `medaka check` prints the scheme as
 
 ```
-applyTwice : (a -> <b> a) -> a -> <b> a
+applyTwice : (a -> <e> a) -> a -> <e> a
 ```
 
-The variable you named `e` is shown as `b`. `check` renames every quantified
-variable, type or effect, from one alphabet, so a letter in angle brackets is an
-effect variable and the same letter outside them would be a type variable. The
-names do not matter; what matters is that the two `<b>` are the same variable.
+`check` gives every quantified variable a name of its own choosing: type
+variables are `a`, `b`, `c` and on, and effect variables are `e`, `e2`, `e3`.
+What matters is not the name but that the two `<e>` are the same variable.
 
 ## Open rows
 
@@ -123,7 +122,7 @@ main = println (runQuietly (() => 1))
 ```
 
 ```
-error: poly.mdk:3:11: `runQuietly` performs <Stdout> on a caller-chosen row <a>; declare it, `<Stdout | a>`, or perform it through an argument
+error: poly.mdk:3:11: `runQuietly` performs <Stdout> on a caller-chosen row <e>; declare it, `<Stdout | e>`, or perform it through an argument
   |
 3 |   putStrLn "running"
   |            ^
@@ -161,7 +160,7 @@ its own arrow. Declare `callIt : (Unit -> <e> Unit) -> Unit` instead and the
 compiler points at the application:
 
 ```
-error: poly.mdk:2:13: `callIt` runs the caller-chosen row <a> where only <> is allowed; declare it on the arrow that runs it, `-> <a> ...`
+error: poly.mdk:2:13: `callIt` runs the caller-chosen row <e> where only <> is allowed; declare it on the arrow that runs it, `-> <e> ...`
   |
 2 | callIt f = f ()
   |              ^

@@ -1,5 +1,5 @@
 # META
-source_lines=5926
+source_lines=5970
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_locate.{locateOffset, locateTokenDiagnostic}
@@ -11,10 +11,10 @@ import frontend.parse_engine.{
   PR(..), PFail(..), ParserE(..), Parser, ParseContext, ParseMark,
   ParseMode(..), newParseContext, newParseContextWith, newParseContextLines,
   runPWith, runP, contextTokens, contextOffsets, contextLineStarts,
-  contextHasTab, contextP, getPos, peekTok, peekP, peek2P, peek3P, advance,
-  emit, expectTok, failP, fatalP, fatalProblemAtP, fatalAtP, failProblem,
-  orElse as parseOrElse, many, sepBy1, mark, rewind, locOfSpan, spanLoc,
-  depthOf, withDepth, recordTrailingComma, recordUnitStart,
+  contextHasTab, contextP, getPos, peekTok, peekP, peek2P, peek3P, peek4P,
+  advance, emit, expectTok, failP, fatalP, fatalProblemAtP, fatalAtP,
+  failProblem, orElse as parseOrElse, many, sepBy1, mark, rewind, locOfSpan,
+  spanLoc, depthOf, withDepth, recordTrailingComma, recordUnitStart,
   forgetLatestUnitStart, contextCues, unexpectedTokenMsg, forgetDiscarded,
   discardedBeyond, reportedFailure, reportedFatal, noteDiscarded, renderFail
 }
@@ -3432,8 +3432,10 @@ parseExternFor pub _ = defer
   e <- getPos
   t <- peekP
   u <- peek2P
+  _ <- if endsInBindClause ty then failP bindClauseLineMsg else deferPure ()
   binds <- externBindsFor t u
   skipNewlines
+  strayBindClauseP
   deferPure
     (DExtern ExternDecl {
       edPub = pub,
@@ -3442,6 +3444,40 @@ parseExternFor pub _ = defer
       edLoc = locOfSpan ctx s e,
       edBinds = binds,
     })
+
+bindClauseLineMsg : String
+bindClauseLineMsg =
+  "each `bind` clause goes on a line of its own under the signature, all at one indentation"
+
+-- `bind c "sym"` on the signature's own line is read as arguments of its result type.
+-- Only a foreign signature is asked, whose result is never applied to a variable.
+endsInBindClause : Ty -> Bool
+endsInBindClause (TyConstrained _ t) = endsInBindClause t
+endsInBindClause (TyFun _ t) = endsInBindClause t
+endsInBindClause (TyEffect atoms _ t) =
+  any isFfiAtom atoms && spineBinds t || endsInBindClause t
+endsInBindClause _ = False
+
+isFfiAtom : EffAtomTy -> Bool
+isFfiAtom atom = atom.eatLabel == "FFI"
+
+spineBinds : Ty -> Bool
+spineBinds (TyApp (TyApp (TyApp _ (TyVar "bind")) (TyVar _)) _) = True
+spineBinds (TyApp f _) = spineBinds f
+spineBinds _ = False
+
+-- A `bind` clause left over after the signature's block, which ended at a deeper
+-- indentation.  A definition named `bind` does not end at its patterns.
+strayBindClauseP : Parser Unit
+strayBindClauseP = defer
+  t <- peekP
+  u <- peek2P
+  v <- peek3P
+  end <- peek4P
+  match (t, u, v, end)
+    (TIdent "bind", TIdent _, TString _, TNewline | TEof) =>
+      failP bindClauseLineMsg
+    _ => deferPure ()
 
 -- The indented `bind` clause lines under an extern's signature, which the
 -- layout opens as a block of their own (`frontend/lex_layout.mdk`).
@@ -3456,10 +3492,18 @@ externBindsFor _ _ = deferPure []
 externBindLines : Parser (List ExternBind)
 externBindLines = defer
   b <- externBindP
+  end <- peekP
+  _ <- bindClauseEndP end
   skipNewlines
   t <- peekP
   rest <- if t == TDedent then deferPure [] else externBindLines
   deferPure (b :: rest)
+
+bindClauseEndP : Token -> Parser Unit
+bindClauseEndP (TNewline | TDedent | TEof) = deferPure ()
+bindClauseEndP TIndent = failP bindClauseLineMsg
+bindClauseEndP _ =
+  failP "a `bind` clause ends at its symbol; remove what follows it"
 
 -- `bind <host> "<symbol>"`.  Which hosts and symbols are valid is the
 -- typechecker's question (`types/ffi_bindings.mdk`), so any lowercase host
@@ -5932,7 +5976,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "parse_locate") ((mem "locateOffset" false) (mem "locateTokenDiagnostic" false))))
 (DUse false (UseGroup ("frontend" "parse_hints") ((mem "prescanDiagnostic" false) (mem "matchContinuationHint" false) (mem "rawLiteralAfterDot" false) (mem "letMutRemovedMsg" false) (mem "isLineEndTok" false) (mem "isBracketOpenTok" false) (mem "isBracketCloseTok" false))))
-(DUse false (UseGroup ("frontend" "parse_engine") ((mem "PR" true) (mem "PFail" true) (mem "ParserE" true) (mem "Parser" false) (mem "ParseContext" false) (mem "ParseMark" false) (mem "ParseMode" true) (mem "newParseContext" false) (mem "newParseContextWith" false) (mem "newParseContextLines" false) (mem "runPWith" false) (mem "runP" false) (mem "contextTokens" false) (mem "contextOffsets" false) (mem "contextLineStarts" false) (mem "contextHasTab" false) (mem "contextP" false) (mem "getPos" false) (mem "peekTok" false) (mem "peekP" false) (mem "peek2P" false) (mem "peek3P" false) (mem "advance" false) (mem "emit" false) (mem "expectTok" false) (mem "failP" false) (mem "fatalP" false) (mem "fatalProblemAtP" false) (mem "fatalAtP" false) (mem "failProblem" false) (mem "orElse" false "parseOrElse") (mem "many" false) (mem "sepBy1" false) (mem "mark" false) (mem "rewind" false) (mem "locOfSpan" false) (mem "spanLoc" false) (mem "depthOf" false) (mem "withDepth" false) (mem "recordTrailingComma" false) (mem "recordUnitStart" false) (mem "forgetLatestUnitStart" false) (mem "contextCues" false) (mem "unexpectedTokenMsg" false) (mem "forgetDiscarded" false) (mem "discardedBeyond" false) (mem "reportedFailure" false) (mem "reportedFatal" false) (mem "noteDiscarded" false) (mem "renderFail" false))))
+(DUse false (UseGroup ("frontend" "parse_engine") ((mem "PR" true) (mem "PFail" true) (mem "ParserE" true) (mem "Parser" false) (mem "ParseContext" false) (mem "ParseMark" false) (mem "ParseMode" true) (mem "newParseContext" false) (mem "newParseContextWith" false) (mem "newParseContextLines" false) (mem "runPWith" false) (mem "runP" false) (mem "contextTokens" false) (mem "contextOffsets" false) (mem "contextLineStarts" false) (mem "contextHasTab" false) (mem "contextP" false) (mem "getPos" false) (mem "peekTok" false) (mem "peekP" false) (mem "peek2P" false) (mem "peek3P" false) (mem "peek4P" false) (mem "advance" false) (mem "emit" false) (mem "expectTok" false) (mem "failP" false) (mem "fatalP" false) (mem "fatalProblemAtP" false) (mem "fatalAtP" false) (mem "failProblem" false) (mem "orElse" false "parseOrElse") (mem "many" false) (mem "sepBy1" false) (mem "mark" false) (mem "rewind" false) (mem "locOfSpan" false) (mem "spanLoc" false) (mem "depthOf" false) (mem "withDepth" false) (mem "recordTrailingComma" false) (mem "recordUnitStart" false) (mem "forgetLatestUnitStart" false) (mem "contextCues" false) (mem "unexpectedTokenMsg" false) (mem "forgetDiscarded" false) (mem "discardedBeyond" false) (mem "reportedFailure" false) (mem "reportedFatal" false) (mem "noteDiscarded" false) (mem "renderFail" false))))
 (DUse false (UseGroup ("frontend" "parse_result") ((mem "ParsedSource" false) (mem "makeParsedSource" false) (mem "makeParseMetadata" false) (mem "parsedDecls" false) (mem "parsedPositions" false))))
 (DUse true (UseGroup ("frontend" "parse_result") ((mem "ParseError" true) (mem "parseErrorDiagnostic" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnostic" false) (mem "ParseDiagnosticKind" true) (mem "renderParseProblem" false))))
@@ -6975,12 +7019,31 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "parseExtern" ((PVar "pub")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TExtern"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "parseExternFor") (EVar "pub")) (EVar "t")))))))
 (DTypeSig false "parseExternFor" (TyFun (TyCon "Bool") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Decl")))))
 (DFunDef false "parseExternFor" ((PVar "pub") (PCon "TData")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TData"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "locatedUpperNameP")) (ELam ((PVar "named")) (ELet false (PVar "name") (EApp (EVar "fst") (EVar "named")) (ELet false (PVar "nameLoc") (EApp (EVar "snd") (EVar "named")) (EApp (EApp (EVar "$core.deferThen") (EVar "tyParamsP")) (ELam ((PVar "ps")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EApp (EVar "externDataEnd") (EVar "pub")) (EVar "name")) (EVar "ps")) (EVar "t"))) (ELam ((PVar "d")) (EApp (EVar "deferPure") (EApp (EApp (EVar "setDeclNameLoc") (EVar "nameLoc")) (EVar "d"))))))))))))))))
-(DFunDef false "parseExternFor" ((PVar "pub") PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "externName")) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TColon"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseTy")) (ELam ((PVar "ty")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "e")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EVar "peek2P")) (ELam ((PVar "u")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "externBindsFor") (EVar "t")) (EVar "u"))) (ELam ((PVar "binds")) (EApp (EApp (EVar "$core.deferThen") (EVar "skipNewlines")) (ELam (PWild) (EApp (EVar "deferPure") (EApp (EVar "DExtern") (ERecordCreate "ExternDecl" ((fa "edPub" (EVar "pub")) (fa "edName" (EVar "name")) (fa "edTy" (EVar "ty")) (fa "edLoc" (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "e"))) (fa "edBinds" (EVar "binds")))))))))))))))))))))))))))
+(DFunDef false "parseExternFor" ((PVar "pub") PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "externName")) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TColon"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseTy")) (ELam ((PVar "ty")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "e")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EVar "peek2P")) (ELam ((PVar "u")) (EApp (EApp (EVar "$core.deferThen") (EIf (EApp (EVar "endsInBindClause") (EVar "ty")) (EApp (EVar "failP") (EVar "bindClauseLineMsg")) (EApp (EVar "deferPure") (ELit LUnit)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "externBindsFor") (EVar "t")) (EVar "u"))) (ELam ((PVar "binds")) (EApp (EApp (EVar "$core.deferThen") (EVar "skipNewlines")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "strayBindClauseP")) (ELam (PWild) (EApp (EVar "deferPure") (EApp (EVar "DExtern") (ERecordCreate "ExternDecl" ((fa "edPub" (EVar "pub")) (fa "edName" (EVar "name")) (fa "edTy" (EVar "ty")) (fa "edLoc" (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "e"))) (fa "edBinds" (EVar "binds")))))))))))))))))))))))))))))))
+(DTypeSig false "bindClauseLineMsg" (TyCon "String"))
+(DFunDef false "bindClauseLineMsg" () (ELit (LString "each `bind` clause goes on a line of its own under the signature, all at one indentation")))
+(DTypeSig false "endsInBindClause" (TyFun (TyCon "Ty") (TyCon "Bool")))
+(DFunDef false "endsInBindClause" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "endsInBindClause") (EVar "t")))
+(DFunDef false "endsInBindClause" ((PCon "TyFun" PWild (PVar "t"))) (EApp (EVar "endsInBindClause") (EVar "t")))
+(DFunDef false "endsInBindClause" ((PCon "TyEffect" (PVar "atoms") PWild (PVar "t"))) (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "any") (EVar "isFfiAtom")) (EVar "atoms")) (EApp (EVar "spineBinds") (EVar "t"))) (EApp (EVar "endsInBindClause") (EVar "t"))))
+(DFunDef false "endsInBindClause" (PWild) (EVar "False"))
+(DTypeSig false "isFfiAtom" (TyFun (TyCon "EffAtomTy") (TyCon "Bool")))
+(DFunDef false "isFfiAtom" ((PVar "atom")) (EBinOp "==" (EFieldAccess (EVar "atom") "eatLabel") (ELit (LString "FFI"))))
+(DTypeSig false "spineBinds" (TyFun (TyCon "Ty") (TyCon "Bool")))
+(DFunDef false "spineBinds" ((PCon "TyApp" (PCon "TyApp" (PCon "TyApp" PWild (PCon "TyVar" (PLit (LString "bind")))) (PCon "TyVar" PWild)) PWild)) (EVar "True"))
+(DFunDef false "spineBinds" ((PCon "TyApp" (PVar "f") PWild)) (EApp (EVar "spineBinds") (EVar "f")))
+(DFunDef false "spineBinds" (PWild) (EVar "False"))
+(DTypeSig false "strayBindClauseP" (TyApp (TyCon "Parser") (TyCon "Unit")))
+(DFunDef false "strayBindClauseP" () (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EVar "peek2P")) (ELam ((PVar "u")) (EApp (EApp (EVar "$core.deferThen") (EVar "peek3P")) (ELam ((PVar "v")) (EApp (EApp (EVar "$core.deferThen") (EVar "peek4P")) (ELam ((PVar "end")) (EMatch (ETuple (EVar "t") (EVar "u") (EVar "v") (EVar "end")) (arm (PTuple (PCon "TIdent" (PLit (LString "bind"))) (PCon "TIdent" PWild) (PCon "TString" PWild) (POr (PCon "TNewline") (PCon "TEof"))) () (EApp (EVar "failP") (EVar "bindClauseLineMsg"))) (arm PWild () (EApp (EVar "deferPure") (ELit LUnit)))))))))))))
 (DTypeSig false "externBindsFor" (TyFun (TyCon "Token") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "ExternBind"))))))
 (DFunDef false "externBindsFor" ((PCon "TIndent") (PCon "TIdent" (PLit (LString "bind")))) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "externBindLines")) (ELam ((PVar "binds")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TDedent"))) (ELam (PWild) (EApp (EVar "deferPure") (EVar "binds")))))))))
 (DFunDef false "externBindsFor" (PWild PWild) (EApp (EVar "deferPure") (EListLit)))
 (DTypeSig false "externBindLines" (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "ExternBind"))))
-(DFunDef false "externBindLines" () (EApp (EApp (EVar "$core.deferThen") (EVar "externBindP")) (ELam ((PVar "b")) (EApp (EApp (EVar "$core.deferThen") (EVar "skipNewlines")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EIf (EBinOp "==" (EVar "t") (EVar "TDedent")) (EApp (EVar "deferPure") (EListLit)) (EVar "externBindLines"))) (ELam ((PVar "rest")) (EApp (EVar "deferPure") (EBinOp "::" (EVar "b") (EVar "rest"))))))))))))
+(DFunDef false "externBindLines" () (EApp (EApp (EVar "$core.deferThen") (EVar "externBindP")) (ELam ((PVar "b")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "end")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "bindClauseEndP") (EVar "end"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "skipNewlines")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EIf (EBinOp "==" (EVar "t") (EVar "TDedent")) (EApp (EVar "deferPure") (EListLit)) (EVar "externBindLines"))) (ELam ((PVar "rest")) (EApp (EVar "deferPure") (EBinOp "::" (EVar "b") (EVar "rest"))))))))))))))))
+(DTypeSig false "bindClauseEndP" (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Unit"))))
+(DFunDef false "bindClauseEndP" ((POr (PCon "TNewline") (PCon "TDedent") (PCon "TEof"))) (EApp (EVar "deferPure") (ELit LUnit)))
+(DFunDef false "bindClauseEndP" ((PCon "TIndent")) (EApp (EVar "failP") (EVar "bindClauseLineMsg")))
+(DFunDef false "bindClauseEndP" (PWild) (EApp (EVar "failP") (ELit (LString "a `bind` clause ends at its symbol; remove what follows it"))))
 (DTypeSig false "externBindP" (TyApp (TyCon "Parser") (TyCon "ExternBind")))
 (DFunDef false "externBindP" () (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EIf (EBinOp "==" (EVar "t") (EApp (EVar "TIdent") (ELit (LString "bind")))) (EVar "advance") (EApp (EVar "failP") (ELit (LString "expected `bind`"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "h")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "bindHostFor") (EVar "h"))) (ELam ((PVar "host")) (EApp (EApp (EVar "$core.deferThen") (EVar "stringLitP")) (ELam ((PVar "symbol")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "e")) (EApp (EVar "deferPure") (ERecordCreate "ExternBind" ((fa "ebHost" (EVar "host")) (fa "ebSymbol" (EVar "symbol")) (fa "ebLoc" (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "e")))))))))))))))))))))))
 (DTypeSig false "bindHostFor" (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "String"))))
@@ -7596,7 +7659,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "parse_locate") ((mem "locateOffset" false) (mem "locateTokenDiagnostic" false))))
 (DUse false (UseGroup ("frontend" "parse_hints") ((mem "prescanDiagnostic" false) (mem "matchContinuationHint" false) (mem "rawLiteralAfterDot" false) (mem "letMutRemovedMsg" false) (mem "isLineEndTok" false) (mem "isBracketOpenTok" false) (mem "isBracketCloseTok" false))))
-(DUse false (UseGroup ("frontend" "parse_engine") ((mem "PR" true) (mem "PFail" true) (mem "ParserE" true) (mem "Parser" false) (mem "ParseContext" false) (mem "ParseMark" false) (mem "ParseMode" true) (mem "newParseContext" false) (mem "newParseContextWith" false) (mem "newParseContextLines" false) (mem "runPWith" false) (mem "runP" false) (mem "contextTokens" false) (mem "contextOffsets" false) (mem "contextLineStarts" false) (mem "contextHasTab" false) (mem "contextP" false) (mem "getPos" false) (mem "peekTok" false) (mem "peekP" false) (mem "peek2P" false) (mem "peek3P" false) (mem "advance" false) (mem "emit" false) (mem "expectTok" false) (mem "failP" false) (mem "fatalP" false) (mem "fatalProblemAtP" false) (mem "fatalAtP" false) (mem "failProblem" false) (mem "orElse" false "parseOrElse") (mem "many" false) (mem "sepBy1" false) (mem "mark" false) (mem "rewind" false) (mem "locOfSpan" false) (mem "spanLoc" false) (mem "depthOf" false) (mem "withDepth" false) (mem "recordTrailingComma" false) (mem "recordUnitStart" false) (mem "forgetLatestUnitStart" false) (mem "contextCues" false) (mem "unexpectedTokenMsg" false) (mem "forgetDiscarded" false) (mem "discardedBeyond" false) (mem "reportedFailure" false) (mem "reportedFatal" false) (mem "noteDiscarded" false) (mem "renderFail" false))))
+(DUse false (UseGroup ("frontend" "parse_engine") ((mem "PR" true) (mem "PFail" true) (mem "ParserE" true) (mem "Parser" false) (mem "ParseContext" false) (mem "ParseMark" false) (mem "ParseMode" true) (mem "newParseContext" false) (mem "newParseContextWith" false) (mem "newParseContextLines" false) (mem "runPWith" false) (mem "runP" false) (mem "contextTokens" false) (mem "contextOffsets" false) (mem "contextLineStarts" false) (mem "contextHasTab" false) (mem "contextP" false) (mem "getPos" false) (mem "peekTok" false) (mem "peekP" false) (mem "peek2P" false) (mem "peek3P" false) (mem "peek4P" false) (mem "advance" false) (mem "emit" false) (mem "expectTok" false) (mem "failP" false) (mem "fatalP" false) (mem "fatalProblemAtP" false) (mem "fatalAtP" false) (mem "failProblem" false) (mem "orElse" false "parseOrElse") (mem "many" false) (mem "sepBy1" false) (mem "mark" false) (mem "rewind" false) (mem "locOfSpan" false) (mem "spanLoc" false) (mem "depthOf" false) (mem "withDepth" false) (mem "recordTrailingComma" false) (mem "recordUnitStart" false) (mem "forgetLatestUnitStart" false) (mem "contextCues" false) (mem "unexpectedTokenMsg" false) (mem "forgetDiscarded" false) (mem "discardedBeyond" false) (mem "reportedFailure" false) (mem "reportedFatal" false) (mem "noteDiscarded" false) (mem "renderFail" false))))
 (DUse false (UseGroup ("frontend" "parse_result") ((mem "ParsedSource" false) (mem "makeParsedSource" false) (mem "makeParseMetadata" false) (mem "parsedDecls" false) (mem "parsedPositions" false))))
 (DUse true (UseGroup ("frontend" "parse_result") ((mem "ParseError" true) (mem "parseErrorDiagnostic" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnostic" false) (mem "ParseDiagnosticKind" true) (mem "renderParseProblem" false))))
@@ -8639,12 +8702,31 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "parseExtern" ((PVar "pub")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TExtern"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "parseExternFor") (EVar "pub")) (EVar "t")))))))
 (DTypeSig false "parseExternFor" (TyFun (TyCon "Bool") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Decl")))))
 (DFunDef false "parseExternFor" ((PVar "pub") (PCon "TData")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TData"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "locatedUpperNameP")) (ELam ((PVar "named")) (ELet false (PVar "name") (EApp (EVar "fst") (EVar "named")) (ELet false (PVar "nameLoc") (EApp (EVar "snd") (EVar "named")) (EApp (EApp (EVar "$core.deferThen") (EVar "tyParamsP")) (ELam ((PVar "ps")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EApp (EVar "externDataEnd") (EVar "pub")) (EVar "name")) (EVar "ps")) (EVar "t"))) (ELam ((PVar "d")) (EApp (EMethodRef "deferPure") (EApp (EApp (EVar "setDeclNameLoc") (EVar "nameLoc")) (EVar "d"))))))))))))))))
-(DFunDef false "parseExternFor" ((PVar "pub") PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "externName")) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TColon"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseTy")) (ELam ((PVar "ty")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "e")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EVar "peek2P")) (ELam ((PVar "u")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "externBindsFor") (EVar "t")) (EVar "u"))) (ELam ((PVar "binds")) (EApp (EApp (EVar "$core.deferThen") (EVar "skipNewlines")) (ELam (PWild) (EApp (EMethodRef "deferPure") (EApp (EVar "DExtern") (ERecordCreate "ExternDecl" ((fa "edPub" (EVar "pub")) (fa "edName" (EVar "name")) (fa "edTy" (EVar "ty")) (fa "edLoc" (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "e"))) (fa "edBinds" (EVar "binds")))))))))))))))))))))))))))
+(DFunDef false "parseExternFor" ((PVar "pub") PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "externName")) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TColon"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseTy")) (ELam ((PVar "ty")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "e")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EVar "peek2P")) (ELam ((PVar "u")) (EApp (EApp (EVar "$core.deferThen") (EIf (EApp (EVar "endsInBindClause") (EVar "ty")) (EApp (EVar "failP") (EVar "bindClauseLineMsg")) (EApp (EMethodRef "deferPure") (ELit LUnit)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "externBindsFor") (EVar "t")) (EVar "u"))) (ELam ((PVar "binds")) (EApp (EApp (EVar "$core.deferThen") (EVar "skipNewlines")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "strayBindClauseP")) (ELam (PWild) (EApp (EMethodRef "deferPure") (EApp (EVar "DExtern") (ERecordCreate "ExternDecl" ((fa "edPub" (EVar "pub")) (fa "edName" (EVar "name")) (fa "edTy" (EVar "ty")) (fa "edLoc" (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "e"))) (fa "edBinds" (EVar "binds")))))))))))))))))))))))))))))))
+(DTypeSig false "bindClauseLineMsg" (TyCon "String"))
+(DFunDef false "bindClauseLineMsg" () (ELit (LString "each `bind` clause goes on a line of its own under the signature, all at one indentation")))
+(DTypeSig false "endsInBindClause" (TyFun (TyCon "Ty") (TyCon "Bool")))
+(DFunDef false "endsInBindClause" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "endsInBindClause") (EVar "t")))
+(DFunDef false "endsInBindClause" ((PCon "TyFun" PWild (PVar "t"))) (EApp (EVar "endsInBindClause") (EVar "t")))
+(DFunDef false "endsInBindClause" ((PCon "TyEffect" (PVar "atoms") PWild (PVar "t"))) (EBinOp "||" (EBinOp "&&" (EApp (EApp (EDictApp "any") (EVar "isFfiAtom")) (EVar "atoms")) (EApp (EVar "spineBinds") (EVar "t"))) (EApp (EVar "endsInBindClause") (EVar "t"))))
+(DFunDef false "endsInBindClause" (PWild) (EVar "False"))
+(DTypeSig false "isFfiAtom" (TyFun (TyCon "EffAtomTy") (TyCon "Bool")))
+(DFunDef false "isFfiAtom" ((PVar "atom")) (EBinOp "==" (EFieldAccess (EVar "atom") "eatLabel") (ELit (LString "FFI"))))
+(DTypeSig false "spineBinds" (TyFun (TyCon "Ty") (TyCon "Bool")))
+(DFunDef false "spineBinds" ((PCon "TyApp" (PCon "TyApp" (PCon "TyApp" PWild (PCon "TyVar" (PLit (LString "bind")))) (PCon "TyVar" PWild)) PWild)) (EVar "True"))
+(DFunDef false "spineBinds" ((PCon "TyApp" (PVar "f") PWild)) (EApp (EVar "spineBinds") (EVar "f")))
+(DFunDef false "spineBinds" (PWild) (EVar "False"))
+(DTypeSig false "strayBindClauseP" (TyApp (TyCon "Parser") (TyCon "Unit")))
+(DFunDef false "strayBindClauseP" () (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EVar "peek2P")) (ELam ((PVar "u")) (EApp (EApp (EVar "$core.deferThen") (EVar "peek3P")) (ELam ((PVar "v")) (EApp (EApp (EVar "$core.deferThen") (EVar "peek4P")) (ELam ((PVar "end")) (EMatch (ETuple (EVar "t") (EVar "u") (EVar "v") (EVar "end")) (arm (PTuple (PCon "TIdent" (PLit (LString "bind"))) (PCon "TIdent" PWild) (PCon "TString" PWild) (POr (PCon "TNewline") (PCon "TEof"))) () (EApp (EVar "failP") (EVar "bindClauseLineMsg"))) (arm PWild () (EApp (EMethodRef "deferPure") (ELit LUnit)))))))))))))
 (DTypeSig false "externBindsFor" (TyFun (TyCon "Token") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "ExternBind"))))))
 (DFunDef false "externBindsFor" ((PCon "TIndent") (PCon "TIdent" (PLit (LString "bind")))) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "externBindLines")) (ELam ((PVar "binds")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TDedent"))) (ELam (PWild) (EApp (EMethodRef "deferPure") (EVar "binds")))))))))
 (DFunDef false "externBindsFor" (PWild PWild) (EApp (EMethodRef "deferPure") (EListLit)))
 (DTypeSig false "externBindLines" (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "ExternBind"))))
-(DFunDef false "externBindLines" () (EApp (EApp (EVar "$core.deferThen") (EVar "externBindP")) (ELam ((PVar "b")) (EApp (EApp (EVar "$core.deferThen") (EVar "skipNewlines")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EIf (EBinOp "==" (EVar "t") (EVar "TDedent")) (EApp (EMethodRef "deferPure") (EListLit)) (EVar "externBindLines"))) (ELam ((PVar "rest")) (EApp (EMethodRef "deferPure") (EBinOp "::" (EVar "b") (EVar "rest"))))))))))))
+(DFunDef false "externBindLines" () (EApp (EApp (EVar "$core.deferThen") (EVar "externBindP")) (ELam ((PVar "b")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "end")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "bindClauseEndP") (EVar "end"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "skipNewlines")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EIf (EBinOp "==" (EVar "t") (EVar "TDedent")) (EApp (EMethodRef "deferPure") (EListLit)) (EVar "externBindLines"))) (ELam ((PVar "rest")) (EApp (EMethodRef "deferPure") (EBinOp "::" (EVar "b") (EVar "rest"))))))))))))))))
+(DTypeSig false "bindClauseEndP" (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Unit"))))
+(DFunDef false "bindClauseEndP" ((POr (PCon "TNewline") (PCon "TDedent") (PCon "TEof"))) (EApp (EMethodRef "deferPure") (ELit LUnit)))
+(DFunDef false "bindClauseEndP" ((PCon "TIndent")) (EApp (EVar "failP") (EVar "bindClauseLineMsg")))
+(DFunDef false "bindClauseEndP" (PWild) (EApp (EVar "failP") (ELit (LString "a `bind` clause ends at its symbol; remove what follows it"))))
 (DTypeSig false "externBindP" (TyApp (TyCon "Parser") (TyCon "ExternBind")))
 (DFunDef false "externBindP" () (EApp (EApp (EVar "$core.deferThen") (EVar "contextP")) (ELam ((PVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EIf (EBinOp "==" (EVar "t") (EApp (EVar "TIdent") (ELit (LString "bind")))) (EVar "advance") (EApp (EVar "failP") (ELit (LString "expected `bind`"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "h")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "bindHostFor") (EVar "h"))) (ELam ((PVar "host")) (EApp (EApp (EVar "$core.deferThen") (EVar "stringLitP")) (ELam ((PVar "symbol")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "e")) (EApp (EMethodRef "deferPure") (ERecordCreate "ExternBind" ((fa "ebHost" (EVar "host")) (fa "ebSymbol" (EVar "symbol")) (fa "ebLoc" (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "s")) (EVar "e")))))))))))))))))))))))
 (DTypeSig false "bindHostFor" (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "String"))))

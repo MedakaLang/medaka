@@ -1,5 +1,5 @@
-keep : (Unit -> <a> Unit) -> Bare a
+keep : (Unit -> <e> Unit) -> Bare e
 main : <Stdout> Unit
 pureStash : Slot <>
 shout : Unit -> <Stdout> Unit
-stash : (Unit -> <Stdout | a> Unit) -> Slot a
+stash : (Unit -> <Stdout | e> Unit) -> Slot e

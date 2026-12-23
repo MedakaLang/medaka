@@ -1,17 +1,15 @@
 import tools.run_policy.{
-  RunPolicy(..),
-  Grant(..),
-  readPolicy,
-  policyEntries,
-  policyFileBounds,
-  policyRemarks,
-  policyProfile,
-  absoluteIn,
+  RunPolicy(..), Grant(..), decidingEntries, entryCount, readPolicy,
+  policyEntries, policyFileBounds, policyRemarks, policyProfile, absoluteIn
 }
 import frontend.ast.{TyConOrigin(..), effParamSurface}
 import types.effect_domain.{Param(..)}
-import string.{contains}
-import types.capability_manifest.{FrozenAtom(..), FrozenAuthority(..)}
+import string.{contains, startsWith}
+import list.{mapWithIndex, unique}
+import types.capability_manifest.{
+  FrozenAtom(..), FrozenAuthority(..), FrozenVariable(..)
+}
+import types.capability_policy.{Permit(..), permitAmong}
 import support.util.{lookupAssoc}
 import map as M
 import test.{
@@ -471,4 +469,189 @@ test "a leading `./` or `..` is taken against the working directory" = expectAll
     expectEqual "/a/x" (absoluteIn "/a/b" "../x"),
     expectEqual "/x/*" (absoluteIn "/a/b" "../../x/*"),
     expectEqual "/x" (absoluteIn "/a/b" "/x"),
+  ]
+
+-- # The deciding entries
+
+-- A draw below [n], from a linear congruential sequence held in [state].
+draw : Ref Int -> Int -> Int
+draw state n =
+  state := (!state * 1103515245 + 12345) % 2147483648
+  !state / 65536 % n
+
+oneOf : Ref Int -> Array a -> a
+oneOf state choices = choices[draw state (arrayLength choices)]
+
+drawList : Ref Int -> Int -> (Unit -> a) -> List a
+drawList state most make = go (draw state (most + 1))
+  where
+    go 0 = []
+    go n =
+      let x = make ()
+      x :: go (n - 1)
+
+-- The label `L` under each shape a product takes: one axis of each kind, two
+-- prefixes, and two sets, along either of which granted entries may be joined.
+schemas : Array (List (String, Param))
+schemas = [|
+  [("Host", PPrefix None), ("Method", PSet None)],
+  [("Host", PPrefix None), ("Path", PPrefix None), ("Method", PSet None)],
+  [("Host", PPrefix None), ("Method", PSet None), ("Zone", PSet None)],
+|]
+
+drawPattern : Ref Int -> String
+drawPattern state = oneOf state [|"a", "a*", "ab", "ab*", "abc", "b*", "*"|]
+
+drawMember : Ref Int -> String
+drawMember state = oneOf state [|"G", "P", "D"|]
+
+-- One table: some of the axes, each whole or a few of its values, and now and
+-- then an empty pattern, an axis the label has not or one written twice.
+drawTable : Ref Int ->
+  List (String, Param) ->
+  List (String, Option (List String))
+drawTable state schema =
+  let axisOf (name, top) = match (draw state 5, top)
+    (0, _) => []
+    (1, _) => [(name, None)]
+    (_, PSet _) => [(name, Some (drawList state 3 (_ => drawMember state)))]
+    _ =>
+      let value _ = if draw state 12 == 0 then "" else drawPattern state
+      [(name, Some (value () :: drawList state 3 value))]
+  let axes = flatMap axisOf schema
+  match draw state 40
+    0 => axes ++ [("Hots", None)]
+    1 => axes ++ axes
+    2 => axes ++ [("Hots", Some [])]
+    _ => axes
+
+drawGrant : Ref Int -> List (String, Param) -> Grant
+drawGrant state schema = match draw state 3
+  0 =>
+    Tables
+      (M.fromList
+        (mapWithIndex
+          (i table => (debug i, table))
+          (drawList state 4 (_ => drawTable state schema))))
+  _ => Axes (drawTable state schema)
+
+drawParam : Ref Int -> Param -> Param
+drawParam state (PSet _) = match draw state 5
+  0 => PSet None
+  _ => PSet (Some (unique (drawList state 3 (_ => drawMember state))))
+drawParam state _ = match draw state 5
+  0 => PPrefix None
+  _ => PPrefix (Some (drawPattern state))
+
+-- One axis of a tuple that names its axes: a value, several, or a variable.
+drawAxis : Ref Int -> (String, Param) -> (String, FrozenAuthority)
+drawAxis state (name, top) =
+  let value _ = FrozenConst (drawParam state top)
+  match draw state 5
+    0 => (name, FrozenVar (variableOf top))
+    1 => (name, FrozenJoin (drawList state 2 value))
+    _ => (name, value ())
+
+variableOf : Param -> FrozenVariable
+variableOf top = FrozenVariable {
+  localId = 1,
+  domainTop = top,
+  patternOnly = False,
+  sourceName = None,
+}
+
+drawAuthority : Ref Int -> List (String, Param) -> FrozenAuthority
+drawAuthority state schema = go 2
+  where
+    go depth = match draw state 9
+      0 => FrozenVar (variableOf (PProduct schema))
+      1 if depth > 0 => FrozenJoin (drawList state 3 (_ => go (depth - 1)))
+      2 | 3 | 4 => FrozenProduct (map (drawAxis state) schema)
+      5 if draw state 6 == 0 => FrozenConst PUnit
+      _ =>
+        FrozenConst
+          (PProduct (map ((name, top) => (name, drawParam state top)) schema))
+
+verdictOf : Permit -> String
+verdictOf Permitted = "permitted"
+verdictOf Forbidden = "forbidden"
+verdictOf (Malformed why) = "malformed: \{why}"
+
+-- One drawn policy and effect: the verdict on every entry of the policy, the
+-- verdict on the deciding ones, and how many entries there are of each.
+drawnVerdicts : Ref Int -> (String, String, (Int, Int))
+drawnVerdicts state =
+  let schema = oneOf state schemas
+  let top = PProduct schema
+  let atom = FrozenAtom {
+    label = "L",
+    origin = OriginBuiltin,
+    domainTop = top,
+    authority = drawAuthority state schema,
+  }
+  let policy = RunPolicy {
+    file = "p.toml",
+    grants = [("L", drawGrant state schema)],
+    declared = [],
+  }
+  let labels = [("L", top)]
+  let all = policyEntries policy atom
+  let deciding = decidingEntries labels policy atom
+  (
+    verdictOf (permitAmong labels atom all),
+    verdictOf (permitAmong labels atom deciding),
+    (length all, entryCount policy atom),
+  )
+
+test "the deciding entries give the verdict every entry of the policy gives" =
+  let state = Ref 20261223
+  let drawn = map (_ => drawnVerdicts state) [1..=6000]
+  let many start =
+    expectSatisfies
+      "at least 300 are \{start}"
+      (>= 300)
+      (count ((all, _, _) => startsWith start all) drawn)
+  expectAll [
+    expectEqual [] (filter ((all, deciding, _) => all /= deciding) drawn),
+    expectEqual
+      []
+      (filter ((_, _, (listed, counted)) => listed /= counted) drawn),
+    many "permitted",
+    many "forbidden",
+    many "malformed",
+  ]
+
+-- Four axes of twelve patterns each are 20,736 entries.
+test "a policy of long axes is decided without its combinations" =
+  let axes = ["A", "B", "C", "D"]
+  let schema = map (axis => (axis, PPrefix None)) axes
+  let labels = [("L", PProduct schema)]
+  let values = map (i => "v\{debug (i + 10)}/*") [1..=12]
+  let policy = RunPolicy {
+    file = "p.toml",
+    grants = [("L", Axes (map (axis => (axis, Some values)) axes))],
+    declared = [],
+  }
+  let atomAt last = FrozenAtom {
+    label = "L",
+    origin = OriginBuiltin,
+    domainTop = PProduct schema,
+    authority =
+      FrozenConst
+        (PProduct
+          (map
+            (axis => (
+              axis,
+              PPrefix (Some (if axis == "D" then last else "v22/x")),
+            ))
+            axes)),
+  }
+  let decided last =
+    let atom = atomAt last
+    let entries = decidingEntries labels policy atom
+    (length entries, verdictOf (permitAmong labels atom entries))
+  expectAll [
+    expectEqual 20736 (entryCount policy (atomAt "v22/x")),
+    expectEqual (2, "permitted") (decided "v22/x"),
+    expectEqual (1, "forbidden") (decided "v23/x"),
   ]

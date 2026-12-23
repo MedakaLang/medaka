@@ -1,0 +1,21 @@
+import sys,re,collections
+def dec(s):
+    def h(m):
+        try: return bytes.fromhex(m.group(0)).decode()
+        except Exception: return m.group(0)
+    return re.sub(r'(?<![0-9a-f])(?:[0-9a-f]{2}){4,}(?![0-9a-f])',h,s)
+def load(p):
+    d=collections.Counter()
+    for l in open(p):
+        m=re.match(r'\s*([\d.]+)%\s+(\d+)\s+\[.\]\s+(.*)',l)
+        if not m: continue
+        s=dec(re.split(r'\s{2,}',m.group(3).strip())[0])
+        s=re.sub(r'\$unit\$[\w.]+','',s)
+        s=re.sub(r'\.llvm\.\d+','',s)
+        d[s]+=int(m.group(2))
+    return d
+a=load(sys.argv[1]); b=load(sys.argv[2])
+n=int(sys.argv[3]) if len(sys.argv)>3 else 40
+print('total %.2f -> %.2f G'%(sum(a.values())/1e9,sum(b.values())/1e9))
+ks=sorted(set(a)|set(b),key=lambda k:-abs(b[k]-a[k]))
+for k in ks[:n]: print('%+7.0f  %7.0f -> %7.0f  %s'%((b[k]-a[k])/1e6,a[k]/1e6,b[k]/1e6,k[:130]))

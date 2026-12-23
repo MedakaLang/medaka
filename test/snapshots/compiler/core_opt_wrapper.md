@@ -1,5 +1,5 @@
 # META
-source_lines=278
+source_lines=293
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Addr(..), Pat(..), noBinderId, noDeclLoc}
@@ -16,6 +16,7 @@ import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup, omSize
 }
 import support.util.{startsWith}
+import string.{stripPrefix}
 import types.symbol_origins.{SymbolOrigin(..)}
 -- Core IR worker/wrapper split of a function that returns a wrapped function,
 -- as GHC's worker/wrapper transformation splits a function on the shape of its
@@ -44,8 +45,11 @@ import types.symbol_origins.{SymbolOrigin(..)}
 -- left alone as well.
 --
 -- The emitting lowering runs these passes for a whole program lowered for the
--- native backend, where every worker a call names is lowered with it.  A
--- package is lowered without them (`core_ir_lower.wrapsFunctions`).
+-- native backend, where every worker a call names is lowered with it, and for
+-- a unit of one: a unit exposes its wrappers among its bodies
+-- (`LinkedRows.linkedBodies`), so a unit after it inlines them and calls the
+-- workers, which have rows as its other functions do.  A package is lowered
+-- without them (`core_ir_lower.wrapsFunctions`).
 
 -- The prefix of a worker's name; `$` makes it unspellable.
 export
@@ -217,13 +221,24 @@ data Wrapper = Wrapper {
 -- construction captured it.
 export
 rewrapForwards : CProgram -> CProgram
-rewrapForwards (prog@(CProgram binds _ _ _ _ _)) =
+rewrapForwards (prog@(CProgram binds _ _ _ _ declared)) =
   let table = fold wrapperRow omEmpty binds
-  if omSize table == 0 then
+  let exposed = declared.factLinked.linkedBodies
+  if omSize table == 0 && omSize exposed == 0 then
     prog
-  else match rewriteProgramScoped (rewrap table) prog
+  else match rewriteProgramScoped (rewrap (wrapperOf table exposed)) prog
     CProgram out ca ct impls mc facts =>
       CProgram (map (keepWrapper table) (zip binds out)) ca ct impls mc facts
+
+-- The wrapper whose worker is [w]: the program's own, or the one a unit before
+-- it exposes, read from the body that unit handed on.
+wrapperOf : OrdMap Wrapper -> OrdMap CBind -> String -> Option Wrapper
+wrapperOf table exposed w = match omLookup w table
+  Some row => Some row
+  None => do
+    name <- stripPrefix workerPrefix w
+    bind <- omLookup name exposed
+    omLookup w (wrapperRow omEmpty bind)
 
 -- A wrapper's own body is the form `rewrap` reads, and stays as it is.
 keepWrapper : OrdMap Wrapper -> (CBind, CBind) -> CBind
@@ -253,9 +268,9 @@ readsOf ((PVar x _ _) :: pats) ((CVar y _) :: args) =
 readsOf [] [] = True
 readsOf _ _ = False
 
-rewrap : OrdMap Wrapper -> OrdMap Unit -> CExpr -> CExpr
-rewrap table scope (e@(CApp (CVar con _) [CLam inner (CApp (CVar w _) args _)] _)) =
-  match omLookup w table
+rewrap : (String -> Option Wrapper) -> OrdMap Unit -> CExpr -> CExpr
+rewrap wrapper scope (e@(CApp (CVar con _) [CLam inner (CApp (CVar w _) args _)] _)) =
+  match wrapper w
     Some row if standsFor row scope con inner args =>
       mkApp (CVar row.wrName AGlobal) (take row.wrOuter args)
     _ => e
@@ -290,6 +305,7 @@ isFreeAtom _ _ = False
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "indexed" false) (mem "take" false) (mem "zip" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false))))
 (DUse false (UseGroup ("support" "util") ((mem "startsWith" false))))
+(DUse false (UseGroup ("string") ((mem "stripPrefix" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
 (DTypeSig true "workerPrefix" (TyCon "String"))
 (DFunDef false "workerPrefix" () (ELit (LString "$worker$")))
@@ -336,7 +352,9 @@ isFreeAtom _ _ = False
 (DFunDef false "isVariableRead" (PWild) (EVar "False"))
 (DData Private "Wrapper" () ((variant "Wrapper" (ConNamed (field "wrName" (TyCon "String")) (field "wrCon" (TyCon "String")) (field "wrOuter" (TyCon "Int")) (field "wrInner" (TyCon "Int"))))) ())
 (DTypeSig true "rewrapForwards" (TyFun (TyCon "CProgram") (TyCon "CProgram")))
-(DFunDef false "rewrapForwards" ((PAs "prog" (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild PWild))) (EBlock (DoLet false false (PVar "table") (EApp (EApp (EApp (EVar "fold") (EVar "wrapperRow")) (EVar "omEmpty")) (EVar "binds"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "omSize") (EVar "table")) (ELit (LInt 0))) (EVar "prog") (EMatch (EApp (EApp (EVar "rewriteProgramScoped") (EApp (EVar "rewrap") (EVar "table"))) (EVar "prog")) (arm (PCon "CProgram" (PVar "out") (PVar "ca") (PVar "ct") (PVar "impls") (PVar "mc") (PVar "facts")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EVar "map") (EApp (EVar "keepWrapper") (EVar "table"))) (EApp (EApp (EVar "zip") (EVar "binds")) (EVar "out")))) (EVar "ca")) (EVar "ct")) (EVar "impls")) (EVar "mc")) (EVar "facts"))))))))
+(DFunDef false "rewrapForwards" ((PAs "prog" (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild (PVar "declared")))) (EBlock (DoLet false false (PVar "table") (EApp (EApp (EApp (EVar "fold") (EVar "wrapperRow")) (EVar "omEmpty")) (EVar "binds"))) (DoLet false false (PVar "exposed") (EFieldAccess (EFieldAccess (EVar "declared") "factLinked") "linkedBodies")) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "omSize") (EVar "table")) (ELit (LInt 0))) (EBinOp "==" (EApp (EVar "omSize") (EVar "exposed")) (ELit (LInt 0)))) (EVar "prog") (EMatch (EApp (EApp (EVar "rewriteProgramScoped") (EApp (EVar "rewrap") (EApp (EApp (EVar "wrapperOf") (EVar "table")) (EVar "exposed")))) (EVar "prog")) (arm (PCon "CProgram" (PVar "out") (PVar "ca") (PVar "ct") (PVar "impls") (PVar "mc") (PVar "facts")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EVar "map") (EApp (EVar "keepWrapper") (EVar "table"))) (EApp (EApp (EVar "zip") (EVar "binds")) (EVar "out")))) (EVar "ca")) (EVar "ct")) (EVar "impls")) (EVar "mc")) (EVar "facts"))))))))
+(DTypeSig false "wrapperOf" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Wrapper")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Wrapper"))))))
+(DFunDef false "wrapperOf" ((PVar "table") (PVar "exposed") (PVar "w")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "w")) (EVar "table")) (arm (PCon "Some" (PVar "row")) () (EApp (EVar "Some") (EVar "row"))) (arm (PCon "None") () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stripPrefix") (EVar "workerPrefix")) (EVar "w"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "exposed"))) (ELam ((PVar "bind")) (EApp (EApp (EVar "omLookup") (EVar "w")) (EApp (EApp (EVar "wrapperRow") (EVar "omEmpty")) (EVar "bind"))))))))))
 (DTypeSig false "keepWrapper" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Wrapper")) (TyFun (TyTuple (TyCon "CBind") (TyCon "CBind")) (TyCon "CBind"))))
 (DFunDef false "keepWrapper" ((PVar "table") (PTuple (PVar "before") (PVar "after"))) (EIf (EApp (EApp (EVar "omHasKey") (EApp (EVar "workerName") (EApp (EVar "bindName") (EVar "before")))) (EVar "table")) (EVar "before") (EVar "after")))
 (DTypeSig false "wrapperRow" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Wrapper")) (TyFun (TyCon "CBind") (TyApp (TyCon "OrdMap") (TyCon "Wrapper")))))
@@ -346,8 +364,8 @@ isFreeAtom _ _ = False
 (DFunDef false "readsOf" ((PCons (PCon "PVar" (PVar "x") PWild PWild) (PVar "pats")) (PCons (PCon "CVar" (PVar "y") PWild) (PVar "args"))) (EBinOp "&&" (EBinOp "==" (EVar "x") (EVar "y")) (EApp (EApp (EVar "readsOf") (EVar "pats")) (EVar "args"))))
 (DFunDef false "readsOf" ((PList) (PList)) (EVar "True"))
 (DFunDef false "readsOf" (PWild PWild) (EVar "False"))
-(DTypeSig false "rewrap" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Wrapper")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
-(DFunDef false "rewrap" ((PVar "table") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CVar" (PVar "con") PWild) (PList (PCon "CLam" (PVar "inner") (PCon "CApp" (PCon "CVar" (PVar "w") PWild) (PVar "args") PWild))) PWild))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "w")) (EVar "table")) (arm (PCon "Some" (PVar "row")) ((GBool (EApp (EApp (EApp (EApp (EApp (EVar "standsFor") (EVar "row")) (EVar "scope")) (EVar "con")) (EVar "inner")) (EVar "args")))) (EApp (EApp (EVar "mkApp") (EApp (EApp (EVar "CVar") (EFieldAccess (EVar "row") "wrName")) (EVar "AGlobal"))) (EApp (EApp (EVar "take") (EFieldAccess (EVar "row") "wrOuter")) (EVar "args")))) (arm PWild () (EVar "e"))))
+(DTypeSig false "rewrap" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Wrapper"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
+(DFunDef false "rewrap" ((PVar "wrapper") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CVar" (PVar "con") PWild) (PList (PCon "CLam" (PVar "inner") (PCon "CApp" (PCon "CVar" (PVar "w") PWild) (PVar "args") PWild))) PWild))) (EMatch (EApp (EVar "wrapper") (EVar "w")) (arm (PCon "Some" (PVar "row")) ((GBool (EApp (EApp (EApp (EApp (EApp (EVar "standsFor") (EVar "row")) (EVar "scope")) (EVar "con")) (EVar "inner")) (EVar "args")))) (EApp (EApp (EVar "mkApp") (EApp (EApp (EVar "CVar") (EFieldAccess (EVar "row") "wrName")) (EVar "AGlobal"))) (EApp (EApp (EVar "take") (EFieldAccess (EVar "row") "wrOuter")) (EVar "args")))) (arm PWild () (EVar "e"))))
 (DFunDef false "rewrap" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "standsFor" (TyFun (TyCon "Wrapper") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "Bool")))))))
 (DFunDef false "standsFor" ((PVar "row") (PVar "scope") (PVar "con") (PVar "inner") (PVar "args")) (EBlock (DoLet false false (PVar "bound") (EApp (EApp (EVar "flatMap") (EVar "patBinders")) (EVar "inner"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "con") (EFieldAccess (EVar "row") "wrCon")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "row") "wrName")) (EVar "scope")))) (EBinOp "==" (EApp (EVar "length") (EVar "inner")) (EFieldAccess (EVar "row") "wrInner"))) (EBinOp "==" (EApp (EVar "length") (EVar "args")) (EBinOp "+" (EFieldAccess (EVar "row") "wrOuter") (EFieldAccess (EVar "row") "wrInner")))) (EApp (EApp (EVar "all") (EVar "isVariable")) (EVar "inner"))) (EApp (EApp (EVar "distinctNames") (EVar "bound")) (EVar "omEmpty"))) (EApp (EApp (EVar "readsOf") (EVar "inner")) (EApp (EApp (EVar "drop") (EFieldAccess (EVar "row") "wrOuter")) (EVar "args")))) (EApp (EApp (EVar "all") (EApp (EVar "isFreeAtom") (EVar "bound"))) (EApp (EApp (EVar "take") (EFieldAccess (EVar "row") "wrOuter")) (EVar "args")))))))
@@ -365,6 +383,7 @@ isFreeAtom _ _ = False
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "indexed" false) (mem "take" false) (mem "zip" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false))))
 (DUse false (UseGroup ("support" "util") ((mem "startsWith" false))))
+(DUse false (UseGroup ("string") ((mem "stripPrefix" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
 (DTypeSig true "workerPrefix" (TyCon "String"))
 (DFunDef false "workerPrefix" () (ELit (LString "$worker$")))
@@ -411,7 +430,9 @@ isFreeAtom _ _ = False
 (DFunDef false "isVariableRead" (PWild) (EVar "False"))
 (DData Private "Wrapper" () ((variant "Wrapper" (ConNamed (field "wrName" (TyCon "String")) (field "wrCon" (TyCon "String")) (field "wrOuter" (TyCon "Int")) (field "wrInner" (TyCon "Int"))))) ())
 (DTypeSig true "rewrapForwards" (TyFun (TyCon "CProgram") (TyCon "CProgram")))
-(DFunDef false "rewrapForwards" ((PAs "prog" (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild PWild))) (EBlock (DoLet false false (PVar "table") (EApp (EApp (EApp (EMethodRef "fold") (EVar "wrapperRow")) (EVar "omEmpty")) (EVar "binds"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "omSize") (EVar "table")) (ELit (LInt 0))) (EVar "prog") (EMatch (EApp (EApp (EVar "rewriteProgramScoped") (EApp (EVar "rewrap") (EVar "table"))) (EVar "prog")) (arm (PCon "CProgram" (PVar "out") (PVar "ca") (PVar "ct") (PVar "impls") (PVar "mc") (PVar "facts")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EMethodRef "map") (EApp (EVar "keepWrapper") (EVar "table"))) (EApp (EApp (EVar "zip") (EVar "binds")) (EVar "out")))) (EVar "ca")) (EVar "ct")) (EVar "impls")) (EVar "mc")) (EVar "facts"))))))))
+(DFunDef false "rewrapForwards" ((PAs "prog" (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild (PVar "declared")))) (EBlock (DoLet false false (PVar "table") (EApp (EApp (EApp (EMethodRef "fold") (EVar "wrapperRow")) (EVar "omEmpty")) (EVar "binds"))) (DoLet false false (PVar "exposed") (EFieldAccess (EFieldAccess (EVar "declared") "factLinked") "linkedBodies")) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "omSize") (EVar "table")) (ELit (LInt 0))) (EBinOp "==" (EApp (EVar "omSize") (EVar "exposed")) (ELit (LInt 0)))) (EVar "prog") (EMatch (EApp (EApp (EVar "rewriteProgramScoped") (EApp (EVar "rewrap") (EApp (EApp (EVar "wrapperOf") (EVar "table")) (EVar "exposed")))) (EVar "prog")) (arm (PCon "CProgram" (PVar "out") (PVar "ca") (PVar "ct") (PVar "impls") (PVar "mc") (PVar "facts")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EMethodRef "map") (EApp (EVar "keepWrapper") (EVar "table"))) (EApp (EApp (EVar "zip") (EVar "binds")) (EVar "out")))) (EVar "ca")) (EVar "ct")) (EVar "impls")) (EVar "mc")) (EVar "facts"))))))))
+(DTypeSig false "wrapperOf" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Wrapper")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Wrapper"))))))
+(DFunDef false "wrapperOf" ((PVar "table") (PVar "exposed") (PVar "w")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "w")) (EVar "table")) (arm (PCon "Some" (PVar "row")) () (EApp (EVar "Some") (EVar "row"))) (arm (PCon "None") () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "stripPrefix") (EVar "workerPrefix")) (EVar "w"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "exposed"))) (ELam ((PVar "bind")) (EApp (EApp (EVar "omLookup") (EVar "w")) (EApp (EApp (EVar "wrapperRow") (EVar "omEmpty")) (EVar "bind"))))))))))
 (DTypeSig false "keepWrapper" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Wrapper")) (TyFun (TyTuple (TyCon "CBind") (TyCon "CBind")) (TyCon "CBind"))))
 (DFunDef false "keepWrapper" ((PVar "table") (PTuple (PVar "before") (PVar "after"))) (EIf (EApp (EApp (EVar "omHasKey") (EApp (EVar "workerName") (EApp (EVar "bindName") (EVar "before")))) (EVar "table")) (EVar "before") (EVar "after")))
 (DTypeSig false "wrapperRow" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Wrapper")) (TyFun (TyCon "CBind") (TyApp (TyCon "OrdMap") (TyCon "Wrapper")))))
@@ -421,8 +442,8 @@ isFreeAtom _ _ = False
 (DFunDef false "readsOf" ((PCons (PCon "PVar" (PVar "x") PWild PWild) (PVar "pats")) (PCons (PCon "CVar" (PVar "y") PWild) (PVar "args"))) (EBinOp "&&" (EBinOp "==" (EVar "x") (EVar "y")) (EApp (EApp (EVar "readsOf") (EVar "pats")) (EVar "args"))))
 (DFunDef false "readsOf" ((PList) (PList)) (EVar "True"))
 (DFunDef false "readsOf" (PWild PWild) (EVar "False"))
-(DTypeSig false "rewrap" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Wrapper")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
-(DFunDef false "rewrap" ((PVar "table") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CVar" (PVar "con") PWild) (PList (PCon "CLam" (PVar "inner") (PCon "CApp" (PCon "CVar" (PVar "w") PWild) (PVar "args") PWild))) PWild))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "w")) (EVar "table")) (arm (PCon "Some" (PVar "row")) ((GBool (EApp (EApp (EApp (EApp (EApp (EVar "standsFor") (EVar "row")) (EVar "scope")) (EVar "con")) (EVar "inner")) (EVar "args")))) (EApp (EApp (EVar "mkApp") (EApp (EApp (EVar "CVar") (EFieldAccess (EVar "row") "wrName")) (EVar "AGlobal"))) (EApp (EApp (EVar "take") (EFieldAccess (EVar "row") "wrOuter")) (EVar "args")))) (arm PWild () (EVar "e"))))
+(DTypeSig false "rewrap" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Wrapper"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
+(DFunDef false "rewrap" ((PVar "wrapper") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CVar" (PVar "con") PWild) (PList (PCon "CLam" (PVar "inner") (PCon "CApp" (PCon "CVar" (PVar "w") PWild) (PVar "args") PWild))) PWild))) (EMatch (EApp (EVar "wrapper") (EVar "w")) (arm (PCon "Some" (PVar "row")) ((GBool (EApp (EApp (EApp (EApp (EApp (EVar "standsFor") (EVar "row")) (EVar "scope")) (EVar "con")) (EVar "inner")) (EVar "args")))) (EApp (EApp (EVar "mkApp") (EApp (EApp (EVar "CVar") (EFieldAccess (EVar "row") "wrName")) (EVar "AGlobal"))) (EApp (EApp (EVar "take") (EFieldAccess (EVar "row") "wrOuter")) (EVar "args")))) (arm PWild () (EVar "e"))))
 (DFunDef false "rewrap" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "standsFor" (TyFun (TyCon "Wrapper") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "Bool")))))))
 (DFunDef false "standsFor" ((PVar "row") (PVar "scope") (PVar "con") (PVar "inner") (PVar "args")) (EBlock (DoLet false false (PVar "bound") (EApp (EApp (EDictApp "flatMap") (EVar "patBinders")) (EVar "inner"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "con") (EFieldAccess (EVar "row") "wrCon")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "row") "wrName")) (EVar "scope")))) (EBinOp "==" (EApp (EMethodRef "length") (EVar "inner")) (EFieldAccess (EVar "row") "wrInner"))) (EBinOp "==" (EApp (EMethodRef "length") (EVar "args")) (EBinOp "+" (EFieldAccess (EVar "row") "wrOuter") (EFieldAccess (EVar "row") "wrInner")))) (EApp (EApp (EDictApp "all") (EVar "isVariable")) (EVar "inner"))) (EApp (EApp (EVar "distinctNames") (EVar "bound")) (EVar "omEmpty"))) (EApp (EApp (EVar "readsOf") (EVar "inner")) (EApp (EApp (EVar "drop") (EFieldAccess (EVar "row") "wrOuter")) (EVar "args")))) (EApp (EApp (EDictApp "all") (EApp (EVar "isFreeAtom") (EVar "bound"))) (EApp (EApp (EVar "take") (EFieldAccess (EVar "row") "wrOuter")) (EVar "args")))))))

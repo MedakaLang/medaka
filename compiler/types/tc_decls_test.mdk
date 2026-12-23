@@ -789,18 +789,17 @@ test "unrelated modules leave every other row's name index untouched" = expectAl
 -- The prelude reader (ordinal 0) sees NOTHING — not even its own public alias.
 test "the prelude reader sees no alias" = expectEqual [] (aliasNamesAt 0)
 
--- A reader at ordinal 1 sees the prelude's PUBLIC aliases — the plain one and the
--- ATTRIBUTED one (#1228/#1586: an attribute is metadata and no longer hides a
--- declaration) — and NOT its private one.  `AttribCore` comes first because
--- `deAliases` is built by PREPEND and it is the last of core's three decls.
-test "a reader at ordinal 1 sees the prelude's public aliases" =
-  expectEqual ["AttribCore", "PubCore"] (aliasNamesAt 1)
+-- A reader sees an earlier module's aliases, attributed and private ones too: which
+-- of them it may name is resolve's question.  `AttribCore` comes first because
+-- `deAliases` is built by prepending and it is the last of core's three decls.
+test "a reader at ordinal 1 sees every alias of the prelude" =
+  expectEqual ["AttribCore", "PrivCore", "PubCore"] (aliasNamesAt 1)
 
--- A reader at ordinal 2 sees every public alias, DESCENDING by ordinal — the
+-- A reader at ordinal 2 sees every earlier alias, descending by ordinal, the
 -- order `lookupTab`'s first-match depends on, which `lookupTab`'s first-match and
 -- `emitCyclicAliasErrors`' render order both observe.
-test "a reader at ordinal 2 sees every public alias in descending ordinal order" =
-  expectEqual ["PubM", "AttribCore", "PubCore"] (aliasNamesAt 2)
+test "a reader at ordinal 2 sees every alias in descending ordinal order" =
+  expectEqual ["PubM", "AttribCore", "PrivCore", "PubCore"] (aliasNamesAt 2)
 
 -- Fail-CLOSED at `declEnvsOrdOf`'s miss sentinel, exactly as `declEnvVisibleAt`.
 test "a reader at the miss sentinel sees no alias" =
@@ -1141,10 +1140,7 @@ aliasFixturePubM = DTypeAlias {
   tyAliasNameLoc = None,
 }
 
--- PUBLIC, but wrapped in an attribute.  SINCE #1228/#1586 this row is visible:
--- `registerData` unwraps `DAttrib`, so `aliasVisibleTo`'s third condition is gone
--- and this alias behaves like any other public one.  It is still in the population
--- (`deAliases` holds four rows, asserted below) — that half never changed.
+-- Public, and wrapped in an attribute, which is no part of what an alias means.
 aliasFixtureAttribCore : Decl
 aliasFixtureAttribCore =
   DAttrib

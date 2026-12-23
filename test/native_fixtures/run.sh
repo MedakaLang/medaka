@@ -784,6 +784,9 @@ operator: 1" interp
 confine_case local_function_first . "other granted
 other granted" interp
 confine_case stream_refusal . '("ENOTCAPABLE", "ENOTCAPABLE")'
+confine_case open_stream_relinked . 'moved: ["Ok", "Ok", "Ok", "Ok"]
+relinked: ["Ok", "Ok", "ENOTCAPABLE", "ENOTCAPABLE", "ENOTCAPABLE"]
+relinked under a bound: ["Ok", "Ok", "ENOTCAPABLE", "ENOTCAPABLE", "ENOTCAPABLE"]' interp
 # Only a built binary starts a child process.
 confine_case link_after_entry . "during: Err ENOTCAPABLE: new/a.txt $outside [\"new/*\"]
 next entry: Ok" native

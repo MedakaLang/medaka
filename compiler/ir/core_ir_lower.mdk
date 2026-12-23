@@ -178,7 +178,7 @@ import support.ordmap.{
   omKeys,
 }
 import types.private_mangle.{
-  externDeclaredName,
+  externNamesApart,
   injectiveIdent,
   displayCtorName,
 }
@@ -1957,12 +1957,17 @@ nativeOnly : PassCtx -> (CProgram -> CProgram) -> CProgram -> CProgram
 nativeOnly c f p = if wrapsFunctions c then typedOnly c.pcLowering f p else p
 
 -- The lowering splits wrapped functions and inlines through them: a whole
--- program for the native backend.  A package is left as written: the VM follows
--- a tail call of an export or of a callback by the shape of the body it is in
--- (`llvm_vm_bridge.tailsToExport`, `callbackBody`), which a call inlined through
--- a wrapper no longer has, and a worker has no package row.
+-- program for the native backend, or a unit of one, whose workers have rows
+-- like its other functions and whose wrappers are among the bodies it exposes.
+-- A package is left as written: the VM follows a tail call of an export or of a
+-- callback by the shape of the body it is in (`llvm_vm_bridge.tailsToExport`,
+-- `callbackBody`), which a call inlined through a wrapper no longer has, and a
+-- worker has no package row.
 wrapsFunctions : PassCtx -> Bool
-wrapsFunctions c = c.pcWholeProgram && not c.pcInterpreted && not c.pcJitted
+wrapsFunctions c =
+  (c.pcWholeProgram || isSome c.pcLinked.linkedUnit)
+    && not c.pcInterpreted
+    && not c.pcJitted
 
 -- The calls the inliner takes for the backend the program is lowered for.
 inlineReach : PassCtx -> InlineReach
@@ -4169,9 +4174,7 @@ validateFfiExternTypeNames : List (String, (List (String, String), (List String,
   List (String, (List (String, String), (List String, String)))
 validateFfiExternTypeNames rows =
   -- The guard is over the finished projection so duplicate C symbols are rejected.
-  let declared =
-    map (r => (externDeclaredName (fst r) (fst (snd r)), snd r)) rows
-  ffiCheckExternRowsDistinct omEmpty (hostRows "c" declared)
+  ffiCheckExternRowsDistinct omEmpty (hostRows "c" rows)
   rows
 
 -- One C symbol is one C function, so it has one signature, however many
@@ -4212,7 +4215,7 @@ ffiCheckExternRowsDistinct seen ((n, (sym, sh)) :: rest) =
     Some (_, prev) if prev == k => ffiCheckExternRowsDistinct seen rest
     Some (prevName, prev) =>
       panic
-        "foreign declaration collision: the C symbol `\{sym}` is declared twice with different signatures.\ncolliding symbol: \{sym}\nMedaka names: \{prevName}, \{n}\ndeclaration 1: \{prev}\ndeclaration 2: \{k}\nTwo foreign declarations bind ONE C symbol (by name or by a `bind c` clause), so they name ONE C function and only one of these two signatures can describe it. The other declaration's calls would be marshalled through the wrong signature -- a wrong value at exit 0, or a memory fault. Give the two declarations the same signature, or bind the differing one to a differently-named C symbol."
+        "foreign declaration collision: the C symbol `\{sym}` is declared twice with different signatures.\ncolliding symbol: \{sym}\nMedaka names: \{externNamesApart sym prevName n}\ndeclaration 1: \{prev}\ndeclaration 2: \{k}\nTwo foreign declarations bind ONE C symbol (by name or by a `bind c` clause), so they name ONE C function and only one of these two signatures can describe it. The other declaration's calls would be marshalled through the wrong signature -- a wrong value at exit 0, or a memory fault. Give the two declarations the same signature, or bind the differing one to a differently-named C symbol."
 
 -- The rendered `(argument heads, return head)` row, for the collision message and
 -- the comparison behind it.  Same projection the index itself stores, so the guard

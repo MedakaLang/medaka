@@ -82,7 +82,7 @@ import support.pinned_paths.{pinnedRefusal}
 import support.timer.{
   perfEnabled, now, emitPhase, emitTotal, perfArm, emitAbortTotal
 }
-import list.{sortOn, head, last, zipWith}
+import list.{sortOn, last, zipWith}
 import driver.profile_select.{carryVerbProfile, selectProjectProfile}
 import driver.source_stamp.{BuildSources(..), sourceFingerprint}
 import types.target_profile.{
@@ -2571,7 +2571,6 @@ runDocLibraryTargets _ [] =
 runDocLibraryTargets outDir targets =
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let stdlibDir = root ++ "/stdlib"
-  carryTargetProfile None stdlibDir (optionOr "." (head targets))
   let r = do
     prelude <- readPreludeSources stdlibDir
     let _ = seedCheckPrelude prelude
@@ -2606,7 +2605,8 @@ ensureOutDir d = match makeDir d
   Ok _ => Ok ()
   Err e => if errCode e == "EEXIST" && isDir d == Ok True then Ok () else Err e
 
--- Read + doc every kept target, short-circuiting on the first read failure.
+-- Read + doc every kept target, each under its own project's profile,
+-- short-circuiting on the first read failure.
 collectModuleDocs : String ->
   String ->
   String ->
@@ -2620,6 +2620,7 @@ collectModuleDocs rsrc csrc stdlibDir xs0 = go xs0
       match docParseError target tsrc
         Some msg => Err msg
         None =>
+          carryTargetProfile None stdlibDir target
           let roots = targetSearchRoots stdlibDir target
           let md = computeModuleDoc rsrc csrc tsrc target roots
           map (md :: _) (go rest)

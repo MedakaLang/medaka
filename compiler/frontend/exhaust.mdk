@@ -58,7 +58,7 @@ import frontend.ast.{
   lookupTab,
   guardMissName,
 }
-import list.{drop, findMap, last, replicate, take}
+import list.{drop, findMap, indexed, last, replicate, take, updateAt}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -648,7 +648,6 @@ usefulHead oracle _ pmat (PCon c _ args) restQ =
   useful oracle None (specializeCon c (listLen args) pmat) (args ++ restQ)
 usefulHead oracle _ pmat (PLit l) restQ =
   useful oracle None (specializeLit l pmat) restQ
-    || useful oracle None (defaultMatrix pmat) restQ
 usefulHead oracle col0 pmat (POr alts) restQ =
   anyList (a => useful oracle col0 pmat (a :: restQ)) alts
 usefulHead oracle col0 pmat _ restQ = usefulWild oracle col0 pmat restQ
@@ -761,6 +760,52 @@ patUnreachable : Oracle -> Option TabKey -> List (List Pat) -> Pat -> Bool
 patUnreachable _ _ _ (PVar _ _ _) = False
 patUnreachable oracle col0 precMatrix qpat =
   not (useful oracle col0 precMatrix [qpat])
+
+-- An alternative of an or-pattern no value reaches: its position, counted from 1, and
+-- whether the or-pattern stands inside a larger pattern.
+public export data DeadAlt = DeadAlt Bool Int deriving (Eq, Debug)
+
+-- The alternatives of the reachable arm [qpat] that the rows of [precMatrix], or (in
+-- an unguarded arm only) the alternatives before them in the same or-pattern, already
+-- cover.  A guarded arm re-tries later alternatives when the guard fails, so an
+-- earlier alternative never covers a later one there.
+export
+unreachableAlts : Oracle ->
+  Option TabKey ->
+  List (List Pat) ->
+  Bool ->
+  Pat ->
+  List DeadAlt
+unreachableAlts oracle col0 precMatrix unguarded qpat
+  | oracle.scanOr = flatMap deadAt (orSites qpat)
+  | otherwise = []
+  where
+    deadAt (OrSite nested place alts) =
+      map (DeadAlt nested) (deadFrom place 1 precMatrix alts)
+    deadFrom _ _ _ [] = []
+    deadFrom place k covered (a :: rest) =
+      let q = place a
+      let covered2 = if unguarded then [q] :: covered else covered
+      let later = deadFrom place (k + 1) covered2 rest
+      if patUnreachable oracle col0 covered q then k :: later else later
+
+-- One or-pattern of an arm: whether it stands inside a larger pattern, the arm's
+-- pattern with a given pattern in its place, and its alternatives.
+data OrSite = OrSite Bool (Pat -> Pat) (List Pat)
+
+orSites : Pat -> List OrSite
+orSites (POr alts) =
+  OrSite False identity alts :: flatMap (nestedSites identity) alts
+orSites (PCon c org args) =
+  flatMap
+    ((i, arg) => nestedSites (q => PCon c org (updateAt i q args)) arg)
+    (indexed args)
+orSites (PVar _ _ _ | PWild | PLit _ | PCons _ _ | PTuple _ | PList _ | PAs _ _ _ _ | PRng _ _ _ | PRec _ _ _ _ | PAnn _ _) =
+  []
+
+nestedSites : (Pat -> Pat) -> Pat -> List OrSite
+nestedSites outer p =
+  map ((OrSite _ place alts) => OrSite True (place >> outer) alts) (orSites p)
 
 -- Does the (RAW, pre-desugar) pattern contain a range anywhere?  `desugarPat`
 -- keeps a `PRng` as a head that matches no constructor and no literal, so for

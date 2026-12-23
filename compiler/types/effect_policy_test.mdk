@@ -2,7 +2,7 @@
 -- refusal beside the control that differs in one position.
 import test.{Expectation, expectAll, expectEqual}
 import frontend.ast.{EffParamTy(..)}
-import types.effect_authority.{Authority(..), Authvar(..)}
+import types.effect_authority.{Authority(..), Authvar(..), plainBinder}
 import types.effect_domain.{Param(..)}
 import types.effect_policy.{
   PolicyVerdict(..), policyRefusals, viaChain, CallGraph, EffectTable
@@ -71,7 +71,7 @@ unresolvedNet : Atom
 unresolvedNet =
   Atom
     (atomOfLabelLabel "Net")
-    (AVar (Ref (AUnbound 1 0 (PPrefix None) False (Some "k"))))
+    (AVar (Ref (AUnbound 1 0 (PPrefix None) False (Some (plainBinder "k")))))
 
 atomOfLabelLabel : String -> EffLabel
 atomOfLabelLabel l = match atomOfLabel noDomains l
