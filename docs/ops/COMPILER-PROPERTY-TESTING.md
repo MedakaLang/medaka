@@ -206,7 +206,7 @@ verdicts and every transformation over the enumerated domains.
 | HM-CORE §4 lambda versus let (#2555) | prop `a lambda-bound variable is monomorphic and its let-bound twin is polymorphic` | A lambda parameter is a monotype; the let twin is a scheme |
 | HM-CORE §5 group monomorphism (#2555) | prop `a binding group is monomorphic inside the group and generalized after it` | `letrec`: members are monotypes inside the group, generalized at its exit |
 | HM-CORE §5 polymorphic recursion (#2555) | prop `a signature admits polymorphic recursion` | Unsigned recursion at `C[α]` is an occurs failure in the model; a signed member is instantiated afresh (Mycroft) |
-| HM-CORE §5 signatures and dependency (#2555) | pin #3955 (eval and native) on prop `every member of a group with a signed member generalizes at its principal type` | Haskell 2010 §4.5.2: a reference to a signed member adds no dependency, so the unsigned member keeps its principal type. HM-CORE §5 has not decided this boundary |
+| HM-CORE §5 signatures and dependency (#2555) | prop `every member of a group with a signed member generalizes at its principal type` | Haskell 2010 §4.5.2: a reference to a signed member adds no dependency, so the unsigned member keeps its principal type |
 
 The HM-core rows live in
 [hm_core_property_test.mdk](../../compiler/types/hm_core_property_test.mdk).

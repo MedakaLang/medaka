@@ -31,9 +31,10 @@ import types.tc_types.{
   LiveGoal(..), MethodPredicateSlot(..), MethodSchemeRow(..),
   ModuleBindings(..), ModuleCtx(..), ModuleMarking(..), ModuleSeed(..),
   NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..), Obligation(..),
-  ObligationSite(..), PendingBinder(..), PendingEntry(..), RecDictApp(..),
-  RecordInfo(..), ScopedMember(..), ScopedScheme(..), SiteCell(..), SiteCtx(..),
-  SiteKind(..), StampCtx(..), StampStep(..), TcEnv(..), siteFor
+  ObligationSite(..), PendingBinder(..), PendingEntry(..), Predicate(..),
+  RecDictApp(..), RecordInfo(..), ScopedMember(..), ScopedScheme(..),
+  SiteCell(..), SiteCtx(..), SiteKind(..), StampCtx(..), StampStep(..),
+  TcEnv(..), UObligation(..), siteFor
 }
 import types.evidence_complete.{
   EvidenceRow(..), Inner(..), innerNone, innerOr, rowHoleWith
@@ -46,23 +47,27 @@ import support.ordmap.{
 import types.evidence.{ScopeId(..)}
 import types.publish.{TcDiag(..), tcLoc}
 import types.tc_diag.{recordTypeError}
-import types.tc_mono.{monoUnboundIds, resultAfterArrows}
-import support.util.{anyList, dedupBy, filterList, isEmptyL, lenKey, reverseL}
+import types.tc_env.{ieUniverse}
+import types.tc_mono.{monoUnboundIds, monoVectorClosed, resultAfterArrows}
+import support.util.{
+  anyList, dedupBy, filterList, isEmptyL, isNonEmptyL, lenKey, reverseL
+}
 import types.tc_occurrence.{evIdModule}
 import types.tc_solve.{
   arithEntry, currentModuleMarks, dictAppEntry, goalKindTag, goalMonos,
   goalsOfKindIn, goalsSince, methodDictEntry, recDictAppEntry,
-  refileDeterminedRows, returnPosMethodNames, siteEntry
+  refileDeterminedRows, returnPosMethodNames, siteEntry, uOblArgs
 }
 import types.tc_state.{
   blankModuleCtx, enterStampCtx, moduleCtxFrom, moduleWindow, wMark, wWindow
 }
 import types.tc_solve_check.{
-  defaultLiveNumRoots, judgeWrittenGoal, undeterminedVectorVerdict
+  checkCallObligationsU, defaultLiveNumRoots, judgeWrittenGoal,
+  undeterminedVectorVerdict
 }
 import types.tc_shadow.{checkAdmittedOccObls}
 import types.tc_groups.{nestedRequireGoals}
-import types.tc_diag_text.{locGoalKey, locKey}
+import types.tc_diag_text.{ambiguousImplMsg, locGoalKey, locKey}
 import list.{sortOn}
 import types.tc_elab.{
   realizeRecDictApps, resolveAdmittedSite, resolveArgStamps, resolveArithSite,
@@ -188,7 +193,8 @@ setNumlitFloatsGo ((var, fref, n, dref) :: rest) =
 -- The verdict on the goals boundaries held for live roots, at the drain, after the
 -- live `Num` roots are defaulted: every module has closed, so nothing is left to
 -- ground them, and each is judged as its boundary would have judged it had it owned
--- the live variables (DICT-SEMANTICS §6.2 T4, R-SC3), in its own module's context.
+-- the live variables (DICT-SEMANTICS §6.2 T4, R-SC3), in its own module's context
+-- (`judgeHeldGoal`).
 -- A binding gets one verdict: the first of its goals that draws one.
 judgeLiveGoals : ModuleCtx -> List StampCtx -> List DrainFinding
 judgeLiveGoals saved ctxs =
@@ -224,10 +230,32 @@ judgeLiveGoal saved byModule (found, judged) lg =
 judgeHeldGoal : ModuleCtx -> LiveGoal -> Unit
 judgeHeldGoal stamp lg = match lg.lgVerdict
   HeldUndetermined rigidIds window =>
-    each
-      (undeterminedVectorVerdict stamp rigidIds omEmpty window)
-      (lg.lgGoal :: nestedRequireGoals stamp rigidIds omEmpty [lg.lgGoal])
+    if monoVectorClosed (uOblArgs stamp.mcGraph lg.lgGoal) then
+      judgeGroundedGoal stamp lg.lgGoal
+    else
+      each
+        (undeterminedVectorVerdict stamp rigidIds omEmpty window)
+        (lg.lgGoal :: nestedRequireGoals stamp rigidIds omEmpty [lg.lgGoal])
   HeldWritten ctx => judgeWrittenGoal stamp ctx lg.lgGoal
+
+-- A held goal that a later module closed.  Its evidence comes from its own module's
+-- instances, whatever the later one declares (DICT-SEMANTICS §8 I5): where the
+-- obligation check over those rejects it, its module left it undetermined (§6.2 T5).
+judgeGroundedGoal : ModuleCtx -> UObligation -> Unit
+judgeGroundedGoal stamp o =
+  let univ = ieUniverse stamp.mcCells.bodyImplEnvRef.value
+  let rejected =
+    captureTypeErrors stamp (_ => checkCallObligationsU stamp False univ [o])
+  if isNonEmptyL rejected then
+    recordTypeError
+      stamp
+      (TcDiag
+        TAmbiguousInstance
+        1
+        o.loc
+        (ambiguousImplMsg o.pred.iface.irName)
+        None
+        None)
 
 -- [lo, hi) less the ranges a scoped drain judged, as sub-ranges in order.
 unjudgedRanges : Int -> Int -> List (Int, Int) -> List (Int, Int)

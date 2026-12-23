@@ -1,0 +1,11 @@
+-- `e` is an application, so it does not generalize, and its argument type belongs to
+-- no group (§6.2 T2).  With every group of the module closed, `Conv ?a ?b` still has
+-- one unifying instance, whose commit leaves the `Num ?a` of `double` satisfiable, so
+-- it is determined (§3, §6.2 T4): `e : Float -> String`.  Hand-derived: `x`.
+interface Conv a b where
+  conv : a -> b
+impl Conv Float String where
+  conv _ = "x"
+double n = n + n
+e = double >> conv
+main = println (e 1.5)

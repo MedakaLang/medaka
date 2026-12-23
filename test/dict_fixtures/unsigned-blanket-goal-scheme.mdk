@@ -1,0 +1,19 @@
+-- §6.1.3 R-STABLE: `g`'s goal `Sub a Int` also unifies with `impl Sub Bool Int`, so
+-- the unsigned `g` keeps it in its scheme and each use selects at its own type.  The
+-- signed `h` holds `x` rigid, so it commits to the blanket instance where it stands.
+-- Hand-derived: `bool-int`, `sub`, `sub`.
+interface Sub a b where
+  sub : a -> b -> String
+impl Sub a b where
+  sub _ _ = "sub"
+impl Sub Bool Int where
+  sub _ _ = "bool-int"
+useSub : Sub a b => a -> b -> String
+useSub x y = sub x y
+g v = useSub v (1 : Int)
+h : x -> String
+h v = useSub v (1 : Int)
+main =
+  println (g True)
+  println (g "s")
+  println (h True)

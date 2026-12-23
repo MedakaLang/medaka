@@ -1,5 +1,5 @@
 # META
-source_lines=823
+source_lines=851
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_stamp: the graph-end stamp queue: enqueue a module's stamping context, drain it after the
@@ -35,9 +35,10 @@ import types.tc_types.{
   LiveGoal(..), MethodPredicateSlot(..), MethodSchemeRow(..),
   ModuleBindings(..), ModuleCtx(..), ModuleMarking(..), ModuleSeed(..),
   NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..), Obligation(..),
-  ObligationSite(..), PendingBinder(..), PendingEntry(..), RecDictApp(..),
-  RecordInfo(..), ScopedMember(..), ScopedScheme(..), SiteCell(..), SiteCtx(..),
-  SiteKind(..), StampCtx(..), StampStep(..), TcEnv(..), siteFor
+  ObligationSite(..), PendingBinder(..), PendingEntry(..), Predicate(..),
+  RecDictApp(..), RecordInfo(..), ScopedMember(..), ScopedScheme(..),
+  SiteCell(..), SiteCtx(..), SiteKind(..), StampCtx(..), StampStep(..),
+  TcEnv(..), UObligation(..), siteFor
 }
 import types.evidence_complete.{
   EvidenceRow(..), Inner(..), innerNone, innerOr, rowHoleWith
@@ -50,23 +51,27 @@ import support.ordmap.{
 import types.evidence.{ScopeId(..)}
 import types.publish.{TcDiag(..), tcLoc}
 import types.tc_diag.{recordTypeError}
-import types.tc_mono.{monoUnboundIds, resultAfterArrows}
-import support.util.{anyList, dedupBy, filterList, isEmptyL, lenKey, reverseL}
+import types.tc_env.{ieUniverse}
+import types.tc_mono.{monoUnboundIds, monoVectorClosed, resultAfterArrows}
+import support.util.{
+  anyList, dedupBy, filterList, isEmptyL, isNonEmptyL, lenKey, reverseL
+}
 import types.tc_occurrence.{evIdModule}
 import types.tc_solve.{
   arithEntry, currentModuleMarks, dictAppEntry, goalKindTag, goalMonos,
   goalsOfKindIn, goalsSince, methodDictEntry, recDictAppEntry,
-  refileDeterminedRows, returnPosMethodNames, siteEntry
+  refileDeterminedRows, returnPosMethodNames, siteEntry, uOblArgs
 }
 import types.tc_state.{
   blankModuleCtx, enterStampCtx, moduleCtxFrom, moduleWindow, wMark, wWindow
 }
 import types.tc_solve_check.{
-  defaultLiveNumRoots, judgeWrittenGoal, undeterminedVectorVerdict
+  checkCallObligationsU, defaultLiveNumRoots, judgeWrittenGoal,
+  undeterminedVectorVerdict
 }
 import types.tc_shadow.{checkAdmittedOccObls}
 import types.tc_groups.{nestedRequireGoals}
-import types.tc_diag_text.{locGoalKey, locKey}
+import types.tc_diag_text.{ambiguousImplMsg, locGoalKey, locKey}
 import list.{sortOn}
 import types.tc_elab.{
   realizeRecDictApps, resolveAdmittedSite, resolveArgStamps, resolveArithSite,
@@ -192,7 +197,8 @@ setNumlitFloatsGo ((var, fref, n, dref) :: rest) =
 -- The verdict on the goals boundaries held for live roots, at the drain, after the
 -- live `Num` roots are defaulted: every module has closed, so nothing is left to
 -- ground them, and each is judged as its boundary would have judged it had it owned
--- the live variables (DICT-SEMANTICS §6.2 T4, R-SC3), in its own module's context.
+-- the live variables (DICT-SEMANTICS §6.2 T4, R-SC3), in its own module's context
+-- (`judgeHeldGoal`).
 -- A binding gets one verdict: the first of its goals that draws one.
 judgeLiveGoals : ModuleCtx -> List StampCtx -> List DrainFinding
 judgeLiveGoals saved ctxs =
@@ -228,10 +234,32 @@ judgeLiveGoal saved byModule (found, judged) lg =
 judgeHeldGoal : ModuleCtx -> LiveGoal -> Unit
 judgeHeldGoal stamp lg = match lg.lgVerdict
   HeldUndetermined rigidIds window =>
-    each
-      (undeterminedVectorVerdict stamp rigidIds omEmpty window)
-      (lg.lgGoal :: nestedRequireGoals stamp rigidIds omEmpty [lg.lgGoal])
+    if monoVectorClosed (uOblArgs stamp.mcGraph lg.lgGoal) then
+      judgeGroundedGoal stamp lg.lgGoal
+    else
+      each
+        (undeterminedVectorVerdict stamp rigidIds omEmpty window)
+        (lg.lgGoal :: nestedRequireGoals stamp rigidIds omEmpty [lg.lgGoal])
   HeldWritten ctx => judgeWrittenGoal stamp ctx lg.lgGoal
+
+-- A held goal that a later module closed.  Its evidence comes from its own module's
+-- instances, whatever the later one declares (DICT-SEMANTICS §8 I5): where the
+-- obligation check over those rejects it, its module left it undetermined (§6.2 T5).
+judgeGroundedGoal : ModuleCtx -> UObligation -> Unit
+judgeGroundedGoal stamp o =
+  let univ = ieUniverse stamp.mcCells.bodyImplEnvRef.value
+  let rejected =
+    captureTypeErrors stamp (_ => checkCallObligationsU stamp False univ [o])
+  if isNonEmptyL rejected then
+    recordTypeError
+      stamp
+      (TcDiag
+        TAmbiguousInstance
+        1
+        o.loc
+        (ambiguousImplMsg o.pred.iface.irName)
+        None
+        None)
 
 -- [lo, hi) less the ranges a scoped drain judged, as sub-ranges in order.
 unjudgedRanges : Int -> Int -> List (Int, Int) -> List (Int, Int)
@@ -831,7 +859,7 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "ConPayload" true) (mem "Decl" true) (mem "EvEntry" true) (mem "EvId" true) (mem "EvVal" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FunClause" true) (mem "Ident" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Route" true) (mem "Super" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "EvTable" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "addBinderRows" false) (mem "binderOrdinal" false) (mem "runtimeTypeOf" false))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "BuiltinClasses" true) (mem "CeRow" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "DeclEnvModule" true) (mem "DrainFinding" true) (mem "EnvBinding" true) (mem "EvCell" true) (mem "EvDest" true) (mem "GoalKind" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "HeldVerdict" true) (mem "ImplEnv" true) (mem "LiveGoal" true) (mem "MethodPredicateSlot" true) (mem "MethodSchemeRow" true) (mem "ModuleBindings" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "ModuleSeed" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true) (mem "Obligation" true) (mem "ObligationSite" true) (mem "PendingBinder" true) (mem "PendingEntry" true) (mem "RecDictApp" true) (mem "RecordInfo" true) (mem "ScopedMember" true) (mem "ScopedScheme" true) (mem "SiteCell" true) (mem "SiteCtx" true) (mem "SiteKind" true) (mem "StampCtx" true) (mem "StampStep" true) (mem "TcEnv" true) (mem "siteFor" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "BuiltinClasses" true) (mem "CeRow" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "DeclEnvModule" true) (mem "DrainFinding" true) (mem "EnvBinding" true) (mem "EvCell" true) (mem "EvDest" true) (mem "GoalKind" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "HeldVerdict" true) (mem "ImplEnv" true) (mem "LiveGoal" true) (mem "MethodPredicateSlot" true) (mem "MethodSchemeRow" true) (mem "ModuleBindings" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "ModuleSeed" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true) (mem "Obligation" true) (mem "ObligationSite" true) (mem "PendingBinder" true) (mem "PendingEntry" true) (mem "Predicate" true) (mem "RecDictApp" true) (mem "RecordInfo" true) (mem "ScopedMember" true) (mem "ScopedScheme" true) (mem "SiteCell" true) (mem "SiteCtx" true) (mem "SiteKind" true) (mem "StampCtx" true) (mem "StampStep" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "siteFor" false))))
 (DUse false (UseGroup ("types" "evidence_complete") ((mem "EvidenceRow" true) (mem "Inner" true) (mem "innerNone" false) (mem "innerOr" false) (mem "rowHoleWith" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "normalize" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
@@ -840,15 +868,16 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "tcLoc" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "recordTypeError" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "monoUnboundIds" false) (mem "resultAfterArrows" false))))
-(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "lenKey" false) (mem "reverseL" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "ieUniverse" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "monoUnboundIds" false) (mem "monoVectorClosed" false) (mem "resultAfterArrows" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "lenKey" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "evIdModule" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "arithEntry" false) (mem "currentModuleMarks" false) (mem "dictAppEntry" false) (mem "goalKindTag" false) (mem "goalMonos" false) (mem "goalsOfKindIn" false) (mem "goalsSince" false) (mem "methodDictEntry" false) (mem "recDictAppEntry" false) (mem "refileDeterminedRows" false) (mem "returnPosMethodNames" false) (mem "siteEntry" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "arithEntry" false) (mem "currentModuleMarks" false) (mem "dictAppEntry" false) (mem "goalKindTag" false) (mem "goalMonos" false) (mem "goalsOfKindIn" false) (mem "goalsSince" false) (mem "methodDictEntry" false) (mem "recDictAppEntry" false) (mem "refileDeterminedRows" false) (mem "returnPosMethodNames" false) (mem "siteEntry" false) (mem "uOblArgs" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "blankModuleCtx" false) (mem "enterStampCtx" false) (mem "moduleCtxFrom" false) (mem "moduleWindow" false) (mem "wMark" false) (mem "wWindow" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "defaultLiveNumRoots" false) (mem "judgeWrittenGoal" false) (mem "undeterminedVectorVerdict" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false) (mem "defaultLiveNumRoots" false) (mem "judgeWrittenGoal" false) (mem "undeterminedVectorVerdict" false))))
 (DUse false (UseGroup ("types" "tc_shadow") ((mem "checkAdmittedOccObls" false))))
 (DUse false (UseGroup ("types" "tc_groups") ((mem "nestedRequireGoals" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "locGoalKey" false) (mem "locKey" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambiguousImplMsg" false) (mem "locGoalKey" false) (mem "locKey" false))))
 (DUse false (UseGroup ("list") ((mem "sortOn" false))))
 (DUse false (UseGroup ("types" "tc_elab") ((mem "realizeRecDictApps" false) (mem "resolveAdmittedSite" false) (mem "resolveArgStamps" false) (mem "resolveArithSite" false) (mem "resolveDictApps" false) (mem "resolveExactReturnSite" false) (mem "resolveMethodDicts" false) (mem "resolveNumLitSite" false) (mem "resolveOpSite" false) (mem "resolvePredicateOpSite" false) (mem "resolveSite" false))))
 (DUse false (UseAlias ("map") "IdMap"))
@@ -871,7 +900,9 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DTypeSig false "judgeLiveGoal" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "StampCtx")) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyCon "LiveGoal") (TyTuple (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))))
 (DFunDef false "judgeLiveGoal" ((PVar "saved") (PVar "byModule") (PTuple (PVar "found") (PVar "judged")) (PVar "lg")) (EBlock (DoLet false false (PVar "binding") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "lg") "lgModule"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "lg") "lgBinding")))) (ELit (LString "")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "omHasKey") (EVar "binding")) (EVar "judged")) (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "lg") "lgModule")) (EVar "byModule"))) (arm (PTuple (PCon "False") (PCon "Some" (PVar "ctx"))) () (EBlock (DoLet false false (PVar "stamp") (EApp (EApp (EVar "enterStampCtx") (EVar "saved")) (EVar "ctx"))) (DoExpr (EMatch (EApp (EApp (EVar "captureTypeErrors") (EVar "stamp")) (ELam (PWild) (EApp (EApp (EVar "judgeHeldGoal") (EVar "stamp")) (EVar "lg")))) (arm (PList) () (ETuple (EVar "found") (EVar "judged"))) (arm (PVar "diags") () (ETuple (EBinOp "++" (EApp (EVar "reverseL") (EApp (EApp (EVar "map") (EApp (EApp (EVar "verdictFinding") (EFieldAccess (EVar "lg") "lgModule")) (EVar "True"))) (EVar "diags"))) (EVar "found")) (EApp (EApp (EApp (EVar "omInsert") (EVar "binding")) (ELit LUnit)) (EVar "judged")))))))) (arm PWild () (ETuple (EVar "found") (EVar "judged")))))))
 (DTypeSig false "judgeHeldGoal" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "LiveGoal") (TyCon "Unit"))))
-(DFunDef false "judgeHeldGoal" ((PVar "stamp") (PVar "lg")) (EMatch (EFieldAccess (EVar "lg") "lgVerdict") (arm (PCon "HeldUndetermined" (PVar "rigidIds") (PVar "window")) () (EApp (EApp (EVar "each") (EApp (EApp (EApp (EApp (EVar "undeterminedVectorVerdict") (EVar "stamp")) (EVar "rigidIds")) (EVar "omEmpty")) (EVar "window"))) (EBinOp "::" (EFieldAccess (EVar "lg") "lgGoal") (EApp (EApp (EApp (EApp (EVar "nestedRequireGoals") (EVar "stamp")) (EVar "rigidIds")) (EVar "omEmpty")) (EListLit (EFieldAccess (EVar "lg") "lgGoal")))))) (arm (PCon "HeldWritten" (PVar "ctx")) () (EApp (EApp (EApp (EVar "judgeWrittenGoal") (EVar "stamp")) (EVar "ctx")) (EFieldAccess (EVar "lg") "lgGoal")))))
+(DFunDef false "judgeHeldGoal" ((PVar "stamp") (PVar "lg")) (EMatch (EFieldAccess (EVar "lg") "lgVerdict") (arm (PCon "HeldUndetermined" (PVar "rigidIds") (PVar "window")) () (EIf (EApp (EVar "monoVectorClosed") (EApp (EApp (EVar "uOblArgs") (EFieldAccess (EVar "stamp") "mcGraph")) (EFieldAccess (EVar "lg") "lgGoal"))) (EApp (EApp (EVar "judgeGroundedGoal") (EVar "stamp")) (EFieldAccess (EVar "lg") "lgGoal")) (EApp (EApp (EVar "each") (EApp (EApp (EApp (EApp (EVar "undeterminedVectorVerdict") (EVar "stamp")) (EVar "rigidIds")) (EVar "omEmpty")) (EVar "window"))) (EBinOp "::" (EFieldAccess (EVar "lg") "lgGoal") (EApp (EApp (EApp (EApp (EVar "nestedRequireGoals") (EVar "stamp")) (EVar "rigidIds")) (EVar "omEmpty")) (EListLit (EFieldAccess (EVar "lg") "lgGoal"))))))) (arm (PCon "HeldWritten" (PVar "ctx")) () (EApp (EApp (EApp (EVar "judgeWrittenGoal") (EVar "stamp")) (EVar "ctx")) (EFieldAccess (EVar "lg") "lgGoal")))))
+(DTypeSig false "judgeGroundedGoal" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "UObligation") (TyCon "Unit"))))
+(DFunDef false "judgeGroundedGoal" ((PVar "stamp") (PVar "o")) (EBlock (DoLet false false (PVar "univ") (EApp (EVar "ieUniverse") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "stamp") "mcCells") "bodyImplEnvRef") "value"))) (DoLet false false (PVar "rejected") (EApp (EApp (EVar "captureTypeErrors") (EVar "stamp")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "checkCallObligationsU") (EVar "stamp")) (EVar "False")) (EVar "univ")) (EListLit (EVar "o")))))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EVar "rejected")) (EApp (EApp (EVar "recordTypeError") (EVar "stamp")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "TAmbiguousInstance")) (ELit (LInt 1))) (EFieldAccess (EVar "o") "loc")) (EApp (EVar "ambiguousImplMsg") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "o") "pred") "iface") "irName"))) (EVar "None")) (EVar "None"))) (ELit LUnit)))))
 (DTypeSig false "unjudgedRanges" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))))
 (DFunDef false "unjudgedRanges" ((PVar "lo") (PVar "hi") (PVar "skips")) (EApp (EApp (EApp (EVar "cutRanges") (EVar "lo")) (EVar "hi")) (EApp (EApp (EVar "sortOn") (EVar "fst")) (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "a") (PVar "b"))) (EBinOp "&&" (EBinOp ">" (EVar "b") (EVar "lo")) (EBinOp "<" (EVar "a") (EVar "hi"))))) (EVar "skips")))))
 (DTypeSig false "cutRanges" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))))
@@ -998,7 +1029,7 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "ConPayload" true) (mem "Decl" true) (mem "EvEntry" true) (mem "EvId" true) (mem "EvVal" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FunClause" true) (mem "Ident" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Route" true) (mem "Super" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "EvTable" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "addBinderRows" false) (mem "binderOrdinal" false) (mem "runtimeTypeOf" false))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "BuiltinClasses" true) (mem "CeRow" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "DeclEnvModule" true) (mem "DrainFinding" true) (mem "EnvBinding" true) (mem "EvCell" true) (mem "EvDest" true) (mem "GoalKind" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "HeldVerdict" true) (mem "ImplEnv" true) (mem "LiveGoal" true) (mem "MethodPredicateSlot" true) (mem "MethodSchemeRow" true) (mem "ModuleBindings" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "ModuleSeed" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true) (mem "Obligation" true) (mem "ObligationSite" true) (mem "PendingBinder" true) (mem "PendingEntry" true) (mem "RecDictApp" true) (mem "RecordInfo" true) (mem "ScopedMember" true) (mem "ScopedScheme" true) (mem "SiteCell" true) (mem "SiteCtx" true) (mem "SiteKind" true) (mem "StampCtx" true) (mem "StampStep" true) (mem "TcEnv" true) (mem "siteFor" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "BuiltinClasses" true) (mem "CeRow" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "DeclEnvModule" true) (mem "DrainFinding" true) (mem "EnvBinding" true) (mem "EvCell" true) (mem "EvDest" true) (mem "GoalKind" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "HeldVerdict" true) (mem "ImplEnv" true) (mem "LiveGoal" true) (mem "MethodPredicateSlot" true) (mem "MethodSchemeRow" true) (mem "ModuleBindings" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "ModuleSeed" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true) (mem "Obligation" true) (mem "ObligationSite" true) (mem "PendingBinder" true) (mem "PendingEntry" true) (mem "Predicate" true) (mem "RecDictApp" true) (mem "RecordInfo" true) (mem "ScopedMember" true) (mem "ScopedScheme" true) (mem "SiteCell" true) (mem "SiteCtx" true) (mem "SiteKind" true) (mem "StampCtx" true) (mem "StampStep" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "siteFor" false))))
 (DUse false (UseGroup ("types" "evidence_complete") ((mem "EvidenceRow" true) (mem "Inner" true) (mem "innerNone" false) (mem "innerOr" false) (mem "rowHoleWith" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "normalize" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
@@ -1007,15 +1038,16 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "tcLoc" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "recordTypeError" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "monoUnboundIds" false) (mem "resultAfterArrows" false))))
-(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "lenKey" false) (mem "reverseL" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "ieUniverse" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "monoUnboundIds" false) (mem "monoVectorClosed" false) (mem "resultAfterArrows" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "lenKey" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "evIdModule" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "arithEntry" false) (mem "currentModuleMarks" false) (mem "dictAppEntry" false) (mem "goalKindTag" false) (mem "goalMonos" false) (mem "goalsOfKindIn" false) (mem "goalsSince" false) (mem "methodDictEntry" false) (mem "recDictAppEntry" false) (mem "refileDeterminedRows" false) (mem "returnPosMethodNames" false) (mem "siteEntry" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "arithEntry" false) (mem "currentModuleMarks" false) (mem "dictAppEntry" false) (mem "goalKindTag" false) (mem "goalMonos" false) (mem "goalsOfKindIn" false) (mem "goalsSince" false) (mem "methodDictEntry" false) (mem "recDictAppEntry" false) (mem "refileDeterminedRows" false) (mem "returnPosMethodNames" false) (mem "siteEntry" false) (mem "uOblArgs" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "blankModuleCtx" false) (mem "enterStampCtx" false) (mem "moduleCtxFrom" false) (mem "moduleWindow" false) (mem "wMark" false) (mem "wWindow" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "defaultLiveNumRoots" false) (mem "judgeWrittenGoal" false) (mem "undeterminedVectorVerdict" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false) (mem "defaultLiveNumRoots" false) (mem "judgeWrittenGoal" false) (mem "undeterminedVectorVerdict" false))))
 (DUse false (UseGroup ("types" "tc_shadow") ((mem "checkAdmittedOccObls" false))))
 (DUse false (UseGroup ("types" "tc_groups") ((mem "nestedRequireGoals" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "locGoalKey" false) (mem "locKey" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambiguousImplMsg" false) (mem "locGoalKey" false) (mem "locKey" false))))
 (DUse false (UseGroup ("list") ((mem "sortOn" false))))
 (DUse false (UseGroup ("types" "tc_elab") ((mem "realizeRecDictApps" false) (mem "resolveAdmittedSite" false) (mem "resolveArgStamps" false) (mem "resolveArithSite" false) (mem "resolveDictApps" false) (mem "resolveExactReturnSite" false) (mem "resolveMethodDicts" false) (mem "resolveNumLitSite" false) (mem "resolveOpSite" false) (mem "resolvePredicateOpSite" false) (mem "resolveSite" false))))
 (DUse false (UseAlias ("map") "IdMap"))
@@ -1038,7 +1070,9 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DTypeSig false "judgeLiveGoal" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "StampCtx")) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyCon "LiveGoal") (TyTuple (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))))
 (DFunDef false "judgeLiveGoal" ((PVar "saved") (PVar "byModule") (PTuple (PVar "found") (PVar "judged")) (PVar "lg")) (EBlock (DoLet false false (PVar "binding") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "lg") "lgModule"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "lg") "lgBinding")))) (ELit (LString "")))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "omHasKey") (EVar "binding")) (EVar "judged")) (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "lg") "lgModule")) (EVar "byModule"))) (arm (PTuple (PCon "False") (PCon "Some" (PVar "ctx"))) () (EBlock (DoLet false false (PVar "stamp") (EApp (EApp (EVar "enterStampCtx") (EVar "saved")) (EVar "ctx"))) (DoExpr (EMatch (EApp (EApp (EVar "captureTypeErrors") (EVar "stamp")) (ELam (PWild) (EApp (EApp (EVar "judgeHeldGoal") (EVar "stamp")) (EVar "lg")))) (arm (PList) () (ETuple (EVar "found") (EVar "judged"))) (arm (PVar "diags") () (ETuple (EBinOp "++" (EApp (EVar "reverseL") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "verdictFinding") (EFieldAccess (EVar "lg") "lgModule")) (EVar "True"))) (EVar "diags"))) (EVar "found")) (EApp (EApp (EApp (EVar "omInsert") (EVar "binding")) (ELit LUnit)) (EVar "judged")))))))) (arm PWild () (ETuple (EVar "found") (EVar "judged")))))))
 (DTypeSig false "judgeHeldGoal" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "LiveGoal") (TyCon "Unit"))))
-(DFunDef false "judgeHeldGoal" ((PVar "stamp") (PVar "lg")) (EMatch (EFieldAccess (EVar "lg") "lgVerdict") (arm (PCon "HeldUndetermined" (PVar "rigidIds") (PVar "window")) () (EApp (EApp (EDictApp "each") (EApp (EApp (EApp (EApp (EVar "undeterminedVectorVerdict") (EVar "stamp")) (EVar "rigidIds")) (EVar "omEmpty")) (EVar "window"))) (EBinOp "::" (EFieldAccess (EVar "lg") "lgGoal") (EApp (EApp (EApp (EApp (EVar "nestedRequireGoals") (EVar "stamp")) (EVar "rigidIds")) (EVar "omEmpty")) (EListLit (EFieldAccess (EVar "lg") "lgGoal")))))) (arm (PCon "HeldWritten" (PVar "ctx")) () (EApp (EApp (EApp (EVar "judgeWrittenGoal") (EVar "stamp")) (EVar "ctx")) (EFieldAccess (EVar "lg") "lgGoal")))))
+(DFunDef false "judgeHeldGoal" ((PVar "stamp") (PVar "lg")) (EMatch (EFieldAccess (EVar "lg") "lgVerdict") (arm (PCon "HeldUndetermined" (PVar "rigidIds") (PVar "window")) () (EIf (EApp (EVar "monoVectorClosed") (EApp (EApp (EVar "uOblArgs") (EFieldAccess (EVar "stamp") "mcGraph")) (EFieldAccess (EVar "lg") "lgGoal"))) (EApp (EApp (EVar "judgeGroundedGoal") (EVar "stamp")) (EFieldAccess (EVar "lg") "lgGoal")) (EApp (EApp (EDictApp "each") (EApp (EApp (EApp (EApp (EVar "undeterminedVectorVerdict") (EVar "stamp")) (EVar "rigidIds")) (EVar "omEmpty")) (EVar "window"))) (EBinOp "::" (EFieldAccess (EVar "lg") "lgGoal") (EApp (EApp (EApp (EApp (EVar "nestedRequireGoals") (EVar "stamp")) (EVar "rigidIds")) (EVar "omEmpty")) (EListLit (EFieldAccess (EVar "lg") "lgGoal"))))))) (arm (PCon "HeldWritten" (PVar "ctx")) () (EApp (EApp (EApp (EVar "judgeWrittenGoal") (EVar "stamp")) (EVar "ctx")) (EFieldAccess (EVar "lg") "lgGoal")))))
+(DTypeSig false "judgeGroundedGoal" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "UObligation") (TyCon "Unit"))))
+(DFunDef false "judgeGroundedGoal" ((PVar "stamp") (PVar "o")) (EBlock (DoLet false false (PVar "univ") (EApp (EVar "ieUniverse") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "stamp") "mcCells") "bodyImplEnvRef") "value"))) (DoLet false false (PVar "rejected") (EApp (EApp (EVar "captureTypeErrors") (EVar "stamp")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "checkCallObligationsU") (EVar "stamp")) (EVar "False")) (EVar "univ")) (EListLit (EVar "o")))))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EVar "rejected")) (EApp (EApp (EVar "recordTypeError") (EVar "stamp")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "TAmbiguousInstance")) (ELit (LInt 1))) (EFieldAccess (EVar "o") "loc")) (EApp (EVar "ambiguousImplMsg") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "o") "pred") "iface") "irName"))) (EVar "None")) (EVar "None"))) (ELit LUnit)))))
 (DTypeSig false "unjudgedRanges" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))))
 (DFunDef false "unjudgedRanges" ((PVar "lo") (PVar "hi") (PVar "skips")) (EApp (EApp (EApp (EVar "cutRanges") (EVar "lo")) (EVar "hi")) (EApp (EApp (EVar "sortOn") (EVar "fst")) (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "a") (PVar "b"))) (EBinOp "&&" (EBinOp ">" (EVar "b") (EVar "lo")) (EBinOp "<" (EVar "a") (EVar "hi"))))) (EVar "skips")))))
 (DTypeSig false "cutRanges" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))))

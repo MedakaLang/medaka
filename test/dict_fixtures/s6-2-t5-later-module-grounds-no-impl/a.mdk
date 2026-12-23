@@ -1,0 +1,2 @@
+-- `e` is an application, so it does not generalize, and `Debug ?a` stays open here.
+export e = map debug
