@@ -896,10 +896,11 @@ export data FactReceipt =
 data FactMemo = FactMemo (OrdMap FactReceipt) (Ref (OrdMap FactReceipt))
 
 -- [TreeFiles floor declarations base]: a module's tree files are read beside the
--- path [base] gives it, its source path for the files `interface write` leaves.
+-- path [base] gives it under its key, its source path for the files `interface
+-- write` leaves.
 data SeedFiles =
   | FactFiles (Option FactMemo)
-  | TreeFiles Int (OrdMap (List Decl)) (LoadedModule -> String)
+  | TreeFiles Int (OrdMap (List Decl)) (LoadedModule -> FileKey -> String)
 
 export
 seedSessionFacts : Ref (OrdMap FactReceipt) ->
@@ -948,7 +949,7 @@ seedStdlibTreeFiles stop inputs owned loaded desugared =
     Some floor =>
       let done =
         seedFilesFrom
-          (TreeFiles floor (omFromPairs desugared omEmpty) (m => m.lmPath))
+          (TreeFiles floor (omFromPairs desugared omEmpty) (m _ => m.lmPath))
           inputs
           owned
           loaded
@@ -987,11 +988,11 @@ seedModules source keyed =
 
 -- `seedStdlibTreeFiles` for a store (`driver/module_store.mdk`): every module of
 -- [loaded] before its entry is a candidate, its files hang off the path [base]
--- gives it, and no stale line is reported, a miss being the store's ordinary
+-- gives its key, and no stale line is reported, a miss being the store's ordinary
 -- case.  Returns the seeded identities and each candidate with its key.  Without
 -- a held prelude nothing is seeded.
 export
-seedStoredTreeFiles : (LoadedModule -> String) ->
+seedStoredTreeFiles : (FileKey -> String) ->
   PreludeInputs ->
   List LoadedDecls ->
   List (String, List Decl) ->
@@ -1002,7 +1003,8 @@ seedStoredTreeFiles base inputs loaded desugared =
   match heldPreludeEvCounter ()
     None => (omEmpty, keyed)
     Some floor =>
-      let source = TreeFiles floor (omFromPairs desugared omEmpty) base
+      let source =
+        TreeFiles floor (omFromPairs desugared omEmpty) (_ key => base key)
       ((seedModules source keyed).sdSeeded, keyed)
 
 loadedModuleOf : LoadedDecls -> <IO> Option LoadedModule
@@ -1081,7 +1083,7 @@ seedOne : SeedFiles ->
 seedOne source join ids st (m, key) =
   let beside = match source
     FactFiles _ => m.lmPath
-    TreeFiles _ _ base => base m
+    TreeFiles _ _ base => base m key
   let path = match source
     FactFiles _ => moduleInterfacePath beside
     TreeFiles _ _ _ => beside ++ "e"

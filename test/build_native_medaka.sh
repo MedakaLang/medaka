@@ -1545,11 +1545,34 @@ reseed_emitter() {
 }
 
 # The builder keeps its typecheck results, per module, in the directory
-# MEDAKA_MODULE_STORE names (compiler/driver/module_store.mdk): the default is
-# this tree's .medaka/module-store, and an empty value turns it off.  The files
-# are keyed by the builder's own fingerprint, so they serve until it is replaced.
-# Deleting the directory costs the next build its time and nothing else.
-#
+# MEDAKA_MODULE_STORE names (compiler/driver/module_store.mdk); an empty value
+# turns it off. The default is one directory for the box. An entry is addressed
+# by its key, which holds the module's source, the sources of all it imports and
+# the builder's own fingerprint, so every tree with that builder is served what
+# any of them checked, and a tree that returns to an earlier version of a module
+# finds it. Only this function writes there, and every graph it compiles is this
+# project's: the key says nothing of which project a module belongs to.
+# Deleting the directory costs the next builds their time and nothing else.
+MODULE_STORE_SHARED="$MEDAKA_SCRATCH/medaka-module-store"
+MODULE_STORE_DAYS=2
+
+# Nothing in the compiler deletes an entry, so this does, once a day: every file
+# of the box's store that no build has read for more than MODULE_STORE_DAYS full
+# days. The filesystem's access times say so (relatime keeps them to within a
+# day); where they are not kept, an entry lasts that long from its write and is
+# then checked again. A store named by MEDAKA_MODULE_STORE is the caller's.
+module_store_evict() {
+  [ "${MEDAKA_MODULE_STORE+set}" = set ] && return 0
+  # The store this script kept in each tree before the box had one.
+  rm -rf "$ROOT/.medaka/module-store"
+  [ -d "$MODULE_STORE_SHARED" ] || return 0
+  [ -z "$(find "$MODULE_STORE_SHARED/.swept" -mtime -1 2>/dev/null)" ] || return 0
+  : > "$MODULE_STORE_SHARED/.swept" 2>/dev/null || return 0
+  find "$MODULE_STORE_SHARED" -type f ! -name .swept -atime +"$MODULE_STORE_DAYS" -delete 2>/dev/null
+  find "$MODULE_STORE_SHARED" -mindepth 2 -type d -empty -delete 2>/dev/null
+  return 0
+}
+
 # builder_emit BINARY OUT_LL ERR_FILE TARGET_MDK: a `medaka` as the emitter, over
 # a graph. 0: IR that fits the runtime. 3: it rejected the tree (a parse error or a
 # diagnostic, in ERR_FILE). 4: it crashed, or its IR is for another ABI.
@@ -1568,7 +1591,8 @@ reseed_emitter() {
 # times, and 57.1 and 52.3 CPU-s against 64.3 and 61.2 (2026-12-22, two
 # alternating pairs), and printed the same IR.
 builder_emit() {
-  MEDAKA_MODULE_STORE="${MEDAKA_MODULE_STORE-$ROOT/.medaka/module-store}" \
+  [ "${MEDAKA_MODULE_STORE+set}" = set ] || mkdir -p "$MODULE_STORE_SHARED" 2>/dev/null
+  MEDAKA_MODULE_STORE="${MEDAKA_MODULE_STORE-$MODULE_STORE_SHARED}" \
     MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-0}" MEDAKA_EMIT_AUDIT="${MEDAKA_EMIT_AUDIT:-0}" \
     MEDAKA_EMITTER_MODE=1 "$1" "$RUNTIME" "$CORE" "$4" "$SELFHOST" "$STDLIB" > "$2" 2>"$3"
   case "$?" in
@@ -2100,6 +2124,7 @@ if [ "$ONE_STAGE" != "1" ] && [ -z "${CI:-}" ] && [ "$CLI_STAMP_APPLIES" = "1" ]
 fi
 
 pcg_evict_objects
+[ "$ONE_STAGE" = "1" ] && module_store_evict
 
 echo
 echo "BUILT $OUT"

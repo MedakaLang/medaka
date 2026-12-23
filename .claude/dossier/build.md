@@ -212,11 +212,19 @@ worktrees shared a cache entry.
 Measurements of all three: `archive/perf/2026-12-23-new-worktree-builds.mlt9AS/REPORT.md`.
 
 What it keeps is the module store (`compiler/driver/module_store.mdk`): each module's
-typecheck result, under `.medaka/module-store` of the tree being built, served on the
-next run when the module's source and the sources of everything it imports, directly or
-not, are unchanged. `MEDAKA_MODULE_STORE=<absolute dir>` moves it, an empty value turns
-it off, and deleting the directory only costs the next build its time. Only the builder
-emit of a one-stage build uses it by default. The first emit over an empty store (a new
+typecheck result, served on the next run when the module's source and the sources of
+everything it imports, directly or not, are unchanged. The default is one directory for
+the box, `$MEDAKA_SCRATCH/medaka-module-store`. `MEDAKA_MODULE_STORE=<absolute dir>`
+moves it, an empty value turns it off, and deleting the directory only costs the next
+builds their time. Entries are addressed by their key and not by a source path, so every
+tree with one builder is served what any of them checked, and two versions of a module
+each keep their entry. Nothing in the compiler deletes an entry: the build script
+removes, once a day, the files no build has read for more than two days. The key does
+not say which project a module belongs to, which is sound only because the builder's
+emit is the store's one writer and compiles one project. Only the builder emit of a
+one-stage build uses it by default. With the box's store holding its commit, a new
+worktree's first build after one edit took 1:00 and 69 CPU-seconds
+(`archive/perf/2026-12-23-box-module-store.LJWrTw/REPORT.md`). The first emit over an empty store (a new
 worktree, or the build after a two-stage build replaced the builder) costs about 20% more
 CPU than an emit without a store; a rebuild after a leaf or typechecker edit then costs 14
 to 28 CPU-seconds less, and one after an edit to a module nearly everything imports gains
