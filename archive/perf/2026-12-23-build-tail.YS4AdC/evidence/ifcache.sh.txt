@@ -1,0 +1,24 @@
+#!/bin/sh
+# ifcache.sh <label> <marker>: make-level unit builds: a leaf edit (real build), the unedited tree, the same
+# edit again and the unedited tree again.  The last two restore both binaries from the build cache.
+R=<tree>
+S=<scratch>
+L=$S/ifcache.$1; rm -rf $L; mkdir -p $L
+M=$2
+run() {
+  label=$1
+  /usr/bin/time -f "%e wall %U user %S sys" -o "$L/$label.time" env MEDAKA_BUILD_UNITS=1 MEDAKA_STORE_CUTOFF=1 python3 -I $S/tsrun.py systemd-run --user --scope -q -p MemoryMax=20G -p MemorySwapMax=0 sh /var/tmp/medaka-build-slots/run.sh make -C "$R" medaka > "$L/$label.log" 2>&1
+  printf '%s: ' "$label"; cat "$L/$label.time"
+  grep "stage B: \(medaka restored\|built\|link done\|package\)\|BUILT\|FAIL\|rror\|interface" "$L/$label.log" | cut -c1-150
+}
+edit() { before=$(sha256sum < "$R/compiler/tools/mcp.mdk"); sed -i "s|^logMcp s = ePutStrLn (stringConcat \\[\"\\[mcp\\] \", s\\])\$|logMcp s = ePutStrLn (stringConcat [\"[mcp] $M \", s])|" "$R/compiler/tools/mcp.mdk"; [ "$before" != "$(sha256sum < "$R/compiler/tools/mcp.mdk")" ] || echo "EDIT DID NOT APPLY"; }
+revert() { ( cd "$R" && git checkout -q compiler/tools/mcp.mdk ); }
+( cd "$R" && git diff --quiet -- ':(glob)compiler/**/*.mdk' ':(glob)stdlib/**/*.mdk' ) || { echo "tree has source edits"; exit 1; }
+uptime | sed 's/.*load/load/'
+edit; run 1-edit; revert
+run 2-base
+edit; run 3-edit-again; revert
+run 4-base-again
+"$R/medaka" check "$R/stdlib/hex.mdk" > "$L/check.out" 2>&1; echo "check rc=$? $(tail -1 "$L/check.out" | cut -c1-80)"
+uptime | sed 's/.*load/load/'
+( cd "$R" && git status --short | head -5 )

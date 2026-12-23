@@ -1,0 +1,21 @@
+old1: 52.03 wall 52.63 user 4.76 sys
+  43.2   codegen: partition 5s; compile 2s (1613 of 1613 partitions from the partition cache); ThinLTO link 5s.
+  43.2 stage B: link done (thinlto-mod-auto-hot, 1613 partitions, 12s).
+  51.9 BUILT <tree>/medaka
+old2: 49.74 wall 49.10 user 4.89 sys
+  49.0   codegen: partition 5s; compile 3s (1613 of 1613 partitions from the partition cache); ThinLTO link 5s.
+  49.1 stage B: link done (thinlto-mod-auto-hot, 1613 partitions, 13s).
+  49.5 BUILT <tree>/medaka
+new1: 46.28 wall 46.44 user 4.15 sys
+  45.6   codegen: partition 5s; compile 2s (1613 of 1613 partitions from the partition cache); ThinLTO link 2s.
+  45.6 stage B: link done (thinlto-mod-auto-hot, 1613 partitions, 9s).
+  46.1 BUILT <tree>/medaka
+new2: 42.78 wall 44.17 user 3.93 sys
+  42.1   codegen: partition 5s; compile 2s (1613 of 1613 partitions from the partition cache); ThinLTO link 2s.
+  42.1 stage B: link done (thinlto-mod-auto-hot, 1613 partitions, 9s).
+  42.6 BUILT <tree>/medaka
+default build: old == new, byte-identical
+new1 == new2
+load average: 21.83, 17.14, 14.82
+
+[exited with code 0]

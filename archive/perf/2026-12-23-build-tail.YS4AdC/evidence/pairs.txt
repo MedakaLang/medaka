@@ -1,0 +1,96 @@
+load average: 11.08, 12.49, 13.34
+before: 65.93 wall 61.08 user 8.36 sys
+   1.6 stage B: builder -> medaka_cli.ll ...
+  33.9 stage B: package: linking the last build's; the new binary emits this tree's below.
+  33.9 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <tree>/medaka ...
+  51.3   codegen: 453 units and the entry; 1 lowered, 1 compiled, the entry hit, in 1s; ThinLTO link 16s.
+  51.3 stage B: link done (thinlto-mod-auto-hot, 453 partitions, 17s).
+  56.6 stage B: package: hit (20894292 bytes of IR; emit 5s, hit 1s).
+  56.7 stage B: package: the same object as the one linked.
+  56.8 stage B: built <tree>/medaka (thinlto-mod-auto-hot, 56s for emit + link).
+  56.9 stage B: <tree>/medaka_emitter is now <tree>/medaka
+  65.8 BUILT <tree>/medaka
+after: 32.45 wall 36.49 user 5.31 sys
+   1.5 stage B: builder -> medaka_cli.ll ...
+  14.8 stage B: package: linking the last build's; the new binary emits this tree's below.
+  14.9 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <tree>/medaka ...
+  22.7   codegen: 453 units and the entry; 1 lowered, 1 compiled, the entry hit, in 1s; ThinLTO link 7s.
+  22.7 stage B: link done (thinlto-mod-auto-hot, 453 partitions, 8s).
+  29.4 stage B: package: hit (20894292 bytes of IR; emit 6s, hit 0s).
+  29.4 stage B: package: the same object as the one linked.
+  29.5 stage B: built <tree>/medaka (thinlto-mod-auto-hot, 28s for emit + link).
+  29.7 stage B: <tree>/medaka_emitter is now <tree>/medaka
+  32.0 stdlib interface files: written by <tree>/medaka.
+  32.4 BUILT <tree>/medaka
+base-again: 27.40 wall 31.45 user 5.00 sys
+   1.9 stage B: builder -> medaka_cli.ll ...
+  14.2 stage B: package: linking the last build's; the new binary emits this tree's below.
+  14.2 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <tree>/medaka ...
+  19.3   codegen: 453 units and the entry; 0 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 5s.
+  19.3 stage B: link done (thinlto-mod-auto-hot, 453 partitions, 5s).
+  25.0 stage B: package: hit (20894292 bytes of IR; emit 5s, hit 0s).
+  25.0 stage B: package: the same object as the one linked.
+  25.1 stage B: built <tree>/medaka (thinlto-mod-auto-hot, 23s for emit + link).
+  27.1 stdlib interface files: written by <tree>/medaka.
+  27.3 BUILT <tree>/medaka
+load average: 16.43, 14.27, 13.89
+load average: 16.43, 14.27, 13.89
+before: 35.06 wall 34.88 user 5.11 sys
+   1.2 stage B: builder -> medaka_cli.ll ...
+  13.0 stage B: package: linking the last build's; the new binary emits this tree's below.
+  13.0 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <tree>/medaka ...
+  20.4   codegen: 453 units and the entry; 1 lowered, 1 compiled, the entry hit, in 1s; ThinLTO link 6s.
+  20.4 stage B: link done (thinlto-mod-auto-hot, 453 partitions, 7s).
+  26.5 stage B: package: hit (20894292 bytes of IR; emit 6s, hit 0s).
+  26.5 stage B: package: the same object as the one linked.
+  26.6 stage B: built <tree>/medaka (thinlto-mod-auto-hot, 25s for emit + link).
+  26.9 stage B: <tree>/medaka_emitter is now <tree>/medaka
+  35.0 BUILT <tree>/medaka
+after: 44.86 wall 34.58 user 5.41 sys
+  17.3 stage B: builder -> medaka_cli.ll ...
+  29.6 stage B: package: linking the last build's; the new binary emits this tree's below.
+  29.6 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <tree>/medaka ...
+  36.3   codegen: 453 units and the entry; 1 lowered, 1 compiled, the entry hit, in 0s; ThinLTO link 6s.
+  36.3 stage B: link done (thinlto-mod-auto-hot, 453 partitions, 6s).
+  42.1 stage B: package: hit (20894292 bytes of IR; emit 6s, hit 0s).
+  42.1 stage B: package: the same object as the one linked.
+  42.2 stage B: built <tree>/medaka (thinlto-mod-auto-hot, 25s for emit + link).
+  42.4 stage B: <tree>/medaka_emitter is now <tree>/medaka
+  44.4 stdlib interface files: written by <tree>/medaka.
+  44.8 BUILT <tree>/medaka
+base-again: 2.44 wall 1.60 user 0.72 sys
+   1.8 stage B: medaka restored from build cache (medaka-b1a5646070c098f073c15089c26db78246c0ff71ffec5858f32cca4d0e8f04a2-cb1576da910cb989eb35d4578740
+   2.1 stdlib interface files: restored from the build cache (iface-c71c3780085737ee45aea12a0b5f5d02c0cc6bf09d2f2906b8ef01f3182141c3).
+   2.4 BUILT <tree>/medaka
+load average: 14.35, 13.99, 13.82
+load average: 14.35, 13.99, 13.82
+before: 34.25 wall 34.16 user 5.44 sys
+   1.7 stage B: builder -> medaka_cli.ll ...
+  14.3 stage B: package: linking the last build's; the new binary emits this tree's below.
+  14.3 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <tree>/medaka ...
+  20.7   codegen: 453 units and the entry; 1 lowered, 1 compiled, the entry hit, in 0s; ThinLTO link 6s.
+  20.7 stage B: link done (thinlto-mod-auto-hot, 453 partitions, 6s).
+  26.3 stage B: package: hit (20894292 bytes of IR; emit 6s, hit 0s).
+  26.3 stage B: package: the same object as the one linked.
+  26.4 stage B: built <tree>/medaka (thinlto-mod-auto-hot, 25s for emit + link).
+  26.5 stage B: <tree>/medaka_emitter is now <tree>/medaka
+  34.2 BUILT <tree>/medaka
+after: 28.20 wall 34.83 user 4.98 sys
+   1.2 stage B: builder -> medaka_cli.ll ...
+  13.4 stage B: package: linking the last build's; the new binary emits this tree's below.
+  13.4 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <tree>/medaka ...
+  20.5   codegen: 453 units and the entry; 1 lowered, 1 compiled, the entry hit, in 1s; ThinLTO link 6s.
+  20.5 stage B: link done (thinlto-mod-auto-hot, 453 partitions, 7s).
+  26.3 stage B: package: hit (20894292 bytes of IR; emit 6s, hit 0s).
+  26.3 stage B: package: the same object as the one linked.
+  26.4 stage B: built <tree>/medaka (thinlto-mod-auto-hot, 25s for emit + link).
+  26.5 stage B: <tree>/medaka_emitter is now <tree>/medaka
+  27.9 stdlib interface files: written by <tree>/medaka.
+  28.2 BUILT <tree>/medaka
+base-again: 1.93 wall 1.33 user 0.58 sys
+   1.4 stage B: medaka restored from build cache (medaka-b1a5646070c098f073c15089c26db78246c0ff71ffec5858f32cca4d0e8f04a2-cb1576da910cb989eb35d4578740
+   1.6 stdlib interface files: restored from the build cache (iface-c71c3780085737ee45aea12a0b5f5d02c0cc6bf09d2f2906b8ef01f3182141c3).
+   1.9 BUILT <tree>/medaka
+load average: 11.60, 13.22, 13.56
+
+[exited with code 0]
