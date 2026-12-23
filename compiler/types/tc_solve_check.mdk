@@ -80,6 +80,8 @@ import types.tc_types.{
   siteFor,
 }
 import types.tc_mono.{
+  headsUnifier,
+  isUnboundTvar,
   allConcreteHeads,
   anyConcreteHead,
   anyListM,
@@ -143,14 +145,18 @@ import types.tc_env.{
 }
 import types.tc_diag.{
   boundaryOwnsOpen,
+  ifaceLabelHere,
   malformedImplAnswers,
   noteMalformedImplAnswer,
   pushAmbiguityAt,
   pushBoundaryAmbiguity,
+  pushNamingIface,
   pushNoImplError,
   pushTypeErrorHelpFixAt,
   pushTypeErrorOnceAt,
   pushTypeErrorOncePerSite,
+  pushUndeterminedNoImpl,
+  writtenIfaceHere,
 }
 import types.tc_scope.{argDispatchOf}
 import types.tc_unify.{
@@ -159,6 +165,7 @@ import types.tc_unify.{
 import types.tc_decls_types.{fromAstTypeE}
 import types.tc_decls.{methodDictArityOf}
 import types.tc_solve_givens.{
+  givensOnChain,
   knownPredicateSlot,
   givenAnswers,
   givenVectorAt,
@@ -1769,23 +1776,34 @@ reportUndeterminedGoal mctx rigidIds window iface args scope loc =
         ReachMany => pushBoundaryAmbiguity mctx rigidIds args loc iface.irName
         _ => ()
 
--- DIAGNOSTIC-CODES-DESIGN `T-NO-IMPL` for an undetermined goal.  A vector renders
--- each variable as `_`.
+-- DIAGNOSTIC-CODES-DESIGN `T-NO-IMPL` for an undetermined goal, each variable rendered
+-- as `_`.
 export
 reportUndeterminedNoImpl : ModuleCtx ->
   IfaceRef ->
   List Mono ->
   Option Loc ->
   Unit
-reportUndeterminedNoImpl mctx iface [a] loc = pushNoImplError mctx iface loc [a]
-reportUndeterminedNoImpl mctx iface args loc
+reportUndeterminedNoImpl mctx iface args loc =
+  undeterminedNoImpl mctx iface args loc
+  -- The report explains the goal's variables, so a later check of the same goal
+  -- does not print it again with letters.
+  mctx.mcCells.poisonedVars :=
+    flatMap monoUnboundIds args ++ mctx.mcCells.poisonedVars.value
+
+undeterminedNoImpl : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> Unit
+undeterminedNoImpl mctx iface [a] loc =
+  let shown =
+    if isUnboundTvar a then [a] else withHoles mctx.mcGraph (_ => True) [a]
+  pushUndeterminedNoImpl mctx iface loc [a] shown
+undeterminedNoImpl mctx iface args loc
   | malformedImplAnswers mctx iface args = noteMalformedImplAnswer mctx loc
   | otherwise =
     pushTypeErrorOnceAt
       mctx
       TNoImpl
       loc
-      (undeterminedNoImplMsg mctx.mcGraph iface.irName args)
+      (undeterminedNoImplMsg mctx.mcGraph (ifaceLabelHere mctx iface) args)
 
 -- The verdict on a boundary's goals that determination left open, once the
 -- group's schemes are registered.  A goal is this boundary's to judge when it has a
@@ -1986,12 +2004,17 @@ withheldVectorVerdict mctx rigidIds window o =
 hasVectorArgs : GraphCtx -> UObligation -> Bool
 hasVectorArgs gctx o = listLen (uOblArgs gctx o) >= 2
 
+-- [args] with each variable whose id [open] selects rendered as `_`.
+withHoles : GraphCtx -> (Int -> Bool) -> List Mono -> List Mono
+withHoles gctx open args =
+  let cells = filterList (c => open (tyvarId c)) (flatMap monoVarCells args)
+  map (substMono gctx (map (c => (tyvarId c, TRigid "_")) cells) [] []) args
+
 -- DIAGNOSTIC-CODES-DESIGN `T-NO-IMPL`, undetermined vector: each variable renders
 -- as `_`, since a letter would read as a name the program wrote.
 undeterminedNoImplMsg : GraphCtx -> String -> List Mono -> String
 undeterminedNoImplMsg gctx iface args =
-  let holes = map (c => (tyvarId c, TRigid "_")) (flatMap monoVarCells args)
-  let shown = map (substMono gctx holes [] []) args
+  let shown = withHoles gctx (_ => True) args
   let positions = indexed args
   let fixed = filterList (p => monoClosed (snd p)) positions
   let open = filterList (p => not (monoClosed (snd p))) positions
@@ -2143,11 +2166,37 @@ settleWrittenGoal mctx liveIds hw =
   if anyList (i => IdMap.has i liveIds) (flatMap monoUnboundIds args) then
     Some (ctx, o)
   else
-    if goalIsOpen ctx args
-      && isEmptyL
-        (goalCandidates mctx omEmpty args (goalRows mctx iface args)) then
-      reportUndeterminedNoImpl mctx iface args o.loc
+    let rows = goalRows mctx iface args
+    if goalIsOpen ctx args then
+      if isEmptyL (goalCandidates mctx omEmpty args rows) then
+        reportUndeterminedNoImpl mctx iface args o.loc
+      else if mentionsDeclared ctx args
+        && not (undeterminedGoalExempt mctx iface args o.uoScope)
+        && isEmptyL (goalCandidates mctx ctx.wcRigid args rows)
+        && not (statedForSome mctx ctx iface args o.uoScope) then
+        reportNeedsSpecificType mctx ctx iface args o.loc
     None
+
+-- Whether a given states the goal for some value of the variables the caller does not
+-- choose, so that the written context does declare it.
+statedForSome : ModuleCtx ->
+  WrittenContext ->
+  IfaceRef ->
+  List Mono ->
+  ScopeId ->
+  Bool
+statedForSome mctx ctx iface args scope =
+  let states =
+    slot =>
+      sameIfaceDecl slot.psIface iface
+        && isSome
+          (headsUnifier
+            mctx.mcGraph
+            ctx.wcRigid
+            args
+            (predicateSlotKnownArgs slot.psArgs))
+  anyList states ctx.wcGivens
+    || anyList (g => states g.geSlot) (givensOnChain mctx.mcGraph scope)
 
 -- The annotation's context over its declared variables as they are now, while they are
 -- still that many distinct variables.  A variable unified with another can have become
@@ -2184,17 +2233,7 @@ judgeWrittenGoal mctx ctx o =
   if isEmptyL (sigCellsOf ctx.wcVars cells) || given iface args then
     ()
   else if fixesDeclaredVariable mctx ctx.wcVars iface args then
-    let own = map tyvarId (sigCellsOf ctx.wcVars cells)
-    pushTypeErrorOnceAt
-      mctx
-      TMissingConstraint
-      o.loc
-      (sigVarGoalMsg ctx.wcBinder ctx.wcVarMaps own iface args)
-    -- The goal's other variables are explained by this report, so no later
-    -- verdict on a goal over them reports it again.
-    mctx.mcCells.poisonedVars :=
-      filterList (i => not (containsI i own)) (flatMap monoUnboundIds args)
-        ++ mctx.mcCells.poisonedVars.value
+    reportNeedsSpecificType mctx ctx iface args o.loc
   else
     let uncovered =
       filterList
@@ -2209,6 +2248,35 @@ judgeWrittenGoal mctx ctx o =
           iface
           args)
     each (reportUncovered mctx ctx o.loc) uncovered
+
+-- An instance answers the goal only at a specific type for a variable the caller
+-- chooses.
+reportNeedsSpecificType : ModuleCtx ->
+  WrittenContext ->
+  IfaceRef ->
+  List Mono ->
+  Option Loc ->
+  Unit
+reportNeedsSpecificType mctx ctx iface args loc =
+  let own = map tyvarId (sigCellsOf ctx.wcVars (flatMap monoVarCells args))
+  let isOther = i => not (containsI i own)
+  let others = filterList isOther (flatMap monoUnboundIds args)
+  let written = writtenIfaceHere mctx iface
+  pushNamingIface
+    mctx
+    TMissingConstraint
+    loc
+    written
+    (sigVarGoalMsg
+      ctx.wcBinder
+      ctx.wcVarMaps
+      own
+      written.wiName
+      (isNonEmptyL others)
+      (withHoles mctx.mcGraph isOther args))
+  -- The goal's other variables are explained by this report, so no later
+  -- verdict on a goal over them reports it again.
+  mctx.mcCells.poisonedVars := others ++ mctx.mcCells.poisonedVars.value
 
 -- [gateRefutes] for a goal over the variables of a written type.  The gate leaves such a goal
 -- to generalization while no context in scope claims them (`goalDefersOpenWorld`), and a
@@ -2253,11 +2321,13 @@ reportUncovered mctx ctx loc (iface, args) =
   let code = match ctx.wcBinder
     DeclaredByMethod _ _ => TImplTooSpecific
     DeclaredBySignature | DeclaredByAnnotation _ => TMissingConstraint
-  pushTypeErrorOnceAt
+  let written = writtenIfaceHere mctx iface
+  pushNamingIface
     mctx
     code
     loc
-    (uncoveredGoalMsg ctx.wcBinder ctx.wcVarMaps iface args)
+    written
+    (uncoveredGoalMsg ctx.wcBinder ctx.wcVarMaps written.wiName args)
 
 -- After the impl head for (iface, args) matched, a CONDITIONAL instance's
 -- `requires` constraints must ALSO be satisfied (`impl Display (a, b) requires

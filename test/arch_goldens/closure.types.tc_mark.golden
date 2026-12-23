@@ -33,6 +33,7 @@ types.evidence_complete
 types.evidence_coverage
 types.expr_loc
 types.ffi_bindings
+types.iface_spelling
 types.impl_orphan
 types.invocation_basis
 types.manifest_publish

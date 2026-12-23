@@ -106,6 +106,7 @@ rejectUnsuppliedCalls : ModuleCtx -> Map String Unit -> List UObligation -> Unit
 rejectWithheldAmbiguity : ModuleCtx -> Map String Unit -> List Mono -> List UObligation -> Unit
 reportGivenAnswer : SiteCtx -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
 reportMixedGoalAmbiguity : ModuleCtx -> Map String Unit -> GoalWindow -> IfaceRef -> List Mono -> ScopeId -> Option Loc -> Unit
+reportNeedsSpecificType : ModuleCtx -> WrittenContext -> IfaceRef -> List Mono -> Option Loc -> Unit
 reportNumOrNoImpl : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> Unit
 reportSelectedHeadRows : SiteCtx -> Option Loc -> ClassPredicate -> Option ImplRow -> Unit
 reportUncovered : ModuleCtx -> WrittenContext -> Option Loc -> (IfaceRef, List Mono) -> Unit
@@ -132,12 +133,14 @@ settleWrittenGoal : ModuleCtx -> Map Int Unit -> HeldWrittenGoal -> Option (Writ
 settleWrittenGoals : ModuleCtx -> Map Int Unit -> List (WrittenContext, UObligation)
 slotAt : (Mono -> Mono) -> PredicateSlot -> PredicateSlot
 standingAnnotation : WrittenContext -> Option WrittenContext
+statedForSome : ModuleCtx -> WrittenContext -> IfaceRef -> List Mono -> ScopeId -> Bool
 stripFront : Int -> List (String, List PredicateSlot) -> List (String, List PredicateSlot)
 superCarriedResiduals : GraphCtx -> List (IfaceRef, List Mono) -> List (IfaceRef, List Mono) -> List (IfaceRef, List Mono)
 superGoalEntered : ModuleCtx -> ImplUniverse -> ReqWalk -> Option Loc -> List (IfaceRef, List Mono) -> IfaceRef -> List Mono -> List SuperGoalEntry
 superGoalsEntered : ModuleCtx -> ImplUniverse -> ReqWalk -> Option Loc -> List (IfaceRef, List Mono) -> IfaceRef -> List Mono -> List SuperGoalEntry
 tiedSurvivors : GraphCtx -> List Mono -> NumGuard -> Map String Unit -> Map String Unit
 undeterminedGoalExempt : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
+undeterminedNoImpl : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> Unit
 undeterminedNoImplMsg : GraphCtx -> String -> List Mono -> String
 undeterminedVectorVerdict : ModuleCtx -> Map String Unit -> Map String Unit -> GoalWindow -> UObligation -> Unit
 unprotectedNumCandidates : Map String Unit -> List UObligation -> List Int
@@ -145,6 +148,7 @@ unroutedGroundReqs : SiteCtx -> ImplUniverse -> IfaceRef -> List Mono -> List (I
 unroutedResidual : SiteCtx -> IfaceRef -> List Mono -> List (IfaceRef, List Mono)
 verdictCandidates : ModuleCtx -> GoalWindow -> List Mono -> List (ImplRow, List (Int, Mono)) -> List (ImplRow, List (Int, Mono))
 verdictReach : ModuleCtx -> Map String Unit -> GoalWindow -> IfaceRef -> List Mono -> ScopeId -> List (ImplRow, List (Int, Mono)) -> GoalReach
+withHoles : GraphCtx -> (Int -> Bool) -> List Mono -> List Mono
 withKnownSupers : ModuleCtx -> List PredicateSlot -> List PredicateSlot
 withheldGoals : GraphCtx -> List Mono -> List UObligation -> List UObligation
 withheldVectorVerdict : ModuleCtx -> Map String Unit -> GoalWindow -> UObligation -> Unit

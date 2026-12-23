@@ -1,5 +1,7 @@
 frontend.ast
+frontend.ast_walk
 frontend.exhaust
+frontend.import_qualifier
 frontend.runtime_constructors
 frontend.visibility
 support.diag_codes
@@ -25,6 +27,7 @@ types.evidence
 types.evidence_complete
 types.evidence_coverage
 types.extern_source
+types.iface_spelling
 types.impl_orphan
 types.invocation_basis
 types.manifest_publish

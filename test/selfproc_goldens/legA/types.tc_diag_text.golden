@@ -30,6 +30,7 @@ authorityCoverMsg : Authority -> Authority -> String
 authorityIndexMsg : Authority -> Authority -> String
 authorityParamAsRowMsg : String -> String -> String
 authorityParamAsTypeMsg : String -> String -> String
+authorityPathRefusal : Authority -> Authority -> Option PathRefusal
 authorityTermAsTypeMsg : List EffParamTy -> String
 authorityTermTextIn : Ref (List (Int, String)) -> Ref Int -> Authority -> String
 backticked : String -> String
@@ -150,8 +151,8 @@ missingImplMethodMsg : String -> List Ty -> String -> String
 msgAtKey : String -> Option Loc -> String
 nameNotAuthorityMsg : String -> String
 namedParameters : Option (List String) -> String
-narrowsImplHeadMsg : String -> List String -> String -> String
-noImplAdvice : String -> String -> Int -> List String -> String
+narrowsImplHeadMsg : String -> List String -> String -> Bool -> String
+noImplAdvice : String -> Option String -> String -> Int -> List String -> String
 noImplFoundMsg : String -> List Mono -> String
 noImplImportAdvice : String -> String -> String -> String
 noMinimumClause : Int -> String
@@ -167,11 +168,14 @@ ordinalWord : Int -> String
 ordinaryInPatternSlotMsg : String -> String -> String
 originPhrase : TyConOrigin -> String
 orphanImplMsg : String -> String -> List String -> String
+otherIfaceNote : String -> List Mono -> String -> String
 overAppliedMsg : String -> Int -> Int -> String
 ownedKeyOr : String -> String -> List (String, RecordInfo) -> String
 paramVarianceMismatchMsg : List Atom -> List Atom -> String
 parameterCount : Int -> String
 partialExistentialUpdateMsg : String -> List String -> String
+pathRefusalClause : List Atom -> List Atom -> String
+pathRefusalText : PathRefusal -> String
 patternArityMsg : String -> Int -> Int -> String
 patternDomainMsg : String -> String -> String
 patternIndexMsg : Authority -> String
@@ -203,7 +207,7 @@ sharesLabelSpelling : Atom -> Atom -> Bool
 siblingSharedSigVarMsg : String -> String -> String -> String
 sigOverExpansiveMsg : String -> Ty -> Option String -> String
 sigTooGeneralMsg : String -> Ty -> String
-sigVarGoalMsg : DeclaringBinder -> List (String, Ty, List (String, Mono)) -> List Int -> IfaceRef -> List Mono -> String
+sigVarGoalMsg : DeclaringBinder -> List (String, Ty, List (String, Mono)) -> List Int -> String -> Bool -> List Mono -> String
 sigVarOwner : List (String, Ty, List (String, Mono)) -> Int -> List (String, (Int, String))
 signatureRowHelp : String -> List Atom -> List Atom -> Option String -> String
 starSpelling : String -> Option String -> String
@@ -227,7 +231,7 @@ u64RangeText : String
 unannotatedGradedParamMsg : String -> String -> List Kind -> String
 unannotatedRowParamMsg : String -> String -> String
 unboundVarMsg : String -> String
-uncoveredGoalMsg : DeclaringBinder -> List (String, Ty, List (String, Mono)) -> IfaceRef -> List Mono -> String
+uncoveredGoalMsg : DeclaringBinder -> List (String, Ty, List (String, Mono)) -> String -> List Mono -> String
 undeclaredFieldMsg : String -> Option String -> String
 undeclaredImplPredicateMsg : String -> String -> String
 undeclaredImplPrerequisiteMsg : String -> String -> String -> String

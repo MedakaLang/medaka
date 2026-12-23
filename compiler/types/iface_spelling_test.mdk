@@ -1,0 +1,94 @@
+-- Sibling test for `compiler/types/iface_spelling.mdk`: how a module with given
+-- imports writes the interface `Sized` of module `b`, beside another in `a`.
+
+import test.{expectEach, expectEqual}
+import frontend.ast.{Decl(..), Loc(..), UseMember(..), UsePath(..)}
+import types.iface_spelling.{IfaceView(..), WrittenIface(..), writtenIface}
+
+decl : UsePath -> Decl
+decl path = DUse False path (Loc "" 1 0 1 0)
+
+member : String -> UseMember
+member name = UseMember name False (Loc "" 1 0 1 0) None
+
+imported : IfaceView
+imported = IfaceView {
+  ivHome = "b",
+  ivOwn = False,
+  ivOwnOther = False,
+  ivCarries = mid => elem mid ["b", "hub"],
+  ivOther = (== "a"),
+}
+
+spelled : IfaceView -> List UsePath -> (String, Option String)
+spelled view paths =
+  let w = writtenIface view (map decl paths) "Sized"
+  (w.wiName, w.wiImport)
+
+test "an interface is written by the name the module's imports give it" = expectEach
+  [
+    (
+      "listed",
+      expectEqual
+        ("Sized", None)
+        (spelled imported [UseGroup ["b"] [member "Sized"], UseWild ["a"]]),
+    ),
+    (
+      "through a re-export",
+      expectEqual
+        ("Sized", None)
+        (spelled imported [UseGroup ["hub"] [member "Sized"]]),
+    ),
+    (
+      "by a wildcard alone",
+      expectEqual ("Sized", None) (spelled imported [UseWild ["b"]]),
+    ),
+    (
+      "by a wildcard, where another is listed",
+      expectEqual
+        ("B.Sized", None)
+        (spelled imported [UseGroup ["a"] [member "Sized"], UseWild ["b"]]),
+    ),
+    (
+      "by two wildcards",
+      expectEqual
+        ("B.Sized", None)
+        (spelled imported [UseWild ["a"], UseWild ["b"]]),
+    ),
+    (
+      "through an alias",
+      expectEqual ("Q.Sized", None) (spelled imported [UseAlias ["b"] "Q"]),
+    ),
+    (
+      "beside the module's own",
+      expectEqual
+        ("B.Sized", None)
+        (spelled { imported | ivOwnOther = True } [UseWild ["b"]]),
+    ),
+    (
+      "the module's own",
+      expectEqual
+        ("Sized", None)
+        (spelled { imported | ivOwn = True } [UseWild ["a"]]),
+    ),
+  ]
+
+test "an interface no import names is written after the import that names it" = expectEach
+  [
+    (
+      "the name is free",
+      expectEqual ("Sized", Some "import b.{Sized}") (spelled imported []),
+    ),
+    (
+      "the name is taken",
+      expectEqual
+        ("B.Sized", Some "import b")
+        (spelled imported [UseWild ["a"]]),
+    ),
+    (
+      "its module's qualifier names two modules",
+      expectEqual
+        ("Sized", Some "import b.{Sized}")
+        (spelled imported [UseAlias ["b"] "Q", UseAlias ["c"] "Q"]),
+    ),
+  ]

@@ -7964,11 +7964,11 @@ verbTable = [
   VerbRow {
     ventry = "requires-super-qualified-iface-rejected/main.mdk",
     vlabel =
-      "§3 R-SUPER-DECL (two modules declare `Show2`): the message names the offending interface by its module, `xs.Show2`, so it cannot be read as the other module's, and still tells the user to add the bare `requires Show2 a`",
+      "§3 R-SUPER-DECL (two modules declare `Show2`): the message names the offending interface by its module, `xs.Show2`, so it cannot be read as the other module's, and tells the user to add `requires Xs.Show2 a`, since the bare `Show2` of `subbox.mdk` is `ys`'s",
     verb = "run",
     assertion =
       AHas
-        "subbox\\.mdk:12:12: .impl Sub \\(Box a\\). must provide its superinterface .core2\\.Sup \\(Box a\\)., whose instance requires .xs\\.Show2 a., which the impl does not declare; add .requires Show2 a. to the impl",
+        "subbox\\.mdk:12:12: .impl Sub \\(Box a\\). must provide its superinterface .core2\\.Sup \\(Box a\\)., whose instance requires .xs\\.Show2 a., which the impl does not declare; add .requires Xs\\.Show2 a. to the impl",
   },
   VerbRow {
     ventry = "requires-super-decl-ground-rejected.mdk",
