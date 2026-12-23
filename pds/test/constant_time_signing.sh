@@ -127,11 +127,15 @@ write_source_manifest() {
 # `Sha256.` and `Hmac.` qualifiers their call sites now write. No definition
 # changed: the closure and control manifests below hold the same rows under
 # the new symbol names.
+# sha256.mdk re-pinned 2026-12-22: `foldKeyBlock` panics unless its block is 64
+# bytes long. It read 64 bytes of any `Bytes`, so an ordinary program could read
+# past a shorter one. The test is on the length, which is public, and
+# `foldKeyBlock` is in neither linked closure below, so no other row moved.
 expected_internal_source_manifest() {
   cat <<'EOF'
 2571003349 28636  pds/lib/field.mdk
 3298764120 41142  pds/lib/scalar.mdk
-4080063227 11684  stdlib/crypto/sha256.mdk
+3129990068 11875  stdlib/crypto/sha256.mdk
 510681749 7219  stdlib/crypto/hmac.mdk
 3074298774 10394  stdlib/u32.mdk
 2001432321 10382  stdlib/u64.mdk
@@ -157,7 +161,7 @@ expected_public_source_manifest() {
   cat <<'EOF'
 2571003349 28636  pds/lib/field.mdk
 3298764120 41142  pds/lib/scalar.mdk
-4080063227 11684  stdlib/crypto/sha256.mdk
+3129990068 11875  stdlib/crypto/sha256.mdk
 510681749 7219  stdlib/crypto/hmac.mdk
 3074298774 10394  stdlib/u32.mdk
 2001432321 10382  stdlib/u64.mdk

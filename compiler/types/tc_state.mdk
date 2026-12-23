@@ -101,7 +101,7 @@ seedCheckRunOver acc front = CheckRunSeed {
 export
 enterStampCtx : ModuleCtx -> StampCtx -> ModuleCtx
 enterStampCtx saved ctx =
-  -- Deferred goals select their `gGiven` bucket from their captured scope frames;
+  -- Deferred goals read `gGiven` through their captured scopes;
   -- the record's `currentModuleRef` is the legacy routing context, and its
   -- `superDeclsRef` the interface decls of the module's universe (`stampCtxOf`), the
   -- only decls the stampers' super-expansion reads.
@@ -466,8 +466,6 @@ freshSubRecordsOf g = GraphCtx { g |
 }
 
 -- dict-passing state (the typed pipeline's `=>`-constraint layer):
---   activeDictVars   : constraint tyvar id → the dict parameter name a method
---                      occurrence at that variable's type reads (RDict).
 --   funConstraintsRef: constrained fn name → its constraints' quantified tyvar
 --                      ids (one per `=>` constraint, in slot order) — a call site
 --                      maps each to its fresh instantiation var to pick a route.
@@ -741,8 +739,7 @@ freshGraphRun _ = GraphRun {
   goals = Ref [],
   numlitRefs = Ref [],
   numlitN = Ref 0,
-  activeDictVars = Ref [],
-  gGiven = Ref omEmpty,
+  gGiven = Ref Map.empty,
   moduleRanges = Ref [],
   stampCtxs = Ref [],
   goalsN = Ref 0,
@@ -888,6 +885,7 @@ freshModuleCells seed mid = ModuleCells {
   liveMemberMonosRef = Ref [],
   quiescentGoalsRef = Ref [],
   heldLiveGoalsRef = Ref [],
+  heldWrittenGoalsRef = Ref [],
   determinedRowsRef = Ref Map.empty,
   declaredSigVarIds = Ref omEmpty,
   tupleCallCandidates = Ref [],
@@ -919,9 +917,6 @@ freshModuleCells seed mid = ModuleCells {
   methodPredicateSlotsRef = Ref [],
   methodPredicateSlotsMemoRef = Ref omEmpty,
   currentFn = Ref "",
-  currentImplBody = Ref False,
-  methodSiteFns = Ref omEmpty,
-  dictAppFns = Ref omEmpty,
   residualUnivRef = Ref emptyImplUniverse,
   promotedRef = Ref [],
   fieldOwnerModulesRef = Ref omEmpty,

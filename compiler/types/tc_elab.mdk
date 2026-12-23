@@ -15,10 +15,8 @@ import types.tc_types.{
   setFunConstraintDeclared,
   setMethodPredicateSlots,
   AdmittedAnswer(..),
-  BuiltinClass(..),
   EntailKind(..),
   GrantBinder(..),
-  MethodGrantUse(..),
   MethodReturnTraceStage(..),
   PendingDictApp(..),
   PredicateSlot(..),
@@ -43,6 +41,7 @@ import types.tc_types.{
 import types.tc_mono.{anyMember}
 import types.tc_state.{dictParamName, interners}
 import types.tc_env.{
+  builtinClassOfMethod,
   builtinClassName,
   builtinClassOrigin,
   declTopFnNames,
@@ -64,13 +63,12 @@ import types.tc_solve.{
   admittedSelection,
   exactReturnRoutes,
   isLocalAbsName,
-  methodPredicateRoutes,
   methodReturnAmbiguousWithoutGiven,
   methodReturnArgs,
   methodReturnResolutionValid,
   noteMethodReturnTrace,
   numericReturnRoute,
-  recRoutes,
+  slotRoutes,
   routesOfMonosTopV,
   solveExactReturnOnce,
 }
@@ -319,25 +317,12 @@ builtinMethodRef gctx method =
       "builtinMethodRef: no identity for the method of an operator or literal"
       ident)
 
-export
-builtinClassOfMethod : String -> Option BuiltinClass
-builtinClassOfMethod "eq" = Some BEq
-builtinClassOfMethod "append" = Some BSemigroup
-builtinClassOfMethod m
-  | contains m ["compare", "lt", "gt", "lte", "gte"] = Some BOrd
-  | contains m ["add", "sub", "mul", "div", "rem", "negate", "fromInt"] =
-    Some BNum
-  | otherwise = None
-
 -- D3a/D3b-1: stamp each queued arg-position route from its now-resolved
--- discriminating arg mono.  D3b-1 first: a mono pinned to an impl's `requires`
--- element tyvar (registered in activeDictVars by registerImplRequires) → the
--- element dict param RDict $dict_<method>_<slot> — the ARGUMENT-position analogue
--- of resolveSite's return-position RDict.  Else (D3a): a concrete head
--- (Int/String/Float/… or any ADT tycon) → a static `RKey tag …`, and when that
--- head names a parametric impl WITH a requires, fill the impl-dicts ref so the
--- call threads the element dict (concrete element → RKey Int; a recursive element
--- of the SAME parametric type → RDict forwarding the in-scope dict param).  A
+-- discriminating arg mono.  A given in scope that states the goal answers it as a dict
+-- parameter (RDict); an impl's `requires` is one, `$dict_<method>_<slot>`.  Else a concrete
+-- head (Int/String/Float/… or any ADT tycon) → a static `RKey tag …`, and when that head
+-- names a parametric impl with a `requires`, fill the impl-dicts ref so the call threads
+-- the element dict (concrete element → RKey Int; an element a given answers → RDict).  A
 -- still-unsolved free type variable → left RNone (the emitter arg-tag-dispatches).
 export
 resolveArgStamps : SiteCtx -> List PendingEntry -> Unit
@@ -541,7 +526,7 @@ resolveArithSite dref m = match !dref
   _ => ()
 
 -- A thin adapter over `entail` (EKOp kind).  `entail`'s ladder IS this
--- resolver's ladder: assum = opDictVarOf → RDict; inst = stampOpRouteVal (builtin head →
+-- resolver's ladder: assum = the given that states the operator's class at the operand → RDict; inst = stampOpRouteVal (builtin head →
 -- RNone; else RKey with the element reqs PACKED in, so `snd` is empty and no separate
 -- implRef exists); fallback = RNone.  Op-site route cells are minted `RNone`-seeded
 -- (`mintOpSite`), and the mark pass mints each site once, so the two do-nothing arms
@@ -552,12 +537,11 @@ resolveOpSite : SiteCtx ->
   String ->
   Ref Route ->
   Mono ->
-  Bool ->
   String ->
   ScopeId ->
   Unit
-resolveOpSite sx isBinop method tagRef operandMono inImpl encl scope =
-  match fst (entail sx method operandMono encl scope (EKOp isBinop inImpl))
+resolveOpSite sx isBinop method tagRef operandMono encl scope =
+  match fst (entail sx method operandMono encl scope (EKOp isBinop))
     RNone => ()
     route => tagRef := route
 
@@ -567,20 +551,13 @@ resolvePredicateOpSite : SiteCtx ->
   String ->
   Ref Route ->
   Mono ->
-  Bool ->
   ClassPredicate ->
   String ->
   ScopeId ->
   Unit
-resolvePredicateOpSite sx isBinop method tagRef operandMono inImpl predicate encl scope =
+resolvePredicateOpSite sx isBinop method tagRef operandMono predicate encl scope =
   match (fst
-    (entail
-      sx
-      method
-      operandMono
-      encl
-      scope
-      (EKPredicateOp isBinop inImpl predicate)))
+    (entail sx method operandMono encl scope (EKPredicateOp isBinop predicate)))
     RNone => ()
     route => tagRef := route
 
@@ -594,7 +571,7 @@ resolveMethodDicts : SiteCtx -> List PendingMethodDict -> Unit
 resolveMethodDicts _sx [] = ()
 resolveMethodDicts sx (pending :: rest) =
   pending.pmdRoutesRef :=
-    methodPredicateRoutes sx pending.pmdEncl pending.pmdScope pending.pmdSlots
+    slotRoutes sx pending.pmdEncl pending.pmdScope pending.pmdSlots
   resolveMethodDicts sx rest
 
 -- fill each constrained-fn call site's routes: one route per constraint mono.  A
@@ -617,20 +594,21 @@ resolveDictApps sx (app :: rest) =
   resolveDictApps sx rest
 
 -- A deferred recursive call records one route per the CALLEE's constraint slot
--- (matching the dict params dict_pass prepends to its def), each forwarding the
--- ENCLOSING fn's own dict param.  Run after inference, when `funPredicateSlotsRef` is
+-- (matching the dict params dict_pass prepends to its def).  The callee is monomorphic
+-- inside its group, so a slot's predicate is the goal as it stands, answered like any
+-- other: by the enclosing function's given that states it.  Run after inference, when `funPredicateSlotsRef` is
 -- fully populated.
 export
 realizeRecDictApps : SiteCtx -> List RecDictApp -> Unit
 realizeRecDictApps _sx [] = ()
-realizeRecDictApps sx ((RecDictApp routesRef callee encl mono scope _) :: rest) =
+realizeRecDictApps sx ((RecDictApp routesRef callee encl _ scope _) :: rest) =
   let slots =
     optionOr
       []
       (lookupPredicateSlots
         callee
         sx.sxModule.mcCells.funPredicateSlotsIdxRef.value)
-  let routes = recRoutes sx encl scope mono slots
+  let routes = slotRoutes sx encl scope slots
   routesRef := routes
   realizeRecDictApps sx rest
 
@@ -744,8 +722,10 @@ grantDecl gctx pe mid decl0 = go decl0
     go (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
       d
 
--- A method that takes grants declares them after its value arguments, so the
--- arity every backend reads off the declaration counts them.
+-- A method that takes grants declares them ahead of its value arguments, so the arity
+-- and the argument positions every backend reads off the declaration count them.  Ahead,
+-- because a body may use them in a function it returns, and it runs as soon as it has
+-- the parameters its clause is written with.
 grantIfaceMethod : GraphCtx ->
   PassEvidence ->
   String ->
@@ -766,7 +746,7 @@ grantIfaceMethod gctx pe word (IfaceMethod n ty def mloc) =
     Some mg =>
       IfaceMethod
         n
-        (insertGrantArrows mg.mgArity (listLen mg.mgNames) ty)
+        (insertGrantArrows (listLen mg.mgNames) ty)
         (map
           (d => match d
             MethodDefault cs =>
@@ -774,9 +754,9 @@ grantIfaceMethod gctx pe word (IfaceMethod n ty def mloc) =
                 (map
                   (c => match c
                     FunClause ps e =>
-                      let (ps2, e2) =
-                        grantMethodParams gctx mg n ps (grantBody gctx pe e)
-                      FunClause ps2 e2)
+                      FunClause
+                        (grantMethodParams mg n ps)
+                        (grantBody gctx pe e))
                   cs))
           def)
         mloc
@@ -785,41 +765,17 @@ grantImplMethod : GraphCtx -> PassEvidence -> String -> ImplMethod -> ImplMethod
 grantImplMethod gctx pe word (ImplMethod n ps e) =
   match methodGrantOf gctx word n
     None => ImplMethod n ps (grantBody gctx pe e)
-    Some mg =>
-      let (ps2, e2) = grantMethodParams gctx mg n ps (grantBody gctx pe e)
-      ImplMethod n ps2 e2
+    Some mg => ImplMethod n (grantMethodParams mg n ps) (grantBody gctx pe e)
 
--- A method clause's grant parameters, after its value parameters; a clause
--- written with fewer parameters than the method's arity takes the missing ones
--- first and applies its body to them.
-grantMethodParams : GraphCtx ->
-  MethodGrant ->
-  String ->
-  List Pat ->
-  Expr ->
-  (List Pat, Expr)
-grantMethodParams gctx mg n ps body =
-  let grants = grantParamPats mg.mgNames n
-  let given = listLen ps
-  if given >= mg.mgArity then
-    (take mg.mgArity ps ++ grants ++ drop mg.mgArity ps, body)
-  else
-    let missing =
-      map (_ => freshGrantName gctx.graphRun.grants ()) (range given mg.mgArity)
-    (
-      ps ++ map (x => PVar x (Loc "" 0 0 0 0) noBinderId) missing ++ grants,
-      applyExprs body (map EVar missing),
-    )
+-- A method clause's parameters: its grants, then the ones it was written with.
+grantMethodParams : MethodGrant -> String -> List Pat -> List Pat
+grantMethodParams mg n ps = grantParamPats mg.mgNames n ++ ps
 
--- [g] `List String` arguments after the first [k] arrows of a method's type.
-insertGrantArrows : Int -> Int -> Ty -> Ty
-insertGrantArrows k g (TyConstrained cs t) =
-  TyConstrained cs (insertGrantArrows k g t)
-insertGrantArrows k g (TyEffect effs tails t)
-  | k > 0 = TyEffect effs tails (insertGrantArrows k g t)
-insertGrantArrows k g (TyFun a b)
-  | k > 0 = TyFun a (insertGrantArrows (k - 1) g b)
-insertGrantArrows _ g t = grantArrows g t
+-- [g] `List String` arguments ahead of a method's own.
+insertGrantArrows : Int -> Ty -> Ty
+insertGrantArrows g (TyConstrained cs t) =
+  TyConstrained cs (insertGrantArrows g t)
+insertGrantArrows g t = grantArrows g t
 
 grantArrows : Int -> Ty -> Ty
 grantArrows g t
@@ -890,10 +846,8 @@ grantExprInner gctx pe (e@(EApp _ _))
 grantExprInner gctx pe (e@(EBinOp "|>" _ _ _))
   | boundCalleeOutrunsArgument gctx e = grantSpineInOrder gctx pe e
 grantExprInner gctx _ (EDictAt n r ev) = grantUse gctx n r ev
-grantExprInner gctx pe (EMethodAt n r ev) = match methodGrantUse gctx pe n ev
-  MethodGrants arity grants =>
-    saturateGrants gctx.graphRun.grants (EMethodAt n r ev) arity grants []
-  NoGrants => EMethodAt n r ev
+grantExprInner gctx pe (EMethodAt n r ev) =
+  applyExprs (EMethodAt n r ev) (methodGrantTerms gctx pe n ev)
 grantExprInner gctx pe (ELet m r (PVar x xloc bid) e1 e2) =
   ELet
     m
@@ -949,15 +903,6 @@ grantApp gctx pe e = match grantSpine e []
           (map (grantExpr gctx pe) args)
       None => mapChildExprs (grantExpr gctx pe) e
     None => mapChildExprs (grantExpr gctx pe) e
-  (EMethodAt n r ev, args) => match methodGrantUse gctx pe n ev
-    MethodGrants arity grants =>
-      saturateGrants
-        gctx.graphRun.grants
-        (EMethodAt n r ev)
-        arity
-        grants
-        (map (grantExpr gctx pe) args)
-    NoGrants => mapChildExprs (grantExpr gctx pe) e
   _ => mapChildExprs (grantExpr gctx pe) e
 
 -- A function applied somewhere in the spine [e] has a bound of its own to be
@@ -1144,16 +1089,15 @@ grantUse gctx n r ev =
           []
       None => applyExprs head (grantTerms gctx occ)
 
--- A method occurrence's grants.  One that dispatches passes the method's, after
--- the value arity its written type spells; a use that inference did not record
+-- The grants a method occurrence takes ahead of its arguments.  A use that inference did not record
 -- (its denotation was settled by a path that instantiates no method scheme) passes
 -- the empty authority, so the method's arity still agrees with every body and the
 -- use is refused rather than admitted.  The occurrence's
 -- published arity counts the grants, as the backends read it; the published table
 -- is read out of the cells after the pass, so that count is written to the
 -- occurrence's cell (`setOccurrenceArity`).
-methodGrantUse : GraphCtx -> PassEvidence -> String -> EvId -> MethodGrantUse
-methodGrantUse gctx pe n ev =
+methodGrantTerms : GraphCtx -> PassEvidence -> String -> EvId -> List Expr
+methodGrantTerms gctx pe n ev =
   let (PassMethod iface _ _) = passMethodOf pe ev
   let recorded = grantOccOf gctx ev
   -- The table is keyed by the method's declared name, and a use can spell it
@@ -1162,16 +1106,14 @@ methodGrantUse gctx pe n ev =
   let declared = match recorded
     Some occ => occ.goCallee
     None => n
-  let use = match methodGrantOf gctx iface declared
-    None => NoGrants
-    Some mg => match recorded
-      Some occ => MethodGrants mg.mgArity (methodTerms gctx n mg occ)
-      None => MethodGrants mg.mgArity (map (_ => bottomGrant) mg.mgNames)
-  match use
-    MethodGrants arity grants =>
-      setOccurrenceArity gctx pe ev (arity + listLen grants)
-    NoGrants => ()
-  use
+  match methodGrantOf gctx iface declared
+    None => []
+    Some mg =>
+      let grants = match recorded
+        Some occ => methodTerms gctx n mg occ
+        None => map (_ => bottomGrant) mg.mgNames
+      setOccurrenceArity gctx pe ev (mg.mgArity + listLen grants)
+      grants
 
 -- An occurrence in a module the drive served has no cell in this lineage: its
 -- entry in the index takes the count (`setServedArity`).
@@ -1465,6 +1407,9 @@ rewriteBinopExpr mctx pe (EBinOp op l r (place@(OpPlace _ ev))) =
     -- post-resolve node would keep the §8 I6.3 sentinel alive for no reason.
     RScalar tag => EAnnot (EBinOp op l r place) (tyConBuiltin tag None)
     route => binopMethodApp mctx pe op l r route
+-- A written annotation on an operator has done its work, and left in place it would be
+-- read as the scalar tag above.
+rewriteBinopExpr _ _ (EAnnot (binop@(EBinOp _ _ _ _)) _) = binop
 -- PLAN.md #11: re-tag a source integer literal to its inferred runtime rep, a 3-way
 -- decision.  setNumlitFloats already
 -- decided: float cell `Some f` ⇒ concrete Float ⇒ `ELit (LFloat f)`; otherwise the
@@ -1791,11 +1736,12 @@ methodDictArityAtOrigin mctx (OriginModule mid) key =
     None => methodDictArityOf mctx key
 methodDictArityAtOrigin mctx _ key = methodDictArityOf mctx key
 
+-- The names a site's own route holds.  The `requires` dictionaries of the instance it
+-- selects are in the site's route lists, and those of the instance's supers in the
+-- route alone.
 siteRDictName : Route -> List String
-siteRDictName (RDict d) = [d]
-siteRDictName (RDictFwd d) = [d]
-siteRDictName (RProj inner _) = routeRDictName inner
-siteRDictName _ = []
+siteRDictName (RKey _ _ sups) = flatMap routeRDictName sups
+siteRDictName r = routeRDictName r
 
 siteRDictNamesL : List Route -> List String
 siteRDictNamesL rs = flatMap routeRDictName rs
@@ -1962,7 +1908,7 @@ dictPassModulesIfEnabled : ModuleCtx ->
 dictPassModulesIfEnabled mctx dictNames corePassed core2 modules2 =
   -- Index this sweep's solved evidence before anything reads a route
   -- out of it.  Here because `dictPass` is itself a reader (`collectDictSites`,
-  -- `methodGrantUse`), and this is the Module arm's one funnel into it.
+  -- `methodGrantTerms`), and this is the Module arm's one funnel into it.
   let idx = evIndexOf (drivenEvidence mctx.mcGraph ())
   let promotedQ =
     mctx.mcGraph.crossRun.crossModuleFunPredicateSlotsQualRef.value

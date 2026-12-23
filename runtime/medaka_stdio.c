@@ -79,6 +79,7 @@ long long mdk_stdio_open(long long unit) {
      is. Nothing wakes a parked reader: `readUntil` parks for at most 10 ms at a
      time, so it sees the request on its next attempt. */
   if (exit_hook_registered) mdk_signal_channel_open();
+  mdk_stdout_fd = pins[1];
   live = box_int(++generation);
   return mdk_ok(live);
 unwind:
@@ -139,6 +140,7 @@ static int restore(void) {
   if (dup2(pins[1], 1) < 0) err = errno;
   int flags = put_flags();
   if (flags && !err) err = flags;
+  mdk_stdout_fd = 1;
   drop_pins();
   live = 0;
   /* Reads during the lease hit /dev/null: EOF is sticky in libc and nothing

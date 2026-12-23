@@ -4,7 +4,7 @@
 
 import tools.doctest.{engineName}
 import tools.test_groups.{closeGroupWalk, groupWalkEnv, openGroupWalk}
-import tools.probe_transcript.{policyFlagArgs, seedAssignments}
+import tools.probe_transcript.{seedAssignments, testChildWords}
 import support.util.{
   envOr, testFileSuffix, filterList, endsWith, contains, joinWith, splitNl,
   startsWith, anyList
@@ -86,8 +86,8 @@ stripRootPrefix root p =
 -- round-tripped rather than re-parsed by the child.
 testChildArgs : TestOptions -> Report -> Option Int -> String -> List String
 testChildArgs options report seedOpt f =
-  [
-      "test",
+  testChildWords ()
+    ++ [
       f,
       "--engines",
       joinWith "," (map engineName options.engines),
@@ -103,7 +103,6 @@ testChildArgs options report seedOpt f =
     ++ (match seedOpt
       Some s => ["--seed", intToString s]
       None => [])
-    ++ policyFlagArgs ()
 
 -- Fold over an expanded file list, aggregating whether ANY file failed
 -- (tests failed, the file itself couldn't be read/parsed, or the child

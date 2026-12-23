@@ -1,0 +1,17 @@
+-- `f` gives `Cv b Bool`; its body needs `Cv b Int`.
+interface Cv a b where
+  cv : a -> b -> Int
+
+impl Cv Int Bool where
+  cv _ _ = 1
+
+impl Cv Bool Int where
+  cv _ _ = 2
+
+call : Cv c d => c -> d -> Int
+call z w = cv z w
+
+f : Cv b Bool => b -> Int -> Int
+f x y = call x y
+
+main = println (f 1 1)

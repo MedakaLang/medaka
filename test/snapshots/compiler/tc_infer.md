@@ -1,5 +1,5 @@
 # META
-source_lines=3385
+source_lines=3453
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer: the expression inference recursion (variables, application, lambda, let and rec-let,
@@ -44,6 +44,8 @@ import types.tc_types.{
   RecordInfo,
   RecordSubst,
   ScopedMember,
+  SigVars,
+  PredicateSlot,
 }
 import types.tc_mono.{
   authRoots,
@@ -71,6 +73,7 @@ import types.tc_mono.{
   schemeMono,
   tconBuiltin,
   tupleMono,
+  tyVarNames,
 }
 import types.tc_diag_text.{
   annotationRowMsg,
@@ -151,6 +154,7 @@ import types.tc_unify.{
   recordFileValueFlow,
   refStored,
   settleFieldReads,
+  settlePatLitsSince,
   unify,
   unifyIn,
   unifyIntoOrd,
@@ -160,6 +164,8 @@ import types.tc_unify.{
   wantAuthority,
   zipBindFrom,
   closeScope,
+  lowerToCurrent,
+  monoUnboundVarLevels,
 }
 import types.tc_decls_types.{signatureSpine}
 import types.tc_decls.{
@@ -172,6 +178,7 @@ import types.tc_decls.{
 }
 import types.tc_solve.{
   goalsMark,
+  improveAnnotatedGoals,
   improveLocalGoals,
   isLocalAbsName,
   pushLocalDictApp,
@@ -180,12 +187,13 @@ import types.tc_solve_givens.{stateContext}
 import types.tc_solve_check.{
   callOblsWindow,
   checkWrittenContext,
-  gateRefutes,
+  gateRefutesSigned,
   declaredPredicateSlots,
   finalizeNumBoundary,
   localNumGuard,
   memberTiedSurvivors,
   numConstrainedIds,
+  withKnownSupers,
 }
 import types.tc_shadow.{methodCellOf, standaloneValueBinding}
 import types.tc_effects.{
@@ -358,6 +366,7 @@ import support.util.{
   joinWith,
   listLen,
   zipL,
+  filterList,
 }
 import types.effect_infer.{captureEffects}
 import frontend.exhaust.{
@@ -2595,38 +2604,97 @@ storedAt env members elem =
   each ((e, ty) => recordValueFileBound env.teDyn.dcModule e elem ty) members
 
 inferAnnot : TcEnv -> Expr -> Ty -> Mono
-inferAnnot env e ty =
+inferAnnot env e ty
+  | isEmptyL (tyVarNames ty) =
+    let (annot, _, _) = inferAscribed env e ty
+    annot
+  | otherwise = inferAnnotOverVars env e ty
+
+-- [e] at the type [ty] writes, with [ty]'s type variables, and its rows and authorities.
+inferAscribed : TcEnv -> Expr -> Ty -> (Mono, List (String, Mono), SigVars)
+inferAscribed env e ty =
   checkAnnotationRow env.teDyn.dcModule ty
-  let oblN0 = wMark env.teDyn.dcModule.mcCells.implObls
-  let callN0 = wMark env.teDyn.dcModule.mcCells.obls
   let t = infer env e
-  let pair = astTypeFreshTbl env.teDyn.dcModule ty
-  let annot = fst pair
+  let (annot, written, sigVars) = astTypeFreshTbl env.teDyn.dcModule ty
   -- The annotated expression flows into the written type as an argument
   -- into its parameter: a qualified annotation bounds its abstraction.
   argumentIntoOrd True env (Some e) annot t
-  checkAnnotTooGeneral env.teDyn.dcModule ty (map snd (snd pair))
-  -- The written variables are declared for the annotated expression's goals.
+  (annot, written, sigVars)
+
+-- An annotation with type variables.  It is inferred one level in, so a variable that met
+-- one of the enclosing binder's stands below the annotation's own.  Such a variable is the
+-- binder's: its goals are held to the binder's context, not to this one (DICT §3).
+inferAnnotOverVars : TcEnv -> Expr -> Ty -> Mono
+inferAnnotOverVars env e ty =
+  let mctx = env.teDyn.dcModule
+  let oblN0 = wMark mctx.mcCells.implObls
+  let callN0 = wMark mctx.mcCells.obls
+  let lits0 = listLen mctx.mcCells.patLitDeferred.value
+  enterLevel mctx ()
+  let (annot, written, sigVars) = inferAscribed env e ty
+  -- The written type can give a held field read its receiver, and the read can then fix
+  -- one of the annotation's variables.
+  settleFieldReads mctx False
+  let own =
+    filterList (snd >> standsAtLevel mctx.mcCells.currentLevel.value) written
+  settlePatLitsSince env.teDyn lits0 (map snd own)
+  checkAnnotTooGeneral mctx ty (map snd written)
+  -- The annotation's variables are declared for the annotated expression's goals.
   -- Past it they are not: an annotated local that generalizes declares them as
   -- its quantified variables, and one that does not leaves them to its binder.
-  let annotation = [("", ty, snd pair)]
+  let given = writtenPredicates mctx ty written sigVars
+  checkAnnotatedGoals env (ty, own, given) oblN0 callN0
+  exitLevel mctx ()
+  lowerToCurrent mctx annot
+  annot
+
+-- Holds the goals recorded since the marks to an annotation: its type, its own variables
+-- and the predicates its context states.
+checkAnnotatedGoals : TcEnv ->
+  (Ty, List (String, Mono), List PredicateSlot) ->
+  Int ->
+  Int ->
+  Unit
+checkAnnotatedGoals env (ty, own, given) oblN0 callN0 =
+  let mctx = env.teDyn.dcModule
+  let annotation = [("", ty, own)]
   let declared = sccProtectedSignatureIds annotation
   if omSize declared == 0 then
     ()
   else
+    let goals =
+      wWindow mctx.mcCells.implObls oblN0 ++ callUOblsWindow mctx callN0
+    improveAnnotatedGoals env.teDyn declared goals
     checkWrittenContext
-      env.teDyn.dcModule
+      mctx
       WrittenContext {
-        wcBinder = DeclaredByAnnotation,
+        wcBinder = DeclaredByAnnotation (captureScope mctx ()),
         wcVarMaps = annotation,
         wcVars = declared,
         wcRigid = declared,
-        wcGivens = [],
-        wcReported = gateRefutes env.teDyn.dcModule,
+        wcGivens = withKnownSupers mctx given,
+        wcReported = gateRefutesSigned mctx,
       }
-      (wWindow env.teDyn.dcModule.mcCells.implObls oblN0
-        ++ callUOblsWindow env.teDyn.dcModule callN0)
-  annot
+      goals
+
+-- The predicates the context of [ty] states.
+writtenPredicates : ModuleCtx ->
+  Ty ->
+  List (String, Mono) ->
+  SigVars ->
+  List PredicateSlot
+writtenPredicates mctx ty tvs sigVars =
+  declaredPredicateSlots
+    (constraintVarIfaceMonos (sigConstraints ty) tvs)
+    (constraintVarArgMonos
+      mctx
+      (sigConstraints ty)
+      (sigConstraintArgTys ty)
+      sigVars
+      tvs)
+
+standsAtLevel : Int -> Mono -> Bool
+standsAtLevel level t = allList (snd >> (>= level)) (monoUnboundVarLevels t)
 
 -- An annotated expression is evaluated where it stands, by no call, so a row its
 -- type leads with would be a bound that holds nothing.
@@ -3390,18 +3458,18 @@ peelOntoParams dyn (Some src) patTypes pats =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "refBindingId" false) (mem "BuiltinClass" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "WrittenContext" true) (mem "DoCtx" true) (mem "DynCtx" true) (mem "EnvBinding" true) (mem "GoalKind" true) (mem "HeldFieldRead" true) (mem "JoinContext" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "SiteKind" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "ValueScheme" true) (mem "dynFor" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" false) (mem "RecordSubst" false) (mem "ScopedMember" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "authRoots" false) (mem "authRowRoots" false) (mem "containerParamScalarArg" false) (mem "monoUnboundIds" false) (mem "containsI" false) (mem "domainIsTupleOfArity" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "expectedParamTypes" false) (mem "funArity" false) (mem "headMonoNode" false) (mem "headTyconNameMono" false) (mem "joinCellOf" false) (mem "litType" false) (mem "matchCol0Type" false) (mem "monoHasArrowInSlot" false) (mem "monoIsBool" false) (mem "monoScheme" false) (mem "peelArrows" false) (mem "peelQual" false) (mem "resultAfterArrows" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "tupleMono" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "refBindingId" false) (mem "BuiltinClass" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "WrittenContext" true) (mem "DoCtx" true) (mem "DynCtx" true) (mem "EnvBinding" true) (mem "GoalKind" true) (mem "HeldFieldRead" true) (mem "JoinContext" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "SiteKind" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "ValueScheme" true) (mem "dynFor" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" false) (mem "RecordSubst" false) (mem "ScopedMember" false) (mem "SigVars" false) (mem "PredicateSlot" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "authRoots" false) (mem "authRowRoots" false) (mem "containerParamScalarArg" false) (mem "monoUnboundIds" false) (mem "containsI" false) (mem "domainIsTupleOfArity" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "expectedParamTypes" false) (mem "funArity" false) (mem "headMonoNode" false) (mem "headTyconNameMono" false) (mem "joinCellOf" false) (mem "litType" false) (mem "matchCol0Type" false) (mem "monoHasArrowInSlot" false) (mem "monoIsBool" false) (mem "monoScheme" false) (mem "peelArrows" false) (mem "peelQual" false) (mem "resultAfterArrows" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "tupleMono" false) (mem "tyVarNames" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "annotationRowMsg" false) (mem "appSpineName" false) (mem "bangOnBoolHelp" false) (mem "bangOnBoolMsg" false) (mem "binderNonExhaustiveMsg" false) (mem "bindOutsideDoMsg" false) (mem "calleeSpelling" false) (mem "containerArgHint" false) (mem "containerArgMsg" false) (mem "discardedValueFix" false) (mem "discardedValueMsg" false) (mem "doBindArgHint" false) (mem "doBindArgMsg" false) (mem "thenableArgHint" false) (mem "thenableArgMsg" false) (mem "i64RangeText" false) (mem "locKey" false) (mem "nonExhaustiveMatchWarning" false) (mem "lambdaCallMeantHelp" false) (mem "lambdaWhereValueMsg" false) (mem "notAFunctionHint" false) (mem "notAFunctionMsg" false) (mem "notAFunctionMsgFor" false) (mem "overAppliedMsg" false) (mem "renderCallArgs" false) (mem "tyOfMsg" false) (mem "u64RangeText" false) (mem "unknownFieldMsg" false) (mem "unreachableAltWarning" false) (mem "unreachableArmWarning" false) (mem "wideAnnotateHelp" false) (mem "writtenDiag" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "currentScopeStore" false) (mem "dynAtIfSome" false) (mem "envAt" false) (mem "envAtIfSome" false) (mem "mctxAt" false) (mem "wMark" false) (mem "wWindow" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "extendLocalVar" false) (mem "extendLocalVars" false) (mem "funClausePair" false) (mem "lookupCtor" false) (mem "lookupLocalFlag" false) (mem "lookupHeadRecord" false) (mem "lookupMethodRow" false) (mem "lookupVar" false) (mem "seedAlphaLets" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorHelpFixAt" false) (mem "recordTypeError" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "applicationRowTyped" false) (mem "bindFrom" false) (mem "calleeArrow" false) (mem "captureScope" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "instantiateValueTracked" false) (mem "joinValueTypes" false) (mem "monoHasNonCovariantSlot" false) (mem "noteNumlitCtx" false) (mem "openRow" false) (mem "operandSlot" false) (mem "optionOrFresh" false) (mem "performEffect" false) (mem "poisonMismatchVars" false) (mem "predicateSlotArgs" false) (mem "predicateSlotCSlots" false) (mem "recordFileValueFlow" false) (mem "refStored" false) (mem "settleFieldReads" false) (mem "unify" false) (mem "unifyIn" false) (mem "unifyIntoOrd" false) (mem "unifyParamsExpected" false) (mem "unifySourceDomains" false) (mem "valueJoinOps" false) (mem "wantAuthority" false) (mem "zipBindFrom" false) (mem "closeScope" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "applicationRowTyped" false) (mem "bindFrom" false) (mem "calleeArrow" false) (mem "captureScope" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "instantiateValueTracked" false) (mem "joinValueTypes" false) (mem "monoHasNonCovariantSlot" false) (mem "noteNumlitCtx" false) (mem "openRow" false) (mem "operandSlot" false) (mem "optionOrFresh" false) (mem "performEffect" false) (mem "poisonMismatchVars" false) (mem "predicateSlotArgs" false) (mem "predicateSlotCSlots" false) (mem "recordFileValueFlow" false) (mem "refStored" false) (mem "settleFieldReads" false) (mem "settlePatLitsSince" false) (mem "unify" false) (mem "unifyIn" false) (mem "unifyIntoOrd" false) (mem "unifyParamsExpected" false) (mem "unifySourceDomains" false) (mem "valueJoinOps" false) (mem "wantAuthority" false) (mem "zipBindFrom" false) (mem "closeScope" false) (mem "lowerToCurrent" false) (mem "monoUnboundVarLevels" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "signatureSpine" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "astTypeFreshTbl" false) (mem "declaredVarMonos" false) (mem "sigVarsIn" false) (mem "instantiateSigTracked" false) (mem "sigToSchemeTvs" false) (mem "headAnnotTy" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "goalsMark" false) (mem "improveLocalGoals" false) (mem "isLocalAbsName" false) (mem "pushLocalDictApp" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "goalsMark" false) (mem "improveAnnotatedGoals" false) (mem "improveLocalGoals" false) (mem "isLocalAbsName" false) (mem "pushLocalDictApp" false))))
 (DUse false (UseGroup ("types" "tc_solve_givens") ((mem "stateContext" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "callOblsWindow" false) (mem "checkWrittenContext" false) (mem "gateRefutes" false) (mem "declaredPredicateSlots" false) (mem "finalizeNumBoundary" false) (mem "localNumGuard" false) (mem "memberTiedSurvivors" false) (mem "numConstrainedIds" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "callOblsWindow" false) (mem "checkWrittenContext" false) (mem "gateRefutesSigned" false) (mem "declaredPredicateSlots" false) (mem "finalizeNumBoundary" false) (mem "localNumGuard" false) (mem "memberTiedSurvivors" false) (mem "numConstrainedIds" false) (mem "withKnownSupers" false))))
 (DUse false (UseGroup ("types" "tc_shadow") ((mem "methodCellOf" false) (mem "standaloneValueBinding" false))))
 (DUse false (UseGroup ("types" "tc_effects") ((mem "finishValueEffectsKeeping" false) (mem "beginEffectSummaryScope" false) (mem "collectProducedSummary" false) (mem "freshEffectSummary" false) (mem "localBindingSummary" false) (mem "notePerformSite" false) (mem "recordEffectBody" false) (mem "registerLocalAbsIf" false) (mem "registerLocalGroupAbs" false) (mem "argumentAuthority" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "appSpineArgCount" false) (mem "grantOnlyBindingId" false) (mem "recordCallFileBound" false) (mem "recordCompositionFileBound" false) (mem "rowMayBoundCall" false) (mem "recordClauseFileBound" false) (mem "recordGrantOcc" false) (mem "recordInstanceFileBound" false) (mem "recordValueFileBound" false))))
@@ -3421,7 +3489,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "zipL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "zipL" false) (mem "filterList" false))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "captureEffects" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "desugarPat" false) (mem "Oracle" false) (mem "oracleForPats" false) (mem "patHasRange" false) (mem "patUnreachable" false) (mem "renderWitness" false) (mem "useful" false) (mem "usefulWitness" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "exprSpanLoc" false))))
@@ -3830,7 +3898,17 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DTypeSig false "storedAt" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Expr") (TyCon "Mono"))) (TyFun (TyCon "Mono") (TyCon "Unit")))))
 (DFunDef false "storedAt" ((PVar "env") (PVar "members") (PVar "elem")) (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "e") (PVar "ty"))) (EApp (EApp (EApp (EApp (EVar "recordValueFileBound") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "e")) (EVar "elem")) (EVar "ty")))) (EVar "members")))
 (DTypeSig false "inferAnnot" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Ty") (TyCon "Mono")))))
-(DFunDef false "inferAnnot" ((PVar "env") (PVar "e") (PVar "ty")) (EBlock (DoExpr (EApp (EApp (EVar "checkAnnotationRow") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "ty"))) (DoLet false false (PVar "oblN0") (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "implObls"))) (DoLet false false (PVar "callN0") (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "obls"))) (DoLet false false (PVar "t") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "e"))) (DoLet false false (PVar "pair") (EApp (EApp (EVar "astTypeFreshTbl") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "ty"))) (DoLet false false (PVar "annot") (EApp (EVar "fst") (EVar "pair"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "argumentIntoOrd") (EVar "True")) (EVar "env")) (EApp (EVar "Some") (EVar "e"))) (EVar "annot")) (EVar "t"))) (DoExpr (EApp (EApp (EApp (EVar "checkAnnotTooGeneral") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "ty")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EVar "snd") (EVar "pair"))))) (DoLet false false (PVar "annotation") (EListLit (ETuple (ELit (LString "")) (EVar "ty") (EApp (EVar "snd") (EVar "pair"))))) (DoLet false false (PVar "declared") (EApp (EVar "sccProtectedSignatureIds") (EVar "annotation"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "omSize") (EVar "declared")) (ELit (LInt 0))) (ELit LUnit) (EApp (EApp (EApp (EVar "checkWrittenContext") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ERecordCreate "WrittenContext" ((fa "wcBinder" (EVar "DeclaredByAnnotation")) (fa "wcVarMaps" (EVar "annotation")) (fa "wcVars" (EVar "declared")) (fa "wcRigid" (EVar "declared")) (fa "wcGivens" (EListLit)) (fa "wcReported" (EApp (EVar "gateRefutes") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")))))) (EBinOp "++" (EApp (EApp (EVar "wWindow") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "implObls")) (EVar "oblN0")) (EApp (EApp (EVar "callUOblsWindow") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "callN0")))))) (DoExpr (EVar "annot"))))
+(DFunDef false "inferAnnot" ((PVar "env") (PVar "e") (PVar "ty")) (EIf (EApp (EVar "isEmptyL") (EApp (EVar "tyVarNames") (EVar "ty"))) (EBlock (DoLet false false (PTuple (PVar "annot") PWild PWild) (EApp (EApp (EApp (EVar "inferAscribed") (EVar "env")) (EVar "e")) (EVar "ty"))) (DoExpr (EVar "annot"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "inferAnnotOverVars") (EVar "env")) (EVar "e")) (EVar "ty")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "inferAscribed" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Ty") (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyCon "SigVars"))))))
+(DFunDef false "inferAscribed" ((PVar "env") (PVar "e") (PVar "ty")) (EBlock (DoExpr (EApp (EApp (EVar "checkAnnotationRow") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "ty"))) (DoLet false false (PVar "t") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "e"))) (DoLet false false (PTuple (PVar "annot") (PVar "written") (PVar "sigVars")) (EApp (EApp (EVar "astTypeFreshTbl") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "ty"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "argumentIntoOrd") (EVar "True")) (EVar "env")) (EApp (EVar "Some") (EVar "e"))) (EVar "annot")) (EVar "t"))) (DoExpr (ETuple (EVar "annot") (EVar "written") (EVar "sigVars")))))
+(DTypeSig false "inferAnnotOverVars" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Ty") (TyCon "Mono")))))
+(DFunDef false "inferAnnotOverVars" ((PVar "env") (PVar "e") (PVar "ty")) (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (DoLet false false (PVar "oblN0") (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls"))) (DoLet false false (PVar "callN0") (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls"))) (DoLet false false (PVar "lits0") (EApp (EVar "listLen") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "patLitDeferred") "value"))) (DoExpr (EApp (EApp (EVar "enterLevel") (EVar "mctx")) (ELit LUnit))) (DoLet false false (PTuple (PVar "annot") (PVar "written") (PVar "sigVars")) (EApp (EApp (EApp (EVar "inferAscribed") (EVar "env")) (EVar "e")) (EVar "ty"))) (DoExpr (EApp (EApp (EVar "settleFieldReads") (EVar "mctx")) (EVar "False"))) (DoLet false false (PVar "own") (EApp (EApp (EVar "filterList") (EBinOp ">>" (EVar "snd") (EApp (EVar "standsAtLevel") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")))) (EVar "written"))) (DoExpr (EApp (EApp (EApp (EVar "settlePatLitsSince") (EFieldAccess (EVar "env") "teDyn")) (EVar "lits0")) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "own")))) (DoExpr (EApp (EApp (EApp (EVar "checkAnnotTooGeneral") (EVar "mctx")) (EVar "ty")) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "written")))) (DoLet false false (PVar "given") (EApp (EApp (EApp (EApp (EVar "writtenPredicates") (EVar "mctx")) (EVar "ty")) (EVar "written")) (EVar "sigVars"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "checkAnnotatedGoals") (EVar "env")) (ETuple (EVar "ty") (EVar "own") (EVar "given"))) (EVar "oblN0")) (EVar "callN0"))) (DoExpr (EApp (EApp (EVar "exitLevel") (EVar "mctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "lowerToCurrent") (EVar "mctx")) (EVar "annot"))) (DoExpr (EVar "annot"))))
+(DTypeSig false "checkAnnotatedGoals" (TyFun (TyCon "TcEnv") (TyFun (TyTuple (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit"))))))
+(DFunDef false "checkAnnotatedGoals" ((PVar "env") (PTuple (PVar "ty") (PVar "own") (PVar "given")) (PVar "oblN0") (PVar "callN0")) (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (DoLet false false (PVar "annotation") (EListLit (ETuple (ELit (LString "")) (EVar "ty") (EVar "own")))) (DoLet false false (PVar "declared") (EApp (EVar "sccProtectedSignatureIds") (EVar "annotation"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "omSize") (EVar "declared")) (ELit (LInt 0))) (ELit LUnit) (EBlock (DoLet false false (PVar "goals") (EBinOp "++" (EApp (EApp (EVar "wWindow") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls")) (EVar "oblN0")) (EApp (EApp (EVar "callUOblsWindow") (EVar "mctx")) (EVar "callN0")))) (DoExpr (EApp (EApp (EApp (EVar "improveAnnotatedGoals") (EFieldAccess (EVar "env") "teDyn")) (EVar "declared")) (EVar "goals"))) (DoExpr (EApp (EApp (EApp (EVar "checkWrittenContext") (EVar "mctx")) (ERecordCreate "WrittenContext" ((fa "wcBinder" (EApp (EVar "DeclaredByAnnotation") (EApp (EApp (EVar "captureScope") (EVar "mctx")) (ELit LUnit)))) (fa "wcVarMaps" (EVar "annotation")) (fa "wcVars" (EVar "declared")) (fa "wcRigid" (EVar "declared")) (fa "wcGivens" (EApp (EApp (EVar "withKnownSupers") (EVar "mctx")) (EVar "given"))) (fa "wcReported" (EApp (EVar "gateRefutesSigned") (EVar "mctx")))))) (EVar "goals"))))))))
+(DTypeSig false "writtenPredicates" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "SigVars") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))))
+(DFunDef false "writtenPredicates" ((PVar "mctx") (PVar "ty") (PVar "tvs") (PVar "sigVars")) (EApp (EApp (EVar "declaredPredicateSlots") (EApp (EApp (EVar "constraintVarIfaceMonos") (EApp (EVar "sigConstraints") (EVar "ty"))) (EVar "tvs"))) (EApp (EApp (EApp (EApp (EApp (EVar "constraintVarArgMonos") (EVar "mctx")) (EApp (EVar "sigConstraints") (EVar "ty"))) (EApp (EVar "sigConstraintArgTys") (EVar "ty"))) (EVar "sigVars")) (EVar "tvs"))))
+(DTypeSig false "standsAtLevel" (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyCon "Bool"))))
+(DFunDef false "standsAtLevel" ((PVar "level") (PVar "t")) (EApp (EApp (EVar "allList") (EBinOp ">>" (EVar "snd") (ELam ((PVar "$sec$s")) (EBinOp ">=" (EVar "$sec$s") (EVar "level"))))) (EApp (EVar "monoUnboundVarLevels") (EVar "t"))))
 (DTypeSig false "checkAnnotationRow" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Unit"))))
 (DFunDef false "checkAnnotationRow" ((PVar "mctx") (PVar "ty")) (EMatch (EApp (EApp (EVar "signatureSpine") (EVar "mctx")) (EVar "ty")) (arm (POr (PCon "TyEffect" PWild PWild PWild) (PCon "TyConstrained" PWild (PCon "TyEffect" PWild PWild PWild))) () (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TEffectKindMismatch")) (EApp (EVar "annotationRowMsg") (EVar "ty")))) (arm PWild () (ELit LUnit))))
 (DTypeSig false "inferHeadAnnot" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Ty") (TyCon "Mono")))))
@@ -3942,18 +4020,18 @@ peelOntoParams dyn (Some src) patTypes pats =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "refBindingId" false) (mem "BuiltinClass" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "WrittenContext" true) (mem "DoCtx" true) (mem "DynCtx" true) (mem "EnvBinding" true) (mem "GoalKind" true) (mem "HeldFieldRead" true) (mem "JoinContext" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "SiteKind" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "ValueScheme" true) (mem "dynFor" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" false) (mem "RecordSubst" false) (mem "ScopedMember" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "authRoots" false) (mem "authRowRoots" false) (mem "containerParamScalarArg" false) (mem "monoUnboundIds" false) (mem "containsI" false) (mem "domainIsTupleOfArity" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "expectedParamTypes" false) (mem "funArity" false) (mem "headMonoNode" false) (mem "headTyconNameMono" false) (mem "joinCellOf" false) (mem "litType" false) (mem "matchCol0Type" false) (mem "monoHasArrowInSlot" false) (mem "monoIsBool" false) (mem "monoScheme" false) (mem "peelArrows" false) (mem "peelQual" false) (mem "resultAfterArrows" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "tupleMono" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "refBindingId" false) (mem "BuiltinClass" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "WrittenContext" true) (mem "DoCtx" true) (mem "DynCtx" true) (mem "EnvBinding" true) (mem "GoalKind" true) (mem "HeldFieldRead" true) (mem "JoinContext" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "SiteKind" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "ValueScheme" true) (mem "dynFor" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" false) (mem "RecordSubst" false) (mem "ScopedMember" false) (mem "SigVars" false) (mem "PredicateSlot" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "authRoots" false) (mem "authRowRoots" false) (mem "containerParamScalarArg" false) (mem "monoUnboundIds" false) (mem "containsI" false) (mem "domainIsTupleOfArity" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "expectedParamTypes" false) (mem "funArity" false) (mem "headMonoNode" false) (mem "headTyconNameMono" false) (mem "joinCellOf" false) (mem "litType" false) (mem "matchCol0Type" false) (mem "monoHasArrowInSlot" false) (mem "monoIsBool" false) (mem "monoScheme" false) (mem "peelArrows" false) (mem "peelQual" false) (mem "resultAfterArrows" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "tupleMono" false) (mem "tyVarNames" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "annotationRowMsg" false) (mem "appSpineName" false) (mem "bangOnBoolHelp" false) (mem "bangOnBoolMsg" false) (mem "binderNonExhaustiveMsg" false) (mem "bindOutsideDoMsg" false) (mem "calleeSpelling" false) (mem "containerArgHint" false) (mem "containerArgMsg" false) (mem "discardedValueFix" false) (mem "discardedValueMsg" false) (mem "doBindArgHint" false) (mem "doBindArgMsg" false) (mem "thenableArgHint" false) (mem "thenableArgMsg" false) (mem "i64RangeText" false) (mem "locKey" false) (mem "nonExhaustiveMatchWarning" false) (mem "lambdaCallMeantHelp" false) (mem "lambdaWhereValueMsg" false) (mem "notAFunctionHint" false) (mem "notAFunctionMsg" false) (mem "notAFunctionMsgFor" false) (mem "overAppliedMsg" false) (mem "renderCallArgs" false) (mem "tyOfMsg" false) (mem "u64RangeText" false) (mem "unknownFieldMsg" false) (mem "unreachableAltWarning" false) (mem "unreachableArmWarning" false) (mem "wideAnnotateHelp" false) (mem "writtenDiag" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "currentScopeStore" false) (mem "dynAtIfSome" false) (mem "envAt" false) (mem "envAtIfSome" false) (mem "mctxAt" false) (mem "wMark" false) (mem "wWindow" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "extendLocalVar" false) (mem "extendLocalVars" false) (mem "funClausePair" false) (mem "lookupCtor" false) (mem "lookupLocalFlag" false) (mem "lookupHeadRecord" false) (mem "lookupMethodRow" false) (mem "lookupVar" false) (mem "seedAlphaLets" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorHelpFixAt" false) (mem "recordTypeError" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "applicationRowTyped" false) (mem "bindFrom" false) (mem "calleeArrow" false) (mem "captureScope" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "instantiateValueTracked" false) (mem "joinValueTypes" false) (mem "monoHasNonCovariantSlot" false) (mem "noteNumlitCtx" false) (mem "openRow" false) (mem "operandSlot" false) (mem "optionOrFresh" false) (mem "performEffect" false) (mem "poisonMismatchVars" false) (mem "predicateSlotArgs" false) (mem "predicateSlotCSlots" false) (mem "recordFileValueFlow" false) (mem "refStored" false) (mem "settleFieldReads" false) (mem "unify" false) (mem "unifyIn" false) (mem "unifyIntoOrd" false) (mem "unifyParamsExpected" false) (mem "unifySourceDomains" false) (mem "valueJoinOps" false) (mem "wantAuthority" false) (mem "zipBindFrom" false) (mem "closeScope" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "applicationRowTyped" false) (mem "bindFrom" false) (mem "calleeArrow" false) (mem "captureScope" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "instantiateValueTracked" false) (mem "joinValueTypes" false) (mem "monoHasNonCovariantSlot" false) (mem "noteNumlitCtx" false) (mem "openRow" false) (mem "operandSlot" false) (mem "optionOrFresh" false) (mem "performEffect" false) (mem "poisonMismatchVars" false) (mem "predicateSlotArgs" false) (mem "predicateSlotCSlots" false) (mem "recordFileValueFlow" false) (mem "refStored" false) (mem "settleFieldReads" false) (mem "settlePatLitsSince" false) (mem "unify" false) (mem "unifyIn" false) (mem "unifyIntoOrd" false) (mem "unifyParamsExpected" false) (mem "unifySourceDomains" false) (mem "valueJoinOps" false) (mem "wantAuthority" false) (mem "zipBindFrom" false) (mem "closeScope" false) (mem "lowerToCurrent" false) (mem "monoUnboundVarLevels" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "signatureSpine" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "astTypeFreshTbl" false) (mem "declaredVarMonos" false) (mem "sigVarsIn" false) (mem "instantiateSigTracked" false) (mem "sigToSchemeTvs" false) (mem "headAnnotTy" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "goalsMark" false) (mem "improveLocalGoals" false) (mem "isLocalAbsName" false) (mem "pushLocalDictApp" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "goalsMark" false) (mem "improveAnnotatedGoals" false) (mem "improveLocalGoals" false) (mem "isLocalAbsName" false) (mem "pushLocalDictApp" false))))
 (DUse false (UseGroup ("types" "tc_solve_givens") ((mem "stateContext" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "callOblsWindow" false) (mem "checkWrittenContext" false) (mem "gateRefutes" false) (mem "declaredPredicateSlots" false) (mem "finalizeNumBoundary" false) (mem "localNumGuard" false) (mem "memberTiedSurvivors" false) (mem "numConstrainedIds" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "callOblsWindow" false) (mem "checkWrittenContext" false) (mem "gateRefutesSigned" false) (mem "declaredPredicateSlots" false) (mem "finalizeNumBoundary" false) (mem "localNumGuard" false) (mem "memberTiedSurvivors" false) (mem "numConstrainedIds" false) (mem "withKnownSupers" false))))
 (DUse false (UseGroup ("types" "tc_shadow") ((mem "methodCellOf" false) (mem "standaloneValueBinding" false))))
 (DUse false (UseGroup ("types" "tc_effects") ((mem "finishValueEffectsKeeping" false) (mem "beginEffectSummaryScope" false) (mem "collectProducedSummary" false) (mem "freshEffectSummary" false) (mem "localBindingSummary" false) (mem "notePerformSite" false) (mem "recordEffectBody" false) (mem "registerLocalAbsIf" false) (mem "registerLocalGroupAbs" false) (mem "argumentAuthority" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "appSpineArgCount" false) (mem "grantOnlyBindingId" false) (mem "recordCallFileBound" false) (mem "recordCompositionFileBound" false) (mem "rowMayBoundCall" false) (mem "recordClauseFileBound" false) (mem "recordGrantOcc" false) (mem "recordInstanceFileBound" false) (mem "recordValueFileBound" false))))
@@ -3973,7 +4051,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "zipL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "zipL" false) (mem "filterList" false))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "captureEffects" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "desugarPat" false) (mem "Oracle" false) (mem "oracleForPats" false) (mem "patHasRange" false) (mem "patUnreachable" false) (mem "renderWitness" false) (mem "useful" false) (mem "usefulWitness" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "exprSpanLoc" false))))
@@ -4382,7 +4460,17 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DTypeSig false "storedAt" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Expr") (TyCon "Mono"))) (TyFun (TyCon "Mono") (TyCon "Unit")))))
 (DFunDef false "storedAt" ((PVar "env") (PVar "members") (PVar "elem")) (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "e") (PVar "ty"))) (EApp (EApp (EApp (EApp (EVar "recordValueFileBound") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "e")) (EDictApp "elem")) (EVar "ty")))) (EVar "members")))
 (DTypeSig false "inferAnnot" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Ty") (TyCon "Mono")))))
-(DFunDef false "inferAnnot" ((PVar "env") (PVar "e") (PVar "ty")) (EBlock (DoExpr (EApp (EApp (EVar "checkAnnotationRow") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "ty"))) (DoLet false false (PVar "oblN0") (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "implObls"))) (DoLet false false (PVar "callN0") (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "obls"))) (DoLet false false (PVar "t") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "e"))) (DoLet false false (PVar "pair") (EApp (EApp (EVar "astTypeFreshTbl") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "ty"))) (DoLet false false (PVar "annot") (EApp (EVar "fst") (EVar "pair"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "argumentIntoOrd") (EVar "True")) (EVar "env")) (EApp (EVar "Some") (EVar "e"))) (EVar "annot")) (EVar "t"))) (DoExpr (EApp (EApp (EApp (EVar "checkAnnotTooGeneral") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "ty")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EVar "snd") (EVar "pair"))))) (DoLet false false (PVar "annotation") (EListLit (ETuple (ELit (LString "")) (EVar "ty") (EApp (EVar "snd") (EVar "pair"))))) (DoLet false false (PVar "declared") (EApp (EVar "sccProtectedSignatureIds") (EVar "annotation"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "omSize") (EVar "declared")) (ELit (LInt 0))) (ELit LUnit) (EApp (EApp (EApp (EVar "checkWrittenContext") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (ERecordCreate "WrittenContext" ((fa "wcBinder" (EVar "DeclaredByAnnotation")) (fa "wcVarMaps" (EVar "annotation")) (fa "wcVars" (EVar "declared")) (fa "wcRigid" (EVar "declared")) (fa "wcGivens" (EListLit)) (fa "wcReported" (EApp (EVar "gateRefutes") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")))))) (EBinOp "++" (EApp (EApp (EVar "wWindow") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "implObls")) (EVar "oblN0")) (EApp (EApp (EVar "callUOblsWindow") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "callN0")))))) (DoExpr (EVar "annot"))))
+(DFunDef false "inferAnnot" ((PVar "env") (PVar "e") (PVar "ty")) (EIf (EApp (EVar "isEmptyL") (EApp (EVar "tyVarNames") (EVar "ty"))) (EBlock (DoLet false false (PTuple (PVar "annot") PWild PWild) (EApp (EApp (EApp (EVar "inferAscribed") (EVar "env")) (EVar "e")) (EVar "ty"))) (DoExpr (EVar "annot"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "inferAnnotOverVars") (EVar "env")) (EVar "e")) (EVar "ty")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "inferAscribed" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Ty") (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyCon "SigVars"))))))
+(DFunDef false "inferAscribed" ((PVar "env") (PVar "e") (PVar "ty")) (EBlock (DoExpr (EApp (EApp (EVar "checkAnnotationRow") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "ty"))) (DoLet false false (PVar "t") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "e"))) (DoLet false false (PTuple (PVar "annot") (PVar "written") (PVar "sigVars")) (EApp (EApp (EVar "astTypeFreshTbl") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "ty"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "argumentIntoOrd") (EVar "True")) (EVar "env")) (EApp (EVar "Some") (EVar "e"))) (EVar "annot")) (EVar "t"))) (DoExpr (ETuple (EVar "annot") (EVar "written") (EVar "sigVars")))))
+(DTypeSig false "inferAnnotOverVars" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Ty") (TyCon "Mono")))))
+(DFunDef false "inferAnnotOverVars" ((PVar "env") (PVar "e") (PVar "ty")) (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (DoLet false false (PVar "oblN0") (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls"))) (DoLet false false (PVar "callN0") (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls"))) (DoLet false false (PVar "lits0") (EApp (EVar "listLen") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "patLitDeferred") "value"))) (DoExpr (EApp (EApp (EVar "enterLevel") (EVar "mctx")) (ELit LUnit))) (DoLet false false (PTuple (PVar "annot") (PVar "written") (PVar "sigVars")) (EApp (EApp (EApp (EVar "inferAscribed") (EVar "env")) (EVar "e")) (EVar "ty"))) (DoExpr (EApp (EApp (EVar "settleFieldReads") (EVar "mctx")) (EVar "False"))) (DoLet false false (PVar "own") (EApp (EApp (EVar "filterList") (EBinOp ">>" (EVar "snd") (EApp (EVar "standsAtLevel") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")))) (EVar "written"))) (DoExpr (EApp (EApp (EApp (EVar "settlePatLitsSince") (EFieldAccess (EVar "env") "teDyn")) (EVar "lits0")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "own")))) (DoExpr (EApp (EApp (EApp (EVar "checkAnnotTooGeneral") (EVar "mctx")) (EVar "ty")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "written")))) (DoLet false false (PVar "given") (EApp (EApp (EApp (EApp (EVar "writtenPredicates") (EVar "mctx")) (EVar "ty")) (EVar "written")) (EVar "sigVars"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "checkAnnotatedGoals") (EVar "env")) (ETuple (EVar "ty") (EVar "own") (EVar "given"))) (EVar "oblN0")) (EVar "callN0"))) (DoExpr (EApp (EApp (EVar "exitLevel") (EVar "mctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "lowerToCurrent") (EVar "mctx")) (EVar "annot"))) (DoExpr (EVar "annot"))))
+(DTypeSig false "checkAnnotatedGoals" (TyFun (TyCon "TcEnv") (TyFun (TyTuple (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit"))))))
+(DFunDef false "checkAnnotatedGoals" ((PVar "env") (PTuple (PVar "ty") (PVar "own") (PVar "given")) (PVar "oblN0") (PVar "callN0")) (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (DoLet false false (PVar "annotation") (EListLit (ETuple (ELit (LString "")) (EVar "ty") (EVar "own")))) (DoLet false false (PVar "declared") (EApp (EVar "sccProtectedSignatureIds") (EVar "annotation"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "omSize") (EVar "declared")) (ELit (LInt 0))) (ELit LUnit) (EBlock (DoLet false false (PVar "goals") (EBinOp "++" (EApp (EApp (EVar "wWindow") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls")) (EVar "oblN0")) (EApp (EApp (EVar "callUOblsWindow") (EVar "mctx")) (EVar "callN0")))) (DoExpr (EApp (EApp (EApp (EVar "improveAnnotatedGoals") (EFieldAccess (EVar "env") "teDyn")) (EVar "declared")) (EVar "goals"))) (DoExpr (EApp (EApp (EApp (EVar "checkWrittenContext") (EVar "mctx")) (ERecordCreate "WrittenContext" ((fa "wcBinder" (EApp (EVar "DeclaredByAnnotation") (EApp (EApp (EVar "captureScope") (EVar "mctx")) (ELit LUnit)))) (fa "wcVarMaps" (EVar "annotation")) (fa "wcVars" (EVar "declared")) (fa "wcRigid" (EVar "declared")) (fa "wcGivens" (EApp (EApp (EVar "withKnownSupers") (EVar "mctx")) (EVar "given"))) (fa "wcReported" (EApp (EVar "gateRefutesSigned") (EVar "mctx")))))) (EVar "goals"))))))))
+(DTypeSig false "writtenPredicates" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "SigVars") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))))
+(DFunDef false "writtenPredicates" ((PVar "mctx") (PVar "ty") (PVar "tvs") (PVar "sigVars")) (EApp (EApp (EVar "declaredPredicateSlots") (EApp (EApp (EVar "constraintVarIfaceMonos") (EApp (EVar "sigConstraints") (EVar "ty"))) (EVar "tvs"))) (EApp (EApp (EApp (EApp (EApp (EVar "constraintVarArgMonos") (EVar "mctx")) (EApp (EVar "sigConstraints") (EVar "ty"))) (EApp (EVar "sigConstraintArgTys") (EVar "ty"))) (EVar "sigVars")) (EVar "tvs"))))
+(DTypeSig false "standsAtLevel" (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyCon "Bool"))))
+(DFunDef false "standsAtLevel" ((PVar "level") (PVar "t")) (EApp (EApp (EVar "allList") (EBinOp ">>" (EVar "snd") (ELam ((PVar "$sec$s")) (EBinOp ">=" (EVar "$sec$s") (EVar "level"))))) (EApp (EVar "monoUnboundVarLevels") (EVar "t"))))
 (DTypeSig false "checkAnnotationRow" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Unit"))))
 (DFunDef false "checkAnnotationRow" ((PVar "mctx") (PVar "ty")) (EMatch (EApp (EApp (EVar "signatureSpine") (EVar "mctx")) (EVar "ty")) (arm (POr (PCon "TyEffect" PWild PWild PWild) (PCon "TyConstrained" PWild (PCon "TyEffect" PWild PWild PWild))) () (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TEffectKindMismatch")) (EApp (EVar "annotationRowMsg") (EVar "ty")))) (arm PWild () (ELit LUnit))))
 (DTypeSig false "inferHeadAnnot" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Ty") (TyCon "Mono")))))

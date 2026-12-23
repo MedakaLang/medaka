@@ -26,7 +26,10 @@ import test.{
   Expectation, expectAll, expectEach, expectEqual, expectFalse,
   expectGreaterThan, expectLessThan, expectTextContainsAll, fail
 }
-import test_process.{underRoot, withScratchDir, expectSpawnOk, expectSpawnFails}
+import test_process.{
+  underRoot, withScratchDir, expectSpawnOk, expectSpawnFails,
+  expectSpawnFailsAll
+}
 import time.duration.{millis}
 
 -- # Children
@@ -494,6 +497,20 @@ test "writeUntil is refused without a Stdout grant and accepted with one" = expe
     ],
   ]
 
+-- Text printed while the channel is open goes to standard error, and the signals
+-- that ask a program to end are held back.
+test "open is refused without Signal and Stderr grants and accepted with them" = expectAll
+  [
+    expectSpawnFailsAll
+      (underRoot "medaka")
+      ["check", "\{fixtureDir ()}/open_missing.mdk"]
+      ["Signal", "Stderr"],
+    expectSpawnOk (underRoot "medaka") [
+      "check",
+      "\{fixtureDir ()}/open_granted.mdk",
+    ],
+  ]
+
 feed : String -> Process p -> <Exec p, Clock> (Bytes, String)
 feed text p =
   if run (send p (encodeUtf8 text)) then
@@ -551,6 +568,23 @@ test "open is refused when stderr is merged into stdout, and printing still work
           expectEqual 0 (exitCode status),
           expectDone text,
         ],
+  ])
+
+appendExceptScript : String
+appendExceptScript =
+  "cd \"${0%/*}\" && \"$0\" out.txt err.txt >out.txt 2>err.txt; cat out.txt"
+
+-- The open channel puts standard error at descriptor 1, so the check has to
+-- look at the standard output the channel keeps.
+test "appendFileExceptStdout refuses the standard output file while the channel is open" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "append_except",
+    match viaShell appendExceptScript "\{dir}/append_except"
+      Err e => fail e
+      Ok ((out, _), status) => expectAll [
+        expectEqual "(True, True, False, True)\n" (decodeUtf8Lossy out),
+        expectEqual 0 (exitCode status),
+      ],
   ])
 
 -- The shell keeps its stdout on the child's open file description, then asks

@@ -206,6 +206,19 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   where `TMPDIR` says. Neither path is one the program chooses, but the path
   `makeTempDir` returns shows the value of `TMPDIR` to a program that has no
   `Env` label.
+- **What a file says about the host.** A program that writes a file and then asks
+  for its modification time learns what time it is, without the `Clock` label.
+  The permissions of a file it creates show the process's umask, and the name
+  `makeTempDir` picks is random, without the `Rand` label. On Linux the files
+  under `/proc` describe running processes: `/proc/self/environ` holds the
+  program's whole environment, so reading it takes `FileRead` and not `Env`. A
+  bound that names a directory of your own leaves `/proc` out; a bare `FileRead`
+  covers it.
+- **File names that lead to a standard stream.** Writing to `/dev/stdout` or
+  `/dev/stderr` is a file write, so it takes `FileWrite` and not `Stdout` or
+  `Stderr`, and reading `/dev/stdin` takes `FileRead` and not `Stdin`. A bound
+  such as `FileWrite "out/*"` leaves these names out; a bare `FileWrite` covers
+  them.
 - **A function that is called again.** A bound is resolved when its function
   is entered, unless the same bound is already in force around the call. A
   function that put a link under its own bound on one call is bounded on the

@@ -1,5 +1,5 @@
 # META
-source_lines=885
+source_lines=888
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's interface as a file: `ModuleInterface` written as an `SExp` per
@@ -210,7 +210,10 @@ standaloneNode _ None = SAtom "none"
 
 export
 grantNode : MethodGrant -> SExp
-grantNode g = tagged "grant" [intNode g.mgArity, listSExp SAtom g.mgNames]
+grantNode g = tagged "grant" [
+  intNode g.mgArity,
+  listSExp SAtom g.mgNames,
+]
 
 binderNode : BinderRow -> SExp
 binderNode row = SList [

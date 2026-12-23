@@ -1,0 +1,11 @@
+-- The same at a variable of the instance's head.
+interface A a where
+  m : a -> Int
+
+impl A (Option a) where
+  m (Some z) = match z
+    0 => 1
+    _ => 2
+  m None = 3
+
+main = println 1

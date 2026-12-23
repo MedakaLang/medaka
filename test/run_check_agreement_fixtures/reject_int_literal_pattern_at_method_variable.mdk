@@ -1,0 +1,10 @@
+-- An integer literal pattern at a variable the method leaves to its caller fixes that
+-- variable to `Int`, so the body does not have the method's type.
+interface A a where
+  m : a -> b -> String
+
+impl A Int where
+  m _ 0..=5 = "low"
+  m _ _ = "other"
+
+main = println (m 1 False)

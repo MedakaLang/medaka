@@ -5026,6 +5026,10 @@ long long mdk_append_file(long long path, long long content, long long grant) {
   return mdk_write_impl(path, content, "ab");
 }
 
+/* The descriptor of the program's own standard output. While medaka_stdio.c's
+ * channel is open, descriptor 1 is standard error and this is its copy. */
+int mdk_stdout_fd = STDOUT_FILENO;
+
 /* The checked descriptor is also the write target: pathname replacement after
  * open cannot redirect telemetry onto stdout. Nonregular files are excluded so
  * device aliases and pipes cannot bypass the identity check or block the server. */
@@ -5038,7 +5042,7 @@ long long mdk_append_file_except_stdout(long long path, long long content,
   if (fd < 0) return mdk_err_errno_path(errno, path);
   struct stat target, output;
   int failure = 0;
-  if (fstat(fd, &target) != 0 || fstat(STDOUT_FILENO, &output) != 0)
+  if (fstat(fd, &target) != 0 || fstat(mdk_stdout_fd, &output) != 0)
     failure = errno ? errno : EIO;
   else if (!S_ISREG(target.st_mode) ||
            (target.st_dev == output.st_dev && target.st_ino == output.st_ino))
@@ -5866,14 +5870,19 @@ long long mdk_cpu_count(long long unit_ignored) {
 
 /* isTerminalFd : Int -> Bool; terminalWidthFd, terminalHeightFd : Int -> Int,
  * the size in character cells, or 0 when the descriptor is no terminal or the
- * terminal does not know its size. */
+ * terminal does not know its size. Descriptor 1 asks about standard output,
+ * which an open byte channel keeps elsewhere (`mdk_stdout_fd`). */
+static int mdk_terminal_fd(long long fd_tagged) {
+  int fd = (int)(fd_tagged >> 1);
+  return fd == STDOUT_FILENO ? mdk_stdout_fd : fd;
+}
 long long mdk_is_terminal_fd(long long fd_tagged) {
-  return isatty((int)(fd_tagged >> 1)) ? 3 : 1;
+  return isatty(mdk_terminal_fd(fd_tagged)) ? 3 : 1;
 }
 static struct winsize mdk_terminal_size(long long fd_tagged) {
   struct winsize size;
   memset(&size, 0, sizeof size);
-  if (ioctl((int)(fd_tagged >> 1), TIOCGWINSZ, &size) != 0) memset(&size, 0, sizeof size);
+  if (ioctl(mdk_terminal_fd(fd_tagged), TIOCGWINSZ, &size) != 0) memset(&size, 0, sizeof size);
   return size;
 }
 long long mdk_terminal_width_fd(long long fd_tagged) {
@@ -6495,6 +6504,19 @@ long long mdk_net_resolve(long long host_cell) {
   return mdk_ok(acc);
 }
 
+/* The port as the text getaddrinfo reads, or 0 when it is no port number: getaddrinfo
+ * keeps the low 16 bits of a larger one, which name another port. */
+static int mdk_port_text(long long port_tagged, char *out, size_t size) {
+  long long port = port_tagged >> 1;
+  if (port < 0 || port > 65535) return 0;
+  snprintf(out, size, "%lld", port);
+  return 1;
+}
+
+static long long mdk_err_port(void) {
+  return mdk_err_token("EINVAL", mdk_str_cstr("not a port: write a number from 0 to 65535"));
+}
+
 /* netTcpConnect : host -> port -> Result String Int (connected fd). */
 long long mdk_net_tcp_connect(long long host_cell, long long port_tagged) {
   mdk_performed_extern("netTcpConnect", 1, host_cell);
@@ -6502,7 +6524,8 @@ long long mdk_net_tcp_connect(long long host_cell, long long port_tagged) {
   if (mdk_name_has_nul(host_cell)) return mdk_err_errno(EINVAL);
   const char *host = (const char *)host_cell + 24;
   if (mdk_host_is_disguised_ipv4(host)) return mdk_err_disguised_ipv4();
-  char port[16]; snprintf(port, sizeof port, "%d", MDK_NET_UNTAG(port_tagged));
+  char port[16];
+  if (!mdk_port_text(port_tagged, port, sizeof port)) return mdk_err_port();
   struct addrinfo hints = {0}, *res, *ai;
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;
@@ -6530,7 +6553,8 @@ long long mdk_net_tcp_listen(long long addr_cell, long long port_tagged) {
   if (mdk_name_has_nul(addr_cell)) return mdk_err_errno(EINVAL);
   const char *addr = (const char *)addr_cell + 24;
   if (mdk_host_is_disguised_ipv4(addr)) return mdk_err_disguised_ipv4();
-  char port[16]; snprintf(port, sizeof port, "%d", MDK_NET_UNTAG(port_tagged));
+  char port[16];
+  if (!mdk_port_text(port_tagged, port, sizeof port)) return mdk_err_port();
   struct addrinfo hints = {0}, *res;
   hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM; hints.ai_flags = AI_PASSIVE;
   int gai = getaddrinfo(addr[0] ? addr : NULL, port, &hints, &res);
@@ -7005,7 +7029,8 @@ long long mdk_net_connect_start(long long host_cell, long long port_tagged) {
   if (mdk_name_has_nul(host_cell)) return mdk_err_errno(EINVAL);
   const char *host = (const char *)host_cell + 24;
   if (mdk_host_is_disguised_ipv4(host)) return mdk_err_disguised_ipv4();
-  char port[16]; snprintf(port, sizeof port, "%d", MDK_NET_UNTAG(port_tagged));
+  char port[16];
+  if (!mdk_port_text(port_tagged, port, sizeof port)) return mdk_err_port();
   struct addrinfo hints = {0}, *res, *ai;
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;

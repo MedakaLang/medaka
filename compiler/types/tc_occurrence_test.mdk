@@ -356,15 +356,7 @@ aliasingOf m dest inner =
     GKArgStamp
     inner
     (EvId "m" 0)
-    (PendingEntry
-      "f"
-      dest
-      (varM 1)
-      ""
-      (SKOp False)
-      None
-      (ScopeId 0)
-      (EvId "m" 0))
+    (PendingEntry "f" dest (varM 1) "" SKOp None (ScopeId 0) (EvId "m" 0))
   cellGoalInnerAliasing m.mcGraph
 
 test "a goal that writes a method cell's route is aliased to the cell's summary exactly when it shares it" =

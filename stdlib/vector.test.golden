@@ -14,31 +14,31 @@ running doctests in stdlib/vector.mdk
   ok   stdlib/vector.mdk:194: popInPlace (fromList [1, 2, 3])
   ok   stdlib/vector.mdk:210: let v = fromList [1, 2, 3] in let _ = setInPlace 1 9 v in toList v
   ok   stdlib/vector.mdk:233: let v = fromList [1, 2, 3] in let _ = swapInPlace 0 2 v in toList v
-  ok   stdlib/vector.mdk:248: let v = fromList [1, 2, 3] in let _ = clearInPlace v in length v
-  ok   stdlib/vector.mdk:259: let v = fromList [1, 2, 3, 4] in let _ = truncateInPlace 2 v in toList v
-  ok   stdlib/vector.mdk:268: let v = fromList [1, 2] in let _ = truncateInPlace 9 v in toList v
-  ok   stdlib/vector.mdk:270: let v = fromList [1, 2] in let _ = truncateInPlace (-3) v in toList v
-  ok   stdlib/vector.mdk:284: let v = fromList [1, 2, 3] in let _ = mapInPlace (x => x * 10) v in toList v
-  ok   stdlib/vector.mdk:308: let v = fromList [1, 2, 3, 4] in let _ = filterInPlace isEven v in toList v
-  ok   stdlib/vector.mdk:316: let v = fromList ([] : List Int) in let _ = filterInPlace isEven v in toList v
-  ok   stdlib/vector.mdk:318: let v = fromList [1, 3] in let _ = filterInPlace isEven v in toList v
-  ok   stdlib/vector.mdk:325: let v = fromList [1, 2, 3] in let _ = adjustInPlace (x => x * 10) 1 v in toList v
-  ok   stdlib/vector.mdk:336: let v = fromList [1, 2, 3] in let _ = reverseInPlace v in toList v
-  ok   stdlib/vector.mdk:349: let v = fromList ([] : List Int) in let _ = reverseInPlace v in toList v
-  ok   stdlib/vector.mdk:351: let v = fromList [1, 2, 3, 4] in let _ = reverseInPlace v in toList v
-  ok   stdlib/vector.mdk:393: let v = fromList [1, 2, 3] in let _ = insertAtInPlace 1 9 v in toList v
-  ok   stdlib/vector.mdk:405: let v = fromList [1, 2] in let _ = insertAtInPlace 7 9 v in toList v
-  ok   stdlib/vector.mdk:412: let v = fromList [1, 2, 3] in let _ = removeAtInPlace 1 v in toList v
-  ok   stdlib/vector.mdk:422: let v = fromList [1, 2] in let _ = removeAtInPlace 7 v in toList v
-  ok   stdlib/vector.mdk:430: let v = fromList [3, 1, 4, 1, 5] in let _ = sortInPlaceBy compare v in toList v
-  ok   stdlib/vector.mdk:442: let v = fromList [3, 1, 2] in let _ = sortInPlace v in toList v
-  ok   stdlib/vector.mdk:480: sum (fromList [1, 2, 3, 4])
-  ok   stdlib/vector.mdk:490: length (fromList [9, 8, 7])
-  ok   stdlib/vector.mdk:496: eq (fromList [1, 2, 3]) (fromList [1, 2, 3])
-  ok   stdlib/vector.mdk:510: compare (fromList [1, 2]) (fromList [1, 2, 0])
-  ok   stdlib/vector.mdk:555: hash (fromList [1, 2, 3]) == hash [1, 2, 3]
-  ok   stdlib/vector.mdk:571: debug (fromList [1, 2, 3])
-  ok   stdlib/vector.mdk:579: display (fromList ["a", "b"])
+  ok   stdlib/vector.mdk:250: let v = fromList [1, 2, 3] in let _ = clearInPlace v in length v
+  ok   stdlib/vector.mdk:261: let v = fromList [1, 2, 3, 4] in let _ = truncateInPlace 2 v in toList v
+  ok   stdlib/vector.mdk:270: let v = fromList [1, 2] in let _ = truncateInPlace 9 v in toList v
+  ok   stdlib/vector.mdk:272: let v = fromList [1, 2] in let _ = truncateInPlace (-3) v in toList v
+  ok   stdlib/vector.mdk:298: let v = fromList [1, 2, 3] in let _ = mapInPlace (x => x * 10) v in toList v
+  ok   stdlib/vector.mdk:325: let v = fromList [1, 2, 3, 4] in let _ = filterInPlace isEven v in toList v
+  ok   stdlib/vector.mdk:331: let v = fromList ([] : List Int) in let _ = filterInPlace isEven v in toList v
+  ok   stdlib/vector.mdk:333: let v = fromList [1, 3] in let _ = filterInPlace isEven v in toList v
+  ok   stdlib/vector.mdk:340: let v = fromList [1, 2, 3] in let _ = adjustInPlace (x => x * 10) 1 v in toList v
+  ok   stdlib/vector.mdk:351: let v = fromList [1, 2, 3] in let _ = reverseInPlace v in toList v
+  ok   stdlib/vector.mdk:364: let v = fromList ([] : List Int) in let _ = reverseInPlace v in toList v
+  ok   stdlib/vector.mdk:366: let v = fromList [1, 2, 3, 4] in let _ = reverseInPlace v in toList v
+  ok   stdlib/vector.mdk:408: let v = fromList [1, 2, 3] in let _ = insertAtInPlace 1 9 v in toList v
+  ok   stdlib/vector.mdk:420: let v = fromList [1, 2] in let _ = insertAtInPlace 7 9 v in toList v
+  ok   stdlib/vector.mdk:427: let v = fromList [1, 2, 3] in let _ = removeAtInPlace 1 v in toList v
+  ok   stdlib/vector.mdk:437: let v = fromList [1, 2] in let _ = removeAtInPlace 7 v in toList v
+  ok   stdlib/vector.mdk:445: let v = fromList [3, 1, 4, 1, 5] in let _ = sortInPlaceBy compare v in toList v
+  ok   stdlib/vector.mdk:458: let v = fromList [3, 1, 2] in let _ = sortInPlace v in toList v
+  ok   stdlib/vector.mdk:496: sum (fromList [1, 2, 3, 4])
+  ok   stdlib/vector.mdk:506: length (fromList [9, 8, 7])
+  ok   stdlib/vector.mdk:512: eq (fromList [1, 2, 3]) (fromList [1, 2, 3])
+  ok   stdlib/vector.mdk:526: compare (fromList [1, 2]) (fromList [1, 2, 0])
+  ok   stdlib/vector.mdk:571: hash (fromList [1, 2, 3]) == hash [1, 2, 3]
+  ok   stdlib/vector.mdk:587: debug (fromList [1, 2, 3])
+  ok   stdlib/vector.mdk:595: display (fromList ["a", "b"])
 
 stdlib/vector.mdk: 40/40 passed
 Testing "sortInPlace agrees with an independent insertion sortInPlace" [eval] ... OK (100 tests passed)

@@ -1,0 +1,6 @@
+-- The same at a variable of a signature: the literal does not narrow the declared type.
+f : a -> Int
+f 0 = 1
+f _ = 2
+
+main = println 1

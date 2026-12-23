@@ -1,5 +1,5 @@
 # META
-source_lines=1487
+source_lines=1489
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -1461,9 +1461,11 @@ export extern data StdioToken
 
 -- | The primitive behind `stdio_async.open`. An error is a code for the kind
 -- of failure, the host's error number, and a fixed label naming the step that
--- failed, not the host's message.
+-- failed, not the host's message. The row lists `Stderr` because text printed
+-- while the channel is open goes to standard error, and `Signal` because the
+-- signals that ask a program to end are held back until it is released.
 extern stdioOpenRaw : Unit ->
-  <Stdin, Stdout> Result (Int, Int, String) StdioToken
+  <Signal, Stderr, Stdin, Stdout> Result (Int, Int, String) StdioToken
 
 -- | Reads up to the given number of bytes from the channel without waiting.
 -- `None` means nothing is available yet, and an empty block is end of input.
@@ -1767,7 +1769,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "terminalWidthFd" (TyFun (TyCon "Int") (TyCon "Int")))
 (DExtern false "terminalHeightFd" (TyFun (TyCon "Int") (TyCon "Int")))
 (DExternData Abstract "StdioToken" ())
-(DExtern false "stdioOpenRaw" (TyFun (TyCon "Unit") (TyEffect ("Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyCon "StdioToken")))))
+(DExtern false "stdioOpenRaw" (TyFun (TyCon "Unit") (TyEffect ("Signal" "Stderr" "Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyCon "StdioToken")))))
 (DExtern false "stdioTryReadRaw" (TyFun (TyCon "StdioToken") (TyFun (TyCon "Int") (TyEffect ("Stdin") None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "ByteBlock")))))))
 (DExtern false "stdioTryWriteRaw" (TyFun (TyCon "StdioToken") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("Stdout") None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "Int")))))))))
 (DExtern false "stdioFdRaw" (TyFun (TyCon "StdioToken") (TyFun (TyCon "Int") (TyEffect ("Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyCon "Int"))))))
@@ -2050,7 +2052,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "terminalWidthFd" (TyFun (TyCon "Int") (TyCon "Int")))
 (DExtern false "terminalHeightFd" (TyFun (TyCon "Int") (TyCon "Int")))
 (DExternData Abstract "StdioToken" ())
-(DExtern false "stdioOpenRaw" (TyFun (TyCon "Unit") (TyEffect ("Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyCon "StdioToken")))))
+(DExtern false "stdioOpenRaw" (TyFun (TyCon "Unit") (TyEffect ("Signal" "Stderr" "Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyCon "StdioToken")))))
 (DExtern false "stdioTryReadRaw" (TyFun (TyCon "StdioToken") (TyFun (TyCon "Int") (TyEffect ("Stdin") None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "ByteBlock")))))))
 (DExtern false "stdioTryWriteRaw" (TyFun (TyCon "StdioToken") (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("Stdout") None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "Int")))))))))
 (DExtern false "stdioFdRaw" (TyFun (TyCon "StdioToken") (TyFun (TyCon "Int") (TyEffect ("Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyCon "Int"))))))

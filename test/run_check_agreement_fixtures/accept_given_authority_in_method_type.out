@@ -1,0 +1,8 @@
+disk a
+echo a
+disk ["a"]
+echo ["a"]
+disk b
+echo b
+disk c
+echo c

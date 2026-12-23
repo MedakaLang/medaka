@@ -1,5 +1,5 @@
 # META
-source_lines=2436
+source_lines=2431
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -609,18 +609,6 @@ boundTyvarIds boundIds (d :: rest) = match normalize d
   TVar cell if containsI (tyvarId cell) boundIds =>
     map (tyvarId cell :: _) (boundTyvarIds boundIds rest)
   _ => None
-
-export
-monosTvarIds : List Int -> List Mono -> List Int
-monosTvarIds boundIds monos = flatMap (boundTvarId boundIds) monos
-
--- [mono] normalizing to a tyvar this scheme generalized → that (constraint var)
--- id; a pinned-concrete or foreign var → none
-export
-boundTvarId : List Int -> Mono -> List Int
-boundTvarId boundIds mono = match normalize mono
-  TVar cell => if containsI (tyvarId cell) boundIds then [tyvarId cell] else []
-  _ => []
 
 -- A head the LANGUAGE provides, written here as a string literal.  §8 I6.2(a):
 -- ONE program-global identity, NOT the identity of whichever module wrote it,
@@ -1897,6 +1885,14 @@ matchStep (TyFun a b) m = match peelQual m
   _ => MFail
 matchStep (TyEffect _ _ t) m = MKids [(t, m)]
 matchStep (TyConstrained _ t) m = MKids [(t, m)]
+-- A named parameter, a qualifier and an authority index state an authority, which selects
+-- no instance (an instance head writes none).  A method's type can write them, and its
+-- occurrence's interface parameters are recovered through them.
+matchStep (TyNamed _ t _) m = MKids [(t, m)]
+matchStep (TyQual t _ _) m = MKids [(t, peelQual m)]
+matchStep (TyAuth _ _) m = match peelQual m
+  TAuth _ => MOk
+  _ => MFail
 -- A row written in an `Effect` slot (`f (e | e2) b`) matches any effect row, as the
 -- rows an arrow carries do: a row is not a dispatch position, so it binds nothing.
 matchStep (TyRow _ _ _) m = match peelQual m
@@ -2370,8 +2366,7 @@ declaredOblArgOk isBound m = match normalize m
 -- come from the SAME predicate occurrence in the SAME signature, normalized together.
 -- The slot dedups compare keys only WITHIN one binding's slot list and
 -- `vecOblKey`'s `voIds` are equally raw — so this adds no exposure the lead id did not
--- already carry.  The G4 hazard at `registerPredGiven` is about `activeDictVars`, which
--- no key here consults.
+-- already carry.
 export
 oblArgKey : Mono -> String
 oblArgKey m = argKeyWith authorityKey qualifierKey m
@@ -2584,10 +2579,6 @@ implDeclWithReqs _ = []
 (DTypeSig true "boundTyvarIds" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "boundTyvarIds" (PWild (PList)) (EApp (EVar "Some") (EListLit)))
 (DFunDef false "boundTyvarIds" ((PVar "boundIds") (PCons (PVar "d") (PVar "rest"))) (EMatch (EApp (EVar "normalize") (EVar "d")) (arm (PCon "TVar" (PVar "cell")) ((GBool (EApp (EApp (EVar "containsI") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "boundIds")))) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EApp (EVar "tyvarId") (EVar "cell")) (EVar "$sec$s")))) (EApp (EApp (EVar "boundTyvarIds") (EVar "boundIds")) (EVar "rest")))) (arm PWild () (EVar "None"))))
-(DTypeSig true "monosTvarIds" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Int")))))
-(DFunDef false "monosTvarIds" ((PVar "boundIds") (PVar "monos")) (EApp (EApp (EVar "flatMap") (EApp (EVar "boundTvarId") (EVar "boundIds"))) (EVar "monos")))
-(DTypeSig true "boundTvarId" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int")))))
-(DFunDef false "boundTvarId" ((PVar "boundIds") (PVar "mono")) (EMatch (EApp (EVar "normalize") (EVar "mono")) (arm (PCon "TVar" (PVar "cell")) () (EIf (EApp (EApp (EVar "containsI") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "boundIds")) (EListLit (EApp (EVar "tyvarId") (EVar "cell"))) (EListLit))) (arm PWild () (EListLit))))
 (DTypeSig true "tconBuiltin" (TyFun (TyCon "String") (TyCon "Mono")))
 (DFunDef false "tconBuiltin" ((PVar "n")) (EApp (EApp (EVar "TCon") (EVar "n")) (EVar "OriginBuiltin")))
 (DTypeSig true "tconTupleHead" (TyFun (TyCon "Int") (TyCon "Mono")))
@@ -2953,6 +2944,9 @@ implDeclWithReqs _ = []
 (DFunDef false "matchStep" ((PCon "TyFun" (PVar "a") (PVar "b")) (PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TFun" (PVar "ma") PWild (PVar "mb")) () (EApp (EVar "MKids") (EListLit (ETuple (EVar "a") (EVar "ma")) (ETuple (EApp (EVar "stripEff") (EVar "b")) (EVar "mb"))))) (arm PWild () (EVar "MFail"))))
 (DFunDef false "matchStep" ((PCon "TyEffect" PWild PWild (PVar "t")) (PVar "m")) (EApp (EVar "MKids") (EListLit (ETuple (EVar "t") (EVar "m")))))
 (DFunDef false "matchStep" ((PCon "TyConstrained" PWild (PVar "t")) (PVar "m")) (EApp (EVar "MKids") (EListLit (ETuple (EVar "t") (EVar "m")))))
+(DFunDef false "matchStep" ((PCon "TyNamed" PWild (PVar "t") PWild) (PVar "m")) (EApp (EVar "MKids") (EListLit (ETuple (EVar "t") (EVar "m")))))
+(DFunDef false "matchStep" ((PCon "TyQual" (PVar "t") PWild PWild) (PVar "m")) (EApp (EVar "MKids") (EListLit (ETuple (EVar "t") (EApp (EVar "peelQual") (EVar "m"))))))
+(DFunDef false "matchStep" ((PCon "TyAuth" PWild PWild) (PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TAuth" PWild) () (EVar "MOk")) (arm PWild () (EVar "MFail"))))
 (DFunDef false "matchStep" ((PCon "TyRow" PWild PWild PWild) (PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TEff" PWild) () (EVar "MOk")) (arm PWild () (EVar "MFail"))))
 (DFunDef false "matchStep" (PWild PWild) (EVar "MFail"))
 (DTypeSig true "findTvarInMono" (TyFun (TyCon "Mono") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Mono")))))
@@ -3223,10 +3217,6 @@ implDeclWithReqs _ = []
 (DTypeSig true "boundTyvarIds" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "boundTyvarIds" (PWild (PList)) (EApp (EVar "Some") (EListLit)))
 (DFunDef false "boundTyvarIds" ((PVar "boundIds") (PCons (PVar "d") (PVar "rest"))) (EMatch (EApp (EVar "normalize") (EVar "d")) (arm (PCon "TVar" (PVar "cell")) ((GBool (EApp (EApp (EVar "containsI") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "boundIds")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EApp (EVar "tyvarId") (EVar "cell")) (EVar "$sec$s")))) (EApp (EApp (EVar "boundTyvarIds") (EVar "boundIds")) (EVar "rest")))) (arm PWild () (EVar "None"))))
-(DTypeSig true "monosTvarIds" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Int")))))
-(DFunDef false "monosTvarIds" ((PVar "boundIds") (PVar "monos")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "boundTvarId") (EVar "boundIds"))) (EVar "monos")))
-(DTypeSig true "boundTvarId" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int")))))
-(DFunDef false "boundTvarId" ((PVar "boundIds") (PVar "mono")) (EMatch (EApp (EVar "normalize") (EVar "mono")) (arm (PCon "TVar" (PVar "cell")) () (EIf (EApp (EApp (EVar "containsI") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "boundIds")) (EListLit (EApp (EVar "tyvarId") (EVar "cell"))) (EListLit))) (arm PWild () (EListLit))))
 (DTypeSig true "tconBuiltin" (TyFun (TyCon "String") (TyCon "Mono")))
 (DFunDef false "tconBuiltin" ((PVar "n")) (EApp (EApp (EVar "TCon") (EVar "n")) (EVar "OriginBuiltin")))
 (DTypeSig true "tconTupleHead" (TyFun (TyCon "Int") (TyCon "Mono")))
@@ -3592,6 +3582,9 @@ implDeclWithReqs _ = []
 (DFunDef false "matchStep" ((PCon "TyFun" (PVar "a") (PVar "b")) (PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TFun" (PVar "ma") PWild (PVar "mb")) () (EApp (EVar "MKids") (EListLit (ETuple (EVar "a") (EVar "ma")) (ETuple (EApp (EVar "stripEff") (EVar "b")) (EVar "mb"))))) (arm PWild () (EVar "MFail"))))
 (DFunDef false "matchStep" ((PCon "TyEffect" PWild PWild (PVar "t")) (PVar "m")) (EApp (EVar "MKids") (EListLit (ETuple (EVar "t") (EVar "m")))))
 (DFunDef false "matchStep" ((PCon "TyConstrained" PWild (PVar "t")) (PVar "m")) (EApp (EVar "MKids") (EListLit (ETuple (EVar "t") (EVar "m")))))
+(DFunDef false "matchStep" ((PCon "TyNamed" PWild (PVar "t") PWild) (PVar "m")) (EApp (EVar "MKids") (EListLit (ETuple (EVar "t") (EVar "m")))))
+(DFunDef false "matchStep" ((PCon "TyQual" (PVar "t") PWild PWild) (PVar "m")) (EApp (EVar "MKids") (EListLit (ETuple (EVar "t") (EApp (EVar "peelQual") (EVar "m"))))))
+(DFunDef false "matchStep" ((PCon "TyAuth" PWild PWild) (PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TAuth" PWild) () (EVar "MOk")) (arm PWild () (EVar "MFail"))))
 (DFunDef false "matchStep" ((PCon "TyRow" PWild PWild PWild) (PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TEff" PWild) () (EVar "MOk")) (arm PWild () (EVar "MFail"))))
 (DFunDef false "matchStep" (PWild PWild) (EVar "MFail"))
 (DTypeSig true "findTvarInMono" (TyFun (TyCon "Mono") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Mono")))))

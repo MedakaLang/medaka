@@ -1800,7 +1800,7 @@ The host primitives.
 - [`processStreamFdRaw`](runtime.md#processstreamfdraw): `Process p -> Int -> <Exec p> Result (Int, Int, String) Int`
 - [`processPidRaw`](runtime.md#processpidraw): `Process p -> <Exec p> Result (Int, Int, String) Int`
 - [`StdioToken`](runtime.md#stdiotoken): `extern data StdioToken`
-- [`stdioOpenRaw`](runtime.md#stdioopenraw): `Unit -> <Stdin, Stdout> Result (Int, Int, String) StdioToken`
+- [`stdioOpenRaw`](runtime.md#stdioopenraw): `Unit -> <Signal, Stderr, Stdin, Stdout> Result (Int, Int, String) StdioToken`
 - [`stdioTryReadRaw`](runtime.md#stdiotryreadraw): `StdioToken -> Int -> <Stdin> Result (Int, Int, String) (Option ByteBlock)`
 - [`stdioTryWriteRaw`](runtime.md#stdiotrywriteraw): `StdioToken -> ByteBlock -> Int -> Int -> <Stdout> Result (Int, Int, String) (Option Int)`
 - [`stdioFdRaw`](runtime.md#stdiofdraw): `StdioToken -> Int -> <Stdin, Stdout> Result (Int, Int, String) Int`
@@ -1886,7 +1886,7 @@ The program's own standard input and output as a byte channel, for the async sch
 
 - [`Stdio`](stdio_async.md#stdio): `data Stdio  -- abstract: the constructors are not exported`
 - [`StdioError`](stdio_async.md#stdioerror): `data StdioError`
-- [`open`](stdio_async.md#open): `Unit -> <Stdin, Stdout> Result StdioError Stdio`
+- [`open`](stdio_async.md#open): `Unit -> <Signal, Stderr, Stdin, Stdout> Result StdioError Stdio`
 - [`release`](stdio_async.md#release): `Stdio -> <Stdin, Stdout> Result StdioError Unit`
 - [`readUntil`](stdio_async.md#readuntil): `Stdio -> Int -> Deadline -> CancelToken -> Async <Clock, Stdin | e> (Result StdioError ReadResult)`
 - [`writeUntil`](stdio_async.md#writeuntil): `Stdio -> Bytes -> Deadline -> CancelToken -> Async <Clock, Stdout | e> (Result (StdioError, Int) WriteResult)`

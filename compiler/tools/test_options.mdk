@@ -8,7 +8,7 @@
 
 import tools.doctest.{Engine(..), engineName}
 import tools.probe_backend.{ProbeBackend(..), probeBackendOf, probeBackendReady}
-import tools.probe_transcript.{testPolicyRef}
+import tools.probe_transcript.{PolicySource(..), testPolicyRef}
 import tools.run_policy.{readPolicy}
 import support.util.{filterList, joinWith}
 import support.path.{hostTextAt}
@@ -193,10 +193,18 @@ parseTestEngines a = match (flagValue "--engines" a, flag "--native" a)
 -- program that nothing holds, and the tree evaluator starts no subprocess.  So
 -- the flag is refused unless `vm` is the only engine, where letting it apply
 -- to some engines would report tests as held that were not.  The file is read
--- here, so a policy that cannot be read fails a run that builds no probe too.
+-- here, so a policy that cannot be read fails a run that builds no probe too, and it is
+-- read once: the processes the run spawns are given its text, [held] being what this one
+-- was given.
 export
-adoptTestPolicy : Args -> List Engine -> <IO> Result String Unit
-adoptTestPolicy a engines = match flagValues "--policy" a
+adoptTestPolicy : Option PolicySource ->
+  Args ->
+  List Engine ->
+  <IO> Result String Unit
+adoptTestPolicy (held@(Some _)) _ _ =
+  testPolicyRef := held
+  Ok ()
+adoptTestPolicy None a engines = match flagValues "--policy" a
   [] => Ok ()
   _ :: _ :: _ => Err "`--policy` is given more than once; give one policy file"
   [path] =>
@@ -208,9 +216,16 @@ adoptTestPolicy a engines = match flagValues "--policy" a
         Err "cannot read the policy \{path}: \{hostTextAt path reason}"
       Ok text => match readPolicy path text
         Err reason => Err "the policy \{reason}"
+        Ok _ if arrayLength (stringToUtf8Bytes text) > policyByteLimit =>
+          Err
+            "the policy \{path} is longer than \{policyByteLimit} bytes, the most `medaka test` can hand to the runs it starts"
         Ok _ =>
-          testPolicyRef := Some path
+          testPolicyRef := Some PolicySource { psFile = path, psText = text }
           Ok ()
+
+-- Linux takes no program argument of 128 KiB or more, and the text is passed as one.
+policyByteLimit : Int
+policyByteLimit = 100000
 
 onlyVm : List Engine -> Bool
 onlyVm [EngVm] = True
