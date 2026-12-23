@@ -4965,9 +4965,10 @@ enum mdk_held_verdict {
  * be asked (a kernel before 5.6, a system call filter, no descriptor left),
  * the path must be its own canonical form and name the file, which says the
  * same with the links read one at a time. */
+#ifdef __linux__
 static int mdk_path_is_file(const char *path, const struct stat *held) {
   struct stat named;
-#if defined(__linux__) && defined(SYS_openat2)
+#ifdef SYS_openat2
   struct open_how how = {.flags = O_PATH | O_CLOEXEC | O_NOFOLLOW,
                          .resolve = RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS};
   int at = (int)syscall(SYS_openat2, AT_FDCWD, path, &how, sizeof how);
@@ -4983,6 +4984,7 @@ static int mdk_path_is_file(const char *path, const struct stat *held) {
   return mdk_realpath(path, real) && strcmp(real, path) == 0 && lstat(path, &named) == 0
          && named.st_dev == held->st_dev && named.st_ino == held->st_ino;
 }
+#endif
 
 /* The path of the file `fd` holds, into `out` (PATH_MAX bytes): where the
  * kernel says the open file is, with no name looked up again.  The text is
