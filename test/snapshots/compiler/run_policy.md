@@ -1,5 +1,5 @@
 # META
-source_lines=286
+source_lines=410
 stages=DESUGAR,MARK
 # SOURCE
 -- The policy file `medaka run --policy <file>` reads: what the run may perform,
@@ -45,11 +45,11 @@ import list.{init, last, unique}
 import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
 import types.capability_manifest.{FrozenAtom(..)}
 import types.capability_policy.{ioNotGranted, qualifiedLabel}
-import types.effect_domain.{Param(..)}
+import types.effect_domain.{Param(..), dsub}
 import types.effect_param_decode.{dtopIn, writtenParam}
 import types.effect_authority.{Authority(..), GrantShape(..), authGrantShape}
 import types.effect_rows.{EffLabel(..), runtimeBoundLabels}
-import support.util.{lookupAssoc}
+import support.util.{lookupAssoc, endsWith, contains}
 import map as M
 
 -- The axes one table names, each with some of its elements, or `None` for an
@@ -288,6 +288,130 @@ alternatives schema ((axis, elements) :: rest) =
     (None, None) => withEach [EPTop]
     (Some xs, Some (PSet _)) => withEach [EPSet xs]
     (Some xs, _) => withEach (map EPLit xs)
+
+-- The warnings `run --policy` prints about grants that are not the bound they
+-- look like.  [absolute] gives a path's absolute spelling and [entry] is the
+-- program's source file, when it has one.  A remark refuses nothing.
+export
+policyRemarks : (String -> String) -> Option String -> RunPolicy -> List String
+policyRemarks absolute entry policy =
+  execWriteRemarks absolute policy
+    ++ rereadRemarks absolute entry policy
+    ++ hostRemarks policy
+
+-- [path] made absolute under the directory [cwd], which is a real path, so
+-- that each leading `..` names its parent.
+export
+absoluteIn : String -> String -> String
+absoluteIn cwd path
+  | stringStartsWith "/" path = path
+  | stringStartsWith "./" path = absoluteIn cwd (afterPrefix 2 path)
+  | path == ".." || stringStartsWith "../" path =
+    absoluteIn (parentDir cwd) (afterPrefix 3 path)
+  | otherwise = "\{cwd}/\{path}"
+
+afterPrefix : Int -> String -> String
+afterPrefix n path = stringSlice n (stringLength path) path
+
+parentDir : String -> String
+parentDir dir = match stringLastIndexOf "/" dir
+  Some i => stringSlice 0 i dir
+  None => ""
+
+-- The elements [policy] grants a path label, none when it does not grant it;
+-- `None` when it grants the label whole.
+grantedPaths : String -> RunPolicy -> Option (List String)
+grantedPaths label policy = match lookupAssoc label policy.grants
+  Some Whole => None
+  Some (Elements elements) =>
+    if contains "*" elements then None else Some (filter (/= "") elements)
+  _ => Some []
+
+pathWithin : String -> String -> Bool
+pathWithin a b = dsub (PPath (Some a)) (PPath (Some b))
+
+-- Whether some file is admitted by both elements.  Two path elements share one
+-- exactly when either lies within the other; the runtime resolves a relative
+-- element against the working directory, so their absolute spellings count.
+overlaps : (String -> String) -> String -> String -> Bool
+overlaps absolute a b =
+  let related x y = pathWithin x y || pathWithin y x
+  related a b || related (absolute a) (absolute b)
+
+execWriteRemarks : (String -> String) -> RunPolicy -> List String
+execWriteRemarks absolute policy = match grantedPaths "Exec" policy
+  None => []
+  Some programs =>
+    let writes = grantedPaths "FileWrite" policy
+    filterMap
+      (program =>
+        map
+          (execWriteRemark program)
+          (writeOverlapping absolute program writes))
+      programs
+
+-- How the policy spells a write grant under which the program the `Exec`
+-- element [program] admits can be written.  A bare name is looked up in
+-- `PATH`, which only a whole grant is known to reach.
+writeOverlapping : (String -> String) ->
+  String ->
+  Option (List String) ->
+  Option String
+writeOverlapping _ _ None = Some "`FileWrite = true`"
+writeOverlapping absolute program (Some writes)
+  | isNone (stringIndexOf "/" program) = None
+  | otherwise =
+    map (w => "`FileWrite` \"\{w}\"") (find (overlaps absolute program) writes)
+
+execWriteRemark : String -> String -> String
+execWriteRemark program write =
+  "`Exec` \"\{program}\" and \{write} overlap: the program can write a file that this `Exec` grant admits and start it, so the grant does not limit which program runs; keep the programs it may start outside every directory it may write"
+
+-- The next run reads the policy and the source again.
+rereadRemarks : (String -> String) -> Option String -> RunPolicy -> List String
+rereadRemarks absolute entry policy =
+  let writes = grantedPaths "FileWrite" policy
+  let admitted path = match writes
+    None => True
+    Some elements => any (overlaps absolute path) elements
+  let ofPolicy =
+    if admitted policy.file then
+      [
+        "`FileWrite` admits this policy file (`\{policy.file}`): a run can change what the next run is granted; keep the policy outside every write grant",
+      ]
+    else
+      []
+  let ofSource = match entry
+    Some source if admitted source => [
+      "`FileWrite` admits the program's source file (`\{source}`): a run can change the program the next run starts; keep the source outside every write grant",
+    ]
+    _ => []
+  ofPolicy ++ ofSource
+
+-- The host elements [policy] grants `Net`, on the key or on the `Host` axis.
+grantedHosts : RunPolicy -> List String
+grantedHosts policy =
+  let onAxis axes = match lookupAssoc "Host" axes
+    Some (Some hosts) => hosts
+    _ => []
+  match lookupAssoc "Net" policy.grants
+    Some (Elements hosts) => hosts
+    Some (Axes axes) => onAxis axes
+    Some (Tables tables) => flatMap onAxis (M.values tables)
+    _ => []
+
+-- A `Net` pattern with a `/` before its `*` is a URL whose host is complete.
+hostRemarks : RunPolicy -> List String
+hostRemarks policy =
+  let open host =
+    host /= "*" && endsWith "*" host && isNone (stringIndexOf "/" host)
+  map hostRemark (unique (filter open (grantedHosts policy)))
+
+hostRemark : String -> String
+hostRemark pattern =
+  let stem = stringSlice 0 (stringLength pattern - 1) pattern
+  let dot = if endsWith "." stem then "" else "."
+  "`Net` \"\{pattern}\" is a text prefix, and also admits a host such as `\{stem}\{dot}other.net`; grant the exact host names"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "keySegments" false) (mem "parseKeepingRepeats" false))))
@@ -297,11 +421,11 @@ alternatives schema ((axis, elements) :: rest) =
 (DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "FrozenAtom" true))))
 (DUse false (UseGroup ("types" "capability_policy") ((mem "ioNotGranted" false) (mem "qualifiedLabel" false))))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "dsub" false))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "dtopIn" false) (mem "writtenParam" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "GrantShape" true) (mem "authGrantShape" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "runtimeBoundLabels" false))))
-(DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false))))
+(DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "endsWith" false) (mem "contains" false))))
 (DUse false (UseAlias ("map") "M"))
 (DTypeAlias true "AxisGrants" () (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
 (DData Public "Grant" () ((variant "Whole" (ConPos)) (variant "Elements" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "Axes" (ConPos (TyCon "AxisGrants"))) (variant "Tables" (ConPos (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "AxisGrants"))))) ())
@@ -364,6 +488,35 @@ alternatives schema ((axis, elements) :: rest) =
 (DTypeSig false "alternatives" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))))
 (DFunDef false "alternatives" (PWild (PList)) (EListLit (EListLit)))
 (DFunDef false "alternatives" ((PVar "schema") (PCons (PTuple (PVar "axis") (PVar "elements")) (PVar "rest"))) (EBlock (DoLet false false (PVar "later") (EApp (EApp (EVar "alternatives") (EVar "schema")) (EVar "rest"))) (DoLet false true (PVar "withEach") (ELam ((PVar "choices")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "choice")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (ETuple (EVar "axis") (EVar "choice")) (EVar "$sec$s")))) (EVar "later")))) (EVar "choices")))) (DoExpr (EMatch (ETuple (EVar "elements") (EApp (EApp (EVar "lookupAssoc") (EVar "axis")) (EVar "schema"))) (arm (PTuple (PCon "None") (PCon "Some" PWild)) () (EVar "later")) (arm (PTuple (PCon "None") (PCon "None")) () (EApp (EVar "withEach") (EListLit (EVar "EPTop")))) (arm (PTuple (PCon "Some" (PVar "xs")) (PCon "Some" (PCon "PSet" PWild))) () (EApp (EVar "withEach") (EListLit (EApp (EVar "EPSet") (EVar "xs"))))) (arm (PTuple (PCon "Some" (PVar "xs")) PWild) () (EApp (EVar "withEach") (EApp (EApp (EVar "map") (EVar "EPLit")) (EVar "xs"))))))))
+(DTypeSig true "policyRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "policyRemarks" ((PVar "absolute") (PVar "entry") (PVar "policy")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "execWriteRemarks") (EVar "absolute")) (EVar "policy")) (EApp (EApp (EApp (EVar "rereadRemarks") (EVar "absolute")) (EVar "entry")) (EVar "policy"))) (EApp (EVar "hostRemarks") (EVar "policy"))))
+(DTypeSig true "absoluteIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "absoluteIn" ((PVar "cwd") (PVar "path")) (EIf (EApp (EApp (EVar "stringStartsWith") (ELit (LString "/"))) (EVar "path")) (EVar "path") (EIf (EApp (EApp (EVar "stringStartsWith") (ELit (LString "./"))) (EVar "path")) (EApp (EApp (EVar "absoluteIn") (EVar "cwd")) (EApp (EApp (EVar "afterPrefix") (ELit (LInt 2))) (EVar "path"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "path") (ELit (LString ".."))) (EApp (EApp (EVar "stringStartsWith") (ELit (LString "../"))) (EVar "path"))) (EApp (EApp (EVar "absoluteIn") (EApp (EVar "parentDir") (EVar "cwd"))) (EApp (EApp (EVar "afterPrefix") (ELit (LInt 3))) (EVar "path"))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cwd"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ""))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DTypeSig false "afterPrefix" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "afterPrefix" ((PVar "n") (PVar "path")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "n")) (EApp (EVar "stringLength") (EVar "path"))) (EVar "path")))
+(DTypeSig false "parentDir" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "parentDir" ((PVar "dir")) (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "/"))) (EVar "dir")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "dir"))) (arm (PCon "None") () (ELit (LString "")))))
+(DTypeSig false "grantedPaths" (TyFun (TyCon "String") (TyFun (TyCon "RunPolicy") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "grantedPaths" ((PVar "label") (PVar "policy")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "label")) (EFieldAccess (EVar "policy") "grants")) (arm (PCon "Some" (PCon "Whole")) () (EVar "None")) (arm (PCon "Some" (PCon "Elements" (PVar "elements"))) () (EIf (EApp (EApp (EVar "contains") (ELit (LString "*"))) (EVar "elements")) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EVar "elements"))))) (arm PWild () (EApp (EVar "Some") (EListLit)))))
+(DTypeSig false "pathWithin" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "pathWithin" ((PVar "a") (PVar "b")) (EApp (EApp (EVar "dsub") (EApp (EVar "PPath") (EApp (EVar "Some") (EVar "a")))) (EApp (EVar "PPath") (EApp (EVar "Some") (EVar "b")))))
+(DTypeSig false "overlaps" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "overlaps" ((PVar "absolute") (PVar "a") (PVar "b")) (EBlock (DoLet false true (PVar "related") (ELam ((PVar "x")) (ELam ((PVar "y")) (EBinOp "||" (EApp (EApp (EVar "pathWithin") (EVar "x")) (EVar "y")) (EApp (EApp (EVar "pathWithin") (EVar "y")) (EVar "x")))))) (DoExpr (EBinOp "||" (EApp (EApp (EVar "related") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "related") (EApp (EVar "absolute") (EVar "a"))) (EApp (EVar "absolute") (EVar "b")))))))
+(DTypeSig false "execWriteRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "execWriteRemarks" ((PVar "absolute") (PVar "policy")) (EMatch (EApp (EApp (EVar "grantedPaths") (ELit (LString "Exec"))) (EVar "policy")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "programs")) () (EBlock (DoLet false false (PVar "writes") (EApp (EApp (EVar "grantedPaths") (ELit (LString "FileWrite"))) (EVar "policy"))) (DoExpr (EApp (EApp (EVar "filterMap") (ELam ((PVar "program")) (EApp (EApp (EVar "map") (EApp (EVar "execWriteRemark") (EVar "program"))) (EApp (EApp (EApp (EVar "writeOverlapping") (EVar "absolute")) (EVar "program")) (EVar "writes"))))) (EVar "programs")))))))
+(DTypeSig false "writeOverlapping" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "writeOverlapping" (PWild PWild (PCon "None")) (EApp (EVar "Some") (ELit (LString "`FileWrite = true`"))))
+(DFunDef false "writeOverlapping" ((PVar "absolute") (PVar "program") (PCon "Some" (PVar "writes"))) (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "/"))) (EVar "program"))) (EVar "None") (EIf (EVar "otherwise") (EApp (EApp (EVar "map") (ELam ((PVar "w")) (EBinOp "++" (EBinOp "++" (ELit (LString "`FileWrite` \"")) (EApp (EVar "$core.display") (EVar "w"))) (ELit (LString "\""))))) (EApp (EApp (EVar "find") (EApp (EApp (EVar "overlaps") (EVar "absolute")) (EVar "program"))) (EVar "writes"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "execWriteRemark" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "execWriteRemark" ((PVar "program") (PVar "write")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`Exec` \"")) (EApp (EVar "$core.display") (EVar "program"))) (ELit (LString "\" and "))) (EApp (EVar "$core.display") (EVar "write"))) (ELit (LString " overlap: the program can write a file that this `Exec` grant admits and start it, so the grant does not limit which program runs; keep the programs it may start outside every directory it may write"))))
+(DTypeSig false "rereadRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "rereadRemarks" ((PVar "absolute") (PVar "entry") (PVar "policy")) (EBlock (DoLet false false (PVar "writes") (EApp (EApp (EVar "grantedPaths") (ELit (LString "FileWrite"))) (EVar "policy"))) (DoLet false true (PVar "admitted") (ELam ((PVar "path")) (EMatch (EVar "writes") (arm (PCon "None") () (EVar "True")) (arm (PCon "Some" (PVar "elements")) () (EApp (EApp (EVar "any") (EApp (EApp (EVar "overlaps") (EVar "absolute")) (EVar "path"))) (EVar "elements")))))) (DoLet false false (PVar "ofPolicy") (EIf (EApp (EVar "admitted") (EFieldAccess (EVar "policy") "file")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "`FileWrite` admits this policy file (`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "policy") "file"))) (ELit (LString "`): a run can change what the next run is granted; keep the policy outside every write grant")))) (EListLit))) (DoLet false false (PVar "ofSource") (EMatch (EVar "entry") (arm (PCon "Some" (PVar "source")) ((GBool (EApp (EVar "admitted") (EVar "source")))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "`FileWrite` admits the program's source file (`")) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString "`): a run can change the program the next run starts; keep the source outside every write grant"))))) (arm PWild () (EListLit)))) (DoExpr (EBinOp "++" (EVar "ofPolicy") (EVar "ofSource")))))
+(DTypeSig false "grantedHosts" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "grantedHosts" ((PVar "policy")) (EBlock (DoLet false true (PVar "onAxis") (ELam ((PVar "axes")) (EMatch (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Host"))) (EVar "axes")) (arm (PCon "Some" (PCon "Some" (PVar "hosts"))) () (EVar "hosts")) (arm PWild () (EListLit))))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Net"))) (EFieldAccess (EVar "policy") "grants")) (arm (PCon "Some" (PCon "Elements" (PVar "hosts"))) () (EVar "hosts")) (arm (PCon "Some" (PCon "Axes" (PVar "axes"))) () (EApp (EVar "onAxis") (EVar "axes"))) (arm (PCon "Some" (PCon "Tables" (PVar "tables"))) () (EApp (EApp (EVar "flatMap") (EVar "onAxis")) (EApp (EVar "M.values") (EVar "tables")))) (arm PWild () (EListLit))))))
+(DTypeSig false "hostRemarks" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "hostRemarks" ((PVar "policy")) (EBlock (DoLet false true (PVar "open") (ELam ((PVar "host")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "host") (ELit (LString "*"))) (EApp (EApp (EVar "endsWith") (ELit (LString "*"))) (EVar "host"))) (EApp (EVar "isNone") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "/"))) (EVar "host")))))) (DoExpr (EApp (EApp (EVar "map") (EVar "hostRemark")) (EApp (EVar "unique") (EApp (EApp (EVar "filter") (EVar "open")) (EApp (EVar "grantedHosts") (EVar "policy"))))))))
+(DTypeSig false "hostRemark" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "hostRemark" ((PVar "pattern")) (EBlock (DoLet false false (PVar "stem") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "pattern")) (ELit (LInt 1)))) (EVar "pattern"))) (DoLet false false (PVar "dot") (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "."))) (EVar "stem")) (ELit (LString "")) (ELit (LString ".")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`Net` \"")) (EApp (EVar "$core.display") (EVar "pattern"))) (ELit (LString "\" is a text prefix, and also admits a host such as `"))) (EApp (EVar "$core.display") (EVar "stem"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "dot"))) (ELit (LString "other.net`; grant the exact host names"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "keySegments" false) (mem "parseKeepingRepeats" false))))
@@ -373,11 +526,11 @@ alternatives schema ((axis, elements) :: rest) =
 (DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "FrozenAtom" true))))
 (DUse false (UseGroup ("types" "capability_policy") ((mem "ioNotGranted" false) (mem "qualifiedLabel" false))))
-(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
+(DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "dsub" false))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "dtopIn" false) (mem "writtenParam" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "GrantShape" true) (mem "authGrantShape" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "runtimeBoundLabels" false))))
-(DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false))))
+(DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "endsWith" false) (mem "contains" false))))
 (DUse false (UseAlias ("map") "M"))
 (DTypeAlias true "AxisGrants" () (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
 (DData Public "Grant" () ((variant "Whole" (ConPos)) (variant "Elements" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "Axes" (ConPos (TyCon "AxisGrants"))) (variant "Tables" (ConPos (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "AxisGrants"))))) ())
@@ -440,3 +593,32 @@ alternatives schema ((axis, elements) :: rest) =
 (DTypeSig false "alternatives" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))))
 (DFunDef false "alternatives" (PWild (PList)) (EListLit (EListLit)))
 (DFunDef false "alternatives" ((PVar "schema") (PCons (PTuple (PVar "axis") (PVar "elements")) (PVar "rest"))) (EBlock (DoLet false false (PVar "later") (EApp (EApp (EVar "alternatives") (EVar "schema")) (EVar "rest"))) (DoLet false true (PVar "withEach") (ELam ((PVar "choices")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "choice")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (ETuple (EVar "axis") (EVar "choice")) (EVar "$sec$s")))) (EVar "later")))) (EVar "choices")))) (DoExpr (EMatch (ETuple (EVar "elements") (EApp (EApp (EVar "lookupAssoc") (EVar "axis")) (EVar "schema"))) (arm (PTuple (PCon "None") (PCon "Some" PWild)) () (EVar "later")) (arm (PTuple (PCon "None") (PCon "None")) () (EApp (EVar "withEach") (EListLit (EVar "EPTop")))) (arm (PTuple (PCon "Some" (PVar "xs")) (PCon "Some" (PCon "PSet" PWild))) () (EApp (EVar "withEach") (EListLit (EApp (EVar "EPSet") (EVar "xs"))))) (arm (PTuple (PCon "Some" (PVar "xs")) PWild) () (EApp (EVar "withEach") (EApp (EApp (EMethodRef "map") (EVar "EPLit")) (EVar "xs"))))))))
+(DTypeSig true "policyRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "policyRemarks" ((PVar "absolute") (PVar "entry") (PVar "policy")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "execWriteRemarks") (EVar "absolute")) (EVar "policy")) (EApp (EApp (EApp (EVar "rereadRemarks") (EVar "absolute")) (EVar "entry")) (EVar "policy"))) (EApp (EVar "hostRemarks") (EVar "policy"))))
+(DTypeSig true "absoluteIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "absoluteIn" ((PVar "cwd") (PVar "path")) (EIf (EApp (EApp (EVar "stringStartsWith") (ELit (LString "/"))) (EVar "path")) (EVar "path") (EIf (EApp (EApp (EVar "stringStartsWith") (ELit (LString "./"))) (EVar "path")) (EApp (EApp (EVar "absoluteIn") (EVar "cwd")) (EApp (EApp (EVar "afterPrefix") (ELit (LInt 2))) (EVar "path"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "path") (ELit (LString ".."))) (EApp (EApp (EVar "stringStartsWith") (ELit (LString "../"))) (EVar "path"))) (EApp (EApp (EVar "absoluteIn") (EApp (EVar "parentDir") (EVar "cwd"))) (EApp (EApp (EVar "afterPrefix") (ELit (LInt 3))) (EVar "path"))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cwd"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ""))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DTypeSig false "afterPrefix" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "afterPrefix" ((PVar "n") (PVar "path")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "n")) (EApp (EVar "stringLength") (EVar "path"))) (EVar "path")))
+(DTypeSig false "parentDir" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "parentDir" ((PVar "dir")) (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "/"))) (EVar "dir")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "dir"))) (arm (PCon "None") () (ELit (LString "")))))
+(DTypeSig false "grantedPaths" (TyFun (TyCon "String") (TyFun (TyCon "RunPolicy") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "grantedPaths" ((PVar "label") (PVar "policy")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "label")) (EFieldAccess (EVar "policy") "grants")) (arm (PCon "Some" (PCon "Whole")) () (EVar "None")) (arm (PCon "Some" (PCon "Elements" (PVar "elements"))) () (EIf (EApp (EApp (EVar "contains") (ELit (LString "*"))) (EVar "elements")) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EVar "elements"))))) (arm PWild () (EApp (EVar "Some") (EListLit)))))
+(DTypeSig false "pathWithin" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "pathWithin" ((PVar "a") (PVar "b")) (EApp (EApp (EVar "dsub") (EApp (EVar "PPath") (EApp (EVar "Some") (EVar "a")))) (EApp (EVar "PPath") (EApp (EVar "Some") (EVar "b")))))
+(DTypeSig false "overlaps" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "overlaps" ((PVar "absolute") (PVar "a") (PVar "b")) (EBlock (DoLet false true (PVar "related") (ELam ((PVar "x")) (ELam ((PVar "y")) (EBinOp "||" (EApp (EApp (EVar "pathWithin") (EVar "x")) (EVar "y")) (EApp (EApp (EVar "pathWithin") (EVar "y")) (EVar "x")))))) (DoExpr (EBinOp "||" (EApp (EApp (EVar "related") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "related") (EApp (EVar "absolute") (EVar "a"))) (EApp (EVar "absolute") (EVar "b")))))))
+(DTypeSig false "execWriteRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "execWriteRemarks" ((PVar "absolute") (PVar "policy")) (EMatch (EApp (EApp (EVar "grantedPaths") (ELit (LString "Exec"))) (EVar "policy")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "programs")) () (EBlock (DoLet false false (PVar "writes") (EApp (EApp (EVar "grantedPaths") (ELit (LString "FileWrite"))) (EVar "policy"))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "program")) (EApp (EApp (EMethodRef "map") (EApp (EVar "execWriteRemark") (EVar "program"))) (EApp (EApp (EApp (EVar "writeOverlapping") (EVar "absolute")) (EVar "program")) (EVar "writes"))))) (EVar "programs")))))))
+(DTypeSig false "writeOverlapping" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "writeOverlapping" (PWild PWild (PCon "None")) (EApp (EVar "Some") (ELit (LString "`FileWrite = true`"))))
+(DFunDef false "writeOverlapping" ((PVar "absolute") (PVar "program") (PCon "Some" (PVar "writes"))) (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "/"))) (EVar "program"))) (EVar "None") (EIf (EVar "otherwise") (EApp (EApp (EMethodRef "map") (ELam ((PVar "w")) (EBinOp "++" (EBinOp "++" (ELit (LString "`FileWrite` \"")) (EApp (EVar "$core.display") (EVar "w"))) (ELit (LString "\""))))) (EApp (EApp (EDictApp "find") (EApp (EApp (EVar "overlaps") (EVar "absolute")) (EVar "program"))) (EVar "writes"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "execWriteRemark" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "execWriteRemark" ((PVar "program") (PVar "write")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`Exec` \"")) (EApp (EVar "$core.display") (EVar "program"))) (ELit (LString "\" and "))) (EApp (EVar "$core.display") (EVar "write"))) (ELit (LString " overlap: the program can write a file that this `Exec` grant admits and start it, so the grant does not limit which program runs; keep the programs it may start outside every directory it may write"))))
+(DTypeSig false "rereadRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "rereadRemarks" ((PVar "absolute") (PVar "entry") (PVar "policy")) (EBlock (DoLet false false (PVar "writes") (EApp (EApp (EVar "grantedPaths") (ELit (LString "FileWrite"))) (EVar "policy"))) (DoLet false true (PVar "admitted") (ELam ((PVar "path")) (EMatch (EVar "writes") (arm (PCon "None") () (EVar "True")) (arm (PCon "Some" (PVar "elements")) () (EApp (EApp (EDictApp "any") (EApp (EApp (EVar "overlaps") (EVar "absolute")) (EVar "path"))) (EVar "elements")))))) (DoLet false false (PVar "ofPolicy") (EIf (EApp (EVar "admitted") (EFieldAccess (EVar "policy") "file")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "`FileWrite` admits this policy file (`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "policy") "file"))) (ELit (LString "`): a run can change what the next run is granted; keep the policy outside every write grant")))) (EListLit))) (DoLet false false (PVar "ofSource") (EMatch (EVar "entry") (arm (PCon "Some" (PVar "source")) ((GBool (EApp (EVar "admitted") (EVar "source")))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "`FileWrite` admits the program's source file (`")) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString "`): a run can change the program the next run starts; keep the source outside every write grant"))))) (arm PWild () (EListLit)))) (DoExpr (EBinOp "++" (EVar "ofPolicy") (EVar "ofSource")))))
+(DTypeSig false "grantedHosts" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "grantedHosts" ((PVar "policy")) (EBlock (DoLet false true (PVar "onAxis") (ELam ((PVar "axes")) (EMatch (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Host"))) (EVar "axes")) (arm (PCon "Some" (PCon "Some" (PVar "hosts"))) () (EVar "hosts")) (arm PWild () (EListLit))))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Net"))) (EFieldAccess (EVar "policy") "grants")) (arm (PCon "Some" (PCon "Elements" (PVar "hosts"))) () (EVar "hosts")) (arm (PCon "Some" (PCon "Axes" (PVar "axes"))) () (EApp (EVar "onAxis") (EVar "axes"))) (arm (PCon "Some" (PCon "Tables" (PVar "tables"))) () (EApp (EApp (EDictApp "flatMap") (EVar "onAxis")) (EApp (EVar "M.values") (EVar "tables")))) (arm PWild () (EListLit))))))
+(DTypeSig false "hostRemarks" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "hostRemarks" ((PVar "policy")) (EBlock (DoLet false true (PVar "open") (ELam ((PVar "host")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "host") (ELit (LString "*"))) (EApp (EApp (EVar "endsWith") (ELit (LString "*"))) (EVar "host"))) (EApp (EVar "isNone") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "/"))) (EVar "host")))))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "hostRemark")) (EApp (EVar "unique") (EApp (EApp (EMethodRef "filter") (EVar "open")) (EApp (EVar "grantedHosts") (EVar "policy"))))))))
+(DTypeSig false "hostRemark" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "hostRemark" ((PVar "pattern")) (EBlock (DoLet false false (PVar "stem") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "pattern")) (ELit (LInt 1)))) (EVar "pattern"))) (DoLet false false (PVar "dot") (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "."))) (EVar "stem")) (ELit (LString "")) (ELit (LString ".")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`Net` \"")) (EApp (EVar "$core.display") (EVar "pattern"))) (ELit (LString "\" is a text prefix, and also admits a host such as `"))) (EApp (EVar "$core.display") (EVar "stem"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "dot"))) (ELit (LString "other.net`; grant the exact host names"))))))

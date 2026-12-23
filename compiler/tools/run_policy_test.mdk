@@ -1,5 +1,11 @@
 import tools.run_policy.{
-  RunPolicy(..), Grant(..), readPolicy, policyEntries, policyFileBounds
+  RunPolicy(..),
+  Grant(..),
+  readPolicy,
+  policyEntries,
+  policyFileBounds,
+  policyRemarks,
+  absoluteIn,
 }
 import frontend.ast.{TyConOrigin(..), effParamSurface}
 import types.effect_domain.{Param(..)}
@@ -8,7 +14,12 @@ import types.capability_manifest.{FrozenAtom(..), FrozenAuthority(..)}
 import support.util.{lookupAssoc}
 import map as M
 import test.{
-  expectAll, expectEach, expectEqual, expectErrContains, expectSatisfies
+  Expectation,
+  expectAll,
+  expectEach,
+  expectEqual,
+  expectErrContains,
+  expectSatisfies,
 }
 
 grantsIn : String -> Result String (List (String, Grant))
@@ -271,4 +282,129 @@ test "a policy's bounds are the elements of the file labels and Exec it narrows"
     expectEqual
       [("FileWrite", [""])]
       (fileBoundsOf [("FileWrite", Elements [])]),
+  ]
+
+-- The remarks on [grants] for a run of [entry] in `/home/u/proj` under the
+-- policy file [file].
+remarksOn : String -> Option String -> List (String, Grant) -> List String
+remarksOn file entry grants = policyRemarks (absoluteIn
+  "/home/u/proj") entry RunPolicy {
+  file = file,
+  grants = grants,
+  declared = [],
+}
+
+remarksOf : List (String, Grant) -> List String
+remarksOf grants = remarksOn "pol.toml" (Some "main.mdk") grants
+
+-- The `Exec` element and write grant each overlap remark names.
+execOverlapIn : Grant -> Grant -> List String
+execOverlapIn exec write =
+  filter
+    (contains " overlap: ")
+    (remarksOf [("Exec", exec), ("FileWrite", write)])
+
+overlapsSaid : Int -> Grant -> Grant -> Expectation
+overlapsSaid n exec write = expectEqual n (length (execOverlapIn exec write))
+
+test "a write grant that admits a program `Exec` admits is remarked" = expectAll
+  [
+    expectEqual
+      [
+        "`Exec` \"work/*\" and `FileWrite` \"work/*\" overlap: the program can write a file that this `Exec` grant admits and start it, so the grant does not limit which program runs; keep the programs it may start outside every directory it may write",
+      ]
+      (execOverlapIn (Elements ["work/*"]) (Elements ["work/*"])),
+    overlapsSaid 1 (Elements ["tools/build.sh"]) (Elements ["tools/*"]),
+    overlapsSaid 1 (Elements ["work/*"]) (Elements ["work/a.sh"]),
+    overlapsSaid 1 (Elements ["work/bin/*"]) (Elements ["work/*"]),
+    overlapsSaid 1 (Elements ["./run.sh"]) Whole,
+    overlapsSaid 1 (Elements ["git"]) Whole,
+    overlapsSaid 1 (Elements ["git"]) (Elements ["*"]),
+    overlapsSaid 2 (Elements ["work/*", "tools/*"]) Whole,
+    overlapsSaid 1 (Elements ["/home/u/proj/work/*"]) (Elements ["work/*"]),
+    overlapsSaid 1 (Elements ["../out/run"]) (Elements ["/home/u/out/*"]),
+  ]
+
+test "a write grant apart from every `Exec` element is not remarked" = expectAll
+  [
+    overlapsSaid 0 (Elements ["tools/*"]) (Elements ["work/*"]),
+    overlapsSaid 0 (Elements ["tools/build.sh"]) (Elements ["tools"]),
+    overlapsSaid 0 (Elements ["work/run*"]) (Elements ["work/log*"]),
+    overlapsSaid 0 (Elements ["git"]) (Elements ["work/*", "git"]),
+    overlapsSaid 0 Whole Whole,
+    overlapsSaid 0 (Elements ["*"]) Whole,
+    expectEqual [] (remarksOf [("Exec", Elements ["work/*"])]),
+  ]
+
+test "a write grant that admits the policy or the source is remarked" = expectAll
+  [
+    expectEqual
+      [
+        "`FileWrite` admits this policy file (`pol.toml`): a run can change what the next run is granted; keep the policy outside every write grant",
+        "`FileWrite` admits the program's source file (`main.mdk`): a run can change the program the next run starts; keep the source outside every write grant",
+      ]
+      (remarksOf [("FileWrite", Whole)]),
+    expectEqual
+      1
+      (length
+        (remarksOn "cfg/pol.toml" None [("FileWrite", Elements ["cfg/*"])])),
+    expectEqual
+      1
+      (length (remarksOf [("FileWrite", Elements ["/home/u/proj/pol.toml"])])),
+    expectEqual
+      1
+      (length
+        (remarksOn "/home/u/proj/pol.toml" None [
+          ("FileWrite", Elements ["*.toml", "pol.toml"]),
+        ])),
+  ]
+
+test "a write grant apart from the policy and the source is not remarked" = expectAll
+  [
+    expectEqual [] (remarksOf [("FileWrite", Elements ["out/*"])]),
+    expectEqual [] (remarksOf [("FileRead", Whole)]),
+    expectEqual [] (remarksOn "pol.toml" None [("FileWrite", Elements [])]),
+  ]
+
+test "a `Net` host pattern is remarked once, on the key and on the axis" = expectAll
+  [
+    expectEqual
+      [
+        "`Net` \"api.example.com*\" is a text prefix, and also admits a host such as `api.example.com.other.net`; grant the exact host names",
+      ]
+      (remarksOf [("Net", Elements ["api.example.com*"])]),
+    expectEqual
+      1
+      (length (remarksOf [("Net", Axes [("Host", Some ["a.com*"])])])),
+    expectEqual
+      1
+      (length
+        (remarksOf [
+          (
+            "Net",
+            Tables
+              (M.fromList [
+                ("0", [("Host", Some ["a.com*"])]),
+                ("1", [("Host", Some ["a.com*"]), ("Method", Some ["GET"])]),
+              ]),
+          ),
+        ])),
+  ]
+
+test "a `Net` element that is exact, whole or closed by a `/` is not remarked" =
+  expectEqual
+    []
+    (remarksOf [
+      (
+        "Net",
+        Elements ["api.example.com", "*", "https://api.example.com/*"],
+      ),
+    ])
+
+test "a leading `./` or `..` is taken against the working directory" = expectAll
+  [
+    expectEqual "/a/b/x" (absoluteIn "/a/b" "./x"),
+    expectEqual "/a/x" (absoluteIn "/a/b" "../x"),
+    expectEqual "/x/*" (absoluteIn "/a/b" "../../x/*"),
+    expectEqual "/x" (absoluteIn "/a/b" "/x"),
   ]
