@@ -1,6 +1,7 @@
 import backend.package_identity.{IdentityPlan(..), packSite}
 import ir.constructor_facts.{
-  ConstructorFacts, declaredCtorArity, declaredCtorOwner, declaredCtorOrdinal
+  ConstructorFacts, declaredCtorArity, declaredCtorOwner, declaredCtorOrdinal,
+  declaredRuntimeType
 }
 import frontend.runtime_constructors.{
   RuntimeOwner(..), RuntimeCtorId(..), namedRuntimeCtor, runtimeCtorFact,
@@ -2510,11 +2511,16 @@ tupleTypeDecl n =
   ]
 
 -- distinct user type names (declaration order) that actually own ctors, paired
--- with their ctor list.  Reserved types are handled separately so they are never
--- double-declared.
+-- with their ctor list.  Reserved types, and the program's own declarations of them,
+-- are handled separately so they are never double-declared.
 userTypesWithCtors : Prog -> List String
-userTypesWithCtors (Prog _ typeNames _ _ _ _ _ _ _) =
-  filterList (t => not (isReservedType t)) typeNames
+userTypesWithCtors prog =
+  let (Prog _ typeNames _ _ _ _ _ _ _) = prog
+  filterList
+    (t =>
+      not (isReservedType t)
+        && isNone (declaredRuntimeType (progIndex prog).ctor t))
+    typeNames
 
 -- per-type: a root struct (the i32 tag, then the fields `rootFieldCount` gives it) +
 -- one struct per PAYLOAD ctor (tag + fields), each declared `(sub $root …)`.  Nullary
@@ -10751,9 +10757,15 @@ ctorArity prog name = match declaredCtorArity (progIndex prog).ctor name
     else
       reservedCtorArity name
 
+-- the physical type a constructor's values have: for a runtime constructor of the
+-- program's own `Option`, `Result` or `Ordering`, the reserved type
 ctorTypeName : Prog -> String -> String
 ctorTypeName prog name = match declaredCtorOwner (progIndex prog).ctor name
-  Some ty => ty
+  Some ty =>
+    if isReservedCtor name then
+      optionOr ty (declaredRuntimeType (progIndex prog).ctor ty)
+    else
+      ty
   None => match namedRuntimeCtor name
     Some id => optionOr "" (runtimeOwnerWord (runtimeCtorFact id).owner)
     None =>

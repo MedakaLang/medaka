@@ -1,10 +1,11 @@
 # META
-source_lines=11271
+source_lines=11283
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{IdentityPlan(..), packSite}
 import ir.constructor_facts.{
-  ConstructorFacts, declaredCtorArity, declaredCtorOwner, declaredCtorOrdinal
+  ConstructorFacts, declaredCtorArity, declaredCtorOwner, declaredCtorOrdinal,
+  declaredRuntimeType
 }
 import frontend.runtime_constructors.{
   RuntimeOwner(..), RuntimeCtorId(..), namedRuntimeCtor, runtimeCtorFact,
@@ -2514,11 +2515,16 @@ tupleTypeDecl n =
   ]
 
 -- distinct user type names (declaration order) that actually own ctors, paired
--- with their ctor list.  Reserved types are handled separately so they are never
--- double-declared.
+-- with their ctor list.  Reserved types, and the program's own declarations of them,
+-- are handled separately so they are never double-declared.
 userTypesWithCtors : Prog -> List String
-userTypesWithCtors (Prog _ typeNames _ _ _ _ _ _ _) =
-  filterList (t => not (isReservedType t)) typeNames
+userTypesWithCtors prog =
+  let (Prog _ typeNames _ _ _ _ _ _ _) = prog
+  filterList
+    (t =>
+      not (isReservedType t)
+        && isNone (declaredRuntimeType (progIndex prog).ctor t))
+    typeNames
 
 -- per-type: a root struct (the i32 tag, then the fields `rootFieldCount` gives it) +
 -- one struct per PAYLOAD ctor (tag + fields), each declared `(sub $root …)`.  Nullary
@@ -10755,9 +10761,15 @@ ctorArity prog name = match declaredCtorArity (progIndex prog).ctor name
     else
       reservedCtorArity name
 
+-- the physical type a constructor's values have: for a runtime constructor of the
+-- program's own `Option`, `Result` or `Ordering`, the reserved type
 ctorTypeName : Prog -> String -> String
 ctorTypeName prog name = match declaredCtorOwner (progIndex prog).ctor name
-  Some ty => ty
+  Some ty =>
+    if isReservedCtor name then
+      optionOr ty (declaredRuntimeType (progIndex prog).ctor ty)
+    else
+      ty
   None => match namedRuntimeCtor name
     Some id => optionOr "" (runtimeOwnerWord (runtimeCtorFact id).owner)
     None =>
@@ -11276,7 +11288,7 @@ hasFamilyW prog symbol tag =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "package_identity") ((mem "IdentityPlan" true) (mem "packSite" false))))
-(DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "declaredCtorArity" false) (mem "declaredCtorOwner" false) (mem "declaredCtorOrdinal" false))))
+(DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "declaredCtorArity" false) (mem "declaredCtorOwner" false) (mem "declaredCtorOrdinal" false) (mem "declaredRuntimeType" false))))
 (DUse false (UseGroup ("frontend" "runtime_constructors") ((mem "RuntimeOwner" true) (mem "RuntimeCtorId" true) (mem "namedRuntimeCtor" false) (mem "runtimeCtorFact" false) (mem "runtimeRoster" false) (mem "runtimeCtorName" false) (mem "runtimeOwnerWord" false))))
 (DUse false (UseAlias ("backend" "wasm_symbol_names") "WN"))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
@@ -11709,7 +11721,7 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "tupleTypeDecl" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "tupleTypeDecl" ((PVar "n")) (EBlock (DoLet false false (PVar "fields") (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EVar "replicate") (EVar "n")) (ELit (LString " (field (ref eq))"))))) (DoLet false false (PVar "root") (EApp (EVar "typeRootName") (EApp (EVar "syntheticCtorType") (EApp (EVar "tupleCtorName") (EVar "n"))))) (DoLet false false (PVar "cs") (EApp (EVar "ctorStructName") (EApp (EVar "tupleCtorName") (EVar "n")))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "    (type $")) (EVar "root")) (ELit (LString " (sub (struct (field i32))))"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "    (type $")) (EApp (EVar "$core.display") (EVar "cs"))) (ELit (LString " (sub $"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString " (struct (field i32)"))) (EApp (EVar "$core.display") (EVar "fields"))) (ELit (LString ")))")))))))
 (DTypeSig false "userTypesWithCtors" (TyFun (TyCon "Prog") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "userTypesWithCtors" ((PCon "Prog" PWild (PVar "typeNames") PWild PWild PWild PWild PWild PWild PWild)) (EApp (EApp (EVar "filterList") (ELam ((PVar "t")) (EApp (EVar "not") (EApp (EVar "isReservedType") (EVar "t"))))) (EVar "typeNames")))
+(DFunDef false "userTypesWithCtors" ((PVar "prog")) (EBlock (DoLet false false (PCon "Prog" PWild (PVar "typeNames") PWild PWild PWild PWild PWild PWild PWild) (EVar "prog")) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "t")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isReservedType") (EVar "t"))) (EApp (EVar "isNone") (EApp (EApp (EVar "declaredRuntimeType") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "t")))))) (EVar "typeNames")))))
 (DTypeSig false "emitTypeStructs" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "emitTypeStructs" ((PVar "prog") (PVar "ty")) (EBlock (DoLet false false (PVar "ctors") (EApp (EApp (EVar "ctorsOfType") (EVar "prog")) (EVar "ty"))) (DoLet false false (PVar "root") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "    (type $")) (EApp (EVar "$core.display") (EApp (EVar "typeRootName") (EVar "ty")))) (ELit (LString " (sub (struct (field i32)"))) (EApp (EVar "$core.display") (EApp (EVar "payloadFieldsW") (EApp (EApp (EVar "rootFieldCount") (EVar "prog")) (EVar "ctors"))))) (ELit (LString ")))")))) (DoLet false false (PVar "payloadStructs") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "emitCtorStruct") (EVar "prog")) (EVar "ty"))) (EVar "ctors"))) (DoExpr (EBinOp "++" (EListLit (EVar "root")) (EVar "payloadStructs")))))
 (DTypeSig false "emitCtorStruct" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -12837,7 +12849,7 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "ctorArity" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "ctorArity" ((PVar "prog") (PVar "name")) (EMatch (EApp (EApp (EVar "declaredCtorArity") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "name")) (arm (PCon "Some" (PVar "arity")) () (EVar "arity")) (arm (PCon "None") () (EIf (EApp (EVar "isSyntheticCtor") (EVar "name")) (EApp (EVar "syntheticCtorArity") (EVar "name")) (EApp (EVar "reservedCtorArity") (EVar "name"))))))
 (DTypeSig false "ctorTypeName" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "ctorTypeName" ((PVar "prog") (PVar "name")) (EMatch (EApp (EApp (EVar "declaredCtorOwner") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "name")) (arm (PCon "Some" (PVar "ty")) () (EVar "ty")) (arm (PCon "None") () (EMatch (EApp (EVar "namedRuntimeCtor") (EVar "name")) (arm (PCon "Some" (PVar "id")) () (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "runtimeOwnerWord") (EFieldAccess (EApp (EVar "runtimeCtorFact") (EVar "id")) "owner")))) (arm (PCon "None") () (EIf (EApp (EVar "isTupleCtorName") (EVar "name")) (EApp (EVar "syntheticCtorType") (EVar "name")) (EApp (EApp (EVar "gapSP") (EVar "prog")) (EBinOp "++" (EBinOp "++" (ELit (LString "ref-mode: unknown constructor '")) (EVar "name")) (ELit (LString "'"))))))))))
+(DFunDef false "ctorTypeName" ((PVar "prog") (PVar "name")) (EMatch (EApp (EApp (EVar "declaredCtorOwner") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "name")) (arm (PCon "Some" (PVar "ty")) () (EIf (EApp (EVar "isReservedCtor") (EVar "name")) (EApp (EApp (EVar "optionOr") (EVar "ty")) (EApp (EApp (EVar "declaredRuntimeType") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "ty"))) (EVar "ty"))) (arm (PCon "None") () (EMatch (EApp (EVar "namedRuntimeCtor") (EVar "name")) (arm (PCon "Some" (PVar "id")) () (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "runtimeOwnerWord") (EFieldAccess (EApp (EVar "runtimeCtorFact") (EVar "id")) "owner")))) (arm (PCon "None") () (EIf (EApp (EVar "isTupleCtorName") (EVar "name")) (EApp (EVar "syntheticCtorType") (EVar "name")) (EApp (EApp (EVar "gapSP") (EVar "prog")) (EBinOp "++" (EBinOp "++" (ELit (LString "ref-mode: unknown constructor '")) (EVar "name")) (ELit (LString "'"))))))))))
 (DTypeSig false "ctorOrdinal" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "ctorOrdinal" ((PVar "prog") (PVar "name")) (EIf (EApp (EVar "isReservedCtor") (EVar "name")) (EApp (EVar "syntheticCtorOrdinal") (EVar "name")) (EMatch (EApp (EApp (EVar "declaredCtorOrdinal") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "name")) (arm (PCon "Some" (PVar "ordinal")) () (EVar "ordinal")) (arm (PCon "None") () (EApp (EVar "syntheticCtorOrdinal") (EVar "name"))))))
 (DTypeSig false "ordinalOfHead" (TyFun (TyCon "Prog") (TyFun (TyCon "CHead") (TyCon "Int"))))
@@ -13041,7 +13053,7 @@ hasFamilyW prog symbol tag =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "package_identity") ((mem "IdentityPlan" true) (mem "packSite" false))))
-(DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "declaredCtorArity" false) (mem "declaredCtorOwner" false) (mem "declaredCtorOrdinal" false))))
+(DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "declaredCtorArity" false) (mem "declaredCtorOwner" false) (mem "declaredCtorOrdinal" false) (mem "declaredRuntimeType" false))))
 (DUse false (UseGroup ("frontend" "runtime_constructors") ((mem "RuntimeOwner" true) (mem "RuntimeCtorId" true) (mem "namedRuntimeCtor" false) (mem "runtimeCtorFact" false) (mem "runtimeRoster" false) (mem "runtimeCtorName" false) (mem "runtimeOwnerWord" false))))
 (DUse false (UseAlias ("backend" "wasm_symbol_names") "WN"))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
@@ -13474,7 +13486,7 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "tupleTypeDecl" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "tupleTypeDecl" ((PVar "n")) (EBlock (DoLet false false (PVar "fields") (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EVar "replicate") (EVar "n")) (ELit (LString " (field (ref eq))"))))) (DoLet false false (PVar "root") (EApp (EVar "typeRootName") (EApp (EVar "syntheticCtorType") (EApp (EVar "tupleCtorName") (EVar "n"))))) (DoLet false false (PVar "cs") (EApp (EVar "ctorStructName") (EApp (EVar "tupleCtorName") (EVar "n")))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "    (type $")) (EVar "root")) (ELit (LString " (sub (struct (field i32))))"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "    (type $")) (EApp (EVar "$core.display") (EVar "cs"))) (ELit (LString " (sub $"))) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString " (struct (field i32)"))) (EApp (EVar "$core.display") (EVar "fields"))) (ELit (LString ")))")))))))
 (DTypeSig false "userTypesWithCtors" (TyFun (TyCon "Prog") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "userTypesWithCtors" ((PCon "Prog" PWild (PVar "typeNames") PWild PWild PWild PWild PWild PWild PWild)) (EApp (EApp (EVar "filterList") (ELam ((PVar "t")) (EApp (EVar "not") (EApp (EVar "isReservedType") (EVar "t"))))) (EVar "typeNames")))
+(DFunDef false "userTypesWithCtors" ((PVar "prog")) (EBlock (DoLet false false (PCon "Prog" PWild (PVar "typeNames") PWild PWild PWild PWild PWild PWild PWild) (EVar "prog")) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "t")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isReservedType") (EVar "t"))) (EApp (EVar "isNone") (EApp (EApp (EVar "declaredRuntimeType") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "t")))))) (EVar "typeNames")))))
 (DTypeSig false "emitTypeStructs" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "emitTypeStructs" ((PVar "prog") (PVar "ty")) (EBlock (DoLet false false (PVar "ctors") (EApp (EApp (EVar "ctorsOfType") (EVar "prog")) (EVar "ty"))) (DoLet false false (PVar "root") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "    (type $")) (EApp (EVar "$core.display") (EApp (EVar "typeRootName") (EVar "ty")))) (ELit (LString " (sub (struct (field i32)"))) (EApp (EVar "$core.display") (EApp (EVar "payloadFieldsW") (EApp (EApp (EVar "rootFieldCount") (EVar "prog")) (EVar "ctors"))))) (ELit (LString ")))")))) (DoLet false false (PVar "payloadStructs") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "emitCtorStruct") (EVar "prog")) (EVar "ty"))) (EVar "ctors"))) (DoExpr (EBinOp "++" (EListLit (EVar "root")) (EVar "payloadStructs")))))
 (DTypeSig false "emitCtorStruct" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -14602,7 +14614,7 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "ctorArity" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "ctorArity" ((PVar "prog") (PVar "name")) (EMatch (EApp (EApp (EVar "declaredCtorArity") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "name")) (arm (PCon "Some" (PVar "arity")) () (EVar "arity")) (arm (PCon "None") () (EIf (EApp (EVar "isSyntheticCtor") (EVar "name")) (EApp (EVar "syntheticCtorArity") (EVar "name")) (EApp (EVar "reservedCtorArity") (EVar "name"))))))
 (DTypeSig false "ctorTypeName" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "ctorTypeName" ((PVar "prog") (PVar "name")) (EMatch (EApp (EApp (EVar "declaredCtorOwner") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "name")) (arm (PCon "Some" (PVar "ty")) () (EVar "ty")) (arm (PCon "None") () (EMatch (EApp (EVar "namedRuntimeCtor") (EVar "name")) (arm (PCon "Some" (PVar "id")) () (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "runtimeOwnerWord") (EFieldAccess (EApp (EVar "runtimeCtorFact") (EVar "id")) "owner")))) (arm (PCon "None") () (EIf (EApp (EVar "isTupleCtorName") (EVar "name")) (EApp (EVar "syntheticCtorType") (EVar "name")) (EApp (EApp (EVar "gapSP") (EVar "prog")) (EBinOp "++" (EBinOp "++" (ELit (LString "ref-mode: unknown constructor '")) (EVar "name")) (ELit (LString "'"))))))))))
+(DFunDef false "ctorTypeName" ((PVar "prog") (PVar "name")) (EMatch (EApp (EApp (EVar "declaredCtorOwner") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "name")) (arm (PCon "Some" (PVar "ty")) () (EIf (EApp (EVar "isReservedCtor") (EVar "name")) (EApp (EApp (EVar "optionOr") (EVar "ty")) (EApp (EApp (EVar "declaredRuntimeType") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "ty"))) (EVar "ty"))) (arm (PCon "None") () (EMatch (EApp (EVar "namedRuntimeCtor") (EVar "name")) (arm (PCon "Some" (PVar "id")) () (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "runtimeOwnerWord") (EFieldAccess (EApp (EVar "runtimeCtorFact") (EVar "id")) "owner")))) (arm (PCon "None") () (EIf (EApp (EVar "isTupleCtorName") (EVar "name")) (EApp (EVar "syntheticCtorType") (EVar "name")) (EApp (EApp (EVar "gapSP") (EVar "prog")) (EBinOp "++" (EBinOp "++" (ELit (LString "ref-mode: unknown constructor '")) (EVar "name")) (ELit (LString "'"))))))))))
 (DTypeSig false "ctorOrdinal" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "ctorOrdinal" ((PVar "prog") (PVar "name")) (EIf (EApp (EVar "isReservedCtor") (EVar "name")) (EApp (EVar "syntheticCtorOrdinal") (EVar "name")) (EMatch (EApp (EApp (EVar "declaredCtorOrdinal") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "name")) (arm (PCon "Some" (PVar "ordinal")) () (EVar "ordinal")) (arm (PCon "None") () (EApp (EVar "syntheticCtorOrdinal") (EVar "name"))))))
 (DTypeSig false "ordinalOfHead" (TyFun (TyCon "Prog") (TyFun (TyCon "CHead") (TyCon "Int"))))
