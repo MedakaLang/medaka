@@ -702,3 +702,89 @@ test "an interrupt stops the running input and the session goes on" = withScratc
         "<repl>: interrupted\n",
       ))
       (replInterrupted dir interruptSession))
+
+-- An app with a module in a directory of its own and a path dependency, whose
+-- module `lib` both a member import and a qualified one reach.
+packagesTree : List (String, String)
+packagesTree = [
+  (
+    "app/medaka.toml",
+    """
+[package]
+name = "app"
+
+[dependencies]
+dep = "../dep"
+""",
+  ),
+  ("app/sub/m.mdk", """
+export
+poke : Int -> Int
+poke x = x + 10
+"""),
+  ("dep/medaka.toml", """
+[package]
+name = "dep"
+"""),
+  (
+    "dep/lib.mdk",
+    """
+import inner.{base}
+
+export
+peek : Int -> Int
+peek x = x + base
+
+public export data Mark = Mark Int deriving (Debug)
+""",
+  ),
+  ("dep/inner.mdk", """
+export
+base : Int
+base = 100
+"""),
+]
+
+putTree : String ->
+  List (String, String) ->
+  <Exec, FileWrite> Result String Unit
+putTree dir files = do
+  _ <- runVerb "mkdir" ["-p", "\{dir}/app/sub", "\{dir}/dep"]
+  _ <- traverse ((name, text) => writeFile "\{dir}/\{name}" text) files
+  Ok ()
+
+-- Each form of import of a dotted module, and a use of what it binds after
+-- another input has been read.
+dottedSession : String
+dottedSession =
+  """import sub.m.{poke}
+poke 1
+import dep.lib.{peek, Mark(..)}
+peek 1
+Mark (peek 2)
+Lib.peek 3
+import dep.lib as L
+L.peek 4
+:reset
+import dep.lib
+Lib.peek 5
+import sub.m.*
+poke 6
+M.poke 7
+:reset
+import sub.m.poke
+poke 8
+poke 9
+"""
+
+test "a dotted module of the project and one of a dependency are imported at the prompt in every form" = withScratchDir
+  (dir => match putTree dir packagesTree
+    Err e => fail "could not write the packages: \{e}"
+    Ok () =>
+      expectEqual
+        (Ok (
+          0,
+          "\{banner}> > 11 : Int\n> > 101 : Int\n> Mark 102 : Mark\n> 103 : Int\n> > 104 : Int\n> Session reset\n> > 105 : Int\n> > 16 : Int\n> 17 : Int\n> Session reset\n> > 18 : Int\n> 19 : Int\n> ",
+          "",
+        ))
+        (replInApp dir dottedSession))

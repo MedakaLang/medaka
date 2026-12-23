@@ -1,5 +1,5 @@
 # META
-source_lines=317
+source_lines=349
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_walk.mdk — a `medaka test` run over a directory: one child
@@ -14,10 +14,13 @@ import support.util.{
   startsWith, anyList
 }
 import string.{replaceAll, split, words}
-import list.{zipWith}
+import list.{uniqueBy, zipWith}
+import driver.loader.{packageFaultsOf, projectRootOfPath, targetSearchRoots}
 import test_process.{testJobs}
 import support.timer.{perfEnabled}
-import tools.test_gate.{nameGateHead, typecheckGateHead}
+import tools.test_gate.{
+  loadFailure, nameGateHead, renderTestReportError, typecheckGateHead
+}
 import tools.test_options.{Report(..), TestOptions}
 import tools.test_report.{
   countsSep, plainKind, propRowArrow, propRowLead, propertyKind, summaryCounts,
@@ -125,7 +128,8 @@ testFilesGo : TestOptions ->
   Option Int ->
   List String ->
   <IO> WalkOutcome
-testFilesGo options report stdlibDir seedOpt files =
+testFilesGo options report stdlibDir seedOpt found =
+  let (files, faulted) = sayPackageFaults stdlibDir found
   let medaka = executablePath ()
   let childArgvs = map (testChildArgs options report seedOpt) files
   let jobs = testJobs ()
@@ -152,8 +156,36 @@ testFilesGo options report stdlibDir seedOpt files =
   -- misses every file is as much an error as it is for a single file.
   { walk |
     walkFailed =
-      walk.walkFailed || isSome options.filter && not walk.walkNotMissed,
+      walk.walkFailed
+        || faulted
+        || isSome options.filter && not walk.walkNotMissed,
+    walkNotMissed = walk.walkNotMissed || faulted,
   }
+
+-- The [files] of a project whose package graph can be read, and whether any
+-- file is left out because its project's cannot.  Such a fault is the
+-- project's, not a file's, so it is said once, as `medaka check` words it, with
+-- the count of the files it keeps from running.
+sayPackageFaults : String -> List String -> <IO> (List String, Bool)
+sayPackageFaults stdlibDir files =
+  let rooted = map (f => (projectRootOfPath stdlibDir f, f)) files
+  let filesOf project = map snd (filter (r => fst r == project) rooted)
+  let faulted =
+    filterMap
+      ((project, f) => do
+        fault <- packageFaultsOf f (targetSearchRoots stdlibDir f)
+        Some (project, renderTestReportError (loadFailure stdlibDir f fault)))
+      (uniqueBy (a b => fst a == fst b) rooted)
+  each
+    ((project, text) =>
+      ePutStrLn
+        "\{text}\nmedaka test: its \{intToString (length (filesOf project))} test file(s) were not run")
+    faulted
+  let refused = map fst faulted
+  (
+    map snd (filter (r => not (elem (fst r) refused)) rooted),
+    not (isEmpty faulted),
+  )
 
 -- The `env` assignment that splits the core budget (an explicit
 -- MEDAKA_TEST_JOBS, else every core) between the `outer` children that run at
@@ -326,10 +358,11 @@ summaryLineFor lead line
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "seedAssignments" false) (mem "testChildWords" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "testFileSuffix" false) (mem "filterList" false) (mem "endsWith" false) (mem "contains" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "anyList" false))))
 (DUse false (UseGroup ("string") ((mem "replaceAll" false) (mem "split" false) (mem "words" false))))
-(DUse false (UseGroup ("list") ((mem "zipWith" false))))
+(DUse false (UseGroup ("list") ((mem "uniqueBy" false) (mem "zipWith" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "packageFaultsOf" false) (mem "projectRootOfPath" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("test_process") ((mem "testJobs" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false))))
-(DUse false (UseGroup ("tools" "test_gate") ((mem "nameGateHead" false) (mem "typecheckGateHead" false))))
+(DUse false (UseGroup ("tools" "test_gate") ((mem "loadFailure" false) (mem "nameGateHead" false) (mem "renderTestReportError" false) (mem "typecheckGateHead" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "Report" true) (mem "TestOptions" false))))
 (DUse false (UseGroup ("tools" "test_report") ((mem "countsSep" false) (mem "plainKind" false) (mem "propRowArrow" false) (mem "propRowLead" false) (mem "propertyKind" false) (mem "summaryCounts" false) (mem "summaryLead" false) (mem "totalKind" false))))
 (DUse false (UseGroup ("tools" "test_seed") ((mem "dropSeedLine" false))))
@@ -343,7 +376,9 @@ summaryLineFor lead line
 (DTypeSig false "testChildArgs" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "testChildArgs" ((PVar "options") (PVar "report") (PVar "seedOpt") (PVar "f")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "testChildWords") (ELit LUnit)) (EListLit (EVar "f") (ELit (LString "--engines")) (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EApp (EVar "map") (EVar "engineName")) (EFieldAccess (EVar "options") "engines"))) (ELit (LString "--cases")) (EApp (EVar "intToString") (EFieldAccess (EVar "options") "cases")))) (EMatch (EVar "report") (arm (PCon "EveryRow") () (EListLit)) (arm (PCon "OmitPlainPasses") () (EListLit (ELit (LString "--quiet")))))) (EMatch (EFieldAccess (EVar "options") "filter") (arm (PCon "Some" (PVar "s")) () (EListLit (ELit (LString "--filter")) (EVar "s"))) (arm (PCon "None") () (EListLit)))) (EMatch (EVar "seedOpt") (arm (PCon "Some" (PVar "s")) () (EListLit (ELit (LString "--seed")) (EApp (EVar "intToString") (EVar "s")))) (arm (PCon "None") () (EListLit)))))
 (DTypeSig true "testFilesGo" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "WalkOutcome"))))))))
-(DFunDef false "testFilesGo" ((PVar "options") (PVar "report") (PVar "stdlibDir") (PVar "seedOpt") (PVar "files")) (EBlock (DoLet false false (PVar "medaka") (EApp (EVar "executablePath") (ELit LUnit))) (DoLet false false (PVar "childArgvs") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "testChildArgs") (EVar "options")) (EVar "report")) (EVar "seedOpt"))) (EVar "files"))) (DoLet false false (PVar "jobs") (EApp (EVar "testJobs") (ELit LUnit))) (DoLet false false (PVar "groups") (EApp (EApp (EApp (EVar "perfRow") (ELit (LString "test-group"))) (ELit (LString "build"))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "openGroupWalk") (EVar "medaka")) (EFieldAccess (EVar "options") "engines")) (EFieldAccess (EVar "options") "filter")) (EVar "stdlibDir")) (EVar "jobs")) (EVar "files"))))) (DoLet false false (PVar "prefix") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "childJobsPrefix") (EApp (EApp (EVar "min") (EVar "jobs")) (EApp (EVar "length") (EVar "files")))) (EVar "jobs")) (EApp (EApp (EVar "childGcMarkersPrefix") (EApp (EApp (EVar "envOr") (ELit (LString "GC_MARKERS"))) (ELit (LString "")))) (EVar "jobs"))) (EApp (EVar "groupWalkEnv") (EVar "groups")))) (DoLet false false (PVar "argvs") (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "f") (PVar "argv")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "seedAssignments") (ELit LUnit)) (EVar "prefix")) (EApp (EVar "childAckPrefix") (EVar "f"))) (EListLit (EVar "medaka"))) (EVar "argv")))) (EVar "files")) (EVar "childArgvs"))) (DoLet false false (PVar "walk") (EIf (EBinOp "<=" (EVar "jobs") (ELit (LInt 1))) (EApp (EApp (EApp (EApp (EVar "testFilesSerial") (ELit (LString "env"))) (EVar "files")) (EVar "argvs")) (EVar "nothingWalked")) (EApp (EApp (EApp (EVar "testFilesReport") (EVar "files")) (EApp (EApp (EApp (EVar "runCommandBatch") (ELit (LString "env"))) (EVar "jobs")) (EVar "argvs"))) (EVar "nothingWalked")))) (DoExpr (EApp (EVar "closeGroupWalk") (EVar "groups"))) (DoExpr (ERecordUpdate (EVar "walk") ((fa "walkFailed" (EBinOp "||" (EFieldAccess (EVar "walk") "walkFailed") (EBinOp "&&" (EApp (EVar "isSome") (EFieldAccess (EVar "options") "filter")) (EApp (EVar "not") (EFieldAccess (EVar "walk") "walkNotMissed"))))))))))
+(DFunDef false "testFilesGo" ((PVar "options") (PVar "report") (PVar "stdlibDir") (PVar "seedOpt") (PVar "found")) (EBlock (DoLet false false (PTuple (PVar "files") (PVar "faulted")) (EApp (EApp (EVar "sayPackageFaults") (EVar "stdlibDir")) (EVar "found"))) (DoLet false false (PVar "medaka") (EApp (EVar "executablePath") (ELit LUnit))) (DoLet false false (PVar "childArgvs") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "testChildArgs") (EVar "options")) (EVar "report")) (EVar "seedOpt"))) (EVar "files"))) (DoLet false false (PVar "jobs") (EApp (EVar "testJobs") (ELit LUnit))) (DoLet false false (PVar "groups") (EApp (EApp (EApp (EVar "perfRow") (ELit (LString "test-group"))) (ELit (LString "build"))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "openGroupWalk") (EVar "medaka")) (EFieldAccess (EVar "options") "engines")) (EFieldAccess (EVar "options") "filter")) (EVar "stdlibDir")) (EVar "jobs")) (EVar "files"))))) (DoLet false false (PVar "prefix") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "childJobsPrefix") (EApp (EApp (EVar "min") (EVar "jobs")) (EApp (EVar "length") (EVar "files")))) (EVar "jobs")) (EApp (EApp (EVar "childGcMarkersPrefix") (EApp (EApp (EVar "envOr") (ELit (LString "GC_MARKERS"))) (ELit (LString "")))) (EVar "jobs"))) (EApp (EVar "groupWalkEnv") (EVar "groups")))) (DoLet false false (PVar "argvs") (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "f") (PVar "argv")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "seedAssignments") (ELit LUnit)) (EVar "prefix")) (EApp (EVar "childAckPrefix") (EVar "f"))) (EListLit (EVar "medaka"))) (EVar "argv")))) (EVar "files")) (EVar "childArgvs"))) (DoLet false false (PVar "walk") (EIf (EBinOp "<=" (EVar "jobs") (ELit (LInt 1))) (EApp (EApp (EApp (EApp (EVar "testFilesSerial") (ELit (LString "env"))) (EVar "files")) (EVar "argvs")) (EVar "nothingWalked")) (EApp (EApp (EApp (EVar "testFilesReport") (EVar "files")) (EApp (EApp (EApp (EVar "runCommandBatch") (ELit (LString "env"))) (EVar "jobs")) (EVar "argvs"))) (EVar "nothingWalked")))) (DoExpr (EApp (EVar "closeGroupWalk") (EVar "groups"))) (DoExpr (ERecordUpdate (EVar "walk") ((fa "walkFailed" (EBinOp "||" (EBinOp "||" (EFieldAccess (EVar "walk") "walkFailed") (EVar "faulted")) (EBinOp "&&" (EApp (EVar "isSome") (EFieldAccess (EVar "options") "filter")) (EApp (EVar "not") (EFieldAccess (EVar "walk") "walkNotMissed"))))) (fa "walkNotMissed" (EBinOp "||" (EFieldAccess (EVar "walk") "walkNotMissed") (EVar "faulted"))))))))
+(DTypeSig false "sayPackageFaults" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))))
+(DFunDef false "sayPackageFaults" ((PVar "stdlibDir") (PVar "files")) (EBlock (DoLet false false (PVar "rooted") (EApp (EApp (EVar "map") (ELam ((PVar "f")) (ETuple (EApp (EApp (EVar "projectRootOfPath") (EVar "stdlibDir")) (EVar "f")) (EVar "f")))) (EVar "files"))) (DoLet false true (PVar "filesOf") (ELam ((PVar "project")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "filter") (ELam ((PVar "r")) (EBinOp "==" (EApp (EVar "fst") (EVar "r")) (EVar "project")))) (EVar "rooted"))))) (DoLet false false (PVar "faulted") (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "project") (PVar "f"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "packageFaultsOf") (EVar "f")) (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "f")))) (ELam ((PVar "fault")) (EApp (EVar "Some") (ETuple (EVar "project") (EApp (EVar "renderTestReportError") (EApp (EApp (EApp (EVar "loadFailure") (EVar "stdlibDir")) (EVar "f")) (EVar "fault"))))))))) (EApp (EApp (EVar "uniqueBy") (ELam ((PVar "a") (PVar "b")) (EBinOp "==" (EApp (EVar "fst") (EVar "a")) (EApp (EVar "fst") (EVar "b"))))) (EVar "rooted")))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "project") (PVar "text"))) (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "\nmedaka test: its "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "length") (EApp (EVar "filesOf") (EVar "project")))))) (ELit (LString " test file(s) were not run")))))) (EVar "faulted"))) (DoLet false false (PVar "refused") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "faulted"))) (DoExpr (ETuple (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "filter") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EApp (EVar "fst") (EVar "r"))) (EVar "refused"))))) (EVar "rooted"))) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "faulted")))))))
 (DTypeSig false "childJobsPrefix" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "childJobsPrefix" ((PVar "outer") (PVar "budget")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_TEST_JOBS=")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EApp (EVar "max") (ELit (LInt 1))) (EBinOp "/" (EVar "budget") (EApp (EApp (EVar "max") (ELit (LInt 1))) (EVar "outer"))))))) (ELit (LString "")))))
 (DTypeSig false "childGcMarkersPrefix" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
@@ -386,10 +421,11 @@ summaryLineFor lead line
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "seedAssignments" false) (mem "testChildWords" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "testFileSuffix" false) (mem "filterList" false) (mem "endsWith" false) (mem "contains" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "anyList" false))))
 (DUse false (UseGroup ("string") ((mem "replaceAll" false) (mem "split" false) (mem "words" false))))
-(DUse false (UseGroup ("list") ((mem "zipWith" false))))
+(DUse false (UseGroup ("list") ((mem "uniqueBy" false) (mem "zipWith" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "packageFaultsOf" false) (mem "projectRootOfPath" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("test_process") ((mem "testJobs" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false))))
-(DUse false (UseGroup ("tools" "test_gate") ((mem "nameGateHead" false) (mem "typecheckGateHead" false))))
+(DUse false (UseGroup ("tools" "test_gate") ((mem "loadFailure" false) (mem "nameGateHead" false) (mem "renderTestReportError" false) (mem "typecheckGateHead" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "Report" true) (mem "TestOptions" false))))
 (DUse false (UseGroup ("tools" "test_report") ((mem "countsSep" false) (mem "plainKind" false) (mem "propRowArrow" false) (mem "propRowLead" false) (mem "propertyKind" false) (mem "summaryCounts" false) (mem "summaryLead" false) (mem "totalKind" false))))
 (DUse false (UseGroup ("tools" "test_seed") ((mem "dropSeedLine" false))))
@@ -403,7 +439,9 @@ summaryLineFor lead line
 (DTypeSig false "testChildArgs" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "testChildArgs" ((PVar "options") (PVar "report") (PVar "seedOpt") (PVar "f")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "testChildWords") (ELit LUnit)) (EListLit (EVar "f") (ELit (LString "--engines")) (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EApp (EMethodRef "map") (EVar "engineName")) (EFieldAccess (EVar "options") "engines"))) (ELit (LString "--cases")) (EApp (EVar "intToString") (EFieldAccess (EVar "options") "cases")))) (EMatch (EVar "report") (arm (PCon "EveryRow") () (EListLit)) (arm (PCon "OmitPlainPasses") () (EListLit (ELit (LString "--quiet")))))) (EMatch (EFieldAccess (EVar "options") "filter") (arm (PCon "Some" (PVar "s")) () (EListLit (ELit (LString "--filter")) (EVar "s"))) (arm (PCon "None") () (EListLit)))) (EMatch (EVar "seedOpt") (arm (PCon "Some" (PVar "s")) () (EListLit (ELit (LString "--seed")) (EApp (EVar "intToString") (EVar "s")))) (arm (PCon "None") () (EListLit)))))
 (DTypeSig true "testFilesGo" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "WalkOutcome"))))))))
-(DFunDef false "testFilesGo" ((PVar "options") (PVar "report") (PVar "stdlibDir") (PVar "seedOpt") (PVar "files")) (EBlock (DoLet false false (PVar "medaka") (EApp (EVar "executablePath") (ELit LUnit))) (DoLet false false (PVar "childArgvs") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "testChildArgs") (EVar "options")) (EVar "report")) (EVar "seedOpt"))) (EVar "files"))) (DoLet false false (PVar "jobs") (EApp (EVar "testJobs") (ELit LUnit))) (DoLet false false (PVar "groups") (EApp (EApp (EApp (EVar "perfRow") (ELit (LString "test-group"))) (ELit (LString "build"))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "openGroupWalk") (EVar "medaka")) (EFieldAccess (EVar "options") "engines")) (EFieldAccess (EVar "options") "filter")) (EVar "stdlibDir")) (EVar "jobs")) (EVar "files"))))) (DoLet false false (PVar "prefix") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "childJobsPrefix") (EApp (EApp (EMethodRef "min") (EVar "jobs")) (EApp (EMethodRef "length") (EVar "files")))) (EVar "jobs")) (EApp (EApp (EVar "childGcMarkersPrefix") (EApp (EApp (EVar "envOr") (ELit (LString "GC_MARKERS"))) (ELit (LString "")))) (EVar "jobs"))) (EApp (EVar "groupWalkEnv") (EVar "groups")))) (DoLet false false (PVar "argvs") (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "f") (PVar "argv")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "seedAssignments") (ELit LUnit)) (EVar "prefix")) (EApp (EVar "childAckPrefix") (EVar "f"))) (EListLit (EVar "medaka"))) (EVar "argv")))) (EVar "files")) (EVar "childArgvs"))) (DoLet false false (PVar "walk") (EIf (EBinOp "<=" (EVar "jobs") (ELit (LInt 1))) (EApp (EApp (EApp (EApp (EVar "testFilesSerial") (ELit (LString "env"))) (EVar "files")) (EVar "argvs")) (EVar "nothingWalked")) (EApp (EApp (EApp (EVar "testFilesReport") (EVar "files")) (EApp (EApp (EApp (EVar "runCommandBatch") (ELit (LString "env"))) (EVar "jobs")) (EVar "argvs"))) (EVar "nothingWalked")))) (DoExpr (EApp (EVar "closeGroupWalk") (EVar "groups"))) (DoExpr (ERecordUpdate (EVar "walk") ((fa "walkFailed" (EBinOp "||" (EFieldAccess (EVar "walk") "walkFailed") (EBinOp "&&" (EApp (EVar "isSome") (EFieldAccess (EVar "options") "filter")) (EApp (EVar "not") (EFieldAccess (EVar "walk") "walkNotMissed"))))))))))
+(DFunDef false "testFilesGo" ((PVar "options") (PVar "report") (PVar "stdlibDir") (PVar "seedOpt") (PVar "found")) (EBlock (DoLet false false (PTuple (PVar "files") (PVar "faulted")) (EApp (EApp (EVar "sayPackageFaults") (EVar "stdlibDir")) (EVar "found"))) (DoLet false false (PVar "medaka") (EApp (EVar "executablePath") (ELit LUnit))) (DoLet false false (PVar "childArgvs") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "testChildArgs") (EVar "options")) (EVar "report")) (EVar "seedOpt"))) (EVar "files"))) (DoLet false false (PVar "jobs") (EApp (EVar "testJobs") (ELit LUnit))) (DoLet false false (PVar "groups") (EApp (EApp (EApp (EVar "perfRow") (ELit (LString "test-group"))) (ELit (LString "build"))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "openGroupWalk") (EVar "medaka")) (EFieldAccess (EVar "options") "engines")) (EFieldAccess (EVar "options") "filter")) (EVar "stdlibDir")) (EVar "jobs")) (EVar "files"))))) (DoLet false false (PVar "prefix") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "childJobsPrefix") (EApp (EApp (EMethodRef "min") (EVar "jobs")) (EApp (EMethodRef "length") (EVar "files")))) (EVar "jobs")) (EApp (EApp (EVar "childGcMarkersPrefix") (EApp (EApp (EVar "envOr") (ELit (LString "GC_MARKERS"))) (ELit (LString "")))) (EVar "jobs"))) (EApp (EVar "groupWalkEnv") (EVar "groups")))) (DoLet false false (PVar "argvs") (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "f") (PVar "argv")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "seedAssignments") (ELit LUnit)) (EVar "prefix")) (EApp (EVar "childAckPrefix") (EVar "f"))) (EListLit (EVar "medaka"))) (EVar "argv")))) (EVar "files")) (EVar "childArgvs"))) (DoLet false false (PVar "walk") (EIf (EBinOp "<=" (EVar "jobs") (ELit (LInt 1))) (EApp (EApp (EApp (EApp (EVar "testFilesSerial") (ELit (LString "env"))) (EVar "files")) (EVar "argvs")) (EVar "nothingWalked")) (EApp (EApp (EApp (EVar "testFilesReport") (EVar "files")) (EApp (EApp (EApp (EVar "runCommandBatch") (ELit (LString "env"))) (EVar "jobs")) (EVar "argvs"))) (EVar "nothingWalked")))) (DoExpr (EApp (EVar "closeGroupWalk") (EVar "groups"))) (DoExpr (ERecordUpdate (EVar "walk") ((fa "walkFailed" (EBinOp "||" (EBinOp "||" (EFieldAccess (EVar "walk") "walkFailed") (EVar "faulted")) (EBinOp "&&" (EApp (EVar "isSome") (EFieldAccess (EVar "options") "filter")) (EApp (EVar "not") (EFieldAccess (EVar "walk") "walkNotMissed"))))) (fa "walkNotMissed" (EBinOp "||" (EFieldAccess (EVar "walk") "walkNotMissed") (EVar "faulted"))))))))
+(DTypeSig false "sayPackageFaults" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))))
+(DFunDef false "sayPackageFaults" ((PVar "stdlibDir") (PVar "files")) (EBlock (DoLet false false (PVar "rooted") (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (ETuple (EApp (EApp (EVar "projectRootOfPath") (EVar "stdlibDir")) (EVar "f")) (EVar "f")))) (EVar "files"))) (DoLet false true (PVar "filesOf") (ELam ((PVar "project")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "r")) (EBinOp "==" (EApp (EVar "fst") (EVar "r")) (EVar "project")))) (EVar "rooted"))))) (DoLet false false (PVar "faulted") (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "project") (PVar "f"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "packageFaultsOf") (EVar "f")) (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "f")))) (ELam ((PVar "fault")) (EApp (EVar "Some") (ETuple (EVar "project") (EApp (EVar "renderTestReportError") (EApp (EApp (EApp (EVar "loadFailure") (EVar "stdlibDir")) (EVar "f")) (EVar "fault"))))))))) (EApp (EApp (EVar "uniqueBy") (ELam ((PVar "a") (PVar "b")) (EBinOp "==" (EApp (EVar "fst") (EVar "a")) (EApp (EVar "fst") (EVar "b"))))) (EVar "rooted")))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "project") (PVar "text"))) (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "\nmedaka test: its "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EMethodRef "length") (EApp (EVar "filesOf") (EVar "project")))))) (ELit (LString " test file(s) were not run")))))) (EVar "faulted"))) (DoLet false false (PVar "refused") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "faulted"))) (DoExpr (ETuple (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EApp (EVar "fst") (EVar "r"))) (EVar "refused"))))) (EVar "rooted"))) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "faulted")))))))
 (DTypeSig false "childJobsPrefix" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "childJobsPrefix" ((PVar "outer") (PVar "budget")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_TEST_JOBS=")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EApp (EMethodRef "max") (ELit (LInt 1))) (EBinOp "/" (EVar "budget") (EApp (EApp (EMethodRef "max") (ELit (LInt 1))) (EVar "outer"))))))) (ELit (LString "")))))
 (DTypeSig false "childGcMarkersPrefix" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))

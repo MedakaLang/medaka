@@ -1,5 +1,5 @@
 # META
-source_lines=3653
+source_lines=3660
 stages=DESUGAR,MARK
 # SOURCE
 -- Parse a root .mdk file's transitive imports and return
@@ -232,6 +232,13 @@ findProjectRoot startDir = findManifestDir startDir
 export
 findProjectRootOrSelf : String -> <IO> String
 findProjectRootOrSelf startDir = optionOr startDir (findProjectRoot startDir)
+
+-- The root of the project the file at [path] belongs to: the nearest
+-- `medaka.toml` above it, or the file's own directory when none is above it.
+export
+projectRootOfPath : String -> String -> <IO> String
+projectRootOfPath stdlibDir path =
+  findProjectRootOrSelf (canonicalOrSelf (entryDirOf stdlibDir path))
 
 -- The module-resolution roots for a single entry file, from [entryDir], the
 -- directory its package is found from (`entryDirOf`): that directory first,
@@ -3706,6 +3713,8 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DFunDef false "findProjectRoot" ((PVar "startDir")) (EApp (EVar "findManifestDir") (EVar "startDir")))
 (DTypeSig true "findProjectRootOrSelf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "findProjectRootOrSelf" ((PVar "startDir")) (EApp (EApp (EVar "optionOr") (EVar "startDir")) (EApp (EVar "findProjectRoot") (EVar "startDir"))))
+(DTypeSig true "projectRootOfPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
+(DFunDef false "projectRootOfPath" ((PVar "stdlibDir") (PVar "path")) (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "path")))))
 (DTypeSig true "entrySearchRoots" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "entrySearchRoots" ((PVar "entryDir")) (EApp (EApp (EVar "searchRootsAt") (EVar "entryDir")) (EApp (EVar "findProjectRootOrSelf") (EVar "entryDir"))))
 (DTypeSig false "searchRootsAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
@@ -4406,6 +4415,8 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DFunDef false "findProjectRoot" ((PVar "startDir")) (EApp (EVar "findManifestDir") (EVar "startDir")))
 (DTypeSig true "findProjectRootOrSelf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "findProjectRootOrSelf" ((PVar "startDir")) (EApp (EApp (EVar "optionOr") (EVar "startDir")) (EApp (EVar "findProjectRoot") (EVar "startDir"))))
+(DTypeSig true "projectRootOfPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String")))))
+(DFunDef false "projectRootOfPath" ((PVar "stdlibDir") (PVar "path")) (EApp (EVar "findProjectRootOrSelf") (EApp (EVar "canonicalOrSelf") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "path")))))
 (DTypeSig true "entrySearchRoots" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "entrySearchRoots" ((PVar "entryDir")) (EApp (EApp (EVar "searchRootsAt") (EVar "entryDir")) (EApp (EVar "findProjectRootOrSelf") (EVar "entryDir"))))
 (DTypeSig false "searchRootsAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))

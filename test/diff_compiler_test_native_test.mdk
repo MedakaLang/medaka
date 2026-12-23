@@ -8,11 +8,11 @@
 
 import string.{contains, lines, replaceAll, startsWith, unlines, words}
 import test_process.{
-  medakaBin, medakaRoot, underRoot, boundedVerbSeconds, withScratchDir,
-  expectSpawnOkLine
+  medakaBin, medakaRoot, underRoot, boundedVerb, boundedVerbSeconds,
+  withScratchDir, expectSpawnOkLine
 }
 import test.{
-  Expectation, expectAll, expectEach, expectEqual, expectNotEqual,
+  Expectation, expectAll, expectEach, expectEqual, expectFalse, expectNotEqual,
   expectSatisfies, expectTextContainsAll, fail, labelFail, pass
 }
 import compiler_cli_test_support.{expectVerbExitStartsWithAndContains}
@@ -940,6 +940,47 @@ scratchRootRow dir =
 
 test "native probe: nothing is left under the scratch root once the probe is torn down" =
   withScratchDir scratchRootRow
+
+-- `$2` is the directory the run starts in, and TMPDIR is relative to it.
+relativeScratchScript : String
+relativeScratchScript =
+  "export MEDAKA_ROOT=\"$1\"; cd \"$2\" || exit 99; export TMPDIR=./scr; shift 2; exec \"$@\""
+
+relativeScratchRow : String -> <Exec, IO, FileRead, FileWrite> Expectation
+relativeScratchRow dir =
+  let staged = do
+    _ <- makeDir "\{dir}/scr"
+    writeFile
+      "\{dir}/d.mdk"
+      """
+-- > twice "a"
+-- 2
+twice : Int -> Int
+twice n = n + n
+"""
+  match staged
+    Err e => fail (display e)
+    Ok _ =>
+      let ran = boundedVerb "sh" [
+        "-c",
+        relativeScratchScript,
+        "medaka",
+        medakaRoot (),
+        dir,
+        medakaBin (),
+        "test",
+        "d.mdk",
+      ]
+      match ran
+        Err e => fail e
+        Ok (code, out, err) => expectAll [
+          expectEqual 1 code,
+          expectTextContainsAll ["d.mdk:1", "type mismatch"] (out ++ err),
+          expectFalse (contains "medaka_build_" (out ++ err)),
+        ]
+
+test "native probe: a relative TMPDIR puts no scratch path in a diagnostic" =
+  withScratchDir relativeScratchRow
 
 -- ── --engines eval: a `test` that panics is an errored row ───────────────────
 -- The interpreter worker runs a file's `test` decls beside its properties. A

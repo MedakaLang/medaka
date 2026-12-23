@@ -40,10 +40,10 @@ testSeedLine : Int -> String
 testSeedLine n =
   "seed: \{intToString n} (rerun with MEDAKA_SEED=\{intToString n})"
 
--- Called where a driver is about to evaluate the target's tests in this process,
--- after its gate passed: from here an abort the runtime reports (a panic in the
--- evaluator, a trap, the stack-overflow backstop) prints the seed, under
--- `--json` inside the envelope.  It arms nothing outside the CLI `test` verb,
+-- Called where a driver is about to run the target's phases, after its gate
+-- passed: from here an abort of this process that the runtime reports prints the
+-- seed, under `--json` inside the envelope.  The target's own code runs in the
+-- interpreter's child (`tools/test_worker.mdk`), whose aborts are rows.  It arms nothing outside the CLI `test` verb,
 -- which alone adopts a seed, or for a run with no eval engine.
 export
 armAbortReport : List Engine -> Unit

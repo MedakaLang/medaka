@@ -220,10 +220,12 @@ sessionWalk trust imported runtimeDecls preludeDecls = { openWalk runtimeDecls p
   rwClasses = imported.classes,
 }
 
--- The modules the session's imports load, dependency-first and desugared; the
+-- The session's imports, each naming its module by the key it is loaded under;
+-- the modules they load, dependency-first and desugared; the
 -- ones among them that may reference internal-only externs, with every
 -- module's class; and the ones the standard library owns.
 public export data Imported = Imported {
+  imports : List Decl,
   modules : List (String, List Decl),
   trusted : List String,
   classes : TrustClasses,
@@ -234,6 +236,7 @@ public export data Imported = Imported {
 export
 nothingImported : EntryTrust -> Imported
 nothingImported trust = Imported {
+  imports = [],
   modules = [],
   trusted = [],
   classes = ownClasses trust.etClass,
@@ -241,13 +244,14 @@ nothingImported trust = Imported {
 }
 
 -- The modules the imports of [source] load under [roots], as a program read
--- from standard input loads them, without the entry and the prelude, and the
--- text of each file read.
+-- from standard input loads them, without the entry and the prelude; the text
+-- of each file read; and the declarations of [source] as the load leaves them,
+-- each import naming its module by the key that module is loaded under.
 export
 importedModules : List String ->
   Ref (OrdMap (List Decl)) ->
   String ->
-  <IO> Result String (List LoadedDecls, OrdMap String)
+  <IO> Result String (List LoadedDecls, OrdMap String, List Decl)
 importedModules roots parsed source =
   let (loaded, sources) =
     loadProgramFilesLocatedCachedSourcesNotesE
@@ -261,6 +265,7 @@ importedModules roots parsed source =
     Ok (modules, _) => Ok (
       filter ((mid, path, _) => path /= stdinEntry && mid /= "core") modules,
       sources,
+      flatMap thirdOf (filter ((_, path, _) => path == stdinEntry) modules),
     )
 
 -- The roots the imports of a session resolve against: the working directory's
@@ -278,7 +283,7 @@ sessionImports session inputs =
     [] => Ok (nothingImported session.seTrust)
     importing => do
       let roots = importRoots session.seStdlibDir
-      (loaded, _) <- importedModules
+      (loaded, _, entry) <- importedModules
         roots
         session.seParsed
         (joinWith "" (map fst importing))
@@ -288,6 +293,7 @@ sessionImports session inputs =
       let (_, owned) =
         stdlibOwnership stdinEntry roots session.seStdlibDir pairs
       Ok Imported {
+        imports = filter isImport entry,
         modules = desugaredModPairs loaded,
         trusted = trusted,
         classes = classes,
@@ -331,7 +337,16 @@ runPipeline src newDecls =
     Err msg => ([msg], [], [])
     -- A qualified name is lowered by the import that binds its qualifier, which an
     -- earlier input may hold, so the inputs are desugared as the one module they are.
-    Ok imported => runSession session imported (desugar (flatMap snd inputs))
+    Ok imported =>
+      let written = filter (d => not (isImport d)) (flatMap snd inputs)
+      runSession session imported (desugar (imported.imports ++ written))
+
+isImport : Decl -> Bool
+isImport (DUse _ _ _) = True
+isImport _ = False
+
+thirdOf : (a, b, c) -> c
+thirdOf (_, _, c) = c
 
 runSession : Session -> Imported -> List Decl -> <IO> PipelineResult
 runSession session imported combined =

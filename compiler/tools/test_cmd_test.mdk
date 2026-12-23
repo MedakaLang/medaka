@@ -9,12 +9,12 @@ import tools.probe_transcript.{abortLine}
 import tools.probe_backend.{ProbeBackend(..)}
 import io.{runVerb}
 import string.{
-  contains, indexOf, trim, lines, words, startsWith, join, endsWith, repeat,
+  contains, indexOf, trim, lines, words, startsWith, join, repeat,
   countOccurrences
 }
 import list.{reverse, take}
 import test.{
-  Expectation, expectAll, expectEqual, expectFalse, expectLessThan,
+  Expectation, expectAll, expectEach, expectEqual, expectFalse, expectLessThan,
   expectNotEqual, expectTextContainsAll, expectTrue, fail, labelFail
 }
 import json.{Json(..)}
@@ -738,18 +738,6 @@ boom : Int -> Int
 boom n = if n >= 0 then panic (intToString n) else 0
 """
 
--- A passing doctest and a panicking one in one file.
-mixedDoctestSrc : String
-mixedDoctestSrc =
-  """
--- > fine 1
--- 1
-fine : Int -> Int
-fine n = n
-
-\{panicDoctestSrc}
-"""
-
 -- A type error beside a doctest, so the file is type-checked and refused before
 -- any test runs.
 illTypedSrc : String
@@ -995,47 +983,8 @@ test "a --json type-error refusal carries no seed" =
       expectEqual None (jsonMember "seed" out),
     ]))
 
--- The first element of the envelope's `files` array, or Null when absent.
-firstFileEntry : String -> Json
-firstFileEntry out = match J.parse (trim out)
-  Ok doc => match J.get "files" doc
-    Some files => optionOr JNull (J.at 0 files)
-    None => JNull
-  Err _ => JNull
-
--- The `file` of the first entry of the envelope's `files`; None when absent.
-firstFileName : String -> Option String
-firstFileName out = match J.get "file" (firstFileEntry out)
-  Some (JString f) => Some f
-  _ => None
-
--- The code of the first diagnostic of the first file of the envelope; None when absent.
-firstDiagCode : String -> Option String
-firstDiagCode out = do
-  ds <- J.get "diagnostics" (firstFileEntry out)
-  d <- J.at 0 ds
-  match J.get "code" d
-    Some (JString c) => Some c
-    _ => None
-
-test "an aborted --json run emits the run envelope with the seed on stderr" =
-  withFixtures
-    [("panic_test.mdk", panicDoctestSrc)]
-    (dir => withSpawn (seededTest (Some 7) [
-      "--json",
-      "--engines",
-      "eval",
-      "\{dir}/panic_test.mdk",
-    ]) ((code, out, err) => expectAll [
-      expectNotEqual 0 code,
-      expectEqual "" (trim out),
-      expectTrue
-        (optionOr False (map (endsWith "panic_test.mdk") (firstFileName err))),
-      expectEqual (Some "E-PANIC") (firstDiagCode err),
-      expectEqual (Some (JInt 7)) (jsonMember "seed" err),
-    ]))
-
--- The seed lines on stdout and on stderr of a seeded eval-engine run that aborts.
+-- The seed lines on stdout and on stderr of a seeded eval-engine run in which an
+-- interpreter child aborts.
 -- `target` names what to test from the scratch directory the fixtures live in.
 withAbortSeeds : List (String, String) ->
   (String -> String) ->
@@ -1049,22 +998,13 @@ withAbortSeeds files target check = withFixtures
     target dir,
   ]) ((_, out, err) => check (seedLines (lines out), seedLines (lines err))))
 
-test "an eval-engine panic in a single file prints the run's seed once, on stderr" =
+test "an eval-engine panic in a single file prints the run's seed once, on stdout" =
   withAbortSeeds
     [("panic_test.mdk", panicDoctestSrc)]
     (dir => "\{dir}/panic_test.mdk")
     ((onOut, onErr) => expectAll [
-      expectEqual [] onOut,
-      expectEqual [seedLineFor 7] onErr,
-    ])
-
-test "an eval-engine panic beside a passing test prints the run's seed once, on stderr" =
-  withAbortSeeds
-    [("mixed_test.mdk", mixedDoctestSrc)]
-    (dir => "\{dir}/mixed_test.mdk")
-    ((onOut, onErr) => expectAll [
-      expectEqual [] onOut,
-      expectEqual [seedLineFor 7] onErr,
+      expectEqual [seedLineFor 7] onOut,
+      expectEqual [] onErr,
     ])
 
 test "an eval-engine panic in a directory prints the run's seed once, on stdout" =
@@ -1127,19 +1067,9 @@ cStackMainSrc = """
 main = println (intToString (deep 20000))
 """
 
--- The line after the first line of [ls] that contains [needle].
-lineAfter : String -> List String -> Option String
-lineAfter _ [] = None
-lineAfter needle (l :: rest)
-  | contains needle l = match rest
-    next :: _ => Some next
-    [] => None
-  | otherwise = lineAfter needle rest
-
--- A seeded eval-engine run of [src] aborts with [code] in each of the three
--- modes: a single file prints the seed on stderr right after the error line,
--- `--json` writes one envelope holding the seed and the code with stdout empty,
--- and a directory run prints the one seed line on stdout.
+-- A seeded eval-engine run of [src], whose one doctest aborts with [code], in
+-- each of the three modes: the example is an errored row that quotes the abort,
+-- the file's report closes with exit 1, and the seed is said once, on stdout.
 abortSeedRows : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
 abortSeedRows = abortSeedRowsEnv []
 
@@ -1153,43 +1083,109 @@ abortSeedRowsEnv env src code =
     [("abort_test.mdk", src)]
     (dir =>
       let target = "\{dir}/abort_test.mdk"
+      let quoted = [
+        "the interpreter stopped (exit ",
+        "runtime error [\{code}]",
+        "the abort happened while this example was running",
+      ]
+      let printed = "0/1 passed (0 failed, 1 errors)" :: quoted
       expectAll [
         labelFail
           "single file"
           (withSpawn (seededTestEnv env (Some 7) [
             "--engines", "eval", target
           ]) ((exit, out, err) => expectAll [
-            expectNotEqual 0 exit,
-            labelFail
-              "exit \{intToString exit}, stdout \{debug out}, stderr \{debug err}"
-              (expectTextContainsAll [seedLineFor 7] err),
-            expectEqual [] (seedLines (lines out)),
-            expectEqual [seedLineFor 7] (seedLines (lines err)),
-            expectEqual
-              (Some (seedLineFor 7))
-              (lineAfter "runtime error [\{code}]" (lines err)),
+            expectEqual 1 exit,
+            expectTextContainsAll printed out,
+            expectEqual [seedLineFor 7] (seedLines (lines out)),
+            expectFalse (contains "runtime error" err),
           ])),
         labelFail
           "--json"
           (withSpawn (seededTestEnv env (Some 7) [
             "--json", "--engines", "eval", target
           ]) ((exit, out, err) => expectAll [
-            expectNotEqual 0 exit,
-            expectEqual "" out,
-            expectEqual 1 (count (l => trim l /= "") (lines err)),
-            expectEqual (Some code) (firstDiagCode err),
-            expectEqual (Some (JInt 7)) (jsonMember "seed" err),
+            expectEqual 1 exit,
+            expectFalse (contains "runtime error" err),
+            expectTextContainsAll ("\"status\":\"error\"" :: quoted) out,
+            expectEqual (Some (JInt 7)) (jsonMember "seed" out),
           ])),
         labelFail
           "directory"
           (withSpawn (seededTestEnv env (Some 7) [
             "--engines", "eval", dir
           ]) ((exit, out, err) => expectAll [
-            expectNotEqual 0 exit,
+            expectEqual 1 exit,
+            expectTextContainsAll printed out,
             expectEqual [seedLineFor 7] (seedLines (lines out)),
             expectEqual [] (seedLines (lines err)),
+            expectFalse (contains "test runner died" err),
           ])),
       ])
+
+-- `-- > fine 1` passes on both sides of the example that panics; the last one
+-- reaches an extern the interpreter has no value for, and the one before it
+-- names a function that could reach it and does not.
+containedDoctestSrc : String
+containedDoctestSrc =
+  """
+-- > fine 1
+-- 1
+-- > boom 5
+-- 0
+-- > fine 2
+-- 2
+-- > maybeThere False
+-- False
+-- > maybeThere True
+-- True
+\{containedBody}
+"""
+
+containedBody : String
+containedBody =
+  """
+fine : Int -> Int
+fine n = n
+
+boom : Int -> Int
+boom n = if n >= 0 then panic (intToString n) else 0
+
+maybeThere : Bool -> <FileRead> Bool
+maybeThere look = look && fileExists "/"
+"""
+
+test "an example that aborts the interpreter is an error of its own, alone in its file or beside imports" =
+  withFixtures
+    [
+      ("alone.mdk", containedDoctestSrc),
+      ("graph.mdk", "import list.{reverse}\n\{containedDoctestSrc}"),
+    ]
+    (dir =>
+      expectEach
+        (map
+          (name => (
+            name,
+            withSpawn (seededTest (Some 7) [
+              "--engines",
+              "eval",
+              "\{dir}/\{name}",
+            ]) ((exit, out, _) => expectAll [
+              expectEqual 1 exit,
+              expectTextContainsAll
+                [
+                  ": fine 1\n",
+                  ": boom 5\n",
+                  "runtime error [E-PANIC]: 5;",
+                  ": fine 2\n",
+                  ": maybeThere False\n",
+                  "the interpreter does not provide the extern `fileExists`",
+                  "3/5 passed (0 failed, 2 errors)",
+                ]
+                out,
+            ]),
+          ))
+          ["alone.mdk", "graph.mdk"]))
 
 test "a panic in a doctest prints the run's seed in every mode" =
   abortSeedRows panicDoctestSrc "E-PANIC"
@@ -1451,7 +1447,7 @@ injectionProbe engine extra =
       ++ extra
       ++ [underRoot "test/sibling_view_fixtures/runners_test.mdk"])
 
-test "native property planning reuses the checked graph; eval keeps doctest injection" =
+test "a run of one property elaborates no doctest tree on either engine" =
   match (
     injectionProbe "native" [],
     injectionProbe "native" ["--json"],
@@ -1467,7 +1463,7 @@ test "native property planning reuses the checked graph; eval keeps doctest inje
         expectFalse (contains "[perf] test-elab\t" jsonErr),
         expectEqual 0 evalCode,
         expectTextContainsAll ["bump is step", "OK"] evalOut,
-        expectTrue (contains "[perf] test-elab\t" evalErr),
+        expectFalse (contains "[perf] test-elab\t" evalErr),
       ]
     _ => fail "could not spawn medaka test"
 
@@ -1748,7 +1744,7 @@ isStringWith : String -> Json -> Bool
 isStringWith needle (JString s) = contains needle s
 isStringWith _ _ = False
 
-test "an aborted --json test run on a stale binary carries the notice and the seed in one envelope" =
+test "an aborted example of a --json run on a stale binary leaves the report whole, its seed in it and the notice on stderr" =
   withStaleRoot
     [("panic_test.mdk", panicDoctestSrc)]
     (dir => withSpawn (underStaleRoot "\{dir}/root" "" [
@@ -1759,11 +1755,8 @@ test "an aborted --json test run on a stale binary carries the notice and the se
       "\{dir}/panic_test.mdk",
     ]) ((code, out, err) => expectAll [
       expectNotEqual 0 code,
-      expectEqual "" (trim out),
-      expectEqual
-        (Some True)
-        (map (isStringWith staleNeedle) (jsonMember "staleBinary" err)),
-      expectEqual (Some (JInt 7)) (jsonMember "seed" err),
+      expectTextContainsAll [staleNeedle] err,
+      expectEqual (Some (JInt 7)) (jsonMember "seed" out),
     ]))
 
 -- Some True when `err` holds the abort line and the stale notice after it.
@@ -3032,3 +3025,29 @@ test "--quiet with --json is a usage error that says the two do not combine" =
       expectEqual "" out,
       expectTrue (contains "--quiet and --json do not combine" err),
     ]))
+
+-- The fault of a package keeps every file of it from running, so it is said
+-- once with their count, and no runner is said to have died.  The project
+-- beside it still runs.
+test "a directory run says a package's fault once and runs the other projects" = withScratchDir
+  (dir =>
+    let written = do
+      _ <- runVerb "mkdir" ["-p", "\{dir}/bad", "\{dir}/good"]
+      _ <- writeFile
+        "\{dir}/bad/medaka.toml"
+        "[package]\nname = \"bad\"\nsite-root = 5\n"
+      _ <- writeFile "\{dir}/bad/a_test.mdk" dirPassingSrc
+      _ <- writeFile "\{dir}/bad/b_test.mdk" dirPassingSrc
+      _ <- writeFile "\{dir}/good/medaka.toml" "[package]\nname = \"good\"\n"
+      writeFile "\{dir}/good/c_test.mdk" dirPassingSrc
+    match written
+      Err e => fail e
+      Ok () => match dirRun "2" dir
+        Err e => fail e
+        Ok (code, out, err) => expectAll [
+          expectEqual 1 code,
+          expectTextContainsAll ["good/c_test.mdk: 1/1 passed"] out,
+          expectEqual 1 (countOccurrences "`site-root` is not a string" err),
+          expectTextContainsAll ["its 2 test file(s) were not run"] err,
+          expectFalse (contains "test runner died" err),
+        ])

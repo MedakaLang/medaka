@@ -745,7 +745,7 @@ main = x
             (
               "a named test is not run",
               expectTextContainsAll
-                ["\"testDeclsSkipped\":true", "\"ok\":true"]
+                ["\"testDeclsSkipped\":true", "\"skipped\":1", "\"ok\":null"]
                 e,
             ),
             (
@@ -2489,15 +2489,15 @@ isolatedTestRun dir =
               expectTextContainsAll ["\"ok\":true"] second,
             ),
             (
-              "a refused extern is an error result",
+              "an extern the interpreter has not is the example's error",
               expectTextContainsAll
-                [refused, "unbound identifier: readFile"]
+                [refused, "\"errors\":1", "the extern `readFile`"]
                 third,
             ),
             (
-              "so is a refused read of standard input",
+              "so is a read of standard input",
               expectTextContainsAll
-                [reads, "unbound identifier: readLine"]
+                [reads, "\"errors\":1", "the extern `readLine`"]
                 fourth,
             ),
             (
@@ -2505,9 +2505,9 @@ isolatedTestRun dir =
               expectTextContainsAll ["\"ok\":true", "\"engine\":\"eval\""] fifth,
             ),
             (
-              "an abort gives no verdict, so it is an error",
+              "an abort is a finding of the run, so no call failed",
               expectEqual
-                [Some False, Some False, Some True, Some True, Some False]
+                [Some False, Some False, Some False, Some False, Some False]
                 (map isErrorOf (dropLastEmpty (split "\n" out))),
             ),
           ]
@@ -2524,6 +2524,30 @@ isErrorOf line = do
 
 test "mcp medaka_test: a tested program neither reads the request stream nor ends the server" =
   withScratchDir isolatedTestRun
+
+-- `1e400` is a JSON number no `Float` holds, so the message does not parse; the
+-- request still names its id, and a client waits for the answer with that id.
+unreadableRequestRun : String -> <Exec, IO, FileRead> Expectation
+unreadableRequestRun dir =
+  let input = "\{dir}/unreadable.jsonl"
+  let setup =
+    writeOk
+      input
+      (unlines [
+        "{\"jsonrpc\":\"2.0\",\"id\":\"a-1\",\"method\":\"tools/call\",\"params\":{\"name\":\"medaka_explain\",\"arguments\":{\"file\":\"x.mdk\",\"line\":1,\"col\":1e400}}}",
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}",
+      ])
+  match andThen setup (_ => mcpRun 60 input "" [])
+    Err e => fail e
+    Ok (code, out, _) => expectAll [
+      expectEqual 0 code,
+      expectTextContainsAll
+        ["\"id\":\"a-1\",\"error\":{\"code\":-32700", "\"id\":2,\"result\""]
+        out,
+    ]
+
+test "mcp a request that does not parse is answered with its own id" =
+  withScratchDir unreadableRequestRun
 
 -- A name this server had under another spelling answers with the one that
 -- replaced it, as an error result, never as an unknown tool.

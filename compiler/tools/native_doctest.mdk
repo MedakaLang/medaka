@@ -32,10 +32,9 @@
 -- importer cannot see.  This mirrors what the interpreter arm already does with
 -- `injectIntoLast` / the `__user__` decl list.
 --
--- ⚠️ `synthSrc` (doctest.mdk) is the SINGLE generator of the `__dt_i__` lines,
--- shared with the interpreter arm.  Do not re-derive that text here.  If the two
--- engines generated different synth source they would be testing different
--- programs, and the whole differential is worthless.
+-- `tools/doctest.mdk` makes both forms of an example's binding, the source a
+-- probe holds (`synthSrcNamed`) and the declarations the interpreter evaluates
+-- (`buildSynthResults`), so that the two engines run one program.
 --
 -- ── the abort rule ──────────────────────────────────────────────────────────
 -- If the probe binary dies partway (a panic in example 9 of 64), every example
@@ -79,6 +78,7 @@ import tools.probe_transcript.{
   Section(..),
   Splice,
   chunksOf,
+  coreAlias,
   declsStart,
   decodeValue,
   endTag,
@@ -554,7 +554,10 @@ doctestSection : String ->
   Section
 doctestSection nonce examples synthResults = Section {
   secPrefix = noncedPrefix sentinelBase nonce,
-  secImports = ["import \{runtimeShimModule nonce} as \{runtimeAlias nonce}"],
+  secImports = [
+    "import core as \{coreAlias nonce}",
+    "import \{runtimeShimModule nonce} as \{runtimeAlias nonce}",
+  ],
   secDecls = synthLines nonce 0 examples synthResults,
   secEntry =
     mainLines nonce 0 examples synthResults
@@ -566,7 +569,13 @@ doctestSection nonce examples synthResults = Section {
 -- The generated names this engine's probe uses, which a nonce must avoid.
 export
 doctestProbePrefixes : List String
-doctestProbePrefixes = ["__ndt_", "NpRuntime_", runtimeDependencyPrefix]
+doctestProbePrefixes =
+  ["__ndt_", "NpCore_", "NpRuntime_", runtimeDependencyPrefix]
+
+-- Example [i]'s binding as the probe holds it.
+bindingSource : String -> Int -> Example -> String
+bindingSource nonce i =
+  synthSrcNamed "\{coreAlias nonce}.debug" (probeBindingName nonce i)
 
 probeBindingName : String -> Int -> String
 probeBindingName nonce i = "__ndt_\{probeNameNonce nonce}_\{intToString i}__"
@@ -583,8 +592,7 @@ synthLines : String ->
 synthLines _ _ [] _ = []
 synthLines _ _ (_ :: _) [] = []
 synthLines nonce i (ex :: rest) ((Ok _) :: srRest) =
-  synthSrcNamed (probeBindingName nonce i) ex
-    :: synthLines nonce (i + 1) rest srRest
+  bindingSource nonce i ex :: synthLines nonce (i + 1) rest srRest
 synthLines nonce i (_ :: rest) ((Err _) :: srRest) =
   synthLines nonce (i + 1) rest srRest
 
@@ -600,7 +608,7 @@ doctestRegions : String ->
 doctestRegions nonce examples synthResults start = go 0 start examples synthResults
   where
     go i at (ex :: rest) ((Ok _) :: srRest) =
-      let count = linesIn [synthSrcNamed (probeBindingName nonce i) ex]
+      let count = linesIn [bindingSource nonce i ex]
       Region at count (exampleLine ex) "doctest"
         :: go (i + 1) (at + count) rest srRest
     go i at (_ :: rest) ((Err _) :: srRest) = go (i + 1) at rest srRest
@@ -697,10 +705,9 @@ renderAll chunks (note, later) i (_ :: rest) (sr :: srRest) =
   let next = if r == Err note then (later, later) else (note, later)
   r :: renderAll chunks next (i + 1) rest srRest
 
--- The `Err _` synth arm's payload is never read: `buildDetailsFrom`'s
--- `oneResultOk` reports that example's own synth error (a parse or name error)
--- and ignores the rendered entry.  It exists to keep the list positionally
--- aligned with `examples`.
+-- The `Err _` synth arm's payload is never read: `judgeExample` reports that
+-- example's own synth error (a parse or name error) and ignores the rendered
+-- entry.  It exists to keep the list positionally aligned with `examples`.
 renderOne : List Chunk ->
   String ->
   Int ->

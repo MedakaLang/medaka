@@ -777,6 +777,8 @@ nativeVacuous g code out =
 
 -- One timed spawn of `cmd` under the gate's scratch dir and timeout.  `seconds`
 -- counts from `t0`, the row's start, so a prepare's time is part of its row's.
+-- `timeout` exits 124, or 137 when it had to kill, and so may the command
+-- itself: only a spawn that lasted its limit timed out.
 -- `named` is what a spawn failure says could not start.
 spawnTimed : RunEnv ->
   String ->
@@ -789,8 +791,10 @@ spawnTimed : RunEnv ->
   List String ->
   <IO> GateResult
 spawnTimed env scratch secs t0 g script sh named cmd =
+  let began = monotonicSec ()
   let res = runCommand "env" (gateArgs env scratch secs cmd)
-  let dt = monotonicSec () - t0
+  let ended = monotonicSec ()
+  let dt = ended - t0
   match res
     Err e => spawnFailure g script "could not spawn \{named}: \{e}" dt
     Ok (code, out, errOut) => GateResult {
@@ -798,7 +802,8 @@ spawnTimed env scratch secs t0 g script sh named cmd =
       script = script,
       shell = sh,
       exitCode = code,
-      timedOut = code == 124 || code == 137,
+      timedOut =
+        (code == 124 || code == 137) && ended - began >= intToFloat secs,
       spawnError = "",
       seconds = dt,
       out = out,

@@ -151,14 +151,14 @@ test "a position on a line of the probe's copy of the target is that line of the
         "/s/ts_t_test.mdk:4:1 /s/ts_t_test.mdk:13:3"),
   ]
 
-test "a source line echoed under a position of the copy has the target's number" =
+test "a source line echoed under a position of the copy has the target's number, and one of the generated code is left out" =
   expectEqual
-    "error: t_test.mdk:3:7: refused\n  |\n3 | extern twice\n  |        ^\nerror: t_test.mdk (in the generated probe, 20:2): other\n  |\n20 | __ts_0__ ()\n"
+    "error: t_test.mdk:3:7: refused\n  |\n3 | extern twice\n  |        ^\nerror: t_test.mdk (in the generated probe, 20:2): other\n  help: h\n"
     (probeNamed
       "/s/ts_t_test.mdk"
       (Splice 4 10 [])
       "t_test.mdk"
-      "error: /s/ts_t_test.mdk:6:7: refused\n  |\n6 | extern twice\n  |        ^\nerror: /s/ts_t_test.mdk:20:2: other\n  |\n20 | __ts_0__ ()\n")
+      "error: /s/ts_t_test.mdk:6:7: refused\n  |\n6 | extern twice\n  |        ^\nerror: /s/ts_t_test.mdk:20:2: other\n  |\n20 | __ts_0__ ()\n  |  ^\n  help: h\n")
 
 test "a position before or after the probe's copy of the target is the probe's" =
   expectEqual

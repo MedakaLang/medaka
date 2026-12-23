@@ -49,7 +49,7 @@ Full argument schemas are self-described over `tools/list`; this is the short ve
 | `medaka_explain` | `file`, `line`, `col` \| `symbol` | The type at a position, and which `impl` a use there takes and why, from the typechecker's record |
 | `medaka_rename` | `newName` with `name`, `handle` or `file`, `line`, `col` \| `symbol`; `dryRun?`, `limit?` | Rename one binder in the whole project and write the files, once the result is checked; or a refusal with its place, and nothing written |
 | `medaka_preview_edit` | `file`, `edits`, `digest?`; or `action`, `text?` with `handle` or `file`, `line`, `col` \| `symbol`; `limit?` | Say what a change of one file does before it is made: the diagnostics that appear and go in the file and in what imports it, and the edits |
-| `medaka_test` | `file`, optional `engine` (`native` default, or `eval`) | Run a file's doctests and property tests |
+| `medaka_test` | `file`, optional `engine` (`native` default, or `eval`) | Run a file's doctests and property tests. It leaves the file's `test` blocks out: `summary.skipped` counts them, and while there are any `summary.ok` is `null` unless something failed |
 
 `medaka_find` decides by its arguments. With `name`, `line` or `handle` it looks a
 symbol up, and `what` is `"uses"`, `"definition"` or `"impls"`. Otherwise it
@@ -92,10 +92,10 @@ Malformed entry source also returns structured parse diagnostics before the
 test gate, and leaves the MCP session open.
 
 A program `medaka_test` runs gets an empty standard input, never the server's request
-stream. With `engine: "eval"` the file runs in a child process, so a doctest that ends
-the interpreter (an extern it does not have, such as `readFile`, or a panic) ends that
-child alone: the result is text with `isError` set, it quotes the abort, and it gives no
-test in the file a verdict.
+stream. With `engine: "eval"` its examples and properties run in child processes, so one
+that ends the interpreter (an extern it does not have, such as `readFile`, or a panic)
+ends that child alone: it is an `error` row that names the extern or quotes the abort, and
+the ones after it still run.
 
 Inline `source` is checked in no project: the working directory's `medaka.toml` is not
 read and a module of the working directory is not found. Its imports are the stdlib's, so

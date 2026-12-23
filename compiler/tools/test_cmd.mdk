@@ -37,7 +37,7 @@ import support.stage_count.{stageExit}
 import tools.test_decls.{
   nativeTestArmsOf, testDeclsReportPinned, testRowsForPins
 }
-import tools.test_doctests.{DoctestTrees(..), doctestReport, runChosenOn}
+import tools.test_doctests.{doctestReport, runChosenOn}
 import tools.test_gate.{
   TestReportError(..), gateRefusal, loadFailure, renderTestReportError
 }
@@ -59,12 +59,12 @@ import tools.test_selection.{
 }
 import tools.test_trees.{
   EngineRows(..), MultiRequest(..), ProgramTrees, StdlibTrees(..), TestPrelude,
-  heldByGroup, holdTestPrelude, phaseTrees, prepareMulti, singleDoctestPhase,
+  heldByGroup, holdTestPrelude, phaseTrees, prepareMulti,
   singleExamplesResolved, singleFileGate, singlePhaseTrees, testPrelude,
   treeUseOf, unreadTrees
 }
 import tools.test_walk.{walkAckEnv, walkAckLine}
-import tools.test_worker.{evalWorkerFor}
+import tools.test_worker.{evalWorkerFor, interpretedDoctests}
 
 -- Returns True iff every doctest AND every prop passed.  A file that parses
 -- clean with zero doctests/props is vacuously True (nothing ran, nothing
@@ -194,14 +194,15 @@ driveMulti : TestOptions ->
   <IO> Bool
 driveMulti options report prelude target pins =
   currentEvalFile := target.path
-  let allExamples = targetExamples target.source
   let batch =
-    doctestBatch target.decls (filterExamplesByName options.filter allExamples)
+    targetExamples target.source
+      |> filterExamplesByName options.filter
+      |> doctestBatch target.decls
   let held = heldByGroup options target
   let gated = prepareMulti MultiRequest {
     prelude = prelude,
     target = target,
-    treeUse = treeUseOf options.engines target allExamples,
+    treeUse = treeUseOf options.engines target,
     batch = batch,
     stdlibTrees = FromShippedFiles,
     held = held,
@@ -218,16 +219,15 @@ driveMulti options report prelude target pins =
         let trees = phaseTrees options.engines target prepared
         let merged = multiNativeRuns options target pins trees judged
         armAbortReport options.engines
+        let interpreted = interpretedDoctests options prelude target
         let (doctestsOk, doctests) =
-          runDoctests options report target (DtPair trees) merged judged
+          runDoctests options report target interpreted merged judged
         let (laterOk, later) =
           runLaterPhases options report prelude target pins trees merged
         closeReport options target (doctestsOk && laterOk) (doctests :: later)
 
--- The prelude-only arm.  Its doctest phase evaluates a flat `elaborateOne` tree
--- and its prop/`test "…"` phases a pair, so the two cannot share one
--- elaboration; the two PHASES that can share one now do, and neither
--- elaboration happens for a module that declares nothing for it to run.
+-- The prelude-only arm.  Its prop and `test "…"` phases share one elaboration,
+-- which does not happen for a module that declares nothing for it to run.
 driveSingle : TestOptions ->
   Report ->
   TestPrelude ->
@@ -243,19 +243,13 @@ driveSingle options report prelude target held pins =
     filterMatchedNothingNotice target.path
     False
   else
-    let (batch, examplesProgram) =
-      singleExamplesResolved prelude target examples
+    let (batch, _) = singleExamplesResolved prelude target examples
     let elaborate = _ => singlePhaseTrees options.engines prelude target held
     let (early, merged) = singleNativeRuns options target pins elaborate batch
     armAbortReport options.engines
-    let (doctestsOk, doctests) = singleDoctestPhase (_ =>
-      runDoctests
-        options
-        report
-        target
-        (DtSingle prelude target examplesProgram)
-        merged
-        batch)
+    let interpreted = interpretedDoctests options prelude target
+    let (doctestsOk, doctests) =
+      runDoctests options report target interpreted merged batch
     let (laterOk, later) =
       if runsLaterPhases options target then
         let trees = match early
@@ -411,11 +405,11 @@ nativeRunsFor merging options target pins trees batch = do
 runDoctests : TestOptions ->
   Report ->
   TestTarget ->
-  DoctestTrees ->
+  (DoctestBatch -> <IO> RunResult) ->
   Option NativeArmResults ->
   DoctestBatch ->
   <IO> (Bool, Tally)
-runDoctests options report target trees merged batch =
+runDoctests options report target interpreted merged batch =
   match report
     EveryRow => putStrLn ("running doctests in " ++ target.path)
     OmitPlainPasses => ()
@@ -426,7 +420,7 @@ runDoctests options report target trees merged batch =
         OmitPlainPasses => ()
       (True, noTally)
     _ => runEngines options.engines report target.path (engine =>
-      runChosenOn engine target trees merged batch)
+      runChosenOn engine target interpreted merged batch)
 
 -- Run the doctests under each requested engine in turn, AND-ing pass/fail
 -- across engines. With exactly one engine (the default `[EngNative]`, or
@@ -577,13 +571,14 @@ reportMulti : TestOptions ->
   TargetPins ->
   <IO> Result TestReportError GradedReport
 reportMulti options prelude target pins =
-  let allExamples = targetExamples target.source
   let batch =
-    doctestBatch target.decls (filterExamplesByName options.filter allExamples)
+    targetExamples target.source
+      |> filterExamplesByName options.filter
+      |> doctestBatch target.decls
   let gated = prepareMulti MultiRequest {
     prelude = prelude,
     target = target,
-    treeUse = treeUseOf options.engines target allExamples,
+    treeUse = treeUseOf options.engines target,
     batch = batch,
     stdlibTrees = FromSource,
     held = False,
@@ -593,7 +588,13 @@ reportMulti options prelude target pins =
       let trees = phaseTrees options.engines target prepared
       let merged = multiNativeRuns options target pins trees judged
       armAbortReport options.engines
-      let doctests = doctestReport options target (DtPair trees) merged judged
+      let doctests =
+        doctestReport
+          options
+          target
+          (interpretedDoctests options prelude target)
+          merged
+          judged
       let (props, tests) =
         laterPhaseRows options prelude target pins trees merged
       GradedReport {
@@ -604,8 +605,7 @@ reportMulti options prelude target pins =
     gated
 
 -- The prelude-only arm: the prop and `test "…"` phases share one elaboration,
--- and neither it nor the doctest arm's flat tree is built for a module that
--- declares nothing for it to run.
+-- which is not built for a module that declares nothing for it to run.
 reportSingle : TestOptions ->
   TestPrelude ->
   TestTarget ->
@@ -615,17 +615,17 @@ reportSingle : TestOptions ->
 reportSingle options prelude target held pins =
   let examples =
     filterExamplesByName options.filter (targetExamples target.source)
-  let (batch, examplesProgram) = singleExamplesResolved prelude target examples
+  let (batch, _) = singleExamplesResolved prelude target examples
   let elaborate = _ => singlePhaseTrees options.engines prelude target held
   let (early, merged) = singleNativeRuns options target pins elaborate batch
   armAbortReport options.engines
-  let doctests = singleDoctestPhase (_ =>
+  let doctests =
     doctestReport
       options
       target
-      (DtSingle prelude target examplesProgram)
+      (interpretedDoctests options prelude target)
       merged
-      batch)
+      batch
   let (props, tests) =
     if runsLaterPhases options target then
       let trees = match early

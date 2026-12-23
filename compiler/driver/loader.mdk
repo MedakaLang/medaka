@@ -229,6 +229,13 @@ export
 findProjectRootOrSelf : String -> <IO> String
 findProjectRootOrSelf startDir = optionOr startDir (findProjectRoot startDir)
 
+-- The root of the project the file at [path] belongs to: the nearest
+-- `medaka.toml` above it, or the file's own directory when none is above it.
+export
+projectRootOfPath : String -> String -> <IO> String
+projectRootOfPath stdlibDir path =
+  findProjectRootOrSelf (canonicalOrSelf (entryDirOf stdlibDir path))
+
 -- The module-resolution roots for a single entry file, from [entryDir], the
 -- directory its package is found from (`entryDirOf`): that directory first,
 -- then the project root found by walking up from there (`findProjectRoot`).

@@ -10,10 +10,13 @@ import support.util.{
   startsWith, anyList
 }
 import string.{replaceAll, split, words}
-import list.{zipWith}
+import list.{uniqueBy, zipWith}
+import driver.loader.{packageFaultsOf, projectRootOfPath, targetSearchRoots}
 import test_process.{testJobs}
 import support.timer.{perfEnabled}
-import tools.test_gate.{nameGateHead, typecheckGateHead}
+import tools.test_gate.{
+  loadFailure, nameGateHead, renderTestReportError, typecheckGateHead
+}
 import tools.test_options.{Report(..), TestOptions}
 import tools.test_report.{
   countsSep, plainKind, propRowArrow, propRowLead, propertyKind, summaryCounts,
@@ -121,7 +124,8 @@ testFilesGo : TestOptions ->
   Option Int ->
   List String ->
   <IO> WalkOutcome
-testFilesGo options report stdlibDir seedOpt files =
+testFilesGo options report stdlibDir seedOpt found =
+  let (files, faulted) = sayPackageFaults stdlibDir found
   let medaka = executablePath ()
   let childArgvs = map (testChildArgs options report seedOpt) files
   let jobs = testJobs ()
@@ -148,8 +152,36 @@ testFilesGo options report stdlibDir seedOpt files =
   -- misses every file is as much an error as it is for a single file.
   { walk |
     walkFailed =
-      walk.walkFailed || isSome options.filter && not walk.walkNotMissed,
+      walk.walkFailed
+        || faulted
+        || isSome options.filter && not walk.walkNotMissed,
+    walkNotMissed = walk.walkNotMissed || faulted,
   }
+
+-- The [files] of a project whose package graph can be read, and whether any
+-- file is left out because its project's cannot.  Such a fault is the
+-- project's, not a file's, so it is said once, as `medaka check` words it, with
+-- the count of the files it keeps from running.
+sayPackageFaults : String -> List String -> <IO> (List String, Bool)
+sayPackageFaults stdlibDir files =
+  let rooted = map (f => (projectRootOfPath stdlibDir f, f)) files
+  let filesOf project = map snd (filter (r => fst r == project) rooted)
+  let faulted =
+    filterMap
+      ((project, f) => do
+        fault <- packageFaultsOf f (targetSearchRoots stdlibDir f)
+        Some (project, renderTestReportError (loadFailure stdlibDir f fault)))
+      (uniqueBy (a b => fst a == fst b) rooted)
+  each
+    ((project, text) =>
+      ePutStrLn
+        "\{text}\nmedaka test: its \{intToString (length (filesOf project))} test file(s) were not run")
+    faulted
+  let refused = map fst faulted
+  (
+    map snd (filter (r => not (elem (fst r) refused)) rooted),
+    not (isEmpty faulted),
+  )
 
 -- The `env` assignment that splits the core budget (an explicit
 -- MEDAKA_TEST_JOBS, else every core) between the `outer` children that run at

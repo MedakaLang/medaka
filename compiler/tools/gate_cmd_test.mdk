@@ -1449,6 +1449,17 @@ test "a row's seconds include its prepare's" = withScratchDir (dir =>
     ])
     (runPrepared dir "[\"sh\", \"-c\", \"sleep 1; touch prepared\"]"))
 
+test "a prepare that exits 124 on its own failed, and did not time out" = withScratchDir
+  (dir =>
+    expectOkThen
+      (r => expectAll [
+        expectFalse r.timedOut,
+        expectTextContainsAll
+          ["prepare `sh -c exit 124` failed (exit 124)"]
+          r.spawnError,
+      ])
+      (runPrepared dir "[\"sh\", \"-c\", \"exit 124\"]"))
+
 test "a prepare killed by the timeout says it timed out, headed by its argv" = withScratchDir
   (dir =>
     expectOkThen

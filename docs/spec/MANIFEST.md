@@ -1955,7 +1955,7 @@ line for line, so a position in it is the target's, `t_test.mdk:3:7`. A position
 probe's own copy of a test, a property or a doctest example names the target's line of it,
 `t_test.mdk:6 (in the doctest there, reprinted at 21:17 of the generated probe)`; one in the
 rest of the code the probe generates is printed as the probe's, `t_test.mdk (in the generated
-probe, 12:18)` (see "Order, and one limit").
+probe, 12:18)`. A diagnostic at a position of generated code echoes no source line (see "Order, and one limit").
 
 A search directory is the root manifest's alone. A dependency contributes the names it
 declares and no directory: the value of its line is not searched, because it would name

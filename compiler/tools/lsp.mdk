@@ -1,4 +1,5 @@
 import support.diag_codes.{DiagCode(..), codeText}
+import tools.request_id.{requestIdIn}
 import tools.syntax_queries.{
   strictDocumentSymbols, symbolsFromRecovered, wholeLineRange, innerDecl,
   jPosition, jRange
@@ -3152,8 +3153,9 @@ serveOnce runtimeSrc coreSrc stdlibDir serverVersion docs = match readHeaders 0
     Some body =>
       logLine (stringConcat ["recv ", body])
       match parse body
-        Err _ =>
-          logLine "  parse-error: malformed JSON body (skipped)"
+        Err why =>
+          logLine "  parse-error: \{why}"
+          writeMessage (errorMsg (requestIdIn body) (-32700) why)
           Step docs True
         Ok msg =>
           let step =
@@ -3164,7 +3166,7 @@ serveOnce runtimeSrc coreSrc stdlibDir serverVersion docs = match readHeaders 0
 
 -- short read / EOF mid-body
 
--- malformed JSON body — skip, keep going
+-- malformed JSON body — answered, keep going
 
 -- The session loop: serve messages until `exit` or EOF.
 serve : String -> String -> String -> String -> Docs -> <IO> Unit

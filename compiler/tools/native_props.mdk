@@ -37,7 +37,7 @@ import tools.probe_transcript.{
   Chunk(..), Section(..), chunksOf, decodeValue, endTag, firstNonEmptyLine,
   mintNonce, freshProbeNonce, noncedPrefix, probeNameNonce, Region, Splice,
   declRegions, linesIn, noSplice, spliceAfter, withRegions, withTarget,
-  runtimeAlias, runtimeDependencyName, runtimeDependencyPrefix,
+  coreAlias, runtimeAlias, runtimeDependencyName, runtimeDependencyPrefix,
   runtimeShimModule, sentinelLine, startTag, tagsInOrder, valuePrintExprWith
 }
 import tools.printer.{defRhsToLexableString, ppTy}
@@ -973,11 +973,6 @@ plannedSection nonce kind spellings modules env jobs =
           "  \{runtimeAlias nonce}.putStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) endTag}\"",
         ],
   }
-
--- Each imported module gets a probe-local alias. Constructor selection is by
--- the TypeKey owner, never by a bare source spelling.
-coreAlias : String -> String
-coreAlias nonce = "NpCore_\{probeNameNonce nonce}"
 
 generatedPrefix : String -> String
 generatedPrefix nonce = "__np_\{probeNameNonce nonce}_"

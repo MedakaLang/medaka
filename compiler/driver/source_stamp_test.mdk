@@ -137,3 +137,17 @@ test "a damaged record is ignored" = withScratchDir (dir =>
     expectEqual (Some "f2") second,
     expectEqual 2 !calls,
   ])
+
+test "the toolchain's caches in a source directory are outside the signature" = withScratchDir
+  (dir =>
+    setup dir
+    let calls = Ref 0
+    let first = sourceFingerprintAt (later ()) dir (counting calls "f1")
+    put "\{dir}/compiler/.medaka/lint-index/a.idx" "1"
+    put "\{dir}/compiler/.medaka/lint-index/b.mdk" "b = 1\n"
+    let second = sourceFingerprintAt (later ()) dir (counting calls "f2")
+    expectAll [
+      expectEqual (Some "f1") first,
+      expectEqual (Some "f1") second,
+      expectEqual 1 !calls,
+    ])
