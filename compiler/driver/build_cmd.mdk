@@ -2494,7 +2494,7 @@ preludeObjOf _ =
 -- entry's into [dir], which this makes, and the entry's to stdout.
 withUnitEmit : String -> String -> List String -> <IO> (String, List String)
 withUnitEmit dir prog args =
-  let _ = makeDir dir
+  bestEffort "a unit build with no directory fails in the emitter" (makeDir dir)
   (
     "env",
     [
@@ -2510,7 +2510,7 @@ withUnitEmit dir prog args =
 unitInputsBeside : String -> <IO> List String
 unitInputsBeside llPath =
   match readFile (joinPath (joinPath (dirOf llPath) "units") "manifest")
-    Ok text => filter (line => line /= "") (splitOnChar '\n' text)
+    Ok text => filter (/= "") (splitOnChar '\n' text)
     Err _ => []
 
 withEmitHalf : String -> String -> List String -> (String, List String)
