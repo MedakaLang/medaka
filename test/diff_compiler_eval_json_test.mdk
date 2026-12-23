@@ -48,9 +48,13 @@
 import compiler_cli_test_support.{chompNewlines, fixtureStems}
 import fs.{expectUnitCount}
 import json as J
-import list.{last, somes, sort}
-import string.{contains, lines, replaceAll, split, startsWith, trim, unlines}
-import test.{Expectation, expectAll, expectEach, expectEqual, fail, pass}
+import list.{head, last, reverse, somes, sort}
+import string.{
+  contains, endsWith, lines, replaceAll, split, startsWith, trim, unlines
+}
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectSatisfies, fail, pass
+}
 import test_process.{
   boundedVerb,
   boundedVerbSeconds,
@@ -398,6 +402,32 @@ test "trap_site: `medaka run` names the start of the trapping expression" =
   expectEach
     (map trapSiteRow trapSiteRows
       ++ map trapSiteImportedRow trapSiteImportedRows)
+
+-- The tree evaluator has no position for the call that entered the stdlib, so the
+-- line names the place in `string.mdk`, as for any trap raised there.
+test "trap_site: the tree evaluator states where a refused slice was taken" =
+  let entry = "\{trapSites ()}/slice_between_reversed.mdk"
+  match boundedVerb (medakaBin ()) ["run", "--engine=eval", entry]
+    Err e => fail "could not run `medaka run`: \{e}"
+    Ok (1, out, err) =>
+      let place =
+        head
+          (split
+            ": runtime error [E-PANIC]: stdlib/string.mdk sliceBetween: "
+            err)
+      expectAll [
+        expectEqual "" out,
+        expectSatisfies
+          "a place in stdlib/string.mdk before \{debug err}"
+          (option False (at => match reverse (split ":" at)
+            col :: line :: file :: _ =>
+              isSome (stringToInt col)
+                && isSome (stringToInt line)
+                && endsWith "stdlib/string.mdk" file
+            _ => False))
+          place,
+      ]
+    Ok (code, _, err) => fail "exited \{intToString code}: \{err}"
 
 -- A native read through an Index dictionary reaches the implementation
 -- without a source site for the indexing expression.

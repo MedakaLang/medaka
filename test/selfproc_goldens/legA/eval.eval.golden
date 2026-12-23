@@ -43,6 +43,7 @@ candIface : Value a -> String
 candIfaceKey : Value a -> (String, String)
 candKey : Value a -> String
 candOfIface : Bool -> String -> String -> Value a -> Bool
+canonAdmitted : Bool -> List String -> String -> <FileRead, FileWrite | a> Bool
 canonFrom : Bool -> List String -> Int -> <FileRead | a> Option String
 canonHashFloat : Float -> Float
 canonNaN : Float
@@ -59,6 +60,7 @@ clauseClosure : EvalEnv (Value a) -> Loc -> (List Pat, Expr, Loc) -> Value a
 clauseDef : String -> Loc -> FunClause -> (String, (List Pat, Expr, Loc))
 clausesForName : String -> List (String, (List Pat, Expr, Loc)) -> List (List Pat, Expr, Loc)
 clausesValue : EvalEnv (Value a) -> List (List Pat, Expr, Loc) -> <a> Value a
+closedStream : Value <IO> -> Value <IO> -> Value <IO>
 coalesceImpls : List (String, (Int, Value a)) -> List (String, Value a)
 coalesceOne : String -> List (String, (Int, Value a)) -> Value a
 collectCtors : List Decl -> List (String, Value a)
@@ -176,9 +178,9 @@ granted3 : (Value <IO> -> Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value 
 grantedCopy : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedEntry2 : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedLink : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedOpen : Bool -> (Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedPair : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
-grantedStream1 : Bool -> (Value <IO> -> <IO> Value <IO>) -> Value <IO>
-grantedStream3 : Bool -> (Value <IO> -> Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedStream : Bool -> (Value <IO> -> Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedStreamClose : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 groupInit : EvalEnv (Value a) -> List (String, Ref (Value a)) -> (String, List (List Pat, Expr, Loc)) -> List (String, (Ref (Value a), Unit -> <a> Value a))
 groupInits : EvalEnv (Value a) -> List (String, Ref (Value a)) -> List (String, List (List Pat, Expr, Loc)) -> List (String, (Ref (Value a), Unit -> <a> Value a))
@@ -226,6 +228,7 @@ intSeqIncl : Int -> Int -> List Int
 ioExternBindings : Unit -> List (String, Value <IO>)
 ioHostExterns : Unit -> List (String, Value <IO>)
 isAppSpine : Expr -> Bool
+isBoundary : String -> Int -> Bool
 isClauseGroup : List (Value a) -> Bool
 isClosureClause : Value a -> Bool
 isDispatching : Value a -> Bool
@@ -305,6 +308,8 @@ nulStreamErr : Value a
 oneModuleFacts : ProgramFacts -> List Decl -> String -> ProgramFacts
 oneOrMulti : List (Value a) -> Value a
 oneOrMultiV : List (Value a) -> List (Value a) -> Value a
+openedOutside : Bool -> Value <IO> -> Value <IO> -> <FileRead, FileWrite | a> Option String
+openedStream : Value <IO> -> Value <IO> -> <IO> Value <IO>
 optionToValue : Option (Value a) -> Value a
 orClause : (List Pat, Expr, Loc) -> List (List Pat, Expr, Loc)
 orClauses : List (List Pat, Expr, Loc) -> List (List Pat, Expr, Loc)
@@ -593,7 +598,9 @@ sortGo : List (Int, Value a) -> List (Int, Value a) -> List (Int, Value a)
 stampDefiningFile : EvalEnv (Value a) -> <a> Unit
 startsWithAt : String -> Bool
 statTuple : (Int, Bool, Bool, Float) -> Value a
+streamAnswer : Option String -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
 streamConfined : Bool -> Value <IO> -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
+streamPaths : HashMap Int String
 streamResult : (a -> Value b) -> Result (Int, String) a -> Value b
 stripBody : Value a -> Value a -> <a> Value a
 stripResolved : Value a -> <a> Value a
