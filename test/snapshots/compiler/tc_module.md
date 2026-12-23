@@ -1,5 +1,5 @@
 # META
-source_lines=3227
+source_lines=3228
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
@@ -181,7 +181,8 @@ import types.tc_foreign.{
   ffiCheckExternsCrossable, ffiCheckExternsLabelled, ffiCheckExternsShadow,
   ffiStampMode, nonGeneratedExternDecls
 }
-import frontend.resolve.{firstExprLoc, stampDeclWith, stampTopScope}
+import frontend.ast_walk.{firstExprLoc}
+import frontend.resolve.{stampDeclWith, stampTopScope}
 import list.{findMap, updateAt}
 import types.effect_bindings.{newBindingSummary}
 import types.tc_diag.{pushTypeError, pushTypeErrorAt, pushTypeErrorOnce}
@@ -3270,7 +3271,8 @@ reportRefFaults mctx faults =
 (DUse false (UseGroup ("types" "effect_rows") ((mem "effrowNorm" false) (mem "pureRow" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "exprSpanLoc" false) (mem "joinLocs" false))))
 (DUse false (UseGroup ("types" "tc_foreign") ((mem "directExternSigs" false) (mem "externDecls" false) (mem "ffiCheckExternsCatalogRow" false) (mem "ffiCheckExternsCrossable" false) (mem "ffiCheckExternsLabelled" false) (mem "ffiCheckExternsShadow" false) (mem "ffiStampMode" false) (mem "nonGeneratedExternDecls" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "firstExprLoc" false) (mem "stampDeclWith" false) (mem "stampTopScope" false))))
+(DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "stampDeclWith" false) (mem "stampTopScope" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "updateAt" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "newBindingSummary" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnce" false))))
@@ -3574,7 +3576,8 @@ reportRefFaults mctx faults =
 (DUse false (UseGroup ("types" "effect_rows") ((mem "effrowNorm" false) (mem "pureRow" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "exprSpanLoc" false) (mem "joinLocs" false))))
 (DUse false (UseGroup ("types" "tc_foreign") ((mem "directExternSigs" false) (mem "externDecls" false) (mem "ffiCheckExternsCatalogRow" false) (mem "ffiCheckExternsCrossable" false) (mem "ffiCheckExternsLabelled" false) (mem "ffiCheckExternsShadow" false) (mem "ffiStampMode" false) (mem "nonGeneratedExternDecls" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "firstExprLoc" false) (mem "stampDeclWith" false) (mem "stampTopScope" false))))
+(DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "stampDeclWith" false) (mem "stampTopScope" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "updateAt" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "newBindingSummary" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnce" false))))

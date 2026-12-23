@@ -1,5 +1,5 @@
 import frontend.source_sites as SourceSites
-import support.ordmap.{OrdMap, omEmpty, omKeys, omLookup, omSize}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omKeys, omLookup, omSize}
 import types.program_facts.{withSymbolOrigins}
 import driver.main_autoprint.{executedMainInputs, mainEntryKey}
 import types.capability_manifest.{
@@ -139,6 +139,7 @@ import eval.eval.{evalOneOutputFacts, funNamesOf, dropShadowedExp}
 import driver.package_graph.{entryDirOf}
 import driver.loader.{
   dropPathTriple,
+  foreignFiles,
   loadErrorMessage,
   loadProgramFilesLocatedE,
   loadProgramFilesUsing,
@@ -251,9 +252,10 @@ askResolved ask modsD = match (ask.askFront, ask.askPreludeSrcs)
     resolveGraph (internalFrontWalk ask.askSibling rsrc csrc) modsD
 
 -- What an emit is handed beside its graph: the prelude sources the graph's
--- prelude decls were desugared from, how its front end is reached, and the
--- graph's stdlib ownership (`stdlibOwnership`: the flat entry's, then the owned
--- module ids).
+-- prelude decls were desugared from, how its front end is reached, the graph's
+-- stdlib ownership (`stdlibOwnership`: the flat entry's, then the owned module
+-- ids), and the files of its modules whose warnings are not the build's to report
+-- (`projectWarnings`).
 public export data EmitAsk = EmitAsk {
   askPreludeSrcs : (String, String),
   askShipped : Option PreludeInputs,
@@ -261,6 +263,7 @@ public export data EmitAsk = EmitAsk {
   askOwnership : (Bool, List String),
   askSibling : List SiblingPair,
   askStore : Option EmitStore,
+  askForeign : Unit -> <IO> OrdMap Unit,
 }
 
 -- The module store of an emit, with the parses its loader made that the store did
@@ -551,6 +554,14 @@ emitLoaded runEmit srcs shipped store frontOf coreP entry roots mods runtimeD co
     askOwnership = ownership,
     askSibling = sibling,
     askStore = store,
+    askForeign =
+      -- A `medaka test` probe is the runner's program, not the user's: the
+      -- target's own warnings are `check`'s to report.
+      _ =>
+        if isSome standsFor || omSize standIns /= 0 then
+          omFromNames (map ((_, path, _) => path) mods) omEmpty
+        else
+          foreignFiles entry roots (dirOf coreP) mods,
   }
   runEmit ask mods runtimeD coreD modsD
 
@@ -639,12 +650,13 @@ emitResidualGate pathMap target report =
 -- out even when the build goes on to succeed and an error stops it before the
 -- backend.  `emitDiagExitCode` tells the parent that what reached its stderr is a
 -- located diagnostic and needs no "emitter failed" preamble wrapped around it.
-emitFullGate : List (String, String, List Decl) ->
+emitFullGate : (Unit -> <IO> OrdMap Unit) ->
+  List (String, String, List Decl) ->
   List (String, List Diag) ->
   TcReport ->
   <IO> Unit
-emitFullGate modsWithPath buckets report =
-  let (errLines, warnLines) = emitGateDiags modsWithPath buckets
+emitFullGate foreignOf modsWithPath buckets report =
+  let (errLines, warnLines) = emitGateDiags foreignOf modsWithPath buckets
   let pathMap = map modIdToPath modsWithPath
   match errLines
     -- Warnings ride the CLEAN path only, which is what `check` does with the same
@@ -942,7 +954,7 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
         out.foReport
   match (ask.askFront, out.foDriven)
     (EmitResolved _, Some kept) =>
-      emitFullGate modsWithPath out.foDiags out.foReport
+      emitFullGate ask.askForeign modsWithPath out.foDiags out.foReport
       emitTargetGate modsWithPath runtimeDecls kept.ekProfile kept.ekRefusal
       -- Every gate above exits on a failure, so only a clean drive reaches the
       -- store.  It is written before the emit, which then runs without the

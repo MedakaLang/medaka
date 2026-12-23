@@ -140,14 +140,8 @@ filterIfaceMethods : Map String Unit -> List (String, List String) -> List (Stri
 filterOutNamesIn : List String -> (ResError -> String) -> List ResError -> List ResError
 findDups : List String -> List String -> List String
 findDupsGo : Map String Unit -> List String -> List String
-firstBindLoc : List LetBind -> Option Loc
-firstClauseLoc : List FunClause -> Option Loc
 firstDeclaringIface : String -> List (String, List String) -> Option String
-firstExprLoc : Expr -> Option Loc
-firstLocList : List Expr -> Option Loc
-firstLocOrExpr : Option Loc -> Expr -> Option Loc
 firstOwnDecl : String -> List Decl -> Option OwnDecl
-firstStmtLoc : List DoStmt -> Option Loc
 foldImports : Map String ModuleExports -> List (UsePath, Loc) -> ImportAdds
 foreignKeywordNotes : List (String, String)
 funClauseArity : Option Loc -> FunClause -> (Int, Option Loc)
@@ -394,7 +388,6 @@ stampTyHead : List String -> (Ns -> String -> Option NameRef) -> Ty -> (Ty, Bool
 stampTyOrigins : (Ns -> String -> Option NameRef) -> List Decl -> List Decl
 stampTyOriginsWith : (String -> Option NameRef) -> (Ns -> String -> Option NameRef) -> List Decl -> List Decl
 startsUpper : String -> Bool
-stmtLoc : DoStmt -> Option Loc
 storeSugPool : Ref (Option (List SugCand)) -> List SugCand -> List SugCand
 stubOrUnknown : Map String ModuleExports -> UsePath -> String -> Loc -> ImportAdds
 sugCandOf : String -> SugCand

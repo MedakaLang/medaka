@@ -186,6 +186,10 @@ layoutWith project xs0 stack frames0 prev0 opener0 = go xs0 frames0 prev0 opener
       | otherwise =
         project t s e
           :: go rest (trackGuard prev t frames) t (opener || isOpener t)
+    -- The dedent of triple-quoted literals (`dedentTripleGo`) turns every one of
+    -- these into an interpolation's opening token before layout runs.
+    go ((RTripleInterpOpen s start end) :: rest) frames prev opener =
+      go (RTok (TInterpOpen s) start end :: rest) frames prev opener
     go ((RComment _ _) :: rest) frames prev opener = go rest frames prev opener
     go ((RNewline col off) :: rest) frames prev opener =
       applyNlPairs project col off rest stack frames prev opener

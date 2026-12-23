@@ -593,6 +593,7 @@ treeablePat (PAs _ _ _ p) = treeablePat p
 treeablePat (PRng _ _ _) = True
 treeablePat (PRec _ _ _ _) = True
 treeablePat (POr ps) = allList treeablePat ps
+treeablePat (PAnn _ _) = False
 
 compileArms : FailSite -> List Arm -> CTree
 compileArms site arms =
@@ -863,6 +864,7 @@ canonPat (PRec _ _ _ _) = PWild
 -- were one to reach it, a wildcard re-tested at a guarded leaf
 -- (`patNeedsGuard`) would still select the right arm.
 canonPat (POr _) = PWild
+canonPat (PAnn p _) = canonPat p
 
 -- ── matrix predicates / column analysis ────────────────────────────────────
 allWild : List Pat -> Bool

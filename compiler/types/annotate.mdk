@@ -98,6 +98,7 @@ annotateExpr _ (EMethodAt name r ev) = EMethodAt name r ev
 annotateExpr _ (EDictAt name r ev) = EDictAt name r ev
 annotateExpr _ (EVarAt n a) = EVarAt n a
 annotateExpr fr (EVar n) = EVarAt n (addrOf fr n)
+annotateExpr fr (ERef n _) = EVarAt n (addrOf fr n)
 annotateExpr fr (EApp f x) = EApp (annotateExpr fr f) (annotateExpr fr x)
 annotateExpr fr (ELam pats body) =
   ELam pats (annotateExpr (paramFrames pats ++ fr) body)

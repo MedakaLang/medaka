@@ -79,7 +79,7 @@ finishRun : RunOptions ->
   (List (String, String, List Diag) -> <IO> Unit) ->
   (Unit -> <IO> Unit) ->
   <IO> (Unit -> <IO> Unit)
-finishRun options program entry cohWarns abort abortJson postPerf =
+finishRun options program entry warnings abort abortJson postPerf =
   let target = options.target
   let jsonMode = options.jsonMode
   let tsrc = readFileSafe target
@@ -93,11 +93,11 @@ finishRun options program entry cohWarns abort abortJson postPerf =
   let warningText =
     if jsonMode then
       ""
-    else match flatMap renderTripleWarnings cohWarns
+    else match flatMap renderTripleWarnings warnings
       [] => ""
       lines => "\{join "\n" lines}\n"
   if jsonMode then
-    pendingRunDiags := filter ((_, _, diags) => not (isEmpty diags)) cohWarns
+    pendingRunDiags := filter ((_, _, diags) => not (isEmpty diags)) warnings
   else if warningText /= "" then
     ePutStr warningText
   currentEvalFile := target

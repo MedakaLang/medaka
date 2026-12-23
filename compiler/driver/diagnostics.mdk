@@ -93,7 +93,7 @@ import frontend.visibility.{
   coreExports,
   useModuleIds,
 }
-import list.{last}
+import list.{last, partition}
 import string.{split}
 import support.ordmap.{
   omFromNames,
@@ -1065,11 +1065,9 @@ frontNamedFile (mid, path, raw) =
 -- `NeverDriveRejected`: one unmemoised resolve of the whole graph, and a graph
 -- it rejects is not driven (`run` outside a serving drive, `test`, `check-policy`,
 -- `manifest`).
--- `PlainRunLibraries served` uses verified library body checks and the warnings
--- rendered by a plain project run. The resolver still supplies scopes and exports.
 -- `CheckServedLibraries served`: `NeverDriveRejected`'s complete warnings, and the
 -- graph's served modules resolved as checked libraries and replayed from their
--- files in place of the raw-tree passes (`check`).
+-- files in place of the raw-tree passes (`check`, `run` in a serving drive).
 -- `DriveUnblocked chainKey`: per-module resolve through the pass caches keyed by
 -- `chainKey` (`passCacheRef`), and a rejected graph's modules the rejection does not
 -- block (`resolveBlockedMods`) get a check drive of their own, whose report the
@@ -1089,7 +1087,6 @@ frontNamedFile (mid, path, raw) =
 -- built (`entries/entry_support.refuseResolved`), and `resolved` is driven as it is.
 public export data FrontPolicy =
   | NeverDriveRejected
-  | PlainRunLibraries ServedLibraries
   | CheckServedLibraries ServedLibraries
   | DriveUnblocked String ChainSteps
   | DriveUnblockedServed String ChainSteps ServedFront
@@ -1254,10 +1251,6 @@ frontEnd exportsFor drive = go
         match fi.fiPolicy
           NeverDriveRejected =>
             accepted CompleteWarnings (resolveGraph walk pairs)
-          PlainRunLibraries served =>
-            accepted
-              (ServedWarnings projectRunWarnings served.slDiags)
-              (resolveGraphWithCheckedLibraries served.slIds walk pairs)
           CheckServedLibraries served =>
             accepted
               (ServedWarnings CompleteWarnings served.slDiags)
@@ -2386,16 +2379,7 @@ savedTreeKeys seeded mods resolved =
 data GraphWarnings =
   | CompleteWarnings
   | CachedWarnings String
-  | ProjectRunWarnings
   | ServedWarnings GraphWarnings (OrdMap (List TcDiag))
-
-projectRunWarnings : GraphWarnings
-projectRunWarnings =
-  if elem WGuardInexhaustive runBuildWarnCodes
-    || elem WNonexhaustiveClauses runBuildWarnCodes then
-    CompleteWarnings
-  else
-    ProjectRunWarnings
 
 -- The non-typecheck half of `typecheckPassReport`, over per-module `(errs, warns)` a
 -- driver already produced: fold in each module's guard-exhaustiveness, `deriving`
@@ -2426,7 +2410,6 @@ typecheckDiagsFold outputs sibling allWarnings resolved mods modPairs tcByMid bu
   let preludeDecls = resolvedRuntime resolved ++ coreP
   let desugaredPool = omFromPairs (reverseL modPairs) omEmpty
   let passes = RawPasses {
-    rpWarnings = warnings,
     rpCarried = carried,
     rpCoreExports = coreExports coreP,
     rpExports = resolvedExportTable resolved,
@@ -2466,7 +2449,6 @@ typecheckDiagsFold outputs sibling allWarnings resolved mods modPairs tcByMid bu
 -- desugared decls by module id, the drive's outputs, and the typechecker's (errs,
 -- warns) by module id.
 data RawPasses = RawPasses {
-  rpWarnings : GraphWarnings,
   rpCarried : OrdMap (List TcDiag),
   rpCoreExports : ModuleExports,
   rpExports : OrdMap ModuleExports,
@@ -2717,8 +2699,6 @@ foldModuleTc passes graph k0 i0 ms0 b0 = go k0 i0 ms0 b0
 -- A served module's raw-tree diagnostics are the rows its file carries and its
 -- exports are resolve's, which no pass reads the body for; any other module's,
 -- and a served one resolve gave no exports, are computed by `rawTreeDiags`.
--- Under `ProjectRunWarnings` the guard rows are not kept, as that arm never
--- computes them.
 servedOrRawDiags : RawPasses ->
   OrdMap ModuleExports ->
   (String, String, List Decl) ->
@@ -2727,16 +2707,8 @@ servedOrRawDiags passes known (mid, path, prog) = match (
   omLookup mid passes.rpCarried,
   omLookup mid passes.rpExports,
 )
-  (Some rows, Some exp) => (
-    map diagOfCarried (filter (carriedKept passes.rpWarnings) rows),
-    exp,
-  )
+  (Some rows, Some exp) => (map diagOfCarried rows, exp)
   _ => rawTreeDiags passes known (mid, path, prog)
-
-carriedKept : GraphWarnings -> TcDiag -> Bool
-carriedKept ProjectRunWarnings (TcDiag code _ _ _ _ _) =
-  code /= WGuardInexhaustive && code /= WNonexhaustiveClauses
-carriedKept _ _ = True
 
 -- The codes only `rawTreeDiags` gives a bucket: the typecheck's own rows never
 -- carry them.
@@ -2797,23 +2769,18 @@ rawTreeDiags passes known (mid, _, prog) =
   -- answers for a pattern that names another (#1185).
   let surface = omLookup mid passes.rpExports
   let subject = passes.rpSubjectOf mid
-  let (guardWarns, exp) = match (passes.rpWarnings, surface)
-    (ProjectRunWarnings, Some resolved) => ([], resolved)
-    _ =>
-      let (imported, exports) = importedCtorDeclsStep
-        surface
-        passes.rpCoreExports
-        passes.rpPool
-        subject
-        known
-        (mid, desugared)
-      (
-        checkedGuardWarnings
-          (optionOr [] (omLookup mid passes.rpResErrors))
-          (imported ++ passes.rpPrelude)
-          prog,
-        exports,
-      )
+  let (imported, exp) = importedCtorDeclsStep
+    surface
+    passes.rpCoreExports
+    passes.rpPool
+    subject
+    known
+    (mid, desugared)
+  let guardWarns =
+    checkedGuardWarnings
+      (optionOr [] (omLookup mid passes.rpResErrors))
+      (imported ++ passes.rpPrelude)
+      prog
   -- #1375 clause (b) / #1499, per module: this module's own interface methods
   -- against the prelude standalones, named by its own module id.  Reads the
   -- DESUGARED decls, not raw — see the FLAT-half comment in `analyzeSurface`
@@ -3317,9 +3284,37 @@ readDiagSrc (path, diags) = match loadedSourceOf path
     Ok src => (path, src, diags)
     Err _ => (path, "", diags)
 
+-- What a project's report shows of its files' warnings, and how many it leaves out.
+-- A module the project owns reports every warning.  One it does not own ([foreignOf],
+-- by file path: a library's module, which the reader cannot edit) reports only the
+-- `compositionWarnCodes`.  [foreignOf] reads the disk, so it is asked only when some
+-- warning's place depends on it.
 export
-cohWarnsOfTriple : (String, String, List Diag) -> (String, String, List Diag)
-cohWarnsOfTriple (path, src, diags) = (path, src, filter isCoherenceWarn diags)
+projectWarnings : (Unit -> <IO> OrdMap Unit) ->
+  List (String, String, List Diag) ->
+  <IO> (List (String, String, List Diag), Int)
+projectWarnings foreignOf triples =
+  let warns =
+    map ((path, src, diags) => (path, src, filter diagIsWarn diags)) triples
+  if isEmpty (flatMap ownerOnlyWarns warns) then
+    (warns, 0)
+  else
+    let foreign = foreignOf ()
+    let (theirs, _) = partition ((path, _, _) => omHasKey path foreign) warns
+    (
+      map (shownWarns foreign) warns,
+      length (flatMap ownerOnlyWarns theirs),
+    )
+
+shownWarns : OrdMap Unit ->
+  (String, String, List Diag) ->
+  (String, String, List Diag)
+shownWarns foreign (triple@(path, src, warns))
+  | omHasKey path foreign = (path, src, filter isCompositionWarn warns)
+  | otherwise = triple
+
+ownerOnlyWarns : (String, String, List Diag) -> List Diag
+ownerOnlyWarns (_, _, warns) = filter (d => not (isCompositionWarn d)) warns
 
 export
 joinedOrNone : List String -> Option String
@@ -3393,56 +3388,17 @@ export
 diagIsWarn : Diag -> Bool
 diagIsWarn d = not (diagIsError d)
 
--- ── the ONE typecheck warning `run`/`build` surface (F-3d, #614/#311) ───────
--- READ THIS BEFORE WIDENING IT TO `diagIsWarn`.  That was tried, on the reasoning
--- that `run`/`build` "should show the same warnings `check` does", and it is wrong on
--- three counts, each measured:
---
---  (1) IT IS NOT THE ACCEPTANCE CRITERION.  F-3d's criterion is "nothing that was
---      LOUD goes silent".  The only diagnostic that was loud on `run`/`build` before
---      F-3d is the coherence reject F-3d demoted.  Every other warning on the
---      `matchWarnings` channel was ALREADY invisible on those verbs and stays exactly
---      as it was — not a regression, and not this change's to fix.
---  (2) SPEW.  The channel is populated over the whole module graph.  The
---      exhaustiveness oracle reads the constructors each module can name (#1185), and
---      on the compiler's own graph (`check --json compiler/driver/medaka_cli.mdk`) the
---      channel carries 8 `W-NONEXHAUSTIVE-CLAUSES` and 2 `W-NONEXHAUSTIVE`, each
---      hand-graded genuine.  Surfacing them on every `build` is a decision about those
---      findings, not a cleanup, and this allowlist stays as it is until one is made.
---  (3) PERF.  Surfacing the channel means RENDERING it, and rendering a located
---      diagnostic materialises the containing file's lines (`ppDiagCliSrc` →
---      `srcLinesArr`) — a cost paid per file whose channel is non-empty.
---      Interleaved A/B on a quiet box: multi-module `check` 16.0–17.1 s → 38.9–40.6 s
---      with byte-identical stdout.  Narrowing to one code removes the render, which
---      fixes that at its cause rather than optimising around it.
---
--- So: exactly the demoted code, nothing else.  Widening this predicate is a decision
--- about which verb is the diagnostic one, not a cleanup.
+-- The warnings about how a program's modules compose, which the program's author can
+-- act on even when the module named is a library's: two instances neither of which
+-- outranks the other, and a method that hides a prelude function.
 export
-coherenceWarnCode : DiagCode
-coherenceWarnCode = WIncomparableImpls
+compositionWarnCodes : List DiagCode
+compositionWarnCodes = [WIncomparableImpls, WPreludeMethodShadow]
 
--- These three warning codes are on the allowlist because they satisfy three
--- measurements: (1) oracle properties and false-positive rates are bounded,
--- (2) occurrence frequency is bounded (not graph-wide), and (3) render cost
--- is bounded by collision/site count, not module-graph size. This list is
--- not a place to park codes; every addition owes the same three measurements.
--- The single-file and single-module arms of `run` and `build` bypass this
--- allowlist entirely via `allWarnTriples`, matching the single-file arm's
--- behavior in `checkRoute`. This split is deliberate: the three measurement
--- properties above are properties of the module graph and do not reach a
--- single-file program.
-export
-runBuildWarnCodes : List DiagCode
-runBuildWarnCodes = [
-  coherenceWarnCode,
-  WPreludeMethodShadow,
-]
-
-export
-isCoherenceWarn : Diag -> Bool
-isCoherenceWarn (Diag SevWarning (Coded c) _ _ _ _) = elem c runBuildWarnCodes
-isCoherenceWarn _ = False
+isCompositionWarn : Diag -> Bool
+isCompositionWarn (Diag SevWarning (Coded c) _ _ _ _) =
+  elem c compositionWarnCodes
+isCompositionWarn _ = False
 
 -- The exit code the emit driver uses when what it wrote to stderr is a LOCATED
 -- DIAGNOSTIC rather than a backend failure.  `medaka build`'s parent forwards
@@ -3507,22 +3463,19 @@ llvmSymbolDefectDiag file d =
 -- `medaka build`'s parent process runs no typecheck of its own, so this is where
 -- every post-resolve diagnostic of a build comes from.
 --
--- The single/multi split is `runBuildWarnCodes`' (see its note): one module ⇒
--- the FULL warning set, a graph ⇒ the coherence allowlist, because the #1185
--- phantom is a property of the graph oracle and cannot reach one module.
--- The main-shape warning rides last, the order the CLI's two arms both used.
+-- [foreignOf] names the files whose modules are not the program's own
+-- (`projectWarnings`).  The main-shape warning rides last, as in `check`.
 export
-emitGateDiags : List (String, String, List Decl) ->
+emitGateDiags : (Unit -> <IO> OrdMap Unit) ->
+  List (String, String, List Decl) ->
   List (String, List Diag) ->
   <IO> (List String, List String)
-emitGateDiags modsWithPath buckets =
+emitGateDiags foreignOf modsWithPath buckets =
   let triples = map readDiagSrc buckets
-  let warnSrc = match modsWithPath
-    [_] => triples
-    _ => map cohWarnsOfTriple triples
+  let (warns, _) = projectWarnings foreignOf triples
   (
     flatMap renderTripleErrors triples,
-    flatMap renderTripleWarnings (warnSrc ++ mainShapeTriple modsWithPath),
+    flatMap renderTripleWarnings (warns ++ mainShapeTriple modsWithPath),
   )
 
 -- `main`'s shape warning as a renderable triple against the ENTRY module's own

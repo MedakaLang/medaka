@@ -50,6 +50,7 @@ finishCachedLoad : Ref (Map String (List Decl)) -> Result LoadError (List Module
 finishLoad : Result LoadError (List ModuleId, List (String, String, List Decl), List OverrideNote) -> Result LoadError (List (String, String, List Decl), List OverrideNote)
 firstNamePerRoot : List (String, String) -> List (String, String)
 firstNaming : String -> List String -> <IO> String
+foreignFiles : String -> List String -> String -> List (String, String, List Decl) -> <IO> Map String Unit
 formFaultText : DepLine -> FormFault -> String
 hasNote : LineNote -> PackageNotes -> DepLine -> Bool
 heldEntryTrust : String -> String -> <IO> EntryTrust

@@ -1,0 +1,124 @@
+-- Sibling test for `compiler/driver/cli_diagnostics.mdk`: what `check`, `run` and
+-- `build` print about a program of several modules.  Each case writes a project,
+-- runs a verb on its `main.mdk` and grades the whole of standard error, so an
+-- added, missing or repeated diagnostic fails it.
+
+import test.{Expectation(..), expectEach, expectEqual, fail}
+import test_process.{boundedVerb, medakaBin, withScratchDir}
+import fs.{makeDirAll}
+import list.{head}
+import string.{split, join, replaceAll}
+import support.path.{dirOf}
+
+-- A project's files, by path under its directory.
+type Files = List (String, String)
+
+writeFiles : String -> Files -> <FileWrite, FileRead> Result String Unit
+writeFiles _ [] = Ok ()
+writeFiles dir ((name, text) :: rest) = do
+  let path = "\{dir}/\{name}"
+  _ <- mapErr display (makeDirAll (dirOf path))
+  _ <- mapErr display (writeFile path text)
+  writeFiles dir rest
+
+-- The diagnostics of [text]: its lines that name a position under [dir], without
+-- the directory, the source excerpts and the help.
+located : String -> String -> List String
+located dir text =
+  map (replaceAll "\{dir}/" "") (filter (isLocated dir) (split "\n" text))
+
+isLocated : String -> String -> Bool
+isLocated dir line =
+  length (split "\{dir}/" line) > 1 && length (split "|" line) == 1
+
+-- The exit code and standard output of [verb] on [entry] of the project [files],
+-- and the diagnostics on its standard error.
+runVerb : String ->
+  Files ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Result String (Int, String, List String)
+runVerb dir files entry verb = do
+  _ <- writeFiles dir files
+  let words = map (w => if w == "OUT" then "\{dir}/out" else w) verb
+  (code, out, err) <- boundedVerb (medakaBin ()) (words ++ ["\{dir}/\{entry}"])
+  pure (code, out, located dir err)
+
+-- Whether [verb] on [files] exits [code] with exactly the diagnostics [expected].
+reports : Files ->
+  String ->
+  List String ->
+  Int ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+reports files entry verb code expected = withScratchDir
+  (dir => match runVerb dir files entry verb
+    Err e => fail "could not run \{join " " verb}: \{e}"
+    Ok (got, _, diags) => expectEqual (code, expected) (got, diags))
+
+checks : Files -> List String -> <Exec, IO, FileRead, FileWrite> Expectation
+checks files expected =
+  reports
+    files
+    "main.mdk"
+    ["check"]
+    (if isEmpty expected then 0 else 1)
+    expected
+
+partialLib : String
+partialLib =
+  """
+public export data T = A | B
+
+export
+f : T -> Int
+f t = match t
+  A => 1
+"""
+
+partialMain : String
+partialMain = """
+import lib.{T(..), f}
+
+main = println (f A)
+"""
+
+partialWarning : String -> String
+partialWarning file =
+  "warning: \{file}:5:6: non-exhaustive match on `T`: missing `B`"
+
+verbs : List (String, List String)
+verbs = [
+  ("check", ["check"]),
+  ("run", ["run"]),
+  ("run on the tree evaluator", ["run", "--engine", "eval"]),
+  ("build", ["build", "-o", "OUT"]),
+]
+
+test "every verb reports a warning in a module of the program, at its place" =
+  let files = [("lib.mdk", partialLib), ("main.mdk", partialMain)]
+  expectEach
+    (map
+      ((name, verb) =>
+        (name, reports files "main.mdk" verb 0 [partialWarning "lib.mdk"]))
+      verbs)
+
+test "a dependency's warnings stay out of every verb's report" =
+  let files = [
+    ("dep/medaka.toml", "[package]\nname = \"dep\"\n"),
+    ("dep/lib.mdk", partialLib),
+    (
+      "app/medaka.toml",
+      "[package]\nname = \"app\"\n\n[dependencies]\ndep = \"../dep\"\n",
+    ),
+    ("app/main.mdk", replaceAll "import lib." "import dep.lib." partialMain),
+  ]
+  expectEach
+    (map ((name, verb) => (name, reports files "app/main.mdk" verb 0 [])) verbs)
+
+test "the program's output is the same with and without a warning" = withScratchDir
+  (dir =>
+    let files = [("lib.mdk", partialLib), ("main.mdk", partialMain)]
+    match runVerb dir files "main.mdk" ["run"]
+      Err e => fail e
+      Ok (code, out, _) => expectEqual (0, "1\n") (code, out))

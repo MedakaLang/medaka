@@ -1,5 +1,5 @@
 # META
-source_lines=6474
+source_lines=6411
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -106,6 +106,7 @@ import support.ordmap.{
   omSize,
   omMapValues,
 }
+import frontend.ast_walk.{firstExprLoc}
 import list.{findMap}
 import support.opcount.{opBump}
 import support.util.{
@@ -1195,11 +1196,13 @@ checkExpr _ _ _ (ENumLit _ _ _) = []  -- PLAN.md #11: a literal, nothing to bind
 checkExpr _ _ _ (EWideLit _ _ _ _) = []
 checkExpr _ _ _ (EMethodRef _) = []
 checkExpr _ _ _ (EDictApp _) = []
--- EVarAt/EMethodAt/EDictAt are elaborated nodes introduced by annotateProgram /
--- typecheck AFTER resolve; checkExpr's input is the desugared pre-resolve AST, so
--- these arms are unreachable.
+-- EVarAt/ERef/EMethodAt/EDictAt are elaborated nodes introduced by annotateProgram /
+-- the stamping walk / typecheck AFTER this check; checkExpr's input is the desugared
+-- pre-resolve AST, so these arms are unreachable.
 checkExpr _ _ _ (EVarAt _ _) =
   panic "unreachable: EVarAt is introduced by annotateProgram after resolve"
+checkExpr _ _ _ (ERef _ _) =
+  panic "unreachable: ERef is introduced by stampExpr after the check"
 checkExpr _ _ _ (EMethodAt _ _ _) =
   panic
     "unreachable: EMethodAt is introduced by typecheck elaboration after resolve"
@@ -3130,72 +3133,6 @@ declLoc : Decl -> Option Loc
 declLoc (DAttrib _ d) = declLoc d
 declLoc (DFunDef _ _ _ body _ _) = firstExprLoc body
 declLoc _ = None
-
--- First ELoc span in a pre-order traversal of an expr (None if the subtree has
--- no ELoc wrapper).  Pre-order so it matches map_expr's outermost-first order.
--- Exported for `tools/test_runner.mdk`'s `exprLine`, which needs exactly this
--- deep-pre-order judgment to locate a `test "…"`/`prop "…"` body whose head is
--- a `let`/`match`/lambda and therefore carries no `ELoc` of its own.
-export
-firstExprLoc : Expr -> Option Loc
-firstExprLoc (ELoc l _) = Some l
-firstExprLoc (EApp f x) = firstLocOrExpr (firstExprLoc f) x
-firstExprLoc (ELam _ body) = firstExprLoc body
-firstExprLoc (ELet _ _ _ e1 e2) = firstLocOrExpr (firstExprLoc e1) e2
-firstExprLoc (ELetGroup binds body) = firstLocOrExpr (firstBindLoc binds) body
-firstExprLoc (EMatch e0 _) = firstExprLoc e0
-firstExprLoc (EIf c t el) = firstLocList [c, t, el]
-firstExprLoc (EBinOp _ a b _) = firstLocOrExpr (firstExprLoc a) b
-firstExprLoc (EUnOp _ a _) = firstExprLoc a
-firstExprLoc (EInfix _ a b) = firstLocOrExpr (firstExprLoc a) b
-firstExprLoc (EFieldAccess e0 _ _) = firstExprLoc e0
-firstExprLoc (ETuple es) = firstLocList es
-firstExprLoc (EListLit es) = firstLocList es
-firstExprLoc (EArrayLit es) = firstLocList es
-firstExprLoc (EAnnot e0 _) = firstExprLoc e0
-firstExprLoc (EHeadAnnot e0 _) = firstExprLoc e0
-firstExprLoc (ERangeList lo hi _) = firstLocOrExpr (firstExprLoc lo) hi
-firstExprLoc (ERangeArray lo hi _) = firstLocOrExpr (firstExprLoc lo) hi
-firstExprLoc (EIndex e0 i) = firstLocOrExpr (firstExprLoc e0) i
-firstExprLoc (ESlice e0 lo hi _) = firstLocList [e0, lo, hi]
-firstExprLoc (EBlock stmts) = firstStmtLoc stmts
-firstExprLoc (EDo _ stmts) = firstStmtLoc stmts
-firstExprLoc (EDoOrigin _ e) = firstExprLoc e
-firstExprLoc (ELit _ | EVar _ | ESection _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
-  None
-
-firstLocOrExpr : Option Loc -> Expr -> Option Loc
-firstLocOrExpr None expr = firstExprLoc expr
-firstLocOrExpr found _ = found
-
-firstLocList : List Expr -> Option Loc
-firstLocList exprs = findMap firstExprLoc exprs
-
--- A let-group's BOUND expressions, left to right.  Pre-order means the binds
--- come before the body: `let c = f x` on the line after a `prop`'s `=` is the
--- only located sub-expression that decl has, and skipping it left the whole
--- group unlocated.
-firstBindLoc : List LetBind -> Option Loc
-firstBindLoc binds =
-  findMap ((LetBind _ clauses _ _) => firstClauseLoc clauses) binds
-
-firstClauseLoc : List FunClause -> Option Loc
-firstClauseLoc clauses =
-  findMap ((FunClause _ body) => firstExprLoc body) clauses
-
--- A statement block's own expressions, in order.  A layout block headed by a
--- `let` statement parses as `EBlock`, which carries no `ELoc` of its own — so
--- without this arm a `test`/`prop`/function body written that way had no
--- recoverable line at all.
-firstStmtLoc : List DoStmt -> Option Loc
-firstStmtLoc stmts = findMap stmtLoc stmts
-
-stmtLoc : DoStmt -> Option Loc
-stmtLoc (DoExpr e) = firstExprLoc e
-stmtLoc (DoBind _ e) = firstExprLoc e
-stmtLoc (DoLet _ _ _ e _) = firstExprLoc e
-stmtLoc (DoAssign _ e) = firstExprLoc e
-stmtLoc (DoFieldAssign _ _ e) = firstExprLoc e
 
 externWithBodyErrors : List String -> List Decl -> List ResError
 externWithBodyErrors [] _ = []
@@ -6485,6 +6422,7 @@ stampOneModule mid answer prog =
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "patBindings" false) (mem "patBinders" false) (mem "NameRef" true) (mem "BinderId" false) (mem "Ident" true) (mem "Ns" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "mkIdent" false) (mem "variantFieldTys" false) (mem "letBindName" false) (mem "declBinderNames" false) (mem "propParamName" false) (mem "Loc" true) (mem "declNameLoc" false) (mem "orElseLoc" false) (mem "Lit" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "mapTyInDecl" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "Constraint" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "implMethodName" false) (mem "noDeclLoc" false) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLocal" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "programIsCore" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "authTermNames" false) (mem "effParamNames" false) (mem "implIfaceLoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omMapValues" false))))
+(DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "editDistance" false) (mem "minI" false) (mem "maxI" false) (mem "listLen" false) (mem "escStr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "filterList" false) (mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "splitOnChar" false) (mem "startsWith" false) (mem "sortUniqS" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false))))
@@ -6724,6 +6662,7 @@ stampOneModule mid answer prog =
 (DFunDef false "checkExpr" (PWild PWild PWild (PCon "EMethodRef" PWild)) (EListLit))
 (DFunDef false "checkExpr" (PWild PWild PWild (PCon "EDictApp" PWild)) (EListLit))
 (DFunDef false "checkExpr" (PWild PWild PWild (PCon "EVarAt" PWild PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: EVarAt is introduced by annotateProgram after resolve"))))
+(DFunDef false "checkExpr" (PWild PWild PWild (PCon "ERef" PWild PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: ERef is introduced by stampExpr after the check"))))
 (DFunDef false "checkExpr" (PWild PWild PWild (PCon "EMethodAt" PWild PWild PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: EMethodAt is introduced by typecheck elaboration after resolve"))))
 (DFunDef false "checkExpr" (PWild PWild PWild (PCon "EDictAt" PWild PWild PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: EDictAt is introduced by typecheck elaboration after resolve"))))
 (DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "EVar" (PVar "n"))) (EApp (EApp (EApp (EApp (EVar "checkVar") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "n")))
@@ -7215,48 +7154,6 @@ stampOneModule mid answer prog =
 (DFunDef false "declLoc" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declLoc") (EVar "d")))
 (DFunDef false "declLoc" ((PCon "DFunDef" PWild PWild PWild (PVar "body") PWild PWild)) (EApp (EVar "firstExprLoc") (EVar "body")))
 (DFunDef false "declLoc" (PWild) (EVar "None"))
-(DTypeSig true "firstExprLoc" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "firstExprLoc" ((PCon "ELoc" (PVar "l") PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "firstExprLoc" ((PCon "EApp" (PVar "f") (PVar "x"))) (EApp (EApp (EVar "firstLocOrExpr") (EApp (EVar "firstExprLoc") (EVar "f"))) (EVar "x")))
-(DFunDef false "firstExprLoc" ((PCon "ELam" PWild (PVar "body"))) (EApp (EVar "firstExprLoc") (EVar "body")))
-(DFunDef false "firstExprLoc" ((PCon "ELet" PWild PWild PWild (PVar "e1") (PVar "e2"))) (EApp (EApp (EVar "firstLocOrExpr") (EApp (EVar "firstExprLoc") (EVar "e1"))) (EVar "e2")))
-(DFunDef false "firstExprLoc" ((PCon "ELetGroup" (PVar "binds") (PVar "body"))) (EApp (EApp (EVar "firstLocOrExpr") (EApp (EVar "firstBindLoc") (EVar "binds"))) (EVar "body")))
-(DFunDef false "firstExprLoc" ((PCon "EMatch" (PVar "e0") PWild)) (EApp (EVar "firstExprLoc") (EVar "e0")))
-(DFunDef false "firstExprLoc" ((PCon "EIf" (PVar "c") (PVar "t") (PVar "el"))) (EApp (EVar "firstLocList") (EListLit (EVar "c") (EVar "t") (EVar "el"))))
-(DFunDef false "firstExprLoc" ((PCon "EBinOp" PWild (PVar "a") (PVar "b") PWild)) (EApp (EApp (EVar "firstLocOrExpr") (EApp (EVar "firstExprLoc") (EVar "a"))) (EVar "b")))
-(DFunDef false "firstExprLoc" ((PCon "EUnOp" PWild (PVar "a") PWild)) (EApp (EVar "firstExprLoc") (EVar "a")))
-(DFunDef false "firstExprLoc" ((PCon "EInfix" PWild (PVar "a") (PVar "b"))) (EApp (EApp (EVar "firstLocOrExpr") (EApp (EVar "firstExprLoc") (EVar "a"))) (EVar "b")))
-(DFunDef false "firstExprLoc" ((PCon "EFieldAccess" (PVar "e0") PWild PWild)) (EApp (EVar "firstExprLoc") (EVar "e0")))
-(DFunDef false "firstExprLoc" ((PCon "ETuple" (PVar "es"))) (EApp (EVar "firstLocList") (EVar "es")))
-(DFunDef false "firstExprLoc" ((PCon "EListLit" (PVar "es"))) (EApp (EVar "firstLocList") (EVar "es")))
-(DFunDef false "firstExprLoc" ((PCon "EArrayLit" (PVar "es"))) (EApp (EVar "firstLocList") (EVar "es")))
-(DFunDef false "firstExprLoc" ((PCon "EAnnot" (PVar "e0") PWild)) (EApp (EVar "firstExprLoc") (EVar "e0")))
-(DFunDef false "firstExprLoc" ((PCon "EHeadAnnot" (PVar "e0") PWild)) (EApp (EVar "firstExprLoc") (EVar "e0")))
-(DFunDef false "firstExprLoc" ((PCon "ERangeList" (PVar "lo") (PVar "hi") PWild)) (EApp (EApp (EVar "firstLocOrExpr") (EApp (EVar "firstExprLoc") (EVar "lo"))) (EVar "hi")))
-(DFunDef false "firstExprLoc" ((PCon "ERangeArray" (PVar "lo") (PVar "hi") PWild)) (EApp (EApp (EVar "firstLocOrExpr") (EApp (EVar "firstExprLoc") (EVar "lo"))) (EVar "hi")))
-(DFunDef false "firstExprLoc" ((PCon "EIndex" (PVar "e0") (PVar "i"))) (EApp (EApp (EVar "firstLocOrExpr") (EApp (EVar "firstExprLoc") (EVar "e0"))) (EVar "i")))
-(DFunDef false "firstExprLoc" ((PCon "ESlice" (PVar "e0") (PVar "lo") (PVar "hi") PWild)) (EApp (EVar "firstLocList") (EListLit (EVar "e0") (EVar "lo") (EVar "hi"))))
-(DFunDef false "firstExprLoc" ((PCon "EBlock" (PVar "stmts"))) (EApp (EVar "firstStmtLoc") (EVar "stmts")))
-(DFunDef false "firstExprLoc" ((PCon "EDo" PWild (PVar "stmts"))) (EApp (EVar "firstStmtLoc") (EVar "stmts")))
-(DFunDef false "firstExprLoc" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "firstExprLoc") (EVar "e")))
-(DFunDef false "firstExprLoc" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "ESection" PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "None"))
-(DTypeSig false "firstLocOrExpr" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc")))))
-(DFunDef false "firstLocOrExpr" ((PCon "None") (PVar "expr")) (EApp (EVar "firstExprLoc") (EVar "expr")))
-(DFunDef false "firstLocOrExpr" ((PVar "found") PWild) (EVar "found"))
-(DTypeSig false "firstLocList" (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "firstLocList" ((PVar "exprs")) (EApp (EApp (EVar "findMap") (EVar "firstExprLoc")) (EVar "exprs")))
-(DTypeSig false "firstBindLoc" (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "firstBindLoc" ((PVar "binds")) (EApp (EApp (EVar "findMap") (ELam ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EVar "firstClauseLoc") (EVar "clauses")))) (EVar "binds")))
-(DTypeSig false "firstClauseLoc" (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "firstClauseLoc" ((PVar "clauses")) (EApp (EApp (EVar "findMap") (ELam ((PCon "FunClause" PWild (PVar "body"))) (EApp (EVar "firstExprLoc") (EVar "body")))) (EVar "clauses")))
-(DTypeSig false "firstStmtLoc" (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "firstStmtLoc" ((PVar "stmts")) (EApp (EApp (EVar "findMap") (EVar "stmtLoc")) (EVar "stmts")))
-(DTypeSig false "stmtLoc" (TyFun (TyCon "DoStmt") (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "stmtLoc" ((PCon "DoExpr" (PVar "e"))) (EApp (EVar "firstExprLoc") (EVar "e")))
-(DFunDef false "stmtLoc" ((PCon "DoBind" PWild (PVar "e"))) (EApp (EVar "firstExprLoc") (EVar "e")))
-(DFunDef false "stmtLoc" ((PCon "DoLet" PWild PWild PWild (PVar "e") PWild)) (EApp (EVar "firstExprLoc") (EVar "e")))
-(DFunDef false "stmtLoc" ((PCon "DoAssign" PWild (PVar "e"))) (EApp (EVar "firstExprLoc") (EVar "e")))
-(DFunDef false "stmtLoc" ((PCon "DoFieldAssign" PWild PWild (PVar "e"))) (EApp (EVar "firstExprLoc") (EVar "e")))
 (DTypeSig false "externWithBodyErrors" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "externWithBodyErrors" ((PList) PWild) (EListLit))
 (DFunDef false "externWithBodyErrors" ((PVar "externs") (PVar "prog")) (ELetGroup ((lgb "names" (clause () (EApp (EApp (EVar "omFromNames") (EVar "externs")) (EVar "omEmpty")))) (lgb "bodyError" (clause ((PCon "DFunDef" PWild (PVar "n") PWild PWild (PVar "site") PWild)) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "names")) (EApp (EVar "Some") (EApp (EApp (EVar "ExternWithBody") (EVar "n")) (EApp (EVar "Some") (EVar "site")))) (EVar "None"))) (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "bodyError") (EVar "d"))) (clause (PWild) (EVar "None")))) (EApp (EApp (EVar "filterMap") (EVar "bodyError")) (EVar "prog"))))
@@ -8108,6 +8005,7 @@ stampOneModule mid answer prog =
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "patBindings" false) (mem "patBinders" false) (mem "NameRef" true) (mem "BinderId" false) (mem "Ident" true) (mem "Ns" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "mkIdent" false) (mem "variantFieldTys" false) (mem "letBindName" false) (mem "declBinderNames" false) (mem "propParamName" false) (mem "Loc" true) (mem "declNameLoc" false) (mem "orElseLoc" false) (mem "Lit" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "mapTyInDecl" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "Constraint" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "implMethodName" false) (mem "noDeclLoc" false) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLocal" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "programIsCore" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "authTermNames" false) (mem "effParamNames" false) (mem "implIfaceLoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omMapValues" false))))
+(DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "editDistance" false) (mem "minI" false) (mem "maxI" false) (mem "listLen" false) (mem "escStr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "filterList" false) (mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "splitOnChar" false) (mem "startsWith" false) (mem "sortUniqS" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false))))
@@ -8347,6 +8245,7 @@ stampOneModule mid answer prog =
 (DFunDef false "checkExpr" (PWild PWild PWild (PCon "EMethodRef" PWild)) (EListLit))
 (DFunDef false "checkExpr" (PWild PWild PWild (PCon "EDictApp" PWild)) (EListLit))
 (DFunDef false "checkExpr" (PWild PWild PWild (PCon "EVarAt" PWild PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: EVarAt is introduced by annotateProgram after resolve"))))
+(DFunDef false "checkExpr" (PWild PWild PWild (PCon "ERef" PWild PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: ERef is introduced by stampExpr after the check"))))
 (DFunDef false "checkExpr" (PWild PWild PWild (PCon "EMethodAt" PWild PWild PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: EMethodAt is introduced by typecheck elaboration after resolve"))))
 (DFunDef false "checkExpr" (PWild PWild PWild (PCon "EDictAt" PWild PWild PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: EDictAt is introduced by typecheck elaboration after resolve"))))
 (DFunDef false "checkExpr" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "EVar" (PVar "n"))) (EApp (EApp (EApp (EApp (EVar "checkVar") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "n")))
@@ -8838,48 +8737,6 @@ stampOneModule mid answer prog =
 (DFunDef false "declLoc" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declLoc") (EVar "d")))
 (DFunDef false "declLoc" ((PCon "DFunDef" PWild PWild PWild (PVar "body") PWild PWild)) (EApp (EVar "firstExprLoc") (EVar "body")))
 (DFunDef false "declLoc" (PWild) (EVar "None"))
-(DTypeSig true "firstExprLoc" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "firstExprLoc" ((PCon "ELoc" (PVar "l") PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "firstExprLoc" ((PCon "EApp" (PVar "f") (PVar "x"))) (EApp (EApp (EVar "firstLocOrExpr") (EApp (EVar "firstExprLoc") (EVar "f"))) (EVar "x")))
-(DFunDef false "firstExprLoc" ((PCon "ELam" PWild (PVar "body"))) (EApp (EVar "firstExprLoc") (EVar "body")))
-(DFunDef false "firstExprLoc" ((PCon "ELet" PWild PWild PWild (PVar "e1") (PVar "e2"))) (EApp (EApp (EVar "firstLocOrExpr") (EApp (EVar "firstExprLoc") (EVar "e1"))) (EVar "e2")))
-(DFunDef false "firstExprLoc" ((PCon "ELetGroup" (PVar "binds") (PVar "body"))) (EApp (EApp (EVar "firstLocOrExpr") (EApp (EVar "firstBindLoc") (EVar "binds"))) (EVar "body")))
-(DFunDef false "firstExprLoc" ((PCon "EMatch" (PVar "e0") PWild)) (EApp (EVar "firstExprLoc") (EVar "e0")))
-(DFunDef false "firstExprLoc" ((PCon "EIf" (PVar "c") (PVar "t") (PVar "el"))) (EApp (EVar "firstLocList") (EListLit (EVar "c") (EVar "t") (EVar "el"))))
-(DFunDef false "firstExprLoc" ((PCon "EBinOp" PWild (PVar "a") (PVar "b") PWild)) (EApp (EApp (EVar "firstLocOrExpr") (EApp (EVar "firstExprLoc") (EVar "a"))) (EVar "b")))
-(DFunDef false "firstExprLoc" ((PCon "EUnOp" PWild (PVar "a") PWild)) (EApp (EVar "firstExprLoc") (EVar "a")))
-(DFunDef false "firstExprLoc" ((PCon "EInfix" PWild (PVar "a") (PVar "b"))) (EApp (EApp (EVar "firstLocOrExpr") (EApp (EVar "firstExprLoc") (EVar "a"))) (EVar "b")))
-(DFunDef false "firstExprLoc" ((PCon "EFieldAccess" (PVar "e0") PWild PWild)) (EApp (EVar "firstExprLoc") (EVar "e0")))
-(DFunDef false "firstExprLoc" ((PCon "ETuple" (PVar "es"))) (EApp (EVar "firstLocList") (EVar "es")))
-(DFunDef false "firstExprLoc" ((PCon "EListLit" (PVar "es"))) (EApp (EVar "firstLocList") (EVar "es")))
-(DFunDef false "firstExprLoc" ((PCon "EArrayLit" (PVar "es"))) (EApp (EVar "firstLocList") (EVar "es")))
-(DFunDef false "firstExprLoc" ((PCon "EAnnot" (PVar "e0") PWild)) (EApp (EVar "firstExprLoc") (EVar "e0")))
-(DFunDef false "firstExprLoc" ((PCon "EHeadAnnot" (PVar "e0") PWild)) (EApp (EVar "firstExprLoc") (EVar "e0")))
-(DFunDef false "firstExprLoc" ((PCon "ERangeList" (PVar "lo") (PVar "hi") PWild)) (EApp (EApp (EVar "firstLocOrExpr") (EApp (EVar "firstExprLoc") (EVar "lo"))) (EVar "hi")))
-(DFunDef false "firstExprLoc" ((PCon "ERangeArray" (PVar "lo") (PVar "hi") PWild)) (EApp (EApp (EVar "firstLocOrExpr") (EApp (EVar "firstExprLoc") (EVar "lo"))) (EVar "hi")))
-(DFunDef false "firstExprLoc" ((PCon "EIndex" (PVar "e0") (PVar "i"))) (EApp (EApp (EVar "firstLocOrExpr") (EApp (EVar "firstExprLoc") (EVar "e0"))) (EVar "i")))
-(DFunDef false "firstExprLoc" ((PCon "ESlice" (PVar "e0") (PVar "lo") (PVar "hi") PWild)) (EApp (EVar "firstLocList") (EListLit (EVar "e0") (EVar "lo") (EVar "hi"))))
-(DFunDef false "firstExprLoc" ((PCon "EBlock" (PVar "stmts"))) (EApp (EVar "firstStmtLoc") (EVar "stmts")))
-(DFunDef false "firstExprLoc" ((PCon "EDo" PWild (PVar "stmts"))) (EApp (EVar "firstStmtLoc") (EVar "stmts")))
-(DFunDef false "firstExprLoc" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "firstExprLoc") (EVar "e")))
-(DFunDef false "firstExprLoc" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "ESection" PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "None"))
-(DTypeSig false "firstLocOrExpr" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc")))))
-(DFunDef false "firstLocOrExpr" ((PCon "None") (PVar "expr")) (EApp (EVar "firstExprLoc") (EVar "expr")))
-(DFunDef false "firstLocOrExpr" ((PVar "found") PWild) (EVar "found"))
-(DTypeSig false "firstLocList" (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "firstLocList" ((PVar "exprs")) (EApp (EApp (EVar "findMap") (EVar "firstExprLoc")) (EVar "exprs")))
-(DTypeSig false "firstBindLoc" (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "firstBindLoc" ((PVar "binds")) (EApp (EApp (EVar "findMap") (ELam ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EVar "firstClauseLoc") (EVar "clauses")))) (EVar "binds")))
-(DTypeSig false "firstClauseLoc" (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "firstClauseLoc" ((PVar "clauses")) (EApp (EApp (EVar "findMap") (ELam ((PCon "FunClause" PWild (PVar "body"))) (EApp (EVar "firstExprLoc") (EVar "body")))) (EVar "clauses")))
-(DTypeSig false "firstStmtLoc" (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "firstStmtLoc" ((PVar "stmts")) (EApp (EApp (EVar "findMap") (EVar "stmtLoc")) (EVar "stmts")))
-(DTypeSig false "stmtLoc" (TyFun (TyCon "DoStmt") (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "stmtLoc" ((PCon "DoExpr" (PVar "e"))) (EApp (EVar "firstExprLoc") (EVar "e")))
-(DFunDef false "stmtLoc" ((PCon "DoBind" PWild (PVar "e"))) (EApp (EVar "firstExprLoc") (EVar "e")))
-(DFunDef false "stmtLoc" ((PCon "DoLet" PWild PWild PWild (PVar "e") PWild)) (EApp (EVar "firstExprLoc") (EVar "e")))
-(DFunDef false "stmtLoc" ((PCon "DoAssign" PWild (PVar "e"))) (EApp (EVar "firstExprLoc") (EVar "e")))
-(DFunDef false "stmtLoc" ((PCon "DoFieldAssign" PWild PWild (PVar "e"))) (EApp (EVar "firstExprLoc") (EVar "e")))
 (DTypeSig false "externWithBodyErrors" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "externWithBodyErrors" ((PList) PWild) (EListLit))
 (DFunDef false "externWithBodyErrors" ((PVar "externs") (PVar "prog")) (ELetGroup ((lgb "names" (clause () (EApp (EApp (EVar "omFromNames") (EVar "externs")) (EVar "omEmpty")))) (lgb "bodyError" (clause ((PCon "DFunDef" PWild (PVar "n") PWild PWild (PVar "site") PWild)) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "names")) (EApp (EVar "Some") (EApp (EApp (EVar "ExternWithBody") (EVar "n")) (EApp (EVar "Some") (EVar "site")))) (EVar "None"))) (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "bodyError") (EVar "d"))) (clause (PWild) (EVar "None")))) (EApp (EApp (EMethodRef "filterMap") (EVar "bodyError")) (EVar "prog"))))

@@ -132,7 +132,8 @@ import tools.target_parse.{parsedTarget, parseTargetResult}
 import driver.loader.{
   loadProgramFilesLocatedE, loadProgramFilesUsing, readSourceE, readVerbTarget,
   targetSearchRoots, sourceNotUtf8Message, dropPathTriple, modIdToPath,
-  findProjectRoot, projectTrust, heldTrust, stdlibOwnership, EntryTrust
+  findProjectRoot, foreignFiles, projectTrust, heldTrust, stdlibOwnership,
+  EntryTrust
 }
 import driver.front_gate.{
   GateAsk(..),
@@ -150,7 +151,8 @@ import driver.diagnostics.{
   diagIdIsSyntax, Severity(..), Severity(..), cjAllToJson, pendingStaleNotice,
   pendingEnvelopeExtras, checkJsonFileParts, emitOverrideNotes, siblingPairsOf,
   CheckJson(..), ppCheckJson, readFileSafe, diagIsError, diagIsWarn,
-  renderTripleWarnings, residualOrGeneric, mainShapeWarnings
+  joinedOrNone, readDiagSrc, renderTripleErrors, renderTripleWarnings,
+  residualOrGeneric, mainShapeWarnings
 }
 import json.{
   Json(..),
@@ -790,6 +792,7 @@ runCheckCmd argv =
                   let perfTLoad = now ()
                   emitPhase perfOn "load" (perfTLoad - perfT0) target
                   checkRoute
+                    (_ => foreignFiles target roots stdlibDir modsWithPath)
                     inputs
                     served
                     typesMode
@@ -900,7 +903,8 @@ checkChildReport _ file (Err e) =
 -- internal-extern calls unless the flag is passed every time.
 -- S-3/#164: the single-file arm analyses the loader's parsed, real-span `decls`
 -- for its one module, so the entry is not parsed a second time.
-checkRoute : DriveInputs ->
+checkRoute : (Unit -> <IO> OrdMap Unit) ->
+  DriveInputs ->
   ServedLibraries ->
   Bool ->
   Bool ->
@@ -913,7 +917,7 @@ checkRoute : DriveInputs ->
   String ->
   List (String, String, List Decl) ->
   <IO> Unit
-checkRoute inputs served typesMode allowInternal trusted classes roots rsrc csrc tsrc target modsWithPath =
+checkRoute foreignOf inputs served typesMode allowInternal trusted classes roots rsrc csrc tsrc target modsWithPath =
   -- One desugar per module for the whole check: resolve, the drive and the entry
   -- exhaust read these same trees.
   let program = match modsWithPath
@@ -932,10 +936,11 @@ checkRoute inputs served typesMode allowInternal trusted classes roots rsrc csrc
     fiProgram = program,
   }
   match program
-    FrontFile (_, _, decls) =>
+    FrontFile (_, _, decls) | FrontNamedFile _ (_, _, decls) =>
       checkFileReport typesMode rsrc csrc tsrc target decls front
     FrontGraph mods modPairs =>
       checkProjectReport
+        foreignOf
         rsrc
         csrc
         tsrc
@@ -1006,7 +1011,8 @@ checkFileReport typesMode rsrc csrc tsrc target decls front =
 -- (errors→stderr).  #41: each module's resolve errors are attributed to its OWN
 -- file, not a single `target` fallback that mislabels every imported-module
 -- error as the entry file.
-checkProjectReport : String ->
+checkProjectReport : (Unit -> <IO> OrdMap Unit) ->
+  String ->
   String ->
   String ->
   String ->
@@ -1015,10 +1021,10 @@ checkProjectReport : String ->
   List (String, List Decl) ->
   FrontOutput CheckDump ->
   <IO> Unit
-checkProjectReport rsrc csrc tsrc target _sibling mods _modPairs front =
+checkProjectReport foreignOf rsrc csrc tsrc target _sibling mods _modPairs front =
   match front.foDriven
     None => dieMsg (ppDiagBuckets front.foDiags)
-    Some dump => match locatedProjectDiags front.foDiags
+    Some dump => match locatedProjectDiags foreignOf front.foDiags
       -- BUGFIX (imported-module diagnostics): when there ARE type errors, render
       -- the accumulated per-module diagnostics LOCATED (`file:L:C: msg` + caret),
       -- across ALL modules — reusing the exact analyzeProject surface `--json`
@@ -1031,26 +1037,15 @@ checkProjectReport rsrc csrc tsrc target _sibling mods _modPairs front =
         ePutStrLn errText
         stageExit 1
       (None, projWarns, hiddenCount) =>
-        -- The schemes go to stdout and every warning to stderr, located, as
-        -- the single-file arm does: the entry's own warnings from its
-        -- diagnostics (guard coverage included), and an imported module's
-        -- coherence warning against that module's file.
+        -- The schemes go to stdout and every warning to stderr, located in its
+        -- own module's file, as the single-file arm does.
         let report =
           stripWarningLines (checkModulesReport front.foReport.trDiagnostics)
         checkTargetGate rsrc csrc tsrc target dump.cdDrive
         putStrLn report
         putStrLn (checkOkLine target report)
-        let entryWarns = match last front.foDiags
-          Some (_, ds) => filter diagIsWarn ds
-          None => []
-        emitLocatedWarnings tsrc target entryWarns
-        emitWarningLines
-          (flatMap renderTripleWarnings (importedTriples projWarns))
-        -- #1719: a non-entry module can carry OTHER warnings (chiefly
-        -- non-exhaustive-match) that the line above does not surface — human
-        -- `check` would otherwise drop these with no trace, reading as a clean
-        -- bill of health.  Say so instead of staying silent; `--json` already
-        -- reports them per-file.
+        emitWarningLines (flatMap renderTripleWarnings projWarns)
+        -- A clean-looking report must not stand for warnings it left out.
         emitHiddenDiagNote hiddenCount
         -- The main-shape warning reads the entry module's raw decls alone, so its
         -- first three (ignored) parameters are passed empty.
@@ -1496,12 +1491,8 @@ emitLocatedWarnings _ _ [] = ()
 emitLocatedWarnings src file ws =
   ePutStrLn (joinNl (map (ppDiagCliLines (srcLinesArr src) file) ws))
 
--- #1719: human `check` on a multi-module project surfaces the entry module's
--- own warnings in full and every module's coherence warning (see the calls
--- above), but — for the measured perf/noise reasons `isCoherenceWarn` documents
--- — does not render a non-entry module's OTHER warnings (chiefly
--- non-exhaustive-match).  Rather than let that read as a clean bill of health,
--- name the count and point at `--json`, which already reports them per-file.
+-- The warnings of a library's modules `check` leaves out are counted, so its report
+-- does not read as a clean bill of health; `--json` reports them per file.
 emitHiddenDiagNote : Int -> <IO> Unit
 emitHiddenDiagNote 0 = ()
 emitHiddenDiagNote 1 =
@@ -1510,13 +1501,6 @@ emitHiddenDiagNote 1 =
 emitHiddenDiagNote n =
   ePutStrLn
     "\{intToString n} further diagnostics in imported modules; rerun with --json to see them"
-
--- Every triple but the entry's, which the loader puts last.
-importedTriples : List (String, String, List Diag) ->
-  List (String, String, List Diag)
-importedTriples [] = []
-importedTriples [_] = []
-importedTriples (t :: rest) = t :: importedTriples rest
 
 -- #1348: writing REQUIRES `--write`. The bare form would otherwise default to
 -- FmtWrite (silent in-place rewrite, no output, exit 0 whether or not
@@ -2928,9 +2912,10 @@ analyzeLoaded prelude target roots stdlibDir fn modsWithPath =
     None => Err (ppDiagBuckets front.foDiags)
     Some analysis =>
       let residual = analysis.eaElab.erResidual
-      match locatedProjectDiags front.foDiags
-        (Some errText, _, _) => Err errText
-        (None, _, _) =>
+      let errors = flatMap renderTripleErrors (map readDiagSrc front.foDiags)
+      match joinedOrNone errors
+        Some errText => Err errText
+        None =>
           if isNone
             front.foReport.trChecked then match front.foReport.trResidual
             missing@(_ :: _) if all

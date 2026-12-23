@@ -47,7 +47,7 @@ import frontend.desugar.{desugarIn}
 import driver.loader.{
   loadProgramFilesUsing, stdinEntry, readStdinProgram, stdinReadOverride,
   targetEntryRoots, dropPathTriple, modIdToPath, projectTrust, heldTrust,
-  heldEntryTrust, stdlibOwnership, scratchOwnership, LoadedDecls,
+  foreignFiles, heldEntryTrust, stdlibOwnership, scratchOwnership, LoadedDecls,
   loadedSourceOf, loadedSourceDigest, readSourceE
 }
 import driver.front_gate.{cliStdlibExports, ppParseError}
@@ -76,15 +76,14 @@ runHelpText = stringConcat [
   "  medaka run [--json] [--allow-internal] [--release] [--engine eval|vm] [--policy <file>] <file.mdk | -> [args...]\n",
   "\n",
   "  --json            emit the Diag JSON envelope on stderr instead of human\n",
-  "                    text, for a runtime panic, a static (resolve/type) error\n",
-  "                    in the program, or a warning in a SINGLE-FILE program. A\n",
-  "                    clean run emits no envelope at all; a multi-module\n",
-  "                    program's warnings are not reported by `run` (issue\n",
-  "                    #2818) — use `medaka check --json` for those. KNOWN GAP:\n",
-  "                    a usage error (bad flag, missing file) or a load/parse\n",
-  "                    failure (bad import, malformed source) still prints human\n",
-  "                    text on stderr and exits 1 with no envelope, so a\n",
-  "                    consumer must handle both.\n",
+  "                    text, for a runtime panic, or a static (resolve/type) error\n",
+  "                    or a warning in the program. A clean run emits no\n",
+  "                    envelope at all, and the warnings of a library the\n",
+  "                    program imports are left to `medaka check --json`.\n",
+  "                    KNOWN GAP: a usage error (bad flag, missing file) or a\n",
+  "                    load/parse failure (bad import, malformed source) still\n",
+  "                    prints human text on stderr and exits 1 with no envelope,\n",
+  "                    so a consumer must handle both.\n",
   "  --engine <name>   vm (default) or eval (tree-walking interpreter)\n",
   "  --policy <file>   hold the run to the policy in <file>: a TOML file whose\n",
   "                    [agent.capabilities] table has one key per effect label\n",
@@ -592,7 +591,7 @@ prepareInvocation invocation sourcesMatch argv =
                 fiCoreSrc = csrc,
                 fiPolicy =
                   if drove == ServeStdlib then
-                    PlainRunLibraries seeded
+                    CheckServedLibraries seeded
                   else
                     NeverDriveRejected,
                 fiProgram = program,
@@ -642,8 +641,7 @@ prepareInvocation invocation sourcesMatch argv =
                     perfOn
                     target
                     (PerfMarks perfT0 perfTCheck allocCheck opCheck))
-          -- A single file reports every warning. An import graph keeps the
-          -- project warning policy and reports paths relative to the root.
+          -- An import graph reports paths relative to the root.
           match mods
             [_] =>
               let tsrc = if isStdin then stdinText else readFileSafe target
@@ -684,7 +682,9 @@ prepareInvocation invocation sourcesMatch argv =
                 False => rejected (ppDiagBuckets front.foDiags)
               Some analysis =>
                 let residual = analysis.eaElab.erResidual
-                match locatedProjectDiags front.foDiags
+                let foreignOf =
+                  _ => foreignFiles target roots stdlibDir modsWithPath
+                match locatedProjectDiags foreignOf front.foDiags
                   (Some errText, _, _) => match jsonMode
                     True =>
                       let jsonTriples =
