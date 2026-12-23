@@ -1,5 +1,6 @@
 -- compiler/tools/test_doctests.mdk — the doctest phase: the engine each batch of
--- examples runs on, and the interpreter's rendering of each example's result.
+-- examples runs on, and how the interpreter's child (`tools/test_worker.mdk`)
+-- renders an example.
 --
 -- Extraction, the synthesized bindings and the judging belong to
 -- `tools/doctest.mdk` and are shared by every engine.
@@ -14,8 +15,8 @@ import eval.eval.{
   testCapableExterns, lookupBinding, force, applyValue, ppValue
 }
 import tools.doctest.{
-  Example, RunResult(..), Engine, DoctestBatch, buildSynthDecls,
-  buildDetailsFrom, exampleLabel, exampleLine, synthBinderName
+  Example, RunResult(..), Engine, DoctestBatch, buildSynthDecls, exampleLabel,
+  exampleLine, synthBinderName
 }
 import tools.native_doctest.{runNativeDoctests}
 import tools.native_probe.{NativeArmResults(..), armResultsFor}
@@ -33,31 +34,26 @@ import tools.test_trees.{
 -- with core folded into that unit, so cross-unit constructor mangling sees a
 -- different program than the pair form's shape does.
 --
--- `DtSingle` carries the INPUTS, not a tree: the single-file elaboration must
--- not happen for a module that declares no doctests, and `runChosen` is the
--- first point that knows there are examples to run.  The program is the
--- examples' resolve of the tree it elaborates, when `singleExamplesResolved`
+-- `DtSingle` carries the INPUTS, not a tree: `exampleEnv` elaborates them.  The
+-- program is the examples' resolve of the tree it elaborates, when `singleExamplesResolved`
 -- handed it on.
 public export data DoctestTrees =
   | DtPair (Result String ProgramTrees)
   | DtSingle TestPrelude TestTarget (Option ResolvedProgram)
 
--- The one call site that picks a doctest engine. `EngInterp` runs
--- `runChosen` (the interpreter); `EngNative` compiles the
--- module to a real native binary via `tools.native_doctest` and runs
--- that, and `EngWasm` builds the same probe for `wasmgc/node`.  All three judge
--- through the same `buildDetailsFrom` seam (one inside `runChosen`, the others
--- inside `runNativeDoctests` itself) — extraction, synth generation, and
--- judging are never duplicated here, only the execution engine differs.
+-- The one call site that picks a doctest engine.  [interpreted] runs a batch in
+-- the interpreter's child process (`test_worker.interpretedDoctests`); a
+-- compiled engine runs a probe of the module (`tools.native_doctest`).  All of
+-- them judge through `tools/doctest.mdk`, so only the execution differs.
 export
 runChosenOn : Engine ->
   TestTarget ->
-  DoctestTrees ->
+  (DoctestBatch -> <IO> RunResult) ->
   Option NativeArmResults ->
   DoctestBatch ->
   <IO> RunResult
-runChosenOn engine target trees merged batch = match probeBackendOf engine
-  None => runChosen trees batch
+runChosenOn engine target interpreted merged batch = match probeBackendOf engine
+  None => interpreted batch
   Some backend => compiledDoctests engine backend target merged batch
 
 -- A compiled engine's doctests: the merged probe's result when that engine
@@ -74,9 +70,16 @@ compiledDoctests engine backend target merged batch =
     None =>
       runNativeDoctests backend target.path target.source target.decls batch
 
--- The interpreter arm.  `DtPair` is the one elaboration the whole invocation
--- shares; `DtSingle` elaborates HERE — this is the first point that knows the
--- module has examples worth a tree.
+-- What the interpreter evaluates examples in: the root environment of the
+-- elaborated module, and the message of each example the typechecker refused, by
+-- its line (`exampleDiagLines`).
+public export data ExampleEnv = ExampleEnv {
+  bindings : List (String, Value <IO>),
+  refused : OrdMap String,
+}
+
+-- The environment of [trees], whose examples' synth bindings are those of
+-- [batch]; an error when the graph has no trees.
 --
 -- The prelude-only shape keeps the whole prelude (a user name shadows core only
 -- for user code; core resolves against core), appends the synth decls,
@@ -87,21 +90,20 @@ compiledDoctests engine backend target merged batch =
 -- the shape `evalOneRootEnvFacts` consumes (`elaborateOne`'s), keeping the module's
 -- diagnostics for the examples, and its root frame carries the examples' synth
 -- bindings the same way the pair arm's does.
-runChosen : DoctestTrees -> DoctestBatch -> <IO> RunResult
-runChosen (DtPair (Err e)) batch = buildDetailsFrom (Err e) batch
-runChosen (DtPair (Ok trees)) batch =
-  -- The root's full env (locals, imports, globals); an example's synth binding
-  -- is in its local cells, first in this flattened list.
-  let rendered =
-    let env =
-      evalModulesRootEnvFacts
-        trees.facts
-        (testCapableExterns ())
-        trees.core
-        trees.modules
-    renderExamples env injectedExampleDiags.value batch
-  buildDetailsFrom (Ok rendered) batch
-runChosen (DtSingle prelude target examplesProgram) batch =
+export
+exampleEnv : DoctestTrees -> DoctestBatch -> <IO> Result String ExampleEnv
+exampleEnv (DtPair (Err e)) _ = Err e
+-- The root's full env (locals, imports, globals); an example's synth binding
+-- is in its local cells, first in this flattened list.
+exampleEnv (DtPair (Ok trees)) _ =
+  let env =
+    evalModulesRootEnvFacts
+      trees.facts
+      (testCapableExterns ())
+      trees.core
+      trees.modules
+  Ok ExampleEnv { bindings = env, refused = injectedExampleDiags.value }
+exampleEnv (DtSingle prelude target examplesProgram) batch =
   let allUser = target.decls ++ buildSynthDecls batch.bindings
   let isCore = programIsCore target.decls
   let livePrelude = livePreludeOf prelude.coreDecls target.decls
@@ -122,46 +124,22 @@ runChosen (DtSingle prelude target examplesProgram) batch =
   let modulesE = elab.erModules
   let perModule = elab.erPerModule
   let facts = factsOfElab elab
-  let rendered =
-    let env =
-      if isCore then
-        evalOneRootEnvFacts facts (testCapableExterns ()) [] (
-          "__main__",
-          coreE ++ flatMap snd modulesE,
-        )
-      else
-        evalOneRootEnvFacts facts (testCapableExterns ()) coreE (
-          "__main__",
-          flatMap snd modulesE,
-        )
-    renderExamples env (exampleDiagLines perModule) batch
-  buildDetailsFrom (Ok rendered) batch
+  let env =
+    if isCore then
+      evalOneRootEnvFacts facts (testCapableExterns ()) [] (
+        "__main__",
+        coreE ++ flatMap snd modulesE,
+      )
+    else
+      evalOneRootEnvFacts facts (testCapableExterns ()) coreE (
+        "__main__",
+        flatMap snd modulesE,
+      )
+  Ok ExampleEnv { bindings = env, refused = exampleDiagLines perModule }
 
--- The interpreter's adapter onto `buildDetailsFrom` (`tools/doctest.mdk`), which
--- wants one rendered actual per example, or one whole-file error, not a raw
--- interpreter env.  For each example i this looks up its synthesized unit
--- function, `synthBinderName i`, in the post-run env, applies it to `()`, and
--- renders the result.
-renderExamples : List (String, Value e) ->
-  OrdMap String ->
-  DoctestBatch ->
-  <e> List (Result String String)
-renderExamples env diags batch =
-  renderExamplesGo env diags batch.bindings 0 batch.examples
-
-renderExamplesGo : List (String, Value e) ->
-  OrdMap String ->
-  List (Result String (List Decl)) ->
-  Int ->
-  List Example ->
-  <e> List (Result String String)
-renderExamplesGo env diags srs0 i0 exs0 = go srs0 i0 exs0
-  where
-    go _ _ [] = []
-    go [] _ (_ :: _) = []
-    go (sr :: srRest) i (ex :: rest) =
-      renderOneExample env diags sr i ex :: go srRest (i + 1) rest
-
+-- What example [i] renders as in [env]: its synthesized unit function,
+-- `synthBinderName i`, applied to `()`.
+--
 -- An example whose synth result is `Err` (it did not parse, or resolve rejected
 -- it) has no binding of its own, so it is never looked up.  Its verdict is that
 -- error.
@@ -170,19 +148,19 @@ renderExamplesGo env diags srs0 i0 exs0 = go srs0 i0 exs0
 -- own decl was dropped, or the file errored before reaching it) — reported the
 -- same way the interpreter always has: "could not evaluate: <expr>".
 --
--- An example the typechecker reported an error on ([diags], `exampleDiagLines`) is
--- that error, never forced: its binding may carry an unrouted dictionary.
-renderOneExample : List (String, Value e) ->
-  OrdMap String ->
+-- An example the typechecker reported an error on is that error, never forced:
+-- its binding may carry an unrouted dictionary.
+export
+renderOneExample : ExampleEnv ->
   Result String (List Decl) ->
   Int ->
   Example ->
-  <e> Result String String
-renderOneExample _ _ (Err synthMsg) _ _ = Err synthMsg
-renderOneExample env diags (Ok _) i ex =
-  match omLookup (intToString (exampleLine ex)) diags
+  <IO> Result String String
+renderOneExample _ (Err synthMsg) _ _ = Err synthMsg
+renderOneExample env (Ok _) i ex =
+  match omLookup (intToString (exampleLine ex)) env.refused
     Some msg => Err "could not evaluate: \{exampleLabel ex}: \{msg}"
-    None => match lookupBinding (synthBinderName i) env
+    None => match lookupBinding (synthBinderName i) env.bindings
       None => Err ("could not evaluate: " ++ exampleLabel ex)
       Some v => Ok (ppValue (force (applyValue (force v) VUnit)))
 
@@ -192,12 +170,12 @@ renderOneExample env diags (Ok _) i ex =
 export
 doctestReport : TestOptions ->
   TestTarget ->
-  DoctestTrees ->
+  (DoctestBatch -> <IO> RunResult) ->
   Option NativeArmResults ->
   DoctestBatch ->
   <IO> List (Engine, RunResult)
-doctestReport options target trees merged batch = map resultOf options.engines
+doctestReport options target interpreted merged batch = map resultOf options.engines
   where
     resultOf engine = match batch.examples
       [] => (engine, RunResult 0 0 0 0 [])
-      _ => (engine, runChosenOn engine target trees merged batch)
+      _ => (engine, runChosenOn engine target interpreted merged batch)

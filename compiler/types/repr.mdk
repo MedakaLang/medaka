@@ -476,10 +476,14 @@ sharesSpelling a b =
 -- single-file entry: `"__user__"` is a synthetic id, not a name the user wrote.
 export
 qualifiedIfaceLabel : IfaceRef -> String
-qualifiedIfaceLabel ir = match ir.irOrigin
-  OriginModule "__user__" => ir.irName
-  OriginModule m => "\{m}.\{ir.irName}"
-  _ => ir.irName
+qualifiedIfaceLabel ir = qualifiedLabel ir.irOrigin ir.irName
+
+-- [name], declared at [origin], qualified as `qualifiedIfaceLabel` says.
+export
+qualifiedLabel : TyConOrigin -> String -> String
+qualifiedLabel (OriginModule "__user__") name = name
+qualifiedLabel (OriginModule m) name = "\{m}.\{name}"
+qualifiedLabel _ name = name
 
 export
 ppMono : Mono -> String

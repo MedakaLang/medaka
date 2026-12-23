@@ -1203,8 +1203,8 @@ myapp = "./inner"
                 ]
                 "app/bykey.mdk"
                 [
-                  "\{dir}/app/medaka.toml:5: dependency `myapp` is the package `\{name}` (\{dir}/app/./inner), and a dependency is declared under its package's own name, which `\{name}` cannot be: ",
-                  "Rename the package in \{dir}/app/./inner/medaka.toml, then declare it under its new name.",
+                  "\{dir}/app/medaka.toml:5: dependency `myapp` is the package `\{name}` (\{dir}/app/inner), and a dependency is declared under its package's own name, which `\{name}` cannot be: ",
+                  "Rename the package in \{dir}/app/inner/medaka.toml, then declare it under its new name.",
                 ],
             ]))))
       [
@@ -1262,7 +1262,7 @@ myapp = "./inner"
         ]
         "app/bykey.mdk"
         [
-          "\{dir}/app/medaka.toml:5: dependency `myapp` is the package `app` (\{dir}/app/./inner), and a dependency is declared under its package's own name. Write `app = \"./inner\"`, then import it as `app.<module>`.",
+          "\{dir}/app/medaka.toml:5: dependency `myapp` is the package `app` (\{dir}/app/inner), and a dependency is declared under its package's own name. Write `app = \"./inner\"`, then import it as `app.<module>`.",
         ],
     ]))
 
@@ -1364,7 +1364,7 @@ fooPkg = "./foo"
             ]
             "app/main.mdk"
             [
-              "\{dir}/app/../d/medaka.toml:5: dependency `fooPkg` is the package `foo` (\{dir}/app/../d/./foo), and a dependency is declared under its package's own name, which `foo` cannot be: `foo` is also the name of the directory `\{dir}/app/foo`, so `import foo.x` could mean either. Rename the package in \{dir}/app/../d/./foo/medaka.toml, then declare it under its new name.",
+              "\{dir}/app/../d/medaka.toml:5: dependency `fooPkg` is the package `foo` (\{dir}/app/../d/foo), and a dependency is declared under its package's own name, which `foo` cannot be: `foo` is also the name of the directory `\{dir}/app/foo`, so `import foo.x` could mean either. Rename the package in \{dir}/app/../d/foo/medaka.toml, then declare it under its new name.",
             ],
         ]))
 
@@ -1451,7 +1451,7 @@ fooPkg = "./sub/foo"
             ]
             "app/main.mdk"
             [
-              "\{dir}/app/medaka.toml:6: dependency `fooPkg` is the package `foo` (\{dir}/app/./sub/foo), and a dependency is declared under its package's own name, which `foo` cannot be: `foo` is a key this manifest declares already (line 5, for \{dir}/app/../other). Rename the package in \{dir}/app/./sub/foo/medaka.toml, or the one in \{dir}/app/../other/medaka.toml, then declare it under its new name.",
+              "\{dir}/app/medaka.toml:6: dependency `fooPkg` is the package `foo` (\{dir}/app/sub/foo), and a dependency is declared under its package's own name, which `foo` cannot be: `foo` is a key this manifest declares already (line 5, for \{dir}/app/../other). Rename the package in \{dir}/app/sub/foo/medaka.toml, or the one in \{dir}/app/../other/medaka.toml, then declare it under its new name.",
             ],
         ]))
 
@@ -1561,7 +1561,7 @@ fooPkg = "./sub/foo"
             ]
             "app/main.mdk"
             [
-              "\{dir}/app/../d/medaka.toml:6: dependency `fooPkg` is the package `foo` (\{dir}/app/../d/./sub/foo), and a dependency is declared under its package's own name, which `foo` cannot be: `foo` is a key this manifest declares already (line 5, for \{dir}/app/../d/./other). Rename the package in \{dir}/app/../d/./sub/foo/medaka.toml, or the one in \{dir}/app/../d/./other/medaka.toml, then declare it under its new name.",
+              "\{dir}/app/../d/medaka.toml:6: dependency `fooPkg` is the package `foo` (\{dir}/app/../d/sub/foo), and a dependency is declared under its package's own name, which `foo` cannot be: `foo` is a key this manifest declares already (line 5, for \{dir}/app/../d/other). Rename the package in \{dir}/app/../d/sub/foo/medaka.toml, or the one in \{dir}/app/../d/other/medaka.toml, then declare it under its new name.",
             ],
         ]))
 
@@ -1688,13 +1688,13 @@ name = "inner"
         ])
       (_ =>
         let entry = "\{dir}/app/main.mdk"
-        let importer = "\{dir}/app/./vendor/d/api.mdk"
+        let importer = "\{dir}/app/vendor/d/api.mdk"
         expectAll [
           rejectedWith
             []
             importer
             entry
-            "import `inner.y` in \{importer}: \{dir}/app/./vendor/d/inner/y.mdk belongs to package `inner` (\{dir}/app/./vendor/d/inner), not to `d`. Add `inner = \"./inner\"` under `[dependencies]` in \{dir}/app/./vendor/d/medaka.toml.",
+            "import `inner.y` in \{importer}: \{dir}/app/vendor/d/inner/y.mdk belongs to package `inner` (\{dir}/app/vendor/d/inner), not to `d`. Add `inner = \"./inner\"` under `[dependencies]` in \{dir}/app/vendor/d/medaka.toml.",
           appliedRuns
             dir
             [
@@ -1775,13 +1775,13 @@ name = "b"
         ])
       (_ =>
         let entry = "\{dir}/app/main.mdk"
-        let importer = "\{dir}/app/./vendor/d/api.mdk"
+        let importer = "\{dir}/app/vendor/d/api.mdk"
         expectAll [
           rejectedWith
             []
             importer
             entry
-            "import `b.y` in \{importer}: `b` is a dependency of `app` (declared at \{dir}/app/medaka.toml:6); `d` does not declare it. Add `b = \"../b\"` under `[dependencies]` in \{dir}/app/./vendor/d/medaka.toml.",
+            "import `b.y` in \{importer}: `b` is a dependency of `app` (declared at \{dir}/app/medaka.toml:6); `d` does not declare it. Add `b = \"../b\"` under `[dependencies]` in \{dir}/app/vendor/d/medaka.toml.",
           appliedRuns
             dir
             [
@@ -2037,7 +2037,7 @@ mine = "./inner"
             ]
             "app/main.mdk"
             [
-              "\{dir}/app/../d/medaka.toml:6: dependency `mine` is the package `g` (\{dir}/app/../d/./inner), and a dependency is declared under its package's own name, and line 5 declares that directory as `g` already. Remove this line.",
+              "\{dir}/app/../d/medaka.toml:6: dependency `mine` is the package `g` (\{dir}/app/../d/inner), and a dependency is declared under its package's own name, and line 5 declares that directory as `g` already. Remove this line.",
             ],
         ]))
 
@@ -8283,7 +8283,7 @@ name = "utils"
 """
     needs (keyCopy dir commit "util = \"./util\"" named) (app => expectAll [
       checkSaying env app [
-        "\{entry}/medaka.toml:5: dependency `util` is the package `utils` (\{entry}/./util), and a dependency is declared under its package's own name. \{keyCopyAsks}that holds `utils = \"./util\"`.",
+        "\{entry}/medaka.toml:5: dependency `util` is the package `utils` (\{entry}/util), and a dependency is declared under its package's own name. \{keyCopyAsks}that holds `utils = \"./util\"`.",
       ],
       checkLacks env app ["Write `utils", "Create "],
       labelFail
@@ -8298,7 +8298,7 @@ test "key rule: a directory with no manifest in a fetched copy asks for another 
     let entry = "\{dir}/cache/pkg/json5/\{commit}"
     needs (keyCopy dir commit "util = \"./util\"" None) (app => expectAll [
       checkSaying env app [
-        "\{entry}/medaka.toml:5: dependency `util` (\{entry}/./util) has no medaka.toml, and a dependency is a package: a directory whose medaka.toml names it. \{keyCopyAsks}in which \{entry}/./util is a package whose medaka.toml has `[package]` and `name = \"util\"`.",
+        "\{entry}/medaka.toml:5: dependency `util` (\{entry}/util) has no medaka.toml, and a dependency is a package: a directory whose medaka.toml names it. \{keyCopyAsks}in which \{entry}/util is a package whose medaka.toml has `[package]` and `name = \"util\"`.",
       ],
       checkLacks env app ["Create ", "Add `name"],
       labelFail
@@ -8709,7 +8709,7 @@ test "key rule: a name that shadows something, in a line of a fetched copy, asks
 name = "list"
 """)) (app => expectAll [
       checkSaying env app [
-        "\{entry}/medaka.toml:5: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here. \{keyCopyAsks}in which the package at \{entry}/./util has another name, declared under that name.",
+        "\{entry}/medaka.toml:5: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here. \{keyCopyAsks}in which the package at \{entry}/util has another name, declared under that name.",
       ],
       checkLacks env app ["rename the package in", "util/medaka.toml and"],
       labelFail

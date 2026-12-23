@@ -1,8 +1,9 @@
 # META
-source_lines=599
+source_lines=601
 stages=DESUGAR,MARK
 # SOURCE
 import array
+import list.{head}
 import frontend.ast.{
   DeriveRef(..),
   Ty(..),
@@ -253,6 +254,7 @@ innerDeclOf d = d
 declChildNameIdxs : Array Token -> (Decl, Int, Int) -> List (Option Int)
 declChildNameIdxs toks (d, s, e) = match innerDeclOf d
   DData { dataCtors = variants } => dataChildIdxs toks s e variants
+  DNewtype { ... } => [head (variantBoundaryIdxs toks s e)]
   DInterface { ... } => methodNameIdxs toks s e
   DImpl { ... } => methodNameIdxs toks s e
   DLetGroup _ _ => [declNameTokIdx toks d s]
@@ -603,6 +605,7 @@ positionsFromSpans lineStarts toks offs spans =
     (allChainLines toks lines spans)
 # DESUGAR
 (DUse false (UseName ("array")))
+(DUse false (UseGroup ("list") ((mem "head" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "DeriveRef" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "Loc" true) (mem "UseMember" true) (mem "UsePath" true) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "ExternBind" true) (mem "Attr" true) (mem "Route" true))))
 (DUse false (UseGroup ("frontend" "lex_token") ((mem "Token" true) (mem "isCommaTok" false) (mem "isNoiseTok" false) (mem "isDedentTok" false) (mem "isEqualTok" false) (mem "isIndentTok" false) (mem "isNewlineTok" false) (mem "isPipeTok" false) (mem "isRequiresTok" false) (mem "isWhereTok" false) (mem "isLayoutTok" false) (mem "isOpenDelim" false) (mem "isCloseDelim" false) (mem "isTStringTok" false) (mem "isTUpperTok" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "lineStartIndex" false) (mem "offsetToLineColFast" false))))
@@ -682,7 +685,7 @@ positionsFromSpans lineStarts toks offs spans =
 (DFunDef false "innerDeclOf" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "innerDeclOf") (EVar "d")))
 (DFunDef false "innerDeclOf" ((PVar "d")) (EVar "d"))
 (DTypeSig false "declChildNameIdxs" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyTuple (TyCon "Decl") (TyCon "Int") (TyCon "Int")) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Int"))))))
-(DFunDef false "declChildNameIdxs" ((PVar "toks") (PTuple (PVar "d") (PVar "s") (PVar "e"))) (EMatch (EApp (EVar "innerDeclOf") (EVar "d")) (arm (PRec "DData" ((rf "dataCtors" (PVar "variants"))) false) () (EApp (EApp (EApp (EApp (EVar "dataChildIdxs") (EVar "toks")) (EVar "s")) (EVar "e")) (EVar "variants"))) (arm (PRec "DInterface" () true) () (EApp (EApp (EApp (EVar "methodNameIdxs") (EVar "toks")) (EVar "s")) (EVar "e"))) (arm (PRec "DImpl" () true) () (EApp (EApp (EApp (EVar "methodNameIdxs") (EVar "toks")) (EVar "s")) (EVar "e"))) (arm (PCon "DLetGroup" PWild PWild) () (EListLit (EApp (EApp (EApp (EVar "declNameTokIdx") (EVar "toks")) (EVar "d")) (EVar "s")))) (arm PWild () (EListLit))))
+(DFunDef false "declChildNameIdxs" ((PVar "toks") (PTuple (PVar "d") (PVar "s") (PVar "e"))) (EMatch (EApp (EVar "innerDeclOf") (EVar "d")) (arm (PRec "DData" ((rf "dataCtors" (PVar "variants"))) false) () (EApp (EApp (EApp (EApp (EVar "dataChildIdxs") (EVar "toks")) (EVar "s")) (EVar "e")) (EVar "variants"))) (arm (PRec "DNewtype" () true) () (EListLit (EApp (EVar "head") (EApp (EApp (EApp (EVar "variantBoundaryIdxs") (EVar "toks")) (EVar "s")) (EVar "e"))))) (arm (PRec "DInterface" () true) () (EApp (EApp (EApp (EVar "methodNameIdxs") (EVar "toks")) (EVar "s")) (EVar "e"))) (arm (PRec "DImpl" () true) () (EApp (EApp (EApp (EVar "methodNameIdxs") (EVar "toks")) (EVar "s")) (EVar "e"))) (arm (PCon "DLetGroup" PWild PWild) () (EListLit (EApp (EApp (EApp (EVar "declNameTokIdx") (EVar "toks")) (EVar "d")) (EVar "s")))) (arm PWild () (EListLit))))
 (DTypeSig false "variantBoundaryIdxs" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "variantBoundaryIdxs" ((PVar "toks") (PVar "s") (PVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "variantBoundaryGo") (EVar "toks")) (EVar "s")) (EVar "e")) (ELit (LInt 0))) (EVar "False")))
 (DTypeSig false "variantBoundaryGo" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyApp (TyCon "List") (TyCon "Int"))))))))
@@ -792,6 +795,7 @@ positionsFromSpans lineStarts toks offs spans =
 (DFunDef false "positionsFromSpans" ((PVar "lineStarts") (PVar "toks") (PVar "offs") (PVar "spans")) (EBlock (DoLet false false (PVar "lines") (EApp (EApp (EVar "map") (ELam ((PVar "off")) (EApp (EVar "fst") (EApp (EApp (EVar "offsetToLineColFast") (EVar "lineStarts")) (EApp (EVar "fst") (EVar "off")))))) (EVar "offs"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "Positions") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EVar "declPosOf") (EVar "toks")) (EVar "lines")) (EVar "offs")) (EVar "lineStarts"))) (EVar "spans"))) (EApp (EApp (EApp (EVar "allVariantLines") (EVar "toks")) (EVar "lines")) (EVar "spans"))) (EApp (EApp (EApp (EVar "lastContentLineOf") (EVar "toks")) (EVar "lines")) (EVar "spans"))) (EApp (EApp (EApp (EVar "allChainLines") (EVar "toks")) (EVar "lines")) (EVar "spans"))))))
 # MARK
 (DUse false (UseName ("array")))
+(DUse false (UseGroup ("list") ((mem "head" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "DeriveRef" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "Loc" true) (mem "UseMember" true) (mem "UsePath" true) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "ExternBind" true) (mem "Attr" true) (mem "Route" true))))
 (DUse false (UseGroup ("frontend" "lex_token") ((mem "Token" true) (mem "isCommaTok" false) (mem "isNoiseTok" false) (mem "isDedentTok" false) (mem "isEqualTok" false) (mem "isIndentTok" false) (mem "isNewlineTok" false) (mem "isPipeTok" false) (mem "isRequiresTok" false) (mem "isWhereTok" false) (mem "isLayoutTok" false) (mem "isOpenDelim" false) (mem "isCloseDelim" false) (mem "isTStringTok" false) (mem "isTUpperTok" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "lineStartIndex" false) (mem "offsetToLineColFast" false))))
@@ -871,7 +875,7 @@ positionsFromSpans lineStarts toks offs spans =
 (DFunDef false "innerDeclOf" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "innerDeclOf") (EVar "d")))
 (DFunDef false "innerDeclOf" ((PVar "d")) (EVar "d"))
 (DTypeSig false "declChildNameIdxs" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyTuple (TyCon "Decl") (TyCon "Int") (TyCon "Int")) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Int"))))))
-(DFunDef false "declChildNameIdxs" ((PVar "toks") (PTuple (PVar "d") (PVar "s") (PVar "e"))) (EMatch (EApp (EVar "innerDeclOf") (EVar "d")) (arm (PRec "DData" ((rf "dataCtors" (PVar "variants"))) false) () (EApp (EApp (EApp (EApp (EVar "dataChildIdxs") (EVar "toks")) (EVar "s")) (EVar "e")) (EVar "variants"))) (arm (PRec "DInterface" () true) () (EApp (EApp (EApp (EVar "methodNameIdxs") (EVar "toks")) (EVar "s")) (EVar "e"))) (arm (PRec "DImpl" () true) () (EApp (EApp (EApp (EVar "methodNameIdxs") (EVar "toks")) (EVar "s")) (EVar "e"))) (arm (PCon "DLetGroup" PWild PWild) () (EListLit (EApp (EApp (EApp (EVar "declNameTokIdx") (EVar "toks")) (EVar "d")) (EVar "s")))) (arm PWild () (EListLit))))
+(DFunDef false "declChildNameIdxs" ((PVar "toks") (PTuple (PVar "d") (PVar "s") (PVar "e"))) (EMatch (EApp (EVar "innerDeclOf") (EVar "d")) (arm (PRec "DData" ((rf "dataCtors" (PVar "variants"))) false) () (EApp (EApp (EApp (EApp (EVar "dataChildIdxs") (EVar "toks")) (EVar "s")) (EVar "e")) (EVar "variants"))) (arm (PRec "DNewtype" () true) () (EListLit (EApp (EVar "head") (EApp (EApp (EApp (EVar "variantBoundaryIdxs") (EVar "toks")) (EVar "s")) (EVar "e"))))) (arm (PRec "DInterface" () true) () (EApp (EApp (EApp (EVar "methodNameIdxs") (EVar "toks")) (EVar "s")) (EVar "e"))) (arm (PRec "DImpl" () true) () (EApp (EApp (EApp (EVar "methodNameIdxs") (EVar "toks")) (EVar "s")) (EVar "e"))) (arm (PCon "DLetGroup" PWild PWild) () (EListLit (EApp (EApp (EApp (EVar "declNameTokIdx") (EVar "toks")) (EVar "d")) (EVar "s")))) (arm PWild () (EListLit))))
 (DTypeSig false "variantBoundaryIdxs" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "variantBoundaryIdxs" ((PVar "toks") (PVar "s") (PVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "variantBoundaryGo") (EVar "toks")) (EVar "s")) (EVar "e")) (ELit (LInt 0))) (EVar "False")))
 (DTypeSig false "variantBoundaryGo" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyApp (TyCon "List") (TyCon "Int"))))))))

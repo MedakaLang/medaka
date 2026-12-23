@@ -144,6 +144,7 @@ filterIfaceMethods : Map String Unit -> List (String, List String) -> List (Stri
 filterOutNamesIn : List String -> (ResError -> String) -> List ResError -> List ResError
 findDups : List String -> List String -> List String
 findDupsGo : Map String Unit -> List String -> List String
+firstClauseLoc : List FunClause -> Option Loc
 firstDeclaringIface : String -> List (String, List String) -> Option String
 firstOwnDecl : String -> List Decl -> Option OwnDecl
 foldImports : Map String ModuleExports -> List (UsePath, Loc) -> ImportAdds
@@ -296,6 +297,8 @@ refusedCtorOccurrence : Env -> String -> Bool
 renamedHint : List (String, List String) -> String -> Option Loc -> Option String -> ResError
 renamedIn : Env -> String -> Option (String, List String)
 renderBinderSet : List String -> String
+reopenedGroupErrors : List (String, Option Loc) -> List ResError
+repeatedSignatureErrors : List IfaceMethod -> List ResError
 resErrorCode : ResError -> DiagCode
 resErrorDedupKey : ResError -> String
 resErrorDidYouMean : ResError -> Option (String, String)
@@ -347,6 +350,7 @@ restrictResolved : List String -> ResolvedProgram -> ResolvedProgram
 rewriteNonRec : List String -> ResError -> ResError
 sameBinders : List String -> List String -> Bool
 sameCase : Bool -> Bool -> Bool
+sameMember : ImplMethod -> ImplMethod -> Bool
 scopeAdd : String -> Scope -> Scope
 scopeExtend : List String -> Scope -> Scope
 scopeMem : String -> Scope -> Bool
@@ -358,6 +362,7 @@ siteOrBody : Loc -> Expr -> Option Loc
 spannedLine : Loc -> Option Int
 splitDotted : String -> (String, String)
 splitFunctionGroupErrors : Option Loc -> List LetBind -> List ResError
+splitMemberErrors : Decl -> List ResError
 stampArm : StampEnv -> Arm -> Arm
 stampBinders : (Ns -> String -> Option NameRef) -> List (String, KindAnn) -> List (String, KindAnn)
 stampBody : StampEnv -> List Pat -> Expr -> Expr

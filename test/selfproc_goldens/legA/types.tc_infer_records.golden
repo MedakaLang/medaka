@@ -40,11 +40,9 @@ keyFieldDecls : ModuleCtx -> String -> String -> List (String, RecordInfo)
 knownReceiver : Mono -> Option String
 lookupRecordForReceiver : ModuleCtx -> Mono -> String -> Option RecordInfo
 mentionsAuthority : List Int -> Mono -> Bool
-narrowedPick : ModuleCtx -> List String -> List (String, RecordInfo) -> Option (String, RecordInfo)
 narrowingBlockedByCtorSibling : ModuleCtx -> Option HeadKey -> String -> String -> Bool
 noOwnerFieldMsg : String -> Mono -> String
 onlyProduces : ModuleCtx -> List Int -> Mono -> Bool
-ownerCandidates : ModuleCtx -> List String -> List (String, RecordInfo)
 ownerDeclMatches : ModuleCtx -> Ident -> List String -> List (String, RecordInfo)
 ownerDeclOfReceiver : ModuleCtx -> Mono -> String -> List String -> Option (String, RecordInfo)
 ownerQualifiedHead : String -> String -> String
@@ -63,12 +61,13 @@ recordFieldNames : RecordInfo -> List String
 recordForReceiverIdent : ModuleCtx -> Mono -> String -> Option RecordInfo
 recordOfOtherType : Mono -> RecordInfo -> Bool
 recordUpdateWellTyped : ModuleCtx -> Mono -> String -> RecordInfo -> String -> Unit
+refuseUnknownField : ModuleCtx -> String -> Option (String, RecordInfo)
 renameParam : Mono -> Mono -> (List (Int, Mono), List (Int, Ref Effvar), List (Int, Authority)) -> (List (Int, Mono), List (Int, Ref Effvar), List (Int, Authority))
-resolveFieldAmbiguous : ModuleCtx -> Mono -> String -> List String -> Option (String, RecordInfo)
 resolveFieldByOwners : ModuleCtx -> Mono -> String -> Option (String, RecordInfo)
 resolveFieldOwnersNarrowed : ModuleCtx -> Mono -> String -> List String -> Option (String, RecordInfo)
 resolveFieldRecord : ModuleCtx -> Mono -> String -> Option (String, RecordInfo)
 resolveFieldUnknownReceiver : ModuleCtx -> String -> List String -> Option (String, RecordInfo)
+sameSpelledRecord : Mono -> (String, RecordInfo) -> Bool
 sharedAuthority : ModuleCtx -> Int -> Option (Ref Authvar) -> Authority
 slotOtherThan : Int -> List (String, Int, RecordInfo) -> Option (String, Int)
 stampedRecordHead : String -> RecordInfo -> String

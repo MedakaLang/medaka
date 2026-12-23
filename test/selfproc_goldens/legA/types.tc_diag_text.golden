@@ -48,6 +48,7 @@ boxedLitPatMsg : String -> String -> String
 builtinHeadIs : String -> Mono -> Bool
 calleeLabel : Option String -> String
 calleeSpelling : String -> String
+closedJoinMismatchMsg : String -> String -> String
 closedRowMismatchMsg : List Atom -> List Atom -> String
 cohCrossModuleMsg : String -> String -> String -> String
 cohIncomparableHelp : String
@@ -145,6 +146,7 @@ localCyclicValueMsg : String -> List String -> String
 mainContextMsg : Ty -> String
 methodBodyLaunderMsg : MethodBodyKind -> String -> String -> List Atom -> String
 methodBodySubject : MethodBodyKind -> String -> String -> String
+mismatchSides : Mono -> Mono -> (String, String)
 missingArgNames : List String
 missingFieldMsg : String -> String -> String
 missingImplMethodMsg : String -> List Ty -> String -> String
@@ -199,6 +201,7 @@ requiresUnroutedMsg : IfaceRef -> List Mono -> String
 residualFailureMsg : String -> String -> String -> String
 rowKindMismatchMsg : List EffAtomTy -> List String -> String
 rowText : String -> String
+sameSpelledTypes : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
 sameSpellingHint : Mono -> Mono -> Option String
 shadowIfaceLabel : IfaceRef -> String
 shapeMismatchHint : Mono -> Mono -> Option String
@@ -225,6 +228,7 @@ tyOfMsg : Option TabKey -> String
 tyVarNoun : List String -> String
 typeAsAuthorityMsg : String -> String -> String
 typeInRowSlotMsg : Ty -> String
+typeMismatchMsg : Mono -> Mono -> String
 typeParamAsRowMsg : String -> String -> String
 typeVarAsAuthorityMsg : String -> String -> String
 u64RangeText : String
@@ -243,6 +247,7 @@ unreachableArmWarning : String
 updateMultiCtorMsg : String -> String -> String -> List String -> List String -> String
 varNameForId : List (String, Ty, List (String, Mono)) -> String -> Int -> String
 wideAnnotateHelp : String -> Bool -> String
+withQualifiedHead : String -> Mono -> Mono
 writtenDiag : TcDiag -> TcDiag
 writtenKindArityFix : String -> Int -> Int -> List String -> String
 writtenKindArityMsg : String -> Int -> Int -> List String -> String

@@ -1,0 +1,6 @@
+-- The row variable of an annotation is chosen where the lambda is used, so a pure lambda
+-- runs in a pure function.
+quiet : Unit -> String
+quiet _ = ((_ => "-") : Unit -> <q> String) ()
+
+main = println (quiet ())

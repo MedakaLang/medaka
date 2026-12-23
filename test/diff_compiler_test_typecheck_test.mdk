@@ -1562,6 +1562,80 @@ test "a doctest that panics is located at the example, or in the body it called:
     ),
   ])
 
+-- Each engine generates its own code around an example, which no message quotes.
+exampleErrorFixtures : List (String, String)
+exampleErrorFixtures = [
+  (
+    "quoted/bad.mdk",
+    """
+      -- > twice "a"
+      -- 2
+      twice : Int -> Int
+      twice n = n + n
+      """,
+  ),
+]
+
+test "an ill-typed example is reported without the code generated around it" = inTree
+  exampleErrorFixtures
+  (dir =>
+    docCaseOnBoth
+      "\{dir}/quoted/bad.mdk"
+      1
+      ["quoted/bad.mdk:1", "type mismatch: Int vs String"]
+      ["__ndt_", "__dt", "debug (", " | "])
+
+-- The examples of a file render through the prelude's `debug`, which a file may
+-- declare for itself.
+ownDebugFixtures : List (String, String)
+ownDebugFixtures = [
+  (
+    "owned/debug.mdk",
+    """
+      -- > twice 2
+      -- 4
+      twice : Int -> Int
+      twice n = n + n
+
+      -- > debug 1
+      -- "mine"
+      debug : Int -> String
+      debug _ = "mine"
+      """,
+  ),
+  (
+    "owned/core.mdk",
+    """
+      data Ordering = Lt | Eq | Gt
+
+      interface Foldable t where
+        fold : (b -> a -> b) -> b -> t a -> b
+
+      -- > twice 2
+      -- 4
+      twice : Int -> Int
+      twice n = n + n
+      """,
+  ),
+]
+
+test "a file's own `debug` renders no example, and a file shaped as the prelude is told it has none" = inTree
+  ownDebugFixtures
+  (dir => expectEach [
+    (
+      "own debug",
+      docCaseOnBoth "\{dir}/owned/debug.mdk" 0 ["2/2 passed"] ["ERROR", "FAIL"],
+    ),
+    (
+      "core-shaped",
+      docCaseOnBoth
+        "\{dir}/owned/core.mdk"
+        1
+        ["is read as the prelude itself", "0/1 passed (0 failed, 1 errors)"]
+        ["unbound variable"],
+    ),
+  ])
+
 -- `expectEqual` compares two values of one type, so the test is a type error of
 -- the file and no engine sees it.
 untypedFixtures : List (String, String)

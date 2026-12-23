@@ -1456,10 +1456,15 @@ buildSurface view coreExp known modId prog ifaceVals =
     expCtorOrigins = originsOf ctors nsCtorOrigins,
     expValueOrigins =
       valueOrigins
-        (ownSettled
-          (map (ownValueRow modId NsValue) values
-            ++ map (ownValueRow modId NsMethod) ifaceVals)
-          (carried nsValueOrigins)),
+        (ownSettled (map (ownValueRow modId NsValue) values
+          ++ map (ownValueRow modId NsMethod) ifaceVals) (carriedIn
+          nsValueOrigins
+          coreExp
+          known
+          (pubUsePaths prog)) (match view
+          ExportedView => []
+          FullView =>
+            carriedIn nsValueOrigins coreExp known (plainUsePaths prog))),
     expEffects = effects ++ carried nsEffects,
     expEffectOrigins = originsOf effects nsEffectOrigins,
     expNewtypeCtors = directUnder view nsNewtypeCtors prog,
@@ -1503,10 +1508,14 @@ ownValueRow modId ns n =
 -- an own interface method of the same spelling: the typechecker's method
 -- tables keep both and pick by type, so dropping the carried one here would
 -- let an importer's bare occurrence resolve and then dispatch to it.
+-- [imported] holds the rows of the plain imports a test sibling reads.  Nothing
+-- re-exports those, so the subject's own declaration hides them in the sibling as
+-- it does in the subject, an interface method included.
 ownSettled : List (String, ValueDecl) ->
   List (String, ValueDecl) ->
+  List (String, ValueDecl) ->
   List (String, ValueDecl)
-ownSettled own carried =
+ownSettled own carried imported =
   let declared = omFromNames (map fst own) omEmpty
   let ownMethods =
     omFromNames
@@ -1514,7 +1523,9 @@ ownSettled own carried =
       omEmpty
   let settled (n, d) =
     omHasKey n declared && not (d.vdNs == NsMethod && omHasKey n ownMethods)
-  own ++ filterList (r => not (settled r)) carried
+  own
+    ++ filterList (r => not (settled r)) carried
+    ++ filterList ((n, _) => not (omHasKey n declared)) imported
 
 export
 pubIfaceMethodSets : List Decl -> List (List String)

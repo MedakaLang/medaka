@@ -1,6 +1,8 @@
 import test.{expectAll, expectEqual, expectErrContains}
 import frontend.lexer.{collectComments}
-import frontend.ast.{Decl(..)}
+import frontend.ast.{Decl(..), Expr(..)}
+import frontend.parser.{parse}
+import string.{countOccurrences, join}
 import support.ordmap.{omEmpty, omInsert}
 import tools.doctest.{
   Example(..),
@@ -12,7 +14,6 @@ import tools.doctest.{
   exampleLabel,
   printedUnder,
   withoutPrinted,
-  synthSrc,
   synthSrcNamed,
   withLineErrors,
 }
@@ -112,8 +113,8 @@ test "an example of several lines is synthesized outside brackets" =
   let ex = Example "match 1\n  0 => \"zero\"\n  _ => \"other\"" (Some "x") 2
   expectAll [
     expectEqual
-      "__ndt_x_1__v () = match 1\n  0 => \"zero\"\n  _ => \"other\"\n__ndt_x_1__ () = debug (__ndt_x_1__v ())"
-      (synthSrcNamed "__ndt_x_1__" ex),
+      "__ndt_x_1__v () = match 1\n  0 => \"zero\"\n  _ => \"other\"\n__ndt_x_1__ () = C.debug (__ndt_x_1__v ())"
+      (synthSrcNamed "C.debug" "__ndt_x_1__" ex),
     expectEqual [Ok ["$dt$0"]] (map synthVerdict (buildSynthResults [] [ex])),
   ]
 
@@ -121,12 +122,14 @@ test "an example of several lines is synthesized outside brackets" =
 -- effects, so every synth is a unit function that each engine calls.
 test "a synthesized example is a unit function" = expectAll [
   expectEqual
-    "__dt_3__ () = debug (f 1)"
-    (synthSrc 3 (Example "f 1" (Some "1") 7)),
-  expectEqual "__dt_0__ () = g 2" (synthSrc 0 (Example "g 2" None 1)),
+    "__ndt_x_0__ () = g 2"
+    (synthSrcNamed "C.debug" "__ndt_x_0__" (Example "g 2" None 1)),
   expectEqual
-    "__ndt_x_1__ () = debug (readFile \"a\")"
-    (synthSrcNamed "__ndt_x_1__" (Example "readFile \"a\"" (Some "x") 2)),
+    "__ndt_x_1__ () = C.debug (readFile \"a\")"
+    (synthSrcNamed
+      "C.debug"
+      "__ndt_x_1__"
+      (Example "readFile \"a\"" (Some "x") 2)),
 ]
 
 -- A synth result as the bindings it declares, or its failure's message.
@@ -198,3 +201,51 @@ test "a verdict without what the test printed is the message it was given" = exp
       (withoutPrinted (printedUnder "two\nlines" "x" "")),
     expectEqual "boom" (withoutPrinted "boom"),
   ]
+
+-- A file with the prelude's shape is read with no other prelude beside it, so
+-- the `debug` its examples are rendered by is its own or none.
+test "an example is rendered by the prelude's debug whatever the file declares" =
+  let ex = Example "f 1" (Some "1") 1
+  let own = "debug : Int -> Int\ndebug x = x\n"
+  let coreShape =
+    "public export data Ordering = Lt | Eq | Gt\nexport interface Foldable t where\n  size : t a -> Int\n"
+  expectAll [
+    expectEqual ["$core.debug"] (renderers (parse own) ex),
+    expectEqual ["debug"] (renderers (parse (coreShape ++ own)) ex),
+    expectEqual
+      1
+      (countOccurrences
+        "`debug`, which this file does not define"
+        (join "" (failures (parse coreShape) ex))),
+  ]
+
+-- The function each binding of the synthesized [ex] applies to its result.
+renderers : List Decl -> Example -> List String
+renderers decls ex =
+  flatMap
+    (r => match r
+      Ok ds => filterMap renderer ds
+      Err _ => [])
+    (buildSynthResults decls [ex])
+
+renderer : Decl -> Option String
+renderer (DFunDef _ _ _ (EApp (EVar name) _) _ _) = Some name
+renderer _ = None
+
+failures : List Decl -> Example -> List String
+failures decls ex =
+  flatMap
+    (r => match r
+      Ok _ => []
+      Err e => [e])
+    (buildSynthResults decls [ex])
+
+test "the examples of a file import the prelude's alias once between them" =
+  let examples = map (n => Example "f \{n}" (Some "1") n) [1, 2, 3]
+  let imports =
+    filter
+      (d => match d
+        DUse _ _ _ => True
+        _ => False)
+      (buildSynthDecls (buildSynthResults [] examples))
+  expectEqual 1 (length imports)

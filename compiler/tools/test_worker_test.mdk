@@ -42,6 +42,8 @@ requestText : EvalWorkerRequest -> String
 requestText (EvalPropRequest (PropRequest name _ _)) = "prop:\{name}"
 requestText (EvalTestRequest index name line) =
   "test:\{intToString index}:\{name}:\{intToString line}"
+requestText (EvalExampleRequest index label line) =
+  "example:\{intToString index}:\{label}:\{intToString line}"
 
 attributed : Option EvalWorkerRows -> ((List String, List String), List String)
 attributed finished =
@@ -106,3 +108,28 @@ test "an abort before the marker, or after every row, errors every request and r
               ("t2", 12, Pass "1" "1"),
             ])),
     ]
+
+test "an abort in a doctest example takes that example and re-runs the later ones" =
+  let examples = [
+    EvalExampleRequest 0 "f 0" 3,
+    EvalExampleRequest 1 "f 1" 5,
+    EvalExampleRequest 2 "f 2" 7,
+  ]
+  let (decided, later) =
+    attributeEvalAbort
+      examples
+      "PD"
+      "TD"
+      (Some (EvalWorkerRows [] [("f 0", 3, Pass "1" "1")]))
+  expectEqual
+    (
+      (
+        [],
+        [
+          "f 0:3:pass",
+          "f 1:5:error:TD; the abort happened while this example was running",
+        ],
+      ),
+      ["example:2:f 2:7"],
+    )
+    (decidedText decided, map requestText later)

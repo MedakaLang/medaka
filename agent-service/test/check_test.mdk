@@ -11,7 +11,7 @@
 
 import fs.{listDir}
 import list.{sort}
-import string.{endsWith, stripSuffix, trimRight, unwords}
+import string.{splitOnce, endsWith, stripSuffix, trimRight, unwords}
 import test.{Expectation, expectEqual, fail, pass}
 import test_process.{
   boundedVerbSeconds, medakaBin, medakaRoot, underRoot, withScratchDir
@@ -20,9 +20,9 @@ import test_process.{
 unitTests : List String
 unitTests = [
   "docs_catalog_test.mdk", "docs_ranking_test.mdk", "docs_search_test.mdk",
-  "docs_tools_test.mdk", "framing_test.mdk", "supervisor_test.mdk",
-  "test_jobs_test.mdk", "test_report_test.mdk", "worker_test.mdk",
-  "workspace_test.mdk"
+  "docs_tools_test.mdk", "framing_test.mdk", "request_id_test.mdk",
+  "supervisor_test.mdk", "test_jobs_test.mdk", "test_report_test.mdk",
+  "worker_test.mdk", "workspace_test.mdk"
 ]
 
 test "every unit test file of the project is run here" =
@@ -30,6 +30,18 @@ test "every unit test file of the project is run here" =
     Err e => fail (display e)
     Ok names =>
       expectEqual unitTests (sort (filter (endsWith "_test.mdk") names))
+
+-- The module's text from its first import on.
+codeOf : String -> <Env, FileRead> Result String String
+codeOf path = do
+  text <- mapErr display (readFile (underRoot path))
+  (_, code) <- okOr "no import in \{path}" (splitOnce "\nimport " text)
+  Ok code
+
+test "the service and the compiler read a request's id with the same code" =
+  expectEqual
+    (codeOf "compiler/tools/request_id.mdk")
+    (codeOf "agent-service/request_id.mdk")
 
 -- What a command that must succeed printed on standard output.
 ran : String -> List String -> <Exec> Result String String

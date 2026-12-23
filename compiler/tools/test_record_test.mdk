@@ -165,7 +165,7 @@ test "a compiled test does not see where the record goes" = withScratchDir
 fst3 : (a, b, c) -> a
 fst3 (x, _, _) = x
 
-test "a run that a panic ends has said what it selected, and not that it finished" = recording
+test "a run with an example that panics comes to its end" = recording
   "-- > boom 1\n-- 1\nboom : Int -> Int\nboom n = panic \"scripted\"\n"
   []
-  (_ told => expectEqual (False, Some (1, 0, 0)) (told.finished, told.selected))
+  (_ told => expectEqual (True, Some (1, 0, 0)) (told.finished, told.selected))

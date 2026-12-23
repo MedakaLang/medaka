@@ -358,32 +358,41 @@ exprThenPat asExpr arrow toPat asPat onPat onExpr ctx pos =
     POk e q if arrow (peekTok (contextTokens ctx) q) => match toPat e
       Some p => runPWith ctx (onPat p) q
       None => match patBefore ctx atStart arrow asPat pos
-        Some (p, end) => runPWith ctx (onPat p) end
-        None => PFatal (FailMsg "expected a pattern") pos
+        Ok (p, end) => runPWith ctx (onPat p) end
+        Err stop => PFatal (FailMsg "expected a pattern") stop
     read if gaveUp ctx pos read => match patBefore ctx atStart arrow asPat pos
-      Some (p, end) => runPWith ctx (onPat p) end
-      None => thenPR read onExpr
+      Ok (p, end) => runPWith ctx (onPat p) end
+      Err _ => thenPR read onExpr
     read => thenPR read onExpr
 
 -- [asPat] read at [pos], when [arrow] comes after it.  Otherwise the context is
--- left as it was found.
+-- left as it was found, and [Err stop] is the furthest token the reading reached:
+-- the one no pattern has there.
 patBefore : ParseContext ->
   ParseMark ->
   (Token -> Bool) ->
   Parser a ->
   Int ->
-  Option (a, Int)
+  Result Int (a, Int)
 patBefore ctx atStart arrow asPat pos =
   let found = mark ctx
   let discarded = discardedBeyond ctx (-1)
   rewind atStart
   match runPWith ctx asPat pos
-    POk p q if arrow (peekTok (contextTokens ctx) q) => Some (p, q)
-    _ =>
+    POk p q if arrow (peekTok (contextTokens ctx) q) => Ok (p, q)
+    read =>
+      let q = stopOf read
+      let stop = option q snd (discardedBeyond ctx q)
       rewind found
       forgetDiscarded ctx
       each ((f, at) => noteDiscarded ctx f at) discarded
-      None
+      Err stop
+
+-- The token a reading stopped at.
+stopOf : PR a -> Int
+stopOf (POk _ q) = q
+stopOf (PErr _ q) = q
+stopOf (PFatal _ q) = q
 
 thenPR : PR a -> (a -> Int -> PR b) -> PR b
 thenPR (POk x q) k = k x q
@@ -4119,7 +4128,8 @@ ifaceMembersCons = defer
   rest <- ifaceMembersLoop
   deferPure (m :: rest)
 
--- a method signature `name : ty`, or a default method `name pats = body`
+-- a method signature `name : ty`, or a clause of its default, which takes every
+-- shape an impl method's clause does (`implMethodRest`)
 -- #1499 / D2: the [s, q) token span brackets the method NAME alone, so a
 -- declaration-site diagnostic about the method (`W-PRELUDE-METHOD-SHADOW`)
 -- lands on the name token rather than on the enclosing `interface` header.
@@ -4144,17 +4154,19 @@ ifaceMemberRest name nameLoc _ TColon = defer
   advance
   ty <- sigTy
   deferPure (IfaceMethod name ty None nameLoc)
-ifaceMemberRest name nameLoc pats TEqual = defer
-  advance
-  body <- parseBody
-  deferPure
-    (IfaceMethod
-      name
-      (TyVar "_")
-      (Some (MethodDefault [FunClause pats body]))
-      nameLoc)
-ifaceMemberRest _ _ _ _ =
-  failP "expected `:` or `=` after the interface member name"
+ifaceMemberRest name nameLoc pats t
+  | startsClauseBody t = defer
+    (ImplMethod _ ps body) <- implMethodRest name pats t
+    let clause = FunClause ps body
+    deferPure
+      (IfaceMethod name (TyVar "_") (Some (MethodDefault [clause])) nameLoc)
+  | otherwise = failP "expected `:`, `=` or `|` after the interface member name"
+
+startsClauseBody : Token -> Bool
+startsClauseBody TEqual = True
+startsClauseBody TPipe = True
+startsClauseBody TIndent = True
+startsClauseBody _ = False
 
 -- ── impl declarations ────────────────────────────────────────────────────
 parseImpl : Bool -> Parser Decl

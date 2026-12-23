@@ -373,6 +373,12 @@ firstScratchDir (root :: rest) = match makeScratchIn root
     Ok dir => Ok dir
     Err e2 => Err "\{e}; \{e2}"
 
+-- [dir] as an absolute path, whatever `TMPDIR` spelled.  A diagnostic names a
+-- file of the scratch directory without a leading `./` (`displayPath`), and a
+-- probe's caller looks for the spelling it wrote.
+rootedDir : String -> <IO> String
+rootedDir dir = if startsWith "/" dir then dir else canonicalOrSelf dir
+
 -- `mkdir -p` alone succeeds on a directory the user cannot write to, so the
 -- write test is part of the same probe.
 makeScratchIn : String -> <IO> Result String String
@@ -389,7 +395,7 @@ makeScratchIn root = match runCommand "sh" [
       joinPath root "medaka_build_XXXXXX",
     ]
     let dir = trimAscii out
-    if dir == "" then Err "mktemp -d printed no path" else Ok dir
+    if dir == "" then Err "mktemp -d printed no path" else Ok (rootedDir dir)
   Ok (_, _, err) => Err (trimAscii err)
 
 -- `mktemp -d` ignores TMPDIR once its template names a directory, so the root

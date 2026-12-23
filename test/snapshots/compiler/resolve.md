@@ -1,5 +1,5 @@
 # META
-source_lines=6460
+source_lines=6513
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -107,7 +107,7 @@ import support.ordmap.{
   omMapValues,
 }
 import frontend.ast_walk.{firstExprLoc}
-import list.{findMap, take}
+import list.{findMap, groupBy, take}
 import support.opcount.{opBump}
 import support.util.{
   contains, editDistance, minI, maxI, listLen, escStr, joinNl, joinWith,
@@ -689,13 +689,17 @@ moduleTrusted allowInternal trusted mid = allowInternal || contains mid trusted
 
 -- Where a module stands when it may not reference an internal-only extern:
 -- a module of the entry's own project, a dependency's module, or a module of
--- no project.  The class picks the remedy `ppResError` prints.  `TrustHeld`
+-- no project: a file, a program read with the working directory as its home
+-- (standard input, the repl), or a text with no file and no home.  The class
+-- picks the remedy `ppResError` prints.  `TrustHeld`
 -- is a module of a program read for the claim its rows make (a run held to a
 -- policy, `manifest`, `check-policy`), whose own manifest is not asked.
 public export data TrustClass =
   | TrustOwnProject
   | TrustDependency
   | TrustNoProject
+  | TrustWorkingDirectory
+  | TrustNoFile
   | TrustHeld
 
 -- The class of every module of a graph: the entry's [TrustClass] for a module
@@ -2262,16 +2266,60 @@ checkLetGroup cur env scope binds body =
 -- each later LetBind of a name already seen in the group, function or value
 -- (clauses merged into one LetBind are letBindDupErrors' concern).
 splitFunctionGroupErrors : Option Loc -> List LetBind -> List ResError
-splitFunctionGroupErrors cur binds = go omEmpty binds
+splitFunctionGroupErrors cur binds =
+  reopenedGroupErrors
+    (map
+      (b => match b
+        LetBind n clauses _ _ => (n, orElseLoc (firstClauseLoc clauses) cur))
+      binds)
+
+firstClauseLoc : List FunClause -> Option Loc
+firstClauseLoc ((FunClause _ body) :: _) = firstExprLoc body
+firstClauseLoc [] = None
+
+-- One entry per run of clauses, in source order: a later entry of a name already
+-- seen is a clause group another one interrupts.
+reopenedGroupErrors : List (String, Option Loc) -> List ResError
+reopenedGroupErrors runs = go omEmpty runs
   where
     go _ [] = []
-    go seen ((LetBind n clauses _ _) :: rest)
-      | omHasKey n seen =
-        DuplicateBinding n (orElseLoc (firstClauseLoc clauses) cur)
-          :: go seen rest
+    go seen ((n, loc) :: rest)
+      | omHasKey n seen = DuplicateBinding n loc :: go seen rest
       | otherwise = go (omInsert n () seen) rest
-    firstClauseLoc ((FunClause _ body) :: _) = firstExprLoc body
-    firstClauseLoc [] = None
+
+-- The members of an interface or an impl whose clauses another member's
+-- interrupt, and a second signature of one interface member.  `mergeIfaceMethods`
+-- (desugar.mdk) leaves both kinds apart; an impl holds one entry per clause.
+splitMemberErrors : Decl -> List ResError
+splitMemberErrors (DAttrib _ d) = splitMemberErrors d
+splitMemberErrors (DInterface { methods, ... }) =
+  repeatedSignatureErrors methods
+    ++ reopenedGroupErrors
+      (filterMap
+        (m => match m
+          IfaceMethod n _ (Some _) loc => Some (n, loc)
+          IfaceMethod _ _ None _ => None)
+        methods)
+splitMemberErrors (DImpl { methods, ... }) =
+  reopenedGroupErrors
+    (filterMap
+      (run => match run
+        (ImplMethod n _ body) :: _ => Some (n, firstExprLoc body)
+        [] => None)
+      (groupBy sameMember methods))
+splitMemberErrors _ = []
+
+sameMember : ImplMethod -> ImplMethod -> Bool
+sameMember (ImplMethod a _ _) (ImplMethod b _ _) = a == b
+
+repeatedSignatureErrors : List IfaceMethod -> List ResError
+repeatedSignatureErrors methods = go omEmpty methods
+  where
+    go _ [] = []
+    go seen ((IfaceMethod _ (TyVar "_") _ _) :: rest) = go seen rest
+    go seen ((IfaceMethod n _ _ loc) :: rest) = match omLookup n seen
+      Some first => DuplicateSignature n loc first :: go seen rest
+      None => go (omInsert n loc seen) rest
 
 checkLetBind : Option Loc -> Env -> Scope -> LetBind -> List ResError
 checkLetBind cur env scope (LetBind _ [clause] _ _) =
@@ -2867,6 +2915,7 @@ buildErrors scope preludeDecls coreExp prog =
     ++ sigDups
     ++ orphanSignatureErrors prog
     ++ contigErrs
+    ++ flatMap splitMemberErrors prog
     ++ dupValErrs
     ++ filterOutNamesIn nullaryDupNames dvbName (topClauseArityErrors prog)
     ++ flatMap declClauseArityErrors prog
@@ -3589,6 +3638,10 @@ internalRemedy TrustDependency =
   "a dependency's module is never allowed an internal primitive, whatever its own `medaka.toml` says"
 internalRemedy TrustNoProject =
   "add a `medaka.toml` with `allow-internal = true` next to the file"
+internalRemedy TrustWorkingDirectory =
+  "add a `medaka.toml` with `allow-internal = true` to the working directory"
+internalRemedy TrustNoFile =
+  "a program text with no file is never allowed an internal primitive"
 internalRemedy TrustHeld =
   "a program held to a policy or read for its manifest is never allowed one by its own `medaka.toml`"
 
@@ -6472,7 +6525,7 @@ stampOneModule mid answer prog =
 (DUse false (UseGroup ("frontend" "ast") ((mem "patBindings" false) (mem "patBinders" false) (mem "NameRef" true) (mem "BinderId" false) (mem "Ident" true) (mem "Ns" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "mkIdent" false) (mem "variantFieldTys" false) (mem "letBindName" false) (mem "declBinderNames" false) (mem "propParamName" false) (mem "Loc" true) (mem "declNameLoc" false) (mem "orElseLoc" false) (mem "Lit" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "mapTyInDecl" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "Constraint" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "implMethodName" false) (mem "noDeclLoc" false) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLocal" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "programIsCore" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "authTermNames" false) (mem "effParamNames" false) (mem "implIfaceLoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "groupBy" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "editDistance" false) (mem "minI" false) (mem "maxI" false) (mem "listLen" false) (mem "escStr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "filterList" false) (mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "splitOnChar" false) (mem "startsWith" false) (mem "sortUniqS" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
@@ -6584,7 +6637,7 @@ stampOneModule mid answer prog =
 (DFunDef false "internalExterns" () (EListLit (ELit (LString "arrayGetUnsafe")) (ELit (LString "arraySetUnsafe")) (ELit (LString "arrayBlit")) (ELit (LString "arrayFill")) (ELit (LString "bytesToFloat64")) (ELit (LString "byteBlockGetUnsafe")) (ELit (LString "byteBlockSetUnsafe")) (ELit (LString "byteBlockCopyUnsafe")) (ELit (LString "byteBlockMake")) (ELit (LString "byteBlockFromIntArray")) (ELit (LString "byteBlockBlit")) (ELit (LString "byteBlockToString")) (ELit (LString "byteBlockWriteStdout")) (ELit (LString "byteBlockWriteStderr")) (ELit (LString "sha256Native")) (ELit (LString "u8Truncate")) (ELit (LString "u8ToInt")) (ELit (LString "u16Truncate")) (ELit (LString "u16ToInt")) (ELit (LString "u32Truncate")) (ELit (LString "u32ToInt")) (ELit (LString "intBitAnd")) (ELit (LString "intBitOr")) (ELit (LString "intBitXor")) (ELit (LString "intBitNot")) (ELit (LString "intShiftLeft")) (ELit (LString "intShiftRight")) (ELit (LString "u64Truncate")) (ELit (LString "u64TruncateToInt")) (ELit (LString "u64BitAnd")) (ELit (LString "u64BitOr")) (ELit (LString "u64BitXor")) (ELit (LString "u64ShiftLeft")) (ELit (LString "u64ShiftRight")) (ELit (LString "u64MulHigh")) (ELit (LString "i32Truncate")) (ELit (LString "i32ToInt")) (ELit (LString "i64FromBits")) (ELit (LString "i64ToBits")) (ELit (LString "indexErrorAtSite")) (ELit (LString "panicAt")) (ELit (LString "setAbortReport")) (ELit (LString "stashRunStdout")) (ELit (LString "enableRunStdoutFlush")) (ELit (LString "stringCodepointAtByte")) (ELit (LString "stringFindBytesFrom")) (ELit (LString "stringSliceBytes")) (ELit (LString "vmLoadObject")) (ELit (LString "vmRunInt")) (ELit (LString "vmPackageInterface")) (ELit (LString "vmRunScalar")) (ELit (LString "vmExecuteReported")) (ELit (LString "vmOpenSession")) (ELit (LString "vmLoadInput")) (ELit (LString "vmRunValue")) (ELit (LString "vmReadBinding")) (ELit (LString "vmValueScalar")) (ELit (LString "fileOpenReadRaw")) (ELit (LString "fileOpenWriteRaw")) (ELit (LString "fileOpenAppendRaw")) (ELit (LString "createPrivateEntryRaw")) (ELit (LString "fileReadRaw")) (ELit (LString "fileWriteRaw")) (ELit (LString "fileWriteBlockRaw")) (ELit (LString "fileSeekReadRaw")) (ELit (LString "fileSeekWriteRaw")) (ELit (LString "fileCloseReadRaw")) (ELit (LString "fileCloseWriteRaw")) (ELit (LString "signalWatchRaw")) (ELit (LString "signalPendingRaw")) (ELit (LString "signalUnwatchRaw")) (ELit (LString "isTerminalFd")) (ELit (LString "terminalWidthFd")) (ELit (LString "terminalHeightFd"))))
 (DTypeSig true "moduleTrusted" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "moduleTrusted" ((PVar "allowInternal") (PVar "trusted") (PVar "mid")) (EBinOp "||" (EVar "allowInternal") (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "trusted"))))
-(DData Public "TrustClass" () ((variant "TrustOwnProject" (ConPos)) (variant "TrustDependency" (ConPos)) (variant "TrustNoProject" (ConPos)) (variant "TrustHeld" (ConPos))) ())
+(DData Public "TrustClass" () ((variant "TrustOwnProject" (ConPos)) (variant "TrustDependency" (ConPos)) (variant "TrustNoProject" (ConPos)) (variant "TrustWorkingDirectory" (ConPos)) (variant "TrustNoFile" (ConPos)) (variant "TrustHeld" (ConPos))) ())
 (DData Public "TrustClasses" () ((variant "TrustClasses" (ConPos (TyCon "TrustClass") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))) ())
 (DTypeSig true "ownClasses" (TyFun (TyCon "TrustClass") (TyCon "TrustClasses")))
 (DFunDef false "ownClasses" ((PVar "cls")) (EApp (EApp (EVar "TrustClasses") (EVar "cls")) (EVar "omEmpty")))
@@ -6948,7 +7001,21 @@ stampOneModule mid answer prog =
 (DTypeSig false "checkLetGroup" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "ResError"))))))))
 (DFunDef false "checkLetGroup" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "binds") (PVar "body")) (EBlock (DoLet false false (PVar "scope2") (EApp (EApp (EVar "scopeExtend") (EApp (EApp (EVar "map") (EVar "letBindName")) (EVar "binds"))) (EVar "scope"))) (DoExpr (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "splitFunctionGroupErrors") (EVar "cur")) (EVar "binds")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "checkLetBind") (EVar "cur")) (EVar "env")) (EVar "scope2"))) (EVar "binds"))) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope2")) (EVar "body"))))))
 (DTypeSig false "splitFunctionGroupErrors" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyApp (TyCon "List") (TyCon "ResError")))))
-(DFunDef false "splitFunctionGroupErrors" ((PVar "cur") (PVar "binds")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "seen")) (EBinOp "::" (EApp (EApp (EVar "DuplicateBinding") (EVar "n")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstClauseLoc") (EVar "clauses"))) (EVar "cur"))) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "seen"))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (lgb "firstClauseLoc" (clause ((PCons (PCon "FunClause" PWild (PVar "body")) PWild)) (EApp (EVar "firstExprLoc") (EVar "body"))) (clause ((PList)) (EVar "None")))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "binds"))))
+(DFunDef false "splitFunctionGroupErrors" ((PVar "cur") (PVar "binds")) (EApp (EVar "reopenedGroupErrors") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EMatch (EVar "b") (arm (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild) () (ETuple (EVar "n") (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstClauseLoc") (EVar "clauses"))) (EVar "cur"))))))) (EVar "binds"))))
+(DTypeSig false "firstClauseLoc" (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyApp (TyCon "Option") (TyCon "Loc"))))
+(DFunDef false "firstClauseLoc" ((PCons (PCon "FunClause" PWild (PVar "body")) PWild)) (EApp (EVar "firstExprLoc") (EVar "body")))
+(DFunDef false "firstClauseLoc" ((PList)) (EVar "None"))
+(DTypeSig false "reopenedGroupErrors" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "List") (TyCon "ResError"))))
+(DFunDef false "reopenedGroupErrors" ((PVar "runs")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PTuple (PVar "n") (PVar "loc")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "seen")) (EBinOp "::" (EApp (EApp (EVar "DuplicateBinding") (EVar "n")) (EVar "loc")) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "seen"))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "runs"))))
+(DTypeSig false "splitMemberErrors" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "ResError"))))
+(DFunDef false "splitMemberErrors" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "splitMemberErrors") (EVar "d")))
+(DFunDef false "splitMemberErrors" ((PRec "DInterface" ((rf "methods" None)) true)) (EBinOp "++" (EApp (EVar "repeatedSignatureErrors") (EVar "methods")) (EApp (EVar "reopenedGroupErrors") (EApp (EApp (EVar "filterMap") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" PWild) (PVar "loc")) () (EApp (EVar "Some") (ETuple (EVar "n") (EVar "loc")))) (arm (PCon "IfaceMethod" PWild PWild (PCon "None") PWild) () (EVar "None"))))) (EVar "methods")))))
+(DFunDef false "splitMemberErrors" ((PRec "DImpl" ((rf "methods" None)) true)) (EApp (EVar "reopenedGroupErrors") (EApp (EApp (EVar "filterMap") (ELam ((PVar "run")) (EMatch (EVar "run") (arm (PCons (PCon "ImplMethod" (PVar "n") PWild (PVar "body")) PWild) () (EApp (EVar "Some") (ETuple (EVar "n") (EApp (EVar "firstExprLoc") (EVar "body"))))) (arm (PList) () (EVar "None"))))) (EApp (EApp (EVar "groupBy") (EVar "sameMember")) (EVar "methods")))))
+(DFunDef false "splitMemberErrors" (PWild) (EListLit))
+(DTypeSig false "sameMember" (TyFun (TyCon "ImplMethod") (TyFun (TyCon "ImplMethod") (TyCon "Bool"))))
+(DFunDef false "sameMember" ((PCon "ImplMethod" (PVar "a") PWild PWild) (PCon "ImplMethod" (PVar "b") PWild PWild)) (EBinOp "==" (EVar "a") (EVar "b")))
+(DTypeSig false "repeatedSignatureErrors" (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyCon "ResError"))))
+(DFunDef false "repeatedSignatureErrors" ((PVar "methods")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PCon "IfaceMethod" PWild (PCon "TyVar" (PLit (LString "_"))) PWild PWild) (PVar "rest"))) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest"))) (clause ((PVar "seen") (PCons (PCon "IfaceMethod" (PVar "n") PWild PWild (PVar "loc")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "seen")) (arm (PCon "Some" (PVar "first")) () (EBinOp "::" (EApp (EApp (EApp (EVar "DuplicateSignature") (EVar "n")) (EVar "loc")) (EVar "first")) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "loc")) (EVar "seen"))) (EVar "rest"))))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "methods"))))
 (DTypeSig false "checkLetBind" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "ResError")))))))
 (DFunDef false "checkLetBind" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "LetBind" PWild (PList (PVar "clause")) PWild PWild)) (EApp (EApp (EApp (EApp (EVar "checkFunClause") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "clause")))
 (DFunDef false "checkLetBind" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild)) (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "letBindDupErrors") (EVar "cur")) (EVar "n")) (EVar "clauses")) (EApp (EApp (EVar "clauseArityErrors") (EVar "n")) (EApp (EApp (EVar "map") (EApp (EVar "funClauseArity") (EVar "cur"))) (EVar "clauses")))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "checkFunClause") (EVar "cur")) (EVar "env")) (EVar "scope"))) (EVar "clauses"))))
@@ -7112,7 +7179,7 @@ stampOneModule mid answer prog =
 (DTypeSig false "ownedBy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))))
 (DFunDef false "ownedBy" ((PVar "m") (PVar "pairs")) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EApp (EVar "fst") (EVar "p")) (ETuple (EApp (EVar "snd") (EVar "p")) (EVar "m"))))) (EVar "pairs")))
 (DTypeSig false "buildErrors" (TyFun (TyCon "NameScope") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError")))))))
-(DFunDef false "buildErrors" ((PVar "scope") (PVar "preludeDecls") (PVar "coreExp") (PVar "prog")) (EBlock (DoLet false false (PVar "dupValErrs") (EApp (EVar "dupValueBindingErrors") (EVar "prog"))) (DoLet false false (PVar "nullaryDupNames") (EApp (EApp (EVar "map") (EVar "dvbName")) (EVar "dupValErrs"))) (DoLet false false (PVar "sigDups") (EApp (EApp (EApp (EVar "filterOutNamesIn") (EVar "nullaryDupNames")) (EVar "dupSigName")) (EApp (EVar "dupSignatureErrors") (EVar "prog")))) (DoLet false false (PVar "sigDupNames") (EApp (EApp (EVar "map") (EVar "dupSigName")) (EVar "sigDups"))) (DoLet false false (PVar "contigErrs") (EApp (EApp (EApp (EVar "filterOutNamesIn") (EVar "sigDupNames")) (EVar "dbName")) (EApp (EVar "contiguityErrors") (EVar "prog")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "externWithBodyErrors") (EApp (EVar "externNames") (EVar "prog"))) (EVar "prog")) (EApp (EApp (EVar "duplicateErrors") (EVar "preludeDecls")) (EVar "prog"))) (EApp (EApp (EVar "methodValueCollisions") (EVar "scope")) (EVar "prog"))) (EApp (EApp (EVar "coreUseErrors") (EVar "coreExp")) (EVar "prog"))) (EVar "sigDups")) (EApp (EVar "orphanSignatureErrors") (EVar "prog"))) (EVar "contigErrs")) (EVar "dupValErrs")) (EApp (EApp (EApp (EVar "filterOutNamesIn") (EVar "nullaryDupNames")) (EVar "dvbName")) (EApp (EVar "topClauseArityErrors") (EVar "prog")))) (EApp (EApp (EVar "flatMap") (EVar "declClauseArityErrors")) (EVar "prog"))))))
+(DFunDef false "buildErrors" ((PVar "scope") (PVar "preludeDecls") (PVar "coreExp") (PVar "prog")) (EBlock (DoLet false false (PVar "dupValErrs") (EApp (EVar "dupValueBindingErrors") (EVar "prog"))) (DoLet false false (PVar "nullaryDupNames") (EApp (EApp (EVar "map") (EVar "dvbName")) (EVar "dupValErrs"))) (DoLet false false (PVar "sigDups") (EApp (EApp (EApp (EVar "filterOutNamesIn") (EVar "nullaryDupNames")) (EVar "dupSigName")) (EApp (EVar "dupSignatureErrors") (EVar "prog")))) (DoLet false false (PVar "sigDupNames") (EApp (EApp (EVar "map") (EVar "dupSigName")) (EVar "sigDups"))) (DoLet false false (PVar "contigErrs") (EApp (EApp (EApp (EVar "filterOutNamesIn") (EVar "sigDupNames")) (EVar "dbName")) (EApp (EVar "contiguityErrors") (EVar "prog")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "externWithBodyErrors") (EApp (EVar "externNames") (EVar "prog"))) (EVar "prog")) (EApp (EApp (EVar "duplicateErrors") (EVar "preludeDecls")) (EVar "prog"))) (EApp (EApp (EVar "methodValueCollisions") (EVar "scope")) (EVar "prog"))) (EApp (EApp (EVar "coreUseErrors") (EVar "coreExp")) (EVar "prog"))) (EVar "sigDups")) (EApp (EVar "orphanSignatureErrors") (EVar "prog"))) (EVar "contigErrs")) (EApp (EApp (EVar "flatMap") (EVar "splitMemberErrors")) (EVar "prog"))) (EVar "dupValErrs")) (EApp (EApp (EApp (EVar "filterOutNamesIn") (EVar "nullaryDupNames")) (EVar "dvbName")) (EApp (EVar "topClauseArityErrors") (EVar "prog")))) (EApp (EApp (EVar "flatMap") (EVar "declClauseArityErrors")) (EVar "prog"))))))
 (DTypeSig false "coreUseErrors" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "coreUseErrors" ((PVar "coreExp") (PVar "prog")) (EApp (EApp (EVar "flatMap") (EApp (EVar "coreUseErrorsOf") (EVar "coreExp"))) (EVar "prog")))
 (DTypeSig false "coreUseErrorsOf" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "ResError")))))
@@ -7332,6 +7399,8 @@ stampOneModule mid answer prog =
 (DFunDef false "internalRemedy" ((PCon "TrustOwnProject")) (ELit (LString "add `allow-internal = true` to the project's `medaka.toml`")))
 (DFunDef false "internalRemedy" ((PCon "TrustDependency")) (ELit (LString "a dependency's module is never allowed an internal primitive, whatever its own `medaka.toml` says")))
 (DFunDef false "internalRemedy" ((PCon "TrustNoProject")) (ELit (LString "add a `medaka.toml` with `allow-internal = true` next to the file")))
+(DFunDef false "internalRemedy" ((PCon "TrustWorkingDirectory")) (ELit (LString "add a `medaka.toml` with `allow-internal = true` to the working directory")))
+(DFunDef false "internalRemedy" ((PCon "TrustNoFile")) (ELit (LString "a program text with no file is never allowed an internal primitive")))
 (DFunDef false "internalRemedy" ((PCon "TrustHeld")) (ELit (LString "a program held to a policy or read for its manifest is never allowed one by its own `medaka.toml`")))
 (DTypeSig false "newtypeCtorRemedy" (TyCon "String"))
 (DFunDef false "newtypeCtorRemedy" () (ELit (LString "a `newtype` constructor is always module-private; expose it with an accessor function")))
@@ -8074,7 +8143,7 @@ stampOneModule mid answer prog =
 (DUse false (UseGroup ("frontend" "ast") ((mem "patBindings" false) (mem "patBinders" false) (mem "NameRef" true) (mem "BinderId" false) (mem "Ident" true) (mem "Ns" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "mkIdent" false) (mem "variantFieldTys" false) (mem "letBindName" false) (mem "declBinderNames" false) (mem "propParamName" false) (mem "Loc" true) (mem "declNameLoc" false) (mem "orElseLoc" false) (mem "Lit" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "mapTyInDecl" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "Constraint" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "implMethodName" false) (mem "noDeclLoc" false) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLocal" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "programIsCore" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "authTermNames" false) (mem "effParamNames" false) (mem "implIfaceLoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "groupBy" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "editDistance" false) (mem "minI" false) (mem "maxI" false) (mem "listLen" false) (mem "escStr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "filterList" false) (mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "splitOnChar" false) (mem "startsWith" false) (mem "sortUniqS" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
@@ -8186,7 +8255,7 @@ stampOneModule mid answer prog =
 (DFunDef false "internalExterns" () (EListLit (ELit (LString "arrayGetUnsafe")) (ELit (LString "arraySetUnsafe")) (ELit (LString "arrayBlit")) (ELit (LString "arrayFill")) (ELit (LString "bytesToFloat64")) (ELit (LString "byteBlockGetUnsafe")) (ELit (LString "byteBlockSetUnsafe")) (ELit (LString "byteBlockCopyUnsafe")) (ELit (LString "byteBlockMake")) (ELit (LString "byteBlockFromIntArray")) (ELit (LString "byteBlockBlit")) (ELit (LString "byteBlockToString")) (ELit (LString "byteBlockWriteStdout")) (ELit (LString "byteBlockWriteStderr")) (ELit (LString "sha256Native")) (ELit (LString "u8Truncate")) (ELit (LString "u8ToInt")) (ELit (LString "u16Truncate")) (ELit (LString "u16ToInt")) (ELit (LString "u32Truncate")) (ELit (LString "u32ToInt")) (ELit (LString "intBitAnd")) (ELit (LString "intBitOr")) (ELit (LString "intBitXor")) (ELit (LString "intBitNot")) (ELit (LString "intShiftLeft")) (ELit (LString "intShiftRight")) (ELit (LString "u64Truncate")) (ELit (LString "u64TruncateToInt")) (ELit (LString "u64BitAnd")) (ELit (LString "u64BitOr")) (ELit (LString "u64BitXor")) (ELit (LString "u64ShiftLeft")) (ELit (LString "u64ShiftRight")) (ELit (LString "u64MulHigh")) (ELit (LString "i32Truncate")) (ELit (LString "i32ToInt")) (ELit (LString "i64FromBits")) (ELit (LString "i64ToBits")) (ELit (LString "indexErrorAtSite")) (ELit (LString "panicAt")) (ELit (LString "setAbortReport")) (ELit (LString "stashRunStdout")) (ELit (LString "enableRunStdoutFlush")) (ELit (LString "stringCodepointAtByte")) (ELit (LString "stringFindBytesFrom")) (ELit (LString "stringSliceBytes")) (ELit (LString "vmLoadObject")) (ELit (LString "vmRunInt")) (ELit (LString "vmPackageInterface")) (ELit (LString "vmRunScalar")) (ELit (LString "vmExecuteReported")) (ELit (LString "vmOpenSession")) (ELit (LString "vmLoadInput")) (ELit (LString "vmRunValue")) (ELit (LString "vmReadBinding")) (ELit (LString "vmValueScalar")) (ELit (LString "fileOpenReadRaw")) (ELit (LString "fileOpenWriteRaw")) (ELit (LString "fileOpenAppendRaw")) (ELit (LString "createPrivateEntryRaw")) (ELit (LString "fileReadRaw")) (ELit (LString "fileWriteRaw")) (ELit (LString "fileWriteBlockRaw")) (ELit (LString "fileSeekReadRaw")) (ELit (LString "fileSeekWriteRaw")) (ELit (LString "fileCloseReadRaw")) (ELit (LString "fileCloseWriteRaw")) (ELit (LString "signalWatchRaw")) (ELit (LString "signalPendingRaw")) (ELit (LString "signalUnwatchRaw")) (ELit (LString "isTerminalFd")) (ELit (LString "terminalWidthFd")) (ELit (LString "terminalHeightFd"))))
 (DTypeSig true "moduleTrusted" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "moduleTrusted" ((PVar "allowInternal") (PVar "trusted") (PVar "mid")) (EBinOp "||" (EVar "allowInternal") (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "trusted"))))
-(DData Public "TrustClass" () ((variant "TrustOwnProject" (ConPos)) (variant "TrustDependency" (ConPos)) (variant "TrustNoProject" (ConPos)) (variant "TrustHeld" (ConPos))) ())
+(DData Public "TrustClass" () ((variant "TrustOwnProject" (ConPos)) (variant "TrustDependency" (ConPos)) (variant "TrustNoProject" (ConPos)) (variant "TrustWorkingDirectory" (ConPos)) (variant "TrustNoFile" (ConPos)) (variant "TrustHeld" (ConPos))) ())
 (DData Public "TrustClasses" () ((variant "TrustClasses" (ConPos (TyCon "TrustClass") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))) ())
 (DTypeSig true "ownClasses" (TyFun (TyCon "TrustClass") (TyCon "TrustClasses")))
 (DFunDef false "ownClasses" ((PVar "cls")) (EApp (EApp (EVar "TrustClasses") (EVar "cls")) (EVar "omEmpty")))
@@ -8550,7 +8619,21 @@ stampOneModule mid answer prog =
 (DTypeSig false "checkLetGroup" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "ResError"))))))))
 (DFunDef false "checkLetGroup" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "binds") (PVar "body")) (EBlock (DoLet false false (PVar "scope2") (EApp (EApp (EVar "scopeExtend") (EApp (EApp (EMethodRef "map") (EVar "letBindName")) (EVar "binds"))) (EVar "scope"))) (DoExpr (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "splitFunctionGroupErrors") (EVar "cur")) (EVar "binds")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "checkLetBind") (EVar "cur")) (EVar "env")) (EVar "scope2"))) (EVar "binds"))) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope2")) (EVar "body"))))))
 (DTypeSig false "splitFunctionGroupErrors" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyApp (TyCon "List") (TyCon "ResError")))))
-(DFunDef false "splitFunctionGroupErrors" ((PVar "cur") (PVar "binds")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "seen")) (EBinOp "::" (EApp (EApp (EVar "DuplicateBinding") (EVar "n")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstClauseLoc") (EVar "clauses"))) (EVar "cur"))) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "seen"))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))) (lgb "firstClauseLoc" (clause ((PCons (PCon "FunClause" PWild (PVar "body")) PWild)) (EApp (EVar "firstExprLoc") (EVar "body"))) (clause ((PList)) (EVar "None")))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "binds"))))
+(DFunDef false "splitFunctionGroupErrors" ((PVar "cur") (PVar "binds")) (EApp (EVar "reopenedGroupErrors") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EMatch (EVar "b") (arm (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild) () (ETuple (EVar "n") (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstClauseLoc") (EVar "clauses"))) (EVar "cur"))))))) (EVar "binds"))))
+(DTypeSig false "firstClauseLoc" (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyApp (TyCon "Option") (TyCon "Loc"))))
+(DFunDef false "firstClauseLoc" ((PCons (PCon "FunClause" PWild (PVar "body")) PWild)) (EApp (EVar "firstExprLoc") (EVar "body")))
+(DFunDef false "firstClauseLoc" ((PList)) (EVar "None"))
+(DTypeSig false "reopenedGroupErrors" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "List") (TyCon "ResError"))))
+(DFunDef false "reopenedGroupErrors" ((PVar "runs")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PTuple (PVar "n") (PVar "loc")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "seen")) (EBinOp "::" (EApp (EApp (EVar "DuplicateBinding") (EVar "n")) (EVar "loc")) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "seen"))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "runs"))))
+(DTypeSig false "splitMemberErrors" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "ResError"))))
+(DFunDef false "splitMemberErrors" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "splitMemberErrors") (EVar "d")))
+(DFunDef false "splitMemberErrors" ((PRec "DInterface" ((rf "methods" None)) true)) (EBinOp "++" (EApp (EVar "repeatedSignatureErrors") (EVar "methods")) (EApp (EVar "reopenedGroupErrors") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" PWild) (PVar "loc")) () (EApp (EVar "Some") (ETuple (EVar "n") (EVar "loc")))) (arm (PCon "IfaceMethod" PWild PWild (PCon "None") PWild) () (EVar "None"))))) (EVar "methods")))))
+(DFunDef false "splitMemberErrors" ((PRec "DImpl" ((rf "methods" None)) true)) (EApp (EVar "reopenedGroupErrors") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "run")) (EMatch (EVar "run") (arm (PCons (PCon "ImplMethod" (PVar "n") PWild (PVar "body")) PWild) () (EApp (EVar "Some") (ETuple (EVar "n") (EApp (EVar "firstExprLoc") (EVar "body"))))) (arm (PList) () (EVar "None"))))) (EApp (EApp (EVar "groupBy") (EVar "sameMember")) (EVar "methods")))))
+(DFunDef false "splitMemberErrors" (PWild) (EListLit))
+(DTypeSig false "sameMember" (TyFun (TyCon "ImplMethod") (TyFun (TyCon "ImplMethod") (TyCon "Bool"))))
+(DFunDef false "sameMember" ((PCon "ImplMethod" (PVar "a") PWild PWild) (PCon "ImplMethod" (PVar "b") PWild PWild)) (EBinOp "==" (EVar "a") (EVar "b")))
+(DTypeSig false "repeatedSignatureErrors" (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyCon "ResError"))))
+(DFunDef false "repeatedSignatureErrors" ((PVar "methods")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PCon "IfaceMethod" PWild (PCon "TyVar" (PLit (LString "_"))) PWild PWild) (PVar "rest"))) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest"))) (clause ((PVar "seen") (PCons (PCon "IfaceMethod" (PVar "n") PWild PWild (PVar "loc")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "seen")) (arm (PCon "Some" (PVar "first")) () (EBinOp "::" (EApp (EApp (EApp (EVar "DuplicateSignature") (EVar "n")) (EVar "loc")) (EVar "first")) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "loc")) (EVar "seen"))) (EVar "rest"))))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "methods"))))
 (DTypeSig false "checkLetBind" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "ResError")))))))
 (DFunDef false "checkLetBind" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "LetBind" PWild (PList (PVar "clause")) PWild PWild)) (EApp (EApp (EApp (EApp (EVar "checkFunClause") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "clause")))
 (DFunDef false "checkLetBind" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild)) (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "letBindDupErrors") (EVar "cur")) (EVar "n")) (EVar "clauses")) (EApp (EApp (EVar "clauseArityErrors") (EVar "n")) (EApp (EApp (EMethodRef "map") (EApp (EVar "funClauseArity") (EVar "cur"))) (EVar "clauses")))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "checkFunClause") (EVar "cur")) (EVar "env")) (EVar "scope"))) (EVar "clauses"))))
@@ -8714,7 +8797,7 @@ stampOneModule mid answer prog =
 (DTypeSig false "ownedBy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))))))
 (DFunDef false "ownedBy" ((PVar "m") (PVar "pairs")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EApp (EVar "fst") (EVar "p")) (ETuple (EApp (EVar "snd") (EVar "p")) (EVar "m"))))) (EVar "pairs")))
 (DTypeSig false "buildErrors" (TyFun (TyCon "NameScope") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError")))))))
-(DFunDef false "buildErrors" ((PVar "scope") (PVar "preludeDecls") (PVar "coreExp") (PVar "prog")) (EBlock (DoLet false false (PVar "dupValErrs") (EApp (EVar "dupValueBindingErrors") (EVar "prog"))) (DoLet false false (PVar "nullaryDupNames") (EApp (EApp (EMethodRef "map") (EVar "dvbName")) (EVar "dupValErrs"))) (DoLet false false (PVar "sigDups") (EApp (EApp (EApp (EVar "filterOutNamesIn") (EVar "nullaryDupNames")) (EVar "dupSigName")) (EApp (EVar "dupSignatureErrors") (EVar "prog")))) (DoLet false false (PVar "sigDupNames") (EApp (EApp (EMethodRef "map") (EVar "dupSigName")) (EVar "sigDups"))) (DoLet false false (PVar "contigErrs") (EApp (EApp (EApp (EVar "filterOutNamesIn") (EVar "sigDupNames")) (EVar "dbName")) (EApp (EVar "contiguityErrors") (EVar "prog")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "externWithBodyErrors") (EApp (EVar "externNames") (EVar "prog"))) (EVar "prog")) (EApp (EApp (EVar "duplicateErrors") (EVar "preludeDecls")) (EVar "prog"))) (EApp (EApp (EVar "methodValueCollisions") (EVar "scope")) (EVar "prog"))) (EApp (EApp (EVar "coreUseErrors") (EVar "coreExp")) (EVar "prog"))) (EVar "sigDups")) (EApp (EVar "orphanSignatureErrors") (EVar "prog"))) (EVar "contigErrs")) (EVar "dupValErrs")) (EApp (EApp (EApp (EVar "filterOutNamesIn") (EVar "nullaryDupNames")) (EVar "dvbName")) (EApp (EVar "topClauseArityErrors") (EVar "prog")))) (EApp (EApp (EDictApp "flatMap") (EVar "declClauseArityErrors")) (EVar "prog"))))))
+(DFunDef false "buildErrors" ((PVar "scope") (PVar "preludeDecls") (PVar "coreExp") (PVar "prog")) (EBlock (DoLet false false (PVar "dupValErrs") (EApp (EVar "dupValueBindingErrors") (EVar "prog"))) (DoLet false false (PVar "nullaryDupNames") (EApp (EApp (EMethodRef "map") (EVar "dvbName")) (EVar "dupValErrs"))) (DoLet false false (PVar "sigDups") (EApp (EApp (EApp (EVar "filterOutNamesIn") (EVar "nullaryDupNames")) (EVar "dupSigName")) (EApp (EVar "dupSignatureErrors") (EVar "prog")))) (DoLet false false (PVar "sigDupNames") (EApp (EApp (EMethodRef "map") (EVar "dupSigName")) (EVar "sigDups"))) (DoLet false false (PVar "contigErrs") (EApp (EApp (EApp (EVar "filterOutNamesIn") (EVar "sigDupNames")) (EVar "dbName")) (EApp (EVar "contiguityErrors") (EVar "prog")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "externWithBodyErrors") (EApp (EVar "externNames") (EVar "prog"))) (EVar "prog")) (EApp (EApp (EVar "duplicateErrors") (EVar "preludeDecls")) (EVar "prog"))) (EApp (EApp (EVar "methodValueCollisions") (EVar "scope")) (EVar "prog"))) (EApp (EApp (EVar "coreUseErrors") (EVar "coreExp")) (EVar "prog"))) (EVar "sigDups")) (EApp (EVar "orphanSignatureErrors") (EVar "prog"))) (EVar "contigErrs")) (EApp (EApp (EDictApp "flatMap") (EVar "splitMemberErrors")) (EVar "prog"))) (EVar "dupValErrs")) (EApp (EApp (EApp (EVar "filterOutNamesIn") (EVar "nullaryDupNames")) (EVar "dvbName")) (EApp (EVar "topClauseArityErrors") (EVar "prog")))) (EApp (EApp (EDictApp "flatMap") (EVar "declClauseArityErrors")) (EVar "prog"))))))
 (DTypeSig false "coreUseErrors" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "coreUseErrors" ((PVar "coreExp") (PVar "prog")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "coreUseErrorsOf") (EVar "coreExp"))) (EVar "prog")))
 (DTypeSig false "coreUseErrorsOf" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "ResError")))))
@@ -8934,6 +9017,8 @@ stampOneModule mid answer prog =
 (DFunDef false "internalRemedy" ((PCon "TrustOwnProject")) (ELit (LString "add `allow-internal = true` to the project's `medaka.toml`")))
 (DFunDef false "internalRemedy" ((PCon "TrustDependency")) (ELit (LString "a dependency's module is never allowed an internal primitive, whatever its own `medaka.toml` says")))
 (DFunDef false "internalRemedy" ((PCon "TrustNoProject")) (ELit (LString "add a `medaka.toml` with `allow-internal = true` next to the file")))
+(DFunDef false "internalRemedy" ((PCon "TrustWorkingDirectory")) (ELit (LString "add a `medaka.toml` with `allow-internal = true` to the working directory")))
+(DFunDef false "internalRemedy" ((PCon "TrustNoFile")) (ELit (LString "a program text with no file is never allowed an internal primitive")))
 (DFunDef false "internalRemedy" ((PCon "TrustHeld")) (ELit (LString "a program held to a policy or read for its manifest is never allowed one by its own `medaka.toml`")))
 (DTypeSig false "newtypeCtorRemedy" (TyCon "String"))
 (DFunDef false "newtypeCtorRemedy" () (ELit (LString "a `newtype` constructor is always module-private; expose it with an accessor function")))

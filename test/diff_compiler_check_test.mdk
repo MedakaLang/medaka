@@ -1615,3 +1615,249 @@ after = 2
 
 test "recovered declarations never enter strict CLI verbs" =
   recoveryStrictRun ()
+
+helperImportsNothing : List (String, String)
+helperImportsNothing = [
+  ("medaka.toml", """
+[package]
+name = "p"
+"""),
+  ("helper.mdk", """
+export x : Int
+x = 1
+
+import nothere as N
+"""),
+  ("main.mdk", """
+import helper as H
+
+main = println H.x
+"""),
+]
+
+test "an unknown import of a module other than the entry is located in that module" =
+  expectEach
+    (map
+      (verb => (
+        verb,
+        cycleTreeRun
+          "unknown_in_helper"
+          helperImportsNothing
+          [verb, "@main.mdk"]
+          [
+            "helper.mdk:4:0: unknown module: nothere;",
+            "4 | import nothere as N"
+          ],
+      ))
+      ["check", "run", "build"])
+
+test "check --json files an unknown import under the module that wrote it" =
+  cycleTreeRun
+    "unknown_in_helper_json"
+    helperImportsNothing
+    ["check", "--json", "@main.mdk"]
+    [
+      "helper.mdk\",\"diagnostics\":[{\"code\":\"R-MODULE-LOAD\"",
+      "\"help\":\"available modules:",
+      "\"start\":{\"character\":0,\"line\":3}",
+    ]
+
+test "a source file named `.mdk` is refused by every verb that reads a program" =
+  expectEach
+    (map
+      (verb => (
+        verb,
+        cycleTreeRun
+          "nameless"
+          [(".mdk", "main = println 1\n")]
+          [verb, "@.mdk"]
+          [
+            "a source file needs a name before `.mdk`; rename it, for example to `main.mdk`",
+          ],
+      ))
+      ["check", "run", "build", "test"])
+
+test "a file whose name is the one a text with no file has is read as a file" =
+  expectRunInDir
+    "named_source"
+    [
+      ("<source>", """
+import util.{two}
+
+main = println two
+"""),
+      ("util.mdk", """
+export two : Int
+two = 2
+"""),
+    ]
+    "<source>"
+    0
+    (out _ => out == "2\n")
+    "the file's program to run beside its module"
+
+sameNamedTypes : String -> List (String, String)
+sameNamedTypes use = [
+  ("a.mdk", "public export data R = RA\n"),
+  ("b.mdk", "public export data R = RB\n"),
+  (
+    "main.mdk",
+    """
+import a as A
+import b as B
+
+f : A.R -> Int
+f _ = 1
+
+g : List A.R -> Int
+g _ = 1
+
+main = println (\{use})
+""",
+  ),
+]
+
+test "a mismatch of two types with one name says which module each is from" =
+  expectEach
+    (map
+      ((use, message) => (
+        use,
+        cycleTreeRun
+          "same_named"
+          (sameNamedTypes use)
+          ["check", "@main.mdk"]
+          [message],
+      ))
+      [
+        ("f B.RB", "type mismatch: a.R vs b.R"),
+        ("g [B.RB]", "type mismatch: a.R vs b.R"),
+        ("f (if True then A.RA else B.RB)", "type mismatch: a.R vs b.R"),
+      ])
+
+-- `T` has the constructors `Zed` and `Oth`; `other` declares records whose
+-- constructors have the names [first] and [second].
+fieldOfTwoCtors : String -> String -> List (String, String)
+fieldOfTwoCtors first second = [
+  (
+    "one.mdk",
+    """
+public export data T = Zed { x : Int } | Oth { y : Int }
+
+export mkT : Int -> T
+mkT n = Zed { x = n }
+""",
+  ),
+  (
+    "other.mdk",
+    "public export data U = \{first} { x : Int }\npublic export data V = \{second} { x : Int }\n",
+  ),
+  (
+    "main.mdk",
+    """
+import one.{mkT}
+import other.{U(..), V(..)}
+
+main = println (mkT 99).x
+""",
+  ),
+]
+
+test "the refusal of a field one constructor lacks does not depend on an unrelated constructor's name" =
+  expectEach
+    (map
+      ((first, second) => (
+        "\{first}, \{second}",
+        cycleTreeRun
+          "field_two_ctors"
+          (fieldOfTwoCtors first second)
+          ["check", "@main.mdk"]
+          [
+            "field `x` is not declared by every constructor of `T`: `Oth` has no `x`",
+          ],
+      ))
+      [("Aaa", "Zzz"), ("Oth", "Zed"), ("Zed", "Oth")])
+
+test "an index assignment that to a persistent type, one spelled `Vector` too, says to bind its result" =
+  cycleTreeRun
+    "index_assign"
+    [
+      (
+        "main.mdk",
+        """
+data Vector = Vector (List (Int, Int))
+
+impl Index Vector Int Int where
+  index (Vector xs) i = optionOr 0 (map snd (find ((k, _) => k == i) xs))
+
+impl IndexMut Vector Int Int where
+  setIndex (Vector xs) i v = Vector ((i, v) :: xs)
+
+main =
+  let c = Vector []
+  c[1] := 5
+  println 1
+""",
+      ),
+    ]
+    ["check", "@main.mdk"]
+    [
+      "this statement's value (`Vector`) is discarded",
+      "help: assigning to an index returns the updated `Vector`; bind it, as in `let updated = c[k] := v`",
+    ]
+
+test "a constructor pattern over an abstract type is reported once, by its written name" =
+  cycleTreeRun
+    "abstract_ctor_pattern"
+    [
+      ("a.mdk", "export data R = R Int | S\n"),
+      (
+        "main.mdk",
+        """
+import a as A
+
+f : A.R -> Int
+f (A.R n) = n
+
+main = 1
+""",
+      ),
+    ]
+    ["check", "@main.mdk"]
+    ["unknown constructor `A.R`: `R` is exported abstractly by `a`"]
+
+test "a path dependency spelled with `./` is named without a doubled `./`" =
+  let tree = [
+    (
+      "app/medaka.toml",
+      """
+[package]
+name = "app"
+
+[dependencies]
+dep = "./vendor/./dep"
+""",
+    ),
+    ("app/main.mdk", """
+import dep.m
+
+main = println 1
+"""),
+    ("app/vendor/dep/medaka.toml", """
+[package]
+name = "dep"
+"""),
+    ("app/vendor/dep/m.mdk", """
+import dep.nothere
+
+export v : Int
+v = 1
+"""),
+  ]
+  cycleTreeRun
+    "dot_dependency"
+    tree
+    ["check", "@app/main.mdk"]
+    [
+      "app/vendor/dep/m.mdk:1:0: import `dep` in ",
+      "/app/vendor/dep/medaka.toml"
+    ]

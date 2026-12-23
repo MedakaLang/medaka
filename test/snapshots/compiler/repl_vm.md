@@ -1,5 +1,5 @@
 # META
-source_lines=564
+source_lines=565
 stages=DESUGAR,MARK
 # SOURCE
 -- `medaka repl`. Each input is resolved, checked and compiled as one module of
@@ -51,29 +51,28 @@ public export data ReplHost = ReplHost {
   walk : ResolveWalk,
   settings : DriveInputs,
   compile : LinkedRows -> Option PackageIdentity -> VmCompileInput -> Result String SessionObject,
-  libraries : String -> <IO, FileRead> Result String (List LibraryModule),
+  libraries : String -> <IO, FileRead> Result String (List LibraryModule, List Decl),
 }
 
 -- The modules the imports of [source] load under [roots], in dependency order:
 -- those of the working directory's project, then the stdlib at [stdlibDir], whose
--- modules this binary links.
+-- modules this binary links; and the declarations of [source], each import naming
+-- its module by the id that module is held under.
 loadLibraries : String ->
   List String ->
   Ref (OrdMap (List Decl)) ->
   String ->
-  <IO> Result String (List LibraryModule)
+  <IO> Result String (List LibraryModule, List Decl)
 loadLibraries stdlibDir roots parsed source = do
-  (modules, sources) <- importedModules roots parsed source
-  Ok
-    (map
-      ((mid, path, decls) =>
-        LibraryModule
-          mid
-          path
-          (optionOr "" (omLookup path sources))
-          decls
-          (startsWith "\{stdlibDir}/" path))
-      modules)
+  (modules, sources, entry) <- importedModules roots parsed source
+  let library (mid, path, decls) =
+    LibraryModule
+      mid
+      path
+      (optionOr "" (omLookup path sources))
+      decls
+      (startsWith "\{stdlibDir}/" path)
+  Ok (map library modules, entry)
 
 -- The host over the prelude [prelude] of the stdlib at [stdlibDir], whose
 -- session modules may reference internal-only externs when [trust] says so.
@@ -350,20 +349,22 @@ declaredLine _ = None
 valueLine : (String, PubScheme) -> String
 valueLine (name, scheme) = "val \{name} : \{ppPubScheme scheme}"
 
--- [state] holding the modules the imports of [parsed] load. They stay held
--- when the input that asked for them is refused.
+-- [state] holding the modules the imports of [parsed] load, with [parsed] as
+-- the load leaves it, each import naming its module by the id the session holds
+-- it under. The modules stay held when the input that asked for them is refused.
 export
 holdingImports : ReplHost ->
   ReplSession ->
   String ->
   List Decl ->
-  <IO, FileRead> Result (List String) ReplSession
+  <IO, FileRead> Result (List String) (ReplSession, List Decl)
 holdingImports host state source parsed =
   if hasUseDecls parsed then do
-    modules <- oneLine (host.libraries source)
-    holdingModules host state modules
+    (modules, keyed) <- oneLine (host.libraries source)
+    held <- holdingModules host state modules
+    Ok (held, keyed)
   else
-    Ok state
+    Ok (state, parsed)
 
 -- [state] holding each of [modules], which come in dependency order: a module
 -- of the linked standard library by its package rows, any other compiled from
@@ -414,8 +415,8 @@ declaredValueLine host next methods (name, scheme) =
     valueLine (name, scheme)
 
 -- The session after the declarations [parsed], with a line for each value,
--- type and interface they declare. [state] holds the modules they import
--- (`holdingImports`).
+-- type and interface they declare. [state] holds the modules they import, and
+-- [parsed] names them as it does (`holdingImports`).
 export
 declare : ReplHost ->
   ReplSession ->
@@ -486,7 +487,7 @@ dispatchInput host state source =
     Err exprError => match parseLocatedResult source
       Ok [] => state
       Ok decls => match holdingImports host state source decls
-        Ok held => settled held (declare host held source decls)
+        Ok (held, keyed) => settled held (declare host held source keyed)
         Err errors =>
           each printErr errors
           state
@@ -590,9 +591,9 @@ prompt host state pending =
 (DUse false (UseGroup ("list") ((mem "lookup" false) (mem "unique" false) (mem "span" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false) (mem "startsWith" false) (mem "toChars" false) (mem "fromChars" false))))
 (DUse false (UseGroup ("char") ((mem "isLowerAscii" false) (mem "isAlphaNumAscii" false))))
-(DData Public "ReplHost" () ((variant "ReplHost" (ConNamed (field "walk" (TyCon "ResolveWalk")) (field "settings" (TyCon "DriveInputs")) (field "compile" (TyFun (TyCon "LinkedRows") (TyFun (TyApp (TyCon "Option") (TyCon "PackageIdentity")) (TyFun (TyCon "VmCompileInput") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "SessionObject")))))) (field "libraries" (TyFun (TyCon "String") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "LibraryModule"))))))))) ())
-(DTypeSig false "loadLibraries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "LibraryModule")))))))))
-(DFunDef false "loadLibraries" ((PVar "stdlibDir") (PVar "roots") (PVar "parsed") (PVar "source")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "importedModules") (EVar "roots")) (EVar "parsed")) (EVar "source"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "modules") (PVar "sources")) () (EApp (EVar "Ok") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "path") (PVar "decls"))) (EApp (EApp (EApp (EApp (EApp (EVar "LibraryModule") (EVar "mid")) (EVar "path")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "omLookup") (EVar "path")) (EVar "sources")))) (EVar "decls")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibDir"))) (ELit (LString "/")))) (EVar "path"))))) (EVar "modules"))))))))
+(DData Public "ReplHost" () ((variant "ReplHost" (ConNamed (field "walk" (TyCon "ResolveWalk")) (field "settings" (TyCon "DriveInputs")) (field "compile" (TyFun (TyCon "LinkedRows") (TyFun (TyApp (TyCon "Option") (TyCon "PackageIdentity")) (TyFun (TyCon "VmCompileInput") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "SessionObject")))))) (field "libraries" (TyFun (TyCon "String") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "LibraryModule")) (TyApp (TyCon "List") (TyCon "Decl")))))))))) ())
+(DTypeSig false "loadLibraries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "LibraryModule")) (TyApp (TyCon "List") (TyCon "Decl"))))))))))
+(DFunDef false "loadLibraries" ((PVar "stdlibDir") (PVar "roots") (PVar "parsed") (PVar "source")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "importedModules") (EVar "roots")) (EVar "parsed")) (EVar "source"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "modules") (PVar "sources") (PVar "entry")) () (ELet false (PVar "library") (ELam ((PTuple (PVar "mid") (PVar "path") (PVar "decls"))) (EApp (EApp (EApp (EApp (EApp (EVar "LibraryModule") (EVar "mid")) (EVar "path")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "omLookup") (EVar "path")) (EVar "sources")))) (EVar "decls")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibDir"))) (ELit (LString "/")))) (EVar "path")))) (EApp (EVar "Ok") (ETuple (EApp (EApp (EVar "map") (EVar "library")) (EVar "modules")) (EVar "entry")))))))))
 (DTypeSig true "openHost" (TyFun (TyCon "String") (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "EntryTrust") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ReplHost")))))))
 (DFunDef false "openHost" ((PVar "stdlibDir") (PVar "prelude") (PVar "trust")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "vmLinkVerdict") (EVar "stdlibDir")) (ELam (PWild) (EApp (EApp (EVar "packageSourceDigests") (EVar "prelude")) (EListLit))))) (ELam ((PVar "link")) (ELet false (PVar "rsrc") (EFieldAccess (EVar "prelude") "pnRuntimeSrc") (ELet false (PVar "csrc") (EFieldAccess (EVar "prelude") "pnCoreSrc") (ELet false (PVar "keyed") (EApp (EApp (EApp (EVar "keyedWalk") (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (EApp (EApp (EVar "preludeGeneration") (EVar "rsrc")) (EVar "csrc"))) (EApp (EVar "Ok") (ERecordCreate "ReplHost" ((fa "walk" (ERecordUpdate (EVar "keyed") ((fa "rwAllowInternal" (EFieldAccess (EVar "trust") "etTrusted")) (fa "rwClasses" (EApp (EVar "ownClasses") (EFieldAccess (EVar "trust") "etClass")))))) (fa "settings" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "preludeDriveInputs") (EUnOp "!" (EVar "selectedProfile"))) (EVar "rsrc")) (EVar "csrc")) (EVar "False")) (EListLit)) (EListLit))) (fa "compile" (EApp (EApp (EVar "compileSessionObject") (EVar "stdlibDir")) (EVar "link"))) (fa "libraries" (EApp (EApp (EApp (EVar "loadLibraries") (EVar "stdlibDir")) (EApp (EVar "importRoots") (EVar "stdlibDir"))) (EApp (EVar "Ref") (EVar "omEmpty")))))))))))))
 (DTypeSig true "newSession" (TyFun (TyCon "ReplHost") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ReplSession")))))
@@ -658,8 +659,8 @@ prompt host state pending =
 (DFunDef false "declaredLine" (PWild) (EVar "None"))
 (DTypeSig false "valueLine" (TyFun (TyTuple (TyCon "String") (TyCon "PubScheme")) (TyCon "String")))
 (DFunDef false "valueLine" ((PTuple (PVar "name") (PVar "scheme"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "val ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppPubScheme") (EVar "scheme")))) (ELit (LString ""))))
-(DTypeSig true "holdingImports" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "ReplSession"))))))))
-(DFunDef false "holdingImports" ((PVar "host") (PVar "state") (PVar "source") (PVar "parsed")) (EIf (EApp (EVar "hasUseDecls") (EVar "parsed")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "oneLine") (EApp (EFieldAccess (EVar "host") "libraries") (EVar "source")))) (ELam ((PVar "modules")) (EApp (EApp (EApp (EVar "holdingModules") (EVar "host")) (EVar "state")) (EVar "modules")))) (EApp (EVar "Ok") (EVar "state"))))
+(DTypeSig true "holdingImports" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "ReplSession") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
+(DFunDef false "holdingImports" ((PVar "host") (PVar "state") (PVar "source") (PVar "parsed")) (EIf (EApp (EVar "hasUseDecls") (EVar "parsed")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "oneLine") (EApp (EFieldAccess (EVar "host") "libraries") (EVar "source")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "modules") (PVar "keyed")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "holdingModules") (EVar "host")) (EVar "state")) (EVar "modules"))) (ELam ((PVar "held")) (EApp (EVar "Ok") (ETuple (EVar "held") (EVar "keyed"))))))))) (EApp (EVar "Ok") (ETuple (EVar "state") (EVar "parsed")))))
 (DTypeSig false "holdingModules" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyApp (TyCon "List") (TyCon "LibraryModule")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "ReplSession")))))))
 (DFunDef false "holdingModules" (PWild (PVar "state") (PList)) (EApp (EVar "Ok") (EVar "state")))
 (DFunDef false "holdingModules" ((PVar "host") (PVar "state") (PCons (PVar "m") (PVar "rest"))) (EIf (EFieldAccess (EVar "m") "libraryLinked") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "resolveLines") (EApp (EApp (EVar "withLibraries") (EListLit (EVar "m"))) (EVar "state")))) (ELam ((PVar "next")) (EApp (EApp (EApp (EVar "holdingModules") (EVar "host")) (EVar "next")) (EVar "rest")))) (EIf (EApp (EApp (EVar "holdsModule") (EFieldAccess (EVar "m") "libraryId")) (EVar "state")) (EApp (EApp (EApp (EVar "holdingModules") (EVar "host")) (EVar "state")) (EVar "rest")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "map") (ELam ((PVar "line")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "m") "libraryPath"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "")))))) (EApp (EApp (EApp (EVar "holdingSource") (EVar "host")) (EVar "state")) (EVar "m")))) (ELam ((PVar "next")) (EApp (EApp (EApp (EVar "holdingModules") (EVar "host")) (EVar "next")) (EVar "rest")))))))
@@ -679,7 +680,7 @@ prompt host state pending =
 (DFunDef false "settled" (PWild (PCon "Ok" (PTuple (PVar "next") (PVar "lines")))) (EBlock (DoExpr (EApp (EApp (EVar "each") (EVar "putStrLn")) (EVar "lines"))) (DoExpr (EVar "next"))))
 (DFunDef false "settled" ((PVar "state") (PCon "Err" (PVar "errors"))) (EBlock (DoExpr (EApp (EApp (EVar "each") (EVar "printErr")) (EVar "errors"))) (DoExpr (EVar "state"))))
 (DTypeSig false "dispatchInput" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyEffect ("IO" "FileRead") None (TyCon "ReplSession"))))))
-(DFunDef false "dispatchInput" ((PVar "host") (PVar "state") (PVar "source")) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "source")) (ELit (LString ""))) (EVar "state") (EMatch (EApp (EVar "expressionOf") (EVar "source")) (arm (PCon "Ok" (PTuple (PVar "site") (PVar "body"))) () (EApp (EApp (EVar "settled") (EVar "state")) (EApp (EApp (EApp (EApp (EApp (EVar "evaluate") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "site")) (EVar "body")))) (arm (PCon "Err" (PVar "exprError")) () (EMatch (EApp (EVar "parseLocatedResult") (EVar "source")) (arm (PCon "Ok" (PList)) () (EVar "state")) (arm (PCon "Ok" (PVar "decls")) () (EMatch (EApp (EApp (EApp (EApp (EVar "holdingImports") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "decls")) (arm (PCon "Ok" (PVar "held")) () (EApp (EApp (EVar "settled") (EVar "held")) (EApp (EApp (EApp (EApp (EVar "declare") (EVar "host")) (EVar "held")) (EVar "source")) (EVar "decls")))) (arm (PCon "Err" (PVar "errors")) () (EBlock (DoExpr (EApp (EApp (EVar "each") (EVar "printErr")) (EVar "errors"))) (DoExpr (EVar "state")))))) (arm (PCon "Err" (PVar "declError")) () (EBlock (DoExpr (EMatch (EVar "exprError") (arm (PCon "Some" (PVar "e")) () (EApp (EApp (EVar "printInputError") (EVar "declError")) (EVar "e"))) (arm (PCon "None") () (EApp (EApp (EVar "printParseErr") (ELit (LInt 0))) (EVar "declError"))))) (DoExpr (EVar "state")))))))))
+(DFunDef false "dispatchInput" ((PVar "host") (PVar "state") (PVar "source")) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "source")) (ELit (LString ""))) (EVar "state") (EMatch (EApp (EVar "expressionOf") (EVar "source")) (arm (PCon "Ok" (PTuple (PVar "site") (PVar "body"))) () (EApp (EApp (EVar "settled") (EVar "state")) (EApp (EApp (EApp (EApp (EApp (EVar "evaluate") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "site")) (EVar "body")))) (arm (PCon "Err" (PVar "exprError")) () (EMatch (EApp (EVar "parseLocatedResult") (EVar "source")) (arm (PCon "Ok" (PList)) () (EVar "state")) (arm (PCon "Ok" (PVar "decls")) () (EMatch (EApp (EApp (EApp (EApp (EVar "holdingImports") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "decls")) (arm (PCon "Ok" (PTuple (PVar "held") (PVar "keyed"))) () (EApp (EApp (EVar "settled") (EVar "held")) (EApp (EApp (EApp (EApp (EVar "declare") (EVar "host")) (EVar "held")) (EVar "source")) (EVar "keyed")))) (arm (PCon "Err" (PVar "errors")) () (EBlock (DoExpr (EApp (EApp (EVar "each") (EVar "printErr")) (EVar "errors"))) (DoExpr (EVar "state")))))) (arm (PCon "Err" (PVar "declError")) () (EBlock (DoExpr (EMatch (EVar "exprError") (arm (PCon "Some" (PVar "e")) () (EApp (EApp (EVar "printInputError") (EVar "declError")) (EVar "e"))) (arm (PCon "None") () (EApp (EApp (EVar "printParseErr") (ELit (LInt 0))) (EVar "declError"))))) (DoExpr (EVar "state")))))))))
 (DTypeSig false "typeCommand" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))))
 (DFunDef false "typeCommand" ((PVar "host") (PVar "state") (PVar "commandLength") (PVar "source")) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "source")) (ELit (LString ""))) (EApp (EVar "ePutStrLn") (ELit (LString ":type requires an expression"))) (EMatch (EApp (EVar "expressionOf") (EVar "source")) (arm (PCon "Err" (PCon "Some" (PVar "e"))) () (EApp (EApp (EVar "printParseErr") (EBinOp "-" (EVar "expressionOffset") (EVar "commandLength"))) (EVar "e"))) (arm (PCon "Err" (PCon "None")) () (EApp (EVar "ePutStrLn") (ELit (LString ":type requires an expression")))) (arm (PCon "Ok" (PTuple (PVar "site") (PVar "body"))) () (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "typeOf") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "site")) (EVar "body")) (arm (PCon "Ok" (PVar "text")) () (EApp (EVar "putStrLn") (EVar "text"))) (arm (PCon "Err" (PVar "errors")) () (EApp (EApp (EVar "each") (EVar "printErr")) (EVar "errors"))))))))
 (DTypeSig false "browseCommand" (TyFun (TyCon "ReplSession") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -716,9 +717,9 @@ prompt host state pending =
 (DUse false (UseGroup ("list") ((mem "lookup" false) (mem "unique" false) (mem "span" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false) (mem "startsWith" false) (mem "toChars" false) (mem "fromChars" false))))
 (DUse false (UseGroup ("char") ((mem "isLowerAscii" false) (mem "isAlphaNumAscii" false))))
-(DData Public "ReplHost" () ((variant "ReplHost" (ConNamed (field "walk" (TyCon "ResolveWalk")) (field "settings" (TyCon "DriveInputs")) (field "compile" (TyFun (TyCon "LinkedRows") (TyFun (TyApp (TyCon "Option") (TyCon "PackageIdentity")) (TyFun (TyCon "VmCompileInput") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "SessionObject")))))) (field "libraries" (TyFun (TyCon "String") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "LibraryModule"))))))))) ())
-(DTypeSig false "loadLibraries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "LibraryModule")))))))))
-(DFunDef false "loadLibraries" ((PVar "stdlibDir") (PVar "roots") (PVar "parsed") (PVar "source")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "importedModules") (EVar "roots")) (EVar "parsed")) (EVar "source"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "modules") (PVar "sources")) () (EApp (EVar "Ok") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "path") (PVar "decls"))) (EApp (EApp (EApp (EApp (EApp (EVar "LibraryModule") (EVar "mid")) (EVar "path")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "omLookup") (EVar "path")) (EVar "sources")))) (EVar "decls")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibDir"))) (ELit (LString "/")))) (EVar "path"))))) (EVar "modules"))))))))
+(DData Public "ReplHost" () ((variant "ReplHost" (ConNamed (field "walk" (TyCon "ResolveWalk")) (field "settings" (TyCon "DriveInputs")) (field "compile" (TyFun (TyCon "LinkedRows") (TyFun (TyApp (TyCon "Option") (TyCon "PackageIdentity")) (TyFun (TyCon "VmCompileInput") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "SessionObject")))))) (field "libraries" (TyFun (TyCon "String") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "LibraryModule")) (TyApp (TyCon "List") (TyCon "Decl")))))))))) ())
+(DTypeSig false "loadLibraries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "LibraryModule")) (TyApp (TyCon "List") (TyCon "Decl"))))))))))
+(DFunDef false "loadLibraries" ((PVar "stdlibDir") (PVar "roots") (PVar "parsed") (PVar "source")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "importedModules") (EVar "roots")) (EVar "parsed")) (EVar "source"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "modules") (PVar "sources") (PVar "entry")) () (ELet false (PVar "library") (ELam ((PTuple (PVar "mid") (PVar "path") (PVar "decls"))) (EApp (EApp (EApp (EApp (EApp (EVar "LibraryModule") (EVar "mid")) (EVar "path")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "omLookup") (EVar "path")) (EVar "sources")))) (EVar "decls")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibDir"))) (ELit (LString "/")))) (EVar "path")))) (EApp (EVar "Ok") (ETuple (EApp (EApp (EMethodRef "map") (EVar "library")) (EVar "modules")) (EVar "entry")))))))))
 (DTypeSig true "openHost" (TyFun (TyCon "String") (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "EntryTrust") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ReplHost")))))))
 (DFunDef false "openHost" ((PVar "stdlibDir") (PVar "prelude") (PVar "trust")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "vmLinkVerdict") (EVar "stdlibDir")) (ELam (PWild) (EApp (EApp (EVar "packageSourceDigests") (EVar "prelude")) (EListLit))))) (ELam ((PVar "link")) (ELet false (PVar "rsrc") (EFieldAccess (EVar "prelude") "pnRuntimeSrc") (ELet false (PVar "csrc") (EFieldAccess (EVar "prelude") "pnCoreSrc") (ELet false (PVar "keyed") (EApp (EApp (EApp (EVar "keyedWalk") (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (EApp (EApp (EVar "preludeGeneration") (EVar "rsrc")) (EVar "csrc"))) (EApp (EVar "Ok") (ERecordCreate "ReplHost" ((fa "walk" (ERecordUpdate (EVar "keyed") ((fa "rwAllowInternal" (EFieldAccess (EVar "trust") "etTrusted")) (fa "rwClasses" (EApp (EVar "ownClasses") (EFieldAccess (EVar "trust") "etClass")))))) (fa "settings" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "preludeDriveInputs") (EUnOp "!" (EVar "selectedProfile"))) (EVar "rsrc")) (EVar "csrc")) (EVar "False")) (EListLit)) (EListLit))) (fa "compile" (EApp (EApp (EVar "compileSessionObject") (EVar "stdlibDir")) (EVar "link"))) (fa "libraries" (EApp (EApp (EApp (EVar "loadLibraries") (EVar "stdlibDir")) (EApp (EVar "importRoots") (EVar "stdlibDir"))) (EApp (EVar "Ref") (EVar "omEmpty")))))))))))))
 (DTypeSig true "newSession" (TyFun (TyCon "ReplHost") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ReplSession")))))
@@ -784,8 +785,8 @@ prompt host state pending =
 (DFunDef false "declaredLine" (PWild) (EVar "None"))
 (DTypeSig false "valueLine" (TyFun (TyTuple (TyCon "String") (TyCon "PubScheme")) (TyCon "String")))
 (DFunDef false "valueLine" ((PTuple (PVar "name") (PVar "scheme"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "val ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppPubScheme") (EVar "scheme")))) (ELit (LString ""))))
-(DTypeSig true "holdingImports" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "ReplSession"))))))))
-(DFunDef false "holdingImports" ((PVar "host") (PVar "state") (PVar "source") (PVar "parsed")) (EIf (EApp (EVar "hasUseDecls") (EVar "parsed")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "oneLine") (EApp (EFieldAccess (EVar "host") "libraries") (EVar "source")))) (ELam ((PVar "modules")) (EApp (EApp (EApp (EVar "holdingModules") (EVar "host")) (EVar "state")) (EVar "modules")))) (EApp (EVar "Ok") (EVar "state"))))
+(DTypeSig true "holdingImports" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "ReplSession") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
+(DFunDef false "holdingImports" ((PVar "host") (PVar "state") (PVar "source") (PVar "parsed")) (EIf (EApp (EVar "hasUseDecls") (EVar "parsed")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "oneLine") (EApp (EFieldAccess (EVar "host") "libraries") (EVar "source")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "modules") (PVar "keyed")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "holdingModules") (EVar "host")) (EVar "state")) (EVar "modules"))) (ELam ((PVar "held")) (EApp (EVar "Ok") (ETuple (EVar "held") (EVar "keyed"))))))))) (EApp (EVar "Ok") (ETuple (EVar "state") (EVar "parsed")))))
 (DTypeSig false "holdingModules" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyApp (TyCon "List") (TyCon "LibraryModule")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "ReplSession")))))))
 (DFunDef false "holdingModules" (PWild (PVar "state") (PList)) (EApp (EVar "Ok") (EVar "state")))
 (DFunDef false "holdingModules" ((PVar "host") (PVar "state") (PCons (PVar "m") (PVar "rest"))) (EIf (EFieldAccess (EVar "m") "libraryLinked") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "resolveLines") (EApp (EApp (EVar "withLibraries") (EListLit (EVar "m"))) (EVar "state")))) (ELam ((PVar "next")) (EApp (EApp (EApp (EVar "holdingModules") (EVar "host")) (EVar "next")) (EVar "rest")))) (EIf (EApp (EApp (EVar "holdsModule") (EFieldAccess (EVar "m") "libraryId")) (EVar "state")) (EApp (EApp (EApp (EVar "holdingModules") (EVar "host")) (EVar "state")) (EVar "rest")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EMethodRef "map") (ELam ((PVar "line")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "m") "libraryPath"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "")))))) (EApp (EApp (EApp (EVar "holdingSource") (EVar "host")) (EVar "state")) (EVar "m")))) (ELam ((PVar "next")) (EApp (EApp (EApp (EVar "holdingModules") (EVar "host")) (EVar "next")) (EVar "rest")))))))
@@ -805,7 +806,7 @@ prompt host state pending =
 (DFunDef false "settled" (PWild (PCon "Ok" (PTuple (PVar "next") (PVar "lines")))) (EBlock (DoExpr (EApp (EApp (EDictApp "each") (EVar "putStrLn")) (EVar "lines"))) (DoExpr (EVar "next"))))
 (DFunDef false "settled" ((PVar "state") (PCon "Err" (PVar "errors"))) (EBlock (DoExpr (EApp (EApp (EDictApp "each") (EVar "printErr")) (EVar "errors"))) (DoExpr (EVar "state"))))
 (DTypeSig false "dispatchInput" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyEffect ("IO" "FileRead") None (TyCon "ReplSession"))))))
-(DFunDef false "dispatchInput" ((PVar "host") (PVar "state") (PVar "source")) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "source")) (ELit (LString ""))) (EVar "state") (EMatch (EApp (EVar "expressionOf") (EVar "source")) (arm (PCon "Ok" (PTuple (PVar "site") (PVar "body"))) () (EApp (EApp (EVar "settled") (EVar "state")) (EApp (EApp (EApp (EApp (EApp (EVar "evaluate") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "site")) (EVar "body")))) (arm (PCon "Err" (PVar "exprError")) () (EMatch (EApp (EVar "parseLocatedResult") (EVar "source")) (arm (PCon "Ok" (PList)) () (EVar "state")) (arm (PCon "Ok" (PVar "decls")) () (EMatch (EApp (EApp (EApp (EApp (EVar "holdingImports") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "decls")) (arm (PCon "Ok" (PVar "held")) () (EApp (EApp (EVar "settled") (EVar "held")) (EApp (EApp (EApp (EApp (EVar "declare") (EVar "host")) (EVar "held")) (EVar "source")) (EVar "decls")))) (arm (PCon "Err" (PVar "errors")) () (EBlock (DoExpr (EApp (EApp (EDictApp "each") (EVar "printErr")) (EVar "errors"))) (DoExpr (EVar "state")))))) (arm (PCon "Err" (PVar "declError")) () (EBlock (DoExpr (EMatch (EVar "exprError") (arm (PCon "Some" (PVar "e")) () (EApp (EApp (EVar "printInputError") (EVar "declError")) (EVar "e"))) (arm (PCon "None") () (EApp (EApp (EVar "printParseErr") (ELit (LInt 0))) (EVar "declError"))))) (DoExpr (EVar "state")))))))))
+(DFunDef false "dispatchInput" ((PVar "host") (PVar "state") (PVar "source")) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "source")) (ELit (LString ""))) (EVar "state") (EMatch (EApp (EVar "expressionOf") (EVar "source")) (arm (PCon "Ok" (PTuple (PVar "site") (PVar "body"))) () (EApp (EApp (EVar "settled") (EVar "state")) (EApp (EApp (EApp (EApp (EApp (EVar "evaluate") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "site")) (EVar "body")))) (arm (PCon "Err" (PVar "exprError")) () (EMatch (EApp (EVar "parseLocatedResult") (EVar "source")) (arm (PCon "Ok" (PList)) () (EVar "state")) (arm (PCon "Ok" (PVar "decls")) () (EMatch (EApp (EApp (EApp (EApp (EVar "holdingImports") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "decls")) (arm (PCon "Ok" (PTuple (PVar "held") (PVar "keyed"))) () (EApp (EApp (EVar "settled") (EVar "held")) (EApp (EApp (EApp (EApp (EVar "declare") (EVar "host")) (EVar "held")) (EVar "source")) (EVar "keyed")))) (arm (PCon "Err" (PVar "errors")) () (EBlock (DoExpr (EApp (EApp (EDictApp "each") (EVar "printErr")) (EVar "errors"))) (DoExpr (EVar "state")))))) (arm (PCon "Err" (PVar "declError")) () (EBlock (DoExpr (EMatch (EVar "exprError") (arm (PCon "Some" (PVar "e")) () (EApp (EApp (EVar "printInputError") (EVar "declError")) (EVar "e"))) (arm (PCon "None") () (EApp (EApp (EVar "printParseErr") (ELit (LInt 0))) (EVar "declError"))))) (DoExpr (EVar "state")))))))))
 (DTypeSig false "typeCommand" (TyFun (TyCon "ReplHost") (TyFun (TyCon "ReplSession") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))))
 (DFunDef false "typeCommand" ((PVar "host") (PVar "state") (PVar "commandLength") (PVar "source")) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "source")) (ELit (LString ""))) (EApp (EVar "ePutStrLn") (ELit (LString ":type requires an expression"))) (EMatch (EApp (EVar "expressionOf") (EVar "source")) (arm (PCon "Err" (PCon "Some" (PVar "e"))) () (EApp (EApp (EVar "printParseErr") (EBinOp "-" (EVar "expressionOffset") (EVar "commandLength"))) (EVar "e"))) (arm (PCon "Err" (PCon "None")) () (EApp (EVar "ePutStrLn") (ELit (LString ":type requires an expression")))) (arm (PCon "Ok" (PTuple (PVar "site") (PVar "body"))) () (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "typeOf") (EVar "host")) (EVar "state")) (EVar "source")) (EVar "site")) (EVar "body")) (arm (PCon "Ok" (PVar "text")) () (EApp (EVar "putStrLn") (EVar "text"))) (arm (PCon "Err" (PVar "errors")) () (EApp (EApp (EDictApp "each") (EVar "printErr")) (EVar "errors"))))))))
 (DTypeSig false "browseCommand" (TyFun (TyCon "ReplSession") (TyEffect ("IO") None (TyCon "Unit"))))

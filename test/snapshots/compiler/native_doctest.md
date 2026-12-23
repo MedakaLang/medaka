@@ -1,5 +1,5 @@
 # META
-source_lines=715
+source_lines=722
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/native_doctest.mdk — the NATIVE doctest execution engine
@@ -36,10 +36,9 @@ stages=DESUGAR,MARK
 -- importer cannot see.  This mirrors what the interpreter arm already does with
 -- `injectIntoLast` / the `__user__` decl list.
 --
--- ⚠️ `synthSrc` (doctest.mdk) is the SINGLE generator of the `__dt_i__` lines,
--- shared with the interpreter arm.  Do not re-derive that text here.  If the two
--- engines generated different synth source they would be testing different
--- programs, and the whole differential is worthless.
+-- `tools/doctest.mdk` makes both forms of an example's binding, the source a
+-- probe holds (`synthSrcNamed`) and the declarations the interpreter evaluates
+-- (`buildSynthResults`), so that the two engines run one program.
 --
 -- ── the abort rule ──────────────────────────────────────────────────────────
 -- If the probe binary dies partway (a panic in example 9 of 64), every example
@@ -83,6 +82,7 @@ import tools.probe_transcript.{
   Section(..),
   Splice,
   chunksOf,
+  coreAlias,
   declsStart,
   decodeValue,
   endTag,
@@ -558,7 +558,10 @@ doctestSection : String ->
   Section
 doctestSection nonce examples synthResults = Section {
   secPrefix = noncedPrefix sentinelBase nonce,
-  secImports = ["import \{runtimeShimModule nonce} as \{runtimeAlias nonce}"],
+  secImports = [
+    "import core as \{coreAlias nonce}",
+    "import \{runtimeShimModule nonce} as \{runtimeAlias nonce}",
+  ],
   secDecls = synthLines nonce 0 examples synthResults,
   secEntry =
     mainLines nonce 0 examples synthResults
@@ -570,7 +573,13 @@ doctestSection nonce examples synthResults = Section {
 -- The generated names this engine's probe uses, which a nonce must avoid.
 export
 doctestProbePrefixes : List String
-doctestProbePrefixes = ["__ndt_", "NpRuntime_", runtimeDependencyPrefix]
+doctestProbePrefixes =
+  ["__ndt_", "NpCore_", "NpRuntime_", runtimeDependencyPrefix]
+
+-- Example [i]'s binding as the probe holds it.
+bindingSource : String -> Int -> Example -> String
+bindingSource nonce i =
+  synthSrcNamed "\{coreAlias nonce}.debug" (probeBindingName nonce i)
 
 probeBindingName : String -> Int -> String
 probeBindingName nonce i = "__ndt_\{probeNameNonce nonce}_\{intToString i}__"
@@ -587,8 +596,7 @@ synthLines : String ->
 synthLines _ _ [] _ = []
 synthLines _ _ (_ :: _) [] = []
 synthLines nonce i (ex :: rest) ((Ok _) :: srRest) =
-  synthSrcNamed (probeBindingName nonce i) ex
-    :: synthLines nonce (i + 1) rest srRest
+  bindingSource nonce i ex :: synthLines nonce (i + 1) rest srRest
 synthLines nonce i (_ :: rest) ((Err _) :: srRest) =
   synthLines nonce (i + 1) rest srRest
 
@@ -604,7 +612,7 @@ doctestRegions : String ->
 doctestRegions nonce examples synthResults start = go 0 start examples synthResults
   where
     go i at (ex :: rest) ((Ok _) :: srRest) =
-      let count = linesIn [synthSrcNamed (probeBindingName nonce i) ex]
+      let count = linesIn [bindingSource nonce i ex]
       Region at count (exampleLine ex) "doctest"
         :: go (i + 1) (at + count) rest srRest
     go i at (_ :: rest) ((Err _) :: srRest) = go (i + 1) at rest srRest
@@ -701,10 +709,9 @@ renderAll chunks (note, later) i (_ :: rest) (sr :: srRest) =
   let next = if r == Err note then (later, later) else (note, later)
   r :: renderAll chunks next (i + 1) rest srRest
 
--- The `Err _` synth arm's payload is never read: `buildDetailsFrom`'s
--- `oneResultOk` reports that example's own synth error (a parse or name error)
--- and ignores the rendered entry.  It exists to keep the list positionally
--- aligned with `examples`.
+-- The `Err _` synth arm's payload is never read: `judgeExample` reports that
+-- example's own synth error (a parse or name error) and ignores the rendered
+-- entry.  It exists to keep the list positionally aligned with `examples`.
 renderOne : List Chunk ->
   String ->
   Int ->
@@ -728,7 +735,7 @@ renderOne chunks note i (Ok _) = match lookupChunk (valueTag i) chunks
 (DUse false (UseGroup ("list") ((mem "dropWhile" false) (mem "mapWithIndex" false) (mem "span" false))))
 (DUse false (UseGroup ("string") ((mem "indexOf" false) (mem "startsWith" false) (mem "take" false))))
 (DUse false (UseAlias ("map") "M"))
-(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "Region" true) (mem "Section" true) (mem "Splice" false) (mem "chunksOf" false) (mem "declsStart" false) (mem "decodeValue" false) (mem "endTag" false) (mem "freshProbeNonce" false) (mem "firstNonEmptyLine" false) (mem "linesIn" false) (mem "lookupChunk" false) (mem "mintNonce" false) (mem "noSplice" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "runtimeShimModule" false) (mem "sentinelLine" false) (mem "spliceAfter" false) (mem "tagsInOrder" false) (mem "valuePrintExprWith" false) (mem "withRegions" false) (mem "withTarget" false))))
+(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "Region" true) (mem "Section" true) (mem "Splice" false) (mem "chunksOf" false) (mem "coreAlias" false) (mem "declsStart" false) (mem "decodeValue" false) (mem "endTag" false) (mem "freshProbeNonce" false) (mem "firstNonEmptyLine" false) (mem "linesIn" false) (mem "lookupChunk" false) (mem "mintNonce" false) (mem "noSplice" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "runtimeShimModule" false) (mem "sentinelLine" false) (mem "spliceAfter" false) (mem "tagsInOrder" false) (mem "valuePrintExprWith" false) (mem "withRegions" false) (mem "withTarget" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "RunResult" false) (mem "DoctestBatch" true) (mem "buildDetailsFrom" false) (mem "exampleExpected" false) (mem "exampleLine" false) (mem "synthSrcNamed" false))))
 (DTypeSig false "sentinelBase" (TyCon "String"))
 (DFunDef false "sentinelBase" () (ELit (LString "@@__mdk_native_doctest__@@")))
@@ -802,18 +809,20 @@ renderOne chunks note i (Ok _) = match lookupChunk (valueTag i) chunks
 (DTypeSig false "probeSource" (TyFun (TyCon "String") (TyFun (TyCon "Section") (TyCon "String"))))
 (DFunDef false "probeSource" ((PVar "tsrc") (PVar "section")) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "withTarget") (EFieldAccess (EVar "section") "secImports")) (EVar "tsrc")) (EFieldAccess (EVar "section") "secDecls")) (EListLit (ELit (LString "")) (ELit (LString "main =")))) (EFieldAccess (EVar "section") "secEntry")) (EListLit (ELit (LString ""))))))
 (DTypeSig true "doctestSection" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "Section")))))
-(DFunDef false "doctestSection" ((PVar "nonce") (PVar "examples") (PVar "synthResults")) (ERecordCreate "Section" ((fa "secPrefix" (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (fa "secImports" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeShimModule") (EVar "nonce")))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ""))))) (fa "secDecls" (EApp (EApp (EApp (EApp (EVar "synthLines") (EVar "nonce")) (ELit (LInt 0))) (EVar "examples")) (EVar "synthResults"))) (fa "secEntry" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "mainLines") (EVar "nonce")) (ELit (LInt 0))) (EVar "examples")) (EVar "synthResults")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".putStrLn \""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "sentinelLine") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (EVar "endTag")))) (ELit (LString "\"")))))))))
+(DFunDef false "doctestSection" ((PVar "nonce") (PVar "examples") (PVar "synthResults")) (ERecordCreate "Section" ((fa "secPrefix" (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (fa "secImports" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "import core as ")) (EApp (EVar "$core.display") (EApp (EVar "coreAlias") (EVar "nonce")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeShimModule") (EVar "nonce")))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ""))))) (fa "secDecls" (EApp (EApp (EApp (EApp (EVar "synthLines") (EVar "nonce")) (ELit (LInt 0))) (EVar "examples")) (EVar "synthResults"))) (fa "secEntry" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "mainLines") (EVar "nonce")) (ELit (LInt 0))) (EVar "examples")) (EVar "synthResults")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".putStrLn \""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "sentinelLine") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (EVar "endTag")))) (ELit (LString "\"")))))))))
 (DTypeSig true "doctestProbePrefixes" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "doctestProbePrefixes" () (EListLit (ELit (LString "__ndt_")) (ELit (LString "NpRuntime_")) (EVar "runtimeDependencyPrefix")))
+(DFunDef false "doctestProbePrefixes" () (EListLit (ELit (LString "__ndt_")) (ELit (LString "NpCore_")) (ELit (LString "NpRuntime_")) (EVar "runtimeDependencyPrefix")))
+(DTypeSig false "bindingSource" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Example") (TyCon "String")))))
+(DFunDef false "bindingSource" ((PVar "nonce") (PVar "i")) (EApp (EApp (EVar "synthSrcNamed") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "coreAlias") (EVar "nonce")))) (ELit (LString ".debug")))) (EApp (EApp (EVar "probeBindingName") (EVar "nonce")) (EVar "i"))))
 (DTypeSig false "probeBindingName" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "probeBindingName" ((PVar "nonce") (PVar "i")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "__ndt_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString "_"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "__"))))
 (DTypeSig false "synthLines" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "synthLines" (PWild PWild (PList) PWild) (EListLit))
 (DFunDef false "synthLines" (PWild PWild (PCons PWild PWild) (PList)) (EListLit))
-(DFunDef false "synthLines" ((PVar "nonce") (PVar "i") (PCons (PVar "ex") (PVar "rest")) (PCons (PCon "Ok" PWild) (PVar "srRest"))) (EBinOp "::" (EApp (EApp (EVar "synthSrcNamed") (EApp (EApp (EVar "probeBindingName") (EVar "nonce")) (EVar "i"))) (EVar "ex")) (EApp (EApp (EApp (EApp (EVar "synthLines") (EVar "nonce")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EVar "srRest"))))
+(DFunDef false "synthLines" ((PVar "nonce") (PVar "i") (PCons (PVar "ex") (PVar "rest")) (PCons (PCon "Ok" PWild) (PVar "srRest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "bindingSource") (EVar "nonce")) (EVar "i")) (EVar "ex")) (EApp (EApp (EApp (EApp (EVar "synthLines") (EVar "nonce")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EVar "srRest"))))
 (DFunDef false "synthLines" ((PVar "nonce") (PVar "i") (PCons PWild (PVar "rest")) (PCons (PCon "Err" PWild) (PVar "srRest"))) (EApp (EApp (EApp (EApp (EVar "synthLines") (EVar "nonce")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EVar "srRest")))
 (DTypeSig true "doctestRegions" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Region")))))))
-(DFunDef false "doctestRegions" ((PVar "nonce") (PVar "examples") (PVar "synthResults") (PVar "start")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "at") (PCons (PVar "ex") (PVar "rest")) (PCons (PCon "Ok" PWild) (PVar "srRest"))) (EBlock (DoLet false false (PVar "count") (EApp (EVar "linesIn") (EListLit (EApp (EApp (EVar "synthSrcNamed") (EApp (EApp (EVar "probeBindingName") (EVar "nonce")) (EVar "i"))) (EVar "ex"))))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "Region") (EVar "at")) (EVar "count")) (EApp (EVar "exampleLine") (EVar "ex"))) (ELit (LString "doctest"))) (EApp (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EVar "at") (EVar "count"))) (EVar "rest")) (EVar "srRest")))))) (clause ((PVar "i") (PVar "at") (PCons PWild (PVar "rest")) (PCons (PCon "Err" PWild) (PVar "srRest"))) (EApp (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "at")) (EVar "rest")) (EVar "srRest"))) (clause (PWild PWild PWild PWild) (EListLit)))) (EApp (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "start")) (EVar "examples")) (EVar "synthResults"))))
+(DFunDef false "doctestRegions" ((PVar "nonce") (PVar "examples") (PVar "synthResults") (PVar "start")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "at") (PCons (PVar "ex") (PVar "rest")) (PCons (PCon "Ok" PWild) (PVar "srRest"))) (EBlock (DoLet false false (PVar "count") (EApp (EVar "linesIn") (EListLit (EApp (EApp (EApp (EVar "bindingSource") (EVar "nonce")) (EVar "i")) (EVar "ex"))))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "Region") (EVar "at")) (EVar "count")) (EApp (EVar "exampleLine") (EVar "ex"))) (ELit (LString "doctest"))) (EApp (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EVar "at") (EVar "count"))) (EVar "rest")) (EVar "srRest")))))) (clause ((PVar "i") (PVar "at") (PCons PWild (PVar "rest")) (PCons (PCon "Err" PWild) (PVar "srRest"))) (EApp (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "at")) (EVar "rest")) (EVar "srRest"))) (clause (PWild PWild PWild PWild) (EListLit)))) (EApp (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "start")) (EVar "examples")) (EVar "synthResults"))))
 (DTypeSig false "mainLines" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "mainLines" (PWild PWild (PList) PWild) (EListLit))
 (DFunDef false "mainLines" (PWild PWild (PCons PWild PWild) (PList)) (EListLit))
@@ -851,7 +860,7 @@ renderOne chunks note i (Ok _) = match lookupChunk (valueTag i) chunks
 (DUse false (UseGroup ("list") ((mem "dropWhile" false) (mem "mapWithIndex" false) (mem "span" false))))
 (DUse false (UseGroup ("string") ((mem "indexOf" false) (mem "startsWith" false) (mem "take" false))))
 (DUse false (UseAlias ("map") "M"))
-(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "Region" true) (mem "Section" true) (mem "Splice" false) (mem "chunksOf" false) (mem "declsStart" false) (mem "decodeValue" false) (mem "endTag" false) (mem "freshProbeNonce" false) (mem "firstNonEmptyLine" false) (mem "linesIn" false) (mem "lookupChunk" false) (mem "mintNonce" false) (mem "noSplice" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "runtimeShimModule" false) (mem "sentinelLine" false) (mem "spliceAfter" false) (mem "tagsInOrder" false) (mem "valuePrintExprWith" false) (mem "withRegions" false) (mem "withTarget" false))))
+(DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "Region" true) (mem "Section" true) (mem "Splice" false) (mem "chunksOf" false) (mem "coreAlias" false) (mem "declsStart" false) (mem "decodeValue" false) (mem "endTag" false) (mem "freshProbeNonce" false) (mem "firstNonEmptyLine" false) (mem "linesIn" false) (mem "lookupChunk" false) (mem "mintNonce" false) (mem "noSplice" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "runtimeShimModule" false) (mem "sentinelLine" false) (mem "spliceAfter" false) (mem "tagsInOrder" false) (mem "valuePrintExprWith" false) (mem "withRegions" false) (mem "withTarget" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "RunResult" false) (mem "DoctestBatch" true) (mem "buildDetailsFrom" false) (mem "exampleExpected" false) (mem "exampleLine" false) (mem "synthSrcNamed" false))))
 (DTypeSig false "sentinelBase" (TyCon "String"))
 (DFunDef false "sentinelBase" () (ELit (LString "@@__mdk_native_doctest__@@")))
@@ -925,18 +934,20 @@ renderOne chunks note i (Ok _) = match lookupChunk (valueTag i) chunks
 (DTypeSig false "probeSource" (TyFun (TyCon "String") (TyFun (TyCon "Section") (TyCon "String"))))
 (DFunDef false "probeSource" ((PVar "tsrc") (PVar "section")) (EApp (EVar "joinNl") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "withTarget") (EFieldAccess (EVar "section") "secImports")) (EVar "tsrc")) (EFieldAccess (EVar "section") "secDecls")) (EListLit (ELit (LString "")) (ELit (LString "main =")))) (EFieldAccess (EVar "section") "secEntry")) (EListLit (ELit (LString ""))))))
 (DTypeSig true "doctestSection" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "Section")))))
-(DFunDef false "doctestSection" ((PVar "nonce") (PVar "examples") (PVar "synthResults")) (ERecordCreate "Section" ((fa "secPrefix" (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (fa "secImports" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeShimModule") (EVar "nonce")))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ""))))) (fa "secDecls" (EApp (EApp (EApp (EApp (EVar "synthLines") (EVar "nonce")) (ELit (LInt 0))) (EVar "examples")) (EVar "synthResults"))) (fa "secEntry" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "mainLines") (EVar "nonce")) (ELit (LInt 0))) (EVar "examples")) (EVar "synthResults")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".putStrLn \""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "sentinelLine") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (EVar "endTag")))) (ELit (LString "\"")))))))))
+(DFunDef false "doctestSection" ((PVar "nonce") (PVar "examples") (PVar "synthResults")) (ERecordCreate "Section" ((fa "secPrefix" (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (fa "secImports" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "import core as ")) (EApp (EVar "$core.display") (EApp (EVar "coreAlias") (EVar "nonce")))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeShimModule") (EVar "nonce")))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ""))))) (fa "secDecls" (EApp (EApp (EApp (EApp (EVar "synthLines") (EVar "nonce")) (ELit (LInt 0))) (EVar "examples")) (EVar "synthResults"))) (fa "secEntry" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "mainLines") (EVar "nonce")) (ELit (LInt 0))) (EVar "examples")) (EVar "synthResults")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".putStrLn \""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "sentinelLine") (EApp (EApp (EVar "noncedPrefix") (EVar "sentinelBase")) (EVar "nonce"))) (EVar "endTag")))) (ELit (LString "\"")))))))))
 (DTypeSig true "doctestProbePrefixes" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "doctestProbePrefixes" () (EListLit (ELit (LString "__ndt_")) (ELit (LString "NpRuntime_")) (EVar "runtimeDependencyPrefix")))
+(DFunDef false "doctestProbePrefixes" () (EListLit (ELit (LString "__ndt_")) (ELit (LString "NpCore_")) (ELit (LString "NpRuntime_")) (EVar "runtimeDependencyPrefix")))
+(DTypeSig false "bindingSource" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Example") (TyCon "String")))))
+(DFunDef false "bindingSource" ((PVar "nonce") (PVar "i")) (EApp (EApp (EVar "synthSrcNamed") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "coreAlias") (EVar "nonce")))) (ELit (LString ".debug")))) (EApp (EApp (EVar "probeBindingName") (EVar "nonce")) (EVar "i"))))
 (DTypeSig false "probeBindingName" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "probeBindingName" ((PVar "nonce") (PVar "i")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "__ndt_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString "_"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "__"))))
 (DTypeSig false "synthLines" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "synthLines" (PWild PWild (PList) PWild) (EListLit))
 (DFunDef false "synthLines" (PWild PWild (PCons PWild PWild) (PList)) (EListLit))
-(DFunDef false "synthLines" ((PVar "nonce") (PVar "i") (PCons (PVar "ex") (PVar "rest")) (PCons (PCon "Ok" PWild) (PVar "srRest"))) (EBinOp "::" (EApp (EApp (EVar "synthSrcNamed") (EApp (EApp (EVar "probeBindingName") (EVar "nonce")) (EVar "i"))) (EVar "ex")) (EApp (EApp (EApp (EApp (EVar "synthLines") (EVar "nonce")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EVar "srRest"))))
+(DFunDef false "synthLines" ((PVar "nonce") (PVar "i") (PCons (PVar "ex") (PVar "rest")) (PCons (PCon "Ok" PWild) (PVar "srRest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "bindingSource") (EVar "nonce")) (EVar "i")) (EVar "ex")) (EApp (EApp (EApp (EApp (EVar "synthLines") (EVar "nonce")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EVar "srRest"))))
 (DFunDef false "synthLines" ((PVar "nonce") (PVar "i") (PCons PWild (PVar "rest")) (PCons (PCon "Err" PWild) (PVar "srRest"))) (EApp (EApp (EApp (EApp (EVar "synthLines") (EVar "nonce")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EVar "srRest")))
 (DTypeSig true "doctestRegions" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Region")))))))
-(DFunDef false "doctestRegions" ((PVar "nonce") (PVar "examples") (PVar "synthResults") (PVar "start")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "at") (PCons (PVar "ex") (PVar "rest")) (PCons (PCon "Ok" PWild) (PVar "srRest"))) (EBlock (DoLet false false (PVar "count") (EApp (EVar "linesIn") (EListLit (EApp (EApp (EVar "synthSrcNamed") (EApp (EApp (EVar "probeBindingName") (EVar "nonce")) (EVar "i"))) (EVar "ex"))))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "Region") (EVar "at")) (EDictApp "count")) (EApp (EVar "exampleLine") (EVar "ex"))) (ELit (LString "doctest"))) (EApp (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EVar "at") (EDictApp "count"))) (EVar "rest")) (EVar "srRest")))))) (clause ((PVar "i") (PVar "at") (PCons PWild (PVar "rest")) (PCons (PCon "Err" PWild) (PVar "srRest"))) (EApp (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "at")) (EVar "rest")) (EVar "srRest"))) (clause (PWild PWild PWild PWild) (EListLit)))) (EApp (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "start")) (EVar "examples")) (EVar "synthResults"))))
+(DFunDef false "doctestRegions" ((PVar "nonce") (PVar "examples") (PVar "synthResults") (PVar "start")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "at") (PCons (PVar "ex") (PVar "rest")) (PCons (PCon "Ok" PWild) (PVar "srRest"))) (EBlock (DoLet false false (PVar "count") (EApp (EVar "linesIn") (EListLit (EApp (EApp (EApp (EVar "bindingSource") (EVar "nonce")) (EVar "i")) (EVar "ex"))))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "Region") (EVar "at")) (EDictApp "count")) (EApp (EVar "exampleLine") (EVar "ex"))) (ELit (LString "doctest"))) (EApp (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EVar "at") (EDictApp "count"))) (EVar "rest")) (EVar "srRest")))))) (clause ((PVar "i") (PVar "at") (PCons PWild (PVar "rest")) (PCons (PCon "Err" PWild) (PVar "srRest"))) (EApp (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "at")) (EVar "rest")) (EVar "srRest"))) (clause (PWild PWild PWild PWild) (EListLit)))) (EApp (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "start")) (EVar "examples")) (EVar "synthResults"))))
 (DTypeSig false "mainLines" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "mainLines" (PWild PWild (PList) PWild) (EListLit))
 (DFunDef false "mainLines" (PWild PWild (PCons PWild PWild) (PList)) (EListLit))

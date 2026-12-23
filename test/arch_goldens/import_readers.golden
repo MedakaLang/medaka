@@ -1,6 +1,6 @@
 driver.diagnostics DUse	3
 driver.diagnostics UseMember	6
-driver.loader DUse	14
+driver.loader DUse	13
 driver.main_autoprint DUse	2
 driver.main_autoprint UseMember	2
 entries.entry_support DUse	2
@@ -12,7 +12,7 @@ ir.sexp DUse	2
 ir.sexp UseMember	3
 tools.doc DUse	3
 tools.doc UseMember	4
-tools.doctest DUse	2
+tools.doctest DUse	3
 tools.fmt DUse	1
 tools.lint_dup DUse	1
 tools.lint_rule_dead_code DUse	1
@@ -32,8 +32,9 @@ tools.printer UseMember	3
 tools.prop_helpers DUse	1
 tools.refindex DUse	7
 tools.refindex UseMember	8
+tools.repl DUse	1
 tools.repl_session DUse	18
-tools.repl_session UseMember	13
+tools.repl_session UseMember	14
 tools.syntax_queries DUse	2
 types.annotate DUse	1
 types.annotate UseMember	1

@@ -1,0 +1,15 @@
+-- A local loop of effect-indexed steps takes the open row from its lambda's annotation.
+import async.{Async, liftIO, run}
+
+steps : Int -> Async <Stdout | e> Int
+steps n = go n
+  where
+    go =
+      (k =>
+        if k <= 0 then
+          deferPure 7
+        else
+          deferThen (liftIO (_ => println k)) (_ =>
+            go (k - 1))) : Int -> Async <Stdout | e> Int
+
+main = println (run (steps 2))

@@ -67,7 +67,9 @@ test "run and build+exec agree with every fixture's pinned outcome" =
 -- #3781: the interpreter arm of `medaka test` names the file in the
 -- diagnostic, as `medaka run` does, rather than printing a bare `:L:C:`.
 -- `at` is the `L:C` the diagnostic must carry, or "" to pin only the file; the
--- located parse puts it where `medaka run` reports the same call.
+-- located parse puts it where `medaka run` reports the same call.  Every phase runs
+-- in the supervised interpreter worker, so the overflow is in the errored row on
+-- stdout.
 namesFile : String -> String -> <Exec, IO> Expectation
 namesFile name at =
   let fixture = "\{medakaRoot ()}/test/stack_overflow_test_fixtures/\{name}.mdk"
@@ -75,27 +77,16 @@ namesFile name at =
     "test", "--engines", "eval", fixture
   ])
     Err e => fail "medaka test: \{e}"
-    Ok (code, out, re) =>
+    Ok (code, out, _) =>
       if code == 0 then
         fail "medaka test exited 0 despite a stack overflow"
-      else match (filter
-        (contains "[E-STACK-OVERFLOW]")
-        (stackOverflowLines name out re))
+      else match filter (contains "[E-STACK-OVERFLOW]") (lines out)
         [] => fail "no E-STACK-OVERFLOW line in the test report"
         ls =>
           expectSatisfies
             "every diagnostic names \{name}.mdk:\{at}"
             (all (contains "\{name}.mdk:\{at}"))
             ls
-
--- Properties and `test` bodies run in the supervised interpreter worker, which
--- returns the overflow in its errored row on stdout (it also forwards the
--- panic line to stderr). A doctest runs in the `medaka test` process, which
--- prints the overflow on stderr.
-stackOverflowLines : String -> String -> String -> List String
-stackOverflowLines "deep_in_prop" out _ = lines out
-stackOverflowLines "deep_in_test_block" out _ = lines out
-stackOverflowLines _ _ err = lines err
 
 test "medaka test under the interpreter names the file at a stack overflow" =
   namesFile "deep_in_test_block" ""

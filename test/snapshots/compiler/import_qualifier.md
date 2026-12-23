@@ -1,5 +1,5 @@
 # META
-source_lines=380
+source_lines=381
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/import_qualifier.mdk — the qualifier an import binds.
@@ -85,6 +85,7 @@ capitalized w =
 
 -- The segments of the module an import reads.  `import a.b` takes the name `b`
 -- from the module `a`; a one-segment path is the module itself.
+export
 importedModule : UsePath -> List String
 importedModule (UseName (ns@(_ :: _ :: _))) = initList ns
 importedModule (UseName ns) = ns
@@ -396,7 +397,7 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DTypeSig false "capitalized" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "capitalized" ((PLit (LString ""))) (ELit (LString "")))
 (DFunDef false "capitalized" ((PVar "w")) (EBinOp "++" (EApp (EVar "stringToUpper") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "w"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "w"))) (EVar "w"))))
-(DTypeSig false "importedModule" (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig true "importedModule" (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "importedModule" ((PCon "UseName" (PAs "ns" (PCons PWild (PCons PWild PWild))))) (EApp (EVar "initList") (EVar "ns")))
 (DFunDef false "importedModule" ((PCon "UseName" (PVar "ns"))) (EVar "ns"))
 (DFunDef false "importedModule" ((PCon "UseGroup" (PVar "ns") PWild)) (EVar "ns"))
@@ -537,7 +538,7 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DTypeSig false "capitalized" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "capitalized" ((PLit (LString ""))) (ELit (LString "")))
 (DFunDef false "capitalized" ((PVar "w")) (EBinOp "++" (EApp (EVar "stringToUpper") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "w"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "w"))) (EVar "w"))))
-(DTypeSig false "importedModule" (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig true "importedModule" (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "importedModule" ((PCon "UseName" (PAs "ns" (PCons PWild (PCons PWild PWild))))) (EApp (EVar "initList") (EVar "ns")))
 (DFunDef false "importedModule" ((PCon "UseName" (PVar "ns"))) (EVar "ns"))
 (DFunDef false "importedModule" ((PCon "UseGroup" (PVar "ns") PWild)) (EVar "ns"))

@@ -3,7 +3,7 @@
 ⚠️ **NOT two drivers.** This row said "prelude-only → single-file" until 2026-07-30, which
 reads as a second elaboration path and is false: the prelude-only arm routes a no-import
 file through the degenerate 1-module list `[(rootId, decls)]`, and every arm of
-`runChosen` reaches `elaborateModules` — the doctest arm through the 1-module wrapper
+`exampleEnv` reaches `elaborateModules` — the doctest arm through the 1-module wrapper
 `elaborateOne`, the prop and `test "…"` arms through `prepareSingle`.
 
 What the no-import arm actually carries is a residual **flatten** — the prelude is
@@ -17,7 +17,7 @@ Both are workarounds for the flatten; under DICT §7.1 U1 (prelude is a node) a 
 (ARCH E-5, #1521, owns but does not close #1223): the prelude-only doctest path once
 stamped its one node under a synthetic id, `"__user__"`, while the loader stamped the same
 file under its loader-derived id, so one declaration carried two identities in a single
-`medaka test <dir>` process (#1223, S2). Every prelude-only arm (`runChosen`'s `DtSingle`
+`medaka test <dir>` process (#1223, S2). Every prelude-only arm (`exampleEnv`'s `DtSingle`
 clause for doctests, `prepareSingle` for the prop and `test "…"` phases) now names its node
 `canonicalPathId` (`driver/loader.mdk`) through the shared `singleRootId`: the loader's own
 mint, the key a sibling's import of the file gets, which depends on the file's realpath and

@@ -257,6 +257,32 @@ recordAuthorityFrom solver origin exact context lower upper =
       }
       :: scope.essAuthorities.value
 
+-- The lower bounds the open scope holds of [cell], in no order.
+export
+authorityLowers : SummarySolver c -> Ref Authvar -> List Authority
+authorityLowers solver cell = match solver.essStack.value
+  scope :: _ =>
+    map
+      (w => w.awLower)
+      (filter
+        (w => isVar (authvarId cell) (authNorm w.awUpper))
+        scope.essAuthorities.value)
+  [] => []
+
+-- Must the row [cell] stands for cover another, by a relation the open scope holds?
+export
+coversAnotherRow : SummarySolver c -> Ref Effvar -> Bool
+coversAnotherRow solver cell = match solver.essStack.value
+  scope :: _ =>
+    anyList
+      (rel =>
+        not rel.esrExact
+          && anyList
+            (upper => effvarId upper == effvarId cell)
+            (snd (rowFlat rel.esrUpper)))
+      scope.essRelations.value
+  [] => False
+
 data SolveEdge = SolveEdge {
   eseTarget : Int,
   eseCoverAtoms : List Atom,

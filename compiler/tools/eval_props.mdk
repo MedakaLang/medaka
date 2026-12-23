@@ -1,9 +1,9 @@
 -- compiler/tools/eval_props.mdk — nonce-framed property and test rows for the
 -- isolated interpreter worker.
 --
--- A property body, generator, shrinker, or `test` body may panic. Panics are not
--- catchable in Medaka, so test_worker runs a file's interpreter properties and
--- `test` decls in one child process. This module owns the narrow stdout
+-- A property body, generator, shrinker, `test` body or doctest example may panic.
+-- Panics are not catchable in Medaka, so test_worker runs a file's interpreter
+-- properties and `test` decls in one child process, and its examples in another. This module owns the narrow stdout
 -- protocol between that child and its parent. A fresh nonce separates ordinary
 -- target output from runner rows. One transcript carries the rows of a mixed
 -- request list, properties first and then tests, and a row's tag is its
@@ -49,13 +49,16 @@ import tools.prop_runner.{
 
 -- One request of the worker's mixed list: a property by its replay request, or
 -- a `test` by its position among the file's selected tests, its name and its
--- source line.
+-- source line, or a doctest example by its position among the selected examples,
+-- its label and its line.  A list with an example holds only examples: they are
+-- evaluated in trees of their own.
 public export data EvalWorkerRequest =
   | EvalPropRequest PropRequest
   | EvalTestRequest Int String Int
+  | EvalExampleRequest Int String Int
 
--- What the worker answered: its property rows and its `test` rows, each in
--- request order.
+-- What the worker answered: its property rows and its `test` or example rows,
+-- each in request order.
 public export data EvalWorkerRows =
   EvalWorkerRows (List PropResult) (List (String, Int, ExResult))
 
@@ -117,7 +120,7 @@ export
 emitEvalPropRow : String -> Int -> PropResult -> <IO> Unit
 emitEvalPropRow nonce i row = emitRowJson nonce i (propResultJson row)
 
--- Request [i]'s row for a `test` named [name] at source line [line].
+-- Request [i]'s row for a `test`, or an example, named [name] at source line [line].
 export
 emitEvalTestRow : String -> Int -> String -> Int -> ExResult -> <IO> Unit
 emitEvalTestRow nonce i name line result =
@@ -282,6 +285,7 @@ decodeRow request [line] = do
     EvalPropRequest propRequest =>
       map WorkerPropRow (decodeResult propRequest json)
     EvalTestRequest _ name testLine => decodeTestRow name testLine json
+    EvalExampleRequest _ label line => decodeTestRow label line json
 decodeRow _ _ = Err "interpreter worker row was not one JSON value"
 
 decodeResult : PropRequest -> Json -> Result String PropResult

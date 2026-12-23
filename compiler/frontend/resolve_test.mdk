@@ -1099,6 +1099,92 @@ splitGroupMessages : String -> List String
 splitGroupMessages src =
   map ppResError (resolveProgram [] [] (desugar (parse src)))
 
+test "an interface member's default clauses are contiguous" = expectEach [
+  (
+    "split by another member's default",
+    expectEqual
+      [
+        "clauses of `get` must be contiguous; group its clauses and signature together",
+      ]
+      (splitGroupMessages
+        """
+interface G a where
+  get : a -> Bool -> Int
+  get _ True = 1
+  other : a -> Int
+  other _ = 1
+  get _ False = 100
+"""),
+  ),
+  (
+    "signatures first, then each member's clauses",
+    expectEqual
+      []
+      (splitGroupMessages
+        """
+interface G a where
+  get : a -> Bool -> Int
+  other : a -> Int
+  get _ True = 1
+  get _ False = 100
+  other _ = 1
+"""),
+  ),
+]
+
+test "an impl's clauses are contiguous, and an interface member has one signature" = expectEach
+  [
+    (
+      "an impl's clauses split by another method",
+      expectEqual
+        [
+          "clauses of `get` must be contiguous; group its clauses and signature together",
+        ]
+        (splitGroupMessages
+          """
+interface G a where
+  get : a -> Bool -> Int
+  other : a -> Int
+data B = B
+impl G B where
+  get _ True = 1
+  other _ = 1
+  get _ False = 100
+"""),
+    ),
+    (
+      "a second signature",
+      expectEqual
+        [
+          "duplicate definition of `s`, first defined at line 2; rename or remove this one",
+        ]
+        (locatedMessages
+          """
+interface G a where
+  s : a -> Int
+  s : a -> String
+"""),
+    ),
+    (
+      "a second signature after the default",
+      expectEqual
+        [
+          "duplicate definition of `s`, first defined at line 2; rename or remove this one",
+        ]
+        (locatedMessages
+          """
+interface G a where
+  s : a -> Int
+  s _ = 1
+  s : a -> Int
+"""),
+    ),
+  ]
+
+locatedMessages : String -> List String
+locatedMessages src =
+  map ppResError (resolveProgram [] [] (desugar (parseLocated src)))
+
 test "a where group whose function clauses are split by another binding is a duplicate" = expectEach
   [
     (

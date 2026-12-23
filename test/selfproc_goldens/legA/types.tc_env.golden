@@ -326,3 +326,4 @@ varSlots : List (String, Kind) -> String -> List Kind
 variantNamed : String -> List Variant -> Bool
 withCtors : ModuleCtx -> SpellingPop Scheme -> TcEnv
 withPublicity : List (Option KindHead) -> List (Option (TabKey, List Kind)) -> List (Option (Bool, (TabKey, List Kind)))
+withoutOwnValues : List Decl -> List (String, a) -> List (String, a)
