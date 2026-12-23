@@ -54,6 +54,7 @@ import frontend.ast.{
   tabKeyOf,
   tabKeyName,
   lookupTab,
+  guardMissName,
 }
 import list.{replicate, take, drop}
 import support.ordmap.{
@@ -486,7 +487,9 @@ oGetArity oracle c
 export
 desugarPat : Oracle -> Pat -> Pat
 desugarPat _ PWild = PWild
-desugarPat _ (PVar _ _ _) = PWild
+-- The variable of a guard's miss arm stays, for `patUnreachable`; the matrix reads
+-- it as the wildcard it is.
+desugarPat _ (p@(PVar name _ _)) = if name == guardMissName then p else PWild
 desugarPat _ (PLit (LBool True)) = PCon "True" OriginBuiltin []
 desugarPat _ (PLit (LBool False)) = PCon "False" OriginBuiltin []
 desugarPat _ (PLit LUnit) = PCon unitCtor OriginBuiltin []
@@ -585,7 +588,8 @@ specConRow _ _ [] = None
 specConRow c _ ((PCon c2 _ args) :: rest)
   | c2 == c = Some (args ++ rest)
   | otherwise = None
-specConRow _ arity (PWild :: rest) = Some (replicate arity PWild ++ rest)
+specConRow _ arity ((PWild | PVar _ _ _) :: rest) =
+  Some (replicate arity PWild ++ rest)
 specConRow _ _ _ = None
 
 specializeLit : Lit -> List (List Pat) -> List (List Pat)
@@ -597,7 +601,7 @@ specializeLit l (row :: rest) = match specLitRow l row
 specLitRow : Lit -> List Pat -> Option (List Pat)
 specLitRow _ [] = None
 specLitRow l ((PLit l2) :: rest) = if litEq l2 l then Some rest else None
-specLitRow _ (PWild :: rest) = Some rest
+specLitRow _ ((PWild | PVar _ _ _) :: rest) = Some rest
 specLitRow _ _ = None
 
 -- Alloc-free literal equality (#988, mirroring `litEq` in core_ir_lower.mdk from
@@ -627,7 +631,7 @@ defaultMatrix (row :: rest) = match defRow row
   None => defaultMatrix rest
 
 defRow : List Pat -> Option (List Pat)
-defRow (PWild :: rest) = Some rest
+defRow ((PWild | PVar _ _ _) :: rest) = Some rest
 defRow _ = None
 
 headCtors : List (List Pat) -> List String
@@ -767,7 +771,7 @@ headBucketRow _ acc = acc
 
 anyWildHead : List (List Pat) -> Bool
 anyWildHead [] = False
-anyWildHead ((PWild :: _) :: _) = True
+anyWildHead (((PWild | PVar _ _ _) :: _) :: _) = True
 anyWildHead (_ :: rest) = anyWildHead rest
 
 -- The signature is fully covered when every constructor heads at least one row —
@@ -805,6 +809,7 @@ usefulBranchIn oracle buckets restQ c =
 -- flag an arm only when it is provably dead via unconditional predecessors.
 export
 patUnreachable : Oracle -> Option TabKey -> List (List Pat) -> Pat -> Bool
+patUnreachable _ _ _ (PVar _ _ _) = False
 patUnreachable oracle col0 precMatrix qpat =
   not (useful oracle col0 precMatrix [qpat])
 

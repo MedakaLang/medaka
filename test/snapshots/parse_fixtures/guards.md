@@ -23,7 +23,7 @@ firstPos xs
   | True = 0
 # DESUGAR
 (DFunDef false "sign" ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 0))) (ELit (LString "neg")) (EIf (EBinOp ">" (EVar "n") (ELit (LInt 0))) (ELit (LString "pos")) (EIf (EVar "True") (ELit (LString "zero")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DFunDef false "firstPos" ((PVar "xs")) (EMatch (EApp (EVar "head") (EVar "xs")) (arm (PVar "x") () (EIf (EBinOp ">" (EVar "x") (ELit (LInt 0))) (EVar "x") (EIf (EVar "True") (ELit (LInt 0)) (EApp (EVar "$fallthrough") (ELit LUnit))))) (arm PWild () (EIf (EVar "True") (ELit (LInt 0)) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "firstPos" ((PVar "xs")) (EMatch (EApp (EVar "head") (EVar "xs")) (arm (PVar "x") () (EIf (EBinOp ">" (EVar "x") (ELit (LInt 0))) (EVar "x") (EIf (EVar "True") (ELit (LInt 0)) (EApp (EVar "$fallthrough") (ELit LUnit))))) (arm (PVar "$guard$miss") () (EIf (EVar "True") (ELit (LInt 0)) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 # MARK
 (DFunDef false "sign" ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 0))) (ELit (LString "neg")) (EIf (EBinOp ">" (EVar "n") (ELit (LInt 0))) (ELit (LString "pos")) (EIf (EVar "True") (ELit (LString "zero")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DFunDef false "firstPos" ((PVar "xs")) (EMatch (EApp (EVar "head") (EVar "xs")) (arm (PVar "x") () (EIf (EBinOp ">" (EVar "x") (ELit (LInt 0))) (EVar "x") (EIf (EVar "True") (ELit (LInt 0)) (EApp (EVar "$fallthrough") (ELit LUnit))))) (arm PWild () (EIf (EVar "True") (ELit (LInt 0)) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "firstPos" ((PVar "xs")) (EMatch (EApp (EVar "head") (EVar "xs")) (arm (PVar "x") () (EIf (EBinOp ">" (EVar "x") (ELit (LInt 0))) (EVar "x") (EIf (EVar "True") (ELit (LInt 0)) (EApp (EVar "$fallthrough") (ELit LUnit))))) (arm (PVar "$guard$miss") () (EIf (EVar "True") (ELit (LInt 0)) (EApp (EVar "$fallthrough") (ELit LUnit))))))

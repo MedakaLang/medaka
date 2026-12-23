@@ -90,6 +90,7 @@ driver.main_autoprint runBoundName "$with\{label}Bound" unspellable	1
 eval.eval EVar "$eta" unspellable	1
 eval.eval PVar "$eta" unspellable	1
 eval.eval evalFileTagName "$__evalFile__" unspellable	1
+frontend.ast guardMissName "$guard$miss" unspellable	1
 frontend.desugar EVar "" unspellable	1
 frontend.desugar EVar "Eq" unspellable	1
 frontend.desugar EVar "False" unspellable	1
