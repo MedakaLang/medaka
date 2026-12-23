@@ -179,6 +179,12 @@ emitted by the tree's own compiler: a one-stage build links the last build's pac
 object (`.medaka/package/`), has the new binary emit the package again when the emitter's
 sources or the stdlib moved, and links a second time only when that object differs.
 
+The link's import policy (`MEDAKA_LTO_IMPORT`, default `hot`): lld imports nothing across
+partitions except six `always_inline` functions of the C runtime, so a partition's ThinLTO
+cache entry survives an edit to any other module. A hub edit's rebuild went from 247 to
+130 CPU-seconds for a 4% slower emitter; the measurement is
+`archive/perf/2026-12-23-link-import-policy.wsJy5Z/REPORT.md`.
+
 Why the code generator's directories force two stages: the package object and the CLI
 image must come from one code generator, since they share the layout of what the runtime
 reads from both.

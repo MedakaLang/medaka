@@ -1,0 +1,22 @@
+hot.cold rc=0 wall=2:08.25 cpu=369.56 load=4.50 |   codegen: partition 5s; compile 29s (0 of 1586 partitions from the partition cache); ThinLTO link 37s.
+   smoke: run=[2, 3, 4] build=[2, 3, 4]
+hot.nochange rc=0 wall=1:08.41 cpu=84.67 load=4.32 |   codegen: partition 4s; compile 2s (1586 of 1586 partitions from the partition cache); ThinLTO link 4s.
+   smoke: run=[2, 3, 4] build=[2, 3, 4]
+hot.leaf rc=0 wall=1:09.12 cpu=85.75 load=4.14 |   codegen: partition 4s; compile 1s (1584 of 1586 partitions from the partition cache); ThinLTO link 5s.
+   smoke: run=[2, 3, 4] build=[2, 3, 4]
+hot.tc rc=0 wall=1:24.29 cpu=100.47 load=4.07 |   codegen: partition 4s; compile 1s (1585 of 1586 partitions from the partition cache); ThinLTO link 6s.
+   smoke: run=[2, 3, 4] build=[2, 3, 4]
+hot.hub rc=0 wall=1:31.05 cpu=130.40 load=4.80 |   codegen: partition 4s; compile 2s (1584 of 1586 partitions from the partition cache); ThinLTO link 13s.
+   smoke: run=[2, 3, 4] build=[2, 3, 4]
+hot.restore rc=0 wall=1:22.14 cpu=97.75 load=4.21 |   codegen: partition 5s; compile 1s (1586 of 1586 partitions from the partition cache); ThinLTO link 4s.
+   smoke: run=[2, 3, 4] build=[2, 3, 4]
+hot.check.1 rc=0 ins_G=69.77 cpu_s=22.2 out=4e3c5921d3f0
+hot.check.2 rc=0 ins_G=67.32 cpu_s=21.0 out=4e3c5921d3f0
+hot.emit.1 rc=0 ins_G=159.21 cpu_s=49.7 out=b6ce6187c636
+hot.emit.2 rc=0 ins_G=159.19 cpu_s=53.6 out=b6ce6187c636
+hot.teststd.1 rc=0 ins_G=7.28 cpu_s=1.8 out=4cda2a57d5ad
+hot.teststd.2 rc=0 ins_G=7.28 cpu_s=1.8 out=4cda2a57d5ad
+hot.size 26982984
+hot.thinlto_entries 1639
+ M runtime/medaka_rt.c
+ M test/build_native_medaka.sh
