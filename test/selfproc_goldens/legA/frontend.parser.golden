@@ -60,6 +60,8 @@ binRhs : ParseMark -> Int -> ParseContext -> Expr -> Int -> Token -> PR Expr -> 
 binRhsLevel : Int -> Int
 binTry : Int -> ParseContext -> PR Expr -> Expr -> Int -> Token -> PR Expr
 bindAnnot : Expr -> Ty -> Option (Expr -> List DoStmt)
+bindClauseEndP : Token -> ParserE <> Unit
+bindClauseLineMsg : String
 bindHostFor : Token -> ParserE <> String
 bindStmt : (Expr -> List DoStmt) -> ParserE <> (List DoStmt)
 bindStmts : Expr -> Option (Expr -> List DoStmt)
@@ -141,6 +143,7 @@ effectBodyFor : Token -> ParserE <> (List EffAtomTy, List String)
 elseBranch : ParserE <> Expr
 elsePresent : ParserE <> Expr
 endsDecl : Token -> Bool
+endsInBindClause : Ty -> Bool
 eqGuardIfMsg : ParseDiagnosticKind
 eqGuardShapeFrom : Array Token -> Int -> Int -> Bool
 eqGuardShapeP : ParserE <> Bool
@@ -235,6 +238,7 @@ interpolatedNameMsg : String -> String
 isCtorChars : Array Char -> Bool
 isCtorName : String -> Bool
 isFatArrowTok : Token -> Bool
+isFfiAtom : EffAtomTy -> Bool
 isIntMinLit : Int -> Bool
 isLArrowTok : Token -> Bool
 isPatOnlyTok : Token -> Bool
@@ -535,6 +539,7 @@ skipNoise : ParserE <> Unit
 skipNoiseFor : Token -> ParserE <> Unit
 sliceHi : Expr -> Expr -> Bool -> ParserE <> Expr
 spanDeclThenNoise : ParserE <> (Decl, Int, Int)
+spineBinds : Ty -> Bool
 spineHead : Expr -> Expr
 spineList : Expr -> List Expr
 spineOnto : Expr -> List Expr -> List Expr
@@ -544,6 +549,7 @@ stmtFor : Token -> ParserE <> (List DoStmt)
 stmtsCons : ParserE <> (List DoStmt)
 stmtsLoop : ParserE <> (List DoStmt)
 stopOf : PR a -> Int
+strayBindClauseP : ParserE <> Unit
 stringLitFor : Token -> ParserE <> String
 stringLitP : ParserE <> String
 stripLoc : Expr -> Expr

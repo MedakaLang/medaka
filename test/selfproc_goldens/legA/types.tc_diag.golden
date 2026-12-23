@@ -7,6 +7,7 @@ ifaceIsStdlibOwned : GraphCtx -> IfaceRef -> Bool
 ifaceLabelHere : ModuleCtx -> IfaceRef -> String
 implModules : ModuleCtx -> IfaceRef -> Mono -> List String
 importClosure : ModuleCtx -> Map String Unit
+indexTypeError : ModuleCtx -> TcDiag -> Unit
 malformedImplAnswers : ModuleCtx -> IfaceRef -> List Mono -> Bool
 moduleCarries : ModuleCtx -> String -> CeRow -> Bool
 noImplHelp : ModuleCtx -> IfaceRef -> List Mono -> Option String
@@ -16,7 +17,7 @@ noImplHintNamed : ModuleCtx -> IfaceRef -> Mono -> Option String
 noteMalformedImplAnswer : ModuleCtx -> Option Loc -> Unit
 noteTypeErrorDetected : ModuleCtx -> Unit -> Unit
 pushAmbiguityAt : ModuleCtx -> Bool -> Option Loc -> String -> Unit
-pushBoundaryAmbiguity : ModuleCtx -> Map String Unit -> List Mono -> Option Loc -> String -> Unit
+pushBoundaryAmbiguity : ModuleCtx -> Map String Unit -> List Mono -> Option Loc -> String -> List (List Ty) -> Unit
 pushNamingIface : ModuleCtx -> DiagCode -> Option Loc -> WrittenIface -> String -> Unit
 pushNoImplError : ModuleCtx -> IfaceRef -> Option Loc -> List Mono -> Unit
 pushNoImplErrorAs : ModuleCtx -> IfaceRef -> Option Loc -> List Mono -> List Mono -> Unit
@@ -24,15 +25,19 @@ pushTypeError : ModuleCtx -> DiagCode -> String -> Unit
 pushTypeErrorAt : ModuleCtx -> DiagCode -> Option Loc -> String -> Unit
 pushTypeErrorHelp : ModuleCtx -> DiagCode -> String -> String -> Unit
 pushTypeErrorHelpFixAt : ModuleCtx -> DiagCode -> Option Loc -> String -> String -> Option (Loc, String) -> Unit
+pushTypeErrorHelpOnceAt : ModuleCtx -> DiagCode -> Option Loc -> String -> String -> Unit
 pushTypeErrorOnce : ModuleCtx -> DiagCode -> String -> Unit
 pushTypeErrorOnceAt : ModuleCtx -> DiagCode -> Option Loc -> String -> Unit
+pushTypeErrorOncePerExpr : ModuleCtx -> TcDiag -> Unit
 pushTypeErrorOncePerSite : ModuleCtx -> DiagCode -> Option Loc -> String -> Unit
 pushUndeterminedNoImpl : ModuleCtx -> IfaceRef -> Option Loc -> List Mono -> List Mono -> Unit
+recordOncePerBinding : ModuleCtx -> TcDiag -> Unit
 recordTypeError : ModuleCtx -> TcDiag -> Unit
 recordUnlessSeen : ModuleCtx -> Bool -> TcDiag -> Unit
 replaceAmbiguityAt : ModuleCtx -> String -> TcDiag -> Unit
 sameMethodElsewhere : ModuleCtx -> IfaceRef -> List Mono -> Option (IfaceRef, String)
-seenWithHelp : ModuleCtx -> String -> Option String -> Bool
+sharesDoBlock : ModuleCtx -> Loc -> Loc -> Bool
+sharesExpr : ModuleCtx -> Option Loc -> Option Loc -> Bool
 stdlibOwnsModule : GraphCtx -> String -> Bool
 tupleCallHintFor : ModuleCtx -> Mono -> Option (String, Option (Loc, String))
 typeErrorsArmed : GraphCtx -> Unit -> Bool

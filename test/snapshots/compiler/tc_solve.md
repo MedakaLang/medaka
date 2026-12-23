@@ -1,5 +1,5 @@
 # META
-source_lines=2159
+source_lines=2185
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve: one solving judgment over one goal store, above the entailment core: the exact-return
@@ -1627,12 +1627,38 @@ determinationCandidates mctx window args unifying =
 export
 goalWindowOf : GraphCtx -> List UObligation -> GoalWindow
 goalWindowOf gctx obls =
-  let goals = indexed obls
+  let goals = indexed (distinctOpenGoals gctx obls)
   GoalWindow {
     gwGoals = goals,
     gwByIndex = fold (m (i, o) => IdMap.insert i o m) Map.empty goals,
     gwByVar = Ref (fold (m (i, o) => fileGoal gctx i o m) Map.empty goals),
   }
+
+-- [obls] in order, each open predicate once per scope: a commit made for one goal
+-- answers every other that poses the same predicate, and the sibling test gives them
+-- one verdict.  A closed goal has no variable for either to reach.
+--
+-- PERF: a long chain of one operator, or a long list literal, poses one predicate per
+-- element on one variable, and each goal in the window is tested against every
+-- sibling on its variables.
+distinctOpenGoals : GraphCtx -> List UObligation -> List UObligation
+distinctOpenGoals gctx obls = go Map.empty obls
+  where
+    go _ [] = []
+    go seen (o :: rest) =
+      let args = uOblArgs gctx o
+      match flatMap monoUnboundIds args
+        [] => go seen rest
+        id :: _ =>
+          let onVar = optionOr [] (IdMap.get id seen)
+          if anyListM (g => sameScopedGoal g (o, args)) onVar then
+            go seen rest
+          else
+            o :: go (IdMap.insert id ((o, args) :: onVar) seen) rest
+
+sameScopedGoal : (UObligation, List Mono) -> (UObligation, List Mono) -> Bool
+sameScopedGoal (g, gArgs) (o, oArgs) =
+  g.uoScope == o.uoScope && walkGoalSame g.pred.iface gArgs o.pred.iface oArgs
 
 fileGoal : GraphCtx ->
   Int ->
@@ -2444,7 +2470,11 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DTypeSig true "determinationCandidates" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "GoalWindow") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "ImplRow") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))))) (TyApp (TyCon "List") (TyTuple (TyCon "ImplRow") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))))))))))
 (DFunDef false "determinationCandidates" ((PVar "mctx") (PVar "window") (PVar "args") (PVar "unifying")) (EApp (EApp (EVar "filterList") (ELam ((PVar "cand")) (EBinOp "&&" (EApp (EApp (EVar "rowCountsFor") (EVar "args")) (EApp (EVar "fst") (EVar "cand"))) (EApp (EApp (EApp (EVar "siblingsStaySatisfiable") (EVar "mctx")) (EVar "window")) (EApp (EVar "snd") (EVar "cand")))))) (EVar "unifying")))
 (DTypeSig true "goalWindowOf" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyCon "GoalWindow"))))
-(DFunDef false "goalWindowOf" ((PVar "gctx") (PVar "obls")) (EBlock (DoLet false false (PVar "goals") (EApp (EVar "indexed") (EVar "obls"))) (DoExpr (ERecordCreate "GoalWindow" ((fa "gwGoals" (EVar "goals")) (fa "gwByIndex" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PTuple (PVar "i") (PVar "o"))) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "i")) (EVar "o")) (EVar "m")))) (EVar "Map.empty")) (EVar "goals"))) (fa "gwByVar" (EApp (EVar "Ref") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PTuple (PVar "i") (PVar "o"))) (EApp (EApp (EApp (EApp (EVar "fileGoal") (EVar "gctx")) (EVar "i")) (EVar "o")) (EVar "m")))) (EVar "Map.empty")) (EVar "goals")))))))))
+(DFunDef false "goalWindowOf" ((PVar "gctx") (PVar "obls")) (EBlock (DoLet false false (PVar "goals") (EApp (EVar "indexed") (EApp (EApp (EVar "distinctOpenGoals") (EVar "gctx")) (EVar "obls")))) (DoExpr (ERecordCreate "GoalWindow" ((fa "gwGoals" (EVar "goals")) (fa "gwByIndex" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PTuple (PVar "i") (PVar "o"))) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "i")) (EVar "o")) (EVar "m")))) (EVar "Map.empty")) (EVar "goals"))) (fa "gwByVar" (EApp (EVar "Ref") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PTuple (PVar "i") (PVar "o"))) (EApp (EApp (EApp (EApp (EVar "fileGoal") (EVar "gctx")) (EVar "i")) (EVar "o")) (EVar "m")))) (EVar "Map.empty")) (EVar "goals")))))))))
+(DTypeSig false "distinctOpenGoals" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyApp (TyCon "List") (TyCon "UObligation")))))
+(DFunDef false "distinctOpenGoals" ((PVar "gctx") (PVar "obls")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PVar "o") (PVar "rest"))) (EBlock (DoLet false false (PVar "args") (EApp (EApp (EVar "uOblArgs") (EVar "gctx")) (EVar "o"))) (DoExpr (EMatch (EApp (EApp (EVar "flatMap") (EVar "monoUnboundIds")) (EVar "args")) (arm (PList) () (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest"))) (arm (PCons (PVar "id") PWild) () (EBlock (DoLet false false (PVar "onVar") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EVar "seen")))) (DoExpr (EIf (EApp (EApp (EVar "anyListM") (ELam ((PVar "g")) (EApp (EApp (EVar "sameScopedGoal") (EVar "g")) (ETuple (EVar "o") (EVar "args"))))) (EVar "onVar")) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")) (EBinOp "::" (EVar "o") (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (EBinOp "::" (ETuple (EVar "o") (EVar "args")) (EVar "onVar"))) (EVar "seen"))) (EVar "rest"))))))))))))) (EApp (EApp (EVar "go") (EVar "Map.empty")) (EVar "obls"))))
+(DTypeSig false "sameScopedGoal" (TyFun (TyTuple (TyCon "UObligation") (TyApp (TyCon "List") (TyCon "Mono"))) (TyFun (TyTuple (TyCon "UObligation") (TyApp (TyCon "List") (TyCon "Mono"))) (TyCon "Bool"))))
+(DFunDef false "sameScopedGoal" ((PTuple (PVar "g") (PVar "gArgs")) (PTuple (PVar "o") (PVar "oArgs"))) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "g") "uoScope") (EFieldAccess (EVar "o") "uoScope")) (EApp (EApp (EApp (EApp (EVar "walkGoalSame") (EFieldAccess (EFieldAccess (EVar "g") "pred") "iface")) (EVar "gArgs")) (EFieldAccess (EFieldAccess (EVar "o") "pred") "iface")) (EVar "oArgs"))))
 (DTypeSig false "fileGoal" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Int") (TyFun (TyCon "UObligation") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))))
 (DFunDef false "fileGoal" ((PVar "gctx") (PVar "i") (PVar "o") (PVar "byVar")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PVar "id")) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (EBinOp "::" (EVar "i") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EVar "m"))))) (EVar "m")))) (EVar "byVar")) (EApp (EVar "dedupI") (EApp (EApp (EVar "flatMap") (EVar "monoUnboundIds")) (EApp (EApp (EVar "uOblArgs") (EVar "gctx")) (EVar "o"))))))
 (DTypeSig true "goalsOnVar" (TyFun (TyCon "GoalWindow") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))
@@ -2835,7 +2865,11 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DTypeSig true "determinationCandidates" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "GoalWindow") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "ImplRow") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))))) (TyApp (TyCon "List") (TyTuple (TyCon "ImplRow") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))))))))))
 (DFunDef false "determinationCandidates" ((PVar "mctx") (PVar "window") (PVar "args") (PVar "unifying")) (EApp (EApp (EVar "filterList") (ELam ((PVar "cand")) (EBinOp "&&" (EApp (EApp (EVar "rowCountsFor") (EVar "args")) (EApp (EVar "fst") (EVar "cand"))) (EApp (EApp (EApp (EVar "siblingsStaySatisfiable") (EVar "mctx")) (EVar "window")) (EApp (EVar "snd") (EVar "cand")))))) (EVar "unifying")))
 (DTypeSig true "goalWindowOf" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyCon "GoalWindow"))))
-(DFunDef false "goalWindowOf" ((PVar "gctx") (PVar "obls")) (EBlock (DoLet false false (PVar "goals") (EApp (EVar "indexed") (EVar "obls"))) (DoExpr (ERecordCreate "GoalWindow" ((fa "gwGoals" (EVar "goals")) (fa "gwByIndex" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PTuple (PVar "i") (PVar "o"))) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "i")) (EVar "o")) (EVar "m")))) (EVar "Map.empty")) (EVar "goals"))) (fa "gwByVar" (EApp (EVar "Ref") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PTuple (PVar "i") (PVar "o"))) (EApp (EApp (EApp (EApp (EVar "fileGoal") (EVar "gctx")) (EVar "i")) (EVar "o")) (EVar "m")))) (EVar "Map.empty")) (EVar "goals")))))))))
+(DFunDef false "goalWindowOf" ((PVar "gctx") (PVar "obls")) (EBlock (DoLet false false (PVar "goals") (EApp (EVar "indexed") (EApp (EApp (EVar "distinctOpenGoals") (EVar "gctx")) (EVar "obls")))) (DoExpr (ERecordCreate "GoalWindow" ((fa "gwGoals" (EVar "goals")) (fa "gwByIndex" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PTuple (PVar "i") (PVar "o"))) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "i")) (EVar "o")) (EVar "m")))) (EVar "Map.empty")) (EVar "goals"))) (fa "gwByVar" (EApp (EVar "Ref") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PTuple (PVar "i") (PVar "o"))) (EApp (EApp (EApp (EApp (EVar "fileGoal") (EVar "gctx")) (EVar "i")) (EVar "o")) (EVar "m")))) (EVar "Map.empty")) (EVar "goals")))))))))
+(DTypeSig false "distinctOpenGoals" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyApp (TyCon "List") (TyCon "UObligation")))))
+(DFunDef false "distinctOpenGoals" ((PVar "gctx") (PVar "obls")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PVar "o") (PVar "rest"))) (EBlock (DoLet false false (PVar "args") (EApp (EApp (EVar "uOblArgs") (EVar "gctx")) (EVar "o"))) (DoExpr (EMatch (EApp (EApp (EDictApp "flatMap") (EVar "monoUnboundIds")) (EVar "args")) (arm (PList) () (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest"))) (arm (PCons (PVar "id") PWild) () (EBlock (DoLet false false (PVar "onVar") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EVar "seen")))) (DoExpr (EIf (EApp (EApp (EVar "anyListM") (ELam ((PVar "g")) (EApp (EApp (EVar "sameScopedGoal") (EVar "g")) (ETuple (EVar "o") (EVar "args"))))) (EVar "onVar")) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")) (EBinOp "::" (EVar "o") (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (EBinOp "::" (ETuple (EVar "o") (EVar "args")) (EVar "onVar"))) (EVar "seen"))) (EVar "rest"))))))))))))) (EApp (EApp (EVar "go") (EVar "Map.empty")) (EVar "obls"))))
+(DTypeSig false "sameScopedGoal" (TyFun (TyTuple (TyCon "UObligation") (TyApp (TyCon "List") (TyCon "Mono"))) (TyFun (TyTuple (TyCon "UObligation") (TyApp (TyCon "List") (TyCon "Mono"))) (TyCon "Bool"))))
+(DFunDef false "sameScopedGoal" ((PTuple (PVar "g") (PVar "gArgs")) (PTuple (PVar "o") (PVar "oArgs"))) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "g") "uoScope") (EFieldAccess (EVar "o") "uoScope")) (EApp (EApp (EApp (EApp (EVar "walkGoalSame") (EFieldAccess (EFieldAccess (EVar "g") "pred") "iface")) (EVar "gArgs")) (EFieldAccess (EFieldAccess (EVar "o") "pred") "iface")) (EVar "oArgs"))))
 (DTypeSig false "fileGoal" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Int") (TyFun (TyCon "UObligation") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))))
 (DFunDef false "fileGoal" ((PVar "gctx") (PVar "i") (PVar "o") (PVar "byVar")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PVar "id")) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (EBinOp "::" (EVar "i") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EVar "m"))))) (EVar "m")))) (EVar "byVar")) (EApp (EVar "dedupI") (EApp (EApp (EDictApp "flatMap") (EVar "monoUnboundIds")) (EApp (EApp (EVar "uOblArgs") (EVar "gctx")) (EVar "o"))))))
 (DTypeSig true "goalsOnVar" (TyFun (TyCon "GoalWindow") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))

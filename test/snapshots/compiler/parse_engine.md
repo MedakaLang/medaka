@@ -1,5 +1,5 @@
 # META
-source_lines=430
+source_lines=434
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.lex_token.{Token(..), describeToken, peekTok as tokenPeekTok}
@@ -172,6 +172,10 @@ peek2P = ParserE (ctx pos => POk (peekTok ctx.pcTokens (pos + 1)) pos)
 export
 peek3P : ParserE e Token
 peek3P = ParserE (ctx pos => POk (peekTok ctx.pcTokens (pos + 2)) pos)
+
+export
+peek4P : ParserE e Token
+peek4P = ParserE (ctx pos => POk (peekTok ctx.pcTokens (pos + 3)) pos)
 
 export
 advance : ParserE e Token
@@ -488,6 +492,8 @@ expectedTokenMsg t = describeToken t
 (DFunDef false "peek2P" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EVar "POk") (EApp (EApp (EVar "peekTok") (EFieldAccess (EVar "ctx") "pcTokens")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))) (EVar "pos")))))
 (DTypeSig true "peek3P" (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyCon "Token")))
 (DFunDef false "peek3P" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EVar "POk") (EApp (EApp (EVar "peekTok") (EFieldAccess (EVar "ctx") "pcTokens")) (EBinOp "+" (EVar "pos") (ELit (LInt 2))))) (EVar "pos")))))
+(DTypeSig true "peek4P" (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyCon "Token")))
+(DFunDef false "peek4P" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EVar "POk") (EApp (EApp (EVar "peekTok") (EFieldAccess (EVar "ctx") "pcTokens")) (EBinOp "+" (EVar "pos") (ELit (LInt 3))))) (EVar "pos")))))
 (DTypeSig true "advance" (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyCon "Token")))
 (DFunDef false "advance" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EMatch (EApp (EApp (EVar "peekTok") (EFieldAccess (EVar "ctx") "pcTokens")) (EVar "pos")) (arm (PCon "TEof") () (EApp (EApp (EVar "PErr") (EApp (EVar "FailProblem") (EVar "UnexpectedEnd"))) (EVar "pos"))) (arm (PVar "t") () (EApp (EApp (EVar "POk") (EVar "t")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))))))))
 (DTypeSig true "emit" (TyFun (TyVar "a") (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyVar "a"))))
@@ -629,6 +635,8 @@ expectedTokenMsg t = describeToken t
 (DFunDef false "peek2P" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EVar "POk") (EApp (EApp (EVar "peekTok") (EFieldAccess (EVar "ctx") "pcTokens")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))) (EVar "pos")))))
 (DTypeSig true "peek3P" (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyCon "Token")))
 (DFunDef false "peek3P" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EVar "POk") (EApp (EApp (EVar "peekTok") (EFieldAccess (EVar "ctx") "pcTokens")) (EBinOp "+" (EVar "pos") (ELit (LInt 2))))) (EVar "pos")))))
+(DTypeSig true "peek4P" (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyCon "Token")))
+(DFunDef false "peek4P" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EVar "POk") (EApp (EApp (EVar "peekTok") (EFieldAccess (EVar "ctx") "pcTokens")) (EBinOp "+" (EVar "pos") (ELit (LInt 3))))) (EVar "pos")))))
 (DTypeSig true "advance" (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyCon "Token")))
 (DFunDef false "advance" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EMatch (EApp (EApp (EVar "peekTok") (EFieldAccess (EVar "ctx") "pcTokens")) (EVar "pos")) (arm (PCon "TEof") () (EApp (EApp (EVar "PErr") (EApp (EVar "FailProblem") (EVar "UnexpectedEnd"))) (EVar "pos"))) (arm (PVar "t") () (EApp (EApp (EVar "POk") (EVar "t")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))))))))
 (DTypeSig true "emit" (TyFun (TyVar "a") (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyVar "a"))))

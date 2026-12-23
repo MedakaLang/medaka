@@ -1,5 +1,5 @@
 # META
-source_lines=3054
+source_lines=3055
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls_types: the written-type layer of declaration analysis: AST types to `Mono`
@@ -1044,6 +1044,7 @@ aliasedAtomsOf mctx head = match lookupTab head mctx.mcCells.aliasTableRef.value
   None => []
 
 -- Every type constructor a type names.
+export
 typeHeadsOf : Ty -> List TabKey
 typeHeadsOf (TyCon { tyConName = n, tyConOrigin = o }) = [tyTabKey o n]
 typeHeadsOf (TyFun a b) = typeHeadsOf a ++ typeHeadsOf b
@@ -3226,7 +3227,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DFunDef false "writesIo" ((PVar "a")) (EBinOp "==" (EApp (EVar "labelKey") (EApp (EApp (EVar "EffLabel") (EFieldAccess (EVar "a") "eatLabel")) (EFieldAccess (EVar "a") "eatOrigin"))) (ELit (LString "IO"))))
 (DTypeSig false "aliasedAtomsOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "EffAtomTy")))))
 (DFunDef false "aliasedAtomsOf" ((PVar "mctx") (PVar "head")) (EMatch (EApp (EApp (EVar "lookupTab") (EVar "head")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (arm (PCon "Some" (PTuple PWild (PVar "rhs"))) () (EBinOp "++" (EApp (EVar "writtenAtomsOf") (EVar "rhs")) (EApp (EApp (EVar "flatMap") (EApp (EVar "aliasedAtomsOf") (EVar "mctx"))) (EApp (EVar "typeHeadsOf") (EVar "rhs"))))) (arm (PCon "None") () (EListLit))))
-(DTypeSig false "typeHeadsOf" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "TabKey"))))
+(DTypeSig true "typeHeadsOf" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "TabKey"))))
 (DFunDef false "typeHeadsOf" ((PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false)) (EListLit (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))))
 (DFunDef false "typeHeadsOf" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "typeHeadsOf") (EVar "a")) (EApp (EVar "typeHeadsOf") (EVar "b"))))
 (DFunDef false "typeHeadsOf" ((PCon "TyApp" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "typeHeadsOf") (EVar "a")) (EApp (EVar "typeHeadsOf") (EVar "b"))))
@@ -3817,7 +3818,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DFunDef false "writesIo" ((PVar "a")) (EBinOp "==" (EApp (EVar "labelKey") (EApp (EApp (EVar "EffLabel") (EFieldAccess (EVar "a") "eatLabel")) (EFieldAccess (EVar "a") "eatOrigin"))) (ELit (LString "IO"))))
 (DTypeSig false "aliasedAtomsOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "EffAtomTy")))))
 (DFunDef false "aliasedAtomsOf" ((PVar "mctx") (PVar "head")) (EMatch (EApp (EApp (EVar "lookupTab") (EVar "head")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (arm (PCon "Some" (PTuple PWild (PVar "rhs"))) () (EBinOp "++" (EApp (EVar "writtenAtomsOf") (EVar "rhs")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "aliasedAtomsOf") (EVar "mctx"))) (EApp (EVar "typeHeadsOf") (EVar "rhs"))))) (arm (PCon "None") () (EListLit))))
-(DTypeSig false "typeHeadsOf" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "TabKey"))))
+(DTypeSig true "typeHeadsOf" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "TabKey"))))
 (DFunDef false "typeHeadsOf" ((PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false)) (EListLit (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))))
 (DFunDef false "typeHeadsOf" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "typeHeadsOf") (EVar "a")) (EApp (EVar "typeHeadsOf") (EVar "b"))))
 (DFunDef false "typeHeadsOf" ((PCon "TyApp" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "typeHeadsOf") (EVar "a")) (EApp (EVar "typeHeadsOf") (EVar "b"))))

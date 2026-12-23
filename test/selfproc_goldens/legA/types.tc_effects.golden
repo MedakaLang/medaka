@@ -51,7 +51,6 @@ launderEscapeFromLog : GraphCtx -> List EffRow -> List EffRow -> List Absorption
 launderOpenActualArrow : GraphCtx -> EffRow -> List AbsorptionEvent -> List Atom
 leftmostPart : Expr -> Expr
 lessDeferred : List Atom -> List Atom -> List Atom
-locWithin : Loc -> Loc -> Bool
 localBindingSummary : ModuleCtx -> LetBind -> (String, BindingSummary)
 localRole : Bool -> BindingRole
 markBinders : Ref (Map Int Unit) -> List (Ref Authvar) -> Unit
