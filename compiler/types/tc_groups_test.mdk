@@ -950,6 +950,7 @@ interface T a where
 
 -- The interface names of the goals `nestedRequireGoals` follows from `R (List v)` over the
 -- impls in [impls], after `requireInterfaces`, nested [depth] lists deep.
+-- `v`'s id is above every id the walk mints.
 requireGoalNames : String -> Int -> List String
 requireGoalNames impls depth =
   let m = inRootScope (fresh ())
@@ -957,7 +958,7 @@ requireGoalNames impls depth =
   m.mcCells.bodyImplEnvRef := ie
   let list = x => TApp (tconBuiltin "List") x
   let goal =
-    oblOver (ifaceOf "R") [fold (acc _ => list acc) (varM 1) (range 0 depth)]
+    oblOver (ifaceOf "R") [fold (acc _ => list acc) (varM 1000) (range 0 depth)]
   map (o => o.pred.iface.irName) (nestedRequireGoals m omEmpty omEmpty [goal])
 
 test "the goals one impl requires are followed in the order the impl lists them" = expectAll
