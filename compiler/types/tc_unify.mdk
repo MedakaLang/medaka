@@ -106,6 +106,7 @@ import types.tc_diag_text.{
 }
 import types.effect_domain.{PathRefusal(..)}
 import types.effect_authority.{
+  AuthBinder(..),
   Authority(..),
   Authvar(..),
   authConsts,
@@ -123,7 +124,9 @@ import types.effect_authority.{
   authvarId,
   authvarIsPattern,
   authvarLevel,
+  authvarBinder,
   authvarName,
+  plainBinder,
   authVars,
   linkAuthvar,
   markAuthvarPattern,
@@ -164,6 +167,7 @@ import types.repr.{
 import frontend.ast.{
   Decl(..),
   EffAtomTy(..),
+  binderDomainSurface,
   EffParamTy(..),
   Loc(..),
   TabKey(..),
@@ -2175,7 +2179,7 @@ freshInferenceAuthvar mctx _ (Some source) =
     mctx
     (authvarDomain source)
     (authvarIsPattern source)
-    (authvarName source)
+    (authvarBinder source)
 freshInferenceAuthvar mctx id None =
   if IdMap.has id mctx.mcGraph.graphRun.patternAuthIdsRef.value
     && not (IdMap.has id mctx.mcGraph.graphRun.ctorExistentialsRef.value) then
@@ -2251,7 +2255,26 @@ freshAuthBinderRanged : ModuleCtx ->
   (String, Param) ->
   (String, Ref Authvar)
 freshAuthBinderRanged mctx pat (n, top) =
-  (n, freshAuthvarRanged mctx top pat (Some n))
+  (n, freshAuthvarRanged mctx top pat (Some (plainBinder n)))
+
+-- [binder] with the domain a named argument of [written] writes for it.
+export
+withWrittenDomain : List (String, Option EffAtomTy) ->
+  (String, Ref Authvar) ->
+  (String, Ref Authvar)
+withWrittenDomain written (n, cell) =
+  let domain = binderDomainSurface (optionOr None (lookupAssoc n written))
+  match !cell
+    AUnbound id level top pat _ =>
+      cell :=
+        AUnbound
+          id
+          level
+          top
+          pat
+          (Some AuthBinder { abName = n, abDomain = domain })
+    ALink _ _ _ => ()
+  (n, cell)
 
 -- Every named argument with its written domain, if any.
 export
@@ -2263,19 +2286,24 @@ namedArgDomains _ = []
 
 export
 freshAuthvar : ModuleCtx -> Param -> Option String -> Ref Authvar
-freshAuthvar mctx top name = freshAuthvarRanged mctx top False name
+freshAuthvar mctx top name =
+  freshAuthvarRanged mctx top False (map plainBinder name)
 
 -- [pat]: the variable ranges over the domain's patterns only (a binder
 -- written `@L*` or `Authority L*`); its id is recorded so an instantiation
 -- that cannot find its cell fails loudly (`freshInferenceAuthvar`).
 export
-freshAuthvarRanged : ModuleCtx -> Param -> Bool -> Option String -> Ref Authvar
-freshAuthvarRanged mctx top pat name =
+freshAuthvarRanged : ModuleCtx ->
+  Param ->
+  Bool ->
+  Option AuthBinder ->
+  Ref Authvar
+freshAuthvarRanged mctx top pat binder =
   let id = newEffvarId mctx.mcGraph ()
   if pat then
     mctx.mcGraph.graphRun.patternAuthIdsRef :=
       IdMap.insert id () mctx.mcGraph.graphRun.patternAuthIdsRef.value
-  Ref (AUnbound id mctx.mcCells.currentLevel.value top pat name)
+  Ref (AUnbound id mctx.mcCells.currentLevel.value top pat binder)
 
 -- What [readSlots] reads off every registered head's argument list, given
 -- the head's declared kinds.

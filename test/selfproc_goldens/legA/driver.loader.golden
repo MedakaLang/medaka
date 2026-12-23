@@ -173,7 +173,7 @@ packageText : String -> String
 packageWins : String -> Option String -> Bool
 parentDir : String -> String
 parseCachedLocated : Ref (Map String (List Decl)) -> String -> Result ParseError (List Decl)
-parseCachedWith : (String -> <a> Result ParseError (List Decl)) -> Ref (Map String (List Decl)) -> String -> <a> Result ParseError (List Decl)
+parseCachedWith : (String -> <e> Result ParseError (List Decl)) -> Ref (Map String (List Decl)) -> String -> <e> Result ParseError (List Decl)
 parsedModule : (String -> String -> <IO> Result ParseError (List Decl)) -> String -> String -> <IO> Result LoadError (List Decl)
 pathFromManifest : String -> DepLine -> <IO> String
 projectDirOf : DerivedProject -> String

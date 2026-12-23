@@ -1,8 +1,8 @@
 fetch : String -> <FFI "c*", Net "a.com/foo"> String
-liftIO : (Unit -> <a> b) -> Async a b
-liftIO2 : (Unit -> <IO | a> b) -> Async <IO | a> b
+liftIO : (Unit -> <e> a) -> Async e a
+liftIO2 : (Unit -> <IO | e> a) -> Async <IO | e> a
 main : <IO> Unit
 netGet : String -> <FFI "c", Net "a.com/foo"> String
-runAsync : Async a b -> <a> b
-seqIO : Async a b -> (b -> Async a c) -> Async a c
-yld : Async a Unit
+runAsync : Async e a -> <e> a
+seqIO : Async e a -> (a -> Async e b) -> Async e b
+yld : Async e Unit

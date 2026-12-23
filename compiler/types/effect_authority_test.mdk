@@ -22,8 +22,8 @@ import types.typecheck.{
 import types.repr.{Scheme(..), ppScheme}
 import frontend.ast.{Loc(..)}
 import types.effect_authority.{
-  Authority(..), Authvar(..), authSub, authJoin, renderAuthority, authSplit,
-  authExtend, authAppend, authIsTop, authPatternClose, authIsPattern
+  Authority(..), Authvar(..), plainBinder, authSub, authJoin, renderAuthority,
+  authSplit, authExtend, authAppend, authIsTop, authPatternClose, authIsPattern
 }
 import types.effect_domain.{Param(..)}
 import support.util.{contains, lookupAssoc, anyList, listLen}
@@ -394,7 +394,8 @@ test "the authority algebra" =
   let top = AConst (PPrefix None)
   let a = AConst (PPrefix (Some "a/*"))
   let ab = AConst (PPrefix (Some "a/b/*"))
-  let k = AVar (Ref (AUnbound 1 0 (PPrefix None) False (Some "k")))
+  let k =
+    AVar (Ref (AUnbound 1 0 (PPrefix None) False (Some (plainBinder "k"))))
   let j = AVar (Ref (AUnbound 2 0 (PPrefix None) False None))
   expectAll [
     expectTrue (authSub ab a),
@@ -413,8 +414,9 @@ test "the authority algebra" =
 -- A pattern-ranging variable extends to itself; any other extends to the
 -- top. The closure π takes a term to the least pattern above it.
 test "a pattern-ranging variable is a fixed point of extension" =
-  let k = AVar (Ref (AUnbound 1 0 (PPrefix None) True (Some "k")))
-  let j = AVar (Ref (AUnbound 2 0 (PPrefix None) False (Some "j")))
+  let k = AVar (Ref (AUnbound 1 0 (PPrefix None) True (Some (plainBinder "k"))))
+  let j =
+    AVar (Ref (AUnbound 2 0 (PPrefix None) False (Some (plainBinder "j"))))
   let exact = AConst (PPrefix (Some "data/app.db"))
   expectAll [
     expectEqual " k" (renderAuthority (authExtend k)),
@@ -434,9 +436,11 @@ test "a pattern-ranging variable is a fixed point of extension" =
 -- A Product tuple whose axes are terms: each axis is compared on its own, a
 -- tuple of constants is a constant, and a cover is proven only by one element.
 test "the Product tuple algebra" =
-  let h = AVar (Ref (AUnbound 10 0 (PPrefix None) False (Some "h")))
-  let m = AVar (Ref (AUnbound 11 0 (PSet None) False (Some "m")))
-  let u = AVar (Ref (AUnbound 12 0 (PProduct []) False (Some "u")))
+  let h =
+    AVar (Ref (AUnbound 10 0 (PPrefix None) False (Some (plainBinder "h"))))
+  let m = AVar (Ref (AUnbound 11 0 (PSet None) False (Some (plainBinder "m"))))
+  let u =
+    AVar (Ref (AUnbound 12 0 (PProduct []) False (Some (plainBinder "u"))))
   let pre s = AConst (PPrefix (Some s))
   let set xs = AConst (PSet (Some xs))
   let tuple host method = AProduct [("Host", host), ("Method", method)]
@@ -2598,7 +2602,7 @@ test "a precise step under a bare label is covered by it" = expectAll [
 
 test "sequencing does not solve an authority variable to a literal it meets" =
   expectEqual
-    "Key k -> Job <Store \"cfg/app\", Store k | a> Int"
+    "Key k -> Job <Store \"cfg/app\", Store k | e> Int"
     (schemeOf
       (jobPrelude
         ++ "inferred key = thenJob (readKey key) (a => step \"cfg/app\")\n")
@@ -3875,6 +3879,108 @@ test "a lambda in a branch, an arm or a block meets the written arrow" = expectA
         let m = lookup "HOME"
         q => load q + m
       """,
+  ]
+
+test "a binder prints the domain it was written with" = expectAll [
+  expectEqual
+    "(dir : String @Store*) -> String -> <Store dir> Int"
+    (schemeOf
+      """
+        under : (dir : String @Store*) -> String -> <Store dir> Int
+        under dir leaf = load (dir ++ leaf)
+        """
+      "under"),
+  expectEqual
+    "(dir : String @Store) -> String @dir"
+    (schemeOf
+      """
+        same : (dir : String @Store) -> String @dir
+        same d = d
+        """
+      "same"),
+  expectEqual
+    "(dir : String) -> <Store dir> Int"
+    (schemeOf
+      """
+        plain : (dir : String) -> <Store dir> Int
+        plain dir = load dir
+        """
+      "plain"),
+]
+
+test "an argument that binds no authority is told where one is bound" = expectAll
+  [
+    anyMentions
+      "`path` is used as an authority, but an argument of a field's type binds none"
+      (messagesOf "data R = R ((path : String) -> <Store path> Int)\n"),
+    anyMentions
+      "an argument of a field's type binds none"
+      (messagesOf
+        "data R = R { run : (path : String @Store) -> <Store path> Int }\n"),
+    anyMentions
+      "only a signature's own arguments bind one"
+      (messagesOf
+        """
+        w : ((path : String @Store) -> <Store path> Int) -> String -> Int
+        w _ _ = 1
+        """),
+    -- the repairs those messages name
+    accepts
+      """
+      data R (path : Authority Store) = R (String @path -> <Store path> Int)
+
+      w : (path : String) -> (String @path -> <Store path> Int) -> <Store path> Int
+      w path f = f path
+      """,
+  ]
+
+test "a binder domain that is no domain is one report" = expectAll [
+  expectEqual
+    ["T-EFFECT-PARAM"]
+    (codes """
+        effect Beep
+        g : (x : String @Beep) -> String @x
+        g s = s
+        """),
+  expectEqual
+    ["T-EFFECT-PARAM"]
+    (codes
+      """
+        effect Beep
+        interface I a where
+          g : a -> (x : String @Beep) -> String @x
+        """),
+  expectEqual
+    ["T-EFFECT-PARAM"]
+    (codes
+      """
+        effect Beep
+        g : String -> String
+        g s =
+          let k = ((x => x) : (x : String @Beep) -> String @x)
+          k s
+        """),
+]
+
+test "a signature that leaves out a head's effect or authority argument is refused" =
+  let expected = "`W` expects 1 type argument, got 0; write `W"
+  expectAll [
+    anyMentions
+      expected
+      (messagesOf
+        """
+          data W (e : Effect) = W (Unit -> <e> Int)
+          f : W -> Int
+          f _ = 1
+          """),
+    anyMentions
+      expected
+      (messagesOf
+        """
+          data W (p : Authority Store) = W (String @p)
+          f : List W -> Int
+          f _ = 1
+          """),
   ]
 
 test "an unsigned binding that wraps its callback for a pure field keeps the callback pure" =

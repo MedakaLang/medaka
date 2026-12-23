@@ -16,7 +16,7 @@ import map.{Map, get}
 import support.ordmap.{omEmpty, omInsert}
 import support.util.{contains, isEmptyL}
 import list.{sort}
-import types.effect_authority.{Authority(..), Authvar(..)}
+import types.effect_authority.{Authority(..), Authvar(..), plainBinder}
 import types.effect_domain.{Param(..)}
 import types.effect_rows.{
   Atom(..),
@@ -88,7 +88,7 @@ authCell id =
       0
       (PPrefix None)
       rangesOverPatternsOnly
-      (Some "p\{intToString id}"))
+      (Some (plainBinder "p\{intToString id}")))
 
 -- Int -> <FileRead p2> Int -> <FileRead p1> Int quantifying [ids].
 export

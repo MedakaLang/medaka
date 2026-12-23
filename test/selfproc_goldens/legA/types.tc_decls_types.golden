@@ -10,6 +10,7 @@ appFallback : ModuleCtx -> SigVars -> List (String, Mono) -> TyConOrigin -> Stri
 appKindError : KindJudge -> Bool -> Option Kind -> String -> Bool -> Option Loc -> List Kind -> List Ty -> Option KindError
 argKindErrors : KindJudge -> List Kind -> List Ty -> Option KindError
 argsCarry : ModuleCtx -> List TabKey -> String -> TabKey -> Int -> List Ty -> Bool
+argumentNamesWithin : Ty -> List String
 atomAuthorityName : GraphCtx -> EffAtomTy -> List (String, Option Loc)
 atomOfWrittenIn : GraphCtx -> SigVars -> EffAtomTy -> Atom
 atomsOfWritten : GraphCtx -> List EffAtomTy -> List Atom
@@ -30,6 +31,7 @@ checkAuthorityBinder : ModuleCtx -> String -> Ty -> Ty -> Unit
 checkAuthorityKindLabel : ModuleCtx -> KindAnn -> Unit
 checkAuthorityKindLabels : ModuleCtx -> List (Option KindAnn) -> Unit
 checkBinderDomain : ModuleCtx -> String -> Ty -> Option EffAtomTy -> Unit
+checkBinderDomains : ModuleCtx -> Ty -> Unit
 checkDeclAuthorityDomains : ModuleCtx -> List (String, Param) -> List (String, KindAnn) -> List Ty -> Unit
 checkDeclAuthorityUses : ModuleCtx -> List Decl -> Unit
 checkDeclAuthorityUsesDecl : ModuleCtx -> Decl -> Unit
@@ -104,6 +106,7 @@ literalDomainTop : List EffParamTy -> Param
 namedArgTypes : Ty -> List (String, Ty)
 namedAtomBinder : GraphCtx -> EffAtomTy -> List (String, Param)
 namedAtomBinders : GraphCtx -> Ty -> List (String, Param)
+namesAtomicDomain : GraphCtx -> List (String, Option EffAtomTy) -> String -> Bool
 ordinaryBinderIn : SigVars -> Bool -> Ty -> Option String
 orphanHeadText : List Ty -> String
 orphanRowCheck : ModuleCtx -> (String -> Bool) -> ImplOwner -> ImplRow -> Unit
@@ -133,6 +136,7 @@ registerEffectDomain : GraphCtx -> EffLabel -> Option String -> List (String, St
 rejectedAlias : ModuleCtx -> KindJudge -> TyConOrigin -> String -> List Kind -> List Ty -> Bool
 reportBinderDomains : ModuleCtx -> Ty -> List (String, Param) -> Unit
 reportUnboundAuthorityNames : ModuleCtx -> Ty -> SigVars -> Unit
+reportUnboundAuthorityNamesAs : (String -> String) -> ModuleCtx -> Ty -> SigVars -> Unit
 reportUnboundAuthorityNamesIn : ModuleCtx -> List Ty -> SigVars -> Unit
 reportWrittenKinds : ModuleCtx -> KindScope -> List (String, Kind) -> Option Loc -> List (Option Kind, Ty) -> Unit
 reqTyToMono : ModuleCtx -> List (String, Mono) -> Ty -> Mono

@@ -130,7 +130,7 @@ import types.tc_types.{
   PublishedInvocationView(..), Kind(..), Polarity(..)
 }
 import types.effect_rows.{EffRow(..), Effvar(..), Atom(..), EffLabel(..)}
-import types.effect_authority.{Authority(..), Authvar(..)}
+import types.effect_authority.{AuthBinder(..), Authority(..), Authvar(..)}
 import types.effect_domain.{Param(..)}
 import frontend.ast.{
   TyConOrigin(..), Ty(..), EffAtomTy(..), EffParamTy(..), Constraint(..),
@@ -181,12 +181,12 @@ unzonked what = panic "interface_sexp: \{what} reached the printer unzonked"
 authNode : Authority -> SExp
 authNode (AConst p) = tagged "const" [paramNode p]
 authNode (AVar cell) = match !cell
-  AUnbound id lvl top pat name => tagged "av" [
+  AUnbound id lvl top pat binder => tagged "av" [
     intNode id,
     intNode lvl,
     paramNode top,
     boolNode pat,
-    optNode name,
+    optionSExp binderNode binder,
   ]
   ALink id _ _ => unzonked "the linked authority variable \{id}"
 authNode (AJoin members) = tagged "ajoin" [SList (map authNode members)]
@@ -196,6 +196,9 @@ authNode (AProduct axes) =
 labelNode : EffLabel -> SExp
 labelNode (EffLabel name origin) =
   tagged "label" [SAtom name, originNode origin]
+
+binderNode : AuthBinder -> SExp
+binderNode b = pairSExp SAtom SAtom (b.abName, b.abDomain)
 
 atomNode : Atom -> SExp
 atomNode (Atom label auth) = tagged "atom" [labelNode label, authNode auth]
@@ -699,18 +702,24 @@ decParamAxis path node =
       path
       node)
 
+decBinder : String -> SExp -> Result SexpError AuthBinder
+decBinder path node =
+  map
+    ((n, d) => AuthBinder { abName = n, abDomain = d })
+    (pairOfSExp expectAtom expectAtom path node)
+
 authHeads : List (String, Int)
 authHeads = [("const", 1), ("av", 5), ("ajoin", 1), ("aproduct", 1)]
 
 decAuth : ZState -> String -> SExp -> Dec Authority
 decAuth z path (SList [SAtom "const", p]) =
   map (q => (z, AConst q)) (decParam (at path "const" 1) p)
-decAuth z path (node@(SList [SAtom "av", i, l, top, pat, name])) = do
+decAuth z path (node@(SList [SAtom "av", i, l, top, pat, written])) = do
   id <- atomInt (at path "av" 1) i
   lvl <- atomInt (at path "av" 2) l
   domain <- decParam (at path "av" 3) top
   patterned <- atomBool (at path "av" 4) pat
-  binder <- decOpt (at path "av" 5) name
+  binder <- optionOfSExp decBinder (at path "av" 5) written
   match IdMap.get id z.zAuths
     Some c => same path node (authNode (AVar c)) (z, AVar c)
     None =>
@@ -1466,7 +1475,7 @@ public export data PreludeInterfaceFile = PreludeInterfaceFile {
 
 export
 interfaceFormatVersion : Int
-interfaceFormatVersion = 8
+interfaceFormatVersion = 9
 
 export
 cacheOfSections : List InterfaceSection ->

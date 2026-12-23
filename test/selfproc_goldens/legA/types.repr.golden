@@ -2,7 +2,9 @@ assignName : Ref (List (Int, String)) -> Ref Int -> Int -> String
 commaStr : Int -> String
 contextText : List String -> List String -> String
 effStr : List Atom -> String
+effectNameOf : Ref (List (Int, String)) -> Int -> String
 effvarNameKey : Int -> Int
+firstEffectName : Int -> List (Int, String) -> String
 ifaceLabelAmong : List IfaceRef -> IfaceRef -> String
 letters : String
 lookupAssocI : Int -> List (Int, a) -> Option a
@@ -27,7 +29,7 @@ ppEffArgFmt : String -> String -> String
 ppEffAtomTy : EffAtomTy -> String
 ppEffInsideTy : List EffAtomTy -> List String -> String
 ppEffectPrefix : Ref (List (Int, String)) -> Ref Int -> (List Atom, List (Ref Effvar)) -> String
-ppEffvarName : Ref (List (Int, String)) -> Ref Int -> Ref Effvar -> String
+ppEffvarName : Ref (List (Int, String)) -> Ref Effvar -> String
 ppFun : Ref (List (Int, String)) -> Ref Int -> Int -> Mono -> EffRow -> Mono -> String
 ppGo : Ref (List (Int, String)) -> Ref Int -> Int -> Mono -> String
 ppMono : Mono -> String

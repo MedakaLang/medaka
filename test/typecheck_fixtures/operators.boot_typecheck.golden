@@ -10,8 +10,8 @@ orb : Bool -> Bool -> Bool
 derefp : Ref a -> a
 appx : a -> a -> a
 consx : a -> List a -> List a
-pipeIt : a -> (a -> <b> c) -> <b> c
-fwd : (a -> <b> c) -> (c -> <d> e) -> a -> <b | d> e
-bwd : (a -> <b> c) -> (d -> <e> a) -> d -> <e | b> c
-applyfn : (a -> <b> c -> <d> e) -> a -> c -> <b | d> e
+pipeIt : a -> (a -> <e> b) -> <e> b
+fwd : (a -> <e> b) -> (b -> <e2> c) -> a -> <e | e2> c
+bwd : (a -> <e> b) -> (c -> <e2> a) -> c -> <e2 | e> b
+applyfn : (a -> <e> b -> <e2> c) -> a -> b -> <e | e2> c
 total : Num a => L a -> a

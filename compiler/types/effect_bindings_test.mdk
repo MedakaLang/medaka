@@ -2271,13 +2271,13 @@ test "a join of unshaped alternatives is decided once a later use shapes one" = 
       (renderedFor delayedJoinHead "chooseKnown")
       (renderedFor delayedJoinHead "choose"),
     expectEqual
-      "Bool -> (Unit -> <a> Unit) -> (Unit -> Unit) -> Unit -> <a> Unit"
+      "Bool -> (Unit -> <e> Unit) -> (Unit -> Unit) -> Unit -> <e> Unit"
       (renderedFor delayedJoinHead "choose"),
     expectEqual
-      "Bool -> (Unit -> <a> Unit) -> (Unit -> Unit) -> Box (Unit -> <a> Unit)"
+      "Bool -> (Unit -> <e> Unit) -> (Unit -> Unit) -> Box (Unit -> <e> Unit)"
       (renderedFor delayedJoinHead "chooseBox"),
     expectEqual
-      "(Unit -> <a> Unit) -> (Unit -> Unit) -> List (Unit -> <a> Unit)"
+      "(Unit -> <e> Unit) -> (Unit -> Unit) -> List (Unit -> <e> Unit)"
       (renderedFor delayedJoinHead "listBoth"),
     expectEqual
       (renderedFor delayedJoinHead "choose")
@@ -2350,7 +2350,7 @@ test "a join with a local alternative is decided before its binding generalizes"
     """
   expectAll [
     expectEqual
-      "Bool -> String -> (String -> <a> b) -> <a> b"
+      "Bool -> String -> (String -> <e> a) -> <e> a"
       (renderedFor (outer ++ "  h \"hello\"\n") "outer"),
     expectNotEqual
       []
@@ -2446,7 +2446,7 @@ test "a where function generalizes a Num-only type; a where value is shared" = e
 test "a join the result's own use shapes keeps each alternative's row" = expectAll
   [
     expectEqual
-      "Bool -> (Unit -> <a> b) -> (Unit -> <a> b) -> <a> b"
+      "Bool -> (Unit -> <e> a) -> (Unit -> <e> a) -> <e> a"
       (renderedFor "pickApply c f g = (if c then f else g) ()\n" "pickApply"),
     expectEqual
       "<Audit> Unit"
@@ -2609,7 +2609,7 @@ test "an Effect-parameter alias types a recursion group with two back edges" = e
       (messagesFor
         "\{rowAliasGroupSource}type L (e : Effect) a = List (Unit -> <Clock | e> a)\n\{twoBackEdges "L e Int" "[_ => n]"}"),
     expectEqual
-      "Int -> Box <Clock | a> Int"
+      "Int -> Box <Clock | e> Int"
       (renderedFor
         "\{rowAliasGroupSource}type S (e : Effect) a = Box <Clock | e> a\n\{twoBackEdges "S e Int" "boxPure n"}"
         "h"),
@@ -2639,7 +2639,7 @@ test "an Effect-parameter alias types a recursion group with two back edges" = e
             """)),
     expectEqual
       [
-        "`f` performs <Audit> on a caller-chosen row <Clock | a>; declare <Audit> in that row, or perform it through an argument",
+        "`f` performs <Audit> on a caller-chosen row <Clock | e>; declare <Audit> in that row, or perform it through an argument",
       ]
       (messagesFor
         "\{rowAliasGroupSource}type T (e : Effect) a = Unit -> <Clock | e> a\n\{twoBackEdges "T e Int" "(u => let _ = emitAudit u in n)"}"),
@@ -2694,7 +2694,7 @@ test "a row-wrapped alias contributes its row where it is written" = expectAll [
       f n = n
       """) "f"),
   expectEqual
-    "Int -> <Sign | a> Int"
+    "Int -> <Sign | e> Int"
     (renderedFor (rowWrappedAliasSource ++ """
       g : Int -> SE e
       g n = n
@@ -2777,7 +2777,7 @@ test "a pure call nested in a lambda that runs the caller's row checks alike how
           go ys
     """),
     expectEqual
-      "(a -> <b> c) -> a -> <b> Unit"
+      "(a -> <e> b) -> a -> <e> Unit"
       (renderedFor
         (rowBoundPrelude
           ++ """
@@ -2829,7 +2829,7 @@ test "an unsigned function's callback takes the row its uses bound it by" =
         (group "Bool -> (Unit -> <Audit> Unit) -> <Audit> Unit")
         "plain"),
     expectEqual
-      "Bool -> (Unit -> <a> Unit) -> <a> Unit"
+      "Bool -> (Unit -> <e> Unit) -> <e> Unit"
       (renderedFor (group "Bool -> (Unit -> <e> Unit) -> <e> Unit") "plain"),
     expectEqual
       []
@@ -3002,7 +3002,7 @@ test "an inner function does not generalize an authority the enclosing scope's r
           "use"),
       -- A callee with a row variable admits the callback through it, at any handle.
       expectEqual
-        "(Unit -> <a> Unit) -> <FileRead \"a\", FileRead \"b\" | a> Unit"
+        "(Unit -> <e> Unit) -> <FileRead \"a\", FileRead \"b\" | e> Unit"
         (renderedFor
           (handles
             ++ """

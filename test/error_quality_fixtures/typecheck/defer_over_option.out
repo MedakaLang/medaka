@@ -5,7 +5,7 @@ error: test/error_quality_fixtures/typecheck/defer_over_option.mdk:5:7: `defer` 
   |
 5 |   x <- Some 1
   |        ^
-error: test/error_quality_fixtures/typecheck/defer_over_option.mdk:4:4: type mismatch: Option vs a b
+error: test/error_quality_fixtures/typecheck/defer_over_option.mdk:4:4: type mismatch: Option vs a e
   |
 4 | f = defer
   |     ^

@@ -61,7 +61,9 @@ import types.tc_diag_text.{
   ifaceParamEffectKindMsg,
   ifaceSlotDeclaredTypeMsg,
   joinDomainMsg,
+  fieldBinderMsg,
   nameNotAuthorityMsg,
+  nestedBinderMsg,
   ordinaryInPatternSlotMsg,
   patternDomainMsg,
   phantomExportMsg,
@@ -117,7 +119,7 @@ import types.tc_diag.{
 }
 import types.tc_unify.{
   atomBindersIn, authSlotNamesIn, freshAuthBinderRanged, freshAuthvarRanged,
-  freshEffMap, freshTvMap, freshVar
+  freshEffMap, freshTvMap, freshVar, namedArgDomains
 }
 import types.tc_decls_variance.{payloadAstTypes, variantPayload}
 import types.effect_authority.{
@@ -129,6 +131,7 @@ import types.effect_authority.{
   authTop,
   authvarDomain,
   authvarIsPattern,
+  plainBinder,
   isPatternParam,
   linkAuthvar,
 }
@@ -1186,6 +1189,17 @@ checkBinderDomain outer n a (Some l) =
   else
     pushTypeError mctx TAuthorityBinder (binderDomainTypeMsg n (ppTy a))
 
+-- The same for every argument of a type written where no declaration is, whose atoms
+-- the conversion checks.
+export
+checkBinderDomains : ModuleCtx -> Ty -> Unit
+checkBinderDomains mctx ty =
+  let domains = namedArgDomains ty
+  each
+    ((n, a) =>
+      checkBinderDomain mctx n a (optionOr None (lookupAssoc n domains)))
+    (namedArgTypes ty)
+
 isStringTy : Ty -> Bool
 isStringTy (TyCon { tyConName = n }) = n == "String"
 isStringTy _ = False
@@ -1251,10 +1265,24 @@ authorityBinderBound named authNames n = match lookupAssoc n named
 -- naming a named argument of another type is `T-AUTHORITY-BINDER` here (an
 -- atom naming one is reported by `checkAuthorityBinder`).  The names a joined
 -- qualifier writes must likewise share one domain.
+-- Only a signature's own arguments bind an authority: a field's type and a function
+-- type inside a signature name theirs for the reader, so the repair for those is a
+-- parameter.  [unboundArgument] is that message for the arguments of [ty] itself.
+-- A binder whose written domain is not one is `checkBinderDomain`'s report.
 export
 reportUnboundAuthorityNames : ModuleCtx -> Ty -> SigVars -> Unit
 reportUnboundAuthorityNames mctx ty sv =
+  reportUnboundAuthorityNamesAs binderNoDomainMsg mctx ty sv
+
+reportUnboundAuthorityNamesAs : (String -> String) ->
+  ModuleCtx ->
+  Ty ->
+  SigVars ->
+  Unit
+reportUnboundAuthorityNamesAs unboundArgument mctx ty sv =
   let named = namedArgTypes ty
+  let domains = namedArgDomains ty
+  let nested = argumentNamesWithin ty
   fold
     (_ use =>
       let n = fst use
@@ -1263,9 +1291,14 @@ reportUnboundAuthorityNames mctx ty sv =
         ()
       else match lookupAssoc n named
         Some a =>
-          if isStringTy a then
-            pushTypeErrorAt mctx TAuthorityDomain loc (binderNoDomainMsg n)
-        None => pushTypeErrorAt mctx TAuthorityKind loc (nameNotAuthorityMsg n))
+          if isStringTy a && not (namesAtomicDomain mctx.mcGraph domains n) then
+            pushTypeErrorAt mctx TAuthorityDomain loc (unboundArgument n)
+        None => pushTypeErrorAt mctx TAuthorityKind loc (if contains
+          n
+          nested then
+          nestedBinderMsg n
+        else
+          nameNotAuthorityMsg n))
     ()
     (dedupLocated (authorityNamesWritten mctx.mcGraph ty) [])
   fold
@@ -1353,6 +1386,28 @@ authorityNamesWritten _gctx (TyCon {} | TyVar _ | TyAuth _ _) = []
 
 atomAuthorityName : GraphCtx -> EffAtomTy -> List (String, Option Loc)
 atomAuthorityName gctx a = map (b => (fst b, a.eatLoc)) (namedAtomBinder gctx a)
+
+-- Does the argument [n] write a domain on a label that has none?
+namesAtomicDomain : GraphCtx ->
+  List (String, Option EffAtomTy) ->
+  String ->
+  Bool
+namesAtomicDomain gctx domains n = match lookupAssoc n domains
+  Some (Some l) => match dtopFor gctx (EffLabel l.eatLabel l.eatOrigin)
+    PUnit => True
+    _ => False
+  _ => False
+
+-- The arguments named anywhere in a type, those of the function types inside it too.
+argumentNamesWithin : Ty -> List String
+argumentNamesWithin (TyNamed n t _) = n :: argumentNamesWithin t
+argumentNamesWithin (TyFun a b) = argumentNamesWithin a ++ argumentNamesWithin b
+argumentNamesWithin (TyApp a b) = argumentNamesWithin a ++ argumentNamesWithin b
+argumentNamesWithin (TyTuple ts) = flatMap argumentNamesWithin ts
+argumentNamesWithin (TyEffect _ _ t) = argumentNamesWithin t
+argumentNamesWithin (TyConstrained _ t) = argumentNamesWithin t
+argumentNamesWithin (TyQual t _ _) = argumentNamesWithin t
+argumentNamesWithin (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
 
 export
 namedArgTypes : Ty -> List (String, Ty)
@@ -1857,7 +1912,12 @@ aliasArgBindings mctx etbl tvs xs0 xs1 xs2 = go xs0 xs1 xs2
     -- the right-hand side names it: a cell linked to the term, so expansion is a
     -- substitution and records no obligation.
     go (p :: ps) ((KAuth l pat) :: ks) (arg :: args) =
-      let cell = freshAuthvarRanged mctx (dtopFor mctx.mcGraph l) pat (Some p)
+      let cell =
+        freshAuthvarRanged
+          mctx
+          (dtopFor mctx.mcGraph l)
+          pat
+          (Some (plainBinder p))
       linkAuthvar cell (authArgOf mctx etbl tvs l pat arg)
       let rest = go ps ks args
       (sigVarsWithAuths [(p, cell)] (fst rest), snd rest)
@@ -2276,7 +2336,7 @@ kindAnnHasEffect _ = False
 export
 reportUnboundAuthorityNamesIn : ModuleCtx -> List Ty -> SigVars -> Unit
 reportUnboundAuthorityNamesIn mctx tys sv =
-  each (t => reportUnboundAuthorityNames mctx t sv) tys
+  each (t => reportUnboundAuthorityNamesAs fieldBinderMsg mctx t sv) tys
 
 export
 payloadTypesE : ModuleCtx ->

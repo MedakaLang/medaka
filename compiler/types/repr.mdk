@@ -15,8 +15,8 @@
 
 import types.effect_domain.{Param(..)}
 import types.effect_authority.{
-  Authority(..), Authvar(..), authvarId, authvarName, authNorm, authIsTop,
-  authSub, renderAuthorityWith
+  AuthBinder(..), Authority(..), Authvar(..), authvarBinder, authvarId,
+  authvarName, authNorm, authIsTop, authSub, renderAuthorityWith
 }
 import types.effect_rows.{
   renderAtoms,
@@ -392,7 +392,7 @@ ppEffectPrefix : Ref (List (Int, String)) ->
 ppEffectPrefix _ _ ([], []) = ""
 ppEffectPrefix ctx cnt (labels, members) =
   let atoms = renderAtomsWith (ppAuthvarName ctx cnt) labels
-  let tails = joinWith " | " (map (ppEffvarName ctx cnt) members)
+  let tails = joinWith " | " (map (ppEffvarName ctx) members)
   let inside =
     if atoms == "" then
       tails
@@ -501,10 +501,11 @@ nameOf ctx cnt id = match lookupAssocI id !ctx
   Some s => s
   None => assignName ctx cnt id
 
-export
 -- The next letter no variable in this context already answers to: an
 -- authority takes its binder's own name (`ppAuthvarName`), so a letter handed
 -- out later must skip it, or `<Net a | a>` would name two variables one way.
+-- `e` is an effect variable's (`effectNameOf`), whichever of the two is met first.
+export
 assignName : Ref (List (Int, String)) -> Ref Int -> Int -> String
 assignName ctx cnt id = go ()
   where
@@ -513,11 +514,28 @@ assignName ctx cnt id = go ()
       cnt := n + 1
       let s =
         if n < 26 then stringSlice n (n + 1) letters else "t" ++ intToString n
-      if nameTaken s !ctx then
+      if s == "e" || nameTaken s !ctx then
         go ()
       else
         ctx := (id, s) :: !ctx
         s
+
+-- An effect variable's name: `e`, `e2`, `e3`, …, the first that nothing in this
+-- context answers to.
+effectNameOf : Ref (List (Int, String)) -> Int -> String
+effectNameOf ctx id =
+  let key = effvarNameKey id
+  match lookupAssocI key !ctx
+    Some s => s
+    None =>
+      let s = firstEffectName 1 !ctx
+      ctx := (key, s) :: !ctx
+      s
+
+firstEffectName : Int -> List (Int, String) -> String
+firstEffectName n used =
+  let s = if n == 1 then "e" else "e\{intToString n}"
+  if nameTaken s used then firstEffectName (n + 1) used else s
 
 -- The name of the constant that stands in for signature variable [id] while an
 -- instance is matched with that variable rigid.  No type or type variable can
@@ -613,8 +631,7 @@ nameTaken n ((_, s) :: rest) = s == n || nameTaken n rest
 
 -- Render a row sitting in type-argument position (the `e` of `Async e a`).  Bare
 -- open tail → the row var's name (reads `Async e a`); labels → `<IO>`/`<IO | e>`;
--- closed empty → `<>`.  Effvar ids are offset into a private letter namespace so
--- they never collide with tyvar letters.
+-- closed empty → `<>`.
 export
 ppEffArg : Ref (List (Int, String)) -> Ref Int -> EffRow -> String
 ppEffArg ctx cnt r = match effrowNorm r
@@ -623,7 +640,7 @@ ppEffArg ctx cnt r = match effrowNorm r
       [] => ""
       ls => renderAtomsWith (ppAuthvarName ctx cnt) ls
     let tailS = match tail
-      Some cell => ppEffvarName ctx cnt cell
+      Some cell => ppEffvarName ctx cell
       None => ""
     -- #821: a bare join in an index slot renders parenthesised, `(e | e2)`,
     -- which is also its written form; with labels, `<L | e | e2>`.
@@ -642,12 +659,12 @@ effvarNameKey : Int -> Int
 effvarNameKey id = id + 1000000
 
 export
-ppEffvarName : Ref (List (Int, String)) -> Ref Int -> Ref Effvar -> String
-ppEffvarName ctx cnt cell =
+ppEffvarName : Ref (List (Int, String)) -> Ref Effvar -> String
+ppEffvarName ctx cell =
   joinWith
     " | "
     (map
-      (m => nameOf ctx cnt (effvarNameKey (effvarId m)))
+      (m => effectNameOf ctx (effvarId m))
       (snd (rowFlat (EffRow [] (Some cell)))))
 
 export
@@ -689,7 +706,8 @@ ppFun ctx cnt prec a eff b =
   wrapIf (prec > 1) "\{sa} -> \{se}\{sb}"
 
 -- A qualified arrow domain renders as the named argument that introduces
--- it, `(p : T)`, so a printed scheme is the signature a user would write.
+-- it, `(p : T)`, with the domain the binder writes, `(p : T @L*)`, so a printed
+-- scheme is the signature a user would write.
 ppDomain : Ref (List (Int, String)) -> Ref Int -> Mono -> String
 ppDomain ctx cnt a = match normalize a
   -- the qualifier read through its links: a cell solved to another variable
@@ -699,7 +717,8 @@ ppDomain ctx cnt a = match normalize a
       if isSome (lookupAssocI (authvarId cell + 2000000) !ctx) then
         ppGo ctx cnt 2 a
       else
-        "(\{ppAuthvarName ctx cnt cell} : \{ppGo ctx cnt 0 inner})"
+        let domain = optionOr "" (map (b => b.abDomain) (authvarBinder cell))
+        "(\{ppAuthvarName ctx cnt cell} : \{ppGo ctx cnt 0 inner}\{domain})"
     _ => ppGo ctx cnt 2 a
   _ => ppGo ctx cnt 2 a
 

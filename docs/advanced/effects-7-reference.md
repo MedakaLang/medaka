@@ -62,8 +62,8 @@ The first words of each message, and where the rule behind it is explained.
 | Message begins | Rule | Chapter |
 |---|---|---|
 | `performs <…> where only <…> is allowed` | a body, alias, stored value, or index exceeds its bound | [I](effects-1-rows.md), [II](effects-2-polymorphism.md), [VI](effects-6-indexed.md) |
-| `` `…` performs <…> on a caller-chosen row <a> `` | a declared effect variable is rigid | [II](effects-2-polymorphism.md) |
-| `` `…` runs the caller-chosen row <a> where only <…> is allowed `` | a callback is applied under a pure arrow | [II](effects-2-polymorphism.md) |
+| `` `…` performs <…> on a caller-chosen row <e> `` | a declared effect variable is rigid | [II](effects-2-polymorphism.md) |
+| `` `…` runs the caller-chosen row <e> where only <…> is allowed `` | a callback is applied under a pure arrow | [II](effects-2-polymorphism.md) |
 | `this statement's value (…) is discarded` | a non-`Unit` statement | [I](effects-1-rows.md) |
 | `` unknown effect `…` `` | a label nobody declared | [III](effects-3-labels.md) |
 | `` ambiguous effect label: `…` is declared by both … `` | two modules' labels with one spelling in scope | [III](effects-3-labels.md) |
@@ -73,6 +73,7 @@ The first words of each message, and where the rule behind it is explained.
 | `` `…` reaches "…" where only … is admitted `` | a body under a named authority reaches a value it did not derive from it | [IV](effects-4-authority.md) |
 | `` `…` reaches … where its declared bound admits only … `` | a returned value, constructor or existential exceeds a written bound | [IV](effects-4-authority.md), [V](effects-5-data.md) |
 | `` the qualifier names `…`, but no binder domain, effect atom or index in this signature gives it a domain `` | a qualifier with no domain | [IV](effects-4-authority.md) |
+| `` `…` is used as an authority, but … `` | the name is no argument of the signature itself, or is one of a field's type | [IV](effects-4-authority.md), [V](effects-5-data.md) |
 | `` `…` needs "…" to lie within "…" here `` | a use violates a relation the binding's inferred type carries | [IV](effects-4-authority.md) |
 | `authority index mismatch` | an authority index is invariant, and an index row must cover each atom its tail cannot take | [V](effects-5-data.md), [VI](effects-6-indexed.md) |
 | `` `"…"` is an exact element of `…`, but it fills an `Authority …*` slot `` | a written exact element where only a pattern goes | [V](effects-5-data.md) |
@@ -140,9 +141,6 @@ the system does guarantee, and is the page to read before relying on a row.
 - **A relation cannot be shared by a recursive group.** Two mutually recursive
   functions over a captured handle are refused where one function would be
   accepted. [#3482](https://github.com/MedakaLang/medaka/issues/3482)
-- **`check` prints effect and type variables from one alphabet.** The issue's
-  title describes an older symptom, since fixed; the naming is what remains.
-  [#2583](https://github.com/MedakaLang/medaka/issues/2583)
 
 ## Further reading
 
