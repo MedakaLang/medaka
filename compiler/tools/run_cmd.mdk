@@ -661,8 +661,8 @@ prepareInvocation invocation sourcesMatch argv =
                     target
                     (PerfMarks perfT0 perfTCheck allocCheck opCheck))
           -- An import graph reports paths relative to the root.
-          match mods
-            [_] =>
+          match modsWithPath
+            [(_, file, _)] =>
               let tsrc = if isStdin then stdinText else readFileSafe target
               let diags = flatMap snd front.foDiags
               match (filter diagIsError diags, front.foDriven)
@@ -684,13 +684,13 @@ prepareInvocation invocation sourcesMatch argv =
                         pathMap
                         mods
                         analysis
-                      execute (allWarnTriples tsrc target diags)
+                      execute (allWarnTriples tsrc file diags)
                 (errs, _) => match jsonMode
                   True => rejectedJson [(target, tsrc, diags)]
                   False =>
                     rejected
                       (joinNl
-                        (map (ppDiagCliLines (srcLinesArr tsrc) target) errs))
+                        (map (ppDiagCliLines (srcLinesArr tsrc) file) errs))
             _ => match front.foDriven
               None => match jsonMode
                 True =>

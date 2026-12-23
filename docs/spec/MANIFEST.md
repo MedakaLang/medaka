@@ -1534,11 +1534,13 @@ error: hm.mdk: no `main` in this file; add `main = ...`
 
 **E5. Spelling.** The paths of a re-rooted entry's package are spelled relative to the
 working directory when the entry was spelled relative, and absolute otherwise, as every
-path is "as the loader spells them". A load error at an import, and a type error in an
-entry that imports a module, name the path that reaches the real file.
+path is "as the loader spells them". Every verb's diagnostic names the path that reaches
+the real file, for a load error and for a type error, whether or not the entry imports a
+module.
 Probe `e10`: `app/lnk_load.mdk` links to `app/sub/load.mdk`, which imports a module that
-does not exist, and `app/lnk_type.mdk` links to `app/sub/typ.mdk`, which imports `helper`
-and has a type error. The first line of each, the first up to the list of modules:
+does not exist, `app/lnk_type.mdk` links to `app/sub/typ.mdk`, which imports `helper`
+and has a type error, and `app/lnk_alone.mdk` links to `app/sub/alone.mdk`, which imports
+nothing and has a type error. The first line of each, the first up to the list of modules:
 
 <!-- fixture: doors/e10/app/lnk_load.mdk check 1 -->
 ```
@@ -1548,6 +1550,26 @@ error: sub/load.mdk:1:0: unknown module: nosuch; available modules:
 <!-- fixture: doors/e10/app/lnk_type.mdk check 1 -->
 ```
 error: sub/typ.mdk:3:7: type mismatch: Int vs String
+```
+
+<!-- fixture: doors/e10/app/lnk_alone.mdk check 1 -->
+```
+error: sub/alone.mdk:2:7: type mismatch: Int vs String
+```
+
+<!-- fixture: doors/e10/app/lnk_alone.mdk run 1 -->
+```
+error: sub/alone.mdk:2:7: type mismatch: Int vs String
+```
+
+<!-- fixture: doors/e10/app/lnk_alone.mdk build 1 -->
+```
+error: sub/alone.mdk:2:7: type mismatch: Int vs String
+```
+
+<!-- fixture: doors/e10/app/lnk_alone.mdk check-policy 1 -->
+```
+error: sub/alone.mdk:2:7: type mismatch: Int vs String
 ```
 
 What is named after the command keeps the user's spelling: `medaka build lnk.mdk` writes
