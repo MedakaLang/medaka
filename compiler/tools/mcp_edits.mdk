@@ -210,20 +210,27 @@ mostKept = 50
 mostNames : Int
 mostNames = 50
 
+mostNotLoaded : Int
+mostNotLoaded = 10
+
 -- What no part of `checked` or `incomplete` is about, said when an exported name changes.
 notSearched : Snapshot -> String
 notSearched snap =
   "An exported name changes. Only the project at \{snapshotRoot snap} was searched: not projects outside it that depend on it, and not directories whose name starts with `.`"
 
 -- [isExported] says that a name other projects can import changes.  The diagnostics the
--- change leaves as they were are counted, and listed too when [listsKept].
+-- change leaves as they were are counted, and listed too when [listsKept].  [reachesAll]
+-- says the edits are right in every file of the project whatever the checks read, as
+-- those of a rename are: a dependent no check loaded is then named, and is no gap in
+-- the answer.
 deltaReport : Snapshot ->
   List FileEdit ->
   ChangeCheck ->
   Bool ->
   Bool ->
+  Bool ->
   <IO> DeltaReport
-deltaReport snap edits check isExported listsKept =
+deltaReport snap edits check isExported listsKept reachesAll =
   let textBefore path = optionOr "" (sourceText snap path)
   let textAfter path = match find (e => e.fePath == path) edits
     Some e => e.feAfter
@@ -240,8 +247,12 @@ deltaReport snap edits check isExported listsKept =
         findingFiles textAfter u.ucAfter,
       ))
       delta.dlUnclear
+  let notLoaded = if reachesAll then check.ccUnchecked else []
   let missing =
-    incompleteOf snap check (findingFiles textBefore check.ccUnknown)
+    incompleteOf
+      snap
+      (if reachesAll then { check | ccUnchecked = [] } else check)
+      (findingFiles textBefore check.ccUnknown)
   let checked = length check.ccChecked
   let profile = match check.ccProfile
     Some name => JString name
@@ -278,7 +289,19 @@ deltaReport snap edits check isExported listsKept =
                 ++ (if isExported then
                   [("notSearched", JString (notSearched snap))]
                 else
-                  [])),
+                  [])
+                ++ (if isEmpty notLoaded then
+                  []
+                else
+                  [
+                    (
+                      "notLoaded",
+                      jObject [
+                        ("count", JInt (length notLoaded)),
+                        ("files", names (take mostNames notLoaded)),
+                      ],
+                    ),
+                  ])),
           ),
         ]
         ++ (if isEmpty (fst missing) then
@@ -291,6 +314,19 @@ deltaReport snap edits check isExported listsKept =
           "Checked before and after, with this compiler\{profileText check.ccProfile}: \{counted checked "file"} of the project, as loaded by \{join ", " check.ccEntries}.",
         ]
         ++ (if isExported then ["\{notSearched snap}."] else [])
+        ++ (match notLoaded
+          [] => []
+          paths =>
+            let n = length paths
+            let verb = if n == 1 then "depends" else "depend"
+            let more =
+              if n > mostNotLoaded then
+                " and \{intToString (n - mostNotLoaded)} more"
+              else
+                ""
+            [
+              "That check did not load \{counted n "other file"} that \{verb} on the change. The rename reaches them too, and every name in them means what it meant; `medaka_check` with them as `paths` checks their types: \{join ", " (take mostNotLoaded paths)}\{more}",
+            ])
         ++ map (reason => "INCOMPLETE: \{reason}") (snd missing)
         ++ section "New" added
         ++ section "Gone (ranges in the text before)" gone
@@ -356,7 +392,11 @@ incompleteOf snap check unknown =
   let parts = [
     listed
       "uncheckedDependents"
-      "these files depend on the change and were NOT checked (pass a larger `limit`)"
+      (match check.ccLeft
+        0 =>
+          "these files depend on the change and were NOT checked (the checks made did not read them)"
+        left =>
+          "these files depend on the change and were NOT checked (that takes \{counted left "more check"} of a program, before and after; a larger `limit` makes more)")
       check.ccUnchecked,
     listed
       "typesNotCheckedAfter"
@@ -431,7 +471,7 @@ previewReply session toolchain args =
         }
         let check = checkChange toolchain snap (limitOf args) matching [edit]
         let report =
-          deltaReport snap [edit] check (changesExport snap edit) True
+          deltaReport snap [edit] check (changesExport snap edit) True False
         if not (isCurrent toolchain.tcStdlibDir snap) then
           filesChanged
         else
@@ -735,7 +775,9 @@ renamed stdlibDir snap dryRun plan check =
       []
       [("new", findingFiles textAfter errors)]
   else
-    let report = deltaReport snap edits check plan.rnExported dryRun
+    -- A rename with a use that only a check can place, in a file no check read, is
+    -- refused (`tools.agent_rename`), so the index decides every edit in such a file.
+    let report = deltaReport snap edits check plan.rnExported dryRun True
     let files = map fileEditJson edits
     let mentions = map (location snap documentUri) plan.rnMentions
     let failures = if dryRun then [] else written edits

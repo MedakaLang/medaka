@@ -664,7 +664,7 @@ medakaCheckSchema = jObject [
           (
             "description",
             JString
-              "With `file` or `paths`: also check the files that depend on them.",
+              "With `file` or `paths`: also check the files that depend on them. The answer says which it did not reach.",
           ),
         ],
       ),
@@ -708,6 +708,17 @@ medakaCheckSchema = jObject [
             "description",
             JString
               "The most files the checks of dependents may load. Default 5000.",
+          ),
+        ],
+      ),
+      (
+        "seconds",
+        jObject [
+          ("type", JString "integer"),
+          (
+            "description",
+            JString
+              "After this long, no further check of dependents is started. Default 60.",
           ),
         ],
       ),
@@ -827,6 +838,11 @@ mostChangedNamed = 20
 dependentsLimit : Int
 dependentsLimit = 5000
 
+-- How long a call goes on starting checks of dependents, unless it says.  A project's
+-- largest programs take most of a minute each to check.
+dependentsSeconds : Int
+dependentsSeconds = 60
+
 {- | `medaka check --changed`: the answer of a `medaka_check` with no file, for the
    files that differ from the commit [since], and whether it holds an error.
    `Err` says why no check was made. -}
@@ -845,7 +861,7 @@ checkChangedText runtimeSrc coreSrc stdlibDir since =
         tcRuntimeSrc = runtimeSrc,
         tcCoreSrc = coreSrc,
       }
-      (jObject [("since", JString since)])
+      (jObject [("since", JString since), ("seconds", JInt wholeDay)])
   let (text, doc) = structuredParts reply.body
   let hasError =
     any
@@ -855,6 +871,11 @@ checkChangedText runtimeSrc coreSrc stdlibDir since =
           (option [] toList (andThen (get "diagnostics" file) asArray)))
       (option [] toList (andThen (andThen doc (get "files")) asArray))
   if reply.isError then Err text else Ok (text, hasError)
+
+-- A process answers once, so no later call could go on from where a bound of time
+-- stopped this one.
+wholeDay : Int
+wholeDay = 86400
 
 andMore : Int -> String
 andMore n = if n > 0 then " and \{intToString n} more" else ""
@@ -971,7 +992,8 @@ checkChanged : Session ->
   <IO> ToolReply
 checkChanged session toolchain args said files =
   let limit = max 1 (optionOr dependentsLimit (fieldInt "limit" args))
-  let found = checkWithDependents session toolchain limit files
+  let within = max 0 (optionOr dependentsSeconds (fieldInt "seconds" args))
+  let found = checkWithDependents session toolchain limit (Some within) files
   let alone = match found.cdAlone
     [] => Ok ("{\"files\":[]}", [])
     paths => checkedAlone toolchain paths

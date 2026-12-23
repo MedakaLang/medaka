@@ -612,7 +612,11 @@ test "a bound leaves dependents out and names each" = inProject (dir =>
     (
       "said in the text",
       expectTextContainsAll
-        ["INCOMPLETE", "NOT checked", "mid.mdk"]
+        [
+          "INCOMPLETE",
+          "NOT checked (that takes 2 more checks of a program, before and after; a larger `limit` makes more)",
+          "mid.mdk",
+        ]
         (textOf result),
     ),
   ])

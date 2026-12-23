@@ -1,5 +1,5 @@
 # META
-source_lines=1731
+source_lines=1736
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/agent_symbols.mdk — symbol search and navigation over one snapshot
@@ -199,6 +199,11 @@ checkedOnce snap key check = match hmGet key snap.snChecks
     let found = check ()
     hmSet key found snap.snChecks
     found
+
+-- Whether [snap] holds what a check found under [key].
+export
+wasChecked : Snapshot -> String -> Bool
+wasChecked snap key = isSome (hmGet key snap.snChecks)
 
 -- The imports of a project file as it writes them (`importSpellings`).
 export
@@ -1766,6 +1771,8 @@ sliceLines rows first last =
 (DTypeAlias true "Checked" () (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
 (DTypeSig true "checkedOnce" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Checked"))) (TyEffect () (Some "e") (TyCon "Checked"))))))
 (DFunDef false "checkedOnce" ((PVar "snap") (PVar "key") (PVar "check")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "key")) (EFieldAccess (EVar "snap") "snChecks")) (arm (PCon "Some" (PVar "held")) () (EVar "held")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "found") (EApp (EVar "check") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "key")) (EVar "found")) (EFieldAccess (EVar "snap") "snChecks"))) (DoExpr (EVar "found"))))))
+(DTypeSig true "wasChecked" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "wasChecked" ((PVar "snap") (PVar "key")) (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EVar "key")) (EFieldAccess (EVar "snap") "snChecks"))))
 (DTypeSig true "writtenImports" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "writtenImports" ((PVar "snap") (PVar "path")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "path")) (EFieldAccess (EVar "snap") "snWritten"))))
 (DTypeSig true "manifests" (TyFun (TyCon "Snapshot") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
@@ -2090,6 +2097,8 @@ sliceLines rows first last =
 (DTypeAlias true "Checked" () (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
 (DTypeSig true "checkedOnce" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Checked"))) (TyEffect () (Some "e") (TyCon "Checked"))))))
 (DFunDef false "checkedOnce" ((PVar "snap") (PVar "key") (PVar "check")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "key")) (EFieldAccess (EVar "snap") "snChecks")) (arm (PCon "Some" (PVar "held")) () (EVar "held")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "found") (EApp (EVar "check") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "key")) (EVar "found")) (EFieldAccess (EVar "snap") "snChecks"))) (DoExpr (EVar "found"))))))
+(DTypeSig true "wasChecked" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "wasChecked" ((PVar "snap") (PVar "key")) (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EVar "key")) (EFieldAccess (EVar "snap") "snChecks"))))
 (DTypeSig true "writtenImports" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "writtenImports" ((PVar "snap") (PVar "path")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "path")) (EFieldAccess (EVar "snap") "snWritten"))))
 (DTypeSig true "manifests" (TyFun (TyCon "Snapshot") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
