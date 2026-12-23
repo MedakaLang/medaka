@@ -1399,7 +1399,13 @@ label at different authorities are two members of the row, not one authority to
 equate: `<Net h | ρ₁>` and `<Net "a.com" | ρ₂>` are made equal by giving each
 open tail the atom the other side has, and `<Net h | ρ₁>` equals `<Net | ρ>`,
 since the bare label covers `Net h`. Only a row with no open tail to take an
-atom must cover it itself. An impl head
+atom must cover it itself. Where only one side's tail is open and the two share an
+atom, the equation leaves that tail undecided: `<Store p | ρ>` equals `<Store p | e>`
+for `ρ = e` and for `ρ = <Store p | e>`. The scope that owns `ρ` takes the least
+row its other bounds allow (§6.8), so `ρ` holds `Store p` only where something else
+puts it there. An open authority κ in `<Store κ | ρ>` is that shared atom once a value
+bounds it below by `p`: the other side covers `Store κ` only for `κ ⊑ p`, which leaves
+`κ = p`. An impl head
 abstracts over an authority index — `impl I (Handle p)` covers every index,
 since an instance is chosen by the type's head and the index is erased — so a
 written term in an impl head's `Authority` slot is refused. This remains true when ordinary

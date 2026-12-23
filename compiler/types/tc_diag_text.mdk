@@ -156,6 +156,13 @@ joinMismatchMsg : String -> String -> String
 joinMismatchMsg a b =
   "effect rows \{a} and \{b} cannot be made equal: each carries an effect variable the other has no room for; keep the method's effect variables distinct, or join them in the result index, `f (e | e2) b`"
 
+-- [closed] ends in no effect variable, so it is one fixed row.  Inference gives a
+-- function with no written type such a row, and only a written type leaves it open.
+export
+closedJoinMismatchMsg : String -> String -> String
+closedJoinMismatchMsg open closed =
+  "effect rows \{open} and \{closed} cannot be made equal: \{closed} is closed, so it has no room for the effect variable of \{open}; write the open row in the type of the function that makes it, as a signature or, for a local function, as an annotation on its lambda, `f = ((x => ...) : A -> F \{open} B)`"
+
 -- ERROR-QUALITY.md: deliberately NOT `effectLeakMsg`'s wording.  "Effectful value used
 -- where <> is allowed, but it performs <Stdout>" is the ARROW message and reads as a lie
 -- here — nothing is being performed at the point of mismatch; two types simply differ.

@@ -3413,3 +3413,107 @@ test "a method body and a field that are lambdas take the declared path" = expec
           bad = Loader { path = "cfg/a", go = q => load "etc/x" }
           """),
   ]
+
+-- [make] runs its callback, and returns a step that loads its path and runs the
+-- callback again.
+steps : String
+steps =
+  """
+    data Step (e : Effect) = Step (Unit -> <e> Int)
+    make : (Unit -> <e> Int) -> (p : String) -> <e> Step <Store p | e>
+    make k p =
+      let n = k ()
+      Step (_ => load p + k ())
+    both : (Unit -> <e> Int) -> (p : String) -> (v : String) -> <e> Step <Store p, Var v | e>
+    both k p v =
+      let n = k ()
+      Step (_ => load p + lookup v + k ())
+    """
+
+test "an index's row variable does not take an atom the index already holds" = expectAll
+  [
+    accepts
+      (steps
+        ++ """
+          ok : (Unit -> <e> Int) -> (p : String) -> <e> Step <Store p | e>
+          ok k p = make k p
+          """),
+    accepts
+      (steps
+        ++ """
+          ok : (Unit -> <e> Int) -> <e> Step <Store "cfg/a" | e>
+          ok k = make k "cfg/a"
+          """),
+    accepts
+      (steps
+        ++ """
+          ok : Unit -> Step <Store "cfg/a">
+          ok _ = make (_ => 1) "cfg/a"
+          """),
+    accepts
+      (steps
+        ++ """
+          ok : (Unit -> <e> Int) -> (p : String) -> (v : String) -> <e> Step <Store p, Var v | e>
+          ok k p v = both k p v
+          """),
+    -- the callback loads `p` itself, so the variable holds the atom too
+    accepts
+      (steps
+        ++ """
+          ok : (Unit -> <e> Int) -> (p : String) -> <Store p | e> Step <Store p | e>
+          ok k p = make (_ => load p + k ()) p
+          """),
+    accepts
+      (steps
+        ++ """
+          ok : (Unit -> <e> Int) -> <Store "cfg/a" | e> Step <Store "cfg/a" | e>
+          ok k = make (_ => load "cfg/a" + k ()) "cfg/a"
+          """),
+  ]
+
+test "a row that does not state what the step or its callback performs is refused" = expectAll
+  [
+    -- the callback's load runs when the step is made
+    diagnosed
+      (steps
+        ++ """
+          bad : (Unit -> <e> Int) -> (p : String) -> <e> Step <Store p | e>
+          bad k p = make (_ => load p + k ()) p
+          """),
+    diagnosed
+      (steps
+        ++ """
+          bad : (Unit -> <e> Int) -> (p : String) -> Step <Store p | e>
+          bad k p = make k p
+          """),
+    diagnosed
+      (steps
+        ++ """
+          bad : (Unit -> <e> Int) -> (p : String) -> <e> Step <e>
+          bad k p = make k p
+          """),
+    diagnosed
+      (steps
+        ++ """
+          bad : (Unit -> <e> Int) -> (p : String) -> (q : String) -> <e> Step <Store p | e>
+          bad k p q = make k q
+          """),
+    diagnosed
+      (steps
+        ++ """
+          bad : (Unit -> <e> Int) -> (p : String) -> <e> Step <Store p | e>
+          bad k p = make k "etc/x"
+          """),
+    diagnosed
+      (steps
+        ++ """
+          bad : (Unit -> <e> Int) -> (Unit -> <d> Int) -> (p : String) -> <e> Step <Store p | e>
+          bad k j p = make (_ => k () + j ()) p
+          """),
+    diagnosed
+      (steps
+        ++ """
+          bad : Unit -> <Store "cfg/a"> Step <Store "cfg/a">
+          bad _ = make (_ => lookup "HOME") "cfg/a"
+          """),
+  ]

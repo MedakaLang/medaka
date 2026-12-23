@@ -1,0 +1,22 @@
+-- The callback reads `p` while the box is made, which the row of the call does not state.
+import fs.{errCode}
+
+rd : (p : String) -> <FileRead p> String
+rd p = match readFile p
+  Ok s => s
+  Err e => p ++ ": " ++ errCode e
+
+data Box (e : Effect) a = Box (Unit -> <e> a)
+
+unbox : Box e a -> <e> a
+unbox (Box f) = f ()
+
+make : (Unit -> <e> String) -> (p : String) -> <e> Box <FileRead p | e> String
+make g p =
+  let s = g ()
+  Box (_ => s ++ g () ++ rd p)
+
+reads : (Unit -> <e> String) -> (p : String) -> <e> Box <FileRead p | e> String
+reads h p = make (_ => h () ++ rd p) p
+
+main = println (unbox (reads (_ => "y") "no-such/a.txt"))
