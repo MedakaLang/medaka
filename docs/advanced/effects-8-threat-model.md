@@ -291,6 +291,11 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
 - **Timing and other side channels.** A program with `Clock` can time things.
 - **Information flow.** If a program may read a file and may write to a host, the
   row does not say whether the file's contents reach the host.
+- **A `Net` bound holds of names, not of addresses.** Whoever answers for a
+  name chooses the address: a name server, `/etc/hosts`, or a search domain in
+  the resolver's configuration. A host you granted can lead to a machine inside
+  your own network. Where that matters, limit addresses with the operating
+  system, or grant an address in place of a name.
 - **Bugs in the host**: the operating system, the C library, the browser.
 
 ## Known holes
@@ -300,11 +305,6 @@ These are open, and each is the thing to search the tracker for.
 - **File confinement checks a path, then uses it.** A link swapped in between
   the check and the open can escape the bound.
   [#3585](https://github.com/MedakaLang/medaka/issues/3585)
-- **A `Net` bound holds of names, not of addresses.** Whoever answers for a
-  name chooses the address: a name server, `/etc/hosts`, or a search domain in
-  the resolver's configuration. A host you granted can lead to a machine inside
-  your own network. Where that matters, limit addresses with the operating
-  system, or grant an address in place of a name.
 - **A program is checked, then started.** Something else that replaces the file
   between the check and the start changes what runs. It is the same gap as for
   files. [#3585](https://github.com/MedakaLang/medaka/issues/3585)
