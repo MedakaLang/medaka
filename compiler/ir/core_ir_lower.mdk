@@ -1205,10 +1205,7 @@ lowerProgramWith facts dispositions pins linked prog =
       (instanceReqCounts prog)
       (declaredMethodArities prog)
       dispositions
-      (if isSome linked.linkedUnit then
-        HeirsAmong (declaredInstanceWords prog)
-      else
-        HeirsBut (linkedInstanceKeys linked))
+      (heirsOf linked prog)
       prog
   let symbols = projectOrigins origins groups ctorTypes impls
   stampImplSymbolsWith
@@ -3398,24 +3395,21 @@ lowerImplsWithFacts : ProgramFacts ->
 lowerImplsWithFacts facts disp reqCounts arities dispositions prog =
   map
     (refoldImpl noLetCheck)
-    (lowerImplsRaw
-      facts
-      disp
-      reqCounts
-      arities
-      dispositions
-      (HeirsBut omEmpty)
-      prog)
+    (lowerImplsRaw facts disp reqCounts arities dispositions (_ => True) prog)
 
--- The instances an interface lowers its inherited defaults for.  `HeirsBut`
--- holds the instance keys a linked library owns: the library's own entry is
--- linked instead.  `HeirsAmong` holds the instance keys a unit declares: every
--- other instance has its entries in the unit that declares it.
-data Heirs = HeirsBut (OrdMap Unit) | HeirsAmong (OrdMap Unit)
-
-isHeir : Heirs -> String -> Bool
-isHeir (HeirsBut linked) word = not (omHasKey word linked)
-isHeir (HeirsAmong own) word = omHasKey word own
+-- Whether an interface lowers its inherited defaults for the instance with a
+-- key.  A unit lowers them for the instances it declares: every other instance
+-- has its entries in the unit that declares it.  A whole program lowers them
+-- for every instance a linked library does not own, since the library's own
+-- entry is linked instead.
+heirsOf : LinkedRows -> List Decl -> String -> Bool
+heirsOf linked prog =
+  if isSome linked.linkedUnit then
+    let own = declaredInstanceWords prog
+    word => omHasKey word own
+  else
+    let owned = linkedInstanceKeys linked
+    word => not (omHasKey word owned)
 
 -- The instance key of every `impl` [prog] declares.
 declaredInstanceWords : List Decl -> OrdMap Unit
@@ -3431,10 +3425,10 @@ lowerImplsRaw : ProgramFacts ->
   OrdMap Int ->
   OrdMap Int ->
   Option DispositionTable ->
-  Heirs ->
+  (String -> Bool) ->
   List Decl ->
   List CImplEntry
-lowerImplsRaw facts disp reqCounts arities dispositions linked prog =
+lowerImplsRaw facts disp reqCounts arities dispositions heir prog =
   flatMap
     (lowerDeclImpl
       facts
@@ -3442,7 +3436,7 @@ lowerImplsRaw facts disp reqCounts arities dispositions linked prog =
       reqCounts
       arities
       dispositions
-      linked)
+      heir)
     prog
 
 -- The instance keys of [linked], as a set.
@@ -3497,10 +3491,10 @@ lowerDeclImpl : ProgramFacts ->
   OrdMap Int ->
   OrdMap Int ->
   Option DispositionTable ->
-  Heirs ->
+  (String -> Bool) ->
   Decl ->
   List CImplEntry
-lowerDeclImpl facts disp reqCounts arities dt linked decl0 = go decl0
+lowerDeclImpl facts disp reqCounts arities dt heir decl0 = go decl0
   where
     -- #1037: an attribute is metadata: it must never change which impls exist.  A
     -- decl attribute parses to `DAttrib attrs <decl>` (parser.parseAttrib wraps ANY
@@ -3532,7 +3526,7 @@ lowerDeclImpl facts disp reqCounts arities dt linked decl0 = go decl0
               reqCounts
               arities
               t
-              linked
+              heir
               o
               ifaceName)
             methods
@@ -3576,13 +3570,13 @@ lowerInheritedDefault : ProgramFacts ->
   OrdMap Int ->
   OrdMap Int ->
   DispositionTable ->
-  Heirs ->
+  (String -> Bool) ->
   TyConOrigin ->
   String ->
   IfaceMethod ->
   List CImplEntry
 lowerInheritedDefault _ _ _ _ _ _ _ _ (IfaceMethod _ _ None _) = []
-lowerInheritedDefault facts disp reqCounts arities dt linked o ifaceName (IfaceMethod mname _ (Some (MethodDefault clauses)) _) =
+lowerInheritedDefault facts disp reqCounts arities dt heir o ifaceName (IfaceMethod mname _ (Some (MethodDefault clauses)) _) =
   flatMap
     (c => match c
       FunClause pats body =>
@@ -3592,7 +3586,7 @@ lowerInheritedDefault facts disp reqCounts arities dt linked o ifaceName (IfaceM
           reqCounts
           arities
           dt
-          linked
+          heir
           o
           ifaceName
           mname
@@ -3605,19 +3599,17 @@ lowerDefaultClause : ProgramFacts ->
   OrdMap Int ->
   OrdMap Int ->
   DispositionTable ->
-  Heirs ->
+  (String -> Bool) ->
   TyConOrigin ->
   String ->
   String ->
   List Pat ->
   Expr ->
   List CImplEntry
-lowerDefaultClause facts disp reqCounts arities dt linked o ifaceName mname pats body =
+lowerDefaultClause facts disp reqCounts arities dt heir o ifaceName mname pats body =
   let ifaceWord = ifaceWordOf o ifaceName
   let heirs =
-    filter
-      (shape => isHeir linked shape.isWord)
-      (inheritorsOf ifaceWord mname dt)
+    filter (shape => heir shape.isWord) (inheritorsOf ifaceWord mname dt)
   if isEmptyL heirs then
     []
   else
