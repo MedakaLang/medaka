@@ -1,5 +1,5 @@
 # META
-source_lines=3212
+source_lines=3211
 stages=DESUGAR,MARK
 # SOURCE
 -- typecheck: the entry module: the graph drive (`driveGraphK`), the chain and core memos and
@@ -511,8 +511,8 @@ hadMatchWarnings o = o.doHadMatchWarnings
 --
 -- No ownership means every `extern` is stamped (#2072, `ffiStampModeOwned`), and that
 -- direction is the safe one on purpose: a driver that passes no ownership suppresses
--- nothing, so the worst it can do is render an `FFI` atom on the stdlib catalog when
--- someone points it at stdlib source.  The inverse default would leave #2072's hole
+-- nothing: pointed at stdlib source it renders an `FFI` atom on the catalog and calls
+-- the stdlib's own impls orphans.  The inverse default would leave #2072's hole
 -- (a user `extern f : Int -> <> Int` typing pure) open on every such path, which is
 -- a soundness hole rather than a cosmetic one.
 export
@@ -524,7 +524,6 @@ defaultDriveInputs = DriveInputs {
   diIncrements = omEmpty,
   diCompiled = omEmpty,
   diFlatEntryIsStdlib = False,
-  diOwnershipKnown = False,
   diTrace = None,
   diIoJoinGrants = ioJoinGrants None,
   diProfileName = "",
@@ -3283,7 +3282,7 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DTypeSig true "hadMatchWarnings" (TyFun (TyCon "DriveOutputs") (TyCon "Bool")))
 (DFunDef false "hadMatchWarnings" ((PVar "o")) (EFieldAccess (EVar "o") "doHadMatchWarnings"))
 (DTypeSig true "defaultDriveInputs" (TyCon "DriveInputs"))
-(DFunDef false "defaultDriveInputs" () (ERecordCreate "DriveInputs" ((fa "diExecutedMainDriver" (EVar "None")) (fa "diManifestRequests" (EListLit)) (fa "diStdlibOwned" (EVar "omEmpty")) (fa "diIncrements" (EVar "omEmpty")) (fa "diCompiled" (EVar "omEmpty")) (fa "diFlatEntryIsStdlib" (EVar "False")) (fa "diOwnershipKnown" (EVar "False")) (fa "diTrace" (EVar "None")) (fa "diIoJoinGrants" (EApp (EVar "ioJoinGrants") (EVar "None"))) (fa "diProfileName" (ELit (LString ""))) (fa "diPreludeKey" (EVar "None")) (fa "diSibling" (EListLit)) (fa "diRejected" (EListLit)) (fa "diScopeAnswers" (EVar "None")))))
+(DFunDef false "defaultDriveInputs" () (ERecordCreate "DriveInputs" ((fa "diExecutedMainDriver" (EVar "None")) (fa "diManifestRequests" (EListLit)) (fa "diStdlibOwned" (EVar "omEmpty")) (fa "diIncrements" (EVar "omEmpty")) (fa "diCompiled" (EVar "omEmpty")) (fa "diFlatEntryIsStdlib" (EVar "False")) (fa "diTrace" (EVar "None")) (fa "diIoJoinGrants" (EApp (EVar "ioJoinGrants") (EVar "None"))) (fa "diProfileName" (ELit (LString ""))) (fa "diPreludeKey" (EVar "None")) (fa "diSibling" (EListLit)) (fa "diRejected" (EListLit)) (fa "diScopeAnswers" (EVar "None")))))
 (DTypeSig true "driveInputsFor" (TyFun (TyApp (TyCon "Option") (TyCon "TargetProfile")) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "DriveInputs")))))
 (DFunDef false "driveInputsFor" ((PVar "profile") (PVar "flatEntry") (PVar "mods")) (ERecordUpdate (EVar "defaultDriveInputs") ((fa "diStdlibOwned" (EApp (EApp (EVar "namesToSet") (EVar "mods")) (EVar "omEmpty"))) (fa "diFlatEntryIsStdlib" (EVar "flatEntry")) (fa "diIoJoinGrants" (EApp (EVar "ioJoinGrants") (EVar "profile"))) (fa "diProfileName" (EMatch (EVar "profile") (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" (PVar "p")) () (EApp (EVar "profileName") (EVar "p"))))))))
 (DTypeSig false "lastInvocationOps" (TyFun (TyCon "DriveOutputs") (TyCon "InvocationOps")))
@@ -3660,7 +3659,7 @@ schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest
 (DTypeSig true "hadMatchWarnings" (TyFun (TyCon "DriveOutputs") (TyCon "Bool")))
 (DFunDef false "hadMatchWarnings" ((PVar "o")) (EFieldAccess (EVar "o") "doHadMatchWarnings"))
 (DTypeSig true "defaultDriveInputs" (TyCon "DriveInputs"))
-(DFunDef false "defaultDriveInputs" () (ERecordCreate "DriveInputs" ((fa "diExecutedMainDriver" (EVar "None")) (fa "diManifestRequests" (EListLit)) (fa "diStdlibOwned" (EVar "omEmpty")) (fa "diIncrements" (EVar "omEmpty")) (fa "diCompiled" (EVar "omEmpty")) (fa "diFlatEntryIsStdlib" (EVar "False")) (fa "diOwnershipKnown" (EVar "False")) (fa "diTrace" (EVar "None")) (fa "diIoJoinGrants" (EApp (EVar "ioJoinGrants") (EVar "None"))) (fa "diProfileName" (ELit (LString ""))) (fa "diPreludeKey" (EVar "None")) (fa "diSibling" (EListLit)) (fa "diRejected" (EListLit)) (fa "diScopeAnswers" (EVar "None")))))
+(DFunDef false "defaultDriveInputs" () (ERecordCreate "DriveInputs" ((fa "diExecutedMainDriver" (EVar "None")) (fa "diManifestRequests" (EListLit)) (fa "diStdlibOwned" (EVar "omEmpty")) (fa "diIncrements" (EVar "omEmpty")) (fa "diCompiled" (EVar "omEmpty")) (fa "diFlatEntryIsStdlib" (EVar "False")) (fa "diTrace" (EVar "None")) (fa "diIoJoinGrants" (EApp (EVar "ioJoinGrants") (EVar "None"))) (fa "diProfileName" (ELit (LString ""))) (fa "diPreludeKey" (EVar "None")) (fa "diSibling" (EListLit)) (fa "diRejected" (EListLit)) (fa "diScopeAnswers" (EVar "None")))))
 (DTypeSig true "driveInputsFor" (TyFun (TyApp (TyCon "Option") (TyCon "TargetProfile")) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "DriveInputs")))))
 (DFunDef false "driveInputsFor" ((PVar "profile") (PVar "flatEntry") (PVar "mods")) (ERecordUpdate (EVar "defaultDriveInputs") ((fa "diStdlibOwned" (EApp (EApp (EVar "namesToSet") (EVar "mods")) (EVar "omEmpty"))) (fa "diFlatEntryIsStdlib" (EVar "flatEntry")) (fa "diIoJoinGrants" (EApp (EVar "ioJoinGrants") (EVar "profile"))) (fa "diProfileName" (EMatch (EVar "profile") (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" (PVar "p")) () (EApp (EVar "profileName") (EVar "p"))))))))
 (DTypeSig false "lastInvocationOps" (TyFun (TyCon "DriveOutputs") (TyCon "InvocationOps")))

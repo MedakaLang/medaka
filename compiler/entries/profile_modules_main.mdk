@@ -23,7 +23,7 @@ import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import frontend.resolve.{openWalk, resolveGraph, resolvedErrorsByModule}
 import driver.loader.{loadProgram}
-import types.typecheck.{defaultDriveInputs, checkModules}
+import types.typecheck.{checkModules}
 import types.tc_types.{DriveInputs(..)}
 import support.timer.{
   perfEnabled,
@@ -35,7 +35,7 @@ import support.timer.{
 }
 import support.opcount.{setOpCounting, opSnap}
 import support.util.{listLen}
-import entries.entry_support.{rootsOrDefault, desugarPair}
+import entries.entry_support.{rootsOrDefault, desugarPair, loadedInputs}
 
 export
 oracleMain : Unit -> <IO> Unit
@@ -51,12 +51,18 @@ run runtimeP coreP entry roots = match readFile runtimeP
   Err e => ePutStrLn e
   Ok rsrc => match readFile coreP
     Err e => ePutStrLn e
-    Ok csrc => runStaged (perfEnabled ()) rsrc csrc entry roots
+    Ok csrc => runStaged (perfEnabled ()) coreP rsrc csrc entry roots
 
 -- Time each pipeline stage with wall-clock and allocation deltas.
 -- Stages: parse, load, desugar, resolve, typecheck.  No eval (measurement only).
-runStaged : Bool -> String -> String -> String -> List String -> <IO> Unit
-runStaged on rsrc csrc entry roots =
+runStaged : Bool ->
+  String ->
+  String ->
+  String ->
+  String ->
+  List String ->
+  <IO> Unit
+runStaged on coreP rsrc csrc entry roots =
   -- Deterministic OP-COUNT side channel on iff perf output is on (issue #884). ONE
   -- call at entry; see profile_main.mdk for the invariant.
   setOpCounting on
@@ -126,10 +132,11 @@ runStaged on rsrc csrc entry roots =
         (allocSnap () - aR0)
         declsOp
         (opSnap () - oR0)
+      let inputs = loadedInputs coreP entry roots rawMods
       let tT0 = now ()
       let aT0 = allocSnap ()
       let oT0 = opSnap ()
-      let _ = checkModules defaultDriveInputs resolved
+      let _ = checkModules inputs resolved
       let tT1 = now ()
       emitPhaseAO
         on

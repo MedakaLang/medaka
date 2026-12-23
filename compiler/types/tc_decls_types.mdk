@@ -3031,12 +3031,7 @@ implOwnerOf gctx mid =
       config.tcFlatEntryIsStdlib
     else
       mid == "" || omHasKey mid config.tcStdlibOwned
-  if not config.tcOwnershipKnown then
-    UnknownOwner mid
-  else if owned then
-    StdlibModule mid
-  else
-    UserModule mid
+  if owned then StdlibModule mid else UserModule mid
 
 orphanRowCheck : ModuleCtx -> (String -> Bool) -> ImplOwner -> ImplRow -> Unit
 orphanRowCheck mctx increment owner row =

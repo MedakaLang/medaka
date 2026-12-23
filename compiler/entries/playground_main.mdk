@@ -108,6 +108,8 @@ import frontend.desugar_cache.{desugaredPrelude}
 import frontend.visibility.{corePrivateNames}
 import driver.loader.{
   LoadError(..),
+  LoadedDecls,
+  stdlibOwnership,
   loadProgramFilesLocatedCachedE,
   unknownModuleIdOf,
   findImportLoc,
@@ -147,7 +149,7 @@ import json.{
   jArray,
   render,
 }
-import support.path.{dirOf, joinPath}
+import support.path.{canonicalOrSelf, dirOf, joinPath}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omHasKey}
 import driver.interface_files.{loadPreludeInterface, shippedInputsFor}
 import support.char.{isIdentChar, isDigit}
@@ -257,7 +259,15 @@ runWithShipped emit runtimeP coreP entry rest =
   let hintRoot = match roots
     r :: _ => r
     [] => "."
-  run emit runtimeP coreP entry roots (names =>
+  let stdlibDir = dirOf coreP
+  -- The browser host keeps the shipped modules beside the user's file, so there
+  -- the names it hands over say which are the stdlib's.
+  let ownedOf mods =
+    if canonicalOrSelf stdlibDir == canonicalOrSelf (dirOf entry) then
+      shipped
+    else
+      snd (stdlibOwnership entry roots stdlibDir (map dropPath mods))
+  run emit runtimeP coreP entry roots ownedOf (names =>
     exportsAmong names (sourcesMentioning hintRoot shipped names))
 
 shippedArgPrefix : String
@@ -292,9 +302,10 @@ run : Bool ->
   String ->
   String ->
   List String ->
+  (List LoadedDecls -> <IO> List String) ->
   (List String -> <IO> List (String, List String)) ->
   <IO> Unit
-run emit runtimeP coreP entry roots exportsFor = match readFile runtimeP
+run emit runtimeP coreP entry roots ownedOf exportsFor = match readFile runtimeP
   Err e => emitLoadFail entry e
   Ok rsrc => match readCoreSeeding coreP rsrc
     Err e => emitLoadFail entry e
@@ -362,6 +373,7 @@ run emit runtimeP coreP entry roots exportsFor = match readFile runtimeP
                     runtimeP
                     coreP
                     roots
+                    (ownedOf triples)
                     triples
                     exportsFor
 
@@ -416,14 +428,22 @@ analyzeSingle : Bool ->
 analyzeSingle emit rsrc csrc tsrc entry _runtimeP _coreP loaded exportsFor =
   let paths = map ((mid, path, _) => (mid, path)) loaded
   let front =
-    fileFront exportsFor "" True TrustNoProject rsrc csrc (parseLocated tsrc)
+    fileFront
+      exportsFor
+      ""
+      False
+      True
+      TrustNoProject
+      rsrc
+      csrc
+      (parseLocated tsrc)
   let diags = flatMap snd front.foDiags
   match any isDiagError diags
     True => emitDiagnostics (cjAllToJson [(entry, tsrc, diags)])
     False => guardedEmit front.foOutputs (resolveLoaded
       rsrc
       csrc
-      (map dropPath loaded)) emit tsrc entry paths [
+      (map dropPath loaded)) emit tsrc entry paths [] [
       (entry, tsrc, filterWarnings diags),
     ]
 
@@ -450,13 +470,15 @@ analyzeMulti : Bool ->
   String ->
   String ->
   List String ->
+  List String ->
   List (String, String, List Decl) ->
   (List String -> <IO> List (String, List String)) ->
   <IO> Unit
-analyzeMulti emit rsrc csrc tsrc entry _runtimeP _coreP roots loaded exportsFor =
+analyzeMulti emit rsrc csrc tsrc entry _runtimeP _coreP roots owned loaded exportsFor =
   let paths = map ((mid, path, _) => (mid, path)) loaded
   let load = { freshLoad (_ => None) entry roots rsrc csrc |
     plParseCache = playgroundParseCache,
+    plOwnership = _ => (False, owned),
   }
   let analysis = analyzeProjectResolved exportsFor (openQuery load)
   let results = analysis.paDiags
@@ -473,6 +495,7 @@ analyzeMulti emit rsrc csrc tsrc entry _runtimeP _coreP roots loaded exportsFor 
         tsrc
         entry
         paths
+        owned
         (map warnTriple triples)
     _ => emitDiagnostics (cjAllToJson triples)
 
@@ -510,14 +533,15 @@ guardedEmit : DriveOutputs ->
   String ->
   String ->
   List (String, String) ->
+  List String ->
   List (String, String, List Diag) ->
   <IO> Unit
-guardedEmit outputs resolved emit tsrc entry paths warnTriples =
+guardedEmit outputs resolved emit tsrc entry paths owned warnTriples =
   match parseLocatedResult tsrc
     Err pe => emitParseError entry tsrc pe
     Ok decls => match mainShapeError decls
       Some d => emitDiagnostics (cjAllToJson [(entry, tsrc, [d])])
-      None => doEmit outputs resolved emit tsrc entry paths warnTriples
+      None => doEmit outputs resolved emit tsrc entry paths owned warnTriples
 
 -- Find a top-level `main` DFunDef among a module's raw decls (skipping @attr
 -- wrappers).  Returns its param list + body so callers can inspect arity and
@@ -614,9 +638,10 @@ doEmit : DriveOutputs ->
   String ->
   String ->
   List (String, String) ->
+  List String ->
   List (String, String, List Diag) ->
   <IO> Unit
-doEmit outputs resolved emit tsrc entry paths warnTriples =
+doEmit outputs resolved emit tsrc entry paths owned warnTriples =
   -- `resolved` is the program the emit compiles: `analyzeMulti` hands over the
   -- value its analysis drove, `analyzeSingle` the loader's modules resolved.
   let modules = resolvedModules resolved
@@ -635,6 +660,7 @@ doEmit outputs resolved emit tsrc entry paths warnTriples =
         emit
         WrittenEntry { wePath = entry, weSource = tsrc }
         paths
+        owned
         warnTriples
         resolved
 
@@ -648,10 +674,11 @@ data WrittenEntry = WrittenEntry { wePath : String, weSource : String }
 finishClean : Bool ->
   WrittenEntry ->
   List (String, String) ->
+  List String ->
   List (String, String, List Diag) ->
   ResolvedProgram ->
   <IO> Unit
-finishClean emit written paths warnTriples resolved =
+finishClean emit written paths owned warnTriples resolved =
   let runtimeDecls = resolvedRuntime resolved
   let coreDecls = resolvedCore resolved
   let modules = resolvedModules resolved
@@ -659,7 +686,7 @@ finishClean emit written paths warnTriples resolved =
   let (analysis, _, outputs) =
     analyzeProgramReport
       (executedMainInputs
-        (driveInputsFor !selectedProfile False [])
+        (driveInputsFor !selectedProfile False owned)
         executionDriver
         modules)
       True

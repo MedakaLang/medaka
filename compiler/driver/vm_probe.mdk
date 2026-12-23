@@ -43,7 +43,7 @@ import bytes as B
 import frontend.ast.{Decl, TyConOrigin(..)}
 import frontend.parser.{parseLocated}
 import frontend.desugar.{desugar, desugarIn}
-import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport}
+import types.typecheck.{driveInputsFor, elaborateModulesWithReport}
 import types.tc_types.{DriveInputs(..), DriveOutputs(..)}
 import types.program_facts.{factsOfElab}
 import types.publish.{CheckedProgram, PubScheme}
@@ -56,6 +56,7 @@ import driver.loader.{
   loadProgramFilesLocatedE, loadErrorMessage, dropPathTriple, stdlibOwnership,
   modIdToPath, moduleFileOf, canonicalPathId, readDeps, findProjectRootOrSelf
 }
+import support.path.{dirOf}
 import list.{last, init}
 import string.{join, lines, startsWith, replaceFirst, trim}
 import map as M
@@ -110,7 +111,7 @@ compileVmInt : List Decl ->
   List (String, List Decl) ->
   Result String (BytecodeObject, Int)
 compileVmInt runtime core modules = do
-  (object, entry, _) <- compileVm (Some 0) runtime core modules
+  (object, entry, _) <- compileVm (Some 0) [] runtime core modules
   Ok (object, entry)
 
 export
@@ -118,15 +119,23 @@ compileVmScalar : List Decl ->
   List Decl ->
   List (String, List Decl) ->
   Result String (BytecodeObject, Int, Int)
-compileVmScalar = compileVm None
+compileVmScalar = compileVm None []
 
+-- [owned] names the modules of the program that are the stdlib's.
 compileVm : Option Int ->
+  List String ->
   List Decl ->
   List Decl ->
   List (String, List Decl) ->
   Result String (BytecodeObject, Int, Int)
-compileVm expected runtime core modules = do
-  (elab, owner, entryKey, kind) <- checkVm expected False runtime core modules
+compileVm expected owned runtime core modules = do
+  (elab, owner, entryKey, kind) <- checkVm
+    expected
+    False
+    owned
+    runtime
+    core
+    modules
   (object, entry) <- compilePreparedVm VmCompileInput {
     inputRequirement = CheckedEntry entryKey HostInvocation,
     inputOwner = owner,
@@ -139,16 +148,17 @@ compileVm expected runtime core modules = do
 
 checkVm : Option Int ->
   Bool ->
+  List String ->
   List Decl ->
   List Decl ->
   List (String, List Decl) ->
   Result String (ElabResult, String, EntryKey, Int)
-checkVm expected anyMain runtime core modules = do
+checkVm expected anyMain owned runtime core modules = do
   (owner, _) <- match last modules
     Some entry => Ok entry
     None => Err "VM probe has no entry module"
   let entryKey = EntryKey owner "main"
-  let inputs = { defaultDriveInputs |
+  let inputs = { driveInputsFor None False owned |
     diManifestRequests = [ExactEntry entryKey HostInvocation],
   }
   let (elab, report, _) =
@@ -178,7 +188,10 @@ runVmModules runtimePath corePath entry roots = do
     loadErrorMessage
     (loadProgramFilesLocatedE (_ => None) entry roots)
   let modules = map dropPathTriple loaded
-  object <- compileVmScalar
+  let (_, owned) = stdlibOwnership entry roots (dirOf corePath) modules
+  object <- compileVm
+    None
+    owned
     (desugar (parseLocated runtime))
     (desugar (parseLocated core))
     (map ((owner, decls) => (owner, desugarIn owner decls)) modules)
@@ -199,7 +212,7 @@ prepareVmSource expected runtimePath corePath sourcePath = do
   runtime <- readFile runtimePath
   core <- readFile corePath
   source <- readFile sourcePath
-  compileVm expected (desugar (parseLocated runtime)) (desugar
+  compileVm expected [] (desugar (parseLocated runtime)) (desugar
     (parseLocated core)) [
     ("sample", desugarIn "sample" (parseLocated source)),
   ]
@@ -291,14 +304,16 @@ runVmSplit mode libs entryPath arguments = do
     PreludeFree => map snd libKeys
     WithPrelude =>
       "core" :: flatMap ((name, _, _) => [name]) (optionOr [] (init loaded))
+  let modules = map dropPathTriple loaded
+  let (_, owned) =
+    stdlibOwnership entryPath roots (medakaRoot () ++ "/stdlib") modules
   (elab, owner, _, kind) <- checkVm
     None
     True
+    owned
     runtime
     core
-    (map
-      (dropPathTriple >> ((name, decls) => (name, desugarIn name decls)))
-      loaded)
+    (map ((name, decls) => (name, desugarIn name decls)) modules)
   let program =
     lowerPreparedVm
       defaultPassConfig

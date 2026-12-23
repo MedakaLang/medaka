@@ -1,0 +1,124 @@
+-- compiler/tools/target_gate.mdk — the selected profile's refusal of a program
+-- a check drive accepted, for every verb and tool that checks one: `check`
+-- (text and `--json`), `medaka test`, the language server and `medaka mcp`.
+--
+-- The rules are `tools/target_check.mdk`'s.  This module reads their inputs off
+-- the drive that typechecked the program and folds a refusal into each shape a
+-- caller reports in.
+
+import driver.diagnostics.{
+  CheckDrive(..), CheckJson(..), Diag, diagIsError, pushDiags, readFileSafe,
+  relDiagPath
+}
+import driver.main_autoprint.{entryDeclaresMain, shouldAutoPrintMain}
+import frontend.desugar_cache.{desugaredPrelude}
+import support.path.{dirOf}
+import support.util.{lookupAssoc}
+import tools.check_policy.{TargetInputs(..)}
+import tools.target_check.{foldTargetDiags, targetDiagFile, targetRefusal}
+import types.target_profile.{selectedProfile}
+import types.tc_types.{DriveOutputs(..)}
+import list.{last}
+
+-- The selected profile's refusals of a typechecked program: the prelude
+-- sources, the entry's file, each module's file as the report names it, and the
+-- drive.  `[]` under no profile.
+export type TargetJudge = String -> String -> String -> List (String, String) -> CheckDrive -> <IO> List Diag
+
+-- `check`'s verdict.  An entry with no `main` is refused.
+export
+checkTargetRefusal : TargetJudge
+checkTargetRefusal rsrc csrc target paths drive = match !selectedProfile
+  None => []
+  Some profile =>
+    targetRefusal profile target paths (targetInputs rsrc csrc drive)
+
+-- The verdict of a tool that is handed any file of a project.  A library or a
+-- test file declares no `main`, so it is no program the profile could refuse.
+export
+entryTargetRefusal : TargetJudge
+entryTargetRefusal rsrc csrc target paths drive =
+  if entryDeclaresMain drive.cdMods then
+    checkTargetRefusal rsrc csrc target paths drive
+  else
+    []
+
+-- The target verdict's inputs, off a check drive: `shouldAutoPrintMain` reads
+-- the drive's outputs for its `main` type.  The preludes are the memoized trees
+-- the drive read.
+targetInputs : String -> String -> CheckDrive -> TargetInputs
+targetInputs rsrc csrc drive =
+  let core = desugaredPrelude csrc
+  let printed =
+    if shouldAutoPrintMain drive.cdOutputs.doEntryOutcome core drive.cdMods then
+      lookupAssoc "println" drive.cdCoreSchemes
+    else
+      None
+  TargetInputs {
+    tiSchemes = drive.cdEntrySchemes ++ drive.cdCoreSchemes,
+    tiEntryDecls = match last drive.cdMods
+      Some (_, decls) => decls
+      None => [],
+    tiAutoPrintCall = printed,
+    tiCore = core,
+    tiModules = drive.cdMods,
+    tiRuntime = desugaredPrelude rsrc,
+    tiOutputs = drive.cdOutputs,
+    tiStdlibOwned = [],
+  }
+
+-- [buckets], the diagnostics by file of a check of [target], with
+-- `entryTargetRefusal`'s verdict on [drive] in the file it is located in.  A
+-- check that found an error is its own verdict, and no target is judged.
+export
+withTargetRefusal : String ->
+  String ->
+  String ->
+  Option CheckDrive ->
+  List (String, List Diag) ->
+  <IO> List (String, List Diag)
+withTargetRefusal rsrc csrc target (Some drive) buckets
+  | not (any (b => any diagIsError (snd b)) buckets) =
+    fold
+      (acc d => pushDiags (targetDiagFile target d) [d] acc)
+      buckets
+      (entryTargetRefusal rsrc csrc target drive.cdPaths drive)
+withTargetRefusal _ _ _ _ buckets = buckets
+
+-- [judge]'s refusal folded into the entry's file of a JSON report that holds no
+-- error, or `None` when it admits the program.  A check that found no error
+-- always has a drive; a missing one is a bug here.
+export
+checkTargetJson : TargetJudge ->
+  String ->
+  String ->
+  String ->
+  String ->
+  CheckJson ->
+  Option CheckDrive ->
+  <IO> Option CheckJson
+checkTargetJson judge rsrc csrc target stdlibDir cj drive = do
+  _ <- !selectedProfile
+  match drive
+    None => panic "a clean check under a target profile left no drive to judge"
+    Some dr =>
+      let paths =
+        map ((mid, path) => (mid, reportKey stdlibDir cj path)) dr.cdPaths
+      match (judge rsrc csrc target paths dr, cj)
+        ([], _) => None
+        (ds, CjParts entry triples) =>
+          Some
+            (CjParts
+              entry
+              (foldTargetDiags entry (readFileSafe entry) ds triples))
+        _ => None
+
+-- A module's file as the report spells it: verbatim when the report has a row
+-- for it, else relative to the root a multi-module report strips.
+reportKey : String -> CheckJson -> String -> String
+reportKey stdlibDir (CjParts _ triples) path =
+  if any ((p, _, _) => p == path) triples then
+    path
+  else
+    relDiagPath (dirOf stdlibDir) path
+reportKey _ _ path = path

@@ -72,12 +72,11 @@ import support.util.{
   contains,
   listLen,
   schemeLineName,
-  lookupAssoc,
 }
 import support.stage_count.{stageCountInit, stageDump, stageExit}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omFromNames}
 import support.path.{
-  baseOf, chopExt, dirOf, joinPath, canonicalOrSelf, hostTextAt, pathFailure
+  baseOf, chopExt, joinPath, canonicalOrSelf, hostTextAt, pathFailure
 }
 import support.pinned_paths.{pinnedRefusal}
 import support.timer.{
@@ -94,7 +93,8 @@ import types.target_profile.{
   profileName,
   selectedProfile,
 }
-import tools.target_check.{targetRefusal, ppTargetDiag, foldTargetDiags}
+import tools.target_check.{ppTargetDiag}
+import tools.target_gate.{checkTargetJson, checkTargetRefusal}
 import string.{lines, trimAscii}
 import int as Int
 -- The ONE argument parser.  Every verb's flag
@@ -147,12 +147,12 @@ import driver.diagnostics.{
   CheckDrive(..), CheckDump(..), frontEnd, checkFrontDrive, FrontProgram(..),
   FrontInput(..), FrontPolicy(..), FrontOutput(..), FrontDriveIn(..),
   ppDiagCliSrc, parseErrDiag, ppDiagCliLines, ppDiagBuckets,
-  stdlibExportsReader, relDiagPath, srcLinesArr, Diag(..), DiagId(..),
-  diagIdIsSyntax, Severity(..), Severity(..), cjAllToJson, pendingStaleNotice,
+  stdlibExportsReader, srcLinesArr, Diag(..), DiagId(..), diagIdIsSyntax,
+  Severity(..), Severity(..), cjAllToJson, pendingStaleNotice,
   pendingEnvelopeExtras, checkJsonFileParts, emitOverrideNotes, siblingPairsOf,
-  CheckJson(..), ppCheckJson, readFileSafe, diagIsError, diagIsWarn,
-  joinedOrNone, readDiagSrc, renderTripleErrors, renderTripleWarnings,
-  residualOrGeneric, mainShapeWarnings
+  CheckJson(..), ppCheckJson, diagIsError, diagIsWarn, joinedOrNone,
+  readDiagSrc, renderTripleErrors, renderTripleWarnings, residualOrGeneric,
+  mainShapeWarnings
 }
 import json.{
   Json(..),
@@ -167,7 +167,6 @@ import types.typecheck.{driveInputsFor}
 import types.tc_types.{DriveInputs(..), DriveOutputs(..)}
 import driver.main_autoprint.{
   executedMainInputs,
-  shouldAutoPrintMain,
   valueMainCandidate,
 }
 import eval.eval.{runJsonMode}
@@ -261,7 +260,6 @@ import tools.check_policy.{
   ManifestArgs(..),
   analyzeProgramReport,
   EntryAnalysis(..),
-  TargetInputs(..),
 }
 
 -- Full version string: version + commit + build date, from the ONE stamping
@@ -782,7 +780,6 @@ runCheckCmd argv =
                   let served =
                     seedCheckedLibraries dieMsg prelude ownedStdlib modsWithPath
                   let inputs = { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
-                    diOwnershipKnown = True,
                     diSibling = siblingPairsOf roots modsWithPath,
                   }
                   let loaded =
@@ -1076,78 +1073,6 @@ checkTargetGate rsrc csrc tsrc target drive =
       ePutStrLn (joinNl (map (ppTargetDiag target tsrc) ds))
       stageExit 1
 
--- The selected profile's refusals of a typechecked program, judged from the
--- drive that typechecked it.  `paths` names each module's file.
-checkTargetRefusal : String ->
-  String ->
-  String ->
-  List (String, String) ->
-  CheckDrive ->
-  <IO> List Diag
-checkTargetRefusal rsrc csrc target paths drive = match !selectedProfile
-  None => []
-  Some profile =>
-    targetRefusal profile target paths (checkTargetInputs rsrc csrc drive)
-
--- The target verdict's inputs, off a check drive: `shouldAutoPrintMain` reads
--- the drive's outputs for its `main` type.  The preludes are the memoized trees
--- the drive read.
-checkTargetInputs : String -> String -> CheckDrive -> TargetInputs
-checkTargetInputs rsrc csrc drive =
-  let core = desugaredPrelude csrc
-  let printed =
-    if shouldAutoPrintMain drive.cdOutputs.doEntryOutcome core drive.cdMods then
-      lookupAssoc "println" drive.cdCoreSchemes
-    else
-      None
-  TargetInputs {
-    tiSchemes = drive.cdEntrySchemes ++ drive.cdCoreSchemes,
-    tiEntryDecls = match last drive.cdMods
-      Some (_, decls) => decls
-      None => [],
-    tiAutoPrintCall = printed,
-    tiCore = core,
-    tiModules = drive.cdMods,
-    tiRuntime = desugaredPrelude rsrc,
-    tiOutputs = drive.cdOutputs,
-    tiStdlibOwned = [],
-  }
-
--- `check --json`'s copy of the same refusal, folded into the entry's file.  A
--- check that found no error always has a drive; a missing one is a bug here.
-checkTargetJson : String ->
-  String ->
-  String ->
-  String ->
-  CheckJson ->
-  Option CheckDrive ->
-  <IO> Option CheckJson
-checkTargetJson rsrc csrc target stdlibDir cj drive = do
-  _ <- !selectedProfile
-  match drive
-    None => panic "check --json --target: a clean check left no drive to judge"
-    Some dr =>
-      let paths =
-        map ((mid, path) => (mid, reportKey stdlibDir cj path)) dr.cdPaths
-      match (checkTargetRefusal rsrc csrc target paths dr, cj)
-        ([], _) => None
-        (ds, CjParts entry triples) =>
-          Some
-            (CjParts
-              entry
-              (foldTargetDiags entry (readFileSafe entry) ds triples))
-        _ => None
-
--- A module's file as the report spells it: verbatim when the report has a row
--- for it, else relative to the root a multi-module report strips.
-reportKey : String -> CheckJson -> String -> String
-reportKey stdlibDir (CjParts _ triples) path =
-  if any ((p, _, _) => p == path) triples then
-    path
-  else
-    relDiagPath (dirOf stdlibDir) path
-reportKey _ _ path = path
-
 -- Resolve `--target` (over the manifest) and carry the profile; a name the
 -- table does not know aborts.
 carryTargetProfile : Option String -> String -> String -> <IO> Unit
@@ -1256,7 +1181,7 @@ runCheckJsonCmd files perfOn perfT0 allowInternal rsrc csrc target stdlibDir =
         if hasErr then
           None
         else
-          checkTargetJson rsrc csrc target stdlibDir cj drive
+          checkTargetJson checkTargetRefusal rsrc csrc target stdlibDir cj drive
       -- `checkJsonFileParts` loads and checks in one call, so this arm has no
       -- load row to time: its one `check` row covers the whole JSON check, and
       -- stdout keeps the envelope alone.
@@ -2877,6 +2802,7 @@ analyzeLoaded prelude target roots stdlibDir fn modsWithPath =
   let mods = map dropPathTriple modsWithPath
   let pathMap = map modIdToPath modsWithPath
   let (trusted, classes) = heldTrust target roots stdlibDir mods
+  let (flatStdlib, ownedStdlib) = stdlibOwnership target roots stdlibDir mods
   -- The runtime prelude is desugared (and its ordinals minted) before the core's.
   let _ = desugaredPrelude rsrc
   let coreD = desugaredPrelude csrc
@@ -2895,7 +2821,7 @@ analyzeLoaded prelude target roots stdlibDir fn modsWithPath =
         fiInputs = entryInputs
           fn
           modsD
-          { driveInputsFor !selectedProfile False [] |
+          { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
             diSibling = siblingPairsOf roots modsWithPath,
             diManifestRequests = [EntryOverPrelude fn HostInvocation],
             diPreludeKey = Some (preludeGeneration rsrc csrc),

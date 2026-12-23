@@ -283,10 +283,21 @@ export data EmitFront = EmitResolved ResolvedProgram | EmitJson String JsonFront
 emitDriveInputs : Option TargetProfile -> EmitAsk -> DriveInputs
 emitDriveInputs profile ask = match (ask.askOwnership, ask.askPreludeSrcs)
   ((flatEntry, owned), (rsrc, csrc)) => { driveInputsFor profile flatEntry owned |
-    diOwnershipKnown = True,
     diPreludeKey = Some (preludeGeneration rsrc csrc),
     diSibling = ask.askSibling,
   }
+
+-- The inputs of a drive over the graph [mods] a probe loaded from [entry] over
+-- [roots], whose prelude it read at [coreP], in the stdlib's directory.
+export
+loadedInputs : String ->
+  String ->
+  List String ->
+  List (String, List Decl) ->
+  <IO> DriveInputs
+loadedInputs coreP entry roots mods =
+  let (flat, owned) = stdlibOwnership entry roots (dirOf coreP) mods
+  driveInputsFor None flat owned
 
 -- The CLI hands its writer identity to its matching emitter child. Standalone
 -- probes have no such identity.

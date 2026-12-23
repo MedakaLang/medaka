@@ -202,3 +202,41 @@ test "the files that changed are those that differ from the commit, and the untr
   match result
     Ok cases => expectEach cases
     Err _ => fail "cannot make the directory"
+
+-- `wasmgc/edge` does not grant `FileRead`. `lib` declares no `main`, so it is no
+-- program of that target.
+edgeFiles : List (String, String)
+edgeFiles = [
+  (
+    "medaka.toml",
+    "[package]\nname = \"edge\"\n\n[target]\nprofile = \"wasmgc/edge\"\n",
+  ),
+  ("lib.mdk", "export two : Int\ntwo = 2\n"),
+  (
+    "main.mdk",
+    "import lib.{two}\n\nmain = match readFile \"x\"\n  Ok text => println text\n  Err e => println (debug two)\n",
+  ),
+]
+
+test "a check applies the target profile's refusal to a program, and to no library" =
+  let result = withTempDir "medaka-check-" (dir =>
+    if all isOk (map (writeIn dir) edgeFiles) then
+      let refusal =
+        "`main` performs <FileRead \"x\">, and the target `wasmgc/edge` does not grant FileRead"
+      let lib = "\{dir}/lib.mdk"
+      let program = "\{dir}/main.mdk"
+      let wide =
+        textOf (checked [("file", JString lib), ("dependents", JBool True)])
+      [
+        (
+          "the program",
+          expectEqual ["main.mdk: \{refusal}"] (messages [program]),
+        ),
+        ("the library", expectEqual [] (messages [lib])),
+        ("the library's dependents", expectTrue (contains refusal wide)),
+      ]
+    else
+      [("setup", fail "cannot write the project")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the project's directory"

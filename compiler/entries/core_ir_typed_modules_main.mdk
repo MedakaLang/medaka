@@ -34,11 +34,12 @@ import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import driver.loader.{loadProgram}
 import frontend.resolve.{openWalk, resolveGraph}
-import types.typecheck.{defaultDriveInputs, elaborateModules}
+import types.typecheck.{elaborateModules}
 import ir.core_ir_eval.{cevalModulesOutputFacts}
 import types.program_facts.{factsOfElab}
+import types.tc_types.{DriveInputs}
 import entries.entry_support.{
-  failWith, usageModules, rootsOrDefault, desugarPair
+  failWith, usageModules, rootsOrDefault, desugarPair, loadedInputs
 }
 
 export
@@ -56,6 +57,7 @@ run runtimeP coreP entry roots =
     mods <- loadProgram entry roots
     Ok
       (runElab
+        (loadedInputs coreP entry roots mods)
         (desugar (parse rsrc))
         (desugar (parse csrc))
         (map desugarPair mods))
@@ -63,11 +65,15 @@ run runtimeP coreP entry roots =
     Err e => failWith e
     Ok v => v
 
-runElab : List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit
-runElab runtimeDecls coreDecls modules =
+runElab : DriveInputs ->
+  List Decl ->
+  List Decl ->
+  List (String, List Decl) ->
+  <IO> Unit
+runElab inputs runtimeDecls coreDecls modules =
   let elab =
     elaborateModules
-      defaultDriveInputs
+      inputs
       (resolveGraph (openWalk runtimeDecls coreDecls) modules)
   let coreE = elab.erCore
   let modulesE = elab.erModules

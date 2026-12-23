@@ -1,5 +1,5 @@
 # META
-source_lines=141
+source_lines=137
 stages=DESUGAR,MARK
 # SOURCE
 -- impl_orphan: decide whether an impl may be declared in a module.
@@ -18,22 +18,19 @@ import list.{unique}
 
 -- Who declares the impl.  The sized integers and `Array` are the stdlib's: any module
 -- the stdlib owns may declare an impl for one, and a user module may not.  Whether
--- the stdlib owns a module is the loader's fact, which not every driver supplies;
--- where it is missing the module is taken as allowed, so a driver that cannot tell
--- never rejects the stdlib's own impls.
--- Three constructors over a module id is a shape other types share; these are
+-- the stdlib owns a module is the loader's fact, which every driver of stdlib
+-- source supplies: a module no driver named as the stdlib's is a user's.
+-- Two constructors over a module id is a shape other types share; these are
 -- ownership facts and convert to none of them.
 -- lint-disable-next-line rule-clone-type
 public export data ImplOwner =
   | UserModule String
   | StdlibModule String
-  | UnknownOwner String
   deriving (Eq, Debug)
 
 ownerId : ImplOwner -> String
 ownerId (UserModule m) = m
 ownerId (StdlibModule m) = m
-ownerId (UnknownOwner m) = m
 
 public export data ImplPlacement =
   | PlacedByIface
@@ -95,7 +92,6 @@ homeOwnedBy : ImplOwner -> Home -> Bool
 homeOwnedBy owner (DeclaredIn m) = m == preludeIfEmpty (ownerId owner)
 homeOwnedBy (UserModule _) (StdlibShared _) = False
 homeOwnedBy (StdlibModule _) (StdlibShared _) = True
-homeOwnedBy (UnknownOwner _) (StdlibShared _) = True
 
 -- Every type constructor written in a type, left to right, with its declaring module.
 tyHeads : Ty -> List (String, Home)
@@ -148,13 +144,12 @@ declaredAmong _ (StdlibShared _) = False
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ty" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true))))
 (DUse false (UseGroup ("list") ((mem "unique" false))))
-(DData Public "ImplOwner" () ((variant "UserModule" (ConPos (TyCon "String"))) (variant "StdlibModule" (ConPos (TyCon "String"))) (variant "UnknownOwner" (ConPos (TyCon "String")))) ())
-(DImpl true "Eq" ((TyCon "ImplOwner")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "UserModule" (PVar "$der$a0")) (PCon "UserModule" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "StdlibModule" (PVar "$der$a0")) (PCon "StdlibModule" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "UnknownOwner" (PVar "$der$a0")) (PCon "UnknownOwner" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "ImplOwner")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "UserModule" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "UserModule ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "StdlibModule" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "StdlibModule ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "UnknownOwner" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "UnknownOwner ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
+(DData Public "ImplOwner" () ((variant "UserModule" (ConPos (TyCon "String"))) (variant "StdlibModule" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "ImplOwner")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "UserModule" (PVar "$der$a0")) (PCon "UserModule" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "StdlibModule" (PVar "$der$a0")) (PCon "StdlibModule" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "ImplOwner")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "UserModule" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "UserModule ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "StdlibModule" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "StdlibModule ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DTypeSig false "ownerId" (TyFun (TyCon "ImplOwner") (TyCon "String")))
 (DFunDef false "ownerId" ((PCon "UserModule" (PVar "m"))) (EVar "m"))
 (DFunDef false "ownerId" ((PCon "StdlibModule" (PVar "m"))) (EVar "m"))
-(DFunDef false "ownerId" ((PCon "UnknownOwner" (PVar "m"))) (EVar "m"))
 (DData Public "ImplPlacement" () ((variant "PlacedByIface" (ConPos)) (variant "PlacedByType" (ConPos (TyCon "String"))) (variant "Orphan" (ConPos (TyApp (TyCon "List") (TyCon "String"))))) ())
 (DImpl true "Eq" ((TyCon "ImplPlacement")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "PlacedByIface") (PCon "PlacedByIface")) () (EVar "True")) (arm (PTuple (PCon "PlacedByType" (PVar "$der$a0")) (PCon "PlacedByType" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Orphan" (PVar "$der$a0")) (PCon "Orphan" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "ImplPlacement")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "PlacedByIface") () (ELit (LString "PlacedByIface"))) (arm (PCon "PlacedByType" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "PlacedByType ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "Orphan" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Orphan ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
@@ -186,7 +181,6 @@ declaredAmong _ (StdlibShared _) = False
 (DFunDef false "homeOwnedBy" ((PVar "owner") (PCon "DeclaredIn" (PVar "m"))) (EBinOp "==" (EVar "m") (EApp (EVar "preludeIfEmpty") (EApp (EVar "ownerId") (EVar "owner")))))
 (DFunDef false "homeOwnedBy" ((PCon "UserModule" PWild) (PCon "StdlibShared" PWild)) (EVar "False"))
 (DFunDef false "homeOwnedBy" ((PCon "StdlibModule" PWild) (PCon "StdlibShared" PWild)) (EVar "True"))
-(DFunDef false "homeOwnedBy" ((PCon "UnknownOwner" PWild) (PCon "StdlibShared" PWild)) (EVar "True"))
 (DTypeSig false "tyHeads" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Home")))))
 (DFunDef false "tyHeads" ((PRec "TyCon" ((rf "tyConName" None) (rf "tyConOrigin" None)) false)) (EMatch (EApp (EApp (EVar "originHome") (EVar "tyConName")) (EVar "tyConOrigin")) (arm (PCon "Some" (PVar "h")) () (EListLit (ETuple (EVar "tyConName") (EVar "h")))) (arm (PCon "None") () (EListLit))))
 (DFunDef false "tyHeads" ((PCon "TyVar" PWild)) (EListLit))
@@ -213,13 +207,12 @@ declaredAmong _ (StdlibShared _) = False
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ty" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true))))
 (DUse false (UseGroup ("list") ((mem "unique" false))))
-(DData Public "ImplOwner" () ((variant "UserModule" (ConPos (TyCon "String"))) (variant "StdlibModule" (ConPos (TyCon "String"))) (variant "UnknownOwner" (ConPos (TyCon "String")))) ())
-(DImpl true "Eq" ((TyCon "ImplOwner")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "UserModule" (PVar "$der$a0")) (PCon "UserModule" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "StdlibModule" (PVar "$der$a0")) (PCon "StdlibModule" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "UnknownOwner" (PVar "$der$a0")) (PCon "UnknownOwner" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DImpl true "Debug" ((TyCon "ImplOwner")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "UserModule" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "UserModule ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "StdlibModule" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "StdlibModule ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "UnknownOwner" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "UnknownOwner ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
+(DData Public "ImplOwner" () ((variant "UserModule" (ConPos (TyCon "String"))) (variant "StdlibModule" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "ImplOwner")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "UserModule" (PVar "$der$a0")) (PCon "UserModule" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "StdlibModule" (PVar "$der$a0")) (PCon "StdlibModule" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "ImplOwner")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "UserModule" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "UserModule ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "StdlibModule" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "StdlibModule ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DTypeSig false "ownerId" (TyFun (TyCon "ImplOwner") (TyCon "String")))
 (DFunDef false "ownerId" ((PCon "UserModule" (PVar "m"))) (EVar "m"))
 (DFunDef false "ownerId" ((PCon "StdlibModule" (PVar "m"))) (EVar "m"))
-(DFunDef false "ownerId" ((PCon "UnknownOwner" (PVar "m"))) (EVar "m"))
 (DData Public "ImplPlacement" () ((variant "PlacedByIface" (ConPos)) (variant "PlacedByType" (ConPos (TyCon "String"))) (variant "Orphan" (ConPos (TyApp (TyCon "List") (TyCon "String"))))) ())
 (DImpl true "Eq" ((TyCon "ImplPlacement")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "PlacedByIface") (PCon "PlacedByIface")) () (EVar "True")) (arm (PTuple (PCon "PlacedByType" (PVar "$der$a0")) (PCon "PlacedByType" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Orphan" (PVar "$der$a0")) (PCon "Orphan" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "ImplPlacement")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "PlacedByIface") () (ELit (LString "PlacedByIface"))) (arm (PCon "PlacedByType" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "PlacedByType ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "Orphan" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Orphan ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
@@ -251,7 +244,6 @@ declaredAmong _ (StdlibShared _) = False
 (DFunDef false "homeOwnedBy" ((PVar "owner") (PCon "DeclaredIn" (PVar "m"))) (EBinOp "==" (EVar "m") (EApp (EVar "preludeIfEmpty") (EApp (EVar "ownerId") (EVar "owner")))))
 (DFunDef false "homeOwnedBy" ((PCon "UserModule" PWild) (PCon "StdlibShared" PWild)) (EVar "False"))
 (DFunDef false "homeOwnedBy" ((PCon "StdlibModule" PWild) (PCon "StdlibShared" PWild)) (EVar "True"))
-(DFunDef false "homeOwnedBy" ((PCon "UnknownOwner" PWild) (PCon "StdlibShared" PWild)) (EVar "True"))
 (DTypeSig false "tyHeads" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Home")))))
 (DFunDef false "tyHeads" ((PRec "TyCon" ((rf "tyConName" None) (rf "tyConOrigin" None)) false)) (EMatch (EApp (EApp (EVar "originHome") (EVar "tyConName")) (EVar "tyConOrigin")) (arm (PCon "Some" (PVar "h")) () (EListLit (ETuple (EVar "tyConName") (EVar "h")))) (arm (PCon "None") () (EListLit))))
 (DFunDef false "tyHeads" ((PCon "TyVar" PWild)) (EListLit))
