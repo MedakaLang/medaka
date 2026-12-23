@@ -383,7 +383,7 @@ swapInPlace i j arr
 
 Exchanges the elements at indices `i` and `j`.
 
-Both indices must be in range.
+Panics when either is out of range.
 
 ```medaka
 > let arr = fromList [1, 2, 3] in let _ = swapInPlace 0 2 arr in toList arr
