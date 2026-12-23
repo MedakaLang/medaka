@@ -178,9 +178,11 @@ it. The whole grants, `FFI` and `FileLink` belong in what `manifest` and
 1. Whether the manifest becomes a kernel-enforced limit on the process tree
    (Rule 2). This changes what the public claim can say about `Exec`.
    **Decided 2026-12-23: yes, starting with a prototype.**
-2. After the prototype (§8): what a child may read by default; whether confinement is on by
-   default under `--policy`; what a run does on a kernel that lacks it;
-   whether a built binary confines itself.
+2. After the prototype (§8), one at a time: what a started program may read
+   by default (the baseline of §8, `/proc` in or out, a temporary
+   directory of the run's own); whether confinement is on by default under
+   `--policy`; what a run does on a kernel that lacks it; whether a built
+   binary confines itself.
 3. Independently: warn or refuse for the policy-time remarks.
 
 ## 7. Not proposed
@@ -193,3 +195,91 @@ it. The whole grants, `FFI` and `FileLink` belong in what `manifest` and
   load code by their own variables. Under Rule 2 the list stops mattering.
 - **Refusing to follow links** (step 3 of FILE-LINKS-DESIGN.md). Rule 1 gets
   the same result without breaking host links.
+
+## 8. What the prototype measured
+
+Branch `proto/os-confinement` (not for merging as it is), 2026-12-23, on Linux
+6.12 with Landlock ABI 6. Under `MEDAKA_CONFINE=1`, `medaka run --policy`
+wraps `main` in one more frame that carries the policy; when the frame is
+entered the runtime installs a Landlock rule set and, with no `Net` grant, a
+seccomp filter that refuses internet sockets. Everything below was run; each
+"refused" is the kernel's answer to a program started by `runCommand`, which
+the in-language checks do not see.
+
+**What it holds.** Policy: `FileRead = "notes/*"`, `FileWrite = "out/*"`,
+`Exec = "sh"`.
+
+| A started program | Without | With the profile |
+|---|---|---|
+| reads a file outside `notes/` | read | refused |
+| reads through a link in `notes/` that leads out | read | refused |
+| writes a file outside `out/` | written | refused |
+| moves a file from `out/` to outside it | moved | refused |
+| writes a program into `out/` and starts it | runs | refused |
+| the same, with `Exec` also granting `out/*` | runs | runs, and holds the same profile |
+| makes a symbolic link (no `FileLink` grant) | made | refused |
+| sends a signal to a process outside the run | sent | refused |
+| opens a TCP socket (no `Net` grant) | opened | refused |
+| `git commit` whose hook writes outside the grant | hook writes | hook's write refused |
+| connects to a Unix socket by its path, outside the grants | connects | **connects** |
+
+The last row is a limit of this kernel: Landlock judges a socket's path from
+ABI 9 on. A service that listens on such a socket and acts for its callers is
+reachable by a started program until then.
+
+**What still runs.** The four test files that drive `run --policy`
+(`test/guide_scripts_test.mdk`, `test/exec_bound_test.mdk`,
+`compiler/tools/containment_gate_test.mdk`,
+`compiler/tools/agent_rename_test.mdk`) pass with the profile on, 73 tests of
+73, as they do without it. The five guide programs that run under a policy
+print their recorded output.
+
+**What a started program needs.** With a narrow `Exec` grant the profile adds
+a baseline for started programs: `/usr`, `/bin`, `/sbin`, `/lib*` read and
+executed, `/etc` read, and six device files (`/dev/null`, `zero`, `full`,
+`random`, `urandom`, `tty`). Twenty command lines were tried (`sh`, `git`,
+`python3`, `node`, `cc`, `curl`, `make`, `ssh`, `sort`, `mktemp`, `id`, `date`,
+`getent`, `nproc`, `ps`):
+
+- Without `/etc`, `node`, `ssh`, `id`, `getent hosts` and reading
+  `/etc/hostname` fail. `/etc` belongs in the baseline.
+- Without `/sys`, all twenty run. Without `/proc`, `ps` fails and `node`
+  counts no processors (`os.cpus()` is empty, with no error); the rest run.
+  `/proc` also holds the environment of the user's other processes, so
+  whether it is in the baseline is a choice with a cost either way.
+- **Temporary files.** `cc`, `mktemp`, `sort` on a large input and Python's
+  `tempfile` fail: the temporary directory is outside the grants. With a
+  directory of its own granted and named by `TMPDIR`, all four pass. A run
+  needs a temporary directory that is its own.
+- **Configuration in the home directory.** `git status` fails until the policy
+  grants reading `~/.gitconfig`. A tool's own configuration is outside the
+  baseline, and the policy has to name it.
+- A hook under `.git/hooks/` starts only when `Exec` grants that directory.
+  The runtime's check of `Exec` covers the program Medaka starts; what that
+  program starts in turn is held by the profile alone, to the baseline and
+  the `Exec` elements.
+
+**What the runtime itself had to change.** It kept a started program's output
+in two files under `/tmp` and staged `copyFile` through a temporary file; both
+moved to files no path names (`memfd_create`). The log
+`MEDAKA_PERFORMED_LOG` names is opened before the profile is installed. A
+kept run is keyed by whether it is confined.
+
+**Cost.** 100 kept runs, three rounds each way: 32.8 ms of CPU a run without,
+33.6 ms with, a difference inside the spread between rounds (30.8 to 35.6).
+
+**Gaps of the prototype, to close before it is more than a prototype.**
+
+- Landlock restricts the thread that asks and what it starts. The program's
+  thread is restricted; the threads of `medaka` that exist before it (the one
+  that waits, the collector's) are not. They run none of the program's code.
+- An element is given to the kernel as its directory, or as the nearest
+  directory that exists when the run starts, which is wider than the element.
+  The in-language check keeps the exact element for Medaka's own calls.
+- `Exec = true` gives started programs the whole file system to read and
+  execute. Whether a whole `Exec` should mean that is part of decision 2.
+- `Net` is all or none for a started program; no host reaches the kernel.
+- Linux only. On another system `MEDAKA_CONFINE=1` stops the run with a
+  message. A built binary does not confine itself.
+- As root, `sudo` still works: `no_new_privs` takes nothing from a process
+  that is already root. The file and network rules hold for root too.
