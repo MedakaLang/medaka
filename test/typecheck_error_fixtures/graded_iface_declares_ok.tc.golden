@@ -1,2 +1,2 @@
-chain : Async a b -> (b -> <a> Async a c) -> Async a c
-gandThen : a b c -> (c -> <b> a b d) -> a b d
+chain : Async e a -> (a -> <e> Async e b) -> Async e b
+gandThen : a e b -> (b -> <e> a e c) -> a e c

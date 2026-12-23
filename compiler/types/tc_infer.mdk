@@ -280,6 +280,7 @@ import types.tc_infer_records.{
   fieldAssignNamePair,
   fieldReadWaits,
   fieldSelectionWellTyped,
+  fieldTypeOf,
   firstFieldName,
   inferFieldOfRecord,
   instantiateRecordPacking,
@@ -413,10 +414,10 @@ infer env (EVar x) = inferVar env x
 infer env (ERef x r) = inferRef env x r
 infer env (EApp f x) = inferAppExpr env f x
 infer env (ELam pats body) = inferLam env pats body
-infer env (ELet _ isFun pat e1 e2) = inferLet env isFun pat e1 e2
-infer env (ELetGroup binds body) = inferLetGroup env binds body
-infer env (EIf c t e) = inferIf env c t e
-infer env (EMatch scrut arms) = inferMatch env (infer env scrut) arms
+infer env (ELet _ isFun pat e1 e2) = inferLet env None isFun pat e1 e2
+infer env (ELetGroup binds body) = inferLetGroup env None binds body
+infer env (EIf c t e) = inferIf env None c t e
+infer env (EMatch scrut arms) = inferMatch env None scrut arms
 infer env (ETuple es) = inferTuple env es
 infer env (EListLit es) = inferListLit env es
 infer env (EAnnot e ty) = inferAnnot env e ty
@@ -433,7 +434,7 @@ infer env (EFieldAccess e fname ev) =
 infer env (ERecordUpdate base fields ev) = inferRecordUpdate env base fields ev
 infer env (EVariantUpdate cname org base fields) =
   inferVariantUpdate env cname org base fields
-infer env (EBlock stmts) = inferBlock env stmts
+infer env (EBlock stmts) = inferBlock env None stmts
 infer env (EMethodAt name _ ev) =
   inferMethodAtCell env name (methodCellOf env.teDyn.dcModule.mcGraph ev)
 infer env (EDictAt name _ ev) = inferGrantedAt env name ev
@@ -608,14 +609,14 @@ inferGrantedAt env name ev =
 
 -- bare sequential block: value of the last statement; earlier statements typed
 -- for effect; let/assign extend the env
-inferBlock : TcEnv -> List DoStmt -> Mono
-inferBlock _env [] = tconBuiltin "Unit"
-inferBlock env [s] = inferLastStmt env s
-inferBlock env (s :: rest) = inferBlock (inferStmt env s) rest
+inferBlock : TcEnv -> Option Mono -> List DoStmt -> Mono
+inferBlock _env _ [] = tconBuiltin "Unit"
+inferBlock env want [s] = inferLastStmt env want s
+inferBlock env want (s :: rest) = inferBlock (inferStmt env s) want rest
 
-inferLastStmt : TcEnv -> DoStmt -> Mono
-inferLastStmt env (DoExpr e) = infer env e
-inferLastStmt env s =
+inferLastStmt : TcEnv -> Option Mono -> DoStmt -> Mono
+inferLastStmt env want (DoExpr e) = inferTails env want e
+inferLastStmt env _ s =
   let _ = inferStmt env s
   tconBuiltin "Unit"
 
@@ -1071,7 +1072,8 @@ inferRecordUpdateField env base fields fn ev =
 -- first field (`fieldReadWaits`), is held as a read is (`holdFieldRead`).  The
 -- assigned values are inferred where they stand; `settleRecordUpdate` picks
 -- the record once the base has its type and flows each value into its field.
--- An update has its base's type, so that is the answer here.
+-- The update stands with its base's type until then, so it keeps the base's index
+-- even where every field that mentions it is replaced.
 holdRecordUpdate : TcEnv -> Mono -> List FieldAssign -> String -> EvId -> Mono
 holdRecordUpdate env bt fields fn ev =
   let typed = map (inferFieldAssign env) fields
@@ -1099,15 +1101,17 @@ settleRecordUpdate env bt typed fn ev =
     None => ()
     Some (rname, ri) =>
       siteHeadCell env.teDyn.dcModule.mcGraph ev := stampedRecordHead rname ri
-      let sr =
+      let update =
         instantiateRecordUpdate
           env.teDyn.dcModule
           rname
           ri
           (assignedFieldNames (map fst typed))
-      unifyIn env.teDyn bt (snd sr)
+      unifyIn env.teDyn bt update.ruBase
       recordUpdateWellTyped env.teDyn.dcModule bt rname ri fn
-      each (flowTypedAssign env rname ri (fst sr)) typed
+      -- the update was typed as its base where it stands
+      unifyIn env.teDyn bt update.ruResult
+      each (flowTypedAssign env rname ri update.ruFields) typed
 
 flowTypedAssign : TcEnv ->
   String ->
@@ -1125,19 +1129,19 @@ inferRecordUpdatePicked : String ->
   RecordInfo ->
   Mono
 inferRecordUpdatePicked rname bt env fields ri =
-  let sr =
+  let update =
     instantiateRecordUpdate
       env.teDyn.dcModule
       rname
       ri
       (assignedFieldNames fields)
-  unifyIn env.teDyn bt (snd sr)
+  unifyIn env.teDyn bt update.ruBase
   -- Before the field values are inferred, so the error sits on the receiver.
   match firstFieldName fields
     Some fn => recordUpdateWellTyped env.teDyn.dcModule bt rname ri fn
     None => ()
-  unifyFieldAssignsIdx env rname ri (fst sr) fields
-  snd sr
+  unifyFieldAssignsIdx env rname ri update.ruFields fields
+  update.ruResult
 
 inferRecordUpdateWith : TcEnv ->
   String ->
@@ -1146,15 +1150,15 @@ inferRecordUpdateWith : TcEnv ->
   RecordInfo ->
   Mono
 inferRecordUpdateWith env rname base fields ri =
-  let sr =
+  let update =
     instantiateRecordUpdate
       env.teDyn.dcModule
       rname
       ri
       (assignedFieldNames fields)
-  unifyIn env.teDyn (infer env base) (snd sr)
-  unifyFieldAssignsIdx env rname ri (fst sr) fields
-  snd sr
+  unifyIn env.teDyn (infer env base) update.ruBase
+  unifyFieldAssignsIdx env rname ri update.ruFields fields
+  update.ruResult
 
 -- Operator predicates use language-fixed prelude interfaces, independent of
 -- term-level method lookup. Their residuals can appear in inferred schemes.
@@ -1751,7 +1755,50 @@ inferExpected env (ELam pats body) expected = match normalize expected
   want => match headTyconNameMono want
     Some _ => inferLamWhereValue env pats body want
     None => infer env (ELam pats body)
-inferExpected env e expected =
+inferExpected env e expected
+  | isArrow expected && endsInLambda e = inferTails env (Some expected) e
+  | otherwise = inferResultFirst env e expected
+
+-- An expression whose value is one of its parts' (EFFECTS-SEMANTICS §4.1): a
+-- lambda among them meets [want], the arrow the whole expression is written
+-- against.  Any other part has its own type, which the whole expression's check
+-- relates to [want].
+inferTails : TcEnv -> Option Mono -> Expr -> Mono
+inferTails env None e = infer env e
+inferTails env want (located@(ELoc l e))
+  | isSome (occurrenceName e) = infer env located
+  | otherwise = inferTails (envAt (Some l) env) want e
+inferTails env (Some want) (ELam pats body) =
+  inferExpected env (ELam pats body) want
+inferTails env want (EIf c t e) = inferIf env want c t e
+inferTails env want (EMatch scrut arms) = inferMatch env want scrut arms
+inferTails env want (ELet _ isFun pat e1 e2) = inferLet env want isFun pat e1 e2
+inferTails env want (ELetGroup binds body) = inferLetGroup env want binds body
+inferTails env want (EBlock stmts) = inferBlock env want stmts
+inferTails env _ e = infer env e
+
+endsInLambda : Expr -> Bool
+endsInLambda (ELoc _ e) = endsInLambda e
+endsInLambda (ELam _ _) = True
+endsInLambda (EIf _ t e) = endsInLambda t || endsInLambda e
+endsInLambda (EMatch _ arms) =
+  anyList ((Arm _ _ body) => endsInLambda body) arms
+endsInLambda (ELet _ _ _ _ body) = endsInLambda body
+endsInLambda (ELetGroup _ body) = endsInLambda body
+endsInLambda (EBlock stmts) = match last stmts
+  Some (DoExpr e) => endsInLambda e
+  _ => False
+-- Every other form is a value of its own, not one of its parts'.
+-- lint-disable-next-line rule-walker-wildcard
+endsInLambda _ = False
+
+isArrow : Mono -> Bool
+isArrow t = match normalize t
+  TFun _ _ _ => True
+  _ => False
+
+inferResultFirst : TcEnv -> Expr -> Mono -> Mono
+inferResultFirst env e expected =
   -- The order only matters when an ARROW ROW sits inside a type-constructor
   -- slot (that is the only thing the variance gate compares), so a purely
   -- structural pre-check (`monoHasArrowInSlot`) runs first; the polarity
@@ -2193,7 +2240,7 @@ argumentIntoOrd valueFirst env arg dom xt =
       unifyIntoOrd env.teDyn valueFirst True d xt
       wantAuthority
         env.teDyn.dcModule
-        (argumentAuthority env (authDomainTop q) arg xt)
+        (argumentAuthority (fieldTypeOf env.teDyn) env (authDomainTop q) arg xt)
         q
     _ => unifyIntoOrd env.teDyn valueFirst True dom xt
 
@@ -2313,17 +2360,24 @@ inferLam env pats body =
   -- over-applied nullary constructor `A _`) is located at THIS clause's body.
   inferLamChecked (envAtIfSome (exprLoc body) env) None pats body
 
-inferLet : TcEnv -> Bool -> Pat -> Expr -> Expr -> Mono
-inferLet env isFun pat e1 e2
+inferLet : TcEnv -> Option Mono -> Bool -> Pat -> Expr -> Expr -> Mono
+inferLet env want isFun pat e1 e2
   | isFun = match pat
-    PVar x xloc bid => inferRecLet env x (Some xloc) bid e1 e2  -- #866: binder loc for the pin note
-    _ => inferLetSimple env pat e1 e2
-  | otherwise = inferLetSimple env pat e1 e2
+    PVar x xloc bid => inferRecLet env want x (Some xloc) bid e1 e2  -- #866: binder loc for the pin note
+    _ => inferLetSimple env want pat e1 e2
+  | otherwise = inferLetSimple env want pat e1 e2
 
 -- Self-recursive inline `let` binding (mirrors blockRecLet + the oracle is_fun
 -- arm): placeholder pre-bind, infer body, unify, generalize through the body.
-inferRecLet : TcEnv -> String -> Option Loc -> BinderId -> Expr -> Expr -> Mono
-inferRecLet outer x xloc bid e1 e2 =
+inferRecLet : TcEnv ->
+  Option Mono ->
+  String ->
+  Option Loc ->
+  BinderId ->
+  Expr ->
+  Expr ->
+  Mono
+inferRecLet outer want x xloc bid e1 e2 =
   -- Located at the right-hand side, as `inferLetSimple`.
   let env = envAtIfSome (exprSpanLoc e1) outer
   checkRecBindNonFunction env.teDyn.dcModule x e1  -- #799
@@ -2357,10 +2411,11 @@ inferRecLet outer x xloc bid e1 e2 =
   let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
   recordLocalBind env.teDyn.dcModule x xloc bid t1 context
   registerLocalAbsIf env.teDyn.dcModule x lscope sch oblN0 callN0
-  infer
+  inferTails
     (envAt
       outer.teDyn.dcModule.mcLoc
       (seedAlphaLets (extendLocalVar env x sch) x e1))
+    want
     e2  -- WS-2: α scope-seed
 
 -- Recursive local bindings are strict. Their initializer is charged here;
@@ -2458,8 +2513,8 @@ declareQuantified : ModuleCtx -> Scheme -> Unit
 declareQuantified mctx sch =
   declareRigidVars mctx (map intToString (schemeIds sch))
 
-inferLetSimple : TcEnv -> Pat -> Expr -> Expr -> Mono
-inferLetSimple outer pat e1 e2 =
+inferLetSimple : TcEnv -> Option Mono -> Pat -> Expr -> Expr -> Mono
+inferLetSimple outer want pat e1 e2 =
   -- The binding's own checks are located at its right-hand side; the body is
   -- the enclosing construct's.
   let env = envAtIfSome (exprSpanLoc e1) outer
@@ -2494,6 +2549,7 @@ inferLetSimple outer pat e1 e2 =
   }
   inferLetBody
     env
+    want
     outer.teDyn.dcModule.mcLoc
     pat
     t1
@@ -2511,6 +2567,7 @@ patIsVar _ = False
 
 -- [env] is located at the binding, [bodyLoc] is the span the body is inferred at.
 inferLetBody : TcEnv ->
+  Option Mono ->
   Option Loc ->
   Pat ->
   Mono ->
@@ -2522,7 +2579,7 @@ inferLetBody : TcEnv ->
   Int ->
   Option ScopeId ->
   Mono
-inferLetBody env bodyLoc (PVar x xloc bid) t1 residuals e1 e2 oblN0 callN0 dictN0 lscope =
+inferLetBody env want bodyLoc (PVar x xloc bid) t1 residuals e1 e2 oblN0 callN0 dictN0 lscope =
   let marks = GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
   let sch =
     genLocalBinding
@@ -2534,24 +2591,27 @@ inferLetBody env bodyLoc (PVar x xloc bid) t1 residuals e1 e2 oblN0 callN0 dictN
   let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
   recordLocalBind env.teDyn.dcModule x (Some xloc) bid t1 context
   registerLocalAbsIf env.teDyn.dcModule x lscope sch oblN0 callN0
-  infer (envAt bodyLoc (seedAlphaLets (extendLocalVar env x sch) x e1)) e2  -- WS-2: α scope-seed
-inferLetBody env bodyLoc pat t1 _ _ e2 _ _ _ _ =
+  inferTails
+    (envAt bodyLoc (seedAlphaLets (extendLocalVar env x sch) x e1))
+    want
+    e2  -- WS-2: α scope-seed
+inferLetBody env want bodyLoc pat t1 _ _ e2 _ _ _ _ =
   let lits = takePatLits env.teDyn.dcModule ()
   let pr = inferPat env pat
   bindFrom env.teDyn (fst pr) t1
   settlePatLits env.teDyn lits
   checkBinderPat env (fst pr) pat
-  infer (envAt bodyLoc (extendLocalVars env (snd pr))) e2
+  inferTails (envAt bodyLoc (extendLocalVars env (snd pr))) want e2
 
-inferIf : TcEnv -> Expr -> Expr -> Expr -> Mono
-inferIf env c t e =
+inferIf : TcEnv -> Option Mono -> Expr -> Expr -> Expr -> Mono
+inferIf env want c t e =
   -- A condition that is not a `Bool` is reported at the condition.
   unifyIn
     (dynAtIfSome (exprSpanLoc c) env.teDyn)
     (infer env c)
     (tconBuiltin "Bool")
-  let tt = infer env t
-  let ee = infer env e
+  let tt = inferTails env want t
+  let ee = inferTails env want e
   let context = if isOmittedElse e then JoinElselessIf else JoinIf
   let joined =
     joinValueTypes env.teDyn context [(exprLoc t, tt), (exprLoc e, ee)]
@@ -2746,9 +2806,10 @@ inferHeadAnnot env e ty =
   unifyIn env.teDyn t annot
   t
 
-inferMatch : TcEnv -> Mono -> List Arm -> Mono
-inferMatch env scrutTy arms =
-  let values = inferArms env scrutTy arms
+inferMatch : TcEnv -> Option Mono -> Expr -> List Arm -> Mono
+inferMatch env want scrut arms =
+  let scrutTy = infer env scrut
+  let values = inferArms env want scrut scrutTy arms
   let result = joinValueTypes env.teDyn JoinMatch values
   storedAt
     env
@@ -3020,25 +3081,42 @@ nonGuardedRows mctx ((Arm pat [] _) :: rest) =
   [desugarPat mctx.mcCells.matchOracle.value pat] :: nonGuardedRows mctx rest
 nonGuardedRows mctx ((Arm _ _ _) :: rest) = nonGuardedRows mctx rest
 
-inferArms : TcEnv -> Mono -> List Arm -> List (Option Loc, Mono)
-inferArms env scrutTy arms = go arms
+inferArms : TcEnv ->
+  Option Mono ->
+  Expr ->
+  Mono ->
+  List Arm ->
+  List (Option Loc, Mono)
+inferArms env want scrut scrutTy arms = go arms
   where
     go [] = []
     go ((Arm pat gs body) :: rest) =
-      let value = inferArm env scrutTy pat gs body
+      let value = inferArm env want scrut scrutTy pat gs body
       (exprLoc body, value) :: go rest
 
-inferArm : TcEnv -> Mono -> Pat -> List Guard -> Expr -> Mono
-inferArm env scrutTy pat gs body
+inferArm : TcEnv ->
+  Option Mono ->
+  Expr ->
+  Mono ->
+  Pat ->
+  List Guard ->
+  Expr ->
+  Mono
+inferArm env want scrut scrutTy pat gs body
   | env.teDyn.dcModule.mcGraph.graphRun.anyExistentialsRef.value
-    && patOpensExistentials env pat = inferArmOpening env scrutTy pat gs body
+    && patOpensExistentials env pat =
+    inferArmOpening env want scrutTy pat gs body
   | otherwise =
     let lits = takePatLits env.teDyn.dcModule ()
     let pr = inferPat env pat
     bindFrom env.teDyn (fst pr) scrutTy
     settlePatLits env.teDyn lits
-    let envBody = inferArmGuards (extendLocalVars env (snd pr)) gs
-    infer envBody body
+    let named = extendLocalVars env (snd pr)
+    -- An arm that only renames the scrutinee binds it as a `let` does.
+    let renamed = match pat
+      PVar x _ _ => seedAlphaLets named x scrut
+      _ => named
+    inferTails (inferArmGuards renamed gs) want body
 
 -- An arm whose pattern opened existential authorities (§4.1) is their scope.
 -- The body runs one level deeper, so a cell bound into anything the arm did
@@ -3049,8 +3127,14 @@ inferArm env scrutTy pat gs body
 -- checked against the enclosing declaration as any row is (rigid: only the
 -- label bare admits it), and an inferred row publishes it as the domain's
 -- top (`defaultSourcelessAuthorities`).
-inferArmOpening : TcEnv -> Mono -> Pat -> List Guard -> Expr -> Mono
-inferArmOpening env scrutTy pat gs body =
+inferArmOpening : TcEnv ->
+  Option Mono ->
+  Mono ->
+  Pat ->
+  List Guard ->
+  Expr ->
+  Mono
+inferArmOpening env want scrutTy pat gs body =
   let lits = takePatLits env.teDyn.dcModule ()
   let pr = inferPat env pat
   bindFrom env.teDyn (fst pr) scrutTy
@@ -3060,7 +3144,7 @@ inferArmOpening env scrutTy pat gs body =
       (takeOpenedExistentials env.teDyn.dcModule ())
   settlePatLits env.teDyn lits
   let envBody = inferArmGuards (extendLocalVars env (snd pr)) gs
-  let t = infer envBody body
+  let t = inferTails envBody want body
   closeExistentialScope env.teDyn.dcModule scope t (exprLoc body)
   t
 
@@ -3085,11 +3169,11 @@ inferArmGuards env ((GBind p e) :: rest) =
   settlePatLits at.teDyn lits
   inferArmGuards (extendLocalVars env (snd pr)) rest
 
-inferLetGroup : TcEnv -> List LetBind -> Expr -> Mono
-inferLetGroup env binds body =
+inferLetGroup : TcEnv -> Option Mono -> List LetBind -> Expr -> Mono
+inferLetGroup env want binds body =
   checkLetGroupCycles env.teDyn.dcModule binds
   let env2 = fold processLetGroup env (letGroupComponents binds)
-  infer env2 body
+  inferTails env2 want body
 
 -- process one dependency component of a where block: bind names, infer,
 -- generalize

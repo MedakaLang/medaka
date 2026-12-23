@@ -22,8 +22,8 @@ import types.typecheck.{
 import types.repr.{Scheme(..), ppScheme}
 import frontend.ast.{Loc(..)}
 import types.effect_authority.{
-  Authority(..), Authvar(..), authSub, authJoin, renderAuthority, authSplit,
-  authExtend, authAppend, authIsTop, authPatternClose, authIsPattern
+  Authority(..), Authvar(..), plainBinder, authSub, authJoin, renderAuthority,
+  authSplit, authExtend, authAppend, authIsTop, authPatternClose, authIsPattern
 }
 import types.effect_domain.{Param(..)}
 import support.util.{contains, lookupAssoc, anyList, listLen}
@@ -394,7 +394,8 @@ test "the authority algebra" =
   let top = AConst (PPrefix None)
   let a = AConst (PPrefix (Some "a/*"))
   let ab = AConst (PPrefix (Some "a/b/*"))
-  let k = AVar (Ref (AUnbound 1 0 (PPrefix None) False (Some "k")))
+  let k =
+    AVar (Ref (AUnbound 1 0 (PPrefix None) False (Some (plainBinder "k"))))
   let j = AVar (Ref (AUnbound 2 0 (PPrefix None) False None))
   expectAll [
     expectTrue (authSub ab a),
@@ -413,8 +414,9 @@ test "the authority algebra" =
 -- A pattern-ranging variable extends to itself; any other extends to the
 -- top. The closure π takes a term to the least pattern above it.
 test "a pattern-ranging variable is a fixed point of extension" =
-  let k = AVar (Ref (AUnbound 1 0 (PPrefix None) True (Some "k")))
-  let j = AVar (Ref (AUnbound 2 0 (PPrefix None) False (Some "j")))
+  let k = AVar (Ref (AUnbound 1 0 (PPrefix None) True (Some (plainBinder "k"))))
+  let j =
+    AVar (Ref (AUnbound 2 0 (PPrefix None) False (Some (plainBinder "j"))))
   let exact = AConst (PPrefix (Some "data/app.db"))
   expectAll [
     expectEqual " k" (renderAuthority (authExtend k)),
@@ -434,9 +436,11 @@ test "a pattern-ranging variable is a fixed point of extension" =
 -- A Product tuple whose axes are terms: each axis is compared on its own, a
 -- tuple of constants is a constant, and a cover is proven only by one element.
 test "the Product tuple algebra" =
-  let h = AVar (Ref (AUnbound 10 0 (PPrefix None) False (Some "h")))
-  let m = AVar (Ref (AUnbound 11 0 (PSet None) False (Some "m")))
-  let u = AVar (Ref (AUnbound 12 0 (PProduct []) False (Some "u")))
+  let h =
+    AVar (Ref (AUnbound 10 0 (PPrefix None) False (Some (plainBinder "h"))))
+  let m = AVar (Ref (AUnbound 11 0 (PSet None) False (Some (plainBinder "m"))))
+  let u =
+    AVar (Ref (AUnbound 12 0 (PProduct []) False (Some (plainBinder "u"))))
   let pre s = AConst (PPrefix (Some s))
   let set xs = AConst (PSet (Some xs))
   let tuple host method = AProduct [("Host", host), ("Method", method)]
@@ -2598,7 +2602,7 @@ test "a precise step under a bare label is covered by it" = expectAll [
 
 test "sequencing does not solve an authority variable to a literal it meets" =
   expectEqual
-    "Key k -> Job <Store \"cfg/app\", Store k | a> Int"
+    "Key k -> Job <Store \"cfg/app\", Store k | e> Int"
     (schemeOf
       (jobPrelude
         ++ "inferred key = thenJob (readKey key) (a => step \"cfg/app\")\n")
@@ -3566,4 +3570,437 @@ test "a join's every row variable that covers a callback keeps its atoms" = expe
           bad : Unit -> <Store "cfg/a"> Step <Store "cfg/a">
           bad _ = paired (Step (_ => lookup "HOME")) (make (_ => load "cfg/a") "cfg/a")
           """),
+  ]
+
+overSteps : String -> String
+overSteps source = steps ++ source
+
+test "a joined atom is shared element by element with the row that covers a callback" = expectAll
+  [
+    accepts
+      (overSteps
+        """
+        ok : (q : String) -> <Store "cfg/a"> Step <Store "cfg/a", Store q>
+        ok q = make (_ => load "cfg/a") q
+        """),
+    accepts
+      (overSteps
+        """
+        ok : Unit -> <Store "cfg/a"> Step <Store "cfg/a", Store "cfg/b">
+        ok _ = make (_ => load "cfg/a") "cfg/b"
+        """),
+    -- the callback runs when the step is made, so its load is in the arrow's row
+    diagnosed
+      (overSteps
+        """
+          bad : (q : String) -> Step <Store "cfg/a", Store q>
+          bad q = make (_ => load "cfg/a") q
+          """),
+    diagnosed
+      (overSteps
+        """
+          bad : (q : String) -> <Store "cfg/z"> Step <Store "cfg/a", Store q>
+          bad q = make (_ => load "cfg/a") q
+          """),
+    diagnosed
+      (overSteps
+        """
+          bad : (q : String) -> <Store q> Step <Store "cfg/a", Store q>
+          bad q = make (_ => load "cfg/a") q
+          """),
+    -- the index names what the step performs when it runs
+    diagnosed
+      (overSteps
+        """
+          bad : (q : String) -> <Store "cfg/a"> Step <Store "cfg/a">
+          bad q = make (_ => load "cfg/a") q
+          """),
+    diagnosed
+      (overSteps
+        """
+          bad : (q : String) -> <Store "cfg/a"> Step <Store q>
+          bad q = make (_ => load "cfg/a") q
+          """),
+    diagnosed
+      (overSteps
+        """
+          bad : (q : String) -> <Store "cfg/a"> Step <Store "cfg/a", Store q, Store "etc/x">
+          bad q = make (_ => load "cfg/a" + load "etc/x") q
+          """),
+  ]
+
+-- A record over an authority, whose field `n` does not mention it.
+roots : String
+roots =
+  """
+    data H (d : Authority Store) = H { root : String @d, n : Int }
+
+    base : H "cfg/a"
+    base = H { root = "cfg/a", n = 1 }
+
+    readRoot : H d -> <Store d> Int
+    readRoot h = load h.root
+
+    """
+
+test "an update that replaces every field under an authority parameter has the new values' index" = expectAll
+  [
+    accepts
+      (roots
+        ++ """
+          moved : H "cfg/b"
+          moved = { base | root = "cfg/b" }
+
+          ok : Unit -> <Store "cfg/b"> Int
+          ok _ = readRoot { base | root = "cfg/b", n = 2 }
+          """),
+    diagnosed
+      (roots ++ """
+          bad : H "cfg/a"
+          bad = { base | root = "cfg/b" }
+          """),
+    diagnosed
+      (roots
+        ++ """
+          bad : Unit -> <Store "cfg/a"> Int
+          bad _ = readRoot { base | root = "cfg/b" }
+          """),
+    -- an update of the other field alone keeps the index
+    diagnosed (roots ++ """
+          bad : H "cfg/b"
+          bad = { base | n = 2 }
+          """),
+    diagnosed
+      (roots ++ """
+          bad : H d -> String -> H d
+          bad h s = { h | root = s }
+          """),
+  ]
+
+test "an update of one of two fields under an authority parameter keeps the index" =
+  let pairs =
+    """
+      data P (d : Authority Store) = P { one : String @d, two : String @d }
+
+      base : P "cfg/a"
+      base = P { one = "cfg/a", two = "cfg/a" }
+
+      """
+  expectAll [
+    accepts
+      (pairs
+        ++ """
+          ok : P "cfg/b"
+          ok = { base | one = "cfg/b", two = "cfg/b" }
+          """),
+    diagnosed
+      (pairs ++ """
+          bad : P "cfg/b"
+          bad = { base | one = "cfg/b" }
+          """),
+    diagnosed
+      (pairs
+        ++ """
+          bad : Unit -> <Store "cfg/a"> Int
+          bad _ =
+            let p = { base | one = "cfg/b" }
+            load p.one
+          """),
+  ]
+
+-- A directory whose field reads are extended.
+dirs : String
+dirs =
+  """
+    data Dir (d : Authority Store*) = Dir { root : String @d }
+    data Exact (d : Authority Store) = Exact { at : String @d }
+    data Outer (d : Authority Store*) = Outer { inner : Dir d }
+
+    """
+
+test "a field read is extended as a pattern variable is" = expectAll
+  [
+    accepts
+      (dirs
+        ++ """
+        ok : Dir d -> String -> <Store d> Int
+        ok s leaf = load (s.root ++ leaf)
+        """),
+    accepts
+      (dirs
+        ++ """
+        ok : Outer d -> String -> <Store d> Int
+        ok o leaf =
+          let p = o
+          load (p.inner.root ++ leaf)
+        """),
+    -- the field is on the right of what is read
+    rejects
+      (dirs
+        ++ """
+        bad : Dir d -> String -> <Store d> Int
+        bad s leaf = load (leaf ++ s.root)
+        """),
+    -- the parameter may be an exact element, which has no extension
+    rejects
+      (dirs
+        ++ """
+        bad : Exact d -> String -> <Store d> Int
+        bad s leaf = load (s.at ++ leaf)
+        """),
+    diagnosed
+      (dirs
+        ++ """
+        bad : Dir d -> Dir e -> String -> <Store d> Int
+        bad s t leaf = load (t.root ++ leaf)
+        """),
+    -- a name bound again is not the value the outer name's type describes
+    diagnosed
+      (dirs
+        ++ """
+        bad : Dir d -> String -> <Store d> Int
+        bad s leaf = load (let s = Dir { root = leaf } in s.root ++ leaf)
+        """),
+  ]
+
+test "an arm that only names the scrutinee keeps its path" = expectAll
+  [
+    accepts
+      """
+      ok : Unit -> <Store "cfg/a"> Int
+      ok _ = match "cfg/a"
+        p => load p
+      """,
+    accepts
+      """
+      ok : (q : String) -> <Store q> Int
+      ok q = match q
+        r if r == "" => 0
+        r => load r
+      """,
+    diagnosed
+      """
+      bad : Unit -> <Store "cfg/a"> Int
+      bad _ = match "etc/x"
+        p => load p
+      """,
+    diagnosed
+      """
+      bad : Unit -> <Store "cfg/a"> Int
+      bad _ = match "cfg/a"
+        p => load (p ++ "b")
+      """,
+    rejects
+      """
+      bad : (q : String) -> <Store q> Int
+      bad q = match q
+        r =>
+          let r = "etc/x"
+          load r
+      """,
+    -- [p] names the first scrutinee, whatever [q] is bound to afterwards
+    rejects
+      """
+      bad : (q : String) -> <Store q> Int
+      bad q =
+        let s = "etc/x"
+        match s
+          p =>
+            let s = q
+            load p
+      """,
+  ]
+
+test "a lambda in a branch, an arm or a block meets the written arrow" = expectAll
+  [
+    accepts
+      """
+      ok : Bool -> (p : String) -> <Store p> Int
+      ok b = if b then (q => load q) else (q => load q + 1)
+      """,
+    accepts
+      """
+      ok : Maybe Int -> (p : String) -> <Store p> Int
+      ok o = match o
+        Just n => q => load q + n
+        Nothing => load
+
+      data Maybe a = Just a | Nothing
+      """,
+    accepts
+      """
+      ok : Int -> (p : String) -> <Store p> Int
+      ok n =
+        let m = n + 1
+        if m > 3 then
+          let k = m
+          q => load q + k
+        else
+          _ => m
+      """,
+    rejects
+      """
+      bad : Bool -> (p : String) -> <Store p> Int
+      bad b = if b then (q => load q) else (_ => load "etc/x")
+      """,
+    rejects
+      """
+      bad : Bool -> (p : String) -> <Store p> Int
+      bad b = if b then (q => load q) else (q => load (q ++ "x"))
+      """,
+    diagnosed
+      """
+      bad : Bool -> (p : String) -> <Store p> Int
+      bad b = if b then (q => load q) else (q => load q + lookup "HOME")
+      """,
+    rejects
+      """
+      bad : Maybe Int -> (p : String) -> <Store p> Int
+      bad o = match o
+        Just _ => _ => load "etc/x"
+        Nothing => load
+
+      data Maybe a = Just a | Nothing
+      """,
+    -- a branch that is no lambda is held to the arrow too
+    diagnosed
+      """
+      wide : String -> <Store> Int
+      wide p = load p
+
+      bad : Bool -> (p : String) -> <Store p> Int
+      bad b = if b then (q => load q) else wide
+      """,
+    -- the block's own statement runs on the first arrow, which is pure
+    diagnosed
+      """
+      bad : Int -> (p : String) -> <Store p> Int
+      bad n =
+        let m = lookup "HOME"
+        q => load q + m
+      """,
+  ]
+
+test "a binder prints the domain it was written with" = expectAll [
+  expectEqual
+    "(dir : String @Store*) -> String -> <Store dir> Int"
+    (schemeOf
+      """
+        under : (dir : String @Store*) -> String -> <Store dir> Int
+        under dir leaf = load (dir ++ leaf)
+        """
+      "under"),
+  expectEqual
+    "(dir : String @Store) -> String @dir"
+    (schemeOf
+      """
+        same : (dir : String @Store) -> String @dir
+        same d = d
+        """
+      "same"),
+  expectEqual
+    "(dir : String) -> <Store dir> Int"
+    (schemeOf
+      """
+        plain : (dir : String) -> <Store dir> Int
+        plain dir = load dir
+        """
+      "plain"),
+]
+
+test "an argument that binds no authority is told where one is bound" = expectAll
+  [
+    anyMentions
+      "`path` is used as an authority, but an argument of a field's type binds none"
+      (messagesOf "data R = R ((path : String) -> <Store path> Int)\n"),
+    anyMentions
+      "an argument of a field's type binds none"
+      (messagesOf
+        "data R = R { run : (path : String @Store) -> <Store path> Int }\n"),
+    anyMentions
+      "only a signature's own arguments bind one"
+      (messagesOf
+        """
+        w : ((path : String @Store) -> <Store path> Int) -> String -> Int
+        w _ _ = 1
+        """),
+    -- the repairs those messages name
+    accepts
+      """
+      data R (path : Authority Store) = R (String @path -> <Store path> Int)
+
+      w : (path : String) -> (String @path -> <Store path> Int) -> <Store path> Int
+      w path f = f path
+      """,
+  ]
+
+test "a binder domain that is no domain is one report" = expectAll [
+  expectEqual
+    ["T-EFFECT-PARAM"]
+    (codes """
+        effect Beep
+        g : (x : String @Beep) -> String @x
+        g s = s
+        """),
+  expectEqual
+    ["T-EFFECT-PARAM"]
+    (codes
+      """
+        effect Beep
+        interface I a where
+          g : a -> (x : String @Beep) -> String @x
+        """),
+  expectEqual
+    ["T-EFFECT-PARAM"]
+    (codes
+      """
+        effect Beep
+        g : String -> String
+        g s =
+          let k = ((x => x) : (x : String @Beep) -> String @x)
+          k s
+        """),
+]
+
+test "a signature that leaves out a head's effect or authority argument is refused" =
+  let expected = "`W` expects 1 type argument, got 0; write `W"
+  expectAll [
+    anyMentions
+      expected
+      (messagesOf
+        """
+          data W (e : Effect) = W (Unit -> <e> Int)
+          f : W -> Int
+          f _ = 1
+          """),
+    anyMentions
+      expected
+      (messagesOf
+        """
+          data W (p : Authority Store) = W (String @p)
+          f : List W -> Int
+          f _ = 1
+          """),
+  ]
+
+test "an unsigned binding that wraps its callback for a pure field keeps the callback pure" =
+  let handlers =
+    """
+      data Handler = Handler (Int -> Int)
+      run : Handler -> Int
+      run (Handler k) = k 1
+      via f = run (Handler (x => f x))
+      either c f g = run (Handler (x => (if c then f else g) x))
+
+      """
+  expectAll [
+    accepts
+      (handlers
+        ++ """
+          ok : Int
+          ok = via (x => x + 1) + either True (x => x) (x => x + 2)
+          """),
+    diagnosed (handlers ++ "bad _ = via (x => load \"cfg/a\" + x)\n"),
+    diagnosed
+      (handlers ++ "bad _ = either True (x => x) (x => load \"cfg/a\" + x)\n"),
   ]

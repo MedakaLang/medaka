@@ -100,6 +100,11 @@ main =
 4
 ```
 
+An update that replaces every field naming `p` gives a value with the new
+authority: `{ c | path = "logs/x" }` is a `Conf "logs/x"`. An update that leaves
+one such field in place keeps the old authority, and the new values are held to
+it.
+
 ## The index is invariant
 
 A `Handle "cfg/app.toml"` is not a `Handle "cfg/*"`, even though the first

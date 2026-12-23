@@ -95,6 +95,7 @@ existentialEscapeMsg : Option String -> String
 existentialFieldReadMsg : String -> String -> String
 existentialScopeMsg : Option String -> String
 ffiArrowNote : Int -> Int -> String
+fieldBinderMsg : String -> String
 fieldDeclDescr : (String, RecordInfo) -> String
 fieldDeclTypeName : (String, RecordInfo) -> String
 fieldFixFrom : Option Loc -> String -> String -> Option (Loc, String)
@@ -157,6 +158,7 @@ msgAtKey : String -> Option Loc -> String
 nameNotAuthorityMsg : String -> String
 namedParameters : Option (List String) -> String
 narrowsImplHeadMsg : String -> List String -> String -> Bool -> String
+nestedBinderMsg : String -> String
 noImplAdvice : String -> Option String -> String -> Int -> List String -> String
 noImplFoundMsg : String -> List Mono -> String
 noImplImportAdvice : String -> String -> String -> String

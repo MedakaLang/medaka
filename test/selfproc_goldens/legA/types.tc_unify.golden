@@ -6,8 +6,10 @@ argumentIntoTyped : DynCtx -> Mono -> Mono -> Unit
 argumentNote : DynCtx -> Mono -> Mono -> Option String
 argumentText : Option String -> String -> String -> String
 atomBindersIn : (EffAtomTy -> List a) -> Ty -> List a
+atomHolding : EffLabel -> List Authority -> Option Atom
 atomNaming : String -> EffAtomTy -> List String
 atomsEscape : GraphCtx -> List Atom -> List Atom -> List Atom
+authElements : Authority -> List Authority
 authSlotNamesIn : ModuleCtx -> (List Kind -> List Ty -> List a) -> Ty -> List a
 authorityFailureMsg : ModuleCtx -> String -> Option String -> Option String -> Authority -> Authority -> Option Authority -> String
 bindEach : List (Ref Effvar) -> EffRow -> Unit
@@ -54,7 +56,7 @@ freshAuthSubstFor : ModuleCtx -> List Int -> Mono -> EffRow -> List (Int, Author
 freshAuthSubstOpening : ModuleCtx -> List Int -> Mono -> (List (Int, Authority), List (Ref Authvar))
 freshAuthSubstOpeningIn : ModuleCtx -> List Int -> Map Int (Ref Authvar) -> (List (Int, Authority), List (Ref Authvar))
 freshAuthvar : ModuleCtx -> Param -> Option String -> Ref Authvar
-freshAuthvarRanged : ModuleCtx -> Param -> Bool -> Option String -> Ref Authvar
+freshAuthvarRanged : ModuleCtx -> Param -> Bool -> Option AuthBinder -> Ref Authvar
 freshEffMap : ModuleCtx -> List String -> List (String, Ref Effvar)
 freshEffSubst : ModuleCtx -> List Int -> List (Int, Ref Effvar)
 freshEffvar : ModuleCtx -> Unit -> Ref Effvar
@@ -72,8 +74,6 @@ generalize : ModuleCtx -> Mono -> Scheme
 generalizeBindingDeclared : DynCtx -> Map Int Unit -> List AuthResidual -> EffRow -> Mono -> Scheme
 generatedHead : Option String -> Bool
 heldReceiverKnown : HeldFieldRead -> Bool
-holdsSameAtom : ModuleCtx -> List Atom -> Atom -> Bool
-holdsSharedAtom : ModuleCtx -> List Atom -> List Atom -> Bool
 ifacesConstrainingVar : ModuleCtx -> Int -> List String
 importDeclNames : String -> Decl -> Bool
 importedCalleeHelp : DynCtx -> Option String
@@ -155,7 +155,6 @@ qualSchemeOblsFor : ModuleCtx -> String -> Option (List VecObl)
 quantifiesNothing : ModuleCtx -> Mono -> Bool
 quantifyFree : ModuleCtx -> List AuthResidual -> EffRow -> Mono -> Scheme
 raiseAuthvarLevel : Int -> Ref Authvar -> Unit
-reachedBy : ModuleCtx -> Ref Authvar -> Authority -> Bool
 recordAbsorptions : ModuleCtx -> List Atom -> Ref Effvar -> Unit
 recordAtomSites : ModuleCtx -> EffRow -> Unit
 recordDoMonadError : ModuleCtx -> DoCtx -> Unit
@@ -184,12 +183,14 @@ settlePatLitsSince : DynCtx -> Int -> List Mono -> Unit
 settlePending : DynCtx -> Int -> List PendingJoin -> List PendingJoin
 settlePendingJoins : DynCtx -> Int -> Unit
 settleShapedJoins : DynCtx -> List PendingJoin -> Unit
+sharedAtomRest : ModuleCtx -> List Atom -> Atom -> Option (Option Atom)
+sharedAtomRests : ModuleCtx -> List Atom -> List Atom -> List (Option Atom)
 slotLabelsNaming : String -> List Kind -> List Ty -> List String
 slotVariance : ModuleCtx -> Mono -> SlotVariance
 solveFlexibleUpper : ModuleCtx -> Authority -> Authority -> Bool
 solvedUpper : ModuleCtx -> Option Authority -> Bool
-splitTail : ModuleCtx -> Ref Effvar -> EffRow -> EffRow -> EffRow
-splitTails : ModuleCtx -> List (Ref Effvar) -> EffRow -> EffRow -> EffRow
+splitTail : ModuleCtx -> Ref Effvar -> List Atom -> EffRow -> EffRow -> EffRow
+splitTails : ModuleCtx -> List (Ref Effvar) -> List Atom -> EffRow -> EffRow -> EffRow
 substVecOblArgs : GraphCtx -> VecObl -> MethodInstantiationSubst -> Option (List Mono)
 substituteIndex : ModuleCtx -> Ref Authvar -> Authority -> Unit
 substituteIndexLinked : ModuleCtx -> Ref Authvar -> Authority -> Unit
@@ -236,6 +237,7 @@ wantAuthorityOne : ModuleCtx -> Option String -> Bool -> Bool -> Authority -> Au
 wantAuthorityWith : ModuleCtx -> Bool -> Authority -> Authority -> Unit
 wantIndexCovered : ModuleCtx -> Authority -> Authority -> Unit
 widenOpenedFor : ModuleCtx -> Int -> Authority -> Authority
+withWrittenDomain : List (String, Option EffAtomTy) -> (String, Ref Authvar) -> (String, Ref Authvar)
 withoutVar : Ref Authvar -> Authority -> List Authority
 xmodVecObl : CSlot -> List Mono -> VecObl
 zipBindFrom : DynCtx -> List Mono -> List Mono -> Unit

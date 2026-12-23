@@ -258,7 +258,7 @@ main = println "unreached"
 ```
 
 ```
-error: parser.mdk:4:28: `map` runs the caller-chosen row <a> where only <> is allowed; declare it on the arrow that runs it, `-> <a> ...`
+error: parser.mdk:4:28: `map` runs the caller-chosen row <e> where only <> is allowed; declare it on the arrow that runs it, `-> <e> ...`
   |
 4 |   map f (Parser p) = Parser (input => match p input
   |                             ^

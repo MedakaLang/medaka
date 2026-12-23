@@ -1,2 +1,2 @@
-runIt : Runner a => a -> Async b c -> <b> c
-runr : a -> Async b c -> <b> c
+runIt : Runner a => a -> Async e b -> <e> b
+runr : a -> Async e b -> <e> b

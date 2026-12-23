@@ -22,7 +22,9 @@ import types.repr.{
 }
 import types.effect_domain.{Param(..)}
 import types.effect_rows.{EffRow(..), Effvar(..), effvarId, pureRow}
-import types.effect_authority.{Authority(..), Authvar(..), authvarId}
+import types.effect_authority.{
+  Authority(..), Authvar(..), plainBinder, authvarId
+}
 import types.publish.{
   PubScheme(..), VarKind(..), LiveCell(..), emptyZonk, zonkScheme, freezePub,
   liveCells, graphCells, graphReport, ppPubScheme, TcReport(..),
@@ -379,7 +381,8 @@ test "checked scheme indexes preserve the first published row in own and core sc
   ]
 
 test "frozen selected manifests survive source cell mutation and P U P publication" =
-  let cell = Ref (AUnbound 5500 0 (PPrefix None) True (Some "path"))
+  let cell =
+    Ref (AUnbound 5500 0 (PPrefix None) True (Some (plainBinder "path")))
   let s =
     Forall
       []

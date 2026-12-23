@@ -145,10 +145,9 @@ export
 renderFlatRow : (List Atom, List (Ref Effvar)) -> String
 renderFlatRow f =
   let ctx = Ref []
-  let cnt = Ref 0
   ppEffArgFmt
     (renderAtomsOrEmpty (fst f))
-    (joinWith " | " (map (m => ppEffvarName ctx cnt m) (snd f)))
+    (joinWith " | " (map (m => ppEffvarName ctx m) (snd f)))
 
 renderAtomsOrEmpty : List Atom -> String
 renderAtomsOrEmpty [] = ""
@@ -730,6 +729,16 @@ export
 binderNoDomainMsg : String -> String
 binderNoDomainMsg n =
   "the qualifier names `\{n}`, but no binder domain, effect atom or index in this signature gives it a domain; write one on the binder, `(\{n} : String @FileRead)`, or name the label it bounds, `<FileRead \{n}>`"
+
+export
+fieldBinderMsg : String -> String
+fieldBinderMsg n =
+  "`\{n}` is used as an authority, but an argument of a field's type binds none; give the type an `Authority` parameter, such as `(\{n} : Authority FileRead)`, and write the argument as `String @\{n}`"
+
+export
+nestedBinderMsg : String -> String
+nestedBinderMsg n =
+  "`\{n}` is used as an authority, but only a signature's own arguments bind one, not those of a function type inside it; bind `\{n}` on the signature, `(\{n} : String) ->`, and write the inner argument as `String @\{n}`"
 
 export
 joinDomainMsg : List String -> String

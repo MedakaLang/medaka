@@ -211,6 +211,28 @@ inferFieldOfRecord dyn te rname ri fname =
       substRecordField dyn.dcModule.mcGraph (fst sr) fm
     None => unknownFieldFresh dyn.dcModule fname rname (recordFieldNames ri)
 
+-- The type of `.fname` on a value of the type [te], for a reader that asks after
+-- the access itself was judged: a type that settles no record answers nothing.
+export
+fieldTypeOf : DynCtx -> Mono -> String -> Option Mono
+fieldTypeOf dyn known fname = do
+  let te = normalize known
+  name <- headTyconNameMono te
+  ri <- match lookupRecordForReceiver dyn.dcModule te name
+    Some ri => Some ri
+    None =>
+      map
+        snd
+        (ownerDeclOfReceiver
+          dyn.dcModule
+          te
+          fname
+          (fieldOwnerNames dyn.dcModule fname))
+  fm <- omLookup fname (recordFieldMap ri)
+  let (sub, own) = instantiateRecordShared dyn.dcModule ri
+  let _ = unifyIn dyn te own
+  Some (substRecordField dyn.dcModule.mcGraph sub fm)
+
 -- A read hides nothing but opens nothing either: it sees a field under an
 -- existential binder at the domain's top, which is a larger type only where the
 -- field produces the binder (`String @p`, `<Net p>`).  A field that takes it, as
@@ -1267,56 +1289,75 @@ instantiateRecordAt mctx authorityOf (RecordInfo paramIds authIds result fields 
   let asub = map (id => (id, authorityOf id (IdMap.get id cells))) authIds
   (RecordSubst subst esub asub, substMono mctx.mcGraph subst esub asub result)
 
--- An update repacks a field under an existential binder only where it
--- replaces every field that mentions the binder: the value's index is then
--- the replacement's own.  Replacing some of them would leave one binder
--- naming two values at different authorities, so that is refused.  A binder
--- none of the assigned fields mentions is untouched and, as at a read,
--- recovers the top.
+-- How an update `{ v | f = e }` instantiates its record: the substitution the
+-- assigned fields are read at, the type of [v], and the type of the result.
+public export data RecordUpdateAt = RecordUpdateAt {
+  ruFields : RecordSubst,
+  ruBase : Mono,
+  ruResult : Mono,
+}
+
+-- An update gives an authority binder the authority of the assigned values
+-- where it replaces every field that mentions the binder: no field of the old
+-- value is left to hold the result to the old one, as when the value is taken
+-- apart and built again.  A parameter some kept field mentions, or that no field
+-- does, keeps the index of the value.  Replacing some of the fields under an
+-- existential binder would leave one binder naming two values at different
+-- authorities, so that is refused; one no assigned field mentions is untouched
+-- and, as at a read, recovers the top.
 export
 instantiateRecordUpdate : ModuleCtx ->
   String ->
   RecordInfo ->
   List String ->
-  (RecordSubst, Mono)
+  RecordUpdateAt
 instantiateRecordUpdate mctx rname (RecordInfo paramIds authIds result fields _) assigned =
   let subst = freshSubst mctx paramIds
   let esub = freshRecordRows mctx result
   let cells = recordAuthCells authIds result fields
-  let asub =
+  let pairs =
     map
-      (id => (
-        id,
-        updateAuthority mctx rname fields assigned id (IdMap.get id cells),
-      ))
+      (id =>
+        let (old, new) =
+          updateAuthority mctx rname fields assigned id (IdMap.get id cells)
+        ((id, old), (id, new)))
       authIds
-  (RecordSubst subst esub asub, substMono mctx.mcGraph subst esub asub result)
+  let resultAt asub = substMono mctx.mcGraph subst esub asub result
+  let assignedSub = map snd pairs
+  RecordUpdateAt {
+    ruFields = RecordSubst subst esub assignedSub,
+    ruBase = resultAt (map fst pairs),
+    ruResult = resultAt assignedSub,
+  }
 
+-- The authority binder [id] stands for in the value updated, and in the result.
 updateAuthority : ModuleCtx ->
   String ->
   List (String, Mono) ->
   List String ->
   Int ->
   Option (Ref Authvar) ->
-  Authority
-updateAuthority mctx rname fields assigned id source
-  | IdMap.has id mctx.mcGraph.graphRun.ctorExistentialsRef.value =
-    let mentioning =
-      map
-        fst
-        (filterList (f => IdMap.has id (authCellsIn (snd f) Map.empty)) fields)
-    let replaced = filterList (n => contains n assigned) mentioning
-    if isEmptyL replaced then
-      sharedAuthority mctx id source
-    else if listLen replaced == listLen mentioning then
-      AVar (freshInferenceAuthvar mctx id source)
-    else
+  (Authority, Authority)
+updateAuthority mctx rname fields assigned id source =
+  let mentioning =
+    map
+      fst
+      (filterList (f => IdMap.has id (authCellsIn (snd f) Map.empty)) fields)
+  let replaced = filterList (n => contains n assigned) mentioning
+  let fresh _ = AVar (freshInferenceAuthvar mctx id source)
+  let shared auth = (auth, auth)
+  let existential = IdMap.has id mctx.mcGraph.graphRun.ctorExistentialsRef.value
+  if isEmptyL replaced then
+    shared (sharedAuthority mctx id source)
+  else if listLen replaced == listLen mentioning then
+    (fresh (), fresh ())
+  else
+    if existential then
       pushTypeError
         mctx
         TAuthorityExistentialScope
         (partialExistentialUpdateMsg rname mentioning)
-      AVar (freshInferenceAuthvar mctx id source)
-  | otherwise = AVar (freshInferenceAuthvar mctx id source)
+    shared (fresh ())
 
 -- A universal freshens flexible, as at any use.  An existential binder is
 -- opened only by a pattern; a field read or update sees the value without

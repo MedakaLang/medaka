@@ -26,7 +26,7 @@ resolve when the module is imported qualified.
 ### `filter`
 
 ```
-filter : (a -> <b> Bool) -> c a -> <b> c a
+filter : (a -> <e> Bool) -> b a -> <e> b a
 ```
 
 Re-exported from the prelude so that `list.filter` and `list.filterMap`
@@ -35,7 +35,7 @@ resolve when the module is imported qualified.
 ### `filterMap`
 
 ```
-filterMap : (a -> <b> Option c) -> d a -> <b> d c
+filterMap : (a -> <e> Option b) -> c a -> <e> c b
 ```
 
 Re-exported from the prelude so that `list.filter` and `list.filterMap`

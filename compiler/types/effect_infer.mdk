@@ -42,28 +42,23 @@ captureEffects ambient makeJoin body =
 -- type is qualified reads the qualifier; an interpolated part reads as its
 -- operand written directly (`displayHead`); anything else is the domain's top.
 -- Over-approximation is the only sound direction, so an unknown shape is top.
--- [displayIsPrelude] says whether `display`, where no binder inside the
--- argument rebinds it, is the prelude `Display` method.
 export
 alphaOf : Param ->
-  (String -> Option Mono) ->
-  Bool ->
+  AlphaEnv ->
   List (String, AlphaBinder) ->
   Expr ->
   Mono ->
   Authority
-alphaOf top varType displayIsPrelude lets e ty =
-  let env =
-    AlphaEnv { aeVarType = varType, aeDisplayIsPrelude = displayIsPrelude }
-  match alphaSyntax top env lets e
-    Some q => q
-    None => typeAuthority top ty
+alphaOf top env lets e ty = match alphaSyntax top env lets e
+  Some q => q
+  None => typeAuthority top ty
 
--- What the abstraction knows about the names an argument mentions: each
--- name's checked type, and whether `display` is the prelude method.
-data AlphaEnv = AlphaEnv {
-  aeVarType : String -> Option Mono,
-  aeDisplayIsPrelude : Bool,
+-- What the abstraction knows about the names an argument mentions.
+public export data AlphaEnv = AlphaEnv {
+  aeVarType : String -> Option Mono,  -- the checked type of the name's innermost binder outside the argument
+  aeFieldType : Mono -> String -> Option Mono,  -- the type a field has in a value of a type
+  aeDisplayIsPrelude : Bool,  -- whether `display`, where nothing inside the argument rebinds it, is the prelude method
+  aeStringsOnly : Bool,  -- inside a `display` operand, where only a `String` keeps its qualifier
 }
 
 -- A binder in the abstraction's scope, innermost first: a let with its
@@ -125,14 +120,16 @@ alphaSyntax top env lets (EVarAt x _) = varAuthority top env lets x
 -- Bound: `lets` holds the `let` bindings enclosing one expression, one per source `let` on the path to it, so its length is that expression's `let` nesting depth.
 -- lint-disable-next-line rule-list-as-set
 alphaSyntax top env lets (EDictAt x _ _) = varAuthority top env lets x
+alphaSyntax top env lets (EFieldAccess r f _) =
+  typeQualifier top env (fieldType env lets r f)
 alphaSyntax top env lets (ELet _ _ (PVar x _ _) e1 e2) =
-  alphaSyntax top env ((x, ALet e1) :: lets) e2
+  alphaSyntax top (untyped [x] env) ((x, ALet e1) :: lets) e2
 alphaSyntax top env lets (ELet _ _ pat _ e2) =
   alphaUnder top env lets (patBoundNames pat) e2
 alphaSyntax top env lets (ELetGroup binds body) =
   alphaSyntax
     top
-    env
+    (untyped (flatMap letBindName binds) env)
     (collectBinds binds (shadowed (flatMap letBindName binds) lets))
     body
 alphaSyntax top env lets (EBlock stmts) = blockAuthority top env lets stmts
@@ -141,8 +138,9 @@ alphaSyntax top env lets (EIf _ t f) =
 alphaSyntax top env lets (EMatch scrut arms) =
   joinBranches (map (armAuthority top env lets scrut) arms)
 alphaSyntax top env lets (EApp f x)
-  | displayHead env lets f = alphaSyntax top (stringNames env) lets x
-alphaSyntax _ _ _ (ELit _ | ELam _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ESection _ | EIndex _ _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EMethodAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EApp _ _ | EBinOp _ _ _ _) =
+  | displayHead env lets f =
+    alphaSyntax top { env | aeStringsOnly = True } lets x
+alphaSyntax _ _ _ (ELit _ | ELam _ _ | EUnOp _ _ _ | EInfix _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ESection _ | EIndex _ _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EMethodAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EApp _ _ | EBinOp _ _ _ _) =
   None
 
 -- `display e` is `e` itself when `display` is the prelude method and `e` is a
@@ -164,17 +162,8 @@ preludeDisplay env lets x =
   x == preludeQualified "display"
     || x == "display" && env.aeDisplayIsPrelude && isNone (letInScope x lets)
 
--- The names a `display` operand is read through: only a qualified `String`
--- keeps its qualifier, since a qualified value of another type displays as a
--- different string. Every form the abstraction knows is then a `String`.
-stringNames : AlphaEnv -> AlphaEnv
-stringNames env = { env |
-  aeVarType =
-    x => do
-      ty <- env.aeVarType x
-      if qualifiedString ty then Some ty else None,
-}
-
+-- A qualified value of a type other than `String` displays as a different
+-- string, so it keeps no qualifier in a `display` operand.
 qualifiedString : Mono -> Bool
 qualifiedString ty = match normalize ty
   TQual inner _ => match normalize inner
@@ -194,9 +183,12 @@ blockAuthority : Param ->
   Option Authority
 blockAuthority top env lets0 xs0 = go lets0 xs0
   where
-    go lets [DoExpr e] = alphaSyntax top env lets e
+    go lets [DoExpr e] = alphaSyntax top (untyped (blockNames xs0) env) lets e
     go lets (s :: rest@(_ :: _)) = go (stmtScope s lets) rest
     go _ _ = None
+
+blockNames : List DoStmt -> List String
+blockNames = flatMap (s => map fst (stmtScope s []))
 
 stmtScope : DoStmt -> List (String, AlphaBinder) -> List (String, AlphaBinder)
 stmtScope (DoLet _ _ (PVar x _ _) e _) lets = (x, ALet e) :: lets
@@ -218,7 +210,7 @@ armAuthority : Param ->
 armAuthority top env lets scrut (Arm (PVar x _ _) guards rhs) =
   alphaUnder
     top
-    env
+    (untyped [x] env)
     ((x, ALet scrut) :: lets)
     (flatMap guardBoundNames guards)
     rhs
@@ -321,7 +313,8 @@ emptyString env lets e = match exactString env lets e
   Some s => s == ""
   None => False
 
--- A name reads its same-body `let` definition first, then its checked type.
+-- A name reads its same-body `let` definition first, then its checked type,
+-- which says more than an opaque definition does.
 varAuthority : Param ->
   AlphaEnv ->
   List (String, AlphaBinder) ->
@@ -329,19 +322,47 @@ varAuthority : Param ->
   Option Authority
 varAuthority top env lets x = match letInScope x lets
   Some (ALet rhs, older) =>
-    alphaSyntax top (typedOutside (boundSince x lets) env) older rhs
+    let outside = untyped (map fst (boundSince x lets)) env
+    match alphaSyntax top outside older rhs
+      Some q => Some q
+      None => typedAuthority top env x
   Some (AOpaque, _) => None
   Some (AParam, _) => typedAuthority top env x
   None => typedAuthority top env x
 
--- [env] knows a name by its innermost binder's type.  A definition mentions the
--- binder in scope where it stands, so it has no type here for a name that
--- [rebound] binds again after it.
-typedOutside : List (String, AlphaBinder) -> AlphaEnv -> AlphaEnv
-typedOutside rebound env = { env |
-  aeVarType =
-    x => if any ((n, _) => n == x) rebound then None else env.aeVarType x,
+-- [env] knows a name by the type of its innermost binder outside the argument.
+-- It is not the type of a name the argument binds again, nor, in a definition,
+-- of one bound again after that definition.
+untyped : List String -> AlphaEnv -> AlphaEnv
+untyped names env = { env |
+  aeVarType = x => if any (== x) names then None else env.aeVarType x,
 }
+
+-- The type of the field [f] of [receiver], a name or a field of one.
+fieldType : AlphaEnv ->
+  List (String, AlphaBinder) ->
+  Expr ->
+  String ->
+  Option Mono
+fieldType env lets receiver f = do
+  ty <- receiverType env lets receiver
+  env.aeFieldType ty f
+
+receiverType : AlphaEnv -> List (String, AlphaBinder) -> Expr -> Option Mono
+receiverType env lets = go
+  where
+    go (ELoc _ e) = go e
+    go (EVar x | ERef x _ | EVarAt x _ | EDictAt x _ _) = nameType env lets x
+    go (EFieldAccess r f _) = fieldType env lets r f
+    -- Any other receiver has no type here, and the field is then the domain's top.
+    go _ = None
+
+nameType : AlphaEnv -> List (String, AlphaBinder) -> String -> Option Mono
+nameType env lets x = match (env.aeVarType x, letInScope x lets)
+  (_, Some (AOpaque, _)) => None
+  (None, Some (ALet rhs, older)) =>
+    receiverType (untyped (map fst (boundSince x lets)) env) older rhs
+  (ty, _) => ty
 
 -- The entries of [lets] from the innermost through the one that binds [x].
 boundSince : String -> List (String, AlphaBinder) -> List (String, AlphaBinder)
@@ -351,11 +372,18 @@ boundSince x (entry :: rest)
   | otherwise = entry :: boundSince x rest
 
 typedAuthority : Param -> AlphaEnv -> String -> Option Authority
-typedAuthority top env x = do
-  ty <- env.aeVarType x
+typedAuthority top env x = typeQualifier top env (env.aeVarType x)
+
+-- The authority a checked type states, where it states one.
+typeQualifier : Param -> AlphaEnv -> Option Mono -> Option Authority
+typeQualifier top env known = do
+  ty <- known
   match normalize ty
-    TQual _ q => Some (qualifierIn top q)
+    TQual _ q if qualifierKept env ty => Some (qualifierIn top q)
     _ => None
+
+qualifierKept : AlphaEnv -> Mono -> Bool
+qualifierKept env ty = not env.aeStringsOnly || qualifiedString ty
 
 -- A let's right-hand side is read in the scope it was bound in: the entries
 -- older than it, never a later rebinding of a name it mentions.

@@ -83,7 +83,7 @@ hi you
 double : Int -> Int
 shout : String -> <Stdout> Unit
 greet : Display a => a -> <Stdout> Unit
-twice : (a -> <b> a) -> a -> <b> a
+twice : (a -> <e> a) -> a -> <e> a
 main : <Stdout> Unit
 ```
 

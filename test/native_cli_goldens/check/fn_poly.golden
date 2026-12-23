@@ -1,4 +1,4 @@
-flip : (a -> <b> c -> <d> e) -> c -> a -> <b | d> e
+flip : (a -> <e> b -> <e2> c) -> b -> a -> <e | e2> c
 identity : a -> a
 konst : a -> b -> a
 main : <IO> Unit

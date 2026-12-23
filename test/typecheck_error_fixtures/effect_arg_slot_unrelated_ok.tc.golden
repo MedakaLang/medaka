@@ -1,8 +1,8 @@
 constUnit : a -> Unit
 firstOf : Pair a b -> a
 idString : String -> String
-inspect : Slot a -> Int
-rewrap : Slot a -> Slot a
+inspect : Slot e -> Int
+rewrap : Slot e -> Slot e
 sndOf : Pair a b -> b
-unbare : Bare a -> Unit -> <a> Unit
-widen : Slot a -> Slot a
+unbare : Bare e -> Unit -> <e> Unit
+widen : Slot e -> Slot e

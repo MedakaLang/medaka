@@ -106,6 +106,7 @@ import types.tc_diag_text.{
 }
 import types.effect_domain.{PathRefusal(..)}
 import types.effect_authority.{
+  AuthBinder(..),
   Authority(..),
   Authvar(..),
   authConsts,
@@ -123,7 +124,9 @@ import types.effect_authority.{
   authvarId,
   authvarIsPattern,
   authvarLevel,
+  authvarBinder,
   authvarName,
+  plainBinder,
   authVars,
   linkAuthvar,
   markAuthvarPattern,
@@ -164,6 +167,7 @@ import types.repr.{
 import frontend.ast.{
   Decl(..),
   EffAtomTy(..),
+  binderDomainSurface,
   EffParamTy(..),
   Loc(..),
   TabKey(..),
@@ -204,7 +208,7 @@ import types.effect_param_decode.{atomOfLabel}
 import types.solver_contract.{Instantiation(..), Wanted(..)}
 import types.target_profile.{hostLabels}
 import types.disposition.{MethodDisposition(..)}
-import list.{drop, replicate, take}
+import list.{drop, partition, replicate, somes, take}
 import support.ordmap.{omHasKey, omInsert, omLookup}
 import types.invocation_basis.{paramPolaritiesByName}
 import types.effect_infer.{recordEffect, typeAuthority}
@@ -364,16 +368,13 @@ substituteIndex mctx cell term =
 -- pattern-ranging.
 indexOutsidePatterns : ModuleCtx -> Authority -> List Authority
 indexOutsidePatterns mctx term =
-  let members = match authNorm term
-    AJoin ms => ms
-    other => [other]
   filterList
     (m => match m
       AVar c =>
         not (authvarIsPattern c)
           && IdMap.has (authvarId c) mctx.mcCells.rigidAuthvarsRef.value
       other => not (authIsPattern other))
-    members
+    (authElements term)
 
 substituteIndexLinked : ModuleCtx -> Ref Authvar -> Authority -> Unit
 substituteIndexLinked mctx cell term =
@@ -729,32 +730,43 @@ unifyIndexRowN dyn r1 r2
 -- the callback, may need the larger one, so `ρ` becomes `<ρ₁ | σ>`.  The equation gives
 -- `ρ₁` what the first row lacks, and `σ` may still take what the second row holds: its
 -- scope solves it as the least row.
+--
+-- The atoms are compared element by element (§2.2), so `<FileRead q | ρ>` against
+-- `<FileRead ("a" | q)>` shares `q` and lacks only `"a"`.
 leaveSharedAtomsOpen : ModuleCtx -> EffRow -> EffRow -> (EffRow, EffRow)
 leaveSharedAtomsOpen mctx r1 r2 =
   let (atoms1, cells1) = rowFlat r1
   let (atoms2, cells2) = rowFlat r2
   let takesAtoms = filterList (c => not (isRigidCell mctx c))
   match (takesAtoms cells1, takesAtoms cells2)
-    (tails@(_ :: _), []) if holdsSharedAtom mctx atoms1 atoms2 =>
-      (splitTails mctx tails r1 r2, r2)
-    ([], tails@(_ :: _)) if holdsSharedAtom mctx atoms2 atoms1 =>
-      (r1, splitTails mctx tails r2 r1)
+    (tails@(_ :: _), []) => match sharedAtomRests mctx atoms1 atoms2
+      [] => (r1, r2)
+      rests => (splitTails mctx tails (somes rests) r1 r2, r2)
+    ([], tails@(_ :: _)) => match sharedAtomRests mctx atoms2 atoms1
+      [] => (r1, r2)
+      rests => (r1, splitTails mctx tails (somes rests) r2 r1)
     _ => (r1, r2)
 
 -- [open] with `ρ₁` in place of each member of [tails] that must cover another row: a
 -- join of two indices has a tail for each, and the callback may be under either.
-splitTails : ModuleCtx -> List (Ref Effvar) -> EffRow -> EffRow -> EffRow
-splitTails mctx tails open bound =
+splitTails : ModuleCtx ->
+  List (Ref Effvar) ->
+  List Atom ->
+  EffRow ->
+  EffRow ->
+  EffRow
+splitTails mctx tails lacking open bound =
   fold
-    (row tail => splitTail mctx tail row bound)
+    (row tail => splitTail mctx tail lacking row bound)
     open
     (filterList
       (EffectSolver.coversAnotherRow mctx.mcCells.effectSummaries)
       tails)
 
--- [open] with `ρ₁` in place of its member [tail].
-splitTail : ModuleCtx -> Ref Effvar -> EffRow -> EffRow -> EffRow
-splitTail mctx tail open bound =
+-- [open] with `<lacking | ρ₁>` in place of its member [tail], where [lacking] is what
+-- [bound] holds of a shared atom beyond the elements shared.
+splitTail : ModuleCtx -> Ref Effvar -> List Atom -> EffRow -> EffRow -> EffRow
+splitTail mctx tail lacking open bound =
   let level = effvarLevel tail
   let rest = freshEffvarAt mctx.mcGraph level
   let slack = freshEffvarAt mctx.mcGraph level
@@ -763,35 +775,55 @@ splitTail mctx tail open bound =
   deferEffectRelation mctx False (EffRow [] (Some slack)) bound
   let (atoms, cells) = rowFlat open
   let others = filterList (c => effvarId c /= effvarId tail) cells
-  bindRow tail (rowOfMembers mctx.mcGraph [] [rest, slack])
-  rowOfMembers mctx.mcGraph atoms (rest :: others)
+  bindRow tail (rowOfMembers mctx.mcGraph lacking [rest, slack])
+  rowOfMembers mctx.mcGraph (atomsUnion atoms lacking) (rest :: others)
 
--- Does [bound], a row with no open tail, hold an atom of [open], a row with one, at
--- the same authority?  An open authority κ may be solved by the answer, so every atom
--- is asked: [bound] covers `FileRead κ` only for `κ ⊑ p`, and where a value bounds κ
--- below by `p` that leaves `κ = p`.
-holdsSharedAtom : ModuleCtx -> List Atom -> List Atom -> Bool
-holdsSharedAtom mctx open bound =
-  EffectSolver.hasSummaryScope mctx.mcCells.effectSummaries
-    && isNonEmptyL (filterList (holdsSameAtom mctx bound) open)
+-- For each atom of [open], a row with an open tail, that shares an element with an atom
+-- of [bound], a row with none: what the [bound] atom holds beyond the shared elements.
+sharedAtomRests : ModuleCtx -> List Atom -> List Atom -> List (Option Atom)
+sharedAtomRests mctx open bound =
+  if EffectSolver.hasSummaryScope mctx.mcCells.effectSummaries then
+    filterMap (sharedAtomRest mctx bound) open
+  else
+    []
 
-holdsSameAtom : ModuleCtx -> List Atom -> Atom -> Bool
-holdsSameAtom mctx bound x = match findAtom (atomKey x) bound
-  None => False
-  Some y =>
-    let limit = authNorm (atomAuth y)
-    match authNorm (atomAuth x)
-      AVar cell if flexibleIndex mctx cell limit && reachedBy mctx cell limit =>
-        substituteIndex mctx cell limit
-        True
-      held => authSub limit held
+-- `None` where the two share nothing.  An open authority κ is solved by the elements
+-- its recorded lower bounds share with [bound]'s atom, where those cover the bounds.
+sharedAtomRest : ModuleCtx -> List Atom -> Atom -> Option (Option Atom)
+sharedAtomRest mctx bound x = do
+  (Atom label authority) <- findAtom (atomKey x) bound
+  let limit = authNorm authority
+  let open = match authNorm (atomAuth x)
+    AVar cell if flexibleIndex mctx cell limit => Some cell
+    _ => None
+  let held = match open
+    Some cell =>
+      authJoinAll
+        (EffectSolver.authorityLowers mctx.mcCells.effectSummaries cell)
+    None => atomAuth x
+  let (shared, lacking) =
+    partition (element => authSub element held) (authElements limit)
+  let solution = authJoinAll shared
+  let solved = match open
+    Some _ => authSub held solution
+    None => True
+  if isEmptyL shared || not solved then
+    None
+  else
+    match open
+      Some cell => substituteIndex mctx cell solution
+      None => ()
+    Some (atomHolding label lacking)
 
--- Do the lower bounds recorded of [cell] cover [limit]?
-reachedBy : ModuleCtx -> Ref Authvar -> Authority -> Bool
-reachedBy mctx cell limit =
-  match EffectSolver.authorityLowers mctx.mcCells.effectSummaries cell
-    [] => False
-    lowers => authSub limit (authJoinAll lowers)
+atomHolding : EffLabel -> List Authority -> Option Atom
+atomHolding _ [] = None
+atomHolding label elements = Some (Atom label (authJoinAll elements))
+
+-- The members of a joined authority; any other is its own one member.
+authElements : Authority -> List Authority
+authElements q = match authNorm q
+  AJoin members => members
+  other => [other]
 
 unifyIndexRowSolved : DynCtx -> EffRow -> EffRow -> Unit
 unifyIndexRowSolved dyn r1 r2 =
@@ -2147,7 +2179,7 @@ freshInferenceAuthvar mctx _ (Some source) =
     mctx
     (authvarDomain source)
     (authvarIsPattern source)
-    (authvarName source)
+    (authvarBinder source)
 freshInferenceAuthvar mctx id None =
   if IdMap.has id mctx.mcGraph.graphRun.patternAuthIdsRef.value
     && not (IdMap.has id mctx.mcGraph.graphRun.ctorExistentialsRef.value) then
@@ -2223,7 +2255,26 @@ freshAuthBinderRanged : ModuleCtx ->
   (String, Param) ->
   (String, Ref Authvar)
 freshAuthBinderRanged mctx pat (n, top) =
-  (n, freshAuthvarRanged mctx top pat (Some n))
+  (n, freshAuthvarRanged mctx top pat (Some (plainBinder n)))
+
+-- [binder] with the domain a named argument of [written] writes for it.
+export
+withWrittenDomain : List (String, Option EffAtomTy) ->
+  (String, Ref Authvar) ->
+  (String, Ref Authvar)
+withWrittenDomain written (n, cell) =
+  let domain = binderDomainSurface (optionOr None (lookupAssoc n written))
+  match !cell
+    AUnbound id level top pat _ =>
+      cell :=
+        AUnbound
+          id
+          level
+          top
+          pat
+          (Some AuthBinder { abName = n, abDomain = domain })
+    ALink _ _ _ => ()
+  (n, cell)
 
 -- Every named argument with its written domain, if any.
 export
@@ -2235,19 +2286,24 @@ namedArgDomains _ = []
 
 export
 freshAuthvar : ModuleCtx -> Param -> Option String -> Ref Authvar
-freshAuthvar mctx top name = freshAuthvarRanged mctx top False name
+freshAuthvar mctx top name =
+  freshAuthvarRanged mctx top False (map plainBinder name)
 
 -- [pat]: the variable ranges over the domain's patterns only (a binder
 -- written `@L*` or `Authority L*`); its id is recorded so an instantiation
 -- that cannot find its cell fails loudly (`freshInferenceAuthvar`).
 export
-freshAuthvarRanged : ModuleCtx -> Param -> Bool -> Option String -> Ref Authvar
-freshAuthvarRanged mctx top pat name =
+freshAuthvarRanged : ModuleCtx ->
+  Param ->
+  Bool ->
+  Option AuthBinder ->
+  Ref Authvar
+freshAuthvarRanged mctx top pat binder =
   let id = newEffvarId mctx.mcGraph ()
   if pat then
     mctx.mcGraph.graphRun.patternAuthIdsRef :=
       IdMap.insert id () mctx.mcGraph.graphRun.patternAuthIdsRef.value
-  Ref (AUnbound id mctx.mcCells.currentLevel.value top pat name)
+  Ref (AUnbound id mctx.mcCells.currentLevel.value top pat binder)
 
 -- What [readSlots] reads off every registered head's argument list, given
 -- the head's declared kinds.

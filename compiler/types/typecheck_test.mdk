@@ -4737,7 +4737,7 @@ test "an arrow super goal is a selection at a generalizing binder" = expectEach
     (
       "scheme",
       expectEqual
-        "g : Conv (Box Int) (a -> <b> c) => (a -> <b> c) -> String"
+        "g : Conv (Box Int) (a -> <e> b) => (a -> <e> b) -> String"
         (superGoalScheme "g" (arrowSuperProgram [])),
     ),
     (

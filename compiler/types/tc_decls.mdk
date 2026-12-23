@@ -123,6 +123,7 @@ import types.tc_unify.{
   freshAuthBinderRanged,
   freshAuthvar,
   freshAuthvarRanged,
+  withWrittenDomain,
   freshEffMap,
   freshEffvar,
   freshTvMap,
@@ -152,6 +153,7 @@ import types.tc_decls_types.{
   payloadTypesE,
   qualifiedKindScope,
   recFieldMono,
+  checkBinderDomains,
   reportBinderDomains,
   reportUnboundAuthorityNames,
   reportUnboundAuthorityNamesIn,
@@ -167,7 +169,9 @@ import types.tc_decls_types.{
   recoveredScope,
   reportWrittenKinds,
 }
-import types.effect_authority.{Authority(..), Authvar(..), authvarId}
+import types.effect_authority.{
+  Authority(..), Authvar(..), authvarId, plainBinder
+}
 import types.effect_rows.{
   Atom(..), EffLabel(..), EffRow(..), Effvar(..), atomsNorm, pureRow
 }
@@ -1011,6 +1015,7 @@ export
 astTypeFreshTbl : ModuleCtx -> Ty -> (Mono, List (String, Mono), SigVars)
 astTypeFreshTbl mctx ty =
   reportWrittenKinds mctx (kindScopeOf mctx) [] None [(Some KType, ty)]
+  checkBinderDomains mctx ty
   freshTblWith recoveredScope mctx ty
 
 -- [ty] converted with a fresh variable per written variable, [written] the
@@ -1170,16 +1175,20 @@ sigVarsForWith mctx ty rowNames auths =
       ++ namedAtomBinders mctx.mcGraph spine
       ++ auths
   reportBinderDomains mctx ty uses
+  let written = namedArgDomains spine
   let ranged =
     binderIsPattern
       mctx.mcGraph
-      (namedArgDomains spine)
+      written
       (flatMap (patternSlotNamesIn mctx) (signatureTypes ty))
   let sv = SigVars {
     svRows = freshEffMap mctx rowNames,
     svAuths =
       map
-        (b => freshAuthBinderRanged mctx (ranged (fst b)) b)
+        (b =>
+          withWrittenDomain
+            written
+            (freshAuthBinderRanged mctx (ranged (fst b)) b))
         (filterList
           (b => authorityBinderBound named authNames (fst b))
           (dedupBinders uses [])),
@@ -1716,7 +1725,13 @@ mintParamReprs mctx (_ :: ps) ((KArrow _ _) :: ks) =
 mintParamReprs mctx (_ :: ps) (KRow :: ks) =
   TEff (EffRow [] (Some (freshEffvar mctx ()))) :: mintParamReprs mctx ps ks
 mintParamReprs mctx (p :: ps) ((KAuth l pat) :: ks) =
-  TAuth (AVar (freshAuthvarRanged mctx (dtopFor mctx.mcGraph l) pat (Some p)))
+  TAuth
+      (AVar
+        (freshAuthvarRanged
+          mctx
+          (dtopFor mctx.mcGraph l)
+          pat
+          (Some (plainBinder p))))
     :: mintParamReprs mctx ps ks
 mintParamReprs _mctx _ _ = []
 
@@ -1760,7 +1775,7 @@ existentialCells mctx binders =
           mctx
           (dtopFor mctx.mcGraph (EffLabel l o))
           (rangedOver mctx.mcGraph (EffLabel l o) pat)
-          (Some (fst b)),
+          (Some (plainBinder (fst b))),
       )
       _ => (fst b, freshAuthvar mctx PUnit (Some (fst b))))
     binders
