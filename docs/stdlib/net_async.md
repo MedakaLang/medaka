@@ -34,10 +34,9 @@ connect host port
 
 Connects to `host` on `port`, parking until the connection is made.
 
-Looking up the address of `host` still blocks. Only the connection
-attempt parks, which is the part an unreachable or overloaded peer can
-hold up for a long time. When the result is an `Err`, the socket has
-already been closed, so the caller has nothing to release.
+Looking up `host` parks the task too, so a slow name server holds up no
+other task, and the addresses it resolves to are tried in turn. When the result is an `Err`, the socket has already
+been closed, so the caller has nothing to release.
 
 ## `connectWithin`
 
@@ -46,8 +45,8 @@ connectWithin : Duration -> (host : String) -> Int -> Async <Clock, Net host | e
 connectWithin d host port
 ```
 
-`connect` that gives up after `d` with an error of kind
-`io_error.TimedOut`.
+`connect` that gives up after `d`, the lookup of `host` included, with an
+error of kind `io_error.TimedOut`.
 
 ## `connectUntil`
 
