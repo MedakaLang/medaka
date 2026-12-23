@@ -1,0 +1,18 @@
+-- EXPECT-TMC: evens odds
+-- A dispatch group whose members take dictionaries, different counts of them: `odds`
+-- passes the `Num` dictionary it is given on to `evens`, and `evens` builds the `Eq`
+-- one.  Untransformed, each cell holds a frame of the other function, 2,000,000 deep.
+evens : (Eq a, Num a) => a -> a -> List a
+evens n hi = if n == hi then [] else n :: odds n hi 0
+
+odds : (Eq b, Eq a, Num a) => a -> a -> b -> List a
+odds n hi b
+  | b == b = n :: evens (n + 1) hi
+  | True = []
+
+lenAcc : Int -> List a -> Int
+lenAcc acc xs = match xs
+  [] => acc
+  _ :: t => lenAcc (acc + 1) t
+
+main = lenAcc 0 (evens 0 1000000)

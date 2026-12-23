@@ -1049,6 +1049,74 @@ test "a member called from outside its dispatch group is an entry of the group" 
         []
         (consFamily ++ [val "early" (call "c0" [int 3])])).dispGroups)
 
+-- evens : Num a => a -> List a -> List a
+-- evens n xs = if stop then [] else n :: odds n xs
+-- odds : (Tag b, Num a) => a -> List a -> List a
+-- odds n xs = if stop then [] else [headOf] :: evens n xs
+-- main = evens 0 []
+-- Each passes the other its own dictionaries ahead of the arguments, so the two are
+-- one group though they bind different counts of them.
+dictFamily : CExpr -> List CExpr -> List CBind
+dictFamily headOf evensArgs = [
+  fn
+    "evens"
+    ["$dict_Num_a", "n", "xs"]
+    (CIf
+      (ref "stop")
+      (CList [])
+      (prim
+        "::"
+        (ref "n")
+        (mkApp (CDict "odds" [RKey "K" [] [], RDict "$dict_Num_a"]) [
+          ref "n",
+          ref "xs",
+        ]))),
+  fn
+    "odds"
+    ["$dict_Tag_b", "$dict_Num_a", "n", "xs"]
+    (CIf
+      (ref "stop")
+      (CList [])
+      (prim
+        "::"
+        headOf
+        (mkApp (CDict "evens" [RDict "$dict_Num_a"]) evensArgs))),
+  val "main" (mkApp (CDict "evens" [RKey "N" [] []]) [int 0, CList []]),
+]
+
+dictGroups : List CBind -> List (String, List String, List String)
+dictGroups binds =
+  map
+    (g => (dispRootOf g, dispMembersOf g, dispEntriesOf g))
+    (trmcPlan [] binds).dispGroups
+
+test "a cons family that passes dictionaries is one dispatch group" =
+  let args = [ref "n", ref "xs"]
+  let oddsAt a =
+    mkApp (CDict "odds" [RKey "K" [] [], RKey "N" [] []]) [int a, CList []]
+  expectEach [
+    (
+      "grouped",
+      expectEqual
+        [("evens", ["evens", "odds"], [])]
+        (dictGroups (dictFamily (ref "n") args)),
+    ),
+    (
+      "a call from outside makes an entry",
+      expectEqual
+        [("evens", ["evens", "odds"], ["odds"])]
+        (dictGroups (dictFamily (ref "n") args ++ [val "early" (oddsAt 3)])),
+    ),
+    (
+      "a member read off the tail edges refuses the group",
+      expectEqual [] (dictGroups (dictFamily (oddsAt 3) args)),
+    ),
+    (
+      "a call short of an argument is no tail edge",
+      expectEqual [] (dictGroups (dictFamily (ref "n") [ref "n"])),
+    ),
+  ]
+
 -- impl Upto Int where
 --   upto lo hi = if lo > hi then [] else lo :: upto (lo + 1) hi
 -- The recursion dispatches through the instance's own word, `K`, so the group is
