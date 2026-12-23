@@ -1,5 +1,6 @@
 import test.{expectAll, expectEqual}
 import string.{split}
+import list.{sort}
 import support.util.{reverseL}
 import frontend.ast.{
   TyConOrigin(..),
@@ -36,6 +37,8 @@ import ir.core_ir.{
 }
 import ir.core_ir_sexp.{cexprSexp, cprogramToSexp, ctreeSexp, defaultSexpMode}
 import ir.core_walk.{
+  bindPat,
+  bindPats,
   clauseBody,
   foldExpr,
   nodeCount,
@@ -319,6 +322,32 @@ test "patBinders names the binders of every Pat constructor" = expectAll [
   expectEqual ["a"] (patBinders (PAnn (pv "a") (TyVar "t"))),
 ]
 
+binderPats : List Pat
+binderPats = [
+  pv "a",
+  PWild,
+  PLit (LInt 1),
+  PCon "K" OriginUnresolved [pv "a", PWild, pv "b"],
+  PCons (pv "h") (pv "t"),
+  PTuple [pv "a", pv "b"],
+  PList [pv "a", pv "b"],
+  PAs "all" noDeclLoc noBinderId (pv "a"),
+  POr [pv "a", pv "a"],
+  PRng (LInt 1) (LInt 2) True,
+  PAnn (pv "a") (TyVar "t"),
+  PRec "R" OriginUnresolved [pun "x", pun "y"] False,
+]
+
+test "bindPat adds the names patBinders reads, for every Pat constructor" =
+  expectEqual
+    (map (p => sort (patBinders p)) binderPats)
+    (map (p => omKeys (bindPat p omEmpty)) binderPats)
+
+test "bindPats adds every pattern's names to the scope it is given" =
+  expectEqual
+    ["a", "b", "outer"]
+    (omKeys (bindPats [pv "b", PWild, pv "a"] (bindPat (pv "outer") omEmpty)))
+
 test "patBinders reads a PRec pun as a binder and a field pattern by its subpattern" = expectAll
   [
     expectEqual
@@ -389,9 +418,9 @@ varName : CExpr -> String
 varName (CVar x _) = x
 varName _ = "?"
 
--- Mirrors core_lint.scopeFaults lines 127 (CLam), 128-130 (CLet), 131-133 and
--- 159-161 (CLetGroup), 134-137 and 164-181 (arms, guards), 152 and 183-190
--- (blocks), 70-77 (top-level clause parameters seed the scope).
+-- Mirrors the binding rules of `core_lint.exprFaults` and the walks it calls:
+-- lambdas, lets, let-groups, arms and their guards, blocks, and the clause
+-- parameters that seed the scope.
 test "a lambda parameter is in scope in its body" =
   expectEqual [["a"]] (stamped (CLam [pv "a"] mark))
 

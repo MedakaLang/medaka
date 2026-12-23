@@ -17,13 +17,17 @@ import support.util.{filterList}
 import ir.core_walk.{bindName}
 import ir.core_pass.{
   CorePass(..),
+  LintWhen(..),
   PassConfig(..),
   PassFault(..),
   PassRun(..),
+  coreLintSwitch,
   defaultPassConfig,
   dumpSwitch,
+  faultReport,
   jittedSwitch,
   lintSwitch,
+  outputLabel,
   runPasses,
 }
 -- Sibling test module for `compiler/ir/core_pass.mdk` ([P-TEST-SIBLING]).
@@ -119,7 +123,17 @@ test "the jitted switch accepts only 0 and 1, and unset is off" = expectAll [
     (jittedSwitch (Some "yes")),
 ]
 
-test "the lint switch accepts only 0 and 1, and unset is on" = expectAll [
+test "the Core lint switch checks every pass on 1, nothing on 0, and the last program unset" = expectAll
+  [
+    expectEqual (Ok LintLast) (coreLintSwitch None),
+    expectEqual (Ok LintEveryPass) (coreLintSwitch (Some "1")),
+    expectEqual (Ok LintNever) (coreLintSwitch (Some "0")),
+    expectEqual
+      (Err "unknown value `last`; valid values: 0, 1")
+      (coreLintSwitch (Some "last")),
+  ]
+
+test "an on/off switch accepts only 0 and 1, and unset is on" = expectAll [
   expectEqual (Ok True) (lintSwitch None),
   expectEqual (Ok True) (lintSwitch (Some "1")),
   expectEqual (Ok False) (lintSwitch (Some "0")),
@@ -157,27 +171,96 @@ test "a fault names its pass" =
   expectEqual ["second"] (map (f => f.faultPass) run.faults)
 
 test "the library default config does not lint" =
-  expectFalse defaultPassConfig.lint
+  expectEqual LintNever defaultPassConfig.lint
 
-test "a lint-on run turns a finding into a fault naming its pass" =
-  let breakIt = CorePass {
-    passName = "break",
-    passRun =
-      _ (CProgram _ a b c d e) =>
-        CProgram [synthBind "f" [CClause [] (CVar "nowhere" AGlobal)]] a b c d e,
-  }
-  let config = { defaultPassConfig | lint = True }
+-- Leaves one binding that reads a name bound nowhere.
+breakIt : CorePass String
+breakIt = CorePass {
+  passName = "break",
+  passRun =
+    _ (CProgram _ a b c d e) =>
+      CProgram [synthBind "f" [CClause [] (CVar "nowhere" AGlobal)]] a b c d e,
+}
+
+-- Leaves no binding.
+repairIt : CorePass String
+repairIt = CorePass {
+  passName = "repair",
+  passRun = _ (CProgram _ a b c d e) => CProgram [] a b c d e,
+}
+
+faultPasses : LintWhen -> List (CorePass String) -> List String
+faultPasses when_ list =
+  map
+    (f => f.faultPass)
+    (runPasses
+      { defaultPassConfig | lint = when_ }
+      "ctx"
+      list
+      emptyProgram).faults
+
+test "a run that lints every pass names each pass that leaves a finding" =
   expectEqual
-    ["break"]
-    (map
+    ["break", "second"]
+    (faultPasses LintEveryPass [breakIt, appendBind "second"])
+
+test "a run that lints the last program names it, not a pass" = expectAll [
+  expectEqual
+    [outputLabel]
+    (faultPasses LintLast [breakIt, appendBind "second"]),
+  expectEqual [] (faultPasses LintLast passes),
+  expectEqual [] (faultPasses LintNever [breakIt]),
+]
+
+test "a run that lints the last program misses a finding a later pass removes" = expectAll
+  [
+    expectEqual [] (faultPasses LintLast [breakIt, repairIt]),
+    expectEqual ["break"] (faultPasses LintEveryPass [breakIt, repairIt]),
+  ]
+
+test "a run with no pass lints its start program under either setting" =
+  let bad =
+    CProgram
+      [synthBind "f" [CClause [] (CVar "nowhere" AGlobal)]]
+      []
+      []
+      []
+      []
+      noDeclFacts
+  let passesOf when_ =
+    map
       (f => f.faultPass)
-      (runPasses config "ctx" [breakIt] emptyProgram).faults)
+      (runPasses { defaultPassConfig | lint = when_ } "ctx" [] bad).faults
+  expectAll [
+    expectEqual [outputLabel] (passesOf LintLast),
+    expectEqual ["input"] (passesOf LintEveryPass),
+  ]
+
+fault : String -> String -> PassFault
+fault which message = PassFault { faultPass = which, faultMessage = message }
+
+test "a fault report holds every finding of the first faulty pass" = expectAll [
+  expectEqual None (faultReport []),
+  expectEqual
+    (Some "core lint after inline: one\ntwo")
+    (faultReport [
+      fault "inline" "one",
+      fault "inline" "two",
+      fault "simplify" "three",
+    ]),
+]
+
+test "a fault report of the last program says how to name the pass" =
+  expectEqual
+    (Some
+      "core lint after output: one\nMEDAKA_CORE_LINT=1 names the pass at fault")
+    (faultReport [fault outputLabel "one"])
 
 -- An emitting lowering of a program that reads an undeclared name.
 unboundProgram : List Decl
 unboundProgram = desugar (parse "main = zzz_not_bound")
 
-lowerUnbound : Bool -> List String
+lowerUnbound : LintWhen -> List String
 lowerUnbound lint =
   map
     (f => f.faultMessage)
@@ -190,6 +273,10 @@ lowerUnbound lint =
 test "an emitting lowering under lint reports an unbound variable, and does not without it" = expectAll
   [
     expectTrue
-      (any (contains "unbound variable zzz_not_bound") (lowerUnbound True)),
-    expectEqual [] (lowerUnbound False),
+      (any
+        (contains "unbound variable zzz_not_bound")
+        (lowerUnbound LintEveryPass)),
+    expectTrue
+      (any (contains "unbound variable zzz_not_bound") (lowerUnbound LintLast)),
+    expectEqual [] (lowerUnbound LintNever),
   ]

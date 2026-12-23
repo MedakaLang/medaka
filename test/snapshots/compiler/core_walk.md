@@ -1,5 +1,5 @@
 # META
-source_lines=567
+source_lines=576
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/ir/core_walk.mdk — exhaustive traversal of Core IR: a bottom-up
@@ -15,7 +15,7 @@ stages=DESUGAR,MARK
 -- stays valid.
 
 import frontend.ast.{Pat(..), RecPatField(..), BinderId, patBindings}
-import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey, omInsert}
 import support.util.{fallthroughName}
 import ir.core_ir.{
   CArm(..),
@@ -54,7 +54,7 @@ mapBindClauses g (CBind n clauses site bid) = CBind n (map g clauses) site bid
 
 -- Rewrite bottom-up like `rewriteExpr`; [f] also receives the names bound by
 -- the binders enclosing the node.  A top-level name is not in the scope, and
--- the binding rules are `core_lint.scopeFaults`'s: a recursive `let` binds its
+-- the binding rules are `core_lint.exprFaults`'s: a recursive `let` binds its
 -- pattern in its own right-hand side, a guard pattern binds for the later
 -- guards and the arm body, a let-group name binds in every clause.
 export
@@ -188,7 +188,7 @@ mapField g (CField k o e) = CField k o (g e)
 
 -- Fold [f] over the immediate sub-expressions of a node and everything below
 -- them, in the order `mapChildren` rebuilds them.  No list of children is
--- built: this walk runs after every lowering pass when the Core lint is on.
+-- built: the optimizer passes count and search bodies with this walk.
 foldChildren : (a -> CExpr -> a) -> a -> CExpr -> a
 foldChildren _ acc (CLit _) = acc
 foldChildren _ acc (CVar _ _) = acc
@@ -285,7 +285,16 @@ fieldExpr (CField _ _ e) = e
 -- The scope extended with every name the patterns bind.
 export
 bindPats : List Pat -> OrdMap Unit -> OrdMap Unit
-bindPats pats scope = omFromNames (flatMap patBinders pats) scope
+bindPats [] scope = scope
+bindPats (p :: rest) scope = bindPats rest (bindPat p scope)
+
+-- The scope extended with every name [p] binds.  A variable and a wildcard,
+-- which most patterns of a Core program are, build no list of names.
+export
+bindPat : Pat -> OrdMap Unit -> OrdMap Unit
+bindPat (PVar x _ _) scope = omInsert x () scope
+bindPat PWild scope = scope
+bindPat p scope = omFromNames (patBinders p) scope
 
 -- The names [body] reads that no binder of its own binds, [params] excepted.  A
 -- method or constrained-function occurrence reads its name too.
@@ -419,7 +428,7 @@ scopedStmts f s ((CSLet isRec pat e) :: rest) =
 
 -- Rename every local binder for which [f] answers `Some`, and each occurrence it
 -- binds.  Free occurrences stay.  The scope rules are `rewriteExprScoped`'s, so
--- an occurrence is renamed exactly when `core_lint.scopeFaults` resolves it to a
+-- an occurrence is renamed exactly when `core_lint.exprFaults` resolves it to a
 -- binder, a local constrained function's `CDict` heads included; [f] depends on
 -- the name alone, so a shadowing chain keeps its shape.
 export
@@ -571,7 +580,7 @@ isFallthrough (CVar x _) = x == fallthroughName
 isFallthrough _ = False
 # DESUGAR
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "RecPatField" true) (mem "BinderId" false) (mem "patBindings" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("support" "util") ((mem "fallthroughName" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CGuard" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CStmt" true))))
 (DTypeSig true "rewriteExpr" (TyFun (TyFun (TyCon "CExpr") (TyCon "CExpr")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
@@ -710,7 +719,12 @@ isFallthrough _ = False
 (DTypeSig true "fieldExpr" (TyFun (TyCon "CField") (TyCon "CExpr")))
 (DFunDef false "fieldExpr" ((PCon "CField" PWild PWild (PVar "e"))) (EVar "e"))
 (DTypeSig true "bindPats" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
-(DFunDef false "bindPats" ((PVar "pats") (PVar "scope")) (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "patBinders")) (EVar "pats"))) (EVar "scope")))
+(DFunDef false "bindPats" ((PList) (PVar "scope")) (EVar "scope"))
+(DFunDef false "bindPats" ((PCons (PVar "p") (PVar "rest")) (PVar "scope")) (EApp (EApp (EVar "bindPats") (EVar "rest")) (EApp (EApp (EVar "bindPat") (EVar "p")) (EVar "scope"))))
+(DTypeSig true "bindPat" (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
+(DFunDef false "bindPat" ((PCon "PVar" (PVar "x") PWild PWild) (PVar "scope")) (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (ELit LUnit)) (EVar "scope")))
+(DFunDef false "bindPat" ((PCon "PWild") (PVar "scope")) (EVar "scope"))
+(DFunDef false "bindPat" ((PVar "p") (PVar "scope")) (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "p"))) (EVar "scope")))
 (DTypeSig true "freeNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "freeNames" ((PVar "params") (PVar "body")) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (EListLit))) (DoLet false false PWild (EApp (EApp (EApp (EVar "rewriteExprScoped") (EApp (EVar "noteFree") (EVar "seen"))) (EApp (EApp (EVar "omFromNames") (EVar "params")) (EVar "omEmpty"))) (EVar "body"))) (DoExpr (EUnOp "!" (EVar "seen")))))
 (DTypeSig false "noteFree" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
@@ -837,7 +851,7 @@ isFallthrough _ = False
 (DFunDef false "isFallthrough" (PWild) (EVar "False"))
 # MARK
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "RecPatField" true) (mem "BinderId" false) (mem "patBindings" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("support" "util") ((mem "fallthroughName" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CGuard" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CStmt" true))))
 (DTypeSig true "rewriteExpr" (TyFun (TyFun (TyCon "CExpr") (TyCon "CExpr")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
@@ -976,7 +990,12 @@ isFallthrough _ = False
 (DTypeSig true "fieldExpr" (TyFun (TyCon "CField") (TyCon "CExpr")))
 (DFunDef false "fieldExpr" ((PCon "CField" PWild PWild (PVar "e"))) (EVar "e"))
 (DTypeSig true "bindPats" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
-(DFunDef false "bindPats" ((PVar "pats") (PVar "scope")) (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "patBinders")) (EVar "pats"))) (EVar "scope")))
+(DFunDef false "bindPats" ((PList) (PVar "scope")) (EVar "scope"))
+(DFunDef false "bindPats" ((PCons (PVar "p") (PVar "rest")) (PVar "scope")) (EApp (EApp (EVar "bindPats") (EVar "rest")) (EApp (EApp (EVar "bindPat") (EVar "p")) (EVar "scope"))))
+(DTypeSig true "bindPat" (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
+(DFunDef false "bindPat" ((PCon "PVar" (PVar "x") PWild PWild) (PVar "scope")) (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (ELit LUnit)) (EVar "scope")))
+(DFunDef false "bindPat" ((PCon "PWild") (PVar "scope")) (EVar "scope"))
+(DFunDef false "bindPat" ((PVar "p") (PVar "scope")) (EApp (EApp (EVar "omFromNames") (EApp (EVar "patBinders") (EVar "p"))) (EVar "scope")))
 (DTypeSig true "freeNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "freeNames" ((PVar "params") (PVar "body")) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (EListLit))) (DoLet false false PWild (EApp (EApp (EApp (EVar "rewriteExprScoped") (EApp (EVar "noteFree") (EVar "seen"))) (EApp (EApp (EVar "omFromNames") (EVar "params")) (EVar "omEmpty"))) (EVar "body"))) (DoExpr (EUnOp "!" (EVar "seen")))))
 (DTypeSig false "noteFree" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
