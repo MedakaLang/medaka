@@ -87,8 +87,6 @@ driver.build_vm_runtime objectName "vm_" spellable	1
 driver.main_autoprint asyncMainPinName "0runasync" unspellable	1
 driver.main_autoprint autoPrintPinName "0autoprintln" unspellable	1
 driver.main_autoprint runBoundName "$with\{label}Bound" unspellable	1
-eval.eval EVar "$eta" unspellable	1
-eval.eval PVar "$eta" unspellable	1
 eval.eval evalFileTagName "$__evalFile__" unspellable	1
 frontend.ast guardMissName "$guard$miss" unspellable	1
 frontend.desugar EVar "" unspellable	1
@@ -143,10 +141,8 @@ frontend.resolve dbName "" unspellable	1
 frontend.resolve dupSigName "" unspellable	1
 frontend.resolve dvbName "" unspellable	1
 ir.core_ir siteSentinelName "$site" unspellable	1
-ir.core_ir_eval CVar "$eta" unspellable	1
 ir.core_ir_eval PVar "$d0" unspellable	1
 ir.core_ir_eval PVar "$d1" unspellable	1
-ir.core_ir_eval PVar "$eta" unspellable	1
 ir.core_ir_lower EVar "panicAt" spellable	1
 ir.core_ir_lower consName "__cons__" spellable	1
 ir.core_ir_lower etaParamName "$eta_" unspellable	1

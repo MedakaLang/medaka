@@ -158,7 +158,7 @@ readValueOf : TcEnv -> Mono -> EvId -> Mono
 recordCalleeBound : TcEnv -> Expr -> EffRow -> Unit
 recordLocalRecOcc : ModuleCtx -> String -> EvId -> Unit
 recordOccurrenceFileBound : TcEnv -> Expr -> String -> Mono -> Unit
-registerLocalScheme : ModuleCtx -> String -> Scheme -> Int -> Int -> Int -> Unit
+registerLocalScheme : ModuleCtx -> String -> Scheme -> Int -> Int -> Int -> List VecObl
 reportedRead : ModuleCtx -> Mono
 resultStoredAt : TcEnv -> Expr -> Mono -> Mono -> Unit
 scheduleMatchChecks : TcEnv -> Mono -> List Arm -> Option Loc -> Unit

@@ -779,6 +779,7 @@ everyKind = [
     dataOrigin = OriginUnresolved,
     dataExtern = False,
     dataNameLoc = None,
+    dataCtorLocs = [],
   },
   DUse False (UseName ["m"]) noDeclLoc,
   DEffect False "E" None [] OriginUnresolved None,

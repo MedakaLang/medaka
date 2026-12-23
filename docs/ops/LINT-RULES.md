@@ -372,7 +372,7 @@ After:
 
 an imported name that nothing in the file uses
 
-A name listed in `import m.{…}` that no expression, signature, constraint, pattern, doctest, `test` or `prop` body of the file uses is dead weight and hides which imports matter. `public import` re-exports, `import m.*`, bare `import m` and `import m as A` list no names and are not checked, and a `T(..)` member is never reported, since a constructor use is not tied to `T`. The fix drops the name and its comma. When no name of the line is used it leaves the bare `import m` if the file writes the module's qualifier (`M.name`), and removes the whole line otherwise. A bare `import m` that the file itself writes is never touched.
+A name listed in `import m.{…}` that no expression, signature, constraint, pattern, doctest, `test` or `prop` body of the file uses is dead weight and hides which imports matter. `public import` re-exports, `import m.*`, bare `import m` and `import m as A` list no names and are not checked, and a `T(..)` member is never reported, since a constructor use is not tied to `T`. The fix drops the name and its comma. When no name of the line is used it leaves the bare `import m` if the file writes the module's qualifier (`M.name`), and removes the whole line otherwise. A bare `import m` that the file itself writes is never touched. An import also brings in the record fields of its module, which `{ r | f = v }` and `r.f` read without naming the type, so a line that would be removed whole is not reported when the file writes a field that neither its own types nor the modules it still imports are known to declare.
 
 ```
 Before:

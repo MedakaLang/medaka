@@ -2003,38 +2003,49 @@ registerSchemeObligations : ModuleCtx ->
   List UObligation ->
   List (String, Scheme) ->
   Unit
-registerSchemeObligations mctx defIds regs sigTvMaps callObls addedObls xs0 = go xs0
-  where
-    go [] = ()
-    go ((m, sch) :: rest) =
-      -- Record this binding's QUANTIFIED (generalized) var ids as
-      -- caller-deferrable.  A var this binding ∀-quantifies is FORWARDED to its callers
-      -- (each use re-instantiates it fresh), so an end-of-run call obligation carrying
-      -- that exact id is this binding's own deferred predicate — undeterminedGoalExempt
-      -- defers it into the scheme instead of a spurious `Ambiguous instance` reject.
-      -- CRITICAL (S0 #855-review): this uses the POST-generalization `schemeIds`, NOT the
-      -- pre-generalization member monos.  A value-restricted intermediate (`let x = mk n`,
-      -- `mk : Int -> a`) does NOT quantify its var (`Forall []`), so an escaped ambiguous
-      -- var never enters this set and the undetermined-goal verdict rejects it (a1_greet/a1_letleak).
-      mctx.mcCells.deferrableVarIds :=
-        idSetInsertAll (schemeIds sch) mctx.mcCells.deferrableVarIds.value
-      let obs =
-        dedupVecObls
-          (schemeOblsForMember mctx regs sigTvMaps callObls addedObls m sch)
-      if isEmptyL obs then
-        ()
-      else
-        let defId = optionOr 0 (omLookup m defIds)
-        mctx.mcCells.schemeObligationsRef :=
-          ((m, defId), obs) :: mctx.mcCells.schemeObligationsRef.value
-      go rest
+registerSchemeObligations mctx defIds regs sigTvMaps callObls addedObls schemes =
+  each
+    ((m, sch) =>
+      deferQuantified mctx sch
+      recordSchemeContext
+        mctx
+        defIds
+        m
+        (schemeContext mctx regs sigTvMaps callObls addedObls m sch))
+    schemes
+
+-- Record a binding's QUANTIFIED (generalized) var ids as
+-- caller-deferrable.  A var this binding ∀-quantifies is FORWARDED to its callers
+-- (each use re-instantiates it fresh), so an end-of-run call obligation carrying
+-- that exact id is this binding's own deferred predicate — undeterminedGoalExempt
+-- defers it into the scheme instead of a spurious `Ambiguous instance` reject.
+-- This uses the POST-generalization `schemeIds`, NOT the
+-- pre-generalization member monos.  A value-restricted intermediate (`let x = mk n`,
+-- `mk : Int -> a`) does NOT quantify its var (`Forall []`), so an escaped ambiguous
+-- var never enters this set and the undetermined-goal verdict rejects it (a1_greet/a1_letleak).
+export
+deferQuantified : ModuleCtx -> Scheme -> Unit
+deferQuantified mctx sch =
+  mctx.mcCells.deferrableVarIds :=
+    idSetInsertAll (schemeIds sch) mctx.mcCells.deferrableVarIds.value
+
+-- Keep [m]'s [context] for the uses that instantiate it, under its binding id in
+-- [defIds], or 0 for a local.  An empty context has no entry.
+export
+recordSchemeContext : ModuleCtx -> OrdMap Int -> String -> List VecObl -> Unit
+recordSchemeContext _ _ _ [] = ()
+recordSchemeContext mctx defIds m context =
+  mctx.mcCells.schemeObligationsRef :=
+    ((m, optionOr 0 (omLookup m defIds)), context)
+      :: mctx.mcCells.schemeObligationsRef.value
 
 -- #619: a SIGNED binding's scheme context is EXACTLY its declared `=>` predicates
 -- (authoritative); an UNSIGNED binding's is its inferred principal context (direct
 -- dispatch + forwarded).  Signedness is `lookupSigTvMap … = Some` — true for any
 -- signed member, including a signed binding with an EMPTY `=>` (whose declared
 -- context is correctly empty), which is what distinguishes it from an unsigned one.
-schemeOblsForMember : ModuleCtx ->
+export
+schemeContext : ModuleCtx ->
   List ConstraintReg ->
   List (String, Ty, List (String, Mono)) ->
   List (IfaceRef, List Mono, Option Loc) ->
@@ -2042,12 +2053,12 @@ schemeOblsForMember : ModuleCtx ->
   String ->
   Scheme ->
   List VecObl
-schemeOblsForMember mctx regs sigTvMaps callObls addedObls m sch =
-  match lookupSigTvMap m sigTvMaps
+schemeContext mctx regs sigTvMaps callObls addedObls m sch = dedupVecObls
+  (match lookupSigTvMap m sigTvMaps
     Some _ => declaredSchemeOblsFor mctx regs sigTvMaps m (schemeIds sch)
     None =>
       schemeObligationsOf mctx True (schemeIds sch) addedObls
-        ++ forwardedVecObls mctx True (schemeIds sch) callObls
+        ++ forwardedVecObls mctx True (schemeIds sch) callObls)
 
 -- the DECLARED `=>` predicates of signed member [m], each as its argument vector of
 -- scheme-quantified tyvar ids.  A predicate is kept only if EVERY argument is a plain

@@ -2,8 +2,10 @@ import tools.snapshot_syntax.{PreparedSyntax, parseSnapshotSyntax}
 import json.{Json, asInt, asString, get}
 import tools.source_snapshot.{SourceRevision(..)}
 import tools.syntax_queries.{
-  symbolsFromRecovered, strictDocumentSymbols, jRange
+  symbolsFromRecovered, strictDocumentSymbols, jRange, nameRange
 }
+import frontend.ast.{Loc(..)}
+import support.source_index.{indexSource}
 import test.{expectAll, expectEqual, expectTrue, expectOkThen}
 
 symbolName : Json -> Option String
@@ -86,4 +88,15 @@ f x = x
         expectEqual [Some (jRange 0 0 2 0)] (map (get "range") symbols),
       ])
       (querySymbols valid (parseSnapshotSyntax valid)),
+  ]
+
+test "a name's span that does not fit the text gives the enclosing range" =
+  let index = indexSource "main = 1\n"
+  let whole = jRange 0 0 1 0
+  expectAll [
+    expectEqual
+      (jRange 0 0 0 4)
+      (nameRange index whole (Some (Loc "" 1 0 1 4))),
+    expectEqual whole (nameRange index whole (Some (Loc "" 5 0 5 4))),
+    expectEqual whole (nameRange index whole None),
   ]

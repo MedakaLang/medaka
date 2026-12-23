@@ -366,8 +366,9 @@ nextSigIsPipe toks e j0 = go j0
       | isLayoutTok (arrayGetUnsafe j toks) = go (j + 1)
       | otherwise = isPipeTok (arrayGetUnsafe j toks)
 isDataDecl : Decl -> Bool
-isDataDecl (DData { dataOrigin = _ }) = True
-isDataDecl _ = False
+isDataDecl d = match innerDeclOf d
+  DData { dataOrigin = _ } => True
+  _ => False
 allVariantLines : Array Token -> Array Int -> List (Decl, Int, Int) -> List Int
 allVariantLines toks lines xs0 = go xs0
   where

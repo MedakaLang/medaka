@@ -1460,6 +1460,10 @@ while IFS= read -r f; do
     # corpora had ZERO discoverable consumers and hit the full-suite fallback.
     test/*fixtures*/*|test/*goldens*/*)
       _fdir="$(_fixture_dir_for "$f")" || _fdir=""
+      # Everything below depends on the directory alone, and the consumer scan costs
+      # a second or more, so a directory is judged at its first changed file (#4967).
+      case " ${_judged_dirs:-} " in *" ${_fdir:-?} "*) continue ;; esac
+      _judged_dirs="${_judged_dirs:-} $_fdir"
       if [ -z "$_fdir" ]; then
         echo "preflight: WARNING — could not identify a fixture directory for '$f'; falling back to the FULL suite."
         mark_full "unidentifiable-fixture-dir:$f"
@@ -1477,15 +1481,8 @@ while IFS= read -r f; do
           echo "preflight: WARNING — '$_fdir' has NO discoverable consumer (checked live references across every tracked gate script in the repo — every .sh not excluded by test/CI-COVERAGE-TOOLS.txt, a universe that now includes sqlite/test/, test/native_fixtures/ and playground/e2e/ — including one hop through any helper script a gate invokes). This is either a DEAD fixture directory or a gap in this derivation — investigate '$_fdir'. Falling back to the FULL suite for safety."
           mark_full "no-consumer:$_fdir"
         else
-          # Report each fixture dir ONCE, however many of its files changed. Adding a
-          # .mdk plus its .expected golden is the normal case and printed the same
-          # derivation line twice, which reads like the derivation ran twice.
-          case " ${_reported_dirs:-} " in
-            *" $_fdir "*) ;;
-            *) _reported_dirs="${_reported_dirs:-} $_fdir"
-               printf 'preflight: %s → %s\n' "$_fdir" \
-                 "$(printf '%s\n' "$_gset" | xargs -n1 basename | tr '\n' ' ')" ;;
-          esac
+          printf 'preflight: %s → %s\n' "$_fdir" \
+            "$(printf '%s\n' "$_gset" | xargs -n1 basename | tr '\n' ' ')"
           for _g in $_gset; do
             # See `_pattern_for_gate` for why this is not a plain suffix strip
             # (#1992: a gate outside test/, and #2591: a gate with no script).

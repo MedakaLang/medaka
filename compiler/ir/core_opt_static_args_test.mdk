@@ -221,6 +221,45 @@ use xs =
 main = use [1, 2]
 """)
 
+-- `computed` evaluates `pick ()` where `use` names it, once, so no copy may name
+-- it once per element; `written` is a function.
+nullaryMethodSrc : String -> String
+nullaryMethodSrc method =
+  """
+interface Step a where
+  computed : a -> Int
+  written : a -> Int
+
+pick : Unit -> Int -> Int
+pick () = (x => x)
+
+impl Step Int where
+  computed = pick ()
+  written = (x => x)
+
+walk : (Int -> Int) -> List Int -> Int
+walk f (x :: xs) = f x + walk f xs
+walk _ [] = 0
+
+use : List Int -> Int
+use xs = walk \{method} xs
+
+main = use [1, 2]
+"""
+
+test "a method whose definition computes the function is not specialized on" =
+  expectKept
+    "(CApp (CVar \"walk\" AGlobal) ((CMethod \"computed\" \"passcase::Step\" 1 (RKey \"passcase::Step|Int|\") () ()) (CVar \"xs\" AGlobal)) CallExact true)"
+    "3"
+    (passCase "use" (nullaryMethodSrc "computed"))
+
+test "a method defined as a lambda is specialized on" =
+  expectCase
+    "(CApp (CVar \"walk\" AGlobal) ((CMethod \"written\" \"passcase::Step\" 1 (RKey \"passcase::Step|Int|\") () ()) (CVar \"xs\" AGlobal)) CallExact true)"
+    "(CApp (CVar \"$static$0$walk\" AGlobal) ((CVar \"xs\" AGlobal)) CallExact true)"
+    "3"
+    (passCase "use" (nullaryMethodSrc "written"))
+
 localLoopSrc : String
 localLoopSrc =
   """

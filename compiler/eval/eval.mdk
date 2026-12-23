@@ -1052,6 +1052,9 @@ applyOpt : Value e -> Value e -> <e> Option (Value e)
 applyOpt (VClosure env pats body site) arg = applyClosure env pats body site arg
 applyOpt (VClosureF env pats f) arg = applyClosureF env pats f arg
 applyOpt (VPrim f) arg = Some (f arg)
+-- an impl method with no parameters that tag dispatch selected: this application
+-- is its one occurrence
+applyOpt (VThunk f) arg = applyOpt (f ()) arg
 applyOpt (VTypedImpl t key pos seen inner) arg =
   applyTyped t key pos seen inner arg
 applyOpt (VMulti vs) arg =
@@ -1662,7 +1665,14 @@ eval _ _ = panic "eval: unsupported node"
 -- Each application's own start is marked after its operands ran, so a trap raised
 -- by a primitive callee (`panic`, an index bound check reached through a prelude
 -- impl, whose locations are placeholders) names this call site.
+-- A head that names a method or a constrained function is a function of its
+-- dictionaries, so its body too runs after the arguments.
 evalApp : EvalEnv (Value e) -> Expr -> <e> Value e
+evalApp env app
+  | namesEvidence app =
+    let (hd, nodes) = appSpine app []
+    let vs = evalSpineArgs env nodes
+    applySpine (eval env hd) nodes vs
 evalApp env (app@(EApp hd arg))
   | not (isAppSpine hd) =
     let fv = eval env hd
@@ -1673,6 +1683,19 @@ evalApp env app =
   let (hd, nodes) = appSpine app []
   let fv = eval env hd
   applySpine fv nodes (evalSpineArgs env nodes)
+
+-- Whether the head of an application spine is a method or constrained-function
+-- occurrence.
+namesEvidence : Expr -> Bool
+namesEvidence (EApp f _) = namesEvidence f
+namesEvidence (EBinOp "|>" _ r _) = namesEvidence r
+namesEvidence (ELoc _ e) = namesEvidence e
+namesEvidence (EAnnot e _) = namesEvidence e
+namesEvidence (EHeadAnnot e _) = namesEvidence e
+namesEvidence (EDoOrigin _ e) = namesEvidence e
+namesEvidence (EMethodAt _ _ _) = True
+namesEvidence (EDictAt _ _ _) = True
+namesEvidence _ = False
 
 -- The head of an application spine and its application nodes, innermost first.
 -- A spine in head position is part of the spine, through the wrappers the Core IR
@@ -2626,20 +2649,11 @@ positionsByName iface mname (((_, i, m), p) :: rest)
   | iface == i && mname == m = p
   | otherwise = positionsByName iface mname rest
 
--- A point-free (no-param) impl/default body: if the method is return-position
--- (no discriminating arg) defer it as a VThunk, evaluated at each occurrence as a
--- function of its dictionary; otherwise eta-expand so the discriminating argument
--- still reaches the body (Phase 121).
-implMethodValue : EvalEnv (Value e) -> List Int -> List Pat -> Expr -> Value e
-implMethodValue env positions [] body
-  | isEmptyL positions = VThunk (_ => eval env body)
-  | otherwise =
-    VClosure
-      env
-      [PVar "$eta" (Loc "" 0 0 0 0) noBinderId]
-      (EApp body (EVar "$eta"))
-      noTrapLoc
-implMethodValue env _ pats body = VClosure env pats body noTrapLoc
+-- A no-param impl/default body is a VThunk, evaluated at each occurrence as a
+-- function of its dictionary.
+implMethodValue : EvalEnv (Value e) -> List Pat -> Expr -> Value e
+implMethodValue env [] body = VThunk (_ => eval env body)
+implMethodValue env pats body = VClosure env pats body noTrapLoc
 
 -- one (methodName, (specificity-score, taggedValue)) per impl method / default;
 -- [dispositions] is the elaboration's table, `None` for an untyped program
@@ -2707,7 +2721,7 @@ implMethodEntry env disp o ifaceName typeArgs (ImplMethod mname pats body) =
   -- `core_ir_lower.lowerImplMethod` (the evalModulesWith/cevalModules lockstep pair).
   let positions =
     lookupPositions (ifaceIdentity o ifaceName) ifaceName mname disp
-  let inner = implMethodValue env positions pats body
+  let inner = implMethodValue env pats body
   (mname, (tyvarsInArgs typeArgs, VTypedImpl tag key positions 0 inner))
 
 -- Each inheriting instance's entry for a default: the interface's one shared value,
@@ -2728,7 +2742,7 @@ inheritedDefaultEntries env disp dt o ifaceName (IfaceMethod mname _ (Some (Meth
   flatMap
     (c => match c
       FunClause pats body =>
-        let shared = sharedDefaultValue env positions pats body mname
+        let shared = sharedDefaultValue env pats body mname
         map
           (shape => (
             mname,
@@ -2749,18 +2763,12 @@ inheritedDefaultEntries _ _ _ _ _ _ = []
 -- The interface's one value for a default, shared by every inheritor: its
 -- method-level dictionaries, then its receiver (`defaultReceiverDict`), then its own
 -- value patterns.
-sharedDefaultValue : EvalEnv (Value e) ->
-  List Int ->
-  List Pat ->
-  Expr ->
-  String ->
-  Value e
-sharedDefaultValue env positions pats body mname =
+sharedDefaultValue : EvalEnv (Value e) -> List Pat -> Expr -> String -> Value e
+sharedDefaultValue env pats body mname =
   let nMethod = leadingImplDictPats pats
   let receiver = PVar (defaultReceiverDict mname) (Loc "" 0 0 0 0) noBinderId
   implMethodValue
     env
-    positions
     (takeN nMethod pats ++ [receiver] ++ drop nMethod pats)
     body
 

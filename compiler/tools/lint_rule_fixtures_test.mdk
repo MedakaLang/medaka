@@ -63,6 +63,7 @@
 import test.{
   Expectation,
   expectAll,
+  expectEach,
   expectEqual,
   expectFalse,
   fail,
@@ -74,6 +75,7 @@ import list.{sort, unique, indexed, replicate}
 import string.{lines, words, unwords, trim, stripPrefix}
 import int as Int
 import frontend.ast.{Loc(..)}
+import tools.lint_index.{IndexRow, rowsOfDecls}
 import tools.lint.{
   Finding(..),
   Rule(..),
@@ -91,6 +93,7 @@ import tools.lint.{
   lintProgramFacts,
   maxApplicability,
   mkFileFacts,
+  mkStdlibIndex,
   selectRules,
 }
 
@@ -544,6 +547,13 @@ isSome o = True
       "owner under any path"
       (expectEqual (Ok []) (preludeShadowAt "core.mdk" owner)),
     labelFail
+      "owner that declares the type under an attribute"
+      (expectEqual
+        (Ok [])
+        (preludeShadowAt
+          "core.mdk"
+          "@must_use\ndata Option a = Some a | None\nisSome o = True\n")),
+    labelFail
       "owner under a stdlib path"
       (expectEqual (Ok []) (preludeShadowAt "stdlib/core.mdk" owner)),
     labelFail
@@ -558,6 +568,191 @@ isSome o = True
         (Ok [4])
         (preludeShadowAt "core.mdk" (owner ++ "isOk r = True\n"))),
   ]
+
+-- The lines `rule-unused-import` flags in [src], against a project of two
+-- modules: `conf` declares the record `Config` and `other` a type of no fields.
+unusedImportLines : String -> Result String (List Int)
+unusedImportLines src = do
+  conf <- declRows
+    "conf"
+    "public export data Config = Config { jitted : Bool, name : String }\n"
+  other <- declRows "other" "public export data Other = Other Int\n"
+  lintLinesAt
+    (mkStdlibIndex "" "" [] (conf ++ other))
+    "user.mdk"
+    "rule-unused-import"
+    src
+
+declRows : String -> String -> Result String (List IndexRow)
+declRows modId src = match lintParseSource src
+  Err _ => Err "\{modId} does not parse"
+  Ok (decls, _) => Ok (rowsOfDecls modId decls)
+
+-- `check` resolves the field of `{ r | f = v }`, and of `r.f` for an `r` of no
+-- known type, among the records of the modules the file imports, so the last
+-- import of such a module is needed without its type being named.
+test "rule-unused-import keeps an import whose record fields the file writes" = expectEach
+  [
+    (
+      "update",
+      expectEqual
+        (Ok [])
+        (unusedImportLines
+          """
+import conf.{Config}
+main = { base | jitted = True }
+"""),
+    ),
+    (
+      "access",
+      expectEqual
+        (Ok [])
+        (unusedImportLines """
+import conf.{Config}
+export f c = c.jitted
+"""),
+    ),
+    (
+      "update in a doctest",
+      expectEqual
+        (Ok [])
+        (unusedImportLines
+          """
+import conf.{Config}
+-- | One.
+-- > { base | jitted = True }.name
+-- "x"
+export one = 1
+"""),
+    ),
+    (
+      "a field of a module the index does not hold",
+      expectEqual
+        (Ok [])
+        (unusedImportLines
+          """
+import unread.{Thing}
+main = { base | size = 1 }
+"""),
+    ),
+    (
+      "another name of the line is used",
+      expectEqual
+        (Ok [1])
+        (unusedImportLines
+          """
+import conf.{Config, base}
+main = { base | jitted = True }
+"""),
+    ),
+    (
+      "another import names the module",
+      expectEqual
+        (Ok [1])
+        (unusedImportLines
+          """
+import conf.{Config}
+import conf.{base}
+main = { base | jitted = True }
+"""),
+    ),
+    (
+      "a module still imported declares the field",
+      expectEqual
+        (Ok [1])
+        (unusedImportLines
+          """
+import other.{Other}
+import conf.{base}
+main = { base | jitted = True }
+"""),
+    ),
+    (
+      "the file declares the field",
+      expectEqual
+        (Ok [1])
+        (unusedImportLines
+          """
+import conf.{Config}
+data Own = Own { jitted : Bool }
+main = { own | jitted = True }
+"""),
+    ),
+    (
+      "a qualified name is no field",
+      expectEqual
+        (Ok [1])
+        (unusedImportLines
+          """
+import other.{Other}
+import list as L
+main = L.length
+"""),
+    ),
+    (
+      "a cell read is no record's field",
+      expectEqual
+        (Ok [1])
+        (unusedImportLines """
+import other.{Other}
+export f r = r.value
+"""),
+    ),
+  ]
+
+test "an import under an attribute is read as the bare one" = expectEach [
+  (
+    "an unused name",
+    expectEqual
+      (Ok [2])
+      (unusedImportLines """
+@deprecated "x"
+import other.{Other}
+main = 1
+"""),
+  ),
+  (
+    "a used name",
+    expectEqual
+      (Ok [])
+      (unusedImportLines
+        """
+@deprecated "x"
+import other.{other}
+main = other
+"""),
+  ),
+  (
+    "the fix leaves the line, whose attribute would fall to the next declaration",
+    expectEqual
+      (Ok "@deprecated \"x\"\nimport other.{Other}\nmain = 1\n")
+      (map
+        (run => fst (runParts run))
+        (fixSource
+          emptyStdlibIndex
+          Safe
+          ["rule-unused-import"]
+          []
+          []
+          "user.mdk"
+          "@deprecated \"x\"\nimport other.{Other}\nmain = 1\n")),
+  ),
+]
+
+test "a directive above an attributed signature reaches the clause's line" =
+  expectEqual
+    (Ok [])
+    (lintLinesAt
+      emptyStdlibIndex
+      "user.mdk"
+      "rule-if-max-min"
+      """
+-- lint-disable-next-line rule-if-max-min
+@inline
+export larger : Int -> Int -> Int
+@inline
+larger a b = if a > b then a else b
+""")
 
 -- The rule reads one file: a private helper that only the subject's test
 -- sibling imports is still dead in the subject, and one the subject itself uses

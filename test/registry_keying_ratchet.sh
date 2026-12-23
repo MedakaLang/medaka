@@ -1235,7 +1235,7 @@ importedSchemeOblsRef W -- OrdMap keyed by the LOCAL spelling of this module`s o
 indexSubstitutedRef W -- Map keyed by index-variable id; ids are run-unique
 invocationViewRef W -- one InvocationView value; not a table
 liveMemberMonosRef W -- list of monos; not keyed
-localBindRefs W -- assoc list of this module`s local binders (name, location, mono); read back by position, per module
+localBindRefs W -- list of this module`s local binders (name, location, mono, context); read back by position, per module
 localSchemesOut W -- assoc list of this module`s local binders, frozen at the module`s close; per module
 markingRef W -- one Option of the module`s marking; not a table
 matchChecksDeferred W -- list; not keyed
@@ -1276,7 +1276,7 @@ rigidEffvarsRef W -- Map keyed by effect-variable id; ids are run-unique
 rowFailureReportedRef W -- OrdMap keyed by binding name inside this module`s own record
 schemeDefIdsRef W -- OrdMap keyed by top-level binder name to its binding id; this module`s binders only
 schemeObligationsRef W -- assoc list keyed by (binding name, binding id): the id keeps a where-helper from landing on an unrelated top-level of the same name
-seedSchemesOut W -- assoc list of the import seed this module was checked against; per module
+seedOut W -- the import seed this module was checked against (schemes by name, the names imports bind); per module
 sigNameSetRef W -- OrdMap Unit keyed by bare name of this module`s own signatures
 sigTyMapRef W -- OrdMap keyed by bare name of this module`s own signatures
 standaloneValuesRef W -- OrdMap Unit keyed by bare value name: this module`s standalone values, read by the stampers through the drain class of moduleCtxFrom

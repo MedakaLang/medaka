@@ -1,0 +1,28 @@
+-- §3 a predicate in scope counts beside the instances: `pick 5 x` poses `Pick ?a b`
+-- with `Num ?a`.  The one instance that unifies is `Pick Float c`, and `f`'s own
+-- `Pick Int b` is another type the goal can have, so nothing is committed, `?a`
+-- defaults to Int and the given answers.  `g` states nothing, so its instance is
+-- the one candidate and the literal is a Float.
+-- Hand-derived: int, intb, float.
+interface Pick a b where
+  pick : a -> b -> String
+
+impl Pick Int String where
+  pick x _ = "int"
+
+impl Pick Int Bool where
+  pick x _ = "intb"
+
+impl Pick Float b where
+  pick x _ = "float"
+
+f : Pick Int b => b -> String
+f x = pick 5 x
+
+g : b -> String
+g x = pick 5 x
+
+main =
+  println (f "s")
+  println (f True)
+  println (g "s")

@@ -1,7 +1,8 @@
 # WASM-TMC-GAP-DESIGN.md — TMC does not fire on constrained (dict-passed) builders
 
-**Status:** FIXED (Stages 0–2 + 4 landed 2026-07-14; Stage 3 — the (b′) group dict
-relax — deliberately deferred, the dict veto stays on `dispNonDict` for groups).
+**Status:** FIXED (Stages 0–2 + 4 landed 2026-07-14; Stage 3, the (b′) group dict
+relax, landed for #4560: a group's members bind their own dictionaries as leading
+parameters, and an edge passes the callee's as leading words).
 ⚠️ One claim in §2.1 below proved WRONG during implementation: the self-call of a
 constrained define is a **`CDict self routes` spine, not a `CVar self` spine**, so
 `isSelfSatApp` did NOT "already match it" — the analysis had to learn the CDict head

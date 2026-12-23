@@ -270,13 +270,15 @@ public export data LiveCell =
 
 -- `paModule` is the module whose locals and seed the analysis holds: the last
 -- module the drive checked, which is not the entry when resolve blocked it.  A
--- local's `Loc` is `None` where its binding site has none to give.
+-- local's `Loc` is `None` where its binding site has none to give.  The seed has one
+-- row a name, and `paImported` holds the names an import, not the prelude, binds.
 public export data PartialAnalysis = PartialAnalysis {
   paModule : String,
   paSchemes : List (String, List (String, PubScheme)),
   paCore : List (String, PubScheme),
   paLocals : List (String, PubScheme, Option Loc),
   paSeed : List (String, PubScheme),
+  paImported : OrdMap Unit,
 }
 
 -- The last-checked module's id, locals and import seed, each frozen with its own
@@ -285,12 +287,18 @@ public export data EntryTables = EntryTables {
   etModule : String,
   etLocals : List (String, PubScheme, Option Loc),
   etSeed : List (String, PubScheme),
+  etImported : OrdMap Unit,
 }
 
 -- A drive that checked no module.
 export
 noEntryTables : EntryTables
-noEntryTables = EntryTables { etModule = "", etLocals = [], etSeed = [] }
+noEntryTables = EntryTables {
+  etModule = "",
+  etLocals = [],
+  etSeed = [],
+  etImported = omEmpty,
+}
 
 export
 partialAnalysis : List (String, List (String, PubScheme)) ->
@@ -303,6 +311,7 @@ partialAnalysis schemes core tables = PartialAnalysis {
   paCore = core,
   paLocals = tables.etLocals,
   paSeed = tables.etSeed,
+  paImported = tables.etImported,
 }
 
 public export data CheckedProgram = CheckedProgram {

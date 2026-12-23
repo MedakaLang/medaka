@@ -1,0 +1,32 @@
+export
+counter : Unit -> a -> Int
+counter () =
+  let n = Ref 0
+  _ =>
+    n := n.value + 1
+    n.value
+
+export interface Tick a where
+  tick : a -> Int
+  tock : a -> Int
+  tock = counter ()
+
+public export data Box a = Box a
+
+boxed : (a -> Int) -> (Box a -> Int) -> Box a -> Int
+boxed inner own (Box x) = 10 * inner x + own (Box x)
+
+impl Tick Int where
+  tick = counter ()
+
+impl Tick (Box a) requires Tick a where
+  tick = boxed tick (counter ())
+
+export
+each : (a -> Int) -> List a -> List Int
+each f (x :: xs) = f x :: each f xs
+each _ [] = []
+
+export
+givenEach : Tick a => List a -> List Int
+givenEach xs = each tick xs

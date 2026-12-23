@@ -1,5 +1,5 @@
 # META
-source_lines=1198
+source_lines=1199
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -214,10 +214,11 @@ valueRow _ _ = None
 progBinds : CProgram -> List CBind
 progBinds (CProgram binds _ _ _ _ _) = binds
 
--- The values of [roots] that may reach themselves in the graph
--- `global_plan.mayReachGraph` builds: a binding or an impl entry reaches each
--- top-level binding its body names and each method it calls, and a method
--- reaches each impl entry of it, in any module.
+-- The values of [roots] that may reach themselves: a binding or an impl entry
+-- reaches each top-level binding its body names and each method it calls, and a
+-- method reaches each impl entry of it, in any module.  A dispatch reaches at
+-- least the entries it reaches in `global_plan.mayReachGraph`, which reads its
+-- evidence.
 cyclicValues : CProgram -> List String -> OrdMap Unit
 cyclicValues (CProgram binds _ _ impls _ _) roots =
   let bindIndex = fold (m b => omInsert (topName b) b m) omEmpty binds

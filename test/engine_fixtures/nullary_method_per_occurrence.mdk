@@ -1,0 +1,100 @@
+-- A method defined with no parameters is a function of its instance's dictionary,
+-- so each evaluated occurrence runs its body once (DICT-SEMANTICS.md §4.1 G3):
+-- once where it is an argument or a `let` right-hand side, however often the
+-- result is then applied, and once per call, after the arguments, where it is a
+-- call's head. A top-level value that names it runs it when the value
+-- initialises. `counter` notes a name when it runs and returns a function that
+-- numbers its calls. Each printed line is the values, then the bodies run since
+-- the last line.
+import list.{reverse}
+
+log : Ref (List String)
+log = Ref []
+
+note : String -> a -> a
+note name x =
+  log := name :: log.value
+  x
+
+counter : String -> a -> Int
+counter name =
+  let n = note name (Ref 0)
+  _ =>
+    n := n.value + 1
+    n.value
+
+ran : Unit -> List String
+ran () =
+  let names = reverse log.value
+  log := []
+  names
+
+show : Debug a => a -> <Stdout> Unit
+show x = println "\{debug x} \{debug (ran ())}"
+
+interface Tick a where
+  tick : a -> Int
+  tock : a -> Int
+  tock = counter "default"
+
+impl Tick Int where
+  tick = counter "int"
+
+impl Tick Bool where
+  tick = counter "bool"
+  tock = counter "own"
+
+firstAndOwn : (a -> Int) -> (List a -> Int) -> List a -> Int
+firstAndOwn first own [] = own []
+firstAndOwn first own (x :: xs) = 10 * first x + own xs
+
+impl Tick (List a) requires Tick a where
+  tick = firstAndOwn tick (counter "list")
+
+twice : (a -> Int) -> a -> (Int, Int)
+twice f x =
+  let a = f x
+  (a, f x)
+
+given : Tick a => a -> (Int, Int)
+given x = twice tick x
+
+givenEach : Tick a => List a -> List Int
+givenEach xs = map tick xs
+
+givenCalls : Tick a => a -> (Int, Int)
+givenCalls x = (tick x, tick x)
+
+givenDefault : Tick a => a -> (Int, Int)
+givenDefault x = twice tock x
+
+givenNoted : Tick a => a -> Int
+givenNoted x = tick (note "argument" x)
+
+alias : Tick a => a -> Int
+alias = tick
+
+each : List Int -> List Int
+each = map tick
+
+eachAlias : List Int -> List Int
+eachAlias = map alias
+
+main =
+  show ()
+  show (tick 1, tick 1)
+  let f : Int -> Int = tick
+  show (f 1, f 1)
+  show (map tick [1, 1, 1])
+  show (twice tick 1)
+  show (map tick [[1], [1], []])
+  show (map tock [1, 1], twice tock 1, tock 1, tock 1)
+  show (map tock [True, True])
+  show (given 1, given True, given [1])
+  show (givenEach [1, 1], givenEach [[True], [True]])
+  show (givenCalls 1, givenDefault 1, givenDefault True)
+  show (each [1, 1], each [1, 1])
+  show (map alias [1, 1], eachAlias [1, 1], eachAlias [1, 1])
+  show (tick (note "argument" 1))
+  show (alias (note "argument" 1))
+  show (givenNoted 1)

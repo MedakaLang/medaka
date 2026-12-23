@@ -337,7 +337,8 @@ import backend.trmc_analysis.{
   dispEntriesOf,
   dispGroupOf,
   dispSpineParts,
-  dispIsSatRootCall,
+  dispCallee,
+  dispSaturates,
   dropFirstN,
   flattenApp,
   clauseArityOf,
@@ -3594,11 +3595,14 @@ emitMethodRef : Prog ->
 -- dicts.  Any other application builds the method's value closure (whose own body is
 -- that exact call) and applies every argument through $__mdk_apply, whose
 -- under-application arm makes the residual PAP and whose over-application arm applies
--- the surplus to the call's result -- after every argument is evaluated.  A dynamic
+-- the surplus to the call's result -- after every argument is evaluated.  An entry
+-- with no value parameter has no such closure: its call computes the head, and is
+-- made once the arguments are evaluated.  A dynamic
 -- mode names no selected entry's arity, and keeps the direct call.
 emitMethodRef prog env d name iface siteArity (route@(RKey _tag _ _)) implRoutes methRoutes args mode end =
   if missesArity mode then
-    emitMethodValueRef
+    let head =
+      emitMethodValueRef
         prog
         env
         d
@@ -3608,8 +3612,14 @@ emitMethodRef prog env d name iface siteArity (route@(RKey _tag _ _)) implRoutes
         route
         implRoutes
         methRoutes
-      ++ emitArgsArray prog env d args
-      ++ [callFnW prog end "__mdk_apply" 2]
+    let node =
+      CMethod name (MethodEvidence iface siteArity route implRoutes methRoutes)
+    if methodValueArityW prog node <= 0 then
+      emitLateHeadApp prog env d head args end
+    else
+      head
+        ++ emitArgsArray prog env d args
+        ++ [callFnW prog end "__mdk_apply" 2]
   else
     emitMethodRKeyCallRef
       prog
@@ -4173,6 +4183,14 @@ emitDictRef prog env d name routes args mode end =
       dictWords
         ++ argInstrs
         ++ [callFnW prog end (userFnW name) (listLen routes + listLen args)]
+    else if optionOr 0 (definedArityW prog (CDict name routes)) <= 0 then
+      emitLateHeadApp
+        prog
+        env
+        d
+        (emitDictValueRef prog env d name routes)
+        args
+        end
     else
       emitIndirectApp prog env d (CDict name routes) args end
   else
@@ -7372,6 +7390,27 @@ emitIndirectApp prog env d hd args end =
   let arr = emitArgsArray prog env d args
   hi ++ arr ++ [callFnW prog end "__mdk_apply" 2]
 
+-- Apply the value [head] computes to [args], each of which is evaluated before
+-- [head]'s instructions run: the head is a method or a constrained function with no
+-- value parameter, so its body is what the application enters.
+emitLateHeadApp : Prog ->
+  Env ->
+  Int ->
+  List String ->
+  List CExpr ->
+  CallEndW ->
+  List String
+emitLateHeadApp prog env d head args end =
+  let argsL = w7Local (progEmit prog) WN.W7Oargs d
+  emitArgsArray prog env d args
+    ++ ["local.set " ++ argsL]
+    ++ head
+    ++ [
+      "local.get " ++ argsL,
+      "ref.as_non_null",
+      callFnW prog end "__mdk_apply" 2,
+    ]
+
 -- How an application's final call is made: for its value, which the code after it
 -- consumes, or as the tail call that replaces the enclosing function's frame.
 data CallEndW = CallValueW | CallTailW deriving (Eq)
@@ -7477,13 +7516,14 @@ emitWDispLeaf : Prog ->
   List String
 emitWDispLeaf prog env root loopLbl _rootArity members entries (e@(CBinPrim "::" _ _ _ _)) =
   match wDispSpineParts prog (f => contains f members) e
-    Some (heads, f, args) =>
+    Some (heads, f, routes, args) =>
       emitWDispSpineCons
         prog
         env
         root
         (wDispEdgeTarget root loopLbl entries f)
         heads
+        routes
         args
     None =>
       -- a cons that does not bottom in a saturated group call (the spine terminator
@@ -7491,21 +7531,25 @@ emitWDispLeaf prog env root loopLbl _rootArity members entries (e@(CBinPrim "::"
       -- member-free, so it is a BASE value — close the dest + return the head global.
       emitWDispBase prog env root e
 emitWDispLeaf prog env root loopLbl rootArity members entries other =
-  if wDispIsSatRootCall prog root rootArity other then match flattenApp other []
-    -- a bare saturated tail-call to root: emit the args + return_call the inner loop
-    -- (skip the reset wrapper, which would re-zero the in-flight dest).
+  match flattenApp other []
+    (CVar f0 _, _) if isFallthroughSentinel f0 => ftSentinelInstrs f0
+    _ => match dispCallee (canonFn prog) other
+      Some (f, routes, args) =>
+        -- a bare saturated tail-call to root: return_call the inner loop (skip the
+        -- reset wrapper, which would re-zero the in-flight dest).
+        if f == root && dispSaturates rootArity routes args then
+          emitWDispEdge prog env loopLbl routes args
+        else
+          emitWDispTailOrBase prog env root members entries f routes args other
+      None => emitWDispBase prog env root other
 
-    (_, args) =>
-      flatMap (a => emitRefExpr prog env 0 a) args
-        ++ [callFnW prog CallTailW loopLbl (listLen args)]
-  else match flattenApp other []
-    (CVar f0 _, args) =>
-      let f = canonFn prog f0
-      if isFallthroughSentinel f0 then
-        ftSentinelInstrs f0
-      else
-        emitWDispTailOrBase prog env root members entries f args other
-    _ => emitWDispBase prog env root other
+-- a group-internal edge: the callee's dictionary words, then its arguments, then a
+-- tail call of the function [target] names (`wDispEdgeTarget`).
+emitWDispEdge : Prog -> Env -> String -> List Route -> List CExpr -> List String
+emitWDispEdge prog env target routes args =
+  flatMap (routeWitness prog env 0) routes
+    ++ flatMap (a => emitRefExpr prog env 0 a) args
+    ++ [callFnW prog CallTailW target (listLen routes + listLen args)]
 
 -- the function a group-internal edge to member [f] calls: the inner function of the
 -- root or of an entry (never its reset wrapper, which would restart the in-flight
@@ -7530,19 +7574,20 @@ emitWDispTailOrBase : Prog ->
   List String ->
   List String ->
   String ->
+  List Route ->
   List CExpr ->
   CExpr ->
   List String
-emitWDispTailOrBase prog env root members entries f args e = match appParts e
-  (_, _, mode) =>
-    if contains f members && isExactCall mode then
-      if contains f entries then
-        flatMap (a => emitRefExpr prog env 0 a) args
-          ++ [callFnW prog CallTailW (wDispLoopName f) (listLen args)]
+emitWDispTailOrBase prog env root members entries f routes args e =
+  match appParts e
+    (_, _, mode) =>
+      if contains f members && isExactCall mode then
+        if contains f entries then
+          emitWDispEdge prog env (wDispLoopName f) routes args
+        else
+          emitAppTail prog env 0 e
       else
-        emitAppTail prog env 0 e
-    else
-      emitWDispBase prog env root e
+        emitWDispBase prog env root e
 
 -- the ordinary tail descent (TMC-inactive, or the wrapper arms while TMC is active).
 emitRefTailWrap : Prog -> Env -> Int -> CExpr -> List String
@@ -8225,7 +8270,7 @@ wDispGlobalLines grp =
 wDispSpineParts : Prog ->
   (String -> Bool) ->
   CExpr ->
-  Option (List CExpr, String, List CExpr)
+  Option (List CExpr, String, List Route, List CExpr)
 wDispSpineParts prog ok e =
   dispSpineParts
     (n => canonFn prog n)
@@ -8233,11 +8278,6 @@ wDispSpineParts prog ok e =
     (n => fnParamCountW prog n)
     ok
     e
-
--- a saturated direct call to `root` (canonicalized), via the shared classifier.
-wDispIsSatRootCall : Prog -> String -> Int -> CExpr -> Bool
-wDispIsSatRootCall prog root arity e =
-  dispIsSatRootCall (n => canonFn prog n) root arity e
 
 -- ── group-member emit ────────────────────────────────────────────────────────
 -- (group lookup/accessors are the shared dispGroupOf/dispRootOf/dispMembersOf.)
@@ -8398,7 +8438,7 @@ emitWDispMemberFn prog grp emitName origName arity clauses =
 -- target: build each peeled cell in source order (lead field + placeholder tail),
 -- link it into $g_tmc_dest (or seed $g_tmc_head on the very first cell), advance the
 -- dest — the second-and-later cells naturally chain through the just-advanced dest —
--- then emit the bottom call's ARGS + `return_call` the target (`$root__disploop` for
+-- then emit the bottom call's dictionaries and ARGS + `return_call` the target (`$root__disploop` for
 -- the root, the member fn itself otherwise).  NO struct.new holds the recursion →
 -- the leaf frame dies.
 emitWDispSpineCons : Prog ->
@@ -8406,12 +8446,12 @@ emitWDispSpineCons : Prog ->
   String ->
   String ->
   List CExpr ->
+  List Route ->
   List CExpr ->
   List String
-emitWDispSpineCons prog env root target heads args =
+emitWDispSpineCons prog env root target heads routes args =
   flatMap (h => emitWDispCell prog env root h) heads
-    ++ flatMap (a => emitRefExpr prog env 0 a) args
-    ++ [callFnW prog CallTailW target (listLen args)]
+    ++ emitWDispEdge prog env target routes args
 
 -- one Cons cell of a spine-cons leaf: build, link, advance.
 emitWDispCell : Prog -> Env -> String -> CExpr -> List String
@@ -10631,6 +10671,8 @@ w7LocalKinds = [
   (WN.W7Aexbits, "i64"),
   -- the record/variant update base (emitUpdateCopy).
   (WN.W7Rub, "(ref eq)"),
+  -- the argument array of an application whose head runs after it (emitLateHeadApp).
+  (WN.W7Oargs, "(ref null $argarr)"),
   -- B5: the i64 divisor-guard scratch for a concrete-Int `/`/`%`.
   (WN.W7Divr, "i64"),
   (WN.WTrapOperand, "(ref eq)"),

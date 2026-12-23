@@ -2024,6 +2024,7 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   stateContext
     env.teDyn.dcModule
     bodyScope
+    (inst.mbiExpected :: methodBodyHeadMonos kind)
     (methodBodyContext env.teDyn.dcModule kind params mty inst)
   let headBefore = match kind
     ImplBody site => implHeadVarRoots (implHeadVars site)

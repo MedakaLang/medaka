@@ -30,7 +30,10 @@
 -- started) plus the output pieces is carried as an explicit `FmtState` and the
 -- output pieces are accumulated reversed, then concatenated once at the end.
 
-import frontend.ast.{DataVis(..), Variant(..), ConPayload(..), Decl(..)}
+import frontend.ast.{
+  DataVis(..), Variant(..), ConPayload(..), Decl(..), Loc(..), bareDecl,
+  declNameLoc
+}
 import tools.printer.{
   hiddenInSource,
   render,
@@ -70,6 +73,7 @@ import frontend.parse_result.{
   metadataTrailingCommas, metadataUnitStarts, parseErrorMessage
 }
 import support.util.{
+  anyList,
   listLen,
   reverseL,
   isEmptyL,
@@ -282,7 +286,7 @@ isImportDecl _ = False
 -- per-field trailing comments cannot be carried by the per-VARIANT vcommentsFor
 -- machinery (one variant, many field comments) — such a decl renders
 -- one-field-per-line (printNamedFieldData) and the comments are spliced in by
--- source-line index.  Only the bare (non-attribute-wrapped) shape.
+-- source-line index.
 isSingleNamedFieldData : Decl -> Bool
 isSingleNamedFieldData (DData { dataCtors = [Variant _ (ConNamed _ _)] }) = True
 isSingleNamedFieldData _ = False
@@ -560,7 +564,7 @@ stepDeclSpan (FmtState pieces1 cs1 vlines1 cursor1 started1 placed1) srcLines co
   let pieces2 = blankLineIfNeeded pieces1 line cursor1 started1
   let st2 = FmtState pieces2 cs1 vlines1 cursor1 started1 placed1
   if isDataDeclF decl then
-    stepDataDecl st2 srcLines decl line endLine
+    stepAttributedData st2 srcLines decl line endLine
   else
     stepExprDecl st2 srcLines commas decl line endLine
 
@@ -600,7 +604,44 @@ stepExprDecl (FmtState pieces2 cs1 vlines1 _cursor1 _started1 placed1) srcLines 
           True
           (placed1 + placedNow + listLen trailing)
 
--- A `data` declaration: interior comments are placed per variant
+-- A `data` declaration under its attributes, if any: the attribute lines, then
+-- the bare declaration from the line of its name.  A comment above that line has
+-- no place in the printed form, so it sends the declaration to the verbatim
+-- safety net.
+stepAttributedData : FmtState -> Array String -> Decl -> Int -> Int -> FmtState
+stepAttributedData st srcLines (d@(DData {})) line endLine =
+  stepDataDecl st srcLines d line endLine
+stepAttributedData (FmtState pieces cs vlines cursor started placed) srcLines decl line endLine =
+  let bare = bareDecl decl
+  let nameLine = match declNameLoc bare
+    Some (Loc _ l _ _ _) => l
+    None => line
+  if anyList (c => commentLine c < nameLine) cs then
+    let (vlinesRest, _) = takeNVariantLines vlines (variantCount bare)
+    FmtState
+      ("\n" :: verbatimSpan srcLines line endLine :: pieces)
+      []
+      vlinesRest
+      endLine
+      True
+      (placed + listLen cs)
+  else
+    let whole = render (printDecl decl)
+    let attrsLength =
+      stringLength whole - stringLength (render (printDecl bare))
+    let attrs = stringSlice 0 attrsLength whole
+    stepDataDecl
+      (FmtState (attrs :: pieces) cs vlines cursor started placed)
+      srcLines
+      bare
+      nameLine
+      endLine
+
+variantCount : Decl -> Int
+variantCount (DData { dataCtors }) = listLen dataCtors
+variantCount _ = 0
+
+-- A bare `data` declaration: interior comments are placed per variant
 -- (`printDataDeclCommented`) or, for a single-variant record with field
 -- comments, per field (`printNamedFieldData` + a line-index splice).
 stepDataDecl : FmtState -> Array String -> Decl -> Int -> Int -> FmtState

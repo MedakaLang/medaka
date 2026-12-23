@@ -1,0 +1,17 @@
+-- DICT-SEMANTICS §8 I4.3: an instance's context is read at the types it denotes,
+-- wherever it is discharged.  `Foo (Box a)` requires `Show2 (P a)`, which is
+-- `Show2 (List a)`; at `Int` that is the list instance over `Show2 Int`, and at this
+-- module's own `P`, which is no alias, the list instance over `Show2 P`.
+-- Hand-derived: `foo (Box 1)` = "foo:" ++ "1" ++ "."; `foo (Box P)` = "foo:P.";
+-- `pair 7 3` = "7:" ++ "3" ++ "3" ++ ".".
+import lib.{Show2, Box(..), foo, pair}
+
+data P = P
+
+impl Show2 P where
+  show2 _ = "P"
+
+main =
+  println (foo (Box 1))
+  println (foo (Box P))
+  println (pair 7 3)

@@ -61,7 +61,6 @@ import frontend.resolve.{
   resErrorHelp,
   resErrorText,
   resErrorIsPrivateName,
-  resErrorLocIsNotTheName,
   resolvedModuleErrors,
   resolveFile,
   resolveGraph,
@@ -216,9 +215,7 @@ export import driver.diagnostic_value.{
 -- a fix only when its span is exactly the misspelled name.
 didYouMeanFix : ResError -> String -> String -> Loc -> Option Fix
 didYouMeanFix e bad sug (Loc f sl sc el ec) =
-  if resErrorLocIsNotTheName e then
-    None
-  else if resErrorIsPrivateName e
+  if resErrorIsPrivateName e
     && not (el == sl && ec == sc + stringLength bad) then
     None
   else

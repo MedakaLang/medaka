@@ -1,0 +1,19 @@
+-- DICT-SEMANTICS §3 "Determination" at a mutually recursive group: the result of
+-- `mk 3` reaches only an argument `wide`'s type lacks, so the group owns its variable,
+-- and the one instance of `Mk` fixes it.
+-- Hand-derived: `wide 2` calls `nar` at 2, 1 and 0, and `use (T 3)` = 3.
+interface Mk a where
+  mk : Int -> a
+  use : a -> Int
+
+data T = T Int
+
+impl Mk T where
+  mk n = T n
+  use (T n) = n
+
+wide n = nar (mk 3) n
+
+nar x n = if n == 0 then use x else wide (n - 1)
+
+main = println (wide 2)

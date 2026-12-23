@@ -147,6 +147,7 @@ constrainedTy =
         constraintHead = "Sizeable",
         constraintArgs = [TyVar "a"],
         constraintOrigin = OriginModule "probe",
+        constraintLoc = None,
       },
     ]
     (TyFun (TyVar "a") (tyConBuiltin "Int" None))

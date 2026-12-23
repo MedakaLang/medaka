@@ -594,7 +594,7 @@ test "a corrupt row shard is a miss" =
   withScratchDir (damagedCase (_ => "(4 \"x\""))
 
 test "a shard of another format version is a miss" =
-  withScratchDir (damagedCase (replaceFirst "(4 " "(3 "))
+  withScratchDir (damagedCase (replaceFirst "(" "(9"))
 
 test "a shard under a forged stamp is a miss" =
   withScratchDir (damagedCase (replaceFirst stampOf "forged-stamp"))

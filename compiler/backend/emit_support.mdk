@@ -153,17 +153,20 @@ eagerVarsBinds b (_ :: rest) = eagerVarsBinds b rest
 
 -- ── may-reach mentions ───────────────────────────────────────────────────────
 -- What a body may reach at some point, as `global_plan` orders initialisers by
--- it: every free name it mentions, lambda bodies included, and every method it
--- dispatches on (a method reaches each impl entry of that method).  Unlike `eagerVars` it follows no
--- saturation: a closure's body counts, because a later initialiser may call the
+-- it: every free name it mentions, lambda bodies included, and every instance it
+-- builds a dictionary of.  A dispatch through a dictionary the body is given
+-- mentions nothing: whoever built that dictionary mentions its instance.  A dispatch
+-- with no evidence (untyped Core) may select any impl of the method.  Unlike
+-- `eagerVars` it follows no saturation: a closure's body counts, because a later initialiser may call the
 -- closure a value holds.  Local binders still shadow, so a local never forges an
 -- edge to a global of the same name.  The match is exhaustive over `CExpr`, so a
 -- new constructor cannot drop an edge silently.
 --
--- A name and a method are two kinds of mention, not a success and a failure, so
--- `Result` cannot stand in for it.
--- lint-disable-next-line rule-clone-type
-public export data Mention = MentionName String | MentionMethod String
+-- `MentionInstance` holds the instance's canonical key (`entryKey`).
+public export data Mention =
+  | MentionName String
+  | MentionInstance String
+  | MentionMethod String
 
 -- The mentions of a top-level function's clauses, each with its parameters bound.
 export
@@ -179,6 +182,11 @@ implMentions : CImplEntry -> List Mention
 implMentions e =
   let (pats, body) = entryParts e
   mayMentions (omFromNames (paramBound pats) omEmpty) body
+
+-- The mentions of a closed expression.
+export
+exprMentions : CExpr -> List Mention
+exprMentions e = mayMentions omEmpty e
 
 clauseMentions : OrdMap Unit -> CClause -> List Mention
 clauseMentions b (CClause params body) =
@@ -216,9 +224,25 @@ mayMentions b (CArray es) = flatMap (mayMentions b) es
 mayMentions b (CRangeList lo hi _) = mayMentions b lo ++ mayMentions b hi
 mayMentions b (CRangeArray lo hi _) = mayMentions b lo ++ mayMentions b hi
 mayMentions b (CBlock stmts) = stmtMentions b stmts
-mayMentions _ (CMethod name _) = [MentionMethod name]
-mayMentions b (CDict name _) = nameMention b name
+mayMentions _ (CMethod name ev) =
+  let dispatched = match ev.meDispatch
+    RNone => [MentionMethod name]
+    RScalar _ => [MentionMethod name]
+    route => routeMentions route
+  dispatched ++ flatMap routeMentions (ev.mePrereqs ++ ev.meContext)
+mayMentions b (CDict name routes) =
+  nameMention b name ++ flatMap routeMentions routes
 mayMentions b (CStatic e) = mayMentions b e
+
+-- The instances a dictionary is built from, at every depth.
+routeMentions : Route -> List Mention
+routeMentions (RKey key reqs sups) =
+  MentionInstance key :: flatMap routeMentions (reqs ++ sups)
+routeMentions (RProj r _) = routeMentions r
+routeMentions (RDict _) = []
+routeMentions (RDictFwd _) = []
+routeMentions RNone = []
+routeMentions (RScalar _) = []
 
 nameMention : OrdMap Unit -> String -> List Mention
 nameMention b x = if omHasKey x b then [] else [MentionName x]

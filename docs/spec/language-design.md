@@ -647,7 +647,7 @@ A module's top-level value bindings (nullary bindings: `x = ...`, `x : T`) are i
   - *Local groups.* The bindings of a `where` block follow I1 and I3 as the top-level bindings of a module that holds only them would, with a violation of I3 reported as `T-NONREC-VALUE-LET`; I2 does not apply, since a local value's effects are its enclosing body's. A block's `let rec`, like a top-level one, stays restricted to lambdas.
 - **(I4) `main`.** A binding named `main` in any module is exempt from I2 and is never initialised; it is the program body. No other declaration may use it in expression position, under any spelling: `main` in its own module, a name an import binds to it (`import m.{main}`, `import m.{main as m0}`), or `A.main` through `import m as A`. `check` rejects such a use with `T-MAIN-USED`, located at the use. Local binders named `main`, or spelled like an imported `main`, are unaffected.
 - **(I5) Failure.** A `panic` or `exit` in an initialiser aborts startup, before `main` runs, with the program's usual panic or exit behaviour.
-- **(I6) Constrained nullary bindings.** A nullary binding with a class constraint (`callMax = max`) is a function of its dictionaries and is not initialised. I1 to I3 do not apply to it.
+- **(I6) Constrained nullary bindings.** A nullary binding with a class constraint (`callMax = max`) is a function of its dictionaries and is not initialised. I1 to I3 do not apply to it. An `impl` method or an interface default written without parameters is the same: its body runs once each time a use of the method is evaluated (`docs/spec/DICT-SEMANTICS.md` §7).
 
 ```
 -- rejected by I2

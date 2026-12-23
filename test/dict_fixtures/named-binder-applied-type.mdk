@@ -1,0 +1,29 @@
+-- DICT-SEMANTICS §5: a method's named binder states an authority and selects no
+-- instance, so an occurrence's interface argument is found inside `(x : List a)` and
+-- `(x : f Int)` as it is inside `List a` and `f Int`.
+-- Hand-derived: the `Int` instance answers 1, the `Bool` one 2; `size` is the list's
+-- length, 3, and 1 for a `Some`.
+interface Sz a where
+  sz2 : (x : List a) -> Int
+
+impl Sz Int where
+  sz2 _ = 1
+
+impl Sz Bool where
+  sz2 _ = 2
+
+interface Count f where
+  size : (x : f Int) -> Int
+
+impl Count List where
+  size xs = length xs
+
+impl Count Option where
+  size (Some _) = 1
+  size None = 0
+
+main =
+  println (sz2 [1, 2])
+  println (sz2 [True])
+  println (size [4, 5, 6])
+  println (size (Some 9))

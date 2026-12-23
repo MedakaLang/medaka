@@ -1,0 +1,37 @@
+-- §6.3 D3 clause 3 counts a predicate in scope: `tri 5 4` poses `Tri ?a ?b c`.
+-- With `?a` at Int no instance unifies while `c` is held, and the stated
+-- `Tri Int Int c` does, so both literals default to Int.  An instance's
+-- `requires` states a predicate for its methods the same way (`Pick Int b`).
+-- Hand-derived: ints, int.
+interface Tri a b c where
+  tri : a -> b -> c
+
+impl Tri Int Int String where
+  tri _ _ = "ints"
+
+impl Tri Float b b where
+  tri _ y = y
+
+f : Tri Int Int b => Unit -> b
+f _ = tri 5 4
+
+interface Pick a b where
+  pick : a -> b -> String
+
+impl Pick Int String where
+  pick _ _ = "int"
+
+impl Pick Float b where
+  pick _ _ = "float"
+
+data W b = W b
+
+interface Run t where
+  run : t -> String
+
+impl Run (W b) requires Pick Int b where
+  run (W x) = pick 5 x
+
+main =
+  println (f () : String)
+  println (run (W "s"))

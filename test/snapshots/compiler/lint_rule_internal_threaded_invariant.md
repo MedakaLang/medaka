@@ -1,5 +1,5 @@
 # META
-source_lines=954
+source_lines=957
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-threaded-invariant: a top-level self-recursive function whose self-calls all pass two or more of its own parameters through unchanged. Close over them in a where-local `go`. The `--fix` rewrite can leave a let-generalised loop that dictionary-dispatches (#4921); see the notes above `threadFix`.
@@ -16,6 +16,7 @@ import frontend.ast.{
   Loc(..),
   Pat(..),
   Ty(..),
+  bareDecl,
   patBoundNames,
 }
 import frontend.ast_walk.{childExprs}
@@ -321,8 +322,9 @@ clauseBody : Clause -> Expr
 clauseBody (Clause _ _ body) = body
 
 definesName : String -> Decl -> Bool
-definesName name (DFunDef _ n _ _ _ _) = n == name
-definesName _ _ = False
+definesName name d = match bareDecl d
+  DFunDef _ n _ _ _ _ => n == name
+  _ => False
 
 -- What the rewrite of one function reads: the file (its lines, split on the
 -- first read of one), the function's name and arity, its invariant positions
@@ -602,8 +604,9 @@ constraintsHeld plan (TyConstrained cs t) =
 constraintsHeld _ _ = True
 
 sigNamed : String -> Decl -> Option Ty
-sigNamed n (DTypeSig _ m t _) = if m == n then Some t else None
-sigNamed _ _ = None
+sigNamed n d = match bareDecl d
+  DTypeSig _ m t _ if m == n => Some t
+  _ => None
 
 -- The first `k` parameter types of a function type.
 domains : Int -> Ty -> List Ty
@@ -959,7 +962,7 @@ dropLine plan l =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Guard" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "Ty" true) (mem "patBoundNames" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Guard" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "Ty" true) (mem "bareDecl" false) (mem "patBoundNames" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "localBoundNames" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
@@ -1026,8 +1029,7 @@ dropLine plan l =
 (DTypeSig false "clauseBody" (TyFun (TyCon "Clause") (TyCon "Expr")))
 (DFunDef false "clauseBody" ((PCon "Clause" PWild PWild (PVar "body"))) (EVar "body"))
 (DTypeSig false "definesName" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyCon "Bool"))))
-(DFunDef false "definesName" ((PVar "name") (PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild)) (EBinOp "==" (EVar "n") (EVar "name")))
-(DFunDef false "definesName" (PWild PWild) (EVar "False"))
+(DFunDef false "definesName" ((PVar "name") (PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild) () (EBinOp "==" (EVar "n") (EVar "name"))) (arm PWild () (EVar "False"))))
 (DData Private "Plan" () ((variant "Plan" (ConNamed (field "plFacts" (TyCon "FileFacts")) (field "plName" (TyCon "String")) (field "plArity" (TyCon "Int")) (field "plShared" (TyApp (TyCon "List") (TyCon "Int"))) (field "plNames" (TyApp (TyCon "List") (TyCon "String"))) (field "plCalls" (TyApp (TyCon "List") (TyCon "SelfCall"))) (field "plBound" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DData Private "Span" () ((variant "Span" (ConNamed (field "spFirst" (TyCon "Int")) (field "spLast" (TyCon "Int")) (field "spPats" (TyApp (TyCon "List") (TyCon "Pat"))) (field "spBody" (TyCon "Expr")) (field "spAtoms" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))) ())
 (DTypeSig false "lineCount" (TyFun (TyCon "Plan") (TyFun (TyCon "Int") (TyCon "Int"))))
@@ -1106,8 +1108,7 @@ dropLine plan l =
 (DFunDef false "constraintsHeld" ((PVar "plan") (PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBlock (DoLet false false (PVar "doms") (EApp (EApp (EVar "domains") (EFieldAccess (EVar "plan") "plArity")) (EVar "t"))) (DoLet false false (PVar "held") (EApp (EApp (EVar "flatMap") (ELam ((PVar "i")) (EApp (EVar "toList") (EApp (EApp (EVar "get") (EVar "i")) (EVar "doms"))))) (EFieldAccess (EVar "plan") "plShared"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EVar "listLen") (EVar "doms")) (EFieldAccess (EVar "plan") "plArity")) (EApp (EApp (EVar "allList") (ELam ((PVar "c")) (EApp (EApp (EVar "allList") (EApp (EApp (EVar "tyEvery") (ELam ((PVar "v")) (EApp (EApp (EVar "anyList") (EApp (EVar "tyMentions") (EVar "v"))) (EVar "held")))) (ELam (PWild) (EVar "True")))) (EFieldAccess (EVar "c") "constraintArgs")))) (EVar "cs"))))))
 (DFunDef false "constraintsHeld" (PWild PWild) (EVar "True"))
 (DTypeSig false "sigNamed" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Ty")))))
-(DFunDef false "sigNamed" ((PVar "n") (PCon "DTypeSig" PWild (PVar "m") (PVar "t") PWild)) (EIf (EBinOp "==" (EVar "m") (EVar "n")) (EApp (EVar "Some") (EVar "t")) (EVar "None")))
-(DFunDef false "sigNamed" (PWild PWild) (EVar "None"))
+(DFunDef false "sigNamed" ((PVar "n") (PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PCon "DTypeSig" PWild (PVar "m") (PVar "t") PWild) ((GBool (EBinOp "==" (EVar "m") (EVar "n")))) (EApp (EVar "Some") (EVar "t"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "domains" (TyFun (TyCon "Int") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Ty")))))
 (DFunDef false "domains" ((PVar "k") (PCon "TyFun" (PVar "a") (PVar "b"))) (EIf (EBinOp ">" (EVar "k") (ELit (LInt 0))) (EBinOp "::" (EVar "a") (EApp (EApp (EVar "domains") (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EVar "b"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "domains" (PWild PWild) (EListLit))
@@ -1196,7 +1197,7 @@ dropLine plan l =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Guard" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "Ty" true) (mem "patBoundNames" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Guard" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "Ty" true) (mem "bareDecl" false) (mem "patBoundNames" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "localBoundNames" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
@@ -1263,8 +1264,7 @@ dropLine plan l =
 (DTypeSig false "clauseBody" (TyFun (TyCon "Clause") (TyCon "Expr")))
 (DFunDef false "clauseBody" ((PCon "Clause" PWild PWild (PVar "body"))) (EVar "body"))
 (DTypeSig false "definesName" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyCon "Bool"))))
-(DFunDef false "definesName" ((PVar "name") (PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild)) (EBinOp "==" (EVar "n") (EVar "name")))
-(DFunDef false "definesName" (PWild PWild) (EVar "False"))
+(DFunDef false "definesName" ((PVar "name") (PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild) () (EBinOp "==" (EVar "n") (EVar "name"))) (arm PWild () (EVar "False"))))
 (DData Private "Plan" () ((variant "Plan" (ConNamed (field "plFacts" (TyCon "FileFacts")) (field "plName" (TyCon "String")) (field "plArity" (TyCon "Int")) (field "plShared" (TyApp (TyCon "List") (TyCon "Int"))) (field "plNames" (TyApp (TyCon "List") (TyCon "String"))) (field "plCalls" (TyApp (TyCon "List") (TyCon "SelfCall"))) (field "plBound" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DData Private "Span" () ((variant "Span" (ConNamed (field "spFirst" (TyCon "Int")) (field "spLast" (TyCon "Int")) (field "spPats" (TyApp (TyCon "List") (TyCon "Pat"))) (field "spBody" (TyCon "Expr")) (field "spAtoms" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))) ())
 (DTypeSig false "lineCount" (TyFun (TyCon "Plan") (TyFun (TyCon "Int") (TyCon "Int"))))
@@ -1343,8 +1343,7 @@ dropLine plan l =
 (DFunDef false "constraintsHeld" ((PVar "plan") (PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBlock (DoLet false false (PVar "doms") (EApp (EApp (EVar "domains") (EFieldAccess (EVar "plan") "plArity")) (EVar "t"))) (DoLet false false (PVar "held") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "i")) (EApp (EMethodRef "toList") (EApp (EApp (EVar "get") (EVar "i")) (EVar "doms"))))) (EFieldAccess (EVar "plan") "plShared"))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EVar "listLen") (EVar "doms")) (EFieldAccess (EVar "plan") "plArity")) (EApp (EApp (EVar "allList") (ELam ((PVar "c")) (EApp (EApp (EVar "allList") (EApp (EApp (EVar "tyEvery") (ELam ((PVar "v")) (EApp (EApp (EVar "anyList") (EApp (EVar "tyMentions") (EVar "v"))) (EVar "held")))) (ELam (PWild) (EVar "True")))) (EFieldAccess (EVar "c") "constraintArgs")))) (EVar "cs"))))))
 (DFunDef false "constraintsHeld" (PWild PWild) (EVar "True"))
 (DTypeSig false "sigNamed" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Ty")))))
-(DFunDef false "sigNamed" ((PVar "n") (PCon "DTypeSig" PWild (PVar "m") (PVar "t") PWild)) (EIf (EBinOp "==" (EVar "m") (EVar "n")) (EApp (EVar "Some") (EVar "t")) (EVar "None")))
-(DFunDef false "sigNamed" (PWild PWild) (EVar "None"))
+(DFunDef false "sigNamed" ((PVar "n") (PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PCon "DTypeSig" PWild (PVar "m") (PVar "t") PWild) ((GBool (EBinOp "==" (EVar "m") (EVar "n")))) (EApp (EVar "Some") (EVar "t"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "domains" (TyFun (TyCon "Int") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Ty")))))
 (DFunDef false "domains" ((PVar "k") (PCon "TyFun" (PVar "a") (PVar "b"))) (EIf (EBinOp ">" (EVar "k") (ELit (LInt 0))) (EBinOp "::" (EVar "a") (EApp (EApp (EVar "domains") (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EVar "b"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "domains" (PWild PWild) (EListLit))

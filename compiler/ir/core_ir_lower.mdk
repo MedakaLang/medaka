@@ -24,6 +24,7 @@ import ir.core_opt_simplify.{simplifyProgram}
 import ir.core_opt_static.{markStaticData}
 import ir.core_opt_static_args.{specializeStaticArgs}
 import ir.let_group.{nestLetGroup}
+import ir.occurrence_work.{OccurrenceWork, isAtomicArg, occurrenceWork}
 import ir.constructor_facts.{planConstructors}
 import ir.core_opt_unfold.{
   inlineTrivialCalls,
@@ -90,7 +91,6 @@ import types.route_key.{
   evMethodRoutesIn,
   evSiteHeadIn,
   evSiteScalarIn,
-  numFloatWord,
 }
 import ir.core_ir.{
   CExpr(..),
@@ -2011,6 +2011,9 @@ bindGroupScope ((CBind name clauses _ _) :: rest) s =
   bindGroupScope rest (omInsert name (Some (clausesArity clauses)) s)
 
 -- ── the eta pass ──────────────────────────────────────────────────────────────
+-- What the pass reads of the program it is given.
+data EtaEnv = EtaEnv { etaArities : ArityEnv, etaWork : OccurrenceWork }
+
 -- A clause whose tail applies a method or a constrained function to fewer
 -- arguments than that head is defined with takes the missing parameters itself,
 -- and its tail applies them.  Only where nothing could tell the difference: every
@@ -2029,7 +2032,10 @@ bindGroupScope ((CBind name clauses _ _) :: rest) s =
 -- expanded.
 etaSaturateProgram : CProgram -> CProgram
 etaSaturateProgram (prog@(CProgram groups ctors ctorTypes impls mctx facts)) =
-  let env = programArities prog
+  let env = EtaEnv {
+    etaArities = programArities prog,
+    etaWork = occurrenceWork prog,
+  }
   let expanded = map (ent => (ent, etaEntry env ent)) impls
   let split = splitEntryGroups (map snd expanded) omEmpty omEmpty
   let merged = map (pickMerged env split) expanded
@@ -2043,7 +2049,7 @@ etaSaturateProgram (prog@(CProgram groups ctors ctorTypes impls mctx facts)) =
     facts
 
 -- An entry of a split group, paired with its lambda-merged expansion.
-pickMerged : ArityEnv ->
+pickMerged : EtaEnv ->
   OrdMap Unit ->
   (CImplEntry, CImplEntry) ->
   (CImplEntry, CImplEntry)
@@ -2097,13 +2103,13 @@ splitEntryGroups (ent :: rest) seen split =
     None => split
   splitEntryGroups rest (omInsert key n seen) split2
 
-etaBind : ArityEnv -> CBind -> CBind
+etaBind : EtaEnv -> CBind -> CBind
 etaBind env (b@(CBind name [CClause pats body] site bid)) =
   let missing = etaMissing env (bindPatsScope pats omEmpty) body
   if missing > 0 then CBind name [etaClause missing pats body] site bid else b
 etaBind _ b = b
 
-etaEntry : ArityEnv -> CImplEntry -> CImplEntry
+etaEntry : EtaEnv -> CImplEntry -> CImplEntry
 etaEntry env (ent@(CImplEntry m s declared (CImplTagged tag key iface sym pos pats body))) =
   match etaEntryClause env declared pats body
     Some (CClause pats2 body2) =>
@@ -2115,7 +2121,7 @@ etaEntry env (ent@(CImplEntry m s declared (CImplDefault w tag key sym pos pats 
       CImplEntry m s declared (CImplDefault w tag key sym pos pats2 body2)
     None => ent
 
-etaEntryClause : ArityEnv -> Int -> List Pat -> CExpr -> Option CClause
+etaEntryClause : EtaEnv -> Int -> List Pat -> CExpr -> Option CClause
 etaEntryClause env declared pats body =
   let room = declared - valueArity pats
   let wanted = etaMissing env (bindPatsScope pats omEmpty) body
@@ -2123,9 +2129,9 @@ etaEntryClause env declared pats body =
   if missing > 0 then Some (etaClause missing pats body) else None
 
 -- the parameters the clause's tail is short of, 0 when it may not be expanded
-etaMissing : ArityEnv -> CallScope -> CExpr -> Int
+etaMissing : EtaEnv -> CallScope -> CExpr -> Int
 etaMissing env scope (CLet _ pat rhs body) =
-  if isAtomicArg rhs then
+  if isAtomicArg env.etaWork scope rhs then
     etaMissing env (bindLetScope pat rhs scope) body
   else
     0
@@ -2136,7 +2142,9 @@ etaMissing env scope (CLetGroup binds body) =
     0
 etaMissing env scope tailE =
   let (hd, args) = spineOf tailE
-  if allList isAtomicArg args then match etaTargetArity env scope hd
+  if allList
+    (isAtomicArg env.etaWork scope)
+    args then match etaTargetArity env.etaArities scope hd
     Some k => k - listLen args
     None => 0
   else
@@ -2156,26 +2164,6 @@ spineOf (CApp f args _) =
   let (hd, inner) = spineOf f
   (hd, inner ++ args)
 spineOf e = (e, [])
-
--- an argument whose evaluation has no effect and does no work worth delaying.  A
--- literal's `fromInt` is one only through the prelude's `Num` at `Float`, whose
--- conversion cannot fail: any other impl may panic (a range check), and delaying it
--- would move or drop the panic.  `Num Int`'s `fromInt` is not atomic here.  In
--- `emitPasses` both are already unfolded by `inline-trivial-calls` (`Num Int`'s
--- to its argument, `Num Float`'s to `intToFloat`), which runs before
--- `eta-saturate` reads this; `interpPasses` does not inline, so there a partial
--- application with such an argument stays unsaturated (a partial call) instead
--- of being eta-expanded.
-isAtomicArg : CExpr -> Bool
-isAtomicArg (CVar _ _) = True
-isAtomicArg (CLit _) = True
-isAtomicArg (CLam _ _) = True
-isAtomicArg (CMethod _ _) = True
-isAtomicArg (CDict _ _) = True
-isAtomicArg (CStatic e) = isAtomicArg e
-isAtomicArg (CApp (CMethod "fromInt" (MethodEvidence _ _ (RKey key _ _) _ _)) [CLit _] _) =
-  key == numFloatWord
-isAtomicArg _ = False
 
 isFunctionBind : CBind -> Bool
 isFunctionBind (CBind _ clauses _ _) = allList clauseHasParams clauses

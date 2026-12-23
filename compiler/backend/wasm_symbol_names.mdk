@@ -73,6 +73,7 @@ public export data WasmGeneratedFamily =
   | W7Aexv
   | W7Aexbits
   | W7Rub
+  | W7Oargs
   | WTrapOperand
   | W7Divr
 
@@ -169,6 +170,7 @@ wasmFamily W7Aexf = "aexf"
 wasmFamily W7Aexv = "aexv"
 wasmFamily W7Aexbits = "aexbits"
 wasmFamily W7Rub = "rub"
+wasmFamily W7Oargs = "oargs"
 wasmFamily WTrapOperand = "trap_operand"
 wasmFamily W7Divr = "divr"
 

@@ -77,7 +77,7 @@ preludeDeclsOf runtime core = match (binderSpan runtime, binderSpan core)
 
 -- Distinct from every other framed file's version.
 declsFormatVersion : Int
-declsFormatVersion = 9
+declsFormatVersion = 10
 
 -- The key a decls file is validated against: the interface file's key with
 -- this file's own format version.
@@ -223,7 +223,7 @@ moduleDeclsTag : String
 moduleDeclsTag = "medaka-module-syntax"
 
 moduleDeclsVersion : Int
-moduleDeclsVersion = 1
+moduleDeclsVersion = 2
 
 export
 moduleDeclsKey : String -> String -> String -> InterfaceKey
@@ -279,7 +279,7 @@ renderModuleDeclsFault =
 (DTypeSig true "preludeDeclsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PreludeDecls")))))
 (DFunDef false "preludeDeclsOf" ((PVar "runtime") (PVar "core")) (EMatch (ETuple (EApp (EVar "binderSpan") (EVar "runtime")) (EApp (EVar "binderSpan") (EVar "core"))) (arm (PTuple (PCon "Some" (PVar "rr")) (PCon "Some" (PVar "cr"))) () (EApp (EVar "Ok") (ERecordCreate "PreludeDecls" ((fa "pdRuntime" (EApp (EApp (EVar "treeOf") (EVar "runtime")) (EVar "rr"))) (fa "pdCore" (EApp (EApp (EVar "treeOf") (EVar "core")) (EVar "cr"))))))) (arm (PTuple (PCon "None") PWild) () (EApp (EVar "Err") (ELit (LString "the binder ordinals of runtime.mdk are not one run")))) (arm (PTuple PWild (PCon "None")) () (EApp (EVar "Err") (ELit (LString "the binder ordinals of core.mdk are not one run"))))))
 (DTypeSig false "declsFormatVersion" (TyCon "Int"))
-(DFunDef false "declsFormatVersion" () (ELit (LInt 9)))
+(DFunDef false "declsFormatVersion" () (ELit (LInt 10)))
 (DTypeSig true "declsKeyOf" (TyFun (TyCon "InterfaceKey") (TyCon "InterfaceKey")))
 (DFunDef false "declsKeyOf" ((PVar "key")) (ERecordCreate "InterfaceKey" ((fa "ikFormat" (EVar "declsFormatVersion")) (fa "ikSources" (EFieldAccess (EVar "key") "ikSources")) (fa "ikCompiler" (EFieldAccess (EVar "key") "ikCompiler")))))
 (DTypeSig false "countersNode" (TyFun (TyCon "PreludeDecls") (TyCon "SExp")))
@@ -312,7 +312,7 @@ renderModuleDeclsFault =
 (DTypeSig true "moduleDeclsTag" (TyCon "String"))
 (DFunDef false "moduleDeclsTag" () (ELit (LString "medaka-module-syntax")))
 (DTypeSig false "moduleDeclsVersion" (TyCon "Int"))
-(DFunDef false "moduleDeclsVersion" () (ELit (LInt 1)))
+(DFunDef false "moduleDeclsVersion" () (ELit (LInt 2)))
 (DTypeSig true "moduleDeclsKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "InterfaceKey")))))
 (DFunDef false "moduleDeclsKey" ((PVar "mid") (PVar "digest") (PVar "compiler")) (EApp (EApp (EApp (EVar "interfaceKeyOf") (EVar "moduleDeclsVersion")) (EListLit (ETuple (EVar "mid") (EVar "digest")))) (EVar "compiler")))
 (DTypeSig true "encodeModuleDecls" (TyFun (TyCon "InterfaceKey") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
@@ -341,7 +341,7 @@ renderModuleDeclsFault =
 (DTypeSig true "preludeDeclsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PreludeDecls")))))
 (DFunDef false "preludeDeclsOf" ((PVar "runtime") (PVar "core")) (EMatch (ETuple (EApp (EVar "binderSpan") (EVar "runtime")) (EApp (EVar "binderSpan") (EVar "core"))) (arm (PTuple (PCon "Some" (PVar "rr")) (PCon "Some" (PVar "cr"))) () (EApp (EVar "Ok") (ERecordCreate "PreludeDecls" ((fa "pdRuntime" (EApp (EApp (EVar "treeOf") (EVar "runtime")) (EVar "rr"))) (fa "pdCore" (EApp (EApp (EVar "treeOf") (EVar "core")) (EVar "cr"))))))) (arm (PTuple (PCon "None") PWild) () (EApp (EVar "Err") (ELit (LString "the binder ordinals of runtime.mdk are not one run")))) (arm (PTuple PWild (PCon "None")) () (EApp (EVar "Err") (ELit (LString "the binder ordinals of core.mdk are not one run"))))))
 (DTypeSig false "declsFormatVersion" (TyCon "Int"))
-(DFunDef false "declsFormatVersion" () (ELit (LInt 9)))
+(DFunDef false "declsFormatVersion" () (ELit (LInt 10)))
 (DTypeSig true "declsKeyOf" (TyFun (TyCon "InterfaceKey") (TyCon "InterfaceKey")))
 (DFunDef false "declsKeyOf" ((PVar "key")) (ERecordCreate "InterfaceKey" ((fa "ikFormat" (EVar "declsFormatVersion")) (fa "ikSources" (EFieldAccess (EVar "key") "ikSources")) (fa "ikCompiler" (EFieldAccess (EVar "key") "ikCompiler")))))
 (DTypeSig false "countersNode" (TyFun (TyCon "PreludeDecls") (TyCon "SExp")))
@@ -374,7 +374,7 @@ renderModuleDeclsFault =
 (DTypeSig true "moduleDeclsTag" (TyCon "String"))
 (DFunDef false "moduleDeclsTag" () (ELit (LString "medaka-module-syntax")))
 (DTypeSig false "moduleDeclsVersion" (TyCon "Int"))
-(DFunDef false "moduleDeclsVersion" () (ELit (LInt 1)))
+(DFunDef false "moduleDeclsVersion" () (ELit (LInt 2)))
 (DTypeSig true "moduleDeclsKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "InterfaceKey")))))
 (DFunDef false "moduleDeclsKey" ((PVar "mid") (PVar "digest") (PVar "compiler")) (EApp (EApp (EApp (EVar "interfaceKeyOf") (EVar "moduleDeclsVersion")) (EListLit (ETuple (EVar "mid") (EVar "digest")))) (EVar "compiler")))
 (DTypeSig true "encodeModuleDecls" (TyFun (TyCon "InterfaceKey") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))

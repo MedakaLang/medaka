@@ -808,9 +808,9 @@ rkTyList =
 -- "<Net host>"
 
 -- A constraint prefix: bare for one, parenthesised for two.
--- > rkTy (TyConstrained [constraintUnresolved "Eq" [TyVar "a"]] (TyVar "a"))
+-- > rkTy (TyConstrained [constraintUnresolved "Eq" [TyVar "a"] None] (TyVar "a"))
 -- "Eq a => a"
--- > rkTy (TyConstrained [constraintUnresolved "Eq" [], constraintUnresolved "Ord" [TyVar "a"]] (TyVar "a"))
+-- > rkTy (TyConstrained [constraintUnresolved "Eq" [] None, constraintUnresolved "Ord" [TyVar "a"] None] (TyVar "a"))
 -- "(Eq, Ord a) => a"
 
 -- Two impls differing ONLY in an effect row get distinct words here — the

@@ -1715,6 +1715,16 @@ table = [
     "a lowercase application nested in a constructor parameter is no pattern, so it is one parse error"
     "expected a pattern"
     "P-PARSE",
+  rejectsOne
+    "i139_importer_core_member_beside_own/main.mdk"
+    "L4 (F-R3): `import core.{optionOr}` plus an own `optionOr` is the located error in a file that imports no other module"
+    "`optionOr` is imported here and also declared in this module"
+    "R-IMPORT-OWN-NAME",
+  rejectsOne
+    "i139_importer_core_member_beside_own/second_import.mdk"
+    "L4 (F-R3): the same error with another import beside it"
+    "`optionOr` is imported here and also declared in this module"
+    "R-IMPORT-OWN-NAME",
 ]
 
 {- | The diagnostic a rejecting cell owes: for `run` and for `build`, when the
