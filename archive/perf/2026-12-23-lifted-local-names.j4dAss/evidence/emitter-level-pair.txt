@@ -1,0 +1,16 @@
+load average: 11.35, 12.82, 13.07
+== before (emitter of ff2d1f6ab)
+base                 rc=0 units=453 72.9s 129.23 user 
+nochange             rc=0 units=453 12.9s 11.07 user rekeyed 0 of 453
+mid-new-binder       rc=0 units=453 29.8s 58.58 user rekeyed 158 of 453
+mid-new-fn           rc=0 units=453 13.9s 11.86 user rekeyed 158 of 453
+mid-new-rec          rc=0 units=453 13.0s 11.29 user rekeyed 158 of 453
+== after (this tree's emitter)
+base                 rc=0 units=453 72.6s 126.47 user 
+nochange             rc=0 units=453 13.6s 10.35 user rekeyed 0 of 453
+mid-new-binder       rc=0 units=453 13.5s 10.50 user rekeyed 1 of 453
+mid-new-fn           rc=0 units=453 15.2s 11.62 user rekeyed 1 of 453
+mid-new-rec          rc=0 units=453 15.0s 12.17 user rekeyed 1 of 453
+load average: 18.06, 14.09, 13.46
+
+[exited with code 0]

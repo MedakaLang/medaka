@@ -1,0 +1,13 @@
+#!/bin/sh
+# uemit.sh <entry.mdk> <dir> [VAR=value ...]: emit the units of <entry> into <dir> (entry unit as <dir>/entry.ll), timing it.
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+entry=$1; d=$2; shift 2
+rm -rf "$d"; mkdir -p "$d"
+t0=$(date +%s.%N)
+systemd-run --user --scope -q -p MemoryMax=16G -p MemorySwapMax=0 \
+  env MEDAKA_EMIT_UNITS=1 MEDAKA_UNIT_DIR="$d" GC_MARKERS=1 "$@" \
+  "${UEMIT_EMITTER:-$R/medaka_emitter}" "$R/stdlib/runtime.mdk" "$R/stdlib/core.mdk" "$entry" "$R/compiler" "$R/stdlib" > "$d/entry.ll" 2> "$d/emit.err"
+rc=$?
+t1=$(date +%s.%N)
+awk -v a=$t0 -v b=$t1 -v rc=$rc -v n=$(wc -l < "$d/manifest" 2>/dev/null || echo 0) 'BEGIN { printf "rc=%d units=%d %.1fs\n", rc, n, b-a }'
+[ $rc -eq 0 ] || tail -4 "$d/emit.err" | cut -c1-300
