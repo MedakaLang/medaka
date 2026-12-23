@@ -1,5 +1,5 @@
 # META
-source_lines=824
+source_lines=823
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_stamp: the graph-end stamp queue: enqueue a module's stamping context, drain it after the
