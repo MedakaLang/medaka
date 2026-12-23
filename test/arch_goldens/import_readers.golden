@@ -1,6 +1,6 @@
 driver.diagnostics DUse	3
 driver.diagnostics UseMember	6
-driver.loader DUse	14
+driver.loader DUse	13
 driver.main_autoprint DUse	2
 driver.main_autoprint UseMember	2
 entries.entry_support DUse	2

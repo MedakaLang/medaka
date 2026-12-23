@@ -1534,15 +1534,15 @@ error: hm.mdk: no `main` in this file; add `main = ...`
 
 **E5. Spelling.** The paths of a re-rooted entry's package are spelled relative to the
 working directory when the entry was spelled relative, and absolute otherwise, as every
-path is "as the loader spells them". A load error names the entry as it was typed, and a
-type error in an entry that imports a module names the path that reaches the real file.
+path is "as the loader spells them". A load error at an import, and a type error in an
+entry that imports a module, name the path that reaches the real file.
 Probe `e10`: `app/lnk_load.mdk` links to `app/sub/load.mdk`, which imports a module that
 does not exist, and `app/lnk_type.mdk` links to `app/sub/typ.mdk`, which imports `helper`
 and has a type error. The first line of each, the first up to the list of modules:
 
 <!-- fixture: doors/e10/app/lnk_load.mdk check 1 -->
 ```
-error: lnk_load.mdk:1:0: unknown module: nosuch; available modules:
+error: sub/load.mdk:1:0: unknown module: nosuch; available modules:
 ```
 
 <!-- fixture: doors/e10/app/lnk_type.mdk check 1 -->

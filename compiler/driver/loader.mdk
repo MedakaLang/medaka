@@ -331,32 +331,7 @@ export
 readDeps : String -> <IO> List (String, String)
 readDeps root = map (l => (l.dlName, l.dlRoot)) (readDepLines root)
 
--- ── F3 Chunk B: entry-scan for the R-MODULE-LOAD `{0,0}` diagnostic ────────
--- `visitModF` returns a raw `Err (LoadMsg "unknown module: X")` with no
--- location (the loader's graph walk has no per-diagnostic Loc channel for the
--- LoadMsg arm — a PARSE failure does carry one, see `LoadParseFailed`, but an
--- unknown module has no source of its own to point at).  Rather than thread
--- `Option Loc`
--- through every loader signature, the CLI/diagnostics call site re-scans the
--- ENTRY file's own (already-parsed, already-located) decls for the `DUse`
--- whose `useModId` is the failed module id and borrows its span.  Correct
--- for the common case (the entry directly imports the bad module); a bad
--- import in another module of the entry's package degrades to no location.  A
--- bad import in a module of a dependency is not this case: `visitModF` raises
--- `LoadImport`, which carries the importing module and the span of the import.
-
--- Extract the failed module id from a loader `Err` message of the exact shape
--- `visitModF` produces ("unknown module: <id>"); `None`
--- for any other loader error text (cycle / unreadable file) so callers only
--- special-case the one message shape they can actually re-locate.
-export
-unknownModuleIdOf : String -> Option String
-unknownModuleIdOf msg =
-  let prefix = "unknown module: "
-  if startsWith prefix msg then
-    Some (stringSlice (stringLength prefix) (stringLength msg) msg)
-  else
-    None
+-- ── the import a load failure names ─────────────────────────────────────────
 
 -- The Loc of the first `DUse` (top-level or under `DAttrib`) importing module
 -- id `mid`, or `None` if no such import appears in `decls`.
@@ -568,10 +543,9 @@ entryFileFrom home roots entry =
 
 -- ── the loader's error channel (issue #100) ─────────────────────────────────
 --
--- A load failure is DATA, not a panic.  `LoadMsg` carries the pre-existing
--- free-text failures verbatim (unknown module / cyclic dependency / unreadable
--- file), so every caller that only wants a string is unaffected via
--- `loadErrorMessage`.  `LoadParseFailed path src err` is the structured half: a
+-- A load failure is DATA, not a panic.  `LoadMsg` is a failure that names no
+-- import (an unreadable file, an entry with no module name).  `loadErrorMessage` is
+-- every failure as text.  `LoadParseFailed path src err` is the structured half: a
 -- parse or lex error inside a MODULE of the graph, carrying the owning module's
 -- FILE PATH and the exact SOURCE that was parsed, plus the located `ParseError`.
 --
@@ -582,6 +556,10 @@ entryFileFrom home roots entry =
 -- unsaved-buffer `read` override the on-disk bytes are NOT what was parsed —
 -- re-reading would render the caret against stale text.
 --
+-- `LoadUnknownModule written importer site` is an import of the entry's own package
+-- that names no module, with the text of the importing file and the import's span.
+-- [importer] is "" when the entry itself is what was not found.
+--
 -- `LoadPackages` carries every fault of the load's packages
 -- (`driver/package_graph.mdk`); `LoadImport written importer target site` an
 -- import that names a package but does not resolve in it, names a package the
@@ -590,6 +568,7 @@ entryFileFrom home roots entry =
 -- function of the error.
 public export data LoadError =
   | LoadMsg String
+  | LoadUnknownModule String String (Option (String, Loc))
   | LoadParseFailed String String ParseError
   | LoadCycle String String (Option (String, Loc))
   | LoadTestImport String String (Option (String, Loc))
@@ -733,6 +712,7 @@ noImportNotes = ImportNotes {
 export
 loadErrorMessage : LoadError -> String
 loadErrorMessage (LoadMsg m) = m
+loadErrorMessage (LoadUnknownModule written _ _) = "unknown module: \{written}"
 loadErrorMessage (LoadCycle m _ _) = m
 loadErrorMessage (LoadTestImport m _ _) = m
 loadErrorMessage (LoadNotImportable m _ _) = m
@@ -1255,6 +1235,13 @@ export
 loadErrorSite : String ->
   LoadError ->
   Option (DiagCode, String, String, Option String, Option Loc)
+loadErrorSite target (err@(LoadUnknownModule _ path site)) = Some (
+  RModuleLoad,
+  loadErrorMessage err,
+  siteFile target path site,
+  map fst site,
+  map snd site,
+)
 loadErrorSite target (LoadCycle m path site) = Some (
   RModuleLoad,
   m,
@@ -3196,7 +3183,7 @@ missingImport graph roots importer written root NotFound =
   if inDependency graph root then
     packageImportFault (last roots) graph importer written root NotFound
   else match notImportableFile importer (root :: roots) written
-    None => LoadMsg "unknown module: \{written}"
+    None => LoadUnknownModule written importer (importSiteOf importer written)
     Some file =>
       LoadNotImportable
         (notImportableMessage written file)
