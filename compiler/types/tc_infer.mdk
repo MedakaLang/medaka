@@ -122,7 +122,8 @@ import types.tc_env.{
   lookupHeadRecord, lookupMethodRow, lookupVar, seedAlphaLets
 }
 import types.tc_diag.{
-  erredDuring, pushTypeError, pushTypeErrorHelpFixAt, recordTypeError
+  erredDuring, noteTypeErrorDetected, pushTypeError, pushTypeErrorHelpFixAt,
+  recordTypeError
 }
 import types.tc_unify.{
   openScope,
@@ -245,7 +246,7 @@ import types.tc_groups.{
   constraintVarArgMonos,
   constraintVarIfaceMonos,
   exprLoc,
-  genBindingRestricted,
+  genLocalBinding,
   generalizeGroup,
   isNonexpansive,
   letBindGeneralizes,
@@ -375,6 +376,7 @@ import frontend.exhaust.{
   patHasRange,
   patUnreachable,
   renderWitness,
+  unreachableAlts,
   useful,
   usefulWitness,
 }
@@ -460,6 +462,7 @@ infer env (ELoc l e) =
 -- nested `do` block (`a <- (do ...)`) mints another, so its first report never
 -- un-blames a LATER statement of the outer chain (#894 review finding 2).
 infer env (EDoOrigin l e) =
+  if isDoLoweredAndThenCalleeExpr (EDoOrigin l e) then noteDoStatement env.teDyn
   -- #824: the lowered chain's synthesized callee names the herald
   -- (`deferThen` for a `defer` block), so the "requires a monad" reframe can
   -- name the right interface.
@@ -467,6 +470,7 @@ infer env (EDoOrigin l e) =
     doLoc = l,
     doDeferred = doChainIsDeferred e,
     doReported = Ref False,
+    doUnitReported = Ref False,
   }
   infer { env | teDyn = { env.teDyn | dcDo = Some doCtx } } e
 
@@ -805,12 +809,11 @@ blockRecLet env x xloc bid e =
     nbGuard = localNumGuard env.teDyn.dcModule addedObls callN0,
   }  -- PLAN.md #11 / RETPOS soundness
   let sch =
-    genBindingRestricted
+    genLocalBinding
       env.teDyn
-      Map.empty
+      GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
       (residualsOf 0 residuals)
       True
-      pureRow
       t1  -- #866
   let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
   recordLocalBind env.teDyn.dcModule x xloc bid t1 context
@@ -842,18 +845,13 @@ blockLet env (PVar x xloc bid) e =
     nbAmbiguityObls = addedObls,
     nbGuard = localNumGuard env.teDyn.dcModule addedObls callN0,
   }  -- PLAN.md #11 / RETPOS soundness
+  let marks = GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
   let sch =
-    genBindingRestricted
+    genLocalBinding
       env.teDyn
-      Map.empty
+      marks
       (residualsOf 0 residuals)
-      (localIsValue
-        env
-        GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
-        x
-        t
-        [e])
-      pureRow
+      (localIsValue env marks x t [e])
       t  -- #866
   let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
   recordLocalBind env.teDyn.dcModule x (Some xloc) bid t context
@@ -2113,6 +2111,7 @@ inferApp env appExpr ft xt =
         -- (`x <- andThen b f`).  The shape check can't: the wrapper is only ever
         -- placed on the exact node `lowerDo` builds.
         let isDoBind = isDoLoweredAndThenCallee appExpr
+        let isUnitDo = isDoBind && scalarTy == "Unit"
         let isThenable = containerParamIsThenable env ft
         let msg =
           if isDoBind then
@@ -2128,13 +2127,18 @@ inferApp env appExpr ft xt =
             thenableArgHint scalarTy
           else
             containerArgHint (appSpineName appExpr) scalarTy
-        pushTypeErrorHelpFixAt
-          env.teDyn.dcModule
-          TTypeMismatch
-          (orElseLoc (appArgLoc appExpr) env.teDyn.dcModule.mcLoc)
-          msg
-          hint
-          None
+        if isUnitDo && doUnitAlready env.teDyn then
+          noteTypeErrorDetected env.teDyn.dcModule ()
+        else
+          pushTypeErrorHelpFixAt
+            env.teDyn.dcModule
+            TTypeMismatch
+            (orElseLoc (appArgLoc appExpr) env.teDyn.dcModule.mcLoc)
+            msg
+            hint
+            None
+        if isUnitDo then
+          each (doCtx => doCtx.doUnitReported := True) env.teDyn.dcDo
         -- Poison the container tyvar + element vars (in ft) exactly as the generic
         -- unify sink would (`monoUnboundIds a ++ b`), so the dangling `Mappable f`
         -- obligation sees a poisoned var and suppresses its own cascade.
@@ -2154,6 +2158,20 @@ inferApp env appExpr ft xt =
         performEffect at.teDyn.dcModule at.teDyn.dcModule.mcCells.curEffect eff
         notePerformSite env eff
         r
+
+-- [dyn] is at the bind a `do` statement lowers to, whose span its goals are posed at.
+noteDoStatement : DynCtx -> Unit
+noteDoStatement dyn = match (dyn.dcModule.mcLoc, dyn.dcDo)
+  (Some at, Some block) =>
+    dyn.dcModule.mcCells.doStatementsRef :=
+      (at, block.doLoc) :: dyn.dcModule.mcCells.doStatementsRef.value
+  _ => ()
+
+-- A `do` block of `Unit` statements is one mistake, the `do`, however many it holds.
+doUnitAlready : DynCtx -> Bool
+doUnitAlready dyn = match dyn.dcDo
+  Some doCtx => !doCtx.doUnitReported
+  None => False
 
 -- The argument flows into the callee's domain.  A qualified domain also
 -- receives the argument's abstraction as a lower bound of its authority: this
@@ -2330,12 +2348,11 @@ inferRecLet outer x xloc bid e1 e2 =
     nbGuard = localNumGuard env.teDyn.dcModule addedObls callN0,
   }  -- PLAN.md #11 / RETPOS soundness
   let sch =
-    genBindingRestricted
+    genLocalBinding
       env.teDyn
-      Map.empty
+      GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
       (residualsOf 0 residuals)
       True
-      pureRow
       t1  -- #866
   let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
   recordLocalBind env.teDyn.dcModule x xloc bid t1 context
@@ -2506,18 +2523,13 @@ inferLetBody : TcEnv ->
   Option ScopeId ->
   Mono
 inferLetBody env bodyLoc (PVar x xloc bid) t1 residuals e1 e2 oblN0 callN0 dictN0 lscope =
+  let marks = GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
   let sch =
-    genBindingRestricted
+    genLocalBinding
       env.teDyn
-      Map.empty
+      marks
       (residualsOf 0 residuals)
-      (localIsValue
-        env
-        GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
-        x
-        t1
-        [e1])
-      pureRow
+      (localIsValue env marks x t1 [e1])
       t1  -- #866
   let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
   recordLocalBind env.teDyn.dcModule x (Some xloc) bid t1 context
@@ -2891,128 +2903,71 @@ checkRedundantGo mctx oracle col0 p0 h0 o0 l0 = go p0 h0 o0 l0
     go _ _ _ [] = ()
     go prec heads offCol ((Arm pat gs body) :: rest) =
       let dp = desugarPat mctx.mcCells.matchOracle.value pat
-      if armUnreachable mctx oracle col0 prec heads offCol dp then
-        mctx.mcCells.matchWarnings :=
-          TcDiag
-              WUnreachableArm
-              2
-              (orElseLoc (exprLoc body) mctx.mcLoc)
-              unreachableArmWarning
-              None
-              None
-            :: mctx.mcCells.matchWarnings.value
-      warnUnreachableAlts mctx oracle col0 prec (armIsUnguarded gs) pat dp body
+      let warn = pushMatchWarning mctx (orElseLoc (exprLoc body) mctx.mcLoc)
+      if armUnreachable oracle col0 prec heads offCol dp then
+        warn WUnreachableArm unreachableArmWarning
+      else if not (patHasRange pat) then
+        -- A range is not in the covered matrix, so alternatives beside one cannot be
+        -- judged against it.
+        each
+          (alt => warn WUnreachableAlt (unreachableAltWarning alt))
+          (unreachableAlts oracle col0 prec (armIsUnguarded gs) dp)
       -- Only UNGUARDED, range-free arms contribute to the covered set: a guarded arm
       -- may not fire, and a range covers part of its type that the matrix cannot name
       -- (patHasRange) — either would produce a false "redundant" on a later arm.
       let contributes = armIsUnguarded gs && not (patHasRange pat)
       let prec2 = if contributes then [dp] :: prec else prec
       let heads2 = if contributes then noteHeadCtor dp heads else heads
-      let offCol2 = offCol || contributes && not (isConPat dp)
+      let offCol2 = offCol || contributes && not (isKeyedPat dp)
       go prec2 heads2 offCol2 rest
 
--- An alternative of a reachable or-pattern arm that the earlier unguarded arms, or (in
--- an unguarded arm only) the alternatives before it in the same arm, already cover.
--- A guarded arm re-tries later alternatives when the guard fails, so an earlier
--- alternative of the same arm never covers a later one.  The arm as a whole being
--- unreachable is reported once, as the arm.  An arm with a range stays out: a range
--- is not in the covered matrix, so its alternatives cannot be judged against it.
-warnUnreachableAlts : ModuleCtx ->
-  Oracle ->
-  Option TabKey ->
-  List (List Pat) ->
-  Bool ->
-  Pat ->
-  Pat ->
-  Expr ->
-  Unit
-warnUnreachableAlts mctx oracle col0 prec unguarded pat (POr alts) body
-  | patHasRange pat = ()
-  | otherwise =
-    each
-      (k =>
-        mctx.mcCells.matchWarnings :=
-          TcDiag
-              WUnreachableAlt
-              2
-              (orElseLoc (exprLoc body) mctx.mcLoc)
-              (unreachableAltWarning k)
-              None
-              None
-            :: mctx.mcCells.matchWarnings.value)
-      (unreachableAltIndexes oracle col0 prec unguarded 1 alts)
-warnUnreachableAlts _ _ _ _ _ _ _ _ = ()
-
--- 1-based positions of the alternatives covered by [prec] and the alternatives
--- before them ([seen], newest first).  Empty when every alternative is covered:
--- that is an unreachable arm, which the caller reports as one.
-unreachableAltIndexes : Oracle ->
-  Option TabKey ->
-  List (List Pat) ->
-  Bool ->
-  Int ->
-  List Pat ->
-  List Int
-unreachableAltIndexes oracle col0 prec unguarded k alts =
-  let ks = deadAltIndexes oracle col0 prec unguarded [] k alts
-  if listLen ks == listLen alts then [] else ks
-
-deadAltIndexes : Oracle ->
-  Option TabKey ->
-  List (List Pat) ->
-  Bool ->
-  List (List Pat) ->
-  Int ->
-  List Pat ->
-  List Int
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
--- lint-disable-next-line rule-threaded-invariant
-deadAltIndexes _ _ _ _ _ _ [] = []
-deadAltIndexes oracle col0 prec unguarded seen k (a :: rest) =
-  let dead = patUnreachable oracle col0 (seen ++ prec) a
-  let seen2 = if unguarded then [a] :: seen else seen
-  let more = deadAltIndexes oracle col0 prec unguarded seen2 (k + 1) rest
-  if dead then k :: more else more
+pushMatchWarning : ModuleCtx -> Option Loc -> DiagCode -> String -> Unit
+pushMatchWarning mctx loc code msg =
+  mctx.mcCells.matchWarnings :=
+    TcDiag code 2 loc msg None None :: mctx.mcCells.matchWarnings.value
 
 -- PERF fast path.  `patUnreachable` runs the full Maranget `useful` recursion, which
 -- re-scans EVERY preceding row — so the fold as a whole is O(arms²) on a wide match.
--- But a constructor arm `C …` can only be unreachable if some preceding row could
--- match a `C` value, and the only rows that can are (a) rows headed by `C` itself and
--- (b) rows with a WILDCARD head, which match anything.  When neither exists,
--- `specializeCon C` yields the EMPTY matrix and `useful _ _ [] _` is `True` by
--- definition — the arm is reachable — so the recursion is guaranteed to say
--- "reachable" and we can skip it outright.
+-- But an arm headed by a constructor or a literal can only be unreachable if some
+-- preceding row matches a value of that head, and the only rows that can are the ones
+-- with the same head and the ones whose head is no single constructor or literal.
+-- When neither exists the arm is reachable, and the recursion is skipped.
 --
--- `heads` is the set of head constructors of the preceding contributing rows and
--- `offCol` records whether any of them has a NON-constructor head.  `offCol` is a
--- deliberate over-approximation of "has a wildcard head" (it also trips on a literal
--- head, which `specializeCon` would in fact discard): erring towards `True` only ever
--- costs us the fast path and falls back to the exact check, never an answer.
-armUnreachable : ModuleCtx ->
-  Oracle ->
+-- `heads` is the set of head keys of the preceding contributing rows and `offCol`
+-- records whether any of them has a head without a key.  Erring towards `True` only
+-- costs the fast path and falls back to the exact check, never an answer.
+armUnreachable : Oracle ->
   Option TabKey ->
   List (List Pat) ->
   OrdMap Unit ->
   Bool ->
   Pat ->
   Bool
-armUnreachable _mctx oracle col0 prec heads offCol (PCon c org args)
-  | not offCol && not (omHasKey c heads) = False
-  | otherwise = patUnreachable oracle col0 prec (PCon c org args)
-armUnreachable _mctx oracle col0 prec _ _ dp =
-  patUnreachable oracle col0 prec dp
+armUnreachable oracle col0 prec heads offCol dp = match headKey dp
+  Some key if not offCol && not (omHasKey key heads) => False
+  _ => patUnreachable oracle col0 prec dp
 
 noteHeadCtor : Pat -> OrdMap Unit -> OrdMap Unit
-noteHeadCtor (PCon c _ _) heads = omInsert c () heads
 noteHeadCtor (POr alts) heads = fold (h a => noteHeadCtor a h) heads alts
-noteHeadCtor (PVar _ _ _ | PWild | PLit _ | PCons _ _ | PTuple _ | PList _ | PAs _ _ _ _ | PRng _ _ _ | PRec _ _ _ _ | PAnn _ _) heads =
-  heads
+noteHeadCtor p heads = match headKey p
+  Some key => omInsert key () heads
+  None => heads
 
-isConPat : Pat -> Bool
-isConPat (PCon _ _ _) = True
-isConPat (POr alts) = allList isConPat alts
-isConPat (PVar _ _ _ | PWild | PLit _ | PCons _ _ | PTuple _ | PList _ | PAs _ _ _ _ | PRng _ _ _ | PRec _ _ _ _ | PAnn _ _) =
-  False
+isKeyedPat : Pat -> Bool
+isKeyedPat (POr alts) = allList isKeyedPat alts
+isKeyedPat p = isSome (headKey p)
+
+-- What a value must be headed by to match [p].  A float literal has none: `0.0` and
+-- `-0.0` match each other and do not print alike.
+headKey : Pat -> Option String
+headKey (PCon c _ _) = Some "con \{c}"
+headKey (PLit (LInt n)) = Some "int \{intToString n}"
+headKey (PLit (LByte n)) = Some "byte \{intToString n}"
+headKey (PLit (LChar c)) = Some "char \{c}"
+headKey (PLit (LString s)) = Some "string \{s}"
+headKey (PLit (LFloat _ | LBool _ | LUnit | LU64 _ _ | LI64 _ _)) = None
+headKey (PVar _ _ _ | PWild | PCons _ _ | PTuple _ | PList _ | PAs _ _ _ _ | PRng _ _ _ | PRec _ _ _ _ | PAnn _ _ | POr _) =
+  None
 
 -- Only UNGUARDED arms contribute to the covered set (a guarded arm may not fire).
 armIsUnguarded : List Guard -> Bool

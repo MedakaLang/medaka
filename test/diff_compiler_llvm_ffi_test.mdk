@@ -1097,6 +1097,26 @@ cell18Diff w obj = graded (writeFile
       ["MEDAKA_RT_OBJ=\{obj}"]
       ["build", "\{w}/ffi_bind_diff.mdk", "-o", "\{w}/ffi_bind_diff.bin"]))
 
+-- Two modules' foreign functions of one name bind one symbol: the message tells them
+-- apart by module.
+cell18Modules : String -> <Exec, IO, FileRead, FileWrite> Expectation
+cell18Modules w =
+  let half = ty => "export\nextern stub_half : Int -> <FFI \"c\"> \{ty}\n"
+  graded (writeFile "\{w}/ffi_half_a.mdk" (half "Int")) (_ => graded (writeFile
+    "\{w}/ffi_half_b.mdk"
+    (half "Float")) (_ => graded (writeFile
+    "\{w}/ffi_half_use.mdk"
+    "import ffi_half_a as A\nimport ffi_half_b as B\n\nmain =\n  println (A.stub_half 1)\n  println (B.stub_half 2)\n") (_ =>
+    let main = "\{w}/ffi_half_use"
+    match medakaEnv [] ["build", "\{main}.mdk", "-o", "\{main}.bin"]
+      Err e => fail "could not spawn build: \{e}"
+      Ok (code, out, err) => expectAll [
+        expectEqual 1 code,
+        ffiLineExpect
+          (out ++ err)
+          "Medaka names: ffi_half_a.stub_half, ffi_half_b.stub_half",
+      ])))
+
 bindCollisionExpect : Result String (Int, String, String) -> Expectation
 bindCollisionExpect (Err e) = fail "could not spawn build: \{e}"
 bindCollisionExpect (Ok (code, out, err)) =
@@ -1153,6 +1173,7 @@ test "diff_compiler_llvm_ffi cells 17-19: a bind clause names the linked symbol,
     ("cell 17 ffi_bind_symbol", cell17 w obj),
     ("cell 18 ffi_bind_same_symbol", cell18Same w obj),
     ("cell 18 ffi_bind_symbol_collision", cell18Diff w obj),
+    ("cell 18 ffi_name_collision_across_modules", cell18Modules w),
     ("cell 19 ffi_prelude_name", cell19 w obj),
     ("cell 19 ffi_prelude_import", cell19Imported w obj),
   ])))

@@ -18,10 +18,10 @@ import frontend.parser.{parse}
 import types.effect_rows.{EffRow(..), pureRow}
 import types.repr.{Mono(..), Tyvar(..), normalize, ppMono}
 import types.tc_types.{
-  GoalKind(..), GraphCtx(..), ImplRow(..), InstRef(..), MethodPredicateSlot(..),
-  MethodReturnMemoView(..), MethodReturnRequest, MethodReturnTraceEntry(..),
-  ModuleCtx(..), Obligation(..), PredicateSlot(..), PredicateSlotArgs(..),
-  TraceSink
+  GoalKind(..), GoalWindow(..), GraphCtx(..), ImplRow(..), InstRef(..),
+  MethodPredicateSlot(..), MethodReturnMemoView(..), MethodReturnRequest,
+  MethodReturnTraceEntry(..), ModuleCtx(..), Obligation(..), PredicateSlot(..),
+  PredicateSlotArgs(..), TraceSink
 }
 import types.tc_unify.{freshEffvar, freshVar, unify}
 import types.tc_mono.{monoVecSameGiven, tyvarId}
@@ -35,6 +35,7 @@ import types.tc_solve.{
   goalKindName,
   goalKindTag,
   goalVarsAllHeld,
+  goalWindowOf,
   ifaceRefBare,
   ifaceRefNone,
   isLocalAbsName,
@@ -65,7 +66,7 @@ import types.tc_mono.{tconBuiltin}
 import types.tc_test_support.{
   boolM, fresh, ifaceOf, intM, oblOver, sigsOf, varM
 }
-import types.evidence.{SolverEvidence(..)}
+import types.evidence.{ScopeId(..), SolverEvidence(..)}
 import types.scopes as Scopes
 import types.scopes.{ScopeOwner(..)}
 import frontend.ast.{TyConOrigin(..)}
@@ -611,3 +612,30 @@ methodReturnMemoCurrentViews gctx =
       gctx
       gctx.graphRun.evTable.value
       gctx.graphRun.goals.value)
+
+-- Every goal of the window is tested against every sibling on its variables, so a chain
+-- of one operator is quadratic, or worse, unless its goals stand once.
+test "a goal window holds each open predicate once, in order, and no closed goal" =
+  let m = fresh ()
+  let a = freshVar m ()
+  let b = freshVar m ()
+  let linked = freshVar m ()
+  unify m linked a
+  let num = ifaceOf "Num"
+  let goals = [
+    oblOver num [a],
+    oblOver num [intM],
+    oblOver num [b],
+    oblOver num [linked],
+    oblOver (ifaceOf "Eq") [a],
+    oblOver num [TApp (tconBuiltin "List") a],
+    oblOver num [a],
+    { oblOver num [a] | uoScope = ScopeId 1 },
+  ]
+  let window = goalWindowOf m.mcGraph goals
+  let shown =
+    map
+      ((_, o) =>
+        "\{o.pred.iface.irName} \{joinNl (map ppMono (uOblArgs m.mcGraph o))}")
+      window.gwGoals
+  expectEqual ["Num a", "Num a", "Eq a", "Num List a", "Num a"] shown

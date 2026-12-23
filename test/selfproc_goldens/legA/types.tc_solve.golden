@@ -21,6 +21,7 @@ determineSweeps : ModuleCtx -> Map String Unit -> GoalWindow -> Int -> Unit
 dictAppEntry : Obligation -> List PendingDictApp
 dictAppsIn : List Obligation -> List PendingDictApp
 dictAppsSince : GraphCtx -> Int -> List PendingDictApp
+distinctOpenGoals : GraphCtx -> List UObligation -> List UObligation
 enclosingVarIds : Option Int -> List Mono -> List Int
 evCell : EvDest -> Ref Route
 exactReturnBlockers : List Mono -> List SolverBlocker
@@ -126,6 +127,7 @@ routesOfMonosTop : SiteCtx -> String -> ScopeId -> List Mono -> List IfaceRef ->
 routesOfMonosTopV : SiteCtx -> String -> ScopeId -> List Mono -> List IfaceRef -> List (List Mono) -> List Route
 rowHeadSubstRigid : ModuleCtx -> Map String Unit -> List Mono -> ImplRow -> Option (List (Int, Mono))
 rowHeadUnifies : ModuleCtx -> List Mono -> ImplRow -> Bool
+sameScopedGoal : (UObligation, List Mono) -> (UObligation, List Mono) -> Bool
 sameTraceEvId : EvId -> EvId -> Bool
 siblingStaysSatisfiable : ModuleCtx -> Ref (List (Int, Mono)) -> List Int -> UObligation -> Bool
 siblingsStaySatisfiable : ModuleCtx -> GoalWindow -> List (Int, Mono) -> Bool

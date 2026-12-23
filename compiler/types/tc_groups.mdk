@@ -14,7 +14,7 @@
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
 import support.diag_codes.{DiagCode(..)}
-import list.{findMap, sortBy, zip}
+import list.{findMap, partition, sortBy, zip}
 import types.tc_types.{
   OblProjection(..),
   GoalReach(..),
@@ -29,6 +29,7 @@ import types.tc_types.{
   DynCtx,
   GoalPayload(..),
   GraphCtx,
+  HeldWrittenGoal(..),
   ImplRow(..),
   InstRef(..),
   ModuleCtx,
@@ -78,7 +79,7 @@ import types.tc_diag_text.{
   sigTooGeneralMsg,
   siblingSharedSigVarMsg,
 }
-import types.tc_state.{mctxAtIfSome}
+import types.tc_state.{callUOblsWindow, mctxAtIfSome, wWindow}
 import types.tc_env.{
   builtinIfaceRef,
   ceLookupAt,
@@ -165,6 +166,7 @@ import frontend.ast.{
   Super(..), Ty(..), firstTyLoc, identModule, letBindName, stripLocE
 }
 import types.repr.{
+  Tyvar(..),
   AuthResidual(..),
   IfaceRef(..),
   Mono(..),
@@ -667,6 +669,71 @@ genBindingRestricted dyn declared residual isValue force t
       residual
     Forall [] [] [] [] force t
 
+-- `genBindingRestricted` for a local binding of its own, [marks] opening its goals.
+-- A goal poses the parameters a method's type omits at variables of its own
+-- (`omittedParamVars`), so a goal on a variable the type quantifies can hold others
+-- the type does not mention.  Those are generalizable too, and every use poses the
+-- goal at its own (DICT-SEMANTICS §4.1 G4).  A goal that shares nothing with the type
+-- has no use to determine it and keeps its variables, and so does one an annotation
+-- inside the binding has yet to judge: no use may take on what the annotation omits.
+export
+genLocalBinding : DynCtx ->
+  GoalMarks ->
+  List AuthResidual ->
+  Bool ->
+  Mono ->
+  Scheme
+genLocalBinding dyn marks residual isValue t =
+  match genBindingRestricted dyn IdMap.empty residual isValue pureRow t
+    Forall (ids@(_ :: _)) rows auths kept force body =>
+      let own = goalVarsJoined dyn.dcModule marks ids
+      Forall (ids ++ own) rows auths kept force body
+    sch => sch
+
+-- The variables of the goals since [marks] that some chain of those goals joins to one
+-- of [ids], beside [ids]: only the ones made inside the binding and not quantified by a
+-- local under it.
+goalVarsJoined : ModuleCtx -> GoalMarks -> List Int -> List Int
+goalVarsJoined mctx marks ids =
+  let level = mctx.mcCells.currentLevel.value
+  let taken = mctx.mcGraph.graphRun.localAbs.lasQuantified.value
+  let cellsOf = o => flatMap monoVarCells (uOblArgs mctx.mcGraph o)
+  let held =
+    IdMap.fromList
+      (map
+        (c => (tyvarId c, ()))
+        (flatMap
+          (h => cellsOf h.hwGoal)
+          mctx.mcCells.heldWrittenGoalsRef.value))
+  let isOwn c = match !c
+    Unbound id owner =>
+      owner > level
+        && not (omHasKey (intToString id) taken || IdMap.has id held)
+    Link _ => False
+  let varsOf o = cellsOf o |> filterList isOwn |> map tyvarId
+  let goals =
+    wWindow mctx.mcCells.implObls marks.gmObls
+      ++ callUOblsWindow mctx marks.gmCalls
+  let known = fold (m i => IdMap.insert i () m) IdMap.empty ids
+  joinGoalVars
+    known
+    known
+    (filterList
+      (vars => anyList (i => not (IdMap.has i known)) vars)
+      (map varsOf goals))
+
+-- [found] grown by every member of [groups] that shares a variable with it, less
+-- [start].
+joinGoalVars : Map Int Unit -> Map Int Unit -> List (List Int) -> List Int
+joinGoalVars start found groups =
+  let (joined, apart) = partition (anyList (i => IdMap.has i found)) groups
+  if isEmptyL joined then
+    filterList (i => not (IdMap.has i start)) (IdMap.keys found)
+  else
+    let grown =
+      fold (m i => IdMap.insert i () m) found (flatMap identity joined)
+    joinGoalVars start grown apart
+
 -- Leaves every variable of [t] and [force] to the enclosing scope.  A group does this
 -- for each member that is not a value before it generalizes the others: a variable such
 -- a member holds has one type, so a sibling that shares it may not quantify it, whatever
@@ -877,7 +944,12 @@ generalizeGroup env marks residuals members =
   each
     ((_, mono, isVal) => if not isVal then keepOneType env.teDyn pureRow mono)
     judged
-  generalizeJudged env residuals 0 judged
+  match judged
+    [(LetBind name clauses _ _, mono, isVal)] =>
+      let sch =
+        genLocalBinding env.teDyn marks (residualsOf 0 residuals) isVal mono
+      seedClauseAlphas (extendLocalVar env name sch) name clauses
+    _ => generalizeJudged env residuals 0 judged
 
 -- A where/let group member with its type and whether it is a value.
 judgeLetBind : TcEnv ->
@@ -913,10 +985,15 @@ generalizeJudged env residuals index ((LetBind name clauses _ _, mono, isVal) ::
         isVal
         pureRow
         mono)
-  let env2 = match clauses
-    [FunClause [] rhs] => seedAlphaLets env1 name rhs
-    _ => env1
-  generalizeJudged env2 residuals (index + 1) rest
+  generalizeJudged
+    (seedClauseAlphas env1 name clauses)
+    residuals
+    (index + 1)
+    rest
+
+seedClauseAlphas : TcEnv -> String -> List FunClause -> TcEnv
+seedClauseAlphas env name [FunClause [] rhs] = seedAlphaLets env name rhs
+seedClauseAlphas env _ _ = env
 
 -- The right-hand sides a binding evaluates where it is bound: those of its clauses
 -- without parameters.

@@ -1,1 +1,1 @@
-TYPE ERROR: ambiguous instance for `Thing`: the type here does not determine which impl applies; add a type annotation
+TYPE ERROR: ambiguous instance for `Thing`: the type here does not determine whether `impl Thing One` or `impl Thing Two` applies; add a type annotation

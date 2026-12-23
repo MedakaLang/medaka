@@ -65,6 +65,7 @@ import types.tc_diag_text.{
   effectUndeterminedMsg,
   effVarLaunderMsg,
   indexEagerMsg,
+  locWithin,
 }
 import types.tc_state.{mctxAt, wMark, wSnapshot}
 import types.tc_env.{
@@ -198,10 +199,6 @@ effectSiteOf mctx site (Some label) bound = do
 withinBound : Authority -> Option Authority -> Bool
 withinBound _ None = False
 withinBound auth (Some hi) = authSub auth hi
-
-locWithin : Loc -> Loc -> Bool
-locWithin (Loc outerFile l1 c1 l2 c2) (Loc file la ca lb cb) =
-  outerFile == file && (l1, c1) <= (la, ca) && (lb, cb) <= (l2, c2)
 
 export
 beginEffectSummaryScope : ModuleCtx -> Unit -> Unit

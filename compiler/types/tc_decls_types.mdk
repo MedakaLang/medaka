@@ -1040,6 +1040,7 @@ aliasedAtomsOf mctx head = match lookupTab head mctx.mcCells.aliasTableRef.value
   None => []
 
 -- Every type constructor a type names.
+export
 typeHeadsOf : Ty -> List TabKey
 typeHeadsOf (TyCon { tyConName = n, tyConOrigin = o }) = [tyTabKey o n]
 typeHeadsOf (TyFun a b) = typeHeadsOf a ++ typeHeadsOf b

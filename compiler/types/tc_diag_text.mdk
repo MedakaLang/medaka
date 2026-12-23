@@ -48,6 +48,7 @@ import frontend.ast.{
   Ty(..),
   TyConOrigin(..),
 }
+import frontend.exhaust.{DeadAlt(..)}
 import types.repr.{
   normalize,
   IfaceRef(..),
@@ -1215,11 +1216,12 @@ unreachableArmWarning =
   "Warning: unreachable match arm; an earlier arm already covers this pattern"
 
 -- An alternative of an or-pattern that earlier arms, or the alternatives before it,
--- already cover (W-UNREACHABLE-ALT); [k] counts from 1.
+-- already cover (W-UNREACHABLE-ALT).
 export
-unreachableAltWarning : Int -> String
-unreachableAltWarning k =
-  "Warning: unreachable or-pattern alternative \{intToString k}; earlier arms or alternatives already cover it"
+unreachableAltWarning : DeadAlt -> String
+unreachableAltWarning (DeadAlt nested k) =
+  let which = if nested then "nested or-pattern" else "or-pattern"
+  "Warning: unreachable \{which} alternative \{intToString k}; earlier arms or alternatives already cover it"
 
 -- Name the scrutinee type (skip the synthetic tuple type names, which aren't
 -- user-facing — the witness pattern already reads as a tuple).
@@ -1408,38 +1410,61 @@ joinAnd [x, y] = "\{x} and \{y}"
 joinAnd (x :: rest) = "\{x}, \{joinAnd rest}"
 
 implHeadLabel : String -> KeyEntry -> String
-implHeadLabel iface (KeyEntry _ _ _ _ _ itys _ _) =
-  "`impl \{iface} \{joinWith " " (map ppTyAtom itys)}`"
+implHeadLabel iface (KeyEntry _ _ _ _ _ itys _ _) = headLabel iface itys
+
+headLabel : String -> List Ty -> String
+headLabel iface tys = "`impl \{iface} \{joinWith " " (map ppHeadArg tys)}`"
+
+-- An impl head's argument as an impl writes it, a row or a context parenthesized.
+ppHeadArg : Ty -> String
+ppHeadArg (t@(TyEffect _ _ _ | TyConstrained _ _)) = "(\{ppTy t})"
+ppHeadArg t = ppTyAtom t
 
 export
 ambiguousImplMsg : String -> String
-ambiguousImplMsg iface =
-  "ambiguous instance for `"
-    ++ iface
-    ++ "`: the type here does not determine which impl applies; add a type annotation"
+ambiguousImplMsg iface = ambiguousAmongMsg iface []
 
--- `ambiguousImplMsg` for a goal that is more than one bare variable: [goal] is
+ambiguousAmongMsg : String -> List (List Ty) -> String
+ambiguousAmongMsg iface heads =
+  "ambiguous instance for `\{iface}`: the type here does not determine \{whichImpl iface heads}; add a type annotation"
+
+-- The impls the goal could mean, named while they are few enough to read.
+whichImpl : String -> List (List Ty) -> String
+whichImpl iface heads = match map (headLabel iface) heads
+  [a, b] => "whether \{a} or \{b} applies"
+  [a, b, c] => "which of \{a}, \{b} and \{c} applies"
+  _ => "which impl applies"
+
+-- `ambiguousAmongMsg` for a goal that is more than one bare variable: [goal] is
 -- the constraint as a signature writes it (`Debug (Result String a)`) and
 -- [open] the variables in it that nothing fixes.
-ambiguousGoalMsg : String -> List String -> String
-ambiguousGoalMsg goal open =
+ambiguousGoalMsg : String -> List String -> String -> String
+ambiguousGoalMsg goal open which =
   let named = joinAnd (map (v => "`\{v}`") open)
-  "ambiguous instance for `\{goal}`: nothing here fixes \{named}, so the type does not determine which impl applies; add a type annotation"
+  "ambiguous instance for `\{goal}`: nothing here fixes \{named}, so the type does not determine \{which}; add a type annotation"
 
--- A goal that is one bare variable reads as `ambiguousImplMsg`; one whose type
+-- A goal that is one bare variable reads as `ambiguousAmongMsg`; one whose type
 -- holds an open variable inside a larger type (`Result String a`) names that
--- type and the variables in it that nothing fixes.
+-- type and the variables in it that nothing fixes.  [heads] are the impls it could
+-- mean.
 export
-boundaryAmbiguityMsg : String -> List Mono -> List Int -> String
-boundaryAmbiguityMsg iface args ids
+boundaryAmbiguityMsg : String ->
+  List Mono ->
+  List Int ->
+  List (List Ty) ->
+  String
+boundaryAmbiguityMsg iface args ids heads
   | isEmptyL ids || not (anyList (a => not (isUnboundTvar a)) args) =
-    ambiguousImplMsg iface
+    ambiguousAmongMsg iface heads
   | otherwise =
     let ctx = Ref []
     let cnt = Ref 0
     let shown = map (ppGo ctx cnt 3) args
     let open = dedup (filterMap (i => lookup i ctx.value) ids)
-    ambiguousGoalMsg (joinWith " " (iface :: shown)) open
+    ambiguousGoalMsg
+      (joinWith " " (iface :: shown))
+      open
+      (whichImpl iface heads)
 
 -- The goal is rendered with each declared variable under its declared name.  A goal
 -- that also holds a variable of the body's ([hasOpen], rendered `_` by the caller) is
@@ -1941,6 +1966,17 @@ locKey None = ""
 locKey (Some (Loc file line col _ _)) =
   "\{file}:\{intToString line}:\{intToString col}"
 
+-- Is the second span inside the first, or the same one?
+--
+-- PERF: asked of every pair of reports with one text, so the positions are compared
+-- without building pairs of them.
+export
+locWithin : Loc -> Loc -> Bool
+locWithin (Loc outerFile l1 c1 l2 c2) (Loc file la ca lb cb) =
+  (l1 < la || l1 == la && c1 <= ca)
+    && (lb < l2 || lb == l2 && cb <= c2)
+    && outerFile == file
+
 -- Membership key for "this message at this span".  A located diagnostic is a
 -- duplicate only of the same text at the same span, so two sites with identical
 -- text each report; an unlocated one folds on text alone.
@@ -2033,8 +2069,9 @@ helpText "" = None
 helpText help = Some help
 
 -- Two diagnostics with one message and different help are two defects (two
--- calls of different functions clash the same way), so `pushTypeErrorHelpFixAt`
--- folds on the message together with its help.
+-- calls of different functions clash the same way), so a help-bearing diagnostic is
+-- identified by its message together with its help.
 export
-helpedKey : String -> String -> String
-helpedKey msg help = "\{msg}\t+help\t\{help}"
+helpedKey : String -> Option String -> String
+helpedKey msg None = msg
+helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"

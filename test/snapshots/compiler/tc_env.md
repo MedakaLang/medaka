@@ -1,5 +1,5 @@
 # META
-source_lines=4389
+source_lines=4321
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -137,79 +137,25 @@ import types.solver_contract.{GoalOrigin(..)}
 
 -- ── A-3.2b residual (#1512): the alias universe, sourced from stage K ──────
 --
--- THE RETIREMENT.  `CrossRun.universeAliasTable` was a cross-run accumulator
--- grown one module at a time by `appendDataUniverse`'s load/register/store
--- round trip.  It is GONE; this is its whole-graph replacement, and it is a
--- projection of K rather than a second copy of the same fact.
+-- A row is read at two conditions, the ordinal one through the one predicate
+-- (`declEnvVisibleAt`) and the own-row exclusion.  A reader's own aliases, public and
+-- private, reach the working table by `registerAllData`, so its row here would
+-- register each a second time.
 --
--- Three separately named conditions, and the split is the whole design.
--- They are NOT one fused `adPub && adOrd < cur` test — this file prohibits
--- open-coding the filter in four places (`grep -n 'open-cod'`), and
--- `declEnvRowVisible`'s own comment is *"Both arms go through the predicate;
--- neither open-codes `<=` or a `pub` test."*
+-- Publicity is not a condition.  The table is read by declaration identity
+-- (`tyTabKey`), so a row answers only an occurrence resolve stamped with that
+-- declaration, and which occurrences may name a private alias is resolve's question.
+-- A reader meets the identity of an alias it cannot name through the right-hand side
+-- of one it can (`type Pair = …`, `export type Pub = Pair`), and a test sibling names
+-- its subject's private aliases outright; either way the alias means its expansion.
 --
---   1. `declEnvVisibleTo cur ad.adOrd ad.adPub` — BOTH ratified conjuncts, the
---      ordinal one and the publicity one, applied through the ONE predicate.
---      This is a production reader of `declEnvVisibleAt`.  DERIVE the set of
---      readers; do not carry a count.
---   2. `ad.adOrd /= cur` — the OWN-ROW EXCLUSION.  This one is structural, not
---      TRANSITIONAL.  This clause used to justify itself by "A-3.6 deletes
---      `declEnvVisibleAt`'s body, at which point condition 1 reduces to the
---      publicity conjunct alone and this line is the only thing still keeping the
---      reader's own row out."  A-3.6 did NOT delete that body (it split the
---      predicate and flipped the instance axis only), so condition 1 still
---      carries the ordinal — but the conclusion is UNCHANGED and does not depend
---      on the premise: this condition is structural on its own terms.  It is not
---      an ordinal FILTER wearing an
---      ordinal's clothes: the retired accumulator held the public aliases of
---      every module whose arm had ALREADY FINISHED (`appendDataUniverse` is the
---      last statement of a module's arm), so a reader at ordinal k saw
---      0..k-1 and never itself, and its own aliases — public AND private —
---      arrive by a route this unit does not touch (`registerAllData … prog0`
---      conses them onto the front of the working `aliasTableRef`).  Dropping
---      this would double-register every public alias the reader declares.
---      Conditions 1 ∧ 2 are exactly the `<` the accumulator had (`<=` ∧ `/=`).
---      This used to add "under A-3.6 they reduce to `adPub && adOrd /= cur`,
---      which is the intended end state".  They do NOT: A-3.6 left the alias table
---      — a NAME-scoping table — on `declEnvVisibleAt`, deliberately, because
---      `DICT-SEMANTICS.md`'s I5 boundary clause says its price does not extend to
---      names.  That reduction is owed to whichever unit widens the name axis, if
---      one ever is; it is not scheduled.
---   3. RETIRED.  This was `not ad.adAttrib`, the attributed-alias drop applied
---      HERE at the read rather than in the population.  #1228/#1586's re-add
---      condition on `dataEnvAddDecl` fired: `registerData` gained its `DAttrib`
---      unwrap arm, so the guard had to go in the same diff.  The POPULATION still
---      records `adAttrib` and still holds attributed aliases — that neutrality is
---      what the `listLen aliasFixtureEnv.deAliases` doctest asserts — the read
---      simply no longer narrows on it.
+-- Cyclic aliases are kept: `rejectCyclicAliases` deletes them from the per-run table
+-- only, and each reading module finds the cycle again through its own call.
+-- `test/diff_compiler_check_cli_modules.sh` requires the report to name both the
+-- declaring module and the importer.
 --
--- THE CYCLIC-alias removal is preserved by doing nothing.
--- `rejectCyclicAliases` DELETES cyclic entries from the per-run
--- `aliasTableRef`, and that deletion never reached the accumulator either:
--- `appendDataUniverse` opens by RELOADING the working ref from the universe,
--- discarding the filtered value, before it registers and stores.  So the
--- cross-module alias source has always held cyclic entries and every module
--- re-detects them through its own `rejectCyclicAliases` call.  This function
--- reproduces that exactly — it filters on visibility only.  A future edit that
--- "helpfully" pre-drops cyclic aliases here would silence the second and later
--- modules' `T-RECURSIVE-ALIAS`, which is a loud → silent severity increase.
--- Pinned by the `1512-A32b/alias-cycle-importer` leg of
--- `test/diff_compiler_check_cli_modules.sh`, which requires the diagnostic to
--- name BOTH the declaring module and the importer.
--- Allocation shape, recorded because the perf gate cannot see it.  The line
--- this replaced in `loadDataUniverse` was a pointer copy (`setRef … .value`);
--- this MATERIALISES a filtered list, and it runs twice per module (the arm's
--- own reload and `appendDataUniverse`'s).  That is the allocation term
--- `declEnvRowVisible`'s "ZERO ALLOCATION … MEASURED perf contract" note forbids
--- for its sibling — and the module generator in `diff_compiler_perf_scaling.sh`
--- declares no type aliases at all, so the gate is BLIND to it (derive, don't
--- trust: `grep -n 'type ' test/diff_compiler_perf_scaling.sh`).
--- It is immaterial at this size and that was MEASURED, not assumed — but by PR
--- #1588's independent reviewer, not by me, so it is RELAYED: with 24 aliases,
--- 40 modules 864 → 824 ms and 80 modules 3489 → 3462 ms (interleaved, min of 3),
--- i.e. inside the noise.  The reason it stays immaterial is that `deAliases` is
--- SMALL — 11 type aliases in the whole tree today.  If a future graph makes
--- aliases numerous, the fix is a per-ordinal index, not a wider filter.
+-- This materialises a list per module where `declEnvRowVisible` allocates nothing.
+-- A graph with many aliases would want a per-ordinal index.
 export
 aliasUniverseAt : Int ->
   List (TabKey, AliasDecl) ->
@@ -220,22 +166,8 @@ aliasUniverseAt cur ((key, ad) :: rest)
     (key, (ad.adParams, ad.adRhs)) :: aliasUniverseAt cur rest
   | otherwise = aliasUniverseAt cur rest
 
--- The three conditions of the block above, in that order.  Split out so each is
--- separately readable and separately greppable.  This said "A-3.6 edits
--- condition 1's predicate and must leave conditions 2 and 3 standing".  A-3.6
--- (#1558) edited NONE of the three — the alias table is a NAME-scoping table and
--- the split ruling left the whole name axis alone.  All three conditions stand as
--- written; the split-out shape is what will make a future name-axis unit cheap, and
--- conditions 2 and 3 remain structural whatever happens to condition 1.
--- CONDITION 3 IS GONE — #1228/#1586's re-add condition FIRED.  `registerData` now
--- has a `DAttrib` unwrap arm, so an attributed alias expands where it is DECLARED;
--- keeping `not ad.adAttrib` here would have left it opaque in importers, i.e. the
--- exact mirror-widening `dataEnvAddDecl`'s note said this guard must not outlive.
--- `adAttrib` stays RECORDED (population neutrality is still asserted by the
--- `listLen aliasFixtureEnv.deAliases` doctest) but no longer filters.
 aliasVisibleTo : Int -> AliasDecl -> Bool
-aliasVisibleTo cur ad =
-  declEnvVisibleTo cur ad.adOrd ad.adPub && ad.adOrd /= cur
+aliasVisibleTo cur ad = declEnvVisibleAt cur ad.adOrd && ad.adOrd /= cur
 
 -- The current module's aliases arrive in front of its imported alias universe in
 -- `checkBodyImpl`.  `DataEnv.deAliases` is already reverse declaration order, so
@@ -4414,7 +4346,7 @@ methodRowSameNameView rows =
 (DFunDef false "aliasUniverseAt" (PWild (PList)) (EListLit))
 (DFunDef false "aliasUniverseAt" ((PVar "cur") (PCons (PTuple (PVar "key") (PVar "ad")) (PVar "rest"))) (EIf (EApp (EApp (EVar "aliasVisibleTo") (EVar "cur")) (EVar "ad")) (EBinOp "::" (ETuple (EVar "key") (ETuple (EFieldAccess (EVar "ad") "adParams") (EFieldAccess (EVar "ad") "adRhs"))) (EApp (EApp (EVar "aliasUniverseAt") (EVar "cur")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "aliasUniverseAt") (EVar "cur")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "aliasVisibleTo" (TyFun (TyCon "Int") (TyFun (TyCon "AliasDecl") (TyCon "Bool"))))
-(DFunDef false "aliasVisibleTo" ((PVar "cur") (PVar "ad")) (EBinOp "&&" (EApp (EApp (EApp (EVar "declEnvVisibleTo") (EVar "cur")) (EFieldAccess (EVar "ad") "adOrd")) (EFieldAccess (EVar "ad") "adPub")) (EBinOp "/=" (EFieldAccess (EVar "ad") "adOrd") (EVar "cur"))))
+(DFunDef false "aliasVisibleTo" ((PVar "cur") (PVar "ad")) (EBinOp "&&" (EApp (EApp (EVar "declEnvVisibleAt") (EVar "cur")) (EFieldAccess (EVar "ad") "adOrd")) (EBinOp "/=" (EFieldAccess (EVar "ad") "adOrd") (EVar "cur"))))
 (DTypeSig true "aliasOwnAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl"))) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty")))))))
 (DFunDef false "aliasOwnAt" (PWild (PList)) (EListLit))
 (DFunDef false "aliasOwnAt" ((PVar "cur") (PCons (PTuple (PVar "key") (PVar "ad")) (PVar "rest"))) (EIf (EBinOp "==" (EFieldAccess (EVar "ad") "adOrd") (EVar "cur")) (EBinOp "::" (ETuple (EVar "key") (ETuple (EFieldAccess (EVar "ad") "adParams") (EFieldAccess (EVar "ad") "adRhs"))) (EApp (EApp (EVar "aliasOwnAt") (EVar "cur")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "aliasOwnAt") (EVar "cur")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -5276,7 +5208,7 @@ methodRowSameNameView rows =
 (DFunDef false "aliasUniverseAt" (PWild (PList)) (EListLit))
 (DFunDef false "aliasUniverseAt" ((PVar "cur") (PCons (PTuple (PVar "key") (PVar "ad")) (PVar "rest"))) (EIf (EApp (EApp (EVar "aliasVisibleTo") (EVar "cur")) (EVar "ad")) (EBinOp "::" (ETuple (EVar "key") (ETuple (EFieldAccess (EVar "ad") "adParams") (EFieldAccess (EVar "ad") "adRhs"))) (EApp (EApp (EVar "aliasUniverseAt") (EVar "cur")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "aliasUniverseAt") (EVar "cur")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "aliasVisibleTo" (TyFun (TyCon "Int") (TyFun (TyCon "AliasDecl") (TyCon "Bool"))))
-(DFunDef false "aliasVisibleTo" ((PVar "cur") (PVar "ad")) (EBinOp "&&" (EApp (EApp (EApp (EVar "declEnvVisibleTo") (EVar "cur")) (EFieldAccess (EVar "ad") "adOrd")) (EFieldAccess (EVar "ad") "adPub")) (EBinOp "/=" (EFieldAccess (EVar "ad") "adOrd") (EVar "cur"))))
+(DFunDef false "aliasVisibleTo" ((PVar "cur") (PVar "ad")) (EBinOp "&&" (EApp (EApp (EVar "declEnvVisibleAt") (EVar "cur")) (EFieldAccess (EVar "ad") "adOrd")) (EBinOp "/=" (EFieldAccess (EVar "ad") "adOrd") (EVar "cur"))))
 (DTypeSig true "aliasOwnAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl"))) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty")))))))
 (DFunDef false "aliasOwnAt" (PWild (PList)) (EListLit))
 (DFunDef false "aliasOwnAt" ((PVar "cur") (PCons (PTuple (PVar "key") (PVar "ad")) (PVar "rest"))) (EIf (EBinOp "==" (EFieldAccess (EVar "ad") "adOrd") (EVar "cur")) (EBinOp "::" (ETuple (EVar "key") (ETuple (EFieldAccess (EVar "ad") "adParams") (EFieldAccess (EVar "ad") "adRhs"))) (EApp (EApp (EVar "aliasOwnAt") (EVar "cur")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "aliasOwnAt") (EVar "cur")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))

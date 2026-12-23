@@ -6,10 +6,11 @@ allDigitsFrom : Array Char -> Int -> Bool
 ambigReexportHelp : String -> String -> List String -> String
 ambigReexportMsg : String -> String -> List String -> String
 ambiguousAliasUseMsg : String -> Int -> List String -> String
+ambiguousAmongMsg : String -> List (List Ty) -> String
 ambiguousFieldDeclsMsg : String -> String -> List String -> List (String, RecordInfo) -> String
 ambiguousFieldExampleMsg : String -> List String -> String -> String
 ambiguousFieldMsg : String -> List String -> String
-ambiguousGoalMsg : String -> List String -> String
+ambiguousGoalMsg : String -> List String -> String -> String
 ambiguousImplMsg : String -> String
 ambiguousOverlapMsg : String -> List Mono -> List KeyEntry -> String
 ambiguousShadowHelp : String
@@ -42,7 +43,7 @@ binderDomainTypeMsg : String -> String -> String
 binderNoDomainMsg : String -> String
 binderNonExhaustiveMsg : Option TabKey -> String -> (String, String)
 binderTypeMsg : String -> String -> String
-boundaryAmbiguityMsg : String -> List Mono -> List Int -> String
+boundaryAmbiguityMsg : String -> List Mono -> List Int -> List (List Ty) -> String
 boxedLitPatHelp : String -> String
 boxedLitPatMsg : String -> String -> String
 builtinHeadIs : String -> Mono -> Bool
@@ -107,8 +108,9 @@ firstMid : List String -> String
 givenQualifiersDifferMsg : String -> List Mono -> List Mono -> String
 groundedSigVarMsg : String -> String -> Mono -> String
 headL : List String -> String
+headLabel : String -> List Ty -> String
 helpText : String -> Option String
-helpedKey : String -> String -> String
+helpedKey : String -> Option String -> String
 i64RangeText : String
 idConflictHelp : (String, TyConOrigin, TyConOrigin) -> String
 ifaceParamAuthorityKindMsg : String -> String -> String
@@ -142,6 +144,7 @@ lambdaWhereValueMsg : Option (List String) -> Int -> String -> String
 letRecNonFunctionMsg : String -> String
 locGoalKey : Option Loc -> String
 locKey : Option Loc -> String
+locWithin : Loc -> Loc -> Bool
 localCyclicValueMsg : String -> List String -> String
 mainContextMsg : Ty -> String
 methodBodyLaunderMsg : MethodBodyKind -> String -> String -> List Atom -> String
@@ -183,6 +186,7 @@ patternDomainMsg : String -> String -> String
 patternIndexMsg : Authority -> String
 phantomExportMsg : String -> String -> String -> String
 pinsTyvarMsg : String -> Ty -> List String -> String
+ppHeadArg : Ty -> String
 prependConflict : Option String -> List TcDiag -> List TcDiag
 prependDiagOpt : DiagCode -> Int -> Option String -> Option String -> List TcDiag -> List TcDiag
 prependIncomparable : Option String -> List TcDiag -> List TcDiag
@@ -242,10 +246,11 @@ undeclaredImplPrerequisiteMsg : String -> String -> String -> String
 unknownCtorMsg : String -> String
 unknownFieldMsg : String -> String -> String
 unknownRecordMsg : String -> String
-unreachableAltWarning : Int -> String
+unreachableAltWarning : DeadAlt -> String
 unreachableArmWarning : String
 updateMultiCtorMsg : String -> String -> String -> List String -> List String -> String
 varNameForId : List (String, Ty, List (String, Mono)) -> String -> Int -> String
+whichImpl : String -> List (List Ty) -> String
 wideAnnotateHelp : String -> Bool -> String
 withQualifiedHead : String -> Mono -> Mono
 writtenDiag : TcDiag -> TcDiag

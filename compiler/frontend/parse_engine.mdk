@@ -170,6 +170,10 @@ peek3P : ParserE e Token
 peek3P = ParserE (ctx pos => POk (peekTok ctx.pcTokens (pos + 2)) pos)
 
 export
+peek4P : ParserE e Token
+peek4P = ParserE (ctx pos => POk (peekTok ctx.pcTokens (pos + 3)) pos)
+
+export
 advance : ParserE e Token
 advance = ParserE (ctx pos => match peekTok ctx.pcTokens pos
   TEof => PErr (FailProblem UnexpectedEnd) pos

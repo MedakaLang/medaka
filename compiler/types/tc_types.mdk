@@ -510,39 +510,14 @@ public export data DataTypeDecl = DataTypeDecl {
   dtVariants : List Variant,
 }
 
--- A-3.2b residual (#1512): `adOrd`/`adPub` are the two INPUTS `declEnvVisibleTo`
--- takes, carried on the row rather than re-derived at the read.  They are here —
--- and not on `DataTypeDecl` — because THIS is the row that has a production
--- reader: `aliasUniverseAt` is the whole-graph replacement for the retired
--- `CrossRun.universeAliasTable`, and it must answer "which aliases can a reader
--- at ordinal k see" without walking every module's decls again.
---
--- they are the predicate's arguments, not a second copy of its body.  Both
--- are consumed by `aliasUniverseAt` through `declEnvVisibleTo` itself; nothing
--- here open-codes `<=` or a `pub` test, which `compiler/types/typecheck.mdk` prohibits in four places
--- (`grep -n 'open-cod' compiler/types/typecheck.mdk`) — see `declEnvRowVisible`,
--- whose own comment is *"Both arms go through the predicate; neither open-codes
--- `<=` or a `pub` test."*
---
--- `adPub` is a call, not a copied field.  It is `publicDataDecl` applied to
--- the alias's own `Decl` — the SAME predicate `demPubDecls`
--- (`publicDataDecls decls`) routes through, and deliberately not a verbatim
--- `tyAliasPub` read.  `declEnvModule`'s note says a second construction site
--- *"is exactly how the two would come to disagree"*; storing the field would
--- make `deAliases` the one publicity decision in `DeclEnvs` that a future edit
--- to `publicDataDecl`'s `DTypeAlias` arm silently leaves behind.
---
--- `adAttrib` records that this alias was reached THROUGH a `DAttrib` wrapper.
--- It is POPULATION-NEUTRAL on purpose — see `aliasUniverseAt`, which applies it
--- at the READ, and the note on `dataEnvAddDecl`.
+-- One alias of the graph with the ordinal of the module declaring it, the input of
+-- `declEnvVisibleAt` (`aliasUniverseAt`).
 public export data AliasDecl = AliasDecl {
   adKey : TabKey,
   adName : String,  -- identity key, `tyTabKey o adName` — same family as the retired `universeAliasTable`
   adParams : List String,
   adRhs : Ty,
   adOrd : Int,
-  adPub : Bool,
-  adAttrib : Bool,
 }
 
 -- `deFieldOwnerIdents` is the identity-keyed field-owner table: the bare-String-keyed
@@ -2298,6 +2273,8 @@ public export data ModuleCells = ModuleCells {
   fieldOwnerReachRef : Ref (OrdMap Unit),  -- #1597: the module ids THIS module can reach through DUse — see declEnvSeedDataUniverse
   typeErrors : Windowed TcDiag,  -- issue 1146: the diagnostic OUTPUT channel, on the Windowed discipline
   typeErrorMsgSetRef : Ref (OrdMap Unit),  -- #2068: membership INDEX over typeErrors' rendered messages and message-at-site keys — see recordTypeError
+  typeErrorSitesRef : Ref (OrdMap (List (Option Loc))),  -- the spans each message was reported at, by message and help (`helpedKey`) — see recordTypeError
+  doStatementsRef : Ref (List (Loc, Loc)),  -- each `do` statement's span with its block's (`DoCtx.doLoc`): the statements pose one goal between them — see sharesExpr
   ambiguitySitesRef : Ref (OrdMap Bool),  -- the spans holding a `T-AMBIGUOUS-INSTANCE`, each with whether its message names the goal (`pushAmbiguityAt`)
   ambiguityVarsRef : Ref (Map Int Unit),  -- the boundary-owned variables a boundary has reported a `T-AMBIGUOUS-INSTANCE` on (`pushBoundaryAmbiguity`)
   errorsDetected : Ref Int,  -- issue 1146: the CONTROL signal split out of it — see recordTypeError / erredDuring
@@ -2505,6 +2482,7 @@ public export data DoCtx = DoCtx {
   doLoc : Loc,
   doDeferred : Bool,
   doReported : Ref Bool,
+  doUnitReported : Ref Bool,  -- whether a `Unit` statement of the block was reported
 }
 
 -- The state of one top-level binding group, minted by `processSCC` and carried
