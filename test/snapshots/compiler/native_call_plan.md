@@ -1,5 +1,5 @@
 # META
-source_lines=533
+source_lines=539
 stages=DESUGAR,MARK
 # SOURCE
 import backend.extern_catalog.{
@@ -317,33 +317,39 @@ launchArguments = [
 ]
 
 -- Socket and stdio leaves the LLVM emitter calls and the VM does not bind.  Every
--- argument is one tagged or boxed word and every result a boxed `Result`.
+-- argument is one tagged or boxed word and every result a boxed `Result`; the
+-- calls that name a host take its grant last.
 emitterCallSpecs : List NativeCallSpec
 emitterCallSpecs =
   flatMap
-    ((arity, names) =>
-      map (name => nativeSpec name (replicate arity PassWord) ReturnWord) names)
-    [
-      (
-        1,
-        [
-          "stdioOpenRaw", "stdioReleaseRaw", "netResolve", "netListenPort",
-          "netTcpAccept", "netClose", "netCloseListener", "netConnectCheck",
-          "netTryAccept"
-        ],
-      ),
-      (
-        2,
-        [
-          "stdioTryReadRaw", "stdioFdRaw", "netTcpConnect", "netTcpListen",
-          "netSend", "netRecv", "netShutdown", "netSetTimeout",
-          "netSetNonblock", "netSetNonblockListener", "netConnectStart",
-          "netTryRecv", "netTryRecvBytes", "netTrySend"
-        ],
-      ),
-      (3, ["netSendFrom", "netTrySendFrom"]),
-      (4, ["stdioTryWriteRaw", "netSendBytesFrom", "netTrySendBytesFrom"]),
-    ]
+      ((arity, names) =>
+        map
+          (name => nativeSpec name (replicate arity PassWord) ReturnWord)
+          names)
+      [
+        (
+          1,
+          [
+            "stdioOpenRaw", "stdioReleaseRaw", "netListenPort", "netTcpAccept",
+            "netClose", "netCloseListener", "netConnectCheck", "netTryAccept"
+          ],
+        ),
+        (
+          2,
+          [
+            "stdioTryReadRaw", "stdioFdRaw", "netSend", "netRecv",
+            "netShutdown", "netSetTimeout", "netSetNonblock",
+            "netSetNonblockListener", "netTryRecv", "netTryRecvBytes",
+            "netTrySend"
+          ],
+        ),
+        (3, ["netSendFrom", "netTrySendFrom"]),
+        (4, ["stdioTryWriteRaw", "netSendBytesFrom", "netTrySendBytesFrom"]),
+      ]
+    ++ (nativeSpec "netResolve" [PassWord, StringList] ReturnWord
+      :: map
+        (name => nativeSpec name [PassWord, PassWord, StringList] ReturnWord)
+        ["netTcpConnect", "netTcpListen", "netConnectStart"])
 
 emitterLeaves : List String
 emitterLeaves = map (spec => (spec : NativeCallSpec).key) emitterCallSpecs
@@ -568,7 +574,7 @@ emitterCall key = map (M.get key) emitterIndex
 (DTypeSig false "launchArguments" (TyApp (TyCon "List") (TyCon "NativeArgument")))
 (DFunDef false "launchArguments" () (EListLit (EVar "PassWord") (EVar "StringList") (EVar "PassWord") (EVar "PassWord") (EVar "PassWord") (EVar "PassWord") (EVar "PassWord") (EVar "PassWord") (EVar "StringList")))
 (DTypeSig false "emitterCallSpecs" (TyApp (TyCon "List") (TyCon "NativeCallSpec")))
-(DFunDef false "emitterCallSpecs" () (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "arity") (PVar "names"))) (EApp (EApp (EVar "map") (ELam ((PVar "name")) (EApp (EApp (EApp (EVar "nativeSpec") (EVar "name")) (EApp (EApp (EVar "replicate") (EVar "arity")) (EVar "PassWord"))) (EVar "ReturnWord")))) (EVar "names")))) (EListLit (ETuple (ELit (LInt 1)) (EListLit (ELit (LString "stdioOpenRaw")) (ELit (LString "stdioReleaseRaw")) (ELit (LString "netResolve")) (ELit (LString "netListenPort")) (ELit (LString "netTcpAccept")) (ELit (LString "netClose")) (ELit (LString "netCloseListener")) (ELit (LString "netConnectCheck")) (ELit (LString "netTryAccept")))) (ETuple (ELit (LInt 2)) (EListLit (ELit (LString "stdioTryReadRaw")) (ELit (LString "stdioFdRaw")) (ELit (LString "netTcpConnect")) (ELit (LString "netTcpListen")) (ELit (LString "netSend")) (ELit (LString "netRecv")) (ELit (LString "netShutdown")) (ELit (LString "netSetTimeout")) (ELit (LString "netSetNonblock")) (ELit (LString "netSetNonblockListener")) (ELit (LString "netConnectStart")) (ELit (LString "netTryRecv")) (ELit (LString "netTryRecvBytes")) (ELit (LString "netTrySend")))) (ETuple (ELit (LInt 3)) (EListLit (ELit (LString "netSendFrom")) (ELit (LString "netTrySendFrom")))) (ETuple (ELit (LInt 4)) (EListLit (ELit (LString "stdioTryWriteRaw")) (ELit (LString "netSendBytesFrom")) (ELit (LString "netTrySendBytesFrom")))))))
+(DFunDef false "emitterCallSpecs" () (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "arity") (PVar "names"))) (EApp (EApp (EVar "map") (ELam ((PVar "name")) (EApp (EApp (EApp (EVar "nativeSpec") (EVar "name")) (EApp (EApp (EVar "replicate") (EVar "arity")) (EVar "PassWord"))) (EVar "ReturnWord")))) (EVar "names")))) (EListLit (ETuple (ELit (LInt 1)) (EListLit (ELit (LString "stdioOpenRaw")) (ELit (LString "stdioReleaseRaw")) (ELit (LString "netListenPort")) (ELit (LString "netTcpAccept")) (ELit (LString "netClose")) (ELit (LString "netCloseListener")) (ELit (LString "netConnectCheck")) (ELit (LString "netTryAccept")))) (ETuple (ELit (LInt 2)) (EListLit (ELit (LString "stdioTryReadRaw")) (ELit (LString "stdioFdRaw")) (ELit (LString "netSend")) (ELit (LString "netRecv")) (ELit (LString "netShutdown")) (ELit (LString "netSetTimeout")) (ELit (LString "netSetNonblock")) (ELit (LString "netSetNonblockListener")) (ELit (LString "netTryRecv")) (ELit (LString "netTryRecvBytes")) (ELit (LString "netTrySend")))) (ETuple (ELit (LInt 3)) (EListLit (ELit (LString "netSendFrom")) (ELit (LString "netTrySendFrom")))) (ETuple (ELit (LInt 4)) (EListLit (ELit (LString "stdioTryWriteRaw")) (ELit (LString "netSendBytesFrom")) (ELit (LString "netTrySendBytesFrom")))))) (EBinOp "::" (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "netResolve"))) (EListLit (EVar "PassWord") (EVar "StringList"))) (EVar "ReturnWord")) (EApp (EApp (EVar "map") (ELam ((PVar "name")) (EApp (EApp (EApp (EVar "nativeSpec") (EVar "name")) (EListLit (EVar "PassWord") (EVar "PassWord") (EVar "StringList"))) (EVar "ReturnWord")))) (EListLit (ELit (LString "netTcpConnect")) (ELit (LString "netTcpListen")) (ELit (LString "netConnectStart")))))))
 (DTypeSig false "emitterLeaves" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "emitterLeaves" () (EApp (EApp (EVar "map") (ELam ((PVar "spec")) (EFieldAccess (EAnnot (EVar "spec") (TyCon "NativeCallSpec")) "key"))) (EVar "emitterCallSpecs")))
 (DTypeSig false "hostLeaves" (TyApp (TyCon "List") (TyCon "String")))
@@ -652,7 +658,7 @@ emitterCall key = map (M.get key) emitterIndex
 (DTypeSig false "launchArguments" (TyApp (TyCon "List") (TyCon "NativeArgument")))
 (DFunDef false "launchArguments" () (EListLit (EVar "PassWord") (EVar "StringList") (EVar "PassWord") (EVar "PassWord") (EVar "PassWord") (EVar "PassWord") (EVar "PassWord") (EVar "PassWord") (EVar "StringList")))
 (DTypeSig false "emitterCallSpecs" (TyApp (TyCon "List") (TyCon "NativeCallSpec")))
-(DFunDef false "emitterCallSpecs" () (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "arity") (PVar "names"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (EApp (EApp (EApp (EVar "nativeSpec") (EVar "name")) (EApp (EApp (EVar "replicate") (EVar "arity")) (EVar "PassWord"))) (EVar "ReturnWord")))) (EVar "names")))) (EListLit (ETuple (ELit (LInt 1)) (EListLit (ELit (LString "stdioOpenRaw")) (ELit (LString "stdioReleaseRaw")) (ELit (LString "netResolve")) (ELit (LString "netListenPort")) (ELit (LString "netTcpAccept")) (ELit (LString "netClose")) (ELit (LString "netCloseListener")) (ELit (LString "netConnectCheck")) (ELit (LString "netTryAccept")))) (ETuple (ELit (LInt 2)) (EListLit (ELit (LString "stdioTryReadRaw")) (ELit (LString "stdioFdRaw")) (ELit (LString "netTcpConnect")) (ELit (LString "netTcpListen")) (ELit (LString "netSend")) (ELit (LString "netRecv")) (ELit (LString "netShutdown")) (ELit (LString "netSetTimeout")) (ELit (LString "netSetNonblock")) (ELit (LString "netSetNonblockListener")) (ELit (LString "netConnectStart")) (ELit (LString "netTryRecv")) (ELit (LString "netTryRecvBytes")) (ELit (LString "netTrySend")))) (ETuple (ELit (LInt 3)) (EListLit (ELit (LString "netSendFrom")) (ELit (LString "netTrySendFrom")))) (ETuple (ELit (LInt 4)) (EListLit (ELit (LString "stdioTryWriteRaw")) (ELit (LString "netSendBytesFrom")) (ELit (LString "netTrySendBytesFrom")))))))
+(DFunDef false "emitterCallSpecs" () (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "arity") (PVar "names"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (EApp (EApp (EApp (EVar "nativeSpec") (EVar "name")) (EApp (EApp (EVar "replicate") (EVar "arity")) (EVar "PassWord"))) (EVar "ReturnWord")))) (EVar "names")))) (EListLit (ETuple (ELit (LInt 1)) (EListLit (ELit (LString "stdioOpenRaw")) (ELit (LString "stdioReleaseRaw")) (ELit (LString "netListenPort")) (ELit (LString "netTcpAccept")) (ELit (LString "netClose")) (ELit (LString "netCloseListener")) (ELit (LString "netConnectCheck")) (ELit (LString "netTryAccept")))) (ETuple (ELit (LInt 2)) (EListLit (ELit (LString "stdioTryReadRaw")) (ELit (LString "stdioFdRaw")) (ELit (LString "netSend")) (ELit (LString "netRecv")) (ELit (LString "netShutdown")) (ELit (LString "netSetTimeout")) (ELit (LString "netSetNonblock")) (ELit (LString "netSetNonblockListener")) (ELit (LString "netTryRecv")) (ELit (LString "netTryRecvBytes")) (ELit (LString "netTrySend")))) (ETuple (ELit (LInt 3)) (EListLit (ELit (LString "netSendFrom")) (ELit (LString "netTrySendFrom")))) (ETuple (ELit (LInt 4)) (EListLit (ELit (LString "stdioTryWriteRaw")) (ELit (LString "netSendBytesFrom")) (ELit (LString "netTrySendBytesFrom")))))) (EBinOp "::" (EApp (EApp (EApp (EVar "nativeSpec") (ELit (LString "netResolve"))) (EListLit (EVar "PassWord") (EVar "StringList"))) (EVar "ReturnWord")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (EApp (EApp (EApp (EVar "nativeSpec") (EVar "name")) (EListLit (EVar "PassWord") (EVar "PassWord") (EVar "StringList"))) (EVar "ReturnWord")))) (EListLit (ELit (LString "netTcpConnect")) (ELit (LString "netTcpListen")) (ELit (LString "netConnectStart")))))))
 (DTypeSig false "emitterLeaves" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "emitterLeaves" () (EApp (EApp (EMethodRef "map") (ELam ((PVar "spec")) (EFieldAccess (EAnnot (EVar "spec") (TyCon "NativeCallSpec")) "key"))) (EVar "emitterCallSpecs")))
 (DTypeSig false "hostLeaves" (TyApp (TyCon "List") (TyCon "String")))

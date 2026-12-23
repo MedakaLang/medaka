@@ -34,8 +34,9 @@
    elements named when the program started. The paths are resolved when the run
    has ended, so one that went through a link the program itself replaced or
    removed is judged as the run left it. A program (`Exec`) and a host (`Net`)
-   are compared as text. That is all a `Net` bound promises; the file an `Exec`
-   bound admits is tested by `test/exec_bound_test.mdk`.
+   are compared as text. The file an `Exec` bound admits is tested by
+   `test/exec_bound_test.mdk`, and the host a `Net` bound does by
+   `test/net_bound_test.mdk`.
 
    The programs are those of test/containment_fixtures/ and, in the sweep, the
    ones other tests keep. The sweep takes a fixed sample of them; the whole of

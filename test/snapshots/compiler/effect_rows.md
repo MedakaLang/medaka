@@ -65,7 +65,7 @@ atomAuth (Atom _ a) = a
 -- name that says "file bound" means a bound on any of them.
 export
 runtimeBoundLabels : List String
-runtimeBoundLabels = ["FileRead", "FileWrite", "Exec"]
+runtimeBoundLabels = ["FileRead", "FileWrite", "Exec", "Net"]
 
 -- The file bounds the atoms of [row] name, as (label, elements): what a run
 -- of the row is held to when nothing is left to instantiate its tail.  The
@@ -542,7 +542,7 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DTypeSig true "atomAuth" (TyFun (TyCon "Atom") (TyCon "Authority")))
 (DFunDef false "atomAuth" ((PCon "Atom" PWild (PVar "a"))) (EVar "a"))
 (DTypeSig true "runtimeBoundLabels" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "runtimeBoundLabels" () (EListLit (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "Exec"))))
+(DFunDef false "runtimeBoundLabels" () (EListLit (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "Exec")) (ELit (LString "Net"))))
 (DTypeSig true "rowFileBounds" (TyFun (TyCon "EffRow") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "rowFileBounds" ((PVar "row")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "atom")) (EIf (EApp (EVar "narrowFileAtom") (EVar "atom")) (EListLit (ETuple (EApp (EVar "atomLabel") (EVar "atom")) (EMatch (EApp (EVar "authGrantShape") (EApp (EVar "atomAuth") (EVar "atom"))) (arm (PCon "GrantParts" (PAs "elems" (PCons PWild PWild)) PWild) () (EVar "elems")) (arm PWild () (EListLit (ELit (LString ""))))))) (EListLit)))) (EApp (EVar "fst") (EApp (EVar "rowFlat") (EVar "row")))))
 (DTypeSig true "narrowFileAtom" (TyFun (TyCon "Atom") (TyCon "Bool")))
@@ -710,7 +710,7 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DTypeSig true "atomAuth" (TyFun (TyCon "Atom") (TyCon "Authority")))
 (DFunDef false "atomAuth" ((PCon "Atom" PWild (PVar "a"))) (EVar "a"))
 (DTypeSig true "runtimeBoundLabels" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "runtimeBoundLabels" () (EListLit (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "Exec"))))
+(DFunDef false "runtimeBoundLabels" () (EListLit (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "Exec")) (ELit (LString "Net"))))
 (DTypeSig true "rowFileBounds" (TyFun (TyCon "EffRow") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "rowFileBounds" ((PVar "row")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "atom")) (EIf (EApp (EVar "narrowFileAtom") (EVar "atom")) (EListLit (ETuple (EApp (EVar "atomLabel") (EVar "atom")) (EMatch (EApp (EVar "authGrantShape") (EApp (EVar "atomAuth") (EVar "atom"))) (arm (PCon "GrantParts" (PAs "elems" (PCons PWild PWild)) PWild) () (EVar "elems")) (arm PWild () (EListLit (ELit (LString ""))))))) (EListLit)))) (EApp (EVar "fst") (EApp (EVar "rowFlat") (EVar "row")))))
 (DTypeSig true "narrowFileAtom" (TyFun (TyCon "Atom") (TyCon "Bool")))

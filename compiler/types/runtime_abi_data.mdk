@@ -918,7 +918,7 @@ runtimeAbiRows = [
     "netResolve",
     CallableShape {
       writtenValueArity = 1,
-      loweredCoreArity = 1,
+      loweredCoreArity = 2,
       parameterHeads = ["String"],
       resultHead = "Result",
       canonicalSignature =
@@ -929,7 +929,7 @@ runtimeAbiRows = [
     "netTcpConnect",
     CallableShape {
       writtenValueArity = 2,
-      loweredCoreArity = 2,
+      loweredCoreArity = 3,
       parameterHeads = ["String", "Int"],
       resultHead = "Result",
       canonicalSignature =
@@ -940,7 +940,7 @@ runtimeAbiRows = [
     "netTcpListen",
     CallableShape {
       writtenValueArity = 2,
-      loweredCoreArity = 2,
+      loweredCoreArity = 3,
       parameterHeads = ["String", "Int"],
       resultHead = "Result",
       canonicalSignature =
@@ -1138,7 +1138,7 @@ runtimeAbiRows = [
     "netConnectStart",
     CallableShape {
       writtenValueArity = 2,
-      loweredCoreArity = 2,
+      loweredCoreArity = 3,
       parameterHeads = ["String", "Int"],
       resultHead = "Result",
       canonicalSignature =
@@ -1255,7 +1255,7 @@ runtimeAbiRows = [
     "fetchText",
     CallableShape {
       writtenValueArity = 1,
-      loweredCoreArity = 1,
+      loweredCoreArity = 2,
       parameterHeads = ["String"],
       resultHead = "Result",
       canonicalSignature = "v1:(url : String) -> <Net url> Result String String",

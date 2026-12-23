@@ -240,8 +240,8 @@ policyEntries policy atom = match policyKey policy atom
     optionOr [] (map (written atom.domainTop) (lookupAssoc key policy.grants))
   None => []
 
--- The file and program bounds [policy] grants, as (label, elements): what a run held to it
--- may reach, as real paths.  A label granted whole, or not at all, has none:
+-- The bounds [policy] grants at the labels the runtime holds calls to, as
+-- (label, elements): what a run held to it may reach.  A label granted whole, or not at all, has none:
 -- the first needs no bound and a program that performs the second does not
 -- start.
 export

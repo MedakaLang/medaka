@@ -1,0 +1,56 @@
+{- | A `Net` bound holds while the program runs (EFFECTS-SEMANTICS section
+   2.3): a refused host is not looked up and nothing is sent.
+
+   The program of `test/net_bound_fixtures/` connects to its own loopback
+   listener and counts what reaches it. The checker already refuses a program
+   that names a host outside its bound, so the grants and bounds no program can
+   reach the runtime with are in `test/vm/net_bound_test.c`.
+
+   Runs under `medaka test --native`: it spawns `medaka` and what it builds. -}
+
+import string.{unlines}
+import test.{expectEqual, fail}
+import test_process.{
+  boundedVerbSeconds, expectSpawnFails, medakaBin, underRoot, withScratchDir
+}
+
+fixture : String -> <Env "MEDAKA_ROOT"> String
+fixture name = underRoot "test/net_bound_fixtures/\{name}.mdk"
+
+-- What [command] printed, as (exit code, stdout); stderr is given when it fails.
+ran : Int -> String -> List String -> <Exec> Result String (Int, String)
+ran seconds command args = match boundedVerbSeconds seconds command args
+  Err e => Err e
+  Ok (0, out, _) => Ok (0, out)
+  Ok (code, out, err) => Ok (code, out ++ err)
+
+refusal : String
+refusal = "localhost. is outside the granted authority [\"localhost.*\"]"
+
+test "a connection is made only to a host the call and the bounds admit" = withScratchDir
+  (dir =>
+    let bin = "\{dir}/program"
+    match ran 600 (medakaBin ()) ["build", fixture "bounds", "-o", bin]
+      Ok (0, _) => expectEqual (Ok (0, bounds)) (ran 60 bin [])
+      Ok (_, out) => fail out
+      Err e => fail e)
+
+bounds : String
+bounds = unlines [
+  "exact: connected; 1",
+  "prefix: connected; 1",
+  "upper case: connected; 1",
+  "final dot: connected; 1",
+  "below a dot: NotCapable: \{refusal}; 0",
+  "below a dot, async: NotCapable: \{refusal}; 0",
+  "exact, async: connected; 1",
+  "resolve: ENOTCAPABLE: \{refusal}; 0",
+  "listen: NotCapable; 0",
+  "Ok [|72, 105|]",
+]
+
+test "the checker compares two hosts as text" =
+  expectSpawnFails
+    (medakaBin ())
+    ["check", fixture "reject_other_case"]
+    "performs <Net \"LOCALHOST\"> where only <Net \"localhost\", Stdout> is allowed"

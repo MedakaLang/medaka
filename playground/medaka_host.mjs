@@ -69,8 +69,8 @@ export const SLICES = {
       'fsync', 'isSymlink', 'setFileMode', 'makeTempDir', 'readLink', 'createSymlink', 'setModifiedTime',
     ],
   },
-  // A declared file bound's frame (EFFECTS-SEMANTICS §7) is bookkeeping, not a
-  // capability: a bounded body that performs no file operation runs anywhere.
+  // A declared bound's frame, of a file label or of `Net` (EFFECTS-SEMANTICS §7), is
+  // bookkeeping, not a capability: a bounded body that performs nothing runs anywhere.
   filebound: { needs: [], keys: ['mdk_file_bound_enter', 'mdk_file_bound_exit', ...GRANT_KEYS] },
   env: {
     needs: ['Env'],
@@ -90,7 +90,7 @@ export const SLICES = {
   // installed only through `host.importsFor(promising)`.
   net: {
     needs: ['Net'],
-    keys: ['mdk_fetch_text', ...PATH_KEYS, ...RESULT_KEYS],
+    keys: ['mdk_fetch_text', ...PATH_KEYS, ...RESULT_KEYS, ...GRANT_KEYS],
     externs: ['fetchText'],
   },
   stdin: {
@@ -806,7 +806,7 @@ const resolveGrant = (vfs, grant, entry) => grant.map((g) => resolveElement(vfs,
 function confineForms(vfs, path, grant, forms, entry) {
   const canon = canonPath(vfs, byteString(enc(path)), entry);
   if (canon !== null && forms.some((f) => formAdmits(f, canon, entry))) return null;
-  const quoted = grant.map((g) => `"${g}"`).join(', ');
+  const quoted = quotedElements(grant);
   return canon === null
     ? `${path} cannot be resolved to a real path, so the granted authority [${quoted}] cannot admit it`
     : `${path} is outside the granted authority [${quoted}]`;
@@ -840,6 +840,19 @@ const compareBytes = (a, b) => {
   for (let i = 0; i < a.length && i < b.length; i++) if (a[i] !== b[i]) return a[i] - b[i];
   return a.length - b.length;
 };
+
+// The kind of a `Net` bound (`enum mdk_bound_kind`, runtime/medaka_runtime.h).  This
+// host is given no `Exec` bound: the guest can start no program.
+const NET_BOUND = 3;
+
+const quotedElements = (grant) => grant.map((g) => `"${g}"`).join(', ');
+
+// Whether a `Net` grant leaves nothing out (`[]` = the whole domain).
+const wholeGrant = (grant) => grant !== null && (grant.length === 0 || grant.includes('*'));
+
+// Whether a `Net` grant admits `url`, compared as text: neither is normalized.
+const urlWithin = (url, grant) => wholeGrant(grant) || grant.some((g) => g !== '' && !g.includes('\0')
+  && (g.endsWith('*') ? url.startsWith(g.slice(0, -1)) : url === g));
 
 // A missing grant (null) equals no grant, not even another missing one.
 const sameGrant = (a, b) => a !== null && b !== null && a.length === b.length && a.every((g, i) => g === b[i]);
@@ -894,11 +907,11 @@ export function createHost(profile, opts = {}) {
     pathBuf: [], resultBuf: new Uint8Array(0), writeBuf: [],
     floatFmtBuf: new Uint8Array(0), floatFixedBuf: new Uint8Array(0), floatSigBuf: new Uint8Array(0), strToFloatOk: 0,
     argBytes: null, waitCell: null,
-    // The grant the guest pushed for the next file operation (null: none pushed, or
+    // The grant the guest pushed for the next operation that takes one (null: none pushed, or
     // already taken), the element it is pushing, the grant that ended with a -2 push
     // (a two-path operation's first), the stat the last mdk_stat_file took, and the
-    // declared bounds entered: { write, grant, active, fixed }, innermost last; `fixed`
-    // holds the forms the elements resolved to at entry.
+    // declared bounds entered: { kind, grant, active, fixed }, innermost last; `fixed`
+    // holds the forms the elements of a file bound resolved to at entry.
     grant: null, grantElem: [], grantFirst: null, stat: null, bounds: [],
   };
   host.reset = () => {
@@ -953,7 +966,7 @@ export function createHost(profile, opts = {}) {
     let refused = confineUnder(grant, path, entry);
     for (let i = host.bounds.length - 1; refused === null && i >= 0; i--) {
       const b = host.bounds[i];
-      if (b.active && b.write === write) {
+      if (b.active && b.kind === write) {
         refused = b.grant === null
           ? confineUnder(null, path, entry)
           : confineForms(host.vfs, path, b.grant, b.fixed, entry);
@@ -961,6 +974,19 @@ export function createHost(profile, opts = {}) {
     }
     return refused;
   };
+  // The refusal text for `url` under `grant` and each active `Net` bound, innermost
+  // first, or null.
+  const urlRefusal = (grant, url) => {
+    const held = host.bounds.filter((b) => b.active && b.kind === NET_BOUND).map((b) => b.grant);
+    for (const g of [grant, ...held.reverse()]) {
+      if (g === null) return `${url} is outside the granted authority: no grant was given`;
+      if (!urlWithin(url, g)) return `${url} is outside the granted authority [${quotedElements(g)}]`;
+    }
+    return null;
+  };
+  // Whether the grant or an active `Net` bound leaves some URL out.
+  const urlsBounded = (grant) => !wholeGrant(grant)
+    || host.bounds.some((b) => b.active && b.kind === NET_BOUND && !wholeGrant(b.grant));
   const refusal = (path, entry, write) => refusalUnder(takeGrant(), path, entry, write);
   // A path holding a NUL is refused before any grant is judged or the file system is
   // touched, as native does (native's system calls stop at the NUL, so the grant and the
@@ -1060,15 +1086,15 @@ export function createHost(profile, opts = {}) {
     // A declared bound (mdk_with_file_bound): `keep` 1 always records a frame, which
     // exit pops; `keep` 0 (a tail position) records one only when it restricts, and
     // the guest calls exit only when this returns 1.  The whole domain, or an equal
-    // bound of the same mode already active, adds no restriction.  A bound entered
-    // with no grant pushed records one that refuses every path of its mode.
-    mdk_file_bound_enter: (write, keep) => {
+    // bound of the same kind already active, adds no restriction.  A bound entered
+    // with no grant pushed records one that refuses every call of its kind.
+    mdk_file_bound_enter: (kind, keep) => {
       const grant = takeGrant();
       const active = grant === null || (grant.length > 0
-        && !host.bounds.some((b) => b.active && b.write === write && sameGrant(b.grant, grant)));
+        && !host.bounds.some((b) => b.active && b.kind === kind && sameGrant(b.grant, grant)));
       if (active || keep) {
-        const fixed = active && grant !== null ? enteredForms(grant) : [];
-        host.bounds.push({ write, grant, active, fixed });
+        const fixed = active && grant !== null && kind !== NET_BOUND ? enteredForms(grant) : [];
+        host.bounds.push({ kind, grant, active, fixed });
       }
       return active ? 1 : 0;
     },
@@ -1367,8 +1393,15 @@ export function createHost(profile, opts = {}) {
     // http and https URLs are fetched: other schemes (file: on Bun and Deno reads local
     // files) fail before `fetch` is called.  The url is taken before the first await,
     // so the channel is free again while the guest is suspended.
+    // Under a grant or bound that leaves some URL out, a redirect is not followed: its
+    // target is a URL nothing judged.  The mode is `manual` because Cloudflare's
+    // runtime takes no `error`; a page's `fetch` then hides the response's status.
     mdk_fetch_text: async () => {
       const url = takePath();
+      const grant = takeGrant();
+      const refused = urlRefusal(grant, url);
+      if (refused !== null) return refuseErr(refused);
+      const bounded = urlsBounded(grant);
       if (host.streaming) host.flush();
       let scheme;
       try { scheme = new URL(url).protocol; } catch (_) { scheme = null; }
@@ -1379,7 +1412,10 @@ export function createHost(profile, opts = {}) {
         return 0;
       }
       try {
-        const res = await (host.fetch || globalThis.fetch)(url);
+        const fetch = host.fetch || globalThis.fetch;
+        const res = await (bounded ? fetch(url, { redirect: 'manual' }) : fetch(url));
+        if (bounded && (res.type === 'opaqueredirect' || [301, 302, 303, 307, 308].includes(res.status)))
+          return refuseErr(`${url} redirects, and the granted authority does not cover where to`);
         if (res.ok) { host.resultBuf = new Uint8Array(await res.arrayBuffer()); return 1; }
         host.resultBuf = enc(res.statusText ? `${res.status} ${res.statusText}` : String(res.status));
         return 0;

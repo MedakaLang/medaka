@@ -282,13 +282,13 @@ stubSource = stringConcat
     "removeFile p g = Err \"\"\n",
     "rename o n gs gd = Err \"\"\n",
     "removeDir p g = Err \"\"\n",
-    -- exec
-    "runCommand cmd a = Err \"\"\n",
-    "runCommandBatch cmd j a = []\n",
-    -- net
-    "netResolve h = Err \"\"\n",
-    "netTcpConnect h p = Err \"\"\n",
-    "netTcpListen h p = Err \"\"\n",
+    -- exec: the program's grant is last
+    "runCommand cmd a g = Err \"\"\n",
+    "runCommandBatch cmd j a g = []\n",
+    -- net: a host's grant is last
+    "netResolve h g = Err \"\"\n",
+    "netTcpConnect h p g = Err \"\"\n",
+    "netTcpListen h p g = Err \"\"\n",
     "netListenPort fd = Err \"\"\n",
     "netTcpAccept fd = Err \"\"\n",
     "netSend fd b = Err \"\"\n",

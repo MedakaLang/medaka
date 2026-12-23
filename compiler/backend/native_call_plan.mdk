@@ -313,33 +313,39 @@ launchArguments = [
 ]
 
 -- Socket and stdio leaves the LLVM emitter calls and the VM does not bind.  Every
--- argument is one tagged or boxed word and every result a boxed `Result`.
+-- argument is one tagged or boxed word and every result a boxed `Result`; the
+-- calls that name a host take its grant last.
 emitterCallSpecs : List NativeCallSpec
 emitterCallSpecs =
   flatMap
-    ((arity, names) =>
-      map (name => nativeSpec name (replicate arity PassWord) ReturnWord) names)
-    [
-      (
-        1,
-        [
-          "stdioOpenRaw", "stdioReleaseRaw", "netResolve", "netListenPort",
-          "netTcpAccept", "netClose", "netCloseListener", "netConnectCheck",
-          "netTryAccept"
-        ],
-      ),
-      (
-        2,
-        [
-          "stdioTryReadRaw", "stdioFdRaw", "netTcpConnect", "netTcpListen",
-          "netSend", "netRecv", "netShutdown", "netSetTimeout",
-          "netSetNonblock", "netSetNonblockListener", "netConnectStart",
-          "netTryRecv", "netTryRecvBytes", "netTrySend"
-        ],
-      ),
-      (3, ["netSendFrom", "netTrySendFrom"]),
-      (4, ["stdioTryWriteRaw", "netSendBytesFrom", "netTrySendBytesFrom"]),
-    ]
+      ((arity, names) =>
+        map
+          (name => nativeSpec name (replicate arity PassWord) ReturnWord)
+          names)
+      [
+        (
+          1,
+          [
+            "stdioOpenRaw", "stdioReleaseRaw", "netListenPort", "netTcpAccept",
+            "netClose", "netCloseListener", "netConnectCheck", "netTryAccept"
+          ],
+        ),
+        (
+          2,
+          [
+            "stdioTryReadRaw", "stdioFdRaw", "netSend", "netRecv",
+            "netShutdown", "netSetTimeout", "netSetNonblock",
+            "netSetNonblockListener", "netTryRecv", "netTryRecvBytes",
+            "netTrySend"
+          ],
+        ),
+        (3, ["netSendFrom", "netTrySendFrom"]),
+        (4, ["stdioTryWriteRaw", "netSendBytesFrom", "netTrySendBytesFrom"]),
+      ]
+    ++ (nativeSpec "netResolve" [PassWord, StringList] ReturnWord
+      :: map
+        (name => nativeSpec name [PassWord, PassWord, StringList] ReturnWord)
+        ["netTcpConnect", "netTcpListen", "netConnectStart"])
 
 emitterLeaves : List String
 emitterLeaves = map (spec => (spec : NativeCallSpec).key) emitterCallSpecs

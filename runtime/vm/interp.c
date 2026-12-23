@@ -281,6 +281,8 @@ static int execute(const mdk_vm_program *program, uint32_t entry, mdk_vm_word cl
     [MDK_BC_TAIL_FILE_WRITE] = &&file_bound,
     [MDK_BC_WITH_EXEC] = &&file_bound,
     [MDK_BC_TAIL_EXEC] = &&file_bound,
+    [MDK_BC_WITH_NET] = &&file_bound,
+    [MDK_BC_TAIL_NET] = &&file_bound,
     [MDK_BC_EXTERN_CALL] = &&external_call,
     [MDK_BC_CONSTRUCTOR] = &&constructor, [MDK_BC_TEST_TAG] = &&test_tag,
     [MDK_BC_SWITCH_HEADER] = &&switch_header,
@@ -942,8 +944,9 @@ file_bound:
   {
     size_t source = stack.word_count - 2;
     int tail = opcode == MDK_BC_TAIL_FILE_READ || opcode == MDK_BC_TAIL_FILE_WRITE ||
-               opcode == MDK_BC_TAIL_EXEC;
+               opcode == MDK_BC_TAIL_EXEC || opcode == MDK_BC_TAIL_NET;
     int kind = opcode == MDK_BC_WITH_EXEC || opcode == MDK_BC_TAIL_EXEC ? MDK_BOUND_EXEC
+             : opcode == MDK_BC_WITH_NET || opcode == MDK_BC_TAIL_NET ? MDK_BOUND_NET
              : opcode == MDK_BC_WITH_FILE_WRITE || opcode == MDK_BC_TAIL_FILE_WRITE ? MDK_BOUND_WRITE
              : MDK_BOUND_READ;
     if (tail && source != frame->operands) { reason = "tail file bound leaves operands"; goto failed; }

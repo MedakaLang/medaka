@@ -1,5 +1,5 @@
 # META
-source_lines=1491
+source_lines=1498
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -363,7 +363,10 @@ extern buildDate : Unit -> String
 -- | Runs a program with arguments and waits for it. `Ok` carries the exit
 -- code, the captured standard output, and the captured standard error; a
 -- non-zero exit code is still `Ok`. `Err` carries the host's message when
--- the program could not be started. The captured output is read as UTF-8:
+-- the program could not be started, and begins `ENOTCAPABLE` when the file
+-- that would run is outside an `Exec` bound of the call. A `program` written
+-- without a `/` is looked up in `PATH`. The program inherits the environment,
+-- the working directory, and the standard input. The captured output is read as UTF-8:
 -- bytes that are not valid UTF-8 read as U+FFFD, so output that is binary
 -- data does not come back unchanged.
 extern runCommand : (program : String) ->
@@ -529,6 +532,8 @@ extern assertSnapshot : String ->
 -- authority its opening extern was granted, so an operation on it is charged
 -- at that authority.  Once closed, a socket stays closed: an operation on it,
 -- other than closing it again, is the error `EBADF`.  See NET-DESIGN.md.
+-- An extern that takes a host judges it against the call's `Net` bounds first:
+-- one outside them is `ENOTCAPABLE`, and nothing is looked up or sent.
 
 -- | The numeric addresses a host name resolves to.
 extern netResolve : (host : String) -> <Net host> Result String (List String)
@@ -539,7 +544,7 @@ extern netTcpConnect : (host : String) ->
   <Net host> Result String (Socket host)
 
 -- | Starts listening for TCP connections on an address and port. Port `0`
--- picks a free port.
+-- picks a free port. The empty address is every interface.
 extern netTcpListen : (host : String) ->
   Int ->
   <Net host> Result String (ListenSocket host)
@@ -708,9 +713,11 @@ extern sleepMs : Int -> <Clock> Unit
 -- | Fetches a URL with an HTTP GET. A 2xx response gives `Ok body`, decoding
 -- the body leniently when it is not valid UTF-8; any other status gives
 -- `Err "<status> <statusText>"`, and a request that fails to complete, or a URL
--- that is not http or https, gives `Err <message>`. Available only on the
--- `wasmgc/edge` target, under a host with JSPI; every other target refuses it
--- at check time.
+-- that is not http or https, gives `Err <message>`. A URL outside a `Net`
+-- bound of the call is not fetched, and under a bound that leaves any URL out
+-- a redirect is not followed: both give an `Err` that begins `ENOTCAPABLE`.
+-- Available only on the `wasmgc/edge` target, under a host with JSPI; every
+-- other target refuses it at check time.
 extern fetchText : (url : String) -> <Net url> Result String String
 
 -- | The total number of bytes the program has allocated.

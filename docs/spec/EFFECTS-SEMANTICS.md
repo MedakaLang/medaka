@@ -289,10 +289,7 @@ The refusal is `Err "ENOTCAPABLE: <path> is outside the granted authority [<elem
 or, for a path with no canonical form,
 `Err "ENOTCAPABLE: <path> cannot be resolved to a real path, so the granted authority [<elements>] cannot admit it"`,
 from an extern that returns a `Result`, and a panic with the same text, no token,
-from `fileExists`, whose answer could otherwise be mistaken for a real one. The whole domain confines nothing. `Net` has the same problem
-and not yet the answer: a host part such as `a.com/../x`, a percent-encoded
-byte, or a `.` segment is not normalized, and the socket externs, which take a
-host and a port, receive no grant. That is open.
+from `fileExists`, whose answer could otherwise be mistaken for a real one. The whole domain confines nothing.
 
 **For the path labels, the order compares normalized paths.** `FileRead` and
 `FileWrite` are the labels whose element is always a path, so
@@ -380,6 +377,40 @@ does. The check and the execution are two steps, so another process that
 replaces the file, or a directory on the way to it, between them can change what
 runs.
 
+**A `Net` element names a host as text.** The externs that take a host
+(`netResolve`, `netTcpConnect`, `netConnectStart`, `netTcpListen`) receive the
+grant of the call, and the runtime judges the host against it and against every
+declared `Net` bound in force before it looks the name up or opens a socket:
+
+- Host and element are compared in a normal form: ASCII letters in lower case,
+  and an exact host without the one `.` that may end it. Nothing is decoded,
+  resolved or rewritten beyond that, so another spelling of an address
+  (`"127.1"`, `"0:0:0:0:0:0:0:1"`) is another name.
+- An exact element admits the host with its normal form. A pattern `s*` admits
+  each host whose normal form begins with that of `s`, and `*` admits every one.
+  The empty element admits nothing, and neither does one that holds a NUL.
+- The empty listen address is every interface, so only the whole domain or `*`
+  admits it.
+- A refusal is `Err "ENOTCAPABLE: …"` in the wording above.
+- An extern that takes a socket or a listener judges nothing: the index of the
+  handle carries the authority it was opened at, and a connection a listener
+  accepts is at the listener's.
+
+The checker compares the text as written, without this normal form, so it
+refuses `"API.example.com"` within `"api.example.com"`, and everything it admits
+the runtime does too, with one exception: `"a.com."` lies within `"a.com.*"` as
+text and not in normal form, and the runtime refuses it.
+
+The bound holds names. Which address a name leads to is not judged: the
+resolver's configuration, its search domains, `/etc/hosts` and the answer of a
+name server that changes between two calls all stand outside it. A program held
+to `"api.example.com"` reaches whatever address the system gives that name.
+
+`fetchText` names a URL, which its host judges as text in the same way with no
+normal form at all, since most of a URL depends on case. Under a grant or a
+bound that leaves some URL out it follows no redirect, because nothing has
+judged the target; the call is an `Err` that begins `ENOTCAPABLE`.
+
 The `FFI` parameter has a grammar of its own at a declaration: in an extern's
 own row it is `"HOST"` or `"HOST/LIBRARY"` with HOST `c` or `js` and a non-empty
 LIBRARY, and each atom must have a `bind` clause for its host. On any other
@@ -388,7 +419,7 @@ text, so `"c*"` admits `"c"` and `"c/lib"`, `"c"` admits only `"c"`, and `"c/*"`
 does not admit `"c"`.
 
 The runtime confines each call against its own grant, the element the checker
-derived at the call site, and every enclosing closed declared file or `Exec` row. These
+derived at the call site, and every enclosing closed declared file, `Exec` or `Net` row. These
 are separate checks: both the call's grant and each declared bound must admit
 the physical target. Thus `"data/link/" ++ name` under `<FileWrite "data/*">`
 cannot follow a symlink from `data/link` to a directory outside `data`, even
@@ -1806,8 +1837,8 @@ cannot move a bound it runs under (§2.3). Five edges bound that claim:
   and are granted the whole domain. The escape check holds the declaration
   that reaches them to its declared row, so they are bounded by that row, not
   by the value's index.
-- **`Net`.** The claim holds of the strings a program passes, and host
-  normalization is open (§2.3).
+- **`Net`.** The runtime holds a connection to the host names of the row, and
+  not to the addresses they lead to (§2.3).
 - **Names move within a write bound.** `rename` asks for `FileWrite` on both
   names and for nothing else. A program that may write `logs/*` and read
   `logs/mine/*` can move any file of `logs/` under `logs/mine/` and read it, so

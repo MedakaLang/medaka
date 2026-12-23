@@ -240,6 +240,25 @@ main =
   let _ = try "https://stub.test/ok"
   try "https://stub.test/bare500"
 `,
+  fetchbounds: String.raw`show r = match r
+  Ok body => "ok: " ++ body
+  Err e => "err: " ++ e
+
+whole : String -> <Net> String
+whole url = show (fetchText url)
+
+below : String -> <Net "https://a.test/pub/*"> String
+below rest = show (fetchText ("https://a.test/pub/" ++ rest))
+
+main =
+  let _ = println (whole "https://b.test/moved")
+  let _ = println (below "ok")
+  let _ = println (below "moved")
+  let _ = println (show (fetchText "https://a.test/exact/moved"))
+  let _ = println (below "last")
+  let _ = println (below "ok")
+  println (whole "https://b.test/ok")
+`,
   toplevelfetch: String.raw`page = fetchText "http://127.0.0.1:1/x"
 
 main = match page
@@ -1067,6 +1086,42 @@ console.log(JSON.stringify({ kind: r.kind, out: host.sink.text('stdout'), calls 
   check('(v1) fetchText: only http(s) URLs reach fetch; others are Err naming the scheme; empty statusText gives the bare status',
     got.kind === 'done' && got.out === want
       && JSON.stringify(got.calls) === JSON.stringify(['http://stub.test/ok', 'https://stub.test/ok', 'https://stub.test/bare500']),
+    JSON.stringify(got));
+}
+
+// (v2) fetchText under a `Net` bound: a request that a grant or bound limits does not follow
+// a redirect, and one with no limit is made as before.  The checker refuses a program whose
+// URL text leaves its bound, so the stub enters a bound of its own around the last two calls:
+// neither may reach `fetch`.
+{
+  const child = String.raw`
+const { createHost, runProgram } = await import(process.env.MHT_HOST);
+const { readFileSync } = await import('node:fs');
+const calls = [];
+const fetch = async (url, init) => {
+  calls.push(url + ' ' + (init ? init.redirect : 'default'));
+  if (url.endsWith('/moved') && init) return { ok: false, status: 302, statusText: 'Found' };
+  if (url.endsWith('/last')) host.bounds.unshift({ kind: 3, grant: ['https://c.test/*'], active: true, fixed: [] });
+  return { ok: true, status: 200, statusText: 'OK', arrayBuffer: async () => new TextEncoder().encode('hello').buffer };
+};
+const host = createHost('wasmgc/edge', { fetch });
+const r = await runProgram(readFileSync(process.env.MHT_WASM), host);
+console.log(JSON.stringify({ kind: r.kind, out: host.sink.text('stdout'), calls }));
+`;
+  const wasm = build('fetchbounds', 'wasmgc/edge');
+  const r = spawnSync(process.execPath, ['--experimental-wasm-jspi', '--input-type=module', '-e', child], {
+    env: { ...process.env, MHT_HOST: pathToFileURL(join(here, 'medaka_host.mjs')).href, MHT_WASM: wasm }, encoding: 'utf8',
+  });
+  let got;
+  try { got = JSON.parse(r.stdout); } catch (e) { got = { raw: r.stdout + r.stderr }; }
+  const redirected = (u) => `err: ENOTCAPABLE: ${u} redirects, and the granted authority does not cover where to\n`;
+  const outside = (u) => `err: ENOTCAPABLE: ${u} is outside the granted authority ["https://c.test/*"]\n`;
+  check('(v2) fetchText: a bounded request follows no redirect, an unbounded one is made as before, and a bound around the call refuses it before fetch',
+    got.kind === 'done'
+      && got.out === 'ok: hello\nok: hello\n' + redirected('https://a.test/pub/moved') + redirected('https://a.test/exact/moved')
+        + 'ok: hello\n' + outside('https://a.test/pub/ok') + outside('https://b.test/ok')
+      && JSON.stringify(got.calls) === JSON.stringify(['https://b.test/moved default', 'https://a.test/pub/ok manual',
+        'https://a.test/pub/moved manual', 'https://a.test/exact/moved manual', 'https://a.test/pub/last manual']),
     JSON.stringify(got));
 }
 

@@ -1,5 +1,5 @@
 # META
-source_lines=1058
+source_lines=1062
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{CoreSymbolOrigins, SymbolOrigin(..)}
@@ -416,8 +416,12 @@ siteSentinelName = "$site"
 -- by (`enum mdk_bound_kind`, `runtime/medaka_runtime.h`).
 export
 runtimeBoundHeads : List (String, Int)
-runtimeBoundHeads =
-  [("$withFileReadBound", 0), ("$withFileWriteBound", 1), ("$withExecBound", 2)]
+runtimeBoundHeads = [
+  ("$withFileReadBound", 0),
+  ("$withFileWriteBound", 1),
+  ("$withExecBound", 2),
+  ("$withNetBound", 3),
+]
 
 export
 runtimeBoundKind : String -> Option Int
@@ -1137,7 +1141,7 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DTypeSig true "siteSentinelName" (TyCon "String"))
 (DFunDef false "siteSentinelName" () (ELit (LString "$site")))
 (DTypeSig true "runtimeBoundHeads" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))
-(DFunDef false "runtimeBoundHeads" () (EListLit (ETuple (ELit (LString "$withFileReadBound")) (ELit (LInt 0))) (ETuple (ELit (LString "$withFileWriteBound")) (ELit (LInt 1))) (ETuple (ELit (LString "$withExecBound")) (ELit (LInt 2)))))
+(DFunDef false "runtimeBoundHeads" () (EListLit (ETuple (ELit (LString "$withFileReadBound")) (ELit (LInt 0))) (ETuple (ELit (LString "$withFileWriteBound")) (ELit (LInt 1))) (ETuple (ELit (LString "$withExecBound")) (ELit (LInt 2))) (ETuple (ELit (LString "$withNetBound")) (ELit (LInt 3)))))
 (DTypeSig true "runtimeBoundKind" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "runtimeBoundKind" ((PVar "name")) (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "runtimeBoundHeads")))
 (DTypeSig true "isRuntimeBoundHead" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -1373,7 +1377,7 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DTypeSig true "siteSentinelName" (TyCon "String"))
 (DFunDef false "siteSentinelName" () (ELit (LString "$site")))
 (DTypeSig true "runtimeBoundHeads" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))
-(DFunDef false "runtimeBoundHeads" () (EListLit (ETuple (ELit (LString "$withFileReadBound")) (ELit (LInt 0))) (ETuple (ELit (LString "$withFileWriteBound")) (ELit (LInt 1))) (ETuple (ELit (LString "$withExecBound")) (ELit (LInt 2)))))
+(DFunDef false "runtimeBoundHeads" () (EListLit (ETuple (ELit (LString "$withFileReadBound")) (ELit (LInt 0))) (ETuple (ELit (LString "$withFileWriteBound")) (ELit (LInt 1))) (ETuple (ELit (LString "$withExecBound")) (ELit (LInt 2))) (ETuple (ELit (LString "$withNetBound")) (ELit (LInt 3)))))
 (DTypeSig true "runtimeBoundKind" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "runtimeBoundKind" ((PVar "name")) (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "runtimeBoundHeads")))
 (DTypeSig true "isRuntimeBoundHead" (TyFun (TyCon "String") (TyCon "Bool")))

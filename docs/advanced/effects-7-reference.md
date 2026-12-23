@@ -119,10 +119,11 @@ search for.
   domain.** Neither has a caller to supply an authority. The declaration that
   reaches one is held to its declared row, which is the bound, rather than the
   value's index. This is the rule, not a gap waiting on a fix.
-- **A `Net` bound holds of strings only.** A `Net` bound confines the strings a
-  program passes. A host part such as `a.com/../x`, a percent-encoded byte, or a
-  `.` segment is not normalized, and the socket externs receive no grant.
-  [#3592](https://github.com/MedakaLang/medaka/issues/3592)
+- **A `Net` bound holds of names, not of addresses.** The runtime checks the
+  host before it looks it up, in lower case and without a final dot. Which
+  address the name leads to is not checked. A URL given to `fetchText` is checked
+  as it is written, and a redirect is followed only when the `Net` authority
+  leaves no URL out.
 - **An `Exec` bound says which program file starts, and nothing about what it
   does.** The runtime checks the real file, after the `PATH` search and with
   links resolved. The started program is not confined. A file that something

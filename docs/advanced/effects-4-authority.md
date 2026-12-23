@@ -337,6 +337,11 @@ written without one, such as `"git"`, is a name the runtime looks up in `PATH`,
 so `"git"` and `"./git"` are two programs and neither lies within the other's
 bound. The runtime judges a call by the file that would run.
 
+A `Net` element is a host as text, and the runtime judges each host before it
+looks the name up. There it ignores the case of letters and one final dot, which
+the compiler does not: `"API.example.com"` is not within `"api.example.com"` when
+the program is checked. Only the name is judged, never the address it leads to.
+
 The check has limits, each listed under "Open edges" in the
 [reference](effects-7-reference.md):
 
