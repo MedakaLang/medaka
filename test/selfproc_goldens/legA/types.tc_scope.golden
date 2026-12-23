@@ -13,6 +13,7 @@ aliasMethodKeysFor : GraphCtx -> String -> String -> String -> Loc -> List (Stri
 aliasMethodNames : List Decl -> List String -> List String
 aliasMethodSpellings : GraphCtx -> String -> List Decl -> List (String, String)
 aliasQualifiedMethodEntries : ModuleCtx -> String -> List Decl -> Map String (IfaceRef, List String, Ty, List (String, List Kind)) -> Map String (IfaceRef, List String, Ty, List (String, List Kind))
+aliasQualifiers : List Decl -> List String
 aliasRowIdents : List (String, String, String, Ident, Loc) -> List Ident -> List Ident
 aliasRowKept : AliasKeyBinding -> (String, String, String, Ident, Loc) -> Bool
 aliasRowKey : (String, String, String, Ident, Loc) -> String
@@ -58,6 +59,7 @@ insertCtorVariants : TcEnv -> String -> TyConOrigin -> List Variant -> SpellingP
 insertRecordPop : ModuleCtx -> List Decl -> SpellingPop RecordInfo -> SpellingPop RecordInfo
 insertRecordRow : ModuleCtx -> String -> TyConOrigin -> String -> SpellingPop RecordInfo -> SpellingPop RecordInfo
 insertRecordVariants : ModuleCtx -> String -> TyConOrigin -> List Variant -> SpellingPop RecordInfo -> SpellingPop RecordInfo
+isAliasRowName : List Decl -> String -> Bool
 isPreludeMid : String -> Bool
 memberAliasCands : GraphCtx -> String -> List Decl -> List (String, String, String, Ident, Loc)
 memberAliasEntry : String -> List ((String, String), a) -> UseMember -> List (String, a)
@@ -120,3 +122,4 @@ usePathWitnesses : GraphCtx -> String -> UsePath -> NameReach -> String -> (Iden
 usePathWitnessesCtor : GraphCtx -> UsePath -> String -> String -> Ident -> Bool
 wildSchemeOblEntry : String -> ((String, String), List VecObl) -> List (String, List VecObl)
 withAliasMethodNames : List (String, String) -> Map String Unit -> Map String Unit
+withoutAliasRows : List Decl -> List (String, a) -> List (String, a)

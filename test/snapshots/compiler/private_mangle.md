@@ -1,9 +1,9 @@
 # META
-source_lines=1951
+source_lines=1915
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.runtime_constructors.{namedRuntimeCtor}
-import support.symbol_encoding.{encodePair}
+import support.symbol_encoding.{encodePair, hashName, posMod}
 import types.symbol_origins.{SymbolOrigins, emptyOrigins, addUnitOrigins}
 -- UNIVERSAL PER-MODULE NAME MANGLING for the flat multi-module EMIT path.
 --
@@ -165,7 +165,6 @@ import frontend.visibility.{
   explicitImportNames,
   withoutShadowedWild,
 }
-import u64 as U64
 import list.{head, last, zip}
 import map.{insertWith, union, values}
 import hash_set as Targets
@@ -1450,35 +1449,6 @@ hexOfInt n =
 hexNibble : Int -> String
 hexNibble n = stringSlice n (n + 1) "0123456789abcdef"
 
--- hashName: a deterministic djb2 string hash (seed 5381), computed in the EMITTER
--- (the emitted IR carries the decimal constant).  Shared by BOTH backends: it is the
--- identity word in a dictionary's header, and a constructor-cell header for the
--- built-in cells.  Nothing dispatches on a dictionary's header (a call loads a
--- method-table slot), so two instance keys hashing alike are harmless there.
---
--- `hashName` is not injective: djb2 is the radix-33 polynomial `5381*33^n +
--- Σ c_i*33^i` over an identifier alphabet of 74 code points, wider than the radix,
--- so `Δ_{i+1} = +1, Δ_i = −33` at two adjacent positions is an exact zero:
--- `hashName "Az" == hashName "BY" == 5862176`, `hashName "Mzone" == hashName
--- "NYone" == 210683374574`.  Do not use it as a key where equality must mean
--- identity.
---
--- Each step is computed in `U64`, which wraps by definition, and narrowed to its
--- low 63 bits: the value the tags have always had, when `Int` itself wrapped.
-export
-hashName : String -> Int
-hashName s = hashChars (stringToChars s) 0 5381
-
-hashChars : Array Char -> Int -> Int -> Int
-hashChars cs i acc
-  | i >= arrayLength cs = acc
-  | otherwise =
-    hashChars
-      cs
-      (i + 1)
-      (U64.toIntTruncating
-        (U64.truncate acc * 33 + U64.truncate (charCode (arrayGetUnsafe i cs))))
-
 -- the i31-safe dict header: `hashName` masked into the low 30 bits (positive range
 -- of an i31).  A WasmGC dictionary header is an i32, so the raw hash (e.g.
 -- `hashName "Color"` = 210671116836, a 38-bit value) overflows `i32.const`.
@@ -1488,12 +1458,6 @@ hashChars cs i acc
 export
 dictTag : String -> Int
 dictTag s = posMod (hashName s) 1073741824
-
--- a non-negative remainder (Medaka `%` can be negative for a negative dividend; the
--- djb2 i64 accumulator can wrap negative).
-export
-posMod : Int -> Int -> Int
-posMod n m = (n % m + m) % m
 
 -- ── decl rewrite (rename both the DEFINITION name and all references) ─────────
 data RenamePlan = RenamePlan {
@@ -1956,13 +1920,12 @@ stripModPrefix n = match stringIndexOf "__" n
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "runtime_constructors") ((mem "namedRuntimeCtor" false))))
-(DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
+(DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false) (mem "hashName" false) (mem "posMod" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigins" false) (mem "emptyOrigins" false) (mem "addUnitOrigins" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "sourceExternSymbol" false) (mem "externDisplayName" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "letBindName" false) (mem "declBinderNames" false) (mem "Decl" true) (mem "ExternDecl" true) (mem "Expr" true) (mem "Pat" true) (mem "Arm" true) (mem "Guard" true) (mem "GuardArm" true) (mem "DoStmt" true) (mem "Section" true) (mem "InterpPart" true) (mem "FieldAssign" true) (mem "RecPatField" true) (mem "LetBind" true) (mem "FunClause" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "PropParam" true) (mem "UsePath" true) (mem "UseMember" true) (mem "useMemberOrigin" false) (mem "useMemberLocal" false) (mem "qualifiedLocal" false) (mem "patBoundNames" false) (mem "Variant" true) (mem "DataVis" true) (mem "Route" true) (mem "EvVal" true) (mem "EvEntry" true) (mem "EvId" true) (mem "TyConOrigin" true) (mem "NameRef" true) (mem "Ident" true) (mem "Ns" true) (mem "ifaceIdentity" false) (mem "identOriginFold" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" true))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" true) (mem "ValueDecl" true) (mem "valueDeclsByName" false) (mem "useModId" false) (mem "coreExports" false) (mem "buildExports" false) (mem "ExportView" true) (mem "viewOf" false) (mem "fullExportsOf" false) (mem "directUnder" false) (mem "filterInSet" false) (mem "nsValues" false) (mem "typeOfCtor" false) (mem "explicitImportNames" false) (mem "withoutShadowedWild" false))))
-(DUse false (UseAlias ("u64") "U64"))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "last" false) (mem "zip" false))))
 (DUse false (UseGroup ("map") ((mem "insertWith" false) (mem "union" false) (mem "values" false))))
 (DUse false (UseAlias ("hash_set") "Targets"))
@@ -2219,14 +2182,8 @@ stripModPrefix n = match stringIndexOf "__" n
 (DFunDef false "hexOfInt" ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 16))) (EApp (EVar "hexNibble") (EVar "n")) (EBinOp "++" (EApp (EVar "hexOfInt") (EBinOp "/" (EVar "n") (ELit (LInt 16)))) (EApp (EVar "hexNibble") (EBinOp "%" (EVar "n") (ELit (LInt 16)))))))
 (DTypeSig false "hexNibble" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "hexNibble" ((PVar "n")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "n")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (ELit (LString "0123456789abcdef"))))
-(DTypeSig true "hashName" (TyFun (TyCon "String") (TyCon "Int")))
-(DFunDef false "hashName" ((PVar "s")) (EApp (EApp (EApp (EVar "hashChars") (EApp (EVar "stringToChars") (EVar "s"))) (ELit (LInt 0))) (ELit (LInt 5381))))
-(DTypeSig false "hashChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "hashChars" ((PVar "cs") (PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EVar "acc") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "hashChars") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "U64.toIntTruncating") (EBinOp "+" (EBinOp "*" (EApp (EVar "U64.truncate") (EVar "acc")) (ELit (LInt 33))) (EApp (EVar "U64.truncate") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "dictTag" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "dictTag" ((PVar "s")) (EApp (EApp (EVar "posMod") (EApp (EVar "hashName") (EVar "s"))) (ELit (LInt 1073741824))))
-(DTypeSig true "posMod" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "posMod" ((PVar "n") (PVar "m")) (EBinOp "%" (EBinOp "+" (EBinOp "%" (EVar "n") (EVar "m")) (EVar "m")) (EVar "m")))
 (DData Private "RenamePlan" () ((variant "RenamePlan" (ConNamed (field "globals" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "targets" (TyApp (TyCon "Targets.HashSet") (TyCon "String")))))) ())
 (DTypeSig false "makeRenamePlan" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyCon "RenamePlan")))
 (DFunDef false "makeRenamePlan" ((PVar "globals")) (ERecordCreate "RenamePlan" ((fa "globals" (EVar "globals")) (fa "targets" (EApp (EVar "Targets.fromList") (EApp (EVar "values") (EVar "globals")))))))
@@ -2378,13 +2335,12 @@ stripModPrefix n = match stringIndexOf "__" n
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "runtime_constructors") ((mem "namedRuntimeCtor" false))))
-(DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
+(DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false) (mem "hashName" false) (mem "posMod" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigins" false) (mem "emptyOrigins" false) (mem "addUnitOrigins" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "sourceExternSymbol" false) (mem "externDisplayName" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "letBindName" false) (mem "declBinderNames" false) (mem "Decl" true) (mem "ExternDecl" true) (mem "Expr" true) (mem "Pat" true) (mem "Arm" true) (mem "Guard" true) (mem "GuardArm" true) (mem "DoStmt" true) (mem "Section" true) (mem "InterpPart" true) (mem "FieldAssign" true) (mem "RecPatField" true) (mem "LetBind" true) (mem "FunClause" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "PropParam" true) (mem "UsePath" true) (mem "UseMember" true) (mem "useMemberOrigin" false) (mem "useMemberLocal" false) (mem "qualifiedLocal" false) (mem "patBoundNames" false) (mem "Variant" true) (mem "DataVis" true) (mem "Route" true) (mem "EvVal" true) (mem "EvEntry" true) (mem "EvId" true) (mem "TyConOrigin" true) (mem "NameRef" true) (mem "Ident" true) (mem "Ns" true) (mem "ifaceIdentity" false) (mem "identOriginFold" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" true))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" true) (mem "ValueDecl" true) (mem "valueDeclsByName" false) (mem "useModId" false) (mem "coreExports" false) (mem "buildExports" false) (mem "ExportView" true) (mem "viewOf" false) (mem "fullExportsOf" false) (mem "directUnder" false) (mem "filterInSet" false) (mem "nsValues" false) (mem "typeOfCtor" false) (mem "explicitImportNames" false) (mem "withoutShadowedWild" false))))
-(DUse false (UseAlias ("u64") "U64"))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "last" false) (mem "zip" false))))
 (DUse false (UseGroup ("map") ((mem "insertWith" false) (mem "union" false) (mem "values" false))))
 (DUse false (UseAlias ("hash_set") "Targets"))
@@ -2641,14 +2597,8 @@ stripModPrefix n = match stringIndexOf "__" n
 (DFunDef false "hexOfInt" ((PVar "n")) (EIf (EBinOp "<" (EVar "n") (ELit (LInt 16))) (EApp (EVar "hexNibble") (EVar "n")) (EBinOp "++" (EApp (EVar "hexOfInt") (EBinOp "/" (EVar "n") (ELit (LInt 16)))) (EApp (EVar "hexNibble") (EBinOp "%" (EVar "n") (ELit (LInt 16)))))))
 (DTypeSig false "hexNibble" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "hexNibble" ((PVar "n")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "n")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (ELit (LString "0123456789abcdef"))))
-(DTypeSig true "hashName" (TyFun (TyCon "String") (TyCon "Int")))
-(DFunDef false "hashName" ((PVar "s")) (EApp (EApp (EApp (EVar "hashChars") (EApp (EVar "stringToChars") (EVar "s"))) (ELit (LInt 0))) (ELit (LInt 5381))))
-(DTypeSig false "hashChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "hashChars" ((PVar "cs") (PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EVar "acc") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "hashChars") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "U64.toIntTruncating") (EBinOp "+" (EBinOp "*" (EApp (EVar "U64.truncate") (EVar "acc")) (ELit (LInt 33))) (EApp (EVar "U64.truncate") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "dictTag" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "dictTag" ((PVar "s")) (EApp (EApp (EVar "posMod") (EApp (EVar "hashName") (EVar "s"))) (ELit (LInt 1073741824))))
-(DTypeSig true "posMod" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "posMod" ((PVar "n") (PVar "m")) (EBinOp "%" (EBinOp "+" (EBinOp "%" (EVar "n") (EVar "m")) (EVar "m")) (EVar "m")))
 (DData Private "RenamePlan" () ((variant "RenamePlan" (ConNamed (field "globals" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "targets" (TyApp (TyCon "Targets.HashSet") (TyCon "String")))))) ())
 (DTypeSig false "makeRenamePlan" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyCon "RenamePlan")))
 (DFunDef false "makeRenamePlan" ((PVar "globals")) (ERecordCreate "RenamePlan" ((fa "globals" (EVar "globals")) (fa "targets" (EApp (EVar "Targets.fromList") (EApp (EVar "values") (EVar "globals")))))))

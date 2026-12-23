@@ -1,14 +1,19 @@
 # META
-source_lines=166
+source_lines=201
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{BinderId(..), Decl(..), LetBind(..), variantName}
 import types.route_key.{typeTagOf, implRouteKeyWord}
 import support.ordmap.{OrdMap, omEmpty, omLookup, omInsert}
 import support.symbol_encoding.{encodeComponent}
-import support.util.{joinWith}
+import support.util.{joinWith, startsWith}
 import map.{Map, get, insert}
+import list.{reverse}
 
+-- A generated function's parts are its own name and then, when it has one, its
+-- owner, last: the function it was made for (the caller a copy was specialized
+-- for, the function a local was lifted out of), or a `moduleOwner` when it was
+-- made for an impl.  `ownerModule` reads it.
 public export data SymbolOrigin =
   | ModuleOrigin String String
   | SingleOrigin String
@@ -48,6 +53,36 @@ originKey (BuiltinOrigin tag) = "b." ++ encodeComponent tag
 originKey (GeneratedOrigin family parts) =
   let encoded = joinWith "." (map encodeComponent parts)
   "g.\{encodeComponent family}.\{intToString (length parts)}.\{encoded}"
+
+-- The module whose code the function [name] is part of: the one that declares
+-- it, or for a generated function the module of the function it was made for.
+-- `None` for a function no module owns, such as a local lifted out of an impl.
+export
+ownerModule : OrdMap SymbolOrigin -> String -> Option String
+ownerModule functions name = go 16 name
+  where
+    go fuel n =
+      if fuel == 0 then
+        None
+      else match omLookup n functions
+        Some (ModuleOrigin mid _) => Some mid
+        Some (GeneratedOrigin _ parts) => match reverse parts
+          owner :: _ :: _ =>
+            if startsWith modulePrefix owner then
+              Some (stringSlice 1 (stringLength owner) owner)
+            else
+              go (fuel - 1) owner
+          _ => None
+        Some (SingleOrigin _) | Some (BuiltinOrigin _) | None => None
+
+-- The owner part of a function generated for an impl that the module [mid]
+-- declares.  No function's name starts with `@`.
+export
+moduleOwner : String -> String
+moduleOwner mid = modulePrefix ++ mid
+
+modulePrefix : String
+modulePrefix = "@"
 
 ordinal : BinderId -> Int
 ordinal (BinderId _ i) = i
@@ -174,9 +209,10 @@ singleProgramOrigins decls =
 (DUse false (UseGroup ("types" "route_key") ((mem "typeTagOf" false) (mem "implRouteKeyWord" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
-(DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false) (mem "get" false) (mem "insert" false))))
 (DUse false (UseAlias ("map") "Map"))
+(DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DData Public "SymbolOrigin" () ((variant "ModuleOrigin" (ConPos (TyCon "String") (TyCon "String"))) (variant "SingleOrigin" (ConPos (TyCon "String"))) (variant "GeneratedOrigin" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (variant "BuiltinOrigin" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "SymbolOrigin")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "ModuleOrigin" (PVar "$der$a0") (PVar "$der$a1")) (PCon "ModuleOrigin" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "SingleOrigin" (PVar "$der$a0")) (PCon "SingleOrigin" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "GeneratedOrigin" (PVar "$der$a0") (PVar "$der$a1")) (PCon "GeneratedOrigin" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "BuiltinOrigin" (PVar "$der$a0")) (PCon "BuiltinOrigin" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "SymbolOrigin")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "ModuleOrigin" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ModuleOrigin ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "SingleOrigin" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "SingleOrigin ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "GeneratedOrigin" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "GeneratedOrigin ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "BuiltinOrigin" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "BuiltinOrigin ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
@@ -190,6 +226,12 @@ singleProgramOrigins decls =
 (DFunDef false "originKey" ((PCon "SingleOrigin" (PVar "name"))) (EBinOp "++" (ELit (LString "s.")) (EApp (EVar "encodeComponent") (EVar "name"))))
 (DFunDef false "originKey" ((PCon "BuiltinOrigin" (PVar "tag"))) (EBinOp "++" (ELit (LString "b.")) (EApp (EVar "encodeComponent") (EVar "tag"))))
 (DFunDef false "originKey" ((PCon "GeneratedOrigin" (PVar "family") (PVar "parts"))) (EBlock (DoLet false false (PVar "encoded") (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EApp (EApp (EVar "map") (EVar "encodeComponent")) (EVar "parts")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "g.")) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "family")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "length") (EVar "parts"))))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "encoded"))) (ELit (LString ""))))))
+(DTypeSig true "ownerModule" (TyFun (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "ownerModule" ((PVar "functions") (PVar "name")) (ELetGroup ((lgb "go" (clause ((PVar "fuel") (PVar "n")) (EIf (EBinOp "==" (EVar "fuel") (ELit (LInt 0))) (EVar "None") (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "functions")) (arm (PCon "Some" (PCon "ModuleOrigin" (PVar "mid") PWild)) () (EApp (EVar "Some") (EVar "mid"))) (arm (PCon "Some" (PCon "GeneratedOrigin" PWild (PVar "parts"))) () (EMatch (EApp (EVar "reverse") (EVar "parts")) (arm (PCons (PVar "owner") (PCons PWild PWild)) () (EIf (EApp (EApp (EVar "startsWith") (EVar "modulePrefix")) (EVar "owner")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "owner"))) (EVar "owner"))) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "fuel") (ELit (LInt 1)))) (EVar "owner")))) (arm PWild () (EVar "None")))) (arm (POr (PCon "Some" (PCon "SingleOrigin" PWild)) (PCon "Some" (PCon "BuiltinOrigin" PWild)) (PCon "None")) () (EVar "None"))))))) (EApp (EApp (EVar "go") (ELit (LInt 16))) (EVar "name"))))
+(DTypeSig true "moduleOwner" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "moduleOwner" ((PVar "mid")) (EBinOp "++" (EVar "modulePrefix") (EVar "mid")))
+(DTypeSig false "modulePrefix" (TyCon "String"))
+(DFunDef false "modulePrefix" () (ELit (LString "@")))
 (DTypeSig false "ordinal" (TyFun (TyCon "BinderId") (TyCon "Int")))
 (DFunDef false "ordinal" ((PCon "BinderId" PWild (PVar "i"))) (EVar "i"))
 (DTypeSig false "sameBinder" (TyFun (TyCon "BinderId") (TyFun (TyCon "BinderId") (TyCon "Bool"))))
@@ -218,9 +260,10 @@ singleProgramOrigins decls =
 (DUse false (UseGroup ("types" "route_key") ((mem "typeTagOf" false) (mem "implRouteKeyWord" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
-(DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false) (mem "get" false) (mem "insert" false))))
 (DUse false (UseAlias ("map") "Map"))
+(DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DData Public "SymbolOrigin" () ((variant "ModuleOrigin" (ConPos (TyCon "String") (TyCon "String"))) (variant "SingleOrigin" (ConPos (TyCon "String"))) (variant "GeneratedOrigin" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (variant "BuiltinOrigin" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "SymbolOrigin")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "ModuleOrigin" (PVar "$der$a0") (PVar "$der$a1")) (PCon "ModuleOrigin" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "SingleOrigin" (PVar "$der$a0")) (PCon "SingleOrigin" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "GeneratedOrigin" (PVar "$der$a0") (PVar "$der$a1")) (PCon "GeneratedOrigin" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "BuiltinOrigin" (PVar "$der$a0")) (PCon "BuiltinOrigin" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "SymbolOrigin")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "ModuleOrigin" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ModuleOrigin ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "SingleOrigin" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "SingleOrigin ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "GeneratedOrigin" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "GeneratedOrigin ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1"))))) (arm (PCon "BuiltinOrigin" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "BuiltinOrigin ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
@@ -234,6 +277,12 @@ singleProgramOrigins decls =
 (DFunDef false "originKey" ((PCon "SingleOrigin" (PVar "name"))) (EBinOp "++" (ELit (LString "s.")) (EApp (EVar "encodeComponent") (EVar "name"))))
 (DFunDef false "originKey" ((PCon "BuiltinOrigin" (PVar "tag"))) (EBinOp "++" (ELit (LString "b.")) (EApp (EVar "encodeComponent") (EVar "tag"))))
 (DFunDef false "originKey" ((PCon "GeneratedOrigin" (PVar "family") (PVar "parts"))) (EBlock (DoLet false false (PVar "encoded") (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EApp (EApp (EMethodRef "map") (EVar "encodeComponent")) (EVar "parts")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "g.")) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "family")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EMethodRef "length") (EVar "parts"))))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "encoded"))) (ELit (LString ""))))))
+(DTypeSig true "ownerModule" (TyFun (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "ownerModule" ((PVar "functions") (PVar "name")) (ELetGroup ((lgb "go" (clause ((PVar "fuel") (PVar "n")) (EIf (EBinOp "==" (EVar "fuel") (ELit (LInt 0))) (EVar "None") (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "functions")) (arm (PCon "Some" (PCon "ModuleOrigin" (PVar "mid") PWild)) () (EApp (EVar "Some") (EVar "mid"))) (arm (PCon "Some" (PCon "GeneratedOrigin" PWild (PVar "parts"))) () (EMatch (EApp (EVar "reverse") (EVar "parts")) (arm (PCons (PVar "owner") (PCons PWild PWild)) () (EIf (EApp (EApp (EVar "startsWith") (EVar "modulePrefix")) (EVar "owner")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "owner"))) (EVar "owner"))) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "fuel") (ELit (LInt 1)))) (EVar "owner")))) (arm PWild () (EVar "None")))) (arm (POr (PCon "Some" (PCon "SingleOrigin" PWild)) (PCon "Some" (PCon "BuiltinOrigin" PWild)) (PCon "None")) () (EVar "None"))))))) (EApp (EApp (EVar "go") (ELit (LInt 16))) (EVar "name"))))
+(DTypeSig true "moduleOwner" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "moduleOwner" ((PVar "mid")) (EBinOp "++" (EVar "modulePrefix") (EVar "mid")))
+(DTypeSig false "modulePrefix" (TyCon "String"))
+(DFunDef false "modulePrefix" () (ELit (LString "@")))
 (DTypeSig false "ordinal" (TyFun (TyCon "BinderId") (TyCon "Int")))
 (DFunDef false "ordinal" ((PCon "BinderId" PWild (PVar "i"))) (EVar "i"))
 (DTypeSig false "sameBinder" (TyFun (TyCon "BinderId") (TyFun (TyCon "BinderId") (TyCon "Bool"))))

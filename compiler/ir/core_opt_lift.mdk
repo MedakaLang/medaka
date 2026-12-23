@@ -13,7 +13,9 @@ import ir.core_ir.{
   DeclFacts,
   MethodEvidence(..),
   entryBody,
+  entryKey,
   givenNames,
+  implOwner,
   leadingDictParams,
 }
 import ir.core_walk.{
@@ -38,7 +40,7 @@ import support.ordmap.{
   omLookup,
   restrictedPairs,
 }
-import types.symbol_origins.{SymbolOrigin(..)}
+import types.symbol_origins.{SymbolOrigin(..), moduleOwner}
 -- Core IR lambda lifting of local functions, as GHC's late lambda lifting does
 -- for a binding its goodToLift test admits: a let-group function becomes a top-level
 -- function under its own name, its binder id and clauses kept, with one trailing
@@ -81,7 +83,14 @@ liftArityCap = 6
 
 -- What a lifting walk carries: the names the program binds more than once and
 -- the lifted functions, newest first.
-data Lifter = Lifter { copied : OrdMap Unit, lifted : Ref (List CBind) }
+-- [owner] is the top-level function being walked, or inside an impl the
+-- `moduleOwner` of the module that declares it; each lifted function is kept
+-- with the owner it came out of.
+data Lifter = Lifter {
+  copied : OrdMap Unit,
+  lifted : Ref (List (CBind, String)),
+  owner : Ref String,
+}
 
 -- A captured local and the parameter that binds it.
 data Capture = Capture { capName : String, capParam : Pat }
@@ -106,12 +115,16 @@ data Head = Head { headVar : String, viaDict : Bool }
 export
 liftLocalFunctions : CProgram -> CProgram
 liftLocalFunctions (CProgram binds ctorArs ctorTypes impls mctx facts) =
-  let lf = Lifter { copied = copiedNames binds impls, lifted = Ref [] }
-  let binds2 = map (liftMember lf omEmpty) binds
-  let impls2 = map (liftImpl lf) impls
+  let lf = Lifter {
+    copied = copiedNames binds impls,
+    lifted = Ref [],
+    owner = Ref "",
+  }
+  let binds2 = map (liftOwned lf) binds
+  let impls2 = map (liftEntryOwned lf facts) impls
   let lifted = reverse !lf.lifted
   CProgram
-    (binds2 ++ lifted)
+    (binds2 ++ map fst lifted)
     ctorArs
     ctorTypes
     impls2
@@ -139,15 +152,16 @@ admittedAt b c found (CLetGroup binds body) =
           body)
 admittedAt _ _ found _ = found
 
-withLiftedOrigins : List CBind -> DeclFacts -> DeclFacts
+withLiftedOrigins : List (CBind, String) -> DeclFacts -> DeclFacts
 withLiftedOrigins lifted facts = match facts.factSymbolOrigins
   None => facts
   Some origins =>
     let functions =
       fold
-        (acc b =>
+        (acc (b, owner) =>
           let name = bindName b
-          omInsert name (GeneratedOrigin "lifted-local" [name]) acc)
+          let parts = if owner == "" then [name] else [name, owner]
+          omInsert name (GeneratedOrigin "lifted-local" parts) acc)
         origins.functions
         lifted
     { facts | factSymbolOrigins = Some ({ origins | functions = functions }) }
@@ -434,6 +448,18 @@ stmtChildren c ((CSLet isRec pat e) :: rest) =
 -- ── the rewrite ───────────────────────────────────────────────────────────
 
 -- [s] maps each local in scope to the parameter a capture of it would take.
+liftOwned : Lifter -> CBind -> CBind
+liftOwned lf b =
+  lf.owner := bindName b
+  liftMember lf omEmpty b
+
+liftEntryOwned : Lifter -> DeclFacts -> CImplEntry -> CImplEntry
+liftEntryOwned lf facts ent =
+  lf.owner := match implOwner facts (entryKey ent)
+    Some mid => moduleOwner mid
+    None => ""
+  liftImpl lf ent
+
 liftMember : Lifter -> OrdMap Pat -> CBind -> CBind
 liftMember lf s (CBind name clauses site bid) =
   CBind name (map (liftClause lf s) clauses) site bid
@@ -524,7 +550,7 @@ emitLifted lf pass (Lifted (CBind name clauses site bid) captures) =
           clauses)
         site
         bid)
-  lf.lifted := top :: !lf.lifted
+  lf.lifted := (top, !lf.owner) :: !lf.lifted
 
 captureArgs : Lifted -> (String, List CExpr)
 captureArgs l =

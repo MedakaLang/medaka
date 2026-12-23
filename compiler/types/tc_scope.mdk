@@ -105,6 +105,7 @@ import frontend.ast.{
 import types.repr.{IfaceRef(..), Scheme(..), VecObl(..)}
 import support.util.{
   anyList,
+  startsWith,
   contains,
   dedup,
   filterList,
@@ -1780,6 +1781,29 @@ memberSchemeOblEntry mid qual m =
 -- list-shaped payload; every existing caller instantiates `a := List X` unchanged.
 -- [defs] answers the importing module's view of a dependency's export table
 -- (`tc_decls.importerDefiners`).
+-- [rows] without those a module alias of [prog] qualifies.  An `A.name` row is
+-- readable only in the file that writes `import m as A`, so a per-name table
+-- carried to later modules holds none: left in, the rows pile up once per
+-- aliasing module and can answer another file's `A.name`.
+export
+withoutAliasRows : List Decl -> List (String, a) -> List (String, a)
+withoutAliasRows prog rows = match aliasQualifiers prog
+  [] => rows
+  _ =>
+    let aliased = isAliasRowName prog
+    filterList (row => not (aliased (fst row))) rows
+
+-- Whether a row name is one a module alias of [prog] qualifies.
+export
+isAliasRowName : List Decl -> String -> Bool
+isAliasRowName prog =
+  let qualifiers = aliasQualifiers prog
+  name => anyList (q => startsWith q name) qualifiers
+
+aliasQualifiers : List Decl -> List String
+aliasQualifiers prog =
+  map (s => qualifiedLocal s.asAlias "") (aliasImportSites prog)
+
 export
 aliasConstraintEntries : (String -> List (String, (String, String))) ->
   List Decl ->

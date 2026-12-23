@@ -337,6 +337,7 @@ chmod +x "$cache_test/fake-clang"
   cd "$cache_test/work" || exit 1
   # Extract the function under test, not a second implementation of the key.
   eval "$(sed -n '/^pcg_digest() {/,/^}/p' "$ROOT/test/build_native_medaka.sh")"
+  eval "$(sed -n '/^pcg_key_text() {/,/^}/p' "$ROOT/test/build_native_medaka.sh")"
   eval "$(sed -n '/^pcg_cached_compile() {/,/^}/p' "$ROOT/test/build_native_medaka.sh")"
   eval "$(sed -n '/^pcg_evict_objects() {/,/^}/p' "$ROOT/test/build_native_medaka.sh")"
   hash_stream() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; }

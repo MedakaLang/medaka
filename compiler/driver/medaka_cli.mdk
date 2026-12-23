@@ -1,4 +1,5 @@
 import tools.run_cmd.{runRunCmd, runHelpText, runVmProbeCmd}
+import tools.emitter_cmd.{runEmitter}
 import driver.version.{medakaVersion}
 import driver.cli_diagnostics.{
   reportTrees, reportDecls, takeShippedPrelude, flushStaleNoticeProse, dieMsg,
@@ -455,8 +456,17 @@ testExit code =
   flushStaleNoticeProse ()
   stageExit code
 
+-- Emitter mode comes before all other start-up work: a binary run as the
+-- emitter is compiling a tree newer than itself, and may print nothing the
+-- emitter does not.  runtime/medaka_cli_gc.c sets the variable for a binary
+-- started under the name medaka_emitter.
 main : <IO> Unit
-main =
+main = match getEnv "MEDAKA_EMITTER_MODE"
+  Some "1" => runEmitter ()
+  _ => runNamedVerb ()
+
+runNamedVerb : Unit -> <IO> Unit
+runNamedVerb () =
   stageCountInit ()
   let sources = buildSources ()
   checkSourceStaleness sources (args ())

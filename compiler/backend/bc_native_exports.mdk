@@ -470,7 +470,8 @@ generatedSource facts "dictionary-worker" name = do
   width <- Int.parse (S.take colon rest)
   Some (originModule facts (S.take width (S.drop (colon + 1) rest)))
 generatedSource facts "static-argument-worker" name = match originOf facts name
-  Some (GeneratedOrigin _ [_, source]) => Some (originModule facts source)
+  Some (GeneratedOrigin _ (_ :: source :: _)) =>
+    Some (originModule facts source)
   _ => None
 generatedSource _ _ _ = None
 

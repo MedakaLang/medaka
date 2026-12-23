@@ -13,7 +13,8 @@ import backend.bc_object.{
 import backend.bc_isa.{Instruction(..), decodeInstructions}
 import backend.bc_validate.{validateObject}
 import backend.emit_plan.{buildEmitPlan, buildEmitPlanWithIdentity}
-import backend.package_identity.{emptyPackage, packSite}
+import backend.package_identity.{emptyPackage, packSite, homeSlot}
+import support.ordmap.{omEmpty, omInsert}
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{RuntimeExternDomain(..)}
 import types.capability_manifest.{ManifestRequirement(..)}
@@ -554,7 +555,7 @@ test "constructors retain local type identities and share callable wrappers" = w
       [
         BytecodeFunction 0,
         BytecodeFunction 1,
-        TypeDefinition "sample" "Choice" 1,
+        TypeDefinition "sample" "Choice" (homeSlot (1, 65535) "Choice"),
         ConstructorReference 2 "Empty" 0 0,
         ConstructorReference 2 "Pair" 1 2,
         BytecodeFunction 2,
@@ -658,7 +659,7 @@ test "unused constructor declarations do not synthesize wrapper functions" = wit
     expectEqual (Ok ()) (validateObject object),
   ])
 
-test "local constructor definitions retain the imported identity high-water mark" =
+test "local constructor definitions never take an imported identity" =
   let cp =
     lowerProgramEmitWith
       emptyFacts
@@ -667,12 +668,17 @@ test "local constructor definitions retain the imported identity high-water mark
           data Tree = Leaf Int
           main = Leaf 42
           """)))
-  let package = { emptyPackage | typeHigh = 40 }
+  let home = homeSlot (1, 65535) "Tree"
+  let package = { emptyPackage |
+    types = omInsert "imported.T" home omEmpty,
+    typeHigh = home,
+  }
   let plan = buildEmitPlanWithIdentity VmBackend PreludeFreeRuntime package cp
   match emitObject RawUnchecked "sample" cp plan
     Err fault => fail (display fault)
     Ok object => expectAll [
-      expectTrue (elem (TypeDefinition "sample" "Tree" 41) object.references),
+      expectTrue
+        (elem (TypeDefinition "sample" "Tree" (home + 1)) object.references),
       expectEqual (Ok ()) (validateObject object),
     ]
 
@@ -1546,7 +1552,7 @@ test "declared Cons and Nil remain constructors rather than builtin list values"
     [
       expectTrue
         (elem
-          (TypeDefinition "sample" "Chain" 1)
+          (TypeDefinition "sample" "Chain" (homeSlot (1, 65535) "Chain"))
           (object : BytecodeObject).references),
       -- the nullary `Nil` and the `Cons` that holds it
       expectEqual 2 (constructions (allInstructions object)),

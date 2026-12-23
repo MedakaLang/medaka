@@ -8,6 +8,7 @@ builtinClassPresent : GraphCtx -> BuiltinClass -> Bool
 collectByParam : List String -> List (String, Mono) -> List Mono
 collectByParamGo : List String -> List (String, Mono) -> Option (List Mono)
 commitImprovement : DynCtx -> Map String Unit -> List (Mono, Mono) -> Unit
+consSiteFn : String -> a -> Map String (List a) -> Map String (List a)
 currentModuleMarks : GraphCtx -> Unit -> GraphMarks
 dedupWalkGoals : List (IfaceRef, List Mono) -> List (IfaceRef, List Mono)
 dedupWalkGoalsGo : List (IfaceRef, List Mono) -> Map String (List (IfaceRef, List Mono)) -> List (IfaceRef, List Mono) -> List (IfaceRef, List Mono)
@@ -44,7 +45,6 @@ goalsOnVar : GoalWindow -> Int -> List Int
 goalsSince : GraphCtx -> Int -> List Obligation
 ifaceRefBare : String -> IfaceRef
 ifaceRefNone : IfaceRef
-improveAnnotatedGoals : DynCtx -> Map String Unit -> List UObligation -> Unit
 improveByUniqueImpl : DynCtx -> Map String Unit -> List UObligation -> Unit
 improveGoal : DynCtx -> Map String Unit -> IfaceRef -> List Mono -> Unit
 improveLocalGoals : DynCtx -> List UObligation -> Int -> Unit
@@ -57,6 +57,8 @@ localSlotArgs : ModuleCtx -> List (Int, Mono) -> PredicateSlot -> List Mono
 localSlotLead : ModuleCtx -> List (Int, Mono) -> PredicateSlot -> Mono
 localSourceName : String -> String
 methodDictEntry : Obligation -> List PendingMethodDict
+methodPredicateRoute : SiteCtx -> String -> ScopeId -> PredicateSlot -> Route
+methodPredicateRoutes : SiteCtx -> String -> ScopeId -> List PredicateSlot -> List Route
 methodPredicateTemplateArgs : List (Option Mono) -> Option (List Mono)
 methodPredicateTemplateArgumentsMatch : List (Option Mono) -> List Mono -> Bool
 methodPredicateTemplateCandidateCount : MethodPredicateTemplate -> List ImplRow -> Int -> Int
@@ -94,7 +96,7 @@ methodSlotArgumentIdsOne : MethodPredicateSlot -> List Int
 methodSlotBoundIds : List MethodPredicateSlot -> List (List Int)
 methodSlotIdsAtPositions : List Int -> List MethodPredicateSlot -> List (List Int)
 methodSlotPositions : List MethodPredicateSlot -> List (List Int)
-methodTemplateGivenScan : MethodPredicateTemplate -> List GivenEntry -> MethodTemplateGivenResult -> MethodTemplateGivenResult
+methodTemplateGivenScan : MethodPredicateTemplate -> List Int -> List GivenEntry -> MethodTemplateGivenResult -> MethodTemplateGivenResult
 noteMethodReturnTrace : ModuleCtx -> MethodReturnTraceStage -> MethodReturnRequest -> Option Route -> List Route -> Unit
 noteWalkGoalDischarged : ReqWalk -> IfaceRef -> List Mono -> Unit
 noteWalkGoalFollowed : ReqWalk -> IfaceRef -> List Mono -> Unit
@@ -107,11 +109,16 @@ pushDictApp : GraphCtx -> PendingDictApp -> Unit
 pushGoal : GraphCtx -> Obligation -> Unit
 pushLocalDictApp : ModuleCtx -> String -> EvId -> LocalAbs -> List (Int, Mono) -> ScopeId -> Option Loc -> Mono -> Unit
 recDictAppEntry : Obligation -> List RecDictApp
+recPredicateArgs : GraphCtx -> Mono -> PredicateSlot -> Option (List Mono)
+recRoute : SiteCtx -> String -> ScopeId -> Mono -> PredicateSlot -> Route
+recRoutes : SiteCtx -> String -> ScopeId -> Mono -> List PredicateSlot -> List Route
+recSlotSubst : Mono -> List Int -> Option (List (Int, Mono))
 refileDeterminedRows : ModuleCtx -> Unit -> Unit
 refileGoals : GraphCtx -> GoalWindow -> List Int -> Unit
 repeatedGoalPairs : List Ty -> List Mono -> List (Mono, Mono)
 reqToObligation : ModuleCtx -> List (String, Mono) -> Require -> (IfaceRef, List Mono)
 residualSelectionStable : ModuleCtx -> List Int -> List (IfaceRef, List Mono) -> IfaceRef -> List Mono -> Bool
+resolveRecMono : SiteCtx -> String -> ScopeId -> IfaceRef -> Mono -> Route
 returnPosMethod : List String -> IfaceMethod -> List String
 returnPosMethodNames : List Decl -> List String
 returnPosOfDecl : Decl -> List String
@@ -127,17 +134,17 @@ siblingStaysSatisfiable : ModuleCtx -> Ref (List (Int, Mono)) -> List Int -> UOb
 siblingsStaySatisfiable : ModuleCtx -> GoalWindow -> List (Int, Mono) -> Bool
 siteEntry : Obligation -> List PendingEntry
 siteKindMonos : SiteKind -> List Mono
-slotRoute : SiteCtx -> String -> ScopeId -> PredicateSlot -> Route
-slotRoutes : SiteCtx -> String -> ScopeId -> List PredicateSlot -> List Route
+sitesFor : String -> Map String (List a) -> List a
 solveExactReturn : SiteCtx -> MethodReturnRequest -> MethodReturnResolution
 solveExactReturnInstance : SiteCtx -> MethodReturnRequest -> Wanted -> List Mono -> MethodReturnResolution
 solveExactReturnOnce : SiteCtx -> MethodReturnRequest -> MethodReturnResolution
 solvedCleanly : ModuleCtx -> (a -> List Mono) -> (Unit -> a) -> (Bool, a)
 solvedOnWalk : ModuleCtx -> ReqWalk -> IfaceRef -> List Mono -> (Unit -> List (IfaceRef, List Mono)) -> List (IfaceRef, List Mono)
 superGoalClosure : GraphCtx -> IfaceRef -> List Mono -> List (IfaceRef, List Mono)
+superGoalClosureGo : GraphCtx -> List (IfaceRef, List Mono) -> List IfaceRef -> List (IfaceRef, List Mono) -> List (IfaceRef, List Mono)
 topRouteV : SiteCtx -> String -> ScopeId -> IfaceRef -> Mono -> List Mono -> Route
 uOblArgs : GraphCtx -> UObligation -> List Mono
-uniqueMethodTemplateGiven : MethodPredicateTemplate -> List GivenEntry -> Option GivenEntry
+uniqueMethodTemplateGiven : GraphCtx -> MethodPredicateTemplate -> ScopeId -> List GivenEntry -> Option GivenEntry
 vectorGoal : IfaceRef -> List Mono -> Option (Mono, List Mono)
 walkDispatch : List String -> Ty -> Mono -> List (String, Mono)
 walkGoalDischarged : ReqWalk -> IfaceRef -> List Mono -> Bool

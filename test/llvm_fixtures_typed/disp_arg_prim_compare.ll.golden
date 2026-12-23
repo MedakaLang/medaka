@@ -311,19 +311,19 @@ decend3:
   %t13 = load i64, ptr %t2
   %t14 = notail call fastcc i64 @mdk.impl.496e74.636f6d70617265(i64 7, i64 %t13)
   %t15 = alloca i64
-  %t17 = icmp eq i64 %t14, 8589934593
+  %t17 = icmp eq i64 %t14, 440131068624897
   br i1 %t17, label %conyes18, label %connext18
 conyes18:
   store i64 3, ptr %t15
   br label %decend16
 connext18:
-  %t19 = icmp eq i64 %t14, 8589934595
+  %t19 = icmp eq i64 %t14, 440131068624899
   br i1 %t19, label %conyes20, label %connext20
 conyes20:
   store i64 5, ptr %t15
   br label %decend16
 connext20:
-  %t21 = icmp eq i64 %t14, 8589934597
+  %t21 = icmp eq i64 %t14, 440131068624901
   br i1 %t21, label %conyes22, label %connext22
 conyes22:
   store i64 7, ptr %t15
@@ -370,7 +370,7 @@ intok11:
   %t19 = icmp ne i64 %t18, 0
   br i1 %t19, label %then20, label %else20
 then20:
-  ret i64 8589934593
+  ret i64 440131068624897
 else20:
   %t21 = sub i64 5, 1
   %t22 = ashr i64 %arg0, 1
@@ -406,7 +406,7 @@ intok35:
   %t44 = icmp ne i64 %t43, 0
   br i1 %t44, label %then45, label %else45
 then45:
-  ret i64 8589934597
+  ret i64 440131068624901
 else45:
   %t46 = sub i64 %arg1, 1
   %t47 = notail call { i64, i1 } @llvm.ssub.with.overflow.i64(i64 %arg0, i64 %t46)
@@ -438,7 +438,7 @@ intok57:
   %t65 = icmp ne i64 %t64, 0
   br i1 %t65, label %then66, label %else66
 then66:
-  ret i64 8589934595
+  ret i64 440131068624899
 else66:
   %t67 = sub i64 %arg1, 1
   %t68 = notail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %arg0, i64 %t67)
@@ -481,7 +481,7 @@ intok85:
   %t93 = icmp ne i64 %t92, 0
   br i1 %t93, label %then94, label %else94
 then94:
-  ret i64 8589934595
+  ret i64 440131068624899
 else94:
   %t95 = sub i64 %arg0, 1
   %t96 = ashr i64 %arg0, 1
@@ -528,7 +528,7 @@ intok117:
   %t125 = icmp ne i64 %t124, 0
   br i1 %t125, label %then126, label %else126
 then126:
-  ret i64 8589934593
+  ret i64 440131068624897
 else126:
   %t127 = sub i64 %arg1, 1
   %t128 = notail call { i64, i1 } @llvm.ssub.with.overflow.i64(i64 %arg0, i64 %t127)
@@ -593,61 +593,61 @@ intok159:
   %t167 = icmp ne i64 %t166, 0
   br i1 %t167, label %then168, label %else168
 then168:
-  ret i64 8589934595
+  ret i64 440131068624899
 else168:
-  ret i64 8589934597
+  ret i64 440131068624901
 }
 
 ; mdk-module impl.5f5f757365725f5f3a3a4f72647c5f5f757365725f5f2e5461677c.636f6d70617265
 define internal fastcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f546167.636f6d70617265(i64 %arg0, i64 %arg1) {
 entry:
   %t0 = alloca i64
-  %t3 = icmp eq i64 %arg0, 17179869185
+  %t3 = icmp eq i64 %arg0, 32736240730113
   br i1 %t3, label %conyes4, label %connext4
 conyes4:
-  %t5 = icmp eq i64 %arg1, 17179869185
+  %t5 = icmp eq i64 %arg1, 32736240730113
   br i1 %t5, label %conyes6, label %connext6
 conyes6:
-  store i64 8589934595, ptr %t0
+  store i64 440131068624899, ptr %t0
   br label %decend1
 connext6:
   br label %clause2
 connext4:
   br label %clause2
 clause2:
-  %t8 = icmp eq i64 %arg0, 17179869185
+  %t8 = icmp eq i64 %arg0, 32736240730113
   br i1 %t8, label %conyes9, label %connext9
 conyes9:
-  %t10 = icmp eq i64 %arg1, 17179869187
+  %t10 = icmp eq i64 %arg1, 32736240730115
   br i1 %t10, label %conyes11, label %connext11
 conyes11:
-  store i64 8589934593, ptr %t0
+  store i64 440131068624897, ptr %t0
   br label %decend1
 connext11:
   br label %clause7
 connext9:
   br label %clause7
 clause7:
-  %t13 = icmp eq i64 %arg0, 17179869187
+  %t13 = icmp eq i64 %arg0, 32736240730115
   br i1 %t13, label %conyes14, label %connext14
 conyes14:
-  %t15 = icmp eq i64 %arg1, 17179869185
+  %t15 = icmp eq i64 %arg1, 32736240730113
   br i1 %t15, label %conyes16, label %connext16
 conyes16:
-  store i64 8589934597, ptr %t0
+  store i64 440131068624901, ptr %t0
   br label %decend1
 connext16:
   br label %clause12
 connext14:
   br label %clause12
 clause12:
-  %t17 = icmp eq i64 %arg0, 17179869187
+  %t17 = icmp eq i64 %arg0, 32736240730115
   br i1 %t17, label %conyes18, label %connext18
 conyes18:
-  %t19 = icmp eq i64 %arg1, 17179869187
+  %t19 = icmp eq i64 %arg1, 32736240730115
   br i1 %t19, label %conyes20, label %connext20
 conyes20:
-  store i64 8589934595, ptr %t0
+  store i64 440131068624899, ptr %t0
   br label %decend1
 connext20:
   notail call void @mdk_nonexhaustive_match()

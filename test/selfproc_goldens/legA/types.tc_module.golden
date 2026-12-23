@@ -50,7 +50,7 @@ inferTestBodies : TcEnv -> List Decl -> Unit
 initStepOf : InitRules -> String -> ModuleSeed -> ModuleBindings -> List Decl -> ModuleCtx -> DeclEnvs -> (EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))
 initViolationDiag : Option Loc -> InitViolation -> TcDiag
 judgeQuiescentGoals : ModuleCtx -> Unit -> Unit
-liveGoalsOf : ModuleCtx -> List Mono -> List (WrittenContext, UObligation) -> List LiveGoal
+liveGoalsOf : ModuleCtx -> List Mono -> List LiveGoal
 liveMemberIds : ModuleCtx -> List Mono -> Map String Unit
 liveVarIdsOf : ModuleCtx -> Mono -> List Int
 mainSpellingsOf : ModuleCtx -> DeclEnvs -> List Decl -> List MainSpelling
@@ -81,7 +81,7 @@ processSCC : TcEnv -> List (String, Ty) -> Map String (List (List Pat, Expr)) ->
 processSCCs : TcEnv -> List (String, Ty) -> Map String (List (List Pat, Expr)) -> List (List String) -> (List (String, Scheme), Map String (List (List Pat, Expr)))
 processTopGroups : TcEnv -> List (String, Ty) -> List (String, (List Pat, Expr)) -> List String -> Map String Unit -> (List (String, Scheme), Map String (List (List Pat, Expr)))
 publicDataScopeDecls : List Decl -> List Decl
-recordLiveRoots : ModuleCtx -> List (WrittenContext, UObligation) -> Unit
+recordLiveRoots : ModuleCtx -> Unit -> Unit
 recordModuleStart : GraphCtx -> String -> Unit
 recordTopBinderTypes : GraphCtx -> Map String Scheme -> List Decl -> Unit
 recordTopDeclBinderTypes : GraphCtx -> Map String Scheme -> Map String Unit -> Decl -> Unit

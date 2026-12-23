@@ -45,6 +45,7 @@ import support.ordmap.{
   omLookup,
   omHasKey,
   omDelete,
+  omSize,
   omFromNames,
   omFromPairs,
 }
@@ -1121,14 +1122,29 @@ dispValidate cf isFn fa s1 bindIx headsMap headsIx implHeads claimed root arity 
       else if anyList (h => omHasKey h memberSet) closure then
         None
       else
-        let innerSet = omDelete root memberSet
-        let outside =
-          omFromNames
-            (filterList (h => omHasKey h innerSet) implHeads
-              ++ flatMap (p => dispEntryRefs memberSet innerSet p) headsMap)
-            omEmpty
-        let entries = filterList (m => omHasKey m outside) members
+        let entries = dispEntries root memberSet headsMap implHeads members
         Some (DispGroup root members entries)
+
+-- The non-root members referenced by a bind or impl body outside the group. A
+-- group of the root alone has none, and must not pay for the walk over every
+-- bind's heads.
+dispEntries : String ->
+  OrdMap Unit ->
+  List (String, List String) ->
+  List String ->
+  List String ->
+  List String
+dispEntries root memberSet headsMap implHeads members =
+  let innerSet = omDelete root memberSet
+  if omSize innerSet == 0 then
+    []
+  else
+    let outside =
+      omFromNames
+        (filterList (h => omHasKey h innerSet) implHeads
+          ++ flatMap (p => dispEntryRefs memberSet innerSet p) headsMap)
+        omEmpty
+    filterList (m => omHasKey m outside) members
 
 -- the non-root members a bind OUTSIDE the group references.
 dispEntryRefs : OrdMap Unit ->

@@ -285,10 +285,10 @@ declare void @mdk_stash_run_stdout(i64)
 declare void @mdk_set_abort_report(i64, i64)
 declare void @mdk_enable_run_stdout_flush(i64)
 
-; mdk-module program
+; mdk-module module.5f5f757365725f5f
 define internal fastcc void @mdk.init.5f5f757365725f5f() {
 entry:
-  store i64 ptrtoint (ptr @mdk.gen.string.70726f6772616d..0 to i64), ptr @mdk.global.6d356635663735373336353732356635665f5f62617365
+  store i64 ptrtoint (ptr @mdk.gen.string.6d6f64756c652e35663566373537333635373235663566..0 to i64), ptr @mdk.global.6d356635663735373336353732356635665f5f62617365
   %t0 = notail call fastcc i64 @mdk.impl.496e74.6d6b53(i64 1)
   store i64 %t0, ptr @mdk.global.6d356635663735373336353732356635665f5f63656c6c
   ret void
@@ -300,7 +300,7 @@ entry:
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
   call fastcc void @mdk.init.5f5f757365725f5f()
   %t1 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f63656c6c
-  %t2 = notail call i64 @mdk_append(i64 %t1, i64 ptrtoint (ptr @mdk.gen.string.70726f6772616d..1 to i64))
+  %t2 = notail call i64 @mdk_append(i64 %t1, i64 ptrtoint (ptr @mdk.gen.string.70726f6772616d..0 to i64))
   notail call void @mdk_print_str(i64 %t2)
   ret i32 0
 }
@@ -326,7 +326,7 @@ decend1:
 @mdk.global.6d356635663735373336353732356635665f5f63656c6c = global i64 0
 ; mdk-module module.5f5f757365725f5f
 @mdk.global.6d356635663735373336353732356635665f5f62617365 = global i64 0
+; mdk-module module.5f5f757365725f5f
+@mdk.gen.string.6d6f64756c652e35663566373537333635373235663566..0 = private unnamed_addr constant { i64, i64, i64, [6 x i8] } { i64 1, i64 5, i64 5, [6 x i8] c"\68\65\6C\6C\6F\00" }
 ; mdk-module program
-@mdk.gen.string.70726f6772616d..0 = private unnamed_addr constant { i64, i64, i64, [6 x i8] } { i64 1, i64 5, i64 5, [6 x i8] c"\68\65\6C\6C\6F\00" }
-; mdk-module program
-@mdk.gen.string.70726f6772616d..1 = private unnamed_addr constant { i64, i64, i64, [7 x i8] } { i64 1, i64 6, i64 6, [7 x i8] c"\20\77\6F\72\6C\64\00" }
+@mdk.gen.string.70726f6772616d..0 = private unnamed_addr constant { i64, i64, i64, [7 x i8] } { i64 1, i64 6, i64 6, [7 x i8] c"\20\77\6F\72\6C\64\00" }

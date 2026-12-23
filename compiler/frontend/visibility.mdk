@@ -252,16 +252,21 @@ writtenImportsOf prog = match aliasImportSites prog
 -- The module path and location of one `import m as A`.  Built with record
 -- syntax and read with `.field`: eval represents positional and record
 -- construction differently, so one form per type (#4923).
-public export data AliasSite = AliasSite { asQuals : List String, asLoc : Loc }
+public export data AliasSite = AliasSite {
+  asQuals : List String,
+  asAlias : String,
+  asLoc : Loc,
+}
 
--- The module path and location of each `import m as A` in [prog].
+-- The module path, alias and location of each `import m as A` in [prog].
 export
 aliasImportSites : List Decl -> List AliasSite
 aliasImportSites [] = []
 aliasImportSites ((DAttrib _ d) :: rest) =
   aliasImportSites [d] ++ aliasImportSites rest
-aliasImportSites ((DUse _ (UseAlias quals _) loc) :: rest) =
-  AliasSite { asQuals = quals, asLoc = loc } :: aliasImportSites rest
+aliasImportSites ((DUse _ (UseAlias quals alias) loc) :: rest) =
+  AliasSite { asQuals = quals, asAlias = alias, asLoc = loc }
+    :: aliasImportSites rest
 aliasImportSites (_ :: rest) = aliasImportSites rest
 
 -- Only a `UseGroup` import is ever synthesized, so the final catch-all answering False

@@ -11,6 +11,7 @@ funSlotTableAfterModule : List (String, List PredicateSlot) -> Map String (List 
 funSlotTableEmpty : FunSlotTable
 funSlotTableOf : List (String, List PredicateSlot) -> FunSlotTable
 funSlotTablePrepend : List (String, List PredicateSlot) -> FunSlotTable -> FunSlotTable
+funSlotTableWithout : (String -> Bool) -> FunSlotTable -> FunSlotTable
 grantTopKey : String -> String -> String
 manifestDriverFor : DriveInputs -> Option String -> Option EntryKey
 methodGrantKey : String -> String -> String

@@ -24,6 +24,7 @@ authTermCells : Authority -> Map Int (Ref Authvar) -> Map Int (Ref Authvar)
 authTermIds : Authority -> Map Int Unit -> Map Int Unit
 authorityKey : Authority -> String
 authvarIdOf : (String, Ref Authvar) -> Int
+boundTvarId : List Int -> Mono -> List Int
 boundTyvarIds : List Int -> List Mono -> Option (List Int)
 cellIdSet : List (Ref Effvar) -> Map Int Unit
 cellIdSetGo : List (Ref Effvar) -> Map Int Unit -> Map Int Unit
@@ -136,6 +137,7 @@ monoUnboundIds : Mono -> List Int
 monoVarCells : Mono -> List (Ref Tyvar)
 monoVecSameGiven : List Mono -> List Mono -> Bool
 monoVectorClosed : List Mono -> Bool
+monosTvarIds : List Int -> List Mono -> List Int
 newEffvarId : GraphCtx -> Unit -> Int
 nthFunDomain : Int -> Mono -> Option Mono
 nthMono : Int -> List Mono -> Option Mono

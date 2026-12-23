@@ -194,7 +194,7 @@ i64Value : (Int, Int) -> Value a
 ifaceMethodNmE : IfaceMethod -> String
 ifaceRivalSeen : (String, String) -> List (String, String) -> Bool
 implDeclNames : Decl -> List String
-implDictRoutes : Option Int -> List Route -> List Route
+implDictRoutes : Option Int -> List Route -> List Route -> List Route
 implMethodEntry : EvalEnv (Value a) -> List ((String, String, String), List Int) -> TyConOrigin -> String -> List Ty -> ImplMethod -> (String, (Int, Value a))
 implMethodNames : List Decl -> List String
 implMethodReqCountEntry : String -> ImplMethod -> ((String, String), Int)

@@ -14,8 +14,12 @@ Use [LLVM's package repository](https://apt.llvm.org/) when the distribution
 does not provide version 21. macOS uses Apple Clang and `brew install bdw-gc`.
 The build cache and rebuild stamps distinguish compiler and linker versions,
 so switching toolchains rebuilds both emitter and CLI.
-A warm tree (`./medaka_emitter`
-present) rebuilds in two stages from current source; a cold tree bootstraps the
+A warm tree rebuilds in one stage: an earlier `medaka`, kept under
+`.medaka/builder/`, compiles the current source, and the result is also linked as
+`./medaka_emitter`. `MEDAKA_TWO_STAGE=1 make medaka` rebuilds the emitter from
+current source first and compiles `./medaka` with it, which is what CI and a
+release do; an edit to the code generator or the runtime takes that path by
+itself. A cold tree bootstraps the
 emitter from `compiler/seed/emitter.ll.gz` first. The checked-in seed carries no
 LLVM target triple, so a cold build works on x86_64 or arm64 from the same
 bytes. For a `medaka build` that uses the native emitter from outside the

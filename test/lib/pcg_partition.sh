@@ -11,10 +11,17 @@
 #
 #   pcg_partition <in.ll> <outdir> <n>     -> writes <outdir>/p0 .. p<k-1>,
 #                                             prints "<k> mod" or "<k> nomark"
+#   pcg_partition <in.ll> <outdir> <n> named -> the same partitions, each written
+#                                             under its line of <outdir>/names
 #
-# <n> empty means DERIVE k: one partition per module scope, each `impl:` group
-# folded onto the module scope that precedes it, `program` alone at the end. <n>
+# <n> empty means DERIVE k: one partition per scope, `program` at the end. <n>
 # nonzero coalesces to exactly n instead (see MEDAKA_CODEGEN_PARTS).
+#
+# It also writes <outdir>/names, one line per partition in order: the name the
+# caller compiles that partition under. A partition's bitcode carries its input
+# file's name, and p<i> moves whenever a scope is added before it, so under the
+# ordinal a new module would recompile every partition after it. With <n> empty
+# the name is a hash of the scope's word; otherwise it is the ordinal.
 #
 # IR WITH NO MARKERS AT ALL degrades to one partition holding the input verbatim,
 # printing "1 nomark", because the caller cannot avoid meeting it: stage A always
@@ -57,13 +64,21 @@
 #     declaring everything everywhere would put every module's string-constant types
 #     in every partition and hand the cache a miss on every edit.
 # The `; mdk-module` markers themselves are dropped: 3.7% of the IR text, and clang
-# does not need them.
+# does not need them. Every other top-level comment is dropped too: the emitter may
+# write one (`; tmc: <fn> <mode>`) ahead of the marker of the entity it describes,
+# where it would land in, and change the bytes of, the partition before.
 #
 # Both halves of that promise depend on every entity carrying a marker: an entity
 # that reached the preamble instead would be BROADCAST, i.e. defined n times over.
 # That is why an unreadable marker is refused rather than skipped.
+# Any awk gives the same partitions; mawk gives them in half gawk's time. The C
+# locale is part of that (gawk decodes UTF-8 otherwise) and makes a scope name's
+# bytes, not its characters, what the file name is made from.
+if [ -z "${PCG_AWK:-}" ]; then
+  if command -v mawk >/dev/null 2>&1; then PCG_AWK=mawk; else PCG_AWK=awk; fi
+fi
 pcg_partition() {
-  awk -v PARTS="$3" -v DIR="$2" '
+  LC_ALL=C "$PCG_AWK" -v PARTS="$3" -v DIR="$2" -v NAMED="${4:-}" '
   # The type of a global, as the balanced prefix of the text after `constant`/
   # `global`: `{ i64, i64, i64, [2 x i8] }` before its initializer, `[2 x i64]`
   # before its elements, or a bare `i64`.
@@ -116,7 +131,30 @@ pcg_partition() {
       NPARTS = PARTS
     }
     part[""] = 0
-    for (i = 0; i < NPARTS; i++) OF[i] = DIR "/p" i
+    if (PARTS == "") {
+      for (i = 1; i <= nord; i++) {
+        s = ord[i]
+        if (s == "" || (part[s] in NAME)) continue
+        NAME[part[s]] = stable(s)
+      }
+    }
+    for (i = 0; i < NPARTS; i++) {
+      if (!(i in NAME) || (NAME[i] in taken)) { for (i = 0; i < NPARTS; i++) NAME[i] = "p" i; break }
+      taken[NAME[i]] = 1
+    }
+    for (i = 0; i < NPARTS; i++) OF[i] = DIR "/" (NAMED == "" ? "p" i : NAME[i])
+  }
+  # A name for a scope that depends on the scope alone: two 31-bit polynomial
+  # hashes of its word.  awk has no ord(), hence the table.
+  function stable(s,   i, n, h1, h2, c) {
+    if (!ordready) { for (i = 1; i < 128; i++) ORD[sprintf("%c", i)] = i; ordready = 1 }
+    h1 = 7; h2 = 11; n = length(s)
+    for (i = 1; i <= n; i++) {
+      c = ORD[substr(s, i, 1)]
+      h1 = (h1 * 31 + c) % 2147483629
+      h2 = (h2 * 131 + c) % 2147483587
+    }
+    return sprintf("m%08x%08x", h1, h2)
   }
   # ONE output file open at a time. A partition per module means ~77 of them, and
   # one-true-awk (the /usr/bin/awk of older macOS) caps simultaneous output
@@ -159,6 +197,7 @@ pcg_partition() {
       if (cur == "") die("`; mdk-module` marker with no scope name at line " FNR " — the emitted IR is corrupt")
       markers++; note(cur); next
     }
+    if ($0 ~ /^;/) next
     sz[cur]++
     if ($0 ~ /^define /) {
       ind = 1
@@ -200,6 +239,7 @@ pcg_partition() {
       sub(/^[ \t]+/, "", cur); sub(/[ \t]+$/, "", cur)
       tp = part[cur]; next
     }
+    if ($0 ~ /^;/) next
     l = $0
     if (l ~ /^define /) { ind = 1; sub(/^define internal /, "define hidden ", l) }
     else if (l ~ /^@/) { sub(/ = private /, " = hidden ", l); sub(/ = internal /, " = hidden ", l) }
@@ -224,6 +264,12 @@ pcg_partition() {
       }
       close(OF[q])
     }
+    # One line per partition, in order: the name it is compiled under.  Two scopes
+    # with one name, or any partition without one, leave every partition its ordinal.
+    NAMES = DIR "/names"
+    printf "" > NAMES
+    for (q = 0; q < NPARTS; q++) print NAME[q] >> NAMES
+    close(NAMES)
     print NPARTS " mod"
   }
   ' "$1" "$1"

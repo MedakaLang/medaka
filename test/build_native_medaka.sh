@@ -64,6 +64,26 @@ STACK_SIZE="${STACK_SIZE:-0x20000000}"
 # this figure indefinitely.
 # (Not applied to the parallel oracle build, where 10× the RSS causes memory
 # pressure that erases the win — see test/build_oracles.sh.) User env value wins.
+# The stdlib package emit is bound by collection at that size and takes its own,
+# PKG_HEAP. CPU seconds and peak RSS of that emit: 1 GiB 48 / 1.6 GB, 2 GiB 32 /
+# 2.4 GB, 3 GiB 24 / 3.4 GB, 4 GiB 20 / 4.5 GB; a GC_FREE_SPACE_DIVISOR of 2 gains
+# nothing over the runtime's 1. 3 GiB, because the package emit runs beside the CLI
+# emit (about 9 GB together) and this box runs two builds: a machine of 14 GiB or
+# more with 10 GiB available (macOS has no such figure, so there the total alone
+# decides). The CLI graph keeps 1 GiB: 4 GiB would save it 3% of its instructions
+# and about 10% of its CPU for another 1.1 GB. A GC_INITIAL_HEAP_SIZE in the
+# environment wins for both.
+pkg_heap_default() {
+  if [ -r /proc/meminfo ]; then
+    awk '/^MemTotal:/ { total = $2 } /^MemAvailable:/ { free = $2 }
+      END { print (total >= 14680064 && free >= 10485760) ? "3221225472" : "1073741824" }' /proc/meminfo
+  elif _mem="$(sysctl -n hw.memsize 2>/dev/null)" && [ "${_mem:-0}" -ge 15032385536 ]; then
+    echo 3221225472
+  else
+    echo 1073741824
+  fi
+}
+PKG_HEAP="${GC_INITIAL_HEAP_SIZE:-$(pkg_heap_default)}"
 export GC_INITIAL_HEAP_SIZE="${GC_INITIAL_HEAP_SIZE:-1073741824}"
 OUT="${1:-$ROOT/medaka}"
 EMITTER="$ROOT/medaka_emitter"
@@ -85,6 +105,39 @@ FORCE_EMITTER_REBUILD="${FORCE_EMITTER_REBUILD:-0}"
 # then runs `make test`, whose `.PHONY` `medaka` prerequisite would otherwise
 # re-link (~55 s) over the binary it just downloaded. See stage B below.
 SKIP_CLI_LINK_IF_FRESH="${SKIP_CLI_LINK_IF_FRESH:-0}"
+
+# ---- ONE STAGE: the developer's loop ---------------------------------------------
+# `medaka` runs as the emitter when started as `medaka_emitter` or under
+# MEDAKA_EMITTER_MODE=1, so a tree needs one binary, and the binary that compiles a
+# tree need not be built from it: an earlier `medaka` will do, as stage A's emitter
+# always was one. A default build keeps such a binary, the BUILDER, under
+# .medaka/builder/, has it compile the CLI graph, installs the result as ./medaka and
+# hard-links that as ./medaka_emitter. Stage A is not taken.
+#
+# What differs from two stages is the machine code of ./medaka: it is the work of the
+# builder's code generator, where two stages give the tree's own. So two stages are
+# taken whenever that could matter or one cannot be:
+#   MEDAKA_TWO_STAGE=1, or CI set (the fixpoint, the seed and a release are two-stage);
+#   FORCE_EMITTER_REBUILD=1, an explicit output path, MEDAKA_LINK_ENTRY;
+#   a source that decides generated code differs from the builder's: compiler/backend,
+#     compiler/ir and runtime/ (FP_CODEGEN);
+#   no builder is kept yet, or it crashed, or its IR does not fit the runtime's ABI.
+# A two-stage build leaves its ./medaka as the builder of the builds after it, so the
+# builder changes only then. That is deliberate: what the builder keeps between runs
+# is keyed on its identity.
+#
+# A tree the builder REJECTS (exit 1 or 3: a parse error, a diagnostic) fails the
+# build with its diagnostics, at once: no second emitter, no seed bootstrap. A tree
+# whose own compiler would accept what the builder rejects needs MEDAKA_TWO_STAGE=1
+# once, which also makes the result the builder.
+MEDAKA_TWO_STAGE="${MEDAKA_TWO_STAGE:-}"
+[ -z "$MEDAKA_TWO_STAGE" ] && [ -n "${CI:-}" ] && MEDAKA_TWO_STAGE=1
+BUILDER_DIR="$ROOT/.medaka/builder"
+BUILDER="$BUILDER_DIR/medaka_emitter"
+BUILDER_STAMP="$BUILDER_DIR/codegen.srcstamp"
+# The stdlib package object of the last build and the key it was emitted under: a
+# one-stage link needs a package before the binary that emits this tree's exists.
+PKG_KEEP_DIR="$ROOT/.medaka/package"
 
 # ---- PARALLEL CODEGEN: ThinLTO on BOTH links (issues #2681, #2725) --------------
 # ON BY DEFAULT where the LLVM tools it needs are actually present, and used for
@@ -387,6 +440,7 @@ toolchain_fingerprint() {
 }
 FP_TOOLCHAIN="$(toolchain_fingerprint)" || exit 1
 echo "build toolchain: $("$CC" --version | head -n 1) ($FP_TOOLCHAIN)"
+echo "stdlib package emit initial GC heap: $PKG_HEAP bytes"
 
 toolchain_matches() {
   [ -f "$1" ] && [ "$(cat "$1")" = "$FP_TOOLCHAIN" ]
@@ -503,6 +557,14 @@ BUILD_BEGAN="$WORK/began"
 FP_FULL="$(src_fingerprint_full)"
 FP_COMPILER="$(src_fingerprint_compiler)"
 FP_RUNTIME="$(src_fingerprint_runtime)"
+# The sources that decide what code is generated for a given program and what
+# runtime it is linked with. A builder kept from a tree where these differ does not
+# stand in for this tree's own emitter (see ONE STAGE).
+FP_CODEGEN="$( ( cd "$ROOT" && find -H compiler/backend compiler/ir -name '*.mdk' -not -name '*_test.mdk' -print \
+    | LC_ALL=C sort | while IFS= read -r f; do
+      printf '%s\n' "$f"
+      cat "$f"
+    done; printf 'runtime %s\n' "$FP_RUNTIME" ) | hash_stream | cut -d' ' -f1 )"
 
 # What the emitter and the CLI of this build may claim to be built from. Each is
 # replaced when the claim would be false, and is what the binary carries and its
@@ -685,6 +747,11 @@ cli_key_for() {
     "$(cache_tag "${CLI_OPT:--O2}")" "$(cache_tag "$1")" "$GC_LINK" "$(cache_tag "$BUILD_COMMIT")" "$(cache_tag "$BUILD_DATE")"
 }
 CLI_KEY="$(cli_key_for "$PCG_MODE")"
+# A one-stage ./medaka is the same compiler in other machine code. It is stored under
+# a key of its own, so a two-stage build is never served one; a one-stage build takes
+# either.
+CLI_KEY_ONE=""
+[ -n "$CLI_KEY" ] && CLI_KEY_ONE="$CLI_KEY-one"
 
 # Each entry is two files: <key>.bin (the binary) and <key>.sha (the digest of exactly
 # those stored bytes). Validation recomputes the digest BEFORE the entry is copied
@@ -812,16 +879,31 @@ fi
 # ---- COLD START: no native emitter yet -> bootstrap emitter_v0 from the seed ----
 # Tolerant: a lagging committed seed must NOT abort the build (it builds a working
 # emitter_v0 from the current-source re-emission, which then compiles current source).
+cold_start() {
 if [ ! -x "$EMITTER" ]; then
   rm -f "$EMITTER_TOOLCHAIN_STAMP" || exit 1
   echo "cold start: no $EMITTER — bootstrapping emitter_v0 from the gzipped seed (tolerant) ..."
-  SEED_TOLERANT=1 sh "$ROOT/test/bootstrap_from_seed.sh" "$EMITTER" tolerant
+  # -O0: stage A below rebuilds this emitter, so it runs once.  Its compile plus
+  # that one emit cost 92 CPU-s at -O0, 135 at -O1 and 164 at -O2, on 2026-12-22.
+  SEED_TOLERANT=1 EMITTER_OPT="${EMITTER_OPT:--O0}" sh "$ROOT/test/bootstrap_from_seed.sh" "$EMITTER" tolerant
   rc=$?
   if [ "$rc" = 2 ]; then echo "skipping (clang/libgc absent)"; exit 2; fi
   if [ "$rc" != 0 ] || [ ! -x "$EMITTER" ]; then
     echo "FAIL: cold bootstrap did not produce $EMITTER"; exit 1
   fi
 fi
+}
+
+# One stage or two (see ONE STAGE). Decided here, ahead of the cold start, which a
+# one-stage build has no use for: it never runs $EMITTER to compile.
+ONE_STAGE=0
+if [ "$MEDAKA_TWO_STAGE" != "1" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] \
+   && [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] && [ -n "$PCG_BIN" ] \
+   && [ -x "$BUILDER" ] && [ -s "$PKG_KEEP_DIR/package.o" ] \
+   && [ "$(cat "$BUILDER_STAMP" 2>/dev/null)" = "$FP_CODEGEN" ]; then
+  ONE_STAGE=1
+fi
+[ "$ONE_STAGE" = "1" ] || cold_start
 
 # ---- Resolve section-level dead-code-elim flags (issue #120) --------------------
 # -ffunction-sections/-fdata-sections put each fn/global in its own section so the
@@ -859,7 +941,10 @@ esac
 # documented spelling, not from a measurement.
 PCG_CACHE_DIR="$MEDAKA_SCRATCH/medaka-thinlto-cache"
 PCG_OBJECT_CACHE_DIR="$MEDAKA_SCRATCH/medaka-partition-cache"
-PCG_OBJECT_CACHE_MAX="${MEDAKA_PARTITION_CACHE_MAX:-8192}"
+# Objects kept. A cold build of the emitter and the CLI writes about 2,250 (90 MB),
+# and every worktree that shares $MEDAKA_SCRATCH shares the directory. At 65,536
+# objects it holds about 5 GB.
+PCG_OBJECT_CACHE_MAX="${MEDAKA_PARTITION_CACHE_MAX:-65536}"
 case "$PCG_OBJECT_CACHE_MAX" in
   ''|*[!0-9]*) echo "MEDAKA_PARTITION_CACHE_MAX must be a non-negative integer" >&2; exit 1 ;;
 esac
@@ -939,6 +1024,11 @@ pcg_digest() {
 # the stdlib package, which links as a native object beside the ThinLTO modules,
 # shares the cache and its validation. It is an empty word for a plain object.
 # PCG_LAST says whether the last call was served from the cache or compiled.
+# The text a partition's cache key is the digest of: $1 the digest of its IR, the
+# rest clang's arguments for it.
+pcg_key_text() {
+  printf '%s\n' 'partition-bitcode-v1' "$FP_TOOLCHAIN" "$CC" "$PCG_TARGET" "${MACOSX_DEPLOYMENT_TARGET:-}" "${SDKROOT:-}" "${CCC_OVERRIDE_OPTIONS:-}" "$@"
+}
 pcg_cached_compile() {
   _pcg_input="$1"; _pcg_opt="$2"; _pcg_err="$3"; _pcg_lto="${4--flto=thin}"
   _pcg_obj="$_pcg_input.o"
@@ -947,7 +1037,7 @@ pcg_cached_compile() {
   _pcg_key=
   if [ -n "$PCG_OBJECT_CACHE_DIR" ] \
      && _pcg_input_digest="$(pcg_digest < "$_pcg_input")" \
-     && _pcg_key="$(printf '%s\n' 'partition-bitcode-v1' "$FP_TOOLCHAIN" "$CC" "$PCG_TARGET" "${MACOSX_DEPLOYMENT_TARGET:-}" "${SDKROOT:-}" "${CCC_OVERRIDE_OPTIONS:-}" "$_pcg_input_digest" "$@" | pcg_digest)"; then
+     && _pcg_key="$(pcg_key_text "$_pcg_input_digest" "$@" | pcg_digest)"; then
     _pcg_cached="$PCG_OBJECT_CACHE_DIR/$_pcg_key.o"
     _pcg_sum="$PCG_OBJECT_CACHE_DIR/$_pcg_key.sha"
     if [ -f "$_pcg_cached" ] && [ -f "$_pcg_sum" ] \
@@ -983,19 +1073,72 @@ pcg_cached_compile() {
   return 0
 }
 
+# Least recently used first: a hit touches its object. Sorting the directory costs
+# time proportional to its size and every build ends here, so the sort waits until
+# the count is an eighth over the cap, and then trims back to the cap.
 pcg_evict_objects() {
   [ -n "$PCG_OBJECT_CACHE_DIR" ] || return 0
   find "$PCG_OBJECT_CACHE_DIR" -name '.pcg.*' -type f -mtime +1 -delete 2>/dev/null || true
-  ls -1t "$PCG_OBJECT_CACHE_DIR" 2>/dev/null | {
-    _pcg_n=0
-    while IFS= read -r _pcg_name; do
-      case "$_pcg_name" in *.o) ;; *) continue ;; esac
-      _pcg_n=$((_pcg_n + 1))
-      [ "$_pcg_n" -le "$PCG_OBJECT_CACHE_MAX" ] && continue
-      _pcg_file="$PCG_OBJECT_CACHE_DIR/$_pcg_name"
-      rm -f "$_pcg_file" "${_pcg_file%.o}.sha" 2>/dev/null || true
-    done
-  }
+  _pcg_count="$(ls -f "$PCG_OBJECT_CACHE_DIR" 2>/dev/null | grep -c '\.o$')"
+  [ "$_pcg_count" -gt $(( PCG_OBJECT_CACHE_MAX + PCG_OBJECT_CACHE_MAX / 8 )) ] || return 0
+  ( cd "$PCG_OBJECT_CACHE_DIR" || exit 0
+    ls -1t | awk -v max="$PCG_OBJECT_CACHE_MAX" '
+      /\.o$/ && ++n > max { print; sub(/o$/, "sha"); print }' | xargs rm -f ) 2>/dev/null || true
+}
+
+# Digests of the files named on stdin, one `<digest>  <name>` line each, from as few
+# hasher processes as their names fit in.
+pcg_hash_files() {
+  case "$HASH_KIND" in
+    sha256sum) xargs sha256sum ;;
+    shasum) xargs shasum -a 256 ;;
+    *) return 1 ;;
+  esac
+}
+
+# pcg_fetch_hits OPT: in a directory of partitions listed in ./names, copy in every
+# object the partition cache holds and write the names it does not hold to ./misses.
+# It answers what pcg_cached_compile would for each, with a constant number of
+# processes where that takes a dozen a partition: a build that changed one module
+# was spending more time finding its 1,500 other objects than compiling. Whatever it
+# cannot settle it leaves in ./misses, and pcg_cached_compile settles those.
+pcg_fetch_hits() {
+  _pf_opt="$1"
+  : > fetch; : > expect; : > hits
+  cp names misses || return 1
+  [ -n "$PCG_OBJECT_CACHE_DIR" ] || return 0
+  # xargs splits its input at blanks and quotes.
+  case "$PCG_OBJECT_CACHE_DIR" in *[!A-Za-z0-9_./+,:@=-]*) return 0 ;; esac
+  pcg_hash_files < names > in.sums 2>/dev/null || return 0
+  mkdir keys || return 0
+  while read -r _pf_digest _pf_name; do
+    case "$_pf_digest" in *[!0-9a-f]*|'') return 0 ;; esac
+    [ "${#_pf_digest}" = 64 ] || return 0
+    pcg_key_text "$_pf_digest" -x ir "$_pf_opt" -flto=thin -c $GC_SECTION_CFLAGS "$_pf_name" -o "$_pf_name.o" > "keys/$_pf_name"
+  done < in.sums
+  ( cd keys && pcg_hash_files < ../names ) > key.sums 2>/dev/null || return 0
+  : > misses
+  while read -r _pf_key _pf_name; do
+    _pf_cached="$PCG_OBJECT_CACHE_DIR/$_pf_key.o"
+    _pf_expected=
+    if [ "${#_pf_key}" = 64 ] && [ -f "$_pf_cached" ] && [ -f "$PCG_OBJECT_CACHE_DIR/$_pf_key.sha" ] \
+       && read -r _pf_expected < "$PCG_OBJECT_CACHE_DIR/$_pf_key.sha" && [ "${#_pf_expected}" = 64 ]; then
+      printf '%s\n%s\n' "$_pf_cached" "$_pf_name.o" >> fetch
+      printf '%s  %s\n' "$_pf_expected" "$_pf_name.o" >> expect
+    else
+      printf '%s\n' "$_pf_name" >> misses
+    fi
+  done < key.sums
+  [ -s fetch ] || return 0
+  xargs -n 2 -P "$MEDAKA_CODEGEN_JOBS" cp < fetch 2>/dev/null
+  # An object that is not the one stored (or did not arrive) is compiled instead.
+  sed 's/^[0-9a-f]*  //' expect | pcg_hash_files > got.sums 2>/dev/null
+  awk 'NR == FNR { got[$2] = $1; next }
+       { name = substr($2, 1, length($2) - 2)
+         if (got[$2] == $1) print name > "hits"; else print name >> "misses" }' got.sums expect
+  while read -r _pf_name; do rm -f "$_pf_name.o"; done < misses
+  # A hit is the newest entry of the cache, as pcg_cached_compile leaves one.
+  awk 'NR % 2 == 1' fetch | xargs touch 2>/dev/null || true
 }
 
 pcg_link() {
@@ -1013,7 +1156,9 @@ pcg_link() {
   # degrades), so the caller's log line and its cache key read them from here rather
   # than from $MEDAKA_CODEGEN_PARTS and $PCG_MODE, which are decided before any IR
   # exists.
-  _pinfo="$(pcg_partition "$_ll" "$_pdir" "$MEDAKA_CODEGEN_PARTS" 2>>"$_perr")"
+  _pcg_t0="$(date +%s)"
+  _pinfo="$(pcg_partition "$_ll" "$_pdir" "$MEDAKA_CODEGEN_PARTS" named 2>>"$_perr")"
+  _pcg_t1="$(date +%s)"
   PCG_PARTS_USED="${_pinfo% *}"
   case "$PCG_PARTS_USED" in
     ''|*[!0-9]*) echo "pcg: module partitioning failed" >>"$_perr"; return 1 ;;
@@ -1036,17 +1181,36 @@ pcg_link() {
     # last job's exit status, so a mid-list failure is otherwise invisible, and
     # concurrent appends to one shared error file interleave. A missing status file
     # counts as a failure, not as success.
+    # Each partition is compiled under the name pcg_partition gave it, which for a
+    # module is a hash of its scope: the bitcode carries the input's name, so under
+    # p<i> adding one module would move every later partition off its cache entry.
+    # n<i> holds partition i's name; a missing or short list keeps the ordinals.
+    # ./names lists the partitions as the partitioner named their files; an IR
+    # without markers is the one file p0.
+    if [ "$(wc -l < names 2>/dev/null | tr -d ' ')" != "$PCG_PARTS_USED" ]; then
+      _i=0
+      : > names
+      while [ "$_i" -lt "$PCG_PARTS_USED" ]; do
+        printf 'p%s\n' "$_i" >> names
+        _i=$(( _i + 1 ))
+      done
+    fi
+
+    pcg_fetch_hits "$_popt" || cp names misses || exit 1
+
     _j=0
     while [ "$_j" -lt "$MEDAKA_CODEGEN_JOBS" ]; do
       (
-        _k=$_j
-        while [ "$_k" -lt "$PCG_PARTS_USED" ]; do
-          if pcg_cached_compile "p$_k" "$_popt" "p$_k.err"
-          then printf 'ok' > "p$_k.status"
-          else printf 'fail' > "p$_k.status"
+        _k=0
+        while IFS= read -r _pcg_part; do
+          if [ $(( _k % MEDAKA_CODEGEN_JOBS )) = "$_j" ]; then
+            if pcg_cached_compile "$_pcg_part" "$_popt" "$_pcg_part.err"
+            then : > "$_pcg_part.$PCG_LAST"
+            else rm -f "$_pcg_part.o"
+            fi
           fi
-          _k=$(( _k + MEDAKA_CODEGEN_JOBS ))
-        done
+          _k=$(( _k + 1 ))
+        done < misses
       ) &
       _j=$(( _j + 1 ))
     done
@@ -1054,19 +1218,24 @@ pcg_link() {
 
     _objs=""
     _i=0
-    while [ "$_i" -lt "$PCG_PARTS_USED" ]; do
-      if [ "$(cat "p$_i.status" 2>/dev/null)" != "ok" ] || [ ! -s "p$_i.o" ]; then
-        echo "pcg: partition $_i produced no ThinLTO object:" >>"$_perr"
-        cat "p$_i.err" >>"$_perr" 2>/dev/null
+    while IFS= read -r _pcg_part; do
+      if [ ! -s "$_pcg_part.o" ]; then
+        echo "pcg: partition $_i ($_pcg_part) produced no ThinLTO object:" >>"$_perr"
+        cat "$_pcg_part.err" >>"$_perr" 2>/dev/null
         exit 1
       fi
-      _objs="$_objs p$_i.o"
+      _objs="$_objs $_pcg_part.o"
       _i=$(( _i + 1 ))
-    done
+    done < names
 
+    _pcg_t2="$(date +%s)"
+    _pcg_hits=$(( $(wc -l < hits | tr -d ' ') + $(ls | grep -c '\.hit$') ))
     # $_objs, $PCG_LTO_LDFLAGS and the GC flag vars are deliberately unquoted word lists.
     "$CC" -pthread "$_popt" -flto=thin $PCG_LTO_LDFLAGS "$@" $GC_SECTION_CFLAGS $GC_CFLAGS \
           $_objs "$RT" "$ROOT"/runtime/vm/*.c "$PROCESS_RT" "$STDIO_RT" $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$_pout" 2>>"$_perr"
+    _pcg_rc=$?
+    echo "  codegen: partition $(( _pcg_t1 - _pcg_t0 ))s; compile $(( _pcg_t2 - _pcg_t1 ))s ($_pcg_hits of $PCG_PARTS_USED partitions from the partition cache); ThinLTO link $(( $(date +%s) - _pcg_t2 ))s."
+    exit "$_pcg_rc"
   )
 }
 
@@ -1087,6 +1256,9 @@ pcg_link() {
 # cache by the IR's digest, the toolchain and the -O level, and the whole job runs
 # beside the CLI's own emit, which takes longer.
 #
+# The emit itself is skipped when that cache holds an object under pkg_key, which
+# names the emit's inputs instead of its output.
+#
 # `-u mdk_pkg` keeps the record when nothing in `medaka` names it yet: the linker
 # would otherwise drop its section, and with it the strong definition that must
 # replace runtime/vm/package.c's weak default.
@@ -1096,10 +1268,88 @@ case "$(uname -s)" in
 esac
 
 # pkg_build <dir> <-O level>: leaves <dir>/package.o, or the reason in <dir>/error.
+# PKG_WITH, when set, is a `medaka` to emit it with in place of $EMITTER.
+PKG_WITH=""
+# No collection headroom for this emit (runtime/medaka_gc_headroom.c says why), and
+# its own initial heap (PKG_HEAP).
+pkg_emit() {
+  if [ -n "$PKG_WITH" ]; then
+    GC_INITIAL_HEAP_SIZE="$PKG_HEAP" MEDAKA_GC_HEADROOM="${MEDAKA_GC_HEADROOM:-1}" \
+      MEDAKA_EMITTER_MODE=1 MEDAKA_EMIT_HALF=package "$PKG_WITH" "$RUNTIME" "$CORE" "$STDLIB"
+  else
+    GC_INITIAL_HEAP_SIZE="$PKG_HEAP" MEDAKA_GC_HEADROOM="${MEDAKA_GC_HEADROOM:-1}" \
+      MEDAKA_EMIT_HALF=package "$EMITTER" "$RUNTIME" "$CORE" "$STDLIB"
+  fi
+}
+
+# pkg_key <-O level>: everything package.o is a function of. The emitter is named by
+# its bytes, because a seed-bootstrapped one carries no stamp. The sources are what
+# the package mode loads: runtime.mdk, core.mdk and every other non-test module
+# under stdlib/. Every MEDAKA_* and MDK_* variable is hashed, less those that only
+# steer this script, so one the emitter comes to read cannot be left out. The rest
+# is what pcg_cached_compile keys its object on.
+pkg_key() {
+  _pk_emitter="$(pcg_digest < "$EMITTER")" || return 1
+  _pk_stdlib="$( ( cd "$ROOT" && find -H stdlib \( -name '*.mdk' -not -name '*_test.mdk' -o -name medaka.toml \) -print | LC_ALL=C sort | while IFS= read -r f; do
+      printf '%s\n' "$f"
+      cat "$f"
+    done ) | pcg_digest)" || return 1
+  _pk_env="$(env | grep -E '^(MEDAKA|MDK)_' \
+    | grep -vE '^MEDAKA_(SCRATCH|BUILD_CACHE_DIR|BUILD_CACHE_MAX|PARTITION_CACHE|PARTITION_CACHE_MAX|CODEGEN_JOBS|CODEGEN_PARTS|PARALLEL_CODEGEN|LLVM_BINDIR|TWO_STAGE|EMIT_HALF)=' \
+    | LC_ALL=C sort)"
+  printf '%s\n' 'package-emit-v1' "$_pk_emitter" "$_pk_stdlib" "$ABI_VERSION" \
+    'MEDAKA_EMIT_HALF=package' "$_pk_env" "$1" \
+    "$GC_SECTION_CFLAGS" "$FP_TOOLCHAIN" "$CC" "$PCG_TARGET" \
+    "${MACOSX_DEPLOYMENT_TARGET:-}" "${SDKROOT:-}" "${CCC_OVERRIDE_OPTIONS:-}" | pcg_digest
+}
+
+# pkg_object_get <key> <dest>: copy the stored object to <dest> and check the COPY
+# against its digest, since another build may replace or evict the entry meanwhile.
+pkg_object_get() {
+  _pk_cached="$PCG_OBJECT_CACHE_DIR/$1.o"
+  if [ -f "$_pk_cached" ] \
+     && _pk_expected="$(cat "$PCG_OBJECT_CACHE_DIR/$1.sha" 2>/dev/null)" \
+     && cp "$_pk_cached" "$2" 2>/dev/null \
+     && [ -s "$2" ] \
+     && _pk_actual="$(pcg_digest < "$2")" \
+     && [ "$_pk_actual" = "$_pk_expected" ]; then
+    touch "$_pk_cached" 2>/dev/null || true
+    return 0
+  fi
+  rm -f "$2"
+  return 1
+}
+
+# pkg_object_put <key> <object>: publish through temporary names; never fatal.
+pkg_object_put() {
+  _pk_tmp="$(mktemp "$PCG_OBJECT_CACHE_DIR/.pcg.XXXXXXXXXX" 2>/dev/null)" || return 0
+  if cp "$2" "$_pk_tmp.o" 2>/dev/null \
+     && pcg_digest < "$_pk_tmp.o" > "$_pk_tmp.sha" \
+     && [ -s "$_pk_tmp.sha" ]; then
+    mv -f "$_pk_tmp.o" "$PCG_OBJECT_CACHE_DIR/$1.o" 2>/dev/null \
+      && mv -f "$_pk_tmp.sha" "$PCG_OBJECT_CACHE_DIR/$1.sha" 2>/dev/null || true
+  fi
+  rm -f "$_pk_tmp" "$_pk_tmp.o" "$_pk_tmp.sha" 2>/dev/null || true
+  return 0
+}
+
 pkg_build() {
   _pk_dir="$1"; _pk_opt="$2"
   _pk_t0="$(date +%s)"
-  if ! MEDAKA_EMIT_HALF=package "$EMITTER" "$RUNTIME" "$CORE" "$STDLIB" > "$_pk_dir/package" 2>"$_pk_dir/error"; then
+  _pk_key=
+  # A one-stage build emits with the binary it has just linked (PKG_WITH), whose
+  # bytes no earlier build had, so there is nothing to look up.
+  if [ -n "$PCG_OBJECT_CACHE_DIR" ] && [ -z "$PKG_WITH" ]; then
+    _pk_key="$(pkg_key "$_pk_opt")" || _pk_key=
+  fi
+  # FORCE_EMITTER_REBUILD asks for both stages to be real.
+  if [ -n "$_pk_key" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] \
+     && pkg_object_get "$_pk_key" "$_pk_dir/package.o"; then
+    printf 'hit (emit skipped; %s bytes of object; %ss)\n' \
+      "$(wc -c < "$_pk_dir/package.o" | tr -d ' ')" "$(( $(date +%s) - _pk_t0 ))" > "$_pk_dir/summary"
+    return 0
+  fi
+  if ! pkg_emit > "$_pk_dir/package" 2>"$_pk_dir/error"; then
     return 1
   fi
   if ! abi_matches "$_pk_dir/package"; then
@@ -1113,6 +1363,10 @@ pkg_build() {
     printf '%s' "$PCG_LAST" > status
     exit "$_pk_rc" ) || return 1
   [ -s "$_pk_dir/package.o" ] || { echo "package: no object produced" > "$_pk_dir/error"; return 1; }
+  # Not stored when an input may have changed between the key and the emit.
+  if [ -n "$_pk_key" ] && ! sources_moved && [ "$(pkg_key "$_pk_opt")" = "$_pk_key" ]; then
+    pkg_object_put "$_pk_key" "$_pk_dir/package.o"
+  fi
   printf '%s (%s bytes of IR; emit %ss, %s %ss)\n' \
     "$(cat "$_pk_dir/status")" "$(wc -c < "$_pk_dir/package" | tr -d ' ')" \
     "$(( _pk_t1 - _pk_t0 ))" "$(cat "$_pk_dir/status")" "$(( $(date +%s) - _pk_t1 ))" > "$_pk_dir/summary"
@@ -1158,10 +1412,35 @@ reseed_emitter() {
   [ "$_reseed_rc" = 0 ] && [ -x "$EMITTER" ]
 }
 
+# builder_emit BINARY OUT_LL ERR_FILE TARGET_MDK: a `medaka` as the emitter, over
+# a graph. 0: IR that fits the runtime. 3: it rejected the tree (a parse error or a
+# diagnostic, in ERR_FILE). 4: it crashed, or its IR is for another ABI.
+#
+# The builder runs without the Core lint unless MEDAKA_CORE_LINT says otherwise. The
+# lint checks the passes of the compiler that runs it, and a one-stage build's
+# builder has this tree's passes (FP_CODEGEN) from an earlier build: CI lints the
+# same passes over the same program in the tree's own compiler. Off, the emit of
+# the CLI graph took 47.7 s and 62.5 CPU-s against 55.2 s and 71 with it on
+# (2026-12-22, two alternating pairs), and printed the same IR.
+builder_emit() {
+  MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-0}" MEDAKA_EMITTER_MODE=1 "$1" "$RUNTIME" "$CORE" "$4" "$SELFHOST" "$STDLIB" > "$2" 2>"$3"
+  case "$?" in
+    0) abi_matches "$2" && return 0
+       echo "the builder's IR does not match runtime ABI $ABI_VERSION" >> "$3"
+       return 4 ;;
+    1|3) return 3 ;;
+    *) return 4 ;;
+  esac
+}
+
 # emit_graph OUT_LL ERR_FILE TARGET_MDK — run the emitter over a graph; on
 # failure, reseed once and retry. Returns the (final) emitter exit status.
 emit_graph() {
   out_ll="$1"; err_file="$2"; target="$3"
+  if [ "$ONE_STAGE" = "1" ]; then
+    builder_emit "$BUILDER" "$out_ll" "$err_file" "$target"
+    return $?
+  fi
   if "$EMITTER" "$RUNTIME" "$CORE" "$target" "$SELFHOST" "$STDLIB" > "$out_ll" 2>"$err_file"; then
     abi_matches "$out_ll" && return 0
     echo "emitter IR does not match runtime ABI $ABI_VERSION" >> "$err_file"
@@ -1188,6 +1467,13 @@ emit_graph() {
 # A build-cache hit above already wrote $SRC_STAMP, so it lands in this same skip arm.
 STAMP_FP=""
 [ -f "$SRC_STAMP" ] && STAMP_FP="$(cat "$SRC_STAMP" 2>/dev/null)"
+# Whether ./medaka_emitter is this tree's: a one-stage build replaces it if not.
+EMITTER_CURRENT=0
+if [ -x "$EMITTER" ] && [ -n "$STAMP_FP" ] && [ "$STAMP_FP" = "$FP_FULL" ] && toolchain_matches "$EMITTER_TOOLCHAIN_STAMP"; then
+  EMITTER_CURRENT=1
+fi
+# A function, unindented: a one-stage build whose builder fails takes it late.
+stage_a() {
 if [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -x "$EMITTER" ] && [ -n "$STAMP_FP" ] && [ "$STAMP_FP" = "$FP_FULL" ] && toolchain_matches "$EMITTER_TOOLCHAIN_STAMP"; then
   echo "stage A: emitter up-to-date (source and toolchain fingerprints unchanged) — skipping rebuild."
 else
@@ -1248,7 +1534,7 @@ else
   # object beside the LTO unit like stage B's provenance object. It is a runtime
   # source, so FP_FULL covers it: changing it relinks a warm tree's emitter.
   HEAP_O="$WORK/emitter_heap.o"
-  if ! "$CC" -c -O2 $GC_SECTION_CFLAGS "$ROOT/runtime/medaka_emitter_heap.c" -o "$HEAP_O" 2>"$WORK/heap.err"; then
+  if ! "$CC" -c -O2 $GC_SECTION_CFLAGS $GC_CFLAGS "$ROOT/runtime/medaka_emitter_heap.c" -o "$HEAP_O" 2>"$WORK/heap.err"; then
     echo "FAIL (clang emitter_heap.c): $(cat "$WORK/heap.err")"; exit 1
   fi
   # THE EMITTER'S STAMP: what `medaka mcp` asks a running emitter for, through
@@ -1305,6 +1591,13 @@ else
   echo "stage A: rebuilt $EMITTER from current source ($PCG_MODE_USED, $(( $(date +%s) - STAGE_A_T0 ))s for emit + link)."
   [ -n "$EMITTER_KEY" ] && cache_put "$EMITTER_KEY" "$EMITTER"
 fi
+EMITTER_CURRENT=1
+}
+if [ "$ONE_STAGE" = "1" ]; then
+  echo "stage A: not taken — $BUILDER compiles this tree (one stage; MEDAKA_TWO_STAGE=1 for two)."
+else
+  stage_a
+fi
 
 # ---- ENTRY MODE: one compiler entry instead of the CLI ----------------------------
 # test/build_oracles.sh builds the multicall oracle here: a compiler-sized module
@@ -1355,7 +1648,8 @@ if [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ "$SKIP_CLI_LINK_IF_FRESH" = "1" ] \
    && [ -n "$CLI_RUNTIME_STAMP_FP" ] && [ "$CLI_RUNTIME_STAMP_FP" = "$FP_RUNTIME" ] \
    && toolchain_matches "$CLI_TOOLCHAIN_STAMP"; then
   echo "stage B: medaka up-to-date (compiler, runtime and toolchain fingerprints unchanged) — skipping rebuild."
-elif [ "$FORCE_EMITTER_REBUILD" != "1" ] && cache_get "$CLI_KEY" "$OUT" "$CLI_TOOLCHAIN_STAMP"; then
+elif [ "$FORCE_EMITTER_REBUILD" != "1" ] && { cache_get "$CLI_KEY" "$OUT" "$CLI_TOOLCHAIN_STAMP" \
+    || { [ "$ONE_STAGE" = "1" ] && cache_get "$CLI_KEY_ONE" "$OUT" "$CLI_TOOLCHAIN_STAMP"; }; }; then
   # Reached even with SKIP_CLI_LINK_IF_FRESH unset: a cache hit costs a file copy, so
   # there is nothing for the default "always relink" policy to buy here. The key pins
   # the compiler source, the runtime source, the -O level and the two provenance strings
@@ -1373,12 +1667,43 @@ else
   CLI_OPT="${CLI_OPT:--O2}"
   PKG_DIR="$WORK/package"
   mkdir -p "$PKG_DIR"
+  # The package a one-stage build links first is the last build's. PKG_KEPT says it
+  # was emitted from these sources by their own emitter (PKG_KEY: FP_FULL covers the
+  # emitter's closure, the stdlib and runtime/), so it is also the one to ship.
+  PKG_KEY="$(printf '%s\n' "$FP_FULL" "$ABI_VERSION" "$CLI_OPT" "$FP_TOOLCHAIN" | hash_stream | cut -d' ' -f1)"
+  PKG_KEPT=0
+  if [ "$ONE_STAGE" = "1" ]; then
+    echo "stage B: builder -> medaka_cli.ll ..."
+    emit_graph "$CLI_LL" "$WORK/emit.err" "$CLI"
+    _one_rc=$?
+    case "$_one_rc" in
+      0) if cp "$PKG_KEEP_DIR/package.o" "$PKG_DIR/kept.o" 2>/dev/null && [ -s "$PKG_DIR/kept.o" ]; then
+           [ "$(cat "$PKG_KEEP_DIR/key" 2>/dev/null)" = "$PKG_KEY" ] && PKG_KEPT=1
+         else
+           echo "stage B: the kept stdlib package is gone, so this build takes two stages."
+           ONE_STAGE=0
+         fi ;;
+      3) echo "FAIL: this tree does not compile. The builder, a medaka built from earlier source, says:"
+         cat "$WORK/emit.err"
+         echo "(If the compiler in this tree would accept it: MEDAKA_TWO_STAGE=1 make medaka.)"
+         exit 1 ;;
+      *) echo "stage B: the builder could not compile this tree, so this build takes two stages. It said:"
+         sed -n '1,12p' "$WORK/emit.err"
+         ONE_STAGE=0 ;;
+    esac
+    if [ "$ONE_STAGE" != "1" ]; then
+      cold_start
+      stage_a
+    fi
+  fi
+  if [ "$ONE_STAGE" != "1" ]; then
   echo "stage B: package: emitting the stdlib package beside the CLI emit ..."
   pkg_build "$PKG_DIR" "$CLI_OPT" &
   PKG_PID=$!
   echo "stage B: medaka_emitter -> medaka_cli.ll ..."
   if ! emit_graph "$CLI_LL" "$WORK/emit.err" "$CLI"; then
     echo "FAIL (emitter crashed compiling medaka_cli.mdk):"; cat "$WORK/emit.err"; exit 1
+  fi
   fi
   trim_unit "$CLI_LL"
   [ -s "$CLI_LL" ] || { echo "FAIL: empty IR for medaka_cli.mdk"; cat "$WORK/emit.err"; exit 1; }
@@ -1446,20 +1771,34 @@ else
     CLI_FP="$(printf 'moved %s\n' "$FP_COMPILER" | hash_stream | cut -d' ' -f1)"
     CLI_KEY=""
   fi
-  printf 'const char mdk_build_fingerprint_str[] = "%s";\nconst char mdk_build_commit_str[] = "%s";\nconst char mdk_build_date_str[] = "%s";\nconst long long mdk_gc_initial_heap_bytes = 134217728;\n#include "%s"\n' \
-    "$CLI_FP" "$BUILD_COMMIT" "$BUILD_DATE" "$ROOT/runtime/medaka_cli_gc.c" > "$PROV_C"
+  # The sixth is what this binary answers as the emitter (runtime/medaka_cli_gc.c):
+  # FP_FULL, the digest ./medaka_emitter's stamp is compared with. Empty when a source
+  # moved, as stage A leaves it.
+  CLI_EMITTER_FP="$FP_FULL"
+  [ "$CLI_FP" = "$FP_COMPILER" ] || CLI_EMITTER_FP=""
+  printf 'const char mdk_build_fingerprint_str[] = "%s";\nconst char mdk_build_commit_str[] = "%s";\nconst char mdk_build_date_str[] = "%s";\nconst long long mdk_gc_initial_heap_bytes = 134217728;\nconst char mdk_emitter_fingerprint_str[] = "%s";\n#include "%s"\n' \
+    "$CLI_FP" "$BUILD_COMMIT" "$BUILD_DATE" "$CLI_EMITTER_FP" "$ROOT/runtime/medaka_cli_gc.c" > "$PROV_C"
   if ! "$CC" -c -O2 $GC_SECTION_CFLAGS $GC_CFLAGS "$PROV_C" -o "$PROV_O" 2>"$WORK/prov.err"; then
     rm -f "$OUT_NEW"
     echo "FAIL (clang provenance.c): $(cat "$WORK/prov.err")"; exit 1
   fi
   # $PROV_O is pcg_link's trailing arg, which it threads to the final clang, so it
   # reaches the link identically on both paths.
+  if [ "$ONE_STAGE" = "1" ]; then
+    PKG_O="$PKG_DIR/kept.o"
+    if [ "$PKG_KEPT" = "1" ]; then
+      echo "stage B: package: kept (the emitter's sources and the stdlib are those it was emitted from)."
+    else
+      echo "stage B: package: linking the last build's; the new binary emits this tree's below."
+    fi
+  else
   if ! wait "$PKG_PID"; then
     rm -f "$OUT_NEW"
     echo "FAIL (stdlib package): $(cat "$PKG_DIR/error" 2>/dev/null)"; exit 1
   fi
   PKG_O="$PKG_DIR/package.o"
   echo "stage B: package: $(cat "$PKG_DIR/summary")."
+  fi
   LINK_B_T0="$(date +%s)"
   if [ -n "$PCG_BIN" ]; then
     echo "stage B: $PCG_MODE codegen ($MEDAKA_CODEGEN_JOBS jobs, $PCG_BIN) -> $OUT ..."
@@ -1479,6 +1818,31 @@ else
     CLI_KEY=""
   fi
   echo "stage B: link done ($PCG_MODE_USED${PCG_PARTS_USED:+, $PCG_PARTS_USED partitions}, $(( $(date +%s) - LINK_B_T0 ))s)."
+  # The package must be the work of this tree's emitter, which until now did not
+  # exist: the binary just linked is it. When its package differs from the one it
+  # was linked with, it is linked again with its own, from the caches of the first.
+  if [ "$ONE_STAGE" = "1" ] && [ "$PKG_KEPT" != "1" ]; then
+    PKG_WITH="$OUT_NEW"
+    if ! pkg_build "$PKG_DIR" "$CLI_OPT"; then
+      rm -f "$OUT_NEW"
+      echo "FAIL (stdlib package, emitted by the new binary): $(cat "$PKG_DIR/error" 2>/dev/null)"; exit 1
+    fi
+    PKG_WITH=""
+    echo "stage B: package: $(cat "$PKG_DIR/summary")."
+    if cmp -s "$PKG_DIR/package.o" "$PKG_O"; then
+      echo "stage B: package: the same object as the one linked."
+    else
+      PKG_O="$PKG_DIR/package.o"
+      LINK_B_T0="$(date +%s)"
+      echo "stage B: package: it differs from the one linked, so linking again with it ..."
+      rm -f "$OUT_NEW"
+      if ! pcg_link "$CLI_LL" "$OUT_NEW" "$CLI_OPT" "$WORK/cc.err" "$PROV_O" "$PKG_O" "$PKG_LDFLAG"; then
+        rm -f "$OUT_NEW"
+        echo "FAIL ($PCG_MODE codegen, medaka, second link): $(cat "$WORK/cc.err")"; exit 1
+      fi
+      echo "stage B: second link done ($(( $(date +%s) - LINK_B_T0 ))s)."
+    fi
+  fi
   if [ "$CLI_FP" = "$FP_COMPILER" ] && runtime_moved; then
     rm -f "$OUT_NEW"
     echo "FAIL: a file under runtime/ changed while ./medaka was linked, so its stamps would be false; run the build again."; exit 1
@@ -1489,7 +1853,35 @@ else
     mv "$OUT_NEW" "$OUT" || exit 1
   fi
   echo "stage B: built $OUT ($PCG_MODE_USED, $(( $(date +%s) - STAGE_B_T0 ))s for emit + link)."
-  [ -n "$CLI_KEY" ] && cache_put "$CLI_KEY" "$OUT"
+  if [ -n "$CLI_KEY" ]; then
+    if [ "$ONE_STAGE" = "1" ]; then cache_put "$CLI_KEY_ONE" "$OUT"; else cache_put "$CLI_KEY" "$OUT"; fi
+  fi
+  # Keep the package for the next one-stage link, under its key only when this
+  # tree's emitter made it from sources that did not move.
+  if [ "$CLI_STAMP_APPLIES" = "1" ] && [ -s "$PKG_O" ]; then
+    mkdir -p "$PKG_KEEP_DIR" && rm -f "$PKG_KEEP_DIR/key" \
+      && cp "$PKG_O" "$PKG_KEEP_DIR/package.o.new.$$" && mv "$PKG_KEEP_DIR/package.o.new.$$" "$PKG_KEEP_DIR/package.o" \
+      && if [ "$CLI_FP" = "$FP_COMPILER" ] && { [ "$ONE_STAGE" = "1" ] || [ "$EMITTER_FP" = "$FP_FULL" ]; }; then
+           printf '%s\n' "$PKG_KEY" > "$PKG_KEEP_DIR/key"
+         fi
+  fi
+fi
+
+# One stage: ./medaka is this tree's emitter too. Linked under that name unless the
+# file there already is this tree's (an edit outside the emitter's closure leaves it).
+if [ "$ONE_STAGE" = "1" ] && [ "$EMITTER_CURRENT" != "1" ]; then
+  if ! grep -q MEDAKA_EMITTER_MODE "$OUT" 2>/dev/null; then
+    echo "FAIL: $OUT cannot run as the emitter, and $EMITTER is not this tree's; run MEDAKA_TWO_STAGE=1 make medaka."; exit 1
+  fi
+  EMIT_NEW="$EMITTER.new.$$"
+  rm -f "$EMIT_NEW"
+  ln "$OUT" "$EMIT_NEW" 2>/dev/null || cp "$OUT" "$EMIT_NEW" || exit 1
+  promote_binary "$EMIT_NEW" "$EMITTER" "$EMITTER_TOOLCHAIN_STAMP" || exit 1
+  # It answers as the emitter with the digest baked beside its own, which is empty
+  # when a source moved during the build that linked it.
+  EMITTER_FP="$FP_FULL"
+  [ "$CLI_FP" = "$FP_COMPILER" ] || EMITTER_FP=""
+  echo "stage B: $EMITTER is now $OUT under the emitter's name."
 fi
 
 # Re-derive the .mdki, .mdke and .mdkd files of every
@@ -1534,6 +1926,18 @@ if [ "$CLI_STAMP_APPLIES" = "1" ]; then
   printf '%s\n' "$FP_RUNTIME" > "$CLI_RUNTIME_STAMP_NEW"
   mv "$CLI_RUNTIME_STAMP_NEW" "$CLI_RUNTIME_STAMP"
   stamp_toolchain "$CLI_TOOLCHAIN_STAMP"
+fi
+
+# A two-stage build leaves its ./medaka as the builder of the one-stage builds after
+# it (see ONE STAGE). Nothing else replaces the builder. CI keeps none: its builds
+# are all two-stage.
+if [ "$ONE_STAGE" != "1" ] && [ -z "${CI:-}" ] && [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] \
+   && [ "$CLI_FP" = "$FP_COMPILER" ] \
+   && grep -q MEDAKA_EMITTER_MODE "$OUT" 2>/dev/null; then
+  mkdir -p "$BUILDER_DIR" && rm -f "$BUILDER_STAMP" \
+    && cp "$OUT" "$BUILDER.new.$$" && mv "$BUILDER.new.$$" "$BUILDER" \
+    && printf '%s\n' "$FP_CODEGEN" > "$BUILDER_STAMP" \
+    && echo "builder: $OUT is kept as the builder of the one-stage builds after this one."
 fi
 
 pcg_evict_objects

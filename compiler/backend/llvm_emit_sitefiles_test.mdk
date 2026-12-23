@@ -49,25 +49,25 @@ main = let r = \{body} in if 7 / 2 == 3 then "left" else "right"
 
 siteTable : String -> String
 siteTable body =
-  join "\n" (filter (startsWith "@mdk_site_files") (lines (llOfFile body)))
+  join "\n" (filter (startsWith "@mdk_binary_sites") (lines (llOfFile body)))
 
 test "a program that loads a VM session input defines a writable site-file table" =
   expectEqual
-    "@mdk_site_files = global ptr @.sitefiles"
+    "@mdk_binary_sites = global ptr @.sitetable"
     (siteTable "vmLoadInput 1 2 3")
 
 test "a program that calls vmLoadObject defines a writable site-file table" =
   expectEqual
-    "@mdk_site_files = global ptr @.sitefiles"
+    "@mdk_binary_sites = global ptr @.sitetable"
     (siteTable "vmLoadObject 1 2")
 
 test "a program that calls vmExecuteReported defines a writable site-file table" =
   expectEqual
-    "@mdk_site_files = global ptr @.sitefiles"
+    "@mdk_binary_sites = global ptr @.sitetable"
     (siteTable "vmExecuteReported 1 2 3 4 5 6 7")
 
 test "a program that loads no object defines a read-only site-file table" =
-  expectEqual "@mdk_site_files = constant ptr @.sitefiles" (siteTable "1")
+  expectEqual "@mdk_binary_sites = constant ptr @.sitetable" (siteTable "1")
 
 test "a session host registers native literals that cross the VM boundary" =
   expectTrue

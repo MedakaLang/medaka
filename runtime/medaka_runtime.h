@@ -24,8 +24,9 @@ struct mdk_call_scope {
 void mdk_enter_call_scope(struct mdk_call_scope *);
 void mdk_leave_call_scope(const struct mdk_call_scope *);
 
-/* Linked bytecode owns its extra native file ids and the counted paths in its
-   image. Its rows are sorted by id and never overlap the host's file table. */
+/* A binary's own file table, and the one a linked bytecode object owns for its
+   extra native file ids and the counted paths in its image. Rows are sorted by
+   id, and an object's ids are never the host's. */
 struct mdk_site_file { uint32_t id; const unsigned char *path; uint32_t size; };
 struct mdk_package_site { uint64_t start; uint32_t end_line, end_column; };
 struct mdk_package_sites { size_t count; const struct mdk_package_site *rows; };
@@ -36,7 +37,7 @@ struct mdk_site_file_table {
   uint32_t object_count;
   const struct mdk_source_location *object_sites;
 };
-size_t mdk_binary_site_file_count(void);
+int mdk_binary_has_site_file(uint32_t id);
 const struct mdk_site_file_table *mdk_swap_site_files(const struct mdk_site_file_table *);
 int mdk_packed_site_source(unsigned long long site, struct mdk_source_location *source);
 

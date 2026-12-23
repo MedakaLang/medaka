@@ -23,9 +23,11 @@ int vm_extern_tests(void);
 int vm_entry_tests(void);
 int vm_sequence_tests(void);
 int vm_file_bound_tests(void);
-/* The native binary owns the first two packed file ids. */
-static const char *const own_table[] = {"cli/one.mdk", "cli/two.mdk", NULL};
-const char *const *const mdk_site_files = own_table;
+/* The native binary owns packed file ids 1 and 2. */
+static struct mdk_site_file own_rows[] = {
+  {1, (const unsigned char *)"cli/one.mdk", 11}, {2, (const unsigned char *)"cli/two.mdk", 11}};
+static const struct mdk_site_file_table own_table = {2, own_rows, NULL, 0, NULL};
+const struct mdk_site_file_table *const mdk_binary_sites = &own_table;
 
 int vm_package_load_tests(void);
 int vm_stdin_tests(void);

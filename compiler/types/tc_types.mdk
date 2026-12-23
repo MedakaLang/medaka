@@ -1226,8 +1226,8 @@ slotCarriesArgs s = match s.psArgs
 -- interface's prefix read, and the first-wins index over those rows, which lookups
 -- read.  A row's slot sequence is decided once, where the row is written
 -- (`setFunConstraintEntry`), so a module takes every row it was seeded with as it is.
--- Built only by `funSlotTableOf`, `funSlotTablePrepend` and `funSlotTableAfterModule`,
--- each of which keeps `fstFirst` the first-wins index of `fstRows`.
+-- Built only by `funSlotTableOf`, `funSlotTablePrepend`, `funSlotTableAfterModule` and
+-- `funSlotTableWithout`, each of which keeps `fstFirst` the first-wins index of `fstRows`.
 export data FunSlotTable = FunSlotTable {
   fstRows : List (String, List PredicateSlot),
   fstFirst : OrdMap (List PredicateSlot),
@@ -1253,6 +1253,18 @@ funSlotTablePrepend front t =
     fstRows = rows ++ t.fstRows,
     fstFirst = omFromPairs (reverseL rows) t.fstFirst,
   }
+
+-- [t] without the names [dropped] answers for: their rows leave the list and
+-- their entries leave the index.
+export
+funSlotTableWithout : (String -> Bool) -> FunSlotTable -> FunSlotTable
+funSlotTableWithout dropped t =
+  match filter (row => dropped (fst row)) t.fstRows
+    [] => t
+    gone => { t |
+      fstRows = filter (row => not (dropped (fst row))) t.fstRows,
+      fstFirst = fold (index row => omDelete (fst row) index) t.fstFirst gone,
+    }
 
 -- [t] after one module's pass, whose table is now [rows], stripped: the module's own
 -- rows, the first of each name in [own], in front.  Every name the module did not

@@ -18,11 +18,9 @@ buildFlatImplEnv : List Decl -> ImplEnv
 buildImplEnvGo : List DeclEnvModule -> ImplAcc -> ImplAcc
 buildImplUniverse : List Decl -> ImplUniverse
 builtinClassName : BuiltinClass -> String
-builtinClassOfMethod : String -> Option BuiltinClass
 builtinClassOrigin : GraphCtx -> BuiltinClass -> TyConOrigin
 builtinIfaceRef : GraphCtx -> BuiltinClass -> IfaceRef
 builtinParamKinds : TyConOrigin -> String -> Option (List Kind)
-candidatesUnder : Option HeadKey -> (Option HeadKey -> List KeyEntry) -> List KeyEntry
 carriesKind : List (String, Kind) -> List String -> Bool
 ceAddRows : List CeRow -> ClassEnv -> ClassEnv
 ceInsertRow : CeRow -> ClassEnv -> ClassEnv
@@ -122,8 +120,8 @@ headTabOf : Option HeadKey -> Option TabKey
 headlessBucketKey : RegKey
 ieAddRows : List ImplRow -> ImplEnv -> ImplEnv
 ieAnyRowForIface : List ImplRow -> IfaceRef -> Bool
-ieCandidatesForIface : ImplEnv -> Option HeadKey -> IfaceRef -> List Mono -> List KeyEntry
-ieCandidatesForMethod : GraphCtx -> ImplEnv -> Option HeadKey -> String -> Option (List IfaceRef) -> List Mono -> List KeyEntry
+ieCandidatesForIface : ImplEnv -> HeadKey -> IfaceRef -> List Mono -> List KeyEntry
+ieCandidatesForMethod : GraphCtx -> ImplEnv -> HeadKey -> String -> Option (List IfaceRef) -> List Mono -> List KeyEntry
 ieDefinesReqMethodAt : ImplEnv -> String -> Option HeadKey -> Bool
 ieDefinesReqMethodAtGo : List ImplRow -> String -> Option TabKey -> Bool
 ieEntriesForIface : List ImplRow -> IfaceRef -> List Mono -> List KeyEntry

@@ -77,7 +77,6 @@ generalizeJudged : TcEnv -> List (Int, AuthResidual) -> Int -> List (LetBind, Mo
 goalIsOpen : ModuleCtx -> IfaceRef -> List Mono -> Bool
 goalsByNodeSince : ModuleCtx -> Int -> Map Int (List Obligation)
 groundedSignatureVariable : List (String, Mono) -> Option (String, Mono)
-groupCallGoals : ModuleCtx -> (String -> Option Loc) -> Obligation -> List UObligation
 groupClauses : List (String, (List Pat, Expr)) -> Map String (List (List Pat, Expr))
 groupClausesGo : List (String, (List Pat, Expr)) -> Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr))
 groupNames : List (String, (List Pat, Expr)) -> Map String Unit -> List String

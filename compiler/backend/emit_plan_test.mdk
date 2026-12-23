@@ -753,14 +753,18 @@ test "no emitter counts leading dictionary parameters from their spelling" =
 
 -- Every entry that imports an emitter is a route a program reaches an artifact
 -- through; each builds its plan with `buildEmitPlan*` or `prepareWasmPlan`,
--- never by hand.
+-- never by hand.  The emitter `./medaka` runs under its other name is one more
+-- route, `emitterRoute`, which `llvm_emit_modules_main.mdk` calls.
 emitRoutes : List String
 emitRoutes = [
   "llvm_bootstrap_lex_main.mdk", "llvm_emit_main.mdk",
-  "llvm_emit_modules_main.mdk", "llvm_emit_typed_main.mdk",
-  "playground_main.mdk", "profile_main.mdk", "wasm_emit_gaps_main.mdk",
-  "wasm_emit_main.mdk", "wasm_emit_modules_main.mdk", "wasm_emit_typed_main.mdk"
+  "llvm_emit_typed_main.mdk", "playground_main.mdk", "profile_main.mdk",
+  "wasm_emit_gaps_main.mdk", "wasm_emit_main.mdk", "wasm_emit_modules_main.mdk",
+  "wasm_emit_typed_main.mdk"
 ]
+
+emitterRoute : String
+emitterRoute = "compiler/tools/emitter_cmd.mdk"
 
 importsEmitter : String -> Bool
 importsEmitter text =
@@ -795,6 +799,13 @@ test "the emit-route entries are exactly the pinned roster and each builds its p
                       || contains "prepareWasmPlan" text))
               Err e => expectEqual "readable" "cannot read \{n}: \{e}")
             routes),
+        match readFile "\{medakaRoot ()}/\{emitterRoute}"
+          Ok text =>
+            labelFail
+              "\{emitterRoute} imports an emitter and builds its plan"
+              (expectTrue
+                (importsEmitter text && contains "buildEmitPlan" text))
+          Err e => expectEqual "readable" "cannot read \{emitterRoute}: \{e}",
       ]
 
 -- ── wasm-only reach ─────────────────────────────────────────────────────────
@@ -1900,7 +1911,9 @@ test "reached wasm inventories sites before reach filtering" =
   let (plan, reached) = buildEmitPlanReached [] PreludeFreeRuntime omEmpty cp
   expectAll [
     expectEqual ["main"] (bindNames reached),
-    expectEqual (Some 1) (match plan.identity
-      Err _ => None
-      Ok identity => omLookup "dead.mdk" identity.files),
+    labelFail
+      "dead.mdk has a file id"
+      (expectTrue (match plan.identity
+        Err _ => False
+        Ok identity => isSome (omLookup "dead.mdk" identity.files))),
   ]
