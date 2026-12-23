@@ -1,0 +1,5 @@
+first : List Int -> Option Int
+first [] = None
+first (x :: _) = Some x
+main =
+  println (1 + optionOrPanic "no first" (first []))

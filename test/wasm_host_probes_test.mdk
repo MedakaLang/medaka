@@ -85,9 +85,14 @@ locatedRow dir name source expected =
 locatedSites : String -> <IO, Exec, FileRead, FileWrite> Expectation
 locatedSites dir =
   let lib = "\{dir}/library.mdk"
-  match writeFile lib """export bad : Int -> Int
+  match (writeFile
+    lib
+    """export bad : Int -> Int
 bad n = 10 / n
-"""
+export
+over : Num a => a -> a
+over n =   100 / n
+""")
     Err e => fail "cannot write imported file: \{e}"
     Ok _ => expectEach [
       (
@@ -151,6 +156,56 @@ main = println (debug (map ((A n) => n) [B 2]))
 main = bad 0
 """
           "\{lib}:2:8: runtime error [E-DIV-ZERO]: division by zero\n",
+      ),
+      (
+        "generic operator in an imported module",
+        locatedRow
+          dir
+          "generic"
+          """import library.{over}
+main = println (over 0)
+"""
+          "\{lib}:5:11: runtime error [E-DIV-ZERO]: division by zero\n",
+      ),
+      (
+        "generic operator on a result",
+        locatedRow
+          dir
+          "generic_product"
+          """factorial n = if n <= 1 then 1 else n * factorial (n - 1)
+main = println (factorial 25)
+"""
+          "\{dir}/generic_product.mdk:1:36: runtime error [E-INT-OVERFLOW]: 21 * 2432902008176640000 overflows Int\n",
+      ),
+      (
+        "optionOrPanic",
+        locatedRow
+          dir
+          "option"
+          """main = println (1 + optionOrPanic "none" (None : Option Int))
+"""
+          "\{dir}/option.mdk:1:20: runtime error [E-PANIC]: none\n",
+      ),
+      (
+        "inclusive slice to intMaxBound",
+        locatedRow
+          dir
+          "slice"
+          """main = println [|1, 2|].[0..=intMaxBound]
+"""
+          "\{dir}/slice.mdk:1:15: runtime error [E-SLICE-OOB]: slice [0..4611686018427387903] out of bounds\n",
+      ),
+      (
+        "sliceBetween reversed",
+        locatedRow
+          dir
+          "between"
+          """import string.{nextChar, sliceBetween, startCursor}
+main = match nextChar (startCursor "abc")
+  Some (_, after) => println (sliceBetween after (startCursor "abc"))
+  None => println "empty"
+"""
+          "\{dir}/between.mdk:3:30: runtime error [E-PANIC]: stdlib/string.mdk sliceBetween: the cursors do not bound a slice of one string (offset out of range, reversed, or inside a character)\n",
       ),
     ]
 

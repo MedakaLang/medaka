@@ -1359,6 +1359,9 @@ selectWasmBin ctx str env op l r tag =
     "u64"
   else if (isArithOp op || isCmpOp op) && tag == "I64" then
     "i64"
+  else if isArithOp op && tag == "Int" then
+    -- the stamp decides, whatever the operands' own binders say
+    "int"
   else if (isArithOp op || isCmpOp op)
     && (tag == "Float"
       || cexprStamp ctx env l == RTFloat
@@ -1714,7 +1717,9 @@ runtimeRoots ctx acc loc symbol args =
     Some key if contains key ["shiftLeft", "intShiftLeft"] => needInt acc "left"
     Some key if contains key ["shiftRight", "intShiftRight"] =>
       needInt acc "right"
-    Some "panic" => needTrap acc
+    Some "panic" => locatedTrap acc loc
+    Some "stringSliceBytes" if sitePackable loc =>
+      need (needSite acc) "strSliceAtRuntimeLines"
     Some "indexError" => locatedTrap acc loc
     Some key if key == "indexErrorAt" || key == "sliceError" =>
       need (locatedTrap acc loc) "trapIntRuntimeLines"
@@ -1954,6 +1959,7 @@ helperOrder = [
   "trapIntRuntimeLines",
   "intRuntimeLines",
   "siteRuntimeLines",
+  "strSliceAtRuntimeLines",
 ]
 
 -- What a helper block's text holds that another function can name: the
@@ -2360,6 +2366,10 @@ helperManifestWith _ _ nonexhaustive "siteRuntimeLines" = helperFunctions ((
   :: (if nonexhaustive then [("mdk_trap_nonexh", 1)] else [])) [
   "mdk_write_err_byte", "mdk_write_err_int"
 ]
+helperManifestWith _ _ _ "strSliceAtRuntimeLines" =
+  helperFunctions
+    [("mdk_str_slice_bytes_at", 4)]
+    ["mdk_str_slice_bytes", "mdk_write_err_byte", "mdk_write_err_loc"]
 helperManifestWith _ _ _ name =
   panic ("internal error: unknown-wasm-helper-manifest: " ++ name)
 
@@ -2599,6 +2609,8 @@ helperNamedUses _ "ioExecutablePathLines" = []
 helperNamedUses _ "trapIntRuntimeLines" = []
 helperNamedUses _ "intRuntimeLines" = []
 helperNamedUses _ "siteRuntimeLines" = []
+helperNamedUses _ "strSliceAtRuntimeLines" =
+  [(WasmType "str", 3), (WasmType "u8arr", 3)]
 helperNamedUses _ name =
   panic ("internal error: unknown-wasm-helper-uses: " ++ name)
 
@@ -2717,6 +2729,10 @@ helperDependencies _ "siteRuntimeLines" =
 helperDependencies _ "stderrRuntimeLines" = ["stderrByteImportLines"]
 helperDependencies _ "strCodecRuntimeLines" = ["utf8LossyRuntimeLines"]
 helperDependencies _ "strSearchRuntimeLines" = ["strLeafRuntimeLines"]
+helperDependencies _ "strSliceAtRuntimeLines" = [
+  "siteRuntimeLines", "stderrByteImportLines", "strLeafRuntimeLines",
+  "trapIntRuntimeLines"
+]
 helperDependencies _ "strToIntRuntimeLines" = ["ioRuntimeLines"]
 helperDependencies _ "trapIntRuntimeLines" = ["stderrByteImportLines"]
 helperDependencies _ "valueAddRuntimeLines" =
@@ -2856,6 +2872,7 @@ helperTypes "strJoinRuntimeLines" = ["C_Cons", "str", "u8arr"]
 helperTypes "strLeafRuntimeLines" = ["str", "u8arr"]
 helperTypes "strReverseRuntimeLines" = ["str", "u8arr"]
 helperTypes "strSearchRuntimeLines" = ["C_Some", "str", "u8arr"]
+helperTypes "strSliceAtRuntimeLines" = ["str", "u8arr"]
 helperTypes "strToIntRuntimeLines" = ["C_Some", "str", "u8arr"]
 helperTypes "utf8LossyRuntimeLines" = ["str", "u8arr"]
 helperTypes "valueAddRuntimeLines" = ["float"]

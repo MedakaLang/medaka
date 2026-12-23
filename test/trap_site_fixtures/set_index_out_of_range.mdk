@@ -1,0 +1,4 @@
+main =
+  let xs = [|1, 2|]
+  xs[5] := 3
+  println "written"

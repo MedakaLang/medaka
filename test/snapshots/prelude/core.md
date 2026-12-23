@@ -1,5 +1,5 @@
 # META
-source_lines=2730
+source_lines=2741
 stages=TYPES
 diagnostics=TYPES
 # SOURCE
@@ -1690,12 +1690,8 @@ export impl Slice (Array a) where
     -- same reason.
     if lo < 0 || hi > arrayLength arr || hi < lo then
       sliceError lo (sliceLastIndex hi)
-    else if hi == lo then
-      [||]
     else
-      let out = arrayMake (hi - lo) (arrayGetUnsafe lo arr)
-      arrayBlit arr lo out 0 (hi - lo)
-      out
+      sliceArrayCopy arr lo hi
 
 {- | The substring over codepoint positions `[lo, hi)`.
 
@@ -1725,11 +1721,26 @@ export impl Slice (List a) where
     else
       sliceListGo xs 0 lo hi
 
+-- The elements over `[lo, hi)`, which lies inside `arr`.  Apart from the bounds
+-- test so that `slice` is small enough to inline: a refusal then names the
+-- slice the program wrote.
+sliceArrayCopy : Array a -> Int -> Int -> Array a
+sliceArrayCopy arr lo hi =
+  if hi == lo then
+    [||]
+  else
+    let out = arrayMake (hi - lo) (arrayGetUnsafe lo arr)
+    arrayBlit arr lo out 0 (hi - lo)
+    out
+
 -- The inclusive last index a slice error reports for the half-open end `hi`.
 -- `hi - 1` has no `Int` when `hi` is `intMinBound`; that refusal reports
--- `intMinBound` itself rather than overflowing before it can refuse.
+-- `intMinBound` itself rather than overflowing before it can refuse.  An end of
+-- `intMaxBound` is also what `sliceInclusiveEnd` gives for `..=intMaxBound`, so
+-- it reports itself, the bound the program wrote.
 sliceLastIndex : Int -> Int
-sliceLastIndex hi = if hi == intMinBound then hi else hi - 1
+sliceLastIndex hi =
+  if hi == intMinBound || hi == intMaxBound then hi else hi - 1
 
 -- The half-open end of `a.[lo..=hi]` (desugar.mdk).  `hi + 1` has no `Int` when
 -- `hi` is `intMaxBound`, and no container reaches that index, so the end stays
@@ -2852,6 +2863,7 @@ arrayIndexAt : Int -> Array a -> Int -> a
 indexGo : Int -> List a -> Int -> Int -> a
 listIndexAt : Int -> List a -> Int -> a
 stringIndexAt : Int -> String -> Int -> Char
+sliceArrayCopy : Array a -> Int -> Int -> Array a
 sliceLastIndex : Int -> Int
 sliceInclusiveEnd : Int -> Int
 sliceListGo : List a -> Int -> Int -> Int -> List a

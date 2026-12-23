@@ -160,6 +160,8 @@ import ir.core_ir.{
   FailSite(..),
   CallMode(..),
   CallSite(..),
+  intNumKey,
+  intNumTestName,
   siteSentinelName,
   leadingDictParams,
   entryBody,
@@ -2220,8 +2222,10 @@ emitAbortExtern loc e env name args = match emitArgs e env args
       emitTrapCall e "mdk_oob_at" [idx_raw] (siteImm e loc)
       ("1", LTUnit)
     else
-      let cname = if name == "panic" then "panic" else "exit"
-      emit e (rtLine e "" "void" "mdk_\{cname}" (i64Ops [a]))
+      if name == "panic" then
+        emitTrapCall e "mdk_panic" [a] (siteImm e loc)
+      else
+        emit e (rtLine e "" "void" "mdk_exit" (i64Ops [a]))
       ("1", LTUnit)
   [a, b] =>
     if name == "sliceError" then
@@ -3271,7 +3275,13 @@ emitExternApplied : Loc ->
   (String, LTy)
 emitExternApplied loc e env symbol args =
   let fname = runtimeName e symbol
-  match llvmFamily fname
+  let site = siteImm e loc
+  if fname == "stringSliceBytes" && site /= "0" then
+    let r = freshReg e
+    let ops = emitArgs e env args ++ [site]
+    emit e (rtLine e r "i64" "mdk_string_slice_bytes_at" (i64Ops ops))
+    (r, LTStr)
+  else match llvmFamily fname
     Some f => match externEmitter loc f
       Some fn => fn e env fname args
       None => panic (notAnExternFamily fname)
@@ -5631,6 +5641,21 @@ packageCallSite : Emit -> CExpr -> String
 packageCallSite e app =
   if packageMode e.input then siteImm e (appSourceLoc app) else "0"
 
+-- Whether the dictionary of the method occurrence in [args] is `Num Int`'s: its
+-- header is the hash of that instance's key.
+emitIntNumTest : Emit -> OrdMap (String, LTy) -> List CExpr -> (String, LTy)
+emitIntNumTest e env [CMethod name ev] =
+  let dict = dictWordOfRoute e env ev.meDispatch
+  dictNullTrap e ev.meIface name dict
+  let same = freshReg e
+  emit
+    e
+    "  \{same} = icmp eq i64 \{loadTag e dict}, \{intToString (hashName intNumKey)}"
+  let word = freshReg e
+  emit e "  \{word} = select i1 \{same}, i64 3, i64 1"
+  (word, LTBool)
+emitIntNumTest e _ _ = gapE e "a Num Int test takes one method occurrence"
+
 emitAppBody : Emit -> OrdMap (String, LTy) -> CExpr -> (String, LTy)
 emitAppBody e env app =
   let (hd, args, mode) = appParts app
@@ -5658,6 +5683,8 @@ emitAppBody e env app =
         emitRefCellExtern e env (runtimeName e fname) args
       else if fname == siteSentinelName then
         emitSiteLiteral e args
+      else if fname == intNumTestName then
+        emitIntNumTest e env args
       else if isLocal env fname then
         -- A LOCALLY-BOUND name (param / let-binding) SHADOWS any same-named ctor /
         -- known top-level fn / interface method / extern: it is a runtime closure
@@ -7038,6 +7065,14 @@ superCountOf e iface = optionOr 0 (omLookup iface e.superCounts)
 -- program half defines for every interface a prelude body loads a slot of.
 loadSlot : Emit -> String -> String -> String -> Int -> String
 loadSlot e iface method dictPtr i =
+  dictNullTrap e iface method dictPtr
+  if e.input.emitHalf == emitHalfPrelude then
+    loadFieldDyn e dictPtr (slotFieldWord e iface i)
+  else
+    loadField e dictPtr (staticSlotField e iface i)
+
+dictNullTrap : Emit -> String -> String -> String -> Unit
+dictNullTrap e iface method dictPtr =
   let isNull = freshReg e
   emit e "  \{isNull} = icmp eq i64 \{dictPtr}, 0 ; slot \{iface}.\{method}"
   let n = intToString (freshLocal e)
@@ -7048,10 +7083,6 @@ loadSlot e iface method dictPtr i =
   emit e (rtLine e "" "void" "mdk_dispatch_no_impl" [])
   emit e "  unreachable"
   emit e (okL ++ ":")
-  if e.input.emitHalf == emitHalfPrelude then
-    loadFieldDyn e dictPtr (slotFieldWord e iface i)
-  else
-    loadField e dictPtr (staticSlotField e iface i)
 
 -- The `@mdk.supers.*` constant of interface [iface]: declared by the prelude
 -- half, defined by the program half.
@@ -12858,6 +12889,8 @@ typeOf e env app =
         || fname == "$withFileWriteBound" then match args
         [_, CLam _ body] => typeOf e env body
         _ => runtimeLTy RTValue
+      else if fname == intNumTestName then
+        LTBool
       else if isLocal env fname then
         runtimeLTy RTValue
       else if hasArgs args then

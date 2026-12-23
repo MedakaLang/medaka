@@ -1,5 +1,5 @@
 # META
-source_lines=1042
+source_lines=1054
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{CoreSymbolOrigins, SymbolOrigin(..)}
@@ -409,6 +409,18 @@ synthBind name clauses = CBind name clauses noDeclLoc noBinderId
 export
 siteSentinelName : String
 siteSentinelName = "$site"
+
+-- The head of `$isIntNum <method>`, whether the dictionary the method occurrence
+-- dispatches through is `Num Int`'s (`core_opt_num_sites`).  An emitter reads the
+-- occurrence's evidence and never its slot.
+export
+intNumTestName : String
+intNumTestName = "$isIntNum"
+
+-- The key of the prelude's `Num Int` instance.
+export
+intNumKey : String
+intNumKey = "core::Num|Int|"
 public export data CClause = CClause (List Pat) CExpr
 
 -- ── typeclass impls (slice 5) ───────────────────────────────────────────────
@@ -1120,6 +1132,10 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "synthBind" ((PVar "name") (PVar "clauses")) (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "name")) (EVar "clauses")) (EVar "noDeclLoc")) (EVar "noBinderId")))
 (DTypeSig true "siteSentinelName" (TyCon "String"))
 (DFunDef false "siteSentinelName" () (ELit (LString "$site")))
+(DTypeSig true "intNumTestName" (TyCon "String"))
+(DFunDef false "intNumTestName" () (ELit (LString "$isIntNum")))
+(DTypeSig true "intNumKey" (TyCon "String"))
+(DFunDef false "intNumKey" () (ELit (LString "core::Num|Int|")))
 (DData Public "CClause" () ((variant "CClause" (ConPos (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr")))) ())
 (DData Public "CImplEntry" () ((variant "CImplEntry" (ConPos (TyCon "String") (TyCon "Int") (TyCon "Int") (TyCon "CImplBody")))) ())
 (DData Public "CImplBody" () ((variant "CImplTagged" (ConPos (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "ImplSym") (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (variant "CImplDefault" (ConPos (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "ImplSym") (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr")))) ())
@@ -1351,6 +1367,10 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "synthBind" ((PVar "name") (PVar "clauses")) (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "name")) (EVar "clauses")) (EVar "noDeclLoc")) (EVar "noBinderId")))
 (DTypeSig true "siteSentinelName" (TyCon "String"))
 (DFunDef false "siteSentinelName" () (ELit (LString "$site")))
+(DTypeSig true "intNumTestName" (TyCon "String"))
+(DFunDef false "intNumTestName" () (ELit (LString "$isIntNum")))
+(DTypeSig true "intNumKey" (TyCon "String"))
+(DFunDef false "intNumKey" () (ELit (LString "core::Num|Int|")))
 (DData Public "CClause" () ((variant "CClause" (ConPos (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr")))) ())
 (DData Public "CImplEntry" () ((variant "CImplEntry" (ConPos (TyCon "String") (TyCon "Int") (TyCon "Int") (TyCon "CImplBody")))) ())
 (DData Public "CImplBody" () ((variant "CImplTagged" (ConPos (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "ImplSym") (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (variant "CImplDefault" (ConPos (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "ImplSym") (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr")))) ())

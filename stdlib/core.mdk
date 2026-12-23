@@ -1685,12 +1685,8 @@ export impl Slice (Array a) where
     -- same reason.
     if lo < 0 || hi > arrayLength arr || hi < lo then
       sliceError lo (sliceLastIndex hi)
-    else if hi == lo then
-      [||]
     else
-      let out = arrayMake (hi - lo) (arrayGetUnsafe lo arr)
-      arrayBlit arr lo out 0 (hi - lo)
-      out
+      sliceArrayCopy arr lo hi
 
 {- | The substring over codepoint positions `[lo, hi)`.
 
@@ -1719,6 +1715,18 @@ export impl Slice (List a) where
       sliceError lo (sliceLastIndex hi)
     else
       sliceListGo xs 0 lo hi
+
+-- The elements over `[lo, hi)`, which lies inside `arr`.  Apart from the bounds
+-- test so that `slice` is small enough to inline: a refusal then names the
+-- slice the program wrote.
+sliceArrayCopy : Array a -> Int -> Int -> Array a
+sliceArrayCopy arr lo hi =
+  if hi == lo then
+    [||]
+  else
+    let out = arrayMake (hi - lo) (arrayGetUnsafe lo arr)
+    arrayBlit arr lo out 0 (hi - lo)
+    out
 
 -- The inclusive last index a slice error reports for the half-open end `hi`.
 -- `hi - 1` has no `Int` when `hi` is `intMinBound`; that refusal reports

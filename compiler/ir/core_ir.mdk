@@ -405,6 +405,18 @@ synthBind name clauses = CBind name clauses noDeclLoc noBinderId
 export
 siteSentinelName : String
 siteSentinelName = "$site"
+
+-- The head of `$isIntNum <method>`, whether the dictionary the method occurrence
+-- dispatches through is `Num Int`'s (`core_opt_num_sites`).  An emitter reads the
+-- occurrence's evidence and never its slot.
+export
+intNumTestName : String
+intNumTestName = "$isIntNum"
+
+-- The key of the prelude's `Num Int` instance.
+export
+intNumKey : String
+intNumKey = "core::Num|Int|"
 public export data CClause = CClause (List Pat) CExpr
 
 -- ── typeclass impls (slice 5) ───────────────────────────────────────────────

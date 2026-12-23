@@ -2260,7 +2260,8 @@ noreturn void mdk_let_refute(void) { mdk_let_refute_at(0); }
 
 static noreturn void mdk_div_zero_located(unsigned long long site, const struct mdk_source_location *source) {
   mdk_flush_run_stdout_on_abort();
-  mdk_abort_coded_source(site, source, "E-DIV-ZERO", "division by zero", 0, 0, 0);
+  struct mdk_source_location inherited;
+  mdk_abort_coded_source(site, call_source(site, source, &inherited), "E-DIV-ZERO", "division by zero", 0, 0, 0);
   exit(1);
 }
 noreturn void mdk_div_zero_at(unsigned long long site) {
@@ -2271,7 +2272,8 @@ noreturn void mdk_div_zero_source(const struct mdk_source_location *source) {
 }
 static noreturn void mdk_mod_zero_located(unsigned long long site, const struct mdk_source_location *source) {
   mdk_flush_run_stdout_on_abort();
-  mdk_abort_coded_source(site, source, "E-MOD-ZERO", "modulo by zero", 0, 0, 0);
+  struct mdk_source_location inherited;
+  mdk_abort_coded_source(site, call_source(site, source, &inherited), "E-MOD-ZERO", "modulo by zero", 0, 0, 0);
   exit(1);
 }
 noreturn void mdk_mod_zero_at(unsigned long long site) {
@@ -2294,7 +2296,8 @@ static noreturn void mdk_int_overflow_located(long long op, long long a, long lo
   }
   mdk_abuf_str(&buf, " overflows Int");
   mdk_flush_run_stdout_on_abort();
-  mdk_abort_coded_source(site, source, "E-INT-OVERFLOW", buf.b, 0, 0, 0);
+  struct mdk_source_location inherited;
+  mdk_abort_coded_source(site, call_source(site, source, &inherited), "E-INT-OVERFLOW", buf.b, 0, 0, 0);
   exit(1);
 }
 noreturn void mdk_int_overflow_at(long long op, long long a, long long b, unsigned long long site) {
@@ -2317,7 +2320,8 @@ noreturn void mdk_nonexhaustive_match_source(const struct mdk_source_location *s
 }
 static noreturn void mdk_let_refute_located(unsigned long long site, const struct mdk_source_location *source) {
   mdk_flush_run_stdout_on_abort();
-  mdk_abort_coded_source(site, source, "E-LET-REFUTE", "let pattern match failed", 0, 0, 0);
+  struct mdk_source_location inherited;
+  mdk_abort_coded_source(site, call_source(site, source, &inherited), "E-LET-REFUTE", "let pattern match failed", 0, 0, 0);
   exit(1);
 }
 noreturn void mdk_let_refute_at(unsigned long long site) {
@@ -2328,7 +2332,8 @@ static noreturn void mdk_variant_update_miss_located(long long w, unsigned long 
   const char *cell = (const char *)w;
   long long byte_len = ((const long long *)cell)[1];
   mdk_flush_run_stdout_on_abort();
-  mdk_abort_coded_source(site, source, "E-VARIANT-UPDATE", "variant update expects a value built by constructor ", cell + 24, (size_t)byte_len, 0);
+  struct mdk_source_location inherited;
+  mdk_abort_coded_source(site, call_source(site, source, &inherited), "E-VARIANT-UPDATE", "variant update expects a value built by constructor ", cell + 24, (size_t)byte_len, 0);
   exit(1);
 }
 noreturn void mdk_variant_update_miss_at(long long w, unsigned long long site) {
@@ -3183,8 +3188,10 @@ long long mdk_string_codepoint_at_byte(long long s, long long b_t) {
 /* stringSliceBytes : Int -> Int -> String -> String.  The byte range
  * [lo, hi) of the cell, as a fresh well-formed cell.  Both offsets must lie
  * in [0, byte_len], lo <= hi, and neither may land on a continuation byte, so
- * the result is whole codepoints of a well-formed cell; anything else panics. */
-long long mdk_string_slice_bytes(long long lo_t, long long hi_t, long long s) {
+ * the result is whole codepoints of a well-formed cell; anything else panics
+ * at the packed trap site `site` (0 for none). */
+long long mdk_string_slice_bytes_at(long long lo_t, long long hi_t, long long s,
+                                    unsigned long long site) {
   const char *cell = (const char *)s;
   long long byte_len = ((const long long *)cell)[1];
   const char *bytes = cell + 24;
@@ -3195,9 +3202,13 @@ long long mdk_string_slice_bytes(long long lo_t, long long hi_t, long long s) {
     static const char msg[] =
       "stdlib/string.mdk sliceBetween: the cursors do not bound a slice of "
       "one string (offset out of range, reversed, or inside a character)";
-    mdk_panic(mdk_str_lit(msg, (long long)(sizeof msg - 1)));
+    mdk_panic_at(mdk_str_lit(msg, (long long)(sizeof msg - 1)), site);
   }
   return mdk_str_cell(bytes + lo, hi - lo, mdk_utf8_cp_count(bytes + lo, hi - lo));
+}
+
+long long mdk_string_slice_bytes(long long lo_t, long long hi_t, long long s) {
+  return mdk_string_slice_bytes_at(lo_t, hi_t, s, 0);
 }
 
 /* ── native extern catalog slice 14: ASCII char classification + case mapping ── */

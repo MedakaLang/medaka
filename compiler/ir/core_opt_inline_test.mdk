@@ -14,7 +14,7 @@ import types.runtime_types.{
 import ir.constructor_facts.{planConstructors}
 import ir.core_ir.{
   CArm(..), CBind(..), CClause(..), CExpr(..), CProgram(..), CTree(..),
-  CallMode(..), CallSite(..), mkApp, noDeclFacts
+  CallMode(..), CallSite(..), FailSite(..), mkApp, noDeclFacts
 }
 import ir.core_walk.{foldExpr}
 import ir.core_ir_lower.{
@@ -372,6 +372,7 @@ shiftWith body = Callee {
   ceBranches = True,
   ceFallsThrough = readsFallthrough body,
   ceEntry = False,
+  ceRaises = False,
 }
 
 intRows : Option BinderTypeTable
@@ -1027,6 +1028,80 @@ test "inlining inherits missing calls only in the current activation" =
   expectEqual
     ["user.mdk", "", "user.mdk", "", "lib.mdk", "user.mdk"]
     (foldExpr collect [] (inheritCalls outer body))
+
+test "an inlined trap that names no location takes the call's" =
+  let outer = Loc "user.mdk" 4 2 4 12
+  let inner = Loc "lib.mdk" 7 3 7 9
+  let x = CVar "x" AGlobal
+  let body = CTuple [
+    CBinPrim "/" x x "Int" noDeclLoc,
+    CBinPrim "/" x x "Int" inner,
+    CLam [PWild] (CBinPrim "/" x x "Int" noDeclLoc),
+    CUnOp "-" x "Int" noDeclLoc,
+    CDecision x [] (CTFail (LetRefuted noDeclLoc)),
+    CDecision x [] (CTFail (NoArm inner)),
+  ]
+  let collect sites expr = match expr
+    CBinPrim _ _ _ _ (Loc file _ _ _ _) => file :: sites
+    CUnOp _ _ _ (Loc file _ _ _ _) => file :: sites
+    CDecision _ _ (CTFail (LetRefuted (Loc file _ _ _ _))) => file :: sites
+    CDecision _ _ (CTFail (NoArm (Loc file _ _ _ _))) => file :: sites
+    _ => sites
+  expectEqual
+    ["lib.mdk", "user.mdk", "user.mdk", "", "lib.mdk", "user.mdk"]
+    (foldExpr collect [] (inheritCalls outer body))
+
+-- `f`'s body after the pass, where `f` calls the panicking [must] at [loc].
+panickingCall : Loc -> Loc -> CExpr
+panickingCall panicLoc loc =
+  let msg = CLit (LString "none")
+  let mustBody =
+    CIf
+      (CVar "o" AGlobal)
+      (CLit (LInt 1))
+      (CApp (CVar "panic" AGlobal) [msg] (CallSite CallDynamic True panicLoc))
+  let must =
+    CBind
+      "must"
+      [CClause [PVar "o" noDeclLoc noBinderId] mustBody]
+      noDeclLoc
+      noBinderId
+  let caller =
+    CBind
+      "f"
+      [
+        CClause
+          [PVar "q" noDeclLoc noBinderId]
+          (CApp
+            (CVar "must" AGlobal)
+            [CVar "q" AGlobal]
+            (CallSite CallExact True loc)),
+      ]
+      noDeclLoc
+      noBinderId
+  match (inlineSmallCalls
+    []
+    None
+    (CProgram [must, caller] [] [] [] [] noDeclFacts))
+    CProgram [_, CBind _ [CClause _ body] _ _] _ _ _ _ _ => body
+    _ => CTuple []
+
+panicFiles : CExpr -> List String
+panicFiles body =
+  let collect files expr = match expr
+    CApp (CVar "panic" _) _ (CallSite _ _ (Loc file _ _ _ _)) => file :: files
+    _ => files
+  foldExpr collect [] body
+
+test "P8: a located call of a body that panics without a location is inlined" =
+  let site = Loc "user.mdk" 9 4 9 10
+  expectAll
+    [
+      expectEqual ["user.mdk"] (panicFiles (panickingCall noDeclLoc site)),
+      -- a panic that names its own place, and a call that names none, keep the call
+      expectEqual [] (panicFiles (panickingCall (Loc "lib.mdk" 1 0 1 9) site)),
+      expectEqual [] (panicFiles (panickingCall noDeclLoc noDeclLoc)),
+    ]
 
 -- [useBig]'s body after the whole pipeline, lowered jitted when [jitted] holds.
 -- [big] is over the node budget until the first round's `simplify` settles its

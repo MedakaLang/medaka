@@ -20,6 +20,7 @@ import ir.core_walk.{patBinders}
 import ir.core_opt_inline.{InlineReach(..), inlineCallsFor}
 import ir.core_opt_devirt.{directSoleImpl}
 import ir.core_opt_lift.{liftLocalFunctions}
+import ir.core_opt_num_sites.{siteGenericInt}
 import ir.core_opt_simplify.{simplifyProgram}
 import ir.core_opt_static.{markStaticData}
 import ir.core_opt_static_args.{specializeStaticArgs}
@@ -317,11 +318,21 @@ lowerApp facts loc = go
     go head args =
       let loweredHead = lower facts head
       let lowered = map (lower facts) args
-      let site =
-        CallSite CallDynamic False (if isNoLoc loc then noDeclLoc else loc)
+      let site = CallSite CallDynamic False (if isNoLoc loc
+        || namesItsCaller loweredHead then
+        noDeclLoc
+      else
+        loc)
       match loweredHead
         CApp f inner _ => CApp f (inner ++ lowered) site
         f => CApp f lowered site
+
+-- An extern only the standard library can name, whose refusal is the fault of
+-- the library function's own caller.  Its call carries no location, so a trap in
+-- it takes that caller's (`core_opt_inline.inheritCalls`; the VM's call scopes).
+namesItsCaller : CExpr -> Bool
+namesItsCaller (CVar "stringSliceBytes" _) = True
+namesItsCaller _ = False
 
 -- surface binops that are really sugar are lowered to primitive control flow /
 -- application here; only the genuinely-primitive ops survive as CBinPrim.
@@ -1859,8 +1870,18 @@ emitPassesWith specialize =
           c.pcLowering
           (wholeProgramOnly c.pcWholeProgram directSoleImpl)
           p),
-      namedPass "lift-local-functions" (c p =>
-        typedOnly c.pcLowering liftLocalFunctions p),
+      namedPass
+        "lift-local-functions"
+        (c p => typedOnly c.pcLowering liftLocalFunctions p),
+      -- bytecode reads a trap's location from its call frames
+      namedPass "site-generic-int" (c p =>
+        if c.pcInterpreted then
+          p
+        else
+          typedOnly
+            c.pcLowering
+            (wholeProgramOnly c.pcWholeProgram siteGenericInt)
+            p),
       namedPass "mark-static-data" (c p =>
         typedOnly c.pcLowering (q => markStaticData (planConstructors q) q) p),
     ]

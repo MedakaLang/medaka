@@ -1,4 +1,4 @@
-import backend.package_identity.{IdentityPlan(..), packSite}
+import backend.package_identity.{IdentityPlan(..), packSite, sitePackable}
 import ir.constructor_facts.{
   ConstructorFacts, declaredCtorArity, declaredCtorOwner, declaredCtorOrdinal,
   declaredRuntimeType
@@ -269,6 +269,8 @@ import ir.core_ir.{
   FailSite(..),
   CallMode(..),
   CallSite(..),
+  intNumKey,
+  intNumTestName,
   siteSentinelName,
   ifaceWordOfKey,
 }
@@ -5715,6 +5717,8 @@ emitAppRef prog env d app =
         emitCtorApp prog env d f args
       else if f0 == siteSentinelName then
         emitLeafExternRef prog env d noDeclLoc siteSentinelName args
+      else if f0 == intNumTestName then
+        emitIntNumTestW prog env d args
       else if hasFamilyW prog f0 "ref" && runtimeNameW prog f0 == "Ref" then
         emitRefBoxNew prog env d args
       else if isRefSetW prog f0 then
@@ -5722,7 +5726,14 @@ emitAppRef prog env d app =
       else if isFfiExternW prog f then
         emitFfiAppW prog env d hd f args CallValueW
       else match externFamilyW (progEmit prog) (runtimeNameW prog f0)
-        Some WasmStr => emitStrExternRef prog env d (runtimeNameW prog f0) args
+        Some WasmStr =>
+          emitSitedStrExternRef
+            prog
+            env
+            d
+            (appSourceLoc app)
+            (runtimeNameW prog f0)
+            args
         Some WasmLeaf =>
           emitLeafExternRef
             prog
@@ -5762,6 +5773,41 @@ emitAppRef prog env d app =
     CDict name routes => emitDictRef prog env d name routes args mode CallValueW
     _ => emitIndirectApp prog env d hd args CallValueW
 
+-- Whether the dictionary of the method occurrence in the arguments is
+-- `Num Int`'s: its header is that instance key's tag.
+emitIntNumTestW : Prog -> Env -> Int -> List CExpr -> List String
+emitIntNumTestW prog env d [CMethod _ ev] =
+  routeWitness prog env d ev.meDispatch
+    ++ [
+      "ref.cast (ref $dict)",
+      "struct.get $dict 0",
+      "i32.const " ++ intToString (dictTag intNumKey),
+      "i32.eq",
+      "ref.i31",
+    ]
+emitIntNumTestW prog _ _ _ =
+  gapLP prog "wasm: a Num Int test takes one method occurrence"
+
+-- A string extern called at [loc].  The byte slice is the one that can refuse
+-- its operands, and a located call of it names the call.
+emitSitedStrExternRef : Prog ->
+  Env ->
+  Int ->
+  Loc ->
+  String ->
+  List CExpr ->
+  List String
+emitSitedStrExternRef prog env d loc "stringSliceBytes" [lo, hi, s]
+  | sitePackable loc =
+    let site = sitePackedW (progEmit prog) loc
+    emitStrSliceOperands prog env d lo hi s
+      ++ [
+        "i64.const " ++ intToString site,
+        rtCallW prog "mdk_str_slice_bytes_at" 4,
+      ]
+emitSitedStrExternRef prog env d _ name args =
+  emitStrExternRef prog env d name args
+
 -- A string slice call: `lo`/`hi` are i31 Ints unboxed to i32, `s` a `$str`,
 -- and `callee` the runtime helper (named without its `$`) taking them in that
 -- order.
@@ -5774,12 +5820,22 @@ emitStrSliceCall : Prog ->
   CExpr ->
   List String
 emitStrSliceCall prog env d callee lo hi s =
+  emitStrSliceOperands prog env d lo hi s ++ [rtCallW prog callee 3]
+
+emitStrSliceOperands : Prog ->
+  Env ->
+  Int ->
+  CExpr ->
+  CExpr ->
+  CExpr ->
+  List String
+emitStrSliceOperands prog env d lo hi s =
   emitRefExpr prog env d lo
     ++ ["ref.cast (ref i31)", "i31.get_s"]
     ++ emitRefExpr prog env d hi
     ++ ["ref.cast (ref i31)", "i31.get_s"]
     ++ emitRefExpr prog env d s
-    ++ ["ref.cast (ref $str)", rtCallW prog callee 3]
+    ++ ["ref.cast (ref $str)"]
 
 -- ── W6 string / IO externs ───────────────────────────────────────────────────
 -- `intToString` : i31 Int → unbox → i64 → $mdk_int_to_str → (ref $str) (an (ref eq)).
@@ -6653,7 +6709,8 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
         ++ [rtCallW prog "mdk_write_file_mode_io" 4]
     go "writeFileMode" _ =
       gapLP prog "wasm: writeFileMode takes three arguments and its grant"
-    go "panic" [msg] = messageTrap EPanic (emitRefExpr prog env d msg)
+    go "panic" [msg] =
+      messageTrap EPanic (emitRefExpr prog env d msg ++ callLocation ())
     go "panic" _ = gapLP prog "wasm W10: panic takes exactly one argument"
     go "indexError" [msg] =
       messageTrap EIndexOob (emitRefExpr prog env d msg ++ callLocation ())

@@ -1,5 +1,5 @@
 # META
-source_lines=2730
+source_lines=2741
 stages=DESUGAR,MARK
 # SOURCE
 {- | The prelude: the types, interfaces, and functions every Medaka program
@@ -1689,12 +1689,8 @@ export impl Slice (Array a) where
     -- same reason.
     if lo < 0 || hi > arrayLength arr || hi < lo then
       sliceError lo (sliceLastIndex hi)
-    else if hi == lo then
-      [||]
     else
-      let out = arrayMake (hi - lo) (arrayGetUnsafe lo arr)
-      arrayBlit arr lo out 0 (hi - lo)
-      out
+      sliceArrayCopy arr lo hi
 
 {- | The substring over codepoint positions `[lo, hi)`.
 
@@ -1724,11 +1720,26 @@ export impl Slice (List a) where
     else
       sliceListGo xs 0 lo hi
 
+-- The elements over `[lo, hi)`, which lies inside `arr`.  Apart from the bounds
+-- test so that `slice` is small enough to inline: a refusal then names the
+-- slice the program wrote.
+sliceArrayCopy : Array a -> Int -> Int -> Array a
+sliceArrayCopy arr lo hi =
+  if hi == lo then
+    [||]
+  else
+    let out = arrayMake (hi - lo) (arrayGetUnsafe lo arr)
+    arrayBlit arr lo out 0 (hi - lo)
+    out
+
 -- The inclusive last index a slice error reports for the half-open end `hi`.
 -- `hi - 1` has no `Int` when `hi` is `intMinBound`; that refusal reports
--- `intMinBound` itself rather than overflowing before it can refuse.
+-- `intMinBound` itself rather than overflowing before it can refuse.  An end of
+-- `intMaxBound` is also what `sliceInclusiveEnd` gives for `..=intMaxBound`, so
+-- it reports itself, the bound the program wrote.
 sliceLastIndex : Int -> Int
-sliceLastIndex hi = if hi == intMinBound then hi else hi - 1
+sliceLastIndex hi =
+  if hi == intMinBound || hi == intMaxBound then hi else hi - 1
 
 -- The half-open end of `a.[lo..=hi]` (desugar.mdk).  `hi + 1` has no `Int` when
 -- `hi` is `intMaxBound`, and no container reaches that index, so the end stays
@@ -3000,11 +3011,13 @@ export extern data VmValue
 (DTypeSig false "stringIndexAt" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Char")))))
 (DFunDef false "stringIndexAt" ((PVar "site") (PVar "s") (PVar "i")) (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EApp (EVar "stringLength") (EVar "s")))) (EApp (EApp (EVar "indexErrorAtSite") (EVar "site")) (EVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EApp (EVar "stringToChars") (EApp (EApp (EApp (EVar "stringSlice") (EVar "i")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "s"))))))
 (DInterface true false "Slice" ("c") () ((imethod "slice" (TyFun (TyVar "c") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyVar "c")))) None)))
-(DImpl true "Slice" ((TyApp (TyCon "Array") (TyVar "a"))) () ((im "slice" ((PVar "arr") (PVar "lo") (PVar "hi")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EBinOp ">" (EVar "hi") (EApp (EVar "arrayLength") (EVar "arr")))) (EBinOp "<" (EVar "hi") (EVar "lo"))) (EApp (EApp (EVar "sliceError") (EVar "lo")) (EApp (EVar "sliceLastIndex") (EVar "hi"))) (EIf (EBinOp "==" (EVar "hi") (EVar "lo")) (EArrayLit) (EBlock (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EBinOp "-" (EVar "hi") (EVar "lo"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "lo")) (EVar "arr")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "arr")) (EVar "lo")) (EVar "out")) (ELit (LInt 0))) (EBinOp "-" (EVar "hi") (EVar "lo")))) (DoExpr (EVar "out"))))))))
+(DImpl true "Slice" ((TyApp (TyCon "Array") (TyVar "a"))) () ((im "slice" ((PVar "arr") (PVar "lo") (PVar "hi")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EBinOp ">" (EVar "hi") (EApp (EVar "arrayLength") (EVar "arr")))) (EBinOp "<" (EVar "hi") (EVar "lo"))) (EApp (EApp (EVar "sliceError") (EVar "lo")) (EApp (EVar "sliceLastIndex") (EVar "hi"))) (EApp (EApp (EApp (EVar "sliceArrayCopy") (EVar "arr")) (EVar "lo")) (EVar "hi"))))))
 (DImpl true "Slice" ((TyCon "String")) () ((im "slice" ((PVar "s") (PVar "lo") (PVar "hi")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EBinOp ">" (EVar "hi") (EApp (EVar "stringLength") (EVar "s")))) (EBinOp "<" (EVar "hi") (EVar "lo"))) (EApp (EApp (EVar "sliceError") (EVar "lo")) (EApp (EVar "sliceLastIndex") (EVar "hi"))) (EApp (EApp (EApp (EVar "stringSlice") (EVar "lo")) (EVar "hi")) (EVar "s"))))))
 (DImpl true "Slice" ((TyApp (TyCon "List") (TyVar "a"))) () ((im "slice" ((PVar "xs") (PVar "lo") (PVar "hi")) (EIf (EBinOp "||" (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EBinOp "<" (EVar "hi") (EVar "lo"))) (EApp (EApp (EVar "sliceError") (EVar "lo")) (EApp (EVar "sliceLastIndex") (EVar "hi"))) (EApp (EApp (EApp (EApp (EVar "sliceListGo") (EVar "xs")) (ELit (LInt 0))) (EVar "lo")) (EVar "hi"))))))
+(DTypeSig false "sliceArrayCopy" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Array") (TyVar "a"))))))
+(DFunDef false "sliceArrayCopy" ((PVar "arr") (PVar "lo") (PVar "hi")) (EIf (EBinOp "==" (EVar "hi") (EVar "lo")) (EArrayLit) (EBlock (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EBinOp "-" (EVar "hi") (EVar "lo"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "lo")) (EVar "arr")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "arr")) (EVar "lo")) (EVar "out")) (ELit (LInt 0))) (EBinOp "-" (EVar "hi") (EVar "lo")))) (DoExpr (EVar "out")))))
 (DTypeSig false "sliceLastIndex" (TyFun (TyCon "Int") (TyCon "Int")))
-(DFunDef false "sliceLastIndex" ((PVar "hi")) (EIf (EBinOp "==" (EVar "hi") (EVar "intMinBound")) (EVar "hi") (EBinOp "-" (EVar "hi") (ELit (LInt 1)))))
+(DFunDef false "sliceLastIndex" ((PVar "hi")) (EIf (EBinOp "||" (EBinOp "==" (EVar "hi") (EVar "intMinBound")) (EBinOp "==" (EVar "hi") (EVar "intMaxBound"))) (EVar "hi") (EBinOp "-" (EVar "hi") (ELit (LInt 1)))))
 (DTypeSig true "sliceInclusiveEnd" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "sliceInclusiveEnd" ((PVar "hi")) (EIf (EBinOp "==" (EVar "hi") (EVar "intMaxBound")) (EVar "hi") (EBinOp "+" (EVar "hi") (ELit (LInt 1)))))
 (DTypeSig false "sliceListGo" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyVar "a")))))))
@@ -3487,11 +3500,13 @@ export extern data VmValue
 (DTypeSig false "stringIndexAt" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Char")))))
 (DFunDef false "stringIndexAt" ((PVar "site") (PVar "s") (PVar "i")) (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EApp (EVar "stringLength") (EVar "s")))) (EApp (EApp (EVar "indexErrorAtSite") (EVar "site")) (EVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EApp (EVar "stringToChars") (EApp (EApp (EApp (EVar "stringSlice") (EVar "i")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "s"))))))
 (DInterface true false "Slice" ("c") () ((imethod "slice" (TyFun (TyVar "c") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyVar "c")))) None)))
-(DImpl true "Slice" ((TyApp (TyCon "Array") (TyVar "a"))) () ((im "slice" ((PVar "arr") (PVar "lo") (PVar "hi")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EBinOp ">" (EVar "hi") (EApp (EVar "arrayLength") (EVar "arr")))) (EBinOp "<" (EVar "hi") (EVar "lo"))) (EApp (EApp (EVar "sliceError") (EVar "lo")) (EApp (EVar "sliceLastIndex") (EVar "hi"))) (EIf (EBinOp "==" (EVar "hi") (EVar "lo")) (EArrayLit) (EBlock (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EBinOp "-" (EVar "hi") (EVar "lo"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "lo")) (EVar "arr")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "arr")) (EVar "lo")) (EVar "out")) (ELit (LInt 0))) (EBinOp "-" (EVar "hi") (EVar "lo")))) (DoExpr (EVar "out"))))))))
+(DImpl true "Slice" ((TyApp (TyCon "Array") (TyVar "a"))) () ((im "slice" ((PVar "arr") (PVar "lo") (PVar "hi")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EBinOp ">" (EVar "hi") (EApp (EVar "arrayLength") (EVar "arr")))) (EBinOp "<" (EVar "hi") (EVar "lo"))) (EApp (EApp (EVar "sliceError") (EVar "lo")) (EApp (EVar "sliceLastIndex") (EVar "hi"))) (EApp (EApp (EApp (EVar "sliceArrayCopy") (EVar "arr")) (EVar "lo")) (EVar "hi"))))))
 (DImpl true "Slice" ((TyCon "String")) () ((im "slice" ((PVar "s") (PVar "lo") (PVar "hi")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EBinOp ">" (EVar "hi") (EApp (EVar "stringLength") (EVar "s")))) (EBinOp "<" (EVar "hi") (EVar "lo"))) (EApp (EApp (EVar "sliceError") (EVar "lo")) (EApp (EVar "sliceLastIndex") (EVar "hi"))) (EApp (EApp (EApp (EVar "stringSlice") (EVar "lo")) (EVar "hi")) (EVar "s"))))))
 (DImpl true "Slice" ((TyApp (TyCon "List") (TyVar "a"))) () ((im "slice" ((PVar "xs") (PVar "lo") (PVar "hi")) (EIf (EBinOp "||" (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EBinOp "<" (EVar "hi") (EVar "lo"))) (EApp (EApp (EVar "sliceError") (EVar "lo")) (EApp (EVar "sliceLastIndex") (EVar "hi"))) (EApp (EApp (EApp (EApp (EVar "sliceListGo") (EVar "xs")) (ELit (LInt 0))) (EVar "lo")) (EVar "hi"))))))
+(DTypeSig false "sliceArrayCopy" (TyFun (TyApp (TyCon "Array") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Array") (TyVar "a"))))))
+(DFunDef false "sliceArrayCopy" ((PVar "arr") (PVar "lo") (PVar "hi")) (EIf (EBinOp "==" (EVar "hi") (EVar "lo")) (EArrayLit) (EBlock (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EBinOp "-" (EVar "hi") (EVar "lo"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "lo")) (EVar "arr")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "arr")) (EVar "lo")) (EVar "out")) (ELit (LInt 0))) (EBinOp "-" (EVar "hi") (EVar "lo")))) (DoExpr (EVar "out")))))
 (DTypeSig false "sliceLastIndex" (TyFun (TyCon "Int") (TyCon "Int")))
-(DFunDef false "sliceLastIndex" ((PVar "hi")) (EIf (EBinOp "==" (EVar "hi") (EVar "intMinBound")) (EVar "hi") (EBinOp "-" (EVar "hi") (ELit (LInt 1)))))
+(DFunDef false "sliceLastIndex" ((PVar "hi")) (EIf (EBinOp "||" (EBinOp "==" (EVar "hi") (EVar "intMinBound")) (EBinOp "==" (EVar "hi") (EVar "intMaxBound"))) (EVar "hi") (EBinOp "-" (EVar "hi") (ELit (LInt 1)))))
 (DTypeSig true "sliceInclusiveEnd" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "sliceInclusiveEnd" ((PVar "hi")) (EIf (EBinOp "==" (EVar "hi") (EVar "intMaxBound")) (EVar "hi") (EBinOp "+" (EVar "hi") (ELit (LInt 1)))))
 (DTypeSig false "sliceListGo" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyVar "a")))))))
