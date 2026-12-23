@@ -296,6 +296,29 @@ whether the shorter ones change how often a tool is used is not known. Still ope
 `rename-record-field` refusal, the time of a wide `medaka_rename`, and the 12 seconds of a
 `medaka_symbols` call on the compiler's sources.
 
+A reading of the raw transcripts on 2026-12-22 added three facts about how the runs
+were made, and none of the numbers above changes with them:
+
+- **No model was shown a text summary of a successful call.** When a result has both
+  `structuredContent` and text, Claude Code 2.1.354 gives its model the JSON document
+  and not the text; only an `isError` result is shown as text. The summaries were
+  written to be the short form, and the runs measured the long one. Since then the
+  text is the whole answer, and the document is sent only under
+  `MEDAKA_MCP_STRUCTURED` ([MCP.md](../../ops/MCP.md), "The form of a result").
+- **The harness kept every description in every request.** It started the agent with a
+  `--tools` list (`scripts/mcp_bench/evaluate.py`), under which the client cannot hold
+  descriptions back until a tool is searched for, as it does by default. How much of
+  the 8,928 tokens a default session pays was not measured.
+- **Most of the time was in `medaka check` and `medaka test`**, in every arm: about
+  three quarters of the wall time, in shell loops over files in the shell arm (58 to
+  61 seconds a call) and in `medaka_check` in the service arm (17 seconds a call).
+
+The `rename-record-field` refusal is closed: a field that shares its name is renamed
+where the compiler's check says its record is the one read. On the task's own sources
+one call makes the reference's 63 edits in 4 files (43, 1, 14 and 5) in 1 minute 53
+seconds, measured once, as a dry run on a later tree. `medaka_rename` and `medaka_fmt`
+now write the files. The runs were not repeated.
+
 ## What these numbers can and cannot show
 
 - Six of six right fits any true rate from 61 percent up (one-sided 95 percent bound), so a single task

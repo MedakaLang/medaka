@@ -1,0 +1,116 @@
+-- The choices that the errors of a check call for, one round at a time.  The rename of
+-- a field over a project, with the compiler's own errors, is in
+-- compiler/tools/agent_rename_test.mdk.
+
+import driver.diagnostic_value.{Diag(..), DiagId(..), Severity(..)}
+import frontend.ast.{Loc(..)}
+import test.{expectEqual}
+import tools.agent_symbols.{Site(..)}
+import tools.diagnostic_delta.{Finding(..)}
+import tools.field_uses.{renamedAmong, settle, undecidedAll}
+
+-- A use of the field at a line and a column of `a.mdk`.
+use : Int -> Int -> Site
+use line col = Site "a.mdk" (Loc "" line col line (col + 2))
+
+errorAt : String -> (Int, Int) -> (Int, Int) -> String -> Finding
+errorAt file (sl, sc) (el, ec) message = Finding {
+  fdFile = file,
+  fdDiag =
+    Diag
+      SevError
+      (LintRule "check")
+      message
+      (Some (Loc "" sl sc el ec))
+      None
+      None,
+}
+
+unknown : String -> (Int, Int) -> (Int, Int) -> Finding
+unknown name from to = errorAt "a.mdk" from to "no field `\{name}` in `Point`"
+
+mismatch : (Int, Int) -> (Int, Int) -> Finding
+mismatch from to = errorAt "a.mdk" from to "type mismatch: Pin vs Point"
+
+unmoved : Site -> (Int, Int)
+unmoved (Site _ (Loc _ line col _ _)) = (line, col)
+
+-- The uses renamed after each round of errors, and how many each round turned.
+rounds : (Site -> (Int, Int)) ->
+  List Site ->
+  List (List Finding) ->
+  List (Int, List (Int, Int))
+rounds startOf uses errors =
+  let choices = undecidedAll uses
+  map
+    (round =>
+      let turned = settle "px" "x" startOf uses choices round
+      (turned, map unmoved (renamedAmong choices uses)))
+    errors
+
+test "an unknown field of the old name renames the use read from the value it is at" =
+  expectEqual
+    [(1, [(3, 9)])]
+    (rounds unmoved [use 3 2, use 3 9] [[unknown "px" (3, 7) (3, 8)]])
+
+test "an error at a record that is built renames the uses inside it" =
+  expectEqual
+    [(2, [(5, 8), (5, 20)])]
+    (rounds
+      unmoved
+      [use 5 8, use 5 20, use 5 40]
+      [[unknown "px" (5, 0) (5, 30)]])
+
+test "a use that was renamed and reads another record keeps its name from then on" =
+  expectEqual
+    [(2, [(5, 8), (5, 20)]), (1, [(5, 8)]), (0, [(5, 8)])]
+    (rounds
+      unmoved
+      [use 5 8, use 5 20]
+      [
+        [unknown "px" (5, 0) (5, 30)],
+        [unknown "x" (5, 16) (5, 19)],
+        [unknown "px" (5, 0) (5, 30)],
+      ])
+
+test "a pattern's error, at the code it guards, renames the use nearest before it" =
+  expectEqual
+    [(2, [(7, 12), (9, 4)])]
+    (rounds
+      unmoved
+      [use 7 4, use 7 12, use 9 4]
+      [[unknown "px" (7, 20) (7, 30), unknown "px" (10, 6) (10, 8)]])
+
+test "a use is found where it stands in the text that was checked" =
+  expectEqual
+    [(1, [(3, 9)])]
+    (rounds
+      ((Site _ (Loc _ line col _ _)) => (line, col - 1))
+      [use 3 9]
+      [[unknown "px" (3, 6) (3, 7)]])
+
+test "another error turns one use, and only in a file with no unknown field" =
+  expectEqual
+    [(1, [(2, 9)]), (1, [(2, 9), (4, 9)]), (1, [(2, 9)])]
+    (rounds
+      unmoved
+      [use 2 9, use 4 9]
+      [
+        [unknown "px" (2, 7) (2, 8), mismatch (4, 20) (4, 26)],
+        [mismatch (4, 20) (4, 26)],
+        [mismatch (4, 20) (4, 26)],
+      ])
+
+test "errors at no use of the name, or of another file, turn none" =
+  expectEqual
+    [(0, [])]
+    (rounds
+      unmoved
+      [use 2 9]
+      [
+        [
+          errorAt "b.mdk" (2, 7) (2, 8) "no field `px` in `Point`",
+          errorAt "a.mdk" (2, 7) (2, 8) "no field `py` in `Point`",
+          mismatch (6, 0) (6, 4),
+        ],
+      ])

@@ -55,17 +55,19 @@ import json.{
 }
 import hash_map as H
 import list.{unique}
-import string.{stripCR, byteLength}
+import string.{stripCR, stripPrefix, byteLength}
 import driver.emitter_stamp.{emitterSources, emittersHeard, listenForEmitters}
 import driver.source_stamp.{BuildSources(..)}
 import tools.agent_symbols.{Session, newSession}
 import tools.mcp_dispatch.{explainDescription, explainReply, explainSchema}
 import tools.change_check.{Toolchain(..)}
 import tools.mcp_edits.{
-  fileEditJson, fileEditLines, previewDescription, previewReply, previewSchema,
-  renameDescription, renameReply, renameSchema
+  previewDescription, previewReply, previewSchema, renameDescription,
+  renameReply, renameSchema
 }
-import tools.text_edits.{editFile, lineEdits}
+import tools.text_edits.{lineEdits}
+import tools.mcp_schema.{objectSchema, property}
+import tools.mcp_summary.{counted}
 import tools.mcp_navigation.{
   asksForSearch, definitionReply, definitionSchema, identifiersOnLine,
   implementationsReply, implementationsSchema, referencesReply,
@@ -121,7 +123,7 @@ import frontend.parser.{
   parseErrorMessage,
 }
 import frontend.lexer.{tokenizeWithOffsetPairs}
-import tools.fmt.{formatSourceChecked}
+import tools.fmt.{formatSourceChecked, formattedParseFault}
 import support.pinned_paths.{pinnedRefusal}
 import tools.lint.{
   Finding,
@@ -381,6 +383,22 @@ initializeResultFor protocolVersion serverVersion = jObject [
     "serverInfo",
     jObject [("name", JString "medaka"), ("version", JString serverVersion)],
   ),
+  ("instructions", JString serverInstructions),
+]
+
+{- | What a client tells its model of this server before any tool is called. A
+   client may hold the tools back until they are searched for and show only
+   this, so it says when a tool does better than the shell, and it is short: a
+   client cuts it off (Claude Code at 4,096 characters). -}
+export
+serverInstructions : String
+serverInstructions = joinWith " " [
+  "The Medaka compiler, as tools, for work on `.mdk` files.",
+  "medaka_check checks several files in one process, which is much faster than a shell loop of `medaka check`.",
+  "medaka_references and medaka_definition take a `name` and answer by binder with the source line of each use: right where grep is not, under shadowing and for names several modules declare.",
+  "medaka_rename renames in the whole project and writes the files, checked; medaka_fmt formats files in place.",
+  "medaka_explain_dispatch says which `impl` a call uses and why.",
+  "Answers are text; a line:col in them is zero-based.",
 ]
 
 -- tools/list response: { tools: [ {name,description,inputSchema}, ... ] } — the
@@ -416,7 +434,7 @@ mcpTools : List McpTool
 mcpTools = [
   McpTool
     "medaka_check"
-    "Type-check Medaka: diagnostics with codes, ranges (0-based, UTF-16) and `fix` edits. Use it instead of `medaka check`. Give one of `file`, `paths` or `source`. Files that import the checked one are not checked; `medaka_preview_edit` does that."
+    "Type-check Medaka: diagnostics with codes, places (0-based, UTF-16) and `fix` edits. Use it instead of `medaka check`, and instead of a shell loop over files: `paths` checks them in one process. Give one of `file`, `paths` or `source`. Files that import the checked one are not checked; `medaka_preview_edit` does that."
     medakaCheckSchema
     runCheckTool,
   McpTool
@@ -436,17 +454,17 @@ mcpTools = [
     runSymbolsTool,
   McpTool
     "medaka_definition"
-    "Where a name is defined, across files and the standard library, by binder and not by spelling. Give `file`, `line`, and `col` or `symbol`; or a `handle`. Several candidates are all returned and marked ambiguous."
+    "Where a name is defined, in the project, its dependencies or the standard library, with the line. By binder, not by spelling. Give a `name`; or `file`, `line`, and `col` or `symbol`. Several candidates are all returned, each with the `name` that means it alone."
     definitionSchema
     (stateless DefinitionAnswer definitionReply),
   McpTool
     "medaka_references"
-    "Every use of a name in the project, by binder: right under shadowing, aliases and equal names, where grep is not. Give `file`, `line`, and `col` or `symbol`; or a `handle`. An array is complete; an object with `incomplete` says what may be missing."
+    "Every use of a name in the project, by binder, each with its source line: right under shadowing, aliases and equal names, where grep is not. Give a `name`; or `file`, `line`, and `col` or `symbol`. An answer that may lack something says INCOMPLETE and what."
     referencesSchema
     (stateless ReferencesAnswer referencesReply),
   McpTool
     "medaka_implementations"
-    "The `impl`s of an interface, a type or one interface method, derived and library ones included. Give a position or a `handle`."
+    "The `impl`s of an interface, a type or one interface method, derived and library ones included. Give a `name` or a position."
     implementationsSchema
     (stateless ImplementationsAnswer implementationsReply),
   McpTool
@@ -461,7 +479,7 @@ mcpTools = [
     (proposing renameReply),
   McpTool
     "medaka_fmt"
-    "Format Medaka source. Give `file` or `source`. Writes nothing: apply the returned text, or with `edits` the changed lines, yourself."
+    "Format Medaka files where they are, as `medaka fmt --write` does. Give `file`, `paths` or `source`."
     medakaFmtSchema
     runFmtTool,
   McpTool
@@ -644,15 +662,15 @@ medakaCheckSchema = jObject [
   ),
 ]
 
+-- `isError` says that the call could not be done: a bad argument, an unreadable
+-- file, a refusal.  A report is a call that was done, whatever it found, so
+-- diagnostics and failed tests are in its text and do not set it.  A client
+-- shows an error's text cut short, and a model takes one for a broken tool.
 succeeded : ReplyBody -> ToolReply
 succeeded body = ToolReply { body = body, isError = False, notices = [] }
 
 failed : ReplyBody -> ToolReply
 failed body = ToolReply { body = body, isError = True, notices = [] }
-
--- A finished report whose own verdict sets `isError`.
-judged : ReplyBody -> Bool -> ToolReply
-judged body isError = ToolReply { body = body, isError = isError, notices = [] }
 
 -- An argument-validation failure, surfaced as an isError:true tool result (NOT a
 -- crash, NOT a JSON-RPC error — the call was well-formed, its arguments weren't).
@@ -672,7 +690,7 @@ cannotReadFile tool path e =
     ])
 
 -- medaka_check handler: run the check pipeline over `file` XOR `source` and return
--- the {"files":[...]} document.  isError=true iff any diagnostic is a hard error.
+-- the {"files":[...]} document.
 -- Inline `source` is checked WITHOUT touching disk
 -- (checkJsonText), its diagnostics carrying the stable synthetic filename
 -- "<source>" and its imports resolving over the stdlib alone.  `file` is
@@ -702,8 +720,8 @@ runCheckTool runtimeSrc coreSrc stdlibDir args = match (
     -- Inline source belongs to no project, and this server has analyzed other
     -- projects' files before it.
     selectedProfile := None
-    let (cj, hasErr) = checkJsonText stdlibDir runtimeSrc coreSrc src
-    judged (DiagnosticFiles (ppCheckJson cj)) hasErr
+    let (cj, _) = checkJsonText stdlibDir runtimeSrc coreSrc src
+    succeeded (DiagnosticFiles (ppCheckJson cj))
   _ =>
     toolArgError
       "medaka_check: provide exactly one of 'file', 'paths' or 'source'"
@@ -720,9 +738,13 @@ checkPaths runtimeSrc coreSrc stdlibDir paths = match firstUnreadable paths
     let body = match checked
       [(json, _)] => json
       _ => mergedFiles (map fst checked)
-    let hasErr = any snd checked
+    let unchecked = hasManifestFault body
     match reverse !notices |> unique
-      [] => judged (DiagnosticFiles body) hasErr
+      [] => ToolReply {
+        body = DiagnosticFiles body,
+        isError = unchecked,
+        notices = [],
+      }
       messages =>
         let reason = joinWith "\n" messages
         if envOr "MEDAKA_STRICT" "" /= "" then
@@ -730,9 +752,23 @@ checkPaths runtimeSrc coreSrc stdlibDir paths = match firstUnreadable paths
         else
           ToolReply {
             body = DiagnosticFiles body,
-            isError = hasErr,
+            isError = unchecked,
             notices = [("staleStdlibInterfaces", JString reason)],
           }
+
+-- Whether a `{"files": [...]}` document holds a fault of a project's manifest.  No
+-- file of such a project was checked, so the call was not done: its diagnostic says
+-- why, and is no report on the sources.
+hasManifestFault : String -> Bool
+hasManifestFault document = match parse document
+  Err _ => False
+  Ok doc =>
+    any
+      (file =>
+        any
+          (d => get "code" d == Some (JString "R-PACKAGE-MANIFEST"))
+          (option [] toList (andThen (get "diagnostics" file) asArray)))
+      (option [] toList (andThen (get "files" doc) asArray))
 
 -- [paths] without a second spelling of a file.
 distinctFiles : List String -> <IO> List String
@@ -1164,58 +1200,30 @@ outlineFile state args = match fieldStr "file" args
 
 -- ── medaka_fmt tool ───────────────────────────────────────────────────────────
 
--- inputSchema: exactly one of `file` (path) or `source` (inline text); optional
--- `check` (boolean, default false — see medakaFmtSchema's own "check" doc).
+-- inputSchema: one of `file`, `paths` or `source`; optional `check`.
 medakaFmtSchema : Json
-medakaFmtSchema = jObject [
-  ("type", JString "object"),
-  (
-    "properties",
-    jObject [
+medakaFmtSchema =
+  objectSchema
+    [
+      property "file" "string" "One .mdk file to format in place.",
       (
-        "file",
+        "paths",
         jObject [
-          ("type", JString "string"),
-          (
-            "description",
-            JString "The .mdk file; it is not written.",
-          ),
+          ("type", JString "array"),
+          ("items", jObject [("type", JString "string")]),
+          ("description", JString "Several .mdk files to format in place."),
         ],
       ),
-      (
-        "source",
-        jObject [
-          ("type", JString "string"),
-          (
-            "description",
-            JString "Source text instead of a file.",
-          ),
-        ],
-      ),
-      (
-        "check",
-        jObject [
-          ("type", JString "boolean"),
-          (
-            "description",
-            JString "Only say whether it is formatted.",
-          ),
-        ],
-      ),
-      (
-        "edits",
-        jObject [
-          ("type", JString "boolean"),
-          (
-            "description",
-            JString
-              "With `file`: return only the changed lines, as edits with the file's `digest`.",
-          ),
-        ],
-      ),
-    ],
-  ),
-]
+      property
+        "source"
+        "string"
+        "Source text instead of a file; the formatted text is returned.",
+      property
+        "check"
+        "boolean"
+        "Write nothing; only say what is not formatted.",
+    ]
+    []
 
 -- Boolean field accessor with a default: absent key or a non-boolean JSON
 -- value both fall back to `dflt` (an argument-shape error, not a crash — the
@@ -1225,20 +1233,19 @@ fieldBoolOr key dflt j = match get key j
   Some (JBool b) => b
   _ => dflt
 
--- Format (or format-check) already-resolved source text.  The source is lexed
--- once and `formatSourceChecked` both checks it and formats it, so an
--- unparseable source returns the located parse diagnostic as an explicit isError
--- result (never a silent no-op, and never the panicking `formatSource` path).
+-- Format (or format-check) source text given in the call.  The source is lexed
+-- once and `formatSourceChecked` both checks it and formats it, so a source that
+-- does not parse is an error result with the place, never a silent no-op.
 fmtResult : Bool -> String -> ToolReply
 fmtResult check src = match fmtOutcome src
-  Err failure => failure
+  Err why => toolArgError "medaka_fmt: source \{why}"
   Ok formatted => succeeded (if check then
     FormatVerdict (formatted == src)
   else
     PlainText formatted)
 
--- The formatted text, or the tool error for a source that does not parse.
-fmtOutcome : String -> Result ToolReply String
+-- The formatted text, or why there is none: the source does not parse.
+fmtOutcome : String -> Result String String
 fmtOutcome src = match tokenizeWithOffsetPairs src
   (toks, pairs) => match formatSourceChecked src toks pairs
     Err e =>
@@ -1246,72 +1253,123 @@ fmtOutcome src = match tokenizeWithOffsetPairs src
       let offset =
         clampSourcePositionToOffset index (parseErrorLine e) (parseErrorCol e)
       let loc = match offsetToUtf16Position index offset
-        Some (line, col) =>
-          stringConcat ["line ", intToString line, ", col ", intToString col]
+        Some (line, col) => "line \{intToString line}, col \{intToString col}"
         None => "unknown position"
-      Err
-        (toolArgError
-          (stringConcat [
-            "medaka_fmt: source does not parse (",
-            loc,
-            "): ",
-            parseErrorMessage e,
-          ]))
+      Err "does not parse (\{loc}): \{parseErrorMessage e}"
     Ok formatted => Ok formatted
 
--- A byte-pinned file's formatted text is not handed back for the caller to
--- apply: the refusal comes back instead, but only when formatting would change
--- the text.  `check` only reports a verdict, so it is never refused.
-fmtFileResult : Bool -> String -> String -> <IO> ToolReply
-fmtFileResult check path src = match pinnedRefusal path
-  Some refusal if not check => match fmtOutcome src
-    Ok formatted if formatted /= src => toolArgError refusal
-    _ => fmtResult check src
-  _ => fmtResult check src
+-- What became of one file.  [Reformatted] counts the runs of lines that changed,
+-- and is a file that was written, or under `check` one that would be.
+data Formatting = Reformatted Int | Formatted | Unformattable String
 
--- The changed lines alone.
-fmtEditsResult : String -> String -> <IO> ToolReply
-fmtEditsResult path src = match (fmtOutcome src, pinnedRefusal path)
-  (Err failure, _) => failure
-  (Ok formatted, Some refusal) if formatted /= src => toolArgError refusal
-  (Ok formatted, _) => match editFile path src (lineEdits src formatted)
-    Err _ => toolArgError "medaka_fmt: the changed lines of '\{path}' overlap"
-    Ok edit =>
-      let file = fileEditJson edit
-      let lines =
-        if formatted == src then
-          ["Already formatted."]
-        else
-          "Nothing was written. To format:" :: fileEditLines file
-      succeeded
-        (Worded (joinWith "\n" lines) (jObject [("files", jArray [file])]))
+-- Formats the file at [path] where it is, as `medaka fmt --write` does: a
+-- byte-pinned file and formatted text that does not parse are left as they are.
+formatFile : Bool -> String -> <IO> Formatting
+formatFile check path = match readFile path
+  Err e => Unformattable "cannot be read: \{hostTextAt path e}"
+  Ok src => match fmtOutcome src
+    Err why => Unformattable why
+    Ok formatted if formatted == src => Formatted
+    Ok formatted =>
+      let runs = length (lineEdits src formatted)
+      if check then
+        Reformatted runs
+      else match (pinnedRefusal path, formattedParseFault formatted)
+        (Some refusal, _) =>
+          Unformattable (optionOr refusal (stripPrefix "\{path} " refusal))
+        (None, Some fault) =>
+          Unformattable
+            "was not rewritten: the formatted text does not parse (\{fault}). This is a fault in the formatter, and the file is unchanged"
+        (None, None) => match writeFile path formatted
+          Err e => Unformattable "cannot be written: \{hostTextAt path e}"
+          Ok _ => Reformatted runs
 
--- medaka_fmt handler: format `file` XOR `source` and return either the
--- formatted text (default) or a `{"clean": bool}` verdict (`check: true`).
--- NEVER writes to disk: `file` is only ever passed to `readFile`, never opened
--- for writing, and no branch here shells out to `fmt --write` — the tree's
--- worst known source-destroyer (#51: a float literal ≥1e15 round-trips to a
--- form the lexer can't read back). The formatted text is returned for the
--- CALLER to apply, exactly as the issue's guardrail requires.
+formattingJson : (String, Formatting) -> Json
+formattingJson (path, outcome) =
+  jObject
+    (("file", JString path)
+      :: (match outcome
+        Reformatted runs => [("changed", JBool True), ("runs", JInt runs)]
+        Formatted => [("changed", JBool False)]
+        Unformattable why => [("failed", JString why)]))
+
+-- One line for each file that was not formatted already.
+formattingLine : Bool -> (String, Formatting) -> List String
+formattingLine check (path, outcome) = match outcome
+  Reformatted runs =>
+    let said =
+      if check then
+        "not formatted, \{counted runs "place"} would change"
+      else
+        "formatted, \{counted runs "place"} changed"
+    ["\{path}: \{said}"]
+  Formatted => []
+  Unformattable why => ["\{path}: FAILED, it \{why}"]
+
+-- Formats [paths] where they are, or under [check] says which are not formatted.
+-- A file that could not be formatted makes the result an error, and the others
+-- are formatted all the same.
+fmtFiles : Bool -> List String -> <IO> ToolReply
+fmtFiles check paths =
+  let outcomes = map (path => (path, formatFile check path)) paths
+  let isClean (_, outcome) = match outcome
+    Formatted => True
+    _ => False
+  let hasFailed (_, outcome) = match outcome
+    Unformattable _ => True
+    _ => False
+  let total = length outcomes
+  let clean = count isClean outcomes
+  let failures = count hasFailed outcomes
+  let changed = total - clean - failures
+  let headline =
+    if check then
+      if changed + failures == 0 then
+        "Formatted already: \{counted total "file"}. Nothing was written."
+      else
+        "\{counted changed "file"} of \{intToString total} not formatted. Nothing was written; call again without `check` to format."
+    else if changed + failures == 0 then
+      "Formatted already: \{counted total "file"}. Nothing needed writing."
+    else
+      "Formatted and wrote \{counted changed "file"} of \{intToString total}; \{intToString clean} formatted already."
+  let failed =
+    if failures == 0 then [] else ["\{counted failures "file"} FAILED."]
+  ToolReply {
+    body =
+      Worded
+        (joinWith
+          "\n"
+          (headline :: failed ++ flatMap (formattingLine check) outcomes))
+        (jObject [
+          ("clean", JBool (changed + failures == 0)),
+          ("written", JBool (not check && changed > 0)),
+          ("files", jArray (map formattingJson outcomes)),
+        ]),
+    isError = failures > 0,
+    notices = [],
+  }
+
+-- medaka_fmt handler.  A file is formatted where it is; `check` writes nothing;
+-- `source` gets its formatted text back.
 runFmtTool : String -> String -> String -> Json -> <IO> ToolReply
 runFmtTool _runtimeSrc _coreSrc _stdlibDir args =
   let check = fieldBoolOr "check" False args
-  let edits = fieldBoolOr "edits" False args
-  match (fieldStr "file" args, fieldStr "source" args)
-    _ if check && edits =>
-      toolArgError "medaka_fmt: give 'check' or 'edits', not both"
-    (None, Some _) if edits => toolArgError "medaka_fmt: 'edits' needs 'file'"
-    (Some _, Some _) =>
+  match (fieldStr "file" args, get "paths" args, fieldStr "source" args)
+    _ if isSome (get "edits" args) =>
       toolArgError
-        "medaka_fmt: provide exactly one of 'file' or 'source', not both"
-    (None, None) =>
+        "medaka_fmt: there is no 'edits' any more: the tool formats the file where it is, and `check` only reports"
+    (Some path, None, None) => fmtFiles check [path]
+    (None, Some _, None) => match pathsArg args
+      None | Some [] =>
+        toolArgError "medaka_fmt: 'paths' is a non-empty array of strings"
+      Some paths => fmtFiles check (distinctFiles paths)
+    (None, None, Some src) => fmtResult check src
+    (None, None, None) =>
       toolArgError
-        "medaka_fmt: missing argument — provide exactly one of 'file' or 'source'"
-    (Some path, None) => match readFile path
-      Err e => cannotReadFile "medaka_fmt" path e
-      Ok src if edits => fmtEditsResult path src
-      Ok src => fmtFileResult check path src
-    (None, Some src) => fmtResult check src
+        "medaka_fmt: missing argument — provide exactly one of 'file', 'paths' or 'source'"
+    _ =>
+      toolArgError
+        "medaka_fmt: provide exactly one of 'file', 'paths' or 'source'"
 
 -- ── medaka_lint tool ──────────────────────────────────────────────────────────
 
@@ -1450,15 +1508,6 @@ projectMcpFindings idx disable only deny quads =
   let suppressed = applySuppressionsMulti (map quadToSrc quads) raw
   applyFindingDeny deny suppressed
 
-anyTripleHasErr : List (String, String, List Diag) -> Bool
-anyTripleHasErr [] = False
-anyTripleHasErr ((_, _, diags) :: rest) =
-  anyDiagErr diags || anyTripleHasErr rest
-
-anyDiagErr : List Diag -> Bool
-anyDiagErr [] = False
-anyDiagErr (d :: rest) = diagIsError d || anyDiagErr rest
-
 -- medaka_lint handler: run the lint pipeline (all rules, inline
 -- `-- lint-disable-*` suppression, then the `disable`/`only`/`deny` filters)
 -- over every path in `paths` and return the SAME `{"files":[...]}` envelope
@@ -1471,9 +1520,7 @@ anyDiagErr (d :: rest) = diagIsError d || anyDiagErr rest
 -- over their summaries, and `mergeProjectIntoTriples` folds each finding into its own
 -- file's `diagnostics` array — its synthesized-entry fallback for a
 -- duplicate's partner file lying outside `paths` is unreachable here, since
--- `paths` is exactly the set every cross-file rule runs over. `isError` is
--- true iff any diagnostic is a hard error (severity 1), including parse
--- errors and findings promoted by `deny`.
+-- `paths` is exactly the set every cross-file rule runs over.
 runLintTool : String -> String -> String -> Json -> <IO> ToolReply
 runLintTool _runtimeSrc _coreSrc _stdlibDir args = match pathsArg args
   None =>
@@ -1514,7 +1561,7 @@ lintReadable paths args =
       let triples = map dropQuadParse quads
       let cross = projectMcpFindings idx disable only deny quads
       let merged = mergeProjectIntoTriples cross triples
-      judged (DiagnosticFiles (cjAllToJson merged)) (anyTripleHasErr merged)
+      succeeded (DiagnosticFiles (cjAllToJson merged))
 
 -- ── medaka_test tool ──────────────────────────────────────────────────────────
 
@@ -1761,13 +1808,11 @@ testReportJson path requested outcome =
 
 -- medaka_test handler: read `file`, run its doctests + props through the
 -- non-printing reporter (`runTestGradedReport`, tools.test_cmd), and return
--- the per-example/per-property JSON.  isError=true iff the module failed the
--- SAME typecheck gate `medaka test` gates on (#1443) or any example/property
--- failed (mirrors medaka_check's convention: isError flags a bad OUTCOME, with
--- the detail in the structured content).  A missing/unreadable file is an
--- argument error, not a crash.  Which engine(s) ran is reported per `engine`/
--- `note`, DERIVED from the requested `engine` (default native) — see the tool
--- description too.
+-- the per-example/per-property JSON.  A module that fails the typecheck gate
+-- `medaka test` gates on (#1443), or a failed example or property, is in the
+-- report's `summary.ok`, not in `isError`.  A missing or unreadable file is an
+-- argument error.  Which engines ran is in `engine` and `note`, derived from the
+-- requested `engine` (default native).
 --
 -- An abort of the interpreter ends its process and cannot be caught, so an
 -- interpreter run happens in a child (`evalTestReply`).  A native run evaluates
@@ -1788,11 +1833,9 @@ runTestTool runtimeSrc coreSrc stdlibDir args = match fieldStr "file" args
         else
           evalTestReply stdlibDir path
 
--- A report as the tool's reply, `isError` read off its own verdict.
+-- A report as the tool's reply: its verdict is in the report, not in `isError`.
 testReply : Json -> ToolReply
-testReply report =
-  let ok = andThen (get "summary" report) (get "ok") == Some (JBool True)
-  judged (TestReport report) (not ok)
+testReply report = succeeded (TestReport report)
 
 -- medaka_test covers doctests and properties only, so `PropsOnly` leaves the
 -- `test "…"` phase unevaluated, not merely unreported.
@@ -1909,7 +1952,7 @@ handleToolsCall trace requestId session runtimeSrc coreSrc stdlibDir idJson para
               |> attachIdentity params serverVersion stdlibDir sources
           let response = responseMsg idJson augmented
           writeMessage response
-          finishCall token (traceOutcome name reply) (responseWireSize response)
+          finishCall token (traceOutcome reply) (responseWireSize response)
 
 responseWireSize : Json -> Int
 responseWireSize response = byteLength (render response) + 1
@@ -1917,11 +1960,8 @@ responseWireSize response = byteLength (render response) + 1
 isKnownTool : String -> Bool
 isKnownTool name = isSome (lookupTool name mcpTools)
 
--- A program with errors is a check that did its job.
-traceOutcome : String -> ToolReply -> String
-traceOutcome name reply = match reply.body
-  DiagnosticFiles _ if name == "medaka_check" => "success"
-  _ => if reply.isError then "tool_error" else "success"
+traceOutcome : ToolReply -> String
+traceOutcome reply = if reply.isError then "tool_error" else "success"
 
 -- The profile of the project holding the call's `file`, chosen afresh per call
 -- (this server analyzes many projects).  An unreadable `[target]` leaves no
@@ -1982,7 +2022,10 @@ dispatchMsg trace requestId session runtimeSrc coreSrc stdlibDir msg stalenessCh
           None => unit  -- notification: no response for ANY method
           Some idJson =>
             if meth == "initialize" then
-              session.style := replyStyle (fieldStr "protocolVersion" params)
+              session.style :=
+                replyStyle
+                  (optionOr "" (getEnv "MEDAKA_MCP_STRUCTURED") /= "")
+                  (fieldStr "protocolVersion" params)
               let result =
                 initializeResultFor (negotiateVersion msg) serverVersion
               writeMessage

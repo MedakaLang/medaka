@@ -1,8 +1,8 @@
 import fs.{canonicalizePath, makeDirAll, writeFile}
 import json.{Json(..), jArray, jObject}
 import string.{contains}
-import supervisor.{Route(..), compilerRemarks, route}
-import test.{Expectation, expectAll, expectEqual, expectTrue, fail}
+import supervisor.{Route(..), compilerRemarks, route, writesFiles}
+import test.{Expectation, expectAll, expectEqual, expectFalse, expectTrue, fail}
 import test_process.{withScratchDir}
 import workspace.{Kind(..), Match(..), Toolchain(..)}
 
@@ -108,3 +108,18 @@ test "a stale answer blames the sources or the compiler file, whichever it was" 
     (all
       (contains "its sources, or its `medaka` itself, have changed")
       (compilerRemarks "/a" CompilerCheckout Stale))
+
+test "a call that writes the files it names is told apart from one that only reads them" =
+  let yes = JBool True
+  let no = JBool False
+  let paths = ("paths", jArray [JString "/a/x.mdk"])
+  expectAll [
+    expectTrue (writesFiles "medaka_fmt" [paths]),
+    expectTrue (writesFiles "medaka_fmt" [paths, ("check", no)]),
+    expectFalse (writesFiles "medaka_fmt" [paths, ("check", yes)]),
+    expectFalse (writesFiles "medaka_fmt" [("source", JString "x")]),
+    expectTrue (writesFiles "medaka_rename" [("name", JString "f")]),
+    expectTrue (writesFiles "medaka_rename" [("dryRun", no)]),
+    expectFalse (writesFiles "medaka_rename" [("dryRun", yes)]),
+    expectFalse (writesFiles "medaka_check" [paths]),
+  ]

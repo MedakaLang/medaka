@@ -801,6 +801,11 @@ tokensOf snap = recall snap snap.snTokens identifierTokens
 linesOf : Snapshot -> String -> Array String
 linesOf snap = recall snap snap.snLines (textLines >> arrayFromList)
 
+{- | The text of the line a site starts on. -}
+export
+lineAt : Snapshot -> Site -> Option String
+lineAt snap (Site path loc) = arrayAt (locLine loc - 1) (linesOf snap path)
+
 -- The identifier at a zero-based line and UTF-16 column, its end included.
 export
 tokenAt : String -> List Tok -> Int -> Int -> Option Tok
@@ -1157,10 +1162,21 @@ declarationSites snap None key = localSites snap key
 declarationSites snap (Some s) key =
   let sites =
     if s.syExact then
-      map siteOf (defsOf snap.snIndex key)
+      filter (isOwnSite s) (map siteOf (defsOf snap.snIndex key))
     else
       memberSites snap s
   filter (inProjectSite snap) sites
+
+-- Two records of one module file their fields of one name under one key.  Of the
+-- definitions with a field's key, its own are those on the lines of its declaration.
+isOwnSite : Symbol -> Site -> Bool
+isOwnSite s (Site path loc) =
+  let (Site home _) = s.sySite
+  s.syKind /= KindField
+    || path == home
+      && any
+        ((first, last) => locLine loc >= first && locLine loc <= last)
+        s.syRows
 
 inProjectSite : Snapshot -> Site -> Bool
 inProjectSite snap (Site path _) = inProject snap path
@@ -1443,6 +1459,44 @@ splitQuery : String -> (String, String)
 splitQuery text = match reverse (split "." (trim text))
   name :: m :: ms => (join "." (reverse (m :: ms)), name)
   _ => ("", trim text)
+
+{- | The declarations with exactly the name [text] writes: the project's, or the
+   library's when the project has none.
+
+   [text] is a name, and before it, to narrow, the dotted path of its module, of
+   its owner (a field's record, a method's interface) or of both, and a kind
+   word: `get`, `map.get`, `Gate.name`, `field tools.gate.Gate.name`. -}
+export
+named : Snapshot -> String -> List Symbol
+named snap text =
+  let (kind, dotted) = match filter (/= "") (split " " (trim text))
+    [word, rest] => (find (k => kindName k == word) symbolKinds, rest)
+    _ => (None, trim text)
+  let (within, name) = splitQuery dotted
+  let isUnder path = within == path || endsWith ".\{within}" path
+  let keep s =
+    s.syName == name
+      && (kind == None || kind == Some s.syKind)
+      && (within == ""
+        || isUnder s.syModule
+        || option False (o => isUnder "\{s.syModule}.\{o}") s.syOwner)
+  let found = filter keep (toList snap.snSymbols)
+  match filter (s => not s.syLibrary) found
+    [] => found
+    own => own
+
+{- | Every kind of symbol, in the order a caller is told of them. -}
+export
+symbolKinds : List SymbolKind
+symbolKinds = [
+  KindValue,
+  KindType,
+  KindInterface,
+  KindConstructor,
+  KindField,
+  KindMethod,
+  KindEffect,
+]
 
 -- ── what a symbol says ───────────────────────────────────────────────────────
 

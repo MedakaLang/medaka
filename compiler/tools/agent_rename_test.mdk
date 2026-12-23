@@ -12,10 +12,10 @@
 import fs.{withTempDir, writeFile as writeText}
 import json.{Json(..), get as member, jArray, jObject, render}
 import list.{get, sort, zip}
-import string.{join, lines as textLines}
+import string.{contains, join, lines as textLines}
 import support.path.{baseName, canonicalOrSelf}
 import test.{
-  Expectation(..), expectAll, expectEqual, expectNoFindings,
+  Expectation(..), expectAll, expectEqual, expectFalse, expectNoFindings,
   expectTextContainsAll, expectNotEqual, fail
 }
 import test_process.{boundedVerb, medakaBin}
@@ -27,6 +27,7 @@ import tools.agent_symbols.{
 }
 import tools.agent_symbols_test.{placeOf, shown, utf16Column}
 import tools.change_check.{Toolchain(..)}
+import tools.field_uses.{FieldCheck(..)}
 import tools.mcp_edits.{renameReply}
 import tools.mcp_edits_test.{writeIn}
 import tools.mcp_reply.{ReplyStyle(..), ToolReply(..), toolResult}
@@ -201,9 +202,18 @@ targetIn snap dir place = do
 snapshotOf : String -> <IO> Snapshot
 snapshotOf dir = openSnapshot (newSession ()) (library ()) "\{dir}/main.mdk"
 
+-- The cases of a plan are those the index decides.  A field the compiler decides is
+-- renamed through the tool, below.
+unasked : List FileEdit -> <IO> FieldCheck
+unasked _ = FieldCheck {
+  fcErrors = [],
+  fcWhyNot = Some "no check was made",
+  fcUnread = [],
+}
+
 planAt : Snapshot -> String -> String -> String -> <IO> Result Refusal Rename
 planAt snap dir place new = match targetIn snap dir place
-  Some target => planRename (library ()) snap target new
+  Some target => planRename unasked (library ()) snap target new
   None => Err Refusal {
     rfCode = "no target",
     rfWhy = "the test's place names nothing: \{place}",
@@ -652,13 +662,6 @@ refusals = [
     ["main.mdk:   println (px + (Point { px, py = 1 }).^px)"],
   ),
   (
-    "a field called as the one that reads a `Ref`",
-    "boxed.mdk: public export data Boxed = Boxed { ^value : Int }",
-    "inside",
-    "undecidedField",
-    ["boxed.mdk: opened b = b.^value"],
-  ),
-  (
     "onto a field of a library record that a file reaches too",
     "noted.mdk: public export data Note = Note { ^topic : Int }",
     "subject",
@@ -803,13 +806,6 @@ test "a rename whose uses are not all known is refused" = expectAll [
       let snap = snapshotOf dir
       [
         refusalCase snap dir (
-          "a file reads two fields of the name",
-          "lib.mdk: public export data Point = { ^px : Int, py : Int }",
-          "x",
-          "undecidedField",
-          [],
-        ),
-        refusalCase snap dir (
           "another record has a field of the new name",
           "lib.mdk: public export data Point = { px : Int, ^py : Int }",
           "px",
@@ -842,8 +838,9 @@ test "a manifest that names the label is not left behind" =
 
 -- ── the tool ─────────────────────────────────────────────────────────────────
 
+-- A rename that writes nothing, so that one project answers several.
 askTool : String -> String -> String -> String -> Int -> <IO> Json
-askTool = askWith []
+askTool = askWith [("dryRun", JBool True)]
 
 askWith : List (String, Json) ->
   String ->
@@ -853,22 +850,35 @@ askWith : List (String, Json) ->
   Int ->
   <IO> Json
 askWith more dir file symbol new line =
+  ask
+    ([
+        ("file", JString "\{dir}/\{file}"),
+        ("line", JInt line),
+        ("symbol", JString symbol),
+        ("newName", JString new),
+      ]
+      ++ more)
+
+-- A rename by the name of what is declared, in the project of [dir].
+askNamed : List (String, Json) -> String -> String -> String -> <IO> Json
+askNamed more dir name new =
+  ask
+    ([
+        ("file", JString "\{dir}/main.mdk"),
+        ("name", JString name),
+        ("newName", JString new),
+      ]
+      ++ more)
+
+ask : List (String, Json) -> <IO> Json
+ask args =
   let stdlibDir = library ()
   let toolchain = Toolchain {
     tcStdlibDir = stdlibDir,
     tcRuntimeSrc = resultOr "" (readFile "\{stdlibDir}/runtime.mdk"),
     tcCoreSrc = resultOr "" (readFile "\{stdlibDir}/core.mdk"),
   }
-  let args =
-    jObject
-      ([
-          ("file", JString "\{dir}/\{file}"),
-          ("line", JInt line),
-          ("symbol", JString symbol),
-          ("newName", JString new),
-        ]
-        ++ more)
-  toolResult Structured (renameReply (newSession ()) toolchain args)
+  toolResult Structured (renameReply (newSession ()) toolchain (jObject args))
 
 field : String -> Json -> Json
 field key j = optionOr JNull (member key j)
@@ -908,7 +918,13 @@ test "medaka_rename answers with the edits, their digests and the delta, or refu
               "checked"
               (field
                 "structuredContent"
-                (askWith [("limit", JInt 1)] dir "lib.mdk" "scale" "grown" 1)))),
+                (askWith
+                  [("limit", JInt 1), ("dryRun", JBool True)]
+                  dir
+                  "lib.mdk"
+                  "scale"
+                  "grown"
+                  1)))),
       ),
       (
         "where an exported name is not looked for is said",
@@ -980,5 +996,216 @@ test "an error of before is no reason against a rename" =
         (
           "the error is about the field",
           answers (askTool dir "faulty.mdk" "v" "k" 6),
+        ),
+      ])
+
+-- `Pin` has a field of `Point`'s name and `Ref` one of `Boxed`'s, so every `px` and
+-- `value` here is read from one of two, by its type.
+pinsSource : String
+pinsSource =
+  """
+import lib.{Point(..)}
+import boxed.{Boxed(..)}
+
+public export data Pin = Pin { px : Int }
+
+export across : Point -> Pin -> Int
+across a b = a.px + b.px
+
+export lifted : Pin -> Point
+lifted pin = Point { px = pin.px, py = 0 }
+
+export left : Point -> Int
+left (Point { px, py }) = px - py
+
+export pinned : Pin -> Int
+pinned (Pin { px }) = px
+
+export shifted : Point -> Pin -> Point
+shifted p pin = { p | px = pin.px }
+
+export lefts : List Point -> List Pin -> List Int
+lefts points pins = map (p => p.px) points ++ map (q => q.px) pins
+
+export where' : Point -> Int
+where' point = match point
+  Point { px = 0, py } =>
+    py
+  Point { px, py = _ } =>
+    px
+
+export opened : Boxed -> Ref Int -> Int
+opened b cell = b.value + cell.value
+"""
+
+textOf : String -> String -> <IO> String
+textOf dir file = resultOr "" (readFile "\{dir}/\{file}")
+
+test "a field that shares its name is renamed where its record is the one read" =
+  inProject
+    [("pins.mdk", pinsSource)]
+    (dir =>
+      let unclear = askNamed [] dir "px" "x"
+      let done = askNamed [] dir "Point.px" "x"
+      let doc = field "structuredContent" done
+      let boxed = askNamed [] dir "Boxed.value" "inside"
+      [
+        (
+          "a name of two declarations is refused with the name of each",
+          expectAll [
+            expectEqual (JBool True) (field "isError" unclear),
+            expectTextContainsAll
+              ["2 declarations are named `px`", "lib.px", "pins.px"]
+              (render (field "content" unclear)),
+          ],
+        ),
+        ("no error", expectEqual (JBool False) (field "isError" done)),
+        ("written", expectEqual (JBool True) (field "written" doc)),
+        (
+          "which is said, with the uses that keep the name",
+          expectTextContainsAll
+            [
+              "Renamed the field `px`", "5 other uses of a field `px`",
+              "Files written:"
+            ]
+            (render (field "content" done)),
+        ),
+        (
+          "each use by its type",
+          expectTextContainsAll
+            [
+              "public export data Pin = Pin { px : Int }",
+              "across a b = a.x + b.px",
+              "lifted pin = Point { x = pin.px, py = 0 }",
+              "left (Point { x = px, py }) = px - py",
+              "pinned (Pin { px }) = px",
+              "shifted p pin = { p | x = pin.px }",
+              "lefts points pins = map (p => p.x) points ++ map (q => q.px) pins",
+              "  Point { x = 0, py } =>",
+              "  Point { x = px, py = _ } =>",
+            ]
+            (textOf dir "pins.mdk"),
+        ),
+        (
+          "the uses the index knows",
+          expectTextContainsAll
+            [
+              "public export data Point = { x : Int, py : Int }",
+              "origin = Point { x = 0, py = 0 }",
+            ]
+            (textOf dir "lib.mdk"),
+        ),
+        ("how many keep the name", expectEqual (JInt 5) (field "keptUses" doc)),
+        (
+          "a field of the name that reads a `Ref`",
+          expectTextContainsAll
+            ["opened b cell = b.inside + cell.value"]
+            (textOf dir "pins.mdk"),
+        ),
+        (
+          "which is written too",
+          expectEqual
+            (JBool True)
+            (field "written" (field "structuredContent" boxed)),
+        ),
+      ])
+
+test "a field the types decide is not renamed in a project that has an error" =
+  inProject
+    [
+      ("pins.mdk", pinsSource),
+      (
+        "wrong.mdk",
+        "import pins.{across}\n\nexport bad : Int\nbad = across 1\n",
+      ),
+    ]
+    (dir =>
+      let refused = askNamed [] dir "Point.px" "x"
+      [
+        ("an error", expectEqual (JBool True) (field "isError" refused)),
+        (
+          "with its code and the reason",
+          expectTextContainsAll
+            ["undecidedField", "now, so the errors of a check would not tell"]
+            (render refused),
+        ),
+        (
+          "and nothing is written",
+          expectTextContainsAll
+            ["public export data Point = { px : Int, py : Int }"]
+            (textOf dir "lib.mdk"),
+        ),
+      ])
+
+test "a rename is written unless `dryRun` asks for the edits" = inProject
+  []
+  (dir =>
+    let before = textOf dir "lib.mdk"
+    let tried = askNamed [("dryRun", JBool True)] dir "lib.scale" "grown"
+    let untouched = textOf dir "lib.mdk"
+    let done = askNamed [] dir "lib.scale" "grown"
+    let doc = field "structuredContent"
+    [
+      ("a dry run writes nothing", expectEqual before untouched),
+      ("and says so", expectEqual (JBool False) (field "written" (doc tried))),
+      (
+        "with the edits in its text",
+        expectTextContainsAll
+          ["Would rename", "Nothing was written", "replace 1:7-1:12 with"]
+          (render (field "content" tried)),
+      ),
+      (
+        "a rename says it wrote",
+        expectEqual (JBool True) (field "written" (doc done)),
+      ),
+      (
+        "the files, without their edits",
+        expectAll [
+          expectTextContainsAll
+            ["Renamed the value `scale`", "Files written:"]
+            (render (field "content" done)),
+          expectFalse (contains "replace 1:7" (render (field "content" done))),
+        ],
+      ),
+      (
+        "and the file has the name",
+        expectTextContainsAll
+          ["export grown : Int -> Int", "grown n = n + grown (n - 1)"]
+          (textOf dir "lib.mdk"),
+      ),
+    ])
+
+-- Two records of one module that write no constructor, with a field of one name.
+pairsSource : String
+pairsSource =
+  """
+public export data Person = { name : String }
+
+public export data Town = { name : String, size : Int }
+
+export greet : Person -> Town -> String
+greet p t = p.name ++ t.name
+
+export home : Town
+home = Town { name = "here", size = 1 }
+"""
+
+test "one of two records of a module with a field of the name is renamed alone" =
+  inProject
+    [("pairs.mdk", pairsSource)]
+    (dir =>
+      let done = askNamed [] dir "Person.name" "called"
+      [
+        ("no error", expectEqual (JBool False) (field "isError" done)),
+        (
+          "its declaration and its uses",
+          expectTextContainsAll
+            [
+              "public export data Person = { called : String }",
+              "public export data Town = { name : String, size : Int }",
+              "greet p t = p.called ++ t.name",
+              "home = Town { name = \"here\", size = 1 }",
+            ]
+            (textOf dir "pairs.mdk"),
         ),
       ])

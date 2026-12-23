@@ -114,11 +114,20 @@ export
 speak : Supervisor -> String -> Unit
 speak sup revision = sup.revision := revision
 
-{- | Whether results for the client may have `structuredContent`. Revisions are
-   ISO dates, so they compare as text. -}
+{- | Whether the client's revision has results that are read as text, and may
+   have `structuredContent`. Revisions are ISO dates, so they compare as text. -}
 export
 structured : Supervisor -> Bool
 structured sup = !sup.revision >= "2025-06-18"
+
+{- | Whether such results carry the JSON document beside their text. A client
+   that is given both may show its model the document alone, which is several
+   times the size, so it is sent only when `MEDAKA_MCP_STRUCTURED` asks for it.
+   The compilers read the same variable. -}
+export
+documented : Supervisor -> Bool
+documented sup =
+  option False (/= "") (lookup "MEDAKA_MCP_STRUCTURED" sup.config.environment)
 
 {- | How a call ended: a tool result to hand on, a refusal of the request with
    its JSON-RPC code, or nothing, because the caller cancelled it. -}
@@ -318,8 +327,10 @@ callIn sup slot r name token = defer
             discard sup slot w
           else
             deferPure ()
+          let changed =
+            if writesFiles name r.arguments then [] else changedIn before now
           let remarks =
-            remarksOn slot r verdict trouble (changedIn before now)
+            remarksOn slot r verdict trouble changed
               ++ (if whole == verdict then
                 []
               else
@@ -796,6 +807,16 @@ withRemarks (first :: rest) ("structuredContent", JObject fields) =
   )
 withRemarks _ member = member
 
+-- Whether a call changes the files it names itself. Their change while it ran
+-- is then its answer, and no reason to call again.
+writesFiles : String -> List (String, Json) -> Bool
+writesFiles "medaka_fmt" arguments =
+  lookup "check" arguments /= Some (JBool True)
+    && isNone (lookup "source" arguments)
+writesFiles "medaka_rename" arguments =
+  lookup "dryRun" arguments /= Some (JBool True)
+writesFiles _ _ = False
+
 remarksOn : Slot ->
   Route ->
   Match ->
@@ -819,7 +840,7 @@ remarksOn slot r verdict trouble changed =
       []
     else if any
       (key => isSome (lookup key r.arguments))
-      ["handle", "query"] then
+      ["handle", "query", "name"] then
       [
         "[medaka] The call named no workspace, so this is about \{slot.root}. Pass `workspace` for another checkout, also with a `handle` that came from it.",
       ]
