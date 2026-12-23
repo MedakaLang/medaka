@@ -1,5 +1,5 @@
 # META
-source_lines=449
+source_lines=464
 stages=DESUGAR,MARK
 # SOURCE
 -- The policy file `medaka run --policy <file>` reads: what the run may perform,
@@ -327,19 +327,34 @@ policyRemarks absolute entry policy =
   execWriteRemarks absolute policy
     ++ rereadRemarks absolute entry policy
     ++ startedReadRemarks policy
+    ++ startedWriteRemarks policy
     ++ hostRemarks policy
 
 -- `FileRead` narrowed beside `Exec` granted whole: the elements bound what the
 -- program reads, and nothing a program it starts reads.
 startedReadRemarks : RunPolicy -> List String
 startedReadRemarks policy = match (
-  lookupAssoc "Exec" policy.grants,
-  lookupAssoc "FileRead" policy.grants,
+  grantedPaths "Exec" policy,
+  grantedPaths "FileRead" policy,
 )
-  (Some Whole, Some (Elements _)) => [
+  (None, Some (_ :: _)) => [
     "`FileRead` is narrowed but `Exec` is granted whole, and a file that may be executed may be read: a program the run starts can read any file; list the programs it may start",
   ]
   _ => []
+
+-- An exact `FileWrite` element beside any `Exec` grant: the element bounds what
+-- the program writes, and the kernel holds a program it starts to the
+-- directory, since it has no rule for one name that may not be there yet.
+startedWriteRemarks : RunPolicy -> List String
+startedWriteRemarks policy =
+  let exact = match grantedPaths "FileWrite" policy
+    Some elements => filter (element => not (endsWith "*" element)) elements
+    None => []
+  match (lookupAssoc "Exec" policy.grants, exact)
+    (Some _, element :: _) => [
+      "`FileWrite` \"\{element}\" names one file, but a program the run starts can write every file in its directory: the kernel holds a started program to a directory at the finest; give what the run writes a directory of its own",
+    ]
+    _ => []
 
 -- [path] made absolute under the directory [cwd], which is a real path, so
 -- that each leading `..` names its parent.
@@ -530,9 +545,11 @@ hostRemark pattern =
 (DFunDef false "alternatives" (PWild (PList)) (EListLit (EListLit)))
 (DFunDef false "alternatives" ((PVar "schema") (PCons (PTuple (PVar "axis") (PVar "elements")) (PVar "rest"))) (EBlock (DoLet false false (PVar "later") (EApp (EApp (EVar "alternatives") (EVar "schema")) (EVar "rest"))) (DoLet false true (PVar "withEach") (ELam ((PVar "choices")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "choice")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (ETuple (EVar "axis") (EVar "choice")) (EVar "$sec$s")))) (EVar "later")))) (EVar "choices")))) (DoExpr (EMatch (ETuple (EVar "elements") (EApp (EApp (EVar "lookupAssoc") (EVar "axis")) (EVar "schema"))) (arm (PTuple (PCon "None") (PCon "Some" PWild)) () (EVar "later")) (arm (PTuple (PCon "None") (PCon "None")) () (EApp (EVar "withEach") (EListLit (EVar "EPTop")))) (arm (PTuple (PCon "Some" (PVar "xs")) (PCon "Some" (PCon "PSet" PWild))) () (EApp (EVar "withEach") (EListLit (EApp (EVar "EPSet") (EVar "xs"))))) (arm (PTuple (PCon "Some" (PVar "xs")) PWild) () (EApp (EVar "withEach") (EApp (EApp (EVar "map") (EVar "EPLit")) (EVar "xs"))))))))
 (DTypeSig true "policyRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "policyRemarks" ((PVar "absolute") (PVar "entry") (PVar "policy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "execWriteRemarks") (EVar "absolute")) (EVar "policy")) (EApp (EApp (EApp (EVar "rereadRemarks") (EVar "absolute")) (EVar "entry")) (EVar "policy"))) (EApp (EVar "startedReadRemarks") (EVar "policy"))) (EApp (EVar "hostRemarks") (EVar "policy"))))
+(DFunDef false "policyRemarks" ((PVar "absolute") (PVar "entry") (PVar "policy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "execWriteRemarks") (EVar "absolute")) (EVar "policy")) (EApp (EApp (EApp (EVar "rereadRemarks") (EVar "absolute")) (EVar "entry")) (EVar "policy"))) (EApp (EVar "startedReadRemarks") (EVar "policy"))) (EApp (EVar "startedWriteRemarks") (EVar "policy"))) (EApp (EVar "hostRemarks") (EVar "policy"))))
 (DTypeSig false "startedReadRemarks" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "startedReadRemarks" ((PVar "policy")) (EMatch (ETuple (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Exec"))) (EFieldAccess (EVar "policy") "grants")) (EApp (EApp (EVar "lookupAssoc") (ELit (LString "FileRead"))) (EFieldAccess (EVar "policy") "grants"))) (arm (PTuple (PCon "Some" (PCon "Whole")) (PCon "Some" (PCon "Elements" PWild))) () (EListLit (ELit (LString "`FileRead` is narrowed but `Exec` is granted whole, and a file that may be executed may be read: a program the run starts can read any file; list the programs it may start")))) (arm PWild () (EListLit))))
+(DFunDef false "startedReadRemarks" ((PVar "policy")) (EMatch (ETuple (EApp (EApp (EVar "grantedPaths") (ELit (LString "Exec"))) (EVar "policy")) (EApp (EApp (EVar "grantedPaths") (ELit (LString "FileRead"))) (EVar "policy"))) (arm (PTuple (PCon "None") (PCon "Some" (PCons PWild PWild))) () (EListLit (ELit (LString "`FileRead` is narrowed but `Exec` is granted whole, and a file that may be executed may be read: a program the run starts can read any file; list the programs it may start")))) (arm PWild () (EListLit))))
+(DTypeSig false "startedWriteRemarks" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "startedWriteRemarks" ((PVar "policy")) (EBlock (DoLet false false (PVar "exact") (EMatch (EApp (EApp (EVar "grantedPaths") (ELit (LString "FileWrite"))) (EVar "policy")) (arm (PCon "Some" (PVar "elements")) () (EApp (EApp (EVar "filter") (ELam ((PVar "element")) (EApp (EVar "not") (EApp (EApp (EVar "endsWith") (ELit (LString "*"))) (EVar "element"))))) (EVar "elements"))) (arm (PCon "None") () (EListLit)))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Exec"))) (EFieldAccess (EVar "policy") "grants")) (EVar "exact")) (arm (PTuple (PCon "Some" PWild) (PCons (PVar "element") PWild)) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "`FileWrite` \"")) (EApp (EVar "$core.display") (EVar "element"))) (ELit (LString "\" names one file, but a program the run starts can write every file in its directory: the kernel holds a started program to a directory at the finest; give what the run writes a directory of its own"))))) (arm PWild () (EListLit))))))
 (DTypeSig true "absoluteIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "absoluteIn" ((PVar "cwd") (PVar "path")) (EIf (EApp (EApp (EVar "stringStartsWith") (ELit (LString "/"))) (EVar "path")) (EVar "path") (EIf (EApp (EApp (EVar "stringStartsWith") (ELit (LString "./"))) (EVar "path")) (EApp (EApp (EVar "absoluteIn") (EVar "cwd")) (EApp (EApp (EVar "afterPrefix") (ELit (LInt 2))) (EVar "path"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "path") (ELit (LString ".."))) (EApp (EApp (EVar "stringStartsWith") (ELit (LString "../"))) (EVar "path"))) (EApp (EApp (EVar "absoluteIn") (EApp (EVar "parentDir") (EVar "cwd"))) (EApp (EApp (EVar "afterPrefix") (ELit (LInt 3))) (EVar "path"))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cwd"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ""))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "afterPrefix" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
@@ -638,9 +655,11 @@ hostRemark pattern =
 (DFunDef false "alternatives" (PWild (PList)) (EListLit (EListLit)))
 (DFunDef false "alternatives" ((PVar "schema") (PCons (PTuple (PVar "axis") (PVar "elements")) (PVar "rest"))) (EBlock (DoLet false false (PVar "later") (EApp (EApp (EVar "alternatives") (EVar "schema")) (EVar "rest"))) (DoLet false true (PVar "withEach") (ELam ((PVar "choices")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "choice")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (ETuple (EVar "axis") (EVar "choice")) (EVar "$sec$s")))) (EVar "later")))) (EVar "choices")))) (DoExpr (EMatch (ETuple (EVar "elements") (EApp (EApp (EVar "lookupAssoc") (EVar "axis")) (EVar "schema"))) (arm (PTuple (PCon "None") (PCon "Some" PWild)) () (EVar "later")) (arm (PTuple (PCon "None") (PCon "None")) () (EApp (EVar "withEach") (EListLit (EVar "EPTop")))) (arm (PTuple (PCon "Some" (PVar "xs")) (PCon "Some" (PCon "PSet" PWild))) () (EApp (EVar "withEach") (EListLit (EApp (EVar "EPSet") (EVar "xs"))))) (arm (PTuple (PCon "Some" (PVar "xs")) PWild) () (EApp (EVar "withEach") (EApp (EApp (EMethodRef "map") (EVar "EPLit")) (EVar "xs"))))))))
 (DTypeSig true "policyRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "policyRemarks" ((PVar "absolute") (PVar "entry") (PVar "policy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "execWriteRemarks") (EVar "absolute")) (EVar "policy")) (EApp (EApp (EApp (EVar "rereadRemarks") (EVar "absolute")) (EVar "entry")) (EVar "policy"))) (EApp (EVar "startedReadRemarks") (EVar "policy"))) (EApp (EVar "hostRemarks") (EVar "policy"))))
+(DFunDef false "policyRemarks" ((PVar "absolute") (PVar "entry") (PVar "policy")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "execWriteRemarks") (EVar "absolute")) (EVar "policy")) (EApp (EApp (EApp (EVar "rereadRemarks") (EVar "absolute")) (EVar "entry")) (EVar "policy"))) (EApp (EVar "startedReadRemarks") (EVar "policy"))) (EApp (EVar "startedWriteRemarks") (EVar "policy"))) (EApp (EVar "hostRemarks") (EVar "policy"))))
 (DTypeSig false "startedReadRemarks" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "startedReadRemarks" ((PVar "policy")) (EMatch (ETuple (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Exec"))) (EFieldAccess (EVar "policy") "grants")) (EApp (EApp (EVar "lookupAssoc") (ELit (LString "FileRead"))) (EFieldAccess (EVar "policy") "grants"))) (arm (PTuple (PCon "Some" (PCon "Whole")) (PCon "Some" (PCon "Elements" PWild))) () (EListLit (ELit (LString "`FileRead` is narrowed but `Exec` is granted whole, and a file that may be executed may be read: a program the run starts can read any file; list the programs it may start")))) (arm PWild () (EListLit))))
+(DFunDef false "startedReadRemarks" ((PVar "policy")) (EMatch (ETuple (EApp (EApp (EVar "grantedPaths") (ELit (LString "Exec"))) (EVar "policy")) (EApp (EApp (EVar "grantedPaths") (ELit (LString "FileRead"))) (EVar "policy"))) (arm (PTuple (PCon "None") (PCon "Some" (PCons PWild PWild))) () (EListLit (ELit (LString "`FileRead` is narrowed but `Exec` is granted whole, and a file that may be executed may be read: a program the run starts can read any file; list the programs it may start")))) (arm PWild () (EListLit))))
+(DTypeSig false "startedWriteRemarks" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "startedWriteRemarks" ((PVar "policy")) (EBlock (DoLet false false (PVar "exact") (EMatch (EApp (EApp (EVar "grantedPaths") (ELit (LString "FileWrite"))) (EVar "policy")) (arm (PCon "Some" (PVar "elements")) () (EApp (EApp (EMethodRef "filter") (ELam ((PVar "element")) (EApp (EVar "not") (EApp (EApp (EVar "endsWith") (ELit (LString "*"))) (EVar "element"))))) (EVar "elements"))) (arm (PCon "None") () (EListLit)))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Exec"))) (EFieldAccess (EVar "policy") "grants")) (EVar "exact")) (arm (PTuple (PCon "Some" PWild) (PCons (PVar "element") PWild)) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "`FileWrite` \"")) (EApp (EVar "$core.display") (EVar "element"))) (ELit (LString "\" names one file, but a program the run starts can write every file in its directory: the kernel holds a started program to a directory at the finest; give what the run writes a directory of its own"))))) (arm PWild () (EListLit))))))
 (DTypeSig true "absoluteIn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "absoluteIn" ((PVar "cwd") (PVar "path")) (EIf (EApp (EApp (EVar "stringStartsWith") (ELit (LString "/"))) (EVar "path")) (EVar "path") (EIf (EApp (EApp (EVar "stringStartsWith") (ELit (LString "./"))) (EVar "path")) (EApp (EApp (EVar "absoluteIn") (EVar "cwd")) (EApp (EApp (EVar "afterPrefix") (ELit (LInt 2))) (EVar "path"))) (EIf (EBinOp "||" (EBinOp "==" (EVar "path") (ELit (LString ".."))) (EApp (EApp (EVar "stringStartsWith") (ELit (LString "../"))) (EVar "path"))) (EApp (EApp (EVar "absoluteIn") (EApp (EVar "parentDir") (EVar "cwd"))) (EApp (EApp (EVar "afterPrefix") (ELit (LInt 3))) (EVar "path"))) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cwd"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ""))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "afterPrefix" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))

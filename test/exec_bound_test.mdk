@@ -10,7 +10,9 @@
    under a policy gives the policy to the kernel, which holds the programs the
    run starts as well. They build `reach.mdk`, which tries a file outside the
    grants, a link, a socket and a program it wrote, and have a program held to
-   a policy start it.
+   a policy start it. `probe.c` asks for what only the system call filter
+   refuses, and `edges.mdk` holds the cases where the kernel's rules and the
+   policy's elements could part.
 
    Runs under `medaka test --native`: it spawns `medaka` and what it builds. -}
 
@@ -181,6 +183,26 @@ reachTree dir = do
   writeFile "\{dir}/out/secret" "secret\n"
   build "reach" "\{dir}/bin/reach"
 
+-- The tree of `probed.mdk`: the built `probe.c`.
+probeTree : String -> <Exec, Env, FileWrite> Result String Unit
+probeTree dir = do
+  makeDir "\{dir}/bin"
+  match boundedVerbSeconds 120 "cc" [
+    "-o",
+    "\{dir}/bin/probe",
+    underRoot "test/exec_bound_fixtures/probe.c",
+  ]
+    Err e => Err e
+    Ok (0, _, _) => Ok ()
+    Ok (_, out, err) => Err (out ++ err)
+
+-- The tree of `edges.mdk`.
+edgeTree : String -> <FileWrite> Result String Unit
+edgeTree dir = each (d => makeDir "\{dir}/\{d}") ["a", "b", "c", "c/kept"]
+
+policyOf : List String -> String
+policyOf grants = unlines (["[agent.capabilities]", "Stdout = true"] ++ grants)
+
 reachPolicy : String -> String
 reachPolicy exec = unlines [
   "[agent.capabilities]",
@@ -205,18 +227,19 @@ reached read others wrote = unlines [
   "start what it wrote: \{wrote}",
 ]
 
--- What the fixture [name] prints, run in the tree under a policy that grants
--- the programs [exec], with [flags] before the policy.
-expectReached : String ->
+-- What the fixture [name] prints on Linux, run with [flags] under the policy
+-- text [held] in a tree [laidOut] makes.
+expectHeld : (String -> <Exec, Env, FileWrite> Result String Unit) ->
+  String ->
   String ->
   List String ->
   String ->
   <Exec, Env, FileRead, FileWrite> Expectation
-expectReached name exec flags printed = match boundedVerb "uname" ["-s"]
+expectHeld laidOut name held flags printed = match boundedVerb "uname" ["-s"]
   Ok (0, "Linux\n", _) => withScratchDir (dir =>
     let ready = do
-      reachTree dir
-      writeFile "\{dir}/policy.toml" (reachPolicy exec)
+      laidOut dir
+      writeFile "\{dir}/policy.toml" held
     match ready
       Err e => fail e
       Ok _ =>
@@ -227,6 +250,15 @@ expectReached name exec flags printed = match boundedVerb "uname" ["-s"]
             (medakaBin ())
             (["run"] ++ flags ++ ["--policy", "policy.toml", fixture name])))
   _ => pass
+
+-- `expectHeld` over the tree of `reach.mdk`, under a policy that grants the
+-- programs [exec].
+expectReached : String ->
+  String ->
+  List String ->
+  String ->
+  <Exec, Env, FileRead, FileWrite> Expectation
+expectReached name exec = expectHeld reachTree name (reachPolicy exec)
 
 test "the kernel holds a started program to the policy" =
   expectReached
@@ -249,4 +281,76 @@ test "a program launched from the runtime's own thread is held too" =
     "launched"
     "true"
     []
-    "start:\n\{reached "done" "EACCES" "done"}submit:\n\{reached "done" "EACCES" "done"}"
+    "start:\n\{reached "done" "EACCES" "done"}submit:\n\{reached "done" "EACCES" "done"}stop what was submitted:\nsignalled\n"
+
+probed : String -> String -> String
+probed datagram trace = unlines [
+  "datagram socket: \{datagram}",
+  "unix socket: done",
+  "trace: \{trace}",
+]
+
+test "the system call filter holds what Landlock does not judge" =
+  let held net = policyOf (["Exec = \"./bin/probe\""] ++ net)
+  expectEach [
+    (
+      "without Net",
+      expectHeld probeTree "probed" (held []) [] (probed "EACCES" "EPERM"),
+    ),
+    (
+      "with Net",
+      expectHeld
+        probeTree
+        "probed"
+        (held ["Net = true"])
+        []
+        (probed "done" "EPERM"),
+    ),
+    (
+      "--no-confine",
+      expectHeld
+        probeTree
+        "probed"
+        (held [])
+        ["--no-confine"]
+        (probed "done" "done"),
+    ),
+  ]
+
+edges : String -> String -> String
+edges beside process = unlines [
+  "make a pattern's directory: done",
+  "write an exact element: done",
+  "read it back: done",
+  "started, beside a named directory: \{beside}",
+  "started, a file that is a process: \{process}",
+]
+
+test "the kernel's rules follow the elements at their edges" = expectEach [
+  (
+    "elements",
+    expectHeld
+      edgeTree
+      "edges"
+      (policyOf [
+        "FileRead = \"b/state\"",
+        "FileWrite = [\"a/fresh/*\", \"b/state\", \"c/kept\"]",
+        "Exec = \"sh\"",
+      ])
+      []
+      (edges "refused" "refused"),
+  ),
+  (
+    "a lone `*`",
+    expectHeld
+      edgeTree
+      "edges"
+      (policyOf [
+        "FileRead = \"b/*\"",
+        "FileWrite = [\"*\"]",
+        "Exec = \"sh\"",
+      ])
+      []
+      (edges "done" "refused"),
+  ),
+]

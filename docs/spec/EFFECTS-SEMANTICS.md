@@ -1820,10 +1820,11 @@ On Linux `run --policy` also gives the policy to the kernel before the
 program's first step, as a profile that holds the process and every process it
 starts (`medakaConfineRun`, `runtime/medaka_rt.c`). The profile is made of
 files and whole directories, so it admits at least what the bounds admit, with
-two exceptions: an exact `FileRead` or `Exec` element is the file present when
-the run starts, and `FileWrite` granted whole leaves out `/proc` and `/sys`.
-`--no-confine` leaves the kernel out, and a kernel without Landlock refuses the
-run. [Effects VIII](../advanced/effects-8-threat-model.md#what-the-kernel-holds)
+three exceptions: an exact `FileRead` or `Exec` element is the file present
+when the run starts, no `FileWrite` grant reaches `/proc` or `/sys`, and an
+exact `FileWrite` element that names a directory already there gives no rule.
+`--no-confine` leaves the kernel out, and a kernel without Landlock, or with
+one older than Linux 6.2, refuses the run. [Effects VIII](../advanced/effects-8-threat-model.md#what-the-kernel-holds)
 lists what the profile admits.
 
 The policy is the text its file held when the run started. `medaka test --policy`

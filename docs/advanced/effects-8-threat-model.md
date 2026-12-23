@@ -164,8 +164,9 @@ The checks above are made by the runtime, inside the process, call by call. A
 program the run starts is another process, and nothing in it makes them. So on
 Linux `medaka run --policy` also gives the policy to the kernel, just before
 the program's first step, and the kernel holds the process and every process it
-starts from then on (Landlock, with a system-call filter for sockets). A kernel
-without Landlock refuses the run. `--no-confine` turns the kernel's part off.
+starts from then on (Landlock, with a system-call filter). A kernel without
+Landlock, or with one older than Linux 6.2, refuses the run. `--no-confine`
+turns the kernel's part off.
 
 A program the run starts, and whatever that program starts:
 
@@ -174,6 +175,9 @@ A program the run starts, and whatever that program starts:
 - opens no network socket unless the policy grants `Net`;
 - gains no privilege from a set-user-id program such as `sudo`;
 - reads neither the memory nor the environment of a process outside the run;
+- traces no process and reads or writes the memory of none, the run's own
+  included, so a debugger or `strace` does not work under a policy;
+- puts no input in front of the terminal's next reader;
 - on a kernel from 6.12 on, signals no process outside the run and connects to
   none of their abstract Unix sockets.
 
@@ -181,43 +185,76 @@ The run itself is under the same profile, beneath the runtime's own checks. A
 call the runtime would wrongly let through is still refused by the kernel when
 it leaves the profile.
 
-The kernel grants a file or a whole directory, so the profile is wider than the
-policy in these ways:
+The kernel grants a file or a whole directory, so for a started program the
+profile is wider than the policy in these ways. The run's own calls stay held
+to the elements, by the runtime.
 
-- A pattern `d/s*` is the directory `d`.
+- A pattern `d/s*` is the directory `d`. When `d` is not there yet, it is the
+  directory that will hold `d`, so that the run can make it.
 - An exact `FileWrite` element is the directory that holds the file, because
-  making or replacing one name takes the right to write its directory.
+  making or replacing one name takes the right to write its directory. A
+  policy that grants `Exec` and writes `notes.txt` beside its own source lets
+  a started program rewrite that source; `run --policy` warns about an exact
+  write element beside `Exec`. Give what the run writes a directory of its own.
 - An exact `FileRead` or `Exec` element is the file that is there when the
   run starts. A file made later under that name is refused to started
-  programs, and to the run.
+  programs, and to the run. The exception is a `FileRead` element that is also
+  a `FileWrite` element: it is the directory, so the run can read what it
+  wrote.
+- An exact `FileRead` element that names a directory lets a started program
+  list it, and no more.
 - `Exec` granted whole lets a started program read any file: the kernel has no
   right to execute a file apart from the right to read it. List the programs
   to keep their reads inside `FileRead`.
 - `Net` is all or nothing for a started program. The hosts a policy names
   bound the run's own calls only.
 - Every run may read the system's directories (`/usr`, `/bin`, `/sbin`,
-  `/lib*`, `/etc`, `/proc`, `/sys`) and use `/dev/null`, `/dev/zero`,
-  `/dev/full`, `/dev/random`, `/dev/urandom` and `/dev/tty`. A run granted
-  `Exec` may execute what is in the first four.
+  `/lib*`, `/etc`, `/proc`, `/sys`, and the directory `/etc/resolv.conf` links
+  to) and use `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random`,
+  `/dev/urandom` and `/dev/tty`. A run granted `Exec` may execute what is in
+  the first four.
 
-It is narrower than the policy in one way: `FileWrite` granted whole leaves
-`/proc` and `/sys` out.
+It is narrower than the policy in these:
+
+- No `FileWrite` grant, whole or by element, lets a write into `/proc` or
+  `/sys`.
+- An exact `FileWrite` element that names a directory already there gives the
+  kernel no rule, so removing or renaming that directory is refused.
 
 What the kernel does not hold:
 
 - **Anything but `medaka run --policy` on Linux.** A built binary, `medaka
   test`, and every run on macOS or another system have the runtime's checks
   alone.
+- **A run as root.** Root can load code into the kernel and change what any
+  process may do. The profile assumes an ordinary user.
+- **What a file is, as against what it holds.** A started program can change
+  the mode, times, owner and extended attributes of a file it can name, and
+  see that the file exists, whether or not the profile lets it read or write
+  the file. Landlock judges none of these.
+- **A program that was never a file.** A started program that is granted
+  `Exec` for an interpreter can run code it keeps in memory. The profile
+  judges files, and it still holds what that code reaches.
 - **A Unix socket named by a path.** A started program can connect to one
   outside the grants, such as a container runtime's control socket, and what
   answers there acts with its own authority. Kernels with Landlock 9 can refuse
   this; the profile does not yet ask them to.
+- **Device calls before Linux 6.10.** On an older kernel a started program can
+  make a device-control call on a device file it can open.
 - **A place for temporary files.** `/tmp` is in no profile unless the policy
   grants it, so a compiler, `mktemp` or a large `sort` fails until the policy
   grants a directory to write and `TMPDIR` names it.
-- **A program for another machine.** Without a `Net` grant, a 32-bit program on
-  a 64-bit kernel does not run: the socket filter reads one calling
-  convention and refuses the others.
+- **A program for another machine.** A 32-bit program on a 64-bit kernel does
+  not run under a policy: the system-call filter reads one calling convention
+  and refuses the others. `io_uring` is refused as well.
+
+The threads the runtime makes before the program starts, which are the
+collector's and the one that waits for the program, are in the process and
+outside Landlock, because Landlock holds a thread and what that thread makes.
+They run none of the program's code. The system-call filter covers every
+thread, and it is what keeps a started program from writing this process's
+memory to steer one of them; `/proc`, the other way to that memory, is never
+writable under a profile.
 
 ## What the guarantee rests on
 

@@ -147,11 +147,6 @@ int mdk_performed_on(void);
 void mdk_performed_line(const char *line, size_t length);
 void mdk_performed_extern(const char *name, int count, ...);
 
-/* Puts the calling thread under the kernel profile of the run, when one is in
-   force; 0 when the thread could not take it.  For a thread made before the
-   profile, ahead of what it does for the program (runtime/medaka_rt.c). */
-int mdk_confine_thread(void);
-
 /* Compiler images retain these immutable adapter tables for process lifetime. */
 struct mdk_tail_vector {
   void *ordinary;

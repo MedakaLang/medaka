@@ -4515,7 +4515,7 @@ long long mdk_file_bound_active(long long kind, long long grant) {
  * Linux: Landlock for files and programs, a system call filter for sockets.
  *
  * medakaConfineRun is bound by the run driver through the C FFI
- * (compiler/tools/run_confine.mdk) and called once, before the program's
+ * (compiler/tools/run_cmd.mdk) and called once, before the program's
  * first step.  `profile` is lines, one grant each:
  *   R  W  X          FileRead, FileWrite, Exec granted whole
  *   r<e> w<e> x<e>   one element of the label
@@ -4523,16 +4523,21 @@ long long mdk_file_bound_active(long long kind, long long grant) {
  *   L                FileLink granted
  * A label with no line is not granted.  The answer is "" when the profile
  * holds, "elsewhere" on a system with no such mechanism, "none" on a Linux
- * kernel that has no Landlock, and otherwise what failed.
+ * kernel that has no Landlock, "old" on one whose Landlock cannot keep a file
+ * from being emptied (before Linux 6.2), and otherwise what failed.
  *
  * The kernel reads a rule as a file or a whole directory, so the profile is
  * wider than the authority it comes from, never narrower where it can help it:
- *   a pattern `d/s*` is the directory `d`;
+ *   a pattern `d/s*` is the directory `d`, and the directory that would hold
+ *   `d` when `d` is not there yet;
  *   an exact FileWrite element is the directory holding it, since making or
- *   replacing one name needs the right to write the directory;
+ *   replacing one name needs the right to write the directory, and no rule
+ *   when it names a directory that is there;
  *   an exact FileRead or Exec element is the file it names now, and nothing
- *   when no file is there;
- *   FileWrite granted whole is every directory of `/` but `/proc` and `/sys`;
+ *   when no file is there; one that is also a FileWrite element is the
+ *   directory holding it, so that the run can read what it wrote;
+ *   FileWrite granted whole is every directory of `/` but `/proc` and `/sys`,
+ *   and so is any write rule that would fall on `/`;
  *   Exec granted whole is the right to execute any file, and so to read it:
  *   the kernel opens a program to read it, and has no right to execute alone.
  * Beside the grants every run may read the system's own directories and use
@@ -4552,6 +4557,9 @@ static int mdk_confined; /* a profile holds this process */
 #endif
 #ifndef __NR_io_uring_setup
 #define __NR_io_uring_setup 425
+#endif
+#ifndef __NR_pidfd_getfd
+#define __NR_pidfd_getfd 438
 #endif
 
 /* Landlock's interface, spelled here so that what a run gets depends on the
@@ -4576,6 +4584,12 @@ static int mdk_confined; /* a profile holds this process */
 #define MDK_LL_NET_CONNECT_TCP (1ULL << 1) /* ABI 4 */
 #define MDK_LL_SCOPE_ABSTRACT_SOCKET (1ULL << 0) /* ABI 6 */
 #define MDK_LL_SCOPE_SIGNAL (1ULL << 1)          /* ABI 6 */
+#define MDK_LL_CREATE_VERSION 1U /* landlock_create_ruleset's flags */
+#define MDK_LL_CREATE_ERRATA 2U
+/* The kernel carries the fix that lets one thread of a process signal another
+ * across domains; without it a scoped thread cannot stop the world for the
+ * collector. */
+#define MDK_LL_ERRATUM_THREAD_SIGNAL 2U
 #define MDK_LL_SYS_CREATE_RULESET 444
 #define MDK_LL_SYS_ADD_RULE 445
 #define MDK_LL_SYS_RESTRICT_SELF 446
@@ -4612,11 +4626,10 @@ _Static_assert(MDK_LL_SYS_RESTRICT_SELF == SYS_landlock_restrict_self, "landlock
   (MDK_LL_READ | MDK_LL_WRITE | MDK_LL_EXECUTE | MDK_LL_MAKE_CHAR |            \
    MDK_LL_MAKE_BLOCK | MDK_LL_MAKE_SYM | MDK_LL_IOCTL_DEV)
 
-/* The profile being built, and afterwards the one in force.  The ruleset
- * stays open for a thread made before the profile (mdk_confine_thread). */
+/* The profile being built. */
 static int mdk_confine_ruleset = -1;
 static uint64_t mdk_confine_handled;
-static __thread int mdk_confine_taken; /* this thread is held by the ruleset */
+static const char *mdk_confine_profile;
 static char mdk_confine_failure[256];
 
 static const char *mdk_confine_failed(const char *what) {
@@ -4649,41 +4662,7 @@ static void mdk_confine_holder(char *path) {
   else *slash = '\0';
 }
 
-/* The rule for one file element.  `rights` are the label's; `by_directory`
- * says an exact element is held by the directory it is in. */
-static int mdk_confine_element(const char *elem, uint64_t rights, int by_directory) {
-  struct mdk_element_form form;
-  mdk_element_resolve(elem, (long long)strlen(elem), 0, &form);
-  if (form.kind == 0) return mdk_confine_rule("/", rights);
-  if (!form.has_followed) return 1;
-  if (form.kind == 1 || by_directory) {
-    mdk_confine_holder(form.followed);
-    return mdk_confine_rule(form.followed, rights);
-  }
-  struct stat st;
-  if (stat(form.followed, &st) != 0) return 1;
-  if (S_ISDIR(st.st_mode)) rights &= MDK_LL_READ_DIR;
-  return mdk_confine_rule(form.followed, rights);
-}
-
-/* The rule for one Exec element: a path is a file element; a name is the
- * program PATH gives for it now; a name pattern is every directory of PATH. */
-static int mdk_confine_program(const char *elem) {
-  uint64_t rights = MDK_LL_READ | MDK_LL_EXECUTE;
-  size_t n = strlen(elem);
-  int pattern = n > 0 && elem[n - 1] == '*';
-  if (strchr(elem, '/') || (pattern && n == 1)) return mdk_confine_element(elem, rights, 0);
-  char file[PATH_MAX];
-  if (!pattern) return !mdk_find_program(elem, file) || mdk_confine_rule(file, rights);
-  char standard[256];
-  int fits;
-  const char *at = mdk_search_path(standard, sizeof standard);
-  while (mdk_search_next(&at, file, &fits))
-    if (fits && !mdk_confine_rule(file, rights)) return 0;
-  return 1;
-}
-
-/* FileWrite granted whole: every entry of `/` that is not the kernel's own
+/* A write rule on all of `/`: every entry of `/` that is not the kernel's own
  * view of processes and devices, where a write changes a running process or
  * the system and not a file. */
 static int mdk_confine_write_all(uint64_t rights) {
@@ -4705,6 +4684,79 @@ static int mdk_confine_write_all(uint64_t rights) {
   return added;
 }
 
+/* Whether `path`, a canonical one, is `dir` or lies under it. */
+static int mdk_confine_under(const char *path, const char *dir) {
+  size_t n = strlen(dir);
+  return !strncmp(path, dir, n) && (path[n] == '\0' || path[n] == '/');
+}
+
+/* The rule for the directory `path`, a canonical one.  `write` says the
+ * rights are FileWrite's, which never reach `/proc` or `/sys`, by `/` or by
+ * an element that names a place in them. */
+static int mdk_confine_directory(const char *path, uint64_t rights, int write) {
+  if (write && !strcmp(path, "/")) return mdk_confine_write_all(rights);
+  if (write && (mdk_confine_under(path, "/proc") || mdk_confine_under(path, "/sys"))) return 1;
+  return mdk_confine_rule(path, rights);
+}
+
+/* Whether the profile has the line `kind` followed by `elem`. */
+static int mdk_confine_has_line(char kind, const char *elem) {
+  size_t n = strlen(elem);
+  for (const char *line = mdk_confine_profile; line && *line;) {
+    const char *end = strchr(line, '\n');
+    size_t len = end ? (size_t)(end - line) : strlen(line);
+    if (line[0] == kind && len == n + 1 && !memcmp(line + 1, elem, n)) return 1;
+    line = end ? end + 1 : 0;
+  }
+  return 0;
+}
+
+/* The rule for one file element of the label `label` ('r', 'w' or 'x'),
+ * whose rights are `rights`.  An exact element the run may write is held by
+ * the directory it is in, for writing and for reading back. */
+static int mdk_confine_element(const char *elem, uint64_t rights, char label) {
+  struct mdk_element_form form;
+  struct stat st;
+  int write = label == 'w';
+  mdk_element_resolve(elem, (long long)strlen(elem), 0, &form);
+  if (form.kind == 0) return mdk_confine_directory("/", rights, write);
+  if (!form.has_followed) return 1;
+  if (form.kind == 1) {
+    mdk_confine_holder(form.followed);
+    /* The pattern admits making its own directory. */
+    if (write && lstat(form.followed, &st) != 0) mdk_confine_holder(form.followed);
+    return mdk_confine_directory(form.followed, rights, write);
+  }
+  int there = stat(form.followed, &st) == 0;
+  int directory = there && S_ISDIR(st.st_mode);
+  if (!directory && (write || (label == 'r' && mdk_confine_has_line('w', elem)))) {
+    mdk_confine_holder(form.followed);
+    return mdk_confine_directory(form.followed, rights, write);
+  }
+  /* A directory named exactly is the one name: its holder would take the
+   * right to write for everything beside it. */
+  if (!there || (write && directory)) return 1;
+  if (directory) rights &= MDK_LL_READ_DIR;
+  return mdk_confine_rule(form.followed, rights);
+}
+
+/* The rule for one Exec element: a path is a file element; a name is the
+ * program PATH gives for it now; a name pattern is every directory of PATH. */
+static int mdk_confine_program(const char *elem) {
+  uint64_t rights = MDK_LL_READ | MDK_LL_EXECUTE;
+  size_t n = strlen(elem);
+  int pattern = n > 0 && elem[n - 1] == '*';
+  if (strchr(elem, '/') || (pattern && n == 1)) return mdk_confine_element(elem, rights, 'x');
+  char file[PATH_MAX];
+  if (!pattern) return !mdk_find_program(elem, file) || mdk_confine_rule(file, rights);
+  char standard[256];
+  int fits;
+  const char *at = mdk_search_path(standard, sizeof standard);
+  while (mdk_search_next(&at, file, &fits))
+    if (fits && !mdk_confine_rule(file, rights)) return 0;
+  return 1;
+}
+
 /* What every run may reach beside its grants. */
 static int mdk_confine_baseline(int exec) {
   static const char *const programs[] = {"/usr", "/bin", "/sbin", "/lib", "/lib32",
@@ -4719,64 +4771,100 @@ static int mdk_confine_baseline(int exec) {
   for (int i = 0; devices[i]; i++)
     if (!mdk_confine_rule(devices[i], MDK_LL_READ_FILE | MDK_LL_WRITE_FILE | MDK_LL_IOCTL_DEV))
       return 0;
+  /* Name lookup reads this file, which on many systems is a link out of
+   * `/etc` to a directory a resolver service keeps. */
+  char resolver[PATH_MAX];
+  if (realpath("/etc/resolv.conf", resolver) && strncmp(resolver, "/etc/", 5)) {
+    mdk_confine_holder(resolver);
+    if (strcmp(resolver, "/") && !mdk_confine_rule(resolver, MDK_LL_READ)) return 0;
+  }
   return 1;
 }
 
-/* No socket but a Unix one, for every thread of the process and every process
- * it starts.  A system call made through another calling convention of the
- * machine is refused whole, since the filter reads one. */
-static int mdk_confine_no_network(void) {
+/* The system call filter, for every thread of the process and every process
+ * it starts.  It refuses what Landlock does not judge:
+ *   a call that reads or writes another process's memory or takes its
+ *   descriptors.  The threads the runtime made before the profile (the
+ *   collector's, the one that waits for the program) are in no Landlock domain
+ *   and share this process's memory, and Landlock lets a started program reach
+ *   the thread that started it;
+ *   the two terminal calls that put input in front of whoever reads the
+ *   terminal next;
+ *   io_uring, which makes its calls where the filter does not see them;
+ *   without `net`, every socket but a Unix one.
+ * A system call made through another calling convention of the machine is
+ * refused whole, since the filter reads one. */
+static int mdk_confine_filter(int net) {
 #if defined(__x86_64__)
 #define MDK_SECCOMP_ARCH AUDIT_ARCH_X86_64
 #elif defined(__aarch64__)
 #define MDK_SECCOMP_ARCH AUDIT_ARCH_AARCH64
 #else
+  (void)net;
   errno = ENOTSUP;
   return 0;
 #endif
 #ifdef MDK_SECCOMP_ARCH
+#define MDK_SECCOMP_REFUSE(code) BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (code))
+#define MDK_SECCOMP_ALLOW BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)
+#define MDK_SECCOMP_IS(value, yes, no) BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (value), (yes), (no))
   struct sock_filter filter[] = {
     BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
-    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, MDK_SECCOMP_ARCH, 1, 0),
-    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS),
+    MDK_SECCOMP_IS(MDK_SECCOMP_ARCH, 1, 0),
+    MDK_SECCOMP_REFUSE(ENOSYS),
     BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
     /* x32 numbers on x86-64 carry this bit; no other machine's reach it. */
     BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000, 0, 1),
-    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS),
-    /* io_uring can make a socket with no socket call. */
-    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_io_uring_setup, 0, 1),
-    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS),
-    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_socket, 0, 3),
+    MDK_SECCOMP_REFUSE(ENOSYS),
+    MDK_SECCOMP_IS(__NR_io_uring_setup, 0, 1),
+    MDK_SECCOMP_REFUSE(ENOSYS),
+    MDK_SECCOMP_IS(__NR_ptrace, 3, 0),
+    MDK_SECCOMP_IS(__NR_process_vm_readv, 2, 0),
+    MDK_SECCOMP_IS(__NR_process_vm_writev, 1, 0),
+    MDK_SECCOMP_IS(__NR_pidfd_getfd, 0, 1),
+    MDK_SECCOMP_REFUSE(EPERM),
+    MDK_SECCOMP_IS(__NR_ioctl, 0, 5),
+    /* The kernel reads the request as 32 bits, which are the low word. */
+    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1])),
+    MDK_SECCOMP_IS(TIOCSTI, 1, 0),
+    MDK_SECCOMP_IS(TIOCLINUX, 0, 1),
+    MDK_SECCOMP_REFUSE(EPERM),
+    MDK_SECCOMP_ALLOW,
+    /* The rest is the socket rule; with `net` the filter ends before it. */
+    MDK_SECCOMP_IS(__NR_socket, 0, 3),
     BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
-    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AF_UNIX, 1, 0),
-    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),
-    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    MDK_SECCOMP_IS(AF_UNIX, 1, 0),
+    MDK_SECCOMP_REFUSE(EACCES),
+    MDK_SECCOMP_ALLOW,
   };
-  struct sock_fprog prog = {sizeof filter / sizeof filter[0], filter};
-  return syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, &prog) == 0;
+  enum { whole = sizeof filter / sizeof filter[0], socket_rule = whole - 5 };
+  struct sock_filter allow = MDK_SECCOMP_ALLOW;
+  if (net) filter[socket_rule] = allow;
+  struct sock_fprog prog = {net ? socket_rule + 1 : whole, filter};
+  long set = syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, &prog);
+  /* A positive answer names a thread that could not take the filter. */
+  if (set > 0) errno = EBUSY;
+  return set == 0;
 #endif
 }
 
-/* Puts the calling thread under the profile in force.  Landlock holds the
- * thread that asks and what it starts, so a thread made before the profile
- * takes it here before it acts for the program: the process runtime's launch
- * thread does (runtime/medaka_process.c). */
-int mdk_confine_thread(void) {
-  if (!mdk_confined || mdk_confine_taken) return 1;
-  if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) return 0;
-  if (syscall(MDK_LL_SYS_RESTRICT_SELF, mdk_confine_ruleset, 0)) return 0;
-  mdk_confine_taken = 1;
-  return 1;
-}
+/* Landlock holds the thread that asks, and the threads and processes that
+ * thread makes afterwards.  The process runtime's launch thread is made at
+ * start-up, so it is retired before the profile and made again after it
+ * (runtime/medaka_process.c). */
+extern void mdk_process_launch_thread_retire(void) __attribute__((weak));
+extern int mdk_process_launch_thread_make(void) __attribute__((weak));
 
 static const char *mdk_confine_install(const char *profile) {
-  int abi = (int)syscall(MDK_LL_SYS_CREATE_RULESET, NULL, 0, 1);
+  int abi = (int)syscall(MDK_LL_SYS_CREATE_RULESET, NULL, 0, MDK_LL_CREATE_VERSION);
   if (abi < 1) return "none";
+  /* Before version 3 a file outside every grant can be emptied. */
+  if (abi < 3) return "old";
+  long errata = syscall(MDK_LL_SYS_CREATE_RULESET, NULL, 0, MDK_LL_CREATE_ERRATA);
+  mdk_confine_profile = profile;
   struct mdk_ll_ruleset attr = {0};
   size_t attr_size = sizeof attr.handled_access_fs;
   mdk_confine_handled = MDK_LL_ALL;
-  if (abi < 2) mdk_confine_handled &= ~MDK_LL_REFER;
-  if (abi < 3) mdk_confine_handled &= ~MDK_LL_TRUNCATE;
   if (abi < 5) mdk_confine_handled &= ~MDK_LL_IOCTL_DEV;
   attr.handled_access_fs = mdk_confine_handled;
   int net = 0, links = 0, exec = 0;
@@ -4791,7 +4879,8 @@ static const char *mdk_confine_install(const char *profile) {
   }
   if (abi >= 6) {
     attr_size = sizeof attr;
-    attr.scoped = MDK_LL_SCOPE_ABSTRACT_SOCKET | MDK_LL_SCOPE_SIGNAL;
+    attr.scoped = MDK_LL_SCOPE_ABSTRACT_SOCKET;
+    if (errata > 0 && (errata & MDK_LL_ERRATUM_THREAD_SIGNAL)) attr.scoped |= MDK_LL_SCOPE_SIGNAL;
   }
   mdk_confine_ruleset = (int)syscall(MDK_LL_SYS_CREATE_RULESET, &attr, attr_size, 0);
   if (mdk_confine_ruleset < 0) return mdk_confine_failed("landlock_create_ruleset");
@@ -4802,15 +4891,18 @@ static const char *mdk_confine_install(const char *profile) {
   for (const char *line = profile; added && line && *line;) {
     const char *end = strchr(line, '\n');
     size_t n = end ? (size_t)(end - line) : strlen(line);
-    if (n > 0 && n <= PATH_MAX) {
+    if (n > PATH_MAX) {
+      errno = ENAMETOOLONG;
+      added = 0;
+    } else if (n > 0) {
       memcpy(element, line + 1, n - 1);
       element[n - 1] = '\0';
       switch (line[0]) {
       case 'R': added = mdk_confine_rule("/", MDK_LL_READ); break;
       case 'W': added = mdk_confine_write_all(write); break;
       case 'X': added = mdk_confine_rule("/", MDK_LL_READ_FILE | MDK_LL_EXECUTE); break;
-      case 'r': added = mdk_confine_element(element, MDK_LL_READ, 0); break;
-      case 'w': added = mdk_confine_element(element, write, 1); break;
+      case 'r': added = mdk_confine_element(element, MDK_LL_READ, 'r'); break;
+      case 'w': added = mdk_confine_element(element, write, 'w'); break;
       case 'x': added = mdk_confine_program(element); break;
       default: break;
       }
@@ -4821,11 +4913,15 @@ static const char *mdk_confine_install(const char *profile) {
   /* The runtime's own log is opened by its path on first use. */
   (void)mdk_performed_on();
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) return mdk_confine_failed("no_new_privs");
-  if (!net && !mdk_confine_no_network()) return mdk_confine_failed("seccomp");
+  if (!mdk_confine_filter(net)) return mdk_confine_failed("seccomp");
+  if (mdk_process_launch_thread_retire) mdk_process_launch_thread_retire();
   if (syscall(MDK_LL_SYS_RESTRICT_SELF, mdk_confine_ruleset, 0))
     return mdk_confine_failed("landlock_restrict_self");
-  mdk_confine_taken = 1;
+  close(mdk_confine_ruleset);
   mdk_confined = 1;
+  mdk_confine_profile = 0;
+  if (mdk_process_launch_thread_make && (errno = mdk_process_launch_thread_make()))
+    return mdk_confine_failed("the launch thread");
   return "";
 }
 
@@ -4845,7 +4941,6 @@ const char *medakaConfineRun(const char *profile) {
   (void)profile;
   return "elsewhere";
 }
-int mdk_confine_thread(void) { return 1; }
 static int mdk_scratch_file(const char *name) {
   (void)name;
   return -1;

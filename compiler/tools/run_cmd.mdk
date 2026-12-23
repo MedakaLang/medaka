@@ -446,6 +446,9 @@ confineRun policy = match policyProfile policy
     else if outcome == "none" then
       runAbort
         "error: this kernel has no Landlock, so it cannot hold the run and the programs it starts to `\{policy.file}`; `--no-confine` runs the program checked call by call alone"
+    else if outcome == "old" then
+      runAbort
+        "error: this kernel's Landlock is older than Linux 6.2 and cannot keep a started program from emptying a file, so it cannot hold the run to `\{policy.file}`; `--no-confine` runs the program checked call by call alone"
     else
       runAbort
         "error: the kernel did not take the profile of `\{policy.file}`: \{outcome}"
@@ -527,9 +530,14 @@ prepareInvocation invocation sourcesMatch argv =
         (UserRun, Some held) if not jsonMode =>
           remarkPolicy (if isStdin then None else Some target) held
         _ => ()
+      let unconfined = runFlagGiven "--no-confine" argv
+      match terms.policy
+        None if unconfined =>
+          runAbort
+            "medaka run: `--no-confine` goes with `--policy <file>`: without a policy the kernel is given nothing"
+        _ => ()
       let confine = match (invocation, terms.policy)
-        (UserRun, Some held) if not (runFlagGiven "--no-confine" argv) =>
-          _ => confineRun held
+        (UserRun, Some held) if not unconfined => _ => confineRun held
         _ => _ => ()
       progArgsRef := progArgs
       let prelude = orExit (readPreludeSources stdlibDir)

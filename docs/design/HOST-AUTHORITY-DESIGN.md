@@ -297,22 +297,41 @@ The prototype's result is in `medaka run --policy` on Linux, on unless
   (`medakaConfineRun`, bound through the C FFI in `compiler/tools/run_cmd.mdk`)
   as its last step before the program's first, on either engine and for a
   kept run.
-- **The launch thread takes the profile.** Landlock holds the thread that asks
-  and what that thread starts. `process.submit` launches from a thread the
-  runtime made at start-up, and in the prototype a program launched that way
-  was held by nothing: it wrote a file outside every grant. That thread now
-  takes the profile before each launch (`mdk_confine_thread`).
-- **A socket filter that cannot be stepped round.** It refuses every family
-  but Unix, `io_uring`, and system calls made through another calling
-  convention of the machine.
+- **The launch thread is made inside the profile.** Landlock holds the thread
+  that asks and what that thread makes afterwards. `process.submit` launches
+  from a thread the runtime made at start-up, and in the prototype a program
+  launched that way was held by nothing: it wrote a file outside every grant.
+  Having that thread take the profile itself puts it in a domain beside the
+  program's, and the program could then not signal what it had submitted. So
+  the runtime retires the thread before it takes the profile and makes its
+  successor after (`mdk_process_launch_thread_retire`,
+  `mdk_process_launch_thread_make`).
+- **The threads that stay outside.** The collector's threads and the thread
+  that waits for the program were made before the profile too, and cannot be
+  made again. They run no program code, but they share the process's memory,
+  and Landlock lets a started program reach the thread that started it. The
+  system-call filter, which does reach every thread, is therefore always on
+  and refuses the calls that read or write another process's memory, and no
+  write rule ever falls in `/proc`.
+- **A filter that cannot be stepped round.** Without `Net` it refuses every
+  socket family but Unix. It always refuses `io_uring`, the two terminal calls
+  that inject input, and system calls made through another calling convention
+  of the machine.
+- **Signal scoping only where the kernel is fixed.** The first kernels with
+  scoping refused a signal from one thread of a process to another in a
+  different domain, which is how the collector stops the world. The profile
+  scopes signals only when the kernel reports that fix (Landlock erratum 2).
 - **Exact elements.** A write element is its directory; a read or `Exec`
   element is the file there at the start, and nothing when none is. The
   prototype climbed to the nearest directory that existed, which could be far
-  above the grant.
+  above the grant. A write rule that would land on `/` leaves `/proc` and
+  `/sys` out, as a whole `FileWrite` does.
+- **Old Landlock refuses.** Before Linux 6.2 Landlock cannot keep a file from
+  being emptied, so the run is refused as on a kernel with none.
 - **`Exec` granted whole** carries the right to read any file, because Landlock
   opens a program to read it. `run --policy` warns when `FileRead` is narrowed
   beside it.
-- **`FileWrite` granted whole** leaves `/proc` and `/sys` out.
+- **No `FileWrite` grant** reaches `/proc` or `/sys`.
 - **The system directories are readable by every run**, not only one granted
   `Exec`: name lookup and time zones read `/etc` from inside the process.
 - **A started Medaka program can capture output.** `runCommand` and `copyFile`

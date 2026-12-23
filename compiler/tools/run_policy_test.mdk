@@ -408,17 +408,37 @@ test "a `Net` element that is exact, whole or closed by a `/` is not remarked" =
       ),
     ])
 
+startedReadRemark : String
+startedReadRemark =
+  "`FileRead` is narrowed but `Exec` is granted whole, and a file that may be executed may be read: a program the run starts can read any file; list the programs it may start"
+
 test "narrowed `FileRead` beside whole `Exec` is remarked" = expectAll [
   expectEqual
-    [
-      "`FileRead` is narrowed but `Exec` is granted whole, and a file that may be executed may be read: a program the run starts can read any file; list the programs it may start",
-    ]
+    [startedReadRemark]
     (remarksOf [("Exec", Whole), ("FileRead", Elements ["notes/*"])]),
+  expectEqual
+    [startedReadRemark]
+    (remarksOf [("Exec", Elements ["*"]), ("FileRead", Elements ["a.txt"])]),
   expectEqual [] (remarksOf [("Exec", Whole), ("FileRead", Whole)]),
   expectEqual [] (remarksOf [("Exec", Whole)]),
   expectEqual
     []
     (remarksOf [("Exec", Elements ["git"]), ("FileRead", Elements ["notes/*"])]),
+]
+
+test "an exact `FileWrite` element beside `Exec` is remarked" = expectAll [
+  expectEqual
+    [
+      "`FileWrite` \"notes.txt\" names one file, but a program the run starts can write every file in its directory: the kernel holds a started program to a directory at the finest; give what the run writes a directory of its own",
+    ]
+    (remarksOf [
+      ("Exec", Elements ["git"]),
+      ("FileWrite", Elements ["out/*", "notes.txt"]),
+    ]),
+  expectEqual
+    []
+    (remarksOf [("Exec", Elements ["git"]), ("FileWrite", Elements ["out/*"])]),
+  expectEqual [] (remarksOf [("FileWrite", Elements ["notes.txt"])]),
 ]
 
 profileOf : List (String, Grant) -> Result String String

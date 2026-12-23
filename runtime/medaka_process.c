@@ -154,9 +154,6 @@ static const char refused_name[] = "an environment variable's name is empty or h
 static const char refused_twice[] = "the environment names a variable twice";
 static const char refused_loader[] = "the environment gives the child a variable that loads code into it (`LD_*`, `DYLD_*` or `GCONV_PATH`), with a value this program does not have itself";
 static const char refused_memory[] = "out of memory";
-static const char refused_profile[] = "the launch thread could not take the run's kernel profile";
-/* The hook alone must not extract the runtime's archive member. */
-extern int mdk_confine_thread(void) __attribute__((weak));
 
 /* Whether a variable makes a program run code from a library it did not choose.
    The dynamic loader reads `LD_*` on Linux and `DYLD_*` on macOS, and glibc's
@@ -330,6 +327,9 @@ static long long submission_inputs[8][4];
 static MdkProcess *submission_owners[8];
 static sem_t submission_jobs;
 static int submission_available, submission_init_error;
+/* Which launch thread serves the queue.  A thread of an earlier number leaves
+ * without launching (mdk_process_launch_thread_retire). */
+static _Atomic unsigned submission_serving;
 #ifdef MDK_PROCESS_TESTING
 static _Atomic int test_submit_gate = -1, test_submit_ready = -1, test_submit_stage;
 static _Atomic int test_child_gate = -1, test_child_ready = -1, test_borrowed_hold;
@@ -665,18 +665,22 @@ static void *wait_submission(void *unused) {
   while (sem_wait(&submission_jobs) && errno == EINTR) {}
   return NULL;
 }
-static void *submission_worker(void *unused) {
-  (void)unused;
+static void *submission_worker(void *number) {
+  unsigned mine = (unsigned)(uintptr_t)number;
   unsigned next = 0;
   for (;;) {
     GC_do_blocking(wait_submission, NULL);
+    if (atomic_load_explicit(&submission_serving, memory_order_acquire) != mine) {
+      /* The job that woke this thread is its successor's. */
+      sem_post(&submission_jobs);
+      return NULL;
+    }
     for (unsigned offset = 0; offset < 8; ++offset) {
       unsigned i = (next + offset) % 8;
       Submission *q = &submissions[i]; int expected = SUBMISSION_QUEUED;
       if (!atomic_compare_exchange_strong_explicit(&q->phase, &expected, SUBMISSION_WORKING,
                                                     memory_order_acquire, memory_order_relaxed)) continue;
       const char *refused = snapshot_submission(i);
-      if (!refused && mdk_confine_thread && !mdk_confine_thread()) refused = refused_profile;
       if (refused) q->launch.failure = (MdkProcessError){0, 0, refused};
       else GC_do_blocking(construct_native, &q->launch);
       atomic_store_explicit(&q->phase, SUBMISSION_DONE, memory_order_release);
@@ -966,22 +970,53 @@ int mdk_process_owner(long long word) {
          ((const MdkProcess *)block)->mark == &owner_mark;
 }
 
+#ifdef __linux__
+static int start_submission_worker(void) {
+  pthread_attr_t attr;
+  int error = pthread_attr_init(&attr);
+  if (error) return error;
+  error = pthread_attr_setstacksize(&attr, 512 * 1024);
+  if (!error) error = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+  pthread_t worker;
+  uintptr_t number = atomic_load_explicit(&submission_serving, memory_order_acquire);
+  if (!error) error = GC_pthread_create(&worker, &attr, submission_worker, (void *)number);
+  pthread_attr_destroy(&attr);
+  return error;
+}
+#endif
 void mdk_process_submission_init(void) {
 #ifdef __linux__
 #ifdef MDK_PROCESS_TESTING
   if (getenv("MEDAKA_TEST_SUBMISSION_INIT_FAIL")) { submission_init_error = EAGAIN; return; }
 #endif
-  pthread_attr_t attr;
   if (sem_init(&submission_jobs, 0, 0)) { submission_init_error = errno; return; }
-  int error = pthread_attr_init(&attr);
-  if (error) { submission_init_error = error; sem_destroy(&submission_jobs); return; }
-  error = pthread_attr_setstacksize(&attr, 512 * 1024);
-  if (!error) error = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-  pthread_t worker;
-  if (!error) error = GC_pthread_create(&worker, &attr, submission_worker, NULL);
-  pthread_attr_destroy(&attr);
+  int error = start_submission_worker();
   if (error) { submission_init_error = error; sem_destroy(&submission_jobs); return; }
   submission_available = 1;
+#endif
+}
+/* A kernel profile (Landlock) holds the thread that takes it and the threads
+   and processes that thread makes afterwards, so the launch thread made at
+   start-up is outside a profile the run takes later. The runtime retires it
+   before it takes one and makes its successor from the held thread, which puts
+   every launch in the program's own domain: the program can then signal what
+   it launched. */
+void mdk_process_launch_thread_retire(void) {
+#ifdef __linux__
+  if (!submission_available) return;
+  atomic_fetch_add_explicit(&submission_serving, 1, memory_order_acq_rel);
+  sem_post(&submission_jobs);
+#endif
+}
+/* 0, or the error that left the run with no launch thread. */
+int mdk_process_launch_thread_make(void) {
+#ifdef __linux__
+  if (!submission_available) return 0;
+  int error = start_submission_worker();
+  if (error) { submission_available = 0; submission_init_error = error; }
+  return error;
+#else
+  return 0;
 #endif
 }
 long long mdk_process_submit_granted(long long program, long long argv, long long cwd, long long env,

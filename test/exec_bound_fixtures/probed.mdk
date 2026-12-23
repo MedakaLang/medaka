@@ -1,0 +1,4 @@
+-- Starts the built `probe.c` and prints what the system call filter let it do.
+main = match runCommand "./bin/probe" []
+  Ok (_, out, _) => putStr out
+  Err e => println e
