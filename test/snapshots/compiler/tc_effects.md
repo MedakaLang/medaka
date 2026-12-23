@@ -1,5 +1,5 @@
 # META
-source_lines=1750
+source_lines=1762
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_effects: the effect checks inference runs at binding boundaries and impl bodies (escape,
@@ -69,6 +69,7 @@ import types.tc_diag_text.{
   effectUndeterminedMsg,
   effVarLaunderMsg,
   indexEagerMsg,
+  locWithin,
 }
 import types.tc_state.{mctxAt, wMark, wSnapshot}
 import types.tc_env.{
@@ -171,7 +172,7 @@ import types.effect_values.{producedInputTypes}
 import types.effect_solver as EffectSolver
 import map as IdMap
 import types.scopes.{ScopeOwner(..)}
-import types.effect_infer.{alphaOf, typeAuthority}
+import types.effect_infer.{AlphaEnv(..), alphaOf, noOuterLets, typeAuthority}
 import types.effect_domain.{Param(..)}
 import types.tc_scope.{methodEntryHere}
 import types.tc_grants.{finishFileValueScope, registerLocalGrants}
@@ -202,10 +203,6 @@ effectSiteOf mctx site (Some label) bound = do
 withinBound : Authority -> Option Authority -> Bool
 withinBound _ None = False
 withinBound auth (Some hi) = authSub auth hi
-
-locWithin : Loc -> Loc -> Bool
-locWithin (Loc outerFile l1 c1 l2 c2) (Loc file la ca lb cb) =
-  outerFile == file && (l1, c1) <= (la, ca) && (lb, cb) <= (l2, c2)
 
 export
 beginEffectSummaryScope : ModuleCtx -> Unit -> Unit
@@ -1153,35 +1150,50 @@ localBindingSummary mctx (LetBind name clauses _ _) =
     [] => 0
   (name, newBindingSummary arity (freshVar mctx) (freshEffectSummary mctx))
 
+-- The authority the argument carries into a slot of domain [top]. [fieldType] is
+-- the record lookup (`fieldTypeOf`), whose module this one does not import.
 export
-argumentAuthority : TcEnv -> Param -> Option Expr -> Mono -> Authority
-argumentAuthority env top (Some e) xt =
-  let prelude = displayIsPrelude env
-  let q = alphaOf top (envVarType env) prelude (envAlphaLets env) e xt
-  noteArgumentShape env top prelude q e xt
+argumentAuthority : (Mono -> String -> Option Mono) ->
+  TcEnv ->
+  Param ->
+  Option Expr ->
+  Mono ->
+  Authority
+argumentAuthority fieldType env top (Some e) xt =
+  let known = alphaEnvOf fieldType env
+  let q = alphaOf top known (envAlphaLets env) e xt
+  noteArgumentShape env top known q e xt
   q
-argumentAuthority _env top None xt = typeAuthority top xt
+argumentAuthority _ _env top None xt = typeAuthority top xt
+
+alphaEnvOf : (Mono -> String -> Option Mono) -> TcEnv -> AlphaEnv
+alphaEnvOf fieldType env = AlphaEnv {
+  aeVarType = envVarType env,
+  aeFieldType = fieldType,
+  aeDisplayIsPrelude = displayIsPrelude env,
+  aeStringsOnly = False,
+  aeOuter = noOuterLets,
+}
 
 -- Record, for a report of a bound this argument fails (`boundFailureMsg`),
 -- the authority variables it extends on the right, and those it would reach
 -- through a written `display` call were `display` the prelude's.
-noteArgumentShape : TcEnv -> Param -> Bool -> Authority -> Expr -> Mono -> Unit
-noteArgumentShape env top prelude q e xt =
+noteArgumentShape : TcEnv ->
+  Param ->
+  AlphaEnv ->
+  Authority ->
+  Expr ->
+  Mono ->
+  Unit
+noteArgumentShape env top known q e xt =
   let lets = envAlphaLets env
   match extensionBase e
     Some base =>
       markBinders
         env.teDyn.dcModule.mcCells.extendedBindersRef
-        (authVars
-          (alphaOf
-            top
-            (envVarType env)
-            prelude
-            lets
-            base
-            (tconBuiltin "String")))
+        (authVars (alphaOf top known lets base (tconBuiltin "String")))
     None => ()
-  if prelude then
+  if known.aeDisplayIsPrelude then
     ()
   else
     let seen =
@@ -1191,7 +1203,7 @@ noteArgumentShape env top prelude q e xt =
       (filterList
         (c => not (IdMap.has (authvarId c) seen))
         (flatMap
-          (x => authVars (alphaOf top (envVarType env) prelude lets x xt))
+          (x => authVars (alphaOf top known lets x xt))
           (displayOperands e)))
 
 -- The operand a concatenation extends on the right: its leftmost part, past
@@ -1757,7 +1769,7 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "BindingRole" true) (mem "AbsorptionEvent" true) (mem "GrantBinder" true) (mem "GrantCallee" true) (mem "GrantOcc" true) (mem "MethodGrant" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "GroupCtx" false) (mem "PendingEscape" true) (mem "Kind" false) (mem "ModuleCtx" false) (mem "ObligationSite" false) (mem "OpenEffectScope" true) (mem "ScopedMember" false) (mem "TcEnv" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "authIdsIn" false) (mem "qualifierAuthIds" false) (mem "allArrowEffs" false) (mem "authRoots" false) (mem "authRowRoots" false) (mem "containsI" false) (mem "effectCells" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "joinCellOf" false) (mem "monoIndexEffvarIds" false) (mem "newEffvarId" false) (mem "peelQual" false) (mem "rowTailId" false) (mem "schemeIds" false) (mem "tyAppSpine" false) (mem "liveTailId" false) (mem "anyContainsI" false) (mem "effVarTailIds" false) (mem "hasDupI" false) (mem "isPreludeOrigin" false) (mem "tconBuiltin" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "aliasesHeadRowMsg" false) (mem "argAtomsMsgFor" false) (mem "argOnlyEffVarMsg" false) (mem "collapsesEffvarsMsg" false) (mem "effectEscapeMsg" false) (mem "effectInclusionMsg" false) (mem "signatureRowHelp" false) (mem "effectUndeterminedMsg" false) (mem "effVarLaunderMsg" false) (mem "indexEagerMsg" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "aliasesHeadRowMsg" false) (mem "argAtomsMsgFor" false) (mem "argOnlyEffVarMsg" false) (mem "collapsesEffvarsMsg" false) (mem "effectEscapeMsg" false) (mem "effectInclusionMsg" false) (mem "signatureRowHelp" false) (mem "effectUndeterminedMsg" false) (mem "effVarLaunderMsg" false) (mem "indexEagerMsg" false) (mem "locWithin" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "mctxAt" false) (mem "wMark" false) (mem "wSnapshot" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "tabNameLookup" false) (mem "declGradedScope" false) (mem "effTailNames" false) (mem "funClausePair" false) (mem "lookupVar" false) (mem "methodArgs" false) (mem "removeAllS" false) (mem "tyTabKey" false) (mem "envVarType" false) (mem "envAlphaLets" false) (mem "lookupLocalFlag" false) (mem "lookupStandaloneValue" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelp" false) (mem "pushTypeErrorOnceAt" false))))
@@ -1781,7 +1793,7 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
-(DUse false (UseGroup ("types" "effect_infer") ((mem "alphaOf" false) (mem "typeAuthority" false))))
+(DUse false (UseGroup ("types" "effect_infer") ((mem "AlphaEnv" true) (mem "alphaOf" false) (mem "noOuterLets" false) (mem "typeAuthority" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "methodEntryHere" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "finishFileValueScope" false) (mem "registerLocalGrants" false))))
@@ -1791,8 +1803,6 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DTypeSig false "withinBound" (TyFun (TyCon "Authority") (TyFun (TyApp (TyCon "Option") (TyCon "Authority")) (TyCon "Bool"))))
 (DFunDef false "withinBound" (PWild (PCon "None")) (EVar "False"))
 (DFunDef false "withinBound" ((PVar "auth") (PCon "Some" (PVar "hi"))) (EApp (EApp (EVar "authSub") (EVar "auth")) (EVar "hi")))
-(DTypeSig false "locWithin" (TyFun (TyCon "Loc") (TyFun (TyCon "Loc") (TyCon "Bool"))))
-(DFunDef false "locWithin" ((PCon "Loc" (PVar "outerFile") (PVar "l1") (PVar "c1") (PVar "l2") (PVar "c2")) (PCon "Loc" (PVar "file") (PVar "la") (PVar "ca") (PVar "lb") (PVar "cb"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "outerFile") (EVar "file")) (EBinOp "<=" (ETuple (EVar "l1") (EVar "c1")) (ETuple (EVar "la") (EVar "ca")))) (EBinOp "<=" (ETuple (EVar "lb") (EVar "cb")) (ETuple (EVar "l2") (EVar "c2")))))
 (DTypeSig true "beginEffectSummaryScope" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
 (DFunDef false "beginEffectSummaryScope" ((PVar "mctx") PWild) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes")) (EBinOp "::" (ERecordCreate "OpenEffectScope" ((fa "oesFlows" (EApp (EVar "wSnapshot") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows"))) (fa "oesImplObls" (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls"))) (fa "oesObls" (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls"))))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes") "value")))) (DoExpr (EApp (EApp (EApp (EVar "EffectSolver.openSummaryScope") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EApp (EApp (EVar "newEffvarId") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")))))
 (DTypeSig true "freshEffectSummary" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "EffRow"))))
@@ -1910,11 +1920,13 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DFunDef false "registerLocalGroupAbs" ((PVar "genv") (PVar "oblN0") (PVar "callN0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple (PCon "LetBind" (PVar "name") PWild PWild PWild) (PVar "lscope")) (PVar "rest"))) (EBlock (DoExpr (EMatch (EApp (EApp (EVar "lookupVar") (EVar "genv")) (EVar "name")) (arm (PCon "Some" (PVar "sch")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "registerLocalAbsIf") (EFieldAccess (EFieldAccess (EVar "genv") "teDyn") "dcModule")) (EVar "name")) (EVar "lscope")) (EVar "sch")) (EVar "oblN0")) (EVar "callN0"))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "localBindingSummary" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "LetBind") (TyTuple (TyCon "String") (TyCon "BindingSummary")))))
 (DFunDef false "localBindingSummary" ((PVar "mctx") (PCon "LetBind" (PVar "name") (PVar "clauses") PWild PWild)) (EBlock (DoLet false false (PVar "arity") (EMatch (EApp (EApp (EVar "map") (EVar "funClausePair")) (EVar "clauses")) (arm (PCons (PTuple (PVar "pats") PWild) PWild) () (EApp (EVar "listLen") (EVar "pats"))) (arm (PList) () (ELit (LInt 0))))) (DoExpr (ETuple (EVar "name") (EApp (EApp (EApp (EVar "newBindingSummary") (EVar "arity")) (EApp (EVar "freshVar") (EVar "mctx"))) (EApp (EVar "freshEffectSummary") (EVar "mctx")))))))
-(DTypeSig true "argumentAuthority" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "Option") (TyCon "Expr")) (TyFun (TyCon "Mono") (TyCon "Authority"))))))
-(DFunDef false "argumentAuthority" ((PVar "env") (PVar "top") (PCon "Some" (PVar "e")) (PVar "xt")) (EBlock (DoLet false false (PVar "prelude") (EApp (EVar "displayIsPrelude") (EVar "env"))) (DoLet false false (PVar "q") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "alphaOf") (EVar "top")) (EApp (EVar "envVarType") (EVar "env"))) (EVar "prelude")) (EApp (EVar "envAlphaLets") (EVar "env"))) (EVar "e")) (EVar "xt"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "noteArgumentShape") (EVar "env")) (EVar "top")) (EVar "prelude")) (EVar "q")) (EVar "e")) (EVar "xt"))) (DoExpr (EVar "q"))))
-(DFunDef false "argumentAuthority" ((PVar "_env") (PVar "top") (PCon "None") (PVar "xt")) (EApp (EApp (EVar "typeAuthority") (EVar "top")) (EVar "xt")))
-(DTypeSig false "noteArgumentShape" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Param") (TyFun (TyCon "Bool") (TyFun (TyCon "Authority") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyCon "Unit"))))))))
-(DFunDef false "noteArgumentShape" ((PVar "env") (PVar "top") (PVar "prelude") (PVar "q") (PVar "e") (PVar "xt")) (EBlock (DoLet false false (PVar "lets") (EApp (EVar "envAlphaLets") (EVar "env"))) (DoExpr (EMatch (EApp (EVar "extensionBase") (EVar "e")) (arm (PCon "Some" (PVar "base")) () (EApp (EApp (EVar "markBinders") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "extendedBindersRef")) (EApp (EVar "authVars") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "alphaOf") (EVar "top")) (EApp (EVar "envVarType") (EVar "env"))) (EVar "prelude")) (EVar "lets")) (EVar "base")) (EApp (EVar "tconBuiltin") (ELit (LString "String"))))))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EIf (EVar "prelude") (ELit LUnit) (EBlock (DoLet false false (PVar "seen") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PVar "c")) (EApp (EApp (EApp (EVar "IdMap.insert") (EApp (EVar "authvarId") (EVar "c"))) (ELit LUnit)) (EVar "m")))) (EVar "Map.empty")) (EApp (EVar "authVars") (EVar "q")))) (DoExpr (EApp (EApp (EVar "markBinders") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "displayHiddenBindersRef")) (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "IdMap.has") (EApp (EVar "authvarId") (EVar "c"))) (EVar "seen"))))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "x")) (EApp (EVar "authVars") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "alphaOf") (EVar "top")) (EApp (EVar "envVarType") (EVar "env"))) (EVar "prelude")) (EVar "lets")) (EVar "x")) (EVar "xt"))))) (EApp (EVar "displayOperands") (EVar "e")))))))))))
+(DTypeSig true "argumentAuthority" (TyFun (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Mono")))) (TyFun (TyCon "TcEnv") (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "Option") (TyCon "Expr")) (TyFun (TyCon "Mono") (TyCon "Authority")))))))
+(DFunDef false "argumentAuthority" ((PVar "fieldType") (PVar "env") (PVar "top") (PCon "Some" (PVar "e")) (PVar "xt")) (EBlock (DoLet false false (PVar "known") (EApp (EApp (EVar "alphaEnvOf") (EVar "fieldType")) (EVar "env"))) (DoLet false false (PVar "q") (EApp (EApp (EApp (EApp (EApp (EVar "alphaOf") (EVar "top")) (EVar "known")) (EApp (EVar "envAlphaLets") (EVar "env"))) (EVar "e")) (EVar "xt"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "noteArgumentShape") (EVar "env")) (EVar "top")) (EVar "known")) (EVar "q")) (EVar "e")) (EVar "xt"))) (DoExpr (EVar "q"))))
+(DFunDef false "argumentAuthority" (PWild (PVar "_env") (PVar "top") (PCon "None") (PVar "xt")) (EApp (EApp (EVar "typeAuthority") (EVar "top")) (EVar "xt")))
+(DTypeSig false "alphaEnvOf" (TyFun (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Mono")))) (TyFun (TyCon "TcEnv") (TyCon "AlphaEnv"))))
+(DFunDef false "alphaEnvOf" ((PVar "fieldType") (PVar "env")) (ERecordCreate "AlphaEnv" ((fa "aeVarType" (EApp (EVar "envVarType") (EVar "env"))) (fa "aeFieldType" (EVar "fieldType")) (fa "aeDisplayIsPrelude" (EApp (EVar "displayIsPrelude") (EVar "env"))) (fa "aeStringsOnly" (EVar "False")) (fa "aeOuter" (EVar "noOuterLets")))))
+(DTypeSig false "noteArgumentShape" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Param") (TyFun (TyCon "AlphaEnv") (TyFun (TyCon "Authority") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyCon "Unit"))))))))
+(DFunDef false "noteArgumentShape" ((PVar "env") (PVar "top") (PVar "known") (PVar "q") (PVar "e") (PVar "xt")) (EBlock (DoLet false false (PVar "lets") (EApp (EVar "envAlphaLets") (EVar "env"))) (DoExpr (EMatch (EApp (EVar "extensionBase") (EVar "e")) (arm (PCon "Some" (PVar "base")) () (EApp (EApp (EVar "markBinders") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "extendedBindersRef")) (EApp (EVar "authVars") (EApp (EApp (EApp (EApp (EApp (EVar "alphaOf") (EVar "top")) (EVar "known")) (EVar "lets")) (EVar "base")) (EApp (EVar "tconBuiltin") (ELit (LString "String"))))))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EIf (EFieldAccess (EVar "known") "aeDisplayIsPrelude") (ELit LUnit) (EBlock (DoLet false false (PVar "seen") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PVar "c")) (EApp (EApp (EApp (EVar "IdMap.insert") (EApp (EVar "authvarId") (EVar "c"))) (ELit LUnit)) (EVar "m")))) (EVar "Map.empty")) (EApp (EVar "authVars") (EVar "q")))) (DoExpr (EApp (EApp (EVar "markBinders") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "displayHiddenBindersRef")) (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "IdMap.has") (EApp (EVar "authvarId") (EVar "c"))) (EVar "seen"))))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "x")) (EApp (EVar "authVars") (EApp (EApp (EApp (EApp (EApp (EVar "alphaOf") (EVar "top")) (EVar "known")) (EVar "lets")) (EVar "x")) (EVar "xt"))))) (EApp (EVar "displayOperands") (EVar "e")))))))))))
 (DTypeSig false "extensionBase" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr"))))
 (DFunDef false "extensionBase" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "extensionBase") (EVar "e")))
 (DFunDef false "extensionBase" ((PAs "e" (PCon "EBinOp" (PVar "op") PWild PWild PWild))) (EIf (EBinOp "==" (EVar "op") (ELit (LString "++"))) (EApp (EVar "Some") (EApp (EVar "leftmostPart") (EVar "e"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
@@ -2021,7 +2033,7 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "BindingRole" true) (mem "AbsorptionEvent" true) (mem "GrantBinder" true) (mem "GrantCallee" true) (mem "GrantOcc" true) (mem "MethodGrant" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "GroupCtx" false) (mem "PendingEscape" true) (mem "Kind" false) (mem "ModuleCtx" false) (mem "ObligationSite" false) (mem "OpenEffectScope" true) (mem "ScopedMember" false) (mem "TcEnv" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "authIdsIn" false) (mem "qualifierAuthIds" false) (mem "allArrowEffs" false) (mem "authRoots" false) (mem "authRowRoots" false) (mem "containsI" false) (mem "effectCells" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "joinCellOf" false) (mem "monoIndexEffvarIds" false) (mem "newEffvarId" false) (mem "peelQual" false) (mem "rowTailId" false) (mem "schemeIds" false) (mem "tyAppSpine" false) (mem "liveTailId" false) (mem "anyContainsI" false) (mem "effVarTailIds" false) (mem "hasDupI" false) (mem "isPreludeOrigin" false) (mem "tconBuiltin" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "aliasesHeadRowMsg" false) (mem "argAtomsMsgFor" false) (mem "argOnlyEffVarMsg" false) (mem "collapsesEffvarsMsg" false) (mem "effectEscapeMsg" false) (mem "effectInclusionMsg" false) (mem "signatureRowHelp" false) (mem "effectUndeterminedMsg" false) (mem "effVarLaunderMsg" false) (mem "indexEagerMsg" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "aliasesHeadRowMsg" false) (mem "argAtomsMsgFor" false) (mem "argOnlyEffVarMsg" false) (mem "collapsesEffvarsMsg" false) (mem "effectEscapeMsg" false) (mem "effectInclusionMsg" false) (mem "signatureRowHelp" false) (mem "effectUndeterminedMsg" false) (mem "effVarLaunderMsg" false) (mem "indexEagerMsg" false) (mem "locWithin" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "mctxAt" false) (mem "wMark" false) (mem "wSnapshot" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "tabNameLookup" false) (mem "declGradedScope" false) (mem "effTailNames" false) (mem "funClausePair" false) (mem "lookupVar" false) (mem "methodArgs" false) (mem "removeAllS" false) (mem "tyTabKey" false) (mem "envVarType" false) (mem "envAlphaLets" false) (mem "lookupLocalFlag" false) (mem "lookupStandaloneValue" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelp" false) (mem "pushTypeErrorOnceAt" false))))
@@ -2045,7 +2057,7 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
-(DUse false (UseGroup ("types" "effect_infer") ((mem "alphaOf" false) (mem "typeAuthority" false))))
+(DUse false (UseGroup ("types" "effect_infer") ((mem "AlphaEnv" true) (mem "alphaOf" false) (mem "noOuterLets" false) (mem "typeAuthority" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "methodEntryHere" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "finishFileValueScope" false) (mem "registerLocalGrants" false))))
@@ -2055,8 +2067,6 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DTypeSig false "withinBound" (TyFun (TyCon "Authority") (TyFun (TyApp (TyCon "Option") (TyCon "Authority")) (TyCon "Bool"))))
 (DFunDef false "withinBound" (PWild (PCon "None")) (EVar "False"))
 (DFunDef false "withinBound" ((PVar "auth") (PCon "Some" (PVar "hi"))) (EApp (EApp (EVar "authSub") (EVar "auth")) (EVar "hi")))
-(DTypeSig false "locWithin" (TyFun (TyCon "Loc") (TyFun (TyCon "Loc") (TyCon "Bool"))))
-(DFunDef false "locWithin" ((PCon "Loc" (PVar "outerFile") (PVar "l1") (PVar "c1") (PVar "l2") (PVar "c2")) (PCon "Loc" (PVar "file") (PVar "la") (PVar "ca") (PVar "lb") (PVar "cb"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "outerFile") (EVar "file")) (EBinOp "<=" (ETuple (EVar "l1") (EVar "c1")) (ETuple (EVar "la") (EVar "ca")))) (EBinOp "<=" (ETuple (EVar "lb") (EVar "cb")) (ETuple (EVar "l2") (EVar "c2")))))
 (DTypeSig true "beginEffectSummaryScope" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
 (DFunDef false "beginEffectSummaryScope" ((PVar "mctx") PWild) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes")) (EBinOp "::" (ERecordCreate "OpenEffectScope" ((fa "oesFlows" (EApp (EVar "wSnapshot") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows"))) (fa "oesImplObls" (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls"))) (fa "oesObls" (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls"))))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes") "value")))) (DoExpr (EApp (EApp (EApp (EVar "EffectSolver.openSummaryScope") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EApp (EApp (EVar "newEffvarId") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")))))
 (DTypeSig true "freshEffectSummary" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "EffRow"))))
@@ -2174,11 +2184,13 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DFunDef false "registerLocalGroupAbs" ((PVar "genv") (PVar "oblN0") (PVar "callN0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple (PCon "LetBind" (PVar "name") PWild PWild PWild) (PVar "lscope")) (PVar "rest"))) (EBlock (DoExpr (EMatch (EApp (EApp (EVar "lookupVar") (EVar "genv")) (EVar "name")) (arm (PCon "Some" (PVar "sch")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "registerLocalAbsIf") (EFieldAccess (EFieldAccess (EVar "genv") "teDyn") "dcModule")) (EVar "name")) (EVar "lscope")) (EVar "sch")) (EVar "oblN0")) (EVar "callN0"))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "localBindingSummary" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "LetBind") (TyTuple (TyCon "String") (TyCon "BindingSummary")))))
 (DFunDef false "localBindingSummary" ((PVar "mctx") (PCon "LetBind" (PVar "name") (PVar "clauses") PWild PWild)) (EBlock (DoLet false false (PVar "arity") (EMatch (EApp (EApp (EMethodRef "map") (EVar "funClausePair")) (EVar "clauses")) (arm (PCons (PTuple (PVar "pats") PWild) PWild) () (EApp (EVar "listLen") (EVar "pats"))) (arm (PList) () (ELit (LInt 0))))) (DoExpr (ETuple (EVar "name") (EApp (EApp (EApp (EVar "newBindingSummary") (EVar "arity")) (EApp (EVar "freshVar") (EVar "mctx"))) (EApp (EVar "freshEffectSummary") (EVar "mctx")))))))
-(DTypeSig true "argumentAuthority" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "Option") (TyCon "Expr")) (TyFun (TyCon "Mono") (TyCon "Authority"))))))
-(DFunDef false "argumentAuthority" ((PVar "env") (PVar "top") (PCon "Some" (PVar "e")) (PVar "xt")) (EBlock (DoLet false false (PVar "prelude") (EApp (EVar "displayIsPrelude") (EVar "env"))) (DoLet false false (PVar "q") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "alphaOf") (EVar "top")) (EApp (EVar "envVarType") (EVar "env"))) (EVar "prelude")) (EApp (EVar "envAlphaLets") (EVar "env"))) (EVar "e")) (EVar "xt"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "noteArgumentShape") (EVar "env")) (EVar "top")) (EVar "prelude")) (EVar "q")) (EVar "e")) (EVar "xt"))) (DoExpr (EVar "q"))))
-(DFunDef false "argumentAuthority" ((PVar "_env") (PVar "top") (PCon "None") (PVar "xt")) (EApp (EApp (EVar "typeAuthority") (EVar "top")) (EVar "xt")))
-(DTypeSig false "noteArgumentShape" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Param") (TyFun (TyCon "Bool") (TyFun (TyCon "Authority") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyCon "Unit"))))))))
-(DFunDef false "noteArgumentShape" ((PVar "env") (PVar "top") (PVar "prelude") (PVar "q") (PVar "e") (PVar "xt")) (EBlock (DoLet false false (PVar "lets") (EApp (EVar "envAlphaLets") (EVar "env"))) (DoExpr (EMatch (EApp (EVar "extensionBase") (EVar "e")) (arm (PCon "Some" (PVar "base")) () (EApp (EApp (EVar "markBinders") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "extendedBindersRef")) (EApp (EVar "authVars") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "alphaOf") (EVar "top")) (EApp (EVar "envVarType") (EVar "env"))) (EVar "prelude")) (EVar "lets")) (EVar "base")) (EApp (EVar "tconBuiltin") (ELit (LString "String"))))))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EIf (EVar "prelude") (ELit LUnit) (EBlock (DoLet false false (PVar "seen") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PVar "c")) (EApp (EApp (EApp (EVar "IdMap.insert") (EApp (EVar "authvarId") (EVar "c"))) (ELit LUnit)) (EVar "m")))) (EVar "Map.empty")) (EApp (EVar "authVars") (EVar "q")))) (DoExpr (EApp (EApp (EVar "markBinders") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "displayHiddenBindersRef")) (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "IdMap.has") (EApp (EVar "authvarId") (EVar "c"))) (EVar "seen"))))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "x")) (EApp (EVar "authVars") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "alphaOf") (EVar "top")) (EApp (EVar "envVarType") (EVar "env"))) (EVar "prelude")) (EVar "lets")) (EVar "x")) (EVar "xt"))))) (EApp (EVar "displayOperands") (EVar "e")))))))))))
+(DTypeSig true "argumentAuthority" (TyFun (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Mono")))) (TyFun (TyCon "TcEnv") (TyFun (TyCon "Param") (TyFun (TyApp (TyCon "Option") (TyCon "Expr")) (TyFun (TyCon "Mono") (TyCon "Authority")))))))
+(DFunDef false "argumentAuthority" ((PVar "fieldType") (PVar "env") (PVar "top") (PCon "Some" (PVar "e")) (PVar "xt")) (EBlock (DoLet false false (PVar "known") (EApp (EApp (EVar "alphaEnvOf") (EVar "fieldType")) (EVar "env"))) (DoLet false false (PVar "q") (EApp (EApp (EApp (EApp (EApp (EVar "alphaOf") (EVar "top")) (EVar "known")) (EApp (EVar "envAlphaLets") (EVar "env"))) (EVar "e")) (EVar "xt"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "noteArgumentShape") (EVar "env")) (EVar "top")) (EVar "known")) (EVar "q")) (EVar "e")) (EVar "xt"))) (DoExpr (EVar "q"))))
+(DFunDef false "argumentAuthority" (PWild (PVar "_env") (PVar "top") (PCon "None") (PVar "xt")) (EApp (EApp (EVar "typeAuthority") (EVar "top")) (EVar "xt")))
+(DTypeSig false "alphaEnvOf" (TyFun (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Mono")))) (TyFun (TyCon "TcEnv") (TyCon "AlphaEnv"))))
+(DFunDef false "alphaEnvOf" ((PVar "fieldType") (PVar "env")) (ERecordCreate "AlphaEnv" ((fa "aeVarType" (EApp (EVar "envVarType") (EVar "env"))) (fa "aeFieldType" (EVar "fieldType")) (fa "aeDisplayIsPrelude" (EApp (EVar "displayIsPrelude") (EVar "env"))) (fa "aeStringsOnly" (EVar "False")) (fa "aeOuter" (EVar "noOuterLets")))))
+(DTypeSig false "noteArgumentShape" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Param") (TyFun (TyCon "AlphaEnv") (TyFun (TyCon "Authority") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyCon "Unit"))))))))
+(DFunDef false "noteArgumentShape" ((PVar "env") (PVar "top") (PVar "known") (PVar "q") (PVar "e") (PVar "xt")) (EBlock (DoLet false false (PVar "lets") (EApp (EVar "envAlphaLets") (EVar "env"))) (DoExpr (EMatch (EApp (EVar "extensionBase") (EVar "e")) (arm (PCon "Some" (PVar "base")) () (EApp (EApp (EVar "markBinders") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "extendedBindersRef")) (EApp (EVar "authVars") (EApp (EApp (EApp (EApp (EApp (EVar "alphaOf") (EVar "top")) (EVar "known")) (EVar "lets")) (EVar "base")) (EApp (EVar "tconBuiltin") (ELit (LString "String"))))))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EIf (EFieldAccess (EVar "known") "aeDisplayIsPrelude") (ELit LUnit) (EBlock (DoLet false false (PVar "seen") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PVar "c")) (EApp (EApp (EApp (EVar "IdMap.insert") (EApp (EVar "authvarId") (EVar "c"))) (ELit LUnit)) (EVar "m")))) (EVar "Map.empty")) (EApp (EVar "authVars") (EVar "q")))) (DoExpr (EApp (EApp (EVar "markBinders") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "displayHiddenBindersRef")) (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "IdMap.has") (EApp (EVar "authvarId") (EVar "c"))) (EVar "seen"))))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "x")) (EApp (EVar "authVars") (EApp (EApp (EApp (EApp (EApp (EVar "alphaOf") (EVar "top")) (EVar "known")) (EVar "lets")) (EVar "x")) (EVar "xt"))))) (EApp (EVar "displayOperands") (EVar "e")))))))))))
 (DTypeSig false "extensionBase" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr"))))
 (DFunDef false "extensionBase" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "extensionBase") (EVar "e")))
 (DFunDef false "extensionBase" ((PAs "e" (PCon "EBinOp" (PVar "op") PWild PWild PWild))) (EIf (EBinOp "==" (EVar "op") (ELit (LString "++"))) (EApp (EVar "Some") (EApp (EVar "leftmostPart") (EVar "e"))) (EApp (EVar "$fallthrough") (ELit LUnit))))

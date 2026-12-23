@@ -1,4 +1,4 @@
-runIt : Speak a => a -> Asy b c -> <b> c
+runIt : Speak a => a -> Asy e b -> <e> b
 seeded : Asy <Stdout> Int
-speak : a -> Asy b c -> <b> c
+speak : a -> Asy e b -> <e> b
 wrote : Asy <Stdout> Int

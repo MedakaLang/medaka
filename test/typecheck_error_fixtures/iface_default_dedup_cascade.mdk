@@ -24,11 +24,11 @@
 -- The `Method 'm2'` line must NOT appear: nothing is wrong with m2's signature, and
 -- its type only mismatches because the poisoned field access made the body Bool.
 --
--- ⚠️ m2's own typo is silently unreported, and that is a DIFFERENT, pre-existing cost
--- (message-keyed dedup under-reports a second occurrence at another loc — see the
--- note at typecheck.mdk's `pushTypeErrorOnceAt`, and #480).  Fixing the dedup RELATION
--- is deliberately out of scope for issue 1146; this fixture pins that the dedup
--- decision no longer changes an inference VERDICT, not that dedup is right.
+-- The drivers of this golden check a program without spans, where the two typos are one
+-- text at no place and fold (`pushTypeErrorOncePerExpr` in types/tc_diag.mdk).
+-- `medaka check` has the spans and reports each.  This fixture pins that
+-- whether a diagnostic is folded does not change an inference VERDICT, not that the
+-- fold is right.
 --
 -- ON THE ORDINARY PATH the gate can never turn `rejected` into `accepted`: a dedup
 -- short-circuit fires only when an identical message is ALREADY in this module's

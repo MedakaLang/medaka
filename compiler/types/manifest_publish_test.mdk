@@ -6,7 +6,7 @@ import frontend.ast.{TyConOrigin(..)}
 import types.effect_domain.{Param(..)}
 import types.effect_rows.{EffRow(..), atomBuiltin}
 import types.repr.{Scheme(..), Mono(..)}
-import types.effect_authority.{Authority(..), Authvar(..)}
+import types.effect_authority.{Authority(..), Authvar(..), plainBinder}
 import types.manifest_publish.{
   InvocationOwner(..), ManifestEntryInput(..), publishManifests, freezeAtoms
 }
@@ -225,9 +225,10 @@ variableIds (FrozenProduct axes) = flatMap (a => variableIds (snd a)) axes
 variableIds (FrozenConst _) = []
 
 test "freeze follows aliases, retains joins and products, and shares local variable identity across the batch" =
-  let cell = Ref (AUnbound 80 0 (PPrefix None) True (Some "path"))
+  let cell = Ref (AUnbound 80 0 (PPrefix None) True (Some (plainBinder "path")))
   let alias = Ref (ALink 81 (PPrefix None) (AVar cell))
-  let other = Ref (AUnbound 99 0 (PPrefix None) False (Some "other"))
+  let other =
+    Ref (AUnbound 99 0 (PPrefix None) False (Some (plainBinder "other")))
   let row authority =
     EffRow [Atom (EffLabel "Net" OriginBuiltin) authority] None
   let inputs = [
@@ -272,7 +273,7 @@ test "freeze follows aliases, retains joins and products, and shares local varia
   ]
 
 test "a frozen publication and its verdict survive cell mutation and unrelated queries" =
-  let cell = Ref (AUnbound 42 0 (PPrefix None) True (Some "path"))
+  let cell = Ref (AUnbound 42 0 (PPrefix None) True (Some (plainBinder "path")))
   let row = EffRow [Atom (EffLabel "Net" OriginBuiltin) (AVar cell)] None
   match (publishManifests
     [("Net", PPrefix None)]

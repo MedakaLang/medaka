@@ -1,4 +1,4 @@
 main : <Stdout> Unit
 pureStash : UserSlot <>
 reader : Unit -> <FileRead "x/*"> Unit
-stash : (Unit -> <FileRead "x/*" | a> Unit) -> UserSlot a
+stash : (Unit -> <FileRead "x/*" | e> Unit) -> UserSlot e

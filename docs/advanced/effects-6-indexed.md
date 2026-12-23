@@ -35,9 +35,9 @@ working
 
 `(e : Effect)` says `e` is a row, not a type, and the `Later` constructor stores
 a function whose latent row is `e`. `delay` wraps a computation without running
-it: `check` prints `delay : (Unit -> <a> b) -> Job a b`, with no row on its own
+it: `check` prints `delay : (Unit -> <e> a) -> Job e a`, with no row on its own
 arrow, because constructing a `Job` performs nothing. `runJob` is where the row
-comes out: `runJob : Job a b -> <a> b`. Whatever was stored is charged when it is
+comes out: `runJob : Job e a -> <e> a`. Whatever was stored is charged when it is
 run, and only then.
 
 Leave the kind off and the compiler asks for it:

@@ -1,1 +1,1 @@
-h : a b -> <b> Int
+h : a e -> <e> Int

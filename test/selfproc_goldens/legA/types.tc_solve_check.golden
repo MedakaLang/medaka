@@ -57,6 +57,7 @@ inferredPredicateSlots : List (IfaceRef, Int, List Mono) -> List PredicateSlot
 judgeWrittenGoal : ModuleCtx -> WrittenContext -> UObligation -> Unit
 keepBoundResidualPred : ModuleCtx -> List Int -> (IfaceRef, List Mono) -> List (IfaceRef, List Int, List Mono)
 leadInferredPred : (IfaceRef, List Int, List Mono) -> List (IfaceRef, Int, List Mono)
+liveNumGoalOn : Int -> List UObligation -> Option (Mono, Option Loc)
 liveNumVarGo : Int -> List UObligation -> Option Mono
 localAbsParams : GraphCtx -> ScopeId -> Int -> List PredicateSlot -> List String
 localAbsSlots : ModuleCtx -> List Int -> Int -> Int -> List PredicateSlot
@@ -70,6 +71,7 @@ noteNumericObligationChecked : GraphCtx -> UObligation -> List Mono -> Unit
 numConstrainedIds : List UObligation -> List Int
 numDefaultOwnerAllows : Option Int -> Mono -> Bool
 numObligIds : UObligation -> List Int
+numOccurrence : UObligation -> Option Mono
 numUnimplementableHead : Mono -> Bool
 numericPredicateTraceOn : GraphCtx -> Unit -> Bool
 numlitCtxKind : ModuleCtx -> Option Loc -> Option JoinContext
@@ -105,6 +107,7 @@ rejectUndeterminedVectors : ModuleCtx -> Map String Unit -> Map String Unit -> L
 rejectUnsuppliedCalls : ModuleCtx -> Map String Unit -> List UObligation -> Unit
 rejectWithheldAmbiguity : ModuleCtx -> Map String Unit -> List Mono -> List UObligation -> Unit
 reportGivenAnswer : SiteCtx -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
+reportIfMany : ModuleCtx -> Map String Unit -> GoalWindow -> IfaceRef -> List Mono -> ScopeId -> Option Loc -> List (ImplRow, List (Int, Mono)) -> Unit
 reportMixedGoalAmbiguity : ModuleCtx -> Map String Unit -> GoalWindow -> IfaceRef -> List Mono -> ScopeId -> Option Loc -> Unit
 reportNeedsSpecificType : ModuleCtx -> WrittenContext -> IfaceRef -> List Mono -> Option Loc -> Unit
 reportNumOrNoImpl : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> Unit

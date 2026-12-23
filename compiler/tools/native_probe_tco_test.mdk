@@ -4,7 +4,7 @@
 -- forwarding through differing arities. Keep this list traversal smaller to
 -- bound the allocation cost of the probe itself.
 
-import test.{expectEqual}
+import test.{expectAll, expectEqual}
 
 depth : Int
 depth = 1000000
@@ -31,6 +31,33 @@ test "mutual tail calls survive deep recursion" = expectEqual 0 (ping depth)
 
 test "a tail call through a closure survives deep recursion" =
   expectEqual 0 (viaClosure depth)
+
+-- Tail calls out of a lambda whose parameters are patterns: one that decides
+-- without a match, and one that matches in its body.
+applyTo : (a -> Int) -> a -> Int
+applyTo g x = g x
+
+throughPair : Int -> Int -> Int
+throughPair n total =
+  applyTo
+    ((x, y) => if x == 0 then y else throughPair (x - 1) (y + 1))
+    (n, total)
+
+throughMatch : Option Int -> Int -> Int
+throughMatch start total =
+  applyTo
+    ((from, sum) => match from
+      Some 0 => sum
+      Some n => throughMatch (Some (n - 1)) (sum + 1)
+      None => sum)
+    (start, total)
+
+test "a tail call out of a lambda with pattern parameters survives deep recursion" =
+  let deep = 10 * depth
+  expectAll [
+    expectEqual deep (throughPair deep 0),
+    expectEqual deep (throughMatch (Some deep) 0),
+  ]
 
 test "Foldable length over a deep list survives deep recursion" =
   expectEqual depth (length (countDown depth))

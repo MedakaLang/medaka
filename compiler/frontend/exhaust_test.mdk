@@ -10,6 +10,7 @@ import frontend.ast.{
   Decl(..), Loc(..), TyConOrigin(..), Lit(..), Pat(..), TabKey
 }
 import frontend.exhaust.{
+  DeadAlt(..),
   Oracle,
   buildOracle,
   buildOracleOver,
@@ -23,6 +24,7 @@ import frontend.exhaust.{
   patHasRange,
   patUnreachable,
   renderWitness,
+  unreachableAlts,
   usefulWitness,
 }
 import frontend.parser.{parse, parseLocated}
@@ -551,6 +553,22 @@ test "an or-pattern arm is unreachable only when every alternative is covered" =
         None
         prec
         (desugarPat colourOracle (POr [con "Red", con "Blue"])),
+    )
+
+-- `Red | Green | Red` under a constructor: the third alternative adds nothing, unless
+-- the arm's guard can fail and try it.
+test "an alternative covered by one before it is dead only in an unguarded arm" =
+  let arm =
+    desugarPat colourOracle (full (POr [con "Red", con "Green", con "Red"]))
+  let top = desugarPat colourOracle (POr [con "Red", con "Green"])
+  let deadIn = unreachableAlts colourOracle None
+  expectEqual
+    ([DeadAlt True 3], [], [DeadAlt False 1], [DeadAlt False 1])
+    (
+      deadIn [] True arm,
+      deadIn [] False arm,
+      deadIn (orRows [con "Red"]) True top,
+      deadIn (orRows [con "Red"]) False top,
     )
 
 test "a range inside an alternative is seen by patHasRange" =

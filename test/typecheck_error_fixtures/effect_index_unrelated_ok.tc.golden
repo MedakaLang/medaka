@@ -2,10 +2,10 @@ alsoLoud : Box <Stdout> Unit
 firstOf : Pair a b -> a
 idString : String -> String
 loud : Box <Stdout> Unit
-mkBox : (Unit -> <a> b) -> Box a b
+mkBox : (Unit -> <e> a) -> Box e a
 pureBox : Unit -> Box <> Unit
-relay : Box a b -> Box a b
+relay : Box e a -> Box e a
 shout : Unit -> <Stdout> Unit
 swap : a b c -> a c b
-unbox : Box a b -> <a> b
-widen : Box <Stdout | a> Unit -> Box <Stdout | a> Unit
+unbox : Box e a -> <e> a
+widen : Box <Stdout | e> Unit -> Box <Stdout | e> Unit

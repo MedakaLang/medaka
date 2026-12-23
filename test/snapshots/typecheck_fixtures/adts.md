@@ -1,6 +1,7 @@
 # META
 source_lines=18
 stages=TYPES
+diagnostics=TYPES
 # SOURCE
 -- ADT constructors + pattern matching + recursion
 data Opt a = Non | Som a
@@ -23,8 +24,8 @@ mirror t = match t
 # TYPES
 wrap : a -> Opt a
 fromOpt : a -> Opt a -> a
-mapOpt : (a -> <b> c) -> Opt a -> <b> Opt c
+mapOpt : (a -> <e> b) -> Opt a -> <e> Opt b
 swap : Pair a b -> Pair b a
-applyPair : Pair (a -> <b> c) a -> <b> c
+applyPair : Pair (a -> <e> b) a -> <e> b
 single : a -> Tree a
 mirror : Tree a -> Tree a

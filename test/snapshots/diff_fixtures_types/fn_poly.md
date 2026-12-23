@@ -15,5 +15,5 @@ main =
 # TYPES_USER
 identity : a -> a
 konst : a -> b -> a
-flip : (a -> <b> c -> <d> e) -> c -> a -> <b | d> e
+flip : (a -> <e> b -> <e2> c) -> b -> a -> <e | e2> c
 main : <IO> Unit

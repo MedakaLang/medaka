@@ -190,15 +190,17 @@ test "each instantiation of a record takes its own fresh effect parameter" = wit
   "Logger"
   (m ri =>
     let expected = (
-      ["Logger <Stdout>", "Logger a"],
-      [Some "String -> <Stdout> Unit", Some "String -> <a> Unit"],
+      ["Logger <Stdout>", "Logger e"],
+      [Some "String -> <Stdout> Unit", Some "String -> <e> Unit"],
     )
     expectAll [
       expectEqual expected (handlerAfterOther instantiateRecordShared m ri),
       expectEqual
         expected
         (handlerAfterOther
-          (mc r => instantiateRecordUpdate mc "Logger" r ["handler"])
+          (mc r =>
+            let update = instantiateRecordUpdate mc "Logger" r ["handler"]
+            (update.ruFields, update.ruResult))
           m
           ri),
     ])
@@ -382,8 +384,8 @@ updateAuth binder assigned =
   let cell = Ref (AUnbound 5 0 PUnit False None)
   if binder == Existential then
     m.mcGraph.graphRun.ctorExistentialsRef := IdMap.insert 5 () IdMap.empty
-  let sr = instantiateRecordUpdate m "S" (authRecord cell) assigned
-  (codesOf m, isFresh (fst sr))
+  let update = instantiateRecordUpdate m "S" (authRecord cell) assigned
+  (codesOf m, isFresh update.ruFields)
 
 test "an update that assigns none of the fields an existential authority sits in keeps it opaque" =
   expectEqual ([], False) (updateAuth Existential [])

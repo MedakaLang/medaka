@@ -1,1 +1,1 @@
-TYPE ERROR: ambiguous instance for `Sub`: the type here does not determine which impl applies; add a type annotation
+TYPE ERROR: ambiguous instance for `Sub`: the type here does not determine whether `impl Sub Widget` or `impl Sub Gadget` applies; add a type annotation

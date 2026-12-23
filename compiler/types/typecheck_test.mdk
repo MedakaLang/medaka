@@ -3301,7 +3301,7 @@ branchingUndeterminedSource depth =
 
 ambiguousMkMessage : String
 ambiguousMkMessage =
-  "ambiguous instance for `Mk`: the type here does not determine which impl applies; add a type annotation"
+  "ambiguous instance for `Mk`: the type here does not determine whether `impl Mk Int` or `impl Mk Bool` applies; add a type annotation"
 
 scalingCheckAlloc : List String -> <IO> (Float, List String)
 scalingCheckAlloc body =
@@ -4737,7 +4737,7 @@ test "an arrow super goal is a selection at a generalizing binder" = expectEach
     (
       "scheme",
       expectEqual
-        "g : Conv (Box Int) (a -> <b> c) => (a -> <b> c) -> String"
+        "g : Conv (Box Int) (a -> <e> b) => (a -> <e> b) -> String"
         (superGoalScheme "g" (arrowSuperProgram [])),
     ),
     (
@@ -6782,7 +6782,7 @@ test "an ambiguous goal inside a larger type names that type and its open variab
     [
       (
         "T-AMBIGUOUS-INSTANCE",
-        "ambiguous instance for `Thing (Box a)`: nothing here fixes `a`, so the type does not determine which impl applies; add a type annotation",
+        "ambiguous instance for `Thing (Box a)`: nothing here fixes `a`, so the type does not determine whether `impl Thing (Box Int)` or `impl Thing (Box Bool)` applies; add a type annotation",
       ),
     ]
     (take 1 (checkDiags src))

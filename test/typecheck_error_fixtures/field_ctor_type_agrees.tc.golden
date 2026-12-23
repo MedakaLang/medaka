@@ -1,4 +1,4 @@
-callE : E a -> Int -> <a> Int
+callE : E e -> Int -> <e> Int
 getP : P String -> String
 getPU : P a -> a
 getX : T -> Int

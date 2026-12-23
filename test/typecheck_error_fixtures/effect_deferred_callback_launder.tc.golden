@@ -1,1 +1,1 @@
-TYPE ERROR: `act` runs the caller-chosen row <a> where only <> is allowed; declare it on the arrow that runs it, `-> <a> ...`
+TYPE ERROR: `act` runs the caller-chosen row <e> where only <> is allowed; declare it on the arrow that runs it, `-> <e> ...`

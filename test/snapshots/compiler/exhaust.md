@@ -1,5 +1,5 @@
 # META
-source_lines=1480
+source_lines=1525
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted exhaust stage — standalone
@@ -62,7 +62,7 @@ import frontend.ast.{
   lookupTab,
   guardMissName,
 }
-import list.{drop, findMap, last, replicate, take}
+import list.{drop, findMap, indexed, last, replicate, take, updateAt}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -652,7 +652,6 @@ usefulHead oracle _ pmat (PCon c _ args) restQ =
   useful oracle None (specializeCon c (listLen args) pmat) (args ++ restQ)
 usefulHead oracle _ pmat (PLit l) restQ =
   useful oracle None (specializeLit l pmat) restQ
-    || useful oracle None (defaultMatrix pmat) restQ
 usefulHead oracle col0 pmat (POr alts) restQ =
   anyList (a => useful oracle col0 pmat (a :: restQ)) alts
 usefulHead oracle col0 pmat _ restQ = usefulWild oracle col0 pmat restQ
@@ -765,6 +764,52 @@ patUnreachable : Oracle -> Option TabKey -> List (List Pat) -> Pat -> Bool
 patUnreachable _ _ _ (PVar _ _ _) = False
 patUnreachable oracle col0 precMatrix qpat =
   not (useful oracle col0 precMatrix [qpat])
+
+-- An alternative of an or-pattern no value reaches: its position, counted from 1, and
+-- whether the or-pattern stands inside a larger pattern.
+public export data DeadAlt = DeadAlt Bool Int deriving (Eq, Debug)
+
+-- The alternatives of the reachable arm [qpat] that the rows of [precMatrix], or (in
+-- an unguarded arm only) the alternatives before them in the same or-pattern, already
+-- cover.  A guarded arm re-tries later alternatives when the guard fails, so an
+-- earlier alternative never covers a later one there.
+export
+unreachableAlts : Oracle ->
+  Option TabKey ->
+  List (List Pat) ->
+  Bool ->
+  Pat ->
+  List DeadAlt
+unreachableAlts oracle col0 precMatrix unguarded qpat
+  | oracle.scanOr = flatMap deadAt (orSites qpat)
+  | otherwise = []
+  where
+    deadAt (OrSite nested place alts) =
+      map (DeadAlt nested) (deadFrom place 1 precMatrix alts)
+    deadFrom _ _ _ [] = []
+    deadFrom place k covered (a :: rest) =
+      let q = place a
+      let covered2 = if unguarded then [q] :: covered else covered
+      let later = deadFrom place (k + 1) covered2 rest
+      if patUnreachable oracle col0 covered q then k :: later else later
+
+-- One or-pattern of an arm: whether it stands inside a larger pattern, the arm's
+-- pattern with a given pattern in its place, and its alternatives.
+data OrSite = OrSite Bool (Pat -> Pat) (List Pat)
+
+orSites : Pat -> List OrSite
+orSites (POr alts) =
+  OrSite False identity alts :: flatMap (nestedSites identity) alts
+orSites (PCon c org args) =
+  flatMap
+    ((i, arg) => nestedSites (q => PCon c org (updateAt i q args)) arg)
+    (indexed args)
+orSites (PVar _ _ _ | PWild | PLit _ | PCons _ _ | PTuple _ | PList _ | PAs _ _ _ _ | PRng _ _ _ | PRec _ _ _ _ | PAnn _ _) =
+  []
+
+nestedSites : (Pat -> Pat) -> Pat -> List OrSite
+nestedSites outer p =
+  map ((OrSite _ place alts) => OrSite True (place >> outer) alts) (orSites p)
 
 -- Does the (RAW, pre-desugar) pattern contain a range anywhere?  `desugarPat`
 -- keeps a `PRng` as a head that matches no constructor and no literal, so for
@@ -1487,7 +1532,7 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "patHasOr" false) (mem "variantName" false) (mem "variantArity" false) (mem "fieldName" false) (mem "Lit" true) (mem "Loc" false) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "bareDecl" false) (mem "Ns" true) (mem "TyConOrigin" true) (mem "TabKey" true) (mem "tabKeyOf" false) (mem "tabKeyName" false) (mem "identityName" false) (mem "ifaceIdentity" false) (mem "lookupTab" false) (mem "guardMissName" false))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "last" false) (mem "replicate" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "indexed" false) (mem "last" false) (mem "replicate" false) (mem "take" false) (mem "updateAt" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromPairs" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "listLen" false) (mem "reverseL" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitOnChar" false))))
 (DTypeSig true "tupleCtorName" (TyFun (TyCon "Int") (TyCon "String")))
@@ -1668,7 +1713,7 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DFunDef false "expandOrRows" ((PCons (PVar "row") (PVar "rows"))) (EBinOp "::" (EVar "row") (EApp (EVar "expandOrRows") (EVar "rows"))))
 (DTypeSig false "usefulHead" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Bool")))))))
 (DFunDef false "usefulHead" ((PVar "oracle") PWild (PVar "pmat") (PCon "PCon" (PVar "c") PWild (PVar "args")) (PVar "restQ")) (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "None")) (EApp (EApp (EApp (EVar "specializeCon") (EVar "c")) (EApp (EVar "listLen") (EVar "args"))) (EVar "pmat"))) (EBinOp "++" (EVar "args") (EVar "restQ"))))
-(DFunDef false "usefulHead" ((PVar "oracle") PWild (PVar "pmat") (PCon "PLit" (PVar "l")) (PVar "restQ")) (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "None")) (EApp (EApp (EVar "specializeLit") (EVar "l")) (EVar "pmat"))) (EVar "restQ")) (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "None")) (EApp (EVar "defaultMatrix") (EVar "pmat"))) (EVar "restQ"))))
+(DFunDef false "usefulHead" ((PVar "oracle") PWild (PVar "pmat") (PCon "PLit" (PVar "l")) (PVar "restQ")) (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "None")) (EApp (EApp (EVar "specializeLit") (EVar "l")) (EVar "pmat"))) (EVar "restQ")))
 (DFunDef false "usefulHead" ((PVar "oracle") (PVar "col0") (PVar "pmat") (PCon "POr" (PVar "alts")) (PVar "restQ")) (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "col0")) (EVar "pmat")) (EBinOp "::" (EVar "a") (EVar "restQ"))))) (EVar "alts")))
 (DFunDef false "usefulHead" ((PVar "oracle") (PVar "col0") (PVar "pmat") PWild (PVar "restQ")) (EApp (EApp (EApp (EApp (EVar "usefulWild") (EVar "oracle")) (EVar "col0")) (EVar "pmat")) (EVar "restQ")))
 (DTypeSig false "usefulWild" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Bool"))))))
@@ -1699,6 +1744,18 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DTypeSig true "patUnreachable" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyCon "Pat") (TyCon "Bool"))))))
 (DFunDef false "patUnreachable" (PWild PWild PWild (PCon "PVar" PWild PWild PWild)) (EVar "False"))
 (DFunDef false "patUnreachable" ((PVar "oracle") (PVar "col0") (PVar "precMatrix") (PVar "qpat")) (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "col0")) (EVar "precMatrix")) (EListLit (EVar "qpat")))))
+(DData Public "DeadAlt" () ((variant "DeadAlt" (ConPos (TyCon "Bool") (TyCon "Int")))) ())
+(DImpl true "Eq" ((TyCon "DeadAlt")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "DeadAlt" (PVar "$der$a0") (PVar "$der$a1")) (PCon "DeadAlt" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
+(DImpl true "Debug" ((TyCon "DeadAlt")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "DeadAlt" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "DeadAlt ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
+(DTypeSig true "unreachableAlts" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyCon "Bool") (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "DeadAlt"))))))))
+(DFunDef false "unreachableAlts" ((PVar "oracle") (PVar "col0") (PVar "precMatrix") (PVar "unguarded") (PVar "qpat")) (ELetGroup ((lgb "deadAt" (clause ((PCon "OrSite" (PVar "nested") (PVar "place") (PVar "alts"))) (EApp (EApp (EVar "map") (EApp (EVar "DeadAlt") (EVar "nested"))) (EApp (EApp (EApp (EApp (EVar "deadFrom") (EVar "place")) (ELit (LInt 1))) (EVar "precMatrix")) (EVar "alts"))))) (lgb "deadFrom" (clause (PWild PWild PWild (PList)) (EListLit)) (clause ((PVar "place") (PVar "k") (PVar "covered") (PCons (PVar "a") (PVar "rest"))) (EBlock (DoLet false false (PVar "q") (EApp (EVar "place") (EVar "a"))) (DoLet false false (PVar "covered2") (EIf (EVar "unguarded") (EBinOp "::" (EListLit (EVar "q")) (EVar "covered")) (EVar "covered"))) (DoLet false false (PVar "later") (EApp (EApp (EApp (EApp (EVar "deadFrom") (EVar "place")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "covered2")) (EVar "rest"))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EVar "patUnreachable") (EVar "oracle")) (EVar "col0")) (EVar "covered")) (EVar "q")) (EBinOp "::" (EVar "k") (EVar "later")) (EVar "later"))))))) (EIf (EFieldAccess (EVar "oracle") "scanOr") (EApp (EApp (EVar "flatMap") (EVar "deadAt")) (EApp (EVar "orSites") (EVar "qpat"))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DData Private "OrSite" () ((variant "OrSite" (ConPos (TyCon "Bool") (TyFun (TyCon "Pat") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "Pat"))))) ())
+(DTypeSig false "orSites" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "OrSite"))))
+(DFunDef false "orSites" ((PCon "POr" (PVar "alts"))) (EBinOp "::" (EApp (EApp (EApp (EVar "OrSite") (EVar "False")) (EVar "identity")) (EVar "alts")) (EApp (EApp (EVar "flatMap") (EApp (EVar "nestedSites") (EVar "identity"))) (EVar "alts"))))
+(DFunDef false "orSites" ((PCon "PCon" (PVar "c") (PVar "org") (PVar "args"))) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "i") (PVar "arg"))) (EApp (EApp (EVar "nestedSites") (ELam ((PVar "q")) (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "org")) (EApp (EApp (EApp (EVar "updateAt") (EVar "i")) (EVar "q")) (EVar "args"))))) (EVar "arg")))) (EApp (EVar "indexed") (EVar "args"))))
+(DFunDef false "orSites" ((POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PCons" PWild PWild) (PCon "PTuple" PWild) (PCon "PList" PWild) (PCon "PAs" PWild PWild PWild PWild) (PCon "PRng" PWild PWild PWild) (PCon "PRec" PWild PWild PWild PWild) (PCon "PAnn" PWild PWild))) (EListLit))
+(DTypeSig false "nestedSites" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "OrSite")))))
+(DFunDef false "nestedSites" ((PVar "outer") (PVar "p")) (EApp (EApp (EVar "map") (ELam ((PCon "OrSite" PWild (PVar "place") (PVar "alts"))) (EApp (EApp (EApp (EVar "OrSite") (EVar "True")) (EBinOp ">>" (EVar "place") (EVar "outer"))) (EVar "alts")))) (EApp (EVar "orSites") (EVar "p"))))
 (DTypeSig true "patHasRange" (TyFun (TyCon "Pat") (TyCon "Bool")))
 (DFunDef false "patHasRange" ((PCon "PRng" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "patHasRange" ((PCon "PCon" PWild PWild (PVar "args"))) (EApp (EApp (EVar "anyList") (EVar "patHasRange")) (EVar "args")))
@@ -1985,7 +2042,7 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "patHasOr" false) (mem "variantName" false) (mem "variantArity" false) (mem "fieldName" false) (mem "Lit" true) (mem "Loc" false) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "bareDecl" false) (mem "Ns" true) (mem "TyConOrigin" true) (mem "TabKey" true) (mem "tabKeyOf" false) (mem "tabKeyName" false) (mem "identityName" false) (mem "ifaceIdentity" false) (mem "lookupTab" false) (mem "guardMissName" false))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "last" false) (mem "replicate" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "indexed" false) (mem "last" false) (mem "replicate" false) (mem "take" false) (mem "updateAt" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromPairs" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "listLen" false) (mem "reverseL" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitOnChar" false))))
 (DTypeSig true "tupleCtorName" (TyFun (TyCon "Int") (TyCon "String")))
@@ -2166,7 +2223,7 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DFunDef false "expandOrRows" ((PCons (PVar "row") (PVar "rows"))) (EBinOp "::" (EVar "row") (EApp (EVar "expandOrRows") (EVar "rows"))))
 (DTypeSig false "usefulHead" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Bool")))))))
 (DFunDef false "usefulHead" ((PVar "oracle") PWild (PVar "pmat") (PCon "PCon" (PVar "c") PWild (PVar "args")) (PVar "restQ")) (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "None")) (EApp (EApp (EApp (EVar "specializeCon") (EVar "c")) (EApp (EVar "listLen") (EVar "args"))) (EVar "pmat"))) (EBinOp "++" (EVar "args") (EVar "restQ"))))
-(DFunDef false "usefulHead" ((PVar "oracle") PWild (PVar "pmat") (PCon "PLit" (PVar "l")) (PVar "restQ")) (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "None")) (EApp (EApp (EVar "specializeLit") (EVar "l")) (EVar "pmat"))) (EVar "restQ")) (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "None")) (EApp (EVar "defaultMatrix") (EVar "pmat"))) (EVar "restQ"))))
+(DFunDef false "usefulHead" ((PVar "oracle") PWild (PVar "pmat") (PCon "PLit" (PVar "l")) (PVar "restQ")) (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "None")) (EApp (EApp (EVar "specializeLit") (EVar "l")) (EVar "pmat"))) (EVar "restQ")))
 (DFunDef false "usefulHead" ((PVar "oracle") (PVar "col0") (PVar "pmat") (PCon "POr" (PVar "alts")) (PVar "restQ")) (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "col0")) (EVar "pmat")) (EBinOp "::" (EVar "a") (EVar "restQ"))))) (EVar "alts")))
 (DFunDef false "usefulHead" ((PVar "oracle") (PVar "col0") (PVar "pmat") PWild (PVar "restQ")) (EApp (EApp (EApp (EApp (EVar "usefulWild") (EVar "oracle")) (EVar "col0")) (EVar "pmat")) (EVar "restQ")))
 (DTypeSig false "usefulWild" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Bool"))))))
@@ -2197,6 +2254,18 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DTypeSig true "patUnreachable" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyCon "Pat") (TyCon "Bool"))))))
 (DFunDef false "patUnreachable" (PWild PWild PWild (PCon "PVar" PWild PWild PWild)) (EVar "False"))
 (DFunDef false "patUnreachable" ((PVar "oracle") (PVar "col0") (PVar "precMatrix") (PVar "qpat")) (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "useful") (EVar "oracle")) (EVar "col0")) (EVar "precMatrix")) (EListLit (EVar "qpat")))))
+(DData Public "DeadAlt" () ((variant "DeadAlt" (ConPos (TyCon "Bool") (TyCon "Int")))) ())
+(DImpl true "Eq" ((TyCon "DeadAlt")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "DeadAlt" (PVar "$der$a0") (PVar "$der$a1")) (PCon "DeadAlt" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
+(DImpl true "Debug" ((TyCon "DeadAlt")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "DeadAlt" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "DeadAlt ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
+(DTypeSig true "unreachableAlts" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Pat"))) (TyFun (TyCon "Bool") (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "DeadAlt"))))))))
+(DFunDef false "unreachableAlts" ((PVar "oracle") (PVar "col0") (PVar "precMatrix") (PVar "unguarded") (PVar "qpat")) (ELetGroup ((lgb "deadAt" (clause ((PCon "OrSite" (PVar "nested") (PVar "place") (PVar "alts"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "DeadAlt") (EVar "nested"))) (EApp (EApp (EApp (EApp (EVar "deadFrom") (EVar "place")) (ELit (LInt 1))) (EVar "precMatrix")) (EVar "alts"))))) (lgb "deadFrom" (clause (PWild PWild PWild (PList)) (EListLit)) (clause ((PVar "place") (PVar "k") (PVar "covered") (PCons (PVar "a") (PVar "rest"))) (EBlock (DoLet false false (PVar "q") (EApp (EVar "place") (EVar "a"))) (DoLet false false (PVar "covered2") (EIf (EVar "unguarded") (EBinOp "::" (EListLit (EVar "q")) (EVar "covered")) (EVar "covered"))) (DoLet false false (PVar "later") (EApp (EApp (EApp (EApp (EVar "deadFrom") (EVar "place")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "covered2")) (EVar "rest"))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EVar "patUnreachable") (EVar "oracle")) (EVar "col0")) (EVar "covered")) (EVar "q")) (EBinOp "::" (EVar "k") (EVar "later")) (EVar "later"))))))) (EIf (EFieldAccess (EVar "oracle") "scanOr") (EApp (EApp (EDictApp "flatMap") (EVar "deadAt")) (EApp (EVar "orSites") (EVar "qpat"))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DData Private "OrSite" () ((variant "OrSite" (ConPos (TyCon "Bool") (TyFun (TyCon "Pat") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "Pat"))))) ())
+(DTypeSig false "orSites" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "OrSite"))))
+(DFunDef false "orSites" ((PCon "POr" (PVar "alts"))) (EBinOp "::" (EApp (EApp (EApp (EVar "OrSite") (EVar "False")) (EVar "identity")) (EVar "alts")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "nestedSites") (EVar "identity"))) (EVar "alts"))))
+(DFunDef false "orSites" ((PCon "PCon" (PVar "c") (PVar "org") (PVar "args"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "i") (PVar "arg"))) (EApp (EApp (EVar "nestedSites") (ELam ((PVar "q")) (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "org")) (EApp (EApp (EApp (EVar "updateAt") (EVar "i")) (EVar "q")) (EVar "args"))))) (EVar "arg")))) (EApp (EVar "indexed") (EVar "args"))))
+(DFunDef false "orSites" ((POr (PCon "PVar" PWild PWild PWild) (PCon "PWild") (PCon "PLit" PWild) (PCon "PCons" PWild PWild) (PCon "PTuple" PWild) (PCon "PList" PWild) (PCon "PAs" PWild PWild PWild PWild) (PCon "PRng" PWild PWild PWild) (PCon "PRec" PWild PWild PWild PWild) (PCon "PAnn" PWild PWild))) (EListLit))
+(DTypeSig false "nestedSites" (TyFun (TyFun (TyCon "Pat") (TyCon "Pat")) (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "OrSite")))))
+(DFunDef false "nestedSites" ((PVar "outer") (PVar "p")) (EApp (EApp (EMethodRef "map") (ELam ((PCon "OrSite" PWild (PVar "place") (PVar "alts"))) (EApp (EApp (EApp (EVar "OrSite") (EVar "True")) (EBinOp ">>" (EVar "place") (EVar "outer"))) (EVar "alts")))) (EApp (EVar "orSites") (EVar "p"))))
 (DTypeSig true "patHasRange" (TyFun (TyCon "Pat") (TyCon "Bool")))
 (DFunDef false "patHasRange" ((PCon "PRng" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "patHasRange" ((PCon "PCon" PWild PWild (PVar "args"))) (EApp (EApp (EVar "anyList") (EVar "patHasRange")) (EVar "args")))

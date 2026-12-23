@@ -1,5 +1,5 @@
 # META
-source_lines=635
+source_lines=637
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_scope.mdk — the per-file scope model of the lint rules: every
@@ -155,6 +155,11 @@ bindersNamed fs name = filter (b => b.binderName == name) fs.fsBinders
 lineWithin : Int -> Int -> Loc -> Bool
 lineWithin lo hi (Loc _ l _ _ _) = lo <= l && l <= hi
 
+-- Whether a binder is one of an expression's or a clause's own, not of the file.
+export
+isLocalBinder : Binder -> Bool
+isLocalBinder binder = localKind binder.binderKind
+
 localKind : BinderKind -> Bool
 localKind BImport = False
 localKind BTopLevel = False
@@ -177,10 +182,7 @@ export
 unusedBinders : FileScopes -> List Binder
 unusedBinders fs =
   filter
-    (b =>
-      localKind b.binderKind
-        && not (isDiscard b.binderName)
-        && useCount fs b == 0)
+    (b => isLocalBinder b && not (isDiscard b.binderName) && useCount fs b == 0)
     fs.fsBinders
 
 isDiscard : String -> Bool
@@ -666,6 +668,8 @@ walkAssign w scope loc x e =
 (DFunDef false "bindersNamed" ((PVar "fs") (PVar "name")) (EApp (EApp (EVar "filter") (ELam ((PVar "b")) (EBinOp "==" (EFieldAccess (EVar "b") "binderName") (EVar "name")))) (EFieldAccess (EVar "fs") "fsBinders")))
 (DTypeSig false "lineWithin" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Loc") (TyCon "Bool")))))
 (DFunDef false "lineWithin" ((PVar "lo") (PVar "hi") (PCon "Loc" PWild (PVar "l") PWild PWild PWild)) (EBinOp "&&" (EBinOp "<=" (EVar "lo") (EVar "l")) (EBinOp "<=" (EVar "l") (EVar "hi"))))
+(DTypeSig true "isLocalBinder" (TyFun (TyCon "Binder") (TyCon "Bool")))
+(DFunDef false "isLocalBinder" ((PVar "binder")) (EApp (EVar "localKind") (EFieldAccess (EVar "binder") "binderKind")))
 (DTypeSig false "localKind" (TyFun (TyCon "BinderKind") (TyCon "Bool")))
 (DFunDef false "localKind" ((PCon "BImport")) (EVar "False"))
 (DFunDef false "localKind" ((PCon "BTopLevel")) (EVar "False"))
@@ -679,7 +683,7 @@ walkAssign w scope loc x e =
 (DTypeSig false "useCount" (TyFun (TyCon "FileScopes") (TyFun (TyCon "Binder") (TyCon "Int"))))
 (DFunDef false "useCount" ((PVar "fs") (PVar "b")) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "arrayGet") (EFieldAccess (EVar "b") "binderId")) (EFieldAccess (EVar "fs") "fsCounts"))))
 (DTypeSig true "unusedBinders" (TyFun (TyCon "FileScopes") (TyApp (TyCon "List") (TyCon "Binder"))))
-(DFunDef false "unusedBinders" ((PVar "fs")) (EApp (EApp (EVar "filter") (ELam ((PVar "b")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "localKind") (EFieldAccess (EVar "b") "binderKind")) (EApp (EVar "not") (EApp (EVar "isDiscard") (EFieldAccess (EVar "b") "binderName")))) (EBinOp "==" (EApp (EApp (EVar "useCount") (EVar "fs")) (EVar "b")) (ELit (LInt 0)))))) (EFieldAccess (EVar "fs") "fsBinders")))
+(DFunDef false "unusedBinders" ((PVar "fs")) (EApp (EApp (EVar "filter") (ELam ((PVar "b")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isLocalBinder") (EVar "b")) (EApp (EVar "not") (EApp (EVar "isDiscard") (EFieldAccess (EVar "b") "binderName")))) (EBinOp "==" (EApp (EApp (EVar "useCount") (EVar "fs")) (EVar "b")) (ELit (LInt 0)))))) (EFieldAccess (EVar "fs") "fsBinders")))
 (DTypeSig false "isDiscard" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isDiscard" ((PVar "name")) (EApp (EApp (EVar "startsWith") (ELit (LString "_"))) (EVar "name")))
 (DTypeSig true "importUses" (TyFun (TyCon "FileScopes") (TyApp (TyCon "List") (TyTuple (TyCon "Binder") (TyCon "Int")))))
@@ -920,6 +924,8 @@ walkAssign w scope loc x e =
 (DFunDef false "bindersNamed" ((PVar "fs") (PVar "name")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "b")) (EBinOp "==" (EFieldAccess (EVar "b") "binderName") (EVar "name")))) (EFieldAccess (EVar "fs") "fsBinders")))
 (DTypeSig false "lineWithin" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Loc") (TyCon "Bool")))))
 (DFunDef false "lineWithin" ((PVar "lo") (PVar "hi") (PCon "Loc" PWild (PVar "l") PWild PWild PWild)) (EBinOp "&&" (EBinOp "<=" (EVar "lo") (EVar "l")) (EBinOp "<=" (EVar "l") (EVar "hi"))))
+(DTypeSig true "isLocalBinder" (TyFun (TyCon "Binder") (TyCon "Bool")))
+(DFunDef false "isLocalBinder" ((PVar "binder")) (EApp (EVar "localKind") (EFieldAccess (EVar "binder") "binderKind")))
 (DTypeSig false "localKind" (TyFun (TyCon "BinderKind") (TyCon "Bool")))
 (DFunDef false "localKind" ((PCon "BImport")) (EVar "False"))
 (DFunDef false "localKind" ((PCon "BTopLevel")) (EVar "False"))
@@ -933,7 +939,7 @@ walkAssign w scope loc x e =
 (DTypeSig false "useCount" (TyFun (TyCon "FileScopes") (TyFun (TyCon "Binder") (TyCon "Int"))))
 (DFunDef false "useCount" ((PVar "fs") (PVar "b")) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "arrayGet") (EFieldAccess (EVar "b") "binderId")) (EFieldAccess (EVar "fs") "fsCounts"))))
 (DTypeSig true "unusedBinders" (TyFun (TyCon "FileScopes") (TyApp (TyCon "List") (TyCon "Binder"))))
-(DFunDef false "unusedBinders" ((PVar "fs")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "b")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "localKind") (EFieldAccess (EVar "b") "binderKind")) (EApp (EVar "not") (EApp (EVar "isDiscard") (EFieldAccess (EVar "b") "binderName")))) (EBinOp "==" (EApp (EApp (EVar "useCount") (EVar "fs")) (EVar "b")) (ELit (LInt 0)))))) (EFieldAccess (EVar "fs") "fsBinders")))
+(DFunDef false "unusedBinders" ((PVar "fs")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "b")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isLocalBinder") (EVar "b")) (EApp (EVar "not") (EApp (EVar "isDiscard") (EFieldAccess (EVar "b") "binderName")))) (EBinOp "==" (EApp (EApp (EVar "useCount") (EVar "fs")) (EVar "b")) (ELit (LInt 0)))))) (EFieldAccess (EVar "fs") "fsBinders")))
 (DTypeSig false "isDiscard" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isDiscard" ((PVar "name")) (EApp (EApp (EVar "startsWith") (ELit (LString "_"))) (EVar "name")))
 (DTypeSig true "importUses" (TyFun (TyCon "FileScopes") (TyApp (TyCon "List") (TyTuple (TyCon "Binder") (TyCon "Int")))))

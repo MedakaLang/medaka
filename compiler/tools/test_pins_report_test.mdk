@@ -7,6 +7,7 @@ import tools.test_gate.{TestReportError}
 import tools.test_json.{cliGradedTestReportJson}
 import tools.test_report.{GradedReport(..)}
 import json.{Json, asInt, get}
+import json as J
 import tools.prop_runner.{PropFailureKind(..), PropResult(..), PropStatus(..)}
 import tools.test_pins.{
   PinIndex,
@@ -66,6 +67,9 @@ errorPin = Pin {
 pins : TargetPins
 pins = TargetPins { file = "main.mdk", index = pinned }
 
+noPins : TargetPins
+noPins = TargetPins { file = "main.mdk", index = omEmpty }
+
 pinned : PinIndex
 pinned =
   resultOr
@@ -81,6 +85,7 @@ propsOnly : List GradedProp -> Result TestReportError GradedReport
 propsOnly props = Ok GradedReport {
   doctests = [],
   props = props,
+  propLines = [("law", 7)],
   tests = [],
 }
 
@@ -139,6 +144,25 @@ test "a law false is held while an XPASS and engine error remain failures" =
           "knownRed"
           (cliGradedTestReportJson "main.mdk" [EngNative] (propsOnly held))),
     ),
+  ]
+
+test "a property's row states its line" =
+  let rowLine lines =
+    let row =
+      PropResult "native" "law" PropFailedResult (Some PropLawFalse) "n = 0" 1 8
+    let report = Ok GradedReport {
+      doctests = [],
+      props = gradeProps noPins [row],
+      propLines = lines,
+      tests = [],
+    }
+    let envelope = cliGradedTestReportJson "main.mdk" [EngNative] report
+    match J.atPath ["properties", "0", "line"] envelope
+      Ok line => asInt line
+      Err _ => None
+  expectEach [
+    ("its own", expectEqual (Some 7) (rowLine [("other", 3), ("law", 7)])),
+    ("none known", expectEqual None (rowLine [("other", 3)])),
   ]
 
 test "unit pins require their exact assertion message" =
