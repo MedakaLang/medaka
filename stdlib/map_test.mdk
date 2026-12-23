@@ -168,6 +168,40 @@ filterWalker seen m = filter (v => record seen v (v > 2)) m
 test "the two builders hold the same entries" =
   expectEqual (M.entries (ascending 13)) (M.entries (insertedOneByOne 13))
 
+-- `fromList` sorts an unsorted list in runs of eight pairs and merges the runs,
+-- so the lengths below cross one run, an odd run left over by a merge pass and
+-- several passes. Key `i * 7 % m` repeats once `i` passes `m`, and the value is
+-- the pair's position, so a wrong winner among equal keys shows in the entries.
+scrambled : Int -> Int -> List (Int, Int)
+scrambled m n = map (i => (i * 7 % m, i)) [1..=n]
+
+insertedInOrder : List (Int, Int) -> M.Map Int Int
+insertedInOrder xs =
+  fold (m (k, v) => M.insert k v m) (M.fromList ([] : List (Int, Int))) xs
+
+builtLikeInserts : Int -> Int -> Expectation
+builtLikeInserts m n =
+  let built = M.fromList (scrambled m n)
+  expectAll [
+    expectEqual (M.entries (insertedInOrder (scrambled m n))) (M.entries built),
+    expectTrue (M.wellFormed built),
+  ]
+
+test "fromList of an unsorted list holds what inserting each pair in order holds, for 2 to 70 pairs" =
+  expectAll (map (builtLikeInserts 1000) [2..=70])
+
+test "fromList keeps the last value of a repeated key, for 2 to 70 pairs on 5 keys" =
+  expectAll (map (builtLikeInserts 5) [2..=70])
+
+test "fromList of 100000 unsorted pairs on 30000 keys" =
+  builtLikeInserts 30000 100000
+
+prop "fromList holds what inserting each pair in order holds" (xs : List (Int, Int)) =
+  let narrow = map ((k, v) => (k % 16, v)) xs
+  M.entries (M.fromList narrow) == M.entries (insertedInOrder narrow)
+    && M.entries (M.fromList xs) == M.entries (insertedInOrder xs)
+    && M.wellFormed (M.fromList narrow)
+
 test "mapWithKey calls the function once per entry in ascending key order" =
   onceEach mapWithKeyWalker [(1, 11), (2, 22), (3, 33), (4, 44), (5, 55)]
 

@@ -52,7 +52,7 @@ declEnvReachGo : Map String (List String) -> List DeclEnvModule -> Map String (M
 declEnvReachIndex : List DeclEnvModule -> Map String (Map String Unit)
 declEnvReachSeed : String -> Map String Unit
 declEnvRowAtomEntries : GraphCtx -> List Decl -> List (TabKey, List (List Atom))
-declEnvRowAtomsChain : GraphCtx -> List DeclEnvModule -> (List (TabKey, List (List Atom)), Map String (List (TabKey, List (List Atom)))) -> (List (TabKey, List (List Atom)), Map String (List (TabKey, List (List Atom))))
+declEnvRowAtomsChain : GraphCtx -> List DeclEnvModule -> (Map String (List (TabKey, List (List Atom))), Map String (Map String (List (TabKey, List (List Atom))))) -> (Map String (List (TabKey, List (List Atom))), Map String (Map String (List (TabKey, List (List Atom)))))
 declEnvRowAtomsEntries : GraphCtx -> Int -> DeclEnvModule -> List (TabKey, List (List Atom))
 declEnvRowKindEntries : GraphCtx -> Int -> DeclEnvModule -> List (TabKey, List Kind) -> List (TabKey, List Kind)
 declEnvRowsFrom : GraphCtx -> Int -> List (String, List Decl) -> List DeclEnvModule

@@ -1,0 +1,6 @@
+# emitter on the CLI graph (MEDAKA_CORE_LINT=0 MEDAKA_EMITTER_MODE=1 ./medaka stdlib/runtime.mdk stdlib/core.mdk compiler/driver/medaka_cli.mdk compiler stdlib), one run each, a build running beside it
+# wall_rss = wall seconds, peak RSS in KB
+emit base markers=1 rc=0 ins_G=159.20 cycles_G=188.69 cpu_s=65.2 wall_rss=65.55 3634132 out=b6ce6187c636
+emit base markers=default rc=0 ins_G=163.86 cycles_G=207.12 cpu_s=72.6 wall_rss=57.18 3626724 out=b6ce6187c636
+emit stack-only markers=1 rc=0 ins_G=149.66 cycles_G=176.48 cpu_s=61.6 wall_rss=62.16 3854724 out=b6ce6187c636
+emit stack-only markers=default rc=0 ins_G=153.86 cycles_G=196.23 cpu_s=69.5 wall_rss=52.44 3638620 out=b6ce6187c636

@@ -127,6 +127,7 @@ import frontend.visibility.{
 import support.ordmap.{
   omEmpty,
   omFromNames,
+  omFromPairs,
   omHasKey,
   omInsert,
   omKeys,
@@ -505,7 +506,7 @@ emptyDeclEnvAcc = DeclEnvAcc {
   daIfaces = emptyClassEnv,
   daMethods = emptyMethodEnv,
   daSeeds = emptyDeclEnvSeedAcc,
-  daPolarity = ([], omInsert "" [] omEmpty),
+  daPolarity = (([], omEmpty), omInsert "" ([], omEmpty) omEmpty),
   daOwnerModules = omEmpty,
 }
 
@@ -1588,8 +1589,8 @@ extendVar env n s =
 
 export
 extendVars : TcEnv -> List (String, Scheme) -> TcEnv
-extendVars env [] = env
-extendVars env ((n, s) :: rest) = extendVars (extendVar env n s) rest
+extendVars env vars =
+  extendBindings env (map ((n, s) => (n, ordinaryEnvBinding s)) vars)
 
 export
 extendMethodRow : TcEnv -> String -> MethodSchemeRow -> TcEnv
@@ -1610,8 +1611,9 @@ extendMethodRows env (row :: rest) =
 export
 extendBindings : TcEnv -> List (String, EnvBinding) -> TcEnv
 extendBindings env [] = env
-extendBindings env ((n, binding) :: rest) =
-  extendBindings { env | teVars = omInsert n binding env.teVars } rest
+extendBindings env bindings = { env |
+  teVars = omFromPairs bindings env.teVars,
+}
 
 -- A selected standalone is a term binding, even when a method is also visible
 -- under its spelling. Keep both descriptors in the lexical environment. A local
@@ -3442,8 +3444,7 @@ envFor mctx = withCtors mctx builtinCtors
 -- `keepGroupNames`'s `filterList` is unchanged, only its membership test is faster.
 export
 namesToSet : List String -> OrdMap Unit -> OrdMap Unit
-namesToSet [] m = m
-namesToSet (n :: rest) m = namesToSet rest (omInsert n () m)
+namesToSet names m = omFromNames names m
 
 -- does ANY impl of [iface] head at [hk], or head at nothing at all?  The existence twin
 -- of `ieCandidatesForIface`, and it reads the same two buckets in the same order for the

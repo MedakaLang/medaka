@@ -1,5 +1,5 @@
 # META
-source_lines=658
+source_lines=674
 stages=DESUGAR,MARK
 # SOURCE
 -- Shared internal helpers for the self-hosted compiler stages.  compiler
@@ -10,11 +10,11 @@ stages=DESUGAR,MARK
 -- Companion themed modules: support/char.mdk (ASCII char predicates),
 -- support/path.mdk (filesystem path string ops), support/ordmap.mdk (OrdMap).
 
-import support.ordmap.{OrdMap, omLookup, omInsert, omEmpty}
 import support.opcount.{opBump}
 import support.path.{dirOf}
 import list.{reverse, zip}
 import hash_map.{HashMap, insertInPlace}
+import hash_set as Seen
 import string.{join, split, startsWith as stdStartsWith}
 
 -- `opBump` counts one scan step for the perf gate's OP-COUNT arm (#884); it is a
@@ -165,27 +165,18 @@ joinDot xs = joinWith "." xs
 -- clones through.  Keep it monomorphic (no prelude Foldable delegation) — `dedup`
 -- runs on HOT paths.
 --
--- ⚠️⚠️ ROUTING A CLONE THROUGH THIS IS A DEBT WIN, NOT AUTOMATICALLY A PERF WIN.
--- The naive `List`-scan clones are O(n²) in COMPARISONS but only O(n) in
--- ALLOCATION — a `contains` scan allocates NOTHING.  This allocates a tree node
--- per distinct element, plus whatever the key projection builds.  Measured
--- (#242, per call, vs the scan it replaced): ~9x more bytes at n=3, ~15x at
--- n=400, with NO crossover in that range.  `check` is the GC-BOUND stage
--- (compiler/AGENTS.md), so that is the metric that matters there.
---   * key is `identity` / `fst` — nothing new is allocated for the key: fine.
---   * key must be BUILT (`lenKey …`, `intToString …`) — you are adding
---     allocation to buy comparisons.  MEASURE THE AGGREGATE before calling it an
---     improvement; the four such sites in #242 cost <0.5% of total `check`
---     allocation, which is why they were kept, but they are not "faster".
--- ⚠️ Neither CI perf arm can see this: the alloc arm grades a growth RATIO (a
--- constant factor at fixed n never moves it) and the op arm counts `contains`
--- steps via opBump, which this makes go DOWN.  Green gates are not evidence.
+-- `check` is the GC-bound stage (compiler/AGENTS.md), so what a call allocates
+-- matters more than what it compares.  A list of up to `dedupScanLimit` elements
+-- is deduplicated by scanning the keys already kept, which allocates one cons
+-- per kept element; a longer one uses a hash set, one bucket entry per kept
+-- element.  A key that must be BUILT (`lenKey …`, `intToString …`) is allocation
+-- the scan it replaced did not do: measure the aggregate before calling such a
+-- site an improvement.  Neither CI perf arm sees a constant factor: the alloc arm
+-- grades a growth ratio and the op arm counts `contains` steps.
 --
--- ⚠️ `key x` is bound ONCE (`let k`), not called in both the `omLookup` and the
--- `omInsert`.  Medaka is strict, so the two-call form evaluated the projection
--- TWICE for every KEPT element — free when the key is `identity`/`fst`, but a
--- doubled heap allocation for any key that BUILDS a string (`lenKey …`,
--- `intToString …`).  Every such projection is on a `check`-path caller.
+-- `key x` is bound once (`let k`): Medaka is strict, so naming it in both the
+-- membership test and the insert would build a built key twice for every kept
+-- element.
 --
 -- A list of fewer than two elements has nothing to dedup, so it is returned as it
 -- is and `key` is never called: most callers hold empty or singleton lists, and for
@@ -194,15 +185,40 @@ export
 dedupBy : (a -> String) -> List a -> List a
 dedupBy _ [] = []
 dedupBy _ (xs@[_]) = xs
-dedupBy key xs = dedupByGo key xs omEmpty
+dedupBy key xs
+  | longerThan dedupScanLimit xs = dedupHashed key xs (Seen.new ())
+  | otherwise = dedupScanned key xs []
 
-dedupByGo : (a -> String) -> List a -> OrdMap Unit -> List a
-dedupByGo _ [] _ = []
-dedupByGo key (x :: xs) seen =
+-- The longest list `dedupBy` deduplicates by scanning.
+dedupScanLimit : Int
+dedupScanLimit = 8
+
+longerThan : Int -> List a -> Bool
+longerThan _ [] = False
+longerThan n (_ :: rest) = n <= 0 || longerThan (n - 1) rest
+
+dedupScanned : (a -> String) -> List a -> List String -> List a
+dedupScanned _ [] _ = []
+dedupScanned key (x :: xs) seen =
   let k = key x
-  match omLookup k seen
-    Some _ => dedupByGo key xs seen
-    None => x :: dedupByGo key xs (omInsert k () seen)
+  -- Bound: `dedupBy` sends at most `dedupScanLimit` elements here, so `seen` holds at most that many keys.
+  -- lint-disable-next-line rule-list-as-set
+  if contains k seen then
+    dedupScanned key xs seen
+  else
+    x :: dedupScanned key xs (k :: seen)
+
+dedupHashed : (a -> String) -> List a -> Seen.HashSet String -> List a
+dedupHashed key xs0 seen = go xs0
+  where
+    go [] = []
+    go (x :: xs) =
+      let k = key x
+      if Seen.has k seen then
+        go xs
+      else
+        Seen.insertInPlace k seen
+        x :: go xs
 
 -- canonical for #242/#243: the String-identity specialization of `dedupBy`.
 -- Kept so existing `dedup` callers are unchanged.
@@ -662,11 +678,11 @@ envOr name dflt = match getEnv name
   None => dflt
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omLookup" false) (mem "omInsert" false) (mem "omEmpty" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "zip" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "insertInPlace" false))))
+(DUse false (UseAlias ("hash_set") "Seen"))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "startsWith" false "stdStartsWith"))))
 (DTypeSig true "contains" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "contains" (PWild (PList)) (EVar "False"))
@@ -709,10 +725,17 @@ envOr name dflt = match getEnv name
 (DTypeSig true "dedupBy" (TyFun (TyFun (TyVar "a") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "dedupBy" (PWild (PList)) (EListLit))
 (DFunDef false "dedupBy" (PWild (PAs "xs" (PList PWild))) (EVar "xs"))
-(DFunDef false "dedupBy" ((PVar "key") (PVar "xs")) (EApp (EApp (EApp (EVar "dedupByGo") (EVar "key")) (EVar "xs")) (EVar "omEmpty")))
-(DTypeSig false "dedupByGo" (TyFun (TyFun (TyVar "a") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyVar "a"))))))
-(DFunDef false "dedupByGo" (PWild (PList) PWild) (EListLit))
-(DFunDef false "dedupByGo" ((PVar "key") (PCons (PVar "x") (PVar "xs")) (PVar "seen")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "key") (EVar "x"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "seen")) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EVar "dedupByGo") (EVar "key")) (EVar "xs")) (EVar "seen"))) (arm (PCon "None") () (EBinOp "::" (EVar "x") (EApp (EApp (EApp (EVar "dedupByGo") (EVar "key")) (EVar "xs")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (ELit LUnit)) (EVar "seen")))))))))
+(DFunDef false "dedupBy" ((PVar "key") (PVar "xs")) (EIf (EApp (EApp (EVar "longerThan") (EVar "dedupScanLimit")) (EVar "xs")) (EApp (EApp (EApp (EVar "dedupHashed") (EVar "key")) (EVar "xs")) (EApp (EVar "Seen.new") (ELit LUnit))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "dedupScanned") (EVar "key")) (EVar "xs")) (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "dedupScanLimit" (TyCon "Int"))
+(DFunDef false "dedupScanLimit" () (ELit (LInt 8)))
+(DTypeSig false "longerThan" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool"))))
+(DFunDef false "longerThan" (PWild (PList)) (EVar "False"))
+(DFunDef false "longerThan" ((PVar "n") (PCons PWild (PVar "rest"))) (EBinOp "||" (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EApp (EVar "longerThan") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))))
+(DTypeSig false "dedupScanned" (TyFun (TyFun (TyVar "a") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyVar "a"))))))
+(DFunDef false "dedupScanned" (PWild (PList) PWild) (EListLit))
+(DFunDef false "dedupScanned" ((PVar "key") (PCons (PVar "x") (PVar "xs")) (PVar "seen")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "key") (EVar "x"))) (DoExpr (EIf (EApp (EApp (EVar "contains") (EVar "k")) (EVar "seen")) (EApp (EApp (EApp (EVar "dedupScanned") (EVar "key")) (EVar "xs")) (EVar "seen")) (EBinOp "::" (EVar "x") (EApp (EApp (EApp (EVar "dedupScanned") (EVar "key")) (EVar "xs")) (EBinOp "::" (EVar "k") (EVar "seen"))))))))
+(DTypeSig false "dedupHashed" (TyFun (TyFun (TyVar "a") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "Seen.HashSet") (TyCon "String")) (TyApp (TyCon "List") (TyVar "a"))))))
+(DFunDef false "dedupHashed" ((PVar "key") (PVar "xs0") (PVar "seen")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "x") (PVar "xs"))) (EBlock (DoLet false false (PVar "k") (EApp (EVar "key") (EVar "x"))) (DoExpr (EIf (EApp (EApp (EVar "Seen.has") (EVar "k")) (EVar "seen")) (EApp (EVar "go") (EVar "xs")) (EBlock (DoExpr (EApp (EApp (EVar "Seen.insertInPlace") (EVar "k")) (EVar "seen"))) (DoExpr (EBinOp "::" (EVar "x") (EApp (EVar "go") (EVar "xs"))))))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "dedup" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "dedup" ((PVar "xs")) (EApp (EApp (EVar "dedupBy") (EVar "identity")) (EVar "xs")))
 (DTypeSig true "lenKey" (TyFun (TyCon "String") (TyCon "String")))
@@ -849,11 +872,11 @@ envOr name dflt = match getEnv name
 (DFunDef false "envOr" ((PVar "name") (PVar "dflt")) (EMatch (EApp (EVar "getEnv") (EVar "name")) (arm (PCon "Some" (PVar "v")) () (EIf (EBinOp "==" (EVar "v") (ELit (LString ""))) (EVar "dflt") (EVar "v"))) (arm (PCon "None") () (EVar "dflt"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omLookup" false) (mem "omInsert" false) (mem "omEmpty" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "zip" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "insertInPlace" false))))
+(DUse false (UseAlias ("hash_set") "Seen"))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "startsWith" false "stdStartsWith"))))
 (DTypeSig true "contains" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "contains" (PWild (PList)) (EVar "False"))
@@ -896,10 +919,17 @@ envOr name dflt = match getEnv name
 (DTypeSig true "dedupBy" (TyFun (TyFun (TyVar "a") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "dedupBy" (PWild (PList)) (EListLit))
 (DFunDef false "dedupBy" (PWild (PAs "xs" (PList PWild))) (EVar "xs"))
-(DFunDef false "dedupBy" ((PVar "key") (PVar "xs")) (EApp (EApp (EApp (EVar "dedupByGo") (EVar "key")) (EVar "xs")) (EVar "omEmpty")))
-(DTypeSig false "dedupByGo" (TyFun (TyFun (TyVar "a") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyVar "a"))))))
-(DFunDef false "dedupByGo" (PWild (PList) PWild) (EListLit))
-(DFunDef false "dedupByGo" ((PVar "key") (PCons (PVar "x") (PVar "xs")) (PVar "seen")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "key") (EVar "x"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "seen")) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EVar "dedupByGo") (EVar "key")) (EVar "xs")) (EVar "seen"))) (arm (PCon "None") () (EBinOp "::" (EVar "x") (EApp (EApp (EApp (EVar "dedupByGo") (EVar "key")) (EVar "xs")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (ELit LUnit)) (EVar "seen")))))))))
+(DFunDef false "dedupBy" ((PVar "key") (PVar "xs")) (EIf (EApp (EApp (EVar "longerThan") (EVar "dedupScanLimit")) (EVar "xs")) (EApp (EApp (EApp (EVar "dedupHashed") (EVar "key")) (EVar "xs")) (EApp (EVar "Seen.new") (ELit LUnit))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "dedupScanned") (EVar "key")) (EVar "xs")) (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "dedupScanLimit" (TyCon "Int"))
+(DFunDef false "dedupScanLimit" () (ELit (LInt 8)))
+(DTypeSig false "longerThan" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool"))))
+(DFunDef false "longerThan" (PWild (PList)) (EVar "False"))
+(DFunDef false "longerThan" ((PVar "n") (PCons PWild (PVar "rest"))) (EBinOp "||" (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EApp (EVar "longerThan") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))))
+(DTypeSig false "dedupScanned" (TyFun (TyFun (TyVar "a") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyVar "a"))))))
+(DFunDef false "dedupScanned" (PWild (PList) PWild) (EListLit))
+(DFunDef false "dedupScanned" ((PVar "key") (PCons (PVar "x") (PVar "xs")) (PVar "seen")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "key") (EVar "x"))) (DoExpr (EIf (EApp (EApp (EVar "contains") (EVar "k")) (EVar "seen")) (EApp (EApp (EApp (EVar "dedupScanned") (EVar "key")) (EVar "xs")) (EVar "seen")) (EBinOp "::" (EVar "x") (EApp (EApp (EApp (EVar "dedupScanned") (EVar "key")) (EVar "xs")) (EBinOp "::" (EVar "k") (EVar "seen"))))))))
+(DTypeSig false "dedupHashed" (TyFun (TyFun (TyVar "a") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "Seen.HashSet") (TyCon "String")) (TyApp (TyCon "List") (TyVar "a"))))))
+(DFunDef false "dedupHashed" ((PVar "key") (PVar "xs0") (PVar "seen")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "x") (PVar "xs"))) (EBlock (DoLet false false (PVar "k") (EApp (EVar "key") (EVar "x"))) (DoExpr (EIf (EApp (EApp (EVar "Seen.has") (EVar "k")) (EVar "seen")) (EApp (EVar "go") (EVar "xs")) (EBlock (DoExpr (EApp (EApp (EVar "Seen.insertInPlace") (EVar "k")) (EVar "seen"))) (DoExpr (EBinOp "::" (EVar "x") (EApp (EVar "go") (EVar "xs"))))))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "dedup" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "dedup" ((PVar "xs")) (EApp (EApp (EVar "dedupBy") (EVar "identity")) (EVar "xs")))
 (DTypeSig true "lenKey" (TyFun (TyCon "String") (TyCon "String")))

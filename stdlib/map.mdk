@@ -45,7 +45,7 @@ import core.{
   FromEntries,
   Index,
 }
-import list.{intersperse, isSortedBy, reverse, take, sort, sortBy}
+import list.{intersperse, isSortedBy, reverse, take, sort}
 import seq.{Seq, unfold}
 
 {- | An immutable map from keys to values, ordered by key.
@@ -183,20 +183,161 @@ export
 fromListWith : Ord k => (v -> v -> <e> v) -> List (k, v) -> <e> Map k v
 fromListWith f xs = fold (m (k, v) => insertWith f k v m) Tip xs
 
--- Stable-sorts by key, keeps the last pair of each run of keys that `compare`
--- calls equal (the later pair wins, as `insert` decides it), and builds the tree
--- in one linear pass.
+-- Stable-sorts the pairs by key in an array, keeps the last pair of each run of
+-- keys that `compare` calls equal (the later pair wins, as `insert` decides it),
+-- and builds the tree from the array. The list holds two or more pairs: `fromList`
+-- sends a shorter one down the ascending path.
 fromUnsorted : Ord k => List (k, v) -> Map k v
 fromUnsorted xs =
-  let ys = dedupeLast (sortBy ((a, _) (b, _) => compare a b) xs)
-  fst (buildAscending (length ys) ys)
+  let src = arrayFromList xs
+  let n = arrayLength src
+  sortRunsByKey src n 0
+  let sorted =
+    if n <= sortRunWidth then
+      src
+    else
+      mergePassesByKey src (arrayMake n (arrayGetUnsafe 0 src)) n sortRunWidth
+  buildRange sorted 0 (keepLastOfEachKey sorted n 0 0)
 
-dedupeLast : Ord k => List (k, v) -> List (k, v)
-dedupeLast [] = []
-dedupeLast [p] = [p]
-dedupeLast ((k1, v1) :: rest@((k2, _) :: _)) = match compare k1 k2
-  Eq => dedupeLast rest
-  _ => (k1, v1) :: dedupeLast rest
+-- The run length `sortRunsByKey` insertion-sorts before the merge passes start.
+sortRunWidth : Int
+sortRunWidth = 8
+
+keyGt : Ord k => (k, v) -> (k, v) -> Bool
+keyGt (a, _) (b, _) = match compare a b
+  Gt => True
+  _ => False
+
+keyEq : Ord k => (k, v) -> (k, v) -> Bool
+keyEq (a, _) (b, _) = match compare a b
+  Eq => True
+  _ => False
+
+-- Insertion-sorts each run of `sortRunWidth` pairs of `a[lo, n)` in place.
+-- Stable: a pair moves left only past pairs with a strictly greater key.
+sortRunsByKey : Ord k => Array (k, v) -> Int -> Int -> Unit
+-- Bound: the specialize pass copies a top-level function per instance and not a where-local go, which would compare through the dictionary. The same holds for every `ByKey` function below.
+-- lint-disable-next-line rule-threaded-invariant
+sortRunsByKey a n lo
+  | lo >= n = ()
+  | otherwise =
+    let hi = min (lo + sortRunWidth) n
+    insertionRunByKey a lo hi (lo + 1)
+    sortRunsByKey a n hi
+
+insertionRunByKey : Ord k => Array (k, v) -> Int -> Int -> Int -> Unit
+-- Bound: kept top-level so the specialize pass copies it per instance, as `sortRunsByKey` is.
+-- lint-disable-next-line rule-threaded-invariant
+insertionRunByKey a lo hi i
+  | i >= hi = ()
+  | otherwise =
+    insertionShiftByKey a lo i (arrayGetUnsafe i a)
+    insertionRunByKey a lo hi (i + 1)
+
+insertionShiftByKey : Ord k => Array (k, v) -> Int -> Int -> (k, v) -> Unit
+-- Bound: kept top-level so the specialize pass copies it per instance, as `sortRunsByKey` is.
+-- lint-disable-next-line rule-threaded-invariant
+insertionShiftByKey a lo j x
+  | j <= lo = arraySetUnsafe j x a
+  | keyGt (arrayGetUnsafe (j - 1) a) x =
+    arraySetUnsafe j (arrayGetUnsafe (j - 1) a) a
+    insertionShiftByKey a lo (j - 1) x
+  | otherwise = arraySetUnsafe j x a
+
+-- Bottom-up merge sort over two buffers of `n` pairs. Each pass merges adjacent
+-- runs of `width` from `src` into `dst`, then the buffers swap and `width`
+-- doubles; the buffer that holds the sorted pairs is returned. Stable: on a tie
+-- the left run's pair is taken first.
+mergePassesByKey : Ord k =>
+  Array (k, v) ->
+  Array (k, v) ->
+  Int ->
+  Int ->
+  Array (k, v)
+-- Bound: kept top-level so the specialize pass copies it per instance, as `sortRunsByKey` is.
+-- lint-disable-next-line rule-threaded-invariant
+mergePassesByKey src dst n width
+  | width >= n = src
+  | otherwise =
+    mergeRunsByKey src dst n width 0
+    mergePassesByKey dst src n (width * 2)
+
+mergeRunsByKey : Ord k =>
+  Array (k, v) ->
+  Array (k, v) ->
+  Int ->
+  Int ->
+  Int ->
+  Unit
+-- Bound: kept top-level so the specialize pass copies it per instance, as `sortRunsByKey` is.
+-- lint-disable-next-line rule-threaded-invariant
+mergeRunsByKey src dst n width lo
+  | lo >= n = ()
+  | otherwise =
+    let mid = min (lo + width) n
+    let hi = min (lo + width + width) n
+    mergePairByKey src dst lo mid hi
+    mergeRunsByKey src dst n width hi
+
+-- Merges the adjacent runs `src[lo, mid)` and `src[mid, hi)` into `dst`. Two
+-- runs already in order are copied without a merge.
+mergePairByKey : Ord k =>
+  Array (k, v) ->
+  Array (k, v) ->
+  Int ->
+  Int ->
+  Int ->
+  Unit
+mergePairByKey src dst lo mid hi
+  | mid < hi && keyGt (arrayGetUnsafe (mid - 1) src) (arrayGetUnsafe mid src) =
+    mergeByKey src dst lo mid mid hi lo
+  | otherwise = arrayBlit src lo dst lo (hi - lo)
+
+-- Merges `src[i, iEnd)` and `src[j, jEnd)` into `dst` from index `k` on.
+mergeByKey : Ord k =>
+  Array (k, v) ->
+  Array (k, v) ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Unit
+-- Bound: kept top-level so the specialize pass copies it per instance, as `sortRunsByKey` is.
+-- lint-disable-next-line rule-threaded-invariant
+mergeByKey src dst i iEnd j jEnd k
+  | i >= iEnd = arrayBlit src j dst k (jEnd - j)
+  | j >= jEnd = arrayBlit src i dst k (iEnd - i)
+  | keyGt (arrayGetUnsafe i src) (arrayGetUnsafe j src) =
+    arraySetUnsafe k (arrayGetUnsafe j src) dst
+    mergeByKey src dst i iEnd (j + 1) jEnd (k + 1)
+  | otherwise =
+    arraySetUnsafe k (arrayGetUnsafe i src) dst
+    mergeByKey src dst (i + 1) iEnd j jEnd (k + 1)
+
+-- Moves the last pair of each run of equal keys in the sorted `a[0, n)` to the
+-- front of `a`, in order, and returns how many there are. `i` reads and `w`
+-- writes; `w` never passes `i`.
+keepLastOfEachKey : Ord k => Array (k, v) -> Int -> Int -> Int -> Int
+-- Bound: kept top-level so the specialize pass copies it per instance, as `sortRunsByKey` is.
+-- lint-disable-next-line rule-threaded-invariant
+keepLastOfEachKey a n i w
+  | i >= n = w
+  | i + 1 < n && keyEq (arrayGetUnsafe i a) (arrayGetUnsafe (i + 1) a) =
+    keepLastOfEachKey a n (i + 1) w
+  | otherwise =
+    arraySetUnsafe w (arrayGetUnsafe i a) a
+    keepLastOfEachKey a n (i + 1) (w + 1)
+
+-- A perfectly balanced tree of `a[lo, hi)`, whose keys must be strictly
+-- ascending. The left subtree takes the smaller half, as `buildNode` splits.
+buildRange : Array (k, v) -> Int -> Int -> Map k v
+buildRange a lo hi
+  | lo >= hi = Tip
+  | otherwise =
+    let mid = lo + (hi - lo - 1) / 2
+    let (k, v) = arrayGetUnsafe mid a
+    Bin (hi - lo) k v (buildRange a lo mid) (buildRange a (mid + 1) hi)
 
 -- Length of the longest prefix whose keys are strictly ascending.
 ascendingRunLength : Ord k => List (k, v) -> Int

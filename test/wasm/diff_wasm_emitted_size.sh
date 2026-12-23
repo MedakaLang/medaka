@@ -174,7 +174,7 @@ FIXDIR_MODULES="$ROOT/test/wasm/fixtures_modules"
 # function is in the string-leaf group every modules fixture carries, so the
 # corpus grows by about 285 B a fixture: 1610058 -> 1628268 B.  No function is
 # added, so the counts and the ratio stand.
-MODULES_BYTES_CEIL=1710000   # measured 1698475 B; the bytes include absolute trap paths, so the ceiling keeps room
+MODULES_BYTES_CEIL=1720000   # measured 1707820 B; the bytes include absolute trap paths, so the ceiling keeps room
 # `map`, `set` and `string` import `seq` for their `toSeq` / `toSeqFrom`
 # adapters, which pulls `seq`'s instances and the private tree enumerations of
 # `map` and `set` into the modules corpus: 7062 -> 7085 funcs (+23).  `Eq` and
@@ -202,7 +202,13 @@ MODULES_BYTES_CEIL=1710000   # measured 1698475 B; the bytes include absolute tr
 # `core_named_entry.mdk` maps, folds and prints a list, which keeps the prelude impls
 # those reach.  It measures 329 funcs and 87772 B; the corpus without it is 7082 funcs
 # and 1610703 B.  The F1-floor ratio is 4882 (7411 * 1000 / 1518 = 4882.1).
-MODULES_FUNCS_CEIL=7411   # measured, exact
+# `fromList` in `map` sorts a list that is not ascending in an array (insertion-sorted
+# runs, bottom-up merges) and builds the tree from the array.  One modules fixture
+# reaches it (`w7_map_key_not_found.mdk`) and gains the sort's functions, the array
+# runtime functions they call and `map`'s `$f.init` for the run-width global:
+# 7411 -> 7429 funcs (+18), and 1698475 -> 1707820 B.  The F1-floor ratio goes
+# 4882 -> 4893 (7429 * 1000 / 1518 = 4893.9).  Inlining the run width measured 7427.
+MODULES_FUNCS_CEIL=7429   # measured, exact
 MODULES_RATIO_CEIL_X1000=150   # ratio * 1000, integer-only arithmetic (no bc/awk float compare)
 
 # Descriptor migration measured 508888 plain bytes and 3685 functions; the
@@ -250,7 +256,7 @@ TYPED_OK_EXACT=13
 # ("emitted-vs-reachable FUNCTION ratio") — the existing reach-ratio is a UNIT
 # ratio (S1's own notion), not this.
 F1_MODULES_FUNCS_FLOOR=1518
-MODULES_F1_RATIO_CEIL_X1000=4882  # 7411 * 1000 / 1518 = 4882.1, see the ceilings above
+MODULES_F1_RATIO_CEIL_X1000=4893  # 7429 * 1000 / 1518 = 4893.9, see the ceilings above
 
 command -v wasm-tools >/dev/null 2>&1 || { echo "wasm-tools not on PATH — skipping S5 emitted-size gate"; exit 2; }
 NODE=node
