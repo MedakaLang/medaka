@@ -245,6 +245,8 @@ import ir.extern_lower.{externRuntimeKey}
 import types.runtime_abi_types.{CallableShape(..)}
 import ir.core_ir.{
   i31Bound,
+  isRuntimeBoundHead,
+  runtimeBoundKind,
   CProgram(..),
   DeclFacts(..),
   noDeclFacts,
@@ -1975,16 +1977,20 @@ externFamilyW emit name =
 isWasmEtaExtern : WasmEmit -> String -> Bool
 isWasmEtaExtern emit name = isSome (externFamilyW emit name)
 
--- A declared file bound's grant, thunk body and mode (1 for FileWrite): the type
+-- A declared bound's grant, thunk body and kind (`runtimeBoundKind`): the type
 -- checker writes `$withFileReadBound grant (_ => body)` around the body of a
--- binding whose row is closed and names a narrow file authority.  The body is
--- emitted inline, in the enclosing function, between entering and leaving a host
--- bound frame (`emitAppRef`, `emitAppTail`).
+-- binding whose row is closed and names a narrow file, program or network authority.  The
+-- body is emitted inline, in the enclosing function, between entering and leaving
+-- a host bound frame (`emitAppRef`, `emitAppTail`).  This target starts no
+-- program, so an `Exec` bound is its body alone.
 fileBoundW : CExpr -> Option (CExpr, CExpr, Int)
 fileBoundW app = match flattenApp app []
-  (CVar "$withFileReadBound" _, [g, CLam [PWild] b]) => Some (g, b, 0)
-  (CVar "$withFileWriteBound" _, [g, CLam [PWild] b]) => Some (g, b, 1)
+  (CVar name _, [g, CLam [PWild] b]) =>
+    map (kind => (g, b, kind)) (runtimeBoundKind name)
   _ => None
+
+execBoundKind : Int
+execBoundKind = 2
 
 -- Entering a bound pushes its grant and asks the host for a frame.  Off a tail
 -- position the host always keeps a record, so leaving pops one unconditionally.
@@ -5685,8 +5691,9 @@ emitAppRef prog env d app =
   else match hd
     CVar f0 _ =>
       let f = canonFn prog f0
-      if f0 == "$withFileReadBound"
-        || f0 == "$withFileWriteBound" then match fileBoundW app
+      if isRuntimeBoundHead f0 then match fileBoundW app
+        Some (_, body, kind) if kind == execBoundKind =>
+          emitRefExpr prog env d body
         Some (g, body, mode) =>
           fileBoundEnterW prog env d g mode True
             ++ ["drop"]
@@ -6453,11 +6460,14 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
         ]
     go "sleepMs" _ = gapLP prog "wasm: sleepMs takes exactly one argument"
     -- fetchText pushes its url through the path channel and answers a Result through the
-    -- result channel, as readFile does; Net carries no grant argument.
-    go "fetchText" [u] =
+    -- result channel, as readFile does.
+    go "fetchText" [u, g] =
       emitRefExpr prog env d u
-        ++ ["ref.cast (ref $str)", rtCallW prog "mdk_fetch_text_io" 1]
-    go "fetchText" _ = gapLP prog "wasm: fetchText takes exactly one argument"
+        ++ ["ref.cast (ref $str)"]
+        ++ emitRefExpr prog env d g
+        ++ [rtCallW prog "mdk_fetch_text_io" 2]
+    go "fetchText" _ =
+      gapLP prog "wasm: fetchText takes exactly one argument and its grant"
     -- ioPoll: no wasm host binds descriptor readiness, so a call stops with a coded
     -- runtime error.  It traps at run time, not at build time, because the async
     -- scheduler's poller names ioPoll and calls it only when a task waits on
@@ -8534,8 +8544,9 @@ emitAppTail prog env arity app =
       emitAppRef prog env 0 app ++ ["return"]
   else match hd
     CVar f0 _ =>
-      if f0 == "$withFileReadBound"
-        || f0 == "$withFileWriteBound" then match fileBoundW app
+      if isRuntimeBoundHead f0 then match fileBoundW app
+        Some (_, body, kind) if kind == execBoundKind =>
+          emitRefTail prog env arity body
         Some (g, body, mode) =>
           let pushed =
             emitRefExpr prog env 0 body

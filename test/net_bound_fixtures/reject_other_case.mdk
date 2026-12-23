@@ -1,0 +1,6 @@
+-- The checker compares hosts as text, so it keeps two spellings of one host
+-- apart where the runtime would not.
+main : <Net "localhost", Stdout> Unit
+main = match netResolve "LOCALHOST"
+  Err e => println e
+  Ok _ => println "resolved"

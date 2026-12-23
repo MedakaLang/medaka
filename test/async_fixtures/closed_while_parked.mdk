@@ -1,0 +1,68 @@
+-- A task parked on a socket that another task closes wakes with an error, even
+-- though the system gives the closed descriptor's number to the connection
+-- opened next, which has bytes waiting. The same holds of a parked accept.
+import async.{Async, concurrent, liftIO, sleep}
+import bytes.{Bytes, toArray}
+import io_error.{IoError}
+import net.{Connection, Listener, accept, connect, listen, listenPort}
+import net_async as A
+import string.{fromUtf8}
+import time.duration.{millis}
+
+orDie : String -> Result IoError a -> a
+orDie _ (Ok x) = x
+orDie what (Err e) = panic "\{what}: \{debug e.kind}"
+
+answer : Result IoError Bytes -> String
+answer (Ok bs) = fromUtf8 (toArray bs)
+answer (Err e) = "Err \{debug e.kind}"
+
+pair : Listener * -> Int -> <Net> (Connection *, Connection *)
+pair lis port =
+  let client = orDie "connect" (connect "127.0.0.1" port)
+  (client, orDie "accept" (accept lis))
+
+parkedRecv : Connection * -> Async <Clock, Net, Stdout> Unit
+parkedRecv conn = defer
+  r <- A.recvWithin (millis 5000) conn 64
+  liftIO (u => putStrLn "parked recv: \{answer r}")
+
+replaceConnection : Listener * ->
+  Int ->
+  Connection * ->
+  Async <Clock, Net, Stdout> Unit
+replaceConnection lis port conn = defer
+  () <- sleep (millis 50)
+  _ <- A.close conn
+  let (client, server) = pair lis port
+  _ <- A.sendString client "for the next one"
+  () <- sleep (millis 50)
+  r <- A.recvWithin (millis 5000) server 64
+  liftIO (u => putStrLn "next connection: \{answer r}")
+
+parkedAccept : Listener * -> Async <Clock, Net, Stdout> Unit
+parkedAccept lis = defer
+  r <- A.accept lis
+  liftIO (u => putStrLn (match r
+    Ok _ => "parked accept: Ok"
+    Err e => "parked accept: Err \{debug e.kind}"))
+
+replaceListener : Listener * -> Async <Clock, Net, Stdout> Unit
+replaceListener lis = defer
+  () <- sleep (millis 50)
+  _ <- A.closeListener lis
+  let next = orDie "listen" (listen "127.0.0.1" 0)
+  let port = orDie "listenPort" (listenPort next)
+  let _ = orDie "connect" (connect "127.0.0.1" port)
+  () <- sleep (millis 50)
+  r <- A.accept next
+  liftIO (u => putStrLn "next listener: \{debug (isOk r)}")
+
+main : Async <Clock, Net, Stdout> Unit
+main = defer
+  let lis = orDie "listen" (listen "127.0.0.1" 0)
+  let port = orDie "listenPort" (listenPort lis)
+  let (_, server) = pair lis port
+  _ <- concurrent [parkedRecv server, replaceConnection lis port server]
+  _ <- concurrent [parkedAccept lis, replaceListener lis]
+  deferPure ()

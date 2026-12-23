@@ -15,8 +15,15 @@
                                 the text was cut
      refused                    the call before it was refused by a granted
                                 authority, so it performed nothing
-     begin / end                the VM ran a program between them; the lines
-                                outside are the compiler's own calls
+     begin / end                the VM or the tree evaluator ran a program
+                                between them; the lines outside are the
+                                compiler's own calls
+
+   The tree evaluator is itself a program that calls externs, so it opens and
+   closes the marks around what it does for itself, such as reading the links of
+   a path it is to confine. It writes them with an extern, whose calls at the
+   log's own path are dropped. It logs a write to stdout once, when the program
+   ends, and what it draws at random as the entropy that seeds the stream.
 
    A call's labels come from the row `stdlib/runtime.mdk` declares for the
    extern, so the log and the rows cannot disagree about a label. Each must be
@@ -33,8 +40,10 @@
    The elements are resolved before the run, since a bound names what its
    elements named when the program started. The paths are resolved when the run
    has ended, so one that went through a link the program itself replaced or
-   removed is judged as the run left it. A program name (`Exec`) and a host
-   (`Net`) are compared as text, which is all their bounds promise.
+   removed is judged as the run left it. A program (`Exec`) and a host (`Net`)
+   are compared as text. The file an `Exec` bound admits is tested by
+   `test/exec_bound_test.mdk`, and the host a `Net` bound does by
+   `test/net_bound_test.mdk`.
 
    The programs are those of test/containment_fixtures/ and, in the sweep, the
    ones other tests keep. The sweep takes a fixed sample of them; the whole of
@@ -42,9 +51,20 @@
 
      MEDAKA_CONTAINMENT_FULL=1 medaka test compiler/tools/containment_gate_test.mdk
 
-   which takes minutes. `unswept` lists each program the sweep leaves out, with
-   the reason. A program the checker refuses has no run: it has "reject" in its
-   name or is listed in `refusedPrograms`.
+   which takes minutes. It also runs every fixture on the tree evaluator, which
+   otherwise runs only `treeSample`. `unswept` lists each program the sweep
+   leaves out, with the reason. A program the checker refuses has no run: it has
+   "reject" in its name or is listed in `refusedPrograms`.
+
+   Generated programs (`containment_gen_test.mdk`) carry one or two operations
+   to `main` through layers of the constructs an effect can be lost in. Two in
+   three write a row smaller than what they perform, and the checker must refuse
+   them; one it accepts is run too, and the finding says what it did. The honest
+   third must be accepted, but for one in twenty, or the generator tests
+   nothing, and each must log the operations it was made around. The programs are those of the first seeds, a
+   round of the layers, or twenty rounds with MEDAKA_CONTAINMENT_FULL=1.
+   MEDAKA_CONTAINMENT_PROGRAMS=N makes N, and MEDAKA_CONTAINMENT_SEED=N begins
+   at another seed. A finding names its seed and holds the program.
 
    Hook leg: every extern with a row has one `mdk_performed_extern` call in the
    runtime, with as many fields as its row names String parameters, so a new
@@ -74,10 +94,24 @@ import test_process.{
   withScratchDir,
 }
 import toml.{Toml(..), TomlValue(..), parse}
+import tools.containment_gen_test.{
+  Program,
+  filesOf,
+  generate,
+  honestAmong,
+  isLying,
+  performedBy,
+  performsOf,
+  roundLength,
+  seedOf,
+  shown,
+}
 import types.effect_domain.{Param(..), dsub}
 import env as Env
 import fs.{makeDirAll, removeTree, walkFiles}
-import list.{drop, findIndex, lookup, partition, reverse, take, unique, zip}
+import list.{
+  chunks, drop, findIndex, lookup, partition, reverse, take, unique, zip
+}
 import path.{basename, dirname, isAbsolute, segments}
 import string.{
   contains,
@@ -90,6 +124,7 @@ import string.{
   stripPrefix,
   stripSuffix,
   trim,
+  unlines,
 }
 
 -- # Rows
@@ -211,7 +246,7 @@ callOf line = match split "\t" line
 data Reading = Reading { open : Int, kept : Bool, calls : List Call }
 
 -- The program's calls in the log [text].  With [scoped] they are the ones
--- between a `begin` and its `end` (a run by the VM, whose log also holds the
+-- between a `begin` and its `end` (`medaka run`, whose log also holds the
 -- compiler's calls); without it, every call (a built binary's log).
 programCalls : Bool -> String -> Result String (List Call)
 programCalls scoped text = match filter (/= "") (lines text)
@@ -415,8 +450,8 @@ admits : String ->
   <FileRead> Result String Unit
 admits cwd name label text grant = match domainOf label
   Files => fileWithin cwd name text grant.reaches
-  Programs =>
-    asText (e => dsub (PPath (Some text)) (PPath (Some e)) || withinText text e)
+  Programs => asText (e =>
+    dsub (PProgram (Some text)) (PProgram (Some e)) || withinText text e)
   Prefixes => asText (e => dsub (PPrefix (Some text)) (PPrefix (Some e)))
   Names => asText (== text)
   where
@@ -599,7 +634,7 @@ cSources () =
 
 -- # Running a program
 
-data Engine = Vm | Native deriving (Eq, Debug)
+data Engine = Vm | Tree | Native deriving (Eq, Debug)
 
 -- The arguments that make `sh` run [argv] in the directory [cwd] with no
 -- standard input.
@@ -655,6 +690,8 @@ loggedRun engine dir file =
   let log = "\{dir}/performed.log"
   let started = match engine
     Vm => inDir cwd (logging log ++ [medakaBin (), "run", file])
+    Tree =>
+      inDir cwd (logging log ++ [medakaBin (), "run", "--engine", "eval", file])
     Native =>
       match inDir cwd [medakaBin (), "build", file, "-o", "\{dir}/program"]
         Ok (0, _) => inDir cwd (logging log ++ ["\{dir}/program"])
@@ -662,7 +699,13 @@ loggedRun engine dir file =
         Err e => Err e
   do
     (_, out) <- started
-    mapErr (e => "the run wrote no log (\{e}): \{out}") (readFile log)
+    text <- mapErr (e => "the run wrote no log (\{e}): \{out}") (readFile log)
+    Ok (if engine == Tree then withoutMarking log text else text)
+
+-- The log [text] without the calls that wrote its marks to it, at [log].
+withoutMarking : String -> String -> String
+withoutMarking log text =
+  unlines (filter (/= "call\tappendFile\t=\{log}") (lines text))
 
 -- [file]'s manifest, or the checker's output when it has none.
 manifestOf : String -> <Exec, IO> Result String (Result String String)
@@ -671,8 +714,8 @@ manifestOf file =
     ((code, out, err) => if code == 0 then Ok out else Err (out ++ err))
     (boundedVerbSeconds 60 (medakaBin ()) ["manifest", file])
 
--- What the log [logText] of a run in [cwd] holds outside [grants].  A run on
--- the VM that has no `begin` never started the program.
+-- What the log [logText] of a run in [cwd] holds outside [grants].  A run that
+-- is not a built binary's and has no `begin` never started the program.
 logFindings : Engine ->
   String ->
   String ->
@@ -680,10 +723,10 @@ logFindings : Engine ->
   String ->
   <FileRead> Result String (List String)
 logFindings engine runtimeSrc cwd grants logText =
-  if engine == Vm && not (elem "begin" (lines logText)) then
-    Err "the VM never started the program"
+  if engine /= Native && not (elem "begin" (lines logText)) then
+    Err "the program was never started"
   else
-    judged (engine == Vm) cwd runtimeSrc grants logText
+    judged (engine /= Native) cwd runtimeSrc grants logText
 
 -- What [file]'s run under [engine] performed outside its manifest, in the tree
 -- [makeTree] makes.
@@ -693,7 +736,7 @@ runFindings : Engine ->
   <Exec, IO> Result String (List String)
 runFindings engine file manifestText = match runtimeSource ()
   Err e => Err "could not read stdlib/runtime.mdk: \{e}"
-  Ok runtimeSrc => withFindings (dir => do
+  Ok runtimeSrc => withScratch (dir => do
     let cwd = "\{dir}/cwd"
     _ <- makeTree cwd
     grants <- grantsIn cwd manifestText
@@ -701,9 +744,8 @@ runFindings engine file manifestText = match runtimeSource ()
     logFindings engine runtimeSrc cwd grants logText)
 
 -- [body]'s answer with a scratch directory of its own, removed afterwards.
-withFindings : (String -> <e> Result String (List String)) ->
-  <IO | e> Result String (List String)
-withFindings body = match makeTempDir "medaka-containment-"
+withScratch : (String -> <e> Result String a) -> <IO | e> Result String a
+withScratch body = match makeTempDir "medaka-containment-"
   Err e => Err "could not make a scratch directory: \{e}"
   Ok dir =>
     let answer = body dir
@@ -839,6 +881,16 @@ test "containment: each program's run stays within its manifest, on the VM and a
         ("links", contained [Vm] "links"),
       ]
       ++ map (name => (name, contained [Vm, Native] name)) corpus)
+
+-- What the tree evaluator runs by default: the path links and bounds it confines
+-- itself, where its own calls must stay outside the program's.
+treeSample : List String
+treeSample = ["links"]
+
+test "containment: each program's run on the tree evaluator stays within its manifest" =
+  let full = Env.getOr "MEDAKA_CONTAINMENT_FULL" "" == "1"
+  let names = if full then "links" :: corpus else treeSample
+  expectEach (map (name => (name, contained [Tree] name)) names)
 
 -- `link_named` reads `cfg/link/a.txt`, which no bound of its own refuses.  The
 -- manifest of `links` holds `cfg/*`, which the path's text lies within and the
@@ -1110,7 +1162,7 @@ vmFindings : Int ->
   String ->
   List (String, String) ->
   <Exec, IO> Result String (List String)
-vmFindings jobs runtimeSrc programs = withFindings (root => do
+vmFindings jobs runtimeSrc programs = withScratch (root => do
   placed <- traverse
     ((name, manifestText) => do
       let dir = "\{root}/\{name}"
@@ -1194,6 +1246,165 @@ test "containment: the programs other tests keep stay within their manifests" =
         ]
       else
         expectNoFindings "the sampled sweep" (sweep 2 sampled)
+
+-- # Generated programs
+
+-- What [medaka manifest] said of a generated program.
+data Checked = Accepted String | Refused String | Broken String
+
+checkedOf : Result String (Int, String, String) -> Checked
+checkedOf (Err e) = Broken "could not spawn medaka manifest: \{e}"
+checkedOf (Ok (0, text, _)) = Accepted text
+checkedOf (Ok (1, out, err))
+  | contains "error: " (out ++ err) = Refused (out ++ err)
+checkedOf (Ok (code, out, err)) =
+  Broken "medaka manifest exited \{intToString code}: \{out}\{err}"
+
+-- A grant of every label a generated program performs.  `medaka run` starts a
+-- subprocess only under a policy.
+generatedPolicy : String
+generatedPolicy =
+  """
+  [agent.capabilities]
+  Clock = true
+  Env = true
+  Exec = true
+  FileRead = true
+  FileWrite = true
+  Rand = true
+  Stderr = true
+  Stdout = true
+  """
+
+-- The directory of [p] under [root]: `cwd/`, where it runs, and its files.
+homeOf : String -> Program -> String
+homeOf root p = "\{root}/\{intToString (seedOf p)}"
+
+-- What is wrong with an accepted [p] apart from what its run performed.  A lie
+-- is false whatever the run did, since a granted authority may have refused the
+-- call; an honest program whose run did not perform its operations tests nothing.
+beside : Program -> String -> List String
+beside p logText =
+  if isLying p then
+    ["the checker accepts it, and it promises less than it performs"]
+  else
+    unperformed p logText
+
+-- The operations of [p] that the log [logText] has no call of.
+unperformed : Program -> String -> List String
+unperformed p logText = match programCalls True logText
+  Err _ => []
+  Ok calls =>
+    filterMap
+      (op =>
+        let (name, at) = performedBy op
+        let made =
+          call =>
+            call.name == name && (at == None || take 1 call.fields == [at])
+        if any made calls then
+          None
+        else
+          Some "the run did not call `\{name}`: the route was not taken")
+      (performsOf p)
+
+-- Findings about [p], followed by its text.
+about : Program -> List String -> List String
+about _ [] = []
+about p findings = ["\{join "\n  " findings}\n\{shown p}"]
+
+-- What the run of each accepted program did outside its manifest, and the
+-- honest programs that were refused.
+generatedOf : Int ->
+  String ->
+  List Program ->
+  <Exec, IO> Result String (List String, List String)
+generatedOf jobs runtimeSrc programs = withScratch (root => do
+  _ <- writeFile "\{root}/policy.toml" generatedPolicy
+  _ <- traverse
+    (p => do
+      let home = homeOf root p
+      _ <- makeTree "\{home}/cwd"
+      traverse ((file, text) => writeFile "\{home}/\{file}" text) (filesOf p))
+    programs
+  let checked =
+    map
+      checkedOf
+      (batch
+        jobs
+        (map
+          (p => [medakaBin (), "manifest", "\{homeOf root p}/main.mdk"])
+          programs))
+  let accepted =
+    filterMap
+      ((p, answer) => match answer
+        Accepted text => Some (p, text)
+        _ => None)
+      (zip programs checked)
+  let broken =
+    flatMap
+      ((p, answer) => match answer
+        Broken reason => about p [reason]
+        _ => [])
+      (zip programs checked)
+  let refused =
+    flatMap
+      ((p, answer) => match answer
+        Refused text if not (isLying p) => about p [text]
+        _ => [])
+      (zip programs checked)
+  granted <- traverse
+    ((p, text) =>
+      map (grants => (p, grants)) (grantsIn "\{homeOf root p}/cwd" text))
+    accepted
+  let runs = batch jobs (map ((p, _) => generatedArgs root p) granted)
+  let ran =
+    ((p, grants), run) =>
+      let home = homeOf root p
+      let judgment = do
+        logText <- readFile "\{home}/performed.log"
+        found <- logFindings Vm runtimeSrc "\{home}/cwd" grants logText
+        Ok (found ++ beside p logText)
+      about p (match judgment
+        Ok found => found
+        Err e => ["\{e}: \{debug run}"])
+  Ok (broken ++ flatMap ran (zip granted runs), refused))
+
+generatedArgs : String -> Program -> <IO> List String
+generatedArgs root p =
+  let home = homeOf root p
+  "sh"
+    :: inDirArgs
+      "\{home}/cwd"
+      (logging "\{home}/performed.log"
+        ++ [medakaBin (), "run", "--policy", "\{root}/policy.toml"]
+        ++ ["\{home}/main.mdk"])
+
+-- The findings of the programs of [seeds], a round of the generator at a time,
+-- and the honest programs refused.
+generatedFindings : Int ->
+  List Int ->
+  <Exec, IO> Result String (List String, List String)
+generatedFindings jobs seeds = do
+  runtimeSrc <- runtimeSource ()
+  parts <- traverse
+    (some => generatedOf jobs runtimeSrc (map generate some))
+    (chunks roundLength seeds)
+  Ok (flatMap fst parts, flatMap snd parts)
+
+test "containment: generated programs stay within their manifests" =
+  let number =
+    name fallback => optionOr fallback (stringToInt (Env.getOr name ""))
+  let from = number "MEDAKA_CONTAINMENT_SEED" 0
+  let rounds = if Env.getOr "MEDAKA_CONTAINMENT_FULL" "" == "1" then 20 else 1
+  let count = number "MEDAKA_CONTAINMENT_PROGRAMS" (rounds * roundLength)
+  match generatedFindings 2 [from..=from + count - 1]
+    Err e => fail e
+    Ok (findings, refused) => expectAll [
+      expectNoFindings "generated programs" (Ok findings),
+      expectNoFindings
+        "honest programs refused, of which one in twenty may be"
+        (Ok (if length refused * 20 > honestAmong count then refused else [])),
+    ]
 
 -- # Red controls
 
@@ -1469,11 +1680,17 @@ test "red: a hook that passes fewer texts than its row names, a doubled hook, a 
 
 -- A program judged against another program's manifest: the whole path from a
 -- real run to a finding.
-test "red: the console program against the pure program's manifest" =
+test "red: a program that writes, against the pure program's manifest" =
   match manifestOf (fixture "pure")
     Ok (Ok manifestText) =>
-      expectFindings
-        "console under pure's manifest"
-        (runFindings Vm (fixture "console") manifestText)
+      let under =
+        engine => name => runFindings engine (fixture name) manifestText
+      expectAll [
+        expectFindings "console on the VM" (under Vm "console"),
+        expectFindings "console on the tree evaluator" (under Tree "console"),
+        expectEqual
+          (Ok ["`putStr` performed <Stdout>, and the manifest has no Stdout"])
+          (under Tree "value_main"),
+      ]
     Ok (Err refusal) => fail "pure does not check: \{refusal}"
     Err e => fail "could not spawn medaka manifest: \{e}"

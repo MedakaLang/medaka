@@ -152,15 +152,19 @@ test "a shared labelled suffix costs nodes plus edges, not their product" =
     expectTrue (visits < 128),
   ]
 
--- A `FileRead` or `FileWrite` atom over the prefix [prefix]; the empty prefix
+-- An atom of a label the runtime bounds, over the prefix [prefix]; the empty prefix
 -- is the whole domain.
 fileAtom : String -> String -> Atom
 fileAtom label prefix = atomBuiltin label (PPrefix (Some prefix))
 
-test "only a built-in file label with a narrowed authority is a narrow file atom" = expectAll
+test "only a built-in file label, Exec or Net with a narrowed authority is a narrow file atom" = expectAll
   [
     expectTrue (narrowFileAtom (fileAtom "FileRead" "config/")),
     expectTrue (narrowFileAtom (fileAtom "FileWrite" "out/")),
+    expectTrue (narrowFileAtom (fileAtom "Exec" "git")),
+    expectFalse (narrowFileAtom (fileAtom "Exec" "")),
+    expectTrue (narrowFileAtom (fileAtom "Net" "example.com")),
+    expectFalse (narrowFileAtom (fileAtom "Net" "")),
     expectFalse (narrowFileAtom (fileAtom "FileRead" "")),
     expectFalse (narrowFileAtom (atomBuiltin "Stdout" PUnit)),
     expectFalse

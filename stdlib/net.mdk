@@ -18,6 +18,10 @@
    kind `io_error.InvalidInput`: the system would read them as a different address
    from the one they seem to name.
 
+   A `Net` bound such as `<Net "example.com">` holds when the program runs. A
+   host outside it is an error of kind `io_error.NotCapable`, and is not looked
+   up. The bound is of the name, not of the addresses it resolves to.
+
    Networking works only in a program built for the native backend: the
    interpreter does not bind the `net` primitives, and the WebAssembly
    backend rejects a program that imports this module. -}
@@ -25,7 +29,7 @@
 -- Medaka has no RAII / "finally" / catchable panics: a bracket acquires,
 -- runs the body, and closes unconditionally, then returns the body's
 -- result.  Because a `Result`-returning body has no non-local exit (a panic
--- ends the process outright, reclaiming the fd for free), "run the body then
+-- ends the process outright, reclaiming the socket for free), "run the body then
 -- close" is airtight (NET-DESIGN.md §4).  This module is verified by a
 -- compiled loopback fixture rather than doctests, which would run under the
 -- interpreter (NET-DESIGN.md §7).
@@ -321,12 +325,15 @@ shutdownCode ShutdownBoth = 2
 
 {- | Closes a connection.
 
-   Closing twice is not an error. `withConnection` closes for you. -}
+   Closing twice is not an error. Every other operation on a closed
+   connection is one, of kind `io_error.Closed`. `withConnection` closes for
+   you. -}
 export
 close : Connection h -> <Net h> Result IoError Unit
 close conn = mapErr fromHostText (netClose conn)
 
--- | Closes a listener.
+-- | Closes a listener. Closing twice is not an error; every other operation
+-- on a closed listener is one, of kind `io_error.Closed`.
 export
 closeListener : Listener a -> <Net a> Result IoError Unit
 closeListener lis = mapErr fromHostText (netCloseListener lis)

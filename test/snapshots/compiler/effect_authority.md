@@ -1,5 +1,5 @@
 # META
-source_lines=538
+source_lines=539
 stages=DESUGAR,MARK
 # SOURCE
 -- Authority terms: the parameter of an effect atom as inference sees it. A
@@ -538,6 +538,7 @@ grantJoin _ _ _ = GrantTop
 paramElements : Param -> List String
 paramElements (PPrefix (Some s)) = [s]
 paramElements (PPath (Some s)) = [s]
+paramElements (PProgram (Some s)) = [s]
 paramElements (PSet (Some xs)) = xs
 paramElements p = [trimLeft (drender p)]
 # DESUGAR
@@ -702,6 +703,7 @@ paramElements p = [trimLeft (drender p)]
 (DTypeSig false "paramElements" (TyFun (TyCon "Param") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "paramElements" ((PCon "PPrefix" (PCon "Some" (PVar "s")))) (EListLit (EVar "s")))
 (DFunDef false "paramElements" ((PCon "PPath" (PCon "Some" (PVar "s")))) (EListLit (EVar "s")))
+(DFunDef false "paramElements" ((PCon "PProgram" (PCon "Some" (PVar "s")))) (EListLit (EVar "s")))
 (DFunDef false "paramElements" ((PCon "PSet" (PCon "Some" (PVar "xs")))) (EVar "xs"))
 (DFunDef false "paramElements" ((PVar "p")) (EListLit (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p")))))
 # MARK
@@ -866,5 +868,6 @@ paramElements p = [trimLeft (drender p)]
 (DTypeSig false "paramElements" (TyFun (TyCon "Param") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "paramElements" ((PCon "PPrefix" (PCon "Some" (PVar "s")))) (EListLit (EVar "s")))
 (DFunDef false "paramElements" ((PCon "PPath" (PCon "Some" (PVar "s")))) (EListLit (EVar "s")))
+(DFunDef false "paramElements" ((PCon "PProgram" (PCon "Some" (PVar "s")))) (EListLit (EVar "s")))
 (DFunDef false "paramElements" ((PCon "PSet" (PCon "Some" (PVar "xs")))) (EVar "xs"))
 (DFunDef false "paramElements" ((PVar "p")) (EListLit (EApp (EVar "trimLeft") (EApp (EVar "drender") (EVar "p")))))

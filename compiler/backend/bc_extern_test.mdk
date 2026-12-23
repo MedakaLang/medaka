@@ -42,7 +42,7 @@ test "native facilities do not inherit eval's deliberate absence" =
   match rowEval (row "processSubmitRaw")
     NotProvided _ _ =>
       expectEqual
-        (Ok (VmCSymbol "mdk_process_submit_group"))
+        (Ok (VmCSymbol "mdk_process_submit_granted"))
         (vmExtern "processSubmitRaw")
     _ => fail "control extern no longer distinguishes native and eval"
 

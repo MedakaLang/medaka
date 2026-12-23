@@ -1,5 +1,5 @@
 # META
-source_lines=522
+source_lines=523
 stages=DESUGAR,MARK
 # SOURCE
 {- | TCP under the async scheduler: the `net` operations in a form that
@@ -40,8 +40,8 @@ stages=DESUGAR,MARK
 --
 -- A handle is the runtime's socket at the authority its opening extern was
 -- granted; this module builds none, it only passes them on, so every
--- operation is charged at the handle's own authority.  The descriptor number
--- a wait needs is read from the handle (`socketFd`), and grants nothing.
+-- operation is charged at the handle's own authority.  The number a wait needs
+-- is read from the handle (`socketFd`), and grants nothing.
 
 import async.{
   Async,
@@ -488,7 +488,8 @@ sendString : Connection h ->
   Async <Clock, Net h | e> (Result IoError Unit)
 sendString conn s = sendAll conn (B.encodeUtf8 s)
 
--- | Closes a connection.
+-- | Closes a connection. A task parked on it wakes with an error of kind
+-- `io_error.Closed`, which any later operation but a second `close` gives too.
 export
 close : Connection h -> Async <Net h | e> (Result IoError Unit)
 close conn = liftIO (u => N.close conn)

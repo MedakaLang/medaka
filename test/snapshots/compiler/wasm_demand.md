@@ -1,5 +1,5 @@
 # META
-source_lines=3184
+source_lines=3186
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{sitePackable}
@@ -21,7 +21,7 @@ import ir.core_ir.{
   CProgram(..), DeclFacts(..), EntryFact(..), CBind(..), CClause(..), CExpr(..),
   CField(..), CGuard(..), CImplEntry(..), CImplBody(..), CStmt(..), CArm(..),
   CHead(..), CTree(..), CTBranch(..), CallSite(..), CallMode(..), FailSite(..),
-  litRuntimeType, ifaceMethodArityKey, MethodResultFact(..)
+  litRuntimeType, ifaceMethodArityKey, MethodResultFact(..), isRuntimeBoundHead
 }
 import ir.extern_types.{ExternDeclFact(..)}
 import ir.extern_lower.{externRuntimeKey}
@@ -171,21 +171,26 @@ noteArity acc n =
 noteRefBox : DemandAcc -> DemandAcc
 noteRefBox acc = if acc.seenRefBox then acc else { acc | seenRefBox = True }
 
+-- a declared bound this target's host holds calls to: it starts no program, so an
+-- `Exec` bound is its body alone
+isHostBoundHead : String -> Bool
+isHostBoundHead name = isRuntimeBoundHead name && name /= "$withExecBound"
+
 -- an occurrence of a name: every demand and host key the catalog lists for it
 noteName : DemandAcc -> String -> DemandAcc
-noteName acc "$withFileReadBound" = noteFileBound acc
-noteName acc "$withFileWriteBound" = noteFileBound acc
-noteName acc name =
-  let acc = match wasmFamily name
-    Some WasmRefCell => noteRefBox acc
-    _ => acc
-  walkEach
-    noteArity
-    (walkEach
-      noteKey
-      (walkEach noteUse acc (wasmUses name))
-      (wasmHostKeys name))
-    (wasmTupleArities name)
+noteName acc name
+  | isHostBoundHead name = noteFileBound acc
+  | otherwise =
+    let acc = match wasmFamily name
+      Some WasmRefCell => noteRefBox acc
+      _ => acc
+    walkEach
+      noteArity
+      (walkEach
+        noteKey
+        (walkEach noteUse acc (wasmUses name))
+        (wasmHostKeys name))
+      (wasmTupleArities name)
 
 -- a name the emitter lowers as an extern: a user `js` binding, else a catalog
 -- extern
@@ -193,11 +198,7 @@ noteExtern : DemandScope -> DemandAcc -> String -> DemandAcc
 noteExtern sc acc name = match omLookup name sc.jsBinds
   None => match externRuntimeKey sc.externFacts name
     Some key => noteName acc key
-    None =>
-      if name == "$withFileReadBound" || name == "$withFileWriteBound" then
-        noteFileBound acc
-      else
-        acc
+    None => if isHostBoundHead name then noteFileBound acc else acc
   Some (js, (params, result)) =>
     if omHasKey name acc.seenJs then
       acc
@@ -242,7 +243,7 @@ jsPathKeys = ["mdk_path_reset", "mdk_path_push"]
 jsResultKeys : List String
 jsResultKeys = ["mdk_result_len", "mdk_result_byte"]
 
--- a declared file bound pushes its grant, a cons list of $str elements
+-- a declared bound pushes its grant, a cons list of $str elements
 noteFileBound : DemandAcc -> DemandAcc
 noteFileBound acc =
   walkEach noteKey (noteUse (noteUse acc UseStr) UseList) fileBoundHostKeys
@@ -2191,8 +2192,8 @@ helperManifestWith _ _ _ "ioReadFileLines" =
     ])
 helperManifestWith _ _ _ "ioFetchTextLines" =
   helperFunctions
-    [("mdk_fetch_text_io", 1)]
-    ["mdk_push_path", "mdk_fetch_text", "mdk_io_result_to_str"]
+    [("mdk_fetch_text_io", 2)]
+    (grantedPathCalls ["mdk_fetch_text"])
 helperManifestWith _ _ _ "ioFileExistsLines" =
   helperFunctions
     [("mdk_file_exists_io", 2)]
@@ -2651,7 +2652,8 @@ helperDependencies _ "ioArgsLines" = ["utf8LossyRuntimeLines"]
 helperDependencies _ "ioCanonicalizeLines" =
   ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
 helperDependencies _ "ioExecutablePathLines" = ["ioResultLines"]
-helperDependencies _ "ioFetchTextLines" = ["ioPushPathLines", "ioResultLines"]
+helperDependencies _ "ioFetchTextLines" =
+  ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
 helperDependencies _ "ioFileExistsLines" =
   ["ioPushGrantLines", "ioPushPathLines", "ioRefusedPanicLines"]
 helperDependencies _ "ioPathEntryExistsLines" =
@@ -3196,7 +3198,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DUse false (UseAlias ("backend" "wasm_symbol_names") "WN"))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Pat" true) (mem "Addr" true) (mem "BinderId" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "isTaggedFixedHead" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "DeclFacts" true) (mem "EntryFact" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CGuard" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CStmt" true) (mem "CArm" true) (mem "CHead" true) (mem "CTree" true) (mem "CTBranch" true) (mem "CallSite" true) (mem "CallMode" true) (mem "FailSite" true) (mem "litRuntimeType" false) (mem "ifaceMethodArityKey" false) (mem "MethodResultFact" true))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "DeclFacts" true) (mem "EntryFact" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CGuard" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CStmt" true) (mem "CArm" true) (mem "CHead" true) (mem "CTree" true) (mem "CTBranch" true) (mem "CallSite" true) (mem "CallMode" true) (mem "FailSite" true) (mem "litRuntimeType" false) (mem "ifaceMethodArityKey" false) (mem "MethodResultFact" true) (mem "isRuntimeBoundHead" false))))
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" true))))
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "externRuntimeKey" false))))
 (DUse false (UseGroup ("backend" "extern_requirements") ((mem "ExternRequirements" false) (mem "RequirementBinding" true) (mem "requirementHostRows" false) (mem "requirementFacts" false))))
@@ -3229,12 +3231,12 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "noteArity" ((PVar "acc") (PVar "n")) (EIf (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "n")))) (EFieldAccess (EVar "acc") "seenArities")) (EVar "acc") (ERecordUpdate (EVar "acc") ((fa "seenArities" (EBinOp "::" (EVar "n") (EFieldAccess (EVar "acc") "seenArities")))))))
 (DTypeSig false "noteRefBox" (TyFun (TyCon "DemandAcc") (TyCon "DemandAcc")))
 (DFunDef false "noteRefBox" ((PVar "acc")) (EIf (EFieldAccess (EVar "acc") "seenRefBox") (EVar "acc") (ERecordUpdate (EVar "acc") ((fa "seenRefBox" (EVar "True"))))))
+(DTypeSig false "isHostBoundHead" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isHostBoundHead" ((PVar "name")) (EBinOp "&&" (EApp (EVar "isRuntimeBoundHead") (EVar "name")) (EBinOp "/=" (EVar "name") (ELit (LString "$withExecBound")))))
 (DTypeSig false "noteName" (TyFun (TyCon "DemandAcc") (TyFun (TyCon "String") (TyCon "DemandAcc"))))
-(DFunDef false "noteName" ((PVar "acc") (PLit (LString "$withFileReadBound"))) (EApp (EVar "noteFileBound") (EVar "acc")))
-(DFunDef false "noteName" ((PVar "acc") (PLit (LString "$withFileWriteBound"))) (EApp (EVar "noteFileBound") (EVar "acc")))
-(DFunDef false "noteName" ((PVar "acc") (PVar "name")) (EBlock (DoLet false false (PVar "acc") (EMatch (EApp (EVar "wasmFamily") (EVar "name")) (arm (PCon "Some" (PCon "WasmRefCell")) () (EApp (EVar "noteRefBox") (EVar "acc"))) (arm PWild () (EVar "acc")))) (DoExpr (EApp (EApp (EApp (EVar "walkEach") (EVar "noteArity")) (EApp (EApp (EApp (EVar "walkEach") (EVar "noteKey")) (EApp (EApp (EApp (EVar "walkEach") (EVar "noteUse")) (EVar "acc")) (EApp (EVar "wasmUses") (EVar "name")))) (EApp (EVar "wasmHostKeys") (EVar "name")))) (EApp (EVar "wasmTupleArities") (EVar "name"))))))
+(DFunDef false "noteName" ((PVar "acc") (PVar "name")) (EIf (EApp (EVar "isHostBoundHead") (EVar "name")) (EApp (EVar "noteFileBound") (EVar "acc")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "acc") (EMatch (EApp (EVar "wasmFamily") (EVar "name")) (arm (PCon "Some" (PCon "WasmRefCell")) () (EApp (EVar "noteRefBox") (EVar "acc"))) (arm PWild () (EVar "acc")))) (DoExpr (EApp (EApp (EApp (EVar "walkEach") (EVar "noteArity")) (EApp (EApp (EApp (EVar "walkEach") (EVar "noteKey")) (EApp (EApp (EApp (EVar "walkEach") (EVar "noteUse")) (EVar "acc")) (EApp (EVar "wasmUses") (EVar "name")))) (EApp (EVar "wasmHostKeys") (EVar "name")))) (EApp (EVar "wasmTupleArities") (EVar "name"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "noteExtern" (TyFun (TyCon "DemandScope") (TyFun (TyCon "DemandAcc") (TyFun (TyCon "String") (TyCon "DemandAcc")))))
-(DFunDef false "noteExtern" ((PVar "sc") (PVar "acc") (PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "sc") "jsBinds")) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "externRuntimeKey") (EFieldAccess (EVar "sc") "externFacts")) (EVar "name")) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "noteName") (EVar "acc")) (EVar "key"))) (arm (PCon "None") () (EIf (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString "$withFileReadBound"))) (EBinOp "==" (EVar "name") (ELit (LString "$withFileWriteBound")))) (EApp (EVar "noteFileBound") (EVar "acc")) (EVar "acc"))))) (arm (PCon "Some" (PTuple (PVar "js") (PTuple (PVar "params") (PVar "result")))) () (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "acc") "seenJs")) (EVar "acc") (EBlock (DoLet false false (PVar "imp") (ERecordCreate "JsImport" ((fa "medakaName" (EVar "name")) (fa "jsName" (EVar "js")) (fa "params" (EVar "params")) (fa "result" (EVar "result"))))) (DoExpr (EApp (EApp (EVar "noteJsResult") (EApp (EApp (EApp (EVar "walkEach") (EVar "noteJsParam")) (ERecordUpdate (EVar "acc") ((fa "seenJs" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "imp")) (EFieldAccess (EVar "acc") "seenJs")))))) (EVar "params"))) (EVar "result"))))))))
+(DFunDef false "noteExtern" ((PVar "sc") (PVar "acc") (PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "sc") "jsBinds")) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "externRuntimeKey") (EFieldAccess (EVar "sc") "externFacts")) (EVar "name")) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "noteName") (EVar "acc")) (EVar "key"))) (arm (PCon "None") () (EIf (EApp (EVar "isHostBoundHead") (EVar "name")) (EApp (EVar "noteFileBound") (EVar "acc")) (EVar "acc"))))) (arm (PCon "Some" (PTuple (PVar "js") (PTuple (PVar "params") (PVar "result")))) () (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "acc") "seenJs")) (EVar "acc") (EBlock (DoLet false false (PVar "imp") (ERecordCreate "JsImport" ((fa "medakaName" (EVar "name")) (fa "jsName" (EVar "js")) (fa "params" (EVar "params")) (fa "result" (EVar "result"))))) (DoExpr (EApp (EApp (EVar "noteJsResult") (EApp (EApp (EApp (EVar "walkEach") (EVar "noteJsParam")) (ERecordUpdate (EVar "acc") ((fa "seenJs" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "imp")) (EFieldAccess (EVar "acc") "seenJs")))))) (EVar "params"))) (EVar "result"))))))))
 (DTypeSig false "noteJsParam" (TyFun (TyCon "DemandAcc") (TyFun (TyCon "String") (TyCon "DemandAcc"))))
 (DFunDef false "noteJsParam" ((PVar "acc") (PLit (LString "String"))) (EApp (EApp (EApp (EVar "walkEach") (EVar "noteKey")) (EApp (EApp (EVar "noteUse") (EVar "acc")) (EVar "UseStr"))) (EVar "jsPathKeys")))
 (DFunDef false "noteJsParam" ((PVar "acc") (PLit (LString "Array"))) (EApp (EApp (EApp (EVar "walkEach") (EVar "noteKey")) (EApp (EApp (EVar "noteUse") (EVar "acc")) (EVar "UseArray"))) (EBinOp "++" (EVar "jsPathKeys") (EVar "jsResultKeys"))))
@@ -3708,7 +3710,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "ioResultLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_io_result_bytes")) (ELit (LInt 0))) (ETuple (ELit (LString "mdk_io_result_to_str")) (ELit (LInt 0))))) (EListLit (ELit (LString "mdk_result_len")) (ELit (LString "mdk_result_byte")) (ELit (LString "mdk_u8_to_str_lossy")))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "ioRefusedPanicLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_refused_panic")) (ELit (LInt 0))) (ETuple (ELit (LString "mdk_err_u8arr")) (ELit (LInt 1))))) (EListLit (ELit (LString "mdk_io_result_bytes")) (ELit (LString "mdk_write_err_byte")))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "ioReadFileLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_str_not_utf8")) (ELit (LInt 1))) (ETuple (ELit (LString "mdk_read_file_io")) (ELit (LInt 2))))) (EApp (EVar "grantedPathCalls") (EListLit (ELit (LString "mdk_read_file")) (ELit (LString "mdk_io_result_bytes")) (ELit (LString "mdk_utf8_valid_count"))))))
-(DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "ioFetchTextLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_fetch_text_io")) (ELit (LInt 1))))) (EListLit (ELit (LString "mdk_push_path")) (ELit (LString "mdk_fetch_text")) (ELit (LString "mdk_io_result_to_str")))))
+(DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "ioFetchTextLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_fetch_text_io")) (ELit (LInt 2))))) (EApp (EVar "grantedPathCalls") (EListLit (ELit (LString "mdk_fetch_text"))))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "ioFileExistsLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_file_exists_io")) (ELit (LInt 2))))) (EListLit (ELit (LString "mdk_push_grant")) (ELit (LString "mdk_push_path")) (ELit (LString "mdk_file_exists")) (ELit (LString "mdk_refused_panic")))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "ioPathEntryExistsLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_path_entry_exists_io")) (ELit (LInt 2))))) (EListLit (ELit (LString "mdk_push_grant")) (ELit (LString "mdk_push_path")) (ELit (LString "mdk_path_entry_exists")) (ELit (LString "mdk_refused_panic")))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "ioCanonicalizeLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_canonicalize_path_io")) (ELit (LInt 2))))) (EApp (EVar "grantedPathCalls") (EListLit (ELit (LString "mdk_canonicalize_path"))))))
@@ -3873,7 +3875,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "helperDependencies" (PWild (PLit (LString "ioArgsLines"))) (EListLit (ELit (LString "utf8LossyRuntimeLines"))))
 (DFunDef false "helperDependencies" (PWild (PLit (LString "ioCanonicalizeLines"))) (EListLit (ELit (LString "ioPushGrantLines")) (ELit (LString "ioPushPathLines")) (ELit (LString "ioResultLines"))))
 (DFunDef false "helperDependencies" (PWild (PLit (LString "ioExecutablePathLines"))) (EListLit (ELit (LString "ioResultLines"))))
-(DFunDef false "helperDependencies" (PWild (PLit (LString "ioFetchTextLines"))) (EListLit (ELit (LString "ioPushPathLines")) (ELit (LString "ioResultLines"))))
+(DFunDef false "helperDependencies" (PWild (PLit (LString "ioFetchTextLines"))) (EListLit (ELit (LString "ioPushGrantLines")) (ELit (LString "ioPushPathLines")) (ELit (LString "ioResultLines"))))
 (DFunDef false "helperDependencies" (PWild (PLit (LString "ioFileExistsLines"))) (EListLit (ELit (LString "ioPushGrantLines")) (ELit (LString "ioPushPathLines")) (ELit (LString "ioRefusedPanicLines"))))
 (DFunDef false "helperDependencies" (PWild (PLit (LString "ioPathEntryExistsLines"))) (EListLit (ELit (LString "ioPushGrantLines")) (ELit (LString "ioPushPathLines")) (ELit (LString "ioRefusedPanicLines"))))
 (DFunDef false "helperDependencies" (PWild (PLit (LString "ioFileModeLines"))) (EListLit (ELit (LString "ioPushGrantLines")) (ELit (LString "ioPushPathLines")) (ELit (LString "ioResultLines")) (ELit (LString "ioRuntimeLines"))))
@@ -4185,7 +4187,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DUse false (UseAlias ("backend" "wasm_symbol_names") "WN"))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Pat" true) (mem "Addr" true) (mem "BinderId" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "isTaggedFixedHead" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "DeclFacts" true) (mem "EntryFact" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CGuard" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CStmt" true) (mem "CArm" true) (mem "CHead" true) (mem "CTree" true) (mem "CTBranch" true) (mem "CallSite" true) (mem "CallMode" true) (mem "FailSite" true) (mem "litRuntimeType" false) (mem "ifaceMethodArityKey" false) (mem "MethodResultFact" true))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "DeclFacts" true) (mem "EntryFact" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CGuard" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CStmt" true) (mem "CArm" true) (mem "CHead" true) (mem "CTree" true) (mem "CTBranch" true) (mem "CallSite" true) (mem "CallMode" true) (mem "FailSite" true) (mem "litRuntimeType" false) (mem "ifaceMethodArityKey" false) (mem "MethodResultFact" true) (mem "isRuntimeBoundHead" false))))
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" true))))
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "externRuntimeKey" false))))
 (DUse false (UseGroup ("backend" "extern_requirements") ((mem "ExternRequirements" false) (mem "RequirementBinding" true) (mem "requirementHostRows" false) (mem "requirementFacts" false))))
@@ -4218,12 +4220,12 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "noteArity" ((PVar "acc") (PVar "n")) (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "n")))) (EFieldAccess (EVar "acc") "seenArities")) (EVar "acc") (ERecordUpdate (EVar "acc") ((fa "seenArities" (EBinOp "::" (EVar "n") (EFieldAccess (EVar "acc") "seenArities")))))))
 (DTypeSig false "noteRefBox" (TyFun (TyCon "DemandAcc") (TyCon "DemandAcc")))
 (DFunDef false "noteRefBox" ((PVar "acc")) (EIf (EFieldAccess (EVar "acc") "seenRefBox") (EVar "acc") (ERecordUpdate (EVar "acc") ((fa "seenRefBox" (EVar "True"))))))
+(DTypeSig false "isHostBoundHead" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isHostBoundHead" ((PVar "name")) (EBinOp "&&" (EApp (EVar "isRuntimeBoundHead") (EVar "name")) (EBinOp "/=" (EVar "name") (ELit (LString "$withExecBound")))))
 (DTypeSig false "noteName" (TyFun (TyCon "DemandAcc") (TyFun (TyCon "String") (TyCon "DemandAcc"))))
-(DFunDef false "noteName" ((PVar "acc") (PLit (LString "$withFileReadBound"))) (EApp (EVar "noteFileBound") (EVar "acc")))
-(DFunDef false "noteName" ((PVar "acc") (PLit (LString "$withFileWriteBound"))) (EApp (EVar "noteFileBound") (EVar "acc")))
-(DFunDef false "noteName" ((PVar "acc") (PVar "name")) (EBlock (DoLet false false (PVar "acc") (EMatch (EApp (EVar "wasmFamily") (EVar "name")) (arm (PCon "Some" (PCon "WasmRefCell")) () (EApp (EVar "noteRefBox") (EVar "acc"))) (arm PWild () (EVar "acc")))) (DoExpr (EApp (EApp (EApp (EVar "walkEach") (EVar "noteArity")) (EApp (EApp (EApp (EVar "walkEach") (EVar "noteKey")) (EApp (EApp (EApp (EVar "walkEach") (EVar "noteUse")) (EVar "acc")) (EApp (EVar "wasmUses") (EVar "name")))) (EApp (EVar "wasmHostKeys") (EVar "name")))) (EApp (EVar "wasmTupleArities") (EVar "name"))))))
+(DFunDef false "noteName" ((PVar "acc") (PVar "name")) (EIf (EApp (EVar "isHostBoundHead") (EVar "name")) (EApp (EVar "noteFileBound") (EVar "acc")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "acc") (EMatch (EApp (EVar "wasmFamily") (EVar "name")) (arm (PCon "Some" (PCon "WasmRefCell")) () (EApp (EVar "noteRefBox") (EVar "acc"))) (arm PWild () (EVar "acc")))) (DoExpr (EApp (EApp (EApp (EVar "walkEach") (EVar "noteArity")) (EApp (EApp (EApp (EVar "walkEach") (EVar "noteKey")) (EApp (EApp (EApp (EVar "walkEach") (EVar "noteUse")) (EVar "acc")) (EApp (EVar "wasmUses") (EVar "name")))) (EApp (EVar "wasmHostKeys") (EVar "name")))) (EApp (EVar "wasmTupleArities") (EVar "name"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "noteExtern" (TyFun (TyCon "DemandScope") (TyFun (TyCon "DemandAcc") (TyFun (TyCon "String") (TyCon "DemandAcc")))))
-(DFunDef false "noteExtern" ((PVar "sc") (PVar "acc") (PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "sc") "jsBinds")) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "externRuntimeKey") (EFieldAccess (EVar "sc") "externFacts")) (EVar "name")) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "noteName") (EVar "acc")) (EVar "key"))) (arm (PCon "None") () (EIf (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString "$withFileReadBound"))) (EBinOp "==" (EVar "name") (ELit (LString "$withFileWriteBound")))) (EApp (EVar "noteFileBound") (EVar "acc")) (EVar "acc"))))) (arm (PCon "Some" (PTuple (PVar "js") (PTuple (PVar "params") (PVar "result")))) () (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "acc") "seenJs")) (EVar "acc") (EBlock (DoLet false false (PVar "imp") (ERecordCreate "JsImport" ((fa "medakaName" (EVar "name")) (fa "jsName" (EVar "js")) (fa "params" (EVar "params")) (fa "result" (EVar "result"))))) (DoExpr (EApp (EApp (EVar "noteJsResult") (EApp (EApp (EApp (EVar "walkEach") (EVar "noteJsParam")) (ERecordUpdate (EVar "acc") ((fa "seenJs" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "imp")) (EFieldAccess (EVar "acc") "seenJs")))))) (EVar "params"))) (EVar "result"))))))))
+(DFunDef false "noteExtern" ((PVar "sc") (PVar "acc") (PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "sc") "jsBinds")) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "externRuntimeKey") (EFieldAccess (EVar "sc") "externFacts")) (EVar "name")) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "noteName") (EVar "acc")) (EVar "key"))) (arm (PCon "None") () (EIf (EApp (EVar "isHostBoundHead") (EVar "name")) (EApp (EVar "noteFileBound") (EVar "acc")) (EVar "acc"))))) (arm (PCon "Some" (PTuple (PVar "js") (PTuple (PVar "params") (PVar "result")))) () (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "acc") "seenJs")) (EVar "acc") (EBlock (DoLet false false (PVar "imp") (ERecordCreate "JsImport" ((fa "medakaName" (EVar "name")) (fa "jsName" (EVar "js")) (fa "params" (EVar "params")) (fa "result" (EVar "result"))))) (DoExpr (EApp (EApp (EVar "noteJsResult") (EApp (EApp (EApp (EVar "walkEach") (EVar "noteJsParam")) (ERecordUpdate (EVar "acc") ((fa "seenJs" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "imp")) (EFieldAccess (EVar "acc") "seenJs")))))) (EVar "params"))) (EVar "result"))))))))
 (DTypeSig false "noteJsParam" (TyFun (TyCon "DemandAcc") (TyFun (TyCon "String") (TyCon "DemandAcc"))))
 (DFunDef false "noteJsParam" ((PVar "acc") (PLit (LString "String"))) (EApp (EApp (EApp (EVar "walkEach") (EVar "noteKey")) (EApp (EApp (EVar "noteUse") (EVar "acc")) (EVar "UseStr"))) (EVar "jsPathKeys")))
 (DFunDef false "noteJsParam" ((PVar "acc") (PLit (LString "Array"))) (EApp (EApp (EApp (EVar "walkEach") (EVar "noteKey")) (EApp (EApp (EVar "noteUse") (EVar "acc")) (EVar "UseArray"))) (EBinOp "++" (EVar "jsPathKeys") (EVar "jsResultKeys"))))
@@ -4697,7 +4699,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "ioResultLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_io_result_bytes")) (ELit (LInt 0))) (ETuple (ELit (LString "mdk_io_result_to_str")) (ELit (LInt 0))))) (EListLit (ELit (LString "mdk_result_len")) (ELit (LString "mdk_result_byte")) (ELit (LString "mdk_u8_to_str_lossy")))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "ioRefusedPanicLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_refused_panic")) (ELit (LInt 0))) (ETuple (ELit (LString "mdk_err_u8arr")) (ELit (LInt 1))))) (EListLit (ELit (LString "mdk_io_result_bytes")) (ELit (LString "mdk_write_err_byte")))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "ioReadFileLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_str_not_utf8")) (ELit (LInt 1))) (ETuple (ELit (LString "mdk_read_file_io")) (ELit (LInt 2))))) (EApp (EVar "grantedPathCalls") (EListLit (ELit (LString "mdk_read_file")) (ELit (LString "mdk_io_result_bytes")) (ELit (LString "mdk_utf8_valid_count"))))))
-(DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "ioFetchTextLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_fetch_text_io")) (ELit (LInt 1))))) (EListLit (ELit (LString "mdk_push_path")) (ELit (LString "mdk_fetch_text")) (ELit (LString "mdk_io_result_to_str")))))
+(DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "ioFetchTextLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_fetch_text_io")) (ELit (LInt 2))))) (EApp (EVar "grantedPathCalls") (EListLit (ELit (LString "mdk_fetch_text"))))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "ioFileExistsLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_file_exists_io")) (ELit (LInt 2))))) (EListLit (ELit (LString "mdk_push_grant")) (ELit (LString "mdk_push_path")) (ELit (LString "mdk_file_exists")) (ELit (LString "mdk_refused_panic")))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "ioPathEntryExistsLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_path_entry_exists_io")) (ELit (LInt 2))))) (EListLit (ELit (LString "mdk_push_grant")) (ELit (LString "mdk_push_path")) (ELit (LString "mdk_path_entry_exists")) (ELit (LString "mdk_refused_panic")))))
 (DFunDef false "helperManifestWith" (PWild PWild PWild (PLit (LString "ioCanonicalizeLines"))) (EApp (EApp (EVar "helperFunctions") (EListLit (ETuple (ELit (LString "mdk_canonicalize_path_io")) (ELit (LInt 2))))) (EApp (EVar "grantedPathCalls") (EListLit (ELit (LString "mdk_canonicalize_path"))))))
@@ -4862,7 +4864,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "helperDependencies" (PWild (PLit (LString "ioArgsLines"))) (EListLit (ELit (LString "utf8LossyRuntimeLines"))))
 (DFunDef false "helperDependencies" (PWild (PLit (LString "ioCanonicalizeLines"))) (EListLit (ELit (LString "ioPushGrantLines")) (ELit (LString "ioPushPathLines")) (ELit (LString "ioResultLines"))))
 (DFunDef false "helperDependencies" (PWild (PLit (LString "ioExecutablePathLines"))) (EListLit (ELit (LString "ioResultLines"))))
-(DFunDef false "helperDependencies" (PWild (PLit (LString "ioFetchTextLines"))) (EListLit (ELit (LString "ioPushPathLines")) (ELit (LString "ioResultLines"))))
+(DFunDef false "helperDependencies" (PWild (PLit (LString "ioFetchTextLines"))) (EListLit (ELit (LString "ioPushGrantLines")) (ELit (LString "ioPushPathLines")) (ELit (LString "ioResultLines"))))
 (DFunDef false "helperDependencies" (PWild (PLit (LString "ioFileExistsLines"))) (EListLit (ELit (LString "ioPushGrantLines")) (ELit (LString "ioPushPathLines")) (ELit (LString "ioRefusedPanicLines"))))
 (DFunDef false "helperDependencies" (PWild (PLit (LString "ioPathEntryExistsLines"))) (EListLit (ELit (LString "ioPushGrantLines")) (ELit (LString "ioPushPathLines")) (ELit (LString "ioRefusedPanicLines"))))
 (DFunDef false "helperDependencies" (PWild (PLit (LString "ioFileModeLines"))) (EListLit (ELit (LString "ioPushGrantLines")) (ELit (LString "ioPushPathLines")) (ELit (LString "ioResultLines")) (ELit (LString "ioRuntimeLines"))))

@@ -16,7 +16,8 @@ import. Each carries the program's path, the one its `Exec` effect names.
 The child inherits nothing. The program is an absolute path, run directly
 with no shell and no search of `PATH`. Its environment is exactly the
 `environment` list, and each of its standard streams is either a pipe to this
-program or the null device.
+program or the null device. An `Exec` bound holds of the file that would
+run, with links resolved.
 
 To run a command and collect its output in one call, `runCommand` and
 `io.runCommandOk` are simpler. Use this module when the child is long
@@ -149,7 +150,7 @@ data ProcessOperation
 The step of an operation that failed, carried by `SpawnFailed` and
 `StreamFailed`.
 
-`Validate` is checking the options. `Pipe`, `Fork`, `Chdir` and
+`Validate` is checking the program and the options. `Pipe`, `Fork`, `Chdir` and
 `ExecImage` are the steps of a launch: connecting the streams, creating
 the child, entering its working directory, and running the program.
 `LaunchHandshake` is reading the child's report of those steps. The rest
@@ -185,7 +186,9 @@ After `launchPaths` its subject is the path the failed step was given.
 
 - `InvalidSpawn`: the options were refused before any child was created.
 - `SpawnFailed`: a step of the launch failed. A program that does not
-exist is `SpawnFailed ExecImage`, not an exit status.
+exist is `SpawnFailed ExecImage`, not an exit status. One the caller's
+`Exec` authority does not admit is `SpawnFailed Validate` with the kind
+`io_error.NotCapable`, and no child is created.
 - `ProcessClosed`: the handle has been disposed.
 - `StillRunning`: `dispose` was called before the child exited.
 - `WaitFailed`, `CloseFailed`: the exit status could not be collected, or
@@ -270,8 +273,8 @@ launchPaths program opts e
 ```
 
 The error, naming the path its failed launch step was given: the working
-directory when entering it failed, the program when running it failed.
-Any other error is answered as it is.
+directory when entering it failed, the program when running it failed or
+the caller's authority does not admit it. Any other error is answered as it is.
 
 `start` and `run` already name them; this is for a launch whose outcome
 came from `checkStart`, which does not hold the options.

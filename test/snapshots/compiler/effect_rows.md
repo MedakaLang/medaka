@@ -1,5 +1,5 @@
 # META
-source_lines=506
+source_lines=511
 stages=DESUGAR,MARK
 # SOURCE
 -- Effect atoms and rows. An atom is a resolved label refined by an authority
@@ -8,7 +8,7 @@ stages=DESUGAR,MARK
 -- A row's tail is a DAG of cells; a join retains every member's atoms, since
 -- compressing it to only its unbound leaves would erase effects.
 
-import support.util.{anyList, filterList, joinWith, listLen, reverseL}
+import support.util.{anyList, contains, filterList, joinWith, listLen, reverseL}
 import support.opcount.{opBump}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omKeys}
 import types.effect_domain.{Param}
@@ -61,6 +61,12 @@ export
 atomAuth : Atom -> Authority
 atomAuth (Atom _ a) = a
 
+-- The labels whose calls the runtime holds to the bounds in force. A comment or
+-- name that says "file bound" means a bound on any of them.
+export
+runtimeBoundLabels : List String
+runtimeBoundLabels = ["FileRead", "FileWrite", "Exec", "Net"]
+
 -- The file bounds the atoms of [row] name, as (label, elements): what a run
 -- of the row is held to when nothing is left to instantiate its tail.  The
 -- elements are a grant's (`grantTerm`): a bound that admits nothing is the
@@ -87,8 +93,7 @@ export
 narrowFileAtom : Atom -> Bool
 narrowFileAtom atom = match atomLabelOf atom
   EffLabel label OriginBuiltin =>
-    (label == "FileRead" || label == "FileWrite")
-      && not (authIsTop (atomAuth atom))
+    contains label runtimeBoundLabels && not (authIsTop (atomAuth atom))
   _ => False
 
 -- The concrete parameter an atom carries, when nothing symbolic is left in it.
@@ -510,7 +515,7 @@ finishChunks [labels] = labels
 finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false) (mem "joinWith" false) (mem "listLen" false) (mem "reverseL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "filterList" false) (mem "joinWith" false) (mem "listLen" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omKeys" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" false))))
@@ -536,10 +541,12 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DFunDef false "atomKey" ((PCon "Atom" (PVar "l") PWild)) (EApp (EVar "labelKey") (EVar "l")))
 (DTypeSig true "atomAuth" (TyFun (TyCon "Atom") (TyCon "Authority")))
 (DFunDef false "atomAuth" ((PCon "Atom" PWild (PVar "a"))) (EVar "a"))
+(DTypeSig true "runtimeBoundLabels" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "runtimeBoundLabels" () (EListLit (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "Exec")) (ELit (LString "Net"))))
 (DTypeSig true "rowFileBounds" (TyFun (TyCon "EffRow") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "rowFileBounds" ((PVar "row")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "atom")) (EIf (EApp (EVar "narrowFileAtom") (EVar "atom")) (EListLit (ETuple (EApp (EVar "atomLabel") (EVar "atom")) (EMatch (EApp (EVar "authGrantShape") (EApp (EVar "atomAuth") (EVar "atom"))) (arm (PCon "GrantParts" (PAs "elems" (PCons PWild PWild)) PWild) () (EVar "elems")) (arm PWild () (EListLit (ELit (LString ""))))))) (EListLit)))) (EApp (EVar "fst") (EApp (EVar "rowFlat") (EVar "row")))))
 (DTypeSig true "narrowFileAtom" (TyFun (TyCon "Atom") (TyCon "Bool")))
-(DFunDef false "narrowFileAtom" ((PVar "atom")) (EMatch (EApp (EVar "atomLabelOf") (EVar "atom")) (arm (PCon "EffLabel" (PVar "label") (PCon "OriginBuiltin")) () (EBinOp "&&" (EBinOp "||" (EBinOp "==" (EVar "label") (ELit (LString "FileRead"))) (EBinOp "==" (EVar "label") (ELit (LString "FileWrite")))) (EApp (EVar "not") (EApp (EVar "authIsTop") (EApp (EVar "atomAuth") (EVar "atom")))))) (arm PWild () (EVar "False"))))
+(DFunDef false "narrowFileAtom" ((PVar "atom")) (EMatch (EApp (EVar "atomLabelOf") (EVar "atom")) (arm (PCon "EffLabel" (PVar "label") (PCon "OriginBuiltin")) () (EBinOp "&&" (EApp (EApp (EVar "contains") (EVar "label")) (EVar "runtimeBoundLabels")) (EApp (EVar "not") (EApp (EVar "authIsTop") (EApp (EVar "atomAuth") (EVar "atom")))))) (arm PWild () (EVar "False"))))
 (DTypeSig true "atomConst" (TyFun (TyCon "Atom") (TyApp (TyCon "Option") (TyCon "Param"))))
 (DFunDef false "atomConst" ((PCon "Atom" PWild (PVar "a"))) (EApp (EVar "authConst") (EVar "a")))
 (DTypeSig true "atomBuiltin" (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyCon "Atom"))))
@@ -676,7 +683,7 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DFunDef false "finishChunks" ((PVar "chunks")) (EApp (EApp (EVar "atomsUnion") (EListLit)) (EApp (EApp (EVar "flattenChunks") (EVar "chunks")) (EListLit))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false) (mem "joinWith" false) (mem "listLen" false) (mem "reverseL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "filterList" false) (mem "joinWith" false) (mem "listLen" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omKeys" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" false))))
@@ -702,10 +709,12 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DFunDef false "atomKey" ((PCon "Atom" (PVar "l") PWild)) (EApp (EVar "labelKey") (EVar "l")))
 (DTypeSig true "atomAuth" (TyFun (TyCon "Atom") (TyCon "Authority")))
 (DFunDef false "atomAuth" ((PCon "Atom" PWild (PVar "a"))) (EVar "a"))
+(DTypeSig true "runtimeBoundLabels" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "runtimeBoundLabels" () (EListLit (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "Exec")) (ELit (LString "Net"))))
 (DTypeSig true "rowFileBounds" (TyFun (TyCon "EffRow") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "rowFileBounds" ((PVar "row")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "atom")) (EIf (EApp (EVar "narrowFileAtom") (EVar "atom")) (EListLit (ETuple (EApp (EVar "atomLabel") (EVar "atom")) (EMatch (EApp (EVar "authGrantShape") (EApp (EVar "atomAuth") (EVar "atom"))) (arm (PCon "GrantParts" (PAs "elems" (PCons PWild PWild)) PWild) () (EVar "elems")) (arm PWild () (EListLit (ELit (LString ""))))))) (EListLit)))) (EApp (EVar "fst") (EApp (EVar "rowFlat") (EVar "row")))))
 (DTypeSig true "narrowFileAtom" (TyFun (TyCon "Atom") (TyCon "Bool")))
-(DFunDef false "narrowFileAtom" ((PVar "atom")) (EMatch (EApp (EVar "atomLabelOf") (EVar "atom")) (arm (PCon "EffLabel" (PVar "label") (PCon "OriginBuiltin")) () (EBinOp "&&" (EBinOp "||" (EBinOp "==" (EVar "label") (ELit (LString "FileRead"))) (EBinOp "==" (EVar "label") (ELit (LString "FileWrite")))) (EApp (EVar "not") (EApp (EVar "authIsTop") (EApp (EVar "atomAuth") (EVar "atom")))))) (arm PWild () (EVar "False"))))
+(DFunDef false "narrowFileAtom" ((PVar "atom")) (EMatch (EApp (EVar "atomLabelOf") (EVar "atom")) (arm (PCon "EffLabel" (PVar "label") (PCon "OriginBuiltin")) () (EBinOp "&&" (EApp (EApp (EVar "contains") (EVar "label")) (EVar "runtimeBoundLabels")) (EApp (EVar "not") (EApp (EVar "authIsTop") (EApp (EVar "atomAuth") (EVar "atom")))))) (arm PWild () (EVar "False"))))
 (DTypeSig true "atomConst" (TyFun (TyCon "Atom") (TyApp (TyCon "Option") (TyCon "Param"))))
 (DFunDef false "atomConst" ((PCon "Atom" PWild (PVar "a"))) (EApp (EVar "authConst") (EVar "a")))
 (DTypeSig true "atomBuiltin" (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyCon "Atom"))))

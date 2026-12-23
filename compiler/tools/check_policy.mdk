@@ -13,7 +13,8 @@ import frontend.ast.{TyConOrigin(..)}
 import string.{trimLeft}
 import support.char.{isControlChar}
 import types.effect_domain.{
-  canonParam, drender, isSubTop, Param(..), pathClimbs, pathSpelling
+  canonParam, drender, isSubTop, Param(..), pathClimbs, pathSpelling,
+  programSpelling
 }
 import types.effect_authority.{authConsts}
 import types.effect_param_decode.{decodeSetParam}
@@ -284,13 +285,13 @@ stubSource = stringConcat
     "removeFile p g = Err \"\"\n",
     "rename o n gs gd = Err \"\"\n",
     "removeDir p g = Err \"\"\n",
-    -- exec
-    "runCommand cmd a = Err \"\"\n",
-    "runCommandBatch cmd j a = []\n",
-    -- net
-    "netResolve h = Err \"\"\n",
-    "netTcpConnect h p = Err \"\"\n",
-    "netTcpListen h p = Err \"\"\n",
+    -- exec: the program's grant is last
+    "runCommand cmd a g = Err \"\"\n",
+    "runCommandBatch cmd j a g = []\n",
+    -- net: a host's grant is last
+    "netResolve h g = Err \"\"\n",
+    "netTcpConnect h p g = Err \"\"\n",
+    "netTcpListen h p g = Err \"\"\n",
     "netListenPort fd = Err \"\"\n",
     "netTcpAccept fd = Err \"\"\n",
     "netSend fd b = Err \"\"\n",
@@ -618,6 +619,7 @@ paramToml : Param -> String
 paramToml p = match canonParam p
   PPrefix (Some s) => tomlQuote s
   PPath (Some s) => tomlQuote (pathSpelling s)
+  PProgram (Some s) => tomlQuote (programSpelling s)
   PSet (Some xs) => "[\{joinWith ", " (map tomlQuote xs)}]"
   PProduct ax if not (isSubTop (PProduct ax)) => "{ \{productTomlInline ax} }"  -- WS-4 inline table
   _ => "true"
@@ -894,6 +896,7 @@ paramAllowTok : String -> Param -> String
 paramAllowTok label p = match canonParam p
   PPrefix (Some s) => "\{label}=\{s}"
   PPath (Some s) => "\{label}=\{pathSpelling s}"
+  PProgram (Some s) => "\{label}=\{programSpelling s}"
   PSet (Some xs) => "\{label}={\{joinWith "," xs}}"
   PProduct ax if not (isSubTop (PProduct ax)) =>
     "\{label}=\{productAllowRhs ax}"  -- WS-4 round-trip form

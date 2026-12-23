@@ -289,13 +289,10 @@ The refusal is `Err "ENOTCAPABLE: <path> is outside the granted authority [<elem
 or, for a path with no canonical form,
 `Err "ENOTCAPABLE: <path> cannot be resolved to a real path, so the granted authority [<elements>] cannot admit it"`,
 from an extern that returns a `Result`, and a panic with the same text, no token,
-from `fileExists`, whose answer could otherwise be mistaken for a real one. The whole domain confines nothing. `Net` has the same problem
-and not yet the answer: a host part such as `a.com/../x`, a percent-encoded
-byte, or a `.` segment is not normalized, and the socket externs, which take a
-host and a port, receive no grant. That is open.
+from `fileExists`, whose answer could otherwise be mistaken for a real one. The whole domain confines nothing.
 
 **For the path labels, the order compares normalized paths.** `FileRead` and
-`FileWrite` are the labels whose externs receive a grant and canonicalize, so
+`FileWrite` are the labels whose element is always a path, so
 the checker reads their elements as the runtime does, as far as it can without
 the file system. Their normal form is lexical: empty and `.` components are
 dropped, a `..` at the root of an absolute path stays at the root, and a
@@ -336,13 +333,85 @@ directory as the bare label. Every other `Prefix` label keeps the textual order
 above, the built-in ones whose element is not a path (`Net`, `FFI`) and every
 user label (`effect Store Prefix`): there `..` is two characters.
 
-`Exec` is a path label in the checker. Its element is the path of the program
-run, compared in the normal form above, so `"/usr/bin/../sbin/x"` is not within
-`"/usr/bin/*"` and `"/usr/bin/./env"` is. The runtime checks no `Exec` grant: a
-`..` in a part of the program's path the abstraction cannot see
-(`"/usr/bin/" ++ name`), a symbolic link, and the `PATH` search a bare program
-name stands for (`"git"`) are outside what an `Exec` bound holds of. A manifest
-entry `Exec = "git"` names a search, not a file.
+**An `Exec` element names a program.** One with a `/` before any trailing `*`
+is a path, compared in the normal form above: `"/usr/bin/../sbin/x"` is not
+within `"/usr/bin/*"`, and `"/usr/bin/./env"` is. One without is a *name*, which
+the runtime looks up in `PATH`. `"git"` admits that name, and `"git*"` the names
+that begin with `git`. A name and a path are never compared, since what `PATH`
+gives is a runtime fact, so only `*` and the whole domain admit both. `"./git"`
+is therefore not `"git"`: it is the file `git` in the working directory. Its
+normal form drops the `.` as every path's does, and its rendering keeps `./` in
+front of a relative path that has no other `/`, in a row, a manifest and a
+policy.
+
+The runtime holds each start of a program to its grant and to the declared
+bounds in force, as it holds a file operation, by the real file that would run:
+
+- A program written with a `/` is judged by its canonical form. One written
+  without is looked up as `posix_spawnp` does, in the directories of `PATH` in
+  order, and judged by the canonical form of the first executable regular file
+  found.
+- An element that is a path is read as a file element is. An exact name is the
+  file `PATH` gives for it, and a pattern `s*` without a `/` is the pattern
+  `d/s*` for each directory `d` of `PATH`. The elements of a declared bound are
+  taken once, when it is entered, so a program that appears earlier in `PATH`
+  afterwards is not the one the bound names. An exact element that is a link
+  admits what the link names; a link in a pattern's directory that leads
+  outside it is refused.
+- What is executed is the file that was judged, by its canonical path, with
+  `argv[0]` as the call wrote it. The name is not looked up again.
+- A name that `PATH` gives no program for has no file to judge. It is judged by
+  its text: an exact name admits itself, a name pattern the names it begins, and
+  `*` every name. When every authority admits it the call has the result it has
+  under no bound (`Ok (127, "", …)` from `runCommand`), and otherwise it is
+  refused. A path that names no file has a canonical form all the same (above),
+  and is judged by it.
+- A refusal is `ENOTCAPABLE` in the wording above: an `Err` from `runCommand`,
+  one for each refused row of `runCommandBatch`, and from `process.start` and
+  `process.submit` an error of the kind `NotCapable`, with no child created.
+
+A bound says which program file starts. The child is not confined, and it
+inherits the environment, the working directory and the standard input that
+`runCommand` gives it: an `Exec` authority already covers whatever the program
+does. The check and the execution are two steps, so another process that
+replaces the file, or a directory on the way to it, between them can change what
+runs.
+
+**A `Net` element names a host as text.** The externs that take a host
+(`netResolve`, `netTcpConnect`, `netConnectStart`, `netTcpListen`) receive the
+grant of the call, and the runtime judges the host against it and against every
+declared `Net` bound in force before it looks the name up or opens a socket:
+
+- Host and element are compared in a normal form: ASCII letters in lower case,
+  and an exact host without the one `.` that may end it. Nothing is decoded,
+  resolved or rewritten beyond that, so another spelling of an address
+  (`"127.1"`, `"0:0:0:0:0:0:0:1"`) is another name.
+- An exact element admits the host with its normal form. A pattern `s*` admits
+  each host whose normal form begins with that of `s`, and `*` admits every one.
+  The empty element admits nothing, and neither does one that holds a NUL.
+- The empty listen address is every interface, so only the whole domain or `*`
+  admits it.
+- A refusal is `Err "ENOTCAPABLE: …"` in the wording above.
+- An extern that takes a socket or a listener judges nothing: the index of the
+  handle carries the authority it was opened at, and a connection a listener
+  accepts is at the listener's.
+
+The checker compares the text as written, without this normal form, so it
+refuses `"API.example.com"` within `"api.example.com"`, and everything it admits
+the runtime does too, with one exception: `"a.com."` lies within `"a.com.*"` as
+text and not in normal form, and the runtime refuses it.
+
+The bound holds names. Which address a name leads to is not judged: the
+resolver's configuration, its search domains, `/etc/hosts` and the answer of a
+name server that changes between two calls all stand outside it. A program held
+to `"api.example.com"` reaches whatever address the system gives that name.
+
+`fetchText` names a URL, which its host judges as text, in no normal form, since
+most of a URL depends on case. A pattern must begin the URL as written and also
+as `fetch` resolves it, so `"https://a.com/public/../x"` is refused under
+`"https://a.com/public/*"`, which the checker's order admits. Under a grant or a
+bound that leaves some URL out it follows no redirect, because nothing has
+judged the target; the call is an `Err` that begins `ENOTCAPABLE`.
 
 The `FFI` parameter has a grammar of its own at a declaration: in an extern's
 own row it is `"HOST"` or `"HOST/LIBRARY"` with HOST `c` or `js` and a non-empty
@@ -352,7 +421,7 @@ text, so `"c*"` admits `"c"` and `"c/lib"`, `"c"` admits only `"c"`, and `"c/*"`
 does not admit `"c"`.
 
 The runtime confines each call against its own grant, the element the checker
-derived at the call site, and every enclosing closed declared file row. These
+derived at the call site, and every enclosing closed declared file, `Exec` or `Net` row. These
 are separate checks: both the call's grant and each declared bound must admit
 the physical target. Thus `"data/link/" ++ name` under `<FileWrite "data/*">`
 cannot follow a symlink from `data/link` to a directory outside `data`, even
@@ -1035,11 +1104,15 @@ authority the producing extern was granted (`netTcpConnect : (host : String) ->
 Int -> <Net host> Result String (Socket host)`), and every extern that consumes
 one is charged at its index (`netSend : Socket h -> … <Net h> …`). A field of
 such a type carries its parameter, since no importer can build a value of it.
-A descriptor number read from one (`socketFd`) grants nothing: no extern that
-reaches an endpoint accepts a number. A program adds no proof source: a
-redeclared catalog extern must be an instance of the catalog's signature, so it
-may fix `h` (`Socket "a.com/*"`) and is then charged at what it fixed, and a
-foreign extern's types must cross the C boundary, which an extern type does not.
+The handle is a token the runtime hands out once, so an extern given a closed
+one answers `EBADF` (a second close is `Ok` and does nothing) and never acts on
+the descriptor that took its number.
+The number read from one (`socketFd`) is that token and grants nothing: no
+extern that reaches an endpoint accepts a number. A program adds no proof
+source: a redeclared catalog extern must be an instance of the catalog's
+signature, so it may fix `h` (`Socket "a.com/*"`) and is then charged at what it
+fixed, and a foreign extern's types must cross the C boundary, which an extern
+type does not.
 
 A constructor may bind an existential authority by a kinded group leading its
 fields, `data AnyHandle = AnyHandle (p : Authority FileRead) (Handle p)`.
@@ -1787,8 +1860,8 @@ cannot move a bound it runs under (§2.3). Five edges bound that claim:
   and are granted the whole domain. The escape check holds the declaration
   that reaches them to its declared row, so they are bounded by that row, not
   by the value's index.
-- **`Net`.** The claim holds of the strings a program passes, and host
-  normalization is open (§2.3).
+- **`Net`.** The runtime holds a connection to the host names of the row, and
+  not to the addresses they lead to (§2.3).
 - **Names move within a write bound.** `rename` asks for `FileWrite` on both
   names and for nothing else. A program that may write `logs/*` and read
   `logs/mine/*` can move any file of `logs/` under `logs/mine/` and read it, so

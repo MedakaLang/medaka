@@ -19,6 +19,7 @@ dtopIn : List (String, Param) -> EffLabel -> Param
 dtopIn domains label = match lookupDomain (labelKey label) domains
   PPrefix None => PPrefix None
   PPath None => PPath None
+  PProgram None => PProgram None
   PSet None => PSet None
   p@(PProduct _) => p
   _ => PUnit
@@ -36,6 +37,7 @@ writtenParam : Param -> EffParamTy -> Param
 writtenParam top EPTop = top
 writtenParam (PPrefix None) (EPLit s) = canonParam (PPrefix (Some s))
 writtenParam (PPath None) (EPLit s) = canonParam (PPath (Some s))
+writtenParam (PProgram None) (EPLit s) = canonParam (PProgram (Some s))
 writtenParam (PSet None) (EPLit s) = PSet (Some [s])
 writtenParam (PSet None) (EPSet xs) = PSet (Some (sortUniqS xs))
 writtenParam (PProduct schema) (EPLit s) = productPrimaryLift schema s
@@ -104,6 +106,7 @@ effectParamProblems _ _ (EPName _) = []
 effectParamProblems _ _ EPTop = []
 effectParamProblems l (PPrefix None) (EPLit pat) = prefixLiteralProblems l pat
 effectParamProblems l (PPath None) (EPLit pat) = prefixLiteralProblems l pat
+effectParamProblems l (PProgram None) (EPLit pat) = prefixLiteralProblems l pat
 effectParamProblems _ (PSet None) (EPLit _) = []
 -- A bare literal on a Product label lifts into the first axis as the
 -- domain does (`productPrimaryLift`): a prefix pattern for a Prefix axis, a
@@ -118,6 +121,8 @@ effectParamProblems _ (PSet None) (EPSet _) = []
 effectParamProblems l (PPrefix None) (EPSet _) =
   ["label `\{l}` takes a prefix pattern, not a set"]
 effectParamProblems l (PPath None) (EPSet _) =
+  ["label `\{l}` takes a prefix pattern, not a set"]
+effectParamProblems l (PProgram None) (EPSet _) =
   ["label `\{l}` takes a prefix pattern, not a set"]
 effectParamProblems l (PProduct _) (EPSet _) = [
   "label `\{l}` takes named axes such as `Host=... Method=...`, not a bare set",

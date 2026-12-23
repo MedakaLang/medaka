@@ -259,6 +259,7 @@ letBindName (LetBind n _ _ _) = [n]
 literalAuthority : Param -> String -> Authority
 literalAuthority (PPrefix _) s = AConst (canonParam (PPrefix (Some s)))
 literalAuthority (PPath _) s = AConst (canonParam (PPath (Some s)))
+literalAuthority (PProgram _) s = AConst (canonParam (PProgram (Some s)))
 literalAuthority (PSet _) s = AConst (PSet (Some [s]))
 literalAuthority (PProduct schema) s = AConst (productPrimaryLift schema s)
 literalAuthority top _ = authTop top
@@ -277,6 +278,8 @@ concatAuthority : Param ->
 concatAuthority (top@(PPrefix _)) env lets a b =
   mapOption (suffixed env lets b) (alphaSyntax top env lets a)
 concatAuthority (top@(PPath _)) env lets a b =
+  mapOption (suffixed env lets b) (alphaSyntax top env lets a)
+concatAuthority (top@(PProgram _)) env lets a b =
   mapOption (suffixed env lets b) (alphaSyntax top env lets a)
 concatAuthority (top@(PProduct _)) env lets a b =
   mapOption (suffixed env lets b) (alphaSyntax top env lets a)

@@ -2305,7 +2305,7 @@ randomFloatRuntimeLines callW _tailW = [
 --   no element: the whole domain.  The host confines the path against that grant
 --   and every enclosing declared bound of the same mode, as medaka_rt.c
 --   mdk_confine_bounds does, and a refusal is an Err of the extern's result.
---   fetchText : push url, mdk_fetch_text() -> i32 (1=Ok body / 0=Err message), both on the
+--   fetchText : push grant, push url, mdk_fetch_text() -> i32 (1=Ok body / 0=Err message), both on the
 --     result channel; wrap as readFile does.
 --   getEnv    : push name, mdk_get_env() -> i32 (1=Some / 0=None); rebuild $str and
 --     wrap Some (struct.new $C_Some, ord 0) / None (i31 ord 1).
@@ -2843,9 +2843,10 @@ ioFetchTextLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
 ioFetchTextLines callW _tailW = [
-  "  ;; fetchText : $str url -> Result String String.  1=Ok body / 0=Err message.",
+  "  ;; fetchText : $str url -> grant -> Result String String.  1=Ok body / 0=Err message.",
   "  ;; The host import answers with a promise, so under JSPI the guest suspends in the call.",
-  "  (func $mdk_fetch_text_io (param $url (ref $str)) (result (ref eq))",
+  "  (func $mdk_fetch_text_io (param $url (ref $str)) (param $g (ref eq)) (result (ref eq))",
+  "    (\{callW "mdk_push_grant" 1} (local.get $g))",
   "    (\{callW "mdk_push_path" 1} (local.get $url))",
   "    (if (result (ref eq)) (\{callW "mdk_fetch_text" 0})",
   "      (then (struct.new $C_Ok (i32.const 0) (\{callW "mdk_io_result_to_str" 0})))",

@@ -20,6 +20,7 @@ applyValues : Value a -> List (Value a) -> <a> Value a
 applyVariantUpdates : List (String, Value a) -> List String -> List (Value a) -> List (Value a)
 arrayToListG : Array a -> List a
 arrayToListGo : Array a -> Int -> Int -> List a
+asEvaluator : (Unit -> <a> b) -> <FileWrite | a> b
 awaitsArgs : Value a -> Bool
 begins : Option String -> String -> Bool
 bindNames : List (String, String) -> List (String, Ref (Value a)) -> List (String, Ref (Value a))
@@ -67,7 +68,7 @@ composeBwd : Value a -> Value a -> Value a
 composeFwd : Value a -> Value a -> Value a
 concatList : List (List a) -> List a
 confineEnclosing : Bool -> Bool -> String -> List (Bool, List String, List ElementForm) -> <FileRead | a> Option String
-confineFileBounds : Bool -> Bool -> List String -> String -> <FileRead | a> Option String
+confineFileBounds : Bool -> Bool -> List String -> String -> <FileRead, FileWrite | a> Option String
 confineForms : Bool -> List String -> List ElementForm -> String -> <FileRead | a> Option String
 confinePath : Bool -> List String -> String -> <FileRead | a> Option String
 confined : Bool -> Confine -> Value <IO> -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
@@ -261,6 +262,7 @@ makeCtor : String -> Int -> Value a
 makeCtorGo : String -> Int -> List (Value a) -> Value a
 mapResultOk : (a -> b) -> Result String a -> Result String b
 markFunSite : Value a -> <a> Unit
+markPerformed : String -> <FileWrite | a> Unit
 markTrapSite : Expr -> Unit
 matchAs : String -> Pat -> Value a -> Option (List (String, Value a))
 matchCons : Pat -> Pat -> Value a -> List (Value a) -> Option (List (String, Value a))
@@ -515,6 +517,7 @@ pathComponents : String -> List String
 pathMax : Int
 payloadArity : ConPayload -> Int
 pendingRunDiags : Ref (List (String, String, List Diag))
+performedLog : Ref String
 pickByKey : List (Value a) -> String -> <a> Value a
 plainBind : List (String, List String) -> (String, String) -> List (String, Ref (Value a)) -> List (String, Ref (Value a))
 positionsById : String -> String -> List ((String, String, String), List Int) -> Option (List Int)
@@ -568,9 +571,9 @@ runInit : Map String (Ref (Value a), Unit -> <a> Value a) -> String -> <a> Unit
 runInits : List (String, (Ref (Value a), Unit -> <a> Value a)) -> List String -> <a> Unit
 runJsonMode : Ref Bool
 runMainForEffect : List (String, Value a) -> <a> Value a
-runRandomState : Value a -> <Env, Rand | a> Value a
-runRngDraw : Unit -> <Env, Rand | a> U64
-runRngEnsure : Unit -> <Env, Rand | a> Unit
+runRandomState : Value a -> <Env, FileWrite, Rand | a> Value a
+runRngDraw : Unit -> <Env, FileWrite, Rand | a> U64
+runRngEnsure : Unit -> <Env, FileWrite, Rand | a> Unit
 runRngRef : Ref U64
 runRngSeeded : Ref Bool
 runSeeds : (Value a -> <a> Value a) -> Value a -> <a> Value a

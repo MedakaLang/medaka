@@ -329,8 +329,18 @@ here. A link that is in place when the program starts is followed: a bound
 written `"cfg/link/*"` names the directory `cfg/link` points at. A link the
 program makes later does not move a bound, because a bound names the files its
 elements named when its function was entered, and `main` is entered when the
-program starts. Every other label compares text, `Net` and your own
+program starts. Apart from `Exec`, every other label compares text, `Net` and your own
 `effect Store Prefix` included, and there `..` is two characters.
+
+`Exec` is read the same way when its program is written with a `/`. A program
+written without one, such as `"git"`, is a name the runtime looks up in `PATH`,
+so `"git"` and `"./git"` are two programs and neither lies within the other's
+bound. The runtime judges a call by the file that would run.
+
+A `Net` element is a host as text, and the runtime judges each host before it
+looks the name up. There it ignores the case of letters and one final dot, which
+the compiler does not: `"API.example.com"` is not within `"api.example.com"` when
+the program is checked. Only the name is judged, never the address it leads to.
 
 The check has limits, each listed under "Open edges" in the
 [reference](effects-7-reference.md):
