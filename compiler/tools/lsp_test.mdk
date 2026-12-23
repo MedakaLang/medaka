@@ -1,0 +1,20 @@
+import tools.lsp.{definitionRangeParsed}
+import frontend.parser.{parseWithPositionsOpt}
+import json.{Json(..), jObject}
+import test.{expectAll, expectEqual}
+
+lineRange : Int -> Int -> Int -> Json
+lineRange line from to =
+  let at n = jObject [("line", JInt line), ("character", JInt n)]
+  jObject [("start", at from), ("end", at to)]
+
+test "a definition whose span does not fit the text has no location" =
+  let parsed = parseWithPositionsOpt "first = 1\ndata Late = Ctor Int\n"
+  let shorter = "first = 1\n"
+  expectAll [
+    expectEqual
+      (Some (lineRange 0 0 5))
+      (definitionRangeParsed shorter "first" parsed),
+    expectEqual None (definitionRangeParsed shorter "Late" parsed),
+    expectEqual None (definitionRangeParsed shorter "Ctor" parsed),
+  ]

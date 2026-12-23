@@ -1463,6 +1463,9 @@ gradeCompletionFull s =
     unless
       (elem "alpha" labels)
       "the buffer's own `alpha` is missing from the env",
+    reports
+      (elem "floatSignBit" labels)
+      "core's private `floatSignBit` is among the candidates",
     unless
       (elem "beta" labels)
       "the buffer's own `beta` is missing from the env",
@@ -3848,6 +3851,149 @@ name = "clear"
           expectEach [
             ("process", expectEqual [] errors),
             ("error then clear", expectEqual [1, 0] counts),
+          ])
+
+-- The messages of [objs] that answer a request, as (id, error code or `Ok`).
+answersOf : List Json -> List (Json, Result Int Unit)
+answersOf objs = objs |> filterMap (obj => map (id => (id, outcome obj)) (get "id" obj))
+  where
+    outcome obj = match dig ["error", "code"] obj
+      Some (JInt code) => Err code
+      _ => Ok ()
+
+test "every request gets one response, and a notification or a response gets none" =
+  let uri = "file:///answers.mdk"
+  let at = posParams uri 0 0
+  let (errors, out) = drive [
+    initBare,
+    inited,
+    didOpenMsg uri "first = 1\n",
+    rpc 2 "textDocument/rename" at,
+    rpc 3 "textDocument/hover" at,
+    rpc 4 "textDocument/didOpen" (docParams uri),
+    jObject [
+      ("jsonrpc", JString "2.0"),
+      ("id", JString "five"),
+      ("method", JString "noSuchMethod"),
+    ],
+    jObject [("jsonrpc", JString "2.0"), ("id", JInt 6)],
+    jObject [
+      ("jsonrpc", JString "2.0"),
+      ("id", JInt 7),
+      ("result", JNull),
+    ],
+    notify "noSuchNotification" (jObject []),
+    notify "$/setTrace" (jObject []),
+    notify "textDocument/hover" at,
+    rpc 8 "shutdown" JNull,
+    bye,
+  ]
+  match decodeFrames out
+    Err e => fail e
+    Ok objs => expectEach [
+      ("process", expectEqual [] errors),
+      (
+        "answers",
+        expectEqual
+          [
+            (JInt 1, Ok ()),
+            (JInt 2, Err (-32601)),
+            (JInt 3, Ok ()),
+            (JInt 4, Err (-32601)),
+            (JString "five", Err (-32601)),
+            (JInt 6, Err (-32600)),
+            (JInt 8, Ok ()),
+          ]
+          (answersOf objs),
+      ),
+      (
+        "the error names the method",
+        expectEqual
+          [JString "method not found: textDocument/rename"]
+          (objs
+            |> filter (o => get "id" o == Some (JInt 2))
+            |> filterMap (dig ["error", "message"])),
+      ),
+    ]
+
+-- The details of the completion items labelled [label] in the reply to [id].
+detailsOf : Int -> String -> List Json -> List String
+detailsOf id label objs =
+  itemsOf (resultTo id objs)
+    |> filter (it => strField "label" it == label)
+    |> map (strField "detail")
+
+test "completion offers a private name of core only where an import binds it" = withScratchDir
+  (dir =>
+    let plain = "import list\n\nmain = 1\n"
+    let importing =
+      "import names.{floatSignBit, identity}\n\nmain = identity 1\n"
+    match layOut dir [
+      manifest,
+      (
+        "names.mdk",
+        """
+        export
+        floatSignBit : Int -> String
+        floatSignBit _ = "x"
+
+        export
+        identity : Int -> String
+        identity _ = "y"
+        """,
+      ),
+      ("plain.mdk", plain),
+      ("importing.mdk", importing),
+    ]
+      Err e => fail e
+      Ok _ =>
+        let one = "file:///one.mdk"
+        let plainUri = "file://\{dir}/plain.mdk"
+        let importingUri = "file://\{dir}/importing.mdk"
+        let (errors, out) = drive [
+          didOpenMsg one "main = 1\n\n",
+          rpc 2 "textDocument/completion" (posParams one 1 0),
+          didOpenMsg plainUri plain,
+          rpc 3 "textDocument/completion" (posParams plainUri 1 0),
+          didOpenMsg importingUri importing,
+          rpc 4 "textDocument/completion" (posParams importingUri 1 0),
+          rpc 5 "textDocument/hover" (posParams importingUri 2 8),
+          bye,
+        ]
+        match decodeFrames out
+          Err e => fail e
+          Ok objs => expectEach [
+            ("process", expectEqual [] errors),
+            (
+              "one file",
+              expectEqual
+                ([], 1)
+                (
+                  detailsOf 2 "floatSignBit" objs,
+                  length (detailsOf 2 "println" objs),
+                ),
+            ),
+            (
+              "a project",
+              expectEqual
+                ([], 1)
+                (
+                  detailsOf 3 "floatSignBit" objs,
+                  length (detailsOf 3 "println" objs),
+                ),
+            ),
+            (
+              "an import of the same name",
+              expectEqual ["Int -> String"] (detailsOf 4 "floatSignBit" objs),
+            ),
+            (
+              "an import over an exported name",
+              expectEqual ["Int -> String"] (detailsOf 4 "identity" objs),
+            ),
+            (
+              "hover on an import over an exported name",
+              expectEqual "identity : Int -> String" (hoverAnswer 5 objs),
+            ),
           ])
 
 test "malformed editor sources do not crash semantic token requests" =

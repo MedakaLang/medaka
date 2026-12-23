@@ -104,6 +104,8 @@ import frontend.resolve.{
   resolvedCore,
   resolvedModules,
 }
+import frontend.desugar_cache.{desugaredPrelude}
+import frontend.visibility.{corePrivateNames}
 import driver.loader.{
   LoadError(..),
   loadProgramFilesLocatedCachedE,
@@ -888,11 +890,17 @@ queryResult isHover rsrc csrc tsrc line col = match parseResult tsrc
       checkOneSchemeFullK
         (driveInputsFor !selectedProfile False [])
         (resolveFile walk userModuleId (desugar userRaw))
-    let env = ownSchemes ++ preludeSchemes
     if isHover then
-      hoverResult tsrc line col env
+      hoverResult tsrc line col (ownSchemes ++ preludeSchemes)
     else
-      jArray (filterCompletions (prefixBefore tsrc line col) omEmpty env)
+      let private = corePrivateNames (desugaredPrelude csrc)
+      let offered =
+        filterList (b => not (omHasKey (fst b) private)) preludeSchemes
+      jArray
+        (filterCompletions
+          (prefixBefore tsrc line col)
+          omEmpty
+          (ownSchemes ++ offered))
 
 hoverResult : String -> Int -> Int -> List (String, PubScheme) -> Json
 hoverResult src line col env = match identifierAt src line col

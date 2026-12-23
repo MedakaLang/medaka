@@ -848,6 +848,14 @@ coreImportSurface : List Decl -> ModuleExports
 coreImportSurface preludeDecls =
   buildExports (coreExports []) omEmpty "core" preludeDecls
 
+-- The names core declares and does not export.  They are in scope in every
+-- module all the same (#2640), so a tool that offers names to write leaves them
+-- out itself.
+export
+corePrivateNames : List Decl -> OrdMap Unit
+corePrivateNames preludeDecls =
+  omFromNames ((coreImportSurface preludeDecls).unexportedNames ()) omEmpty
+
 -- The prelude's own value rows: a name an interface of the prelude declares is
 -- a method, any other a value.
 coreValueRows : List (String, List String) ->
