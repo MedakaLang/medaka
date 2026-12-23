@@ -523,7 +523,8 @@ extern assertSnapshot : String ->
 -- socket is a `Socket h` or a `ListenSocket a` (declared `extern data` in
 -- core.mdk): only the externs below produce one, and each is produced at the
 -- authority its opening extern was granted, so an operation on it is charged
--- at that authority.  See NET-DESIGN.md.
+-- at that authority.  Once closed, a socket stays closed: an operation on it
+-- is the error `EBADF`.  See NET-DESIGN.md.
 
 -- | The numeric addresses a host name resolves to.
 extern netResolve : (host : String) -> <Net host> Result String (List String)
@@ -564,21 +565,22 @@ extern netRecv : Socket h -> Int -> <Net h> Result String (Array Int)
 -- `1` for writing, `2` for both.
 extern netShutdown : Socket h -> Int -> <Net h> Result String Unit
 
--- | Closes a connection.
+-- | Closes a connection. One that is already closed is an error, `EBADF`.
 extern netClose : Socket h -> <Net h> Result String Unit
 
--- | Closes a listener.
+-- | Closes a listener. One that is already closed is an error, `EBADF`.
 extern netCloseListener : ListenSocket a -> <Net a> Result String Unit
 
 -- | Sets a connection's send and receive timeout in milliseconds. `0`
 -- means no timeout.
 extern netSetTimeout : Socket h -> Int -> <Net h> Result String Unit
 
--- | The descriptor number of a connection, for `ioPoll`. The number grants
--- nothing: every other extern takes the socket itself.
+-- | The number that stands for a connection in `ioPoll`. It is no descriptor
+-- of the system's, it grants nothing, and no later connection has the same one.
 extern socketFd : Socket h -> Int
 
--- | The descriptor number of a listener, for `ioPoll`.
+-- | The number that stands for a listener in `ioPoll`, as `socketFd` answers
+-- a connection's.
 extern listenSocketFd : ListenSocket a -> Int
 
 -- ## Readiness
@@ -604,7 +606,7 @@ extern signalUnwatchRaw : Int -> <Signal> Unit
 -- | Waits until any of the descriptors is ready, or the timeout in
 -- milliseconds passes (`-1` waits forever). The interests are parallel to the
 -- descriptors: bit 1 asks for readable, bit 2 for writable. The result is parallel too: bit 1 readable, bit 2 writable,
--- both bits on an error or hangup so a retry surfaces the error. A wait
+-- both bits on an error, a hangup or a closed socket so a retry surfaces the error. A wait
 -- reaches no endpoint: it reads and writes nothing on any descriptor it
 -- watches, so it is a timed wait, charged as the clock.
 extern ioPoll : Array Int ->
