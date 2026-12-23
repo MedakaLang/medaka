@@ -1934,10 +1934,7 @@ emitPassesWith specialize =
         if c.pcInterpreted then
           p
         else
-          typedOnly
-            c.pcLowering
-            (wholeProgramOnly c.pcWholeProgram siteGenericInt)
-            p),
+          typedOnly c.pcLowering (siteGenericInt c.pcWholeProgram) p),
       namedPass "mark-static-data" (c p =>
         typedOnly c.pcLowering (q => markStaticData (planConstructors q) q) p),
     ]

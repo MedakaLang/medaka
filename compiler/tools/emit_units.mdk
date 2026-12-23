@@ -56,6 +56,7 @@ import ir.core_ir.{
   unitRows,
 }
 import ir.core_ir_lower.{ctorFieldTypeNames, lowerUnit, noInlineFnNames}
+import ir.core_opt_num_sites.{numTestClash}
 import ir.core_locs.{mapBindLocs, mapEntryLocs, mapUnfoldingLocs}
 import ir.core_opt_inline.{inlineBudget}
 import ir.core_opt_unfold.{unfoldingRows}
@@ -950,10 +951,14 @@ lowerOne run n (mid, decls) visible key next state =
             run.runSource)))
   let plan =
     buildEmitPlanWithIdentity LlvmBackend run.runDomain run.runIdentity program
-  match strangers run plan
-    names@(_ :: _) =>
+  let clash = numTestClash (map entryKey (impls ++ unitImplHeads foreign))
+  match (clash, strangers run plan)
+    (Some instance, _) =>
+      refuse
+        "unit \{mid}: the instance \{instance} has the dictionary header of `Num Int`, which units tell apart by it; build the program whole"
+    (_, names@(_ :: _)) =>
       refuse "unit \{mid}: no program-wide id for \{join ", " names}"
-    [] => match emitUnit input plan program
+    _ => match emitUnit input plan program
       Err defects => refuseLlvmSymbolDefects "" defects
       Ok (text, told) =>
         let ownPlan =

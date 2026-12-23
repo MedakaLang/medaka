@@ -1398,6 +1398,12 @@ if [ "${MEDAKA_BUILD_UNITS:-0}" = "1" ] && [ -n "$PCG_BIN" ]; then
   # The link reads the objects' paths from a response file, which splits at blanks.
   case "$UNIT_STORE$UNIT_DIR" in *[!A-Za-z0-9_./+,:@=-]*) UNITS=0 ;; esac
 fi
+# A CLI built a unit at a time is not the binary a whole-program build of the
+# same sources links, so the build cache keeps the two apart.
+if [ "$UNITS" = "1" ]; then
+  CLI_KEY="${CLI_KEY:+$CLI_KEY-units}"
+  CLI_KEY_ONE="${CLI_KEY_ONE:+$CLI_KEY_ONE-units}"
+fi
 
 # unit_dirs: an empty $UNIT_DIR for an emit to list its units in, and the store.
 unit_dirs() {
