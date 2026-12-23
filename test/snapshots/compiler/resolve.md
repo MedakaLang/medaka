@@ -1,5 +1,5 @@
 # META
-source_lines=6493
+source_lines=6515
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -4104,7 +4104,9 @@ collectImports known prog = foldImports known (usePathLocsOf prog)
 -- module's same-spelled constructor answers whenever its module comes first.
 --
 -- An alias import's decls spell their constructors as this module writes them,
--- `A.C`, so a constructor two aliased modules declare has one row for each.
+-- `A.C`, so a constructor two aliased modules declare has one row for each.  Every
+-- decl carries its declaring module, so two spellings of one constructor (`C` and
+-- `A.C`, from two imports of one module) are known for one.
 --
 -- `importedCtorDeclsLast` answers for the LAST of [mods]; the modules before it
 -- only contribute their exports.
@@ -4212,8 +4214,19 @@ declsDeclaringCtorIn byDeclarer pool m = match (
   omLookup m byDeclarer,
   omLookup m pool,
 )
-  (Some names, Some decls) => filterList (declDeclaresCtorIn names) decls
+  (Some names, Some decls) =>
+    map (declaredIn m) (filterList (declDeclaresCtorIn names) decls)
   _ => []
+
+-- [d], which declares a constructor, under the identity of its module [m].
+declaredIn : String -> Decl -> Decl
+declaredIn m (d@(DData { ... })) = DData { d | dataOrigin = OriginModule m }
+declaredIn m (d@(DNewtype { ... })) =
+  DNewtype { d | newtypeOrigin = OriginModule m }
+declaredIn m (DAttrib attrs d) = DAttrib attrs (declaredIn m d)
+-- No other declaration declares a constructor.
+-- lint-disable-next-line rule-walker-wildcard
+declaredIn _ d = d
 
 declDeclaresCtorIn : OrdMap Unit -> Decl -> Bool
 declDeclaresCtorIn names d = anyList (n => omHasKey n names) (ctorNames [d])
@@ -5100,23 +5113,32 @@ resolveGraphModule checked walk subject known mid written =
   ResolvedModule mid prog errs (Some exp) scope
 
 -- The record constructors a punned `Name { a, b }` in [prog] may name beyond its
--- own: those of the modules it imports, and every record of its test subject,
--- whose private names a test sibling sees.  A constructor an import does not
--- bring is still refused at the occurrence, as a record built with `=` is.
+-- own: those of the modules it imports, bare and through an alias, and every record
+-- of its test subject, whose private names a test sibling sees.  A constructor an
+-- import does not bring is still refused at the occurrence, as a record built with `=`
+-- is.
 importedRecordCtors : OrdMap ModuleExports ->
   Option (String, List Decl) ->
   List Decl ->
   List String
 importedRecordCtors known subject prog =
   let imported =
-    flatMap
-      (mid => match findExports mid known
-        Some exp => map snd exp.expFieldOwners
-        None => [])
-      (useModuleIds prog)
+    flatMap (recordCtorsOf known) (useModuleIds prog)
+      ++ flatMap (aliasRecordCtors known) (usePathsOf prog)
   match subject
     Some (_, own) => collectRecordNames own ++ imported
     None => imported
+
+recordCtorsOf : OrdMap ModuleExports -> String -> List String
+recordCtorsOf known mid = match findExports mid known
+  Some exp => map snd exp.expFieldOwners
+  None => []
+
+-- The record constructors `import m as A` brings, as `A.C`.
+aliasRecordCtors : OrdMap ModuleExports -> UsePath -> List String
+aliasRecordCtors known (path@(UseAlias _ a)) =
+  map (qualifiedLocal a) (recordCtorsOf known (useModId path))
+aliasRecordCtors _ _ = []
 
 -- [prog], resolved under [walk], with its last module resolved again from
 -- [decls]: what `resolveGraph walk` gives for the same modules with the last
@@ -7605,7 +7627,12 @@ stampOneModule mid answer prog =
 (DFunDef false "addCtorDeclarers" (PWild (PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "addCtorDeclarers" ((PVar "n") (PCons (PVar "m") (PVar "ms")) (PVar "acc")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "acc")))) (DoExpr (EApp (EApp (EApp (EVar "addCtorDeclarers") (EVar "n")) (EVar "ms")) (EApp (EApp (EApp (EVar "omInsert") (EVar "m")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "names"))) (EVar "acc"))))))
 (DTypeSig false "declsDeclaringCtorIn" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))
-(DFunDef false "declsDeclaringCtorIn" ((PVar "byDeclarer") (PVar "pool") (PVar "m")) (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "byDeclarer")) (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "pool"))) (arm (PTuple (PCon "Some" (PVar "names")) (PCon "Some" (PVar "decls"))) () (EApp (EApp (EVar "filterList") (EApp (EVar "declDeclaresCtorIn") (EVar "names"))) (EVar "decls"))) (arm PWild () (EListLit))))
+(DFunDef false "declsDeclaringCtorIn" ((PVar "byDeclarer") (PVar "pool") (PVar "m")) (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "byDeclarer")) (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "pool"))) (arm (PTuple (PCon "Some" (PVar "names")) (PCon "Some" (PVar "decls"))) () (EApp (EApp (EVar "map") (EApp (EVar "declaredIn") (EVar "m"))) (EApp (EApp (EVar "filterList") (EApp (EVar "declDeclaresCtorIn") (EVar "names"))) (EVar "decls")))) (arm PWild () (EListLit))))
+(DTypeSig false "declaredIn" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyCon "Decl"))))
+(DFunDef false "declaredIn" ((PVar "m") (PAs "d" (PRec "DData" () true))) (EVariantUpdate "DData" (EVar "d") ((fa "dataOrigin" (EApp (EVar "OriginModule") (EVar "m"))))))
+(DFunDef false "declaredIn" ((PVar "m") (PAs "d" (PRec "DNewtype" () true))) (EVariantUpdate "DNewtype" (EVar "d") ((fa "newtypeOrigin" (EApp (EVar "OriginModule") (EVar "m"))))))
+(DFunDef false "declaredIn" ((PVar "m") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "declaredIn") (EVar "m")) (EVar "d"))))
+(DFunDef false "declaredIn" (PWild (PVar "d")) (EVar "d"))
 (DTypeSig false "declDeclaresCtorIn" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Decl") (TyCon "Bool"))))
 (DFunDef false "declDeclaresCtorIn" ((PVar "names") (PVar "d")) (EApp (EApp (EVar "anyList") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "names")))) (EApp (EVar "ctorNames") (EListLit (EVar "d")))))
 (DTypeSig false "aliasAbstractCtors" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
@@ -7752,7 +7779,12 @@ stampOneModule mid answer prog =
 (DTypeSig true "resolveGraphModule" (TyFun (TyCon "Bool") (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedModule"))))))))
 (DFunDef false "resolveGraphModule" ((PVar "checked") (PVar "walk") (PVar "subject") (PVar "known") (PVar "mid") (PVar "written")) (EBlock (DoLet false false (PVar "prog") (EApp (EApp (EVar "punImportedRecords") (EApp (EApp (EApp (EVar "importedRecordCtors") (EVar "known")) (EVar "subject")) (EVar "written"))) (EVar "written"))) (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "mid"))) (DoLet false false (PTuple (PVar "exp") (PVar "errs") (PVar "scope")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleUnder") (EBinOp "&&" (EBinOp "&&" (EVar "checked") (EVar "trusted")) (EApp (EVar "isNone") (EVar "subject")))) (EApp (EApp (EVar "internalGuardFor") (EVar "trusted")) (EApp (EApp (EVar "moduleClass") (EFieldAccess (EVar "walk") "rwClasses")) (EVar "mid")))) (EVar "subject")) (EFieldAccess (EVar "walk") "rwPreludeKey")) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "ResolvedModule") (EVar "mid")) (EVar "prog")) (EVar "errs")) (EApp (EVar "Some") (EVar "exp"))) (EVar "scope")))))
 (DTypeSig false "importedRecordCtors" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "importedRecordCtors" ((PVar "known") (PVar "subject") (PVar "prog")) (EBlock (DoLet false false (PVar "imported") (EApp (EApp (EVar "flatMap") (ELam ((PVar "mid")) (EMatch (EApp (EApp (EVar "findExports") (EVar "mid")) (EVar "known")) (arm (PCon "Some" (PVar "exp")) () (EApp (EApp (EVar "map") (EVar "snd")) (EFieldAccess (EVar "exp") "expFieldOwners"))) (arm (PCon "None") () (EListLit))))) (EApp (EVar "useModuleIds") (EVar "prog")))) (DoExpr (EMatch (EVar "subject") (arm (PCon "Some" (PTuple PWild (PVar "own"))) () (EBinOp "++" (EApp (EVar "collectRecordNames") (EVar "own")) (EVar "imported"))) (arm (PCon "None") () (EVar "imported"))))))
+(DFunDef false "importedRecordCtors" ((PVar "known") (PVar "subject") (PVar "prog")) (EBlock (DoLet false false (PVar "imported") (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EVar "recordCtorsOf") (EVar "known"))) (EApp (EVar "useModuleIds") (EVar "prog"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "aliasRecordCtors") (EVar "known"))) (EApp (EVar "usePathsOf") (EVar "prog"))))) (DoExpr (EMatch (EVar "subject") (arm (PCon "Some" (PTuple PWild (PVar "own"))) () (EBinOp "++" (EApp (EVar "collectRecordNames") (EVar "own")) (EVar "imported"))) (arm (PCon "None") () (EVar "imported"))))))
+(DTypeSig false "recordCtorsOf" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "recordCtorsOf" ((PVar "known") (PVar "mid")) (EMatch (EApp (EApp (EVar "findExports") (EVar "mid")) (EVar "known")) (arm (PCon "Some" (PVar "exp")) () (EApp (EApp (EVar "map") (EVar "snd")) (EFieldAccess (EVar "exp") "expFieldOwners"))) (arm (PCon "None") () (EListLit))))
+(DTypeSig false "aliasRecordCtors" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "aliasRecordCtors" ((PVar "known") (PAs "path" (PCon "UseAlias" PWild (PVar "a")))) (EApp (EApp (EVar "map") (EApp (EVar "qualifiedLocal") (EVar "a"))) (EApp (EApp (EVar "recordCtorsOf") (EVar "known")) (EApp (EVar "useModId") (EVar "path")))))
+(DFunDef false "aliasRecordCtors" (PWild PWild) (EListLit))
 (DTypeSig true "resolveLastAgain" (TyFun (TyCon "ResolveWalk") (TyFun (TyCon "ResolvedProgram") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedProgram")))))
 (DFunDef false "resolveLastAgain" ((PVar "walk") (PCon "ResolvedProgram" PWild PWild PWild (PVar "mods")) (PVar "decls")) (EMatch (EApp (EVar "reverseL") (EVar "mods")) (arm (PList) () (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EListLit))) (arm (PCons (PVar "lastM") (PVar "earlierRev")) () (EBlock (DoLet false false (PVar "earlier") (EApp (EVar "reverseL") (EVar "earlierRev"))) (DoLet false false (PVar "mid") (EApp (EVar "resolvedModuleId") (EVar "lastM"))) (DoLet false false (PVar "known") (EApp (EApp (EApp (EVar "fold") (EApp (EVar "flip") (EVar "knownAfter"))) (EVar "omEmpty")) (EVar "earlier"))) (DoLet false false (PVar "pairs") (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "resolvedModuleId") (EVar "m")) (EApp (EVar "resolvedDecls") (EVar "m"))))) (EVar "earlier")) (EListLit (ETuple (EVar "mid") (EVar "decls"))))) (DoExpr (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EBinOp "++" (EVar "earlier") (EListLit (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleIn") (EVar "walk")) (EApp (EApp (EApp (EVar "importerSubject") (EFieldAccess (EVar "walk") "rwSibling")) (EVar "pairs")) (EVar "mid"))) (EVar "known")) (EVar "mid")) (EVar "decls"))))))))))
 (DTypeSig true "assembleResolved" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "List") (TyCon "ResolvedModule")) (TyCon "ResolvedProgram"))))
@@ -9232,7 +9264,12 @@ stampOneModule mid answer prog =
 (DFunDef false "addCtorDeclarers" (PWild (PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "addCtorDeclarers" ((PVar "n") (PCons (PVar "m") (PVar "ms")) (PVar "acc")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "acc")))) (DoExpr (EApp (EApp (EApp (EVar "addCtorDeclarers") (EVar "n")) (EVar "ms")) (EApp (EApp (EApp (EVar "omInsert") (EVar "m")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "names"))) (EVar "acc"))))))
 (DTypeSig false "declsDeclaringCtorIn" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))
-(DFunDef false "declsDeclaringCtorIn" ((PVar "byDeclarer") (PVar "pool") (PVar "m")) (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "byDeclarer")) (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "pool"))) (arm (PTuple (PCon "Some" (PVar "names")) (PCon "Some" (PVar "decls"))) () (EApp (EApp (EVar "filterList") (EApp (EVar "declDeclaresCtorIn") (EVar "names"))) (EVar "decls"))) (arm PWild () (EListLit))))
+(DFunDef false "declsDeclaringCtorIn" ((PVar "byDeclarer") (PVar "pool") (PVar "m")) (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "byDeclarer")) (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "pool"))) (arm (PTuple (PCon "Some" (PVar "names")) (PCon "Some" (PVar "decls"))) () (EApp (EApp (EMethodRef "map") (EApp (EVar "declaredIn") (EVar "m"))) (EApp (EApp (EVar "filterList") (EApp (EVar "declDeclaresCtorIn") (EVar "names"))) (EVar "decls")))) (arm PWild () (EListLit))))
+(DTypeSig false "declaredIn" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyCon "Decl"))))
+(DFunDef false "declaredIn" ((PVar "m") (PAs "d" (PRec "DData" () true))) (EVariantUpdate "DData" (EVar "d") ((fa "dataOrigin" (EApp (EVar "OriginModule") (EVar "m"))))))
+(DFunDef false "declaredIn" ((PVar "m") (PAs "d" (PRec "DNewtype" () true))) (EVariantUpdate "DNewtype" (EVar "d") ((fa "newtypeOrigin" (EApp (EVar "OriginModule") (EVar "m"))))))
+(DFunDef false "declaredIn" ((PVar "m") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "declaredIn") (EVar "m")) (EVar "d"))))
+(DFunDef false "declaredIn" (PWild (PVar "d")) (EVar "d"))
 (DTypeSig false "declDeclaresCtorIn" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Decl") (TyCon "Bool"))))
 (DFunDef false "declDeclaresCtorIn" ((PVar "names") (PVar "d")) (EApp (EApp (EVar "anyList") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "names")))) (EApp (EVar "ctorNames") (EListLit (EVar "d")))))
 (DTypeSig false "aliasAbstractCtors" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
@@ -9379,7 +9416,12 @@ stampOneModule mid answer prog =
 (DTypeSig true "resolveGraphModule" (TyFun (TyCon "Bool") (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedModule"))))))))
 (DFunDef false "resolveGraphModule" ((PVar "checked") (PVar "walk") (PVar "subject") (PVar "known") (PVar "mid") (PVar "written")) (EBlock (DoLet false false (PVar "prog") (EApp (EApp (EVar "punImportedRecords") (EApp (EApp (EApp (EVar "importedRecordCtors") (EVar "known")) (EVar "subject")) (EVar "written"))) (EVar "written"))) (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "mid"))) (DoLet false false (PTuple (PVar "exp") (PVar "errs") (PVar "scope")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleUnder") (EBinOp "&&" (EBinOp "&&" (EVar "checked") (EVar "trusted")) (EApp (EVar "isNone") (EVar "subject")))) (EApp (EApp (EVar "internalGuardFor") (EVar "trusted")) (EApp (EApp (EVar "moduleClass") (EFieldAccess (EVar "walk") "rwClasses")) (EVar "mid")))) (EVar "subject")) (EFieldAccess (EVar "walk") "rwPreludeKey")) (EFieldAccess (EVar "walk") "rwRuntime")) (EFieldAccess (EVar "walk") "rwPrelude")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "ResolvedModule") (EVar "mid")) (EVar "prog")) (EVar "errs")) (EApp (EVar "Some") (EVar "exp"))) (EVar "scope")))))
 (DTypeSig false "importedRecordCtors" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "importedRecordCtors" ((PVar "known") (PVar "subject") (PVar "prog")) (EBlock (DoLet false false (PVar "imported") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "mid")) (EMatch (EApp (EApp (EVar "findExports") (EVar "mid")) (EVar "known")) (arm (PCon "Some" (PVar "exp")) () (EApp (EApp (EMethodRef "map") (EVar "snd")) (EFieldAccess (EVar "exp") "expFieldOwners"))) (arm (PCon "None") () (EListLit))))) (EApp (EVar "useModuleIds") (EVar "prog")))) (DoExpr (EMatch (EVar "subject") (arm (PCon "Some" (PTuple PWild (PVar "own"))) () (EBinOp "++" (EApp (EVar "collectRecordNames") (EVar "own")) (EVar "imported"))) (arm (PCon "None") () (EVar "imported"))))))
+(DFunDef false "importedRecordCtors" ((PVar "known") (PVar "subject") (PVar "prog")) (EBlock (DoLet false false (PVar "imported") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EVar "recordCtorsOf") (EVar "known"))) (EApp (EVar "useModuleIds") (EVar "prog"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "aliasRecordCtors") (EVar "known"))) (EApp (EVar "usePathsOf") (EVar "prog"))))) (DoExpr (EMatch (EVar "subject") (arm (PCon "Some" (PTuple PWild (PVar "own"))) () (EBinOp "++" (EApp (EVar "collectRecordNames") (EVar "own")) (EVar "imported"))) (arm (PCon "None") () (EVar "imported"))))))
+(DTypeSig false "recordCtorsOf" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "recordCtorsOf" ((PVar "known") (PVar "mid")) (EMatch (EApp (EApp (EVar "findExports") (EVar "mid")) (EVar "known")) (arm (PCon "Some" (PVar "exp")) () (EApp (EApp (EMethodRef "map") (EVar "snd")) (EFieldAccess (EVar "exp") "expFieldOwners"))) (arm (PCon "None") () (EListLit))))
+(DTypeSig false "aliasRecordCtors" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "aliasRecordCtors" ((PVar "known") (PAs "path" (PCon "UseAlias" PWild (PVar "a")))) (EApp (EApp (EMethodRef "map") (EApp (EVar "qualifiedLocal") (EVar "a"))) (EApp (EApp (EVar "recordCtorsOf") (EVar "known")) (EApp (EVar "useModId") (EVar "path")))))
+(DFunDef false "aliasRecordCtors" (PWild PWild) (EListLit))
 (DTypeSig true "resolveLastAgain" (TyFun (TyCon "ResolveWalk") (TyFun (TyCon "ResolvedProgram") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ResolvedProgram")))))
 (DFunDef false "resolveLastAgain" ((PVar "walk") (PCon "ResolvedProgram" PWild PWild PWild (PVar "mods")) (PVar "decls")) (EMatch (EApp (EVar "reverseL") (EVar "mods")) (arm (PList) () (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EListLit))) (arm (PCons (PVar "lastM") (PVar "earlierRev")) () (EBlock (DoLet false false (PVar "earlier") (EApp (EVar "reverseL") (EVar "earlierRev"))) (DoLet false false (PVar "mid") (EApp (EVar "resolvedModuleId") (EVar "lastM"))) (DoLet false false (PVar "known") (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "flip") (EVar "knownAfter"))) (EVar "omEmpty")) (EVar "earlier"))) (DoLet false false (PVar "pairs") (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EApp (EVar "resolvedModuleId") (EVar "m")) (EApp (EVar "resolvedDecls") (EVar "m"))))) (EVar "earlier")) (EListLit (ETuple (EVar "mid") (EVar "decls"))))) (DoExpr (EApp (EApp (EVar "assembleResolved") (EVar "walk")) (EBinOp "++" (EVar "earlier") (EListLit (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleIn") (EVar "walk")) (EApp (EApp (EApp (EVar "importerSubject") (EFieldAccess (EVar "walk") "rwSibling")) (EVar "pairs")) (EVar "mid"))) (EVar "known")) (EVar "mid")) (EVar "decls"))))))))))
 (DTypeSig true "assembleResolved" (TyFun (TyCon "ResolveWalk") (TyFun (TyApp (TyCon "List") (TyCon "ResolvedModule")) (TyCon "ResolvedProgram"))))
