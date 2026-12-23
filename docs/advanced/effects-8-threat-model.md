@@ -159,7 +159,13 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   [Calling C](foreign-functions.md#the-label-and-what-it-does-not-promise).
 - **`Exec`.** The label says which program is started. It says nothing about
   what that program does, and a started program is not confined at all. Granting
-  `Exec "git"` grants whatever `git` can do.
+  `Exec "git"` grants whatever `git` can do, with any arguments: many tools
+  have an option that runs another program. The caller also chooses the child's
+  environment, and a tool may read a variable that does the same
+  (`PYTHONPATH`, `GIT_SSH_COMMAND`). The variables that load code into *any*
+  program (`LD_*`, `DYLD_*`, `GCONV_PATH`) are refused, unless the caller was
+  itself started with the same value, so `Exec "/usr/bin/true"` runs only
+  `true`.
 - **Internal primitives.** `--allow-internal`, or `allow-internal = true` in a
   project's own `medaka.toml`, lets a program name the primitives the standard
   library is built from. Some skip bounds checks, and no row describes what one
