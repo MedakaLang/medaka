@@ -1,0 +1,44 @@
+-- `a.T` has the constructors `T`, `U _ _` and `P _ _`; `b.T` has `U`, `P _ _` and
+-- `T _`.  Each function leaves out constructors of one of them, and its warning
+-- names those, at that module's arity:
+--   missingU     `U _ _` of a (b's `U` has no field)
+--   missingT     `T _` of b (a's `T` has no field)
+--   clausesOfA   `A.P _ _`, as a clause here would write it
+--   clausesOfB   `B.P _ _`
+--   pairs        `(U _ _, P _ _)`: a's `U` beside b's `P`
+--   total        nothing: every constructor of both is covered
+import a as A
+import b as B
+
+missingU : A.T -> Int
+missingU x = match x
+  A.T => 0
+  A.P { ... } => 1
+
+missingT : B.T -> Int
+missingT x = match x
+  B.U => 0
+  B.P { ... } => 1
+
+clausesOfA : A.T -> Int
+clausesOfA A.T = 0
+clausesOfA (A.U _ _) = 1
+
+clausesOfB : B.T -> Int
+clausesOfB B.U = 0
+clausesOfB (B.T _) = 1
+
+pairs : (A.T, B.T) -> Int
+pairs p = match p
+  (A.T, _) => 0
+  (A.U _ _, B.U) => 1
+  (A.U _ _, B.T _) => 2
+  (A.P { ... }, _) => 3
+
+total : A.T -> B.T -> Int
+total A.T B.U = 0
+total (A.U _ _) (B.T _) = 1
+total (A.P { ... }) (B.P { ... }) = 2
+total A.T (B.T _ | B.P { ... }) = 3
+total (A.U _ _) (B.U | B.P { ... }) = 4
+total (A.P { ... }) (B.U | B.T _) = 5

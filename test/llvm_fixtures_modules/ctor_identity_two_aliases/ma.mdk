@@ -1,0 +1,2 @@
+-- Declares `T`, `U` and `P` at other arities and with other fields than `mb` does.
+public export data T = T | U Int Int | P { px : Int, shared : Int }

@@ -1,9 +1,6 @@
--- THE COST OF QUALIFYING, ASSERTED.  Two aliases, each naming its own module's
--- `Node`, so the two use sites are spelled apart and resolve sees no collision
--- among its import-local names.  The collision is downstream: the alias prefix
--- is stripped before typecheck, whose constructor table is keyed by the bare
--- name and would keep whichever import folded last.  Both spellings are rows,
--- because nothing in the program says which of the two the author meant to win.
+-- TWO ALIASES, TWO CONSTRUCTORS.  Each `Node` is spelled through its own module's
+-- alias, so each occurrence names one declaration and this module contributes ZERO
+-- rows.
 import ca as A
 import cb as B
 

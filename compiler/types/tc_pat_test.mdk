@@ -44,7 +44,8 @@ import types.tc_types.{
   TcEnv(..),
 }
 import types.tc_unify.{unifyIn}
-import support.ordmap.{omEmpty, omInsert}
+import support.ordmap.{omEmpty}
+import types.registry.{spEmpty, spInsert}
 import support.util.{joinWith, listLen}
 import list.{drop, take}
 import map as IdMap
@@ -90,13 +91,10 @@ setup _ =
     m,
     { base |
       teCtors =
-        omInsert
-          "Wrap"
-          wrapScheme
-          (omInsert
-            "Pair"
-            pairScheme
-            (omInsert "Packed" packedScheme base.teCtors)),
+        fold
+          (pop (n, s) => spInsert None n "" s pop)
+          base.teCtors
+          [("Packed", packedScheme), ("Pair", pairScheme), ("Wrap", wrapScheme)],
     },
   )
 
@@ -352,11 +350,14 @@ test "a pattern opens existentials exactly when a constructor in it has an exist
 
 test "a record pattern opens existentials exactly when its record has an existential authority" =
   let (m, env) = setup ()
-  m.mcCells.recordByNameRef :=
-    omInsert
-      "Sealed"
-      (RecordInfo [] [5] intM [] omEmpty)
-      (omInsert "Plain" (RecordInfo [] [6] intM [] omEmpty) omEmpty)
+  m.mcCells.recordPopRef :=
+    fold
+      (pop (n, ri) => spInsert None n "" ri pop)
+      spEmpty
+      [
+        ("Plain", RecordInfo [] [6] intM [] omEmpty),
+        ("Sealed", RecordInfo [] [5] intM [] omEmpty),
+      ]
   expectAll [
     expectTrue (patOpensExistentials env (PRec "Sealed" noCtorOrigin [] False)),
     expectFalse (patOpensExistentials env (PRec "Plain" noCtorOrigin [] False)),

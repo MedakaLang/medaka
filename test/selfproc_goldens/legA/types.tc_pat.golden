@@ -8,7 +8,7 @@ inferOrAlts : TcEnv -> (Mono, List (String, Scheme)) -> Int -> List Pat -> List 
 inferOrPat : TcEnv -> List Pat -> (Mono, List (String, Scheme))
 inferPat : TcEnv -> Pat -> (Mono, List (String, Scheme))
 inferPatAs : TcEnv -> String -> Loc -> BinderId -> Pat -> (Mono, List (String, Scheme))
-inferPatCon : TcEnv -> String -> List Pat -> (Mono, List (String, Scheme))
+inferPatCon : TcEnv -> String -> TyConOrigin -> List Pat -> (Mono, List (String, Scheme))
 inferPatConWith : TcEnv -> String -> Scheme -> List Pat -> (Mono, List (String, Scheme))
 inferPatCons : TcEnv -> Pat -> Pat -> (Mono, List (String, Scheme))
 inferPatList : TcEnv -> List Pat -> (Mono, List (String, Scheme))

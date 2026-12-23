@@ -774,8 +774,7 @@ both landed — see item 9. #2549 is landed for its first half only — see item
    `check`/`build` reject — live on main for the import-bearing arm since (13c).  Seeded
    at both driver entries now; three `run_check_agreement` fixtures pin it.  The lesson
    for the next driver consolidation: the check preamble's writer set
-   (`mangledFunDefsPresent`, `declEnvs` — which carries the method-export indices since #2563,
-   and the constructor export index `deData.deCtorExports` since it left `DriverState` —
+   (`mangledFunDefsPresent`, `declEnvs` — which carries the method-export indices since #2563 —
    `effectDomains`, `abstractRecordTypes`) is the contract every Module-mode entry must
    carry, and `registry_keying_ratchet`'s check 6 (#2796) is that place.
 15. **`check` typechecks once, and the analyze path stops re-resolving its unchanged prefix,
@@ -2072,7 +2071,7 @@ Keyed to the map's §4 layers. "Kept" means structurally unchanged.
 | L4a the 8 `pending*` channels + 9 stampers | I (record) / S (drain) | Channels kept (essential); ONE drain order, one instance |
 | L4a RLocal pinning (#1040/#1052/#1043/#1082) | E | Locals dict-abstracted (L4); pin machinery retired |
 | L5 coherence | G | Kept pure; condition (a)→(c) |
-| L5 field/record registry (`recordByNameRef` LWW) | K | Identity-keyed `DataEnv`; LWW impossible |
+| L5 field/record registry (`recordPopRef`) | K | Rows keyed by declaration identity (#4115); still elaborated per module, not a `DataEnv` projection |
 | L5 kind checks (`checkGradedImplHeads`) | K + G | ✅ **LANDED at A-3.5c (#1557).** Declared kinds (EFFECTS §6.1–§6.5) are read from `CE` at the reading module's ordinal (`ceSlotKindsAt`); the `ifaceParamKindsRef`/`universeIfaceParamKinds` pair and its writer are retired. ⚠️ The "**coordinate: #822 owns this machinery**" caveat that stood here is a **stale premise, not a live gate** — #822 CLOSED 2026-07-25. The impl-HEAD walk deliberately still iterates `prog`, not `IE.ieRows`: that is the mechanical condition under which A-3.5c is an A-3a unit at all |
 | L6 shadow machinery (both kinds) | R (detect) + S (route) | Surface-name detection at resolve, resolved pair recorded; routing per SHADOW S1–S9, single decision point |
 | L7 `checkBodyImpl` spine, `CheckMode`, promotion fixpoint | E | One driver, one mode; fixpoint → scheduled marking (staged: consumers → collapse → schedule) |

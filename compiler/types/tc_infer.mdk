@@ -13,6 +13,7 @@
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_elab`, `tc_global`,
 -- `tc_stamp`, `tc_module`.
 
+import types.registry.{spLookup}
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
   refBindingId,
@@ -116,15 +117,8 @@ import types.tc_state.{
   wWindow,
 }
 import types.tc_env.{
-  extendLocalVar,
-  extendLocalVars,
-  funClausePair,
-  lookupCtor,
-  lookupLocalFlag,
-  lookupHeadRecord,
-  lookupMethodRow,
-  lookupVar,
-  seedAlphaLets,
+  extendLocalVar, extendLocalVars, funClausePair, lookupLocalFlag,
+  lookupHeadRecord, lookupMethodRow, lookupVar, seedAlphaLets
 }
 import types.tc_diag.{pushTypeError, pushTypeErrorHelpFixAt, recordTypeError}
 import types.tc_unify.{
@@ -297,6 +291,7 @@ import types.tc_infer_records.{
 }
 import frontend.ast.{
   OpPlace(..),
+  stripLocE,
   noDeclLoc,
   Arm(..),
   BinderId(..),
@@ -1648,11 +1643,17 @@ occurrenceName _ = None
 -- value of the module has two schemes, and either may be the one it was typed by.
 recordOccurrenceFileBound : TcEnv -> Expr -> String -> Mono -> Unit
 recordOccurrenceFileBound env e x ty =
-  let own = map (v => v.vsScheme) (standaloneValueBinding env x)
   each
     ((Forall _ _ _ _ _ body) =>
       recordInstanceFileBound env.teDyn.dcModule e body ty)
-    (somes [own, lookupVar env x])
+    (occurrenceSchemes env (stripLocE e) x)
+
+occurrenceSchemes : TcEnv -> Expr -> String -> List Scheme
+occurrenceSchemes env (ERef _ (Global (i@(Ident NsCtor _ _)))) x =
+  somes [spLookup (Some i) x env.teCtors]
+occurrenceSchemes env _ x =
+  let own = map (v => v.vsScheme) (standaloneValueBinding env x)
+  somes [own, lookupVar env x]
 
 inferVar : TcEnv -> String -> Mono
 inferVar env x = inferVarId env x 0
@@ -1669,9 +1670,10 @@ inferVarId env x id = match maybeStandaloneValueMono env x
 -- scheme, not the value `lookupVar` prefers: a capitalised extern of the
 -- runtime catalog (`extern Ref`) holds the value row of the same spelling.
 inferRef : TcEnv -> String -> NameRef -> Mono
-inferRef env x (Global (Ident NsCtor _ _)) = match lookupCtor env x
-  Some s => inferVarSchemeId env x 0 s
-  None => inferVarId env x 0
+inferRef env x (Global (i@(Ident NsCtor _ _))) =
+  match spLookup (Some i) x env.teCtors
+    Some s => inferVarSchemeId env x 0 s
+    None => unboundVarFresh env.teDyn.dcModule x
 inferRef env x r = inferVarId env x (refBindingId env.teDyn.dcModule x r)
 
 inferVarPlainId : TcEnv -> String -> Int -> Mono

@@ -1,4 +1,4 @@
-addCtor : TcEnv -> String -> Scheme -> TcEnv
+addCtor : TcEnv -> TyConOrigin -> String -> String -> Scheme -> TcEnv
 addIfaceRows : String -> List Decl -> Map String (List (String, List String)) -> Map String (List (String, List String))
 aliasOrImplPub : Decl -> Bool
 aliasOwnAt : Int -> List (TabKey, AliasDecl) -> List (TabKey, (List String, Ty))
@@ -59,7 +59,6 @@ classEnvRowsOf : GraphCtx -> (ClassEnv -> KindReads) -> Int -> ClassEnv -> List 
 constraintHeadsIn : Ty -> List String
 constraintKindUses : KindReads -> List (String, Kind) -> Constraint -> List (String, Kind)
 constraintSlotDispatchVar : List String -> Constraint -> List String
-ctorExportsIndex : GraphCtx -> Unit -> Map String (List (String, String, Ident))
 declEnvDeclsOf : List DeclEnvModule -> List Decl
 declEnvDirectImports : Map String (List String) -> String -> List String
 declEnvImportClosure : Map String (List String) -> Map String (Map String Unit) -> String -> Map String Unit -> Map String Unit
@@ -223,7 +222,7 @@ leftUnapplied : List Kind -> Int -> Kind
 legacyMethodSchemes : List MethodSchemeRow -> List (String, Scheme)
 letGroupDefs : List LetBind -> List (String, (List Pat, Expr))
 lookupBinding : TcEnv -> String -> Option EnvBinding
-lookupCtor : TcEnv -> String -> Option Scheme
+lookupCtor : TcEnv -> TyConOrigin -> String -> Option Scheme
 lookupHeadRecord : ModuleCtx -> String -> TyConOrigin -> Option RecordInfo
 lookupIdxById : IfaceRef -> String -> List ((IfaceRef, String), Int) -> Option Int
 lookupLocalFlag : TcEnv -> String -> Bool
@@ -277,7 +276,6 @@ publicDataDecls : List Decl -> List Decl
 qualKey : String -> String -> (String, String)
 rangedOver : GraphCtx -> EffLabel -> Bool -> Bool
 recordCandInfo : (Ident, String, RecordInfo) -> RecordInfo
-recordDeclaredElsewhere : TyConOrigin -> String -> RecordInfo -> Bool
 reexportRenamed : (String, String) -> List (String, Ident) -> List (String, Ident)
 reexportedIfaceMethods : Map String (List (String, List String)) -> List Decl -> List (String, List String)
 reexportedIfaceMethodsOf : Map String (List (String, List String)) -> UsePath -> List (String, List String)
@@ -317,5 +315,5 @@ varKindsOf : KindReads -> List (String, Kind) -> List (Option Kind, Ty) -> List 
 varKindsRound : KindReads -> List (String, Kind) -> List (Option Kind, Ty) -> List (String, Kind) -> List (String, Kind)
 varSlots : List (String, Kind) -> String -> List Kind
 variantNamed : String -> List Variant -> Bool
-withCtors : ModuleCtx -> Map String Scheme -> TcEnv
+withCtors : ModuleCtx -> SpellingPop Scheme -> TcEnv
 withPublicity : List (Option KindHead) -> List (Option (TabKey, List Kind)) -> List (Option (Bool, (TabKey, List Kind)))

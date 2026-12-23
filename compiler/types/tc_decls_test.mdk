@@ -322,11 +322,13 @@ test "registerAllData gives each constructor a scheme the environment can look u
       (envFor m)
       (parse "data Shape = Circle Int | Square Int Int\n")
   expectAll [
-    expectEqual (Some "Int -> Shape") (map ppScheme (lookupCtor env "Circle")),
+    expectEqual
+      (Some "Int -> Shape")
+      (map ppScheme (lookupCtor env OriginUnresolved "Circle")),
     expectEqual
       (Some "Int -> Int -> Shape")
-      (map ppScheme (lookupCtor env "Square")),
-    expectEqual None (map ppScheme (lookupCtor env "Triangle")),
+      (map ppScheme (lookupCtor env OriginUnresolved "Square")),
+    expectEqual None (map ppScheme (lookupCtor env OriginUnresolved "Triangle")),
   ]
 
 test "registerAllData records a record's fields and registers it by name" =

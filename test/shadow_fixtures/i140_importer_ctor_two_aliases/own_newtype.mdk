@@ -1,0 +1,19 @@
+import a as A
+import wrap.{box, unbox}
+
+newtype W = T Int deriving (Eq, Debug)
+
+unW : W -> Int
+unW (T n) = n
+
+showA : A.T -> String
+showA A.T = "a.T"
+showA (A.U m n) = "a.U \{m} \{n}"
+showA (A.P { px, ... }) = "a.P \{px}"
+
+main =
+  println (unW (T 5))
+  println (showA A.T)
+  println (showA (A.U 1 2))
+  println (unbox (box 9))
+  println (debug (T 5, A.T))

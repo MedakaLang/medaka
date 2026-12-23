@@ -938,7 +938,6 @@ rejectedCtorSpelling (NewtypeCtorUnbound n _) = [n]
 rejectedCtorSpelling (AbstractCtorUnbound n _ _) = [n]
 rejectedCtorSpelling (CtorTypeNotImported n _ _) = [n]
 rejectedCtorSpelling (AmbiguousConstructor n _ _) = [n]
-rejectedCtorSpelling (AmbiguousAliasCtor n _ _) = [n]
 rejectedCtorSpelling _ = []
 
 export

@@ -1,0 +1,10 @@
+-- `U` is private to this module: no import binds a newtype constructor.
+export newtype Box = U Int
+
+export
+box : Int -> Box
+box n = U n
+
+export
+unbox : Box -> Int
+unbox (U n) = n

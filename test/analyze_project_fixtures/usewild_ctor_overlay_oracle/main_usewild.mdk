@@ -12,7 +12,7 @@
 -- LOAD-ORDERED data universe — i.e. by import-clause order.  The three conditions
 -- `1554_…`'s header enumerates all hold here too (the observable is a DIAGNOSTIC not a
 -- value; the load order is ADVERSE, `aacfg` first and `zzcfg` second; and the `match`
--- reaches the ORACLE, which has no `applyCtorScopeOverrides` fifth layer above it).
+-- reaches the ORACLE, which keys a constructor by the module that declares it).
 --
 -- EXPECTED RESULT, DERIVED BY HAND BEFORE ANY RUN (this corpus has NO regeneration
 -- script — `sh test/capture_goldens.sh analyze_project` is a no-op for it — and its

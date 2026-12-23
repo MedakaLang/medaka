@@ -1,5 +1,5 @@
 # META
-source_lines=4116
+source_lines=4115
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -942,7 +942,6 @@ rejectedCtorSpelling (NewtypeCtorUnbound n _) = [n]
 rejectedCtorSpelling (AbstractCtorUnbound n _ _) = [n]
 rejectedCtorSpelling (CtorTypeNotImported n _ _) = [n]
 rejectedCtorSpelling (AmbiguousConstructor n _ _) = [n]
-rejectedCtorSpelling (AmbiguousAliasCtor n _ _) = [n]
 rejectedCtorSpelling _ = []
 
 export
@@ -4276,7 +4275,6 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "rejectedCtorSpelling" ((PCon "AbstractCtorUnbound" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "CtorTypeNotImported" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "AmbiguousConstructor" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
-(DFunDef false "rejectedCtorSpelling" ((PCon "AmbiguousAliasCtor" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" (PWild) (EListLit))
 (DTypeSig true "checkedGuardLines" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
 (DFunDef false "checkedGuardLines" ((PVar "oracleDecls") (PVar "checked")) (EApp (EApp (EApp (EVar "exhaustToLinesWith") (EApp (EVar "otherwiseBoundIn") (EVar "checked"))) (EVar "oracleDecls")) (EVar "checked")))
@@ -4982,7 +4980,6 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "rejectedCtorSpelling" ((PCon "AbstractCtorUnbound" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "CtorTypeNotImported" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "AmbiguousConstructor" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
-(DFunDef false "rejectedCtorSpelling" ((PCon "AmbiguousAliasCtor" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" (PWild) (EListLit))
 (DTypeSig true "checkedGuardLines" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
 (DFunDef false "checkedGuardLines" ((PVar "oracleDecls") (PVar "checked")) (EApp (EApp (EApp (EVar "exhaustToLinesWith") (EApp (EVar "otherwiseBoundIn") (EVar "checked"))) (EVar "oracleDecls")) (EVar "checked")))

@@ -339,7 +339,7 @@ public export data Obligation = Obligation {
 --
 -- ORDINALS.  The prelude is 0; then each module of the loader's dependency-first
 -- list, in that order.  The prelude is indexed under BOTH `"core"` — the spelling
--- the export indexes (`meExports`, `deCtorExports`) key it under — and `""`, which
+-- the export index `meExports` keys it under — and `""`, which
 -- is the `mid` both drivers actually pass for the core pass (`checkModuleFull` →
 -- `checkModuleFullImpl ""`; `elabModuleStamp ""`), so `declEnvsOrdOf` cannot miss on
 -- either spelling.
@@ -513,8 +513,7 @@ public export data DataTypeDecl = DataTypeDecl {
 -- and not on `DataTypeDecl` — because THIS is the row that has a production
 -- reader: `aliasUniverseAt` is the whole-graph replacement for the retired
 -- `CrossRun.universeAliasTable`, and it must answer "which aliases can a reader
--- at ordinal k see" without walking every module's decls again (the per-module ×
--- per-decl shape `importedCtorEntry` already pays once).
+-- at ordinal k see" without walking every module's decls again.
 --
 -- they are the predicate's arguments, not a second copy of its body.  Both
 -- are consumed by `aliasUniverseAt` through `declEnvVisibleTo` itself; nothing
@@ -546,8 +545,7 @@ public export data AliasDecl = AliasDecl {
 
 -- `deFieldOwnerIdents` is the identity-keyed field-owner table: the bare-String-keyed
 -- owner table (`deOwnersBefore`) has no identity companion today
--- (unlike the ctor/record tables, which A-2.11/A-2.12 (#1319 units 1/2)
--- already gave one).  Mirrors `deCtorIdents`/`deRecordIdents`'s shape: field
+-- (unlike the constructor and record tables).  Mirrors `deCtorIdents`/`deRecordIdents`'s shape: field
 -- name -> every (owning ctor Ident, owning ctor name) that declares it, in
 -- declaration order.
 --
@@ -566,7 +564,6 @@ public export data DataEnv = DataEnv {
   deRecordIdents : OrdMap (List (Ident, String, List Field)),
   deFieldOwnerIdents : OrdMap (List (Ident, String)),
   deAliases : List (TabKey, AliasDecl),  -- A-3.2b residual (#1512): LIVE — the sole cross-module alias source, read by `aliasUniverseAt`
-  deCtorExports : OrdMap (List (String, String, Ident)),  -- module id → the constructor rows that module's row CARRIES; the constructor peer of `meExports`, see `ctorExportsInto`
 }
 
 -- The INSTANCE IDENTITY this tree does not otherwise have.  `cohClassify`'s ledger
@@ -1766,9 +1763,9 @@ public export data CrossRun = CrossRun {
   -- `RecordInfo`, one population per table, keyed by declaration identity and
   -- indexed by spelling (`SpellingPop`).  Grown only by `appendDataUniverse`, at
   -- the end of each module's arm in ordinal order, so module k reads exactly the
-  -- public rows of the modules before it.  The floor (`spFloor`) is the bare-keyed
-  -- last-write view: the ctor floor is the base of every Module-arm dataEnv
-  -- (`withCtors`), the record floor seeds `recordByNameRef` (`loadDataUniverse`).
+  -- public rows of the modules before it.  The constructor population is the base
+  -- of every Module-arm dataEnv (`withCtors`), the record population seeds
+  -- `recordPopRef` (`loadDataUniverse`).
   universeCtorPop : Ref (SpellingPop Scheme),
   universeRecordPop : Ref (SpellingPop RecordInfo),
   -- Stage K answers these questions, each projected at the READING module's own
@@ -1784,9 +1781,7 @@ public export data CrossRun = CrossRun {
   -- to one question, and the copy is the one whose population depends on
   -- marshalling order.
   -- Constructor and record rows are folded into one population per namespace
-  -- instead, because their payload is elaborated and stage K is syntactic:
-  -- `universeCtorPop` holds the bare-keyed floor (read through `withCtors`), `spRows`
-  -- and `spCollided`, and `universeRecordPop` the same three.
+  -- instead, because their payload is elaborated and stage K is syntactic.
   builtinClassesRef : Ref BuiltinClasses,  -- #1446 P1 + #1539 / DICT §8 I7: the four operator/literal classes' identities AND presence, read off the PRELUDE's own DInterface decls — see seedBuiltinClasses
   -- B-4 (#1318): one cross-run row per function, one carrier element per dictionary
   -- slot.  The bare table deliberately stores `PSArgsUnknown`; only the source-exact
@@ -2233,7 +2228,7 @@ public export data ModuleCells = ModuleCells {
   -- parked per pattern site exactly as `patLitPending` is (`takePatLits`).
   openedExistentialsRef : Ref (List (Ref Authvar)),
   openedExistentialsStackRef : Ref (List (List (Ref Authvar))),
-  recordByNameRef : Ref (OrdMap RecordInfo),
+  recordPopRef : Ref (SpellingPop RecordInfo),
   fieldOwnersRef : Ref (OrdMap (List String)),
   dataParamKindsRef : Ref (List (TabKey, List Kind)),
   dataParamNameIndexRef : Ref (OrdMap (List (TabKey, List Kind))),  -- #2158: dataParamKindsRef's rows bucketed by `tabKeyName`, each bucket in the list's order (`tabNameIndex`), kept in lockstep at every write site (freshModuleCtx / declEnvSeedDataUniverse / recordParamKinds) so `noImplHintFor`'s bare-name membership test and a head's kind lookup (`kindScopeOf`) are O(log n) instead of an O(n) scan. Same bare-name semantics as `tabHasName` — collapses TkIdent/TkBare and module identity by design (#1111 A-2.3), not a stricter key.
@@ -2452,7 +2447,7 @@ public export data EnvBinding = EnvBinding {
 -- it absent.  Read by `lookupLocalFlag` at the two `recordImplObligation` guards.
 public export data TcEnv = TcEnv {
   teVars : OrdMap EnvBinding,
-  teCtors : OrdMap Scheme,
+  teCtors : SpellingPop Scheme,
   teAlphaLets : List (String, AlphaBinder),
   teIsLocal : OrdMap Bool,
   teDyn : DynCtx,

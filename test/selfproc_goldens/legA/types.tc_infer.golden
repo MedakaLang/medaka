@@ -137,6 +137,7 @@ nonGuardedRows : ModuleCtx -> List Arm -> List (List Pat)
 noteHeadCtor : Pat -> Map String Unit -> Map String Unit
 numArithOp : DynCtx -> Mono -> Mono -> Mono
 occurrenceName : Expr -> Option String
+occurrenceSchemes : TcEnv -> Expr -> String -> List Scheme
 openLocalScope : ModuleCtx -> String -> ScopeId
 openLocalScopeIf : ModuleCtx -> String -> Option ScopeId
 operandSpan : Expr -> Option Loc

@@ -30,25 +30,16 @@
 --     gone.  Here `aacfg` is imported first and `zzcfg` — the one this file means —
 --     second, so the two orders disagree.
 --
---  3. IT MUST REACH THE ORACLE, NOT THE SCHEME TABLES.  A-2.11
---     (`applyCtorScopeOverrides`) and A-2.12 (`applyRecordScopeOverrides`) are a
---     FIFTH layer sitting ABOVE the overlay: they re-point COLLIDED constructor and
---     record names at the declaration this module's import scope selects, which is
---     why value answers no longer move when the overlay is removed.  The
---     exhaustiveness oracle has NO such override — it is seeded once from a flat
---     list at `seedCheckRun (prog ++ importedCtorTypeDecls prog … ++ accData)` — so
---     it is the one place the overlay still decides an answer.  A `match` is
---     therefore mandatory here; `ctor_scope_load_order`, which does get the load
---     order right, has none.
+--  3. IT MUST REACH THE ORACLE, NOT THE SCHEME TABLES.  A constructor's scheme and
+--     record are read by the identity resolve stamped on the occurrence, so a value
+--     answer does not depend on the overlay.  A `match` is therefore mandatory here;
+--     `ctor_scope_load_order`, which does get the load order right, has none.
 --
 -- EXPECTED RESULT, DERIVED BY HAND (not captured — this corpus has no regen script,
 -- and capturing from a stubbed engine would enshrine the bug): `Cfg` in this file
 -- can only mean `zzcfg.Cfg`, the sole `Cfg` this file imports, whose sole
 -- constructor is `CZ`.  The single-arm `match` is therefore EXHAUSTIVE, `f v` is
 -- `7`, `aaf 1` is `1`, and every file in the graph publishes ZERO diagnostics.
--- With the overlay stubbed the oracle instead reads `aacfg.Cfg`'s ctor set and
--- reports `non-exhaustive match of 'Cfg'. Missing case: 'CA'` — a warning about a
--- constructor this file cannot name.
 import aacfg.{aaf}
 import zzcfg.{Cfg(..)}
 

@@ -1,5 +1,5 @@
 # META
-source_lines=3466
+source_lines=3468
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer: the expression inference recursion (variables, application, lambda, let and rec-let,
@@ -17,6 +17,7 @@ stages=DESUGAR,MARK
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_elab`, `tc_global`,
 -- `tc_stamp`, `tc_module`.
 
+import types.registry.{spLookup}
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
   refBindingId,
@@ -120,15 +121,8 @@ import types.tc_state.{
   wWindow,
 }
 import types.tc_env.{
-  extendLocalVar,
-  extendLocalVars,
-  funClausePair,
-  lookupCtor,
-  lookupLocalFlag,
-  lookupHeadRecord,
-  lookupMethodRow,
-  lookupVar,
-  seedAlphaLets,
+  extendLocalVar, extendLocalVars, funClausePair, lookupLocalFlag,
+  lookupHeadRecord, lookupMethodRow, lookupVar, seedAlphaLets
 }
 import types.tc_diag.{pushTypeError, pushTypeErrorHelpFixAt, recordTypeError}
 import types.tc_unify.{
@@ -301,6 +295,7 @@ import types.tc_infer_records.{
 }
 import frontend.ast.{
   OpPlace(..),
+  stripLocE,
   noDeclLoc,
   Arm(..),
   BinderId(..),
@@ -1652,11 +1647,17 @@ occurrenceName _ = None
 -- value of the module has two schemes, and either may be the one it was typed by.
 recordOccurrenceFileBound : TcEnv -> Expr -> String -> Mono -> Unit
 recordOccurrenceFileBound env e x ty =
-  let own = map (v => v.vsScheme) (standaloneValueBinding env x)
   each
     ((Forall _ _ _ _ _ body) =>
       recordInstanceFileBound env.teDyn.dcModule e body ty)
-    (somes [own, lookupVar env x])
+    (occurrenceSchemes env (stripLocE e) x)
+
+occurrenceSchemes : TcEnv -> Expr -> String -> List Scheme
+occurrenceSchemes env (ERef _ (Global (i@(Ident NsCtor _ _)))) x =
+  somes [spLookup (Some i) x env.teCtors]
+occurrenceSchemes env _ x =
+  let own = map (v => v.vsScheme) (standaloneValueBinding env x)
+  somes [own, lookupVar env x]
 
 inferVar : TcEnv -> String -> Mono
 inferVar env x = inferVarId env x 0
@@ -1673,9 +1674,10 @@ inferVarId env x id = match maybeStandaloneValueMono env x
 -- scheme, not the value `lookupVar` prefers: a capitalised extern of the
 -- runtime catalog (`extern Ref`) holds the value row of the same spelling.
 inferRef : TcEnv -> String -> NameRef -> Mono
-inferRef env x (Global (Ident NsCtor _ _)) = match lookupCtor env x
-  Some s => inferVarSchemeId env x 0 s
-  None => inferVarId env x 0
+inferRef env x (Global (i@(Ident NsCtor _ _))) =
+  match spLookup (Some i) x env.teCtors
+    Some s => inferVarSchemeId env x 0 s
+    None => unboundVarFresh env.teDyn.dcModule x
 inferRef env x r = inferVarId env x (refBindingId env.teDyn.dcModule x r)
 
 inferVarPlainId : TcEnv -> String -> Int -> Mono
@@ -3470,12 +3472,13 @@ peelOntoParams dyn (Some src) patTypes pats =
   zipBindFrom dyn patTypes (peelArrows (listLen pats) src)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "registry") ((mem "spLookup" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "refBindingId" false) (mem "BuiltinClass" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "WrittenContext" true) (mem "DoCtx" true) (mem "DynCtx" true) (mem "EnvBinding" true) (mem "GoalKind" true) (mem "HeldFieldRead" true) (mem "JoinContext" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "SiteKind" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "ValueScheme" true) (mem "dynFor" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" false) (mem "RecordSubst" false) (mem "ScopedMember" false) (mem "SigVars" false) (mem "PredicateSlot" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "authRoots" false) (mem "authRowRoots" false) (mem "containerParamScalarArg" false) (mem "monoUnboundIds" false) (mem "containsI" false) (mem "domainIsTupleOfArity" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "expectedParamTypes" false) (mem "funArity" false) (mem "headMonoNode" false) (mem "headTyconNameMono" false) (mem "joinCellOf" false) (mem "litType" false) (mem "matchCol0Type" false) (mem "monoHasArrowInSlot" false) (mem "monoIsBool" false) (mem "monoScheme" false) (mem "peelArrows" false) (mem "peelQual" false) (mem "resultAfterArrows" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "tupleMono" false) (mem "tyVarNames" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "annotationRowMsg" false) (mem "appSpineName" false) (mem "bangOnBoolHelp" false) (mem "bangOnBoolMsg" false) (mem "binderNonExhaustiveMsg" false) (mem "bindOutsideDoMsg" false) (mem "calleeSpelling" false) (mem "containerArgHint" false) (mem "containerArgMsg" false) (mem "discardedValueFix" false) (mem "discardedValueMsg" false) (mem "doBindArgHint" false) (mem "doBindArgMsg" false) (mem "thenableArgHint" false) (mem "thenableArgMsg" false) (mem "i64RangeText" false) (mem "locKey" false) (mem "nonExhaustiveMatchWarning" false) (mem "lambdaCallMeantHelp" false) (mem "lambdaWhereValueMsg" false) (mem "notAFunctionHint" false) (mem "notAFunctionMsg" false) (mem "notAFunctionMsgFor" false) (mem "overAppliedMsg" false) (mem "renderCallArgs" false) (mem "tyOfMsg" false) (mem "u64RangeText" false) (mem "unknownFieldMsg" false) (mem "unreachableAltWarning" false) (mem "unreachableArmWarning" false) (mem "wideAnnotateHelp" false) (mem "writtenDiag" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "currentScopeStore" false) (mem "dynAtIfSome" false) (mem "envAt" false) (mem "envAtIfSome" false) (mem "mctxAt" false) (mem "wMark" false) (mem "wWindow" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "extendLocalVar" false) (mem "extendLocalVars" false) (mem "funClausePair" false) (mem "lookupCtor" false) (mem "lookupLocalFlag" false) (mem "lookupHeadRecord" false) (mem "lookupMethodRow" false) (mem "lookupVar" false) (mem "seedAlphaLets" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "extendLocalVar" false) (mem "extendLocalVars" false) (mem "funClausePair" false) (mem "lookupLocalFlag" false) (mem "lookupHeadRecord" false) (mem "lookupMethodRow" false) (mem "lookupVar" false) (mem "seedAlphaLets" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorHelpFixAt" false) (mem "recordTypeError" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "applicationRowTyped" false) (mem "bindFrom" false) (mem "calleeArrow" false) (mem "captureScope" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "instantiateValueTracked" false) (mem "joinValueTypes" false) (mem "monoHasNonCovariantSlot" false) (mem "noteNumlitCtx" false) (mem "openRow" false) (mem "operandSlot" false) (mem "optionOrFresh" false) (mem "performEffect" false) (mem "poisonMismatchVars" false) (mem "predicateSlotArgs" false) (mem "predicateSlotCSlots" false) (mem "recordFileValueFlow" false) (mem "refStored" false) (mem "settleFieldReads" false) (mem "settlePatLitsSince" false) (mem "unify" false) (mem "unifyIn" false) (mem "unifyIntoOrd" false) (mem "unifyParamsExpected" false) (mem "unifySourceDomains" false) (mem "valueJoinOps" false) (mem "wantAuthority" false) (mem "zipBindFrom" false) (mem "closeScope" false) (mem "lowerToCurrent" false) (mem "monoUnboundVarLevels" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "signatureSpine" false))))
@@ -3490,7 +3493,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DUse false (UseGroup ("types" "tc_groups") ((mem "GoalMarks" true) (mem "checkAnnotTooGeneral" false) (mem "checkLetGroupCycles" false) (mem "checkRecBindNonFunction" false) (mem "checkRecursiveValue" false) (mem "constraintVarArgMonos" false) (mem "constraintVarIfaceMonos" false) (mem "exprLoc" false) (mem "genBindingRestricted" false) (mem "generalizeGroup" false) (mem "isNonexpansive" false) (mem "letBindGeneralizes" false) (mem "letGroupComponents" false) (mem "localIsValue" false) (mem "deferQuantified" false) (mem "recordSchemeContext" false) (mem "registerSchemeObligations" false) (mem "residualsOf" false) (mem "schemeContext" false) (mem "sccProtectedSignatureIds" false) (mem "sigConstraintArgTys" false) (mem "sigConstraints" false))))
 (DUse false (UseGroup ("types" "tc_pat") ((mem "closeExistentialScope" false) (mem "inferPat" false) (mem "inferPats" false) (mem "openExistentialScope" false) (mem "patOpensExistentials" false) (mem "recordLetBindType" false) (mem "recordLocalBind" false) (mem "settlePatLits" false) (mem "takeOpenedExistentials" false) (mem "takePatLits" false))))
 (DUse false (UseGroup ("types" "tc_infer_records") ((mem "assignedFieldNames" false) (mem "checkMissingFields" false) (mem "checkRepeatedFields" false) (mem "fieldAssignNamePair" false) (mem "fieldReadWaits" false) (mem "fieldSelectionWellTyped" false) (mem "firstFieldName" false) (mem "inferFieldOfRecord" false) (mem "instantiateRecordPacking" false) (mem "instantiateRecordUpdate" false) (mem "recordFieldMap" false) (mem "recordFieldNames" false) (mem "receiverDeclaresField" false) (mem "recordUpdateWellTyped" false) (mem "resolveFieldRecord" false) (mem "stampedRecordHead" false) (mem "substRecordField" false) (mem "unknownRecordFresh" false) (mem "valueReadWaits" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "noDeclLoc" false) (mem "Arm" true) (mem "BinderId" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "Guard" true) (mem "Ident" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "intMinLiteralHelp" false) (mem "intMinLiteralMsg" false) (mem "isI64Head" false) (mem "isPreludeSpelling" false) (mem "isU64Head" false) (mem "letBindName" false) (mem "orElseLoc" false) (mem "taggedFixedRange" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "stripLocE" false) (mem "noDeclLoc" false) (mem "Arm" true) (mem "BinderId" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "Guard" true) (mem "Ident" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "intMinLiteralHelp" false) (mem "intMinLiteralMsg" false) (mem "isI64Head" false) (mem "isPreludeSpelling" false) (mem "isU64Head" false) (mem "letBindName" false) (mem "orElseLoc" false) (mem "taggedFixedRange" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "collectRows" false) (mem "effrowLabels" false) (mem "joinRows" false) (mem "pureRow" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "VecObl" false) (mem "normalize" false) (mem "ppMono" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authDomainTop" false))))
@@ -3746,13 +3749,16 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DFunDef false "occurrenceName" ((POr (PCon "EVar" (PVar "x")) (PCon "ERef" (PVar "x") PWild) (PCon "EMethodAt" (PVar "x") PWild PWild) (PCon "EDictAt" (PVar "x") PWild PWild))) (EApp (EVar "Some") (EVar "x")))
 (DFunDef false "occurrenceName" (PWild) (EVar "None"))
 (DTypeSig false "recordOccurrenceFileBound" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "Unit"))))))
-(DFunDef false "recordOccurrenceFileBound" ((PVar "env") (PVar "e") (PVar "x") (PVar "ty")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "map") (ELam ((PVar "v")) (EFieldAccess (EVar "v") "vsScheme"))) (EApp (EApp (EVar "standaloneValueBinding") (EVar "env")) (EVar "x")))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PCon "Forall" PWild PWild PWild PWild PWild (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "recordInstanceFileBound") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "e")) (EVar "body")) (EVar "ty")))) (EApp (EVar "somes") (EListLit (EVar "own") (EApp (EApp (EVar "lookupVar") (EVar "env")) (EVar "x"))))))))
+(DFunDef false "recordOccurrenceFileBound" ((PVar "env") (PVar "e") (PVar "x") (PVar "ty")) (EApp (EApp (EVar "each") (ELam ((PCon "Forall" PWild PWild PWild PWild PWild (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "recordInstanceFileBound") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "e")) (EVar "body")) (EVar "ty")))) (EApp (EApp (EApp (EVar "occurrenceSchemes") (EVar "env")) (EApp (EVar "stripLocE") (EVar "e"))) (EVar "x"))))
+(DTypeSig false "occurrenceSchemes" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Scheme"))))))
+(DFunDef false "occurrenceSchemes" ((PVar "env") (PCon "ERef" PWild (PCon "Global" (PAs "i" (PCon "Ident" (PCon "NsCtor") PWild PWild)))) (PVar "x")) (EApp (EVar "somes") (EListLit (EApp (EApp (EApp (EVar "spLookup") (EApp (EVar "Some") (EVar "i"))) (EVar "x")) (EFieldAccess (EVar "env") "teCtors")))))
+(DFunDef false "occurrenceSchemes" ((PVar "env") PWild (PVar "x")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "map") (ELam ((PVar "v")) (EFieldAccess (EVar "v") "vsScheme"))) (EApp (EApp (EVar "standaloneValueBinding") (EVar "env")) (EVar "x")))) (DoExpr (EApp (EVar "somes") (EListLit (EVar "own") (EApp (EApp (EVar "lookupVar") (EVar "env")) (EVar "x")))))))
 (DTypeSig false "inferVar" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyCon "Mono"))))
 (DFunDef false "inferVar" ((PVar "env") (PVar "x")) (EApp (EApp (EApp (EVar "inferVarId") (EVar "env")) (EVar "x")) (ELit (LInt 0))))
 (DTypeSig false "inferVarId" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Mono")))))
 (DFunDef false "inferVarId" ((PVar "env") (PVar "x") (PVar "id")) (EMatch (EApp (EApp (EVar "maybeStandaloneValueMono") (EVar "env")) (EVar "x")) (arm (PCon "Some" (PVar "m")) () (EVar "m")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "inferVarPlainId") (EVar "env")) (EVar "x")) (EVar "id")))))
 (DTypeSig false "inferRef" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "NameRef") (TyCon "Mono")))))
-(DFunDef false "inferRef" ((PVar "env") (PVar "x") (PCon "Global" (PCon "Ident" (PCon "NsCtor") PWild PWild))) (EMatch (EApp (EApp (EVar "lookupCtor") (EVar "env")) (EVar "x")) (arm (PCon "Some" (PVar "s")) () (EApp (EApp (EApp (EApp (EVar "inferVarSchemeId") (EVar "env")) (EVar "x")) (ELit (LInt 0))) (EVar "s"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "inferVarId") (EVar "env")) (EVar "x")) (ELit (LInt 0))))))
+(DFunDef false "inferRef" ((PVar "env") (PVar "x") (PCon "Global" (PAs "i" (PCon "Ident" (PCon "NsCtor") PWild PWild)))) (EMatch (EApp (EApp (EApp (EVar "spLookup") (EApp (EVar "Some") (EVar "i"))) (EVar "x")) (EFieldAccess (EVar "env") "teCtors")) (arm (PCon "Some" (PVar "s")) () (EApp (EApp (EApp (EApp (EVar "inferVarSchemeId") (EVar "env")) (EVar "x")) (ELit (LInt 0))) (EVar "s"))) (arm (PCon "None") () (EApp (EApp (EVar "unboundVarFresh") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x")))))
 (DFunDef false "inferRef" ((PVar "env") (PVar "x") (PVar "r")) (EApp (EApp (EApp (EVar "inferVarId") (EVar "env")) (EVar "x")) (EApp (EApp (EApp (EVar "refBindingId") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x")) (EVar "r"))))
 (DTypeSig false "inferVarPlainId" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Mono")))))
 (DFunDef false "inferVarPlainId" ((PVar "env") (PVar "x") (PVar "id")) (EMatch (EApp (EApp (EVar "lookupVar") (EVar "env")) (EVar "x")) (arm (PCon "Some" (PVar "s")) () (EApp (EApp (EApp (EApp (EVar "inferVarSchemeId") (EVar "env")) (EVar "x")) (EVar "id")) (EVar "s"))) (arm (PCon "None") () (EApp (EApp (EVar "unboundVarFresh") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x")))))
@@ -4032,12 +4038,13 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DFunDef false "peelOntoParams" ((PVar "dyn") (PCon "Some" (PVar "src")) (PVar "patTypes") (PVar "pats")) (EApp (EApp (EApp (EVar "zipBindFrom") (EVar "dyn")) (EVar "patTypes")) (EApp (EApp (EVar "peelArrows") (EApp (EVar "listLen") (EVar "pats"))) (EVar "src"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "registry") ((mem "spLookup" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "refBindingId" false) (mem "BuiltinClass" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "WrittenContext" true) (mem "DoCtx" true) (mem "DynCtx" true) (mem "EnvBinding" true) (mem "GoalKind" true) (mem "HeldFieldRead" true) (mem "JoinContext" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "SiteKind" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "ValueScheme" true) (mem "dynFor" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" false) (mem "RecordSubst" false) (mem "ScopedMember" false) (mem "SigVars" false) (mem "PredicateSlot" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "authRoots" false) (mem "authRowRoots" false) (mem "containerParamScalarArg" false) (mem "monoUnboundIds" false) (mem "containsI" false) (mem "domainIsTupleOfArity" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "expectedParamTypes" false) (mem "funArity" false) (mem "headMonoNode" false) (mem "headTyconNameMono" false) (mem "joinCellOf" false) (mem "litType" false) (mem "matchCol0Type" false) (mem "monoHasArrowInSlot" false) (mem "monoIsBool" false) (mem "monoScheme" false) (mem "peelArrows" false) (mem "peelQual" false) (mem "resultAfterArrows" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "tupleMono" false) (mem "tyVarNames" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "annotationRowMsg" false) (mem "appSpineName" false) (mem "bangOnBoolHelp" false) (mem "bangOnBoolMsg" false) (mem "binderNonExhaustiveMsg" false) (mem "bindOutsideDoMsg" false) (mem "calleeSpelling" false) (mem "containerArgHint" false) (mem "containerArgMsg" false) (mem "discardedValueFix" false) (mem "discardedValueMsg" false) (mem "doBindArgHint" false) (mem "doBindArgMsg" false) (mem "thenableArgHint" false) (mem "thenableArgMsg" false) (mem "i64RangeText" false) (mem "locKey" false) (mem "nonExhaustiveMatchWarning" false) (mem "lambdaCallMeantHelp" false) (mem "lambdaWhereValueMsg" false) (mem "notAFunctionHint" false) (mem "notAFunctionMsg" false) (mem "notAFunctionMsgFor" false) (mem "overAppliedMsg" false) (mem "renderCallArgs" false) (mem "tyOfMsg" false) (mem "u64RangeText" false) (mem "unknownFieldMsg" false) (mem "unreachableAltWarning" false) (mem "unreachableArmWarning" false) (mem "wideAnnotateHelp" false) (mem "writtenDiag" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "currentScopeStore" false) (mem "dynAtIfSome" false) (mem "envAt" false) (mem "envAtIfSome" false) (mem "mctxAt" false) (mem "wMark" false) (mem "wWindow" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "extendLocalVar" false) (mem "extendLocalVars" false) (mem "funClausePair" false) (mem "lookupCtor" false) (mem "lookupLocalFlag" false) (mem "lookupHeadRecord" false) (mem "lookupMethodRow" false) (mem "lookupVar" false) (mem "seedAlphaLets" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "extendLocalVar" false) (mem "extendLocalVars" false) (mem "funClausePair" false) (mem "lookupLocalFlag" false) (mem "lookupHeadRecord" false) (mem "lookupMethodRow" false) (mem "lookupVar" false) (mem "seedAlphaLets" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorHelpFixAt" false) (mem "recordTypeError" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "applicationRowTyped" false) (mem "bindFrom" false) (mem "calleeArrow" false) (mem "captureScope" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "instantiateValueTracked" false) (mem "joinValueTypes" false) (mem "monoHasNonCovariantSlot" false) (mem "noteNumlitCtx" false) (mem "openRow" false) (mem "operandSlot" false) (mem "optionOrFresh" false) (mem "performEffect" false) (mem "poisonMismatchVars" false) (mem "predicateSlotArgs" false) (mem "predicateSlotCSlots" false) (mem "recordFileValueFlow" false) (mem "refStored" false) (mem "settleFieldReads" false) (mem "settlePatLitsSince" false) (mem "unify" false) (mem "unifyIn" false) (mem "unifyIntoOrd" false) (mem "unifyParamsExpected" false) (mem "unifySourceDomains" false) (mem "valueJoinOps" false) (mem "wantAuthority" false) (mem "zipBindFrom" false) (mem "closeScope" false) (mem "lowerToCurrent" false) (mem "monoUnboundVarLevels" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "signatureSpine" false))))
@@ -4052,7 +4059,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DUse false (UseGroup ("types" "tc_groups") ((mem "GoalMarks" true) (mem "checkAnnotTooGeneral" false) (mem "checkLetGroupCycles" false) (mem "checkRecBindNonFunction" false) (mem "checkRecursiveValue" false) (mem "constraintVarArgMonos" false) (mem "constraintVarIfaceMonos" false) (mem "exprLoc" false) (mem "genBindingRestricted" false) (mem "generalizeGroup" false) (mem "isNonexpansive" false) (mem "letBindGeneralizes" false) (mem "letGroupComponents" false) (mem "localIsValue" false) (mem "deferQuantified" false) (mem "recordSchemeContext" false) (mem "registerSchemeObligations" false) (mem "residualsOf" false) (mem "schemeContext" false) (mem "sccProtectedSignatureIds" false) (mem "sigConstraintArgTys" false) (mem "sigConstraints" false))))
 (DUse false (UseGroup ("types" "tc_pat") ((mem "closeExistentialScope" false) (mem "inferPat" false) (mem "inferPats" false) (mem "openExistentialScope" false) (mem "patOpensExistentials" false) (mem "recordLetBindType" false) (mem "recordLocalBind" false) (mem "settlePatLits" false) (mem "takeOpenedExistentials" false) (mem "takePatLits" false))))
 (DUse false (UseGroup ("types" "tc_infer_records") ((mem "assignedFieldNames" false) (mem "checkMissingFields" false) (mem "checkRepeatedFields" false) (mem "fieldAssignNamePair" false) (mem "fieldReadWaits" false) (mem "fieldSelectionWellTyped" false) (mem "firstFieldName" false) (mem "inferFieldOfRecord" false) (mem "instantiateRecordPacking" false) (mem "instantiateRecordUpdate" false) (mem "recordFieldMap" false) (mem "recordFieldNames" false) (mem "receiverDeclaresField" false) (mem "recordUpdateWellTyped" false) (mem "resolveFieldRecord" false) (mem "stampedRecordHead" false) (mem "substRecordField" false) (mem "unknownRecordFresh" false) (mem "valueReadWaits" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "noDeclLoc" false) (mem "Arm" true) (mem "BinderId" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "Guard" true) (mem "Ident" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "intMinLiteralHelp" false) (mem "intMinLiteralMsg" false) (mem "isI64Head" false) (mem "isPreludeSpelling" false) (mem "isU64Head" false) (mem "letBindName" false) (mem "orElseLoc" false) (mem "taggedFixedRange" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "stripLocE" false) (mem "noDeclLoc" false) (mem "Arm" true) (mem "BinderId" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "Guard" true) (mem "Ident" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "intMinLiteralHelp" false) (mem "intMinLiteralMsg" false) (mem "isI64Head" false) (mem "isPreludeSpelling" false) (mem "isU64Head" false) (mem "letBindName" false) (mem "orElseLoc" false) (mem "taggedFixedRange" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "collectRows" false) (mem "effrowLabels" false) (mem "joinRows" false) (mem "pureRow" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "VecObl" false) (mem "normalize" false) (mem "ppMono" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authDomainTop" false))))
@@ -4308,13 +4315,16 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DFunDef false "occurrenceName" ((POr (PCon "EVar" (PVar "x")) (PCon "ERef" (PVar "x") PWild) (PCon "EMethodAt" (PVar "x") PWild PWild) (PCon "EDictAt" (PVar "x") PWild PWild))) (EApp (EVar "Some") (EVar "x")))
 (DFunDef false "occurrenceName" (PWild) (EVar "None"))
 (DTypeSig false "recordOccurrenceFileBound" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "Unit"))))))
-(DFunDef false "recordOccurrenceFileBound" ((PVar "env") (PVar "e") (PVar "x") (PVar "ty")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EMethodRef "map") (ELam ((PVar "v")) (EFieldAccess (EVar "v") "vsScheme"))) (EApp (EApp (EVar "standaloneValueBinding") (EVar "env")) (EVar "x")))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PCon "Forall" PWild PWild PWild PWild PWild (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "recordInstanceFileBound") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "e")) (EVar "body")) (EVar "ty")))) (EApp (EVar "somes") (EListLit (EVar "own") (EApp (EApp (EVar "lookupVar") (EVar "env")) (EVar "x"))))))))
+(DFunDef false "recordOccurrenceFileBound" ((PVar "env") (PVar "e") (PVar "x") (PVar "ty")) (EApp (EApp (EDictApp "each") (ELam ((PCon "Forall" PWild PWild PWild PWild PWild (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "recordInstanceFileBound") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "e")) (EVar "body")) (EVar "ty")))) (EApp (EApp (EApp (EVar "occurrenceSchemes") (EVar "env")) (EApp (EVar "stripLocE") (EVar "e"))) (EVar "x"))))
+(DTypeSig false "occurrenceSchemes" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Scheme"))))))
+(DFunDef false "occurrenceSchemes" ((PVar "env") (PCon "ERef" PWild (PCon "Global" (PAs "i" (PCon "Ident" (PCon "NsCtor") PWild PWild)))) (PVar "x")) (EApp (EVar "somes") (EListLit (EApp (EApp (EApp (EVar "spLookup") (EApp (EVar "Some") (EVar "i"))) (EVar "x")) (EFieldAccess (EVar "env") "teCtors")))))
+(DFunDef false "occurrenceSchemes" ((PVar "env") PWild (PVar "x")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EMethodRef "map") (ELam ((PVar "v")) (EFieldAccess (EVar "v") "vsScheme"))) (EApp (EApp (EVar "standaloneValueBinding") (EVar "env")) (EVar "x")))) (DoExpr (EApp (EVar "somes") (EListLit (EVar "own") (EApp (EApp (EVar "lookupVar") (EVar "env")) (EVar "x")))))))
 (DTypeSig false "inferVar" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyCon "Mono"))))
 (DFunDef false "inferVar" ((PVar "env") (PVar "x")) (EApp (EApp (EApp (EVar "inferVarId") (EVar "env")) (EVar "x")) (ELit (LInt 0))))
 (DTypeSig false "inferVarId" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Mono")))))
 (DFunDef false "inferVarId" ((PVar "env") (PVar "x") (PVar "id")) (EMatch (EApp (EApp (EVar "maybeStandaloneValueMono") (EVar "env")) (EVar "x")) (arm (PCon "Some" (PVar "m")) () (EVar "m")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "inferVarPlainId") (EVar "env")) (EVar "x")) (EVar "id")))))
 (DTypeSig false "inferRef" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "NameRef") (TyCon "Mono")))))
-(DFunDef false "inferRef" ((PVar "env") (PVar "x") (PCon "Global" (PCon "Ident" (PCon "NsCtor") PWild PWild))) (EMatch (EApp (EApp (EVar "lookupCtor") (EVar "env")) (EVar "x")) (arm (PCon "Some" (PVar "s")) () (EApp (EApp (EApp (EApp (EVar "inferVarSchemeId") (EVar "env")) (EVar "x")) (ELit (LInt 0))) (EVar "s"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "inferVarId") (EVar "env")) (EVar "x")) (ELit (LInt 0))))))
+(DFunDef false "inferRef" ((PVar "env") (PVar "x") (PCon "Global" (PAs "i" (PCon "Ident" (PCon "NsCtor") PWild PWild)))) (EMatch (EApp (EApp (EApp (EVar "spLookup") (EApp (EVar "Some") (EVar "i"))) (EVar "x")) (EFieldAccess (EVar "env") "teCtors")) (arm (PCon "Some" (PVar "s")) () (EApp (EApp (EApp (EApp (EVar "inferVarSchemeId") (EVar "env")) (EVar "x")) (ELit (LInt 0))) (EVar "s"))) (arm (PCon "None") () (EApp (EApp (EVar "unboundVarFresh") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x")))))
 (DFunDef false "inferRef" ((PVar "env") (PVar "x") (PVar "r")) (EApp (EApp (EApp (EVar "inferVarId") (EVar "env")) (EVar "x")) (EApp (EApp (EApp (EVar "refBindingId") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x")) (EVar "r"))))
 (DTypeSig false "inferVarPlainId" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Mono")))))
 (DFunDef false "inferVarPlainId" ((PVar "env") (PVar "x") (PVar "id")) (EMatch (EApp (EApp (EVar "lookupVar") (EVar "env")) (EVar "x")) (arm (PCon "Some" (PVar "s")) () (EApp (EApp (EApp (EApp (EVar "inferVarSchemeId") (EVar "env")) (EVar "x")) (EVar "id")) (EVar "s"))) (arm (PCon "None") () (EApp (EApp (EVar "unboundVarFresh") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x")))))

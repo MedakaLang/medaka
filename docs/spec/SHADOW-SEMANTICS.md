@@ -27,9 +27,8 @@ rule, with one exception and one deferral:
   type-origin stamp the typechecker reads is the module's scope's answer, so it follows the same rule.
 - **NS3 (constructors: one import rung, deferred).** Every unaliased import binds a
   constructor at one rung, so an explicit `T(..)` and a wildcard that bring two
-  constructors of one spelling are ambiguous, in either order. Every engine picks a
-  constructor by its spelling, so the explicit one answers only once a constructor's
-  identity reaches them (MedakaLang/medaka#1319).
+  constructors of one spelling are ambiguous, in either order. Letting the explicit one
+  answer, as NS2 does, is deferred (MedakaLang/medaka#1319).
 - **NS4 (labels are installed; exception).** Every import of a module installs every
   label it exports, a bare import and a module alias included: an import that names the
   label (a member list or a dotted name) at the explicit rung, any other import at the
@@ -42,6 +41,14 @@ rule, with one exception and one deferral:
   last in the type, interface, effect-label and constructor namespaces, takes part in no
   ambiguity and names no importer; a language-provided head or label (`Int`, a tuple head,
   `IO`) answers as an identity of the builtin origin.
+
+- **NS6 (a constructor is its declaration).** A constructor is identified by the module
+  that declares it and its name. `A.T` denotes the constructor `T` the module `A` names
+  declares or carries through an `export import`, in an expression, a pattern, a record
+  construction and a variant update, whatever other `T` the module declares or imports,
+  and no later stage asks for it by the bare spelling (MedakaLang/medaka#4115). Two
+  aliases, or an alias beside an own or an imported declaration, are therefore never
+  ambiguous. Two modules under one alias are, when both have a `T`.
 
 Only a `T(..)` member, a wildcard and a module alias bind a constructor. A plain member
 or a dotted name binds the type alone, a self-named one included: after `import m.{T}`

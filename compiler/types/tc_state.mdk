@@ -15,7 +15,9 @@
 -- `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
 import types.tc_mono.{locEq, monoScheme, tconBuiltin}
-import frontend.ast.{Decl(..), Loc(..), TyConOrigin(..), defaultReceiverDict}
+import frontend.ast.{
+  Decl(..), Loc(..), TyConOrigin(..), defaultReceiverDict, Ns(..), mkIdent
+}
 import types.repr.{IfaceRef(..), Scheme(..)}
 import types.effect_solver as EffectSolver
 import types.tc_types.{
@@ -39,7 +41,7 @@ import frontend.exhaust.{OracleAcc, buildOracle, buildOracleOver, builtinOracle}
 import support.ordmap.{omEmpty, omInsert, omKeys, OrdMap}
 import support.util.{joinWith}
 import types.effect_rows.{Atom}
-import types.registry.{mregEmpty, regEmpty, spEmpty, spFromFloor}
+import types.registry.{mregEmpty, regEmpty, spEmpty, SpellingPop, spInsert}
 import types.runtime_types.{emptyBinderTypes}
 
 export
@@ -156,7 +158,7 @@ enterStampCtx saved ctx =
 --     a dispatch table)
 --
 -- Persistent per-run DATA-universe accumulators for the multi-module path.
--- Five structures persist (recordByName / fieldOwners / dataParamKinds /
+-- Five structures persist (records / fieldOwners / dataParamKinds /
 -- aliasTable / ctor ENV), seeded by the core pass, grown ONE module at a
 -- time by `appendDataUniverse`. Module k sees published interfaces 1..k-1,
 -- never its own twice. Copied into `freshModuleCtx`-wiped working refs and
@@ -270,7 +272,6 @@ emptyDataEnv = DataEnv {
   deRecordIdents = omEmpty,
   deFieldOwnerIdents = omEmpty,
   deAliases = [],
-  deCtorExports = omEmpty,
 }
 
 export
@@ -344,7 +345,7 @@ tcConfigOf ioJoin inputs = TcConfig {
 -- `freshCrossRun` states: the `interners` initializer must name `builtinCtors` in its
 -- own body.
 export
-initialGraphCtx : OrdMap Scheme -> GraphRun -> GraphCtx
+initialGraphCtx : SpellingPop Scheme -> GraphRun -> GraphCtx
 initialGraphCtx ctors run = GraphCtx {
   crossRun = freshCrossRun ctors,
   graphRun = run,
@@ -645,11 +646,11 @@ emptyShadowDicts = ShadowDicts { sdMonos = [], sdIfaces = [], sdArgVecs = [] }
 -- until the first drive's mint overwrites it.  Taking the map as an argument puts
 -- `builtinCtors` in that initializer's own body
 -- (`initialGraphCtx builtinCtors`).
-freshCrossRun : OrdMap Scheme -> CrossRun
+freshCrossRun : SpellingPop Scheme -> CrossRun
 freshCrossRun ctors = CrossRun {
   universeMethodDispatchIdxByIdRef = Ref [],
   universeDataCtors = Ref [],
-  universeCtorPop = Ref (spFromFloor ctors),
+  universeCtorPop = Ref ctors,
   universeRecordPop = Ref spEmpty,
   builtinClassesRef = Ref emptyBuiltinClasses,
   crossModuleFunPredicateSlotsRef = Ref (funSlotTableOf []),
@@ -865,7 +866,7 @@ freshModuleCells seed mid = ModuleCells {
   displayHiddenBindersRef = Ref Map.empty,
   openedExistentialsRef = Ref [],
   openedExistentialsStackRef = Ref [],
-  recordByNameRef = Ref omEmpty,
+  recordPopRef = Ref spEmpty,
   fieldOwnersRef = Ref omEmpty,
   dataParamKindsRef = Ref [],
   dataParamNameIndexRef = Ref omEmpty,
@@ -1086,12 +1087,18 @@ emptyImplUniverse = ImplUniverse ScopeAll mregEmpty mregEmpty
 
 -- builtin constructors available without the prelude (mirrors initial_env)
 export
-builtinCtors : OrdMap Scheme
+builtinCtors : SpellingPop Scheme
 builtinCtors =
-  omInsert
-    "True"
-    (monoScheme (tconBuiltin "Bool"))
-    (omInsert "False" (monoScheme (tconBuiltin "Bool")) omEmpty)
+  fold
+    (pop n =>
+      spInsert
+        (mkIdent NsCtor OriginBuiltin n)
+        n
+        "Bool"
+        (monoScheme (tconBuiltin "Bool"))
+        pop)
+    spEmpty
+    ["True", "False"]
 
 -- Mint the drive's graph record, once, at the head of `graphPreamble`, from the
 -- drive's [inputs], the [admitted] map its driver computed (`renameAliasedMethods`;

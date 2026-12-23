@@ -413,14 +413,30 @@ test "a local binder is flagged local, replaces the outer scheme, and leaves the
   ]
 
 test "a constructor is found by lookupVar and lookupCtor, and a variable of its name hides it from lookupVar only" =
-  let withCtor = addCtor (freshEnv ()) "Mk" intScheme
+  let withCtor = addCtor (freshEnv ()) OriginUnresolved "T" "Mk" intScheme
   let hidden = extendVar withCtor "Mk" boolScheme
   expectAll [
     expectEqual "Int" (schemeText (lookupVar withCtor "Mk")),
-    expectEqual "Int" (schemeText (lookupCtor withCtor "Mk")),
+    expectEqual "Int" (schemeText (lookupCtor withCtor OriginUnresolved "Mk")),
     expectEqual "Bool" (schemeText (lookupVar hidden "Mk")),
-    expectEqual "Int" (schemeText (lookupCtor hidden "Mk")),
-    expectEqual "<none>" (schemeText (lookupCtor withCtor "Nope")),
+    expectEqual "Int" (schemeText (lookupCtor hidden OriginUnresolved "Mk")),
+    expectEqual
+      "<none>"
+      (schemeText (lookupCtor withCtor OriginUnresolved "Nope")),
+  ]
+
+-- Two modules declare `Mk`; the one registered last is not the answer for the other,
+-- and a stamp naming neither finds nothing rather than either.
+test "a stamped constructor reads its own module's scheme, whichever was registered last" =
+  let ma = OriginModule "ma"
+  let mb = OriginModule "mb"
+  let env =
+    addCtor (addCtor (freshEnv ()) ma "T" "Mk" intScheme) mb "U" "Mk" boolScheme
+  expectAll [
+    expectEqual "Int" (schemeText (lookupCtor env ma "Mk")),
+    expectEqual "Bool" (schemeText (lookupCtor env mb "Mk")),
+    expectEqual "<none>" (schemeText (lookupCtor env (OriginModule "mc") "Mk")),
+    expectEqual "Bool" (schemeText (lookupCtor env OriginUnresolved "Mk")),
   ]
 
 test "lastComponent is the final element of a module path" = expectAll [

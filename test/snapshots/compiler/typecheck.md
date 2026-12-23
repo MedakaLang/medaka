@@ -1,5 +1,5 @@
 # META
-source_lines=3213
+source_lines=3212
 stages=DESUGAR,MARK
 # SOURCE
 -- typecheck: the entry module: the graph drive (`driveGraphK`), the chain and core memos and
@@ -1591,9 +1591,8 @@ graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules =
   -- The whole-graph declaration envelope, under the same two-part
   -- property as the line above (nothing resets it within the drive, and the
   -- Module-mode driver entry writes it unconditionally).  See `buildDeclEnvs`.  It
-  -- carries the method namespace (`deMethods`) and the constructor export index
-  -- (`deData.deCtorExports`), so it is written before any module — the core pass
-  -- included — reads a method's scope or a constructor's import witness.
+  -- carries the method namespace (`deMethods`), so it is written before any module
+  -- — the core pass included — reads a method's scope.
   let declEnvs = buildDeclEnvs gctx prelude.ppEnvAcc coreRow modRows
   gctx.declEnvsRef := declEnvs
   -- The catalog's signatures are stamped from the drive's prelude rung.

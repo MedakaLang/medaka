@@ -1,0 +1,51 @@
+-- Two aliases of modules that declare the same constructor names, and a third of a
+-- hub that carries one of them.  Each occurrence builds and matches its own
+-- module's constructor, by an expression, a pattern, a record head and an update.
+--
+-- Expected, by hand:
+--   scoreA A.T = 1; scoreA (A.U 3 4) = 10 * 3 + 4 = 34
+--   scoreA (A.P { px = 5, shared = 6 }) = 100 * 5 + 6 = 506
+--   the same with shared = 7: 507
+--   scoreB B.U = 2; scoreB (B.T 8) = 1008
+--   scoreB (B.P { shared = 1, py = 2, pz = 3 }) = 2000 + 123 = 2123
+--   the same with pz = 9: 2129
+--   both (A.U 6 1) (H.T 7) = 42; both A.T B.U = 1; both A.T (B.T 0) = 0
+import ma as A
+import mb as B
+import hub as H
+
+scoreA : A.T -> Int
+scoreA t = match t
+  A.T => 1
+  A.U m n => 10 * m + n
+  A.P { px, shared } => 100 * px + shared
+
+scoreB : B.T -> Int
+scoreB B.U = 2
+scoreB (B.T n) = 1000 + n
+scoreB (B.P { shared, py, pz }) = 2000 + 100 * shared + 10 * py + pz
+
+both : A.T -> H.T -> Int
+both a b = match (a, b)
+  (A.U m _, H.T n) => m * n
+  (A.T, B.U) => 1
+  _ => 0
+
+out : Int -> <Stdout> Unit
+out n = putStrLn (intToString n)
+
+main : <Stdout> Unit
+main =
+  let a = A.P { px = 5, shared = 6 }
+  let b = B.P { shared = 1, py = 2, pz = 3 }
+  out (scoreA A.T)
+  out (scoreA (A.U 3 4))
+  out (scoreA a)
+  out (scoreA A.P { a | shared = 7 })
+  out (scoreB B.U)
+  out (scoreB (B.T 8))
+  out (scoreB b)
+  out (scoreB H.P { b | pz = 9 })
+  out (both (A.U 6 1) (H.T 7))
+  out (both A.T B.U)
+  out (both A.T (B.T 0))

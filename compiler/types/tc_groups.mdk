@@ -157,33 +157,11 @@ import types.tc_grants.{clausesAt, clausesOf, evOrdinal}
 import types.tc_init.{InitViolation(..), localCycles}
 import types.tc_occurrence.{ctorHeadShaped, isSyntacticValue, valueReferences}
 import frontend.ast.{
-  Arm(..),
-  Constraint(..),
-  Decl(..),
-  DoStmt(..),
-  Expr(..),
-  FieldAssign(..),
-  FunClause(..),
-  Guard(..),
-  GuardArm(..),
-  Ident(..),
-  IfaceMethod(..),
-  ImplMethod(..),
-  InterpPart(..),
-  LetBind(..),
-  Loc(..),
-  MethodDefault(..),
-  NameRef(..),
-  Ns(..),
-  Pat(..),
-  Require(..),
-  Section(..),
-  Super(..),
-  Ty(..),
-  firstTyLoc,
-  identModule,
-  letBindName,
-  stripLocE,
+  Arm(..), Constraint(..), Decl(..), DoStmt(..), Expr(..), FieldAssign(..),
+  FunClause(..), Guard(..), GuardArm(..), Ident(..), IfaceMethod(..),
+  ImplMethod(..), InterpPart(..), LetBind(..), Loc(..), MethodDefault(..),
+  NameRef(..), Ns(..), Pat(..), Require(..), Section(..), Super(..), Ty(..),
+  firstTyLoc, identModule, letBindName, stripLocE, TyConOrigin(..)
 }
 import types.repr.{
   AuthResidual(..),
@@ -298,7 +276,9 @@ isNonexpansive env e = isSyntacticValue (isDeclaredCtorHead env) e
 -- spelling (`<mid>__<Ctor>`, `types/private_mangle.mdk`) too, so it never narrows.
 isDeclaredCtorHead : TcEnv -> String -> Bool
 isDeclaredCtorHead env name =
-  name /= "Ref" && ctorHeadShaped name && isSome (lookupCtor env name)
+  name /= "Ref"
+    && ctorHeadShaped name
+    && isSome (lookupCtor env OriginUnresolved name)
 
 -- ── references that take evidence ────────────────────────────────────────────
 -- A reference to a method, to a constrained name or through a numeric literal is

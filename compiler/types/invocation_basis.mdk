@@ -11,7 +11,7 @@ import types.repr.{Scheme(..), Mono(..), normalize, spineParts}
 import types.effect_authority.{Authority(..), authNorm, authvarId}
 import types.effect_invocation.{InvocationOps, Variance(..)}
 import types.manifest_publish.{InvocationOwner(..)}
-import types.registry.{spRows}
+import types.registry.{spPayloads}
 import types.capability_manifest.{
   ManifestSelector(..), EntryKey, InvocationProtocol(..)
 }
@@ -23,18 +23,9 @@ import map as IdMap
 export
 recordInvocationView : TcEnv -> Unit
 recordInvocationView env =
-  let universe =
-    flatMap
-      (cands =>
-        map
-          (c => match c
-            (_, _, sch) => sch)
-          cands)
-      (IdMap.values
-        (spRows env.teDyn.dcModule.mcGraph.crossRun.universeCtorPop.value))
   env.teDyn.dcModule.mcCells.invocationViewRef :=
     InvocationView
-      (IdMap.values env.teCtors ++ universe)
+      (spPayloads env.teCtors)
       env.teDyn.dcModule.mcCells.dataParamPolarityRef.value
       env.teDyn.dcModule.mcCells.dataParamKindsRef.value
 

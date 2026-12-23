@@ -1,0 +1,21 @@
+import hub as H
+import b as B
+import a as A
+
+viaHub : A.T -> String
+viaHub H.T = "a.T"
+viaHub (H.U m n) = "a.U \{m} \{n}"
+viaHub (H.P { px, shared }) = "a.P \{px} \{shared}"
+
+viaB : B.T -> String
+viaB (B.T n) = "b.T \{n}"
+viaB B.U = "b.U"
+viaB (B.P { shared, py }) = "b.P \{shared} \{py}"
+
+main =
+  println (viaHub H.T)
+  println (viaHub (A.U 1 2))
+  println (viaHub (H.P { px = 3, shared = 4 }))
+  println (viaB (B.T 5))
+  println (viaB (B.P { shared = 6, py = "q" }))
+  println (debug (H.U 1 2 == A.U 1 2, B.U))
