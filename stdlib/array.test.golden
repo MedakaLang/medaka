@@ -38,45 +38,45 @@ running doctests in stdlib/array.mdk
   ok   stdlib/array.mdk:401: toList (filter isEven (fromList [1, 2, 3, 4]))
   ok   stdlib/array.mdk:481: let arr = fromList [1, 2, 3] in let _ = setInPlace 1 9 arr in toList arr
   ok   stdlib/array.mdk:495: let arr = fromList [1, 2, 3] in let _ = swapInPlace 0 2 arr in toList arr
-  ok   stdlib/array.mdk:507: let arr = fromList [1, 2, 3] in let _ = fillInPlace 0 arr in toList arr
-  ok   stdlib/array.mdk:515: let arr = fromList [1, 2, 3] in let _ = reverseInPlace arr in toList arr
-  ok   stdlib/array.mdk:528: let arr = fromList ([] : List Int) in let _ = reverseInPlace arr in toList arr
-  ok   stdlib/array.mdk:530: let arr = fromList [1, 2, 3, 4] in let _ = reverseInPlace arr in toList arr
-  ok   stdlib/array.mdk:535: let arr = fromList [1, 2, 3] in let _ = mapInPlace (x => x * 10) arr in toList arr
-  ok   stdlib/array.mdk:548: let arr = fromList ([] : List Int) in let _ = mapInPlace (x => x + 1) arr in toList arr
-  ok   stdlib/array.mdk:555: let arr = fromList [1, 2, 3] in let _ = adjustInPlace (x => x * 10) 1 arr in toList arr
-  ok   stdlib/array.mdk:571: let dst = make 4 0 in let _ = blitInPlace (fromList [1, 2]) 0 dst 1 2 in toList dst
-  ok   stdlib/array.mdk:599: let arr = fromList [3, 1, 2] in let _ = sortInPlaceBy compare arr in toList arr
-  ok   stdlib/array.mdk:611: let arr = fromList [3, 1, 2] in let _ = sortInPlace arr in toList arr
-  ok   stdlib/array.mdk:622: toList (sortBy (x y => compare y x) (fromList [3, 1, 2]))
-  ok   stdlib/array.mdk:635: toList (sortBy compare (fromList [3, 1, 4, 1, 5]))
-  ok   stdlib/array.mdk:642: toList (sort (fromList [3, 1, 4, 1, 5]))
-  ok   stdlib/array.mdk:653: toList (sortOn (x => 0 - x) (fromList [1, 3, 2]))
-  ok   stdlib/array.mdk:828: find (x => x > 1) (fromList [1, 2, 3])
-  ok   stdlib/array.mdk:850: findIndex (x => x > 2) (fromList [1, 2, 3])
-  ok   stdlib/array.mdk:869: elemIndex 3 (fromList [1, 3, 2, 3])
-  ok   stdlib/array.mdk:871: elemIndex 9 (fromList [1, 3, 2, 3])
-  ok   stdlib/array.mdk:886: partitionPoint (< 3) (fromList [1, 2, 3, 3, 5])
-  ok   stdlib/array.mdk:888: partitionPoint (<= 3) (fromList [1, 2, 3, 3, 5])
-  ok   stdlib/array.mdk:910: binarySearch 3 (fromList [1, 3, 5, 7])
-  ok   stdlib/array.mdk:912: binarySearch 4 (fromList [1, 3, 5, 7])
-  ok   stdlib/array.mdk:918: binarySearch 1 (fromList ([] : List Int))
-  ok   stdlib/array.mdk:920: binarySearch 2 (fromList [1, 2, 2, 2, 3])
-  ok   stdlib/array.mdk:928: binarySearchOn (w => stringLength w) 2 (fromList ["a", "bb", "ccc"])
-  ok   stdlib/array.mdk:940: binarySearchOn (w => stringLength w) 9 (fromList ["a", "bb"])
-  ok   stdlib/array.mdk:949: binarySearchBy (a b => compare b a) 5 (fromList [7, 5, 3, 1])
-  ok   stdlib/array.mdk:951: binarySearchBy (a b => compare b a) 4 (fromList [7, 5, 3, 1])
-  ok   stdlib/array.mdk:969: elem 2 (fromList [1, 2, 3])
-  ok   stdlib/array.mdk:971: sum (fromList [1, 2, 3, 4])
-  ok   stdlib/array.mdk:973: product (fromList [1, 2, 3, 4])
-  ok   stdlib/array.mdk:980: maximum (fromList [3, 1, 2])
-  ok   stdlib/array.mdk:982: minimum (fromList [3, 1, 2])
-  ok   stdlib/array.mdk:997: foldWithIndex (acc i x => acc + i * x) 0 (fromList [10, 20, 30])
-  ok   stdlib/array.mdk:1003: foldWithIndex (acc i x => (i, x) :: acc) [] (fromList ([] : List Int))
-  ok   stdlib/array.mdk:1019: let acc = Ref [] in let _ = eachWithIndex (i x => acc := (i, x) :: !acc) (fromList [7, 8, 9]) in !acc
-  ok   stdlib/array.mdk:1037: toList (mapWithIndex (i x => i * x) (fromList [1, 2, 3]))
-  ok   stdlib/array.mdk:1044: toList (mapWithIndex (i x => i + x) (fromList ([] : List Int)))
-  ok   stdlib/array.mdk:1049: toList (indexed (fromList ["a", "b", "c"]))
+  ok   stdlib/array.mdk:509: let arr = fromList [1, 2, 3] in let _ = fillInPlace 0 arr in toList arr
+  ok   stdlib/array.mdk:517: let arr = fromList [1, 2, 3] in let _ = reverseInPlace arr in toList arr
+  ok   stdlib/array.mdk:530: let arr = fromList ([] : List Int) in let _ = reverseInPlace arr in toList arr
+  ok   stdlib/array.mdk:532: let arr = fromList [1, 2, 3, 4] in let _ = reverseInPlace arr in toList arr
+  ok   stdlib/array.mdk:537: let arr = fromList [1, 2, 3] in let _ = mapInPlace (x => x * 10) arr in toList arr
+  ok   stdlib/array.mdk:550: let arr = fromList ([] : List Int) in let _ = mapInPlace (x => x + 1) arr in toList arr
+  ok   stdlib/array.mdk:557: let arr = fromList [1, 2, 3] in let _ = adjustInPlace (x => x * 10) 1 arr in toList arr
+  ok   stdlib/array.mdk:573: let dst = make 4 0 in let _ = blitInPlace (fromList [1, 2]) 0 dst 1 2 in toList dst
+  ok   stdlib/array.mdk:601: let arr = fromList [3, 1, 2] in let _ = sortInPlaceBy compare arr in toList arr
+  ok   stdlib/array.mdk:613: let arr = fromList [3, 1, 2] in let _ = sortInPlace arr in toList arr
+  ok   stdlib/array.mdk:624: toList (sortBy (x y => compare y x) (fromList [3, 1, 2]))
+  ok   stdlib/array.mdk:637: toList (sortBy compare (fromList [3, 1, 4, 1, 5]))
+  ok   stdlib/array.mdk:644: toList (sort (fromList [3, 1, 4, 1, 5]))
+  ok   stdlib/array.mdk:655: toList (sortOn (x => 0 - x) (fromList [1, 3, 2]))
+  ok   stdlib/array.mdk:830: find (x => x > 1) (fromList [1, 2, 3])
+  ok   stdlib/array.mdk:852: findIndex (x => x > 2) (fromList [1, 2, 3])
+  ok   stdlib/array.mdk:871: elemIndex 3 (fromList [1, 3, 2, 3])
+  ok   stdlib/array.mdk:873: elemIndex 9 (fromList [1, 3, 2, 3])
+  ok   stdlib/array.mdk:888: partitionPoint (< 3) (fromList [1, 2, 3, 3, 5])
+  ok   stdlib/array.mdk:890: partitionPoint (<= 3) (fromList [1, 2, 3, 3, 5])
+  ok   stdlib/array.mdk:912: binarySearch 3 (fromList [1, 3, 5, 7])
+  ok   stdlib/array.mdk:914: binarySearch 4 (fromList [1, 3, 5, 7])
+  ok   stdlib/array.mdk:920: binarySearch 1 (fromList ([] : List Int))
+  ok   stdlib/array.mdk:922: binarySearch 2 (fromList [1, 2, 2, 2, 3])
+  ok   stdlib/array.mdk:930: binarySearchOn (w => stringLength w) 2 (fromList ["a", "bb", "ccc"])
+  ok   stdlib/array.mdk:942: binarySearchOn (w => stringLength w) 9 (fromList ["a", "bb"])
+  ok   stdlib/array.mdk:951: binarySearchBy (a b => compare b a) 5 (fromList [7, 5, 3, 1])
+  ok   stdlib/array.mdk:953: binarySearchBy (a b => compare b a) 4 (fromList [7, 5, 3, 1])
+  ok   stdlib/array.mdk:971: elem 2 (fromList [1, 2, 3])
+  ok   stdlib/array.mdk:973: sum (fromList [1, 2, 3, 4])
+  ok   stdlib/array.mdk:975: product (fromList [1, 2, 3, 4])
+  ok   stdlib/array.mdk:982: maximum (fromList [3, 1, 2])
+  ok   stdlib/array.mdk:984: minimum (fromList [3, 1, 2])
+  ok   stdlib/array.mdk:999: foldWithIndex (acc i x => acc + i * x) 0 (fromList [10, 20, 30])
+  ok   stdlib/array.mdk:1005: foldWithIndex (acc i x => (i, x) :: acc) [] (fromList ([] : List Int))
+  ok   stdlib/array.mdk:1021: let acc = Ref [] in let _ = eachWithIndex (i x => acc := (i, x) :: !acc) (fromList [7, 8, 9]) in !acc
+  ok   stdlib/array.mdk:1039: toList (mapWithIndex (i x => i * x) (fromList [1, 2, 3]))
+  ok   stdlib/array.mdk:1046: toList (mapWithIndex (i x => i + x) (fromList ([] : List Int)))
+  ok   stdlib/array.mdk:1051: toList (indexed (fromList ["a", "b", "c"]))
 
 stdlib/array.mdk: 78/78 passed
 Testing "sortBy ascending and length-preserving" [eval] ... OK (100 tests passed)

@@ -1,5 +1,5 @@
 # META
-source_lines=544
+source_lines=546
 stages=DESUGAR,MARK
 # SOURCE
 {- | A buffer for building byte arrays.
@@ -272,10 +272,11 @@ emitSignFill n0 v buf = go n0
 -- byte first. The inverse of `beUint nbytes`.
 export
 emitBeUint : Int -> Int -> Builder -> Unit
-emitBeUint 0 _ _ = ()
-emitBeUint n v buf =
-  emitBeUint (n - 1) (shiftRight v 8) buf
-  emitLowByte v buf
+emitBeUint n v buf
+  | n <= 0 = ()
+  | otherwise =
+    emitBeUint (n - 1) (shiftRight v 8) buf
+    emitLowByte v buf
 
 -- | Appends a signed integer as `nbytes` bytes in two's complement, least
 -- significant byte first. The inverse of `leSint nbytes`.
@@ -293,10 +294,11 @@ emitLeSint nbytes v buf
 -- byte first. The inverse of `leUint nbytes`.
 export
 emitLeUint : Int -> Int -> Builder -> Unit
-emitLeUint 0 _ _ = ()
-emitLeUint n v buf =
-  emitLowByte v buf
-  emitLeUint (n - 1) (shiftRight v 8) buf
+emitLeUint n v buf
+  | n <= 0 = ()
+  | otherwise =
+    emitLowByte v buf
+    emitLeUint (n - 1) (shiftRight v 8) buf
 
 -- ---------------------------------------------------------------------------
 -- Doctest helpers
@@ -596,13 +598,11 @@ prop "emitU16BE reversed bytes, leU16 agrees with beU16" (v : Int) =
 (DTypeSig false "emitSignFill" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Builder") (TyCon "Unit")))))
 (DFunDef false "emitSignFill" ((PVar "n0") (PVar "v") (PVar "buf")) (ELetGroup ((lgb "go" (clause ((PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EVar "emitLowByte") (EIf (EBinOp "<" (EVar "v") (ELit (LInt 0))) (ELit (LInt 255)) (ELit (LInt 0)))) (EVar "buf"))) (DoExpr (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))))))))) (EApp (EVar "go") (EVar "n0"))))
 (DTypeSig true "emitBeUint" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Builder") (TyCon "Unit")))))
-(DFunDef false "emitBeUint" ((PLit (LInt 0)) PWild PWild) (ELit LUnit))
-(DFunDef false "emitBeUint" ((PVar "n") (PVar "v") (PVar "buf")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "emitBeUint") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EVar "shiftRight") (EVar "v")) (ELit (LInt 8)))) (EVar "buf"))) (DoExpr (EApp (EApp (EVar "emitLowByte") (EVar "v")) (EVar "buf")))))
+(DFunDef false "emitBeUint" ((PVar "n") (PVar "v") (PVar "buf")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "emitBeUint") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EVar "shiftRight") (EVar "v")) (ELit (LInt 8)))) (EVar "buf"))) (DoExpr (EApp (EApp (EVar "emitLowByte") (EVar "v")) (EVar "buf")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "emitLeSint" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Builder") (TyCon "Unit")))))
 (DFunDef false "emitLeSint" ((PVar "nbytes") (PVar "v") (PVar "buf")) (EIf (EBinOp ">=" (EVar "nbytes") (ELit (LInt 8))) (EBlock (DoExpr (EApp (EApp (EVar "emitU64LE") (EApp (EVar "U64.truncate") (EVar "v"))) (EVar "buf"))) (DoExpr (EApp (EApp (EApp (EVar "emitSignFill") (EBinOp "-" (EVar "nbytes") (ELit (LInt 8)))) (EVar "v")) (EVar "buf")))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "unsigned") (EIf (EBinOp ">=" (EVar "v") (ELit (LInt 0))) (EVar "v") (EBinOp "+" (EVar "v") (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EBinOp "*" (ELit (LInt 8)) (EVar "nbytes")))))) (DoExpr (EApp (EApp (EApp (EVar "emitLeUint") (EVar "nbytes")) (EVar "unsigned")) (EVar "buf")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "emitLeUint" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Builder") (TyCon "Unit")))))
-(DFunDef false "emitLeUint" ((PLit (LInt 0)) PWild PWild) (ELit LUnit))
-(DFunDef false "emitLeUint" ((PVar "n") (PVar "v") (PVar "buf")) (EBlock (DoExpr (EApp (EApp (EVar "emitLowByte") (EVar "v")) (EVar "buf"))) (DoExpr (EApp (EApp (EApp (EVar "emitLeUint") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EVar "shiftRight") (EVar "v")) (ELit (LInt 8)))) (EVar "buf")))))
+(DFunDef false "emitLeUint" ((PVar "n") (PVar "v") (PVar "buf")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EVar "emitLowByte") (EVar "v")) (EVar "buf"))) (DoExpr (EApp (EApp (EApp (EVar "emitLeUint") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EVar "shiftRight") (EVar "v")) (ELit (LInt 8)))) (EVar "buf")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "build1" (TyFun (TyFun (TyCon "Builder") (TyCon "Unit")) (TyCon "Bytes")))
 (DFunDef false "build1" ((PVar "f")) (EBlock (DoLet false false (PVar "buf") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EVar "f") (EVar "buf"))) (DoExpr (EApp (EVar "buildBytes") (EVar "buf")))))
 (DProp false "emitU16LE/leU16 round-trip" ((pp "v" (TyCon "Int"))) (EBlock (DoLet false false (PVar "w") (EApp (EVar "U16.truncate") (EVar "v"))) (DoExpr (EMatch (EApp (EApp (EVar "run") (EVar "leU16")) (EApp (EVar "build1") (EApp (EVar "emitU16LE") (EVar "w")))) (arm (PCon "Ok" (PVar "got")) () (EBinOp "==" (EVar "got") (EVar "w"))) (arm (PCon "Err" PWild) () (EVar "False"))))))
@@ -661,13 +661,11 @@ prop "emitU16BE reversed bytes, leU16 agrees with beU16" (v : Int) =
 (DTypeSig false "emitSignFill" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Builder") (TyCon "Unit")))))
 (DFunDef false "emitSignFill" ((PVar "n0") (PVar "v") (PVar "buf")) (ELetGroup ((lgb "go" (clause ((PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EVar "emitLowByte") (EIf (EBinOp "<" (EVar "v") (ELit (LInt 0))) (ELit (LInt 255)) (ELit (LInt 0)))) (EVar "buf"))) (DoExpr (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))))))))) (EApp (EVar "go") (EVar "n0"))))
 (DTypeSig true "emitBeUint" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Builder") (TyCon "Unit")))))
-(DFunDef false "emitBeUint" ((PLit (LInt 0)) PWild PWild) (ELit LUnit))
-(DFunDef false "emitBeUint" ((PVar "n") (PVar "v") (PVar "buf")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "emitBeUint") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EVar "shiftRight") (EVar "v")) (ELit (LInt 8)))) (EVar "buf"))) (DoExpr (EApp (EApp (EVar "emitLowByte") (EVar "v")) (EVar "buf")))))
+(DFunDef false "emitBeUint" ((PVar "n") (PVar "v") (PVar "buf")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "emitBeUint") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EVar "shiftRight") (EVar "v")) (ELit (LInt 8)))) (EVar "buf"))) (DoExpr (EApp (EApp (EVar "emitLowByte") (EVar "v")) (EVar "buf")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "emitLeSint" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Builder") (TyCon "Unit")))))
 (DFunDef false "emitLeSint" ((PVar "nbytes") (PVar "v") (PVar "buf")) (EIf (EBinOp ">=" (EVar "nbytes") (ELit (LInt 8))) (EBlock (DoExpr (EApp (EApp (EVar "emitU64LE") (EApp (EVar "U64.truncate") (EVar "v"))) (EVar "buf"))) (DoExpr (EApp (EApp (EApp (EVar "emitSignFill") (EBinOp "-" (EVar "nbytes") (ELit (LInt 8)))) (EVar "v")) (EVar "buf")))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "unsigned") (EIf (EBinOp ">=" (EVar "v") (ELit (LInt 0))) (EVar "v") (EBinOp "+" (EVar "v") (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EBinOp "*" (ELit (LInt 8)) (EVar "nbytes")))))) (DoExpr (EApp (EApp (EApp (EVar "emitLeUint") (EVar "nbytes")) (EVar "unsigned")) (EVar "buf")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "emitLeUint" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Builder") (TyCon "Unit")))))
-(DFunDef false "emitLeUint" ((PLit (LInt 0)) PWild PWild) (ELit LUnit))
-(DFunDef false "emitLeUint" ((PVar "n") (PVar "v") (PVar "buf")) (EBlock (DoExpr (EApp (EApp (EVar "emitLowByte") (EVar "v")) (EVar "buf"))) (DoExpr (EApp (EApp (EApp (EVar "emitLeUint") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EVar "shiftRight") (EVar "v")) (ELit (LInt 8)))) (EVar "buf")))))
+(DFunDef false "emitLeUint" ((PVar "n") (PVar "v") (PVar "buf")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EVar "emitLowByte") (EVar "v")) (EVar "buf"))) (DoExpr (EApp (EApp (EApp (EVar "emitLeUint") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EVar "shiftRight") (EVar "v")) (ELit (LInt 8)))) (EVar "buf")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "build1" (TyFun (TyFun (TyCon "Builder") (TyCon "Unit")) (TyCon "Bytes")))
 (DFunDef false "build1" ((PVar "f")) (EBlock (DoLet false false (PVar "buf") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EVar "f") (EVar "buf"))) (DoExpr (EApp (EVar "buildBytes") (EVar "buf")))))
 (DProp false "emitU16LE/leU16 round-trip" ((pp "v" (TyCon "Int"))) (EBlock (DoLet false false (PVar "w") (EApp (EVar "U16.truncate") (EVar "v"))) (DoExpr (EMatch (EApp (EApp (EVar "run") (EVar "leU16")) (EApp (EVar "build1") (EApp (EVar "emitU16LE") (EVar "w")))) (arm (PCon "Ok" (PVar "got")) () (EBinOp "==" (EVar "got") (EVar "w"))) (arm (PCon "Err" PWild) () (EVar "False"))))))

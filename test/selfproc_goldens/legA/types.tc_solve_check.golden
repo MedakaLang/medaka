@@ -128,6 +128,7 @@ settleObligationQualifiers : ModuleCtx -> UObligation -> Unit
 settleScopeQualifiers : ModuleCtx -> Int -> Int -> Unit
 settleWrittenGoal : ModuleCtx -> Map Int Unit -> HeldWrittenGoal -> Option (WrittenContext, UObligation)
 settleWrittenGoals : ModuleCtx -> Map Int Unit -> List (WrittenContext, UObligation)
+slotAt : (Mono -> Mono) -> PredicateSlot -> PredicateSlot
 standingAnnotation : WrittenContext -> Option WrittenContext
 stripFront : Int -> List (String, List PredicateSlot) -> List (String, List PredicateSlot)
 superCarriedResiduals : GraphCtx -> List (IfaceRef, List Mono) -> List (IfaceRef, List Mono) -> List (IfaceRef, List Mono)
