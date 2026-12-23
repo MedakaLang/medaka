@@ -1097,7 +1097,7 @@ probes = [
     grade =
       s => somes [
         hoverIs s 2 "count : Int",
-        hoverIs s 3 "count : Foldable c => (a -> <b> Bool) -> c a -> <b> Int",
+        hoverIs s 3 "count : Foldable b => (a -> <e> Bool) -> b a -> <e> Int",
         hoverIs s 4 "get : Ord a => a -> Map a b -> Option b",
         hoverIs s 5 "",
         hoverIs s 6 "size : R -> Int",
