@@ -292,19 +292,19 @@ entry:
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
   %t1 = notail call fastcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f4d794c697374.636f6d70617265(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..4 to i64), i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..1 to i64), i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..3 to i64))
   %t2 = alloca i64
-  %t4 = icmp eq i64 %t1, 8589934593
+  %t4 = icmp eq i64 %t1, 440131068624897
   br i1 %t4, label %conyes5, label %connext5
 conyes5:
   store i64 3, ptr %t2
   br label %decend3
 connext5:
-  %t6 = icmp eq i64 %t1, 8589934595
+  %t6 = icmp eq i64 %t1, 440131068624899
   br i1 %t6, label %conyes7, label %connext7
 conyes7:
   store i64 5, ptr %t2
   br label %decend3
 connext7:
-  %t8 = icmp eq i64 %t1, 8589934597
+  %t8 = icmp eq i64 %t1, 440131068624901
   br i1 %t8, label %conyes9, label %connext9
 conyes9:
   store i64 7, ptr %t2
@@ -329,7 +329,7 @@ entry:
   %t5 = icmp ne i64 %t4, 0
   br i1 %t5, label %then6, label %else6
 then6:
-  ret i64 8589934593
+  ret i64 440131068624897
 else6:
   %t7 = icmp sgt i64 %arg0, %arg1
   %t8 = zext i1 %t7 to i64
@@ -339,9 +339,9 @@ else6:
   %t12 = icmp ne i64 %t11, 0
   br i1 %t12, label %then13, label %else13
 then13:
-  ret i64 8589934597
+  ret i64 440131068624901
 else13:
-  ret i64 8589934595
+  ret i64 440131068624899
 }
 
 ; mdk-module impl.5f5f757365725f5f3a3a4f72647c285f5f757365725f5f2e4d794c6973742061297c.636f6d70617265
@@ -368,7 +368,7 @@ conyes11:
   %t19 = icmp eq i64 %t18, 281474976710657
   br i1 %t19, label %conyes20, label %connext20
 conyes20:
-  store i64 8589934595, ptr %t0
+  store i64 440131068624899, ptr %t0
   br label %decend1
 connext20:
   br label %clause2
@@ -385,7 +385,7 @@ clause2:
   %t29 = icmp eq i64 %t28, 281474976710657
   br i1 %t29, label %conyes30, label %connext30
 conyes30:
-  store i64 8589934593, ptr %t0
+  store i64 440131068624897, ptr %t0
   br label %decend1
 connext30:
   br label %clause21
@@ -400,7 +400,7 @@ clause21:
   %t39 = icmp eq i64 %t38, 281474976710657
   br i1 %t39, label %conyes40, label %connext40
 conyes40:
-  store i64 8589934597, ptr %t0
+  store i64 440131068624901, ptr %t0
   br label %decend1
 connext40:
   br label %clause31
@@ -450,7 +450,7 @@ conyes64:
   %t81 = getelementptr i8, ptr %t80, i64 16
   %t82 = load i64, ptr %t81
   %t83 = notail call fastcc i64 @mdk.slotcall.3(i64 %arg0, i64 0, i64 %t73, i64 %t79) ; slot __user__::Ord.compare
-  %t84 = icmp eq i64 %t83, 8589934595
+  %t84 = icmp eq i64 %t83, 440131068624899
   br i1 %t84, label %conyes85, label %connext85
 conyes85:
   %t86 = musttail call fastcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f4d794c697374.636f6d70617265(i64 %arg0, i64 %t76, i64 %t82)
@@ -576,7 +576,7 @@ apend13:
   ret i64 %t25
 }
 
-; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..5 = internal constant [1 x { ptr, ptr, i64 }] [{ ptr, ptr, i64 } { ptr @mdk.vectorcall.3, ptr @mdk.vectortail.3, i64 3 }]
-; mdk-module program
-@mdk_program_tail_vectors = constant { ptr, ptr, i64 } { ptr null, ptr @mdk.gen.dictcell.70726f6772616d..5, i64 1 }
+; mdk-module image
+@mdk.gen.dictcell.696d616765..0 = internal constant [1 x { ptr, ptr, i64 }] [{ ptr, ptr, i64 } { ptr @mdk.vectorcall.3, ptr @mdk.vectortail.3, i64 3 }]
+; mdk-module image
+@mdk_program_tail_vectors = constant { ptr, ptr, i64 } { ptr null, ptr @mdk.gen.dictcell.696d616765..0, i64 1 }

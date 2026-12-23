@@ -290,7 +290,7 @@ define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_4
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
-  %t1 = notail call tailcc i64 @mdk.default.7a5a5f35665f5f35665f757365725f35665f5f35665f5f33615f5f33615f4f7264.677465.7a5a5f35665f5f35665f757365725f35665f5f35665f5f33615f5f33615f4f72645f37635f5f35665f5f35665f757365725f35665f5f35665f5f32655f436f6c6f725f37635f(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64), i64 17179869187, i64 17179869185)
+  %t1 = notail call tailcc i64 @mdk.default.7a5a5f35665f5f35665f757365725f35665f5f35665f5f33615f5f33615f4f7264.677465.7a5a5f35665f5f35665f757365725f35665f5f35665f5f33615f5f33615f4f72645f37635f5f35665f5f35665f757365725f35665f5f35665f5f32655f436f6c6f725f37635f(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64), i64 171798691843, i64 171798691841)
   %t2 = alloca i64
   %t4 = icmp eq i64 %t1, 3
   br i1 %t4, label %conyes5, label %connext5
@@ -317,7 +317,7 @@ define internal fastcc i64 @mdk.default.7a5a5f35665f5f35665f757365725f35665f5f35
 entry:
   %t0 = notail call fastcc i64 @mdk.impl.496e74.636f6d70617265(i64 %arg1, i64 %arg2)
   %t1 = alloca i64
-  %t3 = icmp eq i64 %t0, 8589934593
+  %t3 = icmp eq i64 %t0, 440131068624897
   br i1 %t3, label %conyes4, label %connext4
 conyes4:
   store i64 1, ptr %t1
@@ -335,7 +335,7 @@ define internal tailcc i64 @mdk.default.7a5a5f35665f5f35665f757365725f35665f5f35
 entry:
   %t0 = notail call tailcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f436f6c6f72.636f6d70617265(i64 %arg1, i64 %arg2)
   %t1 = alloca i64
-  %t3 = icmp eq i64 %t0, 8589934593
+  %t3 = icmp eq i64 %t0, 440131068624897
   br i1 %t3, label %conyes4, label %connext4
 conyes4:
   store i64 1, ptr %t1
@@ -359,7 +359,7 @@ entry:
   %t5 = icmp ne i64 %t4, 0
   br i1 %t5, label %then6, label %else6
 then6:
-  ret i64 8589934593
+  ret i64 440131068624897
 else6:
   %t7 = icmp sgt i64 %arg0, %arg1
   %t8 = zext i1 %t7 to i64
@@ -369,61 +369,61 @@ else6:
   %t12 = icmp ne i64 %t11, 0
   br i1 %t12, label %then13, label %else13
 then13:
-  ret i64 8589934597
+  ret i64 440131068624901
 else13:
-  ret i64 8589934595
+  ret i64 440131068624899
 }
 
 ; mdk-module impl.5f5f757365725f5f3a3a4f72647c5f5f757365725f5f2e436f6c6f727c.636f6d70617265
 define internal tailcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f436f6c6f72.636f6d70617265(i64 %arg0, i64 %arg1) {
 entry:
   %t0 = alloca i64
-  %t3 = icmp eq i64 %arg0, 17179869185
+  %t3 = icmp eq i64 %arg0, 171798691841
   br i1 %t3, label %conyes4, label %connext4
 conyes4:
-  %t5 = icmp eq i64 %arg1, 17179869185
+  %t5 = icmp eq i64 %arg1, 171798691841
   br i1 %t5, label %conyes6, label %connext6
 conyes6:
-  store i64 8589934595, ptr %t0
+  store i64 440131068624899, ptr %t0
   br label %decend1
 connext6:
   br label %clause2
 connext4:
   br label %clause2
 clause2:
-  %t8 = icmp eq i64 %arg0, 17179869185
+  %t8 = icmp eq i64 %arg0, 171798691841
   br i1 %t8, label %conyes9, label %connext9
 conyes9:
-  %t10 = icmp eq i64 %arg1, 17179869187
+  %t10 = icmp eq i64 %arg1, 171798691843
   br i1 %t10, label %conyes11, label %connext11
 conyes11:
-  store i64 8589934593, ptr %t0
+  store i64 440131068624897, ptr %t0
   br label %decend1
 connext11:
   br label %clause7
 connext9:
   br label %clause7
 clause7:
-  %t13 = icmp eq i64 %arg0, 17179869187
+  %t13 = icmp eq i64 %arg0, 171798691843
   br i1 %t13, label %conyes14, label %connext14
 conyes14:
-  %t15 = icmp eq i64 %arg1, 17179869185
+  %t15 = icmp eq i64 %arg1, 171798691841
   br i1 %t15, label %conyes16, label %connext16
 conyes16:
-  store i64 8589934597, ptr %t0
+  store i64 440131068624901, ptr %t0
   br label %decend1
 connext16:
   br label %clause12
 connext14:
   br label %clause12
 clause12:
-  %t17 = icmp eq i64 %arg0, 17179869187
+  %t17 = icmp eq i64 %arg0, 171798691843
   br i1 %t17, label %conyes18, label %connext18
 conyes18:
-  %t19 = icmp eq i64 %arg1, 17179869187
+  %t19 = icmp eq i64 %arg1, 171798691843
   br i1 %t19, label %conyes20, label %connext20
 conyes20:
-  store i64 8589934595, ptr %t0
+  store i64 440131068624899, ptr %t0
   br label %decend1
 connext20:
   notail call void @mdk_nonexhaustive_match()
@@ -496,7 +496,7 @@ entry:
 @mdk.slotclosure.5f5f757365725f5f3a3a4f72647c5f5f757365725f5f2e436f6c6f727c.677465 = internal constant [3 x i64] [i64 3, i64 ptrtoint (ptr @mdk.slot.5f5f757365725f5f3a3a4f72647c5f5f757365725f5f2e436f6c6f727c.677465 to i64), i64 ptrtoint (ptr @mdk.vectorcall.3 to i64)]
 ; mdk-module program
 @mdk.gen.dictcell.70726f6772616d..0 = internal constant [3 x i64] [i64 4255471835846998265, i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a4f72647c5f5f757365725f5f2e436f6c6f727c.636f6d70617265 to i64), i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a4f72647c5f5f757365725f5f2e436f6c6f727c.677465 to i64)]
-; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..1 = internal constant [1 x { ptr, ptr, i64 }] [{ ptr, ptr, i64 } { ptr @mdk.vectorcall.3, ptr @mdk.vectortail.3, i64 3 }]
-; mdk-module program
-@mdk_program_tail_vectors = constant { ptr, ptr, i64 } { ptr null, ptr @mdk.gen.dictcell.70726f6772616d..1, i64 1 }
+; mdk-module image
+@mdk.gen.dictcell.696d616765..0 = internal constant [1 x { ptr, ptr, i64 }] [{ ptr, ptr, i64 } { ptr @mdk.vectorcall.3, ptr @mdk.vectortail.3, i64 3 }]
+; mdk-module image
+@mdk_program_tail_vectors = constant { ptr, ptr, i64 } { ptr null, ptr @mdk.gen.dictcell.696d616765..0, i64 1 }

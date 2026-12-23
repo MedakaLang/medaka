@@ -357,7 +357,7 @@ decend1:
   ret i64 %t30
 }
 
-; mdk-module program
+; mdk-module module.5f5f757365725f5f
 define internal fastcc i64 @mdk.user.247370656369616c697a652432333a6d356635663735373336353732356635665f5f656c656d31373a5f5f757365725f5f3a3a45717c496e747c(i64 %arg0, i64 %arg1, i64 %arg2) {
 entry:
   %t0 = alloca i64
@@ -474,7 +474,7 @@ entry:
 @mdk.slotclosure.5f5f757365725f5f3a3a45717c496e747c.6571 = internal constant [3 x i64] [i64 3, i64 ptrtoint (ptr @mdk.slot.5f5f757365725f5f3a3a45717c496e747c.6571 to i64), i64 ptrtoint (ptr @mdk.vectorcall.3 to i64)]
 ; mdk-module program
 @mdk.gen.dictcell.70726f6772616d..3 = internal constant [2 x i64] [i64 4190803891842103885, i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a45717c496e747c.6571 to i64)]
-; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..4 = internal constant [1 x { ptr, ptr, i64 }] [{ ptr, ptr, i64 } { ptr @mdk.vectorcall.3, ptr @mdk.vectortail.3, i64 3 }]
-; mdk-module program
-@mdk_program_tail_vectors = constant { ptr, ptr, i64 } { ptr null, ptr @mdk.gen.dictcell.70726f6772616d..4, i64 1 }
+; mdk-module image
+@mdk.gen.dictcell.696d616765..0 = internal constant [1 x { ptr, ptr, i64 }] [{ ptr, ptr, i64 } { ptr @mdk.vectorcall.3, ptr @mdk.vectortail.3, i64 3 }]
+; mdk-module image
+@mdk_program_tail_vectors = constant { ptr, ptr, i64 } { ptr null, ptr @mdk.gen.dictcell.696d616765..0, i64 1 }

@@ -349,7 +349,7 @@ entry:
   %t4 = inttoptr i64 %arg0 to ptr
   %t5 = select i1 %t3, ptr %t4, ptr @mdk_disc_none
   %t6 = load i64, ptr %t5
-  %t7 = icmp eq i64 %t6, 4294967296
+  %t7 = icmp eq i64 %t6, 215706142507008
   br i1 %t7, label %conyes8, label %connext8
 conyes8:
   %t9 = inttoptr i64 %arg0 to ptr
@@ -408,7 +408,7 @@ intok19:
 define internal fastcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f547269.7369646573(i64 %arg0) {
 entry:
   %t0 = alloca i64
-  %t2 = icmp eq i64 %arg0, 25769803777
+  %t2 = icmp eq i64 %arg0, 37572373905409
   br i1 %t2, label %conyes3, label %connext3
 conyes3:
   store i64 7, ptr %t0
@@ -425,7 +425,7 @@ decend1:
 define internal fastcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f547269.746167(i64 %arg0) {
 entry:
   %t0 = alloca i64
-  %t2 = icmp eq i64 %arg0, 25769803777
+  %t2 = icmp eq i64 %arg0, 37572373905409
   br i1 %t2, label %conyes3, label %connext3
 conyes3:
   store i64 19, ptr %t0
@@ -447,7 +447,7 @@ entry:
   %t4 = inttoptr i64 %arg1 to ptr
   %t5 = select i1 %t3, ptr %t4, ptr @mdk_disc_none
   %t6 = load i64, ptr %t5
-  %t7 = icmp eq i64 %t6, 17179869184
+  %t7 = icmp eq i64 %t6, 97079145791488
   br i1 %t7, label %conyes8, label %connext8
 conyes8:
   %t9 = inttoptr i64 %arg1 to ptr
@@ -499,9 +499,9 @@ decend1:
 ; mdk-module program
 @mdk_program_abi_4 = constant i64 4
 ; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..0 = internal constant [3 x i64] [i64 8589934592, i64 11, i64 15]
+@mdk.gen.dictcell.70726f6772616d..0 = internal constant [3 x i64] [i64 64153926500352, i64 11, i64 15]
 ; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..1 = internal constant [2 x i64] [i64 4294967296, i64 9]
+@mdk.gen.dictcell.70726f6772616d..1 = internal constant [2 x i64] [i64 215706142507008, i64 9]
 ; mdk-module program
 define internal tailcc i64 @mdk.tailapply.2(i64 %clos, i64 %arg0, i64 %arg1) noinline {
 entry:

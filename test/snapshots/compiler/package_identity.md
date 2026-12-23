@@ -9,7 +9,7 @@ import ir.core_ir.{
   CImplBody(..), CallSite(..), siteSentinelName
 }
 import ir.constructor_facts.{planConstructors}
-import types.private_mangle.{hashName, posMod}
+import support.symbol_encoding.{hashName, posMod}
 import backend.runtime_layout.{
   abiVersion, reservedTypeBase, siteFileBits, siteLineBits, siteColumnBits,
   siteFileShift, siteLineShift
@@ -486,7 +486,7 @@ packageRangeRows sites = map fst (sortOn snd (entries sites))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Lit" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CArm" true) (mem "CGuard" true) (mem "CTree" true) (mem "CTBranch" true) (mem "FailSite" true) (mem "CStmt" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CallSite" true) (mem "siteSentinelName" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "planConstructors" false))))
-(DUse false (UseGroup ("types" "private_mangle") ((mem "hashName" false) (mem "posMod" false))))
+(DUse false (UseGroup ("support" "symbol_encoding") ((mem "hashName" false) (mem "posMod" false))))
 (DUse false (UseGroup ("backend" "runtime_layout") ((mem "abiVersion" false) (mem "reservedTypeBase" false) (mem "siteFileBits" false) (mem "siteLineBits" false) (mem "siteColumnBits" false) (mem "siteFileShift" false) (mem "siteLineShift" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omFromNames" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false) (mem "fromList" false) (mem "get" false) (mem "insert" false) (mem "size" false))))
@@ -637,7 +637,7 @@ packageRangeRows sites = map fst (sortOn snd (entries sites))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Lit" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CArm" true) (mem "CGuard" true) (mem "CTree" true) (mem "CTBranch" true) (mem "FailSite" true) (mem "CStmt" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CallSite" true) (mem "siteSentinelName" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "planConstructors" false))))
-(DUse false (UseGroup ("types" "private_mangle") ((mem "hashName" false) (mem "posMod" false))))
+(DUse false (UseGroup ("support" "symbol_encoding") ((mem "hashName" false) (mem "posMod" false))))
 (DUse false (UseGroup ("backend" "runtime_layout") ((mem "abiVersion" false) (mem "reservedTypeBase" false) (mem "siteFileBits" false) (mem "siteLineBits" false) (mem "siteColumnBits" false) (mem "siteFileShift" false) (mem "siteLineShift" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omFromNames" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false) (mem "fromList" false) (mem "get" false) (mem "insert" false) (mem "size" false))))

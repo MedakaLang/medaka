@@ -19,8 +19,7 @@ import frontend.runtime_constructors.{
 import types.symbol_origins.{CoreSymbolOrigins}
 import types.symbol_origins as SO
 import backend.llvm_symbol_names as LN
-import support.symbol_encoding.{encodeComponent}
-import support.symbol_encoding.{encodePair}
+import support.symbol_encoding.{encodeComponent, encodePair, hashName}
 import ir.core_walk.{fieldExpr, foldExpr, guardBinders, patBinders}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 -- Core IR -> textual LLVM IR, the native backend (STAGE2-DESIGN.md §2.4).  It
@@ -278,7 +277,6 @@ import backend.trmc_analysis.{
   clauseArityOf,
   lastStmtExpr,
 }
-import types.private_mangle.{hashName}
 import backend.impl_groups.{ImplClauseGroup(..)}
 import backend.global_plan.{ModuleInit(..), initialisedModules}
 import backend.package_plan.{

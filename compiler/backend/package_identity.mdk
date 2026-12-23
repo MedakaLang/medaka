@@ -5,7 +5,7 @@ import ir.core_ir.{
   CImplBody(..), CallSite(..), siteSentinelName
 }
 import ir.constructor_facts.{planConstructors}
-import types.private_mangle.{hashName, posMod}
+import support.symbol_encoding.{hashName, posMod}
 import backend.runtime_layout.{
   abiVersion, reservedTypeBase, siteFileBits, siteLineBits, siteColumnBits,
   siteFileShift, siteLineShift

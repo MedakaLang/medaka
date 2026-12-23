@@ -515,7 +515,7 @@ entry:
 
 ; mdk-module program
 @mdk.gen.ctorcell.70726f6772616d..3 = internal constant [3 x i64] [i64 1, i64 ptrtoint (ptr @mdk.gen.lambda.70726f6772616d..2 to i64), i64 ptrtoint (ptr @mdk.vectorcall.1 to i64)]
-; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..4 = internal constant [1 x { ptr, ptr, i64 }] [{ ptr, ptr, i64 } { ptr @mdk.vectorcall.1, ptr @mdk.vectortail.1, i64 1 }]
-; mdk-module program
-@mdk_program_tail_vectors = constant { ptr, ptr, i64 } { ptr null, ptr @mdk.gen.dictcell.70726f6772616d..4, i64 1 }
+; mdk-module image
+@mdk.gen.dictcell.696d616765..0 = internal constant [1 x { ptr, ptr, i64 }] [{ ptr, ptr, i64 } { ptr @mdk.vectorcall.1, ptr @mdk.vectortail.1, i64 1 }]
+; mdk-module image
+@mdk_program_tail_vectors = constant { ptr, ptr, i64 } { ptr null, ptr @mdk.gen.dictcell.696d616765..0, i64 1 }

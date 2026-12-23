@@ -1,5 +1,5 @@
 # META
-source_lines=2037
+source_lines=2034
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_scope: name visibility across imports, read off the envelopes: the method-scope ladder (the
@@ -1805,11 +1805,8 @@ isAliasRowName prog =
   name => anyList (q => startsWith q name) qualifiers
 
 aliasQualifiers : List Decl -> List String
-aliasQualifiers [] = []
-aliasQualifiers ((DAttrib _ d) :: rest) = aliasQualifiers (d :: rest)
-aliasQualifiers ((DUse _ (UseAlias _ a) _) :: rest) =
-  qualifiedLocal a "" :: aliasQualifiers rest
-aliasQualifiers (_ :: rest) = aliasQualifiers rest
+aliasQualifiers prog =
+  map (s => qualifiedLocal s.asAlias "") (aliasImportSites prog)
 
 export
 aliasConstraintEntries : (String -> List (String, (String, String))) ->
@@ -2325,10 +2322,7 @@ nameableIfaceRowsIn idx prog =
 (DTypeSig true "isAliasRowName" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isAliasRowName" ((PVar "prog")) (EBlock (DoLet false false (PVar "qualifiers") (EApp (EVar "aliasQualifiers") (EVar "prog"))) (DoExpr (ELam ((PVar "name")) (EApp (EApp (EVar "anyList") (ELam ((PVar "q")) (EApp (EApp (EVar "startsWith") (EVar "q")) (EVar "name")))) (EVar "qualifiers"))))))
 (DTypeSig false "aliasQualifiers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "aliasQualifiers" ((PList)) (EListLit))
-(DFunDef false "aliasQualifiers" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "aliasQualifiers") (EBinOp "::" (EVar "d") (EVar "rest"))))
-(DFunDef false "aliasQualifiers" ((PCons (PCon "DUse" PWild (PCon "UseAlias" PWild (PVar "a")) PWild) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (ELit (LString ""))) (EApp (EVar "aliasQualifiers") (EVar "rest"))))
-(DFunDef false "aliasQualifiers" ((PCons PWild (PVar "rest"))) (EApp (EVar "aliasQualifiers") (EVar "rest")))
+(DFunDef false "aliasQualifiers" ((PVar "prog")) (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EApp (EApp (EVar "qualifiedLocal") (EFieldAccess (EVar "s") "asAlias")) (ELit (LString ""))))) (EApp (EVar "aliasImportSites") (EVar "prog"))))
 (DTypeSig true "aliasConstraintEntries" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
 (DFunDef false "aliasConstraintEntries" ((PVar "defs") (PVar "xs0") (PVar "qual")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBinOp "++" (EApp (EVar "go") (EListLit (EVar "d"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "aliasEntriesFor") (EVar "defs")) (EApp (EVar "useModId") (EVar "path"))) (EVar "path")) (EVar "qual")) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "aliasEntriesFor" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyCon "String") (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))))
@@ -2655,10 +2649,7 @@ nameableIfaceRowsIn idx prog =
 (DTypeSig true "isAliasRowName" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isAliasRowName" ((PVar "prog")) (EBlock (DoLet false false (PVar "qualifiers") (EApp (EVar "aliasQualifiers") (EVar "prog"))) (DoExpr (ELam ((PVar "name")) (EApp (EApp (EVar "anyList") (ELam ((PVar "q")) (EApp (EApp (EVar "startsWith") (EVar "q")) (EVar "name")))) (EVar "qualifiers"))))))
 (DTypeSig false "aliasQualifiers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "aliasQualifiers" ((PList)) (EListLit))
-(DFunDef false "aliasQualifiers" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "aliasQualifiers") (EBinOp "::" (EVar "d") (EVar "rest"))))
-(DFunDef false "aliasQualifiers" ((PCons (PCon "DUse" PWild (PCon "UseAlias" PWild (PVar "a")) PWild) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (ELit (LString ""))) (EApp (EVar "aliasQualifiers") (EVar "rest"))))
-(DFunDef false "aliasQualifiers" ((PCons PWild (PVar "rest"))) (EApp (EVar "aliasQualifiers") (EVar "rest")))
+(DFunDef false "aliasQualifiers" ((PVar "prog")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EApp (EApp (EVar "qualifiedLocal") (EFieldAccess (EVar "s") "asAlias")) (ELit (LString ""))))) (EApp (EVar "aliasImportSites") (EVar "prog"))))
 (DTypeSig true "aliasConstraintEntries" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a")))))))
 (DFunDef false "aliasConstraintEntries" ((PVar "defs") (PVar "xs0") (PVar "qual")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBinOp "++" (EApp (EVar "go") (EListLit (EVar "d"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "aliasEntriesFor") (EVar "defs")) (EApp (EVar "useModId") (EVar "path"))) (EVar "path")) (EVar "qual")) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "aliasEntriesFor" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (TyFun (TyCon "String") (TyFun (TyCon "UsePath") (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))))

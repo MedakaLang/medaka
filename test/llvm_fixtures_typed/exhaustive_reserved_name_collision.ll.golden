@@ -391,7 +391,7 @@ intovf67:
   notail call void @mdk_int_overflow(i64 0, i64 %t68, i64 %t69)
   unreachable
 intok67:
-  %t70 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f706c61696e(i64 17179869185)
+  %t70 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f706c61696e(i64 234900351352833)
   %t71 = sub i64 20000001, 1
   %t72 = ashr i64 %t70, 1
   %t73 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t72, i64 %t71)
@@ -551,7 +551,7 @@ intok36:
   store i64 %t34, ptr %t0
   br label %decend1
 connext12:
-  %t39 = icmp eq i64 %t8, 4294967298
+  %t39 = icmp eq i64 %t8, 224970386964482
   br i1 %t39, label %conyes40, label %connext40
 conyes40:
   %t41 = inttoptr i64 %arg0 to ptr
@@ -597,13 +597,13 @@ discbox2:
   br label %disccont2
 disccont2:
   %t8 = phi i64 [ %t5, %discimm2 ], [ %t7, %discbox2 ]
-  %t9 = icmp eq i64 %t8, 8589934592
+  %t9 = icmp eq i64 %t8, 117450175676416
   br i1 %t9, label %conyes10, label %connext10
 conyes10:
   store i64 21, ptr %t0
   br label %decend1
 connext10:
-  %t11 = icmp eq i64 %t8, 8589934593
+  %t11 = icmp eq i64 %t8, 117450175676417
   br i1 %t11, label %conyes12, label %connext12
 conyes12:
   %t13 = inttoptr i64 %arg0 to ptr
@@ -643,7 +643,7 @@ intok36:
   store i64 %t34, ptr %t0
   br label %decend1
 connext12:
-  %t39 = icmp eq i64 %t8, 8589934594
+  %t39 = icmp eq i64 %t8, 117450175676418
   br i1 %t39, label %conyes40, label %connext40
 conyes40:
   %t41 = inttoptr i64 %arg0 to ptr
@@ -684,4 +684,4 @@ decend1:
 ; mdk-module program
 @mdk.gen.dictcell.70726f6772616d..1 = internal constant [3 x i64] [i64 281474976710656, i64 7, i64 9]
 ; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..2 = internal constant [2 x i64] [i64 4294967298, i64 11]
+@mdk.gen.dictcell.70726f6772616d..2 = internal constant [2 x i64] [i64 224970386964482, i64 11]
