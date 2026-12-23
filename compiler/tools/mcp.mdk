@@ -1,4 +1,4 @@
-import support.path.{canonicalOrSelf, dirOf, hostText, hostTextAt, joinPath}
+import support.path.{canonicalOrSelf, dirOf, hostText, hostTextAt}
 import tools.source_snapshot.{
   SourceRevision(..), SourceSnapshot(..), SnapshotId(..)
 }
@@ -74,6 +74,7 @@ import tools.mcp_navigation.{
   implementationsReply, referencesReply, searchReply
 }
 import tools.mcp_identity.{identityKey, identityRequested, workerIdentity}
+import tools.request_id.{requestIdIn}
 import tools.mcp_reply.{
   ReplyBody(..), ReplyStyle(..), ToolReply(..), replyStyle, structuredParts,
   toolResult
@@ -142,14 +143,13 @@ import tools.lint.{
 }
 import driver.loader.{targetSearchRoots}
 import tools.target_parse.{TestTarget(..)}
-import tools.probe_transcript.{emptyInputRef, runUnderSeed}
+import tools.probe_transcript.{emptyInputRef}
 import tools.test_cmd.{runTestGradedReport}
 import tools.test_gate.{TestReportError(..)}
 import tools.test_json.{cliDoctestRunEngineNames, cliPrimaryEngineName}
 import tools.test_options.{PhaseScope(..), TestOptions(..)}
 import tools.test_report.{gradedRows, GradedReport(..)}
-import tools.test_worker.{workerAbortDetail}
-import support.stage_count.{forwardStageLines}
+import tools.test_runner.{collectTests}
 import driver.interface_files.{
   lastPreludeStaleLine, seedCheckedNotice, servedHeadsUnlessProfile,
   shippedInputs, stdlibModuleParser
@@ -1900,9 +1900,8 @@ primaryDoctestRun [] = RunResult 0 0 0 0 []
 primaryDoctestRun ((_, run) :: _) = run
 
 -- The run OVERALL passed iff the module type-checked
--- AND every engine's doctest run and every property passed.  Drives both the
--- `summary.ok` field and the result's `isError` flag.  A refused file ran no
--- phase, so it did not pass.
+-- AND every engine's doctest run and every property passed.  A refused file ran
+-- no phase, so it did not pass.
 testReportOk : Result TestReportError GradedReport -> Bool
 testReportOk (Err _) = False
 testReportOk (Ok graded) =
@@ -1936,12 +1935,14 @@ testDiagnosticMessages (_, _, diags) =
 testDiagnosticFile : (String, String, List Diag) -> Json
 testDiagnosticFile (path, src, diags) = cjFileEntry path src diags
 
--- `testFileReport` always asks for `PropsOnly`, so the `test "…"` phase never runs
--- here and the field is always `true`. It says in the JSON itself what the tool's
--- description says, so a caller reading the envelope alone is not misled by
--- `ok:true`/`summary` counts that cover doctests and properties only.
-testDeclsSkippedField : List (String, Json)
-testDeclsSkippedField = [("testDeclsSkipped", JBool True)]
+-- `summary.ok`: whether the file passed, `null` when nothing that ran failed but
+-- [skipped] `test "…"` declarations did not run (`testFileReport` asks for
+-- `PropsOnly`), so the file's verdict is not known.
+testReportVerdict : Int -> Result TestReportError GradedReport -> Json
+testReportVerdict skipped outcome
+  | not (testReportOk outcome) = JBool False
+  | skipped > 0 = JNull
+  | otherwise = JBool True
 
 -- The full structured result body.  `note` reaches only a session answered in
 -- `JsonText` style; the summary of a `Structured` one names the engine instead.
@@ -1951,11 +1952,14 @@ testDeclsSkippedField = [("testDeclsSkipped", JBool True)]
 -- like the description, both are DERIVED from the engines that actually ran
 -- (`cliDoctestRunEngineNames`), or for a file refused before any engine touched it
 -- from the engines that would have run (`requested`).
+-- [skipped] is how many `test "…"` declarations the file holds, none of which
+-- ran.
 testReportJson : String ->
   List Engine ->
+  Int ->
   Result TestReportError GradedReport ->
   Json
-testReportJson path requested outcome =
+testReportJson path requested skipped outcome =
   let GradedReport { doctests, props, ... } = gradedRows outcome
   let engines =
     if isOk outcome then cliDoctestRunEngineNames doctests else requested
@@ -1966,7 +1970,7 @@ testReportJson path requested outcome =
         ("note", JString (mcpTestCaveat engines)),
       ]
       ++ typeErrorField outcome
-      ++ testDeclsSkippedField
+      ++ [("testDeclsSkipped", JBool (skipped > 0))]
       ++ [
         ("doctests", doctestsJson (primaryDoctestRun doctests)),
         ("properties", jArray (map propJson props)),
@@ -1986,7 +1990,8 @@ testReportJson path requested outcome =
                   + countFailProps props),
             ),
             ("knownRed", JInt (knownRedCountProps props)),
-            ("ok", JBool (testReportOk outcome)),
+            ("skipped", JInt skipped),
+            ("ok", testReportVerdict skipped outcome),
           ],
         ),
       ])
@@ -1999,9 +2004,8 @@ testReportJson path requested outcome =
 -- argument error.  Which engines ran is in `engine` and `note`, derived from the
 -- requested `engine` (default native).
 --
--- An abort of the interpreter ends its process and cannot be caught, so an
--- interpreter run happens in a child (`evalTestReply`).  A native run evaluates
--- nothing here: its probe is a process of its own.
+-- Neither engine evaluates anything here: a compiled probe is a process of its
+-- own, and so is the interpreter's child (`tools/test_worker.mdk`).
 runTestTool : String -> String -> String -> Json -> <IO> ToolReply
 runTestTool runtimeSrc coreSrc stdlibDir args = match fieldStr "file" args
   None =>
@@ -2012,11 +2016,8 @@ runTestTool runtimeSrc coreSrc stdlibDir args = match fieldStr "file" args
     Ok engines => match readFile path
       Err e => cannotReadFile "medaka_test" path e
       Ok tsrc =>
-        if mcpTestEngineHasNative engines then
-          testReply
-            (testFileReport runtimeSrc coreSrc stdlibDir engines path tsrc)
-        else
-          evalTestReply stdlibDir path
+        testReply
+          (testFileReport runtimeSrc coreSrc stdlibDir engines path tsrc)
 
 -- A report as the tool's reply: its verdict is in the report, not in `isError`.
 testReply : Json -> ToolReply
@@ -2032,7 +2033,9 @@ testFileReport : String ->
   String ->
   <IO> Json
 testFileReport runtimeSrc coreSrc stdlibDir engines path tsrc =
-  let outcome = match parseResult tsrc
+  let parsed = parseResult tsrc
+  let skipped = option 0 (length << collectTests) (toOption parsed)
+  let outcome = match parsed
     Err err => Err (TestDiagnosticError [(path, tsrc, [parseErrDiag path err])])
     Ok decls =>
       runTestGradedReport
@@ -2049,48 +2052,7 @@ testFileReport runtimeSrc coreSrc stdlibDir engines path tsrc =
           decls = desugar decls,
           roots = targetSearchRoots stdlibDir path,
         }
-  testReportJson path engines outcome
-
--- The reply for [path] from a child of this binary (`runMcpEvalTest`), which
--- prints the report as its whole standard output.  A child that ended without
--- one gave no test a verdict, whatever its exit code.
-evalTestReply : String -> String -> <IO> ToolReply
-evalTestReply stdlibDir path =
-  let root = dirOf stdlibDir
-  let argv =
-    ["MEDAKA_ROOT=\{root}", serverBinary root, "mcp", "--eval-test", path]
-  match runUnderSeed argv
-    Err message =>
-      toolArgError "medaka_test: could not start the interpreter: \{message}"
-    Ok (code, out, childErr) =>
-      let err = forwardStageLines childErr
-      ePutStr err
-      match (code, parse out)
-        (0, Ok report) => testReply report
-        _ =>
-          toolArgError
-            (workerAbortDetail
-              "medaka_test: the interpreter stopped before it reported on \{path}, so no test in it has a verdict"
-              code
-              err)
-
--- The file this server runs from, or, once a rebuild has replaced it, the
--- `medaka` of the root it serves.
-serverBinary : String -> <IO> String
-serverBinary root =
-  let own = executablePath ()
-  if fileExists own then own else joinPath root "medaka"
-
-{- | The child `medaka_test` starts for the interpreter: prints the report of
-   the file at [path] as one line of JSON. -}
-export
-runMcpEvalTest : String -> String -> String -> String -> <IO> Result String Unit
-runMcpEvalTest runtimeSrc coreSrc stdlibDir path =
-  map
-    (testFileReport runtimeSrc coreSrc stdlibDir [EngInterp] path
-      >> render
-      >> putStrLn)
-    (readFile path)
+  testReportJson path engines skipped outcome
 
 -- ── tools/call handler ───────────────────────────────────────────────────────
 
@@ -2253,8 +2215,9 @@ dispatchMsg trace requestId session runtimeSrc coreSrc stdlibDir msg stalenessCh
 
 -- ── read loop ────────────────────────────────────────────────────────────────
 
--- Parse and dispatch one input line.  Blank lines and malformed JSON are logged
--- to stderr and skipped, never crashing the stream.
+-- Parse and dispatch one input line.  A blank line is skipped.  A line that is
+-- not JSON is answered with the parse error, under the id it holds when that
+-- can be read: the client that wrote it waits for an answer to that id.
 handleLine : TraceContext ->
   String ->
   McpSession ->
@@ -2270,7 +2233,12 @@ handleLine trace requestId session runtimeSrc coreSrc stdlibDir raw stalenessChe
   if line == "" then
     unit
   else match parse line
-    Err e => logMcp (stringConcat ["parse error (skipped): ", e])
+    Err why =>
+      logMcp "parse error: \{why}"
+      let token = beginCall trace requestId "protocol"
+      let response = errorMsg (requestIdIn line) (-32700) why
+      writeMessage response
+      finishCall token "protocol_error" (responseWireSize response)
     Ok msg =>
       dispatchMsg
         trace

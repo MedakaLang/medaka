@@ -192,7 +192,7 @@ import tools.doctest.{Engine(..)}
 import tools.repl.{initSession, judgeReplProject, replLoop}
 import tools.repl_vm.{openHost, newSession, sessionLoop}
 import tools.lsp.{runServer}
-import tools.mcp.{checkChangedText, runMcpEvalTest, runMcpServer}
+import tools.mcp.{checkChangedText, runMcpServer}
 import tools.test_record.{closeTestRecord, openTestRecord, recordSelected}
 import tools.doc.{
   runDoc,
@@ -372,9 +372,6 @@ checkSourceStaleness _ ("test" :: "--eval-worker" :: _)
 checkSourceStaleness _ ("test" :: "--vm-probe" :: _)
   | envOr "MEDAKA_STRICT" "" == "" = ()
 checkSourceStaleness _ ("test" :: "--group-probe" :: _)
-  | envOr "MEDAKA_STRICT" "" == "" = ()
--- The child of an MCP server, which says so in every result it sends.
-checkSourceStaleness _ ("mcp" :: "--eval-test" :: _)
   | envOr "MEDAKA_STRICT" "" == "" = ()
 checkSourceStaleness (StaleSources compilerDir) argv =
   let msg =
@@ -2323,8 +2320,9 @@ runTestTargets options report seedOpt jsonMode a = match a.positionals
 
 -- The supervisor sends the target, the `--filter` value (a JSON string, or
 -- null for none), the property count N, N JSON-string encoded exact `(name,
--- seed, cases)` triples, then one `(index, name, line)` triple per `test`:
--- `index` is the test's position among the file's selected tests. These are
+-- seed, cases)` triples, then one `(kind, index, name, line)` group per `test`
+-- or doctest example: `kind` is "test" or "example" and `index` its position
+-- among the file's selected ones. These are
 -- internal replay requests, so they do not share normal test's target
 -- expansion or user-facing defaulting rules.
 runEvalWorkerCmd : Args -> <IO> Unit
@@ -2348,7 +2346,7 @@ parseWorkerFilter text = match parseJson text
   Ok (JString filter) => Ok (Some filter)
   _ => Err "the filter is not a JSON string or null"
 
--- [count] property triples, then the test triples.
+-- [count] property triples, then the test and example groups.
 parseEvalWorkerRequests : Int ->
   List String ->
   Result String (List EvalWorkerRequest)
@@ -2367,13 +2365,19 @@ parseEvalWorkerRequests _ _ =
 
 parseEvalTestRequests : List String -> Result String (List EvalWorkerRequest)
 parseEvalTestRequests [] = Ok []
-parseEvalTestRequests (indexText :: nameText :: lineText :: rest) = do
-  index <- parseWorkerInt "test index" indexText
-  name <- parseWorkerField "name" nameText
-  line <- parseWorkerInt "test line" lineText
-  requests <- parseEvalTestRequests rest
-  Ok (EvalTestRequest index name line :: requests)
-parseEvalTestRequests _ = Err "test requests must be index, name, line triples"
+parseEvalTestRequests (kindText :: indexText :: nameText :: lineText :: rest) =
+  do
+    kind <- parseWorkerField "kind" kindText
+    index <- parseWorkerInt "test index" indexText
+    name <- parseWorkerField "name" nameText
+    line <- parseWorkerInt "test line" lineText
+    requests <- parseEvalTestRequests rest
+    match kind
+      "test" => Ok (EvalTestRequest index name line :: requests)
+      "example" => Ok (EvalExampleRequest index name line :: requests)
+      _ => Err "unknown request kind \{debug kind}"
+parseEvalTestRequests _ =
+  Err "test and example requests must be kind, index, name, line groups"
 
 parseWorkerInt : String -> String -> Result String Int
 parseWorkerInt role text = do
@@ -3797,9 +3801,6 @@ runMcpCmd ("--help" :: _) =
 runMcpCmd ("-h" :: _) =
   putStrLn mcpUsageLine
   stageExit 0
--- Internal: the child in which the server's test tool runs a file under the
--- interpreter.
-runMcpCmd ["--eval-test", path] = runMcpEvalTestFromEnv path
 runMcpCmd (bad :: _) =
   -- C2: `mcp` takes no flags either.
   ePutStrLn (unknownFlagMessage mcpArgSpec bad)
@@ -3819,17 +3820,6 @@ runMcpServerFromEnv _ =
         stdlibDir
         buildSources
         medakaVersion)
-  match r
-    Err msg => dieMsg msg
-    Ok v => v
-
-runMcpEvalTestFromEnv : String -> <IO> Unit
-runMcpEvalTestFromEnv path =
-  let stdlibDir = joinPath (envOr "MEDAKA_ROOT" (defaultMedakaRoot ())) "stdlib"
-  let r = do
-    prelude <- readPreludeSources stdlibDir
-    let _ = seedCheckPrelude prelude
-    runMcpEvalTest prelude.pnRuntimeSrc prelude.pnCoreSrc stdlibDir path
   match r
     Err msg => dieMsg msg
     Ok v => v

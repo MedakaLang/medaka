@@ -1,5 +1,5 @@
 # META
-source_lines=642
+source_lines=648
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_transcript.mdk — the sentinel-delimited stdout format
@@ -189,6 +189,12 @@ probeNameNonce nonce = replaceAll "-" "_" nonce
 export
 runtimeAlias : String -> String
 runtimeAlias nonce = "NpRuntime_\{probeNameNonce nonce}"
+
+-- The alias a probe reaches the prelude under, so that nothing the target
+-- declares shadows the prelude names the probe's own code writes.
+export
+coreAlias : String -> String
+coreAlias nonce = "NpCore_\{probeNameNonce nonce}"
 
 -- The alias a probe reaches the stdlib's `env` under (`envShimModule`): the
 -- runtime catalog does not export `getEnv`, and through the generated
@@ -682,6 +688,8 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "probeNameNonce" ((PVar "nonce")) (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "-"))) (ELit (LString "_"))) (EVar "nonce")))
 (DTypeSig true "runtimeAlias" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "runtimeAlias" ((PVar "nonce")) (EBinOp "++" (EBinOp "++" (ELit (LString "NpRuntime_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString ""))))
+(DTypeSig true "coreAlias" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "coreAlias" ((PVar "nonce")) (EBinOp "++" (EBinOp "++" (ELit (LString "NpCore_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString ""))))
 (DTypeSig true "envAlias" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "envAlias" ((PVar "nonce")) (EBinOp "++" (EBinOp "++" (ELit (LString "NpEnv_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString ""))))
 (DTypeSig true "startTag" (TyFun (TyCon "Int") (TyCon "String")))
@@ -849,6 +857,8 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "probeNameNonce" ((PVar "nonce")) (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "-"))) (ELit (LString "_"))) (EVar "nonce")))
 (DTypeSig true "runtimeAlias" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "runtimeAlias" ((PVar "nonce")) (EBinOp "++" (EBinOp "++" (ELit (LString "NpRuntime_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString ""))))
+(DTypeSig true "coreAlias" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "coreAlias" ((PVar "nonce")) (EBinOp "++" (EBinOp "++" (ELit (LString "NpCore_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString ""))))
 (DTypeSig true "envAlias" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "envAlias" ((PVar "nonce")) (EBinOp "++" (EBinOp "++" (ELit (LString "NpEnv_")) (EApp (EVar "$core.display") (EApp (EVar "probeNameNonce") (EVar "nonce")))) (ELit (LString ""))))
 (DTypeSig true "startTag" (TyFun (TyCon "Int") (TyCon "String")))

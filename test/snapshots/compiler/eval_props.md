@@ -1,13 +1,13 @@
 # META
-source_lines=375
+source_lines=379
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/eval_props.mdk — nonce-framed property and test rows for the
 -- isolated interpreter worker.
 --
--- A property body, generator, shrinker, or `test` body may panic. Panics are not
--- catchable in Medaka, so test_worker runs a file's interpreter properties and
--- `test` decls in one child process. This module owns the narrow stdout
+-- A property body, generator, shrinker, `test` body or doctest example may panic.
+-- Panics are not catchable in Medaka, so test_worker runs a file's interpreter
+-- properties and `test` decls in one child process, and its examples in another. This module owns the narrow stdout
 -- protocol between that child and its parent. A fresh nonce separates ordinary
 -- target output from runner rows. One transcript carries the rows of a mixed
 -- request list, properties first and then tests, and a row's tag is its
@@ -53,13 +53,16 @@ import tools.prop_runner.{
 
 -- One request of the worker's mixed list: a property by its replay request, or
 -- a `test` by its position among the file's selected tests, its name and its
--- source line.
+-- source line, or a doctest example by its position among the selected examples,
+-- its label and its line.  A list with an example holds only examples: they are
+-- evaluated in trees of their own.
 public export data EvalWorkerRequest =
   | EvalPropRequest PropRequest
   | EvalTestRequest Int String Int
+  | EvalExampleRequest Int String Int
 
--- What the worker answered: its property rows and its `test` rows, each in
--- request order.
+-- What the worker answered: its property rows and its `test` or example rows,
+-- each in request order.
 public export data EvalWorkerRows =
   EvalWorkerRows (List PropResult) (List (String, Int, ExResult))
 
@@ -121,7 +124,7 @@ export
 emitEvalPropRow : String -> Int -> PropResult -> <IO> Unit
 emitEvalPropRow nonce i row = emitRowJson nonce i (propResultJson row)
 
--- Request [i]'s row for a `test` named [name] at source line [line].
+-- Request [i]'s row for a `test`, or an example, named [name] at source line [line].
 export
 emitEvalTestRow : String -> Int -> String -> Int -> ExResult -> <IO> Unit
 emitEvalTestRow nonce i name line result =
@@ -286,6 +289,7 @@ decodeRow request [line] = do
     EvalPropRequest propRequest =>
       map WorkerPropRow (decodeResult propRequest json)
     EvalTestRequest _ name testLine => decodeTestRow name testLine json
+    EvalExampleRequest _ label line => decodeTestRow label line json
 decodeRow _ _ = Err "interpreter worker row was not one JSON value"
 
 decodeResult : PropRequest -> Json -> Result String PropResult
@@ -384,7 +388,7 @@ validateFailure _ _ =
 (DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "exResultJsonFields" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "chunksOf" false) (mem "endTag" false) (mem "mintNonce" false) (mem "noncedPrefix" false) (mem "sentinelLine" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "PropResult" true) (mem "PropStatus" true) (mem "PropFailureKind" true) (mem "PropRequest" false) (mem "propRequestName" false) (mem "propRequestSeed" false) (mem "propRequestCases" false))))
-(DData Public "EvalWorkerRequest" () ((variant "EvalPropRequest" (ConPos (TyCon "PropRequest"))) (variant "EvalTestRequest" (ConPos (TyCon "Int") (TyCon "String") (TyCon "Int")))) ())
+(DData Public "EvalWorkerRequest" () ((variant "EvalPropRequest" (ConPos (TyCon "PropRequest"))) (variant "EvalTestRequest" (ConPos (TyCon "Int") (TyCon "String") (TyCon "Int"))) (variant "EvalExampleRequest" (ConPos (TyCon "Int") (TyCon "String") (TyCon "Int")))) ())
 (DData Public "EvalWorkerRows" () ((variant "EvalWorkerRows" (ConPos (TyApp (TyCon "List") (TyCon "PropResult")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))) ())
 (DData Private "WorkerRow" () ((variant "WorkerPropRow" (ConPos (TyCon "PropResult"))) (variant "WorkerTestRow" (ConPos (TyCon "String") (TyCon "Int") (TyCon "ExResult")))) ())
 (DTypeSig false "bootstrapBase" (TyCon "String"))
@@ -461,7 +465,7 @@ validateFailure _ _ =
 (DFunDef false "decodeRows" ((PCons (PVar "request") (PVar "rest")) (PCons (PCon "Chunk" (PVar "tag") (PVar "lines") PWild) (PVar "chunks")) (PVar "i")) (EIf (EBinOp "/=" (EVar "tag") (EApp (EVar "rowTag") (EVar "i"))) (EApp (EVar "Err") (ELit (LString "interpreter worker row order changed"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decodeRow") (EVar "request")) (EVar "lines"))) (ELam ((PVar "row")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decodeRows") (EVar "rest")) (EVar "chunks")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (ELam ((PVar "rows")) (EApp (EVar "Ok") (EBinOp "::" (EVar "row") (EVar "rows"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "decodeRows" (PWild PWild PWild) (EApp (EVar "Err") (ELit (LString "interpreter worker omitted a requested row"))))
 (DTypeSig false "decodeRow" (TyFun (TyCon "EvalWorkerRequest") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "WorkerRow")))))
-(DFunDef false "decodeRow" ((PVar "request") (PList (PVar "line"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parse") (EVar "line"))) (ELam ((PVar "json")) (EMatch (EVar "request") (arm (PCon "EvalPropRequest" (PVar "propRequest")) () (EApp (EApp (EVar "map") (EVar "WorkerPropRow")) (EApp (EApp (EVar "decodeResult") (EVar "propRequest")) (EVar "json")))) (arm (PCon "EvalTestRequest" PWild (PVar "name") (PVar "testLine")) () (EApp (EApp (EApp (EVar "decodeTestRow") (EVar "name")) (EVar "testLine")) (EVar "json")))))))
+(DFunDef false "decodeRow" ((PVar "request") (PList (PVar "line"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parse") (EVar "line"))) (ELam ((PVar "json")) (EMatch (EVar "request") (arm (PCon "EvalPropRequest" (PVar "propRequest")) () (EApp (EApp (EVar "map") (EVar "WorkerPropRow")) (EApp (EApp (EVar "decodeResult") (EVar "propRequest")) (EVar "json")))) (arm (PCon "EvalTestRequest" PWild (PVar "name") (PVar "testLine")) () (EApp (EApp (EApp (EVar "decodeTestRow") (EVar "name")) (EVar "testLine")) (EVar "json"))) (arm (PCon "EvalExampleRequest" PWild (PVar "label") (PVar "line")) () (EApp (EApp (EApp (EVar "decodeTestRow") (EVar "label")) (EVar "line")) (EVar "json")))))))
 (DFunDef false "decodeRow" (PWild PWild) (EApp (EVar "Err") (ELit (LString "interpreter worker row was not one JSON value"))))
 (DTypeSig false "decodeResult" (TyFun (TyCon "PropRequest") (TyFun (TyCon "Json") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PropResult")))))
 (DFunDef false "decodeResult" ((PVar "request") (PVar "json")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "requiredString") (ELit (LString "engine"))) (EVar "json"))) (ELam ((PVar "engine")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "requiredString") (ELit (LString "name"))) (EVar "json"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "requiredString") (ELit (LString "status"))) (EVar "json"))) (ELam ((PVar "status")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "requiredFailure") (EVar "json"))) (ELam ((PVar "failure")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "requiredString") (ELit (LString "detail"))) (EVar "json"))) (ELam ((PVar "detail")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "requiredInt") (ELit (LString "seed"))) (EVar "json"))) (ELam ((PVar "seed")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "requiredInt") (ELit (LString "cases"))) (EVar "json"))) (ELam ((PVar "cases")) (EIf (EBinOp "/=" (EVar "engine") (ELit (LString "eval"))) (EApp (EVar "Err") (ELit (LString "interpreter property worker changed a row engine"))) (EIf (EBinOp "/=" (EVar "name") (EApp (EVar "propRequestName") (EVar "request"))) (EApp (EVar "Err") (ELit (LString "interpreter property worker changed a row name"))) (EIf (EBinOp "||" (EBinOp "/=" (EVar "seed") (EApp (EVar "propRequestSeed") (EVar "request"))) (EBinOp "/=" (EVar "cases") (EApp (EVar "propRequestCases") (EVar "request")))) (EApp (EVar "Err") (ELit (LString "interpreter property worker changed a row replay request"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseStatus") (EVar "status"))) (ELam ((PVar "parsedStatus")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "validateFailure") (EVar "parsedStatus")) (EVar "failure"))) (ELam ((PVar "checkedFailure")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "parsedStatus")) (EVar "checkedFailure")) (EVar "detail")) (EVar "seed")) (EVar "cases")))))))))))))))))))))))))
@@ -501,7 +505,7 @@ validateFailure _ _ =
 (DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "exResultJsonFields" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "chunksOf" false) (mem "endTag" false) (mem "mintNonce" false) (mem "noncedPrefix" false) (mem "sentinelLine" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "PropResult" true) (mem "PropStatus" true) (mem "PropFailureKind" true) (mem "PropRequest" false) (mem "propRequestName" false) (mem "propRequestSeed" false) (mem "propRequestCases" false))))
-(DData Public "EvalWorkerRequest" () ((variant "EvalPropRequest" (ConPos (TyCon "PropRequest"))) (variant "EvalTestRequest" (ConPos (TyCon "Int") (TyCon "String") (TyCon "Int")))) ())
+(DData Public "EvalWorkerRequest" () ((variant "EvalPropRequest" (ConPos (TyCon "PropRequest"))) (variant "EvalTestRequest" (ConPos (TyCon "Int") (TyCon "String") (TyCon "Int"))) (variant "EvalExampleRequest" (ConPos (TyCon "Int") (TyCon "String") (TyCon "Int")))) ())
 (DData Public "EvalWorkerRows" () ((variant "EvalWorkerRows" (ConPos (TyApp (TyCon "List") (TyCon "PropResult")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))) ())
 (DData Private "WorkerRow" () ((variant "WorkerPropRow" (ConPos (TyCon "PropResult"))) (variant "WorkerTestRow" (ConPos (TyCon "String") (TyCon "Int") (TyCon "ExResult")))) ())
 (DTypeSig false "bootstrapBase" (TyCon "String"))
@@ -578,7 +582,7 @@ validateFailure _ _ =
 (DFunDef false "decodeRows" ((PCons (PVar "request") (PVar "rest")) (PCons (PCon "Chunk" (PVar "tag") (PVar "lines") PWild) (PVar "chunks")) (PVar "i")) (EIf (EBinOp "/=" (EVar "tag") (EApp (EVar "rowTag") (EVar "i"))) (EApp (EVar "Err") (ELit (LString "interpreter worker row order changed"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decodeRow") (EVar "request")) (EVar "lines"))) (ELam ((PVar "row")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decodeRows") (EVar "rest")) (EVar "chunks")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (ELam ((PVar "rows")) (EApp (EVar "Ok") (EBinOp "::" (EVar "row") (EVar "rows"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "decodeRows" (PWild PWild PWild) (EApp (EVar "Err") (ELit (LString "interpreter worker omitted a requested row"))))
 (DTypeSig false "decodeRow" (TyFun (TyCon "EvalWorkerRequest") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "WorkerRow")))))
-(DFunDef false "decodeRow" ((PVar "request") (PList (PVar "line"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parse") (EVar "line"))) (ELam ((PVar "json")) (EMatch (EVar "request") (arm (PCon "EvalPropRequest" (PVar "propRequest")) () (EApp (EApp (EMethodRef "map") (EVar "WorkerPropRow")) (EApp (EApp (EVar "decodeResult") (EVar "propRequest")) (EVar "json")))) (arm (PCon "EvalTestRequest" PWild (PVar "name") (PVar "testLine")) () (EApp (EApp (EApp (EVar "decodeTestRow") (EVar "name")) (EVar "testLine")) (EVar "json")))))))
+(DFunDef false "decodeRow" ((PVar "request") (PList (PVar "line"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parse") (EVar "line"))) (ELam ((PVar "json")) (EMatch (EVar "request") (arm (PCon "EvalPropRequest" (PVar "propRequest")) () (EApp (EApp (EMethodRef "map") (EVar "WorkerPropRow")) (EApp (EApp (EVar "decodeResult") (EVar "propRequest")) (EVar "json")))) (arm (PCon "EvalTestRequest" PWild (PVar "name") (PVar "testLine")) () (EApp (EApp (EApp (EVar "decodeTestRow") (EVar "name")) (EVar "testLine")) (EVar "json"))) (arm (PCon "EvalExampleRequest" PWild (PVar "label") (PVar "line")) () (EApp (EApp (EApp (EVar "decodeTestRow") (EVar "label")) (EVar "line")) (EVar "json")))))))
 (DFunDef false "decodeRow" (PWild PWild) (EApp (EVar "Err") (ELit (LString "interpreter worker row was not one JSON value"))))
 (DTypeSig false "decodeResult" (TyFun (TyCon "PropRequest") (TyFun (TyCon "Json") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PropResult")))))
 (DFunDef false "decodeResult" ((PVar "request") (PVar "json")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "requiredString") (ELit (LString "engine"))) (EVar "json"))) (ELam ((PVar "engine")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "requiredString") (ELit (LString "name"))) (EVar "json"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "requiredString") (ELit (LString "status"))) (EVar "json"))) (ELam ((PVar "status")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "requiredFailure") (EVar "json"))) (ELam ((PVar "failure")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "requiredString") (ELit (LString "detail"))) (EVar "json"))) (ELam ((PVar "detail")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "requiredInt") (ELit (LString "seed"))) (EVar "json"))) (ELam ((PVar "seed")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "requiredInt") (ELit (LString "cases"))) (EVar "json"))) (ELam ((PVar "cases")) (EIf (EBinOp "/=" (EVar "engine") (ELit (LString "eval"))) (EApp (EVar "Err") (ELit (LString "interpreter property worker changed a row engine"))) (EIf (EBinOp "/=" (EVar "name") (EApp (EVar "propRequestName") (EVar "request"))) (EApp (EVar "Err") (ELit (LString "interpreter property worker changed a row name"))) (EIf (EBinOp "||" (EBinOp "/=" (EVar "seed") (EApp (EVar "propRequestSeed") (EVar "request"))) (EBinOp "/=" (EVar "cases") (EApp (EVar "propRequestCases") (EVar "request")))) (EApp (EVar "Err") (ELit (LString "interpreter property worker changed a row replay request"))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseStatus") (EVar "status"))) (ELam ((PVar "parsedStatus")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "validateFailure") (EVar "parsedStatus")) (EVar "failure"))) (ELam ((PVar "checkedFailure")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "parsedStatus")) (EVar "checkedFailure")) (EVar "detail")) (EVar "seed")) (EVar "cases")))))))))))))))))))))))))

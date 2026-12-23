@@ -42,15 +42,14 @@ import frontend.parser.{
 import driver.loader.{
   targetEntryRoots,
   canonicalPathId,
-  findProjectRootOrSelf,
   loadErrorMessage,
   loadErrorSite,
   moduleFileOf,
   packageFaultsOf,
+  projectRootOfPath,
   readDeps,
   targetSearchRoots,
 }
-import driver.package_graph.{entryDirOf}
 import support.cli_targets.{collectMdkFiles}
 import tools.lint_cache.{ruleSetStamp}
 import tools.lint_index.{
@@ -846,16 +845,10 @@ projectActiveWith : (RuleMeta -> Bool) ->
 projectActiveWith declares only disable r =
   declares r.meta && projectRuleActive only disable r
 
--- The roots of the projects the linted `paths` belong to: the nearest
--- `medaka.toml` above each file, or the file's own directory when none is
--- above it, so a run never indexes the working directory it happens to start
--- in.
+-- The roots of the projects the linted `paths` belong to (`projectRootOfPath`),
+-- so a run never indexes the working directory it happens to start in.
 projectRootsOf : String -> List String -> <IO> List String
 projectRootsOf sdir paths = unique (map (projectRootOfPath sdir) paths)
-
-projectRootOfPath : String -> String -> <IO> String
-projectRootOfPath sdir path =
-  canonicalOrSelf (entryDirOf sdir path) |> findProjectRootOrSelf
 
 -- The package faults of the projects the linted `paths` belong to, worded as
 -- `medaka check` words them: one `packageFaultsOf` call per project root, asked

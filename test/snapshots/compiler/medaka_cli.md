@@ -1,5 +1,5 @@
 # META
-source_lines=3835
+source_lines=3825
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_cmd.{runRunCmd, runHelpText, runVmProbeCmd}
@@ -196,7 +196,7 @@ import tools.doctest.{Engine(..)}
 import tools.repl.{initSession, judgeReplProject, replLoop}
 import tools.repl_vm.{openHost, newSession, sessionLoop}
 import tools.lsp.{runServer}
-import tools.mcp.{checkChangedText, runMcpEvalTest, runMcpServer}
+import tools.mcp.{checkChangedText, runMcpServer}
 import tools.test_record.{closeTestRecord, openTestRecord, recordSelected}
 import tools.doc.{
   runDoc,
@@ -376,9 +376,6 @@ checkSourceStaleness _ ("test" :: "--eval-worker" :: _)
 checkSourceStaleness _ ("test" :: "--vm-probe" :: _)
   | envOr "MEDAKA_STRICT" "" == "" = ()
 checkSourceStaleness _ ("test" :: "--group-probe" :: _)
-  | envOr "MEDAKA_STRICT" "" == "" = ()
--- The child of an MCP server, which says so in every result it sends.
-checkSourceStaleness _ ("mcp" :: "--eval-test" :: _)
   | envOr "MEDAKA_STRICT" "" == "" = ()
 checkSourceStaleness (StaleSources compilerDir) argv =
   let msg =
@@ -2327,8 +2324,9 @@ runTestTargets options report seedOpt jsonMode a = match a.positionals
 
 -- The supervisor sends the target, the `--filter` value (a JSON string, or
 -- null for none), the property count N, N JSON-string encoded exact `(name,
--- seed, cases)` triples, then one `(index, name, line)` triple per `test`:
--- `index` is the test's position among the file's selected tests. These are
+-- seed, cases)` triples, then one `(kind, index, name, line)` group per `test`
+-- or doctest example: `kind` is "test" or "example" and `index` its position
+-- among the file's selected ones. These are
 -- internal replay requests, so they do not share normal test's target
 -- expansion or user-facing defaulting rules.
 runEvalWorkerCmd : Args -> <IO> Unit
@@ -2352,7 +2350,7 @@ parseWorkerFilter text = match parseJson text
   Ok (JString filter) => Ok (Some filter)
   _ => Err "the filter is not a JSON string or null"
 
--- [count] property triples, then the test triples.
+-- [count] property triples, then the test and example groups.
 parseEvalWorkerRequests : Int ->
   List String ->
   Result String (List EvalWorkerRequest)
@@ -2371,13 +2369,19 @@ parseEvalWorkerRequests _ _ =
 
 parseEvalTestRequests : List String -> Result String (List EvalWorkerRequest)
 parseEvalTestRequests [] = Ok []
-parseEvalTestRequests (indexText :: nameText :: lineText :: rest) = do
-  index <- parseWorkerInt "test index" indexText
-  name <- parseWorkerField "name" nameText
-  line <- parseWorkerInt "test line" lineText
-  requests <- parseEvalTestRequests rest
-  Ok (EvalTestRequest index name line :: requests)
-parseEvalTestRequests _ = Err "test requests must be index, name, line triples"
+parseEvalTestRequests (kindText :: indexText :: nameText :: lineText :: rest) =
+  do
+    kind <- parseWorkerField "kind" kindText
+    index <- parseWorkerInt "test index" indexText
+    name <- parseWorkerField "name" nameText
+    line <- parseWorkerInt "test line" lineText
+    requests <- parseEvalTestRequests rest
+    match kind
+      "test" => Ok (EvalTestRequest index name line :: requests)
+      "example" => Ok (EvalExampleRequest index name line :: requests)
+      _ => Err "unknown request kind \{debug kind}"
+parseEvalTestRequests _ =
+  Err "test and example requests must be kind, index, name, line groups"
 
 parseWorkerInt : String -> String -> Result String Int
 parseWorkerInt role text = do
@@ -3801,9 +3805,6 @@ runMcpCmd ("--help" :: _) =
 runMcpCmd ("-h" :: _) =
   putStrLn mcpUsageLine
   stageExit 0
--- Internal: the child in which the server's test tool runs a file under the
--- interpreter.
-runMcpCmd ["--eval-test", path] = runMcpEvalTestFromEnv path
 runMcpCmd (bad :: _) =
   -- C2: `mcp` takes no flags either.
   ePutStrLn (unknownFlagMessage mcpArgSpec bad)
@@ -3823,17 +3824,6 @@ runMcpServerFromEnv _ =
         stdlibDir
         buildSources
         medakaVersion)
-  match r
-    Err msg => dieMsg msg
-    Ok v => v
-
-runMcpEvalTestFromEnv : String -> <IO> Unit
-runMcpEvalTestFromEnv path =
-  let stdlibDir = joinPath (envOr "MEDAKA_ROOT" (defaultMedakaRoot ())) "stdlib"
-  let r = do
-    prelude <- readPreludeSources stdlibDir
-    let _ = seedCheckPrelude prelude
-    runMcpEvalTest prelude.pnRuntimeSrc prelude.pnCoreSrc stdlibDir path
   match r
     Err msg => dieMsg msg
     Ok v => v
@@ -3904,7 +3894,7 @@ runMcpEvalTestFromEnv path =
 (DUse false (UseGroup ("tools" "repl") ((mem "initSession" false) (mem "judgeReplProject" false) (mem "replLoop" false))))
 (DUse false (UseGroup ("tools" "repl_vm") ((mem "openHost" false) (mem "newSession" false) (mem "sessionLoop" false))))
 (DUse false (UseGroup ("tools" "lsp") ((mem "runServer" false))))
-(DUse false (UseGroup ("tools" "mcp") ((mem "checkChangedText" false) (mem "runMcpEvalTest" false) (mem "runMcpServer" false))))
+(DUse false (UseGroup ("tools" "mcp") ((mem "checkChangedText" false) (mem "runMcpServer" false))))
 (DUse false (UseGroup ("tools" "test_record") ((mem "closeTestRecord" false) (mem "openTestRecord" false) (mem "recordSelected" false))))
 (DUse false (UseGroup ("tools" "doc") ((mem "runDoc" false) (mem "docHelpText" false) (mem "docArgSpec" false) (mem "ModuleDoc" false) (mem "computeModuleDoc" false) (mem "docParseError" false) (mem "mdName" false) (mem "renderModulePage" false) (mem "renderIndex" false) (mem "renderInventory" false) (mem "rebucketLibraryImpls" false))))
 (DUse false (UseGroup ("tools" "lint") ((mem "StdlibIndex" false) (mem "StdlibIndexError" true) (mem "indexForRun" false) (mem "allRuleNames" false) (mem "splitLintNames" false))))
@@ -3928,7 +3918,6 @@ runMcpEvalTestFromEnv path =
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--eval-worker")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--vm-probe")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--group-probe")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "mcp")) (PCons (PLit (LString "--eval-test")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkSourceStaleness" ((PCon "StaleSources" (PVar "compilerDir")) (PVar "argv")) (EBlock (DoLet false false (PVar "msg") (EBinOp "++" (EBinOp "++" (ELit (LString "warning: this ./medaka was built from compiler source that differs from ")) (EVar "compilerDir")) (ELit (LString "; rebuild with `make medaka`")))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (EApp (EVar "dieMsg") (EVar "msg")) (EIf (EApp (EVar "envelopeOnStderrInvocation") (EVar "argv")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pendingStaleNotice")) (EApp (EVar "Some") (EVar "msg")))) (DoExpr (EApp (EApp (EVar "registerEarlyNotice") (EVar "argv")) (EVar "msg")))) (EApp (EVar "ePutStrLn") (EVar "msg")))))))
 (DFunDef false "checkSourceStaleness" (PWild PWild) (ELit LUnit))
 (DTypeSig false "loadCheckPrelude" (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -4161,8 +4150,8 @@ runMcpEvalTestFromEnv path =
 (DFunDef false "parseEvalWorkerRequests" (PWild PWild) (EApp (EVar "Err") (ELit (LString "property requests must be name, seed, cases triples"))))
 (DTypeSig false "parseEvalTestRequests" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")))))
 (DFunDef false "parseEvalTestRequests" ((PList)) (EApp (EVar "Ok") (EListLit)))
-(DFunDef false "parseEvalTestRequests" ((PCons (PVar "indexText") (PCons (PVar "nameText") (PCons (PVar "lineText") (PVar "rest"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "test index"))) (EVar "indexText"))) (ELam ((PVar "index")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (ELit (LString "name"))) (EVar "nameText"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "test line"))) (EVar "lineText"))) (ELam ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseEvalTestRequests") (EVar "rest"))) (ELam ((PVar "requests")) (EApp (EVar "Ok") (EBinOp "::" (EApp (EApp (EApp (EVar "EvalTestRequest") (EVar "index")) (EVar "name")) (EVar "line")) (EVar "requests"))))))))))))
-(DFunDef false "parseEvalTestRequests" (PWild) (EApp (EVar "Err") (ELit (LString "test requests must be index, name, line triples"))))
+(DFunDef false "parseEvalTestRequests" ((PCons (PVar "kindText") (PCons (PVar "indexText") (PCons (PVar "nameText") (PCons (PVar "lineText") (PVar "rest")))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (ELit (LString "kind"))) (EVar "kindText"))) (ELam ((PVar "kind")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "test index"))) (EVar "indexText"))) (ELam ((PVar "index")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (ELit (LString "name"))) (EVar "nameText"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "test line"))) (EVar "lineText"))) (ELam ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseEvalTestRequests") (EVar "rest"))) (ELam ((PVar "requests")) (EMatch (EVar "kind") (arm (PLit (LString "test")) () (EApp (EVar "Ok") (EBinOp "::" (EApp (EApp (EApp (EVar "EvalTestRequest") (EVar "index")) (EVar "name")) (EVar "line")) (EVar "requests")))) (arm (PLit (LString "example")) () (EApp (EVar "Ok") (EBinOp "::" (EApp (EApp (EApp (EVar "EvalExampleRequest") (EVar "index")) (EVar "name")) (EVar "line")) (EVar "requests")))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "unknown request kind ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "kind")))) (ELit (LString "")))))))))))))))))
+(DFunDef false "parseEvalTestRequests" (PWild) (EApp (EVar "Err") (ELit (LString "test and example requests must be kind, index, name, line groups"))))
 (DTypeSig false "parseWorkerInt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))
 (DFunDef false "parseWorkerInt" ((PVar "role") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (EVar "role")) (EVar "text"))) (ELam ((PVar "field")) (EMatch (EApp (EVar "Int.parse") (EVar "field")) (arm (PCon "Some" (PVar "value")) () (EApp (EVar "Ok") (EVar "value"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString " is not an integer: "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "field")))) (ELit (LString "")))))))))
 (DTypeSig false "parseWorkerField" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
@@ -4336,12 +4325,9 @@ runMcpEvalTestFromEnv path =
 (DFunDef false "runMcpCmd" ((PList)) (EApp (EVar "runMcpServerFromEnv") (ELit LUnit)))
 (DFunDef false "runMcpCmd" ((PCons (PLit (LString "--help")) PWild)) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "mcpUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
 (DFunDef false "runMcpCmd" ((PCons (PLit (LString "-h")) PWild)) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "mcpUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
-(DFunDef false "runMcpCmd" ((PList (PLit (LString "--eval-test")) (PVar "path"))) (EApp (EVar "runMcpEvalTestFromEnv") (EVar "path")))
 (DFunDef false "runMcpCmd" ((PCons (PVar "bad") PWild)) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "unknownFlagMessage") (EVar "mcpArgSpec")) (EVar "bad")))) (DoExpr (EApp (EVar "dieMsg") (EVar "mcpUsageLine")))))
 (DTypeSig false "runMcpServerFromEnv" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "runMcpServerFromEnv" (PWild) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EVar "stdlibDir"))) (ELam ((PVar "prelude")) (ELet false PWild (EApp (EVar "loadCheckPrelude") (EVar "prelude")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "runMcpServer") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc")) (EVar "stdlibDir")) (EVar "buildSources")) (EVar "medakaVersion"))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
-(DTypeSig false "runMcpEvalTestFromEnv" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runMcpEvalTestFromEnv" ((PVar "path")) (EBlock (DoLet false false (PVar "stdlibDir") (EApp (EApp (EVar "joinPath") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (ELit (LString "stdlib")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EVar "stdlibDir"))) (ELam ((PVar "prelude")) (ELet false PWild (EApp (EVar "seedCheckPrelude") (EVar "prelude")) (EApp (EApp (EApp (EApp (EVar "runMcpEvalTest") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc")) (EVar "stdlibDir")) (EVar "path")))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("tools" "run_cmd") ((mem "runRunCmd" false) (mem "runHelpText" false) (mem "runVmProbeCmd" false))))
@@ -4409,7 +4395,7 @@ runMcpEvalTestFromEnv path =
 (DUse false (UseGroup ("tools" "repl") ((mem "initSession" false) (mem "judgeReplProject" false) (mem "replLoop" false))))
 (DUse false (UseGroup ("tools" "repl_vm") ((mem "openHost" false) (mem "newSession" false) (mem "sessionLoop" false))))
 (DUse false (UseGroup ("tools" "lsp") ((mem "runServer" false))))
-(DUse false (UseGroup ("tools" "mcp") ((mem "checkChangedText" false) (mem "runMcpEvalTest" false) (mem "runMcpServer" false))))
+(DUse false (UseGroup ("tools" "mcp") ((mem "checkChangedText" false) (mem "runMcpServer" false))))
 (DUse false (UseGroup ("tools" "test_record") ((mem "closeTestRecord" false) (mem "openTestRecord" false) (mem "recordSelected" false))))
 (DUse false (UseGroup ("tools" "doc") ((mem "runDoc" false) (mem "docHelpText" false) (mem "docArgSpec" false) (mem "ModuleDoc" false) (mem "computeModuleDoc" false) (mem "docParseError" false) (mem "mdName" false) (mem "renderModulePage" false) (mem "renderIndex" false) (mem "renderInventory" false) (mem "rebucketLibraryImpls" false))))
 (DUse false (UseGroup ("tools" "lint") ((mem "StdlibIndex" false) (mem "StdlibIndexError" true) (mem "indexForRun" false) (mem "allRuleNames" false) (mem "splitLintNames" false))))
@@ -4433,7 +4419,6 @@ runMcpEvalTestFromEnv path =
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--eval-worker")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--vm-probe")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--group-probe")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "mcp")) (PCons (PLit (LString "--eval-test")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkSourceStaleness" ((PCon "StaleSources" (PVar "compilerDir")) (PVar "argv")) (EBlock (DoLet false false (PVar "msg") (EBinOp "++" (EBinOp "++" (ELit (LString "warning: this ./medaka was built from compiler source that differs from ")) (EVar "compilerDir")) (ELit (LString "; rebuild with `make medaka`")))) (DoExpr (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (EApp (EVar "dieMsg") (EVar "msg")) (EIf (EApp (EVar "envelopeOnStderrInvocation") (EVar "argv")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pendingStaleNotice")) (EApp (EVar "Some") (EVar "msg")))) (DoExpr (EApp (EApp (EVar "registerEarlyNotice") (EVar "argv")) (EVar "msg")))) (EApp (EVar "ePutStrLn") (EVar "msg")))))))
 (DFunDef false "checkSourceStaleness" (PWild PWild) (ELit LUnit))
 (DTypeSig false "loadCheckPrelude" (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -4666,8 +4651,8 @@ runMcpEvalTestFromEnv path =
 (DFunDef false "parseEvalWorkerRequests" (PWild PWild) (EApp (EVar "Err") (ELit (LString "property requests must be name, seed, cases triples"))))
 (DTypeSig false "parseEvalTestRequests" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")))))
 (DFunDef false "parseEvalTestRequests" ((PList)) (EApp (EVar "Ok") (EListLit)))
-(DFunDef false "parseEvalTestRequests" ((PCons (PVar "indexText") (PCons (PVar "nameText") (PCons (PVar "lineText") (PVar "rest"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "test index"))) (EVar "indexText"))) (ELam ((PVar "index")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (ELit (LString "name"))) (EVar "nameText"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "test line"))) (EVar "lineText"))) (ELam ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseEvalTestRequests") (EVar "rest"))) (ELam ((PVar "requests")) (EApp (EVar "Ok") (EBinOp "::" (EApp (EApp (EApp (EVar "EvalTestRequest") (EMethodRef "index")) (EVar "name")) (EVar "line")) (EVar "requests"))))))))))))
-(DFunDef false "parseEvalTestRequests" (PWild) (EApp (EVar "Err") (ELit (LString "test requests must be index, name, line triples"))))
+(DFunDef false "parseEvalTestRequests" ((PCons (PVar "kindText") (PCons (PVar "indexText") (PCons (PVar "nameText") (PCons (PVar "lineText") (PVar "rest")))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (ELit (LString "kind"))) (EVar "kindText"))) (ELam ((PVar "kind")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "test index"))) (EVar "indexText"))) (ELam ((PVar "index")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (ELit (LString "name"))) (EVar "nameText"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "test line"))) (EVar "lineText"))) (ELam ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseEvalTestRequests") (EVar "rest"))) (ELam ((PVar "requests")) (EMatch (EVar "kind") (arm (PLit (LString "test")) () (EApp (EVar "Ok") (EBinOp "::" (EApp (EApp (EApp (EVar "EvalTestRequest") (EMethodRef "index")) (EVar "name")) (EVar "line")) (EVar "requests")))) (arm (PLit (LString "example")) () (EApp (EVar "Ok") (EBinOp "::" (EApp (EApp (EApp (EVar "EvalExampleRequest") (EMethodRef "index")) (EVar "name")) (EVar "line")) (EVar "requests")))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "unknown request kind ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "kind")))) (ELit (LString "")))))))))))))))))
+(DFunDef false "parseEvalTestRequests" (PWild) (EApp (EVar "Err") (ELit (LString "test and example requests must be kind, index, name, line groups"))))
 (DTypeSig false "parseWorkerInt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))
 (DFunDef false "parseWorkerInt" ((PVar "role") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (EVar "role")) (EVar "text"))) (ELam ((PVar "field")) (EMatch (EApp (EVar "Int.parse") (EVar "field")) (arm (PCon "Some" (PVar "value")) () (EApp (EVar "Ok") (EVar "value"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString " is not an integer: "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "field")))) (ELit (LString "")))))))))
 (DTypeSig false "parseWorkerField" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
@@ -4841,9 +4826,6 @@ runMcpEvalTestFromEnv path =
 (DFunDef false "runMcpCmd" ((PList)) (EApp (EVar "runMcpServerFromEnv") (ELit LUnit)))
 (DFunDef false "runMcpCmd" ((PCons (PLit (LString "--help")) PWild)) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "mcpUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
 (DFunDef false "runMcpCmd" ((PCons (PLit (LString "-h")) PWild)) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "mcpUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
-(DFunDef false "runMcpCmd" ((PList (PLit (LString "--eval-test")) (PVar "path"))) (EApp (EVar "runMcpEvalTestFromEnv") (EVar "path")))
 (DFunDef false "runMcpCmd" ((PCons (PVar "bad") PWild)) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "unknownFlagMessage") (EVar "mcpArgSpec")) (EVar "bad")))) (DoExpr (EApp (EVar "dieMsg") (EVar "mcpUsageLine")))))
 (DTypeSig false "runMcpServerFromEnv" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "runMcpServerFromEnv" (PWild) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EVar "stdlibDir"))) (ELam ((PVar "prelude")) (ELet false PWild (EApp (EVar "loadCheckPrelude") (EVar "prelude")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "runMcpServer") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc")) (EVar "stdlibDir")) (EVar "buildSources")) (EVar "medakaVersion"))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
-(DTypeSig false "runMcpEvalTestFromEnv" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runMcpEvalTestFromEnv" ((PVar "path")) (EBlock (DoLet false false (PVar "stdlibDir") (EApp (EApp (EVar "joinPath") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (ELit (LString "stdlib")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EVar "stdlibDir"))) (ELam ((PVar "prelude")) (ELet false PWild (EApp (EVar "seedCheckPrelude") (EVar "prelude")) (EApp (EApp (EApp (EApp (EVar "runMcpEvalTest") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc")) (EVar "stdlibDir")) (EVar "path")))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))

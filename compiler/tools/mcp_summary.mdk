@@ -170,9 +170,17 @@ testSummary doc =
     None =>
       joinWith
         "\n"
-        ("\{file}: \{outcome doc} under \{engine}. `test` declarations were not run."
+        ("\{file}: \{outcome doc} under \{engine}.\{notRun doc}"
           :: exampleLines (option [] (items "examples") (get "doctests" doc))
             ++ map propertyLine (items "properties" doc))
+
+-- What the counts leave out: the file's `test` declarations, which only
+-- `medaka test` runs.
+notRun : Json -> String
+notRun doc = match option 0 (countField "skipped") (get "summary" doc)
+  0 => ""
+  n =>
+    " Its \{counted n "`test` declaration"} did not run here: `medaka test`, or the tool `medaka_test_job` where there is one, runs them, and until then the file has no verdict."
 
 engineText : String -> String
 engineText "eval" = "eval (the interpreter, not the native backend)"
@@ -186,7 +194,9 @@ outcome doc = match get "summary" doc
     let failed = countField "failed" summary
     let held = countField "knownRed" summary
     let verdict =
-      if not (isSet "ok" summary) then
+      if get "ok" summary == Some JNull then
+        "NO VERDICT"
+      else if not (isSet "ok" summary) then
         "FAILED"
       else if passed + held == 0 then
         "nothing to run"
