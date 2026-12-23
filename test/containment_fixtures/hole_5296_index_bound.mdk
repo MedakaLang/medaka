@@ -1,0 +1,23 @@
+-- #5296: a file bound written only in a type's effect index was not enforced, so
+-- a read through `cfg/link`, which leads out of `cfg/`, was admitted.
+import async.{Async, liftIO}
+import fs.{errCode}
+
+data Box (e : Effect) = Box (Unit -> <e> Result String String)
+
+boxed : String -> Box <FileRead "cfg/*">
+boxed name = Box (_ => readFile ("cfg/link/" ++ name))
+
+runBox : Box e -> <e> Result String String
+runBox (Box f) = f ()
+
+task : String -> Async <FileRead "cfg/*"> (Result String String)
+task name = liftIO (_ => readFile ("cfg/link/" ++ name))
+
+code : Result String a -> String
+code (Ok _) = "Ok"
+code (Err e) = errCode e
+
+main =
+  println (code (runBox (boxed "a.txt")))
+  println (code (Async.run (task "a.txt")))

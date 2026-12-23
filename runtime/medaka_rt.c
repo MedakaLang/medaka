@@ -4114,9 +4114,10 @@ static int mdk_element_admits(const char *elem, long long elem_len, const char *
 
 /* The performed log.  When MEDAKA_PERFORMED_LOG names a file, an engine
  * appends one line for each extern call a program makes, and this file one
- * `refused` line for each call a granted authority refused, so that a test can
- * compare what a run performed with the manifest the checker derived for the
- * program (compiler/tools/containment_gate_test.mdk states the line format).
+ * `refused` line for each call it refused by its authority or for a NUL in a
+ * name, so that a test can compare what a run performed with the manifest the
+ * checker derived for the program (compiler/tools/containment_gate_test.mdk
+ * states the line format).
  * The variable is read once.  A file that cannot be opened ends the process:
  * a run that was asked for a log and wrote none would read as a run that
  * performed nothing.  Each line is one write to a descriptor opened O_APPEND,
@@ -4917,10 +4918,13 @@ static long long mdk_err_gai(int gai) {
 /* A name holding a NUL (a path, a host, a program, an argument, a variable)
  * is one string to the checker, which judged the whole of it, and another to
  * the system call, which stops at the NUL.  So every extern that hands the host
- * a name refuses one holding a NUL before it judges a grant or makes the call. */
+ * a name refuses one holding a NUL before it judges a grant or makes the call,
+ * and the performed log says that the call it last named was refused. */
 static int mdk_name_has_nul(long long name) {
   long long length = ((const long long *)name)[1];
-  return length < 0 || memchr((const char *)name + 24, 0, (size_t)length) != NULL;
+  if (length >= 0 && !memchr((const char *)name + 24, 0, (size_t)length)) return 0;
+  mdk_performed_line("refused\n", 8);
+  return 1;
 }
 
 #define MDK_CONFINE(path, grant, entry, write)                       \

@@ -1,0 +1,14 @@
+-- #5297: the tree evaluator judged the whole path and the system opened the part
+-- before the NUL, so a write through `cfg/dangling` made a file outside `cfg/`.
+import fs.{errCode}
+
+save : String -> <FileWrite "cfg/*"> Result String Unit
+save name = writeFile ("cfg/" ++ name) "escaped"
+
+code : Result String a -> String
+code (Ok _) = "Ok"
+code (Err e) = errCode e
+
+main =
+  println (code (save "dangling"))
+  println (code (save "dangling\u{0}"))
