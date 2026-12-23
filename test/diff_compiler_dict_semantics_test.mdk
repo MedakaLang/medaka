@@ -6784,6 +6784,17 @@ table = [
     codes = [],
   },
   Row {
+    entry = "recursive-group-awaited-value-defaults.mdk",
+    label =
+      "§6.3 D3: a numeral a member that does not generalize holds, which no signed member of its group fixes, defaults when the group ends",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "0\n7\n1.0\n3\n",
+    codes = [],
+  },
+  Row {
     entry = "recursive-group-unsigned-member-one-instance.mdk",
     label =
       "#3955, §3: nor is it determined by the one instance, which would fix the signed member`s declared variable",
@@ -6805,7 +6816,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 605
+tableRows = 606
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —

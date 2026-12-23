@@ -40,13 +40,13 @@ import types.tc_types.{
   funSlotTableWithout, setFunConstraintDeclared, setMethodPredicateSlots,
   ScopeClass(..), BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
   ConstraintReg(..), DeclaringBinder(..), WrittenContext(..), DeclEnvModule(..),
-  DeclEnvs(..), OverlayHit(..), DrainFinding(..), EnvBinding(..), GoalKind(..),
-  GraphCtx(..), GraphMarks(..), GroupCtx(..), HeldVerdict(..), ImplEnv(..),
-  LiveGoal(..), LocalBinder(..), MethodPredicateSlot(..), ModuleBindings(..),
-  ModuleCtx(..), ModuleMarking(..), ModuleSeed(..), NumBoundary(..),
-  NumBoundaryDisposition(..), NumGuard(..), ObligationSite(..), RecordInfo(..),
-  ScopedMember(..), ScopedScheme(..), StampCtx(..), TcEnv(..), UObligation(..),
-  dynFor
+  DynCtx(..), DeclEnvs(..), OverlayHit(..), DrainFinding(..), EnvBinding(..),
+  GoalKind(..), GraphCtx(..), GraphMarks(..), GroupCtx(..), HeldVerdict(..),
+  ImplEnv(..), LiveGoal(..), LocalBinder(..), MethodPredicateSlot(..),
+  ModuleBindings(..), ModuleCtx(..), ModuleMarking(..), ModuleSeed(..),
+  NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..), ObligationSite(..),
+  RecordInfo(..), ScopedMember(..), ScopedScheme(..), StampCtx(..), TcEnv(..),
+  UObligation(..), dynFor
 }
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), VecObl(..)}
 import map.{Map}
@@ -1608,7 +1608,9 @@ processSCCs outer sigs deps grouped0 sccs = go outer grouped0 sccs
     go _ grouped [] = ([], grouped)
     go env grouped (scc :: rest) =
       let (contracted, groups) = bindingGroups env deps grouped scc
+      let marks = goalMarks env.teDyn.dcModule
       let (env2, schemes, grouped2) = goGroups contracted grouped groups
+      settleAwaited env.teDyn marks (awaitedTypes groups schemes)
       let (restSchemes, grouped3) = go env2 grouped2 rest
       (schemes ++ restSchemes, grouped3)
 
@@ -1621,6 +1623,69 @@ processSCCs outer sigs deps grouped0 sccs = go outer grouped0 sccs
 -- One letrec group.  [bgAwaited]: signed members of its SCC use it and are inferred
 -- after it, so a use can still determine what its members' types leave open.
 data BindingGroup = BindingGroup { bgMembers : List String, bgAwaited : Bool }
+
+goalMarks : ModuleCtx -> GoalMarks
+goalMarks mctx = GoalMarks {
+  gmGoals = goalsMark mctx.mcGraph (),
+  gmObls = wMark mctx.mcCells.implObls,
+  gmCalls = wMark mctx.mcCells.obls,
+}
+
+awaitedTypes : List BindingGroup -> List (String, Scheme) -> List Mono
+awaitedTypes groups schemes =
+  let awaited =
+    omFromNames
+      (flatMap (g => g.bgMembers) (filterList (g => g.bgAwaited) groups))
+      omEmpty
+  filterMap
+    ((name, Forall _ _ _ _ _ t) =>
+      if omHasKey name awaited then Some t else None)
+    schemes
+
+-- The settle sequence at the end of an SCC (DICT-SEMANTICS §6.3 D1, D3), over the
+-- variables its awaited members [types] still leave open: a member that does not
+-- generalize keeps them live, and with the signed members inferred no use in the SCC is
+-- still to fix one.  [marks] are where the SCC's goals begin.
+settleAwaited : DynCtx -> GoalMarks -> List Mono -> Unit
+settleAwaited dyn marks types =
+  let mctx = dyn.dcModule
+  let members = filterList (t => isNonEmptyL (liveVarIdsOf mctx t)) types
+  if isNonEmptyL members then
+    let liveIds = idSetOf (flatMap (liveVarIdsOf mctx) members) Map.empty
+    let addedObls = wWindow mctx.mcCells.implObls marks.gmObls
+    let goals = addedObls ++ callUOblsWindow mctx marks.gmCalls
+    let numObls = addedObls ++ calleeNumObls mctx marks.gmCalls marks.gmGoals
+    let othersIds =
+      omFromNames
+        (map
+          intToString
+          (filterList
+            (i => not (IdMap.has i liveIds))
+            (flatMap monoUnboundIds (flatMap (uOblArgs mctx.mcGraph) goals)
+              ++ numConstrainedIds numObls)))
+        omEmpty
+    let unownedIds =
+      omFromNames (map intToString (groupArgUnboundIds members)) othersIds
+    let guard = NumGuard {
+      ngGoals = goals,
+      ngRigidIds = othersIds,
+      ngOuterBelow = None,
+    }
+    let determine =
+      _ =>
+        improveByUniqueImpl dyn othersIds goals
+        determineByUniqueInstance mctx unownedIds goals
+    determine ()
+    let withheld = finalizeNumBoundary dyn NumBoundary {
+      nbDisposition = NumBoundaryOwnedScc (mctx.mcCells.currentLevel.value + 1),
+      nbMembers = members,
+      nbSurvivingIds = tiedSurvivors mctx.mcGraph members guard othersIds,
+      nbDefaultObls = numObls,
+      nbAmbiguityObls = [],
+      nbGuard = guard,
+    }
+    determine ()
+    rejectWithheldAmbiguity mctx unownedIds withheld goals
 
 -- HM-CORE-SEMANTICS §5: the groups an SCC is inferred in, dependencies first, and the
 -- environment they are inferred in.  A signed member is in scope at its contract, so
