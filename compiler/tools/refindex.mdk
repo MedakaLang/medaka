@@ -1539,13 +1539,9 @@ defsOfDecl ctx expSet mid uri arg40 loc p = go arg40
       let tyDef =
         emitDef ctx uri (DefEntry nsTy n (mkKey mid nsTy n) loc pub True)
       scope ctx (TypeCtors (mkKey mid nsTy n) [con])
-      let conDef =
-        emitDef
-          ctx
-          uri
-          -- the constructor stays in its module (docs/spec/SYNTAX.md § Modules)
-          (DefEntry nsCtor con (mkKey mid nsCtor con) loc False False)
-      [tyDef, conDef]
+      -- the constructor stays in its module (docs/spec/SYNTAX.md § Modules)
+      let site = childSite (childLocsOf uri p)
+      [tyDef, memberDef ctx mid uri loc False nsCtor con site]
     go (DTypeAlias { tyAliasPub = pub, tyAliasName = n }) =
       [emitDef ctx uri (DefEntry nsTy n (mkKey mid nsTy n) loc pub True)]
     go (DEffect pub n _ _ _ _) = [

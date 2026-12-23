@@ -501,7 +501,7 @@ declOwnNameMatches d name = match innerDecl d
   DInterface { name = n, ... } => n == name
   DImpl { ... } => False
   DTypeAlias { tyAliasName = n } => n == name
-  DNewtype { newtypeName = n, newtypeCtor = c } => n == name || c == name
+  DNewtype { newtypeName = n } => n == name
   DUse _ _ _ => False
   DProp _ n _ _ => n == name
   DTest _ n _ => n == name
@@ -516,6 +516,7 @@ declOwnNameMatches d name = match innerDecl d
 declChildNames : Decl -> List String
 declChildNames d = match innerDecl d
   DData { dataCtors = vs } => dataChildNames vs
+  DNewtype { newtypeCtor = c } => [c]
   DInterface { methods = ms, ... } => map ifaceMethodName ms
   DImpl { methods = ms, ... } => map implMethodName ms
   DLetGroup _ binds => map letBindName binds
