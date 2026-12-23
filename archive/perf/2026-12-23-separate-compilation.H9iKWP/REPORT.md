@@ -118,7 +118,10 @@ processes once.
 
 ## Limits and follow-up
 
-- **The 5% on `check`.** A profile by symbol shows the unit-built compiler running
+- **The 5% on `check`.** Attributed and mostly recovered since: see
+  [the follow-up report](../2026-12-23-unit-built-compiler-speed.3Qsc9x/REPORT.md), which
+  also corrects the pair of figures above (they were taken over a root holding stored
+  interface files). What this report knew: a profile by symbol shows the unit-built compiler running
   `map.keyGt` (0.5 G) and `Thenable List`'s `andThen` (0.45 G) as functions of their own
   where the whole build has neither, and the parser's worker/wrapper split missing
   (about 0.3 G). The cause is not established. Before the branch was rebased onto

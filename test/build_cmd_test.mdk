@@ -19,7 +19,7 @@ import test.{
 }
 import fs.{makeDirAll}
 import env
-import string.{endsWith, join, replaceAll, trimRight}
+import string.{endsWith, join, replaceAll, split, trimRight}
 
 fixtures : Unit -> <IO> String
 fixtures () = underRoot "test/build_cmd_fixtures"
@@ -486,6 +486,98 @@ test "unit build: a method occurrence that runs code still runs it" = withScratc
       Err e => fail e
       Ok (whole, units) =>
         sameRun [] 1 ["runtime error [E-PANIC]: zed ran"] whole units)
+
+wrapLib : String
+wrapLib =
+  """
+public export data P a = P (List Int -> Option (a, List Int))
+
+export
+run : P a -> List Int -> Option (a, List Int)
+run (P f) input = f input
+
+export
+satisfy : (Int -> Bool) -> P Int
+satisfy ok = P (input => match input
+  x :: rest if ok x => Some (x, rest)
+  _ => None)
+
+export
+orElse : P a -> P a -> P a
+orElse p q = P (input => match run p input
+  Some found => Some found
+  None => run q input)
+"""
+
+-- `firstFit` runs the parser `orElse` builds where it builds it, so the call
+-- is one of `orElse`'s worker.
+wrapUse : String
+wrapUse =
+  """
+import parse.{P, run, satisfy, orElse}
+
+small : P Int
+small = satisfy (x => x < 10)
+
+export
+firstFit : List Int -> Option (Int, List Int)
+firstFit input = run (orElse small (satisfy (x => x > 100))) input
+"""
+
+wrapMain : String
+wrapMain =
+  """
+import use.{firstFit}
+
+main : <IO> Unit
+main =
+  println (debug (firstFit [3, 4]))
+  println (debug (firstFit [120, 5]))
+  println (debug (firstFit [11]))
+"""
+
+-- What a worker's symbol starts with: `core_opt_wrapper.workerPrefix` in hex,
+-- as the emitter spells a name.
+workerSymbol : String
+workerSymbol = "@mdk.user.24776f726b657224"
+
+-- The units of [store] whose IR has a line matching [pattern].
+unitsMatching : String -> String -> <Exec> Result String (List String)
+unitsMatching store pattern =
+  match boundedVerb "grep" ["-r", "-l", "--include=*.ll", "-e", pattern, store]
+    Err e => Err e
+    Ok (0, out, _) => Ok (filter (/= "") (split "\n" out))
+    Ok (1, _, _) => Ok []
+    Ok (code, _, err) => Err "grep exited \{intToString code}: \{err}"
+
+-- Some unit calls a worker it does not define: another unit's.
+callsForeignWorker : String -> <Exec> Expectation
+callsForeignWorker store = match (
+  unitsMatching store "^define.*\{workerSymbol}",
+  unitsMatching store "call.*\{workerSymbol}",
+)
+  (Ok defining, Ok calling) => expectAll [
+    labelFail "units that define a worker" (expectAtLeast 1 (length defining)),
+    labelFail
+      "units that call a worker and define none"
+      (expectAtLeast 1 (count (unit => not (elem unit defining)) calling)),
+  ]
+  (Err e, _) => fail e
+  (_, Err e) => fail e
+
+test "unit build: a unit calls the worker of a wrapped function another unit defines" = withScratchDir
+  (work => match writeTree work [
+    ("parse.mdk", wrapLib),
+    ("use.mdk", wrapUse),
+    ("main.mdk", wrapMain),
+  ]
+    Err e => fail e
+    Ok () => match bothBuilds work "\{work}/main.mdk"
+      Err e => fail e
+      Ok (whole, units) => expectAll [
+        sameRun [] 0 [] whole units,
+        callsForeignWorker "\{work}/store",
+      ])
 
 genericTrap : String ->
   String ->

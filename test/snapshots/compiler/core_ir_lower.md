@@ -1,5 +1,5 @@
 # META
-source_lines=4301
+source_lines=4306
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -1961,12 +1961,17 @@ nativeOnly : PassCtx -> (CProgram -> CProgram) -> CProgram -> CProgram
 nativeOnly c f p = if wrapsFunctions c then typedOnly c.pcLowering f p else p
 
 -- The lowering splits wrapped functions and inlines through them: a whole
--- program for the native backend.  A package is left as written: the VM follows
--- a tail call of an export or of a callback by the shape of the body it is in
--- (`llvm_vm_bridge.tailsToExport`, `callbackBody`), which a call inlined through
--- a wrapper no longer has, and a worker has no package row.
+-- program for the native backend, or a unit of one, whose workers have rows
+-- like its other functions and whose wrappers are among the bodies it exposes.
+-- A package is left as written: the VM follows a tail call of an export or of a
+-- callback by the shape of the body it is in (`llvm_vm_bridge.tailsToExport`,
+-- `callbackBody`), which a call inlined through a wrapper no longer has, and a
+-- worker has no package row.
 wrapsFunctions : PassCtx -> Bool
-wrapsFunctions c = c.pcWholeProgram && not c.pcInterpreted && not c.pcJitted
+wrapsFunctions c =
+  (c.pcWholeProgram || isSome c.pcLinked.linkedUnit)
+    && not c.pcInterpreted
+    && not c.pcJitted
 
 -- The calls the inliner takes for the backend the program is lowered for.
 inlineReach : PassCtx -> InlineReach
@@ -4841,7 +4846,7 @@ nodeTag _ = "?"
 (DTypeSig false "nativeOnly" (TyFun (TyCon "PassCtx") (TyFun (TyFun (TyCon "CProgram") (TyCon "CProgram")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
 (DFunDef false "nativeOnly" ((PVar "c") (PVar "f") (PVar "p")) (EIf (EApp (EVar "wrapsFunctions") (EVar "c")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EVar "f")) (EVar "p")) (EVar "p")))
 (DTypeSig false "wrapsFunctions" (TyFun (TyCon "PassCtx") (TyCon "Bool")))
-(DFunDef false "wrapsFunctions" ((PVar "c")) (EBinOp "&&" (EBinOp "&&" (EFieldAccess (EVar "c") "pcWholeProgram") (EApp (EVar "not") (EFieldAccess (EVar "c") "pcInterpreted"))) (EApp (EVar "not") (EFieldAccess (EVar "c") "pcJitted"))))
+(DFunDef false "wrapsFunctions" ((PVar "c")) (EBinOp "&&" (EBinOp "&&" (EBinOp "||" (EFieldAccess (EVar "c") "pcWholeProgram") (EApp (EVar "isSome") (EFieldAccess (EFieldAccess (EVar "c") "pcLinked") "linkedUnit"))) (EApp (EVar "not") (EFieldAccess (EVar "c") "pcInterpreted"))) (EApp (EVar "not") (EFieldAccess (EVar "c") "pcJitted"))))
 (DTypeSig false "inlineReach" (TyFun (TyCon "PassCtx") (TyCon "InlineReach")))
 (DFunDef false "inlineReach" ((PVar "c")) (EIf (EFieldAccess (EVar "c") "pcInterpreted") (EVar "EverySmallCall") (EIf (EApp (EVar "wrapsFunctions") (EVar "c")) (EVar "ThroughWrappers") (EVar "PayingCalls"))))
 (DTypeSig true "emitPassNames" (TyApp (TyCon "List") (TyCon "String")))
@@ -6127,7 +6132,7 @@ nodeTag _ = "?"
 (DTypeSig false "nativeOnly" (TyFun (TyCon "PassCtx") (TyFun (TyFun (TyCon "CProgram") (TyCon "CProgram")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
 (DFunDef false "nativeOnly" ((PVar "c") (PVar "f") (PVar "p")) (EIf (EApp (EVar "wrapsFunctions") (EVar "c")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EVar "f")) (EVar "p")) (EVar "p")))
 (DTypeSig false "wrapsFunctions" (TyFun (TyCon "PassCtx") (TyCon "Bool")))
-(DFunDef false "wrapsFunctions" ((PVar "c")) (EBinOp "&&" (EBinOp "&&" (EFieldAccess (EVar "c") "pcWholeProgram") (EApp (EVar "not") (EFieldAccess (EVar "c") "pcInterpreted"))) (EApp (EVar "not") (EFieldAccess (EVar "c") "pcJitted"))))
+(DFunDef false "wrapsFunctions" ((PVar "c")) (EBinOp "&&" (EBinOp "&&" (EBinOp "||" (EFieldAccess (EVar "c") "pcWholeProgram") (EApp (EVar "isSome") (EFieldAccess (EFieldAccess (EVar "c") "pcLinked") "linkedUnit"))) (EApp (EVar "not") (EFieldAccess (EVar "c") "pcInterpreted"))) (EApp (EVar "not") (EFieldAccess (EVar "c") "pcJitted"))))
 (DTypeSig false "inlineReach" (TyFun (TyCon "PassCtx") (TyCon "InlineReach")))
 (DFunDef false "inlineReach" ((PVar "c")) (EIf (EFieldAccess (EVar "c") "pcInterpreted") (EVar "EverySmallCall") (EIf (EApp (EVar "wrapsFunctions") (EVar "c")) (EVar "ThroughWrappers") (EVar "PayingCalls"))))
 (DTypeSig true "emitPassNames" (TyApp (TyCon "List") (TyCon "String")))

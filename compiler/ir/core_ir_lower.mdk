@@ -1957,12 +1957,17 @@ nativeOnly : PassCtx -> (CProgram -> CProgram) -> CProgram -> CProgram
 nativeOnly c f p = if wrapsFunctions c then typedOnly c.pcLowering f p else p
 
 -- The lowering splits wrapped functions and inlines through them: a whole
--- program for the native backend.  A package is left as written: the VM follows
--- a tail call of an export or of a callback by the shape of the body it is in
--- (`llvm_vm_bridge.tailsToExport`, `callbackBody`), which a call inlined through
--- a wrapper no longer has, and a worker has no package row.
+-- program for the native backend, or a unit of one, whose workers have rows
+-- like its other functions and whose wrappers are among the bodies it exposes.
+-- A package is left as written: the VM follows a tail call of an export or of a
+-- callback by the shape of the body it is in (`llvm_vm_bridge.tailsToExport`,
+-- `callbackBody`), which a call inlined through a wrapper no longer has, and a
+-- worker has no package row.
 wrapsFunctions : PassCtx -> Bool
-wrapsFunctions c = c.pcWholeProgram && not c.pcInterpreted && not c.pcJitted
+wrapsFunctions c =
+  (c.pcWholeProgram || isSome c.pcLinked.linkedUnit)
+    && not c.pcInterpreted
+    && not c.pcJitted
 
 -- The calls the inliner takes for the backend the program is lowered for.
 inlineReach : PassCtx -> InlineReach
