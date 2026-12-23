@@ -1,5 +1,5 @@
 # META
-source_lines=3493
+source_lines=3514
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify: fresh variables and levels (including level lowering, `lowerToCurrent`,
@@ -392,8 +392,12 @@ substituteIndexLinked mctx cell term =
 
 flexibleIndex : ModuleCtx -> Ref Authvar -> Authority -> Bool
 flexibleIndex mctx cell other =
-  not (IdMap.has (authvarId cell) mctx.mcCells.rigidAuthvarsRef.value)
+  flexibleAuthvar mctx cell
     && not (anyList (c => authvarId c == authvarId cell) (authVars other))
+
+flexibleAuthvar : ModuleCtx -> Ref Authvar -> Bool
+flexibleAuthvar mctx cell =
+  not (IdMap.has (authvarId cell) mctx.mcCells.rigidAuthvarsRef.value)
 
 -- Ordinary row equality can solve flexible cells, never declaration universals.
 -- Binding-owned summaries instead record both directions for scoped solving.
@@ -801,9 +805,7 @@ sharedAtomRest mctx bound x = do
     AVar cell if flexibleIndex mctx cell limit => Some cell
     _ => None
   let held = match open
-    Some cell =>
-      authJoinAll
-        (EffectSolver.authorityLowers mctx.mcCells.effectSummaries cell)
+    Some cell => reachedAuthority mctx cell
     None => atomAuth x
   let (shared, lacking) =
     partition (element => authSub element held) (authElements limit)
@@ -818,6 +820,25 @@ sharedAtomRest mctx bound x = do
       Some cell => substituteIndex mctx cell solution
       None => ()
     Some (atomHolding label lacking)
+
+-- What the lower bounds recorded of [cell] come to: the bounds of a flexible variable
+-- among them stand for it, since two uses of one index bound each other
+-- (`Step e -> Step e -> Step e`).
+reachedAuthority : ModuleCtx -> Ref Authvar -> Authority
+reachedAuthority mctx start = authJoinAll (go IdMap.empty [AVar start])
+  where
+    go _ [] = []
+    go seen (bound :: rest) = match bound
+      AVar cell if flexibleAuthvar mctx cell =>
+        if IdMap.has (authvarId cell) seen then
+          go seen rest
+        else
+          let lowers =
+            EffectSolver.authorityLowers mctx.mcCells.effectSummaries cell
+          go
+            (IdMap.insert (authvarId cell) () seen)
+            (flatMap authElements lowers ++ rest)
+      _ => bound :: go seen rest
 
 atomHolding : EffLabel -> List Authority -> Option Atom
 atomHolding _ [] = None
@@ -3571,7 +3592,9 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig false "substituteIndexLinked" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyCon "Authority") (TyCon "Unit")))))
 (DFunDef false "substituteIndexLinked" ((PVar "mctx") (PVar "cell") (PVar "term")) (EBlock (DoExpr (EApp (EApp (EVar "lowerAuthLevels") (EApp (EVar "authvarLevel") (EVar "cell"))) (EVar "term"))) (DoExpr (EIf (EApp (EVar "authHasVars") (EVar "term")) (ELit LUnit) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "indexSubstitutedRef")) (EApp (EApp (EApp (EVar "IdMap.insert") (EApp (EVar "authvarId") (EVar "cell"))) (ELit LUnit)) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "indexSubstitutedRef") "value"))))) (DoExpr (EApp (EApp (EVar "linkAuthvar") (EVar "cell")) (EVar "term")))))
 (DTypeSig false "flexibleIndex" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyCon "Authority") (TyCon "Bool")))))
-(DFunDef false "flexibleIndex" ((PVar "mctx") (PVar "cell") (PVar "other")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "IdMap.has") (EApp (EVar "authvarId") (EVar "cell"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidAuthvarsRef") "value"))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EBinOp "==" (EApp (EVar "authvarId") (EVar "c")) (EApp (EVar "authvarId") (EVar "cell"))))) (EApp (EVar "authVars") (EVar "other"))))))
+(DFunDef false "flexibleIndex" ((PVar "mctx") (PVar "cell") (PVar "other")) (EBinOp "&&" (EApp (EApp (EVar "flexibleAuthvar") (EVar "mctx")) (EVar "cell")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EBinOp "==" (EApp (EVar "authvarId") (EVar "c")) (EApp (EVar "authvarId") (EVar "cell"))))) (EApp (EVar "authVars") (EVar "other"))))))
+(DTypeSig false "flexibleAuthvar" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool"))))
+(DFunDef false "flexibleAuthvar" ((PVar "mctx") (PVar "cell")) (EApp (EVar "not") (EApp (EApp (EVar "IdMap.has") (EApp (EVar "authvarId") (EVar "cell"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidAuthvarsRef") "value"))))
 (DTypeSig false "unifyRow" (TyFun (TyCon "DynCtx") (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Unit")))))
 (DFunDef false "unifyRow" ((PVar "dyn") (PVar "r1") (PVar "r2")) (EApp (EApp (EApp (EVar "unifyRowN") (EVar "dyn")) (EApp (EVar "effrowNorm") (EVar "r1"))) (EApp (EVar "effrowNorm") (EVar "r2"))))
 (DTypeSig false "unifyRowN" (TyFun (TyCon "DynCtx") (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Unit")))))
@@ -3613,7 +3636,9 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig false "sharedAtomRests" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Atom")))))))
 (DFunDef false "sharedAtomRests" ((PVar "mctx") (PVar "open") (PVar "bound")) (EIf (EApp (EVar "EffectSolver.hasSummaryScope") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EApp (EApp (EVar "filterMap") (EApp (EApp (EVar "sharedAtomRest") (EVar "mctx")) (EVar "bound"))) (EVar "open")) (EListLit)))
 (DTypeSig false "sharedAtomRest" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "Atom") (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Atom")))))))
-(DFunDef false "sharedAtomRest" ((PVar "mctx") (PVar "bound") (PVar "x")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "findAtom") (EApp (EVar "atomKey") (EVar "x"))) (EVar "bound"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PCon "Atom" (PVar "label") (PVar "authority")) () (ELet false (PVar "limit") (EApp (EVar "authNorm") (EVar "authority")) (ELet false (PVar "open") (EMatch (EApp (EVar "authNorm") (EApp (EVar "atomAuth") (EVar "x"))) (arm (PCon "AVar" (PVar "cell")) ((GBool (EApp (EApp (EApp (EVar "flexibleIndex") (EVar "mctx")) (EVar "cell")) (EVar "limit")))) (EApp (EVar "Some") (EVar "cell"))) (arm PWild () (EVar "None"))) (ELet false (PVar "held") (EMatch (EVar "open") (arm (PCon "Some" (PVar "cell")) () (EApp (EVar "authJoinAll") (EApp (EApp (EVar "EffectSolver.authorityLowers") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EVar "cell")))) (arm (PCon "None") () (EApp (EVar "atomAuth") (EVar "x")))) (ELet false (PTuple (PVar "shared") (PVar "lacking")) (EApp (EApp (EVar "partition") (ELam ((PVar "element")) (EApp (EApp (EVar "authSub") (EVar "element")) (EVar "held")))) (EApp (EVar "authElements") (EVar "limit"))) (ELet false (PVar "solution") (EApp (EVar "authJoinAll") (EVar "shared")) (ELet false (PVar "solved") (EMatch (EVar "open") (arm (PCon "Some" PWild) () (EApp (EApp (EVar "authSub") (EVar "held")) (EVar "solution"))) (arm (PCon "None") () (EVar "True"))) (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "shared")) (EApp (EVar "not") (EVar "solved"))) (EVar "None") (EBlock (DoExpr (EMatch (EVar "open") (arm (PCon "Some" (PVar "cell")) () (EApp (EApp (EApp (EVar "substituteIndex") (EVar "mctx")) (EVar "cell")) (EVar "solution"))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EVar "atomHolding") (EVar "label")) (EVar "lacking")))))))))))))))))
+(DFunDef false "sharedAtomRest" ((PVar "mctx") (PVar "bound") (PVar "x")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "findAtom") (EApp (EVar "atomKey") (EVar "x"))) (EVar "bound"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PCon "Atom" (PVar "label") (PVar "authority")) () (ELet false (PVar "limit") (EApp (EVar "authNorm") (EVar "authority")) (ELet false (PVar "open") (EMatch (EApp (EVar "authNorm") (EApp (EVar "atomAuth") (EVar "x"))) (arm (PCon "AVar" (PVar "cell")) ((GBool (EApp (EApp (EApp (EVar "flexibleIndex") (EVar "mctx")) (EVar "cell")) (EVar "limit")))) (EApp (EVar "Some") (EVar "cell"))) (arm PWild () (EVar "None"))) (ELet false (PVar "held") (EMatch (EVar "open") (arm (PCon "Some" (PVar "cell")) () (EApp (EApp (EVar "reachedAuthority") (EVar "mctx")) (EVar "cell"))) (arm (PCon "None") () (EApp (EVar "atomAuth") (EVar "x")))) (ELet false (PTuple (PVar "shared") (PVar "lacking")) (EApp (EApp (EVar "partition") (ELam ((PVar "element")) (EApp (EApp (EVar "authSub") (EVar "element")) (EVar "held")))) (EApp (EVar "authElements") (EVar "limit"))) (ELet false (PVar "solution") (EApp (EVar "authJoinAll") (EVar "shared")) (ELet false (PVar "solved") (EMatch (EVar "open") (arm (PCon "Some" PWild) () (EApp (EApp (EVar "authSub") (EVar "held")) (EVar "solution"))) (arm (PCon "None") () (EVar "True"))) (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "shared")) (EApp (EVar "not") (EVar "solved"))) (EVar "None") (EBlock (DoExpr (EMatch (EVar "open") (arm (PCon "Some" (PVar "cell")) () (EApp (EApp (EApp (EVar "substituteIndex") (EVar "mctx")) (EVar "cell")) (EVar "solution"))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EVar "atomHolding") (EVar "label")) (EVar "lacking")))))))))))))))))
+(DTypeSig false "reachedAuthority" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Authority"))))
+(DFunDef false "reachedAuthority" ((PVar "mctx") (PVar "start")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PVar "bound") (PVar "rest"))) (EMatch (EVar "bound") (arm (PCon "AVar" (PVar "cell")) ((GBool (EApp (EApp (EVar "flexibleAuthvar") (EVar "mctx")) (EVar "cell")))) (EIf (EApp (EApp (EVar "IdMap.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "seen")) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")) (EBlock (DoLet false false (PVar "lowers") (EApp (EApp (EVar "EffectSolver.authorityLowers") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EVar "cell"))) (DoExpr (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "IdMap.insert") (EApp (EVar "authvarId") (EVar "cell"))) (ELit LUnit)) (EVar "seen"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "authElements")) (EVar "lowers")) (EVar "rest"))))))) (arm PWild () (EBinOp "::" (EVar "bound") (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")))))))) (EApp (EVar "authJoinAll") (EApp (EApp (EVar "go") (EVar "IdMap.empty")) (EListLit (EApp (EVar "AVar") (EVar "start")))))))
 (DTypeSig false "atomHolding" (TyFun (TyCon "EffLabel") (TyFun (TyApp (TyCon "List") (TyCon "Authority")) (TyApp (TyCon "Option") (TyCon "Atom")))))
 (DFunDef false "atomHolding" (PWild (PList)) (EVar "None"))
 (DFunDef false "atomHolding" ((PVar "label") (PVar "elements")) (EApp (EVar "Some") (EApp (EApp (EVar "Atom") (EVar "label")) (EApp (EVar "authJoinAll") (EVar "elements")))))
@@ -4198,7 +4223,9 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig false "substituteIndexLinked" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyCon "Authority") (TyCon "Unit")))))
 (DFunDef false "substituteIndexLinked" ((PVar "mctx") (PVar "cell") (PVar "term")) (EBlock (DoExpr (EApp (EApp (EVar "lowerAuthLevels") (EApp (EVar "authvarLevel") (EVar "cell"))) (EVar "term"))) (DoExpr (EIf (EApp (EVar "authHasVars") (EVar "term")) (ELit LUnit) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "indexSubstitutedRef")) (EApp (EApp (EApp (EVar "IdMap.insert") (EApp (EVar "authvarId") (EVar "cell"))) (ELit LUnit)) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "indexSubstitutedRef") "value"))))) (DoExpr (EApp (EApp (EVar "linkAuthvar") (EVar "cell")) (EVar "term")))))
 (DTypeSig false "flexibleIndex" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyCon "Authority") (TyCon "Bool")))))
-(DFunDef false "flexibleIndex" ((PVar "mctx") (PVar "cell") (PVar "other")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "IdMap.has") (EApp (EVar "authvarId") (EVar "cell"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidAuthvarsRef") "value"))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EBinOp "==" (EApp (EVar "authvarId") (EVar "c")) (EApp (EVar "authvarId") (EVar "cell"))))) (EApp (EVar "authVars") (EVar "other"))))))
+(DFunDef false "flexibleIndex" ((PVar "mctx") (PVar "cell") (PVar "other")) (EBinOp "&&" (EApp (EApp (EVar "flexibleAuthvar") (EVar "mctx")) (EVar "cell")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EBinOp "==" (EApp (EVar "authvarId") (EVar "c")) (EApp (EVar "authvarId") (EVar "cell"))))) (EApp (EVar "authVars") (EVar "other"))))))
+(DTypeSig false "flexibleAuthvar" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool"))))
+(DFunDef false "flexibleAuthvar" ((PVar "mctx") (PVar "cell")) (EApp (EVar "not") (EApp (EApp (EVar "IdMap.has") (EApp (EVar "authvarId") (EVar "cell"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidAuthvarsRef") "value"))))
 (DTypeSig false "unifyRow" (TyFun (TyCon "DynCtx") (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Unit")))))
 (DFunDef false "unifyRow" ((PVar "dyn") (PVar "r1") (PVar "r2")) (EApp (EApp (EApp (EVar "unifyRowN") (EVar "dyn")) (EApp (EVar "effrowNorm") (EVar "r1"))) (EApp (EVar "effrowNorm") (EVar "r2"))))
 (DTypeSig false "unifyRowN" (TyFun (TyCon "DynCtx") (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Unit")))))
@@ -4240,7 +4267,9 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig false "sharedAtomRests" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Atom")))))))
 (DFunDef false "sharedAtomRests" ((PVar "mctx") (PVar "open") (PVar "bound")) (EIf (EApp (EVar "EffectSolver.hasSummaryScope") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EApp (EApp (EMethodRef "filterMap") (EApp (EApp (EVar "sharedAtomRest") (EVar "mctx")) (EVar "bound"))) (EVar "open")) (EListLit)))
 (DTypeSig false "sharedAtomRest" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "Atom") (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Atom")))))))
-(DFunDef false "sharedAtomRest" ((PVar "mctx") (PVar "bound") (PVar "x")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "findAtom") (EApp (EVar "atomKey") (EVar "x"))) (EVar "bound"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PCon "Atom" (PVar "label") (PVar "authority")) () (ELet false (PVar "limit") (EApp (EVar "authNorm") (EVar "authority")) (ELet false (PVar "open") (EMatch (EApp (EVar "authNorm") (EApp (EVar "atomAuth") (EVar "x"))) (arm (PCon "AVar" (PVar "cell")) ((GBool (EApp (EApp (EApp (EVar "flexibleIndex") (EVar "mctx")) (EVar "cell")) (EVar "limit")))) (EApp (EVar "Some") (EVar "cell"))) (arm PWild () (EVar "None"))) (ELet false (PVar "held") (EMatch (EVar "open") (arm (PCon "Some" (PVar "cell")) () (EApp (EVar "authJoinAll") (EApp (EApp (EVar "EffectSolver.authorityLowers") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EVar "cell")))) (arm (PCon "None") () (EApp (EVar "atomAuth") (EVar "x")))) (ELet false (PTuple (PVar "shared") (PVar "lacking")) (EApp (EApp (EVar "partition") (ELam ((PVar "element")) (EApp (EApp (EVar "authSub") (EVar "element")) (EVar "held")))) (EApp (EVar "authElements") (EVar "limit"))) (ELet false (PVar "solution") (EApp (EVar "authJoinAll") (EVar "shared")) (ELet false (PVar "solved") (EMatch (EVar "open") (arm (PCon "Some" PWild) () (EApp (EApp (EVar "authSub") (EVar "held")) (EVar "solution"))) (arm (PCon "None") () (EVar "True"))) (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "shared")) (EApp (EVar "not") (EVar "solved"))) (EVar "None") (EBlock (DoExpr (EMatch (EVar "open") (arm (PCon "Some" (PVar "cell")) () (EApp (EApp (EApp (EVar "substituteIndex") (EVar "mctx")) (EVar "cell")) (EVar "solution"))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EVar "atomHolding") (EVar "label")) (EVar "lacking")))))))))))))))))
+(DFunDef false "sharedAtomRest" ((PVar "mctx") (PVar "bound") (PVar "x")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "findAtom") (EApp (EVar "atomKey") (EVar "x"))) (EVar "bound"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PCon "Atom" (PVar "label") (PVar "authority")) () (ELet false (PVar "limit") (EApp (EVar "authNorm") (EVar "authority")) (ELet false (PVar "open") (EMatch (EApp (EVar "authNorm") (EApp (EVar "atomAuth") (EVar "x"))) (arm (PCon "AVar" (PVar "cell")) ((GBool (EApp (EApp (EApp (EVar "flexibleIndex") (EVar "mctx")) (EVar "cell")) (EVar "limit")))) (EApp (EVar "Some") (EVar "cell"))) (arm PWild () (EVar "None"))) (ELet false (PVar "held") (EMatch (EVar "open") (arm (PCon "Some" (PVar "cell")) () (EApp (EApp (EVar "reachedAuthority") (EVar "mctx")) (EVar "cell"))) (arm (PCon "None") () (EApp (EVar "atomAuth") (EVar "x")))) (ELet false (PTuple (PVar "shared") (PVar "lacking")) (EApp (EApp (EVar "partition") (ELam ((PVar "element")) (EApp (EApp (EVar "authSub") (EVar "element")) (EVar "held")))) (EApp (EVar "authElements") (EVar "limit"))) (ELet false (PVar "solution") (EApp (EVar "authJoinAll") (EVar "shared")) (ELet false (PVar "solved") (EMatch (EVar "open") (arm (PCon "Some" PWild) () (EApp (EApp (EVar "authSub") (EVar "held")) (EVar "solution"))) (arm (PCon "None") () (EVar "True"))) (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "shared")) (EApp (EVar "not") (EVar "solved"))) (EVar "None") (EBlock (DoExpr (EMatch (EVar "open") (arm (PCon "Some" (PVar "cell")) () (EApp (EApp (EApp (EVar "substituteIndex") (EVar "mctx")) (EVar "cell")) (EVar "solution"))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EVar "atomHolding") (EVar "label")) (EVar "lacking")))))))))))))))))
+(DTypeSig false "reachedAuthority" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Authority"))))
+(DFunDef false "reachedAuthority" ((PVar "mctx") (PVar "start")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PVar "bound") (PVar "rest"))) (EMatch (EVar "bound") (arm (PCon "AVar" (PVar "cell")) ((GBool (EApp (EApp (EVar "flexibleAuthvar") (EVar "mctx")) (EVar "cell")))) (EIf (EApp (EApp (EVar "IdMap.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "seen")) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")) (EBlock (DoLet false false (PVar "lowers") (EApp (EApp (EVar "EffectSolver.authorityLowers") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EVar "cell"))) (DoExpr (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "IdMap.insert") (EApp (EVar "authvarId") (EVar "cell"))) (ELit LUnit)) (EVar "seen"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "authElements")) (EVar "lowers")) (EVar "rest"))))))) (arm PWild () (EBinOp "::" (EVar "bound") (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")))))))) (EApp (EVar "authJoinAll") (EApp (EApp (EVar "go") (EVar "IdMap.empty")) (EListLit (EApp (EVar "AVar") (EVar "start")))))))
 (DTypeSig false "atomHolding" (TyFun (TyCon "EffLabel") (TyFun (TyApp (TyCon "List") (TyCon "Authority")) (TyApp (TyCon "Option") (TyCon "Atom")))))
 (DFunDef false "atomHolding" (PWild (PList)) (EVar "None"))
 (DFunDef false "atomHolding" ((PVar "label") (PVar "elements")) (EApp (EVar "Some") (EApp (EApp (EVar "Atom") (EVar "label")) (EApp (EVar "authJoinAll") (EVar "elements")))))

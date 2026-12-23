@@ -3629,6 +3629,57 @@ test "a joined atom is shared element by element with the row that covers a call
           """),
   ]
 
+test "an index used twice keeps the atom it shares with the written one" =
+  let paired =
+    overSteps
+      """
+      pair : Step e -> Step e -> Step e
+      pair (Step f) (Step g) = Step (_ => f () + g ())
+
+      """
+  expectAll
+    [
+      accepts
+        (paired
+          ++ """
+          ok : (p : String) -> Step <Store p>
+          ok p =
+            let s = make (_ => 1) p
+            pair s s
+          """),
+      accepts
+        (paired
+          ++ """
+          ok : Bool -> Step <Store "cfg/a">
+          ok b =
+            let s = make (_ => 1) "cfg/a"
+            if b then s else s
+          """),
+      -- making the step runs the callback, which loads what the step shares
+      diagnosed
+        (paired
+          ++ """
+          bad : (p : String) -> Step <Store p>
+          bad p =
+            let s = make (_ => load p) p
+            pair s s
+          """),
+      diagnosed
+        (paired
+          ++ """
+          bad : (p : String) -> Step <Store "cfg/a">
+          bad p =
+            let s = make (_ => 1) p
+            pair s s
+          """),
+      diagnosed
+        (paired
+          ++ """
+          bad : (p : String) -> Step <Store p>
+          bad p = pair (make (_ => 1) p) (make (_ => 1) "cfg/a")
+          """),
+    ]
+
 -- A record over an authority, whose field `n` does not mention it.
 roots : String
 roots =
@@ -3809,6 +3860,18 @@ test "an arm that only names the scrutinee keeps its path" = expectAll
             let s = q
             load p
       """,
+  ]
+
+test "a definition is read once however often the ones after it mention it" =
+  let twice n =
+    let previous = "s\{intToString (n - 1)}"
+    "  let s\{intToString n} = if \{previous} == \"\" then \{previous} else \{previous}\n"
+  let lets = S.concat (map twice [1..=60])
+  let chain name bound =
+    "\{name} : (s0 : String) -> \{bound} Int\n\{name} s0 =\n\{lets}  load s60\n"
+  expectAll [
+    accepts (chain "ok" "<Store s0>"),
+    diagnosed (chain "bad" "<Store \"cfg/a\">"),
   ]
 
 test "a lambda in a branch, an arm or a block meets the written arrow" = expectAll

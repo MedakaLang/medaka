@@ -388,8 +388,12 @@ substituteIndexLinked mctx cell term =
 
 flexibleIndex : ModuleCtx -> Ref Authvar -> Authority -> Bool
 flexibleIndex mctx cell other =
-  not (IdMap.has (authvarId cell) mctx.mcCells.rigidAuthvarsRef.value)
+  flexibleAuthvar mctx cell
     && not (anyList (c => authvarId c == authvarId cell) (authVars other))
+
+flexibleAuthvar : ModuleCtx -> Ref Authvar -> Bool
+flexibleAuthvar mctx cell =
+  not (IdMap.has (authvarId cell) mctx.mcCells.rigidAuthvarsRef.value)
 
 -- Ordinary row equality can solve flexible cells, never declaration universals.
 -- Binding-owned summaries instead record both directions for scoped solving.
@@ -797,9 +801,7 @@ sharedAtomRest mctx bound x = do
     AVar cell if flexibleIndex mctx cell limit => Some cell
     _ => None
   let held = match open
-    Some cell =>
-      authJoinAll
-        (EffectSolver.authorityLowers mctx.mcCells.effectSummaries cell)
+    Some cell => reachedAuthority mctx cell
     None => atomAuth x
   let (shared, lacking) =
     partition (element => authSub element held) (authElements limit)
@@ -814,6 +816,25 @@ sharedAtomRest mctx bound x = do
       Some cell => substituteIndex mctx cell solution
       None => ()
     Some (atomHolding label lacking)
+
+-- What the lower bounds recorded of [cell] come to: the bounds of a flexible variable
+-- among them stand for it, since two uses of one index bound each other
+-- (`Step e -> Step e -> Step e`).
+reachedAuthority : ModuleCtx -> Ref Authvar -> Authority
+reachedAuthority mctx start = authJoinAll (go IdMap.empty [AVar start])
+  where
+    go _ [] = []
+    go seen (bound :: rest) = match bound
+      AVar cell if flexibleAuthvar mctx cell =>
+        if IdMap.has (authvarId cell) seen then
+          go seen rest
+        else
+          let lowers =
+            EffectSolver.authorityLowers mctx.mcCells.effectSummaries cell
+          go
+            (IdMap.insert (authvarId cell) () seen)
+            (flatMap authElements lowers ++ rest)
+      _ => bound :: go seen rest
 
 atomHolding : EffLabel -> List Authority -> Option Atom
 atomHolding _ [] = None
