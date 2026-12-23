@@ -189,6 +189,7 @@ attributeEvalAbort requests propDetail testDetail (Some (finished@(EvalWorkerRow
 
 -- [summary] says what aborted; the detail quotes the panic's own line from the
 -- worker's stderr, and without one the first non-empty line (`abortLine`).
+export
 workerAbortDetail : String -> Int -> String -> String
 workerAbortDetail summary code stderr =
   let quoted = abortLine (splitNl stderr)
