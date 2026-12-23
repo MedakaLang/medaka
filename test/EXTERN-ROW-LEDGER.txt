@@ -170,28 +170,28 @@ allocBytes	WIDE	<Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Sig
 netResolve	EXACT	<Net host>	Asks the system resolver for the host's addresses, which reads the resolver's configuration and queries the servers it names. No grant reaches the runtime, so the bound is the checker's alone (#3592); a host holding a NUL is refused.
 netTcpConnect	EXACT	<Net host>	Resolves the host and connects to the first address that accepts. No grant reaches the runtime, so the bound is the checker's alone (#3592); a host holding a NUL is refused.
 netTcpListen	EXACT	<Net host>	Binds and listens on the address; an empty one is every interface. No grant reaches the runtime, so the bound is the checker's alone (#3592); a host holding a NUL is refused.
-netListenPort	PENDING	<Net a>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
-netTcpAccept	PENDING	<Net a>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included. An accepted socket is exercised at the listener's authority, whoever connects.
-netSend	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
-netSendFrom	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
-netRecv	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
-netShutdown	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
-netClose	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included. Closing works on a descriptor of any kind.
-netCloseListener	PENDING	<Net a>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included. Closing works on a descriptor of any kind.
-netSetTimeout	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
-socketFd	PURE	-	Answers the descriptor's number, which only ioPoll accepts.
-listenSocketFd	PURE	-	Answers the descriptor's number, which only ioPoll accepts.
-netSetNonblock	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included. The flag can be set on a descriptor of any kind.
-netSetNonblockListener	PENDING	<Net a>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included. The flag can be set on a descriptor of any kind.
-netTryAccept	PENDING	<Net a>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
+netListenPort	EXACT	<Net a>	Reads the port the listener is bound to. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
+netTcpAccept	EXACT	<Net a>	Waits for a connection on the listener. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one. An accepted socket is exercised at the listener's authority, whoever connects.
+netSend	EXACT	<Net h>	Sends the bytes on the socket. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
+netSendFrom	EXACT	<Net h>	Sends a window of the bytes on the socket. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
+netRecv	EXACT	<Net h>	Receives from the socket. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
+netShutdown	EXACT	<Net h>	Shuts the socket down in the directions asked for. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
+netClose	EXACT	<Net h>	Closes the socket. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
+netCloseListener	EXACT	<Net a>	Closes the listener. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
+netSetTimeout	EXACT	<Net h>	Sets the socket's send and receive timeouts. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
+socketFd	PURE	-	Answers the handle's token, which only ioPoll accepts.
+listenSocketFd	PURE	-	Answers the handle's token, which only ioPoll accepts.
+netSetNonblock	EXACT	<Net h>	Sets or clears the socket's non-blocking flag. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
+netSetNonblockListener	EXACT	<Net a>	Sets or clears the listener's non-blocking flag. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
+netTryAccept	EXACT	<Net a>	netTcpAccept, answering None instead of waiting. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
 netConnectStart	EXACT	<Net host>	Resolves the host and starts a non-blocking connect. No grant reaches the runtime, so the bound is the checker's alone (#3592); a host holding a NUL is refused.
-netConnectCheck	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
-netTryRecv	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
-netTryRecvBytes	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
-netTrySend	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
-netTrySendFrom	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included.
-netSendBytesFrom	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included. The window is checked against the block's length.
-netTrySendBytesFrom	PENDING	<Net h>	#3592 The handle is the descriptor's number and nothing checks it is still open: used after netClose it acts on whatever descriptor has taken the number, another host's socket included. The window is checked against the block's length.
+netConnectCheck	EXACT	<Net h>	Asks whether the socket's connect has finished. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
+netTryRecv	EXACT	<Net h>	netRecv, answering None instead of waiting. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
+netTryRecvBytes	EXACT	<Net h>	netTryRecv, answering a block. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
+netTrySend	EXACT	<Net h>	netSend, answering None instead of waiting. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
+netTrySendFrom	EXACT	<Net h>	netSendFrom, answering None instead of waiting. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
+netSendBytesFrom	EXACT	<Net h>	Sends a window of the block on the socket. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one. The window is checked against the block's length.
+netTrySendBytesFrom	EXACT	<Net h>	netSendBytesFrom, answering None instead of waiting. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one. The window is checked against the block's length.
 fetchText	PENDING	<Net url>	#3592 Only the wasm host implements it, through the embedding host's fetch, which follows a redirect to another origin.
 
 # Signals, readiness and the clock

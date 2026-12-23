@@ -1,5 +1,5 @@
 # META
-source_lines=400
+source_lines=402
 stages=DESUGAR,MARK
 # SOURCE
 {- | TCP connections and name resolution.
@@ -29,7 +29,7 @@ stages=DESUGAR,MARK
 -- Medaka has no RAII / "finally" / catchable panics: a bracket acquires,
 -- runs the body, and closes unconditionally, then returns the body's
 -- result.  Because a `Result`-returning body has no non-local exit (a panic
--- ends the process outright, reclaiming the fd for free), "run the body then
+-- ends the process outright, reclaiming the socket for free), "run the body then
 -- close" is airtight (NET-DESIGN.md §4).  This module is verified by a
 -- compiled loopback fixture rather than doctests, which would run under the
 -- interpreter (NET-DESIGN.md §7).
@@ -325,12 +325,14 @@ shutdownCode ShutdownBoth = 2
 
 {- | Closes a connection.
 
-   Closing twice is not an error. `withConnection` closes for you. -}
+   Every later operation on the connection, a second `close` included, is an
+   error of kind `io_error.Closed`. `withConnection` closes for you. -}
 export
 close : Connection h -> <Net h> Result IoError Unit
 close conn = mapErr fromHostText (netClose conn)
 
--- | Closes a listener.
+-- | Closes a listener. Every later operation on it is an error of kind
+-- `io_error.Closed`.
 export
 closeListener : Listener a -> <Net a> Result IoError Unit
 closeListener lis = mapErr fromHostText (netCloseListener lis)

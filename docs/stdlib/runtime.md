@@ -610,7 +610,7 @@ Shuts down one or both directions of a connection: `0` for reading,
 netClose : Socket h -> <Net h> Result String Unit
 ```
 
-Closes a connection.
+Closes a connection. One that is already closed is an error, `EBADF`.
 
 ### `netCloseListener`
 
@@ -618,7 +618,7 @@ Closes a connection.
 netCloseListener : ListenSocket a -> <Net a> Result String Unit
 ```
 
-Closes a listener.
+Closes a listener. One that is already closed is an error, `EBADF`.
 
 ### `netSetTimeout`
 
@@ -635,8 +635,8 @@ means no timeout.
 socketFd : Socket h -> Int
 ```
 
-The descriptor number of a connection, for `ioPoll`. The number grants
-nothing: every other extern takes the socket itself.
+The number that stands for a connection in `ioPoll`. It is no descriptor
+of the system's, it grants nothing, and no later connection has the same one.
 
 ### `listenSocketFd`
 
@@ -644,7 +644,8 @@ nothing: every other extern takes the socket itself.
 listenSocketFd : ListenSocket a -> Int
 ```
 
-The descriptor number of a listener, for `ioPoll`.
+The number that stands for a listener in `ioPoll`, as `socketFd` answers
+a connection's.
 
 ### `ioPoll`
 
@@ -655,7 +656,7 @@ ioPoll : Array Int -> Array Int -> Int -> <Clock> Result String (Array Int)
 Waits until any of the descriptors is ready, or the timeout in
 milliseconds passes (`-1` waits forever). The interests are parallel to the
 descriptors: bit 1 asks for readable, bit 2 for writable. The result is parallel too: bit 1 readable, bit 2 writable,
-both bits on an error or hangup so a retry surfaces the error. A wait
+both bits on an error, a hangup or a closed socket so a retry surfaces the error. A wait
 reaches no endpoint: it reads and writes nothing on any descriptor it
 watches, so it is a timed wait, charged as the clock.
 

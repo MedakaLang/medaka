@@ -1,0 +1,36 @@
+echo: 2 [72, 73]
+echo back: 1 [74]
+first close: Ok
+peer sees the end: Ok []
+-- the closed socket
+send: EBADF: Bad file descriptor
+sendFrom: EBADF: Bad file descriptor
+trySend: EBADF: Bad file descriptor
+trySendFrom: EBADF: Bad file descriptor
+sendBytesFrom: EBADF: Bad file descriptor
+trySendBytesFrom: EBADF: Bad file descriptor
+recv: EBADF: Bad file descriptor
+tryRecv: EBADF: Bad file descriptor
+tryRecvBytes: EBADF: Bad file descriptor
+shutdown: EBADF: Bad file descriptor
+setTimeout: EBADF: Bad file descriptor
+setNonblock: EBADF: Bad file descriptor
+connectCheck: EBADF: Bad file descriptor
+poll: [3]
+close: EBADF: Bad file descriptor
+-- the connection opened since
+echo: 3 [1, 2, 3]
+echo back: 1 [4]
+listener close: Ok
+-- the closed listener
+listenPort: EBADF: Bad file descriptor
+accept: EBADF: Bad file descriptor
+tryAccept: EBADF: Bad file descriptor
+setNonblock: EBADF: Bad file descriptor
+poll: [3]
+close: EBADF: Bad file descriptor
+-- the listener opened since
+echo: 1 [9]
+-- numbers that stand for no socket
+[3]
+[3]

@@ -174,7 +174,8 @@ close : Connection h -> Async <Net h | e> (Result IoError Unit)
 close conn
 ```
 
-Closes a connection.
+Closes a connection. A task parked on it wakes with an error of kind
+`io_error.Closed`, which any later operation on it gives too.
 
 ## `closeListener`
 

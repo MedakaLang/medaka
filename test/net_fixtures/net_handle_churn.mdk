@@ -1,0 +1,63 @@
+-- Closed sockets leave nothing behind, so a server that opens and closes them
+-- for ever does not grow. An entry left behind for each socket below would add
+-- well over the allowance to the resident size, which is read where the system
+-- has /proc.
+import string.{words}
+
+orDie : String -> Result String a -> a
+orDie _ (Ok x) = x
+orDie what (Err e) = panic "\{what}: \{e}"
+
+listeners : Int -> <Net> Unit
+listeners 0 = ()
+listeners n =
+  let lis = orDie "listen" (netTcpListen "127.0.0.1" 0)
+  let _ = orDie "close" (netCloseListener lis)
+  listeners (n - 1)
+
+connections : ListenSocket * -> Int -> Int -> <Net> Unit
+connections _ _ 0 = ()
+connections lis port n =
+  let client = orDie "connect" (netTcpConnect "127.0.0.1" port)
+  let server = orDie "accept" (netTcpAccept lis)
+  let _ = orDie "send" (netSend client [|7|])
+  let _ = orDie "recv" (netRecv server 8)
+  let _ = orDie "close" (netClose client)
+  let _ = orDie "close" (netClose server)
+  connections lis port (n - 1)
+
+-- Many sockets open at once make the table grow, and closing them shrinks it.
+held : Int -> <Net> List (ListenSocket *)
+held 0 = []
+held n = orDie "listen" (netTcpListen "127.0.0.1" 0) :: held (n - 1)
+
+closeAll : List (ListenSocket *) -> <Net> Unit
+closeAll [] = ()
+closeAll (lis :: rest) =
+  let _ = orDie "listenPort" (netListenPort lis)
+  let _ = orDie "close" (netCloseListener lis)
+  closeAll rest
+
+residentPages : Unit -> <FileRead "/proc/self/statm"> Option Int
+residentPages () = match readFile "/proc/self/statm"
+  Err _ => None
+  Ok text => match words text
+    _ :: resident :: _ => stringToInt resident
+    _ => None
+
+main : <FileRead "/proc/self/statm", Net, Stdout> Unit
+main =
+  let lis = orDie "listen" (netTcpListen "127.0.0.1" 0)
+  let port = orDie "listenPort" (netListenPort lis)
+  connections lis port 200
+  closeAll (held 200)
+  listeners 5000
+  let before = residentPages ()
+  listeners 60000
+  let after = residentPages ()
+  let grown = match (before, after)
+    (Some b, Some a) => a - b
+    _ => 0
+  putStrLn (if grown <= 256 then "steady" else "grew by \{debug grown} pages")
+  connections lis port 1
+  putStrLn "done"

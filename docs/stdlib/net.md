@@ -249,7 +249,8 @@ close conn
 
 Closes a connection.
 
-Closing twice is not an error. `withConnection` closes for you.
+Every later operation on the connection, a second `close` included, is an
+error of kind `io_error.Closed`. `withConnection` closes for you.
 
 ### `closeListener`
 
@@ -258,7 +259,8 @@ closeListener : Listener a -> <Net a> Result IoError Unit
 closeListener lis
 ```
 
-Closes a listener.
+Closes a listener. Every later operation on it is an error of kind
+`io_error.Closed`.
 
 ### `setTimeout`
 
