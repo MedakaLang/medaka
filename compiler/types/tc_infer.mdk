@@ -245,7 +245,7 @@ import types.tc_groups.{
   constraintVarArgMonos,
   constraintVarIfaceMonos,
   exprLoc,
-  genBindingRestricted,
+  genLocalBinding,
   generalizeGroup,
   isNonexpansive,
   letBindGeneralizes,
@@ -806,12 +806,11 @@ blockRecLet env x xloc bid e =
     nbGuard = localNumGuard env.teDyn.dcModule addedObls callN0,
   }  -- PLAN.md #11 / RETPOS soundness
   let sch =
-    genBindingRestricted
+    genLocalBinding
       env.teDyn
-      Map.empty
+      GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
       (residualsOf 0 residuals)
       True
-      pureRow
       t1  -- #866
   let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
   recordLocalBind env.teDyn.dcModule x xloc bid t1 context
@@ -843,18 +842,13 @@ blockLet env (PVar x xloc bid) e =
     nbAmbiguityObls = addedObls,
     nbGuard = localNumGuard env.teDyn.dcModule addedObls callN0,
   }  -- PLAN.md #11 / RETPOS soundness
+  let marks = GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
   let sch =
-    genBindingRestricted
+    genLocalBinding
       env.teDyn
-      Map.empty
+      marks
       (residualsOf 0 residuals)
-      (localIsValue
-        env
-        GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
-        x
-        t
-        [e])
-      pureRow
+      (localIsValue env marks x t [e])
       t  -- #866
   let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
   recordLocalBind env.teDyn.dcModule x (Some xloc) bid t context
@@ -2331,12 +2325,11 @@ inferRecLet outer x xloc bid e1 e2 =
     nbGuard = localNumGuard env.teDyn.dcModule addedObls callN0,
   }  -- PLAN.md #11 / RETPOS soundness
   let sch =
-    genBindingRestricted
+    genLocalBinding
       env.teDyn
-      Map.empty
+      GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
       (residualsOf 0 residuals)
       True
-      pureRow
       t1  -- #866
   let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
   recordLocalBind env.teDyn.dcModule x xloc bid t1 context
@@ -2507,18 +2500,13 @@ inferLetBody : TcEnv ->
   Option ScopeId ->
   Mono
 inferLetBody env bodyLoc (PVar x xloc bid) t1 residuals e1 e2 oblN0 callN0 dictN0 lscope =
+  let marks = GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
   let sch =
-    genBindingRestricted
+    genLocalBinding
       env.teDyn
-      Map.empty
+      marks
       (residualsOf 0 residuals)
-      (localIsValue
-        env
-        GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
-        x
-        t1
-        [e1])
-      pureRow
+      (localIsValue env marks x t1 [e1])
       t1  -- #866
   let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
   recordLocalBind env.teDyn.dcModule x (Some xloc) bid t1 context
