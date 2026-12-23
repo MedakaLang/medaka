@@ -133,21 +133,21 @@ ensureDirs (d :: rest) =
   bestEffort "the directory may exist" (makeDir d)
   ensureDirs rest
 
--- Set by the first write that fails: a store that cannot be written costs the next
--- build its time and nothing else, so it is said once and not tried again.
-storeUnwritable : Ref Bool
-storeUnwritable = Ref False
-
--- [files] is a thunk so that nothing is encoded for a store already given up on.
-storeWrite : (Unit -> List (String, String)) -> <IO> Unit
-storeWrite files =
-  if !storeUnwritable then
-    ()
+-- Write [files] when [writable], and answer whether the store can still be
+-- written.  A store that cannot be written costs the next build its time and
+-- nothing else, so the first failure is said and the caller stops trying;
+-- [files] is a thunk so that nothing is encoded after that.
+storeWrite : Bool -> (Unit -> List (String, String)) -> <IO> Bool
+storeWrite writable files =
+  if not writable then
+    False
   else match writeAllAtomically (files ())
-    Ok _ => stageBump "modstore.write"
+    Ok _ =>
+      stageBump "modstore.write"
+      True
     Err e =>
-      storeUnwritable := True
       ePutStrLn "module store: \{e}"
+      False
 
 -- ── parsed declarations ──────────────────────────────────────────────────────
 
@@ -230,13 +230,14 @@ writeStorePrelude inputs elab = match currentPreludeInterface ()
         mergeSections (flatMap (s => map (j => (j, snd s)) (fst s)) sections),
     }
     ensureDirs [dirOf inputs.pnStdlibDir, inputs.pnStdlibDir]
-    storeWrite (_ => [
+    let _ = storeWrite True (_ => [
       (
         joinPath inputs.pnStdlibDir "core.mdke",
         encodeElabFile (elabKeyOf key) elab,
       ),
       (joinPath inputs.pnStdlibDir "core.mdki", encodeInterface file),
     ])
+    ()
 
 -- ── modules ──────────────────────────────────────────────────────────────────
 
@@ -296,36 +297,43 @@ persistStore pending =
     joinPath store.stDir "decls",
   ]
   let join = driveJoin ()
-  let _ =
-    map
-      (row => persistModule join recorded pending.spSeeded row)
+  let writable =
+    fold
+      (ok row => persistModule join recorded pending.spSeeded ok row)
+      True
       pending.spModules
-  let _ = map (persistParse store) pending.spParsed
+  let _ = fold (persistParse store) writable pending.spParsed
   ()
 
+-- Both writers take whether the store is still writable and answer it.
 persistModule : List Atom ->
   OrdMap ModuleInterface ->
   OrdMap String ->
+  Bool ->
   (LoadedModule, FileKey, String) ->
-  <IO> Unit
-persistModule join recorded seeded (m, key, base) =
+  <IO> Bool
+persistModule join recorded seeded writable (m, key, base) =
   match omLookup m.lmId recorded
-    None => stageBump "modstore.unrecorded"
+    None =>
+      stageBump "modstore.unrecorded"
+      writable
     Some mi if omLookup m.lmId seeded == Some (moduleInterfaceIdentity mi)
-      || isNone mi.miTrees => ()
+      || isNone mi.miTrees => writable
     Some mi =>
       ensureDirs [dirOf base]
-      storeWrite (_ =>
+      storeWrite writable (_ =>
         let sections = [ModuleSection { msJoins = [join], msInterface = mi }]
         let high = highWaterOfSections sections
         let facts = encodeModuleFileCarrying factsFileCodec key high [] sections
         let trees = encodeModuleFileWith (treeFileCodec facts) key high sections
         [("\{base}i", facts), ("\{base}e", trees)])
 
-persistParse : ModuleStore -> ParsedMiss -> <IO> Unit
-persistParse store (ParsedMiss file digest decls) = storeWrite (_ => [
-  (
-    file,
-    encodeModuleDecls (moduleDeclsKey "" digest store.stCompiler) decls,
-  ),
-])
+persistParse : ModuleStore -> Bool -> ParsedMiss -> <IO> Bool
+persistParse store writable (ParsedMiss file digest decls) = storeWrite
+  writable
+  (_ => [
+    (
+      file,
+      encodeModuleDecls (moduleDeclsKey "" digest store.stCompiler) decls,
+    ),
+  ])
