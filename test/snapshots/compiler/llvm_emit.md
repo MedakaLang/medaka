@@ -1,5 +1,5 @@
 # META
-source_lines=14765
+source_lines=14772
 stages=DESUGAR,MARK
 # SOURCE
 import backend.native_call_plan.{
@@ -2025,8 +2025,15 @@ utf8Bytes cp
 -- (Both callers are `emitGlobal` compile-time constants; nothing copies at run
 -- time.)
 escBytes : List Int -> String
-escBytes [] = ""
-escBytes (b :: rest) = "\\\{hex2 b}\{escBytes rest}"
+escBytes bytes = stringConcat (map (b => arrayGetUnsafe b byteEscapes) bytes)
+
+-- The escape of each byte value, built once.  A constant is then one
+-- concatenation of shared strings; appending each escape to the escaped rest
+-- copies about 3 * n * n / 2 bytes for a constant of n, and a package's
+-- interface text is one constant of some 270,000.  Every caller passes the
+-- bytes of a string, so each index is below 256.
+byteEscapes : Array String
+byteEscapes = arrayMakeWith 256 (b => "\\" ++ hex2 b)
 
 hex2 : Int -> String
 hex2 b = hexDigit (b / 16) ++ hexDigit (b % 16)
@@ -15143,8 +15150,9 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "utf8Bytes" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "utf8Bytes" ((PVar "cp")) (EIf (EBinOp "<" (EVar "cp") (ELit (LInt 128))) (EListLit (EVar "cp")) (EIf (EBinOp "<" (EVar "cp") (ELit (LInt 2048))) (EListLit (EBinOp "+" (ELit (LInt 192)) (EBinOp "/" (EVar "cp") (ELit (LInt 64)))) (EBinOp "+" (ELit (LInt 128)) (EBinOp "%" (EVar "cp") (ELit (LInt 64))))) (EIf (EBinOp "<" (EVar "cp") (ELit (LInt 65536))) (EListLit (EBinOp "+" (ELit (LInt 224)) (EBinOp "/" (EVar "cp") (ELit (LInt 4096)))) (EBinOp "+" (ELit (LInt 128)) (EBinOp "%" (EBinOp "/" (EVar "cp") (ELit (LInt 64))) (ELit (LInt 64)))) (EBinOp "+" (ELit (LInt 128)) (EBinOp "%" (EVar "cp") (ELit (LInt 64))))) (EIf (EVar "otherwise") (EListLit (EBinOp "+" (ELit (LInt 240)) (EBinOp "/" (EVar "cp") (ELit (LInt 262144)))) (EBinOp "+" (ELit (LInt 128)) (EBinOp "%" (EBinOp "/" (EVar "cp") (ELit (LInt 4096))) (ELit (LInt 64)))) (EBinOp "+" (ELit (LInt 128)) (EBinOp "%" (EBinOp "/" (EVar "cp") (ELit (LInt 64))) (ELit (LInt 64)))) (EBinOp "+" (ELit (LInt 128)) (EBinOp "%" (EVar "cp") (ELit (LInt 64))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "escBytes" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "String")))
-(DFunDef false "escBytes" ((PList)) (ELit (LString "")))
-(DFunDef false "escBytes" ((PCons (PVar "b") (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EApp (EVar "hex2") (EVar "b")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "escBytes") (EVar "rest")))) (ELit (LString ""))))
+(DFunDef false "escBytes" ((PVar "bytes")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "b")) (EVar "byteEscapes")))) (EVar "bytes"))))
+(DTypeSig false "byteEscapes" (TyApp (TyCon "Array") (TyCon "String")))
+(DFunDef false "byteEscapes" () (EApp (EApp (EVar "arrayMakeWith") (ELit (LInt 256))) (ELam ((PVar "b")) (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "hex2") (EVar "b"))))))
 (DTypeSig false "hex2" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "hex2" ((PVar "b")) (EBinOp "++" (EApp (EVar "hexDigit") (EBinOp "/" (EVar "b") (ELit (LInt 16)))) (EApp (EVar "hexDigit") (EBinOp "%" (EVar "b") (ELit (LInt 16))))))
 (DTypeSig false "hexDigit" (TyFun (TyCon "Int") (TyCon "String")))
@@ -17592,8 +17600,9 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "utf8Bytes" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "utf8Bytes" ((PVar "cp")) (EIf (EBinOp "<" (EVar "cp") (ELit (LInt 128))) (EListLit (EVar "cp")) (EIf (EBinOp "<" (EVar "cp") (ELit (LInt 2048))) (EListLit (EBinOp "+" (ELit (LInt 192)) (EBinOp "/" (EVar "cp") (ELit (LInt 64)))) (EBinOp "+" (ELit (LInt 128)) (EBinOp "%" (EVar "cp") (ELit (LInt 64))))) (EIf (EBinOp "<" (EVar "cp") (ELit (LInt 65536))) (EListLit (EBinOp "+" (ELit (LInt 224)) (EBinOp "/" (EVar "cp") (ELit (LInt 4096)))) (EBinOp "+" (ELit (LInt 128)) (EBinOp "%" (EBinOp "/" (EVar "cp") (ELit (LInt 64))) (ELit (LInt 64)))) (EBinOp "+" (ELit (LInt 128)) (EBinOp "%" (EVar "cp") (ELit (LInt 64))))) (EIf (EVar "otherwise") (EListLit (EBinOp "+" (ELit (LInt 240)) (EBinOp "/" (EVar "cp") (ELit (LInt 262144)))) (EBinOp "+" (ELit (LInt 128)) (EBinOp "%" (EBinOp "/" (EVar "cp") (ELit (LInt 4096))) (ELit (LInt 64)))) (EBinOp "+" (ELit (LInt 128)) (EBinOp "%" (EBinOp "/" (EVar "cp") (ELit (LInt 64))) (ELit (LInt 64)))) (EBinOp "+" (ELit (LInt 128)) (EBinOp "%" (EVar "cp") (ELit (LInt 64))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "escBytes" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "String")))
-(DFunDef false "escBytes" ((PList)) (ELit (LString "")))
-(DFunDef false "escBytes" ((PCons (PVar "b") (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EApp (EVar "hex2") (EVar "b")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "escBytes") (EVar "rest")))) (ELit (LString ""))))
+(DFunDef false "escBytes" ((PVar "bytes")) (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "b")) (EVar "byteEscapes")))) (EVar "bytes"))))
+(DTypeSig false "byteEscapes" (TyApp (TyCon "Array") (TyCon "String")))
+(DFunDef false "byteEscapes" () (EApp (EApp (EVar "arrayMakeWith") (ELit (LInt 256))) (ELam ((PVar "b")) (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "hex2") (EVar "b"))))))
 (DTypeSig false "hex2" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "hex2" ((PVar "b")) (EBinOp "++" (EApp (EVar "hexDigit") (EBinOp "/" (EVar "b") (ELit (LInt 16)))) (EApp (EVar "hexDigit") (EBinOp "%" (EVar "b") (ELit (LInt 16))))))
 (DTypeSig false "hexDigit" (TyFun (TyCon "Int") (TyCon "String")))

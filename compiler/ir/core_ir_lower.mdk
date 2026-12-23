@@ -1825,34 +1825,23 @@ emitPassesWith specialize =
       -- itself (`PassConfig.jitted`)
       namedPass
         "specialize-static-args"
-        (c p =>
-          if c.pcJitted then
-            p
-          else
-            typedOnly c.pcLowering (specializeStaticArgs c.pcNoInline) p),
+        (c p => unlessJitted c (specializeStaticArgs c.pcNoInline) p),
       -- a second round reads each callee as the first round left it, so a call
       -- of a function whose own calls were inlined is judged by that body, as
       -- GHC's simplifier iterates over unfoldings it has already simplified
       -- A jitted backend runs one round: it makes no static-argument copies for
       -- the second to reduce, and V8 inlines the other calls it would take.
       namedPass "reinline-small-calls" (c p =>
-        if c.pcJitted then
-          p
-        else
-          typedOnly
-            c.pcLowering
-            (inlineCallsFor
-              (if c.pcInterpreted then EverySmallCall else PayingCalls)
-              c.pcNoInline
-              c.pcFacts.pfBinders)
-            p),
+        unlessJitted
+          c
+          (inlineCallsFor
+            (if c.pcInterpreted then EverySmallCall else PayingCalls)
+            c.pcNoInline
+            c.pcFacts.pfBinders)
+          p),
       namedPass
         "resimplify"
-        (c p =>
-          if c.pcJitted then
-            p
-          else
-            typedOnly c.pcLowering (simplifyProgram c.pcFacts.pfBinders) p),
+        (c p => unlessJitted c (simplifyProgram c.pcFacts.pfBinders) p),
       -- the passes above put an extern where a local that named it stood, and
       -- that local may have been applied to fewer arguments than it takes
       namedPass "resaturate-extern-calls" (c p =>
@@ -1878,6 +1867,10 @@ wholeProgramOnly False _ p = p
 typedOnly : Lowering -> (CProgram -> CProgram) -> CProgram -> CProgram
 typedOnly TypedLowering f p = f p
 typedOnly UntypedLowering _ p = p
+
+-- `typedOnly`, for a pass a jitted backend does itself (`PassConfig.jitted`).
+unlessJitted : PassCtx -> (CProgram -> CProgram) -> CProgram -> CProgram
+unlessJitted c f p = if c.pcJitted then p else typedOnly c.pcLowering f p
 
 -- The names of `emitPasses`, in order: what a dump request may name.
 export
