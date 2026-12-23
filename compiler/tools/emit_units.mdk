@@ -32,7 +32,8 @@ import backend.package_plan.{
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 import driver.loader.{loadedSourceDigest, loadedSourceOf}
 import driver.prelude_write.{writeAllAtomically}
-import frontend.ast.{BinderId(..), Decl(..), Loc(..), noDeclLoc}
+import frontend.ast.{BinderId(..), Decl(..), Loc(..), bareDecl, noDeclLoc}
+import frontend.ast_codec.{declsSExp}
 import frontend.desugar.{freshBinderId}
 import frontend.visibility.{useModuleIds}
 import ir.core_ir.{
@@ -85,6 +86,7 @@ import string.{join, startsWith}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup, omSize
 }
+import support.sexp_value.{SExp(..), renderSExp}
 import support.stage_count.{stageExit}
 import support.util.{joinNl, listLen}
 import types.capability_manifest.{ManifestRequirement(..)}
@@ -414,7 +416,7 @@ unitKey run state mid decls = match run.runStore
           (sha256Hex
             (joinNl
               ([
-                  "mdk-unit-3",
+                  "mdk-unit-4",
                   store.storeCompiler,
                   run.runKeyConfig,
                   mid,
@@ -425,15 +427,64 @@ unitKey run state mid decls = match run.runStore
       _ => None
   _ => None
 
--- The digest of what the unit [mid] hands on: its rows and its emitter facts as
--- the store holds them, and the ids the program gives its types and its file,
--- which a unit that sees it compiles in.
+-- The digest of everything a unit that sees the unit [mid] is lowered from:
+-- its rows and its emitter facts as the store holds them, the ids the program
+-- gives its types and its file, and its declarations as another module reads
+-- them (`readByOthers`).
 interfaceDigest : UnitRun -> String -> List Decl -> String -> String -> String
 interfaceDigest run mid decls rowsText factsText =
   sha256Hex
     (joinNl
       (identityRows run.runIdentity run.runFiles mid decls
-        ++ [sha256Hex rowsText, sha256Hex factsText]))
+        ++ [
+          sha256Hex rowsText,
+          sha256Hex factsText,
+          sha256Hex (readByOthers mid decls),
+        ]))
+
+-- The declarations of module [mid] that another module is checked and lowered
+-- against, as text that holds no location and no binder id.  A unit that sees
+-- the module is lowered from its type, interface, effect and extern
+-- declarations whole (`bodiless`), and from the types of its own expressions,
+-- which the module's signatures, impl heads and imports decide.  So the text
+-- holds every declaration but two kinds of body: a function's clauses where a
+-- signature gives its type, and an impl's methods.  A function with no
+-- signature stays whole, since its body is what its type is inferred from.
+readByOthers : String -> List Decl -> String
+readByOthers mid decls =
+  let signed = omFromNames (flatMap signedName decls) omEmpty
+  renderSExp (unplaced mid (declsSExp (filterMap (readDecl signed) decls)))
+
+signedName : Decl -> List String
+signedName decl = match bareDecl decl
+  DTypeSig _ name _ _ => [name]
+  _ => []
+
+readDecl : OrdMap Unit -> Decl -> Option Decl
+readDecl signed decl = match bareDecl decl
+  DFunDef _ name _ _ _ _ if omHasKey name signed => None
+  DImpl { ... } => Some (headOnly decl)
+  _ => Some decl
+
+headOnly : Decl -> Decl
+headOnly (DAttrib attrs inner) = DAttrib attrs (headOnly inner)
+headOnly (written@(DImpl { ... })) = DImpl { written | methods = [] }
+headOnly decl = decl
+
+-- [tree] with each location and each binder or evidence id of module [mid]
+-- replaced by one atom.  `frontend.ast_codec` writes a location as a file atom
+-- and four numbers, or as `z`, and an id as the module atom and a number;
+-- every other list starts with its constructor's tag, a number.
+unplaced : String -> SExp -> SExp
+unplaced _ (SList [SAtom file, SAtom a, SAtom b, SAtom c, SAtom d])
+  | not (isNumber file) && all isNumber [a, b, c, d] = SAtom "z"
+unplaced mid (SList [SAtom owner, SAtom n])
+  | owner == mid && isNumber n = SAtom "b"
+unplaced mid (SList items) = SList (map (unplaced mid) items)
+unplaced _ atom = atom
+
+isNumber : String -> Bool
+isNumber text = isSome (stringToInt text)
 
 -- The ids [identity] gives the types module [mid] declares and its file.
 identityRows : PackageIdentity ->
