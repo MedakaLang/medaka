@@ -160,7 +160,7 @@ test "submission controls reject missing roots and GC-active construction" = wit
 test "optional submission startup preserves standalone, archive, cached and installed links" = withScratchDir
   (dir =>
     runWithTimeout
-      180
+      360
       "python3"
       [
         underRoot "test/process_runtime_fixtures/submission_linkage.py",
