@@ -19,6 +19,7 @@ import json.{
   Json(..), jArray, jObject, get, asArray, asObject, asString, parse, render
 }
 import process_async.{ReadResult(..), WriteResult(..)}
+import request_id.{requestIdIn}
 import stdio_async.{Stdio, StdioError(..), readUntil, writeUntil}
 import string as Str
 import supervisor.{
@@ -160,7 +161,7 @@ receive server line = match map Str.trim (decodeUtf8 line)
   None => reply server (errorMessage JNull (-32700) "a message must be UTF-8")
   Some "" => deferPure ()
   Some text => match parse text
-    Err why => reply server (errorMessage JNull (-32700) why)
+    Err why => reply server (errorMessage (requestIdIn text) (-32700) why)
     Ok (JArray _) =>
       reply
         server
