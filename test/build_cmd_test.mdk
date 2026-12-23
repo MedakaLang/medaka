@@ -10,13 +10,16 @@
    produced binaries, and writes fixture-scratch files. -}
 
 import test_process.{medakaBin, underRoot, boundedVerb, withScratchDir}
-import compiler_cli_test_support.{boundedInTree, fixtureStems}
+import compiler_cli_test_support.{
+  boundedInTree, fixtureIn, fixtureStems, writeTree
+}
 import test.{
-  Expectation, expectAll, expectAtLeast, expectEach, expectEqualText, fail, pass
+  Expectation, expectAll, expectAtLeast, expectEach, expectEqual,
+  expectEqualText, expectTextContainsAll, fail, labelFail, pass
 }
 import fs.{makeDirAll}
 import env
-import string.{replaceAll, trimRight}
+import string.{endsWith, join, replaceAll, trimRight}
 
 fixtures : Unit -> <IO> String
 fixtures () = underRoot "test/build_cmd_fixtures"
@@ -260,3 +263,512 @@ linkSetup target root = do
       "202001010000",
       "\{root}/medaka_build_link",
     ])
+
+-- # Unit builds
+
+-- The variables a unit build reads.  No build or run below inherits one from the
+-- process running this gate.
+unitKnobs : List String
+unitKnobs = [
+  "MEDAKA_UNIT_BODIES",
+  "MEDAKA_UNIT_BODY_LIMIT",
+  "MEDAKA_UNIT_COMPILER",
+  "MEDAKA_UNIT_JOBS",
+  "MEDAKA_UNIT_ROUNDTRIP",
+  "MEDAKA_UNIT_SITES",
+  "MEDAKA_UNIT_STORE",
+]
+
+buildWith : List String -> String -> String -> <Exec, IO> Result String Unit
+buildWith sets src out =
+  let argv =
+    flatMap (name => ["-u", name]) unitKnobs
+      ++ sets
+      ++ [medakaBin (), "build", src, "-o", out]
+  match boundedInTree 600 "env" argv
+    Err e => Err "could not spawn the build of \{src}: \{e}"
+    Ok (code, stdout, stderr) =>
+      if code /= 0 then
+        Err "build \{src} exited \{intToString code}: \{stdout}\{stderr}"
+      else
+        Ok ()
+
+wholeBuild : String -> String -> <Exec, IO> Result String Unit
+wholeBuild src out = buildWith ["MEDAKA_BUILD_UNITS=0"] src out
+
+unitSets : String -> List String
+unitSets store = ["MEDAKA_BUILD_UNITS=1", "MEDAKA_UNIT_STORE=\{store}"]
+
+-- The number of units the store at [store] holds.
+storedUnits : String -> <FileRead> Result String Int
+storedUnits store = match listDir store
+  Err e => Err "could not list the store \{store}: \{e}"
+  Ok names => Ok (count (endsWith ".ll") names)
+
+-- A unit build over [store].  A build that stored nothing did not go through
+-- units, and whatever it printed would say nothing about them.
+unitBuildWith : List String ->
+  String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String Unit
+unitBuildWith sets store src out = do
+  _ <- mapErr display (makeDirAll store)
+  _ <- buildWith (unitSets store ++ sets) src out
+  n <- storedUnits store
+  if n > 0 then Ok () else Err "the unit build of \{src} stored no unit"
+
+unitBuild : String ->
+  String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String Unit
+unitBuild store src out = unitBuildWith [] store src out
+
+runWith : List String -> String -> <Exec> Result String (Int, String, String)
+runWith sets bin = boundedVerb "env" (sets ++ [bin])
+
+-- Both binaries end as [code], print the same on both streams, and their stderr
+-- holds [needles].
+sameRun : List String ->
+  Int ->
+  List String ->
+  String ->
+  String ->
+  <Exec> Expectation
+sameRun sets code needles whole units = match (
+  runWith sets whole,
+  runWith sets units,
+)
+  (Ok (wc, wo, we), Ok (uc, uo, ue)) => expectAll [
+    labelFail "the whole build's exit" (expectEqual code wc),
+    labelFail "the whole build's stderr" (expectTextContainsAll needles we),
+    labelFail
+      "the unit build against the whole build"
+      (expectEqual (wc, wo, we) (uc, uo, ue)),
+  ]
+  (Err e, _) => fail "could not run \{whole}: \{e}"
+  (_, Err e) => fail "could not run \{units}: \{e}"
+
+-- Build [src] whole and as units.
+bothBuilds : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String (String, String)
+bothBuilds work src = do
+  let whole = "\{work}/whole.bin"
+  let units = "\{work}/units.bin"
+  _ <- wholeBuild src whole
+  _ <- unitBuild "\{work}/store" src units
+  Ok (whole, units)
+
+-- Each function here is small enough for the importer to inline, so its trap is
+-- in the entry's unit and names its line through this module's site table.
+siteLib : String
+siteLib =
+  """
+-- Functions whose traps the importer inlines.
+
+export
+quotient : Int -> Int -> Int
+quotient a b = a / b
+
+export
+boom : Int -> Int
+boom n = if n > 100 then n else panic "boom at \\{intToString n}"
+
+export
+halves : Int -> Int -> (Int, Int)
+halves a b = (a / b, a % b)
+
+export
+scaled : Int -> (Int, Int)
+scaled n = (n * 4611686018427387903, n)
+
+export
+tagOf : List Int -> Option Int
+tagOf xs = match xs
+  x :: _ => Some x
+"""
+
+siteMain : String
+siteMain =
+  """
+import sitelib.{quotient, boom, halves, scaled, tagOf}
+
+pick : String -> Int -> Int
+pick "quotient" n = quotient 10 n
+pick "boom" n = boom n
+pick "halves" n =
+  let (q, r) = halves 10 n
+  q + r
+pick "scaled" n =
+  let (a, b) = scaled (n + 9)
+  a + b
+pick "tagOf" n = match tagOf (if n > 5 then [n] else [])
+  Some v => v
+  None => 0
+pick _ n = n
+
+main : <IO> Unit
+main =
+  let which = optionOr "none" (getEnv "CASE")
+  println (intToString (pick which 0))
+"""
+
+siteCase : String ->
+  String ->
+  String ->
+  Int ->
+  List String ->
+  <Exec> Expectation
+siteCase whole units name code needles =
+  sameRun ["CASE=\{name}"] code needles whole units
+
+test "unit build: a trap inlined from another unit names the line a whole build names" = withScratchDir
+  (work => match writeTree work [
+    ("sitelib.mdk", siteLib),
+    ("main.mdk", siteMain),
+  ]
+    Err e => fail e
+    Ok () => match bothBuilds work "\{work}/main.mdk"
+      Err e => fail e
+      Ok (whole, units) =>
+        let row = siteCase whole units
+        expectEach [
+          ("no trap", row "none" 0 []),
+          ("division", row "quotient" 1 ["sitelib.mdk:5:"]),
+          ("panic", row "boom" 1 ["boom at 0", "sitelib.mdk:9:"]),
+          ("division in a tuple", row "halves" 1 ["sitelib.mdk:13:"]),
+          ("overflow", row "scaled" 1 ["sitelib.mdk:17:"]),
+          ("fallen-through match", row "tagOf" 1 ["sitelib.mdk:21:"]),
+        ])
+
+occLib : String
+occLib =
+  """
+export interface Zed a where
+  zed : a
+
+export
+stage : Zed a => a -> a -> Int -> Int
+stage _ _ n = n
+
+export
+make : Zed a => a -> (Int -> Int)
+make x = stage x zed
+"""
+
+-- `zed` takes no parameter, so naming it at `T` runs its body: `make T` panics
+-- before `main` prints, whether or not the result is called.
+occMain : String
+occMain =
+  """
+import lib.{Zed, zed, make}
+
+data T = T
+
+impl Zed T where
+  zed = panic "zed ran"
+
+main : <IO> Unit
+main =
+  let f = make T
+  if getEnv "GO" == Some "1" then println (intToString (f 1)) else println "made"
+"""
+
+test "unit build: a method occurrence that runs code still runs it" = withScratchDir
+  (work => match writeTree work [("lib.mdk", occLib), ("main.mdk", occMain)]
+    Err e => fail e
+    Ok () => match bothBuilds work "\{work}/main.mdk"
+      Err e => fail e
+      Ok (whole, units) =>
+        sameRun [] 1 ["runtime error [E-PANIC]: zed ran"] whole units)
+
+genericTrap : String ->
+  String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+genericTrap work name needles =
+  let dir = "\{work}/\{name}"
+  match mapErr display (makeDirAll dir)
+    Err e => fail e
+    Ok () => match bothBuilds dir (fixtureIn "test/trap_site_fixtures" name)
+      Err e => fail e
+      Ok (whole, units) => sameRun [] 1 needles whole units
+
+test "unit build: arithmetic through a Num dictionary traps at the operator" = withScratchDir
+  (work => expectEach [
+    (
+      "overflow",
+      genericTrap work "generic_overflow.mdk" ["generic_overflow.mdk:4:"],
+    ),
+    (
+      "division in an imported function",
+      genericTrap work "generic_imported_division.mdk" [
+        "xmod_generic/lib.mdk:3:",
+      ],
+    ),
+  ])
+
+-- # Unit builds over a warm store
+
+sumTerms : Unit -> String
+sumTerms () = join " + " (map intToString [1..=40])
+
+shapesSrc : String
+shapesSrc =
+  """
+public export data Shape =
+  | Circle
+  | Square
+  | Tri
+
+export interface Named a where
+  nameOf : a -> String
+  tagOf : a -> String
+
+export
+scale : Int
+scale = 3
+
+export
+describe : Int -> String
+describe n = "n=" ++ intToString n
+
+export
+big : Int -> Int
+big n = n + \{sumTerms ()}
+
+export
+unsigned n = n + 1
+"""
+
+midSrc : String
+midSrc =
+  """
+import shapes.{Shape(..), Named, nameOf, tagOf, scale, big, unsigned}
+
+export
+shapeName : Shape -> String
+shapeName Circle = "circle"
+shapeName Square = "square"
+shapeName Tri = "tri"
+
+export
+second : Unit -> Shape
+second () = Square
+
+public export data Box = Box Int
+
+impl Named Box where
+  nameOf _ = "box-name"
+  tagOf _ = "box-tag"
+
+export
+both : Int -> String
+both n =
+  let parts = [
+    nameOf (Box n),
+    tagOf (Box n),
+    intToString (scale * 2),
+    intToString (big 0),
+    debug (unsigned 1),
+  ]
+  match parts
+    [a, b, c, d, e] => "\\{a}/\\{b}/\\{c}/\\{d}/\\{e}"
+    _ => ""
+"""
+
+entrySrc : String
+entrySrc =
+  """
+import shapes.{Shape(..), describe}
+import mid.{shapeName, second, both}
+
+main : <IO> Unit
+main = println "\\{shapeName Circle} \\{shapeName (second ())} \\{describe 2} \\{both 5}"
+"""
+
+-- One edit of `shapes.mdk`, what the program then prints, and, where the claim
+-- is about which units are lowered again, how many the store gains.
+data Edit = Edit String String String String (Option Int)
+
+baseOutput : String
+baseOutput = "circle square n=2 box-name/box-tag/6/820/2"
+
+edits : List Edit
+edits = [
+  -- a constructor's tag is its position, so the importer is lowered again
+  Edit
+    "constructors reordered"
+    "  | Circle\n  | Square\n"
+    "  | Square\n  | Circle\n"
+    baseOutput
+    (Some 2),
+  Edit
+    "interface methods reordered"
+    "  nameOf : a -> String\n  tagOf : a -> String\n"
+    "  tagOf : a -> String\n  nameOf : a -> String\n"
+    baseOutput
+    None,
+  Edit
+    "a value changed"
+    "scale = 3"
+    "scale = 4"
+    "circle square n=2 box-name/box-tag/8/820/2"
+    None,
+  Edit
+    "an unsigned function's body changes its type"
+    "unsigned n = n + 1"
+    "unsigned n = intToString n"
+    "circle square n=2 box-name/box-tag/6/820/\"1\""
+    None,
+  Edit
+    "the body of a small signed function"
+    "\"n=\""
+    "\"m=\""
+    "circle square m=2 box-name/box-tag/6/820/2"
+    None,
+  -- from here each edit is one the importer cannot see: only `shapes` itself is
+  -- lowered again
+  Edit
+    "a blank line on top"
+    "public export data"
+    "\npublic export data"
+    baseOutput
+    (Some 1),
+  Edit
+    "a comment"
+    "public export data"
+    "-- shapes\npublic export data"
+    baseOutput
+    (Some 1),
+  Edit
+    "the body of a signed function too big to be exposed"
+    "+ 40"
+    "+ 41"
+    "circle square n=2 box-name/box-tag/6/821/2"
+    (Some 1),
+]
+
+-- Build the sources at [work] over its warm store and check what the program
+-- prints and how many units the store gained.
+warmBuild : String ->
+  String ->
+  Option Int ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+warmBuild work output gained =
+  let store = "\{work}/store"
+  let bin = "\{work}/warm.bin"
+  match storedUnits store
+    Err e => fail e
+    Ok before => match unitBuild store "\{work}/main.mdk" bin
+      Err e => fail e
+      Ok () => match (runWith [] bin, storedUnits store)
+        (Ok (code, out, err), Ok after) => expectAll [
+          labelFail
+            "the program"
+            (expectEqual (0, "\{output}\n", "") (code, out, err)),
+          match gained
+            None => pass
+            Some n =>
+              labelFail "units lowered again" (expectEqual n (after - before)),
+        ]
+        (Err e, _) => fail "could not run \{bin}: \{e}"
+        (_, Err e) => fail e
+
+editRows : String ->
+  List Edit ->
+  <Exec, IO, FileRead, FileWrite> List (String, Expectation)
+editRows _ [] = []
+editRows work ((Edit label from to output gained) :: rest) =
+  let row = match writeTree work [("shapes.mdk", replaceAll from to shapesSrc)]
+    Err e => fail e
+    Ok () => warmBuild work output gained
+  (label, row) :: editRows work rest
+
+test "unit build: a stored unit is reused exactly when what it reads is unchanged" = withScratchDir
+  (work => match writeTree work [
+    ("shapes.mdk", shapesSrc),
+    ("mid.mdk", midSrc),
+    ("main.mdk", entrySrc),
+  ]
+    Err e => fail e
+    Ok () =>
+      match unitBuild "\{work}/store" "\{work}/main.mdk" "\{work}/base.bin"
+        Err e => fail e
+        Ok () => match runWith [] "\{work}/base.bin"
+          Err e => fail e
+          Ok (_, out, _) =>
+            expectEach
+              (("the empty store", expectEqual "\{baseOutput}\n" out)
+                :: editRows work edits))
+
+-- # Lowering in several processes
+
+-- `outer` inlines `inner`, so what `outer` hands on holds binders it read back,
+-- whose ids depend on what its process lowered before.
+innerSrc : String
+innerSrc =
+  """
+export
+twice : Option Int -> Option Int
+twice o = match o
+  Some m => Some (m + m)
+  None => None
+"""
+
+outerSrc : String
+outerSrc =
+  """
+import inner.{twice}
+
+export
+quad : Int -> Int
+quad n = match twice (twice (Some n))
+  Some k => k
+  None => 0
+"""
+
+parallelMain : String
+parallelMain =
+  """
+import shapes.{Shape(..), describe}
+import mid.{shapeName, second, both}
+import outer.{quad}
+
+main : <IO> Unit
+main = println "\\{shapeName (second ())} \\{describe (quad 2)} \\{both 5}"
+"""
+
+parallelBuild : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Result String (String, String)
+parallelBuild work jobs = do
+  let store = "\{work}/store\{jobs}"
+  let bin = "\{work}/jobs\{jobs}.bin"
+  _ <- unitBuildWith ["MEDAKA_UNIT_JOBS=\{jobs}"] store "\{work}/main.mdk" bin
+  Ok (store, bin)
+
+test "unit build: several lowering processes store what one stores" = withScratchDir
+  (work => match writeTree work [
+    ("shapes.mdk", shapesSrc),
+    ("mid.mdk", midSrc),
+    ("inner.mdk", innerSrc),
+    ("outer.mdk", outerSrc),
+    ("main.mdk", parallelMain),
+  ]
+    Err e => fail e
+    Ok () => match (parallelBuild work "1", parallelBuild work "3")
+      (Ok (serial, one), Ok (parallel, three)) => expectAll [
+        labelFail
+          "the stores"
+          (match boundedVerb "diff" ["-r", serial, parallel]
+            Err e => fail e
+            Ok (code, out, err) => expectEqual (0, "", "") (code, out, err)),
+        match storedUnits serial
+          Err e => fail e
+          Ok n => expectAtLeast 4 n,
+        sameRun [] 0 [] one three,
+      ]
+      (Err e, _) => fail e
+      (_, Err e) => fail e)
