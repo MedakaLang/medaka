@@ -315,6 +315,37 @@ if (cd "$WORK" || exit 1; PREFLIGHT_DRY=1 PREFLIGHT_CHANGED_FILE="$WORK/inlang_c
   fail "in-language JSON recipe silently narrowed preflight"
 fi
 
+# ── One run of `make test` shows every red step ─────────────────────────────────
+#
+# Make stops a recipe at its first failing line, so a step of two commands hides
+# the second one's red; `-k` keeps the other steps running after one fails.
+two_line_steps="$(awk '
+  /^# inlang-steps: begin/ { inside=1; next }
+  /^# inlang-steps: end/ { exit }
+  inside && /^inlang-[^ :]*:/ { step=$1; n=0 }
+  inside && /^\t/ { if (++n == 2) print step }
+' "$ROOT/Makefile")"
+[ -z "$two_line_steps" ] ||
+  fail "in-language step(s) of more than one command, whose later reds a first red hides: $two_line_steps"
+mkdir -p "$WORK/two_reds"
+awk '
+  /^# inlang-steps: begin/ {
+    print; skip=1
+    print "inlang-red-one:\n\t@echo red-one-ran; false\n"
+    print "inlang-red-two:\n\t@echo red-two-ran; false\n"
+  }
+  /^# inlang-steps: end/ { skip=0 }
+  !skip { print }
+' "$ROOT/Makefile" > "$WORK/two_reds/Makefile"
+: > "$WORK/two_reds/medaka"
+if (cd "$WORK/two_reds" || exit 1; MAKEFLAGS='' make -o medaka test INLANG_JOBS=1 INLANG_SHARD='' INLANG_SOLO=inlang-red-one > two_reds.log 2>&1); then
+  fail "make test is green with two failing in-language steps"
+fi
+for red in red-one-ran red-two-ran; do
+  grep -Fxq "$red" "$WORK/two_reds/two_reds.log" ||
+    fail "one failing in-language step hid another: make test did not reach $red"
+done
+
 # ── Whose sources are main's (test/lib/builder_share.sh) ─────────────────────────
 #
 # The build script asks the same kind of question of a tree as preflight does:

@@ -59,3 +59,22 @@ test "silenced is graded" = expectTrue (silenced 1)
 test "other verbs" = alreadyExpect 1
 
 test "unwrapped bool use" = expectTrue (neverWrapped 1 && True)
+
+-- reached by a prop only through another helper: stays Bool
+usedThroughHelper : Int -> Bool
+usedThroughHelper n = n * 1 == n
+
+oracle : Int -> Bool
+oracle n = usedThroughHelper n
+
+test "indirect prop helper is graded too" = expectTrue (usedThroughHelper 1)
+
+prop "prop oracle through a helper" (n : Int) = oracle n
+
+-- a local binding with the helper's name is graded, not the helper
+shadowed : Int -> Bool
+shadowed n = n == 2
+
+test "graded local" =
+  let shadowed = n => n == 1
+  expectTrue (shadowed 1)

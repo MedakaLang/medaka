@@ -1,5 +1,5 @@
 # META
-source_lines=1716
+source_lines=1717
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's export surface, built from its declarations and the surfaces of
@@ -521,6 +521,7 @@ unrenamedPath (UseGroup ns members) =
   UseGroup ns (filterList (m => useMemberLocal m == useMemberName m) members)
 unrenamedPath path = path
 
+export
 useMemberName : UseMember -> String
 useMemberName (UseMember n _ _ _) = n
 
@@ -1840,7 +1841,7 @@ overPubUse coreExp known f path =
 (DTypeSig false "unrenamedPath" (TyFun (TyCon "UsePath") (TyCon "UsePath")))
 (DFunDef false "unrenamedPath" ((PCon "UseGroup" (PVar "ns") (PVar "members"))) (EApp (EApp (EVar "UseGroup") (EVar "ns")) (EApp (EApp (EVar "filterList") (ELam ((PVar "m")) (EBinOp "==" (EApp (EVar "useMemberLocal") (EVar "m")) (EApp (EVar "useMemberName") (EVar "m"))))) (EVar "members"))))
 (DFunDef false "unrenamedPath" ((PVar "path")) (EVar "path"))
-(DTypeSig false "useMemberName" (TyFun (TyCon "UseMember") (TyCon "String")))
+(DTypeSig true "useMemberName" (TyFun (TyCon "UseMember") (TyCon "String")))
 (DFunDef false "useMemberName" ((PCon "UseMember" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DData Public "ExpandedMember" () ((variant "ExpandedMember" (ConNamed (field "emOrigin" (TyCon "String")) (field "emLocal" (TyCon "String")) (field "emLoc" (TyCon "Loc")) (field "emBindsCtor" (TyCon "Bool"))))) ())
 (DData Public "Spelling" () ((variant "Spelling" (ConNamed (field "spName" (TyCon "String")) (field "spBindsCtor" (TyCon "Bool"))))) ())
@@ -2169,7 +2170,7 @@ overPubUse coreExp known f path =
 (DTypeSig false "unrenamedPath" (TyFun (TyCon "UsePath") (TyCon "UsePath")))
 (DFunDef false "unrenamedPath" ((PCon "UseGroup" (PVar "ns") (PVar "members"))) (EApp (EApp (EVar "UseGroup") (EVar "ns")) (EApp (EApp (EVar "filterList") (ELam ((PVar "m")) (EBinOp "==" (EApp (EVar "useMemberLocal") (EVar "m")) (EApp (EVar "useMemberName") (EVar "m"))))) (EVar "members"))))
 (DFunDef false "unrenamedPath" ((PVar "path")) (EVar "path"))
-(DTypeSig false "useMemberName" (TyFun (TyCon "UseMember") (TyCon "String")))
+(DTypeSig true "useMemberName" (TyFun (TyCon "UseMember") (TyCon "String")))
 (DFunDef false "useMemberName" ((PCon "UseMember" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DData Public "ExpandedMember" () ((variant "ExpandedMember" (ConNamed (field "emOrigin" (TyCon "String")) (field "emLocal" (TyCon "String")) (field "emLoc" (TyCon "Loc")) (field "emBindsCtor" (TyCon "Bool"))))) ())
 (DData Public "Spelling" () ((variant "Spelling" (ConNamed (field "spName" (TyCon "String")) (field "spBindsCtor" (TyCon "Bool"))))) ())

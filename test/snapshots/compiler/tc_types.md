@@ -1,5 +1,5 @@
 # META
-source_lines=3909
+source_lines=3907
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -663,11 +663,9 @@ public export data ImplAcc = ImplAcc { iaEnv : ImplEnv, iaSeq : Int }
 -- ═══ THE `CE` REGISTRY ═══════════════════════════
 -- §2 K: *"CE (class environment): interfaces with declared parameter kinds …,
 -- method schemes, superclass predicates …"*  Built once, whole-graph, inside
--- `buildDeclEnvs`; every read filters through `declEnvVisibleAt`.  This used to
--- add "(A-3.6 deletes its body)".  It does not: A-3.6 (#1558) split the predicate
--- and flipped the INSTANCE axis only.  `CE` is interface IDENTITY, not instance
--- candidacy, so every `CE` read keeps its ordinal filter — permanently, unless some
--- later unit argues the name/identity axis on its own merits.
+-- `buildDeclEnvs`; every read filters through `declEnvVisibleAt`.  `CE` is
+-- interface IDENTITY, not instance candidacy, so every `CE` read keeps its
+-- ordinal filter.
 --
 -- syntactic, not elaborated — the Step 0 ruling this unit inherits rather
 -- than re-derives: *"CE's declaration environments hold the DECLARATION as

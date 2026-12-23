@@ -57,7 +57,8 @@ public export data BlockKind = PlainBlock | DoBlock deriving (Eq, Debug)
 -- index does not declare; `NotAPlainFunction` a head that is a method or a
 -- constructor; `NoSignature` a candidate declared without a signature;
 -- `Ambiguous` candidates whose declared results differ; `PartialApplication`
--- fewer arguments than the signature takes; `OverApplied` more.
+-- fewer arguments than the signature takes; `OverApplied` more; `OwnType` a
+-- declared result whose type the project declares under a prelude type's name.
 public export data AbstainReason =
   | NotADiscard
   | NotACall
@@ -70,6 +71,7 @@ public export data AbstainReason =
   | Ambiguous
   | PartialApplication
   | OverApplied
+  | OwnType
   deriving (Eq, Debug)
 
 -- `Discard t`: the call is saturated and its declared result is `t`.
@@ -156,13 +158,6 @@ plainBlockAt stmtFindings ix scopes path _ e = match blockOf e
   Some (PlainBlock, stmts) => flatMap (stmtFindings ix scopes path) stmts
   _ => []
 
--- Whether the node a visitor stands on is a direct child of a bare block.  The
--- walk records the nearest enclosing expression kind once per node
--- (`ctxParent`), so this is a field read.
-export
-inPlainBlock : Ctx -> Bool
-inPlainBlock ctx = ctx.ctxParent == Some KBlock
-
 -- The verdict for one statement of a block.  `file` is the path of the file the
 -- block is in, so a top-level head reads that file's own rows and not those of
 -- another file that declares the same name.
@@ -226,9 +221,10 @@ nameVerdict ix scopes file name (Some l) n = match binderOf scopes l
   None => unboundVerdict ix scopes n name
   Some b => match b.binderKind
     BTopLevel =>
-      rowsVerdict n (rowsInFile file (projectRowsNamed ix NsValue name))
+      rowsVerdict ix n (rowsInFile file (projectRowsNamed ix NsValue name))
     BImport =>
       rowsVerdict
+        ix
         n
         (rowsIn ix (joinWith "." b.binderFrom) NsValue b.binderOrigin)
     _ => Abstain LocalBinder
@@ -245,6 +241,7 @@ unboundVerdict ix scopes n name =
     Abstain NoRows
   else
     rowsVerdict
+      ix
       n
       (flatMap (m => rowsIn ix m NsValue name) ("core" :: "runtime" :: wild))
 
@@ -278,17 +275,29 @@ pathOf r = match r.ixrLoc
 
 -- Every candidate must be a signed plain function and all must declare the same
 -- result after `n` arguments.
-rowsVerdict : Int -> List IndexRow -> Verdict
-rowsVerdict _ [] = Abstain NoRows
-rowsVerdict n rows
+rowsVerdict : ProjectIndex -> Int -> List IndexRow -> Verdict
+rowsVerdict _ _ [] = Abstain NoRows
+rowsVerdict ix n rows
   | any (r => r.ixrKind /= RkValue) rows = Abstain NotAPlainFunction
   | not (all rowHasSig rows) = Abstain NoSignature
-  | otherwise = agree (map (resultOf n) rows)
+  | otherwise = agree (map (resultOf ix n) rows)
 
-resultOf : Int -> IndexRow -> Result AbstainReason Ty
-resultOf n r = match rowSig r
+resultOf : ProjectIndex -> Int -> IndexRow -> Result AbstainReason Ty
+resultOf ix n r = match rowSig r
   None => Err NoSignature
-  Some t => resultAfter n t
+  Some t => match resultAfter n t
+    Ok res if namesOwnType ix r.ixrModule res => Err OwnType
+    other => other
+
+-- Whether a declared result of module `modId` may be a type of the project that
+-- takes the name of a prelude type `discardClass` sorts by: the module declares
+-- one, or another module exports one that this module may import.
+namesOwnType : ProjectIndex -> String -> Ty -> Bool
+namesOwnType ix modId t =
+  discardClass t /= ClassOther
+    && any
+      (r => r.ixrModule /= "core" && (r.ixrExported || r.ixrModule == modId))
+      (projectRowsNamed ix NsType (headName t))
 
 agree : List (Result AbstainReason Ty) -> Verdict
 agree [] = Abstain NoRows

@@ -149,14 +149,18 @@ contentHashOf : String -> String
 contentHashOf src = hashStringHex src
 
 -- What a shard's findings depend on besides the file's bytes and its typed
--- path: whether the file is the stdlib's (`lint_walk.underStdlibDir`).  The
+-- path: whether the file is the stdlib's (`lint_walk.underStdlibDir`), and the
+-- source of its test sibling, "" when it has none (`lint_walk.testSiblingSource`):
+-- `rule-unused-import` reads what the sibling imports through the file.  The
 -- stdlib-scoped rules read it, and it moves with `MEDAKA_ROOT` and with the
 -- target of a link while the bytes and the typed path stay put, so the shard
 -- is keyed by it too.
 export
-shardKeyOf : Bool -> String -> String
-shardKeyOf inStdlib src =
-  if inStdlib then "\{contentHashOf src}+stdlib" else contentHashOf src
+shardKeyOf : Bool -> String -> String -> String
+shardKeyOf inStdlib sibling src =
+  let place = if inStdlib then "+stdlib" else ""
+  let beside = if sibling == "" then "" else "+\{contentHashOf sibling}"
+  "\{contentHashOf src}\{place}\{beside}"
 
 -- ── the rule-set stamp ───────────────────────────────────────────────────────
 -- Editing a rule's LOGIC (its name unchanged) must invalidate every entry, so

@@ -565,18 +565,11 @@ usage _ =
     ])
 
 -- ── unmatched subcommand ──────────────────────────────────────────────────
--- S-help-truthfulness (#2354): this used to say "not yet in native CLI",
--- which was true only while there WAS another CLI — the OCaml reference
--- compiler, removed 2026-06-26.  Since then the sentence has promised every
--- user that some other implementation already has the verb they typed.
---
--- Derivation of what reaches it: `dispatch` above matches every verb by
--- literal, so this arm is reached by exactly the tokens that are NOT verbs —
--- a typo, a removed verb, or a `--`-shaped token in verb position
--- (`medaka --zz`).  For EVERY input it can receive, "not yet" was false; the
--- verb does not exist, and no other CLI has it either.  So the honest answer
--- is the ratified REJECT-NAMED disposition (docs/ops/CLI-CONFORMANCE.md C2):
--- name the offending token and point at the roster.
+-- `dispatch` above matches every verb by literal, so this arm is reached by
+-- exactly the tokens that are no verb: a typo, a removed verb, or a `--`-shaped
+-- token in verb position (`medaka --zz`).  The message therefore names the token
+-- and points at the roster (docs/ops/CLI-CONFORMANCE.md C2), and never says that
+-- the verb exists elsewhere or is still to come.
 unknownSubcommand : String -> <IO> Unit
 unknownSubcommand sub =
   dieMsg
@@ -931,8 +924,8 @@ checkRoute foreignOf inputs served typesMode allowInternal trusted classes roots
     fiProgram = program,
   }
   match program
-    FrontFile (_, _, decls) | FrontNamedFile _ (_, _, decls) =>
-      checkFileReport typesMode rsrc csrc tsrc target decls front
+    FrontFile (_, file, decls) | FrontNamedFile _ (_, file, decls) =>
+      checkFileReport typesMode rsrc csrc tsrc target file decls front
     FrontGraph mods modPairs =>
       checkProjectReport
         foreignOf
@@ -945,8 +938,10 @@ checkRoute foreignOf inputs served typesMode allowInternal trusted classes roots
         modPairs
         front
 
--- `check`'s single-file report over its front-end run.
+-- `check`'s single-file report over its front-end run.  `target` is the entry as
+-- typed; `file` is the entry as the loader spells it, which a diagnostic names.
 checkFileReport : Bool ->
+  String ->
   String ->
   String ->
   String ->
@@ -954,7 +949,7 @@ checkFileReport : Bool ->
   List Decl ->
   FrontOutput CheckDump ->
   <IO> Unit
-checkFileReport typesMode rsrc csrc tsrc target decls front =
+checkFileReport typesMode rsrc csrc tsrc target file decls front =
   let diags = flatMap snd front.foDiags
   let errs = filter diagIsError diags
   match errs
@@ -993,11 +988,11 @@ checkFileReport typesMode rsrc csrc tsrc target decls front =
       -- The main-shape warning reads the raw entry decls alone, so its first
       -- three (ignored) parameters are passed empty.
       let mainWarns = mainShapeWarnings [] [] [] decls
-      emitLocatedWarnings tsrc target (warns ++ mainWarns)
+      emitLocatedWarnings tsrc file (warns ++ mainWarns)
       ()
     _ =>
       emitAbortTotal ()
-      ePutStrLn (joinNl (map (ppDiagCliLines (srcLinesArr tsrc) target) errs))
+      ePutStrLn (joinNl (map (ppDiagCliLines (srcLinesArr tsrc) file) errs))
       stageExit 1
 
 -- `check`'s multi-module report over its front-end run.  RESOLVE-phase errors
@@ -1367,13 +1362,10 @@ stripWarningLines s =
 -- line's name is matched by exact "\{name} : " prefix (scheme lines are never
 -- "Warning: …" — those are already stripped by `stripWarningLines` upstream).
 --
--- PERF: O(lines × log names).  This used to be O(lines × names) — an `anyList`
--- over EVERY top-level name per dump line, each probe allocating a fresh
--- "\{n} : " prefix string.  On a 2k-function file that is ~8.5M prefix builds +
--- compares, and it was the single largest cost of `medaka check` on a large
--- file.  A line's candidate name is uniquely determined (`schemeLineName`: the
--- text before its first " : ", since identifiers hold no space), so one set
--- lookup decides the line.
+-- O(lines × log names): a line's candidate name is uniquely determined
+-- (`schemeLineName`: the text before its first " : ", since identifiers hold no
+-- space), so one set lookup decides the line.  A scan of every top-level name per
+-- line is quadratic in the file and dominates `medaka check` on a large one.
 userSchemeLines : List Decl -> String -> String
 userSchemeLines decls report =
   let names = omFromNames (topLevelNames decls) omEmpty

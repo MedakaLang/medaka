@@ -156,6 +156,8 @@ public export data ProseComments = ProseComments {
 -- canonical path, which a path typed with `..` or through a symlink is not.
 -- `ffStdlibRel` is the path below the canonical stdlib directory when the file's
 -- canonical path lies under it (`withStdlibRel`), else `None`.
+-- `ffSiblingReads` is what the file's test sibling reads through it
+-- (`withSiblingReads`).
 -- The comment-reading rules share one pass over the comments against the source
 -- split on `\n`: `ffCodeLines` is each line's code portion (`codePortions`),
 -- `ffCommentBlocks` the comments grouped into blocks (`commentBlocks`), and
@@ -175,7 +177,36 @@ public export data FileFacts = FileFacts {
   ffLocalMods : List String,
   ffCanonPath : String,
   ffStdlibRel : Option String,
+  ffSiblingReads : Memo SiblingReads,
 }
+
+-- What a file's test sibling (`foo_test.mdk` beside `foo.mdk`) reads through
+-- it: the names it lists in `import foo.{…}`, or any name, when it imports the
+-- file in a form that lists none.  A sibling sees the names its subject imports.
+-- `SiblingAny` is the widest reading, not an absence, so this is no `Option`.
+-- lint-disable-next-line rule-clone-type
+public export data SiblingReads =
+  | SiblingNames (List String)
+  | SiblingAny
+  deriving (Eq, Debug)
+
+export
+siblingMayRead : String -> SiblingReads -> Bool
+siblingMayRead name (SiblingNames names) = elem name names
+siblingMayRead _ SiblingAny = True
+
+-- What a fix of a source has to know about the files around it, read by the IO
+-- caller: the source's `import m.*` modules that are files of the project, and
+-- what its test sibling reads.
+public export data FixPlace = FixPlace {
+  fpLocalMods : List String,
+  fpSiblingReads : SiblingReads,
+}
+
+-- A source with no files around it.
+export
+noPlace : FixPlace
+noPlace = FixPlace { fpLocalMods = [], fpSiblingReads = SiblingNames [] }
 
 export
 factComments : FileFacts -> List Comment

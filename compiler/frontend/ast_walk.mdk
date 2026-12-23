@@ -175,6 +175,7 @@ childExprs (EWideLit _ _ _ _) = []
 armExprs : Arm -> List Expr
 armExprs (Arm _ gs body) = flatMap guardExprs gs ++ [body]
 
+export
 guardExprs : Guard -> List Expr
 guardExprs (GBool e) = [e]
 guardExprs (GBind _ e) = [e]

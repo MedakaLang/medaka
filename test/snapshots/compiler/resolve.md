@@ -1,5 +1,5 @@
 # META
-source_lines=6513
+source_lines=6504
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -3973,6 +3973,7 @@ useLocalName (UseAlias _ a) n = qualifiedLocal a n
 useLocalName _ n = n
 
 -- ── usePaths / pubUsePaths ─────────────────────────────────────────────────
+export
 usePathsOf : List Decl -> List UsePath
 usePathsOf [] = []
 usePathsOf ((DUse _ path _) :: rest) = path :: usePathsOf rest
@@ -4411,24 +4412,14 @@ ownedFieldOwners exp owners =
 -- iface-method memberships for imported interfaces (so an `impl` of an imported
 -- interface validates against its real method set — Phase 130).
 --
--- #1269: this used to filter each import's `expIfaceMethods` against the
--- PROGRAM-WIDE `baseIfaces` bare-name list (prelude + user + every import's
--- imported-by-name interfaces, flattened together).  That is the same disease
--- `AGENTS.md` names for the `universe*` tables: a bare interface NAME has no
--- module scope, so once ANY import in the file brought a name like `Same`
--- into `baseIfaces`, EVERY OTHER imported module's `Same` — even one never
--- named by this file's own imports — matched that membership test and got
--- spliced into `impIfaceMethods` too.  `ifaceMethodsOf` (first-match) then
--- validated an `impl`'s methods against whichever module's `Same` happened to
--- sort first in `usePathsOf prog`, rejecting a complete, correct `impl` with
--- `R-METHOD-NOT-IN-INTERFACE` naming a method it does implement
+-- Each import path contributes only the interface names that path itself binds
+-- (`importNamesIn` over the interface set, the names the module's scope reads to
+-- decide real ambiguity), never the program-wide `baseIfaces`: a bare interface
+-- name has no module scope, so a whole-program membership test would splice in
+-- another module's `Same` that this file does not import, and `ifaceMethodsOf`
+-- (first match) would reject a complete `impl` with `R-METHOD-NOT-IN-INTERFACE`
 -- (`test/analyze_project_fixtures/1269_ifacemethods_genuine_rejects/`).
---
--- The fix: scope each import path to the interface names THAT PATH ITSELF
--- actually binds (`importNamesIn` over the interface set — the same names the
--- module's scope reads to decide real ambiguity)
--- instead of the flattened whole-program set.  `import gmod.{gdummy}`
--- contributes nothing to `impIfaceMethods` no matter what else gmod
+-- `import gmod.{gdummy}` contributes nothing no matter what else gmod
 -- exports; `import pmod.{Same, pmth}` contributes exactly pmod's `Same`.
 -- No import statement's contribution depends on what any OTHER import
 -- statement named — but the table underneath is still bare-name-keyed and
@@ -7554,7 +7545,7 @@ stampOneModule mid answer prog =
 (DTypeSig false "useLocalName" (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "useLocalName" ((PCon "UseAlias" PWild (PVar "a")) (PVar "n")) (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EVar "n")))
 (DFunDef false "useLocalName" (PWild (PVar "n")) (EVar "n"))
-(DTypeSig false "usePathsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "UsePath"))))
+(DTypeSig true "usePathsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "UsePath"))))
 (DFunDef false "usePathsOf" ((PList)) (EListLit))
 (DFunDef false "usePathsOf" ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBinOp "::" (EVar "path") (EApp (EVar "usePathsOf") (EVar "rest"))))
 (DFunDef false "usePathsOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "usePathsOf") (EVar "rest")))
@@ -9172,7 +9163,7 @@ stampOneModule mid answer prog =
 (DTypeSig false "useLocalName" (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "useLocalName" ((PCon "UseAlias" PWild (PVar "a")) (PVar "n")) (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EVar "n")))
 (DFunDef false "useLocalName" (PWild (PVar "n")) (EVar "n"))
-(DTypeSig false "usePathsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "UsePath"))))
+(DTypeSig true "usePathsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "UsePath"))))
 (DFunDef false "usePathsOf" ((PList)) (EListLit))
 (DFunDef false "usePathsOf" ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBinOp "::" (EVar "path") (EApp (EVar "usePathsOf") (EVar "rest"))))
 (DFunDef false "usePathsOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "usePathsOf") (EVar "rest")))

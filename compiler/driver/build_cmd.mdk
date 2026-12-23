@@ -1477,17 +1477,10 @@ judgedPlanOf site g = do
 -- emitter binary), so MEDAKA_WASM_EMITTER MUST be set — build one with
 -- `test/wasm/build_wasm_oracle.sh` (produces test/bin/wasm_emit_modules_main).
 --
--- ⚠️ T-22 (2026-07-14): this used to fall back to `medaka run <entry>` when unset,
--- on the theory that the failure would be "surfaced clearly" — it was not. `medaka`
--- here is whatever `envOr "MEDAKA" "medaka"` resolves to (a bare PATH-relative name
--- by default, NOT this process's own exeDir), so the fallback typically shells a
--- `medaka` that plain isn't found on PATH — `runCommand` reports that as a bare
--- "No such file or directory", which names neither the missing env var nor the
--- fix. Three separate agents lost time to this. No in-repo caller ever relied on
--- the fallback actually working (every gate that drives --target wasm sets
--- MEDAKA_WASM_EMITTER itself), so it is now an explicit, actionable error instead
--- of a silent, broken code path — the same treatment probeWasmTools already gets
--- below for missing wasm-tools.
+-- An unset MEDAKA_WASM_EMITTER is an error naming the variable and the fix.
+-- There is no fallback to `medaka run <entry>`: `medaka` is whatever `envOr
+-- "MEDAKA" "medaka"` resolves to, a PATH-relative name by default and not this
+-- process's own directory, so a failed fallback names neither.
 -- Args mirror the LLVM root set: the COMPILED binary takes positional
 -- <runtime> <core> <entry> <inputDir> <compiler> <stdlib> (the wasm entry takes
 -- any number of roots after the entry).

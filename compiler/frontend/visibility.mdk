@@ -517,6 +517,7 @@ unrenamedPath (UseGroup ns members) =
   UseGroup ns (filterList (m => useMemberLocal m == useMemberName m) members)
 unrenamedPath path = path
 
+export
 useMemberName : UseMember -> String
 useMemberName (UseMember n _ _ _) = n
 

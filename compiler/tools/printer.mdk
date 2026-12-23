@@ -1575,7 +1575,7 @@ printExprRaw _ (ERangeList lo hi incl) =
   Cat
     (text "[")
     (Cat
-      (printExpr precTop lo)
+      (closedBefore lo (printExpr precTop lo))
       (Cat
         (text (if incl then "..=" else ".."))
         (Cat (printExpr precTop hi) (text "]"))))
@@ -1583,7 +1583,7 @@ printExprRaw _ (ERangeArray lo hi incl) =
   Cat
     (text "[|")
     (Cat
-      (printExpr precTop lo)
+      (closedBefore lo (printExpr precTop lo))
       (Cat
         (text (if incl then "..=" else ".."))
         (Cat (printExpr precTop hi) (text "|]"))))
@@ -1593,7 +1593,7 @@ printExprRaw _ (ESlice e lo hi incl) =
     (Cat
       (text ".[")
       (Cat
-        (printExpr precTop lo)
+        (closedBefore lo (printExpr precTop lo))
         (Cat
           (text (if incl then "..=" else ".."))
           (Cat (printExpr precTop hi) (text "]")))))
@@ -1887,22 +1887,41 @@ annotSuffixDoc ty = Cat (text " : ") (printType ty)
 
 letInDoc : Doc -> Expr -> Expr -> Doc
 letInDoc headD rhs e2 =
-  let rhsD = closedBeforeIn rhs (noClaimDoc (_ => printExprBody rhs))
+  let rhsD = closedBefore rhs (noClaimDoc (_ => printExprBody rhs))
   let bodyD = soloDoc e2 (_ => printExprBody e2)
   group
     (Cat
       headD
       (Cat (text " = ") (Cat rhsD (Cat (text " in") (nest (Cat Line bodyD))))))
 
--- The right side of `let … = rhs in`, bracketed when it breaks over lines and
--- its last line sits inside a block it opens (`endsInLayoutBlock`): `in` on
--- that line would join the block's last arm or statement.
-closedBeforeIn : Expr -> Doc -> Doc
-closedBeforeIn rhs rhsD =
-  if docHasHardline rhsD && endsInLayoutBlock rhs then
-    Cat (text "(") (Cat rhsD (text ")"))
-  else
-    rhsD
+-- An expression that more text follows on its last line (the `in` of a `let`,
+-- the `then` of a condition, the `..` of a range), bracketed when it breaks
+-- over lines and that last line sits inside a block it opens: the text would
+-- otherwise join the block.  A block form always breaks (`endsInLayoutBlock`);
+-- an `if` or a lambda does when it is too wide for its line
+-- (`endsIndentedWhenBroken`).
+closedBefore : Expr -> Doc -> Doc
+closedBefore e d
+  | docHasHardline d && endsInLayoutBlock e = Cat (text "(") (Cat d (text ")"))
+  | endsIndentedWhenBroken e =
+    group (Cat (FlatAlt (text "(") Nil) (Cat d (FlatAlt (text ")") Nil)))
+  | otherwise = d
+
+-- Whether an expression that breaks to fit its line ends inside a block it
+-- opens: a branch after `else`, or a lambda's body below its `=>`.  Follows the
+-- same last forms as `endsInLayoutBlock`.
+endsIndentedWhenBroken : Expr -> Bool
+endsIndentedWhenBroken e = match stripLocE e
+  EIf _ _ _ => True
+  ELam _ body => not (isDelimitedBody body)
+  ELet _ _ _ _ body => endsIndentedWhenBroken body
+  ELetGroup _ body => endsIndentedWhenBroken body
+  EAnnot body _ => endsIndentedWhenBroken body
+  EHeadAnnot body _ => endsIndentedWhenBroken body
+  EBinOp ":=" _ r _ => endsIndentedWhenBroken r
+  -- Every other form ends on an operand or a closing bracket.
+  -- lint-disable-next-line rule-walker-wildcard
+  _ => False
 
 unwrapLams : List Pat -> Expr -> (List Pat, Expr)
 unwrapLams acc (ELoc _ e) = unwrapLams acc e
@@ -1929,7 +1948,7 @@ letRecInDoc binds body = go binds
                 (text name)
                 (concatD (map (p => Cat (text " ") (printPatAtom p)) pats)))
           let rhsD =
-            closedBeforeIn
+            closedBefore
               rhs
               (withBound (spanStart (exprSpan body)) (_ => printExprBody rhs))
           group
@@ -2190,12 +2209,14 @@ matchGuardsDoc [] = Nil
 matchGuardsDoc guards =
   Cat (text " if ") (sepBy (text ", ") (map guardDoc guards))
 
+-- The parser reads a guard's expression at the `||` level, so a looser operator
+-- keeps its parentheses.
 guardDoc : Guard -> Doc
-guardDoc (GBool g) = condExprDoc g
+guardDoc (GBool g) = printExpr precOr g
 guardDoc (GBind gp g) =
-  Cat (printPatNoBareOr gp) (Cat (text " <- ") (condExprDoc g))
+  Cat (printPatNoBareOr gp) (Cat (text " <- ") (printExpr precOr g))
 
--- A condition (`if c then`, a guard) is followed by more text on its last line,
+-- A condition (`if c then`) is followed by more text on its last line,
 -- so a form that carries its own trailing text (`match` arms, `if … then`,
 -- `let … in`, a `: ty` annotation) keeps its parentheses: it would otherwise
 -- swallow what follows.
@@ -2208,7 +2229,7 @@ condExprDoc c = match stripLocE c
   EAnnot _ _ => parenCondDoc c
   EDo _ _ => parenCondDoc c
   ELam _ _ => parenCondDoc c
-  _ => printExpr precTop c
+  _ => closedBefore c (printExpr precTop c)
 
 parenCondDoc : Expr -> Doc
 parenCondDoc c = Cat (text "(") (Cat (printExpr precTop c) (text ")"))
