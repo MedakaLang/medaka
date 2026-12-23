@@ -148,7 +148,7 @@ import tools.test_cmd.{runTestGradedReport}
 import tools.test_gate.{TestReportError(..)}
 import tools.test_json.{cliDoctestRunEngineNames, cliPrimaryEngineName}
 import tools.test_options.{PhaseScope(..), TestOptions(..)}
-import tools.test_report.{gradedRows, GradedReport(..)}
+import tools.test_report.{gradedRows, propLineField, GradedReport(..)}
 import tools.test_runner.{collectTests}
 import driver.interface_files.{
   lastPreludeStaleLine, seedCheckedNotice, servedHeadsUnlessProfile,
@@ -1848,17 +1848,20 @@ doctestsJson run = jObject [
   ("examples", jArray (map exampleJson (runDetails run))),
 ]
 
-propJson : GradedProp -> Json
+propJson : List (String, Int) -> GradedProp -> Json
 -- Same fields as test_json.mdk's private `cliGradedPropJson`; each module owns
 -- its own `--json` envelope, and exporting the CLI's row builder for one
 -- ten-line function is not worth the widened surface.
 -- lint-disable-next-line rule-duplicate-body
-propJson row =
+propJson lines row =
   let p = gradedPropRaw row
   jObject
     ([
         ("engine", JString (propResultEngine p)),
         ("name", JString (propResultName p)),
+      ]
+      ++ propLineField lines row
+      ++ [
         ("status", JString (gradedPropStatus row)),
         ("rawStatus", JString (gradedPropRawStatus row)),
         ("detail", JString (propResultDetail p)),
@@ -1960,7 +1963,7 @@ testReportJson : String ->
   Result TestReportError GradedReport ->
   Json
 testReportJson path requested skipped outcome =
-  let GradedReport { doctests, props, ... } = gradedRows outcome
+  let GradedReport { doctests, props, propLines, ... } = gradedRows outcome
   let engines =
     if isOk outcome then cliDoctestRunEngineNames doctests else requested
   jObject
@@ -1973,7 +1976,7 @@ testReportJson path requested skipped outcome =
       ++ [("testDeclsSkipped", JBool (skipped > 0))]
       ++ [
         ("doctests", doctestsJson (primaryDoctestRun doctests)),
-        ("properties", jArray (map propJson props)),
+        ("properties", jArray (map (propJson propLines) props)),
         (
           "summary",
           jObject [

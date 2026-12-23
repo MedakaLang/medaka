@@ -27,6 +27,7 @@ twoEngineReport engines =
     (Ok GradedReport {
       doctests = map (e => (e, oneEngineRun)) engines,
       props = [],
+      propLines = [],
       tests = [],
     })
 

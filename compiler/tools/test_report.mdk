@@ -32,18 +32,32 @@ import tools.test_pins_report.{
   gradedPropRaw, gradedTestRaw, knownRedCountProps, knownRedCountTests,
   gradedPropStatus, gradedPropPinDetail, gradedTestStatus, gradedTestPinDetail
 }
-import support.util.{listLen, joinNl, filterList, joinWith, splitNl}
+import support.util.{
+  listLen, joinNl, filterList, joinWith, lookupAssoc, splitNl
+}
 import string.{indexOf}
 import list.{somes}
+import json.{Json(..)}
 import tools.test_gate.{TestReportError}
 import tools.test_options.{Report(..)}
 
--- The graded rows of one file that passed its gate.
+-- The graded rows of one file that passed its gate.  [propLines] is the line of
+-- each property, by name (`tools.test_props.propLineTests`).
 public export data GradedReport = GradedReport {
   doctests : List (Engine, RunResult),
   props : List GradedProp,
+  propLines : List (String, Int),
   tests : List GradedTest,
 }
+
+-- The `line` field of one property's row, given each property's line.
+export
+propLineField : List (String, Int) -> GradedProp -> List (String, Json)
+propLineField lines row =
+  toList
+    (map
+      (line => ("line", JInt line))
+      (lookupAssoc (propResultName (gradedPropRaw row)) lines))
 
 -- The rows an envelope shows for [outcome]: none for a file refused before any
 -- phase ran.
@@ -54,6 +68,7 @@ gradedRows outcome =
     GradedReport {
       doctests = [],
       props = [],
+      propLines = [],
       tests = [],
     }
     outcome
