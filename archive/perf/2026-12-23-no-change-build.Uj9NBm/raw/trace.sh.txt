@@ -1,0 +1,15 @@
+#!/bin/sh
+# trace.sh: rebuild this tree, then a no-change build under `sh -x` with a wall-clock stamp per traced line.
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/ovh
+cd "$R" || exit 1
+make -C "$R" medaka > "$S/rebuild.log" 2>&1; echo "rebuild rc=$?"
+MEDAKA_STRICT=1 ./medaka --version
+/usr/bin/time -v make -C "$R" medaka > "$S/nochange.log" 2>&1; echo "nochange rc=$? wall=$(awk '/Elapsed/{print $NF}' "$S/nochange.log") cpu=$(awk '/User time/{u=$NF} /System time/{s=$NF} END{print u+s}' "$S/nochange.log")"
+sh -x test/build_native_medaka.sh 2>&1 | python3 -I -c '
+import sys, time
+t0 = time.time()
+for line in sys.stdin:
+    sys.stdout.write("%7.2f %s" % (time.time() - t0, line[:220] if line.endswith("\n") else line[:220] + "\n"))
+' > "$S/trace.txt"
+echo "trace lines $(wc -l < "$S/trace.txt") last $(tail -1 "$S/trace.txt" | cut -c1-60)"

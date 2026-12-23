@@ -58,7 +58,7 @@ should sort. Cross-file rules are `ProjectRule`s and go in the project registry 
 - `Universal`: the pattern is worse in any Medaka program, whatever the project.
 - `Internal`: this repository's taste, convention or compiler-private code. It runs only under
   `--internal` or a manifest whose `[lint]` section says `internal = true`; the CLI and
-  `medaka_lint` over MCP share one activation helper (`internalDisabledFor`, `lint_cmd.mdk`).
+  `medaka_check` with `lint` over MCP share one activation helper (`internalDisabledFor`, `lint_cmd.mdk`).
 - `ratchet = Gated` means zero findings across every per-file root: `compiler stdlib sqlite` and
   the five other top-level directories holding tracked `.mdk` outside `test/` (eight in all),
   which `test/diff_compiler_lint_baseline.sh` lints. `Baselined` (a per-file count that may only

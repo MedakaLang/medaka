@@ -48,6 +48,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # FP_ENTRY, FP_ROOTS, HASH_KIND, hash_stream, fp_full_file_list, src_fingerprint_full.
 . "$ROOT/test/lib/emitter_fingerprint.sh"
 . "$ROOT/test/lib/builder_share.sh"
+. "$ROOT/test/lib/interface_stamp.sh"
 CC="${CC:-clang}"
 STACK_SIZE="${STACK_SIZE:-0x20000000}"
 
@@ -66,26 +67,8 @@ STACK_SIZE="${STACK_SIZE:-0x20000000}"
 # this figure indefinitely.
 # (Not applied to the parallel oracle build, where 10× the RSS causes memory
 # pressure that erases the win — see test/build_oracles.sh.) User env value wins.
-# The stdlib package emit is bound by collection at that size and takes its own,
-# PKG_HEAP. CPU seconds and peak RSS of that emit: 1 GiB 48 / 1.6 GB, 2 GiB 32 /
-# 2.4 GB, 3 GiB 24 / 3.4 GB, 4 GiB 20 / 4.5 GB; a GC_FREE_SPACE_DIVISOR of 2 gains
-# nothing over the runtime's 1. 3 GiB, because the package emit runs beside the CLI
-# emit (about 9 GB together) and this box runs two builds: a machine of 14 GiB or
-# more with 10 GiB available (macOS has no such figure, so there the total alone
-# decides). The CLI graph keeps 1 GiB: 4 GiB would save it 3% of its instructions
-# and about 10% of its CPU for another 1.1 GB. A GC_INITIAL_HEAP_SIZE in the
-# environment wins for both.
-pkg_heap_default() {
-  if [ -r /proc/meminfo ]; then
-    awk '/^MemTotal:/ { total = $2 } /^MemAvailable:/ { free = $2 }
-      END { print (total >= 14680064 && free >= 10485760) ? "3221225472" : "1073741824" }' /proc/meminfo
-  elif _mem="$(sysctl -n hw.memsize 2>/dev/null)" && [ "${_mem:-0}" -ge 15032385536 ]; then
-    echo 3221225472
-  else
-    echo 1073741824
-  fi
-}
-PKG_HEAP="${GC_INITIAL_HEAP_SIZE:-$(pkg_heap_default)}"
+# The stdlib package emit runs at the same size: 7 to 8 CPU-seconds and 1.3 GB at
+# 1 GiB, no faster at 2 or 3 GiB (archive/perf/2026-12-23-package-emit.hNhXkT/REPORT.md).
 export GC_INITIAL_HEAP_SIZE="${GC_INITIAL_HEAP_SIZE:-1073741824}"
 OUT="${1:-$ROOT/medaka}"
 EMITTER="$ROOT/medaka_emitter"
@@ -460,7 +443,6 @@ toolchain_fingerprint() {
 }
 FP_TOOLCHAIN="$(toolchain_fingerprint)" || exit 1
 echo "build toolchain: $("$CC" --version | head -n 1) ($FP_TOOLCHAIN)"
-echo "stdlib package emit initial GC heap: $PKG_HEAP bytes"
 
 toolchain_matches() {
   [ -f "$1" ] && [ "$(cat "$1")" = "$FP_TOOLCHAIN" ]
@@ -1402,14 +1384,13 @@ esac
 # pkg_build <dir> <-O level>: leaves <dir>/package.o, or the reason in <dir>/error.
 # PKG_WITH, when set, is a `medaka` to emit it with in place of $EMITTER.
 PKG_WITH=""
-# No collection headroom for this emit (runtime/medaka_gc_headroom.c says why), and
-# its own initial heap (PKG_HEAP).
+# No collection headroom for this emit (runtime/medaka_gc_headroom.c says why).
 pkg_emit() {
   if [ -n "$PKG_WITH" ]; then
-    GC_INITIAL_HEAP_SIZE="$PKG_HEAP" MEDAKA_GC_HEADROOM="${MEDAKA_GC_HEADROOM:-1}" \
+    MEDAKA_GC_HEADROOM="${MEDAKA_GC_HEADROOM:-1}" \
       MEDAKA_EMITTER_MODE=1 MEDAKA_EMIT_HALF=package "$PKG_WITH" "$RUNTIME" "$CORE" "$STDLIB"
   else
-    GC_INITIAL_HEAP_SIZE="$PKG_HEAP" MEDAKA_GC_HEADROOM="${MEDAKA_GC_HEADROOM:-1}" \
+    MEDAKA_GC_HEADROOM="${MEDAKA_GC_HEADROOM:-1}" \
       MEDAKA_EMIT_HALF=package "$EMITTER" "$RUNTIME" "$CORE" "$STDLIB"
   fi
 }
@@ -2072,11 +2053,20 @@ fi
 # fingerprints are unaffected. `--stdlib` is the one list of the modules (core first, in
 # one call so the others share their checking); a module that fails leaves no file and
 # fails the build, its diagnostic naming it.
-if [ "$CLI_STAMP_APPLIES" = "1" ]; then
+#
+# The write is skipped when it would rewrite what is there (iface_fresh,
+# test/lib/interface_stamp.sh): this binary wrote the files from these sources and
+# nothing below stdlib/ changed since.
+IFACE_STAMP="$ROOT/.medaka/stdlib-interfaces.stamp"
+IFACE_SOURCES=""
+[ "${CLI_FP:-}" = "$FP_COMPILER" ] && IFACE_SOURCES="$FP_COMPILER"
+if [ "$CLI_STAMP_APPLIES" = "1" ] && ! iface_fresh "$IFACE_STAMP" "$ROOT/stdlib" "$OUT" "$IFACE_SOURCES"; then
+  rm -f "$IFACE_STAMP"
   if ! MEDAKA_ROOT="$ROOT" "$OUT" interface write --stdlib >"$WORK/iface.out" 2>&1; then
     echo "FAIL: '$OUT interface write --stdlib' failed, so some stdlib interface files (.mdki, .mdke, .mdkd) are not fresh:"
     cat "$WORK/iface.out"; exit 1
   fi
+  iface_stamp "$IFACE_STAMP" "$ROOT/stdlib" "$OUT" "$IFACE_SOURCES"
 fi
 
 # Record WHICH SOURCE this emitter was built from — FP_FULL (compiler + runtime), so

@@ -291,9 +291,8 @@ def _run_contained(command, environment, transcript, limits, requests, started, 
         except (OSError, ValueError, UnicodeError):
             observer_failure = True
     if limits.get('trace', True) and status == 0:
-        known = {'medaka_check', 'medaka_type_at', 'medaka_symbols', 'medaka_definition',
-                 'medaka_references', 'medaka_implementations',
-                 'medaka_explain_dispatch', 'medaka_fmt', 'medaka_lint', 'medaka_test'}
+        known = {'medaka_check', 'medaka_find', 'medaka_explain', 'medaka_rename',
+                 'medaka_preview_edit', 'medaka_test'}
         expected = []
         for index, request in enumerate(requests):
             if isinstance(request, list):

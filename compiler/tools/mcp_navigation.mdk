@@ -77,11 +77,17 @@ placeProperties = [
   property
     "file"
     "string"
-    "With `line`: the .mdk file. With `name`: a place in the project to look in (default: the server's project).",
-  property "line" "integer" "0-based. For a local, or instead of `name`.",
-  property "col" "integer" "0-based, in UTF-16 units.",
+    "Alone: the file to outline. With `line`: the file. With `name` or `query`: a place in the project to look in (default: the server's project).",
+  property
+    "line"
+    "integer"
+    "With `file`, for a local or instead of `name`: the line, from 1.",
+  property "col" "integer" "The column on `line`, from 0, in UTF-16 units.",
   property "symbol" "string" "The name on `line`, instead of `col`.",
-  property "handle" "string" "A `handle` from medaka_symbols.",
+  property
+    "handle"
+    "string"
+    "Instead of a name or a place: the `handle` a `query` answer gave.",
 ]
 
 limitProperty : String -> (String, Json)
@@ -89,53 +95,34 @@ limitProperty fallback =
   property "limit" "integer" "Most rows to return (default \{fallback})."
 
 export
-definitionSchema : Json
-definitionSchema = objectSchema placeProperties []
-
-export
-referencesSchema : Json
-referencesSchema =
+findSchema : Json
+findSchema =
   objectSchema
     (placeProperties
       ++ [
         property
-          "includeDeclaration"
-          "boolean"
-          "Include the declaration (default true).",
-        limitProperty "1000",
+          "what"
+          "string"
+          "With a name or a place: \"uses\" (default, the declaration among them), \"definition\" or \"impls\".",
+        property
+          "query"
+          "string"
+          "Instead of `name`: part of a name, in any case, to list declarations; `module.name` narrows to a module; empty lists all.",
+        property
+          "kind"
+          "string"
+          "With `query`: value, type, interface, constructor, field, method or effect.",
+        property
+          "scope"
+          "string"
+          "With `query`: \"project\" (default), \"library\" or \"all\".",
+        property "body" "boolean" "With `query`: include the source text.",
+        limitProperty "1000 uses, 50 declarations",
+        property
+          "cursor"
+          "string"
+          "With `query`: the `nextCursor` of the page before.",
       ])
-    []
-
-export
-implementationsSchema : Json
-implementationsSchema =
-  objectSchema (placeProperties ++ [limitProperty "200"]) []
-
-export
-symbolsSchema : Json
-symbolsSchema =
-  objectSchema
-    [
-      property
-        "file"
-        "string"
-        "The file to outline, or with `query` a place in the project to search (default: the server's project).",
-      property
-        "query"
-        "string"
-        "Part of a name, in any case; `module.name` narrows to a module; empty lists all.",
-      property
-        "scope"
-        "string"
-        "With `query`: \"project\" (default), \"library\" or \"all\".",
-      property
-        "kind"
-        "string"
-        "With `query`: value, type, interface, constructor, field, method or effect.",
-      property "body" "boolean" "With `query`: include the source text.",
-      limitProperty "50, at most 500",
-      property "cursor" "string" "The `nextCursor` of the page before.",
-    ]
     []
 
 -- ── arguments ────────────────────────────────────────────────────────────────
@@ -197,7 +184,7 @@ subjectOf tool session stdlibDir args = match textField "handle" args
       match named snap name
         [] =>
           Err
-            "\{tool}: nothing is declared with the name `\{trim name}` in the project at \{snapshotRoot snap} or in the library. medaka_symbols {\"query\": ...} finds names by a part; a local is addressed by `file`, `line` and `symbol`"
+            "\{tool}: nothing is declared with the name `\{trim name}` in the project at \{snapshotRoot snap} or in the library. medaka_find {\"query\": ...} finds names by a part; a local is addressed by `file`, `line` and `symbol`"
         [symbol] => Ok (BySymbol snap symbol)
         several => Ok (Undecided snap (trim name) several)
     _ => map ByPlace (placeOf tool session stdlibDir args)
@@ -251,9 +238,9 @@ byOwner s = match s.syOwner
 
 handleRefusal : String -> HandleError -> String
 handleRefusal handle MalformedHandle =
-  "'\{handle}' is not a symbol handle; medaka_symbols {\"query\": \"<name>\"} gives handles"
+  "'\{handle}' is not a symbol handle; medaka_find {\"query\": \"<name>\"} gives handles"
 handleRefusal _ (StaleHandle name) =
-  "the handle for '\{name}' belongs to other sources: a file changed since, or another server gave it. Search again with medaka_symbols {\"query\": \"\{name}\"}"
+  "the handle for '\{name}' belongs to other sources: a file changed since, or another server gave it. Search again with medaka_find {\"query\": \"\{name}\"}"
 
 placeOf : String -> Session -> String -> Json -> <IO> Result String Place
 placeOf tool session stdlibDir args = match (
@@ -504,12 +491,12 @@ dependentFields snap s = match (coverageOf snap).cvDependents
     [("otherProjects", jArray (map JString dirs))]
   _ => []
 
--- ── medaka_definition ────────────────────────────────────────────────────────
+-- ── medaka_find ────────────────────────────────────────────────────────
 
 export
 definitionReply : Session -> String -> Json -> <IO> Result String Json
 definitionReply session stdlibDir args = do
-  subject <- subjectOf "medaka_definition" session stdlibDir args
+  subject <- subjectOf "medaka_find" session stdlibDir args
   Ok (match subject
     BySymbol snap symbol => definitionOf snap identity (OfSymbol symbol)
     Undecided snap name symbols => undecided snap name symbols
@@ -578,7 +565,7 @@ definitionOf snap uri target = match definitionSite snap target
 
 missOrMany : Place -> Int -> Answer -> Json
 missOrMany place col answer =
-  let at = "line \{intToString place.plLine} col \{intToString col}"
+  let at = "line \{intToString (place.plLine + 1)} col \{intToString col}"
   match answer
     OneOf why targets =>
       let snap = place.plSnap
@@ -604,7 +591,7 @@ missOrMany place col answer =
         _ if any (== place.plPath) (coverageOf place.plSnap).cvUnparsed =>
           "'\{place.plFile}' does not parse, so what its names mean is not known; medaka_check says why"
         Some name =>
-          "what `\{name}` at \{at} names is not known to this index; medaka_type_at gives its type"
+          "what `\{name}` at \{at} names is not known to this index; medaka_explain gives its type"
         None => "no symbol at \{at}"
       jObject (missFields place note)
 
@@ -614,12 +601,12 @@ targetRow snap uri (OfSymbol s) =
 targetRow _ _ (OfLocal _ name) =
   jObject [("name", JString name), ("kind", JString "local")]
 
--- ── medaka_references ────────────────────────────────────────────────────────
+-- ── medaka_find ────────────────────────────────────────────────────────
 
 export
 referencesReply : Session -> String -> Json -> <IO> Result String Json
 referencesReply session stdlibDir args = do
-  subject <- subjectOf "medaka_references" session stdlibDir args
+  subject <- subjectOf "medaka_find" session stdlibDir args
   let answer snap target =
     referencesOf
       snap
@@ -670,7 +657,7 @@ referencesOf snap withDefinition limit target =
           (
             "note",
             JString
-              "possibleFieldUses counts accesses to a field of this name that may be another record's, or the read of a `Ref`; the type before the `.` decides, which medaka_type_at gives",
+              "possibleFieldUses counts accesses to a field of this name that may be another record's, or the read of a `Ref`; the type before the `.` decides, which medaka_explain gives",
           ),
         ])
       ++ (if isEmpty found.rfSpellings then
@@ -701,12 +688,12 @@ mergeSites (x :: xs) (y :: ys) =
   else
     y :: mergeSites (x :: xs) ys
 
--- ── medaka_implementations ───────────────────────────────────────────────────
+-- ── medaka_find ───────────────────────────────────────────────────
 
 export
 implementationsReply : Session -> String -> Json -> <IO> Result String Json
 implementationsReply session stdlibDir args = do
-  subject <- subjectOf "medaka_implementations" session stdlibDir args
+  subject <- subjectOf "medaka_find" session stdlibDir args
   let limit = limitOf 200 100000 args
   Ok (match subject
     BySymbol snap symbol => implementationsOf snap limit symbol
@@ -775,9 +762,9 @@ implementationRow snap ofMethod i =
 flag : String -> Bool -> List (String, Json)
 flag name on = if on then [(name, JBool True)] else []
 
--- ── medaka_symbols, searching ────────────────────────────────────────────────
+-- ── medaka_find, searching ────────────────────────────────────────────────
 
--- Whether a medaka_symbols call searches the project; without a query it outlines
+-- Whether a medaka_find call searches the project; without a query it outlines
 -- one file.
 export
 asksForSearch : Json -> Bool
@@ -821,7 +808,7 @@ scopeOf (Some "library") = Ok InLibrary
 scopeOf (Some "all") = Ok Everywhere
 scopeOf (Some other) =
   Err
-    "medaka_symbols: 'scope' is \"project\", \"library\" or \"all\", not '\{other}'"
+    "medaka_find: 'scope' is \"project\", \"library\" or \"all\", not '\{other}'"
 
 kindOf : Option String -> Result String (Option SymbolKind)
 kindOf None = Ok None
@@ -829,7 +816,7 @@ kindOf (Some name) = match find (k => kindName k == name) symbolKinds
   Some k => Ok (Some k)
   None =>
     Err
-      "medaka_symbols: 'kind' is one of \{join ", " (map kindName symbolKinds)}, not '\{name}'"
+      "medaka_find: 'kind' is one of \{join ", " (map kindName symbolKinds)}, not '\{name}'"
 
 startOf : Snapshot -> Option String -> Result String Int
 startOf _ None = Ok 0
@@ -841,7 +828,7 @@ startOf snap (Some cursor) = match split ":" cursor
 
 staleCursor : String
 staleCursor =
-  "medaka_symbols: this cursor belongs to other sources; repeat the search without 'cursor'"
+  "medaka_find: this cursor belongs to other sources; repeat the search without 'cursor'"
 
 searchRow : Snapshot -> Bool -> Detail -> Json
 searchRow snap withBody d =

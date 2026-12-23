@@ -191,7 +191,7 @@ import tools.doctest.{Engine(..)}
 import tools.repl.{initSession, judgeReplProject, replLoop}
 import tools.repl_vm.{openHost, newSession, sessionLoop}
 import tools.lsp.{runServer}
-import tools.mcp.{runMcpEvalTest, runMcpServer}
+import tools.mcp.{checkChangedText, runMcpEvalTest, runMcpServer}
 import tools.test_record.{closeTestRecord, openTestRecord, recordSelected}
 import tools.doc.{
   runDoc,
@@ -609,7 +609,8 @@ cliStdlibExportsEnv names =
 checkHelpText : String
 checkHelpText = stringConcat [
   "medaka check — Type-check a file without running it\n", "\n", "Usage:\n",
-  "  medaka check [--json] [--types] [--allow-internal] <file.mdk>\n", "\n",
+  "  medaka check [--json] [--types] [--allow-internal] <file.mdk>\n",
+  "  medaka check --changed [--since <rev>]\n", "\n",
   "  --json            emit the {\"files\":[...]} structured-diagnostics\n",
   "                    envelope instead of human text\n",
   "  --types           show the full inferred-scheme dump, prelude included\n",
@@ -619,7 +620,13 @@ checkHelpText = stringConcat [
   "  --allow-internal  permit internal-only externs outside stdlib/\n",
   "  --target <name>   refuse a program whose `main` performs a label this\n",
   "                    target profile does not grant (default: [target] in\n",
-  "                    medaka.toml, else no target check)\n"
+  "                    medaka.toml, else no target check)\n",
+  "  --changed         check the .mdk files under this directory that differ\n",
+  "                    from the last commit or are untracked, each with the\n",
+  "                    files of its project that depend on it; takes no file\n",
+  "                    and no other flag than --since\n",
+  "  --since <rev>     with --changed: the commit to compare with (default:\n",
+  "                    HEAD)\n"
 ]
 
 -- C2: `check`'s whole flag vocabulary, as `checkHelpText` documents it.
@@ -641,7 +648,25 @@ checkArgSpec =
         ["--allow-internal"]
         "permit internal-only externs outside stdlib/",
       value ["--target"] "NAME" "target profile `main` must fit",
+      switch
+        ["--changed"]
+        "check the files that differ from the last commit, with the files that depend on them",
+      value ["--since"] "REV" "with --changed: the commit to compare with",
     ])
+
+-- `medaka check --changed`: the answer the MCP server's check tool gives with no file.
+runCheckChangedCmd : String -> <IO> Unit
+runCheckChangedCmd since =
+  let stdlibDir = joinPath (envOr "MEDAKA_ROOT" (defaultMedakaRoot ())) "stdlib"
+  let answer = do
+    prelude <- readPreludeSources stdlibDir
+    let _ = loadCheckPrelude prelude
+    checkChangedText prelude.pnRuntimeSrc prelude.pnCoreSrc stdlibDir since
+  match answer
+    Err why => dieMsg "medaka check --changed: \{why}"
+    Ok (text, hasError) =>
+      putStrLn text
+      if hasError then stageExit 1
 
 runCheckCmd : List String -> <IO> Unit
 runCheckCmd argv =
@@ -664,7 +689,23 @@ runCheckCmd argv =
           Some t => ["--target", t]
           None => []),
   }
+  let since = lastValue "--since" a
+  let changedMode = flag "--changed" a
+  let hasOther =
+    jsonMode
+      || typesMode
+      || allowInternal
+      || isSome (lastValue "--target" a)
+      || not (isEmpty a.positionals)
   match a.positionals
+    _ if isSome since && not changedMode =>
+      ePutStrLn "medaka check: --since goes with --changed"
+      stageExit 1
+    _ if changedMode && hasOther =>
+      ePutStrLn
+        "medaka check: --changed takes no file and no other flag than --since"
+      stageExit 1
+    _ if changedMode => runCheckChangedCmd (optionOr "HEAD" since)
     [] if not jsonMode => runCheckProjectCmd manyFlags
     [target] if not jsonMode
       && isOk (listDir target) => runCheckManyTargets manyFlags [target]
