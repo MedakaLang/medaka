@@ -1,0 +1,11 @@
+-- The annotated lambda returns a path its annotation does not name.
+import fs.{errCode}
+
+rd : (p : String) -> <FileRead p> String
+rd p = match readFile p
+  Ok s => s
+  Err e => p ++ ": " ++ errCode e
+
+main : <FileRead "no-such/a.txt", Stdout> Unit
+main =
+  println (rd (((_ => "no-such/b.txt") : Unit -> String @"no-such/a.txt") ()))

@@ -3294,3 +3294,122 @@ test "a field read that waits for its record flows into the type its use gave" =
           ok s = (r => cfgs [r.spot]) s
           """),
   ]
+
+-- A lambda checked against a written arrow, wherever the arrow is written.
+declaredArrows : String
+declaredArrows =
+  """
+    interface Loads s where
+      loadAt : s -> (p : String) -> <Store p> Int
+    interface Loads2 s where
+      loadFirst : s -> (p : String) -> (q : String) -> <Store p> Int
+    data Loader (p : Authority Store) = Loader { path : String @p, go : String @p -> <Store p> Int }
+    """
+
+test "an annotated lambda is checked against its annotation as a signed function is" = expectAll
+  [
+    accepts
+      """
+        ok : Unit -> <Store "cfg/a"> Int
+        ok _ = load (((_ => "cfg/a") : Unit -> String @"cfg/a") ())
+        """,
+    accepts
+      """
+        ok : Unit -> <Store "cfg/a"> Int
+        ok _ = ((q => load q) : (p : String) -> <Store p> Int) "cfg/a"
+        """,
+    accepts
+      """
+        ok : Unit -> <Store "cfg/a"> Int
+        ok _ = ((_ => q => load q) : Int -> (p : String) -> <Store p> Int) 1 "cfg/a"
+        """,
+    rejects
+      """
+        bad : Unit -> <Store "cfg/a"> Int
+        bad _ = load (((_ => "etc/x") : Unit -> String @"cfg/a") ())
+        """,
+    rejects
+      """
+        bad : (Unit -> String) -> <Store "cfg/a"> Int
+        bad k = load (((_ => k ()) : Unit -> String @"cfg/a") ())
+        """,
+    diagnosed
+      """
+        bad : Unit -> <Store "cfg/a"> Int
+        bad _ = load (((_ => "etc/x") : Unit -> String @"etc/x") ())
+        """,
+    diagnosed
+      """
+        bad : Unit -> <Store "cfg/a"> Int
+        bad _ = ((q => load "etc/x") : (p : String) -> <Store p> Int) "cfg/a"
+        """,
+  ]
+
+test "a pure lambda annotated with an open row runs under a closed one" = expectAll
+  [
+    accepts """
+        ok : Unit -> Int
+        ok _ = ((_ => 1) : Unit -> <q> Int) ()
+        """,
+    diagnosed
+      """
+        bad : Unit -> Int
+        bad _ = ((_ => load "cfg/a") : Unit -> <q> Int) ()
+        """,
+    diagnosed
+      """
+        bad : (Unit -> <e> Int) -> Int
+        bad k = ((_ => k ()) : Unit -> <q> Int) ()
+        """,
+  ]
+
+test "a method body and a field that are lambdas take the declared path" = expectAll
+  [
+    accepts
+      (declaredArrows ++ """
+          impl Loads Int where
+            loadAt _ = q => load q
+          """),
+    accepts
+      (declaredArrows
+        ++ """
+          impl Loads2 Int where
+            loadFirst _ = a => b => load a
+          """),
+    accepts
+      (declaredArrows
+        ++ """
+          ok : Loader "cfg/a"
+          ok = Loader { path = "cfg/a", go = q => load q }
+          """),
+    rejects
+      (declaredArrows
+        ++ """
+          impl Loads Int where
+            loadAt _ = q => load "etc/x"
+          """),
+    rejects
+      (declaredArrows
+        ++ """
+          impl Loads Int where
+            loadAt _ = q => load (q ++ "/x")
+          """),
+    rejects
+      (declaredArrows
+        ++ """
+          impl Loads2 Int where
+            loadFirst _ = a => b => load b
+          """),
+    diagnosed
+      (declaredArrows
+        ++ """
+          impl Loads Int where
+            loadAt _ = q => load q + lookup "HOME"
+          """),
+    diagnosed
+      (declaredArrows
+        ++ """
+          bad : Loader "cfg/a"
+          bad = Loader { path = "cfg/a", go = q => load "etc/x" }
+          """),
+  ]

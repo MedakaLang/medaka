@@ -960,15 +960,11 @@ flowFieldAssign env rname ri subst fn val known =
     Some fm =>
       -- A supplied field flows into its slot at the value's span.
       let at = envAtIfSome (exprSpanLoc val) env
+      let slot = substRecordField env.teDyn.dcModule.mcGraph subst fm
       let vt = match known
         Some t => t
-        None => infer at val
-      argumentIntoOrd
-        True
-        at
-        (Some val)
-        (substRecordField env.teDyn.dcModule.mcGraph subst fm)
-        vt
+        None => inferExpected at val slot
+      argumentIntoOrd True at (Some val) slot vt
 
 -- Receiver-directed field resolution.  Infer the
 -- receiver FIRST, then pick the owning record by its head tycon when known; if
@@ -1979,12 +1975,11 @@ inferBindingChecked judge outer expected pats body =
     (joinCellOf env.teDyn.dcModule.mcGraph)
     (_ =>
       let bodyEnv = extendLocalVars env (snd pr)
-      let actual = infer bodyEnv body
       match expected
         Some want => match resultAfterArrows arity want
-          Some result => checkedInto bodyEnv body result actual
-          None => actual
-        None => actual)
+          Some result => inferChecked bodyEnv body result
+          None => infer bodyEnv body
+        None => infer bodyEnv body)
   closeExistentialScope env.teDyn.dcModule scope bodyTy (exprLoc body)
   let force = if isEmptyL pats then bodyEff else pureRow
   -- closure construction is pure; only the source body's final application runs it
@@ -2214,6 +2209,12 @@ checkedInto env e expected actual =
       argumentInto (envAtIfSome (exprLoc e) env) (Some e) expected actual
       expected
     _ => actual
+
+-- The body [e] of a signed binding, a method or a lambda, inferred against the type
+-- [expected] its arrow declares for it and checked into that type.
+inferChecked : TcEnv -> Expr -> Mono -> Mono
+inferChecked env e expected =
+  checkedInto env e expected (inferExpected env e expected)
 
 -- The argument node of an application, when the callee's syntax is an
 -- application at all; every other node is not one and has no argument to
@@ -2638,8 +2639,11 @@ inferAnnot env e ty
 inferAscribed : TcEnv -> Expr -> Ty -> (Mono, List (String, Mono), SigVars)
 inferAscribed env e ty =
   checkAnnotationRow env.teDyn.dcModule ty
-  let t = infer env e
   let (annot, written, sigVars) = astTypeFreshTbl env.teDyn.dcModule ty
+  -- The written type is known before the expression is inferred, so an annotated
+  -- lambda takes its parameters' types and its result's from it, as a signed
+  -- binding's does.
+  let t = inferExpected env e annot
   -- The annotated expression flows into the written type as an argument
   -- into its parameter: a qualified annotation bounds its abstraction.
   argumentIntoOrd True env (Some e) annot t
@@ -3456,12 +3460,7 @@ inferClauseEff outer peel (pats, body) =
     (_ => match peel
       Some src => match resultAfterArrows (listLen pats) src
         Some expected =>
-          let bodyEnv = extendLocalVars env (snd pr)
-          checkedInto
-            bodyEnv
-            body
-            expected
-            (inferExpected bodyEnv body expected)
+          inferChecked (extendLocalVars env (snd pr)) body expected
         None => infer (extendLocalVars env (snd pr)) body
       None => infer (extendLocalVars env (snd pr)) body)
   closeExistentialScope env.teDyn.dcModule scope bodyTy (exprLoc body)

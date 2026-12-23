@@ -1,0 +1,5 @@
+-- The annotation's row variable does not hide what the lambda performs.
+loud : Unit -> Unit
+loud _ = ((_ => println "x") : Unit -> <q> Unit) ()
+
+main = println (debug (loud ()))

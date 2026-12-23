@@ -893,7 +893,12 @@ declared qualified type: a signed binding's body against its declared result
 lambda or method body against the arrow it is checked against, and an
 annotated expression against its annotation. The expression then has the
 declared type, so a use of the binding reads the declared qualifier, never the
-body's abstraction. A flexible `κ` accumulates lower bounds by
+body's abstraction. Where the expression is a lambda, the written arrow is known
+before its body is judged: its parameters have the arrow's parameter types and its
+body flows into the arrow's result, one arrow after another. So `q => load q` is a
+`(p : String) →^<Store p> Int` wherever it is written against that type: as a signed
+binding's body, as the body of a method's clause or default, as a supplied field, and
+under an annotation. A flexible `κ` accumulates lower bounds by
 symbolic join, subject to its upper bounds; the scope that owns it takes the
 least solution, variables bounded by each other collapsing to one representative
 first. A pattern-ranging `κ` takes the least solution among patterns, `π` of
@@ -1239,7 +1244,10 @@ row on that arrow alone: with `f : A -> <p> B -> <q> C`, the body of `f a b = �
 performs within `q`, and `f a`, which runs no body, is charged `p` all the same.
 An annotation on an expression or a local value bounds no forcing: the expression is
 evaluated where it stands, as part of the body around it. A row its type leads with,
-written or through an alias, is refused (`T-EFFECT-KIND-MISMATCH`). The body of a `test`
+written or through an alias, is refused (`T-EFFECT-KIND-MISMATCH`). A row variable
+in its type is chosen where the expression is used, as a signed binding's is at each
+use: a pure lambda annotated `Unit →^q String` runs under a closed row, and one that
+performs `Stdout` or a caller's `e` adds it to the row it runs under. The body of a `test`
 or a `prop` is judged as a binding's body with no written row.
 An interface method without a forcing annotation also promises pure forcing:
 generic clients must not depend on inspecting the selected implementation. Method

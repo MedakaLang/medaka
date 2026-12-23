@@ -1,0 +1,13 @@
+-- A lambda annotated as returning one path, or as reading the path it is given, is held
+-- to that path as a signed function is.
+import fs.{errCode}
+
+rd : (p : String) -> <FileRead p> String
+rd p = match readFile p
+  Ok s => s
+  Err e => p ++ ": " ++ errCode e
+
+main : <FileRead "no-such/a.txt", Stdout> Unit
+main =
+  println (rd (((_ => "no-such/a.txt") : Unit -> String @"no-such/a.txt") ()))
+  println (((q => rd q) : (p : String) -> <FileRead p> String) "no-such/a.txt")

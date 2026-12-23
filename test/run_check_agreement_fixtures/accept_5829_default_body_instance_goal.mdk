@@ -1,0 +1,24 @@
+-- A default body's goal is answered by an instance whose requirement the method's own
+-- constraint states, as in an instance's body and a function's.
+interface K a where
+  k : a -> String
+interface G a requires K a where
+  g : a -> String
+interface D a b where
+  d : a -> b -> String
+data Two a = Two a
+impl K Int where
+  k _ = "ki"
+impl G Int where
+  g _ = "gi"
+impl D a (Two b) requires K a where
+  d x _ = "d(" ++ k x ++ ")"
+useD : D a b => a -> b -> String
+useD x y = "u:" ++ d x y
+interface M a where
+  m : a -> String
+  c : K z => a -> z -> String
+  c x y = d y (Two x)
+impl M Int where
+  m _ = "mi"
+main = println (c (1 : Int) (2 : Int))
