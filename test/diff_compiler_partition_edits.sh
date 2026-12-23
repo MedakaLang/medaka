@@ -15,6 +15,11 @@
 # `program` partition is byte-identical: nearly every partition imports from it,
 # so a change to it costs the whole ThinLTO link.
 #
+# Every emit is also made a second time over one module store
+# (compiler/driver/module_store.mdk) carried through the whole run, and must
+# write the same bytes: the store serves the modules an edit left alone, so this
+# is the check that a served module lowers to what its own check lowers to.
+#
 # Usage: sh test/diff_compiler_partition_edits.sh
 # Exit:  0 every check held, 1 a check failed, 2 no emitter built.
 set -u
@@ -25,7 +30,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 EMITTER="${MEDAKA_EMITTER:-$ROOT/medaka_emitter}"
 FIX="$ROOT/test/partition_edit_fixtures"
 [ -x "$EMITTER" ] || { echo "build native first: make medaka (missing $EMITTER)"; exit 2; }
-unset MEDAKA_EMIT_HALF
+unset MEDAKA_EMIT_HALF MEDAKA_MODULE_STORE MEDAKA_STAGE_COUNTS
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -52,14 +57,34 @@ edit_line() {
   cp "$WORK/edited" "$PROJ/$1"
 }
 
-# snapshot <name>: emit $PROJ into $WORK/<name>.ll and split it.
+# snapshot <name>: emit $PROJ into $WORK/<name>.ll and split it. The emit over
+# the store leaves its stage counts in $WORK/<name>.stored.err.
 snapshot() {
   if ! "$EMITTER" "$ROOT/stdlib/runtime.mdk" "$ROOT/stdlib/core.mdk" \
       "$PROJ/main.mdk" "$PROJ" "$ROOT/stdlib" > "$WORK/$1.ll" 2> "$WORK/$1.err"; then
     cat "$WORK/$1.err"
     return 1
   fi
+  if ! MEDAKA_MODULE_STORE="$WORK/store" MEDAKA_STAGE_COUNTS=1 \
+      "$EMITTER" "$ROOT/stdlib/runtime.mdk" "$ROOT/stdlib/core.mdk" \
+      "$PROJ/main.mdk" "$PROJ" "$ROOT/stdlib" > "$WORK/$1.stored.ll" 2> "$WORK/$1.stored.err"; then
+    cat "$WORK/$1.stored.err"
+    return 1
+  fi
+  if cmp -s "$WORK/$1.ll" "$WORK/$1.stored.ll"; then
+    rm -f "$WORK/$1.stored.ll"
+  else
+    bad store "$1: the IR differs when the emit runs over a module store"
+    diff "$WORK/$1.ll" "$WORK/$1.stored.ll" | grep '^[<>]' | head -10 | cut -c1-200
+  fi
   split_ir "$1"
+}
+
+# stored_count <name> <counter>: that counter of the store's emit of <name>, 0
+# when it printed none.
+stored_count() {
+  awk -F'\t' -v k="$2" '$1 == "[stage]" && $2 == k { n = $3 } END { print n + 0 }' \
+    "$WORK/$1.stored.err"
 }
 
 # split_ir <name>: split $WORK/<name>.ll into
@@ -157,6 +182,20 @@ IMPL='impl.c::Sized|c.Box|.size'
 
 reset_project
 snapshot base || { echo "FAIL the base fixture did not emit or partition"; exit 1; }
+
+# ---- the store is in use, so the comparisons above it are not vacuous -------
+
+# An emitter with no source stamp keeps no store, and every pair of emits would
+# then agree for no reason. The first emit writes the store; an emit of the same
+# sources reads its parses from it and writes nothing.
+snapshot again || { echo "FAIL the base fixture did not emit a second time"; exit 1; }
+if [ "$(stored_count base modstore.write)" -gt 0 ] \
+    && [ "$(stored_count again modstore.write)" -eq 0 ] \
+    && [ "$(stored_count again modstore.parsed.served)" -gt 0 ]; then
+  ok store "written by the first emit ($(stored_count base modstore.write) writes), served to the second"
+else
+  bad store "writes: first emit $(stored_count base modstore.write), second $(stored_count again modstore.write); parses served to the second: $(stored_count again modstore.parsed.served)"
+fi
 
 # ---- the fixture still exercises what the edits are about ------------------
 

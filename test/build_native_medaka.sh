@@ -34,6 +34,7 @@
 #
 # Usage:  sh test/build_native_medaka.sh [output-path]   (default ./medaka)
 #         MEDAKA_LINK_ENTRY=compiler/entries/<x>.mdk sh test/build_native_medaka.sh <output-path>
+#         MEDAKA_MODULE_STORE= sh test/build_native_medaka.sh   (no module store; see builder_emit)
 #           Stage A, then that entry in place of the CLI: the same emitter and the
 #           same partitioned link, with no package, provenance object or cache.
 # Exit:   0 on success; 2 if clang/libgc absent (opt-in skip); 1 on any failure.
@@ -1314,7 +1315,7 @@ pkg_key() {
       cat "$f"
     done ) | pcg_digest)" || return 1
   _pk_env="$(env | grep -E '^(MEDAKA|MDK)_' \
-    | grep -vE '^MEDAKA_(SCRATCH|BUILD_CACHE_DIR|BUILD_CACHE_MAX|PARTITION_CACHE|PARTITION_CACHE_MAX|CODEGEN_JOBS|CODEGEN_PARTS|PARALLEL_CODEGEN|LLVM_BINDIR|TWO_STAGE|EMIT_HALF)=' \
+    | grep -vE '^MEDAKA_(SCRATCH|BUILD_CACHE_DIR|BUILD_CACHE_MAX|PARTITION_CACHE|PARTITION_CACHE_MAX|CODEGEN_JOBS|CODEGEN_PARTS|PARALLEL_CODEGEN|LLVM_BINDIR|TWO_STAGE|EMIT_HALF|MODULE_STORE)=' \
     | LC_ALL=C sort)"
   printf '%s\n' 'package-emit-v1' "$_pk_emitter" "$_pk_stdlib" "$ABI_VERSION" \
     'MEDAKA_EMIT_HALF=package' "$_pk_env" "$1" \
@@ -1431,6 +1432,12 @@ reseed_emitter() {
   [ "$_reseed_rc" = 0 ] && [ -x "$EMITTER" ]
 }
 
+# The builder keeps its typecheck results, per module, in the directory
+# MEDAKA_MODULE_STORE names (compiler/driver/module_store.mdk): the default is
+# this tree's .medaka/module-store, and an empty value turns it off.  The files
+# are keyed by the builder's own fingerprint, so they serve until it is replaced.
+# Deleting the directory costs the next build its time and nothing else.
+#
 # builder_emit BINARY OUT_LL ERR_FILE TARGET_MDK: a `medaka` as the emitter, over
 # a graph. 0: IR that fits the runtime. 3: it rejected the tree (a parse error or a
 # diagnostic, in ERR_FILE). 4: it crashed, or its IR is for another ABI.
@@ -1442,9 +1449,11 @@ reseed_emitter() {
 # the CLI graph took 47.7 s and 62.5 CPU-s against 55.2 s and 71 with it on
 # (2026-12-22, two alternating pairs), and printed the same IR.
 builder_emit() {
-  MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-0}" MEDAKA_EMITTER_MODE=1 "$1" "$RUNTIME" "$CORE" "$4" "$SELFHOST" "$STDLIB" > "$2" 2>"$3"
+  MEDAKA_MODULE_STORE="${MEDAKA_MODULE_STORE-$ROOT/.medaka/module-store}" \
+    MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-0}" MEDAKA_EMITTER_MODE=1 "$1" "$RUNTIME" "$CORE" "$4" "$SELFHOST" "$STDLIB" > "$2" 2>"$3"
   case "$?" in
-    0) abi_matches "$2" && return 0
+    0) grep '^module store: ' "$3" >&2
+       abi_matches "$2" && return 0
        echo "the builder's IR does not match runtime ABI $ABI_VERSION" >> "$3"
        return 4 ;;
     1|3) return 3 ;;

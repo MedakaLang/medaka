@@ -1,0 +1,339 @@
+-- compiler/driver/module_store.mdk: the per-module store of an emitter drive.
+--
+-- `MEDAKA_MODULE_STORE=<absolute directory>` names it.  A drive with a store
+-- seeds every module of its graph whose stored files carry the key the module
+-- has now, serves those and checks the rest, and after a drive with no error
+-- writes what it checked.  The files are the ones `medaka interface write`
+-- produces (`.mdki`, `.mdke`, `.mdkd`), under the same `FileKey`, whose compiler
+-- identity is this process's own build fingerprint; nothing is read from beside
+-- the sources.  Layout below the directory:
+--   modules/<root>/<module id>.mdk{i,e}   <root>: a digest of the directory the
+--                                         module id is relative to
+--   decls/<path>.mdkd                     <path>: a digest of the source path
+--   prelude/core.mdk{i,e}
+-- A write replaces its target by rename, so builds may share a store: a reader
+-- sees one writer's whole file, and a pair from two writers fails the digest the
+-- trees file holds of its interface.
+
+import string as S
+import support.path.{canonicalOrSelf, dirOf, joinPath}
+import support.ordmap.{OrdMap, omEmpty, omFromPairs, omLookup}
+import support.stage_count.{stageBump}
+import driver.loader.{LoadedDecls, ModuleParser, loadedSourceDigest}
+import driver.prelude_write.{elaborateCore, writeAllAtomically}
+import driver.interface_files.{
+  PreludeInputs(..), LoadedModule(..), FileVerdict(..), driveJoin,
+  highWaterOfSections, interfacesDisabled, loadPreludeElab, preludeInterfaceKey,
+  seedStoredTreeFiles, shippedInputsFor
+}
+import frontend.ast.{Decl}
+import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
+import frontend.parser.{parseLocatedResult}
+import frontend.resolve.{keyedWalk, resolveGraph}
+import types.effect_rows.{Atom}
+import types.interface_frame.{sha256Hex}
+import types.module_interface.{
+  FileKey, ModuleInterface(..), ModuleKey(..), currentModuleInterfaces,
+  moduleInterfaceIdentity, retainModuleInterfaces
+}
+import types.module_interface_sexp.{
+  ModuleSection(..), encodeModuleFileCarrying, encodeModuleFileWith,
+  factsFileCodec
+}
+import types.module_tree_sexp.{treeFileCodec}
+import types.interface_sexp.{
+  PreludeInterfaceFile(..), encodeInterface, mergeSections
+}
+import types.prelude_elab.{
+  PreludeElab, elabKeyOf, encodeElabFile, seedPreludeElab
+}
+import types.prelude_decls.{
+  encodeModuleDecls, moduleDeclsGate, moduleDeclsKey, readModuleDecls
+}
+import types.prelude_interface.{currentPreludeInterface, preludeCacheHit}
+import types.target_profile.{selectedProfile}
+import types.tc_types.{StepKeys(..)}
+import types.typecheck.{checkModulesDiagsChain, driveInputsFor}
+
+-- ── the store ────────────────────────────────────────────────────────────────
+
+export
+moduleStoreEnv : String
+moduleStoreEnv = "MEDAKA_MODULE_STORE"
+
+-- A store: its directory and the identity its files are keyed by.
+public export data ModuleStore = ModuleStore {
+  stDir : String,
+  stCompiler : String,
+}
+
+-- What the environment's value [named] asks of a binary whose build fingerprint
+-- is [compiler]: no store when unset or empty, and none for an unstamped binary,
+-- whose files could not be told from another unstamped compiler's.
+export
+storeAsked : Option String -> String -> Result String (Option ModuleStore)
+storeAsked None _ = Ok None
+storeAsked (Some "") _ = Ok None
+storeAsked (Some dir) compiler
+  | not (S.startsWith "/" dir) =
+    Err "error: \{moduleStoreEnv} must be an absolute directory, not `\{dir}`"
+  | compiler == "" = Ok None
+  | otherwise = Ok (Some ModuleStore { stDir = dir, stCompiler = compiler })
+
+-- `storeAsked` of this process.  `MEDAKA_NO_INTERFACE` turns the store off with
+-- every other saved file.
+export
+moduleStoreOfEnv : Unit -> <IO> Result String (Option ModuleStore)
+moduleStoreOfEnv () =
+  if interfacesDisabled () then
+    Ok None
+  else
+    storeAsked (getEnv moduleStoreEnv) (buildFingerprint ())
+
+-- The directory module [mid], whose source is at [path], is named relative to:
+-- [path] without the file its id spells, else the directory holding it.
+export
+moduleRootOf : String -> String -> String
+moduleRootOf mid path =
+  let below = "/\{S.replaceAll "." "/" mid}.mdk"
+  if S.endsWith below path then
+    S.take (S.length path - S.length below) path
+  else
+    dirOf path
+
+shortDigest : String -> String
+shortDigest s = S.take 32 (sha256Hex s)
+
+-- The path the module's stored files hang off, spelled as a source path so that
+-- its `.mdki` and `.mdke` are named as the files beside a source are.
+export
+storedModulePath : ModuleStore -> String -> String -> String
+storedModulePath store mid canonical =
+  joinPath (moduleDirOf store mid canonical) "\{mid}.mdk"
+
+moduleDirOf : ModuleStore -> String -> String -> String
+moduleDirOf store mid canonical =
+  joinPath
+    (joinPath store.stDir "modules")
+    (shortDigest (moduleRootOf mid canonical))
+
+export
+storedDeclsPath : ModuleStore -> String -> String
+storedDeclsPath store canonical =
+  joinPath (joinPath store.stDir "decls") "\{shortDigest canonical}.mdkd"
+
+preludeDirOf : ModuleStore -> String
+preludeDirOf store = joinPath store.stDir "prelude"
+
+-- A directory that exists is the ordinary case, and one that cannot be made
+-- shows as the failed write below it.
+ensureDirs : List String -> <IO> Unit
+ensureDirs [] = ()
+ensureDirs (d :: rest) =
+  bestEffort "the directory may exist" (makeDir d)
+  ensureDirs rest
+
+-- Write [files] when [writable], and answer whether the store can still be
+-- written.  A store that cannot be written costs the next build its time and
+-- nothing else, so the first failure is said and the caller stops trying;
+-- [files] is a thunk so that nothing is encoded after that.
+storeWrite : Bool -> (Unit -> List (String, String)) -> <IO> Bool
+storeWrite writable files =
+  if not writable then
+    False
+  else match writeAllAtomically (files ())
+    Ok _ =>
+      stageBump "modstore.write"
+      True
+    Err e =>
+      ePutStrLn "module store: \{e}"
+      False
+
+-- ── parsed declarations ──────────────────────────────────────────────────────
+
+-- A parse the store did not hold: its file, the source digest and the parser's
+-- own result, taken before the loader rewrites imports per package.
+public export data ParsedMiss = ParsedMiss String String (List Decl)
+
+-- The loader's parser over [store].  A module's declarations are a function of
+-- its text and the compiler, so their key names no module.
+export
+storeModuleParser : ModuleStore -> Ref (List ParsedMiss) -> ModuleParser
+storeModuleParser store misses =
+  path src =>
+    let file = storedDeclsPath store (canonicalOrSelf path)
+    let digest = loadedSourceDigest path src
+    match storedDecls file digest store.stCompiler
+      Some decls =>
+        stageBump "modstore.parsed.served"
+        Ok decls
+      None => do
+        decls <- parseLocatedResult src
+        let _ = misses := ParsedMiss file digest decls :: !misses
+        Ok decls
+
+storedDecls : String -> String -> String -> <IO> Option (List Decl)
+storedDecls file digest compiler = match readFile file
+  Err _ => None
+  Ok text => match readModuleDecls (moduleDeclsGate "" digest compiler) text
+    Ok (_, decls) => Some decls
+    Err _ => None
+
+-- ── the prelude ──────────────────────────────────────────────────────────────
+
+export
+storePreludeInputs : ModuleStore -> String -> String -> PreludeInputs
+storePreludeInputs store rsrc csrc =
+  shippedInputsFor store.stCompiler (preludeDirOf store) rsrc csrc
+
+-- Hold the prelude's interface and elaborated trees for [inputs] in this
+-- process, from the store when it has them for the selected profile's IO join,
+-- else made here and written.  A make runs the elaboration, so it must come
+-- before every other drive of the process (`driver/prelude_write.mdk`); the
+-- caller has selected its profile.
+export
+holdStorePrelude : PreludeInputs -> <IO> Unit
+holdStorePrelude inputs =
+  let generation = preludeGeneration inputs.pnRuntimeSrc inputs.pnCoreSrc
+  match loadPreludeElab inputs
+    FileLoaded if isSome (preludeCacheHit generation (driveJoin ())) => ()
+    _ => makeStorePrelude inputs generation
+
+makeStorePrelude : PreludeInputs -> (Int, Int) -> <IO> Unit
+makeStorePrelude inputs generation =
+  match elaborateCore inputs.pnRuntimeSrc inputs.pnCoreSrc
+    Err e => ePutStrLn "module store: \{e}"
+    Ok elab =>
+      stageBump "modstore.prelude.made"
+      seedPreludeElab generation elab
+      let _ =
+        checkModulesDiagsChain
+          (driveInputsFor !selectedProfile False [])
+          ""
+          (Recording [])
+          (resolveGraph
+            (keyedWalk
+              (desugaredPrelude inputs.pnRuntimeSrc)
+              (desugaredPrelude inputs.pnCoreSrc)
+              generation)
+            [])
+      writeStorePrelude inputs elab
+
+writeStorePrelude : PreludeInputs -> PreludeElab -> <IO> Unit
+writeStorePrelude inputs elab = match currentPreludeInterface ()
+  [] => ePutStrLn "module store: the check left no prelude interface"
+  sections =>
+    let key = preludeInterfaceKey "core.mdk" inputs
+    let file = PreludeInterfaceFile {
+      ifKey = key,
+      ifSections =
+        mergeSections (flatMap (s => map (j => (j, snd s)) (fst s)) sections),
+    }
+    ensureDirs [dirOf inputs.pnStdlibDir, inputs.pnStdlibDir]
+    let _ = storeWrite True (_ => [
+      (
+        joinPath inputs.pnStdlibDir "core.mdke",
+        encodeElabFile (elabKeyOf key) elab,
+      ),
+      (joinPath inputs.pnStdlibDir "core.mdki", encodeInterface file),
+    ])
+    ()
+
+-- ── modules ──────────────────────────────────────────────────────────────────
+
+-- What a drive owes the store when it ends without error: each module of the
+-- graph before the entry with its key and the path its files hang off, the
+-- identity each seeded one was given, and the parses the store did not hold.
+public export data StorePending = StorePending {
+  spStore : ModuleStore,
+  spModules : List (LoadedModule, FileKey, String),
+  spSeeded : OrdMap String,
+  spParsed : List ParsedMiss,
+}
+
+-- Seed the module cache from [store] for the modules of [loaded] (the loader's
+-- triples, entry last), [desugared] being their desugared trees.  The keys are
+-- computed for [inputs], the store's prelude inputs.
+export
+seedStore : ModuleStore ->
+  PreludeInputs ->
+  List LoadedDecls ->
+  List (String, List Decl) ->
+  List ParsedMiss ->
+  <IO> StorePending
+seedStore store inputs loaded desugared parsed =
+  let paths =
+    omFromPairs
+      (map
+        ((mid, path, _) =>
+          (mid, storedModulePath store mid (canonicalOrSelf path)))
+        loaded)
+      omEmpty
+  let base = m => optionOr m.lmPath (omLookup m.lmId paths)
+  let (seeded, keyed) = seedStoredTreeFiles base inputs loaded desugared
+  StorePending {
+    spStore = store,
+    spModules = map ((m, key) => (m, key, base m)) keyed,
+    spSeeded = seeded,
+    spParsed = parsed,
+  }
+
+-- Write what the drive just run checked and recorded, and the parses it made.  A
+-- module still under the identity it was seeded with was not checked; one the
+-- drive left unrecorded has no interface in the cache.  The cache is emptied: this
+-- process drives no second time.
+export
+persistStore : StorePending -> <IO> Unit
+persistStore pending =
+  let store = pending.spStore
+  let recorded =
+    omFromPairs
+      (map (mi => (mi.miKey.mkModule, mi)) (currentModuleInterfaces ()))
+      omEmpty
+  retainModuleInterfaces []
+  ensureDirs [
+    store.stDir,
+    joinPath store.stDir "modules",
+    joinPath store.stDir "decls",
+  ]
+  let join = driveJoin ()
+  let writable =
+    fold
+      (ok row => persistModule join recorded pending.spSeeded ok row)
+      True
+      pending.spModules
+  let _ = fold (persistParse store) writable pending.spParsed
+  ()
+
+-- Both writers take whether the store is still writable and answer it.
+persistModule : List Atom ->
+  OrdMap ModuleInterface ->
+  OrdMap String ->
+  Bool ->
+  (LoadedModule, FileKey, String) ->
+  <IO> Bool
+persistModule join recorded seeded writable (m, key, base) =
+  match omLookup m.lmId recorded
+    None =>
+      stageBump "modstore.unrecorded"
+      writable
+    Some mi if omLookup m.lmId seeded == Some (moduleInterfaceIdentity mi)
+      || isNone mi.miTrees => writable
+    Some mi =>
+      ensureDirs [dirOf base]
+      storeWrite writable (_ =>
+        let sections = [ModuleSection { msJoins = [join], msInterface = mi }]
+        let high = highWaterOfSections sections
+        let facts = encodeModuleFileCarrying factsFileCodec key high [] sections
+        let trees = encodeModuleFileWith (treeFileCodec facts) key high sections
+        [("\{base}i", facts), ("\{base}e", trees)])
+
+persistParse : ModuleStore -> Bool -> ParsedMiss -> <IO> Bool
+persistParse store writable (ParsedMiss file digest decls) = storeWrite
+  writable
+  (_ => [
+    (
+      file,
+      encodeModuleDecls (moduleDeclsKey "" digest store.stCompiler) decls,
+    ),
+  ])

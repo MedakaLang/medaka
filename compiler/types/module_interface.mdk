@@ -76,9 +76,10 @@ import types.runtime_types.{BinderRow, BinderTypeTable, addBinderRow}
 import types.tc_types.{
   GraphCtx(..), CrossRun(..), GraphRun(..), GrantState(..), ModuleCtx(..),
   ModuleCells(..), ExportBinding(..), PredicateSlot, MethodPredicateSlot,
-  CDeclaredPrefix, RecordInfo, MethodGrant, PublishedInvocationView, EvCell(..),
-  SiteCell(..), LocalAbs(..), LocalAbsState(..), GrantBinder, GrantOcc,
-  grantTopKey, methodGrantKey, setGrantIds, funSlotRows, funSlotTablePrepend
+  CDeclaredPrefix, RecordInfo, MethodGrant, PublishedInvocationView(..),
+  EvCell(..), SiteCell(..), LocalAbs(..), LocalAbsState(..), GrantBinder,
+  GrantOcc, grantTopKey, methodGrantKey, setGrantIds, funSlotRows,
+  funSlotTablePrepend
 }
 
 -- ── the key ─────────────────────────────────────────────────────────────────
@@ -311,6 +312,7 @@ export data ModuleRows = ModuleRows {
   mrAnyExistentials : Bool,
   mrEvTable : EvTable,
   mrBinders : BinderTypeTable,
+  mrBinderLog : List Int,
   mrTopIds : OrdMap (List Int),
   mrMethodGrants : OrdMap MethodGrant,
   mrSticky : List (String, TcDiag),
@@ -325,6 +327,8 @@ captureModuleRows : GraphCtx -> ModuleRows
 captureModuleRows g =
   let c = g.crossRun
   let r = g.graphRun
+  let logged = r.binderLog.value
+  r.binderLog := []
   ModuleRows {
     mrDispatchIdx = c.universeMethodDispatchIdxByIdRef.value,
     mrDataCtors = c.universeDataCtors.value,
@@ -340,6 +344,7 @@ captureModuleRows g =
     mrAnyExistentials = r.anyExistentialsRef.value,
     mrEvTable = r.evTable.value,
     mrBinders = r.binderRows.value,
+    mrBinderLog = logged,
     mrTopIds = r.grants.gsTopIds.value,
     mrMethodGrants = r.grants.gsMethods.value,
     mrSticky = g.typeErrorsStickyDiags.value,
@@ -386,6 +391,8 @@ thawExport fe =
 -- diagnostics row, [exports] its own export bindings and [private] the rest of its
 -- top-level bindings, [before] the view taken before its check, [mctx] its record
 -- after the drain and [trees] its tree content, which only a tree drive records.
+-- [served] asks for the private bindings and the invocation view, which only a
+-- later hit in this process reads.
 export
 freezeModuleInterface : ModuleKey ->
   Int ->
@@ -395,8 +402,9 @@ freezeModuleInterface : ModuleKey ->
   ModuleRows ->
   ModuleCtx ->
   Option ModuleTrees ->
+  Bool ->
   ModuleInterface
-freezeModuleInterface key serial row exports private before mctx trees =
+freezeModuleInterface key serial row exports private before mctx trees served =
   let after = captureModuleRows mctx.mcGraph
   let (ctorPop, recordPop) = mctx.mcCells.ownPopsRef.value
   let existentials =
@@ -407,7 +415,8 @@ freezeModuleInterface key serial row exports private before mctx trees =
     miSerial = serial,
     miRow = row,
     miExports = map (b => (fst b, freezeExport (snd b))) exports,
-    miPrivate = map (b => (fst b, freezeExport (snd b))) private,
+    miPrivate =
+      if served then map (b => (fst b, freezeExport (snd b))) private else [],
     miDispatchIdx = drop (listLen before.mrDispatchIdx) after.mrDispatchIdx,
     miDataCtors = newPrefix after.mrDataCtors before.mrDataCtors,
     miCtorPop = spMap freezeScheme ctorPop,
@@ -437,16 +446,43 @@ freezeModuleInterface key serial row exports private before mctx trees =
       isNonEmptyL existentials
         || after.mrAnyExistentials && not before.mrAnyExistentials,
     miEvTable = newPrefix after.mrEvTable before.mrEvTable,
-    miBinders =
-      map snd (M.entries (M.difference after.mrBinders before.mrBinders)),
+    miBinders = addedBinders before.mrBinders after,
     miTopIds = M.entries (M.difference after.mrTopIds before.mrTopIds),
     miMethodGrants =
       M.entries (M.difference after.mrMethodGrants before.mrMethodGrants),
     miSticky = newPrefix after.mrSticky before.mrSticky,
     miInvocationView =
-      publishInvocationView mctx.mcCells.invocationViewRef.value,
+      if served then
+        publishInvocationView mctx.mcCells.invocationViewRef.value
+      else
+        PublishedInvocationView [] [] [],
     miTrees = trees,
   }
+
+-- The rows of the binders logged up to [after] that [held] lacks, by ordinal.
+-- The log bounds the walk by what the module added, where a difference of the two
+-- tables would walk every binder before it.
+addedBinders : BinderTypeTable -> ModuleRows -> List BinderRow
+addedBinders held after =
+  map
+    snd
+    (M.entries
+      (fold
+        (acc i => addedBinder held after.mrBinders i acc)
+        M.empty
+        after.mrBinderLog))
+
+addedBinder : BinderTypeTable ->
+  BinderTypeTable ->
+  Int ->
+  Map Int BinderRow ->
+  Map Int BinderRow
+addedBinder held table i acc =
+  if M.has i held then
+    acc
+  else match M.get i table
+    Some row => M.insert i row acc
+    None => acc
 
 -- The tree content of module [mid], just checked and drained, from its marked trees
 -- [marked], its frozen schemes [published], the view [before] taken before its check

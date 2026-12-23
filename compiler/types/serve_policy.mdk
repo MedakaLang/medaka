@@ -99,6 +99,7 @@ export data ServeState = ServeState {
   ssOps : ServeOps,
   ssTrees : Bool,
   ssRecords : Bool,
+  ssForFiles : Bool,
   ssReplayTrees : Bool,
   ssSeeded : OrdMap String,
   ssCompleted : CompletedMains,
@@ -133,12 +134,17 @@ serveStateOf ops capture gctx modules (chain, keys) =
     RecordingWithFiles ks files => (True, False, files, ks)
     RecordingWithValues ks _ => (True, False, omEmpty, ks)
     RecordingWithTrees ks files => (True, True, files, ks)
+    RecordingForFiles ks files => (True, True, files, ks)
     ReadOnly ks => (False, False, omEmpty, ks)
     ReadOnlyTrees ks => (False, True, omEmpty, ks)
+  let forFiles = match keys
+    RecordingForFiles _ _ => True
+    _ => False
   ServeState {
     ssOps = ops,
     ssTrees = False,
     ssRecords = records,
+    ssForFiles = forFiles,
     ssReplayTrees = replayTrees,
     ssSeeded = seeded,
     ssCompleted = match keys
@@ -379,6 +385,7 @@ isSubject prev mid = isSubjectIn prev.mcGraph.config.value.tcSibling mid
 graphPart : ServeState -> ModuleCtx -> String -> String
 graphPart st prev mid
   | not st.ssRecords = joinKey prev.mcGraph.config.value.tcIoJoin
+  | st.ssForFiles = "files"
   | otherwise =
     let graph = joinNl (st.ssGraph :: st.ssIfaces)
     let kept = if st.ssTrees then "\{graph}\ntrees" else graph
@@ -545,6 +552,7 @@ recordChecked st key before mctx own private done =
           before
           mctx
           trees
+          (not st.ssForFiles || omHasKey mid st.ssCapture)
       recordModuleInterface mi
       (
         (

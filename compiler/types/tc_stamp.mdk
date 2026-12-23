@@ -20,7 +20,7 @@ import frontend.ast.{
   UseMember(..), UsePath(..), Variant(..), EvTable
 }
 import types.runtime_types.{
-  BinderRow(..), RuntimeType(..), addBinderRow, runtimeTypeOf
+  BinderRow(..), RuntimeType(..), addBinderRow, binderOrdinal, runtimeTypeOf
 }
 import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
@@ -607,6 +607,11 @@ materializeBinderTypes gctx _ =
           (acc p => addBinderRow (materializeBinder isCell p) acc)
           g.binderRows.value
           (reverseL pending)
+      g.binderLog :=
+        fold
+          (log (PendingBinder bid _ _ _ _) => binderOrdinal bid :: log)
+          g.binderLog.value
+          pending
       g.binderPending := []
 
 materializeBinder : (String -> TyConOrigin -> Bool) ->

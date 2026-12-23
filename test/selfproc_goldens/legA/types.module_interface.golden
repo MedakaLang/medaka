@@ -1,3 +1,5 @@
+addedBinder : Map Int BinderRow -> Map Int BinderRow -> Int -> Map Int BinderRow -> Map Int BinderRow
+addedBinders : Map Int BinderRow -> ModuleRows -> List BinderRow
 applyModuleInterface : GraphCtx -> ModuleInterface -> ((String, (List (String, PubScheme), List TcDiag, List TcDiag)), List (String, ExportBinding))
 applyModuleTrees : GraphCtx -> ModuleTrees -> List Decl
 captureModuleRows : GraphCtx -> ModuleRows
@@ -10,7 +12,7 @@ fileKeysOf : (String -> String) -> Int -> List String -> String -> List (String,
 forgetLocalRows : LocalAbsState -> GrantState -> String -> Unit
 forgetModuleInterfaces : List String -> Unit
 freezeExport : ExportBinding -> FrozenExport
-freezeModuleInterface : ModuleKey -> Int -> (String, (List (String, PubScheme), List TcDiag, List TcDiag)) -> List (String, ExportBinding) -> List (String, ExportBinding) -> ModuleRows -> ModuleCtx -> Option ModuleTrees -> ModuleInterface
+freezeModuleInterface : ModuleKey -> Int -> (String, (List (String, PubScheme), List TcDiag, List TcDiag)) -> List (String, ExportBinding) -> List (String, ExportBinding) -> ModuleRows -> ModuleCtx -> Option ModuleTrees -> Bool -> ModuleInterface
 freezeModuleTrees : String -> List Decl -> List (String, PubScheme) -> ModuleRows -> ModuleCtx -> ModuleTrees
 freshModuleSerial : Unit -> Int
 idsUnder : List String -> Map String (List Int) -> List (String, List Int)

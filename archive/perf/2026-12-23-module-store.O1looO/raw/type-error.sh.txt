@@ -1,0 +1,27 @@
+#!/bin/sh
+# errcase.sh: a tree with a type error, then one with a warning, emitted with no store and over a warm store; compare stderr and exit codes.
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+O=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt
+S=$O/errc; rm -rf "$S"; mkdir -p "$S"; cp -r "$O/ec/store" "$S/store"
+cd "$R" || exit 1
+emit() { # label store
+  MEDAKA_MODULE_STORE="$2" MEDAKA_CORE_LINT=0 MEDAKA_EMITTER_MODE=1 MEDAKA_NO_RUN_CACHE=1 \
+    systemd-run --user --scope -q -p MemoryMax=12G -p MemorySwapMax=0 timeout 900 \
+    "$R/medaka_emitter" "$R/stdlib/runtime.mdk" "$R/stdlib/core.mdk" "$R/compiler/driver/medaka_cli.mdk" "$R/compiler" "$R/stdlib" > "$S/$1.out" 2> "$S/$1.err"
+  echo "$1 rc=$? out=$(wc -c < "$S/$1.out") sha=$(sha256sum < "$S/$1.out" | cut -c1-12) errbytes=$(wc -c < "$S/$1.err") errsha=$(sha256sum < "$S/$1.err" | cut -c1-12)"
+}
+edit() { cp "$1" "$S/keep"; sed -i "$2" "$1"; cmp -s "$1" "$S/keep" && echo "EDIT DID NOT APPLY"; }
+F=compiler/support/util.mdk
+grep -n '^dedup ' "$F" | head -3
+# 1: a type error in a module most of the compiler imports
+edit "$F" 's|^joinNl xs = \(.*\)$|joinNl xs = \1 + 1|'
+grep -n '^joinNl xs' "$F"
+emit err.off ""
+emit err.on "$S/store"
+emit err.on2 "$S/store"
+cp "$S/keep" "$F"
+head -c 600 "$S/err.off.err"; echo
+cmp "$S/err.off.err" "$S/err.on.err" && echo "type error: stderr identical"
+# 2: the restored tree over the store the failing drives touched
+emit restored.on "$S/store"
+git -C "$R" status --short
