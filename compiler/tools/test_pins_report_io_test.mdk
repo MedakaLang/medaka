@@ -71,6 +71,29 @@ engine = "native"
 issue = 73
 seed = 11
 cases = 2
+detail_lines = ["n = 0"]
+failure = "false"
+
+[[pin]]
+file = "moved.mdk"
+kind = "prop"
+name = "moved law"
+engine = "native"
+issue = 73
+seed = 11
+cases = 2
+detail_lines = ["n = 1"]
+failure = "false"
+
+[[pin]]
+file = "law.mdk"
+kind = "prop"
+name = "held law"
+engine = "eval"
+issue = 73
+seed = 11
+cases = 2
+detail_lines = ["n = 0"]
 failure = "false"
 """
 
@@ -96,6 +119,7 @@ test "changed" = fail "changed detail"
 """,
   ),
   ("law.mdk", "prop \"held law\" (n : Int) = False\n"),
+  ("moved.mdk", "prop \"moved law\" (n : Int) = False\n"),
 ]
 
 test "human reports preserve known-red and changed-pin meanings" = withReportFixture
@@ -103,11 +127,18 @@ test "human reports preserve known-red and changed-pin meanings" = withReportFix
   (dir =>
     let held = runHumanReport dir "held.mdk"
     let failures = runHumanReport dir "failures.mdk"
-    let law = runHumanReport dir "law.mdk"
+    let law = boundedVerbSeconds 120 (medakaBin ()) [
+      "test",
+      "--engines",
+      "eval,native",
+      "\{dir}/law.mdk",
+    ]
+    let moved = runHumanReport dir "moved.mdk"
     expectAll [
       expectHeldUnitReport held,
       expectChangedUnitReport failures,
       expectHeldPropertyReport law,
+      expectMovedPropertyReport moved,
     ])
 
 expectHeldUnitReport : Result String (Int, String, String) -> Expectation
@@ -141,10 +172,20 @@ expectHeldPropertyReport (Ok (code, out, _)) = expectAll [
   expectEqual 0 code,
   expectTextContainsAll
     [
+      "Testing \"held law\" [eval] ... KNOWN-RED",
       "Testing \"held law\" [native] ... KNOWN-RED",
       "known-red issue #73 still holds",
       "Seed: 11; Cases: 2",
     ]
+    out,
+]
+
+expectMovedPropertyReport : Result String (Int, String, String) -> Expectation
+expectMovedPropertyReport (Err message) = fail message
+expectMovedPropertyReport (Ok (code, out, _)) = expectAll [
+  expectEqual 1 code,
+  expectTextContainsAll
+    ["known-red issue #73 changed: counterexample changed: n = 0"]
     out,
 ]
 

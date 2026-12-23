@@ -1,5 +1,5 @@
 # META
-source_lines=1852
+source_lines=1869
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted property-test runner.
@@ -1623,10 +1623,8 @@ propResultOf planEnv plans cases seed line name (PropFailed run shrunk fuelExhau
       lineDetailPrefix line,
       "failed after ",
       intToString run,
-      if run == 1 then
-        " test; counterexample: "
-      else
-        " tests; counterexample: ",
+      if run == 1 then " test" else " tests",
+      counterexampleLead,
       renderCounterexample planEnv plans shrunk,
       if fuelExhausted then
         " (WARNING: shrink fuel exhausted, counterexample may not be minimal — see #1307)"
@@ -1635,6 +1633,25 @@ propResultOf planEnv plans cases seed line name (PropFailed run shrunk fuelExhau
     ])
     seed
     cases
+
+counterexampleLead : String
+counterexampleLead = "; counterexample: "
+
+-- The counterexample a failed law's detail names, without the declaration's
+-- line and the case number the interpreter's runner puts before it.
+export
+propResultCounterexample : PropResult -> String
+propResultCounterexample raw =
+  let detail = propResultDetail raw
+  if propResultEngine raw /= "eval" then
+    detail
+  else match stringIndexOf counterexampleLead detail
+    Some at =>
+      stringSlice
+        (at + stringLength counterexampleLead)
+        (stringLength detail)
+        detail
+    None => detail
 
 lineDetailPrefix : Int -> String
 lineDetailPrefix 0 = ""
@@ -2218,7 +2235,11 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DFunDef false "withReplayPrinted" ((PVar "out") (PCon "PropResult" (PVar "engine") (PVar "name") (PVar "status") (PVar "kind") (PVar "detail") (PVar "seed") (PVar "cases"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "status")) (EVar "kind")) (EApp (EApp (EApp (EVar "printedUnder") (EVar "detail")) (EVar "out")) (ELit (LString "")))) (EVar "seed")) (EVar "cases")))
 (DTypeSig false "propResultOf" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "PropOutcome") (TyApp (TyCon "Value") (TyVar "e"))) (TyCon "PropResult")))))))))
 (DFunDef false "propResultOf" (PWild PWild (PVar "cases") (PVar "seed") (PVar "_line") (PVar "name") (PCon "PropPassed")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropPassedResult")) (EVar "None")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "cases")))) (ELit (LString " tests passed")))) (EVar "seed")) (EVar "cases")))
-(DFunDef false "propResultOf" ((PVar "planEnv") (PVar "plans") (PVar "cases") (PVar "seed") (PVar "line") (PVar "name") (PCon "PropFailed" (PVar "run") (PVar "shrunk") (PVar "fuelExhausted"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropFailedResult")) (EApp (EVar "Some") (EVar "PropLawFalse"))) (EApp (EVar "stringConcat") (EListLit (EApp (EVar "lineDetailPrefix") (EVar "line")) (ELit (LString "failed after ")) (EApp (EVar "intToString") (EVar "run")) (EIf (EBinOp "==" (EVar "run") (ELit (LInt 1))) (ELit (LString " test; counterexample: ")) (ELit (LString " tests; counterexample: "))) (EApp (EApp (EApp (EVar "renderCounterexample") (EVar "planEnv")) (EVar "plans")) (EVar "shrunk")) (EIf (EVar "fuelExhausted") (ELit (LString " (WARNING: shrink fuel exhausted, counterexample may not be minimal — see #1307)")) (ELit (LString "")))))) (EVar "seed")) (EVar "cases")))
+(DFunDef false "propResultOf" ((PVar "planEnv") (PVar "plans") (PVar "cases") (PVar "seed") (PVar "line") (PVar "name") (PCon "PropFailed" (PVar "run") (PVar "shrunk") (PVar "fuelExhausted"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropFailedResult")) (EApp (EVar "Some") (EVar "PropLawFalse"))) (EApp (EVar "stringConcat") (EListLit (EApp (EVar "lineDetailPrefix") (EVar "line")) (ELit (LString "failed after ")) (EApp (EVar "intToString") (EVar "run")) (EIf (EBinOp "==" (EVar "run") (ELit (LInt 1))) (ELit (LString " test")) (ELit (LString " tests"))) (EVar "counterexampleLead") (EApp (EApp (EApp (EVar "renderCounterexample") (EVar "planEnv")) (EVar "plans")) (EVar "shrunk")) (EIf (EVar "fuelExhausted") (ELit (LString " (WARNING: shrink fuel exhausted, counterexample may not be minimal — see #1307)")) (ELit (LString "")))))) (EVar "seed")) (EVar "cases")))
+(DTypeSig false "counterexampleLead" (TyCon "String"))
+(DFunDef false "counterexampleLead" () (ELit (LString "; counterexample: ")))
+(DTypeSig true "propResultCounterexample" (TyFun (TyCon "PropResult") (TyCon "String")))
+(DFunDef false "propResultCounterexample" ((PVar "raw")) (EBlock (DoLet false false (PVar "detail") (EApp (EVar "propResultDetail") (EVar "raw"))) (DoExpr (EIf (EBinOp "/=" (EApp (EVar "propResultEngine") (EVar "raw")) (ELit (LString "eval"))) (EVar "detail") (EMatch (EApp (EApp (EVar "stringIndexOf") (EVar "counterexampleLead")) (EVar "detail")) (arm (PCon "Some" (PVar "at")) () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "at") (EApp (EVar "stringLength") (EVar "counterexampleLead")))) (EApp (EVar "stringLength") (EVar "detail"))) (EVar "detail"))) (arm (PCon "None") () (EVar "detail")))))))
 (DTypeSig false "lineDetailPrefix" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "lineDetailPrefix" ((PLit (LInt 0))) (ELit (LString "")))
 (DFunDef false "lineDetailPrefix" ((PVar "line")) (EBinOp "++" (EBinOp "++" (ELit (LString "line ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString ": "))))
@@ -2673,7 +2694,11 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DFunDef false "withReplayPrinted" ((PVar "out") (PCon "PropResult" (PVar "engine") (PVar "name") (PVar "status") (PVar "kind") (PVar "detail") (PVar "seed") (PVar "cases"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "status")) (EVar "kind")) (EApp (EApp (EApp (EVar "printedUnder") (EVar "detail")) (EVar "out")) (ELit (LString "")))) (EVar "seed")) (EVar "cases")))
 (DTypeSig false "propResultOf" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "PropOutcome") (TyApp (TyCon "Value") (TyVar "e"))) (TyCon "PropResult")))))))))
 (DFunDef false "propResultOf" (PWild PWild (PVar "cases") (PVar "seed") (PVar "_line") (PVar "name") (PCon "PropPassed")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropPassedResult")) (EVar "None")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "cases")))) (ELit (LString " tests passed")))) (EVar "seed")) (EVar "cases")))
-(DFunDef false "propResultOf" ((PVar "planEnv") (PVar "plans") (PVar "cases") (PVar "seed") (PVar "line") (PVar "name") (PCon "PropFailed" (PVar "run") (PVar "shrunk") (PVar "fuelExhausted"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropFailedResult")) (EApp (EVar "Some") (EVar "PropLawFalse"))) (EApp (EVar "stringConcat") (EListLit (EApp (EVar "lineDetailPrefix") (EVar "line")) (ELit (LString "failed after ")) (EApp (EVar "intToString") (EVar "run")) (EIf (EBinOp "==" (EVar "run") (ELit (LInt 1))) (ELit (LString " test; counterexample: ")) (ELit (LString " tests; counterexample: "))) (EApp (EApp (EApp (EVar "renderCounterexample") (EVar "planEnv")) (EVar "plans")) (EVar "shrunk")) (EIf (EVar "fuelExhausted") (ELit (LString " (WARNING: shrink fuel exhausted, counterexample may not be minimal — see #1307)")) (ELit (LString "")))))) (EVar "seed")) (EVar "cases")))
+(DFunDef false "propResultOf" ((PVar "planEnv") (PVar "plans") (PVar "cases") (PVar "seed") (PVar "line") (PVar "name") (PCon "PropFailed" (PVar "run") (PVar "shrunk") (PVar "fuelExhausted"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropFailedResult")) (EApp (EVar "Some") (EVar "PropLawFalse"))) (EApp (EVar "stringConcat") (EListLit (EApp (EVar "lineDetailPrefix") (EVar "line")) (ELit (LString "failed after ")) (EApp (EVar "intToString") (EVar "run")) (EIf (EBinOp "==" (EVar "run") (ELit (LInt 1))) (ELit (LString " test")) (ELit (LString " tests"))) (EVar "counterexampleLead") (EApp (EApp (EApp (EVar "renderCounterexample") (EVar "planEnv")) (EVar "plans")) (EVar "shrunk")) (EIf (EVar "fuelExhausted") (ELit (LString " (WARNING: shrink fuel exhausted, counterexample may not be minimal — see #1307)")) (ELit (LString "")))))) (EVar "seed")) (EVar "cases")))
+(DTypeSig false "counterexampleLead" (TyCon "String"))
+(DFunDef false "counterexampleLead" () (ELit (LString "; counterexample: ")))
+(DTypeSig true "propResultCounterexample" (TyFun (TyCon "PropResult") (TyCon "String")))
+(DFunDef false "propResultCounterexample" ((PVar "raw")) (EBlock (DoLet false false (PVar "detail") (EApp (EVar "propResultDetail") (EVar "raw"))) (DoExpr (EIf (EBinOp "/=" (EApp (EVar "propResultEngine") (EVar "raw")) (ELit (LString "eval"))) (EVar "detail") (EMatch (EApp (EApp (EVar "stringIndexOf") (EVar "counterexampleLead")) (EVar "detail")) (arm (PCon "Some" (PVar "at")) () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "at") (EApp (EVar "stringLength") (EVar "counterexampleLead")))) (EApp (EVar "stringLength") (EVar "detail"))) (EVar "detail"))) (arm (PCon "None") () (EVar "detail")))))))
 (DTypeSig false "lineDetailPrefix" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "lineDetailPrefix" ((PLit (LInt 0))) (ELit (LString "")))
 (DFunDef false "lineDetailPrefix" ((PVar "line")) (EBinOp "++" (EBinOp "++" (ELit (LString "line ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString ": "))))
