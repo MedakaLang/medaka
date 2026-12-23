@@ -1,0 +1,13 @@
+#!/bin/sh
+# ab.sh <label> <medaka binary> [reps] : check the BASE tree's medaka_cli with the given binary; print instructions, cycles, task-clock
+B=/var/tmp/medaka-scratch/claude-0/tcperf-base
+S=/var/tmp/medaka-scratch/claude-0/s/980246323598/scratchpad
+label=$1; bin=$2; reps=${3:-1}
+i=0
+while [ $i -lt $reps ]; do
+  GC_MARKERS=1 perf stat -x, -e instructions:u,cycles:u,task-clock -o $S/ab.$label.stat "$bin" check $B/compiler/driver/medaka_cli.mdk > $S/ab.$label.out 2> $S/ab.$label.err
+  rc=$?
+  awk -F, -v l=$label -v rc=$rc '/instructions/{i=$1} /cycles/{c=$1} /task-clock/{t=$1} END{printf "%-10s rc=%s instr %.3f G  cycles %.3f G  task %.2f s\n", l, rc, i/1e9, c/1e9, t/1000}' $S/ab.$label.stat
+  i=$((i+1))
+done
+md5sum < $S/ab.$label.out

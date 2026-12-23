@@ -157,7 +157,6 @@ import frontend.visibility.{
   nsValues,
   nsTypes,
   nsFieldOwners,
-  nsCtorOrigins,
   exportsIn,
   directIn,
   directUnder,
@@ -172,7 +171,6 @@ import frontend.visibility.{
   singleImportName,
   useBaseName,
   filterNsInSetFor,
-  originsByName,
   boundIn,
   typeOnlyCtorRows,
   refusedAbstractCtors,
@@ -4500,11 +4498,10 @@ importNameOrigins : OrdMap ModuleExports ->
 importNameOrigins known path = match findExports (useModId path) known
   None => []
   Some exp =>
-    let origins = originsByName (exportsIn nsCtorOrigins exp)
     map
       (n =>
         let base = useBaseName path n
-        (n, base, optionOr [exp.modId] (omLookup base origins)))
+        (n, base, optionOr [exp.modId] (omLookup base exp.ctorDeclarers)))
       (importNamesIn NsCtor known path)
 
 unmergedDecl : (String -> String) ->

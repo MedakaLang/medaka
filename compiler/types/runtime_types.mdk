@@ -20,7 +20,7 @@
 
 import frontend.ast.{BinderId(..), TyConOrigin(..)}
 import types.repr.{Mono(..), Tyvar(..)}
-import map.{Map, get, insert}
+import map.{Map, get, insert, fromList, isEmpty}
 
 -- The runtime-type domain.  Each case is a distinction some emitter draws today
 -- by recovering it from the program's shape; the table states it instead.  The
@@ -84,6 +84,15 @@ emptyBinderTypes = Map.empty
 export
 addBinderRow : BinderRow -> BinderTypeTable -> BinderTypeTable
 addBinderRow row table = insert (binderOrdinal row.brId) row table
+
+-- Add [rows] in order, a later row overwriting an earlier one of its ordinal.
+-- An empty table is built from the whole list at once, which allocates one node
+-- per row where an insert copies a path.
+export
+addBinderRows : List BinderRow -> BinderTypeTable -> BinderTypeTable
+addBinderRows rows table
+  | isEmpty table = fromList (map (row => (binderOrdinal row.brId, row)) rows)
+  | otherwise = fold (acc row => addBinderRow row acc) table rows
 
 -- The ordinal of [bid], which no other binder in the process shares.
 export

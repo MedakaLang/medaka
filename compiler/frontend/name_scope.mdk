@@ -63,7 +63,6 @@ import frontend.visibility.{
   nsEffects,
   nsInterfaces,
   nsTypes,
-  originsByName,
   pathBoundNames,
   singleImportName,
   useBaseName,
@@ -869,9 +868,9 @@ spaceBinds NsEffect imp =
     ((label, definer) =>
       labelBind imp label (mkIdent NsEffect (OriginModule definer) label))
     imp.siExports.expEffectOrigins
-spaceBinds NsCtor imp = declBinds NsCtor imp.siExports.expCtorOrigins imp
-spaceBinds NsType imp = declBinds NsType imp.siExports.expTypeOrigins imp
-spaceBinds NsIface imp = declBinds NsIface imp.siExports.expIfaceOrigins imp
+spaceBinds NsCtor imp = declBinds NsCtor imp.siExports.ctorDeclarers imp
+spaceBinds NsType imp = declBinds NsType imp.siExports.typeDeclarers imp
+spaceBinds NsIface imp = declBinds NsIface imp.siExports.ifaceDeclarers imp
 spaceBinds _ _ = []
 
 -- A label is credited to its declaring module.
@@ -887,9 +886,8 @@ labelBind imp label (Some t) = [
 ]
 labelBind _ _ None = []
 
-declBinds : Ns -> List (String, String) -> SpaceImport -> List ImportBind
-declBinds ns origins imp =
-  let declarers = originsByName origins
+declBinds : Ns -> OrdMap (List String) -> SpaceImport -> List ImportBind
+declBinds ns declarers imp =
   let exp = imp.siExports
   let bindOf n =
     let base = useBaseName imp.siPath n

@@ -1,13 +1,18 @@
 -- Sibling tests for `module_store.mdk`: which environment values name a store,
--- and where a module's files lie in one.
+-- what names a stored file, and, through the built binary's emitter, which
+-- drives over one store write and which are served.
 
 import driver.module_store.{
-  ModuleStore(..), storeAsked, moduleRootOf, storedModulePath, storedDeclsPath
+  ModuleStore(..), storeAsked, storedModulePath, storedDeclsPath
 }
 import string as S
+import int as Int
 import test.{
-  expectEqual, expectNotEqual, expectErrContains, expectTrue, expectAll
+  Expectation, expectEqual, expectNotEqual, expectErrContains, expectTrue,
+  expectAll, expectAtLeast, pass, fail, labelFail
 }
+import test_process.{boundedVerbSeconds, medakaBin, underRoot, withScratchDir}
+import types.module_interface.{FileKey(..)}
 
 named : Option String -> String -> Option (String, String)
 named value compiler = match storeAsked value compiler
@@ -33,31 +38,152 @@ test "a relative directory is refused" =
     "absolute directory"
     (map (_ => ()) (storeAsked (Some "store") "c1"))
 
-test "a dotted module id is relative to the directory above its path" =
-  expectEqual
-    "/w/compiler"
-    (moduleRootOf "support.util" "/w/compiler/support/util.mdk")
+keyOf : String -> String -> FileKey
+keyOf mid source = FileKey {
+  fkModule = mid,
+  fkSource = source,
+  fkImports = [],
+  fkPrelude = ["runtime", "core"],
+  fkCompiler = "c1",
+  fkFormat = 1,
+}
 
-test "a path its id does not spell is relative to its own directory" =
-  expectEqual "/w/lib" (moduleRootOf "dep.util" "/w/lib/util.mdk")
-
-test "one module id under two roots has two files" =
-  expectNotEqual
-    (storedModulePath held "support.util" "/a/support/util.mdk")
-    (storedModulePath held "support.util" "/b/support/util.mdk")
-
-test "modules of one root share a directory named for the module id" =
-  let util = storedModulePath held "support.util" "/a/support/util.mdk"
-  let path = storedModulePath held "support.path" "/a/support/path.mdk"
+test "a module's files are named by its key, under its module id" =
+  let util = storedModulePath held (keyOf "support.util" "one")
   expectAll [
     expectTrue (S.startsWith "/store/modules/" util),
     expectTrue (S.endsWith "/support.util.mdk" util),
-    expectEqual
-      (S.take (S.length util - S.length "support.util.mdk") util)
-      (S.take (S.length path - S.length "support.path.mdk") path),
+    expectNotEqual util (storedModulePath held (keyOf "support.util" "two")),
   ]
 
-test "declarations are filed by source path" =
+test "declarations are filed by source digest and compiler" = expectAll [
+  expectNotEqual (storedDeclsPath held "one") (storedDeclsPath held "two"),
   expectNotEqual
-    (storedDeclsPath held "/a/x.mdk")
-    (storedDeclsPath held "/b/x.mdk")
+    (storedDeclsPath held "one")
+    (storedDeclsPath { held | stCompiler = "c2" } "one"),
+]
+
+-- ── drives over one store ───────────────────────────────────────────────────
+
+mainSrc : String
+mainSrc =
+  """
+  import util.{divide}
+
+  main : <Stdout> Unit
+  main = println (intToString (divide 10 2))
+  """
+
+-- The division gives the module a trap site, whose source path the IR names.
+utilSrc : String
+utilSrc = """
+  export
+  divide : Int -> Int -> Int
+  divide n d = n / d
+  """
+
+editedUtilSrc : String
+editedUtilSrc = """
+  export
+  divide : Int -> Int -> Int
+  divide n d = n / d + 1
+  """
+
+stage : String -> <IO> Result String Unit
+stage root = do
+  _ <- makeDir root
+  _ <- writeFile "\{root}/main.mdk" mainSrc
+  writeFile "\{root}/util.mdk" utilSrc
+
+-- One emit of the program at [root] over [store], none when it is empty: its IR
+-- and its stage counts.
+emit : String -> String -> <IO> Result String (String, String)
+emit store root =
+  let run = boundedVerbSeconds 300 "env" [
+    "MEDAKA_EMITTER_MODE=1",
+    "MEDAKA_STAGE_COUNTS=1",
+    "MEDAKA_NO_INTERFACE=",
+    "MEDAKA_EMIT_HALF=",
+    "MEDAKA_MODULE_STORE=\{store}",
+    medakaBin (),
+    underRoot "stdlib/runtime.mdk",
+    underRoot "stdlib/core.mdk",
+    "\{root}/main.mdk",
+    root,
+    underRoot "stdlib",
+  ]
+  match run
+    Ok (0, ir, counts) => Ok (ir, counts)
+    other => Err "the emit of \{root} failed: \{debug other}"
+
+countOf : String -> String -> Int
+countOf counter counts =
+  match filter (S.startsWith "[stage]\t\{counter}\t") (S.lines counts)
+    [line] => match S.split "\t" line
+      [_, _, n] => optionOr 0 (Int.parse n)
+      _ => 0
+    _ => 0
+
+-- How many versions of modules [store] holds.
+moduleEntries : String -> <IO> Int
+moduleEntries store = match listDir "\{store}/modules"
+  Ok names => length names
+  Err _ => 0
+
+-- A drive served everything it needed from the store: nothing written, and no
+-- module left without a recording to write.
+expectServed : String -> Expectation
+expectServed counts = expectAll [
+  labelFail "writes" (expectEqual 0 (countOf "modstore.write" counts)),
+  labelFail
+    "unrecorded modules"
+    (expectEqual 0 (countOf "modstore.unrecorded" counts)),
+  labelFail
+    "parses served"
+    (expectAtLeast 1 (countOf "modstore.parsed.served" counts)),
+]
+
+test "equal sources under another root are served from one store, and lower as they do without it" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let run = do
+      _ <- stage "\{dir}/a"
+      _ <- stage "\{dir}/b"
+      (_, first) <- emit store "\{dir}/a"
+      (served, second) <- emit store "\{dir}/b"
+      (plain, _) <- emit "" "\{dir}/b"
+      Ok (first, second, served, plain)
+    match run
+      Err e => fail e
+      Ok (first, second, served, plain) => expectAll [
+        labelFail
+          "the first drive writes"
+          (expectAtLeast 1 (countOf "modstore.write" first)),
+        labelFail "the second drive" (expectServed second),
+        labelFail "one module version" (expectEqual 1 (moduleEntries store)),
+        if served == plain then pass else fail "the IR differs over the store",
+      ])
+
+test "a module that returns to an earlier version is served that version" = withScratchDir
+  (dir =>
+    let store = "\{dir}/store"
+    let root = "\{dir}/a"
+    let run = do
+      _ <- stage root
+      _ <- emit store root
+      _ <- writeFile "\{root}/util.mdk" editedUtilSrc
+      (_, edited) <- emit store root
+      _ <- writeFile "\{root}/util.mdk" utilSrc
+      (_, returned) <- emit store root
+      Ok (edited, returned)
+    match run
+      Err e => fail e
+      Ok (edited, returned) => expectAll [
+        labelFail
+          "the edit is written"
+          (expectAtLeast 1 (countOf "modstore.write" edited)),
+        labelFail
+          "both versions are kept"
+          (expectEqual 2 (moduleEntries store)),
+        labelFail "the return" (expectServed returned),
+      ])

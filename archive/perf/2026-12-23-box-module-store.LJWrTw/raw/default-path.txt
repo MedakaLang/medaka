@@ -1,0 +1,16 @@
+compiler/driver/module_store_test.mdk rc=0 8 passed
+compiler/driver/interface_files_test.mdk rc=0 12 passed
+test/arch_boundaries_test.mdk rc=0 135 passed
+partition_edits rc=0 every one-line edit changed only its own module's partitions
+snapshot-check rc=0
+before: ls: cannot access '/root/medaka/.claude/worktrees/silly-noodling-ullman/.medaka/module-store': No such file or directory
+before: ls: cannot access '/var/tmp/medaka-scratch/medaka-module-store': No such file or directory
+edit1 rc=0 wall=1:35.14 cpu=109.12 store_MB=119 dirs=438 swept=1 tree_store=0
+stage A: not taken — /root/medaka/.claude/worktrees/silly-noodling-ullman/.medaka/builder/medaka_emitter compiles this tree (one stage; MEDAKA_TWO_STAGE=1 for two).
+stage B: package: kept (the emitter's sources and the stdlib are those it was emitted from).
+stage B: built /root/medaka/.claude/worktrees/silly-noodling-ullman/medaka (thinlto-mod-auto-hot, 83s for emit + link).
+   strict=medaka 0.1.0-preview (0ee109296-dirty, built 2026-12-23)
+revert rc=0 wall=0:11.79 cpu=11.99 store_MB=119 dirs=438 swept=1 tree_store=0
+stage A: not taken — /root/medaka/.claude/worktrees/silly-noodling-ullman/.medaka/builder/medaka_emitter compiles this tree (one stage; MEDAKA_TWO_STAGE=1 for two).
+   strict=medaka 0.1.0-preview (0ee109296, built 2026-12-23)
+old entry left: 0 (0 means swept)

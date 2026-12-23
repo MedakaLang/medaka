@@ -1,0 +1,39 @@
+GC_mark_init: start the mark stack at 1,048,576 entries instead of 4,096.
+
+The mark stack grows only after it has overflowed, by doubling, when the
+marker next finds it empty. An overflow drops entries (a whole local stack
+under parallel marking), puts the mark state back to "invalid" and makes the
+marker rescan the heap for marked objects to push again. A heap whose marking
+needs a deep stack therefore overflows many times in each collection until the
+stack has caught up: `medaka check` of the compiler's own sources overflowed
+706 times in a run, and three of its 17 collections took 3.4 of the 4.7
+seconds of marking. From 1,048,576 entries (16 MiB of address space on a
+64-bit target, untouched until used) the same run does not overflow.
+INITIAL_MARK_STACK_SIZE itself is unchanged: it is also the unit of the
+overflow discard and of the push thresholds. Not upstream.
+Measurements: archive/perf/2026-12-23-libgc-initial-mark-stack.YfthVZ/REPORT.md.
+
+--- a/mark.c
++++ b/mark.c
+@@ -1180,9 +1180,20 @@
+     GC_mark_stack_top = GC_mark_stack-1;
+ }
+ 
++/* Medaka: the entries the mark stack starts with.  The stack only grows */
++/* after it has overflowed, by doubling, and an overflow drops entries   */
++/* and makes the marker rescan the heap for marked objects, so a heap    */
++/* that needs a deep stack pays for several rescans in each collection   */
++/* until the stack has caught up.  The pages are untouched until used.   */
++/* INITIAL_MARK_STACK_SIZE stays the unit of the overflow discard and of */
++/* the push thresholds.                                                  */
++#ifndef GC_MDK_INITIAL_MARK_STACK
++# define GC_MDK_INITIAL_MARK_STACK (256 * INITIAL_MARK_STACK_SIZE)
++#endif
++
+ GC_INNER void GC_mark_init(void)
+ {
+-    alloc_mark_stack(INITIAL_MARK_STACK_SIZE);
++    alloc_mark_stack(GC_MDK_INITIAL_MARK_STACK);
+ }
+ 
+ /*

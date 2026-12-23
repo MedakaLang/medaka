@@ -1,5 +1,5 @@
 # META
-source_lines=211
+source_lines=220
 stages=DESUGAR,MARK
 # SOURCE
 -- What each source binder holds at run time, as the typechecker decided it.
@@ -24,7 +24,7 @@ stages=DESUGAR,MARK
 
 import frontend.ast.{BinderId(..), TyConOrigin(..)}
 import types.repr.{Mono(..), Tyvar(..)}
-import map.{Map, get, insert}
+import map.{Map, get, insert, fromList, isEmpty}
 
 -- The runtime-type domain.  Each case is a distinction some emitter draws today
 -- by recovering it from the program's shape; the table states it instead.  The
@@ -88,6 +88,15 @@ emptyBinderTypes = Map.empty
 export
 addBinderRow : BinderRow -> BinderTypeTable -> BinderTypeTable
 addBinderRow row table = insert (binderOrdinal row.brId) row table
+
+-- Add [rows] in order, a later row overwriting an earlier one of its ordinal.
+-- An empty table is built from the whole list at once, which allocates one node
+-- per row where an insert copies a path.
+export
+addBinderRows : List BinderRow -> BinderTypeTable -> BinderTypeTable
+addBinderRows rows table
+  | isEmpty table = fromList (map (row => (binderOrdinal row.brId, row)) rows)
+  | otherwise = fold (acc row => addBinderRow row acc) table rows
 
 -- The ordinal of [bid], which no other binder in the process shares.
 export
@@ -217,7 +226,7 @@ runtimeTypeFromName _ = None
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Tyvar" true))))
-(DUse false (UseGroup ("map") ((mem "Map" false) (mem "get" false) (mem "insert" false))))
+(DUse false (UseGroup ("map") ((mem "Map" false) (mem "get" false) (mem "insert" false) (mem "fromList" false) (mem "isEmpty" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DData Public "RuntimeType" () ((variant "RTInt" (ConPos)) (variant "RTFloat" (ConPos)) (variant "RTBool" (ConPos)) (variant "RTChar" (ConPos)) (variant "RTString" (ConPos)) (variant "RTUnit" (ConPos)) (variant "RTU64" (ConPos)) (variant "RTI64" (ConPos)) (variant "RTU32" (ConPos)) (variant "RTI32" (ConPos)) (variant "RTU16" (ConPos)) (variant "RTU8" (ConPos)) (variant "RTCon" (ConPos)) (variant "RTValue" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "RuntimeType")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "RTInt") (PCon "RTInt")) () (EVar "True")) (arm (PTuple (PCon "RTFloat") (PCon "RTFloat")) () (EVar "True")) (arm (PTuple (PCon "RTBool") (PCon "RTBool")) () (EVar "True")) (arm (PTuple (PCon "RTChar") (PCon "RTChar")) () (EVar "True")) (arm (PTuple (PCon "RTString") (PCon "RTString")) () (EVar "True")) (arm (PTuple (PCon "RTUnit") (PCon "RTUnit")) () (EVar "True")) (arm (PTuple (PCon "RTU64") (PCon "RTU64")) () (EVar "True")) (arm (PTuple (PCon "RTI64") (PCon "RTI64")) () (EVar "True")) (arm (PTuple (PCon "RTU32") (PCon "RTU32")) () (EVar "True")) (arm (PTuple (PCon "RTI32") (PCon "RTI32")) () (EVar "True")) (arm (PTuple (PCon "RTU16") (PCon "RTU16")) () (EVar "True")) (arm (PTuple (PCon "RTU8") (PCon "RTU8")) () (EVar "True")) (arm (PTuple (PCon "RTCon") (PCon "RTCon")) () (EVar "True")) (arm (PTuple (PCon "RTValue") (PCon "RTValue")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -228,6 +237,8 @@ runtimeTypeFromName _ = None
 (DFunDef false "emptyBinderTypes" () (EVar "Map.empty"))
 (DTypeSig true "addBinderRow" (TyFun (TyCon "BinderRow") (TyFun (TyCon "BinderTypeTable") (TyCon "BinderTypeTable"))))
 (DFunDef false "addBinderRow" ((PVar "row") (PVar "table")) (EApp (EApp (EApp (EVar "insert") (EApp (EVar "binderOrdinal") (EFieldAccess (EVar "row") "brId"))) (EVar "row")) (EVar "table")))
+(DTypeSig true "addBinderRows" (TyFun (TyApp (TyCon "List") (TyCon "BinderRow")) (TyFun (TyCon "BinderTypeTable") (TyCon "BinderTypeTable"))))
+(DFunDef false "addBinderRows" ((PVar "rows") (PVar "table")) (EIf (EApp (EVar "isEmpty") (EVar "table")) (EApp (EVar "fromList") (EApp (EApp (EVar "map") (ELam ((PVar "row")) (ETuple (EApp (EVar "binderOrdinal") (EFieldAccess (EVar "row") "brId")) (EVar "row")))) (EVar "rows"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "row")) (EApp (EApp (EVar "addBinderRow") (EVar "row")) (EVar "acc")))) (EVar "table")) (EVar "rows")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "binderOrdinal" (TyFun (TyCon "BinderId") (TyCon "Int")))
 (DFunDef false "binderOrdinal" ((PCon "BinderId" PWild (PVar "i"))) (EVar "i"))
 (DTypeSig true "runtimeTypeOf" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyCon "Bool"))) (TyFun (TyCon "Mono") (TyCon "RuntimeType"))))
@@ -304,7 +315,7 @@ runtimeTypeFromName _ = None
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Tyvar" true))))
-(DUse false (UseGroup ("map") ((mem "Map" false) (mem "get" false) (mem "insert" false))))
+(DUse false (UseGroup ("map") ((mem "Map" false) (mem "get" false) (mem "insert" false) (mem "fromList" false) (mem "isEmpty" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DData Public "RuntimeType" () ((variant "RTInt" (ConPos)) (variant "RTFloat" (ConPos)) (variant "RTBool" (ConPos)) (variant "RTChar" (ConPos)) (variant "RTString" (ConPos)) (variant "RTUnit" (ConPos)) (variant "RTU64" (ConPos)) (variant "RTI64" (ConPos)) (variant "RTU32" (ConPos)) (variant "RTI32" (ConPos)) (variant "RTU16" (ConPos)) (variant "RTU8" (ConPos)) (variant "RTCon" (ConPos)) (variant "RTValue" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "RuntimeType")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "RTInt") (PCon "RTInt")) () (EVar "True")) (arm (PTuple (PCon "RTFloat") (PCon "RTFloat")) () (EVar "True")) (arm (PTuple (PCon "RTBool") (PCon "RTBool")) () (EVar "True")) (arm (PTuple (PCon "RTChar") (PCon "RTChar")) () (EVar "True")) (arm (PTuple (PCon "RTString") (PCon "RTString")) () (EVar "True")) (arm (PTuple (PCon "RTUnit") (PCon "RTUnit")) () (EVar "True")) (arm (PTuple (PCon "RTU64") (PCon "RTU64")) () (EVar "True")) (arm (PTuple (PCon "RTI64") (PCon "RTI64")) () (EVar "True")) (arm (PTuple (PCon "RTU32") (PCon "RTU32")) () (EVar "True")) (arm (PTuple (PCon "RTI32") (PCon "RTI32")) () (EVar "True")) (arm (PTuple (PCon "RTU16") (PCon "RTU16")) () (EVar "True")) (arm (PTuple (PCon "RTU8") (PCon "RTU8")) () (EVar "True")) (arm (PTuple (PCon "RTCon") (PCon "RTCon")) () (EVar "True")) (arm (PTuple (PCon "RTValue") (PCon "RTValue")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -315,6 +326,8 @@ runtimeTypeFromName _ = None
 (DFunDef false "emptyBinderTypes" () (EVar "Map.empty"))
 (DTypeSig true "addBinderRow" (TyFun (TyCon "BinderRow") (TyFun (TyCon "BinderTypeTable") (TyCon "BinderTypeTable"))))
 (DFunDef false "addBinderRow" ((PVar "row") (PVar "table")) (EApp (EApp (EApp (EVar "insert") (EApp (EVar "binderOrdinal") (EFieldAccess (EVar "row") "brId"))) (EVar "row")) (EVar "table")))
+(DTypeSig true "addBinderRows" (TyFun (TyApp (TyCon "List") (TyCon "BinderRow")) (TyFun (TyCon "BinderTypeTable") (TyCon "BinderTypeTable"))))
+(DFunDef false "addBinderRows" ((PVar "rows") (PVar "table")) (EIf (EApp (EMethodRef "isEmpty") (EVar "table")) (EApp (EVar "fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (ETuple (EApp (EVar "binderOrdinal") (EFieldAccess (EVar "row") "brId")) (EVar "row")))) (EVar "rows"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "row")) (EApp (EApp (EVar "addBinderRow") (EVar "row")) (EVar "acc")))) (EVar "table")) (EVar "rows")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "binderOrdinal" (TyFun (TyCon "BinderId") (TyCon "Int")))
 (DFunDef false "binderOrdinal" ((PCon "BinderId" PWild (PVar "i"))) (EVar "i"))
 (DTypeSig true "runtimeTypeOf" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyCon "Bool"))) (TyFun (TyCon "Mono") (TyCon "RuntimeType"))))

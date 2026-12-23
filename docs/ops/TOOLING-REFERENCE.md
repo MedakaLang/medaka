@@ -23,10 +23,13 @@ itself. The link inlines across modules only a few C runtime functions, so an
 edit re-runs LLVM for the edited module's partitions alone;
 `MEDAKA_LTO_IMPORT=full` restores lld's own import policy (a faster emitter by
 about 4%, a slower rebuild). The builder keeps each module's typecheck result in
-`.medaka/module-store` and reads it back while the module's source and its
-imports' sources are unchanged; `MEDAKA_MODULE_STORE=` (empty) turns that off,
-and deleting the directory only costs the next build its time. A cold tree bootstraps the
-emitter from `compiler/seed/emitter.ll.gz` first. The checked-in seed carries no
+one store for the machine (`$MEDAKA_SCRATCH/medaka-module-store`) and reads it
+back while the module's source and its imports' sources are unchanged, in any
+worktree; `MEDAKA_MODULE_STORE=` (empty) turns that off, and deleting the
+directory only costs the next builds their time. A tree with no builder takes
+one from the build cache when a build of `main`'s sources stored it. A cold tree
+otherwise bootstraps the emitter from `compiler/seed/emitter.ll.gz` first, or
+from a stored builder when the cache holds any. The checked-in seed carries no
 LLVM target triple, so a cold build works on x86_64 or arm64 from the same
 bytes. For a `medaka build` that uses the native emitter from outside the
 checkout, `export MEDAKA_EMITTER=$(pwd)/medaka_emitter`. `make help` lists every
