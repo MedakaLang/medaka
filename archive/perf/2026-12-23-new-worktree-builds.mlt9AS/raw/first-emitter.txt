@@ -1,0 +1,30 @@
+G1 rc=0 wall=4:06.41 cpu=326.79 rss_GB=3.80 load=7.23
+cold start: no /var/tmp/medaka-scratch/claude-0/s/008116583886/sbG1/medaka_emitter — bootstrapping emitter_v0 from the gzipped seed (tolerant) ...
+  codegen: partition 2s; compile 1s (1164 of 1164 partitions from the partition cache); ThinLTO link 5s.
+stage A: rebuilt /var/tmp/medaka-scratch/claude-0/s/008116583886/sbG1/medaka_emitter from current source (thinlto-mod-auto-hot, 66s for emit + link).
+stage B: package: emitting the stdlib package beside the CLI emit ...
+stage B: package: hit (19697101 bytes of IR; emit 26s, hit 1s).
+  codegen: partition 5s; compile 2s (1587 of 1587 partitions from the partition cache); ThinLTO link 5s.
+stage B: built /var/tmp/medaka-scratch/claude-0/s/008116583886/sbG1/medaka (thinlto-mod-auto-hot, 79s for emit + link).
+builder: /var/tmp/medaka-scratch/claude-0/s/008116583886/sbG1/medaka is kept as the builder of the one-stage builds after this one.
+   smoke: run=[2, 3, 4] strict=medaka 0.1.0-preview (335030f46-dirty, built 2026-12-23) sha=36d0ef9dd846
+G2 rc=0 wall=2:15.93 cpu=163.25 rss_GB=3.80 load=8.51
+cold start: no /var/tmp/medaka-scratch/claude-0/s/008116583886/sbG2/medaka_emitter; the first emitter is a stored builder (builder-88b1a609dce669f5af99adfc6c7a14e02452b6ad089928b8d0b9d5a85a07436b--O2-
+  codegen: partition 3s; compile 1s (1164 of 1164 partitions from the partition cache); ThinLTO link 4s.
+stage A: rebuilt /var/tmp/medaka-scratch/claude-0/s/008116583886/sbG2/medaka_emitter from current source (thinlto-mod-auto-hot, 45s for emit + link).
+stage B: package: emitting the stdlib package beside the CLI emit ...
+stage B: package: hit (emit skipped; 7857600 bytes of object; 0s).
+  codegen: partition 4s; compile 1s (1587 of 1587 partitions from the partition cache); ThinLTO link 5s.
+stage B: built /var/tmp/medaka-scratch/claude-0/s/008116583886/sbG2/medaka (thinlto-mod-auto-hot, 79s for emit + link).
+builder: /var/tmp/medaka-scratch/claude-0/s/008116583886/sbG2/medaka is kept as the builder of the one-stage builds after this one.
+   smoke: run=[2, 3, 4] strict=medaka 0.1.0-preview (335030f46-dirty, built 2026-12-23) sha=36d0ef9dd846
+G3 rc=0 wall=3:46.58 cpu=279.95 rss_GB=3.78 load=5.77
+cold start: no /var/tmp/medaka-scratch/claude-0/s/008116583886/sbG3/medaka_emitter — bootstrapping emitter_v0 from the gzipped seed (tolerant) ...
+  codegen: partition 3s; compile 1s (1164 of 1164 partitions from the partition cache); ThinLTO link 4s.
+stage A: rebuilt /var/tmp/medaka-scratch/claude-0/s/008116583886/sbG3/medaka_emitter from current source (thinlto-mod-auto-hot, 59s for emit + link).
+stage B: package: emitting the stdlib package beside the CLI emit ...
+stage B: package: hit (emit skipped; 7857600 bytes of object; 0s).
+  codegen: partition 4s; compile 1s (1587 of 1587 partitions from the partition cache); ThinLTO link 6s.
+stage B: built /var/tmp/medaka-scratch/claude-0/s/008116583886/sbG3/medaka (thinlto-mod-auto-hot, 69s for emit + link).
+builder: /var/tmp/medaka-scratch/claude-0/s/008116583886/sbG3/medaka is kept as the builder of the one-stage builds after this one.
+   smoke: run=[2, 3, 4] strict=medaka 0.1.0-preview (335030f46-dirty, built 2026-12-23) sha=36d0ef9dd846

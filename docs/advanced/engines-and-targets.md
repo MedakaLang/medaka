@@ -126,9 +126,20 @@ hi
 
 A label granted `true` is granted whole. A string or an array of strings grants
 those values of the label's parameter, and a label with several parameters takes a
-table, `[agent.capabilities.Net]`, with one key for each. A label the file does not
+table, `[agent.capabilities.Net]`, with one key for each, or an array of such tables,
+one for each combination it grants. A label the file does not
 name is not granted. The file may hold other tables, so the policy can live in a
 project's `medaka.toml`.
+
+A key names a label alone, and then it grants the label of that name in every
+module, or puts the module in front: `"store.Audit" = true` grants the `Audit` that
+the module `store` declares. Where the policy has both keys, the longer one decides
+for its module and the bare one for the rest. `medaka manifest` writes the longer key
+when a program performs two labels of one name.
+
+If a key names a module that does not declare the label, and the program performs a
+label of that name which only the bare key covers, the run is refused: the policy does
+not say which of the two it means.
 
 The flag goes before the program's file. Everything after the file is the
 program's own arguments, so `medaka run echo.mdk --policy policy.toml` runs

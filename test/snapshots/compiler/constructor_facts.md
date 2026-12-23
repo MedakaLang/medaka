@@ -1,5 +1,5 @@
 # META
-source_lines=199
+source_lines=217
 stages=DESUGAR,MARK
 # SOURCE
 import list.{findMap}
@@ -78,6 +78,24 @@ declaredCtorOrdinal facts name = omLookup name facts.ordinals
 
 declaredTypeCtors : ConstructorFacts -> String -> List String
 declaredTypeCtors facts name = optionOr [] (omLookup name facts.rosters)
+
+-- The runtime type [ty] is a declaration of: `Option`, `Result` or `Ordering` when
+-- [ty] declares that type's constructors, in any order, and no others.  The prelude's
+-- own declarations are such types, and so is a prelude-free program's under its
+-- qualified name.  The constructors keep the runtime's words and tags either way, so a
+-- backend gives both one representation.
+export
+declaredRuntimeType : ConstructorFacts -> String -> Option String
+declaredRuntimeType facts ty =
+  let ctors = declaredTypeCtors facts ty
+  findMap
+    (owner =>
+      let roster = filterMap runtimeCtorName (runtimeRoster owner)
+      if length ctors == length roster && all (c => elem c ctors) roster then
+        runtimeOwnerWord owner
+      else
+        None)
+    [RuntimeOption, RuntimeResult, RuntimeOrdering]
 
 export
 validateConstructorFacts : CProgram -> ConstructorFacts -> List String
@@ -223,6 +241,8 @@ validateOwnerPresent facts (name, _) =
 (DFunDef false "declaredCtorOrdinal" ((PVar "facts") (PVar "name")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "facts") "ordinals")))
 (DTypeSig false "declaredTypeCtors" (TyFun (TyCon "ConstructorFacts") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "declaredTypeCtors" ((PVar "facts") (PVar "name")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "facts") "rosters"))))
+(DTypeSig true "declaredRuntimeType" (TyFun (TyCon "ConstructorFacts") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "declaredRuntimeType" ((PVar "facts") (PVar "ty")) (EBlock (DoLet false false (PVar "ctors") (EApp (EApp (EVar "declaredTypeCtors") (EVar "facts")) (EVar "ty"))) (DoExpr (EApp (EApp (EVar "findMap") (ELam ((PVar "owner")) (EBlock (DoLet false false (PVar "roster") (EApp (EApp (EVar "filterMap") (EVar "runtimeCtorName")) (EApp (EVar "runtimeRoster") (EVar "owner")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "length") (EVar "ctors")) (EApp (EVar "length") (EVar "roster"))) (EApp (EApp (EVar "all") (ELam ((PVar "c")) (EApp (EApp (EVar "elem") (EVar "c")) (EVar "ctors")))) (EVar "roster"))) (EApp (EVar "runtimeOwnerWord") (EVar "owner")) (EVar "None")))))) (EListLit (EVar "RuntimeOption") (EVar "RuntimeResult") (EVar "RuntimeOrdering"))))))
 (DTypeSig true "validateConstructorFacts" (TyFun (TyCon "CProgram") (TyFun (TyCon "ConstructorFacts") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "validateConstructorFacts" ((PVar "cp") (PVar "facts")) (EBlock (DoLet false false (PVar "expected") (EApp (EVar "planConstructors") (EVar "cp"))) (DoLet false false (PCon "CProgram" PWild (PVar "ars") (PVar "tys") PWild PWild PWild) (EVar "cp")) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EIf (EBinOp "==" (EApp (EVar "entries") (EFieldAccess (EVar "facts") "arities")) (EApp (EVar "entries") (EFieldAccess (EVar "expected") "arities"))) (EListLit) (EListLit (ELit (LString "constructor-fact: arity projection disagrees with Core")))) (EIf (EBinOp "==" (EApp (EVar "entries") (EFieldAccess (EVar "facts") "owners")) (EApp (EVar "entries") (EFieldAccess (EVar "expected") "owners"))) (EListLit) (EListLit (ELit (LString "constructor-fact: owner projection disagrees with Core"))))) (EIf (EBinOp "==" (EApp (EVar "entries") (EFieldAccess (EVar "facts") "rosters")) (EApp (EVar "entries") (EFieldAccess (EVar "expected") "rosters"))) (EListLit) (EListLit (ELit (LString "constructor-fact: roster projection disagrees with Core"))))) (EIf (EBinOp "==" (EApp (EVar "entries") (EFieldAccess (EVar "facts") "ordinals")) (EApp (EVar "entries") (EFieldAccess (EVar "expected") "ordinals"))) (EListLit) (EListLit (ELit (LString "constructor-fact: ordinal projection disagrees with Core"))))) (EIf (EBinOp "==" (EFieldAccess (EVar "facts") "typeOrder") (EFieldAccess (EVar "expected") "typeOrder")) (EListLit) (EListLit (ELit (LString "constructor-fact: type order disagrees with Core"))))) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "name") (PVar "arity"))) (EIf (EBinOp "<" (EVar "arity") (ELit (LInt 0))) (EListLit (EBinOp "++" (ELit (LString "constructor-fact: negative arity for ")) (EVar "name"))) (EListLit)))) (EVar "ars"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "validateRuntimeRoster") (EVar "expected"))) (EFieldAccess (EVar "expected") "typeOrder"))) (EApp (EApp (EVar "flatMap") (EVar "validateRuntimeOwner")) (EVar "tys"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "validateRuntimeArity") (EVar "expected"))) (EVar "ars"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "validateOwnerPresent") (EVar "expected"))) (EVar "ars"))) (EApp (EApp (EApp (EVar "validateOwnerPositions") (EVar "expected")) (EFieldAccess (EVar "expected") "typeOrder")) (EVar "omEmpty"))))))
 (DTypeSig false "runtimeOwner" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "RuntimeOwner"))))
@@ -263,6 +283,8 @@ validateOwnerPresent facts (name, _) =
 (DFunDef false "declaredCtorOrdinal" ((PVar "facts") (PVar "name")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "facts") "ordinals")))
 (DTypeSig false "declaredTypeCtors" (TyFun (TyCon "ConstructorFacts") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "declaredTypeCtors" ((PVar "facts") (PVar "name")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "facts") "rosters"))))
+(DTypeSig true "declaredRuntimeType" (TyFun (TyCon "ConstructorFacts") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "declaredRuntimeType" ((PVar "facts") (PVar "ty")) (EBlock (DoLet false false (PVar "ctors") (EApp (EApp (EVar "declaredTypeCtors") (EVar "facts")) (EVar "ty"))) (DoExpr (EApp (EApp (EVar "findMap") (ELam ((PVar "owner")) (EBlock (DoLet false false (PVar "roster") (EApp (EApp (EMethodRef "filterMap") (EVar "runtimeCtorName")) (EApp (EVar "runtimeRoster") (EVar "owner")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EMethodRef "length") (EVar "ctors")) (EApp (EMethodRef "length") (EVar "roster"))) (EApp (EApp (EDictApp "all") (ELam ((PVar "c")) (EApp (EApp (EDictApp "elem") (EVar "c")) (EVar "ctors")))) (EVar "roster"))) (EApp (EVar "runtimeOwnerWord") (EVar "owner")) (EVar "None")))))) (EListLit (EVar "RuntimeOption") (EVar "RuntimeResult") (EVar "RuntimeOrdering"))))))
 (DTypeSig true "validateConstructorFacts" (TyFun (TyCon "CProgram") (TyFun (TyCon "ConstructorFacts") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "validateConstructorFacts" ((PVar "cp") (PVar "facts")) (EBlock (DoLet false false (PVar "expected") (EApp (EVar "planConstructors") (EVar "cp"))) (DoLet false false (PCon "CProgram" PWild (PVar "ars") (PVar "tys") PWild PWild PWild) (EVar "cp")) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EIf (EBinOp "==" (EApp (EVar "entries") (EFieldAccess (EVar "facts") "arities")) (EApp (EVar "entries") (EFieldAccess (EVar "expected") "arities"))) (EListLit) (EListLit (ELit (LString "constructor-fact: arity projection disagrees with Core")))) (EIf (EBinOp "==" (EApp (EVar "entries") (EFieldAccess (EVar "facts") "owners")) (EApp (EVar "entries") (EFieldAccess (EVar "expected") "owners"))) (EListLit) (EListLit (ELit (LString "constructor-fact: owner projection disagrees with Core"))))) (EIf (EBinOp "==" (EApp (EVar "entries") (EFieldAccess (EVar "facts") "rosters")) (EApp (EVar "entries") (EFieldAccess (EVar "expected") "rosters"))) (EListLit) (EListLit (ELit (LString "constructor-fact: roster projection disagrees with Core"))))) (EIf (EBinOp "==" (EApp (EVar "entries") (EFieldAccess (EVar "facts") "ordinals")) (EApp (EVar "entries") (EFieldAccess (EVar "expected") "ordinals"))) (EListLit) (EListLit (ELit (LString "constructor-fact: ordinal projection disagrees with Core"))))) (EIf (EBinOp "==" (EFieldAccess (EVar "facts") "typeOrder") (EFieldAccess (EVar "expected") "typeOrder")) (EListLit) (EListLit (ELit (LString "constructor-fact: type order disagrees with Core"))))) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "name") (PVar "arity"))) (EIf (EBinOp "<" (EVar "arity") (ELit (LInt 0))) (EListLit (EBinOp "++" (ELit (LString "constructor-fact: negative arity for ")) (EVar "name"))) (EListLit)))) (EVar "ars"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "validateRuntimeRoster") (EVar "expected"))) (EFieldAccess (EVar "expected") "typeOrder"))) (EApp (EApp (EDictApp "flatMap") (EVar "validateRuntimeOwner")) (EVar "tys"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "validateRuntimeArity") (EVar "expected"))) (EVar "ars"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "validateOwnerPresent") (EVar "expected"))) (EVar "ars"))) (EApp (EApp (EApp (EVar "validateOwnerPositions") (EVar "expected")) (EFieldAccess (EVar "expected") "typeOrder")) (EVar "omEmpty"))))))
 (DTypeSig false "runtimeOwner" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "RuntimeOwner"))))

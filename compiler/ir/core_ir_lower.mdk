@@ -72,6 +72,7 @@ import frontend.ast.{
   Route(..),
   TyConOrigin(..),
   ifaceIdentity,
+  guardMissName,
   defaultReceiverDict,
   patHasOr,
   orCandidates,
@@ -374,7 +375,7 @@ lowerGuard facts (GBind p e) = CGBind (eraseBytePat p) (lower facts e)
 -- [site] is the `match` keyword's span, which a miss reports.
 lowerMatch : ProgramFacts -> Loc -> CExpr -> List Arm -> CExpr
 lowerMatch facts site cscrut rawArms =
-  let arms = map eraseByteArm rawArms
+  let arms = map (eraseMissPat >> eraseByteArm) rawArms
   lowerMatchErased facts site cscrut arms
 
 lowerMatchErased : ProgramFacts -> Loc -> CExpr -> List Arm -> CExpr
@@ -823,6 +824,12 @@ eraseBytePatField (RecPatField n l bid sub) =
 eraseByteLit : Lit -> Lit
 eraseByteLit (LByte n) = LInt n
 eraseByteLit l = l
+
+-- The variable of a guard's miss arm binds nothing the body reads.
+eraseMissPat : Arm -> Arm
+eraseMissPat (arm@(Arm (PVar name _ _) guards body)) =
+  if name == guardMissName then Arm PWild guards body else arm
+eraseMissPat arm = arm
 
 eraseByteArm : Arm -> Arm
 eraseByteArm (Arm pat guards body) =

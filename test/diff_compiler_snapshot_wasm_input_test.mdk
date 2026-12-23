@@ -14,7 +14,9 @@ import test_process.{
   medakaBin, medakaRoot, boundedVerb, withScratchDir, expectSpawnOk,
   expectSpawnOkLine, expectSpawnFailsAll
 }
-import test.{Expectation, expectAll, expectEqualText, fail, pass}
+import test.{
+  Expectation, expectAll, expectEqualText, expectTextContainsAll, fail, pass
+}
 import fs.{makeDirAll}
 import io.{runVerb}
 import string.{
@@ -270,3 +272,37 @@ renderBoth work = do
 
 test "snapshot_wasm_input: WASM-only equals combined; Score defined at its clause arity; WasmEmitInput API and no legacy hooks" =
   expectAll [apiCheck (), typedApiCheck (), legacyCheck (), wasmCheck ()]
+
+-- `println` is the prelude's, and the derived `Eq` is an impl of a class the
+-- prelude declares, so neither exists where the emit sections elaborate.
+needsPrelude : String
+needsPrelude =
+  """
+  data Shape = A Int | B Int deriving (Debug, Eq)
+
+  main = println (A 3 == B 2)
+  """
+
+refusedRender : String -> <Exec, IO, FileRead, FileWrite> Expectation
+refusedRender work =
+  let source = "\{work}/needs_prelude.mdk"
+  let rendered = do
+    _ <- writeFile source needsPrelude
+    _ <- snapshotRun work "LLVM,WASM,EVAL" source
+    readFile "\{work}/needs_prelude.md"
+  match rendered
+    Err e => fail e
+    Ok text => expectAll [
+      expectTextContainsAll
+        [
+          "diagnostics=LLVM,WASM\n",
+          "# LLVM\n; REFUSED: the program does not typecheck without the prelude\n; unbound variable `println`\n",
+          "# WASM\n;; REFUSED: the program does not typecheck without the prelude\n;; unbound variable `println`\n",
+          "# EVAL\nFalse\n",
+        ]
+        text,
+      holds "the render crashed" (not (contains "# CRASH" text)),
+    ]
+
+test "a program that needs the prelude renders its errors in the emit sections (#5480)" =
+  withScratchDir refusedRender

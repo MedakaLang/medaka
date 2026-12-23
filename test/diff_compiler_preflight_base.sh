@@ -315,8 +315,68 @@ if (cd "$WORK" || exit 1; PREFLIGHT_DRY=1 PREFLIGHT_CHANGED_FILE="$WORK/inlang_c
   fail "in-language JSON recipe silently narrowed preflight"
 fi
 
+# ── Whose sources are main's (test/lib/builder_share.sh) ─────────────────────────
+#
+# The build script asks the same kind of question of a tree as preflight does:
+# which commit of origin/main it stands on. Here the answer decides whether the
+# tree's `medaka` is stored as the builder other trees take, so every case below
+# that must be refused is a tree whose compiler the merge queue never tested.
+#
+#   M0 ── M1 ── M2(origin/main)     first-parent line: M0, M1, M2
+#          \    /
+#           S ─┘                    S: a commit that reached main inside a branch
+. "$ROOT/test/lib/builder_share.sh"
+SHARE="$WORK/share"
+share_setup() {
+  mkdir -p "$SHARE" && cd "$SHARE" || return 1
+  git init -q . || return 1
+  git symbolic-ref HEAD refs/heads/main || return 1
+  git config user.email preflight@test.invalid || return 1
+  git config user.name preflight || return 1
+  git config commit.gpgsign false || return 1
+  mkdir -p compiler stdlib runtime docs || return 1
+  echo m0 >compiler/a.mdk; echo m0 >stdlib/core.mdk; echo m0 >runtime/rt.c; echo m0 >docs/x.md
+  printf 'runtime/out/\n' >.gitignore
+  git add . && git commit -qm M0 || return 1
+  echo m1 >>compiler/a.mdk
+  git commit -qam M1 || return 1
+  m1="$(git rev-parse HEAD)"
+  git checkout -q -b side || return 1
+  echo s >>stdlib/core.mdk
+  git commit -qam S || return 1
+  side="$(git rev-parse HEAD)"
+  git checkout -q main || return 1
+  git merge -q --no-ff -m M2 side || return 1
+  m2="$(git rev-parse HEAD)"
+  git update-ref refs/remotes/origin/main "$m2" || return 1
+}
+share_setup || {
+  echo "FAIL: could not build the repo for the builder cases, so they did not run."
+  exit 1
+}
+# share_case WANT LABEL: builder_sources_on_main on $SHARE answers WANT (yes or no).
+share_case() {
+  if builder_sources_on_main "$SHARE"; then _got=yes; else _got=no; fi
+  [ "$_got" = "$1" ] || fail "builder sources: $2: answered $_got, should be $1"
+}
+share_at() { git -C "$SHARE" checkout -q --detach "$1" && git -C "$SHARE" clean -qfdx; }
+
+share_at "$m2"; share_case yes "a checkout of origin/main"
+share_at "$m1"; share_case yes "a checkout of an earlier commit of main"
+echo note >>"$SHARE/docs/x.md"; share_case yes "an edit outside compiler, stdlib and runtime"
+git -C "$SHARE" commit -qam docs; share_case yes "a branch commit that touches none of the three"
+mkdir -p "$SHARE/runtime/out"; echo o >"$SHARE/runtime/out/built.o"; share_case yes "an ignored build output under runtime"
+echo edit >>"$SHARE/compiler/a.mdk"; share_case no "an uncommitted compiler edit"
+git -C "$SHARE" checkout -q -- compiler/a.mdk; share_case yes "that edit reverted"
+echo new >"$SHARE/stdlib/new.mdk"; share_case no "a new untracked stdlib file"
+rm -f "$SHARE/stdlib/new.mdk"
+echo edit >>"$SHARE/runtime/rt.c"; git -C "$SHARE" commit -qam rt; share_case no "a committed runtime edit on a branch"
+share_at "$side"; share_case no "a commit that reached main only inside a merged branch"
+share_at "$m2"; git -C "$SHARE" update-ref -d refs/remotes/origin/main; share_case no "a repository with no origin/main"
+cd "$WORK" || exit 1
+
 if [ "$fails" -ne 0 ]; then
   echo "diff_compiler_preflight_base: $fails assertion(s) FAILED"
   exit 1
 fi
-echo "diff_compiler_preflight_base: PASS (base selection and frontend selector parity)"
+echo "diff_compiler_preflight_base: PASS (base selection, frontend selector parity, and whose sources are main's)"

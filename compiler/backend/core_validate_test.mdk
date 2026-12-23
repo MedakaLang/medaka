@@ -98,8 +98,8 @@ import backend.emit_plan.{InstanceTable(..), MethodTables(..), SlotCallee(..)}
 import support.ordmap.{omMapValues}
 import backend.core_validate.{
   CheckedTarget, checkedTarget, checkedTargetOf, ExternFinding(..),
-  isUnprovidedOn, missingCatalogRows, missingRowsMessage, renderExternFinding,
-  renderExternRefusalUnder, validateCalls as callsFromWalk,
+  externFindingsOf, isUnprovidedOn, missingCatalogRows, missingRowsMessage,
+  renderExternFinding, renderExternRefusalUnder, validateCalls as callsFromWalk,
   validateDispatchEvidence as evidenceFromWalk,
   validateExterns as externsFromWalk, validateImplSymbols, implSymbolCollision,
   validateMethodContexts as contextsFromWalk,
@@ -424,6 +424,26 @@ llvmRecordEvents =
   expectEqual
     (map ("main\t" ++ _) (refusalLines LlvmBackend assertSnapshotSrc))
     events
+
+test "(f2) the findings read without the other checks are the walk's own" =
+  expectEach
+    (map
+      ((label, backend, src) => (
+        label,
+        expectEqual
+          (refusalLines backend src)
+          (map renderExternFinding (externFindingsOf backend (lowered src))),
+      ))
+      [
+        ("nothing refused", LlvmBackend, "main = writeFile \"a\" \"b\""),
+        ("one on llvm", LlvmBackend, assertSnapshotSrc),
+        ("two on wasm, one repeated", WasmBackend, recordSrc),
+        (
+          "a shadowed name",
+          WasmBackend,
+          "readLine x = x\nmain = readLine 3",
+        ),
+      ])
 
 test "(g) a runtime extern with no catalog row is an internal error naming it" =
   let missing = missingCatalogRows ["putStrLn", "zzNoSuchExtern", "netSend"]

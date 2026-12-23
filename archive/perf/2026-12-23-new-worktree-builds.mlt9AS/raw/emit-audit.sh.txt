@@ -1,0 +1,21 @@
+#!/bin/sh
+# auditcount.sh: instructions of this tree's emit of the CLI graph with the emit audit on and off, with no store and over a warm store.
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+O=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt
+S=$O/ac; rm -rf "$S"; mkdir -p "$S"
+cd "$R" || exit 1
+one() { # label audit store-dir-or-empty
+  MEDAKA_MODULE_STORE="$3" MEDAKA_EMIT_AUDIT="$2" MEDAKA_CORE_LINT=0 MEDAKA_EMITTER_MODE=1 GC_MARKERS=1 MEDAKA_NO_RUN_CACHE=1 \
+    systemd-run --user --scope -q -p MemoryMax=12G -p MemorySwapMax=0 timeout 900 \
+    perf stat -x, -e instructions:u,task-clock -o "$S/$1.stat" \
+    "$R/medaka_emitter" "$R/stdlib/runtime.mdk" "$R/stdlib/core.mdk" "$R/compiler/driver/medaka_cli.mdk" "$R/compiler" "$R/stdlib" > "$S/$1.out" 2> "$S/$1.err"
+  echo "$1 rc=$? ins_G=$(awk -F, '/instructions/{printf "%.2f", $1/1e9}' "$S/$1.stat") cpu_s=$(awk -F, '/task-clock/{printf "%.1f", $1/1000}' "$S/$1.stat") bytes=$(wc -c < "$S/$1.out") sha=$(sha256sum < "$S/$1.out" | cut -c1-12) stderr=$(wc -c < "$S/$1.err")"
+}
+one on-nostore 1 ""
+one off-nostore 0 ""
+one fill 1 "$S/store"
+one on-warm 1 "$S/store"
+one off-warm 0 "$S/store"
+one on-warm2 1 "$S/store"
+one off-warm2 0 "$S/store"
+rm -f "$S"/*.out

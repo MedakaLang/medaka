@@ -1,0 +1,44 @@
+A rc=0 wall=4:45.28 cpu=506.14 rss_GB=3.77 load=9.01
+cold start: no /var/tmp/medaka-scratch/claude-0/s/008116583886/sbA/medaka_emitter — bootstrapping emitter_v0 from the gzipped seed (tolerant) ...
+stage A: rebuilt /var/tmp/medaka-scratch/claude-0/s/008116583886/sbA/medaka_emitter from current source (thinlto-mod-auto-hot, 76s for emit + link).
+stage B: package: emitting the stdlib package beside the CLI emit ...
+stage B: package: hit (19697101 bytes of IR; emit 24s, hit 1s).
+stage B: built /var/tmp/medaka-scratch/claude-0/s/008116583886/sbA/medaka (thinlto-mod-auto-hot, 113s for emit + link).
+builder: /var/tmp/medaka-scratch/claude-0/s/008116583886/sbA/medaka is kept as the builder of the one-stage builds after this one.
+  build cache: stored builder-108c61f6ffcc03603fbbbea72088cdd2d7741a8491f6a2cfaa2809a27fd88270--O2-thinlto-mod-auto-hot-gcstatic2420680924-fca78fb4dff911de106b5681298a748dd75862c4cddffcdfe56eb5d9cf41f
+  build cache: stored builder-108c61f6ffcc03603fbbbea72088cdd2d7741a8491f6a2cfaa2809a27fd88270--O2-thinlto-mod-auto-hot-gcstatic2420680924-fca78fb4dff911de106b5681298a748dd75862c4cddffcdfe56eb5d9cf41f
+   smoke: run=[2, 3, 4] strict=medaka 0.1.0-preview (a4ccd91fc-dirty, built 2026-12-23)
+      2 builder … .bin
+      2 builder … .sha
+      1 emitter … .bin
+      1 emitter … .sha
+      1 medaka … .bin
+      1 medaka … .sha
+ M compiler/tools/mcp.mdk
+ M test/build_native_medaka.sh
+B rc=0 wall=2:22.32 cpu=262.14 rss_GB=3.39 load=9.74
+builder: taken from the build cache (builder-108c61f6ffcc03603fbbbea72088cdd2d7741a8491f6a2cfaa2809a27fd88270--O2-thinlto-mod-auto-hot-gcstatic2420680924-fca78fb4dff911de106b5681298a748dd75862c4cddffc
+stage A: not taken — /var/tmp/medaka-scratch/claude-0/s/008116583886/sbB/.medaka/builder/medaka_emitter compiles this tree (one stage; MEDAKA_TWO_STAGE=1 for two).
+stage B: builder -> medaka_cli.ll ...
+stage B: package: linking the last build's; the new binary emits this tree's below.
+stage B: package: hit (19697101 bytes of IR; emit 21s, hit 0s).
+stage B: package: the same object as the one linked.
+stage B: built /var/tmp/medaka-scratch/claude-0/s/008116583886/sbB/medaka (thinlto-mod-auto-hot, 132s for emit + link).
+   smoke: run=[2, 3, 4] strict=medaka 0.1.0-preview (a4ccd91fc-dirty, built 2026-12-23)
+B2 rc=0 wall=0:10.68 cpu=10.79 rss_GB=1.16 load=9.47
+stage A: not taken — /var/tmp/medaka-scratch/claude-0/s/008116583886/sbB/.medaka/builder/medaka_emitter compiles this tree (one stage; MEDAKA_TWO_STAGE=1 for two).
+   smoke: run=[2, 3, 4] strict=medaka 0.1.0-preview (a4ccd91fc-dirty, built 2026-12-23)
+D rc=1 wall=0:01.48 cpu=1.36 rss_GB=0.09 load=9.47
+stage A: not taken — /var/tmp/medaka-scratch/claude-0/s/008116583886/sbB/.medaka/builder/medaka_emitter compiles this tree (one stage; MEDAKA_TWO_STAGE=1 for two).
+stage B: builder -> medaka_cli.ll ...
+FAIL: this tree does not compile. The builder, a medaka built from earlier source, says:
+   smoke: run=warning: this ./medaka was built from compiler source that differs from /var/tmp/medaka-scratch/claude-0/s/008116583886/sbB/compiler; rebuild with `make medaka` strict=warning: this ./medaka was built from compiler source that differs from /var/tmp/medaka-scratch/claude-0/s/008116583886/sbB/compiler; rebuild with `make medaka`
+C rc=0 wall=1:20.85 cpu=97.41 rss_GB=3.77 load=10.36
+stage A: not taken — /var/tmp/medaka-scratch/claude-0/s/008116583886/sbB/.medaka/builder/medaka_emitter compiles this tree (one stage; MEDAKA_TWO_STAGE=1 for two).
+stage B: builder -> medaka_cli.ll ...
+stage B: the builder refuses sources that are a main commit's, so it is too old for them and this build takes two stages. It said:
+stage B: package: emitting the stdlib package beside the CLI emit ...
+stage B: package: hit (emit skipped; 7857600 bytes of object; 0s).
+stage B: built /var/tmp/medaka-scratch/claude-0/s/008116583886/sbB/medaka (thinlto-mod-auto-hot, 71s for emit + link).
+builder: /var/tmp/medaka-scratch/claude-0/s/008116583886/sbB/medaka is kept as the builder of the one-stage builds after this one.
+   smoke: run=[2, 3, 4] strict=medaka 0.1.0-preview (e21bba30c, built 2026-12-23)

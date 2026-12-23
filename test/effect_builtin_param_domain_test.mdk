@@ -657,7 +657,7 @@ test "the manifest renders a set as an array of its elements" = expectAll [
   expectManifest
     "product_set_accept.mdk"
     "both"
-    "[package.capabilities]\nFFI = \"c*\"\nWeb = [{ host = \"a.com/*\", method = [\"GET\"] }, { host = \"b.com/*\", method = [\"POST\"] }]",
+    "[package.capabilities]\nFFI = \"c*\"\nWeb = [{ Host = \"a.com/*\", Method = [\"GET\"] }, { Host = \"b.com/*\", Method = [\"POST\"] }]",
 ]
 
 test "check-policy reads every entry of a label, in either order" = expectAll [

@@ -3,10 +3,11 @@
 --
 -- `ModuleExports` is what an importer sees of a module.  `buildExportsWith`
 -- computes it from the module's own decls plus the surfaces of the modules its
--- `export import`s name, and `coreExports` builds the prelude's.  A module's
--- test sibling sees its full view instead (`ExportView`, `fullExportsOf`), the
--- same type built by the full-view rule of every namespace.  This module
--- imports no resolver state: `frontend.resolve` imports it, never the reverse.
+-- `export import`s name; `coreExports` and `coreImportSurface` build the
+-- prelude's.  A module's test sibling sees its full view instead
+-- (`ExportView`, `fullExportsOf`), the same type built by the full-view rule of
+-- every namespace.  This module imports no resolver state: `frontend.resolve`
+-- imports it, never the reverse.
 --
 -- The typechecker and both interpreters (`evalModulesWith`, `cevalModules`) read
 -- the same facets through `directIn` (decl lists), `declExportsIn`/
@@ -39,6 +40,7 @@ import support.ordmap.{
   omEmpty,
   omHasKey,
   omInsert,
+  omKeys,
   omLookup,
   omFromNames,
   omFromPairs,
@@ -332,6 +334,10 @@ public export data ModuleExports = ModuleExports {
   -- refuse a bare `import m.{Ctor}` with a diagnostic that says the ctor is
   -- withheld; it crosses no `export import` hop.
   expAbstractCtors : List (String, String),
+  -- The externs among the module's own values.  An extern binds the runtime's
+  -- primitive of its spelling, so a declaration listed here is not the module's
+  -- own definition.  Read by declaring module; it crosses no `export import` hop.
+  expExterns : OrdMap Unit,
   -- The top-level names the module declares and does not export, in the value,
   -- type, constructor, interface and effect-label namespaces.  Read only to tell an import
   -- that names one of them that the name exists (`UnexportedName`), so it is
@@ -797,19 +803,13 @@ public export data ValueDecl = ValueDecl {
 } deriving (Eq, Debug)
 
 -- ── core's export surface ──────────────────────────────────────────────────
--- The prelude, viewed as a ModuleExports, so a `core` use-path can be resolved
--- and VALIDATED exactly like any other module's (see overPubUse / coreUseErrors).
+-- core is never in the driver's `known` list, because it is prepended to every
+-- module rather than imported, so every `mid == "core"` site reads one of the two
+-- surfaces here.
 --
--- core is never in the driver's `known` list — it is prepended to every module,
--- not imported — so every `mid == "core"` site had to answer "what does core
--- export?" and none could.  They all answered "nothing", which is why an
--- `export import core.{…}` exported nothing AND said nothing.
---
--- Built from the SAME extractors `buildEnvMM` uses to seed prelude names into
--- scope (preludeValueNames / dataRecordNames / ctorNames / interfaceList / …), so
--- "what core exports" is by construction "what core puts in scope".  The prelude
--- ignores visibility markers — every core name is in scope in every module — so
--- its export surface is all of it.
+-- `coreExports` is what the prelude puts in every module's scope without an import.
+-- It is built from the extractors that seed the scope and ignores visibility
+-- markers: every top-level core name is in scope in every module (#2640).
 export
 coreExports : List Decl -> ModuleExports
 coreExports preludeDecls =
@@ -838,6 +838,7 @@ coreExports preludeDecls =
       expEffects = effects,
       expEffectOrigins = map (n => (n, "core")) effects,
       expAbstractCtors = [],
+      expExterns = omEmpty,
       unexportedNames = _ => [],
       expNewtypeCtors = [],  -- the prelude declares no `newtype` today; nothing to refuse
       nameSet = omEmpty,
@@ -849,6 +850,15 @@ coreExports preludeDecls =
       typeDeclarers = omEmpty,
       ifaceDeclarers = omEmpty,
     }
+
+-- What a `core` use-path may name: core's exports, by the rule every module's are
+-- built.  `import core.{…}`, `import core as C` and `export import core.{…}` all
+-- read it (see overPubUse / coreUseErrors), so a name core does not export is
+-- refused at the use-path and crosses no re-export hop.
+export
+coreImportSurface : List Decl -> ModuleExports
+coreImportSurface preludeDecls =
+  buildExports (coreExports []) omEmpty "core" preludeDecls
 
 -- The prelude's own value rows: a name an interface of the prelude declares is
 -- a method, any other a value.
@@ -1260,6 +1270,22 @@ nsNewtypeCtors = ExpNs {
   nsCarry = noCarry,
 }
 
+-- The extern names of `nsValues`; see `expExterns`.  No carriage: a hop's reader
+-- asks the declaring module.
+nsExterns : ExpNs String
+nsExterns = ExpNs {
+  nsGet = exp => omKeys exp.expExterns,
+  nsDirectOf =
+    d => match d
+      DExtern (ExternDecl { edPub = True, edName = n, ... }) => [n]
+      _ => [],
+  nsFullOf =
+    d => match d
+      DExtern (ExternDecl { edName = n, ... }) => [n]
+      _ => [],
+  nsCarry = noCarry,
+}
+
 -- (ctorName, typeName) of every `export data` (no `public`) constructor; see
 -- `expAbstractCtors`.  No carriage, as for `nsNewtypeCtors`.
 nsAbstractCtors : ExpNs (String, String)
@@ -1471,6 +1497,7 @@ buildSurface view coreExp known modId prog ifaceVals =
     expEffectOrigins = originsOf effects nsEffectOrigins,
     expNewtypeCtors = directUnder view nsNewtypeCtors prog,
     expAbstractCtors = directUnder view nsAbstractCtors prog,
+    expExterns = omFromNames (directUnder view nsExterns prog) omEmpty,
     unexportedNames = _ => unexportedUnder view prog,
     nameSet = omEmpty,
     ctorTypes = omEmpty,

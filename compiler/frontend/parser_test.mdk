@@ -1158,6 +1158,42 @@ test "a record rest is refused where no pattern stands" = expectAll [
   expectEqual "expected an expression" (errorText "main = [1, ...]\n"),
 ]
 
+test "a range pattern is refused where no pattern stands" = expectAll [
+  expectEqual
+    "unexpected `..=`; expected `=`"
+    (errorText "f n\n  | 1..=5 == n = 1\n"),
+  expectEqual
+    "unexpected `..=`; expected `)`"
+    (errorText "main = f (Some 1..=5)\n"),
+]
+
+test "a superinterface's argument that is no variable is named" =
+  let msg =
+    "an argument of the superinterface `Mk` must be a type variable of the interface being declared"
+  let refusal src = match P.parseResult src
+    Ok _ => ("parsed", (0, 0))
+    Err e => (parseErrorMessage e, (parseErrorLine e, parseErrorCol e))
+  expectEach [
+    (
+      "constructor",
+      expectEqual
+        (msg, (1, 28))
+        (refusal "interface S a requires Mk a Int where\n  s : a\n"),
+    ),
+    (
+      "application",
+      expectEqual
+        (msg, (1, 26))
+        (refusal "interface S a requires Mk (List a)\n"),
+    ),
+    (
+      "variables",
+      expectEqual
+        ("parsed", (0, 0))
+        (refusal "interface S a b requires Mk a b, Eq a where\n  s : a\n"),
+    ),
+  ]
+
 -- ── or-patterns ──────────────────────────────────────────────────────────
 
 patShape : Pat -> String
@@ -1635,6 +1671,44 @@ test "a lambda parameter keeps its annotation as a pattern" = expectEach [
   ),
 ]
 
+-- An application in parentheses is one pattern, wherever it stands among the parameters.
+test "a lambda divides its parameters where the parentheses do" = expectEach [
+  (
+    "constructor pattern first",
+    expectEqual ["(Some x)", "y"] (lambdaParamShapes "f = (Some x) y => y\n"),
+  ),
+  (
+    "constructor pattern last",
+    expectEqual ["y", "(Some x)"] (lambdaParamShapes "f = y (Some x) => y\n"),
+  ),
+  (
+    "two constructor patterns",
+    expectEqual
+      ["(Some x)", "(Some y)"]
+      (lambdaParamShapes "f = (Some x) (Some y) => y\n"),
+  ),
+  (
+    "constructor pattern alone",
+    expectEqual ["(Some x)"] (lambdaParamShapes "f = (Some x) => x\n"),
+  ),
+  (
+    "bare constructor pattern",
+    expectEqual ["(Some x)"] (lambdaParamShapes "f = Some x => x\n"),
+  ),
+  (
+    "read as patterns",
+    expectEqual
+      ["(Some ?)", "y"]
+      (lambdaParamShapes "f = (Some [1..3]) y => y\n"),
+  ),
+  (
+    "an as-pattern after a range",
+    expectEqual
+      ["(Some ?)", "s@x"]
+      (lambdaParamShapes "f = (Some 1..=3) s@(x) => x\n"),
+  ),
+]
+
 test "formatting an annotated lambda parameter is stable and keeps the annotation" =
   let src =
     """f = (x : Int) => x + 1
@@ -1721,6 +1795,8 @@ nonPatternRows = [
   ("negated literal", "f = (-1) => 1\n", (1, 4)),
   ("interpolated string", "f = \"a\\{b}\" => 1\n", (1, 4)),
   ("field access", "f = r.name => 1\n", (1, 4)),
+  ("variables in parentheses", "f = (x y) => x\n", (1, 4)),
+  ("computed range bound", "f = [a..b] => 1\n", (1, 4)),
 ]
 
 nonPatternRow : (String, String, (Int, Int)) -> (String, Expectation)

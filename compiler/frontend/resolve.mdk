@@ -152,6 +152,7 @@ import frontend.visibility.{
   pubUsesLocated,
   expandMemberNames,
   coreExports,
+  coreImportSurface,
   nsValues,
   nsTypes,
   nsFieldOwners,
@@ -162,7 +163,6 @@ import frontend.visibility.{
   nsIfaceMethods,
   buildExports,
   buildExportsWith,
-  pubIfaceMethodSets,
   withSubjectView,
   subjectOf,
   privilegedCarry,
@@ -658,6 +658,7 @@ public export data Env = Env {
   typeOnlyCtorTable : List (String, (String, String)),  -- `typeOnlyCtorRows`
   refusedCtors : OrdMap Unit,  -- `refusedAbstractCtors`
   internalGuard : OrdMap Unit,
+  ownExterns : OrdMap Unit,  -- the externs the module itself declares
   internalClass : TrustClass,
   sugValuesMemo : Ref (Option (List SugCand)),  -- the did-you-mean candidate POOLS, built at most
   sugTypesMemo : Ref (Option (List SugCand)),  -- ONCE per `Env` — see `sugValuePool` (#1016, #2800).
@@ -762,17 +763,32 @@ export
 openGuard : InternalGuard
 openGuard = InternalGuard TrustNoProject []
 
--- The guard a module's own declarations leave standing, given its own value
--- names. An own top-level definition spelled like a primitive answers at rung 2
--- (docs/spec/SHADOW-SEMANTICS.md L2), so a reference to it is not the primitive.
--- An own `extern` of that spelling binds the runtime primitive itself, so it
--- stays guarded.
-moduleGuard : List String -> OrdMap Unit -> List Decl -> OrdMap Unit
-moduleGuard [] _ _ = omEmpty
-moduleGuard guard own prog =
-  let externs = flatMap externSpelling prog
-  let guarded n = not (omHasKey n own) || contains n externs
-  omFromNames (filter guarded guard) omEmpty
+-- The guarded primitive the occurrence [n] resolves to, by the primitive's own
+-- name.  An occurrence is judged by the declaration its scope answers with, not
+-- by its spelling (docs/spec/SHADOW-SEMANTICS.md L2, L3): a definition spelled
+-- like a primitive, own or imported, is not one, and a primitive reached under
+-- a rename or a qualifier is.
+guardedPrimitive : Env -> String -> Option String
+guardedPrimitive env n
+  | omSize env.internalGuard == 0 = None
+  | otherwise = match occurrenceBinding env.bareScope n
+    Some (Bound rung i) =>
+      let (Ident _ _ name) = i
+      let guarded = omHasKey name env.internalGuard && bindsPrimitive env rung i
+      if guarded then Some name else None
+    _ => None
+
+-- Whether the declaration [i], answered by [rung], is an extern: the runtime
+-- catalog's own, or an `extern` a module declares, which binds the primitive of
+-- its spelling.
+bindsPrimitive : Env -> NameRung -> Ident -> Bool
+bindsPrimitive env RungOwn (Ident _ _ name) = omHasKey name env.ownExterns
+bindsPrimitive _ RungPrelude i = identModule i == "runtime"
+bindsPrimitive env _ (i@(Ident _ _ name)) =
+  option
+    False
+    (exp => omHasKey name exp.expExterns)
+    (env.exportsOf (identModule i))
 
 -- The extern names of a decl, through any attribute wrapping it: an attributed
 -- own `extern` still binds the primitive, so it stays guarded.  `externNames`
@@ -1346,9 +1362,9 @@ checkExpr cur env scope (EDoOrigin _ e) = checkExpr cur env scope e
 checkVar : Option Loc -> Env -> Scope -> String -> List ResError
 checkVar cur env scope n
   | scopeMem n scope = []
-  -- internal-only extern referenced (shadowed by neither a local nor an own
-  -- definition, see `moduleGuard`) from an untrusted module ⇒ compile error.
-  | omHasKey n env.internalGuard = [internalAccessError env n cur]
+  -- an internal-only extern, referenced from an untrusted module.
+  | (Some primitive) <- guardedPrimitive env n =
+    [internalAccessError env primitive cur]
   | refusedCtorOccurrence env n = []
   | errs@(_ :: _) <- unboundCtorErrs env n cur = errs
   | not (moduleBindsValue env n) = unboundVarErrors cur env scope n
@@ -2092,6 +2108,7 @@ test "the value pool memo is empty until the first fuzzy lookup, then holds one"
         [])
       []
       []
+      (coreExports [])
       []
       openGuard
   let beforeLookup = isNone !env.sugValuesMemo
@@ -2111,6 +2128,7 @@ test "the type pool memo is empty until the first fuzzy lookup, then holds one" 
         [])
       []
       []
+      (coreExports [])
       []
       openGuard
   let beforeLookup = isNone !env.sugTypesMemo
@@ -2793,12 +2811,8 @@ useStubNames (UseAlias _ _) = []
 -- name is anywhere in scope.  These two functions are the whole of what a core
 -- use-path contributes; the unaliased forms still contribute nothing.
 --
--- The name set is `coreAliasableValues`, not `coreExports`.  `coreExports` reports
--- every core binding, private helpers included, because the prelude's names are in
--- scope regardless of visibility and the export surface only ever VALIDATES a core
--- use-path (`coreUseErrors`) — it never binds one.  Binding from it would make
--- `C.indexGo` reach a module-private helper that has no other spelling, i.e. mint a
--- fresh public surface for it.  Pinned by
+-- The name set is core's exported values, as an alias of any module binds the
+-- module's exports, so `C.indexGo` reaches no private helper.  Pinned by
 -- `test/shadow_fixtures/x21_prelude_alias_private_helper_reject.mdk`.
 coreAliasNames : List String -> UsePath -> List String
 coreAliasNames vals (UseAlias _ a) = map (qualifiedLocal a) vals
@@ -2811,16 +2825,6 @@ coreRenamedMember : List String -> UseMember -> List String
 coreRenamedMember vals m = match useMemberAlias m
   None => []
   Some local => if contains (useMemberOrigin m) vals then [local] else []
-
--- core's value surface as VISIBILITY sees it: the `export`ed standalones plus the
--- methods of its `export interface`s.  Same two extractors `buildExports` runs over an
--- ordinary module (`nsValues`' direct rule / `pubIfaceMethodSets`), so "what an alias
--- of core can bind" is by construction "what an alias of an ordinary module could
--- bind".
-coreAliasableValues : List Decl -> List String
-coreAliasableValues preludeDecls =
-  directIn nsValues preludeDecls
-    ++ flatMap identity (pubIfaceMethodSets preludeDecls)
 
 -- every alias/rename binding the program's `core` use-paths contribute.
 coreAliasImports : List String -> List Decl -> List String
@@ -2838,10 +2842,11 @@ lastOf (_ :: rest) = lastOf rest
 buildEnv : NameScope ->
   List Decl ->
   List Decl ->
+  ModuleExports ->
   List Decl ->
   InternalGuard ->
   Env
-buildEnv scope runtimeDecls preludeDecls prog (InternalGuard cls guardedNames) =
+buildEnv scope runtimeDecls preludeDecls coreImports prog (InternalGuard cls guardedNames) =
   let seed = not (programIsCore prog)
   let pTypes = whenL seed (dataRecordNames preludeDecls)
   let pCtors = whenL seed (ctorNames preludeDecls)
@@ -2853,7 +2858,7 @@ buildEnv scope runtimeDecls preludeDecls prog (InternalGuard cls guardedNames) =
   let uIfaces = interfaceList prog
   let imported =
     importedNames prog
-      ++ whenL seed (coreAliasImports (coreAliasableValues preludeDecls) prog)
+      ++ whenL seed (coreAliasImports coreImports.expValues prog)
   let valuesM =
     omFromNames
       (externNames runtimeDecls ++ pValues ++ ownValues ++ imported)
@@ -2887,7 +2892,8 @@ buildEnv scope runtimeDecls preludeDecls prog (InternalGuard cls guardedNames) =
     aliasAbstractCtor = [],
     typeOnlyCtorTable = [],
     refusedCtors = omEmpty,
-    internalGuard = moduleGuard guardedNames ownM prog,
+    internalGuard = omFromNames guardedNames omEmpty,
+    ownExterns = omFromNames (flatMap externSpelling prog) omEmpty,
     internalClass = cls,
     sugValuesMemo = Ref None,
     sugTypesMemo = Ref None,
@@ -2953,8 +2959,8 @@ buildErrors scope preludeDecls coreExp prog =
 --
 -- Non-core paths are NOT validated here — they need the loader's `known` exports, which
 -- buildErrors does not have; the multi-module path validates them in `oneImport`.
--- `coreExp` is the caller's `coreExports` (the memoised `psCoreExports` on the
--- module path), so the prelude's export surface is built once, not per module.
+-- `coreExp` is the caller's `coreImportSurface` (the memoised `psCoreImports` on
+-- the module path), so the surface is built once, not per module.
 coreUseErrors : ModuleExports -> List Decl -> List ResError
 coreUseErrors coreExp prog = flatMap (coreUseErrorsOf coreExp) prog
 
@@ -3667,20 +3673,23 @@ fileModule : InternalGuard ->
 fileModule internalGuard runtimeDecls preludeDecls name prog =
   stageBump "resolve"
   let coreExp = coreExports preludeDecls
+  let coreImports = coreImportSurface preludeDecls
   let externs = omFromNames (externNames runtimeDecls) omEmpty
   let surfaces =
     flatMap
-      (importedSurfaces (mid => if mid == "core" then Some coreExp else None))
+      (importedSurfaces (mid =>
+        if mid == "core" then Some coreImports else None))
       prog
   -- The names of `psNames` (`preludeScopeOf`), without the rest of its record,
   -- which a single file never reads and the record would build eagerly; a change
   -- to how the prelude rung's names are built goes to both.
   let prelude = preludeNamesOf externs builtinNames coreExp
   let scope = nameScopeWith name prelude prog surfaces
-  let env = buildEnv scope runtimeDecls preludeDecls prog internalGuard
+  let env =
+    buildEnv scope runtimeDecls preludeDecls coreImports prog internalGuard
   let errs =
     dedupResErrors
-      (buildErrors scope preludeDecls coreExp prog
+      (buildErrors scope preludeDecls coreImports prog
         ++ flatMap (checkDecl env) prog)
   ResolvedModule name prog errs None scope
 
@@ -4795,9 +4804,8 @@ data PreludeScope = PreludeScope {
   psExternsM : OrdMap Unit,
   psCoreExports : ModuleExports,
   psNames : PreludeNames,
-  -- what a `core` ALIAS may bind — the visibility-filtered surface, deliberately
-  -- narrower than `psCoreExports` (see `coreAliasNames`).
-  psCoreAliasValues : List String,
+  -- what a `core` use-path may name, narrower than `psCoreExports`
+  psCoreImports : ModuleExports,
 }
 
 preludeScopeMemoRef : Ref (Option ((Int, Int), PreludeScope))
@@ -4814,7 +4822,7 @@ preludeScopeOf runtimeDecls preludeDecls =
     psExternsM = externsM,
     psCoreExports = coreExp,
     psNames = preludeNamesOf externsM builtinNames coreExp,
-    psCoreAliasValues = coreAliasableValues preludeDecls,
+    psCoreImports = coreImportSurface preludeDecls,
   }
 
 -- The key is the `desugaredPreludeKey` generation pair the typechecker's own
@@ -4872,7 +4880,8 @@ buildEnvMM scope ps known prog adds (InternalGuard cls guardedNames) =
   let ctorsM = omFromNames (ctorNames prog ++ adds.iaCtors) omEmpty
   -- `oneImport` gives `core` no adds at all; its alias/rename bindings come from the
   -- prelude scope instead, which is the only place this path holds core's surface.
-  let coreAliased = whenL seed (coreAliasImports ps.psCoreAliasValues prog)
+  let coreAliased =
+    whenL seed (coreAliasImports ps.psCoreImports.expValues prog)
   let importedM = omFromNames (adds.iaImported ++ coreAliased) omEmpty
   let ownM = omFromNames ownValues omEmpty
   Env {
@@ -4898,7 +4907,8 @@ buildEnvMM scope ps known prog adds (InternalGuard cls guardedNames) =
     aliasAbstractCtor = aliasAbstractCtors known prog,
     typeOnlyCtorTable = typeOnlyCtorRows known prog,
     refusedCtors = omFromNames (refusedAbstractCtors known prog) omEmpty,
-    internalGuard = moduleGuard guardedNames ownM prog,
+    internalGuard = omFromNames guardedNames omEmpty,
+    ownExterns = omFromNames (flatMap externSpelling prog) omEmpty,
     internalClass = cls,
     sugValuesMemo = Ref None,
     sugTypesMemo = Ref None,
@@ -4912,7 +4922,7 @@ surfaceOfModule : PreludeScope ->
   String ->
   Option ModuleExports
 surfaceOfModule ps known mid
-  | mid == "core" = Some ps.psCoreExports
+  | mid == "core" = Some ps.psCoreImports
   | otherwise = findExports mid known
 
 -- An explicit import of a name the module declares in the same namespace
@@ -5051,7 +5061,7 @@ resolveModuleUnder : Bool ->
 resolveModuleUnder checked internalGuard subject preludeKey runtimeDecls preludeDecls known modId prog =
   stageBump "resolve"
   let ps = preludeScopeFor preludeKey runtimeDecls preludeDecls
-  let seen = withSubjectView ps.psCoreExports known subject
+  let seen = withSubjectView ps.psCoreImports known subject
   let scope =
     nameScopeWith
       modId
@@ -5068,7 +5078,7 @@ resolveModuleUnder checked internalGuard subject preludeKey runtimeDecls prelude
       importErrs
     else
       let env = buildEnvMM scope ps seen prog adds internalGuard
-      buildErrors scope preludeDecls ps.psCoreExports prog
+      buildErrors scope preludeDecls ps.psCoreImports prog
         ++ importErrs
         ++ flatMap (checkDecl env) prog
   let errs =
@@ -5076,7 +5086,7 @@ resolveModuleUnder checked internalGuard subject preludeKey runtimeDecls prelude
       (map
         (hintPastSubject known subject << privateAmbiguity known subject)
         errors)
-  (buildExports ps.psCoreExports known modId prog, errs, scope)
+  (buildExports ps.psCoreImports known modId prog, errs, scope)
 
 -- The test subject of importer [mid] among [siblings]: the subject's id and its
 -- decls among [mods].

@@ -361,6 +361,20 @@ if [ -n "$FROZEN_TAG" ]; then
       # capture instead of wedging it.
       TESTB="$BIN/test_main"
       [ -x "$TESTB" ] || { echo "missing $TESTB — run: sh test/build_oracles.sh --build-one test_main"; exit 2; }
+      # tr_captured <report> <stderr> <fixture> : succeed when the oracle told
+      # its whole answer.  Every module's report ends in a summary line; an
+      # oracle that stopped early (a stale one under MEDAKA_STRICT=1, a crash,
+      # the alarm) leaves none.  doctest_typecheck_gate.mdk is refused before a
+      # test runs, so its report is empty and its answer is the located error.
+      tr_captured() {
+        case "$3" in
+          */doctest_typecheck_gate.mdk)
+            grep -q 'doctest_typecheck_gate\.mdk:[0-9][0-9]*:[0-9]' "$2" ;;
+          *)
+            grep -v '^$' "$1" | tail -n 1 \
+              | grep -Eq '^[^ ]+: (properties |total )?[0-9]+/[0-9]+ passed' ;;
+        esac
+      }
       tr_run() { perl -e 'alarm shift; exec @ARGV or die qq(exec: $!)' "$@"; }
       for f in "$ROOT"/stdlib/core.mdk "$ROOT"/stdlib/args.mdk \
         "$ROOT"/stdlib/json.mdk "$ROOT"/stdlib/toml.mdk \
@@ -382,12 +396,18 @@ if [ -n "$FROZEN_TAG" ]; then
         "$ROOT"/test/compiler_test_fixtures/doctest_import_qualified.mdk; do
         [ -f "$f" ] || continue
         only_match "$(basename "$f" .mdk)" || continue
-        tr_tmp="$(mktemp)"
-        tr_run 120 "$TESTB" "$RUNTIME" "$CORE" "$f" "$(dirname "$f")" 2>/dev/null \
+        tr_tmp="$(mktemp)"; tr_err="$(mktemp)"
+        tr_run 120 "$TESTB" "$RUNTIME" "$CORE" "$f" "$(dirname "$f")" 2>"$tr_err" \
           | sed "s#$ROOT/##g" | strip_unit > "$tr_tmp"
+        if ! tr_captured "$tr_tmp" "$tr_err" "$f"; then
+          echo "refused: the report of ${f#"$ROOT"/} ends in no summary line, so $TESTB did not finish it; ${f%.mdk}.test.golden is unchanged. Its stderr:" >&2
+          cat "$tr_err" >&2
+          rm -f "$tr_tmp" "$tr_err"
+          exit 1
+        fi
         fwrote=$((fwrote+1))
         finish_write "${f%.mdk}.test.golden" "$tr_tmp"
-        rm -f "$tr_tmp"
+        rm -f "$tr_tmp" "$tr_err"
       done
       if [ "$fwrote" -eq 0 ]; then
         echo "wrote 0 goldens — --only '$ONLY_FILTER' matched no module in the medaka-test corpus"; exit 2

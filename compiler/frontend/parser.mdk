@@ -207,7 +207,7 @@ assignTail lhs = located (assignTailRaw lhs)
 -- herald (LAYOUT-SEMANTICS.md §7.1) exactly as `=>` is — it is absent from the
 -- lexer's `canEndExpr`, so `r :=⏎  rhs` opens a bare-INDENT block that
 -- `parseAssign` has no TIndent case to read.  The same production the decl body
--- (`parseBody`), a let/where RHS, and `lamTailRaw` already use.
+-- (`parseBody`), a let/where RHS, and `lamBody` already use.
 --
 -- Before this, an indented RHS died on the generic *"unexpected `:=`; expected a
 -- dedent"* — §12 item 5's "the lexer heralds it correctly but the parser cannot
@@ -246,11 +246,6 @@ annotOpt e = ParserE (ctx pos => match peekTok (contextTokens ctx) pos
 assignOpt : Expr -> Parser Expr
 assignOpt e = ParserE (ctx pos => match peekTok (contextTokens ctx) pos
   TColonEq => runPWith ctx (parseOrElse (assignTail e) (deferPure e)) pos
-  _ => POk e pos)
-
-lamOpt : Int -> Expr -> Parser Expr
-lamOpt start e = ParserE (ctx pos => match peekTok (contextTokens ctx) pos
-  TFatArrow => runPWith ctx (parseOrElse (lamTail start e) (deferPure e)) pos
   _ => POk e pos)
 
 -- expression type annotation `e : ty` (loosest level)
@@ -315,99 +310,121 @@ annotatedParamMsg said =
 
 parseLam : Parser Expr
 parseLam = ParserE (ctx pos =>
-  runPWith
+  exprThenPat
+    parsePipe
+    isFatArrowTok
+    exprToParams
+    lamParamPats
+    (ps => located (lamBody ps))
+    POk
     ctx
-    (exprThenPat parsePipe (lamOpt pos) lamParamPats TFatArrow (ps =>
-      located (lamBody ps)))
     pos)
 
--- A lambda's parameters read as patterns: one constructor pattern, or one atom
--- for each parameter, as `exprToParams` divides an application.
+-- A lambda's parameters read as patterns.  A constructor name takes the atoms
+-- after it as its arguments, as `exprToParams` divides an application.
 lamParamPats : Parser (List Pat)
 lamParamPats = defer
-  t <- peekP
-  match t
-    TUpper _ => deferMap (p => [p]) parsePat
-    _ => many parsePatAtom
+  first <- parsePat
+  rest <- many parseParamPat
+  deferPure (first :: rest)
 
 -- The left side of what may be a binding is read as an expression, [asExpr],
--- because only the arrow after it says that it is a binding, and [onExpr] turns
--- it into a pattern.  A record pattern's `...` is the one token of a pattern that
--- no expression has: when the expression stops at one, the text is read again as
--- a pattern, [asPat], and [onPat] goes on from the [arrow] after it.  With no
--- arrow there, what the expression made of the text stands, its failure included.
+-- because only the [arrow] after it says that it is a binding, and [toPat] turns
+-- it into a pattern.  The expression grammar lacks some of what a pattern has: a
+-- record pattern's `...`, a range outside brackets, a list with a range among its
+-- elements.  When the expression reading gives up on something, or reaches the
+-- arrow with an expression that is no pattern, the text is read again as a
+-- pattern, [asPat].  [onPat] goes on from the arrow.  When neither reading gives a
+-- pattern with the arrow after it, what the expression made of the text stands,
+-- its failure included, and [onExpr] goes on from it.
 exprThenPat : Parser Expr ->
-  (Expr -> Parser b) ->
+  (Token -> Bool) ->
+  (Expr -> Option a) ->
   Parser a ->
-  Token ->
   (a -> Parser b) ->
-  Parser b
-exprThenPat asExpr onExpr asPat arrow onPat = ParserE (ctx pos =>
+  (Expr -> Int -> PR b) ->
+  ParseContext ->
+  Int ->
+  PR b
+exprThenPat asExpr arrow toPat asPat onPat onExpr ctx pos =
   let atStart = mark ctx
-  let read = runPWith ctx asExpr pos
-  if stoppedAtRest ctx (endOf read) then
-    let afterRead = mark ctx
-    rewind atStart
-    match runPWith ctx asPat pos
-      POk p q if peekTok (contextTokens ctx) q == arrow =>
-        runPWith ctx (onPat p) q
-      _ =>
-        rewind afterRead
-        thenPR ctx read onExpr
-  else
-    thenPR ctx read onExpr)
+  match runPWith ctx asExpr pos
+    POk e q if arrow (peekTok (contextTokens ctx) q) => match toPat e
+      Some p => runPWith ctx (onPat p) q
+      None => match patBefore ctx atStart arrow asPat pos
+        Some (p, end) => runPWith ctx (onPat p) end
+        None => PFatal (FailMsg "expected a pattern") pos
+    read if gaveUp ctx pos read => match patBefore ctx atStart arrow asPat pos
+      Some (p, end) => runPWith ctx (onPat p) end
+      None => thenPR read onExpr
+    read => thenPR read onExpr
 
-thenPR : ParseContext -> PR a -> (a -> Parser b) -> PR b
-thenPR ctx (POk x q) k = runPWith ctx (k x) q
-thenPR _ (PErr f q) _ = PErr f q
-thenPR _ (PFatal f q) _ = PFatal f q
+-- [asPat] read at [pos], when [arrow] comes after it.  Otherwise the context is
+-- left as it was found.
+patBefore : ParseContext ->
+  ParseMark ->
+  (Token -> Bool) ->
+  Parser a ->
+  Int ->
+  Option (a, Int)
+patBefore ctx atStart arrow asPat pos =
+  let found = mark ctx
+  let discarded = discardedBeyond ctx (-1)
+  rewind atStart
+  match runPWith ctx asPat pos
+    POk p q if arrow (peekTok (contextTokens ctx) q) => Some (p, q)
+    _ =>
+      rewind found
+      forgetDiscarded ctx
+      each ((f, at) => noteDiscarded ctx f at) discarded
+      None
 
-endOf : PR a -> Int
-endOf (POk _ q) = q
-endOf (PErr _ q) = q
-endOf (PFatal _ q) = q
+thenPR : PR a -> (a -> Int -> PR b) -> PR b
+thenPR (POk x q) k = k x q
+thenPR (PErr f q) _ = PErr f q
+thenPR (PFatal f q) _ = PFatal f q
 
--- Did a parse that ended at [end] meet a `...` there, or drop an item that met
--- one further on (`many`)?
-stoppedAtRest : ParseContext -> Int -> Bool
-stoppedAtRest ctx end =
-  let furthest = option end snd (discardedBeyond ctx end)
-  isEllipsisTok (peekTok (contextTokens ctx) furthest)
+-- Did an expression reading that began at [start] fail past its first token, drop
+-- an item that failed further on (`many`), or stop at a token that only a pattern
+-- has there?  Text that begins no expression begins no pattern, and text nested past
+-- the cap is past it as a pattern too: without that case each of the enclosing
+-- brackets would read the whole text again.
+gaveUp : ParseContext -> Int -> PR a -> Bool
+gaveUp ctx _ (POk _ q) =
+  isPatOnlyTok (peekTok (contextTokens ctx) q) || isSome (discardedBeyond ctx q)
+gaveUp ctx start (PErr _ q) = q > start || isSome (discardedBeyond ctx start)
+gaveUp _ _ (PFatal (FailMsg msg) _) = msg /= nestTooDeepMsg
+gaveUp _ _ (PFatal _ _) = True
 
-isEllipsisTok : Token -> Bool
-isEllipsisTok TEllipsis = True
-isEllipsisTok _ = False
+isPatOnlyTok : Token -> Bool
+isPatOnlyTok (TEllipsis | TDotDot | TDotDotEq) = True
+isPatOnlyTok _ = False
 
-lamTail : Int -> Expr -> Parser Expr
-lamTail start e = located (lamTailRaw start e)
+isFatArrowTok : Token -> Bool
+isFatArrowTok TFatArrow = True
+isFatArrowTok _ = False
+
+isLArrowTok : Token -> Bool
+isLArrowTok TLArrow = True
+isLArrowTok _ = False
 
 -- The body reads via `parseRhsExpr`, not a bare `parseExpr`: `=>` is a layout
 -- herald (LAYOUT-SEMANTICS.md §7.1) — it is absent from the lexer's
 -- `canEndExpr`, so `g x =>⏎  body` opens a bare-INDENT block, and a bare
 -- `parseExpr` has no TIndent case to read it.  Same production the decl body
 -- (`parseBody`) and a let/where RHS (`parseRhsExpr`) already use.
-lamTailRaw : Int -> Expr -> Parser Expr
-lamTailRaw start e = defer
-  expectTok TFatArrow
-  ps <- patOrFail start (exprToParams e)
-  lamRhs ps
-
 lamBody : List Pat -> Parser Expr
 lamBody ps = defer
   expectTok TFatArrow
-  lamRhs ps
-
-lamRhs : List Pat -> Parser Expr
-lamRhs ps = defer
   body <- parseRhsExpr
   deferPure (ELam ps body)
 
 -- convert a lambda LHS expression to a parameter-pattern list (mirrors the
--- reference expr_to_pats): an EApp spine with a lowercase head is a multi-arg
--- lambda (one pattern per spine element); an uppercase head is a single
--- constructor pattern; anything else is a single pattern.
+-- reference expr_to_pats): a bare EApp spine is a multi-arg lambda (one pattern
+-- per spine element), unless its head is a constructor name, which makes it a
+-- single constructor pattern; anything else, an application in parentheses
+-- included, is a single pattern.
 exprToParams : Expr -> Option (List Pat)
-exprToParams (ELoc _ (e@(EApp _ _))) = exprToParams e
 exprToParams (EApp f x) = appToParams (EApp f x)
 exprToParams e = map (p => [p]) (exprToPat e)
 
@@ -423,26 +440,19 @@ paramsForCtor c app
   | isCtorName c = map (p => [p]) (exprToPat app)
   | otherwise = traverse exprToPat (spineList app)
 
--- A binding position read as an expression first: `None` is text that is not a pattern, the
--- error `start` is the token the position began at (an unlocated parse has no usable `Loc`).
-patOrFail : Int -> Option a -> Parser a
-patOrFail _ (Some x) = deferPure x
-patOrFail start None = fatalAtP "expected a pattern" start
-
 -- head of an EApp spine.  App nodes are un-wrapped (the app level builds bare
 -- EApp), but the leaf head is ELoc-wrapped — strip it so callers can match the
--- raw `EVar`/etc. shape.
+-- raw `EVar`/etc. shape.  An application under an ELoc is one in parentheses: a
+-- spine of its own, and the head of the one around it.
 spineHead : Expr -> Expr
 spineHead (EApp f _) = spineHead f
-spineHead (ELoc _ e) = spineHead e
-spineHead e = e
+spineHead e = stripLoc e
 
 -- flatten an EApp spine into [head, arg1, arg2, …]
 spineList : Expr -> List Expr
 spineList e = spineOnto e []
 
 spineOnto : Expr -> List Expr -> List Expr
-spineOnto (ELoc _ (e@(ELoc _ _ | EApp _ _))) acc = spineOnto e acc
 spineOnto (EApp f x) acc = spineOnto f (x :: acc)
 spineOnto e acc = e :: acc
 
@@ -3978,7 +3988,21 @@ ifaceSuperEntry = defer
   head <- upperNameP
   name <- upperQualTail head
   params <- many lowerNameP
-  deferPure (superUnresolved name params)
+  t <- peekP
+  if startsSuperArg t then
+    fatalP (superArgNotVariableMsg name)
+  else
+    deferPure (superUnresolved name params)
+
+superArgNotVariableMsg : String -> ParseDiagnosticKind
+superArgNotVariableMsg name =
+  GenericParse
+    "an argument of the superinterface `\{name}` must be a type variable of the interface being declared"
+
+-- A token that begins a type other than a variable: an argument no superinterface takes.
+startsSuperArg : Token -> Bool
+startsSuperArg (TUpper _ | TLParen | TLBracket | TLt) = True
+startsSuperArg _ = False
 
 -- `where INDENT members DEDENT` body, or a marker interface (optional where).
 -- `kw` is the `interface` keyword's token index, captured before it was
@@ -4351,25 +4375,19 @@ eqGuardShapeP =
 -- isn't swallowed as a lambda, and `<-`/`,` stay as the bind/separator tokens.
 parseGuard : Parser Guard
 parseGuard = ParserE (ctx pos =>
-  runPWith
+  exprThenPat
+    parseOr
+    isLArrowTok
+    exprToPat
+    parsePat
+    guardBind
+    (e q => POk (GBool e) q)
     ctx
-    (exprThenPat
-      parseOr
-      (e => deferThen peekP (guardFor pos e))
-      parsePat
-      TLArrow
-      (p => deferThen advance (_ => guardBind p)))
     pos)
-
-guardFor : Int -> Expr -> Token -> Parser Guard
-guardFor start e TLArrow = defer
-  advance
-  p <- patOrFail start (exprToPat e)
-  guardBind p
-guardFor _ e _ = deferPure (GBool e)
 
 guardBind : Pat -> Parser Guard
 guardBind p = defer
+  expectTok TLArrow
   rhs <- parseOr
   deferPure (GBind p rhs)
 
@@ -5011,7 +5029,7 @@ blockWord TDefer = "defer"
 blockWord _ = "do"
 
 -- statements, NEWLINE-separated, until the block's DEDENT
--- A statement-let / where RHS, or a lambda body (`lamTailRaw`): a bare-INDENT
+-- A statement-let / where RHS, or a lambda body (`lamBody`): a bare-INDENT
 -- block (the RHS sits on its own indented line, e.g. `let n =\n    length pairs`
 -- or `g x =>\n  g + x`), or an ordinary expression.  Every herald that opens
 -- such a block is one `canEndExpr` omits — see LAYOUT-SEMANTICS.md §7.1.
@@ -5197,27 +5215,27 @@ curryLam (p :: ps) body = ELam [p] (curryLam ps body)
 -- a `DoAssign`; a field-path assignment is rejected (`fieldAssignRemovedMsg`);
 -- else a bare DoExpr
 parseExprStmt : Parser (List DoStmt)
-parseExprStmt = defer
-  startPos <- getPos
+parseExprStmt = ParserE (ctx pos =>
   exprThenPat
     parseExpr
-    (e => deferThen peekP (exprStmtFor startPos e))
-    parsePat
-    TLArrow
-    restBindStmt
+    isLArrowTok
+    bindStmts
+    (deferMap bindTo parsePat)
+    bindStmt
+    (e q => runPWith ctx (exprStmtFor pos e (peekTok (contextTokens ctx) q)) q)
+    ctx
+    pos)
 
-restBindStmt : Pat -> Parser (List DoStmt)
-restBindStmt p = defer
-  advance
+bindStmt : (Expr -> List DoStmt) -> Parser (List DoStmt)
+bindStmt stmtsOf = defer
+  expectTok TLArrow
   rhs <- parseRhsExpr
-  deferPure [DoBind p rhs]
+  deferPure (stmtsOf rhs)
+
+bindTo : Pat -> Expr -> List DoStmt
+bindTo p rhs = [DoBind p rhs]
 
 exprStmtFor : Int -> Expr -> Token -> Parser (List DoStmt)
-exprStmtFor startPos e TLArrow = defer
-  advance
-  rhs <- parseRhsExpr
-  stmts <- patOrFail startPos (bindStmts e rhs)
-  deferPure stmts
 exprStmtFor startPos e TEqual = defer
   advance
   rhs <- parseExpr
@@ -5227,19 +5245,20 @@ exprStmtFor _ e _ = deferPure [DoExpr e]
 
 -- `pat <- e` → one DoBind; an annotated var LHS `x : ty <- e` → the bind PLUS a
 -- shadowing `let x = (x : ty)` so x is bound AND its declared type is enforced;
--- any other annotated LHS keeps its type on the pattern (`PAnn`)
-bindStmts : Expr -> Expr -> Option (List DoStmt)
-bindStmts lhs rhs = match stripLoc lhs
-  EAnnot inner ty => bindAnnot inner ty rhs
-  _ => map (p => [DoBind p rhs]) (exprToPat lhs)
+-- any other annotated LHS keeps its type on the pattern (`PAnn`).  The
+-- statements wait for the bound expression.
+bindStmts : Expr -> Option (Expr -> List DoStmt)
+bindStmts lhs = match stripLoc lhs
+  EAnnot inner ty => bindAnnot inner ty
+  _ => map bindTo (exprToPat lhs)
 
-bindAnnot : Expr -> Ty -> Expr -> Option (List DoStmt)
-bindAnnot inner ty rhs = match punLabel inner
-  Some (x, loc) => Some [
+bindAnnot : Expr -> Ty -> Option (Expr -> List DoStmt)
+bindAnnot inner ty = match punLabel inner
+  Some (x, loc) => Some (rhs => [
     DoBind (PVar x unplaced noBinderId) rhs,
     DoLet False False (PVar x loc noBinderId) (EAnnot (EVar x) ty) noDeclLoc,
-  ]
-  _ => map (p => [DoBind (PAnn p ty) rhs]) (exprToPat inner)
+  ])
+  _ => map (p => bindTo (PAnn p ty)) (exprToPat inner)
 
 -- a `lhs = rhs` statement: bare var → DoAssign; a field path is rejected at the
 -- statement's start (`fatalAtP`, so the message survives `many` recovery)
