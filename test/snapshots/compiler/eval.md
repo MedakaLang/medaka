@@ -1,5 +1,5 @@
 # META
-source_lines=6034
+source_lines=6069
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -2919,6 +2919,31 @@ refusedCopy _ _ = panic "copyFileRaw: expected String String"
 -- component or at the entry itself, as an `Err` or as a panic.
 data Confine = Follow | Entry | Presence Bool
 
+-- The file `MEDAKA_PERFORMED_LOG` names during `medaka run`, else "".  The
+-- runtime logs every effectful extern call of this process, the evaluator's own
+-- as well as those it makes for the program, so the evaluator writes the `begin`
+-- and `end` that tell a reader which are the program's
+-- (`compiler/tools/containment_gate_test.mdk` states the format).
+performedLog : Ref String
+performedLog = Ref ""
+
+-- Appends [text] to the performed log, if there is one.  The append is an extern
+-- call too, so its own line, which names the log, comes before [text].
+markPerformed : String -> <FileWrite | e> Unit
+markPerformed text = match !performedLog
+  "" => ()
+  path => match appendFile path "\{text}\n"
+    Ok _ => ()
+    Err reason => panic "cannot write MEDAKA_PERFORMED_LOG \{path}: \{reason}"
+
+-- [work]'s answer, its extern calls marked as the evaluator's own.
+asEvaluator : (Unit -> <e> a) -> <FileWrite | e> a
+asEvaluator work =
+  markPerformed "end"
+  let result = work ()
+  markPerformed "begin"
+  result
+
 -- The bounds in force, innermost first: whether each bounds writes, its
 -- elements as written, and the files those named when it was entered.  It keeps
 -- naming them, so that a link put at one of the names afterwards does not move
@@ -2937,7 +2962,8 @@ scopedFileBound write = VPrim (g => VPrim (thunk =>
   if any ((w, held, _) => w == write && held == grant) saved then
     apply thunk VUnit
   else
-    fileBounds := (write, grant, map (resolveElement True) grant) :: saved
+    let forms = asEvaluator (_ => map (resolveElement True) grant)
+    fileBounds := (write, grant, forms) :: saved
     let result = apply thunk VUnit
     fileBounds := saved
     result))
@@ -3001,12 +3027,15 @@ confineFileBounds : Bool ->
   Bool ->
   List String ->
   String ->
-  <FileRead | e> Option String
+  <FileRead, FileWrite | e> Option String
 confineFileBounds write entry grant path =
-  let own = if isEmptyL grant then None else confinePath entry grant path
-  match own
-    Some msg => Some msg
-    None => confineEnclosing write entry path fileBounds.value
+  if isEmptyL grant && isEmptyL fileBounds.value then
+    None
+  else
+    asEvaluator
+      (_ => match if isEmptyL grant then None else confinePath entry grant path
+        Some msg => Some msg
+        None => confineEnclosing write entry path fileBounds.value)
 
 confineEnclosing : Bool ->
   Bool ->
@@ -5778,12 +5807,12 @@ runRngRef = Ref 0
 runRngSeeded : Ref Bool
 runRngSeeded = Ref False
 
-runRngEnsure : Unit -> <Env, Rand | e> Unit
+runRngEnsure : Unit -> <Env, FileWrite, Rand | e> Unit
 runRngEnsure _ =
   if !runRngSeeded then
     ()
   else
-    let seed = match getEnv "MEDAKA_SEED"
+    let seed = match asEvaluator (_ => getEnv "MEDAKA_SEED")
       Some text => match stringToInt text
         Some n => U64.truncate n
         None =>
@@ -5800,7 +5829,7 @@ entropyU64 _ =
     0
     (arrayToListG (osEntropyBytes 8))
 
-runRngDraw : Unit -> <Env, Rand | e> U64
+runRngDraw : Unit -> <Env, FileWrite, Rand | e> U64
 runRngDraw _ =
   runRngEnsure ()
   rngStep runRngRef
@@ -5819,7 +5848,7 @@ runSeeds f v =
   runRngSeeded := True
   r
 
-runRandomState : Value e -> <Env, Rand | e> Value e
+runRandomState : Value e -> <Env, FileWrite, Rand | e> Value e
 runRandomState v =
   runRngEnsure ()
   pRandomState runRngRef v
@@ -5966,9 +5995,15 @@ evalModulesOutputRunFacts facts preludeDecls modules =
   -- pure differential-oracle probes — see appendOutput/stashRunStdout above),
   -- so this is the one place it is safe to arm the abort-time flush.
   enableRunStdoutFlush ()
+  performedLog := optionOr "" (getEnv "MEDAKA_PERFORMED_LOG")
+  markPerformed "begin"
   let binds = evalModulesWith facts (ioExternBindings ()) preludeDecls modules
   let _ = runMainForEffect binds
-  readOutput ()
+  let output = readOutput ()
+  -- The caller prints [output] after the program has ended, so the program's
+  -- write to stdout is logged here.
+  markPerformed (if output == "" then "end" else "call\tputStr\nend")
+  output
 
 -- ── 1-module eval wrappers over evalModulesWith ──
 -- evalOneFacts / evalOneOutputFacts / evalOneRootEnvFacts run a SINGLE program as
@@ -7029,10 +7064,16 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "refusedCopy" ((PCon "VString" (PVar "src")) (PVar "msg")) (EMatch (EApp (EVar "hashFile") (EVar "src")) (arm (PCon "Err" (PVar "err")) () (EApp (EApp (EVar "VCon") (ELit (LString "Err"))) (EListLit (EApp (EVar "VString") (EVar "err"))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "tokenErr") (ELit (LString "ENOTCAPABLE"))) (EVar "msg")))))
 (DFunDef false "refusedCopy" (PWild PWild) (EApp (EVar "panic") (ELit (LString "copyFileRaw: expected String String"))))
 (DData Private "Confine" () ((variant "Follow" (ConPos)) (variant "Entry" (ConPos)) (variant "Presence" (ConPos (TyCon "Bool")))) ())
+(DTypeSig false "performedLog" (TyApp (TyCon "Ref") (TyCon "String")))
+(DFunDef false "performedLog" () (EApp (EVar "Ref") (ELit (LString ""))))
+(DTypeSig false "markPerformed" (TyFun (TyCon "String") (TyEffect ("FileWrite") (Some "e") (TyCon "Unit"))))
+(DFunDef false "markPerformed" ((PVar "text")) (EMatch (EUnOp "!" (EVar "performedLog")) (arm (PLit (LString "")) () (ELit LUnit)) (arm (PVar "path") () (EMatch (EApp (EApp (EVar "appendFile") (EVar "path")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "\n")))) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot write MEDAKA_PERFORMED_LOG ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString "")))))))))
+(DTypeSig false "asEvaluator" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyEffect ("FileWrite") (Some "e") (TyVar "a"))))
+(DFunDef false "asEvaluator" ((PVar "work")) (EBlock (DoExpr (EApp (EVar "markPerformed") (ELit (LString "end")))) (DoLet false false (PVar "result") (EApp (EVar "work") (ELit LUnit))) (DoExpr (EApp (EVar "markPerformed") (ELit (LString "begin")))) (DoExpr (EVar "result"))))
 (DTypeSig false "fileBounds" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ElementForm"))))))
 (DFunDef false "fileBounds" () (EApp (EVar "Ref") (EListLit)))
 (DTypeSig false "scopedFileBound" (TyFun (TyCon "Bool") (TyApp (TyCon "Value") (TyRow ("IO") None))))
-(DFunDef false "scopedFileBound" ((PVar "write")) (EApp (EVar "VPrim") (ELam ((PVar "g")) (EApp (EVar "VPrim") (ELam ((PVar "thunk")) (EBlock (DoLet false false (PVar "saved") (EFieldAccess (EVar "fileBounds") "value")) (DoLet false false (PVar "grant") (EMatch (EVar "g") (arm (PCon "VList" (PVar "elems")) () (EApp (EApp (EVar "map") (EVar "unString")) (EVar "elems"))) (arm PWild () (EApp (EVar "panic") (ELit (LString "file bound: the authority is not a List")))))) (DoExpr (EIf (EApp (EApp (EVar "any") (ELam ((PTuple (PVar "w") (PVar "held") PWild)) (EBinOp "&&" (EBinOp "==" (EVar "w") (EVar "write")) (EBinOp "==" (EVar "held") (EVar "grant"))))) (EVar "saved")) (EApp (EApp (EVar "apply") (EVar "thunk")) (EVar "VUnit")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "fileBounds")) (EBinOp "::" (ETuple (EVar "write") (EVar "grant") (EApp (EApp (EVar "map") (EApp (EVar "resolveElement") (EVar "True"))) (EVar "grant"))) (EVar "saved")))) (DoLet false false (PVar "result") (EApp (EApp (EVar "apply") (EVar "thunk")) (EVar "VUnit"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "fileBounds")) (EVar "saved"))) (DoExpr (EVar "result")))))))))))
+(DFunDef false "scopedFileBound" ((PVar "write")) (EApp (EVar "VPrim") (ELam ((PVar "g")) (EApp (EVar "VPrim") (ELam ((PVar "thunk")) (EBlock (DoLet false false (PVar "saved") (EFieldAccess (EVar "fileBounds") "value")) (DoLet false false (PVar "grant") (EMatch (EVar "g") (arm (PCon "VList" (PVar "elems")) () (EApp (EApp (EVar "map") (EVar "unString")) (EVar "elems"))) (arm PWild () (EApp (EVar "panic") (ELit (LString "file bound: the authority is not a List")))))) (DoExpr (EIf (EApp (EApp (EVar "any") (ELam ((PTuple (PVar "w") (PVar "held") PWild)) (EBinOp "&&" (EBinOp "==" (EVar "w") (EVar "write")) (EBinOp "==" (EVar "held") (EVar "grant"))))) (EVar "saved")) (EApp (EApp (EVar "apply") (EVar "thunk")) (EVar "VUnit")) (EBlock (DoLet false false (PVar "forms") (EApp (EVar "asEvaluator") (ELam (PWild) (EApp (EApp (EVar "map") (EApp (EVar "resolveElement") (EVar "True"))) (EVar "grant"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "fileBounds")) (EBinOp "::" (ETuple (EVar "write") (EVar "grant") (EVar "forms")) (EVar "saved")))) (DoLet false false (PVar "result") (EApp (EApp (EVar "apply") (EVar "thunk")) (EVar "VUnit"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "fileBounds")) (EVar "saved"))) (DoExpr (EVar "result")))))))))))
 (DTypeSig false "confined" (TyFun (TyCon "Bool") (TyFun (TyCon "Confine") (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Value") (TyRow ("IO") None)))) (TyEffect ("IO") None (TyApp (TyCon "Value") (TyRow ("IO") None)))))))))
 (DFunDef false "confined" ((PVar "write") (PVar "mode") (PCon "VList" (PVar "elems")) (PVar "path") (PVar "k")) (EIf (EApp (EVar "holdsNul") (EVar "path")) (EApp (EVar "nulRefused") (EVar "mode")) (EApp (EApp (EApp (EApp (EApp (EVar "confinedBy") (EVar "write")) (EVar "mode")) (EVar "elems")) (EVar "path")) (EVar "k"))))
 (DFunDef false "confined" (PWild PWild PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "file extern: the granted authority is not a List"))))
@@ -7052,8 +7093,8 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "nulStreamErr" () (EApp (EApp (EVar "VCon") (ELit (LString "Err"))) (EListLit (EApp (EVar "VTuple") (EListLit (EApp (EVar "VInt") (EVar "einvalKind")) (EApp (EVar "VString") (EVar "nulMessage")))))))
 (DTypeSig false "confinedBy" (TyFun (TyCon "Bool") (TyFun (TyCon "Confine") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyRow ("IO") None))) (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Value") (TyRow ("IO") None)))) (TyEffect ("IO") None (TyApp (TyCon "Value") (TyRow ("IO") None)))))))))
 (DFunDef false "confinedBy" ((PVar "write") (PVar "mode") (PVar "elems") (PVar "path") (PVar "k")) (EBlock (DoLet false false (PVar "entry") (EMatch (EVar "mode") (arm (PCon "Entry") () (EVar "True")) (arm (PCon "Presence" (PCon "True")) () (EBlock (DoLet false false (PVar "name") (EApp (EVar "unString") (EVar "path"))) (DoExpr (EBinOp "&&" (EBinOp "/=" (EVar "name") (ELit (LString "."))) (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "endsWith") (ELit (LString "/"))) (EVar "name")) (EApp (EApp (EVar "endsWith") (ELit (LString "/."))) (EVar "name")))))))) (arm PWild () (EVar "False")))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "confineFileBounds") (EVar "write")) (EVar "entry")) (EApp (EApp (EVar "map") (EVar "unString")) (EVar "elems"))) (EApp (EVar "unString") (EVar "path"))) (arm (PCon "None") () (EApp (EVar "k") (ELit LUnit))) (arm (PCon "Some" (PVar "msg")) () (EMatch (EVar "mode") (arm (PCon "Presence" PWild) () (EApp (EApp (EVar "runtimePanic") (EVar "EPanic")) (EVar "msg"))) (arm PWild () (EApp (EApp (EVar "tokenErr") (ELit (LString "ENOTCAPABLE"))) (EVar "msg")))))))))
-(DTypeSig false "confineFileBounds" (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))))
-(DFunDef false "confineFileBounds" ((PVar "write") (PVar "entry") (PVar "grant") (PVar "path")) (EBlock (DoLet false false (PVar "own") (EIf (EApp (EVar "isEmptyL") (EVar "grant")) (EVar "None") (EApp (EApp (EApp (EVar "confinePath") (EVar "entry")) (EVar "grant")) (EVar "path")))) (DoExpr (EMatch (EVar "own") (arm (PCon "Some" (PVar "msg")) () (EApp (EVar "Some") (EVar "msg"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "confineEnclosing") (EVar "write")) (EVar "entry")) (EVar "path")) (EFieldAccess (EVar "fileBounds") "value")))))))
+(DTypeSig false "confineFileBounds" (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))))
+(DFunDef false "confineFileBounds" ((PVar "write") (PVar "entry") (PVar "grant") (PVar "path")) (EIf (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "grant")) (EApp (EVar "isEmptyL") (EFieldAccess (EVar "fileBounds") "value"))) (EVar "None") (EApp (EVar "asEvaluator") (ELam (PWild) (EMatch (EIf (EApp (EVar "isEmptyL") (EVar "grant")) (EVar "None") (EApp (EApp (EApp (EVar "confinePath") (EVar "entry")) (EVar "grant")) (EVar "path"))) (arm (PCon "Some" (PVar "msg")) () (EApp (EVar "Some") (EVar "msg"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "confineEnclosing") (EVar "write")) (EVar "entry")) (EVar "path")) (EFieldAccess (EVar "fileBounds") "value"))))))))
 (DTypeSig false "confineEnclosing" (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ElementForm")))) (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))))
 (DFunDef false "confineEnclosing" ((PVar "write") (PVar "entry") (PVar "path") (PVar "modes0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PTuple (PVar "mode") (PVar "grant") (PVar "forms")) (PVar "rest"))) (EBlock (DoLet false false (PVar "refused") (EIf (EBinOp "&&" (EBinOp "==" (EVar "mode") (EVar "write")) (EApp (EVar "isNonEmptyL") (EVar "grant"))) (EApp (EApp (EApp (EApp (EVar "confineForms") (EVar "entry")) (EVar "grant")) (EVar "forms")) (EVar "path")) (EVar "None"))) (DoExpr (EMatch (EVar "refused") (arm (PCon "Some" (PVar "msg")) () (EApp (EVar "Some") (EVar "msg"))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))))) (EApp (EVar "go") (EVar "modes0"))))
 (DTypeSig false "confinePath" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String")))))))
@@ -7959,17 +8000,17 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "runRngRef" () (EApp (EVar "Ref") (ELit (LInt 0))))
 (DTypeSig false "runRngSeeded" (TyApp (TyCon "Ref") (TyCon "Bool")))
 (DFunDef false "runRngSeeded" () (EApp (EVar "Ref") (EVar "False")))
-(DTypeSig false "runRngEnsure" (TyFun (TyCon "Unit") (TyEffect ("Env" "Rand") (Some "e") (TyCon "Unit"))))
-(DFunDef false "runRngEnsure" (PWild) (EIf (EUnOp "!" (EVar "runRngSeeded")) (ELit LUnit) (EBlock (DoLet false false (PVar "seed") (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_SEED"))) (arm (PCon "Some" (PVar "text")) () (EMatch (EApp (EVar "stringToInt") (EVar "text")) (arm (PCon "Some" (PVar "n")) () (EApp (EVar "U64.truncate") (EVar "n"))) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "fmtSentinel"))) (ELit (LString "runtime error [E-PANIC]: MEDAKA_SEED must be a decimal integer"))))))) (arm (PCon "None") () (EApp (EVar "entropyU64") (ELit LUnit))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "runRngRef")) (EVar "seed"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "runRngSeeded")) (EVar "True"))))))
+(DTypeSig false "runRngEnsure" (TyFun (TyCon "Unit") (TyEffect ("Env" "FileWrite" "Rand") (Some "e") (TyCon "Unit"))))
+(DFunDef false "runRngEnsure" (PWild) (EIf (EUnOp "!" (EVar "runRngSeeded")) (ELit LUnit) (EBlock (DoLet false false (PVar "seed") (EMatch (EApp (EVar "asEvaluator") (ELam (PWild) (EApp (EVar "getEnv") (ELit (LString "MEDAKA_SEED"))))) (arm (PCon "Some" (PVar "text")) () (EMatch (EApp (EVar "stringToInt") (EVar "text")) (arm (PCon "Some" (PVar "n")) () (EApp (EVar "U64.truncate") (EVar "n"))) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "fmtSentinel"))) (ELit (LString "runtime error [E-PANIC]: MEDAKA_SEED must be a decimal integer"))))))) (arm (PCon "None") () (EApp (EVar "entropyU64") (ELit LUnit))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "runRngRef")) (EVar "seed"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "runRngSeeded")) (EVar "True"))))))
 (DTypeSig false "entropyU64" (TyFun (TyCon "Unit") (TyEffect ("Rand") (Some "e") (TyCon "U64"))))
 (DFunDef false "entropyU64" (PWild) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "b")) (EApp (EApp (EVar "U64.bitOr") (EApp (EApp (EVar "U64.shiftLeft") (EVar "acc")) (ELit (LInt 8)))) (EApp (EVar "U64.truncate") (EVar "b"))))) (ELit (LInt 0))) (EApp (EVar "arrayToListG") (EApp (EVar "osEntropyBytes") (ELit (LInt 8))))))
-(DTypeSig false "runRngDraw" (TyFun (TyCon "Unit") (TyEffect ("Env" "Rand") (Some "e") (TyCon "U64"))))
+(DTypeSig false "runRngDraw" (TyFun (TyCon "Unit") (TyEffect ("Env" "FileWrite" "Rand") (Some "e") (TyCon "U64"))))
 (DFunDef false "runRngDraw" (PWild) (EBlock (DoExpr (EApp (EVar "runRngEnsure") (ELit LUnit))) (DoExpr (EApp (EVar "rngStep") (EVar "runRngRef")))))
 (DTypeSig true "seedRunRng" (TyFun (TyCon "Int") (TyCon "Unit")))
 (DFunDef false "seedRunRng" ((PVar "n")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "runRngRef")) (EApp (EVar "U64.truncate") (EVar "n")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "runRngSeeded")) (EVar "True")))))
 (DTypeSig false "runSeeds" (TyFun (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "runSeeds" ((PVar "f") (PVar "v")) (EBlock (DoLet false false (PVar "r") (EApp (EVar "f") (EVar "v"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "runRngSeeded")) (EVar "True"))) (DoExpr (EVar "r"))))
-(DTypeSig false "runRandomState" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect ("Env" "Rand") (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
+(DTypeSig false "runRandomState" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect ("Env" "FileWrite" "Rand") (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "runRandomState" ((PVar "v")) (EBlock (DoExpr (EApp (EVar "runRngEnsure") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "pRandomState") (EVar "runRngRef")) (EVar "v")))))
 (DTypeSig true "buildStampExterns" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "buildStampExterns" (PWild) (EListLit (ETuple (ELit (LString "buildFingerprint")) (EApp (EVar "prim1M") (EVar "pBuildFingerprint"))) (ETuple (ELit (LString "buildCommit")) (EApp (EVar "prim1M") (EVar "pBuildCommit"))) (ETuple (ELit (LString "buildDate")) (EApp (EVar "prim1M") (EVar "pBuildDate")))))
@@ -7980,7 +8021,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig true "testCapableExterns" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyRow ("IO") None))))))
 (DFunDef false "testCapableExterns" (PWild) (EListLit (ETuple (ELit (LString "wallTimeSec")) (EApp (EVar "prim1M") (EVar "pWallTimeSecIO"))) (ETuple (ELit (LString "monotonicSec")) (EApp (EVar "prim1M") (EVar "pMonotonicSecIO"))) (ETuple (ELit (LString "allocBytes")) (EApp (EVar "prim1M") (EVar "pAllocBytesIO"))) (ETuple (ELit (LString "ePutStr")) (EApp (EVar "prim1M") (EVar "pEPutStr"))) (ETuple (ELit (LString "ePutStrLn")) (EApp (EVar "prim1M") (EVar "pEPutStrLn"))) (ETuple (ELit (LString "byteBlockWriteStderr")) (EApp (EVar "prim1M") (EVar "pByteBlockWriteStderr"))) (ETuple (ELit (LString "randomInt")) (EApp (EVar "prim2M") (EApp (EVar "pRandomInt") (EVar "runRngDraw")))) (ETuple (ELit (LString "randomBool")) (EApp (EVar "prim1M") (EApp (EVar "pRandomBool") (EVar "runRngDraw")))) (ETuple (ELit (LString "randomFloat")) (EApp (EVar "prim1M") (EApp (EVar "pRandomFloat") (EVar "runRngDraw")))) (ETuple (ELit (LString "randomChar")) (EApp (EVar "prim1M") (EApp (EVar "pRandomChar") (EVar "runRngDraw")))) (ETuple (ELit (LString "setSeed")) (EApp (EVar "prim1M") (EApp (EVar "runSeeds") (EApp (EVar "pSetSeed") (EVar "runRngRef"))))) (ETuple (ELit (LString "randomState")) (EApp (EVar "prim1M") (EVar "runRandomState"))) (ETuple (ELit (LString "restoreRandomState")) (EApp (EVar "prim1M") (EApp (EVar "runSeeds") (EApp (EVar "pRestoreRandomState") (EVar "runRngRef")))))))
 (DTypeSig true "evalModulesOutputRunFacts" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyCon "String"))))))
-(DFunDef false "evalModulesOutputRunFacts" ((PVar "facts") (PVar "preludeDecls") (PVar "modules")) (EBlock (DoExpr (EApp (EVar "resetOutput") (ELit LUnit))) (DoExpr (EApp (EVar "enableRunStdoutFlush") (ELit LUnit))) (DoLet false false (PVar "binds") (EApp (EApp (EApp (EApp (EVar "evalModulesWith") (EVar "facts")) (EApp (EVar "ioExternBindings") (ELit LUnit))) (EVar "preludeDecls")) (EVar "modules"))) (DoLet false false PWild (EApp (EVar "runMainForEffect") (EVar "binds"))) (DoExpr (EApp (EVar "readOutput") (ELit LUnit)))))
+(DFunDef false "evalModulesOutputRunFacts" ((PVar "facts") (PVar "preludeDecls") (PVar "modules")) (EBlock (DoExpr (EApp (EVar "resetOutput") (ELit LUnit))) (DoExpr (EApp (EVar "enableRunStdoutFlush") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "performedLog")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "getEnv") (ELit (LString "MEDAKA_PERFORMED_LOG")))))) (DoExpr (EApp (EVar "markPerformed") (ELit (LString "begin")))) (DoLet false false (PVar "binds") (EApp (EApp (EApp (EApp (EVar "evalModulesWith") (EVar "facts")) (EApp (EVar "ioExternBindings") (ELit LUnit))) (EVar "preludeDecls")) (EVar "modules"))) (DoLet false false PWild (EApp (EVar "runMainForEffect") (EVar "binds"))) (DoLet false false (PVar "output") (EApp (EVar "readOutput") (ELit LUnit))) (DoExpr (EApp (EVar "markPerformed") (EIf (EBinOp "==" (EVar "output") (ELit (LString ""))) (ELit (LString "end")) (ELit (LString "call\tputStr\nend"))))) (DoExpr (EVar "output"))))
 (DTypeSig true "evalOneFacts" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))))))))
 (DFunDef false "evalOneFacts" ((PVar "facts") (PVar "preludeDecls") (PTuple (PVar "rootId") (PVar "prog"))) (EApp (EApp (EApp (EApp (EVar "evalModulesWith") (EApp (EApp (EApp (EVar "oneModuleFacts") (EVar "facts")) (EVar "preludeDecls")) (EVar "rootId"))) (EListLit)) (EVar "preludeDecls")) (EListLit (ETuple (EVar "rootId") (EVar "prog")))))
 (DTypeSig true "evalOneOutputFacts" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyCon "String")))))
@@ -8982,10 +9023,16 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "refusedCopy" ((PCon "VString" (PVar "src")) (PVar "msg")) (EMatch (EApp (EVar "hashFile") (EVar "src")) (arm (PCon "Err" (PVar "err")) () (EApp (EApp (EVar "VCon") (ELit (LString "Err"))) (EListLit (EApp (EVar "VString") (EVar "err"))))) (arm (PCon "Ok" PWild) () (EApp (EApp (EVar "tokenErr") (ELit (LString "ENOTCAPABLE"))) (EVar "msg")))))
 (DFunDef false "refusedCopy" (PWild PWild) (EApp (EVar "panic") (ELit (LString "copyFileRaw: expected String String"))))
 (DData Private "Confine" () ((variant "Follow" (ConPos)) (variant "Entry" (ConPos)) (variant "Presence" (ConPos (TyCon "Bool")))) ())
+(DTypeSig false "performedLog" (TyApp (TyCon "Ref") (TyCon "String")))
+(DFunDef false "performedLog" () (EApp (EVar "Ref") (ELit (LString ""))))
+(DTypeSig false "markPerformed" (TyFun (TyCon "String") (TyEffect ("FileWrite") (Some "e") (TyCon "Unit"))))
+(DFunDef false "markPerformed" ((PVar "text")) (EMatch (EUnOp "!" (EVar "performedLog")) (arm (PLit (LString "")) () (ELit LUnit)) (arm (PVar "path") () (EMatch (EApp (EApp (EVar "appendFile") (EVar "path")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString "\n")))) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot write MEDAKA_PERFORMED_LOG ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString "")))))))))
+(DTypeSig false "asEvaluator" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyVar "a"))) (TyEffect ("FileWrite") (Some "e") (TyVar "a"))))
+(DFunDef false "asEvaluator" ((PVar "work")) (EBlock (DoExpr (EApp (EVar "markPerformed") (ELit (LString "end")))) (DoLet false false (PVar "result") (EApp (EVar "work") (ELit LUnit))) (DoExpr (EApp (EVar "markPerformed") (ELit (LString "begin")))) (DoExpr (EVar "result"))))
 (DTypeSig false "fileBounds" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ElementForm"))))))
 (DFunDef false "fileBounds" () (EApp (EVar "Ref") (EListLit)))
 (DTypeSig false "scopedFileBound" (TyFun (TyCon "Bool") (TyApp (TyCon "Value") (TyRow ("IO") None))))
-(DFunDef false "scopedFileBound" ((PVar "write")) (EApp (EVar "VPrim") (ELam ((PVar "g")) (EApp (EVar "VPrim") (ELam ((PVar "thunk")) (EBlock (DoLet false false (PVar "saved") (EFieldAccess (EVar "fileBounds") "value")) (DoLet false false (PVar "grant") (EMatch (EVar "g") (arm (PCon "VList" (PVar "elems")) () (EApp (EApp (EMethodRef "map") (EVar "unString")) (EVar "elems"))) (arm PWild () (EApp (EVar "panic") (ELit (LString "file bound: the authority is not a List")))))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (ELam ((PTuple (PVar "w") (PVar "held") PWild)) (EBinOp "&&" (EBinOp "==" (EVar "w") (EVar "write")) (EBinOp "==" (EVar "held") (EVar "grant"))))) (EVar "saved")) (EApp (EApp (EVar "apply") (EVar "thunk")) (EVar "VUnit")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "fileBounds")) (EBinOp "::" (ETuple (EVar "write") (EVar "grant") (EApp (EApp (EMethodRef "map") (EApp (EVar "resolveElement") (EVar "True"))) (EVar "grant"))) (EVar "saved")))) (DoLet false false (PVar "result") (EApp (EApp (EVar "apply") (EVar "thunk")) (EVar "VUnit"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "fileBounds")) (EVar "saved"))) (DoExpr (EVar "result")))))))))))
+(DFunDef false "scopedFileBound" ((PVar "write")) (EApp (EVar "VPrim") (ELam ((PVar "g")) (EApp (EVar "VPrim") (ELam ((PVar "thunk")) (EBlock (DoLet false false (PVar "saved") (EFieldAccess (EVar "fileBounds") "value")) (DoLet false false (PVar "grant") (EMatch (EVar "g") (arm (PCon "VList" (PVar "elems")) () (EApp (EApp (EMethodRef "map") (EVar "unString")) (EVar "elems"))) (arm PWild () (EApp (EVar "panic") (ELit (LString "file bound: the authority is not a List")))))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (ELam ((PTuple (PVar "w") (PVar "held") PWild)) (EBinOp "&&" (EBinOp "==" (EVar "w") (EVar "write")) (EBinOp "==" (EVar "held") (EVar "grant"))))) (EVar "saved")) (EApp (EApp (EVar "apply") (EVar "thunk")) (EVar "VUnit")) (EBlock (DoLet false false (PVar "forms") (EApp (EVar "asEvaluator") (ELam (PWild) (EApp (EApp (EMethodRef "map") (EApp (EVar "resolveElement") (EVar "True"))) (EVar "grant"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "fileBounds")) (EBinOp "::" (ETuple (EVar "write") (EVar "grant") (EVar "forms")) (EVar "saved")))) (DoLet false false (PVar "result") (EApp (EApp (EVar "apply") (EVar "thunk")) (EVar "VUnit"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "fileBounds")) (EVar "saved"))) (DoExpr (EVar "result")))))))))))
 (DTypeSig false "confined" (TyFun (TyCon "Bool") (TyFun (TyCon "Confine") (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Value") (TyRow ("IO") None)))) (TyEffect ("IO") None (TyApp (TyCon "Value") (TyRow ("IO") None)))))))))
 (DFunDef false "confined" ((PVar "write") (PVar "mode") (PCon "VList" (PVar "elems")) (PVar "path") (PVar "k")) (EIf (EApp (EVar "holdsNul") (EVar "path")) (EApp (EVar "nulRefused") (EVar "mode")) (EApp (EApp (EApp (EApp (EApp (EVar "confinedBy") (EVar "write")) (EVar "mode")) (EVar "elems")) (EVar "path")) (EVar "k"))))
 (DFunDef false "confined" (PWild PWild PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "file extern: the granted authority is not a List"))))
@@ -9005,8 +9052,8 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "nulStreamErr" () (EApp (EApp (EVar "VCon") (ELit (LString "Err"))) (EListLit (EApp (EVar "VTuple") (EListLit (EApp (EVar "VInt") (EVar "einvalKind")) (EApp (EVar "VString") (EVar "nulMessage")))))))
 (DTypeSig false "confinedBy" (TyFun (TyCon "Bool") (TyFun (TyCon "Confine") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyRow ("IO") None))) (TyFun (TyApp (TyCon "Value") (TyRow ("IO") None)) (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Value") (TyRow ("IO") None)))) (TyEffect ("IO") None (TyApp (TyCon "Value") (TyRow ("IO") None)))))))))
 (DFunDef false "confinedBy" ((PVar "write") (PVar "mode") (PVar "elems") (PVar "path") (PVar "k")) (EBlock (DoLet false false (PVar "entry") (EMatch (EVar "mode") (arm (PCon "Entry") () (EVar "True")) (arm (PCon "Presence" (PCon "True")) () (EBlock (DoLet false false (PVar "name") (EApp (EVar "unString") (EVar "path"))) (DoExpr (EBinOp "&&" (EBinOp "/=" (EVar "name") (ELit (LString "."))) (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "endsWith") (ELit (LString "/"))) (EVar "name")) (EApp (EApp (EVar "endsWith") (ELit (LString "/."))) (EVar "name")))))))) (arm PWild () (EVar "False")))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "confineFileBounds") (EVar "write")) (EVar "entry")) (EApp (EApp (EMethodRef "map") (EVar "unString")) (EVar "elems"))) (EApp (EVar "unString") (EVar "path"))) (arm (PCon "None") () (EApp (EVar "k") (ELit LUnit))) (arm (PCon "Some" (PVar "msg")) () (EMatch (EVar "mode") (arm (PCon "Presence" PWild) () (EApp (EApp (EVar "runtimePanic") (EVar "EPanic")) (EVar "msg"))) (arm PWild () (EApp (EApp (EVar "tokenErr") (ELit (LString "ENOTCAPABLE"))) (EVar "msg")))))))))
-(DTypeSig false "confineFileBounds" (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))))
-(DFunDef false "confineFileBounds" ((PVar "write") (PVar "entry") (PVar "grant") (PVar "path")) (EBlock (DoLet false false (PVar "own") (EIf (EApp (EVar "isEmptyL") (EVar "grant")) (EVar "None") (EApp (EApp (EApp (EVar "confinePath") (EVar "entry")) (EVar "grant")) (EVar "path")))) (DoExpr (EMatch (EVar "own") (arm (PCon "Some" (PVar "msg")) () (EApp (EVar "Some") (EVar "msg"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "confineEnclosing") (EVar "write")) (EVar "entry")) (EVar "path")) (EFieldAccess (EVar "fileBounds") "value")))))))
+(DTypeSig false "confineFileBounds" (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("FileRead" "FileWrite") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))))
+(DFunDef false "confineFileBounds" ((PVar "write") (PVar "entry") (PVar "grant") (PVar "path")) (EIf (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "grant")) (EApp (EVar "isEmptyL") (EFieldAccess (EVar "fileBounds") "value"))) (EVar "None") (EApp (EVar "asEvaluator") (ELam (PWild) (EMatch (EIf (EApp (EVar "isEmptyL") (EVar "grant")) (EVar "None") (EApp (EApp (EApp (EVar "confinePath") (EVar "entry")) (EVar "grant")) (EVar "path"))) (arm (PCon "Some" (PVar "msg")) () (EApp (EVar "Some") (EVar "msg"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "confineEnclosing") (EVar "write")) (EVar "entry")) (EVar "path")) (EFieldAccess (EVar "fileBounds") "value"))))))))
 (DTypeSig false "confineEnclosing" (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ElementForm")))) (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))))
 (DFunDef false "confineEnclosing" ((PVar "write") (PVar "entry") (PVar "path") (PVar "modes0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PTuple (PVar "mode") (PVar "grant") (PVar "forms")) (PVar "rest"))) (EBlock (DoLet false false (PVar "refused") (EIf (EBinOp "&&" (EBinOp "==" (EVar "mode") (EVar "write")) (EApp (EVar "isNonEmptyL") (EVar "grant"))) (EApp (EApp (EApp (EApp (EVar "confineForms") (EVar "entry")) (EVar "grant")) (EVar "forms")) (EVar "path")) (EVar "None"))) (DoExpr (EMatch (EVar "refused") (arm (PCon "Some" (PVar "msg")) () (EApp (EVar "Some") (EVar "msg"))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))))) (EApp (EVar "go") (EVar "modes0"))))
 (DTypeSig false "confinePath" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String")))))))
@@ -9912,17 +9959,17 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "runRngRef" () (EApp (EVar "Ref") (ELit (LInt 0))))
 (DTypeSig false "runRngSeeded" (TyApp (TyCon "Ref") (TyCon "Bool")))
 (DFunDef false "runRngSeeded" () (EApp (EVar "Ref") (EVar "False")))
-(DTypeSig false "runRngEnsure" (TyFun (TyCon "Unit") (TyEffect ("Env" "Rand") (Some "e") (TyCon "Unit"))))
-(DFunDef false "runRngEnsure" (PWild) (EIf (EUnOp "!" (EVar "runRngSeeded")) (ELit LUnit) (EBlock (DoLet false false (PVar "seed") (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_SEED"))) (arm (PCon "Some" (PVar "text")) () (EMatch (EApp (EVar "stringToInt") (EVar "text")) (arm (PCon "Some" (PVar "n")) () (EApp (EVar "U64.truncate") (EVar "n"))) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "fmtSentinel"))) (ELit (LString "runtime error [E-PANIC]: MEDAKA_SEED must be a decimal integer"))))))) (arm (PCon "None") () (EApp (EVar "entropyU64") (ELit LUnit))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "runRngRef")) (EVar "seed"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "runRngSeeded")) (EVar "True"))))))
+(DTypeSig false "runRngEnsure" (TyFun (TyCon "Unit") (TyEffect ("Env" "FileWrite" "Rand") (Some "e") (TyCon "Unit"))))
+(DFunDef false "runRngEnsure" (PWild) (EIf (EUnOp "!" (EVar "runRngSeeded")) (ELit LUnit) (EBlock (DoLet false false (PVar "seed") (EMatch (EApp (EVar "asEvaluator") (ELam (PWild) (EApp (EVar "getEnv") (ELit (LString "MEDAKA_SEED"))))) (arm (PCon "Some" (PVar "text")) () (EMatch (EApp (EVar "stringToInt") (EVar "text")) (arm (PCon "Some" (PVar "n")) () (EApp (EVar "U64.truncate") (EVar "n"))) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "fmtSentinel"))) (ELit (LString "runtime error [E-PANIC]: MEDAKA_SEED must be a decimal integer"))))))) (arm (PCon "None") () (EApp (EVar "entropyU64") (ELit LUnit))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "runRngRef")) (EVar "seed"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "runRngSeeded")) (EVar "True"))))))
 (DTypeSig false "entropyU64" (TyFun (TyCon "Unit") (TyEffect ("Rand") (Some "e") (TyCon "U64"))))
 (DFunDef false "entropyU64" (PWild) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "b")) (EApp (EApp (EVar "U64.bitOr") (EApp (EApp (EVar "U64.shiftLeft") (EVar "acc")) (ELit (LInt 8)))) (EApp (EVar "U64.truncate") (EVar "b"))))) (ELit (LInt 0))) (EApp (EVar "arrayToListG") (EApp (EVar "osEntropyBytes") (ELit (LInt 8))))))
-(DTypeSig false "runRngDraw" (TyFun (TyCon "Unit") (TyEffect ("Env" "Rand") (Some "e") (TyCon "U64"))))
+(DTypeSig false "runRngDraw" (TyFun (TyCon "Unit") (TyEffect ("Env" "FileWrite" "Rand") (Some "e") (TyCon "U64"))))
 (DFunDef false "runRngDraw" (PWild) (EBlock (DoExpr (EApp (EVar "runRngEnsure") (ELit LUnit))) (DoExpr (EApp (EVar "rngStep") (EVar "runRngRef")))))
 (DTypeSig true "seedRunRng" (TyFun (TyCon "Int") (TyCon "Unit")))
 (DFunDef false "seedRunRng" ((PVar "n")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "runRngRef")) (EApp (EVar "U64.truncate") (EVar "n")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "runRngSeeded")) (EVar "True")))))
 (DTypeSig false "runSeeds" (TyFun (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "runSeeds" ((PVar "f") (PVar "v")) (EBlock (DoLet false false (PVar "r") (EApp (EVar "f") (EVar "v"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "runRngSeeded")) (EVar "True"))) (DoExpr (EVar "r"))))
-(DTypeSig false "runRandomState" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect ("Env" "Rand") (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
+(DTypeSig false "runRandomState" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect ("Env" "FileWrite" "Rand") (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "runRandomState" ((PVar "v")) (EBlock (DoExpr (EApp (EVar "runRngEnsure") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "pRandomState") (EVar "runRngRef")) (EVar "v")))))
 (DTypeSig true "buildStampExterns" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "buildStampExterns" (PWild) (EListLit (ETuple (ELit (LString "buildFingerprint")) (EApp (EVar "prim1M") (EVar "pBuildFingerprint"))) (ETuple (ELit (LString "buildCommit")) (EApp (EVar "prim1M") (EVar "pBuildCommit"))) (ETuple (ELit (LString "buildDate")) (EApp (EVar "prim1M") (EVar "pBuildDate")))))
@@ -9933,7 +9980,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig true "testCapableExterns" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyRow ("IO") None))))))
 (DFunDef false "testCapableExterns" (PWild) (EListLit (ETuple (ELit (LString "wallTimeSec")) (EApp (EVar "prim1M") (EVar "pWallTimeSecIO"))) (ETuple (ELit (LString "monotonicSec")) (EApp (EVar "prim1M") (EVar "pMonotonicSecIO"))) (ETuple (ELit (LString "allocBytes")) (EApp (EVar "prim1M") (EVar "pAllocBytesIO"))) (ETuple (ELit (LString "ePutStr")) (EApp (EVar "prim1M") (EVar "pEPutStr"))) (ETuple (ELit (LString "ePutStrLn")) (EApp (EVar "prim1M") (EVar "pEPutStrLn"))) (ETuple (ELit (LString "byteBlockWriteStderr")) (EApp (EVar "prim1M") (EVar "pByteBlockWriteStderr"))) (ETuple (ELit (LString "randomInt")) (EApp (EVar "prim2M") (EApp (EVar "pRandomInt") (EVar "runRngDraw")))) (ETuple (ELit (LString "randomBool")) (EApp (EVar "prim1M") (EApp (EVar "pRandomBool") (EVar "runRngDraw")))) (ETuple (ELit (LString "randomFloat")) (EApp (EVar "prim1M") (EApp (EVar "pRandomFloat") (EVar "runRngDraw")))) (ETuple (ELit (LString "randomChar")) (EApp (EVar "prim1M") (EApp (EVar "pRandomChar") (EVar "runRngDraw")))) (ETuple (ELit (LString "setSeed")) (EApp (EVar "prim1M") (EApp (EVar "runSeeds") (EApp (EVar "pSetSeed") (EVar "runRngRef"))))) (ETuple (ELit (LString "randomState")) (EApp (EVar "prim1M") (EVar "runRandomState"))) (ETuple (ELit (LString "restoreRandomState")) (EApp (EVar "prim1M") (EApp (EVar "runSeeds") (EApp (EVar "pRestoreRandomState") (EVar "runRngRef")))))))
 (DTypeSig true "evalModulesOutputRunFacts" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyCon "String"))))))
-(DFunDef false "evalModulesOutputRunFacts" ((PVar "facts") (PVar "preludeDecls") (PVar "modules")) (EBlock (DoExpr (EApp (EVar "resetOutput") (ELit LUnit))) (DoExpr (EApp (EVar "enableRunStdoutFlush") (ELit LUnit))) (DoLet false false (PVar "binds") (EApp (EApp (EApp (EApp (EVar "evalModulesWith") (EVar "facts")) (EApp (EVar "ioExternBindings") (ELit LUnit))) (EVar "preludeDecls")) (EVar "modules"))) (DoLet false false PWild (EApp (EVar "runMainForEffect") (EVar "binds"))) (DoExpr (EApp (EVar "readOutput") (ELit LUnit)))))
+(DFunDef false "evalModulesOutputRunFacts" ((PVar "facts") (PVar "preludeDecls") (PVar "modules")) (EBlock (DoExpr (EApp (EVar "resetOutput") (ELit LUnit))) (DoExpr (EApp (EVar "enableRunStdoutFlush") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "performedLog")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "getEnv") (ELit (LString "MEDAKA_PERFORMED_LOG")))))) (DoExpr (EApp (EVar "markPerformed") (ELit (LString "begin")))) (DoLet false false (PVar "binds") (EApp (EApp (EApp (EApp (EVar "evalModulesWith") (EVar "facts")) (EApp (EVar "ioExternBindings") (ELit LUnit))) (EVar "preludeDecls")) (EVar "modules"))) (DoLet false false PWild (EApp (EVar "runMainForEffect") (EVar "binds"))) (DoLet false false (PVar "output") (EApp (EVar "readOutput") (ELit LUnit))) (DoExpr (EApp (EVar "markPerformed") (EIf (EBinOp "==" (EVar "output") (ELit (LString ""))) (ELit (LString "end")) (ELit (LString "call\tputStr\nend"))))) (DoExpr (EVar "output"))))
 (DTypeSig true "evalOneFacts" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))))))))
 (DFunDef false "evalOneFacts" ((PVar "facts") (PVar "preludeDecls") (PTuple (PVar "rootId") (PVar "prog"))) (EApp (EApp (EApp (EApp (EVar "evalModulesWith") (EApp (EApp (EApp (EVar "oneModuleFacts") (EVar "facts")) (EVar "preludeDecls")) (EVar "rootId"))) (EListLit)) (EVar "preludeDecls")) (EListLit (ETuple (EVar "rootId") (EVar "prog")))))
 (DTypeSig true "evalOneOutputFacts" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyCon "String")))))
