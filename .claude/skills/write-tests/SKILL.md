@@ -247,19 +247,15 @@ measured, per-corpus decisions, not defaults.
   Runtime errors require an explicit native unit error pin; they never hold
   assertion or False-law pins. Remove the pin when the same law passes after its fix. See
   [the compiler property guide](../../../docs/ops/COMPILER-PROPERTY-TESTING.md).
-- **A module with `test "…"` decls and no doctests is NOT typechecked by
-  `medaka test`** (#1229) — it prints a loud `note: typechecking was skipped`
-  first. A sibling under a project's `test/` dir does get typechecked
-  (`underProjectTestDir`, `compiler/tools/test_gate.mdk`), so this bites
-  throwaway probes and files outside that layout. Read the note; if you see
-  it, run `medaka check` too before believing a green run.
+- **`medaka test` typechecks every file first**, under every engine, and runs no test of
+  a file `medaka check` rejects.
 
 ## Verify
 
 ```sh
 ./medaka test <file_or_sibling>.mdk     # doctests, test blocks and props native
 ./medaka test --engines eval,native <file>.mdk   # both engines; exit is the AND
-./medaka check <file_or_sibling>.mdk    # typechecks cleanly (medaka test may skip it, #1229)
+./medaka check <file_or_sibling>.mdk    # typechecks cleanly
 ./medaka fmt --check <file>.mdk && ./medaka lint <file>.mdk
 ```
 

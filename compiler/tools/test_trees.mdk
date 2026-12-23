@@ -17,12 +17,12 @@
 -- the injection is empty for a module with no doctests.
 
 import frontend.ast.{Decl, Loc(..), SiblingPair, programIsCore, injectIntoLast}
-import tools.target_parse.{TestTarget(..), targetRaw, targetDesugared}
+import tools.target_parse.{TestTarget(..), targetRaw}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.resolve.{
-  ResError, ResolvedProgram, internalGuardFor, openWalk, ownClasses,
-  resErrorLoc, resolveFile, ResolveWalk, resolveGraph, resolveLastAgain,
-  resolveProgramG2, resolvedCore, resolvedErrorsByModule, resolvedModules
+  ResError, ResolvedProgram, openWalk, ownClasses, resErrorLoc, resolveFile,
+  ResolveWalk, resolveGraph, resolveLastAgain, resolvedCore,
+  resolvedErrorsByModule, resolvedModules
 }
 import driver.loader.{
   loadProgramFilesLocatedCachedSourcesNotesE, stdlibOwnership, dropPathTriple,
@@ -60,15 +60,15 @@ import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys}
 import driver.diagnostics.{
   frontEnd, resDiagText, FrontInput(..), FrontDriveIn, FrontPolicy(..),
   FrontProgram(..), FrontNaming(..), ChainSteps(..), siblingPairsOf, chainKeyOf,
-  graphIdOf, savedTreeKeys, desugaredModPairs, diagIsError, diagOfResError,
-  hintResErrors, stdlibExportsReader, guardedFrontWalk
+  graphIdOf, savedTreeKeys, desugaredModPairs, diagIsError, hintResErrors,
+  stdlibExportsReader, guardedFrontWalk
 }
 import support.util.{isNonEmptyL, reverseL}
 import support.stage_count.{failWith}
 import support.timer.{perfEnabled, now, emitPhase}
 import tools.test_gate.{
-  GateRule(..), TestReportError(..), diagnosticGate, exemptResolveGate,
-  graphTrust, loadFailure, targetTrust
+  TestReportError(..), diagnosticGate, graphTrust, loadFailure, resolveGate,
+  targetTrust
 }
 import tools.test_options.{TestOptions, hasInterpEngine}
 import tools.test_selection.{nativeRawTests}
@@ -202,35 +202,11 @@ frontUserDecls d fallback = match resolvedModules d.fdResolved
 -- grants `allow-internal`, as `medaka check` judges it.
 -- Import-bearing modules are gated by `gatedDrive` below instead, off the
 -- ONE elaboration the phases already need.
--- The trees are `None` for a module judged on its names alone, which nothing
--- has elaborated; an unbound name carries `check`'s import remedy.
 export
 singleFileGate : TestPrelude ->
   TestTarget ->
-  GateRule ->
   <IO> Result TestReportError (Option ProgramTrees)
-singleFileGate prelude target JudgeNames =
-  let stdlibDir = prelude.inputs.pnStdlibDir
-  let trust = targetTrust target.path stdlibDir
-  let guard = internalGuardFor trust.etTrusted trust.etClass
-  match (resolveProgramG2
-    guard
-    prelude.runtimeDecls
-    prelude.coreDecls
-    (targetDesugared target.source))
-    [] => Ok None
-    errs =>
-      Err
-        (TestDiagnosticError [
-          (
-            target.path,
-            target.source,
-            map
-              diagOfResError
-              (hintResErrors (stdlibExportsReader stdlibDir) errs),
-          ),
-        ])
-singleFileGate prelude target _ =
+singleFileGate prelude target =
   let stdlibDir = prelude.inputs.pnStdlibDir
   let rootId = singleRootId target.roots target.path
   let trust = targetTrust target.path stdlibDir
@@ -305,7 +281,6 @@ singleDoctestPhase phase =
 public export data MultiRequest = MultiRequest {
   prelude : TestPrelude,
   target : TestTarget,
-  rule : GateRule,
   treeUse : TreeUse,
   batch : DoctestBatch,
   stdlibTrees : StdlibTrees,
@@ -368,7 +343,7 @@ heldByGroup options target = match (options.engines, options.filter)
 type Prepared = Unit -> <IO> Result String ProgramTrees
 
 -- Load + elaborate, once, for an import-bearing target: the gate text (None when
--- the module type-checks, or is exempt) beside the trees the three phases share.
+-- the module type-checks) beside the trees the three phases share.
 --
 -- The gate must not read the doctest-injected tree.  A doctest expression is not
 -- part of what `medaka check` accepts: an example need not type-check, and
@@ -390,11 +365,10 @@ type Prepared = Unit -> <IO> Result String ProgramTrees
 --                 injected drive shares those recordings with the verbatim drive
 --                 because only the entry gained example bindings.
 --
--- On either arm a graph resolve rejects is never elaborated (`gatedDrive`,
--- `exemptResolveGate`); an exempt module's gate is resolve alone.
+-- On either arm a graph resolve rejects is never elaborated (`gatedDrive`).
 --
--- A target judged on its names alone whose trees no phase reads is not
--- elaborated; only its resolve gate runs, after the load has set
+-- A target a group probe already compiled (`heldByGroup`) whose trees no phase
+-- reads is not elaborated; only its resolve gate runs, after the load has set
 -- `modulePathMap`.
 export
 prepareMulti : MultiRequest ->
@@ -419,7 +393,7 @@ prepareMulti request =
       modulePathMap := map modIdToPath mods
       let sibling = siblingPairsOf roots mods
       -- The graph as written is resolved once, and every reader of it (the gate,
-      -- the exempt gate, the examples, the injected drive) reads this value.
+      -- the held gate, the examples, the injected drive) reads this value.
       -- Internal externs are judged as `medaka check` judges them.
       let (trusted, classes) =
         graphTrust path roots stdlibDir (map dropPathTriple mods)
@@ -429,11 +403,10 @@ prepareMulti request =
       let (batch, injectedProgram) =
         examplesResolved walk written stdlibDir request.batch
       let prepared =
-        if (request.rule == JudgeNames || request.held)
-          && request.treeUse == TreesUnread then
+        if request.held && request.treeUse == TreesUnread then
           unlessRefused
             (preparedPair unreadTrees)
-            (exemptResolveGate stdlibDir sources mods written)
+            (resolveGate stdlibDir sources mods written)
         else
           perfRow
             "test-gate"
@@ -634,20 +607,10 @@ elaborateFor request walk sources mods written synthDecls injectedProgram =
   else
     let drive = oneShotElab request walk mods
     let trees = treesOfElab prelude walk rawModules
-    match request.rule
-      JudgeNames =>
-        let stdlibDir = prelude.inputs.pnStdlibDir
-        match exemptResolveGate stdlibDir sources mods written
-          Some err => Err err
-          None =>
-            let (elaborated, _, _) = drive written
-            Ok (preparedPair (Ok (trees elaborated)))
-      _ =>
-        map
-          (elaborated =>
-            preparedPair
-              (option unelaboratedTrees (e => Ok (trees e)) elaborated))
-          (gatedDrive request walk sources mods written drive)
+    map
+      (elaborated =>
+        preparedPair (option unelaboratedTrees (e => Ok (trees e)) elaborated))
+      (gatedDrive request walk sources mods written drive)
 
 -- The graph as written supplies both the gate and the test phases. Its subject
 -- remains a fresh check so a test sibling sees the subject's private bindings.
@@ -840,8 +803,8 @@ prepareSingle prelude target =
   perfRow "test-elab" "single" (_ => helperElaboration written [])
 
 -- The prelude-only arm's prop/`test "…"` pair, or `unreadTrees` when no phase
--- under `engines` reads it.  [held] is the gate's pair; only an exempt module,
--- which holds no pair, elaborates one here.
+-- under `engines` reads it.  [held] is the gate's pair, or `None` when its
+-- drive made none.
 export
 singlePhaseTrees : List Engine ->
   TestPrelude ->

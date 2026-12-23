@@ -144,7 +144,24 @@ static const char refused_count[] = "there are more arguments or variables than 
 static const char refused_size[] = "the arguments and environment together exceed the system's limit (`ARG_MAX`)";
 static const char refused_name[] = "an environment variable's name is empty or holds `=`";
 static const char refused_twice[] = "the environment names a variable twice";
+static const char refused_loader[] = "the environment gives the child a variable that loads code into it (`LD_*`, `DYLD_*` or `GCONV_PATH`), with a value this program does not have itself";
 static const char refused_memory[] = "out of memory";
+
+/* Whether a variable makes a program run code from a library it did not choose.
+   The dynamic loader reads `LD_*` on Linux and `DYLD_*` on macOS, and glibc's
+   iconv loads its converters from GCONV_PATH.  Interpreters and tools have
+   variables of their own that do as much (PYTHONPATH, GIT_SSH_COMMAND), and
+   those are not here: no list of them could be complete. */
+static int loads_code(const char *name) {
+  return !strncmp(name, "LD_", 3) || !strncmp(name, "DYLD_", 5) || !strcmp(name, "GCONV_PATH");
+}
+/* Whether this program was itself started with the variable at this value.  No
+   extern changes the program's own environment, so whoever started it chose
+   the value, and passing it on adds nothing. */
+static int is_own_variable(const char *name, const char *value) {
+  const char *own = getenv(name);
+  return own && !strcmp(own, value);
+}
 
 /* The sizes the copies of a child's options take. */
 typedef struct { size_t bytes, argc, envc; } InputSize;
@@ -212,6 +229,7 @@ static const char *fill_spec(MdkSpawnSpec *s, long long program, long long argv,
     char *key = copy_or_why(pair[1], &why), *value = key ? copy_or_why(pair[2], &why) : NULL;
     if (!key || !value) { free(key); free(value); return why; }
     if (!*key || strchr(key, '=')) { free(key); free(value); return refused_name; }
+    if (loads_code(key) && !is_own_variable(key, value)) { free(key); free(value); return refused_loader; }
     size_t k = strlen(key), v = strlen(value);
     for (size_t j = 0; j < i; ++j) if (!strncmp(s->env[j], key, k) && s->env[j][k] == '=') { free(key); free(value); return refused_twice; }
     if (k > SIZE_MAX - v - 2 || !(s->env[i] = malloc(k + v + 2))) { free(key); free(value); return refused_memory; }

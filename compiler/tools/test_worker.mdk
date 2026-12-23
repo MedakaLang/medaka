@@ -39,7 +39,7 @@ import support.stage_count.{forwardStageLines, stageExit}
 import json.{Json(..), render}
 import list.{drop, indexed}
 import tools.test_decls.{rootTestsOf, uncapableExternsMsg}
-import tools.test_gate.{gateRefusal, gateRuleFor}
+import tools.test_gate.{gateRefusal}
 import tools.test_options.{PhaseScope(..), TestOptions, hasInterpEngine}
 import tools.test_props.{
   HelperValidation, helperProtocolResult, planProps, preparedPlanError,
@@ -307,20 +307,18 @@ runEvalWorkerSource : TestTarget ->
 runEvalWorkerSource target nonce filterOpt requests inputs =
   holdTestPrelude False inputs
   let prelude = testPrelude inputs
-  let rule = gateRuleFor [EngInterp] target
   currentEvalFile := target.path
   if hasUseDecls target.decls then
     let prepared = prepareMulti MultiRequest {
       prelude = prelude,
       target = target,
-      rule = rule,
       treeUse = TreesAsWritten,
       batch = DoctestBatch { examples = [], bindings = [] },
       stdlibTrees = FromSource,
       held = False,
     }
     match prepared
-      Err err => evalWorkerDie (gateRefusal rule target err)
+      Err err => evalWorkerDie (gateRefusal target err)
       Ok (work, _) =>
         runEvalRequestRows nonce (work ()) None target filterOpt requests
         emitEvalPropEnd nonce

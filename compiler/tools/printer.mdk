@@ -1653,11 +1653,12 @@ mapKvDoc k v =
   let kD = noClaimDoc (_ => printExpr precPipe k)
   Cat kD (Cat (text " => ") (printExpr precTop v))
 
--- An interpolated expression never breaks: a string literal is one line.
+-- An interpolated expression breaks only where its own syntax does: a `match`
+-- keeps its arms on their lines, and everything else stays on the literal's.
 interpPartDoc : InterpPart -> Doc
 interpPartDoc (InterpStr s) = text (stringEscaped s)
 interpPartDoc (InterpExpr e) =
-  Cat (text "\\{") (Cat (text (renderFlat (printExpr precTop e))) (text "}"))
+  Cat (text "\\{") (Cat (flatDoc (printExpr precTop e)) (text "}"))
 
 -- OCaml `String.escaped`: backslash, quote, \n \t \r (printable passthrough).
 stringEscaped : String -> String

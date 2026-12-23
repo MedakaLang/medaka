@@ -1,6 +1,0 @@
-import test.{expectEqual}
-
-helper : Int
-helper = "s"
-
-test "zzhelper" = expectEqual helper 1

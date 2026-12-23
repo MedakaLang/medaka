@@ -1,5 +1,5 @@
 # META
-source_lines=535
+source_lines=533
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_worker.mdk — the interpreter child of `medaka test`: the
@@ -43,7 +43,7 @@ import support.stage_count.{forwardStageLines, stageExit}
 import json.{Json(..), render}
 import list.{drop, indexed}
 import tools.test_decls.{rootTestsOf, uncapableExternsMsg}
-import tools.test_gate.{gateRefusal, gateRuleFor}
+import tools.test_gate.{gateRefusal}
 import tools.test_options.{PhaseScope(..), TestOptions, hasInterpEngine}
 import tools.test_props.{
   HelperValidation, helperProtocolResult, planProps, preparedPlanError,
@@ -311,20 +311,18 @@ runEvalWorkerSource : TestTarget ->
 runEvalWorkerSource target nonce filterOpt requests inputs =
   holdTestPrelude False inputs
   let prelude = testPrelude inputs
-  let rule = gateRuleFor [EngInterp] target
   currentEvalFile := target.path
   if hasUseDecls target.decls then
     let prepared = prepareMulti MultiRequest {
       prelude = prelude,
       target = target,
-      rule = rule,
       treeUse = TreesAsWritten,
       batch = DoctestBatch { examples = [], bindings = [] },
       stdlibTrees = FromSource,
       held = False,
     }
     match prepared
-      Err err => evalWorkerDie (gateRefusal rule target err)
+      Err err => evalWorkerDie (gateRefusal target err)
       Ok (work, _) =>
         runEvalRequestRows nonce (work ()) None target filterOpt requests
         emitEvalPropEnd nonce
@@ -559,7 +557,7 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "render" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "indexed" false))))
 (DUse false (UseGroup ("tools" "test_decls") ((mem "rootTestsOf" false) (mem "uncapableExternsMsg" false))))
-(DUse false (UseGroup ("tools" "test_gate") ((mem "gateRefusal" false) (mem "gateRuleFor" false))))
+(DUse false (UseGroup ("tools" "test_gate") ((mem "gateRefusal" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "PhaseScope" true) (mem "TestOptions" false) (mem "hasInterpEngine" false))))
 (DUse false (UseGroup ("tools" "test_props") ((mem "HelperValidation" false) (mem "helperProtocolResult" false) (mem "planProps" false) (mem "preparedPlanError" false) (mem "preparedPlans" false) (mem "preparedResults" false) (mem "propLineTests" false) (mem "rejectUnbridged" false) (mem "validateHelperPlans" false))))
 (DUse false (UseGroup ("tools" "test_selection") ((mem "propRequestsFor" false))))
@@ -606,7 +604,7 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DTypeSig false "evalWorkerDie" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "evalWorkerDie" ((PVar "message")) (ELet false PWild (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test --eval-worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))) (EApp (EVar "stageExit") (ELit (LInt 1)))))
 (DTypeSig false "runEvalWorkerSource" (TyFun (TyCon "TestTarget") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))))))
-(DFunDef false "runEvalWorkerSource" ((PVar "target") (PVar "nonce") (PVar "filterOpt") (PVar "requests") (PVar "inputs")) (EBlock (DoExpr (EApp (EApp (EVar "holdTestPrelude") (EVar "False")) (EVar "inputs"))) (DoLet false false (PVar "prelude") (EApp (EVar "testPrelude") (EVar "inputs"))) (DoLet false false (PVar "rule") (EApp (EApp (EVar "gateRuleFor") (EListLit (EVar "EngInterp"))) (EVar "target"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "currentEvalFile")) (EFieldAccess (EVar "target") "path"))) (DoExpr (EIf (EApp (EVar "hasUseDecls") (EFieldAccess (EVar "target") "decls")) (EBlock (DoLet false false (PVar "prepared") (EApp (EVar "prepareMulti") (ERecordCreate "MultiRequest" ((fa "prelude" (EVar "prelude")) (fa "target" (EVar "target")) (fa "rule" (EVar "rule")) (fa "treeUse" (EVar "TreesAsWritten")) (fa "batch" (ERecordCreate "DoctestBatch" ((fa "examples" (EListLit)) (fa "bindings" (EListLit))))) (fa "stdlibTrees" (EVar "FromSource")) (fa "held" (EVar "False")))))) (DoExpr (EMatch (EVar "prepared") (arm (PCon "Err" (PVar "err")) () (EApp (EVar "evalWorkerDie") (EApp (EApp (EApp (EVar "gateRefusal") (EVar "rule")) (EVar "target")) (EVar "err")))) (arm (PCon "Ok" (PTuple (PVar "work") PWild)) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalRequestRows") (EVar "nonce")) (EApp (EVar "work") (ELit LUnit))) (EVar "None")) (EVar "target")) (EVar "filterOpt")) (EVar "requests"))) (DoExpr (EApp (EVar "emitEvalPropEnd") (EVar "nonce")))))))) (EBlock (DoLet false false (PTuple (PVar "trees") (PVar "diags")) (EApp (EApp (EVar "prepareSingle") (EVar "prelude")) (EVar "target"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalRequestRows") (EVar "nonce")) (EApp (EVar "Ok") (EVar "trees"))) (EApp (EVar "Some") (EVar "diags"))) (EVar "target")) (EVar "filterOpt")) (EVar "requests"))) (DoExpr (EApp (EVar "emitEvalPropEnd") (EVar "nonce"))))))))
+(DFunDef false "runEvalWorkerSource" ((PVar "target") (PVar "nonce") (PVar "filterOpt") (PVar "requests") (PVar "inputs")) (EBlock (DoExpr (EApp (EApp (EVar "holdTestPrelude") (EVar "False")) (EVar "inputs"))) (DoLet false false (PVar "prelude") (EApp (EVar "testPrelude") (EVar "inputs"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "currentEvalFile")) (EFieldAccess (EVar "target") "path"))) (DoExpr (EIf (EApp (EVar "hasUseDecls") (EFieldAccess (EVar "target") "decls")) (EBlock (DoLet false false (PVar "prepared") (EApp (EVar "prepareMulti") (ERecordCreate "MultiRequest" ((fa "prelude" (EVar "prelude")) (fa "target" (EVar "target")) (fa "treeUse" (EVar "TreesAsWritten")) (fa "batch" (ERecordCreate "DoctestBatch" ((fa "examples" (EListLit)) (fa "bindings" (EListLit))))) (fa "stdlibTrees" (EVar "FromSource")) (fa "held" (EVar "False")))))) (DoExpr (EMatch (EVar "prepared") (arm (PCon "Err" (PVar "err")) () (EApp (EVar "evalWorkerDie") (EApp (EApp (EVar "gateRefusal") (EVar "target")) (EVar "err")))) (arm (PCon "Ok" (PTuple (PVar "work") PWild)) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalRequestRows") (EVar "nonce")) (EApp (EVar "work") (ELit LUnit))) (EVar "None")) (EVar "target")) (EVar "filterOpt")) (EVar "requests"))) (DoExpr (EApp (EVar "emitEvalPropEnd") (EVar "nonce")))))))) (EBlock (DoLet false false (PTuple (PVar "trees") (PVar "diags")) (EApp (EApp (EVar "prepareSingle") (EVar "prelude")) (EVar "target"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalRequestRows") (EVar "nonce")) (EApp (EVar "Ok") (EVar "trees"))) (EApp (EVar "Some") (EVar "diags"))) (EVar "target")) (EVar "filterOpt")) (EVar "requests"))) (DoExpr (EApp (EVar "emitEvalPropEnd") (EVar "nonce"))))))))
 (DTypeSig false "emitWorkerRuntimeRows" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "emitWorkerRuntimeRows" ((PVar "nonce") (PVar "requests") (PVar "detail")) (EApp (EApp (EVar "emitEvalPropRows") (EVar "nonce")) (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EVar "detail"))))
 (DTypeSig false "emitPlanErrorRows" (TyFun (TyCon "String") (TyFun (TyCon "PlanError") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyCon "Unit"))))))
@@ -657,7 +655,7 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "render" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "indexed" false))))
 (DUse false (UseGroup ("tools" "test_decls") ((mem "rootTestsOf" false) (mem "uncapableExternsMsg" false))))
-(DUse false (UseGroup ("tools" "test_gate") ((mem "gateRefusal" false) (mem "gateRuleFor" false))))
+(DUse false (UseGroup ("tools" "test_gate") ((mem "gateRefusal" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "PhaseScope" true) (mem "TestOptions" false) (mem "hasInterpEngine" false))))
 (DUse false (UseGroup ("tools" "test_props") ((mem "HelperValidation" false) (mem "helperProtocolResult" false) (mem "planProps" false) (mem "preparedPlanError" false) (mem "preparedPlans" false) (mem "preparedResults" false) (mem "propLineTests" false) (mem "rejectUnbridged" false) (mem "validateHelperPlans" false))))
 (DUse false (UseGroup ("tools" "test_selection") ((mem "propRequestsFor" false))))
@@ -704,7 +702,7 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DTypeSig false "evalWorkerDie" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "evalWorkerDie" ((PVar "message")) (ELet false PWild (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test --eval-worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))) (EApp (EVar "stageExit") (ELit (LInt 1)))))
 (DTypeSig false "runEvalWorkerSource" (TyFun (TyCon "TestTarget") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))))))
-(DFunDef false "runEvalWorkerSource" ((PVar "target") (PVar "nonce") (PVar "filterOpt") (PVar "requests") (PVar "inputs")) (EBlock (DoExpr (EApp (EApp (EVar "holdTestPrelude") (EVar "False")) (EVar "inputs"))) (DoLet false false (PVar "prelude") (EApp (EVar "testPrelude") (EVar "inputs"))) (DoLet false false (PVar "rule") (EApp (EApp (EVar "gateRuleFor") (EListLit (EVar "EngInterp"))) (EVar "target"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "currentEvalFile")) (EFieldAccess (EVar "target") "path"))) (DoExpr (EIf (EApp (EVar "hasUseDecls") (EFieldAccess (EVar "target") "decls")) (EBlock (DoLet false false (PVar "prepared") (EApp (EVar "prepareMulti") (ERecordCreate "MultiRequest" ((fa "prelude" (EVar "prelude")) (fa "target" (EVar "target")) (fa "rule" (EVar "rule")) (fa "treeUse" (EVar "TreesAsWritten")) (fa "batch" (ERecordCreate "DoctestBatch" ((fa "examples" (EListLit)) (fa "bindings" (EListLit))))) (fa "stdlibTrees" (EVar "FromSource")) (fa "held" (EVar "False")))))) (DoExpr (EMatch (EVar "prepared") (arm (PCon "Err" (PVar "err")) () (EApp (EVar "evalWorkerDie") (EApp (EApp (EApp (EVar "gateRefusal") (EVar "rule")) (EVar "target")) (EVar "err")))) (arm (PCon "Ok" (PTuple (PVar "work") PWild)) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalRequestRows") (EVar "nonce")) (EApp (EVar "work") (ELit LUnit))) (EVar "None")) (EVar "target")) (EVar "filterOpt")) (EVar "requests"))) (DoExpr (EApp (EVar "emitEvalPropEnd") (EVar "nonce")))))))) (EBlock (DoLet false false (PTuple (PVar "trees") (PVar "diags")) (EApp (EApp (EVar "prepareSingle") (EVar "prelude")) (EVar "target"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalRequestRows") (EVar "nonce")) (EApp (EVar "Ok") (EVar "trees"))) (EApp (EVar "Some") (EVar "diags"))) (EVar "target")) (EVar "filterOpt")) (EVar "requests"))) (DoExpr (EApp (EVar "emitEvalPropEnd") (EVar "nonce"))))))))
+(DFunDef false "runEvalWorkerSource" ((PVar "target") (PVar "nonce") (PVar "filterOpt") (PVar "requests") (PVar "inputs")) (EBlock (DoExpr (EApp (EApp (EVar "holdTestPrelude") (EVar "False")) (EVar "inputs"))) (DoLet false false (PVar "prelude") (EApp (EVar "testPrelude") (EVar "inputs"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "currentEvalFile")) (EFieldAccess (EVar "target") "path"))) (DoExpr (EIf (EApp (EVar "hasUseDecls") (EFieldAccess (EVar "target") "decls")) (EBlock (DoLet false false (PVar "prepared") (EApp (EVar "prepareMulti") (ERecordCreate "MultiRequest" ((fa "prelude" (EVar "prelude")) (fa "target" (EVar "target")) (fa "treeUse" (EVar "TreesAsWritten")) (fa "batch" (ERecordCreate "DoctestBatch" ((fa "examples" (EListLit)) (fa "bindings" (EListLit))))) (fa "stdlibTrees" (EVar "FromSource")) (fa "held" (EVar "False")))))) (DoExpr (EMatch (EVar "prepared") (arm (PCon "Err" (PVar "err")) () (EApp (EVar "evalWorkerDie") (EApp (EApp (EVar "gateRefusal") (EVar "target")) (EVar "err")))) (arm (PCon "Ok" (PTuple (PVar "work") PWild)) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalRequestRows") (EVar "nonce")) (EApp (EVar "work") (ELit LUnit))) (EVar "None")) (EVar "target")) (EVar "filterOpt")) (EVar "requests"))) (DoExpr (EApp (EVar "emitEvalPropEnd") (EVar "nonce")))))))) (EBlock (DoLet false false (PTuple (PVar "trees") (PVar "diags")) (EApp (EApp (EVar "prepareSingle") (EVar "prelude")) (EVar "target"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalRequestRows") (EVar "nonce")) (EApp (EVar "Ok") (EVar "trees"))) (EApp (EVar "Some") (EVar "diags"))) (EVar "target")) (EVar "filterOpt")) (EVar "requests"))) (DoExpr (EApp (EVar "emitEvalPropEnd") (EVar "nonce"))))))))
 (DTypeSig false "emitWorkerRuntimeRows" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "emitWorkerRuntimeRows" ((PVar "nonce") (PVar "requests") (PVar "detail")) (EApp (EApp (EVar "emitEvalPropRows") (EVar "nonce")) (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EVar "detail"))))
 (DTypeSig false "emitPlanErrorRows" (TyFun (TyCon "String") (TyFun (TyCon "PlanError") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyCon "Unit"))))))

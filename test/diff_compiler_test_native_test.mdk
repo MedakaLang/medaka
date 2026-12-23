@@ -270,7 +270,7 @@ test "ledger self-drain: row tags are known and PRELUDE-TARGET still reproduces 
       ("unknown tags", unknownTagCheck text),
     ]
 
--- ── checks 8-10: the native probe build is strict; eval keeps the exemption ───
+-- ── checks 8-10: an ill-typed file fails under either engine ──────────────────
 
 defaultedSrc : String
 defaultedSrc =
@@ -299,50 +299,36 @@ defaultedRow dir =
       else
         requireText "defaulted.mdk" (out ++ err) "1/1 passed"
 
--- The explicit Bool/Int mismatch must fail the probe build and name the error.
-illtypedNativeRow : String -> <Exec, IO, FileRead> Expectation
-illtypedNativeRow dir =
-  match runVerb 120 ["test", "--native", "\{dir}/exempt_illtyped.mdk"]
-    Err e => fail "exempt_illtyped.mdk: could not spawn: \{e}"
+-- The explicit Bool/Int mismatch must fail the file and name the error, under
+-- either engine.
+illtypedRow : String -> String -> <Exec, IO, FileRead> Expectation
+illtypedRow engine dir =
+  match runVerb 120 ["test", "--engines", engine, "\{dir}/illtyped.mdk"]
+    Err e => fail "illtyped.mdk: could not spawn: \{e}"
     Ok (code, out, err) =>
       if code /= 0 then
-        requireText
-          "exempt_illtyped.mdk"
-          (out ++ err)
-          "type mismatch: Bool vs Int"
+        requireText "illtyped.mdk" (out ++ err) "type mismatch: Bool vs Int"
       else
         fail
-          "exempt_illtyped.mdk: 'medaka test --native' exited 0 — the explicit Bool/Int mismatch must fail the probe build (#2679)"
-
--- The same file under eval still runs: the fix is scoped to the probe build.
-illtypedEvalRow : String -> <Exec, IO, FileRead> Expectation
-illtypedEvalRow dir =
-  match runVerb 120 ["test", "--engines", "eval", "\{dir}/exempt_illtyped.mdk"]
-    Err e => fail "exempt_illtyped.mdk (eval): could not spawn: \{e}"
-    Ok (code, _, _) =>
-      if code /= 0 then
-        fail
-          "exempt_illtyped.mdk: 'medaka test --engines eval' exited \{intToString code} — the #2679 fix must not narrow the eval-engine exemption"
-      else
-        pass
+          "illtyped.mdk: 'medaka test --engines \{engine}' exited 0 on an ill-typed file (#2679, #5592)"
 
 strictProbes : String -> <Exec, IO, FileRead, FileWrite> Expectation
 strictProbes dir = match writeFile "\{dir}/defaulted.mdk" defaultedSrc
   Err e => fail "could not write defaulted.mdk: \{e}"
-  Ok _ => match writeFile "\{dir}/exempt_illtyped.mdk" illtypedSrc
-    Err e => fail "could not write exempt_illtyped.mdk: \{e}"
+  Ok _ => match writeFile "\{dir}/illtyped.mdk" illtypedSrc
+    Err e => fail "could not write illtyped.mdk: \{e}"
     Ok _ => expectEach [
       ("defaulted.mdk strict native", defaultedRow dir),
-      ("exempt_illtyped.mdk strict probe", illtypedNativeRow dir),
-      ("exempt_illtyped.mdk eval exempt", illtypedEvalRow dir),
+      ("illtyped.mdk native", illtypedRow "native" dir),
+      ("illtyped.mdk eval", illtypedRow "eval" dir),
     ]
 
-test "strict native probe: defaulted body passes, ill-typed body fails by name, eval keeps the exemption (checks 8-10)" =
+test "strict native probe: defaulted body passes, ill-typed body fails by name under either engine (checks 8-10)" =
   withScratchDir strictProbes
 
--- ── parent-side typecheck refusal and the exempt probe, per engine ────────────
+-- ── parent-side typecheck refusal, per engine ─────────────────────────────────
 
--- A doctest-bearing (so never exempt) target whose body is ill-typed.
+-- A doctest-bearing target whose body is ill-typed.
 gatedIlltypedSrc : String
 gatedIlltypedSrc = unlines [
   "-- > double 2",
@@ -356,9 +342,9 @@ gatedIlltypedSrc = unlines [
   "",
 ]
 
--- A tests-only, doctest-free target outside the vehicle paths: exempt.
-exemptIlltypedSrc : String
-exemptIlltypedSrc = unlines [
+-- A target with a named test and no doctest.
+testOnlyIlltypedSrc : String
+testOnlyIlltypedSrc = unlines [
   "import test.{expectEqual}",
   "",
   "double : Int -> Int",
@@ -372,7 +358,7 @@ exemptIlltypedSrc = unlines [
   "",
 ]
 
--- The parent refuses a non-exempt ill-typed target before any engine runs.
+-- The parent refuses an ill-typed target before any engine runs.
 gatedRefusalRow : String -> String -> <Exec, IO> Expectation
 gatedRefusalRow engine target =
   expectVerbExitStartsWithAndContains
@@ -382,47 +368,31 @@ gatedRefusalRow engine target =
     "type error in \{target}; `medaka test` requires it to `medaka check` first:"
     ["b1_doc.mdk:8:13: type mismatch: Int vs String"]
 
-exemptNativeRow : String -> <Exec, IO> Expectation
-exemptNativeRow target =
+testOnlyRefusalRow : String -> String -> <Exec, IO> Expectation
+testOnlyRefusalRow engine target =
   expectVerbExitStartsWithAndContains
     "test"
-    ["--engines", "native", target]
+    ["--engines", engine, target]
     1
     "type error in \{target}; `medaka test` requires it to `medaka check` first:"
     ["type mismatch: Int vs String"]
 
--- The eval pass skips the type pre-check and initialises every top-level value
--- before any test runs, so the ill-typed `bad` aborts startup: a value whose
--- initialiser fails aborts at startup (rule I5), and the type error is never
--- reported because the pre-check is skipped.
-exemptEvalRow : String -> <Exec, IO> Expectation
-exemptEvalRow target =
-  expectVerbExitStartsWithAndContains
-    "test"
-    ["--engines", "eval", target]
-    1
-    ""
-    ["typechecking was skipped for", "runtime error [E-PANIC]"]
-
 refusalProbes : String -> <Exec, IO, FileRead, FileWrite> Expectation
 refusalProbes dir =
   let gated = "\{dir}/b1_doc.mdk"
-  let exempt = "\{dir}/b3_exempt.mdk"
+  let testOnly = "\{dir}/b3_test_only.mdk"
   match writeFile gated gatedIlltypedSrc
     Err e => fail "could not write b1_doc.mdk: \{e}"
-    Ok _ => match writeFile exempt exemptIlltypedSrc
-      Err e => fail "could not write b3_exempt.mdk: \{e}"
+    Ok _ => match writeFile testOnly testOnlyIlltypedSrc
+      Err e => fail "could not write b3_test_only.mdk: \{e}"
       Ok _ => expectEach [
-        ("non-exempt refused, native", gatedRefusalRow "native" gated),
-        ("non-exempt refused, eval", gatedRefusalRow "eval" gated),
-        ("exempt typechecked first, native", exemptNativeRow exempt),
-        (
-          "exempt aborts at startup (I5, no type pre-check), eval",
-          exemptEvalRow exempt,
-        ),
+        ("a doctest file, native", gatedRefusalRow "native" gated),
+        ("a doctest file, eval", gatedRefusalRow "eval" gated),
+        ("a test-only file, native", testOnlyRefusalRow "native" testOnly),
+        ("a test-only file, eval", testOnlyRefusalRow "eval" testOnly),
       ]
 
-test "ill-typed targets: non-exempt refused by the parent under either engine; exempt typechecked first under native and aborting at startup under eval" =
+test "ill-typed targets are refused by the parent under either engine" =
   withScratchDir refusalProbes
 
 -- ── check 11: native_test_abort.mdk (test 2 is an error; 3 and 4 still run) ──
@@ -1109,19 +1079,6 @@ test "one" = expectEqual 1 1
 
 test "eval worker: MEDAKA does not choose a directory run's per-file child" =
   withScratchDir directoryChildRow
-
-test "eval worker: an untyped helper's type error names the test that was running" =
-  let path = fixture "eval_worker_untyped_helper.mdk"
-  evalWorkerRun
-    "eval_worker_untyped_helper.mdk"
-    1
-    ["--engines", "eval", path]
-    [
-      "FAIL \{path}:6: zzhelper [eval]",
-      "interpreter test worker aborted (exit 1) — ",
-      "runtime error [E-PANIC]: intToString: not an Int",
-      "\{path}: 0/1 passed (0 failed, 1 errors, 0 known-red)",
-    ]
 
 test "eval worker: --engines eval,native prints both groups in full" =
   let path = fixture "eval_worker_test_panic.mdk"

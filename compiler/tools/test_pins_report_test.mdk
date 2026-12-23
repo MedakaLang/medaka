@@ -81,7 +81,6 @@ propsOnly props = Ok GradedReport {
   doctests = [],
   props = props,
   tests = [],
-  typecheckSkipped = False,
 }
 
 test "a law false is held while an XPASS and engine error remain failures" =

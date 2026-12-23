@@ -669,6 +669,16 @@ void *mdk_alloc_fields(long long n) { return mdk_alloc(n); }
 
 typedef long long mdk_i64;
 
+/* The functions generated code calls most. A build that links this file as ThinLTO
+ * bitcode with cross-module importing turned off defines MDK_LTO_IMPORT_HOT, and
+ * these are then the only functions inlined into generated code
+ * (test/build_native_medaka.sh, "CROSS-PARTITION IMPORTING"). */
+#ifdef MDK_LTO_IMPORT_HOT
+#define MDK_HOT __attribute__((always_inline))
+#else
+#define MDK_HOT
+#endif
+
 /* Argument vectors are borrowed: PAPs copy their elements, never the vector.
  * Keep this contract explicit so tail callers can prove their stack slots do
  * not escape across the vector-entry call. */
@@ -800,7 +810,7 @@ static mdk_i64 mdk_apply_loop(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv,
   }
 }
 
-mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc,
+MDK_HOT mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc,
                     const mdk_i64 * __attribute__((noescape)) argv) {
   return mdk_apply_loop(cw, argc, argv, NULL);
 }
@@ -1697,7 +1707,7 @@ static long long mdk_str_lossy(const char *bytes, long long byte_len) {
  * the literal-switch emitter can `icmp eq i64 r, 3` to branch.  Two strings are
  * equal iff equal byte_len and byte-identical payload (codepoint count is a cache
  * of byte content, so byte_len + memcmp is sufficient and exact). */
-long long mdk_string_eq(long long a, long long b) {
+MDK_HOT long long mdk_string_eq(long long a, long long b) {
   const char *ca = (const char *)a;
   const char *cb = (const char *)b;
   long long la = ((const long long *)ca)[1];
@@ -2481,7 +2491,7 @@ long long mdk_string_append(long long a, long long b) {
    so the result's count is the sum of each operand's stored count.  One atomic
    allocation and one blit per operand, instead of n-1 allocations and a re-copy
    of the growing prefix. */
-long long mdk_string_append_n(long long n, const long long *argv) {
+MDK_HOT long long mdk_string_append_n(long long n, const long long *argv) {
   long long total = 0;
   long long cps = 0;
   for (long long i = 0; i < n; i++) {
@@ -2507,7 +2517,7 @@ long long mdk_string_append_n(long long n, const long long *argv) {
    Walks xs collecting heads into a stack array, then conses them onto ys
    back-to-front so the result is xs ++ ys.  ys is shared (not copied). */
 long long mdk_cons(long long head, long long tail);  /* defined below (slice 10) */
-long long mdk_list_append(long long xs, long long ys) {
+MDK_HOT long long mdk_list_append(long long xs, long long ys) {
   long long n = 0;
   for (long long w = xs; (w & 1) == 0; w = ((const long long *)w)[2]) n++;
   if (n == 0) return ys;
@@ -3311,7 +3321,7 @@ long long mdk_err(long long x) {
   long long *c = (long long *)mdk_alloc(16); c[0] = MDK_TAG_ERR; c[1] = x;
   return (long long)c;
 }
-long long mdk_cons(long long head, long long tail) {
+MDK_HOT long long mdk_cons(long long head, long long tail) {
   long long *c = (long long *)mdk_alloc(24); c[0] = MDK_TAG_CONS; c[1] = head; c[2] = tail;
   return (long long)c;
 }
@@ -3685,7 +3695,7 @@ long long mdk_string_compare(long long a, long long b) {
  * emitted IR does `icmp <pred> i64 (mdk_string_compare_raw a b), 0`, mirroring the
  * `cmp <pred> 0` idiom a C `strcmp` caller uses.  (mdk_string_compare returns an
  * Ordering ADT for the `Ord String.compare` method; this is the operator path.) */
-long long mdk_string_compare_raw(long long a, long long b) {
+MDK_HOT long long mdk_string_compare_raw(long long a, long long b) {
   const char *ac = (const char *)a, *bc = (const char *)b;
   long long al = ((const long long *)ac)[1], bl = ((const long long *)bc)[1];
   long long m = al < bl ? al : bl;

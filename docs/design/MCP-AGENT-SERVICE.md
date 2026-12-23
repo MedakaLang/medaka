@@ -240,7 +240,7 @@ Epic: [#4768](https://github.com/MedakaLang/medaka/issues/4768).
 | #4355, #962, #4169 | Retained performance work; #4769 captures budgets and #4777 checks outcomes. |
 | #2885, #2884, #4674 | Retained serializer/channel-parity/code-action work; coordinate #848/#4775, preserve non-MCP acceptance. |
 | #327, #2367 | Retained regression/help-conformance debt; include in compatibility audit #4777. |
-| #1223, #1445, #2785 | Retained test/check semantic limitations; #4776/#4775 must report limitations honestly. |
+| #1223, #2785 | Retained test/check semantic limitations; #4776/#4775 must report limitations honestly. |
 | #4423 / #4412 | Separate policy-checked agent-script host; no duplicate ownership or closure. |
 | Other broad-search hits | #4420, #4664, #1309, #1421, #3697, #74, #435, #2240, #4543, #2794, #2705, #2276, #1985, #1122, #2439 remain unchanged in their owning workstreams. |
 

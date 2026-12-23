@@ -1,0 +1,46 @@
+#!/bin/sh
+# lp.sh <full|hot>: cold two-stage build, then no change, leaf, typechecker, hub, restore; then compiler speed.
+ARM=$1
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+O=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt
+S=$O/lp-$ARM
+rm -rf "$S"; mkdir -p "$S/scratch"
+cd "$R" || exit 1
+export MEDAKA_LTO_IMPORT=$ARM
+b() { # label [two]
+  if [ "${2:-}" = two ]; then export MEDAKA_TWO_STAGE=1; else unset MEDAKA_TWO_STAGE; fi
+  MEDAKA_SCRATCH="$S/scratch" MEDAKA_BUILD_CACHE_DIR= MEDAKA_CODEGEN_JOBS=4 MEDAKA_PCG_TIMES=1 \
+    sh /var/tmp/medaka-build-slots/run.sh /usr/bin/time -v sh test/build_native_medaka.sh > "$S/$1.log" 2>&1
+  rc=$?
+  u=$(awk '/User time/{print $NF}' "$S/$1.log"); s=$(awk '/System time/{print $NF}' "$S/$1.log")
+  w=$(awk '/Elapsed/{print $NF}' "$S/$1.log")
+  echo "$ARM.$1 rc=$rc wall=$w cpu=$(echo "$u + $s" | bc) load=$(cut -d' ' -f1 /proc/loadavg) | $(grep -E 'codegen:' "$S/$1.log" | tail -1 | cut -c1-150)"
+  printf 'main = println (debug (map (x => x + 1) [1, 2, 3]))\n' > "$S/smoke.mdk"
+  ./medaka build "$S/smoke.mdk" -o "$S/smoke.bin" > "$S/smoke.out" 2>&1
+  echo "   smoke: run=$(./medaka run "$S/smoke.mdk" 2>&1 | head -1) build=$("$S/smoke.bin" 2>&1 | head -1)"
+}
+one() { # label file sed-expr
+  cp "$2" "$S/keep.$1"; sed -i "$3" "$2"
+  cmp -s "$2" "$S/keep.$1" && echo "EDIT DID NOT APPLY: $1"
+  b "$1"; cp "$S/keep.$1" "$2"
+}
+b cold two
+b nochange
+one leaf compiler/tools/mcp.mdk 's|^logMcp s = ePutStrLn (stringConcat \["\[mcp\] ", s\])$|logMcp s = ePutStrLn (stringConcat ["[mcp] ", s, ""])|'
+one tc compiler/types/tc_unify.mdk 's|^  dedup (map (o => o.pred.iface.irName) onVar)$|  dedup (map (o => o.pred.iface.irName ++ "") onVar)|'
+one hub compiler/support/util.mdk 's|^joinNl xs = joinWith "\\n" xs$|joinNl xs = joinWith "\\n" xs ++ ""|'
+b restore
+ins() { # label cmd...
+  l=$1; shift
+  for i in 1 2; do
+    GC_MARKERS=1 MEDAKA_NO_RUN_CACHE=1 systemd-run --user --scope -q -p MemoryMax=12G -p MemorySwapMax=0 timeout 600 \
+      perf stat -x, -e instructions:u,task-clock -o "$S/$l.$i.stat" "$@" > "$S/$l.$i.out" 2> "$S/$l.$i.err"
+    echo "$ARM.$l.$i rc=$? ins_G=$(awk -F, '/instructions/{printf "%.2f", $1/1e9}' "$S/$l.$i.stat") cpu_s=$(awk -F, '/task-clock/{printf "%.1f", $1/1000}' "$S/$l.$i.stat") out=$(sha256sum < "$S/$l.$i.out" | cut -c1-12)"
+  done
+}
+ins check ./medaka check compiler/driver/medaka_cli.mdk
+MEDAKA_CORE_LINT=0 MEDAKA_EMITTER_MODE=1 ins emit ./medaka stdlib/runtime.mdk stdlib/core.mdk compiler/driver/medaka_cli.mdk compiler stdlib
+ins teststd ./medaka test stdlib/list.mdk
+ls -l medaka | awk '{print "'$ARM'.size " $5}'
+echo "$ARM.thinlto_entries $(ls "$S/scratch/medaka-thinlto-cache" 2>/dev/null | grep -c '^llvmcache-')"
+git status --short

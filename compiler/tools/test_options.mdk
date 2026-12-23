@@ -10,7 +10,7 @@ import tools.doctest.{Engine(..), engineName}
 import tools.probe_backend.{ProbeBackend(..), probeBackendOf, probeBackendReady}
 import tools.probe_transcript.{PolicySource(..), testPolicyRef}
 import tools.run_policy.{readPolicy}
-import support.util.{filterList, joinWith, anyList}
+import support.util.{filterList, joinWith}
 import support.path.{hostTextAt}
 import args.{
   ArgSpec, Args, spec, switch, value, internal, flag, flagValue, flagValues,
@@ -271,28 +271,6 @@ hasInterpEngine : List Engine -> Bool
 hasInterpEngine [] = False
 hasInterpEngine (EngInterp :: _) = True
 hasInterpEngine (_ :: rest) = hasInterpEngine rest
-
--- Keep native and wasm first in mixed-engine notices.
-compiledBuildName : List Engine -> Option Engine
-compiledBuildName engines
-  | anyList (e => probeBackendOf e == Some NativeProbe) engines = Some EngNative
-  | anyList (e => probeBackendOf e == Some WasmProbe) engines = Some EngWasm
-  | anyList (e => probeBackendOf e == Some VmProbe) engines = Some EngVm
-  | otherwise = None
-
--- Does the run typecheck an exempt file whole before any engine runs it?  A
--- compiled engine cannot run an ill-typed file: its build enforces the
--- typechecker's verdict, and under `--filter` it builds only the selected
--- tests, so an unselected ill-typed one would never meet a typechecker.  Both
--- arms therefore gate the file as `medaka check` does (`gateRefusal`): each error
--- is reported once, at its place in the source, where the build would report
--- it at a position in the generated probe and fail every test of the file with
--- it.  The skip note is not printed for such a run.  The interpreter arm stays
--- exempt: it runs the file untyped.  A mixed run takes the compiled engine's
--- rule.
-export
-typecheckFirst : List Engine -> Bool
-typecheckFirst engines = isSome (compiledBuildName engines)
 
 -- Every tool the selected engines need, checked before anything is built: the
 -- first missing one, as the sentence that says how to supply it.

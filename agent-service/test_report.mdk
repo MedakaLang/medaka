@@ -113,7 +113,6 @@ public export data FileResult = FileResult {
   counted : Bool,
   counts : Counts,
   failures : List Failure,
-  uncheckedTypes : Bool,
 } deriving (Eq, Debug)
 
 {- | The most characters kept of any one text of a report. -}
@@ -173,7 +172,6 @@ blank run outcome why = FileResult {
   counted = True,
   counts = noTests,
   failures = [],
-  uncheckedTypes = False,
 }
 
 -- How many tests the run said it had selected.
@@ -195,7 +193,6 @@ selectedNothing run = match recordedSelection run
 -- The members of a report that are read here.
 data Report = Report {
   typeError : Option String,
-  uncheckedTypes : Bool,
   rows : List Row,
   passed : Int,
   knownRed : Int,
@@ -215,7 +212,6 @@ readReport report = do
   tests <- andThen (get "tests" report) asArray
   Some Report {
     typeError = textOf "typeError" report,
-    uncheckedTypes = get "typecheckSkipped" report == Some (JBool True),
     rows =
       map (Row "doctest") (toList doctests)
         ++ map (Row "property") (toList properties)
@@ -263,7 +259,6 @@ judged run how clean told = match told.typeError
       counted = True,
       counts = counts,
       failures = failures,
-      uncheckedTypes = told.uncheckedTypes,
     }
 
 -- A pass needs the report to say so, the process to agree, every selected test

@@ -213,11 +213,9 @@ dirWithIllTypedDoctest dir = do
   _ <- writeFile "\{dir}/a_doct_test.mdk" dirDoctestIllTypedSrc
   writeFile "\{dir}/b_pass_test.mdk" dirPassingSrc
 
--- Under `--filter` on a compiled engine an exempt file is typechecked whole
--- before tests are selected, so an ill-typed file fails whatever the filter
--- matched, with `medaka check`'s located message.  The typecheck refusal is a
--- failed file, not a dead runner, and the skip note is not printed for a file
--- that was typechecked.
+-- A file is typechecked whole before tests are selected, so under `--filter` an
+-- ill-typed file fails whatever the filter matched, with `medaka check`'s
+-- located message.  The typecheck refusal is a failed file, not a dead runner.
 test "a filtered native directory run reports a test-only file's type errors" = filteredDirRows
   dirWithIllTyped
   "fine"
@@ -232,7 +230,6 @@ test "a filtered native directory run reports a test-only file's type errors" = 
       e,
     expectFalse (contains "--filter matched no doctests" e),
     expectFalse (contains "test runner died" e),
-    expectFalse (contains "typechecking was skipped" e),
   ])
 
 test "a filtered native directory run reports a doctest-bearing file's type error as a failed file" = filteredDirRows
@@ -268,31 +265,30 @@ test "a filtered native --json run reports a test-only file's type error" = with
         expectTextContainsAll
           ["\"typeError\":\"error: ", "type mismatch: Int literal vs String"]
           o,
-        expectFalse (contains "typecheckSkipped" o),
       ])
 
 evalFilteredDirRun : String -> <Exec, IO> Result String (Int, String, String)
 evalFilteredDirRun dir =
   runVerb (medakaBin ()) ["test", dir, "--engines", "eval", "--filter", "fine"]
 
--- The interpreter keeps the exemption: the same directory under `--engines
--- eval` still reads each ill-typed file as a filter miss.
-test "a filtered eval directory run still reads an ill-typed test-only file as a miss" = withScratchDir
+-- The interpreter's verdict is the compiled engines': the same directory under
+-- `--engines eval` fails each ill-typed file.
+test "a filtered eval directory run reports a test-only file's type errors" = withScratchDir
   (dir => match dirWithIllTyped dir
     Err e => fail e
     Ok () => match evalFilteredDirRun dir
       Err _ => fail "could not spawn medaka test"
       Ok (c, o, e) => expectAll [
-        expectEqual c 0,
+        expectEqual c 1,
         expectTextContainsAll ["b_pass_test.mdk: 1/1 passed"] o,
         expectTextContainsAll
           [
-            "a_typeerror_test.mdk: --filter matched no doctests, props, or `test",
-            "c_badhelper_test.mdk: --filter matched no doctests, props, or `test",
+            "a_typeerror_test.mdk:3:26: type mismatch: Int literal vs String",
+            "c_badhelper_test.mdk:4:9: type mismatch: Int vs String",
           ]
           e,
-        expectFalse (contains "type mismatch" e),
-        expectTextContainsAll ["note: typechecking was skipped for"] e,
+        expectFalse (contains "--filter matched no doctests" e),
+        expectFalse (contains "test runner died" e),
       ])
 
 -- A directory target prints each file's output in input order and names only
@@ -1095,14 +1091,14 @@ test "a panicking medaka run prints no seed line, seeded" =
         expectEqual 0 (length (seedLines (lines combined))),
       ]))
 
--- A test-only file, so it runs untyped: its test reaches a `panic` in the
--- evaluator's own compiled code, not `runtimePanic`.
+-- Its test aborts in the runtime the evaluator is compiled with, not through
+-- `runtimePanic`.
 evalInternalPanicSrc : String
 evalInternalPanicSrc =
   """
 import test.{expectEqual}
 
-test "bad" = expectEqual 1 "a"
+test "bad" = expectEqual 0 (arrayLength (arrayMake (-1) 0))
 """
 
 -- The recursion in `deep` overflows the C stack before the evaluator's depth
@@ -2055,7 +2051,7 @@ bad : Int
 bad = (
 """
 
--- A target with a doctest, so it is not exempt, importing `imp`.
+-- A target with a doctest, importing `imp`.
 doctestImporting : String -> String
 doctestImporting imp = """import \{imp}
 
@@ -2065,10 +2061,10 @@ x : Int
 x = 1
 """
 
--- An exempt target (it declares `test "…"` and no doctest) whose load fails is
+-- A target whose load fails is
 -- refused by the front phase with the text `medaka check` prints: exit 1, no
 -- engine runs, and the native probe's scratch project never names itself.
-test "an exempt target importing a dependency's dependency is refused with check's package fault" =
+test "a test-only target importing a dependency's dependency is refused with check's package fault" =
   withScratchDir
     (loadFaultRow
       ["app", "a", "b"]
@@ -2109,7 +2105,7 @@ name = "b"
         "Add `b = \"",
       ])
 
-test "an exempt target importing a nested package's file is refused with check's import fault" =
+test "a test-only target importing a nested package's file is refused with check's import fault" =
   withScratchDir
     (loadFaultRow
       ["app/sub"]
@@ -2128,7 +2124,7 @@ name = "sub"
       "app/cross_test.mdk"
       ["belongs to package `sub`", "not to `app`", "under `[dependencies]`"])
 
-test "an exempt target importing an unknown module is refused with check's unknown module" =
+test "a test-only target importing an unknown module is refused with check's unknown module" =
   withScratchDir
     (loadFaultRow
       ["app"]
@@ -2142,7 +2138,7 @@ name = "app"
       "app/u_test.mdk"
       ["unknown module: nosuch.mod; available modules:"])
 
-test "an exempt target importing a module that does not parse is refused with the located parse error" =
+test "a test-only target importing a module that does not parse is refused with the located parse error" =
   withScratchDir
     (loadFaultRow
       ["app"]
@@ -2157,9 +2153,9 @@ name = "app"
       "app/p_test.mdk"
       ["broken.mdk:4:0: expected a complete parenthesized expression"])
 
--- The same import faults in a target that carries a doctest are not exempt:
--- their refusal is the same load gate's, with the same text.
-test "a non-exempt target with an unknown module is refused with check's unknown module" =
+-- The same import faults in a target that carries a doctest are refused by the
+-- same load gate, with the same text.
+test "a doctest target with an unknown module is refused with check's unknown module" =
   withScratchDir
     (loadFaultRow
       ["app"]
@@ -2173,7 +2169,7 @@ name = "app"
       "app/d_test.mdk"
       ["unknown module: nosuch.mod; available modules:"])
 
-test "a non-exempt target importing a nested package's file is refused with check's import fault" =
+test "a doctest target importing a nested package's file is refused with check's import fault" =
   withScratchDir
     (loadFaultRow
       ["app/sub"]

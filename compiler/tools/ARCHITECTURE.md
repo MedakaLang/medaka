@@ -64,7 +64,7 @@ set of entries (#4141).
 | `test_options.mdk` | What a caller asks a `medaka test` run to do: flags, help text, engine names | `testArgSpec`, `parseTestEngines`, `TestOptions`, `Report` |
 | `test_selection.mdk` | Which doctests, properties and tests of a target one run selects: `--filter`, the phases asked for, the pins' seeds and case counts | `loadTargetPins`, `propRequestsFor`, `runsTests` |
 | `test_seed.mdk` | The one seed of a run, and how a failed or aborted run reports it | `initTestSeed`, `armAbortReport` |
-| `test_gate.mdk` | How a target is judged before its tests run: the rule, its trust, the refusal text | `gateRuleFor`, `gateRefusal`, `TestReportError` |
+| `test_gate.mdk` | How a target is judged before its tests run: its trust, the refusal text | `gateRefusal`, `TestReportError` |
 | `test_trees.mdk` | The prelude, graph and elaborated trees a run prepares, and the gate verdict read off the same elaboration | `prepareMulti`, `singleFileGate`, `ProgramTrees` |
 | `test_doctests.mdk` | The doctest phase: the engine a batch runs on, and the interpreter's rendering | `runChosenOn`, `doctestReport` |
 | `test_props.mdk` | The property phase: planning, custom `Arbitrary` bridges, the compiled engines' rows | `propsReportPinned`, `planProps` |

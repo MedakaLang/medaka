@@ -15,9 +15,7 @@
 # not a test/bin/* oracle.
 #
 # The runs pass `--engines eval`: this is the interpreter's regression corpus.
-# One of its files carries constructs `medaka check` rejects (#1461), which
-# only the interpreter arm's type-check exemption can run, and a native build of
-# `test_eval_ported.mdk` fails whole-file on a recursive `where`-bound lambda
+# A native build of `test_eval_ported.mdk` fails whole-file on a recursive `where`-bound lambda
 # that `medaka run` evaluates correctly.
 #
 # Usage:  sh test/diff_compiler_ported.sh
@@ -30,8 +28,7 @@ DIR="$ROOT/test/ported"
 
 [ -x "$NATIVE" ] || { echo "SKIP: ./medaka not built — run: make medaka"; exit 2; }
 
-files="test_eval_ported.mdk test_run_ported.mdk test_loader_ported.mdk
-test_eval_divergent_ported.mdk"
+files="test_eval_ported.mdk test_run_ported.mdk test_loader_ported.mdk"
 
 # ── KNOWN FAILURES ───────────────────────────────────────────────────────────
 # These files fail on REAL INTERPRETER BUGS, not test rot. They are recorded here
@@ -121,15 +118,9 @@ printf '\n%d passing, %d known-failing, %d unexpected-failing, %d awaiting-promo
 # section grades `medaka check` — whether each file TYPECHECKS. They are
 # different questions and nothing else in the tree asks the second one.
 #
-# WHY THIS EXISTS. `medaka test` skips typechecking for any module carrying a
-# `test "…"`/`prop "…"` decl (the carve-out #1445 decided to retire), so every
-# file here has always been able to drift into type errors invisibly. The #1445
-# triage measured them for the first time and repaired what was repairable; that
-# measurement was a ONE-TIME MANUAL RESULT with nothing defending it. Without
-# this ledger the next edit silently re-dirties a clean file, the residue set
-# recorded in test/ported/TYPECHECK-TRIAGE.txt rots, and the #1445 follow-up
-# plans its exemption against a stale list — the same rot that put a WRONG cause
-# in the KNOWN_FAIL block above and left it there.
+# WHY THIS EXISTS. `medaka test` refuses a file that does not typecheck, which
+# would show above as a failing file. This ledger says so by name, and holds a
+# file blocked on a typechecker bug as a row that demands promotion once fixed.
 #
 # Same model as KNOWN_FAIL, for the same reason: each REJECT row asserts the
 # CURRENT, WRONG state and names the issue, so a fix cannot land silently — the
@@ -143,8 +134,7 @@ printf '\n%d passing, %d known-failing, %d unexpected-failing, %d awaiting-promo
 typecheck_ledger="\
 test_run_ported.mdk|CLEAN|
 test_eval_ported.mdk|CLEAN|
-test_loader_ported.mdk|CLEAN|
-test_eval_divergent_ported.mdk|REJECT|1461"
+test_loader_ported.mdk|CLEAN|"
 
 tc_ok=0; tc_fail=0; tc_reject=0; tc_promote=0
 printf '\n── typecheck ledger (medaka check) ──\n'
@@ -182,8 +172,6 @@ while IFS='|' read -r tf mode issue; do
         printf 'PROMOTE %s NOW TYPECHECKS but is still listed REJECT (#%s).\n' "$tf" "$issue"
         printf '        Issue #%s looks FIXED. Promote this row to CLEAN in %s,\n' "$issue" "$0"
         printf '        update test/ported/TYPECHECK-TRIAGE.txt, and close #%s.\n' "$issue"
-        printf '        For #1461 also check whether test_eval_divergent_ported.mdk can be\n'
-        printf '        folded back into test_eval_ported.mdk.\n'
       fi
       ;;
     *) tc_fail=$((tc_fail+1)); printf 'FAIL %s (unknown typecheck-ledger mode "%s")\n' "$tf" "$mode" ;;

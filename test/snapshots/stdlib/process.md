@@ -1,5 +1,5 @@
 # META
-source_lines=1234
+source_lines=1239
 stages=DESUGAR,MARK
 # SOURCE
 {- | Child processes: starting a program, exchanging bytes with it, and
@@ -69,8 +69,13 @@ public export data ProcessSignal = Terminate | Kill deriving (Eq, Debug)
    The options are refused with `InvalidSpawn` when the program or `workDir` is
    not an absolute path, when any string holds a NUL character, or when the
    strings together pass the system's limit on a program's arguments and
-   environment (`ARG_MAX`, commonly 2 MiB). Every way of starting a child
-   applies the same rules. -}
+   environment (`ARG_MAX`, commonly 2 MiB).
+
+   They are also refused when `environment` has a variable that loads code into
+   the child, whatever program it runs: one whose name starts with `LD_` or
+   `DYLD_`, or `GCONV_PATH`. One that this program was started with may be
+   passed on with the same value, as `inheritOptions` does. Every way of
+   starting a child applies the same rules. -}
 public export data SpawnOptions = SpawnOptions {
   arguments : List String,
   workDir : String,
