@@ -64,7 +64,7 @@ oobAt i = AbortsLocated "E-INDEX-OOB" "index \{i} out of bounds"
 -- | The size of the corpus, written down so that a corpus which silently
 -- shrank is red. Growing it is expected: add the row and raise this.
 declaredFixtureCount : Int
-declaredFixtureCount = 21
+declaredFixtureCount = 24
 
 rows : List (String, RuntimeOutcome)
 rows = [
@@ -78,6 +78,12 @@ rows = [
   ("index_oob_vector", oobAt "4"),
   ("index_oob_array_set_in_place", oobAt "9"),
   ("index_oob_vector_set_in_place", oobAt "4"),
+  ("index_oob_array_swap_in_place", oobAt "5"),
+  ("index_oob_vector_swap_in_place", oobAt "3"),
+  (
+    "short_sha256_key_block",
+    AbortsLocated "E-PANIC" "foldKeyBlock: the block is not 64 bytes long",
+  ),
   -- The prose arm: `indexError "…"` straight from source, with no number
   -- anywhere in the line. Its whole assertion is that the caller's own words
   -- survive to both engines.

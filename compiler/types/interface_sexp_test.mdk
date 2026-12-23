@@ -1737,10 +1737,10 @@ test "a malformed file is refused" = match preludeInterface ()
         expectEqual
           (Some (
             "header/medaka-interface.1",
-            "8: format version 8, this compiler reads 7",
+            "\{interfaceFormatVersion + 1}: format version \{interfaceFormatVersion + 1}, this compiler reads \{interfaceFormatVersion}",
           ))
           (failureOf
-            "(medaka-interface 8 (sources ()) (compiler c) (sections 0))\n"),
+            "(medaka-interface \{interfaceFormatVersion + 1} (sources ()) (compiler c) (sections 0))\n"),
       ),
       (
         "truncated in the header",

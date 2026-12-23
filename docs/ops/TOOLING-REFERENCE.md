@@ -19,7 +19,13 @@ A warm tree rebuilds in one stage: an earlier `medaka`, kept under
 `./medaka_emitter`. `MEDAKA_TWO_STAGE=1 make medaka` rebuilds the emitter from
 current source first and compiles `./medaka` with it, which is what CI and a
 release do; an edit to the code generator or the runtime takes that path by
-itself. A cold tree bootstraps the
+itself. The link inlines across modules only a few C runtime functions, so an
+edit re-runs LLVM for the edited module's partitions alone;
+`MEDAKA_LTO_IMPORT=full` restores lld's own import policy (a faster emitter by
+about 4%, a slower rebuild). The builder keeps each module's typecheck result in
+`.medaka/module-store` and reads it back while the module's source and its
+imports' sources are unchanged; `MEDAKA_MODULE_STORE=` (empty) turns that off,
+and deleting the directory only costs the next build its time. A cold tree bootstraps the
 emitter from `compiler/seed/emitter.ll.gz` first. The checked-in seed carries no
 LLVM target triple, so a cold build works on x86_64 or arm64 from the same
 bytes. For a `medaka build` that uses the native emitter from outside the

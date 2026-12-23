@@ -1,0 +1,30 @@
+-- An impl body's goals are judged at their final types.  The literal is an `Int`, so the
+-- `requires` answers `Eq (a, Int)`; and `dv x ys`, whose first argument is the head's
+-- variable, selects the instance generic in it.
+data K a = K a a
+
+data J a = J a (List Int)
+
+interface Go k where
+  go : k -> String
+
+interface Dv a b where
+  dv : a -> b -> String
+
+impl Dv Int Bool where
+  dv _ _ = "IB"
+
+impl Dv x (List y) requires Dv y x where
+  dv a bs = match bs
+    b :: _ => "TL<\{dv b a}>"
+    [] => "TL"
+
+impl Go (K a) requires Eq (a, Int) where
+  go (K x y) = debug ((x, 1) == (y, 1))
+
+impl Go (J a) requires Dv Int a where
+  go (J x ys) = dv x ys
+
+main =
+  println (go (K "a" "a"))
+  println (go (J True [1]))

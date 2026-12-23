@@ -2,7 +2,7 @@
 
 One row per piece of mutable typechecker state: the two module-level cells (`interners` in `compiler/types/tc_state.mdk`, `preludePreambleMemoRef` in `compiler/types/typecheck.mdk`), the fields of its bundle records (`ModuleCtx`, `GraphCtx`, `GraphRun`, `CrossRun`, declared in `compiler/types/tc_types.mdk`), the fields of the process's interners (`Interners`, `Lineage`), the fields of the records that carry the drive's configuration (`TcConfig`, `DriveInputs`, `TraceSink`) and of the context records that replace the old cells (`GroupCtx`, `DynCtx`, `SiteCtx`), and the cells outside the file that a drive reads or writes. It is the inventory the state-by-lifetime split works from.
 
-Counts: 2 module-level cells (`types.tc_state` 1, `types.typecheck` 1); field rows `ModuleCtx` 3, `ModuleCells` 96, `GraphRun` 29, `CrossRun` 14, `GraphCtx` 18, `Interners` 2, `Lineage` 5, `TcConfig` 9, `DriveInputs` 14, `TraceSink` 7, `GroupCtx` 3, `DynCtx` 10, `SiteCtx` 3; 215 rows in the first table (the 2 cells and 213 fields), 11 rows outside the file and 5 beside the drive. The first table is pinned to the cell census by `test/arch_boundaries_test.mdk`.
+Counts: 2 module-level cells (`types.tc_state` 1, `types.typecheck` 1); field rows `ModuleCtx` 3, `ModuleCells` 94, `GraphRun` 30, `CrossRun` 14, `GraphCtx` 18, `Interners` 2, `Lineage` 5, `TcConfig` 9, `DriveInputs` 14, `TraceSink` 7, `GroupCtx` 3, `DynCtx` 10, `SiteCtx` 3; 214 rows in the first table (the 2 cells and 212 fields), 11 rows outside the file and 5 beside the drive. The first table is pinned to the cell census by `test/arch_boundaries_test.mdk`.
 
 Stage-6 denominators: met at `d111d97fc` (the sprint head after the last code slice of arch-p2-6d, the Phase 2 exit). The two module-level cells are `interners` and `preludePreambleMemoRef`; `perRun` (arch-p2-6c) and `graphCtx` (arch-p2-6d) are deleted. The module record is a parameter of its readers or comes through `DynCtx.dcModule` and `SiteCtx.sxModule`; the graph record is a parameter of the drive layer or comes through `ModuleCtx.mcGraph`. The 6c frontier counts (`graphCtx` 276 / 1457 / 463 at the head of arch-p2-6c, over `compiler/types/typecheck.mdk` with the carrier holders as stops) describe the cell that is now gone.
 
@@ -103,8 +103,7 @@ Columns: `name | holds | lifetime | owner-today | writers | reset | target | int
 | GraphRun.goals | the one channel of route-stamped site goals, drained at graph end | graph | GraphRun | pushGoal | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.numlitRefs | numeric literal defaulting channel | graph | GraphRun | pushNumlit | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.numlitN | length of numlitRefs for O(1) marks | graph | GraphRun | pushNumlit | graphLineageRun | GraphCtx | no | - | - |
-| GraphRun.activeDictVars | dictionary variables active per tyvar id | graph | GraphRun | registerEachActive, registerEachActiveId, registerImplMethodDictOne, registerOneMethodDict | graphLineageRun | GraphCtx | no | - | - |
-| GraphRun.gGiven | given environment keyed by module | graph | GraphRun | pushGiven | graphLineageRun | GraphCtx | no | - | - |
+| GraphRun.gGiven | given environment keyed by scope ordinal | graph | GraphRun | pushGiven | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.moduleRanges | per-module channel marks, so the drain cuts a module window | graph | GraphRun | recordModuleStart | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.stampCtxs | one StampCtx per module that finished elaborating, replayed at graph end with its initialisation step (`scInit`) | graph | GraphRun | drainStampQueue, enqueueStampCtx | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.goalsN | length of goals for O(1) marks | graph | GraphRun | pushGoal | graphLineageRun | GraphCtx | no | - | - |
@@ -127,6 +126,7 @@ Columns: `name | holds | lifetime | owner-today | writers | reset | target | int
 | Lineage.lnEffvarHigh | the effect-variable twin of lnTyvarHigh: the highest effvarCounter any serving drive ended at | process | Lineage | internersOf (a fresh Ref in the process's first record); noteHighWater; noteInterners carries the Ref into every later record | never (noteInterners keeps the same Ref across every interner write) | interner | no | - | - |
 | GraphRun.binderPending | binders inferred since the last drain with live type cells | graph | GraphRun | materializeBinderTypes, recordBinderType | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.binderRows | runtime-type table of materialized binder rows this graph publishes | graph | GraphRun | materializeBinderTypes | graphLineageRun | GraphCtx | yes | cpBinders | - |
+| GraphRun.binderLog | ordinals added to binderRows since a module record last read the graph | graph | GraphRun | materializeBinderTypes, captureModuleRows (empties it) | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.liveRoots | open variables non-generalized members left at module end, emptied by every drain | graph | GraphRun | defaultLiveNumRoots, recordLiveRoots | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.liveNumRoots | the Num-constrained subset of liveRoots, emptied by every drain | graph | GraphRun | defaultLiveNumRoots, recordLiveRoots | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.liveNumGoals | goals on liveNumRoots, emptied by every drain | graph | GraphRun | defaultLiveNumRoots, recordLiveRoots | graphLineageRun | GraphCtx | no | - | - |
@@ -171,6 +171,7 @@ Columns: `name | holds | lifetime | owner-today | writers | reset | target | int
 | ModuleCells.liveMemberMonosRef | types of closed top-level members that left a variable open | module | ModuleCtx | liveMemberIds | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.quiescentGoalsRef | goals on live-member variables with their boundary data | module | ModuleCtx | judgeQuiescentGoals, undeterminedVectorVerdict | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.heldLiveGoalsRef | goals a boundary held without a verdict | module | ModuleCtx | undeterminedVectorVerdict | freshModuleCtx | ModuleCtx | no | - | - |
+| ModuleCells.heldWrittenGoalsRef | goals over a written context's variables that were open at its binder's close | module | ModuleCtx | checkWrittenGoal, settleWrittenGoals | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.determinedRowsRef | impl row chosen by each determination commit, by variable | module | ModuleCtx | fileDeterminedRow, refileDeterminedRows | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.declaredSigVarIds | variables a closed binder declares, held rigid | module | ModuleCtx | declareRigidVars | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.tupleCallCandidates | tuple-call hint candidates | module | ModuleCtx | inferAppExpr | freshModuleCtx | ModuleCtx | no | - | - |
@@ -202,9 +203,6 @@ Columns: `name | holds | lifetime | owner-today | writers | reset | target | int
 | ModuleCells.methodPredicateSlotsRef | method predicate slots, seeded from GraphCtx.crossRun | module | ModuleCtx | checkBodyImpl, dictPassModulesIfEnabled, dictPassModulesScoped, methodReturnProbeSlotCase (these through setMethodPredicateSlots), setMethodPredicateSlotEntry | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.methodPredicateSlotsMemoRef | first-match memo over methodPredicateSlotsRef, emptied by each whole-table write | module | ModuleCtx | setMethodPredicateSlots, setMethodPredicateSlotEntry, methodPredicateSlotsFor | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.currentFn | top-level function whose body is being inferred | run | ModuleCtx | inferMembers, inferMethodBody | freshModuleCtx | TcEnv | n/a | - | - |
-| ModuleCells.currentImplBody | true while inferring an impl method body | run | ModuleCtx | inferMethodBody | freshModuleCtx | TcEnv | n/a | - | - |
-| ModuleCells.methodSiteFns | method site mono lists per function | module | ModuleCtx | recordArgSiteFn, recordNumLitSite, recordSite | freshModuleCtx | ModuleCtx | no | - | - |
-| ModuleCells.dictAppFns | dictionary application mono lists per function | module | ModuleCtx | inferDeclaredDictAt, pushLocalDictApp | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.residualUnivRef | impl universe for residual predicate walks | module | ModuleCtx | checkBodyImpl | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.promotedRef | names promoted by inference | module | ModuleCtx | registerInferredFor | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.fieldOwnerModulesRef | field-owner key to declaring module ids; comment says graph-global but it is re-minted per module | module | ModuleCtx | declEnvSeedDataUniverse | freshModuleCtx | ModuleCtx | no | - | #1597 |

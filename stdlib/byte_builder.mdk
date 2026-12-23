@@ -268,10 +268,11 @@ emitSignFill n0 v buf = go n0
 -- byte first. The inverse of `beUint nbytes`.
 export
 emitBeUint : Int -> Int -> Builder -> Unit
-emitBeUint 0 _ _ = ()
-emitBeUint n v buf =
-  emitBeUint (n - 1) (shiftRight v 8) buf
-  emitLowByte v buf
+emitBeUint n v buf
+  | n <= 0 = ()
+  | otherwise =
+    emitBeUint (n - 1) (shiftRight v 8) buf
+    emitLowByte v buf
 
 -- | Appends a signed integer as `nbytes` bytes in two's complement, least
 -- significant byte first. The inverse of `leSint nbytes`.
@@ -289,10 +290,11 @@ emitLeSint nbytes v buf
 -- byte first. The inverse of `leUint nbytes`.
 export
 emitLeUint : Int -> Int -> Builder -> Unit
-emitLeUint 0 _ _ = ()
-emitLeUint n v buf =
-  emitLowByte v buf
-  emitLeUint (n - 1) (shiftRight v 8) buf
+emitLeUint n v buf
+  | n <= 0 = ()
+  | otherwise =
+    emitLowByte v buf
+    emitLeUint (n - 1) (shiftRight v 8) buf
 
 -- ---------------------------------------------------------------------------
 -- Doctest helpers

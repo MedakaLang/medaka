@@ -1,0 +1,63 @@
+-- Sibling tests for `module_store.mdk`: which environment values name a store,
+-- and where a module's files lie in one.
+
+import driver.module_store.{
+  ModuleStore(..), storeAsked, moduleRootOf, storedModulePath, storedDeclsPath
+}
+import string as S
+import test.{
+  expectEqual, expectNotEqual, expectErrContains, expectTrue, expectAll
+}
+
+named : Option String -> String -> Option (String, String)
+named value compiler = match storeAsked value compiler
+  Ok (Some store) => Some (store.stDir, store.stCompiler)
+  _ => None
+
+held : ModuleStore
+held = ModuleStore { stDir = "/store", stCompiler = "c1" }
+
+test "an unset or empty variable names no store" = expectAll [
+  expectEqual None (named None "c1"),
+  expectEqual None (named (Some "") "c1"),
+]
+
+test "an unstamped binary has no store" =
+  expectEqual None (named (Some "/store") "")
+
+test "an absolute directory names a store under the binary's identity" =
+  expectEqual (Some ("/store", "c1")) (named (Some "/store") "c1")
+
+test "a relative directory is refused" =
+  expectErrContains
+    "absolute directory"
+    (map (_ => ()) (storeAsked (Some "store") "c1"))
+
+test "a dotted module id is relative to the directory above its path" =
+  expectEqual
+    "/w/compiler"
+    (moduleRootOf "support.util" "/w/compiler/support/util.mdk")
+
+test "a path its id does not spell is relative to its own directory" =
+  expectEqual "/w/lib" (moduleRootOf "dep.util" "/w/lib/util.mdk")
+
+test "one module id under two roots has two files" =
+  expectNotEqual
+    (storedModulePath held "support.util" "/a/support/util.mdk")
+    (storedModulePath held "support.util" "/b/support/util.mdk")
+
+test "modules of one root share a directory named for the module id" =
+  let util = storedModulePath held "support.util" "/a/support/util.mdk"
+  let path = storedModulePath held "support.path" "/a/support/path.mdk"
+  expectAll [
+    expectTrue (S.startsWith "/store/modules/" util),
+    expectTrue (S.endsWith "/support.util.mdk" util),
+    expectEqual
+      (S.take (S.length util - S.length "support.util.mdk") util)
+      (S.take (S.length path - S.length "support.path.mdk") path),
+  ]
+
+test "declarations are filed by source path" =
+  expectNotEqual
+    (storedDeclsPath held "/a/x.mdk")
+    (storedDeclsPath held "/b/x.mdk")

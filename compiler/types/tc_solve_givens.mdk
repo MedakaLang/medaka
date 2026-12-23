@@ -1,6 +1,5 @@
 -- tc_solve_givens: the given and assumption store of the solver: registering, scoping and answering
--- from givens and assumptions, including the active-dictionary assumption writers
--- (`registerEachActive`, `registerActiveDictVars`).
+-- from givens and assumptions.  `givenFor` is the one lookup of a given for a goal.
 --
 -- Spec: DICT section 3 (assumptions); TYPECHECK-CONTRACTS section 3 (givens).
 --
@@ -14,14 +13,10 @@
 import types.tc_types.{
   PredicateSlotIndex,
   predicateSlotIndexLookup,
-  AssumAnswer(..),
   AssumptionTraceEntry(..),
   AssumptionTraceKind(..),
   GivenEntry(..),
-  GivenMatch(..),
   GivenProvenance(..),
-  GivenScope(..),
-  PredicateRequest(..),
   PredicateSlot(..),
   PredicateSlotArgs(..),
   GraphCtx,
@@ -30,35 +25,27 @@ import types.tc_types.{
   SigVars,
 }
 import types.tc_mono.{
-  containsI,
   dedupI,
   evidenceHolds,
-  isBareTyvarMono,
   monoTyvarIds,
   monoVecSameGiven,
-  peelQual,
-  tyvarId,
   oblArgKey,
 }
 import types.tc_state.{currentScopeStore, renderEvidenceBinder}
-import types.tc_env.{
-  methodLevelConstraintVarNames, oblIfaceKey, sameIfaceDecl, superLookup
-}
+import types.tc_env.{oblIfaceKey, sameIfaceDecl, superLookup}
 import types.tc_decls_types.{fromAstTypeE}
 import types.tc_decls.{constraintIface, constraintIsMethodLevel}
 import frontend.ast.{
-  TyConOrigin(..),
   Constraint(..),
   Route(..),
   Super(..),
   Ty(..),
 }
 import types.evidence.{EvidenceBinderId(..), ScopeId(..), SolverEvidence(..)}
-import types.repr.{IfaceRef(..), Mono(..), lookupAssocI, normalize}
-import support.ordmap.{omInsert, omLookup}
+import types.repr.{IfaceRef(..), Mono(..)}
 import types.superclass.{SuperNode(..), lookupPos, mapAll, superClosure}
-import support.util.{allList, dedupBy, listLen, lookupAssoc, orElseOpt}
-import list.{drop, elemIndex}
+import support.util.{dedupBy, filterList, listLen, orElseOpt}
+import list.{drop, head, indexed, takeWhile}
 import string.{join}
 import types.registry.{regKeyOfTab, regKeyRender}
 import types.scopes as Scopes
@@ -86,180 +73,91 @@ predicateSlotIdsAt : String -> PredicateSlotIndex -> List Int
 predicateSlotIdsAt name idx =
   predicateSlotIds (optionOr [] (predicateSlotIndexLookup name idx))
 
-assumAnswerBinder : AssumAnswer -> EvidenceBinderId
-assumAnswerBinder (SemanticGiven evidence) = givenEvidenceBinder evidence
-assumAnswerBinder (LegacyScalar binder) = binder
-assumAnswerBinder (LegacyPredicate binder) = binder
-assumAnswerBinder (LegacyProjected binder _) = binder
-
--- The evidence an assumption answer denotes.  A legacy answer has no semantic evidence
--- beyond the binder it routes through.
+-- The evidence a given is: the dictionary parameter it was declared for, or the
+-- projection of one onto a superinterface.
 export
-assumAnswerEvidence : AssumAnswer -> SolverEvidence
-assumAnswerEvidence (SemanticGiven evidence) = evidence
-assumAnswerEvidence (LegacyScalar binder) = GivenEvidence binder
-assumAnswerEvidence (LegacyPredicate binder) = GivenEvidence binder
-assumAnswerEvidence (LegacyProjected binder path) =
-  SuperclassEvidence binder path
+givenEvidence : GivenEntry -> SolverEvidence
+givenEvidence g = match g.geProvenance
+  DirectGiven => GivenEvidence g.geBinder
+  ProjectedGiven parent path => SuperclassEvidence parent path
 
-assumAnswerKind : AssumAnswer -> AssumptionTraceKind
-assumAnswerKind (SemanticGiven (SuperclassEvidence _ _)) =
-  ATSuperclassProjection
-assumAnswerKind (SemanticGiven _) = ATDirectPredicate
-assumAnswerKind (LegacyScalar _) = ATLegacyScalar
-assumAnswerKind (LegacyPredicate _) = ATLegacyPredicate
-assumAnswerKind (LegacyProjected _ _) = ATLegacyPredicate
+givenTraceKind : GivenEntry -> AssumptionTraceKind
+givenTraceKind g = match g.geProvenance
+  DirectGiven => ATDirectPredicate
+  ProjectedGiven _ _ => ATSuperclassProjection
 
--- The dict parameter that carries given-rooted evidence.  A superclass projection of a
--- given reads its parent's parameter: the super is a field of that dictionary
--- (its evidence route), never selected again.
-givenEvidenceBinder : SolverEvidence -> EvidenceBinderId
-givenEvidenceBinder (GivenEvidence binder) = binder
-givenEvidenceBinder (SuperclassEvidence parent _) = parent
-givenEvidenceBinder _ = panic "non-given assumption evidence"
-
--- The route an assumption answer lowers to, reading its binder's parameter as
--- [paramRoute] renders it: a projection answer projects the parameter's dictionary
--- onto the super.  A scalar answer (a tyvar-keyed rung, which cannot say which
--- predicate it answered) whose binder's own predicate is a SUB-interface of the
--- goal's [goalIface] is projected the same way, along the first superclass path from
--- the binder's interface to the goal's.
+-- The route a given lowers to, reading a binder's parameter as [paramRoute] renders it:
+-- a superinterface is a field of its parent's dictionary, so its route projects the
+-- parent's parameter and never selects the super again.
 export
-assumAnswerRoute : GraphCtx ->
-  AssumAnswer ->
-  Option IfaceRef ->
-  ScopeId ->
-  (String -> Route) ->
-  Route
-assumAnswerRoute gctx (SemanticGiven (SuperclassEvidence parent path)) _ _ paramRoute =
-  RProj (paramRoute (renderEvidenceBinder gctx parent)) path
-assumAnswerRoute gctx (LegacyProjected parent path) _ _ paramRoute =
-  RProj (paramRoute (renderEvidenceBinder gctx parent)) path
-assumAnswerRoute gctx (LegacyScalar binder) (Some goalIface) useScope paramRoute =
-  let base = paramRoute (renderEvidenceBinder gctx binder)
-  match scalarGivenProjection gctx binder goalIface useScope
-    Some path => RProj base path
-    None => base
-assumAnswerRoute gctx answer _ _ paramRoute =
-  paramRoute (renderEvidenceBinder gctx (assumAnswerBinder answer))
-
--- The direct-super path from the predicate [binder] declares to [goalIface], when the
--- two differ.  Matched by spelling: a goal from a bare-named producer carries no
--- origin, and within one interface's superclass closure a spelling names one node.
-scalarGivenProjection : GraphCtx ->
-  EvidenceBinderId ->
-  IfaceRef ->
-  ScopeId ->
-  Option (List Int)
-scalarGivenProjection gctx binder goalIface useScope = do
-  declared <- directGivenIfaceOf binder (givensForScope gctx useScope)
-  if declared.irName == goalIface.irName then
-    None
-  else
-    map
-      (n => drop 1 n.superPath)
-      (find
-        (n => n.superIface.irName == goalIface.irName)
-        (superClosure
-          (superLookup gctx)
-          (_ _ _ => Some ())
-          (ir _ => regKeyRender (regKeyOfTab (oblIfaceKey ir)))
-          [(declared, ())]))
-
--- Whether the tyvar-keyed binder [binder] can answer a goal of [goalIface]: its own
--- predicate is the goal's interface or has it as a superclass.  A binder with no
--- recorded direct given, or a goal with no interface, is not constrained here.  The
--- interfaces compare by declaration identity; a goal still carrying no origin (the
--- #1318 residual, #3534) can only be compared by spelling.
-export
-scalarGivenAnswers : GraphCtx -> EvidenceBinderId -> IfaceRef -> ScopeId -> Bool
-scalarGivenAnswers gctx binder goalIface useScope =
-  goalIface.irName == ""
-    || (match directGivenIfaceOf binder (givensForScope gctx useScope)
-      None => True
-      Some declared =>
-        sameIfaceOrUnresolved declared goalIface
-          || isSome (scalarGivenProjection gctx binder goalIface useScope))
-
-sameIfaceOrUnresolved : IfaceRef -> IfaceRef -> Bool
-sameIfaceOrUnresolved a b = match (a.irOrigin, b.irOrigin)
-  (OriginUnresolved, _) => a.irName == b.irName
-  (_, OriginUnresolved) => a.irName == b.irName
-  _ => sameIfaceDecl a b
-
-directGivenIfaceOf : EvidenceBinderId -> List GivenEntry -> Option IfaceRef
-directGivenIfaceOf _ [] = None
-directGivenIfaceOf binder (g :: rest)
-  | g.geBinder == binder && g.geProvenance == DirectGiven =
-    Some g.geSlot.psIface
-  | otherwise = directGivenIfaceOf binder rest
+givenEntryRoute : GraphCtx -> GivenEntry -> (String -> Route) -> Route
+givenEntryRoute gctx g paramRoute = match g.geProvenance
+  DirectGiven => paramRoute (renderEvidenceBinder gctx g.geBinder)
+  ProjectedGiven parent path =>
+    RProj (paramRoute (renderEvidenceBinder gctx parent)) path
 
 export
 projectedGivenOf : GraphCtx -> EvidenceBinderId -> List Int -> Option GivenEntry
 projectedGivenOf gctx parent path =
   find
     (g => g.geProvenance == ProjectedGiven parent path)
-    (givensForScope gctx (Scopes.binderScope parent))
+    (givensOfScope gctx (Scopes.scopeOrdinal (Scopes.binderScope parent)))
 
 export
-noteAssumption : GraphCtx -> ScopeId -> AssumAnswer -> Unit
-noteAssumption gctx scope answer = match gctx.trace
+noteAssumption : GraphCtx -> ScopeId -> GivenEntry -> Unit
+noteAssumption gctx scope g = match gctx.trace
   Some sink =>
     if sink.tsAssumptionEnabled then
       sink.tsAssumptionEntries :=
         AssumptionTraceEntry {
             atGoalScope = scope,
-            atBinder = assumAnswerBinder answer,
-            atKind = assumAnswerKind answer,
+            atBinder = match g.geProvenance
+              DirectGiven => g.geBinder
+              ProjectedGiven parent _ => parent,
+            atKind = givenTraceKind g,
           }
           :: sink.tsAssumptionEntries.value
   None => ()
 
--- #2547 unit 3: the givens of [sid]'s module.  The module id is the scope frame's,
--- minted with the frame, so a replayed or restored scope keeps its key with it.
-export
-givensForScope : GraphCtx -> ScopeId -> List GivenEntry
-givensForScope gctx sid =
-  optionOr
-    []
-    (omLookup
-      (Scopes.scopeFrame (currentScopeStore gctx ()) sid).sfModuleId
-      gctx.graphRun.gGiven.value)
+-- The givens declared in the scope of ordinal [i], newest first.
+givensOfScope : GraphCtx -> Int -> List GivenEntry
+givensOfScope gctx i = optionOr [] (Map.get i gctx.graphRun.gGiven.value)
 
--- The ONE given write.  Newest first, as both retired tables were, so every reader's
--- first-match order is the write order it had before.
+-- The givens a goal posed in [scope] can read: those of [scope] and of each scope around
+-- it, innermost first.  A sibling's givens are on no chain but its own.
+export
+givensOnChain : GraphCtx -> ScopeId -> List GivenEntry
+givensOnChain gctx scope =
+  flatMap
+    (givensOfScope gctx)
+    (Scopes.visibleChain (currentScopeStore gctx ()) scope)
+
+-- The predicates given on [scope]'s chain by the scopes inside [outer].
+export
+slotsGivenWithin : GraphCtx -> ScopeId -> ScopeId -> List PredicateSlot
+slotsGivenWithin gctx outer scope =
+  let inner =
+    takeWhile
+      (/= Scopes.scopeOrdinal outer)
+      (Scopes.visibleChain (currentScopeStore gctx ()) scope)
+  flatMap (i => map (g => g.geSlot) (givensOfScope gctx i)) inner
+
+-- The one write to the given store.
 export
 pushGiven : GraphCtx ->
-  GivenMatch ->
   GivenProvenance ->
   PredicateSlot ->
   EvidenceBinderId ->
   Unit
-pushGiven gctx gm provenance slot binder =
-  let mid =
-    (Scopes.scopeFrame
-      (currentScopeStore gctx ())
-      (Scopes.binderScope binder)).sfModuleId
+pushGiven gctx provenance slot binder =
+  let i = Scopes.scopeOrdinal (Scopes.binderScope binder)
   let entry = GivenEntry {
     geSlot = slot,
     geBinder = binder,
-    geMatch = gm,
     geProvenance = provenance,
   }
   gctx.graphRun.gGiven :=
-    omInsert
-      mid
-      (entry :: optionOr [] (omLookup mid gctx.graphRun.gGiven.value))
-      gctx.graphRun.gGiven.value
-
-export
-givenInScope : GivenScope -> GivenEntry -> Bool
-givenInScope GSPredicateOnly g = match g.geMatch
-  GMPredicate => True
-  GMIdWitnessed => False
-givenInScope GSImplRequires g = match g.geMatch
-  GMIdWitnessed => True
-  GMPredicate => False
+    Map.insert i (entry :: givensOfScope gctx i) gctx.graphRun.gGiven.value
 
 export
 givenRoute : GraphCtx -> Bool -> EvidenceBinderId -> Route
@@ -269,255 +167,22 @@ givenRoute gctx isReturnPosition binder =
   else
     RDict (renderEvidenceBinder gctx binder)
 
--- if [m] normalizes to a registered constraint variable, the dict parameter name
--- a method at that type reads.  A return-position method at a HIGHER-KINDED
--- constraint var (`pure : a -> m a`, so the result mono is `m Unit` = TApp (TVar
--- m) Unit) carries the dict var in the application HEAD, not at top level — recurse
--- through TApp to find it.  (A concrete head, e.g. `Option Unit` after unification,
--- is a TCon and falls through to None → RKey, unchanged.)
---
--- The lookup is lexical.  `registerImplRequires` registers every method of an impl
--- under the same impl tyvar id (`impl Ord (List a)` registers `a` once per
--- compare/lt/gt/min/max/…).  Each entry carries the exact body scope that owns its
--- slot.  The occurrence's captured scope may read that owner or an ancestor and
--- rejects every sibling; generated dictionary spellings play no part in selection,
--- and neither does the enclosing declaration's name: a site in a test or prop body,
--- which has none, still sees the givens of a local binding it sits in.
+-- Whether [slot] states the predicate [iface args]: the same interface declaration at the
+-- same argument vector, position by position.  A slot that records no vector states no
+-- predicate, and a prefix, a shared variable or the interface alone is not one.
 export
-activeDictVarOf : GraphCtx -> Mono -> ScopeId -> Option EvidenceBinderId
-activeDictVarOf gctx m0 useScope = go m0
-  where
-    go m = match peelQual m
-      TVar cell =>
-        firstDictForEncl
-          gctx
-          (tyvarId cell)
-          useScope
-          gctx.graphRun.activeDictVars.value
-      TApp a _ => go a
-      _ => None
-
--- The lexical active-dict lookup restricted to binders [answers] accepts: the
--- registry keeps every binder registered for the variable, most recent first.
-export
-activeDictVarAnswering : GraphCtx ->
-  Mono ->
-  ScopeId ->
-  (EvidenceBinderId -> Bool) ->
-  Option EvidenceBinderId
-activeDictVarAnswering gctx m0 useScope answers = go m0
-  where
-    go m = match peelQual m
-      TVar cell =>
-        find
-          (b => answers b)
-          (visibleDictsFor
-            gctx
-            (tyvarId cell)
-            useScope
-            gctx.graphRun.activeDictVars.value)
-      TApp a _ => go a
-      _ => None
-
-visibleDictsFor : GraphCtx ->
-  Int ->
-  ScopeId ->
-  List (Int, EvidenceBinderId) ->
-  List EvidenceBinderId
-visibleDictsFor gctx id useScope xs0 = go xs0
-  where
-    go [] = []
-    go ((eid, binder) :: rest)
-      | eid == id
-        && Scopes.givenVisibleFrom
-          (currentScopeStore gctx ())
-          useScope
-          (Scopes.binderScope binder) = binder :: go rest
-      | otherwise = go rest
-
-firstDictForEncl : GraphCtx ->
-  Int ->
-  ScopeId ->
-  List (Int, EvidenceBinderId) ->
-  Option EvidenceBinderId
-firstDictForEncl gctx id useScope xs0 = go xs0
-  where
-    go [] = None
-    go ((eid, binder) :: rest)
-      | eid == id
-        && Scopes.givenVisibleFrom
-          (currentScopeStore gctx ())
-          useScope
-          (Scopes.binderScope binder) = Some binder
-      | otherwise = go rest
-
--- activeDictVarOf, but for a constraint var that is the ENCLOSING fn's OWN constraint
--- var, return [encl]'s in-scope dict param (the slot it sits at) rather than the
--- GLOBAL activeDictVars entry.  In a mutually-recursive group the constraint vars of
--- the siblings unify to one id; activeDictVars (global, uncleared) maps that id to
--- whichever sibling registered it LAST — so an arg-stamp inside evenCat would
--- forward `$dict_oddCat_0` (out of scope in evenCat's body).  Preferring encl's own
--- slot keeps the forwarded dict the one actually bound in the body.  A miss is None;
--- evidence owned by a different impl is not in scope here.
--- #1177: [goal] is the PREDICATE the use site has to discharge (its interface, and
--- the instantiated argument vector when the occurrence let one be recovered), NOT
--- just the constraint var — see `enclDictVarOf`.  `None` selects the legacy scalar
--- lookup, still bounded by the same lexical owner.
-export
-activeDictVarOfEncl : ModuleCtx ->
-  Option PredicateRequest ->
-  Mono ->
-  String ->
-  ScopeId ->
-  Option AssumAnswer
-activeDictVarOfEncl mctx None m _encl useScope =
-  map LegacyScalar (activeDictVarOf mctx.mcGraph m useScope)
-activeDictVarOfEncl mctx (Some request) m encl useScope =
-  -- A complete predicate request is terminal: a miss must not be overwritten by
-  -- the scalar tyvar-id registry, whose key cannot distinguish declarations or
-  -- complete argument vectors.  The None arm above is the legacy scalar control.
-  orElseOpt
-    (map LegacyScalar (enclDictVarOf mctx (Some request) m encl useScope))
-    (implReqDictVarOf mctx.mcGraph (Some request) m useScope)
-
--- #1154 residual: an impl-`requires` site is resolved by its predicate, not by its
--- CONSTRAINT VAR'S ID — the same rule #1177 established for the SIGNATURE `=>` channel,
--- on the channel #1177 did not reach.  `registerReqSlots` opens one dict slot per
--- `requires` ENTRY but keys `activeDictVars` on the tyvar ids INSIDE the entry, so
--- `impl Sh (Box a) requires Ix a Char, Dbg2 a` registers `a`'s id TWICE — once per slot.
--- `firstDictForEncl` then scans a cons-list whose head is the LAST registration, so
--- EVERY method use in the body read the LAST slot: `ix x 'z'` read the `Dbg2` dict, its
--- route degraded, and first-declared-`impl Ix` won.  MEASURED on the typed Core IR dump
--- at this slice's base — `sh`'s body lowered to `CMethod "ix" (RDict "$dict_sh_1")` and
--- `CMethod "dbg2" (RDict "$dict_sh_1")`, with `$dict_sh_0` bound and never read — which
--- is why moving the `Ix` entry to the END of the `requires` list (a meaning-preserving
--- edit) moved the answer from 116 to the correct 227.
---
--- This is not the `argReqRoute`/`EKNestedTop` GOAL-vector seam, and that seam is not
--- BROKEN.  The routes handed to the call site are already correct at every position
--- (`(RKey "Ix|Int Char|") (RKey "Int")`, in `requires` order); the loss is entirely on
--- the CONSUMPTION side, in which slot the impl BODY reads.  A fix aimed at the routing
--- ladder would have moved nothing.
---
--- A complete request uses one exact pass.  A miss is terminal at
--- `activeDictVarOfEncl`; only an explicit no-predicate route may consult scalar state.
-export
-implReqDictVarOf : GraphCtx ->
-  Option PredicateRequest ->
-  Mono ->
-  ScopeId ->
-  Option AssumAnswer
-implReqDictVarOf _gctx None _ _ = None
-implReqDictVarOf gctx (Some request) m useScope =
-  requestGivenOf gctx GSImplRequires request m useScope
-
--- #1177: A use site is resolved by its predicate, not by its constraint var'S ID.
--- A function's slots are one per predicate, each carrying its variables' ids, so a
--- context naming two interfaces over ONE type variable — `useIx : (Dbg a, Ix a Char) => a -> Int` —
--- registers TWO slots carrying the SAME id.  A lookup by `elemIndex (tyvarId cell) ids`
--- would take its FIRST match, slot 0 whichever predicate the site belongs to, so EVERY
--- method use in the body would read slot 0: `ix` would read the `Dbg` dict, its route
--- would degrade to the bare head tag, and first-declared-`impl` would win.  Swapping the
--- two predicates — a meaning-preserving edit — would then move the answer from 116 to the
--- correct 227, on both engines, at exit 0, with `check --json` clean.
---
--- `funPredicateSlotsRef` carries the authoritative slots in order, so this lookup
--- never has to reconstruct a predicate from parallel scalar tables.
-export
-enclDictVarOf : ModuleCtx ->
-  Option PredicateRequest ->
-  Mono ->
-  String ->
-  ScopeId ->
-  Option EvidenceBinderId
-enclDictVarOf mctx goal m0 encl useScope = go m0
-  where
-    go m
-      | encl == "" = None
-      | otherwise = match peelQual m
-        TVar cell =>
-          map
-            (Scopes.binderAt
-              (Scopes.declarationScope
-                (currentScopeStore mctx.mcGraph ())
-                useScope))
-            (enclSlotIndex mctx goal (tyvarId cell) encl)
-        TApp a _ => go a
-        _ => None
-
--- the slot index [target]'s dict param sits at in [encl]'s own constraint slots:
--- by PREDICATE when the goal supplies one and a slot answers it, else the historical
--- first-tyvar-id match.
-enclSlotIndex : ModuleCtx ->
-  Option PredicateRequest ->
-  Int ->
-  String ->
-  Option Int
-enclSlotIndex mctx None target encl = elemIndex target (enclSlotIds mctx encl)
-enclSlotIndex mctx (Some request) target encl =
-  indexOfPred target request (enclPreds mctx encl)
-
-enclSlotIds : ModuleCtx -> String -> List Int
-enclSlotIds mctx encl =
-  predicateSlotIdsAt encl mctx.mcCells.funPredicateSlotsIdxRef.value
-
--- [encl]'s own constraint slots as PREDICATES, in slot order: each slot's interface
--- and the argument vector its signature recorded, paired with every bound tyvar id.
-enclPreds : ModuleCtx -> String -> List PredicateSlot
-enclPreds mctx encl =
-  optionOr
-    []
-    (lookupPredicateSlots encl mctx.mcCells.funPredicateSlotsIdxRef.value)
-
--- Stable one-pass predicate lookup.  Known/Known vector disagreement cannot downgrade
--- to interface-only or scalar matching.
-indexOfPred : Int -> PredicateRequest -> List PredicateSlot -> Option Int
-indexOfPred target request preds = indexOfPredGo 0 target request preds
-
-indexOfPredGo : Int ->
-  Int ->
-  PredicateRequest ->
-  List PredicateSlot ->
-  Option Int
--- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
--- lint-disable-next-line rule-threaded-invariant
-indexOfPredGo _ _ _ [] = None
-indexOfPredGo i target request (sp :: rest)
-  | containsI target sp.psBoundIds && predicateRequestMatchesSlot request sp =
-    Some i
-  | otherwise = indexOfPredGo (i + 1) target request rest
-
--- The single request/slot routing relation.  Declaration identity is complete and
--- fail-closed.  Known vectors compare recursively at every position; interface-only
--- compatibility is available only when at least one side explicitly says Unknown.
-export
-predicateRequestMatchesSlot : PredicateRequest -> PredicateSlot -> Bool
-predicateRequestMatchesSlot request slot =
-  request.prIface.irName /= ""
-    && slot.psIface.irName /= ""
-    && sameIfaceDecl request.prIface slot.psIface
-    && predicateRequestArgsMatch request.prArgs slot.psArgs
-
-predicateRequestArgsMatch : PredicateSlotArgs -> PredicateSlotArgs -> Bool
-predicateRequestArgsMatch (PSArgsKnown requestArgs) (PSArgsKnown slotArgs) =
-  monoVecSameGiven requestArgs slotArgs
-predicateRequestArgsMatch _ _ = True
+slotStates : IfaceRef -> List Mono -> PredicateSlot -> Bool
+slotStates iface args slot = match slot.psArgs
+  PSArgsKnown slotArgs =>
+    iface.irName /= ""
+      && sameIfaceDecl slot.psIface iface
+      && monoVecSameGiven slotArgs args
+  PSArgsUnknown => False
 
 export
 predicateSlotKnownArgs : PredicateSlotArgs -> List Mono
 predicateSlotKnownArgs PSArgsUnknown = []
 predicateSlotKnownArgs (PSArgsKnown args) = args
-
--- the dict-param slot at which [m]'s tyvar sits among the enclosing fn's
--- constraint ids (its position in `funPredicateSlotsRef`'s slots for [encl] = the kept slot)
-export
-enclSlot : ModuleCtx -> String -> Mono -> Option Int
-enclSlot mctx encl m = match normalize m
-  TVar cell =>
-    elemIndex
-      (tyvarId cell)
-      (predicateSlotIdsAt encl mctx.mcCells.funPredicateSlotsIdxRef.value)
-  _ => None
 
 export
 methodLevelPredicateSlots : ModuleCtx ->
@@ -541,27 +206,36 @@ methodLevelPredicateSlot : ModuleCtx ->
   List PredicateSlot
 methodLevelPredicateSlot mctx typarams sigVars tvMap c
   | not (constraintIsMethodLevel typarams c) = []
-  | otherwise =
-    let args = map (fromAstTypeE mctx sigVars tvMap) c.constraintArgs
-    [
-      PredicateSlot {
-        psIface = IfaceRef {
-          irName = constraintIface c,
-          irOrigin = c.constraintOrigin,
-        },
-        psArgs = PSArgsKnown args,
-        psBoundIds = dedupI (flatMap monoTyvarIds args),
-      },
-    ]
+  | otherwise = [
+    knownPredicateSlot
+      IfaceRef { irName = constraintIface c, irOrigin = c.constraintOrigin }
+      (map (fromAstTypeE mctx sigVars tvMap) c.constraintArgs),
+  ]
 
--- Whether a predicate-keyed given on [scope]'s chain answers the goal
--- [iface args], and with what: the vector the given's dictionary was built at,
--- empty for a given that records none.  The match reads through a qualifier
--- and an authority index (`monoSameGiven`), so the vector can differ from the goal's in
--- those, and in nothing else.  Of several givens the one that holds at the goal's own
--- authorities answers (`evidenceHolds`), so a context that writes a predicate at two
--- authorities answers each goal whatever order it writes them in; with none that holds,
--- the first one found is the one the goal is held to.
+-- The given that answers the goal [iface args] posed in [scope] (DICT-SEMANTICS §3, the
+-- assumption and superinterface rules): one in scope that states the whole predicate,
+-- its interface and every argument.  This is the only lookup of a given for a goal.
+-- None means that no given answers; a given that shares a variable, an interface or a
+-- leading argument with the goal is a different predicate.
+--
+-- The match reads through a qualifier and an authority index (`monoSameGiven`), so the
+-- vector can differ from the goal's in those, and in nothing else.  Of several givens the
+-- one that holds at the goal's own authorities answers (`evidenceHolds`), so a context
+-- that writes a predicate at two authorities answers each goal whatever order it writes
+-- them in; with none that holds, the first one found is the one the goal is held to.
+export
+givenFor : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Option GivenEntry
+givenFor gctx iface args scope =
+  let stating =
+    filterList (g => slotStates iface args g.geSlot) (givensOnChain gctx scope)
+  orElseOpt
+    (find (g => evidenceHolds (givenArgs g) args) stating)
+    (head stating)
+
+givenArgs : GivenEntry -> List Mono
+givenArgs g = predicateSlotKnownArgs g.geSlot.psArgs
+
+-- The vector the answering given's dictionary was built at.
 export
 givenVectorAt : GraphCtx ->
   IfaceRef ->
@@ -569,38 +243,7 @@ givenVectorAt : GraphCtx ->
   ScopeId ->
   Option (List Mono)
 givenVectorAt gctx iface args scope =
-  bestGivenVector
-    iface
-    args
-    (Scopes.visibleChain (currentScopeStore gctx ()) scope)
-    (givensForScope gctx scope)
-
-bestGivenVector : IfaceRef ->
-  List Mono ->
-  List Int ->
-  List GivenEntry ->
-  Option (List Mono)
-bestGivenVector iface args chain givens =
-  let request = PredicateRequest { prIface = iface, prArgs = PSArgsKnown args }
-  go request None givens
-  where
-    go _ nearest [] = nearest
-    go request nearest (g :: rest) = match givenEntryVector request chain g
-      None => go request nearest rest
-      Some vector if evidenceHolds vector args => Some vector
-      found => go request (orElseOpt nearest found) rest
-
-givenEntryVector : PredicateRequest ->
-  List Int ->
-  GivenEntry ->
-  Option (List Mono)
-givenEntryVector request chain g =
-  if givenInScope GSPredicateOnly g
-    && Scopes.visibleOnChain chain (Scopes.binderScope g.geBinder)
-    && predicateRequestMatchesSlot request g.geSlot then
-    Some (predicateSlotKnownArgs g.geSlot.psArgs)
-  else
-    None
+  map givenArgs (givenFor gctx iface args scope)
 
 -- The context a binder's declaration writes, noted when its body is about to be
 -- inferred.  The givens proper are registered once the body is, when the binder's
@@ -632,57 +275,18 @@ contextVectorsAt mctx iface args scope =
   let slots = flatMap (i => optionOr [] (Map.get i stated)) chain
   let withSupers =
     flatMap (s => s :: map fst (predicateSlotKnownSupers mctx.mcGraph s)) slots
-  let request = PredicateRequest { prIface = iface, prArgs = PSArgsKnown args }
-  let stateds =
-    filterMap
-      (s =>
-        if predicateRequestMatchesSlot request s then
-          Some (predicateSlotKnownArgs s.psArgs)
-        else
-          None)
-      withSupers
-  let registered =
-    filterMap
-      (givenEntryVector request chain)
-      (givensForScope mctx.mcGraph scope)
-  dedupBy (map oblArgKey >> stringConcat) (stateds ++ registered)
+  let vectorsOf slots =
+    map
+      (s => predicateSlotKnownArgs s.psArgs)
+      (filter (slotStates iface args) slots)
+  dedupBy
+    (map oblArgKey >> stringConcat)
+    (vectorsOf withSupers
+      ++ vectorsOf (map (g => g.geSlot) (givensOnChain mctx.mcGraph scope)))
 
 export
 goalGivenAt : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
-goalGivenAt gctx iface args scope = isSome (givenVectorAt gctx iface args scope)
-
--- register, per slot, the default body's constraint var id → `$dict_<method>_<slot>`
--- in activeDictVars, so an in-body method ref unified to that var routes RDict.
--- Run AFTER body inference so the id is the SURVIVING (normalized) union-find root —
--- the same id the in-body site normalizes to (mirrors registerImplRequires).
-export
-registerMethodDictSlots : GraphCtx ->
-  ScopeId ->
-  Int ->
-  List Int ->
-  List (Int, Mono) ->
-  Unit
-registerMethodDictSlots gctx scope slot0 xs0 subst = go slot0 xs0
-  where
-    go _ [] = ()
-    go slot (id :: rest) =
-      registerOneMethodDict gctx scope slot id subst
-      go (slot + 1) rest
-
-registerOneMethodDict : GraphCtx ->
-  ScopeId ->
-  Int ->
-  Int ->
-  List (Int, Mono) ->
-  Unit
-registerOneMethodDict gctx scope slot id subst = match lookupAssocI id subst
-  None => ()
-  Some m => match normalize m
-    TVar cell =>
-      gctx.graphRun.activeDictVars :=
-        (tyvarId cell, Scopes.binderAt scope slot)
-          :: gctx.graphRun.activeDictVars.value
-    _ => ()
+goalGivenAt gctx iface args scope = isSome (givenFor gctx iface args scope)
 
 -- The method's own `=>` context, given in the body's scope with its supers.
 export
@@ -707,388 +311,34 @@ publishMethodPredGivens mctx params mty inst scope =
 export
 givenAnswers : IfaceRef -> List Mono -> PredicateSlot -> Bool
 givenAnswers iface args slot =
-  sameIfaceDecl slot.psIface iface
-    && (match slot.psArgs
-      PSArgsKnown gargs =>
-        monoVecSameGiven gargs args && evidenceHolds gargs args
-      PSArgsUnknown => False)
+  slotStates iface args slot
+    && evidenceHolds (predicateSlotKnownArgs slot.psArgs) args
 
--- Register an impl method's OWN method-level constraints (`Thenable m => …`) into
--- activeDictVars, one slot per constraint, so a return-position method in the impl
--- body whose result type is the constraint var routes RDictFwd $dict_<mname>_<slot>.
--- [tvMap] maps the method type's tyvar names → the monos expected/the body unified
--- against; normalize each to its surviving root before registering.  Slot numbering
--- matches methodConstraintSlotIds (same flatMap order), so it lines up with
--- implDictPassMethods' prepended params and the call-site methodRoutes
--- resolveMethodDicts fills.
-export
-registerImplMethodDicts : GraphCtx ->
-  ScopeId ->
-  List String ->
-  Ty ->
-  List (String, Mono) ->
-  Unit
-registerImplMethodDicts gctx scope ifaceParams mty tvMap =
-  registerImplMethodDictsGo
-    gctx
-    scope
-    0
-    (methodLevelConstraintVarNames ifaceParams mty)
-    tvMap
-
-registerImplMethodDictsGo : GraphCtx ->
-  ScopeId ->
-  Int ->
-  List String ->
-  List (String, Mono) ->
-  Unit
-registerImplMethodDictsGo gctx scope slot0 xs0 tvMap = go slot0 xs0
-  where
-    go _ [] = ()
-    go slot (vname :: rest) =
-      registerImplMethodDictOne gctx scope slot vname tvMap
-      go (slot + 1) rest
-
-registerImplMethodDictOne : GraphCtx ->
-  ScopeId ->
-  Int ->
-  String ->
-  List (String, Mono) ->
-  Unit
-registerImplMethodDictOne gctx scope slot vname tvMap =
-  match lookupAssoc vname tvMap
-    None => ()
-    Some m => match normalize m
-      TVar cell =>
-        gctx.graphRun.activeDictVars :=
-          (tyvarId cell, Scopes.binderAt scope slot)
-            :: gctx.graphRun.activeDictVars.value
-      -- A slot over a structured head (`Show2 (Pair b)` in `impl Desc (Pair b)`) has
-      -- no single var to key by id; publishMethodPredGivens's predicate-keyed given
-      -- for the same slot answers the body's goal instead.
-      _ => ()
-
--- #412: the PREDICATE-keyed half of the given registry.  `activeDictVars` above is keyed
--- by TYVAR ID, which cannot express a STRUCTURED given: `requires S (List a)` registers
--- only `a`'s id (monoTyvarIds descends to the leaves), and the goal `S (List a)` looks up
--- through `activeDictVarOf`, which recurses to the SPINE HEAD (`TCon "List"`) and finds no
--- tyvar — so the given rule was unreachable by construction and `entail` fell through to
--- `entailInst`, statically committing the body to the GENERAL instance and discarding the
--- most-specific dict the construction site had correctly built and passed.  DICT-SEMANTICS
--- §3 (assum before inst) + :155-166 (sub-evidence is never pre-baked at the declaration).
--- Keyed by (iface, WHOLE argument vector) so it is neither iface-blind nor
--- structure-blind, and matched by `monoVecSameGiven` — pointwise `monoSameGiven`,
--- structural, on rigid-tyvar IDENTITY, never unification.
---
--- #1956 / #1937: the key is the vector, not the lead argument.  Matching only
--- `[subject]` and returning `()` for any longer vector would leave a MULTI-PARAMETER
--- declared context (`f : Conv (Wrap a) b => …`) with no consumption-side answer at all:
--- `entailAssum` could never see it, `entail` would fall through to `entailInst`, and the
--- body would be statically committed to whichever impl was most specific at ABSTRACTION
--- time while the caller's correctly-built dict went unread — so `f (Wrap 5) True` and
--- `f (Wrap 'c') 7` would both take the SAME impl, and swapping the two `impl` blocks
--- would change which one, at exit 0 (DICT-SEMANTICS §3 forbids selection by declaration
--- order outright).
--- The answer to "when are two predicate argument vectors the same predicate?" IS
--- Pointwise structural identity over the vector: equal length, and `monoSameGiven` at
--- every position, in order.  `goalMatchesGiven`/`goalSlotStillOpen` follow this shape
--- exactly, and must keep following it — see their own headers.
---
--- §6.1.3's rigid commit is preserved TWICE OVER, and the guard below is the load-bearing
--- one: `requires S a` is a bare-tyvar given, so this writer registers nothing for it, and
--- the body's goal `S (List a)` finds no assumption ⇒ `inst` fires on the rigid goal ⇒ the
--- general instance ⇒ 2, unchanged.  Even had it been registered, `monoSameGiven` compares
--- structurally and would not match subject `a` against goal `List a` — only unification
--- would, and this is deliberately not unification.  Pinned by
--- test/build_diff_fixtures/impl_requires_structured_rigid_control.mdk.
---
--- #2547 unit 3: the guard is a `GivenMatch` decision now, not an absence.  The
--- all-bare vector this arm refuses IS in `gGiven` — `registerReqSlots` pushes it as
--- `GMIdWitnessed` — and what preserves the paragraph above is that every reader keyed on
--- predicate identity alone scans `GSPredicateOnly` and so cannot see it.  Both halves must
--- move together: pushing an all-bare vector as `GMPredicate`, or widening a
--- `GSPredicateOnly` rung, re-opens exactly what this guard closes.  Function carriers have
--- a distinct Known-slot writer (`registerSlotPredGivens`) because their complete
--- multi-parameter identity is required by EKNestedTop.
---
--- #1956 widens that sharp edge to more positions, and does not introduce a new one.
--- A vector like `[Wrap a, b]` is admitted because SOME position is structured, but its
--- SECOND position is a bare tyvar matched by raw id — the same `TVar`/`TVar` arm of
--- `monoSameGiven`, one position over.  The structured position still gates the whole
--- match (all positions must agree, so a stale-id coincidence at a bare position can only
--- matter for a goal that already agrees structurally elsewhere at the same interface),
--- which is why this is a widening of an existing hazard rather than a new one.  Removing
--- it is the same scoped-projection question `activeDictVarOf`'s in-impl gate answers,
--- and belongs with the key-side work (#1904), not here.
-export
-registerPredGiven : GraphCtx ->
-  IfaceRef ->
-  List Mono ->
-  EvidenceBinderId ->
-  Unit
-registerPredGiven _gctx _ [] _ = ()
-registerPredGiven gctx iface args dname
-  | allList isBareTyvarMono args = ()
-  | otherwise =
-    let slot = PredicateSlot {
-      psIface = iface,
-      psArgs = PSArgsKnown args,
-      psBoundIds = dedupI (flatMap monoTyvarIds args),
-    }
-    pushGiven gctx GMPredicate DirectGiven slot dname
-
--- Assumption lookup over predicate-keyed givens.  The occurrence's captured
--- scope selects only its own or an ancestor's binder; generated dictionary names
--- and registration order across sibling bodies are irrelevant, and so is the
--- enclosing declaration's name.
-export
-activeDictPredOf : GraphCtx ->
-  PredicateRequest ->
-  Mono ->
-  ScopeId ->
-  Option AssumAnswer
-activeDictPredOf gctx request targetMono useScope =
-  requestGivenOf gctx GSPredicateOnly request targetMono useScope
-
--- The first given of [scope]'s kind that answers [request].  A request that states its
--- argument vector is answered on that vector alone: [targetMono] is the occurrence's
--- own type, and the interface's parameter can sit anywhere in it (`a` in a result
--- `Option a`), so it says nothing more about the predicate.  A request with no vector
--- names only an interface, and the variable [targetMono] is headed by has to witness
--- which given it means.
-requestGivenOf : GraphCtx ->
-  GivenScope ->
-  PredicateRequest ->
-  Mono ->
-  ScopeId ->
-  Option AssumAnswer
-requestGivenOf gctx scope request targetMono useScope =
-  let givens = givensForScope gctx useScope
-  match request.prArgs
-    PSArgsKnown _ => firstPredForEncl gctx scope request useScope givens
-    PSArgsUnknown => do
-      target <- predicateTargetId targetMono
-      firstPredForEnclAt gctx scope target request useScope givens
-
-predicateTargetId : Mono -> Option Int
-predicateTargetId m = match peelQual m
-  TVar cell => Some (tyvarId cell)
-  TApp a _ => predicateTargetId a
-  _ => None
-
--- Function-carrier predicate evidence is lexical: the occurrence's captured scope
--- reads only its own or an ancestor's givens, so a module's givens accumulating across
--- its functions cannot route evidence from a different body.
-export
-activeFunDictPredOf : GraphCtx ->
-  PredicateRequest ->
-  ScopeId ->
-  Option AssumAnswer
-activeFunDictPredOf gctx request useScope =
-  firstPredForEncl
-    gctx
-    GSPredicateOnly
-    request
-    useScope
-    (givensForScope gctx useScope)
-
-export
-firstPredForEncl : GraphCtx ->
-  GivenScope ->
-  PredicateRequest ->
-  ScopeId ->
-  List GivenEntry ->
-  Option AssumAnswer
-firstPredForEncl gctx scope request useScope givens =
-  firstPredOnChain
-    scope
-    request
-    (Scopes.visibleChain (currentScopeStore gctx ()) useScope)
-    givens
-
-firstPredOnChain : GivenScope ->
-  PredicateRequest ->
-  List Int ->
-  List GivenEntry ->
-  Option AssumAnswer
-firstPredOnChain scope request chain gs0 = go gs0
-  where
-    go [] = None
-    go (g :: rest)
-      | givenInScope scope g
-        && Scopes.visibleOnChain chain (Scopes.binderScope g.geBinder)
-        && predicateRequestMatchesSlot request g.geSlot =
-        Some (givenAnswerForRequest request g)
-      | otherwise = go rest
-
--- Semantic given evidence requires complete matched vectors and resolved declaration
--- identities, whichever rung read the given.  Unknown-vector and
--- unresolved-declaration paths keep their routing but remain legacy.
-givenAnswerExact : GivenEntry -> AssumAnswer
-givenAnswerExact g = match g.geProvenance
-  DirectGiven => SemanticGiven (GivenEvidence g.geBinder)
-  ProjectedGiven parent path => SemanticGiven (SuperclassEvidence parent path)
-
-givenAnswerForRequest : PredicateRequest -> GivenEntry -> AssumAnswer
-givenAnswerForRequest request g = match (request.prArgs, g.geSlot.psArgs)
-  (PSArgsKnown _, PSArgsKnown _) => match (
-    request.prIface.irOrigin,
-    g.geSlot.psIface.irOrigin,
-  )
-    (OriginUnresolved, _) => givenAnswerResidual g
-    (_, OriginUnresolved) => givenAnswerResidual g
-    _ => givenAnswerExact g
-  _ => givenAnswerResidual g
-
-givenAnswerResidual : GivenEntry -> AssumAnswer
-givenAnswerResidual g = match g.geProvenance
-  DirectGiven => LegacyPredicate g.geBinder
-  ProjectedGiven parent path => LegacyProjected parent path
-
--- The scan for a request with no argument vector: [target] is the tyvar id that
--- witnesses which of the interface's givens it means.  See `GivenScope`.
-export
-firstPredForEnclAt : GraphCtx ->
-  GivenScope ->
-  Int ->
-  PredicateRequest ->
-  ScopeId ->
-  List GivenEntry ->
-  Option AssumAnswer
-firstPredForEnclAt gctx scope target request useScope givens =
-  firstPredAtOnChain
-    scope
-    target
-    request
-    (Scopes.visibleChain (currentScopeStore gctx ()) useScope)
-    givens
-
-firstPredAtOnChain : GivenScope ->
-  Int ->
-  PredicateRequest ->
-  List Int ->
-  List GivenEntry ->
-  Option AssumAnswer
-firstPredAtOnChain scope target request chain xs0 = go xs0
-  where
-    go [] = None
-    go (g :: rest)
-      | givenInScope scope g
-        && containsI target g.geSlot.psBoundIds
-        && Scopes.visibleOnChain chain (Scopes.binderScope g.geBinder)
-        && predicateRequestMatchesSlot request g.geSlot =
-        Some (givenAnswerForRequest request g)
-      | otherwise = go rest
-
--- Explicit #1318 EKNestedTop residual: this is the one spelling-keyed lookup retained
--- for a producer that can still supply OriginUnresolved.  Complete method requests do
--- not reach it.
-export
-activeFunDictPredOfResidual : GraphCtx ->
-  String ->
-  List Mono ->
-  ScopeId ->
-  Option AssumAnswer
-activeFunDictPredOfResidual gctx iface args useScope =
-  firstPredForEnclResidual
-    gctx
-    iface
-    args
-    useScope
-    (givensForScope gctx useScope)
-
-export
-firstPredForEnclResidual : GraphCtx ->
-  String ->
-  List Mono ->
-  ScopeId ->
-  List GivenEntry ->
-  Option AssumAnswer
-firstPredForEnclResidual gctx iface args useScope gs0 = go gs0
-  where
-    go [] = None
-    go (g :: rest)
-      | givenInScope GSPredicateOnly g
-        && g.geSlot.psIface.irName == iface
-        && Scopes.givenVisibleFrom
-          (currentScopeStore gctx ())
-          useScope
-          (Scopes.binderScope g.geBinder)
-        && predicateRequestArgsMatch (PSArgsKnown args) g.geSlot.psArgs =
-        Some (givenAnswerResidual g)
-      | otherwise = go rest
-
-export
-registerEachActive : GraphCtx -> List Int -> EvidenceBinderId -> Unit
-registerEachActive gctx xs0 dname = go xs0
-  where
-    go [] = ()
-    go (id :: rest) =
-      gctx.graphRun.activeDictVars :=
-        (id, dname) :: gctx.graphRun.activeDictVars.value
-      go rest
-
--- #1909: the SIGNATURE channel's `registerPredGiven` call — the one `registerReqSlots`
--- has made since #412 and this side never did.  `registerEachActive` above registers a
--- fn's declared `=>` given by TYVAR ID only, which cannot express a STRUCTURED given:
--- `Tag (Wrap a) => …` registers only `a`'s id, and the body's goal `Tag (Wrap a)` looks
--- up through `activeDictVarOf`, which recurses to the spine head (`TCon "Wrap"`) and
--- finds no tyvar — so `entailAssum` was unreachable by construction, `entail` fell to
--- `entailInst`, and the body was statically committed to whichever impl `entailInst`
--- picked against the ABSTRACTION-time goal, discarding the per-instantiation dict the
--- call site (`routesOfMonosTopV` → `pickMostSpecificEntry`) had already built correctly.
--- `registerPredGiven`'s header carries the same paragraph for the `requires` channel.
---
--- No selector is called here, and none may be: `typecheck.mdk`'s assum-rung rule is
--- that no selector call may be reachable from `entailAssum`.  This restores an EARLIER
--- rung's ability to answer; it does not re-select.
---
--- [slot] counts dict params the way member-slot registration's `kept` does, so the nth kept
--- slot gets `dictParamName m n`.  The vector list is legitimately a PREFIX of the slots
--- (`declaredPredicateSlots` stops when its vectors run out — see `setFunConstraintEntry`), so
--- the second clause stops early rather than inventing a subject for a vectorless slot.
+-- The predicates [slots] of one binder, given in its scope with their superinterfaces: the
+-- nth is the binder's dictionary parameter [base] + n.  A slot's supers share its
+-- parameter, since the dictionary it receives carries them (`givenEntryRoute`).  The slots
+-- are written last, so a predicate that is a slot itself is read from its own parameter
+-- rather than projected from another's.
 export
 registerSlotPredGivens : GraphCtx ->
   ScopeId ->
   Int ->
   List PredicateSlot ->
   Unit
-registerSlotPredGivens gctx scope slot0 xs0 = go slot0 xs0
-  where
-    go _ [] = ()
-    go slot (s :: srest) =
-      registerFunPredGiven gctx s (Scopes.binderAt scope slot)
-      go (slot + 1) srest
+registerSlotPredGivens gctx scope base slots =
+  let named = filterList (p => (snd p).psIface.irName /= "") (indexed slots)
+  let binderOf i = Scopes.binderAt scope (base + i)
+  each
+    ((i, slot) =>
+      each
+        ((sup, path) =>
+          pushGiven gctx (ProjectedGiven (binderOf i) path) sup (binderOf i))
+        (predicateSlotKnownSupers gctx slot))
+    named
+  each ((i, slot) => pushGiven gctx DirectGiven slot (binderOf i)) named
 
-export
-registerFunPredGiven : GraphCtx -> PredicateSlot -> EvidenceBinderId -> Unit
-registerFunPredGiven gctx slot binder
-  | slot.psIface.irName == "" = ()
-  | otherwise =
-    pushGiven gctx GMPredicate DirectGiven slot binder
-    registerFunPredGivenSlots gctx (predicateSlotKnownSupers gctx slot) binder
-
--- A signature slot's supers share its dict parameter: the dictionary it receives
--- carries them, and a super is answered by projecting it (`givenEvidenceBinder`).
-export
-registerFunPredGivenSlots : GraphCtx ->
-  List (PredicateSlot, List Int) ->
-  EvidenceBinderId ->
-  Unit
-registerFunPredGivenSlots gctx xs0 binder = go xs0
-  where
-    go [] = ()
-    go ((slot, path) :: rest) =
-      pushGiven gctx GMPredicate (ProjectedGiven binder path) slot binder
-      go rest
-
--- A dictionary supplied for one predicate also supplies every transitive
--- superinterface.  The original predicate is registered separately as direct evidence;
--- all aliases retain the SAME dict parameter, so this does not alter dict arity.
--- Prelude chains (`Thenable` -> `Applicative` -> `Mappable`) are evidence exactly as
--- user ones are.  Unknown vectors stay direct-only:
--- projecting a superclass argument without the sub-predicate's positional vector would
--- invent identity.
+-- The transitive superinterfaces a dictionary for [slot] also supplies, each at its own
+-- arguments with its path from the dictionary.  A slot with no vector has none to project.
 export
 predicateSlotKnownSupers : GraphCtx ->
   PredicateSlot ->
@@ -1097,12 +347,26 @@ predicateSlotKnownSupers gctx slot = match slot.psArgs
   PSArgsUnknown => []
   PSArgsKnown args =>
     map
-      (n => (predicateSlotOfNode n, drop 1 n.superPath))
-      (filter
-        (n => listLen n.superPath > 1)
-        (superClosure (superLookup gctx) predicateSuperStep predicateNodeKey [
-          (slot.psIface, args),
-        ]))
+      (n =>
+        (knownPredicateSlot n.superIface n.superPayload, drop 1 n.superPath))
+      (predicateSupers gctx slot.psIface args)
+
+-- The predicates every dictionary for [iface args] also supplies: its superinterfaces,
+-- transitively, each at the arguments its declaration gives it.  One interface reached at
+-- two argument vectors is two predicates (`interface C a b requires R a, R b`).
+export
+predicateSupers : GraphCtx ->
+  IfaceRef ->
+  List Mono ->
+  List (SuperNode (List Mono))
+predicateSupers gctx iface args = match superLookup gctx iface
+  None | Some (_, []) => []
+  _ =>
+    filter
+      (n => listLen n.superPath > 1)
+      (superClosure (superLookup gctx) predicateSuperStep predicateNodeKey [
+        (iface, args),
+      ])
 
 -- One predicate by interface identity and structural argument vector.
 predicateNodeKey : IfaceRef -> List Mono -> String
@@ -1114,68 +378,11 @@ predicateSuperStep typarams args (Super { superParams = params, ... })
   | listLen args /= listLen typarams = None
   | otherwise = mapAll (p => lookupPos p typarams args) params
 
-predicateSlotOfNode : SuperNode (List Mono) -> PredicateSlot
-predicateSlotOfNode n = PredicateSlot {
-  psIface = n.superIface,
-  psArgs = PSArgsKnown n.superPayload,
-  psBoundIds = dedupI (flatMap monoTyvarIds n.superPayload),
+-- The slot that states the predicate [iface args].
+export
+knownPredicateSlot : IfaceRef -> List Mono -> PredicateSlot
+knownPredicateSlot iface args = PredicateSlot {
+  psIface = iface,
+  psArgs = PSArgsKnown args,
+  psBoundIds = dedupI (flatMap monoTyvarIds args),
 }
-
--- is there an in-scope PREDICATE-keyed given that answers this goal exactly?
--- Deliberately `registerPredGiven`'s own shape — the WHOLE argument vector, structural,
--- matched by `monoVecSameGiven` (pointwise `monoSameGiven` on rigid/cell IDENTITY) rather
--- than by unification — because the question this gate asks is not "is the goal
--- plausible" but "will `entailAssum` be handed a dict for it".
--- This shape and `registerPredGiven`'s must move together, and #1956 is why both moved
--- In one step.  Widening the registry alone would let this gate keep answering False for
--- a multi-parameter goal the registry can now answer (a needless reject); widening this
--- gate alone would re-open exactly the S0-1 hole FIX-1 closed — a goal admitted to defer
--- with no consumption-side answer, i.e. a dropped predicate and a type-confused dict at
--- exit 0.  The invariant is that this gate admits EXACTLY what that registry can answer.
--- #2547 unit 3: `GSPredicateOnly` is what still says so now that both registries share one
--- environment — it selects exactly the `GMPredicate` entries, which are exactly the ones
--- `registerPredGiven` / `registerFunPredGiven` write.
-export
-goalMatchesGiven : GraphCtx -> ScopeId -> IfaceRef -> List Mono -> Bool
-goalMatchesGiven _gctx _ _ [] = False
-goalMatchesGiven gctx scope iface args =
-  anyGivenMatches
-    gctx
-    PredicateRequest { prIface = iface, prArgs = PSArgsKnown args }
-    scope
-    (givensForScope gctx scope)
-
-export
-anyGivenMatches : GraphCtx ->
-  PredicateRequest ->
-  ScopeId ->
-  List GivenEntry ->
-  Bool
-anyGivenMatches gctx request scope givens =
-  anyGivenOnChain
-    request
-    (Scopes.visibleChain (currentScopeStore gctx ()) scope)
-    givens
-
-anyGivenOnChain : PredicateRequest -> List Int -> List GivenEntry -> Bool
-anyGivenOnChain request chain xs0 = go xs0
-  where
-    go [] = False
-    go (g :: rest) =
-      givenInScope GSPredicateOnly g
-          && Scopes.visibleOnChain chain (Scopes.binderScope g.geBinder)
-          && predicateRequestMatchesSlot request g.geSlot
-        || go rest
-
-export
-registerActiveDictVars : GraphCtx ->
-  ScopeId ->
-  Int ->
-  List PredicateSlot ->
-  Unit
-registerActiveDictVars gctx scope x20 xs0 = go x20 xs0
-  where
-    go _ [] = ()
-    go slot (s :: rest) =
-      registerEachActive gctx s.psBoundIds (Scopes.binderAt scope slot)
-      go (slot + 1) rest

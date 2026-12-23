@@ -40,6 +40,7 @@ import test.{
   expectAll,
   expectEqual,
   expectEqualLines,
+  expectTextContainsAll,
   expectTrue,
   fail,
   pass,
@@ -759,3 +760,28 @@ test "environment lists PATH with the value getEnv gives" =
 
 test "environment has no entry with an empty name" =
   expectTrue (all (entry => fst entry /= "") (environment ()))
+
+-- How a child given one variable ends, or why it was not started.
+withVariable : String ->
+  <Clock, Exec "/usr/bin/true"> Result ProcessError RunEnd
+withVariable name =
+  map
+    (result => result.outcome)
+    (run "/usr/bin/true" { runOptions | environment = [(name, "/no/such/x")] })
+
+test "a variable that loads code into the child is refused" =
+  expectAll
+    (map
+      (name => match withVariable name
+        Err (InvalidSpawn why) => expectTextContainsAll ["loads code"] why
+        other => fail "\{name}: \{debug other}")
+      [
+        "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_INSERT_LIBRARIES",
+        "GCONV_PATH"
+      ])
+
+test "a variable that only looks like one is passed on" =
+  expectAll
+    (map
+      (name => expectEqual (Ok (Ended (Exited 0))) (withVariable name))
+      ["LD", "LDFLAGS", "XLD_PRELOAD", "ld_preload", "GCONV_PATHS"])

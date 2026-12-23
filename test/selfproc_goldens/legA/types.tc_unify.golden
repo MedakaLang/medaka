@@ -173,6 +173,8 @@ settleFieldReads : ModuleCtx -> Bool -> Unit
 settleFieldReadsGo : (HeldFieldRead -> Bool) -> List HeldFieldRead -> List HeldFieldRead
 settleFieldReadsWhere : ModuleCtx -> (HeldFieldRead -> Bool) -> Unit
 settleHeldFieldRead : HeldFieldRead -> Unit
+settlePatLitsDeclared : DynCtx -> List Mono -> Unit
+settlePatLitsSince : DynCtx -> Int -> List Mono -> Unit
 settlePending : DynCtx -> Int -> List PendingJoin -> List PendingJoin
 settlePendingJoins : DynCtx -> Int -> Unit
 settleShapedJoins : DynCtx -> List PendingJoin -> Unit

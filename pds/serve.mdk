@@ -96,8 +96,11 @@ import args.{
   value,
 }
 import array as A
-import async.{Async, Task, await, liftIO, run, runMain, sleep, spawn, spawnTask}
+import async.{
+  Async, Task, await, awaitAny, liftIO, run, runMain, spawn, spawnTask
+}
 import async.cancel_token.{CancelToken}
+import async.deadline.{Deadline}
 import bytes as B
 import bytes.{Bytes, fromArray}
 import fs.{isDir, writeFilePrivate}
@@ -1132,7 +1135,7 @@ announce : Int ->
   Serving ->
   Option RelayTarget ->
   Duration ->
-  Task Unit ->
+  Heartbeat ->
   Serve h d e Unit
 announce port lis store dir server serving relay statsInterval beating = defer
   _ <- liftIO (u => ready port)
@@ -1147,7 +1150,7 @@ announce port lis store dir server serving relay statsInterval beating = defer
   -- hold a drained server open are waited for here: a later signal must not
   -- turn its exit status 0 into a death by signal.
   () <- await announcing
-  await beating
+  stopBeating beating
 
 -- SIGTERM is taken over once the listener is bound and before the readiness
 -- line, so whoever has read that line can stop the server with a drain.
@@ -1157,7 +1160,7 @@ bound : Server <Signal | e> ->
   Serving ->
   Option RelayTarget ->
   Duration ->
-  Task Unit ->
+  Heartbeat ->
   Result String (Listener h) ->
   Serve h d <Signal | e> Unit
 bound _ _ _ _ _ _ _ (Err message) =
@@ -1185,23 +1188,43 @@ bound server store dir serving relay statsInterval beating (Ok lis) = defer
           liftIO (u => abort "serve: SIGTERM readiness failed: \{display e}")
         Ok () => deferPure ()
 
-{- | Keep saying, for as long as this process runs, that it is the one holding
-   the data directory. `shell.dirlock` grades a lock by whether this moves, so
-   a process that stops beating is a process the next start is entitled to
-   take the directory from.
+{- | The task that keeps the data directory's lock, and the token that ends it.
+
+   It is not ended by the token that asks the server to stop. A draining server
+   still writes the requests it admitted, for up to 95 seconds, and a lock with
+   no heartbeat for three seconds may be taken by another server, whose writes
+   would then replace the ones this server acknowledged. -}
+data Heartbeat = Heartbeat CancelToken (Task Unit)
+
+startBeating : DataLock d ->
+  Async <Clock, FileRead d, FileWrite d, Stderr | e> Heartbeat
+startBeating lock = defer
+  done <- CancelToken.new ()
+  beating <- spawnTask (lockBeatLoop lock done)
+  deferPure (Heartbeat done beating)
+
+-- For a server that will write nothing more beneath the data directory.
+stopBeating : Heartbeat -> Async <Clock | e> Unit
+stopBeating (Heartbeat done beating) = defer
+  _ <- CancelToken.cancel done
+  await beating
+
+{- | Keep saying, until `done` is cancelled, that this process is the one
+   holding the data directory. `shell.dirlock` grades a lock by whether this
+   moves, so a process that stops beating is a process the next start is
+   entitled to take the directory from.
 
    Spawned in the same shape as `announceToRelay` and `shell.server`'s stats
    loop, and for the same reason: the beat must run concurrently with the
-   accept loop rather than between two requests, so the sleep is `async.sleep`,
-   which parks this one task, and not `time.sleep`, which blocks the thread
-   every other task shares. -}
+   accept loop rather than between two requests, so it parks this one task and
+   not, as `time.sleep` would, the thread every other task shares. -}
 lockBeatLoop : DataLock d ->
   CancelToken ->
   Async <Clock, FileRead d, FileWrite d, Stderr | e> Unit
 -- Bound: the signature's effect row variable does not unify with the row of a where-local go: `check` rejects the go form with "effect rows ... cannot be made equal"; convert when a local function can inherit its parent's row.
 -- lint-disable-next-line rule-threaded-invariant
-lockBeatLoop lock stop = defer
-  if CancelToken.isCancelledNow stop then
+lockBeatLoop lock done = defer
+  if CancelToken.isCancelledNow done then
     deferPure ()
   else defer
     beat <- liftIO (u => holdDataLock lock)
@@ -1209,8 +1232,9 @@ lockBeatLoop lock stop = defer
       LockLost message => liftIO (u => abort "serve: \{message}")
       _ => defer
         () <- liftIO (u => reportBeat beat)
-        () <- sleep lockBeatInterval
-        lockBeatLoop lock stop
+        next <- Deadline.after lockBeatInterval
+        () <- awaitAny [Deadline.wait next, CancelToken.wait done]
+        lockBeatLoop lock done
 
 -- A heartbeat this process cannot write is reported and is not fatal: the
 -- server is up and answering, and ending a run over one missed beat would turn
@@ -1235,7 +1259,7 @@ start (Ok (server, store, dir, port, serving, relay, statsInterval, lock, lines)
   defer
     _ <- liftIO (u => banner ())
     _ <- liftIO (u => startupLines lines)
-    beating <- spawnTask (lockBeatLoop lock (servingStop serving))
+    beating <- startBeating lock
     listener <- liftIO (u => bindAddress port)
     bound server store dir serving relay statsInterval beating listener
 

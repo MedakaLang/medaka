@@ -474,7 +474,7 @@ stdio_async.mdk (delivered; see Stdio and backpressure (#4854))
   types: Stdio, StdioError
          ReadResult = Read Bytes | EndOfStream | ReadTimedOut | ReadCancelled
          WriteResult = Written Int | WriteTimedOut Int | WriteCancelled Int
-  open : Unit -> <Stdin, Stdout> Result StdioError Stdio
+  open : Unit -> <Signal, Stderr, Stdin, Stdout> Result StdioError Stdio
   readUntil : Stdio -> Int -> Deadline <Clock, Stdin | e> -> CancelToken ->
     Async <Clock, Stdin | e> (Result StdioError ReadResult)
   writeUntil : Stdio -> Bytes -> Deadline <Clock, Stdout | e> -> CancelToken ->

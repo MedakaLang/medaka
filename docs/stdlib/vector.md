@@ -223,7 +223,7 @@ swapInPlace i j _
 
 Exchanges the elements at indices `i` and `j`.
 
-Both indices must be in range.
+Panics when either is out of range.
 
 ```medaka
 > let v = fromList [1, 2, 3] in let _ = swapInPlace 0 2 v in toList v
@@ -266,10 +266,12 @@ element. The capacity is kept.
 
 ```
 mapInPlace : (a -> <e> a) -> Vector a -> <e> Unit
-mapInPlace f _
+mapInPlace f v
 ```
 
 Replaces every element with `f` applied to it.
+
+A change that `f` makes to the vector itself is lost.
 
 ```medaka
 > let v = fromList [1, 2, 3] in let _ = mapInPlace (x => x * 10) v in toList v
@@ -280,12 +282,13 @@ Replaces every element with `f` applied to it.
 
 ```
 filterInPlace : (a -> <e> Bool) -> Vector a -> <e> Unit
-filterInPlace p _
+filterInPlace p v
 ```
 
 Removes every element the predicate rejects, keeping the others in order.
 
-The capacity is kept.
+The capacity is kept. A change that the predicate makes to the vector itself
+is lost.
 
 ```medaka
 > let v = fromList [1, 2, 3, 4] in let _ = filterInPlace isEven v in toList v
@@ -360,13 +363,13 @@ Nothing happens when `i` is out of range.
 
 ```
 sortInPlaceBy : (a -> a -> <e> Ordering) -> Vector a -> <e> Unit
-sortInPlaceBy cmp _
+sortInPlaceBy cmp v
 ```
 
 Sorts the elements in place by `cmp`.
 
 The sort is stable: elements that compare equal keep their original
-order.
+order. A change that `cmp` makes to the vector itself is lost.
 
 ```medaka
 > let v = fromList [3, 1, 4, 1, 5] in let _ = sortInPlaceBy compare v in toList v

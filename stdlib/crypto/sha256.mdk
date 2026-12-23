@@ -262,12 +262,16 @@ resumeFrom priorState priorBytes msg =
 -- Folds one already-padded 64-byte block (an HMAC ipad/opad block) starting
 -- from the initial hash state, giving the resume state
 -- `resumeFrom` continues from. Internal machinery for
--- `hmac`'s keyed entry point; not part of the digest API.
+-- `hmac`'s keyed entry point; not part of the digest API. Any other length
+-- panics: the reads below carry no bounds test, and a length is public.
 export
 foldKeyBlock : Bytes -> (U32, U32, U32, U32, U32, U32, U32, U32)
 foldKeyBlock block =
   let bb = lendByteBlockUnsafe block
-  compressBlock (j => byteBlockGetUnsafe j bb) h0Init
+  if byteBlockLength bb /= 64 then
+    panic "foldKeyBlock: the block is not 64 bytes long"
+  else
+    compressBlock (j => byteBlockGetUnsafe j bb) h0Init
 
 -- Every input is a byte by its type, so nothing here scans the message
 -- before hashing it. `hmac` relies on that: its key and message bytes are

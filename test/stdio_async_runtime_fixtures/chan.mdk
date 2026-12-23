@@ -10,13 +10,15 @@ pattern : Int -> Bytes
 pattern n =
   fromArrayAssumeByteDomain (arrayMakeWith n (i => (i * 31 + i / 251) % 256))
 
-note : String -> Async <Clock, Stdin, Stdout, Stderr> Unit
+note : String -> Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
 note line = liftIO (_ => ePutStrLn line)
 
-verdict : String -> Bool -> Async <Clock, Stdin, Stdout, Stderr> Unit
+verdict : String -> Bool -> Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
 verdict name ok = note (name ++ (if ok then "=ok" else "=FAIL"))
 
-echoLoop : Stdio -> CancelToken -> Async <Clock, Stdin, Stdout, Stderr> Unit
+echoLoop : Stdio ->
+  CancelToken ->
+  Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
 echoLoop channel token = deferThen (Deadline.after
   (millis 20000)) (deadline => deferThen (readUntil
   channel
@@ -33,7 +35,7 @@ echoLoop channel token = deferThen (Deadline.after
   Ok EndOfStream => note "echo-eof"
   _ => note "echo-read-failed"))
 
-flood : Stdio -> Async <Clock, Stdin, Stdout, Stderr> Unit
+flood : Stdio -> Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
 flood channel =
   let total = 1048576
   let payload = pattern total
@@ -60,7 +62,7 @@ flood channel =
       _ => note "go-signal-failed")))
     _ => note "no-timeout"))
 
-ticks : Stdio -> Async <Clock, Stdin, Stdout, Stderr> Unit
+ticks : Stdio -> Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
 ticks channel = defer
   token <- CancelToken.new ()
   let ticker i =
@@ -78,7 +80,7 @@ ticks channel = defer
     Ok ReadCancelled => note "read-cancelled"
     _ => note "read-not-cancelled")))
 
-starve : Stdio -> Async <Clock, Stdin, Stdout, Stderr> Unit
+starve : Stdio -> Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
 starve channel =
   let turns = Ref 0
   let finished = Ref False
@@ -97,15 +99,15 @@ starve channel =
     finished := True
     note "ticker-turns=\{seen}")))
 
-sequence : List (Async <Clock, Stdin, Stdout, Stderr> Unit) ->
-  Async <Clock, Stdin, Stdout, Stderr> Unit
+sequence : List (Async <Clock, Signal, Stdin, Stdout, Stderr> Unit) ->
+  Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
 sequence [] = deferPure ()
 sequence (step :: rest) = deferThen step (_ => sequence rest)
 
 check : String ->
   (a -> Bool) ->
-  Async <Clock, Stdin, Stdout, Stderr> a ->
-  Async <Clock, Stdin, Stdout, Stderr> Unit
+  Async <Clock, Signal, Stdin, Stdout, Stderr> a ->
+  Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
 check name ok act = deferThen act (r => verdict name (ok r))
 
 readCancelled : Result StdioError ReadResult -> Bool
@@ -136,7 +138,7 @@ writeClosed : Result (StdioError, Int) WriteResult -> Bool
 writeClosed (Err (StdioClosed, 0)) = True
 writeClosed _ = False
 
-edges : Stdio -> Async <Clock, Stdin, Stdout, Stderr> Unit
+edges : Stdio -> Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
 edges channel = defer
   fired <- CancelToken.new ()
   _ <- CancelToken.cancel fired
@@ -157,7 +159,7 @@ edges channel = defer
     check "limit-4097" readInvalid (readUntil channel 4097 far idle),
   ]))
 
-misuse : Stdio -> Async <Clock, Stdin, Stdout, Stderr> Unit
+misuse : Stdio -> Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
 misuse channel =
   let one = encodeUtf8 "x"
   deferThen (Deadline.after (millis 20000)) (far => sequence [
@@ -177,10 +179,10 @@ misuse channel =
       (writeUntil channel one far CancelToken.never),
   ])
 
-phases : Stdio -> Async <Clock, Stdin, Stdout, Stderr> Unit
+phases : Stdio -> Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
 phases channel = sequence [edges channel, misuse channel]
 
-lease : Unit -> <Clock, Stdin, Stdout, Stderr> Unit
+lease : Unit -> <Clock, Signal, Stdin, Stdout, Stderr> Unit
 lease _ = match open ()
   Err _ => ePutStrLn "open-failed"
   Ok channel =>
@@ -202,7 +204,7 @@ refused _ = False
 
 -- Legacy stdin was read before `open`: the open is refused and legacy input
 -- still works afterwards.
-readFirst : Unit -> <Stdin, Stdout, Stderr> Unit
+readFirst : Unit -> <Signal, Stdin, Stdout, Stderr> Unit
 readFirst _ =
   flag "read-first" (readLineOpt () == Some "LINE1")
   flag "open-refused" (refused (open ()))
@@ -211,7 +213,7 @@ readFirst _ =
 
 -- A legacy read during the lease sees /dev/null; after release the next
 -- legacy read gets the real next line.
-stickyEof : Unit -> <Stdin, Stdout, Stderr> Unit
+stickyEof : Unit -> <Signal, Stdin, Stdout, Stderr> Unit
 stickyEof _ = match open ()
   Err _ => ePutStrLn "open-failed"
   Ok channel =>
@@ -222,19 +224,19 @@ stickyEof _ = match open ()
     flag "after-reads-line" (readLineOpt () == Some "LINE2")
 
 -- Run with stderr merged into stdout, so every line below is on stdout.
-mergedStderr : Unit -> <Stdin, Stdout, Stderr> Unit
+mergedStderr : Unit -> <Signal, Stdin, Stdout, Stderr> Unit
 mergedStderr _ =
   println "open-refused=\{if refused (open ()) then "ok" else "FAIL"}"
   ePutStrLn "stderr-works=ok"
   println "done"
 
 -- Opens the channel and returns from main without releasing.
-exitOpen : Unit -> <Stdin, Stdout, Stderr> Unit
+exitOpen : Unit -> <Signal, Stdin, Stdout, Stderr> Unit
 exitOpen _ = match open ()
   Err _ => ePutStrLn "open-failed"
   Ok _ => ePutStrLn "done"
 
-main : <Clock, Stdin, Stdout, Stderr> Unit
+main : <Clock, Signal, Stdin, Stdout, Stderr> Unit
 main = match args ()
   ["readfirst"] =>
     readFirst ()

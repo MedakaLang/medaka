@@ -1,5 +1,5 @@
 # META
-source_lines=976
+source_lines=974
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_grants: capability grant recording: which grants a binding records (the top, recursive,
@@ -214,8 +214,8 @@ recordGrantOcc mctx name ev (scheme@(Forall _ _ _ _ _ body)) subst =
     FileExternCallee =>
       recordOccWith mctx name ev scheme subst (Some (arrowArity body))
 
--- A method candidate's use: its grants follow its value arguments.  [name] is
--- the method's declared name, which `methodGrantUse` looks its grants up by.
+-- A method candidate's use: its grants lead its value arguments.  [name] is
+-- the method's declared name, which `methodGrantTerms` looks its grants up by.
 export
 recordMethodGrantOcc : ModuleCtx ->
   String ->
@@ -252,9 +252,7 @@ methodGrantOf gctx ifaceWord method =
 
 -- The interface methods a module declares whose type quantifies authorities; any
 -- other method it declares has no row, whatever an earlier check of the module id
--- left.  The grants follow the arrows the written type spells, since that declared
--- arity is what the backends read; a result an alias names a function stays the
--- result.
+-- left.
 export
 recordMethodGrants : GraphCtx -> List MethodSchemeRow -> Unit
 recordMethodGrants gctx rows =

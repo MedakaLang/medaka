@@ -1,0 +1,9 @@
+-- The same in a default body, which every instance that inherits it runs at its own type.
+interface A a where
+  m : a -> Int
+  m 0 = 1
+  m _ = 2
+
+impl A Bool
+
+main = println (m True)

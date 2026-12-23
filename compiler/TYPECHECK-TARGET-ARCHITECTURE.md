@@ -3985,7 +3985,8 @@ whether the leg is dead weight.
   the coherence half alone. Note also which predicate: `sameTyConHead`, never
   `ifaceIdMatches` — coherence is an ACCEPTANCE question, so an absent origin must make
   no claim; the inverse would turn every unstamped-origin conflict into a silent accept.
-- The `ifaceForInferredId` fallback that recovers a slot's interface from `pendingDictApps`
+- (Deleted 2026-12-22, #5788: an inferred slot is now always a recovered predicate, which carries
+  its interface.) The `ifaceForInferredId` fallback that recovers a slot's interface from `pendingDictApps`
   is bare **by construction** — that channel stores route words (§10.3). ⚠️ It is NOT
   established that this fallback is goal-producer-free: TRACED (not instrumented) in
   §10.7's revised census note, its value is written into `funConstraintIfacesRef`, which
@@ -4106,7 +4107,7 @@ goal-with-identity against impl-with-a-DIFFERENT-identity.
 
 **Census check, done rather than assumed — and narrower than an earlier revision claimed.**
 After this change exactly one `ifaceRefBare` call site remains besides its own definition —
-`ifaceForInferredId`'s `pendingDictApps` fallback (§10.3). That site is bare BY
+`ifaceForInferredId`'s `pendingDictApps` fallback (§10.3; deleted 2026-12-22, #5788). That site is bare BY
 CONSTRUCTION (§10.3's route-word discipline), but **it is not established that it is
 goal-producer-free**: TRACED, the value it mints is written by `registerInferredFor`
 into `funConstraintIfacesRef`, which `declaredConstraintSlots`'s `None` arm reads,

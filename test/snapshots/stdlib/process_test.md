@@ -1,5 +1,5 @@
 # META
-source_lines=761
+source_lines=787
 stages=DESUGAR,MARK
 # SOURCE
 import bytes as B
@@ -44,6 +44,7 @@ import test.{
   expectAll,
   expectEqual,
   expectEqualLines,
+  expectTextContainsAll,
   expectTrue,
   fail,
   pass,
@@ -763,6 +764,31 @@ test "environment lists PATH with the value getEnv gives" =
 
 test "environment has no entry with an empty name" =
   expectTrue (all (entry => fst entry /= "") (environment ()))
+
+-- How a child given one variable ends, or why it was not started.
+withVariable : String ->
+  <Clock, Exec "/usr/bin/true"> Result ProcessError RunEnd
+withVariable name =
+  map
+    (result => result.outcome)
+    (run "/usr/bin/true" { runOptions | environment = [(name, "/no/such/x")] })
+
+test "a variable that loads code into the child is refused" =
+  expectAll
+    (map
+      (name => match withVariable name
+        Err (InvalidSpawn why) => expectTextContainsAll ["loads code"] why
+        other => fail "\{name}: \{debug other}")
+      [
+        "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_INSERT_LIBRARIES",
+        "GCONV_PATH"
+      ])
+
+test "a variable that only looks like one is passed on" =
+  expectAll
+    (map
+      (name => expectEqual (Ok (Ended (Exited 0))) (withVariable name))
+      ["LD", "LDFLAGS", "XLD_PRELOAD", "ld_preload", "GCONV_PATHS"])
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
@@ -772,7 +798,7 @@ test "environment has no entry with an empty name" =
 (DUse false (UseGroup ("process") ((mem "OutputStream" true) (mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ProcessSignal" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "LaunchProgress" true) (mem "launchPaths" false) (mem "rawError" false) (mem "ExitStatus" true) (mem "RunEnd" true) (mem "RunOptions" true) (mem "RunResult" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false) (mem "signal" false) (mem "streamFd" false) (mem "exitFd" false) (mem "pid" false) (mem "tryRead" false) (mem "run" false) (mem "runBytes" false) (mem "runStreaming" false) (mem "runAttached" false) (mem "inheritOptions" false) (mem "runOptions" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "repeat" false) (mem "trim" false))))
 (DUse false (UseAlias ("int") "Int"))
-(DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectEqualLines" false) (mem "expectTrue" false) (mem "fail" false) (mem "pass" false))))
+(DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectEqualLines" false) (mem "expectTextContainsAll" false) (mem "expectTrue" false) (mem "fail" false) (mem "pass" false))))
 (DTypeSig false "options" (TyCon "SpawnOptions"))
 (DFunDef false "options" () (ERecordCreate "SpawnOptions" ((fa "arguments" (EListLit (ELit (LString "-c")) (ELit (LString "read line; exit 42")))) (fa "workDir" (ELit (LString "/tmp"))) (fa "environment" (EListLit)) (fa "stdin" (EVar "Piped")) (fa "stdout" (EVar "Null")) (fa "stderr" (EVar "Null")) (fa "group" (EVar "SameGroup")))))
 (DTypeSig false "waitExit" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p"))) None (TyCon "Expectation")))))
@@ -872,6 +898,10 @@ test "environment has no entry with an empty name" =
 (DTest false "inheritOptions keeps the other fields of runOptions" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EFieldAccess (EVar "runOptions") "arguments")) (EFieldAccess (EApp (EVar "inheritOptions") (ELit LUnit)) "arguments")) (EApp (EApp (EVar "expectEqual") (EFieldAccess (EVar "runOptions") "input")) (EFieldAccess (EApp (EVar "inheritOptions") (ELit LUnit)) "input")) (EApp (EApp (EVar "expectEqual") (EFieldAccess (EVar "runOptions") "timeoutMs")) (EFieldAccess (EApp (EVar "inheritOptions") (ELit LUnit)) "timeoutMs")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "environment") (ELit LUnit))) (EFieldAccess (EApp (EVar "inheritOptions") (ELit LUnit)) "environment")))))
 (DTest false "environment lists PATH with the value getEnv gives" (EApp (EApp (EVar "expectEqual") (EApp (EVar "getEnv") (ELit (LString "PATH")))) (EApp (EApp (EVar "envValue") (ELit (LString "PATH"))) (EApp (EVar "environment") (ELit LUnit)))))
 (DTest false "environment has no entry with an empty name" (EApp (EVar "expectTrue") (EApp (EApp (EVar "all") (ELam ((PVar "entry")) (EBinOp "/=" (EApp (EVar "fst") (EVar "entry")) (ELit (LString ""))))) (EApp (EVar "environment") (ELit LUnit)))))
+(DTypeSig false "withVariable" (TyFun (TyCon "String") (TyEffect ("Clock" (atom "Exec" "/usr/bin/true")) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "RunEnd")))))
+(DFunDef false "withVariable" ((PVar "name")) (EApp (EApp (EVar "map") (ELam ((PVar "result")) (EFieldAccess (EVar "result") "outcome"))) (EApp (EApp (EVar "run") (ELit (LString "/usr/bin/true"))) (ERecordUpdate (EVar "runOptions") ((fa "environment" (EListLit (ETuple (EVar "name") (ELit (LString "/no/such/x"))))))))))
+(DTest false "a variable that loads code into the child is refused" (EApp (EVar "expectAll") (EApp (EApp (EVar "map") (ELam ((PVar "name")) (EMatch (EApp (EVar "withVariable") (EVar "name")) (arm (PCon "Err" (PCon "InvalidSpawn" (PVar "why"))) () (EApp (EApp (EVar "expectTextContainsAll") (EListLit (ELit (LString "loads code")))) (EVar "why"))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "other")))) (ELit (LString "")))))))) (EListLit (ELit (LString "LD_PRELOAD")) (ELit (LString "LD_LIBRARY_PATH")) (ELit (LString "LD_AUDIT")) (ELit (LString "DYLD_INSERT_LIBRARIES")) (ELit (LString "GCONV_PATH"))))))
+(DTest false "a variable that only looks like one is passed on" (EApp (EVar "expectAll") (EApp (EApp (EVar "map") (ELam ((PVar "name")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0)))))) (EApp (EVar "withVariable") (EVar "name"))))) (EListLit (ELit (LString "LD")) (ELit (LString "LDFLAGS")) (ELit (LString "XLD_PRELOAD")) (ELit (LString "ld_preload")) (ELit (LString "GCONV_PATHS"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("bytes") "B"))
@@ -881,7 +911,7 @@ test "environment has no entry with an empty name" =
 (DUse false (UseGroup ("process") ((mem "OutputStream" true) (mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ProcessSignal" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "LaunchProgress" true) (mem "launchPaths" false) (mem "rawError" false) (mem "ExitStatus" true) (mem "RunEnd" true) (mem "RunOptions" true) (mem "RunResult" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false) (mem "signal" false) (mem "streamFd" false) (mem "exitFd" false) (mem "pid" false) (mem "tryRead" false) (mem "run" false) (mem "runBytes" false) (mem "runStreaming" false) (mem "runAttached" false) (mem "inheritOptions" false) (mem "runOptions" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "repeat" false) (mem "trim" false))))
 (DUse false (UseAlias ("int") "Int"))
-(DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectEqualLines" false) (mem "expectTrue" false) (mem "fail" false) (mem "pass" false))))
+(DUse false (UseGroup ("test") ((mem "Expectation" true) (mem "expectAll" false) (mem "expectEqual" false) (mem "expectEqualLines" false) (mem "expectTextContainsAll" false) (mem "expectTrue" false) (mem "fail" false) (mem "pass" false))))
 (DTypeSig false "options" (TyCon "SpawnOptions"))
 (DFunDef false "options" () (ERecordCreate "SpawnOptions" ((fa "arguments" (EListLit (ELit (LString "-c")) (ELit (LString "read line; exit 42")))) (fa "workDir" (ELit (LString "/tmp"))) (fa "environment" (EListLit)) (fa "stdin" (EVar "Piped")) (fa "stdout" (EVar "Null")) (fa "stderr" (EVar "Null")) (fa "group" (EVar "SameGroup")))))
 (DTypeSig false "waitExit" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p"))) None (TyCon "Expectation")))))
@@ -981,3 +1011,7 @@ test "environment has no entry with an empty name" =
 (DTest false "inheritOptions keeps the other fields of runOptions" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EFieldAccess (EVar "runOptions") "arguments")) (EFieldAccess (EApp (EVar "inheritOptions") (ELit LUnit)) "arguments")) (EApp (EApp (EVar "expectEqual") (EFieldAccess (EVar "runOptions") "input")) (EFieldAccess (EApp (EVar "inheritOptions") (ELit LUnit)) "input")) (EApp (EApp (EVar "expectEqual") (EFieldAccess (EVar "runOptions") "timeoutMs")) (EFieldAccess (EApp (EVar "inheritOptions") (ELit LUnit)) "timeoutMs")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "environment") (ELit LUnit))) (EFieldAccess (EApp (EVar "inheritOptions") (ELit LUnit)) "environment")))))
 (DTest false "environment lists PATH with the value getEnv gives" (EApp (EApp (EVar "expectEqual") (EApp (EVar "getEnv") (ELit (LString "PATH")))) (EApp (EApp (EVar "envValue") (ELit (LString "PATH"))) (EApp (EVar "environment") (ELit LUnit)))))
 (DTest false "environment has no entry with an empty name" (EApp (EVar "expectTrue") (EApp (EApp (EDictApp "all") (ELam ((PVar "entry")) (EBinOp "/=" (EApp (EVar "fst") (EVar "entry")) (ELit (LString ""))))) (EApp (EVar "environment") (ELit LUnit)))))
+(DTypeSig false "withVariable" (TyFun (TyCon "String") (TyEffect ("Clock" (atom "Exec" "/usr/bin/true")) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "RunEnd")))))
+(DFunDef false "withVariable" ((PVar "name")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "result")) (EFieldAccess (EVar "result") "outcome"))) (EApp (EApp (EVar "run") (ELit (LString "/usr/bin/true"))) (ERecordUpdate (EVar "runOptions") ((fa "environment" (EListLit (ETuple (EVar "name") (ELit (LString "/no/such/x"))))))))))
+(DTest false "a variable that loads code into the child is refused" (EApp (EVar "expectAll") (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (EMatch (EApp (EVar "withVariable") (EVar "name")) (arm (PCon "Err" (PCon "InvalidSpawn" (PVar "why"))) () (EApp (EApp (EVar "expectTextContainsAll") (EListLit (ELit (LString "loads code")))) (EVar "why"))) (arm (PVar "other") () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "other")))) (ELit (LString "")))))))) (EListLit (ELit (LString "LD_PRELOAD")) (ELit (LString "LD_LIBRARY_PATH")) (ELit (LString "LD_AUDIT")) (ELit (LString "DYLD_INSERT_LIBRARIES")) (ELit (LString "GCONV_PATH"))))))
+(DTest false "a variable that only looks like one is passed on" (EApp (EVar "expectAll") (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Ended") (EApp (EVar "Exited") (ELit (LInt 0)))))) (EApp (EVar "withVariable") (EVar "name"))))) (EListLit (ELit (LString "LD")) (ELit (LString "LDFLAGS")) (ELit (LString "XLD_PRELOAD")) (ELit (LString "ld_preload")) (ELit (LString "GCONV_PATHS"))))))

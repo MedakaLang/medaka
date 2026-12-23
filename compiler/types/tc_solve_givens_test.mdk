@@ -1,13 +1,13 @@
 -- Tests of `types.tc_solve_givens`'s own API: the pure projections of predicate slots, the
--- request-against-slot match that routes a goal to a given, the given store (`pushGiven`,
--- `givensForScope`, `goalMatchesGiven`, `projectedGivenOf`) with its scope visibility, the
--- route a binder stamps, and the slot position of an enclosing function's tyvar.
+-- predicate a slot states, the given store (`pushGiven`, `givensOnChain`, `givenFor`,
+-- `projectedGivenOf`) with its scope visibility, the superinterfaces a given carries, and
+-- the route a binder stamps.
 -- One property: adding a given never removes a goal a given already answered.  Each test
 -- mints its own graph record.  The rejections and acceptances a signature's givens
 -- produce through one whole check are in `typecheck_test`.
 
 import types.tc_mono.{tconBuiltin, tconFrom}
-import list.{reverse}
+import list.{reverse, sort}
 import test.{
   expectAll,
   expectEach,
@@ -17,38 +17,34 @@ import test.{
 }
 import frontend.ast.{Route(..), TyConOrigin(..)}
 import types.effect_rows.{pureRow}
-import types.evidence.{EvidenceBinderId(..), ScopeId(..), SolverEvidence(..)}
+import types.evidence.{ScopeId}
 import types.repr.{IfaceRef(..), Mono(..), Tyvar(..), ppMono}
 import types.scopes.{ScopeOwner(..), binderAt, freshScope}
 import types.tc_mono_test.{MTy(..), genClosed}
+import types.tc_module_test.{prepared}
 import types.tc_unify_test.{boundedString}
 import types.tc_solve_givens.{
-  anyGivenMatches,
-  enclSlot,
   givenAnswers,
-  givenInScope,
   givenRoute,
-  givensForScope,
+  givensOnChain,
   givenVectorAt,
   goalGivenAt,
-  goalMatchesGiven,
-  implReqDictVarOf,
-  predicateRequestMatchesSlot,
   predicateSlotIds,
   predicateSlotIdsAt,
+  predicateSupers,
   projectedGivenOf,
   pushGiven,
-  assumAnswerBinder,
-  assumAnswerEvidence,
+  registerSlotPredGivens,
   contextVectorsAt,
+  slotsGivenWithin,
+  slotStates,
   stateContext,
 }
 import types.tc_state.{currentScopeStore, dictParamName, probeGraphCtx}
 import types.tc_test_support.{boolM, fresh, ifaceOf, intM, varM}
 import types.tc_types.{
-  predicateSlotIndexOf, AssumAnswer(..), GivenEntry(..), GivenMatch(..),
-  GivenProvenance(..), GivenScope(..), GraphCtx, ModuleCtx(..),
-  PredicateRequest(..), PredicateSlot(..), PredicateSlotArgs(..)
+  predicateSlotIndexOf, GivenEntry(..), GivenProvenance(..), GraphCtx,
+  ModuleCtx(..), PredicateSlot(..), PredicateSlotArgs(..)
 }
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
@@ -60,9 +56,12 @@ slotOf name args ids = PredicateSlot {
   psBoundIds = ids,
 }
 
-requestOf : String -> List Mono -> PredicateRequest
-requestOf name args =
-  PredicateRequest { prIface = ifaceOf name, prArgs = PSArgsKnown args }
+unknownSlot : String -> PredicateSlot
+unknownSlot name = PredicateSlot {
+  psIface = ifaceOf name,
+  psArgs = PSArgsUnknown,
+  psBoundIds = [],
+}
 
 -- A function's scope, a local scope inside it, and an unrelated sibling function's scope,
 -- all in one module.
@@ -76,10 +75,10 @@ threeScopes gctx =
   let other = freshScope store None 0 "probe" (BindingOwner "h")
   Scopes3 outer inner other
 
--- Records [slot] as a given of [match] in [scope], at dictionary position [ordinal].
-givenIn : GraphCtx -> ScopeId -> Int -> GivenMatch -> PredicateSlot -> Unit
-givenIn gctx scope ordinal gm slot =
-  pushGiven gctx gm DirectGiven slot (binderAt scope ordinal)
+-- Records [slot] as a given in [scope], at dictionary position [ordinal].
+givenIn : GraphCtx -> ScopeId -> Int -> PredicateSlot -> Unit
+givenIn gctx scope ordinal slot =
+  pushGiven gctx DirectGiven slot (binderAt scope ordinal)
 
 -- The dictionary variable name a route reads, and whether it is the forwarding form.
 dictRead : Route -> Option (Bool, String)
@@ -107,86 +106,47 @@ test "predicateSlotIdsAt reads the named function's slots and nothing for an unk
     expectEqual [] (predicateSlotIdsAt "g" idx),
   ]
 
-test "enclSlot is the position of a tyvar among the enclosing function's slot ids" =
-  let m = fresh ()
-  m.mcCells.funPredicateSlotsIdxRef := predicateSlotIndexOf [
-    ("f", [slotOf "A" [varM 3] [3], slotOf "B" [varM 7] [7]]),
-  ]
-  expectAll [
-    expectEqual (Some 1) (enclSlot m "f" (varM 7)),
-    expectEqual None (enclSlot m "f" (varM 8)),
-    expectEqual None (enclSlot m "other" (varM 7)),
-    expectEqual None (enclSlot m "f" intM),
+-- ── the predicate a slot states ───────────────────────────────────────────
+
+test "a slot states exactly its own predicate: interface and whole argument vector" =
+  let states name args slot = slotStates (ifaceOf name) args slot
+  let opt a = TApp (tconFrom (OriginModule "probe") "Opt") a
+  expectEach [
+    ("equal", expectTrue (states "A" [intM] (slotOf "A" [intM] []))),
+    ("other argument", expectFalse (states "A" [intM] (slotOf "A" [boolM] []))),
+    ("other interface", expectFalse (states "A" [intM] (slotOf "B" [intM] []))),
+    (
+      "a longer vector",
+      expectFalse (states "A" [intM] (slotOf "A" [intM, intM] [])),
+    ),
+    (
+      "the same variable, bare",
+      expectTrue (states "A" [varM 5] (slotOf "A" [varM 5] [5])),
+    ),
+    (
+      "a goal on the variable, a given on a type over it",
+      expectFalse (states "A" [varM 5] (slotOf "A" [opt (varM 5)] [5])),
+    ),
+    (
+      "a goal on a type over the variable, a given on the variable",
+      expectFalse (states "A" [opt (varM 5)] (slotOf "A" [varM 5] [5])),
+    ),
+    (
+      "a shared leading argument",
+      expectFalse (states "A" [varM 5, boolM] (slotOf "A" [varM 5, intM] [5])),
+    ),
   ]
 
--- ── matching a request to a slot ──────────────────────────────────────────
-
-test "a request matches a slot of the same interface and the same known arguments" = expectEach
+test "a slot with no recorded vector, or with an unnamed interface, states nothing" = expectAll
   [
-    (
-      "same iface, same args",
-      expectTrue
-        (predicateRequestMatchesSlot
-          (requestOf "A" [intM])
-          (slotOf "A" [intM] [])),
-    ),
-    (
-      "different args",
-      expectFalse
-        (predicateRequestMatchesSlot
-          (requestOf "A" [intM])
-          (slotOf "A" [boolM] [])),
-    ),
-    (
-      "different iface",
-      expectFalse
-        (predicateRequestMatchesSlot
-          (requestOf "A" [intM])
-          (slotOf "B" [intM] [])),
-    ),
-    (
-      "different arity",
-      expectFalse
-        (predicateRequestMatchesSlot
-          (requestOf "A" [intM])
-          (slotOf "A" [intM, intM] [])),
-    ),
+    expectFalse (slotStates (ifaceOf "A") [intM] (unknownSlot "A")),
+    expectFalse (slotStates (ifaceOf "") [intM] (slotOf "" [intM] [])),
+    expectFalse (slotStates (ifaceOf "A") [intM] (slotOf "" [intM] [])),
   ]
 
-test "an unknown argument vector on either side matches on the interface alone" =
-  let unknown = PredicateSlot {
-    psIface = ifaceOf "A",
-    psArgs = PSArgsUnknown,
-    psBoundIds = [],
-  }
-  expectAll [
-    expectTrue (predicateRequestMatchesSlot (requestOf "A" [intM]) unknown),
-    expectTrue
-      (predicateRequestMatchesSlot
-        PredicateRequest { prIface = ifaceOf "A", prArgs = PSArgsUnknown }
-        (slotOf "A" [boolM] [])),
-    expectFalse
-      (predicateRequestMatchesSlot
-        PredicateRequest { prIface = ifaceOf "B", prArgs = PSArgsUnknown }
-        unknown),
-  ]
-
-test "a request or slot whose interface has no name matches nothing" = expectAll
-  [
-    expectFalse
-      (predicateRequestMatchesSlot (requestOf "" [intM]) (slotOf "" [intM] [])),
-    expectFalse
-      (predicateRequestMatchesSlot (requestOf "A" [intM]) (slotOf "" [intM] [])),
-  ]
-
-test "a request does not match a slot of a same-named interface from another module" =
+test "a slot does not state a predicate of a same-named interface from another module" =
   let foreign = IfaceRef { irName = "A", irOrigin = OriginModule "elsewhere" }
-  expectFalse
-    (predicateRequestMatchesSlot (requestOf "A" [intM]) PredicateSlot {
-      psIface = foreign,
-      psArgs = PSArgsKnown [intM],
-      psBoundIds = [],
-    })
+  expectFalse (slotStates foreign [intM] (slotOf "A" [intM] []))
 
 test "givenAnswers needs the same interface and a known, equal argument vector" = expectEach
   [
@@ -205,77 +165,123 @@ test "givenAnswers needs the same interface and a known, equal argument vector" 
     ),
     (
       "unknown slot vector",
-      expectFalse
-        (givenAnswers
-          (ifaceOf "A")
-          [intM]
-          PredicateSlot {
-            psIface = ifaceOf "A",
-            psArgs = PSArgsUnknown,
-            psBoundIds = [],
-          }),
+      expectFalse (givenAnswers (ifaceOf "A") [intM] (unknownSlot "A")),
     ),
   ]
 
+-- ── superinterfaces ───────────────────────────────────────────────────────
+
+-- The superinterfaces of `iface args` in a module that declares [src], rendered.
+supersIn : String -> String -> List Mono -> List (String, List String)
+supersIn src iface args =
+  let (m, _) = prepared [("m", src)]
+  let ir = IfaceRef { irName = iface, irOrigin = OriginModule "m" }
+  map
+    (n => (n.superIface.irName, map ppMono n.superPayload))
+    (predicateSupers m.mcGraph ir args)
+
+twoParts : String
+twoParts =
+  """
+interface Part a where
+  part : a -> Int
+interface Both a b requires Part a, Part b where
+  both : a -> b -> Int
+interface Trio a b c requires Both a b, Both b c where
+  trio : a -> b -> c -> Int
+"""
+
+test "an interface required at two arguments is two superinterfaces, and one at equal arguments" = expectAll
+  [
+    expectEqual
+      [("Part", ["Int"]), ("Part", ["Bool"])]
+      (supersIn twoParts "Both" [intM, boolM]),
+    expectEqual [("Part", ["Int"])] (supersIn twoParts "Both" [intM, intM]),
+  ]
+
+test "a superinterface reached along two paths at one argument is listed once" =
+  expectEqual
+    [
+      ("Both", ["Bool", "Int"]),
+      ("Both", ["Int", "Bool"]),
+      ("Part", ["Bool"]),
+      ("Part", ["Int"]),
+    ]
+    (sort (supersIn twoParts "Trio" [intM, boolM, intM]))
+
 -- ── the given store ───────────────────────────────────────────────────────
 
-test "givensForScope lists the givens of the scope's module newest first" =
+test "givensOnChain lists a scope's givens newest first, before those around it" =
   let gctx = probeGraphCtx ()
-  let (Scopes3 outer _ _) = threeScopes gctx
-  givenIn gctx outer 0 GMPredicate (slotOf "A" [intM] [])
-  givenIn gctx outer 1 GMPredicate (slotOf "B" [intM] [])
-  expectEqual
-    ["B", "A"]
-    (map (g => g.geSlot.psIface.irName) (givensForScope gctx outer))
+  let (Scopes3 outer inner other) = threeScopes gctx
+  givenIn gctx inner 0 (slotOf "C" [intM] [])
+  givenIn gctx outer 0 (slotOf "A" [intM] [])
+  givenIn gctx outer 1 (slotOf "B" [intM] [])
+  let names scope =
+    map (g => g.geSlot.psIface.irName) (givensOnChain gctx scope)
+  expectAll [
+    expectEqual ["B", "A"] (names outer),
+    expectEqual ["C", "B", "A"] (names inner),
+    expectEqual [] (names other),
+  ]
+
+test "slotsGivenWithin leaves out the givens of the scope it is read from and those around it" =
+  let gctx = probeGraphCtx ()
+  let (Scopes3 outer inner _) = threeScopes gctx
+  givenIn gctx inner 0 (slotOf "C" [intM] [])
+  givenIn gctx outer 0 (slotOf "A" [intM] [])
+  let names scope =
+    map (s => s.psIface.irName) (slotsGivenWithin gctx outer scope)
+  expectAll [expectEqual ["C"] (names inner), expectEqual [] (names outer)]
 
 test "a given answers a goal in its own scope and in a scope nested inside it, not in a sibling" =
   let gctx = probeGraphCtx ()
   let (Scopes3 outer inner other) = threeScopes gctx
-  givenIn gctx outer 0 GMPredicate (slotOf "A" [intM] [])
+  givenIn gctx outer 0 (slotOf "A" [intM] [])
   expectEach [
     (
       "own scope",
-      expectTrue (goalMatchesGiven gctx outer (ifaceOf "A") [intM]),
+      expectTrue (goalGivenAt gctx (ifaceOf "A") [intM] outer),
     ),
     (
       "nested scope",
-      expectTrue (goalMatchesGiven gctx inner (ifaceOf "A") [intM]),
+      expectTrue (goalGivenAt gctx (ifaceOf "A") [intM] inner),
     ),
     (
       "sibling scope",
-      expectFalse (goalMatchesGiven gctx other (ifaceOf "A") [intM]),
+      expectFalse (goalGivenAt gctx (ifaceOf "A") [intM] other),
     ),
   ]
 
 test "a given in a nested scope does not answer a goal in the scope around it" =
   let gctx = probeGraphCtx ()
   let (Scopes3 outer inner _) = threeScopes gctx
-  givenIn gctx inner 0 GMPredicate (slotOf "A" [intM] [])
+  givenIn gctx inner 0 (slotOf "A" [intM] [])
   expectAll [
-    expectTrue (goalMatchesGiven gctx inner (ifaceOf "A") [intM]),
-    expectFalse (goalMatchesGiven gctx outer (ifaceOf "A") [intM]),
+    expectTrue (goalGivenAt gctx (ifaceOf "A") [intM] inner),
+    expectFalse (goalGivenAt gctx (ifaceOf "A") [intM] outer),
   ]
 
-test "goalMatchesGiven answers on interface and exact arguments, and never an empty vector" =
+test "goalGivenAt answers on interface and exact arguments, and never an empty vector" =
   let gctx = probeGraphCtx ()
   let (Scopes3 outer _ _) = threeScopes gctx
-  givenIn gctx outer 0 GMPredicate (slotOf "A" [intM] [])
+  givenIn gctx outer 0 (slotOf "A" [intM] [])
   expectEach [
     (
       "other args",
-      expectFalse (goalMatchesGiven gctx outer (ifaceOf "A") [boolM]),
+      expectFalse (goalGivenAt gctx (ifaceOf "A") [boolM] outer),
     ),
     (
       "other iface",
-      expectFalse (goalMatchesGiven gctx outer (ifaceOf "B") [intM]),
+      expectFalse (goalGivenAt gctx (ifaceOf "B") [intM] outer),
     ),
-    ("empty vector", expectFalse (goalMatchesGiven gctx outer (ifaceOf "A") [])),
+    ("empty vector", expectFalse (goalGivenAt gctx (ifaceOf "A") [] outer)),
   ]
 
 test "givenVectorAt hands back the vector the answering given was built at" =
   let gctx = probeGraphCtx ()
   let (Scopes3 outer inner other) = threeScopes gctx
-  givenIn gctx outer 0 GMPredicate (slotOf "A" [intM] [])
+  givenIn gctx outer 0 (slotOf "A" [intM] [])
   expectEach [
     (
       "own scope",
@@ -319,7 +325,7 @@ heldTo : List (List Mono) -> List Mono -> Option (List String)
 heldTo vectors goal =
   let gctx = probeGraphCtx ()
   let (Scopes3 outer _ _) = threeScopes gctx
-  each (v => givenIn gctx outer 0 GMPredicate (slotOf "A" v [])) vectors
+  each (v => givenIn gctx outer 0 (slotOf "A" v [])) vectors
   map (map ppMono) (givenVectorAt gctx (ifaceOf "A") goal outer)
 
 test "of two givens at two authorities the goal's own answers it, whichever came first" =
@@ -350,96 +356,32 @@ test "a stated context is read inside its scope before its givens are registered
     expectFalse (goalGivenAt m.mcGraph (ifaceOf "A") [intM] outer),
   ]
 
-test "a given witnessed only by tyvar id does not answer a goal by predicate alone" =
-  let gctx = probeGraphCtx ()
-  let (Scopes3 outer _ _) = threeScopes gctx
-  givenIn gctx outer 0 GMIdWitnessed (slotOf "A" [varM 5] [5])
-  expectFalse (goalMatchesGiven gctx outer (ifaceOf "A") [varM 5])
-
-test "an impl's requires answers a stated goal wherever its variable sits in the occurrence" =
+test "an impl's requires answers the predicate it states, not one its variable occurs in" =
   let gctx = probeGraphCtx ()
   let (Scopes3 outer inner other) = threeScopes gctx
-  givenIn gctx outer 0 GMIdWitnessed (slotOf "A" [varM 5] [5])
-  givenIn gctx outer 1 GMIdWitnessed (slotOf "A" [varM 6] [6])
-  let slotAt request m scope =
-    map assumAnswerBinder (implReqDictVarOf gctx (Some request) m scope)
+  registerSlotPredGivens gctx outer 0 [
+    slotOf "A" [varM 5] [5],
+    slotOf "A" [varM 6] [6],
+  ]
   let nested id = TApp (tconFrom (OriginModule "probe") "Opt") (varM id)
-  let noVector =
-    PredicateRequest { prIface = ifaceOf "A", prArgs = PSArgsUnknown }
   expectEach [
+    ("the first", expectTrue (goalGivenAt gctx (ifaceOf "A") [varM 5] inner)),
+    ("the second", expectTrue (goalGivenAt gctx (ifaceOf "A") [varM 6] inner)),
     (
-      "result `a`",
-      expectEqual
-        (Some (binderAt outer 0))
-        (slotAt (requestOf "A" [varM 5]) (varM 5) inner),
+      "a type over the variable",
+      expectFalse (goalGivenAt gctx (ifaceOf "A") [nested 5] inner),
     ),
     (
-      "result `Opt a`",
-      expectEqual
-        (Some (binderAt outer 0))
-        (slotAt (requestOf "A" [varM 5]) (nested 5) inner),
-    ),
-    (
-      "result `Opt b`",
-      expectEqual
-        (Some (binderAt outer 1))
-        (slotAt (requestOf "A" [varM 6]) (nested 6) inner),
-    ),
-    (
-      "a variable no slot binds",
-      expectEqual None (slotAt (requestOf "A" [varM 7]) (nested 7) inner),
+      "a variable no slot states",
+      expectFalse (goalGivenAt gctx (ifaceOf "A") [varM 7] inner),
     ),
     (
       "another interface",
-      expectEqual None (slotAt (requestOf "B" [varM 5]) (nested 5) inner),
+      expectFalse (goalGivenAt gctx (ifaceOf "B") [varM 5] inner),
     ),
     (
       "a sibling scope",
-      expectEqual None (slotAt (requestOf "A" [varM 5]) (nested 5) other),
-    ),
-    (
-      "no vector, the variable heads the occurrence",
-      expectEqual (Some (binderAt outer 0)) (slotAt noVector (varM 5) inner),
-    ),
-    (
-      "no vector, the variable is nested",
-      expectEqual None (slotAt noVector (nested 5) inner),
-    ),
-  ]
-
-test "anyGivenMatches reads only the givens it is handed" =
-  let gctx = probeGraphCtx ()
-  let (Scopes3 outer _ _) = threeScopes gctx
-  givenIn gctx outer 0 GMPredicate (slotOf "A" [intM] [])
-  let stored = givensForScope gctx outer
-  expectAll [
-    expectTrue (anyGivenMatches gctx (requestOf "A" [intM]) outer stored),
-    expectFalse (anyGivenMatches gctx (requestOf "A" [intM]) outer []),
-  ]
-
-test "givenInScope separates predicate-keyed givens from id-witnessed ones" =
-  let entry gm = GivenEntry {
-    geSlot = slotOf "A" [intM] [],
-    geBinder = EvidenceBinderId (ScopeId 0) 0,
-    geMatch = gm,
-    geProvenance = DirectGiven,
-  }
-  expectEach [
-    (
-      "predicate-only rung, predicate given",
-      expectTrue (givenInScope GSPredicateOnly (entry GMPredicate)),
-    ),
-    (
-      "predicate-only rung, witnessed given",
-      expectFalse (givenInScope GSPredicateOnly (entry GMIdWitnessed)),
-    ),
-    (
-      "impl-requires rung, witnessed given",
-      expectTrue (givenInScope GSImplRequires (entry GMIdWitnessed)),
-    ),
-    (
-      "impl-requires rung, predicate given",
-      expectFalse (givenInScope GSImplRequires (entry GMPredicate)),
+      expectFalse (goalGivenAt gctx (ifaceOf "A") [varM 5] other),
     ),
   ]
 
@@ -447,10 +389,9 @@ test "projectedGivenOf finds the projection recorded under a binder and path, no
   let gctx = probeGraphCtx ()
   let (Scopes3 outer _ _) = threeScopes gctx
   let parent = binderAt outer 0
-  pushGiven gctx GMPredicate DirectGiven (slotOf "Sub" [intM] []) parent
+  pushGiven gctx DirectGiven (slotOf "Sub" [intM] []) parent
   pushGiven
     gctx
-    GMPredicate
     (ProjectedGiven parent [0])
     (slotOf "Base" [intM] [])
     (binderAt outer 1)
@@ -463,36 +404,7 @@ test "projectedGivenOf finds the projection recorded under a binder and path, no
       (map (g => g.geSlot.psIface.irName) (projectedGivenOf gctx parent [1])),
   ]
 
--- ── what an assumption answer denotes, and the route a binder stamps ──────
-
-test "an assumption answer denotes the evidence it carries, or the binder it routes through" =
-  let binder = EvidenceBinderId (ScopeId 2) 1
-  let evidenceOf answer = match assumAnswerEvidence answer
-    GivenEvidence b => Some (b, [])
-    SuperclassEvidence b path => Some (b, path)
-    _ => None
-  expectEach [
-    (
-      "scalar",
-      expectEqual (Some (binder, [])) (evidenceOf (LegacyScalar binder)),
-    ),
-    (
-      "predicate",
-      expectEqual (Some (binder, [])) (evidenceOf (LegacyPredicate binder)),
-    ),
-    (
-      "projected",
-      expectEqual
-        (Some (binder, [0, 1]))
-        (evidenceOf (LegacyProjected binder [0, 1])),
-    ),
-    (
-      "semantic",
-      expectEqual
-        (Some (binder, []))
-        (evidenceOf (SemanticGiven (GivenEvidence binder))),
-    ),
-  ]
+-- ── the route a binder stamps ─────────────────────────────────────────────
 
 test "givenRoute reads the binder's dictionary parameter, forwarding in return position" =
   let gctx = probeGraphCtx ()
@@ -547,7 +459,7 @@ answers gs (i, t) =
   let gctx = probeGraphCtx ()
   let (Scopes3 outer _ _) = threeScopes gctx
   pushAll gctx outer 0 (reverse gs)
-  goalMatchesGiven gctx outer (ifaceOf (ifaceName i)) [closedMono t]
+  goalGivenAt gctx (ifaceOf (ifaceName i)) [closedMono t] outer
 
 -- Pushes [gs] in order, so the head of the list is the oldest given.
 pushAll : GraphCtx -> ScopeId -> Int -> List (Int, MTy) -> Unit
@@ -555,12 +467,7 @@ pushAll gctx scope ordinal0 xs0 = go ordinal0 xs0
   where
     go _ [] = ()
     go ordinal ((i, t) :: rest) =
-      givenIn
-        gctx
-        scope
-        ordinal
-        GMPredicate
-        (slotOf (ifaceName i) [closedMono t] [])
+      givenIn gctx scope ordinal (slotOf (ifaceName i) [closedMono t] [])
       go (ordinal + 1) rest
 
 ifaceName : Int -> String

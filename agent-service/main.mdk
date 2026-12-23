@@ -18,7 +18,7 @@ import supervisor.{Config(..), Release(..), newSupervisor}
 import test_jobs.{JobSettings(..)}
 import time.duration.{seconds}
 
-main : <Clock, Env, Exec, FileRead, FileWrite, Rand, Stderr, Stdin, Stdout> Unit
+main : <Clock, Env, Exec, FileRead, FileWrite, Rand, Signal, Stderr, Stdin, Stdout> Unit
 main =
   let here = dirname (Env.executablePath ())
   let toolchain = join here "toolchain"

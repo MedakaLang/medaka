@@ -669,6 +669,16 @@ void *mdk_alloc_fields(long long n) { return mdk_alloc(n); }
 
 typedef long long mdk_i64;
 
+/* The functions generated code calls most. A build that links this file as ThinLTO
+ * bitcode with cross-module importing turned off defines MDK_LTO_IMPORT_HOT, and
+ * these are then the only functions inlined into generated code
+ * (test/build_native_medaka.sh, "CROSS-PARTITION IMPORTING"). */
+#ifdef MDK_LTO_IMPORT_HOT
+#define MDK_HOT __attribute__((always_inline))
+#else
+#define MDK_HOT
+#endif
+
 /* Argument vectors are borrowed: PAPs copy their elements, never the vector.
  * Keep this contract explicit so tail callers can prove their stack slots do
  * not escape across the vector-entry call. */
@@ -800,7 +810,7 @@ static mdk_i64 mdk_apply_loop(mdk_i64 cw, mdk_i64 argc, const mdk_i64 *argv,
   }
 }
 
-mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc,
+MDK_HOT mdk_i64 __mdk_apply(mdk_i64 cw, mdk_i64 argc,
                     const mdk_i64 * __attribute__((noescape)) argv) {
   return mdk_apply_loop(cw, argc, argv, NULL);
 }
@@ -1697,7 +1707,7 @@ static long long mdk_str_lossy(const char *bytes, long long byte_len) {
  * the literal-switch emitter can `icmp eq i64 r, 3` to branch.  Two strings are
  * equal iff equal byte_len and byte-identical payload (codepoint count is a cache
  * of byte content, so byte_len + memcmp is sufficient and exact). */
-long long mdk_string_eq(long long a, long long b) {
+MDK_HOT long long mdk_string_eq(long long a, long long b) {
   const char *ca = (const char *)a;
   const char *cb = (const char *)b;
   long long la = ((const long long *)ca)[1];
@@ -2481,7 +2491,7 @@ long long mdk_string_append(long long a, long long b) {
    so the result's count is the sum of each operand's stored count.  One atomic
    allocation and one blit per operand, instead of n-1 allocations and a re-copy
    of the growing prefix. */
-long long mdk_string_append_n(long long n, const long long *argv) {
+MDK_HOT long long mdk_string_append_n(long long n, const long long *argv) {
   long long total = 0;
   long long cps = 0;
   for (long long i = 0; i < n; i++) {
@@ -2507,7 +2517,7 @@ long long mdk_string_append_n(long long n, const long long *argv) {
    Walks xs collecting heads into a stack array, then conses them onto ys
    back-to-front so the result is xs ++ ys.  ys is shared (not copied). */
 long long mdk_cons(long long head, long long tail);  /* defined below (slice 10) */
-long long mdk_list_append(long long xs, long long ys) {
+MDK_HOT long long mdk_list_append(long long xs, long long ys) {
   long long n = 0;
   for (long long w = xs; (w & 1) == 0; w = ((const long long *)w)[2]) n++;
   if (n == 0) return ys;
@@ -3311,7 +3321,7 @@ long long mdk_err(long long x) {
   long long *c = (long long *)mdk_alloc(16); c[0] = MDK_TAG_ERR; c[1] = x;
   return (long long)c;
 }
-long long mdk_cons(long long head, long long tail) {
+MDK_HOT long long mdk_cons(long long head, long long tail) {
   long long *c = (long long *)mdk_alloc(24); c[0] = MDK_TAG_CONS; c[1] = head; c[2] = tail;
   return (long long)c;
 }
@@ -3685,7 +3695,7 @@ long long mdk_string_compare(long long a, long long b) {
  * emitted IR does `icmp <pred> i64 (mdk_string_compare_raw a b), 0`, mirroring the
  * `cmp <pred> 0` idiom a C `strcmp` caller uses.  (mdk_string_compare returns an
  * Ordering ADT for the `Ord String.compare` method; this is the operator path.) */
-long long mdk_string_compare_raw(long long a, long long b) {
+MDK_HOT long long mdk_string_compare_raw(long long a, long long b) {
   const char *ac = (const char *)a, *bc = (const char *)b;
   long long al = ((const long long *)ac)[1], bl = ((const long long *)bc)[1];
   long long m = al < bl ? al : bl;
@@ -5016,6 +5026,10 @@ long long mdk_append_file(long long path, long long content, long long grant) {
   return mdk_write_impl(path, content, "ab");
 }
 
+/* The descriptor of the program's own standard output. While medaka_stdio.c's
+ * channel is open, descriptor 1 is standard error and this is its copy. */
+int mdk_stdout_fd = STDOUT_FILENO;
+
 /* The checked descriptor is also the write target: pathname replacement after
  * open cannot redirect telemetry onto stdout. Nonregular files are excluded so
  * device aliases and pipes cannot bypass the identity check or block the server. */
@@ -5028,7 +5042,7 @@ long long mdk_append_file_except_stdout(long long path, long long content,
   if (fd < 0) return mdk_err_errno_path(errno, path);
   struct stat target, output;
   int failure = 0;
-  if (fstat(fd, &target) != 0 || fstat(STDOUT_FILENO, &output) != 0)
+  if (fstat(fd, &target) != 0 || fstat(mdk_stdout_fd, &output) != 0)
     failure = errno ? errno : EIO;
   else if (!S_ISREG(target.st_mode) ||
            (target.st_dev == output.st_dev && target.st_ino == output.st_ino))
@@ -5856,14 +5870,19 @@ long long mdk_cpu_count(long long unit_ignored) {
 
 /* isTerminalFd : Int -> Bool; terminalWidthFd, terminalHeightFd : Int -> Int,
  * the size in character cells, or 0 when the descriptor is no terminal or the
- * terminal does not know its size. */
+ * terminal does not know its size. Descriptor 1 asks about standard output,
+ * which an open byte channel keeps elsewhere (`mdk_stdout_fd`). */
+static int mdk_terminal_fd(long long fd_tagged) {
+  int fd = (int)(fd_tagged >> 1);
+  return fd == STDOUT_FILENO ? mdk_stdout_fd : fd;
+}
 long long mdk_is_terminal_fd(long long fd_tagged) {
-  return isatty((int)(fd_tagged >> 1)) ? 3 : 1;
+  return isatty(mdk_terminal_fd(fd_tagged)) ? 3 : 1;
 }
 static struct winsize mdk_terminal_size(long long fd_tagged) {
   struct winsize size;
   memset(&size, 0, sizeof size);
-  if (ioctl((int)(fd_tagged >> 1), TIOCGWINSZ, &size) != 0) memset(&size, 0, sizeof size);
+  if (ioctl(mdk_terminal_fd(fd_tagged), TIOCGWINSZ, &size) != 0) memset(&size, 0, sizeof size);
   return size;
 }
 long long mdk_terminal_width_fd(long long fd_tagged) {
@@ -6485,6 +6504,19 @@ long long mdk_net_resolve(long long host_cell) {
   return mdk_ok(acc);
 }
 
+/* The port as the text getaddrinfo reads, or 0 when it is no port number: getaddrinfo
+ * keeps the low 16 bits of a larger one, which name another port. */
+static int mdk_port_text(long long port_tagged, char *out, size_t size) {
+  long long port = port_tagged >> 1;
+  if (port < 0 || port > 65535) return 0;
+  snprintf(out, size, "%lld", port);
+  return 1;
+}
+
+static long long mdk_err_port(void) {
+  return mdk_err_token("EINVAL", mdk_str_cstr("not a port: write a number from 0 to 65535"));
+}
+
 /* netTcpConnect : host -> port -> Result String Int (connected fd). */
 long long mdk_net_tcp_connect(long long host_cell, long long port_tagged) {
   mdk_performed_extern("netTcpConnect", 1, host_cell);
@@ -6492,7 +6524,8 @@ long long mdk_net_tcp_connect(long long host_cell, long long port_tagged) {
   if (mdk_name_has_nul(host_cell)) return mdk_err_errno(EINVAL);
   const char *host = (const char *)host_cell + 24;
   if (mdk_host_is_disguised_ipv4(host)) return mdk_err_disguised_ipv4();
-  char port[16]; snprintf(port, sizeof port, "%d", MDK_NET_UNTAG(port_tagged));
+  char port[16];
+  if (!mdk_port_text(port_tagged, port, sizeof port)) return mdk_err_port();
   struct addrinfo hints = {0}, *res, *ai;
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;
@@ -6520,7 +6553,8 @@ long long mdk_net_tcp_listen(long long addr_cell, long long port_tagged) {
   if (mdk_name_has_nul(addr_cell)) return mdk_err_errno(EINVAL);
   const char *addr = (const char *)addr_cell + 24;
   if (mdk_host_is_disguised_ipv4(addr)) return mdk_err_disguised_ipv4();
-  char port[16]; snprintf(port, sizeof port, "%d", MDK_NET_UNTAG(port_tagged));
+  char port[16];
+  if (!mdk_port_text(port_tagged, port, sizeof port)) return mdk_err_port();
   struct addrinfo hints = {0}, *res;
   hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM; hints.ai_flags = AI_PASSIVE;
   int gai = getaddrinfo(addr[0] ? addr : NULL, port, &hints, &res);
@@ -6995,7 +7029,8 @@ long long mdk_net_connect_start(long long host_cell, long long port_tagged) {
   if (mdk_name_has_nul(host_cell)) return mdk_err_errno(EINVAL);
   const char *host = (const char *)host_cell + 24;
   if (mdk_host_is_disguised_ipv4(host)) return mdk_err_disguised_ipv4();
-  char port[16]; snprintf(port, sizeof port, "%d", MDK_NET_UNTAG(port_tagged));
+  char port[16];
+  if (!mdk_port_text(port_tagged, port, sizeof port)) return mdk_err_port();
   struct addrinfo hints = {0}, *res, *ai;
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;

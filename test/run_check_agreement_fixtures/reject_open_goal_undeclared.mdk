@@ -1,0 +1,28 @@
+-- The type in `cell` is open while `f` is checked, and `main` makes it `Int`.  `f` gives
+-- `Cv a Bool`, so nothing gives the `Cv a Int` its body then needs.
+interface Cv a b where
+  cv : a -> b -> String
+
+impl Cv Bool Int where
+  cv _ _ = "bool int"
+
+impl Cv Bool Bool where
+  cv _ _ = "bool bool"
+
+impl Cv Int Int where
+  cv _ _ = "int int"
+
+call : Cv c d => c -> d -> String
+call z w = cv z w
+
+-- lint-disable-next-line rule-missing-signature
+cell = Ref None
+
+f : Cv a Bool => a -> String
+f x = match cell.value
+  Some y => call x y
+  None => "none"
+
+main =
+  cell := Some 1
+  println (f True)

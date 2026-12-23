@@ -58,7 +58,6 @@ import types.tc_types.{
 import types.tc_mono.{
   argMentions,
   funArity,
-  isBareTyvarMono,
   isMonoScheme,
   nthFunDomain,
   rootIdOf,
@@ -125,7 +124,6 @@ import types.tc_solve_givens.{predicateSlotIds, predicateSlotIdsAt}
 import types.tc_solve_entail.{noteNumericPredicateTrace}
 import types.tc_solve.{
   builtinClassPresent,
-  consSiteFn,
   localSourceName,
   methodPredicateTemplateHasAbsent,
   methodReturnProbeIface,
@@ -471,23 +469,6 @@ recordArgStamp mctx node name tagRef implRef innerRef idx mono omitted =
           (freshEvId mctx ()))
     None => ()
 
--- Cause-A prerequisite: an ARG-position method occurrence's discriminating-arg
--- mono, keyed by the enclosing fn (currentFn), pushed into methodSiteFns — the
--- arg-position analogue of recordSite's return-position push.  inferredConstraintIds
--- reads methodSiteFns to discover the enclosing fn's INFERRED constraint, so this
--- lets `f s = display s` promote `f` to a dict-passed fn (it had no signature, so
--- the constraint is inferred, not declared).  Idx-th arg mono = the receiver whose
--- (constraint) tyvar must be discovered.
-recordArgSiteFn : ModuleCtx -> String -> Int -> Mono -> Unit
-recordArgSiteFn mctx _ idx mono = match nthFunDomain idx mono
-  Some am =>
-    mctx.mcCells.methodSiteFns :=
-      consSiteFn
-        mctx.mcCells.currentFn.value
-        am
-        mctx.mcCells.methodSiteFns.value
-  None => ()
-
 export
 mintMethodCellRaw : ModuleCtx ->
   String ->
@@ -765,7 +746,7 @@ recordDeclaredBindingCall mctx dc subst =
 -- resolveSites can stamp RKey/RDict.  D3a arg-position (name in
 -- argDispatchIdxByIdRef): the dispatch is decided by the DISCRIMINATING-ARGUMENT type,
 -- not the result, so queue recordArgStamp on the arg-position mono instead — it is
--- NOT a pendingSites/methodSiteFns return-position site.
+-- NOT a pendingSites return-position site.
 inferMethodAt : TcEnv ->
   EvId ->
   String ->
@@ -861,7 +842,6 @@ inferMethodAt env node name ifaceRef arityRef tagRef implRef methodRef innerRef 
             idx
             occurrence
             omitted
-          recordArgSiteFn env.teDyn.dcModule name idx occurrence
           occurrence
         None =>
           recordSite
@@ -1085,11 +1065,6 @@ recordSite env node name scheme ifaceRef tagRef implRef methodRef innerRef metho
       env.teDyn.dcModule.mcLoc
       (captureScope env.teDyn.dcModule ())
       siteEv)
-  env.teDyn.dcModule.mcCells.methodSiteFns :=
-    consSiteFn
-      env.teDyn.dcModule.mcCells.currentFn.value
-      stripped
-      env.teDyn.dcModule.mcCells.methodSiteFns.value
   methodType
 
 recordNumLitSite : ModuleCtx ->
@@ -1116,11 +1091,6 @@ recordNumLitSite mctx node predicate tagRef occurrence origin scope =
       origin
       scope
       (freshEvId mctx ()))
-  mctx.mcCells.methodSiteFns :=
-    consSiteFn
-      mctx.mcCells.currentFn.value
-      stripped
-      mctx.mcCells.methodSiteFns.value
   occurrence
 
 export
@@ -1282,24 +1252,21 @@ inferDeclaredDictAt mctx name ev dc inst =
   -- the ROUTING goal stays a spelling (`resolveDictApps` asks the SPELLING-keyed
   -- `KeyBuckets` a route-word question — see `dispHeadTab`); only the OBLIGATION goal
   -- below carries identity.
-  pushDictApp mctx.mcGraph PendingDictApp {
-    pdaRoutesRef = Ref [],
-    pdaEv = ev,
-    pdaMonos = monos,
-    pdaIfaces = map (s => s.csIface) expanded,
-    pdaArgVecs = argVecs,
-    pdaEncl = mctx.mcCells.currentFn.value,
-    pdaLoc = mctx.mcLoc,
-    pdaAt = mctx.mcLoc,
-    pdaScope = captureScope mctx (),
-    pdaCallee = localSourceName name,
-    pdaOccurrence = fst inst,
-  }
-  mctx.mcCells.dictAppFns :=
-    consSiteFn
-      mctx.mcCells.currentFn.value
-      (bareVectorLeads monos argVecs)
-      mctx.mcCells.dictAppFns.value
+  pushDictApp
+    mctx.mcGraph
+    PendingDictApp {
+      pdaRoutesRef = Ref [],
+      pdaEv = ev,
+      pdaMonos = monos,
+      pdaIfaces = map (s => s.csIface) expanded,
+      pdaArgVecs = argVecs,
+      pdaEncl = mctx.mcCells.currentFn.value,
+      pdaLoc = mctx.mcLoc,
+      pdaAt = mctx.mcLoc,
+      pdaScope = captureScope mctx (),
+      pdaCallee = localSourceName name,
+      pdaOccurrence = fst inst,
+    }
   -- #11 soundness: record this call's instantiated impl obligations (iface paired
   -- with the call's constraint mono), checked after inference by checkCallObligations.
   -- The iface list is slot-parallel to [monos]; a concrete-head mono with no impl
@@ -1402,23 +1369,8 @@ recordCallObligations mctx (s :: ss) (mono :: ms) (args :: rest)
       mctx.mcLoc
     recordCallObligations mctx ss ms rest
 
--- The leads of a dictionary application that `dictAppFns` may record for the caller.
--- `inferredConstraintIds` reads a recorded lead as the predicate `iface lead`, which is
--- that slot's predicate only when every argument of its vector is a type variable.  A
--- slot with a structured argument (`Sub (Box b)`) reaches the caller whole on the call
--- channel (`recordCallObligations`), where it is reduced, so its lead is not recorded.
--- [monos] and [argVecs] are slot-parallel; a lead with no vector is kept.
-bareVectorLeads : List Mono -> List (List Mono) -> List Mono
-bareVectorLeads monos [] = monos
-bareVectorLeads [] _ = []
-bareVectorLeads (m :: ms) (v :: vs)
-  | allList isBareTyvarMono v = m :: bareVectorLeads ms vs
-  | otherwise = bareVectorLeads ms vs
-
 -- Map a comparison/equality operator to its Eq/Ord method and stash a pending
--- binop site; non-comparison operators record nothing.  G4: snapshot
--- currentImplBody so resolveBinopSite gates the RDict element-dict route to genuine
--- in-impl-body sites (a top-level operand may collide with stale activeDictVars ids).
+-- binop site; non-comparison operators record nothing.
 recordBinopSite : ModuleCtx -> EvId -> String -> Ref Route -> Mono -> Unit
 recordBinopSite mctx node op dref m = match binopMethod op
   Some method =>
@@ -1432,7 +1384,7 @@ recordBinopSite mctx node op dref m = match binopMethod op
         dref
         m
         mctx.mcCells.currentFn.value
-        (SKOp mctx.mcCells.currentImplBody.value)
+        SKOp
         mctx.mcLoc
         (captureScope mctx ())
         (freshEvId mctx ()))
@@ -1481,7 +1433,7 @@ recordBinopGoals mctx node op dref m = match arithDispatchMethod op
           dref
           m
           mctx.mcCells.currentFn.value
-          (SKPredicateOp mctx.mcCells.currentImplBody.value predicate)
+          (SKPredicateOp predicate)
           mctx.mcLoc
           scope
           (freshEvId mctx ()))
@@ -1532,15 +1484,14 @@ export
 recordUnopSite : ModuleCtx -> EvId -> String -> Ref Route -> Mono -> Unit
 recordUnopSite mctx node op dref m = match unopMethod op
   Some method =>
-    let inImpl = mctx.mcCells.currentImplBody.value
     let kind =
       if builtinClassPresent mctx.mcGraph BNum then
-        SKPredicateOp inImpl ClassPredicate {
+        SKPredicateOp ClassPredicate {
           predicateInterface = builtinIfaceRef mctx.mcGraph BNum,
           predicateArguments = [m],
         }
       else
-        SKOp inImpl
+        SKOp
     pushSiteGoal
       mctx.mcGraph
       GKUnopSite

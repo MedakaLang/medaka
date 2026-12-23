@@ -1,0 +1,11 @@
+stage A: emitter up-to-date (source and toolchain fingerprints unchanged) — skipping rebuild.
+stage B: package: emitting the stdlib package beside the CLI emit ...
+stage B: medaka_emitter -> medaka_cli.ll ...
+stage B: package: compiled (19697100 bytes of IR; emit 20s, compiled 24s).
+stage B: thinlto-mod-auto codegen (4 jobs, /usr/local/bin) -> /root/medaka/.claude/worktrees/silly-noodling-ullman/medaka ...
+  codegen: partition 4s; compile 32s (0 of 1586 partitions from the partition cache); ThinLTO link 61s.
+stage B: link done (thinlto-mod-auto, 1586 partitions, 97s).
+stage B: built /root/medaka/.claude/worktrees/silly-noodling-ullman/medaka (thinlto-mod-auto, 151s for emit + link).
+	User time (seconds): 441.72
+	System time (seconds): 34.95
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 2:40.59

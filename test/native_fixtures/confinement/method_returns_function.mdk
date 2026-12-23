@@ -1,0 +1,94 @@
+-- A method's effect runs when the argument it waits for arrives, and not when the
+-- function the method returns is applied.
+type Sized = Int -> Int
+
+interface Source s where
+  sized : s -> (path : String) -> <FileRead path> (Int -> Int)
+  aliased : s -> (path : String) -> <FileRead path> Sized
+  early : (path : String) -> <FileRead path> (s -> Int)
+  late : s -> Int -> (path : String) -> <FileRead path> Int
+  usual : s -> (path : String) -> <FileRead path> (Int -> Int)
+  usual _ path =
+    let n = sizeOf path
+    k => n + k
+
+sizeOf : (path : String) -> <FileRead path> Int
+sizeOf path = match readFile path
+  Ok text => stringLength text
+  Err _ => 0 - 1
+
+data Few = Few
+
+impl Source Few where
+  sized _ path =
+    let n = sizeOf path
+    k => n + k
+  aliased _ path =
+    let n = sizeOf path
+    k => n + k
+  early path =
+    let n = sizeOf path
+    _ => n
+  late _ k path = sizeOf path + k
+
+data All = All
+
+impl Source All where
+  sized _ path k = 100 + k
+  aliased _ path k = 100 + k
+  early _ = _ => 7
+  late _ k path = sizeOf path + k
+
+-- [f] after the file it was made from has grown, in a function that performs nothing.
+total : (Int -> Int) -> Int
+total f = f 1 + f 2
+
+write : String -> <FileWrite "cfg/t.txt"> Unit
+write text = match writeFile "cfg/t.txt" text
+  Ok () => ()
+  Err _ => ()
+
+kept : (Unit -> <FileRead "cfg/*"> (Int -> Int)) ->
+  <FileRead "cfg/*", FileWrite "cfg/t.txt"> Int
+kept make =
+  let _ = write "abc"
+  let f = make ()
+  let _ = write "longer text"
+  total f
+
+through : Source s => s -> <FileRead "cfg/*", FileWrite "cfg/t.txt"> List Int
+through s = [
+  kept (_ => sized s "cfg/t.txt"),
+  kept (_ => aliased s "cfg/t.txt"),
+  kept (_ => usual s "cfg/t.txt"),
+]
+
+outside : String
+outside = "../secret.txt"
+
+main : <FileRead "cfg/*", FileWrite "cfg/t.txt", Stdout> Unit
+main =
+  println
+    (debug [
+      kept (_ => sized Few "cfg/t.txt"),
+      kept (_ => aliased Few "cfg/t.txt"),
+      kept (_ => usual Few "cfg/t.txt"),
+    ])
+  println (debug (through Few))
+  println
+    (debug [
+      kept (_ => sized All "cfg/t.txt"),
+      kept (_ => aliased All "cfg/t.txt"),
+      kept (_ => usual All "cfg/t.txt"),
+    ])
+  println (debug (through All))
+  let _ = write "abc"
+  println
+    (debug [
+      early "cfg/t.txt" Few,
+      early "cfg/t.txt" All,
+      late Few 10 "cfg/t.txt",
+      late All 10 "cfg/t.txt",
+      late Few 10 ("cfg/" ++ outside),
+      early ("cfg/" ++ outside) Few,
+    ])

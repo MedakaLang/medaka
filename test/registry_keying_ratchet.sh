@@ -1199,7 +1199,6 @@ ambiguityVarsRef - -- Map keyed by variable id; ids are run-unique
 bodyImplEnvRef W -- one graph-global IE value, not a keyed table of this record
 curEffect - -- stack of effect rows of the walk; not keyed
 currentFn W -- one String; not a table
-currentImplBody W -- one Bool; not a table
 currentImportDefinersRef W -- OrdMap keyed by the local spelling of this module`s own imports and constrained prelude names to the defining module
 currentImportOriginsRef W -- OrdMap keyed by the local spelling of this module`s own imports and constrained prelude names to the origin name
 currentLevel W -- one Int; not a table
@@ -1213,7 +1212,6 @@ dataParamRowAtomsRef W -- assoc list keyed by TabKey, identity-bearing; seeded f
 declaredSigVarIds W -- OrdMap Unit keyed by variable id; ids are run-unique
 deferrableVarIds W -- Map keyed by variable id; ids are run-unique
 determinedRowsRef W -- Map keyed by variable id; ids are run-unique
-dictAppFns W -- OrdMap keyed by function name inside this module`s own record
 displayHiddenBindersRef - -- Map keyed by authority-variable id; ids are run-unique
 effectSitesRef W -- OrdMap keyed `fn\tlabelKey`: a binding name inside this module`s own record, never across modules
 effectSummaries - -- binding-scope summary solver; keyed by scope ids of this run, which are run-unique
@@ -1231,6 +1229,7 @@ funConstraintDeclaredMemoRef W -- first-match memo over funConstraintDeclaredRef
 funPredicateSlotsIdxRef W -- first-wins index over funPredicateSlotsRef (the module`s own rows over the cross-module table`s index), same key and scope
 funPredicateSlotsRef W -- assoc list keyed by bare function name: this module`s own constrained functions; the cross-module snapshots are the CrossRun rows pinned in check 1, module-qualified
 heldLiveGoalsRef W -- list of goals; not keyed
+heldWrittenGoalsRef W -- list of goals; not keyed
 implObls - -- windowed list of impl obligations; not keyed
 importedSchemeOblsRef W -- OrdMap keyed by the LOCAL spelling of this module`s own imports (a per-module projection)
 indexSubstitutedRef W -- Map keyed by index-variable id; ids are run-unique
@@ -1251,7 +1250,6 @@ methodPredicateSlotsRef W -- assoc list keyed by the method slot key (interface 
 methodPredicateSlotsMemoRef W -- first-match memo over methodPredicateSlotsRef, same key and scope; emptied by every whole-table write
 methodScopeCtxRef W -- one Option of (decls, ordinal); not keyed
 methodScopeMemoRef W -- OrdMap keyed by the spellings this module has read; per module
-methodSiteFns W -- OrdMap keyed by function name inside this module`s own record
 numLitFromIntAnchorRef W -- one Option row, not a table
 numlitCtxTags W -- list; not keyed
 numlitOpLocs W -- list; not keyed

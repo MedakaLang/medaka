@@ -1,5 +1,5 @@
 # META
-source_lines=153
+source_lines=189
 stages=DESUGAR,MARK
 # SOURCE
 -- What `term` answers for a stream that is a terminal and for one that is not,
@@ -22,6 +22,24 @@ main =
     "stdout \\{debug (Term.connected Term.stdout)} \\{debug (Term.size Term.stdout)} \\{debug (Term.colorEnabled Term.stdout)}"
   println
     "stderr \\{debug (Term.connected Term.stderr)} \\{debug (Term.size Term.stderr)} \\{debug (Term.colorEnabled Term.stderr)}"
+"""
+
+-- Asks about `stdout` during and after an open byte channel, which moves the process's
+-- descriptor 1 onto standard error. A channel opens only when standard error is another
+-- file than standard input and output.
+channelSource : String
+channelSource =
+  """
+import stdio_async.{open, release}
+import term as Term
+
+main = match open ()
+  Err _ => println "open failed"
+  Ok channel =>
+    let during = (Term.connected Term.stdout, Term.size Term.stdout)
+    match release channel
+      Err _ => println "release failed"
+      Ok () => println "\\{debug during} \\{debug (Term.connected Term.stdout)}"
 """
 
 -- The Linux and macOS forms of script take the command differently. Its input
@@ -138,29 +156,49 @@ expectAnswers program = expectEach [
   ),
 ]
 
-withProbe : (String -> <e> Expectation) -> <FileRead, FileWrite | e> Expectation
-withProbe body = withScratchDir (dir =>
+withProbe : String ->
+  (String -> <e> Expectation) ->
+  <FileRead, FileWrite | e> Expectation
+withProbe text body = withScratchDir (dir =>
   let source = "\{dir}/probe.mdk"
-  match writeFile source probeSource
+  match writeFile source text
     Err e => fail "could not write \{source}: \{e}"
     Ok _ => body source)
 
+-- [check] on the command that runs the program built from [text].
+withCompiled : String ->
+  (String -> <Exec, IO> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withCompiled text check = withProbe text (source =>
+  let binary = "\{source}.out"
+  match boundedVerb (medakaBin ()) ["build", source, "-o", binary]
+    Ok (0, _, _) => check "'\{binary}'"
+    Ok (_, out, err) => fail "could not build the probe: \{out}\{err}"
+    Err e => fail "could not start the build: \{e}")
+
 test "a program under `medaka run` sees which of its streams are a terminal" = withProbe
+  probeSource
   (source => expectAnswers "'\{medakaBin ()}' run --engine vm '\{source}'")
 
-test "a compiled program sees which of its streams are a terminal" = withProbe
-  (source =>
-    let binary = "\{source}.out"
-    match boundedVerb (medakaBin ()) ["build", source, "-o", binary]
-      Ok (0, _, _) => expectAnswers "'\{binary}'"
-      Ok (_, out, err) => fail "could not build the probe: \{out}\{err}"
-      Err e => fail "could not start the build: \{e}")
+test "a compiled program sees which of its streams are a terminal" =
+  withCompiled probeSource expectAnswers
+
+test "standard output is asked about where an open byte channel keeps it" = withCompiled
+  channelSource
+  (program =>
+    answers
+      "\{program} 2>/dev/null"
+      OnTerminal
+      ["TERM=xterm"]
+      ["(True, \{terminalSize}) True"])
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectEach" false) (mem "expectTextContainsAll" false) (mem "fail" false))))
 (DUse false (UseGroup ("test_process") ((mem "boundedVerb" false) (mem "medakaBin" false) (mem "withScratchDir" false))))
 (DTypeSig false "probeSource" (TyCon "String"))
 (DFunDef false "probeSource" () (ELit (LString "import term as Term\n\nmain =\n  println \"stdin \\{debug (Term.connected Term.stdin)}\"\n  println\n    \"stdout \\{debug (Term.connected Term.stdout)} \\{debug (Term.size Term.stdout)} \\{debug (Term.colorEnabled Term.stdout)}\"\n  println\n    \"stderr \\{debug (Term.connected Term.stderr)} \\{debug (Term.size Term.stderr)} \\{debug (Term.colorEnabled Term.stderr)}\"\n")))
+(DTypeSig false "channelSource" (TyCon "String"))
+(DFunDef false "channelSource" () (ELit (LString "import stdio_async.{open, release}\nimport term as Term\n\nmain = match open ()\n  Err _ => println \"open failed\"\n  Ok channel =>\n    let during = (Term.connected Term.stdout, Term.size Term.stdout)\n    match release channel\n      Err _ => println \"release failed\"\n      Ok () => println \"\\{debug during} \\{debug (Term.connected Term.stdout)}\"\n")))
 (DTypeSig false "terminalScript" (TyCon "String"))
 (DFunDef false "terminalScript" () (ELit (LString "if [ \"$(uname)\" = Linux ]; then\n  : | env SHELL=/bin/sh script -qec \"$1\" /dev/null\nelse\n  : | script -q /dev/null sh -c \"$1\"\nfi\n")))
 (DData Private "Streams" () ((variant "OnTerminal" (ConPos)) (variant "OnlyStdoutOnTerminal" (ConPos)) (variant "Redirected" (ConPos))) ())
@@ -174,16 +212,21 @@ test "a compiled program sees which of its streams are a terminal" = withProbe
 (DFunDef false "terminalSize" () (ELit (LString "Some (Size { width = 100, height = 30 })")))
 (DTypeSig false "expectAnswers" (TyFun (TyCon "String") (TyEffect ("Exec") None (TyCon "Expectation"))))
 (DFunDef false "expectAnswers" ((PVar "program")) (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "every stream on a terminal")) (EApp (EApp (EApp (EApp (EVar "answers") (EVar "program")) (EVar "OnTerminal")) (EListLit (ELit (LString "TERM=xterm")))) (EListLit (ELit (LString "stdin True")) (EBinOp "++" (EBinOp "++" (ELit (LString "stdout True ")) (EApp (EVar "$core.display") (EVar "terminalSize"))) (ELit (LString " True"))) (EBinOp "++" (EBinOp "++" (ELit (LString "stderr True ")) (EApp (EVar "$core.display") (EVar "terminalSize"))) (ELit (LString " True")))))) (ETuple (ELit (LString "only stdout on a terminal")) (EApp (EApp (EApp (EApp (EVar "answers") (EVar "program")) (EVar "OnlyStdoutOnTerminal")) (EListLit (ELit (LString "TERM=xterm")))) (EListLit (ELit (LString "stdin False")) (EBinOp "++" (EBinOp "++" (ELit (LString "stdout True ")) (EApp (EVar "$core.display") (EVar "terminalSize"))) (ELit (LString " True"))) (ELit (LString "stderr False None False"))))) (ETuple (ELit (LString "NO_COLOR on a terminal")) (EApp (EApp (EApp (EApp (EVar "answers") (EVar "program")) (EVar "OnTerminal")) (EListLit (ELit (LString "TERM=xterm")) (ELit (LString "NO_COLOR=1")))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "stdout True ")) (EApp (EVar "$core.display") (EVar "terminalSize"))) (ELit (LString " False"))) (EBinOp "++" (EBinOp "++" (ELit (LString "stderr True ")) (EApp (EVar "$core.display") (EVar "terminalSize"))) (ELit (LString " False")))))) (ETuple (ELit (LString "a dumb terminal")) (EApp (EApp (EApp (EApp (EVar "answers") (EVar "program")) (EVar "OnTerminal")) (EListLit (ELit (LString "TERM=dumb")))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "stdout True ")) (EApp (EVar "$core.display") (EVar "terminalSize"))) (ELit (LString " False")))))) (ETuple (ELit (LString "no terminal")) (EApp (EApp (EApp (EApp (EVar "answers") (EVar "program")) (EVar "Redirected")) (EListLit (ELit (LString "TERM=xterm")))) (EListLit (ELit (LString "stdin False")) (ELit (LString "stdout False None False")) (ELit (LString "stderr False None False"))))) (ETuple (ELit (LString "FORCE_COLOR without a terminal")) (EApp (EApp (EApp (EApp (EVar "answers") (EVar "program")) (EVar "Redirected")) (EListLit (ELit (LString "TERM=xterm")) (ELit (LString "FORCE_COLOR=1")))) (EListLit (ELit (LString "stdout False None True")) (ELit (LString "stderr False None True"))))))))
-(DTypeSig false "withProbe" (TyFun (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "Expectation"))) (TyEffect ("FileRead" "FileWrite") (Some "e") (TyCon "Expectation"))))
-(DFunDef false "withProbe" ((PVar "body")) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "source") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/probe.mdk")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "source")) (EVar "probeSource")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not write ")) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "body") (EVar "source")))))))))
-(DTest false "a program under `medaka run` sees which of its streams are a terminal" (EApp (EVar "withProbe") (ELam ((PVar "source")) (EApp (EVar "expectAnswers") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "'")) (EApp (EVar "$core.display") (EApp (EVar "medakaBin") (ELit LUnit)))) (ELit (LString "' run --engine vm '"))) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString "'")))))))
-(DTest false "a compiled program sees which of its streams are a terminal" (EApp (EVar "withProbe") (ELam ((PVar "source")) (EBlock (DoLet false false (PVar "binary") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString ".out")))) (DoExpr (EMatch (EApp (EApp (EVar "boundedVerb") (EApp (EVar "medakaBin") (ELit LUnit))) (EListLit (ELit (LString "build")) (EVar "source") (ELit (LString "-o")) (EVar "binary"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "expectAnswers") (EBinOp "++" (EBinOp "++" (ELit (LString "'")) (EApp (EVar "$core.display") (EVar "binary"))) (ELit (LString "'"))))) (arm (PCon "Ok" (PTuple PWild (PVar "out") (PVar "err"))) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not build the probe: ")) (EApp (EVar "$core.display") (EVar "out"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString ""))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "could not start the build: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))))))))
+(DTypeSig false "withProbe" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "Expectation"))) (TyEffect ("FileRead" "FileWrite") (Some "e") (TyCon "Expectation")))))
+(DFunDef false "withProbe" ((PVar "text") (PVar "body")) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "source") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/probe.mdk")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "source")) (EVar "text")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not write ")) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "body") (EVar "source")))))))))
+(DTypeSig false "withCompiled" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO") None (TyCon "Expectation"))) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation")))))
+(DFunDef false "withCompiled" ((PVar "text") (PVar "check")) (EApp (EApp (EVar "withProbe") (EVar "text")) (ELam ((PVar "source")) (EBlock (DoLet false false (PVar "binary") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString ".out")))) (DoExpr (EMatch (EApp (EApp (EVar "boundedVerb") (EApp (EVar "medakaBin") (ELit LUnit))) (EListLit (ELit (LString "build")) (EVar "source") (ELit (LString "-o")) (EVar "binary"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "check") (EBinOp "++" (EBinOp "++" (ELit (LString "'")) (EApp (EVar "$core.display") (EVar "binary"))) (ELit (LString "'"))))) (arm (PCon "Ok" (PTuple PWild (PVar "out") (PVar "err"))) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not build the probe: ")) (EApp (EVar "$core.display") (EVar "out"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString ""))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "could not start the build: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))))))))
+(DTest false "a program under `medaka run` sees which of its streams are a terminal" (EApp (EApp (EVar "withProbe") (EVar "probeSource")) (ELam ((PVar "source")) (EApp (EVar "expectAnswers") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "'")) (EApp (EVar "$core.display") (EApp (EVar "medakaBin") (ELit LUnit)))) (ELit (LString "' run --engine vm '"))) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString "'")))))))
+(DTest false "a compiled program sees which of its streams are a terminal" (EApp (EApp (EVar "withCompiled") (EVar "probeSource")) (EVar "expectAnswers")))
+(DTest false "standard output is asked about where an open byte channel keeps it" (EApp (EApp (EVar "withCompiled") (EVar "channelSource")) (ELam ((PVar "program")) (EApp (EApp (EApp (EApp (EVar "answers") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "program"))) (ELit (LString " 2>/dev/null")))) (EVar "OnTerminal")) (EListLit (ELit (LString "TERM=xterm")))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "(True, ")) (EApp (EVar "$core.display") (EVar "terminalSize"))) (ELit (LString ") True"))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectEach" false) (mem "expectTextContainsAll" false) (mem "fail" false))))
 (DUse false (UseGroup ("test_process") ((mem "boundedVerb" false) (mem "medakaBin" false) (mem "withScratchDir" false))))
 (DTypeSig false "probeSource" (TyCon "String"))
 (DFunDef false "probeSource" () (ELit (LString "import term as Term\n\nmain =\n  println \"stdin \\{debug (Term.connected Term.stdin)}\"\n  println\n    \"stdout \\{debug (Term.connected Term.stdout)} \\{debug (Term.size Term.stdout)} \\{debug (Term.colorEnabled Term.stdout)}\"\n  println\n    \"stderr \\{debug (Term.connected Term.stderr)} \\{debug (Term.size Term.stderr)} \\{debug (Term.colorEnabled Term.stderr)}\"\n")))
+(DTypeSig false "channelSource" (TyCon "String"))
+(DFunDef false "channelSource" () (ELit (LString "import stdio_async.{open, release}\nimport term as Term\n\nmain = match open ()\n  Err _ => println \"open failed\"\n  Ok channel =>\n    let during = (Term.connected Term.stdout, Term.size Term.stdout)\n    match release channel\n      Err _ => println \"release failed\"\n      Ok () => println \"\\{debug during} \\{debug (Term.connected Term.stdout)}\"\n")))
 (DTypeSig false "terminalScript" (TyCon "String"))
 (DFunDef false "terminalScript" () (ELit (LString "if [ \"$(uname)\" = Linux ]; then\n  : | env SHELL=/bin/sh script -qec \"$1\" /dev/null\nelse\n  : | script -q /dev/null sh -c \"$1\"\nfi\n")))
 (DData Private "Streams" () ((variant "OnTerminal" (ConPos)) (variant "OnlyStdoutOnTerminal" (ConPos)) (variant "Redirected" (ConPos))) ())
@@ -197,7 +240,10 @@ test "a compiled program sees which of its streams are a terminal" = withProbe
 (DFunDef false "terminalSize" () (ELit (LString "Some (Size { width = 100, height = 30 })")))
 (DTypeSig false "expectAnswers" (TyFun (TyCon "String") (TyEffect ("Exec") None (TyCon "Expectation"))))
 (DFunDef false "expectAnswers" ((PVar "program")) (EApp (EVar "expectEach") (EListLit (ETuple (ELit (LString "every stream on a terminal")) (EApp (EApp (EApp (EApp (EVar "answers") (EVar "program")) (EVar "OnTerminal")) (EListLit (ELit (LString "TERM=xterm")))) (EListLit (ELit (LString "stdin True")) (EBinOp "++" (EBinOp "++" (ELit (LString "stdout True ")) (EApp (EVar "$core.display") (EVar "terminalSize"))) (ELit (LString " True"))) (EBinOp "++" (EBinOp "++" (ELit (LString "stderr True ")) (EApp (EVar "$core.display") (EVar "terminalSize"))) (ELit (LString " True")))))) (ETuple (ELit (LString "only stdout on a terminal")) (EApp (EApp (EApp (EApp (EVar "answers") (EVar "program")) (EVar "OnlyStdoutOnTerminal")) (EListLit (ELit (LString "TERM=xterm")))) (EListLit (ELit (LString "stdin False")) (EBinOp "++" (EBinOp "++" (ELit (LString "stdout True ")) (EApp (EVar "$core.display") (EVar "terminalSize"))) (ELit (LString " True"))) (ELit (LString "stderr False None False"))))) (ETuple (ELit (LString "NO_COLOR on a terminal")) (EApp (EApp (EApp (EApp (EVar "answers") (EVar "program")) (EVar "OnTerminal")) (EListLit (ELit (LString "TERM=xterm")) (ELit (LString "NO_COLOR=1")))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "stdout True ")) (EApp (EVar "$core.display") (EVar "terminalSize"))) (ELit (LString " False"))) (EBinOp "++" (EBinOp "++" (ELit (LString "stderr True ")) (EApp (EVar "$core.display") (EVar "terminalSize"))) (ELit (LString " False")))))) (ETuple (ELit (LString "a dumb terminal")) (EApp (EApp (EApp (EApp (EVar "answers") (EVar "program")) (EVar "OnTerminal")) (EListLit (ELit (LString "TERM=dumb")))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "stdout True ")) (EApp (EVar "$core.display") (EVar "terminalSize"))) (ELit (LString " False")))))) (ETuple (ELit (LString "no terminal")) (EApp (EApp (EApp (EApp (EVar "answers") (EVar "program")) (EVar "Redirected")) (EListLit (ELit (LString "TERM=xterm")))) (EListLit (ELit (LString "stdin False")) (ELit (LString "stdout False None False")) (ELit (LString "stderr False None False"))))) (ETuple (ELit (LString "FORCE_COLOR without a terminal")) (EApp (EApp (EApp (EApp (EVar "answers") (EVar "program")) (EVar "Redirected")) (EListLit (ELit (LString "TERM=xterm")) (ELit (LString "FORCE_COLOR=1")))) (EListLit (ELit (LString "stdout False None True")) (ELit (LString "stderr False None True"))))))))
-(DTypeSig false "withProbe" (TyFun (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "Expectation"))) (TyEffect ("FileRead" "FileWrite") (Some "e") (TyCon "Expectation"))))
-(DFunDef false "withProbe" ((PVar "body")) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "source") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/probe.mdk")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "source")) (EVar "probeSource")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not write ")) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "body") (EVar "source")))))))))
-(DTest false "a program under `medaka run` sees which of its streams are a terminal" (EApp (EVar "withProbe") (ELam ((PVar "source")) (EApp (EVar "expectAnswers") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "'")) (EApp (EVar "$core.display") (EApp (EVar "medakaBin") (ELit LUnit)))) (ELit (LString "' run --engine vm '"))) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString "'")))))))
-(DTest false "a compiled program sees which of its streams are a terminal" (EApp (EVar "withProbe") (ELam ((PVar "source")) (EBlock (DoLet false false (PVar "binary") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString ".out")))) (DoExpr (EMatch (EApp (EApp (EVar "boundedVerb") (EApp (EVar "medakaBin") (ELit LUnit))) (EListLit (ELit (LString "build")) (EVar "source") (ELit (LString "-o")) (EVar "binary"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "expectAnswers") (EBinOp "++" (EBinOp "++" (ELit (LString "'")) (EApp (EVar "$core.display") (EVar "binary"))) (ELit (LString "'"))))) (arm (PCon "Ok" (PTuple PWild (PVar "out") (PVar "err"))) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not build the probe: ")) (EApp (EVar "$core.display") (EVar "out"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString ""))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "could not start the build: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))))))))
+(DTypeSig false "withProbe" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "Expectation"))) (TyEffect ("FileRead" "FileWrite") (Some "e") (TyCon "Expectation")))))
+(DFunDef false "withProbe" ((PVar "text") (PVar "body")) (EApp (EVar "withScratchDir") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "source") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/probe.mdk")))) (DoExpr (EMatch (EApp (EApp (EVar "writeFile") (EVar "source")) (EVar "text")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not write ")) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EApp (EVar "body") (EVar "source")))))))))
+(DTypeSig false "withCompiled" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyEffect ("Exec" "IO") None (TyCon "Expectation"))) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyCon "Expectation")))))
+(DFunDef false "withCompiled" ((PVar "text") (PVar "check")) (EApp (EApp (EVar "withProbe") (EVar "text")) (ELam ((PVar "source")) (EBlock (DoLet false false (PVar "binary") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString ".out")))) (DoExpr (EMatch (EApp (EApp (EVar "boundedVerb") (EApp (EVar "medakaBin") (ELit LUnit))) (EListLit (ELit (LString "build")) (EVar "source") (ELit (LString "-o")) (EVar "binary"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "check") (EBinOp "++" (EBinOp "++" (ELit (LString "'")) (EApp (EVar "$core.display") (EVar "binary"))) (ELit (LString "'"))))) (arm (PCon "Ok" (PTuple PWild (PVar "out") (PVar "err"))) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not build the probe: ")) (EApp (EVar "$core.display") (EVar "out"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString ""))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "could not start the build: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString "")))))))))))
+(DTest false "a program under `medaka run` sees which of its streams are a terminal" (EApp (EApp (EVar "withProbe") (EVar "probeSource")) (ELam ((PVar "source")) (EApp (EVar "expectAnswers") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "'")) (EApp (EVar "$core.display") (EApp (EVar "medakaBin") (ELit LUnit)))) (ELit (LString "' run --engine vm '"))) (EApp (EVar "$core.display") (EVar "source"))) (ELit (LString "'")))))))
+(DTest false "a compiled program sees which of its streams are a terminal" (EApp (EApp (EVar "withCompiled") (EVar "probeSource")) (EVar "expectAnswers")))
+(DTest false "standard output is asked about where an open byte channel keeps it" (EApp (EApp (EVar "withCompiled") (EVar "channelSource")) (ELam ((PVar "program")) (EApp (EApp (EApp (EApp (EVar "answers") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "program"))) (ELit (LString " 2>/dev/null")))) (EVar "OnTerminal")) (EListLit (ELit (LString "TERM=xterm")))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "(True, ")) (EApp (EVar "$core.display") (EVar "terminalSize"))) (ELit (LString ") True"))))))))

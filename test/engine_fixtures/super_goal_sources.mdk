@@ -1,0 +1,81 @@
+-- Where the dictionary of a goal's super comes from, when the goal is answered by an
+-- instance and its super by a given.  Prints "c+one", "c+two k", "c>c>flag" and
+-- "True".
+data Box a = Box a
+data Two a = Two a
+
+interface Key a where
+  key : a -> String
+
+impl Key Int where
+  key _ = "k"
+
+interface Small a where
+  small : a -> String
+
+impl Small (Box a) where
+  small _ = "any"
+
+impl Small (Box Int) where
+  small _ = "one"
+
+impl Small (Box (Two a)) requires Key a where
+  small (Box (Two x)) = "two \{key x}"
+
+-- `big` is inherited, so an instance's `small` is reached through the dictionary alone.
+interface Big a requires Small a where
+  big : a -> String
+  big x = "c+\{small x}"
+
+impl Big (Box a)
+
+interface Use a where
+  use : a -> String
+
+impl Use (List a) requires Small (Box a) where
+  use xs = match xs
+    [] => ""
+    x :: _ => big (Box x)
+
+impl Use (Box a) requires Small (Box (Two a)) where
+  use (Box x) = big (Box (Two x))
+
+-- The super goal `Pair (Box a) Int` is the impl's own `requires`, so the instance for
+-- `Box a` and `Int`, whose context nothing meets, is not used.
+interface Pair a b where
+  pair : a -> b -> String
+
+interface Loop a b requires Pair a b where
+  loop : Int -> a -> b -> String
+
+impl Pair (Box a) b where
+  pair _ _ = "general"
+
+impl Pair (Box a) Int requires Key (Box a) where
+  pair x _ = key x
+
+impl Pair (Box Bool) Int where
+  pair _ _ = "flag"
+
+impl Loop (Box a) Int requires Pair (Box a) Int where
+  loop n x m = if n <= 0 then pair x m else "c>\{loop (n - 1) x m}"
+
+-- A standard operator's inherited default.
+impl Eq (Box a) where
+  eq _ _ = True
+
+impl Ord (Box a) where
+  compare _ _ = Lt
+
+interface Before a where
+  before : a -> a -> Bool
+
+impl Before (List a) requires Eq (Box a) where
+  before [x] [y] = Box x < Box y
+  before _ _ = False
+
+main =
+  println (use [1])
+  println (use (Box 1))
+  println (loop 2 (Box True) (7 : Int))
+  println (debug (before [1] [2]))

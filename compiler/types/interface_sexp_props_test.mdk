@@ -573,9 +573,13 @@ test "an interface holding a linked core row is reported by row name" =
         (interfaceFaults { pi | piCore = [("linkedRow", row)] })
 
 test "the previous interface format is stale before any old field can decode" =
-  match decodeInterface "(medaka-interface 6 (sources ()))\n"
+  match (decodeInterface
+    "(medaka-interface \{interfaceFormatVersion - 1} (sources ()))\n")
     Ok _ => fail "old interface decoded"
     Err e => expectAll [
       expectEqual "header/medaka-interface.1" e.sePath,
-      expectTrue (S.contains "format version 6, this compiler reads 7" e.seWhat),
+      expectTrue
+        (S.contains
+          "format version \{interfaceFormatVersion - 1}, this compiler reads \{interfaceFormatVersion}"
+          e.seWhat),
     ]

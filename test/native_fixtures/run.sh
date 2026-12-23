@@ -259,7 +259,7 @@ confine_untouched() {
 # runs there too, with the same expected output.  It needs the wasm emitter
 # (test/wasm/build_wasm_oracle.sh) and node; without them the arm is reported
 # NOT RUN, and with MEDAKA_REQUIRE_WASM=1 that is a failure.
-CONFINE_WASM=' open_main async_main composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join exists_panic dependency_method/main redeclared_extern/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link '
+CONFINE_WASM=' method_returns_function method_body_once open_main async_main composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join exists_panic dependency_method/main redeclared_extern/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link '
 WASM_EMIT="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 wasm_ok=1
 if [ ! -x "$WASM_EMIT" ] || ! command -v node >/dev/null 2>&1; then
@@ -928,6 +928,17 @@ Ok [\"granted\"]
 Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]"
 confine_case alias_method . "in: Ok granted
 out: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]"
+# A method's file bound changes no value: its effect runs when the argument it waits
+# for arrives, and its body runs once, when it has the arguments its clause names.
+confine_case method_returns_function . "[9, 9, 9]
+[9, 9, 9]
+[203, 203, 9]
+[203, 203, 9]
+[3, 7, 13, 13, 9, -1]" interp
+confine_case method_body_once . "[\"14\", \"24\"]
+[\"14\", \"24\"]
+[\"14\", \"24\"]
+[\"big 4\", \"small 4\"]" interp
 # A pattern-ranging binder (`Authority FileWrite*`) extended in a body is
 # granted the call site's pattern, and a name climbing out of it is refused.
 confine_case pattern_binder . "in: Ok
@@ -1053,6 +1064,18 @@ stdin_bytes_case() {
   if [ -z "$detail" ]; then ok stdin_read_all_bytes; else bad stdin_read_all_bytes "$detail"; fi
 }
 stdin_bytes_case
+
+# A confinement fixture no case above names never runs.
+unnamed=''
+for f in "$CONFINE"/*; do
+  name="$(basename "$f" .mdk)"
+  grep -qw -- "${name#reject_}" "$0" || unnamed="$unnamed $name"
+done
+if [ -z "$unnamed" ]; then
+  ok confine_every_fixture_named
+else
+  bad confine_every_fixture_named "no case runs:$unnamed"
+fi
 
 echo
 

@@ -2347,12 +2347,12 @@ test "direct predicate evidence keeps same-rendering binders nominal" =
       observed.rvErrors,
     )
 
-test "a scalar assumption stays legacy and a superclass assumption is a projection" =
+test "a one-argument context is a predicate and a superclass assumption is a projection" =
   let scalar = runObserved "trace_scalar" scalarSource
   let super = runObserved "trace_super" superSource
   expectEqual
     (
-      [context ATLegacyScalar "trace_scalar" "binding:f"],
+      [context ATDirectPredicate "trace_scalar" "binding:f"],
       [context ATSuperclassProjection "trace_super" "binding:f"],
       0,
       0,
@@ -2406,9 +2406,9 @@ test "served prefixes keep bounded scopes across failing entries" =
   -- since a served module brings no scope frame.
   expectEach [
     (
-      "cold traces the prefix's scalar assumption",
+      "cold traces the prefix's assumption",
       expectEqual
-        [context ATLegacyScalar "cache_prefix" "binding:f"]
+        [context ATDirectPredicate "cache_prefix" "binding:f"]
         (withoutBinderIds cold.rvTrace),
     ),
     ("hit replays with no trace", expectEqual [] hit.rvTrace),
@@ -4508,7 +4508,8 @@ mixedOpenValue : Bool -> String
 mixedOpenValue arrow = if arrow then "(y => y)" else "(Box [])"
 
 mixedHeadValue : Bool -> String
-mixedHeadValue arrow = if arrow then "(z => x)" else "(Box x)"
+mixedHeadValue arrow =
+  if arrow then "(z => if isPos z then x else x)" else "(Box x)"
 
 test "a mixed goal in an impl body is declared or rejected there" = expectEach [
   (
@@ -4568,10 +4569,20 @@ test "a mixed goal in an impl body is declared or rejected there" = expectEach [
   (
     "with a method variable no instance unifies with",
     aliasHeadVerdicts
-      (["T-NO-IMPL"], "")
+      (["T-IMPL-TOO-SPECIFIC"], "")
       (implMixedProgram (arrow => [
         "impl R (Box a) where",
         "  r (Box x) y = c \{mixedHeadValue arrow} y",
+        "main = r (Box (1 : Int)) True",
+      ])),
+  ),
+  (
+    "with a method variable and one nothing binds, no instance unifying",
+    aliasHeadVerdicts
+      (["T-NO-IMPL"], "")
+      (implMixedProgram (arrow => [
+        "impl R (Box a) where",
+        "  r (Box x) y = c \{mixedOpenValue arrow} y",
         "main = r (Box (1 : Int)) True",
       ])),
   ),

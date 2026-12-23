@@ -1,0 +1,4 @@
+-- The variable is the annotation's own, and its context does not give `Ord a`.
+main =
+  let least : Eq a => a -> a -> Bool = x y => x < y
+  println (least 1 2)

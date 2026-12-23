@@ -249,8 +249,8 @@ padding : Int -> Char -> String -> String
 padding n c text =
   let piece = charToStr c
   let each = width piece
-  let short = n - width text
-  if each <= 0 || short < each then "" else repeat (short / each) piece
+  let used = width text
+  if each <= 0 || n <= used then "" else repeat ((n - used) / each) piece
 
 -- List.reverse uses linear evaluator call depth. Building the result from
 -- an array in bounded ranges keeps the same order without that stack limit.

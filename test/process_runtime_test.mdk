@@ -11,6 +11,7 @@ import test_process.{
 import test.{
   Expectation,
   expectAll,
+  expectEqual,
   expectErr,
   expectOk,
   fail,
@@ -142,7 +143,7 @@ test "typed stdio channel externs build natively and explicitly refuse eval and 
       expectSpawnFails
         compiler
         ["check", "--target", "wasm", source]
-        "the stdio byte channel is unavailable on wasm",
+        "the target `wasmgc/node` does not grant Signal",
     ])
 
 test "submission controls reject missing roots and GC-active construction" = withScratchDir
@@ -349,6 +350,20 @@ test "async launch timeout and cancellation retain cleanup during delayed exec" 
         ["LD_PRELOAD=\{shim}", "ADAPTER_DELAY=pipe", binary]
         "adapter stall passed",
       expectSpawnOkLine binary [] "adapter stall failed",
+    ])
+
+test "a program passes on its own loader variables and sets no others" = withScratchDir
+  (dir =>
+    let source = underRoot "test/process_runtime_fixtures/loader_variables.mdk"
+    let binary = "\{dir}/loader_variables"
+    expectAll [
+      expectSpawnOk (underRoot "medaka") ["build", source, "-o", binary],
+      match boundedVerb "env" ["LD_BIND_NOW=1", binary]
+        Err e => fail e
+        Ok (_, out, err) =>
+          expectEqual
+            "same value: started\nother value: refused\nnot its own: refused\ninherited: started\n"
+            (out ++ err),
     ])
 
 test "async write retains exact prefix on an injected syscall error" = withScratchDir

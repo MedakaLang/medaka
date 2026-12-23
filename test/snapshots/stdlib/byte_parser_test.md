@@ -1,5 +1,5 @@
 # META
-source_lines=214
+source_lines=224
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `byte_parser.uvarint` and `byte_builder.emitUvarint`.
@@ -24,7 +24,7 @@ import byte_parser.{
 -- `orElse` is read qualified: the prelude's `Alternative` method has the same
 -- name, and the unqualified import does not take precedence over it.
 import byte_parser as BP
-import byte_builder.{buildBytes, emitUvarint, new}
+import byte_builder.{buildBytes, emitBeUint, emitLeUint, emitUvarint, new}
 import bytes.{
   Bytes,
   fromArrayAssumeByteDomain,
@@ -187,6 +187,16 @@ test "a failed uvarint inside orElse leaves the position unmoved" =
       (run (BP.orElse uvarint fallback) (fromU8Array (tenBytes 2))),
   ]
 
+-- # Fixed widths
+
+test "an unsigned integer in a width below one writes nothing" =
+  let buf = new ()
+  emitBeUint 0 7 buf
+  emitBeUint (-1) 7 buf
+  emitLeUint 0 7 buf
+  emitLeUint (-1) 7 buf
+  expectEqual 0 (bytesLength (buildBytes buf))
+
 -- # Properties
 
 prop "emitUvarint then uvarint returns the value" (v : Int) =
@@ -220,7 +230,7 @@ prop "every byte string either decodes to a prefix of itself or is refused" (xs 
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("byte_parser") ((mem "anyByte" false) (mem "many" false) (mem "run" false) (mem "runWithin" false) (mem "uvarint" false))))
 (DUse false (UseAlias ("byte_parser") "BP"))
-(DUse false (UseGroup ("byte_builder") ((mem "buildBytes" false) (mem "emitUvarint" false) (mem "new" false))))
+(DUse false (UseGroup ("byte_builder") ((mem "buildBytes" false) (mem "emitBeUint" false) (mem "emitLeUint" false) (mem "emitUvarint" false) (mem "new" false))))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "length" false "bytesLength") (mem "toArray" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false))))
 (DUse false (UseGroup ("int") ((mem "floorMod" false))))
@@ -251,6 +261,7 @@ prop "every byte string either decodes to a prefix of itself or is refused" (xs 
 (DTest false "a lone zero byte is the encoding of zero, not a refusal" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 0)))) (EApp (EVar "decodeArray") (EArrayLit (ELit (LInt 0))))))
 (DTest false "a tenth byte above one is over-long, at that byte" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "uvarint: over-long at byte 9")))) (EApp (EVar "decodeArray") (EApp (EVar "tenBytes") (ELit (LInt 2))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "uvarint: over-long at byte 9")))) (EApp (EVar "decodeArray") (EApp (EVar "tenBytes") (ELit (LInt 127))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "uvarint: over-long at byte 9")))) (EApp (EVar "decodeArray") (EApp (EVar "tenBytes") (ELit (LInt 128))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "uvarint: over-long at byte 9")))) (EApp (EVar "decodeArray") (EArrayLit (ELit (LInt 255)) (ELit (LInt 255)) (ELit (LInt 255)) (ELit (LInt 255)) (ELit (LInt 255)) (ELit (LInt 255)) (ELit (LInt 255)) (ELit (LInt 255)) (ELit (LInt 255)) (ELit (LInt 255)) (ELit (LInt 1))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "uvarint: over-long at byte 9")))) (EApp (EVar "decodeArray") (EArrayLit (ELit (LInt 128)) (ELit (LInt 128)) (ELit (LInt 128)) (ELit (LInt 128)) (ELit (LInt 128)) (ELit (LInt 128)) (ELit (LInt 128)) (ELit (LInt 128)) (ELit (LInt 128)) (ELit (LInt 128)) (ELit (LInt 128))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LU64 4294967295 4294967295)))) (EApp (EVar "decodeArray") (EApp (EVar "tenBytes") (ELit (LInt 1))))))))
 (DTest false "a failed uvarint inside orElse leaves the position unmoved" (EBlock (DoLet false false (PVar "fallback") (EApp (EApp (EVar "deferMap") (EVar "U64.fromU8")) (EVar "anyByte"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 128)))) (EApp (EApp (EVar "run") (EApp (EApp (EVar "BP.orElse") (EVar "uvarint")) (EVar "fallback"))) (EApp (EVar "fromU8Array") (EArrayLit (ELit (LInt 128)))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 129)))) (EApp (EApp (EVar "run") (EApp (EApp (EVar "BP.orElse") (EVar "uvarint")) (EVar "fallback"))) (EApp (EVar "fromU8Array") (EArrayLit (ELit (LInt 129)) (ELit (LInt 0)))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 255)))) (EApp (EApp (EVar "run") (EApp (EApp (EVar "BP.orElse") (EVar "uvarint")) (EVar "fallback"))) (EApp (EVar "fromU8Array") (EApp (EVar "tenBytes") (ELit (LInt 2)))))))))))
+(DTest false "an unsigned integer in a width below one writes nothing" (EBlock (DoLet false false (PVar "buf") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "emitBeUint") (ELit (LInt 0))) (ELit (LInt 7))) (EVar "buf"))) (DoExpr (EApp (EApp (EApp (EVar "emitBeUint") (EUnOp "-" (ELit (LInt 1)))) (ELit (LInt 7))) (EVar "buf"))) (DoExpr (EApp (EApp (EApp (EVar "emitLeUint") (ELit (LInt 0))) (ELit (LInt 7))) (EVar "buf"))) (DoExpr (EApp (EApp (EApp (EVar "emitLeUint") (EUnOp "-" (ELit (LInt 1)))) (ELit (LInt 7))) (EVar "buf"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "bytesLength") (EApp (EVar "buildBytes") (EVar "buf")))))))
 (DProp false "emitUvarint then uvarint returns the value" ((pp "v" (TyCon "Int"))) (EBinOp "==" (EApp (EVar "roundTrip") (EApp (EVar "wide") (EVar "v"))) (EApp (EVar "Ok") (EApp (EVar "wide") (EVar "v")))))
 (DProp false "an encoding is one to ten bytes" ((pp "v" (TyCon "Int"))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "bytesLength") (EApp (EVar "encode") (EApp (EVar "wide") (EVar "v"))))) (DoExpr (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 1))) (EBinOp "<=" (EVar "n") (ELit (LInt 10)))))))
 (DProp false "an encoding has the continuation bit on every byte but the last" ((pp "v" (TyCon "Int"))) (EBlock (DoLet false false (PVar "xs") (EApp (EVar "toList") (EApp (EVar "encodedArray") (EApp (EVar "wide") (EVar "v"))))) (DoLet false false (PVar "continuing") (EApp (EApp (EVar "take") (EBinOp "-" (EApp (EVar "length") (EVar "xs")) (ELit (LInt 1)))) (EVar "xs"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp ">=" (EVar "$sec$s") (ELit (LInt 128))))) (EVar "continuing")) (EApp (EApp (EVar "all") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (ELit (LInt 128))))) (EApp (EApp (EVar "drop") (EBinOp "-" (EApp (EVar "length") (EVar "xs")) (ELit (LInt 1)))) (EVar "xs")))))))
@@ -261,7 +272,7 @@ prop "every byte string either decodes to a prefix of itself or is refused" (xs 
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("byte_parser") ((mem "anyByte" false) (mem "many" false) (mem "run" false) (mem "runWithin" false) (mem "uvarint" false))))
 (DUse false (UseAlias ("byte_parser") "BP"))
-(DUse false (UseGroup ("byte_builder") ((mem "buildBytes" false) (mem "emitUvarint" false) (mem "new" false))))
+(DUse false (UseGroup ("byte_builder") ((mem "buildBytes" false) (mem "emitBeUint" false) (mem "emitLeUint" false) (mem "emitUvarint" false) (mem "new" false))))
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false) (mem "fromU8Array" false) (mem "length" false "bytesLength") (mem "toArray" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false))))
 (DUse false (UseGroup ("int") ((mem "floorMod" false))))
@@ -292,6 +303,7 @@ prop "every byte string either decodes to a prefix of itself or is refused" (xs 
 (DTest false "a lone zero byte is the encoding of zero, not a refusal" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 0)))) (EApp (EVar "decodeArray") (EArrayLit (ELit (LInt 0))))))
 (DTest false "a tenth byte above one is over-long, at that byte" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "uvarint: over-long at byte 9")))) (EApp (EVar "decodeArray") (EApp (EVar "tenBytes") (ELit (LInt 2))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "uvarint: over-long at byte 9")))) (EApp (EVar "decodeArray") (EApp (EVar "tenBytes") (ELit (LInt 127))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "uvarint: over-long at byte 9")))) (EApp (EVar "decodeArray") (EApp (EVar "tenBytes") (ELit (LInt 128))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "uvarint: over-long at byte 9")))) (EApp (EVar "decodeArray") (EArrayLit (ELit (LInt 255)) (ELit (LInt 255)) (ELit (LInt 255)) (ELit (LInt 255)) (ELit (LInt 255)) (ELit (LInt 255)) (ELit (LInt 255)) (ELit (LInt 255)) (ELit (LInt 255)) (ELit (LInt 255)) (ELit (LInt 1))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (ELit (LString "uvarint: over-long at byte 9")))) (EApp (EVar "decodeArray") (EArrayLit (ELit (LInt 128)) (ELit (LInt 128)) (ELit (LInt 128)) (ELit (LInt 128)) (ELit (LInt 128)) (ELit (LInt 128)) (ELit (LInt 128)) (ELit (LInt 128)) (ELit (LInt 128)) (ELit (LInt 128)) (ELit (LInt 128))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LU64 4294967295 4294967295)))) (EApp (EVar "decodeArray") (EApp (EVar "tenBytes") (ELit (LInt 1))))))))
 (DTest false "a failed uvarint inside orElse leaves the position unmoved" (EBlock (DoLet false false (PVar "fallback") (EApp (EApp (EMethodRef "deferMap") (EVar "U64.fromU8")) (EVar "anyByte"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 128)))) (EApp (EApp (EVar "run") (EApp (EApp (EVar "BP.orElse") (EVar "uvarint")) (EVar "fallback"))) (EApp (EVar "fromU8Array") (EArrayLit (ELit (LInt 128)))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 129)))) (EApp (EApp (EVar "run") (EApp (EApp (EVar "BP.orElse") (EVar "uvarint")) (EVar "fallback"))) (EApp (EVar "fromU8Array") (EArrayLit (ELit (LInt 129)) (ELit (LInt 0)))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 255)))) (EApp (EApp (EVar "run") (EApp (EApp (EVar "BP.orElse") (EVar "uvarint")) (EVar "fallback"))) (EApp (EVar "fromU8Array") (EApp (EVar "tenBytes") (ELit (LInt 2)))))))))))
+(DTest false "an unsigned integer in a width below one writes nothing" (EBlock (DoLet false false (PVar "buf") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "emitBeUint") (ELit (LInt 0))) (ELit (LInt 7))) (EVar "buf"))) (DoExpr (EApp (EApp (EApp (EVar "emitBeUint") (EUnOp "-" (ELit (LInt 1)))) (ELit (LInt 7))) (EVar "buf"))) (DoExpr (EApp (EApp (EApp (EVar "emitLeUint") (ELit (LInt 0))) (ELit (LInt 7))) (EVar "buf"))) (DoExpr (EApp (EApp (EApp (EVar "emitLeUint") (EUnOp "-" (ELit (LInt 1)))) (ELit (LInt 7))) (EVar "buf"))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "bytesLength") (EApp (EVar "buildBytes") (EVar "buf")))))))
 (DProp false "emitUvarint then uvarint returns the value" ((pp "v" (TyCon "Int"))) (EBinOp "==" (EApp (EVar "roundTrip") (EApp (EVar "wide") (EVar "v"))) (EApp (EVar "Ok") (EApp (EVar "wide") (EVar "v")))))
 (DProp false "an encoding is one to ten bytes" ((pp "v" (TyCon "Int"))) (EBlock (DoLet false false (PVar "n") (EApp (EVar "bytesLength") (EApp (EVar "encode") (EApp (EVar "wide") (EVar "v"))))) (DoExpr (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 1))) (EBinOp "<=" (EVar "n") (ELit (LInt 10)))))))
 (DProp false "an encoding has the continuation bit on every byte but the last" ((pp "v" (TyCon "Int"))) (EBlock (DoLet false false (PVar "xs") (EApp (EMethodRef "toList") (EApp (EVar "encodedArray") (EApp (EVar "wide") (EVar "v"))))) (DoLet false false (PVar "continuing") (EApp (EApp (EVar "take") (EBinOp "-" (EApp (EMethodRef "length") (EVar "xs")) (ELit (LInt 1)))) (EVar "xs"))) (DoExpr (EBinOp "&&" (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp ">=" (EVar "$sec$s") (ELit (LInt 128))))) (EVar "continuing")) (EApp (EApp (EDictApp "all") (ELam ((PVar "$sec$s")) (EBinOp "<" (EVar "$sec$s") (ELit (LInt 128))))) (EApp (EApp (EVar "drop") (EBinOp "-" (EApp (EMethodRef "length") (EVar "xs")) (ELit (LInt 1)))) (EVar "xs")))))))

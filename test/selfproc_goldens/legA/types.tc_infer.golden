@@ -20,6 +20,7 @@ boolOp : DynCtx -> Mono -> Mono -> Mono
 boundClause : TcEnv -> Int -> Mono -> Expr -> Mono -> Unit
 buildTupleCallHint : String -> List Expr -> Expr -> Expr -> (String, Option (Loc, String))
 callMeantHelp : TcEnv -> List Pat -> Option String
+checkAnnotatedGoals : TcEnv -> (Ty, List (String, Mono), List PredicateSlot) -> Int -> Int -> Unit
 checkAnnotationRow : ModuleCtx -> Ty -> Unit
 checkBinderPat : TcEnv -> Mono -> Pat -> Unit
 checkBinderPats : TcEnv -> List Mono -> List Pat -> Unit
@@ -57,6 +58,7 @@ holdRecordUpdate : TcEnv -> Mono -> List FieldAssign -> String -> EvId -> Mono
 inBodyOf : List Pat -> TcEnv -> TcEnv
 infer : TcEnv -> Expr -> Mono
 inferAnnot : TcEnv -> Expr -> Ty -> Mono
+inferAnnotOverVars : TcEnv -> Expr -> Ty -> Mono
 inferApp : TcEnv -> Expr -> Mono -> Mono -> Mono
 inferAppArgsAgainst : TcEnv -> Expr -> Mono -> List Expr -> Mono
 inferAppExpr : TcEnv -> Expr -> Expr -> Mono
@@ -67,6 +69,7 @@ inferArmGuards : TcEnv -> List Guard -> TcEnv
 inferArmOpening : TcEnv -> Mono -> Pat -> List Guard -> Expr -> Mono
 inferArms : TcEnv -> Mono -> List Arm -> List (Option Loc, Mono)
 inferArrayLit : TcEnv -> List Expr -> Mono
+inferAscribed : TcEnv -> Expr -> Ty -> (Mono, List (String, Mono), SigVars)
 inferBindingChecked : Bool -> TcEnv -> Option Mono -> List Pat -> Expr -> (Mono, EffRow)
 inferBinop : DynCtx -> String -> Mono -> Mono -> Mono
 inferBinopE : TcEnv -> EvId -> String -> Expr -> Expr -> Mono
@@ -161,6 +164,7 @@ resultStoredAt : TcEnv -> Expr -> Mono -> Mono -> Unit
 scheduleMatchChecks : TcEnv -> Mono -> List Arm -> Option Loc -> Unit
 settleRecordUpdate : TcEnv -> Mono -> List (FieldAssign, Mono) -> String -> EvId -> Unit
 sourceBindingArity : Expr -> Int
+standsAtLevel : Int -> Mono -> Bool
 stmtCalleeName : Expr -> Option String
 stmtSpanLoc : DoStmt -> Option Loc
 storedAt : TcEnv -> List (Expr, Mono) -> Mono -> Unit
@@ -175,3 +179,4 @@ valueSpanLoc : Expr -> Option Loc
 warnUnreachableAlts : ModuleCtx -> Oracle -> Option TabKey -> List (List Pat) -> Bool -> Pat -> Pat -> Expr -> Unit
 warnedAt : Option Loc -> TcDiag -> Bool
 wideFitsI64 : Int -> Int -> Bool -> Bool
+writtenPredicates : ModuleCtx -> Ty -> List (String, Mono) -> SigVars -> List PredicateSlot

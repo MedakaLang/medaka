@@ -88,7 +88,18 @@ atomText s = renderAtom s
 export
 renderSExp : SExp -> String
 renderSExp (SAtom s) = renderAtom s
-renderSExp (SList items) = "(" ++ stringJoin " " (map renderSExp items) ++ ")"
+renderSExp node = stringConcat (reverse (renderPieces node []))
+
+-- The rendering's pieces onto [acc], last first.  One concatenation at the root
+-- copies each byte once, where joining at every list copies it once per level.
+renderPieces : SExp -> List String -> List String
+renderPieces (SAtom s) acc = renderAtom s :: acc
+renderPieces (SList items) acc = ")" :: renderItems items ("(" :: acc)
+
+renderItems : List SExp -> List String -> List String
+renderItems [] acc = acc
+renderItems [x] acc = renderPieces x acc
+renderItems (x :: rest) acc = renderItems rest (" " :: renderPieces x acc)
 
 failAt : Int -> String -> Result SexpError a
 failAt off what = Err SexpError { seOffset = off, sePath = "", seWhat = what }

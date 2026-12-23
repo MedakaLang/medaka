@@ -166,8 +166,7 @@ declaredConstraintFor mctx name = match qualConstraintDecl mctx name
 -- that a reader who has ALREADY established the binding is this module's own can take it
 -- directly instead of re-entering the import-keyed dispatch above.
 --
--- The vector table is `funPredicateSlotsRef`, projected by `predicateSlotArgs` — the same
--- lookup `enclPreds` uses for the ENCLOSING fn.  Both halves come off ONE `stored`
+-- The vector table is `funPredicateSlotsRef`, projected by `predicateSlotArgs`.  Both halves come off ONE `stored`
 -- resolution, which is the invariant `declaredConstraintFor`'s own header states.
 localDeclaredConstraintFor : ModuleCtx -> String -> CDeclared
 localDeclaredConstraintFor mctx name =

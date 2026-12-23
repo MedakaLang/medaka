@@ -1796,21 +1796,24 @@ applyMethodDicts : EvalEnv (Value e) ->
   List Route ->
   <e> Value e
 applyMethodDicts env name route narrowed fwdReqs0 implRoutes methodRoutes =
-  -- ONE indexed lookup per dispatch. Both consumers below derive from this single
-  -- Option: fwdReqs wants it as a count (absent ⇒ 0), implDictRoutes wants the
-  -- absent/present distinction.  A narrowed candidate is asked by its own canonical
-  -- key, which names one interface's impl where the route tag may name a head
-  -- several interfaces implement.
+  -- ONE indexed lookup per dispatch, less the method-level dictionaries, which the
+  -- definition's leading dictionary parameters count and [methodRoutes] already
+  -- supplies.  Both consumers below derive from this single Option: fwdReqs wants it
+  -- as a count (absent ⇒ 0), implDictRoutes wants the absent/present distinction.  A
+  -- narrowed candidate is asked by its own canonical key, which names one interface's
+  -- impl where the route tag may name a head several interfaces implement.
   let word = narrowedWord env route narrowed
-  let reqCount = lookupMethodReqCountOpt name word
+  let reqCount =
+    map
+      (n => subClampZero n (listLen methodRoutes))
+      (lookupMethodReqCountOpt name word)
   let fwdReqs = takeN (optionOr 0 reqCount) fwdReqs0
   if awaitsArgs narrowed then
     let v1 = applyDicts env narrowed methodRoutes
     if isInheritedEntry name word then
       applyValues v1 [receiverOf env route implRoutes]
     else
-      let v2 =
-        applyDicts env v1 (implDictRoutes reqCount methodRoutes implRoutes)
+      let v2 = applyDicts env v1 (implDictRoutes reqCount implRoutes)
       applyValues v2 fwdReqs
   else
     narrowed
@@ -1837,15 +1840,13 @@ narrowedWord env route _ = routeTag env route
 -- NULLARY terminal body; one that still takes value params slips through.
 -- Emit never had this bug because it sizes the call from the DEFINITION (llvm_emit's
 -- dispatch chain loads only the matched impl's reqCount dicts).  Mirror that: keep
--- only as many impl dicts as this impl method actually declared, i.e. reqCount
--- (= impl pats − declared interface arity) minus the method-level dicts already
--- applied.  None (unknown callee — a default method has no ImplMethod entry) ⇒
--- unchanged.  Takes the already-looked-up count so the hot path scans the table
+-- only as many impl dicts as this impl method actually declared, i.e. [reqCount]
+-- (its leading dictionary parameters, the method-level ones not counted).  None
+-- (unknown callee — a default method has no ImplMethod entry) ⇒ unchanged.  Takes the already-looked-up count so the hot path scans the table
 -- once, not once per consumer.
-implDictRoutes : Option Int -> List Route -> List Route -> List Route
-implDictRoutes (Some reqCount) methodRoutes implRoutes =
-  takeN (subClampZero reqCount (listLen methodRoutes)) implRoutes
-implDictRoutes None _ implRoutes = implRoutes
+implDictRoutes : Option Int -> List Route -> List Route
+implDictRoutes (Some reqCount) implRoutes = takeN reqCount implRoutes
+implDictRoutes None implRoutes = implRoutes
 
 export
 evalRange : Value e -> Value e -> Bool -> (List Int -> Value e) -> Value e

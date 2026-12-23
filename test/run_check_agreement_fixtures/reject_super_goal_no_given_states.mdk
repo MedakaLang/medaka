@@ -1,0 +1,11 @@
+-- The given does not state the super the goal needs: `Eq b` is what is missing.
+interface Key a requires Eq a where
+  same : a -> a -> Bool
+  same x y = x == y
+
+impl Key (List a) requires Eq a
+
+f : Eq (List b) => b -> Bool
+f y = same [y] [y]
+
+main = println (f 1)
