@@ -1407,6 +1407,9 @@ rewriteBinopExpr mctx pe (EBinOp op l r (place@(OpPlace _ ev))) =
     -- post-resolve node would keep the §8 I6.3 sentinel alive for no reason.
     RScalar tag => EAnnot (EBinOp op l r place) (tyConBuiltin tag None)
     route => binopMethodApp mctx pe op l r route
+-- A written annotation on an operator has done its work, and left in place it would be
+-- read as the scalar tag above.
+rewriteBinopExpr _ _ (EAnnot (binop@(EBinOp _ _ _ _)) _) = binop
 -- PLAN.md #11: re-tag a source integer literal to its inferred runtime rep, a 3-way
 -- decision.  setNumlitFloats already
 -- decided: float cell `Some f` ⇒ concrete Float ⇒ `ELit (LFloat f)`; otherwise the

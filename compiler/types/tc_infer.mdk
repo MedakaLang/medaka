@@ -2628,6 +2628,9 @@ inferAnnotOverVars env e ty =
   let lits0 = listLen mctx.mcCells.patLitDeferred.value
   enterLevel mctx ()
   let (annot, written, sigVars) = inferAscribed env e ty
+  -- The written type can give a held field read its receiver, and the read can then fix
+  -- one of the annotation's variables.
+  settleFieldReads mctx False
   let own =
     filterList (snd >> standsAtLevel mctx.mcCells.currentLevel.value) written
   settlePatLitsSince env.teDyn lits0 (map snd own)
