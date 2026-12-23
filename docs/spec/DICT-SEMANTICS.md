@@ -672,7 +672,10 @@ is accepted with no `D` impl. The existence is asked of every impl row in the
 program graph, by one matcher for the whole argument vector with `c̄` rigid
 (`impl D (Box Int)` does not cover `D (Box a)`) and a repeated variable of the row's
 head bound to one type (`impl D (Pair a a)` covers neither `D (Pair a b)` nor
-`D (Pair Int Bool)`), so a super impl declared in a downstream module counts. Direct supers suffice,
+`D (Pair Int Bool)`), so a super impl declared in a downstream module counts. The rows of the selected impl's
+head hold at the head's own (EFFECTS-SEMANTICS §6.9): `impl D (Unit -> <Stdout> Int)`
+is no super of `impl C (Unit -> <> Int)`, which is `T-MISSING-SUPER-IMPL`
+(`test/dict_fixtures/super-instance-other-row-rejected.mdk`). Direct supers suffice,
 because every impl is checked: in `Sub2 requires Sub`, `Sub requires Sup`, the impl of `Sub` is the one that
 must entail the `Sup` instance's context, and the impl of `Sub2` only the `Sub`
 instance's. This is a rule on declarations, so it rejects an impl that no use ever

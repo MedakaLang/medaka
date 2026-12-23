@@ -212,7 +212,8 @@ import types.tc_solve.{
   goalsMark,
   improveByUniqueImpl,
   returnPosMethodNames,
-  rigidHeadInstanceContext,
+  declaredHeadInstance,
+  DeclaredHeadInstance(..),
   solvedOnWalk,
   uOblArgs,
 }
@@ -1184,7 +1185,8 @@ data SuperCheck = SuperCheck {
 }
 
 -- The goals below [iface] [args] that no given answers: a goal over variables alone,
--- or one no instance selects with the head variables rigid.  Bounded by the shared
+-- or one no instance selects with the head variables rigid, or one whose selected
+-- instance writes another effect row (EFFECTS-SEMANTICS §6.9).  Bounded by the shared
 -- `requires` measure, a cycle or a runaway chain reported at the impl's span.  Each
 -- goal is solved once per walk (`solvedOnWalk`).
 checkSuperInstanceContext : ModuleCtx ->
@@ -1196,10 +1198,11 @@ checkSuperInstanceContext : ModuleCtx ->
 checkSuperInstanceContext mctx sc sup supArgs covered
   | anyList (givenAnswers sup supArgs) sc.scGivens = ()
   | otherwise =
-    match rigidHeadInstanceContext (siteFor mctx) sc.scHeadIds sup supArgs
-      None =>
+    match declaredHeadInstance (siteFor mctx) sc.scHeadIds sup supArgs
+      DeclaredRowsDiffer => reportMissingSuperImpl mctx sc sup supArgs
+      DeclaredNoMatch =>
         if not (covered ()) then reportMissingSuperImpl mctx sc sup supArgs
-      Some ctx =>
+      DeclaredContext ctx =>
         let walk = reqWalkStart ()
         let leaves = flatMap (g => superContextLeaves walk (fst g) (snd g)) ctx
         fold
@@ -1219,13 +1222,9 @@ checkSuperInstanceContext mctx sc sup supArgs covered
             iface
             args
             (_ =>
-              match (rigidHeadInstanceContext
-                (siteFor mctx)
-                sc.scHeadIds
-                iface
-                args)
-                None => [(iface, args)]
-                Some ctx =>
+              match declaredHeadInstance (siteFor mctx) sc.scHeadIds iface args
+                DeclaredRowsDiffer | DeclaredNoMatch => [(iface, args)]
+                DeclaredContext ctx =>
                   flatMap (g => superContextLeaves next (fst g) (snd g)) ctx)
 
 -- Whether some impl row of the super covers the super goal at the impl's head
@@ -1452,7 +1451,7 @@ implRowMatchesSuper superKey superName goal (ImplRow _ _ ir tys _ _ _) =
 -- `matchTyMonos` match), so a variable [pats] repeats must bind equal types, and a
 -- variable of [goal] matches only a variable of [pats].  `impl D (Pair a a)` does not
 -- cover `D (Pair a b)` or `D (Pair Int Bool)`.  Effect rows are transparent on both
--- sides.  Type constructors compare by identity (`tyStep`), as at the use site.
+-- sides here; the instance selected must hold at the goal's (`declaredHeadInstance`).  Type constructors compare by identity (`tyStep`), as at the use site.
 superHeadCovers : List Ty -> List Ty -> Bool
 superHeadCovers pats goal =
   isSome (matchOneSided superHeadStep (==) tyStructEq (zip pats goal) [])

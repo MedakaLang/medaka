@@ -148,6 +148,7 @@ import types.tc_solve_givens.{
   slotStates,
 }
 import types.tc_solve_entail.{
+  selectedHeadRowsDiffer,
   determinedGoalInstance,
   directSuperGoals,
   enteredGoalKey,
@@ -992,7 +993,38 @@ rigidHeadInstanceContext sx headIds iface args =
       sx
       sx.sxModule.mcCells.residualUnivRef.value
       iface
-      (map (substMono sx.sxModule.mcGraph toRigid [] []) args))
+      (rigidArgs sx headIds args))
+
+-- [args] with the head variables [headIds] held rigid.
+rigidArgs : SiteCtx -> OrdMap Unit -> List Mono -> List Mono
+rigidArgs sx headIds args =
+  let cells = sigCellsOf headIds (flatMap monoVarCells args)
+  map
+    (substMono sx.sxModule.mcGraph (sigRigidBindings headIds cells) [] [])
+    args
+
+-- The instance that answers a goal an impl declaration owes: its context at the goal, or
+-- why none does.
+public export data DeclaredHeadInstance =
+  | DeclaredContext (List (IfaceRef, List Mono))
+  | DeclaredRowsDiffer
+  | DeclaredNoMatch
+
+-- `rigidHeadInstanceContext` for the goals of an impl declaration, whose rows are all
+-- written: an instance whose head writes another row than the goal does not answer it,
+-- and neither does any other (`selectedHeadRowsDiffer`).
+export
+declaredHeadInstance : SiteCtx ->
+  OrdMap Unit ->
+  IfaceRef ->
+  List Mono ->
+  DeclaredHeadInstance
+declaredHeadInstance sx headIds iface args
+  | selectedHeadRowsDiffer sx iface (rigidArgs sx headIds args) =
+    DeclaredRowsDiffer
+  | otherwise = match rigidHeadInstanceContext sx headIds iface args
+    Some context => DeclaredContext context
+    None => DeclaredNoMatch
 
 -- ONE constrained-call-arg route resolver — collapses routeOfMono (encl="",
 -- KeepNone) / routeOfMonoEncl (KeepNone) / routeOfMonoTop (encl="", CountImpls).

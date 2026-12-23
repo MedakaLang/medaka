@@ -6509,6 +6509,28 @@ table = [
     pinned = "z\n",
     codes = [],
   },
+  Row {
+    entry = "super-instance-other-row-rejected.mdk",
+    label =
+      "§3 W-super with EFFECTS §6.9: the superinterface's instance holds at another row than the impl's head, so the impl has no superinterface dictionary (#5805)",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-MISSING-SUPER-IMPL"],
+  },
+  Row {
+    entry = "super-instance-same-row.mdk",
+    label =
+      "the control for the row above: the superinterface's instance is at the head's own row",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "1\n",
+    codes = [],
+  },
 ]
 
 {- | How many rows `table` owes.
@@ -6520,7 +6542,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 579
+tableRows = 581
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —

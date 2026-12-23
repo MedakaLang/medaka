@@ -2461,6 +2461,22 @@ heldRowReqs use sx iface tys reqs args = match headScopeAt sx.sxModule tys args
       Some ([], [])
     ReadsHead => map (subst => (subst, reqs)) (matchTyMonos tys args)
 
+-- Whether the instance selection finds for [args] writes another effect row than they
+-- do, so that it does not hold at them (EFFECTS-SEMANTICS §6.9).  Asked where the rows
+-- of [args] are written ones, as an impl declaration's are.
+export
+selectedHeadRowsDiffer : SiteCtx -> IfaceRef -> List Mono -> Bool
+selectedHeadRowsDiffer sx iface args =
+  match (ieSelectRowByIface
+    sx
+    sx.sxModule.mcCells.bodyImplEnvRef.value
+    iface
+    args)
+    Some (ImplRow _ _ _ itys _ _ _) => match headScopeAt sx.sxModule itys args
+      HeadRowsDiffer => True
+      HeadHolds _ | HeadShapeDiffers => False
+    None => False
+
 firstReqMatch : HeadUse ->
   SiteCtx ->
   IfaceRef ->
