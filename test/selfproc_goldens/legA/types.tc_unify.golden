@@ -72,6 +72,8 @@ generalize : ModuleCtx -> Mono -> Scheme
 generalizeBindingDeclared : DynCtx -> Map Int Unit -> List AuthResidual -> EffRow -> Mono -> Scheme
 generatedHead : Option String -> Bool
 heldReceiverKnown : HeldFieldRead -> Bool
+holdsSameAtom : ModuleCtx -> List Atom -> Atom -> Bool
+holdsSharedAtom : ModuleCtx -> List Atom -> List Atom -> Bool
 ifacesConstrainingVar : ModuleCtx -> Int -> List String
 importDeclNames : String -> Decl -> Bool
 importedCalleeHelp : DynCtx -> Option String
@@ -103,6 +105,8 @@ joinValueTypes : DynCtx -> JoinContext -> List (Option Loc, Mono) -> Mono
 keepFieldReadsMonomorphic : ModuleCtx -> Unit
 labelKeyName : String -> String
 labelsMissing : List Atom -> List Atom -> List Atom
+leaveSharedAtomsOpen : ModuleCtx -> EffRow -> EffRow -> (EffRow, EffRow)
+leavesOpen : ModuleCtx -> Ref Effvar -> List Atom -> List Atom -> Bool
 lookupQualPayload : String -> String -> List ((String, String), a) -> Option a
 lookupSchemeObls : String -> Int -> List ((String, Int), List VecObl) -> Option (List VecObl)
 lookupSchemeOblsByName : String -> List ((String, Int), List VecObl) -> Option (List VecObl)
@@ -152,6 +156,7 @@ qualSchemeOblsFor : ModuleCtx -> String -> Option (List VecObl)
 quantifiesNothing : ModuleCtx -> Mono -> Bool
 quantifyFree : ModuleCtx -> List AuthResidual -> EffRow -> Mono -> Scheme
 raiseAuthvarLevel : Int -> Ref Authvar -> Unit
+reachedBy : ModuleCtx -> Ref Authvar -> Authority -> Bool
 recordAbsorptions : ModuleCtx -> List Atom -> Ref Effvar -> Unit
 recordAtomSites : ModuleCtx -> EffRow -> Unit
 recordDoMonadError : ModuleCtx -> DoCtx -> Unit
@@ -184,6 +189,7 @@ slotLabelsNaming : String -> List Kind -> List Ty -> List String
 slotVariance : ModuleCtx -> Mono -> SlotVariance
 solveFlexibleUpper : ModuleCtx -> Authority -> Authority -> Bool
 solvedUpper : ModuleCtx -> Option Authority -> Bool
+splitTail : ModuleCtx -> Ref Effvar -> EffRow -> EffRow -> EffRow
 substVecOblArgs : GraphCtx -> VecObl -> MethodInstantiationSubst -> Option (List Mono)
 substituteIndex : ModuleCtx -> Ref Authvar -> Authority -> Unit
 substituteIndexLinked : ModuleCtx -> Ref Authvar -> Authority -> Unit
@@ -205,6 +211,7 @@ unifyIndexAtomAuthorities : ModuleCtx -> List Atom -> List Atom -> Unit
 unifyIndexRow : DynCtx -> EffRow -> EffRow -> Unit
 unifyIndexRowN : DynCtx -> EffRow -> EffRow -> Unit
 unifyIndexRowPlain : DynCtx -> EffRow -> EffRow -> Unit
+unifyIndexRowSolved : DynCtx -> EffRow -> EffRow -> Unit
 unifyInto : DynCtx -> Bool -> Mono -> Mono -> Unit
 unifyIntoN : DynCtx -> Bool -> Bool -> Mono -> Mono -> Unit
 unifyIntoOrd : DynCtx -> Bool -> Bool -> Mono -> Mono -> Unit

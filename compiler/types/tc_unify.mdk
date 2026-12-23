@@ -97,12 +97,12 @@ import types.tc_diag.{
 }
 import types.tc_diag_text.{
   authorityCoverMsg, authorityIndexMsg, authorityPathRefusal,
-  authorityTermTextIn, closedRowMismatchMsg, constrainedApplicationText,
-  contraRowMsg, deferRequiresMonadMsg, doRequiresMonadMsg, elselessIfHelp,
-  indexRowMismatchMsg, joinMismatchMsg, paramVarianceMismatchMsg,
-  pathRefusalClause, pathRefusalText, patternIndexMsg, renderFlatRow,
-  residualFailureMsg, sameSpellingHint, sharedLabelClause, shapeMismatchHint,
-  starSpelling
+  authorityTermTextIn, closedJoinMismatchMsg, closedRowMismatchMsg,
+  constrainedApplicationText, contraRowMsg, deferRequiresMonadMsg,
+  doRequiresMonadMsg, elselessIfHelp, indexRowMismatchMsg, joinMismatchMsg,
+  paramVarianceMismatchMsg, pathRefusalClause, pathRefusalText, patternIndexMsg,
+  renderFlatRow, residualFailureMsg, sameSpellingHint, sharedLabelClause,
+  shapeMismatchHint, starSpelling
 }
 import types.effect_domain.{PathRefusal(..)}
 import types.effect_authority.{
@@ -531,10 +531,15 @@ joinMismatch : ModuleCtx ->
   (List Atom, List (Ref Effvar)) ->
   Unit
 joinMismatch mctx isIndex fa fb =
+  let a = renderFlatRow fa
+  let b = renderFlatRow fb
   pushTypeError
     mctx
     (if isIndex then TEffectIndexMismatch else TEffectLeak)
-    (joinMismatchMsg (renderFlatRow fa) (renderFlatRow fb))
+    (match (snd fa, snd fb)
+      (_, []) => closedJoinMismatchMsg a b
+      ([], _) => closedJoinMismatchMsg b a
+      _ => joinMismatchMsg a b)
 
 -- #839 STRICTNESS AUDIT.  The four arms below are classified against
 -- EFFECTS-SEMANTICS §5 (docs/spec/EFFECTS-SEMANTICS.md:335-371) and §6
@@ -709,11 +714,82 @@ unifyIndexAtomAuthorities mctx a1 a2 =
 -- to the scoped solver as two exact relations, whose coverage is already
 -- atom by atom.
 unifyIndexRowN : DynCtx -> EffRow -> EffRow -> Unit
-unifyIndexRowN dyn r1 r2 =
-  if rowHasSummary r1 || rowHasSummary r2 then
+unifyIndexRowN dyn r1 r2
+  | rowHasSummary r1 || rowHasSummary r2 =
     deferEffectRelation dyn.dcModule True r1 r2
     deferEffectRelation dyn.dcModule True r2 r1
-  else if rowTailIsJoin r1
+  | otherwise =
+    let (left, right) = leaveSharedAtomsOpen dyn.dcModule r1 r2
+    unifyIndexRowSolved dyn left right
+
+-- The two rows to equate.  Where exactly one can take an atom in its tail and the rows
+-- share one, the equation does not decide that tail: `<FileRead p | ρ>` equals
+-- `<FileRead p | e>` for `ρ = e` and for `ρ = <FileRead p | e>` (EFFECTS-SEMANTICS
+-- §6.4).  A tail that must also cover another row, as a callback's parameter must cover
+-- the callback, may need the larger one, so `ρ` becomes `<ρ₁ | σ>`.  The equation gives
+-- `ρ₁` what the first row lacks, and `σ` may still take what the second row holds: its
+-- scope solves it as the least row.
+leaveSharedAtomsOpen : ModuleCtx -> EffRow -> EffRow -> (EffRow, EffRow)
+leaveSharedAtomsOpen mctx r1 r2 =
+  let (atoms1, cells1) = rowFlat r1
+  let (atoms2, cells2) = rowFlat r2
+  let takesAtoms = filterList (c => not (isRigidCell mctx c))
+  match (takesAtoms cells1, takesAtoms cells2)
+    (tail :: _, []) if leavesOpen mctx tail atoms1 atoms2 =>
+      (splitTail mctx tail r1 r2, r2)
+    ([], tail :: _) if leavesOpen mctx tail atoms2 atoms1 =>
+      (r1, splitTail mctx tail r2 r1)
+    _ => (r1, r2)
+
+-- [open] with `ρ₁` in place of its member [tail].
+splitTail : ModuleCtx -> Ref Effvar -> EffRow -> EffRow -> EffRow
+splitTail mctx tail open bound =
+  let level = effvarLevel tail
+  let rest = freshEffvarAt mctx.mcGraph level
+  let slack = freshEffvarAt mctx.mcGraph level
+  EffectSolver.registerExistential mctx.mcCells.effectSummaries rest
+  EffectSolver.registerExistential mctx.mcCells.effectSummaries slack
+  deferEffectRelation mctx False (EffRow [] (Some slack)) bound
+  let (atoms, cells) = rowFlat open
+  let others = filterList (c => effvarId c /= effvarId tail) cells
+  bindRow tail (rowOfMembers mctx.mcGraph [] [rest, slack])
+  rowOfMembers mctx.mcGraph atoms (rest :: others)
+
+leavesOpen : ModuleCtx -> Ref Effvar -> List Atom -> List Atom -> Bool
+leavesOpen mctx tail open bound =
+  holdsSharedAtom mctx open bound
+    && EffectSolver.coversAnotherRow mctx.mcCells.effectSummaries tail
+
+-- Does [bound], a row with no open tail, hold an atom of [open], a row with one, at
+-- the same authority?  An open authority κ may be solved by the answer, so every atom
+-- is asked: [bound] covers `FileRead κ` only for `κ ⊑ p`, and where a value bounds κ
+-- below by `p` that leaves `κ = p`.
+holdsSharedAtom : ModuleCtx -> List Atom -> List Atom -> Bool
+holdsSharedAtom mctx open bound =
+  EffectSolver.hasSummaryScope mctx.mcCells.effectSummaries
+    && isNonEmptyL (filterList (holdsSameAtom mctx bound) open)
+
+holdsSameAtom : ModuleCtx -> List Atom -> Atom -> Bool
+holdsSameAtom mctx bound x = match findAtom (atomKey x) bound
+  None => False
+  Some y =>
+    let limit = authNorm (atomAuth y)
+    match authNorm (atomAuth x)
+      AVar cell if flexibleIndex mctx cell limit && reachedBy mctx cell limit =>
+        substituteIndex mctx cell limit
+        True
+      held => authSub limit held
+
+-- Do the lower bounds recorded of [cell] cover [limit]?
+reachedBy : ModuleCtx -> Ref Authvar -> Authority -> Bool
+reachedBy mctx cell limit =
+  match EffectSolver.authorityLowers mctx.mcCells.effectSummaries cell
+    [] => False
+    lowers => authSub limit (authJoinAll lowers)
+
+unifyIndexRowSolved : DynCtx -> EffRow -> EffRow -> Unit
+unifyIndexRowSolved dyn r1 r2 =
+  if rowTailIsJoin r1
     || rowTailIsJoin r2
     || rowHasRigid dyn.dcModule r1
     || rowHasRigid dyn.dcModule r2 then

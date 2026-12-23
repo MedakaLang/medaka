@@ -1,0 +1,2 @@
+xxno-such/a.txt: ENOENT
+yno-such/a.txt: ENOENT, yno-such/a.txt: ENOENT, no-such/a.txt: ENOENT

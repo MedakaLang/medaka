@@ -1,0 +1,31 @@
+-- A function is accepted at the exact type of the function it calls when an index joins a
+-- path with a row variable, and where the callback performs what the index names.
+import fs.{errCode}
+
+rd : (p : String) -> <FileRead p> String
+rd p = match readFile p
+  Ok s => s
+  Err e => p ++ ": " ++ errCode e
+
+data Box (e : Effect) a = Box (Unit -> <e> a)
+
+unbox : Box e a -> <e> a
+unbox (Box f) = f ()
+
+make : (Unit -> <e> String) -> (p : String) -> <e> Box <FileRead p | e> String
+make g p =
+  let s = g ()
+  Box (_ => s ++ g () ++ rd p)
+
+again : (Unit -> <e> String) -> (p : String) -> <e> Box <FileRead p | e> String
+again h p = make h p
+
+reads : (Unit -> <e> String) ->
+  (p : String) ->
+  <FileRead p | e> Box <FileRead p | e> String
+reads h p = make (_ => h () ++ rd p ++ ", ") p
+
+main : <FileRead "no-such/a.txt", Stdout> Unit
+main =
+  println (unbox (again (_ => "x") "no-such/a.txt"))
+  println (unbox (reads (_ => "y") "no-such/a.txt"))

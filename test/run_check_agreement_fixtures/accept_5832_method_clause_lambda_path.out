@@ -1,0 +1,2 @@
+no-such/a.txt: ENOENT
+no-such/a.txt: ENOENT
