@@ -13,6 +13,7 @@ import ir.core_ir.{
   leadingDictParams,
   originModule,
 }
+import ir.core_opt_inline.{isSited, raisesUnsited}
 import ir.core_walk.{bindName, bindPats, foldExpr, rewriteExprScoped}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup
@@ -42,15 +43,19 @@ defaultSpecializeBudget = SpecializeBudget {
 }
 
 -- [recursive] says the body calls itself with its given.  A call site in the
--- program's own bindings selects a recursive candidate, or any candidate when
+-- program's own bindings selects a recursive candidate, one that [raises] when
+-- the call has a source location, or any candidate when
 -- the call passes a lambda: the worker reads no dictionary, so the inliner can
 -- carry the lambda into its body (P7) and on to a loop the body calls.  A site
--- inside a worker, whose given is then a constant, selects any.
+-- inside a worker, whose given is then a constant, selects any.  [raises] says
+-- the body can abort at a place that names no source location: the worker reads
+-- no dictionary, so the inliner can give the abort the call's location (P8).
 data Candidate = Candidate {
   source : CBind,
   valueArity : Int,
   expressions : Int,
   recursive : Bool,
+  raises : Bool,
 }
 
 data Selection = Selection {
@@ -180,8 +185,12 @@ assessCandidate budget denied (b@(CBind name clauses _ _)) =
             valueArity = arity,
             expressions = expressions,
             recursive = recursive,
+            raises = any (c => raisesUnsited (clauseBody c)) clauses,
           }
     _ => Err "dictionary-parameters"
+
+clauseBody : CClause -> CExpr
+clauseBody (CClause _ body) = body
 
 eligibleClause : Int -> CClause -> Bool
 eligibleClause arity (CClause pats _) =
@@ -297,6 +306,7 @@ selectSite kind budget candidates occupied state caller scope (e@(CApp (CDict na
     Some (Err reason) => skip reason
     Some (Ok candidate) if kind == OriginalSite
       && not candidate.recursive
+      && not (candidate.raises && isSited site)
       && not (any isLambda args) => skip "not-self-recursive"
     Some (Ok candidate) => match routes
       [route] => match closedKey route

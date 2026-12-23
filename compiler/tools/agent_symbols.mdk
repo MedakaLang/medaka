@@ -196,6 +196,11 @@ checkedOnce snap key check = match hmGet key snap.snChecks
     hmSet key found snap.snChecks
     found
 
+-- Whether [snap] holds what a check found under [key].
+export
+wasChecked : Snapshot -> String -> Bool
+wasChecked snap key = isSome (hmGet key snap.snChecks)
+
 -- The imports of a project file as it writes them (`importSpellings`).
 export
 writtenImports : Snapshot -> String -> List (List String)

@@ -1,0 +1,4 @@
+-- `listRevMap` is a helper core declares and does not export.
+export
+reversed : List Int -> List Int
+reversed xs = listRevMap (x => x) xs

@@ -311,8 +311,7 @@ int second
 int twice
 ```
 
-The warning is still printed for this program. It compares the two declarations
-with each other and does not look for a third that covers the gap.
+With the third implementation in place the warning is gone too.
 
 ## Where an impl may live
 

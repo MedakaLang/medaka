@@ -3,8 +3,7 @@
 --
 -- `ModuleExports` is what an importer sees of a module.  `buildExportsWith`
 -- computes it from the module's own decls plus the surfaces of the modules its
--- `export import`s name; `coreExports` and `coreImportSurface` build the
--- prelude's.  A module's test sibling sees its full view instead
+-- `export import`s name; `coreExports` builds the prelude's.  A module's test sibling sees its full view instead
 -- (`ExportView`, `fullExportsOf`), the same type built by the full-view rule of
 -- every namespace.  This module imports no resolver state: `frontend.resolve`
 -- imports it, never the reverse.
@@ -24,7 +23,6 @@ import frontend.ast.{
   UsePath(..),
   useMemberLocal,
   IfaceMethod(..),
-  ImplMethod(..),
   DataVis(..),
   Field(..),
   ConPayload(..),
@@ -102,28 +100,12 @@ export
 ifaceMethodNm : IfaceMethod -> String
 ifaceMethodNm (IfaceMethod n _ _ _) = n
 
-implMethodNm : ImplMethod -> String
-implMethodNm (ImplMethod n _ _) = n
-
 export
 interfaceList : List Decl -> List (String, List String)
 interfaceList [] = []
 interfaceList ((DInterface { name = n, methods, ... }) :: rest) =
   (n, map ifaceMethodNm methods) :: interfaceList rest
 interfaceList (_ :: rest) = interfaceList rest
-
--- prelude value names (DFunDef/DTypeSig + DImpl & DInterface method names)
-export
-preludeValueNames : List Decl -> List String
-preludeValueNames [] = []
-preludeValueNames ((DFunDef _ n _ _ _ _) :: rest) = n :: preludeValueNames rest
-preludeValueNames ((DTypeSig _ n _ _) :: rest) = n :: preludeValueNames rest
-preludeValueNames ((DImpl { methods, ... }) :: rest) =
-  map implMethodNm methods ++ preludeValueNames rest
-preludeValueNames ((DInterface { methods, ... }) :: rest) =
-  map ifaceMethodNm methods ++ preludeValueNames rest
-preludeValueNames ((DAttrib _ d) :: rest) = preludeValueNames (d :: rest)
-preludeValueNames (_ :: rest) = preludeValueNames rest
 
 export
 fieldOwnersOf : List Decl -> List (String, String)
@@ -814,94 +796,58 @@ public export data ValueDecl = ValueDecl {
 
 -- ── core's export surface ──────────────────────────────────────────────────
 -- core is never in the driver's `known` list, because it is prepended to every
--- module rather than imported, so every `mid == "core"` site reads one of the two
--- surfaces here.
+-- module rather than imported, so every `mid == "core"` site reads the surface here.
 --
--- `coreExports` is what the prelude puts in every module's scope without an import.
--- It is built from the extractors that seed the scope and ignores visibility
--- markers: every top-level core name is in scope in every module (#2640).
+-- `coreExports` is both what the prelude puts in every module's scope without an
+-- import and what a `core` use-path (`import core.{…}`, `import core as C`,
+-- `export import core.{…}`) may name: core's exports, by the rule every module's are
+-- built.  Code desugar generates reaches core through the same surface, under the
+-- reserved alias (`ast.preludeQualified`).
 export
 coreExports : List Decl -> ModuleExports
-coreExports preludeDecls =
-  let values = preludeValueNames preludeDecls
-  let types = dataRecordNames preludeDecls
-  let ctors = ctorNames preludeDecls
-  let interfaces = interfaceList preludeDecls
-  let effects = effectNames preludeDecls
-  indexExports
-    ModuleExports {
-      modId = "core",
-      expValues = values,
-      expTypes = types,
-      -- the prelude ignores visibility markers, so none of its types withholds
-      -- constructors
-      expAbstractData = [],
-      expCtors = ctors,
-      expTypeCtors = typeCtorsAllOf preludeDecls,
-      expFieldOwners = fieldOwnersOf preludeDecls,
-      expInterfaces = map fst interfaces,
-      expIfaceMethods = interfaces,
-      expIfaceOrigins = map (i => (fst i, "core")) interfaces,
-      expTypeOrigins = map (n => (n, "core")) types,
-      expCtorOrigins = map (n => (n, "core")) ctors,
-      expValueOrigins = valueOrigins (coreValueRows interfaces values),
-      expEffects = effects,
-      expEffectOrigins = map (n => (n, "core")) effects,
-      expAbstractCtors = [],
-      expExterns = omEmpty,
-      unexportedNames = _ => [],
-      expNewtypeCtors = [],  -- the prelude declares no `newtype` today; nothing to refuse
-      nameSet = omEmpty,
-      ctorTypes = omEmpty,
-      ctorSet = omEmpty,
-      typeSet = omEmpty,
-      ifaceSet = omEmpty,
-      ctorDeclarers = omEmpty,
-      typeDeclarers = omEmpty,
-      ifaceDeclarers = omEmpty,
-      valueSet = omEmpty,
-      ownerSet = omEmpty,
-      ctorOrigin = omEmpty,
-    }
+coreExports preludeDecls = buildExports coreImports omEmpty "core" preludeDecls
 
--- What a `core` use-path may name: core's exports, by the rule every module's are
--- built.  `import core.{…}`, `import core as C` and `export import core.{…}` all
--- read it (see overPubUse / coreUseErrors), so a name core does not export is
--- refused at the use-path and crosses no re-export hop.
-export
-coreImportSurface : List Decl -> ModuleExports
-coreImportSurface preludeDecls =
-  buildExports (coreExports []) omEmpty "core" preludeDecls
+-- The surface core itself resolves a `core` use-path against: core imports nothing.
+coreImports : ModuleExports
+coreImports = indexExports ModuleExports {
+  modId = "core",
+  expValues = [],
+  expTypes = [],
+  expAbstractData = [],
+  expCtors = [],
+  expTypeCtors = [],
+  expFieldOwners = [],
+  expInterfaces = [],
+  expIfaceMethods = [],
+  expIfaceOrigins = [],
+  expTypeOrigins = [],
+  expCtorOrigins = [],
+  expValueOrigins = valueOrigins [],
+  expEffects = [],
+  expEffectOrigins = [],
+  expAbstractCtors = [],
+  expExterns = omEmpty,
+  unexportedNames = _ => [],
+  expNewtypeCtors = [],
+  nameSet = omEmpty,
+  ctorTypes = omEmpty,
+  ctorSet = omEmpty,
+  typeSet = omEmpty,
+  ifaceSet = omEmpty,
+  ctorDeclarers = omEmpty,
+  typeDeclarers = omEmpty,
+  ifaceDeclarers = omEmpty,
+  valueSet = omEmpty,
+  ownerSet = omEmpty,
+  ctorOrigin = omEmpty,
+}
 
--- The names core declares and does not export.  They are in scope in every
--- module all the same (#2640), so a tool that offers names to write leaves them
--- out itself.
+-- The names core declares and does not export.  The typechecker's schemes hold
+-- them beside core's exports, so a tool that offers names to write leaves them out.
 export
 corePrivateNames : List Decl -> OrdMap Unit
 corePrivateNames preludeDecls =
-  omFromNames ((coreImportSurface preludeDecls).unexportedNames ()) omEmpty
-
--- The prelude's own value rows: a name an interface of the prelude declares is
--- a method, any other a value.
-coreValueRows : List (String, List String) ->
-  List String ->
-  List (String, ValueDecl)
-coreValueRows interfaces values =
-  let methods = omFromNames (flatMap snd interfaces) omEmpty
-  let nsOf n = if omHasKey n methods then NsMethod else NsValue
-  map (n => ownValueRow "core" (nsOf n) n) values
-
--- type → its ctors, ignoring visibility (`nsTypeCtors`' vis-filtered direct rule
--- is for a real module's public surface; the prelude has no private names).  Feeds
--- `T(..)` expansion for `import core.{Option(..)}`.
-typeCtorsAllOf : List Decl -> List (String, List String)
-typeCtorsAllOf [] = []
-typeCtorsAllOf ((DNewtype { newtypeName = n, newtypeCtor = con }) :: rest) =
-  (n, [con]) :: typeCtorsAllOf rest
-typeCtorsAllOf ((DData { dataName = n, dataCtors = vs }) :: rest) =
-  (n, map variantName vs) :: typeCtorsAllOf rest
-typeCtorsAllOf ((DAttrib _ d) :: rest) = typeCtorsAllOf (d :: rest)
-typeCtorsAllOf (_ :: rest) = typeCtorsAllOf rest
+  omFromNames ((coreExports preludeDecls).unexportedNames ()) omEmpty
 
 -- ── the export-namespace table ─────────────────────────────────────────────
 -- One descriptor per `ModuleExports` export-namespace field, stating in ONE

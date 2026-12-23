@@ -26,8 +26,8 @@ Three additions to the emitting lowering, native backend only:
    `$worker$f a x = body` and `f a = K (x => $worker$f a x)`; a top-level value
    `v = K (x => body)` becomes `$worker$v x = body` and `v = K $worker$v`.
 2. Two inliner rules under a new reach `ThroughWrappers`: a wrapper is always taken
-   (P8), and so is a callee that takes a constructor parameter apart and calls a field
-   of it, such as `runPWith` (P9). P9's copy binds the field without testing the
+   (P9), and so is a callee that takes a constructor parameter apart and calls a field
+   of it, such as `runPWith` (P10). P10's copy binds the field without testing the
    constructor, which is the only one of its type.
 3. `simplify` reads a top-level value through even on a may-reach cycle when its
    fields are all names of top-level functions. `rewrap-forwards` then turns each

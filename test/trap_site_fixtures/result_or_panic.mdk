@@ -1,0 +1,4 @@
+parsed : Result String Int
+parsed = Err "bad digit"
+main =
+  println (resultOrPanic "parse" parsed)

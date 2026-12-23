@@ -69,7 +69,7 @@ declaredFixtureCount = 24
 rows : List (String, RuntimeOutcome)
 rows = [
   ("index_oob_read", oobAt "9"),
-  ("index_oob_write", Aborts "E-INDEX-OOB" "index 9 out of bounds"),
+  ("index_oob_write", oobAt "9"),
   ("index_oob_negative", oobAt "-3"),
   ("index_oob_string", oobAt "10"),
   ("index_oob_string_at_length", oobAt "3"),

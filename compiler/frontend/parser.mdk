@@ -38,6 +38,7 @@ import support.source_index.{
 }
 import support.stage_count.{stageBump}
 import frontend.ast.{
+  guardMiss,
   OpPlace(..),
   TyConOrigin(..),
   noBinderId,
@@ -1823,8 +1824,9 @@ ifConditionOnItsLine : String
 ifConditionOnItsLine =
   "the condition of an `if` begins on the `if` line, as in `if a > b then …`; a long condition continues onto the next line after a trailing operator such as `&&`"
 
--- `if let pat = e then t else f` desugars (at parse) to a two-arm match, exactly
--- to `match e { pat => t; _ => f }`.  Always has an else.
+-- `if let pat = e then t else f` desugars (at parse) to a two-arm match, to
+-- `match e { pat => t; _ => f }` with `guardMiss` for the `_`, so a pattern that
+-- always matches does not make `f` an unreachable arm.  Always has an else.
 ifLet : Parser Expr
 ifLet = defer
   expectTok TLet
@@ -1835,7 +1837,7 @@ ifLet = defer
   thenE <- parseExpr
   expectTok TElse
   elseE <- parseExpr
-  deferPure (EMatch scrut [Arm pat [] thenE, Arm PWild [] elseE])
+  deferPure (EMatch scrut [Arm pat [] thenE, Arm guardMiss [] elseE])
 
 ifPlain : Parser Expr
 ifPlain = ParserE (ctx pos =>

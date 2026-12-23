@@ -15,9 +15,12 @@
 -- import resolver as an argument, and these tests hand it a table.
 
 import test.{
+  Expectation,
   expectAll,
+  expectEach,
   expectEqual,
   expectErrContains,
+  expectFalse,
   expectOkThen,
   expectTextContainsAll,
   expectTrue,
@@ -32,7 +35,7 @@ import tools.gate_cmd.{
   invalidPrepareViolations, failureDetail, ciSplice, ciMatrixBegin, ciMatrixEnd,
   ciEarlyBegin, ciEarlyEnd
 }
-import test_process.{withScratchDir}
+import test_process.{underRoot, withScratchDir}
 import path.{normalize}
 import tools.gate_registry.{
   Gate,
@@ -1277,6 +1280,47 @@ test "a blast-radius verdict lists the path's own entries, with cost, and toolch
         blastTomlRow "plain" "cheap" "[\"stdlib/*.mdk\"]" "[]",
         blastTomlRow "unrelated" "cheap" "[\"compiler/*.mdk\"]" "[]",
       ]))
+
+-- A path's gate explain verdict is mapped when some gate's own sources, corpus or run
+-- module selects it, or a blast-radius rule does.
+mappedIn : List Gate -> String -> Expectation
+mappedIn gates path =
+  expectFalse (contains "UNMAPPED" (explainOutput path gates))
+
+test "the registry maps the front end, the emitter, the Makefile, test siblings and library sources" =
+  expectOkThen
+    (gates =>
+      expectEach
+        (map
+          (path => (path, mappedIn gates path))
+          [
+            "compiler/frontend/parser.mdk",
+            "compiler/frontend/lexer.mdk",
+            "compiler/frontend/parse_cache.mdk",
+            "compiler/frontend/ast_codec.mdk",
+            "compiler/backend/llvm_emit.mdk",
+            "Makefile",
+            "compiler/frontend/parser_test.mdk",
+            "compiler/tools/gate_cmd_test.mdk",
+            "stdlib/net.mdk",
+            "pds/test/serve_client_main.mdk",
+            "sqlite/test/oracle_support.mdk",
+            "gzip/lib/bitio.mdk",
+          ]))
+    (andThen
+      (mapErr display (readFile (underRoot "test/gates.toml")))
+      parseRegistry)
+
+test "a path no gate names is unmapped, whole-tree gates aside" =
+  expectOkThen
+    (gates =>
+      expectTrue
+        (contains
+          "UNMAPPED  nowhere/x.mdk"
+          (explainOutput "nowhere/x.mdk" gates)))
+    (andThen
+      (mapErr display (readFile (underRoot "test/gates.toml")))
+      parseRegistry)
 
 test "lexical normalisation drops . and empty segments and pops .." =
   expectEqual "/src/x" (normalize "/src/medaka/../x//./")

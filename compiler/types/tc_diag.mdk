@@ -16,6 +16,7 @@ import support.diag_codes.{DiagCode(..)}
 import types.tc_mono.{headTyconMono, headTyconNameMono, monoUnboundIds}
 import types.tc_state.{wPush}
 import types.tc_env.{ceRowIface, malformedHeadReaches}
+import types.impl_orphan.{builtinImplHome}
 import frontend.ast.{
   Ident(..),
   identOriginFold,
@@ -33,8 +34,8 @@ import types.tc_types.{
 }
 import map as IdMap
 export import types.publish.{tcCode, TcDiag(..), tcLoc, tcMsg}
-import support.ordmap.{omHasKey, omInsert, omLookup, OrdMap}
-import support.util.{anyList, filterList, listLen}
+import support.ordmap.{omEmpty, omHasKey, omInsert, omLookup, OrdMap}
+import support.util.{anyList, dedup, filterList, listLen}
 import types.registry.{HeadKey(..)}
 import types.tc_diag_text.{
   appliedArgs,
@@ -46,6 +47,7 @@ import types.tc_diag_text.{
   msgAtKey,
   noImplAdvice,
   noImplFoundMsg,
+  noImplImportAdvice,
   tupleImplArity,
   tupleImplIface,
   tupleImplLimitHint,
@@ -392,16 +394,52 @@ noImplHintNamed mctx iface label arg = do
   n <- headTyconNameMono arg
   if ifaceIsStdlibOwned mctx.mcGraph iface
     && headIsStdlibOwned mctx.mcGraph arg then
+    unimportedImplHint mctx iface.irName n
+  else
+    noImplHintFor mctx label n (appliedArgs arg) (implModules mctx iface arg)
+
+-- The import that brings a builtin type's impl of [iface] into the scope of the
+-- module being checked, when that is all the goal lacks.
+unimportedImplHint : ModuleCtx -> String -> String -> Option String
+unimportedImplHint mctx iface n = do
+  home <- builtinImplHome iface n
+  if omHasKey home (importClosure mctx) then
     None
   else
-    noImplHintFor mctx label n (appliedArgs arg)
+    Some (noImplImportAdvice iface n home)
 
--- The stdlib's interface at the stdlib's type has no remedy a program can
+importClosure : ModuleCtx -> OrdMap Unit
+importClosure mctx =
+  optionOr
+    omEmpty
+    (omLookup
+      mctx.mcCells.currentModuleRef.value
+      mctx.mcGraph.declEnvsRef.value.deReach)
+
+-- The program's modules that may declare an impl of [iface] at the head of [arg],
+-- empty when the module being checked is one of them (`impl_orphan.mdk`).
+implModules : ModuleCtx -> IfaceRef -> Mono -> List String
+implModules mctx iface arg =
+  let here = mctx.mcCells.currentModuleRef.value
+  let increments = mctx.mcGraph.config.value.tcIncrements
+  let mayDeclare m =
+    m == here || omHasKey here increments && omHasKey m increments
+  let headOrigin = match headTyconMono arg
+    Some (HkDecl (TkIdent (Ident _ io _))) => Some io
+    _ => None
+  match (identOriginOf iface.irOrigin, headOrigin)
+    (Some a, Some b) =>
+      let homes = dedup (map (identOriginFold "core" identity) [a, b])
+      if any mayDeclare homes then
+        []
+      else
+        filterList (m => not (stdlibOwnsModule mctx.mcGraph m)) homes
+    _ => []
+
+-- The stdlib's interface at the stdlib's type has no impl a program can
 -- write: the type cannot take `deriving`, and an `impl` would be an orphan
 -- (docs/spec/language-design.md "No Orphan Instances", `impl_orphan.mdk`).
 -- Either side owned by the program leaves a remedy of `noImplAdvice` open.
--- The context does not say which module is being checked, so a stdlib module
--- gets no hint for this pair either.
 -- The prelude is the stdlib's whatever the driver knows of the other modules.
 -- A type or interface with no resolved identity is taken as the program's.
 stdlibOwnsModule : GraphCtx -> String -> Bool
@@ -419,15 +457,20 @@ ifaceIsStdlibOwned gctx iface = match identOriginOf iface.irOrigin
   Some io => identOriginFold True (stdlibOwnsModule gctx) io
   None => False
 
-noImplHintFor : ModuleCtx -> String -> String -> Int -> Option String
-noImplHintFor mctx iface n applied
+noImplHintFor : ModuleCtx ->
+  String ->
+  String ->
+  Int ->
+  List String ->
+  Option String
+noImplHintFor mctx iface n applied homes
   -- #2158: was `tabHasName n mctx.mcCells.dataParamKindsRef.value`, an O(n)
   -- linear scan re-run per no-impl diagnostic. `dataParamNameIndexRef` is the
   -- same bare-name membership question (built from `tabKeyName` over exactly
   -- the same keys, kept in lockstep at every dataParamKindsRef write site —
   -- see the field's comment on `ModuleCtx`), answered via `omHasKey` instead.
   | omHasKey n mctx.mcCells.dataParamNameIndexRef.value =
-    Some (noImplAdvice iface n applied)
+    Some (noImplAdvice iface n applied homes)
   | otherwise = None
 
 -- The plain `noImplFoundMsg` and, when applicable, its hint, which is the

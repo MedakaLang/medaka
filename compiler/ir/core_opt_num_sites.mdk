@@ -1,0 +1,105 @@
+import frontend.ast.{Addr(..), Lit(..), Loc(..), Pat(..), noBinderId, noDeclLoc}
+import ir.core_ir.{
+  CExpr(..),
+  CImplEntry,
+  CProgram(..),
+  CallSite(..),
+  MethodEvidence(..),
+  entryKey,
+  ifaceWordOfKey,
+  intNumKey,
+  intNumTestName,
+  isGivenRooted,
+  undecidedCall,
+}
+import ir.core_walk.{rewriteProgram}
+import support.ordmap.{omFromNames, omEmpty, omKeys}
+import support.symbol_encoding.{hashName}
+import types.private_mangle.{dictTag}
+-- Arithmetic on a type known only through a `Num` dictionary, where the source
+-- names a location: the call `a / b` tests whether the dictionary is `Num Int`'s
+-- and, if so, runs the primitive operator, which traps at the operator's own
+-- location.  Every other instance is dispatched as before.
+--
+-- `Num Int`'s methods live in the prelude, whose bodies name no location, and
+-- the call into them is often a tail call, so nothing that runs on failure can
+-- find the operator.  The test costs one load and one comparison, and an `Int`
+-- then skips the slot load and the indirect call.
+--
+-- A dictionary carries a hash of its instance key as its header, so the test is
+-- exact only while no other instance of `Num` in the program shares `Num Int`'s
+-- hash.  The rewrite is left out of a program where one does, and the caller
+-- runs the pass on whole programs only.
+
+export
+siteGenericInt : CProgram -> CProgram
+siteGenericInt (prog@(CProgram _ _ _ impls _ _)) =
+  if testIsExact impls then
+    let fresh = Ref 0
+    rewriteProgram (siteCall fresh) prog
+  else
+    prog
+
+-- `Num Int` is an instance of the program, and no other `Num` instance has its
+-- dictionary header on either backend.
+testIsExact : List CImplEntry -> Bool
+testIsExact impls =
+  let iface = ifaceWordOfKey intNumKey
+  let keys =
+    omKeys
+      (omFromNames
+        (filter (key => ifaceWordOfKey key == iface) (map entryKey impls))
+        omEmpty)
+  elem intNumKey keys
+    && not (any (key => key /= intNumKey && sharesHeader key) keys)
+
+sharesHeader : String -> Bool
+sharesHeader key =
+  hashName key == hashName intNumKey || dictTag key == dictTag intNumKey
+
+siteCall : Ref Int -> CExpr -> CExpr
+siteCall fresh (e@(CApp (CMethod name ev) args (CallSite mode tail loc)))
+  | isSited loc
+    && isGivenRooted ev.meDispatch
+    && ev.meIface == ifaceWordOfKey intNumKey = match args
+    [a, b] => match operatorOf name
+      Some op => named fresh a (x => named fresh b (y =>
+        CIf
+          (intTest name ev)
+          (CBinPrim op x y "Int" loc)
+          (CApp (CMethod name ev) [x, y] (CallSite mode tail loc))))
+      None => e
+    -- `Num Int`'s `negate` is a subtraction from 0, and its message says so
+    [a] if name == "negate" => named fresh a (x =>
+      CIf
+        (intTest name ev)
+        (CBinPrim "-" (CLit (LInt 0)) x "Int" loc)
+        (CApp (CMethod name ev) [x] (CallSite mode tail loc)))
+    _ => e
+siteCall _ e = e
+
+isSited : Loc -> Bool
+isSited (Loc file _ _ _ _) = file /= ""
+
+operatorOf : String -> Option String
+operatorOf "add" = Some "+"
+operatorOf "sub" = Some "-"
+operatorOf "mul" = Some "*"
+operatorOf "div" = Some "/"
+operatorOf "rem" = Some "%"
+operatorOf _ = None
+
+intTest : String -> MethodEvidence -> CExpr
+intTest name ev =
+  CApp (CVar intNumTestName AGlobal) [CMethod name ev] undecidedCall
+
+-- [k] of an operand both arms read: the operand itself when it is a name or a
+-- literal, else a variable bound to it.
+named : Ref Int -> CExpr -> (CExpr -> CExpr) -> CExpr
+named _ (x@(CVar _ _)) k = k x
+named _ (x@(CLit _)) k = k x
+named fresh x k =
+  let n = !fresh
+  fresh := n + 1
+  let name = "$num\{intToString n}"
+  CLet False (PVar name noDeclLoc noBinderId) x (k (CVar name AGlobal))

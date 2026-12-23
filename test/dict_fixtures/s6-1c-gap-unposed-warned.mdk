@@ -1,0 +1,17 @@
+-- DICT-SEMANTICS §6.1 choice-point 2: `C (Pair Int a)` and `C (Pair a Int)` are
+-- ⊑-incomparable and no impl stands at their common instance `C (Pair Int Int)`.
+-- Acceptance is per-goal, and the one goal here, `C (Pair Int Bool)`, matches the first
+-- head alone (`a` cannot make `Pair a Int` into `Pair Int Bool`), so the program is
+-- accepted and prints 1.  The gap is a warning at the declaration.
+data Pair a b = MkPair a b
+
+interface C a where
+  cname : a -> Int
+
+impl C (Pair Int a) where
+  cname _ = 1
+
+impl C (Pair a Int) where
+  cname _ = 2
+
+main = println (cname (MkPair 1 True))

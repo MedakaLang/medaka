@@ -19,9 +19,8 @@ carriedTypeCtorsFrom : ModuleExports -> List String -> List String -> List (Stri
 carriedValueOriginsFrom : ModuleExports -> List (String, String) -> List (String, ValueDecl)
 carriedValuesFrom : ModuleExports -> List (String, String) -> List String
 coreExports : List Decl -> ModuleExports
-coreImportSurface : List Decl -> ModuleExports
+coreImports : ModuleExports
 corePrivateNames : List Decl -> Map String Unit
-coreValueRows : List (String, List String) -> List String -> List (String, ValueDecl)
 ctorEntry : Loc -> String -> ExpandedMember
 ctorNames : List Decl -> List String
 ctorsOfNamedType : ModuleExports -> String -> List (String, String)
@@ -47,7 +46,6 @@ fullExportsOf : ModuleExports -> Map String ModuleExports -> String -> List Decl
 ifaceMethodNm : IfaceMethod -> String
 ifaceMethodPairs : ModuleExports -> List String -> List (String, List String)
 ifaceMethodsOf : String -> List (String, List String) -> List String
-implMethodNm : ImplMethod -> String
 importFormIn : List AliasSite -> Decl -> ImportForm
 importFormsOf : List Decl -> Decl -> ImportForm
 importableCtors : ModuleExports -> List String
@@ -85,7 +83,6 @@ ownValueRow : String -> Ns -> String -> (String, ValueDecl)
 ownersForTypes : Map String Unit -> List (String, String) -> List (String, String)
 pathBoundNames : UsePath -> ModuleExports -> List Spelling
 plainUsePaths : List Decl -> List UsePath
-preludeValueNames : List Decl -> List String
 privilegedCarry : ModuleExports -> ModuleExports -> UsePath -> List String
 pubIfaceMethodSets : List Decl -> List (List String)
 pubUsePaths : List Decl -> List UsePath
@@ -100,7 +97,6 @@ ruleOf : ExportView -> ExpNs a -> Decl -> List a
 scanDecls : (Decl -> List a) -> List Decl -> List a
 singleImportName : List String -> Option String
 subjectOf : List SiblingPair -> String -> Option String
-typeCtorsAllOf : List Decl -> List (String, List String)
 typeCtorsOf : String -> ModuleExports -> Option (List String)
 typeDeclOf : (String -> Option ModuleExports) -> ModuleExports -> String -> Option (String, TypeDeclKind)
 typeOfCtor : String -> ModuleExports -> Option String

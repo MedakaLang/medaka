@@ -105,7 +105,7 @@ pass "$BASE/stdlib/ -> 200"
 # -- 2. it is the GENERATED index, not the synthetic chapter list -------------
 echo
 echo "2. the served index is the generated library index"
-want_entries="$(grep -cE '^- \[' "$DOCS/index.md" || true)"
+want_entries="$(grep -cE '^ *- \[' "$DOCS/index.md" || true)"
 # Entry links as render_docs.mjs emits them: <li><a href="mod.html#anchor">.
 grep -oE '<li><a href="[^":#]+\.html#[^"]*"' "$idx" | sed -E 's/^<li><a href="//; s/"$//' > "$WORK/links.txt" || true
 got_entries="$(wc -l < "$WORK/links.txt" | tr -d ' ')"
@@ -125,7 +125,7 @@ fi
 # against the served set as multisets (sorted comparison; duplicates in
 # index.md, e.g. two names sharing one anchor, are expected and must match
 # on both sides, not just be deduped away).
-grep -E '^- \[' "$DOCS/index.md" | grep -oE '\]\([^)]+\)' \
+grep -E '^ *- \[' "$DOCS/index.md" | grep -oE '\]\([^)]+\)' \
   | sed -E 's/^\]\(//; s/\)$//; s/\.md#/.html#/' | sort > "$WORK/want_links.txt"
 sort "$WORK/links.txt" > "$WORK/got_links.txt"
 added=0; missing_links=0

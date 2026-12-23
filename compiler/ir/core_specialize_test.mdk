@@ -3,7 +3,8 @@ import test.{
   expectTextContainsAll
 }
 import frontend.ast.{
-  Addr(..), BinderId(..), Lit(..), Pat(..), Route(..), noBinderId, noDeclLoc
+  Addr(..), BinderId(..), Lit(..), Loc(..), Pat(..), Route(..), noBinderId,
+  noDeclLoc
 }
 import ir.core_ir.{
   CBind(..),
@@ -370,6 +371,39 @@ test "a non-recursive function called with a lambda at a closed instance gets a 
       expectEqual 1 (countClosedMethods closed (workerBody worker)),
     ]
     found => expectEqual 1 (length found)
+
+-- `mustHelper`: its method through the given, else a `panic` at [at].
+raisingHelper : Loc -> CProgram -> CProgram
+raisingHelper at (CProgram bs ca ct im mc facts) =
+  let panicked =
+    CApp
+      (CVar "panic" AGlobal)
+      [CLit (LString "none")]
+      (CallSite CallDynamic False at)
+  let answer = CApp (method (RDict "$dict")) [CVar "y" AGlobal] undecidedCall
+  let bind =
+    CBind
+      "mustHelper"
+      [
+        CClause
+          [pv "$dict" 70, pv "y" 71]
+          (CIf (CLit (LBool True)) answer panicked),
+      ]
+      noDeclLoc
+      (BinderId owner 72)
+  CProgram (bs ++ [bind]) ca ct im mc facts
+
+test "a function that panics without a location gets a worker at a located call" =
+  let at file = Loc file 3 2 3 9
+  let workersOf panicLoc callLoc =
+    let site = CallSite CallDynamic False callLoc
+    let call = CApp (CDict "mustHelper" [closed]) [CLit (LInt 1)] site
+    length (workers (run (raisingHelper panicLoc (programWith [call]))))
+  expectAll [
+    expectEqual 1 (workersOf noDeclLoc (at "user.mdk")),
+    expectEqual 0 (workersOf noDeclLoc noDeclLoc),
+    expectEqual 0 (workersOf (at "lib.mdk") (at "user.mdk")),
+  ]
 
 test "a function that only passes its given on to itself is not a candidate" =
   let body = callWalk (RDict "$dict") [CVar "n" AGlobal, CVar "x" AGlobal]

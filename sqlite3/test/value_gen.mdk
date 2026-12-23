@@ -326,7 +326,7 @@ badTexts =
 realLiteral : Float -> String
 realLiteral x =
   if x == 0.0 then
-    if floatSignBit x then "(-1.0 * 0.0)" else "0.0"
+    if 1.0 / x < 0.0 then "(-1.0 * 0.0)" else "0.0"
   else if x > maxFloat then
     "9e999"
   else if x < negate maxFloat then
@@ -461,5 +461,5 @@ parseRendered line = match split "|" line
    and the sign of a zero, TEXT and BLOB by bytes. -}
 export
 sameValue : Value -> Value -> Bool
-sameValue (Real a) (Real b) = a == b && floatSignBit a == floatSignBit b
+sameValue (Real a) (Real b) = a == b && (a /= 0.0 || 1.0 / a == 1.0 / b)
 sameValue a b = a == b

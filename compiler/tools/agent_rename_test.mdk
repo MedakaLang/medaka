@@ -890,6 +890,14 @@ test "medaka_rename answers with the edits, their digests and the delta, or refu
     let doc = field "structuredContent" done
     -- `idle` imports `helper` without using it, so only a check of it finds the clash.
     let broken = askTool dir "idle.mdk" "helper" "useless" 0
+    let bounded =
+      askWith
+        [("limit", JInt 1), ("dryRun", JBool True)]
+        dir
+        "lib.mdk"
+        "scale"
+        "grown"
+        1
     [
       ("no error", expectEqual (JBool False) (field "isError" done)),
       ("nothing new", expectEqual (jArray []) (field "new" doc)),
@@ -914,17 +922,23 @@ test "medaka_rename answers with the edits, their digests and the delta, or refu
               ["main.mdk", "member.mdk", "wild.mdk"]))
           (field
             "entries"
-            (field
-              "checked"
-              (field
-                "structuredContent"
-                (askWith
-                  [("limit", JInt 1), ("dryRun", JBool True)]
-                  dir
-                  "lib.mdk"
-                  "scale"
-                  "grown"
-                  1)))),
+            (field "checked" (field "structuredContent" bounded))),
+      ),
+      (
+        "a dependent that no check loaded is named, and is no gap",
+        expectAll [
+          expectEqual
+            JNull
+            (field "incomplete" (field "structuredContent" bounded)),
+          expectTextContainsAll
+            [
+              "That check did not load",
+              "every name in them means what it meant",
+              "lib_test.mdk",
+              "\"notLoaded\"",
+            ]
+            (render bounded),
+        ],
       ),
       (
         "where an exported name is not looked for is said",

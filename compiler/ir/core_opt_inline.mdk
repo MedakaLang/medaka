@@ -79,7 +79,7 @@ import types.runtime_types.{
 -- type applied to variables and wildcards (`admitsParam`).  It is not marked
 -- `@noinline`, does not name itself (an entry: its own method at its own
 -- instance), binds no dictionary, and has a body of at most `inlineBudget`
--- nodes.  A call is inlined only where `profitable` (P1 to P4) or, for an impl
+-- nodes.  A call is inlined only where `profitable` or, for an impl
 -- entry, the P5 trial (`trialled`) says so, and the block it becomes is
 -- simplified on the spot; a call met inside a trial's block is judged with the
 -- whole block.
@@ -112,8 +112,8 @@ smallBodyBudget : Int
 smallBodyBudget = 16
 
 -- Which calls the pass takes: those that pay by P1 to P5, those and every call
--- of a small body (P6), or those and every call through a function wrapper (P8,
--- P9).
+-- of a small body (P6), or those and every call through a function wrapper (P9,
+-- P10).
 public export data InlineReach =
   | PayingCalls
   | EverySmallCall
@@ -136,9 +136,10 @@ inlineSiteBudget = 64
 -- (`skipOtherwise`).  [free] holds the names the body reads that its own binders
 -- do not bind, parameters excepted; [branches] and [fallsThrough] say whether
 -- the body has an `if` and reads the fall-through sentinel; [entry] says the
--- callee is an impl entry, the one kind P5 tries.  [forwards] says the body is a
--- wrapper's (`core_opt_wrapper.forwardsToWorker`), and [unwraps] that it is a call
--- of a field of a constructor parameter on atoms.
+-- callee is an impl entry, the one kind P5 tries; [raises] says the body can
+-- abort at a place that names no source location (`raisesUnsited`).  [forwards]
+-- says the body is a wrapper's (`core_opt_wrapper.forwardsToWorker`), and
+-- [unwraps] that it is a call of a field of a constructor parameter on atoms.
 data Callee = Callee {
   ceParams : List Pat,
   ceBody : CExpr,
@@ -148,6 +149,7 @@ data Callee = Callee {
   ceBranches : Bool,
   ceFallsThrough : Bool,
   ceEntry : Bool,
+  ceRaises : Bool,
   ceForwards : Bool,
   ceUnwraps : Bool,
 }
@@ -231,18 +233,29 @@ data Site = SiteTuple Int | SiteScrutinee (List CArm) CTree | SitePlain
 --   (`specializeStaticArgs`), as GHC's inliner favours a lambda argument.  A
 --   body that only calls the lambda gains one indirect call, which clang's
 --   inlining can take as well;
--- - P8 (`ThroughWrappers` only): the callee is a wrapper
+-- - P8: the call has a source location and the body can abort at a place that has
+--   none, as a library function's `panic` does.  The copy takes the call's
+--   location (`inheritCalls`), so the message names the call at no cost to a run
+--   that does not fail;
+-- - P9 (`ThroughWrappers` only): the callee is a wrapper
 --   (`core_opt_wrapper.splitWrappedFunctions`), so the block builds the closure
 --   and the cell the call did, and where the value is taken apart at the site
 --   `simplify` leaves a call of the worker in their place;
--- - P9 (`ThroughWrappers` only): the callee takes a constructor parameter apart
+-- - P10 (`ThroughWrappers` only): the callee takes a constructor parameter apart
 --   and its body calls a field of it, as a function that runs a wrapped function
 --   does.  The block is a decision on the argument and that call, so a wrapper
 --   built at the site meets it; clang inlines such a callee only inside its own
 --   module.
-profitable : Inliner -> OrdMap Unit -> Site -> Callee -> List CExpr -> Bool
-profitable inliner scope site callee args =
-  returnsRaw32 callee
+profitable : Inliner ->
+  OrdMap Unit ->
+  Site ->
+  CallSite ->
+  Callee ->
+  List CExpr ->
+  Bool
+profitable inliner scope site call callee args =
+  callee.ceRaises && isSited call
+    || returnsRaw32 callee
     || isTupleSite site callee
     || settledByLiterals inliner.inFacts scope callee args
     || settlesDecision inliner.inFacts scope site callee args
@@ -250,6 +263,33 @@ profitable inliner scope site callee args =
     || not callee.ceEntry && passesLambda callee args
     || inliner.inReach == ThroughWrappers
       && (callee.ceForwards || callee.ceUnwraps)
+
+export
+isSited : CallSite -> Bool
+isSited (CallSite _ _ loc) = not (unsited loc)
+
+unsited : Loc -> Bool
+unsited (Loc file _ _ _ _) = file == ""
+
+-- [body] runs, in its own activation, an abort or a division that names no
+-- source location.
+export
+raisesUnsited : CExpr -> Bool
+raisesUnsited (CLam _ _) = False
+raisesUnsited (CApp (CVar name _) args (CallSite _ _ loc)) =
+  unsited loc && elem name abortingExterns || any raisesUnsited args
+raisesUnsited (CBinPrim op l r tag loc) =
+  unsited loc && elem op ["/", "%"] && tag /= "Float" && not (isLiteral r)
+    || raisesUnsited l
+    || raisesUnsited r
+raisesUnsited e = match coreChildren e
+  Some kids => any raisesUnsited kids
+  None => False
+
+-- The externs a library body stops the program with.
+abortingExterns : List String
+abortingExterns =
+  ["panic", "indexError", "indexErrorAt", "sliceError", "stringSliceBytes"]
 
 passesLambda : Callee -> List CExpr -> Bool
 passesLambda callee args =
@@ -593,7 +633,7 @@ inlineAt inliner depth spent scope site call found args =
     trialCall inliner depth spent scope site call found args
   else do
     callee <- admitted inliner depth spent scope found args
-    if profitable inliner scope site callee args then
+    if profitable inliner scope site call callee args then
       Some (expand inliner depth spent scope (calleeAt call callee) args)
     else if callee.ceEntry then
       trialled inliner depth spent scope (calleeAt call callee) args
@@ -601,7 +641,8 @@ inlineAt inliner depth spent scope site call found args =
       None
 
 -- Inlining removes the dynamic caller from which an unsited call inherits.
--- Stamp only work evaluated by this activation. A closure gets its caller when applied.
+-- Stamp only work evaluated by this activation, on every node that carries a
+-- trap site. A closure gets its caller when applied.
 calleeAt : CallSite -> Callee -> Callee
 calleeAt (CallSite _ _ (Loc "" _ _ _ _)) callee = callee
 calleeAt (CallSite _ _ loc) callee =
@@ -616,7 +657,23 @@ inheritCalls loc (CApp head args (CallSite mode tail (Loc "" _ _ _ _))) =
     (inheritCalls loc head)
     (map (inheritCalls loc) args)
     (CallSite mode tail loc)
+inheritCalls loc (CBinPrim op l r tag site) =
+  CBinPrim op (inheritCalls loc l) (inheritCalls loc r) tag (siteOr loc site)
+inheritCalls loc (CUnOp op x tag site) =
+  CUnOp op (inheritCalls loc x) tag (siteOr loc site)
+inheritCalls loc (CDecision scrut arms tree) =
+  mapChildren
+    (inheritCalls loc)
+    (CDecision scrut arms (mapFails (failAt loc) tree))
 inheritCalls loc e = mapChildren (inheritCalls loc) e
+
+siteOr : Loc -> Loc -> Loc
+siteOr outer site = if unsited site then outer else site
+
+failAt : Loc -> FailSite -> FailSite
+failAt loc (NoArm site) = NoArm (siteOr loc site)
+failAt loc (LetRefuted site) = LetRefuted (siteOr loc site)
+failAt loc (VariantMiss site con) = VariantMiss (siteOr loc site) con
 
 inheritValue : Loc -> CBind -> CBind
 inheritValue loc (CBind name [CClause [] rhs] site id) =
@@ -645,7 +702,7 @@ admitted inliner depth spent scope found args = do
 -- unless a run of the trial refused its key.  The decision that takes a
 -- constructor parameter apart carries the key (`paramMark`), so a run whose
 -- settled block still holds that decision names the call: its argument was not
--- a known constructor there, and the copy would remove nothing.  A callee P9
+-- a known constructor there, and the copy would remove nothing.  A callee P10
 -- takes carries no key (`unsettled`): its copy stands whatever its argument is.
 -- A call scrutinized or taken apart by a tuple was met first as a plain call.
 trialCall : Inliner ->
@@ -679,7 +736,7 @@ trialCall inliner depth spent scope SitePlain call found args =
       (admitted inliner depth spent scope found args)
 trialCall _ _ _ _ _ _ _ _ = None
 
--- P9 takes [callee] at every site.
+-- P10 takes [callee] at every site.
 takesUnwrap : Inliner -> Callee -> Bool
 takesUnwrap inliner callee =
   inliner.inReach == ThroughWrappers && callee.ceUnwraps
@@ -802,7 +859,7 @@ expand inliner depth spent scope callee args =
 
 -- The block a call becomes before it is simplified: the arguments bound, then the
 -- body with its own calls inlined.  [fail] is the failure site of the decisions
--- that take constructor parameters apart.  A callee P9 takes gets decisions
+-- that take constructor parameters apart.  A callee P10 takes gets decisions
 -- without a test, which no rule needs to find again and no engine needs to run:
 -- a constructor parameter's constructor is the only one of its type
 -- (`admitsParam`).
@@ -1214,6 +1271,7 @@ candidate facts pats body =
       ceBranches = hasBranch guarded,
       ceFallsThrough = readsFallthrough guarded,
       ceEntry = False,
+      ceRaises = raisesUnsited guarded,
       ceForwards = forwardsToWorker guarded,
       ceUnwraps = callsField pats guarded,
     }

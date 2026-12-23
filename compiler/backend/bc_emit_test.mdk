@@ -2424,7 +2424,7 @@ test "a linked library value is read through a global import" =
 numPrelude : String
 numPrelude =
   """
-interface Num a where
+export interface Num a where
   fromInt : Int -> a
 impl Num Int where
   fromInt n = n

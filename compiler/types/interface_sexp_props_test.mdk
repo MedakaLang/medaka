@@ -483,16 +483,16 @@ tinyPrelude = (
   desugar
     (parse
       (stringJoin "\n" [
-        "data Option a = None | Some a",
-        "interface Sized a where",
+        "export data Option a = None | Some a",
+        "export interface Sized a where",
         "  size : a -> Int",
         "impl Sized (Option a) where",
         "  size None = 0",
         "  size (Some _) = 1",
-        "idf x = x",
-        "sizeOf : Option a -> Int",
+        "export idf x = x",
+        "export sizeOf : Option a -> Int",
         "sizeOf o = size o",
-        "withStdin : (Unit -> <Stdin | e> String) -> <Stdin | e> String",
+        "export withStdin : (Unit -> <Stdin | e> String) -> <Stdin | e> String",
         "withStdin f = f ()",
         "",
       ])),

@@ -21,17 +21,17 @@ import ir.core_walk.{bindName}
 prelude : String
 prelude =
   """
-interface Ord a where
+export interface Ord a where
   lt : a -> a -> Bool
 impl Ord Int where
   lt a b = a < b
 impl Ord Float where
   lt a b = a < b
-data Tree a = Leaf | Node (Tree a) a (Tree a)
-size : Tree a -> Int
+public export data Tree a = Leaf | Node (Tree a) a (Tree a)
+export size : Tree a -> Int
 size Leaf = 0
 size (Node l _ r) = size l + 1 + size r
-applyTo : (Int -> Int) -> Int -> Int
+export applyTo : (Int -> Int) -> Int -> Int
 applyTo g x = g x
 """
 

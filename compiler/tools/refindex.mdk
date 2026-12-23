@@ -55,6 +55,7 @@
 -- non-allocating scan-quadratic, so op-count is the discriminator).
 
 import frontend.ast.{
+  guardMissName,
   implIfaceLoc,
   patAnnotTys,
   variantName,
@@ -535,7 +536,7 @@ headIsUpper s = match arrayGet 0 (stringToChars s)
 -- (`RecPatField name l None`) now carries the field-name token `Loc` too (#913
 -- Inc 2b), so the `fb` (fallback) Loc is used only for compiler-synthetic binders.
 patBinders : Loc -> Pat -> List (String, Loc)
-patBinders _ (PVar x l _) = [(x, l)]
+patBinders _ (PVar x l _) = if x == guardMissName then [] else [(x, l)]
 patBinders _ PWild = []
 patBinders _ (PLit _) = []
 patBinders fb (PCon _ _ ps) = flatMap (patBinders fb) ps

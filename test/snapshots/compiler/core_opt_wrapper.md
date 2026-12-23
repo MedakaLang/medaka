@@ -26,7 +26,7 @@ import types.symbol_origins.{SymbolOrigin(..)}
 -- `v = K $worker$v`.
 --
 -- The wrapper is small whatever the body's size, so the inliner takes every
--- call of it (`core_opt_inline`, P8).  Where the value it builds is taken apart
+-- call of it (`core_opt_inline`, P9).  Where the value it builds is taken apart
 -- on the spot, `simplify` then reduces the application of the lambda (R5, R6,
 -- R8): the site calls the worker, and neither the closure nor the cell is
 -- built.  A read of the value `v` that is taken apart becomes a call of its

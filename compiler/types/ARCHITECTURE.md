@@ -95,7 +95,7 @@ the side tables `ir/`, `eval/` and `backend/` read (dispositions, runtime types,
 | `runtime_grants.mdk` | Path-argument counts of the file-grant externs | `runtimePathCount`, `fileGrantExterns` |
 | `runtime_ops.mdk` | Runtime facts for primitive operators, read from the solved type representation only: no graph, evidence or backend state | `arithmeticTag` |
 | `value_main.mdk` | What the auto-print judgment of a value `main` reads off the entry module's declarations: another binding's use of `main`, and whether a diagnostic lies inside `main`'s binding; pure over the AST | `mainUseSite`, `inMainBinding`, `mainUsedMsg` |
-| `impl_orphan.mdk` | Whether an impl may be declared in a module: the interface's module, or the module of a type constructor written anywhere in the head, with the home table of the compiler-provided types | `implPlacement`, `ImplPlacement`, `builtinTypeHome` |
+| `impl_orphan.mdk` | Whether an impl may be declared in a module: the interface's module, or the module of a type constructor written anywhere in the head, with the home table of the compiler-provided types and of their impls | `implPlacement`, `ImplPlacement`, `builtinTypeHome`, `builtinImplHome` |
 
 ## Module-to-spec map
 One row per module in the Parts table. The `tc_*` and `typecheck` rows are the `-- Spec:` line of the module header; the other rows cite what the header or a spec section that names the module governs, and say "unsourced here" where neither does. `DICT`, `EFFECTS`, `HM-CORE` and `SHADOW` are `docs/spec/*-SEMANTICS.md`; `FFI-ABI`, `TYPECHECK-CONTRACTS` and `EFFECTS-ARCHITECTURE` are `compiler/*.md`. HM-CORE sections 2 to 6 are owed (#2555).

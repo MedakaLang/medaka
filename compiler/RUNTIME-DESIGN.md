@@ -726,6 +726,23 @@ whose file is absent is an invariant failure, while unlocated sites retain word 
 Automatic package/interface loading belongs to V1. WasmGC keeps named GC
 types and ordinal discriminants; its trap sites share the planned file table with native.
 
+A run-time failure names a source location only if the code that aborts holds one, and
+a native or WasmGC program keeps no record of its calls. A site is therefore an
+immediate on the failing path, and a successful run pays nothing for it. The prelude's
+own nodes carry no location, so a failure inside it takes one from the program's code:
+
+- a located call of a library function that can abort is inlined, and every trap of the
+  copy takes the call's site (P8 and `inheritCalls`, `compiler/ir/core_opt_inline.mdk`);
+  a function that takes a dictionary is copied for the instance first
+  (`compiler/ir/core_specialize.mdk`);
+- a located operator on a type known only through a `Num` dictionary tests whether the
+  dictionary is `Num Int`'s and runs the primitive operator if so
+  (`compiler/ir/core_opt_num_sites.mdk`).
+
+A library function over the inliner's node budget, one that recurses, and one reached as
+a value keep their traps unlocated. The bytecode VM reads the location from its call
+frames instead, so it locates these too.
+
 ### 8.7 Dictionaries are method tables
 
 An instance witness (dictionary) is a method table, planned once as `EmitPlan.methodTables`

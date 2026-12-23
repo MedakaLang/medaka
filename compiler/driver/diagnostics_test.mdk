@@ -1221,6 +1221,35 @@ test "a do bind is judged by the pattern the user wrote" = expectEach [
   ),
 ]
 
+-- [want] warnings for an `if let` binding [pat] from [rhs].
+ifLetCase : Int -> String -> String -> <IO> Expectation
+ifLetCase want pat rhs =
+  expectDiags
+    "W-"
+    want
+    """data Box = Box Int
+main = println (if let \{pat} = \{rhs} then 1 else 0)
+"""
+
+test "an if let whose pattern always matches leaves its else unremarked" = expectEach
+  [
+    ("a tuple", ifLetCase 0 "(a, b)" "(1, 2)"),
+    ("a single constructor", ifLetCase 0 "Box a" "Box 1"),
+    ("a variable", ifLetCase 0 "a" "3"),
+    ("a refutable pattern", ifLetCase 0 "Some a" "Some 1"),
+    ("a dead alternative", ifLetCase 1 "(Some _ | Some 1)" "Some 2"),
+    (
+      "the match it stands for keeps its warning",
+      expectDiags
+        "W-UNREACHABLE-ARM"
+        1
+        """main = println (match (1, 2)
+  (a, b) => a + b
+  _ => 0)
+""",
+    ),
+  ]
+
 -- [want] warnings for a guarded function whose first guard is [guard] over `o`.
 guardBindCase : Int -> String -> String -> String -> <IO> Expectation
 guardBindCase want needle ty guard =

@@ -13,6 +13,7 @@ ir.core_lint
 ir.core_opt_devirt
 ir.core_opt_inline
 ir.core_opt_lift
+ir.core_opt_num_sites
 ir.core_opt_simplify
 ir.core_opt_static
 ir.core_opt_static_args

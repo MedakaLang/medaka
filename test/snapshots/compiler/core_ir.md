@@ -1,5 +1,5 @@
 # META
-source_lines=1063
+source_lines=1075
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{CoreSymbolOrigins, SymbolOrigin(..)}
@@ -430,6 +430,18 @@ runtimeBoundKind name = lookupAssoc name runtimeBoundHeads
 export
 isRuntimeBoundHead : String -> Bool
 isRuntimeBoundHead name = isSome (runtimeBoundKind name)
+
+-- The head of `$isIntNum <method>`, whether the dictionary the method occurrence
+-- dispatches through is `Num Int`'s (`core_opt_num_sites`).  An emitter reads the
+-- occurrence's evidence and never its slot.
+export
+intNumTestName : String
+intNumTestName = "$isIntNum"
+
+-- The key of the prelude's `Num Int` instance.
+export
+intNumKey : String
+intNumKey = "core::Num|Int|"
 public export data CClause = CClause (List Pat) CExpr
 
 -- ── typeclass impls (slice 5) ───────────────────────────────────────────────
@@ -1147,6 +1159,10 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "runtimeBoundKind" ((PVar "name")) (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "runtimeBoundHeads")))
 (DTypeSig true "isRuntimeBoundHead" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isRuntimeBoundHead" ((PVar "name")) (EApp (EVar "isSome") (EApp (EVar "runtimeBoundKind") (EVar "name"))))
+(DTypeSig true "intNumTestName" (TyCon "String"))
+(DFunDef false "intNumTestName" () (ELit (LString "$isIntNum")))
+(DTypeSig true "intNumKey" (TyCon "String"))
+(DFunDef false "intNumKey" () (ELit (LString "core::Num|Int|")))
 (DData Public "CClause" () ((variant "CClause" (ConPos (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr")))) ())
 (DData Public "CImplEntry" () ((variant "CImplEntry" (ConPos (TyCon "String") (TyCon "Int") (TyCon "Int") (TyCon "CImplBody")))) ())
 (DData Public "CImplBody" () ((variant "CImplTagged" (ConPos (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "ImplSym") (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (variant "CImplDefault" (ConPos (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "ImplSym") (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr")))) ())
@@ -1384,6 +1400,10 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DFunDef false "runtimeBoundKind" ((PVar "name")) (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "runtimeBoundHeads")))
 (DTypeSig true "isRuntimeBoundHead" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isRuntimeBoundHead" ((PVar "name")) (EApp (EVar "isSome") (EApp (EVar "runtimeBoundKind") (EVar "name"))))
+(DTypeSig true "intNumTestName" (TyCon "String"))
+(DFunDef false "intNumTestName" () (ELit (LString "$isIntNum")))
+(DTypeSig true "intNumKey" (TyCon "String"))
+(DFunDef false "intNumKey" () (ELit (LString "core::Num|Int|")))
 (DData Public "CClause" () ((variant "CClause" (ConPos (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr")))) ())
 (DData Public "CImplEntry" () ((variant "CImplEntry" (ConPos (TyCon "String") (TyCon "Int") (TyCon "Int") (TyCon "CImplBody")))) ())
 (DData Public "CImplBody" () ((variant "CImplTagged" (ConPos (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "ImplSym") (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (variant "CImplDefault" (ConPos (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "ImplSym") (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr")))) ())

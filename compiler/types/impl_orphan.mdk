@@ -58,6 +58,18 @@ builtinTypeHome "I64" = Some "i64"
 builtinTypeHome "Array" = Some "array"
 builtinTypeHome _ = None
 
+-- The module a goal of a stdlib interface at a builtin type needs in scope: the type's
+-- `builtinTypeHome` when the impl is declared there, `None` when the prelude has it or
+-- there is none.
+export
+builtinImplHome : String -> String -> Option String
+builtinImplHome iface ty =
+  let declared = match ty
+    "Array" => ["Filterable"]
+    "U64" => ["Bounded", "Hashable", "Display", "Debug"]
+    _ => ["Eq", "Ord", "Num", "Bounded", "Hashable", "Display", "Debug"]
+  if elem iface declared then builtinTypeHome ty else None
+
 -- Where a name is declared: in one module, or (a `builtinTypeHome` type) by the
 -- stdlib as a whole, with the module that carries its impls named for the diagnostic.
 -- Not a `Result`: neither case is a failure.

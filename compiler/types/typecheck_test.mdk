@@ -11,6 +11,7 @@ import test.{
   expectEach,
   expectEqual,
   expectFalse,
+  expectTextContainsAll,
   expectGreaterThan,
   expectLessThan,
   expectSatisfies,
@@ -668,7 +669,7 @@ test "no-impl hint is dropped for a stdlib-owned type" =
       ("TYPE ERROR: no impl of Eq for Box", [None]),
       (
         "TYPE ERROR: no impl of Eq for Box",
-        [Some "add `deriving (Eq)` to `Box` or write `impl Eq Box`"],
+        [Some "add `deriving (Eq)` to `Box` or write `impl Eq Box` in `boxes`"],
       ),
     )
     (
@@ -714,7 +715,7 @@ test "finalized scheme queries drain numeric predicates on cold and keyed calls"
 
 arithmeticPreludeSource : String
 arithmeticPreludeSource = joinNl [
-  "interface Num a where",
+  "export interface Num a where",
   "  add : a -> a -> a",
   "  sub : a -> a -> a",
   "  mul : a -> a -> a",
@@ -1869,16 +1870,18 @@ bindNameOf : CBind -> String
 bindNameOf (CBind n _ _ _) = n
 
 test "the join of two authority variables lists them in the order the signature quantifies them" =
-  expectTrue
-    (S.contains
-      "(CBinPrim \"++\" (CBinPrim \"++\" (CList) (CVar \"$auth_inner_0\" AGlobal)) (CVar \"$auth_inner_1\" AGlobal))"
-      (loweredBindText
-        (joinNl [
-          "inner : (a : String) -> (b : String) -> <FileRead a, FileRead b> Unit",
-          "inner a b = ()",
-          "main = inner \"a\" \"b\"",
-        ])
-        "inner"))
+  expectTextContainsAll
+    [
+      "(CLet false (PVar \"$grant_arg_0\") (CVar \"$auth_inner_0\" AGlobal)",
+      "(CBinPrim \"++\" (CBinPrim \"++\" (CList) (CVar \"$grant_arg_0\" AGlobal)) (CApp (CVar \"$grant_arg_2\" AGlobal) ((CVar \"$auth_inner_1\" AGlobal)) CallExact false))",
+    ]
+    (loweredBindText
+      (joinNl [
+        "inner : (a : String) -> (b : String) -> <FileRead a, FileRead b> Unit",
+        "inner a b = ()",
+        "main = inner \"a\" \"b\"",
+      ])
+      "inner")
 
 test "method occurrence freezes declared arity before higher-order specialization" =
   expectEqual
@@ -3078,11 +3081,11 @@ test "mutually recursive top-level and where bindings still form one group" =
 -- visible only in the sticky accumulator and in the evidence it records.
 drainPreludeSource : String
 drainPreludeSource = joinNl [
-  "interface Eq a where",
+  "export interface Eq a where",
   "  eq : a -> a -> Bool",
   "impl Eq Int where",
   "  eq _ _ = True",
-  "interface Display a where",
+  "export interface Display a where",
   "  display : a -> String",
   "impl Display String where",
   "  display s = s",
@@ -3090,7 +3093,7 @@ drainPreludeSource = joinNl [
   "  display _ = \"int\"",
   "impl Display Float where",
   "  display _ = \"float\"",
-  "println : Display a => a -> Unit",
+  "export println : Display a => a -> Unit",
   "println x = let _ = display x in ()",
 ]
 
@@ -3429,7 +3432,7 @@ test "every goal that writes a method cell notes into that cell's summary" =
 
 ioJoinPrelude : String
 ioJoinPrelude =
-  "effect Audit\nextern runIt : String -> <Exec> Unit\nextern say : String -> <Stdout> Unit\nextern emitAudit : Unit -> <Audit> Unit\nextern touchAll : Unit -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Unit\n"
+  "export effect Audit\nexport extern runIt : String -> <Exec> Unit\nexport extern say : String -> <Stdout> Unit\nexport extern emitAudit : Unit -> <Audit> Unit\nexport extern touchAll : Unit -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Unit\n"
 
 -- The drive inputs under the profile `name` names, selected the way
 -- `check --target` selects it.
@@ -3526,11 +3529,11 @@ test "an imported constrained function used at a type with no impl is rejected a
     desugar
       (parseLocated
         """
-interface Display a where
+export interface Display a where
   display : a -> String
 impl Display String where
   display s = s
-interface Addable a where
+export interface Addable a where
   add : a -> a -> a
 """)
   let lib = """
@@ -3570,7 +3573,7 @@ main = add "a" NoDisp
 -- pairs of owners a missing impl can have.
 ownerPrelude : String
 ownerPrelude = """
-interface Addable a where
+export interface Addable a where
   add : a -> a -> a
 """
 
@@ -3598,7 +3601,7 @@ test "a missing impl of the prelude's interface for a stdlib module's type offer
 
 test "a missing impl for a type of a module the stdlib does not own offers the impl" =
   expectEqual
-    ["no impl of Addable for LibT\nhelp: write `impl Addable LibT`"]
+    ["no impl of Addable for LibT\nhelp: write `impl Addable LibT` in `lib`"]
     (noImplMessages (driveInputsFor None False []) libEntry)
 
 -- The labels a written `IO` stands for on `wasmgc/node`, as a message lists
@@ -3813,7 +3816,7 @@ test "the memoized drive gives each profile its own result in one process" =
 -- error codes and the value of `main` (empty when the program is rejected).
 aliasHeadPrelude : String
 aliasHeadPrelude = joinNl [
-  "interface Shw a where",
+  "export interface Shw a where",
   "  shw : a -> String",
   "impl Shw (List a) where",
   "  shw _ = \"general\"",
@@ -4965,7 +4968,7 @@ hasBareRKey _ = False
 
 closedGoalEqPrelude : String
 closedGoalEqPrelude = joinNl [
-  "interface Eq a where",
+  "export interface Eq a where",
   "  eq : a -> a -> Bool",
   "impl Eq Int where",
   "  eq a b = True",
@@ -6803,11 +6806,11 @@ test "a return-position goal is settled by the one instance a consumer allows" =
 
 numeric : String
 numeric = joinNl [
-  "interface Num a where",
+  "export interface Num a where",
   "  fromInt : Int -> a",
   "impl Num Int where",
   "  fromInt n = n",
-  "data N = N Int",
+  "public export data N = N Int",
   "impl Num N where",
   "  fromInt n = N n",
 ]

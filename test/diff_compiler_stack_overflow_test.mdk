@@ -29,8 +29,8 @@ import compiler_cli_test_support.{
   EngineDeath(..), RuntimeOutcome(..), fatalOutcomeSweep, rosterAgreement
 }
 import string.{contains, lines}
-import test.{Expectation, expectSatisfies, fail}
-import test_process.{boundedVerbSeconds, medakaBin, medakaRoot}
+import test.{Expectation, expectEqual, expectSatisfies, fail}
+import test_process.{boundedVerbSeconds, medakaBin, medakaRoot, withScratchDir}
 
 corpus : Unit -> <IO> String
 corpus () = "\{medakaRoot ()}/test/stack_overflow_fixtures"
@@ -104,3 +104,80 @@ test "a doctest's stack overflow names the file" =
   namesFile "deep_in_doctest" "5:9"
 
 test "a prop's stack overflow names the file" = namesFile "deep_in_prop" "3:9"
+
+-- A program's own C code reads one word below the low end of the stack it runs
+-- on, with almost all of that stack free: a wild read, and no recursion.  The
+-- word lies in the guard region, where the end of the collector's heap can be.
+faultBelowStack : String
+faultBelowStack =
+  """
+#define _GNU_SOURCE
+#include <pthread.h>
+#include <stddef.h>
+
+long long readBelowStack(void) {
+  char *low = NULL;
+#ifdef __APPLE__
+  pthread_t self = pthread_self();
+  low = (char *)pthread_get_stackaddr_np(self) - pthread_get_stacksize_np(self);
+#else
+  pthread_attr_t attributes;
+  void *base = NULL;
+  size_t size = 0;
+  if (pthread_getattr_np(pthread_self(), &attributes) != 0) return 0;
+  pthread_attr_getstack(&attributes, &base, &size);
+  pthread_attr_destroy(&attributes);
+  low = (char *)base;
+#endif
+  return *(volatile long long *)(low - 16);
+}
+"""
+
+wildReadProject : String -> <Exec, IO, FileRead, FileWrite> Result String String
+wildReadProject dir = do
+  _ <- writeFile "\{dir}/below.c" faultBelowStack
+  _ <- writeFile
+    "\{dir}/main.mdk"
+    """
+extern readBelowStack : Unit -> <FFI "c"> Int
+main = println (readBelowStack ())
+"""
+  _ <- writeFile
+    "\{dir}/medaka.toml"
+    """
+[package]
+name = "wild_read"
+
+[foreign-libraries]
+below = "."
+"""
+  _ <- succeeded "clang" ["-O1", "-c", "\{dir}/below.c", "-o", "\{dir}/below.o"]
+  _ <- succeeded "ar" ["rcs", "\{dir}/libbelow.a", "\{dir}/below.o"]
+  _ <- succeeded (medakaBin ()) [
+    "build",
+    "\{dir}/main.mdk",
+    "-o",
+    "\{dir}/main.bin",
+  ]
+  Ok "\{dir}/main.bin"
+
+succeeded : String -> List String -> <Exec, IO> Result String Unit
+succeeded command args = match boundedVerbSeconds 120 command args
+  Err e => Err "\{command}: \{e}"
+  Ok (0, _, _) => Ok ()
+  Ok (code, out, err) =>
+    Err "\{command} exited \{intToString code}: \{out}\{err}"
+
+test "a memory fault beside a stack with room is not a stack overflow" = withScratchDir
+  (dir => match wildReadProject dir
+    Err e => fail e
+    Ok bin => match boundedVerbSeconds 60 bin []
+      Err e => fail "could not run the built program: \{e}"
+      Ok (139, out, err) =>
+        expectEqual
+          (
+            "",
+            "runtime error [E-FATAL-SIGNAL]: fatal memory fault (segmentation fault)\n",
+          )
+          (out, err)
+      Ok (code, out, err) => fail "exited \{intToString code}: \{out}\{err}")

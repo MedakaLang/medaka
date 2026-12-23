@@ -1997,7 +1997,9 @@ to it later is a semantics change, not a bug fix.
    with the check performed at each `inst` application during elaboration —
    still fully static, never at run time. An implementation MAY additionally
    warn at declaration time on (a)-violations as an early diagnostic, but
-   acceptance is per-goal. Note the task-level intuition "overlap is allowed
+   acceptance is per-goal. This one warns only when no instance at the pair's
+   common instance is in scope wherever both are: with one, as in the triple
+   above, no goal can find the pair ambiguous. Note the task-level intuition "overlap is allowed
    iff totally ordered by specificity at each ground goal" is condition (b)
    **under C1's old quantifier**: stronger than needed at the goals it does
    cover — the difference showing on instance sets like the `Pair` triple

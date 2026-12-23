@@ -35,6 +35,7 @@
 --     keep the match total.
 
 import frontend.ast.{
+  guardMissName,
   stripLocE,
   isPathThrough,
   firstTyLoc,
@@ -1166,7 +1167,7 @@ printTypeAppLhs t = printTypeAtom t
 -- ── Patterns ──────────────────────────────────────
 
 printPat : Pat -> Doc
-printPat (PVar x _ _) = text x
+printPat (PVar x _ _) = text (if x == guardMissName then "_" else x)
 printPat PWild = text "_"
 printPat (PLit l) = printLit l
 printPat (PCon c _ []) = text c

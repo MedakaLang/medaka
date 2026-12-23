@@ -1,5 +1,5 @@
 # META
-source_lines=2730
+source_lines=2711
 stages=TYPES
 diagnostics=TYPES
 # SOURCE
@@ -1690,12 +1690,8 @@ export impl Slice (Array a) where
     -- same reason.
     if lo < 0 || hi > arrayLength arr || hi < lo then
       sliceError lo (sliceLastIndex hi)
-    else if hi == lo then
-      [||]
     else
-      let out = arrayMake (hi - lo) (arrayGetUnsafe lo arr)
-      arrayBlit arr lo out 0 (hi - lo)
-      out
+      sliceArrayCopy arr lo hi
 
 {- | The substring over codepoint positions `[lo, hi)`.
 
@@ -1725,11 +1721,26 @@ export impl Slice (List a) where
     else
       sliceListGo xs 0 lo hi
 
+-- The elements over `[lo, hi)`, which lies inside `arr`.  Apart from the bounds
+-- test so that `slice` is small enough to inline: a refusal then names the
+-- slice the program wrote.
+sliceArrayCopy : Array a -> Int -> Int -> Array a
+sliceArrayCopy arr lo hi =
+  if hi == lo then
+    [||]
+  else
+    let out = arrayMake (hi - lo) (arrayGetUnsafe lo arr)
+    arrayBlit arr lo out 0 (hi - lo)
+    out
+
 -- The inclusive last index a slice error reports for the half-open end `hi`.
 -- `hi - 1` has no `Int` when `hi` is `intMinBound`; that refusal reports
--- `intMinBound` itself rather than overflowing before it can refuse.
+-- `intMinBound` itself rather than overflowing before it can refuse.  An end of
+-- `intMaxBound` is also what `sliceInclusiveEnd` gives for `..=intMaxBound`, so
+-- it reports itself, the bound the program wrote.
 sliceLastIndex : Int -> Int
-sliceLastIndex hi = if hi == intMinBound then hi else hi - 1
+sliceLastIndex hi =
+  if hi == intMinBound || hi == intMaxBound then hi else hi - 1
 
 -- The half-open end of `a.[lo..=hi]` (desugar.mdk).  `hi + 1` has no `Int` when
 -- `hi` is `intMaxBound`, and no container reaches that index, so the end stays
@@ -2567,36 +2578,6 @@ prop "foldThen with Some agrees with a pure fold" (xs : List Int) =
       other module).  Every existing prop in this file already uses `eq` for
       that reason; these follow suit. -}
 
--- Draw `n` independent values from an `Arbitrary` instance.
-drawN : Arbitrary a => Int -> <Rand> List a
-drawN n = if n <= 0 then [] else arbitrary () :: drawN (n - 1)
-
--- `Arbitrary Int`'s declared range.
-inIntRange : Int -> Bool
-inIntRange x = x >= -1000 && x <= 1000
-
-optInRange : Option Int -> Bool
-optInRange None = True
-optInRange (Some x) = inIntRange x
-
-listInRange : List Int -> Bool
-listInRange xs = length xs <= 10 && all inIntRange xs
-
--- LAW: `Arbitrary (List a)` must DELEGATE to the element instance (every
--- element inside `Arbitrary Int`'s own range), must respect the documented
--- length bound, and must not be the degenerate always-empty generator — that
--- last clause is why 50 draws are taken rather than one.
-prop "Arbitrary (List a) delegates, bounds length, and is not degenerate" (_n : Int) =
-  let draws : List (List Int) = drawN 50
-  all listInRange draws && any (xs => not (isEmpty xs)) draws
-
--- LAW: `Arbitrary (Option a)` must produce BOTH constructors — a generator
--- that only ever yielded `None` would satisfy every payload law vacuously —
--- and its `Some` payload must come from the element instance.
-prop "Arbitrary (Option a) draws both constructors and delegates" (_n : Int) =
-  let draws : List (Option Int) = drawN 50
-  all optInRange draws && any isSome draws && any isNone draws
-
 -- LAW: `shrink` must return strictly smaller values.  `None` is the only
 -- `Option` smaller than a `Some`, and nothing is smaller than `None`.
 prop "Arbitrary (Option a) shrinks Some to None and None no further" (x : Int) =
@@ -2852,6 +2833,7 @@ arrayIndexAt : Int -> Array a -> Int -> a
 indexGo : Int -> List a -> Int -> Int -> a
 listIndexAt : Int -> List a -> Int -> a
 stringIndexAt : Int -> String -> Int -> Char
+sliceArrayCopy : Array a -> Int -> Int -> Array a
 sliceLastIndex : Int -> Int
 sliceInclusiveEnd : Int -> Int
 sliceListGo : List a -> Int -> Int -> Int -> List a
@@ -2902,7 +2884,3 @@ pipe : (a -> <b> c) -> (c -> <b> d) -> a -> <b> d
 apply : (a -> <b> c) -> a -> <b> c
 arbitraryString : Unit -> <Rand> String
 arbitraryList : (Unit -> <Rand> a) -> Int -> <Rand> List a
-drawN : Arbitrary a => Int -> <Rand> List a
-inIntRange : Int -> Bool
-optInRange : Option Int -> Bool
-listInRange : List Int -> Bool

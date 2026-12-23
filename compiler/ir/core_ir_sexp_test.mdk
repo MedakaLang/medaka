@@ -306,7 +306,7 @@ test "a unary operator's scalar tag survives the round trip" = expectAll [
 
 prelude : String
 prelude =
-  "interface Num a where\n  fromInt : Int -> a\n  add : a -> a -> a\nimpl Num Int where\n  fromInt n = n\n  add a b = a"
+  "export interface Num a where\n  fromInt : Int -> a\n  add : a -> a -> a\nimpl Num Int where\n  fromInt n = n\n  add a b = a"
 
 -- A shadowing pair of different scalar types, a Float, a pair and a lambda.
 src : String
