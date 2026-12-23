@@ -34,7 +34,7 @@ import types.effect_rows.{Atom}
 import types.interface_frame.{sha256Hex}
 import types.module_interface.{
   FileKey, ModuleInterface(..), ModuleKey(..), currentModuleInterfaces,
-  moduleInterfaceIdentity
+  moduleInterfaceIdentity, retainModuleInterfaces
 }
 import types.module_interface_sexp.{
   ModuleSection(..), encodeModuleFileCarrying, encodeModuleFileWith,
@@ -133,12 +133,21 @@ ensureDirs (d :: rest) =
   bestEffort "the directory may exist" (makeDir d)
   ensureDirs rest
 
--- A store that cannot be written costs the next build its time and nothing
--- else, but says so.
-storeWrite : List (String, String) -> <IO> Unit
-storeWrite files = match writeAllAtomically files
-  Ok _ => stageBump "modstore.write"
-  Err e => ePutStrLn "module store: \{e}"
+-- Set by the first write that fails: a store that cannot be written costs the next
+-- build its time and nothing else, so it is said once and not tried again.
+storeUnwritable : Ref Bool
+storeUnwritable = Ref False
+
+-- [files] is a thunk so that nothing is encoded for a store already given up on.
+storeWrite : (Unit -> List (String, String)) -> <IO> Unit
+storeWrite files =
+  if !storeUnwritable then
+    ()
+  else match writeAllAtomically (files ())
+    Ok _ => stageBump "modstore.write"
+    Err e =>
+      storeUnwritable := True
+      ePutStrLn "module store: \{e}"
 
 -- ── parsed declarations ──────────────────────────────────────────────────────
 
@@ -221,13 +230,13 @@ writeStorePrelude inputs elab = match currentPreludeInterface ()
         mergeSections (flatMap (s => map (j => (j, snd s)) (fst s)) sections),
     }
     ensureDirs [dirOf inputs.pnStdlibDir, inputs.pnStdlibDir]
-    storeWrite [
+    storeWrite (_ => [
       (
         joinPath inputs.pnStdlibDir "core.mdke",
         encodeElabFile (elabKeyOf key) elab,
       ),
       (joinPath inputs.pnStdlibDir "core.mdki", encodeInterface file),
-    ]
+    ])
 
 -- ── modules ──────────────────────────────────────────────────────────────────
 
@@ -270,7 +279,8 @@ seedStore store inputs loaded desugared parsed =
 
 -- Write what the drive just run checked and recorded, and the parses it made.  A
 -- module still under the identity it was seeded with was not checked; one the
--- drive left unrecorded has no interface in the cache.
+-- drive left unrecorded has no interface in the cache.  The cache is emptied: this
+-- process drives no second time.
 export
 persistStore : StorePending -> <IO> Unit
 persistStore pending =
@@ -279,6 +289,7 @@ persistStore pending =
     omFromPairs
       (map (mi => (mi.miKey.mkModule, mi)) (currentModuleInterfaces ()))
       omEmpty
+  retainModuleInterfaces []
   ensureDirs [
     store.stDir,
     joinPath store.stDir "modules",
@@ -303,17 +314,18 @@ persistModule join recorded seeded (m, key, base) =
     Some mi if omLookup m.lmId seeded == Some (moduleInterfaceIdentity mi)
       || isNone mi.miTrees => ()
     Some mi =>
-      let sections = [ModuleSection { msJoins = [join], msInterface = mi }]
-      let high = highWaterOfSections sections
-      let facts = encodeModuleFileCarrying factsFileCodec key high [] sections
-      let trees = encodeModuleFileWith (treeFileCodec facts) key high sections
       ensureDirs [dirOf base]
-      storeWrite [("\{base}i", facts), ("\{base}e", trees)]
+      storeWrite (_ =>
+        let sections = [ModuleSection { msJoins = [join], msInterface = mi }]
+        let high = highWaterOfSections sections
+        let facts = encodeModuleFileCarrying factsFileCodec key high [] sections
+        let trees = encodeModuleFileWith (treeFileCodec facts) key high sections
+        [("\{base}i", facts), ("\{base}e", trees)])
 
 persistParse : ModuleStore -> ParsedMiss -> <IO> Unit
-persistParse store (ParsedMiss file digest decls) = storeWrite [
+persistParse store (ParsedMiss file digest decls) = storeWrite (_ => [
   (
     file,
     encodeModuleDecls (moduleDeclsKey "" digest store.stCompiler) decls,
   ),
-]
+])

@@ -1061,11 +1061,15 @@ drivePrelude inputs core =
 -- interfaces of the modules it checks.  A `ReadOnly` drive serves what the process
 -- cache already holds and records nothing: a one-shot verb's drive.  The two arms
 -- are two ways of driving, not a success and a failure, so `Result` would misname them.
+-- `RecordingForFiles` is `RecordingWithTrees` for a process that writes the recorded
+-- interfaces out and drives no second time: an interface it records leaves out what
+-- no file holds and only a later drive's hit would read.
 -- lint-disable-next-line rule-clone-type
 public export data StepKeys =
   | Recording (List (Option String))
   | RecordingWithFiles (List (Option String)) (OrdMap String)
   | RecordingWithTrees (List (Option String)) (OrdMap String)
+  | RecordingForFiles (List (Option String)) (OrdMap String)
   | RecordingWithValues (List (Option String)) CompletedMains
   | ReadOnly (List (Option String))
   | ReadOnlyTrees (List (Option String))
@@ -2098,6 +2102,8 @@ public export data GraphRun = GraphRun {
   -- The runtime-type table this graph publishes (`types/runtime_types.mdk`),
   -- holding only materialized rows, so a memo snapshot of it shares no cell.
   binderRows : Ref BinderTypeTable,
+  -- The ordinals added to `binderRows` since a module record last read the graph.
+  binderLog : Ref (List Int),
   -- The variables non-generalized top-level members left open at their module's
   -- end (DICT-SEMANTICS §6.2 T2), which a later module can still ground; those of
   -- them a `Num` goal constrains; and the goals on the latter, which D3 clause 3

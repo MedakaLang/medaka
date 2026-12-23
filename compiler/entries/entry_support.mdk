@@ -700,8 +700,7 @@ emitTreeKeys ask d = match (ask.askShipped, ask.askFront)
         seedStore store inputs d.fdMods (resolvedModules d.fdResolved) !misses
       let keys =
         map
-          (_ =>
-            RecordingWithTrees (graphIdOf d.fdMods).giSteps pending.spSeeded)
+          (_ => RecordingForFiles (graphIdOf d.fdMods).giSteps pending.spSeeded)
           (resolvedPreludeKey d.fdResolved)
       (keys, map (_ => pending) keys)
     None =>
@@ -945,12 +944,14 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
     (EmitResolved _, Some kept) =>
       emitFullGate modsWithPath out.foDiags out.foReport
       emitTargetGate modsWithPath runtimeDecls kept.ekProfile kept.ekRefusal
-      emitAsked ()
-      -- Every gate above exits on a failure, so only a clean drive and a
-      -- finished emit reach the store.
+      -- Every gate above exits on a failure, so only a clean drive reaches the
+      -- store.  It is written before the emit, which then runs without the
+      -- recorded interfaces, and while the writing collects over the smaller
+      -- heap.
       match kept.ekStore
         Some pending => persistStore pending
         None => ()
+      emitAsked ()
     (EmitJson path front, Some kept) =>
       let cj =
         emitJsonGate
