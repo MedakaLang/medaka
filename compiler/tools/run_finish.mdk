@@ -68,6 +68,24 @@ checkedRunProgram paths runtime siblings driver held source front =
         modules = heldEntryMain (held front.foOutputs.doEffectDomains) modules,
       }
 
+-- Aborts when the entry module holds no `main` a run can start.
+export
+refuseMain : String ->
+  Bool ->
+  Option (String, List Decl) ->
+  (String -> <IO> Unit) ->
+  (List (String, String, List Diag) -> <IO> Unit) ->
+  <IO> Unit
+refuseMain target jsonMode entry abort abortJson =
+  match andThen entry ((_, edecls) => mainEntryError edecls)
+    None => ()
+    Some d =>
+      let tsrc = readFileSafe target
+      if jsonMode then
+        abortJson [(target, tsrc, [d])]
+      else
+        abort (ppMainEntryError tsrc target d)
+
 -- The caller supplies the checked program and its accumulated warnings.
 -- Abort callbacks retain the CLI's exit and deferred-notice policy.
 export
@@ -82,14 +100,7 @@ finishRun : RunOptions ->
 finishRun options program entry warnings abort abortJson postPerf =
   let target = options.target
   let jsonMode = options.jsonMode
-  let tsrc = readFileSafe target
-  let _ = match entry
-    Some (_, edecls) => match mainEntryError edecls
-      Some d => match jsonMode
-        True => abortJson [(target, tsrc, [d])]
-        False => abort (ppMainEntryError tsrc target d)
-      None => ()
-    None => ()
+  refuseMain target jsonMode entry abort abortJson
   let warningText =
     if jsonMode then
       ""
@@ -143,7 +154,7 @@ finishRun options program entry warnings abort abortJson postPerf =
                   ++ [
                     (
                       target,
-                      tsrc,
+                      readFileSafe target,
                       [mkDiag SevError EVmFailure ("VM: " ++ reason) None],
                     ),
                   ])
