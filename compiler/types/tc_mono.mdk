@@ -1243,6 +1243,35 @@ monoArgUnboundIds t = match normalize t
   TFun a _ b => monoUnboundIds a ++ monoArgUnboundIds b
   _ => []
 
+-- The variables the callers of a binding group choose by its arguments
+-- (DICT-SEMANTICS §6.3 D3): in an argument position of some member's type, and in
+-- the type of every member (`idsInEveryMember`).
+export
+groupArgUnboundIds : List Mono -> List Int
+groupArgUnboundIds members =
+  idsInEveryMember members (flatMap monoArgUnboundIds members)
+
+-- As `groupArgUnboundIds`, for the variables a member's type mentions inside an arrow.
+export
+groupArrowUnboundIds : List Mono -> List Int
+groupArrowUnboundIds members =
+  idsInEveryMember members (flatMap monoArrowUnboundIds members)
+
+-- Those of [ids], each the variable of some member's type, that every member's type
+-- mentions.  A group's members take one dictionary prefix, so a member whose own type
+-- lacks a variable has no caller that could supply a dictionary at it.
+export
+idsInEveryMember : List Mono -> List Int -> List Int
+idsInEveryMember ([] | [_]) ids = ids
+idsInEveryMember members ids = fold keepIdsIn (dedupI ids) members
+
+keepIdsIn : List Int -> Mono -> List Int
+keepIdsIn [] _ = []
+keepIdsIn ids member =
+  let own =
+    fold (acc id => IdMap.insert id () acc) Map.empty (monoUnboundIds member)
+  filterList (id => IdMap.has id own) ids
+
 export
 monoRootIdSet : List Mono -> OrdMap Unit
 monoRootIdSet monos =
@@ -1421,7 +1450,7 @@ cohEqR _ _ = False
 -- deliberately ignore rows and authorities when ranking heads; that comparison
 -- cannot prove that two bindings of the same variable agree.  Keep type-variable
 -- equations in a matcher-local substitution only where the caller already
--- solved them (implHeadSubst).  The one-sided matcher keeps goal variables rigid.
+-- solved them (`matchEqPairs`).  The one-sided matcher keeps goal variables rigid.
 -- Compare the remaining indices without touching the goal's inference cells.
 export
 matchEqMono : Ref (List (Int, Mono)) -> Mono -> Mono -> Bool
@@ -1813,6 +1842,7 @@ matchTyMono headTy resultMono =
 -- argument positions must receive the same mono (matchOneSided's matchEqMono
 -- consistency check, the same one matchTyMono relies on).  n=1 reduces to
 -- matchTyMono term for term: `zipL [t] [m] == [(t, m)]`.
+export
 matchTyMonos : List Ty -> List Mono -> Option (List (String, Mono))
 matchTyMonos pats goals
   | listLen pats /= listLen goals = None

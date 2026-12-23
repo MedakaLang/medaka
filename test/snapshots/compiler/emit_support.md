@@ -1,5 +1,5 @@
 # META
-source_lines=638
+source_lines=662
 stages=DESUGAR,MARK
 # SOURCE
 -- BACKEND-NEUTRAL EMIT SUPPORT — helpers shared verbatim by BOTH the LLVM
@@ -157,17 +157,20 @@ eagerVarsBinds b (_ :: rest) = eagerVarsBinds b rest
 
 -- ── may-reach mentions ───────────────────────────────────────────────────────
 -- What a body may reach at some point, as `global_plan` orders initialisers by
--- it: every free name it mentions, lambda bodies included, and every method it
--- dispatches on (a method reaches each impl entry of that method).  Unlike `eagerVars` it follows no
--- saturation: a closure's body counts, because a later initialiser may call the
+-- it: every free name it mentions, lambda bodies included, and every instance it
+-- builds a dictionary of.  A dispatch through a dictionary the body is given
+-- mentions nothing: whoever built that dictionary mentions its instance.  A dispatch
+-- with no evidence (untyped Core) may select any impl of the method.  Unlike
+-- `eagerVars` it follows no saturation: a closure's body counts, because a later initialiser may call the
 -- closure a value holds.  Local binders still shadow, so a local never forges an
 -- edge to a global of the same name.  The match is exhaustive over `CExpr`, so a
 -- new constructor cannot drop an edge silently.
 --
--- A name and a method are two kinds of mention, not a success and a failure, so
--- `Result` cannot stand in for it.
--- lint-disable-next-line rule-clone-type
-public export data Mention = MentionName String | MentionMethod String
+-- `MentionInstance` holds the instance's canonical key (`entryKey`).
+public export data Mention =
+  | MentionName String
+  | MentionInstance String
+  | MentionMethod String
 
 -- The mentions of a top-level function's clauses, each with its parameters bound.
 export
@@ -183,6 +186,11 @@ implMentions : CImplEntry -> List Mention
 implMentions e =
   let (pats, body) = entryParts e
   mayMentions (omFromNames (paramBound pats) omEmpty) body
+
+-- The mentions of a closed expression.
+export
+exprMentions : CExpr -> List Mention
+exprMentions e = mayMentions omEmpty e
 
 clauseMentions : OrdMap Unit -> CClause -> List Mention
 clauseMentions b (CClause params body) =
@@ -220,9 +228,25 @@ mayMentions b (CArray es) = flatMap (mayMentions b) es
 mayMentions b (CRangeList lo hi _) = mayMentions b lo ++ mayMentions b hi
 mayMentions b (CRangeArray lo hi _) = mayMentions b lo ++ mayMentions b hi
 mayMentions b (CBlock stmts) = stmtMentions b stmts
-mayMentions _ (CMethod name _) = [MentionMethod name]
-mayMentions b (CDict name _) = nameMention b name
+mayMentions _ (CMethod name ev) =
+  let dispatched = match ev.meDispatch
+    RNone => [MentionMethod name]
+    RScalar _ => [MentionMethod name]
+    route => routeMentions route
+  dispatched ++ flatMap routeMentions (ev.mePrereqs ++ ev.meContext)
+mayMentions b (CDict name routes) =
+  nameMention b name ++ flatMap routeMentions routes
 mayMentions b (CStatic e) = mayMentions b e
+
+-- The instances a dictionary is built from, at every depth.
+routeMentions : Route -> List Mention
+routeMentions (RKey key reqs sups) =
+  MentionInstance key :: flatMap routeMentions (reqs ++ sups)
+routeMentions (RProj r _) = routeMentions r
+routeMentions (RDict _) = []
+routeMentions (RDictFwd _) = []
+routeMentions RNone = []
+routeMentions (RScalar _) = []
 
 nameMention : OrdMap Unit -> String -> List Mention
 nameMention b x = if omHasKey x b then [] else [MentionName x]
@@ -698,13 +722,15 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "eagerVarsBinds" (PWild (PList)) (EListLit))
 (DFunDef false "eagerVarsBinds" ((PVar "b") (PCons (PCon "CBind" PWild (PList (PCon "CClause" (PList) (PVar "rhs"))) PWild PWild) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "eagerVars") (EVar "b")) (EVar "rhs")) (EApp (EApp (EVar "eagerVarsBinds") (EVar "b")) (EVar "rest"))))
 (DFunDef false "eagerVarsBinds" ((PVar "b") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "eagerVarsBinds") (EVar "b")) (EVar "rest")))
-(DData Public "Mention" () ((variant "MentionName" (ConPos (TyCon "String"))) (variant "MentionMethod" (ConPos (TyCon "String")))) ())
+(DData Public "Mention" () ((variant "MentionName" (ConPos (TyCon "String"))) (variant "MentionInstance" (ConPos (TyCon "String"))) (variant "MentionMethod" (ConPos (TyCon "String")))) ())
 (DTypeSig true "bindMentions" (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "Mention"))))
 (DFunDef false "bindMentions" ((PVar "bind")) (EApp (EApp (EVar "bindMentionsIn") (EVar "omEmpty")) (EVar "bind")))
 (DTypeSig false "bindMentionsIn" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "Mention")))))
 (DFunDef false "bindMentionsIn" ((PVar "b") (PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "flatMap") (EApp (EVar "clauseMentions") (EVar "b"))) (EVar "clauses")))
 (DTypeSig true "implMentions" (TyFun (TyCon "CImplEntry") (TyApp (TyCon "List") (TyCon "Mention"))))
 (DFunDef false "implMentions" ((PVar "e")) (EBlock (DoLet false false (PTuple (PVar "pats") (PVar "body")) (EApp (EVar "entryParts") (EVar "e"))) (DoExpr (EApp (EApp (EVar "mayMentions") (EApp (EApp (EVar "omFromNames") (EApp (EVar "paramBound") (EVar "pats"))) (EVar "omEmpty"))) (EVar "body")))))
+(DTypeSig true "exprMentions" (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "Mention"))))
+(DFunDef false "exprMentions" ((PVar "e")) (EApp (EApp (EVar "mayMentions") (EVar "omEmpty")) (EVar "e")))
 (DTypeSig false "clauseMentions" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CClause") (TyApp (TyCon "List") (TyCon "Mention")))))
 (DFunDef false "clauseMentions" ((PVar "b") (PCon "CClause" (PVar "params") (PVar "body"))) (EApp (EApp (EVar "mayMentions") (EApp (EApp (EVar "omFromNames") (EApp (EVar "paramBound") (EVar "params"))) (EVar "b"))) (EVar "body")))
 (DTypeSig false "mayMentions" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "Mention")))))
@@ -729,9 +755,16 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "mayMentions" ((PVar "b") (PCon "CRangeList" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EApp (EVar "mayMentions") (EVar "b")) (EVar "lo")) (EApp (EApp (EVar "mayMentions") (EVar "b")) (EVar "hi"))))
 (DFunDef false "mayMentions" ((PVar "b") (PCon "CRangeArray" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EApp (EVar "mayMentions") (EVar "b")) (EVar "lo")) (EApp (EApp (EVar "mayMentions") (EVar "b")) (EVar "hi"))))
 (DFunDef false "mayMentions" ((PVar "b") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "stmtMentions") (EVar "b")) (EVar "stmts")))
-(DFunDef false "mayMentions" (PWild (PCon "CMethod" (PVar "name") PWild)) (EListLit (EApp (EVar "MentionMethod") (EVar "name"))))
-(DFunDef false "mayMentions" ((PVar "b") (PCon "CDict" (PVar "name") PWild)) (EApp (EApp (EVar "nameMention") (EVar "b")) (EVar "name")))
+(DFunDef false "mayMentions" (PWild (PCon "CMethod" (PVar "name") (PVar "ev"))) (EBlock (DoLet false false (PVar "dispatched") (EMatch (EFieldAccess (EVar "ev") "meDispatch") (arm (PCon "RNone") () (EListLit (EApp (EVar "MentionMethod") (EVar "name")))) (arm (PCon "RScalar" PWild) () (EListLit (EApp (EVar "MentionMethod") (EVar "name")))) (arm (PVar "route") () (EApp (EVar "routeMentions") (EVar "route"))))) (DoExpr (EBinOp "++" (EVar "dispatched") (EApp (EApp (EVar "flatMap") (EVar "routeMentions")) (EBinOp "++" (EFieldAccess (EVar "ev") "mePrereqs") (EFieldAccess (EVar "ev") "meContext")))))))
+(DFunDef false "mayMentions" ((PVar "b") (PCon "CDict" (PVar "name") (PVar "routes"))) (EBinOp "++" (EApp (EApp (EVar "nameMention") (EVar "b")) (EVar "name")) (EApp (EApp (EVar "flatMap") (EVar "routeMentions")) (EVar "routes"))))
 (DFunDef false "mayMentions" ((PVar "b") (PCon "CStatic" (PVar "e"))) (EApp (EApp (EVar "mayMentions") (EVar "b")) (EVar "e")))
+(DTypeSig false "routeMentions" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Mention"))))
+(DFunDef false "routeMentions" ((PCon "RKey" (PVar "key") (PVar "reqs") (PVar "sups"))) (EBinOp "::" (EApp (EVar "MentionInstance") (EVar "key")) (EApp (EApp (EVar "flatMap") (EVar "routeMentions")) (EBinOp "++" (EVar "reqs") (EVar "sups")))))
+(DFunDef false "routeMentions" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "routeMentions") (EVar "r")))
+(DFunDef false "routeMentions" ((PCon "RDict" PWild)) (EListLit))
+(DFunDef false "routeMentions" ((PCon "RDictFwd" PWild)) (EListLit))
+(DFunDef false "routeMentions" ((PCon "RNone")) (EListLit))
+(DFunDef false "routeMentions" ((PCon "RScalar" PWild)) (EListLit))
 (DTypeSig false "nameMention" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Mention")))))
 (DFunDef false "nameMention" ((PVar "b") (PVar "x")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "b")) (EListLit) (EListLit (EApp (EVar "MentionName") (EVar "x")))))
 (DTypeSig false "armMentions" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CArm") (TyApp (TyCon "List") (TyCon "Mention")))))
@@ -914,13 +947,15 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "eagerVarsBinds" (PWild (PList)) (EListLit))
 (DFunDef false "eagerVarsBinds" ((PVar "b") (PCons (PCon "CBind" PWild (PList (PCon "CClause" (PList) (PVar "rhs"))) PWild PWild) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "eagerVars") (EVar "b")) (EVar "rhs")) (EApp (EApp (EVar "eagerVarsBinds") (EVar "b")) (EVar "rest"))))
 (DFunDef false "eagerVarsBinds" ((PVar "b") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "eagerVarsBinds") (EVar "b")) (EVar "rest")))
-(DData Public "Mention" () ((variant "MentionName" (ConPos (TyCon "String"))) (variant "MentionMethod" (ConPos (TyCon "String")))) ())
+(DData Public "Mention" () ((variant "MentionName" (ConPos (TyCon "String"))) (variant "MentionInstance" (ConPos (TyCon "String"))) (variant "MentionMethod" (ConPos (TyCon "String")))) ())
 (DTypeSig true "bindMentions" (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "Mention"))))
 (DFunDef false "bindMentions" ((PVar "bind")) (EApp (EApp (EVar "bindMentionsIn") (EVar "omEmpty")) (EVar "bind")))
 (DTypeSig false "bindMentionsIn" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "Mention")))))
 (DFunDef false "bindMentionsIn" ((PVar "b") (PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "clauseMentions") (EVar "b"))) (EVar "clauses")))
 (DTypeSig true "implMentions" (TyFun (TyCon "CImplEntry") (TyApp (TyCon "List") (TyCon "Mention"))))
 (DFunDef false "implMentions" ((PVar "e")) (EBlock (DoLet false false (PTuple (PVar "pats") (PVar "body")) (EApp (EVar "entryParts") (EVar "e"))) (DoExpr (EApp (EApp (EVar "mayMentions") (EApp (EApp (EVar "omFromNames") (EApp (EVar "paramBound") (EVar "pats"))) (EVar "omEmpty"))) (EVar "body")))))
+(DTypeSig true "exprMentions" (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "Mention"))))
+(DFunDef false "exprMentions" ((PVar "e")) (EApp (EApp (EVar "mayMentions") (EVar "omEmpty")) (EVar "e")))
 (DTypeSig false "clauseMentions" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CClause") (TyApp (TyCon "List") (TyCon "Mention")))))
 (DFunDef false "clauseMentions" ((PVar "b") (PCon "CClause" (PVar "params") (PVar "body"))) (EApp (EApp (EVar "mayMentions") (EApp (EApp (EVar "omFromNames") (EApp (EVar "paramBound") (EVar "params"))) (EVar "b"))) (EVar "body")))
 (DTypeSig false "mayMentions" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "Mention")))))
@@ -945,9 +980,16 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "mayMentions" ((PVar "b") (PCon "CRangeList" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EApp (EVar "mayMentions") (EVar "b")) (EVar "lo")) (EApp (EApp (EVar "mayMentions") (EVar "b")) (EVar "hi"))))
 (DFunDef false "mayMentions" ((PVar "b") (PCon "CRangeArray" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EApp (EVar "mayMentions") (EVar "b")) (EVar "lo")) (EApp (EApp (EVar "mayMentions") (EVar "b")) (EVar "hi"))))
 (DFunDef false "mayMentions" ((PVar "b") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "stmtMentions") (EVar "b")) (EVar "stmts")))
-(DFunDef false "mayMentions" (PWild (PCon "CMethod" (PVar "name") PWild)) (EListLit (EApp (EVar "MentionMethod") (EVar "name"))))
-(DFunDef false "mayMentions" ((PVar "b") (PCon "CDict" (PVar "name") PWild)) (EApp (EApp (EVar "nameMention") (EVar "b")) (EVar "name")))
+(DFunDef false "mayMentions" (PWild (PCon "CMethod" (PVar "name") (PVar "ev"))) (EBlock (DoLet false false (PVar "dispatched") (EMatch (EFieldAccess (EVar "ev") "meDispatch") (arm (PCon "RNone") () (EListLit (EApp (EVar "MentionMethod") (EVar "name")))) (arm (PCon "RScalar" PWild) () (EListLit (EApp (EVar "MentionMethod") (EVar "name")))) (arm (PVar "route") () (EApp (EVar "routeMentions") (EVar "route"))))) (DoExpr (EBinOp "++" (EVar "dispatched") (EApp (EApp (EDictApp "flatMap") (EVar "routeMentions")) (EBinOp "++" (EFieldAccess (EVar "ev") "mePrereqs") (EFieldAccess (EVar "ev") "meContext")))))))
+(DFunDef false "mayMentions" ((PVar "b") (PCon "CDict" (PVar "name") (PVar "routes"))) (EBinOp "++" (EApp (EApp (EVar "nameMention") (EVar "b")) (EVar "name")) (EApp (EApp (EDictApp "flatMap") (EVar "routeMentions")) (EVar "routes"))))
 (DFunDef false "mayMentions" ((PVar "b") (PCon "CStatic" (PVar "e"))) (EApp (EApp (EVar "mayMentions") (EVar "b")) (EVar "e")))
+(DTypeSig false "routeMentions" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Mention"))))
+(DFunDef false "routeMentions" ((PCon "RKey" (PVar "key") (PVar "reqs") (PVar "sups"))) (EBinOp "::" (EApp (EVar "MentionInstance") (EVar "key")) (EApp (EApp (EDictApp "flatMap") (EVar "routeMentions")) (EBinOp "++" (EVar "reqs") (EVar "sups")))))
+(DFunDef false "routeMentions" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "routeMentions") (EVar "r")))
+(DFunDef false "routeMentions" ((PCon "RDict" PWild)) (EListLit))
+(DFunDef false "routeMentions" ((PCon "RDictFwd" PWild)) (EListLit))
+(DFunDef false "routeMentions" ((PCon "RNone")) (EListLit))
+(DFunDef false "routeMentions" ((PCon "RScalar" PWild)) (EListLit))
 (DTypeSig false "nameMention" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Mention")))))
 (DFunDef false "nameMention" ((PVar "b") (PVar "x")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "b")) (EListLit) (EListLit (EApp (EVar "MentionName") (EVar "x")))))
 (DTypeSig false "armMentions" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CArm") (TyApp (TyCon "List") (TyCon "Mention")))))

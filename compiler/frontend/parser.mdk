@@ -80,6 +80,7 @@ import frontend.ast.{
   dTypeAliasUnresolved,
   dNewtypeUnresolved,
   dInterfaceUnresolved,
+  setDataCtorLocs,
   setDeclNameLoc,
   dImplUnresolved,
   constraintUnresolved,
@@ -2560,10 +2561,10 @@ constraintTail lhs = defer
 
 extractConstraints : Ty -> List Constraint
 extractConstraints (TyApp f a) = match tyAppSpine (TyApp f a)
-  Some (iface, args) => [constraintUnresolved iface args]
+  Some (iface, args, loc) => [constraintUnresolved iface args loc]
   None => []
-extractConstraints (TyCon { tyConName = iface }) =
-  [constraintUnresolved iface []]
+extractConstraints (TyCon { tyConName = iface, tyConLoc = loc }) =
+  [constraintUnresolved iface [] loc]
 extractConstraints (TyTuple cs) = concatMapC cs
 extractConstraints _ = []
 
@@ -2574,13 +2575,14 @@ extractConstraints _ = []
 -- whose constraints do not exist, which typecheck then never enforced and the
 -- printer rendered as `() => ty`, source that does not parse (#604).  Recurse the
 -- whole spine rather than adding a 2-arg arm: that is the same trap one width over.
-tyAppSpine : Ty -> Option (String, List Ty)
+tyAppSpine : Ty -> Option (String, List Ty, Option Loc)
 tyAppSpine t = tyAppSpineAcc t []
 
 -- descends the spine outermost-first, prepending each argument, so the accumulator
 -- arrives in source order at the TyCon head (`Ix a i` -> ("Ix", [a, i])).
-tyAppSpineAcc : Ty -> List Ty -> Option (String, List Ty)
-tyAppSpineAcc (TyCon { tyConName = iface }) acc = Some (iface, acc)
+tyAppSpineAcc : Ty -> List Ty -> Option (String, List Ty, Option Loc)
+tyAppSpineAcc (TyCon { tyConName = iface, tyConLoc = loc }) acc =
+  Some (iface, acc, loc)
 tyAppSpineAcc (TyApp f a) acc = tyAppSpineAcc f (a :: acc)
 tyAppSpineAcc (TyVar _ | TyFun _ _ | TyTuple _ | TyEffect _ _ _ | TyConstrained _ _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _) _ =
   None
@@ -3989,14 +3991,23 @@ ifaceSuperFor _ = deferPure []
 
 ifaceSuperEntry : Parser Super
 ifaceSuperEntry = defer
-  head <- upperNameP
-  name <- upperQualTail head
+  (name, loc) <- ifaceNameP
   params <- many lowerNameP
   t <- peekP
   if startsSuperArg t then
     fatalP (superArgNotVariableMsg name)
   else
-    deferPure (superUnresolved name params)
+    deferPure (superUnresolved name params (Some loc))
+
+-- The interface name of a `requires` entry, `Iface` or `M.Iface`, with its span.
+ifaceNameP : Parser (String, Loc)
+ifaceNameP = defer
+  ctx <- contextP
+  s <- getPos
+  head <- upperNameP
+  name <- upperQualTail head
+  q <- getPos
+  deferPure (name, locOfSpan ctx s q)
 
 superArgNotVariableMsg : String -> ParseDiagnosticKind
 superArgNotVariableMsg name =
@@ -4186,10 +4197,9 @@ implRequiresFor _ = deferPure []
 
 implRequireEntry : Parser Require
 implRequireEntry = defer
-  head <- upperNameP
-  iface <- upperQualTail head
+  (iface, loc) <- ifaceNameP
   tys <- many parseTyAtom
-  deferPure (requireUnresolved iface tys)
+  deferPure (requireUnresolved iface tys (Some loc))
 
 -- `kw` is the `impl` keyword's token index — see `ifaceBody` for why the
 -- missing-`where` diagnostic has to be re-attributed to it (#1160).
@@ -4523,14 +4533,16 @@ parseData vis = defer
   deferPure
     (setDeclNameLoc
       nameLoc
-      (dDataUnresolved
-        vis
-        name
-        (map fst ps)
-        (map snd ps)
-        (map fst variants)
-        (map snd variants)
-        (combineDerives blockDerives outerDerives)))
+      (setDataCtorLocs
+        (map (c => c.pcLoc) variants)
+        (dDataUnresolved
+          vis
+          name
+          (map fst ps)
+          (map snd ps)
+          (map (c => c.pcVariant) variants)
+          (map (c => c.pcBinders) variants)
+          (combineDerives blockDerives outerDerives))))
 -- block form may carry `deriving (…)` INSIDE the INDENT span (own line or
 -- trailing the last constructor); that is captured by dataBody.  The inline
 -- form leaves derives empty here and the trailing derivingClause picks it up.
@@ -4544,14 +4556,12 @@ combineDerives block _ = block
 -- inline (`= …`) or block (`INDENT = … DEDENT`) variant list.  Returns the
 -- variants paired with any deriving names found INSIDE a block body (empty for
 -- the inline form).
-dataBody : String -> Parser (List (Variant, CtorBinders), List DeriveRef)
+dataBody : String -> Parser (List ParsedCtor, List DeriveRef)
 dataBody tyName = defer
   t <- peekP
   dataBodyFor tyName t
 
-dataBodyFor : String ->
-  Token ->
-  Parser (List (Variant, CtorBinders), List DeriveRef)
+dataBodyFor : String -> Token -> Parser (List ParsedCtor, List DeriveRef)
 dataBodyFor tyName TEqual = defer
   advance
   t <- peekP
@@ -4581,9 +4591,7 @@ dataBodyFor _ _ = deferPure ([], [])
 -- before the first variant is optional (lenient); the formatter always emits it.
 -- `deriving (…)` inside the block is consumed before the DEDENT, mirroring the
 -- old `TIndent` block form.
-dataAfterEq : String ->
-  Token ->
-  Parser (List (Variant, CtorBinders), List DeriveRef)
+dataAfterEq : String -> Token -> Parser (List ParsedCtor, List DeriveRef)
 dataAfterEq tyName TIndent = defer
   advance
   skipNewlines
@@ -4643,30 +4651,44 @@ optPipeFor _ = deferPure ()
 -- declaration is built, where they become `dataCtorBinders`.
 type CtorBinders = List (String, KindAnn)
 
-dataVariantsN : String -> Parser (List (Variant, CtorBinders))
+-- One constructor as parsed; `pcLoc` spans its name, `None` where the source
+-- omits it.
+data ParsedCtor = ParsedCtor {
+  pcVariant : Variant,
+  pcBinders : CtorBinders,
+  pcLoc : Option Loc,
+}
+
+dataVariantsN : String -> Parser (List ParsedCtor)
 dataVariantsN tyName = defer
   t <- peekP
   dataVariantsNFor tyName t
 
-dataVariantsNFor : String -> Token -> Parser (List (Variant, CtorBinders))
+dataVariantsNFor : String -> Token -> Parser (List ParsedCtor)
 dataVariantsNFor tyName TLBrace = defer
   fields <- parseNamedFields
-  deferPure [(Variant tyName (ConNamed fields True), [])]
+  deferPure [
+    ParsedCtor {
+      pcVariant = Variant tyName (ConNamed fields True),
+      pcBinders = [],
+      pcLoc = None,
+    },
+  ]
 dataVariantsNFor _ _ = dataVariants
 
-dataVariants : Parser (List (Variant, CtorBinders))
+dataVariants : Parser (List ParsedCtor)
 dataVariants = defer
   v <- parseVariant
   rest <- variantsRest
   deferPure (v :: rest)
 
-variantsRest : Parser (List (Variant, CtorBinders))
+variantsRest : Parser (List ParsedCtor)
 variantsRest = defer
   skipNewlines
   t <- peekP
   variantsRestFor t
 
-variantsRestFor : Token -> Parser (List (Variant, CtorBinders))
+variantsRestFor : Token -> Parser (List ParsedCtor)
 variantsRestFor TPipe = defer
   advance
   v <- parseVariant
@@ -4674,12 +4696,16 @@ variantsRestFor TPipe = defer
   deferPure (v :: rest)
 variantsRestFor _ = deferPure []
 
-parseVariant : Parser (Variant, CtorBinders)
+parseVariant : Parser ParsedCtor
 parseVariant = defer
-  name <- upperNameP
+  (name, loc) <- locatedUpperNameP
   binders <- ctorBindersP
   payload <- parsePayload
-  deferPure (Variant name payload, binders)
+  deferPure ParsedCtor {
+    pcVariant = Variant name payload,
+    pcBinders = binders,
+    pcLoc = Some loc,
+  }
 
 -- `(p : Kind)` groups leading a constructor's fields.  Only an `Authority`
 -- kind is an existential Medaka can open (a match arm gives it a fresh rigid

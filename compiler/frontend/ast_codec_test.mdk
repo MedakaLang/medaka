@@ -725,12 +725,13 @@ dumpEffParamTy (EPProduct a0) = SList [
 ]
 
 dumpConstraint : Constraint -> SExp
-dumpConstraint (Constraint { constraintHead = a0, constraintArgs = a1, constraintOrigin = a2 }) = SList
+dumpConstraint (Constraint { constraintHead = a0, constraintArgs = a1, constraintOrigin = a2, constraintLoc = a3 }) = SList
   [
     SAtom "ctor:Constraint.Constraint",
     dumpString a0,
     dumpList dumpTy a1,
     dumpTyConOrigin a2,
+    dumpOpt dumpLoc a3,
   ]
 
 dumpKindAnn : KindAnn -> SExp
@@ -1059,21 +1060,23 @@ dumpIfaceMethod (IfaceMethod a0 a1 a2 a3) = SList [
 ]
 
 dumpSuper : Super -> SExp
-dumpSuper (Super { superHead = a0, superParams = a1, superOrigin = a2 }) = SList
+dumpSuper (Super { superHead = a0, superParams = a1, superOrigin = a2, superLoc = a3 }) = SList
   [
     SAtom "ctor:Super.Super",
     dumpString a0,
     dumpList dumpString a1,
     dumpTyConOrigin a2,
+    dumpOpt dumpLoc a3,
   ]
 
 dumpRequire : Require -> SExp
-dumpRequire (Require { requireHead = a0, requireArgs = a1, requireOrigin = a2 }) = SList
+dumpRequire (Require { requireHead = a0, requireArgs = a1, requireOrigin = a2, requireLoc = a3 }) = SList
   [
     SAtom "ctor:Require.Require",
     dumpString a0,
     dumpList dumpTy a1,
     dumpTyConOrigin a2,
+    dumpOpt dumpLoc a3,
   ]
 
 dumpImplMethod : ImplMethod -> SExp
@@ -1157,7 +1160,7 @@ dumpDecl (DFunDef a0 a1 a2 a3 a4 a5) = SList [
   dumpLoc a4,
   dumpBinderId a5,
 ]
-dumpDecl (DData { dataVis = a0, dataName = a1, dataParams = a2, dataParamKinds = a3, dataCtors = a4, dataCtorBinders = a5, dataDerives = a6, dataOrigin = a7, dataExtern = a8, dataNameLoc = a9 }) = SList
+dumpDecl (DData { dataVis = a0, dataName = a1, dataParams = a2, dataParamKinds = a3, dataCtors = a4, dataCtorBinders = a5, dataDerives = a6, dataOrigin = a7, dataExtern = a8, dataNameLoc = a9, dataCtorLocs = a10 }) = SList
   [
     SAtom "ctor:Decl.DData",
     dumpDataVis a0,
@@ -1170,6 +1173,7 @@ dumpDecl (DData { dataVis = a0, dataName = a1, dataParams = a2, dataParamKinds =
     dumpTyConOrigin a7,
     dumpBool a8,
     dumpOpt dumpLoc a9,
+    dumpList (dumpOpt dumpLoc) a10,
   ]
 dumpDecl (DUse a0 a1 a2) =
   SList [SAtom "ctor:Decl.DUse", dumpBool a0, dumpUsePath a1, dumpLoc a2]

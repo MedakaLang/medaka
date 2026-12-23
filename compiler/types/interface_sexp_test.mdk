@@ -1037,6 +1037,7 @@ richTyAt loc =
     constraintHead = "Sized",
     constraintArgs = [TyVar "f"],
     constraintOrigin = inM,
+    constraintLoc = None,
   }
   let domain = storeAtom loc (EPLit "cfg/*")
   let product = EPProduct [("Host", EPTop), ("Method", EPSet ["GET", "a b"])]

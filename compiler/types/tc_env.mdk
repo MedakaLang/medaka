@@ -18,16 +18,8 @@
 -- `tc_global`, `tc_stamp`, `tc_module`.
 
 import types.tc_mono.{
-  argMentions,
-  entryHeadMatches,
-  headTyconMono,
-  headTyconTy,
-  nthTy,
-  recordResultMono,
-  schemeBodyOf,
-  schemeIds,
-  tyAppSpine,
-  tyVarNames,
+  argMentions, entryHeadMatches, headTyconTy, nthTy, schemeBodyOf, schemeIds,
+  tyAppSpine, tyVarNames
 }
 import types.tc_state.{
   builtinCtors,
@@ -38,43 +30,13 @@ import types.tc_state.{
   emptyMethodEnv,
 }
 import frontend.ast.{
-  ImplSource,
-  implIfaceLoc,
-  Constraint(..),
-  DataVis(..),
-  Decl(..),
-  Expr(..),
-  FunClause(..),
-  Ident(..),
-  IfaceMethod(..),
-  ImplMethod(..),
-  KindAnn(..),
-  LetBind(..),
-  Loc(..),
-  Ns(..),
-  Pat(..),
-  Require(..),
-  Super(..),
-  TabKey(..),
-  Ty(..),
-  TyConOrigin(..),
-  UseMember(..),
-  UsePath(..),
-  Variant(..),
-  identModule,
-  identOriginFold,
-  identOriginOf,
-  lookupTab,
-  mkIdent,
-  orElseLoc,
-  sameTyConHead,
-  tabKeyEq,
-  tabKeyName,
-  tabKeyOf,
-  tyConBuiltin,
-  variantFieldTys,
-  useMemberLocal,
-  useMemberOrigin,
+  ImplSource, implIfaceLoc, Constraint(..), DataVis(..), Decl(..), Expr(..),
+  FunClause(..), Ident(..), IfaceMethod(..), ImplMethod(..), KindAnn(..),
+  LetBind(..), Loc(..), Ns(..), Pat(..), Require(..), Super(..), TabKey(..),
+  Ty(..), TyConOrigin(..), UseMember(..), UsePath(..), Variant(..),
+  identOriginFold, identOriginOf, lookupTab, mkIdent, orElseLoc, sameTyConHead,
+  tabKeyEq, tabKeyName, tabKeyOf, tyConBuiltin, variantFieldTys, useMemberLocal,
+  useMemberOrigin
 }
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), tupleTagArity}
 import types.effect_param_decode.{dtopIn}
@@ -158,18 +120,9 @@ import support.util.{
   zipL,
 }
 import types.registry.{
-  HeadKey(..),
-  headKeyIdent,
-  headKeyTag,
-  mregAppendK,
-  mregLookupK,
-  regInsertK,
-  Registry,
-  RegKey,
-  regKeyNTab,
-  regKeyOfTab,
-  regKeyRender,
-  regLookupK,
+  HeadKey(..), headKeyTag, mregAppendK, mregLookupK, regInsertK, Registry,
+  RegKey, regKeyNTab, regKeyOfTab, regKeyRender, regLookupK, SpellingPop,
+  spInsert, spLookup
 }
 import types.route_key.{implRouteKeyWord}
 import types.solver_contract.{GoalOrigin(..)}
@@ -657,12 +610,10 @@ declEnvVisibleTo cur entryOrd entryIsPublic =
 -- predicate; neither open-codes `<=` or a `pub` test.
 --
 -- ZERO ALLOCATION: both arms return a list the envelope already holds
--- (`demDecls` / the `demPubDecls` memo).  That is a MEASURED perf contract, not
--- style — see `importedCtorEntry`, whose walk over this result runs once per
--- ctor-naming import member of every module, i.e. O(modules x universe).
--- Materialising a filtered pool here would convert that TIME term into an
--- ALLOCATION term of the same order, which is what the perf gate's modules shape
--- grades.
+-- (`demDecls` / the `demPubDecls` memo).  That is a measured perf contract, not
+-- style: a walk over this result runs per importing module, so a filtered pool
+-- materialised here would allocate O(modules x universe), which is what the perf
+-- gate's modules shape grades.
 export
 declEnvRowVisible : Int -> DeclEnvModule -> List Decl
 declEnvRowVisible cur m
@@ -1570,7 +1521,7 @@ export
 lookupVar : TcEnv -> String -> Option Scheme
 lookupVar env n = match omLookup n env.teVars
   Some binding => Some binding.ebValue.vsScheme
-  None => omLookup n env.teCtors
+  None => lookupCtorIdent env None n
 
 export
 lookupMethodRow : TcEnv -> String -> Option MethodSchemeRow
@@ -1578,9 +1529,16 @@ lookupMethodRow env n = do
   binding <- lookupBinding env n
   binding.ebMethodRow
 
+-- The scheme of the constructor an occurrence spelled [n] denotes, [origin]
+-- being the declaring module resolve stamped on the occurrence.
 export
-lookupCtor : TcEnv -> String -> Option Scheme
-lookupCtor env n = omLookup n env.teCtors
+lookupCtor : TcEnv -> TyConOrigin -> String -> Option Scheme
+lookupCtor env origin n = lookupCtorIdent env (mkIdent NsCtor origin n) n
+
+-- As `lookupCtor`, for an occurrence that carries the constructor's own identity.
+export
+lookupCtorIdent : TcEnv -> Option Ident -> String -> Option Scheme
+lookupCtorIdent env ident n = spLookup ident n env.teCtors
 
 export
 extendVar : TcEnv -> String -> Scheme -> TcEnv
@@ -1684,13 +1642,16 @@ export
 lookupLocalFlag : TcEnv -> String -> Bool
 lookupLocalFlag env n = omHasKey n env.teIsLocal
 
+-- [env] with the constructor [n] of the type [owner] that the module [origin]
+-- declares.
 export
-addCtor : TcEnv -> String -> Scheme -> TcEnv
-addCtor env n s = { env | teCtors = omInsert n s env.teCtors }
+addCtor : TcEnv -> TyConOrigin -> String -> String -> Scheme -> TcEnv
+addCtor env origin owner n s =
+  { env | teCtors = spInsert (mkIdent NsCtor origin n) n owner s env.teCtors }
 
 -- An environment holding the constructors [cs] and nothing else, in the module [mctx].
 export
-withCtors : ModuleCtx -> OrdMap Scheme -> TcEnv
+withCtors : ModuleCtx -> SpellingPop Scheme -> TcEnv
 withCtors mctx cs = TcEnv {
   teVars = omEmpty,
   teCtors = cs,
@@ -1767,32 +1728,21 @@ envVarType : TcEnv -> String -> Option Mono
 envVarType env x =
   map (b => schemeBodyOf b.ebValue.vsScheme) (lookupBinding env x)
 
+-- The record declared latest under the spelling [name], for a reader with no
+-- identity to ask by.
 export
 lookupRecordByName : ModuleCtx -> String -> Option RecordInfo
-lookupRecordByName mctx name = omLookup name mctx.mcCells.recordByNameRef.value
+lookupRecordByName mctx name =
+  spLookup None name mctx.mcCells.recordPopRef.value
 
 -- The record a head spelled [name] names, [origin] being the declaring module
--- the stamp gave the constructor the head binds.  The table is keyed by
--- spelling, so its row can be another module's record of that spelling when
--- the bound constructor is not a record (a positional `R` beside an imported
--- record type `R`); a row declared in another module than the constructor
--- answers nothing.  An unstamped head or a row without an identity makes no
--- claim.
+-- the stamp gave the constructor the head binds.  A bound constructor that is
+-- not a record (a positional `R` beside an imported record type `R`) answers
+-- nothing.
 export
 lookupHeadRecord : ModuleCtx -> String -> TyConOrigin -> Option RecordInfo
-lookupHeadRecord mctx name origin = do
-  ri <- lookupRecordByName mctx name
-  if recordDeclaredElsewhere origin name ri then None else Some ri
-
-recordDeclaredElsewhere : TyConOrigin -> String -> RecordInfo -> Bool
-recordDeclaredElsewhere origin name ri = match (
-  mkIdent NsCtor origin name,
-  headTyconMono (recordResultMono ri),
-)
-  (Some ctor, Some hk) => match headKeyIdent hk
-    Some ty => identModule ctor /= identModule ty
-    None => False
-  _ => False
+lookupHeadRecord mctx name origin =
+  spLookup (mkIdent NsCtor origin name) name mctx.mcCells.recordPopRef.value
 
 -- ── Declared kinds (EFFECTS-SEMANTICS §6.1–§6.3, §6.8) ──────────────────
 -- A data / newtype / alias parameter is `Effect`-kinded (KRow) iff its head
@@ -3983,11 +3933,6 @@ narrowRowToNamed named r
     [] => []
     ms => [(fst r, ms)]
 
--- The graph's constructor export index; `omEmpty` before a driver built `DeclEnvs`.
-export
-ctorExportsIndex : GraphCtx -> Unit -> OrdMap (List (String, String, Ident))
-ctorExportsIndex gctx _ = gctx.declEnvsRef.value.deData.deCtorExports
-
 export
 variantNamed : String -> List Variant -> Bool
 variantNamed _ [] = False
@@ -4255,6 +4200,7 @@ methodRowTestConstraint moduleId name args = Constraint {
   constraintHead = name,
   constraintArgs = args,
   constraintOrigin = OriginModule moduleId,
+  constraintLoc = None,
 }
 
 export

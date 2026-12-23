@@ -88,6 +88,7 @@ import frontend.ast.{
   ExternDecl(..),
   authTermNames,
   effParamNames,
+  implIfaceLoc,
 }
 import support.ordmap.{
   OrdMap,
@@ -104,26 +105,9 @@ import support.ordmap.{
 import list.{findMap}
 import support.opcount.{opBump}
 import support.util.{
-  contains,
-  editDistance,
-  minI,
-  maxI,
-  listLen,
-  escStr,
-  joinNl,
-  joinWith,
-  lookupAssoc,
-  reverseL,
-  filterList,
-  anyList,
-  dedup,
-  dedupBy,
-  lenKey,
-  splitOnChar,
-  startsWith,
-  sortUniqS,
-  isEmptyL,
-  isNonEmptyL,
+  contains, editDistance, minI, maxI, listLen, escStr, joinNl, joinWith,
+  lookupAssoc, reverseL, filterList, anyList, dedup, dedupBy, splitOnChar,
+  startsWith, sortUniqS, isEmptyL, isNonEmptyL
 }
 import frontend.ast.{SiblingPair}
 import frontend.visibility.{
@@ -400,15 +384,6 @@ public export data ResError =
   -- accepted, run was right, the native build CRASHED.  Fired at the USE site, so
   -- importing both but never using the ctor stays legal.
   | AmbiguousConstructor String (List String) (Option Loc)
-  -- ALIAS-QUALIFIED constructor (`B.Node`) whose bare base is ALSO declared by
-  -- this module.  The sibling above cannot state this collision: its provenance
-  -- map is built from imports alone, and `keepAmbiguous` treats a same-module
-  -- declaration as the thing that SETTLES a contest rather than one of its
-  -- parties — right for a bare occurrence, where the local constructor is what
-  -- the author wrote, and wrong here, where the author named another module's.
-  -- Carries the aliased module id, not a list: the other party is always this
-  -- module, and naming it adds nothing a reader of the file does not have.
-  | AmbiguousAliasCtor String String (Option Loc)
   -- TYPE name (in a signature, an annotation, a record pattern head, or a record
   -- literal head) that ≥2 non-`core` imports bring into scope under one spelling
   -- (#1110 Stage A-1).  The TYPE peer of AmbiguousOccurrence, with the identical
@@ -547,15 +522,6 @@ resErrorIsPrivateName : ResError -> Bool
 resErrorIsPrivateName (PrivateNameAccess _ _ _ _) = True
 resErrorIsPrivateName _ = False
 
--- True for an UnknownInterface. A constraint, superclass or impl head has no
--- span of its own, so the error's location, when it has one, belongs to
--- something beside the name, and a did-you-mean fix placed from it would
--- rewrite other text.
-export
-resErrorLocIsNotTheName : ResError -> Bool
-resErrorLocIsNotTheName (UnknownInterface _ _) = True
-resErrorLocIsNotTheName _ = False
-
 -- The source span carried by a ResError (Stage B): consumed by diagnostics.mdk
 -- to position the Diag (was uniformly `None` pre-Stage-B).
 export
@@ -608,7 +574,6 @@ resErrorLoc (AmbiguousOccurrence _ _ _ l) = l
 resErrorLoc (AmbiguousPrivateOccurrence _ _ _ l) = l
 resErrorLoc (AmbiguousQualifiedOccurrence _ _ _ l) = l
 resErrorLoc (AmbiguousConstructor _ _ l) = l
-resErrorLoc (AmbiguousAliasCtor _ _ l) = l
 resErrorLoc (AmbiguousType _ _ l) = l
 resErrorLoc (AmbiguousInterface _ _ l) = l
 resErrorLoc (AmbiguousEffect _ _ l) = l
@@ -652,8 +617,6 @@ public export data Env = Env {
   aliasModules : List (String, String),  -- (alias, module id) of every `import m as A`
   bareScope : NameScope,  -- the module's bare-name ladder
   exportsOf : String -> Option ModuleExports,  -- a module's export surface by id, for an ambiguity's remedy
-  strippedCtorAmbiguous : List (String, List String),
-  ctorAliasShadow : List (String, String),
   aliasAbstractCtor : List (String, String),
   typeOnlyCtorTable : List (String, (String, String)),  -- `typeOnlyCtorRows`
   refusedCtors : OrdMap Unit,  -- `refusedAbstractCtors`
@@ -929,16 +892,8 @@ checkTypeGo bound0 cur env x0 = go bound0 x0
             (authTermNames ps),
         b1,
       )
-    -- The predicates are checked with `cur` widened by the constrained type's own
-    -- first span, not with the bare `cur`.  A `Constraint` carries no `Loc` (see
-    -- `ambiguousIfaceErrors`), and at DECL level `cur` is `None`, so `f : Speak a =>
-    -- a -> String` had no span anywhere for an interface-position diagnostic to use —
-    -- the constrained body does, one token away.  `cur` still wins where it exists (it
-    -- is the nearer enclosing span, from an `EAnnot` inside a body).  This also
-    -- narrows the pre-existing `UnknownInterface` at this site from `<unknown
-    -- location>` to the signature it was written in.
     go bound (TyConstrained cs t) =
-      let errs = flatMap (checkConstraint (orElseLoc cur (firstTyLoc t)) env) cs
+      let errs = flatMap (checkConstraint cur env) cs
       let (e2, b2) = go bound t
       (errs ++ e2, b2)
     -- A bare row atom (#997) wraps no inner type, but its labels are the same
@@ -1031,15 +986,9 @@ ambiguousTypeErrors env n loc =
 -- record head, `ctorOccurrenceErrs`), so `MkT 1` and `MkT { fx = 1 }` cannot get
 -- different verdicts.  A pattern head or a record head
 -- is a position no local binder can take, so it gets no `scopeMem` guard.
--- The two arms of the `match` are DISJOINT by construction and it relies on it: a bare
--- base this module declares answers over every import in the module's scope and
--- is dropped from the post-strip set by `keepAmbiguous`, and `aliasShadowedCtors`
--- enters only names it declares — so no occurrence is in
--- both and neither arm can hide a collision the other would have reported.
 ambiguousCtorErrors : Env -> String -> Option Loc -> List ResError
-ambiguousCtorErrors env n loc = match aliasShadowedCtorMod env n
-  Some mid => [AmbiguousAliasCtor n mid loc]
-  None => match ctorAmbiguity env n
+ambiguousCtorErrors env n loc =
+  match ambiguousSpaceImporters env.bareScope NsCtor n
     Some mods => [AmbiguousConstructor n mods loc]
     None => []
 
@@ -1097,28 +1046,8 @@ ctorHomeIn env n mid = match andThen (env.exportsOf mid) (typeOfCtor n)
   Some t => [(typeDeclarer env mid t, t)]
   None => []
 
--- The interface peer, shared by all four interface-occurrence positions.
---
--- 🚨 LOCATING AN INTERFACE OCCURRENCE IS BEST-EFFORT, AND THE RESIDUAL IS
--- STRUCTURAL — none of the four occurrence carriers (`Constraint`, `Super`,
--- `Require`, `DImpl.iface`) carries a `Loc`, so there is no span for the head
--- itself anywhere in the AST.  What each caller passes is the nearest real span it
--- can reach, in this order: the `Ty`s written beside the head (`firstTyLocList`),
--- then the enclosing expression span, then — for a `=>` predicate — the constrained
--- type's own first span (`checkType`'s `TyConstrained` arm).
---
--- Two residuals survive that chain, both pre-existing and both shared with the
--- sibling `UnknownInterface` at the same site:
---   * `checkSuper` — `Super` carries `superParams : List String` (type-parameter
---     NAMES, not `Ty`s), so it has NO `Ty` position at all and nothing to borrow.
---   * a predicate whose every type is a variable AND whose constrained body is too
---     (`f : Speak a => a -> a`) — there is no `Loc` in that signature to find.
--- Both are fixed by giving these nodes a `Loc`, which is an AST carrier change and
--- not this unit's.  Reporting them unlocated beats not reporting them: each IS a
--- use site, and silence there is the strictly worse failure.
---
--- The `Require` / `DImpl.iface` locators are a strict IMPROVEMENT on their
--- co-located `UnknownInterface`, which passes a literal `None`.
+-- The interface peer, shared by all four interface-occurrence positions.  [loc]
+-- is the span of the interface name at the occurrence.
 ambiguousIfaceErrors : Env -> String -> Option Loc -> List ResError
 ambiguousIfaceErrors env n loc =
   match ambiguousSpaceImporters env.bareScope NsIface n
@@ -1126,13 +1055,13 @@ ambiguousIfaceErrors env n loc =
     None => []
 
 checkConstraint : Option Loc -> Env -> Constraint -> List ResError
-checkConstraint cur env (Constraint { constraintHead = iface, constraintArgs = args }) =
+checkConstraint cur env (Constraint { constraintHead = iface, constraintArgs = args, constraintLoc = loc }) =
   (if contains iface env.interfaces then
-      ambiguousIfaceErrors env iface (orElseLoc (firstTyLocList args) cur)
+      ambiguousIfaceErrors env iface loc
     else if hasType env iface || omHasKey iface env.imported then
-      [TypeAsInterface iface cur]
+      [TypeAsInterface iface loc]
     else
-      [UnknownInterface iface cur])
+      [UnknownInterface iface loc])
     ++ flatMap (checkType cur env) args
 
 -- ── check_pat ─────────────────────────────────────────────────────────────
@@ -1174,16 +1103,8 @@ renderBinderSet : List String -> String
 renderBinderSet [] = "no names"
 renderBinderSet xs = joinWith ", " (map (x => "`\{x}`") xs)
 
--- A record head is a constructor occurrence (`ctorOccurrenceErrs`); an
--- alias-qualified head over a type its module exports abstractly names the
--- declaring module as the bare spelling does.
-headCtorErrs : Env -> String -> Option Loc -> List ResError
-headCtorErrs env n cur = match aliasAbstractCtorMod env n
-  Some mid => [AbstractCtorUnbound n (typeDeclarer env mid (dottedBare n)) cur]
-  None => ctorOccurrenceErrs env n cur
-
 checkRecPat : Option Loc -> Env -> String -> List RecPatField -> List ResError
-checkRecPat cur env name fields = match headCtorErrs env name cur
+checkRecPat cur env name fields = match ctorOccurrenceErrs env name cur
   [] => flatMap (checkRecField cur env name (headOwner env name)) fields
   -- The fields of a head that names no constructor are not judged against it.
   errs => errs ++ flatMap (recFieldSub cur env) fields
@@ -1295,12 +1216,15 @@ checkExpr cur env scope (ELam pats body) =
   flatMap (checkPat cur env) pats
     ++ patGroupDupErrors cur "parameter list" pats
     ++ checkExpr cur env (scopeExtend (patsBindings pats) scope) body
-checkExpr cur env scope (ELet _ isRec pat e1 e2) =
-  checkLet cur env scope isRec pat e1 e2
+checkExpr cur env scope (ELet site isRec pat e1 e2) =
+  checkLet site cur env scope isRec pat e1 e2
 checkExpr cur env scope (ELetGroup binds body) =
   checkLetGroup cur env scope binds body
+-- A function's guards are a `match` no span encloses; its arms are located by
+-- what it matches on.
 checkExpr cur env scope (EMatch e0 arms) =
-  checkExpr cur env scope e0 ++ flatMap (checkArm cur env scope) arms
+  checkExpr cur env scope e0
+    ++ flatMap (checkArm (orElseLoc cur (firstExprLoc e0)) env scope) arms
 checkExpr cur env scope (EIf c t el) =
   checkExpr cur env scope c
     ++ checkExpr cur env scope t
@@ -1688,27 +1612,12 @@ ambigDecl env t =
 ambigMods : Env -> String -> List String
 ambigMods env n = bindingImporters env.bareScope NsValue n
 
--- The modules a constructor occurrence [n] is contested between: the imports
--- that bind it ambiguously, else the post-strip collision its spelling strips
--- onto, a table apart from the scope until it keys on `Ident` (#1319).
-ctorAmbiguity : Env -> String -> Option (List String)
-ctorAmbiguity env n = match ambiguousSpaceImporters env.bareScope NsCtor n
-  Some mods => Some mods
-  None => lookupAssoc n env.strippedCtorAmbiguous
-
--- The alias-qualified spelling's own peer: the aliased module whose constructor
--- `n` names, when this module declares that bare name too.  Keyed by the DOTTED
--- spelling, so it can only answer at an occurrence the author actually wrote.
-aliasShadowedCtorMod : Env -> String -> Option String
-aliasShadowedCtorMod env n = lookupAssoc n env.ctorAliasShadow
-
 -- The alias-qualified spelling's ABSTRACT-EXPORT peer: the aliased module,
 -- when the DOTTED spelling names a type that module exports abstractly
 -- (`export data`, no `public`) — an occurrence resolve otherwise reports as a
 -- bare `Unbound variable`, though the alias and the type both resolve; only
--- the constructor is hidden.  Keyed by the dotted spelling for the same
--- reason as `ctorAliasShadow`: it can only answer at an occurrence the
--- author actually wrote.
+-- the constructor is hidden.  Keyed by the dotted spelling, so it can only
+-- answer at an occurrence the author actually wrote.
 aliasAbstractCtorMod : Env -> String -> Option String
 aliasAbstractCtorMod env n = lookupAssoc n env.aliasAbstractCtor
 
@@ -1728,16 +1637,11 @@ typeDeclarer env m t = match env.exportsOf m
   Some exp => option m fst (typeDeclOf env.exportsOf exp t)
   None => m
 
--- `unboundCtorErrs`' answer for the peer above: reuses `NoExportedConstructors`'s
--- own wording (`(..)` import path, #1311) rather than minting a second
--- message for the same underlying fact — the type is exported abstractly, and
--- `public export data` at the definition is the fix, however the occurrence
--- was spelled.
+-- `unboundCtorErrs`' answer for the peer above: the error the bare spelling
+-- gets, naming the module that declares the type.
 aliasAbstractCtorErrs : Env -> String -> Option Loc -> List ResError
 aliasAbstractCtorErrs env n cur = match aliasAbstractCtorMod env n
-  Some mid => [
-    NoExportedConstructors (dottedBare n) mid cur (Some (mid, DeclAbstractData)),
-  ]
+  Some mid => [AbstractCtorUnbound n (typeDeclarer env mid (dottedBare n)) cur]
   None => []
 
 -- The bare suffix of a dotted alias-qualified spelling; `n` itself when there
@@ -2296,7 +2200,16 @@ keepBetter c d (Some (bc, bd))
   | d == bd && c < bc = Some (c, d)
   | otherwise = Some (bc, bd)
 
-checkLet : Option Loc ->
+-- What a `let` binding's own part, its pattern and right side, is located by when
+-- it holds no closer span: the `let` keyword at [site], else for a `let` no
+-- source wrote the enclosing span [cur].
+letSiteLoc : Loc -> Option Loc -> Option Loc
+letSiteLoc site cur
+  | site == noDeclLoc = cur
+  | otherwise = Some site
+
+checkLet : Loc ->
+  Option Loc ->
   Env ->
   Scope ->
   Bool ->
@@ -2304,17 +2217,18 @@ checkLet : Option Loc ->
   Expr ->
   Expr ->
   List ResError
-checkLet cur env scope True (PVar f _ _) e1 e2 =
+checkLet site cur env scope True (PVar f _ _) e1 e2 =
   let after = scopeAdd f scope
-  checkExpr cur env after e1 ++ checkExpr cur env after e2
+  checkExpr (letSiteLoc site cur) env after e1 ++ checkExpr cur env after e2
 -- non-recursive (or rec with non-var pat): the bound names are NOT in scope on
 -- the RHS.  An UnboundVariable for one of them ⇒ the user likely forgot `rec`,
 -- so re-target it as NonRecursiveValueLet.
-checkLet cur env scope _ pat e1 e2 =
+checkLet site cur env scope _ pat e1 e2 =
   let bound = patBindings pat
-  checkPat cur env pat
-    ++ patGroupDupErrors cur "pattern" [pat]
-    ++ map (rewriteNonRec bound) (checkExpr cur env scope e1)
+  let here = letSiteLoc site cur
+  checkPat here env pat
+    ++ patGroupDupErrors here "pattern" [pat]
+    ++ map (rewriteNonRec bound) (checkExpr here env scope e1)
     ++ checkExpr cur env (scopeExtend bound scope) e2
 
 rewriteNonRec : List String -> ResError -> ResError
@@ -2420,10 +2334,11 @@ checkArmGuards cur env scope0 xs0 = go scope0 xs0
       let (rErrs, scope2) = go scope rest
       (checkExpr cur env scope e ++ rErrs, scope2)
     go scope ((GBind p e) :: rest) =
+      let patLoc = orElseLoc (firstExprLoc e) cur
       let here =
         checkExpr cur env scope e
-          ++ checkPat cur env p
-          ++ patGroupDupErrors cur "pattern" [p]
+          ++ checkPat patLoc env p
+          ++ patGroupDupErrors patLoc "pattern" [p]
       let (rErrs, scope2) = go (scopeExtend (patBindings p) scope) rest
       (here ++ rErrs, scope2)
 
@@ -2451,18 +2366,13 @@ checkStmt cur env scope (DoBind p e) = (
     ++ checkExpr cur env scope e,
   scopeExtend (patBindings p) scope,
 )
-checkStmt cur env scope (DoLet _ False p e _) = (
-  checkPat cur env p
-    ++ patGroupDupErrors cur "pattern" [p]
-    ++ checkExpr cur env scope e,
-  scopeExtend (patBindings p) scope,
-)
-checkStmt cur env scope (DoLet _ True p e _) =
+checkStmt cur env scope (DoLet _ isRec p e site) =
+  let here = letSiteLoc site cur
   let after = scopeExtend (patBindings p) scope
   (
-    checkPat cur env p
-      ++ patGroupDupErrors cur "pattern" [p]
-      ++ checkExpr cur env after e,
+    checkPat here env p
+      ++ patGroupDupErrors here "pattern" [p]
+      ++ checkExpr here env (if isRec then after else scope) e,
     after,
   )
 
@@ -2510,7 +2420,7 @@ checkVariantUpdate cur env scope name fs = match recCreateHead cur env name fs
   [] => flatMap (checkFieldAssign cur env scope) fs
   errs =>
     let head =
-      if isEmptyL (headCtorErrs env name cur)
+      if isEmptyL (ctorOccurrenceErrs env name cur)
         && not (ownsAField (headOwner env name) env.fieldOwnersIdx) then
         [UpdateOfPositionalCtor name cur]
       else
@@ -2526,7 +2436,7 @@ ownsAField owner idx =
     (omKeys idx)
 
 recCreateHead : Option Loc -> Env -> String -> List FieldAssign -> List ResError
-recCreateHead cur env name fs = match headCtorErrs env name cur
+recCreateHead cur env name fs = match ctorOccurrenceErrs env name cur
   [] =>
     let owner = headOwner env name
     flatMap (fa => fieldVerdict cur env name owner (assignedField fa)) fs
@@ -2581,8 +2491,8 @@ checkDecl env (DProp _ _ params body) = checkProp env params body
 checkDecl env (DTest _ _ body) = checkExpr None env emptyScope body
 checkDecl env (DInterface { supers, methods, ... }) =
   checkInterfaceDecl env supers methods
-checkDecl env (DImpl { iface, tys, reqs, methods, ... }) =
-  checkImplDecl env iface tys reqs methods
+checkDecl env (DImpl { iface, tys, reqs, methods, implSource, ... }) =
+  checkImplDecl env iface (implIfaceLoc implSource) tys reqs methods
 checkDecl env (DTypeAlias { tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs }) =
   checkKindLabels env ks ++ checkTypeIn (authorityParams ps ks) None env rhs
 checkDecl env (DNewtype { newtypeParams = ps, newtypeParamKinds = ks, newtypeCtorBinders = bs, newtypeFieldTy = fty }) =
@@ -2650,13 +2560,12 @@ checkInterfaceDecl : Env -> List Super -> List IfaceMethod -> List ResError
 checkInterfaceDecl env supers methods =
   flatMap (checkSuper env) supers ++ flatMap (checkIfaceMethod env) methods
 
--- ⚠️ The `None` is structural, not an oversight — see `ambiguousIfaceErrors`.
 checkSuper : Env -> Super -> List ResError
-checkSuper env (Super { superHead = iface }) =
+checkSuper env (Super { superHead = iface, superLoc = loc }) =
   if contains iface env.interfaces then
-    ambiguousIfaceErrors env iface None
+    ambiguousIfaceErrors env iface loc
   else
-    [UnknownInterface iface None]
+    [UnknownInterface iface loc]
 
 checkIfaceMethod : Env -> IfaceMethod -> List ResError
 checkIfaceMethod env (IfaceMethod _ t None _) = checkType None env t
@@ -2671,18 +2580,7 @@ checkClauseBody env pats body =
   flatMap (checkPat (firstExprLoc body) env) pats
     ++ checkExpr None env (mkScope (patsBindings pats)) body
 
--- `firstTyLocList tyargs` is the impl HEAD's own span (`impl Iface Ty1 Ty2…`) —
--- the locator `firstTyLoc`'s doc comment names for exactly this position, and the
--- best one available for an occurrence carrier that has no `Loc` of its own.
---
--- ⚠️ THE AMBIGUITY CHECK FOR `DImpl.iface` IS HERE, not in `checkImplIface` beside
--- its `UnknownInterface` where the other three occurrence positions put theirs, for
--- two reasons.  `tyargs` — the only span this diagnostic can be located from — is in
--- scope HERE and not there; and threading it in would have added a parameter to
--- `checkImplIface`, whose signature is pinned in
--- `test/selfproc_goldens/legA/frontend.resolve.golden`, forfeiting the
--- ADDITIVE-ONLY recapture that makes this arc's goldens mechanically reviewable
--- (#1211/#1219/#1225 each moved that file additively; so does this).
+-- [loc] is the span of the interface name in the head.
 --
 -- No `contains iface env.interfaces` guard is needed to keep this from
 -- double-reporting alongside `UnknownInterface`: the scope's interface
@@ -2697,14 +2595,15 @@ checkClauseBody env pats body =
 -- interface was imported first, and report a member of the other as foreign.
 checkImplDecl : Env ->
   String ->
+  Option Loc ->
   List Ty ->
   List Require ->
   List ImplMethod ->
   List ResError
-checkImplDecl env iface tyargs reqs methods =
-  let ambiguous = ambiguousIfaceErrors env iface (firstTyLocList tyargs)
+checkImplDecl env iface loc tyargs reqs methods =
+  let ambiguous = ambiguousIfaceErrors env iface loc
   let membership = match ambiguous
-    [] => checkImplIface env iface methods
+    [] => checkImplIface env iface loc methods
     _ => []
   flatMap (checkType None env) tyargs
     ++ flatMap (checkRequire env) reqs
@@ -2713,19 +2612,19 @@ checkImplDecl env iface tyargs reqs methods =
     ++ ambiguous
 
 checkRequire : Env -> Require -> List ResError
-checkRequire env (Require { requireHead = iface, requireArgs = tys }) =
+checkRequire env (Require { requireHead = iface, requireArgs = tys, requireLoc = loc }) =
   (if contains iface env.interfaces then
-      ambiguousIfaceErrors env iface (firstTyLocList tys)
+      ambiguousIfaceErrors env iface loc
     else
-      [UnknownInterface iface None])
+      [UnknownInterface iface loc])
     ++ flatMap (checkType None env) tys
 
 checkImplMethod : Env -> ImplMethod -> List ResError
 checkImplMethod env (ImplMethod _ pats body) = checkClauseBody env pats body
 
-checkImplIface : Env -> String -> List ImplMethod -> List ResError
-checkImplIface env iface methods
-  | not (contains iface env.interfaces) = [UnknownInterface iface None]
+checkImplIface : Env -> String -> Option Loc -> List ImplMethod -> List ResError
+checkImplIface env iface loc methods
+  | not (contains iface env.interfaces) = [UnknownInterface iface loc]
   | otherwise =
     flatMap
       (checkMethodMember iface (ifaceMethodsOf iface env.ifaceMethods))
@@ -2894,8 +2793,6 @@ buildEnv scope runtimeDecls preludeDecls coreImports prog (InternalGuard cls gua
     aliasModules = [],
     bareScope = scope,
     exportsOf = _ => None,
-    strippedCtorAmbiguous = [],
-    ctorAliasShadow = [],
     aliasAbstractCtor = [],
     typeOnlyCtorTable = [],
     refusedCtors = omEmpty,
@@ -3308,8 +3205,8 @@ externWithBodyErrors [] _ = []
 externWithBodyErrors externs prog = filterMap bodyError prog
   where
     names = omFromNames externs omEmpty
-    bodyError (DFunDef _ n _ _ _ _) =
-      if omHasKey n names then Some (ExternWithBody n None) else None
+    bodyError (DFunDef _ n _ _ site _) =
+      if omHasKey n names then Some (ExternWithBody n (Some site)) else None
     bodyError (DAttrib _ d) = bodyError d
     bodyError _ = None
 
@@ -3596,8 +3493,6 @@ resErrorSexp (AmbiguousPrivateOccurrence n subj mods _) =
     ++ ")"
 resErrorSexp (AmbiguousConstructor n mods _) =
   "(AmbiguousConstructor " ++ joinWith " " (escStr n :: map escStr mods) ++ ")"
-resErrorSexp (AmbiguousAliasCtor n mid _) =
-  "(AmbiguousAliasCtor \{escStr n} \{escStr mid})"
 resErrorSexp (AmbiguousType n mods _) =
   "(AmbiguousType " ++ joinWith " " (escStr n :: map escStr mods) ++ ")"
 resErrorSexp (AmbiguousInterface n mods _) =
@@ -3697,6 +3592,7 @@ fileModule internalGuard runtimeDecls preludeDecls name prog =
   let errs =
     dedupResErrors
       (buildErrors scope preludeDecls coreImports prog
+        ++ importOwnNameErrors prog scope
         ++ flatMap (checkDecl env) prog)
   ResolvedModule name prog errs None scope
 
@@ -3871,23 +3767,11 @@ ppResError (AmbiguousQualifiedOccurrence n imps decls _) =
   "ambiguous occurrence: `\{n}` is bound through the alias `\{alias}` (importing \{joinWith ", " (map (m => "`" ++ m ++ "`") (dedup imps))}) to \{intToString (listLen decls)} declarations, in \{ambigModPhrase (map (d => d.adModule) decls)}; an alias does not separate the declarations it carries, so \{declRemedy "import it under a member alias from the module that declares the one you mean" (++ " as <name>") decls}"
 ppResError (AmbiguousPrivateOccurrence n subj mods _) =
   "ambiguous occurrence: `\{n}` is private to `\{subj}`, the subject of this test module, and is also exported by \{ambigModPhrase mods}; import it from only one of them, or under an alias with `import <mod>.{\{n} as <alias>}`"
--- An alias-qualified constructor spelling parses since #1287, but it does not
--- SEPARATE two modules' constructors the way it separates their types: resolve
--- strips the alias prefix before typecheck, whose constructor table is keyed by the
--- bare name and carries no origin, while a type carries a `TyConOrigin` and stays
--- distinct under the same stripping.  That is why `AmbiguousType` below may offer
--- the alias as the remedy and this may not.  The fix here is a selective import of
--- ONE owning type: `import <mod>.{T(..)}` — bringing in only that module's
--- constructors — with the other left as a bare `import <mod>` (or without `(..)`),
--- which binds its impls but not its constructors.
+-- An alias separates two modules' constructors as it separates their types: the
+-- strip shortens `A.T` to `T` and stamps it with the declaration the scope binds
+-- `A.T` to.  [n] is itself dotted when two imports share one alias.
 ppResError (AmbiguousConstructor n mods _) =
-  "ambiguous constructor: `\{n}` is brought into scope by \{ambigModPhrase mods}; import the constructors of only one owning type with `import <mod>.{T(..)}`"
--- The remedy is a RENAME and nothing else, unlike every other member of this
--- family.  The alias already names the module the author meant, so there is no
--- narrower import to offer and no second alias to reach for: both constructors
--- land on one bare key whatever the import clauses say.
-ppResError (AmbiguousAliasCtor n mid _) =
-  "ambiguous constructor: `\{n}` names a constructor of `\{mid}`, and this module declares a constructor of the same name; rename one of them"
+  "ambiguous constructor: `\{n}` is brought into scope by \{ambigModPhrase mods}; qualify it with a module alias, `import <mod> as <alias>` then `<alias>.\{dottedBare n}`"
 -- `import m as A` binds m's TYPES as `A.name`, same as it does values (#2412,
 -- `docs/spec/SYNTAX.md` "Import aliasing"), so qualifying with a module alias
 -- resolves the collision the same way it does for an ordinary value — offer it.
@@ -3982,7 +3866,6 @@ resErrorCode (AmbiguousOccurrence _ _ _ _) = RAmbiguousOccurrence
 resErrorCode (AmbiguousPrivateOccurrence _ _ _ _) = RAmbiguousOccurrence
 resErrorCode (AmbiguousQualifiedOccurrence _ _ _ _) = RAmbiguousOccurrence
 resErrorCode (AmbiguousConstructor _ _ _) = RAmbiguousCtor
-resErrorCode (AmbiguousAliasCtor _ _ _) = RAmbiguousCtor
 resErrorCode (AmbiguousType _ _ _) = RAmbiguousType
 resErrorCode (AmbiguousInterface _ _ _) = RAmbiguousInterface
 resErrorCode (AmbiguousEffect _ _ _) = RAmbiguousEffect
@@ -4194,149 +4077,18 @@ mergeAdds a b = ImportAdds {
 collectImports : OrdMap ModuleExports -> List Decl -> ImportAdds
 collectImports known prog = foldImports known (usePathLocsOf prog)
 
--- ── use-time ambiguity (MAP-SET-AMBIGUITY-DESIGN.md) ───────────────────────
-
--- Provenance keyed by DECLARATION: each import contributes (local name,
--- declaration key) pairs, and an import is recorded against a name only when it
--- brings a declaration of that name no earlier import brought.  One declaration
--- reached through two import paths (a direct import and a re-export, or two
--- re-exports) is therefore one provenance; two distinct declarations stay two,
--- even when one importing module supplies both (`import m.{a as b, b}`, or
--- `import m.*` beside `import m.{a as b}`).  The recorded id is the importing
--- module, which is what the diagnostic tells the author to qualify with, so it
--- repeats in that case.  The second map is the set of (name, declaration) keys
--- already recorded.
-foldDeclProvenance : (UsePath -> String -> String) ->
-  (OrdMap (List String), OrdMap Unit) ->
-  List (UsePath, List (String, String, List String)) ->
-  (OrdMap (List String), OrdMap Unit)
-foldDeclProvenance localOf acc0 xs0 = go acc0 xs0
-  where
-    go acc [] = acc
-    go acc ((p, origins) :: rest) =
-      let mid = useModId p
-      let acc2 =
-        if mid == "core" then
-          acc
-        else
-          addDeclProvenance acc mid (flatMap (unmergedDecl (localOf p)) origins)
-      go acc2 rest
-
-addDeclProvenance : (OrdMap (List String), OrdMap Unit) ->
-  String ->
-  List (String, String) ->
-  (OrdMap (List String), OrdMap Unit)
-addDeclProvenance acc _ [] = acc
-addDeclProvenance (prov, seen) mid ((n, decl) :: rest) =
-  let k = "\{lenKey n}\{decl}"
-  if omHasKey k seen then
-    addDeclProvenance (prov, seen) mid rest
-  else
-    let mids = match omLookup n prov
-      Some ms => ms ++ [mid]
-      None => [mid]
-    addDeclProvenance (omInsert n mids prov, omInsert k () seen) mid rest
-
-declKey : (String, String) -> String
-declKey (m, n) = "\{lenKey m}\{n}"
-
--- Materialize the name→mids provenance map into the (name, mids) assoc that
--- `keepAmbiguous` filters and `env.strippedCtorAmbiguous` stores.  Key order is
--- sorted (`omKeys`) rather than first-occurrence, which is byte-equivalent downstream
--- because every consumer looks names up by key (`lookupAssoc`), never iterates in order.
-provToPairs : OrdMap (List String) -> List (String, List String)
-provToPairs prov = map (k => (k, provMidsOf k prov)) (omKeys prov)
-
-provMidsOf : String -> OrdMap (List String) -> List String
-provMidsOf k prov = match omLookup k prov
-  Some mids => mids
-  None => []
-
-keepAmbiguous : List String ->
-  List (String, List String) ->
-  List (String, List String)
-keepAmbiguous _ [] = []
-keepAmbiguous sameMod ((n, mids) :: rest)
-  | listLen mids >= 2 && not (contains n sameMod) =
-    (n, mids) :: keepAmbiguous sameMod rest
-  | otherwise = keepAmbiguous sameMod rest
-
--- The POST-STRIP ctor collision (#1287).  A module alias qualifies constructors,
--- but resolve strips the alias prefix before typecheck, whose constructor table is
--- keyed by the BARE name with no origin channel -- unlike a type, which carries a
--- `TyConOrigin` and so stays distinct under the same stripping.  Two modules that
--- export one constructor name therefore collide in that table even when every use
--- site spells them apart, and the winner is whichever import folded last.
---
--- So the collision is computed over the names typecheck will actually see (each
--- import's contribution mapped through `useBaseName`, keyed by declaration as
--- the module's scope keys the unstripped spellings, since one declaration is one
--- table entry however many paths reach it), and then the spellings that
--- STRIP onto a colliding name are entered into the ambiguity set, so the use site
--- is rejected by `ambiguousCtorErrors` instead of resolving to another module's
--- constructor at exit 0.
---
--- Only the stripped spellings are entered, never the bare name they strip onto.
--- A bare occurrence is decided by the module's scope, where
--- an alias import binds no bare spelling: `import mb as B` alongside
--- `import ma.{T(..)}` must leave a bare `Node` meaning ma's, because nothing
--- strips mb's into the table unless `B.Node` is written -- and if it is
--- written, it is that occurrence that is rejected.
--- Only an alias import strips a spelling, so a module that writes none has no
--- such collision.
-strippedCtorAmbiguity : OrdMap ModuleExports ->
-  List Decl ->
-  List (String, List String)
-strippedCtorAmbiguity known prog =
-  let paths = usePathsOf prog
-  if anyList isAliasPath paths then
-    let rows = pathNameOrigins known paths
-    let collisions =
-      keepAmbiguous
-        (ctorNames prog)
-        (provToPairs (provenanceOver useBaseName rows))
-    flatMap
-      (row => strippedCtorKeys (fst row) collisions (map originName (snd row)))
-      rows
-  else
-    []
-
--- The name an import binds, from an `importNameOrigins` row.
-originName : (String, String, List String) -> String
-originName (n, _, _) = n
-
-strippedCtorKeys : UsePath ->
-  List (String, List String) ->
-  List String ->
-  List (String, List String)
-strippedCtorKeys p collisions names =
-  flatMap (n => strippedCtorKey p collisions n) names
-
-strippedCtorKey : UsePath ->
-  List (String, List String) ->
-  String ->
-  List (String, List String)
-strippedCtorKey p collisions n =
-  let base = useBaseName p n
-  if base == n then
-    []
-  else match lookupAssoc base collisions
-    Some mods => [(n, mods)]
-    None => []
-
 -- ── the constructor declarations a module can name (#1185) ─────────────────
 -- For a module of a dependency-first graph, the `data` and `newtype` decls
 -- declaring a constructor that module's imports bind, keyed by declaration
 -- through `expCtorOrigins` exactly as the module's scope keys them, so a
 -- re-exported constructor is found in the module that declares it.  `pool`
--- holds the decls each module id contributes.  The exhaustiveness oracle reads
--- constructors by bare name, so it is built from these beside the module's own
--- decls: over every module in the graph, an unrelated module's same-spelled
--- constructor answers whenever its module comes first.
+-- holds the decls each module id contributes.  The clause-coverage oracle reads
+-- a pattern before resolve, by the spelling written, so it is built from these
+-- beside the module's own decls: over every module in the graph, an unrelated
+-- module's same-spelled constructor answers whenever its module comes first.
 --
--- An alias import's decls come after every other import's.  The oracle sees an
--- alias-qualified constructor by its bare name, and a bare occurrence means the
--- unaliased import's constructor (`strippedCtorAmbiguity`).
+-- An alias import's decls spell their constructors as this module writes them,
+-- `A.C`, so a constructor two aliased modules declare has one row for each.
 --
 -- `importedCtorDeclsLast` answers for the LAST of [mods]; the modules before it
 -- only contribute their exports.
@@ -4383,10 +4135,8 @@ importedCtorDecls : ModuleExports ->
   List Decl ->
   List Decl
 importedCtorDecls coreExp pool subject known prog =
-  let paths = usePathsOf prog
   let seen = withSubjectView coreExp known subject
-  ctorDeclsBoundBy pool seen (filterList (p => not (isAliasPath p)) paths)
-    ++ ctorDeclsBoundBy pool seen (filterList isAliasPath paths)
+  flatMap (ctorDeclsBoundBy pool seen) (usePathsOf prog)
 
 -- A module's exports as `importedCtorDeclsStep` hands them on: values are left
 -- without interface methods because constructor lookup only reads the constructor surface.
@@ -4398,18 +4148,27 @@ importedCtorExports : ModuleExports ->
 importedCtorExports coreExp known mid prog =
   buildExportsWith coreExp known mid prog []
 
-isAliasPath : UsePath -> Bool
-isAliasPath (UseAlias _ _) = True
-isAliasPath _ = False
-
 ctorDeclsBoundBy : OrdMap (List Decl) ->
   OrdMap ModuleExports ->
-  List UsePath ->
+  UsePath ->
   List Decl
-ctorDeclsBoundBy pool known paths =
-  let byDeclarer =
-    ctorNamesByDeclarer (flatMap (importNameOrigins known) paths) omEmpty
-  flatMap (declsDeclaringCtorIn byDeclarer pool) (omKeys byDeclarer)
+ctorDeclsBoundBy pool known path =
+  let byDeclarer = ctorNamesByDeclarer (importNameOrigins known path) omEmpty
+  let decls = flatMap (declsDeclaringCtorIn byDeclarer pool) (omKeys byDeclarer)
+  match path
+    UseAlias _ a => map (respelledCtors (qualifiedLocal a)) decls
+    _ => decls
+
+-- [d] with its constructors spelled by [spell].
+respelledCtors : (String -> String) -> Decl -> Decl
+respelledCtors spell (d@(DData { dataCtors = vs })) =
+  DData { d | dataCtors = map ((Variant n p) => Variant (spell n) p) vs }
+respelledCtors spell (d@(DNewtype { newtypeCtor = c })) =
+  DNewtype { d | newtypeCtor = spell c }
+respelledCtors spell (DAttrib attrs d) = DAttrib attrs (respelledCtors spell d)
+-- No other declaration declares a constructor.
+-- lint-disable-next-line rule-walker-wildcard
+respelledCtors _ d = d
 
 -- declaring module → the names it declares them under, for the constructors
 -- bound here
@@ -4443,36 +4202,6 @@ declsDeclaringCtorIn byDeclarer pool m = match (
 declDeclaresCtorIn : OrdMap Unit -> Decl -> Bool
 declDeclaresCtorIn names d = anyList (n => omHasKey n names) (ctorNames [d])
 
--- The STRIP-ONTO-A-LOCAL-CONSTRUCTOR collision, the half `strippedCtorAmbiguity`
--- above structurally cannot see.  Its provenance map counts IMPORTS, and
--- `keepAmbiguous` then drops any name this module declares, because for a BARE
--- occurrence the local constructor is simply what the author wrote and nothing is
--- contested.  An alias-qualified occurrence inverts that: the author named ANOTHER
--- module's constructor, the prefix is stripped before typecheck's bare-keyed table
--- is consulted, and the local declaration wins that table — so one aliased import
--- plus one local declaration is already a collision, with no second importer
--- needed.  A corrected VALUE is not reachable from here (`PCon`/`EVar` carry no
--- module identity; #1288 tracks giving them one), so the occurrence is refused.
---
--- Only spellings that actually strip are entered (`useBaseName p n /= n`), which
--- is true of no import form but the alias, so this adds nothing to any program
--- that writes none.
-aliasShadowedCtors : OrdMap ModuleExports -> List Decl -> List (String, String)
-aliasShadowedCtors known prog =
-  let localCtors = omFromNames (ctorNames prog) omEmpty
-  flatMap (p => aliasShadowedFrom localCtors known p) (usePathsOf prog)
-
-aliasShadowedFrom : OrdMap Unit ->
-  OrdMap ModuleExports ->
-  UsePath ->
-  List (String, String)
-aliasShadowedFrom localCtors known p =
-  map
-    (n => (n, useModId p))
-    (filterList
-      (n => useBaseName p n /= n && omHasKey (useBaseName p n) localCtors)
-      (importNamesIn NsCtor known p))
-
 -- The alias-qualified spelling's ABSTRACT-EXPORT peer (#3313): for every
 -- alias import in the program, the dotted spellings `Alias.T` that name a
 -- type the aliased module exports WITHOUT its constructors (`export data`,
@@ -4501,10 +4230,9 @@ abstractlyExportedTypes : ModuleExports -> List String
 abstractlyExportedTypes exp = exp.expAbstractData
 
 -- ── the names an import binds, by declaration ──────────────────────────────
--- What the post-strip constructor collision, the alias-shadow peer, an import's
--- interface methods and the exhaustiveness oracle's declarations read: the
--- names each non-`core` import binds in one export namespace, with the
--- declarations they denote.  The bare and alias-qualified ambiguity of every
+-- What an import's interface methods and the clause-coverage oracle's
+-- declarations read: the names each non-`core` import binds in one export
+-- namespace, with the declarations they denote.  The bare and alias-qualified ambiguity of every
 -- namespace is the module's scope's (`frontend/name_scope.mdk`).
 
 -- The names one non-core import contributes to ONE export namespace (re-export
@@ -4527,25 +4255,6 @@ importNamesIn ns known path =
     None => []
     Some exp => boundIn ns path exp (pathBoundNames path exp)
 
--- Each path with its `importNameOrigins`, computed once for every provenance
--- built over the same paths and namespace.
-pathNameOrigins : OrdMap ModuleExports ->
-  List UsePath ->
-  List (UsePath, List (String, String, List String))
-pathNameOrigins known paths = map (p => (p, importNameOrigins known p)) paths
-
--- Provenance keyed by DECLARATION over paths whose origins are already computed,
--- with each bound name first respelled by `localOf`, for a table that sees a name
--- under another spelling than the import binds it as.  A name the imported
--- module's re-exports merged from two distinct declarations is attributed to its
--- declaring modules, folded in after every path's unmerged names.
-provenanceOver : (UsePath -> String -> String) ->
-  List (UsePath, List (String, String, List String)) ->
-  OrdMap (List String)
-provenanceOver localOf rows =
-  let acc = foldDeclProvenance localOf (omEmpty, omEmpty) rows
-  fst (foldMergedProvenance localOf acc rows)
-
 -- (the name an import binds, the name its module declares it under, that
 -- name's distinct declaring modules among the imported module's exports).  A
 -- name with no recorded origin is declared by the module that exports it.
@@ -4560,35 +4269,6 @@ importNameOrigins known path = match findExports (useModId path) known
         let base = useBaseName path n
         (n, base, optionOr [exp.modId] (omLookup base exp.ctorDeclarers)))
       (importNamesIn NsCtor known path)
-
-unmergedDecl : (String -> String) ->
-  (String, String, List String) ->
-  List (String, String)
-unmergedDecl localOf (n, base, [m]) = [(localOf n, declKey (m, base))]
-unmergedDecl _ _ = []
-
-foldMergedProvenance : (UsePath -> String -> String) ->
-  (OrdMap (List String), OrdMap Unit) ->
-  List (UsePath, List (String, String, List String)) ->
-  (OrdMap (List String), OrdMap Unit)
-foldMergedProvenance localOf acc0 xs0 = go acc0 xs0
-  where
-    go acc [] = acc
-    go acc ((p, origins) :: rest) =
-      go (addMergedOrigins (localOf p) acc origins) rest
-
-addMergedOrigins : (String -> String) ->
-  (OrdMap (List String), OrdMap Unit) ->
-  List (String, String, List String) ->
-  (OrdMap (List String), OrdMap Unit)
-addMergedOrigins _ acc [] = acc
-addMergedOrigins localOf acc ((n, base, ms) :: rest) =
-  let acc2 =
-    if listLen ms >= 2 then
-      addOriginsProvenance acc (localOf n) base ms
-    else
-      acc
-  addMergedOrigins localOf acc2 rest
 
 foldImports : OrdMap ModuleExports -> List (UsePath, Loc) -> ImportAdds
 foldImports _ [] = emptyAdds
@@ -4903,8 +4583,6 @@ buildEnvMM scope ps known prog adds (InternalGuard cls guardedNames) =
     aliasModules = flatMap aliasModuleOf (usePathsOf prog),
     bareScope = scope,
     exportsOf = surfaceOfModule ps known,
-    strippedCtorAmbiguous = strippedCtorAmbiguity known prog,
-    ctorAliasShadow = aliasShadowedCtors known prog,
     aliasAbstractCtor = aliasAbstractCtors known prog,
     typeOnlyCtorTable = typeOnlyCtorRows known prog,
     refusedCtors = omFromNames (refusedAbstractCtors known prog) omEmpty,
@@ -6200,10 +5878,9 @@ stampHeadWith t o = (TyCon { t | tyConOrigin = o }, True)
 -- `D.Leaf` → `Leaf`, `impl D.Speak` → `impl Speak`.  The constructor/interface
 -- peer of `aliasStampHead`, in the same walk and for the same reason: this is the
 -- first point at which a module identity exists to check a prefix against.  The
--- name has to be shortened HERE and not carried further, because typecheck's
--- constructor and interface tables are BARE-KEYED by design — a dotted key would
--- bypass `applyCtorScopeOverrides` and the whole #674 ambiguity apparatus rather
--- than participate in it.
+-- name is shortened here because a declaration has one name: the occurrence keeps
+-- the declared spelling beside the declaring module, and no later stage sees the
+-- importer's prefix.
 --
 -- A pattern or record head the strip may shorten takes its declaring module
 -- first, from the spelling written (`fillPatNode`, `fillRecordNode`): the bare
@@ -6796,16 +6473,3 @@ stampGraphTyOrigins answer coreDecls modules =
 stampOneModule : String -> ScopeAnswer -> List Decl -> List Decl
 stampOneModule mid answer prog =
   stampTyOriginsWith (answer NsCtor) answer (stampDeclOrigins mid prog)
-
--- Attribute one name, declared as `base`, to each of several declaring modules,
--- each recorded under its own id.
-addOriginsProvenance : (OrdMap (List String), OrdMap Unit) ->
-  String ->
-  String ->
-  List String ->
-  (OrdMap (List String), OrdMap Unit)
-addOriginsProvenance acc0 n base xs0 = go acc0 xs0
-  where
-    go acc [] = acc
-    go acc (m :: rest) =
-      go (addDeclProvenance acc m [(n, declKey (m, base))]) rest

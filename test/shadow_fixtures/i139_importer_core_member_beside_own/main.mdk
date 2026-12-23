@@ -1,0 +1,7 @@
+import core.{optionOr}
+
+optionOr : Int -> Int
+optionOr x = x + 1
+
+main : <Stdout> Unit
+main = println (optionOr 1)

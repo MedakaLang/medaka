@@ -48,7 +48,7 @@ import driver.loader.{
   loadProgramFilesUsing, stdinEntry, readStdinProgram, stdinReadOverride,
   targetEntryRoots, dropPathTriple, modIdToPath, projectTrust, heldTrust,
   heldEntryTrust, stdlibOwnership, scratchOwnership, LoadedDecls,
-  loadedSourceOf, loadedSourceDigest
+  loadedSourceOf, loadedSourceDigest, readSourceE
 }
 import driver.front_gate.{cliStdlibExports, ppParseError}
 import driver.diagnostics.{
@@ -488,6 +488,10 @@ prepareInvocation invocation sourcesMatch argv =
         match loadProgramFilesUsing parseModule readEntry target roots
           Err lerr =>
             reportShippedHeaders (deferredInto jsonMode) prelude
+            match readSourceE target
+              Err (Some reason) if fileExists target =>
+                runAbort "medaka run: \{target}: \{reason}"
+              _ => ()
             let _ =
               orExit (mapErr (ppParseError tsrc target) (parseResult tsrc))
             runAbort (loadErrorText (Some stdlibDir) tsrc target lerr)

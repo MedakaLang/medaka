@@ -1,0 +1,15 @@
+-- `h True` poses `C Bool a`, which `requires C Int a` does not give.
+interface C a b where
+  c : a -> b -> String
+impl C Int String where
+  c _ _ = "is"
+impl C Bool Bool where
+  c _ _ = "bb"
+interface I a where
+  i : a -> String
+impl I (Option a) requires C Int a where
+  i o = match o
+    None => "n"
+    Some x => h True where
+      h p = c p x
+main = println (i (Some "z"))

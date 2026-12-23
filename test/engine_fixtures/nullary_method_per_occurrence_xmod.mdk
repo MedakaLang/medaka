@@ -1,0 +1,21 @@
+-- A method defined with no parameters runs its body once per evaluated
+-- occurrence (DICT-SEMANTICS.md §4.1 G3) wherever its instance, its default and
+-- the function applying it are declared.  Each count restarts at 1 at an
+-- occurrence and goes on within it.
+import nullary_method_per_occurrence_xmod.lib.*
+
+data Coin = Coin
+
+impl Tick Coin where
+  tick = counter ()
+
+counts : List Int -> List Int
+counts = each tick
+
+main =
+  println (each tick [1, 1], each tick [Coin, Coin])
+  println (each tock [1, 1], map tock [Coin, Coin])
+  println (each tick [Box 1, Box 1], map tick [Box Coin, Box Coin])
+  println (givenEach [1, 1], givenEach [Coin, Coin], givenEach [Box 1, Box 1])
+  println (counts [1, 1], counts [1, 1])
+  println (tick 1, tick 1, tock Coin, tock Coin)

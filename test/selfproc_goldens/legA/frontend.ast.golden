@@ -7,7 +7,7 @@ bareDecl : Decl -> Decl
 binderDomainSurface : Option EffAtomTy -> String
 bindersListOnto : List Pat -> List (String, BinderId) -> List (String, BinderId)
 bindersOnto : Pat -> List (String, BinderId) -> List (String, BinderId)
-constraintUnresolved : String -> List Ty -> Constraint
+constraintUnresolved : String -> List Ty -> Option Loc -> Constraint
 ctorBindersSource : List (String, KindAnn) -> String
 ctorBindersSurface : List (String, KindAnn) -> String
 dDataUnresolved : DataVis -> String -> List String -> List (Option KindAnn) -> List Variant -> List (List (String, KindAnn)) -> List DeriveRef -> Decl
@@ -49,6 +49,7 @@ identModule : Ident -> String
 identOriginBuiltin : IdentOrigin
 identOriginFold : a -> (String -> a) -> IdentOrigin -> a
 identOriginOf : TyConOrigin -> Option IdentOrigin
+identityName : String -> String
 ifaceIdMatches : String -> String -> Bool
 ifaceIdentity : TyConOrigin -> String -> String
 ifaceMethodName : IfaceMethod -> String
@@ -145,14 +146,15 @@ recFieldHasOr : RecPatField -> Bool
 recFieldProduct : List RecPatField -> List (List RecPatField)
 recPatFieldNames : RecPatField -> List String
 recPatNamesOnto : List RecPatField -> List String -> List String
-requireUnresolved : String -> List Ty -> Require
+requireUnresolved : String -> List Ty -> Option Loc -> Require
 sameSource : Expr -> Expr -> Bool
 sameTyConHead : String -> TyConOrigin -> String -> TyConOrigin -> Bool
 satAdd : Int -> Int -> Int
 satMul : Int -> Int -> Int
+setDataCtorLocs : List (Option Loc) -> Decl -> Decl
 setDeclNameLoc : Loc -> Decl -> Decl
 stripLocE : Expr -> Expr
-superUnresolved : String -> List String -> Super
+superUnresolved : String -> List String -> Option Loc -> Super
 tabHasName : String -> List (TabKey, a) -> Bool
 tabKeyEq : TabKey -> TabKey -> Bool
 tabKeyName : TabKey -> String

@@ -1360,8 +1360,9 @@ main =
 its constructors stay private, so callers can pattern-match nothing and construct nothing
 directly. Referencing a self-named abstract constructor through a module alias
 (`import m as A`, then `A.Hidden` where `data Hidden = Hidden`) names the abstract
-export directly (`'Hidden' exports no constructors from module 'm' (exported
-abstractly)`) rather than the generic `Unbound variable` a plain missing name gets
+export directly (``unknown constructor `A.Hidden`: `Hidden` is exported abstractly by `m`;
+declare it a `public export data` in `m` ``), as the bare spelling does, rather than the
+generic `Unbound variable` a plain missing name gets
 (#3313). Every other exportable declaration — `interface`, `impl`, `type` (alias),
 `newtype`, `extern`, a plain binding/function, `import` (as `export import`) — takes only
 bare `export`; there is no public/abstract distinction for them, so writing `public` in
@@ -1396,7 +1397,7 @@ main = println (EA.emit ++ emitB)
 
 | form | meaning |
 |---|---|
-| `import m as A` | qualifies the module's whole namespace, not a per-entity-kind list — see the namespace-carriage table above (`A.name`/`A.Name`/`A.Ctor`/`A.Iface`), matching Haskell's `import qualified` and Rust's paths. Does **not** bind any of these bare. `A.Ctor` also reaches a constructor `m` only carries through an `export import` re-export hop. If `A.Ctor`'s bare name ALSO names a constructor declared locally in the importing module, the reference is rejected (`Ambiguous constructor`) rather than silently resolving to either one — the alias prefix is dropped before the constructor table is consulted, and that table has no way to tell the two apart. |
+| `import m as A` | qualifies the module's whole namespace, not a per-entity-kind list — see the namespace-carriage table above (`A.name`/`A.Name`/`A.Ctor`/`A.Iface`), matching Haskell's `import qualified` and Rust's paths. Does **not** bind any of these bare. `A.Ctor` also reaches a constructor `m` only carries through an `export import` re-export hop. It is `m`'s constructor whatever other `Ctor` the importing module declares or imports, so two aliases keep two modules' same-named constructors apart (SHADOW-SEMANTICS NS6). |
 | `import m.sub as A` | same, for a nested module path |
 | `import m.{a as b, c}` | binds `m`'s `a` as `b`, plus `c`. Does **not** bind bare `a`. |
 | `import core as C` / `import core.{a as b}` | the implicit prelude takes both forms like any other module (#95). The bare prelude names stay in scope either way — an explicit `core` import adds spellings, it never replaces them. The alias surface is core's EXPORTS, so a private core helper is not reachable as `C.name`. |
@@ -1470,15 +1471,9 @@ byName : Name -> Int
 
 A qualified CONSTRUCTOR `A.Ctor` (expression and pattern position) and a qualified
 INTERFACE `A.Iface` (predicate, `impl` head, `requires`) both parse and resolve to
-`m`'s declaration, the same as a type. Unlike a type, a constructor's real identity
-in the compiler's own tables is keyed by its bare name alone — there is no
-declaring-module field on the AST node the way `frontend/repr.mdk`'s type
-representation carries one — so `A.Ctor` is stripped to the bare `Ctor` before
-resolution and, unlike a qualified type, cannot always be told apart from a
-same-spelled constructor the importing module declares itself; that specific
-collision is rejected (`Ambiguous constructor`) rather than silently picking one.
-A qualified interface has no such gap — interface identity already includes its
-declaring module.
+`m`'s declaration, the same as a type: a constructor and an interface are each
+identified by the module that declares them and the name, so `A.Ctor` and `B.Ctor` are
+two constructors, and neither is a `Ctor` the importing module declares itself.
 
 ### Test siblings
 

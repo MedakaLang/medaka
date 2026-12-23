@@ -2858,3 +2858,336 @@ test "medaka check --changed refuses a file, another flag, and --since without i
     changedFlagRow ["--changed", "--json"] "--changed takes no file",
     changedFlagRow ["--changed", "x.mdk"] "--changed takes no file",
   ]
+
+-- One project for the tool-against-shell comparisons. Each module holds what a
+-- search by spelling cannot tell apart: `count` is also a local, a comment and a
+-- string; two records have a field `name`; one method has two impls.
+shellLib : String
+shellLib =
+  """public export data Person = { name : String }
+
+public export data Town = { name : String, size : Int }
+
+-- count is how many items there are.
+export
+count : List Int -> Int
+count xs = length xs
+
+export
+greet : Person -> String
+greet p = "hi " ++ p.name
+"""
+
+shellMain : String
+shellMain =
+  """import lib.{Person(..), Town(..), count, greet}
+
+label : Town -> String
+label t = t.name
+
+main : <Stdout> Unit
+main =
+  println (greet Person { name = "Ada" })
+  println (label Town { name = "Ely", size = count [1, 2] })
+  println (count [3] + 1)
+"""
+
+shellTally : String
+shellTally =
+  """-- This module keeps its own count; it does not use lib's count.
+export
+bumped : Int -> Int
+bumped n =
+  let count = n + 1
+  count * 2
+
+export
+note : String
+note = "count: not the function"
+"""
+
+shellShapes : String
+shellShapes =
+  """public export data Circle = Circle Int
+
+public export data Square = Square Int
+
+export interface Area a where
+  area : a -> Int
+
+impl Area Circle where
+  area (Circle r) = 3 * r * r
+
+impl Area Square where
+  area (Square s) = s * s
+
+export
+round : Int
+round = area (Circle 2)
+
+export
+boxed : Int
+boxed = area (Square 3)
+"""
+
+shellProjectIn : String -> <Exec, IO, FileRead> Result String String
+shellProjectIn dir = do
+  _ <- writeOk "\{dir}/medaka.toml" "[package]\nname = \"p\"\n"
+  _ <- writeOk "\{dir}/lib.mdk" shellLib
+  _ <- writeOk "\{dir}/main.mdk" shellMain
+  _ <- writeOk "\{dir}/tally.mdk" shellTally
+  writeOk "\{dir}/shapes.mdk" shellShapes
+
+-- What [command] prints, on standard output and on standard error, run by `sh` with
+-- [dir] as its working directory; `$2` in it is the `medaka` binary.  Each command
+-- here is one that succeeds, which for the shell's side of a comparison is the trap:
+-- it exits 0 on an answer that is wrong.
+shellIn : String -> String -> <Exec, IO> Result String (String, String)
+shellIn dir command = match boundedVerbSeconds 30 "sh" [
+  "-c",
+  "cd \"$1\" || exit 2; \{command}",
+  "sh",
+  dir,
+  medakaBin (),
+]
+  Err e => Err e
+  Ok (0, out, err) => Ok (out, err)
+  Ok (code, _, err) =>
+    Err "`\{command}` exited \{intToString code}, expected 0: \{err}"
+
+usesRows : String
+usesRows =
+  """5 references in 2 files, each at the line:col it starts.
+./lib.mdk
+  7:0  count : List Int -> Int
+  8:0  count xs = length xs
+./main.mdk
+  1:34  import lib.{Person(..), Town(..), count, greet}
+  9:45  println (label Town { name = "Ely", size = count [1, 2] })
+  10:11  println (count [3] + 1)
+"""
+
+shadowedUsesRun : String -> <Exec, IO, FileRead> Expectation
+shadowedUsesRun dir =
+  let staged = do
+    _ <- shellProjectIn dir
+    answers <- sessionAnswers dir [named "count"]
+    grepped <- shellIn dir "grep -rn -w --include='*.mdk' count ."
+    Ok (answers, grepped)
+  match staged
+    Err e => fail e
+    Ok ([found], (out, _)) =>
+      let text = resultText found
+      expectEach [
+        ("exactly the declaration and its uses", expectEqual usesRows text),
+        (
+          "grep lists twice as many lines",
+          expectEqual 10 (length (dropLastEmpty (split "\n" out))),
+        ),
+        (
+          "among them a comment, another binder and a string",
+          expectTextContainsAll
+            [
+              "lib.mdk:5:-- count is how many",
+              "tally.mdk:5:  let count = n + 1",
+              "tally.mdk:10:note = \"count: not the function\"",
+            ]
+            out,
+        ),
+        (
+          "the answer is at most 1.5 times grep's",
+          expectTrue (stringLength text * 2 <= stringLength out * 3),
+        ),
+      ]
+    Ok _ => fail "expected one answer"
+
+test "tool against shell: uses of a shadowed name" =
+  withScratchDir shadowedUsesRun
+
+changeCheckRun : String -> <Exec, IO, FileRead> Expectation
+changeCheckRun dir =
+  let staged = do
+    _ <- shellProjectIn dir
+    _ <- gitIn dir ["init", "-q"]
+    _ <- gitIn dir ["add", "."]
+    _ <- gitIn dir ["commit", "-q", "-m", "first"]
+    _ <- shellIn
+      dir
+      "sed -e 's/^count : List Int -> Int$/count : List Int -> String/' -e 's/^count xs = length xs$/count xs = debug (length xs)/' lib.mdk > lib.new && mv lib.new lib.mdk"
+    answers <- sessionAnswers dir [("medaka_check", jObject [])]
+    alone <- shellIn dir "exec \"$2\" check lib.mdk"
+    Ok (answers, alone)
+  match staged
+    Err e => fail e
+    Ok ([checked], (out, err)) =>
+      let text = resultText checked
+      expectEach [
+        (
+          "the changed file, and the errors in its importer",
+          expectTextContainsAll
+            [
+              "Changed: lib.mdk\n",
+              ": 2 errors.",
+              "main.mdk:9:45-9:57 error T-TYPE-MISMATCH",
+              "main.mdk:10:11-10:24 error T-NO-IMPL",
+            ]
+            text,
+        ),
+        (
+          "no other error",
+          expectEqual 2 (length (split " error " text) - 1),
+        ),
+        (
+          "and says nothing of the importer",
+          expectAll [
+            expectTextContainsAll ["lib.mdk: ok"] out,
+            expectFalse (contains "main.mdk" (out ++ err)),
+            expectFalse (contains "T-TYPE-MISMATCH" (out ++ err)),
+          ],
+        ),
+        ("the answer is short", expectTrue (stringLength text < 1200)),
+      ]
+    Ok _ => fail "expected one answer"
+
+test "tool against shell: checking a change" = withScratchDir changeCheckRun
+
+-- Whole words only, spelled so that GNU and BSD `sed` both read it.
+sedRename : String
+sedRename =
+  "for f in *.mdk; do sed -E 's/(^|[^A-Za-z0-9_])name($|[^A-Za-z0-9_])/\\1fullName\\2/g' \"$f\" > \"$f.new\" && mv \"$f.new\" \"$f\"; done; exec \"$2\" check main.mdk"
+
+renameEqualNamesRun : String -> <Exec, IO, FileRead> Expectation
+renameEqualNamesRun dir =
+  let byTool = "\{dir}/tool"
+  let bySed = "\{dir}/sed"
+  let staged = do
+    _ <- mapErr display (makeDirAll byTool)
+    _ <- mapErr display (makeDirAll bySed)
+    _ <- shellProjectIn byTool
+    _ <- shellProjectIn bySed
+    answers <- sessionAnswers byTool [
+      (
+        "medaka_rename",
+        jObject [
+          ("name", JString "Person.name"),
+          ("newName", JString "fullName"),
+        ],
+      ),
+      (
+        "medaka_check",
+        jObject [
+          (
+            "paths",
+            jArray [
+              JString "lib.mdk",
+              JString "main.mdk",
+              JString "tally.mdk",
+              JString "shapes.mdk",
+            ],
+          ),
+        ],
+      ),
+    ]
+    sedded <- shellIn bySed sedRename
+    toolLib <- readFile "\{byTool}/lib.mdk"
+    toolMain <- readFile "\{byTool}/main.mdk"
+    sedLib <- readFile "\{bySed}/lib.mdk"
+    sedMain <- readFile "\{bySed}/main.mdk"
+    Ok (answers, sedded, (toolLib, toolMain), (sedLib, sedMain))
+  match staged
+    Err e => fail e
+    Ok ([renamed, checked], _, (toolLib, toolMain), (sedLib, sedMain)) =>
+      let text = resultText renamed
+      expectEach [
+        (
+          "it wrote",
+          expectAll [
+            expectEqual (Some (JBool False)) (answerIsError renamed),
+            expectTextContainsAll ["3 edits in 2 files, written."] text,
+          ],
+        ),
+        (
+          "every file still checks",
+          expectEqual "No diagnostics in 4 files.\n" (resultText checked),
+        ),
+        (
+          "the named field is renamed",
+          expectAll [
+            expectTextContainsAll
+              ["data Person = { fullName : String }", "p.fullName"]
+              toolLib,
+            expectTextContainsAll ["Person { fullName = \"Ada\" }"] toolMain,
+          ],
+        ),
+        (
+          "the other record's field is not",
+          expectAll [
+            expectTextContainsAll
+              ["data Town = { name : String, size : Int }"]
+              toolLib,
+            expectTextContainsAll
+              ["label t = t.name", "Town { name = \"Ely\""]
+              toolMain,
+          ],
+        ),
+        (
+          "but sed renamed the other record's field",
+          expectAll [
+            expectTextContainsAll
+              ["data Town = { fullName : String, size : Int }"]
+              sedLib,
+            expectTextContainsAll
+              ["label t = t.fullName", "Town { fullName = \"Ely\""]
+              sedMain,
+          ],
+        ),
+        ("the answer is short", expectTrue (stringLength text < 900)),
+      ]
+    Ok _ => fail "expected two answers"
+
+test "tool against shell: renaming one of two equal names" =
+  withScratchDir renameEqualNamesRun
+
+implAt : Int -> (String, Json)
+implAt line = (
+  "medaka_explain",
+  jObject [
+    ("file", JString "shapes.mdk"),
+    ("line", JInt line),
+    ("symbol", JString "area"),
+  ],
+)
+
+implChosen : Int -> String -> String -> Int -> Json -> Expectation
+implChosen line owner head declared answer =
+  let text = resultText answer
+  expectAll [
+    expectEqual
+      "area : a -> Int\n1 dispatch here.\n\{line}:8-\{line}:12 method `area` in `\{owner}`, goal `Area \{head}`\n  `impl Area \{head}` of module `shapes` at ./shapes.mdk:\{declared}:5, the only impl whose head matches\n"
+      text,
+    expectTrue (stringLength text < 600),
+  ]
+
+chosenImplRun : String -> <Exec, IO, FileRead> Expectation
+chosenImplRun dir =
+  let staged = do
+    _ <- shellProjectIn dir
+    answers <- sessionAnswers dir [implAt 16, implAt 20]
+    typed <- shellIn dir "exec \"$2\" check --types shapes.mdk"
+    Ok (answers, typed)
+  match staged
+    Err e => fail e
+    Ok ([first, second], (out, _)) => expectEach [
+      ("the circle's impl", implChosen 16 "round" "Circle" 8 first),
+      ("the square's impl", implChosen 20 "boxed" "Square" 11 second),
+      (
+        "it prints top-level schemes alone, and no impl",
+        expectAll [
+          expectEqual "area : a -> Int\nround : Int\nboxed : Int\n" out,
+          expectFalse (contains "impl" out),
+        ],
+      ),
+    ]
+    Ok _ => fail "expected two answers"
+
+test "tool against shell: the impl a call uses" = withScratchDir chosenImplRun

@@ -1,0 +1,24 @@
+-- In a default body the receiver's `a` and `b` are the caller's: `R (Box a) b` is the generic
+-- instance's, at `a = Int` too.
+interface R a b where
+  r : a -> b -> String
+data Box a = Box a
+impl R Int Int where
+  r _ _ = "int"
+impl R (Box a) b where
+  r _ _ = "gen"
+impl R (Box Int) b where
+  r _ _ = "box int"
+g : R d b => d -> b -> String
+g x y = r x y
+interface C a b where
+  c : a -> b -> String
+  c x y = g (Box x) y
+  e : a -> b -> String
+  e x y = r (Box x) y
+impl C Int Int
+impl C Bool String
+main =
+  println (c (1 : Int) (2 : Int))
+  println (e (1 : Int) (2 : Int))
+  println (c True "x")

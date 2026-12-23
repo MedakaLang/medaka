@@ -44,7 +44,6 @@ import ir.core_ir.{
   CImplEntry(..),
   CImplBody(..),
   CProgram(..),
-  mkApp,
   CTree(..),
   CTBranch(..),
   CHead(..),
@@ -58,7 +57,7 @@ import ir.core_ir_lower.{
 }
 import ir.let_group.{cellExterns}
 import types.program_facts.{ProgramFacts(..), emptyFacts}
-import support.util.{isEmptyL, dedup, contains, filterList}
+import support.util.{dedup, contains, filterList}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import types.private_mangle.{mangleCtorCollisions}
 import types.dispatch_keys.{buildCtorToType}
@@ -134,7 +133,11 @@ ceval _ (CLit l) = litValue l
 ceval env (CVar x _) = if startsWithAt x then VUnit else lookupEnv env x
 -- The head and every argument are evaluated, left to right, before the head is
 -- applied to any of them, whatever the call's mode: an over-applied function's
--- body runs after all its arguments.
+-- body runs after all its arguments.  A method or constrained function named by
+-- the head is a function of its dictionaries, so its body runs after them too.
+ceval env (CApp (f@(CMethod _ _ | CDict _ _)) args _) =
+  let vs = cevalArgs env args
+  applyValues (ceval env f) vs
 ceval env (CApp f args _) =
   let fv = ceval env f
   applyValues fv (cevalArgs env args)
@@ -573,22 +576,15 @@ cImplEntryValues env ent = [cImplEntryValue env ent]
 
 cImplBodyValue : EvalEnv (Value e) -> CImplBody -> Value e
 cImplBodyValue env (CImplTagged tag key _ _ positions pats body) =
-  VTypedImpl tag key positions 0 (cImplMethodValue env positions pats body)
+  VTypedImpl tag key positions 0 (cImplMethodValue env pats body)
 cImplBodyValue env (CImplDefault _ tag key _ positions pats body) =
-  VTypedImpl tag key positions 0 (cImplMethodValue env positions pats body)
+  VTypedImpl tag key positions 0 (cImplMethodValue env pats body)
 
--- A point-free (no-param) impl/default body: defer a return-position method as a
--- VThunk, evaluated at each occurrence; otherwise eta-expand so the discriminating
--- arg still reaches the body (mirrors eval.mdk's implMethodValue / Phase 121).
-cImplMethodValue : EvalEnv (Value e) -> List Int -> List Pat -> CExpr -> Value e
-cImplMethodValue env positions [] body
-  | isEmptyL positions = VThunk (_ => ceval env body)
-  | otherwise =
-    VClosureF
-      env
-      [PVar "$eta" (Loc "" 0 0 0 0) noBinderId]
-      (e => ceval e (mkApp body [CVar "$eta" AGlobal]))
-cImplMethodValue env _ pats body = VClosureF env pats (e => ceval e body)
+-- A no-param impl/default body is a VThunk, evaluated at each occurrence (mirrors
+-- eval.mdk's implMethodValue).
+cImplMethodValue : EvalEnv (Value e) -> List Pat -> CExpr -> Value e
+cImplMethodValue env [] body = VThunk (_ => ceval env body)
+cImplMethodValue env pats body = VClosureF env pats (e => ceval e body)
 
 cevalArgs : EvalEnv (Value e) -> List CExpr -> <e> List (Value e)
 cevalArgs _ [] = []

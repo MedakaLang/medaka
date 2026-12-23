@@ -1,0 +1,19 @@
+-- `impl Num (Cell a)` has no context, so `Num (Cell a)` asks nothing of `a`.
+data Cell a = Cell (Option a)
+impl Eq (Cell a) where
+  eq _ _ = True
+impl Num (Cell a) where
+  fromInt _ = Cell None
+  add a _ = a
+  sub a _ = a
+  mul a _ = a
+  div a _ = a
+  rem a _ = a
+  negate a = a
+  abs a = a
+  signum a = a
+interface D a where
+  d : a -> a
+impl D (Cell a) where
+  d x = x + x
+main = println 1

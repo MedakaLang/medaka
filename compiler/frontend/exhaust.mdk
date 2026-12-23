@@ -53,10 +53,12 @@ import frontend.ast.{
   TabKey(..),
   tabKeyOf,
   tabKeyName,
+  identityName,
+  ifaceIdentity,
   lookupTab,
   guardMissName,
 }
-import list.{replicate, take, drop}
+import list.{drop, findMap, replicate, take}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -73,7 +75,6 @@ import support.util.{
   joinNl,
   joinWith,
   reverseL,
-  splitOnChar,
 }
 
 -- ── small helpers ─────────────────────────────────────────────────────────
@@ -129,6 +130,16 @@ isDigitC c = c >= '0' && c <= '9'
 digitVal : Char -> Int
 digitVal c = charCode c - charCode '0'
 
+-- ── constructor keys ──────────────────────────────────────────────────────
+-- The key of the constructor [name] whose declaring module is [origin]: its
+-- `ifaceIdentity` once resolve has answered, else the spelling.  A tree is read
+-- either before resolve or after it, so its patterns and its declarations are
+-- keyed alike.  A constructor the language provides has the spelling alone.
+export
+ctorKey : TyConOrigin -> String -> String
+ctorKey (OriginModule m) name = ifaceIdentity (OriginModule m) name
+ctorKey _ name = name
+
 -- ── the constructor oracle ────────────────────────────────────────────────
 -- type → its constructors; ctor → arity; ctor → its type.  User data first so
 -- it overrides the builtins (mirrors Hashtbl.replace's last-wins for find).
@@ -144,29 +155,18 @@ digitVal c = charCode c - charCode '0'
 -- NOT over the constructor count, which is what the Maranget inner loop reads,
 -- and which stays an `OrdMap` in the other three tables.
 --
--- Its VALUE stays `List String` deliberately: its consumers (`headBuckets`,
--- `allCovered`, `specializeCon`) compare against pattern-derived bare ctor
--- names, so an identity-granularity value filtered by a name-granularity
--- bucket table would be a granularity mismatch.
---
--- `ctorType` keys by the bare ctor name, since `PCon String (List Pat)`
--- carries no identity, and its value is the same `TabKey`@`NsType` that
--- `typeCtors` is keyed by. Its one reader asks only whether a name is a known
--- constructor (`oracleKnownName`); a column's constructor set comes from
--- `ctorSiblings`.
+-- Every constructor in these tables, and every `PCon` head of a matrix
+-- (`desugarPat`), is a `ctorKey`: two modules' constructors of one name are two
+-- keys, so neither's arity, fields or siblings can answer for the other's.
 public export data Oracle = Oracle {
   typeCtors : List (TabKey, List String),
   ctorArity : OrdMap Int,
-  ctorType : OrdMap TabKey,
   ctorFields : OrdMap (List String),  -- ctor → declared field names in order (DData ConNamed variants)
   -- ctor → every constructor of its OWN declaration.  An untyped column's
   -- constructor set comes from here, never from the type's spelling: before
   -- resolve two same-named types (a program's `Option` beside the prelude's,
-  -- #3465) share one bare type key, and a round trip through it answers with
-  -- whichever declaration came first.  The table is first-wins by
-  -- constructor name, like `ctorArity`: two user modules may both declare a
-  -- `Bin`, and the first declaration answers for both.  A prelude constructor
-  -- cannot be reused (#3471), so a program's own never loses to the prelude's.
+  -- #3465) share one bare type key.  A prelude constructor cannot be reused
+  -- (#3471), so a program's own never loses to the prelude's.
   ctorSiblings : OrdMap (List String),
   -- Whether the matrices queried under this oracle may hold an or-pattern.  An
   -- oracle from `buildOracle` says so; `oracleForPats` clears it for a match
@@ -229,10 +229,6 @@ buildOracle decls =
     ctorArity =
       oracleMap
         (flatMap (d => dataArity d ++ newtypeArity d) prog ++ builtinArity),
-    ctorType =
-      oracleMap
-        (flatMap (d => dataCtorType d ++ newtypeCtorType d) prog
-          ++ builtinCtorType),
     ctorFields = oracleMap (flatMap dataCtorFields prog),
     ctorSiblings =
       oracleMap
@@ -259,7 +255,6 @@ hasConstructors _ = False
 export data OracleAcc = OracleAcc {
   oaTypeCtors : List (TabKey, List String),
   oaArity : OrdMap Int,
-  oaCtorType : OrdMap TabKey,
   oaFields : OrdMap (List String),
   oaSiblings : OrdMap (List String),
 }
@@ -269,7 +264,6 @@ oracleAccEmpty : OracleAcc
 oracleAccEmpty = OracleAcc {
   oaTypeCtors = [],
   oaArity = omEmpty,
-  oaCtorType = omEmpty,
   oaFields = omEmpty,
   oaSiblings = omEmpty,
 }
@@ -282,10 +276,6 @@ oracleAccExtend acc ds = OracleAcc {
     acc.oaTypeCtors ++ flatMap (d => dataTypeCtors d ++ newtypeTypeCtors d) ds,
   oaArity =
     addAbsent acc.oaArity (flatMap (d => dataArity d ++ newtypeArity d) ds),
-  oaCtorType =
-    addAbsent
-      acc.oaCtorType
-      (flatMap (d => dataCtorType d ++ newtypeCtorType d) ds),
   oaFields = addAbsent acc.oaFields (flatMap dataCtorFields ds),
   oaSiblings =
     addAbsent
@@ -314,10 +304,6 @@ buildOracleOver acc front =
       omFromPairs
         (reverseL (flatMap (d => dataArity d ++ newtypeArity d) front))
         (addAbsent acc.oaArity builtinArity),
-    ctorType =
-      omFromPairs
-        (reverseL (flatMap (d => dataCtorType d ++ newtypeCtorType d) front))
-        (addAbsent acc.oaCtorType builtinCtorType),
     ctorFields =
       omFromPairs (reverseL (flatMap dataCtorFields front)) acc.oaFields,
     ctorSiblings =
@@ -384,81 +370,62 @@ builtinArity = [
   (unitCtor, 0),
 ]
 
--- ⚠️ `OriginBuiltin` for the same reason `builtinTypeCtors` uses it: these
--- values ARE the keys `oGetCtors` is about to look up, and the builtin rows of
--- `typeCtors` are minted `TkIdent (Ident NsType IdentBuiltin …)`.  A `TkBare`
--- value here would miss its own table's row on every builtin-typed nested
--- column.
-builtinCtorType : List (String, TabKey)
-builtinCtorType = [
-  ("True", tabKeyOf NsType OriginBuiltin "Bool"),
-  ("False", tabKeyOf NsType OriginBuiltin "Bool"),
-  (listConsCtor, tabKeyOf NsType OriginBuiltin "List"),
-  (listNilCtor, tabKeyOf NsType OriginBuiltin "List"),
-  (unitCtor, tabKeyOf NsType OriginBuiltin "Unit"),
-]
-
 dataTypeCtors : Decl -> List (TabKey, List String)
 dataTypeCtors (DData { dataName = tyname, dataOrigin = origin, dataCtors = variants }) =
-  [(tabKeyOf NsType origin tyname, map variantName variants)]
+  [(tabKeyOf NsType origin tyname, variantKeys origin variants)]
 dataTypeCtors _ = []
 
+variantKeys : TyConOrigin -> List Variant -> List String
+variantKeys origin = map (v => ctorKey origin (variantName v))
+
 dataSiblings : Decl -> List (String, List String)
-dataSiblings (DData { dataCtors = variants }) =
-  let names = map variantName variants
-  map (n => (n, names)) names
+dataSiblings (DData { dataOrigin = origin, dataCtors = variants }) =
+  let keys = variantKeys origin variants
+  map (k => (k, keys)) keys
 dataSiblings _ = []
 
 newtypeSiblings : Decl -> List (String, List String)
-newtypeSiblings (DNewtype { newtypeCtor = c }) = [(c, [c])]
+newtypeSiblings (DNewtype { newtypeOrigin = origin, newtypeCtor = c }) =
+  let key = ctorKey origin c
+  [(key, [key])]
 newtypeSiblings _ = []
 
 rowSiblings : (TabKey, List String) -> List (String, List String)
 rowSiblings (_, names) = map (n => (n, names)) names
 
 dataArity : Decl -> List (String, Int)
-dataArity (DData { dataCtors = variants }) = map variantArity variants
+dataArity (DData { dataOrigin = origin, dataCtors = variants }) =
+  map
+    (v =>
+      let (name, arity) = variantArity v
+      (ctorKey origin name, arity))
+    variants
 dataArity _ = []
 
--- The key is minted ONCE per `data` decl, from that decl's own `dataOrigin` —
--- the very same mint `dataTypeCtors` uses for the row this value points at.
-dataCtorType : Decl -> List (String, TabKey)
-dataCtorType (DData { dataName = tyname, dataOrigin = origin, dataCtors = variants }) =
-  map (variantCtorType (tabKeyOf NsType origin tyname)) variants
-dataCtorType _ = []
-
--- The `newtype` peers of the three `data` builders above.  A `newtype` has
+-- The `newtype` peers of the `data` builders above.  A `newtype` has
 -- exactly one constructor of exactly one field (`newtypeFieldTy : Ty` is a
 -- single type, not a list), so the arity is the literal 1 and there is no
 -- `ctorFields` peer: named-field syntax is a `DData`-only spelling, which is
--- what makes `PRec` a `DData`-only concern.  The key is minted from this decl's
--- own `newtypeOrigin`, the same mint `dataTypeCtors` uses, so the row and the
--- value `newtypeCtorType` points at it with are identity-equal.
+-- what makes `PRec` a `DData`-only concern.
 newtypeTypeCtors : Decl -> List (TabKey, List String)
 newtypeTypeCtors (DNewtype { newtypeName = tyname, newtypeOrigin = origin, newtypeCtor = c }) =
-  [(tabKeyOf NsType origin tyname, [c])]
+  [(tabKeyOf NsType origin tyname, [ctorKey origin c])]
 newtypeTypeCtors _ = []
 
 newtypeArity : Decl -> List (String, Int)
-newtypeArity (DNewtype { newtypeCtor = c }) = [(c, 1)]
+newtypeArity (DNewtype { newtypeOrigin = origin, newtypeCtor = c }) =
+  [(ctorKey origin c, 1)]
 newtypeArity _ = []
 
-newtypeCtorType : Decl -> List (String, TabKey)
-newtypeCtorType (DNewtype { newtypeName = tyname, newtypeOrigin = origin, newtypeCtor = c }) =
-  [(c, tabKeyOf NsType origin tyname)]
-newtypeCtorType _ = []
-
-variantCtorType : TabKey -> Variant -> (String, TabKey)
-variantCtorType tykey (Variant n _) = (n, tykey)
-
 dataCtorFields : Decl -> List (String, List String)
-dataCtorFields (DData { dataCtors = variants }) =
-  flatMap variantCtorFields variants
+dataCtorFields (DData { dataOrigin = origin, dataCtors = variants }) =
+  flatMap (variantCtorFields origin) variants
 dataCtorFields _ = []
 
-variantCtorFields : Variant -> List (String, List String)
-variantCtorFields (Variant n (ConNamed fs _)) = [(n, map fieldName fs)]
-variantCtorFields _ = []
+variantCtorFields : TyConOrigin -> Variant -> List (String, List String)
+variantCtorFields origin (Variant n (ConNamed fs _)) =
+  [(ctorKey origin n, map fieldName fs)]
+variantCtorFields _ _ = []
 
 oGetCtorFields : Oracle -> String -> Option (List String)
 oGetCtorFields oracle c = omLookup c oracle.ctorFields
@@ -468,15 +435,6 @@ oGetCtors : Oracle -> TabKey -> Option (List String)
 oGetCtors oracle t
   | (Some _) <- tupleArityOfName (tabKeyName t) = Some [tabKeyName t]
   | otherwise = lookupTab t oracle.typeCtors
-
--- The tuple short-circuit mints `OriginBuiltin` to match `oGetCtors`' own
--- short-circuit, which answers off the NAME before either table is consulted —
--- so the synthetic `__tupleN__` key never actually reaches a row on either end.
-export
-oGetCtorType : Oracle -> String -> Option TabKey
-oGetCtorType oracle c
-  | (Some _) <- tupleArityOfName c = Some (tabKeyOf NsType OriginBuiltin c)
-  | otherwise = omLookup c oracle.ctorType
 
 oGetArity : Oracle -> String -> Int
 oGetArity oracle c
@@ -497,7 +455,7 @@ desugarPat _ (PLit l) = PLit l
 desugarPat oracle (PTuple ps) =
   PCon (tupleCtorName (listLen ps)) OriginBuiltin (map (desugarPat oracle) ps)
 desugarPat oracle (PCon c org args) =
-  PCon (oracleCtorName oracle c) org (map (desugarPat oracle) args)
+  PCon (ctorKey org c) org (map (desugarPat oracle) args)
 desugarPat oracle (PCons h t) =
   PCon listConsCtor OriginBuiltin [desugarPat oracle h, desugarPat oracle t]
 desugarPat _ (PList []) = PCon listNilCtor OriginBuiltin []
@@ -508,7 +466,7 @@ desugarPat oracle (PList (h :: rest)) = PCon listConsCtor OriginBuiltin [
 desugarPat oracle (PAs _ _ _ p) = desugarPat oracle p
 desugarPat oracle (PAnn p _) = desugarPat oracle p
 desugarPat oracle (PRec name org fields _) =
-  desugarRecPat oracle (oracleCtorName oracle name) org fields
+  desugarRecPat oracle (ctorKey org name) org fields
 desugarPat _ (PRng lo hi incl) = PRng lo hi incl
 desugarPat oracle (POr alts) = POr (map (desugarPat oracle) alts)
 
@@ -528,30 +486,6 @@ desugarRecPat oracle name org fields = match oGetCtorFields oracle name
   None => PWild
   Some fieldOrder =>
     PCon name org (map (lookupRecField oracle fields) fieldOrder)
-
--- `A.Leaf` written through a module alias (#1287).  The clause-coverage pass runs
--- on the RAW pre-resolve tree, where the prefix is still attached, while every
--- oracle table is keyed by the BARE constructor name — so a dotted head matches no
--- row and the column degrades to "unknown constructor" in BOTH directions: a
--- `PCon` head that covers nothing (a spurious W-NONEXHAUSTIVE-CLAUSES on a total
--- group) and a `PRec` head whose field layout is unknown, which `desugarPat`
--- collapses to `PWild` — the wildcard that hides a REAL gap.
---
--- The guard is the oracle itself, not an alias list: shorten only when the dotted
--- spelling names no constructor and the bare suffix does.  A name with no dot, a
--- dotted name the oracle already knows, and a suffix that is not a constructor are
--- all returned untouched, so nothing outside the alias spelling moves.
-oracleCtorName : Oracle -> String -> String
-oracleCtorName oracle c = match splitOnChar '.' c
-  [_, base] => oracleKnownName oracle c base
-  _ => c
-
-oracleKnownName : Oracle -> String -> String -> String
-oracleKnownName oracle c base = match oGetCtorType oracle c
-  Some _ => c
-  None => match oGetCtorType oracle base
-    Some _ => base
-    None => c
 
 lookupRecField : Oracle -> List RecPatField -> String -> Pat
 lookupRecField oracle fields fn = match findRecField fn fields
@@ -935,7 +869,8 @@ firstMissing (c :: cs) present =
 -- Render a witness pattern for the diagnostic message.  Witnesses only ever
 -- carry `PCon`/`PWild`, so the general pattern printer is overkill; this maps
 -- the canonical matrix constructors back to their surface form (`[]`/`::`/
--- tuples/`()`) and names user constructors with wildcard arguments.
+-- tuples/`()`) and names user constructors, by the name in their key, with
+-- wildcard arguments.
 export
 renderWitness : Pat -> String
 renderWitness p = renderWit False p
@@ -951,9 +886,11 @@ renderConWit paren c args
   | c == unitCtor = "()"
   | (Some _) <- tupleArityOfName c =
     "(\{joinWith ", " (map (renderWit False) args)})"
-  | isEmptyArgs args = c
+  | isEmptyArgs args = identityName c
   | otherwise =
-    parenWrapWit paren "\{c} \{joinWith " " (map (renderWit True) args)}"
+    parenWrapWit
+      paren
+      "\{identityName c} \{joinWith " " (map (renderWit True) args)}"
 
 renderCons : Bool -> List Pat -> String
 renderCons paren (h :: t :: _) =
@@ -1242,8 +1179,10 @@ letGroupWarnings oracle body =
   flatMap (checkLetBind oracle) (collectLetBinds body)
 
 checkLetBind : Oracle -> LetBind -> List (DiagCode, String, Option Loc)
-checkLetBind oracle (LetBind name funclauses _ _) =
-  checkGroup oracle name (map funClauseToClause funclauses)
+checkLetBind oracle (LetBind name funclauses site _) =
+  map
+    (locatedAt (_ => Some site))
+    (checkGroup oracle name (map funClauseToClause funclauses))
 
 funClauseToClause : FunClause -> (List Pat, Expr)
 funClauseToClause (FunClause pats body) = (pats, body)
@@ -1338,17 +1277,11 @@ interpBinds (InterpExpr e) = collectLetBinds e
 -- (`Expr`/`Decl`/`Result`/…) and stop false-flagging exhaustive functions over
 -- them.  Each warning carries an optional per-group loc.
 --
--- P0-9: `checkDecls` (the target module's OWN decls) is prepended so its
--- constructors WIN the oracle's first-wins bare-name tables.  Two loaded modules
--- can define a same-named ctor at different arities (`map`'s arity-5 `Bin` vs
--- `set`'s arity-4 `Bin`); this pass runs pre-typecheck with no scrutinee type, so
--- it takes each column's constructor set from the pattern's ctor
--- (`columnCtors` → `ctorSiblings`) and reads its arity (`oGetArity`) — both
--- first-wins by constructor name.  Without
--- this ordering a superset would resolve the target module's own `Bin` to the
--- OTHER module's arity/type, producing a spurious W-NONEXHAUSTIVE-CLAUSES warning
--- against a genuinely exhaustive group.  (`buildOracle` is duplicate-tolerant, so
--- the checkDecls⊆oracleDecls overlap is harmless.)
+-- This pass runs before resolve, so a pattern has a spelling and no declaring
+-- module, and the tables are keyed by spelling (`keyedBySpelling`).
+-- `oracleDecls` therefore spells an alias import's constructors `A.C`
+-- (`resolve.importedCtorDeclsStep`), and `checkDecls` comes first because a
+-- module's own declaration of a spelling answers over an imported one.
 export
 checkGuardExhaustivenessWith : (Unit -> Bool) ->
   (String -> Bool) ->
@@ -1357,12 +1290,28 @@ checkGuardExhaustivenessWith : (Unit -> Bool) ->
   List (DiagCode, String, Option Loc)
 checkGuardExhaustivenessWith bound rejected oracleDecls checkDecls =
   stageBump "exhaust.guards"
-  let oracle = { buildOracle (checkDecls ++ oracleDecls) |
+  let oracle = { buildOracle (map keyedBySpelling (checkDecls ++ oracleDecls)) |
     otherwiseBound = bound,
     rejectedCtor = rejected,
   }
-  flatMap (checkNamedGroup oracle) (groupByName (topFunDefClauses checkDecls))
+  flatMap
+      ((name, clauses) =>
+        map
+          (locatedAt (_ => topBindingSite name checkDecls))
+          (checkGroup oracle name clauses))
+      (groupByName (topFunDefClauses checkDecls))
     ++ flatMap (declBodyWarnings oracle) checkDecls
+
+-- [d] with no declaring module, so its constructors' keys are their spellings.
+keyedBySpelling : Decl -> Decl
+keyedBySpelling (d@(DData { dataOrigin = (OriginModule _) })) =
+  DData { d | dataOrigin = OriginUnresolved }
+keyedBySpelling (d@(DNewtype { newtypeOrigin = (OriginModule _) })) =
+  DNewtype { d | newtypeOrigin = OriginUnresolved }
+keyedBySpelling (DAttrib attrs d) = DAttrib attrs (keyedBySpelling d)
+-- No other declaration declares a constructor.
+-- lint-disable-next-line rule-walker-wildcard
+keyedBySpelling d = d
 
 checkNamedGroup : Oracle ->
   (String, List (List Pat, Expr)) ->
@@ -1386,11 +1335,41 @@ topFunDefClauses : List Decl -> List (String, (List Pat, Expr))
 topFunDefClauses [] = []
 topFunDefClauses ((DFunDef _ n pats body _ _) :: rest) =
   (n, (pats, body)) :: topFunDefClauses rest
+-- Each top-level `let rec` line is a group of one clause; a run of lines for
+-- one name is one function, as a run of plain clauses is.
+topFunDefClauses ((DLetGroup _ binds) :: rest) =
+  flatMap letBindClauses binds ++ topFunDefClauses rest
 topFunDefClauses ((DAttrib _ d) :: rest) = topFunDefClauses (d :: rest)
 topFunDefClauses (_ :: rest) = topFunDefClauses rest
 
+letBindClauses : LetBind -> List (String, (List Pat, Expr))
+letBindClauses (LetBind n clauses _ _) =
+  map (c => (n, funClauseToClause c)) clauses
+
+-- The name token of the first top-level clause of [name].
+topBindingSite : String -> List Decl -> Option Loc
+topBindingSite name decls = findMap (bindingSite name << bareDecl) decls
+
+bindingSite : String -> Decl -> Option Loc
+bindingSite name (DFunDef _ n _ _ site _)
+  | n == name = Some site
+bindingSite name (DLetGroup _ binds) =
+  map
+    ((LetBind _ _ site _) => site)
+    (find ((LetBind n _ _ _) => n == name) binds)
+bindingSite _ _ = None
+
+-- [warning], at [site] when nothing in the clause it is about has a span.
+locatedAt : (Unit -> Option Loc) ->
+  (DiagCode, String, Option Loc) ->
+  (DiagCode, String, Option Loc)
+locatedAt site (code, msg, None) = (code, msg, site ())
+locatedAt _ warning = warning
+
 declBodyWarnings : Oracle -> Decl -> List (DiagCode, String, Option Loc)
 declBodyWarnings oracle (DFunDef _ _ _ body _ _) = letGroupWarnings oracle body
+declBodyWarnings oracle (DLetGroup _ binds) =
+  flatMap (checkLetBind oracle) (flatMap collectLetBindInner binds)
 declBodyWarnings oracle (DImpl { methods, ... }) =
   flatMap (checkNamedGroup oracle) (groupByName (implClauses methods))
     ++ flatMap (implMethodBodyWarnings oracle) methods

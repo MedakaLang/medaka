@@ -1383,10 +1383,10 @@ gen_wrapchain() {
 # either — derive the set: `grep -n '^gen_[a-z_]*() {' test/diff_compiler_perf_scaling.sh`.)
 # ⚠️ RECORDS WERE NOT ABSENT FROM THE FILE — `gen_widerecords` declares one, with N fields.
 # It writes a SINGLE FILE, so `fieldOwnersRef` never accumulates owners across modules and
-# `recordByNameRef` never sees two modules competing for a key.  "The corpus has records"
+# `recordPopRef` never sees two modules competing for a key.  "The corpus has records"
 # and "the corpus can see a cross-module record defect" are different claims, and only the
 # second one is what this block is about.
-# Every code path keyed on `recordByNameRef` / `fieldOwnersRef` therefore short-circuited on
+# Every code path keyed on `recordPopRef` / `fieldOwnersRef` therefore short-circuited on
 # an empty list: a per-module walk over the field→owners multimap that measured **5.6x net
 # allocation at 240 modules (r3 = 6.47 against a hard 3.0)** on a hand-rolled corpus was
 # reported by this gate as `r2 = 2.06 ok`.  The quadratic was not missed by a bad threshold;

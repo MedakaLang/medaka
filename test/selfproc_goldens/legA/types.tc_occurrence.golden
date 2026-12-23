@@ -43,9 +43,9 @@ instantiateVarTrackedId : TcEnv -> String -> Int -> Scheme -> Mono
 instantiateVarTrackedWithSubst : TcEnv -> String -> Int -> Scheme -> MethodTrackedInstantiation
 instantiatedMethodPredicate : GraphCtx -> MethodPredicateSlot -> MethodInstantiationSubst -> List (Int, Mono) -> PredicateSlot
 instantiatedMethodPredicateArgs : GraphCtx -> PredicateSlotArgs -> List (Int, Mono) -> List (Int, Ref Effvar) -> List (Int, Authority) -> PredicateSlotArgs
-isCtorAppSpine : (String -> Bool) -> Expr -> Bool
+isCtorAppSpine : (Option Ident -> String -> Bool) -> Expr -> Bool
 isGrantOnlyEv : GraphCtx -> EvId -> Bool
-isSyntacticValue : (String -> Bool) -> Expr -> Bool
+isSyntacticValue : (Option Ident -> String -> Bool) -> Expr -> Bool
 mangledCtorShaped : Array Char -> Int -> Int -> Bool
 markNumlitOpTaint : ModuleCtx -> Mono -> Unit
 maybeStandaloneValueMono : TcEnv -> String -> Option Mono

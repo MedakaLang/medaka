@@ -71,6 +71,8 @@ firstIdConflict : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
 firstTvar : Mono -> Mono -> Int -> Option Mono
 foldrFun : List Mono -> Mono -> Mono
 funArity : Mono -> Int
+groupArgUnboundIds : List Mono -> List Int
+groupArrowUnboundIds : List Mono -> List Int
 hasDupI : List Int -> Bool
 headIdConflict : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
 headMonoNode : Mono -> Mono
@@ -81,6 +83,7 @@ headTyconNameMono : Mono -> Option String
 headTyconTy : Ty -> Option HeadKey
 headVarRootOf : Mono -> Option HeadVarRoot
 headsUnifier : GraphCtx -> Map String Unit -> List Mono -> List Mono -> Option (Ref (List (Int, Mono)))
+idsInEveryMember : List Mono -> List Int -> List Int
 implDeclWithReqs : Decl -> List (IfaceRef, List Ty, List Require)
 implDeclsWithReqs : List Decl -> List (IfaceRef, List Ty, List Require)
 indexDebts : Mono -> Mono -> List QualifierDebt
@@ -93,6 +96,7 @@ isPreludeOrigin : TyConOrigin -> Bool
 isUnboundTvar : Mono -> Bool
 isUnshaped : Mono -> Bool
 joinCellOf : GraphCtx -> List (Ref Effvar) -> Ref Effvar
+keepIdsIn : List Int -> Mono -> List Int
 litType : Lit -> Mono
 liveTailId : Ref Effvar -> Int
 locEq : Loc -> Loc -> Bool

@@ -715,17 +715,22 @@ goal's site. Enforced by `superGoalsEntered`, called from `residualPredsOf`,
 
 ### Improvement by the one matching instance
 
-`inst`'s matcher `φ` binds the **instance's** variables. It can also answer a
-goal that still carries free metavariables, where the instance head repeats a
-variable: `impl Pick a a a` matches `Pick (List t) (List Int) (List Int)` only if
-`t = Int`, because the three bindings of `a` must be one type (#3521). Matching
-alone leaves `t` free, and a goal still open at the selection point names no
-instance (§6.2 T4). Improvement is the step that commits `t`.
+`inst`'s matcher `φ` binds the **instance's** variables and no others: a goal's
+free metavariables are constants to it. Where an instance head repeats a variable,
+the types it stands at must therefore be equal as they are:
+`impl Pick a a a` does not match `Pick (List t) (List Int) (List Int)`, and will
+only once `t = Int`. Until then the goal is not that instance's. A binding group
+keeps it in its scheme
+(`test/dict_fixtures/match-goal-variable-is-constant.mdk`), a selection beside a
+less specific instance is not stable
+(`test/dict_fixtures/match-goal-variable-stable-selection.mdk`), and a goal nothing
+settles is ambiguous (`test/dict_fixtures/match-goal-variable-ambiguous.mdk`).
+Improvement is the one step that commits `t`.
 
 **Rule.** Let `π = C τ̄` be a goal with a free metavariable. Let `U` be the
 instances of `C` in `IE` whose heads **unify** with `π`, both sides' variables
-free. If `U = {I}`, and `I`'s head matches `π` with each repeated variable's
-bindings unified jointly (the #3521 matcher), then that unifier is applied to
+free. If `U = {I}`, and `I`'s head matches `π` once each repeated variable's
+bindings are unified jointly (#3521), then that unifier is applied to
 `π`'s metavariables. Otherwise nothing is committed:
 
 - `|U| = 0`: no instance can answer the goal, and the missing-instance
@@ -797,7 +802,12 @@ is held the same way, at its binder's close:
   instantiated, to the binder enclosing the use, whose own rule then judges it.
   A leaf of that residual goal is either quantified or an enclosing scope's
   variable, which stays itself in the instantiated goal
-  (`test/dict_fixtures/local-goal-on-enclosing-var.mdk`); an own variable that
+  (`test/dict_fixtures/local-goal-on-enclosing-var.mdk`). Inside an impl body it is
+  each use's goal, not the local's own, that `requires` must give
+  (`test/dict_fixtures/impl-body-local-goal-is-its-uses.mdk`,
+  `test/dict_fixtures/impl-body-local-goal-use-undeclared.mdk`), while a leaf on the
+  head's variables alone is the body's at once
+  (`test/dict_fixtures/impl-body-local-goal-head-leaf.mdk`). An own variable that
   improvement leaves open and no type of the local mentions is ambiguous at the
   local's boundary, as at a group's.
 
@@ -847,8 +857,10 @@ against the head's rigid `a`, so the dictionary that runs is the impl's own
 **Rule.** At the same group close, after improvement, let `π = C τ̄` be a goal
 of any arity that is not closed. The group's **unowned** variables are
 its declared signatures' variables and the variables in an argument position of
-a member's type; every other variable of `π` (a result-position or body-local
-one) the group owns. Let `U` be the instances of `C` whose heads unify with `π`,
+a member's type that every member's type mentions (§6.3 D3); every other variable
+of `π` (a result-position or body-local one, or an argument's that some member's type
+lacks) the group owns
+(`test/dict_fixtures/d3-group-variable-missing-determined.mdk`). Let `U` be the instances of `C` whose heads unify with `π`,
 the unowned variables held rigid and the instance's variables fresh; every head
 shape unifies by its structure, data, tuple, arrow, qualified and variable heads
 alike (`goalCandidates`). Every instance in `U` is a candidate except one whose
@@ -869,10 +881,19 @@ instance whose own open sibling no instance meets as the sole survivor. Under
 literal's `Num ?n`; `?n` defaults to `Int`, and the closed `Eq2 Int` has no
 instance (`test/dict_fixtures/determine-prerequisite-not-committed.mdk`).
 A prerequisite left open is judged at the boundary (**Reject**, below). If
-exactly one candidate remains, `π` is unified with a fresh instance of its
-head, the fresh variables minted at the
+exactly one candidate remains, and no predicate in scope at `π` is another type
+`π` could have (a given of `C`, its own variables rigid, that unifies with `π` and
+no longer does once `π` takes that head; a given whose every variable is absent from
+its declaration's type, the `Sz a` of `Sz a => Int -> Int`, is no type `π` can have,
+since nothing in the body has type `a`), `π` is unified with a fresh instance of
+its head, the fresh variables minted at the
 group's own level so that a goal variable unified with one still generalizes.
-Otherwise nothing is committed. A goal with fewer positions than its
+Otherwise nothing is committed. So under `f : Pick Int b => b -> String` the goal
+`Pick ?a b` of `pick 5 x` is not taken by the one instance `Pick Float c`; the
+literal defaults and the given answers
+(`test/dict_fixtures/determine-given-beside-instance.mdk`). A goal such a given and
+an instance both leave open after defaulting is ambiguous (**Reject**, below;
+`test/dict_fixtures/determine-given-ambiguous-rejected.mdk`). A goal with fewer positions than its
 interface's heads (a per-slot projection of a wider goal) is not determined: the
 positions it drops can still tell its candidates apart. Each pass sweeps the
 group's goals until a sweep commits nothing, so a goal that another goal's
@@ -940,6 +961,8 @@ its goal whether or not the callee's body reads the dictionary: a declared
 constraint whose variable the callee's type does not mention is instantiated at
 a fresh variable (`test/dict_fixtures/undetermined-dict-unused-ambiguous.mdk`,
 `test/dict_fixtures/undetermined-dict-unused-no-impl.mdk`). So is such
+a goal that a group's own call poses on a variable the calling member's type lacks
+(`test/dict_fixtures/d3-group-variable-missing-ambiguous.mdk`), and
 a goal on a variable that defaulting withheld (§6.3 D3 clause 3), wherever it was
 posed: the boundary owns the variable and nothing after it can choose
 (`test/dict_fixtures/default-guard-withheld-ambiguous-method-body.mdk`). Its
@@ -2363,7 +2386,15 @@ where it sits, which variables it may touch, and what it is not allowed to do.
   **The argument channel is closed under connection.** It reaches every variable in an
   argument position of a member's type, and every variable of a member's type that the
   boundary's goals connect to one, where two variables are connected when one goal
-  mentions both, transitively. `dbl b = get b + get b` poses `Get b e` and `Num e`; `e`
+  mentions both, transitively. At a mutually recursive group an argument position of one
+  member is a channel only for a variable that the type of **every** member mentions:
+  the group shares one `λd̄.` prefix (§4 `gen-rec`), and a member whose own type lacks the
+  variable has no caller that could supply a dictionary at it. In
+  `wideR n = nar 0; nar n = let k = (x => wideR x) in 1`, `nar`'s argument is in no type
+  `wideR` has, so the literal defaults and `nar : Int -> Int`; in
+  `down x n = x + 1 :: up x (n - 1)` beside such an `up`, `x` is in both types and stays
+  the caller's (`test/dict_fixtures/d3-group-variable-missing-from-member.mdk`). A `where`
+  component reads its members the same way. `dbl b = get b + get b` poses `Get b e` and `Num e`; `e`
   is in `dbl`'s type and `Get b e` connects it to the argument `b`, so the caller's `b`
   determines it and it is not a candidate: `dbl : (Get a b, Num b) => a -> b`, and
   `dbl (Box 1.5)` fixes `e := Float` through the one instance `Get (Box a) a`
@@ -2394,7 +2425,14 @@ where it sits, which variables it may touch, and what it is not allowed to do.
   type, which a sibling or the enclosing body fixes and the enclosing boundary
   otherwise defaults, while the rest of the value generalizes
   (`test/dict_fixtures/g2-literal-is-a-value.mdk`,
-  `test/dict_fixtures/d3-where-value-numeral-shared-rejected.mdk`). Connection excludes a
+  `test/dict_fixtures/d3-where-value-numeral-shared-rejected.mdk`). A recursive `where`
+  component also hands over a variable that some member's type has, another's lacks and
+  a goal of any interface mentions: the member that lacks it has no use that could
+  supply the dictionary, so the enclosing boundary determines, defaults or rejects it
+  (`test/dict_fixtures/where-group-partial-variable-determined.mdk`,
+  `test/dict_fixtures/where-group-partial-variable-ambiguous.mdk`). One no goal mentions
+  takes no dictionary and generalizes
+  (`test/dict_fixtures/where-group-partial-variable-unconstrained.mdk`). Connection excludes a
   variable from defaulting only. Improvement and determination (§3) still treat it as
   the boundary's own, so the one instance whose head unifies with a goal may bind it
   there (`wrap y = pick [y] []` still generalizes to `a -> List a`).
@@ -2460,7 +2498,7 @@ where it sits, which variables it may touch, and what it is not allowed to do.
   at least two distinct variables when the boundary began defaulting; that set is
   taken once per boundary, so the outcome does not depend on the order candidates
   are visited in. `g` passes when, after `v := Int`, some instance head unifies with
-  it or a given covers it, the boundary's rigid set held rigid and the instance's
+  it or a given does, the boundary's rigid set held rigid and the instance's
   variables fresh; or when it was already unsatisfiable before the substitution,
   since withholding `v` could not help it. The rigid set is only what the boundary
   must hold for every instantiation: a top-level group's declared signature
@@ -2537,6 +2575,25 @@ engines disagree (as in #203, where the tree-walker, the Core-IR interpreter,
 and native at different opt levels each did something different) is by this
 law a spec violation of exactly the same kind as an eval-vs-emit dispatch
 fork, regardless of which engine happens to print the intended value.
+
+**A method defined without parameters** (`tick = counter ()`), supplied or
+inherited, is a function of its dictionary and of nothing else, as a constrained
+nullary binding is (`docs/spec/language-design.md` I6). Each evaluation of an
+occurrence runs the body once, and the value it returns is an ordinary value:
+
+- an argument or a monomorphic `let` right-hand side is evaluated once, so
+  `map tick xs` runs the body once, however long `xs` is;
+- the head of an application is evaluated by that application, so `tick 1` runs the
+  body at each call, after the arguments;
+- a `let` or a top-level name that abstracts a dictionary (`let f = tick` with no
+  annotation) runs the body at each use (§4.1 G3);
+- a top-level value (`each = map tick`) runs it when the value initialises (I1).
+
+No instance keeps a shared cell for such a method, whether or not it has a `requires`.
+An evaluator that evaluates an occurrence once more, once less, or later than this
+breaks the law when the body allocates a cell, panics or performs an effect
+(`test/engine_fixtures/nullary_method_per_occurrence.mdk`,
+`test/engine_fixtures/nullary_method_per_occurrence_xmod.mdk`).
 
 This law is the formal statement of the unification the implementation has been
 moving toward: elaboration is the *only* place dispatch is decided, and the
@@ -2700,8 +2757,11 @@ module-qualified identity.
      expansion's identities. Two distinct alias identities with the same expansion
      denote the same type. I4 is about resolution, not about type equality, and does
      not turn an alias into a nominal type.
-     An instance head and an interface method's declared type are read as their
-     expansions, so an alias in either changes no instance and no interface argument.
+     An instance head and context and an interface method's declared type, its context
+     included, are read as their expansions, so an alias in any of them changes no
+     instance, no prerequisite and no interface argument, in whichever module the
+     instance or the method is used
+     (`test/dict_fixtures/alias-in-instance-context/main.mdk`).
 
   🚧 **Open: effect labels.** Whether two same-named `effect` declarations in
   different modules are one capability or two is **not settled by this clause**, and
@@ -3301,7 +3361,7 @@ not this paragraph.
 | §6.2 **T5** (the module boundary freezes) | the boundary that owns a goal's variable rejects it when the module closes (R-SC3, the T3/T4 row) | a goal no group of its module closes is `T-AMBIGUOUS-INSTANCE` at the goal | one shape pinned (`test/dict_fixtures/s6-2-t5-later-module-does-not-determine`); see the T3/T4 row's ⚠️ |
 | §6.3 **D1** (defaulting placement) | `finalizeNumBoundary` is the one sequencer for the five local/member boundaries, the SCC boundary, and the method-body driver `inferMethodBody` (impl and default kinds); it runs the boundary's numeric defaulting primitive before `registerAmbiguousConstraintsOwnedBy`. Each method path finalizes only after body inference and rigidity, and before the later obligation drains | defaulting is the last determination step at its boundary | ✅ ENFORCED by one operation over `NumBoundary`; callers choose a policy/owner, but cannot reverse defaulting and ambiguity rejection |
 | §6.3 **D2** (defaulting substitutes, never discharges) | `groundNumVars:9273` grounds by `unify m (TCon "Int")` (`:9277`) — an ordinary unification, so the now-ground predicate is checked by whatever would have checked it | a defaulted variable's obligations are still obligations | ENFORCED by mechanism (substitution, not removal). Note the *choice* this encodes: the target is always `Int`, with no `default`-declaration analogue and no fall-through to a second type |
-| §6.3 **D3** (the taint rule) | candidate set from `numConstrainedIds`/`numObligIds`; `numChannelRootSet` intersects those roots with an impl-kind method body's instance-head and declared-method-dictionary roots, while the generic default supplies its declared method mono; `NumBoundary.nbSurvivingIds` feeds `defaultBodyLocalNumWith` | which `Num`-constrained variables may ground | ✅ ENFORCED at method bodies: shared head/dictionary roots survive local defaulting, `checkImplHeadNumObligations` rejects a missing impl-level prerequisite, and an unrelated body-local literal remains eligible for `Int` defaulting. The same owned boundary then checks non-`Num` ambiguity without changing those channels |
+| §6.3 **D3** (the taint rule) | candidate set from `numConstrainedIds`/`numObligIds`; `numChannelRootSet` intersects those roots with an impl-kind method body's instance-head and declared-method-dictionary roots, while the generic default supplies its declared method mono; `NumBoundary.nbSurvivingIds` feeds `defaultBodyLocalNumWith` | which `Num`-constrained variables may ground | ✅ ENFORCED at method bodies: shared head/dictionary roots survive local defaulting, `checkImplHeadPrerequisites` rejects a missing impl-level prerequisite, `Num`'s reduced through its instance like any other goal's, and an unrelated body-local literal remains eligible for `Int` defaulting. The same owned boundary then checks non-`Num` ambiguity without changing those channels |
 | §6.3 **D4** (level discipline) | `NumBoundaryOwnedMethodBody` carries the level entered by `inferMethodBody` (impl or default kind); each exits that level before `finalizeNumBoundary`, and `registerDispatchMonos` compares `monoUnboundVarLevels` against that owner while excluding member/surviving roots | "belongs to this boundary" vs. an inner binder's leaked obligation | ✅ ENFORCED for both method paths. Body-owned roots may be defaulted/reported; declared method, active dictionary and impl-head roots survive through the member/channel sets; a deeper generalized local is not captured. The sibling test runs success → ambiguous failure → success in one process to pin balanced exit |
 | §7 single-evaluator law | `evalMethodAt:1223`/`dictOfRoute:1025`/`applyDicts:1013` (`compiler/eval/eval.mdk`); `emitMethod:4226` (`compiler/backend/llvm_emit.mdk`); `emitMethodRef:3548` (`compiler/backend/wasm_emit.mdk`); cross-engine agreement enforced by the GATE `test/lib_engines_differential.sh`, not a shared source site | three independent emit/eval implementations of the same `Route` dispatch stay in agreement | agreement is kept by convention + the differential gate, not by one shared function body |
 | §7.1 **U1/U2** (driver unimodality) | ✅ `checkBodyImpl` is the single graph-checking driver; one-file APIs project one module from that graph result, and all consumers share the same stamping and evidence route | one checking mode and one finalization order for every consumer | enforced by `diff_compiler_check_wrapper_callers_test.mdk` plus the retained one-module relation |

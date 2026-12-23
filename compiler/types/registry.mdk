@@ -596,11 +596,6 @@ export
 spEmpty : SpellingPop a
 spEmpty = SpellingPop omEmpty omEmpty []
 
--- A population whose floor is already [floor] and which has no rows.
-export
-spFromFloor : OrdMap a -> SpellingPop a
-spFromFloor floor = SpellingPop omEmpty floor []
-
 -- The population whose three projections are [rows], [floor] and [collided],
 -- for a reader rebuilding one from projections it was written as.  It checks
 -- nothing: projections that `spInsert` would not have produced stay so.
@@ -678,6 +673,26 @@ spLookupIdent ident spelling pop =
     (row => match row
       (_, _, payload) => payload)
     (find (row => spRowIdent row == ident) (spCandsOf spelling pop))
+
+-- The payload of the declaration an occurrence spelled [spelling] denotes: the
+-- one its [ident] names, or the latest under the spelling for an occurrence
+-- no scope resolved, which only a rejected module or a tree with no resolve
+-- holds.  An identity with no row answers nothing, never the spelling's.
+export
+spLookup : Option Ident -> String -> SpellingPop a -> Option a
+spLookup (Some ident) spelling pop = spLookupIdent ident spelling pop
+spLookup None spelling pop = omLookup spelling (spFloor pop)
+
+-- Every payload, one per declaration: a spelling's rows, or its floor when only
+-- unstamped declarations have it.
+export
+spPayloads : SpellingPop a -> List a
+spPayloads pop =
+  flatMap
+    ((spelling, payload) => match spCandsOf spelling pop
+      [] => [payload]
+      cands => map ((_, _, p) => p) cands)
+    (entries (spFloor pop))
 
 -- ── The COMPOSITE assoc-list half (A-2.4) ─────────────────────────────────
 -- `lookupTab`'s peer for a table whose key carries ORDINALS as well as

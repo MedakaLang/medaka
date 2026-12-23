@@ -1,0 +1,55 @@
+-- Mutually recursive list builders that take dictionaries, each consing onto a call
+-- of the other: native and Wasm build the list in constant stack (#4560).  The members
+-- take their dictionaries in different orders and counts, one edge conses two cells
+-- and one none, and `flip2` passes a dictionary it builds.
+-- up 1 2: 1+2, then 2 twice, 3+2, 4 twice, 5+2.
+-- up 1 [4]: 1+104, a 7 for the 2, 3+2*104, a 7 for the 4.
+-- flip2 9: 1, 2+109, 3, 4+103.
+interface Tag a where
+  tag : a -> Int
+impl Tag Int where
+  tag n = n
+impl Tag (List a) requires Tag a where
+  tag xs = match xs
+    x :: _ => 100 + tag x
+    [] => 100
+
+up : (Num a, Tag b) => a -> b -> List a -> List a
+up _ _ [] = []
+up n b (x :: rest) = x + n * fromInt (tag b) :: down b rest
+
+down : (Tag b, Num a) => b -> List a -> List a
+down _ [] = []
+down b (x :: rest)
+  | tag b > 50 = skip 0 b rest
+  | otherwise = x :: x :: up 1 b rest
+
+skip : (Tag b, Num a) => Int -> b -> List a -> List a
+skip 0 b xs = 7 :: skip 1 b xs
+skip _ b xs = up 2 b xs
+
+flip2 : (Tag b, Num a) => b -> List a -> List a
+flip2 _ [] = []
+flip2 b (x :: rest) = x :: flop2 [b] rest
+
+flop2 : (Tag c, Num a) => List c -> List a -> List a
+flop2 _ [] = []
+flop2 bs (x :: rest) = x + fromInt (tag bs) :: flip2 3 rest
+
+evens : Num a => a -> List a -> List a
+evens _ [] = []
+evens n (x :: rest) = x + n :: odds n rest
+
+odds : Num a => a -> List a -> List a
+odds _ [] = []
+odds n (x :: rest) = x :: evens n rest
+
+main =
+  println (debug (up 1 2 [1, 2, 3, 4, 5]))
+  println (debug (up 1 [4] [1, 2, 3, 4]))
+  println (debug (down 3 [1.5, 2.5, 3.5]))
+  println (debug (flip2 9 [1, 2, 3, 4]))
+  println (debug (length (up 1 2 [1..=200000])))
+  println (debug (length (up 1 [4] [1..=200000])))
+  println (debug (length (flip2 9 [1..=200000])))
+  println (debug (length (evens 0 [1..=200000])))

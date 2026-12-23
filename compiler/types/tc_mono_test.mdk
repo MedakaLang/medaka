@@ -39,6 +39,8 @@ import types.tc_mono.{
   cohOverlapGo,
   declaredOblArgOk,
   headTyconNameMono,
+  groupArgUnboundIds,
+  groupArrowUnboundIds,
   monoArrowUnboundIds,
   monoClosed,
   monoHasAuthority,
@@ -572,6 +574,22 @@ test "a variable a tuple holds is outside its arrows, and one a held function ta
       (TApp (tconBuiltin "List") (TVar held))
       (TQual (TFun (TVar taken) pureRow (TVar answered)) (AConst PUnit))
   expectEqual [82, 83] (monoArrowUnboundIds m)
+
+test "a group's argument variable is one every member's type mentions" =
+  let var n = TVar (Ref (Unbound n 0))
+  let fn a b = TFun a pureRow b
+  let int = tconBuiltin "Int"
+  let start = fn (var 91) (fn (var 92) int)
+  let inResult = fn (var 91) (var 92)
+  let without = fn (var 91) int
+  expectAll [
+    expectEqual [91, 92] (groupArgUnboundIds [start]),
+    expectEqual [91, 92] (groupArgUnboundIds [start, inResult]),
+    expectEqual [91] (groupArgUnboundIds [start, inResult, without]),
+    expectEqual [91] (groupArrowUnboundIds [start, without]),
+    expectEqual [] (groupArgUnboundIds [start, int]),
+    expectEqual [] (groupArgUnboundIds []),
+  ]
 
 test "variable collectors follow links and qualifiers and return original cells" =
   let first = Ref (Unbound 71 0)

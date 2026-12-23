@@ -23,11 +23,13 @@ import types.tc_types.{
   MethodBodyInstance,
   ModuleCtx,
   SigVars,
+  StatedContext(..),
 }
 import types.tc_mono.{
   dedupI,
   evidenceHolds,
   monoTyvarIds,
+  monoUnboundIds,
   monoVecSameGiven,
   oblArgKey,
 }
@@ -251,13 +253,13 @@ givenVectorAt gctx iface args scope =
 -- the predicates themselves are the declaration's, and a scope that closes inside the
 -- body already reads its goals' authorities against them (`settleGoalQualifiers`).
 export
-stateContext : ModuleCtx -> ScopeId -> List PredicateSlot -> Unit
-stateContext _mctx _ [] = ()
-stateContext mctx scope slots =
+stateContext : ModuleCtx -> ScopeId -> List Mono -> List PredicateSlot -> Unit
+stateContext _mctx _ _ [] = ()
+stateContext mctx scope types slots =
   mctx.mcCells.statedContextRef :=
     Map.insert
       (Scopes.scopeOrdinal scope)
-      slots
+      StatedContext { scSlots = slots, scTypes = types }
       mctx.mcCells.statedContextRef.value
 
 -- The vectors that answer the goal [iface args], one per type: those of the contexts
@@ -270,19 +272,61 @@ contextVectorsAt : ModuleCtx ->
   ScopeId ->
   List (List Mono)
 contextVectorsAt mctx iface args scope =
+  vectorsStating (slotStates iface args) (contextSlotsAt mctx scope)
+
+-- The vector of each predicate of [iface] in the same contexts, whatever goal it
+-- answers.  One whose every variable is missing from the types its declaration writes
+-- (`Sz a => Int -> Int`) is left out: no type in the body can be one of them.
+export
+ifaceVectorsAt : ModuleCtx -> IfaceRef -> ScopeId -> List (List Mono)
+ifaceVectorsAt mctx iface scope =
+  let vectors =
+    vectorsStating
+      (s => iface.irName /= "" && sameIfaceDecl s.psIface iface)
+      (contextSlotsAt mctx scope)
+  if isEmpty vectors then
+    []
+  else
+    let untyped = untypedVarIds (statedContextsAt mctx scope)
+    filter
+      (vector =>
+        let ids = flatMap monoUnboundIds vector
+        isEmpty ids || any (i => not (elem i untyped)) ids)
+      vectors
+
+-- The variables of each context that its declaration's types do not mention.
+untypedVarIds : List StatedContext -> List Int
+untypedVarIds contexts =
+  flatMap
+    (c =>
+      let typed = flatMap monoUnboundIds c.scTypes
+      filter
+        (i => not (elem i typed))
+        (flatMap
+          (s => flatMap monoUnboundIds (predicateSlotKnownArgs s.psArgs))
+          c.scSlots))
+    contexts
+
+statedContextsAt : ModuleCtx -> ScopeId -> List StatedContext
+statedContextsAt mctx scope =
   let stated = mctx.mcCells.statedContextRef.value
-  let chain = Scopes.visibleChain (currentScopeStore mctx.mcGraph ()) scope
-  let slots = flatMap (i => optionOr [] (Map.get i stated)) chain
-  let withSupers =
-    flatMap (s => s :: map fst (predicateSlotKnownSupers mctx.mcGraph s)) slots
-  let vectorsOf slots =
-    map
-      (s => predicateSlotKnownArgs s.psArgs)
-      (filter (slotStates iface args) slots)
+  flatMap
+    (i => toList (Map.get i stated))
+    (Scopes.visibleChain (currentScopeStore mctx.mcGraph ()) scope)
+
+vectorsStating : (PredicateSlot -> Bool) ->
+  List PredicateSlot ->
+  List (List Mono)
+vectorsStating wanted slots =
   dedupBy
     (map oblArgKey >> stringConcat)
-    (vectorsOf withSupers
-      ++ vectorsOf (map (g => g.geSlot) (givensOnChain mctx.mcGraph scope)))
+    (map (s => predicateSlotKnownArgs s.psArgs) (filter wanted slots))
+
+contextSlotsAt : ModuleCtx -> ScopeId -> List PredicateSlot
+contextSlotsAt mctx scope =
+  let slots = flatMap (c => c.scSlots) (statedContextsAt mctx scope)
+  flatMap (s => s :: map fst (predicateSlotKnownSupers mctx.mcGraph s)) slots
+    ++ map (g => g.geSlot) (givensOnChain mctx.mcGraph scope)
 
 export
 goalGivenAt : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Bool

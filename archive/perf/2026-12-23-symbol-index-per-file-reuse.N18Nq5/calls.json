@@ -1,0 +1,11 @@
+[["medaka_find",{"name":"checkScope","file":"compiler/tools/mcp.mdk"}],
+ ["medaka_find",{"name":"checkScope","file":"compiler/tools/mcp.mdk"}],
+ ["EDIT","compiler/tools/mcp_test.mdk","\n-- probe\n"],
+ ["medaka_find",{"name":"checkScope","file":"compiler/tools/mcp.mdk"}],
+ ["EDIT","compiler/types/tc_infer.mdk","\n-- probe\nprobeLocal : Int -> Int\nprobeLocal n = n + 1\n"],
+ ["medaka_find",{"name":"checkScope","file":"compiler/tools/mcp.mdk"}],
+ ["EDIT","compiler/tools/mcp_changed.mdk","\nexport\nprobeAdded : String -> Bool\nprobeAdded s = s == \"a\"\n"],
+ ["medaka_find",{"name":"checkScope","file":"compiler/tools/mcp.mdk"}],
+ ["EDIT","compiler/support/util.mdk","\nexport\nprobeAdded : String -> Bool\nprobeAdded s = startsWith \"a\" s\n"],
+ ["medaka_find",{"name":"checkScope","file":"compiler/tools/mcp.mdk"}],
+ ["medaka_rename",{"file":"compiler/tools/mcp_changed.mdk","line":54,"symbol":"firstLine","newName":"firstLineOf","dryRun":true}]]

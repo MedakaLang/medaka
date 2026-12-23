@@ -42,6 +42,7 @@ import frontend.ast.{
   RecPatField(..),
   UseMember(..),
   UsePath(..),
+  bareDecl,
   noDeclLoc,
 }
 import frontend.ast_walk.{BodyOwner(..), DeclBody(..), childExprs, declBodies}
@@ -217,7 +218,6 @@ declNames (DInterface { supers, methods, ... }) =
   map superName supers ++ flatMap ifaceMethodNames methods
 declNames (DImpl { iface, tys, reqs, ... }) =
   iface :: flatMap tyNames tys ++ flatMap requireNames reqs
-declNames (DAttrib _ d) = declNames d
 declNames _ = []
 
 variantNames : Variant -> List String
@@ -306,7 +306,8 @@ recFieldNames _ = []
 -- ── building ──────────────────────────────────────────────────────────────────
 export
 buildScopes : List Decl -> FileScopes
-buildScopes prog =
+buildScopes decls =
+  let prog = map bareDecl decls
   let w = W (Ref []) (Ref []) (Ref []) (Ref 0) (Ref [])
   let imports = mintIndexedFrame w (flatMap importSites prog)
   let tops = mintIndexedFrame w (flatMap topSites prog)
@@ -372,7 +373,6 @@ topSites (DExtern (ExternDecl { edName = n, edLoc = l, ... })) =
   [plainSite n l BTopLevel]
 topSites (DLetGroup _ binds) = map (letBindSite BLetGroup) binds
 topSites (DInterface { methods, ... }) = flatMap ifaceMethodSite methods
-topSites (DAttrib _ d) = topSites d
 topSites _ = []
 
 ifaceMethodSite : IfaceMethod -> List Site
@@ -636,7 +636,7 @@ walkAssign w scope loc x e =
   noteUse w scope loc x
   walkExpr w scope loc e
 # DESUGAR
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "EffAtomTy" true) (mem "Field" true) (mem "Require" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "Variant" true) (mem "ConPayload" true) (mem "deriveRefName" false) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "UseMember" true) (mem "UsePath" true) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "EffAtomTy" true) (mem "Field" true) (mem "Require" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "Variant" true) (mem "ConPayload" true) (mem "deriveRefName" false) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "UseMember" true) (mem "UsePath" true) (mem "bareDecl" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
 (DUse false (UseGroup ("array") ((mem "make" false "arrayMake") (mem "get" false "arrayGet") (mem "setInPlace" false "arraySet"))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "insertInPlace" false) (mem "get" false))))
@@ -694,7 +694,6 @@ walkAssign w scope loc x e =
 (DFunDef false "declNames" ((PRec "DTypeAlias" ((rf "tyAliasRhs" None)) true)) (EApp (EVar "tyNames") (EVar "tyAliasRhs")))
 (DFunDef false "declNames" ((PRec "DInterface" ((rf "supers" None) (rf "methods" None)) true)) (EBinOp "++" (EApp (EApp (EVar "map") (EVar "superName")) (EVar "supers")) (EApp (EApp (EVar "flatMap") (EVar "ifaceMethodNames")) (EVar "methods"))))
 (DFunDef false "declNames" ((PRec "DImpl" ((rf "iface" None) (rf "tys" None) (rf "reqs" None)) true)) (EBinOp "::" (EVar "iface") (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "tyNames")) (EVar "tys")) (EApp (EApp (EVar "flatMap") (EVar "requireNames")) (EVar "reqs")))))
-(DFunDef false "declNames" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declNames") (EVar "d")))
 (DFunDef false "declNames" (PWild) (EListLit))
 (DTypeSig false "variantNames" (TyFun (TyCon "Variant") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "variantNames" ((PCon "Variant" PWild (PCon "ConPos" (PVar "tys")))) (EApp (EApp (EVar "flatMap") (EVar "tyNames")) (EVar "tys")))
@@ -762,7 +761,7 @@ walkAssign w scope loc x e =
 (DFunDef false "recFieldNames" ((PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EVar "patNames") (EVar "p")))
 (DFunDef false "recFieldNames" (PWild) (EListLit))
 (DTypeSig true "buildScopes" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "FileScopes")))
-(DFunDef false "buildScopes" ((PVar "prog")) (EBlock (DoLet false false (PVar "w") (EApp (EApp (EApp (EApp (EApp (EVar "W") (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (EListLit)))) (DoLet false false (PVar "imports") (EApp (EApp (EVar "mintIndexedFrame") (EVar "w")) (EApp (EApp (EVar "flatMap") (EVar "importSites")) (EVar "prog")))) (DoLet false false (PVar "tops") (EApp (EApp (EVar "mintIndexedFrame") (EVar "w")) (EApp (EApp (EVar "flatMap") (EVar "topSites")) (EVar "prog")))) (DoExpr (EApp (EApp (EApp (EVar "walkDecls") (EVar "w")) (EListLit (EVar "tops") (EVar "imports"))) (EVar "prog"))) (DoExpr (EApp (EApp (EVar "finish") (EVar "w")) (EApp (EApp (EVar "flatMap") (EVar "wildPaths")) (EVar "prog"))))))
+(DFunDef false "buildScopes" ((PVar "decls")) (EBlock (DoLet false false (PVar "prog") (EApp (EApp (EVar "map") (EVar "bareDecl")) (EVar "decls"))) (DoLet false false (PVar "w") (EApp (EApp (EApp (EApp (EApp (EVar "W") (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (EListLit)))) (DoLet false false (PVar "imports") (EApp (EApp (EVar "mintIndexedFrame") (EVar "w")) (EApp (EApp (EVar "flatMap") (EVar "importSites")) (EVar "prog")))) (DoLet false false (PVar "tops") (EApp (EApp (EVar "mintIndexedFrame") (EVar "w")) (EApp (EApp (EVar "flatMap") (EVar "topSites")) (EVar "prog")))) (DoExpr (EApp (EApp (EApp (EVar "walkDecls") (EVar "w")) (EListLit (EVar "tops") (EVar "imports"))) (EVar "prog"))) (DoExpr (EApp (EApp (EVar "finish") (EVar "w")) (EApp (EApp (EVar "flatMap") (EVar "wildPaths")) (EVar "prog"))))))
 (DTypeSig false "finish" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "FileScopes"))))
 (DFunDef false "finish" ((PCon "W" (PVar "bs") (PVar "us") (PVar "alts") PWild (PVar "ms")) (PVar "wild")) (EBlock (DoLet false false (PVar "binders") (EApp (EVar "reverseL") (EUnOp "!" (EVar "bs")))) (DoLet false false (PVar "uses") (EApp (EVar "reverseL") (EUnOp "!" (EVar "us")))) (DoLet false false (PVar "sites") (EApp (EVar "new") (ELit LUnit))) (DoLet false false (PVar "counts") (EApp (EApp (EVar "arrayMake") (EApp (EVar "length") (EVar "binders"))) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "setUseSite") (EVar "sites"))) (EVar "uses"))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "setBinderSite") (EVar "sites"))) (EVar "binders"))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "setAltSite") (EVar "sites"))) (EApp (EVar "reverseL") (EUnOp "!" (EVar "alts"))))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "countUse") (EVar "counts"))) (EVar "uses"))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "countBinder") (EVar "counts"))) (EUnOp "!" (EVar "ms")))) (DoExpr (ERecordCreate "FileScopes" ((fa "fsBinders" (EVar "binders")) (fa "fsUses" (EVar "uses")) (fa "fsWild" (EVar "wild")) (fa "fsSites" (EVar "sites")) (fa "fsCounts" (EVar "counts")))))))
 (DTypeSig false "setUseSite" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "Int")) (TyCon "Binder")) (TyFun (TyCon "Use") (TyCon "Unit"))))
@@ -792,7 +791,6 @@ walkAssign w scope loc x e =
 (DFunDef false "topSites" ((PCon "DExtern" (PRec "ExternDecl" ((rf "edName" (PVar "n")) (rf "edLoc" (PVar "l"))) true))) (EListLit (EApp (EApp (EApp (EVar "plainSite") (EVar "n")) (EVar "l")) (EVar "BTopLevel"))))
 (DFunDef false "topSites" ((PCon "DLetGroup" PWild (PVar "binds"))) (EApp (EApp (EVar "map") (EApp (EVar "letBindSite") (EVar "BLetGroup"))) (EVar "binds")))
 (DFunDef false "topSites" ((PRec "DInterface" ((rf "methods" None)) true)) (EApp (EApp (EVar "flatMap") (EVar "ifaceMethodSite")) (EVar "methods")))
-(DFunDef false "topSites" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "topSites") (EVar "d")))
 (DFunDef false "topSites" (PWild) (EListLit))
 (DTypeSig false "ifaceMethodSite" (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyCon "Site"))))
 (DFunDef false "ifaceMethodSite" ((PCon "IfaceMethod" (PVar "n") PWild PWild (PVar "loc"))) (EListLit (EApp (EApp (EApp (EVar "plainSite") (EVar "n")) (EApp (EApp (EVar "optionOr") (EVar "noDeclLoc")) (EVar "loc"))) (EVar "BTopLevel"))))
@@ -892,7 +890,7 @@ walkAssign w scope loc x e =
 (DTypeSig false "walkAssign" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyCon "Frame")) (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Unit")))))))
 (DFunDef false "walkAssign" ((PVar "w") (PVar "scope") (PVar "loc") (PVar "x") (PVar "e")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "noteUse") (EVar "w")) (EVar "scope")) (EVar "loc")) (EVar "x"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "walkExpr") (EVar "w")) (EVar "scope")) (EVar "loc")) (EVar "e")))))
 # MARK
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "EffAtomTy" true) (mem "Field" true) (mem "Require" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "Variant" true) (mem "ConPayload" true) (mem "deriveRefName" false) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "UseMember" true) (mem "UsePath" true) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "EffAtomTy" true) (mem "Field" true) (mem "Require" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "Variant" true) (mem "ConPayload" true) (mem "deriveRefName" false) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "UseMember" true) (mem "UsePath" true) (mem "bareDecl" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
 (DUse false (UseGroup ("array") ((mem "make" false "arrayMake") (mem "get" false "arrayGet") (mem "setInPlace" false "arraySet"))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "insertInPlace" false) (mem "get" false))))
@@ -950,7 +948,6 @@ walkAssign w scope loc x e =
 (DFunDef false "declNames" ((PRec "DTypeAlias" ((rf "tyAliasRhs" None)) true)) (EApp (EVar "tyNames") (EVar "tyAliasRhs")))
 (DFunDef false "declNames" ((PRec "DInterface" ((rf "supers" None) (rf "methods" None)) true)) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "superName")) (EVar "supers")) (EApp (EApp (EDictApp "flatMap") (EVar "ifaceMethodNames")) (EVar "methods"))))
 (DFunDef false "declNames" ((PRec "DImpl" ((rf "iface" None) (rf "tys" None) (rf "reqs" None)) true)) (EBinOp "::" (EVar "iface") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "tyNames")) (EVar "tys")) (EApp (EApp (EDictApp "flatMap") (EVar "requireNames")) (EVar "reqs")))))
-(DFunDef false "declNames" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declNames") (EVar "d")))
 (DFunDef false "declNames" (PWild) (EListLit))
 (DTypeSig false "variantNames" (TyFun (TyCon "Variant") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "variantNames" ((PCon "Variant" PWild (PCon "ConPos" (PVar "tys")))) (EApp (EApp (EDictApp "flatMap") (EVar "tyNames")) (EVar "tys")))
@@ -1018,7 +1015,7 @@ walkAssign w scope loc x e =
 (DFunDef false "recFieldNames" ((PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EVar "patNames") (EVar "p")))
 (DFunDef false "recFieldNames" (PWild) (EListLit))
 (DTypeSig true "buildScopes" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "FileScopes")))
-(DFunDef false "buildScopes" ((PVar "prog")) (EBlock (DoLet false false (PVar "w") (EApp (EApp (EApp (EApp (EApp (EVar "W") (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (EListLit)))) (DoLet false false (PVar "imports") (EApp (EApp (EVar "mintIndexedFrame") (EVar "w")) (EApp (EApp (EDictApp "flatMap") (EVar "importSites")) (EVar "prog")))) (DoLet false false (PVar "tops") (EApp (EApp (EVar "mintIndexedFrame") (EVar "w")) (EApp (EApp (EDictApp "flatMap") (EVar "topSites")) (EVar "prog")))) (DoExpr (EApp (EApp (EApp (EVar "walkDecls") (EVar "w")) (EListLit (EVar "tops") (EVar "imports"))) (EVar "prog"))) (DoExpr (EApp (EApp (EVar "finish") (EVar "w")) (EApp (EApp (EDictApp "flatMap") (EVar "wildPaths")) (EVar "prog"))))))
+(DFunDef false "buildScopes" ((PVar "decls")) (EBlock (DoLet false false (PVar "prog") (EApp (EApp (EMethodRef "map") (EVar "bareDecl")) (EVar "decls"))) (DoLet false false (PVar "w") (EApp (EApp (EApp (EApp (EApp (EVar "W") (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (EListLit))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (EListLit)))) (DoLet false false (PVar "imports") (EApp (EApp (EVar "mintIndexedFrame") (EVar "w")) (EApp (EApp (EDictApp "flatMap") (EVar "importSites")) (EVar "prog")))) (DoLet false false (PVar "tops") (EApp (EApp (EVar "mintIndexedFrame") (EVar "w")) (EApp (EApp (EDictApp "flatMap") (EVar "topSites")) (EVar "prog")))) (DoExpr (EApp (EApp (EApp (EVar "walkDecls") (EVar "w")) (EListLit (EVar "tops") (EVar "imports"))) (EVar "prog"))) (DoExpr (EApp (EApp (EVar "finish") (EVar "w")) (EApp (EApp (EDictApp "flatMap") (EVar "wildPaths")) (EVar "prog"))))))
 (DTypeSig false "finish" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "FileScopes"))))
 (DFunDef false "finish" ((PCon "W" (PVar "bs") (PVar "us") (PVar "alts") PWild (PVar "ms")) (PVar "wild")) (EBlock (DoLet false false (PVar "binders") (EApp (EVar "reverseL") (EUnOp "!" (EVar "bs")))) (DoLet false false (PVar "uses") (EApp (EVar "reverseL") (EUnOp "!" (EVar "us")))) (DoLet false false (PVar "sites") (EApp (EVar "new") (ELit LUnit))) (DoLet false false (PVar "counts") (EApp (EApp (EVar "arrayMake") (EApp (EMethodRef "length") (EVar "binders"))) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "setUseSite") (EVar "sites"))) (EVar "uses"))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "setBinderSite") (EVar "sites"))) (EVar "binders"))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "setAltSite") (EVar "sites"))) (EApp (EVar "reverseL") (EUnOp "!" (EVar "alts"))))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "countUse") (EVar "counts"))) (EVar "uses"))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "countBinder") (EVar "counts"))) (EUnOp "!" (EVar "ms")))) (DoExpr (ERecordCreate "FileScopes" ((fa "fsBinders" (EVar "binders")) (fa "fsUses" (EVar "uses")) (fa "fsWild" (EVar "wild")) (fa "fsSites" (EVar "sites")) (fa "fsCounts" (EVar "counts")))))))
 (DTypeSig false "setUseSite" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "Int")) (TyCon "Binder")) (TyFun (TyCon "Use") (TyCon "Unit"))))
@@ -1048,7 +1045,6 @@ walkAssign w scope loc x e =
 (DFunDef false "topSites" ((PCon "DExtern" (PRec "ExternDecl" ((rf "edName" (PVar "n")) (rf "edLoc" (PVar "l"))) true))) (EListLit (EApp (EApp (EApp (EVar "plainSite") (EVar "n")) (EVar "l")) (EVar "BTopLevel"))))
 (DFunDef false "topSites" ((PCon "DLetGroup" PWild (PVar "binds"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "letBindSite") (EVar "BLetGroup"))) (EVar "binds")))
 (DFunDef false "topSites" ((PRec "DInterface" ((rf "methods" None)) true)) (EApp (EApp (EDictApp "flatMap") (EVar "ifaceMethodSite")) (EVar "methods")))
-(DFunDef false "topSites" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "topSites") (EVar "d")))
 (DFunDef false "topSites" (PWild) (EListLit))
 (DTypeSig false "ifaceMethodSite" (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyCon "Site"))))
 (DFunDef false "ifaceMethodSite" ((PCon "IfaceMethod" (PVar "n") PWild PWild (PVar "loc"))) (EListLit (EApp (EApp (EApp (EVar "plainSite") (EVar "n")) (EApp (EApp (EVar "optionOr") (EVar "noDeclLoc")) (EVar "loc"))) (EVar "BTopLevel"))))

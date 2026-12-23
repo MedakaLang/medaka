@@ -52,7 +52,6 @@ import frontend.resolve.{
   ResolvedProgram,
   ResolveWalk(..),
   aliasCtx,
-  aliasShadowedCtors,
   bestOfNames,
   contiguityErrors,
   dbName,
@@ -834,6 +833,108 @@ errorSpan e = match resErrorLoc e
   Some (Loc _ line col _ endCol) => [(line, col, endCol)]
   None => []
 
+-- A pattern has no span.  A `let`'s is located at the `let` keyword, and a guard's
+-- at the value it matches.
+test "an error in a pattern is located whatever holds the pattern" =
+  expectEach
+    (map
+      ((label, code, want, src) =>
+        let errs = resolveProgram [] [] (desugar (parseLocated src))
+        let found = filterList (e => codeText (resErrorCode e) == code) errs
+        (label, expectEqual [want] (flatMap errorSpan found)))
+      [
+        (
+          "constructor head in a block",
+          "R-UNKNOWN-CTOR",
+          (2, 2, 5),
+          """
+        f r =
+          let Aq n = r
+          n
+        """,
+        ),
+        (
+          "record head in a block",
+          "R-UNKNOWN-CTOR",
+          (2, 2, 5),
+          """
+        f r =
+          let Rq { n } = r
+          n
+        """,
+        ),
+        (
+          "`let` with `in`",
+          "R-UNKNOWN-CTOR",
+          (1, 6, 9),
+          """
+        f r = let Aq n = r in n
+        """,
+        ),
+        (
+          "`let` inside another call's argument",
+          "R-UNKNOWN-CTOR",
+          (3, 2, 5),
+          """
+        f r = g r (x =>
+          1
+          let Aq n = x
+          n)
+        g a b = b
+        """,
+        ),
+        (
+          "a repeated binder",
+          "R-DUP-BINDER",
+          (2, 2, 5),
+          """
+        f r =
+          let (n, n) = r
+          n
+        """,
+        ),
+        (
+          "alternatives that bind different names",
+          "R-OR-PATTERN-BINDERS",
+          (2, 2, 5),
+          """
+        f r =
+          let ((n, _) | _) = r
+          n
+        """,
+        ),
+        (
+          "a local function's parameter",
+          "R-UNKNOWN-CTOR",
+          (2, 2, 5),
+          """
+        f r =
+          let g (Aq n) = n
+          g r
+        """,
+        ),
+        (
+          "a function guard",
+          "R-UNKNOWN-CTOR",
+          (2, 12, 13),
+          """
+        f r
+          | Aq n <- r = n
+          | otherwise = r
+        """,
+        ),
+        (
+          "a match arm's guard",
+          "R-UNKNOWN-CTOR",
+          (2, 15, 16),
+          """
+        f r = match r
+          x if Aq n <- x => n
+          _ => r
+        """,
+        ),
+      ])
+
 test "an orphan signature is located at its name" = expectEach [
   (
     "type variables only",
@@ -874,6 +975,51 @@ test "an orphan signature is located at its name" = expectEach [
       (sigErrorSpans "R-ORPHAN-SIGNATURE" """
         export orph : a
         main = 1
+        """),
+  ),
+]
+
+-- Read as `check` reads it, after desugar has taken the attributes off.
+externBodySpans : String -> List (Int, Int, Int)
+externBodySpans src =
+  flatMap
+    errorSpan
+    (filterList
+      (e => codeText (resErrorCode e) == "R-EXTERN-WITH-BODY")
+      (resolveProgram [] [] (desugar (parseLocated src))))
+
+test "a body for an extern is refused at the body's name" = expectEach [
+  (
+    "bare",
+    expectEqual
+      [(2, 0, 1)]
+      (externBodySpans """
+        extern f : Int -> Int
+        f x = x
+        main = f 1
+        """),
+  ),
+  (
+    "attributed extern",
+    expectEqual
+      [(3, 0, 1)]
+      (externBodySpans """
+        @inline
+        extern f : Int -> Int
+        f x = x
+        main = f 1
+        """),
+  ),
+  (
+    "attributed body",
+    expectEqual
+      [(3, 0, 1)]
+      (externBodySpans
+        """
+        extern f : Int -> Int
+        @noinline
+        f x = x
+        main = f 1
         """),
   ),
 ]
@@ -1366,26 +1512,6 @@ ctorsBoundBy src expected =
   expectEqual
     expected
     (flatMap (importNamesIn NsCtor importKnown) (importPathsOf src))
-
-test "a module declaring a constructor an alias import also exports still shadows it" = expectAll
-  [
-    expectEqual
-      [("A.Circle", "ma"), ("A.Square", "ma")]
-      (aliasShadowedCtors
-        importKnown
-        (parse """
-          import ma as A
-          data Mine = Circle | Square
-          """)),
-    expectEqual
-      []
-      (aliasShadowedCtors
-        importKnown
-        (parse """
-          import ma as A
-          data Mine = Other
-          """)),
-  ]
 
 -- ── clause arity ─────────────────────────────────────────────────────────
 
@@ -3657,3 +3783,65 @@ test "a field owner index built over a shared prefix is the index of all the row
         ("no rows", core, []),
         ("the same rows twice", core, core),
       ])
+
+-- The `(line, column, end line, end column)` and message of each
+-- R-UNKNOWN-INTERFACE error of [src].
+interfaceSpans : String -> List (Option (Int, Int, Int, Int), String)
+interfaceSpans src =
+  map
+    (e => (
+      map ((Loc _ l c el ec) => (l, c, el, ec)) (resErrorLoc e),
+      ppResError e,
+    ))
+    (filterList
+      (e => codeText (resErrorCode e) == "R-UNKNOWN-INTERFACE")
+      (resolveProgram [] [] (desugar (parseLocated src))))
+
+test "an unknown interface is located at its own name wherever it is written" = expectEach
+  [
+    (
+      "a constraint",
+      expectEqual
+        [(Some (1, 7, 1, 14), "unknown interface `Sizable`")]
+        (interfaceSpans "size : Sizable a => a -> Int\nsize _ = 1\n"),
+    ),
+    (
+      "two constraints",
+      expectEqual
+        [
+          (Some (1, 5, 1, 8), "unknown interface `Eqq`"),
+          (Some (1, 12, 1, 16), "unknown interface `Ordd`"),
+        ]
+        (interfaceSpans "f : (Eqq a, Ordd a) => a -> a\nf x = x\n"),
+    ),
+    (
+      "a superinterface",
+      expectEqual
+        [(Some (1, 27, 1, 35), "unknown interface `Sizeable`")]
+        (interfaceSpans
+          """
+          interface Shape a requires Sizeable a where
+            area : a -> Int
+          """),
+    ),
+    (
+      "an impl head and its `requires`",
+      expectEqual
+        [
+          (Some (2, 31, 2, 34), "unknown interface `Eqq`"),
+          (Some (2, 5, 2, 13), "unknown interface `Showable`"),
+        ]
+        (interfaceSpans
+          """
+          data Box a = Box a
+          impl Showable (Box a) requires Eqq a where
+            render _ = "box"
+          """),
+    ),
+    (
+      "a type where an interface goes",
+      expectEqual
+        [(Some (1, 9, 1, 12), typeAsInterfaceMessage "Int")]
+        (interfaceSpans "f = (x : Int => x)\n"),
+    ),
+  ]

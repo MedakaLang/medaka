@@ -20,6 +20,7 @@ carriedValueOriginsFrom : ModuleExports -> List (String, String) -> List (String
 carriedValuesFrom : ModuleExports -> List (String, String) -> List String
 coreExports : List Decl -> ModuleExports
 coreImportSurface : List Decl -> ModuleExports
+corePrivateNames : List Decl -> Map String Unit
 coreValueRows : List (String, List String) -> List String -> List (String, ValueDecl)
 ctorEntry : Loc -> String -> ExpandedMember
 ctorNames : List Decl -> List String

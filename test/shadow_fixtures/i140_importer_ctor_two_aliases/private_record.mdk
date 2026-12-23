@@ -1,0 +1,15 @@
+import a as A
+import c.{mk, total}
+
+data P = P { shared : Int, own : Int }
+
+sharedOf : A.T -> Int
+sharedOf t = match t
+  A.P { shared, ... } => shared
+  _ => 0
+
+main =
+  let own = P { shared = 1, own = 2 }
+  println "\{own.shared} \{own.own} \{total mk}"
+  println (debug (map sharedOf [A.P { px = 3, shared = 4 }, A.T]))
+  println ({ own | own = 7 }).own

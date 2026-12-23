@@ -1,5 +1,5 @@
 # META
-source_lines=598
+source_lines=539
 stages=DESUGAR,MARK
 # SOURCE
 import array
@@ -107,66 +107,6 @@ locOfSpanWith offs lineStarts startIdx endIdx =
     (startOff - arrayGetUnsafe si lineStarts)
     (ei + 1)
     (endOff - arrayGetUnsafe ei lineStarts)
-
--- The line index (`lineStartIndex`) of every token's start offset and of every
--- token's end offset, found in one walk down the token array.
-export
-tokenLineIndexes : Array (Int, Int) -> Array Int -> (Array Int, Array Int)
-tokenLineIndexes offs lineStarts =
-  let n = arrayLength offs
-  let startLines = arrayMake n 0
-  let endLines = arrayMake n 0
-  fillTokenLines offs lineStarts startLines endLines
-  (startLines, endLines)
-
-fillTokenLines : Array (Int, Int) -> Array Int -> Array Int -> Array Int -> Unit
-fillTokenLines offs lineStarts startLines endLines = go 0 0
-  where
-    go i line
-      | i >= arrayLength offs = ()
-      | otherwise =
-        let (s, e) = arrayGetUnsafe i offs
-        let startLine = lineIndexFrom lineStarts line s
-        arraySetUnsafe i startLine startLines
-        arraySetUnsafe i (lineIndexFrom lineStarts startLine e) endLines
-        go (i + 1) startLine
-
--- `lineStartIndex lineStarts off`, searched forward from line index `line`.
--- Token offsets rise down the array except at a lexer error, which names the
--- earlier offset where its literal opened; that one is searched from the top.
-lineIndexFrom : Array Int -> Int -> Int -> Int
-lineIndexFrom lineStarts line off = if off < arrayGetUnsafe line lineStarts then lineStartIndex lineStarts off else go line
-  where
-    go l
-      | l + 1 < arrayLength lineStarts
-        && arrayGetUnsafe (l + 1) lineStarts <= off = go (l + 1)
-      | otherwise = l
-
--- `locOfSpanWith` over the line indexes `tokenLineIndexes` found, so a span
--- costs no search.
-export
-locOfSpanLines : Array (Int, Int) ->
-  Array Int ->
-  (Array Int, Array Int) ->
-  Int ->
-  Int ->
-  Loc
-locOfSpanLines offs lineStarts (startLines, endLines) startIdx endIdx =
-  let lastIdx = if endIdx > startIdx then endIdx - 1 else startIdx
-  let si = tokLineAt startLines startIdx
-  let ei = tokLineAt endLines lastIdx
-  Loc
-    ""
-    (si + 1)
-    (tokOffsetAtArr offs startIdx - arrayGetUnsafe si lineStarts)
-    (ei + 1)
-    (tokEndOffsetAtArr offs lastIdx - arrayGetUnsafe ei lineStarts)
-
--- A token index outside the array reads as offset 0, which is on line index 0.
-tokLineAt : Array Int -> Int -> Int
-tokLineAt lines i =
-  if i >= 0 && i < arrayLength lines then arrayGetUnsafe i lines else 0
-
 tokOffsetAtArr : Array (Int, Int) -> Int -> Int
 tokOffsetAtArr offs i =
   if i >= 0 && i < arrayLength offs then fst (arrayGetUnsafe i offs) else 0
@@ -430,8 +370,9 @@ nextSigIsPipe toks e j0 = go j0
       | isLayoutTok (arrayGetUnsafe j toks) = go (j + 1)
       | otherwise = isPipeTok (arrayGetUnsafe j toks)
 isDataDecl : Decl -> Bool
-isDataDecl (DData { dataOrigin = _ }) = True
-isDataDecl _ = False
+isDataDecl d = match innerDeclOf d
+  DData { dataOrigin = _ } => True
+  _ => False
 allVariantLines : Array Token -> Array Int -> List (Decl, Int, Int) -> List Int
 allVariantLines toks lines xs0 = go xs0
   where
@@ -629,16 +570,6 @@ positionsFromSpans lineStarts toks offs spans =
 (DFunDef false "lineAt" ((PVar "lines") (PVar "i")) (EIf (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "lines"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "lines")) (EIf (EVar "otherwise") (ELit (LInt 0)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "locOfSpanWith" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Loc"))))))
 (DFunDef false "locOfSpanWith" ((PVar "offs") (PVar "lineStarts") (PVar "startIdx") (PVar "endIdx")) (EBlock (DoLet false false (PVar "lastIdx") (EIf (EBinOp ">" (EVar "endIdx") (EVar "startIdx")) (EBinOp "-" (EVar "endIdx") (ELit (LInt 1))) (EVar "startIdx"))) (DoLet false false (PVar "startOff") (EApp (EApp (EVar "tokOffsetAtArr") (EVar "offs")) (EVar "startIdx"))) (DoLet false false (PVar "endOff") (EApp (EApp (EVar "tokEndOffsetAtArr") (EVar "offs")) (EVar "lastIdx"))) (DoLet false false (PVar "si") (EApp (EApp (EVar "lineStartIndex") (EVar "lineStarts")) (EVar "startOff"))) (DoLet false false (PVar "ei") (EApp (EApp (EVar "lineStartIndex") (EVar "lineStarts")) (EVar "endOff"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EBinOp "+" (EVar "si") (ELit (LInt 1)))) (EBinOp "-" (EVar "startOff") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "si")) (EVar "lineStarts")))) (EBinOp "+" (EVar "ei") (ELit (LInt 1)))) (EBinOp "-" (EVar "endOff") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "ei")) (EVar "lineStarts")))))))
-(DTypeSig true "tokenLineIndexes" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyTuple (TyApp (TyCon "Array") (TyCon "Int")) (TyApp (TyCon "Array") (TyCon "Int"))))))
-(DFunDef false "tokenLineIndexes" ((PVar "offs") (PVar "lineStarts")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "offs"))) (DoLet false false (PVar "startLines") (EApp (EApp (EVar "arrayMake") (EVar "n")) (ELit (LInt 0)))) (DoLet false false (PVar "endLines") (EApp (EApp (EVar "arrayMake") (EVar "n")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EApp (EVar "fillTokenLines") (EVar "offs")) (EVar "lineStarts")) (EVar "startLines")) (EVar "endLines"))) (DoExpr (ETuple (EVar "startLines") (EVar "endLines")))))
-(DTypeSig false "fillTokenLines" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyCon "Unit"))))))
-(DFunDef false "fillTokenLines" ((PVar "offs") (PVar "lineStarts") (PVar "startLines") (PVar "endLines")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "line")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "offs"))) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PTuple (PVar "s") (PVar "e")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "offs"))) (DoLet false false (PVar "startLine") (EApp (EApp (EApp (EVar "lineIndexFrom") (EVar "lineStarts")) (EVar "line")) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "startLine")) (EVar "startLines"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EApp (EApp (EApp (EVar "lineIndexFrom") (EVar "lineStarts")) (EVar "startLine")) (EVar "e"))) (EVar "endLines"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "startLine")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (ELit (LInt 0)))))
-(DTypeSig false "lineIndexFrom" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "lineIndexFrom" ((PVar "lineStarts") (PVar "line") (PVar "off")) (ELetGroup ((lgb "go" (clause ((PVar "l")) (EIf (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "l") (ELit (LInt 1))) (EApp (EVar "arrayLength") (EVar "lineStarts"))) (EBinOp "<=" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "l") (ELit (LInt 1)))) (EVar "lineStarts")) (EVar "off"))) (EApp (EVar "go") (EBinOp "+" (EVar "l") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "l") (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EIf (EBinOp "<" (EVar "off") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "line")) (EVar "lineStarts"))) (EApp (EApp (EVar "lineStartIndex") (EVar "lineStarts")) (EVar "off")) (EApp (EVar "go") (EVar "line")))))
-(DTypeSig true "locOfSpanLines" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyTuple (TyApp (TyCon "Array") (TyCon "Int")) (TyApp (TyCon "Array") (TyCon "Int"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Loc")))))))
-(DFunDef false "locOfSpanLines" ((PVar "offs") (PVar "lineStarts") (PTuple (PVar "startLines") (PVar "endLines")) (PVar "startIdx") (PVar "endIdx")) (EBlock (DoLet false false (PVar "lastIdx") (EIf (EBinOp ">" (EVar "endIdx") (EVar "startIdx")) (EBinOp "-" (EVar "endIdx") (ELit (LInt 1))) (EVar "startIdx"))) (DoLet false false (PVar "si") (EApp (EApp (EVar "tokLineAt") (EVar "startLines")) (EVar "startIdx"))) (DoLet false false (PVar "ei") (EApp (EApp (EVar "tokLineAt") (EVar "endLines")) (EVar "lastIdx"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EBinOp "+" (EVar "si") (ELit (LInt 1)))) (EBinOp "-" (EApp (EApp (EVar "tokOffsetAtArr") (EVar "offs")) (EVar "startIdx")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "si")) (EVar "lineStarts")))) (EBinOp "+" (EVar "ei") (ELit (LInt 1)))) (EBinOp "-" (EApp (EApp (EVar "tokEndOffsetAtArr") (EVar "offs")) (EVar "lastIdx")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "ei")) (EVar "lineStarts")))))))
-(DTypeSig false "tokLineAt" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "tokLineAt" ((PVar "lines") (PVar "i")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "lines")))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "lines")) (ELit (LInt 0))))
 (DTypeSig false "tokOffsetAtArr" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "tokOffsetAtArr" ((PVar "offs") (PVar "i")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "offs")))) (EApp (EVar "fst") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "offs"))) (ELit (LInt 0))))
 (DTypeSig false "tokEndOffsetAtArr" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "Int") (TyCon "Int"))))
@@ -731,8 +662,7 @@ positionsFromSpans lineStarts toks offs spans =
 (DTypeSig false "nextSigIsPipe" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "nextSigIsPipe" ((PVar "toks") (PVar "e") (PVar "j0")) (ELetGroup ((lgb "go" (clause ((PVar "j")) (EIf (EBinOp ">=" (EVar "j") (EVar "e")) (EVar "False") (EIf (EApp (EVar "isLayoutTok") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "toks"))) (EApp (EVar "go") (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EApp (EVar "isPipeTok") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "toks"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "j0"))))
 (DTypeSig false "isDataDecl" (TyFun (TyCon "Decl") (TyCon "Bool")))
-(DFunDef false "isDataDecl" ((PRec "DData" ((rf "dataOrigin" PWild)) false)) (EVar "True"))
-(DFunDef false "isDataDecl" (PWild) (EVar "False"))
+(DFunDef false "isDataDecl" ((PVar "d")) (EMatch (EApp (EVar "innerDeclOf") (EVar "d")) (arm (PRec "DData" ((rf "dataOrigin" PWild)) false) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "allVariantLines" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "allVariantLines" ((PVar "toks") (PVar "lines") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "d") (PVar "s") (PVar "e")) (PVar "rest"))) (EIf (EApp (EVar "isDataDecl") (EVar "d")) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "variantStartsIn") (EVar "toks")) (EVar "lines")) (EVar "s")) (EVar "e")) (EApp (EVar "go") (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "isContinuationOpStr" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -819,16 +749,6 @@ positionsFromSpans lineStarts toks offs spans =
 (DFunDef false "lineAt" ((PVar "lines") (PVar "i")) (EIf (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "lines"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "lines")) (EIf (EVar "otherwise") (ELit (LInt 0)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "locOfSpanWith" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Loc"))))))
 (DFunDef false "locOfSpanWith" ((PVar "offs") (PVar "lineStarts") (PVar "startIdx") (PVar "endIdx")) (EBlock (DoLet false false (PVar "lastIdx") (EIf (EBinOp ">" (EVar "endIdx") (EVar "startIdx")) (EBinOp "-" (EVar "endIdx") (ELit (LInt 1))) (EVar "startIdx"))) (DoLet false false (PVar "startOff") (EApp (EApp (EVar "tokOffsetAtArr") (EVar "offs")) (EVar "startIdx"))) (DoLet false false (PVar "endOff") (EApp (EApp (EVar "tokEndOffsetAtArr") (EVar "offs")) (EVar "lastIdx"))) (DoLet false false (PVar "si") (EApp (EApp (EVar "lineStartIndex") (EVar "lineStarts")) (EVar "startOff"))) (DoLet false false (PVar "ei") (EApp (EApp (EVar "lineStartIndex") (EVar "lineStarts")) (EVar "endOff"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EBinOp "+" (EVar "si") (ELit (LInt 1)))) (EBinOp "-" (EVar "startOff") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "si")) (EVar "lineStarts")))) (EBinOp "+" (EVar "ei") (ELit (LInt 1)))) (EBinOp "-" (EVar "endOff") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "ei")) (EVar "lineStarts")))))))
-(DTypeSig true "tokenLineIndexes" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyTuple (TyApp (TyCon "Array") (TyCon "Int")) (TyApp (TyCon "Array") (TyCon "Int"))))))
-(DFunDef false "tokenLineIndexes" ((PVar "offs") (PVar "lineStarts")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "offs"))) (DoLet false false (PVar "startLines") (EApp (EApp (EVar "arrayMake") (EVar "n")) (ELit (LInt 0)))) (DoLet false false (PVar "endLines") (EApp (EApp (EVar "arrayMake") (EVar "n")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EApp (EVar "fillTokenLines") (EVar "offs")) (EVar "lineStarts")) (EVar "startLines")) (EVar "endLines"))) (DoExpr (ETuple (EVar "startLines") (EVar "endLines")))))
-(DTypeSig false "fillTokenLines" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyCon "Unit"))))))
-(DFunDef false "fillTokenLines" ((PVar "offs") (PVar "lineStarts") (PVar "startLines") (PVar "endLines")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "line")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "offs"))) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PTuple (PVar "s") (PVar "e")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "offs"))) (DoLet false false (PVar "startLine") (EApp (EApp (EApp (EVar "lineIndexFrom") (EVar "lineStarts")) (EVar "line")) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "startLine")) (EVar "startLines"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EApp (EApp (EApp (EVar "lineIndexFrom") (EVar "lineStarts")) (EVar "startLine")) (EVar "e"))) (EVar "endLines"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "startLine")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (ELit (LInt 0)))))
-(DTypeSig false "lineIndexFrom" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "lineIndexFrom" ((PVar "lineStarts") (PVar "line") (PVar "off")) (ELetGroup ((lgb "go" (clause ((PVar "l")) (EIf (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "l") (ELit (LInt 1))) (EApp (EVar "arrayLength") (EVar "lineStarts"))) (EBinOp "<=" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "l") (ELit (LInt 1)))) (EVar "lineStarts")) (EVar "off"))) (EApp (EVar "go") (EBinOp "+" (EVar "l") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "l") (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EIf (EBinOp "<" (EVar "off") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "line")) (EVar "lineStarts"))) (EApp (EApp (EVar "lineStartIndex") (EVar "lineStarts")) (EVar "off")) (EApp (EVar "go") (EVar "line")))))
-(DTypeSig true "locOfSpanLines" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyTuple (TyApp (TyCon "Array") (TyCon "Int")) (TyApp (TyCon "Array") (TyCon "Int"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Loc")))))))
-(DFunDef false "locOfSpanLines" ((PVar "offs") (PVar "lineStarts") (PTuple (PVar "startLines") (PVar "endLines")) (PVar "startIdx") (PVar "endIdx")) (EBlock (DoLet false false (PVar "lastIdx") (EIf (EBinOp ">" (EVar "endIdx") (EVar "startIdx")) (EBinOp "-" (EVar "endIdx") (ELit (LInt 1))) (EVar "startIdx"))) (DoLet false false (PVar "si") (EApp (EApp (EVar "tokLineAt") (EVar "startLines")) (EVar "startIdx"))) (DoLet false false (PVar "ei") (EApp (EApp (EVar "tokLineAt") (EVar "endLines")) (EVar "lastIdx"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EBinOp "+" (EVar "si") (ELit (LInt 1)))) (EBinOp "-" (EApp (EApp (EVar "tokOffsetAtArr") (EVar "offs")) (EVar "startIdx")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "si")) (EVar "lineStarts")))) (EBinOp "+" (EVar "ei") (ELit (LInt 1)))) (EBinOp "-" (EApp (EApp (EVar "tokEndOffsetAtArr") (EVar "offs")) (EVar "lastIdx")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "ei")) (EVar "lineStarts")))))))
-(DTypeSig false "tokLineAt" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "tokLineAt" ((PVar "lines") (PVar "i")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "lines")))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "lines")) (ELit (LInt 0))))
 (DTypeSig false "tokOffsetAtArr" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "tokOffsetAtArr" ((PVar "offs") (PVar "i")) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "offs")))) (EApp (EVar "fst") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "offs"))) (ELit (LInt 0))))
 (DTypeSig false "tokEndOffsetAtArr" (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "Int") (TyCon "Int"))))
@@ -921,8 +841,7 @@ positionsFromSpans lineStarts toks offs spans =
 (DTypeSig false "nextSigIsPipe" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "nextSigIsPipe" ((PVar "toks") (PVar "e") (PVar "j0")) (ELetGroup ((lgb "go" (clause ((PVar "j")) (EIf (EBinOp ">=" (EVar "j") (EVar "e")) (EVar "False") (EIf (EApp (EVar "isLayoutTok") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "toks"))) (EApp (EVar "go") (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EApp (EVar "isPipeTok") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "toks"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "j0"))))
 (DTypeSig false "isDataDecl" (TyFun (TyCon "Decl") (TyCon "Bool")))
-(DFunDef false "isDataDecl" ((PRec "DData" ((rf "dataOrigin" PWild)) false)) (EVar "True"))
-(DFunDef false "isDataDecl" (PWild) (EVar "False"))
+(DFunDef false "isDataDecl" ((PVar "d")) (EMatch (EApp (EVar "innerDeclOf") (EVar "d")) (arm (PRec "DData" ((rf "dataOrigin" PWild)) false) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "allVariantLines" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "allVariantLines" ((PVar "toks") (PVar "lines") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "d") (PVar "s") (PVar "e")) (PVar "rest"))) (EIf (EApp (EVar "isDataDecl") (EVar "d")) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "variantStartsIn") (EVar "toks")) (EVar "lines")) (EVar "s")) (EVar "e")) (EApp (EVar "go") (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "isContinuationOpStr" (TyFun (TyCon "String") (TyCon "Bool")))

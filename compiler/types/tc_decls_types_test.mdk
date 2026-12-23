@@ -1308,3 +1308,39 @@ test "a requires type keeps the qualifier it writes, by literal or by a name the
           "f : List (a, String @\"a.com/*\")\n"),
     ),
   ]
+
+-- The `(line, column, end line, end column)` of every phantom-export error a
+-- whole check of [src] reports.
+phantomExportSpans : String -> List (Int, Int, Int, Int)
+phantomExportSpans src =
+  flatMap
+    (e => match (tcCode e, tcLoc e)
+      (TAuthorityPhantomExport, Some (Loc _ l c el ec)) => [(l, c, el, ec)]
+      _ => [])
+    (checkedDiags src)
+
+test "a constructor that carries no authority is reported at its own name" = expectEach
+  [
+    (
+      "a nullary constructor, and one with a field",
+      expectEqual
+        [(3, 45, 3, 48), (3, 69, 3, 72)]
+        (phantomExportSpans
+          """
+          effect Store
+          public export data T (p : Authority Store) = Nul | Car (String @p) | Fld Int
+          """),
+    ),
+    (
+      "constructors on their own lines",
+      expectEqual
+        [(5, 4, 5, 7)]
+        (phantomExportSpans
+          """
+          effect Store
+          public export data T (p : Authority Store) =
+            | Car (String @p)
+            | Nul
+          """),
+    ),
+  ]

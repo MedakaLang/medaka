@@ -705,10 +705,8 @@ ownClashAt name loc = NameCollision {
 -- the explicit rung by a member list or a dotted name and at the wildcard rung
 -- by a wildcard, so the explicit import answers (L3).  A constructor is bound at
 -- one rung by every unaliased form, so two declarations an explicit and a
--- wildcard import bring are ambiguous: the engines pick a constructor by its
--- spelling, so an explicit one cannot answer until they read a constructor's
--- identity (MedakaLang/medaka#1319).  A module alias binds dotted spellings
--- only.
+-- wildcard import bring are ambiguous (docs/spec/SHADOW-SEMANTICS.md, NS3).  A
+-- module alias binds dotted spellings only.
 importRung : Ns -> UsePath -> NameRung
 importRung _ (UseAlias _ _) = RungQualified
 importRung NsCtor _ = RungImport
@@ -760,8 +758,7 @@ data SpaceImport = SpaceImport {
 }
 
 -- Each namespace's table: the module's own declarations over what its imports
--- bind.  `core` binds none of these names, the prelude being no rung here, and
--- neither does an attributed import, which resolve's import fold does not read.
+-- bind.  `core` binds none of these names, the prelude being no rung here.
 spaceTables : String ->
   List Decl ->
   List ImportedSurface ->
@@ -932,8 +929,7 @@ spaceClashes prog surfaces = match flatMap namedSpellings surfaces
 -- `T(..)` member brings are named as constructors, at that member; a plain
 -- member and a dotted name name a type, an interface or a label (SYNTAX.md,
 -- MedakaLang/medaka#3314).  A wildcard, a module alias and a bare module import
--- name none, and neither does an attributed import, which resolve's import fold
--- does not read.
+-- name none.
 namedSpellings : ImportedSurface -> List (String, Loc, List Ns, ModuleExports)
 namedSpellings (ImportedSurface (DUse _ path useLoc) exp) =
   if useModId path == "core" then

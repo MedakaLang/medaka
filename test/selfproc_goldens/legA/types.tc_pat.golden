@@ -8,7 +8,7 @@ inferOrAlts : TcEnv -> (Mono, List (String, Scheme)) -> Int -> List Pat -> List 
 inferOrPat : TcEnv -> List Pat -> (Mono, List (String, Scheme))
 inferPat : TcEnv -> Pat -> (Mono, List (String, Scheme))
 inferPatAs : TcEnv -> String -> Loc -> BinderId -> Pat -> (Mono, List (String, Scheme))
-inferPatCon : TcEnv -> String -> List Pat -> (Mono, List (String, Scheme))
+inferPatCon : TcEnv -> String -> TyConOrigin -> List Pat -> (Mono, List (String, Scheme))
 inferPatConWith : TcEnv -> String -> Scheme -> List Pat -> (Mono, List (String, Scheme))
 inferPatCons : TcEnv -> Pat -> Pat -> (Mono, List (String, Scheme))
 inferPatList : TcEnv -> List Pat -> (Mono, List (String, Scheme))
@@ -36,7 +36,7 @@ recPatFieldOpens : TcEnv -> RecPatField -> Bool
 recordBinderType : GraphCtx -> BinderId -> String -> Mono -> Option Int -> Bool -> Unit
 recordHasExistentials : GraphCtx -> Option RecordInfo -> Bool
 recordLetBindType : GraphCtx -> (LetBind, (String, BindingSummary)) -> Unit
-recordLocalBind : ModuleCtx -> String -> Option Loc -> BinderId -> Mono -> Unit
+recordLocalBind : ModuleCtx -> String -> Option Loc -> BinderId -> Mono -> List VecObl -> Unit
 refuseBoxedLitPat : ModuleCtx -> String -> String -> Option Loc -> Unit
 refuseOpenedExistentials : ModuleCtx -> Unit -> Unit
 settleDeferredPatLits : ModuleCtx -> Unit -> Unit

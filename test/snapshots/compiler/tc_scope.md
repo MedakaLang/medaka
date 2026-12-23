@@ -1,5 +1,5 @@
 # META
-source_lines=2040
+source_lines=1709
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_scope: name visibility across imports, read off the envelopes: the method-scope ladder (the
@@ -46,37 +46,13 @@ import types.tc_types.{
   AliasKeyBinding(..),
 }
 import types.tc_env.{
-  addCtor,
-  addIfaceRows,
-  ctorExportsIndex,
-  declEnvVisibleAt,
-  declTopFnNames,
-  extendMethodRow,
-  graphAmbigValues,
-  ieImplExistsForHeadOf,
-  ifaceMethodNames,
-  ifaceMethodRows,
-  importedBindings,
-  lookupBinding,
-  lookupCtor,
-  lookupIdxById,
-  lookupMethodRowById,
-  lookupRecordByName,
-  importerMethodRows,
-  importerIfaceIndex,
-  methodPreludeRow,
-  methodRowById,
-  methodRowCanCarry,
-  methodRowCand,
-  methodRowIface,
-  namesToSet,
-  originMethodName,
-  qualKey,
-  recordCandInfo,
-  reexportedMethodNames,
-  siblingCarriedMethodNames,
-  variantNamed,
-  selectIfaceRows,
+  addIfaceRows, declEnvVisibleAt, declTopFnNames, extendMethodRow,
+  graphAmbigValues, ieImplExistsForHeadOf, ifaceMethodNames, ifaceMethodRows,
+  importedBindings, lookupBinding, lookupCtor, lookupIdxById,
+  lookupMethodRowById, importerMethodRows, importerIfaceIndex, methodPreludeRow,
+  methodRowById, methodRowCanCarry, methodRowCand, methodRowIface, namesToSet,
+  originMethodName, qualKey, reexportedMethodNames, siblingCarriedMethodNames,
+  variantNamed, selectIfaceRows, lookupHeadRecord
 }
 import types.tc_diag.{pushTypeErrorHelpFixAt, pushTypeErrorOnceAt}
 import types.tc_diag_text.{
@@ -122,9 +98,7 @@ import support.util.{
   sortUniqS,
 }
 import string.{endsWith}
-import types.registry.{
-  HeadKey(..), Registry, spCollided, SpellingPop, spInsert, spRows
-}
+import types.registry.{HeadKey(..), Registry, SpellingPop, spInsert}
 import support.ordmap.{
   omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omKeys, omLookup,
   OrdMap
@@ -1309,11 +1283,9 @@ depExportsMethodIdent gctx me dep n ident =
 -- reason this runs in `appendDataUniverse`: [env] is the universe env immediately after
 -- `registerAllDataScoped … pubDecls`, so a row holds the very scheme object the floor
 -- holds, and no extra `registerVariants` call is made (which would mint fresh tyvars,
--- re-run `recordParamKinds`, and re-write `recordByNameRef`).
+-- re-run `recordParamKinds`, and re-write `recordPopRef`).
 --
--- Within ONE module a constructor name is unique (a duplicate is rejected upstream), so
--- `lookupCtor env cn` after that registration is unambiguously THIS module's `cn`.  A
--- constructor with no scheme in [env] (an abstract decl whose ctors were never
+-- A constructor with no scheme in [env] (an abstract decl whose ctors were never
 -- registered) is not inserted, so neither its floor nor its rows change.  An unstamped
 -- declaration mints no identity and reaches the floor alone (`spInsert`).
 export
@@ -1351,208 +1323,13 @@ insertCtorRow : TcEnv ->
   String ->
   SpellingPop Scheme ->
   SpellingPop Scheme
-insertCtorRow env tyName o cn pop = match lookupCtor env cn
+insertCtorRow env tyName o cn pop = match lookupCtor env o cn
   None => pop
   Some s => spInsert (mkIdent NsCtor o cn) cn tyName s pop
 
--- ── THIS module's scoped view of the bare-name constructor env ─────────────
--- Overlay [env] (the fully-registered data env: universe < import overlay < prog0) with
--- the declaration each COLLIDED constructor name resolves to in this module'S SCOPE.
--- Iterates the collided list — not the table — so a program with no constructor-name
--- collision pays ONE `[]` match per module and returns [env] itself, unchanged and
--- unallocated.
---
--- An overlay, never a rebuild: anything this cannot resolve keeps [env]'s answer,
--- which is today's behaviour.  It can
--- only ever REPLACE an entry, never add or remove one — a collided name has ≥2 candidates
--- in the universe, so it is registered in [env] by construction.
-export
-applyCtorScopeOverrides : List Decl -> TcEnv -> TcEnv
-applyCtorScopeOverrides prog env =
-  let pop = env.teDyn.dcModule.mcGraph.crossRun.universeCtorPop.value
-  overrideScopedCtors prog (spRows pop) (spCollided pop) env
-
-overrideScopedCtors : List Decl ->
-  OrdMap (List (Ident, String, Scheme)) ->
-  List String ->
-  TcEnv ->
-  TcEnv
-overrideScopedCtors prog cands xs0 env0 = go xs0 env0
-  where
-    go [] env = env
-    go (n :: rest) env =
-      let env2 = match omLookup n cands
-        None => env
-        Some cs => match scopedCtorEntry env.teDyn.dcModule.mcGraph prog n cs
-          None => env
-          Some s => addCtor env n s
-      go rest env2
-
--- Which declaration of constructor [n] does THIS module mean?  Same nearest-scope-wins
--- ladder as `methodScopeAt` and `name_scope.namespaceBinding`, with one rung fewer (see
--- the no-prelude-rung note above).  `None` at any rung means "this module's scope does
--- not decide it" and the caller keeps the floor — never a guess.
---
--- THE OWN-declaration rung is A DECLINE, NOT A LOOKUP, and the asymmetry with
--- `methodScopeAt` is deliberate: the companion is grown in `appendDataUniverse`,
--- which runs at the END of this module's own arm, so this module's declarations are not
--- in [cs] yet.  They do not need to be — `registerAllData base prog0` registered them
--- LAST at the call site, so the floor already holds the own-declaration answer and
--- overriding it could only make it worse.
-scopedCtorEntry : GraphCtx ->
-  List Decl ->
-  String ->
-  List (Ident, String, Scheme) ->
-  Option Scheme
-scopedCtorEntry gctx prog n cs =
-  if declaresCtorNamed prog n then None else importedCtorEntry gctx prog n cs
-
--- Exactly one of this name's declarations is reachable through an import of THIS module:
--- that is what the occurrence names.  Two would be an ambiguous occurrence, which resolve
--- already rejects (`R-AMBIGUOUS-CTOR`), so declining there costs nothing an ACCEPTED
--- program can observe — and, per the ambiguity note above, it is what keeps this from
--- re-deciding a question resolve owns.
-importedCtorEntry : GraphCtx ->
-  List Decl ->
-  String ->
-  List (Ident, String, Scheme) ->
-  Option Scheme
-importedCtorEntry gctx prog n cs =
-  match filterList (c => ctorCandImported gctx prog n c) cs
-    [only] => Some (ctorCandScheme only)
-    _ => None
-
-ctorCandScheme : (Ident, String, Scheme) -> Scheme
-ctorCandScheme (_, _, s) = s
-
--- Does THIS module declare a constructor spelled [n]?  Monomorphic and short-circuiting
--- on purpose (`compiler/AGENTS.md`); runs only for a COLLIDED name.
---
--- THE `DAttrib` arm recurses into itself (`declaresCtorNamed [d] n`), it does NOT
--- unwrap one layer with `declCtorNamed n d`.  `DAttrib` CAN wrap another `DAttrib`
--- (`parseAttrib` calls `parseDecl` recursively — `frontend/parser.mdk`'s own comment
--- names the case), and `declCtorNamed`'s `_ => False` arm swallows a nested one
--- silently.  Both siblings on this path already recurse (`insertCtorPop`,
--- `anyUsePathBindsCtor`); this one did not, and the divergence was caught in review
--- rather than by any gate.
---
--- It is latent today, which is why it is written down instead of shrugged off: an
--- attribute on a `data` declaration currently destroys that declaration's constructors
--- (a separate, pre-existing S1), so no doubly-attributed data decl reaches here with
--- constructors to find.  When THAT is fixed this goes live, and its failure mode is
--- precisely the counterfactual `ctor_scope_ident_local_ctor_bystander/bystand.mdk`
--- measures: the own-declaration rung fails to decline, the single import witness wins,
--- and the module's own constructor is clobbered by an imported same-named one.
-declaresCtorNamed : List Decl -> String -> Bool
-declaresCtorNamed [] _ = False
-declaresCtorNamed ((DAttrib _ d) :: rest) n =
-  declaresCtorNamed [d] n || declaresCtorNamed rest n
-declaresCtorNamed (d :: rest) n = declCtorNamed n d || declaresCtorNamed rest n
-
-ctorCandImported : GraphCtx ->
-  List Decl ->
-  String ->
-  (Ident, String, Scheme) ->
-  Bool
-ctorCandImported gctx prog n (ident, owner, _) =
-  anyUsePathBindsCtor gctx prog n owner ident
-
-anyUsePathBindsCtor : GraphCtx -> List Decl -> String -> String -> Ident -> Bool
-anyUsePathBindsCtor gctx xs0 n owner ident = go xs0
-  where
-    go [] = False
-    go ((DAttrib _ d) :: rest) = go [d] || go rest
-    go ((DUse _ path _) :: rest) =
-      usePathWitnessesCtor gctx path n owner ident || go rest
-    go (_ :: rest) = go rest
-
--- An import witnesses a candidate when TWO things hold — the identical conjunction
--- `usePathWitnesses` states for methods:
---   * the path lets the CONSTRUCTOR through — `usePathBindsCtor`;
---   * the dependency's row CARRIES *that declaration* of it — asked of
---     `deCtorExports`, so a re-export chain resolves transitively and BY IDENTITY.
---     That second conjunct is what drains #1283: the re-exporter's row carries the
---     DECLARING module's `Ident`, so naming the re-exporter and naming the definer are
---     the same question with the same answer.
-usePathWitnessesCtor : GraphCtx -> UsePath -> String -> String -> Ident -> Bool
-usePathWitnessesCtor gctx path n owner ident =
-  let dep = useModId path
-  dep /= "core"
-    && usePathBindsCtor path n owner
-    && depExportsCtorIdent gctx dep n ident
-
--- `usePathBindsName` — A-2.5's member filter — is not reusable here, and reusing it
--- is how this unit would have reproduced the #1272 / #1275 class one namespace over.
--- It tests whether a member SPELLS the name; `import m.{T(..)}` binds constructor `C`
--- without spelling it anywhere.  So the ctor filter is given the candidate's OWNING TYPE
--- NAME alongside the ctor name, and `memberBindsCtorName` is the ONE predicate that
--- answers "does this member bind this constructor" — shared with the re-export expansion
--- (`rowBoundByMember`) so the two cannot drift into two rules.
---
--- `UseWild` (`import m.*`) binds every constructor `m` exports, and that is safe for the
--- same reason it is safe for methods: the export test still admits only the declarations
--- `m` really provides.  `UseAlias` (`import m as A`) binds every constructor `m` exports
--- too, spelled `A.C`; resolve strips the prefix before typecheck, so the occurrence that
--- reaches the bare-keyed table is indistinguishable from a wildcard import's and
--- witnesses on the same terms.  `UseName` (bare `import m`) binds NO names — it exists
--- to bring impls into scope for dispatch (`AGENTS.md`) — so it alone witnesses nothing.
---
--- Nothing here reads the ALIAS: the caller's second conjunct
--- (`depExportsCtorIdent`) already restricts the witness to a declaration the aliased
--- module really carries, and an alias-qualified spelling whose base the module does not
--- export is never stripped in the first place (`unqualCtor`'s guard,
--- `frontend/resolve.mdk`).
-usePathBindsCtor : UsePath -> String -> String -> Bool
-usePathBindsCtor (UseGroup _ ms) n owner = anyMemberBindsCtor n owner ms
-usePathBindsCtor (UseWild _) _ _ = True
-usePathBindsCtor (UseAlias _ _) _ _ = True
-usePathBindsCtor _ _ _ = False
-
-anyMemberBindsCtor : String -> String -> List UseMember -> Bool
-anyMemberBindsCtor n owner xs0 = go xs0
-  where
-    go [] = False
-    go (m :: rest) = memberBindsCtorName n owner m || go rest
-
--- A member binds a constructor only with `(..)`: naming its type, or the constructor
--- itself (`C(..)`).  A plain member binds none, not even one spelled as the member: it names a type,
--- an interface or a label, and resolve refuses a member naming a constructor alone
--- (docs/spec/SYNTAX.md, "Modules — import / export"), as
--- `frontend/visibility.expandMemberNames` states.  The member's ORIGIN spelling is
--- what is compared — `UseMember`'s first field, the name in the EXPORTING module
--- (`useMemberOrigin`) — because the candidate table is keyed by the constructor's
--- DECLARED name and no constructor is ever registered under an alias.  A WHOLE-MODULE
--- alias is a different statement, decided by `usePathBindsCtor` above and not by this
--- predicate.
-export
-memberBindsCtorName : String -> String -> UseMember -> Bool
-memberBindsCtorName n owner (UseMember mn ctors _ _) =
-  ctors && (mn == owner || mn == n)
-
--- Does [dep]'s row carry a constructor spelled [n] whose DECLARATION is [ident]?
---
--- A per-`dep` miss is the honest answer to "this dependency's row does not carry that
--- declaration"; a WHOLESALE miss — the index absent — is a programming error, and the
--- property that forbids it is the same two-part conjunction stated on
--- `meExports` (overwritten at every Module-mode driver entry AND no reset point
--- in between); `deCtorExports` rides the same `DeclEnvs` write.
-depExportsCtorIdent : GraphCtx -> String -> String -> Ident -> Bool
-depExportsCtorIdent gctx dep n ident =
-  match omLookup dep (ctorExportsIndex gctx ())
-    None => False
-    Some es => exportsCtorIdentFor n ident es
-
-exportsCtorIdentFor : String -> Ident -> List (String, String, Ident) -> Bool
-exportsCtorIdentFor n ident xs0 = go xs0
-  where
-    go [] = False
-    go ((cn, _, ci) :: rest)
-      | cn == n && ci == ident = True
-      | otherwise = go rest
-
 -- Grow the record population by THIS module's PUBLIC record declarations.
 --
--- The `RecordInfo` is read back out of `recordByNameRef` rather than re-derived, for the
+-- The `RecordInfo` is read back out of `recordPopRef` rather than re-derived, for the
 -- same reason `insertCtorPop` reads its `Scheme` out of `env2`: this runs immediately
 -- after `registerAllDataScoped … pubDecls` in `appendDataUniverse`, so
 -- `lookupRecordByName key` is THIS module's just-registered entry.  Re-deriving would
@@ -1597,117 +1374,9 @@ insertRecordRow : ModuleCtx ->
   String ->
   SpellingPop RecordInfo ->
   SpellingPop RecordInfo
-insertRecordRow mctx tyName o cn pop = match lookupRecordByName mctx cn
+insertRecordRow mctx tyName o cn pop = match lookupHeadRecord mctx cn o
   None => pop
   Some ri => spInsert (mkIdent NsCtor o cn) cn tyName ri pop
-
--- ── THIS module's scoped view of `recordByNameRef` ─────────────────────────
--- Runs at the data-env binding, immediately after `registerAllData … prog0` has written
--- the floor (universe < import overlay < prog0) into the per-run ref, and iterates the
--- collided-KEY list — a program in which no two modules declare the same record /
--- named-field-variant name pays one `[]` match per module and mutates nothing.
---
--- "NORMALLY EMPTY" IS A claim about record keys, not about field names, and the
--- distinction is load-bearing rather than pedantic.  Keying the same machinery on
--- collided FIELD names (`fieldOwnersRef`) fails: that list is routinely non-empty (any two
--- records anywhere in the graph sharing `name`/`id`/`size` put a name on it), and the
--- per-module walk became 5.6x net allocation at 240 modules.  A collided record KEY means two modules declare a
--- record spelled the same, which is the collision this unit exists for and is genuinely
--- rare — but it is an empirical claim, so the module generator in
--- `test/diff_compiler_perf_scaling.sh` declares records per module; without that no
--- multi-module generator in the gate exercises this code path.  Derive the generator set rather than trusting this
--- sentence: `grep -n '^gen_[a-z_]*() {' test/diff_compiler_perf_scaling.sh`.
---
--- OVERLAY, never a rebuild: anything a module's scope does not decide keeps the floor's
--- answer.
---
--- The scoped view must not reach the universe, and it does not — but only because of
--- where `appendDataUniverse` reloads.  The overlay mutates the PER-RUN ref, and
--- `appendDataUniverse` (the end of this module's arm) opens with `loadDataUniverse`,
--- which overwrites that ref from the cross-run universe — and, for the alias table,
--- from stage K at this module's ordinal — BEFORE this module's public decls
--- are registered into it.  So one module's scope decision is invisible to the next.
--- Moving the reload, or growing the universe from the per-run refs as they stand at the
--- end of the arm, would make module A's import scope decide module B's records.
---
--- This breaks the `#415` lockstep.  `registerRecordInfoKeyed` is the sole registration
--- writer of `recordByNameRef` and `fieldOwnersRef`, and this overlay writes
--- `recordByNameRef` ALONE.  Re-pointing key `K` does not change WHICH keys own a field
--- name (the key is the same string), but it does change which FIELDS `K` declares: with
--- two same-named records having DISJOINT field sets, `fieldOwnersRef` can name `K` as the
--- owner of a field the newly-selected `K` does not have.  That has a consequence (#1377):
--- a module that names one `Cfg` and holds a value of the OTHER `Cfg` was refused, `Field
--- 'beta' does not belong to record 'Cfg'`, where `5` is correct.  `resolveFieldRecord`'s
--- arm (a) no longer reads this overlay's answer for a receiver whose type carries an
--- identity, which removes that question but not the write asymmetry; do not state the
--- asymmetry as harmless.
---
--- ── the rule this overlay now states, and its boundary ──────────────────────
--- **The declaration this module NAMES wins for every occurrence of that name written in this
--- MODULE'S SOURCE** — a record literal, a record pattern, a variant update, an annotation.
---
--- A projection of a value whose type this module never named is decided by the
--- RECEIVER's identity (`lookupRecordForReceiver`), not here.
---
--- What is left is the SPELLING question, and for that a per-module scope decision is the
--- right instrument rather than a stopgap — `docs/spec/DICT-SEMANTICS.md` §8 I4 qualification
--- 2 says record construction and record patterns *are* ambiguous exactly when the name is.
--- The overlay is still **scaffolding** for a different reason: it is a further implementation
--- of a fact `resolve.mdk` derives, and #1288 owns the consolidation.  Unit 4 owns retiring it.
-export
-applyRecordScopeOverrides : ModuleCtx -> List Decl -> Unit
-applyRecordScopeOverrides mctx prog =
-  let pop = mctx.mcGraph.crossRun.universeRecordPop.value
-  overrideScopedRecords mctx prog (spRows pop) (spCollided pop)
-
-overrideScopedRecords : ModuleCtx ->
-  List Decl ->
-  OrdMap (List (Ident, String, RecordInfo)) ->
-  List String ->
-  Unit
-overrideScopedRecords mctx prog cands xs0 = go xs0
-  where
-    go [] = ()
-    go (n :: rest) =
-      match omLookup n cands
-        None => ()
-        Some cs => match scopedRecordEntry mctx.mcGraph prog n cs
-          None => ()
-          Some ri =>
-            mctx.mcCells.recordByNameRef :=
-              omInsert n ri mctx.mcCells.recordByNameRef.value
-      go rest
-
--- Which declaration of registry key [n] does THIS module mean?  The same ladder as
--- `scopedCtorEntry`, using the SAME two predicates — see the mirror-discipline note above
--- for why they are shared rather than copied.  The own-declaration rung is a DECLINE for
--- the same reason it is there: `registerAllData base prog0` registered this module's own
--- records LAST, so the floor already holds the own-declaration answer.
-scopedRecordEntry : GraphCtx ->
-  List Decl ->
-  String ->
-  List (Ident, String, RecordInfo) ->
-  Option RecordInfo
-scopedRecordEntry gctx prog n cs =
-  if declaresCtorNamed prog n then None else importedRecordEntry gctx prog n cs
-
-importedRecordEntry : GraphCtx ->
-  List Decl ->
-  String ->
-  List (Ident, String, RecordInfo) ->
-  Option RecordInfo
-importedRecordEntry gctx prog n cs =
-  match filterList (c => recordCandImported gctx prog n c) cs
-    [only] => Some (recordCandInfo only)
-    _ => None
-
-recordCandImported : GraphCtx ->
-  List Decl ->
-  String ->
-  (Ident, String, RecordInfo) ->
-  Bool
-recordCandImported gctx prog n (ident, owner, _) =
-  anyUsePathBindsCtor gctx prog n owner ident
 
 export
 importedMemberBindingNames : List Decl -> List String
@@ -1986,8 +1655,8 @@ importedIfaceRows idx ((DUse _ path _) :: rest) =
     ++ importedIfaceRows idx rest
 importedIfaceRows idx (_ :: rest) = importedIfaceRows idx rest
 
--- True for either spelling of the prelude's module id.  The export indexes
--- (`meExports`, `deCtorExports`) key the prelude under "core", but the `mid` the core
+-- True for either spelling of the prelude's module id.  The export index
+-- `meExports` keys the prelude under "core", but the `mid` the core
 -- pass receives is "" on both output selections, so a test of one spelling alone never
 -- fires on either.
 export
@@ -2046,14 +1715,14 @@ nameableIfaceRowsIn idx prog =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "MethodScope" true) (mem "Predicate" true) (mem "UObligation" true) (mem "Windowed" true) (mem "DeclEnvs" false) (mem "GraphCtx" false) (mem "ImplEnv" false) (mem "Kind" false) (mem "MethodEntry" false) (mem "MethodEnv" false) (mem "MethodRow" false) (mem "MethodSchemeRow" false) (mem "ModuleCtx" false) (mem "ModuleSeed" true) (mem "ExportBinding" true) (mem "RecordInfo" false) (mem "TcEnv" false) (mem "AliasKeyBinding" true))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "addCtor" false) (mem "addIfaceRows" false) (mem "ctorExportsIndex" false) (mem "declEnvVisibleAt" false) (mem "declTopFnNames" false) (mem "extendMethodRow" false) (mem "graphAmbigValues" false) (mem "ieImplExistsForHeadOf" false) (mem "ifaceMethodNames" false) (mem "ifaceMethodRows" false) (mem "importedBindings" false) (mem "lookupBinding" false) (mem "lookupCtor" false) (mem "lookupIdxById" false) (mem "lookupMethodRowById" false) (mem "lookupRecordByName" false) (mem "importerMethodRows" false) (mem "importerIfaceIndex" false) (mem "methodPreludeRow" false) (mem "methodRowById" false) (mem "methodRowCanCarry" false) (mem "methodRowCand" false) (mem "methodRowIface" false) (mem "namesToSet" false) (mem "originMethodName" false) (mem "qualKey" false) (mem "recordCandInfo" false) (mem "reexportedMethodNames" false) (mem "siblingCarriedMethodNames" false) (mem "variantNamed" false) (mem "selectIfaceRows" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "addIfaceRows" false) (mem "declEnvVisibleAt" false) (mem "declTopFnNames" false) (mem "extendMethodRow" false) (mem "graphAmbigValues" false) (mem "ieImplExistsForHeadOf" false) (mem "ifaceMethodNames" false) (mem "ifaceMethodRows" false) (mem "importedBindings" false) (mem "lookupBinding" false) (mem "lookupCtor" false) (mem "lookupIdxById" false) (mem "lookupMethodRowById" false) (mem "importerMethodRows" false) (mem "importerIfaceIndex" false) (mem "methodPreludeRow" false) (mem "methodRowById" false) (mem "methodRowCanCarry" false) (mem "methodRowCand" false) (mem "methodRowIface" false) (mem "namesToSet" false) (mem "originMethodName" false) (mem "qualKey" false) (mem "reexportedMethodNames" false) (mem "siblingCarriedMethodNames" false) (mem "variantNamed" false) (mem "selectIfaceRows" false) (mem "lookupHeadRecord" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorHelpFixAt" false) (mem "pushTypeErrorOnceAt" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambigReexportHelp" false) (mem "ambigReexportMsg" false) (mem "ambiguousAliasUseMsg" false) (mem "backticked" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "Decl" true) (mem "Ident" true) (mem "Loc" true) (mem "Ns" true) (mem "SiblingPair" false) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "ifaceIdentity" false) (mem "identModule" false) (mem "implMethodName" false) (mem "mkIdent" false) (mem "qualifiedLocal" false) (mem "useMemberAlias" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Scheme" true) (mem "VecObl" true))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "startsWith" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "joinDot" false) (mem "joinWith" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "sortUniqS" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false))))
-(DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "Registry" false) (mem "spCollided" false) (mem "SpellingPop" false) (mem "spInsert" false) (mem "spRows" false))))
+(DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "Registry" false) (mem "SpellingPop" false) (mem "spInsert" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "disposition") ((mem "MethodDisposition" true))))
 (DUse false (UseGroup ("types" "route_key") ((mem "ifaceWordOf" false))))
@@ -2252,40 +1921,7 @@ nameableIfaceRowsIn idx prog =
 (DTypeSig false "insertCtorVariants" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyFun (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyApp (TyCon "SpellingPop") (TyCon "Scheme"))))))))
 (DFunDef false "insertCtorVariants" ((PVar "env") (PVar "tyName") (PVar "o") (PVar "xs0") (PVar "pop0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "pop")) (EVar "pop")) (clause ((PCons (PCon "Variant" (PVar "cn") PWild) (PVar "rest")) (PVar "pop")) (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EApp (EApp (EVar "insertCtorRow") (EVar "env")) (EVar "tyName")) (EVar "o")) (EVar "cn")) (EVar "pop")))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "pop0"))))
 (DTypeSig false "insertCtorRow" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyApp (TyCon "SpellingPop") (TyCon "Scheme"))))))))
-(DFunDef false "insertCtorRow" ((PVar "env") (PVar "tyName") (PVar "o") (PVar "cn") (PVar "pop")) (EMatch (EApp (EApp (EVar "lookupCtor") (EVar "env")) (EVar "cn")) (arm (PCon "None") () (EVar "pop")) (arm (PCon "Some" (PVar "s")) () (EApp (EApp (EApp (EApp (EApp (EVar "spInsert") (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EVar "o")) (EVar "cn"))) (EVar "cn")) (EVar "tyName")) (EVar "s")) (EVar "pop")))))
-(DTypeSig true "applyCtorScopeOverrides" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "TcEnv") (TyCon "TcEnv"))))
-(DFunDef false "applyCtorScopeOverrides" ((PVar "prog") (PVar "env")) (EBlock (DoLet false false (PVar "pop") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph") "crossRun") "universeCtorPop") "value")) (DoExpr (EApp (EApp (EApp (EApp (EVar "overrideScopedCtors") (EVar "prog")) (EApp (EVar "spRows") (EVar "pop"))) (EApp (EVar "spCollided") (EVar "pop"))) (EVar "env")))))
-(DTypeSig false "overrideScopedCtors" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Ident") (TyCon "String") (TyCon "Scheme")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "TcEnv") (TyCon "TcEnv"))))))
-(DFunDef false "overrideScopedCtors" ((PVar "prog") (PVar "cands") (PVar "xs0") (PVar "env0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "env")) (EVar "env")) (clause ((PCons (PVar "n") (PVar "rest")) (PVar "env")) (EBlock (DoLet false false (PVar "env2") (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "cands")) (arm (PCon "None") () (EVar "env")) (arm (PCon "Some" (PVar "cs")) () (EMatch (EApp (EApp (EApp (EApp (EVar "scopedCtorEntry") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph")) (EVar "prog")) (EVar "n")) (EVar "cs")) (arm (PCon "None") () (EVar "env")) (arm (PCon "Some" (PVar "s")) () (EApp (EApp (EApp (EVar "addCtor") (EVar "env")) (EVar "n")) (EVar "s"))))))) (DoExpr (EApp (EApp (EVar "go") (EVar "rest")) (EVar "env2"))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "env0"))))
-(DTypeSig false "scopedCtorEntry" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Ident") (TyCon "String") (TyCon "Scheme"))) (TyApp (TyCon "Option") (TyCon "Scheme")))))))
-(DFunDef false "scopedCtorEntry" ((PVar "gctx") (PVar "prog") (PVar "n") (PVar "cs")) (EIf (EApp (EApp (EVar "declaresCtorNamed") (EVar "prog")) (EVar "n")) (EVar "None") (EApp (EApp (EApp (EApp (EVar "importedCtorEntry") (EVar "gctx")) (EVar "prog")) (EVar "n")) (EVar "cs"))))
-(DTypeSig false "importedCtorEntry" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Ident") (TyCon "String") (TyCon "Scheme"))) (TyApp (TyCon "Option") (TyCon "Scheme")))))))
-(DFunDef false "importedCtorEntry" ((PVar "gctx") (PVar "prog") (PVar "n") (PVar "cs")) (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EApp (EApp (EApp (EVar "ctorCandImported") (EVar "gctx")) (EVar "prog")) (EVar "n")) (EVar "c")))) (EVar "cs")) (arm (PList (PVar "only")) () (EApp (EVar "Some") (EApp (EVar "ctorCandScheme") (EVar "only")))) (arm PWild () (EVar "None"))))
-(DTypeSig false "ctorCandScheme" (TyFun (TyTuple (TyCon "Ident") (TyCon "String") (TyCon "Scheme")) (TyCon "Scheme")))
-(DFunDef false "ctorCandScheme" ((PTuple PWild PWild (PVar "s"))) (EVar "s"))
-(DTypeSig false "declaresCtorNamed" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "declaresCtorNamed" ((PList) PWild) (EVar "False"))
-(DFunDef false "declaresCtorNamed" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "declaresCtorNamed") (EListLit (EVar "d"))) (EVar "n")) (EApp (EApp (EVar "declaresCtorNamed") (EVar "rest")) (EVar "n"))))
-(DFunDef false "declaresCtorNamed" ((PCons (PVar "d") (PVar "rest")) (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "declCtorNamed") (EVar "n")) (EVar "d")) (EApp (EApp (EVar "declaresCtorNamed") (EVar "rest")) (EVar "n"))))
-(DTypeSig false "ctorCandImported" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Ident") (TyCon "String") (TyCon "Scheme")) (TyCon "Bool"))))))
-(DFunDef false "ctorCandImported" ((PVar "gctx") (PVar "prog") (PVar "n") (PTuple (PVar "ident") (PVar "owner") PWild)) (EApp (EApp (EApp (EApp (EApp (EVar "anyUsePathBindsCtor") (EVar "gctx")) (EVar "prog")) (EVar "n")) (EVar "owner")) (EVar "ident")))
-(DTypeSig false "anyUsePathBindsCtor" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyCon "Bool")))))))
-(DFunDef false "anyUsePathBindsCtor" ((PVar "gctx") (PVar "xs0") (PVar "n") (PVar "owner") (PVar "ident")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBinOp "||" (EApp (EVar "go") (EListLit (EVar "d"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EApp (EApp (EVar "usePathWitnessesCtor") (EVar "gctx")) (EVar "path")) (EVar "n")) (EVar "owner")) (EVar "ident")) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "usePathWitnessesCtor" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyCon "Bool")))))))
-(DFunDef false "usePathWitnessesCtor" ((PVar "gctx") (PVar "path") (PVar "n") (PVar "owner") (PVar "ident")) (EBlock (DoLet false false (PVar "dep") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "dep") (ELit (LString "core"))) (EApp (EApp (EApp (EVar "usePathBindsCtor") (EVar "path")) (EVar "n")) (EVar "owner"))) (EApp (EApp (EApp (EApp (EVar "depExportsCtorIdent") (EVar "gctx")) (EVar "dep")) (EVar "n")) (EVar "ident"))))))
-(DTypeSig false "usePathBindsCtor" (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
-(DFunDef false "usePathBindsCtor" ((PCon "UseGroup" PWild (PVar "ms")) (PVar "n") (PVar "owner")) (EApp (EApp (EApp (EVar "anyMemberBindsCtor") (EVar "n")) (EVar "owner")) (EVar "ms")))
-(DFunDef false "usePathBindsCtor" ((PCon "UseWild" PWild) PWild PWild) (EVar "True"))
-(DFunDef false "usePathBindsCtor" ((PCon "UseAlias" PWild PWild) PWild PWild) (EVar "True"))
-(DFunDef false "usePathBindsCtor" (PWild PWild PWild) (EVar "False"))
-(DTypeSig false "anyMemberBindsCtor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "UseMember")) (TyCon "Bool")))))
-(DFunDef false "anyMemberBindsCtor" ((PVar "n") (PVar "owner") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PVar "m") (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "memberBindsCtorName") (EVar "n")) (EVar "owner")) (EVar "m")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "memberBindsCtorName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "UseMember") (TyCon "Bool")))))
-(DFunDef false "memberBindsCtorName" ((PVar "n") (PVar "owner") (PCon "UseMember" (PVar "mn") (PVar "ctors") PWild PWild)) (EBinOp "&&" (EVar "ctors") (EBinOp "||" (EBinOp "==" (EVar "mn") (EVar "owner")) (EBinOp "==" (EVar "mn") (EVar "n")))))
-(DTypeSig false "depExportsCtorIdent" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyCon "Bool"))))))
-(DFunDef false "depExportsCtorIdent" ((PVar "gctx") (PVar "dep") (PVar "n") (PVar "ident")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "dep")) (EApp (EApp (EVar "ctorExportsIndex") (EVar "gctx")) (ELit LUnit))) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "es")) () (EApp (EApp (EApp (EVar "exportsCtorIdentFor") (EVar "n")) (EVar "ident")) (EVar "es")))))
-(DTypeSig false "exportsCtorIdentFor" (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Ident"))) (TyCon "Bool")))))
-(DFunDef false "exportsCtorIdentFor" ((PVar "n") (PVar "ident") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PTuple (PVar "cn") PWild (PVar "ci")) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "cn") (EVar "n")) (EBinOp "==" (EVar "ci") (EVar "ident"))) (EVar "True") (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "insertCtorRow" ((PVar "env") (PVar "tyName") (PVar "o") (PVar "cn") (PVar "pop")) (EMatch (EApp (EApp (EApp (EVar "lookupCtor") (EVar "env")) (EVar "o")) (EVar "cn")) (arm (PCon "None") () (EVar "pop")) (arm (PCon "Some" (PVar "s")) () (EApp (EApp (EApp (EApp (EApp (EVar "spInsert") (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EVar "o")) (EVar "cn"))) (EVar "cn")) (EVar "tyName")) (EVar "s")) (EVar "pop")))))
 (DTypeSig true "insertRecordPop" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo")) (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo"))))))
 (DFunDef false "insertRecordPop" ((PVar "_mctx") (PList) (PVar "pop")) (EVar "pop"))
 (DFunDef false "insertRecordPop" ((PVar "mctx") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "pop")) (EApp (EApp (EApp (EVar "insertRecordPop") (EVar "mctx")) (EVar "rest")) (EApp (EApp (EApp (EVar "insertRecordPop") (EVar "mctx")) (EListLit (EVar "d"))) (EVar "pop"))))
@@ -2294,17 +1930,7 @@ nameableIfaceRowsIn idx prog =
 (DTypeSig false "insertRecordVariants" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyFun (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo")) (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo"))))))))
 (DFunDef false "insertRecordVariants" ((PVar "mctx") (PVar "tyName") (PVar "o") (PVar "xs0") (PVar "pop0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "pop")) (EVar "pop")) (clause ((PCons (PCon "Variant" (PVar "cn") (PCon "ConNamed" PWild PWild)) (PVar "rest")) (PVar "pop")) (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EApp (EApp (EVar "insertRecordRow") (EVar "mctx")) (EVar "tyName")) (EVar "o")) (EVar "cn")) (EVar "pop")))) (clause ((PCons PWild (PVar "rest")) (PVar "pop")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "pop"))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "pop0"))))
 (DTypeSig false "insertRecordRow" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo")) (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo"))))))))
-(DFunDef false "insertRecordRow" ((PVar "mctx") (PVar "tyName") (PVar "o") (PVar "cn") (PVar "pop")) (EMatch (EApp (EApp (EVar "lookupRecordByName") (EVar "mctx")) (EVar "cn")) (arm (PCon "None") () (EVar "pop")) (arm (PCon "Some" (PVar "ri")) () (EApp (EApp (EApp (EApp (EApp (EVar "spInsert") (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EVar "o")) (EVar "cn"))) (EVar "cn")) (EVar "tyName")) (EVar "ri")) (EVar "pop")))))
-(DTypeSig true "applyRecordScopeOverrides" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
-(DFunDef false "applyRecordScopeOverrides" ((PVar "mctx") (PVar "prog")) (EBlock (DoLet false false (PVar "pop") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "universeRecordPop") "value")) (DoExpr (EApp (EApp (EApp (EApp (EVar "overrideScopedRecords") (EVar "mctx")) (EVar "prog")) (EApp (EVar "spRows") (EVar "pop"))) (EApp (EVar "spCollided") (EVar "pop"))))))
-(DTypeSig false "overrideScopedRecords" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Ident") (TyCon "String") (TyCon "RecordInfo")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "overrideScopedRecords" ((PVar "mctx") (PVar "prog") (PVar "cands") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "n") (PVar "rest"))) (EBlock (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "cands")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "cs")) () (EMatch (EApp (EApp (EApp (EApp (EVar "scopedRecordEntry") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "prog")) (EVar "n")) (EVar "cs")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "ri")) () (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "recordByNameRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "ri")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "recordByNameRef") "value")))))))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "scopedRecordEntry" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Ident") (TyCon "String") (TyCon "RecordInfo"))) (TyApp (TyCon "Option") (TyCon "RecordInfo")))))))
-(DFunDef false "scopedRecordEntry" ((PVar "gctx") (PVar "prog") (PVar "n") (PVar "cs")) (EIf (EApp (EApp (EVar "declaresCtorNamed") (EVar "prog")) (EVar "n")) (EVar "None") (EApp (EApp (EApp (EApp (EVar "importedRecordEntry") (EVar "gctx")) (EVar "prog")) (EVar "n")) (EVar "cs"))))
-(DTypeSig false "importedRecordEntry" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Ident") (TyCon "String") (TyCon "RecordInfo"))) (TyApp (TyCon "Option") (TyCon "RecordInfo")))))))
-(DFunDef false "importedRecordEntry" ((PVar "gctx") (PVar "prog") (PVar "n") (PVar "cs")) (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EApp (EApp (EApp (EVar "recordCandImported") (EVar "gctx")) (EVar "prog")) (EVar "n")) (EVar "c")))) (EVar "cs")) (arm (PList (PVar "only")) () (EApp (EVar "Some") (EApp (EVar "recordCandInfo") (EVar "only")))) (arm PWild () (EVar "None"))))
-(DTypeSig false "recordCandImported" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Ident") (TyCon "String") (TyCon "RecordInfo")) (TyCon "Bool"))))))
-(DFunDef false "recordCandImported" ((PVar "gctx") (PVar "prog") (PVar "n") (PTuple (PVar "ident") (PVar "owner") PWild)) (EApp (EApp (EApp (EApp (EApp (EVar "anyUsePathBindsCtor") (EVar "gctx")) (EVar "prog")) (EVar "n")) (EVar "owner")) (EVar "ident")))
+(DFunDef false "insertRecordRow" ((PVar "mctx") (PVar "tyName") (PVar "o") (PVar "cn") (PVar "pop")) (EMatch (EApp (EApp (EApp (EVar "lookupHeadRecord") (EVar "mctx")) (EVar "cn")) (EVar "o")) (arm (PCon "None") () (EVar "pop")) (arm (PCon "Some" (PVar "ri")) () (EApp (EApp (EApp (EApp (EApp (EVar "spInsert") (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EVar "o")) (EVar "cn"))) (EVar "cn")) (EVar "tyName")) (EVar "ri")) (EVar "pop")))))
 (DTypeSig true "importedMemberBindingNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "importedMemberBindingNames" ((PList)) (EListLit))
 (DFunDef false "importedMemberBindingNames" ((PCons (PCon "DAttrib" PWild (PVar "decl")) (PVar "rest"))) (EBinOp "++" (EApp (EVar "importedMemberBindingNames") (EListLit (EVar "decl"))) (EApp (EVar "importedMemberBindingNames") (EVar "rest"))))
@@ -2373,14 +1999,14 @@ nameableIfaceRowsIn idx prog =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "MethodScope" true) (mem "Predicate" true) (mem "UObligation" true) (mem "Windowed" true) (mem "DeclEnvs" false) (mem "GraphCtx" false) (mem "ImplEnv" false) (mem "Kind" false) (mem "MethodEntry" false) (mem "MethodEnv" false) (mem "MethodRow" false) (mem "MethodSchemeRow" false) (mem "ModuleCtx" false) (mem "ModuleSeed" true) (mem "ExportBinding" true) (mem "RecordInfo" false) (mem "TcEnv" false) (mem "AliasKeyBinding" true))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "addCtor" false) (mem "addIfaceRows" false) (mem "ctorExportsIndex" false) (mem "declEnvVisibleAt" false) (mem "declTopFnNames" false) (mem "extendMethodRow" false) (mem "graphAmbigValues" false) (mem "ieImplExistsForHeadOf" false) (mem "ifaceMethodNames" false) (mem "ifaceMethodRows" false) (mem "importedBindings" false) (mem "lookupBinding" false) (mem "lookupCtor" false) (mem "lookupIdxById" false) (mem "lookupMethodRowById" false) (mem "lookupRecordByName" false) (mem "importerMethodRows" false) (mem "importerIfaceIndex" false) (mem "methodPreludeRow" false) (mem "methodRowById" false) (mem "methodRowCanCarry" false) (mem "methodRowCand" false) (mem "methodRowIface" false) (mem "namesToSet" false) (mem "originMethodName" false) (mem "qualKey" false) (mem "recordCandInfo" false) (mem "reexportedMethodNames" false) (mem "siblingCarriedMethodNames" false) (mem "variantNamed" false) (mem "selectIfaceRows" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "addIfaceRows" false) (mem "declEnvVisibleAt" false) (mem "declTopFnNames" false) (mem "extendMethodRow" false) (mem "graphAmbigValues" false) (mem "ieImplExistsForHeadOf" false) (mem "ifaceMethodNames" false) (mem "ifaceMethodRows" false) (mem "importedBindings" false) (mem "lookupBinding" false) (mem "lookupCtor" false) (mem "lookupIdxById" false) (mem "lookupMethodRowById" false) (mem "importerMethodRows" false) (mem "importerIfaceIndex" false) (mem "methodPreludeRow" false) (mem "methodRowById" false) (mem "methodRowCanCarry" false) (mem "methodRowCand" false) (mem "methodRowIface" false) (mem "namesToSet" false) (mem "originMethodName" false) (mem "qualKey" false) (mem "reexportedMethodNames" false) (mem "siblingCarriedMethodNames" false) (mem "variantNamed" false) (mem "selectIfaceRows" false) (mem "lookupHeadRecord" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorHelpFixAt" false) (mem "pushTypeErrorOnceAt" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambigReexportHelp" false) (mem "ambigReexportMsg" false) (mem "ambiguousAliasUseMsg" false) (mem "backticked" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "Decl" true) (mem "Ident" true) (mem "Loc" true) (mem "Ns" true) (mem "SiblingPair" false) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "ifaceIdentity" false) (mem "identModule" false) (mem "implMethodName" false) (mem "mkIdent" false) (mem "qualifiedLocal" false) (mem "useMemberAlias" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Scheme" true) (mem "VecObl" true))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "startsWith" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "joinDot" false) (mem "joinWith" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "sortUniqS" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false))))
-(DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "Registry" false) (mem "spCollided" false) (mem "SpellingPop" false) (mem "spInsert" false) (mem "spRows" false))))
+(DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "Registry" false) (mem "SpellingPop" false) (mem "spInsert" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "disposition") ((mem "MethodDisposition" true))))
 (DUse false (UseGroup ("types" "route_key") ((mem "ifaceWordOf" false))))
@@ -2579,40 +2205,7 @@ nameableIfaceRowsIn idx prog =
 (DTypeSig false "insertCtorVariants" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyFun (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyApp (TyCon "SpellingPop") (TyCon "Scheme"))))))))
 (DFunDef false "insertCtorVariants" ((PVar "env") (PVar "tyName") (PVar "o") (PVar "xs0") (PVar "pop0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "pop")) (EVar "pop")) (clause ((PCons (PCon "Variant" (PVar "cn") PWild) (PVar "rest")) (PVar "pop")) (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EApp (EApp (EVar "insertCtorRow") (EVar "env")) (EVar "tyName")) (EVar "o")) (EVar "cn")) (EVar "pop")))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "pop0"))))
 (DTypeSig false "insertCtorRow" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyApp (TyCon "SpellingPop") (TyCon "Scheme"))))))))
-(DFunDef false "insertCtorRow" ((PVar "env") (PVar "tyName") (PVar "o") (PVar "cn") (PVar "pop")) (EMatch (EApp (EApp (EVar "lookupCtor") (EVar "env")) (EVar "cn")) (arm (PCon "None") () (EVar "pop")) (arm (PCon "Some" (PVar "s")) () (EApp (EApp (EApp (EApp (EApp (EVar "spInsert") (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EVar "o")) (EVar "cn"))) (EVar "cn")) (EVar "tyName")) (EVar "s")) (EVar "pop")))))
-(DTypeSig true "applyCtorScopeOverrides" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "TcEnv") (TyCon "TcEnv"))))
-(DFunDef false "applyCtorScopeOverrides" ((PVar "prog") (PVar "env")) (EBlock (DoLet false false (PVar "pop") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph") "crossRun") "universeCtorPop") "value")) (DoExpr (EApp (EApp (EApp (EApp (EVar "overrideScopedCtors") (EVar "prog")) (EApp (EVar "spRows") (EVar "pop"))) (EApp (EVar "spCollided") (EVar "pop"))) (EVar "env")))))
-(DTypeSig false "overrideScopedCtors" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Ident") (TyCon "String") (TyCon "Scheme")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "TcEnv") (TyCon "TcEnv"))))))
-(DFunDef false "overrideScopedCtors" ((PVar "prog") (PVar "cands") (PVar "xs0") (PVar "env0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "env")) (EVar "env")) (clause ((PCons (PVar "n") (PVar "rest")) (PVar "env")) (EBlock (DoLet false false (PVar "env2") (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "cands")) (arm (PCon "None") () (EVar "env")) (arm (PCon "Some" (PVar "cs")) () (EMatch (EApp (EApp (EApp (EApp (EVar "scopedCtorEntry") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph")) (EVar "prog")) (EVar "n")) (EVar "cs")) (arm (PCon "None") () (EVar "env")) (arm (PCon "Some" (PVar "s")) () (EApp (EApp (EApp (EVar "addCtor") (EVar "env")) (EVar "n")) (EVar "s"))))))) (DoExpr (EApp (EApp (EVar "go") (EVar "rest")) (EVar "env2"))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "env0"))))
-(DTypeSig false "scopedCtorEntry" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Ident") (TyCon "String") (TyCon "Scheme"))) (TyApp (TyCon "Option") (TyCon "Scheme")))))))
-(DFunDef false "scopedCtorEntry" ((PVar "gctx") (PVar "prog") (PVar "n") (PVar "cs")) (EIf (EApp (EApp (EVar "declaresCtorNamed") (EVar "prog")) (EVar "n")) (EVar "None") (EApp (EApp (EApp (EApp (EVar "importedCtorEntry") (EVar "gctx")) (EVar "prog")) (EVar "n")) (EVar "cs"))))
-(DTypeSig false "importedCtorEntry" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Ident") (TyCon "String") (TyCon "Scheme"))) (TyApp (TyCon "Option") (TyCon "Scheme")))))))
-(DFunDef false "importedCtorEntry" ((PVar "gctx") (PVar "prog") (PVar "n") (PVar "cs")) (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EApp (EApp (EApp (EVar "ctorCandImported") (EVar "gctx")) (EVar "prog")) (EVar "n")) (EVar "c")))) (EVar "cs")) (arm (PList (PVar "only")) () (EApp (EVar "Some") (EApp (EVar "ctorCandScheme") (EVar "only")))) (arm PWild () (EVar "None"))))
-(DTypeSig false "ctorCandScheme" (TyFun (TyTuple (TyCon "Ident") (TyCon "String") (TyCon "Scheme")) (TyCon "Scheme")))
-(DFunDef false "ctorCandScheme" ((PTuple PWild PWild (PVar "s"))) (EVar "s"))
-(DTypeSig false "declaresCtorNamed" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "declaresCtorNamed" ((PList) PWild) (EVar "False"))
-(DFunDef false "declaresCtorNamed" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "declaresCtorNamed") (EListLit (EVar "d"))) (EVar "n")) (EApp (EApp (EVar "declaresCtorNamed") (EVar "rest")) (EVar "n"))))
-(DFunDef false "declaresCtorNamed" ((PCons (PVar "d") (PVar "rest")) (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "declCtorNamed") (EVar "n")) (EVar "d")) (EApp (EApp (EVar "declaresCtorNamed") (EVar "rest")) (EVar "n"))))
-(DTypeSig false "ctorCandImported" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Ident") (TyCon "String") (TyCon "Scheme")) (TyCon "Bool"))))))
-(DFunDef false "ctorCandImported" ((PVar "gctx") (PVar "prog") (PVar "n") (PTuple (PVar "ident") (PVar "owner") PWild)) (EApp (EApp (EApp (EApp (EApp (EVar "anyUsePathBindsCtor") (EVar "gctx")) (EVar "prog")) (EVar "n")) (EVar "owner")) (EVar "ident")))
-(DTypeSig false "anyUsePathBindsCtor" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyCon "Bool")))))))
-(DFunDef false "anyUsePathBindsCtor" ((PVar "gctx") (PVar "xs0") (PVar "n") (PVar "owner") (PVar "ident")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBinOp "||" (EApp (EVar "go") (EListLit (EVar "d"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EApp (EApp (EVar "usePathWitnessesCtor") (EVar "gctx")) (EVar "path")) (EVar "n")) (EVar "owner")) (EVar "ident")) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "usePathWitnessesCtor" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyCon "Bool")))))))
-(DFunDef false "usePathWitnessesCtor" ((PVar "gctx") (PVar "path") (PVar "n") (PVar "owner") (PVar "ident")) (EBlock (DoLet false false (PVar "dep") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "dep") (ELit (LString "core"))) (EApp (EApp (EApp (EVar "usePathBindsCtor") (EVar "path")) (EVar "n")) (EVar "owner"))) (EApp (EApp (EApp (EApp (EVar "depExportsCtorIdent") (EVar "gctx")) (EVar "dep")) (EVar "n")) (EVar "ident"))))))
-(DTypeSig false "usePathBindsCtor" (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
-(DFunDef false "usePathBindsCtor" ((PCon "UseGroup" PWild (PVar "ms")) (PVar "n") (PVar "owner")) (EApp (EApp (EApp (EVar "anyMemberBindsCtor") (EVar "n")) (EVar "owner")) (EVar "ms")))
-(DFunDef false "usePathBindsCtor" ((PCon "UseWild" PWild) PWild PWild) (EVar "True"))
-(DFunDef false "usePathBindsCtor" ((PCon "UseAlias" PWild PWild) PWild PWild) (EVar "True"))
-(DFunDef false "usePathBindsCtor" (PWild PWild PWild) (EVar "False"))
-(DTypeSig false "anyMemberBindsCtor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "UseMember")) (TyCon "Bool")))))
-(DFunDef false "anyMemberBindsCtor" ((PVar "n") (PVar "owner") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PVar "m") (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "memberBindsCtorName") (EVar "n")) (EVar "owner")) (EVar "m")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "memberBindsCtorName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "UseMember") (TyCon "Bool")))))
-(DFunDef false "memberBindsCtorName" ((PVar "n") (PVar "owner") (PCon "UseMember" (PVar "mn") (PVar "ctors") PWild PWild)) (EBinOp "&&" (EVar "ctors") (EBinOp "||" (EBinOp "==" (EVar "mn") (EVar "owner")) (EBinOp "==" (EVar "mn") (EVar "n")))))
-(DTypeSig false "depExportsCtorIdent" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyCon "Bool"))))))
-(DFunDef false "depExportsCtorIdent" ((PVar "gctx") (PVar "dep") (PVar "n") (PVar "ident")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "dep")) (EApp (EApp (EVar "ctorExportsIndex") (EVar "gctx")) (ELit LUnit))) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "es")) () (EApp (EApp (EApp (EVar "exportsCtorIdentFor") (EVar "n")) (EVar "ident")) (EVar "es")))))
-(DTypeSig false "exportsCtorIdentFor" (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Ident"))) (TyCon "Bool")))))
-(DFunDef false "exportsCtorIdentFor" ((PVar "n") (PVar "ident") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PTuple (PVar "cn") PWild (PVar "ci")) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "cn") (EVar "n")) (EBinOp "==" (EVar "ci") (EVar "ident"))) (EVar "True") (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "insertCtorRow" ((PVar "env") (PVar "tyName") (PVar "o") (PVar "cn") (PVar "pop")) (EMatch (EApp (EApp (EApp (EVar "lookupCtor") (EVar "env")) (EVar "o")) (EVar "cn")) (arm (PCon "None") () (EVar "pop")) (arm (PCon "Some" (PVar "s")) () (EApp (EApp (EApp (EApp (EApp (EVar "spInsert") (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EVar "o")) (EVar "cn"))) (EVar "cn")) (EVar "tyName")) (EVar "s")) (EVar "pop")))))
 (DTypeSig true "insertRecordPop" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo")) (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo"))))))
 (DFunDef false "insertRecordPop" ((PVar "_mctx") (PList) (PVar "pop")) (EVar "pop"))
 (DFunDef false "insertRecordPop" ((PVar "mctx") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "pop")) (EApp (EApp (EApp (EVar "insertRecordPop") (EVar "mctx")) (EVar "rest")) (EApp (EApp (EApp (EVar "insertRecordPop") (EVar "mctx")) (EListLit (EVar "d"))) (EVar "pop"))))
@@ -2621,17 +2214,7 @@ nameableIfaceRowsIn idx prog =
 (DTypeSig false "insertRecordVariants" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyFun (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo")) (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo"))))))))
 (DFunDef false "insertRecordVariants" ((PVar "mctx") (PVar "tyName") (PVar "o") (PVar "xs0") (PVar "pop0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "pop")) (EVar "pop")) (clause ((PCons (PCon "Variant" (PVar "cn") (PCon "ConNamed" PWild PWild)) (PVar "rest")) (PVar "pop")) (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EApp (EApp (EVar "insertRecordRow") (EVar "mctx")) (EVar "tyName")) (EVar "o")) (EVar "cn")) (EVar "pop")))) (clause ((PCons PWild (PVar "rest")) (PVar "pop")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "pop"))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "pop0"))))
 (DTypeSig false "insertRecordRow" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo")) (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo"))))))))
-(DFunDef false "insertRecordRow" ((PVar "mctx") (PVar "tyName") (PVar "o") (PVar "cn") (PVar "pop")) (EMatch (EApp (EApp (EVar "lookupRecordByName") (EVar "mctx")) (EVar "cn")) (arm (PCon "None") () (EVar "pop")) (arm (PCon "Some" (PVar "ri")) () (EApp (EApp (EApp (EApp (EApp (EVar "spInsert") (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EVar "o")) (EVar "cn"))) (EVar "cn")) (EVar "tyName")) (EVar "ri")) (EVar "pop")))))
-(DTypeSig true "applyRecordScopeOverrides" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
-(DFunDef false "applyRecordScopeOverrides" ((PVar "mctx") (PVar "prog")) (EBlock (DoLet false false (PVar "pop") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "universeRecordPop") "value")) (DoExpr (EApp (EApp (EApp (EApp (EVar "overrideScopedRecords") (EVar "mctx")) (EVar "prog")) (EApp (EVar "spRows") (EVar "pop"))) (EApp (EVar "spCollided") (EVar "pop"))))))
-(DTypeSig false "overrideScopedRecords" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Ident") (TyCon "String") (TyCon "RecordInfo")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "overrideScopedRecords" ((PVar "mctx") (PVar "prog") (PVar "cands") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "n") (PVar "rest"))) (EBlock (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "cands")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "cs")) () (EMatch (EApp (EApp (EApp (EApp (EVar "scopedRecordEntry") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "prog")) (EVar "n")) (EVar "cs")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "ri")) () (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "recordByNameRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "ri")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "recordByNameRef") "value")))))))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "scopedRecordEntry" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Ident") (TyCon "String") (TyCon "RecordInfo"))) (TyApp (TyCon "Option") (TyCon "RecordInfo")))))))
-(DFunDef false "scopedRecordEntry" ((PVar "gctx") (PVar "prog") (PVar "n") (PVar "cs")) (EIf (EApp (EApp (EVar "declaresCtorNamed") (EVar "prog")) (EVar "n")) (EVar "None") (EApp (EApp (EApp (EApp (EVar "importedRecordEntry") (EVar "gctx")) (EVar "prog")) (EVar "n")) (EVar "cs"))))
-(DTypeSig false "importedRecordEntry" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Ident") (TyCon "String") (TyCon "RecordInfo"))) (TyApp (TyCon "Option") (TyCon "RecordInfo")))))))
-(DFunDef false "importedRecordEntry" ((PVar "gctx") (PVar "prog") (PVar "n") (PVar "cs")) (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EApp (EApp (EApp (EVar "recordCandImported") (EVar "gctx")) (EVar "prog")) (EVar "n")) (EVar "c")))) (EVar "cs")) (arm (PList (PVar "only")) () (EApp (EVar "Some") (EApp (EVar "recordCandInfo") (EVar "only")))) (arm PWild () (EVar "None"))))
-(DTypeSig false "recordCandImported" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Ident") (TyCon "String") (TyCon "RecordInfo")) (TyCon "Bool"))))))
-(DFunDef false "recordCandImported" ((PVar "gctx") (PVar "prog") (PVar "n") (PTuple (PVar "ident") (PVar "owner") PWild)) (EApp (EApp (EApp (EApp (EApp (EVar "anyUsePathBindsCtor") (EVar "gctx")) (EVar "prog")) (EVar "n")) (EVar "owner")) (EVar "ident")))
+(DFunDef false "insertRecordRow" ((PVar "mctx") (PVar "tyName") (PVar "o") (PVar "cn") (PVar "pop")) (EMatch (EApp (EApp (EApp (EVar "lookupHeadRecord") (EVar "mctx")) (EVar "cn")) (EVar "o")) (arm (PCon "None") () (EVar "pop")) (arm (PCon "Some" (PVar "ri")) () (EApp (EApp (EApp (EApp (EApp (EVar "spInsert") (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EVar "o")) (EVar "cn"))) (EVar "cn")) (EVar "tyName")) (EVar "ri")) (EVar "pop")))))
 (DTypeSig true "importedMemberBindingNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "importedMemberBindingNames" ((PList)) (EListLit))
 (DFunDef false "importedMemberBindingNames" ((PCons (PCon "DAttrib" PWild (PVar "decl")) (PVar "rest"))) (EBinOp "++" (EApp (EVar "importedMemberBindingNames") (EListLit (EVar "decl"))) (EApp (EVar "importedMemberBindingNames") (EVar "rest"))))

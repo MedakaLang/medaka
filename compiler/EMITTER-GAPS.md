@@ -832,7 +832,7 @@ I1); no emitter sorts. Native emits one initialiser per module with a value
 (`mdk.init.<module>`), called from `@mdk_program_main` in module order; wasm emits `$f.init.<module>`
 functions called from `start`. Every read of a value global is a plain load: no force function, no
 state flag, no lazy global. `global_plan.validateGlobalInit` checks the carried order against Core
-(membership, contiguity, and that a value follows every value it may reach) before either emitter
+(membership, contiguity, and that a value follows every value its initialiser may read) before either emitter
 consumes it; a program with no carried order (the prelude-free probes) is held to source order and an
 eager read of a later value, or a value that reads itself, is refused at emit. A value cycle in a typed
 program is rejected by `check` (`T-CYCLIC-VALUE`, I3). A `panic` or `exit` in an initialiser aborts

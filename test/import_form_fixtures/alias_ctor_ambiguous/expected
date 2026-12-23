@@ -1,4 +1,2 @@
-(AmbiguousConstructor "A.Node" "ca" "cb")
-(AmbiguousConstructor "B.Node" "ca" "cb")
-(AmbiguousConstructor "B.Node" "ca" "cb")
-(AmbiguousAliasCtor "A.Node" "ca")
+(AmbiguousConstructor "Node" "ca" "cb")
+(AmbiguousConstructor "S.Node" "ca" "cb")

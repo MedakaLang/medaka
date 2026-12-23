@@ -15,7 +15,9 @@
 -- `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
 import types.tc_mono.{locEq, monoScheme, tconBuiltin}
-import frontend.ast.{Decl(..), Loc(..), TyConOrigin(..), defaultReceiverDict}
+import frontend.ast.{
+  Decl(..), Loc(..), TyConOrigin(..), defaultReceiverDict, Ns(..), mkIdent
+}
 import types.repr.{IfaceRef(..), Scheme(..)}
 import types.effect_solver as EffectSolver
 import types.tc_types.{
@@ -39,7 +41,7 @@ import frontend.exhaust.{OracleAcc, buildOracle, buildOracleOver, builtinOracle}
 import support.ordmap.{omEmpty, omInsert, omKeys, OrdMap}
 import support.util.{joinWith}
 import types.effect_rows.{Atom}
-import types.registry.{mregEmpty, regEmpty, spEmpty, spFromFloor}
+import types.registry.{mregEmpty, regEmpty, spEmpty, SpellingPop, spInsert}
 import types.runtime_types.{emptyBinderTypes}
 
 export
@@ -102,9 +104,7 @@ export
 enterStampCtx : ModuleCtx -> StampCtx -> ModuleCtx
 enterStampCtx saved ctx =
   -- Deferred goals read `gGiven` through their captured scopes;
-  -- the record's `currentModuleRef` is the legacy routing context, and its
-  -- `superDeclsRef` the interface decls of the module's universe (`stampCtxOf`), the
-  -- only decls the stampers' super-expansion reads.
+  -- the record's `currentModuleRef` is the legacy routing context.
   let s = ctx.scModuleCtx
   moduleCtxFrom False s s saved s
 
@@ -156,7 +156,7 @@ enterStampCtx saved ctx =
 --     a dispatch table)
 --
 -- Persistent per-run DATA-universe accumulators for the multi-module path.
--- Five structures persist (recordByName / fieldOwners / dataParamKinds /
+-- Five structures persist (records / fieldOwners / dataParamKinds /
 -- aliasTable / ctor ENV), seeded by the core pass, grown ONE module at a
 -- time by `appendDataUniverse`. Module k sees published interfaces 1..k-1,
 -- never its own twice. Copied into `freshModuleCtx`-wiped working refs and
@@ -270,7 +270,6 @@ emptyDataEnv = DataEnv {
   deRecordIdents = omEmpty,
   deFieldOwnerIdents = omEmpty,
   deAliases = [],
-  deCtorExports = omEmpty,
 }
 
 export
@@ -344,7 +343,7 @@ tcConfigOf ioJoin inputs = TcConfig {
 -- `freshCrossRun` states: the `interners` initializer must name `builtinCtors` in its
 -- own body.
 export
-initialGraphCtx : OrdMap Scheme -> GraphRun -> GraphCtx
+initialGraphCtx : SpellingPop Scheme -> GraphRun -> GraphCtx
 initialGraphCtx ctors run = GraphCtx {
   crossRun = freshCrossRun ctors,
   graphRun = run,
@@ -645,11 +644,11 @@ emptyShadowDicts = ShadowDicts { sdMonos = [], sdIfaces = [], sdArgVecs = [] }
 -- until the first drive's mint overwrites it.  Taking the map as an argument puts
 -- `builtinCtors` in that initializer's own body
 -- (`initialGraphCtx builtinCtors`).
-freshCrossRun : OrdMap Scheme -> CrossRun
+freshCrossRun : SpellingPop Scheme -> CrossRun
 freshCrossRun ctors = CrossRun {
   universeMethodDispatchIdxByIdRef = Ref [],
   universeDataCtors = Ref [],
-  universeCtorPop = Ref (spFromFloor ctors),
+  universeCtorPop = Ref ctors,
   universeRecordPop = Ref spEmpty,
   builtinClassesRef = Ref emptyBuiltinClasses,
   crossModuleFunPredicateSlotsRef = Ref (funSlotTableOf []),
@@ -667,7 +666,7 @@ freshCrossRun ctors = CrossRun {
 -- is the module record's `mcLoc`.  A construct hands the checks below it a copy
 -- carrying its own span (`mctxAt`); nothing restores it, because the caller's copy
 -- never changed.  `IfSome` keeps the enclosing span when the construct has none.
--- The copy is the three-field record (the module's cells are one shared
+-- The copy is the four-field record (the module's cells are one shared
 -- `ModuleCells`), and a construct whose span is the enclosing one (an `ELoc` under
 -- a construct that names the same span) hands on the record it was given.
 export
@@ -698,6 +697,13 @@ export
 dynAtIfSome : Option Loc -> DynCtx -> DynCtx
 dynAtIfSome None dyn = dyn
 dynAtIfSome loc dyn = dynAt loc dyn
+
+-- The context a body meets its declared type in: an obligation posed here is
+-- about what the body, whose span [dyn] is at, performs.
+export
+dynJudging : DynCtx -> DynCtx
+dynJudging dyn =
+  { dyn | dcModule = { dyn.dcModule | mcJudged = dyn.dcModule.mcLoc } }
 
 export
 envAt : Option Loc -> TcEnv -> TcEnv
@@ -841,6 +847,7 @@ freshModuleCtx gctx seed mid = ModuleCtx {
   mcCells = freshModuleCells seed mid,
   mcGraph = gctx,
   mcLoc = None,
+  mcJudged = None,
 }
 
 freshModuleCells : CheckRunSeed -> String -> ModuleCells
@@ -865,7 +872,7 @@ freshModuleCells seed mid = ModuleCells {
   displayHiddenBindersRef = Ref Map.empty,
   openedExistentialsRef = Ref [],
   openedExistentialsStackRef = Ref [],
-  recordByNameRef = Ref omEmpty,
+  recordPopRef = Ref spEmpty,
   fieldOwnersRef = Ref omEmpty,
   dataParamKindsRef = Ref [],
   dataParamNameIndexRef = Ref omEmpty,
@@ -901,7 +908,7 @@ freshModuleCells seed mid = ModuleCells {
   numlitCtxTags = Ref [],
   localBindRefs = Ref [],
   localSchemesOut = Ref [],
-  seedSchemesOut = Ref [],
+  seedOut = Ref (plainModuleSeed []),
   funPredicateSlotsRef = Ref [],
   funPredicateSlotsIdxRef = Ref (predicateSlotIndexOf []),
   statedContextRef = Ref Map.empty,
@@ -929,7 +936,6 @@ freshModuleCells seed mid = ModuleCells {
   occursCheckFailed = Ref False,
   currentLevel = Ref 0,
   markingRef = Ref None,
-  superDeclsRef = Ref [],
   standaloneValuesRef = Ref omEmpty,
   methodDispatchIdxByIdRef = Ref [],
   matchOracle = Ref seed.crsOracle,
@@ -967,8 +973,7 @@ blankModuleCtx gctx mid =
 --     record's, minted in the graph it is given; a stamp context takes the
 --     module's own (shared); the drain's enter takes the stamp context's.
 --   [tables] — the module's declared tables and its match oracle and warnings.  A carry
---     copies the module's; a stamp context drops them (its `superDeclsRef` holds the
---     interface decls of the module's universe instead).
+--     copies the module's; a stamp context drops them.
 --   [drain] — the two tables the stampers read (`standaloneValuesRef`,
 --     `methodDispatchIdxByIdRef`).  As [tables], except that the drain's enter takes the
 --     live record's: a stamp context holds none of its own.
@@ -992,6 +997,7 @@ moduleCtxFrom detach run tables drain ident = ModuleCtx {
       ident.mcCells,
   mcGraph = run.mcGraph,
   mcLoc = run.mcLoc,
+  mcJudged = run.mcJudged,
 }
 
 moduleCellsFrom : Bool ->
@@ -1001,7 +1007,6 @@ moduleCellsFrom : Bool ->
   ModuleCells ->
   ModuleCells
 moduleCellsFrom detach run tables drain ident = { run |
-  superDeclsRef = refFrom detach tables.superDeclsRef,
   sigNameSetRef = refFrom detach tables.sigNameSetRef,
   sigTyMapRef = refFrom detach tables.sigTyMapRef,
   matchOracle = refFrom detach tables.matchOracle,
@@ -1086,12 +1091,18 @@ emptyImplUniverse = ImplUniverse ScopeAll mregEmpty mregEmpty
 
 -- builtin constructors available without the prelude (mirrors initial_env)
 export
-builtinCtors : OrdMap Scheme
+builtinCtors : SpellingPop Scheme
 builtinCtors =
-  omInsert
-    "True"
-    (monoScheme (tconBuiltin "Bool"))
-    (omInsert "False" (monoScheme (tconBuiltin "Bool")) omEmpty)
+  fold
+    (pop n =>
+      spInsert
+        (mkIdent NsCtor OriginBuiltin n)
+        n
+        "Bool"
+        (monoScheme (tconBuiltin "Bool"))
+        pop)
+    spEmpty
+    ["True", "False"]
 
 -- Mint the drive's graph record, once, at the head of `graphPreamble`, from the
 -- drive's [inputs], the [admitted] map its driver computed (`renameAliasedMethods`;

@@ -1,0 +1,26 @@
+-- §3 Reject: `use (mk ()) x` poses `Use ?a b`, which the stated `Use Float b` and
+-- the instance `Use Char c` both answer at different types.  `?a` has no numeral
+-- to default by, so no type is chosen.
+-- Hand-derived: REJECT on all three verbs, T-AMBIGUOUS-INSTANCE.
+interface Mk a where
+  mk : Unit -> a
+
+impl Mk Float where
+  mk _ = 1.5
+
+impl Mk Char where
+  mk _ = 'c'
+
+interface Use a b where
+  use : a -> b -> String
+
+impl Use Char b where
+  use _ _ = "char"
+
+impl Use Float String where
+  use _ _ = "float"
+
+f : Use Float b => b -> String
+f x = use (mk ()) x
+
+main = println (f "s")

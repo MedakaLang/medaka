@@ -1,19 +1,24 @@
 # META
-source_lines=156
+source_lines=258
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-unused-import: an `import m.{…}` member that nothing in the file uses. Drop the name from the list.
 
 import frontend.ast.{
-  Decl(..), Loc(..), UseMember(..), UsePath(..), useMemberLoc
+  ConPayload(..), Decl(..), Expr(..), Field(..), FieldAssign(..), Loc(..),
+  UseMember(..), UsePath(..), Variant(..), bareDecl, useMemberLoc
 }
-import frontend.import_qualifier.{derivedQualifier, usedQualifiers}
+import frontend.ast_walk.{DeclBody(..), childExprs, declBodies}
+import frontend.import_qualifier.{
+  derivedQualifier, usedQualifiers, writtenModule
+}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
 import frontend.lex_scan.{scanRaw}
 import frontend.lex_token.{RawTok(..), Token(..)}
 import frontend.lexer.{Comment, commentText}
-import list.{indexed, zip}
+import list.{indexed, partition}
+import set.{Set, fromList}
 import string.{lines, stripPrefix, trim}
 import tools.lint_core.{
   Applicability(..),
@@ -33,10 +38,13 @@ import tools.lint_core.{
   factScopes,
   fixLater,
   mkRule,
+  noFix,
+  projectIndexOf,
 }
 import tools.lint_fix.{removeListItem}
+import tools.lint_index.{IndexRow(..), projectRows, stdlibRows}
 import tools.lint_scope.{Binder(..), FileScopes, binderOf, importUses}
-import tools.lint_shared.{ruleNameUnusedImport}
+import tools.lint_shared.{isCtorName, ruleNameUnusedImport, unwrapLoc}
 
 export
 rule : Rule
@@ -46,13 +54,13 @@ rule =
       name = ruleNameUnusedImport,
       summary = "an imported name that nothing in the file uses",
       doc =
-        "A name listed in `import m.{…}` that no expression, signature, constraint, pattern, doctest, `test` or `prop` body of the file uses is dead weight and hides which imports matter. `public import` re-exports, `import m.*`, bare `import m` and `import m as A` list no names and are not checked, and a `T(..)` member is never reported, since a constructor use is not tied to `T`. The fix drops the name and its comma. When no name of the line is used it leaves the bare `import m` if the file writes the module's qualifier (`M.name`), and removes the whole line otherwise. A bare `import m` that the file itself writes is never touched.\n\nBefore:\n  import list.{sort, unique}\n  main = sort [2, 1]\nAfter:\n  import list.{sort}\n  main = sort [2, 1]",
+        "A name listed in `import m.{…}` that no expression, signature, constraint, pattern, doctest, `test` or `prop` body of the file uses is dead weight and hides which imports matter. `public import` re-exports, `import m.*`, bare `import m` and `import m as A` list no names and are not checked, and a `T(..)` member is never reported, since a constructor use is not tied to `T`. The fix drops the name and its comma. When no name of the line is used it leaves the bare `import m` if the file writes the module's qualifier (`M.name`), and removes the whole line otherwise. A bare `import m` that the file itself writes is never touched. An import also brings in the record fields of its module, which `{ r | f = v }` and `r.f` read without naming the type, so a line that would be removed whole is not reported when the file writes a field that neither its own types nor the modules it still imports are known to declare.\n\nBefore:\n  import list.{sort, unique}\n  main = sort [2, 1]\nAfter:\n  import list.{sort}\n  main = sort [2, 1]",
       category = Style,
       scope = Universal,
       ratchet = Gated,
       defaultSeverity = SevWarning,
       fixability = Fixable,
-      needs = [NeedsScopes],
+      needs = [NeedsScopes, NeedsProjectIndex],
     }
     ruleUnusedImport
     None
@@ -63,45 +71,139 @@ ruleUnusedImport : StdlibIndex ->
   Positions ->
   List Decl ->
   List Finding
-ruleUnusedImport _ _ facts _ prog =
+ruleUnusedImport idx _ facts _ decls =
+  let prog = map bareDecl decls
   let fs = factScopes facts
   let silent = filter (u => snd u == 0) (importUses fs)
   if isEmpty silent then
     []
   else
-    let seen = doctestNames (doctestBodies (factComments facts))
+    let inputs = map scanRaw (doctestBodies (factComments facts))
+    let seen = flatMap (flatMap rawIdent) inputs
     let dead =
       map
         (u => (fst u).binderId)
         (filter (u => not (elem (fst u).binderName seen)) silent)
-    let qualifiers = usedQualifiers prog ++ seen
-    flatMap (groupFindings fs dead qualifiers) prog
+    let written = usedQualifiers prog ++ seen
+    let checked = map (d => (d, checkLine fs dead written d)) decls
+    let (gone, kept) = partition ((_, (rest, _)) => rest == NoLine) checked
+    let keptModules = filterMap (writtenModule << fst) kept
+    let replaceable d = any (m => elem m keptModules) (writtenModule d)
+    let held =
+      not (all (replaceable << fst) gone)
+        && writesUnplacedField
+          idx
+          keptModules
+          prog
+          (flatMap doctestFields inputs)
+    flatMap
+      ((d, (rest, findings)) =>
+        if rest == NoLine && held && not (replaceable d) then [] else findings)
+      checked
 
 -- What dropping an import's dead names leaves of its line: its other names,
 -- the bare import of the module, or nothing.
-data Remainder = OtherNames | BareImport String | NoLine
+data Remainder = OtherNames | BareImport String | NoLine deriving (Eq)
 
--- A `public import` re-exports its names, so none of them is dead.  [written]
--- holds the qualifiers the file writes, doctest inputs included.
-groupFindings : FileScopes -> List Int -> List String -> Decl -> List Finding
-groupFindings fs dead written (DUse False (path@(UseGroup quals members)) groupLoc) =
-  let flags = map (memberDead fs dead) members
-  let locs = map useMemberLoc members
-  let rest =
-    if not (all (f => f) flags) then
-      OtherNames
-    else if any (q => elem q written) (derivedQualifier path) then
-      BareImport (stringJoin "." quals)
-    else
-      NoLine
-  flatMap
-    (m => memberFinding groupLoc locs rest (fst m))
-    (filter snd (zip (indexed members) flags))
-groupFindings _ _ _ _ = []
+-- What is left of a line, and a finding for each of its dead names.  A `public
+-- import` re-exports its names, so none of them is dead.  [written] holds the
+-- qualifiers the file writes, doctest inputs included.  The fix of a line that
+-- goes whole is withheld under an attribute, which would be left standing over
+-- the next declaration.
+checkLine : FileScopes ->
+  List Int ->
+  List String ->
+  Decl ->
+  (Remainder, List Finding)
+checkLine fs dead written d = match bareDecl d
+  DUse False (path@(UseGroup quals members)) groupLoc =>
+    let gone = filter (m => memberDead fs dead (snd m)) (indexed members)
+    let rest =
+      if length gone < length members then
+        OtherNames
+      else if any (q => elem q written) (derivedQualifier path) then
+        BareImport (stringJoin "." quals)
+      else
+        NoLine
+    let locs = map useMemberLoc members
+    let found = flatMap (m => memberFinding groupLoc locs rest m) gone
+    match (d, rest)
+      (DAttrib _ _, NoLine) => (rest, map (f => { f | fix = noFix }) found)
+      _ => (rest, found)
+  _ => (OtherNames, [])
 
--- The identifiers of doctest inputs, which are comments and so never walked.
-doctestNames : List String -> List String
-doctestNames inputs = flatMap (d => flatMap rawIdent (scanRaw d)) inputs
+-- ── the fields an import brings in ──────────────────────────────────────────
+
+-- Whether the file writes a record field that no type of its own, of the
+-- prelude or of [modules] is known to declare.  An import may be what supplies
+-- such a field, also by a re-export, which the index does not follow, so an
+-- unknown field counts.
+writesUnplacedField : StdlibIndex ->
+  List String ->
+  List Decl ->
+  List String ->
+  Bool
+writesUnplacedField idx modules prog inDoctests =
+  let own = fromList (flatMap ownFields prog)
+  let foreign =
+    filter
+      (f => not (Set.has f own))
+      (flatMap bodyFields (flatMap declBodies prog) ++ inDoctests)
+  if isEmpty foreign then
+    False
+  else
+    let ix = projectIndexOf idx
+    let readable = fromList ("core" :: modules)
+    let declared =
+      fromList
+        (flatMap (exportedFields readable) (projectRows ix ++ stdlibRows ix))
+    any (f => not (Set.has f declared)) foreign
+
+exportedFields : Set String -> IndexRow -> List String
+exportedFields modules row =
+  if row.ixrExported && Set.has row.ixrModule modules then row.ixrFields else []
+
+ownFields : Decl -> List String
+ownFields (DData { dataCtors }) = flatMap variantFields dataCtors
+ownFields _ = []
+
+variantFields : Variant -> List String
+variantFields (Variant _ (ConNamed fields _)) = map ((Field n _) => n) fields
+variantFields _ = []
+
+bodyFields : DeclBody -> List String
+bodyFields (DeclBody _ body) = exprFields body
+
+-- The fields an expression writes without naming their type.  `.value` also
+-- reads a `Ref`, which every file has.
+exprFields : Expr -> List String
+exprFields e = fieldsHere e ++ flatMap exprFields (childExprs e)
+
+fieldsHere : Expr -> List String
+fieldsHere (ERecordUpdate _ assigns _) = map ((FieldAssign n _) => n) assigns
+fieldsHere (EFieldAccess _ "value" _) = []
+fieldsHere (EFieldAccess base n _) = match unwrapLoc base
+  EVar q if isCtorName q => []
+  _ => [n]
+fieldsHere _ = []
+
+-- The names a doctest input writes where a field stands: after `.`, or first in
+-- an assignment of `{ r | f = v, g.h = w }`.
+doctestFields : List RawTok -> List String
+doctestFields ((RTok before _ _) :: rest@((RTok (TIdent f) _ _) :: (RTok after _ _) :: _))
+  | before == TDot || opensAssignment before && endsLabel after =
+    f :: doctestFields rest
+doctestFields [RTok TDot _ _, RTok (TIdent f) _ _] = [f]
+doctestFields (_ :: rest) = doctestFields rest
+doctestFields [] = []
+
+opensAssignment : Token -> Bool
+opensAssignment t = t == TPipe || t == TComma
+
+endsLabel : Token -> Bool
+endsLabel t = t == TEqual || t == TDot
+
+-- ── doctest inputs ──────────────────────────────────────────────────────────
 
 rawIdent : RawTok -> List String
 rawIdent (RTok (TIdent x) _ _) = [x]
@@ -160,29 +262,59 @@ fixOf edit = Fix {
 }
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLoc" false))))
-(DUse false (UseGroup ("frontend" "import_qualifier") ((mem "derivedQualifier" false) (mem "usedQualifiers" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "Decl" true) (mem "Expr" true) (mem "Field" true) (mem "FieldAssign" true) (mem "Loc" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "bareDecl" false) (mem "useMemberLoc" false))))
+(DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
+(DUse false (UseGroup ("frontend" "import_qualifier") ((mem "derivedQualifier" false) (mem "usedQualifiers" false) (mem "writtenModule" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("frontend" "lex_scan") ((mem "scanRaw" false))))
 (DUse false (UseGroup ("frontend" "lex_token") ((mem "RawTok" true) (mem "Token" true))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentText" false))))
-(DUse false (UseGroup ("list") ((mem "indexed" false) (mem "zip" false))))
+(DUse false (UseGroup ("list") ((mem "indexed" false) (mem "partition" false))))
+(DUse false (UseGroup ("set") ((mem "Set" false) (mem "fromList" false))))
+(DUse false (UseAlias ("set") "Set"))
 (DUse false (UseGroup ("string") ((mem "lines" false) (mem "stripPrefix" false) (mem "trim" false))))
-(DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "factComments" false) (mem "factScopes" false) (mem "fixLater" false) (mem "mkRule" false))))
+(DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "factComments" false) (mem "factScopes" false) (mem "fixLater" false) (mem "mkRule" false) (mem "noFix" false) (mem "projectIndexOf" false))))
 (DUse false (UseGroup ("tools" "lint_fix") ((mem "removeListItem" false))))
+(DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" true) (mem "projectRows" false) (mem "stdlibRows" false))))
 (DUse false (UseGroup ("tools" "lint_scope") ((mem "Binder" true) (mem "FileScopes" false) (mem "binderOf" false) (mem "importUses" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "ruleNameUnusedImport" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "isCtorName" false) (mem "ruleNameUnusedImport" false) (mem "unwrapLoc" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
-(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameUnusedImport")) (fa "summary" (ELit (LString "an imported name that nothing in the file uses"))) (fa "doc" (ELit (LString "A name listed in `import m.{…}` that no expression, signature, constraint, pattern, doctest, `test` or `prop` body of the file uses is dead weight and hides which imports matter. `public import` re-exports, `import m.*`, bare `import m` and `import m as A` list no names and are not checked, and a `T(..)` member is never reported, since a constructor use is not tied to `T`. The fix drops the name and its comma. When no name of the line is used it leaves the bare `import m` if the file writes the module's qualifier (`M.name`), and removes the whole line otherwise. A bare `import m` that the file itself writes is never touched.\n\nBefore:\n  import list.{sort, unique}\n  main = sort [2, 1]\nAfter:\n  import list.{sort}\n  main = sort [2, 1]"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit (EVar "NeedsScopes")))))) (EVar "ruleUnusedImport")) (EVar "None")))
+(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameUnusedImport")) (fa "summary" (ELit (LString "an imported name that nothing in the file uses"))) (fa "doc" (ELit (LString "A name listed in `import m.{…}` that no expression, signature, constraint, pattern, doctest, `test` or `prop` body of the file uses is dead weight and hides which imports matter. `public import` re-exports, `import m.*`, bare `import m` and `import m as A` list no names and are not checked, and a `T(..)` member is never reported, since a constructor use is not tied to `T`. The fix drops the name and its comma. When no name of the line is used it leaves the bare `import m` if the file writes the module's qualifier (`M.name`), and removes the whole line otherwise. A bare `import m` that the file itself writes is never touched. An import also brings in the record fields of its module, which `{ r | f = v }` and `r.f` read without naming the type, so a line that would be removed whole is not reported when the file writes a field that neither its own types nor the modules it still imports are known to declare.\n\nBefore:\n  import list.{sort, unique}\n  main = sort [2, 1]\nAfter:\n  import list.{sort}\n  main = sort [2, 1]"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit (EVar "NeedsScopes") (EVar "NeedsProjectIndex")))))) (EVar "ruleUnusedImport")) (EVar "None")))
 (DTypeSig false "ruleUnusedImport" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))
-(DFunDef false "ruleUnusedImport" (PWild PWild (PVar "facts") PWild (PVar "prog")) (EBlock (DoLet false false (PVar "fs") (EApp (EVar "factScopes") (EVar "facts"))) (DoLet false false (PVar "silent") (EApp (EApp (EVar "filter") (ELam ((PVar "u")) (EBinOp "==" (EApp (EVar "snd") (EVar "u")) (ELit (LInt 0))))) (EApp (EVar "importUses") (EVar "fs")))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "silent")) (EListLit) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "doctestNames") (EApp (EVar "doctestBodies") (EApp (EVar "factComments") (EVar "facts"))))) (DoLet false false (PVar "dead") (EApp (EApp (EVar "map") (ELam ((PVar "u")) (EFieldAccess (EApp (EVar "fst") (EVar "u")) "binderId"))) (EApp (EApp (EVar "filter") (ELam ((PVar "u")) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EFieldAccess (EApp (EVar "fst") (EVar "u")) "binderName")) (EVar "seen"))))) (EVar "silent")))) (DoLet false false (PVar "qualifiers") (EBinOp "++" (EApp (EVar "usedQualifiers") (EVar "prog")) (EVar "seen"))) (DoExpr (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "groupFindings") (EVar "fs")) (EVar "dead")) (EVar "qualifiers"))) (EVar "prog"))))))))
+(DFunDef false "ruleUnusedImport" ((PVar "idx") PWild (PVar "facts") PWild (PVar "decls")) (EBlock (DoLet false false (PVar "prog") (EApp (EApp (EVar "map") (EVar "bareDecl")) (EVar "decls"))) (DoLet false false (PVar "fs") (EApp (EVar "factScopes") (EVar "facts"))) (DoLet false false (PVar "silent") (EApp (EApp (EVar "filter") (ELam ((PVar "u")) (EBinOp "==" (EApp (EVar "snd") (EVar "u")) (ELit (LInt 0))))) (EApp (EVar "importUses") (EVar "fs")))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "silent")) (EListLit) (EBlock (DoLet false false (PVar "inputs") (EApp (EApp (EVar "map") (EVar "scanRaw")) (EApp (EVar "doctestBodies") (EApp (EVar "factComments") (EVar "facts"))))) (DoLet false false (PVar "seen") (EApp (EApp (EVar "flatMap") (EApp (EVar "flatMap") (EVar "rawIdent"))) (EVar "inputs"))) (DoLet false false (PVar "dead") (EApp (EApp (EVar "map") (ELam ((PVar "u")) (EFieldAccess (EApp (EVar "fst") (EVar "u")) "binderId"))) (EApp (EApp (EVar "filter") (ELam ((PVar "u")) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EFieldAccess (EApp (EVar "fst") (EVar "u")) "binderName")) (EVar "seen"))))) (EVar "silent")))) (DoLet false false (PVar "written") (EBinOp "++" (EApp (EVar "usedQualifiers") (EVar "prog")) (EVar "seen"))) (DoLet false false (PVar "checked") (EApp (EApp (EVar "map") (ELam ((PVar "d")) (ETuple (EVar "d") (EApp (EApp (EApp (EApp (EVar "checkLine") (EVar "fs")) (EVar "dead")) (EVar "written")) (EVar "d"))))) (EVar "decls"))) (DoLet false false (PTuple (PVar "gone") (PVar "kept")) (EApp (EApp (EVar "partition") (ELam ((PTuple PWild (PTuple (PVar "rest") PWild))) (EBinOp "==" (EVar "rest") (EVar "NoLine")))) (EVar "checked"))) (DoLet false false (PVar "keptModules") (EApp (EApp (EVar "filterMap") (EBinOp "<<" (EVar "writtenModule") (EVar "fst"))) (EVar "kept"))) (DoLet false true (PVar "replaceable") (ELam ((PVar "d")) (EApp (EApp (EVar "any") (ELam ((PVar "m")) (EApp (EApp (EVar "elem") (EVar "m")) (EVar "keptModules")))) (EApp (EVar "writtenModule") (EVar "d"))))) (DoLet false false (PVar "held") (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "all") (EBinOp "<<" (EVar "replaceable") (EVar "fst"))) (EVar "gone"))) (EApp (EApp (EApp (EApp (EVar "writesUnplacedField") (EVar "idx")) (EVar "keptModules")) (EVar "prog")) (EApp (EApp (EVar "flatMap") (EVar "doctestFields")) (EVar "inputs"))))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "d") (PTuple (PVar "rest") (PVar "findings")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "rest") (EVar "NoLine")) (EVar "held")) (EApp (EVar "not") (EApp (EVar "replaceable") (EVar "d")))) (EListLit) (EVar "findings")))) (EVar "checked"))))))))
 (DData Private "Remainder" () ((variant "OtherNames" (ConPos)) (variant "BareImport" (ConPos (TyCon "String"))) (variant "NoLine" (ConPos))) ())
-(DTypeSig false "groupFindings" (TyFun (TyCon "FileScopes") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Finding")))))))
-(DFunDef false "groupFindings" ((PVar "fs") (PVar "dead") (PVar "written") (PCon "DUse" (PCon "False") (PAs "path" (PCon "UseGroup" (PVar "quals") (PVar "members"))) (PVar "groupLoc"))) (EBlock (DoLet false false (PVar "flags") (EApp (EApp (EVar "map") (EApp (EApp (EVar "memberDead") (EVar "fs")) (EVar "dead"))) (EVar "members"))) (DoLet false false (PVar "locs") (EApp (EApp (EVar "map") (EVar "useMemberLoc")) (EVar "members"))) (DoLet false false (PVar "rest") (EIf (EApp (EVar "not") (EApp (EApp (EVar "all") (ELam ((PVar "f")) (EVar "f"))) (EVar "flags"))) (EVar "OtherNames") (EIf (EApp (EApp (EVar "any") (ELam ((PVar "q")) (EApp (EApp (EVar "elem") (EVar "q")) (EVar "written")))) (EApp (EVar "derivedQualifier") (EVar "path"))) (EApp (EVar "BareImport") (EApp (EApp (EVar "stringJoin") (ELit (LString "."))) (EVar "quals"))) (EVar "NoLine")))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EVar "memberFinding") (EVar "groupLoc")) (EVar "locs")) (EVar "rest")) (EApp (EVar "fst") (EVar "m"))))) (EApp (EApp (EVar "filter") (EVar "snd")) (EApp (EApp (EVar "zip") (EApp (EVar "indexed") (EVar "members"))) (EVar "flags")))))))
-(DFunDef false "groupFindings" (PWild PWild PWild PWild) (EListLit))
-(DTypeSig false "doctestNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "doctestNames" ((PVar "inputs")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EApp (EApp (EVar "flatMap") (EVar "rawIdent")) (EApp (EVar "scanRaw") (EVar "d"))))) (EVar "inputs")))
+(DImpl true "Eq" ((TyCon "Remainder")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "OtherNames") (PCon "OtherNames")) () (EVar "True")) (arm (PTuple (PCon "BareImport" (PVar "$der$a0")) (PCon "BareImport" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "NoLine") (PCon "NoLine")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DTypeSig false "checkLine" (TyFun (TyCon "FileScopes") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Decl") (TyTuple (TyCon "Remainder") (TyApp (TyCon "List") (TyCon "Finding"))))))))
+(DFunDef false "checkLine" ((PVar "fs") (PVar "dead") (PVar "written") (PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PCon "DUse" (PCon "False") (PAs "path" (PCon "UseGroup" (PVar "quals") (PVar "members"))) (PVar "groupLoc")) () (EBlock (DoLet false false (PVar "gone") (EApp (EApp (EVar "filter") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "memberDead") (EVar "fs")) (EVar "dead")) (EApp (EVar "snd") (EVar "m"))))) (EApp (EVar "indexed") (EVar "members")))) (DoLet false false (PVar "rest") (EIf (EBinOp "<" (EApp (EVar "length") (EVar "gone")) (EApp (EVar "length") (EVar "members"))) (EVar "OtherNames") (EIf (EApp (EApp (EVar "any") (ELam ((PVar "q")) (EApp (EApp (EVar "elem") (EVar "q")) (EVar "written")))) (EApp (EVar "derivedQualifier") (EVar "path"))) (EApp (EVar "BareImport") (EApp (EApp (EVar "stringJoin") (ELit (LString "."))) (EVar "quals"))) (EVar "NoLine")))) (DoLet false false (PVar "locs") (EApp (EApp (EVar "map") (EVar "useMemberLoc")) (EVar "members"))) (DoLet false false (PVar "found") (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EVar "memberFinding") (EVar "groupLoc")) (EVar "locs")) (EVar "rest")) (EVar "m")))) (EVar "gone"))) (DoExpr (EMatch (ETuple (EVar "d") (EVar "rest")) (arm (PTuple (PCon "DAttrib" PWild PWild) (PCon "NoLine")) () (ETuple (EVar "rest") (EApp (EApp (EVar "map") (ELam ((PVar "f")) (ERecordUpdate (EVar "f") ((fa "fix" (EVar "noFix")))))) (EVar "found")))) (arm PWild () (ETuple (EVar "rest") (EVar "found"))))))) (arm PWild () (ETuple (EVar "OtherNames") (EListLit)))))
+(DTypeSig false "writesUnplacedField" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))))
+(DFunDef false "writesUnplacedField" ((PVar "idx") (PVar "modules") (PVar "prog") (PVar "inDoctests")) (EBlock (DoLet false false (PVar "own") (EApp (EVar "fromList") (EApp (EApp (EVar "flatMap") (EVar "ownFields")) (EVar "prog")))) (DoLet false false (PVar "foreign") (EApp (EApp (EVar "filter") (ELam ((PVar "f")) (EApp (EVar "not") (EApp (EApp (EVar "Set.has") (EVar "f")) (EVar "own"))))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "bodyFields")) (EApp (EApp (EVar "flatMap") (EVar "declBodies")) (EVar "prog"))) (EVar "inDoctests")))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "foreign")) (EVar "False") (EBlock (DoLet false false (PVar "ix") (EApp (EVar "projectIndexOf") (EVar "idx"))) (DoLet false false (PVar "readable") (EApp (EVar "fromList") (EBinOp "::" (ELit (LString "core")) (EVar "modules")))) (DoLet false false (PVar "declared") (EApp (EVar "fromList") (EApp (EApp (EVar "flatMap") (EApp (EVar "exportedFields") (EVar "readable"))) (EBinOp "++" (EApp (EVar "projectRows") (EVar "ix")) (EApp (EVar "stdlibRows") (EVar "ix")))))) (DoExpr (EApp (EApp (EVar "any") (ELam ((PVar "f")) (EApp (EVar "not") (EApp (EApp (EVar "Set.has") (EVar "f")) (EVar "declared"))))) (EVar "foreign"))))))))
+(DTypeSig false "exportedFields" (TyFun (TyApp (TyCon "Set") (TyCon "String")) (TyFun (TyCon "IndexRow") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "exportedFields" ((PVar "modules") (PVar "row")) (EIf (EBinOp "&&" (EFieldAccess (EVar "row") "ixrExported") (EApp (EApp (EVar "Set.has") (EFieldAccess (EVar "row") "ixrModule")) (EVar "modules"))) (EFieldAccess (EVar "row") "ixrFields") (EListLit)))
+(DTypeSig false "ownFields" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "ownFields" ((PRec "DData" ((rf "dataCtors" None)) false)) (EApp (EApp (EVar "flatMap") (EVar "variantFields")) (EVar "dataCtors")))
+(DFunDef false "ownFields" (PWild) (EListLit))
+(DTypeSig false "variantFields" (TyFun (TyCon "Variant") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "variantFields" ((PCon "Variant" PWild (PCon "ConNamed" (PVar "fields") PWild))) (EApp (EApp (EVar "map") (ELam ((PCon "Field" (PVar "n") PWild)) (EVar "n"))) (EVar "fields")))
+(DFunDef false "variantFields" (PWild) (EListLit))
+(DTypeSig false "bodyFields" (TyFun (TyCon "DeclBody") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "bodyFields" ((PCon "DeclBody" PWild (PVar "body"))) (EApp (EVar "exprFields") (EVar "body")))
+(DTypeSig false "exprFields" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "exprFields" ((PVar "e")) (EBinOp "++" (EApp (EVar "fieldsHere") (EVar "e")) (EApp (EApp (EVar "flatMap") (EVar "exprFields")) (EApp (EVar "childExprs") (EVar "e")))))
+(DTypeSig false "fieldsHere" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "fieldsHere" ((PCon "ERecordUpdate" PWild (PVar "assigns") PWild)) (EApp (EApp (EVar "map") (ELam ((PCon "FieldAssign" (PVar "n") PWild)) (EVar "n"))) (EVar "assigns")))
+(DFunDef false "fieldsHere" ((PCon "EFieldAccess" PWild (PLit (LString "value")) PWild)) (EListLit))
+(DFunDef false "fieldsHere" ((PCon "EFieldAccess" (PVar "base") (PVar "n") PWild)) (EMatch (EApp (EVar "unwrapLoc") (EVar "base")) (arm (PCon "EVar" (PVar "q")) ((GBool (EApp (EVar "isCtorName") (EVar "q")))) (EListLit)) (arm PWild () (EListLit (EVar "n")))))
+(DFunDef false "fieldsHere" (PWild) (EListLit))
+(DTypeSig false "doctestFields" (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "doctestFields" ((PCons (PCon "RTok" (PVar "before") PWild PWild) (PAs "rest" (PCons (PCon "RTok" (PCon "TIdent" (PVar "f")) PWild PWild) (PCons (PCon "RTok" (PVar "after") PWild PWild) PWild))))) (EIf (EBinOp "||" (EBinOp "==" (EVar "before") (EVar "TDot")) (EBinOp "&&" (EApp (EVar "opensAssignment") (EVar "before")) (EApp (EVar "endsLabel") (EVar "after")))) (EBinOp "::" (EVar "f") (EApp (EVar "doctestFields") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "doctestFields" ((PList (PCon "RTok" (PCon "TDot") PWild PWild) (PCon "RTok" (PCon "TIdent" (PVar "f")) PWild PWild))) (EListLit (EVar "f")))
+(DFunDef false "doctestFields" ((PCons PWild (PVar "rest"))) (EApp (EVar "doctestFields") (EVar "rest")))
+(DFunDef false "doctestFields" ((PList)) (EListLit))
+(DTypeSig false "opensAssignment" (TyFun (TyCon "Token") (TyCon "Bool")))
+(DFunDef false "opensAssignment" ((PVar "t")) (EBinOp "||" (EBinOp "==" (EVar "t") (EVar "TPipe")) (EBinOp "==" (EVar "t") (EVar "TComma"))))
+(DTypeSig false "endsLabel" (TyFun (TyCon "Token") (TyCon "Bool")))
+(DFunDef false "endsLabel" ((PVar "t")) (EBinOp "||" (EBinOp "==" (EVar "t") (EVar "TEqual")) (EBinOp "==" (EVar "t") (EVar "TDot"))))
 (DTypeSig false "rawIdent" (TyFun (TyCon "RawTok") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "rawIdent" ((PCon "RTok" (PCon "TIdent" (PVar "x")) PWild PWild)) (EListLit (EVar "x")))
 (DFunDef false "rawIdent" ((PCon "RTok" (PCon "TUpper" (PVar "x")) PWild PWild)) (EListLit (EVar "x")))
@@ -203,29 +335,59 @@ fixOf edit = Fix {
 (DFunDef false "fixOf" ((PVar "edit")) (ERecordCreate "Fix" ((fa "fixApplicability" (EVar "Safe")) (fa "fixEdits" (EListLit (EVar "edit"))) (fa "fixMessage" (ELit (LString "remove the unused import"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLoc" false))))
-(DUse false (UseGroup ("frontend" "import_qualifier") ((mem "derivedQualifier" false) (mem "usedQualifiers" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "Decl" true) (mem "Expr" true) (mem "Field" true) (mem "FieldAssign" true) (mem "Loc" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "bareDecl" false) (mem "useMemberLoc" false))))
+(DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
+(DUse false (UseGroup ("frontend" "import_qualifier") ((mem "derivedQualifier" false) (mem "usedQualifiers" false) (mem "writtenModule" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("frontend" "lex_scan") ((mem "scanRaw" false))))
 (DUse false (UseGroup ("frontend" "lex_token") ((mem "RawTok" true) (mem "Token" true))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentText" false))))
-(DUse false (UseGroup ("list") ((mem "indexed" false) (mem "zip" false))))
+(DUse false (UseGroup ("list") ((mem "indexed" false) (mem "partition" false))))
+(DUse false (UseGroup ("set") ((mem "Set" false) (mem "fromList" false))))
+(DUse false (UseAlias ("set") "Set"))
 (DUse false (UseGroup ("string") ((mem "lines" false) (mem "stripPrefix" false) (mem "trim" false))))
-(DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "factComments" false) (mem "factScopes" false) (mem "fixLater" false) (mem "mkRule" false))))
+(DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "factComments" false) (mem "factScopes" false) (mem "fixLater" false) (mem "mkRule" false) (mem "noFix" false) (mem "projectIndexOf" false))))
 (DUse false (UseGroup ("tools" "lint_fix") ((mem "removeListItem" false))))
+(DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" true) (mem "projectRows" false) (mem "stdlibRows" false))))
 (DUse false (UseGroup ("tools" "lint_scope") ((mem "Binder" true) (mem "FileScopes" false) (mem "binderOf" false) (mem "importUses" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "ruleNameUnusedImport" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "isCtorName" false) (mem "ruleNameUnusedImport" false) (mem "unwrapLoc" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
-(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameUnusedImport")) (fa "summary" (ELit (LString "an imported name that nothing in the file uses"))) (fa "doc" (ELit (LString "A name listed in `import m.{…}` that no expression, signature, constraint, pattern, doctest, `test` or `prop` body of the file uses is dead weight and hides which imports matter. `public import` re-exports, `import m.*`, bare `import m` and `import m as A` list no names and are not checked, and a `T(..)` member is never reported, since a constructor use is not tied to `T`. The fix drops the name and its comma. When no name of the line is used it leaves the bare `import m` if the file writes the module's qualifier (`M.name`), and removes the whole line otherwise. A bare `import m` that the file itself writes is never touched.\n\nBefore:\n  import list.{sort, unique}\n  main = sort [2, 1]\nAfter:\n  import list.{sort}\n  main = sort [2, 1]"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit (EVar "NeedsScopes")))))) (EVar "ruleUnusedImport")) (EVar "None")))
+(DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameUnusedImport")) (fa "summary" (ELit (LString "an imported name that nothing in the file uses"))) (fa "doc" (ELit (LString "A name listed in `import m.{…}` that no expression, signature, constraint, pattern, doctest, `test` or `prop` body of the file uses is dead weight and hides which imports matter. `public import` re-exports, `import m.*`, bare `import m` and `import m as A` list no names and are not checked, and a `T(..)` member is never reported, since a constructor use is not tied to `T`. The fix drops the name and its comma. When no name of the line is used it leaves the bare `import m` if the file writes the module's qualifier (`M.name`), and removes the whole line otherwise. A bare `import m` that the file itself writes is never touched. An import also brings in the record fields of its module, which `{ r | f = v }` and `r.f` read without naming the type, so a line that would be removed whole is not reported when the file writes a field that neither its own types nor the modules it still imports are known to declare.\n\nBefore:\n  import list.{sort, unique}\n  main = sort [2, 1]\nAfter:\n  import list.{sort}\n  main = sort [2, 1]"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit (EVar "NeedsScopes") (EVar "NeedsProjectIndex")))))) (EVar "ruleUnusedImport")) (EVar "None")))
 (DTypeSig false "ruleUnusedImport" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))
-(DFunDef false "ruleUnusedImport" (PWild PWild (PVar "facts") PWild (PVar "prog")) (EBlock (DoLet false false (PVar "fs") (EApp (EVar "factScopes") (EVar "facts"))) (DoLet false false (PVar "silent") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "u")) (EBinOp "==" (EApp (EVar "snd") (EVar "u")) (ELit (LInt 0))))) (EApp (EVar "importUses") (EVar "fs")))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "silent")) (EListLit) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "doctestNames") (EApp (EVar "doctestBodies") (EApp (EVar "factComments") (EVar "facts"))))) (DoLet false false (PVar "dead") (EApp (EApp (EMethodRef "map") (ELam ((PVar "u")) (EFieldAccess (EApp (EVar "fst") (EVar "u")) "binderId"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "u")) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EFieldAccess (EApp (EVar "fst") (EVar "u")) "binderName")) (EVar "seen"))))) (EVar "silent")))) (DoLet false false (PVar "qualifiers") (EBinOp "++" (EApp (EVar "usedQualifiers") (EVar "prog")) (EVar "seen"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "groupFindings") (EVar "fs")) (EVar "dead")) (EVar "qualifiers"))) (EVar "prog"))))))))
+(DFunDef false "ruleUnusedImport" ((PVar "idx") PWild (PVar "facts") PWild (PVar "decls")) (EBlock (DoLet false false (PVar "prog") (EApp (EApp (EMethodRef "map") (EVar "bareDecl")) (EVar "decls"))) (DoLet false false (PVar "fs") (EApp (EVar "factScopes") (EVar "facts"))) (DoLet false false (PVar "silent") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "u")) (EBinOp "==" (EApp (EVar "snd") (EVar "u")) (ELit (LInt 0))))) (EApp (EVar "importUses") (EVar "fs")))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "silent")) (EListLit) (EBlock (DoLet false false (PVar "inputs") (EApp (EApp (EMethodRef "map") (EVar "scanRaw")) (EApp (EVar "doctestBodies") (EApp (EVar "factComments") (EVar "facts"))))) (DoLet false false (PVar "seen") (EApp (EApp (EDictApp "flatMap") (EApp (EDictApp "flatMap") (EVar "rawIdent"))) (EVar "inputs"))) (DoLet false false (PVar "dead") (EApp (EApp (EMethodRef "map") (ELam ((PVar "u")) (EFieldAccess (EApp (EVar "fst") (EVar "u")) "binderId"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "u")) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EFieldAccess (EApp (EVar "fst") (EVar "u")) "binderName")) (EVar "seen"))))) (EVar "silent")))) (DoLet false false (PVar "written") (EBinOp "++" (EApp (EVar "usedQualifiers") (EVar "prog")) (EVar "seen"))) (DoLet false false (PVar "checked") (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (ETuple (EVar "d") (EApp (EApp (EApp (EApp (EVar "checkLine") (EVar "fs")) (EVar "dead")) (EVar "written")) (EVar "d"))))) (EVar "decls"))) (DoLet false false (PTuple (PVar "gone") (PVar "kept")) (EApp (EApp (EVar "partition") (ELam ((PTuple PWild (PTuple (PVar "rest") PWild))) (EBinOp "==" (EVar "rest") (EVar "NoLine")))) (EVar "checked"))) (DoLet false false (PVar "keptModules") (EApp (EApp (EMethodRef "filterMap") (EBinOp "<<" (EVar "writtenModule") (EVar "fst"))) (EVar "kept"))) (DoLet false true (PVar "replaceable") (ELam ((PVar "d")) (EApp (EApp (EDictApp "any") (ELam ((PVar "m")) (EApp (EApp (EDictApp "elem") (EVar "m")) (EVar "keptModules")))) (EApp (EVar "writtenModule") (EVar "d"))))) (DoLet false false (PVar "held") (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EDictApp "all") (EBinOp "<<" (EVar "replaceable") (EVar "fst"))) (EVar "gone"))) (EApp (EApp (EApp (EApp (EVar "writesUnplacedField") (EVar "idx")) (EVar "keptModules")) (EVar "prog")) (EApp (EApp (EDictApp "flatMap") (EVar "doctestFields")) (EVar "inputs"))))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "d") (PTuple (PVar "rest") (PVar "findings")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "rest") (EVar "NoLine")) (EVar "held")) (EApp (EVar "not") (EApp (EVar "replaceable") (EVar "d")))) (EListLit) (EVar "findings")))) (EVar "checked"))))))))
 (DData Private "Remainder" () ((variant "OtherNames" (ConPos)) (variant "BareImport" (ConPos (TyCon "String"))) (variant "NoLine" (ConPos))) ())
-(DTypeSig false "groupFindings" (TyFun (TyCon "FileScopes") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Finding")))))))
-(DFunDef false "groupFindings" ((PVar "fs") (PVar "dead") (PVar "written") (PCon "DUse" (PCon "False") (PAs "path" (PCon "UseGroup" (PVar "quals") (PVar "members"))) (PVar "groupLoc"))) (EBlock (DoLet false false (PVar "flags") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "memberDead") (EVar "fs")) (EVar "dead"))) (EVar "members"))) (DoLet false false (PVar "locs") (EApp (EApp (EMethodRef "map") (EVar "useMemberLoc")) (EVar "members"))) (DoLet false false (PVar "rest") (EIf (EApp (EVar "not") (EApp (EApp (EDictApp "all") (ELam ((PVar "f")) (EVar "f"))) (EVar "flags"))) (EVar "OtherNames") (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "q")) (EApp (EApp (EDictApp "elem") (EVar "q")) (EVar "written")))) (EApp (EVar "derivedQualifier") (EVar "path"))) (EApp (EVar "BareImport") (EApp (EApp (EVar "stringJoin") (ELit (LString "."))) (EVar "quals"))) (EVar "NoLine")))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EVar "memberFinding") (EVar "groupLoc")) (EVar "locs")) (EVar "rest")) (EApp (EVar "fst") (EVar "m"))))) (EApp (EApp (EMethodRef "filter") (EVar "snd")) (EApp (EApp (EVar "zip") (EApp (EVar "indexed") (EVar "members"))) (EVar "flags")))))))
-(DFunDef false "groupFindings" (PWild PWild PWild PWild) (EListLit))
-(DTypeSig false "doctestNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "doctestNames" ((PVar "inputs")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EApp (EApp (EDictApp "flatMap") (EVar "rawIdent")) (EApp (EVar "scanRaw") (EVar "d"))))) (EVar "inputs")))
+(DImpl true "Eq" ((TyCon "Remainder")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "OtherNames") (PCon "OtherNames")) () (EVar "True")) (arm (PTuple (PCon "BareImport" (PVar "$der$a0")) (PCon "BareImport" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "NoLine") (PCon "NoLine")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DTypeSig false "checkLine" (TyFun (TyCon "FileScopes") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Decl") (TyTuple (TyCon "Remainder") (TyApp (TyCon "List") (TyCon "Finding"))))))))
+(DFunDef false "checkLine" ((PVar "fs") (PVar "dead") (PVar "written") (PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PCon "DUse" (PCon "False") (PAs "path" (PCon "UseGroup" (PVar "quals") (PVar "members"))) (PVar "groupLoc")) () (EBlock (DoLet false false (PVar "gone") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "memberDead") (EVar "fs")) (EVar "dead")) (EApp (EVar "snd") (EVar "m"))))) (EApp (EVar "indexed") (EVar "members")))) (DoLet false false (PVar "rest") (EIf (EBinOp "<" (EApp (EMethodRef "length") (EVar "gone")) (EApp (EMethodRef "length") (EVar "members"))) (EVar "OtherNames") (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "q")) (EApp (EApp (EDictApp "elem") (EVar "q")) (EVar "written")))) (EApp (EVar "derivedQualifier") (EVar "path"))) (EApp (EVar "BareImport") (EApp (EApp (EVar "stringJoin") (ELit (LString "."))) (EVar "quals"))) (EVar "NoLine")))) (DoLet false false (PVar "locs") (EApp (EApp (EMethodRef "map") (EVar "useMemberLoc")) (EVar "members"))) (DoLet false false (PVar "found") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EVar "memberFinding") (EVar "groupLoc")) (EVar "locs")) (EVar "rest")) (EVar "m")))) (EVar "gone"))) (DoExpr (EMatch (ETuple (EVar "d") (EVar "rest")) (arm (PTuple (PCon "DAttrib" PWild PWild) (PCon "NoLine")) () (ETuple (EVar "rest") (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (ERecordUpdate (EVar "f") ((fa "fix" (EVar "noFix")))))) (EVar "found")))) (arm PWild () (ETuple (EVar "rest") (EVar "found"))))))) (arm PWild () (ETuple (EVar "OtherNames") (EListLit)))))
+(DTypeSig false "writesUnplacedField" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))))
+(DFunDef false "writesUnplacedField" ((PVar "idx") (PVar "modules") (PVar "prog") (PVar "inDoctests")) (EBlock (DoLet false false (PVar "own") (EApp (EVar "fromList") (EApp (EApp (EDictApp "flatMap") (EVar "ownFields")) (EVar "prog")))) (DoLet false false (PVar "foreign") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "f")) (EApp (EVar "not") (EApp (EApp (EVar "Set.has") (EVar "f")) (EVar "own"))))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "bodyFields")) (EApp (EApp (EDictApp "flatMap") (EVar "declBodies")) (EVar "prog"))) (EVar "inDoctests")))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "foreign")) (EVar "False") (EBlock (DoLet false false (PVar "ix") (EApp (EVar "projectIndexOf") (EVar "idx"))) (DoLet false false (PVar "readable") (EApp (EVar "fromList") (EBinOp "::" (ELit (LString "core")) (EVar "modules")))) (DoLet false false (PVar "declared") (EApp (EVar "fromList") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "exportedFields") (EVar "readable"))) (EBinOp "++" (EApp (EVar "projectRows") (EVar "ix")) (EApp (EVar "stdlibRows") (EVar "ix")))))) (DoExpr (EApp (EApp (EDictApp "any") (ELam ((PVar "f")) (EApp (EVar "not") (EApp (EApp (EVar "Set.has") (EVar "f")) (EVar "declared"))))) (EVar "foreign"))))))))
+(DTypeSig false "exportedFields" (TyFun (TyApp (TyCon "Set") (TyCon "String")) (TyFun (TyCon "IndexRow") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "exportedFields" ((PVar "modules") (PVar "row")) (EIf (EBinOp "&&" (EFieldAccess (EVar "row") "ixrExported") (EApp (EApp (EVar "Set.has") (EFieldAccess (EVar "row") "ixrModule")) (EVar "modules"))) (EFieldAccess (EVar "row") "ixrFields") (EListLit)))
+(DTypeSig false "ownFields" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "ownFields" ((PRec "DData" ((rf "dataCtors" None)) false)) (EApp (EApp (EDictApp "flatMap") (EVar "variantFields")) (EVar "dataCtors")))
+(DFunDef false "ownFields" (PWild) (EListLit))
+(DTypeSig false "variantFields" (TyFun (TyCon "Variant") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "variantFields" ((PCon "Variant" PWild (PCon "ConNamed" (PVar "fields") PWild))) (EApp (EApp (EMethodRef "map") (ELam ((PCon "Field" (PVar "n") PWild)) (EVar "n"))) (EVar "fields")))
+(DFunDef false "variantFields" (PWild) (EListLit))
+(DTypeSig false "bodyFields" (TyFun (TyCon "DeclBody") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "bodyFields" ((PCon "DeclBody" PWild (PVar "body"))) (EApp (EVar "exprFields") (EVar "body")))
+(DTypeSig false "exprFields" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "exprFields" ((PVar "e")) (EBinOp "++" (EApp (EVar "fieldsHere") (EVar "e")) (EApp (EApp (EDictApp "flatMap") (EVar "exprFields")) (EApp (EVar "childExprs") (EVar "e")))))
+(DTypeSig false "fieldsHere" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "fieldsHere" ((PCon "ERecordUpdate" PWild (PVar "assigns") PWild)) (EApp (EApp (EMethodRef "map") (ELam ((PCon "FieldAssign" (PVar "n") PWild)) (EVar "n"))) (EVar "assigns")))
+(DFunDef false "fieldsHere" ((PCon "EFieldAccess" PWild (PLit (LString "value")) PWild)) (EListLit))
+(DFunDef false "fieldsHere" ((PCon "EFieldAccess" (PVar "base") (PVar "n") PWild)) (EMatch (EApp (EVar "unwrapLoc") (EVar "base")) (arm (PCon "EVar" (PVar "q")) ((GBool (EApp (EVar "isCtorName") (EVar "q")))) (EListLit)) (arm PWild () (EListLit (EVar "n")))))
+(DFunDef false "fieldsHere" (PWild) (EListLit))
+(DTypeSig false "doctestFields" (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "doctestFields" ((PCons (PCon "RTok" (PVar "before") PWild PWild) (PAs "rest" (PCons (PCon "RTok" (PCon "TIdent" (PVar "f")) PWild PWild) (PCons (PCon "RTok" (PVar "after") PWild PWild) PWild))))) (EIf (EBinOp "||" (EBinOp "==" (EVar "before") (EVar "TDot")) (EBinOp "&&" (EApp (EVar "opensAssignment") (EVar "before")) (EApp (EVar "endsLabel") (EVar "after")))) (EBinOp "::" (EVar "f") (EApp (EVar "doctestFields") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "doctestFields" ((PList (PCon "RTok" (PCon "TDot") PWild PWild) (PCon "RTok" (PCon "TIdent" (PVar "f")) PWild PWild))) (EListLit (EVar "f")))
+(DFunDef false "doctestFields" ((PCons PWild (PVar "rest"))) (EApp (EVar "doctestFields") (EVar "rest")))
+(DFunDef false "doctestFields" ((PList)) (EListLit))
+(DTypeSig false "opensAssignment" (TyFun (TyCon "Token") (TyCon "Bool")))
+(DFunDef false "opensAssignment" ((PVar "t")) (EBinOp "||" (EBinOp "==" (EVar "t") (EVar "TPipe")) (EBinOp "==" (EVar "t") (EVar "TComma"))))
+(DTypeSig false "endsLabel" (TyFun (TyCon "Token") (TyCon "Bool")))
+(DFunDef false "endsLabel" ((PVar "t")) (EBinOp "||" (EBinOp "==" (EVar "t") (EVar "TEqual")) (EBinOp "==" (EVar "t") (EVar "TDot"))))
 (DTypeSig false "rawIdent" (TyFun (TyCon "RawTok") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "rawIdent" ((PCon "RTok" (PCon "TIdent" (PVar "x")) PWild PWild)) (EListLit (EVar "x")))
 (DFunDef false "rawIdent" ((PCon "RTok" (PCon "TUpper" (PVar "x")) PWild PWild)) (EListLit (EVar "x")))

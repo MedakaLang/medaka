@@ -38,9 +38,7 @@ import hash_map.{
   HashMap, entries as hmEntries, get as hmGet, insertInPlace as hmSet,
   new as hmNew, deleteInPlace as hmRemove, values as hmValues
 }
-import list.{
-  findMap, head, indexed, reverse, sort, sortOn, take, takeWhile, unique
-}
+import list.{findMap, head, indexed, reverse, sort, sortOn, take, unique}
 import string.{
   contains, endsWith, join, lines as textLines, split, startsWith, toLower, trim
 }
@@ -56,8 +54,8 @@ import support.source_index.{
 }
 import tools.doc.{docsAbove}
 import tools.packed_index.{
-  PackedIndex, bindersAtToken, defsOf, importSitesOf, looseUsesNamed,
-  looseUsesOf, pack, usesOf
+  FilePack, PackedIndex, assemble, bindersAtToken, defsOf, importSitesOf,
+  looseUsesNamed, looseUsesOf, packFile, usesOf
 }
 import tools.refindex.{
   DeclForm(..),
@@ -66,6 +64,7 @@ import tools.refindex.{
   LooseUse(..),
   RefIndex(..),
   SymbolSources(..),
+  Held,
   binaryKey,
   buildSymbolIndex,
   unaryKey,
@@ -80,7 +79,7 @@ import tools.refindex.{
 export import tools.source_tokens.{Tok(..), identifierTokens}
 import tools.source_tokens.{identifiersAmong, lastLineOf}
 import tools.token_account.{
-  Accounts, accountFile, applyMoves, memberTokens, newAccounts, placeKey
+  accountFile, applyMoves, memberTokens, newAccounts, placeKey
 }
 
 -- ── snapshots ────────────────────────────────────────────────────────────────
@@ -125,7 +124,63 @@ export data Snapshot = Snapshot {
   snLines : Recent (Array String),
   snTokens : Recent (List Tok),
   snChars : Recent Text,
+  snKept : Kept,
 }
+
+-- What the builds over one set of files keep of each file, for the next: [kpFiles]
+-- says which set, [kpIndexed] is what the index made of a file, and [kpExtras] what
+-- its parse and its accounting gave.  A build over other texts of the same files
+-- uses what still holds and replaces the rest; [kpWalked] are the files the last
+-- build indexed, which are the ones it could not use again.
+data Kept = Kept {
+  kpFiles : String,
+  kpIndexed : HashMap String Held,
+  kpExtras : HashMap String Extra,
+  kpWalked : Ref (List String),
+}
+
+-- What one file gave a build.  [exWritten] and [exLeft] are of a project file: its
+-- imports as written, and its identifiers that nothing accounts for.  [exPack] is
+-- what the index recorded of it, and the rest are the index's smaller tables:
+-- [exDeclared] in source order, [exImpls] newest first, and in [exExternal] each use
+-- of a name that no source declares, by namespace and name.
+data Extra = Extra {
+  exWritten : Option (List (List String)),
+  exLastLine : Option (Int -> Int),
+  exLeft : Option (List Tok),
+  exPack : FilePack,
+  exDeclared : List Declared,
+  exImpls : List ImplSite,
+  exModules : List (String, List String),
+  exAliases : List (String, String),
+  exRenames : List (String, List String),
+  exExternal : List (String, String, Site),
+}
+
+newKept : String -> Kept
+newKept files = Kept {
+  kpFiles = files,
+  kpIndexed = hmNew (),
+  kpExtras = hmNew (),
+  kpWalked = Ref [],
+}
+
+-- Which files a build is over: their paths, packages and manifests, and whether each
+-- could be read.  Module ids and the resolution of every import follow from these.
+filesKey : String -> String -> Files -> String
+filesKey stdlibDir root files =
+  hashStringHex
+    (join
+      "\n"
+      (stdlibDir
+        :: root
+        :: map
+            ((path, text) => "\{path} \{hashStringHex text}")
+            files.flManifests
+          ++ map
+            (f =>
+              "\{f.gaPath} \{f.gaReal} \{f.gaPackage.pkRoot} \{debug f.gaLibrary} \{debug (isSome f.gaText)}")
+            files.flRows))
 
 -- Whether a program could be loaded, and the diagnostics of each file read.
 export type Checked = (Bool, List (String, List Diag))
@@ -271,10 +326,14 @@ snapshotOf session stdlibDir root =
       session := snap :: filter (s => s.snId /= id) !session
       snap
     None =>
+      let files' = filesKey stdlibDir root files
+      let kept = match find (s => s.snRoot == root) !session
+        Some old if old.snKept.kpFiles == files' => old.snKept
+        _ => newKept files'
       -- The snapshot being replaced is let go first, so the two are never both held.
       session :=
         take (keptSnapshots - 1) (filter (s => s.snRoot /= root) !session)
-      let snap = buildSnapshot stdlibDir root id files
+      let snap = buildSnapshot stdlibDir root id files kept
       session := snap :: !session
       snap
 
@@ -294,7 +353,12 @@ withTexts stdlibDir texts snap =
     None => f
   let rows = map edited snap.snFiles.flRows
   let files = { snap.snFiles | flRows = rows }
-  buildSnapshot stdlibDir snap.snRoot (digestOf snap.snRoot files) files
+  buildSnapshot
+    stdlibDir
+    snap.snRoot
+    (digestOf snap.snRoot files)
+    files
+    snap.snKept
 
 -- A package of the load: its directory and the dependencies its manifest names.
 data Package = Package { pkRoot : String, pkDeps : List (String, String) }
@@ -430,8 +494,8 @@ digestOf root files =
             (f => "\{f.gaPath} \{optionOr "?" (map hashStringHex f.gaText)}")
             files.flRows))
 
-buildSnapshot : String -> String -> String -> Files -> <IO> Snapshot
-buildSnapshot stdlibDir root id files =
+buildSnapshot : String -> String -> String -> Files -> Kept -> <IO> Snapshot
+buildSnapshot stdlibDir root id files kept =
   let roots = if root == stdlibDir then [root] else [root, stdlibDir]
   let sources = hmNew ()
   let byReal = hmNew ()
@@ -470,28 +534,76 @@ buildSnapshot stdlibDir root id files =
             hmSet path (importSpellings decls) written
             hmSet path (identifiersAmong src tokens offsets) tally.tlTokens
           hmSet path (lastLineOf src tokens offsets) lastLines
-          Some (
-            rekeyImports (keyOf (hmGet path packages) path decls) decls,
-            positions,
-          )
-  let index = buildSymbolIndex SymbolSources {
+          Some
+            (
+              rekeyImports (keyOf (hmGet path packages) path decls) decls,
+              positions,
+            )
+  -- the files indexed or used again, the last first
+  let order = Ref []
+  kept.kpWalked := []
+  buildSymbolIndex SymbolSources {
     siRead = path => map (s => s.scText) (hmGet path sources),
     siParse = parse,
-    siWalked = accountWalked tally,
+    siWalked =
+      whole rows path =>
+        if whole then accountWalked tally rows path
+        hmSet
+          path
+          Extra {
+            exWritten = hmGet path written,
+            exLastLine = hmGet path lastLines,
+            exLeft = hmGet path tally.tlOwn,
+            exPack = packFile rows,
+            exDeclared = reverse rows.declared,
+            exImpls = rows.impls,
+            exModules = hmEntries rows.modules,
+            exAliases = hmEntries rows.aliases,
+            exRenames = hmEntries rows.renames,
+            exExternal = externalUses rows,
+          }
+          kept.kpExtras
+        kept.kpWalked := path :: !kept.kpWalked
+        order := path :: !order,
     siRoots = roots,
     siProject = idsOf False ids,
     siLibrary = idsOf True ids,
+    siHeld = path => hmGet path kept.kpIndexed,
+    siKeep = path held => hmSet path held kept.kpIndexed,
+    siReused =
+      path => match hmGet path kept.kpExtras
+        None => ()
+        Some extra =>
+          each
+            (spellings => hmSet path spellings written)
+            (toList extra.exWritten)
+          each (line => hmSet path line lastLines) (toList extra.exLastLine)
+          each (fileLeft tally path) (toList extra.exLeft)
+          order := path :: !order,
   }
-  applyMoves tally.tlAccounts index
-  addUndeclared index tally.tlFiles tally.tlLeft
+  let extras = filterMap (path => hmGet path kept.kpExtras) (reverse !order)
+  let declared = flatMap (e => e.exDeclared) extras
+  addUndeclared declared (flatMap (e => e.exExternal) extras) tally
   let lastLine path = optionOr identity (hmGet path lastLines)
-  let symbols = symbolsOf sources lastLine index
+  let symbols = symbolsOf sources lastLine declared
+  let imports = hmNew ()
+  let aliases = hmNew ()
+  let renames = hmNew ()
+  each
+    (e =>
+      each ((mid, uses) => hmSet mid uses imports) e.exModules
+      each ((key, target) => hmSet key target aliases) e.exAliases
+      each
+        ((key, spellings) =>
+          hmSet key (spellings ++ optionOr [] (hmGet key renames)) renames)
+        e.exRenames)
+    extras
   Snapshot {
     snId = id,
     snRoot = root,
-    snIndex = pack index,
-    snImpls = index.impls,
-    snImports = index.modules,
+    snIndex = assemble (map (e => e.exPack) extras),
+    snImpls = fold (held e => e.exImpls ++ held) [] extras,
+    snImports = imports,
     snSources = sources,
     snByReal = byReal,
     snSymbols = arrayFromList symbols,
@@ -499,8 +611,8 @@ buildSnapshot stdlibDir root id files =
     snUnparsed = sort !unparsed,
     snOthers = files.flOthers,
     snDependents = files.flDependents,
-    snAliases = index.aliases,
-    snRenames = index.renames,
+    snAliases = aliases,
+    snRenames = renames,
     snLeft = tally.tlLeft,
     snWhole = files.flWhole,
     snFiles = files,
@@ -509,69 +621,93 @@ buildSnapshot stdlibDir root id files =
     snLines = Ref None,
     snTokens = Ref None,
     snChars = Ref None,
+    snKept = kept,
   }
 
 -- What matching the identifiers of the project's files to the index collects.
--- [tlTokens] holds what the parse read of each file until the index has walked it.
+-- [tlTokens] holds what the parse read of each file until the index has walked it,
+-- and [tlOwn] the identifiers of each file that nothing accounts for.
 data Tally = Tally {
-  tlAccounts : Accounts,
   tlFiles : HashMap String Unit,
   tlTokens : HashMap String (List Tok),
   tlLeft : HashMap String (List Site),
+  tlOwn : HashMap String (List Tok),
 }
 
 newTally : Unit -> Tally
 newTally () = Tally {
-  tlAccounts = newAccounts (),
   tlFiles = hmNew (),
   tlTokens = hmNew (),
   tlLeft = hmNew (),
+  tlOwn = hmNew (),
 }
 
--- Match the identifiers of the file [path] to what [index], which has just walked it,
--- says of them, which completes it with the places that gives.
+-- Match the identifiers of the file [path] to what the index recorded walking it,
+-- [rows], which completes them with the places that gives and moves the uses that
+-- were not where the parse said.
 accountWalked : Tally -> RefIndex -> String -> Unit
-accountWalked tally index path = match hmGet path tally.tlTokens
+accountWalked tally rows path = match hmGet path tally.tlTokens
   None => ()
   Some toks =>
     hmRemove path tally.tlTokens
-    hmSet path () tally.tlFiles
-    -- [index.declared] is newest first, so this file's are at its front
-    let own = takeWhile (d => d.dcUri == path) index.declared
-    let members = filter (d => not d.dcExact) own
-    each
-      (t =>
-        let held = optionOr [] (hmGet t.tkText tally.tlLeft)
-        hmSet t.tkText (Site path t.tkLoc :: held) tally.tlLeft)
-      (accountFile tally.tlAccounts index path toks members)
+    let members = filter (d => not d.dcExact) rows.declared
+    let accounts = newAccounts ()
+    let left = accountFile accounts rows path toks members
+    applyMoves accounts rows
+    hmSet path left tally.tlOwn
+    fileLeft tally path left
 
--- File in [left] each use in the files [project] of a name that nothing declares and
--- the language does not have.  A field access is filed by its name alone, so it is one
--- only when no record anywhere has the field.
-addUndeclared : RefIndex ->
-  HashMap String Unit ->
-  HashMap String (List Site) ->
-  Unit
-addUndeclared index project left =
-  let fields = hmNew ()
-  each (d => if d.dcNs == nsField then hmSet d.dcName () fields) index.declared
-  let undeclared key = match split "\t" key
-    ["?ext", ns, name] if not (isBuiltinName ns name)
-      && not (ns == nsField && isSome (hmGet name fields)) => Some name
+-- File the identifiers [left] of the project file [path] that nothing accounts for.
+fileLeft : Tally -> String -> List Tok -> Unit
+fileLeft tally path left =
+  hmSet path () tally.tlFiles
+  each
+    (t =>
+      let held = optionOr [] (hmGet t.tkText tally.tlLeft)
+      hmSet t.tkText (Site path t.tkLoc :: held) tally.tlLeft)
+    left
+
+-- The uses [rows] has of names that no source declares: those of a key the index
+-- made for one, by namespace and name.
+externalUses : RefIndex -> List (String, String, Site)
+externalUses rows =
+  let external key = match split "\t" key
+    ["?ext", ns, name] => Some (ns, name)
     _ => None
-  let add key path loc = match undeclared key
-    Some name if isSome (hmGet path project) =>
-      hmSet name (Site path loc :: optionOr [] (hmGet name left)) left
-    _ => ()
+  flatMap
+      ((key, uses) => match external key
+        Some (ns, name) => map ((path, loc) => (ns, name, Site path loc)) !uses
+        None => [])
+      (hmEntries rows.refs)
+    ++ flatMap
+      ((_, uses) =>
+        filterMap
+          (u =>
+            map
+              ((ns, name) => (
+                ns,
+                name,
+                Site u.luUri (Loc "" u.luFirst 0 u.luLast 0),
+              ))
+              (external u.luKey))
+          !uses)
+      (hmEntries rows.looseIn)
+
+-- File as left over each of the uses [external] in a project file of a name that
+-- nothing declares and the language does not have.  A field access is filed by its
+-- name alone, so it is one only when no record anywhere has the field.
+addUndeclared : List Declared -> List (String, String, Site) -> Tally -> Unit
+addUndeclared declared external tally =
+  let fields = hmNew ()
+  each (d => if d.dcNs == nsField then hmSet d.dcName () fields) declared
   each
-    ((key, rows) =>
-      if isSome (undeclared key) then
-        each ((path, loc) => add key path loc) !rows)
-    (hmEntries index.refs)
-  each
-    ((_, rows) =>
-      each (u => add u.luKey u.luUri (Loc "" u.luFirst 0 u.luLast 0)) !rows)
-    (hmEntries index.looseIn)
+    ((ns, name, site) =>
+      let (Site path _) = site
+      if not (isBuiltinName ns name)
+        && not (ns == nsField && isSome (hmGet name fields))
+        && isSome (hmGet path tally.tlFiles) then
+        hmSet name (site :: optionOr [] (hmGet name tally.tlLeft)) tally.tlLeft)
+    external
 
 unreadable : Gathered -> Bool
 unreadable f = isNone f.gaText
@@ -626,12 +762,12 @@ declaresMain _ = False
 -- The declared names, the project's before the library's, in source order.
 symbolsOf : HashMap String Source ->
   (String -> Int -> Int) ->
-  RefIndex ->
+  List Declared ->
   List Symbol
-symbolsOf sources lastLine index =
+symbolsOf sources lastLine declared =
   let groups = hmNew ()
   let order = Ref []
-  each (addDeclared sources lastLine groups order) (reverse index.declared)
+  each (addDeclared sources lastLine groups order) declared
   let found = filterMap (group => hmGet group groups) !order
   map
     ((i, s) => { s | syOrdinal = i })

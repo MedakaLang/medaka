@@ -19,7 +19,6 @@ constrainedSigPredicateSlots	Decl	2/14
 coreImportLocals	Decl	2/14
 deAliasMethodImports	Decl	1/14
 declBodyVarsOf	Decl	1/14
-declCtorIdentsOf	Decl	3/14
 declKindEntry	Decl	1/14
 declMethodIdentsOf	Decl	2/14
 declMethodNamesOf	Decl	3/14
@@ -47,6 +46,7 @@ implHeadParametric	Decl	2/14
 importDeclNames	Decl	2/14
 importLocOf	Decl	1/14
 importLocReaching	Decl	1/14
+importedContextRows	Decl	2/14
 infer	Expr	30/43
 inferExpected	Expr	1/43
 inferOneIfaceDefaults	Decl	2/14
@@ -69,6 +69,7 @@ methodConstraintNamesOfDecl	Decl	2/14
 nameArguments	Expr	4/43
 negatedI32Lit	Expr	3/43
 occurrenceName	Expr	1/43
+occurrenceSchemes	Expr	1/43
 overlayCachedRows	Decl	1/14
 overlayUnattributed	Decl	1/14
 plainAppHead	Expr	4/43

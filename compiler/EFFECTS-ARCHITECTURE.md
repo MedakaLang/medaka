@@ -719,8 +719,9 @@ session"):
    coherence); every head's kinds are recorded before any field elaborates
    (`recordDeclKinds`, a constant-time prepend per head); a binder used at
    two domain shapes is reported whatever binds it (`reportBinderDomains`,
-   once per signature); an effect failure is located at the first site whose
-   authority lies outside the admitted bound (`effectSiteOf`); a Product
+   once per signature); an effect failure is located at the first site, inside
+   the expression that posed it, whose authority lies outside the admitted
+   bound (`effectSiteOf`); a Product
    label's axes are distinct and a bare literal lifts into a Set first axis
    as a one-element set (`productPrimaryLift`, the one lift); a signature's
    own unlocated diagnostics land on the signature (`atSignature`);

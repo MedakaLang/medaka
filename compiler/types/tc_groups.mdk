@@ -92,7 +92,7 @@ import types.tc_env.{
   ieRowsOwnedBy,
   ifaceTabKey,
   implMethodNameTc,
-  lookupCtor,
+  lookupCtorIdent,
   namesToSet,
   originMethodName,
   seedAlphaLets,
@@ -157,33 +157,11 @@ import types.tc_grants.{clausesAt, clausesOf, evOrdinal}
 import types.tc_init.{InitViolation(..), localCycles}
 import types.tc_occurrence.{ctorHeadShaped, isSyntacticValue, valueReferences}
 import frontend.ast.{
-  Arm(..),
-  Constraint(..),
-  Decl(..),
-  DoStmt(..),
-  Expr(..),
-  FieldAssign(..),
-  FunClause(..),
-  Guard(..),
-  GuardArm(..),
-  Ident(..),
-  IfaceMethod(..),
-  ImplMethod(..),
-  InterpPart(..),
-  LetBind(..),
-  Loc(..),
-  MethodDefault(..),
-  NameRef(..),
-  Ns(..),
-  Pat(..),
-  Require(..),
-  Section(..),
-  Super(..),
-  Ty(..),
-  firstTyLoc,
-  identModule,
-  letBindName,
-  stripLocE,
+  Arm(..), Constraint(..), Decl(..), DoStmt(..), Expr(..), FieldAssign(..),
+  FunClause(..), Guard(..), GuardArm(..), Ident(..), IfaceMethod(..),
+  ImplMethod(..), InterpPart(..), LetBind(..), Loc(..), MethodDefault(..),
+  NameRef(..), Ns(..), Pat(..), Require(..), Section(..), Super(..), Ty(..),
+  firstTyLoc, identModule, letBindName, stripLocE
 }
 import types.repr.{
   AuthResidual(..),
@@ -237,7 +215,7 @@ idSetInsertAll (i :: rest) m = idSetInsertAll rest (IdMap.insert i () m)
 --
 -- The head test is an actual constructor lookup, not a spelling test —
 -- issue 1150 (S0, memory-safety), fixed 2026-08-26.  `isDeclaredCtorHead`
--- asks `lookupCtor env name`, so the predicate now answers "is this name a
+-- asks `lookupCtorIdent`, so the predicate now answers "is this name a
 -- REAL, DECLARED constructor?" instead of "does this name start with a capital
 -- letter?".  Threading the `TcEnv` this needs is why `isNonexpansive`,
 -- `clausesAreValue`/`clauseIsValue`,
@@ -260,7 +238,7 @@ idSetInsertAll (i :: rest) m = idSetInsertAll rest (IdMap.insert i () m)
 -- the binding is value-restricted: `check` REJECTS the program.
 --
 -- Why the lookup is sound (i.e. why "present in the ctor map" implies "really a
--- constructor").  `lookupCtor` reads `TcEnv`'s 2nd `OrdMap`, and that map is
+-- constructor").  `lookupCtorIdent` reads `TcEnv`'s 2nd `OrdMap`, and that map is
 -- written in exactly TWO places — `addCtor` (sole call site, inside
 -- `addVariants`, reached only from `registerVariants`, itself called only from
 -- `registerData`'s `DData` and `DNewtype` arms) and the two prelude ctors
@@ -287,18 +265,20 @@ isNonexpansive : TcEnv -> Expr -> Bool
 isNonexpansive env e = isSyntacticValue (isDeclaredCtorHead env) e
 
 -- The head test itself: `name` is a constructor DECLARED in this `TcEnv`, asked of
--- the environment via `lookupCtor` rather than guessed from its spelling (issue
+-- the environment via `lookupCtorIdent` rather than guessed from its spelling (issue
 -- 1150; see the head-test paragraph on `isNonexpansive` above).  `Ref` stays
 -- excluded by name as defense-in-depth: it is an extern FUNCTION, never passed to
--- `addCtor`, so `lookupCtor` already rejects it on its own.
+-- `addCtor`, so `lookupCtorIdent` already rejects it on its own.
 --
 -- `ctorHeadShaped` is a pure FAST PATH in front of the lookup: an ordinary
 -- function-application head, the overwhelmingly common `let` RHS, fails on a
 -- character read instead of an `OrdMap` probe.  It accepts the emit path's mangled
 -- spelling (`<mid>__<Ctor>`, `types/private_mangle.mdk`) too, so it never narrows.
-isDeclaredCtorHead : TcEnv -> String -> Bool
-isDeclaredCtorHead env name =
-  name /= "Ref" && ctorHeadShaped name && isSome (lookupCtor env name)
+isDeclaredCtorHead : TcEnv -> Option Ident -> String -> Bool
+isDeclaredCtorHead env ident name =
+  name /= "Ref"
+    && ctorHeadShaped name
+    && isSome (lookupCtorIdent env ident name)
 
 -- ── references that take evidence ────────────────────────────────────────────
 -- A reference to a method, to a constrained name or through a numeric literal is
@@ -482,8 +462,8 @@ matchedInstance mctx iface args =
   let rigidIds =
     omFromNames (map intToString (flatMap monoUnboundIds args)) omEmpty
   let candidates = goalCandidates mctx rigidIds args (goalRows mctx iface args)
-  match goalReach mctx args candidates
-    ReachOne row if rowHeadMatches mctx args row => Some row
+  match goalReach args candidates
+    ReachOne row if rowHeadMatches args row => Some row
     _ => determinedGoalInstance mctx iface args
 
 -- The clauses of the method [name] at the instance [row], with the module they are
@@ -567,7 +547,7 @@ clausesDenoteValue : ModuleCtx ->
 clausesDenoteValue mctx seen mid clauses = allList denotes clauses
   where
     denotes ([], rhs) =
-      isSyntacticValue (declaredCtorIn mctx mid) rhs
+      isSyntacticValue (_ => declaredCtorIn mctx mid) rhs
         && allList (declaredRefIsValue mctx seen mid) (valueReferences rhs)
     denotes _ = True
 
@@ -979,7 +959,7 @@ requireGoalsBelow mctx enter rigidIds liveIds (o, walk) =
       if goalIsProjection args rows then
         ReachMany
       else
-        goalReach mctx args (goalCandidates mctx rigidIds args rows)
+        goalReach args (goalCandidates mctx rigidIds args rows)
     match reach
       ReachOne row =>
         let goalsOf =
@@ -2003,38 +1983,49 @@ registerSchemeObligations : ModuleCtx ->
   List UObligation ->
   List (String, Scheme) ->
   Unit
-registerSchemeObligations mctx defIds regs sigTvMaps callObls addedObls xs0 = go xs0
-  where
-    go [] = ()
-    go ((m, sch) :: rest) =
-      -- Record this binding's QUANTIFIED (generalized) var ids as
-      -- caller-deferrable.  A var this binding ∀-quantifies is FORWARDED to its callers
-      -- (each use re-instantiates it fresh), so an end-of-run call obligation carrying
-      -- that exact id is this binding's own deferred predicate — undeterminedGoalExempt
-      -- defers it into the scheme instead of a spurious `Ambiguous instance` reject.
-      -- CRITICAL (S0 #855-review): this uses the POST-generalization `schemeIds`, NOT the
-      -- pre-generalization member monos.  A value-restricted intermediate (`let x = mk n`,
-      -- `mk : Int -> a`) does NOT quantify its var (`Forall []`), so an escaped ambiguous
-      -- var never enters this set and the undetermined-goal verdict rejects it (a1_greet/a1_letleak).
-      mctx.mcCells.deferrableVarIds :=
-        idSetInsertAll (schemeIds sch) mctx.mcCells.deferrableVarIds.value
-      let obs =
-        dedupVecObls
-          (schemeOblsForMember mctx regs sigTvMaps callObls addedObls m sch)
-      if isEmptyL obs then
-        ()
-      else
-        let defId = optionOr 0 (omLookup m defIds)
-        mctx.mcCells.schemeObligationsRef :=
-          ((m, defId), obs) :: mctx.mcCells.schemeObligationsRef.value
-      go rest
+registerSchemeObligations mctx defIds regs sigTvMaps callObls addedObls schemes =
+  each
+    ((m, sch) =>
+      deferQuantified mctx sch
+      recordSchemeContext
+        mctx
+        defIds
+        m
+        (schemeContext mctx regs sigTvMaps callObls addedObls m sch))
+    schemes
+
+-- Record a binding's QUANTIFIED (generalized) var ids as
+-- caller-deferrable.  A var this binding ∀-quantifies is FORWARDED to its callers
+-- (each use re-instantiates it fresh), so an end-of-run call obligation carrying
+-- that exact id is this binding's own deferred predicate — undeterminedGoalExempt
+-- defers it into the scheme instead of a spurious `Ambiguous instance` reject.
+-- This uses the POST-generalization `schemeIds`, NOT the
+-- pre-generalization member monos.  A value-restricted intermediate (`let x = mk n`,
+-- `mk : Int -> a`) does NOT quantify its var (`Forall []`), so an escaped ambiguous
+-- var never enters this set and the undetermined-goal verdict rejects it (a1_greet/a1_letleak).
+export
+deferQuantified : ModuleCtx -> Scheme -> Unit
+deferQuantified mctx sch =
+  mctx.mcCells.deferrableVarIds :=
+    idSetInsertAll (schemeIds sch) mctx.mcCells.deferrableVarIds.value
+
+-- Keep [m]'s [context] for the uses that instantiate it, under its binding id in
+-- [defIds], or 0 for a local.  An empty context has no entry.
+export
+recordSchemeContext : ModuleCtx -> OrdMap Int -> String -> List VecObl -> Unit
+recordSchemeContext _ _ _ [] = ()
+recordSchemeContext mctx defIds m context =
+  mctx.mcCells.schemeObligationsRef :=
+    ((m, optionOr 0 (omLookup m defIds)), context)
+      :: mctx.mcCells.schemeObligationsRef.value
 
 -- #619: a SIGNED binding's scheme context is EXACTLY its declared `=>` predicates
 -- (authoritative); an UNSIGNED binding's is its inferred principal context (direct
 -- dispatch + forwarded).  Signedness is `lookupSigTvMap … = Some` — true for any
 -- signed member, including a signed binding with an EMPTY `=>` (whose declared
 -- context is correctly empty), which is what distinguishes it from an unsigned one.
-schemeOblsForMember : ModuleCtx ->
+export
+schemeContext : ModuleCtx ->
   List ConstraintReg ->
   List (String, Ty, List (String, Mono)) ->
   List (IfaceRef, List Mono, Option Loc) ->
@@ -2042,12 +2033,12 @@ schemeOblsForMember : ModuleCtx ->
   String ->
   Scheme ->
   List VecObl
-schemeOblsForMember mctx regs sigTvMaps callObls addedObls m sch =
-  match lookupSigTvMap m sigTvMaps
+schemeContext mctx regs sigTvMaps callObls addedObls m sch = dedupVecObls
+  (match lookupSigTvMap m sigTvMaps
     Some _ => declaredSchemeOblsFor mctx regs sigTvMaps m (schemeIds sch)
     None =>
       schemeObligationsOf mctx True (schemeIds sch) addedObls
-        ++ forwardedVecObls mctx True (schemeIds sch) callObls
+        ++ forwardedVecObls mctx True (schemeIds sch) callObls)
 
 -- the DECLARED `=>` predicates of signed member [m], each as its argument vector of
 -- scheme-quantified tyvar ids.  A predicate is kept only if EVERY argument is a plain

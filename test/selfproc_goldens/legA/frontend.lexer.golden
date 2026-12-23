@@ -3,11 +3,9 @@ collectComments : String -> List Comment
 commentCol : Comment -> Int
 commentLine : Comment -> Int
 commentText : Comment -> String
-fillLexed : Array Token -> Array Int -> Array (Int, Int) -> List (Token, Int, Int) -> Unit
 isLineBreakAt : Array Char -> Int -> Bool
 layoutWithOffsetPairs : Array Char -> Int -> List (Token, Int, Int)
 layoutWithOffsets : Array Char -> Int -> List (Token, Int)
-lexSource : String -> LexedSource
 offsetToLineCol : String -> Int -> (Int, Int)
 offsetsToLines : Array Char -> List Int -> List Int
 offsetsToLinesGo : Array Char -> List Int -> Int -> Int -> List Int

@@ -137,6 +137,7 @@ nonGuardedRows : ModuleCtx -> List Arm -> List (List Pat)
 noteHeadCtor : Pat -> Map String Unit -> Map String Unit
 numArithOp : DynCtx -> Mono -> Mono -> Mono
 occurrenceName : Expr -> Option String
+occurrenceSchemes : TcEnv -> Expr -> String -> List Scheme
 openLocalScope : ModuleCtx -> String -> ScopeId
 openLocalScopeIf : ModuleCtx -> String -> Option ScopeId
 operandSpan : Expr -> Option Loc
@@ -158,7 +159,7 @@ readValueOf : TcEnv -> Mono -> EvId -> Mono
 recordCalleeBound : TcEnv -> Expr -> EffRow -> Unit
 recordLocalRecOcc : ModuleCtx -> String -> EvId -> Unit
 recordOccurrenceFileBound : TcEnv -> Expr -> String -> Mono -> Unit
-registerLocalScheme : ModuleCtx -> String -> Scheme -> Int -> Int -> Int -> Unit
+registerLocalScheme : ModuleCtx -> String -> Scheme -> Int -> Int -> Int -> List VecObl
 reportedRead : ModuleCtx -> Mono
 resultStoredAt : TcEnv -> Expr -> Mono -> Mono -> Unit
 scheduleMatchChecks : TcEnv -> Mono -> List Arm -> Option Loc -> Unit

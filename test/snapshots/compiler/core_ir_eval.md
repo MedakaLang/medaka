@@ -1,5 +1,5 @@
 # META
-source_lines=962
+source_lines=958
 stages=DESUGAR,MARK
 # SOURCE
 -- Core IR evaluator — STAGE2-DESIGN §2.1's "trivial Core-IR tree-walker" that
@@ -48,7 +48,6 @@ import ir.core_ir.{
   CImplEntry(..),
   CImplBody(..),
   CProgram(..),
-  mkApp,
   CTree(..),
   CTBranch(..),
   CHead(..),
@@ -62,7 +61,7 @@ import ir.core_ir_lower.{
 }
 import ir.let_group.{cellExterns}
 import types.program_facts.{ProgramFacts(..), emptyFacts}
-import support.util.{isEmptyL, dedup, contains, filterList}
+import support.util.{dedup, contains, filterList}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import types.private_mangle.{mangleCtorCollisions}
 import types.dispatch_keys.{buildCtorToType}
@@ -138,7 +137,11 @@ ceval _ (CLit l) = litValue l
 ceval env (CVar x _) = if startsWithAt x then VUnit else lookupEnv env x
 -- The head and every argument are evaluated, left to right, before the head is
 -- applied to any of them, whatever the call's mode: an over-applied function's
--- body runs after all its arguments.
+-- body runs after all its arguments.  A method or constrained function named by
+-- the head is a function of its dictionaries, so its body runs after them too.
+ceval env (CApp (f@(CMethod _ _ | CDict _ _)) args _) =
+  let vs = cevalArgs env args
+  applyValues (ceval env f) vs
 ceval env (CApp f args _) =
   let fv = ceval env f
   applyValues fv (cevalArgs env args)
@@ -577,22 +580,15 @@ cImplEntryValues env ent = [cImplEntryValue env ent]
 
 cImplBodyValue : EvalEnv (Value e) -> CImplBody -> Value e
 cImplBodyValue env (CImplTagged tag key _ _ positions pats body) =
-  VTypedImpl tag key positions 0 (cImplMethodValue env positions pats body)
+  VTypedImpl tag key positions 0 (cImplMethodValue env pats body)
 cImplBodyValue env (CImplDefault _ tag key _ positions pats body) =
-  VTypedImpl tag key positions 0 (cImplMethodValue env positions pats body)
+  VTypedImpl tag key positions 0 (cImplMethodValue env pats body)
 
--- A point-free (no-param) impl/default body: defer a return-position method as a
--- VThunk, evaluated at each occurrence; otherwise eta-expand so the discriminating
--- arg still reaches the body (mirrors eval.mdk's implMethodValue / Phase 121).
-cImplMethodValue : EvalEnv (Value e) -> List Int -> List Pat -> CExpr -> Value e
-cImplMethodValue env positions [] body
-  | isEmptyL positions = VThunk (_ => ceval env body)
-  | otherwise =
-    VClosureF
-      env
-      [PVar "$eta" (Loc "" 0 0 0 0) noBinderId]
-      (e => ceval e (mkApp body [CVar "$eta" AGlobal]))
-cImplMethodValue env _ pats body = VClosureF env pats (e => ceval e body)
+-- A no-param impl/default body is a VThunk, evaluated at each occurrence (mirrors
+-- eval.mdk's implMethodValue).
+cImplMethodValue : EvalEnv (Value e) -> List Pat -> CExpr -> Value e
+cImplMethodValue env [] body = VThunk (_ => ceval env body)
+cImplMethodValue env pats body = VClosureF env pats (e => ceval e body)
 
 cevalArgs : EvalEnv (Value e) -> List CExpr -> <e> List (Value e)
 cevalArgs _ [] = []
@@ -970,11 +966,11 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "Lit" true) (mem "Pat" true) (mem "Addr" true) (mem "Decl" false) (mem "Expr" true) (mem "NameRef" true) (mem "Ident" true) (mem "Ns" true) (mem "Loc" true) (mem "noBinderId" false) (mem "identModule" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapDecl" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "runtimeExternSymbol" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CProgram" true) (mem "mkApp" false) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "FailSite" true))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CProgram" true) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "FailSite" true))))
 (DUse false (UseGroup ("ir" "core_ir_lower") ((mem "lowerGroupsWith" false) (mem "lowerImplsWithFacts" false) (mem "instanceReqCounts" false) (mem "declaredMethodArities" false))))
 (DUse false (UseGroup ("ir" "let_group") ((mem "cellExterns" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true) (mem "emptyFacts" false))))
-(DUse false (UseGroup ("support" "util") ((mem "isEmptyL" false) (mem "dedup" false) (mem "contains" false) (mem "filterList" false))))
+(DUse false (UseGroup ("support" "util") ((mem "dedup" false) (mem "contains" false) (mem "filterList" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangleCtorCollisions" false))))
 (DUse false (UseGroup ("types" "dispatch_keys") ((mem "buildCtorToType" false))))
@@ -982,6 +978,7 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DTypeSig true "ceval" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "CExpr") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "ceval" (PWild (PCon "CLit" (PVar "l"))) (EApp (EVar "litValue") (EVar "l")))
 (DFunDef false "ceval" ((PVar "env") (PCon "CVar" (PVar "x") PWild)) (EIf (EApp (EVar "startsWithAt") (EVar "x")) (EVar "VUnit") (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "x"))))
+(DFunDef false "ceval" ((PVar "env") (PCon "CApp" (PAs "f" (POr (PCon "CMethod" PWild PWild) (PCon "CDict" PWild PWild))) (PVar "args") PWild)) (EBlock (DoLet false false (PVar "vs") (EApp (EApp (EVar "cevalArgs") (EVar "env")) (EVar "args"))) (DoExpr (EApp (EApp (EVar "applyValues") (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "f"))) (EVar "vs")))))
 (DFunDef false "ceval" ((PVar "env") (PCon "CApp" (PVar "f") (PVar "args") PWild)) (EBlock (DoLet false false (PVar "fv") (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "f"))) (DoExpr (EApp (EApp (EVar "applyValues") (EVar "fv")) (EApp (EApp (EVar "cevalArgs") (EVar "env")) (EVar "args"))))))
 (DFunDef false "ceval" ((PVar "env") (PCon "CLam" (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EVar "VClosureF") (EVar "env")) (EVar "pats")) (ELam ((PVar "e")) (EApp (EApp (EVar "ceval") (EVar "e")) (EVar "body")))))
 (DFunDef false "ceval" ((PVar "env") (PCon "CLet" (PCon "True") (PCon "PVar" (PVar "f") PWild PWild) (PVar "e1") (PVar "e2"))) (EApp (EApp (EApp (EApp (EVar "cevalRecLet") (EVar "env")) (EVar "f")) (EVar "e1")) (EVar "e2")))
@@ -1122,11 +1119,11 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DTypeSig false "cImplEntryValues" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "CImplEntry") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "Value") (TyVar "e"))))))))
 (DFunDef false "cImplEntryValues" ((PVar "env") (PVar "ent")) (EListLit (EApp (EApp (EVar "cImplEntryValue") (EVar "env")) (EVar "ent"))))
 (DTypeSig false "cImplBodyValue" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "CImplBody") (TyApp (TyCon "Value") (TyVar "e")))))
-(DFunDef false "cImplBodyValue" ((PVar "env") (PCon "CImplTagged" (PVar "tag") (PVar "key") PWild PWild (PVar "positions") (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EApp (EApp (EVar "VTypedImpl") (EVar "tag")) (EVar "key")) (EVar "positions")) (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "cImplMethodValue") (EVar "env")) (EVar "positions")) (EVar "pats")) (EVar "body"))))
-(DFunDef false "cImplBodyValue" ((PVar "env") (PCon "CImplDefault" PWild (PVar "tag") (PVar "key") PWild (PVar "positions") (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EApp (EApp (EVar "VTypedImpl") (EVar "tag")) (EVar "key")) (EVar "positions")) (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "cImplMethodValue") (EVar "env")) (EVar "positions")) (EVar "pats")) (EVar "body"))))
-(DTypeSig false "cImplMethodValue" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Value") (TyVar "e")))))))
-(DFunDef false "cImplMethodValue" ((PVar "env") (PVar "positions") (PList) (PVar "body")) (EIf (EApp (EVar "isEmptyL") (EVar "positions")) (EApp (EVar "VThunk") (ELam (PWild) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "body")))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "VClosureF") (EVar "env")) (EListLit (EApp (EApp (EApp (EVar "PVar") (ELit (LString "$eta"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))) (ELam ((PVar "e")) (EApp (EApp (EVar "ceval") (EVar "e")) (EApp (EApp (EVar "mkApp") (EVar "body")) (EListLit (EApp (EApp (EVar "CVar") (ELit (LString "$eta"))) (EVar "AGlobal"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DFunDef false "cImplMethodValue" ((PVar "env") PWild (PVar "pats") (PVar "body")) (EApp (EApp (EApp (EVar "VClosureF") (EVar "env")) (EVar "pats")) (ELam ((PVar "e")) (EApp (EApp (EVar "ceval") (EVar "e")) (EVar "body")))))
+(DFunDef false "cImplBodyValue" ((PVar "env") (PCon "CImplTagged" (PVar "tag") (PVar "key") PWild PWild (PVar "positions") (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EApp (EApp (EVar "VTypedImpl") (EVar "tag")) (EVar "key")) (EVar "positions")) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "cImplMethodValue") (EVar "env")) (EVar "pats")) (EVar "body"))))
+(DFunDef false "cImplBodyValue" ((PVar "env") (PCon "CImplDefault" PWild (PVar "tag") (PVar "key") PWild (PVar "positions") (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EApp (EApp (EVar "VTypedImpl") (EVar "tag")) (EVar "key")) (EVar "positions")) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "cImplMethodValue") (EVar "env")) (EVar "pats")) (EVar "body"))))
+(DTypeSig false "cImplMethodValue" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Value") (TyVar "e"))))))
+(DFunDef false "cImplMethodValue" ((PVar "env") (PList) (PVar "body")) (EApp (EVar "VThunk") (ELam (PWild) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "body")))))
+(DFunDef false "cImplMethodValue" ((PVar "env") (PVar "pats") (PVar "body")) (EApp (EApp (EApp (EVar "VClosureF") (EVar "env")) (EVar "pats")) (ELam ((PVar "e")) (EApp (EApp (EVar "ceval") (EVar "e")) (EVar "body")))))
 (DTypeSig false "cevalArgs" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "cevalArgs" (PWild (PList)) (EListLit))
 (DFunDef false "cevalArgs" ((PVar "env") (PCons (PVar "a") (PVar "rest"))) (EBlock (DoLet false false (PVar "v") (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "a"))) (DoExpr (EBinOp "::" (EVar "v") (EApp (EApp (EVar "cevalArgs") (EVar "env")) (EVar "rest"))))))
@@ -1185,11 +1182,11 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "Lit" true) (mem "Pat" true) (mem "Addr" true) (mem "Decl" false) (mem "Expr" true) (mem "NameRef" true) (mem "Ident" true) (mem "Ns" true) (mem "Loc" true) (mem "noBinderId" false) (mem "identModule" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapDecl" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "runtimeExternSymbol" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CProgram" true) (mem "mkApp" false) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "FailSite" true))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CProgram" true) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "FailSite" true))))
 (DUse false (UseGroup ("ir" "core_ir_lower") ((mem "lowerGroupsWith" false) (mem "lowerImplsWithFacts" false) (mem "instanceReqCounts" false) (mem "declaredMethodArities" false))))
 (DUse false (UseGroup ("ir" "let_group") ((mem "cellExterns" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true) (mem "emptyFacts" false))))
-(DUse false (UseGroup ("support" "util") ((mem "isEmptyL" false) (mem "dedup" false) (mem "contains" false) (mem "filterList" false))))
+(DUse false (UseGroup ("support" "util") ((mem "dedup" false) (mem "contains" false) (mem "filterList" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangleCtorCollisions" false))))
 (DUse false (UseGroup ("types" "dispatch_keys") ((mem "buildCtorToType" false))))
@@ -1197,6 +1194,7 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DTypeSig true "ceval" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "CExpr") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "ceval" (PWild (PCon "CLit" (PVar "l"))) (EApp (EVar "litValue") (EVar "l")))
 (DFunDef false "ceval" ((PVar "env") (PCon "CVar" (PVar "x") PWild)) (EIf (EApp (EVar "startsWithAt") (EVar "x")) (EVar "VUnit") (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "x"))))
+(DFunDef false "ceval" ((PVar "env") (PCon "CApp" (PAs "f" (POr (PCon "CMethod" PWild PWild) (PCon "CDict" PWild PWild))) (PVar "args") PWild)) (EBlock (DoLet false false (PVar "vs") (EApp (EApp (EVar "cevalArgs") (EVar "env")) (EVar "args"))) (DoExpr (EApp (EApp (EVar "applyValues") (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "f"))) (EVar "vs")))))
 (DFunDef false "ceval" ((PVar "env") (PCon "CApp" (PVar "f") (PVar "args") PWild)) (EBlock (DoLet false false (PVar "fv") (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "f"))) (DoExpr (EApp (EApp (EVar "applyValues") (EVar "fv")) (EApp (EApp (EVar "cevalArgs") (EVar "env")) (EVar "args"))))))
 (DFunDef false "ceval" ((PVar "env") (PCon "CLam" (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EVar "VClosureF") (EVar "env")) (EVar "pats")) (ELam ((PVar "e")) (EApp (EApp (EVar "ceval") (EVar "e")) (EVar "body")))))
 (DFunDef false "ceval" ((PVar "env") (PCon "CLet" (PCon "True") (PCon "PVar" (PVar "f") PWild PWild) (PVar "e1") (PVar "e2"))) (EApp (EApp (EApp (EApp (EVar "cevalRecLet") (EVar "env")) (EVar "f")) (EVar "e1")) (EVar "e2")))
@@ -1337,11 +1335,11 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DTypeSig false "cImplEntryValues" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "CImplEntry") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "Value") (TyVar "e"))))))))
 (DFunDef false "cImplEntryValues" ((PVar "env") (PVar "ent")) (EListLit (EApp (EApp (EVar "cImplEntryValue") (EVar "env")) (EVar "ent"))))
 (DTypeSig false "cImplBodyValue" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "CImplBody") (TyApp (TyCon "Value") (TyVar "e")))))
-(DFunDef false "cImplBodyValue" ((PVar "env") (PCon "CImplTagged" (PVar "tag") (PVar "key") PWild PWild (PVar "positions") (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EApp (EApp (EVar "VTypedImpl") (EVar "tag")) (EVar "key")) (EVar "positions")) (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "cImplMethodValue") (EVar "env")) (EVar "positions")) (EVar "pats")) (EVar "body"))))
-(DFunDef false "cImplBodyValue" ((PVar "env") (PCon "CImplDefault" PWild (PVar "tag") (PVar "key") PWild (PVar "positions") (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EApp (EApp (EVar "VTypedImpl") (EVar "tag")) (EVar "key")) (EVar "positions")) (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "cImplMethodValue") (EVar "env")) (EVar "positions")) (EVar "pats")) (EVar "body"))))
-(DTypeSig false "cImplMethodValue" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Value") (TyVar "e")))))))
-(DFunDef false "cImplMethodValue" ((PVar "env") (PVar "positions") (PList) (PVar "body")) (EIf (EApp (EVar "isEmptyL") (EVar "positions")) (EApp (EVar "VThunk") (ELam (PWild) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "body")))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "VClosureF") (EVar "env")) (EListLit (EApp (EApp (EApp (EVar "PVar") (ELit (LString "$eta"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))) (ELam ((PVar "e")) (EApp (EApp (EVar "ceval") (EVar "e")) (EApp (EApp (EVar "mkApp") (EVar "body")) (EListLit (EApp (EApp (EVar "CVar") (ELit (LString "$eta"))) (EVar "AGlobal"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DFunDef false "cImplMethodValue" ((PVar "env") PWild (PVar "pats") (PVar "body")) (EApp (EApp (EApp (EVar "VClosureF") (EVar "env")) (EVar "pats")) (ELam ((PVar "e")) (EApp (EApp (EVar "ceval") (EVar "e")) (EVar "body")))))
+(DFunDef false "cImplBodyValue" ((PVar "env") (PCon "CImplTagged" (PVar "tag") (PVar "key") PWild PWild (PVar "positions") (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EApp (EApp (EVar "VTypedImpl") (EVar "tag")) (EVar "key")) (EVar "positions")) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "cImplMethodValue") (EVar "env")) (EVar "pats")) (EVar "body"))))
+(DFunDef false "cImplBodyValue" ((PVar "env") (PCon "CImplDefault" PWild (PVar "tag") (PVar "key") PWild (PVar "positions") (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EApp (EApp (EVar "VTypedImpl") (EVar "tag")) (EVar "key")) (EVar "positions")) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "cImplMethodValue") (EVar "env")) (EVar "pats")) (EVar "body"))))
+(DTypeSig false "cImplMethodValue" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Value") (TyVar "e"))))))
+(DFunDef false "cImplMethodValue" ((PVar "env") (PList) (PVar "body")) (EApp (EVar "VThunk") (ELam (PWild) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "body")))))
+(DFunDef false "cImplMethodValue" ((PVar "env") (PVar "pats") (PVar "body")) (EApp (EApp (EApp (EVar "VClosureF") (EVar "env")) (EVar "pats")) (ELam ((PVar "e")) (EApp (EApp (EVar "ceval") (EVar "e")) (EVar "body")))))
 (DTypeSig false "cevalArgs" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "cevalArgs" (PWild (PList)) (EListLit))
 (DFunDef false "cevalArgs" ((PVar "env") (PCons (PVar "a") (PVar "rest"))) (EBlock (DoLet false false (PVar "v") (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "a"))) (DoExpr (EBinOp "::" (EVar "v") (EApp (EApp (EVar "cevalArgs") (EVar "env")) (EVar "rest"))))))

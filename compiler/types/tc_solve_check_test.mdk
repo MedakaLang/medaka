@@ -27,7 +27,6 @@ import types.tc_solve_check.{
   setFunConstraintEntry,
   setFunPredicateSlots,
   setModulePredicateSlots,
-  survivorNameOfId,
 }
 import types.tc_test_support.{boolM, fresh, ifaceOf, intM, sigsOf, varM}
 import types.tc_types.{
@@ -184,14 +183,6 @@ test "a call predicate whose interface has no name is dropped, any other is kept
 
 predText : (IfaceRef, List Mono, Option Loc) -> (String, List String)
 predText (iface, args, _) = (iface.irName, map ppMono args)
-
-test "a survivor is named by the signature variable its id belongs to" = expectAll
-  [
-    expectEqual (Some "b") (survivorNameOfId 4 [("a", varM 3), ("b", varM 4)]),
-    expectEqual None (survivorNameOfId 5 [("a", varM 3), ("b", varM 4)]),
-    expectEqual None (survivorNameOfId 3 [("a", intM)]),
-    expectEqual None (survivorNameOfId 3 []),
-  ]
 
 test "the dispatch monos of an occurrence are the types at the interface parameter's positions" =
   let sig = sigsOf (parse "x : a -> Int")

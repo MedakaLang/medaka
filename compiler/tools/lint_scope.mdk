@@ -38,6 +38,7 @@ import frontend.ast.{
   RecPatField(..),
   UseMember(..),
   UsePath(..),
+  bareDecl,
   noDeclLoc,
 }
 import frontend.ast_walk.{BodyOwner(..), DeclBody(..), childExprs, declBodies}
@@ -213,7 +214,6 @@ declNames (DInterface { supers, methods, ... }) =
   map superName supers ++ flatMap ifaceMethodNames methods
 declNames (DImpl { iface, tys, reqs, ... }) =
   iface :: flatMap tyNames tys ++ flatMap requireNames reqs
-declNames (DAttrib _ d) = declNames d
 declNames _ = []
 
 variantNames : Variant -> List String
@@ -302,7 +302,8 @@ recFieldNames _ = []
 -- ── building ──────────────────────────────────────────────────────────────────
 export
 buildScopes : List Decl -> FileScopes
-buildScopes prog =
+buildScopes decls =
+  let prog = map bareDecl decls
   let w = W (Ref []) (Ref []) (Ref []) (Ref 0) (Ref [])
   let imports = mintIndexedFrame w (flatMap importSites prog)
   let tops = mintIndexedFrame w (flatMap topSites prog)
@@ -368,7 +369,6 @@ topSites (DExtern (ExternDecl { edName = n, edLoc = l, ... })) =
   [plainSite n l BTopLevel]
 topSites (DLetGroup _ binds) = map (letBindSite BLetGroup) binds
 topSites (DInterface { methods, ... }) = flatMap ifaceMethodSite methods
-topSites (DAttrib _ d) = topSites d
 topSites _ = []
 
 ifaceMethodSite : IfaceMethod -> List Site

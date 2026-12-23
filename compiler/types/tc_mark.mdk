@@ -307,7 +307,7 @@ boundInsert (n :: rest) b = boundInsert rest (omInsert n "" b)
 -- every reference for a value.  A candidate that does not
 -- generalize with predicates abstracts nothing and its uses stay plain variables.
 localAbsCandidate : Expr -> Bool
-localAbsCandidate e = isSyntacticValue ctorHeadShaped e
+localAbsCandidate e = isSyntacticValue (_ name => ctorHeadShaped name) e
 
 localAbsCandidateBind : LetBind -> Bool
 localAbsCandidateBind (LetBind _ clauses _ _) =

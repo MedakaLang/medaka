@@ -13,6 +13,7 @@
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_elab`, `tc_global`,
 -- `tc_stamp`, `tc_module`.
 
+import types.registry.{spLookup}
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
   refBindingId,
@@ -116,15 +117,8 @@ import types.tc_state.{
   wWindow,
 }
 import types.tc_env.{
-  extendLocalVar,
-  extendLocalVars,
-  funClausePair,
-  lookupCtor,
-  lookupLocalFlag,
-  lookupHeadRecord,
-  lookupMethodRow,
-  lookupVar,
-  seedAlphaLets,
+  extendLocalVar, extendLocalVars, funClausePair, lookupLocalFlag,
+  lookupHeadRecord, lookupMethodRow, lookupVar, seedAlphaLets
 }
 import types.tc_diag.{pushTypeError, pushTypeErrorHelpFixAt, recordTypeError}
 import types.tc_unify.{
@@ -253,8 +247,11 @@ import types.tc_groups.{
   letBindGeneralizes,
   letGroupComponents,
   localIsValue,
+  deferQuantified,
+  recordSchemeContext,
   registerSchemeObligations,
   residualsOf,
+  schemeContext,
   sccProtectedSignatureIds,
   sigConstraintArgTys,
   sigConstraints,
@@ -294,6 +291,7 @@ import types.tc_infer_records.{
 }
 import frontend.ast.{
   OpPlace(..),
+  stripLocE,
   noDeclLoc,
   Arm(..),
   BinderId(..),
@@ -330,6 +328,7 @@ import types.repr.{
   Mono(..),
   Scheme(..),
   Tyvar(..),
+  VecObl,
   normalize,
   ppMono,
 }
@@ -818,7 +817,6 @@ blockRecLet env x xloc bid e =
     nbAmbiguityObls = addedObls,
     nbGuard = localNumGuard env.teDyn.dcModule addedObls callN0,
   }  -- PLAN.md #11 / RETPOS soundness
-  recordLocalBind env.teDyn.dcModule x xloc bid t1  -- LSP hover (block rec-let bypasses inferPat)
   let sch =
     genBindingRestricted
       env.teDyn
@@ -827,7 +825,8 @@ blockRecLet env x xloc bid e =
       True
       pureRow
       t1  -- #866
-  registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
+  let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
+  recordLocalBind env.teDyn.dcModule x xloc bid t1 context
   registerLocalAbsIf env.teDyn.dcModule x lscope sch oblN0 callN0
   seedAlphaLets (extendLocalVar env x sch) x e  -- WS-2: α scope-seed
 
@@ -856,7 +855,6 @@ blockLet env (PVar x xloc bid) e =
     nbAmbiguityObls = addedObls,
     nbGuard = localNumGuard env.teDyn.dcModule addedObls callN0,
   }  -- PLAN.md #11 / RETPOS soundness
-  recordLocalBind env.teDyn.dcModule x (Some xloc) bid t  -- LSP hover (block let bypasses inferPat)
   let sch =
     genBindingRestricted
       env.teDyn
@@ -870,7 +868,8 @@ blockLet env (PVar x xloc bid) e =
         [e])
       pureRow
       t  -- #866
-  registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
+  let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
+  recordLocalBind env.teDyn.dcModule x (Some xloc) bid t context
   registerLocalAbsIf env.teDyn.dcModule x lscope sch oblN0 callN0
   -- WS-2: α scope-seed — bindings are immutable, so the prefix is stable.
   seedAlphaLets (extendLocalVar env x sch) x e
@@ -1644,11 +1643,17 @@ occurrenceName _ = None
 -- value of the module has two schemes, and either may be the one it was typed by.
 recordOccurrenceFileBound : TcEnv -> Expr -> String -> Mono -> Unit
 recordOccurrenceFileBound env e x ty =
-  let own = map (v => v.vsScheme) (standaloneValueBinding env x)
   each
     ((Forall _ _ _ _ _ body) =>
       recordInstanceFileBound env.teDyn.dcModule e body ty)
-    (somes [own, lookupVar env x])
+    (occurrenceSchemes env (stripLocE e) x)
+
+occurrenceSchemes : TcEnv -> Expr -> String -> List Scheme
+occurrenceSchemes env (ERef _ (Global (i@(Ident NsCtor _ _)))) x =
+  somes [spLookup (Some i) x env.teCtors]
+occurrenceSchemes env _ x =
+  let own = map (v => v.vsScheme) (standaloneValueBinding env x)
+  somes [own, lookupVar env x]
 
 inferVar : TcEnv -> String -> Mono
 inferVar env x = inferVarId env x 0
@@ -1665,9 +1670,10 @@ inferVarId env x id = match maybeStandaloneValueMono env x
 -- scheme, not the value `lookupVar` prefers: a capitalised extern of the
 -- runtime catalog (`extern Ref`) holds the value row of the same spelling.
 inferRef : TcEnv -> String -> NameRef -> Mono
-inferRef env x (Global (Ident NsCtor _ _)) = match lookupCtor env x
-  Some s => inferVarSchemeId env x 0 s
-  None => inferVarId env x 0
+inferRef env x (Global (i@(Ident NsCtor _ _))) =
+  match spLookup (Some i) x env.teCtors
+    Some s => inferVarSchemeId env x 0 s
+    None => unboundVarFresh env.teDyn.dcModule x
 inferRef env x r = inferVarId env x (refBindingId env.teDyn.dcModule x r)
 
 inferVarPlainId : TcEnv -> String -> Int -> Mono
@@ -2324,7 +2330,6 @@ inferRecLet outer x xloc bid e1 e2 =
     nbAmbiguityObls = addedObls,
     nbGuard = localNumGuard env.teDyn.dcModule addedObls callN0,
   }  -- PLAN.md #11 / RETPOS soundness
-  recordLocalBind env.teDyn.dcModule x xloc bid t1  -- LSP hover (recursive PVar let bypasses inferPat)
   let sch =
     genBindingRestricted
       env.teDyn
@@ -2333,7 +2338,8 @@ inferRecLet outer x xloc bid e1 e2 =
       True
       pureRow
       t1  -- #866
-  registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
+  let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
+  recordLocalBind env.teDyn.dcModule x xloc bid t1 context
   registerLocalAbsIf env.teDyn.dcModule x lscope sch oblN0 callN0
   infer
     (envAt
@@ -2404,7 +2410,14 @@ sourceBindingArity _ = 0
 -- A local binding whose scheme keeps class predicates is dictionary-abstracted
 -- (`registerLocalAbs`): each use applies it to dictionaries solved at the use, so its
 -- constrained vars generalize and defer exactly as described above.
-registerLocalScheme : ModuleCtx -> String -> Scheme -> Int -> Int -> Int -> Unit
+-- Returns the context the binder generalized under.
+registerLocalScheme : ModuleCtx ->
+  String ->
+  Scheme ->
+  Int ->
+  Int ->
+  Int ->
+  List VecObl
 registerLocalScheme mctx x sch oblN0 callN0 _dictN0 =
   declareQuantified mctx sch
   -- Obligations registered universally; do not gate to IMPL/DEFAULT
@@ -2413,11 +2426,12 @@ registerLocalScheme mctx x sch oblN0 callN0 _dictN0 =
   let callOblsDelta = callOblsWindow mctx callN0
   -- The dict-slot's forwarded obligation is ALREADY in callOblsDelta as the
   -- mirroring PCallSlot obligation recorded at inferDictAtFound (recordCallObligations,
-  -- beside pushDictApp), reaching schemeOblsForMember via forwardedVecObls; re-deriving it
+  -- beside pushDictApp), reaching schemeContext via forwardedVecObls; re-deriving it
   -- would be a redundant second source.
-  registerSchemeObligations mctx omEmpty [] [] callOblsDelta addedObls [
-    (x, sch),
-  ]
+  deferQuantified mctx sch
+  let context = schemeContext mctx [] [] callOblsDelta addedObls x sch
+  recordSchemeContext mctx omEmpty x context
+  context
 
 -- A generalized local's quantified variables are its uses' to choose, as a
 -- signature's are its callers' (DICT-SEMANTICS §3), so they are declared before
@@ -2493,7 +2507,6 @@ inferLetBody : TcEnv ->
   Option ScopeId ->
   Mono
 inferLetBody env bodyLoc (PVar x xloc bid) t1 residuals e1 e2 oblN0 callN0 dictN0 lscope =
-  recordLocalBind env.teDyn.dcModule x (Some xloc) bid t1  -- LSP hover (PVar let bypasses inferPat)
   let sch =
     genBindingRestricted
       env.teDyn
@@ -2507,7 +2520,8 @@ inferLetBody env bodyLoc (PVar x xloc bid) t1 residuals e1 e2 oblN0 callN0 dictN
         [e1])
       pureRow
       t1  -- #866
-  registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
+  let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
+  recordLocalBind env.teDyn.dcModule x (Some xloc) bid t1 context
   registerLocalAbsIf env.teDyn.dcModule x lscope sch oblN0 callN0
   infer (envAt bodyLoc (seedAlphaLets (extendLocalVar env x sch) x e1)) e2  -- WS-2: α scope-seed
 inferLetBody env bodyLoc pat t1 _ _ e2 _ _ _ _ =
@@ -3237,7 +3251,7 @@ inferLetBinds env ((LetBind name clauses _ _, (_, owned)) :: rest) =
   lscope :: inferLetBinds env rest
 
 -- A binder's declared variables join the set every instance-head matcher holds
--- rigid (`matchEqPairs`), from the binder's close on.
+-- rigid (`declaredSigVarIds`), from the binder's close on.
 export
 declareRigidVars : ModuleCtx -> List String -> Unit
 declareRigidVars _mctx [] = ()
@@ -3330,6 +3344,7 @@ preunifySigsEx mctx xs0 = go xs0
           stateContext
             mctx
             member.smScope
+            [signedMono]
             (declaredPredicateSlots reg.crIfaceMonos reg.crArgVecs)
           (reg :: restRegs, (m, ty, tvs) :: restTvs)
         None =>

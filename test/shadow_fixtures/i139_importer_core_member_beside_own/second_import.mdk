@@ -1,0 +1,8 @@
+import core.{optionOr}
+import other.{unrelated}
+
+optionOr : Int -> Int
+optionOr x = x + 1
+
+main : <Stdout> Unit
+main = println (optionOr unrelated)

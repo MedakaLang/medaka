@@ -1,0 +1,9 @@
+{
+  "name": "medaka-lsp",
+  "version": "0.1.0",
+  "description": "The Medaka language server for .mdk files: a file's errors and warnings after each edit, with no tool call, and navigation by meaning.",
+  "author": { "name": "The Medaka project" },
+  "homepage": "https://medaka-lang.dev",
+  "repository": "https://github.com/MedakaLang/medaka",
+  "license": "Apache-2.0"
+}

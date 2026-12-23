@@ -199,7 +199,7 @@ implMethodEntry : EvalEnv (Value a) -> List ((String, String, String), List Int)
 implMethodNames : List Decl -> List String
 implMethodReqCountEntry : String -> ImplMethod -> ((String, String), Int)
 implMethodReqCounts : Option DispositionTable -> Decl -> List ((String, String), Int)
-implMethodValue : EvalEnv (Value a) -> List Int -> List Pat -> Expr -> Value a
+implMethodValue : EvalEnv (Value a) -> List Pat -> Expr -> Value a
 importFrameOf : ModExports (Value a) -> List (String, ModExports (Value a)) -> List Decl -> List (String, Ref (Value a))
 importsMapFor : List SiblingPair -> String -> List (String, ModExports (Value a)) -> List (String, ModExports (Value a)) -> List (String, ModExports (Value a))
 inCharRange : String -> String -> String -> Bool -> Bool
@@ -289,6 +289,7 @@ moduleMethodNamesOf : Decl -> List String
 modulePathMap : Ref (List (String, String))
 namedCtorFields : String -> List (Value a) -> Option (List (String, Value a))
 namesEntry : String -> Bool
+namesEvidence : Expr -> Bool
 narrowMethod : EvalEnv (Value a) -> String -> Value a -> String -> <a> Value a
 narrowToIface : String -> Value a -> Value a
 narrowedWord : EvalEnv (Value a) -> Route -> Value a -> <a> String
@@ -582,7 +583,7 @@ selectByName : String -> List (String, (Int, Value a)) -> List (Int, Value a)
 selectedImplBody : Value a -> Value a
 selfBind : String -> (String, String)
 shadowedFun : List String -> Decl -> Bool
-sharedDefaultValue : EvalEnv (Value a) -> List Int -> List Pat -> Expr -> String -> Value a
+sharedDefaultValue : EvalEnv (Value a) -> List Pat -> Expr -> String -> Value a
 signExtend32 : Int -> Int
 sortByScore : List (Int, Value a) -> List (Int, Value a)
 sortGo : List (Int, Value a) -> List (Int, Value a) -> List (Int, Value a)

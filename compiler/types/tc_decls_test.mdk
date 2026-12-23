@@ -23,9 +23,11 @@ import test.{
   expectEqual,
 }
 import frontend.parser.{parse}
-import frontend.ast.{Decl(..), Ty(..), tabKeyName}
+import frontend.ast.{
+  Constraint(..), Decl(..), IfaceMethod(..), Require(..), Ty(..), tabKeyName
+}
 import support.ordmap.{omEmpty, omKeys, omLookup}
-import types.repr.{ppMono, ppScheme}
+import types.repr.{ppMono, ppScheme, ppTy}
 import types.tc_types.{
   CeRow(..),
   DataEnv(..),
@@ -48,7 +50,7 @@ import types.tc_state.{probeGraphCtx}
 import types.typecheck.{defaultDriveInputs}
 import types.tc_mark_test.{answersOf, stampedUnits}
 import types.tc_test_support.{
-  codesOf, declsOf, firstSig, fresh, sizeable, withFirstSig
+  codesOf, declsOf, firstSig, fresh, noCtorOrigin, sizeable, withFirstSig
 }
 import types.tc_decls_types.{
   sigConstraintsOf,
@@ -320,11 +322,13 @@ test "registerAllData gives each constructor a scheme the environment can look u
       (envFor m)
       (parse "data Shape = Circle Int | Square Int Int\n")
   expectAll [
-    expectEqual (Some "Int -> Shape") (map ppScheme (lookupCtor env "Circle")),
+    expectEqual
+      (Some "Int -> Shape")
+      (map ppScheme (lookupCtor env noCtorOrigin "Circle")),
     expectEqual
       (Some "Int -> Int -> Shape")
-      (map ppScheme (lookupCtor env "Square")),
-    expectEqual None (map ppScheme (lookupCtor env "Triangle")),
+      (map ppScheme (lookupCtor env noCtorOrigin "Square")),
+    expectEqual None (map ppScheme (lookupCtor env noCtorOrigin "Triangle")),
   ]
 
 test "registerAllData records a record's fields and registers it by name" =
@@ -552,6 +556,38 @@ impl Sz A where
     ),
   ]
   expectEqual [Some "Int"] (implHeads (flatMap snd mods))
+
+-- Every type written in an instance's context or in a method's, as source text.
+contextTypes : List Decl -> List String
+contextTypes [] = []
+contextTypes ((DImpl { reqs, ... }) :: rest) =
+  flatMap (r => map ppTy r.requireArgs) reqs ++ contextTypes rest
+contextTypes ((DInterface { methods, ... }) :: rest) =
+  flatMap methodContextTypes methods ++ contextTypes rest
+contextTypes (_ :: rest) = contextTypes rest
+
+methodContextTypes : IfaceMethod -> List String
+methodContextTypes (IfaceMethod _ (TyConstrained cs _) _ _) =
+  flatMap (c => map ppTy c.constraintArgs) cs
+methodContextTypes _ = []
+
+test "an alias in an instance's context or a method's is rewritten to the type it stands for" =
+  let (_, mods) = stampedGraph [
+    (
+      "m",
+      declsOf
+        "m"
+        """
+type P a = List a
+interface Sz a where
+  sz : Sz (P b) => a -> b -> Int
+data Box a = Box a
+impl Sz (Box a) requires Sz (P a) where
+  sz _ _ = 1
+""",
+    ),
+  ]
+  expectEqual ["List b", "List a"] (contextTypes (flatMap snd mods))
 
 -- `main` reaches `lib`'s constructor only through the alias `L`.
 aliasCtorGraph : List (String, List Decl)
@@ -849,6 +885,7 @@ deKindDataFixture vis name ctor = DData {
   dataOrigin = OriginModule "m",
   dataExtern = False,
   dataNameLoc = None,
+  dataCtorLocs = [],
 }
 
 deKindNewtypeFixture : Decl
@@ -965,6 +1002,7 @@ deNameIdxAlpha = DData {
   dataOrigin = OriginModule "modA",
   dataExtern = False,
   dataNameLoc = None,
+  dataCtorLocs = [],
 }
 
 deNameIdxSharedA : Decl
@@ -979,6 +1017,7 @@ deNameIdxSharedA = DData {
   dataOrigin = OriginModule "modA",
   dataExtern = False,
   dataNameLoc = None,
+  dataCtorLocs = [],
 }
 
 deNameIdxBeta : Decl
@@ -993,6 +1032,7 @@ deNameIdxBeta = DData {
   dataOrigin = OriginModule "modB",
   dataExtern = False,
   dataNameLoc = None,
+  dataCtorLocs = [],
 }
 
 deNameIdxSharedB : Decl
@@ -1007,6 +1047,7 @@ deNameIdxSharedB = DData {
   dataOrigin = OriginModule "modB",
   dataExtern = False,
   dataNameLoc = None,
+  dataCtorLocs = [],
 }
 
 deNameIdxModA : GraphCtx -> DeclEnvModule
@@ -1154,6 +1195,7 @@ deFieldOwnerFixtureA = DData {
   dataOrigin = OriginModule "m",
   dataExtern = False,
   dataNameLoc = None,
+  dataCtorLocs = [],
 }
 
 deFieldOwnerFixtureB : Decl
@@ -1169,6 +1211,7 @@ deFieldOwnerFixtureB = DData {
   dataOrigin = OriginModule "n",
   dataExtern = False,
   dataNameLoc = None,
+  dataCtorLocs = [],
 }
 
 -- Same DECLARED NAME as fixture A ("Pt"), different module.  This is the case
@@ -1193,6 +1236,7 @@ deFieldOwnerFixtureC = DData {
   dataOrigin = OriginModule "n",
   dataExtern = False,
   dataNameLoc = None,
+  dataCtorLocs = [],
 }
 
 deFieldOwnerCollisionEnv : GraphCtx -> DataEnv
@@ -1235,6 +1279,7 @@ deRecordOrderFixtureA = DData {
   dataOrigin = OriginModule "m",
   dataExtern = False,
   dataNameLoc = None,
+  dataCtorLocs = [],
 }
 
 deRecordOrderFixtureB : Decl
@@ -1250,6 +1295,7 @@ deRecordOrderFixtureB = DData {
   dataOrigin = OriginModule "n",
   dataExtern = False,
   dataNameLoc = None,
+  dataCtorLocs = [],
 }
 
 -- Two modules in ORDINAL order, so "P1" is declared strictly before "P2".

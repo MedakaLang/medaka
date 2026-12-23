@@ -560,13 +560,18 @@ checkDeclaredKindsDecl mctx sc prog x0 = go x0
     -- kinds are: a Product declares its axes, nothing else does.
     go (DEffect _ name domain axes _ loc) =
       checkDomainAxes mctx loc name domain axes
-    go (DData { dataVis = vis, dataName = n, dataParams = ps, dataParamKinds = ks, dataCtors = vs, dataCtorBinders = bs, dataOrigin = o, dataNameLoc = nloc }) =
+    go (DData { dataVis = vis, dataName = n, dataParams = ps, dataParamKinds = ks, dataCtors = vs, dataCtorBinders = bs, dataOrigin = o, dataNameLoc = nloc, dataCtorLocs = clocs }) =
       let fieldTys = flatMap (v => payloadAstTypes (variantPayload v)) vs
       checkAuthorityKindLabels
         mctx
         (ks ++ flatMap (b => map (x => Some (snd x)) b) bs)
       checkHeadKinds mctx n ps ks fieldTys
-      checkPhantomAuthorityExport mctx vis n (authorityParamNames ps ks) vs
+      checkPhantomAuthorityExport
+        mctx
+        vis
+        n
+        (authorityParamNames ps ks)
+        (ctorsAt nloc clocs vs)
       reportWrittenKinds
         mctx
         sc
@@ -675,13 +680,13 @@ checkPhantomAuthorityExport : ModuleCtx ->
   DataVis ->
   String ->
   List String ->
-  List Variant ->
+  List (Variant, Option Loc) ->
   Unit
 checkPhantomAuthorityExport mctx x0 tyName xs0 variants = go x0 xs0
   where
     go VisPublic (p :: ps) =
       fold
-        (_ v =>
+        (_ (v, loc) =>
           let tys = payloadAstTypes (variantPayload v)
           if anyList (tyCarries mctx.mcGraph [] p) tys then
             ()
@@ -689,12 +694,23 @@ checkPhantomAuthorityExport mctx x0 tyName xs0 variants = go x0 xs0
             pushTypeErrorOnceAt
               mctx
               TAuthorityPhantomExport
-              (firstTyLocList tys)
+              loc
               (phantomExportMsg tyName (variantName v) p))
         ()
         variants
       go VisPublic ps
     go _ _ = ()
+
+-- Each constructor with the span of its name, or [tyLoc], the type's own, where the
+-- declaration records none.
+ctorsAt : Option Loc ->
+  List (Option Loc) ->
+  List Variant ->
+  List (Variant, Option Loc)
+ctorsAt _ _ [] = []
+ctorsAt tyLoc (loc :: locs) (v :: vs) =
+  (v, orElseLoc loc tyLoc) :: ctorsAt tyLoc locs vs
+ctorsAt tyLoc [] (v :: vs) = (v, tyLoc) :: ctorsAt tyLoc [] vs
 
 -- The head's `Authority`-kinded parameter names, positional with the kinds.
 authorityParamNames : List String -> List (Option KindAnn) -> List String

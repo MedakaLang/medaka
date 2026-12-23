@@ -1,0 +1,19 @@
+-- §3 a predicate in scope counts at one position too: `szTag (szNew n)` poses
+-- `Sz ?a`, which the stated `Sz a` and the one instance `Sz Widget` both answer.
+-- `x : a` makes `a` a type the body has, unlike `Sz a => Int -> Int`, where the
+-- instance is the one candidate (`accept_1180_control_sole_concrete_impl.mdk`).
+-- Hand-derived: REJECT on all three verbs, T-AMBIGUOUS-INSTANCE.
+interface Sz a where
+  szNew : Int -> a
+  szTag : a -> Int
+
+data Widget = Widget Int
+
+impl Sz Widget where
+  szNew n = Widget (n * 3)
+  szTag (Widget n) = n
+
+both : Sz a => a -> Int -> Int
+both x n = szTag x + szTag (szNew n)
+
+main = println (both (Widget 1) 14)

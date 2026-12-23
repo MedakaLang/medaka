@@ -28,6 +28,8 @@ exactReturnRoutes : SiteCtx -> String -> String -> ScopeId -> Bool -> MethodRetu
 fileDeterminedRow : ModuleCtx -> ImplRow -> List Mono -> Unit
 fileGoal : GraphCtx -> Int -> UObligation -> Map Int (List Int) -> Map Int (List Int)
 fillOmittedTemplateArgs : List String -> List (Option Mono) -> List (String, Mono) -> List (Option Mono)
+givenReachable : ModuleCtx -> Map String Unit -> IfaceRef -> List Mono -> ScopeId -> Bool
+givenRulesOut : ModuleCtx -> Map String Unit -> IfaceRef -> List Mono -> ScopeId -> ImplRow -> Bool
 goalAnsweredBy : GraphCtx -> List (IfaceRef, List Mono) -> IfaceRef -> List Mono -> Bool
 goalDefersOpenWorld : ModuleCtx -> ScopeId -> IfaceRef -> List Mono -> Bool
 goalIdsClaimed : ModuleCtx -> List Int -> Bool
@@ -139,6 +141,7 @@ topRouteV : SiteCtx -> String -> ScopeId -> IfaceRef -> Mono -> List Mono -> Rou
 uOblArgs : GraphCtx -> UObligation -> List Mono
 uniqueMethodTemplateGiven : MethodPredicateTemplate -> List GivenEntry -> Option GivenEntry
 vectorGoal : IfaceRef -> List Mono -> Option (Mono, List Mono)
+vectorUnifies : ModuleCtx -> Map String Unit -> List Mono -> List Mono -> Ref (List (Int, Mono)) -> Bool
 walkDispatch : List String -> Ty -> Mono -> List (String, Mono)
 walkGoalDischarged : ReqWalk -> IfaceRef -> List Mono -> Bool
 walkGoalFollowed : ReqWalk -> IfaceRef -> List Mono -> Bool

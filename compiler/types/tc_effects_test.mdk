@@ -368,7 +368,7 @@ test "a body that performs an effect its signature does not declare is reported 
   let group = groupWith []
   checkEffectEscape
     { dynFor m | dcGroup = Some group }
-    []
+    1
     "f"
     [atomBuiltin "Stdout" PUnit, atomBuiltin "Clock" PUnit]
     (EffRow [atomBuiltin "Stdout" PUnit, atomBuiltin "Clock" PUnit] None)

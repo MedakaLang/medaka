@@ -33,6 +33,7 @@ import frontend.visibility.{
   buildExportsWith,
   coreExports,
   coreImportSurface,
+  corePrivateNames,
   declExportsCtors,
   declExportsIn,
   directIn,
@@ -906,6 +907,7 @@ test "a core use-path may name what core exports, interface methods included, an
   expectAll [
     expectEqual ["shown", "size"] imports.expValues,
     expectEqual ["hidden"] (imports.unexportedNames ()),
+    expectEqual ["hidden"] (omKeys (corePrivateNames (declsOf corePreludeSrc))),
     expectFalse (isPubExp imports "hidden"),
   ]
 

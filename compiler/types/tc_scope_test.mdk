@@ -1,8 +1,8 @@
 -- Tests of `types.tc_scope`'s own API: the method-scope ladder (own, imported-by-method,
 -- imported-by-interface, prelude, alias) read through the `ModuleCtx` readers, the admission
 -- predicate (`resolveMemberRows`, `importFormRows`, and `usePathAdmitsDecl` through the two
--- rungs that differ in its wide flag), the alias-qualified supply and its ambiguity, and
--- the ctor scope override.  Each ladder test mints a small graph of modules from source: the
+-- rungs that differ in its wide flag), and the alias-qualified supply and its
+-- ambiguity.  Each ladder test mints a small graph of modules from source: the
 -- LAST module of the list is the reader, the others are what it may import.  The graphs are
 -- built with the envelope's own builders, so each test needs a minted `ModuleCtx` and none
 -- is a doctest.
@@ -30,33 +30,18 @@ import frontend.ast.{
 }
 import frontend.parser.{parse}
 import support.ordmap.{
-  omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omKeys, omLookup
+  omEmpty, omFromNames, omFromPairs, omHasKey, omKeys, omLookup
 }
 import types.publish.{tcCode}
-import types.repr.{IfaceRef(..), ppScheme}
-import types.registry.{spEmpty}
+import types.repr.{IfaceRef(..)}
 import types.tc_decls.{declEnvModulesFrom}
-import types.tc_env.{addCtor, declEnvModule, envFor, lookupCtor, methodEnvGo}
-import types.tc_mono.{monoScheme, tconUnresolved}
+import types.tc_env.{declEnvModule, methodEnvGo}
 import types.tc_scope.{
-  aliasMethodSpellings,
-  aliasQualifiedMethodEntries,
-  applyCtorScopeOverrides,
-  ifaceSortKey,
-  importFormRows,
-  insertCtorPop,
-  isPreludeMid,
-  memberAliasCands,
-  memberBindsCtorName,
-  methodAdmissionHere,
-  methodAdmittedHere,
-  methodIfaceHere,
-  methodVisibleHere,
-  nameableIfaceMethodSet,
-  nameableIfaceRows,
-  reportMixedAliasUse,
-  resolveMemberRows,
-  sortIfaceRefs,
+  aliasMethodSpellings, aliasQualifiedMethodEntries, ifaceSortKey,
+  importFormRows, isPreludeMid, memberAliasCands, methodAdmissionHere,
+  methodAdmittedHere, methodIfaceHere, methodVisibleHere,
+  nameableIfaceMethodSet, nameableIfaceRows, reportMixedAliasUse,
+  resolveMemberRows, sortIfaceRefs
 }
 import types.tc_test_support.{placeholderMarkSets}
 import types.tc_state.{
@@ -204,18 +189,6 @@ test "importFormRows admits every row for a wildcard, the named rows for a membe
     expectEqual [("put", 2), ("n", 3)] (importFormRows named rows),
     expectEqual [] (importFormRows (UseAlias ["m"] "A") rows),
   ]
-
--- docs/spec/SYNTAX.md's import table: only `T(..)` binds a constructor of `T`; a plain
--- member binds none, even one spelled as the member.
-test "a constructor name is bound only by its type's (..) member" = expectAll [
-  expectTrue (memberBindsCtorName "Mk" "T" (UseMember "T" True dummyLoc None)),
-  expectFalse
-    (memberBindsCtorName "Mk" "T" (UseMember "Mk" False dummyLoc None)),
-  expectFalse
-    (memberBindsCtorName "Mk" "T" (UseMember "T" False dummyLoc None)),
-  expectFalse (memberBindsCtorName "T" "T" (UseMember "T" False dummyLoc None)),
-  expectFalse (memberBindsCtorName "Mk" "T" (UseMember "U" True dummyLoc None)),
-]
 
 -- ── the method-scope ladder ───────────────────────────────────────────────
 
@@ -661,78 +634,6 @@ import mb as A
     expectEqual
       []
       (occurrenceCodes "B.mth" (withAliasKeys [("A.mth", mixed)] (readTwo src))),
-  ]
-
--- ── the constructor scope override ────────────────────────────────────────
-
--- `export data <ty> = Mk` declared in module [mid].
-ctorDecls : String -> String -> List Decl
-ctorDecls mid ty = map (stampData mid) (parse "export data \{ty} = Mk")
-
-stampData : String -> Decl -> Decl
-stampData mid (d@(DData { dataOrigin = _ })) =
-  DData { d | dataOrigin = OriginModule mid }
-stampData _ d = d
-
-ctorRow : String -> String -> List (String, String, Ident)
-ctorRow mid ty = match mkIdent NsCtor (OriginModule mid) "Mk"
-  Some i => [("Mk", ty, i)]
-  None => []
-
--- The scheme `Mk` carries after the override for a reader whose source is [src], in a graph
--- where module `ma` declares `Mk` of type `T` and module `mb` declares `Mk` of type `U`.
--- The environment's own `Mk` is the type `Base`, so a left-alone entry reads `Base`.
-ctorAfter : String -> String
-ctorAfter src =
-  let g = probeGraphCtx ()
-  let empty = g.declEnvsRef.value
-  let exports =
-    omInsert "ma" (ctorRow "ma" "T") (omInsert "mb" (ctorRow "mb" "U") omEmpty)
-  g.declEnvsRef :=
-    { empty | deData = { empty.deData | deCtorExports = exports } }
-  let env0 = envFor (blankModuleCtx g "user")
-  let withT = addCtor env0 "Mk" (monoScheme (tconUnresolved "T"))
-  let withU = addCtor env0 "Mk" (monoScheme (tconUnresolved "U"))
-  let pop =
-    insertCtorPop
-      withU
-      (ctorDecls "mb" "U")
-      (insertCtorPop withT (ctorDecls "ma" "T") spEmpty)
-  g.crossRun.universeCtorPop := pop
-  let env = addCtor env0 "Mk" (monoScheme (tconUnresolved "Base"))
-  let prog = parse src
-  match lookupCtor (applyCtorScopeOverrides prog env) "Mk"
-    Some s => ppScheme s
-    None => "<none>"
-
-test "a constructor an import names replaces the environment's entry for that spelling" = expectAll
-  [
-    expectEqual "U" (ctorAfter "import mb.{Mk(..)}\n"),
-    expectEqual "T" (ctorAfter "import ma.{Mk(..)}\n"),
-    expectEqual "U" (ctorAfter "import mb.{U(..)}\n"),
-  ]
-
--- docs/spec/SYNTAX.md's import table: a plain member binds no constructor.
-test "a plain member naming a constructor or its type leaves the environment's entry" = expectAll
-  [
-    expectEqual "Base" (ctorAfter "import mb.{Mk}\n"),
-    expectEqual "Base" (ctorAfter "import mb.{U}\n"),
-  ]
-
-test "a constructor the reader declares itself is left to the environment" =
-  expectEqual "Base" (ctorAfter """
-import mb.{U(..)}
-data V = Mk
-""")
-
-test "two imports that both witness a constructor leave the environment's entry" = expectAll
-  [
-    expectEqual "Base" (ctorAfter """
-import ma.*
-import mb.*
-"""),
-    expectEqual "Base" (ctorAfter ""),
-    expectEqual "Base" (ctorAfter "import mb.{other}\n"),
   ]
 
 test "only the empty module id and core are the implicit prelude" = expectAll [

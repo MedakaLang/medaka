@@ -4,12 +4,12 @@ argImplDictRoutesForEncl : SiteCtx -> String -> ScopeId -> String -> String -> M
 argImplReqRoutes : SiteCtx -> String -> ScopeId -> List (String, Mono) -> List Require -> ReqWalk -> List Route
 argImplRequiresRoutesForRow : SiteCtx -> String -> ScopeId -> Mono -> List Mono -> ReqWalk -> ImplRow -> List Route
 argReqRoute : SiteCtx -> IfaceRef -> String -> ScopeId -> List (String, Mono) -> List Ty -> ReqWalk -> Route
-augmentWithParams : ModuleCtx -> List (String, Mono) -> List Ty -> List Mono -> List (String, Mono)
+augmentWithParams : List (String, Mono) -> List Ty -> List Mono -> List (String, Mono)
 authorityOpen : ModuleCtx -> Authority -> Bool
 binopBuiltinHead : String -> String -> Bool
 binopPrimitiveHead : String -> Bool
-bucketArgsMatch : ModuleCtx -> List ImplRow -> List Mono -> Bool
-bucketArgsMatchReqs : ModuleCtx -> List ImplRow -> List Mono -> Bool
+bucketArgsMatch : List ImplRow -> List Mono -> Bool
+bucketArgsMatchReqs : List ImplRow -> List Mono -> Bool
 builtinOperandHead : Bool -> SiteKind -> String -> Mono -> Option String
 candsOneIface : List KeyEntry -> Option String
 committedSuperRoute : SiteCtx -> String -> ScopeId -> IfaceRef -> ReqWalk -> List Mono -> Route
@@ -37,22 +37,20 @@ goalFirstIsVariable : List Mono -> Bool
 goalHeadCon : List Mono -> Option HeadKey
 goalIsProjection : List Mono -> List ImplRow -> Bool
 goalOfKind : ModuleCtx -> String -> Mono -> EntailKind -> Option ClassPredicate
-goalReach : ModuleCtx -> List Mono -> List (ImplRow, List (Int, Mono)) -> GoalReach
+goalReach : List Mono -> List (ImplRow, List (Int, Mono)) -> GoalReach
 goalRows : ModuleCtx -> IfaceRef -> List Mono -> List ImplRow
 goalsClosed : ModuleCtx -> List Mono -> Bool
 headQualifierDebts : ModuleCtx -> List Ty -> List (String, Mono) -> List Mono -> List QualifierDebt
 headRowTakes : GraphCtx -> List Int -> EffRow -> EffRow -> Bool
 headScopeAt : ModuleCtx -> List Ty -> List Mono -> HeadScope
-headSubstWithParams : ModuleCtx -> Ty -> List Ty -> Mono -> List Mono -> Option (List (String, Mono))
+headSubstWithParams : Ty -> List Ty -> Mono -> List Mono -> Option (List (String, Mono))
 heldRowReqs : HeadUse -> SiteCtx -> IfaceRef -> List Ty -> List Require -> List Mono -> Option (List (String, Mono), List Require)
 ieSelectRowByIface : SiteCtx -> ImplEnv -> IfaceRef -> List Mono -> Option ImplRow
 ieSelectRowByMethod : SiteCtx -> ImplEnv -> String -> List Mono -> Option ImplRow
 ifaceParamMonos : ModuleCtx -> String -> Mono -> Option (List Mono)
 implDictRoutesForRow : SiteCtx -> String -> ScopeId -> List Mono -> ImplRow -> List Route
-implHeadMatchesArgs : ModuleCtx -> List Ty -> List Mono -> Bool
-implHeadSubst : ModuleCtx -> List Ty -> List Mono -> Option (List (String, Mono))
-implMatchesU : ModuleCtx -> ImplUniverse -> IfaceRef -> List Mono -> Bool
-implMatchesWithReqsU : ModuleCtx -> ImplUniverse -> IfaceRef -> List Mono -> Bool
+implMatchesU : ImplUniverse -> IfaceRef -> List Mono -> Bool
+implMatchesWithReqsU : ImplUniverse -> IfaceRef -> List Mono -> Bool
 innerDefaultMethod : String -> String
 isBuiltinHead : Bool -> String -> String -> Bool
 isCompareMethod : String -> Bool
@@ -92,7 +90,8 @@ routeWalkMemoized : SiteCtx -> String -> ScopeId -> List Mono -> ImplRow -> ReqW
 routeWalkRecorded : IfaceRef -> List Mono -> ImplRow -> String -> ScopeId -> List RouteWalkEntry -> Option RouteWalkEntry
 rowCountsFor : List Mono -> ImplRow -> Bool
 rowFollowUps : SiteCtx -> ImplRow -> List Mono -> List (IfaceRef, List Mono)
-rowHeadMatches : ModuleCtx -> List Mono -> ImplRow -> Bool
+rowHeadMatches : List Mono -> ImplRow -> Bool
+rowHeadMatchesByBinding : ModuleCtx -> List Mono -> ImplRow -> Bool
 rowPrefixSubstRigid : ModuleCtx -> Map String Unit -> List Mono -> ImplRow -> Option (List (Int, Mono))
 rowRouteKey : ImplRow -> String
 rowsAgree : GraphCtx -> List Int -> Mono -> Mono -> Bool
@@ -106,7 +105,7 @@ settleGoalQualifiers : SiteCtx -> ScopeId -> IfaceRef -> List Mono -> Unit
 settleQualifiersWithin : SiteCtx -> ScopeId -> Int -> IfaceRef -> List Mono -> Unit
 settleRowQualifiers : SiteCtx -> ScopeId -> Int -> List Mono -> ImplRow -> Unit
 stableGoalReach : ModuleCtx -> List Int -> IfaceRef -> List Mono -> GoalReach
-stableMinimum : ModuleCtx -> List Mono -> List ImplRow -> ImplRow -> Bool
+stableMinimum : List Mono -> List ImplRow -> ImplRow -> Bool
 stampOpRouteVal : SiteCtx -> Bool -> String -> ScopeId -> String -> Mono -> String -> Route
 stampPredicateOpRouteVal : SiteCtx -> String -> ScopeId -> String -> Mono -> ClassPredicate -> Route
 superParamsOf : Super -> List String
