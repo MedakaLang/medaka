@@ -533,6 +533,29 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), initial: initial.kind, secon
     text.slice(0, 400));
 }
 
+// (i) A compiler that overflows its stack is reported as a program too deep for the
+// browser.  The module's one function, `mdk_main`, calls itself and nothing else.
+{
+  const { compile } = await import(pathToFileURL(compileMjs).href);
+  const section = (id, body) => [id, body.length, ...body];
+  const exported = (name, kind, index) => {
+    const bytes = new TextEncoder().encode(name);
+    return [bytes.length, ...bytes, kind, index];
+  };
+  const bytes = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
+    ...section(1, [1, 0x60, 0, 0]),
+    ...section(3, [1, 0]),
+    ...section(7, [2, ...exported('mdk_main', 0, 0), ...exported('mdk_entry_split', 0, 0)]),
+    ...section(10, [1, 4, 0, 0x10, 0, 0x0b])]);
+  const r = await compile('main = ()\n', { wasm: bytes, stdlib: { runtime: '', core: '' } })
+    .catch((e) => ({ threw: String(e && e.message) }));
+  const text = JSON.stringify(r);
+  check('(i) compile.mjs: a stack overflow says to split the program',
+    r.ok === false && text.includes('the compiler ran out of stack on this program')
+      && text.includes('medaka build') && !text.includes('compiler trap'),
+    text.slice(0, 400));
+}
+
 // (j) KEY_EXTERN covers every key a withholdable slice owns alone: a missing row would
 // degrade the CapabilityError message to the raw import key.
 {

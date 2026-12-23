@@ -544,7 +544,7 @@ check_liftoff_stack() {
   label="$1"; prog="$2"; want="$3"; need="$4"; checks=$((checks + 1))
   node --liftoff-only --stack-size=400 "$WORK/pg_compile_extra.mjs" "$ROOT" "$prog" >"$WORK/stack-$label.out" 2>"$WORK/stack-$label.err"
   rc=$?
-  if grep -qi 'call stack' "$WORK/stack-$label.out" "$WORK/stack-$label.err"; then bad "$label overflowed the 400 KB baseline-tier stack"; return; fi
+  if grep -qi -e 'call stack' -e 'ran out of stack' "$WORK/stack-$label.out" "$WORK/stack-$label.err"; then bad "$label overflowed the 400 KB baseline-tier stack"; return; fi
   [ "$rc" -eq "$want" ] || { bad "$label exited $rc, expected $want"; head -c 400 "$WORK/stack-$label.out"; return; }
   [ -z "$need" ] || grep -q "$need" "$WORK/stack-$label.out" || bad "$label lost its diagnostic $need"
 }
