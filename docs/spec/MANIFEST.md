@@ -1003,7 +1003,7 @@ printed once, and `q` is in the cache):
 
 ```
 <cache>/pkg/q/<commit>/medaka.toml:5: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here.
-<cache>/pkg/q/<commit>/medaka.toml:5: dependency `list` names a directory that does not exist: `./x` (as written), `<cache>/pkg/q/<commit>/./x` (resolved).
+<cache>/pkg/q/<commit>/medaka.toml:5: dependency `list` names a directory that does not exist: `./x` (as written), `<cache>/pkg/q/<commit>/x` (resolved).
 medaka add: the line was rejected and has been taken back
 ```
 
@@ -1395,7 +1395,7 @@ a package (the extent row `extent: an importer in a dependency whose manifest de
 nothing gets the line added there`, run in `app/`):
 
 ```
-error: ./vendor/d/api.mdk:1:0: import `inner.y` in ././vendor/d/api.mdk: ././vendor/d/inner/y.mdk belongs to package `inner` (././vendor/d/inner), not to `d`. Add `inner = "./inner"` under `[dependencies]` in ././vendor/d/medaka.toml.
+error: vendor/d/api.mdk:1:0: import `inner.y` in ./vendor/d/api.mdk: ./vendor/d/inner/y.mdk belongs to package `inner` (./vendor/d/inner), not to `d`. Add `inner = "./inner"` under `[dependencies]` in ./vendor/d/medaka.toml.
 ```
 
 Adding that line to `vendor/d/medaka.toml` is enough, and the program loads and prints
