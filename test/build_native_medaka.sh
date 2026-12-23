@@ -1560,8 +1560,9 @@ module_store_evict() {
 #
 # The builder runs without the Core lint unless MEDAKA_CORE_LINT says otherwise. The
 # lint checks the passes of the compiler that runs it, and a one-stage build's
-# builder has this tree's passes (FP_CODEGEN) from an earlier build: CI lints the
-# same passes over the same program in the tree's own compiler. Off, the emit of
+# builder has this tree's passes (FP_CODEGEN) from an earlier build: a two-stage
+# build, which CI takes, lints the same passes over the same program in the
+# tree's own compiler (emit_graph). Off, the emit of
 # the CLI graph took 47.7 s and 62.5 CPU-s against 55.2 s and 71 with it on
 # (2026-12-22, two alternating pairs), and printed the same IR.
 #
@@ -1588,19 +1589,24 @@ builder_emit() {
 
 # emit_graph OUT_LL ERR_FILE TARGET_MDK — run the emitter over a graph; on
 # failure, reseed once and retry. Returns the (final) emitter exit status.
+#
+# The tree's own emitter lints the Core after every pass unless MEDAKA_CORE_LINT
+# says otherwise: an emitter's default checks only the program its last pass
+# leaves, and this emit is the one that checks this tree's passes one by one over
+# the compiler's own source (builder_emit).
 emit_graph() {
   out_ll="$1"; err_file="$2"; target="$3"
   if [ "$ONE_STAGE" = "1" ]; then
     builder_emit "$BUILDER" "$out_ll" "$err_file" "$target"
     return $?
   fi
-  if "$EMITTER" "$RUNTIME" "$CORE" "$target" "$SELFHOST" "$STDLIB" > "$out_ll" 2>"$err_file"; then
+  if MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-1}" "$EMITTER" "$RUNTIME" "$CORE" "$target" "$SELFHOST" "$STDLIB" > "$out_ll" 2>"$err_file"; then
     abi_matches "$out_ll" && return 0
     echo "emitter IR does not match runtime ABI $ABI_VERSION" >> "$err_file"
   fi
   reseed_emitter || return 1
   echo "  retrying emit with the seed-bootstrapped emitter ..."
-  "$EMITTER" "$RUNTIME" "$CORE" "$target" "$SELFHOST" "$STDLIB" > "$out_ll" 2>"$err_file" || return 1
+  MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-1}" "$EMITTER" "$RUNTIME" "$CORE" "$target" "$SELFHOST" "$STDLIB" > "$out_ll" 2>"$err_file" || return 1
   if ! abi_matches "$out_ll"; then
     echo "seed-bootstrapped emitter IR does not match runtime ABI $ABI_VERSION" >> "$err_file"
     return 1

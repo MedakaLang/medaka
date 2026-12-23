@@ -30,10 +30,11 @@ import ir.core_ir.{
   runtimeBoundHeads,
   siteSentinelName,
 }
-import ir.core_walk.{bindNames, bindPats, foldExpr, implName}
+import ir.core_walk.{bindName, bindNames, bindPat, bindPats, implName}
 import frontend.runtime_constructors.{
   RuntimeOwner(..), runtimeCtorName, runtimeRoster
 }
+import hash_set as HS
 import list.{reverse, filterMap}
 import types.runtime_abi_data.{runtimeAbiRows}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey, omKeys}
@@ -43,16 +44,16 @@ import support.util.{fallthroughName, startsWith}
 export
 lintProgram : CProgram -> List String
 lintProgram (CProgram binds ctors _ impls _ facts) =
-  let globals =
-    omFromNames
-      (bindNames binds
-        ++ map fst ctors
-        ++ map implName impls
-        ++ omKeys facts.factExterns
-        ++ builtinCtors
-        ++ map fst runtimeAbiRows)
-      omEmpty
-  flatMap (lintBind globals) binds ++ flatMap (lintImpl globals) impls
+  let globals = HS.fromList runtimeNames
+  each (b => HS.insertInPlace (bindName b) globals) binds
+  each (c => HS.insertInPlace (fst c) globals) ctors
+  each (i => HS.insertInPlace (implName i) globals) impls
+  each (x => HS.insertInPlace x globals) (omKeys facts.factExterns)
+  reverse (implFaults globals (bindFaults globals [] binds) impls)
+
+-- The names in scope in every program: `builtinCtors` and the runtime ABI table.
+runtimeNames : List String
+runtimeNames = builtinCtors ++ map fst runtimeAbiRows
 
 -- Names a program reads without declaring them: the runtime-owned constructors
 -- (a program lowered without the prelude, as the typed emitter entries do, never
@@ -69,140 +70,238 @@ builtinCtors =
     ++ [siteSentinelName, intNumTestName]
     ++ map fst runtimeBoundHeads
 
-lintBind : OrdMap Unit -> CBind -> List String
-lintBind globals (CBind name clauses _ _) =
-  flatMap (lintClause globals ("binding " ++ name)) clauses
+-- Every walk below adds its faults to [acc], newest first, and a clean program
+-- allocates nothing for them: the lint runs after every pass of a build that
+-- asks for it.  [g] holds the program-level names and [s] the names bound around
+-- the node; [st] says a `CStatic` marker encloses it.
 
-lintClause : OrdMap Unit -> String -> CClause -> List String
-lintClause globals where_ (CClause pats body) =
-  lintBody globals (bindPats pats omEmpty) where_ body
+bindFaults : HS.HashSet String -> List String -> List CBind -> List String
+bindFaults _ acc [] = acc
+bindFaults g acc ((CBind name clauses _ _) :: rest) =
+  bindFaults
+    g
+    (located "binding" name acc (clauseFaults g omEmpty False [] clauses))
+    rest
 
-lintImpl : OrdMap Unit -> CImplEntry -> List String
-lintImpl globals (CImplEntry name _ _ (CImplTagged _ _ _ _ _ pats body)) =
-  lintBody globals (bindPats pats omEmpty) ("impl " ++ name) body
-lintImpl globals (CImplEntry name _ _ (CImplDefault _ _ _ _ _ pats body)) =
-  lintBody globals (bindPats pats omEmpty) ("impl " ++ name) body
+implFaults : HS.HashSet String -> List String -> List CImplEntry -> List String
+implFaults _ acc [] = acc
+implFaults g acc ((CImplEntry name _ _ body) :: rest) =
+  implFaults g (located "impl" name acc (implBodyFaults g body)) rest
 
-lintBody : OrdMap Unit -> OrdMap Unit -> String -> CExpr -> List String
-lintBody globals scope where_ body =
-  map
-    (f => "\{where_}: \{f}")
-    (scopeFaults globals scope body ++ shapeFaults body)
+implBodyFaults : HS.HashSet String -> CImplBody -> List String
+implBodyFaults g (CImplTagged _ _ _ _ _ pats body) =
+  exprFaults g (bindPats pats omEmpty) False [] body
+implBodyFaults g (CImplDefault _ _ _ _ _ pats body) =
+  exprFaults g (bindPats pats omEmpty) False [] body
 
--- ── spine and decision shape: node-local, so one fold ───────────────────────
-shapeFaults : CExpr -> List String
-shapeFaults e = reverse (foldExpr shapeStep [] e)
+-- [found] under the name of the thing that holds it, onto [acc].
+located : String -> String -> List String -> List String -> List String
+located _ _ acc [] = acc
+located kind name acc found = map (f => "\{kind} \{name}: \{f}") found ++ acc
 
-shapeStep : List String -> CExpr -> List String
-shapeStep acc (CApp (CApp _ _ _) _ _) =
-  "application headed by an application" :: acc
-shapeStep acc (CApp _ [] _) = "application with no arguments" :: acc
-shapeStep acc (CDecision _ arms tree) =
-  fold (addLeafFault (length arms)) acc (leafIndices tree)
-shapeStep acc (CStatic e) = staticShapeFaults e ++ acc
-shapeStep acc _ = acc
+clauseFaults : HS.HashSet String ->
+  OrdMap Unit ->
+  Bool ->
+  List String ->
+  List CClause ->
+  List String
+clauseFaults g s st acc0 clauses0 = go acc0 clauses0
+  where
+    go acc [] = acc
+    go acc ((CClause pats body) :: rest) =
+      go (exprFaults g (bindPats pats s) st acc body) rest
+
+-- The three rules over [e] and everything below it.  Binders scope, so the walk
+-- carries the names in scope; the spine and decision rules read one node each.
+exprFaults : HS.HashSet String ->
+  OrdMap Unit ->
+  Bool ->
+  List String ->
+  CExpr ->
+  List String
+exprFaults g s st acc0 e =
+  let acc = if st then staticFault acc0 e else acc0
+  match e
+    CVar x _ => if inScope g s x then acc else unbound st x :: acc
+    CLit _ => acc
+    CMethod _ _ => acc
+    CDict _ _ => acc
+    CApp h args _ =>
+      listFaults g s st (exprFaults g s st (spineFault acc h args) h) args
+    CLam pats body => exprFaults g (bindPats pats s) st acc body
+    CLet isRec pat rhs body =>
+      let inner = bindPat pat s
+      exprFaults
+        g
+        inner
+        st
+        (exprFaults g (if isRec then inner else s) st acc rhs)
+        body
+    CLetGroup binds body =>
+      let inner = omFromNames (bindNames binds) s
+      exprFaults g inner st (groupFaults g inner st acc binds) body
+    CMatch scrut arms => armFaults g s st (exprFaults g s st acc scrut) arms
+    CDecision scrut arms tree =>
+      armFaults
+        g
+        s
+        st
+        (exprFaults g s st (leafFaults (length arms) acc tree) scrut)
+        arms
+    CIf c t f =>
+      exprFaults g s st (exprFaults g s st (exprFaults g s st acc c) t) f
+    CBinPrim _ l r _ _ => exprFaults g s st (exprFaults g s st acc l) r
+    CUnOp _ x _ _ => exprFaults g s st acc x
+    CTuple es => listFaults g s st acc es
+    CList es => listFaults g s st acc es
+    CArray es => listFaults g s st acc es
+    CRecord _ fields => fieldFaults g s st acc fields
+    CFieldAccess x _ _ _ => exprFaults g s st acc x
+    CRecordUpdate _ base fields =>
+      fieldFaults g s st (exprFaults g s st acc base) fields
+    CVariantUpdate _ base fields =>
+      fieldFaults g s st (exprFaults g s st acc base) fields
+    CRangeList lo hi _ => exprFaults g s st (exprFaults g s st acc lo) hi
+    CRangeArray lo hi _ => exprFaults g s st (exprFaults g s st acc lo) hi
+    CBlock stmts => blockFaults g s st acc stmts
+    CStatic data_ => exprFaults g omEmpty True acc data_
+
+-- The scope and the program-level names are asked first: the two names no
+-- binder binds are rare.
+inScope : HS.HashSet String -> OrdMap Unit -> String -> Bool
+inScope g s x =
+  omHasKey x s || HS.has x g || x == fallthroughName || startsWith "$extern$" x
+
+unbound : Bool -> String -> String
+unbound st x =
+  if st then
+    "static data is not closed: unbound variable \{x}"
+  else
+    "unbound variable \{x}"
+
+spineFault : List String -> CExpr -> List CExpr -> List String
+spineFault acc (CApp _ _ _) _ = "application headed by an application" :: acc
+spineFault acc _ [] = "application with no arguments" :: acc
+spineFault acc _ _ = acc
 
 -- A `CStatic` holds constant data only: literals, variables, constructor
 -- applications, tuples, lists, `::` and records, with no nested marker.
-staticShapeFaults : CExpr -> List String
-staticShapeFaults e = reverse (foldExpr staticStep [] e)
+staticFault : List String -> CExpr -> List String
+staticFault acc (CLit _ | CVar _ _ | CTuple _ | CList _ | CRecord _ _) = acc
+staticFault acc (CApp (CVar _ _) _ _) = acc
+staticFault acc (CBinPrim "::" _ _ _ _) = acc
+staticFault acc _ = "static data holds a node that is not constant data" :: acc
 
-staticStep : List String -> CExpr -> List String
-staticStep acc (CLit _ | CVar _ _ | CTuple _ | CList _ | CRecord _ _) = acc
-staticStep acc (CApp (CVar _ _) _ _) = acc
-staticStep acc (CBinPrim "::" _ _ _ _) = acc
-staticStep acc _ = "static data holds a node that is not constant data" :: acc
-
-addLeafFault : Int -> List String -> Int -> List String
-addLeafFault n acc i =
-  if i < 0 || i >= n then "decision leaf \{i} outside \{n} arms" :: acc else acc
-
-leafIndices : CTree -> List Int
-leafIndices (CTFail _) = []
-leafIndices (CTLeaf i) = [i]
-leafIndices (CTGuard i rest) = i :: leafIndices rest
-leafIndices (CTSwitch branches def) =
-  flatMap branchLeaves branches ++ leafIndices def
-leafIndices (CTDrop rest) = leafIndices rest
-
-branchLeaves : CTBranch -> List Int
-branchLeaves (CTBranch _ t) = leafIndices t
-
--- ── scope: binders scope, so this walk carries the names in scope ───────────
-scopeFaults : OrdMap Unit -> OrdMap Unit -> CExpr -> List String
-scopeFaults globals scope (CVar x _) =
-  if x == fallthroughName
-    || startsWith "$extern$" x
-    || omHasKey x scope
-    || omHasKey x globals then
-    []
-  else
-    ["unbound variable \{x}"]
-scopeFaults _ _ (CLit _) = []
-scopeFaults g s (CApp h args _) = flatMap (scopeFaults g s) (h :: args)
-scopeFaults g s (CLam pats body) = scopeFaults g (bindPats pats s) body
-scopeFaults g s (CLet isRec pat rhs body) =
-  let inner = bindPats [pat] s
-  scopeFaults g (if isRec then inner else s) rhs ++ scopeFaults g inner body
-scopeFaults g s (CLetGroup binds body) =
-  let inner = omFromNames (bindNames binds) s
-  flatMap (groupClauseFaults g inner) binds ++ scopeFaults g inner body
-scopeFaults g s (CMatch scrut arms) =
-  scopeFaults g s scrut ++ flatMap (armFaults g s) arms
-scopeFaults g s (CDecision scrut arms _) =
-  scopeFaults g s scrut ++ flatMap (armFaults g s) arms
-scopeFaults g s (CIf c t e) = flatMap (scopeFaults g s) [c, t, e]
-scopeFaults g s (CBinPrim _ l r _ _) = flatMap (scopeFaults g s) [l, r]
-scopeFaults g s (CUnOp _ x _ _) = scopeFaults g s x
-scopeFaults g s (CTuple es) = flatMap (scopeFaults g s) es
-scopeFaults g s (CList es) = flatMap (scopeFaults g s) es
-scopeFaults g s (CRecord _ fields) = flatMap (fieldFaults g s) fields
-scopeFaults g s (CFieldAccess x _ _ _) = scopeFaults g s x
-scopeFaults g s (CRecordUpdate _ base fields) =
-  scopeFaults g s base ++ flatMap (fieldFaults g s) fields
-scopeFaults g s (CVariantUpdate _ base fields) =
-  scopeFaults g s base ++ flatMap (fieldFaults g s) fields
-scopeFaults g s (CArray es) = flatMap (scopeFaults g s) es
-scopeFaults g s (CRangeList lo hi _) = flatMap (scopeFaults g s) [lo, hi]
-scopeFaults g s (CRangeArray lo hi _) = flatMap (scopeFaults g s) [lo, hi]
-scopeFaults g s (CBlock stmts) = blockFaults g s stmts
-scopeFaults _ _ (CMethod _ _) = []
-scopeFaults _ _ (CDict _ _) = []
-scopeFaults g _ (CStatic e) =
-  map ("static data is not closed: " ++ _) (scopeFaults g omEmpty e)
-
-fieldFaults : OrdMap Unit -> OrdMap Unit -> CField -> List String
-fieldFaults g s (CField _ _ e) = scopeFaults g s e
-
-groupClauseFaults : OrdMap Unit -> OrdMap Unit -> CBind -> List String
-groupClauseFaults g s (CBind _ clauses _ _) =
-  flatMap ((CClause pats body) => scopeFaults g (bindPats pats s) body) clauses
-
--- A guard's pattern binds for the guards after it and for the body.
-armFaults : OrdMap Unit -> OrdMap Unit -> CArm -> List String
-armFaults g s (CArm pat guards body) =
-  let (faults, inner) = guardFaults g (bindPats [pat] s) guards
-  faults ++ scopeFaults g inner body
-armFaults g s (CArmAlt pat guards _) =
-  fst (guardFaults g (bindPats [pat] s) guards)
-
-guardFaults : OrdMap Unit ->
+listFaults : HS.HashSet String ->
   OrdMap Unit ->
-  List CGuard ->
-  (List String, OrdMap Unit)
-guardFaults _ s [] = ([], s)
-guardFaults g s ((CGBool e) :: rest) =
-  let (more, out) = guardFaults g s rest
-  (scopeFaults g s e ++ more, out)
-guardFaults g s ((CGBind p e) :: rest) =
-  let (more, out) = guardFaults g (bindPats [p] s) rest
-  (scopeFaults g s e ++ more, out)
+  Bool ->
+  List String ->
+  List CExpr ->
+  List String
+listFaults g s st acc0 es0 = go acc0 es0
+  where
+    go acc [] = acc
+    go acc (e :: rest) = go (exprFaults g s st acc e) rest
 
-blockFaults : OrdMap Unit -> OrdMap Unit -> List CStmt -> List String
-blockFaults _ _ [] = []
-blockFaults g s ((CSExpr e) :: rest) = scopeFaults g s e ++ blockFaults g s rest
-blockFaults g s ((CSAssign _ e) :: rest) =
-  scopeFaults g s e ++ blockFaults g s rest
-blockFaults g s ((CSLet isRec pat e) :: rest) =
-  let inner = bindPats [pat] s
-  scopeFaults g (if isRec then inner else s) e ++ blockFaults g inner rest
+fieldFaults : HS.HashSet String ->
+  OrdMap Unit ->
+  Bool ->
+  List String ->
+  List CField ->
+  List String
+fieldFaults g s st acc0 fields0 = go acc0 fields0
+  where
+    go acc [] = acc
+    go acc ((CField _ _ e) :: rest) = go (exprFaults g s st acc e) rest
+
+-- A let-group's names are in [s] already: they scope over every clause.
+groupFaults : HS.HashSet String ->
+  OrdMap Unit ->
+  Bool ->
+  List String ->
+  List CBind ->
+  List String
+groupFaults g s st acc0 binds0 = go acc0 binds0
+  where
+    go acc [] = acc
+    go acc ((CBind _ clauses _ _) :: rest) =
+      go (clauseFaults g s st acc clauses) rest
+
+armFaults : HS.HashSet String ->
+  OrdMap Unit ->
+  Bool ->
+  List String ->
+  List CArm ->
+  List String
+armFaults g s st acc0 arms0 = go acc0 arms0
+  where
+    go acc [] = acc
+    go acc ((CArm pat guards body) :: rest) =
+      go (guardedFaults g (bindPat pat s) st acc guards body) rest
+    go acc ((CArmAlt pat guards _) :: rest) =
+      go (guardFaults g (bindPat pat s) st acc guards) rest
+
+-- An arm's guards, then its body.  A guard's pattern binds for the guards after
+-- it and for the body.
+guardedFaults : HS.HashSet String ->
+  OrdMap Unit ->
+  Bool ->
+  List String ->
+  List CGuard ->
+  CExpr ->
+  List String
+guardedFaults g s0 st acc0 guards0 body = go s0 acc0 guards0
+  where
+    go s acc [] = exprFaults g s st acc body
+    go s acc ((CGBool e) :: rest) = go s (exprFaults g s st acc e) rest
+    go s acc ((CGBind p e) :: rest) =
+      go (bindPat p s) (exprFaults g s st acc e) rest
+
+-- The guards of an arm that holds no body of its own.
+guardFaults : HS.HashSet String ->
+  OrdMap Unit ->
+  Bool ->
+  List String ->
+  List CGuard ->
+  List String
+guardFaults g s0 st acc0 guards0 = go s0 acc0 guards0
+  where
+    go _ acc [] = acc
+    go s acc ((CGBool e) :: rest) = go s (exprFaults g s st acc e) rest
+    go s acc ((CGBind p e) :: rest) =
+      go (bindPat p s) (exprFaults g s st acc e) rest
+
+-- A statement's pattern binds for the statements after it, and in its own
+-- right-hand side only when it is recursive.
+blockFaults : HS.HashSet String ->
+  OrdMap Unit ->
+  Bool ->
+  List String ->
+  List CStmt ->
+  List String
+blockFaults g s0 st acc0 stmts0 = go s0 acc0 stmts0
+  where
+    go _ acc [] = acc
+    go s acc ((CSExpr e) :: rest) = go s (exprFaults g s st acc e) rest
+    go s acc ((CSAssign _ e) :: rest) = go s (exprFaults g s st acc e) rest
+    go s acc ((CSLet isRec pat e) :: rest) =
+      let inner = bindPat pat s
+      go inner (exprFaults g (if isRec then inner else s) st acc e) rest
+
+-- Every leaf of a decision tree over [n] arms indexes one of them.
+leafFaults : Int -> List String -> CTree -> List String
+leafFaults _ acc (CTFail _) = acc
+leafFaults n acc (CTLeaf i) = leafFault n acc i
+leafFaults n acc (CTGuard i rest) = leafFaults n (leafFault n acc i) rest
+leafFaults n acc (CTSwitch branches def) =
+  leafFaults n (branchFaults n acc branches) def
+leafFaults n acc (CTDrop rest) = leafFaults n acc rest
+
+branchFaults : Int -> List String -> List CTBranch -> List String
+branchFaults _ acc [] = acc
+branchFaults n acc ((CTBranch _ t) :: rest) =
+  branchFaults n (leafFaults n acc t) rest
+
+leafFault : Int -> List String -> Int -> List String
+leafFault n acc i =
+  if i < 0 || i >= n then "decision leaf \{i} outside \{n} arms" :: acc else acc
