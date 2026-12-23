@@ -2065,16 +2065,16 @@ export
 preludeAlias : String
 preludeAlias = "$core"
 
+export
+guardMissName : String
+guardMissName = "$guard$miss"
+
 -- The pattern of the arm taken when an `if let` (parser) or a guard's bind (desugar)
 -- misses.  The pattern tried may be irrefutable, and no one wrote the arm, so the
 -- redundancy check never reports it.
 export
 guardMiss : Pat
 guardMiss = PVar guardMissName (Loc "" 0 0 0 0) noBinderId
-
-export
-guardMissName : String
-guardMissName = "$guard$miss"
 
 -- `name` as desugar spells a generated reference to the prelude's declaration.
 export

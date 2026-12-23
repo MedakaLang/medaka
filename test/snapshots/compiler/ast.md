@@ -2069,16 +2069,16 @@ export
 preludeAlias : String
 preludeAlias = "$core"
 
+export
+guardMissName : String
+guardMissName = "$guard$miss"
+
 -- The pattern of the arm taken when an `if let` (parser) or a guard's bind (desugar)
 -- misses.  The pattern tried may be irrefutable, and no one wrote the arm, so the
 -- redundancy check never reports it.
 export
 guardMiss : Pat
 guardMiss = PVar guardMissName (Loc "" 0 0 0 0) noBinderId
-
-export
-guardMissName : String
-guardMissName = "$guard$miss"
 
 -- `name` as desugar spells a generated reference to the prelude's declaration.
 export
@@ -3680,10 +3680,10 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "qualifiedLocal" ((PVar "alias") (PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ""))))
 (DTypeSig true "preludeAlias" (TyCon "String"))
 (DFunDef false "preludeAlias" () (ELit (LString "$core")))
-(DTypeSig true "guardMiss" (TyCon "Pat"))
-(DFunDef false "guardMiss" () (EApp (EApp (EApp (EVar "PVar") (EVar "guardMissName")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))
 (DTypeSig true "guardMissName" (TyCon "String"))
 (DFunDef false "guardMissName" () (ELit (LString "$guard$miss")))
+(DTypeSig true "guardMiss" (TyCon "Pat"))
+(DFunDef false "guardMiss" () (EApp (EApp (EApp (EVar "PVar") (EVar "guardMissName")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))
 (DTypeSig true "preludeQualified" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "preludeQualified" ((PVar "n")) (EApp (EApp (EVar "qualifiedLocal") (EVar "preludeAlias")) (EVar "n")))
 (DTypeSig true "isPreludeSpelling" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -4382,10 +4382,10 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "qualifiedLocal" ((PVar "alias") (PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ""))))
 (DTypeSig true "preludeAlias" (TyCon "String"))
 (DFunDef false "preludeAlias" () (ELit (LString "$core")))
-(DTypeSig true "guardMiss" (TyCon "Pat"))
-(DFunDef false "guardMiss" () (EApp (EApp (EApp (EVar "PVar") (EVar "guardMissName")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))
 (DTypeSig true "guardMissName" (TyCon "String"))
 (DFunDef false "guardMissName" () (ELit (LString "$guard$miss")))
+(DTypeSig true "guardMiss" (TyCon "Pat"))
+(DFunDef false "guardMiss" () (EApp (EApp (EApp (EVar "PVar") (EVar "guardMissName")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))
 (DTypeSig true "preludeQualified" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "preludeQualified" ((PVar "n")) (EApp (EApp (EVar "qualifiedLocal") (EVar "preludeAlias")) (EVar "n")))
 (DTypeSig true "isPreludeSpelling" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
