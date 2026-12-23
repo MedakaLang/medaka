@@ -571,13 +571,11 @@ mainShapeError decls = match findMainFunDef decls
 -- ── emit (clean path) ───────────────────────────────────────────────────────
 -- Identical to wasm_emit_modules_main.runEmit, prefixed by the WAT marker.  A clean
 -- analyze guarantees this emit cannot hit the diagnostic/panic path.
--- S2/#2442 — CONVERGENCE ON THE CLI'S SHAPE.  This used to re-derive the whole
--- front end from source here: a SECOND `loadProgramE` (which has no memo — it
--- re-reads and re-parses every user module), plus `desugar (parse rsrc)` /
--- `desugar (parse csrc)` over runtime.mdk + core.mdk.  Both are now what
--- `build`'s front-end gate (`driver/front_gate.frontGate`) does: the loader's
--- module list is THREADED in from `run` (the caller that loaded it), and the two
--- prelude halves go through the content-keyed
+-- The front end is not derived from source again here, as in `build`'s front-end
+-- gate (`driver/front_gate.frontGate`): the loader's module list is threaded in
+-- from `run` (the caller that loaded it), since a second `loadProgramE` has no
+-- memo and parses every user module again, and the two prelude halves go through
+-- the content-keyed
 -- `desugaredPrelude` memo that `analyzeFrom` / `analyzeProject`
 -- (driver/diagnostics.mdk) already filled on the way here, so the single-module
 -- arm's resolve here is a cache HIT, not a second desugar, and the multi-module

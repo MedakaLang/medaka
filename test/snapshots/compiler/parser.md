@@ -1,5 +1,5 @@
 # META
-source_lines=5970
+source_lines=5969
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_locate.{locateOffset, locateTokenDiagnostic}
@@ -4324,8 +4324,7 @@ implMethodsCons = defer
 -- impl methods are `name pats = body` (multi-clause = repeated entries), and,
 -- exactly like a top-level `parseFunOrSig` clause, may instead be a guarded
 -- clause: a single `| cond = body` on the same line, or an INDENT block of
--- `| cond = body` arms (#508 — this used to be parser-only-supported at top
--- level; an impl method's clause list is already multi-clause-aware
+-- `| cond = body` arms.  An impl method's clause list is multi-clause-aware
 -- downstream (`implDictPassMethods`/typecheck's per-name clause grouping),
 -- so mirroring `parseFunOrSig`'s TIndent/TPipe arms is enough.
 implMethod : Parser ImplMethod

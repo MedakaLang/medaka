@@ -613,12 +613,10 @@ declEnvSeedDataUniverse mctx mid envs =
   -- #2158: the BARE-NAME half of the same seed, read under the same key and from
   -- the same fold (`declEnvSeedChain`'s third accumulator), so it holds exactly
   -- the `tabKeyName`s of the line above's keys by construction.
-  -- This used to rebuild the index here — `omFromNames (map … kindsRef.value)`
-  -- — and that was an O(M² log M) term, since the list it folded is
-  -- `deKindsBefore[mid]`, whose length grows with the module ordinal.  Do not
-  -- restore it: a rebuild off a per-module prefix list is quadratic by
-  -- construction, and the IR scaling gate's `modules:typecheck` row is what
-  -- catches it (2.219 → 2.500 against a 2.45 ceiling when it last landed).
+  -- The index is read, never rebuilt here from the kind list: that list is
+  -- `deKindsBefore[mid]`, whose length grows with the module ordinal, so a
+  -- rebuild per module is quadratic in the modules (the IR scaling gate's
+  -- `modules:typecheck` row measures it).
   -- A MISS is fail-SILENT and STRICTLY BENIGN, unlike the kind half's: an empty
   -- index makes `noImplHintFor` withhold the "add deriving / write an impl"
   -- hint, so the reject still happens with its unhinted message.

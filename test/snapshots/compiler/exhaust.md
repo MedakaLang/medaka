@@ -1,5 +1,5 @@
 # META
-source_lines=1525
+source_lines=1522
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted exhaust stage — standalone
@@ -1211,15 +1211,12 @@ totalClauseRows oracle (c :: rest)
 -- Keeps the group NAME (the constructor-coverage message names the function),
 -- and each group's clauses in source order.
 --
--- PERF: O(n log n).  This used to be O(n²) TWICE over — `firstSeenNames` did a
--- linear `contains` against a growing seen-LIST per item, and then, for EVERY
--- distinct name, `clausesForName` rescanned the WHOLE `items` list.  `check`
--- runs this over every top-level DFunDef in the module (twice: once via
--- analyzeFrom, once via runCheck), so a 2k-function module cost ~4M full-list
--- walks — it was the dominant cost of `medaka check` on a large file.  Now one
--- pass buckets clauses by name in an OrdMap (each bucket accumulated front-first,
--- hence `reverseL` on read-back) and records first-seen names via O(log n)
--- membership; a second pass reads each name's bucket back out.
+-- O(n log n): one pass buckets clauses by name in an OrdMap (each bucket
+-- accumulated front-first, hence `reverseL` on read-back) and records first-seen
+-- names via O(log n) membership; a second pass reads each name's bucket back out.
+-- `check` runs this over every top-level DFunDef of the module, twice (via
+-- analyzeFrom and via runCheck), so a list scan per name is quadratic in the
+-- module.
 groupByName : List (String, (List Pat, Expr)) ->
   List (String, List (List Pat, Expr))
 groupByName items =
