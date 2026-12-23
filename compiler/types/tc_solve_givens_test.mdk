@@ -346,7 +346,7 @@ test "of two givens at two authorities the goal's own answers it, whichever came
 test "a stated context is read inside its scope before its givens are registered" =
   let m = fresh ()
   let (Scopes3 outer inner other) = threeScopes m.mcGraph
-  stateContext m outer [slotOf "A" [intM] []]
+  stateContext m outer [] [slotOf "A" [intM] []]
   let at scope =
     map (map ppMono) (contextVectorsAt m (ifaceOf "A") [intM] scope)
   expectAll [

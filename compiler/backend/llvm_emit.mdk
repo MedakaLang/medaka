@@ -275,6 +275,8 @@ import backend.trmc_analysis.{
   dispEntriesOf,
   dispGroupOf,
   dispSpineParts,
+  dispCallee,
+  dispSaturates,
   dropFirstN,
   clauseArityOf,
   lastStmtExpr,
@@ -11383,25 +11385,24 @@ emitGDispLeaf : Emit -> OrdMap (String, LTy) -> CExpr -> Unit
 emitGDispLeaf e env ex = match !e.gDispCtx
   GDispOff => emitValueRet e env ex
   GDispOn _ members uslots destSlot exitL => match gDispSpine e members ex
-    Some (heads, f, args) =>
+    Some (heads, f, routes, args) =>
       emitGDispCells e env heads destSlot
-      emitGDispEdge e env f args uslots
-    None => match flattenApp ex []
-      (CVar f0 _, args) =>
-        let f = canonFnName e f0
-        let fa = gDispFnArity e f
-        if contains f members && fa >= 0 && listLen args == fa then
-          emitGDispEdge e env f args uslots
+      emitGDispEdge e env f routes args uslots
+    None => match dispCallee (canonFnName e) ex
+      Some (f, routes, args) =>
+        if contains f members
+          && dispSaturates (gDispFnArity e f) routes args then
+          emitGDispEdge e env f routes args uslots
         else
           emitTrmcBase e env ex destSlot exitL
-      _ => emitTrmcBase e env ex destSlot exitL
+      None => emitTrmcBase e env ex destSlot exitL
 
 -- the shared spine classifier, closed over this emitter's hooks (identical to
 -- what the detection ran, so emit and detection agree leaf-by-leaf).
 gDispSpine : Emit ->
   List String ->
   CExpr ->
-  Option (List CExpr, String, List CExpr)
+  Option (List CExpr, String, List Route, List CExpr)
 gDispSpine e members ex =
   dispSpineParts
     (n => canonFnName e n)
@@ -11435,19 +11436,22 @@ emitGDispCells e env xs0 destSlot = go xs0
       emit e "  store ptr \{newdest}, ptr \{destSlot}"
       go rest
 
--- a sanctioned tail edge: recompute the callee's args into fresh regs FIRST (an
--- arg may read the current member's params), store them into the shared slots
+-- a sanctioned tail edge: recompute the callee's dictionary words and args into
+-- fresh regs FIRST (either may read the current member's params), store them into the
+-- shared slots
 -- (positional, first arity_f slots), branch to the callee's entry block.  NO
 -- call — the branch IS the loop edge.
 emitGDispEdge : Emit ->
   OrdMap (String, LTy) ->
   String ->
+  List Route ->
   List CExpr ->
   List String ->
   Unit
-emitGDispEdge e env f args uslots =
+emitGDispEdge e env f routes args uslots =
+  let dictWords = dictWordsOf e env routes
   let argOps = emitArgs e env args
-  trmcStoreParamSlots e uslots argOps
+  trmcStoreParamSlots e uslots (dictWords ++ argOps)
   emit e ("  br label %" ++ gDispLabel f)
 
 -- drop group members from the float worker-wrapper advertisement set.

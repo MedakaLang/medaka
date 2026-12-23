@@ -56,7 +56,7 @@ import frontend.ast.{
   lookupTab,
   guardMissName,
 }
-import list.{replicate, take, drop}
+import list.{drop, findMap, replicate, take}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -1242,8 +1242,10 @@ letGroupWarnings oracle body =
   flatMap (checkLetBind oracle) (collectLetBinds body)
 
 checkLetBind : Oracle -> LetBind -> List (DiagCode, String, Option Loc)
-checkLetBind oracle (LetBind name funclauses _ _) =
-  checkGroup oracle name (map funClauseToClause funclauses)
+checkLetBind oracle (LetBind name funclauses site _) =
+  map
+    (locatedAt (_ => Some site))
+    (checkGroup oracle name (map funClauseToClause funclauses))
 
 funClauseToClause : FunClause -> (List Pat, Expr)
 funClauseToClause (FunClause pats body) = (pats, body)
@@ -1361,7 +1363,12 @@ checkGuardExhaustivenessWith bound rejected oracleDecls checkDecls =
     otherwiseBound = bound,
     rejectedCtor = rejected,
   }
-  flatMap (checkNamedGroup oracle) (groupByName (topFunDefClauses checkDecls))
+  flatMap
+      ((name, clauses) =>
+        map
+          (locatedAt (_ => topBindingSite name checkDecls))
+          (checkGroup oracle name clauses))
+      (groupByName (topFunDefClauses checkDecls))
     ++ flatMap (declBodyWarnings oracle) checkDecls
 
 checkNamedGroup : Oracle ->
@@ -1386,11 +1393,41 @@ topFunDefClauses : List Decl -> List (String, (List Pat, Expr))
 topFunDefClauses [] = []
 topFunDefClauses ((DFunDef _ n pats body _ _) :: rest) =
   (n, (pats, body)) :: topFunDefClauses rest
+-- Each top-level `let rec` line is a group of one clause; a run of lines for
+-- one name is one function, as a run of plain clauses is.
+topFunDefClauses ((DLetGroup _ binds) :: rest) =
+  flatMap letBindClauses binds ++ topFunDefClauses rest
 topFunDefClauses ((DAttrib _ d) :: rest) = topFunDefClauses (d :: rest)
 topFunDefClauses (_ :: rest) = topFunDefClauses rest
 
+letBindClauses : LetBind -> List (String, (List Pat, Expr))
+letBindClauses (LetBind n clauses _ _) =
+  map (c => (n, funClauseToClause c)) clauses
+
+-- The name token of the first top-level clause of [name].
+topBindingSite : String -> List Decl -> Option Loc
+topBindingSite name decls = findMap (bindingSite name << bareDecl) decls
+
+bindingSite : String -> Decl -> Option Loc
+bindingSite name (DFunDef _ n _ _ site _)
+  | n == name = Some site
+bindingSite name (DLetGroup _ binds) =
+  map
+    ((LetBind _ _ site _) => site)
+    (find ((LetBind n _ _ _) => n == name) binds)
+bindingSite _ _ = None
+
+-- [warning], at [site] when nothing in the clause it is about has a span.
+locatedAt : (Unit -> Option Loc) ->
+  (DiagCode, String, Option Loc) ->
+  (DiagCode, String, Option Loc)
+locatedAt site (code, msg, None) = (code, msg, site ())
+locatedAt _ warning = warning
+
 declBodyWarnings : Oracle -> Decl -> List (DiagCode, String, Option Loc)
 declBodyWarnings oracle (DFunDef _ _ _ body _ _) = letGroupWarnings oracle body
+declBodyWarnings oracle (DLetGroup _ binds) =
+  flatMap (checkLetBind oracle) (flatMap collectLetBindInner binds)
 declBodyWarnings oracle (DImpl { methods, ... }) =
   flatMap (checkNamedGroup oracle) (groupByName (implClauses methods))
     ++ flatMap (implMethodBodyWarnings oracle) methods

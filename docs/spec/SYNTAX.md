@@ -1360,8 +1360,9 @@ main =
 its constructors stay private, so callers can pattern-match nothing and construct nothing
 directly. Referencing a self-named abstract constructor through a module alias
 (`import m as A`, then `A.Hidden` where `data Hidden = Hidden`) names the abstract
-export directly (`'Hidden' exports no constructors from module 'm' (exported
-abstractly)`) rather than the generic `Unbound variable` a plain missing name gets
+export directly (``unknown constructor `A.Hidden`: `Hidden` is exported abstractly by `m`;
+declare it a `public export data` in `m` ``), as the bare spelling does, rather than the
+generic `Unbound variable` a plain missing name gets
 (#3313). Every other exportable declaration — `interface`, `impl`, `type` (alias),
 `newtype`, `extern`, a plain binding/function, `import` (as `export import`) — takes only
 bare `export`; there is no public/abstract distinction for them, so writing `public` in

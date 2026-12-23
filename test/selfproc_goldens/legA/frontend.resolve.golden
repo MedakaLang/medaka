@@ -61,14 +61,14 @@ checkFunClause : Option Loc -> Env -> Scope -> FunClause -> List ResError
 checkGuard : Option Loc -> Env -> Scope -> Guard -> List ResError
 checkGuardArm : Option Loc -> Env -> Scope -> GuardArm -> List ResError
 checkIfaceMethod : Env -> IfaceMethod -> List ResError
-checkImplDecl : Env -> String -> List Ty -> List Require -> List ImplMethod -> List ResError
-checkImplIface : Env -> String -> List ImplMethod -> List ResError
+checkImplDecl : Env -> String -> Option Loc -> List Ty -> List Require -> List ImplMethod -> List ResError
+checkImplIface : Env -> String -> Option Loc -> List ImplMethod -> List ResError
 checkImplMethod : Env -> ImplMethod -> List ResError
 checkInterfaceDecl : Env -> List Super -> List IfaceMethod -> List ResError
 checkInterp : Option Loc -> Env -> Scope -> InterpPart -> List ResError
 checkKindLabel : Env -> Option KindAnn -> List ResError
 checkKindLabels : Env -> List (Option KindAnn) -> List ResError
-checkLet : Option Loc -> Env -> Scope -> Bool -> Pat -> Expr -> Expr -> List ResError
+checkLet : Loc -> Option Loc -> Env -> Scope -> Bool -> Pat -> Expr -> Expr -> List ResError
 checkLetBind : Option Loc -> Env -> Scope -> LetBind -> List ResError
 checkLetGroup : Option Loc -> Env -> Scope -> List LetBind -> Expr -> List ResError
 checkMethodMember : String -> List String -> ImplMethod -> List ResError
@@ -167,7 +167,6 @@ hasNullaryClause : List FunClause -> Bool
 hasType : Env -> String -> Bool
 hasValue : Env -> String -> Bool
 haskellNote : String -> String -> String
-headCtorErrs : Env -> String -> Option Loc -> List ResError
 headOrigin : (String -> Option NameRef) -> String -> TyConOrigin -> TyConOrigin
 headOwner : Env -> String -> (String, String)
 hintFromExports : List (String, List String) -> ResError -> ResError
@@ -222,6 +221,7 @@ letBindArityClauses : LetBind -> List (String, (Int, Option Loc))
 letBindBinderId : LetBind -> BinderId
 letBindDupErrors : Option Loc -> String -> List FunClause -> List ResError
 letBinders : List LetBind -> List (String, BinderId)
+letSiteLoc : Loc -> Option Loc -> Option Loc
 locKey : Option Loc -> String
 localBinding : Env -> Scope -> String -> Bool
 localMember : String -> String -> String
@@ -320,7 +320,6 @@ resErrorDidYouMean : ResError -> Option (String, String)
 resErrorHelp : ResError -> Option String
 resErrorIsPrivateName : ResError -> Bool
 resErrorLoc : ResError -> Option Loc
-resErrorLocIsNotTheName : ResError -> Bool
 resErrorSexp : ResError -> String
 resErrorText : ResError -> String
 resImportHelp : ResError -> Option String

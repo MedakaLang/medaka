@@ -1,5 +1,5 @@
 # META
-source_lines=1380
+source_lines=1386
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_shared.mdk — helpers used by more than one lint module:
@@ -10,7 +10,7 @@ import frontend.ast.{
   Loc(..), Expr(..), Decl(..), orElseLoc, noBinderId, noDeclLoc, Ty(..),
   Pat(..), UseMember(..), Guard(..), Arm(..), ImplMethod(..), DoStmt(..),
   Section(..), InterpPart(..), GuardArm(..), FieldAssign(..), LetBind(..),
-  FunClause(..), Ns(..)
+  FunClause(..), Ns(..), bareDecl
 }
 import frontend.name_scope.{spellingNs}
 import frontend.parser.{
@@ -305,18 +305,16 @@ declPosSpan : DeclPos -> (Int, Int)
 declPosSpan p = (declPosLine p, declPosEndLine p)
 
 -- For each type signature directly followed by a clause of the same name, the
--- signature's first line and the first line of that clause: the two lines of a
--- declaration's header.
+-- signature's first line and the line of the clause's name, which stands below
+-- the clause's attributes: the two lines of a declaration's header.
 export
 signatureHeads : List Decl -> Positions -> List (Int, Int)
-signatureHeads prog pos = headsOf (zipDeclPos prog (positionsDecls pos))
+signatureHeads prog pos =
+  headsOf (zipDeclPos (map bareDecl prog) (positionsDecls pos))
 
 headsOf : List (Decl, DeclPos) -> List (Int, Int)
-headsOf ((DTypeSig _ n _ _, p) :: rest@((DFunDef _ m _ _ _ _, q) :: _)) =
-  if n == m then
-    (declPosLine p, declPosLine q) :: headsOf rest
-  else
-    headsOf rest
+headsOf ((DTypeSig _ n _ _, p) :: rest@((DFunDef _ m _ _ (Loc _ l _ _ _) _, _) :: _)) =
+  if n == m then (declPosLine p, l) :: headsOf rest else headsOf rest
 headsOf (_ :: rest) = headsOf rest
 headsOf [] = []
 
@@ -791,6 +789,16 @@ exprRuleEditHit excl det fixOf mkFinding ctx e
       [mkFinding (nodeLoc ctx e) hit (fixLater (_ => fixOf ctx e hit))]
     None => []
 
+-- [fix] on the declaration under the attributes of a declaration, which keeps
+-- them.  A fix that makes several declarations of it is dropped: the attributes
+-- stand over one.
+export
+underAttributes : (Decl -> Option (List Decl)) -> Decl -> Option (List Decl)
+underAttributes fix (DAttrib attrs d) = match underAttributes fix d
+  Some [d2] => Some [DAttrib attrs d2]
+  _ => None
+underAttributes fix d = fix d
+
 -- ── generic fix driver ────────────────────────────────────────────────────────
 -- Rebuild the decl's bodies with `rw` and return `Some [newDecl]` only when the
 -- location-stripped sexp changed (the change-detection every fixer uses).  `excl`
@@ -809,9 +817,7 @@ declBodyFix tests excl rw d0 = go d0
     go (DFunDef vis name pats body site bid)
       | excl name = None
       | otherwise = bodyFix (b => DFunDef vis name pats b site bid) rw body
-    go (DAttrib a d) = match go d
-      Some [d2] => Some [DAttrib a d2]
-      _ => None
+    go (d@(DAttrib _ _)) = underAttributes go d
     go (d@(DImpl { implOrigin = _, methods })) =
       let methods2 = map (fixImplMethodWith excl rw) methods
       if implMethodsBodyKey methods2 == implMethodsBodyKey methods then
@@ -1384,7 +1390,7 @@ isCodeText : String -> Bool
 isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Expr" true) (mem "Decl" true) (mem "orElseLoc" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "Ty" true) (mem "Pat" true) (mem "UseMember" true) (mem "Guard" true) (mem "Arm" true) (mem "ImplMethod" true) (mem "DoStmt" true) (mem "Section" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Ns" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Expr" true) (mem "Decl" true) (mem "orElseLoc" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "Ty" true) (mem "Pat" true) (mem "UseMember" true) (mem "Guard" true) (mem "Arm" true) (mem "ImplMethod" true) (mem "DoStmt" true) (mem "Section" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Ns" true) (mem "bareDecl" false))))
 (DUse false (UseGroup ("frontend" "name_scope") ((mem "spellingNs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "joinWith" false) (mem "startsWith" false) (mem "listLen" false) (mem "anyList" false) (mem "joinNl" false) (mem "dedupBy" false) (mem "insertNames" false))))
@@ -1515,9 +1521,9 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DTypeSig true "declPosSpan" (TyFun (TyCon "DeclPos") (TyTuple (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "declPosSpan" ((PVar "p")) (ETuple (EApp (EVar "declPosLine") (EVar "p")) (EApp (EVar "declPosEndLine") (EVar "p"))))
 (DTypeSig true "signatureHeads" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Positions") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
-(DFunDef false "signatureHeads" ((PVar "prog") (PVar "pos")) (EApp (EVar "headsOf") (EApp (EApp (EVar "zipDeclPos") (EVar "prog")) (EApp (EVar "positionsDecls") (EVar "pos")))))
+(DFunDef false "signatureHeads" ((PVar "prog") (PVar "pos")) (EApp (EVar "headsOf") (EApp (EApp (EVar "zipDeclPos") (EApp (EApp (EVar "map") (EVar "bareDecl")) (EVar "prog"))) (EApp (EVar "positionsDecls") (EVar "pos")))))
 (DTypeSig false "headsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "DeclPos"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "headsOf" ((PCons (PTuple (PCon "DTypeSig" PWild (PVar "n") PWild PWild) (PVar "p")) (PAs "rest" (PCons (PTuple (PCon "DFunDef" PWild (PVar "m") PWild PWild PWild PWild) (PVar "q")) PWild)))) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EBinOp "::" (ETuple (EApp (EVar "declPosLine") (EVar "p")) (EApp (EVar "declPosLine") (EVar "q"))) (EApp (EVar "headsOf") (EVar "rest"))) (EApp (EVar "headsOf") (EVar "rest"))))
+(DFunDef false "headsOf" ((PCons (PTuple (PCon "DTypeSig" PWild (PVar "n") PWild PWild) (PVar "p")) (PAs "rest" (PCons (PTuple (PCon "DFunDef" PWild (PVar "m") PWild PWild (PCon "Loc" PWild (PVar "l") PWild PWild PWild) PWild) PWild) PWild)))) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EBinOp "::" (ETuple (EApp (EVar "declPosLine") (EVar "p")) (EVar "l")) (EApp (EVar "headsOf") (EVar "rest"))) (EApp (EVar "headsOf") (EVar "rest"))))
 (DFunDef false "headsOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "headsOf") (EVar "rest")))
 (DFunDef false "headsOf" ((PList)) (EListLit))
 (DTypeSig true "collectDirectivesIn" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyApp (TyCon "List") (TyCon "Directive"))))))
@@ -1662,8 +1668,11 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "exprRuleEditVisitors" ((PVar "excl") (PVar "det") (PVar "fixOf") (PVar "mkFinding")) (EListLit (EApp (EVar "OnAnyExpr") (EApp (EApp (EApp (EApp (EVar "exprRuleEditHit") (EVar "excl")) (EVar "det")) (EVar "fixOf")) (EVar "mkFinding")))))
 (DTypeSig false "exprRuleEditHit" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr"))) (TyFun (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Fix"))))) (TyFun (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "Memo") (TyApp (TyCon "Option") (TyCon "Fix"))) (TyCon "Finding")))) (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding")))))))))
 (DFunDef false "exprRuleEditHit" ((PVar "excl") (PVar "det") (PVar "fixOf") (PVar "mkFinding") (PVar "ctx") (PVar "e")) (EIf (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "ctx") "ctxInTest")) (EApp (EVar "excl") (EFieldAccess (EVar "ctx") "ctxDeclName"))) (EListLit) (EIf (EVar "otherwise") (EMatch (EApp (EVar "det") (EVar "e")) (arm (PCon "Some" (PVar "hit")) () (EListLit (EApp (EApp (EApp (EVar "mkFinding") (EApp (EApp (EVar "nodeLoc") (EVar "ctx")) (EVar "e"))) (EVar "hit")) (EApp (EVar "fixLater") (ELam (PWild) (EApp (EApp (EApp (EVar "fixOf") (EVar "ctx")) (EVar "e")) (EVar "hit"))))))) (arm (PCon "None") () (EListLit))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "underAttributes" (TyFun (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl"))))))
+(DFunDef false "underAttributes" ((PVar "fix") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EMatch (EApp (EApp (EVar "underAttributes") (EVar "fix")) (EVar "d")) (arm (PCon "Some" (PList (PVar "d2"))) () (EApp (EVar "Some") (EListLit (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EVar "d2"))))) (arm PWild () (EVar "None"))))
+(DFunDef false "underAttributes" ((PVar "fix") (PVar "d")) (EApp (EVar "fix") (EVar "d")))
 (DTypeSig false "declBodyFix" (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl"))))))))
-(DFunDef false "declBodyFix" ((PVar "tests") (PVar "excl") (PVar "rw") (PVar "d0")) (ELetGroup ((lgb "go" (clause ((PCon "DFunDef" (PVar "vis") (PVar "name") (PVar "pats") (PVar "body") (PVar "site") (PVar "bid"))) (EIf (EApp (EVar "excl") (EVar "name")) (EVar "None") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "bodyFix") (ELam ((PVar "b")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "vis")) (EVar "name")) (EVar "pats")) (EVar "b")) (EVar "site")) (EVar "bid")))) (EVar "rw")) (EVar "body")) (EApp (EVar "$fallthrough") (ELit LUnit))))) (clause ((PCon "DAttrib" (PVar "a") (PVar "d"))) (EMatch (EApp (EVar "go") (EVar "d")) (arm (PCon "Some" (PList (PVar "d2"))) () (EApp (EVar "Some") (EListLit (EApp (EApp (EVar "DAttrib") (EVar "a")) (EVar "d2"))))) (arm PWild () (EVar "None")))) (clause ((PAs "d" (PRec "DImpl" ((rf "implOrigin" PWild) (rf "methods" None)) false))) (EBlock (DoLet false false (PVar "methods2") (EApp (EApp (EVar "map") (EApp (EApp (EVar "fixImplMethodWith") (EVar "excl")) (EVar "rw"))) (EVar "methods"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "implMethodsBodyKey") (EVar "methods2")) (EApp (EVar "implMethodsBodyKey") (EVar "methods"))) (EVar "None") (EApp (EVar "Some") (EListLit (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EVar "methods2")))))))))) (clause ((PCon "DTest" (PVar "pub") (PVar "name") (PVar "body"))) (EIf (EVar "tests") (EApp (EApp (EApp (EVar "bodyFix") (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name"))) (EVar "rw")) (EVar "body")) (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause ((PCon "DProp" (PVar "pub") (PVar "name") (PVar "ps") (PVar "body"))) (EIf (EVar "tests") (EApp (EApp (EApp (EVar "bodyFix") (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "ps"))) (EVar "rw")) (EVar "body")) (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause ((POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DInterface" () false) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false) (PCon "DLetGroup" PWild PWild) (PCon "DTest" PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild))) (EVar "None")))) (EApp (EVar "go") (EVar "d0"))))
+(DFunDef false "declBodyFix" ((PVar "tests") (PVar "excl") (PVar "rw") (PVar "d0")) (ELetGroup ((lgb "go" (clause ((PCon "DFunDef" (PVar "vis") (PVar "name") (PVar "pats") (PVar "body") (PVar "site") (PVar "bid"))) (EIf (EApp (EVar "excl") (EVar "name")) (EVar "None") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "bodyFix") (ELam ((PVar "b")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "vis")) (EVar "name")) (EVar "pats")) (EVar "b")) (EVar "site")) (EVar "bid")))) (EVar "rw")) (EVar "body")) (EApp (EVar "$fallthrough") (ELit LUnit))))) (clause ((PAs "d" (PCon "DAttrib" PWild PWild))) (EApp (EApp (EVar "underAttributes") (EVar "go")) (EVar "d"))) (clause ((PAs "d" (PRec "DImpl" ((rf "implOrigin" PWild) (rf "methods" None)) false))) (EBlock (DoLet false false (PVar "methods2") (EApp (EApp (EVar "map") (EApp (EApp (EVar "fixImplMethodWith") (EVar "excl")) (EVar "rw"))) (EVar "methods"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "implMethodsBodyKey") (EVar "methods2")) (EApp (EVar "implMethodsBodyKey") (EVar "methods"))) (EVar "None") (EApp (EVar "Some") (EListLit (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EVar "methods2")))))))))) (clause ((PCon "DTest" (PVar "pub") (PVar "name") (PVar "body"))) (EIf (EVar "tests") (EApp (EApp (EApp (EVar "bodyFix") (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name"))) (EVar "rw")) (EVar "body")) (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause ((PCon "DProp" (PVar "pub") (PVar "name") (PVar "ps") (PVar "body"))) (EIf (EVar "tests") (EApp (EApp (EApp (EVar "bodyFix") (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "ps"))) (EVar "rw")) (EVar "body")) (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause ((POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DInterface" () false) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false) (PCon "DLetGroup" PWild PWild) (PCon "DTest" PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild))) (EVar "None")))) (EApp (EVar "go") (EVar "d0"))))
 (DTypeSig false "fixImplMethodWith" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "ImplMethod") (TyCon "ImplMethod")))))
 (DFunDef false "fixImplMethodWith" ((PVar "excl") (PVar "rw") (PCon "ImplMethod" (PVar "nm") (PVar "ps") (PVar "body"))) (EIf (EApp (EVar "excl") (EVar "nm")) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "nm")) (EVar "ps")) (EVar "body")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "ImplMethod") (EVar "nm")) (EVar "ps")) (EApp (EVar "rw") (EVar "body"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "bodyFix" (TyFun (TyFun (TyCon "Expr") (TyCon "Decl")) (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl")))))))
@@ -1828,7 +1837,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "isCodeText" ((PVar "l")) (EApp (EVar "not") (EBinOp "||" (EBinOp "==" (EApp (EVar "trim") (EVar "l")) (ELit (LString ""))) (EApp (EApp (EVar "startsWith") (ELit (LString "--"))) (EApp (EVar "trim") (EVar "l"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Expr" true) (mem "Decl" true) (mem "orElseLoc" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "Ty" true) (mem "Pat" true) (mem "UseMember" true) (mem "Guard" true) (mem "Arm" true) (mem "ImplMethod" true) (mem "DoStmt" true) (mem "Section" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Ns" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Expr" true) (mem "Decl" true) (mem "orElseLoc" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "Ty" true) (mem "Pat" true) (mem "UseMember" true) (mem "Guard" true) (mem "Arm" true) (mem "ImplMethod" true) (mem "DoStmt" true) (mem "Section" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Ns" true) (mem "bareDecl" false))))
 (DUse false (UseGroup ("frontend" "name_scope") ((mem "spellingNs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "joinWith" false) (mem "startsWith" false) (mem "listLen" false) (mem "anyList" false) (mem "joinNl" false) (mem "dedupBy" false) (mem "insertNames" false))))
@@ -1959,9 +1968,9 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DTypeSig true "declPosSpan" (TyFun (TyCon "DeclPos") (TyTuple (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "declPosSpan" ((PVar "p")) (ETuple (EApp (EVar "declPosLine") (EVar "p")) (EApp (EVar "declPosEndLine") (EVar "p"))))
 (DTypeSig true "signatureHeads" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Positions") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
-(DFunDef false "signatureHeads" ((PVar "prog") (PVar "pos")) (EApp (EVar "headsOf") (EApp (EApp (EVar "zipDeclPos") (EVar "prog")) (EApp (EVar "positionsDecls") (EVar "pos")))))
+(DFunDef false "signatureHeads" ((PVar "prog") (PVar "pos")) (EApp (EVar "headsOf") (EApp (EApp (EVar "zipDeclPos") (EApp (EApp (EMethodRef "map") (EVar "bareDecl")) (EVar "prog"))) (EApp (EVar "positionsDecls") (EVar "pos")))))
 (DTypeSig false "headsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "DeclPos"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "headsOf" ((PCons (PTuple (PCon "DTypeSig" PWild (PVar "n") PWild PWild) (PVar "p")) (PAs "rest" (PCons (PTuple (PCon "DFunDef" PWild (PVar "m") PWild PWild PWild PWild) (PVar "q")) PWild)))) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EBinOp "::" (ETuple (EApp (EVar "declPosLine") (EVar "p")) (EApp (EVar "declPosLine") (EVar "q"))) (EApp (EVar "headsOf") (EVar "rest"))) (EApp (EVar "headsOf") (EVar "rest"))))
+(DFunDef false "headsOf" ((PCons (PTuple (PCon "DTypeSig" PWild (PVar "n") PWild PWild) (PVar "p")) (PAs "rest" (PCons (PTuple (PCon "DFunDef" PWild (PVar "m") PWild PWild (PCon "Loc" PWild (PVar "l") PWild PWild PWild) PWild) PWild) PWild)))) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EBinOp "::" (ETuple (EApp (EVar "declPosLine") (EVar "p")) (EVar "l")) (EApp (EVar "headsOf") (EVar "rest"))) (EApp (EVar "headsOf") (EVar "rest"))))
 (DFunDef false "headsOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "headsOf") (EVar "rest")))
 (DFunDef false "headsOf" ((PList)) (EListLit))
 (DTypeSig true "collectDirectivesIn" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyApp (TyCon "List") (TyCon "Directive"))))))
@@ -2106,8 +2115,11 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "exprRuleEditVisitors" ((PVar "excl") (PVar "det") (PVar "fixOf") (PVar "mkFinding")) (EListLit (EApp (EVar "OnAnyExpr") (EApp (EApp (EApp (EApp (EVar "exprRuleEditHit") (EVar "excl")) (EVar "det")) (EVar "fixOf")) (EVar "mkFinding")))))
 (DTypeSig false "exprRuleEditHit" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr"))) (TyFun (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Fix"))))) (TyFun (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "Memo") (TyApp (TyCon "Option") (TyCon "Fix"))) (TyCon "Finding")))) (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding")))))))))
 (DFunDef false "exprRuleEditHit" ((PVar "excl") (PVar "det") (PVar "fixOf") (PVar "mkFinding") (PVar "ctx") (PVar "e")) (EIf (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "ctx") "ctxInTest")) (EApp (EVar "excl") (EFieldAccess (EVar "ctx") "ctxDeclName"))) (EListLit) (EIf (EVar "otherwise") (EMatch (EApp (EVar "det") (EVar "e")) (arm (PCon "Some" (PVar "hit")) () (EListLit (EApp (EApp (EApp (EVar "mkFinding") (EApp (EApp (EVar "nodeLoc") (EVar "ctx")) (EVar "e"))) (EVar "hit")) (EApp (EVar "fixLater") (ELam (PWild) (EApp (EApp (EApp (EVar "fixOf") (EVar "ctx")) (EVar "e")) (EVar "hit"))))))) (arm (PCon "None") () (EListLit))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "underAttributes" (TyFun (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl"))))))
+(DFunDef false "underAttributes" ((PVar "fix") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EMatch (EApp (EApp (EVar "underAttributes") (EVar "fix")) (EVar "d")) (arm (PCon "Some" (PList (PVar "d2"))) () (EApp (EVar "Some") (EListLit (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EVar "d2"))))) (arm PWild () (EVar "None"))))
+(DFunDef false "underAttributes" ((PVar "fix") (PVar "d")) (EApp (EVar "fix") (EVar "d")))
 (DTypeSig false "declBodyFix" (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl"))))))))
-(DFunDef false "declBodyFix" ((PVar "tests") (PVar "excl") (PVar "rw") (PVar "d0")) (ELetGroup ((lgb "go" (clause ((PCon "DFunDef" (PVar "vis") (PVar "name") (PVar "pats") (PVar "body") (PVar "site") (PVar "bid"))) (EIf (EApp (EVar "excl") (EVar "name")) (EVar "None") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "bodyFix") (ELam ((PVar "b")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "vis")) (EVar "name")) (EVar "pats")) (EVar "b")) (EVar "site")) (EVar "bid")))) (EVar "rw")) (EVar "body")) (EApp (EVar "$fallthrough") (ELit LUnit))))) (clause ((PCon "DAttrib" (PVar "a") (PVar "d"))) (EMatch (EApp (EVar "go") (EVar "d")) (arm (PCon "Some" (PList (PVar "d2"))) () (EApp (EVar "Some") (EListLit (EApp (EApp (EVar "DAttrib") (EVar "a")) (EVar "d2"))))) (arm PWild () (EVar "None")))) (clause ((PAs "d" (PRec "DImpl" ((rf "implOrigin" PWild) (rf "methods" None)) false))) (EBlock (DoLet false false (PVar "methods2") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "fixImplMethodWith") (EVar "excl")) (EVar "rw"))) (EVar "methods"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "implMethodsBodyKey") (EVar "methods2")) (EApp (EVar "implMethodsBodyKey") (EVar "methods"))) (EVar "None") (EApp (EVar "Some") (EListLit (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EVar "methods2")))))))))) (clause ((PCon "DTest" (PVar "pub") (PVar "name") (PVar "body"))) (EIf (EVar "tests") (EApp (EApp (EApp (EVar "bodyFix") (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name"))) (EVar "rw")) (EVar "body")) (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause ((PCon "DProp" (PVar "pub") (PVar "name") (PVar "ps") (PVar "body"))) (EIf (EVar "tests") (EApp (EApp (EApp (EVar "bodyFix") (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "ps"))) (EVar "rw")) (EVar "body")) (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause ((POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DInterface" () false) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false) (PCon "DLetGroup" PWild PWild) (PCon "DTest" PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild))) (EVar "None")))) (EApp (EVar "go") (EVar "d0"))))
+(DFunDef false "declBodyFix" ((PVar "tests") (PVar "excl") (PVar "rw") (PVar "d0")) (ELetGroup ((lgb "go" (clause ((PCon "DFunDef" (PVar "vis") (PVar "name") (PVar "pats") (PVar "body") (PVar "site") (PVar "bid"))) (EIf (EApp (EVar "excl") (EVar "name")) (EVar "None") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "bodyFix") (ELam ((PVar "b")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "vis")) (EVar "name")) (EVar "pats")) (EVar "b")) (EVar "site")) (EVar "bid")))) (EVar "rw")) (EVar "body")) (EApp (EVar "$fallthrough") (ELit LUnit))))) (clause ((PAs "d" (PCon "DAttrib" PWild PWild))) (EApp (EApp (EVar "underAttributes") (EVar "go")) (EVar "d"))) (clause ((PAs "d" (PRec "DImpl" ((rf "implOrigin" PWild) (rf "methods" None)) false))) (EBlock (DoLet false false (PVar "methods2") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "fixImplMethodWith") (EVar "excl")) (EVar "rw"))) (EVar "methods"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "implMethodsBodyKey") (EVar "methods2")) (EApp (EVar "implMethodsBodyKey") (EVar "methods"))) (EVar "None") (EApp (EVar "Some") (EListLit (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EVar "methods2")))))))))) (clause ((PCon "DTest" (PVar "pub") (PVar "name") (PVar "body"))) (EIf (EVar "tests") (EApp (EApp (EApp (EVar "bodyFix") (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name"))) (EVar "rw")) (EVar "body")) (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause ((PCon "DProp" (PVar "pub") (PVar "name") (PVar "ps") (PVar "body"))) (EIf (EVar "tests") (EApp (EApp (EApp (EVar "bodyFix") (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "ps"))) (EVar "rw")) (EVar "body")) (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause ((POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DInterface" () false) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false) (PCon "DLetGroup" PWild PWild) (PCon "DTest" PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild))) (EVar "None")))) (EApp (EVar "go") (EVar "d0"))))
 (DTypeSig false "fixImplMethodWith" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "ImplMethod") (TyCon "ImplMethod")))))
 (DFunDef false "fixImplMethodWith" ((PVar "excl") (PVar "rw") (PCon "ImplMethod" (PVar "nm") (PVar "ps") (PVar "body"))) (EIf (EApp (EVar "excl") (EVar "nm")) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "nm")) (EVar "ps")) (EVar "body")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "ImplMethod") (EVar "nm")) (EVar "ps")) (EApp (EVar "rw") (EVar "body"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "bodyFix" (TyFun (TyFun (TyCon "Expr") (TyCon "Decl")) (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl")))))))

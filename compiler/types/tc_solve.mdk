@@ -74,6 +74,7 @@ import types.tc_mono.{
   cohOverlap,
   cohOverlapGo,
   dedupI,
+  headsUnifier,
   matchEqMono,
   matchOneSided,
   matchStep,
@@ -140,6 +141,7 @@ import types.tc_solve_givens.{
   givenRoute,
   givensOnChain,
   goalGivenAt,
+  ifaceVectorsAt,
   noteAssumption,
   predicateSlotKnownArgs,
   predicateSupers,
@@ -1475,7 +1477,8 @@ determineHeldGoal mctx rigidIds window o args
       else
         goalCandidates mctx rigidIds args rows
     match determinationCandidates mctx window args unifying
-      [(row, _)] =>
+      [(row, _)] if not
+        (givenRulesOut mctx rigidIds o.pred.iface args o.uoScope row) =>
         let oldIds = dedupI (flatMap monoUnboundIds args)
         let sizeBefore = monoSizes args
         -- Minted inside the boundary's level: a goal variable unified with one
@@ -1489,6 +1492,53 @@ determineHeldGoal mctx rigidIds window o args
         monoSizes args /= sizeBefore
           || listLen (dedupI (flatMap monoUnboundIds args)) /= listLen oldIds
       _ => False
+
+-- Whether a predicate in scope is another type the goal could have beside [row]'s: one
+-- of its interface that the goal can be instantiated to, and cannot once it takes
+-- [row]'s head.
+export
+givenRulesOut : ModuleCtx ->
+  OrdMap Unit ->
+  IfaceRef ->
+  List Mono ->
+  ScopeId ->
+  ImplRow ->
+  Bool
+givenRulesOut mctx rigidIds iface args scope row =
+  let outside vector =
+    vectorUnifies mctx rigidIds args vector (Ref [])
+      && not
+        (option
+          True
+          (vectorUnifies mctx rigidIds args vector)
+          (headsUnifier mctx.mcGraph rigidIds args (freshRowHeads mctx row)))
+  anyList outside (ifaceVectorsAt mctx iface scope)
+
+-- Whether the goal can still be instantiated to a predicate in scope.
+export
+givenReachable : ModuleCtx ->
+  OrdMap Unit ->
+  IfaceRef ->
+  List Mono ->
+  ScopeId ->
+  Bool
+givenReachable mctx rigidIds iface args scope =
+  anyList
+    (vector => vectorUnifies mctx rigidIds args vector (Ref []))
+    (ifaceVectorsAt mctx iface scope)
+
+-- Whether [args] and the vector of a predicate in scope unify under [scratch], the
+-- variables in [rigidIds] and the declared ones of the vector held rigid.
+vectorUnifies : ModuleCtx ->
+  OrdMap Unit ->
+  List Mono ->
+  List Mono ->
+  Ref (List (Int, Mono)) ->
+  Bool
+vectorUnifies mctx rigidIds args vector scratch =
+  let held = withDeclaredVars mctx rigidIds vector
+  listLen vector == listLen args
+    && cohOverlapGo scratch (rigidSigPairs mctx.mcGraph held (zip args vector))
 
 -- Files a commit's instance under the variable heading the committed goal, the
 -- one `determinedGoalInstance` reads when selection by head finds nothing.

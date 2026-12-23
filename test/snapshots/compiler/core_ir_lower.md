@@ -1,5 +1,5 @@
 # META
-source_lines=4208
+source_lines=4197
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -28,6 +28,7 @@ import ir.core_opt_simplify.{simplifyProgram}
 import ir.core_opt_static.{markStaticData}
 import ir.core_opt_static_args.{specializeStaticArgs}
 import ir.let_group.{nestLetGroup}
+import ir.occurrence_work.{OccurrenceWork, isAtomicArg, occurrenceWork}
 import ir.constructor_facts.{planConstructors}
 import ir.core_opt_unfold.{
   inlineTrivialCalls,
@@ -94,7 +95,6 @@ import types.route_key.{
   evMethodRoutesIn,
   evSiteHeadIn,
   evSiteScalarIn,
-  numFloatWord,
 }
 import ir.core_ir.{
   CExpr(..),
@@ -1829,27 +1829,32 @@ emitPassesWith specialize =
       -- itself (`PassConfig.jitted`)
       namedPass
         "specialize-static-args"
-        (c p => unlessJitted c (specializeStaticArgs c.pcNoInline) p),
+        (c p =>
+          if c.pcJitted then
+            p
+          else
+            typedOnly c.pcLowering (specializeStaticArgs c.pcNoInline) p),
       -- a second round reads each callee as the first round left it, so a call
       -- of a function whose own calls were inlined is judged by that body, as
       -- GHC's simplifier iterates over unfoldings it has already simplified
       -- A jitted backend runs one round: it makes no static-argument copies for
       -- the second to reduce, and V8 inlines the other calls it would take.
       namedPass "reinline-small-calls" (c p =>
-        unlessJitted
-          c
-          (inlineCallsFor
-            (if c.pcInterpreted then EverySmallCall else PayingCalls)
-            c.pcNoInline
-            c.pcFacts.pfBinders)
-          p),
-      namedPass
-        "resimplify"
-        (c p => unlessJitted c (simplifyProgram c.pcFacts.pfBinders) p),
-      -- the passes above put an extern where a local that named it stood, and
-      -- that local may have been applied to fewer arguments than it takes
-      namedPass "resaturate-extern-calls" (c p =>
-        saturateExternCalls c.pcFacts c.pcDecls p),
+        if c.pcJitted then
+          p
+        else
+          typedOnly
+            c.pcLowering
+            (inlineCallsFor
+              (if c.pcInterpreted then EverySmallCall else PayingCalls)
+              c.pcNoInline
+              c.pcFacts.pfBinders)
+            p),
+      namedPass "resimplify" (c p =>
+        if c.pcJitted then
+          p
+        else
+          typedOnly c.pcLowering (simplifyProgram c.pcFacts.pfBinders) p),
       namedPass "direct-sole-impl" (c p =>
         typedOnly
           c.pcLowering
@@ -1871,10 +1876,6 @@ wholeProgramOnly False _ p = p
 typedOnly : Lowering -> (CProgram -> CProgram) -> CProgram -> CProgram
 typedOnly TypedLowering f p = f p
 typedOnly UntypedLowering _ p = p
-
--- `typedOnly`, for a pass a jitted backend does itself (`PassConfig.jitted`).
-unlessJitted : PassCtx -> (CProgram -> CProgram) -> CProgram -> CProgram
-unlessJitted c f p = if c.pcJitted then p else typedOnly c.pcLowering f p
 
 -- The names of `emitPasses`, in order: what a dump request may name.
 export
@@ -2014,6 +2015,9 @@ bindGroupScope ((CBind name clauses _ _) :: rest) s =
   bindGroupScope rest (omInsert name (Some (clausesArity clauses)) s)
 
 -- ── the eta pass ──────────────────────────────────────────────────────────────
+-- What the pass reads of the program it is given.
+data EtaEnv = EtaEnv { etaArities : ArityEnv, etaWork : OccurrenceWork }
+
 -- A clause whose tail applies a method or a constrained function to fewer
 -- arguments than that head is defined with takes the missing parameters itself,
 -- and its tail applies them.  Only where nothing could tell the difference: every
@@ -2032,7 +2036,10 @@ bindGroupScope ((CBind name clauses _ _) :: rest) s =
 -- expanded.
 etaSaturateProgram : CProgram -> CProgram
 etaSaturateProgram (prog@(CProgram groups ctors ctorTypes impls mctx facts)) =
-  let env = programArities prog
+  let env = EtaEnv {
+    etaArities = programArities prog,
+    etaWork = occurrenceWork prog,
+  }
   let expanded = map (ent => (ent, etaEntry env ent)) impls
   let split = splitEntryGroups (map snd expanded) omEmpty omEmpty
   let merged = map (pickMerged env split) expanded
@@ -2046,7 +2053,7 @@ etaSaturateProgram (prog@(CProgram groups ctors ctorTypes impls mctx facts)) =
     facts
 
 -- An entry of a split group, paired with its lambda-merged expansion.
-pickMerged : ArityEnv ->
+pickMerged : EtaEnv ->
   OrdMap Unit ->
   (CImplEntry, CImplEntry) ->
   (CImplEntry, CImplEntry)
@@ -2100,13 +2107,13 @@ splitEntryGroups (ent :: rest) seen split =
     None => split
   splitEntryGroups rest (omInsert key n seen) split2
 
-etaBind : ArityEnv -> CBind -> CBind
+etaBind : EtaEnv -> CBind -> CBind
 etaBind env (b@(CBind name [CClause pats body] site bid)) =
   let missing = etaMissing env (bindPatsScope pats omEmpty) body
   if missing > 0 then CBind name [etaClause missing pats body] site bid else b
 etaBind _ b = b
 
-etaEntry : ArityEnv -> CImplEntry -> CImplEntry
+etaEntry : EtaEnv -> CImplEntry -> CImplEntry
 etaEntry env (ent@(CImplEntry m s declared (CImplTagged tag key iface sym pos pats body))) =
   match etaEntryClause env declared pats body
     Some (CClause pats2 body2) =>
@@ -2118,7 +2125,7 @@ etaEntry env (ent@(CImplEntry m s declared (CImplDefault w tag key sym pos pats 
       CImplEntry m s declared (CImplDefault w tag key sym pos pats2 body2)
     None => ent
 
-etaEntryClause : ArityEnv -> Int -> List Pat -> CExpr -> Option CClause
+etaEntryClause : EtaEnv -> Int -> List Pat -> CExpr -> Option CClause
 etaEntryClause env declared pats body =
   let room = declared - valueArity pats
   let wanted = etaMissing env (bindPatsScope pats omEmpty) body
@@ -2126,9 +2133,9 @@ etaEntryClause env declared pats body =
   if missing > 0 then Some (etaClause missing pats body) else None
 
 -- the parameters the clause's tail is short of, 0 when it may not be expanded
-etaMissing : ArityEnv -> CallScope -> CExpr -> Int
+etaMissing : EtaEnv -> CallScope -> CExpr -> Int
 etaMissing env scope (CLet _ pat rhs body) =
-  if isAtomicArg rhs then
+  if isAtomicArg env.etaWork scope rhs then
     etaMissing env (bindLetScope pat rhs scope) body
   else
     0
@@ -2139,7 +2146,9 @@ etaMissing env scope (CLetGroup binds body) =
     0
 etaMissing env scope tailE =
   let (hd, args) = spineOf tailE
-  if allList isAtomicArg args then match etaTargetArity env scope hd
+  if allList
+    (isAtomicArg env.etaWork scope)
+    args then match etaTargetArity env.etaArities scope hd
     Some k => k - listLen args
     None => 0
   else
@@ -2159,26 +2168,6 @@ spineOf (CApp f args _) =
   let (hd, inner) = spineOf f
   (hd, inner ++ args)
 spineOf e = (e, [])
-
--- an argument whose evaluation has no effect and does no work worth delaying.  A
--- literal's `fromInt` is one only through the prelude's `Num` at `Float`, whose
--- conversion cannot fail: any other impl may panic (a range check), and delaying it
--- would move or drop the panic.  `Num Int`'s `fromInt` is not atomic here.  In
--- `emitPasses` both are already unfolded by `inline-trivial-calls` (`Num Int`'s
--- to its argument, `Num Float`'s to `intToFloat`), which runs before
--- `eta-saturate` reads this; `interpPasses` does not inline, so there a partial
--- application with such an argument stays unsaturated (a partial call) instead
--- of being eta-expanded.
-isAtomicArg : CExpr -> Bool
-isAtomicArg (CVar _ _) = True
-isAtomicArg (CLit _) = True
-isAtomicArg (CLam _ _) = True
-isAtomicArg (CMethod _ _) = True
-isAtomicArg (CDict _ _) = True
-isAtomicArg (CStatic e) = isAtomicArg e
-isAtomicArg (CApp (CMethod "fromInt" (MethodEvidence _ _ (RKey key _ _) _ _)) [CLit _] _) =
-  key == numFloatWord
-isAtomicArg _ = False
 
 isFunctionBind : CBind -> Bool
 isFunctionBind (CBind _ clauses _ _) = allList clauseHasParams clauses
@@ -4223,12 +4212,13 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("ir" "core_opt_static") ((mem "markStaticData" false))))
 (DUse false (UseGroup ("ir" "core_opt_static_args") ((mem "specializeStaticArgs" false))))
 (DUse false (UseGroup ("ir" "let_group") ((mem "nestLetGroup" false))))
+(DUse false (UseGroup ("ir" "occurrence_work") ((mem "OccurrenceWork" false) (mem "isAtomicArg" false) (mem "occurrenceWork" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "planConstructors" false))))
 (DUse false (UseGroup ("ir" "core_opt_unfold") ((mem "inlineTrivialCalls" false) (mem "propagateLiteralGlobals" false) (mem "renameCapturingLocals" false))))
 (DUse false (UseGroup ("ir" "core_specialize") ((mem "specializeDictionaries" false) (mem "specializeWithReport" false) (mem "defaultSpecializeBudget" false))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "CorePass" true) (mem "PassConfig" true) (mem "PassRun" true) (mem "PassFault" true) (mem "defaultPassConfig" false) (mem "runPasses" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "isWildPat" false) (mem "variantArity" false) (mem "letBindName" false) (mem "noBinderId" false) (mem "BinderId" true) (mem "Lit" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "Pat" true) (mem "RecPatField" true) (mem "Expr" true) (mem "Arm" true) (mem "Guard" true) (mem "DoStmt" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Addr" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "hostRows" false) (mem "Attr" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "Ty" true) (mem "Constraint" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "OpPlace" true) (mem "Route" true) (mem "TyConOrigin" true) (mem "ifaceIdentity" false) (mem "guardMissName" false) (mem "defaultReceiverDict" false) (mem "patHasOr" false) (mem "orCandidates" false) (mem "paramCandidates" false) (mem "armCandidates" false) (mem "armHasOr" false))))
-(DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false) (mem "ifaceWordOf" false) (mem "evDictRoutesIn" false) (mem "evMethodRoutesIn" false) (mem "evSiteHeadIn" false) (mem "evSiteScalarIn" false) (mem "numFloatWord" false))))
+(DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false) (mem "ifaceWordOf" false) (mem "evDictRoutesIn" false) (mem "evMethodRoutesIn" false) (mem "evSiteHeadIn" false) (mem "evSiteScalarIn" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "isGivenRooted" false) (mem "ifaceMethodArityKey" false) (mem "ifaceWordOfKey" false) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "entryKey" false) (mem "ImplSym" true) (mem "noImplSym" false) (mem "CProgram" true) (mem "DeclFacts" true) (mem "EntryFact" true) (mem "MethodResultFact" true) (mem "noDeclFacts" false) (mem "CallMode" true) (mem "CallSite" true) (mem "mkApp" false) (mem "leadingDictParams" false) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "FailSite" true) (mem "siteSentinelName" false) (mem "mapProgramBinders" false) (mem "BinderSite" true) (mem "obviousRuntimeType" false) (mem "withBinderRows" false) (mem "LinkedRows" true) (mem "LinkedInstance" true) (mem "LinkedMethod" true) (mem "LinkedTables" true) (mem "noLinkedRows" false) (mem "withLinkedRows" false) (mem "entryValueArity" false) (mem "entryArityKey" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapProg" false) (mem "freshBinderId" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "binderOrdinal" false) (mem "binderRowIn" false) (mem "BinderTypeTable" false))))
@@ -4719,15 +4709,13 @@ nodeTag _ = "?"
 (DTypeSig false "emitPasses" (TyApp (TyCon "List") (TyApp (TyCon "CorePass") (TyCon "PassCtx"))))
 (DFunDef false "emitPasses" () (EApp (EVar "emitPassesWith") (EVar "specializeDictionaries")))
 (DTypeSig false "emitPassesWith" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))) (TyApp (TyCon "List") (TyApp (TyCon "CorePass") (TyCon "PassCtx")))))
-(DFunDef false "emitPassesWith" ((PVar "specialize")) (EBinOp "++" (EBinOp "++" (EListLit (EApp (EApp (EVar "namedPass") (ELit (LString "decl-facts"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EVar "withDeclFacts") (EApp (EApp (EApp (EApp (EVar "emitDeclFacts") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcSited")) (EApp (EVar "cprogramSymbolOrigins") (EVar "p"))) (EFieldAccess (EVar "c") "pcLinked"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "record-patterns"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EVar "rewriteProgramRecPats") (EFieldAccess (EVar "c") "pcFieldOrders")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "refold-lets"))) (ELam (PWild (PVar "p")) (EApp (EApp (EVar "refoldProgram") (EApp (EVar "patCanMiss") (EApp (EVar "siblingTable") (EApp (EVar "cprogramCtorTypes") (EVar "p"))))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "saturate-extern-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "saturateExternCalls") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcDecls")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "specialize-dictionaries"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "specialize") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "rename-capturing-locals"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EVar "renameCapturingLocals")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "inline-trivial-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "inlineTrivialCalls") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "propagate-literal-globals"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "propagateLiteralGlobals") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "inline-small-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EApp (EApp (EVar "inlineCallsFor") (EIf (EFieldAccess (EVar "c") "pcInterpreted") (EVar "EverySmallCall") (EVar "PayingCalls"))) (EFieldAccess (EVar "c") "pcNoInline")) (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "simplify"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "simplifyProgram") (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "specialize-static-args"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "unlessJitted") (EVar "c")) (EApp (EVar "specializeStaticArgs") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "reinline-small-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "unlessJitted") (EVar "c")) (EApp (EApp (EApp (EVar "inlineCallsFor") (EIf (EFieldAccess (EVar "c") "pcInterpreted") (EVar "EverySmallCall") (EVar "PayingCalls"))) (EFieldAccess (EVar "c") "pcNoInline")) (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "resimplify"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "unlessJitted") (EVar "c")) (EApp (EVar "simplifyProgram") (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "resaturate-extern-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "saturateExternCalls") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcDecls")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "direct-sole-impl"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EApp (EVar "wholeProgramOnly") (EFieldAccess (EVar "c") "pcWholeProgram")) (EVar "directSoleImpl"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "lift-local-functions"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EVar "liftLocalFunctions")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "mark-static-data"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (ELam ((PVar "q")) (EApp (EApp (EVar "markStaticData") (EApp (EVar "planConstructors") (EVar "q"))) (EVar "q")))) (EVar "p"))))) (EVar "finishPasses")) (EListLit (EApp (EApp (EVar "namedPass") (ELit (LString "lower-externs"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "lowerExterns") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcDecls")) (EVar "p")))))))
+(DFunDef false "emitPassesWith" ((PVar "specialize")) (EBinOp "++" (EBinOp "++" (EListLit (EApp (EApp (EVar "namedPass") (ELit (LString "decl-facts"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EVar "withDeclFacts") (EApp (EApp (EApp (EApp (EVar "emitDeclFacts") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcSited")) (EApp (EVar "cprogramSymbolOrigins") (EVar "p"))) (EFieldAccess (EVar "c") "pcLinked"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "record-patterns"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EVar "rewriteProgramRecPats") (EFieldAccess (EVar "c") "pcFieldOrders")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "refold-lets"))) (ELam (PWild (PVar "p")) (EApp (EApp (EVar "refoldProgram") (EApp (EVar "patCanMiss") (EApp (EVar "siblingTable") (EApp (EVar "cprogramCtorTypes") (EVar "p"))))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "saturate-extern-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "saturateExternCalls") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcDecls")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "specialize-dictionaries"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "specialize") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "rename-capturing-locals"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EVar "renameCapturingLocals")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "inline-trivial-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "inlineTrivialCalls") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "propagate-literal-globals"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "propagateLiteralGlobals") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "inline-small-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EApp (EApp (EVar "inlineCallsFor") (EIf (EFieldAccess (EVar "c") "pcInterpreted") (EVar "EverySmallCall") (EVar "PayingCalls"))) (EFieldAccess (EVar "c") "pcNoInline")) (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "simplify"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "simplifyProgram") (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "specialize-static-args"))) (ELam ((PVar "c") (PVar "p")) (EIf (EFieldAccess (EVar "c") "pcJitted") (EVar "p") (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "specializeStaticArgs") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p"))))) (EApp (EApp (EVar "namedPass") (ELit (LString "reinline-small-calls"))) (ELam ((PVar "c") (PVar "p")) (EIf (EFieldAccess (EVar "c") "pcJitted") (EVar "p") (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EApp (EApp (EVar "inlineCallsFor") (EIf (EFieldAccess (EVar "c") "pcInterpreted") (EVar "EverySmallCall") (EVar "PayingCalls"))) (EFieldAccess (EVar "c") "pcNoInline")) (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p"))))) (EApp (EApp (EVar "namedPass") (ELit (LString "resimplify"))) (ELam ((PVar "c") (PVar "p")) (EIf (EFieldAccess (EVar "c") "pcJitted") (EVar "p") (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "simplifyProgram") (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p"))))) (EApp (EApp (EVar "namedPass") (ELit (LString "direct-sole-impl"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EApp (EVar "wholeProgramOnly") (EFieldAccess (EVar "c") "pcWholeProgram")) (EVar "directSoleImpl"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "lift-local-functions"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EVar "liftLocalFunctions")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "mark-static-data"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (ELam ((PVar "q")) (EApp (EApp (EVar "markStaticData") (EApp (EVar "planConstructors") (EVar "q"))) (EVar "q")))) (EVar "p"))))) (EVar "finishPasses")) (EListLit (EApp (EApp (EVar "namedPass") (ELit (LString "lower-externs"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "lowerExterns") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcDecls")) (EVar "p")))))))
 (DTypeSig false "wholeProgramOnly" (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "CProgram") (TyCon "CProgram")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
 (DFunDef false "wholeProgramOnly" ((PCon "True") (PVar "f") (PVar "p")) (EApp (EVar "f") (EVar "p")))
 (DFunDef false "wholeProgramOnly" ((PCon "False") PWild (PVar "p")) (EVar "p"))
 (DTypeSig false "typedOnly" (TyFun (TyCon "Lowering") (TyFun (TyFun (TyCon "CProgram") (TyCon "CProgram")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
 (DFunDef false "typedOnly" ((PCon "TypedLowering") (PVar "f") (PVar "p")) (EApp (EVar "f") (EVar "p")))
 (DFunDef false "typedOnly" ((PCon "UntypedLowering") PWild (PVar "p")) (EVar "p"))
-(DTypeSig false "unlessJitted" (TyFun (TyCon "PassCtx") (TyFun (TyFun (TyCon "CProgram") (TyCon "CProgram")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
-(DFunDef false "unlessJitted" ((PVar "c") (PVar "f") (PVar "p")) (EIf (EFieldAccess (EVar "c") "pcJitted") (EVar "p") (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EVar "f")) (EVar "p"))))
 (DTypeSig true "emitPassNames" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "emitPassNames" () (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EFieldAccess (EVar "p") "passName"))) (EVar "emitPasses")))
 (DTypeSig false "finishPasses" (TyApp (TyCon "List") (TyApp (TyCon "CorePass") (TyCon "PassCtx"))))
@@ -4773,9 +4761,10 @@ nodeTag _ = "?"
 (DTypeSig true "bindGroupScope" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyCon "CallScope") (TyCon "CallScope"))))
 (DFunDef false "bindGroupScope" ((PList) (PVar "s")) (EVar "s"))
 (DFunDef false "bindGroupScope" ((PCons (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild) (PVar "rest")) (PVar "s")) (EApp (EApp (EVar "bindGroupScope") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EVar "Some") (EApp (EVar "clausesArity") (EVar "clauses")))) (EVar "s"))))
+(DData Private "EtaEnv" () ((variant "EtaEnv" (ConNamed (field "etaArities" (TyCon "ArityEnv")) (field "etaWork" (TyCon "OccurrenceWork"))))) ())
 (DTypeSig false "etaSaturateProgram" (TyFun (TyCon "CProgram") (TyCon "CProgram")))
-(DFunDef false "etaSaturateProgram" ((PAs "prog" (PCon "CProgram" (PVar "groups") (PVar "ctors") (PVar "ctorTypes") (PVar "impls") (PVar "mctx") (PVar "facts")))) (EBlock (DoLet false false (PVar "env") (EApp (EVar "programArities") (EVar "prog"))) (DoLet false false (PVar "expanded") (EApp (EApp (EVar "map") (ELam ((PVar "ent")) (ETuple (EVar "ent") (EApp (EApp (EVar "etaEntry") (EVar "env")) (EVar "ent"))))) (EVar "impls"))) (DoLet false false (PVar "split") (EApp (EApp (EApp (EVar "splitEntryGroups") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "expanded"))) (EVar "omEmpty")) (EVar "omEmpty"))) (DoLet false false (PVar "merged") (EApp (EApp (EVar "map") (EApp (EApp (EVar "pickMerged") (EVar "env")) (EVar "split"))) (EVar "expanded"))) (DoLet false false (PVar "stillSplit") (EApp (EApp (EApp (EVar "splitEntryGroups") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "merged"))) (EVar "omEmpty")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EVar "map") (EApp (EVar "etaBind") (EVar "env"))) (EVar "groups"))) (EVar "ctors")) (EVar "ctorTypes")) (EApp (EApp (EVar "map") (EApp (EVar "keepWholeGroup") (EVar "stillSplit"))) (EVar "merged"))) (EVar "mctx")) (EVar "facts")))))
-(DTypeSig false "pickMerged" (TyFun (TyCon "ArityEnv") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyTuple (TyCon "CImplEntry") (TyCon "CImplEntry")) (TyTuple (TyCon "CImplEntry") (TyCon "CImplEntry"))))))
+(DFunDef false "etaSaturateProgram" ((PAs "prog" (PCon "CProgram" (PVar "groups") (PVar "ctors") (PVar "ctorTypes") (PVar "impls") (PVar "mctx") (PVar "facts")))) (EBlock (DoLet false false (PVar "env") (ERecordCreate "EtaEnv" ((fa "etaArities" (EApp (EVar "programArities") (EVar "prog"))) (fa "etaWork" (EApp (EVar "occurrenceWork") (EVar "prog")))))) (DoLet false false (PVar "expanded") (EApp (EApp (EVar "map") (ELam ((PVar "ent")) (ETuple (EVar "ent") (EApp (EApp (EVar "etaEntry") (EVar "env")) (EVar "ent"))))) (EVar "impls"))) (DoLet false false (PVar "split") (EApp (EApp (EApp (EVar "splitEntryGroups") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "expanded"))) (EVar "omEmpty")) (EVar "omEmpty"))) (DoLet false false (PVar "merged") (EApp (EApp (EVar "map") (EApp (EApp (EVar "pickMerged") (EVar "env")) (EVar "split"))) (EVar "expanded"))) (DoLet false false (PVar "stillSplit") (EApp (EApp (EApp (EVar "splitEntryGroups") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "merged"))) (EVar "omEmpty")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EVar "map") (EApp (EVar "etaBind") (EVar "env"))) (EVar "groups"))) (EVar "ctors")) (EVar "ctorTypes")) (EApp (EApp (EVar "map") (EApp (EVar "keepWholeGroup") (EVar "stillSplit"))) (EVar "merged"))) (EVar "mctx")) (EVar "facts")))))
+(DTypeSig false "pickMerged" (TyFun (TyCon "EtaEnv") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyTuple (TyCon "CImplEntry") (TyCon "CImplEntry")) (TyTuple (TyCon "CImplEntry") (TyCon "CImplEntry"))))))
 (DFunDef false "pickMerged" ((PVar "env") (PVar "split") (PTuple (PVar "before") (PVar "after"))) (EIf (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EApp (EVar "entryArityRow") (EVar "before")))) (EVar "split")) (ETuple (EVar "before") (EApp (EApp (EVar "etaEntry") (EVar "env")) (EApp (EVar "mergeEntryLambda") (EVar "before")))) (ETuple (EVar "before") (EVar "after"))))
 (DTypeSig false "keepWholeGroup" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyTuple (TyCon "CImplEntry") (TyCon "CImplEntry")) (TyCon "CImplEntry"))))
 (DFunDef false "keepWholeGroup" ((PVar "split") (PTuple (PVar "before") (PVar "after"))) (EIf (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EApp (EVar "entryArityRow") (EVar "before")))) (EVar "split")) (EVar "before") (EVar "after")))
@@ -4791,18 +4780,18 @@ nodeTag _ = "?"
 (DTypeSig false "splitEntryGroups" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
 (DFunDef false "splitEntryGroups" ((PList) PWild (PVar "split")) (EVar "split"))
 (DFunDef false "splitEntryGroups" ((PCons (PVar "ent") (PVar "rest")) (PVar "seen") (PVar "split")) (EBlock (DoLet false false (PTuple (PVar "key") (PVar "n")) (EApp (EVar "entryArityRow") (EVar "ent"))) (DoLet false false (PVar "split2") (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "seen")) (arm (PCon "Some" (PVar "k")) () (EIf (EBinOp "==" (EVar "k") (EVar "n")) (EVar "split") (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ELit LUnit)) (EVar "split")))) (arm (PCon "None") () (EVar "split")))) (DoExpr (EApp (EApp (EApp (EVar "splitEntryGroups") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "n")) (EVar "seen"))) (EVar "split2")))))
-(DTypeSig false "etaBind" (TyFun (TyCon "ArityEnv") (TyFun (TyCon "CBind") (TyCon "CBind"))))
+(DTypeSig false "etaBind" (TyFun (TyCon "EtaEnv") (TyFun (TyCon "CBind") (TyCon "CBind"))))
 (DFunDef false "etaBind" ((PVar "env") (PAs "b" (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PVar "pats") (PVar "body"))) (PVar "site") (PVar "bid")))) (EBlock (DoLet false false (PVar "missing") (EApp (EApp (EApp (EVar "etaMissing") (EVar "env")) (EApp (EApp (EVar "bindPatsScope") (EVar "pats")) (EVar "omEmpty"))) (EVar "body"))) (DoExpr (EIf (EBinOp ">" (EVar "missing") (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "name")) (EListLit (EApp (EApp (EApp (EVar "etaClause") (EVar "missing")) (EVar "pats")) (EVar "body")))) (EVar "site")) (EVar "bid")) (EVar "b")))))
 (DFunDef false "etaBind" (PWild (PVar "b")) (EVar "b"))
-(DTypeSig false "etaEntry" (TyFun (TyCon "ArityEnv") (TyFun (TyCon "CImplEntry") (TyCon "CImplEntry"))))
+(DTypeSig false "etaEntry" (TyFun (TyCon "EtaEnv") (TyFun (TyCon "CImplEntry") (TyCon "CImplEntry"))))
 (DFunDef false "etaEntry" ((PVar "env") (PAs "ent" (PCon "CImplEntry" (PVar "m") (PVar "s") (PVar "declared") (PCon "CImplTagged" (PVar "tag") (PVar "key") (PVar "iface") (PVar "sym") (PVar "pos") (PVar "pats") (PVar "body"))))) (EMatch (EApp (EApp (EApp (EApp (EVar "etaEntryClause") (EVar "env")) (EVar "declared")) (EVar "pats")) (EVar "body")) (arm (PCon "Some" (PCon "CClause" (PVar "pats2") (PVar "body2"))) () (EApp (EApp (EApp (EApp (EVar "CImplEntry") (EVar "m")) (EVar "s")) (EVar "declared")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CImplTagged") (EVar "tag")) (EVar "key")) (EVar "iface")) (EVar "sym")) (EVar "pos")) (EVar "pats2")) (EVar "body2")))) (arm (PCon "None") () (EVar "ent"))))
 (DFunDef false "etaEntry" ((PVar "env") (PAs "ent" (PCon "CImplEntry" (PVar "m") (PVar "s") (PVar "declared") (PCon "CImplDefault" (PVar "w") (PVar "tag") (PVar "key") (PVar "sym") (PVar "pos") (PVar "pats") (PVar "body"))))) (EMatch (EApp (EApp (EApp (EApp (EVar "etaEntryClause") (EVar "env")) (EVar "declared")) (EVar "pats")) (EVar "body")) (arm (PCon "Some" (PCon "CClause" (PVar "pats2") (PVar "body2"))) () (EApp (EApp (EApp (EApp (EVar "CImplEntry") (EVar "m")) (EVar "s")) (EVar "declared")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CImplDefault") (EVar "w")) (EVar "tag")) (EVar "key")) (EVar "sym")) (EVar "pos")) (EVar "pats2")) (EVar "body2")))) (arm (PCon "None") () (EVar "ent"))))
-(DTypeSig false "etaEntryClause" (TyFun (TyCon "ArityEnv") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "CClause")))))))
+(DTypeSig false "etaEntryClause" (TyFun (TyCon "EtaEnv") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "CClause")))))))
 (DFunDef false "etaEntryClause" ((PVar "env") (PVar "declared") (PVar "pats") (PVar "body")) (EBlock (DoLet false false (PVar "room") (EBinOp "-" (EVar "declared") (EApp (EVar "valueArity") (EVar "pats")))) (DoLet false false (PVar "wanted") (EApp (EApp (EApp (EVar "etaMissing") (EVar "env")) (EApp (EApp (EVar "bindPatsScope") (EVar "pats")) (EVar "omEmpty"))) (EVar "body"))) (DoLet false false (PVar "missing") (EApp (EApp (EVar "min") (EVar "room")) (EVar "wanted"))) (DoExpr (EIf (EBinOp ">" (EVar "missing") (ELit (LInt 0))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "etaClause") (EVar "missing")) (EVar "pats")) (EVar "body"))) (EVar "None")))))
-(DTypeSig false "etaMissing" (TyFun (TyCon "ArityEnv") (TyFun (TyCon "CallScope") (TyFun (TyCon "CExpr") (TyCon "Int")))))
-(DFunDef false "etaMissing" ((PVar "env") (PVar "scope") (PCon "CLet" PWild (PVar "pat") (PVar "rhs") (PVar "body"))) (EIf (EApp (EVar "isAtomicArg") (EVar "rhs")) (EApp (EApp (EApp (EVar "etaMissing") (EVar "env")) (EApp (EApp (EApp (EVar "bindLetScope") (EVar "pat")) (EVar "rhs")) (EVar "scope"))) (EVar "body")) (ELit (LInt 0))))
+(DTypeSig false "etaMissing" (TyFun (TyCon "EtaEnv") (TyFun (TyCon "CallScope") (TyFun (TyCon "CExpr") (TyCon "Int")))))
+(DFunDef false "etaMissing" ((PVar "env") (PVar "scope") (PCon "CLet" PWild (PVar "pat") (PVar "rhs") (PVar "body"))) (EIf (EApp (EApp (EApp (EVar "isAtomicArg") (EFieldAccess (EVar "env") "etaWork")) (EVar "scope")) (EVar "rhs")) (EApp (EApp (EApp (EVar "etaMissing") (EVar "env")) (EApp (EApp (EApp (EVar "bindLetScope") (EVar "pat")) (EVar "rhs")) (EVar "scope"))) (EVar "body")) (ELit (LInt 0))))
 (DFunDef false "etaMissing" ((PVar "env") (PVar "scope") (PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EIf (EApp (EApp (EVar "allList") (EVar "isFunctionBind")) (EVar "binds")) (EApp (EApp (EApp (EVar "etaMissing") (EVar "env")) (EApp (EApp (EVar "bindGroupScope") (EVar "binds")) (EVar "scope"))) (EVar "body")) (ELit (LInt 0))))
-(DFunDef false "etaMissing" ((PVar "env") (PVar "scope") (PVar "tailE")) (EBlock (DoLet false false (PTuple (PVar "hd") (PVar "args")) (EApp (EVar "spineOf") (EVar "tailE"))) (DoExpr (EIf (EApp (EApp (EVar "allList") (EVar "isAtomicArg")) (EVar "args")) (EMatch (EApp (EApp (EApp (EVar "etaTargetArity") (EVar "env")) (EVar "scope")) (EVar "hd")) (arm (PCon "Some" (PVar "k")) () (EBinOp "-" (EVar "k") (EApp (EVar "listLen") (EVar "args")))) (arm (PCon "None") () (ELit (LInt 0)))) (ELit (LInt 0))))))
+(DFunDef false "etaMissing" ((PVar "env") (PVar "scope") (PVar "tailE")) (EBlock (DoLet false false (PTuple (PVar "hd") (PVar "args")) (EApp (EVar "spineOf") (EVar "tailE"))) (DoExpr (EIf (EApp (EApp (EVar "allList") (EApp (EApp (EVar "isAtomicArg") (EFieldAccess (EVar "env") "etaWork")) (EVar "scope"))) (EVar "args")) (EMatch (EApp (EApp (EApp (EVar "etaTargetArity") (EFieldAccess (EVar "env") "etaArities")) (EVar "scope")) (EVar "hd")) (arm (PCon "Some" (PVar "k")) () (EBinOp "-" (EVar "k") (EApp (EVar "listLen") (EVar "args")))) (arm (PCon "None") () (ELit (LInt 0)))) (ELit (LInt 0))))))
 (DTypeSig false "etaTargetArity" (TyFun (TyCon "ArityEnv") (TyFun (TyCon "CallScope") (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "etaTargetArity" ((PCon "ArityEnv" PWild PWild PWild (PVar "least")) PWild (PCon "CMethod" (PVar "name") (PCon "MethodEvidence" PWild PWild (PVar "route") PWild PWild))) (EIf (EApp (EVar "isGivenRooted") (EVar "route")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "least")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "etaTargetArity" ((PVar "env") (PVar "scope") (PAs "h" (PCon "CMethod" PWild PWild))) (EApp (EApp (EApp (EVar "definedArityOf") (EVar "env")) (EVar "scope")) (EVar "h")))
@@ -4811,15 +4800,6 @@ nodeTag _ = "?"
 (DTypeSig false "spineOf" (TyFun (TyCon "CExpr") (TyTuple (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr")))))
 (DFunDef false "spineOf" ((PCon "CApp" (PVar "f") (PVar "args") PWild)) (EBlock (DoLet false false (PTuple (PVar "hd") (PVar "inner")) (EApp (EVar "spineOf") (EVar "f"))) (DoExpr (ETuple (EVar "hd") (EBinOp "++" (EVar "inner") (EVar "args"))))))
 (DFunDef false "spineOf" ((PVar "e")) (ETuple (EVar "e") (EListLit)))
-(DTypeSig false "isAtomicArg" (TyFun (TyCon "CExpr") (TyCon "Bool")))
-(DFunDef false "isAtomicArg" ((PCon "CVar" PWild PWild)) (EVar "True"))
-(DFunDef false "isAtomicArg" ((PCon "CLit" PWild)) (EVar "True"))
-(DFunDef false "isAtomicArg" ((PCon "CLam" PWild PWild)) (EVar "True"))
-(DFunDef false "isAtomicArg" ((PCon "CMethod" PWild PWild)) (EVar "True"))
-(DFunDef false "isAtomicArg" ((PCon "CDict" PWild PWild)) (EVar "True"))
-(DFunDef false "isAtomicArg" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "isAtomicArg") (EVar "e")))
-(DFunDef false "isAtomicArg" ((PCon "CApp" (PCon "CMethod" (PLit (LString "fromInt")) (PCon "MethodEvidence" PWild PWild (PCon "RKey" (PVar "key") PWild PWild) PWild PWild)) (PList (PCon "CLit" PWild)) PWild)) (EBinOp "==" (EVar "key") (EVar "numFloatWord")))
-(DFunDef false "isAtomicArg" (PWild) (EVar "False"))
 (DTypeSig false "isFunctionBind" (TyFun (TyCon "CBind") (TyCon "Bool")))
 (DFunDef false "isFunctionBind" ((PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "allList") (EVar "clauseHasParams")) (EVar "clauses")))
 (DTypeSig false "clauseHasParams" (TyFun (TyCon "CClause") (TyCon "Bool")))
@@ -5506,12 +5486,13 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("ir" "core_opt_static") ((mem "markStaticData" false))))
 (DUse false (UseGroup ("ir" "core_opt_static_args") ((mem "specializeStaticArgs" false))))
 (DUse false (UseGroup ("ir" "let_group") ((mem "nestLetGroup" false))))
+(DUse false (UseGroup ("ir" "occurrence_work") ((mem "OccurrenceWork" false) (mem "isAtomicArg" false) (mem "occurrenceWork" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "planConstructors" false))))
 (DUse false (UseGroup ("ir" "core_opt_unfold") ((mem "inlineTrivialCalls" false) (mem "propagateLiteralGlobals" false) (mem "renameCapturingLocals" false))))
 (DUse false (UseGroup ("ir" "core_specialize") ((mem "specializeDictionaries" false) (mem "specializeWithReport" false) (mem "defaultSpecializeBudget" false))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "CorePass" true) (mem "PassConfig" true) (mem "PassRun" true) (mem "PassFault" true) (mem "defaultPassConfig" false) (mem "runPasses" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "isWildPat" false) (mem "variantArity" false) (mem "letBindName" false) (mem "noBinderId" false) (mem "BinderId" true) (mem "Lit" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "Pat" true) (mem "RecPatField" true) (mem "Expr" true) (mem "Arm" true) (mem "Guard" true) (mem "DoStmt" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Addr" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "hostRows" false) (mem "Attr" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "Ty" true) (mem "Constraint" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "OpPlace" true) (mem "Route" true) (mem "TyConOrigin" true) (mem "ifaceIdentity" false) (mem "guardMissName" false) (mem "defaultReceiverDict" false) (mem "patHasOr" false) (mem "orCandidates" false) (mem "paramCandidates" false) (mem "armCandidates" false) (mem "armHasOr" false))))
-(DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false) (mem "ifaceWordOf" false) (mem "evDictRoutesIn" false) (mem "evMethodRoutesIn" false) (mem "evSiteHeadIn" false) (mem "evSiteScalarIn" false) (mem "numFloatWord" false))))
+(DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false) (mem "ifaceWordOf" false) (mem "evDictRoutesIn" false) (mem "evMethodRoutesIn" false) (mem "evSiteHeadIn" false) (mem "evSiteScalarIn" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "isGivenRooted" false) (mem "ifaceMethodArityKey" false) (mem "ifaceWordOfKey" false) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "entryKey" false) (mem "ImplSym" true) (mem "noImplSym" false) (mem "CProgram" true) (mem "DeclFacts" true) (mem "EntryFact" true) (mem "MethodResultFact" true) (mem "noDeclFacts" false) (mem "CallMode" true) (mem "CallSite" true) (mem "mkApp" false) (mem "leadingDictParams" false) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "FailSite" true) (mem "siteSentinelName" false) (mem "mapProgramBinders" false) (mem "BinderSite" true) (mem "obviousRuntimeType" false) (mem "withBinderRows" false) (mem "LinkedRows" true) (mem "LinkedInstance" true) (mem "LinkedMethod" true) (mem "LinkedTables" true) (mem "noLinkedRows" false) (mem "withLinkedRows" false) (mem "entryValueArity" false) (mem "entryArityKey" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapProg" false) (mem "freshBinderId" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "binderOrdinal" false) (mem "binderRowIn" false) (mem "BinderTypeTable" false))))
@@ -6002,15 +5983,13 @@ nodeTag _ = "?"
 (DTypeSig false "emitPasses" (TyApp (TyCon "List") (TyApp (TyCon "CorePass") (TyCon "PassCtx"))))
 (DFunDef false "emitPasses" () (EApp (EVar "emitPassesWith") (EVar "specializeDictionaries")))
 (DTypeSig false "emitPassesWith" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))) (TyApp (TyCon "List") (TyApp (TyCon "CorePass") (TyCon "PassCtx")))))
-(DFunDef false "emitPassesWith" ((PVar "specialize")) (EBinOp "++" (EBinOp "++" (EListLit (EApp (EApp (EVar "namedPass") (ELit (LString "decl-facts"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EVar "withDeclFacts") (EApp (EApp (EApp (EApp (EVar "emitDeclFacts") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcSited")) (EApp (EVar "cprogramSymbolOrigins") (EVar "p"))) (EFieldAccess (EVar "c") "pcLinked"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "record-patterns"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EVar "rewriteProgramRecPats") (EFieldAccess (EVar "c") "pcFieldOrders")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "refold-lets"))) (ELam (PWild (PVar "p")) (EApp (EApp (EVar "refoldProgram") (EApp (EVar "patCanMiss") (EApp (EVar "siblingTable") (EApp (EVar "cprogramCtorTypes") (EVar "p"))))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "saturate-extern-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "saturateExternCalls") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcDecls")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "specialize-dictionaries"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "specialize") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "rename-capturing-locals"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EVar "renameCapturingLocals")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "inline-trivial-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "inlineTrivialCalls") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "propagate-literal-globals"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "propagateLiteralGlobals") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "inline-small-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EApp (EApp (EVar "inlineCallsFor") (EIf (EFieldAccess (EVar "c") "pcInterpreted") (EVar "EverySmallCall") (EVar "PayingCalls"))) (EFieldAccess (EVar "c") "pcNoInline")) (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "simplify"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "simplifyProgram") (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "specialize-static-args"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "unlessJitted") (EVar "c")) (EApp (EVar "specializeStaticArgs") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "reinline-small-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "unlessJitted") (EVar "c")) (EApp (EApp (EApp (EVar "inlineCallsFor") (EIf (EFieldAccess (EVar "c") "pcInterpreted") (EVar "EverySmallCall") (EVar "PayingCalls"))) (EFieldAccess (EVar "c") "pcNoInline")) (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "resimplify"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "unlessJitted") (EVar "c")) (EApp (EVar "simplifyProgram") (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "resaturate-extern-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "saturateExternCalls") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcDecls")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "direct-sole-impl"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EApp (EVar "wholeProgramOnly") (EFieldAccess (EVar "c") "pcWholeProgram")) (EVar "directSoleImpl"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "lift-local-functions"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EVar "liftLocalFunctions")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "mark-static-data"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (ELam ((PVar "q")) (EApp (EApp (EVar "markStaticData") (EApp (EVar "planConstructors") (EVar "q"))) (EVar "q")))) (EVar "p"))))) (EVar "finishPasses")) (EListLit (EApp (EApp (EVar "namedPass") (ELit (LString "lower-externs"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "lowerExterns") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcDecls")) (EVar "p")))))))
+(DFunDef false "emitPassesWith" ((PVar "specialize")) (EBinOp "++" (EBinOp "++" (EListLit (EApp (EApp (EVar "namedPass") (ELit (LString "decl-facts"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EVar "withDeclFacts") (EApp (EApp (EApp (EApp (EVar "emitDeclFacts") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcSited")) (EApp (EVar "cprogramSymbolOrigins") (EVar "p"))) (EFieldAccess (EVar "c") "pcLinked"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "record-patterns"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EVar "rewriteProgramRecPats") (EFieldAccess (EVar "c") "pcFieldOrders")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "refold-lets"))) (ELam (PWild (PVar "p")) (EApp (EApp (EVar "refoldProgram") (EApp (EVar "patCanMiss") (EApp (EVar "siblingTable") (EApp (EVar "cprogramCtorTypes") (EVar "p"))))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "saturate-extern-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "saturateExternCalls") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcDecls")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "specialize-dictionaries"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "specialize") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "rename-capturing-locals"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EVar "renameCapturingLocals")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "inline-trivial-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "inlineTrivialCalls") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "propagate-literal-globals"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "propagateLiteralGlobals") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "inline-small-calls"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EApp (EApp (EVar "inlineCallsFor") (EIf (EFieldAccess (EVar "c") "pcInterpreted") (EVar "EverySmallCall") (EVar "PayingCalls"))) (EFieldAccess (EVar "c") "pcNoInline")) (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "simplify"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "simplifyProgram") (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "specialize-static-args"))) (ELam ((PVar "c") (PVar "p")) (EIf (EFieldAccess (EVar "c") "pcJitted") (EVar "p") (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "specializeStaticArgs") (EFieldAccess (EVar "c") "pcNoInline"))) (EVar "p"))))) (EApp (EApp (EVar "namedPass") (ELit (LString "reinline-small-calls"))) (ELam ((PVar "c") (PVar "p")) (EIf (EFieldAccess (EVar "c") "pcJitted") (EVar "p") (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EApp (EApp (EVar "inlineCallsFor") (EIf (EFieldAccess (EVar "c") "pcInterpreted") (EVar "EverySmallCall") (EVar "PayingCalls"))) (EFieldAccess (EVar "c") "pcNoInline")) (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p"))))) (EApp (EApp (EVar "namedPass") (ELit (LString "resimplify"))) (ELam ((PVar "c") (PVar "p")) (EIf (EFieldAccess (EVar "c") "pcJitted") (EVar "p") (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EVar "simplifyProgram") (EFieldAccess (EFieldAccess (EVar "c") "pcFacts") "pfBinders"))) (EVar "p"))))) (EApp (EApp (EVar "namedPass") (ELit (LString "direct-sole-impl"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EApp (EApp (EVar "wholeProgramOnly") (EFieldAccess (EVar "c") "pcWholeProgram")) (EVar "directSoleImpl"))) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "lift-local-functions"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EVar "liftLocalFunctions")) (EVar "p")))) (EApp (EApp (EVar "namedPass") (ELit (LString "mark-static-data"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (ELam ((PVar "q")) (EApp (EApp (EVar "markStaticData") (EApp (EVar "planConstructors") (EVar "q"))) (EVar "q")))) (EVar "p"))))) (EVar "finishPasses")) (EListLit (EApp (EApp (EVar "namedPass") (ELit (LString "lower-externs"))) (ELam ((PVar "c") (PVar "p")) (EApp (EApp (EApp (EVar "lowerExterns") (EFieldAccess (EVar "c") "pcFacts")) (EFieldAccess (EVar "c") "pcDecls")) (EVar "p")))))))
 (DTypeSig false "wholeProgramOnly" (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "CProgram") (TyCon "CProgram")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
 (DFunDef false "wholeProgramOnly" ((PCon "True") (PVar "f") (PVar "p")) (EApp (EVar "f") (EVar "p")))
 (DFunDef false "wholeProgramOnly" ((PCon "False") PWild (PVar "p")) (EVar "p"))
 (DTypeSig false "typedOnly" (TyFun (TyCon "Lowering") (TyFun (TyFun (TyCon "CProgram") (TyCon "CProgram")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
 (DFunDef false "typedOnly" ((PCon "TypedLowering") (PVar "f") (PVar "p")) (EApp (EVar "f") (EVar "p")))
 (DFunDef false "typedOnly" ((PCon "UntypedLowering") PWild (PVar "p")) (EVar "p"))
-(DTypeSig false "unlessJitted" (TyFun (TyCon "PassCtx") (TyFun (TyFun (TyCon "CProgram") (TyCon "CProgram")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
-(DFunDef false "unlessJitted" ((PVar "c") (PVar "f") (PVar "p")) (EIf (EFieldAccess (EVar "c") "pcJitted") (EVar "p") (EApp (EApp (EApp (EVar "typedOnly") (EFieldAccess (EVar "c") "pcLowering")) (EVar "f")) (EVar "p"))))
 (DTypeSig true "emitPassNames" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "emitPassNames" () (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EFieldAccess (EVar "p") "passName"))) (EVar "emitPasses")))
 (DTypeSig false "finishPasses" (TyApp (TyCon "List") (TyApp (TyCon "CorePass") (TyCon "PassCtx"))))
@@ -6056,9 +6035,10 @@ nodeTag _ = "?"
 (DTypeSig true "bindGroupScope" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyCon "CallScope") (TyCon "CallScope"))))
 (DFunDef false "bindGroupScope" ((PList) (PVar "s")) (EVar "s"))
 (DFunDef false "bindGroupScope" ((PCons (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild) (PVar "rest")) (PVar "s")) (EApp (EApp (EVar "bindGroupScope") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EVar "Some") (EApp (EVar "clausesArity") (EVar "clauses")))) (EVar "s"))))
+(DData Private "EtaEnv" () ((variant "EtaEnv" (ConNamed (field "etaArities" (TyCon "ArityEnv")) (field "etaWork" (TyCon "OccurrenceWork"))))) ())
 (DTypeSig false "etaSaturateProgram" (TyFun (TyCon "CProgram") (TyCon "CProgram")))
-(DFunDef false "etaSaturateProgram" ((PAs "prog" (PCon "CProgram" (PVar "groups") (PVar "ctors") (PVar "ctorTypes") (PVar "impls") (PVar "mctx") (PVar "facts")))) (EBlock (DoLet false false (PVar "env") (EApp (EVar "programArities") (EVar "prog"))) (DoLet false false (PVar "expanded") (EApp (EApp (EMethodRef "map") (ELam ((PVar "ent")) (ETuple (EVar "ent") (EApp (EApp (EVar "etaEntry") (EVar "env")) (EVar "ent"))))) (EVar "impls"))) (DoLet false false (PVar "split") (EApp (EApp (EApp (EVar "splitEntryGroups") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "expanded"))) (EVar "omEmpty")) (EVar "omEmpty"))) (DoLet false false (PVar "merged") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "pickMerged") (EVar "env")) (EVar "split"))) (EVar "expanded"))) (DoLet false false (PVar "stillSplit") (EApp (EApp (EApp (EVar "splitEntryGroups") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "merged"))) (EVar "omEmpty")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EMethodRef "map") (EApp (EVar "etaBind") (EVar "env"))) (EVar "groups"))) (EVar "ctors")) (EVar "ctorTypes")) (EApp (EApp (EMethodRef "map") (EApp (EVar "keepWholeGroup") (EVar "stillSplit"))) (EVar "merged"))) (EVar "mctx")) (EVar "facts")))))
-(DTypeSig false "pickMerged" (TyFun (TyCon "ArityEnv") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyTuple (TyCon "CImplEntry") (TyCon "CImplEntry")) (TyTuple (TyCon "CImplEntry") (TyCon "CImplEntry"))))))
+(DFunDef false "etaSaturateProgram" ((PAs "prog" (PCon "CProgram" (PVar "groups") (PVar "ctors") (PVar "ctorTypes") (PVar "impls") (PVar "mctx") (PVar "facts")))) (EBlock (DoLet false false (PVar "env") (ERecordCreate "EtaEnv" ((fa "etaArities" (EApp (EVar "programArities") (EVar "prog"))) (fa "etaWork" (EApp (EVar "occurrenceWork") (EVar "prog")))))) (DoLet false false (PVar "expanded") (EApp (EApp (EMethodRef "map") (ELam ((PVar "ent")) (ETuple (EVar "ent") (EApp (EApp (EVar "etaEntry") (EVar "env")) (EVar "ent"))))) (EVar "impls"))) (DoLet false false (PVar "split") (EApp (EApp (EApp (EVar "splitEntryGroups") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "expanded"))) (EVar "omEmpty")) (EVar "omEmpty"))) (DoLet false false (PVar "merged") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "pickMerged") (EVar "env")) (EVar "split"))) (EVar "expanded"))) (DoLet false false (PVar "stillSplit") (EApp (EApp (EApp (EVar "splitEntryGroups") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "merged"))) (EVar "omEmpty")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EMethodRef "map") (EApp (EVar "etaBind") (EVar "env"))) (EVar "groups"))) (EVar "ctors")) (EVar "ctorTypes")) (EApp (EApp (EMethodRef "map") (EApp (EVar "keepWholeGroup") (EVar "stillSplit"))) (EVar "merged"))) (EVar "mctx")) (EVar "facts")))))
+(DTypeSig false "pickMerged" (TyFun (TyCon "EtaEnv") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyTuple (TyCon "CImplEntry") (TyCon "CImplEntry")) (TyTuple (TyCon "CImplEntry") (TyCon "CImplEntry"))))))
 (DFunDef false "pickMerged" ((PVar "env") (PVar "split") (PTuple (PVar "before") (PVar "after"))) (EIf (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EApp (EVar "entryArityRow") (EVar "before")))) (EVar "split")) (ETuple (EVar "before") (EApp (EApp (EVar "etaEntry") (EVar "env")) (EApp (EVar "mergeEntryLambda") (EVar "before")))) (ETuple (EVar "before") (EVar "after"))))
 (DTypeSig false "keepWholeGroup" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyTuple (TyCon "CImplEntry") (TyCon "CImplEntry")) (TyCon "CImplEntry"))))
 (DFunDef false "keepWholeGroup" ((PVar "split") (PTuple (PVar "before") (PVar "after"))) (EIf (EApp (EApp (EVar "omHasKey") (EApp (EVar "fst") (EApp (EVar "entryArityRow") (EVar "before")))) (EVar "split")) (EVar "before") (EVar "after")))
@@ -6074,18 +6054,18 @@ nodeTag _ = "?"
 (DTypeSig false "splitEntryGroups" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
 (DFunDef false "splitEntryGroups" ((PList) PWild (PVar "split")) (EVar "split"))
 (DFunDef false "splitEntryGroups" ((PCons (PVar "ent") (PVar "rest")) (PVar "seen") (PVar "split")) (EBlock (DoLet false false (PTuple (PVar "key") (PVar "n")) (EApp (EVar "entryArityRow") (EVar "ent"))) (DoLet false false (PVar "split2") (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "seen")) (arm (PCon "Some" (PVar "k")) () (EIf (EBinOp "==" (EVar "k") (EVar "n")) (EVar "split") (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ELit LUnit)) (EVar "split")))) (arm (PCon "None") () (EVar "split")))) (DoExpr (EApp (EApp (EApp (EVar "splitEntryGroups") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "n")) (EVar "seen"))) (EVar "split2")))))
-(DTypeSig false "etaBind" (TyFun (TyCon "ArityEnv") (TyFun (TyCon "CBind") (TyCon "CBind"))))
+(DTypeSig false "etaBind" (TyFun (TyCon "EtaEnv") (TyFun (TyCon "CBind") (TyCon "CBind"))))
 (DFunDef false "etaBind" ((PVar "env") (PAs "b" (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PVar "pats") (PVar "body"))) (PVar "site") (PVar "bid")))) (EBlock (DoLet false false (PVar "missing") (EApp (EApp (EApp (EVar "etaMissing") (EVar "env")) (EApp (EApp (EVar "bindPatsScope") (EVar "pats")) (EVar "omEmpty"))) (EVar "body"))) (DoExpr (EIf (EBinOp ">" (EVar "missing") (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "name")) (EListLit (EApp (EApp (EApp (EVar "etaClause") (EVar "missing")) (EVar "pats")) (EVar "body")))) (EVar "site")) (EVar "bid")) (EVar "b")))))
 (DFunDef false "etaBind" (PWild (PVar "b")) (EVar "b"))
-(DTypeSig false "etaEntry" (TyFun (TyCon "ArityEnv") (TyFun (TyCon "CImplEntry") (TyCon "CImplEntry"))))
+(DTypeSig false "etaEntry" (TyFun (TyCon "EtaEnv") (TyFun (TyCon "CImplEntry") (TyCon "CImplEntry"))))
 (DFunDef false "etaEntry" ((PVar "env") (PAs "ent" (PCon "CImplEntry" (PVar "m") (PVar "s") (PVar "declared") (PCon "CImplTagged" (PVar "tag") (PVar "key") (PVar "iface") (PVar "sym") (PVar "pos") (PVar "pats") (PVar "body"))))) (EMatch (EApp (EApp (EApp (EApp (EVar "etaEntryClause") (EVar "env")) (EVar "declared")) (EVar "pats")) (EVar "body")) (arm (PCon "Some" (PCon "CClause" (PVar "pats2") (PVar "body2"))) () (EApp (EApp (EApp (EApp (EVar "CImplEntry") (EVar "m")) (EVar "s")) (EVar "declared")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CImplTagged") (EVar "tag")) (EVar "key")) (EVar "iface")) (EVar "sym")) (EVar "pos")) (EVar "pats2")) (EVar "body2")))) (arm (PCon "None") () (EVar "ent"))))
 (DFunDef false "etaEntry" ((PVar "env") (PAs "ent" (PCon "CImplEntry" (PVar "m") (PVar "s") (PVar "declared") (PCon "CImplDefault" (PVar "w") (PVar "tag") (PVar "key") (PVar "sym") (PVar "pos") (PVar "pats") (PVar "body"))))) (EMatch (EApp (EApp (EApp (EApp (EVar "etaEntryClause") (EVar "env")) (EVar "declared")) (EVar "pats")) (EVar "body")) (arm (PCon "Some" (PCon "CClause" (PVar "pats2") (PVar "body2"))) () (EApp (EApp (EApp (EApp (EVar "CImplEntry") (EVar "m")) (EVar "s")) (EVar "declared")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CImplDefault") (EVar "w")) (EVar "tag")) (EVar "key")) (EVar "sym")) (EVar "pos")) (EVar "pats2")) (EVar "body2")))) (arm (PCon "None") () (EVar "ent"))))
-(DTypeSig false "etaEntryClause" (TyFun (TyCon "ArityEnv") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "CClause")))))))
+(DTypeSig false "etaEntryClause" (TyFun (TyCon "EtaEnv") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "CClause")))))))
 (DFunDef false "etaEntryClause" ((PVar "env") (PVar "declared") (PVar "pats") (PVar "body")) (EBlock (DoLet false false (PVar "room") (EBinOp "-" (EVar "declared") (EApp (EVar "valueArity") (EVar "pats")))) (DoLet false false (PVar "wanted") (EApp (EApp (EApp (EVar "etaMissing") (EVar "env")) (EApp (EApp (EVar "bindPatsScope") (EVar "pats")) (EVar "omEmpty"))) (EVar "body"))) (DoLet false false (PVar "missing") (EApp (EApp (EMethodRef "min") (EVar "room")) (EVar "wanted"))) (DoExpr (EIf (EBinOp ">" (EVar "missing") (ELit (LInt 0))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "etaClause") (EVar "missing")) (EVar "pats")) (EVar "body"))) (EVar "None")))))
-(DTypeSig false "etaMissing" (TyFun (TyCon "ArityEnv") (TyFun (TyCon "CallScope") (TyFun (TyCon "CExpr") (TyCon "Int")))))
-(DFunDef false "etaMissing" ((PVar "env") (PVar "scope") (PCon "CLet" PWild (PVar "pat") (PVar "rhs") (PVar "body"))) (EIf (EApp (EVar "isAtomicArg") (EVar "rhs")) (EApp (EApp (EApp (EVar "etaMissing") (EVar "env")) (EApp (EApp (EApp (EVar "bindLetScope") (EVar "pat")) (EVar "rhs")) (EVar "scope"))) (EVar "body")) (ELit (LInt 0))))
+(DTypeSig false "etaMissing" (TyFun (TyCon "EtaEnv") (TyFun (TyCon "CallScope") (TyFun (TyCon "CExpr") (TyCon "Int")))))
+(DFunDef false "etaMissing" ((PVar "env") (PVar "scope") (PCon "CLet" PWild (PVar "pat") (PVar "rhs") (PVar "body"))) (EIf (EApp (EApp (EApp (EVar "isAtomicArg") (EFieldAccess (EVar "env") "etaWork")) (EVar "scope")) (EVar "rhs")) (EApp (EApp (EApp (EVar "etaMissing") (EVar "env")) (EApp (EApp (EApp (EVar "bindLetScope") (EVar "pat")) (EVar "rhs")) (EVar "scope"))) (EVar "body")) (ELit (LInt 0))))
 (DFunDef false "etaMissing" ((PVar "env") (PVar "scope") (PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EIf (EApp (EApp (EVar "allList") (EVar "isFunctionBind")) (EVar "binds")) (EApp (EApp (EApp (EVar "etaMissing") (EVar "env")) (EApp (EApp (EVar "bindGroupScope") (EVar "binds")) (EVar "scope"))) (EVar "body")) (ELit (LInt 0))))
-(DFunDef false "etaMissing" ((PVar "env") (PVar "scope") (PVar "tailE")) (EBlock (DoLet false false (PTuple (PVar "hd") (PVar "args")) (EApp (EVar "spineOf") (EVar "tailE"))) (DoExpr (EIf (EApp (EApp (EVar "allList") (EVar "isAtomicArg")) (EVar "args")) (EMatch (EApp (EApp (EApp (EVar "etaTargetArity") (EVar "env")) (EVar "scope")) (EVar "hd")) (arm (PCon "Some" (PVar "k")) () (EBinOp "-" (EVar "k") (EApp (EVar "listLen") (EVar "args")))) (arm (PCon "None") () (ELit (LInt 0)))) (ELit (LInt 0))))))
+(DFunDef false "etaMissing" ((PVar "env") (PVar "scope") (PVar "tailE")) (EBlock (DoLet false false (PTuple (PVar "hd") (PVar "args")) (EApp (EVar "spineOf") (EVar "tailE"))) (DoExpr (EIf (EApp (EApp (EVar "allList") (EApp (EApp (EVar "isAtomicArg") (EFieldAccess (EVar "env") "etaWork")) (EVar "scope"))) (EVar "args")) (EMatch (EApp (EApp (EApp (EVar "etaTargetArity") (EFieldAccess (EVar "env") "etaArities")) (EVar "scope")) (EVar "hd")) (arm (PCon "Some" (PVar "k")) () (EBinOp "-" (EVar "k") (EApp (EVar "listLen") (EVar "args")))) (arm (PCon "None") () (ELit (LInt 0)))) (ELit (LInt 0))))))
 (DTypeSig false "etaTargetArity" (TyFun (TyCon "ArityEnv") (TyFun (TyCon "CallScope") (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "etaTargetArity" ((PCon "ArityEnv" PWild PWild PWild (PVar "least")) PWild (PCon "CMethod" (PVar "name") (PCon "MethodEvidence" PWild PWild (PVar "route") PWild PWild))) (EIf (EApp (EVar "isGivenRooted") (EVar "route")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "least")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "etaTargetArity" ((PVar "env") (PVar "scope") (PAs "h" (PCon "CMethod" PWild PWild))) (EApp (EApp (EApp (EVar "definedArityOf") (EVar "env")) (EVar "scope")) (EVar "h")))
@@ -6094,15 +6074,6 @@ nodeTag _ = "?"
 (DTypeSig false "spineOf" (TyFun (TyCon "CExpr") (TyTuple (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr")))))
 (DFunDef false "spineOf" ((PCon "CApp" (PVar "f") (PVar "args") PWild)) (EBlock (DoLet false false (PTuple (PVar "hd") (PVar "inner")) (EApp (EVar "spineOf") (EVar "f"))) (DoExpr (ETuple (EVar "hd") (EBinOp "++" (EVar "inner") (EVar "args"))))))
 (DFunDef false "spineOf" ((PVar "e")) (ETuple (EVar "e") (EListLit)))
-(DTypeSig false "isAtomicArg" (TyFun (TyCon "CExpr") (TyCon "Bool")))
-(DFunDef false "isAtomicArg" ((PCon "CVar" PWild PWild)) (EVar "True"))
-(DFunDef false "isAtomicArg" ((PCon "CLit" PWild)) (EVar "True"))
-(DFunDef false "isAtomicArg" ((PCon "CLam" PWild PWild)) (EVar "True"))
-(DFunDef false "isAtomicArg" ((PCon "CMethod" PWild PWild)) (EVar "True"))
-(DFunDef false "isAtomicArg" ((PCon "CDict" PWild PWild)) (EVar "True"))
-(DFunDef false "isAtomicArg" ((PCon "CStatic" (PVar "e"))) (EApp (EVar "isAtomicArg") (EVar "e")))
-(DFunDef false "isAtomicArg" ((PCon "CApp" (PCon "CMethod" (PLit (LString "fromInt")) (PCon "MethodEvidence" PWild PWild (PCon "RKey" (PVar "key") PWild PWild) PWild PWild)) (PList (PCon "CLit" PWild)) PWild)) (EBinOp "==" (EVar "key") (EVar "numFloatWord")))
-(DFunDef false "isAtomicArg" (PWild) (EVar "False"))
 (DTypeSig false "isFunctionBind" (TyFun (TyCon "CBind") (TyCon "Bool")))
 (DFunDef false "isFunctionBind" ((PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "allList") (EVar "clauseHasParams")) (EVar "clauses")))
 (DTypeSig false "clauseHasParams" (TyFun (TyCon "CClause") (TyCon "Bool")))

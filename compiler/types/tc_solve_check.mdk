@@ -94,8 +94,9 @@ import types.tc_mono.{
   isBareTyvarMono,
   locEq,
   matchTyMono,
+  groupArgUnboundIds,
   monoArgUnboundIds,
-  monoArrowUnboundIds,
+  groupArrowUnboundIds,
   monoClosed,
   monoTyvarIds,
   monoUnboundIds,
@@ -197,6 +198,8 @@ import types.tc_solve.{
   builtinClassPresent,
   collectByParam,
   determinationCandidates,
+  givenReachable,
+  givenRulesOut,
   enclosingVarIds,
   goalAnsweredBy,
   goalDefersOpenWorld,
@@ -597,12 +600,12 @@ goalSatisfiableAfterDefault mctx guard id o =
       || not (goalSatisfiable mctx rigidIds o args)
 
 -- Some instance head unifies with [args], [rigidIds] held rigid and the
--- instance's variables fresh, or a given covers them.
+-- instance's variables fresh, or a predicate in scope is one the goal can become.
 goalSatisfiable : ModuleCtx -> OrdMap Unit -> UObligation -> List Mono -> Bool
 goalSatisfiable mctx rigidIds o args =
   isNonEmptyL
       (goalCandidates mctx rigidIds args (goalRows mctx o.pred.iface args))
-    || goalGivenAt mctx.mcGraph o.pred.iface args o.uoScope
+    || givenReachable mctx rigidIds o.pred.iface args o.uoScope
 
 -- D1: one operation performs defaulting first, then ambiguity registration.  It
 -- returns the candidates D3 clause 3 withheld, for the boundary's verdict.
@@ -640,7 +643,7 @@ finalizeNumBoundary dyn boundary =
       handOffNumVars
         dyn.dcModule
         owner
-        (flatMap monoArrowUnboundIds boundary.nbMembers)
+        (groupArrowUnboundIds boundary.nbMembers)
         boundary.nbDefaultObls
     NumBoundaryOwnedScc _ =>
       defaultGroupNumWith
@@ -716,7 +719,7 @@ defaultAmbiguousNumWith dyn ownerPolicy guard protectedIds obls t =
       candidates)
 
 -- group-level defaulting: ground every unprotected Num-constrained var NOT reachable
--- from an ARGUMENT position of ANY member's type.  [monos] = the group's member
+-- from the group's arguments (`groupArgUnboundIds`).  [monos] = the group's member
 -- placeholder monos; [obls] = ONLY this group's newly-added obligations (an earlier
 -- group's already-generalized var must not be touched).  Unlike the member policy,
 -- this does NOT require the var to appear in a member's type (a var consumed inside a
@@ -730,7 +733,7 @@ defaultGroupNumWith : DynCtx ->
   List Mono ->
   Unit
 defaultGroupNumWith dyn ownerPolicy guard protectedIds obls monos =
-  let argIds = flatMap monoArgUnboundIds monos
+  let argIds = groupArgUnboundIds monos
   let candidates = unprotectedNumCandidates protectedIds obls
   groundNumVarsWith
     dyn
@@ -795,7 +798,7 @@ connectedTiedIds : GraphCtx ->
   List UObligation ->
   List Int
 connectedTiedIds gctx enclosing members obls =
-  match enclosing ++ flatMap monoArgUnboundIds members
+  match enclosing ++ groupArgUnboundIds members
     [] => []
     seedList =>
       let seeds = idSetOf seedList Map.empty
@@ -1665,6 +1668,7 @@ checkUndeterminedObligations mctx iface args loc scope =
       (goalWindowOf mctx.mcGraph [])
       iface
       args
+      scope
       loc
 
 -- The candidates an undetermined goal's verdict counts: `determinationCandidates`,
@@ -1680,6 +1684,22 @@ verdictCandidates mctx window args unifying =
   match determinationCandidates mctx window args unifying
     [] => filterList (cand => rowCountsFor args (fst cand)) unifying
     counted => counted
+
+-- What those candidates decide, a predicate in scope counted beside them: an instance
+-- that rules one out leaves the goal two types.
+verdictReach : ModuleCtx ->
+  OrdMap Unit ->
+  GoalWindow ->
+  IfaceRef ->
+  List Mono ->
+  ScopeId ->
+  List (ImplRow, List (Int, Mono)) ->
+  GoalReach
+verdictReach mctx rigidIds window iface args scope unifying =
+  match goalReach mctx args (verdictCandidates mctx window args unifying)
+    ReachOne row if givenRulesOut mctx rigidIds iface args scope row =>
+      ReachMany
+    reach => reach
 
 -- An undetermined goal no verdict is owed for.  A `Num` goal belongs to literal
 -- defaulting (a spelling test, see `checkOneCallObligation`).  A closed goal is
@@ -1711,13 +1731,14 @@ reportUndeterminedGoal : ModuleCtx ->
   GoalWindow ->
   IfaceRef ->
   List Mono ->
+  ScopeId ->
   Option Loc ->
   Unit
-reportUndeterminedGoal mctx rigidIds window iface args loc =
+reportUndeterminedGoal mctx rigidIds window iface args scope loc =
   match goalCandidates mctx rigidIds args (goalRows mctx iface args)
     [] => reportUndeterminedNoImpl mctx iface args loc
     unifying =>
-      match goalReach mctx args (verdictCandidates mctx window args unifying)
+      match verdictReach mctx rigidIds window iface args scope unifying
         ReachMany => pushBoundaryAmbiguity mctx rigidIds args loc iface.irName
         _ => ()
 
@@ -1761,6 +1782,34 @@ rejectUndeterminedVectors mctx rigidIds liveIds implObls callObls =
     let window = goalWindowOf mctx.mcGraph obls
     each (o => undeterminedVectorVerdict mctx rigidIds liveIds window o) obls
 
+-- The verdict on what a group's own calls owe ([goals], `groupCallGoals`) that the
+-- calling member was not given.  Its type lacks a variable the callee's does not, so
+-- no caller of it chooses that variable and the callee's scheme does not answer for
+-- it.  A goal on a declared variable is the signature's (`checkWrittenContext`).
+export
+rejectUnsuppliedCalls : ModuleCtx -> OrdMap Unit -> List UObligation -> Unit
+rejectUnsuppliedCalls mctx declaredIds goals =
+  let window = goalWindowOf mctx.mcGraph goals
+  each
+    (o =>
+      let args = map normalize (uOblArgs mctx.mcGraph o)
+      if monoVectorClosed args
+        || goalGivenAt mctx.mcGraph o.pred.iface args o.uoScope
+        || anyList
+          (i => omHasKey (intToString i) declaredIds)
+          (flatMap monoUnboundIds args) then
+        ()
+      else
+        reportUndeterminedGoal
+          mctx
+          declaredIds
+          window
+          o.pred.iface
+          args
+          o.uoScope
+          o.loc)
+    goals
+
 -- [window] is the boundary's goal window.  A goal on a live variable waits for
 -- quiescence (`judgeQuiescentGoals`) with the boundary's [rigidIds] and [window].
 -- So does one whose only open variables the boundary holds, when one of them is live
@@ -1784,9 +1833,23 @@ undeterminedVectorVerdict mctx rigidIds liveIds window o =
       mctx.mcCells.quiescentGoalsRef :=
         (rigidIds, window, o) :: mctx.mcCells.quiescentGoalsRef.value
     else if isEmptyL (sigCellsOf rigidIds (flatMap monoVarCells args)) then
-      reportUndeterminedGoal mctx rigidIds window o.pred.iface args o.loc
+      reportUndeterminedGoal
+        mctx
+        rigidIds
+        window
+        o.pred.iface
+        args
+        o.uoScope
+        o.loc
     else
-      reportMixedGoalAmbiguity mctx rigidIds window o.pred.iface args o.loc
+      reportMixedGoalAmbiguity
+        mctx
+        rigidIds
+        window
+        o.pred.iface
+        args
+        o.uoScope
+        o.loc
   else if anyList isLive ids then
     mctx.mcCells.heldLiveGoalsRef :=
       (rigidIds, window, o) :: mctx.mcCells.heldLiveGoalsRef.value
@@ -1825,11 +1888,12 @@ reportMixedGoalAmbiguity : ModuleCtx ->
   GoalWindow ->
   IfaceRef ->
   List Mono ->
+  ScopeId ->
   Option Loc ->
   Unit
-reportMixedGoalAmbiguity mctx rigidIds window iface args loc =
+reportMixedGoalAmbiguity mctx rigidIds window iface args scope loc =
   let unifying = goalCandidates mctx omEmpty args (goalRows mctx iface args)
-  match goalReach mctx args (verdictCandidates mctx window args unifying)
+  match verdictReach mctx rigidIds window iface args scope unifying
     ReachMany => pushBoundaryAmbiguity mctx rigidIds args loc iface.irName
     _ => ()
 
@@ -1889,7 +1953,7 @@ withheldVectorVerdict mctx rigidIds window o =
   let iface = o.pred.iface
   if not (undeterminedGoalExempt mctx iface args o.uoScope) then
     let unifying = goalCandidates mctx rigidIds args (goalRows mctx iface args)
-    match goalReach mctx args (verdictCandidates mctx window args unifying)
+    match verdictReach mctx rigidIds window iface args o.uoScope unifying
       ReachMany => pushBoundaryAmbiguity mctx rigidIds args o.loc iface.irName
       _ => ()
 

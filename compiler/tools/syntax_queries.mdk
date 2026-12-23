@@ -16,7 +16,7 @@ import frontend.lexer.{tokenizeWithOffsetPairs}
 import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToUtf16Position
 }
-import tools.lsp_positions.{jRangeOfLoc}
+import tools.lsp_positions.{locToLspRange}
 import tools.source_snapshot.{SourceRevision, SourceSnapshot(..), revisionId}
 import tools.source_tokens.{lastLineOf}
 import tools.snapshot_syntax.{
@@ -50,15 +50,13 @@ jSymbol name kind range selRange children = jObject [
 ]
 
 -- One outline child symbol carrying its OWN name-token range/selectionRange
--- (#331, increment 2): use the child's name `Loc` when the parser found one,
--- else fall back to the parent decl `range` (`fallback`).  Both `range` and
+-- (#331, increment 2): the child's name `Loc` when the parser found one that
+-- fits the text, else the parent decl's `range` (`fallback`).  Both `range` and
 -- `selectionRange` are the name span (a leaf symbol has no distinct enclosing
 -- range).
 jChildLoc : SourceIndex -> String -> Int -> Json -> Option Loc -> Json
 jChildLoc index name kind fallback loc =
-  let r = match loc
-    Some l => jRangeOfLoc index l
-    None => fallback
+  let r = nameRange index fallback loc
   jSymbol name kind r r []
 
 -- Outline children for the variant list of a data decl, consuming child-name
@@ -245,10 +243,13 @@ collapseGo (SymRow n0 k0 s0 e0 cl0 c0 nl0) ((SymRow n1 k1 s1 e1 cl1 c1 nl1) :: r
 renderSymbol : SourceIndex -> Int -> SymRow -> Json
 renderSymbol index len (SymRow name kind sl el _ kids nameLoc) =
   let range = wholeLineRange index len sl el
-  let selRange = match nameLoc
-    Some l => jRangeOfLoc index l
-    None => range
-  jSymbol name kind range selRange kids
+  jSymbol name kind range (nameRange index range nameLoc) kids
+
+-- The range of a name's `Loc`, or [fallback] when it has none that fits the
+-- text: a DocumentSymbol's `range` and `selectionRange` are both required.
+nameRange : SourceIndex -> Json -> Option Loc -> Json
+nameRange index fallback loc =
+  optionOr fallback (andThen loc (locToLspRange index))
 
 export
 strictDocumentSymbols : String -> List Json

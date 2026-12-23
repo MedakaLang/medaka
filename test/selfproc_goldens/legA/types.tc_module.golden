@@ -18,6 +18,7 @@ checkOneIfaceCycle : ModuleCtx -> List Decl -> ClassEnv -> Int -> Ref (Map Strin
 childScope : ModuleCtx -> ScopeId -> ScopeOwner -> ScopeId
 clauseSpans : (Expr -> Option Loc) -> Map String (List (List Pat, Expr)) -> List String -> List Loc
 containsRowKey : String -> List CeRow -> Bool
+contextIn : Map String (List VecObl) -> String -> List VecObl
 cycleReportLoc : Map String (Map String Unit) -> List Decl -> Int -> CeRow -> Option Loc
 declIsOwnedType : String -> String -> Decl -> Bool
 declOwnedBy : String -> String -> TyConOrigin -> Bool
@@ -39,6 +40,7 @@ ifaceDfsCycleSupers : ClassEnv -> Int -> Ref (Map String Unit) -> List CeRow -> 
 ifaceMethodSlotKeys : List Decl -> List String
 importDefinersOf : GraphCtx -> String -> List Decl -> List (String, (String, String))
 importOverlayDecls : Bool -> Int -> DeclEnvs -> Decl -> List Decl
+importedContextRows : List ((String, String), List VecObl) -> Decl -> List (String, Option (List VecObl))
 importedCtorTypeDeclsFirstWins : List Decl -> Int -> DeclEnvs -> List Decl
 importedCtorTypeDeclsLastWins : List Decl -> Int -> DeclEnvs -> List Decl
 importedMethodBindingNames : GraphCtx -> String -> List Decl -> List (String, String) -> List String
@@ -54,7 +56,7 @@ liveGoalsOf : ModuleCtx -> List Mono -> List (WrittenContext, UObligation) -> Li
 liveMemberIds : ModuleCtx -> List Mono -> Map String Unit
 liveVarIdsOf : ModuleCtx -> Mono -> List Int
 mainSpellingsOf : ModuleCtx -> DeclEnvs -> List Decl -> List MainSpelling
-mapLocalSchemes : ModuleCtx -> List (String, Option Loc, Mono) -> List (String, Option Loc, Scheme)
+mapLocalSchemes : ModuleCtx -> List LocalBinder -> List (String, PubScheme, Option Loc)
 memberDefinerRow : String -> List (String, (String, String)) -> (String, String) -> List (String, (String, String))
 memberOfIds : ModuleCtx -> List Mono -> Map Int Int
 memberOverlayDecl : Int -> Map String (List OverlayHit) -> String -> UseMember -> List Decl
@@ -101,6 +103,8 @@ runFinalChecks : ModuleCtx -> String -> List Decl -> ClassEnv -> ClassEnv -> Imp
 scopeMembers : ModuleCtx -> ScopeId -> Map String (List (List Pat, Expr)) -> List (String, Mono) -> List ScopedMember
 scopedMemberBinding : ScopedMember -> (String, EnvBinding)
 seedBuiltinClasses : GraphCtx -> String -> List Decl -> Unit
+seedContext : ModuleCtx -> ModuleSeed -> Map String (List VecObl) -> String -> List VecObl
+seedRows : ModuleCtx -> Map String (List VecObl) -> List (String, PubScheme)
 selfNameRows : List Decl -> List (String, a) -> List (String, a)
 settleClosedBody : ModuleCtx -> Mono -> Int -> Int -> Int -> Unit
 sigNamesToSet : List (String, Ty) -> Map String Unit -> Map String Unit

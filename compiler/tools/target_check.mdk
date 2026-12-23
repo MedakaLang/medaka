@@ -31,6 +31,7 @@ import frontend.ast.{
   Loc(..),
   Ty(..),
   TyConOrigin(..),
+  bareDecl,
   externBindings,
   letBindName,
 }
@@ -53,8 +54,10 @@ import types.target_profile.{
 import ir.dce.{
   ReachRoots(..), reachedExternChains, reachedExternRoutes, runtimeUnit
 }
+import types.effect_rows.{Atom}
 import types.effect_policy.{
-  PolicyVerdict(..), buildCallGraph, fnEffectsTable, viaChain
+  PolicyVerdict(..), buildCallGraph, fnEffectsTable, ofLabel, refusedLike,
+  viaChain
 }
 import types.repr.{Scheme}
 import tools.check_policy.{TargetInputs(..)}
@@ -80,7 +83,7 @@ import support.util.{
   initList,
 }
 import string.{endsWith, startsWith, trim}
-import list.{unique}
+import list.{head, unique}
 import driver.loader.{stdinEntry}
 import list.{lookup, last, partition}
 
@@ -281,7 +284,7 @@ policyRefusal terms analysis = do
                 message
                 (entryLoc analysis.tiEntryDecls))
             (unplacedKey policy analysis held.atoms)
-        PolicyRefused labels lines =>
+        PolicyRefused _ lines =>
           Some
             (policyDiag
               terms.asker
@@ -289,7 +292,6 @@ policyRefusal terms analysis = do
               analysis
               manifest.atoms
               (filter (a => not (admits a)) held.atoms)
-              (dedup labels)
               lines)
     _ =>
       Some
@@ -373,16 +375,10 @@ policyDiag : RunAsker ->
   List FrozenAtom ->
   List FrozenAtom ->
   List String ->
-  List String ->
   Diag
-policyDiag TestVerb policy analysis atoms refused labels lines =
+policyDiag TestVerb policy analysis atoms refused lines =
   let chain =
-    ownSteps
-      (viaChain
-        (buildCallGraph analysis.tiEntryDecls)
-        (fnEffectsTable analysis.tiSchemes)
-        "main"
-        (firstOr "" labels))
+    ownSteps (chainTo analysis (refusedByPolicy policy analysis) refused)
   let route = match chain
     [] => ""
     _ => " via `\{joinWith " → " chain}`"
@@ -394,13 +390,8 @@ policyDiag TestVerb policy analysis atoms refused labels lines =
       runPolicyCode
       "a test performs <\{joinWith ", " (map frozenAtomText refused)}>\{route}, which the policy `\{policy.file}` does not grant; \{grantedText policy refused}\{declaredText policy refused}\{detail}"
       None)
-policyDiag RunVerb policy analysis atoms refused labels lines =
-  let chain =
-    viaChain
-      (buildCallGraph analysis.tiEntryDecls)
-      (fnEffectsTable analysis.tiSchemes)
-      "main"
-      (firstOr "" labels)
+policyDiag RunVerb policy analysis atoms refused lines =
+  let chain = chainTo analysis (refusedByPolicy policy analysis) refused
   let route = match chain
     _ :: _ :: _ => " via `\{joinWith " → " chain}`"
     _ => ""
@@ -416,6 +407,23 @@ policyDiag RunVerb policy analysis atoms refused labels lines =
       runPolicyCode
       "`main` performs <\{joinWith ", " (map frozenAtomText refused)}>\{route}, which the policy `\{policy.file}` does not grant; \{grantedText policy refused}\{declaredText policy refused}\{detail}\{printed}"
       (entryLoc analysis.tiEntryDecls))
+
+-- The route from `main` to the first of [refused]; [wanted] says what a callee on
+-- the way to an atom performs, as `viaChain` reads it.
+chainTo : TargetInputs ->
+  (FrozenAtom -> List (Atom -> Bool)) ->
+  List FrozenAtom ->
+  List String
+chainTo analysis wanted refused =
+  viaChain
+    (buildCallGraph analysis.tiEntryDecls)
+    (fnEffectsTable analysis.tiSchemes)
+    "main"
+    (option [] wanted (head refused))
+
+refusedByPolicy : RunPolicy -> TargetInputs -> FrozenAtom -> List (Atom -> Bool)
+refusedByPolicy policy analysis =
+  refusedLike analysis.tiOutputs.doEffectDomains (policyEntries policy)
 
 withHelp : Option String -> Diag -> Diag
 withHelp help (Diag sev code msg loc _ fix) = Diag sev code msg loc help fix
@@ -445,8 +453,11 @@ grantHelp policy analysis atoms refused =
   let shorthand = ioLabels atoms
   let throughIo = filter (g => contains g.granted.label shorthand) grants
   let named = filter (g => not (contains g.granted.label shorthand)) grants
-  let writers = signaturesNaming (_ => "IO") analysis refused
-  match (grantLines policy (signaturesNaming (l => l) analysis refused) named
+  let writers = signaturesNaming (_ => "IO") policy analysis refused
+  match (grantLines
+      policy
+      (signaturesNaming (l => l) policy analysis refused)
+      named
     ++ shorthandNote
       (isNonEmptyL throughIo)
       (unique
@@ -538,26 +549,28 @@ performers _ = "they perform"
 -- For each refused label, the bindings on the route to it whose own signature
 -- writes with no argument the label [written] gives for it.
 signaturesNaming : (String -> String) ->
+  RunPolicy ->
   TargetInputs ->
   List FrozenAtom ->
   List (String, List String)
-signaturesNaming written analysis refused =
+signaturesNaming written policy analysis refused =
   let graph = buildCallGraph analysis.tiEntryDecls
   let table = fnEffectsTable analysis.tiSchemes
-  let declarers label =
+  let declarers atom =
     filter
       (step =>
-        anyList (declaresWhole step (written label)) analysis.tiEntryDecls)
-      (viaChain graph table "main" label)
-  map (a => (a.label, declarers a.label)) refused
+        anyList (declaresWhole step (written atom.label)) analysis.tiEntryDecls)
+      (viaChain graph table "main" (refusedByPolicy policy analysis atom))
+  map (a => (a.label, declarers a)) refused
 
 declaresWhole : String -> String -> Decl -> Bool
-declaresWhole name label (DTypeSig _ n t _) =
-  n == name
-    && anyList
-      (a => isWhole a.eatParam && a.eatLabel == label)
-      (performedAtoms t)
-declaresWhole _ _ _ = False
+declaresWhole name label d = match bareDecl d
+  DTypeSig _ n t _ =>
+    n == name
+      && anyList
+        (a => isWhole a.eatParam && a.eatLabel == label)
+        (performedAtoms t)
+  _ => False
 
 isWhole : EffParamTy -> Bool
 isWhole EPTop = True
@@ -1101,13 +1114,8 @@ refusalDiag : TargetProfile ->
   List String ->
   Diag
 refusalDiag profile analysis atoms labels lines =
-  let chain =
-    viaChain
-      (buildCallGraph analysis.tiEntryDecls)
-      (fnEffectsTable analysis.tiSchemes)
-      "main"
-      (firstOr "" labels)
   let refused = filter (a => contains a.label labels) atoms
+  let chain = chainTo analysis (a => [ofLabel a]) refused
   let route = match chain
     _ :: _ :: _ => " via `\{joinWith " → " chain}`"
     _ => ""
@@ -1148,7 +1156,3 @@ mainDefLoc [] = None
 mainDefLoc ((DAttrib _ d) :: rest) = mainDefLoc (d :: rest)
 mainDefLoc ((DFunDef _ "main" _ _ l _) :: _) = Some l
 mainDefLoc (_ :: rest) = mainDefLoc rest
-
-firstOr : String -> List String -> String
-firstOr d [] = d
-firstOr _ (x :: _) = x

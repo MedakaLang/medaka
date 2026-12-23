@@ -1033,7 +1033,7 @@ paramRequires : String -> List String -> List Require
 paramRequires iface params = map (paramReq iface) params
 
 paramReq : String -> String -> Require
-paramReq iface p = requireUnresolved iface [TyVar p]
+paramReq iface p = requireUnresolved iface [TyVar p] None
 
 conArity : Variant -> Int
 conArity (Variant _ (ConPos tys)) = listLen tys

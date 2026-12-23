@@ -12,7 +12,10 @@ import frontend.parser.{parseLocatedResult}
 
 test "a module's qualifier is its last segment in CamelCase" =
   expectEqual
-    ["Map", "HashMap", "Sha256", "Sha256Fast", "U32", "HashMap", "Tls"]
+    [
+      "Map", "HashMap", "Sha256", "Sha256Fast", "U32", "HashMap", "Tls",
+      "Duration", "DaySpan"
+    ]
     (map moduleQualifier [
       "map",
       "hash_map",
@@ -21,6 +24,8 @@ test "a module's qualifier is its last segment in CamelCase" =
       "u32",
       "collections.HashMap",
       "net._tls",
+      "/project/time/duration.mdk",
+      "/project.v2/time/day_span.mdk",
     ])
 
 test "every import form but `as` derives the qualifier of the module it reads" =

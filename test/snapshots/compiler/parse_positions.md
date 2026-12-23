@@ -1,5 +1,5 @@
 # META
-source_lines=538
+source_lines=539
 stages=DESUGAR,MARK
 # SOURCE
 import array
@@ -370,8 +370,9 @@ nextSigIsPipe toks e j0 = go j0
       | isLayoutTok (arrayGetUnsafe j toks) = go (j + 1)
       | otherwise = isPipeTok (arrayGetUnsafe j toks)
 isDataDecl : Decl -> Bool
-isDataDecl (DData { dataOrigin = _ }) = True
-isDataDecl _ = False
+isDataDecl d = match innerDeclOf d
+  DData { dataOrigin = _ } => True
+  _ => False
 allVariantLines : Array Token -> Array Int -> List (Decl, Int, Int) -> List Int
 allVariantLines toks lines xs0 = go xs0
   where
@@ -661,8 +662,7 @@ positionsFromSpans lineStarts toks offs spans =
 (DTypeSig false "nextSigIsPipe" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "nextSigIsPipe" ((PVar "toks") (PVar "e") (PVar "j0")) (ELetGroup ((lgb "go" (clause ((PVar "j")) (EIf (EBinOp ">=" (EVar "j") (EVar "e")) (EVar "False") (EIf (EApp (EVar "isLayoutTok") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "toks"))) (EApp (EVar "go") (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EApp (EVar "isPipeTok") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "toks"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "j0"))))
 (DTypeSig false "isDataDecl" (TyFun (TyCon "Decl") (TyCon "Bool")))
-(DFunDef false "isDataDecl" ((PRec "DData" ((rf "dataOrigin" PWild)) false)) (EVar "True"))
-(DFunDef false "isDataDecl" (PWild) (EVar "False"))
+(DFunDef false "isDataDecl" ((PVar "d")) (EMatch (EApp (EVar "innerDeclOf") (EVar "d")) (arm (PRec "DData" ((rf "dataOrigin" PWild)) false) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "allVariantLines" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "allVariantLines" ((PVar "toks") (PVar "lines") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "d") (PVar "s") (PVar "e")) (PVar "rest"))) (EIf (EApp (EVar "isDataDecl") (EVar "d")) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "variantStartsIn") (EVar "toks")) (EVar "lines")) (EVar "s")) (EVar "e")) (EApp (EVar "go") (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "isContinuationOpStr" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -841,8 +841,7 @@ positionsFromSpans lineStarts toks offs spans =
 (DTypeSig false "nextSigIsPipe" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "nextSigIsPipe" ((PVar "toks") (PVar "e") (PVar "j0")) (ELetGroup ((lgb "go" (clause ((PVar "j")) (EIf (EBinOp ">=" (EVar "j") (EVar "e")) (EVar "False") (EIf (EApp (EVar "isLayoutTok") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "toks"))) (EApp (EVar "go") (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EApp (EVar "isPipeTok") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "toks"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "j0"))))
 (DTypeSig false "isDataDecl" (TyFun (TyCon "Decl") (TyCon "Bool")))
-(DFunDef false "isDataDecl" ((PRec "DData" ((rf "dataOrigin" PWild)) false)) (EVar "True"))
-(DFunDef false "isDataDecl" (PWild) (EVar "False"))
+(DFunDef false "isDataDecl" ((PVar "d")) (EMatch (EApp (EVar "innerDeclOf") (EVar "d")) (arm (PRec "DData" ((rf "dataOrigin" PWild)) false) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "allVariantLines" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "allVariantLines" ((PVar "toks") (PVar "lines") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "d") (PVar "s") (PVar "e")) (PVar "rest"))) (EIf (EApp (EVar "isDataDecl") (EVar "d")) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "variantStartsIn") (EVar "toks")) (EVar "lines")) (EVar "s")) (EVar "e")) (EApp (EVar "go") (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "isContinuationOpStr" (TyFun (TyCon "String") (TyCon "Bool")))

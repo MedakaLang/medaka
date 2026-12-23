@@ -187,14 +187,13 @@ sourceNotUtf8Message path =
   "\{path}: not valid UTF-8; re-save the file as UTF-8"
 
 -- `readSourceE` with the failure as the line a verb prints: the encoding
--- refusal as an `Error:` naming the path, any other failure `readFile`'s own
--- message, unchanged.
+-- refusal as an `Error:` naming the path, any other failure as `<path>: <reason>`.
 export
 readSource : String -> <FileRead> Result String String
 readSource path = match readSourceE path
   Ok src => Ok src
   Err None => Err "Error: \{sourceNotUtf8Message path}"
-  Err (Some e) => Err e
+  Err (Some e) => Err "\{path}: \{e}"
 
 -- The text of a verb's target file. A file that cannot be read fails with
 -- `medaka <verb>: <path>: <reason>`: `readFile`'s reason carries no path of
@@ -1333,7 +1332,7 @@ readModuleAt parseFn read path = match read path
   Some src => parsedModule parseFn path src
   None => match readSourceE path
     Err None => Err (LoadMsg (sourceNotUtf8Message path))
-    Err (Some e) => Err (LoadMsg e)
+    Err (Some e) => Err (LoadMsg "\{path}: \{e}")
     Ok src => parsedModule parseFn path src
 
 -- Parse one module's source, tagging a failure with the module it came from.

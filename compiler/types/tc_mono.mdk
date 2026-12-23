@@ -1243,6 +1243,34 @@ monoArgUnboundIds t = match normalize t
   TFun a _ b => monoUnboundIds a ++ monoArgUnboundIds b
   _ => []
 
+-- The variables the callers of a binding group choose by its arguments
+-- (DICT-SEMANTICS §6.3 D3): in an argument position of some member's type, and in
+-- the type of every member (`idsInEveryMember`).
+export
+groupArgUnboundIds : List Mono -> List Int
+groupArgUnboundIds members =
+  idsInEveryMember members (flatMap monoArgUnboundIds members)
+
+-- As `groupArgUnboundIds`, for the variables a member's type mentions inside an arrow.
+export
+groupArrowUnboundIds : List Mono -> List Int
+groupArrowUnboundIds members =
+  idsInEveryMember members (flatMap monoArrowUnboundIds members)
+
+-- Those of [ids], each the variable of some member's type, that every member's type
+-- mentions.  A group's members take one dictionary prefix, so a member whose own type
+-- lacks a variable has no caller that could supply a dictionary at it.
+idsInEveryMember : List Mono -> List Int -> List Int
+idsInEveryMember ([] | [_]) ids = ids
+idsInEveryMember members ids = fold keepIdsIn (dedupI ids) members
+
+keepIdsIn : List Int -> Mono -> List Int
+keepIdsIn [] _ = []
+keepIdsIn ids member =
+  let own =
+    fold (acc id => IdMap.insert id () acc) Map.empty (monoUnboundIds member)
+  filterList (id => IdMap.has id own) ids
+
 export
 monoRootIdSet : List Mono -> OrdMap Unit
 monoRootIdSet monos =

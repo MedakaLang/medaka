@@ -13,7 +13,8 @@
    The module-identity cases pin that two files are two modules whatever their
    dotted spellings, on `run`, the VM and a built binary: a user `list.mdk` is
    not the stdlib's `list` (MedakaLang/medaka#2435), a user `string.mdk` does
-   not replace the `string` the stdlib's `json` imports, and an entry `a.b.mdk`
+   not replace the `string` the stdlib's `json` imports, an import of a user
+   module on a stdlib module's path binds its qualifier, and an entry `a.b.mdk`
    importing `a.b` reads the nested `a/b.mdk` rather than itself
    (MedakaLang/medaka#1955). A user `core.mdk` entry is not the prelude, so
    `run` checks it like any other file (MedakaLang/medaka#2811). A test
@@ -54,6 +55,7 @@ fixtureDirs t = [
   "\{t}/strmod",
   "\{t}/groupmod",
   "\{t}/both/a",
+  "\{t}/nested/time",
   "\{t}/coremod",
   "\{t}/coremap",
   "\{t}/lone",
@@ -223,14 +225,31 @@ fixtureFiles t = [
   ),
   (
     "\{t}/coremap/core.mdk",
+    unlines
+      [
+        "import map.{Map}",
+        "map f xs = match xs",
+        "  [] => []",
+        "  x :: rest => f x + 1 :: map f rest",
+        "main =",
+        "  println (Map.size (Map.fromList [(1, 2)]))",
+        "  println (debug (map (n => n * 2) [1, 2]))",
+      ],
+  ),
+  -- The stdlib has a `time.duration` and a `list` of its own.
+  (
+    "\{t}/nested/time/duration.mdk",
+    unlines ["export first : Int", "first = 1"],
+  ),
+  ("\{t}/nested/list.mdk", unlines ["export mine : Int", "mine = 5"]),
+  (
+    "\{t}/nested/main.mdk",
     unlines [
-      "import map.{Map}",
-      "map f xs = match xs",
-      "  [] => []",
-      "  x :: rest => f x + 1 :: map f rest",
+      "import time.duration",
+      "import list.{mine}",
       "main =",
-      "  println (Map.size (Map.fromList [(1, 2)]))",
-      "  println (debug (map (n => n * 2) [1, 2]))",
+      "  println Duration.first",
+      "  println (List.mine + mine)",
     ],
   ),
   (
@@ -849,6 +868,9 @@ test "a user string.mdk does not replace the string json imports" =
 
 test "a user csv.mdk whose local function is a dispatch group builds natively" = onFixtures
   (t => expectOnEngines "\{t}/groupmod" "main.mdk" ["at 2", "at 3", "[4, 6]"])
+
+test "an import of a user module on a stdlib module's path binds the qualifier it is spelled by (MedakaLang/medaka#5760)" =
+  onFixtures (t => expectOnEngines "\{t}/nested" "main.mdk" ["1", "10"])
 
 test "an entry a.b.mdk importing a.b reads the nested a/b.mdk (MedakaLang/medaka#1955)" = onFixtures
   (t => expectOnEngines "\{t}/both" "a.b.mdk" [

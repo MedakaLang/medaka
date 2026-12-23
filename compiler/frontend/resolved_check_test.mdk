@@ -385,6 +385,7 @@ reqOn o = Require {
   requireHead = "Show",
   requireArgs = [TyVar "a"],
   requireOrigin = o,
+  requireLoc = None,
 }
 
 implOf : TyConOrigin -> TyConOrigin -> Decl

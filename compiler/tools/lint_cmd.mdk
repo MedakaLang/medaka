@@ -38,7 +38,7 @@ import driver.loader.{
   findProjectRoot,
   findProjectRootOrSelf,
   manifestLintInternal,
-  readSource,
+  readVerbTarget,
 }
 import driver.diagnostics.{
   Diag,
@@ -952,7 +952,7 @@ lintOneFileReport : StdlibIndex ->
   String ->
   <IO> (Bool, List LintEntry)
 lintOneFileReport idx multiFile disableNames onlyNames denyNames baseCtx cacheCtx target =
-  match readSource target
+  match readVerbTarget "lint" target
     Err msg =>
       ePutStrLn msg
       (True, [])
@@ -1203,7 +1203,7 @@ lintOneFileFix : StdlibIndex ->
   String ->
   <IO> Bool
 lintOneFileFix idx unsafeMode onlyNames disableNames target =
-  match readSource target
+  match readVerbTarget "lint" target
     Err msg =>
       ePutStrLn msg
       True

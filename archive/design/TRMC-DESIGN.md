@@ -548,8 +548,8 @@ closes the freeVars blindness to the CDict head (the same hazard as CMethod), an
 both leaf emitters skip the loop-invariant leading dict slots when storing recomputed
 args (`dropFirstN`).  Coverage is pinned by `-- EXPECT-TMC:` in test/tmc_census.sh's
 SHIPPING arm — parity alone could never see this class (both backends declined
-identically).  The (b′) dispatch-graph path deliberately KEEPS the dict veto
-(`dispNonDict`) — see WASM-TMC-GAP-DESIGN.md §5 Stage 3.
+identically).  The (b′) dispatch-graph path admits dictionaries too: its
+members may bind different counts of them, since an edge passes every word.
 - *Detection (as built):* the F2(a) gate swap described above; the `SelfByMethod` +
   `mentionsSelfMethod` safety net is dict-agnostic → carried over, and the CDict
   analog (`mentionsSelfDict`) now guards SelfByVar the same way.

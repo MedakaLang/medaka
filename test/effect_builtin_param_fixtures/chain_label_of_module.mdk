@@ -1,0 +1,13 @@
+-- Two labels named `FileRead`: `harmless` performs the one this module declares, and
+-- `main` performs the built-in one itself.
+effect FileRead Prefix
+
+peek : (p : String) -> <FileRead p> Int
+peek _ = 1
+
+harmless : Unit -> <FileRead "cfg/x"> Int
+harmless () = peek "cfg/x"
+
+main =
+  println (harmless ())
+  println (debug (readFile "secret.txt"))

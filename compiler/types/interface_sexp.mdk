@@ -1186,6 +1186,7 @@ decConstraint path (SList [SAtom "constraint", h, args, o]) = do
     constraintHead = name,
     constraintArgs = args1,
     constraintOrigin = origin,
+    constraintLoc = None,
   }
 decConstraint path node = misfit path [("constraint", 3)] node
 

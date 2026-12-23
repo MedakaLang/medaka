@@ -1,15 +1,20 @@
 -- lint rule rule-unused-import: an `import m.{…}` member that nothing in the file uses. Drop the name from the list.
 
 import frontend.ast.{
-  Decl(..), Loc(..), UseMember(..), UsePath(..), useMemberLoc
+  ConPayload(..), Decl(..), Expr(..), Field(..), FieldAssign(..), Loc(..),
+  UseMember(..), UsePath(..), Variant(..), bareDecl, useMemberLoc
 }
-import frontend.import_qualifier.{derivedQualifier, usedQualifiers}
+import frontend.ast_walk.{DeclBody(..), childExprs, declBodies}
+import frontend.import_qualifier.{
+  derivedQualifier, usedQualifiers, writtenModule
+}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
 import frontend.lex_scan.{scanRaw}
 import frontend.lex_token.{RawTok(..), Token(..)}
 import frontend.lexer.{Comment, commentText}
-import list.{indexed, zip}
+import list.{indexed, partition}
+import set.{Set, fromList}
 import string.{lines, stripPrefix, trim}
 import tools.lint_core.{
   Applicability(..),
@@ -29,10 +34,13 @@ import tools.lint_core.{
   factScopes,
   fixLater,
   mkRule,
+  noFix,
+  projectIndexOf,
 }
 import tools.lint_fix.{removeListItem}
+import tools.lint_index.{IndexRow(..), projectRows, stdlibRows}
 import tools.lint_scope.{Binder(..), FileScopes, binderOf, importUses}
-import tools.lint_shared.{ruleNameUnusedImport}
+import tools.lint_shared.{isCtorName, ruleNameUnusedImport, unwrapLoc}
 
 export
 rule : Rule
@@ -42,13 +50,13 @@ rule =
       name = ruleNameUnusedImport,
       summary = "an imported name that nothing in the file uses",
       doc =
-        "A name listed in `import m.{…}` that no expression, signature, constraint, pattern, doctest, `test` or `prop` body of the file uses is dead weight and hides which imports matter. `public import` re-exports, `import m.*`, bare `import m` and `import m as A` list no names and are not checked, and a `T(..)` member is never reported, since a constructor use is not tied to `T`. The fix drops the name and its comma. When no name of the line is used it leaves the bare `import m` if the file writes the module's qualifier (`M.name`), and removes the whole line otherwise. A bare `import m` that the file itself writes is never touched.\n\nBefore:\n  import list.{sort, unique}\n  main = sort [2, 1]\nAfter:\n  import list.{sort}\n  main = sort [2, 1]",
+        "A name listed in `import m.{…}` that no expression, signature, constraint, pattern, doctest, `test` or `prop` body of the file uses is dead weight and hides which imports matter. `public import` re-exports, `import m.*`, bare `import m` and `import m as A` list no names and are not checked, and a `T(..)` member is never reported, since a constructor use is not tied to `T`. The fix drops the name and its comma. When no name of the line is used it leaves the bare `import m` if the file writes the module's qualifier (`M.name`), and removes the whole line otherwise. A bare `import m` that the file itself writes is never touched. An import also brings in the record fields of its module, which `{ r | f = v }` and `r.f` read without naming the type, so a line that would be removed whole is not reported when the file writes a field that neither its own types nor the modules it still imports are known to declare.\n\nBefore:\n  import list.{sort, unique}\n  main = sort [2, 1]\nAfter:\n  import list.{sort}\n  main = sort [2, 1]",
       category = Style,
       scope = Universal,
       ratchet = Gated,
       defaultSeverity = SevWarning,
       fixability = Fixable,
-      needs = [NeedsScopes],
+      needs = [NeedsScopes, NeedsProjectIndex],
     }
     ruleUnusedImport
     None
@@ -59,45 +67,139 @@ ruleUnusedImport : StdlibIndex ->
   Positions ->
   List Decl ->
   List Finding
-ruleUnusedImport _ _ facts _ prog =
+ruleUnusedImport idx _ facts _ decls =
+  let prog = map bareDecl decls
   let fs = factScopes facts
   let silent = filter (u => snd u == 0) (importUses fs)
   if isEmpty silent then
     []
   else
-    let seen = doctestNames (doctestBodies (factComments facts))
+    let inputs = map scanRaw (doctestBodies (factComments facts))
+    let seen = flatMap (flatMap rawIdent) inputs
     let dead =
       map
         (u => (fst u).binderId)
         (filter (u => not (elem (fst u).binderName seen)) silent)
-    let qualifiers = usedQualifiers prog ++ seen
-    flatMap (groupFindings fs dead qualifiers) prog
+    let written = usedQualifiers prog ++ seen
+    let checked = map (d => (d, checkLine fs dead written d)) decls
+    let (gone, kept) = partition ((_, (rest, _)) => rest == NoLine) checked
+    let keptModules = filterMap (writtenModule << fst) kept
+    let replaceable d = any (m => elem m keptModules) (writtenModule d)
+    let held =
+      not (all (replaceable << fst) gone)
+        && writesUnplacedField
+          idx
+          keptModules
+          prog
+          (flatMap doctestFields inputs)
+    flatMap
+      ((d, (rest, findings)) =>
+        if rest == NoLine && held && not (replaceable d) then [] else findings)
+      checked
 
 -- What dropping an import's dead names leaves of its line: its other names,
 -- the bare import of the module, or nothing.
-data Remainder = OtherNames | BareImport String | NoLine
+data Remainder = OtherNames | BareImport String | NoLine deriving (Eq)
 
--- A `public import` re-exports its names, so none of them is dead.  [written]
--- holds the qualifiers the file writes, doctest inputs included.
-groupFindings : FileScopes -> List Int -> List String -> Decl -> List Finding
-groupFindings fs dead written (DUse False (path@(UseGroup quals members)) groupLoc) =
-  let flags = map (memberDead fs dead) members
-  let locs = map useMemberLoc members
-  let rest =
-    if not (all (f => f) flags) then
-      OtherNames
-    else if any (q => elem q written) (derivedQualifier path) then
-      BareImport (stringJoin "." quals)
-    else
-      NoLine
-  flatMap
-    (m => memberFinding groupLoc locs rest (fst m))
-    (filter snd (zip (indexed members) flags))
-groupFindings _ _ _ _ = []
+-- What is left of a line, and a finding for each of its dead names.  A `public
+-- import` re-exports its names, so none of them is dead.  [written] holds the
+-- qualifiers the file writes, doctest inputs included.  The fix of a line that
+-- goes whole is withheld under an attribute, which would be left standing over
+-- the next declaration.
+checkLine : FileScopes ->
+  List Int ->
+  List String ->
+  Decl ->
+  (Remainder, List Finding)
+checkLine fs dead written d = match bareDecl d
+  DUse False (path@(UseGroup quals members)) groupLoc =>
+    let gone = filter (m => memberDead fs dead (snd m)) (indexed members)
+    let rest =
+      if length gone < length members then
+        OtherNames
+      else if any (q => elem q written) (derivedQualifier path) then
+        BareImport (stringJoin "." quals)
+      else
+        NoLine
+    let locs = map useMemberLoc members
+    let found = flatMap (m => memberFinding groupLoc locs rest m) gone
+    match (d, rest)
+      (DAttrib _ _, NoLine) => (rest, map (f => { f | fix = noFix }) found)
+      _ => (rest, found)
+  _ => (OtherNames, [])
 
--- The identifiers of doctest inputs, which are comments and so never walked.
-doctestNames : List String -> List String
-doctestNames inputs = flatMap (d => flatMap rawIdent (scanRaw d)) inputs
+-- ── the fields an import brings in ──────────────────────────────────────────
+
+-- Whether the file writes a record field that no type of its own, of the
+-- prelude or of [modules] is known to declare.  An import may be what supplies
+-- such a field, also by a re-export, which the index does not follow, so an
+-- unknown field counts.
+writesUnplacedField : StdlibIndex ->
+  List String ->
+  List Decl ->
+  List String ->
+  Bool
+writesUnplacedField idx modules prog inDoctests =
+  let own = fromList (flatMap ownFields prog)
+  let foreign =
+    filter
+      (f => not (Set.has f own))
+      (flatMap bodyFields (flatMap declBodies prog) ++ inDoctests)
+  if isEmpty foreign then
+    False
+  else
+    let ix = projectIndexOf idx
+    let readable = fromList ("core" :: modules)
+    let declared =
+      fromList
+        (flatMap (exportedFields readable) (projectRows ix ++ stdlibRows ix))
+    any (f => not (Set.has f declared)) foreign
+
+exportedFields : Set String -> IndexRow -> List String
+exportedFields modules row =
+  if row.ixrExported && Set.has row.ixrModule modules then row.ixrFields else []
+
+ownFields : Decl -> List String
+ownFields (DData { dataCtors }) = flatMap variantFields dataCtors
+ownFields _ = []
+
+variantFields : Variant -> List String
+variantFields (Variant _ (ConNamed fields _)) = map ((Field n _) => n) fields
+variantFields _ = []
+
+bodyFields : DeclBody -> List String
+bodyFields (DeclBody _ body) = exprFields body
+
+-- The fields an expression writes without naming their type.  `.value` also
+-- reads a `Ref`, which every file has.
+exprFields : Expr -> List String
+exprFields e = fieldsHere e ++ flatMap exprFields (childExprs e)
+
+fieldsHere : Expr -> List String
+fieldsHere (ERecordUpdate _ assigns _) = map ((FieldAssign n _) => n) assigns
+fieldsHere (EFieldAccess _ "value" _) = []
+fieldsHere (EFieldAccess base n _) = match unwrapLoc base
+  EVar q if isCtorName q => []
+  _ => [n]
+fieldsHere _ = []
+
+-- The names a doctest input writes where a field stands: after `.`, or first in
+-- an assignment of `{ r | f = v, g.h = w }`.
+doctestFields : List RawTok -> List String
+doctestFields ((RTok before _ _) :: rest@((RTok (TIdent f) _ _) :: (RTok after _ _) :: _))
+  | before == TDot || opensAssignment before && endsLabel after =
+    f :: doctestFields rest
+doctestFields [RTok TDot _ _, RTok (TIdent f) _ _] = [f]
+doctestFields (_ :: rest) = doctestFields rest
+doctestFields [] = []
+
+opensAssignment : Token -> Bool
+opensAssignment t = t == TPipe || t == TComma
+
+endsLabel : Token -> Bool
+endsLabel t = t == TEqual || t == TDot
+
+-- ── doctest inputs ──────────────────────────────────────────────────────────
 
 rawIdent : RawTok -> List String
 rawIdent (RTok (TIdent x) _ _) = [x]

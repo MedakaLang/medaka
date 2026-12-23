@@ -1,5 +1,5 @@
 # META
-source_lines=302
+source_lines=303
 stages=DESUGAR,MARK
 # SOURCE
 import list.{reverse}
@@ -20,7 +20,7 @@ import frontend.lexer.{tokenizeWithOffsetPairs}
 import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToUtf16Position
 }
-import tools.lsp_positions.{jRangeOfLoc}
+import tools.lsp_positions.{locToLspRange}
 import tools.source_snapshot.{SourceRevision, SourceSnapshot(..), revisionId}
 import tools.source_tokens.{lastLineOf}
 import tools.snapshot_syntax.{
@@ -54,15 +54,13 @@ jSymbol name kind range selRange children = jObject [
 ]
 
 -- One outline child symbol carrying its OWN name-token range/selectionRange
--- (#331, increment 2): use the child's name `Loc` when the parser found one,
--- else fall back to the parent decl `range` (`fallback`).  Both `range` and
+-- (#331, increment 2): the child's name `Loc` when the parser found one that
+-- fits the text, else the parent decl's `range` (`fallback`).  Both `range` and
 -- `selectionRange` are the name span (a leaf symbol has no distinct enclosing
 -- range).
 jChildLoc : SourceIndex -> String -> Int -> Json -> Option Loc -> Json
 jChildLoc index name kind fallback loc =
-  let r = match loc
-    Some l => jRangeOfLoc index l
-    None => fallback
+  let r = nameRange index fallback loc
   jSymbol name kind r r []
 
 -- Outline children for the variant list of a data decl, consuming child-name
@@ -249,10 +247,13 @@ collapseGo (SymRow n0 k0 s0 e0 cl0 c0 nl0) ((SymRow n1 k1 s1 e1 cl1 c1 nl1) :: r
 renderSymbol : SourceIndex -> Int -> SymRow -> Json
 renderSymbol index len (SymRow name kind sl el _ kids nameLoc) =
   let range = wholeLineRange index len sl el
-  let selRange = match nameLoc
-    Some l => jRangeOfLoc index l
-    None => range
-  jSymbol name kind range selRange kids
+  jSymbol name kind range (nameRange index range nameLoc) kids
+
+-- The range of a name's `Loc`, or [fallback] when it has none that fits the
+-- text: a DocumentSymbol's `range` and `selectionRange` are both required.
+nameRange : SourceIndex -> Json -> Option Loc -> Json
+nameRange index fallback loc =
+  optionOr fallback (andThen loc (locToLspRange index))
 
 export
 strictDocumentSymbols : String -> List Json
@@ -313,7 +314,7 @@ symbolsFromRecovered revision syntax =
 (DUse false (UseGroup ("frontend" "recovery_result") ((mem "recoveredDecls" false) (mem "recoveredPositions" false) (mem "invalidRegions" false) (mem "invalidExtent" false) (mem "SourceExtent" true) (mem "InvalidRegion" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "sourcePositionToOffset" false) (mem "offsetToUtf16Position" false))))
-(DUse false (UseGroup ("tools" "lsp_positions") ((mem "jRangeOfLoc" false))))
+(DUse false (UseGroup ("tools" "lsp_positions") ((mem "locToLspRange" false))))
 (DUse false (UseGroup ("tools" "source_snapshot") ((mem "SourceRevision" false) (mem "SourceSnapshot" true) (mem "revisionId" false))))
 (DUse false (UseGroup ("tools" "source_tokens") ((mem "lastLineOf" false))))
 (DUse false (UseGroup ("tools" "snapshot_syntax") ((mem "SnapshotMismatch" true) (mem "PreparedSyntax" false) (mem "snapshotSyntaxId" false) (mem "snapshotSyntaxMatches" false) (mem "snapshotSyntaxResult" false) (mem "snapshotSyntaxSnapshot" false))))
@@ -327,7 +328,7 @@ symbolsFromRecovered revision syntax =
 (DTypeSig false "jSymbol" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Json") (TyFun (TyCon "Json") (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyCon "Json")))))))
 (DFunDef false "jSymbol" ((PVar "name") (PVar "kind") (PVar "range") (PVar "selRange") (PVar "children")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EVar "name"))) (ETuple (ELit (LString "kind")) (EApp (EVar "JInt") (EVar "kind"))) (ETuple (ELit (LString "range")) (EVar "range")) (ETuple (ELit (LString "selectionRange")) (EVar "selRange")) (ETuple (ELit (LString "children")) (EApp (EVar "jArray") (EVar "children"))))))
 (DTypeSig false "jChildLoc" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Json") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Json")))))))
-(DFunDef false "jChildLoc" ((PVar "index") (PVar "name") (PVar "kind") (PVar "fallback") (PVar "loc")) (EBlock (DoLet false false (PVar "r") (EMatch (EVar "loc") (arm (PCon "Some" (PVar "l")) () (EApp (EApp (EVar "jRangeOfLoc") (EVar "index")) (EVar "l"))) (arm (PCon "None") () (EVar "fallback")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "jSymbol") (EVar "name")) (EVar "kind")) (EVar "r")) (EVar "r")) (EListLit)))))
+(DFunDef false "jChildLoc" ((PVar "index") (PVar "name") (PVar "kind") (PVar "fallback") (PVar "loc")) (EBlock (DoLet false false (PVar "r") (EApp (EApp (EApp (EVar "nameRange") (EVar "index")) (EVar "fallback")) (EVar "loc"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "jSymbol") (EVar "name")) (EVar "kind")) (EVar "r")) (EVar "r")) (EListLit)))))
 (DTypeSig false "variantKids" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Json") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyApp (TyCon "List") (TyCon "Json")))))))
 (DFunDef false "variantKids" ((PVar "index") (PVar "fb") (PVar "locs") (PVar "variants")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "spans") (PCons (PCon "Variant" PWild (PCon "ConNamed" (PVar "fs") (PCon "True"))) (PVar "vs"))) (EBlock (DoLet false false (PVar "step") (EApp (EApp (EApp (EApp (EVar "fieldKidsStep") (EVar "index")) (EVar "fb")) (EVar "spans")) (EApp (EApp (EVar "map") (EVar "fieldName")) (EVar "fs")))) (DoExpr (EBinOp "++" (EApp (EVar "fst") (EVar "step")) (EApp (EApp (EVar "go") (EApp (EVar "snd") (EVar "step"))) (EVar "vs")))))) (clause ((PList) (PCons (PCon "Variant" (PVar "vn") PWild) (PVar "vs"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "jChildLoc") (EVar "index")) (EVar "vn")) (ELit (LInt 22))) (EVar "fb")) (EVar "None")) (EApp (EApp (EVar "go") (EListLit)) (EVar "vs")))) (clause ((PCons (PVar "l") (PVar "ls")) (PCons (PCon "Variant" (PVar "vn") PWild) (PVar "vs"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "jChildLoc") (EVar "index")) (EVar "vn")) (ELit (LInt 22))) (EVar "fb")) (EVar "l")) (EApp (EApp (EVar "go") (EVar "ls")) (EVar "vs")))))) (EApp (EApp (EVar "go") (EVar "locs")) (EVar "variants"))))
 (DTypeSig false "fieldKidsStep" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Json") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "Json")) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Loc")))))))))
@@ -350,7 +351,9 @@ symbolsFromRecovered revision syntax =
 (DFunDef false "collapseGo" ((PVar "cur") (PList)) (EListLit (EVar "cur")))
 (DFunDef false "collapseGo" ((PCon "SymRow" (PVar "n0") (PVar "k0") (PVar "s0") (PVar "e0") (PVar "cl0") (PVar "c0") (PVar "nl0")) (PCons (PCon "SymRow" (PVar "n1") (PVar "k1") (PVar "s1") (PVar "e1") (PVar "cl1") (PVar "c1") (PVar "nl1")) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "n0") (EVar "n1")) (EVar "cl0")) (EVar "cl1")) (EApp (EApp (EVar "collapseGo") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "SymRow") (EVar "n0")) (EVar "k1")) (EVar "s0")) (EVar "e1")) (EVar "True")) (EBinOp "++" (EVar "c0") (EVar "c1"))) (EVar "nl0"))) (EVar "rest")) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "SymRow") (EVar "n0")) (EVar "k0")) (EVar "s0")) (EVar "e0")) (EVar "cl0")) (EVar "c0")) (EVar "nl0")) (EApp (EApp (EVar "collapseGo") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "SymRow") (EVar "n1")) (EVar "k1")) (EVar "s1")) (EVar "e1")) (EVar "cl1")) (EVar "c1")) (EVar "nl1"))) (EVar "rest")))))
 (DTypeSig false "renderSymbol" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Int") (TyFun (TyCon "SymRow") (TyCon "Json")))))
-(DFunDef false "renderSymbol" ((PVar "index") (PVar "len") (PCon "SymRow" (PVar "name") (PVar "kind") (PVar "sl") (PVar "el") PWild (PVar "kids") (PVar "nameLoc"))) (EBlock (DoLet false false (PVar "range") (EApp (EApp (EApp (EApp (EVar "wholeLineRange") (EVar "index")) (EVar "len")) (EVar "sl")) (EVar "el"))) (DoLet false false (PVar "selRange") (EMatch (EVar "nameLoc") (arm (PCon "Some" (PVar "l")) () (EApp (EApp (EVar "jRangeOfLoc") (EVar "index")) (EVar "l"))) (arm (PCon "None") () (EVar "range")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "jSymbol") (EVar "name")) (EVar "kind")) (EVar "range")) (EVar "selRange")) (EVar "kids")))))
+(DFunDef false "renderSymbol" ((PVar "index") (PVar "len") (PCon "SymRow" (PVar "name") (PVar "kind") (PVar "sl") (PVar "el") PWild (PVar "kids") (PVar "nameLoc"))) (EBlock (DoLet false false (PVar "range") (EApp (EApp (EApp (EApp (EVar "wholeLineRange") (EVar "index")) (EVar "len")) (EVar "sl")) (EVar "el"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "jSymbol") (EVar "name")) (EVar "kind")) (EVar "range")) (EApp (EApp (EApp (EVar "nameRange") (EVar "index")) (EVar "range")) (EVar "nameLoc"))) (EVar "kids")))))
+(DTypeSig false "nameRange" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Json") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Json")))))
+(DFunDef false "nameRange" ((PVar "index") (PVar "fallback") (PVar "loc")) (EApp (EApp (EVar "optionOr") (EVar "fallback")) (EApp (EApp (EVar "andThen") (EVar "loc")) (EApp (EVar "locToLspRange") (EVar "index")))))
 (DTypeSig true "strictDocumentSymbols" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Json"))))
 (DFunDef false "strictDocumentSymbols" ((PVar "src")) (EMatch (EApp (EVar "parseWithPositionsOpt") (EVar "src")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "decls") (PVar "positions"))) () (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "src"))) (DoLet false false (PVar "len") (EApp (EVar "stringLength") (EVar "src"))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EVar "positionsDecls") (EVar "positions")) (EApp (EApp (EApp (EVar "symbolParts") (EVar "index")) (EVar "src")) (EVar "decls"))) (EVar "collapseSymbols")) (EApp (EVar "map") (EApp (EApp (EVar "renderSymbol") (EVar "index")) (EVar "len")))))))))
 (DTypeSig false "barrierLines" (TyFun (TyCon "SourceIndex") (TyFun (TyApp (TyCon "List") (TyCon "InvalidRegion")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Int"))))))
@@ -369,7 +372,7 @@ symbolsFromRecovered revision syntax =
 (DUse false (UseGroup ("frontend" "recovery_result") ((mem "recoveredDecls" false) (mem "recoveredPositions" false) (mem "invalidRegions" false) (mem "invalidExtent" false) (mem "SourceExtent" true) (mem "InvalidRegion" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "sourcePositionToOffset" false) (mem "offsetToUtf16Position" false))))
-(DUse false (UseGroup ("tools" "lsp_positions") ((mem "jRangeOfLoc" false))))
+(DUse false (UseGroup ("tools" "lsp_positions") ((mem "locToLspRange" false))))
 (DUse false (UseGroup ("tools" "source_snapshot") ((mem "SourceRevision" false) (mem "SourceSnapshot" true) (mem "revisionId" false))))
 (DUse false (UseGroup ("tools" "source_tokens") ((mem "lastLineOf" false))))
 (DUse false (UseGroup ("tools" "snapshot_syntax") ((mem "SnapshotMismatch" true) (mem "PreparedSyntax" false) (mem "snapshotSyntaxId" false) (mem "snapshotSyntaxMatches" false) (mem "snapshotSyntaxResult" false) (mem "snapshotSyntaxSnapshot" false))))
@@ -383,7 +386,7 @@ symbolsFromRecovered revision syntax =
 (DTypeSig false "jSymbol" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Json") (TyFun (TyCon "Json") (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyCon "Json")))))))
 (DFunDef false "jSymbol" ((PVar "name") (PVar "kind") (PVar "range") (PVar "selRange") (PVar "children")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EVar "name"))) (ETuple (ELit (LString "kind")) (EApp (EVar "JInt") (EVar "kind"))) (ETuple (ELit (LString "range")) (EVar "range")) (ETuple (ELit (LString "selectionRange")) (EVar "selRange")) (ETuple (ELit (LString "children")) (EApp (EVar "jArray") (EVar "children"))))))
 (DTypeSig false "jChildLoc" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Json") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Json")))))))
-(DFunDef false "jChildLoc" ((PVar "index") (PVar "name") (PVar "kind") (PVar "fallback") (PVar "loc")) (EBlock (DoLet false false (PVar "r") (EMatch (EVar "loc") (arm (PCon "Some" (PVar "l")) () (EApp (EApp (EVar "jRangeOfLoc") (EMethodRef "index")) (EVar "l"))) (arm (PCon "None") () (EVar "fallback")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "jSymbol") (EVar "name")) (EVar "kind")) (EVar "r")) (EVar "r")) (EListLit)))))
+(DFunDef false "jChildLoc" ((PVar "index") (PVar "name") (PVar "kind") (PVar "fallback") (PVar "loc")) (EBlock (DoLet false false (PVar "r") (EApp (EApp (EApp (EVar "nameRange") (EMethodRef "index")) (EVar "fallback")) (EVar "loc"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "jSymbol") (EVar "name")) (EVar "kind")) (EVar "r")) (EVar "r")) (EListLit)))))
 (DTypeSig false "variantKids" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Json") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyApp (TyCon "List") (TyCon "Json")))))))
 (DFunDef false "variantKids" ((PVar "index") (PVar "fb") (PVar "locs") (PVar "variants")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "spans") (PCons (PCon "Variant" PWild (PCon "ConNamed" (PVar "fs") (PCon "True"))) (PVar "vs"))) (EBlock (DoLet false false (PVar "step") (EApp (EApp (EApp (EApp (EVar "fieldKidsStep") (EMethodRef "index")) (EVar "fb")) (EVar "spans")) (EApp (EApp (EMethodRef "map") (EVar "fieldName")) (EVar "fs")))) (DoExpr (EBinOp "++" (EApp (EVar "fst") (EVar "step")) (EApp (EApp (EVar "go") (EApp (EVar "snd") (EVar "step"))) (EVar "vs")))))) (clause ((PList) (PCons (PCon "Variant" (PVar "vn") PWild) (PVar "vs"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "jChildLoc") (EMethodRef "index")) (EVar "vn")) (ELit (LInt 22))) (EVar "fb")) (EVar "None")) (EApp (EApp (EVar "go") (EListLit)) (EVar "vs")))) (clause ((PCons (PVar "l") (PVar "ls")) (PCons (PCon "Variant" (PVar "vn") PWild) (PVar "vs"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "jChildLoc") (EMethodRef "index")) (EVar "vn")) (ELit (LInt 22))) (EVar "fb")) (EVar "l")) (EApp (EApp (EVar "go") (EVar "ls")) (EVar "vs")))))) (EApp (EApp (EVar "go") (EVar "locs")) (EVar "variants"))))
 (DTypeSig false "fieldKidsStep" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Json") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "Json")) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Loc")))))))))
@@ -406,7 +409,9 @@ symbolsFromRecovered revision syntax =
 (DFunDef false "collapseGo" ((PVar "cur") (PList)) (EListLit (EVar "cur")))
 (DFunDef false "collapseGo" ((PCon "SymRow" (PVar "n0") (PVar "k0") (PVar "s0") (PVar "e0") (PVar "cl0") (PVar "c0") (PVar "nl0")) (PCons (PCon "SymRow" (PVar "n1") (PVar "k1") (PVar "s1") (PVar "e1") (PVar "cl1") (PVar "c1") (PVar "nl1")) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "n0") (EVar "n1")) (EVar "cl0")) (EVar "cl1")) (EApp (EApp (EVar "collapseGo") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "SymRow") (EVar "n0")) (EVar "k1")) (EVar "s0")) (EVar "e1")) (EVar "True")) (EBinOp "++" (EVar "c0") (EVar "c1"))) (EVar "nl0"))) (EVar "rest")) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "SymRow") (EVar "n0")) (EVar "k0")) (EVar "s0")) (EVar "e0")) (EVar "cl0")) (EVar "c0")) (EVar "nl0")) (EApp (EApp (EVar "collapseGo") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "SymRow") (EVar "n1")) (EVar "k1")) (EVar "s1")) (EVar "e1")) (EVar "cl1")) (EVar "c1")) (EVar "nl1"))) (EVar "rest")))))
 (DTypeSig false "renderSymbol" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Int") (TyFun (TyCon "SymRow") (TyCon "Json")))))
-(DFunDef false "renderSymbol" ((PVar "index") (PVar "len") (PCon "SymRow" (PVar "name") (PVar "kind") (PVar "sl") (PVar "el") PWild (PVar "kids") (PVar "nameLoc"))) (EBlock (DoLet false false (PVar "range") (EApp (EApp (EApp (EApp (EVar "wholeLineRange") (EMethodRef "index")) (EVar "len")) (EVar "sl")) (EVar "el"))) (DoLet false false (PVar "selRange") (EMatch (EVar "nameLoc") (arm (PCon "Some" (PVar "l")) () (EApp (EApp (EVar "jRangeOfLoc") (EMethodRef "index")) (EVar "l"))) (arm (PCon "None") () (EVar "range")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "jSymbol") (EVar "name")) (EVar "kind")) (EVar "range")) (EVar "selRange")) (EVar "kids")))))
+(DFunDef false "renderSymbol" ((PVar "index") (PVar "len") (PCon "SymRow" (PVar "name") (PVar "kind") (PVar "sl") (PVar "el") PWild (PVar "kids") (PVar "nameLoc"))) (EBlock (DoLet false false (PVar "range") (EApp (EApp (EApp (EApp (EVar "wholeLineRange") (EMethodRef "index")) (EVar "len")) (EVar "sl")) (EVar "el"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "jSymbol") (EVar "name")) (EVar "kind")) (EVar "range")) (EApp (EApp (EApp (EVar "nameRange") (EMethodRef "index")) (EVar "range")) (EVar "nameLoc"))) (EVar "kids")))))
+(DTypeSig false "nameRange" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Json") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Json")))))
+(DFunDef false "nameRange" ((PVar "index") (PVar "fallback") (PVar "loc")) (EApp (EApp (EVar "optionOr") (EVar "fallback")) (EApp (EApp (EMethodRef "andThen") (EVar "loc")) (EApp (EVar "locToLspRange") (EMethodRef "index")))))
 (DTypeSig true "strictDocumentSymbols" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Json"))))
 (DFunDef false "strictDocumentSymbols" ((PVar "src")) (EMatch (EApp (EVar "parseWithPositionsOpt") (EVar "src")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "decls") (PVar "positions"))) () (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "src"))) (DoLet false false (PVar "len") (EApp (EVar "stringLength") (EVar "src"))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EVar "positionsDecls") (EVar "positions")) (EApp (EApp (EApp (EVar "symbolParts") (EMethodRef "index")) (EVar "src")) (EVar "decls"))) (EVar "collapseSymbols")) (EApp (EMethodRef "map") (EApp (EApp (EVar "renderSymbol") (EMethodRef "index")) (EVar "len")))))))))
 (DTypeSig false "barrierLines" (TyFun (TyCon "SourceIndex") (TyFun (TyApp (TyCon "List") (TyCon "InvalidRegion")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Int"))))))

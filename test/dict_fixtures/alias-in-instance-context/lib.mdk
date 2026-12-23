@@ -1,0 +1,27 @@
+-- An alias this module keeps private, written in an instance's context and in a
+-- method's.  A use in another module discharges both, at the type the alias denotes.
+type P a = List a
+
+export interface Show2 a where
+  show2 : a -> String
+
+public export data Box a = Box a
+
+export interface Foo a where
+  foo : a -> String
+
+export interface Pair a where
+  pair : Show2 (P b) => a -> b -> String
+
+impl Show2 (List a) requires Show2 a where
+  show2 [] = "."
+  show2 (x :: xs) = show2 x ++ show2 xs
+
+impl Show2 Int where
+  show2 n = debug n
+
+impl Foo (Box a) requires Show2 (P a) where
+  foo (Box x) = "foo:" ++ show2 [x]
+
+impl Pair Int where
+  pair n y = debug n ++ ":" ++ show2 [y, y]

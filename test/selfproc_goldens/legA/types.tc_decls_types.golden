@@ -51,10 +51,11 @@ checkHeadKindsGo : ModuleCtx -> String -> List String -> List Ty -> List String 
 checkIfaceHeadKinds : ModuleCtx -> String -> List String -> List (Option KindAnn) -> List IfaceMethod -> Unit
 checkImplOrphans : ModuleCtx -> String -> ImplEnv -> Int -> Unit
 checkOneEffectParam : ModuleCtx -> String -> Param -> EffParamTy -> Unit
-checkPhantomAuthorityExport : ModuleCtx -> DataVis -> String -> List String -> List Variant -> Unit
+checkPhantomAuthorityExport : ModuleCtx -> DataVis -> String -> List String -> List (Variant, Option Loc) -> Unit
 checkSuperKinds : ModuleCtx -> KindScope -> List Decl -> String -> List (String, Kind) -> List IfaceMethod -> List Super -> Unit
 checkWrittenElementCap : ModuleCtx -> List EffAtomTy -> Unit
 constraintKindError : KindJudge -> Constraint -> Option KindError
+ctorsAt : Option Loc -> List (Option Loc) -> List Variant -> List (Variant, Option Loc)
 declaredAuthority : GraphCtx -> (String, Option KindAnn) -> List (String, Param)
 declaresIface : List Decl -> String -> Bool
 dedupLocated : List (String, Option Loc) -> List (String, Option Loc) -> List (String, Option Loc)

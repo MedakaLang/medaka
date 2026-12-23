@@ -35,8 +35,7 @@ import types.tc_pat.{
   takePatLits,
 }
 import types.tc_test_support.{
-  at, boolM, codesOf, fresh, fst3, intM, messagesOf, noCtorOrigin, pvar, snd3,
-  varM
+  at, boolM, codesOf, fresh, intM, messagesOf, noCtorOrigin, pvar, snd3, varM
 }
 import types.tc_types.{
   ModuleCtx(..),
@@ -398,8 +397,8 @@ test "a scope over no existentials opens no level" =
 
 test "a local binder is recorded under its source name, not its mangled local name" =
   let m = fresh ()
-  recordLocalBind m "go$m$3$lb" (Some at) noBinderId intM
-  expectEqual ["go"] (map fst3 m.mcCells.localBindRefs.value)
+  recordLocalBind m "go$m$3$lb" (Some at) noBinderId intM []
+  expectEqual ["go"] (map (b => b.lbName) m.mcCells.localBindRefs.value)
 
 test "a binder with a minted id is queued for the runtime-type table and one without is skipped" =
   let m = fresh ()

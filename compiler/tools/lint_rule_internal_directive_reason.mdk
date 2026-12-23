@@ -1,6 +1,6 @@
 -- lint rule rule-directive-reason: a `-- lint-disable-*` directive with no comment in its own comment block stating the constraint that forced it. An issue number alone is not a reason.
 
-import frontend.ast.{Loc(..), Decl(..)}
+import frontend.ast.{Loc(..), Decl(..), bareDecl}
 import frontend.parser.{
   Positions(..),
   DeclPos,
@@ -176,9 +176,10 @@ declZipContainsLine line (_, dp) =
   declPosLine dp <= line && declPosEndLine dp >= line
 
 declBridgeName : Decl -> Option String
-declBridgeName (DTypeSig _ n _ _) = Some n
-declBridgeName (DFunDef _ n _ _ _ _) = Some n
-declBridgeName _ = None
+declBridgeName d = match bareDecl d
+  DTypeSig _ n _ _ => Some n
+  DFunDef _ n _ _ _ _ => Some n
+  _ => None
 
 declGapNameMatches : Option String -> Decl -> Bool
 declGapNameMatches (Some target) d = match declBridgeName d

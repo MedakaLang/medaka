@@ -4256,6 +4256,7 @@ methodRowTestConstraint moduleId name args = Constraint {
   constraintHead = name,
   constraintArgs = args,
   constraintOrigin = OriginModule moduleId,
+  constraintLoc = None,
 }
 
 export

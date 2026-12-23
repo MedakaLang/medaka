@@ -1037,7 +1037,7 @@ paramRequires : String -> List String -> List Require
 paramRequires iface params = map (paramReq iface) params
 
 paramReq : String -> String -> Require
-paramReq iface p = requireUnresolved iface [TyVar p]
+paramReq iface p = requireUnresolved iface [TyVar p] None
 
 conArity : Variant -> Int
 conArity (Variant _ (ConPos tys)) = listLen tys
@@ -2156,7 +2156,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "paramRequires" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Require")))))
 (DFunDef false "paramRequires" ((PVar "iface") (PVar "params")) (EApp (EApp (EVar "map") (EApp (EVar "paramReq") (EVar "iface"))) (EVar "params")))
 (DTypeSig false "paramReq" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Require"))))
-(DFunDef false "paramReq" ((PVar "iface") (PVar "p")) (EApp (EApp (EVar "requireUnresolved") (EVar "iface")) (EListLit (EApp (EVar "TyVar") (EVar "p")))))
+(DFunDef false "paramReq" ((PVar "iface") (PVar "p")) (EApp (EApp (EApp (EVar "requireUnresolved") (EVar "iface")) (EListLit (EApp (EVar "TyVar") (EVar "p")))) (EVar "None")))
 (DTypeSig false "conArity" (TyFun (TyCon "Variant") (TyCon "Int")))
 (DFunDef false "conArity" ((PCon "Variant" PWild (PCon "ConPos" (PVar "tys")))) (EApp (EVar "listLen") (EVar "tys")))
 (DFunDef false "conArity" ((PCon "Variant" PWild (PCon "ConNamed" (PVar "fs") PWild))) (EApp (EVar "listLen") (EVar "fs")))
@@ -2797,7 +2797,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "paramRequires" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Require")))))
 (DFunDef false "paramRequires" ((PVar "iface") (PVar "params")) (EApp (EApp (EMethodRef "map") (EApp (EVar "paramReq") (EVar "iface"))) (EVar "params")))
 (DTypeSig false "paramReq" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Require"))))
-(DFunDef false "paramReq" ((PVar "iface") (PVar "p")) (EApp (EApp (EVar "requireUnresolved") (EVar "iface")) (EListLit (EApp (EVar "TyVar") (EVar "p")))))
+(DFunDef false "paramReq" ((PVar "iface") (PVar "p")) (EApp (EApp (EApp (EVar "requireUnresolved") (EVar "iface")) (EListLit (EApp (EVar "TyVar") (EVar "p")))) (EVar "None")))
 (DTypeSig false "conArity" (TyFun (TyCon "Variant") (TyCon "Int")))
 (DFunDef false "conArity" ((PCon "Variant" PWild (PCon "ConPos" (PVar "tys")))) (EApp (EVar "listLen") (EVar "tys")))
 (DFunDef false "conArity" ((PCon "Variant" PWild (PCon "ConNamed" (PVar "fs") PWild))) (EApp (EVar "listLen") (EVar "fs")))

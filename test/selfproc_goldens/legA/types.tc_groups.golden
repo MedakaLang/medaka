@@ -47,6 +47,7 @@ declaresUnconstrained : String -> Decl -> Bool
 declaringModule : ModuleCtx -> Int -> Option DeclEnvModule
 dedupVecObls : List VecObl -> List VecObl
 defaultMethodClauses : ModuleCtx -> ImplRow -> String -> Option (String, List (List Pat, Expr))
+deferQuantified : ModuleCtx -> Scheme -> Unit
 depGraphMap : List String -> Map String (List (List Pat, Expr)) -> Map String (List String)
 depsOf : String -> Map String Unit -> Map String (List (List Pat, Expr)) -> List String
 dictGoalIsValue : TcEnv -> String -> NameRef -> Obligation -> Bool
@@ -129,6 +130,7 @@ nestedRequireGoalsGo : ModuleCtx -> Map String Unit -> Map String Unit -> List (
 nestedRequireGoalsOnce : ModuleCtx -> Map String Unit -> Map String Unit -> List (UObligation, ReqWalk) -> List UObligation
 prerequisiteUnreported : ReqWalk -> UObligation -> List (UObligation, ReqWalk)
 quantifiableAuthorities : TcEnv -> Map String (List (List Pat, Expr)) -> List ScopedMember -> ScopeRoles
+recordSchemeContext : ModuleCtx -> Map String Int -> String -> List VecObl -> Unit
 refIsValue : TcEnv -> Map Int (List Obligation) -> Expr -> Bool
 referenceText : Expr -> String
 regSigVarsFor : String -> List ConstraintReg -> Option SigVars
@@ -143,8 +145,8 @@ residualsOf : Int -> List (Int, AuthResidual) -> List AuthResidual
 sameInstance : InstRef -> InstRef -> Bool
 sccProtectedSignatureIds : List (String, Ty, List (String, Mono)) -> Map String Unit
 sccSchemes : TcEnv -> List (String, Ty) -> Bool -> List (Int, AuthResidual) -> Int -> List (ScopedMember, Option Obstacle) -> List (String, Scheme)
+schemeContext : ModuleCtx -> List ConstraintReg -> List (String, Ty, List (String, Mono)) -> List (IfaceRef, List Mono, Option Loc) -> List UObligation -> String -> Scheme -> List VecObl
 schemeObligationsOf : ModuleCtx -> Bool -> List Int -> List UObligation -> List VecObl
-schemeOblsForMember : ModuleCtx -> List ConstraintReg -> List (String, Ty, List (String, Mono)) -> List (IfaceRef, List Mono, Option Loc) -> List UObligation -> String -> Scheme -> List VecObl
 sectionEVars : Section -> List String
 selectedRequireGoals : ModuleCtx -> Map String Unit -> Map String Unit -> (UObligation, ReqWalk) -> List (UObligation, ReqWalk)
 sigConstraintArgTys : Ty -> List (List Ty)

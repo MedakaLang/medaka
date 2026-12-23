@@ -130,10 +130,9 @@ import frontend.desugar.{desugarIn}
 import frontend.resolve.{TrustClasses}
 import tools.target_parse.{parsedTarget, parseTargetResult}
 import driver.loader.{
-  loadProgramFilesLocatedE, loadProgramFilesUsing, readSource, readSourceE,
-  readVerbTarget, targetSearchRoots, sourceNotUtf8Message, dropPathTriple,
-  modIdToPath, findProjectRoot, projectTrust, heldTrust, stdlibOwnership,
-  EntryTrust
+  loadProgramFilesLocatedE, loadProgramFilesUsing, readSourceE, readVerbTarget,
+  targetSearchRoots, sourceNotUtf8Message, dropPathTriple, modIdToPath,
+  findProjectRoot, projectTrust, heldTrust, stdlibOwnership, EntryTrust
 }
 import driver.front_gate.{
   GateAsk(..),
@@ -2124,6 +2123,8 @@ runBuildPlainCmd a =
       if not (fileExists input) then
         dieMsg ("error: no such file: " ++ input)
       else
+        if isDir input == Ok True then
+          dieMsg "medaka build: \{input}: Is a directory"
         let target = buildTargetOrDie a input
         perfArm perfT0
         let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
@@ -2526,7 +2527,7 @@ runTestJsonCmd options path =
   let r = do
     inputs <- readPreludeSources stdlibDir
     let _ = seedCheckPrelude inputs
-    source <- readSource path
+    source <- readVerbTarget "test" path
     _ <- parseTargetOrRefuse path source
     let target = parsedTarget stdlibDir path source
     let _ =

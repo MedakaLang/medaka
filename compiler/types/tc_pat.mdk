@@ -16,6 +16,7 @@ import types.tc_types.{
   dynFor,
   ExistentialScope(..),
   GraphCtx,
+  LocalBinder(..),
   ModuleCtx,
   PendingBinder(..),
   RecordInfo(..),
@@ -82,7 +83,7 @@ import frontend.ast.{
   orElseLoc,
 }
 import types.effect_bindings.{BindingSummary(..)}
-import types.repr.{Mono(..), Scheme(..), normalize, ppMono}
+import types.repr.{Mono(..), Scheme(..), VecObl, normalize, ppMono}
 import types.publish.{TcDiag(..)}
 import support.util.{anyList, i64HalvesLiteral, lookupAssoc, u64HalvesHex}
 import types.effect_rows.{Effvar}
@@ -93,12 +94,25 @@ import map.{Map}
 -- site genuinely has none to give.  Discarding it is what made the hover tier
 -- order unfixable: without a position there is no way to tell a local that is
 -- in scope at the cursor from one bound in an unrelated declaration.
+-- [context] is the predicates the binder generalized over, over [v]'s variables.
 export
-recordLocalBind : ModuleCtx -> String -> Option Loc -> BinderId -> Mono -> Unit
-recordLocalBind mctx name loc bid v =
+recordLocalBind : ModuleCtx ->
+  String ->
+  Option Loc ->
+  BinderId ->
+  Mono ->
+  List VecObl ->
+  Unit
+recordLocalBind mctx name loc bid v context =
   recordBinderType mctx.mcGraph bid name v None False
   mctx.mcCells.localBindRefs :=
-    (localSourceName name, loc, v) :: mctx.mcCells.localBindRefs.value
+    LocalBinder {
+        lbName = localSourceName name,
+        lbLoc = loc,
+        lbMono = v,
+        lbContext = context,
+      }
+      :: mctx.mcCells.localBindRefs.value
 
 -- Queue binder [bid]'s type for the runtime-type table.  [arity] is `Some n` for
 -- a function binder, whose return type is read after its n declared parameters;
@@ -172,7 +186,7 @@ orCandidateCap = 256
 inferPatNode : TcEnv -> Pat -> (Mono, List (String, Scheme))
 inferPatNode env (PVar x xloc bid) =
   let v = freshVar env.teDyn.dcModule ()
-  recordLocalBind env.teDyn.dcModule x (Some xloc) bid v
+  recordLocalBind env.teDyn.dcModule x (Some xloc) bid v []
   (v, [(x, monoScheme v)])
 inferPatNode env PWild = (freshVar env.teDyn.dcModule (), [])
 inferPatNode env (PLit (LInt n)) = inferIntLitPat env.teDyn.dcModule n
@@ -533,7 +547,7 @@ inferPatAs : TcEnv ->
   (Mono, List (String, Scheme))
 inferPatAs env x xloc bid p =
   let pr = inferPatNode env p
-  recordLocalBind env.teDyn.dcModule x (Some xloc) bid (fst pr)
+  recordLocalBind env.teDyn.dcModule x (Some xloc) bid (fst pr) []
   (fst pr, (x, monoScheme (fst pr)) :: snd pr)
 
 -- Does the pattern name a constructor with an existential binder?  Decided

@@ -1,0 +1,23 @@
+@deprecated "use Pair"
+data R = R {
+  a : Int,  -- first
+  -- second
+  b : Int,
+}
+
+@must_use
+@deprecated "use Tag"
+export data S =
+  | A  -- one
+  -- the other
+  | B
+
+data T = C | D  -- plain
+
+@must_use
+-- between the attribute and the name
+data U = E | F
+
+data V =
+  | G  -- last
+  | H

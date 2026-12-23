@@ -110,7 +110,7 @@ above Core IR; these laws are the wasm peers of EMITTER-SEMANTICS §2 (V1–V6).
   `playground/compile.mjs` re-enters `mdk_main` on one instance and the initialisers must run
   once. No global is lazy and no sort computes an order here: the order is a fact the
   typechecker records (`DeclFacts.factInitOrder`), and `global_plan.validateGlobalInit`
-  refuses a plan that places a value before one it may reach. A program with no carried order
+  refuses a plan that places a value before one its initialiser may read. A program with no carried order
   (the prelude-free probes) is held to source order, and an eager read of a later value is
   refused at emit.
   A `panic` or `exit` in an initialiser aborts startup before `main` runs, with the same

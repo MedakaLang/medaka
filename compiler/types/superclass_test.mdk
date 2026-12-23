@@ -16,8 +16,12 @@ ref : String -> IfaceRef
 ref n = IfaceRef { irName = n, irOrigin = OriginModule "m" }
 
 sup : String -> List String -> Super
-sup n ps =
-  Super { superHead = n, superParams = ps, superOrigin = OriginModule "m" }
+sup n ps = Super {
+  superHead = n,
+  superParams = ps,
+  superOrigin = OriginModule "m",
+  superLoc = None,
+}
 
 -- Top requires Mid, Side; Mid requires Base; Side requires Base.
 diamond : IfaceRef -> Option (List String, List Super)

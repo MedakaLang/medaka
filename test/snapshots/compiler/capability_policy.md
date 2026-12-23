@@ -1,5 +1,5 @@
 # META
-source_lines=175
+source_lines=176
 stages=DESUGAR,MARK
 # SOURCE
 -- Admission compares a frozen demand with constant grants; it never solves cells.
@@ -119,6 +119,7 @@ authorityTop (FrozenProduct axes) =
 authorityTop (FrozenJoin (m :: _)) = authorityTop m
 authorityTop (FrozenJoin []) = PUnit
 
+export
 entriesFor : FrozenAtom -> List (String, EffParamTy) -> List EffParamTy
 entriesFor atom policy = match entriesUnder (qualifiedLabel atom) policy
   [] => entriesUnder atom.label policy
@@ -225,7 +226,7 @@ allOk ((Ok value) :: rest) = map (value :: _) (allOk rest)
 (DFunDef false "authorityTop" ((PCon "FrozenProduct" (PVar "axes"))) (EApp (EVar "PProduct") (EApp (EApp (EVar "map") (ELam ((PVar "a")) (ETuple (EApp (EVar "fst") (EVar "a")) (EApp (EVar "authorityTop") (EApp (EVar "snd") (EVar "a")))))) (EVar "axes"))))
 (DFunDef false "authorityTop" ((PCon "FrozenJoin" (PCons (PVar "m") PWild))) (EApp (EVar "authorityTop") (EVar "m")))
 (DFunDef false "authorityTop" ((PCon "FrozenJoin" (PList))) (EVar "PUnit"))
-(DTypeSig false "entriesFor" (TyFun (TyCon "FrozenAtom") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyApp (TyCon "List") (TyCon "EffParamTy")))))
+(DTypeSig true "entriesFor" (TyFun (TyCon "FrozenAtom") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyApp (TyCon "List") (TyCon "EffParamTy")))))
 (DFunDef false "entriesFor" ((PVar "atom") (PVar "policy")) (EMatch (EApp (EApp (EVar "entriesUnder") (EApp (EVar "qualifiedLabel") (EVar "atom"))) (EVar "policy")) (arm (PList) () (EApp (EApp (EVar "entriesUnder") (EFieldAccess (EVar "atom") "label")) (EVar "policy"))) (arm (PVar "entries") () (EVar "entries"))))
 (DTypeSig true "qualifiedLabel" (TyFun (TyCon "FrozenAtom") (TyCon "String")))
 (DFunDef false "qualifiedLabel" ((PVar "atom")) (EMatch (EFieldAccess (EVar "atom") "origin") (arm (PCon "OriginModule" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EFieldAccess (EVar "atom") "label"))) (ELit (LString "")))) (arm PWild () (EFieldAccess (EVar "atom") "label"))))
@@ -295,7 +296,7 @@ allOk ((Ok value) :: rest) = map (value :: _) (allOk rest)
 (DFunDef false "authorityTop" ((PCon "FrozenProduct" (PVar "axes"))) (EApp (EVar "PProduct") (EApp (EApp (EMethodRef "map") (ELam ((PVar "a")) (ETuple (EApp (EVar "fst") (EVar "a")) (EApp (EVar "authorityTop") (EApp (EVar "snd") (EVar "a")))))) (EVar "axes"))))
 (DFunDef false "authorityTop" ((PCon "FrozenJoin" (PCons (PVar "m") PWild))) (EApp (EVar "authorityTop") (EVar "m")))
 (DFunDef false "authorityTop" ((PCon "FrozenJoin" (PList))) (EVar "PUnit"))
-(DTypeSig false "entriesFor" (TyFun (TyCon "FrozenAtom") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyApp (TyCon "List") (TyCon "EffParamTy")))))
+(DTypeSig true "entriesFor" (TyFun (TyCon "FrozenAtom") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyApp (TyCon "List") (TyCon "EffParamTy")))))
 (DFunDef false "entriesFor" ((PVar "atom") (PVar "policy")) (EMatch (EApp (EApp (EVar "entriesUnder") (EApp (EVar "qualifiedLabel") (EVar "atom"))) (EVar "policy")) (arm (PList) () (EApp (EApp (EVar "entriesUnder") (EFieldAccess (EVar "atom") "label")) (EVar "policy"))) (arm (PVar "entries") () (EVar "entries"))))
 (DTypeSig true "qualifiedLabel" (TyFun (TyCon "FrozenAtom") (TyCon "String")))
 (DFunDef false "qualifiedLabel" ((PVar "atom")) (EMatch (EFieldAccess (EVar "atom") "origin") (arm (PCon "OriginModule" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EFieldAccess (EVar "atom") "label"))) (ELit (LString "")))) (arm PWild () (EFieldAccess (EVar "atom") "label"))))

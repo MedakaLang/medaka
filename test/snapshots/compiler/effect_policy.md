@@ -1,5 +1,5 @@
 # META
-source_lines=255
+source_lines=274
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/types/effect_policy.mdk — does an entry's invocation summary fit a
@@ -19,6 +19,7 @@ import frontend.ast.{
   LetBind(..),
   FunClause(..),
   FieldAssign(..),
+  IfaceMethod(..),
 }
 import types.effect_authority.{authVars, authvarDefaultName}
 import types.effect_rows.{
@@ -34,14 +35,15 @@ import types.repr.{Scheme(..), Mono(..), normalize}
 import types.effect_domain.{Param}
 import types.capability_manifest.{
   EntryKey(..), ManifestRequest(..), InvocationProtocol(..),
-  CapabilityManifest(..)
+  CapabilityManifest(..), FrozenAtom(..)
 }
 import types.manifest_publish.{freezeAtoms}
-import types.capability_policy.{manifestAllowed, permitFrozen}
-export import types.capability_policy.{PolicyVerdict(..), Permit(..), allOk}
-import support.util.{
-  sortUniqS, joinWith, reverseL, filterList, contains, anyList
+import types.capability_policy.{
+  manifestAllowed, permitAmong, permitFrozen, qualifiedLabel
 }
+export import types.capability_policy.{PolicyVerdict(..), Permit(..), allOk}
+import list.{findMap}
+import support.util.{sortUniqS, joinWith, reverseL, filterList, contains}
 import support.ordmap.{
   OrdMap, omEmpty, omFromPairs, omFromNames, omLookup, omHasKey
 }
@@ -163,12 +165,15 @@ concatMapCP : (a -> List b) -> List a -> List b
 concatMapCP _ [] = []
 concatMapCP f (x :: xs) = f x ++ concatMapCP f xs
 
--- A top-level name (DFunDef or DExtern), peeling DAttrib.
-topName : Decl -> Option String
-topName (DFunDef _ n _ _ _ _) = Some n
-topName (DExtern (ExternDecl { edName = n, ... })) = Some n
-topName (DAttrib _ d) = topName d
-topName _ = None
+-- The names a declaration puts at the top level: a function, an extern, or an
+-- interface's methods.
+topNames : Decl -> List String
+topNames (DFunDef _ n _ _ _ _) = [n]
+topNames (DExtern (ExternDecl { edName = n, ... })) = [n]
+topNames (DInterface { methods, ... }) =
+  map ((IfaceMethod n _ _ _) => n) methods
+topNames (DAttrib _ d) = topNames d
+topNames _ = []
 
 -- (name, body-EVars) for each top-level DFunDef (externs have no body).
 fnBody : Decl -> Option (String, List String)
@@ -179,7 +184,7 @@ fnBody _ = None
 export
 buildCallGraph : List Decl -> CallGraph
 buildCallGraph decls =
-  let tops = omFromNames (collectOpts (map topName decls)) omEmpty
+  let tops = omFromNames (flatMap topNames decls) omEmpty
   let bodies = collectOpts (map fnBody decls)
   omFromPairs (reverseL (map (restrictBody tops) bodies)) omEmpty
 
@@ -217,58 +222,73 @@ resultSpineRows m = match normalize m
   TEff row => effrowLabels row
   TVar _ | TCon _ _ | TRigid _ | TApp _ _ | TQual _ _ | TAuth _ => []
 
--- Does fn `name` carry an atom whose LABEL is `label`?  (Chain reconstruction
--- stays label-keyed — the param does not participate in the call-graph trace.)
-fnHasEffect : EffectTable -> String -> String -> Bool
-fnHasEffect table name label = match omLookup name table
-  None => False
-  Some effs => anyList (a => atomLabel a == label) effs
+-- Whether [atom] is of the label [culprit] is, the declaring module included.
+export
+ofLabel : FrozenAtom -> Atom -> Bool
+ofLabel culprit atom = qualifiedKey atom == frozenKey culprit
+
+frozenKey : FrozenAtom -> String
+frozenKey atom = match atom.origin
+  OriginModule _ => "\"\{qualifiedLabel atom}\""
+  _ => atom.label
+
+-- What a callee on the way to [culprit], an atom a policy refuses, performs: an
+-- atom of that label which [granted] does not admit.  One whose authority is
+-- settled comes first, since one that still names a parameter may be admitted
+-- at the call.
+export
+refusedLike : List (String, Param) ->
+  (FrozenAtom -> List EffParamTy) ->
+  FrozenAtom ->
+  List (Atom -> Bool)
+refusedLike domains granted culprit =
+  let admitted atom = match freezeAtoms domains [atom]
+    [frozen] => match permitAmong domains frozen (granted frozen)
+      Permitted => True
+      _ => False
+    _ => False
+  let refused atom = ofLabel culprit atom && not (admitted atom)
+  [atom => isEmpty (authVars (atomAuth atom)) && refused atom, refused]
 
 -- ── the via-chain ───────────────────────────────────────────────────────────
--- From `start`, repeatedly hop to the lexicographically-smallest callee that
--- carries `forbiddenLabel`, stopping at a leaf or a revisit.  Called only to
--- explain a refusal.
+-- From `start`, repeatedly hop to a callee that performs an atom the first of
+-- `wanted` to match any callee accepts, the lexicographically-smallest of them,
+-- stopping at a leaf or a revisit.  Called only to explain a refusal.
 export
-viaChain : CallGraph -> EffectTable -> String -> String -> List String
-viaChain callGraph effTable start forbiddenLabel =
-  traceChain callGraph effTable forbiddenLabel start [start]
-
-traceChain : CallGraph ->
+viaChain : CallGraph ->
   EffectTable ->
   String ->
-  String ->
-  List String ->
+  List (Atom -> Bool) ->
   List String
-traceChain callGraph effTable forbiddenLabel fn0 visited0 = go fn0 visited0
+viaChain callGraph effTable start wanted = go start [start]
   where
     go fn visited =
       let callees = match omLookup fn callGraph
         None => []
         Some s => s
-      match firstWithEffect effTable forbiddenLabel (sortUniqS callees)
+      match findMap (firstPerforming effTable (sortUniqS callees)) wanted
         None => [fn]
         Some c =>
           -- Bound: runs only while rendering a refusal's via-chain, and `visited` is one call-graph path that ends at the first revisit.
           -- lint-disable-next-line rule-list-as-set
           if contains c visited then [fn, c] else fn :: go c (c :: visited)
 
-firstWithEffect : EffectTable -> String -> List String -> Option String
-firstWithEffect effTable label xs0 = go xs0
-  where
-    go [] = None
-    go (c :: rest) = if fnHasEffect effTable c label then Some c else go rest
+firstPerforming : EffectTable -> List String -> (Atom -> Bool) -> Option String
+firstPerforming effTable names accepts =
+  find (name => any accepts (optionOr [] (omLookup name effTable))) names
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "TyConOrigin" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "Expr" true) (mem "Arm" true) (mem "Guard" true) (mem "DoStmt" true) (mem "LetBind" true) (mem "FunClause" true) (mem "FieldAssign" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "TyConOrigin" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "Expr" true) (mem "Arm" true) (mem "Guard" true) (mem "DoStmt" true) (mem "LetBind" true) (mem "FunClause" true) (mem "FieldAssign" true) (mem "IfaceMethod" true))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authVars" false) (mem "authvarDefaultName" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "effLabelOrigin" false) (mem "atomLabelOf" false) (mem "atomLabel" false) (mem "atomAuth" false) (mem "atomsUnion" false) (mem "Atom" true) (mem "effrowLabels" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" true) (mem "Mono" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" false))))
-(DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true) (mem "ManifestRequest" true) (mem "InvocationProtocol" true) (mem "CapabilityManifest" true))))
+(DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true) (mem "ManifestRequest" true) (mem "InvocationProtocol" true) (mem "CapabilityManifest" true) (mem "FrozenAtom" true))))
 (DUse false (UseGroup ("types" "manifest_publish") ((mem "freezeAtoms" false))))
-(DUse false (UseGroup ("types" "capability_policy") ((mem "manifestAllowed" false) (mem "permitFrozen" false))))
+(DUse false (UseGroup ("types" "capability_policy") ((mem "manifestAllowed" false) (mem "permitAmong" false) (mem "permitFrozen" false) (mem "qualifiedLabel" false))))
 (DUse true (UseGroup ("types" "capability_policy") ((mem "PolicyVerdict" true) (mem "Permit" true) (mem "allOk" false))))
-(DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "joinWith" false) (mem "reverseL" false) (mem "filterList" false) (mem "contains" false) (mem "anyList" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false))))
+(DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "joinWith" false) (mem "reverseL" false) (mem "filterList" false) (mem "contains" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omLookup" false) (mem "omHasKey" false))))
 (DTypeSig true "policyRefusals" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyCon "PolicyVerdict")))))
 (DFunDef false "policyRefusals" ((PVar "domains") (PVar "atoms") (PVar "policy")) (EApp (EApp (EApp (EVar "manifestAllowed") (EVar "domains")) (ERecordCreate "CapabilityManifest" ((fa "request" (ERecordCreate "ManifestRequest" ((fa "entry" (ERecordCreate "EntryKey" ((fa "moduleId" (ELit (LString ""))) (fa "binding" (ELit (LString "legacy")))))) (fa "protocol" (EVar "HostInvocation"))))) (fa "atoms" (EApp (EApp (EVar "freezeAtoms") (EVar "domains")) (EVar "atoms")))))) (EVar "policy")))
@@ -330,17 +350,18 @@ firstWithEffect effTable label xs0 = go xs0
 (DTypeSig false "concatMapCP" (TyFun (TyFun (TyVar "a") (TyApp (TyCon "List") (TyVar "b"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "b")))))
 (DFunDef false "concatMapCP" (PWild (PList)) (EListLit))
 (DFunDef false "concatMapCP" ((PVar "f") (PCons (PVar "x") (PVar "xs"))) (EBinOp "++" (EApp (EVar "f") (EVar "x")) (EApp (EApp (EVar "concatMapCP") (EVar "f")) (EVar "xs"))))
-(DTypeSig false "topName" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "topName" ((PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild)) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "topName" ((PCon "DExtern" (PRec "ExternDecl" ((rf "edName" (PVar "n"))) true))) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "topName" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "topName") (EVar "d")))
-(DFunDef false "topName" (PWild) (EVar "None"))
+(DTypeSig false "topNames" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "topNames" ((PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild)) (EListLit (EVar "n")))
+(DFunDef false "topNames" ((PCon "DExtern" (PRec "ExternDecl" ((rf "edName" (PVar "n"))) true))) (EListLit (EVar "n")))
+(DFunDef false "topNames" ((PRec "DInterface" ((rf "methods" None)) true)) (EApp (EApp (EVar "map") (ELam ((PCon "IfaceMethod" (PVar "n") PWild PWild PWild)) (EVar "n"))) (EVar "methods")))
+(DFunDef false "topNames" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "topNames") (EVar "d")))
+(DFunDef false "topNames" (PWild) (EListLit))
 (DTypeSig false "fnBody" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "fnBody" ((PCon "DFunDef" PWild (PVar "n") PWild (PVar "body") PWild PWild)) (EApp (EVar "Some") (ETuple (EVar "n") (EApp (EVar "collectEVars") (EVar "body")))))
 (DFunDef false "fnBody" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "fnBody") (EVar "d")))
 (DFunDef false "fnBody" (PWild) (EVar "None"))
 (DTypeSig true "buildCallGraph" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CallGraph")))
-(DFunDef false "buildCallGraph" ((PVar "decls")) (EBlock (DoLet false false (PVar "tops") (EApp (EApp (EVar "omFromNames") (EApp (EVar "collectOpts") (EApp (EApp (EVar "map") (EVar "topName")) (EVar "decls")))) (EVar "omEmpty"))) (DoLet false false (PVar "bodies") (EApp (EVar "collectOpts") (EApp (EApp (EVar "map") (EVar "fnBody")) (EVar "decls")))) (DoExpr (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "map") (EApp (EVar "restrictBody") (EVar "tops"))) (EVar "bodies")))) (EVar "omEmpty")))))
+(DFunDef false "buildCallGraph" ((PVar "decls")) (EBlock (DoLet false false (PVar "tops") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "topNames")) (EVar "decls"))) (EVar "omEmpty"))) (DoLet false false (PVar "bodies") (EApp (EVar "collectOpts") (EApp (EApp (EVar "map") (EVar "fnBody")) (EVar "decls")))) (DoExpr (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EVar "map") (EApp (EVar "restrictBody") (EVar "tops"))) (EVar "bodies")))) (EVar "omEmpty")))))
 (DTypeSig false "restrictBody" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "restrictBody" ((PVar "tops") (PTuple (PVar "n") (PVar "refs"))) (ETuple (EVar "n") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "omHasKey") (EVar "r")) (EVar "tops")))) (EVar "refs"))))
 (DTypeSig false "collectOpts" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyVar "a"))) (TyApp (TyCon "List") (TyVar "a"))))
@@ -356,26 +377,29 @@ firstWithEffect effTable label xs0 = go xs0
 (DFunDef false "callPerformed" ((PCon "Forall" PWild PWild PWild PWild (PVar "force") (PVar "mono"))) (EApp (EApp (EVar "atomsUnion") (EApp (EVar "effrowLabels") (EVar "force"))) (EApp (EVar "resultSpineRows") (EVar "mono"))))
 (DTypeSig false "resultSpineRows" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Atom"))))
 (DFunDef false "resultSpineRows" ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TFun" PWild (PVar "row") (PVar "res")) () (EApp (EApp (EVar "atomsUnion") (EApp (EVar "effrowLabels") (EVar "row"))) (EApp (EVar "resultSpineRows") (EVar "res")))) (arm (PCon "TEff" (PVar "row")) () (EApp (EVar "effrowLabels") (EVar "row"))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TApp" PWild PWild) (PCon "TQual" PWild PWild) (PCon "TAuth" PWild)) () (EListLit))))
-(DTypeSig false "fnHasEffect" (TyFun (TyCon "EffectTable") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
-(DFunDef false "fnHasEffect" ((PVar "table") (PVar "name") (PVar "label")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "table")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "effs")) () (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EBinOp "==" (EApp (EVar "atomLabel") (EVar "a")) (EVar "label")))) (EVar "effs")))))
-(DTypeSig true "viaChain" (TyFun (TyCon "CallGraph") (TyFun (TyCon "EffectTable") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "viaChain" ((PVar "callGraph") (PVar "effTable") (PVar "start") (PVar "forbiddenLabel")) (EApp (EApp (EApp (EApp (EApp (EVar "traceChain") (EVar "callGraph")) (EVar "effTable")) (EVar "forbiddenLabel")) (EVar "start")) (EListLit (EVar "start"))))
-(DTypeSig false "traceChain" (TyFun (TyCon "CallGraph") (TyFun (TyCon "EffectTable") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "traceChain" ((PVar "callGraph") (PVar "effTable") (PVar "forbiddenLabel") (PVar "fn0") (PVar "visited0")) (ELetGroup ((lgb "go" (clause ((PVar "fn") (PVar "visited")) (EBlock (DoLet false false (PVar "callees") (EMatch (EApp (EApp (EVar "omLookup") (EVar "fn")) (EVar "callGraph")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "s")) () (EVar "s")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "firstWithEffect") (EVar "effTable")) (EVar "forbiddenLabel")) (EApp (EVar "sortUniqS") (EVar "callees"))) (arm (PCon "None") () (EListLit (EVar "fn"))) (arm (PCon "Some" (PVar "c")) () (EIf (EApp (EApp (EVar "contains") (EVar "c")) (EVar "visited")) (EListLit (EVar "fn") (EVar "c")) (EBinOp "::" (EVar "fn") (EApp (EApp (EVar "go") (EVar "c")) (EBinOp "::" (EVar "c") (EVar "visited")))))))))))) (EApp (EApp (EVar "go") (EVar "fn0")) (EVar "visited0"))))
-(DTypeSig false "firstWithEffect" (TyFun (TyCon "EffectTable") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "firstWithEffect" ((PVar "effTable") (PVar "label") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "c") (PVar "rest"))) (EIf (EApp (EApp (EApp (EVar "fnHasEffect") (EVar "effTable")) (EVar "c")) (EVar "label")) (EApp (EVar "Some") (EVar "c")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig true "ofLabel" (TyFun (TyCon "FrozenAtom") (TyFun (TyCon "Atom") (TyCon "Bool"))))
+(DFunDef false "ofLabel" ((PVar "culprit") (PVar "atom")) (EBinOp "==" (EApp (EVar "qualifiedKey") (EVar "atom")) (EApp (EVar "frozenKey") (EVar "culprit"))))
+(DTypeSig false "frozenKey" (TyFun (TyCon "FrozenAtom") (TyCon "String")))
+(DFunDef false "frozenKey" ((PVar "atom")) (EMatch (EFieldAccess (EVar "atom") "origin") (arm (PCon "OriginModule" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "\"")) (EApp (EVar "$core.display") (EApp (EVar "qualifiedLabel") (EVar "atom")))) (ELit (LString "\"")))) (arm PWild () (EFieldAccess (EVar "atom") "label"))))
+(DTypeSig true "refusedLike" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyFun (TyCon "FrozenAtom") (TyApp (TyCon "List") (TyCon "EffParamTy"))) (TyFun (TyCon "FrozenAtom") (TyApp (TyCon "List") (TyFun (TyCon "Atom") (TyCon "Bool")))))))
+(DFunDef false "refusedLike" ((PVar "domains") (PVar "granted") (PVar "culprit")) (EBlock (DoLet false true (PVar "admitted") (ELam ((PVar "atom")) (EMatch (EApp (EApp (EVar "freezeAtoms") (EVar "domains")) (EListLit (EVar "atom"))) (arm (PList (PVar "frozen")) () (EMatch (EApp (EApp (EApp (EVar "permitAmong") (EVar "domains")) (EVar "frozen")) (EApp (EVar "granted") (EVar "frozen"))) (arm (PCon "Permitted") () (EVar "True")) (arm PWild () (EVar "False")))) (arm PWild () (EVar "False"))))) (DoLet false true (PVar "refused") (ELam ((PVar "atom")) (EBinOp "&&" (EApp (EApp (EVar "ofLabel") (EVar "culprit")) (EVar "atom")) (EApp (EVar "not") (EApp (EVar "admitted") (EVar "atom")))))) (DoExpr (EListLit (ELam ((PVar "atom")) (EBinOp "&&" (EApp (EVar "isEmpty") (EApp (EVar "authVars") (EApp (EVar "atomAuth") (EVar "atom")))) (EApp (EVar "refused") (EVar "atom")))) (EVar "refused")))))
+(DTypeSig true "viaChain" (TyFun (TyCon "CallGraph") (TyFun (TyCon "EffectTable") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyFun (TyCon "Atom") (TyCon "Bool"))) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "viaChain" ((PVar "callGraph") (PVar "effTable") (PVar "start") (PVar "wanted")) (ELetGroup ((lgb "go" (clause ((PVar "fn") (PVar "visited")) (EBlock (DoLet false false (PVar "callees") (EMatch (EApp (EApp (EVar "omLookup") (EVar "fn")) (EVar "callGraph")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "s")) () (EVar "s")))) (DoExpr (EMatch (EApp (EApp (EVar "findMap") (EApp (EApp (EVar "firstPerforming") (EVar "effTable")) (EApp (EVar "sortUniqS") (EVar "callees")))) (EVar "wanted")) (arm (PCon "None") () (EListLit (EVar "fn"))) (arm (PCon "Some" (PVar "c")) () (EIf (EApp (EApp (EVar "contains") (EVar "c")) (EVar "visited")) (EListLit (EVar "fn") (EVar "c")) (EBinOp "::" (EVar "fn") (EApp (EApp (EVar "go") (EVar "c")) (EBinOp "::" (EVar "c") (EVar "visited")))))))))))) (EApp (EApp (EVar "go") (EVar "start")) (EListLit (EVar "start")))))
+(DTypeSig false "firstPerforming" (TyFun (TyCon "EffectTable") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "Atom") (TyCon "Bool")) (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "firstPerforming" ((PVar "effTable") (PVar "names") (PVar "accepts")) (EApp (EApp (EVar "find") (ELam ((PVar "name")) (EApp (EApp (EVar "any") (EVar "accepts")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "effTable")))))) (EVar "names")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "TyConOrigin" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "Expr" true) (mem "Arm" true) (mem "Guard" true) (mem "DoStmt" true) (mem "LetBind" true) (mem "FunClause" true) (mem "FieldAssign" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true) (mem "TyConOrigin" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "Expr" true) (mem "Arm" true) (mem "Guard" true) (mem "DoStmt" true) (mem "LetBind" true) (mem "FunClause" true) (mem "FieldAssign" true) (mem "IfaceMethod" true))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authVars" false) (mem "authvarDefaultName" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "effLabelOrigin" false) (mem "atomLabelOf" false) (mem "atomLabel" false) (mem "atomAuth" false) (mem "atomsUnion" false) (mem "Atom" true) (mem "effrowLabels" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" true) (mem "Mono" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" false))))
-(DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true) (mem "ManifestRequest" true) (mem "InvocationProtocol" true) (mem "CapabilityManifest" true))))
+(DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true) (mem "ManifestRequest" true) (mem "InvocationProtocol" true) (mem "CapabilityManifest" true) (mem "FrozenAtom" true))))
 (DUse false (UseGroup ("types" "manifest_publish") ((mem "freezeAtoms" false))))
-(DUse false (UseGroup ("types" "capability_policy") ((mem "manifestAllowed" false) (mem "permitFrozen" false))))
+(DUse false (UseGroup ("types" "capability_policy") ((mem "manifestAllowed" false) (mem "permitAmong" false) (mem "permitFrozen" false) (mem "qualifiedLabel" false))))
 (DUse true (UseGroup ("types" "capability_policy") ((mem "PolicyVerdict" true) (mem "Permit" true) (mem "allOk" false))))
-(DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "joinWith" false) (mem "reverseL" false) (mem "filterList" false) (mem "contains" false) (mem "anyList" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false))))
+(DUse false (UseGroup ("support" "util") ((mem "sortUniqS" false) (mem "joinWith" false) (mem "reverseL" false) (mem "filterList" false) (mem "contains" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omLookup" false) (mem "omHasKey" false))))
 (DTypeSig true "policyRefusals" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyCon "PolicyVerdict")))))
 (DFunDef false "policyRefusals" ((PVar "domains") (PVar "atoms") (PVar "policy")) (EApp (EApp (EApp (EVar "manifestAllowed") (EVar "domains")) (ERecordCreate "CapabilityManifest" ((fa "request" (ERecordCreate "ManifestRequest" ((fa "entry" (ERecordCreate "EntryKey" ((fa "moduleId" (ELit (LString ""))) (fa "binding" (ELit (LString "legacy")))))) (fa "protocol" (EVar "HostInvocation"))))) (fa "atoms" (EApp (EApp (EVar "freezeAtoms") (EVar "domains")) (EVar "atoms")))))) (EVar "policy")))
@@ -437,17 +461,18 @@ firstWithEffect effTable label xs0 = go xs0
 (DTypeSig false "concatMapCP" (TyFun (TyFun (TyVar "a") (TyApp (TyCon "List") (TyVar "b"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "b")))))
 (DFunDef false "concatMapCP" (PWild (PList)) (EListLit))
 (DFunDef false "concatMapCP" ((PVar "f") (PCons (PVar "x") (PVar "xs"))) (EBinOp "++" (EApp (EVar "f") (EVar "x")) (EApp (EApp (EVar "concatMapCP") (EVar "f")) (EVar "xs"))))
-(DTypeSig false "topName" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "topName" ((PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild)) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "topName" ((PCon "DExtern" (PRec "ExternDecl" ((rf "edName" (PVar "n"))) true))) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "topName" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "topName") (EVar "d")))
-(DFunDef false "topName" (PWild) (EVar "None"))
+(DTypeSig false "topNames" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "topNames" ((PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild)) (EListLit (EVar "n")))
+(DFunDef false "topNames" ((PCon "DExtern" (PRec "ExternDecl" ((rf "edName" (PVar "n"))) true))) (EListLit (EVar "n")))
+(DFunDef false "topNames" ((PRec "DInterface" ((rf "methods" None)) true)) (EApp (EApp (EMethodRef "map") (ELam ((PCon "IfaceMethod" (PVar "n") PWild PWild PWild)) (EVar "n"))) (EVar "methods")))
+(DFunDef false "topNames" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "topNames") (EVar "d")))
+(DFunDef false "topNames" (PWild) (EListLit))
 (DTypeSig false "fnBody" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "fnBody" ((PCon "DFunDef" PWild (PVar "n") PWild (PVar "body") PWild PWild)) (EApp (EVar "Some") (ETuple (EVar "n") (EApp (EVar "collectEVars") (EVar "body")))))
 (DFunDef false "fnBody" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "fnBody") (EVar "d")))
 (DFunDef false "fnBody" (PWild) (EVar "None"))
 (DTypeSig true "buildCallGraph" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CallGraph")))
-(DFunDef false "buildCallGraph" ((PVar "decls")) (EBlock (DoLet false false (PVar "tops") (EApp (EApp (EVar "omFromNames") (EApp (EVar "collectOpts") (EApp (EApp (EMethodRef "map") (EVar "topName")) (EVar "decls")))) (EVar "omEmpty"))) (DoLet false false (PVar "bodies") (EApp (EVar "collectOpts") (EApp (EApp (EMethodRef "map") (EVar "fnBody")) (EVar "decls")))) (DoExpr (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EMethodRef "map") (EApp (EVar "restrictBody") (EVar "tops"))) (EVar "bodies")))) (EVar "omEmpty")))))
+(DFunDef false "buildCallGraph" ((PVar "decls")) (EBlock (DoLet false false (PVar "tops") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "topNames")) (EVar "decls"))) (EVar "omEmpty"))) (DoLet false false (PVar "bodies") (EApp (EVar "collectOpts") (EApp (EApp (EMethodRef "map") (EVar "fnBody")) (EVar "decls")))) (DoExpr (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EApp (EMethodRef "map") (EApp (EVar "restrictBody") (EVar "tops"))) (EVar "bodies")))) (EVar "omEmpty")))))
 (DTypeSig false "restrictBody" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "restrictBody" ((PVar "tops") (PTuple (PVar "n") (PVar "refs"))) (ETuple (EVar "n") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "omHasKey") (EVar "r")) (EVar "tops")))) (EVar "refs"))))
 (DTypeSig false "collectOpts" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyVar "a"))) (TyApp (TyCon "List") (TyVar "a"))))
@@ -463,11 +488,13 @@ firstWithEffect effTable label xs0 = go xs0
 (DFunDef false "callPerformed" ((PCon "Forall" PWild PWild PWild PWild (PVar "force") (PVar "mono"))) (EApp (EApp (EVar "atomsUnion") (EApp (EVar "effrowLabels") (EVar "force"))) (EApp (EVar "resultSpineRows") (EVar "mono"))))
 (DTypeSig false "resultSpineRows" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Atom"))))
 (DFunDef false "resultSpineRows" ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TFun" PWild (PVar "row") (PVar "res")) () (EApp (EApp (EVar "atomsUnion") (EApp (EVar "effrowLabels") (EVar "row"))) (EApp (EVar "resultSpineRows") (EVar "res")))) (arm (PCon "TEff" (PVar "row")) () (EApp (EVar "effrowLabels") (EVar "row"))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TApp" PWild PWild) (PCon "TQual" PWild PWild) (PCon "TAuth" PWild)) () (EListLit))))
-(DTypeSig false "fnHasEffect" (TyFun (TyCon "EffectTable") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
-(DFunDef false "fnHasEffect" ((PVar "table") (PVar "name") (PVar "label")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "table")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "effs")) () (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EBinOp "==" (EApp (EVar "atomLabel") (EVar "a")) (EVar "label")))) (EVar "effs")))))
-(DTypeSig true "viaChain" (TyFun (TyCon "CallGraph") (TyFun (TyCon "EffectTable") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "viaChain" ((PVar "callGraph") (PVar "effTable") (PVar "start") (PVar "forbiddenLabel")) (EApp (EApp (EApp (EApp (EApp (EVar "traceChain") (EVar "callGraph")) (EVar "effTable")) (EVar "forbiddenLabel")) (EVar "start")) (EListLit (EVar "start"))))
-(DTypeSig false "traceChain" (TyFun (TyCon "CallGraph") (TyFun (TyCon "EffectTable") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "traceChain" ((PVar "callGraph") (PVar "effTable") (PVar "forbiddenLabel") (PVar "fn0") (PVar "visited0")) (ELetGroup ((lgb "go" (clause ((PVar "fn") (PVar "visited")) (EBlock (DoLet false false (PVar "callees") (EMatch (EApp (EApp (EVar "omLookup") (EVar "fn")) (EVar "callGraph")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "s")) () (EVar "s")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "firstWithEffect") (EVar "effTable")) (EVar "forbiddenLabel")) (EApp (EVar "sortUniqS") (EVar "callees"))) (arm (PCon "None") () (EListLit (EVar "fn"))) (arm (PCon "Some" (PVar "c")) () (EIf (EApp (EApp (EVar "contains") (EVar "c")) (EVar "visited")) (EListLit (EVar "fn") (EVar "c")) (EBinOp "::" (EVar "fn") (EApp (EApp (EVar "go") (EVar "c")) (EBinOp "::" (EVar "c") (EVar "visited")))))))))))) (EApp (EApp (EVar "go") (EVar "fn0")) (EVar "visited0"))))
-(DTypeSig false "firstWithEffect" (TyFun (TyCon "EffectTable") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "firstWithEffect" ((PVar "effTable") (PVar "label") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "c") (PVar "rest"))) (EIf (EApp (EApp (EApp (EVar "fnHasEffect") (EVar "effTable")) (EVar "c")) (EVar "label")) (EApp (EVar "Some") (EVar "c")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig true "ofLabel" (TyFun (TyCon "FrozenAtom") (TyFun (TyCon "Atom") (TyCon "Bool"))))
+(DFunDef false "ofLabel" ((PVar "culprit") (PVar "atom")) (EBinOp "==" (EApp (EVar "qualifiedKey") (EVar "atom")) (EApp (EVar "frozenKey") (EVar "culprit"))))
+(DTypeSig false "frozenKey" (TyFun (TyCon "FrozenAtom") (TyCon "String")))
+(DFunDef false "frozenKey" ((PVar "atom")) (EMatch (EFieldAccess (EVar "atom") "origin") (arm (PCon "OriginModule" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "\"")) (EApp (EVar "$core.display") (EApp (EVar "qualifiedLabel") (EVar "atom")))) (ELit (LString "\"")))) (arm PWild () (EFieldAccess (EVar "atom") "label"))))
+(DTypeSig true "refusedLike" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyFun (TyCon "FrozenAtom") (TyApp (TyCon "List") (TyCon "EffParamTy"))) (TyFun (TyCon "FrozenAtom") (TyApp (TyCon "List") (TyFun (TyCon "Atom") (TyCon "Bool")))))))
+(DFunDef false "refusedLike" ((PVar "domains") (PVar "granted") (PVar "culprit")) (EBlock (DoLet false true (PVar "admitted") (ELam ((PVar "atom")) (EMatch (EApp (EApp (EVar "freezeAtoms") (EVar "domains")) (EListLit (EVar "atom"))) (arm (PList (PVar "frozen")) () (EMatch (EApp (EApp (EApp (EVar "permitAmong") (EVar "domains")) (EVar "frozen")) (EApp (EVar "granted") (EVar "frozen"))) (arm (PCon "Permitted") () (EVar "True")) (arm PWild () (EVar "False")))) (arm PWild () (EVar "False"))))) (DoLet false true (PVar "refused") (ELam ((PVar "atom")) (EBinOp "&&" (EApp (EApp (EVar "ofLabel") (EVar "culprit")) (EVar "atom")) (EApp (EVar "not") (EApp (EVar "admitted") (EVar "atom")))))) (DoExpr (EListLit (ELam ((PVar "atom")) (EBinOp "&&" (EApp (EMethodRef "isEmpty") (EApp (EVar "authVars") (EApp (EVar "atomAuth") (EVar "atom")))) (EApp (EVar "refused") (EVar "atom")))) (EVar "refused")))))
+(DTypeSig true "viaChain" (TyFun (TyCon "CallGraph") (TyFun (TyCon "EffectTable") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyFun (TyCon "Atom") (TyCon "Bool"))) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "viaChain" ((PVar "callGraph") (PVar "effTable") (PVar "start") (PVar "wanted")) (ELetGroup ((lgb "go" (clause ((PVar "fn") (PVar "visited")) (EBlock (DoLet false false (PVar "callees") (EMatch (EApp (EApp (EVar "omLookup") (EVar "fn")) (EVar "callGraph")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "s")) () (EVar "s")))) (DoExpr (EMatch (EApp (EApp (EVar "findMap") (EApp (EApp (EVar "firstPerforming") (EVar "effTable")) (EApp (EVar "sortUniqS") (EVar "callees")))) (EVar "wanted")) (arm (PCon "None") () (EListLit (EVar "fn"))) (arm (PCon "Some" (PVar "c")) () (EIf (EApp (EApp (EVar "contains") (EVar "c")) (EVar "visited")) (EListLit (EVar "fn") (EVar "c")) (EBinOp "::" (EVar "fn") (EApp (EApp (EVar "go") (EVar "c")) (EBinOp "::" (EVar "c") (EVar "visited")))))))))))) (EApp (EApp (EVar "go") (EVar "start")) (EListLit (EVar "start")))))
+(DTypeSig false "firstPerforming" (TyFun (TyCon "EffectTable") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyFun (TyCon "Atom") (TyCon "Bool")) (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "firstPerforming" ((PVar "effTable") (PVar "names") (PVar "accepts")) (EApp (EApp (EDictApp "find") (ELam ((PVar "name")) (EApp (EApp (EDictApp "any") (EVar "accepts")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "effTable")))))) (EVar "names")))

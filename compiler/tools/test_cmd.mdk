@@ -13,7 +13,7 @@ import frontend.ast.{programIsCore}
 import tools.target_parse.{
   TestTarget(..), parseTargetResult, targetDesugared, targetExamples
 }
-import driver.loader.{packageFaultsOf, targetSearchRoots, readSource}
+import driver.loader.{packageFaultsOf, targetSearchRoots, readVerbTarget}
 import driver.build_cmd.{readPreludeSources, defaultMedakaRoot}
 import driver.interface_files.{PreludeInputs}
 import driver.profile_select.{carryManifestProfile}
@@ -141,7 +141,7 @@ runTestUnderProfile options report runtimeP path roots =
     Err e =>
       ePutStrLn e
       False
-    Ok inputs => match readSource path
+    Ok inputs => match readVerbTarget "test" path
       Err e =>
         ePutStrLn e
         False

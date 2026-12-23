@@ -4,7 +4,6 @@
 (AmbiguousInterface "Speak" "ta" "tb")
 (AmbiguousInterface "Speak" "ta" "tb")
 (AmbiguousInterface "Speak" "ta" "tb")
-(AmbiguousInterface "Speak" "ta" "tb")
 (AmbiguousType "Widget" "ta" "tb")
 (TypeOnlyCtor "Crate" "Crate" "ta")
 (TypeOnlyCtor "Crate" "Crate" "ta")

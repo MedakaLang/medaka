@@ -1,0 +1,41 @@
+-- DICT-SEMANTICS §6.3 D3 clause 2 at a mutually recursive group.  `isEven`'s `pad` is
+-- in no type `isOdd` has, so no caller of `isOdd` could supply `Num` at it: the
+-- argument is no channel and the literal `7` defaults.  `wideR`/`nar` is the same with
+-- the numeral in a value the callee never reads, and `local` the same at a `where`
+-- component.  `down`/`up` carry their numeral in both types, so it stays the caller's.
+-- Hand-derived: 5 is odd: True; 3 is not even: False; 1; True; the lists below.
+isEven _ 0 = True
+isEven pad n = isOdd (n - 1)
+
+isOdd 0 = False
+isOdd n = isEven 7 (n - 1)
+
+wideR n = nar 0
+
+nar n =
+  let k = (x => wideR x)
+  1
+
+local : Unit -> Bool
+local _ = odd 5
+  where
+    even _ 0 = True
+    even pad n = odd (n - 1)
+    odd 0 = False
+    odd n = even 7 (n - 1)
+
+-- `down 1 2` = 1+1 :: up 1 1 = 2 :: 1+2 :: down 1 0 = [2, 3, 1];
+-- `up 1.5 1` = 3.5 :: down 1.5 0 = [3.5, 1.5].
+down x 0 = [x]
+down x n = x + 1 :: up x (n - 1)
+
+up x 0 = [x]
+up x n = x + 2 :: down x (n - 1)
+
+main =
+  println (isOdd 5)
+  println (isEven 2 3)
+  println (wideR 1)
+  println (local ())
+  println (down 1 2)
+  println (up 1.5 1)

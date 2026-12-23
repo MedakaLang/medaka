@@ -1424,7 +1424,7 @@ locText None = "-"
 -- without their interface context.
 pinnedLocals : List String
 pinnedLocals = [
-  "g 2:6-2:7 : a -> String",
+  "g 2:6-2:7 : Speak a => a -> String",
   "y 2:8-2:9 : a",
   "x 1:4-1:5 : a",
 ]

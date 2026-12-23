@@ -574,6 +574,34 @@ test "check-policy's chain follows what calling a callee performs" =
     "rejected. transform requires <FileRead \"q/*\">"
     ["reached via: transform → reader"]
 
+test "check-policy's chain follows a callee that performs what is refused" = expectAll
+  [
+    expectVerbExitStartsWithAndContains
+      "check-policy"
+      [
+        fixture "chain_label_of_module.mdk",
+        "--allow",
+        "chain_label_of_module.FileRead=cfg/x,Stdout",
+        "--fn",
+        "main",
+      ]
+      1
+      "rejected. main requires "
+      ["reached via: main\n"],
+    expectVerbExitStartsWithAndContains
+      "check-policy"
+      [
+        fixture "chain_unbounded_callee.mdk",
+        "--allow",
+        "FileRead=notes/*,Stdout",
+        "--fn",
+        "main",
+      ]
+      1
+      "rejected. main requires "
+      ["reached via: main → go\n"],
+  ]
+
 test "an authority the caller chooses is granted whole and says why" =
   expectGrant
     "readUnder"

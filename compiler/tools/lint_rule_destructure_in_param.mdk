@@ -1,7 +1,7 @@
 -- lint rule rule-destructure-in-param: a single-arm irrefutable `match` on a bare parameter. Destructure in the parameter position.
 
 import frontend.ast.{
-  Loc(..), Pat(..), RecPatField(..), Arm(..), Expr(..), Decl(..)
+  Loc(..), Pat(..), RecPatField(..), Arm(..), Expr(..), Decl(..), bareDecl
 }
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
@@ -28,6 +28,7 @@ import tools.lint_shared.{
   ctorIsSingle,
   matchBodyOnBareParam,
   ruleNameDestructureInParam,
+  underAttributes,
   wholeWordIn,
 }
 
@@ -77,7 +78,7 @@ ruleDestructureInParam _ _ facts _ _ =
   flatMap (destructureDeclL orc) (factDeclLocs facts)
 
 destructureDeclL : Oracle -> (Decl, Option Loc) -> List Finding
-destructureDeclL orc (d, loc) = match d
+destructureDeclL orc (d, loc) = match bareDecl d
   DFunDef _ name pats body _ _ => destructureFinding orc loc name pats body
   _ => []
 
@@ -160,10 +161,13 @@ recPatFieldIrrefutable orc (RecPatField _ _ _ (Some p)) = patIrrefutable orc p
 -- already proved the pattern irrefutable and the param unreferenced, so
 -- `armToClause`'s PWild re-bind special-case never triggers here.
 destructureInParamFix : Oracle -> Decl -> Option (List Decl)
-destructureInParamFix orc (DFunDef vis name pats body _ _) = do
+destructureInParamFix orc = underAttributes (destructureClauseFix orc)
+
+destructureClauseFix : Oracle -> Decl -> Option (List Decl)
+destructureClauseFix orc (DFunDef vis name pats body _ _) = do
   (p, k, arms) <- matchBodyOnBareParam pats body
   destructureInParamFixArms orc vis name pats p k arms
-destructureInParamFix _ _ = None
+destructureClauseFix _ _ = None
 
 destructureInParamFixArms : Oracle ->
   Bool ->
