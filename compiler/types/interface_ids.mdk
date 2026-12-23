@@ -88,20 +88,24 @@ idNode _ _ _ _ = None
 
 -- [items] in order: a rename depends on what came before it.
 canonEach : Ref Renamed -> Ref Renamed -> List SExp -> List SExp
-canonEach _ _ [] = []
-canonEach ty eff (item :: rest) =
-  let first = canon ty eff item
-  first :: canonEach ty eff rest
+canonEach ty eff items = go items
+  where
+    go [] = []
+    go (item :: rest) =
+      let first = canon ty eff item
+      first :: go rest
 
 renameAll : Ref Renamed -> String -> List SExp -> SExp
 renameAll seen prefix ids = SList (renameEach seen prefix ids)
 
 renameEach : Ref Renamed -> String -> List SExp -> List SExp
-renameEach _ _ [] = []
-renameEach seen prefix ((SAtom id) :: rest) =
-  let first = named seen prefix id
-  first :: renameEach seen prefix rest
-renameEach seen prefix (other :: rest) = other :: renameEach seen prefix rest
+renameEach seen prefix items = go items
+  where
+    go [] = []
+    go ((SAtom id) :: rest) =
+      let first = named seen prefix id
+      first :: go rest
+    go (other :: rest) = other :: go rest
 
 -- The name of the raw id [id] in [seen]'s namespace, a new one at its first
 -- appearance.  A negative number is not an id but a mark, and stays.
