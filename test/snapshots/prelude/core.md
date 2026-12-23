@@ -268,7 +268,7 @@ export impl Ord Float where
   gte a b = a >= b
 
 export impl Ord String where
-  compare a b = if a < b then Lt else if a > b then Gt else Eq
+  compare a b = stringCompare a b
 
 export impl Ord Char where
   compare a b = if a < b then Lt else if a > b then Gt else Eq
