@@ -302,8 +302,17 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
 
 These are open, and each is the thing to search the tracker for.
 
-- **File confinement checks a path, then uses it.** A link swapped in between
-  the check and the open can escape the bound.
+- **A directory entry is checked by its path, then changed by its path.** The
+  calls that read or write a file's contents, or list a directory, judge the
+  file they opened: on Linux the system says where an open file is, and a name
+  that came to lead elsewhere after it was checked is refused with nothing
+  read and nothing written. The calls that act on an entry do not hold it:
+  removing, renaming, making a directory or a link, changing a mode or a time,
+  and asking whether a path exists or what kind it is. A link swapped in
+  between the check and the call can take one of those outside the bound. A
+  write whose name is swapped can still leave a new, empty file there. On
+  macOS the opened file is compared with the one the name leads to when it is
+  read again, which a name swapped twice can pass.
   [#3585](https://github.com/MedakaLang/medaka/issues/3585)
 - **A program is checked, then started.** Something else that replaces the file
   between the check and the start changes what runs. It is the same gap as for
