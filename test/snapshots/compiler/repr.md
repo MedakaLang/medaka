@@ -1,5 +1,5 @@
 # META
-source_lines=880
+source_lines=884
 stages=DESUGAR,MARK
 # SOURCE
 -- The type REPRESENTATION of the typechecker and its renderers: the monotype
@@ -480,10 +480,14 @@ sharesSpelling a b =
 -- single-file entry: `"__user__"` is a synthetic id, not a name the user wrote.
 export
 qualifiedIfaceLabel : IfaceRef -> String
-qualifiedIfaceLabel ir = match ir.irOrigin
-  OriginModule "__user__" => ir.irName
-  OriginModule m => "\{m}.\{ir.irName}"
-  _ => ir.irName
+qualifiedIfaceLabel ir = qualifiedLabel ir.irOrigin ir.irName
+
+-- [name], declared at [origin], qualified as `qualifiedIfaceLabel` says.
+export
+qualifiedLabel : TyConOrigin -> String -> String
+qualifiedLabel (OriginModule "__user__") name = name
+qualifiedLabel (OriginModule m) name = "\{m}.\{name}"
+qualifiedLabel _ name = name
 
 export
 ppMono : Mono -> String
@@ -927,7 +931,11 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DTypeSig false "sharesSpelling" (TyFun (TyCon "IfaceRef") (TyFun (TyCon "IfaceRef") (TyCon "Bool"))))
 (DFunDef false "sharesSpelling" ((PVar "a") (PVar "b")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "a") "irName") (EFieldAccess (EVar "b") "irName")) (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "sameTyConHead") (EFieldAccess (EVar "a") "irName")) (EFieldAccess (EVar "a") "irOrigin")) (EFieldAccess (EVar "b") "irName")) (EFieldAccess (EVar "b") "irOrigin")))))
 (DTypeSig true "qualifiedIfaceLabel" (TyFun (TyCon "IfaceRef") (TyCon "String")))
-(DFunDef false "qualifiedIfaceLabel" ((PVar "ir")) (EMatch (EFieldAccess (EVar "ir") "irOrigin") (arm (PCon "OriginModule" (PLit (LString "__user__"))) () (EFieldAccess (EVar "ir") "irName")) (arm (PCon "OriginModule" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EFieldAccess (EVar "ir") "irName"))) (ELit (LString "")))) (arm PWild () (EFieldAccess (EVar "ir") "irName"))))
+(DFunDef false "qualifiedIfaceLabel" ((PVar "ir")) (EApp (EApp (EVar "qualifiedLabel") (EFieldAccess (EVar "ir") "irOrigin")) (EFieldAccess (EVar "ir") "irName")))
+(DTypeSig true "qualifiedLabel" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "qualifiedLabel" ((PCon "OriginModule" (PLit (LString "__user__"))) (PVar "name")) (EVar "name"))
+(DFunDef false "qualifiedLabel" ((PCon "OriginModule" (PVar "m")) (PVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))))
+(DFunDef false "qualifiedLabel" (PWild (PVar "name")) (EVar "name"))
 (DTypeSig true "ppMono" (TyFun (TyCon "Mono") (TyCon "String")))
 (DFunDef false "ppMono" ((PVar "t")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 0))) (EVar "t")))))
 (DTypeSig true "letters" (TyCon "String"))
@@ -1074,7 +1082,11 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DTypeSig false "sharesSpelling" (TyFun (TyCon "IfaceRef") (TyFun (TyCon "IfaceRef") (TyCon "Bool"))))
 (DFunDef false "sharesSpelling" ((PVar "a") (PVar "b")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "a") "irName") (EFieldAccess (EVar "b") "irName")) (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "sameTyConHead") (EFieldAccess (EVar "a") "irName")) (EFieldAccess (EVar "a") "irOrigin")) (EFieldAccess (EVar "b") "irName")) (EFieldAccess (EVar "b") "irOrigin")))))
 (DTypeSig true "qualifiedIfaceLabel" (TyFun (TyCon "IfaceRef") (TyCon "String")))
-(DFunDef false "qualifiedIfaceLabel" ((PVar "ir")) (EMatch (EFieldAccess (EVar "ir") "irOrigin") (arm (PCon "OriginModule" (PLit (LString "__user__"))) () (EFieldAccess (EVar "ir") "irName")) (arm (PCon "OriginModule" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EFieldAccess (EVar "ir") "irName"))) (ELit (LString "")))) (arm PWild () (EFieldAccess (EVar "ir") "irName"))))
+(DFunDef false "qualifiedIfaceLabel" ((PVar "ir")) (EApp (EApp (EVar "qualifiedLabel") (EFieldAccess (EVar "ir") "irOrigin")) (EFieldAccess (EVar "ir") "irName")))
+(DTypeSig true "qualifiedLabel" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "qualifiedLabel" ((PCon "OriginModule" (PLit (LString "__user__"))) (PVar "name")) (EVar "name"))
+(DFunDef false "qualifiedLabel" ((PCon "OriginModule" (PVar "m")) (PVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))))
+(DFunDef false "qualifiedLabel" (PWild (PVar "name")) (EVar "name"))
 (DTypeSig true "ppMono" (TyFun (TyCon "Mono") (TyCon "String")))
 (DFunDef false "ppMono" ((PVar "t")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ppGo") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 0))) (EVar "t")))))
 (DTypeSig true "letters" (TyCon "String"))

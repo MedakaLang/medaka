@@ -1,5 +1,5 @@
 # META
-source_lines=1818
+source_lines=1848
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -85,7 +85,7 @@ import support.util.{
   reverseL,
   lookupAssoc,
 }
-import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omHasKey}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import frontend.ast_walk.{
   DeclBody(..),
   childExprs,
@@ -1317,7 +1317,10 @@ repOf x = EApp (preludeRef "toRep") (EVar x)
 -- The parser splits an interface method with both a signature line (`f : T`,
 -- default None) and a default-clause line (`f p = body`, type TyVar "_", Some)
 -- into two entries; merge them by name into one (first-seen position, the real
--- type, the present default).
+-- type, the present default).  Default clauses that another member's default
+-- interrupts stay apart, as `coalesceClauses` leaves a local group's, and so does
+-- a second signature of one member, so the
+-- interface then holds two entries of one name, which resolve refuses.
 mergeIfaceDefaults : List Decl -> List Decl
 mergeIfaceDefaults prog = map mergeIfaceDecl prog
 
@@ -1333,8 +1336,26 @@ mergeIfaceDecl (d@(DAttrib _ _ | DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ 
 -- looking each name back up in the map — never by iterating the map itself.
 mergeIfaceMethods : List IfaceMethod -> List IfaceMethod
 mergeIfaceMethods methods =
-  let (byName, orderRev) = foldlMethods (omEmpty, []) methods
-  map (methodAt byName) (reverseL orderRev)
+  let merged =
+    fold
+      insertMethod
+      MergedMethods {
+        byName = omEmpty,
+        order = [],
+        lastDefault = "",
+        apart = [],
+      }
+      methods
+  map (methodAt merged.byName) (reverseL merged.order) ++ reverseL merged.apart
+
+-- `lastDefault` is the member whose default clause was read last, and `apart`
+-- the clauses that reopen a default after another member's, newest first.
+data MergedMethods = MergedMethods {
+  byName : OrdMap IfaceMethod,
+  order : List String,
+  lastDefault : String,
+  apart : List IfaceMethod,
+}
 
 methodAt : OrdMap IfaceMethod -> String -> IfaceMethod
 methodAt byName n =
@@ -1342,24 +1363,33 @@ methodAt byName n =
     "mergeIfaceMethods: unreachable — name inserted but missing"
     (omLookup n byName)
 
-foldlMethods : (OrdMap IfaceMethod, List String) ->
-  List IfaceMethod ->
-  (OrdMap IfaceMethod, List String)
-foldlMethods acc [] = acc
-foldlMethods acc (m :: rest) = foldlMethods (insertMethod acc m) rest
+insertMethod : MergedMethods -> IfaceMethod -> MergedMethods
+insertMethod acc m =
+  let name = methodName m
+  let last = if hasDefault m then name else acc.lastDefault
+  match omLookup name acc.byName
+    None => { acc |
+      byName = omInsert name m acc.byName,
+      order = name :: acc.order,
+      lastDefault = last,
+    }
+    Some prev if hasSignature prev && hasSignature m =>
+      { acc | apart = m :: acc.apart, lastDefault = last }
+    Some prev if hasDefault prev
+      && hasDefault m
+      && acc.lastDefault /= name =>
+      { acc | apart = m :: acc.apart, lastDefault = last }
+    Some prev => { acc |
+      byName = omInsert name (mergeTwo prev m) acc.byName,
+      lastDefault = last,
+    }
 
-insertMethod : (OrdMap IfaceMethod, List String) ->
-  IfaceMethod ->
-  (OrdMap IfaceMethod, List String)
-insertMethod (byName, order) m
-  | omHasKey (methodName m) byName = (
-    omInsert
-      (methodName m)
-      (mergeTwo (methodAt byName (methodName m)) m)
-      byName,
-    order,
-  )
-  | otherwise = (omInsert (methodName m) m byName, methodName m :: order)
+hasDefault : IfaceMethod -> Bool
+hasDefault (IfaceMethod _ _ def _) = isSome def
+
+hasSignature : IfaceMethod -> Bool
+hasSignature (IfaceMethod _ (TyVar "_") _ _) = False
+hasSignature _ = True
 
 mergeTwo : IfaceMethod -> IfaceMethod -> IfaceMethod
 mergeTwo (IfaceMethod n prevTy prevDef prevLoc) (IfaceMethod _ mTy mDef mLoc) =
@@ -1826,7 +1856,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "bindUsedQualifiers" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "unwrittenOp" false) (mem "ImplSource" true) (mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "orElseLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "isPathThrough" false) (mem "noBinderId" false) (mem "unminted" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "guardMiss" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "Route" true))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "sentinelExternName" false) (mem "setRefName" false) (mem "reverseL" false) (mem "lookupAssoc" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false) (mem "mapChildExprs" false) (mem "mapDeclBodies" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "startsWith" false) (mem "stripPrefix" false))))
 (DTypeSig true "mapExpr" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
@@ -2258,14 +2288,17 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "mergeIfaceDecl" ((PAs "d" (PRec "DInterface" ((rf "methods" None)) true))) (EVariantUpdate "DInterface" (EVar "d") ((fa "methods" (EApp (EVar "mergeIfaceMethods") (EVar "methods"))))))
 (DFunDef false "mergeIfaceDecl" ((PAs "d" (POr (PCon "DAttrib" PWild PWild) (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PCon "DFunDef" PWild PWild PWild PWild PWild PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild) (PRec "DImpl" () false) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false) (PCon "DLetGroup" PWild PWild)))) (EVar "d"))
 (DTypeSig false "mergeIfaceMethods" (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyCon "IfaceMethod"))))
-(DFunDef false "mergeIfaceMethods" ((PVar "methods")) (EBlock (DoLet false false (PTuple (PVar "byName") (PVar "orderRev")) (EApp (EApp (EVar "foldlMethods") (ETuple (EVar "omEmpty") (EListLit))) (EVar "methods"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EVar "methodAt") (EVar "byName"))) (EApp (EVar "reverseL") (EVar "orderRev"))))))
+(DFunDef false "mergeIfaceMethods" ((PVar "methods")) (EBlock (DoLet false false (PVar "merged") (EApp (EApp (EApp (EVar "fold") (EVar "insertMethod")) (ERecordCreate "MergedMethods" ((fa "byName" (EVar "omEmpty")) (fa "order" (EListLit)) (fa "lastDefault" (ELit (LString ""))) (fa "apart" (EListLit))))) (EVar "methods"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "methodAt") (EFieldAccess (EVar "merged") "byName"))) (EApp (EVar "reverseL") (EFieldAccess (EVar "merged") "order"))) (EApp (EVar "reverseL") (EFieldAccess (EVar "merged") "apart"))))))
+(DData Private "MergedMethods" () ((variant "MergedMethods" (ConNamed (field "byName" (TyApp (TyCon "OrdMap") (TyCon "IfaceMethod"))) (field "order" (TyApp (TyCon "List") (TyCon "String"))) (field "lastDefault" (TyCon "String")) (field "apart" (TyApp (TyCon "List") (TyCon "IfaceMethod")))))) ())
 (DTypeSig false "methodAt" (TyFun (TyApp (TyCon "OrdMap") (TyCon "IfaceMethod")) (TyFun (TyCon "String") (TyCon "IfaceMethod"))))
 (DFunDef false "methodAt" ((PVar "byName") (PVar "n")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "mergeIfaceMethods: unreachable — name inserted but missing"))) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "byName"))))
-(DTypeSig false "foldlMethods" (TyFun (TyTuple (TyApp (TyCon "OrdMap") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyTuple (TyApp (TyCon "OrdMap") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "foldlMethods" ((PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "foldlMethods" ((PVar "acc") (PCons (PVar "m") (PVar "rest"))) (EApp (EApp (EVar "foldlMethods") (EApp (EApp (EVar "insertMethod") (EVar "acc")) (EVar "m"))) (EVar "rest")))
-(DTypeSig false "insertMethod" (TyFun (TyTuple (TyApp (TyCon "OrdMap") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "IfaceMethod") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "insertMethod" ((PTuple (PVar "byName") (PVar "order")) (PVar "m")) (EIf (EApp (EApp (EVar "omHasKey") (EApp (EVar "methodName") (EVar "m"))) (EVar "byName")) (ETuple (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "methodName") (EVar "m"))) (EApp (EApp (EVar "mergeTwo") (EApp (EApp (EVar "methodAt") (EVar "byName")) (EApp (EVar "methodName") (EVar "m")))) (EVar "m"))) (EVar "byName")) (EVar "order")) (EIf (EVar "otherwise") (ETuple (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "methodName") (EVar "m"))) (EVar "m")) (EVar "byName")) (EBinOp "::" (EApp (EVar "methodName") (EVar "m")) (EVar "order"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "insertMethod" (TyFun (TyCon "MergedMethods") (TyFun (TyCon "IfaceMethod") (TyCon "MergedMethods"))))
+(DFunDef false "insertMethod" ((PVar "acc") (PVar "m")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "methodName") (EVar "m"))) (DoLet false false (PVar "last") (EIf (EApp (EVar "hasDefault") (EVar "m")) (EVar "name") (EFieldAccess (EVar "acc") "lastDefault"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "acc") "byName")) (arm (PCon "None") () (ERecordUpdate (EVar "acc") ((fa "byName" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "m")) (EFieldAccess (EVar "acc") "byName"))) (fa "order" (EBinOp "::" (EVar "name") (EFieldAccess (EVar "acc") "order"))) (fa "lastDefault" (EVar "last"))))) (arm (PCon "Some" (PVar "prev")) ((GBool (EBinOp "&&" (EApp (EVar "hasSignature") (EVar "prev")) (EApp (EVar "hasSignature") (EVar "m"))))) (ERecordUpdate (EVar "acc") ((fa "apart" (EBinOp "::" (EVar "m") (EFieldAccess (EVar "acc") "apart"))) (fa "lastDefault" (EVar "last"))))) (arm (PCon "Some" (PVar "prev")) ((GBool (EBinOp "&&" (EBinOp "&&" (EApp (EVar "hasDefault") (EVar "prev")) (EApp (EVar "hasDefault") (EVar "m"))) (EBinOp "/=" (EFieldAccess (EVar "acc") "lastDefault") (EVar "name"))))) (ERecordUpdate (EVar "acc") ((fa "apart" (EBinOp "::" (EVar "m") (EFieldAccess (EVar "acc") "apart"))) (fa "lastDefault" (EVar "last"))))) (arm (PCon "Some" (PVar "prev")) () (ERecordUpdate (EVar "acc") ((fa "byName" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EVar "mergeTwo") (EVar "prev")) (EVar "m"))) (EFieldAccess (EVar "acc") "byName"))) (fa "lastDefault" (EVar "last")))))))))
+(DTypeSig false "hasDefault" (TyFun (TyCon "IfaceMethod") (TyCon "Bool")))
+(DFunDef false "hasDefault" ((PCon "IfaceMethod" PWild PWild (PVar "def") PWild)) (EApp (EVar "isSome") (EVar "def")))
+(DTypeSig false "hasSignature" (TyFun (TyCon "IfaceMethod") (TyCon "Bool")))
+(DFunDef false "hasSignature" ((PCon "IfaceMethod" PWild (PCon "TyVar" (PLit (LString "_"))) PWild PWild)) (EVar "False"))
+(DFunDef false "hasSignature" (PWild) (EVar "True"))
 (DTypeSig false "mergeTwo" (TyFun (TyCon "IfaceMethod") (TyFun (TyCon "IfaceMethod") (TyCon "IfaceMethod"))))
 (DFunDef false "mergeTwo" ((PCon "IfaceMethod" (PVar "n") (PVar "prevTy") (PVar "prevDef") (PVar "prevLoc")) (PCon "IfaceMethod" PWild (PVar "mTy") (PVar "mDef") (PVar "mLoc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EApp (EApp (EVar "mergedType") (EVar "prevTy")) (EVar "mTy"))) (EApp (EApp (EVar "mergedDefault") (EVar "prevDef")) (EVar "mDef"))) (EApp (EApp (EVar "mergedLoc") (EVar "prevLoc")) (EVar "mLoc"))))
 (DTypeSig false "mergedType" (TyFun (TyCon "Ty") (TyFun (TyCon "Ty") (TyCon "Ty"))))
@@ -2465,7 +2498,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "bindUsedQualifiers" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "unwrittenOp" false) (mem "ImplSource" true) (mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "orElseLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "isPathThrough" false) (mem "noBinderId" false) (mem "unminted" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "guardMiss" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "Route" true))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "sentinelExternName" false) (mem "setRefName" false) (mem "reverseL" false) (mem "lookupAssoc" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false) (mem "mapChildExprs" false) (mem "mapDeclBodies" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "startsWith" false) (mem "stripPrefix" false))))
 (DTypeSig true "mapExpr" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
@@ -2897,14 +2930,17 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "mergeIfaceDecl" ((PAs "d" (PRec "DInterface" ((rf "methods" None)) true))) (EVariantUpdate "DInterface" (EVar "d") ((fa "methods" (EApp (EVar "mergeIfaceMethods") (EVar "methods"))))))
 (DFunDef false "mergeIfaceDecl" ((PAs "d" (POr (PCon "DAttrib" PWild PWild) (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PCon "DFunDef" PWild PWild PWild PWild PWild PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild) (PRec "DImpl" () false) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false) (PCon "DLetGroup" PWild PWild)))) (EVar "d"))
 (DTypeSig false "mergeIfaceMethods" (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyCon "IfaceMethod"))))
-(DFunDef false "mergeIfaceMethods" ((PVar "methods")) (EBlock (DoLet false false (PTuple (PVar "byName") (PVar "orderRev")) (EApp (EApp (EVar "foldlMethods") (ETuple (EVar "omEmpty") (EListLit))) (EVar "methods"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EVar "methodAt") (EVar "byName"))) (EApp (EVar "reverseL") (EVar "orderRev"))))))
+(DFunDef false "mergeIfaceMethods" ((PVar "methods")) (EBlock (DoLet false false (PVar "merged") (EApp (EApp (EApp (EMethodRef "fold") (EVar "insertMethod")) (ERecordCreate "MergedMethods" ((fa "byName" (EVar "omEmpty")) (fa "order" (EListLit)) (fa "lastDefault" (ELit (LString ""))) (fa "apart" (EListLit))))) (EVar "methods"))) (DoExpr (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "methodAt") (EFieldAccess (EVar "merged") "byName"))) (EApp (EVar "reverseL") (EFieldAccess (EVar "merged") "order"))) (EApp (EVar "reverseL") (EFieldAccess (EVar "merged") "apart"))))))
+(DData Private "MergedMethods" () ((variant "MergedMethods" (ConNamed (field "byName" (TyApp (TyCon "OrdMap") (TyCon "IfaceMethod"))) (field "order" (TyApp (TyCon "List") (TyCon "String"))) (field "lastDefault" (TyCon "String")) (field "apart" (TyApp (TyCon "List") (TyCon "IfaceMethod")))))) ())
 (DTypeSig false "methodAt" (TyFun (TyApp (TyCon "OrdMap") (TyCon "IfaceMethod")) (TyFun (TyCon "String") (TyCon "IfaceMethod"))))
 (DFunDef false "methodAt" ((PVar "byName") (PVar "n")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "mergeIfaceMethods: unreachable — name inserted but missing"))) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "byName"))))
-(DTypeSig false "foldlMethods" (TyFun (TyTuple (TyApp (TyCon "OrdMap") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyTuple (TyApp (TyCon "OrdMap") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "foldlMethods" ((PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "foldlMethods" ((PVar "acc") (PCons (PVar "m") (PVar "rest"))) (EApp (EApp (EVar "foldlMethods") (EApp (EApp (EVar "insertMethod") (EVar "acc")) (EVar "m"))) (EVar "rest")))
-(DTypeSig false "insertMethod" (TyFun (TyTuple (TyApp (TyCon "OrdMap") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "IfaceMethod") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "insertMethod" ((PTuple (PVar "byName") (PVar "order")) (PVar "m")) (EIf (EApp (EApp (EVar "omHasKey") (EApp (EVar "methodName") (EVar "m"))) (EVar "byName")) (ETuple (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "methodName") (EVar "m"))) (EApp (EApp (EVar "mergeTwo") (EApp (EApp (EVar "methodAt") (EVar "byName")) (EApp (EVar "methodName") (EVar "m")))) (EVar "m"))) (EVar "byName")) (EVar "order")) (EIf (EVar "otherwise") (ETuple (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "methodName") (EVar "m"))) (EVar "m")) (EVar "byName")) (EBinOp "::" (EApp (EVar "methodName") (EVar "m")) (EVar "order"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "insertMethod" (TyFun (TyCon "MergedMethods") (TyFun (TyCon "IfaceMethod") (TyCon "MergedMethods"))))
+(DFunDef false "insertMethod" ((PVar "acc") (PVar "m")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "methodName") (EVar "m"))) (DoLet false false (PVar "last") (EIf (EApp (EVar "hasDefault") (EVar "m")) (EVar "name") (EFieldAccess (EVar "acc") "lastDefault"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "acc") "byName")) (arm (PCon "None") () (ERecordUpdate (EVar "acc") ((fa "byName" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "m")) (EFieldAccess (EVar "acc") "byName"))) (fa "order" (EBinOp "::" (EVar "name") (EFieldAccess (EVar "acc") "order"))) (fa "lastDefault" (EVar "last"))))) (arm (PCon "Some" (PVar "prev")) ((GBool (EBinOp "&&" (EApp (EVar "hasSignature") (EVar "prev")) (EApp (EVar "hasSignature") (EVar "m"))))) (ERecordUpdate (EVar "acc") ((fa "apart" (EBinOp "::" (EVar "m") (EFieldAccess (EVar "acc") "apart"))) (fa "lastDefault" (EVar "last"))))) (arm (PCon "Some" (PVar "prev")) ((GBool (EBinOp "&&" (EBinOp "&&" (EApp (EVar "hasDefault") (EVar "prev")) (EApp (EVar "hasDefault") (EVar "m"))) (EBinOp "/=" (EFieldAccess (EVar "acc") "lastDefault") (EVar "name"))))) (ERecordUpdate (EVar "acc") ((fa "apart" (EBinOp "::" (EVar "m") (EFieldAccess (EVar "acc") "apart"))) (fa "lastDefault" (EVar "last"))))) (arm (PCon "Some" (PVar "prev")) () (ERecordUpdate (EVar "acc") ((fa "byName" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EVar "mergeTwo") (EVar "prev")) (EVar "m"))) (EFieldAccess (EVar "acc") "byName"))) (fa "lastDefault" (EVar "last")))))))))
+(DTypeSig false "hasDefault" (TyFun (TyCon "IfaceMethod") (TyCon "Bool")))
+(DFunDef false "hasDefault" ((PCon "IfaceMethod" PWild PWild (PVar "def") PWild)) (EApp (EVar "isSome") (EVar "def")))
+(DTypeSig false "hasSignature" (TyFun (TyCon "IfaceMethod") (TyCon "Bool")))
+(DFunDef false "hasSignature" ((PCon "IfaceMethod" PWild (PCon "TyVar" (PLit (LString "_"))) PWild PWild)) (EVar "False"))
+(DFunDef false "hasSignature" (PWild) (EVar "True"))
 (DTypeSig false "mergeTwo" (TyFun (TyCon "IfaceMethod") (TyFun (TyCon "IfaceMethod") (TyCon "IfaceMethod"))))
 (DFunDef false "mergeTwo" ((PCon "IfaceMethod" (PVar "n") (PVar "prevTy") (PVar "prevDef") (PVar "prevLoc")) (PCon "IfaceMethod" PWild (PVar "mTy") (PVar "mDef") (PVar "mLoc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "n")) (EApp (EApp (EVar "mergedType") (EVar "prevTy")) (EVar "mTy"))) (EApp (EApp (EVar "mergedDefault") (EVar "prevDef")) (EVar "mDef"))) (EApp (EApp (EVar "mergedLoc") (EVar "prevLoc")) (EVar "mLoc"))))
 (DTypeSig false "mergedType" (TyFun (TyCon "Ty") (TyFun (TyCon "Ty") (TyCon "Ty"))))

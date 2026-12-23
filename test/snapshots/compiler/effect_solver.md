@@ -1,5 +1,5 @@
 # META
-source_lines=1886
+source_lines=1912
 stages=DESUGAR,MARK
 # SOURCE
 -- Binding-owned effect equations. Operational lower bounds and compatibility
@@ -260,6 +260,32 @@ recordAuthorityFrom solver origin exact context lower upper =
         awResidualOf = origin,
       }
       :: scope.essAuthorities.value
+
+-- The lower bounds the open scope holds of [cell], in no order.
+export
+authorityLowers : SummarySolver c -> Ref Authvar -> List Authority
+authorityLowers solver cell = match solver.essStack.value
+  scope :: _ =>
+    map
+      (w => w.awLower)
+      (filter
+        (w => isVar (authvarId cell) (authNorm w.awUpper))
+        scope.essAuthorities.value)
+  [] => []
+
+-- Must the row [cell] stands for cover another, by a relation the open scope holds?
+export
+coversAnotherRow : SummarySolver c -> Ref Effvar -> Bool
+coversAnotherRow solver cell = match solver.essStack.value
+  scope :: _ =>
+    anyList
+      (rel =>
+        not rel.esrExact
+          && anyList
+            (upper => effvarId upper == effvarId cell)
+            (snd (rowFlat rel.esrUpper)))
+      scope.essRelations.value
+  [] => False
 
 data SolveEdge = SolveEdge {
   eseTarget : Int,
@@ -1934,6 +1960,10 @@ relationProven escape rel =
 (DFunDef false "recordAuthority" ((PVar "solver") (PVar "exact") (PVar "context") (PVar "lower") (PVar "upper")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordAuthorityFrom") (EVar "solver")) (EVar "None")) (EVar "exact")) (EVar "context")) (EVar "lower")) (EVar "upper")))
 (DTypeSig true "recordAuthorityFrom" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Bool") (TyFun (TyVar "c") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit"))))))))
 (DFunDef false "recordAuthorityFrom" ((PVar "solver") (PVar "origin") (PVar "exact") (PVar "context") (PVar "lower") (PVar "upper")) (EBlock (DoLet false false (PVar "scope") (EApp (EVar "currentScope") (EVar "solver"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "scope") "essAuthorities")) (EBinOp "::" (ERecordCreate "AuthWanted" ((fa "awLower" (EVar "lower")) (fa "awUpper" (EVar "upper")) (fa "awContext" (EVar "context")) (fa "awLabel" (EVar "None")) (fa "awExact" (EVar "exact")) (fa "awResidualOf" (EVar "origin")))) (EFieldAccess (EFieldAccess (EVar "scope") "essAuthorities") "value"))))))
+(DTypeSig true "authorityLowers" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyCon "Authority")))))
+(DFunDef false "authorityLowers" ((PVar "solver") (PVar "cell")) (EMatch (EFieldAccess (EFieldAccess (EVar "solver") "essStack") "value") (arm (PCons (PVar "scope") PWild) () (EApp (EApp (EVar "map") (ELam ((PVar "w")) (EFieldAccess (EVar "w") "awLower"))) (EApp (EApp (EVar "filter") (ELam ((PVar "w")) (EApp (EApp (EVar "isVar") (EApp (EVar "authvarId") (EVar "cell"))) (EApp (EVar "authNorm") (EFieldAccess (EVar "w") "awUpper"))))) (EFieldAccess (EFieldAccess (EVar "scope") "essAuthorities") "value")))) (arm (PList) () (EListLit))))
+(DTypeSig true "coversAnotherRow" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "Bool"))))
+(DFunDef false "coversAnotherRow" ((PVar "solver") (PVar "cell")) (EMatch (EFieldAccess (EFieldAccess (EVar "solver") "essStack") "value") (arm (PCons (PVar "scope") PWild) () (EApp (EApp (EVar "anyList") (ELam ((PVar "rel")) (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "rel") "esrExact")) (EApp (EApp (EVar "anyList") (ELam ((PVar "upper")) (EBinOp "==" (EApp (EVar "effvarId") (EVar "upper")) (EApp (EVar "effvarId") (EVar "cell"))))) (EApp (EVar "snd") (EApp (EVar "rowFlat") (EFieldAccess (EVar "rel") "esrUpper"))))))) (EFieldAccess (EFieldAccess (EVar "scope") "essRelations") "value"))) (arm (PList) () (EVar "False"))))
 (DData Private "SolveEdge" () ((variant "SolveEdge" (ConNamed (field "eseTarget" (TyCon "Int")) (field "eseCoverAtoms" (TyApp (TyCon "List") (TyCon "Atom"))) (field "eseCoverLeaves" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "eseExact" (TyCon "Bool"))))) ())
 (DData Private "WorkNode" () ((variant "WorkNode" (ConNamed (field "ewnCell" (TyApp (TyCon "Ref") (TyCon "Effvar"))) (field "ewnAtoms" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Atom")))) (field "ewnLeaves" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar"))))) (field "ewnPendingAtoms" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Atom")))) (field "ewnPendingLeaves" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar"))))) (field "ewnEdges" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "SolveEdge"))))))) ())
 (DData Private "SolveWork" () ((variant "SolveWork" (ConNamed (field "eswNodes" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "WorkNode"))) (field "eswQueue" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int")))) (field "eswQueued" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "eswOrdinaryTargets" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "eswExactTargets" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "eswEscape" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom"))))))))) ())
@@ -2170,6 +2200,10 @@ relationProven escape rel =
 (DFunDef false "recordAuthority" ((PVar "solver") (PVar "exact") (PVar "context") (PVar "lower") (PVar "upper")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordAuthorityFrom") (EVar "solver")) (EVar "None")) (EVar "exact")) (EVar "context")) (EVar "lower")) (EVar "upper")))
 (DTypeSig true "recordAuthorityFrom" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Bool") (TyFun (TyVar "c") (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Unit"))))))))
 (DFunDef false "recordAuthorityFrom" ((PVar "solver") (PVar "origin") (PVar "exact") (PVar "context") (PVar "lower") (PVar "upper")) (EBlock (DoLet false false (PVar "scope") (EApp (EVar "currentScope") (EVar "solver"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "scope") "essAuthorities")) (EBinOp "::" (ERecordCreate "AuthWanted" ((fa "awLower" (EVar "lower")) (fa "awUpper" (EVar "upper")) (fa "awContext" (EVar "context")) (fa "awLabel" (EVar "None")) (fa "awExact" (EVar "exact")) (fa "awResidualOf" (EVar "origin")))) (EFieldAccess (EFieldAccess (EVar "scope") "essAuthorities") "value"))))))
+(DTypeSig true "authorityLowers" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyCon "Authority")))))
+(DFunDef false "authorityLowers" ((PVar "solver") (PVar "cell")) (EMatch (EFieldAccess (EFieldAccess (EVar "solver") "essStack") "value") (arm (PCons (PVar "scope") PWild) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "w")) (EFieldAccess (EVar "w") "awLower"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "w")) (EApp (EApp (EVar "isVar") (EApp (EVar "authvarId") (EVar "cell"))) (EApp (EVar "authNorm") (EFieldAccess (EVar "w") "awUpper"))))) (EFieldAccess (EFieldAccess (EVar "scope") "essAuthorities") "value")))) (arm (PList) () (EListLit))))
+(DTypeSig true "coversAnotherRow" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "Bool"))))
+(DFunDef false "coversAnotherRow" ((PVar "solver") (PVar "cell")) (EMatch (EFieldAccess (EFieldAccess (EVar "solver") "essStack") "value") (arm (PCons (PVar "scope") PWild) () (EApp (EApp (EVar "anyList") (ELam ((PVar "rel")) (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "rel") "esrExact")) (EApp (EApp (EVar "anyList") (ELam ((PVar "upper")) (EBinOp "==" (EApp (EVar "effvarId") (EVar "upper")) (EApp (EVar "effvarId") (EVar "cell"))))) (EApp (EVar "snd") (EApp (EVar "rowFlat") (EFieldAccess (EVar "rel") "esrUpper"))))))) (EFieldAccess (EFieldAccess (EVar "scope") "essRelations") "value"))) (arm (PList) () (EVar "False"))))
 (DData Private "SolveEdge" () ((variant "SolveEdge" (ConNamed (field "eseTarget" (TyCon "Int")) (field "eseCoverAtoms" (TyApp (TyCon "List") (TyCon "Atom"))) (field "eseCoverLeaves" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "eseExact" (TyCon "Bool"))))) ())
 (DData Private "WorkNode" () ((variant "WorkNode" (ConNamed (field "ewnCell" (TyApp (TyCon "Ref") (TyCon "Effvar"))) (field "ewnAtoms" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Atom")))) (field "ewnLeaves" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar"))))) (field "ewnPendingAtoms" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Atom")))) (field "ewnPendingLeaves" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar"))))) (field "ewnEdges" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "SolveEdge"))))))) ())
 (DData Private "SolveWork" () ((variant "SolveWork" (ConNamed (field "eswNodes" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "WorkNode"))) (field "eswQueue" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int")))) (field "eswQueued" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "eswOrdinaryTargets" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "eswExactTargets" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "eswEscape" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom"))))))))) ())

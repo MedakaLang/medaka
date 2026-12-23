@@ -186,6 +186,12 @@ export
 runtimeAlias : String -> String
 runtimeAlias nonce = "NpRuntime_\{probeNameNonce nonce}"
 
+-- The alias a probe reaches the prelude under, so that nothing the target
+-- declares shadows the prelude names the probe's own code writes.
+export
+coreAlias : String -> String
+coreAlias nonce = "NpCore_\{probeNameNonce nonce}"
+
 -- The alias a probe reaches the stdlib's `env` under (`envShimModule`): the
 -- runtime catalog does not export `getEnv`, and through the generated
 -- dependency a target module named `env` cannot stand in for the stdlib's.

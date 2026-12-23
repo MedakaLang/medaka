@@ -1,5 +1,5 @@
 # META
-source_lines=999
+source_lines=986
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_trees.mdk — the prelude, graph and elaborated trees one
@@ -298,17 +298,6 @@ singlePairDrive prelude target resolved =
   }
   (ProgramTrees { written, core, modules, facts }, report, outputs)
 
--- The doctest phase elaborates its own tree under its own module path, after
--- the gate's pair was elaborated and before that pair is evaluated, so the
--- pair's module path is put back after it.
-export
-singleDoctestPhase : (Unit -> <IO> a) -> <IO> a
-singleDoctestPhase phase =
-  let paths = !modulePathMap
-  let result = phase ()
-  modulePathMap := paths
-  result
-
 -- One import-bearing target as `prepareMulti` is asked to prepare it.
 public export data MultiRequest = MultiRequest {
   prelude : TestPrelude,
@@ -328,15 +317,13 @@ public export data TreeUse =
   | TreesWithExamples
   deriving (Eq)
 
--- The interpreter's doctests read the injected tree; compiled ones build their
--- own probe.  [examples] is every example of the file, whatever `--filter`
--- keeps, so a filter does not move the interpreter's gate.
+-- The verb's own process evaluates no example: the interpreter's run in a child,
+-- which prepares the injected graph (`test_worker.exampleTrees`), and a compiled
+-- engine's in its probe.
 export
-treeUseOf : List Engine -> TestTarget -> List Example -> TreeUse
-treeUseOf engines target examples
-  | treesUnread engines target.decls = TreesUnread
-  | hasInterpEngine engines && isNonEmptyL examples = TreesWithExamples
-  | otherwise = TreesAsWritten
+treeUseOf : List Engine -> TestTarget -> TreeUse
+treeUseOf engines target =
+  if treesUnread engines target.decls then TreesUnread else TreesAsWritten
 
 -- Where the trees of an imported stdlib module come from: the files the
 -- toolchain ships, or an elaboration of its source.
@@ -551,8 +538,8 @@ injectedResolved walk written synthDecls =
     [] => written
 
 -- The single-file arm's `examplesResolved`: the target with its synth bindings,
--- resolved under the module id `runChosen` elaborates it as.  The prelude under
--- test resolves against its own declarations alone, as `runChosen` elaborates
+-- resolved under the module id `exampleEnv` elaborates it as.  The prelude under
+-- test resolves against its own declarations alone, as `exampleEnv` elaborates
 -- it.  An example runs the module's code, so its internal externs are judged by
 -- the module's trust, as the module's body is, though `medaka check` reads no
 -- example.
@@ -1064,13 +1051,11 @@ perfRow label ops work =
 (DFunDef false "singleFileGate" ((PVar "prelude") (PVar "target")) (EBlock (DoLet false false (PVar "stdlibDir") (EFieldAccess (EFieldAccess (EVar "prelude") "inputs") "pnStdlibDir")) (DoLet false false (PVar "rootId") (EApp (EApp (EVar "singleRootId") (EFieldAccess (EVar "target") "roots")) (EFieldAccess (EVar "target") "path"))) (DoLet false false (PVar "trust") (EApp (EApp (EVar "targetTrust") (EFieldAccess (EVar "target") "path")) (EVar "stdlibDir"))) (DoLet false false (PVar "front") (EApp (EApp (EApp (EVar "perfRow") (ELit (LString "test-gate"))) (ELit (LString "single"))) (ELam (PWild) (EApp (EApp (EApp (EVar "frontEnd") (EApp (EVar "stdlibExportsReader") (EVar "stdlibDir"))) (ELam ((PVar "d")) (EBlock (DoLet false false (PTuple (PVar "trees") (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EVar "singlePairDrive") (EVar "prelude")) (ERecordUpdate (EVar "target") ((fa "decls" (EApp (EApp (EVar "frontUserDecls") (EVar "d")) (EFieldAccess (EVar "target") "decls")))))) (EFieldAccess (EVar "d") "fdResolved"))) (DoExpr (ETuple (ETuple (EVar "trees") (EApp (EApp (EApp (EApp (EVar "checkDriveOf") (EListLit)) (EFieldAccess (EVar "d") "fdResolved")) (EVar "report")) (EVar "outputs"))) (EVar "report") (EVar "outputs")))))) (ERecordCreate "FrontInput" ((fa "fiInputs" (EApp (EApp (EApp (EVar "testDriveInputs") (EApp (EApp (EVar "singleOwnership") (EVar "prelude")) (EVar "target"))) (EListLit)) (EFieldAccess (EVar "prelude") "coreDecls"))) (fa "fiAllowInternal" (EFieldAccess (EVar "trust") "etTrusted")) (fa "fiTrusted" (EListLit)) (fa "fiClasses" (EApp (EVar "ownClasses") (EFieldAccess (EVar "trust") "etClass"))) (fa "fiRuntimeSrc" (EFieldAccess (EFieldAccess (EVar "prelude") "inputs") "pnRuntimeSrc")) (fa "fiCoreSrc" (EFieldAccess (EFieldAccess (EVar "prelude") "inputs") "pnCoreSrc")) (fa "fiPolicy" (EVar "NeverDriveRejected")) (fa "fiProgram" (EApp (EApp (EVar "FrontNamedFile") (ERecordCreate "FrontNaming" ((fa "fnDriveName" (EVar "rootId")) (fa "fnStampedUnder" (ELit (LString "")))))) (ETuple (ELit (LString "")) (ELit (LString "")) (EApp (EVar "targetRaw") (EFieldAccess (EVar "target") "source"))))))))))) (DoLet false false (PVar "judged") (EApp (EApp (EApp (EApp (EApp (EVar "withTargetRefusal") (EFieldAccess (EFieldAccess (EVar "prelude") "inputs") "pnRuntimeSrc")) (EFieldAccess (EFieldAccess (EVar "prelude") "inputs") "pnCoreSrc")) (EFieldAccess (EVar "target") "path")) (EApp (EApp (EVar "map") (EVar "snd")) (EFieldAccess (EVar "front") "foDriven"))) (EFieldAccess (EVar "front") "foDiags"))) (DoLet false false (PVar "diags") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "judged"))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "filter") (EVar "diagIsError")) (EVar "diags"))) (EApp (EVar "Err") (EApp (EVar "TestDiagnosticError") (EListLit (ETuple (EFieldAccess (EVar "target") "path") (EFieldAccess (EVar "target") "source") (EVar "diags"))))) (EApp (EVar "Ok") (EApp (EApp (EVar "map") (EVar "fst")) (EFieldAccess (EVar "front") "foDriven")))))))
 (DTypeSig false "singlePairDrive" (TyFun (TyCon "TestPrelude") (TyFun (TyCon "TestTarget") (TyFun (TyCon "ResolvedProgram") (TyEffect ("IO") None (TyTuple (TyCon "ProgramTrees") (TyCon "TcReport") (TyCon "DriveOutputs")))))))
 (DFunDef false "singlePairDrive" ((PVar "prelude") (PVar "target") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "livePrelude") (PVar "rootId")) (EApp (EApp (EVar "singleRootScope") (EFieldAccess (EVar "prelude") "coreDecls")) (EVar "target"))) (DoLet false false (PVar "rawM") (EListLit (ETuple (EVar "rootId") (EFieldAccess (EVar "target") "decls")))) (DoLet false false (PVar "driven") (EIf (EApp (EVar "programIsCore") (EFieldAccess (EVar "target") "decls")) (EApp (EApp (EApp (EApp (EVar "resolveSingle") (EFieldAccess (EVar "prelude") "runtimeDecls")) (EVar "livePrelude")) (EVar "rootId")) (EFieldAccess (EVar "target") "decls")) (EVar "resolved"))) (DoLet false false (PVar "ownership") (EApp (EApp (EVar "singleOwnership") (EVar "prelude")) (EVar "target"))) (DoLet false false (PTuple (PTuple (PVar "core") (PVar "modules")) (PVar "facts") PWild (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EVar "elaborateModulesMangledReport") (EVar "ownership")) (EApp (EApp (EVar "valueMainCandidate") (EFieldAccess (EVar "prelude") "coreDecls")) (EVar "rawM"))) (EVar "driven"))) (DoLet false false (PVar "written") (ERecordCreate "WrittenProgram" ((fa "runtime" (EFieldAccess (EVar "prelude") "runtimeDecls")) (fa "core" (EVar "livePrelude")) (fa "modules" (EVar "rawM")) (fa "ownership" (EVar "ownership"))))) (DoExpr (ETuple (ERecordCreate "ProgramTrees" ((fa "written" (EVar "written")) (fa "core" (EVar "core")) (fa "modules" (EVar "modules")) (fa "facts" (EVar "facts")))) (EVar "report") (EVar "outputs")))))
-(DTypeSig true "singleDoctestPhase" (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyVar "a"))) (TyEffect ("IO") None (TyVar "a"))))
-(DFunDef false "singleDoctestPhase" ((PVar "phase")) (EBlock (DoLet false false (PVar "paths") (EUnOp "!" (EVar "modulePathMap"))) (DoLet false false (PVar "result") (EApp (EVar "phase") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "modulePathMap")) (EVar "paths"))) (DoExpr (EVar "result"))))
 (DData Public "MultiRequest" () ((variant "MultiRequest" (ConNamed (field "prelude" (TyCon "TestPrelude")) (field "target" (TyCon "TestTarget")) (field "treeUse" (TyCon "TreeUse")) (field "batch" (TyCon "DoctestBatch")) (field "stdlibTrees" (TyCon "StdlibTrees")) (field "held" (TyCon "Bool"))))) ())
 (DData Public "TreeUse" () ((variant "TreesUnread" (ConPos)) (variant "TreesAsWritten" (ConPos)) (variant "TreesWithExamples" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "TreeUse")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TreesUnread") (PCon "TreesUnread")) () (EVar "True")) (arm (PTuple (PCon "TreesAsWritten") (PCon "TreesAsWritten")) () (EVar "True")) (arm (PTuple (PCon "TreesWithExamples") (PCon "TreesWithExamples")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DTypeSig true "treeUseOf" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "TestTarget") (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyCon "TreeUse")))))
-(DFunDef false "treeUseOf" ((PVar "engines") (PVar "target") (PVar "examples")) (EIf (EApp (EApp (EVar "treesUnread") (EVar "engines")) (EFieldAccess (EVar "target") "decls")) (EVar "TreesUnread") (EIf (EBinOp "&&" (EApp (EVar "hasInterpEngine") (EVar "engines")) (EApp (EVar "isNonEmptyL") (EVar "examples"))) (EVar "TreesWithExamples") (EIf (EVar "otherwise") (EVar "TreesAsWritten") (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig true "treeUseOf" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "TestTarget") (TyCon "TreeUse"))))
+(DFunDef false "treeUseOf" ((PVar "engines") (PVar "target")) (EIf (EApp (EApp (EVar "treesUnread") (EVar "engines")) (EFieldAccess (EVar "target") "decls")) (EVar "TreesUnread") (EVar "TreesAsWritten")))
 (DData Public "StdlibTrees" () ((variant "FromShippedFiles" (ConPos)) (variant "FromSource" (ConPos))) ())
 (DTypeSig false "shippedTrees" (TyFun (TyCon "MultiRequest") (TyApp (TyCon "Option") (TyCon "PreludeInputs"))))
 (DFunDef false "shippedTrees" ((PVar "request")) (EMatch (EFieldAccess (EVar "request") "stdlibTrees") (arm (PCon "FromShippedFiles") () (EApp (EVar "Some") (EFieldAccess (EFieldAccess (EVar "request") "prelude") "inputs"))) (arm (PCon "FromSource") () (EVar "None"))))
@@ -1219,13 +1204,11 @@ perfRow label ops work =
 (DFunDef false "singleFileGate" ((PVar "prelude") (PVar "target")) (EBlock (DoLet false false (PVar "stdlibDir") (EFieldAccess (EFieldAccess (EVar "prelude") "inputs") "pnStdlibDir")) (DoLet false false (PVar "rootId") (EApp (EApp (EVar "singleRootId") (EFieldAccess (EVar "target") "roots")) (EFieldAccess (EVar "target") "path"))) (DoLet false false (PVar "trust") (EApp (EApp (EVar "targetTrust") (EFieldAccess (EVar "target") "path")) (EVar "stdlibDir"))) (DoLet false false (PVar "front") (EApp (EApp (EApp (EVar "perfRow") (ELit (LString "test-gate"))) (ELit (LString "single"))) (ELam (PWild) (EApp (EApp (EApp (EVar "frontEnd") (EApp (EVar "stdlibExportsReader") (EVar "stdlibDir"))) (ELam ((PVar "d")) (EBlock (DoLet false false (PTuple (PVar "trees") (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EVar "singlePairDrive") (EVar "prelude")) (ERecordUpdate (EVar "target") ((fa "decls" (EApp (EApp (EVar "frontUserDecls") (EVar "d")) (EFieldAccess (EVar "target") "decls")))))) (EFieldAccess (EVar "d") "fdResolved"))) (DoExpr (ETuple (ETuple (EVar "trees") (EApp (EApp (EApp (EApp (EVar "checkDriveOf") (EListLit)) (EFieldAccess (EVar "d") "fdResolved")) (EVar "report")) (EVar "outputs"))) (EVar "report") (EVar "outputs")))))) (ERecordCreate "FrontInput" ((fa "fiInputs" (EApp (EApp (EApp (EVar "testDriveInputs") (EApp (EApp (EVar "singleOwnership") (EVar "prelude")) (EVar "target"))) (EListLit)) (EFieldAccess (EVar "prelude") "coreDecls"))) (fa "fiAllowInternal" (EFieldAccess (EVar "trust") "etTrusted")) (fa "fiTrusted" (EListLit)) (fa "fiClasses" (EApp (EVar "ownClasses") (EFieldAccess (EVar "trust") "etClass"))) (fa "fiRuntimeSrc" (EFieldAccess (EFieldAccess (EVar "prelude") "inputs") "pnRuntimeSrc")) (fa "fiCoreSrc" (EFieldAccess (EFieldAccess (EVar "prelude") "inputs") "pnCoreSrc")) (fa "fiPolicy" (EVar "NeverDriveRejected")) (fa "fiProgram" (EApp (EApp (EVar "FrontNamedFile") (ERecordCreate "FrontNaming" ((fa "fnDriveName" (EVar "rootId")) (fa "fnStampedUnder" (ELit (LString "")))))) (ETuple (ELit (LString "")) (ELit (LString "")) (EApp (EVar "targetRaw") (EFieldAccess (EVar "target") "source"))))))))))) (DoLet false false (PVar "judged") (EApp (EApp (EApp (EApp (EApp (EVar "withTargetRefusal") (EFieldAccess (EFieldAccess (EVar "prelude") "inputs") "pnRuntimeSrc")) (EFieldAccess (EFieldAccess (EVar "prelude") "inputs") "pnCoreSrc")) (EFieldAccess (EVar "target") "path")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EFieldAccess (EVar "front") "foDriven"))) (EFieldAccess (EVar "front") "foDiags"))) (DoLet false false (PVar "diags") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "judged"))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EApp (EApp (EMethodRef "filter") (EVar "diagIsError")) (EVar "diags"))) (EApp (EVar "Err") (EApp (EVar "TestDiagnosticError") (EListLit (ETuple (EFieldAccess (EVar "target") "path") (EFieldAccess (EVar "target") "source") (EVar "diags"))))) (EApp (EVar "Ok") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EFieldAccess (EVar "front") "foDriven")))))))
 (DTypeSig false "singlePairDrive" (TyFun (TyCon "TestPrelude") (TyFun (TyCon "TestTarget") (TyFun (TyCon "ResolvedProgram") (TyEffect ("IO") None (TyTuple (TyCon "ProgramTrees") (TyCon "TcReport") (TyCon "DriveOutputs")))))))
 (DFunDef false "singlePairDrive" ((PVar "prelude") (PVar "target") (PVar "resolved")) (EBlock (DoLet false false (PTuple (PVar "livePrelude") (PVar "rootId")) (EApp (EApp (EVar "singleRootScope") (EFieldAccess (EVar "prelude") "coreDecls")) (EVar "target"))) (DoLet false false (PVar "rawM") (EListLit (ETuple (EVar "rootId") (EFieldAccess (EVar "target") "decls")))) (DoLet false false (PVar "driven") (EIf (EApp (EVar "programIsCore") (EFieldAccess (EVar "target") "decls")) (EApp (EApp (EApp (EApp (EVar "resolveSingle") (EFieldAccess (EVar "prelude") "runtimeDecls")) (EVar "livePrelude")) (EVar "rootId")) (EFieldAccess (EVar "target") "decls")) (EVar "resolved"))) (DoLet false false (PVar "ownership") (EApp (EApp (EVar "singleOwnership") (EVar "prelude")) (EVar "target"))) (DoLet false false (PTuple (PTuple (PVar "core") (PVar "modules")) (PVar "facts") PWild (PVar "report") (PVar "outputs")) (EApp (EApp (EApp (EVar "elaborateModulesMangledReport") (EVar "ownership")) (EApp (EApp (EVar "valueMainCandidate") (EFieldAccess (EVar "prelude") "coreDecls")) (EVar "rawM"))) (EVar "driven"))) (DoLet false false (PVar "written") (ERecordCreate "WrittenProgram" ((fa "runtime" (EFieldAccess (EVar "prelude") "runtimeDecls")) (fa "core" (EVar "livePrelude")) (fa "modules" (EVar "rawM")) (fa "ownership" (EVar "ownership"))))) (DoExpr (ETuple (ERecordCreate "ProgramTrees" ((fa "written" (EVar "written")) (fa "core" (EVar "core")) (fa "modules" (EVar "modules")) (fa "facts" (EVar "facts")))) (EVar "report") (EVar "outputs")))))
-(DTypeSig true "singleDoctestPhase" (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyVar "a"))) (TyEffect ("IO") None (TyVar "a"))))
-(DFunDef false "singleDoctestPhase" ((PVar "phase")) (EBlock (DoLet false false (PVar "paths") (EUnOp "!" (EVar "modulePathMap"))) (DoLet false false (PVar "result") (EApp (EVar "phase") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "modulePathMap")) (EVar "paths"))) (DoExpr (EVar "result"))))
 (DData Public "MultiRequest" () ((variant "MultiRequest" (ConNamed (field "prelude" (TyCon "TestPrelude")) (field "target" (TyCon "TestTarget")) (field "treeUse" (TyCon "TreeUse")) (field "batch" (TyCon "DoctestBatch")) (field "stdlibTrees" (TyCon "StdlibTrees")) (field "held" (TyCon "Bool"))))) ())
 (DData Public "TreeUse" () ((variant "TreesUnread" (ConPos)) (variant "TreesAsWritten" (ConPos)) (variant "TreesWithExamples" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "TreeUse")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TreesUnread") (PCon "TreesUnread")) () (EVar "True")) (arm (PTuple (PCon "TreesAsWritten") (PCon "TreesAsWritten")) () (EVar "True")) (arm (PTuple (PCon "TreesWithExamples") (PCon "TreesWithExamples")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DTypeSig true "treeUseOf" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "TestTarget") (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyCon "TreeUse")))))
-(DFunDef false "treeUseOf" ((PVar "engines") (PVar "target") (PVar "examples")) (EIf (EApp (EApp (EVar "treesUnread") (EVar "engines")) (EFieldAccess (EVar "target") "decls")) (EVar "TreesUnread") (EIf (EBinOp "&&" (EApp (EVar "hasInterpEngine") (EVar "engines")) (EApp (EVar "isNonEmptyL") (EVar "examples"))) (EVar "TreesWithExamples") (EIf (EVar "otherwise") (EVar "TreesAsWritten") (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig true "treeUseOf" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "TestTarget") (TyCon "TreeUse"))))
+(DFunDef false "treeUseOf" ((PVar "engines") (PVar "target")) (EIf (EApp (EApp (EVar "treesUnread") (EVar "engines")) (EFieldAccess (EVar "target") "decls")) (EVar "TreesUnread") (EVar "TreesAsWritten")))
 (DData Public "StdlibTrees" () ((variant "FromShippedFiles" (ConPos)) (variant "FromSource" (ConPos))) ())
 (DTypeSig false "shippedTrees" (TyFun (TyCon "MultiRequest") (TyApp (TyCon "Option") (TyCon "PreludeInputs"))))
 (DFunDef false "shippedTrees" ((PVar "request")) (EMatch (EFieldAccess (EVar "request") "stdlibTrees") (arm (PCon "FromShippedFiles") () (EApp (EVar "Some") (EFieldAccess (EFieldAccess (EVar "request") "prelude") "inputs"))) (arm (PCon "FromSource") () (EVar "None"))))

@@ -294,17 +294,6 @@ singlePairDrive prelude target resolved =
   }
   (ProgramTrees { written, core, modules, facts }, report, outputs)
 
--- The doctest phase elaborates its own tree under its own module path, after
--- the gate's pair was elaborated and before that pair is evaluated, so the
--- pair's module path is put back after it.
-export
-singleDoctestPhase : (Unit -> <IO> a) -> <IO> a
-singleDoctestPhase phase =
-  let paths = !modulePathMap
-  let result = phase ()
-  modulePathMap := paths
-  result
-
 -- One import-bearing target as `prepareMulti` is asked to prepare it.
 public export data MultiRequest = MultiRequest {
   prelude : TestPrelude,
@@ -324,15 +313,13 @@ public export data TreeUse =
   | TreesWithExamples
   deriving (Eq)
 
--- The interpreter's doctests read the injected tree; compiled ones build their
--- own probe.  [examples] is every example of the file, whatever `--filter`
--- keeps, so a filter does not move the interpreter's gate.
+-- The verb's own process evaluates no example: the interpreter's run in a child,
+-- which prepares the injected graph (`test_worker.exampleTrees`), and a compiled
+-- engine's in its probe.
 export
-treeUseOf : List Engine -> TestTarget -> List Example -> TreeUse
-treeUseOf engines target examples
-  | treesUnread engines target.decls = TreesUnread
-  | hasInterpEngine engines && isNonEmptyL examples = TreesWithExamples
-  | otherwise = TreesAsWritten
+treeUseOf : List Engine -> TestTarget -> TreeUse
+treeUseOf engines target =
+  if treesUnread engines target.decls then TreesUnread else TreesAsWritten
 
 -- Where the trees of an imported stdlib module come from: the files the
 -- toolchain ships, or an elaboration of its source.
@@ -547,8 +534,8 @@ injectedResolved walk written synthDecls =
     [] => written
 
 -- The single-file arm's `examplesResolved`: the target with its synth bindings,
--- resolved under the module id `runChosen` elaborates it as.  The prelude under
--- test resolves against its own declarations alone, as `runChosen` elaborates
+-- resolved under the module id `exampleEnv` elaborates it as.  The prelude under
+-- test resolves against its own declarations alone, as `exampleEnv` elaborates
 -- it.  An example runs the module's code, so its internal externs are judged by
 -- the module's trust, as the module's body is, though `medaka check` reads no
 -- example.

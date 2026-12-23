@@ -1,0 +1,27 @@
+-- Sibling test module for `agent-service/request_id.mdk`.
+
+import json.{Json(..)}
+import request_id.{requestIdIn}
+import test.{expectEach, expectEqual}
+
+big : String
+big = "1000000000000000000000000000000"
+
+test "the id of a message that does not parse is the outermost object's" =
+  expectEach
+    (map
+      ((text, id) => (text, expectEqual id (requestIdIn text)))
+      [
+        ("{\"id\":1,\"n\":\{big}}", JInt 1),
+        ("{\"n\":\{big},\"id\" : \"a\\\"b\"}", JString "a\"b"),
+        ("{\"params\":{\"id\":1,\"n\":\{big}},\"id\":2}", JInt 2),
+        ("[{\"id\":1,\"n\":\{big}}]", JNull),
+        ("{\"params\":{\"id\":1,\"n\":\{big}}}", JNull),
+        ("{\"method\":\"\\\"id\\\":3\",\"n\":\{big}}", JNull),
+        ("{\"id\":\{big}}", JNull),
+        ("{\"id\":{\"id\":1},\"n\":\{big}}", JNull),
+        ("{\"id\":4,\"method\":\"cut", JInt 4),
+        ("{\"id\":", JNull),
+        ("not json", JNull),
+        ("", JNull),
+      ])

@@ -78,7 +78,7 @@ nsValueOrigins : ExpNs (String, ValueDecl)
 nsValues : ExpNs String
 originsByName : List (String, String) -> Map String (List String)
 overPubUse : ModuleExports -> Map String ModuleExports -> (UsePath -> ModuleExports -> List a) -> UsePath -> List a
-ownSettled : List (String, ValueDecl) -> List (String, ValueDecl) -> List (String, ValueDecl)
+ownSettled : List (String, ValueDecl) -> List (String, ValueDecl) -> List (String, ValueDecl) -> List (String, ValueDecl)
 ownValueRow : String -> Ns -> String -> (String, ValueDecl)
 ownersForTypes : Map String Unit -> List (String, String) -> List (String, String)
 pathBoundNames : UsePath -> ModuleExports -> List Spelling

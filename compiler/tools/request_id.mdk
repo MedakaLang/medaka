@@ -1,0 +1,92 @@
+-- compiler/tools/request_id.mdk — whom to answer when a JSON-RPC message does
+-- not parse.
+--
+-- `agent-service/request_id.mdk` holds the same function for the agent service,
+-- a project of its own that imports nothing of the compiler.
+-- `agent-service/test/check_test.mdk` holds the two to one text.
+-- lint-disable-file rule-duplicate-body
+
+import json.{Json(..), parse}
+
+{- | The `id` of the JSON-RPC message `text`, which `json.parse` refused, or
+   `null` when no readable one is there.
+
+   A message can be refused for something that says nothing about who sent it,
+   an integer out of range or an end cut off. The client still waits for the
+   answer to the id it wrote.
+
+   > requestIdIn "{\"id\": 7, \"params\": {\"id\": 1, \"n\": 1e"
+   7
+   > requestIdIn "{\"params\": {\"id\": 1}, \"n\": x}"
+   null -}
+export
+requestIdIn : String -> Json
+requestIdIn text =
+  let chars = stringToChars text
+  optionOr JNull (memberFrom chars 0 0)
+
+-- The value of the member `id` of the outermost object, looked for from [i] on,
+-- which is inside [depth] brackets.
+memberFrom : Array Char -> Int -> Int -> Option Json
+memberFrom chars i depth
+  | i >= arrayLength chars = None
+  | otherwise = match chars[i]
+    '"' =>
+      let end = stringEnd chars (i + 1)
+      let colon = skipBlanks chars end
+      if depth == 1
+        && charsBetween chars i end == "\"id\""
+        && charAt chars colon == Some ':' then
+        scalarAt chars (skipBlanks chars (colon + 1))
+      else
+        memberFrom chars end depth
+    '{' => memberFrom chars (i + 1) (depth + 1)
+    '[' => memberFrom chars (i + 1) (depth + 1)
+    '}' => memberFrom chars (i + 1) (depth - 1)
+    ']' => memberFrom chars (i + 1) (depth - 1)
+    _ => memberFrom chars (i + 1) depth
+
+-- The number or string that starts at [i], the only values an id may take.
+scalarAt : Array Char -> Int -> Option Json
+scalarAt chars i =
+  let end =
+    if charAt chars i == Some '"' then
+      stringEnd chars (i + 1)
+    else
+      wordEnd chars i
+  match parse (charsBetween chars i end)
+    Ok (id@(JInt _)) => Some id
+    Ok (id@(JFloat _)) => Some id
+    Ok (id@(JString _)) => Some id
+    _ => None
+
+-- The index after the quote that closes the string whose text starts at [i], or
+-- the end of the text when none does.
+stringEnd : Array Char -> Int -> Int
+stringEnd chars i = match charAt chars i
+  None => arrayLength chars
+  Some '"' => i + 1
+  Some '\\' => stringEnd chars (i + 2)
+  Some _ => stringEnd chars (i + 1)
+
+wordEnd : Array Char -> Int -> Int
+wordEnd chars i = match charAt chars i
+  None => i
+  Some c =>
+    if c == ',' || c == '}' || c == ']' || isBlank c then
+      i
+    else
+      wordEnd chars (i + 1)
+
+skipBlanks : Array Char -> Int -> Int
+skipBlanks chars i =
+  if option False isBlank (charAt chars i) then skipBlanks chars (i + 1) else i
+
+isBlank : Char -> Bool
+isBlank c = c == ' ' || c == '\t' || c == '\n' || c == '\r'
+
+charAt : Array Char -> Int -> Option Char
+charAt chars i = if i < arrayLength chars then Some chars[i] else None
+
+charsBetween : Array Char -> Int -> Int -> String
+charsBetween chars from to = stringFromChars chars.[from..to]

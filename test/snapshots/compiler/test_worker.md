@@ -1,17 +1,19 @@
 # META
-source_lines=534
+source_lines=665
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_worker.mdk — the interpreter child of `medaka test`: the
 -- parent that starts it, supervises it and attributes its aborts, and the child's
 -- own body (`runEvalWorker`).
 --
--- A panic is not catchable in Medaka, so every property and `test "…"` body the
--- interpreter evaluates runs in this child.  `tools/eval_props.mdk` owns the
+-- A panic is not catchable in Medaka, so every property, `test "…"` body and
+-- doctest example the interpreter evaluates runs in this child.  `tools/eval_props.mdk` owns the
 -- transcript between the two.
 
 import frontend.ast.{Decl, Expr}
-import tools.target_parse.{TestTarget, parsedTarget, parseTargetResult}
+import tools.target_parse.{
+  TestTarget, parsedTarget, parseTargetResult, targetExamples
+}
 import driver.loader.{readSource}
 import driver.build_cmd.{readPreludeSources, defaultMedakaRoot}
 import driver.interface_files.{PreludeInputs}
@@ -21,7 +23,12 @@ import eval.eval.{
   resetOutput, testCapableExterns, seedRunRng
 }
 import tools.doctest.{
-  ExResult(..), withPrinted, Engine(..), DoctestBatch(..), hasUseDecls
+  ExResult(..), withPrinted, Engine(..), DoctestBatch(..), Example, RunResult,
+  doctestBatch, exampleLabel, exampleLine, hasUseDecls, judgeExample,
+  runResultOf
+}
+import tools.test_doctests.{
+  DoctestTrees(..), ExampleEnv, exampleEnv, renderOneExample
 }
 import tools.prop_plan.{PlanEnv, PlanError, customPlansReachable}
 import tools.prop_runner.{
@@ -37,23 +44,25 @@ import tools.eval_props.{
 import tools.probe_transcript.{abortLine, testSeedRef, runUnderSeed}
 import tools.test_pins.{TargetPins}
 import tools.test_runner.{runOneTestEnv, uncapableExternsEnv}
-import support.util.{envOr, isNonEmptyL, splitNl}
+import support.util.{envOr, isNonEmptyL, joinNl, splitNl}
 import support.path.{dirOf, joinPath}
 import support.stage_count.{forwardStageLines, stageExit}
 import json.{Json(..), render}
-import list.{drop, indexed}
+import list.{drop, indexed, zipWith}
+import string.{splitOnce, trimAscii}
 import tools.test_decls.{rootTestsOf, uncapableExternsMsg}
-import tools.test_gate.{gateRefusal}
+import tools.test_gate.{TestReportError, gateRefusal}
 import tools.test_options.{PhaseScope(..), TestOptions, hasInterpEngine}
 import tools.test_props.{
   HelperValidation, helperProtocolResult, planProps, preparedPlanError,
   preparedPlans, preparedResults, propLineTests, rejectUnbridged,
   validateHelperPlans
 }
-import tools.test_selection.{propRequestsFor}
+import tools.test_selection.{filterExamplesByName, propRequestsFor}
 import tools.test_trees.{
   MultiRequest(..), ProgramTrees, StdlibTrees(..), TestPrelude, TreeUse(..),
-  helperElabDiags, holdTestPrelude, prepareMulti, prepareSingle, testPrelude
+  helperElabDiags, holdTestPrelude, prepareMulti, prepareSingle,
+  singleExamplesResolved, testPrelude
 }
 import int as Int
 
@@ -81,6 +90,30 @@ evalWorkerFor options prelude target pins (Ok trees)
       target.path
       options.filter
       (evalWorkerRequests props tests)
+
+-- The interpreter's results for the examples of [batch], from a child of their
+-- own: their trees hold the examples' bindings, which the other phases' do not.
+export
+interpretedDoctests : TestOptions ->
+  TestPrelude ->
+  TestTarget ->
+  DoctestBatch ->
+  <IO> RunResult
+interpretedDoctests options prelude target batch =
+  let stdlibDir = prelude.inputs.pnStdlibDir
+  let requests =
+    map
+      ((index, ex) =>
+        EvalExampleRequest index (exampleLabel ex) (exampleLine ex))
+      (indexed batch.examples)
+  let (EvalWorkerRows _ rows) =
+    superviseEvalWorker
+      (propWorkerCli stdlibDir)
+      (dirOf stdlibDir)
+      target.path
+      options.filter
+      requests
+  runResultOf (zipWith (ex (_, _, result) => (ex, result)) batch.examples rows)
 
 -- The evaluator child runs every selected law and `test` of a file in one
 -- process, so refs and memoized globals stay shared between them. A panic
@@ -114,10 +147,11 @@ evalWorkerRequests props tests =
       (indexed tests)
 
 -- [root] is the parent's install root: the worker reads its stdlib from there,
--- whichever binary [medaka] is. When a child's requests hold a `test`, what the
--- worker wrote to stderr reaches this process's stderr, so a body's own stderr
--- output is not lost and the panic that killed the worker is on that stream
--- too. A properties-only worker stays quiet, as the property child always was.
+-- whichever binary [medaka] is. When a child's requests hold a `test` or an
+-- example, what the worker wrote to stderr reaches this process's stderr, so a
+-- body's own stderr output is not lost and the panic that killed the worker is on
+-- that stream too; an example's row says what that panic was, so its line is left
+-- out. A properties-only worker stays quiet, as the property child always was.
 superviseEvalWorker : String ->
   String ->
   String ->
@@ -138,14 +172,21 @@ superviseEvalWorker medaka root target filterOpt requests0 = run requests0
             "could not start interpreter test worker: \{message}"
         Ok (code, stdout, workerErr) =>
           let stderr = forwardStageLines workerErr
+          let quoted = abortLine (splitNl stderr)
           if any isTestRequest requests then ePutStr stderr
+          if any isExampleRequest requests then
+            ePutStr
+              (joinNl (filter (l => trimAscii l /= quoted) (splitNl stderr)))
           let propDetail =
             workerAbortDetail
               "interpreter property worker batch aborted"
               code
               stderr
           let testDetail =
-            workerAbortDetail "interpreter test worker aborted" code stderr
+            if any isExampleRequest requests then
+              exampleAbortDetail code stderr
+            else
+              workerAbortDetail "interpreter test worker aborted" code stderr
           match takeEvalPropBootstrap stdout
             Err message =>
               if code == 0 then
@@ -187,7 +228,7 @@ attributeEvalAbort requests propDetail testDetail (Some (finished@(EvalWorkerRow
         (workerRuntimeRequestRows
           [culprit]
           propDetail
-          "\{testDetail}; the abort happened while this test was running"),
+          "\{testDetail}; the abort happened while this \{requestNoun culprit} was running"),
       later,
     )
 
@@ -200,9 +241,23 @@ workerAbortDetail summary code stderr =
   "\{summary} (exit \{intToString code})"
     ++ (if quoted == "" then "" else " — \{quoted}")
 
+-- The detail of a child that died over doctest examples.  In a checked program
+-- the only name the interpreter finds no value for is an extern it does not
+-- implement, which a compiled engine may.
+exampleAbortDetail : Int -> String -> String
+exampleAbortDetail code stderr =
+  match splitOnce "unbound identifier: " (abortLine (splitNl stderr))
+    Some (_, name) =>
+      "the interpreter does not provide the extern `\{name}`, which the run reached; `medaka test --engines native` compiles it"
+    None => workerAbortDetail "the interpreter stopped" code stderr
+
+requestNoun : EvalWorkerRequest -> String
+requestNoun (EvalExampleRequest _ _ _) = "example"
+requestNoun _ = "test"
+
 -- The target, the filter, the property count, then each request's fields: the
--- properties as name, seed, cases and the tests as index, name, line, each a
--- JSON string.
+-- properties as name, seed, cases and the tests and examples as kind, index,
+-- name, line, each a JSON string.
 workerPositionals : String ->
   Option String ->
   List EvalWorkerRequest ->
@@ -221,10 +276,15 @@ workerRequestPositionals ((EvalPropRequest (PropRequest name seed cases)) :: res
     :: render (JString (intToString cases))
     :: workerRequestPositionals rest
 workerRequestPositionals ((EvalTestRequest index name line) :: rest) =
-  render (JString (intToString index))
-    :: render (JString name)
-    :: render (JString (intToString line))
-    :: workerRequestPositionals rest
+  placedPositionals "test" index name line ++ workerRequestPositionals rest
+workerRequestPositionals ((EvalExampleRequest index label line) :: rest) =
+  placedPositionals "example" index label line ++ workerRequestPositionals rest
+
+placedPositionals : String -> Int -> String -> Int -> List String
+placedPositionals kind index name line =
+  map
+    (field => render (JString field))
+    [kind, intToString index, name, intToString line]
 
 workerPropRequests : List EvalWorkerRequest -> List PropRequest
 workerPropRequests = filterMap (request => match request
@@ -235,7 +295,11 @@ isTestRequest : EvalWorkerRequest -> Bool
 isTestRequest (EvalTestRequest _ _ _) = True
 isTestRequest _ = False
 
--- Each requested test as an errored row carrying [message].
+isExampleRequest : EvalWorkerRequest -> Bool
+isExampleRequest (EvalExampleRequest _ _ _) = True
+isExampleRequest _ = False
+
+-- Each requested test or example as an errored row carrying [message].
 erroredTestRows : List EvalWorkerRequest ->
   String ->
   List (String, Int, ExResult)
@@ -243,7 +307,8 @@ erroredTestRows requests message =
   filterMap
     (request => match request
       EvalTestRequest _ name line => Some (name, line, Errored message)
-      _ => None)
+      EvalExampleRequest _ label line => Some (label, line, Errored message)
+      EvalPropRequest _ => None)
     requests
 
 -- A property worker's runtime-error rows.
@@ -280,8 +345,7 @@ workerProtocolRows requests message =
 
 -- The internal worker reuses the normal loading, elaboration, helper injection,
 -- and actual-root-environment paths. It runs the property requests, then the
--- `test` requests, and no doctests: this child exists to contain the panics of
--- property and test evaluation.
+-- `test` requests, or a list of examples (`runExampleRequests`).
 export
 runEvalWorker : String -> Option String -> List EvalWorkerRequest -> <IO> Unit
 runEvalWorker target filterOpt requests =
@@ -313,7 +377,11 @@ runEvalWorkerSource target nonce filterOpt requests inputs =
   holdTestPrelude False inputs
   let prelude = testPrelude inputs
   currentEvalFile := target.path
-  if hasUseDecls target.decls then
+  if any isExampleRequest requests then
+    let examples = filterExamplesByName filterOpt (targetExamples target.source)
+    runExampleRequests nonce prelude target examples requests
+    emitEvalPropEnd nonce
+  else if hasUseDecls target.decls then
     let prepared = prepareMulti MultiRequest {
       prelude = prelude,
       target = target,
@@ -333,6 +401,69 @@ runEvalWorkerSource target nonce filterOpt requests inputs =
     let (trees, diags) = prepareSingle prelude target
     runEvalRequestRows nonce (Ok trees) (Some diags) target filterOpt requests
     emitEvalPropEnd nonce
+
+-- The [examples] the requests number, each judged and its row out before the next
+-- one starts.  What an example prints is no part of its row.
+runExampleRequests : String ->
+  TestPrelude ->
+  TestTarget ->
+  List Example ->
+  List EvalWorkerRequest ->
+  <IO> Unit
+runExampleRequests nonce prelude target examples requests =
+  match exampleTrees prelude target examples
+    Err err => evalWorkerDie (gateRefusal target err)
+    Ok (trees, batch) =>
+      let env = exampleEnv trees batch
+      emitEvalPropPrepared nonce
+      seedTestDraws ()
+      each
+        ((tag, request) => emitExampleRow nonce tag env batch request)
+        (indexed requests)
+
+-- The trees the examples run in, with resolve's verdict on each example in the
+-- batch.
+exampleTrees : TestPrelude ->
+  TestTarget ->
+  List Example ->
+  <IO> Result TestReportError (DoctestTrees, DoctestBatch)
+exampleTrees prelude target examples
+  | hasUseDecls target.decls =
+    map
+      ((work, batch) => (DtPair (work ()), batch))
+      (prepareMulti MultiRequest {
+        prelude = prelude,
+        target = target,
+        treeUse = TreesWithExamples,
+        batch = doctestBatch target.decls examples,
+        stdlibTrees = FromShippedFiles,
+        held = False,
+      })
+  | otherwise =
+    let (batch, program) = singleExamplesResolved prelude target examples
+    Ok (DtSingle prelude target program, batch)
+
+emitExampleRow : String ->
+  Int ->
+  Result String ExampleEnv ->
+  DoctestBatch ->
+  EvalWorkerRequest ->
+  <IO> Unit
+emitExampleRow nonce tag env batch (EvalExampleRequest index label line) =
+  resetOutput ()
+  match (drop index batch.examples, drop index batch.bindings)
+    (ex :: _, synth :: _) if exampleLine ex == line =>
+      let rendered = andThen env (e => renderOneExample e synth index ex)
+      emitEvalTestRow nonce tag label line (judgeExample rendered synth ex)
+    _ =>
+      emitEvalTestRow
+        nonce
+        tag
+        label
+        line
+        (Errored
+          "the interpreter's child selected different examples than its parent: none at index \{intToString index}, line \{intToString line}")
+emitExampleRow _ _ _ _ _ = ()
 
 emitWorkerRuntimeRows : String -> List PropRequest -> String -> <IO> Unit
 emitWorkerRuntimeRows nonce requests detail =
@@ -505,7 +636,6 @@ runRequestedTests : String ->
 runRequestedTests nonce env tests requests0 = go 0 requests0
   where
     go _ [] = ()
-    go tag ((EvalPropRequest _) :: rest) = go (tag + 1) rest
     go tag ((EvalTestRequest index name line) :: rest) =
       match drop index tests
         (selectedName, selectedLine, body) :: _ if selectedName == name
@@ -527,46 +657,51 @@ runRequestedTests nonce env tests requests0 = go 0 requests0
             (Errored
               "interpreter test worker selected different tests than its parent: no test \{debug name} at index \{intToString index}, line \{intToString line}")
       go (tag + 1) rest
+    go tag (_ :: rest) = go (tag + 1) rest
 
 emitTestRequestErrors : String -> String -> List EvalWorkerRequest -> <IO> Unit
 emitTestRequestErrors nonce message requests0 = go 0 requests0
   where
     go _ [] = ()
-    go tag ((EvalPropRequest _) :: rest) = go (tag + 1) rest
     go tag ((EvalTestRequest _ name line) :: rest) =
       emitEvalTestRow nonce tag name line (Errored message)
       go (tag + 1) rest
+    go tag (_ :: rest) = go (tag + 1) rest
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Expr" false))))
-(DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false) (mem "parsedTarget" false) (mem "parseTargetResult" false))))
+(DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false) (mem "parsedTarget" false) (mem "parseTargetResult" false) (mem "targetExamples" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "readSource" false))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeSources" false) (mem "defaultMedakaRoot" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "Value" false) (mem "EvalEnv" false) (mem "evalModulesRootEvalEnvFacts" false) (mem "currentEvalFile" false) (mem "readOutput" false) (mem "resetOutput" false) (mem "testCapableExterns" false) (mem "seedRunRng" false))))
-(DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "withPrinted" false) (mem "Engine" true) (mem "DoctestBatch" true) (mem "hasUseDecls" false))))
+(DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "withPrinted" false) (mem "Engine" true) (mem "DoctestBatch" true) (mem "Example" false) (mem "RunResult" false) (mem "doctestBatch" false) (mem "exampleLabel" false) (mem "exampleLine" false) (mem "hasUseDecls" false) (mem "judgeExample" false) (mem "runResultOf" false))))
+(DUse false (UseGroup ("tools" "test_doctests") ((mem "DoctestTrees" true) (mem "ExampleEnv" false) (mem "exampleEnv" false) (mem "renderOneExample" false))))
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanEnv" false) (mem "PlanError" false) (mem "customPlansReachable" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "streamPreparedPropRequests" false) (mem "PreparedPropRequest" false) (mem "PropHelper" false) (mem "PropResult" true) (mem "PropStatus" true) (mem "PropFailureKind" true) (mem "PropRequest" true))))
 (DUse false (UseGroup ("tools" "eval_props") ((mem "EvalWorkerRequest" true) (mem "EvalWorkerRows" true) (mem "emitEvalPropPrepared" false) (mem "emitEvalPropRow" false) (mem "emitEvalTestRow" false) (mem "emitEvalPropRows" false) (mem "emitEvalPropEnd" false) (mem "decodeEvalPropRows" false) (mem "decodeEvalPropPrefix" false) (mem "startEvalPropWorker" false) (mem "takeEvalPropBootstrap" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "abortLine" false) (mem "testSeedRef" false) (mem "runUnderSeed" false))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TargetPins" false))))
 (DUse false (UseGroup ("tools" "test_runner") ((mem "runOneTestEnv" false) (mem "uncapableExternsEnv" false))))
-(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "isNonEmptyL" false) (mem "splitNl" false))))
+(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "isNonEmptyL" false) (mem "joinNl" false) (mem "splitNl" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "joinPath" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false) (mem "stageExit" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "render" false))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "indexed" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "indexed" false) (mem "zipWith" false))))
+(DUse false (UseGroup ("string") ((mem "splitOnce" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("tools" "test_decls") ((mem "rootTestsOf" false) (mem "uncapableExternsMsg" false))))
-(DUse false (UseGroup ("tools" "test_gate") ((mem "gateRefusal" false))))
+(DUse false (UseGroup ("tools" "test_gate") ((mem "TestReportError" false) (mem "gateRefusal" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "PhaseScope" true) (mem "TestOptions" false) (mem "hasInterpEngine" false))))
 (DUse false (UseGroup ("tools" "test_props") ((mem "HelperValidation" false) (mem "helperProtocolResult" false) (mem "planProps" false) (mem "preparedPlanError" false) (mem "preparedPlans" false) (mem "preparedResults" false) (mem "propLineTests" false) (mem "rejectUnbridged" false) (mem "validateHelperPlans" false))))
-(DUse false (UseGroup ("tools" "test_selection") ((mem "propRequestsFor" false))))
-(DUse false (UseGroup ("tools" "test_trees") ((mem "MultiRequest" true) (mem "ProgramTrees" false) (mem "StdlibTrees" true) (mem "TestPrelude" false) (mem "TreeUse" true) (mem "helperElabDiags" false) (mem "holdTestPrelude" false) (mem "prepareMulti" false) (mem "prepareSingle" false) (mem "testPrelude" false))))
+(DUse false (UseGroup ("tools" "test_selection") ((mem "filterExamplesByName" false) (mem "propRequestsFor" false))))
+(DUse false (UseGroup ("tools" "test_trees") ((mem "MultiRequest" true) (mem "ProgramTrees" false) (mem "StdlibTrees" true) (mem "TestPrelude" false) (mem "TreeUse" true) (mem "helperElabDiags" false) (mem "holdTestPrelude" false) (mem "prepareMulti" false) (mem "prepareSingle" false) (mem "singleExamplesResolved" false) (mem "testPrelude" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DTypeSig true "evalWorkerFor" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestPrelude") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ProgramTrees")) (TyEffect ("IO") None (TyCon "EvalWorkerRows"))))))))
 (DFunDef false "evalWorkerFor" (PWild PWild PWild PWild (PCon "Err" PWild)) (EApp (EApp (EVar "EvalWorkerRows") (EListLit)) (EListLit)))
 (DFunDef false "evalWorkerFor" ((PVar "options") (PVar "prelude") (PVar "target") (PVar "pins") (PCon "Ok" (PVar "trees"))) (EIf (EApp (EVar "not") (EApp (EVar "hasInterpEngine") (EFieldAccess (EVar "options") "engines"))) (EApp (EApp (EVar "EvalWorkerRows") (EListLit)) (EListLit)) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "stdlibDir") (EFieldAccess (EFieldAccess (EVar "prelude") "inputs") "pnStdlibDir")) (DoLet false false (PVar "props") (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "EngInterp"))) (DoLet false false (PVar "tests") (EMatch (EFieldAccess (EVar "options") "phases") (arm (PCon "PropsAndTests") () (EApp (EApp (EApp (EVar "rootTestsOf") (EFieldAccess (EVar "options") "filter")) (EVar "target")) (EFieldAccess (EVar "trees") "modules"))) (arm (PCon "PropsOnly") () (EListLit)))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "superviseEvalWorker") (EApp (EVar "propWorkerCli") (EVar "stdlibDir"))) (EApp (EVar "dirOf") (EVar "stdlibDir"))) (EFieldAccess (EVar "target") "path")) (EFieldAccess (EVar "options") "filter")) (EApp (EApp (EVar "evalWorkerRequests") (EVar "props")) (EVar "tests"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "interpretedDoctests" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestPrelude") (TyFun (TyCon "TestTarget") (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyCon "RunResult")))))))
+(DFunDef false "interpretedDoctests" ((PVar "options") (PVar "prelude") (PVar "target") (PVar "batch")) (EBlock (DoLet false false (PVar "stdlibDir") (EFieldAccess (EFieldAccess (EVar "prelude") "inputs") "pnStdlibDir")) (DoLet false false (PVar "requests") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "index") (PVar "ex"))) (EApp (EApp (EApp (EVar "EvalExampleRequest") (EVar "index")) (EApp (EVar "exampleLabel") (EVar "ex"))) (EApp (EVar "exampleLine") (EVar "ex"))))) (EApp (EVar "indexed") (EFieldAccess (EVar "batch") "examples")))) (DoLet false false (PCon "EvalWorkerRows" PWild (PVar "rows")) (EApp (EApp (EApp (EApp (EApp (EVar "superviseEvalWorker") (EApp (EVar "propWorkerCli") (EVar "stdlibDir"))) (EApp (EVar "dirOf") (EVar "stdlibDir"))) (EFieldAccess (EVar "target") "path")) (EFieldAccess (EVar "options") "filter")) (EVar "requests"))) (DoExpr (EApp (EVar "runResultOf") (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "ex") (PTuple PWild PWild (PVar "result"))) (ETuple (EVar "ex") (EVar "result")))) (EFieldAccess (EVar "batch") "examples")) (EVar "rows"))))))
 (DTypeSig false "propWorkerCli" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "propWorkerCli" ((PVar "stdlibDir")) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" PWild) () (EApp (EVar "executablePath") (ELit LUnit))) (arm (PCon "None") () (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "stdlibDir"))) (ELit (LString "medaka"))))))
 (DTypeSig false "appendWorkerRows" (TyFun (TyCon "EvalWorkerRows") (TyFun (TyCon "EvalWorkerRows") (TyCon "EvalWorkerRows"))))
@@ -574,25 +709,36 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DTypeSig false "evalWorkerRequests" (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")))))
 (DFunDef false "evalWorkerRequests" ((PVar "props") (PVar "tests")) (EBinOp "++" (EApp (EApp (EVar "map") (EVar "EvalPropRequest")) (EVar "props")) (EApp (EApp (EVar "map") (ELam ((PVar "indexedTest")) (EMatch (EVar "indexedTest") (arm (PTuple (PVar "index") (PTuple (PVar "name") (PVar "line") PWild)) () (EApp (EApp (EApp (EVar "EvalTestRequest") (EVar "index")) (EVar "name")) (EVar "line")))))) (EApp (EVar "indexed") (EVar "tests")))))
 (DTypeSig false "superviseEvalWorker" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyEffect ("IO") None (TyCon "EvalWorkerRows"))))))))
-(DFunDef false "superviseEvalWorker" ((PVar "medaka") (PVar "root") (PVar "target") (PVar "filterOpt") (PVar "requests0")) (ELetGroup ((lgb "run" (clause ((PList)) (EApp (EApp (EVar "EvalWorkerRows") (EListLit)) (EListLit))) (clause ((PVar "requests")) (EBlock (DoLet false false (PVar "argv") (EBinOp "++" (EListLit (ELit (LString "test")) (ELit (LString "--eval-worker"))) (EApp (EApp (EApp (EVar "workerPositionals") (EVar "target")) (EVar "filterOpt")) (EVar "requests")))) (DoExpr (EMatch (EApp (EVar "runUnderSeed") (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_ROOT=")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ""))) (EVar "medaka")) (EVar "argv"))) (arm (PCon "Err" (PVar "message")) () (EApp (EApp (EApp (EVar "workerRuntimeRequestRows") (EVar "requests")) (EBinOp "++" (EBinOp "++" (ELit (LString "could not start interpreter property worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))) (EBinOp "++" (EBinOp "++" (ELit (LString "could not start interpreter test worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "stdout") (PVar "workerErr"))) () (EBlock (DoLet false false (PVar "stderr") (EApp (EVar "forwardStageLines") (EVar "workerErr"))) (DoExpr (EIf (EApp (EApp (EVar "any") (EVar "isTestRequest")) (EVar "requests")) (EApp (EVar "ePutStr") (EVar "stderr")) (ELit LUnit))) (DoLet false false (PVar "propDetail") (EApp (EApp (EApp (EVar "workerAbortDetail") (ELit (LString "interpreter property worker batch aborted"))) (EVar "code")) (EVar "stderr"))) (DoLet false false (PVar "testDetail") (EApp (EApp (EApp (EVar "workerAbortDetail") (ELit (LString "interpreter test worker aborted"))) (EVar "code")) (EVar "stderr"))) (DoExpr (EMatch (EApp (EVar "takeEvalPropBootstrap") (EVar "stdout")) (arm (PCon "Err" (PVar "message")) () (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EApp (EApp (EVar "workerProtocolRows") (EVar "requests")) (EVar "message")) (EApp (EApp (EApp (EVar "workerRuntimeRequestRows") (EVar "requests")) (EVar "propDetail")) (EVar "testDetail")))) (arm (PCon "Ok" (PTuple (PVar "nonce") (PVar "transcript"))) () (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EBlock (DoLet false false (PVar "decoded") (EApp (EApp (EApp (EVar "decodeEvalPropRows") (EVar "nonce")) (EVar "requests")) (EVar "transcript"))) (DoExpr (EMatch (EVar "decoded") (arm (PCon "Ok" (PVar "rows")) () (EVar "rows")) (arm (PCon "Err" (PVar "message")) () (EApp (EApp (EVar "workerProtocolRows") (EVar "requests")) (EVar "message")))))) (EBlock (DoLet false false (PTuple (PVar "decided") (PVar "later")) (EApp (EApp (EApp (EApp (EVar "attributeEvalAbort") (EVar "requests")) (EVar "propDetail")) (EVar "testDetail")) (EApp (EApp (EApp (EVar "decodeEvalPropPrefix") (EVar "nonce")) (EVar "requests")) (EVar "transcript")))) (DoExpr (EApp (EApp (EVar "appendWorkerRows") (EVar "decided")) (EApp (EVar "run") (EVar "later"))))))))))))))))) (EApp (EVar "run") (EVar "requests0"))))
+(DFunDef false "superviseEvalWorker" ((PVar "medaka") (PVar "root") (PVar "target") (PVar "filterOpt") (PVar "requests0")) (ELetGroup ((lgb "run" (clause ((PList)) (EApp (EApp (EVar "EvalWorkerRows") (EListLit)) (EListLit))) (clause ((PVar "requests")) (EBlock (DoLet false false (PVar "argv") (EBinOp "++" (EListLit (ELit (LString "test")) (ELit (LString "--eval-worker"))) (EApp (EApp (EApp (EVar "workerPositionals") (EVar "target")) (EVar "filterOpt")) (EVar "requests")))) (DoExpr (EMatch (EApp (EVar "runUnderSeed") (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_ROOT=")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ""))) (EVar "medaka")) (EVar "argv"))) (arm (PCon "Err" (PVar "message")) () (EApp (EApp (EApp (EVar "workerRuntimeRequestRows") (EVar "requests")) (EBinOp "++" (EBinOp "++" (ELit (LString "could not start interpreter property worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))) (EBinOp "++" (EBinOp "++" (ELit (LString "could not start interpreter test worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "stdout") (PVar "workerErr"))) () (EBlock (DoLet false false (PVar "stderr") (EApp (EVar "forwardStageLines") (EVar "workerErr"))) (DoLet false false (PVar "quoted") (EApp (EVar "abortLine") (EApp (EVar "splitNl") (EVar "stderr")))) (DoExpr (EIf (EApp (EApp (EVar "any") (EVar "isTestRequest")) (EVar "requests")) (EApp (EVar "ePutStr") (EVar "stderr")) (ELit LUnit))) (DoExpr (EIf (EApp (EApp (EVar "any") (EVar "isExampleRequest")) (EVar "requests")) (EApp (EVar "ePutStr") (EApp (EVar "joinNl") (EApp (EApp (EVar "filter") (ELam ((PVar "l")) (EBinOp "/=" (EApp (EVar "trimAscii") (EVar "l")) (EVar "quoted")))) (EApp (EVar "splitNl") (EVar "stderr"))))) (ELit LUnit))) (DoLet false false (PVar "propDetail") (EApp (EApp (EApp (EVar "workerAbortDetail") (ELit (LString "interpreter property worker batch aborted"))) (EVar "code")) (EVar "stderr"))) (DoLet false false (PVar "testDetail") (EIf (EApp (EApp (EVar "any") (EVar "isExampleRequest")) (EVar "requests")) (EApp (EApp (EVar "exampleAbortDetail") (EVar "code")) (EVar "stderr")) (EApp (EApp (EApp (EVar "workerAbortDetail") (ELit (LString "interpreter test worker aborted"))) (EVar "code")) (EVar "stderr")))) (DoExpr (EMatch (EApp (EVar "takeEvalPropBootstrap") (EVar "stdout")) (arm (PCon "Err" (PVar "message")) () (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EApp (EApp (EVar "workerProtocolRows") (EVar "requests")) (EVar "message")) (EApp (EApp (EApp (EVar "workerRuntimeRequestRows") (EVar "requests")) (EVar "propDetail")) (EVar "testDetail")))) (arm (PCon "Ok" (PTuple (PVar "nonce") (PVar "transcript"))) () (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EBlock (DoLet false false (PVar "decoded") (EApp (EApp (EApp (EVar "decodeEvalPropRows") (EVar "nonce")) (EVar "requests")) (EVar "transcript"))) (DoExpr (EMatch (EVar "decoded") (arm (PCon "Ok" (PVar "rows")) () (EVar "rows")) (arm (PCon "Err" (PVar "message")) () (EApp (EApp (EVar "workerProtocolRows") (EVar "requests")) (EVar "message")))))) (EBlock (DoLet false false (PTuple (PVar "decided") (PVar "later")) (EApp (EApp (EApp (EApp (EVar "attributeEvalAbort") (EVar "requests")) (EVar "propDetail")) (EVar "testDetail")) (EApp (EApp (EApp (EVar "decodeEvalPropPrefix") (EVar "nonce")) (EVar "requests")) (EVar "transcript")))) (DoExpr (EApp (EApp (EVar "appendWorkerRows") (EVar "decided")) (EApp (EVar "run") (EVar "later"))))))))))))))))) (EApp (EVar "run") (EVar "requests0"))))
 (DTypeSig false "attributeEvalAbort" (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "EvalWorkerRows")) (TyTuple (TyCon "EvalWorkerRows") (TyApp (TyCon "List") (TyCon "EvalWorkerRequest"))))))))
 (DFunDef false "attributeEvalAbort" ((PVar "requests") (PVar "propDetail") (PVar "testDetail") (PCon "None")) (ETuple (EApp (EApp (EApp (EVar "workerRuntimeRequestRows") (EVar "requests")) (EVar "propDetail")) (EVar "testDetail")) (EListLit)))
-(DFunDef false "attributeEvalAbort" ((PVar "requests") (PVar "propDetail") (PVar "testDetail") (PCon "Some" (PAs "finished" (PCon "EvalWorkerRows" (PVar "props") (PVar "tests"))))) (EMatch (EApp (EApp (EVar "drop") (EBinOp "+" (EApp (EVar "length") (EVar "props")) (EApp (EVar "length") (EVar "tests")))) (EVar "requests")) (arm (PList) () (ETuple (EApp (EApp (EApp (EVar "workerRuntimeRequestRows") (EVar "requests")) (EVar "propDetail")) (EVar "testDetail")) (EListLit))) (arm (PCons (PVar "culprit") (PVar "later")) () (ETuple (EApp (EApp (EVar "appendWorkerRows") (EVar "finished")) (EApp (EApp (EApp (EVar "workerRuntimeRequestRows") (EListLit (EVar "culprit"))) (EVar "propDetail")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "testDetail"))) (ELit (LString "; the abort happened while this test was running"))))) (EVar "later")))))
+(DFunDef false "attributeEvalAbort" ((PVar "requests") (PVar "propDetail") (PVar "testDetail") (PCon "Some" (PAs "finished" (PCon "EvalWorkerRows" (PVar "props") (PVar "tests"))))) (EMatch (EApp (EApp (EVar "drop") (EBinOp "+" (EApp (EVar "length") (EVar "props")) (EApp (EVar "length") (EVar "tests")))) (EVar "requests")) (arm (PList) () (ETuple (EApp (EApp (EApp (EVar "workerRuntimeRequestRows") (EVar "requests")) (EVar "propDetail")) (EVar "testDetail")) (EListLit))) (arm (PCons (PVar "culprit") (PVar "later")) () (ETuple (EApp (EApp (EVar "appendWorkerRows") (EVar "finished")) (EApp (EApp (EApp (EVar "workerRuntimeRequestRows") (EListLit (EVar "culprit"))) (EVar "propDetail")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "testDetail"))) (ELit (LString "; the abort happened while this "))) (EApp (EVar "$core.display") (EApp (EVar "requestNoun") (EVar "culprit")))) (ELit (LString " was running"))))) (EVar "later")))))
 (DTypeSig true "workerAbortDetail" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "workerAbortDetail" ((PVar "summary") (PVar "code") (PVar "stderr")) (EBlock (DoLet false false (PVar "quoted") (EApp (EVar "abortLine") (EApp (EVar "splitNl") (EVar "stderr")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "summary"))) (ELit (LString " (exit "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ")"))) (EIf (EBinOp "==" (EVar "quoted") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString " — ")) (EApp (EVar "$core.display") (EVar "quoted"))) (ELit (LString ""))))))))
+(DTypeSig false "exampleAbortDetail" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "exampleAbortDetail" ((PVar "code") (PVar "stderr")) (EMatch (EApp (EApp (EVar "splitOnce") (ELit (LString "unbound identifier: "))) (EApp (EVar "abortLine") (EApp (EVar "splitNl") (EVar "stderr")))) (arm (PCon "Some" (PTuple PWild (PVar "name"))) () (EBinOp "++" (EBinOp "++" (ELit (LString "the interpreter does not provide the extern `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`, which the run reached; `medaka test --engines native` compiles it")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "workerAbortDetail") (ELit (LString "the interpreter stopped"))) (EVar "code")) (EVar "stderr")))))
+(DTypeSig false "requestNoun" (TyFun (TyCon "EvalWorkerRequest") (TyCon "String")))
+(DFunDef false "requestNoun" ((PCon "EvalExampleRequest" PWild PWild PWild)) (ELit (LString "example")))
+(DFunDef false "requestNoun" (PWild) (ELit (LString "test")))
 (DTypeSig false "workerPositionals" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "workerPositionals" ((PVar "target") (PVar "filterOpt") (PVar "requests")) (EBinOp "::" (EVar "target") (EBinOp "::" (EApp (EVar "render") (EApp (EApp (EVar "optionOr") (EVar "JNull")) (EApp (EApp (EVar "map") (EVar "JString")) (EVar "filterOpt")))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EApp (EVar "intToString") (EApp (EVar "length") (EApp (EVar "workerPropRequests") (EVar "requests")))))) (EApp (EVar "workerRequestPositionals") (EVar "requests"))))))
 (DTypeSig false "workerRequestPositionals" (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "workerRequestPositionals" ((PList)) (EListLit))
 (DFunDef false "workerRequestPositionals" ((PCons (PCon "EvalPropRequest" (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases"))) (PVar "rest"))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EVar "name"))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EApp (EVar "intToString") (EVar "seed")))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EApp (EVar "intToString") (EVar "cases")))) (EApp (EVar "workerRequestPositionals") (EVar "rest"))))))
-(DFunDef false "workerRequestPositionals" ((PCons (PCon "EvalTestRequest" (PVar "index") (PVar "name") (PVar "line")) (PVar "rest"))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EApp (EVar "intToString") (EVar "index")))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EVar "name"))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EApp (EVar "intToString") (EVar "line")))) (EApp (EVar "workerRequestPositionals") (EVar "rest"))))))
+(DFunDef false "workerRequestPositionals" ((PCons (PCon "EvalTestRequest" (PVar "index") (PVar "name") (PVar "line")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "placedPositionals") (ELit (LString "test"))) (EVar "index")) (EVar "name")) (EVar "line")) (EApp (EVar "workerRequestPositionals") (EVar "rest"))))
+(DFunDef false "workerRequestPositionals" ((PCons (PCon "EvalExampleRequest" (PVar "index") (PVar "label") (PVar "line")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "placedPositionals") (ELit (LString "example"))) (EVar "index")) (EVar "label")) (EVar "line")) (EApp (EVar "workerRequestPositionals") (EVar "rest"))))
+(DTypeSig false "placedPositionals" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "placedPositionals" ((PVar "kind") (PVar "index") (PVar "name") (PVar "line")) (EApp (EApp (EVar "map") (ELam ((PVar "field")) (EApp (EVar "render") (EApp (EVar "JString") (EVar "field"))))) (EListLit (EVar "kind") (EApp (EVar "intToString") (EVar "index")) (EVar "name") (EApp (EVar "intToString") (EVar "line")))))
 (DTypeSig false "workerPropRequests" (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyApp (TyCon "List") (TyCon "PropRequest"))))
 (DFunDef false "workerPropRequests" () (EApp (EVar "filterMap") (ELam ((PVar "request")) (EMatch (EVar "request") (arm (PCon "EvalPropRequest" (PVar "propRequest")) () (EApp (EVar "Some") (EVar "propRequest"))) (arm PWild () (EVar "None"))))))
 (DTypeSig false "isTestRequest" (TyFun (TyCon "EvalWorkerRequest") (TyCon "Bool")))
 (DFunDef false "isTestRequest" ((PCon "EvalTestRequest" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "isTestRequest" (PWild) (EVar "False"))
+(DTypeSig false "isExampleRequest" (TyFun (TyCon "EvalWorkerRequest") (TyCon "Bool")))
+(DFunDef false "isExampleRequest" ((PCon "EvalExampleRequest" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isExampleRequest" (PWild) (EVar "False"))
 (DTypeSig false "erroredTestRows" (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "ExResult"))))))
-(DFunDef false "erroredTestRows" ((PVar "requests") (PVar "message")) (EApp (EApp (EVar "filterMap") (ELam ((PVar "request")) (EMatch (EVar "request") (arm (PCon "EvalTestRequest" PWild (PVar "name") (PVar "line")) () (EApp (EVar "Some") (ETuple (EVar "name") (EVar "line") (EApp (EVar "Errored") (EVar "message"))))) (arm PWild () (EVar "None"))))) (EVar "requests")))
+(DFunDef false "erroredTestRows" ((PVar "requests") (PVar "message")) (EApp (EApp (EVar "filterMap") (ELam ((PVar "request")) (EMatch (EVar "request") (arm (PCon "EvalTestRequest" PWild (PVar "name") (PVar "line")) () (EApp (EVar "Some") (ETuple (EVar "name") (EVar "line") (EApp (EVar "Errored") (EVar "message"))))) (arm (PCon "EvalExampleRequest" PWild (PVar "label") (PVar "line")) () (EApp (EVar "Some") (ETuple (EVar "label") (EVar "line") (EApp (EVar "Errored") (EVar "message"))))) (arm (PCon "EvalPropRequest" PWild) () (EVar "None"))))) (EVar "requests")))
 (DTypeSig false "workerRuntimeRows" (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "PropResult")))))
 (DFunDef false "workerRuntimeRows" ((PList) PWild) (EListLit))
 (DFunDef false "workerRuntimeRows" ((PCons (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases")) (PVar "rest")) (PVar "message")) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropRuntimeError"))) (EVar "message")) (EVar "seed")) (EVar "cases")) (EApp (EApp (EVar "workerRuntimeRows") (EVar "rest")) (EVar "message"))))
@@ -605,7 +751,14 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DTypeSig false "evalWorkerDie" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "evalWorkerDie" ((PVar "message")) (ELet false PWild (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test --eval-worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))) (EApp (EVar "stageExit") (ELit (LInt 1)))))
 (DTypeSig false "runEvalWorkerSource" (TyFun (TyCon "TestTarget") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))))))
-(DFunDef false "runEvalWorkerSource" ((PVar "target") (PVar "nonce") (PVar "filterOpt") (PVar "requests") (PVar "inputs")) (EBlock (DoExpr (EApp (EApp (EVar "holdTestPrelude") (EVar "False")) (EVar "inputs"))) (DoLet false false (PVar "prelude") (EApp (EVar "testPrelude") (EVar "inputs"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "currentEvalFile")) (EFieldAccess (EVar "target") "path"))) (DoExpr (EIf (EApp (EVar "hasUseDecls") (EFieldAccess (EVar "target") "decls")) (EBlock (DoLet false false (PVar "prepared") (EApp (EVar "prepareMulti") (ERecordCreate "MultiRequest" ((fa "prelude" (EVar "prelude")) (fa "target" (EVar "target")) (fa "treeUse" (EVar "TreesAsWritten")) (fa "batch" (ERecordCreate "DoctestBatch" ((fa "examples" (EListLit)) (fa "bindings" (EListLit))))) (fa "stdlibTrees" (EVar "FromSource")) (fa "held" (EVar "False")))))) (DoExpr (EMatch (EVar "prepared") (arm (PCon "Err" (PVar "err")) () (EApp (EVar "evalWorkerDie") (EApp (EApp (EVar "gateRefusal") (EVar "target")) (EVar "err")))) (arm (PCon "Ok" (PTuple (PVar "work") PWild)) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalRequestRows") (EVar "nonce")) (EApp (EVar "work") (ELit LUnit))) (EVar "None")) (EVar "target")) (EVar "filterOpt")) (EVar "requests"))) (DoExpr (EApp (EVar "emitEvalPropEnd") (EVar "nonce")))))))) (EBlock (DoLet false false (PTuple (PVar "trees") (PVar "diags")) (EApp (EApp (EVar "prepareSingle") (EVar "prelude")) (EVar "target"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalRequestRows") (EVar "nonce")) (EApp (EVar "Ok") (EVar "trees"))) (EApp (EVar "Some") (EVar "diags"))) (EVar "target")) (EVar "filterOpt")) (EVar "requests"))) (DoExpr (EApp (EVar "emitEvalPropEnd") (EVar "nonce"))))))))
+(DFunDef false "runEvalWorkerSource" ((PVar "target") (PVar "nonce") (PVar "filterOpt") (PVar "requests") (PVar "inputs")) (EBlock (DoExpr (EApp (EApp (EVar "holdTestPrelude") (EVar "False")) (EVar "inputs"))) (DoLet false false (PVar "prelude") (EApp (EVar "testPrelude") (EVar "inputs"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "currentEvalFile")) (EFieldAccess (EVar "target") "path"))) (DoExpr (EIf (EApp (EApp (EVar "any") (EVar "isExampleRequest")) (EVar "requests")) (EBlock (DoLet false false (PVar "examples") (EApp (EApp (EVar "filterExamplesByName") (EVar "filterOpt")) (EApp (EVar "targetExamples") (EFieldAccess (EVar "target") "source")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "runExampleRequests") (EVar "nonce")) (EVar "prelude")) (EVar "target")) (EVar "examples")) (EVar "requests"))) (DoExpr (EApp (EVar "emitEvalPropEnd") (EVar "nonce")))) (EIf (EApp (EVar "hasUseDecls") (EFieldAccess (EVar "target") "decls")) (EBlock (DoLet false false (PVar "prepared") (EApp (EVar "prepareMulti") (ERecordCreate "MultiRequest" ((fa "prelude" (EVar "prelude")) (fa "target" (EVar "target")) (fa "treeUse" (EVar "TreesAsWritten")) (fa "batch" (ERecordCreate "DoctestBatch" ((fa "examples" (EListLit)) (fa "bindings" (EListLit))))) (fa "stdlibTrees" (EVar "FromSource")) (fa "held" (EVar "False")))))) (DoExpr (EMatch (EVar "prepared") (arm (PCon "Err" (PVar "err")) () (EApp (EVar "evalWorkerDie") (EApp (EApp (EVar "gateRefusal") (EVar "target")) (EVar "err")))) (arm (PCon "Ok" (PTuple (PVar "work") PWild)) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalRequestRows") (EVar "nonce")) (EApp (EVar "work") (ELit LUnit))) (EVar "None")) (EVar "target")) (EVar "filterOpt")) (EVar "requests"))) (DoExpr (EApp (EVar "emitEvalPropEnd") (EVar "nonce")))))))) (EBlock (DoLet false false (PTuple (PVar "trees") (PVar "diags")) (EApp (EApp (EVar "prepareSingle") (EVar "prelude")) (EVar "target"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalRequestRows") (EVar "nonce")) (EApp (EVar "Ok") (EVar "trees"))) (EApp (EVar "Some") (EVar "diags"))) (EVar "target")) (EVar "filterOpt")) (EVar "requests"))) (DoExpr (EApp (EVar "emitEvalPropEnd") (EVar "nonce")))))))))
+(DTypeSig false "runExampleRequests" (TyFun (TyCon "String") (TyFun (TyCon "TestPrelude") (TyFun (TyCon "TestTarget") (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyEffect ("IO") None (TyCon "Unit"))))))))
+(DFunDef false "runExampleRequests" ((PVar "nonce") (PVar "prelude") (PVar "target") (PVar "examples") (PVar "requests")) (EMatch (EApp (EApp (EApp (EVar "exampleTrees") (EVar "prelude")) (EVar "target")) (EVar "examples")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "evalWorkerDie") (EApp (EApp (EVar "gateRefusal") (EVar "target")) (EVar "err")))) (arm (PCon "Ok" (PTuple (PVar "trees") (PVar "batch"))) () (EBlock (DoLet false false (PVar "env") (EApp (EApp (EVar "exampleEnv") (EVar "trees")) (EVar "batch"))) (DoExpr (EApp (EVar "emitEvalPropPrepared") (EVar "nonce"))) (DoExpr (EApp (EVar "seedTestDraws") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "tag") (PVar "request"))) (EApp (EApp (EApp (EApp (EApp (EVar "emitExampleRow") (EVar "nonce")) (EVar "tag")) (EVar "env")) (EVar "batch")) (EVar "request")))) (EApp (EVar "indexed") (EVar "requests"))))))))
+(DTypeSig false "exampleTrees" (TyFun (TyCon "TestPrelude") (TyFun (TyCon "TestTarget") (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyTuple (TyCon "DoctestTrees") (TyCon "DoctestBatch"))))))))
+(DFunDef false "exampleTrees" ((PVar "prelude") (PVar "target") (PVar "examples")) (EIf (EApp (EVar "hasUseDecls") (EFieldAccess (EVar "target") "decls")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "work") (PVar "batch"))) (ETuple (EApp (EVar "DtPair") (EApp (EVar "work") (ELit LUnit))) (EVar "batch")))) (EApp (EVar "prepareMulti") (ERecordCreate "MultiRequest" ((fa "prelude" (EVar "prelude")) (fa "target" (EVar "target")) (fa "treeUse" (EVar "TreesWithExamples")) (fa "batch" (EApp (EApp (EVar "doctestBatch") (EFieldAccess (EVar "target") "decls")) (EVar "examples"))) (fa "stdlibTrees" (EVar "FromShippedFiles")) (fa "held" (EVar "False")))))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PTuple (PVar "batch") (PVar "program")) (EApp (EApp (EApp (EVar "singleExamplesResolved") (EVar "prelude")) (EVar "target")) (EVar "examples"))) (DoExpr (EApp (EVar "Ok") (ETuple (EApp (EApp (EApp (EVar "DtSingle") (EVar "prelude")) (EVar "target")) (EVar "program")) (EVar "batch"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "emitExampleRow" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ExampleEnv")) (TyFun (TyCon "DoctestBatch") (TyFun (TyCon "EvalWorkerRequest") (TyEffect ("IO") None (TyCon "Unit"))))))))
+(DFunDef false "emitExampleRow" ((PVar "nonce") (PVar "tag") (PVar "env") (PVar "batch") (PCon "EvalExampleRequest" (PVar "index") (PVar "label") (PVar "line"))) (EBlock (DoExpr (EApp (EVar "resetOutput") (ELit LUnit))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "drop") (EVar "index")) (EFieldAccess (EVar "batch") "examples")) (EApp (EApp (EVar "drop") (EVar "index")) (EFieldAccess (EVar "batch") "bindings"))) (arm (PTuple (PCons (PVar "ex") PWild) (PCons (PVar "synth") PWild)) ((GBool (EBinOp "==" (EApp (EVar "exampleLine") (EVar "ex")) (EVar "line")))) (EBlock (DoLet false false (PVar "rendered") (EApp (EApp (EVar "andThen") (EVar "env")) (ELam ((PVar "e")) (EApp (EApp (EApp (EApp (EVar "renderOneExample") (EVar "e")) (EVar "synth")) (EVar "index")) (EVar "ex"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitEvalTestRow") (EVar "nonce")) (EVar "tag")) (EVar "label")) (EVar "line")) (EApp (EApp (EApp (EVar "judgeExample") (EVar "rendered")) (EVar "synth")) (EVar "ex")))))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EVar "emitEvalTestRow") (EVar "nonce")) (EVar "tag")) (EVar "label")) (EVar "line")) (EApp (EVar "Errored") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the interpreter's child selected different examples than its parent: none at index ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "index")))) (ELit (LString ", line "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString ""))))))))))
+(DFunDef false "emitExampleRow" (PWild PWild PWild PWild PWild) (ELit LUnit))
 (DTypeSig false "emitWorkerRuntimeRows" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "emitWorkerRuntimeRows" ((PVar "nonce") (PVar "requests") (PVar "detail")) (EApp (EApp (EVar "emitEvalPropRows") (EVar "nonce")) (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EVar "detail"))))
 (DTypeSig false "emitPlanErrorRows" (TyFun (TyCon "String") (TyFun (TyCon "PlanError") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyCon "Unit"))))))
@@ -631,40 +784,44 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DTypeSig false "seedTestDraws" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "seedTestDraws" (PWild) (EMatch (EApp (EApp (EVar "flatMap") (EVar "Int.parse")) (EApp (EVar "getEnv") (ELit (LString "MEDAKA_SEED")))) (arm (PCon "Some" (PVar "seed")) () (EApp (EVar "seedRunRng") (EVar "seed"))) (arm (PCon "None") () (ELit LUnit))))
 (DTypeSig false "runRequestedTests" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyRow ("IO") None))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyEffect ("IO") None (TyCon "Unit")))))))
-(DFunDef false "runRequestedTests" ((PVar "nonce") (PVar "env") (PVar "tests") (PVar "requests0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (ELit LUnit)) (clause ((PVar "tag") (PCons (PCon "EvalPropRequest" PWild) (PVar "rest"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "tag") (ELit (LInt 1)))) (EVar "rest"))) (clause ((PVar "tag") (PCons (PCon "EvalTestRequest" (PVar "index") (PVar "name") (PVar "line")) (PVar "rest"))) (EBlock (DoExpr (EMatch (EApp (EApp (EVar "drop") (EVar "index")) (EVar "tests")) (arm (PCons (PTuple (PVar "selectedName") (PVar "selectedLine") (PVar "body")) PWild) ((GBool (EBinOp "&&" (EBinOp "==" (EVar "selectedName") (EVar "name")) (EBinOp "==" (EVar "selectedLine") (EVar "line"))))) (EBlock (DoExpr (EApp (EVar "resetOutput") (ELit LUnit))) (DoLet false false (PVar "result") (EApp (EApp (EVar "runOneTestEnv") (EVar "env")) (EVar "body"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitEvalTestRow") (EVar "nonce")) (EVar "tag")) (EVar "name")) (EVar "line")) (EApp (EApp (EApp (EVar "withPrinted") (EApp (EVar "readOutput") (ELit LUnit))) (ELit (LString ""))) (EVar "result")))))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EVar "emitEvalTestRow") (EVar "nonce")) (EVar "tag")) (EVar "name")) (EVar "line")) (EApp (EVar "Errored") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "interpreter test worker selected different tests than its parent: no test ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "name")))) (ELit (LString " at index "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "index")))) (ELit (LString ", line "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString "")))))))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "tag") (ELit (LInt 1)))) (EVar "rest"))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "requests0"))))
+(DFunDef false "runRequestedTests" ((PVar "nonce") (PVar "env") (PVar "tests") (PVar "requests0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (ELit LUnit)) (clause ((PVar "tag") (PCons (PCon "EvalTestRequest" (PVar "index") (PVar "name") (PVar "line")) (PVar "rest"))) (EBlock (DoExpr (EMatch (EApp (EApp (EVar "drop") (EVar "index")) (EVar "tests")) (arm (PCons (PTuple (PVar "selectedName") (PVar "selectedLine") (PVar "body")) PWild) ((GBool (EBinOp "&&" (EBinOp "==" (EVar "selectedName") (EVar "name")) (EBinOp "==" (EVar "selectedLine") (EVar "line"))))) (EBlock (DoExpr (EApp (EVar "resetOutput") (ELit LUnit))) (DoLet false false (PVar "result") (EApp (EApp (EVar "runOneTestEnv") (EVar "env")) (EVar "body"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitEvalTestRow") (EVar "nonce")) (EVar "tag")) (EVar "name")) (EVar "line")) (EApp (EApp (EApp (EVar "withPrinted") (EApp (EVar "readOutput") (ELit LUnit))) (ELit (LString ""))) (EVar "result")))))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EVar "emitEvalTestRow") (EVar "nonce")) (EVar "tag")) (EVar "name")) (EVar "line")) (EApp (EVar "Errored") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "interpreter test worker selected different tests than its parent: no test ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "name")))) (ELit (LString " at index "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "index")))) (ELit (LString ", line "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString "")))))))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "tag") (ELit (LInt 1)))) (EVar "rest"))))) (clause ((PVar "tag") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "tag") (ELit (LInt 1)))) (EVar "rest"))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "requests0"))))
 (DTypeSig false "emitTestRequestErrors" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyEffect ("IO") None (TyCon "Unit"))))))
-(DFunDef false "emitTestRequestErrors" ((PVar "nonce") (PVar "message") (PVar "requests0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (ELit LUnit)) (clause ((PVar "tag") (PCons (PCon "EvalPropRequest" PWild) (PVar "rest"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "tag") (ELit (LInt 1)))) (EVar "rest"))) (clause ((PVar "tag") (PCons (PCon "EvalTestRequest" PWild (PVar "name") (PVar "line")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitEvalTestRow") (EVar "nonce")) (EVar "tag")) (EVar "name")) (EVar "line")) (EApp (EVar "Errored") (EVar "message")))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "tag") (ELit (LInt 1)))) (EVar "rest"))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "requests0"))))
+(DFunDef false "emitTestRequestErrors" ((PVar "nonce") (PVar "message") (PVar "requests0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (ELit LUnit)) (clause ((PVar "tag") (PCons (PCon "EvalTestRequest" PWild (PVar "name") (PVar "line")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitEvalTestRow") (EVar "nonce")) (EVar "tag")) (EVar "name")) (EVar "line")) (EApp (EVar "Errored") (EVar "message")))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "tag") (ELit (LInt 1)))) (EVar "rest"))))) (clause ((PVar "tag") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "tag") (ELit (LInt 1)))) (EVar "rest"))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "requests0"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Expr" false))))
-(DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false) (mem "parsedTarget" false) (mem "parseTargetResult" false))))
+(DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false) (mem "parsedTarget" false) (mem "parseTargetResult" false) (mem "targetExamples" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "readSource" false))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeSources" false) (mem "defaultMedakaRoot" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "Value" false) (mem "EvalEnv" false) (mem "evalModulesRootEvalEnvFacts" false) (mem "currentEvalFile" false) (mem "readOutput" false) (mem "resetOutput" false) (mem "testCapableExterns" false) (mem "seedRunRng" false))))
-(DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "withPrinted" false) (mem "Engine" true) (mem "DoctestBatch" true) (mem "hasUseDecls" false))))
+(DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "withPrinted" false) (mem "Engine" true) (mem "DoctestBatch" true) (mem "Example" false) (mem "RunResult" false) (mem "doctestBatch" false) (mem "exampleLabel" false) (mem "exampleLine" false) (mem "hasUseDecls" false) (mem "judgeExample" false) (mem "runResultOf" false))))
+(DUse false (UseGroup ("tools" "test_doctests") ((mem "DoctestTrees" true) (mem "ExampleEnv" false) (mem "exampleEnv" false) (mem "renderOneExample" false))))
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanEnv" false) (mem "PlanError" false) (mem "customPlansReachable" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "streamPreparedPropRequests" false) (mem "PreparedPropRequest" false) (mem "PropHelper" false) (mem "PropResult" true) (mem "PropStatus" true) (mem "PropFailureKind" true) (mem "PropRequest" true))))
 (DUse false (UseGroup ("tools" "eval_props") ((mem "EvalWorkerRequest" true) (mem "EvalWorkerRows" true) (mem "emitEvalPropPrepared" false) (mem "emitEvalPropRow" false) (mem "emitEvalTestRow" false) (mem "emitEvalPropRows" false) (mem "emitEvalPropEnd" false) (mem "decodeEvalPropRows" false) (mem "decodeEvalPropPrefix" false) (mem "startEvalPropWorker" false) (mem "takeEvalPropBootstrap" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "abortLine" false) (mem "testSeedRef" false) (mem "runUnderSeed" false))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TargetPins" false))))
 (DUse false (UseGroup ("tools" "test_runner") ((mem "runOneTestEnv" false) (mem "uncapableExternsEnv" false))))
-(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "isNonEmptyL" false) (mem "splitNl" false))))
+(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "isNonEmptyL" false) (mem "joinNl" false) (mem "splitNl" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "joinPath" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false) (mem "stageExit" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "render" false))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "indexed" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "indexed" false) (mem "zipWith" false))))
+(DUse false (UseGroup ("string") ((mem "splitOnce" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("tools" "test_decls") ((mem "rootTestsOf" false) (mem "uncapableExternsMsg" false))))
-(DUse false (UseGroup ("tools" "test_gate") ((mem "gateRefusal" false))))
+(DUse false (UseGroup ("tools" "test_gate") ((mem "TestReportError" false) (mem "gateRefusal" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "PhaseScope" true) (mem "TestOptions" false) (mem "hasInterpEngine" false))))
 (DUse false (UseGroup ("tools" "test_props") ((mem "HelperValidation" false) (mem "helperProtocolResult" false) (mem "planProps" false) (mem "preparedPlanError" false) (mem "preparedPlans" false) (mem "preparedResults" false) (mem "propLineTests" false) (mem "rejectUnbridged" false) (mem "validateHelperPlans" false))))
-(DUse false (UseGroup ("tools" "test_selection") ((mem "propRequestsFor" false))))
-(DUse false (UseGroup ("tools" "test_trees") ((mem "MultiRequest" true) (mem "ProgramTrees" false) (mem "StdlibTrees" true) (mem "TestPrelude" false) (mem "TreeUse" true) (mem "helperElabDiags" false) (mem "holdTestPrelude" false) (mem "prepareMulti" false) (mem "prepareSingle" false) (mem "testPrelude" false))))
+(DUse false (UseGroup ("tools" "test_selection") ((mem "filterExamplesByName" false) (mem "propRequestsFor" false))))
+(DUse false (UseGroup ("tools" "test_trees") ((mem "MultiRequest" true) (mem "ProgramTrees" false) (mem "StdlibTrees" true) (mem "TestPrelude" false) (mem "TreeUse" true) (mem "helperElabDiags" false) (mem "holdTestPrelude" false) (mem "prepareMulti" false) (mem "prepareSingle" false) (mem "singleExamplesResolved" false) (mem "testPrelude" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DTypeSig true "evalWorkerFor" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestPrelude") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ProgramTrees")) (TyEffect ("IO") None (TyCon "EvalWorkerRows"))))))))
 (DFunDef false "evalWorkerFor" (PWild PWild PWild PWild (PCon "Err" PWild)) (EApp (EApp (EVar "EvalWorkerRows") (EListLit)) (EListLit)))
 (DFunDef false "evalWorkerFor" ((PVar "options") (PVar "prelude") (PVar "target") (PVar "pins") (PCon "Ok" (PVar "trees"))) (EIf (EApp (EVar "not") (EApp (EVar "hasInterpEngine") (EFieldAccess (EVar "options") "engines"))) (EApp (EApp (EVar "EvalWorkerRows") (EListLit)) (EListLit)) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "stdlibDir") (EFieldAccess (EFieldAccess (EVar "prelude") "inputs") "pnStdlibDir")) (DoLet false false (PVar "props") (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "EngInterp"))) (DoLet false false (PVar "tests") (EMatch (EFieldAccess (EVar "options") "phases") (arm (PCon "PropsAndTests") () (EApp (EApp (EApp (EVar "rootTestsOf") (EFieldAccess (EVar "options") "filter")) (EVar "target")) (EFieldAccess (EVar "trees") "modules"))) (arm (PCon "PropsOnly") () (EListLit)))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "superviseEvalWorker") (EApp (EVar "propWorkerCli") (EVar "stdlibDir"))) (EApp (EVar "dirOf") (EVar "stdlibDir"))) (EFieldAccess (EVar "target") "path")) (EFieldAccess (EVar "options") "filter")) (EApp (EApp (EVar "evalWorkerRequests") (EVar "props")) (EVar "tests"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "interpretedDoctests" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestPrelude") (TyFun (TyCon "TestTarget") (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyCon "RunResult")))))))
+(DFunDef false "interpretedDoctests" ((PVar "options") (PVar "prelude") (PVar "target") (PVar "batch")) (EBlock (DoLet false false (PVar "stdlibDir") (EFieldAccess (EFieldAccess (EVar "prelude") "inputs") "pnStdlibDir")) (DoLet false false (PVar "requests") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "index") (PVar "ex"))) (EApp (EApp (EApp (EVar "EvalExampleRequest") (EMethodRef "index")) (EApp (EVar "exampleLabel") (EVar "ex"))) (EApp (EVar "exampleLine") (EVar "ex"))))) (EApp (EVar "indexed") (EFieldAccess (EVar "batch") "examples")))) (DoLet false false (PCon "EvalWorkerRows" PWild (PVar "rows")) (EApp (EApp (EApp (EApp (EApp (EVar "superviseEvalWorker") (EApp (EVar "propWorkerCli") (EVar "stdlibDir"))) (EApp (EVar "dirOf") (EVar "stdlibDir"))) (EFieldAccess (EVar "target") "path")) (EFieldAccess (EVar "options") "filter")) (EVar "requests"))) (DoExpr (EApp (EVar "runResultOf") (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "ex") (PTuple PWild PWild (PVar "result"))) (ETuple (EVar "ex") (EVar "result")))) (EFieldAccess (EVar "batch") "examples")) (EVar "rows"))))))
 (DTypeSig false "propWorkerCli" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "propWorkerCli" ((PVar "stdlibDir")) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" PWild) () (EApp (EVar "executablePath") (ELit LUnit))) (arm (PCon "None") () (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "stdlibDir"))) (ELit (LString "medaka"))))))
 (DTypeSig false "appendWorkerRows" (TyFun (TyCon "EvalWorkerRows") (TyFun (TyCon "EvalWorkerRows") (TyCon "EvalWorkerRows"))))
@@ -672,25 +829,36 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DTypeSig false "evalWorkerRequests" (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")))))
 (DFunDef false "evalWorkerRequests" ((PVar "props") (PVar "tests")) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "EvalPropRequest")) (EVar "props")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "indexedTest")) (EMatch (EVar "indexedTest") (arm (PTuple (PVar "index") (PTuple (PVar "name") (PVar "line") PWild)) () (EApp (EApp (EApp (EVar "EvalTestRequest") (EMethodRef "index")) (EVar "name")) (EVar "line")))))) (EApp (EVar "indexed") (EVar "tests")))))
 (DTypeSig false "superviseEvalWorker" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyEffect ("IO") None (TyCon "EvalWorkerRows"))))))))
-(DFunDef false "superviseEvalWorker" ((PVar "medaka") (PVar "root") (PVar "target") (PVar "filterOpt") (PVar "requests0")) (ELetGroup ((lgb "run" (clause ((PList)) (EApp (EApp (EVar "EvalWorkerRows") (EListLit)) (EListLit))) (clause ((PVar "requests")) (EBlock (DoLet false false (PVar "argv") (EBinOp "++" (EListLit (ELit (LString "test")) (ELit (LString "--eval-worker"))) (EApp (EApp (EApp (EVar "workerPositionals") (EVar "target")) (EVar "filterOpt")) (EVar "requests")))) (DoExpr (EMatch (EApp (EVar "runUnderSeed") (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_ROOT=")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ""))) (EVar "medaka")) (EVar "argv"))) (arm (PCon "Err" (PVar "message")) () (EApp (EApp (EApp (EVar "workerRuntimeRequestRows") (EVar "requests")) (EBinOp "++" (EBinOp "++" (ELit (LString "could not start interpreter property worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))) (EBinOp "++" (EBinOp "++" (ELit (LString "could not start interpreter test worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "stdout") (PVar "workerErr"))) () (EBlock (DoLet false false (PVar "stderr") (EApp (EVar "forwardStageLines") (EVar "workerErr"))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (EVar "isTestRequest")) (EVar "requests")) (EApp (EVar "ePutStr") (EVar "stderr")) (ELit LUnit))) (DoLet false false (PVar "propDetail") (EApp (EApp (EApp (EVar "workerAbortDetail") (ELit (LString "interpreter property worker batch aborted"))) (EVar "code")) (EVar "stderr"))) (DoLet false false (PVar "testDetail") (EApp (EApp (EApp (EVar "workerAbortDetail") (ELit (LString "interpreter test worker aborted"))) (EVar "code")) (EVar "stderr"))) (DoExpr (EMatch (EApp (EVar "takeEvalPropBootstrap") (EVar "stdout")) (arm (PCon "Err" (PVar "message")) () (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EApp (EApp (EVar "workerProtocolRows") (EVar "requests")) (EVar "message")) (EApp (EApp (EApp (EVar "workerRuntimeRequestRows") (EVar "requests")) (EVar "propDetail")) (EVar "testDetail")))) (arm (PCon "Ok" (PTuple (PVar "nonce") (PVar "transcript"))) () (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EBlock (DoLet false false (PVar "decoded") (EApp (EApp (EApp (EVar "decodeEvalPropRows") (EVar "nonce")) (EVar "requests")) (EVar "transcript"))) (DoExpr (EMatch (EVar "decoded") (arm (PCon "Ok" (PVar "rows")) () (EVar "rows")) (arm (PCon "Err" (PVar "message")) () (EApp (EApp (EVar "workerProtocolRows") (EVar "requests")) (EVar "message")))))) (EBlock (DoLet false false (PTuple (PVar "decided") (PVar "later")) (EApp (EApp (EApp (EApp (EVar "attributeEvalAbort") (EVar "requests")) (EVar "propDetail")) (EVar "testDetail")) (EApp (EApp (EApp (EVar "decodeEvalPropPrefix") (EVar "nonce")) (EVar "requests")) (EVar "transcript")))) (DoExpr (EApp (EApp (EVar "appendWorkerRows") (EVar "decided")) (EApp (EVar "run") (EVar "later"))))))))))))))))) (EApp (EVar "run") (EVar "requests0"))))
+(DFunDef false "superviseEvalWorker" ((PVar "medaka") (PVar "root") (PVar "target") (PVar "filterOpt") (PVar "requests0")) (ELetGroup ((lgb "run" (clause ((PList)) (EApp (EApp (EVar "EvalWorkerRows") (EListLit)) (EListLit))) (clause ((PVar "requests")) (EBlock (DoLet false false (PVar "argv") (EBinOp "++" (EListLit (ELit (LString "test")) (ELit (LString "--eval-worker"))) (EApp (EApp (EApp (EVar "workerPositionals") (EVar "target")) (EVar "filterOpt")) (EVar "requests")))) (DoExpr (EMatch (EApp (EVar "runUnderSeed") (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_ROOT=")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ""))) (EVar "medaka")) (EVar "argv"))) (arm (PCon "Err" (PVar "message")) () (EApp (EApp (EApp (EVar "workerRuntimeRequestRows") (EVar "requests")) (EBinOp "++" (EBinOp "++" (ELit (LString "could not start interpreter property worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))) (EBinOp "++" (EBinOp "++" (ELit (LString "could not start interpreter test worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "stdout") (PVar "workerErr"))) () (EBlock (DoLet false false (PVar "stderr") (EApp (EVar "forwardStageLines") (EVar "workerErr"))) (DoLet false false (PVar "quoted") (EApp (EVar "abortLine") (EApp (EVar "splitNl") (EVar "stderr")))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (EVar "isTestRequest")) (EVar "requests")) (EApp (EVar "ePutStr") (EVar "stderr")) (ELit LUnit))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (EVar "isExampleRequest")) (EVar "requests")) (EApp (EVar "ePutStr") (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "l")) (EBinOp "/=" (EApp (EVar "trimAscii") (EVar "l")) (EVar "quoted")))) (EApp (EVar "splitNl") (EVar "stderr"))))) (ELit LUnit))) (DoLet false false (PVar "propDetail") (EApp (EApp (EApp (EVar "workerAbortDetail") (ELit (LString "interpreter property worker batch aborted"))) (EVar "code")) (EVar "stderr"))) (DoLet false false (PVar "testDetail") (EIf (EApp (EApp (EDictApp "any") (EVar "isExampleRequest")) (EVar "requests")) (EApp (EApp (EVar "exampleAbortDetail") (EVar "code")) (EVar "stderr")) (EApp (EApp (EApp (EVar "workerAbortDetail") (ELit (LString "interpreter test worker aborted"))) (EVar "code")) (EVar "stderr")))) (DoExpr (EMatch (EApp (EVar "takeEvalPropBootstrap") (EVar "stdout")) (arm (PCon "Err" (PVar "message")) () (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EApp (EApp (EVar "workerProtocolRows") (EVar "requests")) (EVar "message")) (EApp (EApp (EApp (EVar "workerRuntimeRequestRows") (EVar "requests")) (EVar "propDetail")) (EVar "testDetail")))) (arm (PCon "Ok" (PTuple (PVar "nonce") (PVar "transcript"))) () (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EBlock (DoLet false false (PVar "decoded") (EApp (EApp (EApp (EVar "decodeEvalPropRows") (EVar "nonce")) (EVar "requests")) (EVar "transcript"))) (DoExpr (EMatch (EVar "decoded") (arm (PCon "Ok" (PVar "rows")) () (EVar "rows")) (arm (PCon "Err" (PVar "message")) () (EApp (EApp (EVar "workerProtocolRows") (EVar "requests")) (EVar "message")))))) (EBlock (DoLet false false (PTuple (PVar "decided") (PVar "later")) (EApp (EApp (EApp (EApp (EVar "attributeEvalAbort") (EVar "requests")) (EVar "propDetail")) (EVar "testDetail")) (EApp (EApp (EApp (EVar "decodeEvalPropPrefix") (EVar "nonce")) (EVar "requests")) (EVar "transcript")))) (DoExpr (EApp (EApp (EVar "appendWorkerRows") (EVar "decided")) (EApp (EVar "run") (EVar "later"))))))))))))))))) (EApp (EVar "run") (EVar "requests0"))))
 (DTypeSig false "attributeEvalAbort" (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "EvalWorkerRows")) (TyTuple (TyCon "EvalWorkerRows") (TyApp (TyCon "List") (TyCon "EvalWorkerRequest"))))))))
 (DFunDef false "attributeEvalAbort" ((PVar "requests") (PVar "propDetail") (PVar "testDetail") (PCon "None")) (ETuple (EApp (EApp (EApp (EVar "workerRuntimeRequestRows") (EVar "requests")) (EVar "propDetail")) (EVar "testDetail")) (EListLit)))
-(DFunDef false "attributeEvalAbort" ((PVar "requests") (PVar "propDetail") (PVar "testDetail") (PCon "Some" (PAs "finished" (PCon "EvalWorkerRows" (PVar "props") (PVar "tests"))))) (EMatch (EApp (EApp (EVar "drop") (EBinOp "+" (EApp (EMethodRef "length") (EVar "props")) (EApp (EMethodRef "length") (EVar "tests")))) (EVar "requests")) (arm (PList) () (ETuple (EApp (EApp (EApp (EVar "workerRuntimeRequestRows") (EVar "requests")) (EVar "propDetail")) (EVar "testDetail")) (EListLit))) (arm (PCons (PVar "culprit") (PVar "later")) () (ETuple (EApp (EApp (EVar "appendWorkerRows") (EVar "finished")) (EApp (EApp (EApp (EVar "workerRuntimeRequestRows") (EListLit (EVar "culprit"))) (EVar "propDetail")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "testDetail"))) (ELit (LString "; the abort happened while this test was running"))))) (EVar "later")))))
+(DFunDef false "attributeEvalAbort" ((PVar "requests") (PVar "propDetail") (PVar "testDetail") (PCon "Some" (PAs "finished" (PCon "EvalWorkerRows" (PVar "props") (PVar "tests"))))) (EMatch (EApp (EApp (EVar "drop") (EBinOp "+" (EApp (EMethodRef "length") (EVar "props")) (EApp (EMethodRef "length") (EVar "tests")))) (EVar "requests")) (arm (PList) () (ETuple (EApp (EApp (EApp (EVar "workerRuntimeRequestRows") (EVar "requests")) (EVar "propDetail")) (EVar "testDetail")) (EListLit))) (arm (PCons (PVar "culprit") (PVar "later")) () (ETuple (EApp (EApp (EVar "appendWorkerRows") (EVar "finished")) (EApp (EApp (EApp (EVar "workerRuntimeRequestRows") (EListLit (EVar "culprit"))) (EVar "propDetail")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "testDetail"))) (ELit (LString "; the abort happened while this "))) (EApp (EVar "$core.display") (EApp (EVar "requestNoun") (EVar "culprit")))) (ELit (LString " was running"))))) (EVar "later")))))
 (DTypeSig true "workerAbortDetail" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "workerAbortDetail" ((PVar "summary") (PVar "code") (PVar "stderr")) (EBlock (DoLet false false (PVar "quoted") (EApp (EVar "abortLine") (EApp (EVar "splitNl") (EVar "stderr")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "summary"))) (ELit (LString " (exit "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ")"))) (EIf (EBinOp "==" (EVar "quoted") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString " — ")) (EApp (EVar "$core.display") (EVar "quoted"))) (ELit (LString ""))))))))
+(DTypeSig false "exampleAbortDetail" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "exampleAbortDetail" ((PVar "code") (PVar "stderr")) (EMatch (EApp (EApp (EVar "splitOnce") (ELit (LString "unbound identifier: "))) (EApp (EVar "abortLine") (EApp (EVar "splitNl") (EVar "stderr")))) (arm (PCon "Some" (PTuple PWild (PVar "name"))) () (EBinOp "++" (EBinOp "++" (ELit (LString "the interpreter does not provide the extern `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`, which the run reached; `medaka test --engines native` compiles it")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "workerAbortDetail") (ELit (LString "the interpreter stopped"))) (EVar "code")) (EVar "stderr")))))
+(DTypeSig false "requestNoun" (TyFun (TyCon "EvalWorkerRequest") (TyCon "String")))
+(DFunDef false "requestNoun" ((PCon "EvalExampleRequest" PWild PWild PWild)) (ELit (LString "example")))
+(DFunDef false "requestNoun" (PWild) (ELit (LString "test")))
 (DTypeSig false "workerPositionals" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "workerPositionals" ((PVar "target") (PVar "filterOpt") (PVar "requests")) (EBinOp "::" (EVar "target") (EBinOp "::" (EApp (EVar "render") (EApp (EApp (EVar "optionOr") (EVar "JNull")) (EApp (EApp (EMethodRef "map") (EVar "JString")) (EVar "filterOpt")))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EApp (EVar "intToString") (EApp (EMethodRef "length") (EApp (EVar "workerPropRequests") (EVar "requests")))))) (EApp (EVar "workerRequestPositionals") (EVar "requests"))))))
 (DTypeSig false "workerRequestPositionals" (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "workerRequestPositionals" ((PList)) (EListLit))
 (DFunDef false "workerRequestPositionals" ((PCons (PCon "EvalPropRequest" (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases"))) (PVar "rest"))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EVar "name"))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EApp (EVar "intToString") (EVar "seed")))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EApp (EVar "intToString") (EVar "cases")))) (EApp (EVar "workerRequestPositionals") (EVar "rest"))))))
-(DFunDef false "workerRequestPositionals" ((PCons (PCon "EvalTestRequest" (PVar "index") (PVar "name") (PVar "line")) (PVar "rest"))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EApp (EVar "intToString") (EMethodRef "index")))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EVar "name"))) (EBinOp "::" (EApp (EVar "render") (EApp (EVar "JString") (EApp (EVar "intToString") (EVar "line")))) (EApp (EVar "workerRequestPositionals") (EVar "rest"))))))
+(DFunDef false "workerRequestPositionals" ((PCons (PCon "EvalTestRequest" (PVar "index") (PVar "name") (PVar "line")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "placedPositionals") (ELit (LString "test"))) (EMethodRef "index")) (EVar "name")) (EVar "line")) (EApp (EVar "workerRequestPositionals") (EVar "rest"))))
+(DFunDef false "workerRequestPositionals" ((PCons (PCon "EvalExampleRequest" (PVar "index") (PVar "label") (PVar "line")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "placedPositionals") (ELit (LString "example"))) (EMethodRef "index")) (EVar "label")) (EVar "line")) (EApp (EVar "workerRequestPositionals") (EVar "rest"))))
+(DTypeSig false "placedPositionals" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "placedPositionals" ((PVar "kind") (PVar "index") (PVar "name") (PVar "line")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "field")) (EApp (EVar "render") (EApp (EVar "JString") (EVar "field"))))) (EListLit (EVar "kind") (EApp (EVar "intToString") (EMethodRef "index")) (EVar "name") (EApp (EVar "intToString") (EVar "line")))))
 (DTypeSig false "workerPropRequests" (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyApp (TyCon "List") (TyCon "PropRequest"))))
 (DFunDef false "workerPropRequests" () (EApp (EMethodRef "filterMap") (ELam ((PVar "request")) (EMatch (EVar "request") (arm (PCon "EvalPropRequest" (PVar "propRequest")) () (EApp (EVar "Some") (EVar "propRequest"))) (arm PWild () (EVar "None"))))))
 (DTypeSig false "isTestRequest" (TyFun (TyCon "EvalWorkerRequest") (TyCon "Bool")))
 (DFunDef false "isTestRequest" ((PCon "EvalTestRequest" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "isTestRequest" (PWild) (EVar "False"))
+(DTypeSig false "isExampleRequest" (TyFun (TyCon "EvalWorkerRequest") (TyCon "Bool")))
+(DFunDef false "isExampleRequest" ((PCon "EvalExampleRequest" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isExampleRequest" (PWild) (EVar "False"))
 (DTypeSig false "erroredTestRows" (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "ExResult"))))))
-(DFunDef false "erroredTestRows" ((PVar "requests") (PVar "message")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "request")) (EMatch (EVar "request") (arm (PCon "EvalTestRequest" PWild (PVar "name") (PVar "line")) () (EApp (EVar "Some") (ETuple (EVar "name") (EVar "line") (EApp (EVar "Errored") (EVar "message"))))) (arm PWild () (EVar "None"))))) (EVar "requests")))
+(DFunDef false "erroredTestRows" ((PVar "requests") (PVar "message")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "request")) (EMatch (EVar "request") (arm (PCon "EvalTestRequest" PWild (PVar "name") (PVar "line")) () (EApp (EVar "Some") (ETuple (EVar "name") (EVar "line") (EApp (EVar "Errored") (EVar "message"))))) (arm (PCon "EvalExampleRequest" PWild (PVar "label") (PVar "line")) () (EApp (EVar "Some") (ETuple (EVar "label") (EVar "line") (EApp (EVar "Errored") (EVar "message"))))) (arm (PCon "EvalPropRequest" PWild) () (EVar "None"))))) (EVar "requests")))
 (DTypeSig false "workerRuntimeRows" (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "PropResult")))))
 (DFunDef false "workerRuntimeRows" ((PList) PWild) (EListLit))
 (DFunDef false "workerRuntimeRows" ((PCons (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases")) (PVar "rest")) (PVar "message")) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropRuntimeError"))) (EVar "message")) (EVar "seed")) (EVar "cases")) (EApp (EApp (EVar "workerRuntimeRows") (EVar "rest")) (EVar "message"))))
@@ -703,7 +871,14 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DTypeSig false "evalWorkerDie" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "evalWorkerDie" ((PVar "message")) (ELet false PWild (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test --eval-worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))) (EApp (EVar "stageExit") (ELit (LInt 1)))))
 (DTypeSig false "runEvalWorkerSource" (TyFun (TyCon "TestTarget") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))))))
-(DFunDef false "runEvalWorkerSource" ((PVar "target") (PVar "nonce") (PVar "filterOpt") (PVar "requests") (PVar "inputs")) (EBlock (DoExpr (EApp (EApp (EVar "holdTestPrelude") (EVar "False")) (EVar "inputs"))) (DoLet false false (PVar "prelude") (EApp (EVar "testPrelude") (EVar "inputs"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "currentEvalFile")) (EFieldAccess (EVar "target") "path"))) (DoExpr (EIf (EApp (EVar "hasUseDecls") (EFieldAccess (EVar "target") "decls")) (EBlock (DoLet false false (PVar "prepared") (EApp (EVar "prepareMulti") (ERecordCreate "MultiRequest" ((fa "prelude" (EVar "prelude")) (fa "target" (EVar "target")) (fa "treeUse" (EVar "TreesAsWritten")) (fa "batch" (ERecordCreate "DoctestBatch" ((fa "examples" (EListLit)) (fa "bindings" (EListLit))))) (fa "stdlibTrees" (EVar "FromSource")) (fa "held" (EVar "False")))))) (DoExpr (EMatch (EVar "prepared") (arm (PCon "Err" (PVar "err")) () (EApp (EVar "evalWorkerDie") (EApp (EApp (EVar "gateRefusal") (EVar "target")) (EVar "err")))) (arm (PCon "Ok" (PTuple (PVar "work") PWild)) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalRequestRows") (EVar "nonce")) (EApp (EVar "work") (ELit LUnit))) (EVar "None")) (EVar "target")) (EVar "filterOpt")) (EVar "requests"))) (DoExpr (EApp (EVar "emitEvalPropEnd") (EVar "nonce")))))))) (EBlock (DoLet false false (PTuple (PVar "trees") (PVar "diags")) (EApp (EApp (EVar "prepareSingle") (EVar "prelude")) (EVar "target"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalRequestRows") (EVar "nonce")) (EApp (EVar "Ok") (EVar "trees"))) (EApp (EVar "Some") (EVar "diags"))) (EVar "target")) (EVar "filterOpt")) (EVar "requests"))) (DoExpr (EApp (EVar "emitEvalPropEnd") (EVar "nonce"))))))))
+(DFunDef false "runEvalWorkerSource" ((PVar "target") (PVar "nonce") (PVar "filterOpt") (PVar "requests") (PVar "inputs")) (EBlock (DoExpr (EApp (EApp (EVar "holdTestPrelude") (EVar "False")) (EVar "inputs"))) (DoLet false false (PVar "prelude") (EApp (EVar "testPrelude") (EVar "inputs"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "currentEvalFile")) (EFieldAccess (EVar "target") "path"))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (EVar "isExampleRequest")) (EVar "requests")) (EBlock (DoLet false false (PVar "examples") (EApp (EApp (EVar "filterExamplesByName") (EVar "filterOpt")) (EApp (EVar "targetExamples") (EFieldAccess (EVar "target") "source")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "runExampleRequests") (EVar "nonce")) (EVar "prelude")) (EVar "target")) (EVar "examples")) (EVar "requests"))) (DoExpr (EApp (EVar "emitEvalPropEnd") (EVar "nonce")))) (EIf (EApp (EVar "hasUseDecls") (EFieldAccess (EVar "target") "decls")) (EBlock (DoLet false false (PVar "prepared") (EApp (EVar "prepareMulti") (ERecordCreate "MultiRequest" ((fa "prelude" (EVar "prelude")) (fa "target" (EVar "target")) (fa "treeUse" (EVar "TreesAsWritten")) (fa "batch" (ERecordCreate "DoctestBatch" ((fa "examples" (EListLit)) (fa "bindings" (EListLit))))) (fa "stdlibTrees" (EVar "FromSource")) (fa "held" (EVar "False")))))) (DoExpr (EMatch (EVar "prepared") (arm (PCon "Err" (PVar "err")) () (EApp (EVar "evalWorkerDie") (EApp (EApp (EVar "gateRefusal") (EVar "target")) (EVar "err")))) (arm (PCon "Ok" (PTuple (PVar "work") PWild)) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalRequestRows") (EVar "nonce")) (EApp (EVar "work") (ELit LUnit))) (EVar "None")) (EVar "target")) (EVar "filterOpt")) (EVar "requests"))) (DoExpr (EApp (EVar "emitEvalPropEnd") (EVar "nonce")))))))) (EBlock (DoLet false false (PTuple (PVar "trees") (PVar "diags")) (EApp (EApp (EVar "prepareSingle") (EVar "prelude")) (EVar "target"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEvalRequestRows") (EVar "nonce")) (EApp (EVar "Ok") (EVar "trees"))) (EApp (EVar "Some") (EVar "diags"))) (EVar "target")) (EVar "filterOpt")) (EVar "requests"))) (DoExpr (EApp (EVar "emitEvalPropEnd") (EVar "nonce")))))))))
+(DTypeSig false "runExampleRequests" (TyFun (TyCon "String") (TyFun (TyCon "TestPrelude") (TyFun (TyCon "TestTarget") (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyEffect ("IO") None (TyCon "Unit"))))))))
+(DFunDef false "runExampleRequests" ((PVar "nonce") (PVar "prelude") (PVar "target") (PVar "examples") (PVar "requests")) (EMatch (EApp (EApp (EApp (EVar "exampleTrees") (EVar "prelude")) (EVar "target")) (EVar "examples")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "evalWorkerDie") (EApp (EApp (EVar "gateRefusal") (EVar "target")) (EVar "err")))) (arm (PCon "Ok" (PTuple (PVar "trees") (PVar "batch"))) () (EBlock (DoLet false false (PVar "env") (EApp (EApp (EVar "exampleEnv") (EVar "trees")) (EVar "batch"))) (DoExpr (EApp (EVar "emitEvalPropPrepared") (EVar "nonce"))) (DoExpr (EApp (EVar "seedTestDraws") (ELit LUnit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "tag") (PVar "request"))) (EApp (EApp (EApp (EApp (EApp (EVar "emitExampleRow") (EVar "nonce")) (EVar "tag")) (EVar "env")) (EVar "batch")) (EVar "request")))) (EApp (EVar "indexed") (EVar "requests"))))))))
+(DTypeSig false "exampleTrees" (TyFun (TyCon "TestPrelude") (TyFun (TyCon "TestTarget") (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyTuple (TyCon "DoctestTrees") (TyCon "DoctestBatch"))))))))
+(DFunDef false "exampleTrees" ((PVar "prelude") (PVar "target") (PVar "examples")) (EIf (EApp (EVar "hasUseDecls") (EFieldAccess (EVar "target") "decls")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "work") (PVar "batch"))) (ETuple (EApp (EVar "DtPair") (EApp (EVar "work") (ELit LUnit))) (EVar "batch")))) (EApp (EVar "prepareMulti") (ERecordCreate "MultiRequest" ((fa "prelude" (EVar "prelude")) (fa "target" (EVar "target")) (fa "treeUse" (EVar "TreesWithExamples")) (fa "batch" (EApp (EApp (EVar "doctestBatch") (EFieldAccess (EVar "target") "decls")) (EVar "examples"))) (fa "stdlibTrees" (EVar "FromShippedFiles")) (fa "held" (EVar "False")))))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PTuple (PVar "batch") (PVar "program")) (EApp (EApp (EApp (EVar "singleExamplesResolved") (EVar "prelude")) (EVar "target")) (EVar "examples"))) (DoExpr (EApp (EVar "Ok") (ETuple (EApp (EApp (EApp (EVar "DtSingle") (EVar "prelude")) (EVar "target")) (EVar "program")) (EVar "batch"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "emitExampleRow" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ExampleEnv")) (TyFun (TyCon "DoctestBatch") (TyFun (TyCon "EvalWorkerRequest") (TyEffect ("IO") None (TyCon "Unit"))))))))
+(DFunDef false "emitExampleRow" ((PVar "nonce") (PVar "tag") (PVar "env") (PVar "batch") (PCon "EvalExampleRequest" (PVar "index") (PVar "label") (PVar "line"))) (EBlock (DoExpr (EApp (EVar "resetOutput") (ELit LUnit))) (DoExpr (EMatch (ETuple (EApp (EApp (EVar "drop") (EMethodRef "index")) (EFieldAccess (EVar "batch") "examples")) (EApp (EApp (EVar "drop") (EMethodRef "index")) (EFieldAccess (EVar "batch") "bindings"))) (arm (PTuple (PCons (PVar "ex") PWild) (PCons (PVar "synth") PWild)) ((GBool (EBinOp "==" (EApp (EVar "exampleLine") (EVar "ex")) (EVar "line")))) (EBlock (DoLet false false (PVar "rendered") (EApp (EApp (EMethodRef "andThen") (EVar "env")) (ELam ((PVar "e")) (EApp (EApp (EApp (EApp (EVar "renderOneExample") (EVar "e")) (EVar "synth")) (EMethodRef "index")) (EVar "ex"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitEvalTestRow") (EVar "nonce")) (EVar "tag")) (EVar "label")) (EVar "line")) (EApp (EApp (EApp (EVar "judgeExample") (EVar "rendered")) (EVar "synth")) (EVar "ex")))))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EVar "emitEvalTestRow") (EVar "nonce")) (EVar "tag")) (EVar "label")) (EVar "line")) (EApp (EVar "Errored") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the interpreter's child selected different examples than its parent: none at index ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EMethodRef "index")))) (ELit (LString ", line "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString ""))))))))))
+(DFunDef false "emitExampleRow" (PWild PWild PWild PWild PWild) (ELit LUnit))
 (DTypeSig false "emitWorkerRuntimeRows" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "emitWorkerRuntimeRows" ((PVar "nonce") (PVar "requests") (PVar "detail")) (EApp (EApp (EVar "emitEvalPropRows") (EVar "nonce")) (EApp (EApp (EVar "workerRuntimeRows") (EVar "requests")) (EVar "detail"))))
 (DTypeSig false "emitPlanErrorRows" (TyFun (TyCon "String") (TyFun (TyCon "PlanError") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyCon "Unit"))))))
@@ -729,6 +904,6 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DTypeSig false "seedTestDraws" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "seedTestDraws" (PWild) (EMatch (EApp (EApp (EDictApp "flatMap") (EVar "Int.parse")) (EApp (EVar "getEnv") (ELit (LString "MEDAKA_SEED")))) (arm (PCon "Some" (PVar "seed")) () (EApp (EVar "seedRunRng") (EVar "seed"))) (arm (PCon "None") () (ELit LUnit))))
 (DTypeSig false "runRequestedTests" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyRow ("IO") None))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyEffect ("IO") None (TyCon "Unit")))))))
-(DFunDef false "runRequestedTests" ((PVar "nonce") (PVar "env") (PVar "tests") (PVar "requests0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (ELit LUnit)) (clause ((PVar "tag") (PCons (PCon "EvalPropRequest" PWild) (PVar "rest"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "tag") (ELit (LInt 1)))) (EVar "rest"))) (clause ((PVar "tag") (PCons (PCon "EvalTestRequest" (PVar "index") (PVar "name") (PVar "line")) (PVar "rest"))) (EBlock (DoExpr (EMatch (EApp (EApp (EVar "drop") (EMethodRef "index")) (EVar "tests")) (arm (PCons (PTuple (PVar "selectedName") (PVar "selectedLine") (PVar "body")) PWild) ((GBool (EBinOp "&&" (EBinOp "==" (EVar "selectedName") (EVar "name")) (EBinOp "==" (EVar "selectedLine") (EVar "line"))))) (EBlock (DoExpr (EApp (EVar "resetOutput") (ELit LUnit))) (DoLet false false (PVar "result") (EApp (EApp (EVar "runOneTestEnv") (EVar "env")) (EVar "body"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitEvalTestRow") (EVar "nonce")) (EVar "tag")) (EVar "name")) (EVar "line")) (EApp (EApp (EApp (EVar "withPrinted") (EApp (EVar "readOutput") (ELit LUnit))) (ELit (LString ""))) (EVar "result")))))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EVar "emitEvalTestRow") (EVar "nonce")) (EVar "tag")) (EVar "name")) (EVar "line")) (EApp (EVar "Errored") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "interpreter test worker selected different tests than its parent: no test ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "name")))) (ELit (LString " at index "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EMethodRef "index")))) (ELit (LString ", line "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString "")))))))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "tag") (ELit (LInt 1)))) (EVar "rest"))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "requests0"))))
+(DFunDef false "runRequestedTests" ((PVar "nonce") (PVar "env") (PVar "tests") (PVar "requests0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (ELit LUnit)) (clause ((PVar "tag") (PCons (PCon "EvalTestRequest" (PVar "index") (PVar "name") (PVar "line")) (PVar "rest"))) (EBlock (DoExpr (EMatch (EApp (EApp (EVar "drop") (EMethodRef "index")) (EVar "tests")) (arm (PCons (PTuple (PVar "selectedName") (PVar "selectedLine") (PVar "body")) PWild) ((GBool (EBinOp "&&" (EBinOp "==" (EVar "selectedName") (EVar "name")) (EBinOp "==" (EVar "selectedLine") (EVar "line"))))) (EBlock (DoExpr (EApp (EVar "resetOutput") (ELit LUnit))) (DoLet false false (PVar "result") (EApp (EApp (EVar "runOneTestEnv") (EVar "env")) (EVar "body"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitEvalTestRow") (EVar "nonce")) (EVar "tag")) (EVar "name")) (EVar "line")) (EApp (EApp (EApp (EVar "withPrinted") (EApp (EVar "readOutput") (ELit LUnit))) (ELit (LString ""))) (EVar "result")))))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EVar "emitEvalTestRow") (EVar "nonce")) (EVar "tag")) (EVar "name")) (EVar "line")) (EApp (EVar "Errored") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "interpreter test worker selected different tests than its parent: no test ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "name")))) (ELit (LString " at index "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EMethodRef "index")))) (ELit (LString ", line "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString "")))))))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "tag") (ELit (LInt 1)))) (EVar "rest"))))) (clause ((PVar "tag") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "tag") (ELit (LInt 1)))) (EVar "rest"))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "requests0"))))
 (DTypeSig false "emitTestRequestErrors" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyEffect ("IO") None (TyCon "Unit"))))))
-(DFunDef false "emitTestRequestErrors" ((PVar "nonce") (PVar "message") (PVar "requests0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (ELit LUnit)) (clause ((PVar "tag") (PCons (PCon "EvalPropRequest" PWild) (PVar "rest"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "tag") (ELit (LInt 1)))) (EVar "rest"))) (clause ((PVar "tag") (PCons (PCon "EvalTestRequest" PWild (PVar "name") (PVar "line")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitEvalTestRow") (EVar "nonce")) (EVar "tag")) (EVar "name")) (EVar "line")) (EApp (EVar "Errored") (EVar "message")))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "tag") (ELit (LInt 1)))) (EVar "rest"))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "requests0"))))
+(DFunDef false "emitTestRequestErrors" ((PVar "nonce") (PVar "message") (PVar "requests0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (ELit LUnit)) (clause ((PVar "tag") (PCons (PCon "EvalTestRequest" PWild (PVar "name") (PVar "line")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitEvalTestRow") (EVar "nonce")) (EVar "tag")) (EVar "name")) (EVar "line")) (EApp (EVar "Errored") (EVar "message")))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "tag") (ELit (LInt 1)))) (EVar "rest"))))) (clause ((PVar "tag") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "tag") (ELit (LInt 1)))) (EVar "rest"))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "requests0"))))

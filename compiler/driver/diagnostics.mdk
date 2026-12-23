@@ -161,9 +161,7 @@ import driver.loader.{
   projectTrust,
   stdlibOwnership,
   targetSearchRoots,
-  findImportLoc,
   nestedImportNote,
-  unknownModuleIdOf,
   availableModulesText,
   availableModulesHint,
   availableModuleIds,
@@ -1638,12 +1636,10 @@ parseErrDiag : String -> ParseError -> Diag
 parseErrDiag path e = parseDiagnosticToDiag path (parseErrorDiagnostic e)
 
 -- A load failure as the diagnostic every surface reads, with the file it
--- belongs to and that file's source.  [tsrc] is the entry's source: an unknown
--- module carries the available-modules hint and the location of its `import`
--- line in it (the loader's message has none), so the entry must already parse.
--- [stdlibDir] is the stdlib the hint lists; `None` lists none.
--- A parse failure in an imported module is that module's own error against its
--- own source; a package fault belongs to [target] with no location.
+-- belongs to and that file's source.  [tsrc] is the entry's source.  An unknown
+-- module carries the available-modules hint of the stdlib at [stdlibDir]; `None`
+-- lists none.  A parse failure in an imported module is that module's own error
+-- against its own source; a package fault belongs to [target] with no location.
 export
 loadErrorDiag : Option String ->
   String ->
@@ -1652,26 +1648,18 @@ loadErrorDiag : Option String ->
   <IO> (String, String, Diag)
 loadErrorDiag _ _ _ (LoadParseFailed mpath msrc pe) =
   (mpath, msrc, parseErrDiag mpath pe)
-loadErrorDiag stdlibDir tsrc target (LoadMsg e) = match unknownModuleIdOf e
-  None => (target, tsrc, mkDiag SevError RModuleLoad e None)
-  Some mid =>
-    let hint = match stdlibDir
-      None => ""
-      Some dir => availableModulesHint dir
-    let decls = parseLocated tsrc
-    let project = findProjectRootOrSelf (dirOf target)
-    let roots = match stdlibDir
-      None => [project]
-      Some dir => [project, dir]
-    (
-      target,
-      tsrc,
-      mkDiag
-        SevError
-        RModuleLoad
-        (e ++ nestedImportNote roots mid decls ++ hint)
-        (findImportLoc mid decls),
-    )
+loadErrorDiag stdlibDir tsrc target (err@(LoadUnknownModule mid importer site)) =
+  let (file, src, loc) = match site
+    Some (isrc, iloc) => (importer, isrc, Some iloc)
+    None => (target, tsrc, None)
+  let roots = findProjectRootOrSelf (dirOf file) :: toList stdlibDir
+  let note = nestedImportNote roots mid (parseLocated src)
+  let hint = option "" availableModulesHint stdlibDir
+  (
+    file,
+    src,
+    mkDiag SevError RModuleLoad "\{loadErrorMessage err}\{note}\{hint}" loc,
+  )
 loadErrorDiag _ tsrc target le = match loadErrorSite target le
   Some (code, e, file, fsrc, loc) =>
     (file, optionOr tsrc fsrc, mkDiag SevError code e loc)
@@ -1947,7 +1935,7 @@ projectKeyedFromLoad : (List String -> <e> List (String, List String)) ->
 projectKeyedFromLoad _exportsFor _query staleRef (Err (LoadParseFailed mpath _ pe)) =
   failedAnalysis (appendStale staleRef [(mpath, [parseErrDiag mpath pe])])
 -- Every other fault is `check`'s reading of it: a cycle or test-module import
--- belongs to the importing module, an unknown module to the entry's import line.
+-- belongs to the importing module, as an unknown module does.
 -- The entry's source is the last one that parsed, which is what the loader read.
 projectKeyedFromLoad _exportsFor query staleRef (Err le) =
   let load = query.pqLoad
@@ -2271,6 +2259,8 @@ classKey : TrustClass -> String
 classKey TrustOwnProject = "own"
 classKey TrustDependency = "dep"
 classKey TrustNoProject = "none"
+classKey TrustWorkingDirectory = "cwd"
+classKey TrustNoFile = "text"
 classKey TrustHeld = "held"
 
 -- ── typecheck pass (per module, ISOLATED) ───────────────────────────────────
@@ -4099,10 +4089,8 @@ checkJsonLoadErr target src stdlibDir le =
   let (file, fsrc, Diag sev code msg loc _ fix) =
     loadErrorDiag (Some stdlibDir) src target le
   let help = match le
-    LoadMsg lmsg => do
-      _ <- unknownModuleIdOf lmsg
-      match availableModulesText stdlibDir
-        "" => None
-        txt => Some txt
+    LoadUnknownModule _ _ _ => match availableModulesText stdlibDir
+      "" => None
+      txt => Some txt
     _ => None
   (CjParts target [(file, fsrc, [Diag sev code msg loc help fix])], True)

@@ -15,7 +15,7 @@
 -- `compiler/tools/native_doctest.mdk` does this for DOCTESTS.  This module is
 -- its sibling for the `test "…"` phase: it is the TEMPLATE, not shared code.
 -- The two arms differ in what they have to synthesize — a doctest already owns
--- a source expression (`synthSrc`), a `test "…"` decl owns an `Expr` — so the
+-- a source expression (`synthSrcNamed`), a `test "…"` decl owns an `Expr` — so the
 -- probe programs are generated differently even though the build/run/abort
 -- machinery has the same shape.
 --

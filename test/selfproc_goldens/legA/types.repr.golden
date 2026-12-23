@@ -42,6 +42,7 @@ ppTyAtom : Ty -> String
 ppTyFunArg : Ty -> String
 ppVar : Ref (List (Int, String)) -> Ref Int -> Ref Tyvar -> String
 qualifiedIfaceLabel : IfaceRef -> String
+qualifiedLabel : TyConOrigin -> String -> String
 renderConstraintCtx : Ref (List (Int, String)) -> Ref Int -> List VecObl -> List String
 renderResiduals : Ref (List (Int, String)) -> Ref Int -> List AuthResidual -> List String
 sharesSpelling : IfaceRef -> IfaceRef -> Bool

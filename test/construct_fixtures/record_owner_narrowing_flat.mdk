@@ -11,7 +11,7 @@
 -- it answers from the receiver's own declaration.
 --
 -- It is also the ACCEPT half of the comparator-granularity repair's fail-capable
--- pair (`narrowedPick` / `narrowingBlockedByCtorSibling`,
+-- pair (`resolveFieldOwnersNarrowed` / `narrowingBlockedByCtorSibling`,
 -- compiler/types/typecheck.mdk).  The repair refuses to trust a lone surviving
 -- candidate ONLY when the receiver's type has a named-field SIBLING constructor
 -- that withholds the field.  `Alpha` and `Beta` are single-constructor records, so

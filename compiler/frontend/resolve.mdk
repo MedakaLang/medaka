@@ -103,7 +103,7 @@ import support.ordmap.{
   omMapValues,
 }
 import frontend.ast_walk.{firstExprLoc}
-import list.{findMap, take}
+import list.{findMap, groupBy, take}
 import support.opcount.{opBump}
 import support.util.{
   contains, editDistance, minI, maxI, listLen, escStr, joinNl, joinWith,
@@ -685,13 +685,17 @@ moduleTrusted allowInternal trusted mid = allowInternal || contains mid trusted
 
 -- Where a module stands when it may not reference an internal-only extern:
 -- a module of the entry's own project, a dependency's module, or a module of
--- no project.  The class picks the remedy `ppResError` prints.  `TrustHeld`
+-- no project: a file, a program read with the working directory as its home
+-- (standard input, the repl), or a text with no file and no home.  The class
+-- picks the remedy `ppResError` prints.  `TrustHeld`
 -- is a module of a program read for the claim its rows make (a run held to a
 -- policy, `manifest`, `check-policy`), whose own manifest is not asked.
 public export data TrustClass =
   | TrustOwnProject
   | TrustDependency
   | TrustNoProject
+  | TrustWorkingDirectory
+  | TrustNoFile
   | TrustHeld
 
 -- The class of every module of a graph: the entry's [TrustClass] for a module
@@ -2258,16 +2262,60 @@ checkLetGroup cur env scope binds body =
 -- each later LetBind of a name already seen in the group, function or value
 -- (clauses merged into one LetBind are letBindDupErrors' concern).
 splitFunctionGroupErrors : Option Loc -> List LetBind -> List ResError
-splitFunctionGroupErrors cur binds = go omEmpty binds
+splitFunctionGroupErrors cur binds =
+  reopenedGroupErrors
+    (map
+      (b => match b
+        LetBind n clauses _ _ => (n, orElseLoc (firstClauseLoc clauses) cur))
+      binds)
+
+firstClauseLoc : List FunClause -> Option Loc
+firstClauseLoc ((FunClause _ body) :: _) = firstExprLoc body
+firstClauseLoc [] = None
+
+-- One entry per run of clauses, in source order: a later entry of a name already
+-- seen is a clause group another one interrupts.
+reopenedGroupErrors : List (String, Option Loc) -> List ResError
+reopenedGroupErrors runs = go omEmpty runs
   where
     go _ [] = []
-    go seen ((LetBind n clauses _ _) :: rest)
-      | omHasKey n seen =
-        DuplicateBinding n (orElseLoc (firstClauseLoc clauses) cur)
-          :: go seen rest
+    go seen ((n, loc) :: rest)
+      | omHasKey n seen = DuplicateBinding n loc :: go seen rest
       | otherwise = go (omInsert n () seen) rest
-    firstClauseLoc ((FunClause _ body) :: _) = firstExprLoc body
-    firstClauseLoc [] = None
+
+-- The members of an interface or an impl whose clauses another member's
+-- interrupt, and a second signature of one interface member.  `mergeIfaceMethods`
+-- (desugar.mdk) leaves both kinds apart; an impl holds one entry per clause.
+splitMemberErrors : Decl -> List ResError
+splitMemberErrors (DAttrib _ d) = splitMemberErrors d
+splitMemberErrors (DInterface { methods, ... }) =
+  repeatedSignatureErrors methods
+    ++ reopenedGroupErrors
+      (filterMap
+        (m => match m
+          IfaceMethod n _ (Some _) loc => Some (n, loc)
+          IfaceMethod _ _ None _ => None)
+        methods)
+splitMemberErrors (DImpl { methods, ... }) =
+  reopenedGroupErrors
+    (filterMap
+      (run => match run
+        (ImplMethod n _ body) :: _ => Some (n, firstExprLoc body)
+        [] => None)
+      (groupBy sameMember methods))
+splitMemberErrors _ = []
+
+sameMember : ImplMethod -> ImplMethod -> Bool
+sameMember (ImplMethod a _ _) (ImplMethod b _ _) = a == b
+
+repeatedSignatureErrors : List IfaceMethod -> List ResError
+repeatedSignatureErrors methods = go omEmpty methods
+  where
+    go _ [] = []
+    go seen ((IfaceMethod _ (TyVar "_") _ _) :: rest) = go seen rest
+    go seen ((IfaceMethod n _ _ loc) :: rest) = match omLookup n seen
+      Some first => DuplicateSignature n loc first :: go seen rest
+      None => go (omInsert n loc seen) rest
 
 checkLetBind : Option Loc -> Env -> Scope -> LetBind -> List ResError
 checkLetBind cur env scope (LetBind _ [clause] _ _) =
@@ -2863,6 +2911,7 @@ buildErrors scope preludeDecls coreExp prog =
     ++ sigDups
     ++ orphanSignatureErrors prog
     ++ contigErrs
+    ++ flatMap splitMemberErrors prog
     ++ dupValErrs
     ++ filterOutNamesIn nullaryDupNames dvbName (topClauseArityErrors prog)
     ++ flatMap declClauseArityErrors prog
@@ -3585,6 +3634,10 @@ internalRemedy TrustDependency =
   "a dependency's module is never allowed an internal primitive, whatever its own `medaka.toml` says"
 internalRemedy TrustNoProject =
   "add a `medaka.toml` with `allow-internal = true` next to the file"
+internalRemedy TrustWorkingDirectory =
+  "add a `medaka.toml` with `allow-internal = true` to the working directory"
+internalRemedy TrustNoFile =
+  "a program text with no file is never allowed an internal primitive"
 internalRemedy TrustHeld =
   "a program held to a policy or read for its manifest is never allowed one by its own `medaka.toml`"
 

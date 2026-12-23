@@ -73,7 +73,6 @@ fallthrough : Expr
 fieldAnnotsOut : List RecPatField -> Int -> (List RecPatField, List Expr, Int)
 fieldWrapName : String -> String
 firstDoStmtLoc : List DoStmt -> Option Loc
-foldlMethods : (Map String IfaceMethod, List String) -> List IfaceMethod -> (Map String IfaceMethod, List String)
 freshBinderId : String -> BinderId
 genName : String -> String -> String
 genPVar : String -> Pat
@@ -87,11 +86,13 @@ guardChain : Bool -> List Guard -> Expr -> Expr -> Expr
 guardHasAnnot : Guard -> Bool
 guardsAnnotsOut : List Guard -> Int -> List Guard
 guardsToCore : List GuardArm -> Expr
+hasDefault : IfaceMethod -> Bool
 hasPreludeRef : Expr -> Bool
+hasSignature : IfaceMethod -> Bool
 hashArm : (Int, Variant) -> Arm
 hashFold : Expr -> List String -> Expr
 indexFrom : Int -> List a -> List (Int, a)
-insertMethod : (Map String IfaceMethod, List String) -> IfaceMethod -> (Map String IfaceMethod, List String)
+insertMethod : MergedMethods -> IfaceMethod -> MergedMethods
 intLit : Int -> Expr
 interpPartToExpr : InterpPart -> Expr
 interpToCore : List InterpPart -> Expr

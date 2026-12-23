@@ -465,7 +465,7 @@ parseWithPositionsOpt : String -> Option (List Decl, Positions)
 parseWithPositionsOptPairs : String -> List Token -> List (Int, Int) -> Option (List Decl, Positions)
 patAlt : ParserE <> Pat
 patAppFor : Token -> ParserE <> Pat
-patBefore : ParseContext -> ParseMark -> (Token -> Bool) -> ParserE <> a -> Int -> Option (a, Int)
+patBefore : ParseContext -> ParseMark -> (Token -> Bool) -> ParserE <> a -> Int -> Result Int (a, Int)
 patConsTail : Pat -> ParserE <> Pat
 patListFor : Token -> ParserE <> Pat
 patParenFor : Token -> ParserE <> Pat
@@ -538,10 +538,12 @@ spanDeclThenNoise : ParserE <> (Decl, Int, Int)
 spineHead : Expr -> Expr
 spineList : Expr -> List Expr
 spineOnto : Expr -> List Expr -> List Expr
+startsClauseBody : Token -> Bool
 startsSuperArg : Token -> Bool
 stmtFor : Token -> ParserE <> (List DoStmt)
 stmtsCons : ParserE <> (List DoStmt)
 stmtsLoop : ParserE <> (List DoStmt)
+stopOf : PR a -> Int
 stringLitFor : Token -> ParserE <> String
 stringLitP : ParserE <> String
 stripLoc : Expr -> Expr

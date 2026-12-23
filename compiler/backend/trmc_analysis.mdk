@@ -184,6 +184,7 @@ freeVarsBinds b ((CBind _ clauses _ _) :: rest) =
 -- outer value or dictionary mentioned by any clause is free in the group.
 -- An enclosing lambda must capture these names even when the group body does
 -- not refer to them directly.
+export
 freeVarsClauses : OrdMap Unit -> List CClause -> List String
 freeVarsClauses _ [] = []
 freeVarsClauses b ((CClause pats body) :: rest) =

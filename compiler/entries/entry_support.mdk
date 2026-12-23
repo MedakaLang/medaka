@@ -143,6 +143,7 @@ import driver.package_graph.{entryDirOf}
 import driver.loader.{
   dropPathTriple,
   foreignFiles,
+  LoadError(..),
   loadErrorMessage,
   loadProgramFilesLocatedE,
   loadProgramFilesUsing,
@@ -152,7 +153,6 @@ import driver.loader.{
   scratchOwnership,
   standInOwnership,
   stdlibOwnership,
-  unknownModuleIdOf,
 }
 import types.private_mangle.{mangleUnitsEvFor}
 import driver.main_autoprint.{
@@ -459,7 +459,7 @@ driveModulesGo role runEmit runtimeP coreP entry roots =
           -- emitter provenance even when the user allows source fallback.
           let parser = parserFor (_ => ())
           match loadProgramFilesUsing parser (_ => None) entry roots
-            Err e => failWith (moduleLoadHint (loadErrorMessage e))
+            Err e => failWith (moduleLoadHint e)
             Ok (mods, _) =>
               let runtimeD = desugaredPrelude rsrc
               let coreD = desugaredPrelude csrc
@@ -617,15 +617,15 @@ standInModules standIns mods =
 -- directory (e.g. both compiler and stdlib).  Omitting them degrades to a
 -- bare loader `unknown module: X` with no hint that ROOT arguments are the
 -- fix.  Same gate + suffix convention as `loadErrorDiag`'s
--- `availableModulesHint` (compiler/driver/diagnostics.mdk): `unknownModuleIdOf`
--- recognizes the one loader message shape this applies to, and every other
--- loader error (cycle / unreadable file) passes through unchanged.
-moduleLoadHint : String -> String
-moduleLoadHint e = match unknownModuleIdOf e
-  None => e
-  Some _ => stringConcat [
-    e, " — did you forget to pass every root search directory? ", usageModules
-  ]
+-- `availableModulesHint` (compiler/driver/diagnostics.mdk); every other loader
+-- error (cycle / unreadable file) passes through unchanged.
+moduleLoadHint : LoadError -> String
+moduleLoadHint (e@(LoadUnknownModule _ _ _)) = stringConcat [
+  loadErrorMessage e,
+  " — did you forget to pass every root search directory? ",
+  usageModules,
+]
+moduleLoadHint e = loadErrorMessage e
 
 -- ── shared composite-main emit glue (parameterized by the backend's emitTail) ──
 -- The LLVM and WasmGC multi-module emit drivers had byte-identical runEmit +

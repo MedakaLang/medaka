@@ -3,12 +3,12 @@ import frontend.ast.{
   DataVis(..), IfaceMethod(..), noDeclLoc, noBinderId, variantName
 }
 import frontend.desugar.{desugarIn}
-import frontend.import_qualifier.{qualifierImport}
+import frontend.import_qualifier.{importedModule, qualifierImport}
 import frontend.resolve.{
   ResolveWalk(..), ResError, ResolvedModule, ResolvedProgram, assembleResolved,
   resolveModuleIn, resolvedModuleErrors, resolvedExports, stampDeclOrigins
 }
-import frontend.visibility.{ModuleExports}
+import frontend.visibility.{ModuleExports, singleImportName}
 import types.module_interface.{freshModuleSerial, moduleSourceKey}
 import string.{startsWith}
 import frontend.name_scope.{declaredValueSets}
@@ -20,6 +20,7 @@ import array as A
 import list.{indexed, reverse}
 import ir.core_ir.{LinkedBinding(..), LinkedInstance, LinkedRows, linkedRowsOf}
 import backend.package_identity.{PackageIdentity}
+import support.util.{joinDot}
 import support.ordmap.{OrdMap, omDelete, omEmpty, omHasKey, omInsert, omLookup}
 import types.private_mangle.{mangledName}
 import types.publish.{
@@ -689,17 +690,10 @@ declaring owner decls before =
           (map fst types ++ methods),
     }
 
--- The module an import names.
-importedPath : UsePath -> List String
-importedPath (UseName path) = path
-importedPath (UseGroup path _) = path
-importedPath (UseWild path) = path
-importedPath (UseAlias path _) = path
-
 -- Whether [decl] imports a library module: an input's module is `@repl<N>`,
 -- which no source spells.
 libraryImport : Decl -> Bool
-libraryImport (DUse _ path _) = match importedPath path
+libraryImport (DUse _ path _) = match importedModule path
   [owner] => not (startsWith "@" owner)
   _ => True
 libraryImport _ = False
@@ -735,17 +729,28 @@ bindingMember path state member =
   }
 
 -- [state] once an input has imported a library module by [decl]: its
--- instances are in scope from then on, and so is what the import names.
+-- instances are in scope from then on, and so is what the import names.  A
+-- `UseName` of several segments names a member of a module, and one of a single
+-- segment the module itself, dots included.
 importing : ReplSession -> Decl -> ReplSession
 importing state (DUse _ path _) =
-  let bare = DUse False (UseName (importedPath path)) noDeclLoc
+  let modulePath = importedModule path
+  let bare = DUse False (UseName [joinDot modulePath]) noDeclLoc
   let opened = opening state bare
   let spelled = DUse False path noDeclLoc
   match path
-    UseGroup modulePath members =>
+    UseGroup _ members =>
       fold (bindingMember modulePath) (qualifying opened modulePath) members
-    UseName modulePath => qualifying opened modulePath
-    UseWild modulePath => qualifying (opening opened spelled) modulePath
+    UseName written =>
+      let member =
+        map
+          (name => UseMember name False noDeclLoc None)
+          (singleImportName written)
+      fold
+        (bindingMember modulePath)
+        (qualifying opened modulePath)
+        (toList member)
+    UseWild _ => qualifying (opening opened spelled) modulePath
     UseAlias _ _ => opening opened spelled
 importing state _ = state
 

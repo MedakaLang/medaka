@@ -1,0 +1,16 @@
+-- The subject's own `weight` hides the one its import brings, in the subject and
+-- so in its sibling, through an alias and by name.  Accepted.
+import test.{expectEqual}
+import pownm as A
+import pownm.{Box(..), weight}
+
+test "the alias names the subject's own method" =
+  expectEqual 30 (A.weight (A.Box 3))
+
+test "the member import names it too" = expectEqual 40 (weight (Box 4))
+
+test "as the subject itself reads it" = expectEqual 50 (A.viaSubject (A.Box 5))
+
+main =
+  println (A.weight (A.Box 3))
+  println (weight (Box 4))

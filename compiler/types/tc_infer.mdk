@@ -13,7 +13,7 @@
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_elab`, `tc_global`,
 -- `tc_stamp`, `tc_module`.
 
-import types.registry.{spLookup}
+import types.registry.{HeadKey(..), headKeyOfCon, spLookup}
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
   refBindingId,
@@ -56,6 +56,7 @@ import types.tc_mono.{
   expectedParamTypes,
   funArity,
   headMonoNode,
+  headTyconMono,
   headTyconNameMono,
   joinCellOf,
   litType,
@@ -318,6 +319,7 @@ import frontend.ast.{
   intMinLiteralMsg,
   isI64Head,
   isPreludeSpelling,
+  preludeQualified,
   isU64Head,
   letBindName,
   orElseLoc,
@@ -359,7 +361,6 @@ import map.{Map}
 import support.util.{
   allList,
   anyList,
-  contains,
   isEmptyL,
   joinWith,
   listLen,
@@ -675,7 +676,7 @@ inferStmtAt _env _ = panic "typecheck: unsupported block statement"
 -- one-token `fix` (`let _ = `) for the intentional-discard case.
 checkStmtNotDiscarded : DynCtx -> List UObligation -> Mono -> Expr -> Unit
 checkStmtNotDiscarded dyn stmtObls t e
-  | isExemptInPlaceSetIndex t e = ()
+  | isInPlaceIndexAssign t e = ()
   | otherwise = match normalize t
     TCon "Unit" _ => ()
     TVar cell => match !cell
@@ -691,64 +692,43 @@ checkStmtNotDiscarded dyn stmtObls t e
     nt => pushDiscardedValueError dyn.dcModule nt e
 
 -- `a[i] := v` desugars to `setIndex a i v` (`rewriteAssignIndex`, desugar.mdk), and
--- `IndexMut.setIndex : c -> k -> v -> c` (core.mdk) returns the container BY
--- INTERFACE CONTRACT so a caller can chain — but every current impl (`Array`,
--- `Vector` in vector.mdk) mutates in place and returns the SAME value, so the
--- bare-statement idiom `arr[i] := v` (real code: sqlite/lib/dbwriter.mdk,
--- gzip/lib/{huffman,inflate}.mdk) never actually loses anything by discarding it.
---
--- NOT exempted by callee name alone: `setIndex` is not a reserved word and
--- method names are not globally unique — a user's OWN unrelated
--- binding named `setIndex` (e.g. `setIndex : HashMap -> String -> Int -> Bool`,
--- an existed-already probe) would silently dodge the discard check too, which
--- is exactly the bug this check exists to catch. `isExemptInPlaceSetIndex`
--- therefore also requires the DISCARDED VALUE's own head type constructor to be
--- one of the two real in-place `IndexMut` impls (`Array`/`Vector`) — since
--- `setIndex : c -> k -> v -> c`, that head IS the receiver's head, so this reads
--- the receiver's type off the statement's own already-inferred `t` for free,
--- no separate route/interface lookup needed. A future persistent-container
--- `IndexMut` impl (`setIndex` returning a NEW value) would need EXCLUDING from
--- `exemptInPlaceIndexMutHeads`, not just narrowing further.
--- `setIndex` is an `IndexMut` interface method, so which node shape this walk
--- is handed depends on the driver: this file has two output selections of the one
--- graph driver, `driveGraphK` (`checkModulesDiagsChain`'s `None` arm, for `check`, vs
--- `elaborateModules` for `build`/`run`; see harden-typechecker skill).  Both run the dict pre-pass
--- (#2705), which rewrites the call to
--- `EMethodAt "setIndex" …` BEFORE this check runs; before that only the
--- elaborate driver marked, and a bare-`EVar` node reached here under `check` —
--- reproduced: `medaka check` on
--- sqlite/lib/dbwriter.mdk was clean while `medaka build` rejected the same
--- file, because `stmtCalleeName` didn't yet cover `EMethodAt`/`EDictAt`. So it
--- must cover the stamped forms alongside the bare ones, where `appSpineName`
--- (this file's other spine-name walk, used elsewhere) covers neither.
-stmtCalleeName : Expr -> Option String
-stmtCalleeName (ELoc _ e) = stmtCalleeName e
-stmtCalleeName (EDoOrigin _ e) = stmtCalleeName e
-stmtCalleeName (EAnnot e _) = stmtCalleeName e
-stmtCalleeName (EApp f _) = stmtCalleeName f
-stmtCalleeName (EVar n) = Some n
-stmtCalleeName (ERef n _) = Some n
-stmtCalleeName (EVarAt n _) = Some n
-stmtCalleeName (EMethodRef n) = Some n
-stmtCalleeName (EMethodAt n _ _) = Some n
-stmtCalleeName (EDictAt n _ _) = Some n
-stmtCalleeName _ = None
+-- `IndexMut.setIndex : c -> k -> v -> c` (core.mdk) returns the container.  The
+-- impls for `Array` and for the stdlib's `Vector` update their argument in place and
+-- return it, so a statement may drop the result.  Any other impl may return a new
+-- container and leave its argument alone, where dropping the result loses the update,
+-- so the exemption reads the type's identity, not its spelling: a program's own
+-- `Vector` is not the stdlib's.
+isInPlaceIndexAssign : Mono -> Expr -> Bool
+isInPlaceIndexAssign t e =
+  isSetIndexMethod e && anyList (== headTyconMono t) inPlaceIndexMutTypes
 
-exemptInPlaceIndexMutHeads : List String
-exemptInPlaceIndexMutHeads = ["Array", "Vector"]
+inPlaceIndexMutTypes : List (Option HeadKey)
+inPlaceIndexMutTypes = [
+  Some (headKeyOfCon OriginBuiltin "Array"),
+  Some (headKeyOfCon (OriginModule "vector") "Vector"),
+]
 
-isExemptInPlaceSetIndex : Mono -> Expr -> Bool
-isExemptInPlaceSetIndex t e = match headTyconNameMono t
-  Some hd =>
-    any (isPreludeSpelling "setIndex") (stmtCalleeName e)
-      && contains hd exemptInPlaceIndexMutHeads
-  None => False
+-- Whether a statement is a call of the `IndexMut` method: what `:=` on an index
+-- desugars to, or the method by its bare name.  A function of the program's own
+-- that is named `setIndex` is neither.
+isSetIndexMethod : Expr -> Bool
+isSetIndexMethod (ELoc _ e) = isSetIndexMethod e
+isSetIndexMethod (EDoOrigin _ e) = isSetIndexMethod e
+isSetIndexMethod (EAnnot e _) = isSetIndexMethod e
+isSetIndexMethod (EApp f _) = isSetIndexMethod f
+isSetIndexMethod (EMethodRef n) = isPreludeSpelling "setIndex" n
+isSetIndexMethod (EMethodAt n _ _) = isPreludeSpelling "setIndex" n
+isSetIndexMethod (EVar n) = n == preludeQualified "setIndex"
+isSetIndexMethod (ERef n _) = n == preludeQualified "setIndex"
+isSetIndexMethod (EVarAt n _) = n == preludeQualified "setIndex"
+isSetIndexMethod _ = False
 
 -- A discarded `Result` or `Option` is a positive (R26): the help names the propagation or
 -- the `bestEffort` discard, not `let _ =`, which would throw the error away unread.  A
 -- discarded `test.Expectation` is a check its test would skip, so its help names
--- `expectAll`.  None of the three carries the `let _ =` edit as a machine fix, which an
--- editor applies unread.
+-- `expectAll`.  A discarded index assignment may hold the only copy of the update, so
+-- its help names the binding.  None of the four carries the `let _ =` edit as a machine
+-- fix, which an editor applies unread.
 pushDiscardedValueError : ModuleCtx -> Mono -> Expr -> Unit
 pushDiscardedValueError mctx nt e =
   let (help, fix) = match headTyconNameMono nt
@@ -773,6 +753,10 @@ otherDiscardHelp : Mono -> Expr -> (String, Option (Loc, String))
 otherDiscardHelp nt e
   | isTestExpectation nt = (
     "a test has one expectation, its value, so this check would be skipped; combine the checks with `expectAll [...]`",
+    None,
+  )
+  | isSetIndexMethod e = (
+    "assigning to an index returns the updated `\{ppMono nt}`; bind it, as in `let updated = c[k] := v`",
     None,
   )
   | otherwise = (
@@ -960,15 +944,11 @@ flowFieldAssign env rname ri subst fn val known =
     Some fm =>
       -- A supplied field flows into its slot at the value's span.
       let at = envAtIfSome (exprSpanLoc val) env
+      let slot = substRecordField env.teDyn.dcModule.mcGraph subst fm
       let vt = match known
         Some t => t
-        None => infer at val
-      argumentIntoOrd
-        True
-        at
-        (Some val)
-        (substRecordField env.teDyn.dcModule.mcGraph subst fm)
-        vt
+        None => inferExpected at val slot
+      argumentIntoOrd True at (Some val) slot vt
 
 -- Receiver-directed field resolution.  Infer the
 -- receiver FIRST, then pick the owning record by its head tycon when known; if
@@ -1979,12 +1959,11 @@ inferBindingChecked judge outer expected pats body =
     (joinCellOf env.teDyn.dcModule.mcGraph)
     (_ =>
       let bodyEnv = extendLocalVars env (snd pr)
-      let actual = infer bodyEnv body
       match expected
         Some want => match resultAfterArrows arity want
-          Some result => checkedInto bodyEnv body result actual
-          None => actual
-        None => actual)
+          Some result => inferChecked bodyEnv body result
+          None => infer bodyEnv body
+        None => infer bodyEnv body)
   closeExistentialScope env.teDyn.dcModule scope bodyTy (exprLoc body)
   let force = if isEmptyL pats then bodyEff else pureRow
   -- closure construction is pure; only the source body's final application runs it
@@ -2214,6 +2193,12 @@ checkedInto env e expected actual =
       argumentInto (envAtIfSome (exprLoc e) env) (Some e) expected actual
       expected
     _ => actual
+
+-- The body [e] of a signed binding, a method or a lambda, inferred against the type
+-- [expected] its arrow declares for it and checked into that type.
+inferChecked : TcEnv -> Expr -> Mono -> Mono
+inferChecked env e expected =
+  checkedInto env e expected (inferExpected env e expected)
 
 -- The argument node of an application, when the callee's syntax is an
 -- application at all; every other node is not one and has no argument to
@@ -2638,8 +2623,11 @@ inferAnnot env e ty
 inferAscribed : TcEnv -> Expr -> Ty -> (Mono, List (String, Mono), SigVars)
 inferAscribed env e ty =
   checkAnnotationRow env.teDyn.dcModule ty
-  let t = infer env e
   let (annot, written, sigVars) = astTypeFreshTbl env.teDyn.dcModule ty
+  -- The written type is known before the expression is inferred, so an annotated
+  -- lambda takes its parameters' types and its result's from it, as a signed
+  -- binding's does.
+  let t = inferExpected env e annot
   -- The annotated expression flows into the written type as an argument
   -- into its parameter: a qualified annotation bounds its abstraction.
   argumentIntoOrd True env (Some e) annot t
@@ -3456,12 +3444,7 @@ inferClauseEff outer peel (pats, body) =
     (_ => match peel
       Some src => match resultAfterArrows (listLen pats) src
         Some expected =>
-          let bodyEnv = extendLocalVars env (snd pr)
-          checkedInto
-            bodyEnv
-            body
-            expected
-            (inferExpected bodyEnv body expected)
+          inferChecked (extendLocalVars env (snd pr)) body expected
         None => infer (extendLocalVars env (snd pr)) body
       None => infer (extendLocalVars env (snd pr)) body)
   closeExistentialScope env.teDyn.dcModule scope bodyTy (exprLoc body)

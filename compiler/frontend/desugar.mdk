@@ -81,7 +81,7 @@ import support.util.{
   reverseL,
   lookupAssoc,
 }
-import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omHasKey}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import frontend.ast_walk.{
   DeclBody(..),
   childExprs,
@@ -1313,7 +1313,10 @@ repOf x = EApp (preludeRef "toRep") (EVar x)
 -- The parser splits an interface method with both a signature line (`f : T`,
 -- default None) and a default-clause line (`f p = body`, type TyVar "_", Some)
 -- into two entries; merge them by name into one (first-seen position, the real
--- type, the present default).
+-- type, the present default).  Default clauses that another member's default
+-- interrupts stay apart, as `coalesceClauses` leaves a local group's, and so does
+-- a second signature of one member, so the
+-- interface then holds two entries of one name, which resolve refuses.
 mergeIfaceDefaults : List Decl -> List Decl
 mergeIfaceDefaults prog = map mergeIfaceDecl prog
 
@@ -1329,8 +1332,26 @@ mergeIfaceDecl (d@(DAttrib _ _ | DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ 
 -- looking each name back up in the map — never by iterating the map itself.
 mergeIfaceMethods : List IfaceMethod -> List IfaceMethod
 mergeIfaceMethods methods =
-  let (byName, orderRev) = foldlMethods (omEmpty, []) methods
-  map (methodAt byName) (reverseL orderRev)
+  let merged =
+    fold
+      insertMethod
+      MergedMethods {
+        byName = omEmpty,
+        order = [],
+        lastDefault = "",
+        apart = [],
+      }
+      methods
+  map (methodAt merged.byName) (reverseL merged.order) ++ reverseL merged.apart
+
+-- `lastDefault` is the member whose default clause was read last, and `apart`
+-- the clauses that reopen a default after another member's, newest first.
+data MergedMethods = MergedMethods {
+  byName : OrdMap IfaceMethod,
+  order : List String,
+  lastDefault : String,
+  apart : List IfaceMethod,
+}
 
 methodAt : OrdMap IfaceMethod -> String -> IfaceMethod
 methodAt byName n =
@@ -1338,24 +1359,33 @@ methodAt byName n =
     "mergeIfaceMethods: unreachable — name inserted but missing"
     (omLookup n byName)
 
-foldlMethods : (OrdMap IfaceMethod, List String) ->
-  List IfaceMethod ->
-  (OrdMap IfaceMethod, List String)
-foldlMethods acc [] = acc
-foldlMethods acc (m :: rest) = foldlMethods (insertMethod acc m) rest
+insertMethod : MergedMethods -> IfaceMethod -> MergedMethods
+insertMethod acc m =
+  let name = methodName m
+  let last = if hasDefault m then name else acc.lastDefault
+  match omLookup name acc.byName
+    None => { acc |
+      byName = omInsert name m acc.byName,
+      order = name :: acc.order,
+      lastDefault = last,
+    }
+    Some prev if hasSignature prev && hasSignature m =>
+      { acc | apart = m :: acc.apart, lastDefault = last }
+    Some prev if hasDefault prev
+      && hasDefault m
+      && acc.lastDefault /= name =>
+      { acc | apart = m :: acc.apart, lastDefault = last }
+    Some prev => { acc |
+      byName = omInsert name (mergeTwo prev m) acc.byName,
+      lastDefault = last,
+    }
 
-insertMethod : (OrdMap IfaceMethod, List String) ->
-  IfaceMethod ->
-  (OrdMap IfaceMethod, List String)
-insertMethod (byName, order) m
-  | omHasKey (methodName m) byName = (
-    omInsert
-      (methodName m)
-      (mergeTwo (methodAt byName (methodName m)) m)
-      byName,
-    order,
-  )
-  | otherwise = (omInsert (methodName m) m byName, methodName m :: order)
+hasDefault : IfaceMethod -> Bool
+hasDefault (IfaceMethod _ _ def _) = isSome def
+
+hasSignature : IfaceMethod -> Bool
+hasSignature (IfaceMethod _ (TyVar "_") _ _) = False
+hasSignature _ = True
 
 mergeTwo : IfaceMethod -> IfaceMethod -> IfaceMethod
 mergeTwo (IfaceMethod n prevTy prevDef prevLoc) (IfaceMethod _ mTy mDef mLoc) =

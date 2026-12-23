@@ -745,10 +745,13 @@ def real_crash(bench):
     root = bench.real('real-crash')
     probe = root / 'probe.mdk'
     client = Client(bench.install(), root)
-    # #3834: a doctest the interpreter refuses ends its own process, not the compiler.
-    probe.write_text('-- > readFile "/nonexistent"\n-- Err ""\nf : Int\nf = 1\n')
-    refused = client.tool('medaka_test', file=str(probe), engine='eval')
-    assert refused['isError'] and 'E-PANIC' in text(refused) and 'no test in it has a verdict' in text(refused), refused
+    # #3834: a doctest that ends the interpreter is its own error row: the compiler and the
+    # examples beside it go on.
+    probe.write_text('-- > readFile "/nonexistent"\n-- Err ""\n-- > f\n-- 1\nf : Int\nf = 1\n')
+    tested = client.tool('medaka_test', file=str(probe), engine='eval')
+    counts = json.loads(text(tested))['summary']
+    assert (counts['passed'], counts['failed'], counts['ok']) == (1, 1, False), tested
+    assert 'the extern `readFile`' in text(tested), tested
     compiler = running_from(root)
     assert 'T-NO-IMPL' in text(client.check(root, 'main = "x" + 1'))
     assert len(compiler) == 1 and running_from(root) == compiler, compiler

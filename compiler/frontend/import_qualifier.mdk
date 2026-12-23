@@ -81,6 +81,7 @@ capitalized w =
 
 -- The segments of the module an import reads.  `import a.b` takes the name `b`
 -- from the module `a`; a one-segment path is the module itself.
+export
 importedModule : UsePath -> List String
 importedModule (UseName (ns@(_ :: _ :: _))) = initList ns
 importedModule (UseName ns) = ns

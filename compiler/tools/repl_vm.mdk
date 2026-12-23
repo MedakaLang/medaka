@@ -47,29 +47,28 @@ public export data ReplHost = ReplHost {
   walk : ResolveWalk,
   settings : DriveInputs,
   compile : LinkedRows -> Option PackageIdentity -> VmCompileInput -> Result String SessionObject,
-  libraries : String -> <IO, FileRead> Result String (List LibraryModule),
+  libraries : String -> <IO, FileRead> Result String (List LibraryModule, List Decl),
 }
 
 -- The modules the imports of [source] load under [roots], in dependency order:
 -- those of the working directory's project, then the stdlib at [stdlibDir], whose
--- modules this binary links.
+-- modules this binary links; and the declarations of [source], each import naming
+-- its module by the id that module is held under.
 loadLibraries : String ->
   List String ->
   Ref (OrdMap (List Decl)) ->
   String ->
-  <IO> Result String (List LibraryModule)
+  <IO> Result String (List LibraryModule, List Decl)
 loadLibraries stdlibDir roots parsed source = do
-  (modules, sources) <- importedModules roots parsed source
-  Ok
-    (map
-      ((mid, path, decls) =>
-        LibraryModule
-          mid
-          path
-          (optionOr "" (omLookup path sources))
-          decls
-          (startsWith "\{stdlibDir}/" path))
-      modules)
+  (modules, sources, entry) <- importedModules roots parsed source
+  let library (mid, path, decls) =
+    LibraryModule
+      mid
+      path
+      (optionOr "" (omLookup path sources))
+      decls
+      (startsWith "\{stdlibDir}/" path)
+  Ok (map library modules, entry)
 
 -- The host over the prelude [prelude] of the stdlib at [stdlibDir], whose
 -- session modules may reference internal-only externs when [trust] says so.
@@ -346,20 +345,22 @@ declaredLine _ = None
 valueLine : (String, PubScheme) -> String
 valueLine (name, scheme) = "val \{name} : \{ppPubScheme scheme}"
 
--- [state] holding the modules the imports of [parsed] load. They stay held
--- when the input that asked for them is refused.
+-- [state] holding the modules the imports of [parsed] load, with [parsed] as
+-- the load leaves it, each import naming its module by the id the session holds
+-- it under. The modules stay held when the input that asked for them is refused.
 export
 holdingImports : ReplHost ->
   ReplSession ->
   String ->
   List Decl ->
-  <IO, FileRead> Result (List String) ReplSession
+  <IO, FileRead> Result (List String) (ReplSession, List Decl)
 holdingImports host state source parsed =
   if hasUseDecls parsed then do
-    modules <- oneLine (host.libraries source)
-    holdingModules host state modules
+    (modules, keyed) <- oneLine (host.libraries source)
+    held <- holdingModules host state modules
+    Ok (held, keyed)
   else
-    Ok state
+    Ok (state, parsed)
 
 -- [state] holding each of [modules], which come in dependency order: a module
 -- of the linked standard library by its package rows, any other compiled from
@@ -410,8 +411,8 @@ declaredValueLine host next methods (name, scheme) =
     valueLine (name, scheme)
 
 -- The session after the declarations [parsed], with a line for each value,
--- type and interface they declare. [state] holds the modules they import
--- (`holdingImports`).
+-- type and interface they declare. [state] holds the modules they import, and
+-- [parsed] names them as it does (`holdingImports`).
 export
 declare : ReplHost ->
   ReplSession ->
@@ -482,7 +483,7 @@ dispatchInput host state source =
     Err exprError => match parseLocatedResult source
       Ok [] => state
       Ok decls => match holdingImports host state source decls
-        Ok held => settled held (declare host held source decls)
+        Ok (held, keyed) => settled held (declare host held source keyed)
         Err errors =>
           each printErr errors
           state

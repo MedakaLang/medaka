@@ -47,7 +47,6 @@ declareRigidVars : ModuleCtx -> List String -> Unit
 derefOp : DynCtx -> Mono -> Mono
 doChainIsDeferred : Expr -> Bool
 eqCompareOp : DynCtx -> Mono -> Mono -> Mono
-exemptInPlaceIndexMutHeads : List String
 flowFieldAssign : TcEnv -> String -> RecordInfo -> RecordSubst -> String -> Expr -> Option Mono -> Unit
 flowTypedAssign : TcEnv -> String -> RecordInfo -> RecordSubst -> (FieldAssign, Mono) -> Unit
 forgetLocalAbs : GraphCtx -> String -> Unit
@@ -57,6 +56,7 @@ groupSchemesOf : TcEnv -> List LetBind -> List (String, Scheme)
 holdFieldRead : TcEnv -> Mono -> Bool -> (Mono -> Mono) -> Mono
 holdRecordUpdate : TcEnv -> Mono -> List FieldAssign -> String -> EvId -> Mono
 inBodyOf : List Pat -> TcEnv -> TcEnv
+inPlaceIndexMutTypes : List (Option HeadKey)
 infer : TcEnv -> Expr -> Mono
 inferAnnot : TcEnv -> Expr -> Ty -> Mono
 inferAnnotOverVars : TcEnv -> Expr -> Ty -> Mono
@@ -76,6 +76,7 @@ inferBinop : DynCtx -> String -> Mono -> Mono -> Mono
 inferBinopE : TcEnv -> EvId -> String -> Expr -> Expr -> Mono
 inferBlock : TcEnv -> List DoStmt -> Mono
 inferCall : TcEnv -> Expr -> Expr -> Mono -> Mono -> Mono
+inferChecked : TcEnv -> Expr -> Mono -> Mono
 inferClauseEff : TcEnv -> Option Mono -> (List Pat, Expr) -> (Mono, EffRow)
 inferClauseValues : TcEnv -> Option Mono -> BindingSummary -> List (List Pat, Expr) -> (List (Option Loc, Mono), List EffRow)
 inferDictAt : TcEnv -> String -> EvId -> Mono
@@ -128,8 +129,9 @@ isConPat : Pat -> Bool
 isDoBindMethod : String -> Bool
 isDoLoweredAndThenCallee : Expr -> Bool
 isDoLoweredAndThenCalleeExpr : Expr -> Bool
-isExemptInPlaceSetIndex : Mono -> Expr -> Bool
+isInPlaceIndexAssign : Mono -> Expr -> Bool
 isOmittedElse : Expr -> Bool
+isSetIndexMethod : Expr -> Bool
 isTestExpectation : Mono -> Bool
 lamUnderLoc : Expr -> Option (Option Loc, List Pat, Expr)
 matchWarningLoc : Option Loc -> List Arm -> Option Loc
@@ -168,7 +170,6 @@ scheduleMatchChecks : TcEnv -> Mono -> List Arm -> Option Loc -> Unit
 settleRecordUpdate : TcEnv -> Mono -> List (FieldAssign, Mono) -> String -> EvId -> Unit
 sourceBindingArity : Expr -> Int
 standsAtLevel : Int -> Mono -> Bool
-stmtCalleeName : Expr -> Option String
 stmtSpanLoc : DoStmt -> Option Loc
 storedAt : TcEnv -> List (Expr, Mono) -> Mono -> Unit
 storedAtHead : TcEnv -> Expr -> Mono -> Mono -> Unit

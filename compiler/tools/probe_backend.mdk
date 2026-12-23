@@ -187,12 +187,13 @@ probeBuildFailure backend paths splice target rep =
 -- the generated code around the copy, so it is kept apart from the name:
 -- `<target> (in the generated probe, LINE:COL)`.  A path with no position
 -- becomes `<target>`.  The source line a diagnostic echoes under a position of
--- the copy is numbered as the target's line (`renumbered`).
+-- the copy is numbered as the target's line, and one echoed under any other
+-- position, a line the user did not write, is left out (`echoedOf`).
 export
 probeNamed : String -> Splice -> String -> String -> String
 probeNamed probePath splice target text
   | probePath == "" = text
-  | otherwise = go (renumbered probePath splice text)
+  | otherwise = go (echoedOf probePath splice text)
   where
     go s = match indexOf probePath s
       None => s
@@ -226,26 +227,39 @@ probePosition splice target s = match stripPrefix ":" s
               None =>
                 ("\{target} (in the generated probe, \{line}:\{col})", after)
 
--- [text] with each source line a diagnostic echoes under a position of the
--- probe's copy of the target numbered as the target's line.  The renderer
--- (`ppDiagCliLines`) echoes it two lines below its header, as `N | <source>`.
-renumbered : String -> Splice -> String -> String
-renumbered probePath splice text = joinNl (go "" "" (splitNl text))
+-- [text] with the source a diagnostic echoes under a position of the probe as
+-- the target has it.  The renderer (`ppDiagCliLines`) writes three lines under a
+-- header: a gutter, `N | <source>`, and a gutter with the caret.  Under a
+-- position of the probe's copy of the target the number becomes the target's;
+-- under any other the three are dropped, since the line is generated.
+echoedOf : String -> Splice -> String -> String
+echoedOf probePath splice text = joinNl (go (splitNl text))
   where
-    go _ _ [] = []
-    go header above (line :: rest) =
-      renumberedLine probePath splice header line :: go above line rest
+    go (header :: gutter :: source :: caret :: rest)
+      | startsWith "  |" gutter
+        && startsWith
+          "  |"
+          caret = match echoedLine probePath splice header source
+        NotEchoed => header :: go (gutter :: source :: caret :: rest)
+        EchoedAs line => header :: gutter :: line :: caret :: go rest
+        EchoedGenerated => header :: go rest
+    go (line :: rest) = line :: go rest
+    go [] = []
 
-renumberedLine : String -> Splice -> String -> String -> String
-renumberedLine probePath splice header line =
+-- What the line under a header is: no echo of the position it names, an echo of
+-- a line of the target, numbered as the target's, or one of generated code.
+data Echo = NotEchoed | EchoedAs String | EchoedGenerated
+
+echoedLine : String -> Splice -> String -> String -> Echo
+echoedLine probePath splice header line =
   let (digits, rest) = digitRun line
   let echoed =
     startsWith " | " rest && isSome (indexOf "\{probePath}:\{digits}:" header)
   if not echoed then
-    line
+    NotEchoed
   else match andThen (Int.parse digits) (spliceLine splice)
-    Some n => intToString n ++ rest
-    None => line
+    Some n => EchoedAs "\{intToString n}\{rest}"
+    None => EchoedGenerated
 
 -- The line of the first `<probePath>:LINE:` in [text]: where in the generated
 -- probe a tool's message stands.  `None` when [text] names the probe at no

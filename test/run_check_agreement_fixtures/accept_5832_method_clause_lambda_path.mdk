@@ -1,0 +1,20 @@
+-- A method's clause may take its path through a lambda, in an instance and in a default.
+import fs.{errCode}
+
+rd : (p : String) -> <FileRead p> String
+rd p = match readFile p
+  Ok s => s
+  Err e => p ++ ": " ++ errCode e
+
+interface L s where
+  a : s -> (p : String) -> <FileRead p> String
+  b : s -> (p : String) -> <FileRead p> String
+  b _ = q => rd q
+
+impl L Int where
+  a _ = q => rd q
+
+main : <FileRead "no-such/a.txt", Stdout> Unit
+main =
+  println (a 1 "no-such/a.txt")
+  println (b 1 "no-such/a.txt")

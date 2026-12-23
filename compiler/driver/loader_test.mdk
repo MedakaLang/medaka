@@ -2065,6 +2065,8 @@ classText : TrustClass -> String
 classText TrustOwnProject = "own"
 classText TrustDependency = "dependency"
 classText TrustNoProject = "none"
+classText TrustWorkingDirectory = "cwd"
+classText TrustNoFile = "text"
 classText TrustHeld = "held"
 
 entryOfJudged : GraphJudged -> Option String
@@ -2168,9 +2170,9 @@ textTrust text = do
     owned,
   )
 
-test "an internal primitive in a text with no directory is refused as no project's" =
+test "an internal primitive in a text with no directory is refused as a text's" =
   expectEqual
-    (Ok (False, "none", False))
+    (Ok (False, "text", False))
     (textTrust "main = println (arrayGetUnsafe 0 (arrayFromList [1]))\n")
 
 -- `textTrust` as a run held to a policy judges it, with the judgement of a
