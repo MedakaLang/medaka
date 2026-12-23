@@ -1207,6 +1207,14 @@ table = [
     "i137_importer_record_head_field_reads_bound_ctor/field_less_contested.mdk"
     "a field-less head is p's positional `R`, never a's record: an unknown record on every verb"
     "unknown record type `R`",
+  accepts
+    "i138_importer_record_head_beside_alias_record/main.mdk"
+    "L2: `import catalog as C` binds no bare `Column`, so the record head, pattern and update `Column` after it are writer's, whose fields differ: id*, rowid*, other"
+    "id*\nrowid*\nother\n",
+  accepts
+    "i138_importer_record_head_beside_alias_record/alias_last.mdk"
+    "The same two imports in the other order bind the same constructor: id*, rowid*, other"
+    "id*\nrowid*\nother\n",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =
