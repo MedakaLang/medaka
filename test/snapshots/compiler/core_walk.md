@@ -1,5 +1,5 @@
 # META
-source_lines=556
+source_lines=567
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/ir/core_walk.mdk — exhaustive traversal of Core IR: a bottom-up
@@ -16,6 +16,7 @@ stages=DESUGAR,MARK
 
 import frontend.ast.{Pat(..), RecPatField(..), BinderId, patBindings}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
+import support.util.{fallthroughName}
 import ir.core_ir.{
   CArm(..),
   CBind(..),
@@ -558,9 +559,20 @@ renameStmts f s ((CSLet isRec pat e) :: rest) =
   let inner = bindPats [pat] s
   CSLet isRec (renamePat f pat) (renameIn f (if isRec then inner else s) e)
     :: renameStmts f inner rest
+
+-- [body] reads the fall-through sentinel, which resumes the next clause of the
+-- function it is written in.
+export
+readsFallthrough : CExpr -> Bool
+readsFallthrough body = foldExpr (acc e => acc || isFallthrough e) False body
+
+isFallthrough : CExpr -> Bool
+isFallthrough (CVar x _) = x == fallthroughName
+isFallthrough _ = False
 # DESUGAR
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "RecPatField" true) (mem "BinderId" false) (mem "patBindings" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
+(DUse false (UseGroup ("support" "util") ((mem "fallthroughName" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CGuard" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CStmt" true))))
 (DTypeSig true "rewriteExpr" (TyFun (TyFun (TyCon "CExpr") (TyCon "CExpr")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
 (DFunDef false "rewriteExpr" ((PVar "f") (PVar "e")) (EApp (EVar "f") (EApp (EApp (EVar "mapChildren") (EApp (EVar "rewriteExpr") (EVar "f"))) (EVar "e"))))
@@ -818,9 +830,15 @@ renameStmts f s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "renameStmts" ((PVar "f") (PVar "s") (PCons (PCon "CSExpr" (PVar "e")) (PVar "rest"))) (EBinOp "::" (EApp (EVar "CSExpr") (EApp (EApp (EApp (EVar "renameIn") (EVar "f")) (EVar "s")) (EVar "e"))) (EApp (EApp (EApp (EVar "renameStmts") (EVar "f")) (EVar "s")) (EVar "rest"))))
 (DFunDef false "renameStmts" ((PVar "f") (PVar "s") (PCons (PCon "CSAssign" (PVar "x") (PVar "e")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "CSAssign") (EApp (EApp (EApp (EVar "renameOcc") (EVar "f")) (EVar "s")) (EVar "x"))) (EApp (EApp (EApp (EVar "renameIn") (EVar "f")) (EVar "s")) (EVar "e"))) (EApp (EApp (EApp (EVar "renameStmts") (EVar "f")) (EVar "s")) (EVar "rest"))))
 (DFunDef false "renameStmts" ((PVar "f") (PVar "s") (PCons (PCon "CSLet" (PVar "isRec") (PVar "pat") (PVar "e")) (PVar "rest"))) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "bindPats") (EListLit (EVar "pat"))) (EVar "s"))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EVar "CSLet") (EVar "isRec")) (EApp (EApp (EVar "renamePat") (EVar "f")) (EVar "pat"))) (EApp (EApp (EApp (EVar "renameIn") (EVar "f")) (EIf (EVar "isRec") (EVar "inner") (EVar "s"))) (EVar "e"))) (EApp (EApp (EApp (EVar "renameStmts") (EVar "f")) (EVar "inner")) (EVar "rest"))))))
+(DTypeSig true "readsFallthrough" (TyFun (TyCon "CExpr") (TyCon "Bool")))
+(DFunDef false "readsFallthrough" ((PVar "body")) (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "acc") (PVar "e")) (EBinOp "||" (EVar "acc") (EApp (EVar "isFallthrough") (EVar "e"))))) (EVar "False")) (EVar "body")))
+(DTypeSig false "isFallthrough" (TyFun (TyCon "CExpr") (TyCon "Bool")))
+(DFunDef false "isFallthrough" ((PCon "CVar" (PVar "x") PWild)) (EBinOp "==" (EVar "x") (EVar "fallthroughName")))
+(DFunDef false "isFallthrough" (PWild) (EVar "False"))
 # MARK
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "RecPatField" true) (mem "BinderId" false) (mem "patBindings" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
+(DUse false (UseGroup ("support" "util") ((mem "fallthroughName" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CGuard" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CStmt" true))))
 (DTypeSig true "rewriteExpr" (TyFun (TyFun (TyCon "CExpr") (TyCon "CExpr")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
 (DFunDef false "rewriteExpr" ((PVar "f") (PVar "e")) (EApp (EVar "f") (EApp (EApp (EVar "mapChildren") (EApp (EVar "rewriteExpr") (EVar "f"))) (EVar "e"))))
@@ -1078,3 +1096,8 @@ renameStmts f s ((CSLet isRec pat e) :: rest) =
 (DFunDef false "renameStmts" ((PVar "f") (PVar "s") (PCons (PCon "CSExpr" (PVar "e")) (PVar "rest"))) (EBinOp "::" (EApp (EVar "CSExpr") (EApp (EApp (EApp (EVar "renameIn") (EVar "f")) (EVar "s")) (EVar "e"))) (EApp (EApp (EApp (EVar "renameStmts") (EVar "f")) (EVar "s")) (EVar "rest"))))
 (DFunDef false "renameStmts" ((PVar "f") (PVar "s") (PCons (PCon "CSAssign" (PVar "x") (PVar "e")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "CSAssign") (EApp (EApp (EApp (EVar "renameOcc") (EVar "f")) (EVar "s")) (EVar "x"))) (EApp (EApp (EApp (EVar "renameIn") (EVar "f")) (EVar "s")) (EVar "e"))) (EApp (EApp (EApp (EVar "renameStmts") (EVar "f")) (EVar "s")) (EVar "rest"))))
 (DFunDef false "renameStmts" ((PVar "f") (PVar "s") (PCons (PCon "CSLet" (PVar "isRec") (PVar "pat") (PVar "e")) (PVar "rest"))) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EVar "bindPats") (EListLit (EVar "pat"))) (EVar "s"))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EVar "CSLet") (EVar "isRec")) (EApp (EApp (EVar "renamePat") (EVar "f")) (EVar "pat"))) (EApp (EApp (EApp (EVar "renameIn") (EVar "f")) (EIf (EVar "isRec") (EVar "inner") (EVar "s"))) (EVar "e"))) (EApp (EApp (EApp (EVar "renameStmts") (EVar "f")) (EVar "inner")) (EVar "rest"))))))
+(DTypeSig true "readsFallthrough" (TyFun (TyCon "CExpr") (TyCon "Bool")))
+(DFunDef false "readsFallthrough" ((PVar "body")) (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "acc") (PVar "e")) (EBinOp "||" (EVar "acc") (EApp (EVar "isFallthrough") (EVar "e"))))) (EVar "False")) (EVar "body")))
+(DTypeSig false "isFallthrough" (TyFun (TyCon "CExpr") (TyCon "Bool")))
+(DFunDef false "isFallthrough" ((PCon "CVar" (PVar "x") PWild)) (EBinOp "==" (EVar "x") (EVar "fallthroughName")))
+(DFunDef false "isFallthrough" (PWild) (EVar "False"))

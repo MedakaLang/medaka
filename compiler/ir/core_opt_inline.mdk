@@ -37,12 +37,14 @@ import ir.core_walk.{
   freeNames,
   mapChildren,
   patBinders,
+  readsFallthrough,
   renameBinders,
   rewriteExpr,
   rewriteExprScoped,
   rewriteProgramScoped,
 }
 import ir.constructor_facts.{declaredCtorArity, declaredCtorOwner}
+import ir.core_opt_wrapper.{forwardsToWorker}
 import ir.core_opt_simplify.{
   SimplifyFacts(..),
   coreOtherwise,
@@ -55,7 +57,7 @@ import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup, omSize
 }
 import string.{indexOf}
-import support.util.{fallthroughName, lenKey, reverseL, startsWith}
+import support.util.{lenKey, reverseL, startsWith}
 import types.runtime_types.{
   BinderRow(..),
   BinderTypeTable,
@@ -109,11 +111,13 @@ export
 smallBodyBudget : Int
 smallBodyBudget = 16
 
--- Which calls the pass takes: those that pay by P1 to P5, or those and every
--- call of a small body (P6).
+-- Which calls the pass takes: those that pay by P1 to P5, those and every call
+-- of a small body (P6), or those and every call through a function wrapper (P8,
+-- P9).
 public export data InlineReach =
   | PayingCalls
   | EverySmallCall
+  | ThroughWrappers
   deriving (Eq, Debug)
 
 -- How many inlinings may nest inside one inlined body.
@@ -132,7 +136,9 @@ inlineSiteBudget = 64
 -- (`skipOtherwise`).  [free] holds the names the body reads that its own binders
 -- do not bind, parameters excepted; [branches] and [fallsThrough] say whether
 -- the body has an `if` and reads the fall-through sentinel; [entry] says the
--- callee is an impl entry, the one kind P5 tries.
+-- callee is an impl entry, the one kind P5 tries.  [forwards] says the body is a
+-- wrapper's (`core_opt_wrapper.forwardsToWorker`), and [unwraps] that it is a call
+-- of a field of a constructor parameter on atoms.
 data Callee = Callee {
   ceParams : List Pat,
   ceBody : CExpr,
@@ -142,6 +148,8 @@ data Callee = Callee {
   ceBranches : Bool,
   ceFallsThrough : Bool,
   ceEntry : Bool,
+  ceForwards : Bool,
+  ceUnwraps : Bool,
 }
 
 -- What the pass reads at every site.  [fresh] numbers the inlinings, so each
@@ -222,7 +230,16 @@ data Site = SiteTuple Int | SiteScrutinee (List CArm) CTree | SitePlain
 --   lambda it passes, so a loop it reaches can be copied for it
 --   (`specializeStaticArgs`), as GHC's inliner favours a lambda argument.  A
 --   body that only calls the lambda gains one indirect call, which clang's
---   inlining can take as well.
+--   inlining can take as well;
+-- - P8 (`ThroughWrappers` only): the callee is a wrapper
+--   (`core_opt_wrapper.splitWrappedFunctions`), so the block builds the closure
+--   and the cell the call did, and where the value is taken apart at the site
+--   `simplify` leaves a call of the worker in their place;
+-- - P9 (`ThroughWrappers` only): the callee takes a constructor parameter apart
+--   and its body calls a field of it, as a function that runs a wrapped function
+--   does.  The block is a decision on the argument and that call, so a wrapper
+--   built at the site meets it; clang inlines such a callee only inside its own
+--   module.
 profitable : Inliner -> OrdMap Unit -> Site -> Callee -> List CExpr -> Bool
 profitable inliner scope site callee args =
   returnsRaw32 callee
@@ -231,6 +248,8 @@ profitable inliner scope site callee args =
     || settlesDecision inliner.inFacts scope site callee args
     || inliner.inReach == EverySmallCall && callee.ceSize <= smallBodyBudget
     || not callee.ceEntry && passesLambda callee args
+    || inliner.inReach == ThroughWrappers
+      && (callee.ceForwards || callee.ceUnwraps)
 
 passesLambda : Callee -> List CExpr -> Bool
 passesLambda callee args =
@@ -367,7 +386,7 @@ settledByLiterals facts scope callee args =
 trialBlock : Callee -> List CExpr -> CExpr
 trialBlock callee args =
   let (params, body) = expansion "$inl" callee
-  callBlock "$inl" noDeclLoc params args body
+  callBlock "$inl" (Some noDeclLoc) params args body
 
 isLiteral : CExpr -> Bool
 isLiteral (CLit _) = True
@@ -626,8 +645,9 @@ admitted inliner depth spent scope found args = do
 -- unless a run of the trial refused its key.  The decision that takes a
 -- constructor parameter apart carries the key (`paramMark`), so a run whose
 -- settled block still holds that decision names the call: its argument was not
--- a known constructor there, and the copy would remove nothing.  A call
--- scrutinized or taken apart by a tuple was met first as a plain call.
+-- a known constructor there, and the copy would remove nothing.  A callee P9
+-- takes carries no key (`unsettled`): its copy stands whatever its argument is.
+-- A call scrutinized or taken apart by a tuple was met first as a plain call.
 trialCall : Inliner ->
   Int ->
   Ref Int ->
@@ -658,6 +678,11 @@ trialCall inliner depth spent scope SitePlain call found args =
             args))
       (admitted inliner depth spent scope found args)
 trialCall _ _ _ _ _ _ _ _ = None
+
+-- P9 takes [callee] at every site.
+takesUnwrap : Inliner -> Callee -> Bool
+takesUnwrap inliner callee =
+  inliner.inReach == ThroughWrappers && callee.ceUnwraps
 
 -- P5: the expansion of the call, built as `expand` builds it, when simplifying
 -- the block removes a closure or a cell: the block binds the arguments to the
@@ -777,7 +802,10 @@ expand inliner depth spent scope callee args =
 
 -- The block a call becomes before it is simplified: the arguments bound, then the
 -- body with its own calls inlined.  [fail] is the failure site of the decisions
--- that take constructor parameters apart.
+-- that take constructor parameters apart.  A callee P9 takes gets decisions
+-- without a test, which no rule needs to find again and no engine needs to run:
+-- a constructor parameter's constructor is the only one of its type
+-- (`admitsParam`).
 unsettled : Inliner ->
   Int ->
   Ref Int ->
@@ -795,7 +823,7 @@ unsettled inliner depth spent scope fail callee args =
   let inner = bindPats params scope
   callBlock
     "$inl\{intToString n}"
-    fail
+    (if takesUnwrap inliner callee then None else Some fail)
     params
     args
     (rewriteExprScoped
@@ -875,14 +903,15 @@ expansion suffix callee =
 -- The block a call becomes: one `let` per argument, in order, then the body.  A
 -- parameter that is a constructor pattern takes its argument through a variable
 -- named by [suffix], and a decision on it, before the body, selects the fields;
--- [fail] is that decision's failure site.
-callBlock : String -> Loc -> List Pat -> List CExpr -> CExpr -> CExpr
+-- [fail] is that decision's failure site, and with none the decision binds the
+-- fields without testing the constructor.
+callBlock : String -> Option Loc -> List Pat -> List CExpr -> CExpr -> CExpr
 callBlock suffix fail params args body =
   let (lets, wrap) = bindParams suffix fail params args
   CBlock (lets ++ statements (wrap body))
 
 bindParams : String ->
-  Loc ->
+  Option Loc ->
   List Pat ->
   List CExpr ->
   (List CStmt, CExpr -> CExpr)
@@ -899,9 +928,12 @@ bindParams suffix fail = go 0
               CDecision
                 (CVar tmp AGlobal)
                 [CArm pat [] (wrap body)]
-                (CTSwitch
-                  [CTBranch (HCon c (length subs)) (CTLeaf 0)]
-                  (CTFail (LetRefuted fail))),
+                (match fail
+                  Some site =>
+                    CTSwitch
+                      [CTBranch (HCon c (length subs)) (CTLeaf 0)]
+                      (CTFail (LetRefuted site))
+                  None => CTLeaf 0),
           )
         _ => (CSLet False pat arg :: lets, wrap)
     go _ _ _ = ([], body => body)
@@ -916,13 +948,6 @@ fallsThrough : SimplifyFacts -> OrdMap Unit -> Callee -> List CExpr -> Bool
 fallsThrough facts scope callee args =
   callee.ceFallsThrough
     && readsFallthrough (simplifyExpr facts scope (trialBlock callee args))
-
-readsFallthrough : CExpr -> Bool
-readsFallthrough e = foldExpr (acc n => acc || isFallthrough n) False e
-
-isFallthrough : CExpr -> Bool
-isFallthrough (CVar x _) = x == fallthroughName
-isFallthrough _ = False
 
 -- [e] with each guard arm `if otherwise then a else b` replaced by `a`.
 -- `otherwise` is the prelude's `True`, and a callee body reads it as the
@@ -1189,9 +1214,27 @@ candidate facts pats body =
       ceBranches = hasBranch guarded,
       ceFallsThrough = readsFallthrough guarded,
       ceEntry = False,
+      ceForwards = forwardsToWorker guarded,
+      ceUnwraps = callsField pats guarded,
     }
   else
     None
+
+-- [body] is a call, on atoms, of a variable that a constructor pattern of [pats]
+-- binds.
+callsField : List Pat -> CExpr -> Bool
+callsField pats (CApp (CVar f _) args _) =
+  elem f (flatMap fieldBinders pats) && all isAtomArg args
+callsField _ _ = False
+
+fieldBinders : Pat -> List String
+fieldBinders (PCon _ _ subs) = flatMap patBinders subs
+fieldBinders _ = []
+
+isAtomArg : CExpr -> Bool
+isAtomArg (CVar _ _) = True
+isAtomArg (CLit _) = True
+isAtomArg _ = False
 
 -- The body binds a dictionary parameter, which a local function or lambda takes.
 -- A dictionary is read by its binder's spelling from the evidence of a method

@@ -1,5 +1,5 @@
 # META
-source_lines=1199
+source_lines=1239
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -194,15 +194,55 @@ simplifyExpr facts scope e =
 -- fields, nothing on the cycle reaches the value, and the order would no longer
 -- hold.  A value on no cycle stays on none: a read through it replaces an edge
 -- to it by edges to what it already reaches.
+--
+-- A value on a cycle whose every field names a top-level function is read
+-- through all the same.  Its initialiser runs nothing
+-- (`global_plan.ranAtInit` takes a function's name as stored), so the order
+-- asks nothing of where it stands, and the functions stay on the cycle in its
+-- place.
 valueTable : ConstructorFacts -> CProgram -> OrdMap Bound
 valueTable ctors prog =
-  let rows = filterMap (valueRow ctors) (progBinds prog)
+  let binds = progBinds prog
+  let rows = filterMap (valueRow ctors) binds
   let cyclic = cyclicValues prog (map fst rows)
+  let functions = omFromNames (filterMap functionName binds) omEmpty
   fold
     (acc (name, row) =>
-      if omHasKey name cyclic then acc else omInsert name row acc)
+      if omHasKey name cyclic && not (storesFunctions functions row) then
+        acc
+      else
+        omInsert name row acc)
     omEmpty
     rows
+
+-- The name of a binding that takes parameters.
+functionName : CBind -> Option String
+functionName (CBind name ((CClause (_ :: _) _) :: _) _ _) = Some name
+functionName _ = None
+
+-- Every field of the value names one of [functions].
+storesFunctions : OrdMap Unit -> Bound -> Bool
+storesFunctions functions (Bound _ fields) =
+  all (readsFunction functions) fields
+
+readsFunction : OrdMap Unit -> FieldRead -> Bool
+readsFunction functions (ReadAtom (CVar f _)) = omHasKey f functions
+readsFunction _ _ = False
+
+-- The top-level values whose one field is a lambda R8 copies into an arm that
+-- applies it.
+export
+copiedLambdas : ConstructorFacts -> CProgram -> OrdMap Unit
+copiedLambdas ctors prog = match filterMap (copiedRow ctors) (progBinds prog)
+  [] => omEmpty
+  names =>
+    let cyclic = cyclicValues prog names
+    omFromNames (filter (n => not (omHasKey n cyclic)) names) omEmpty
+
+copiedRow : ConstructorFacts -> CBind -> Option String
+copiedRow ctors b = match valueRow ctors b
+  Some (name, Bound _ [ReadLam _ True]) => Some name
+  _ => None
 
 valueRow : ConstructorFacts -> CBind -> Option (String, Bound)
 valueRow ctors (CBind name [CClause [] body] _ _) =
@@ -1227,7 +1267,19 @@ touches _ _ = False
 (DTypeSig true "simplifyExpr" (TyFun (TyCon "SimplifyFacts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
 (DFunDef false "simplifyExpr" ((PVar "facts") (PVar "scope") (PVar "e")) (EApp (EApp (EApp (EVar "settle") (ELam ((PVar "fires")) (EApp (EApp (EVar "rewriteExprScoped") (EApp (EApp (EVar "step") (EVar "facts")) (EVar "fires"))) (EVar "scope")))) (EVar "maxRounds")) (EVar "e")))
 (DTypeSig false "valueTable" (TyFun (TyCon "ConstructorFacts") (TyFun (TyCon "CProgram") (TyApp (TyCon "OrdMap") (TyCon "Bound")))))
-(DFunDef false "valueTable" ((PVar "ctors") (PVar "prog")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "filterMap") (EApp (EVar "valueRow") (EVar "ctors"))) (EApp (EVar "progBinds") (EVar "prog")))) (DoLet false false (PVar "cyclic") (EApp (EApp (EVar "cyclicValues") (EVar "prog")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "rows")))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "name") (PVar "row"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "cyclic")) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "row")) (EVar "acc"))))) (EVar "omEmpty")) (EVar "rows")))))
+(DFunDef false "valueTable" ((PVar "ctors") (PVar "prog")) (EBlock (DoLet false false (PVar "binds") (EApp (EVar "progBinds") (EVar "prog"))) (DoLet false false (PVar "rows") (EApp (EApp (EVar "filterMap") (EApp (EVar "valueRow") (EVar "ctors"))) (EVar "binds"))) (DoLet false false (PVar "cyclic") (EApp (EApp (EVar "cyclicValues") (EVar "prog")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "rows")))) (DoLet false false (PVar "functions") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "filterMap") (EVar "functionName")) (EVar "binds"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "name") (PVar "row"))) (EIf (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "cyclic")) (EApp (EVar "not") (EApp (EApp (EVar "storesFunctions") (EVar "functions")) (EVar "row")))) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "row")) (EVar "acc"))))) (EVar "omEmpty")) (EVar "rows")))))
+(DTypeSig false "functionName" (TyFun (TyCon "CBind") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "functionName" ((PCon "CBind" (PVar "name") (PCons (PCon "CClause" (PCons PWild PWild) PWild) PWild) PWild PWild)) (EApp (EVar "Some") (EVar "name")))
+(DFunDef false "functionName" (PWild) (EVar "None"))
+(DTypeSig false "storesFunctions" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Bound") (TyCon "Bool"))))
+(DFunDef false "storesFunctions" ((PVar "functions") (PCon "Bound" PWild (PVar "fields"))) (EApp (EApp (EVar "all") (EApp (EVar "readsFunction") (EVar "functions"))) (EVar "fields")))
+(DTypeSig false "readsFunction" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "FieldRead") (TyCon "Bool"))))
+(DFunDef false "readsFunction" ((PVar "functions") (PCon "ReadAtom" (PCon "CVar" (PVar "f") PWild))) (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "functions")))
+(DFunDef false "readsFunction" (PWild PWild) (EVar "False"))
+(DTypeSig true "copiedLambdas" (TyFun (TyCon "ConstructorFacts") (TyFun (TyCon "CProgram") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
+(DFunDef false "copiedLambdas" ((PVar "ctors") (PVar "prog")) (EMatch (EApp (EApp (EVar "filterMap") (EApp (EVar "copiedRow") (EVar "ctors"))) (EApp (EVar "progBinds") (EVar "prog"))) (arm (PList) () (EVar "omEmpty")) (arm (PVar "names") () (EBlock (DoLet false false (PVar "cyclic") (EApp (EApp (EVar "cyclicValues") (EVar "prog")) (EVar "names"))) (DoExpr (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "filter") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "cyclic"))))) (EVar "names"))) (EVar "omEmpty")))))))
+(DTypeSig false "copiedRow" (TyFun (TyCon "ConstructorFacts") (TyFun (TyCon "CBind") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "copiedRow" ((PVar "ctors") (PVar "b")) (EMatch (EApp (EApp (EVar "valueRow") (EVar "ctors")) (EVar "b")) (arm (PCon "Some" (PTuple (PVar "name") (PCon "Bound" PWild (PList (PCon "ReadLam" PWild (PCon "True")))))) () (EApp (EVar "Some") (EVar "name"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "valueRow" (TyFun (TyCon "ConstructorFacts") (TyFun (TyCon "CBind") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Bound"))))))
 (DFunDef false "valueRow" ((PVar "ctors") (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PList) (PVar "body"))) PWild PWild)) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "ctor") (PVar "args"))) (ETuple (EVar "name") (EApp (EApp (EVar "Bound") (EVar "ctor")) (EApp (EApp (EVar "map") (EApp (EVar "fieldRead") (EVar "False"))) (EVar "args")))))) (EApp (EApp (EVar "knownCtor") (EVar "ctors")) (EApp (EVar "unStatic") (EVar "body")))))
 (DFunDef false "valueRow" (PWild PWild) (EVar "None"))
@@ -1558,7 +1610,19 @@ touches _ _ = False
 (DTypeSig true "simplifyExpr" (TyFun (TyCon "SimplifyFacts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
 (DFunDef false "simplifyExpr" ((PVar "facts") (PVar "scope") (PVar "e")) (EApp (EApp (EApp (EVar "settle") (ELam ((PVar "fires")) (EApp (EApp (EVar "rewriteExprScoped") (EApp (EApp (EVar "step") (EVar "facts")) (EVar "fires"))) (EVar "scope")))) (EVar "maxRounds")) (EVar "e")))
 (DTypeSig false "valueTable" (TyFun (TyCon "ConstructorFacts") (TyFun (TyCon "CProgram") (TyApp (TyCon "OrdMap") (TyCon "Bound")))))
-(DFunDef false "valueTable" ((PVar "ctors") (PVar "prog")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "valueRow") (EVar "ctors"))) (EApp (EVar "progBinds") (EVar "prog")))) (DoLet false false (PVar "cyclic") (EApp (EApp (EVar "cyclicValues") (EVar "prog")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "rows")))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "name") (PVar "row"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "cyclic")) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "row")) (EVar "acc"))))) (EVar "omEmpty")) (EVar "rows")))))
+(DFunDef false "valueTable" ((PVar "ctors") (PVar "prog")) (EBlock (DoLet false false (PVar "binds") (EApp (EVar "progBinds") (EVar "prog"))) (DoLet false false (PVar "rows") (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "valueRow") (EVar "ctors"))) (EVar "binds"))) (DoLet false false (PVar "cyclic") (EApp (EApp (EVar "cyclicValues") (EVar "prog")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "rows")))) (DoLet false false (PVar "functions") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "filterMap") (EVar "functionName")) (EVar "binds"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "name") (PVar "row"))) (EIf (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "cyclic")) (EApp (EVar "not") (EApp (EApp (EVar "storesFunctions") (EVar "functions")) (EVar "row")))) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "row")) (EVar "acc"))))) (EVar "omEmpty")) (EVar "rows")))))
+(DTypeSig false "functionName" (TyFun (TyCon "CBind") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "functionName" ((PCon "CBind" (PVar "name") (PCons (PCon "CClause" (PCons PWild PWild) PWild) PWild) PWild PWild)) (EApp (EVar "Some") (EVar "name")))
+(DFunDef false "functionName" (PWild) (EVar "None"))
+(DTypeSig false "storesFunctions" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Bound") (TyCon "Bool"))))
+(DFunDef false "storesFunctions" ((PVar "functions") (PCon "Bound" PWild (PVar "fields"))) (EApp (EApp (EDictApp "all") (EApp (EVar "readsFunction") (EVar "functions"))) (EVar "fields")))
+(DTypeSig false "readsFunction" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "FieldRead") (TyCon "Bool"))))
+(DFunDef false "readsFunction" ((PVar "functions") (PCon "ReadAtom" (PCon "CVar" (PVar "f") PWild))) (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "functions")))
+(DFunDef false "readsFunction" (PWild PWild) (EVar "False"))
+(DTypeSig true "copiedLambdas" (TyFun (TyCon "ConstructorFacts") (TyFun (TyCon "CProgram") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
+(DFunDef false "copiedLambdas" ((PVar "ctors") (PVar "prog")) (EMatch (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "copiedRow") (EVar "ctors"))) (EApp (EVar "progBinds") (EVar "prog"))) (arm (PList) () (EVar "omEmpty")) (arm (PVar "names") () (EBlock (DoLet false false (PVar "cyclic") (EApp (EApp (EVar "cyclicValues") (EVar "prog")) (EVar "names"))) (DoExpr (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "cyclic"))))) (EVar "names"))) (EVar "omEmpty")))))))
+(DTypeSig false "copiedRow" (TyFun (TyCon "ConstructorFacts") (TyFun (TyCon "CBind") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "copiedRow" ((PVar "ctors") (PVar "b")) (EMatch (EApp (EApp (EVar "valueRow") (EVar "ctors")) (EVar "b")) (arm (PCon "Some" (PTuple (PVar "name") (PCon "Bound" PWild (PList (PCon "ReadLam" PWild (PCon "True")))))) () (EApp (EVar "Some") (EVar "name"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "valueRow" (TyFun (TyCon "ConstructorFacts") (TyFun (TyCon "CBind") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Bound"))))))
 (DFunDef false "valueRow" ((PVar "ctors") (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PList) (PVar "body"))) PWild PWild)) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "ctor") (PVar "args"))) (ETuple (EVar "name") (EApp (EApp (EVar "Bound") (EVar "ctor")) (EApp (EApp (EMethodRef "map") (EApp (EVar "fieldRead") (EVar "False"))) (EVar "args")))))) (EApp (EApp (EVar "knownCtor") (EVar "ctors")) (EApp (EVar "unStatic") (EVar "body")))))
 (DFunDef false "valueRow" (PWild PWild) (EVar "None"))

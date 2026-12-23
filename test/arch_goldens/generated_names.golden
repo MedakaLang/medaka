@@ -154,6 +154,8 @@ ir.core_ir_lower unitName "__unit__" spellable	1
 ir.core_opt_inline clauseParamName "$clause\{intToString i}" unspellable	1
 ir.core_opt_simplify CVar "\{field}$same" unspellable	1
 ir.core_opt_simplify PVar "\{field}$same" unspellable	1
+ir.core_opt_wrapper PVar "$fw\{intToString i}" unspellable	1
+ir.core_opt_wrapper workerPrefix "$worker$" unspellable	1
 ir.let_group cellName "\{x}$cell" unspellable	1
 ir.sexp deferNodeName "EDefer" unspellable	1
 ir.sexp deferNodeName "EDo" unspellable	1

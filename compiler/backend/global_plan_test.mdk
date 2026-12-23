@@ -25,7 +25,7 @@ import ir.core_ir_lower.{lowerProgramEmitWith}
 import ir.core_ir.{CProgram(..), CBind(..), CClause(..), DeclFacts}
 import support.ordmap.{omInsert}
 import support.util.{endsWith}
-import ir.core_walk.{bindName}
+import ir.core_walk.{bindName, freeNames}
 import test_process.{underRoot}
 import test.{Expectation, expectEach, expectEqual, expectNotEqual, fail}
 
@@ -609,6 +609,48 @@ test "dependency: simplify keeps a cross-module cycle through a method" =
   match program
     Err e => fail e
     Ok cp => expectEqual [] (verdict cp)
+
+-- `v` reaches `w` through `run`, and `w` reads `v`: one cycle.  `v` holds only
+-- `run`'s name, so the emitting lowering reads it through where `w` reads it and `v` leaves
+-- the cycle, standing before a value it reaches.  Its initialiser runs nothing,
+-- so the order still holds.
+test "dependency: a value holding a function's name may leave its cycle" =
+  let program = typedProgram [
+    (
+      "main",
+      """
+    data Box = Box (Int -> String)
+
+    run : Int -> String
+    run x = if x > 100 then useW w 0 else "i" ++ debug x
+
+    v : Box
+    v = Box run
+
+    w : Box
+    w = Box (y => match v
+      Box f => f y)
+
+    useW : Box -> Int -> String
+    useW b n = match b
+      Box g => g n
+
+    main = useW w 1
+    """,
+    ),
+  ]
+  match program
+    Err e => fail e
+    Ok cp => expectEqual ([], []) (verdict cp, readersOf (coreNamed "v" cp) cp)
+
+-- The bindings that read [name].
+readersOf : String -> CProgram -> List String
+readersOf name (CProgram binds _ _ _ _ _) =
+  map bindName (filter (reads name) binds)
+
+reads : String -> CBind -> Bool
+reads name (CBind _ clauses _ _) =
+  any ((CClause _ body) => elem name (freeNames [] body)) clauses
 
 -- An imported module's `main` is never initialised (spec rule I4), so the
 -- carried order leaves it out; the exemption reads its origin, not its name.

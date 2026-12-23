@@ -23,6 +23,7 @@ import ir.core_opt_lift.{liftLocalFunctions}
 import ir.core_opt_simplify.{simplifyProgram}
 import ir.core_opt_static.{markStaticData}
 import ir.core_opt_static_args.{specializeStaticArgs}
+import ir.core_opt_wrapper.{rewrapForwards, splitWrappedFunctions}
 import ir.let_group.{nestLetGroup}
 import ir.occurrence_work.{OccurrenceWork, isAtomicArg, occurrenceWork}
 import ir.constructor_facts.{planConstructors}
@@ -1815,14 +1816,17 @@ emitPassesWith specialize =
       namedPass "inline-small-calls" (c p =>
         typedOnly
           c.pcLowering
-          (inlineCallsFor
-            (if c.pcInterpreted then EverySmallCall else PayingCalls)
-            c.pcNoInline
-            c.pcFacts.pfBinders)
+          (inlineCallsFor (inlineReach c) c.pcNoInline c.pcFacts.pfBinders)
           p),
       namedPass
         "simplify"
         (c p => typedOnly c.pcLowering (simplifyProgram c.pcFacts.pfBinders) p),
+      -- after the first round, which leaves a function written with an
+      -- interface's methods as the constructor and lambda the split reads, and
+      -- before the second, which takes the wrappers
+      namedPass
+        "split-wrapped-functions"
+        (c p => nativeOnly c (splitWrappedFunctions c.pcNoInline) p),
       -- a loop called with a known function calls a copy made for it, which
       -- the second round then reduces; a jitted backend inlines such a call
       -- itself (`PassConfig.jitted`)
@@ -1837,14 +1841,11 @@ emitPassesWith specialize =
       namedPass "reinline-small-calls" (c p =>
         unlessJitted
           c
-          (inlineCallsFor
-            (if c.pcInterpreted then EverySmallCall else PayingCalls)
-            c.pcNoInline
-            c.pcFacts.pfBinders)
+          (inlineCallsFor (inlineReach c) c.pcNoInline c.pcFacts.pfBinders)
           p),
-      namedPass
-        "resimplify"
-        (c p => unlessJitted c (simplifyProgram c.pcFacts.pfBinders) p),
+      namedPass "resimplify" (c p =>
+        unlessJitted c (simplifyProgram c.pcFacts.pfBinders) p),
+      namedPass "rewrap-forwards" (c p => nativeOnly c rewrapForwards p),
       -- the passes above put an extern where a local that named it stood, and
       -- that local may have been applied to fewer arguments than it takes
       namedPass "resaturate-extern-calls" (c p =>
@@ -1874,6 +1875,22 @@ typedOnly UntypedLowering _ p = p
 -- `typedOnly`, for a pass a jitted backend does itself (`PassConfig.jitted`).
 unlessJitted : PassCtx -> (CProgram -> CProgram) -> CProgram -> CProgram
 unlessJitted c f p = if c.pcJitted then p else typedOnly c.pcLowering f p
+
+-- A pass that makes or reads the workers of `core_opt_wrapper`, which only a
+-- program lowered whole for the native backend may call.
+nativeOnly : PassCtx -> (CProgram -> CProgram) -> CProgram -> CProgram
+nativeOnly c f p =
+  if c.pcInterpreted || c.pcJitted then p else typedOnly c.pcLowering f p
+
+-- The calls the inliner takes for the backend the program is lowered for.
+inlineReach : PassCtx -> InlineReach
+inlineReach c =
+  if c.pcInterpreted then
+    EverySmallCall
+  else if c.pcJitted then
+    PayingCalls
+  else
+    ThroughWrappers
 
 -- The names of `emitPasses`, in order: what a dump request may name.
 export
