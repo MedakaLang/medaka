@@ -657,7 +657,7 @@ nameableGraph src = graphOf [
 ]
 
 coreShowSrc : String
-coreShowSrc = """interface Show a where
+coreShowSrc = """export interface Show a where
   show : a -> String
 """
 

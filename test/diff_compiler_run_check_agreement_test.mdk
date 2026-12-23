@@ -55,11 +55,12 @@ import compiler_cli_test_support.{
   verdictOf,
 }
 import fs.{expectUnitCount, fixtureFilesIn}
+import io.{runVerb}
 import list.{somes, sort, zipWith}
 import path.{stem}
 import string.{contains, endsWith, join, lines, padRight, trim, unlines}
 import test.{Expectation, expectEqual, fail, pass}
-import test_process.{medakaBin, medakaRoot}
+import test_process.{medakaBin, medakaRoot, withScratchDir}
 
 -- Fixtures are located through MEDAKA_ROOT rather than the working
 -- directory: `medaka gate run` exports it and inherits whatever cwd the
@@ -222,7 +223,7 @@ test "every fixture pins exactly one of ACCEPT or REJECT" = match mdkFixtures ()
    anti-vacuity floor only catches one that emptied). Growing the corpus is
    expected: raise this number in the same commit that adds the fixture. -}
 declaredFixtureCount : Int
-declaredFixtureCount = 483
+declaredFixtureCount = 486
 
 test "check, run and build agree with every fixture's pinned verdict and value" =
   match mdkFixtures ()
@@ -447,3 +448,27 @@ test "an out-of-range fixed-width literal is refused by check, run and build" =
 
 test "a computed out-of-range fixed-width value panics on run and build, never stored" =
   fatalOutcomeSweep (refusalCorpus ()) (length runtimeRefusals) runtimeRefusals
+
+-- # A copy of the prelude
+
+-- A verb that compiled the copy as the prelude itself would report an operator's
+-- missing instance, or nothing, and not the interface.
+test "a copy of the prelude with a main is refused by check, run and build, at its first interface" = withScratchDir
+  (dir =>
+    let entry = "\{dir}/copy.mdk"
+    let written = match readFile "\{medakaRoot ()}/stdlib/core.mdk"
+      Err e => Err (display e)
+      Ok core => writeFile entry "\{core}\nmain = 1\n" |> mapErr display
+    match written
+      Err e => fail e
+      Ok _ =>
+        let refused = verbRefusalFailure [
+          "copy.mdk:",
+          "`Eq` is a prelude interface",
+        ]
+        let spawned = map (runVerb (medakaBin ())) [
+          ["check", "--allow-internal", entry],
+          ["run", "--allow-internal", entry],
+          ["build", "--allow-internal", entry, "-o", "\{dir}/copy.bin"],
+        ]
+        expectEqual [] (somes (zipWith refused refusalVerbs spawned)))

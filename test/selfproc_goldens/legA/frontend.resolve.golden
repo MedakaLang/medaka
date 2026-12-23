@@ -31,7 +31,7 @@ bestOfPool : SugQuery -> List SugCand -> Option String
 bindsIn : Ns -> (Ns -> String -> Option NameRef) -> String -> Bool
 bindsPrimitive : Env -> NameRung -> Ident -> Bool
 bitsAtMost : Int -> Int -> Bool
-buildEnv : NameScope -> List Decl -> List Decl -> ModuleExports -> List Decl -> InternalGuard -> Env
+buildEnv : NameScope -> List Decl -> ModuleExports -> List Decl -> InternalGuard -> Env
 buildEnvMM : NameScope -> PreludeScope -> Map String ModuleExports -> List Decl -> ImportAdds -> InternalGuard -> Env
 buildErrors : NameScope -> List Decl -> ModuleExports -> List Decl -> List ResError
 buildFieldOwnerIndex : List (String, (String, String)) -> Map String (List (String, String))
@@ -91,9 +91,10 @@ clauseArityErrors : String -> List (Int, Option Loc) -> List ResError
 collectImports : Map String ModuleExports -> List Decl -> ImportAdds
 contigGo : Int -> Map String Int -> List Decl -> List ResError
 contiguityErrors : List Decl -> List ResError
-coreAliasImports : List String -> List Decl -> List String
-coreAliasNames : List String -> UsePath -> List String
-coreRenamedMember : List String -> UseMember -> List String
+copiesPrelude : List String -> List Decl -> Bool
+coreAliasImports : ModuleExports -> List Decl -> List String
+coreAliasNames : ModuleExports -> UsePath -> List String
+coreMemberName : ModuleExports -> UseMember -> List String
 coreUseErrors : ModuleExports -> List Decl -> List ResError
 coreUseErrorsOf : ModuleExports -> Decl -> List ResError
 coreUsePaths : List Decl -> List UsePath

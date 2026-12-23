@@ -1,0 +1,4 @@
+-- #2640: an imported module sees core's exports alone, as the entry does.
+import lib.priv2640_user.{reversed}
+
+main = println (reversed [1, 2, 3])

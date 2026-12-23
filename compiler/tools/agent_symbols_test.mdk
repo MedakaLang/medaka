@@ -918,9 +918,6 @@ cell n = Cell { value = n }
 
 read : Ref Int -> Int
 read r = r.value
-
-private : Int
-private = sliceLastIndex 4
 """
 
 updateSource : String
@@ -1271,12 +1268,6 @@ oddCases = [
       "cell.mdk: cell n = Cell { ^value = n }",
       "2 it may be",
     ],
-  ),
-  (
-    "a function the prelude keeps to itself, which is in scope all the same",
-    "cell.mdk: private = ^sliceLastIndex 4",
-    "core.mdk: ^sliceLastIndex : Int -> Int",
-    ["cell.mdk: private = ^sliceLastIndex 4"],
   ),
   (
     "a constructor in a pattern beside a type of its name",

@@ -1,0 +1,40 @@
+-- #2640: a name core keeps to itself is a free name. Here it is a function, a
+-- constrained function, an interface method and a wildcard import, beside derived
+-- impls, whose generated code still calls core's own helpers.
+import lib.priv2640_names.*
+
+data Shape =
+  | Dot
+  | Move Int
+  | Pair Shape Shape
+  deriving (Eq, Ord, Debug, Display, Hashable)
+
+derivedArgNeedsParens : Int -> String -> Bool
+derivedArgNeedsParens _ _ = False
+
+derivedHasTopLevelSpace : Int
+derivedHasTopLevelSpace = 7
+
+debugListItems : Debug a => List a -> String
+debugListItems xs = stringConcat (map debug xs)
+
+hashListItems = 5
+
+interface Probe a where
+  eqGo : a -> Int
+
+impl Probe Shape where
+  eqGo Dot = 0
+  eqGo _ = 1
+
+main =
+  let nested = Pair (Move (-3)) Dot
+  println (debug nested)
+  println "\{nested}"
+  println (debug [Some nested])
+  println (nested == Pair (Move (-3)) Dot, nested < Dot)
+  println (hash nested == hash (Pair (Move (-3)) Dot))
+  println (derivedArgNeedsParens 0 "a b", derivedHasTopLevelSpace)
+  println (debugListItems [1, 2], hashListItems)
+  println (eqGo Dot, eqGo nested)
+  println (listChunkSize 1, listRevMap (x => x + 1) [1, 2])

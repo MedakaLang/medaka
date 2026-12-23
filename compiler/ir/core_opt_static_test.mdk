@@ -31,8 +31,8 @@ import support.util.{joinWith}
 prelude : String
 prelude =
   """
-data Option a = None | Some a
-interface Num a where
+public export data Option a = None | Some a
+export interface Num a where
   fromInt : Int -> a
 impl Num Int where
   fromInt n = n

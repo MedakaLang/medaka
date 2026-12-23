@@ -1,0 +1,3 @@
+-- #2640: the prelude puts in scope what core exports. `derivedArgNeedsParens` is a
+-- helper core declares and does not export.
+main = println (derivedArgNeedsParens 0 "a b")

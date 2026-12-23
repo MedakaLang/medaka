@@ -254,8 +254,7 @@ renameUnits implicit coreDecls modules =
   let entryMid = entryUnitMid allUnits
   let surfaces = unitSurfaces allUnits
   let exportsPerUnit =
-    withPreludeDefs
-      (dedup (unitDefNames ("", coreDecls)))
+    withImplicitNames
       implicit
       (fnExportsFrom (_ => ExportedView) allUnits surfaces)
   let ctorExportsPerUnit = ctorExportsFrom surfaces
@@ -323,11 +322,10 @@ mangleUnitsEvFor siblings coreDecls modules =
   let allUnits = ("core", coreDecls) :: modules
   let entryMid = entryUnitMid allUnits
   let surfaces = unitSurfaces allUnits
-  let exportsPerUnit =
-    exportsPerUnitOf (_ => ExportedView) coreDecls allUnits surfaces
+  let exportsPerUnit = fnExportsFrom (_ => ExportedView) allUnits surfaces
   let ctorExportsPerUnit = ctorExportsFrom surfaces
   let externExports = externExportsFrom externSymbolName allUnits surfaces
-  let siblingMaps = map (siblingUnitMaps coreDecls allUnits surfaces) siblings
+  let siblingMaps = map (siblingUnitMaps allUnits surfaces) siblings
   let units =
     map
       (unitEntryFor
@@ -368,32 +366,19 @@ exportMaps fns ctors externs = ExportMaps {
   prelude = omFromPairs (reverseL (coreImportEntries fns)) omEmpty,
 }
 
--- Each unit's exported function symbols, the prelude's definitions ahead of them.
-exportsPerUnitOf : (String -> ExportView) ->
-  List Decl ->
-  List (String, List Decl) ->
-  List (String, ModuleExports) ->
-  List (String, List (String, String))
-exportsPerUnitOf viewOfUnit coreDecls allUnits surfaces =
-  withPreludeDefs
-    (dedup (unitDefNames ("", coreDecls)))
-    []
-    (fnExportsFrom viewOfUnit allUnits surfaces)
-
 -- The export maps the unit of sibling [sib] imports against, with its subject's
 -- surface replaced by the full view.
-siblingUnitMaps : List Decl ->
-  List (String, List Decl) ->
+siblingUnitMaps : List (String, List Decl) ->
   List (String, ModuleExports) ->
   SiblingPair ->
   (String, ExportMaps)
-siblingUnitMaps coreDecls allUnits surfaces pair =
+siblingUnitMaps allUnits surfaces pair =
   let subj = pair.spSubject
   let full = fullSurfaces subj allUnits surfaces
   (
     pair.spSibling,
     exportMaps
-      (exportsPerUnitOf (viewOf (Some subj)) coreDecls allUnits full)
+      (fnExportsFrom (viewOf (Some subj)) allUnits full)
       (ctorExportsFrom full)
       (externExportsFrom externSymbolName allUnits full),
   )
@@ -684,8 +669,7 @@ surfaceMethods (mid, exp) =
 
 -- The functions a unit defines under a name its own decls export.  This reads
 -- the module's direct value exports, not its surface, so a private standalone
--- beside a public interface method of the same name is not offered.  It keeps
--- core to what core marks exported, too: core's surface is every binding (#2640).
+-- beside a public interface method of the same name is not offered.
 unitFnSyms : (String -> ExportView) ->
   (String, List Decl) ->
   (String, OrdMap Unit)
@@ -1226,30 +1210,17 @@ unitIfaceMethodNames (_ :: rest) = unitIfaceMethodNames rest
 ifaceMethodNameM : IfaceMethod -> String
 ifaceMethodNameM (IfaceMethod n _ _ _) = n
 
--- #2089: the implicit prelude is EVERY top-level binding of core, not only its
--- exports.  `check` binds a user occurrence of a private core helper (measured:
--- `main = println (derivedArgNeedsParens 0 "a b")` typechecks from a user file),
--- desugar's `deriving` code references the exported `derivedDisplayWrap` and
--- `derivedDebugWrap`, and the emitter's own `canonFnName` fallback already
--- resolves such a bare name to `core__<n>`.  Mapping every core binding here
--- makes the emit-path typecheck bind
--- the same symbol the emitted code calls, instead of recording an unbound-variable
--- error that nothing read.  Only the "core" row is widened; sibling imports stay
--- export-scoped.  This mirrors `check`'s visibility rule; whether that rule is
--- right (core's private helpers reachable from user code) is #2640's question, and
--- this row must keep every binding until it is answered.  `implicit` follows
--- core's bindings in the row, so a core binding shadows an implicit name.
-withPreludeDefs : List String ->
-  List (String, String) ->
+-- [entries] with [implicit] after core's exports in the "core" row, so an export of
+-- core shadows an implicit name.  The row is core's exports, what the front end puts
+-- in every module's scope.
+withImplicitNames : List (String, String) ->
   List (String, List (String, String)) ->
   List (String, List (String, String))
-withPreludeDefs names implicit entries =
+withImplicitNames [] entries = entries
+withImplicitNames implicit entries =
   map
-    (e =>
-      if fst e == "core" then
-        ("core", map (n => (n, "core")) names ++ implicit)
-      else
-        e)
+    ((mid, names) =>
+      if mid == "core" then (mid, names ++ implicit) else (mid, names))
     entries
 
 -- core's bindings as implicit-prelude entries (`name → core__name`).
@@ -1308,7 +1279,7 @@ usePathEntries exportsPerUnit path =
 -- core wildcard owes nothing.  The name set is the same `exportsPerUnit` row
 -- `coreImportEntries` reads, deliberately: resolve decides what a prelude import may
 -- name, and an entry here for a name resolve refuses is never reachable from emitted
--- code.  Widening THIS row is therefore not the #2640 question; `withPreludeDefs` is.
+-- code.
 corePathEntries : List (String, List (String, String)) ->
   UsePath ->
   List (String, String)

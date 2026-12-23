@@ -511,11 +511,11 @@ floatMainCase mid shadow =
     desugar
       (parseLocated
         """
-interface Display a where
+export interface Display a where
   display : a -> String
 impl Display Float where
   display _ = "float"
-println : Display a => a -> <Stdout> Unit
+export println : Display a => a -> <Stdout> Unit
 println x = let _ = display x in ()
 """)
   let inputs = { defaultDriveInputs |
@@ -845,9 +845,9 @@ test "published schemes hold no Link" =
 -- A prelude binding with a declared context, shadowed by a buffer binding.
 shadowedPrelude : String
 shadowedPrelude = joinNl [
-  "interface Speak a where",
+  "export interface Speak a where",
   "  speak : a -> String",
-  "isEven : Speak a => a -> String",
+  "export isEven : Speak a => a -> String",
   "isEven x = speak x",
 ]
 
@@ -1176,9 +1176,9 @@ test "checkModulesAllLines shows useSpeak's context under its module" =
 
 talkPrelude : String
 talkPrelude = joinNl [
-  "interface Speak a where",
+  "export interface Speak a where",
   "  speak : a -> String",
-  "talk : Speak a => a -> String",
+  "export talk : Speak a => a -> String",
   "talk x = speak x",
   "impl Speak Int where",
   "  speak _ = \"i\"",
@@ -1321,7 +1321,7 @@ entryOutcomePrelude =
   desugar
     (parse
       (joinNl [
-        "interface Display a where",
+        "export interface Display a where",
         "  display : a -> String",
         "impl Display String where",
         "  display s = s",
@@ -1329,7 +1329,7 @@ entryOutcomePrelude =
         "  display _ = \"int\"",
         "impl Display Float where",
         "  display _ = \"float\"",
-        "println : Display a => a -> Unit",
+        "export println : Display a => a -> Unit",
         "println x = let _ = display x in ()",
       ]))
 

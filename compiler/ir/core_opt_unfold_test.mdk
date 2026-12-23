@@ -46,16 +46,16 @@ import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
 prelude : String
 prelude =
   """
-interface Num a where
+export interface Num a where
   fromInt : Int -> a
 impl Num Int where
   fromInt n = n
 impl Num Float where
   fromInt n = 1.5
-data Money = Money Int
+public export data Money = Money Int
 impl Num Money where
   fromInt n = Money n
-unMoney : Money -> Int
+export unMoney : Money -> Int
 unMoney (Money n) = n
 """
 

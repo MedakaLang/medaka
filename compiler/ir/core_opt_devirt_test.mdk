@@ -22,33 +22,33 @@ import ir.core_pass.{PassConfig(..), defaultPassConfig}
 prelude : String
 prelude =
   """
-data Sq = Sq Int
-data Wrap a = Wrap a
-unSq : Sq -> Int
+public export data Sq = Sq Int
+public export data Wrap a = Wrap a
+export unSq : Sq -> Int
 unSq (Sq n) = n
-interface Shape a where
+export interface Shape a where
   area : a -> Int
 impl Shape Sq where
   area (Sq n) = n * n
-interface Maker a where
+export interface Maker a where
   mk : Int -> a
 impl Maker Sq where
   mk n = Sq n
-interface Solid a requires Shape a where
+export interface Solid a requires Shape a where
   volume : a -> Int
 impl Solid Sq where
   volume (Sq n) = n * n * n
-interface Named a where
+export interface Named a where
   nm : a -> Int
 impl Named Int where
   nm n = n
 impl Named Bool where
   nm b = if b then 1 else 0
-interface Sized a where
+export interface Sized a where
   size : a -> Int
 impl Sized (Wrap a) requires Shape a where
   size (Wrap x) = area x * area x
-interface Tagged a where
+export interface Tagged a where
   tag : a -> Int
   twice : a -> Int
   twice x = tag x * tag x
@@ -56,7 +56,7 @@ impl Tagged Int where
   tag n = n
 impl Tagged Bool where
   tag b = if b then 1 else 0
-interface Single a where
+export interface Single a where
   one : a -> Int
   twiceOne : a -> Int
   twiceOne x = one x * one x

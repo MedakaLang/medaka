@@ -2157,12 +2157,12 @@ stampCore =
   desugar
     (parse
       """
-interface Same a where
+export interface Same a where
   same : a -> a -> Bool
 
 public export data Option a = Some a | None
 
-label : Int -> Option String
+export label : Int -> Option String
 label x = if same x 1 then Some (intToString x) else None
 
 flag = True
@@ -3725,6 +3725,89 @@ test "a prelude function written as validation spells it is answered with the pr
 a o = toResult 0 o
 b r = fromResult r
 """)))
+
+helperCore : List Decl
+helperCore =
+  desugar
+    (parse
+      """
+export
+shown : Int -> Int
+shown n = shownGo n
+shownGo : Int -> Int
+shownGo n = n
+""")
+
+test "a name core declares without export is unbound, under an alias unexported, and suggested to no one" = expectEach
+  [
+    (
+      "bare",
+      expectEqual
+        ["unbound variable `shownGo`\n  help: did you mean `shown`?"]
+        (helperCoreErrors "a = shownGo 1\n"),
+    ),
+    (
+      "aliased",
+      expectEqual
+        [
+          "module `core` has no export `shownGo`: `shownGo` is declared there without `export`; add `export` to its declaration to import it",
+        ]
+        (helperCoreErrors "import core as C\na = C.shownGo 1\n"),
+    ),
+    (
+      "a near miss of it alone",
+      expectEqual
+        ["unbound variable `showmGo`"]
+        (helperCoreErrors "a = showmGo 1\n"),
+    ),
+    ("exported", expectEqual [] (helperCoreErrors "a = shown 1\n")),
+    (
+      "a program's own",
+      expectEqual [] (helperCoreErrors "shownGo = 1\na = shownGo\n"),
+    ),
+  ]
+
+-- A core of two interfaces, whose shape `programIsCore` reads.
+copiedCoreSrc : String
+copiedCoreSrc =
+  """
+public export data Ordering = Lt | Eq | Gt
+export interface Ranked a where
+  rank : a -> Ordering
+export interface Foldable t where
+  size : t a -> Int
+"""
+
+copiedCoreErrors : String -> List String
+copiedCoreErrors src =
+  let core = desugar (parse copiedCoreSrc)
+  map resErrorText (resolveProgram [] core (desugar (parse src)))
+
+test "a copy of the prelude with a main is refused once, at its first interface" = expectEach
+  [
+    ("the prelude itself", expectEqual [] (copiedCoreErrors copiedCoreSrc)),
+    (
+      "a copy with a main",
+      expectEqual
+        [
+          "`Ranked` is a prelude interface, and a program's interface cannot share its name; rename the interface",
+        ]
+        (copiedCoreErrors "\{copiedCoreSrc}main = 1\n"),
+    ),
+    (
+      "one of its interfaces, without its shape",
+      expectEqual
+        [
+          "`Ranked` is a prelude interface, and a program's interface cannot share its name; rename the interface",
+        ]
+        (copiedCoreErrors
+          "interface Ranked a where\n  level : a -> Int\nmain = 1\n"),
+    ),
+  ]
+
+helperCoreErrors : String -> List String
+helperCoreErrors src =
+  map resErrorText (resolveProgram [] helperCore (desugar (parse src)))
 
 test "an ordering constructor in Rust's spelling names the type it belongs to" =
   expectEqual
