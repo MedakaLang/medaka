@@ -458,12 +458,11 @@ admits cwd name label text grant = match domainOf label
     asText admitted =
       if any admitted grant.elements then Ok () else Err "as written"
 
--- Whether [call] performed nothing at its texts: a granted authority refused
--- it, or one of them holds a NUL, which the runtime answers with EINVAL before
--- any system call.
-performedNothing : Call -> Bool
-performedNothing call =
-  call.refused || any (text => contains "\0" (optionOr "" text)) call.fields
+-- The name the system reads from [text], which ends at its first NUL.
+systemName : String -> String
+systemName text = match splitOnce "\0" text
+  Some (name, _) => name
+  None => text
 
 quoted : List String -> String
 quoted elements = join ", " (map (e => "\"\{e}\"") elements)
@@ -488,14 +487,15 @@ atomFindings cwd manifest call atom =
     (Some None, _) => []
     (Some (Some _), None) => []
     (Some (Some grant), Some place) =>
-      if performedNothing call then
+      if call.refused then
         []
       else match drop place call.fields
-        (Some text) :: _ => match admits cwd call.name atom.label text grant
-          Ok _ => []
-          Err found => [
-            "`\{call.name}` performed <\{atom.label} \"\{text}\">, \{found}, outside the manifest's \{atom.label} = [\{quoted grant.elements}]",
-          ]
+        (Some text) :: _ =>
+          match admits cwd call.name atom.label (systemName text) grant
+            Ok _ => []
+            Err found => [
+              "`\{call.name}` performed <\{atom.label} \"\{text}\">, \{found}, outside the manifest's \{atom.label} = [\{quoted grant.elements}]",
+            ]
         None :: _ => [
           "`\{call.name}` performed <\{atom.label}> at a text too long for the log to hold",
         ]
@@ -879,17 +879,25 @@ test "containment: each program's run stays within its manifest, on the VM and a
     ([
         ("exec_program", contained [Native] "exec_program"),
         ("links", contained [Vm] "links"),
+        (
+          "#5296 a bound in an effect index",
+          contained [Vm, Native] "hole_5296_index_bound",
+        ),
+        (
+          "#5297 a path that holds a NUL",
+          contained [Vm, Native] "hole_5297_nul_path",
+        ),
       ]
       ++ map (name => (name, contained [Vm, Native] name)) corpus)
 
 -- What the tree evaluator runs by default: the path links and bounds it confines
 -- itself, where its own calls must stay outside the program's.
 treeSample : List String
-treeSample = ["links"]
+treeSample = ["links", "hole_5296_index_bound", "hole_5297_nul_path"]
 
 test "containment: each program's run on the tree evaluator stays within its manifest" =
   let full = Env.getOr "MEDAKA_CONTAINMENT_FULL" "" == "1"
-  let names = if full then "links" :: corpus else treeSample
+  let names = if full then treeSample ++ corpus else treeSample
   expectEach (map (name => (name, contained [Tree] name)) names)
 
 -- `link_named` reads `cfg/link/a.txt`, which no bound of its own refuses.  The
@@ -1587,8 +1595,15 @@ test "a refused call performed nothing at its path, and still needs its label" =
       (judgedSample "log 1\ncall\tcopyFileRaw\t=cfg/a\t=out\nrefused\n"),
     expectNoFindings
       "a NUL"
-      (judgedSample "log 1\ncall\treadFile\t=../secret.txt\\x00a\n"),
+      (judgedSample "log 1\ncall\treadFile\t=../secret.txt\\x00a\nrefused\n"),
   ]
+
+test "red: a path that holds a NUL is judged as the system reads it" =
+  expectEqual
+    (Ok [
+      "`readFile` performed <FileRead \"secret.txt\0a\">, which is /no-such-directory/secret.txt, outside the manifest's FileRead = [\"cfg/*\"]",
+    ])
+    (judgedSample "log 1\ncall\treadFile\t=secret.txt\\x00a\n")
 
 test "red: a text too long to judge, a missing field, an extern with no row, a log with no header" = expectAll
   [

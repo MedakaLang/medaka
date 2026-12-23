@@ -158,8 +158,9 @@ end
   names, in the row's order, each after `=`. Fields are tab-separated. A
   control byte or a backslash is written `\xHH`. A text longer than 4096 bytes
   is cut, and its field begins `+`.
-- `refused` follows a call that a granted authority refused.
-- `begin` and `end` bracket a program run by the VM. Under `medaka run` the
+- `refused` follows a call that a granted authority refused, or that was given
+  a name holding a NUL.
+- `begin` and `end` bracket a program run by the VM or the tree evaluator. Under `medaka run` the
   lines outside them are the compiler's own calls.
 
 A child process inherits the variable and appends to the same file. The gate
