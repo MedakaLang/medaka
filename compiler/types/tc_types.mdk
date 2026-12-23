@@ -2341,23 +2341,28 @@ public export data ReqWalk =
 -- An entry is keyed on the whole goal (`sameIfaceDecl` and `monoVecSameGiven`, in a
 -- bucket named by `enteredGoalKey`) and on the fuel left after entering it.  What a walk does below
 -- a goal depends on that goal, that fuel and its path, and the path only decides
--- cycles.  A cached subtree cannot hide one: a goal X on a later path that the
+-- cycles.  A recorded subtree cannot hide one: a goal X on a later path that the
 -- subtree below G reaches also reaches G, so the first walk below G, with G on its
--- path, met G again and did not finish clean.  Only a subtree that raised no error
--- (`erredDuring`) and, on the route walk, met no cut (`wmCuts`) is recorded.
+-- path, met G again and reported a cycle.  A subtree that raised an error is recorded
+-- like any other: every error of a walk is reported at the walk's one site, so judging
+-- the goal again could only repeat it.  The routes of a rejected program are never
+-- emitted, so the route walk records what it built below a goal that was cut as well.
+--
+-- A walk whose fuel ran out is over (`wmStopped`): each step it takes after that is
+-- `ReqStopped`.  A context that keeps growing its goal reaches a new goal at every
+-- step, so no record of the goals already judged bounds its branches.
 --
 -- A solving walk (`residualPredsOf`, `goalResiduals`, superContextLeaves)
 -- records the residuals below a goal (`wmSolved`).  Each such walk is run by one
 -- function whose other arguments are fixed for the walk, so the goal and the fuel are
--- the whole key.  It also records only a subtree whose residuals hold no type or effect
--- variable minted while solving it (`solvedCleanly`), so a hit returns exactly what
+-- the whole key.  It records only a subtree whose residuals hold no type or effect
+-- variable minted while solving it (`solvedReusably`), so a hit returns exactly what
 -- solving again would.  The
 -- prerequisite walk (`nestedRequireGoals`) records the goals it has followed
--- (`wmFollowed`) and whether any step met a cycle or ran out of fuel (`wmStopped`).
+-- (`wmFollowed`).
 public export data WalkMemo = WalkMemo {
   wmRoutes : Ref (OrdMap (List RouteWalkEntry)),
-  wmDischarged : Ref (OrdMap (List (IfaceRef, List Mono))),
-  wmCuts : Ref Int,
+  wmJudged : Ref (OrdMap (List (IfaceRef, List Mono))),
   wmSolved : Ref (OrdMap (List SolvedGoalEntry)),
   wmFollowed : Ref (OrdMap (List (IfaceRef, List Mono))),
   wmStopped : Ref Bool,
@@ -2384,11 +2389,13 @@ public export data RouteWalkEntry = RouteWalkEntry {
 }
 
 -- What entering a goal gives a walk.  A cycle carries the goal whose `requires` posed
--- the repeat and the repeated goal; running out of fuel carries the goal reached.
+-- the repeat and the repeated goal; running out of fuel carries the goal reached, and
+-- every step the walk takes after that is stopped.
 public export data ReqStep =
   | ReqOn ReqWalk
   | ReqCycle IfaceRef (List Mono) IfaceRef (List Mono)
   | ReqDeep IfaceRef (List Mono)
+  | ReqStopped
 
 -- ── the invocation summary's view (#3463) ─────────────────────────────────
 -- What `types/effect_invocation.mdk` reads of a checked program, as the last

@@ -6455,6 +6455,38 @@ table = [
     pinned = "ok\n",
     codes = [],
   },
+  Row {
+    entry = "requires-two-growing-branches-rejected.mdk",
+    label =
+      "§3 W2: two impls that each require both of two larger goals; the walk stops at the goal with no fuel left and judges no other branch, so the refusal is immediate (#5827)",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-REQUIRES-DEPTH"],
+  },
+  Row {
+    entry = "requires-two-shared-branches-no-impl.mdk",
+    label =
+      "§3 W2: 24 steps whose two branches reach the same smaller goal, judged once each; the one goal with no instance is the refusal (#5827)",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-NO-IMPL", Absent "T-REQUIRES-DEPTH"],
+  },
+  Row {
+    entry = "requires-two-shared-branches.mdk",
+    label = "§3 W2: the control for the row above, every goal with an instance",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "zzbbbbbbbbbbb\n",
+    codes = [],
+  },
 ]
 
 {- | How many rows `table` owes.
@@ -6466,7 +6498,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 574
+tableRows = 577
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —

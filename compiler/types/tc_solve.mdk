@@ -4,7 +4,7 @@
 -- determined rows (`refileDeterminedRows`); instance selection for the judgments above entailment
 -- (the three rows `rigidHeadInstanceContext`, `answeredOnlyByBindingHead`,
 -- `residualSelectionStable`); the goal store, its dict-application reads (`dictAppsSince`) and the
--- solving walks' discharge memo (`pushGoal`, `walkGoalDischarged`, `walkGoalFollowed`); and the
+-- solving walks' discharge memo (`pushGoal`, `walkGoalJudged`, `walkGoalFollowed`); and the
 -- evidence routes a solved goal answers with (the call-slot route family `routeOf`,
 -- `routesOfMonosTop`, `routesOfMonosTopV`, `topRouteV`; the method-predicate, recursive-dictionary,
 -- exact-return and numeric-return routes). Entailment and the route walk are `tc_solve_entail`;
@@ -121,7 +121,6 @@ import types.tc_env.{
   originMethodName,
   sameIfaceDecl,
 }
-import types.tc_diag.{erredDuring}
 import types.tc_scope.{methodAdmittedHere, methodVisibleHere}
 import types.tc_unify.{
   openScope,
@@ -533,29 +532,29 @@ currentModuleMarks gctx _ = match gctx.graphRun.moduleRanges.value
   [] => GraphMarks { mGoals = 0, mNumlit = 0 }
 
 -- Has the obligation walk [walk] already checked goal [iface] [args], entered with
--- the fuel [walk] has left, without an error?
+-- the fuel [walk] has left?
 export
-walkGoalDischarged : ReqWalk -> IfaceRef -> List Mono -> Bool
-walkGoalDischarged walk iface args =
+walkGoalJudged : ReqWalk -> IfaceRef -> List Mono -> Bool
+walkGoalJudged walk iface args =
   let memo = reqWalkMemo walk
   anyListM
     ((otherIface, otherArgs) => walkGoalSame otherIface otherArgs iface args)
-    (optionOr [] (omLookup (enteredGoalKey walk) memo.wmDischarged.value))
+    (optionOr [] (omLookup (enteredGoalKey walk) memo.wmJudged.value))
 
 export
-noteWalkGoalDischarged : ReqWalk -> IfaceRef -> List Mono -> Unit
-noteWalkGoalDischarged walk iface args =
+noteWalkGoalJudged : ReqWalk -> IfaceRef -> List Mono -> Unit
+noteWalkGoalJudged walk iface args =
   let memo = reqWalkMemo walk
   let key = enteredGoalKey walk
-  memo.wmDischarged :=
+  memo.wmJudged :=
     omInsert
       key
-      ((iface, args) :: optionOr [] (omLookup key memo.wmDischarged.value))
-      memo.wmDischarged.value
+      ((iface, args) :: optionOr [] (omLookup key memo.wmJudged.value))
+      memo.wmJudged.value
 
 -- The residuals [solve] finds below the goal [iface] [args], which [walk] has just
 -- entered: the recorded ones if this walk already solved that goal, otherwise
--- [solve]'s, deduplicated and recorded when they came out clean.  Deduplicating
+-- [solve]'s, deduplicated and recorded when they can be reused.  Deduplicating
 -- keeps the first occurrence of each goal, so a goal the walk reaches along many
 -- paths is one residual and the result stays as large as the distinct goals.
 export
@@ -572,9 +571,10 @@ solvedOnWalk mctx walk iface args solve =
   match filterList (e => walkGoalSame e.sgeIface e.sgeGoals iface args) entries
     entry :: _ => entry.sgeResiduals
     [] =>
-      let (clean, found) = solvedCleanly mctx (goals => flatMap snd goals) solve
+      let (reusable, found) =
+        solvedReusably mctx (goals => flatMap snd goals) solve
       let residuals = dedupWalkGoals found
-      if clean then
+      if reusable then
         let entry = SolvedGoalEntry {
           sgeIface = iface,
           sgeGoals = args,
@@ -587,20 +587,17 @@ solvedOnWalk mctx walk iface args solve =
             memo.wmSolved.value
       residuals
 
--- Runs [act] and says whether its result can stand for running it again: it
--- detected no error (`erredDuring`), and no type or effect variable it minted is in
--- the types [monosOf] reads off the result.  A second run would mint fresh ones in
--- their place.  Variables minted only to test a unification do not reach the result.
+-- Runs [act] and says whether its result can stand for running it again: no type or
+-- effect variable it minted is in the types [monosOf] reads off the result.  A second
+-- run would mint fresh ones in their place.  Variables minted only to test a unification
+-- do not reach the result.
 export
-solvedCleanly : ModuleCtx -> (a -> List Mono) -> (Unit -> a) -> (Bool, a)
-solvedCleanly mctx monosOf act =
+solvedReusably : ModuleCtx -> (a -> List Mono) -> (Unit -> a) -> (Bool, a)
+solvedReusably mctx monosOf act =
   let tyvars = mctx.mcGraph.graphRun.tyvarCounter.value
   let effvars = mctx.mcGraph.graphRun.effvarCounter.value
-  let (erred, result) = erredDuring mctx act
-  (
-    not erred && allList (monoMintedBefore tyvars effvars) (monosOf result),
-    result,
-  )
+  let result = act ()
+  (allList (monoMintedBefore tyvars effvars) (monosOf result), result)
 
 -- [goals] with each goal kept at its first occurrence (`walkGoalSame`).
 dedupWalkGoals : List (IfaceRef, List Mono) -> List (IfaceRef, List Mono)
@@ -984,7 +981,6 @@ rigidHeadInstanceContext : SiteCtx ->
   Option (List (IfaceRef, List Mono))
 rigidHeadInstanceContext sx headIds iface args =
   let cells = sigCellsOf headIds (flatMap monoVarCells args)
-  let toRigid = sigRigidBindings headIds cells
   map
     (m =>
       map

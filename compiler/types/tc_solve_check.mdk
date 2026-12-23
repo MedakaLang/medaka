@@ -145,7 +145,6 @@ import types.tc_env.{
 }
 import types.tc_diag.{
   boundaryOwnsOpen,
-  erredDuring,
   pushAmbiguityAt,
   pushBoundaryAmbiguity,
   pushNoImplError,
@@ -213,7 +212,7 @@ import types.tc_solve.{
   methodReturnResolutionValid,
   methodReturnWanted,
   noteMethodReturnTrace,
-  noteWalkGoalDischarged,
+  noteWalkGoalJudged,
   occurrenceDispatchMonos,
   outerRigidIds,
   pushLocalDictApp,
@@ -225,7 +224,7 @@ import types.tc_solve.{
   superGoalClosure,
   uOblArgs,
   walkDispatch,
-  walkGoalDischarged,
+  walkGoalJudged,
 }
 import types.solver_contract.{
   SolverOutcome(..),
@@ -337,6 +336,7 @@ reqWalkReported mctx loc (ReqCycle parentIface parentArgs iface args) =
 reqWalkReported mctx loc (ReqDeep iface args) =
   pushTypeErrorOncePerSite mctx TRequiresDepth loc (requiresDepthMsg iface args)
   None
+reqWalkReported _mctx _ ReqStopped = None
 
 -- After a candidate local generalized: the predicates its scheme quantifies become
 -- its dictionary parameters, registered as givens of its own scope so the sites in
@@ -2252,25 +2252,20 @@ checkNestedReqs : SiteCtx ->
 checkNestedReqs sx univ walk iface args loc scope =
   match reqWalkReported sx.sxModule loc (reqWalkEnter walk iface args)
     None => ()
-    -- A goal this walk already checked clean is not checked again (`WalkMemo`): every
+    -- A goal this walk already checked is not checked again (`WalkMemo`): every
     -- diagnostic below it is pushed at the walk's one [loc], so a repeat can only
     -- repeat a push.
-    Some next if walkGoalDischarged next iface args => ()
+    Some next if walkGoalJudged next iface args => ()
     Some next =>
-      let (erred, _) = erredDuring sx.sxModule (_ =>
-        checkEnteredReqs sx univ next iface args loc scope
-        each
-          (e => match givenVectorAt sx.sxModule.mcGraph e.sgIface e.sgArgs scope
-            Some given =>
-              reportGivenQualifiers
-                { sx | sxSite = loc }
-                e.sgIface
-                given
-                e.sgArgs
-            None =>
-              checkEnteredReqs sx univ e.sgWalk e.sgIface e.sgArgs loc scope)
-          (superGoalsEntered sx.sxModule univ walk loc [] iface args))
-      if erred then () else noteWalkGoalDischarged next iface args
+      checkEnteredReqs sx univ next iface args loc scope
+      each
+        (e => match givenVectorAt sx.sxModule.mcGraph e.sgIface e.sgArgs scope
+          Some given =>
+            reportGivenQualifiers { sx | sxSite = loc } e.sgIface given e.sgArgs
+          None =>
+            checkEnteredReqs sx univ e.sgWalk e.sgIface e.sgArgs loc scope)
+        (superGoalsEntered sx.sxModule univ walk loc [] iface args)
+      noteWalkGoalJudged next iface args
 
 -- R-SUPER-CARRY (DICT-SEMANTICS §6.1.4 point 4).  A dictionary for a goal carries one
 -- for each of its interface's supers at the same arguments, transitively, each built

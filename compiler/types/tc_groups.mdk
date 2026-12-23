@@ -14,7 +14,7 @@
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
 import support.diag_codes.{DiagCode(..)}
-import list.{findMap, reverse, sortBy, zip}
+import list.{findMap, sortBy, zip}
 import types.tc_types.{
   OblProjection(..),
   GoalReach(..),
@@ -127,8 +127,6 @@ import types.tc_solve_entail.{
   occurrenceParamMonos,
   rowHeadMatches,
   selectedRowReqMatch,
-  reqWalkEnter,
-  reqWalkMemo,
   reqWalkSeed,
 }
 import types.tc_solve.{
@@ -141,7 +139,7 @@ import types.tc_solve.{
   reqToObligation,
   uOblArgs,
   noteWalkGoalFollowed,
-  solvedCleanly,
+  solvedReusably,
   walkGoalFollowed,
 }
 import types.tc_solve_check.{
@@ -935,14 +933,14 @@ clauseIsValue : TcEnv -> FunClause -> Bool
 clauseIsValue env (FunClause [] rhs) = isNonexpansive env rhs
 clauseIsValue _env (FunClause _ _) = True
 
--- [o]'s prerequisites, each entered on [o]'s walk by [enter].
+-- [o]'s prerequisites under the one instance its goal selects as it stands, each
+-- entered on [o]'s walk.
 requireGoalsBelow : ModuleCtx ->
-  (ReqWalk -> UObligation -> List (UObligation, ReqWalk)) ->
   OrdMap Unit ->
   OrdMap Unit ->
   (UObligation, ReqWalk) ->
   List (UObligation, ReqWalk)
-requireGoalsBelow mctx enter rigidIds liveIds (o, walk) =
+requireGoalsBelow mctx rigidIds liveIds (o, walk) =
   let args = map normalize (uOblArgs mctx.mcGraph o)
   let iface = o.pred.iface
   let parentIds = flatMap monoUnboundIds args
@@ -967,7 +965,7 @@ requireGoalsBelow mctx enter rigidIds liveIds (o, walk) =
             flatMap
               (req =>
                 flatMap
-                  (enter walk)
+                  (prerequisiteOnWalk mctx walk)
                   (requireGoalAt o ids (reqToObligation mctx subst req)))
               reqs
         match selectedRowReqMatch mctx args row
@@ -1076,129 +1074,56 @@ groupCallGoals mctx spanOf o =
 -- under the shared `requires` measure (`reqWalkEnter`), which bounds a chain that does
 -- not shrink; a repeated or out-of-fuel prerequisite is reported at its site.
 -- The goals come level by level, in the order the walk reaches them.  A goal one
--- seed's walk reaches again, at the same fuel, after following it cleanly is the same
--- goal with the same prerequisites, so it is kept and followed once (`wmFollowed`).
--- That pass reports nothing; when a step of it repeats a goal or runs out of fuel,
--- the goals come from a second pass that follows every path and reports each such
--- step, because the walk's path then decides what is reported.
+-- seed's walk reaches again, at the same fuel, is the same goal with the same
+-- prerequisites, so it is kept and followed once (`wmFollowed`).  Each seed's walk
+-- goes down one branch before the next, so a context that keeps growing its goal
+-- ends the walk (`wmStopped`) at the foot of the first one.
 export
 nestedRequireGoals : ModuleCtx ->
   OrdMap Unit ->
   OrdMap Unit ->
   List UObligation ->
   List UObligation
-nestedRequireGoals mctx rigidIds liveIds obls =
-  let seeds = requireGoalSeeds mctx.mcGraph obls
-  let goals =
-    nestedRequireGoalsOnce
-      mctx
-      rigidIds
-      liveIds
-      (flatMap (followRequireGoal mctx rigidIds liveIds) seeds)
-  if anyList (s => (reqWalkMemo (snd s)).wmStopped.value) seeds then
-    nestedRequireGoalsGo
-      mctx
-      rigidIds
-      liveIds
-      (requireGoalSeeds mctx.mcGraph obls)
-  else
-    goals
-
--- Each goal of [obls] as the seed of its own walk.
-requireGoalSeeds : GraphCtx -> List UObligation -> List (UObligation, ReqWalk)
-requireGoalSeeds gctx obls =
-  map
-    (o => (o, reqWalkSeed o.pred.iface (map normalize (uOblArgs gctx o))))
-    obls
-
-nestedRequireGoalsGo : ModuleCtx ->
-  OrdMap Unit ->
-  OrdMap Unit ->
-  List (UObligation, ReqWalk) ->
-  List UObligation
-nestedRequireGoalsGo mctx rigidIds liveIds walks0 = go walks0
+nestedRequireGoals mctx rigidIds liveIds obls = flatMap identity (foldRight mergeLevels [] (map levelsBelowSeed obls))
   where
-    go walks = match flatMap (selectedRequireGoals mctx rigidIds liveIds) walks
-      [] => []
-      derived => map fst derived ++ go derived
+    levelsBelowSeed o =
+      let walk = reqWalkSeed o.pred.iface (uOblGoalArgs mctx.mcGraph o)
+      levelsBelow (o, walk)
+    levelsBelow goal =
+      foldRight
+        mergeLevels
+        []
+        (map levelsFrom (followRequireGoal mctx rigidIds liveIds goal))
+    levelsFrom (o, walk)
+      | walkGoalFollowed walk o.pred.iface (uOblGoalArgs mctx.mcGraph o) = []
+      | otherwise = [o] :: levelsBelow (o, walk)
 
--- The goals from level [walks] down, each goal its walk has already followed left out.
-nestedRequireGoalsOnce : ModuleCtx ->
-  OrdMap Unit ->
-  OrdMap Unit ->
-  List (UObligation, ReqWalk) ->
-  List UObligation
-nestedRequireGoalsOnce mctx rigidIds liveIds walks0 = go walks0
-  where
-    go [] = []
-    go walks =
-      let (kept, derived) = followRequireLevel mctx rigidIds liveIds walks [] []
-      kept ++ go derived
+-- The goals of two subtrees, level with level, the left subtree's first.
+mergeLevels : List (List a) -> List (List a) -> List (List a)
+mergeLevels [] ys = ys
+mergeLevels xs [] = xs
+mergeLevels (x :: xs) (y :: ys) = x ++ y :: mergeLevels xs ys
 
--- One level, in order: a goal its walk has already followed is left out,
--- each other is kept and followed, and the goals it selects form the next level.
-followRequireLevel : ModuleCtx ->
-  OrdMap Unit ->
-  OrdMap Unit ->
-  List (UObligation, ReqWalk) ->
-  List UObligation ->
-  List (List (UObligation, ReqWalk)) ->
-  (List UObligation, List (UObligation, ReqWalk))
-followRequireLevel mctx rigidIds liveIds xs0 k0 d0 = go xs0 k0 d0
-  where
-    go [] kept derived = (reverse kept, flatMap identity (reverse derived))
-    go ((o, walk) :: rest) kept derived =
-      if walkGoalFollowed walk o.pred.iface (uOblGoalArgs mctx.mcGraph o) then
-        go rest kept derived
-      else
-        let below = followRequireGoal mctx rigidIds liveIds (o, walk)
-        go rest (o :: kept) (below :: derived)
-
--- [o]'s prerequisites on the pass that reports nothing; [o] is recorded as followed
--- when selecting them detected no error and minted none of their variables
--- (`solvedCleanly`).
+-- [o]'s prerequisites, a repeated or out-of-fuel one reported at its site; [o] is
+-- recorded as followed when selecting them minted none of their variables
+-- (`solvedReusably`).
 followRequireGoal : ModuleCtx ->
   OrdMap Unit ->
   OrdMap Unit ->
   (UObligation, ReqWalk) ->
   List (UObligation, ReqWalk)
 followRequireGoal mctx rigidIds liveIds (o, walk) =
-  let (clean, below) =
-    solvedCleanly
+  let (reusable, below) =
+    solvedReusably
       mctx
       (goals => flatMap (g => uOblArgs mctx.mcGraph (fst g)) goals)
-      (_ => requireGoalsBelow mctx prerequisiteUnreported rigidIds liveIds (
-        o,
-        walk,
-      ))
-  if clean then
+      (_ => requireGoalsBelow mctx rigidIds liveIds (o, walk))
+  if reusable then
     noteWalkGoalFollowed walk o.pred.iface (uOblGoalArgs mctx.mcGraph o)
   below
 
 uOblGoalArgs : GraphCtx -> UObligation -> List Mono
 uOblGoalArgs gctx o = map normalize (uOblArgs gctx o)
-
--- [o]'s prerequisites under the one instance its goal selects as it stands, each
--- with the walk that reaches it from [o]'s.
-selectedRequireGoals : ModuleCtx ->
-  OrdMap Unit ->
-  OrdMap Unit ->
-  (UObligation, ReqWalk) ->
-  List (UObligation, ReqWalk)
-selectedRequireGoals mctx rigidIds liveIds walk =
-  requireGoalsBelow mctx (prerequisiteOnWalk mctx) rigidIds liveIds walk
-
--- A prerequisite entered on its parent's walk without a report: a repeated or
--- out-of-fuel one stops the walk (`wmStopped`), which `nestedRequireGoals` then runs
--- again with `prerequisiteOnWalk`.
-prerequisiteUnreported : ReqWalk -> UObligation -> List (UObligation, ReqWalk)
-prerequisiteUnreported walk g =
-  match reqWalkEnter walk g.pred.iface (map normalize g.pred.args)
-    ReqOn next => [(g, next)]
-    _ =>
-      let memo = reqWalkMemo walk
-      memo.wmStopped := True
-      []
 
 -- every variable reference in an expr, bound ones included (an over-approximation
 -- of its free references); the dependency graph uses `freeEVars` instead
