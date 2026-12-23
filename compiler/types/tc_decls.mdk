@@ -160,6 +160,7 @@ import types.tc_decls_types.{
   signatureSpine,
   rowArgNamesIn,
   sigVarsWithAuths,
+  typeHeadsOf,
   substAliasArgs,
   writtenBindingForce,
   kindScopeOf,
@@ -202,6 +203,7 @@ import frontend.ast.{
   lookupTab,
   mapTyFull,
   mkIdent,
+  orElseLoc,
   tabKeyEq,
   tabKeyName,
 }
@@ -234,8 +236,8 @@ import support.util.{
   reverseL,
   zipL,
 }
-import list.{elemIndex, findMap, head}
-import types.registry.{spInsert}
+import list.{elemIndex, head}
+import types.registry.{spInsert, regKeyOfTab, regKeyRender}
 import frontend.ast.{SiblingPair(..)}
 import frontend.visibility.{
   ExportView(..), useModId, carriedPaths, directUnder, nsValues, subjectOf,
@@ -655,48 +657,25 @@ export
 dataEnvFromDeclsGo : Int -> List Decl -> DataEnv -> DataEnv
 dataEnvFromDeclsGo _ [] acc = acc
 dataEnvFromDeclsGo ord (d :: rest) acc =
-  dataEnvFromDeclsGo ord rest (dataEnvAddDecl ord False d acc)
+  dataEnvFromDeclsGo ord rest (dataEnvAddDecl ord d acc)
 
--- ONE decl into the index. [att] is True once a `DAttrib` wrapper has been
--- unwrapped on the way here; nested wrappers recurse (the parser can produce
--- `DAttrib [a] (DAttrib [b] d)`). The unwrap is uniform across all five tables, and
--- the attributed alias is dropped at the READ, not here. `publicDataDecl` needs no
--- `DAttrib` arm of its own because `adPub` is read off the inner decl this function
--- has already unwrapped.
---
--- `deTypes`/`deCtorIdents`/`deRecordIdents`/`deFieldOwnerIdents` all keep this
--- unwrap and are strict supersets on this axis, so `adAttrib` stays POPULATED here
--- even though the alias table filters it at read time: filtering it out of the
--- population instead would make two rows of one record answer "does an attributed
--- decl count?" by opposite mechanisms. `adAttrib` costs nothing to keep, it keeps
--- the population/read split legible, and the `listLen aliasFixtureEnv.deAliases`
--- doctest pins population neutrality.
-dataEnvAddDecl : Int -> Bool -> Decl -> DataEnv -> DataEnv
-dataEnvAddDecl ord att0 d0 acc = go att0 d0
+-- One decl into the index, an attributed one as the declaration it wraps.
+dataEnvAddDecl : Int -> Decl -> DataEnv -> DataEnv
+dataEnvAddDecl ord d0 acc = go d0
   where
-    go _ (DAttrib _ d) = go True d
-    go _ (DData { dataName, dataParams, dataCtors, dataOrigin, ... }) =
+    go (DAttrib _ d) = go d
+    go (DData { dataName, dataParams, dataCtors, dataOrigin, ... }) =
       addDataTypeDecl dataName dataOrigin dataParams dataCtors acc
-    go _ (DNewtype { newtypeName, newtypeParams, newtypeCtor, newtypeFieldTy, newtypeOrigin, ... }) =
+    go (DNewtype { newtypeName, newtypeParams, newtypeCtor, newtypeFieldTy, newtypeOrigin, ... }) =
       addDataTypeDecl
         newtypeName
         newtypeOrigin
         newtypeParams
         [Variant newtypeCtor (ConPos [newtypeFieldTy])]
         acc
-    -- `publicDataDecl d` — the shared predicate applied to the alias's own decl, not
-    -- a `tyAliasPub` read.  See `AliasDecl`'s note.
-    go att (d@(DTypeAlias { tyAliasName, tyAliasParams, tyAliasRhs, tyAliasOrigin, ... })) =
-      addAliasDecl
-        tyAliasName
-        tyAliasOrigin
-        tyAliasParams
-        tyAliasRhs
-        ord
-        (publicDataDecl d)
-        att
-        acc
-    go _ _ = acc
+    go (DTypeAlias { tyAliasName, tyAliasParams, tyAliasRhs, tyAliasOrigin, ... }) =
+      addAliasDecl tyAliasName tyAliasOrigin tyAliasParams tyAliasRhs ord acc
+    go _ = acc
 
 addDataTypeDecl : String ->
   TyConOrigin ->
@@ -795,11 +774,9 @@ addAliasDecl : String ->
   List String ->
   Ty ->
   Int ->
-  Bool ->
-  Bool ->
   DataEnv ->
   DataEnv
-addAliasDecl name o params rhs ord pub att env =
+addAliasDecl name o params rhs ord env =
   let key = tyTabKey o name
   let ad = AliasDecl {
     adKey = key,
@@ -807,8 +784,6 @@ addAliasDecl name o params rhs ord pub att env =
     adParams = params,
     adRhs = rhs,
     adOrd = ord,
-    adPub = pub,
-    adAttrib = att,
   }
   DataEnv { env | deAliases = (key, ad) :: env.deAliases }
 
@@ -876,35 +851,23 @@ takeUntilInclusiveS _ [] = []
 takeUntilInclusiveS target (x :: xs) =
   if x == target then [x] else x :: takeUntilInclusiveS target xs
 
--- Build the alias-dependency entry for one table entry: alias name → list of
--- other alias keys mentioned in its RHS (the dependency edges).
---
--- This graph is deliberately bare-NAME-KEYED, and it is the
--- one consumer of `aliasTableRef` that is not re-keyed.  Three reasons, in the
--- order that decided it:
---   * it is a DELETION pass, and its over-approximation is conservative in the
---     LOUD direction — two unrelated modules' aliases sharing a spelling, one
---     of them cyclic, drops both rows and reports `T-RECURSIVE-ALIAS` naming
---     the shared name.  Wrong-but-loud.  Re-keying could only ever make it
---     delete FEWER rows, and "recursive alias silently expanded" is the one
---     outcome this pass exists to prevent (it infinite-loops the expansion
---     seam);
---   * `tyConNamesInTy` yields bare `String`s from an arbitrary `Ty`, so an
---     identity-keyed graph needs an identity-carrying spine walk — the
---     comparison-reads-origin step the arc schedules as A-2.10, not a
---     re-key;
---   * it feeds `emitCyclicAliasErrors`, whose OUTPUT ORDER is observable in
---     goldens (see the enumeration-order bullet in `types/registry.mdk`).
--- `tabKeyName` is what makes the bare half explicit here rather than implicit.
+-- An alias as a node of the dependency graph: its key in `aliasTableRef`, rendered.
+-- The expansion seam looks an occurrence up by the same key, so the graph has an edge
+-- exactly where expansion would step, and two modules' aliases of one name stay two.
+aliasNode : TabKey -> String
+aliasNode key = regKeyRender (regKeyOfTab key)
+
+-- One table entry's node with the aliases its right-hand side names.
 buildAliasGraphEntry : OrdMap Unit ->
   (TabKey, (List String, Ty)) ->
   (String, List String)
-buildAliasGraphEntry aliasSet (key, paramsRhs) =
-  let rhs = snd paramsRhs
-  (
-    tabKeyName key,
-    filterList (k => omHasKey k aliasSet) (dedup (tyConNamesInTy rhs)),
-  )
+buildAliasGraphEntry aliasSet (key, (_, rhs)) = (
+  aliasNode key,
+  typeHeadsOf rhs
+    |> map aliasNode
+    |> dedup
+    |> filterList (k => omHasKey k aliasSet),
+)
 
 -- DFS over the alias dependency graph.  Detects back-edges (a node is reached
 -- while it is already on the current path) → cycle.  On a back-edge to `target`,
@@ -978,24 +941,20 @@ emitCyclicAliasErrors : ModuleCtx ->
 emitCyclicAliasErrors mctx prog table xs0 = go xs0
   where
     go [] = ()
-    go (name :: rest) =
-      let reader = mctx.mcCells.currentModuleRef.value
-      let named = filterList (e => tabKeyName (fst e) == name) table
-      let loc = match find (e => aliasDeclaredBy reader (fst e)) named
-        Some e => firstTyLoc (snd (snd e))
-        None =>
-          findMap
-            (e => do
-              owner <- tabKeyModule (fst e)
-              importLocFor mctx.mcGraph.declEnvsRef.value.deReach prog owner)
-            named
+    go (node :: rest) =
+      each report (find (e => aliasNode (fst e) == node) table)
+      go rest
+    report (key, (_, rhs)) =
+      let loc =
+        if aliasDeclaredBy mctx.mcCells.currentModuleRef.value key then
+          firstTyLoc rhs
+        else do
+          owner <- tabKeyModule key
+          importLocFor mctx.mcGraph.declEnvsRef.value.deReach prog owner
       pushTypeErrorOnce
         (mctxAtIfSome loc mctx)
         TRecursiveAlias
-        ("type alias `"
-          ++ name
-          ++ "` is recursive; a type alias cannot refer to itself, so declare a `data` type instead")
-      go rest
+        "type alias `\{tabKeyName key}` is recursive; a type alias cannot refer to itself, so declare a `data` type instead"
 
 -- Does module [reader] declare the alias keyed [key]?  A key with no module
 -- (a flat program's) is the reader's own.
@@ -1026,8 +985,7 @@ export
 rejectCyclicAliases : ModuleCtx -> List Decl -> Unit
 rejectCyclicAliases mctx prog =
   let table = mctx.mcCells.aliasTableRef.value
-  -- BARE NAMES on purpose — see `buildAliasGraphEntry`.
-  let aliasKeys = map (e => tabKeyName (fst e)) table
+  let aliasKeys = map (e => aliasNode (fst e)) table
   let aliasSet = omFromNames aliasKeys omEmpty
   -- first entry wins a duplicate key, as `lookupAssoc` did over the list
   let graph =
@@ -1041,9 +999,7 @@ rejectCyclicAliases mctx prog =
   emitCyclicAliasErrors mctx prog table cyclic
   let cyclicSet = omFromNames cyclic omEmpty
   mctx.mcCells.aliasTableRef :=
-    filterList
-      (entry => not (omHasKey (tabKeyName (fst entry)) cyclicSet))
-      table
+    filterList (entry => not (omHasKey (aliasNode (fst entry)) cyclicSet)) table
 
 -- like astTypeFresh but also returns the name→fresh-tyvar map (the same fresh
 -- vars used in the Mono), so a caller can check post-unify whether each
@@ -1425,22 +1381,7 @@ builtinClassSet _ _ _ acc = acc
 -- ── data declarations → constructor schemes ───────────────────────────────
 export
 registerData : TcEnv -> Decl -> TcEnv
--- #1228 / #1586: THE `DAttrib` unwrap, and it is the uniform one.  Same shape as
--- `dataEnvAddDecl`'s (`dataEnvAddDecl ord _ (DAttrib _ d) = dataEnvAddDecl ord True d
--- acc`) and PR #1058's in `lowerDeclImpl`: unwrap and recurse, so nested wrappers
--- (`DAttrib [a] (DAttrib [b] d)`) reduce.  Before this arm an attributed decl fell
--- through the catch-all below and registered NOTHING — no constructor scheme (#1228),
--- and, because `registerVariants` → `registerNamedFieldVariants` →
--- `registerRecordInfoKeyed` is what writes `fieldOwnersRef`, no field-owner row
--- either (#1586, where the missing row let a genuinely ambiguous `.field` resolve
--- silently to the attributed record's unattributed rival).
---
--- This arm carries A SAME-diff obligation and it is discharged: `aliasVisibleTo`'s
--- `not ad.adAttrib` conjunct is GONE, per the re-add condition on `dataEnvAddDecl`.
--- An attributed `type` alias now expands both where it is DECLARED (this arm) and in
--- IMPORTERS (`aliasUniverseAt`); leaving the read guard standing would have expanded
--- it locally and kept it opaque cross-module, which is the mirror of the widening
--- that guard was added to prevent.
+-- An attributed declaration registers as the one it wraps, as `dataEnvAddDecl` indexes it.
 registerData env (DAttrib _ d) = registerData env d
 registerData env (DData { dataName = name, dataParams = params, dataParamKinds = anns, dataCtors = variants, dataCtorBinders = binders, dataOrigin = o, dataExtern = ext, dataNameLoc = nloc }) = registeringAt
   nloc
@@ -2012,22 +1953,31 @@ aliasExpansionStep aliases ty = match tyAppSpine ty
     let key = tyTabKey o n
     match lookupTab key aliases
       Some (params, rhs) if listLen params == listLen args =>
-        Some (key, substAliasArgs (zipL params args) rhs)
+        Some (key, substAliasArgs (zipL params args) (unlocatedTy rhs))
       _ => None
   _ => None
 
--- [ty] with each constructor that has no span of its own located at [loc].
--- `substAliasArgs` clears the spans of an alias's right-hand side, which was
--- written at the alias declaration, not where the expansion now stands.
+-- An alias's right-hand side without its spans, which are the alias declaration's.
+unlocatedTy : Ty -> Ty
+unlocatedTy = mapTyLocs (_ => None)
+
+-- [ty] with each part that has no span of its own located at [loc]: the parts of an
+-- expansion the alias wrote, the occurrence's arguments keeping theirs.
 locateTyAt : Option Loc -> Ty -> Ty
 locateTyAt None ty = ty
-locateTyAt loc ty =
-  fst
-    (mapTyFull
-      (t => match t
-        TyCon { tyConLoc = None } => (TyCon { t | tyConLoc = loc }, True)
-        _ => (t, False))
-      ty)
+locateTyAt loc ty = mapTyLocs (own => orElseLoc own loc) ty
+
+-- An effect atom keeps its span: what is wrong with it is reported at the alias.
+mapTyLocs : (Option Loc -> Option Loc) -> Ty -> Ty
+mapTyLocs f ty = fst (mapTyFull (t => (tyWithLoc f t, True)) ty)
+
+tyWithLoc : (Option Loc -> Option Loc) -> Ty -> Ty
+tyWithLoc f (t@(TyCon { tyConLoc = loc })) = TyCon { t | tyConLoc = f loc }
+tyWithLoc f (TyRow atoms tails loc) = TyRow atoms tails (f loc)
+tyWithLoc f (TyAuth p loc) = TyAuth p (f loc)
+tyWithLoc f (TyQual t names loc) = TyQual t names (f loc)
+tyWithLoc _ (t@(TyVar _ | TyApp _ _ | TyFun _ _ | TyTuple _ | TyEffect _ _ _ | TyNamed _ _ _ | TyConstrained _ _)) =
+  t
 
 -- Interface method rows: each method's declaration identity, bare scheme, and
 -- method-level predicate slots are constructed together.  The walk deliberately admits
