@@ -20,7 +20,7 @@ checkMethodVarsEscaped : ModuleCtx -> String -> Ty -> MethodBodyInstance -> Opti
 checkPhantomMethods : ModuleCtx -> ClassEnv -> Int -> Unit
 checkSuperImpls : ModuleCtx -> List Decl -> ClassEnv -> ImplEnv -> Int -> Unit
 checkSuperInstanceContext : ModuleCtx -> SuperCheck -> IfaceRef -> List Mono -> (Unit -> Bool) -> Unit
-cohClassify : CohSweep -> CohImpl -> List Mono -> List Mono -> String -> String -> CohScan -> CohScan
+cohClassify : CohSweep -> (CohImpl -> CohImpl -> Bool) -> CohImpl -> CohImpl -> CohScan -> CohScan
 cohFreshTys : ModuleCtx -> List Ty -> List Mono
 cohHardInScope : CohSweep -> String -> String -> Bool
 cohHardMsg : CohImpl -> List Mono -> List Mono -> String -> String -> String
@@ -37,14 +37,15 @@ cohPreludeOrd : Int
 cohPreludeRows : ImplEnv -> List ImplRow
 cohPushHard : ModuleCtx -> Option (String, Option Loc) -> Unit
 cohPushSoft : ModuleCtx -> Option (String, Option Loc) -> Unit
+cohRanked : ModuleCtx -> ImplEnv -> CohImpl -> CohImpl -> Bool
 cohReaches : Map String (Map String Unit) -> String -> String -> Bool
 cohRowsOf : ImplEnv -> List ImplRow
 cohRowsOwnedBy : Int -> ImplEnv -> List ImplRow
 cohSameIface : IfaceRef -> IfaceRef -> Bool
-cohScan : CohSweep -> List CohImpl -> List CohImpl -> CohScan
+cohScan : CohSweep -> (CohImpl -> CohImpl -> Bool) -> List CohImpl -> List CohImpl -> CohScan
 cohScanDone : CohScan -> Bool
-cohScanInner : CohSweep -> CohImpl -> List CohImpl -> CohScan -> CohScan
-cohScanOuter : CohSweep -> List CohImpl -> List CohImpl -> CohScan -> CohScan
+cohScanInner : CohSweep -> (CohImpl -> CohImpl -> Bool) -> CohImpl -> List CohImpl -> CohScan -> CohScan
+cohScanOuter : CohSweep -> (CohImpl -> CohImpl -> Bool) -> List CohImpl -> List CohImpl -> CohScan -> CohScan
 cohSoftInScope : CohSweep -> String -> String -> Bool
 cohStep : Mono -> Mono -> MStep Int Mono Mono
 cohStrictlyMoreSpecific : List Mono -> List Mono -> Bool
@@ -65,6 +66,7 @@ headRemainingKinds : ModuleCtx -> TyConOrigin -> String -> Int -> Option (List K
 headVarNarrowed : List (String, HeadVarRoot) -> List (String, HeadVarRoot) -> (String, HeadVarRoot) -> Bool
 headVarsNarrowedBy : List (String, HeadVarRoot) -> List (String, Mono) -> List String
 implBodyGivens : ModuleCtx -> IfaceRef -> ImplBodySite -> MethodBodyInstance -> Ty -> List PredicateSlot
+implBodyHead : ModuleCtx -> List Ty -> (List (String, Mono), SigVars, List Mono)
 implBodyLoc : Expr -> Option Loc
 implCompletenessMsgsOfMap : ClassEnv -> Int -> Decl -> List (Option Loc, String)
 implDeclLoc : Decl -> Option (Option Loc)

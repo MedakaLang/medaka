@@ -966,9 +966,18 @@ malformedHeadReaches aliases env iface args =
       (ieRowsAll env)
 
 openHeadMatches : List (TabKey, AliasDecl) -> List Ty -> List Mono -> Bool
-openHeadMatches aliases tys args =
-  anyList (tyHoldsAlias aliases) tys
-    && isSome (matchTyMonos (openAliases aliases "0" tys) args)
+openHeadMatches aliases tys args = match openedHead aliases tys
+  Some opened => isSome (matchTyMonos opened args)
+  None => False
+
+-- An impl head [tys] that holds a misapplied alias, with any type at its position.
+export
+openedHead : List (TabKey, AliasDecl) -> List Ty -> Option (List Ty)
+openedHead aliases tys =
+  if isNonEmptyL aliases && anyList (tyHoldsAlias aliases) tys then
+    Some (openAliases aliases "0" tys)
+  else
+    None
 
 -- [row]'s head as a reader other than the impl's own check takes it.
 export

@@ -4,10 +4,12 @@ erredDuring : ModuleCtx -> (Unit -> a) -> (Bool, a)
 firstTupleCallHint : ModuleCtx -> List Mono -> Option (String, Option (Loc, String))
 headIsStdlibOwned : GraphCtx -> Mono -> Bool
 ifaceIsStdlibOwned : GraphCtx -> IfaceRef -> Bool
+implModules : ModuleCtx -> IfaceRef -> Mono -> List String
+importClosure : ModuleCtx -> Map String Unit
 malformedImplAnswers : ModuleCtx -> IfaceRef -> List Mono -> Bool
 noImplFoundMsgHinted : ModuleCtx -> IfaceRef -> String -> List Mono -> (String, Option String)
 noImplHint : ModuleCtx -> IfaceRef -> String -> List Mono -> Option String
-noImplHintFor : ModuleCtx -> String -> String -> Int -> Option String
+noImplHintFor : ModuleCtx -> String -> String -> Int -> List String -> Option String
 noImplHintNamed : ModuleCtx -> IfaceRef -> String -> Mono -> Option String
 noteMalformedImplAnswer : ModuleCtx -> Option Loc -> Unit
 noteTypeErrorDetected : ModuleCtx -> Unit -> Unit
@@ -29,3 +31,4 @@ seenWithHelp : ModuleCtx -> String -> Option String -> Bool
 stdlibOwnsModule : GraphCtx -> String -> Bool
 tupleCallHintFor : ModuleCtx -> Mono -> Option (String, Option (Loc, String))
 typeErrorsArmed : GraphCtx -> Unit -> Bool
+unimportedImplHint : ModuleCtx -> String -> String -> Option String

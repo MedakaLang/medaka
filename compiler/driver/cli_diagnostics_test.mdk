@@ -7,7 +7,7 @@ import test.{Expectation(..), expectEach, expectEqual, fail}
 import test_process.{boundedVerb, medakaBin, withScratchDir}
 import fs.{makeDirAll}
 import list.{head}
-import string.{split, join, replaceAll}
+import string.{split, join, replaceAll, startsWith}
 import support.path.{dirOf}
 
 -- A project's files, by path under its directory.
@@ -151,6 +151,45 @@ main = println (c \{arg})
   expectEach [
     ("inside a list", checks (program "[(1, 2)]") [arity]),
     ("the whole head", checks (program "(1, 2)") [arity]),
+  ]
+
+test "the bodies of an impl whose head misapplies an alias are not a second error" =
+  let program =
+    decl => [
+      (
+        "main.mdk",
+        "type P a b = (a, b)\n\ninterface C a where\n  c : a -> String\n\n\{decl}\n\nmain = println \"x\"\n",
+      ),
+    ]
+  let arity = "type alias `P` takes 2 arguments but is applied to 1"
+  expectEach [
+    (
+      "a tuple pattern",
+      checks (program "impl C (P Int) where\n  c (x, y) = \"P\"") [
+        "error: main.mdk:6:5: \{arity}",
+      ],
+    ),
+    (
+      "a goal on the parameter",
+      checks (program
+        "impl C (List (P a)) requires C a where\n  c xs = display xs") [
+        "error: main.mdk:6:5: \{arity}",
+      ],
+    ),
+    (
+      "an interface the module may not implement for a tuple",
+      checks (program
+        "impl Mappable (P Int) where\n  map f (x, y) = (x, f y)") [
+        "error: main.mdk:6:5: \{arity}",
+      ],
+    ),
+    (
+      "a mistake of the body's own",
+      checks (program "impl C (P Int) where\n  c _ = 'x'") [
+        "error: main.mdk:6:5: \{arity}",
+        "error: main.mdk:7:9: type mismatch: String vs Char",
+      ],
+    ),
   ]
 
 test "a misapplied alias in an imported impl is one error in the program" =
@@ -353,3 +392,231 @@ main = println "x"
     [
       "error: main.mdk:5:9: performs <E> where only <E, FFI \"c\"> is allowed; two different effects share the name `E`: the performed one comes from module `a`, the allowed one from module `b`",
     ]
+
+-- ── what a report advises ─────────────────────────────────────────────────
+
+-- Runs `check` on `main.mdk` of [files] and compares the lines of its standard error
+-- that hold any of [marks] with [expected].
+lines : List String ->
+  Files ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+lines marks files expected = withScratchDir (dir =>
+  let ran = do
+    _ <- writeFiles dir files
+    boundedVerb (medakaBin ()) ["check", "\{dir}/main.mdk"]
+  match ran
+    Err e => fail e
+    Ok (_, _, err) =>
+      expectEqual
+        expected
+        (map
+          (replaceAll "\{dir}/" "")
+          (filter (l => any (m => startsWith m l) marks) (split "\n" err))))
+
+helps : Files -> List String -> <Exec, IO, FileRead, FileWrite> Expectation
+helps files expected =
+  lines ["  help: "] files (map (h => "  help: \{h}") expected)
+
+-- The headlines of [files], those with no source location included.
+headlines : Files -> List String -> <Exec, IO, FileRead, FileWrite> Expectation
+headlines files expected = lines ["error: ", "warning: "] files expected
+
+test "a missing impl is offered where the orphan rule lets it be written" =
+  let shape =
+    "export interface Desc a where\n  desc : a -> String\n\npublic export data T = MkT\n"
+  let twoModules =
+    use => [("shape.mdk", shape), ("main.mdk", "import shape.*\n\n\{use}\n")]
+  expectEach [
+    (
+      "the interface and the type are another module's",
+      helps (twoModules "main = println (desc MkT)") [
+        "write `impl Desc T` in `shape`",
+      ],
+    ),
+    (
+      "a derivable interface",
+      helps (twoModules "main = println (debug MkT)") [
+        "add `deriving (Debug)` to `T` or write `impl Debug T` in `shape`",
+      ],
+    ),
+    (
+      "the type is the module's own",
+      helps (twoModules "data Own = MkOwn\n\nmain = println (desc MkOwn)") [
+        "write `impl Desc Own`",
+      ],
+    ),
+    (
+      "the interface and the type are two other modules'",
+      helps
+        [
+          ("shape.mdk", shape),
+          ("other.mdk", "public export data Other = MkOther\n"),
+          (
+            "main.mdk",
+            "import shape.{desc}\nimport other.{Other(..)}\n\nmain = println (desc MkOther)\n",
+          ),
+        ]
+        ["write `impl Desc Other` in `shape` or `other`"],
+    ),
+  ]
+
+test "a goal on a type whose stdlib module is not imported names the module" =
+  let user =
+    imports body => [
+      (
+        "user.mdk",
+        "\{imports}export\nuse : U8 -> U8 -> Bool\nuse x y = \{body}\n",
+      ),
+      (
+        "main.mdk",
+        "import u8.{truncate}\nimport user.{use}\n\nmain = println (use (truncate 3) (truncate 4))\n",
+      ),
+    ]
+  expectEach [
+    (
+      "not imported",
+      helps (user "" "x == y") ["import `u8`, which declares `impl Eq U8`"],
+    ),
+    ("imported", checks (user "import u8\n\n" "x == y") []),
+    (
+      "an interface the module has no impl of",
+      helps (user "" "(_ => True) (x ++ y)") [],
+    ),
+  ]
+
+-- ── one report for a cycle or an overlap ──────────────────────────────────
+
+test "an interface cycle is reported in the modules that import it, and no other" =
+  let cycle = "cyclic superinterface: `A` requires `B` requires `A`"
+  let files = [
+    (
+      "cyc.mdk",
+      """
+export interface A a requires B a where
+  fa : a -> Int
+
+export interface B a requires A a where
+  fb : a -> Int
+""",
+    ),
+    ("two.mdk", "export\ntwo : Int\ntwo = 2\n"),
+    (
+      "main.mdk",
+      "import cyc\nimport two.{two}\n\nmain = println (debug two)\n",
+    ),
+  ]
+  headlines files [
+    "error: cyc.mdk:1:17: \{cycle}",
+    "error: main.mdk:1:0: \{cycle}",
+  ]
+
+test "an overlap is not reported once an impl in scope ranks the two" =
+  let shape =
+    "public export data Pair a b = Pair a b\n\nexport interface C a where\n  c : a -> Int\n"
+  let oneModule =
+    decls => [("main.mdk", "\{shape}\n\{decls}main = println \"x\"\n")]
+  let intFirst = "impl C (Pair Int b) where\n  c _ = 1\n\n"
+  let intSecond = "impl C (Pair a Int) where\n  c _ = 2\n\n"
+  let twoModules =
+    both => [
+      ("shape.mdk", shape),
+      (
+        "ma.mdk",
+        "import shape.*\n\npublic export data TA = TA\n\nimpl C (Pair TA b) where\n  c _ = 1\n",
+      ),
+      (
+        "mb.mdk",
+        "import shape.*\nimport ma.*\n\npublic export data TB = TB\n\nimpl C (Pair a TB) where\n  c _ = 2\n\n\{both}",
+      ),
+      ("main.mdk", "import mb\n\nmain = println \"x\"\n"),
+    ]
+  let overlapping = "overlapping impls of C: neither"
+  expectEach [
+    (
+      "ranked in one module",
+      headlines
+        (oneModule
+          "\{intFirst}\{intSecond}impl C (Pair Int Int) where\n  c _ = 3\n\n")
+        [],
+    ),
+    (
+      "an impl below only one of the two",
+      headlines (oneModule
+        "\{intFirst}\{intSecond}impl C (Pair Int Bool) where\n  c _ = 3\n\n") [
+        "warning: main.mdk:9:8: \{overlapping} Pair a Int nor Pair Int b is more specific than the other, so a goal matching both has no impl to pick",
+      ],
+    ),
+    (
+      "ranked across two modules",
+      headlines (twoModules "impl C (Pair TA TB) where\n  c _ = 3\n") [],
+    ),
+    (
+      "an overlap across two modules",
+      headlines (twoModules "") [
+        "warning: <unknown location>: overlapping impls of C (defined in `ma` and `mb`): neither Pair a TB nor Pair TA b is more specific than the other, so a goal matching both has no impl to pick",
+      ],
+    ),
+    (
+      "the prelude's impl ranked",
+      headlines
+        [
+          (
+            "main.mdk",
+            "data Tok = Tok\n\nimpl Index (List Tok) k Tok where\n  index _ _ = Tok\n\nimpl Index (List Tok) Int Tok where\n  index _ _ = Tok\n\nmain = println \"x\"\n",
+          ),
+        ]
+        [],
+    ),
+  ]
+
+test "an attribute on a foreign declaration does not hide it from the boundary check" =
+  let program = decl => [("main.mdk", "\{decl}\n\nmain = println \"x\"\n")]
+  let refusal =
+    "type `List Int` cannot cross the foreign-function boundary in extern `total`; marshal it into one of Int, Float, Bool, Char, String, Unit, U8, U16, U32, U64, I32, I64 or Array Int"
+  expectEach [
+    (
+      "a type that cannot cross",
+      checks (program
+        "@deprecated \"x\"\nextern total : List Int -> <FFI \"c\"> Int") [
+        "error: main.mdk:2:15: \{refusal}",
+      ],
+    ),
+    (
+      "one that can",
+      checks
+        (program "@deprecated \"x\"\nextern labs : Int -> <FFI \"c\"> Int")
+        [],
+    ),
+  ]
+
+test "a match warning's range ends where a match that ends in a field access does" =
+  let files = [
+    (
+      "main.mdk",
+      """
+data R = R { value : Int }
+
+f : Option Int -> R -> Int
+f o r = match o
+  Some 1 => 1
+  Some 2 =>
+    r.value
+
+main = println "x"
+""",
+    ),
+  ]
+  withScratchDir (dir =>
+    let ran = do
+      _ <- writeFiles dir files
+      boundedVerb (medakaBin ()) ["check", "--json", "\{dir}/main.mdk"]
+    match ran
+      Err e => fail e
+      Ok (_, out, _) =>
+        expectEqual
+          2
+          (length
+            (split
+              "\"range\":{\"end\":{\"character\":11,\"line\":6},\"start\":{\"character\":8,\"line\":3}}"
+              out)))

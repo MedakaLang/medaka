@@ -1326,12 +1326,23 @@ table = [
   Row {
     entry = "s6-1c-per-goal-unique-min-accepted.mdk",
     label =
-      "§6.1 choice-point 2 -- THE #614/#311 DRAIN (F-3d): the §6.1 SEPARATING CASE, now conformant. `Pair Int Int` is ⊑ both `Pair Int a` and `Pair a Int` and is the unique ⊑-minimum at the goal, so §3 `inst` selects it and both engines print 3. The value is the SPEC answer the fixture`s own header hand-derived while the row was still pinned to a REJECT, not a recapture. The declaration-time (a) sweep still fires as the `W-INCOMPARABLE-IMPLS` WARNING §6.1 licenses -- asserted here, since a positive-only pin could not tell the demotion from (a) having been deleted",
+      "§6.1 choice-point 2 -- THE #614/#311 DRAIN (F-3d): the §6.1 SEPARATING CASE, now conformant. `Pair Int Int` is ⊑ both `Pair Int a` and `Pair a Int` and is the unique ⊑-minimum at the goal, so §3 `inst` selects it and both engines print 3. The value is the SPEC answer the fixture`s own header hand-derived while the row was still pinned to a REJECT, not a recapture. No goal that matches the first two heads lacks a minimum, so the declaration-time warning has nothing to report; `s6-1c-gap-unposed-warned.mdk` is the program where it does",
     expCheck = "ACCEPT",
     expRun = "ACCEPT",
     expBuild = "ACCEPT",
     mode = AllExact,
     pinned = "3\n",
+    codes = [Absent "W-INCOMPARABLE-IMPLS", Absent "T-CONFLICTING-IMPL"],
+  },
+  Row {
+    entry = "s6-1c-gap-unposed-warned.mdk",
+    label =
+      "§6.1 choice-point 2: two ⊑-incomparable heads with no impl at their common instance, and no goal there. Acceptance is per-goal, so the program runs (`C (Pair Int Bool)` matches the first head alone: 1), and the gap is reported at the declaration as a warning",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "1\n",
     codes = [Present "W-INCOMPARABLE-IMPLS", Absent "T-CONFLICTING-IMPL"],
   },
   Row {
@@ -6673,7 +6684,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 593
+tableRows = 594
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —
@@ -7456,27 +7467,27 @@ verbTable = [
     assertion = AJson "T-AMBIGUOUS-INSTANCE",
   },
   VerbRow {
-    ventry = "s6-1c-per-goal-unique-min-accepted.mdk",
+    ventry = "s6-1c-gap-unposed-warned.mdk",
     vlabel =
       "the demoted warning is VISIBLE on `run` of an ACCEPTED program, located, in human caret form",
     verb = "run",
     assertion = AHas "overlapping impls of C",
   },
   VerbRow {
-    ventry = "s6-1c-per-goal-unique-min-accepted.mdk",
+    ventry = "s6-1c-gap-unposed-warned.mdk",
     vlabel = "...and human means human: `run` must NOT emit the JSON envelope",
     verb = "run",
     assertion = ANot "(?m)^\\{\"files\"",
   },
   VerbRow {
-    ventry = "s6-1c-per-goal-unique-min-accepted.mdk",
+    ventry = "s6-1c-gap-unposed-warned.mdk",
     vlabel =
       "the demoted warning is VISIBLE on `build` too -- the verb that had NO warning surface at all before F-3d",
     verb = "build",
     assertion = AHas "overlapping impls of C",
   },
   VerbRow {
-    ventry = "s6-1c-per-goal-unique-min-accepted.mdk",
+    ventry = "s6-1c-gap-unposed-warned.mdk",
     vlabel =
       "`run --json` stderr is a `Diag` JSON envelope (AGENTS.md) and must still PARSE -- human text there is worse than silence, and is what diff_compiler_eval_json caught",
     verb = "run-json",

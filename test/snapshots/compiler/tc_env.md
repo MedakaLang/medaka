@@ -1,5 +1,5 @@
 # META
-source_lines=4364
+source_lines=4372
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -332,7 +332,6 @@ export
 domainHasPatterns : Param -> Bool
 domainHasPatterns (PPrefix _) = True
 domainHasPatterns (PPath _) = True
-domainHasPatterns (PProgram _) = True
 domainHasPatterns (PProduct ((_, axis) :: _)) = domainHasPatterns axis
 domainHasPatterns _ = False
 
@@ -970,9 +969,18 @@ malformedHeadReaches aliases env iface args =
       (ieRowsAll env)
 
 openHeadMatches : List (TabKey, AliasDecl) -> List Ty -> List Mono -> Bool
-openHeadMatches aliases tys args =
-  anyList (tyHoldsAlias aliases) tys
-    && isSome (matchTyMonos (openAliases aliases "0" tys) args)
+openHeadMatches aliases tys args = match openedHead aliases tys
+  Some opened => isSome (matchTyMonos opened args)
+  None => False
+
+-- An impl head [tys] that holds a misapplied alias, with any type at its position.
+export
+openedHead : List (TabKey, AliasDecl) -> List Ty -> Option (List Ty)
+openedHead aliases tys =
+  if isNonEmptyL aliases && anyList (tyHoldsAlias aliases) tys then
+    Some (openAliases aliases "0" tys)
+  else
+    None
 
 -- [row]'s head as a reader other than the impl's own check takes it.
 export
@@ -4416,7 +4424,6 @@ methodRowSameNameView rows =
 (DTypeSig true "domainHasPatterns" (TyFun (TyCon "Param") (TyCon "Bool")))
 (DFunDef false "domainHasPatterns" ((PCon "PPrefix" PWild)) (EVar "True"))
 (DFunDef false "domainHasPatterns" ((PCon "PPath" PWild)) (EVar "True"))
-(DFunDef false "domainHasPatterns" ((PCon "PProgram" PWild)) (EVar "True"))
 (DFunDef false "domainHasPatterns" ((PCon "PProduct" (PCons (PTuple PWild (PVar "axis")) PWild))) (EApp (EVar "domainHasPatterns") (EVar "axis")))
 (DFunDef false "domainHasPatterns" (PWild) (EVar "False"))
 (DTypeSig true "rangedOver" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "EffLabel") (TyFun (TyCon "Bool") (TyCon "Bool")))))
@@ -4505,7 +4512,9 @@ methodRowSameNameView rows =
 (DTypeSig true "malformedHeadReaches" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl"))) (TyFun (TyCon "ImplEnv") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))))
 (DFunDef false "malformedHeadReaches" ((PVar "aliases") (PVar "env") (PVar "iface") (PVar "args")) (EBinOp "&&" (EFieldAccess (EVar "env") "ieMalformedHeads") (EApp (EApp (EVar "anyList") (ELam ((PVar "row")) (EBinOp "&&" (EApp (EApp (EVar "ieRowOfIface") (EVar "iface")) (EVar "row")) (EApp (EApp (EApp (EVar "openHeadMatches") (EVar "aliases")) (EApp (EVar "ieRowTys") (EVar "row"))) (EVar "args"))))) (EApp (EVar "ieRowsAll") (EVar "env")))))
 (DTypeSig false "openHeadMatches" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl"))) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))))
-(DFunDef false "openHeadMatches" ((PVar "aliases") (PVar "tys") (PVar "args")) (EBinOp "&&" (EApp (EApp (EVar "anyList") (EApp (EVar "tyHoldsAlias") (EVar "aliases"))) (EVar "tys")) (EApp (EVar "isSome") (EApp (EApp (EVar "matchTyMonos") (EApp (EApp (EApp (EVar "openAliases") (EVar "aliases")) (ELit (LString "0"))) (EVar "tys"))) (EVar "args")))))
+(DFunDef false "openHeadMatches" ((PVar "aliases") (PVar "tys") (PVar "args")) (EMatch (EApp (EApp (EVar "openedHead") (EVar "aliases")) (EVar "tys")) (arm (PCon "Some" (PVar "opened")) () (EApp (EVar "isSome") (EApp (EApp (EVar "matchTyMonos") (EVar "opened")) (EVar "args")))) (arm (PCon "None") () (EVar "False"))))
+(DTypeSig true "openedHead" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl"))) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Ty"))))))
+(DFunDef false "openedHead" ((PVar "aliases") (PVar "tys")) (EIf (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EVar "aliases")) (EApp (EApp (EVar "anyList") (EApp (EVar "tyHoldsAlias") (EVar "aliases"))) (EVar "tys"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "openAliases") (EVar "aliases")) (ELit (LString "0"))) (EVar "tys"))) (EVar "None")))
 (DTypeSig true "openMalformedHead" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl"))) (TyFun (TyCon "ImplEnv") (TyFun (TyCon "ImplRow") (TyApp (TyCon "List") (TyCon "Ty"))))))
 (DFunDef false "openMalformedHead" ((PVar "aliases") (PVar "env") (PVar "row")) (EIf (EFieldAccess (EVar "env") "ieMalformedHeads") (EApp (EApp (EApp (EVar "openAliases") (EVar "aliases")) (ELit (LString "0"))) (EApp (EVar "ieRowTys") (EVar "row"))) (EApp (EVar "ieRowTys") (EVar "row"))))
 (DTypeSig false "openAliases" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Ty"))))))
@@ -5274,7 +5283,6 @@ methodRowSameNameView rows =
 (DTypeSig true "domainHasPatterns" (TyFun (TyCon "Param") (TyCon "Bool")))
 (DFunDef false "domainHasPatterns" ((PCon "PPrefix" PWild)) (EVar "True"))
 (DFunDef false "domainHasPatterns" ((PCon "PPath" PWild)) (EVar "True"))
-(DFunDef false "domainHasPatterns" ((PCon "PProgram" PWild)) (EVar "True"))
 (DFunDef false "domainHasPatterns" ((PCon "PProduct" (PCons (PTuple PWild (PVar "axis")) PWild))) (EApp (EVar "domainHasPatterns") (EVar "axis")))
 (DFunDef false "domainHasPatterns" (PWild) (EVar "False"))
 (DTypeSig true "rangedOver" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "EffLabel") (TyFun (TyCon "Bool") (TyCon "Bool")))))
@@ -5363,7 +5371,9 @@ methodRowSameNameView rows =
 (DTypeSig true "malformedHeadReaches" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl"))) (TyFun (TyCon "ImplEnv") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))))
 (DFunDef false "malformedHeadReaches" ((PVar "aliases") (PVar "env") (PVar "iface") (PVar "args")) (EBinOp "&&" (EFieldAccess (EVar "env") "ieMalformedHeads") (EApp (EApp (EVar "anyList") (ELam ((PVar "row")) (EBinOp "&&" (EApp (EApp (EVar "ieRowOfIface") (EVar "iface")) (EVar "row")) (EApp (EApp (EApp (EVar "openHeadMatches") (EVar "aliases")) (EApp (EVar "ieRowTys") (EVar "row"))) (EVar "args"))))) (EApp (EVar "ieRowsAll") (EVar "env")))))
 (DTypeSig false "openHeadMatches" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl"))) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))))
-(DFunDef false "openHeadMatches" ((PVar "aliases") (PVar "tys") (PVar "args")) (EBinOp "&&" (EApp (EApp (EVar "anyList") (EApp (EVar "tyHoldsAlias") (EVar "aliases"))) (EVar "tys")) (EApp (EVar "isSome") (EApp (EApp (EVar "matchTyMonos") (EApp (EApp (EApp (EVar "openAliases") (EVar "aliases")) (ELit (LString "0"))) (EVar "tys"))) (EVar "args")))))
+(DFunDef false "openHeadMatches" ((PVar "aliases") (PVar "tys") (PVar "args")) (EMatch (EApp (EApp (EVar "openedHead") (EVar "aliases")) (EVar "tys")) (arm (PCon "Some" (PVar "opened")) () (EApp (EVar "isSome") (EApp (EApp (EVar "matchTyMonos") (EVar "opened")) (EVar "args")))) (arm (PCon "None") () (EVar "False"))))
+(DTypeSig true "openedHead" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl"))) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Ty"))))))
+(DFunDef false "openedHead" ((PVar "aliases") (PVar "tys")) (EIf (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EVar "aliases")) (EApp (EApp (EVar "anyList") (EApp (EVar "tyHoldsAlias") (EVar "aliases"))) (EVar "tys"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "openAliases") (EVar "aliases")) (ELit (LString "0"))) (EVar "tys"))) (EVar "None")))
 (DTypeSig true "openMalformedHead" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl"))) (TyFun (TyCon "ImplEnv") (TyFun (TyCon "ImplRow") (TyApp (TyCon "List") (TyCon "Ty"))))))
 (DFunDef false "openMalformedHead" ((PVar "aliases") (PVar "env") (PVar "row")) (EIf (EFieldAccess (EVar "env") "ieMalformedHeads") (EApp (EApp (EApp (EVar "openAliases") (EVar "aliases")) (ELit (LString "0"))) (EApp (EVar "ieRowTys") (EVar "row"))) (EApp (EVar "ieRowTys") (EVar "row"))))
 (DTypeSig false "openAliases" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Ty"))))))

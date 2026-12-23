@@ -11,6 +11,7 @@ import test.{
   expectEach,
   expectEqual,
   expectFalse,
+  expectTextContainsAll,
   expectGreaterThan,
   expectLessThan,
   expectSatisfies,
@@ -668,7 +669,7 @@ test "no-impl hint is dropped for a stdlib-owned type" =
       ("TYPE ERROR: no impl of Eq for Box", [None]),
       (
         "TYPE ERROR: no impl of Eq for Box",
-        [Some "add `deriving (Eq)` to `Box` or write `impl Eq Box`"],
+        [Some "add `deriving (Eq)` to `Box` or write `impl Eq Box` in `boxes`"],
       ),
     )
     (
@@ -1869,16 +1870,18 @@ bindNameOf : CBind -> String
 bindNameOf (CBind n _ _ _) = n
 
 test "the join of two authority variables lists them in the order the signature quantifies them" =
-  expectTrue
-    (S.contains
-      "(CBinPrim \"++\" (CBinPrim \"++\" (CList) (CVar \"$auth_inner_0\" AGlobal)) (CVar \"$auth_inner_1\" AGlobal))"
-      (loweredBindText
-        (joinNl [
-          "inner : (a : String) -> (b : String) -> <FileRead a, FileRead b> Unit",
-          "inner a b = ()",
-          "main = inner \"a\" \"b\"",
-        ])
-        "inner"))
+  expectTextContainsAll
+    [
+      "(CLet false (PVar \"$grant_arg_0\") (CVar \"$auth_inner_0\" AGlobal)",
+      "(CBinPrim \"++\" (CBinPrim \"++\" (CList) (CVar \"$grant_arg_0\" AGlobal)) (CApp (CVar \"$grant_arg_2\" AGlobal) ((CVar \"$auth_inner_1\" AGlobal)) CallExact false))",
+    ]
+    (loweredBindText
+      (joinNl [
+        "inner : (a : String) -> (b : String) -> <FileRead a, FileRead b> Unit",
+        "inner a b = ()",
+        "main = inner \"a\" \"b\"",
+      ])
+      "inner")
 
 test "method occurrence freezes declared arity before higher-order specialization" =
   expectEqual
@@ -3598,7 +3601,7 @@ test "a missing impl of the prelude's interface for a stdlib module's type offer
 
 test "a missing impl for a type of a module the stdlib does not own offers the impl" =
   expectEqual
-    ["no impl of Addable for LibT\nhelp: write `impl Addable LibT`"]
+    ["no impl of Addable for LibT\nhelp: write `impl Addable LibT` in `lib`"]
     (noImplMessages (driveInputsFor None False []) libEntry)
 
 -- The labels a written `IO` stands for on `wasmgc/node`, as a message lists

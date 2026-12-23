@@ -84,6 +84,7 @@ import types.tc_env.{
   ieRowLoc,
   ieRowTriple,
   ieRowsOwnedBy,
+  openedHead,
   tabNameLookup,
   KindReads(..),
   ceParamKindsAt,
@@ -3041,6 +3042,10 @@ orphanRowCheck : ModuleCtx -> (String -> Bool) -> ImplOwner -> ImplRow -> Unit
 orphanRowCheck mctx increment owner row =
   let (iface, tys, _) = ieRowTriple row
   match implPlacementAmong increment owner iface tys
+    -- A misapplied alias in the head has its own report, and the type it was meant
+    -- for may be one this module declares.
+    Orphan _ if isSome
+      (openedHead mctx.mcGraph.declEnvsRef.value.deData.deAliases tys) => ()
     Orphan homes =>
       pushTypeErrorAt
         mctx

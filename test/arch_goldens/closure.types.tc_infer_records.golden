@@ -25,6 +25,7 @@ types.evidence
 types.evidence_complete
 types.evidence_coverage
 types.extern_source
+types.impl_orphan
 types.invocation_basis
 types.manifest_publish
 types.private_mangle
