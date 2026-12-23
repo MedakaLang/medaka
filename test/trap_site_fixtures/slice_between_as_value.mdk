@@ -1,0 +1,8 @@
+import string.{StrCursor, nextChar, sliceBetween, startCursor}
+
+backwards : (StrCursor -> StrCursor -> String) -> String
+backwards cut = match nextChar (startCursor "abc")
+  Some (_, after) => cut after (startCursor "abc")
+  None => "empty"
+
+main = println (backwards sliceBetween)

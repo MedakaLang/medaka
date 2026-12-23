@@ -1711,10 +1711,9 @@ export impl Slice String where
    [20, 30] -}
 export impl Slice (List a) where
   slice xs lo hi =
-    if lo < 0 || hi < lo then
-      sliceError lo (sliceLastIndex hi)
-    else
-      sliceListGo xs 0 lo hi
+    let refused = Ref False
+    let kept = sliceListWithin refused xs lo hi
+    if !refused then sliceError lo (sliceLastIndex hi) else kept
 
 -- The elements over `[lo, hi)`, which lies inside `arr`.  Apart from the bounds
 -- test so that `slice` is small enough to inline: a refusal then names the
@@ -1747,18 +1746,31 @@ export
 sliceInclusiveEnd : Int -> Int
 sliceInclusiveEnd hi = if hi == intMaxBound then hi else hi + 1
 
--- Cons-chain walk for `Slice (List a)`: keep heads whose running index is in
--- `[lo, hi)`, stop at `hi`.  Reaching the end of the chain while the running
--- index is still below `hi` is the `hi > length` half of `Slice (Array a)`'s
--- guard, decided here so the walk doubles as the length check.
-sliceListGo : List a -> Int -> Int -> Int -> List a
-sliceListGo [] i lo hi
+-- The elements of `xs` over `[lo, hi)`, or `refused` set when those are no
+-- bounds of a slice of `xs`.  `slice` raises the error itself, since a call
+-- inlines `slice` and the error then names the slice the program wrote, which
+-- one raised inside the recursive walk cannot.
+sliceListWithin : Ref Bool -> List a -> Int -> Int -> List a
+sliceListWithin refused xs lo hi
+  | lo < 0 || hi < lo =
+    refused := True
+    []
+  | otherwise = sliceListGo refused xs 0 lo hi
+
+-- Cons-chain walk: keep heads whose running index is in `[lo, hi)`, stop at
+-- `hi`.  Reaching the end of the chain while the running index is still below
+-- `hi` is the `hi > length` half of `Slice (Array a)`'s guard, decided here so
+-- the walk doubles as the length check.
+sliceListGo : Ref Bool -> List a -> Int -> Int -> Int -> List a
+sliceListGo refused [] i _ hi
   | i >= hi = []
-  | otherwise = sliceError lo (sliceLastIndex hi)
-sliceListGo (x :: xs) i lo hi
+  | otherwise =
+    refused := True
+    []
+sliceListGo refused (x :: xs) i lo hi
   | i >= hi = []
-  | i >= lo = x :: sliceListGo xs (i + 1) lo hi
-  | otherwise = sliceListGo xs (i + 1) lo hi
+  | i >= lo = x :: sliceListGo refused xs (i + 1) lo hi
+  | otherwise = sliceListGo refused xs (i + 1) lo hi
 
 listRevMap : (a -> <e> b) -> List a -> List b -> <e> List b
 listRevMap _ [] acc = acc

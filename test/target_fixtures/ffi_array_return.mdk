@@ -1,0 +1,8 @@
+-- A foreign call returns one value, so an `Array Int` result has no length and
+-- no target can receive it, whichever host the extern is bound for.
+extern firstSquares : Int -> <FFI "c", FFI "js"> Array Int
+  bind c "first_squares"
+  bind js "firstSquares"
+
+main : <Stdout, FFI "c", FFI "js"> Unit
+main = println (arrayLength (firstSquares 3))

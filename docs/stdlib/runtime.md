@@ -693,10 +693,10 @@ netTryAccept : ListenSocket a -> <Net a> Result String (Option (Socket a))
 netConnectStart : (host : String) -> Int -> <Net host> Result String (Socket host)
 ```
 
-`netTcpConnect` that returns as soon as the handshake is under way. The
-result is a non-blocking socket that is not connected yet: wait for it
-to become writable, then ask `netConnectCheck` whether it arrived. Name
-resolution still blocks.
+`netTcpConnect` that returns as soon as the dial is under way: the lookup
+of a host name, or the handshake with an address. The result is a
+non-blocking socket that is not connected yet: wait for it to become
+writable, then ask `netConnectCheck` whether it arrived.
 
 ### `netConnectCheck`
 
@@ -706,8 +706,10 @@ netConnectCheck : Socket h -> <Net h> Result String (Option Unit)
 
 Whether a socket from `netConnectStart` has finished its handshake.
 `None` means not yet, so a woken task asks again rather than trusting the
-wake. `Err` is the handshake's own failure (a refused or unreachable peer)
-and leaves the socket for the caller to close.
+wake: a dial by name is woken by the lookup, and then by the handshake with
+each address this goes on to. `Err` is the dial's own failure (a name with
+no address, or every address refused or unreachable) and leaves the socket
+for the caller to close.
 
 ### `netTryRecv`
 

@@ -1,0 +1,41 @@
+-- An asynchronous dial by name.  `localhost` may resolve to `::1` first, where
+-- nothing listens on the port, so the dial goes on to the next address.  A name
+-- with no address is the dial's error, and a dial that is given up leaves the
+-- program free to go on.
+import async.{await, run, spawnTask}
+import bytes as B
+import net as N
+import net_async as A
+import string.{startsWith}
+import time.duration.{millis, seconds}
+
+roundTrip lis port = defer
+  server <- spawnTask (defer
+    accepted <- A.accept lis
+    match accepted
+      Err e => deferPure (Err e)
+      Ok peer => A.sendAll peer (B.encodeUtf8 "hello"))
+  dialed <- A.connectWithin (seconds 20) "localhost" port
+  match dialed
+    Err e => deferPure (Err e)
+    Ok conn => defer
+      _ <- await server
+      got <- A.recv conn 5
+      _ <- A.close conn
+      deferPure got
+
+main = match N.listen "127.0.0.1" 0
+  Err e => println "listen: \{e.code}"
+  Ok lis =>
+    let port = resultOrPanic "port" (N.listenPort lis)
+    match run (roundTrip lis port)
+      Err e => println "dial: \{e.code}"
+      Ok got => println "dial: \{debug (B.decodeUtf8 got)}"
+    match run (A.connect "no-such-host.invalid" port)
+      Ok _ => println "no such name: connected"
+      Err e =>
+        println "no such name: EAI_ token \{startsWith "EAI_" e.code}"
+        println
+          "no such name subject: \{debug (map (startsWith "no-such-host.invalid:") e.subject)}"
+    let hurried = run (A.connectWithin (millis 0) "localhost" port)
+    println "no time at all: \{isErr hurried}"

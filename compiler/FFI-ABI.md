@@ -15,8 +15,10 @@ this doc specifies is still NOT done, deliberately:
 
 * **`Array Int` in RETURN position is refused.** §2.4 says "a C-side `int64_t*`
   PLUS LENGTH is copied", a C-ABI return carries ONE value, so there is no length
-  channel and no correct number of words to copy; the emitter reports a loud gap
-  naming that hole rather than guessing a length. **The out-parameter shape IS the
+  channel and no correct number of words to copy; `build` and `check --target`
+  refuse a reached declaration of one (`T-FFI-NONCROSSABLE`,
+  `compiler/tools/target_check.mdk`), and an emitter that meets one stops rather
+  than guessing a length. **The out-parameter shape IS the
   answer, and now genuinely works** — declare the array as a *parameter*, allocate
   it on the Medaka side, and let C fill it in place. ⚠️ That shape's history is
   worth knowing, because this block twice said the opposite: it was recommended

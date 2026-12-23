@@ -21,7 +21,8 @@ import tools.run_policy.{
 -- becomes one located `T-TARGET-CAPABILITY` diagnostic.  Every user extern
 -- the program reaches must be bound for the host the profile calls foreign
 -- code through, else it is a `T-TARGET-NO-BINDING` diagnostic located at the
--- declaration.  And every built-in the program reaches must be provided by the
+-- declaration, and must not return an `Array Int`, which no target can receive
+-- (`T-FFI-NONCROSSABLE`).  And every built-in the program reaches must be provided by the
 -- profile's column of the extern catalog, else it is a `T-TARGET-NOT-PROVIDED`
 -- diagnostic located at the binding that names it.
 import backend.emit_target.{Backend(..), profileColumn}
@@ -64,6 +65,9 @@ import types.effect_policy.{
   viaChain
 }
 import types.repr.{Scheme}
+import types.typecheck.{checkedFfiExternTypeNames}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
+import support.symbol_encoding.{encodePair}
 import tools.check_policy.{TargetInputs(..)}
 import types.tc_types.{DriveOutputs(..)}
 import driver.diagnostics.{
@@ -676,7 +680,15 @@ bindingRefusals profile paths analysis =
           None
           analysis.tiCore
           analysis.tiModules
-      filterMap (unboundReached profile paths chains) userExterns
+      let arrayReturns =
+        omFromNames
+          (flatMap
+            arrayReturnKeys
+            (filter
+              ((_, decls) => isNonEmptyL (externDecls decls))
+              analysis.tiModules))
+          omEmpty
+      filterMap (unboundReached profile paths arrayReturns chains) userExterns
 
 externDecls : List Decl -> List ExternDecl
 externDecls [] = []
@@ -684,22 +696,49 @@ externDecls ((DAttrib _ d) :: rest) = externDecls (d :: rest)
 externDecls ((DExtern ed) :: rest) = ed :: externDecls rest
 externDecls (_ :: rest) = externDecls rest
 
--- The refusal of a declaration of the module `mid` that is reached and not
--- bound for the profile's host, located in the module's file.
+-- The refusal of a declaration of the module `mid` that is reached and either
+-- not bound for the profile's host or declared to return an `Array Int`,
+-- located in the module's file.
 unboundReached : TargetProfile ->
   List (String, String) ->
+  OrdMap Unit ->
   List ((String, String), List String) ->
   (String, ExternDecl) ->
   Option Diag
-unboundReached profile paths chains (mid, ed) = do
+unboundReached profile paths arrayReturns chains (mid, ed) = do
   chain <- lookup (mid, ed.edName) chains
   let bound = match profileBindingHost profile
     Some h => anyList (b => b.ebHost == h) (externBindings ed)
     None => False
   if bound then
-    None
+    if omHasKey (encodePair mid ed.edName) arrayReturns then
+      Some (arrayReturnDiag profile (lookupAssoc mid paths) (ed, chain))
+    else
+      None
   else
     Some (noBindingDiag profile (lookupAssoc mid paths) (ed, chain))
+
+-- The keys of the externs of the module `mid` declared to return an
+-- `Array Int`, written out or through an alias the module declares.  A foreign
+-- call returns one value, so the array would come with no length and no host
+-- can hand one back (compiler/FFI-ABI.md section 2.4).
+arrayReturnKeys : (String, List Decl) -> List String
+arrayReturnKeys (mid, decls) =
+  filterMap
+    ((name, (_, (_, result))) =>
+      if result == "Array" then Some (encodePair mid name) else None)
+    (checkedFfiExternTypeNames decls)
+
+arrayReturnDiag : TargetProfile ->
+  Option String ->
+  (ExternDecl, List String) ->
+  Diag
+arrayReturnDiag profile path (ed, chain) =
+  mkDiag
+    SevError
+    TFfiNoncrossable
+    "the extern `\{ed.edName}` is reached\{reachRoute chain}, and returns an `Array Int`, which the target `\{profileName profile}` cannot receive: a foreign call returns one value, so the array would come with no length; take the array as a parameter and have the foreign code fill it in place, since its elements are copied back when the call returns"
+    (Some (inFile path ed.edLoc))
 
 noBindingDiag : TargetProfile ->
   Option String ->

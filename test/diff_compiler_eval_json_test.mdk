@@ -343,6 +343,37 @@ trapSiteRows = [
     "[E-SLICE-OOB]: slice [1..8] out of bounds",
   ),
   (
+    "slice_list_out_of_range",
+    "2:10",
+    "[E-SLICE-OOB]: slice [1..8] out of bounds",
+  ),
+  (
+    "slice_between_as_value",
+    "5:21",
+    "[E-PANIC]: stdlib/string.mdk sliceBetween: the cursors do not bound a slice of one string (offset out of range, reversed, or inside a character)",
+  ),
+  (
+    "lambda_overflow",
+    "3:26",
+    "[E-INT-OVERFLOW]: 3 * 4611686018427387903 overflows Int",
+  ),
+  (
+    "lambda_after_pipe_overflow",
+    "3:33",
+    "[E-INT-OVERFLOW]: 3 + 4611686018427387903 overflows Int",
+  ),
+  ("lambda_division", "1:26", "[E-DIV-ZERO]: division by zero"),
+  (
+    "section_overflow",
+    "3:21",
+    "[E-INT-OVERFLOW]: 2 * 4611686018427387903 overflows Int",
+  ),
+  (
+    "local_function_overflow",
+    "2:12",
+    "[E-INT-OVERFLOW]: 4611686018427387903 + 5 overflows Int",
+  ),
+  (
     "set_index_out_of_range",
     "3:2",
     "[E-INDEX-OOB]: index 5 out of bounds",
@@ -430,9 +461,10 @@ test "trap_site: the tree evaluator states where a refused slice was taken" =
     Ok (code, _, err) => fail "exited \{intToString code}: \{err}"
 
 -- A native read through an Index dictionary reaches the implementation
--- without a source site for the indexing expression.
+-- without a source site for the indexing expression, and so does a library
+-- function called through a parameter.
 nativeUnlocatedStems : List String
-nativeUnlocatedStems = ["index_through_dictionary"]
+nativeUnlocatedStems = ["index_through_dictionary", "slice_between_as_value"]
 
 -- `medaka build` of [entry], run once: (exit code, stdout, stderr), compared
 -- with `medaka run`'s exit code and stdout and [line] as the whole stderr.
@@ -491,7 +523,7 @@ test "trap_site: a built binary reports the trap where `medaka run` does" = inSc
 
 -- The unlocated rows print `medaka run`'s line without its location.  A
 -- change that locates one moves it out of `nativeUnlocatedStems`.
-test "trap_site: a read through a dictionary is unlocated in a built binary" =
+test "trap_site: a read through a dictionary or a function value is unlocated in a built binary" =
   let rows = filter ((n, _, _) => elem n nativeUnlocatedStems) trapSiteRows
   inScratch "unlocated" (scratch =>
     expectEach
