@@ -25,8 +25,8 @@ import frontend.resolve.{
   resolvedErrorsByModule, resolvedModules
 }
 import driver.loader.{
-  loadProgramFilesLocatedCachedSourcesNotesE, stdlibOwnership, dropPathTriple,
-  modIdToPath, canonicalPathId, readDeps, findProjectRootOrSelf
+  loadProgramFilesLocatedCachedSourcesNotesE, stdlibOwnership, fileOwnership,
+  dropPathTriple, modIdToPath, canonicalPathId, readDeps, findProjectRootOrSelf
 }
 import driver.package_graph.{entryDirOfRoots}
 import driver.interface_files.{
@@ -61,7 +61,7 @@ import driver.diagnostics.{
   frontEnd, resDiagText, FrontInput(..), FrontDriveIn, FrontPolicy(..),
   FrontProgram(..), FrontNaming(..), ChainSteps(..), siblingPairsOf, chainKeyOf,
   graphIdOf, savedTreeKeys, desugaredModPairs, diagIsError, hintResErrors,
-  stdlibExportsReader, guardedFrontWalk
+  stdlibExportsReader, guardedFrontWalk, checkDriveOf, judgedInputs
 }
 import support.util.{isNonEmptyL, reverseL}
 import support.stage_count.{failWith}
@@ -71,13 +71,16 @@ import tools.test_gate.{
   targetTrust
 }
 import tools.test_options.{TestOptions, hasInterpEngine}
+import tools.target_gate.{withTargetRefusal}
 import tools.test_selection.{nativeRawTests}
 
--- A program as written: desugared, not yet elaborated.
+-- A program as written: desugared, not yet elaborated.  [ownership] is its
+-- stdlib ownership, as `stdlibOwnership` states it.
 public export data WrittenProgram = WrittenProgram {
   runtime : List Decl,
   core : List Decl,
   modules : List (String, List Decl),
+  ownership : (Bool, List String),
 }
 
 -- A program as written beside its elaboration: the constructor-mangled trees
@@ -127,12 +130,25 @@ reportTestLine : Option String -> <IO> Unit
 reportTestLine = reportStaleLine failWith None
 
 -- A drive's inputs: keyed for the shipped trees when [coreDecls] are core's.
+-- The first argument is the program's stdlib ownership.
 export
-testDriveInputs : List SiblingPair -> List Decl -> DriveInputs
-testDriveInputs sibling coreDecls =
+testDriveInputs : (Bool, List String) ->
+  List SiblingPair ->
+  List Decl ->
+  DriveInputs
+testDriveInputs (flat, owned) sibling coreDecls =
   let held =
-    withHeldPrelude coreDecls (driveInputsFor !selectedProfile False [])
+    withHeldPrelude coreDecls (driveInputsFor !selectedProfile flat owned)
   { held | diSibling = sibling }
+
+-- The stdlib ownership of [target] elaborated alone, under `singleRootId`.
+export
+singleOwnership : TestPrelude -> TestTarget -> <IO> (Bool, List String)
+singleOwnership prelude target =
+  fileOwnership
+    prelude.inputs.pnStdlibDir
+    target.path
+    (singleRootId target.roots target.path)
 
 -- The prelude a single-file elaboration runs against: none when the file under
 -- test is the prelude.
@@ -214,12 +230,15 @@ singleFileGate prelude target =
     frontEnd
       (stdlibExportsReader stdlibDir)
       (d =>
-        singlePairDrive
-          prelude
-          { target | decls = frontUserDecls d target.decls }
-          d.fdResolved)
+        let (trees, report, outputs) =
+          singlePairDrive
+            prelude
+            { target | decls = frontUserDecls d target.decls }
+            d.fdResolved
+        ((trees, checkDriveOf [] d.fdResolved report outputs), report, outputs))
       FrontInput {
-        fiInputs = testDriveInputs [] prelude.coreDecls,
+        fiInputs =
+          testDriveInputs (singleOwnership prelude target) [] prelude.coreDecls,
         fiAllowInternal = trust.etTrusted,
         fiTrusted = [],
         fiClasses = ownClasses trust.etClass,
@@ -231,16 +250,22 @@ singleFileGate prelude target =
             FrontNaming { fnDriveName = rootId, fnStampedUnder = "" }
             ("", "", targetRaw target.source),
       })
-  let diags = flatMap snd front.foDiags
+  let judged =
+    withTargetRefusal
+      prelude.inputs.pnRuntimeSrc
+      prelude.inputs.pnCoreSrc
+      target.path
+      (map snd front.foDriven)
+      front.foDiags
+  let diags = flatMap snd judged
   if isNonEmptyL (filter diagIsError diags) then
     Err (TestDiagnosticError [(target.path, target.source, diags)])
   else
-    Ok front.foDriven
+    Ok (map fst front.foDriven)
 
 -- `prepareSingle`'s elaboration as the gate's one drive: it poses the
--- value-main obligation the check drive poses, and keeps the pair the phases
--- go on to read.  It does not apply the target profile's capability check, so a
--- profile-gated `main` that `check` refuses can still pass this gate.
+-- value-main obligation the check drive poses, asks for what the target verdict
+-- reads, and keeps the pair the phases go on to read.
 singlePairDrive : TestPrelude ->
   TestTarget ->
   ResolvedProgram ->
@@ -255,14 +280,17 @@ singlePairDrive prelude target resolved =
       resolveSingle prelude.runtimeDecls livePrelude rootId target.decls
     else
       resolved
+  let ownership = singleOwnership prelude target
   let ((core, modules), facts, _, report, outputs) =
     elaborateModulesMangledReport
+      ownership
       (valueMainCandidate prelude.coreDecls rawM)
       driven
   let written = WrittenProgram {
     runtime = prelude.runtimeDecls,
     core = livePrelude,
     modules = rawM,
+    ownership = ownership,
   }
   (ProgramTrees { written, core, modules, facts }, report, outputs)
 
@@ -417,7 +445,15 @@ prepareMulti request =
             (_ =>
               elaborateFor
                 request
-                walk
+                GraphScope {
+                  walk = walk,
+                  ownership =
+                    stdlibOwnership
+                      path
+                      roots
+                      stdlibDir
+                      (map dropPathTriple mods),
+                }
                 sources
                 mods
                 written
@@ -437,27 +473,29 @@ unlessRefused value None = Ok value
 -- (`DriveUnblocked`).  [drive] never sees such a graph, because its resolve
 -- errors already are the verdict and a drive would add nothing to them.  An
 -- admitted graph is driven by [drive], and its per-module diagnostics are
--- bucketed by the fold `check` uses.  The elaboration is `None` exactly when
+-- bucketed by the fold `check` uses, and the selected profile judges a graph
+-- they accept.  The elaboration is `None` exactly when
 -- resolve rejected the graph, and the gate is then an error.  An unbound name
 -- a module under [stdlibDir] exports carries `check`'s import remedy.  The verdict is
 -- read off [written], the graph as `prepareMulti` resolved it once, with
 -- the internal-extern guard lifted for the modules [trusted] names.
 gatedDrive : MultiRequest ->
-  ResolveWalk ->
+  GraphScope ->
   OrdMap String ->
   List (String, String, List Decl) ->
   ResolvedProgram ->
   (ResolvedProgram -> <IO> (ElabResult, TcReport, DriveOutputs)) ->
   <IO> Result TestReportError (Option ElabResult)
-gatedDrive request walk sources mods written drive =
+gatedDrive request scope sources mods written drive =
   let TestTarget { path, roots, ... } = request.target
   let inputs = request.prelude.inputs
+  let GraphScope { walk, ownership = (flat, owned) } = scope
   let front =
     frontEnd
       (stdlibExportsReader inputs.pnStdlibDir)
       (d => drive d.fdResolved)
       FrontInput {
-        fiInputs = { driveInputsFor !selectedProfile False [] |
+        fiInputs = { driveInputsFor !selectedProfile flat owned |
           diSibling = walk.rwSibling,
         },
         fiAllowInternal = False,
@@ -468,7 +506,16 @@ gatedDrive request walk sources mods written drive =
         fiPolicy = DriveUnblockedOf (chainKeyOf path roots) NoSteps written,
         fiProgram = FrontGraph mods (desugaredModPairs mods),
       }
-  unlessRefused front.foDriven (diagnosticGate sources front.foDiags)
+  let judged =
+    withTargetRefusal
+      inputs.pnRuntimeSrc
+      inputs.pnCoreSrc
+      path
+      (map
+        (_ => checkDriveOf mods written front.foReport front.foOutputs)
+        front.foDriven)
+      front.foDiags
+  unlessRefused front.foDriven (diagnosticGate sources judged)
 
 -- The doctest examples of a loaded graph, each resolved in its module's own
 -- scope: the synth bindings, under names no module can declare
@@ -579,83 +626,94 @@ resErrorLines examples errs =
 resErrorText : ResError -> String
 resErrorText e = "name error: \{resDiagText e}"
 
+-- What every drive of one loaded graph is made under: the walk it is resolved
+-- by and its stdlib ownership.
+data GraphScope = GraphScope {
+  walk : ResolveWalk,
+  ownership : (Bool, List String),
+}
+
 elaborateFor : MultiRequest ->
-  ResolveWalk ->
+  GraphScope ->
   OrdMap String ->
   List (String, String, List Decl) ->
   ResolvedProgram ->
   List Decl ->
   Option ResolvedProgram ->
   <IO> Result TestReportError Prepared
-elaborateFor request walk sources mods written synthDecls injectedProgram =
+elaborateFor request scope sources mods written synthDecls injectedProgram =
   let prelude = request.prelude
   let rawModules = desugaredModPairs mods
   if request.treeUse == TreesWithExamples then
-    let drive = recordingTestDrive request walk mods
+    let drive = recordingTestDrive request scope mods
     let verbatim = drive (valueMainCandidate prelude.coreDecls rawModules)
     let injected =
       _ => perfRow "test-elab" "injected" (_ =>
         forceInjected
           prelude
-          walk
+          scope
           drive
           mods
           synthDecls
           written
           injectedProgram)
-    map (_ => injected) (gatedDrive request walk sources mods written verbatim)
+    map (_ => injected) (gatedDrive request scope sources mods written verbatim)
   else
-    let drive = oneShotElab request walk mods
-    let trees = treesOfElab prelude walk rawModules
+    let drive = oneShotElab request scope mods
+    let trees = treesOfElab prelude scope rawModules
     map
       (elaborated =>
         preparedPair (option unelaboratedTrees (e => Ok (trees e)) elaborated))
-      (gatedDrive request walk sources mods written drive)
+      (gatedDrive request scope sources mods written drive)
 
 -- The graph as written supplies both the gate and the test phases. Its subject
 -- remains a fresh check so a test sibling sees the subject's private bindings.
 oneShotElab : MultiRequest ->
-  ResolveWalk ->
+  GraphScope ->
   List (String, String, List Decl) ->
   ResolvedProgram ->
   <IO> (ElabResult, TcReport, DriveOutputs)
-oneShotElab request walk mods resolved =
+oneShotElab request scope mods resolved =
   let coreDecls = resolvedCore resolved
   let decls = resolvedModules resolved
   let valueMain = valueMainCandidate coreDecls decls
-  let inputs = testDriveInputs walk.rwSibling coreDecls
-  let seeded = seedTestTrees request mods resolved
+  let inputs =
+    judgedInputs
+      (testDriveInputs scope.ownership scope.walk.rwSibling coreDecls)
+      decls
+  let seeded = seedTestTrees request scope mods resolved
   match savedTreeKeys (omKeys seeded) mods resolved
     None => elaborateModulesWithReport inputs valueMain None resolved
     Some keys => elaborateModulesChainReport inputs valueMain "" keys resolved
 
 seedTestTrees : MultiRequest ->
+  GraphScope ->
   List (String, String, List Decl) ->
   ResolvedProgram ->
   <IO> OrdMap String
-seedTestTrees request mods resolved = match shippedTrees request
+seedTestTrees request scope mods resolved = match shippedTrees request
   None => omEmpty
   Some inputs =>
-    let (_, owned) =
-      stdlibOwnership
-        request.target.path
-        request.target.roots
-        inputs.pnStdlibDir
-        (map dropPathTriple mods)
-    seedStdlibTreeFiles failWith inputs owned mods (resolvedModules resolved)
+    seedStdlibTreeFiles
+      failWith
+      inputs
+      (snd scope.ownership)
+      mods
+      (resolvedModules resolved)
 
 -- The phases' trees: [modules] beside their elaboration.
 treesOfElab : TestPrelude ->
-  ResolveWalk ->
+  GraphScope ->
   List (String, List Decl) ->
   ElabResult ->
   ProgramTrees
-treesOfElab prelude walk rawModules elaborated =
-  let sibling = walk.rwSibling
+treesOfElab prelude scope rawModules elaborated =
+  let sibling = scope.walk.rwSibling
   let written = WrittenProgram {
     runtime = prelude.runtimeDecls,
     core = prelude.coreDecls,
     modules = rawModules,
+    ownership = scope.ownership,
   }
   let (core, modules) =
     mangleCtorCollisionsPair sibling (elaborated.erCore, elaborated.erModules)
@@ -674,10 +732,10 @@ type TestTreeDrive = Bool -> ResolvedProgram -> <IO> (ElabResult, TcReport, Driv
 -- The verbatim and injected drives share the same imports and their binders.
 -- Relocate their files once so an in-process recording keeps its imports' identities.
 recordingTestDrive : MultiRequest ->
-  ResolveWalk ->
+  GraphScope ->
   List (String, String, List Decl) ->
   TestTreeDrive
-recordingTestDrive request walk mods =
+recordingTestDrive request scope mods =
   let chainKey = chainKeyOf request.target.path request.target.roots
   let held = Ref None
   valueMain resolved =>
@@ -685,12 +743,17 @@ recordingTestDrive request walk mods =
       Some before => before
       None =>
         retainModuleInterfaces (map ((mid, _, _) => mid) mods)
-        let seeded = seedTestTrees request mods resolved
+        let seeded = seedTestTrees request scope mods resolved
         let first = RecordingWithTrees (graphIdOf mods).giSteps seeded
         held := Some first
         first
     elaborateModulesChainReport
-      (testDriveInputs walk.rwSibling (resolvedCore resolved))
+      (judgedInputs
+        (testDriveInputs
+          scope.ownership
+          scope.walk.rwSibling
+          (resolvedCore resolved))
+        (resolvedModules resolved))
       valueMain
       chainKey
       keys
@@ -744,21 +807,21 @@ firstMessagePerLine lineMsgs =
 -- this same tree, when `examplesResolved` handed it on; otherwise it derives
 -- the tree from [written] by resolving the entry alone again under [walk].
 forceInjected : TestPrelude ->
-  ResolveWalk ->
+  GraphScope ->
   TestTreeDrive ->
   List (String, String, List Decl) ->
   List Decl ->
   ResolvedProgram ->
   Option ResolvedProgram ->
   <IO> Result String ProgramTrees
-forceInjected prelude walk drive mods synthDecls written injectedProgram =
+forceInjected prelude scope drive mods synthDecls written injectedProgram =
   let injected = injectIntoLast synthDecls (desugaredModPairs mods)
   let resolved = match injectedProgram
     Some program => program
-    None => injectedResolved walk written synthDecls
+    None => injectedResolved scope.walk written synthDecls
   let (elab, _, _) = drive False resolved
   injectedExampleDiags := exampleDiagLines elab.erPerModule
-  Ok (treesOfElab prelude walk injected elab)
+  Ok (treesOfElab prelude scope injected elab)
 
 -- The phases' trees, or `unreadTrees` when no phase under `engines` reads
 -- them.  The gate is decided before this and does not depend on it.
@@ -799,6 +862,7 @@ prepareSingle prelude target =
     runtime = prelude.runtimeDecls,
     core = livePrelude,
     modules = [(rootId, target.decls)],
+    ownership = singleOwnership prelude target,
   }
   perfRow "test-elab" "single" (_ => helperElaboration written [])
 
@@ -829,21 +893,26 @@ singlePhaseTrees engines prelude target held =
 -- cell the rename has moved.  Applying it here renames env and bodies together;
 -- the driver's own call is then an idempotent no-op.  The elaboration's facts and
 -- its error diagnostics, each keyed by its module, come back beside the trees.
-elaborateModulesMangled : ResolvedProgram ->
+elaborateModulesMangled : (Bool, List String) ->
+  ResolvedProgram ->
   ((List Decl, List (String, List Decl)), ProgramFacts, List (String, TcDiag))
-elaborateModulesMangled resolved =
-  let (trees, facts, diags, _, _) = elaborateModulesMangledReport False resolved
+elaborateModulesMangled ownership resolved =
+  let (trees, facts, diags, _, _) =
+    elaborateModulesMangledReport ownership False resolved
   (trees, facts, diags)
 
 -- `elaborateModulesMangled` beside its drive's report and outputs, with the
 -- value-main obligation [valueMain] posed.
-elaborateModulesMangledReport : Bool ->
+elaborateModulesMangledReport : (Bool, List String) ->
+  Bool ->
   ResolvedProgram ->
   ((List Decl, List (String, List Decl)), ProgramFacts, List (String, TcDiag), TcReport, DriveOutputs)
-elaborateModulesMangledReport valueMain resolved =
+elaborateModulesMangledReport ownership valueMain resolved =
   let (elab, report, outputs) =
     elaborateModulesWithReport
-      (testDriveInputs [] (resolvedCore resolved))
+      (judgedInputs
+        (testDriveInputs ownership [] (resolvedCore resolved))
+        (resolvedModules resolved))
       valueMain
       None
       resolved
@@ -880,6 +949,7 @@ helperElaboration program decls =
   let written = { program | modules = injectIntoLast decls program.modules }
   let ((core, modules), facts, diags) =
     elaborateModulesMangled
+      written.ownership
       (resolveGraph (openWalk written.runtime written.core) written.modules)
   (ProgramTrees { written, core, modules, facts }, diags)
 
@@ -891,7 +961,7 @@ helperElabDiags : WrittenProgram -> List (String, TcDiag)
 helperElabDiags program =
   let elab =
     elaborateModules
-      (testDriveInputs [] program.core)
+      (testDriveInputs program.ownership [] program.core)
       (resolveGraph (openWalk program.runtime program.core) program.modules)
   elab.erResidual ++ perModuleErrors elab.erPerModule []
 

@@ -72,6 +72,7 @@ import tools.doctest.{
 import tools.native_doctest.{
   doctestProbePrefixes,
   doctestRendered,
+  doctestRegions,
   doctestSection,
   runNativeDoctests,
 }
@@ -324,7 +325,7 @@ sectionImports section = section.secImports
 sectionDecls : Section -> List String
 sectionDecls section = section.secDecls ++ [""]
 
--- The regions of the merged probe that reprint a test's or a property's body,
+-- The regions of the merged probe that reprint a test, a property or an example,
 -- the sections' declarations starting on probe line [start] in the order
 -- `mergedSource` writes them, [tsrc] the target's source.
 armRegions : String -> String -> Int -> List (Arm, Section) -> List Region
@@ -336,7 +337,7 @@ armRegions nonce tsrc = go
         TestArm first tests => testRegions nonce first tests start
         PropArm plan _ =>
           propRegions nonce tsrc plan (sectionDecls section) start
-        DocArm _ => []
+        DocArm batch => doctestRegions nonce batch.examples batch.bindings start
       here ++ go (start + linesIn (sectionDecls section)) rest
 
 distinctLines : List String -> OrdMap Unit -> List String

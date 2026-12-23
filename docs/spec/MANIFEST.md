@@ -1951,9 +1951,11 @@ The libraries of a native `medaka test` of a target are those of `medaka build` 
 target: the packages of the target's graph, the root's directories (PK69). A test, doctest or
 property is built as a probe, and a build failure of a probe names the target the user gave,
 not the scratch project the probe was built in (PK71). The probe holds the target's source
-line for line, so a position in it is the target's, `t_test.mdk:3:7`; a position in the code
-the probe generates around it is printed as the probe's, `t_test.mdk (in the generated probe,
-12:18)` (see "Order, and one limit").
+line for line, so a position in it is the target's, `t_test.mdk:3:7`. A position in the
+probe's own copy of a test, a property or a doctest example names the target's line of it,
+`t_test.mdk:6 (in the doctest there, reprinted at 21:17 of the generated probe)`; one in the
+rest of the code the probe generates is printed as the probe's, `t_test.mdk (in the generated
+probe, 12:18)` (see "Order, and one limit").
 
 A search directory is the root manifest's alone. A dependency contributes the names it
 declares and no directory: the value of its line is not searched, because it would name

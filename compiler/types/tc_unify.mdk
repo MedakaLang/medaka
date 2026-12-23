@@ -96,13 +96,15 @@ import types.tc_diag.{
   pushTypeErrorHelpFixAt, recordTypeError
 }
 import types.tc_diag_text.{
-  authorityCoverMsg, authorityIndexMsg, authorityTermTextIn,
-  closedRowMismatchMsg, constrainedApplicationText, contraRowMsg,
-  deferRequiresMonadMsg, doRequiresMonadMsg, elselessIfHelp,
+  authorityCoverMsg, authorityIndexMsg, authorityPathRefusal,
+  authorityTermTextIn, closedRowMismatchMsg, constrainedApplicationText,
+  contraRowMsg, deferRequiresMonadMsg, doRequiresMonadMsg, elselessIfHelp,
   indexRowMismatchMsg, joinMismatchMsg, paramVarianceMismatchMsg,
-  patternIndexMsg, renderFlatRow, residualFailureMsg, sameSpellingHint,
-  sharedLabelClause, shapeMismatchHint, starSpelling
+  pathRefusalClause, pathRefusalText, patternIndexMsg, renderFlatRow,
+  residualFailureMsg, sameSpellingHint, sharedLabelClause, shapeMismatchHint,
+  starSpelling
 }
+import types.effect_domain.{PathRefusal(..)}
 import types.effect_authority.{
   Authority(..),
   Authvar(..),
@@ -825,7 +827,7 @@ export
 effectLeakMsg : GraphCtx -> List Atom -> List Atom -> String
 effectLeakMsg gctx bound extras =
   let render = if ioJoinIsNarrowed gctx then renderAtomsListed else renderAtoms
-  "performs <\{render extras}> where only <\{render bound}> is allowed\{ioJoinClause gctx bound extras}\{sharedLabelClause "performed one" extras "allowed one" bound}"
+  "performs <\{render extras}> where only <\{render bound}> is allowed\{ioJoinClause gctx bound extras}\{sharedLabelClause "performed one" extras "allowed one" bound}\{pathRefusalClause extras bound}"
 
 -- What `IO` means on the selected profile, for a message whose rows hold all of
 -- it: a reader who wrote `IO` cannot otherwise tell why a host label is missing.
@@ -1361,10 +1363,19 @@ boundFailureMsg mctx name label lower lo hi upper written =
     "`\{name}` reaches \{lo} where only \{hi} is admitted, a pattern-ranging authority the caller chooses; build the value by appending to the named argument, `root ++ suffix`, or widen the declared row to the label bare"
   else if authHasVars upper then
     ordinaryBoundFailureMsg mctx name label lower lo hi upper
-  else if solvedUpper mctx written then
-    "`\{name}` reaches \{lo} where only \{hi} is admitted, the bound this binding's other uses of the same authority determined; make every use lie within one bound, or write the bound"
+  else if solvedUpper mctx written then match authorityPathRefusal lower upper
+    Some why =>
+      let remedy = match why
+        ClimbsOut => "write the path without the `..`"
+        FinalDots _ => "end the path with a `/`"
+      "`\{name}` reaches \{lo} where only \{hi} is admitted; \{pathRefusalText why}, so \{remedy}"
+    None =>
+      "`\{name}` reaches \{lo} where only \{hi} is admitted, the bound this binding's other uses of the same authority determined; make every use lie within one bound, or write the bound"
   else
-    "`\{name}` reaches \{lo} where its declared bound admits only \{hi}; stay within the bound, or widen it"
+    let why = match authorityPathRefusal lower upper
+      Some refusal => "; \{pathRefusalText refusal}"
+      None => ""
+    "`\{name}` reaches \{lo} where its declared bound admits only \{hi}; stay within the bound, or widen it\{why}"
 
 -- An ordinary binder: an extension of it is the whole domain.  The `*` is
 -- offered, spelled with the program's own label, only when the body
@@ -1524,6 +1535,7 @@ bindVar dyn cell t =
     ()
   else
     propagatePoison dyn.dcModule cell t
+    notePin dyn cell t
     let shaped = takeJoinsShapedBy dyn.dcModule cell t
     cell := Link t
     settleShapedJoins dyn shaped
@@ -1582,6 +1594,31 @@ propagatePoison mctx cell t = match mctx.mcCells.poisonedVars.value
     if containsI (tyvarId cell) poisoned then
       mctx.mcCells.poisonedVars := monoUnboundIds t ++ poisoned
 
+-- Follows a binding of a variable the enclosing method body must leave free
+-- (`dcPins`).
+notePin : DynCtx -> Ref Tyvar -> Mono -> Unit
+notePin dyn cell t = match dyn.dcPins
+  None => ()
+  Some watch =>
+    let namesAt id = map snd (filterList (v => fst v == id) watch.pwVars.value)
+    match namesAt (tyvarId cell)
+      [] => ()
+      names =>
+        let fixes =
+          map
+            (n => (n, dyn.dcModule.mcLoc))
+            (match normalize t
+              TVar other =>
+                watch.pwVars :=
+                  map (n => (tyvarId other, n)) names ++ watch.pwVars.value
+                match (filterList
+                  (n => not (elem n names))
+                  (namesAt (tyvarId other)))
+                  [] => []
+                  met => names ++ met
+              _ => names)
+        watch.pwPins := watch.pwPins.value ++ fixes
+
 -- Chunk A: record the union-find roots of every free var on either side of a
 -- unification failure so a later obligation check can suppress a secondary
 -- `ambiguous instance` cascade on the same (already-errored) var.
@@ -1610,7 +1647,16 @@ typeMismatchReport dyn a b = match dyn.dcMethodMismatch
       dyn.dcModule
       TMethodMismatch
       "method `\{mname}` has type \{ppMono b} but its interface declares \{ppMono a}"
-  None => typeMismatchReportJoin dyn a b
+  None => match dyn.dcTupleCall
+    Some (help, fix) =>
+      pushTypeErrorHelpFixAt
+        dyn.dcModule
+        TTypeMismatch
+        dyn.dcModule.mcLoc
+        "type mismatch: \{ppMono a} vs \{ppMono b}"
+        help
+        fix
+    None => typeMismatchReportJoin dyn a b
 
 -- A mismatch inside the join of an `if` with no `else` branch is that `if`'s
 -- missing branch: the branch is `()`, so the `then` branch must be Unit too.

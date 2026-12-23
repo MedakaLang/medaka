@@ -19,6 +19,7 @@ import tools.repl.{
   replResultScheme,
   initFailure,
   probeSession,
+  nothingImported,
   sessionWalk,
 }
 
@@ -316,6 +317,38 @@ test "the tree evaluator's prompt is selected by name" =
     (Ok (0, "\{banner}> 3 : Int\n> abc : String\n> ", ""))
     (promptOnTreeEvaluator "1 + 2\n\"abc\"\n")
 
+test "the tree evaluator's prompt runs what a session imports, and refuses a module that is not there" =
+  let source =
+    """
+import list.{sort}
+import map as M
+sort [3, 1, 2]
+three = M.size (M.fromList [(1, "a"), (2, "b"), (3, "c")])
+three + 1
+import nosuchmodule.{x}
+three
+"""
+  match promptOnTreeEvaluator source
+    Ok (code, out, err) => expectAll [
+      expectEqual
+        (
+          0,
+          "\{banner}> > > [1, 2, 3] : List Int\n> val three : Int\n> 4 : Int\n> > 3 : Int\n> ",
+        )
+        (code, out),
+      expectTextContainsAll ["<repl>: ", "nosuchmodule"] err,
+      expectFalse (contains "left unresolved" err),
+    ]
+    Err e => fail e
+
+test "the tree evaluator's prompt judges an impl of two library declarations as `check` does" =
+  match promptOnTreeEvaluator "impl Semigroup U8 where\n  append a _ = a\n\n1\n"
+    Ok (code, out, err) => expectAll [
+      expectEqual (0, "\{banner}>     > 1 : Int\n> ") (code, out),
+      expectTextContainsAll ["Semigroup", "U8"] err,
+    ]
+    Err e => fail e
+
 -- The resolve errors the session module gets for one internal-extern line,
 -- under the walk a session of trust [trust] resolves with.
 internalLineErrors : EntryTrust -> List Decl -> List Decl -> List String
@@ -324,7 +357,11 @@ internalLineErrors trust rd cd =
     desugar (parse "__repl__ () = arrayGetUnsafe 0 (arrayFromList [1])\n")
   map
     ppResError
-    (resolvedErrors (resolveFile (sessionWalk trust rd cd) "__repl__" user))
+    (resolvedErrors
+      (resolveFile
+        (sessionWalk trust (nothingImported trust) rd cd)
+        "__repl__"
+        user))
 
 trustedSession : EntryTrust
 trustedSession = EntryTrust { etTrusted = True, etClass = TrustNoProject }

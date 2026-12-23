@@ -284,7 +284,7 @@ test "a value main that cannot be printed is one error, at its body" =
     (
       "a phantom parameter",
       checks (program "a b") [
-        "error: main.mdk:3:7: no impl of Display for Foo a Unit",
+        "error: main.mdk:3:7: no impl of Display for Foo _ Unit",
       ],
     ),
     (
@@ -620,3 +620,420 @@ main = println "x"
             (split
               "\"range\":{\"end\":{\"character\":11,\"line\":6},\"start\":{\"character\":8,\"line\":3}}"
               out)))
+
+-- ── advice that works ─────────────────────────────────────────────────────
+
+-- Whether `check` refuses [files] with exactly the diagnostics [expected], prints
+-- exactly the help lines [helps], and accepts [followed], the program after the advice.
+advises : Files ->
+  List String ->
+  List String ->
+  Files ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+advises files expected helps followed = withScratchDir (dir =>
+  let ran = do
+    _ <- writeFiles dir files
+    boundedVerb (medakaBin ()) ["check", "\{dir}/main.mdk"]
+  match ran
+    Err e => fail e
+    Ok (_, _, err) =>
+      let isHelp = startsWith "  help: "
+      let shown = (located dir err, filter isHelp (split "\n" err))
+      if shown == (expected, map ("  help: " ++ _) helps) then
+        checks followed []
+      else
+        fail "printed \{debug shown}")
+
+sizedModule : String -> String -> (String, String)
+sizedModule name size = (
+  "\{name}.mdk",
+  """
+export interface Sized x where
+  size : x -> Int
+
+export impl Sized Int where
+  size _ = \{size}
+""",
+)
+
+twoSized : String -> Files
+twoSized main = [
+  sizedModule "a" "1",
+  sizedModule "b" "100",
+  (
+    "c.mdk",
+    "import b.{size}\n\nexport\nuseIt : Sized x => x -> Int\nuseIt x = size x\n",
+  ),
+  ("main.mdk", main),
+]
+
+test "a missing impl names the interface as the module writes it, and the impl the type has" =
+  let program =
+    imports extra use =>
+      twoSized
+        """
+\{imports}
+data W = W
+
+impl Sized W where
+  size _ = 40
+\{extra}
+main = println (intToString (\{use} W))
+"""
+  let implOf = name => "\nimpl \{name} W where\n  size _ = 7\n"
+  let has =
+    "`W` implements `a.Sized`, a different interface that also declares `size`"
+  let missing = "no impl of b.Sized for W"
+  expectEach [
+    (
+      "a wildcard import's",
+      advises
+        (program "import a.{Sized}\nimport b.*" "" "size")
+        ["error: main.mdk:8:29: \{missing}"]
+        ["write `impl B.Sized W`; \{has}"]
+        (program "import a.{Sized}\nimport b.*" (implOf "B.Sized") "size"),
+    ),
+    (
+      "an alias's",
+      advises
+        (program "import a.{Sized}\nimport b as Q" "" "Q.size")
+        ["error: main.mdk:8:29: \{missing}"]
+        ["write `impl Q.Sized W`; \{has}"]
+        (program "import a.{Sized}\nimport b as Q" (implOf "Q.Sized") "Q.size"),
+    ),
+  ]
+
+test "a remedy that writes an interface out of scope says what to import" =
+  let program =
+    imports extra => [
+      sizedModule "b" "100",
+      (
+        "c.mdk",
+        "import b.{Sized, size}\n\nexport\nuseIt : Sized x => x -> Int\nuseIt x = size x\n",
+      ),
+      (
+        "main.mdk",
+        "\{imports}import c.{useIt}\n\ndata W = W\n\{extra}\nmain = println (intToString (useIt W))\n",
+      ),
+    ]
+  advises
+    (program "" "")
+    ["error: main.mdk:5:29: no impl of Sized for W"]
+    ["add `import b.{Sized}` and write `impl Sized W`"]
+    (program "import b.{Sized}\n" "\nimpl Sized W where\n  size _ = 7\n")
+
+test "a missing requires or context names the interface as the module writes it" =
+  let shows = (
+    "l.mdk",
+    "export interface Show2 a where\n  show2 : a -> String\n",
+  )
+  let main =
+    body => [
+      shows,
+      (
+        "main.mdk",
+        """
+import l as L
+
+data Box a = Box a
+
+interface Show2 a where
+  sh : a -> String
+
+\{body}
+main = println "x"
+""",
+      ),
+    ]
+  let boxed =
+    iface =>
+      main
+        "impl L.Show2 (Box a) requires \{iface} a where\n  show2 (Box x) = L.show2 x\n"
+  let signed = context => main "f : \{context}a -> String\nf x = L.show2 x\n"
+  expectEach [
+    (
+      "requires",
+      advises
+        (boxed "Show2")
+        [
+          "error: main.mdk:9:18: impl of `show2` for `Show2` requires `L.Show2` on the instance-head type variable `a`, which the impl does not declare; add `requires L.Show2 a` to the impl",
+        ]
+        []
+        (boxed "L.Show2"),
+    ),
+    (
+      "a signature's context",
+      advises
+        (signed "")
+        [
+          "error: main.mdk:9:6: the body of `f` requires `L.Show2 a`, which its signature does not declare; add `L.Show2 a =>`",
+        ]
+        []
+        (signed "L.Show2 a => "),
+    ),
+  ]
+
+test "a goal of a method two interfaces declare names the impl the type has" =
+  let program =
+    deriv => [
+      ("d.mdk", "export interface Disp a where\n  display : a -> String\n"),
+      (
+        "main.mdk",
+        "import d.{Disp}\n\ndata T = T\{deriv}\n\nimpl Disp T where\n  display _ = \"t\"\n\nmain = println (display T)\n",
+      ),
+    ]
+  advises
+    (program "")
+    ["error: main.mdk:8:16: no impl of Display for T"]
+    [
+      "add `deriving (Display)` to `T` or write `impl Display T`; `T` implements `Disp`, a different interface that also declares `display`",
+    ]
+    (program " deriving (Display)")
+
+test "an interface with no impls has none for any type, and an open type prints as a hole" =
+  let main =
+    line => [
+      (
+        "main.mdk",
+        "interface Sz a where\n  sz : a -> Int\n\n\{line}\nmain = println \"x\"\n",
+      ),
+    ]
+  expectEach [
+    (
+      "a variable",
+      checks (main "f : a -> Int\nf _ = sz (panic \"x\")\n") [
+        "error: main.mdk:5:6: no impl of Sz for any type",
+      ],
+    ),
+    (
+      "a type that holds one",
+      checks (main "f n = sz []\n") [
+        "error: main.mdk:4:6: no impl of Sz for List _",
+      ],
+    ),
+  ]
+
+test "a context for an arrow or a mixed goal is the whole goal" =
+  let program =
+    context req => [
+      (
+        "main.mdk",
+        """
+data Box a = Box a
+
+interface C a b where
+  c : a -> b -> String
+
+interface Q a where
+  q : a -> String
+
+isPos : Int -> Bool
+isPos n = n > 0
+
+f : \{context}a -> String
+f x = c isPos x
+
+impl Q (Box a)\{req} where
+  q (Box x) = c isPos x
+
+main = println "x"
+""",
+      ),
+    ]
+  advises
+    (program "" "")
+    [
+      "error: main.mdk:13:6: the body of `f` requires `C (Int -> Bool) a`, which its signature does not declare; add `C (Int -> Bool) a =>`",
+      "error: main.mdk:16:14: impl of `q` for `Q` requires `C (Int -> Bool) a` on the instance head's type variables, which the impl does not declare; add `requires C (Int -> Bool) a` to the impl",
+    ]
+    []
+    (program "C (Int -> Bool) a => " " requires C (Int -> Bool) a")
+
+test "a goal no context can state asks for the type alone" =
+  let program =
+    head ty => [
+      (
+        "main.mdk",
+        """
+data Box a = Box a
+
+interface Get c e where
+  get : c -> e
+
+impl Get \{head} where
+  get _ = panic "x"
+
+weird : \{ty} -> \{ty}
+weird _ = get (Box [])
+
+main = println "x"
+""",
+      ),
+    ]
+  let fault =
+    "error: main.mdk:10:10: the body of `weird` requires `Get (Box (List _)) b`, which its signature does not declare and which only a specific `b` satisfies; write that type in the signature"
+  expectEach [
+    (
+      "an instance that leaves the element open",
+      advises
+        (program "(Box a) a" "b")
+        [fault]
+        []
+        (program "(Box a) a" "List Int"),
+    ),
+    (
+      "an instance that fixes the element too",
+      advises
+        (program "(Box (List Int)) Int" "b")
+        [fault]
+        []
+        (program "(Box (List Int)) Int" "Int"),
+    ),
+  ]
+
+test "a body that fixes an impl head's variable is refused where it does" =
+  let sized =
+    head => [
+      (
+        "main.mdk",
+        """
+data P a = P a Int
+
+interface Size2 a where
+  size2 : a -> Int
+
+helper : Int -> Int
+helper n = n
+
+impl Size2 (P \{head}) where
+  size2 (P tag n) = helper n + (if (tag : String) == "z" then 0 else 5)
+
+main = println "x"
+""",
+      ),
+    ]
+  let boxed = [
+    (
+      "main.mdk",
+      "data Box (e : Effect) a = Box a\n\nmk : a -> Box <Stdout> a\nmk a = Box a\n\nimpl Mappable (Box e) where\n  map f (Box a) = mk (f a)\n\nmain = println \"x\"\n",
+    ),
+  ]
+  expectEach [
+    (
+      "a type",
+      advises
+        (sized "a")
+        [
+          "error: main.mdk:10:35: impl of `size2` for `Size2` fixes the instance-head type variable `a`, but the impl is declared for every type in their place; narrow the head to `impl Size2 (P String)`, or make the body parametric in `a`",
+        ]
+        []
+        (sized "String"),
+    ),
+    (
+      "a row of a type applied in part, which no head can write",
+      checks boxed [
+        "error: main.mdk:7:18: impl of `map` for `Mappable` fixes the instance-head type variable `e`, but the impl is declared for every type in their place, and `impl Mappable (Box <Stdout>)` is not a head an impl can write; make the body parametric in `e`",
+      ],
+    ),
+  ]
+
+test "a call written f(a, b) is one error with the call to write" =
+  let signed =
+    call => [
+      (
+        "main.mdk",
+        "add : Int -> Int -> Int\nadd x y = x + y\n\nz : Int\nz = \{call}\n\nmain = println (intToString z)\n",
+      ),
+    ]
+  let local =
+    call => [
+      (
+        "main.mdk",
+        "main =\n  let same x = y => x == 'a' && y == 'b'\n  println (debug (\{call}))\n",
+      ),
+    ]
+  let help =
+    f a b =>
+      "Medaka calls functions with spaces, not parentheses: `\{f}(\{a}, \{b})` passes the single tuple `(\{a}, \{b})`; did you mean `\{f} \{a} \{b}`?"
+  expectEach [
+    (
+      "against a signature",
+      advises
+        (signed "add(1, 2)")
+        ["error: main.mdk:5:7: type mismatch: Int vs (a, b)"]
+        [help "add" "1" "2"]
+        (signed "add 1 2"),
+    ),
+    (
+      "of a local function",
+      advises
+        (local "same ('a', 'b')")
+        ["error: main.mdk:3:23: type mismatch: Char vs (Char, Char)"]
+        [help "same" "'a'" "'b'"]
+        (local "same 'a' 'b'"),
+    ),
+  ]
+
+test "a path refused under the bound its own text prints says why" =
+  let program =
+    path => [
+      (
+        "main.mdk",
+        "op : (p : String @FileRead*) -> <FileRead p> Bool\nop p = match readFile p\n  Ok _ => True\n  Err _ => False\n\nmain = println (op \"\{path}\")\n",
+      ),
+    ]
+  let bounded =
+    path => [
+      (
+        "main.mdk",
+        "read : Unit -> <FileRead \"\{path}*\"> Result String String\nread _ = readFile \"\{path}\"\n\nmain = println \"x\"\n",
+      ),
+    ]
+  let climbs =
+    "a `..` after a named directory is not resolved, because the directory can be a symlink"
+  let dots =
+    "the path's last component `.` names a directory, not a file whose name begins with `.`"
+  expectEach [
+    (
+      "a `..` after a name",
+      advises
+        (program "d/../x.db")
+        [
+          "error: main.mdk:6:19: `main` reaches \"d/../x.db\" where only \"d/../x.db*\" is admitted; \{climbs}, so write the path without the `..`",
+        ]
+        []
+        (program "x.db"),
+    ),
+    (
+      "a final `.`",
+      advises
+        (program ".")
+        [
+          "error: main.mdk:6:19: `main` reaches \".\" where only \".*\" is admitted; \{dots}, so end the path with a `/`",
+        ]
+        []
+        (program "./"),
+    ),
+    (
+      "a `..` under a written bound",
+      checks (bounded "d/../x.db") [
+        "error: main.mdk:2:18: performs <FileRead \"d/../x.db\"> where only <FileRead \"d/../x.db*\"> is allowed; \{climbs}",
+      ],
+    ),
+    (
+      "a final `.` under a written bound",
+      checks (bounded "x/.") [
+        "error: main.mdk:2:18: performs <FileRead \"x/.\"> where only <FileRead \"x/.*\"> is allowed; \{dots}",
+      ],
+    ),
+  ]
+
+test "a goal at a library type is located in the program that poses it" =
+  checks
+    [
+      (
+        "main.mdk",
+        "import bytes.{Bytes}\n\nf : Bytes -> Int -> Bool\nf input pos = input[pos] == 3.5\n\nmain = println \"x\"\n",
+      ),
+    ]
+    ["error: main.mdk:4:14: no impl of Index for Bytes Int Float"]

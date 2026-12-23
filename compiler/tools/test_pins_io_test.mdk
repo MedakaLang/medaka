@@ -38,6 +38,7 @@ engine = "native"
 issue = \{intToString issue}
 seed = 1
 cases = 1
+detail_lines = ["n = 0"]
 failure = "false"
 """
 

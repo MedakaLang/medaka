@@ -1,0 +1,119 @@
+-- iface_spelling: how a module writes the name of an interface, for the remedies a
+-- diagnostic prints.  `mb.Sz` names a declaration in prose; the program that must write
+-- it needs `Sz`, `Mb.Sz`, or an import first, whichever its own imports make mean it.
+
+import frontend.ast.{
+  Decl(..), UseMember(..), UsePath(..), identOriginFold, identOriginOf,
+  useMemberLocal, useMemberOrigin
+}
+import frontend.import_qualifier.{derivedQualifier, moduleQualifier}
+import frontend.visibility.{useModId}
+import types.repr.{IfaceRef(..)}
+import list.{last}
+import support.util.{anyList, dedup, filterList, startsWith}
+
+-- [wiName] is what the module writes, once it has the import [wiImport].
+public export data WrittenIface = WrittenIface {
+  wiName : String,
+  wiImport : Option String,
+} deriving (Eq, Debug)
+
+-- The interfaces one spelling names in the program, as a module's imports see them.
+--   ivHome     the module that declares the one to be written
+--   ivOwn      the module being checked declares it
+--   ivOwnOther the module being checked declares another
+--   ivCarries  a module's exports carry it
+--   ivOther    a module's exports carry another
+public export data IfaceView = IfaceView {
+  ivHome : String,
+  ivOwn : Bool,
+  ivOwnOther : Bool,
+  ivCarries : String -> Bool,
+  ivOther : String -> Bool,
+}
+
+-- What the bare name reads as in the module: its own declaration, then a name an
+-- import lists, then a wildcard import's.
+data Bare = Means | MeansOther | Unbound
+
+-- The module that declares [iface], `""` for one with no resolved identity.
+export
+ifaceHome : IfaceRef -> String
+ifaceHome iface = match identOriginOf iface.irOrigin
+  Some io => identOriginFold "core" identity io
+  None => ""
+
+export
+writtenIface : IfaceView -> List Decl -> String -> WrittenIface
+writtenIface view decls name =
+  let paths = usePathsOf decls
+  let bare = bareReading view paths name
+  match (bare, qualifierOf view paths)
+    (Means, _) => WrittenIface { wiName = name, wiImport = None }
+    (_, Some q) => WrittenIface { wiName = "\{q}.\{name}", wiImport = None }
+    _ if view.ivHome == "" || startsWith "/" view.ivHome =>
+      WrittenIface { wiName = name, wiImport = None }
+    (Unbound, None) => WrittenIface {
+      wiName = name,
+      wiImport = Some "import \{view.ivHome}.{\{name}}",
+    }
+    (_, None) => WrittenIface {
+      wiName = "\{moduleQualifier view.ivHome}.\{name}",
+      wiImport = Some "import \{view.ivHome}",
+    }
+
+usePathsOf : List Decl -> List UsePath
+usePathsOf [] = []
+usePathsOf ((DAttrib _ d) :: rest) = usePathsOf (d :: rest)
+usePathsOf ((DUse _ path _) :: rest) = path :: usePathsOf rest
+usePathsOf (_ :: rest) = usePathsOf rest
+
+bareReading : IfaceView -> List UsePath -> String -> Bare
+bareReading view paths name
+  | view.ivOwn = Means
+  | view.ivOwnOther = MeansOther
+  | anyList (lists name) paths = readingOf view (filterList (lists name) paths)
+  | view.ivHome == "core" = Means
+  | otherwise = readingOf view (filterList isWildcard paths)
+
+-- What the modules of [paths] give the name between them.
+readingOf : IfaceView -> List UsePath -> Bare
+readingOf view paths =
+  let mids = map useModId paths
+  if anyList view.ivOther mids then
+    MeansOther
+  else if anyList view.ivCarries mids then
+    Means
+  else
+    Unbound
+
+-- Whether the import binds the bare name [name] by listing it.
+lists : String -> UsePath -> Bool
+lists name (UseGroup _ ms) =
+  anyList (m => useMemberOrigin m == name && useMemberLocal m == name) ms
+lists name (UseName (ns@(_ :: _ :: _))) = last ns == Some name
+lists _ _ = False
+
+isWildcard : UsePath -> Bool
+isWildcard (UseWild _) = True
+isWildcard _ = False
+
+-- A qualifier the imports bind to one module only, which carries the interface.
+qualifierOf : IfaceView -> List UsePath -> Option String
+qualifierOf view paths =
+  let bound = flatMap boundQualifier paths
+  let only =
+    (q, mid) =>
+      view.ivCarries mid
+        && isSingleton (dedup (map snd (filterList (r => fst r == q) bound)))
+  map fst (find only bound)
+
+isSingleton : List a -> Bool
+isSingleton [_] = True
+isSingleton _ = False
+
+boundQualifier : UsePath -> List (String, String)
+boundQualifier (UseAlias ns q) = [(q, useModId (UseAlias ns q))]
+boundQualifier path = match derivedQualifier path
+  Some q => [(q, useModId path)]
+  None => []

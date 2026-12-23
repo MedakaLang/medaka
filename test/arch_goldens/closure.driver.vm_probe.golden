@@ -101,6 +101,7 @@ ir.core_opt_simplify
 ir.core_opt_static
 ir.core_opt_static_args
 ir.core_opt_unfold
+ir.core_opt_wrapper
 ir.core_pass
 ir.core_specialize
 ir.core_specialize_report
@@ -157,6 +158,7 @@ types.evidence_coverage
 types.expr_loc
 types.extern_source
 types.ffi_bindings
+types.iface_spelling
 types.impl_orphan
 types.interface_frame
 types.invocation_basis

@@ -190,15 +190,55 @@ simplifyExpr facts scope e =
 -- fields, nothing on the cycle reaches the value, and the order would no longer
 -- hold.  A value on no cycle stays on none: a read through it replaces an edge
 -- to it by edges to what it already reaches.
+--
+-- A value on a cycle whose every field names a top-level function is read
+-- through all the same.  Its initialiser runs nothing
+-- (`global_plan.ranAtInit` takes a function's name as stored), so the order
+-- asks nothing of where it stands, and the functions stay on the cycle in its
+-- place.
 valueTable : ConstructorFacts -> CProgram -> OrdMap Bound
 valueTable ctors prog =
-  let rows = filterMap (valueRow ctors) (progBinds prog)
+  let binds = progBinds prog
+  let rows = filterMap (valueRow ctors) binds
   let cyclic = cyclicValues prog (map fst rows)
+  let functions = omFromNames (filterMap functionName binds) omEmpty
   fold
     (acc (name, row) =>
-      if omHasKey name cyclic then acc else omInsert name row acc)
+      if omHasKey name cyclic && not (storesFunctions functions row) then
+        acc
+      else
+        omInsert name row acc)
     omEmpty
     rows
+
+-- The name of a binding that takes parameters.
+functionName : CBind -> Option String
+functionName (CBind name ((CClause (_ :: _) _) :: _) _ _) = Some name
+functionName _ = None
+
+-- Every field of the value names one of [functions].
+storesFunctions : OrdMap Unit -> Bound -> Bool
+storesFunctions functions (Bound _ fields) =
+  all (readsFunction functions) fields
+
+readsFunction : OrdMap Unit -> FieldRead -> Bool
+readsFunction functions (ReadAtom (CVar f _)) = omHasKey f functions
+readsFunction _ _ = False
+
+-- The top-level values whose one field is a lambda R8 copies into an arm that
+-- applies it.
+export
+copiedLambdas : ConstructorFacts -> CProgram -> OrdMap Unit
+copiedLambdas ctors prog = match filterMap (copiedRow ctors) (progBinds prog)
+  [] => omEmpty
+  names =>
+    let cyclic = cyclicValues prog names
+    omFromNames (filter (n => not (omHasKey n cyclic)) names) omEmpty
+
+copiedRow : ConstructorFacts -> CBind -> Option String
+copiedRow ctors b = match valueRow ctors b
+  Some (name, Bound _ [ReadLam _ True]) => Some name
+  _ => None
 
 valueRow : ConstructorFacts -> CBind -> Option (String, Bound)
 valueRow ctors (CBind name [CClause [] body] _ _) =

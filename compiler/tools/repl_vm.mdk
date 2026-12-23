@@ -11,10 +11,7 @@ import frontend.resolve.{ResolveWalk(..), ResError, keyedWalk, ownClasses}
 import backend.package_identity.{PackageIdentity}
 import driver.diagnostics.{preludeDriveInputs, resDiagText, tcDiagText}
 import driver.interface_files.{PreludeInputs(..), packageSourceDigests}
-import driver.loader.{
-  EntryTrust(..), loadProgramFilesLocatedCachedSourcesNotesE, loadErrorMessage,
-  stdinEntry, targetEntryRoots
-}
+import driver.loader.{EntryTrust(..)}
 import support.ordmap.{OrdMap, omEmpty, omLookup}
 import ir.core_ir.{LinkedRows}
 import tools.vm_run.{
@@ -32,7 +29,10 @@ import types.publish.{PubScheme(..), TcReport(..), ppPubScheme}
 import types.repr.{Mono(..), Scheme(..), normalize}
 import types.target_profile.{selectedProfile}
 import types.tc_types.{DriveInputs}
-import tools.repl.{replResultScheme, needsMore, printParseErr}
+import tools.doctest.{hasUseDecls}
+import tools.repl.{
+  importRoots, importedModules, needsMore, printParseErr, replResultScheme
+}
 import list.{lookup, unique, span}
 import string.{
   trimAscii,
@@ -49,44 +49,27 @@ public export data ReplHost = ReplHost {
   compile : LinkedRows -> Option PackageIdentity -> VmCompileInput -> Result String SessionObject,
   libraries : String -> <IO, FileRead> Result String (List LibraryModule),
 }
--- The library modules the imports of an input's text load, in dependency
--- order.
 
--- The modules the imports of [source] load under [roots], as a program read
--- from standard input loads them: the modules and dependencies of the working
--- directory's project, then the stdlib at [stdlibDir], whose modules this
--- binary links.
+-- The modules the imports of [source] load under [roots], in dependency order:
+-- those of the working directory's project, then the stdlib at [stdlibDir], whose
+-- modules this binary links.
 loadLibraries : String ->
   List String ->
   Ref (OrdMap (List Decl)) ->
   String ->
-  <IO, FileRead> Result String (List LibraryModule)
-loadLibraries stdlibDir roots parsed source =
-  let (loaded, sources) =
-    loadProgramFilesLocatedCachedSourcesNotesE
-      (_ text => parseLocatedResult text)
-      parsed
-      (path => if path == stdinEntry then Some source else None)
-      stdinEntry
-      roots
-  match loaded
-    Err fault => Err (loadErrorMessage fault)
-    Ok (modules, _) =>
-      Ok
-        (flatMap
-          ((mid, path, decls) =>
-            if path == stdinEntry || mid == "core" then
-              []
-            else
-              [
-                LibraryModule
-                  mid
-                  path
-                  (optionOr "" (omLookup path sources))
-                  decls
-                  (startsWith "\{stdlibDir}/" path),
-              ])
-          modules)
+  <IO> Result String (List LibraryModule)
+loadLibraries stdlibDir roots parsed source = do
+  (modules, sources) <- importedModules roots parsed source
+  Ok
+    (map
+      ((mid, path, decls) =>
+        LibraryModule
+          mid
+          path
+          (optionOr "" (omLookup path sources))
+          decls
+          (startsWith "\{stdlibDir}/" path))
+      modules)
 
 -- The host over the prelude [prelude] of the stdlib at [stdlibDir], whose
 -- session modules may reference internal-only externs when [trust] says so.
@@ -111,11 +94,7 @@ openHost stdlibDir prelude trust = do
     },
     settings = preludeDriveInputs !selectedProfile rsrc csrc False [] [],
     compile = compileSessionObject stdlibDir link,
-    libraries =
-      loadLibraries
-        stdlibDir
-        (targetEntryRoots stdlibDir stdinEntry ++ [stdlibDir])
-        (Ref omEmpty),
+    libraries = loadLibraries stdlibDir (importRoots stdlibDir) (Ref omEmpty),
   }
 
 -- A session of [host] with nothing declared.
@@ -364,11 +343,6 @@ declaredLine (DInterface { name = name, ... }) = Some "interface \{name}"
 declaredLine (DAttrib _ inner) = declaredLine inner
 declaredLine _ = None
 
-isImport : Decl -> Bool
-isImport (DUse _ _ _) = True
-isImport (DAttrib _ inner) = isImport inner
-isImport _ = False
-
 valueLine : (String, PubScheme) -> String
 valueLine (name, scheme) = "val \{name} : \{ppPubScheme scheme}"
 
@@ -381,7 +355,7 @@ holdingImports : ReplHost ->
   List Decl ->
   <IO, FileRead> Result (List String) ReplSession
 holdingImports host state source parsed =
-  if any isImport parsed then do
+  if hasUseDecls parsed then do
     modules <- oneLine (host.libraries source)
     holdingModules host state modules
   else

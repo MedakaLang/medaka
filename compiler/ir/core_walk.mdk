@@ -12,6 +12,7 @@
 
 import frontend.ast.{Pat(..), RecPatField(..), BinderId, patBindings}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
+import support.util.{fallthroughName}
 import ir.core_ir.{
   CArm(..),
   CBind(..),
@@ -554,3 +555,13 @@ renameStmts f s ((CSLet isRec pat e) :: rest) =
   let inner = bindPats [pat] s
   CSLet isRec (renamePat f pat) (renameIn f (if isRec then inner else s) e)
     :: renameStmts f inner rest
+
+-- [body] reads the fall-through sentinel, which resumes the next clause of the
+-- function it is written in.
+export
+readsFallthrough : CExpr -> Bool
+readsFallthrough body = foldExpr (acc e => acc || isFallthrough e) False body
+
+isFallthrough : CExpr -> Bool
+isFallthrough (CVar x _) = x == fallthroughName
+isFallthrough _ = False

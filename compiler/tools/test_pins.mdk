@@ -54,7 +54,8 @@ public export data TargetPins = TargetPins { file : String, index : PinIndex }
 
 public export data PinObservation =
   | PinPassed
-  | PinLawFailure
+  -- A property's law was False at the counterexample.
+  | PinLawFailure String
   | PinAssertionFailure String
   | PinRuntimeError String
   deriving (Eq, Debug)
@@ -162,7 +163,7 @@ baseFields : List String
 baseFields = ["file", "kind", "name", "engine", "issue"]
 
 propFields : List String
-propFields = baseFields ++ ["seed", "cases", "failure"]
+propFields = baseFields ++ ["seed", "cases", "detail_lines", "failure"]
 
 testFields : List String
 testFields = baseFields ++ ["detail_lines", "failure"]
@@ -204,6 +205,7 @@ readPropPin : Int ->
 readPropPin i file name engine issue entry = do
   seed <- requiredInt i "seed" entry
   cases <- requiredInt i "cases" entry
+  detailLines <- requiredLines i entry
   failure <- requiredString i "failure" entry
   if cases <= 0 then
     Err "\{rowPrefix i}: cases must be positive"
@@ -218,7 +220,7 @@ readPropPin i file name engine issue entry = do
       pinIssue = issue,
       pinSeed = Some seed,
       pinCases = Some cases,
-      pinDetail = None,
+      pinDetail = Some (joinNl detailLines),
       pinExpected = None,
     }
 
@@ -467,13 +469,20 @@ uniqueDeclaredNames file kind xs0 seen0 = go xs0 seen0
 export
 classifyPin : TestPin -> PinObservation -> PinVerdict
 classifyPin pin PinPassed = PinDrained pin.pinIssue
-classifyPin pin PinLawFailure = classifyLawPin pin
+classifyPin pin (PinLawFailure counterexample) =
+  classifyLawPin pin counterexample
 classifyPin pin (PinAssertionFailure detail) = classifyAssertionPin pin detail
 classifyPin pin (PinRuntimeError detail) = classifyRuntimePin pin detail
 
-classifyLawPin : TestPin -> PinVerdict
-classifyLawPin pin = match pin.pinKind
-  PropPin => PinHeld pin.pinIssue
+-- A law is one selector for every way it can fail, so a pin holds only at the
+-- counterexample it records: another one is another defect.
+classifyLawPin : TestPin -> String -> PinVerdict
+classifyLawPin pin counterexample = match pin.pinKind
+  PropPin =>
+    if pin.pinDetail == Some counterexample then
+      PinHeld pin.pinIssue
+    else
+      PinChanged pin.pinIssue "counterexample changed: \{counterexample}"
   TestPin =>
     PinChanged
       pin.pinIssue

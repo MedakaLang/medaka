@@ -68,15 +68,20 @@ executedMainInputs : DriveInputs ->
   DriveInputs
 executedMainInputs inputs driver modules = { inputs |
   diExecutedMainDriver = Some driver,
-  diManifestRequests = match entryPair modules
-    Some (_, decls) =>
-      if isSome (findMainParams decls) then
-        ExactEntry (mainEntryKey modules) ExecutedMain
-          :: inputs.diManifestRequests
-      else
-        inputs.diManifestRequests
-    None => inputs.diManifestRequests,
+  diManifestRequests =
+    if entryDeclaresMain modules then
+      ExactEntry (mainEntryKey modules) ExecutedMain
+        :: inputs.diManifestRequests
+    else
+      inputs.diManifestRequests,
 }
+
+-- Does the entry module of [modules] declare a `main`?
+export
+entryDeclaresMain : List (String, List Decl) -> Bool
+entryDeclaresMain modules = match entryPair modules
+  Some (_, decls) => isSome (findMainParams decls)
+  None => False
 
 export
 executedMainRequirement : List (String, List Decl) -> ManifestRequirement

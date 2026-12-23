@@ -2303,7 +2303,7 @@ entryTrustFrom findRoot file stdlibRoot =
     None => (TrustNoProject, False)
   EntryTrust {
     etTrusted =
-      underDir (canonicalOrSelf stdlibRoot) (canonicalOrSelf file)
+      stdlibHolds stdlibRoot file
         || contains
           (canonicalOrSelf dir)
           (internalTrustedRoots granted [dir] stdlibRoot),
@@ -2314,7 +2314,7 @@ entryTrustFrom findRoot file stdlibRoot =
 export
 heldEntryTrust : String -> String -> <IO> EntryTrust
 heldEntryTrust file stdlibRoot = EntryTrust {
-  etTrusted = underDir (canonicalOrSelf stdlibRoot) (canonicalOrSelf file),
+  etTrusted = stdlibHolds stdlibRoot file,
   etClass = TrustHeld,
 }
 
@@ -2384,6 +2384,19 @@ stdlibOwnership entry roots stdlibRoot mods =
   let owned = stdlibOwnedMods entry roots stdlibRoot mods
   (contains (entryModIdOf mods) owned, owned)
 
+-- Does [file] lie under the stdlib at [stdlibRoot]?
+export
+stdlibHolds : String -> String -> <IO> Bool
+stdlibHolds stdlibRoot file =
+  underDir (canonicalOrSelf stdlibRoot) (canonicalOrSelf file)
+
+-- `stdlibOwnership` of the one file [file], checked under the module id [mid]
+-- with no graph loaded.
+export
+fileOwnership : String -> String -> String -> <IO> (Bool, List String)
+fileOwnership stdlibRoot file mid =
+  if stdlibHolds stdlibRoot file then (True, [mid]) else (False, [])
+
 -- The files of the modules a program reads from outside its own project: the stdlib's
 -- and its dependencies'.  The entry, which the loader puts last, is the program's own
 -- wherever it lies.
@@ -2420,8 +2433,7 @@ scratchOwnership : String ->
   <IO> (Bool, List String)
 scratchOwnership _ None _ ownership = ownership
 scratchOwnership stdlibRoot (Some real) loaded (flat, owned) =
-  let standsForStdlib =
-    startsWith (canonicalOrSelf stdlibRoot ++ "/") (canonicalOrSelf real)
+  let standsForStdlib = stdlibHolds stdlibRoot real
   -- The loader returns modules dependency-first, the entry last.
   match last loaded
     Some (entryId, _) =>

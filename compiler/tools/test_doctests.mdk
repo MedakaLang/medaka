@@ -24,7 +24,7 @@ import support.ordmap.{OrdMap, omLookup}
 import tools.test_options.{TestOptions}
 import tools.test_trees.{
   ProgramTrees, TestPrelude, exampleDiagLines, injectedExampleDiags,
-  livePreludeOf, resolveSingle, singleRootId, testDriveInputs
+  livePreludeOf, resolveSingle, singleOwnership, singleRootId, testDriveInputs
 }
 
 -- What the DOCTEST phase's interpreter arm evaluates.  The two shapes are not
@@ -114,7 +114,10 @@ runChosen (DtSingle prelude target examplesProgram) batch =
         (singleRootId target.roots target.path)
         allUser
   modulePathMap := [("__main__", target.path)]
-  let elab = elaborateModules (testDriveInputs [] livePrelude) resolved
+  let elab =
+    elaborateModules
+      (testDriveInputs (singleOwnership prelude target) [] livePrelude)
+      resolved
   let coreE = elab.erCore
   let modulesE = elab.erModules
   let perModule = elab.erPerModule

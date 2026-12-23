@@ -1,5 +1,5 @@
 # META
-source_lines=3059
+source_lines=3054
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls_types: the written-type layer of declaration analysis: AST types to `Mono`
@@ -3035,12 +3035,7 @@ implOwnerOf gctx mid =
       config.tcFlatEntryIsStdlib
     else
       mid == "" || omHasKey mid config.tcStdlibOwned
-  if not config.tcOwnershipKnown then
-    UnknownOwner mid
-  else if owned then
-    StdlibModule mid
-  else
-    UserModule mid
+  if owned then StdlibModule mid else UserModule mid
 
 orphanRowCheck : ModuleCtx -> (String -> Bool) -> ImplOwner -> ImplRow -> Unit
 orphanRowCheck mctx increment owner row =
@@ -3646,7 +3641,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DTypeSig true "checkImplOrphans" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "Int") (TyCon "Unit"))))))
 (DFunDef false "checkImplOrphans" ((PVar "mctx") (PVar "mid") (PVar "env") (PVar "cur")) (EBlock (DoLet false false (PVar "increments") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "config") "value") "tcIncrements")) (DoLet false true (PVar "increment") (ELam ((PVar "other")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "increments")) (EApp (EApp (EVar "omHasKey") (EVar "other")) (EVar "increments"))))) (DoExpr (EApp (EApp (EVar "each") (EApp (EApp (EApp (EVar "orphanRowCheck") (EVar "mctx")) (EVar "increment")) (EApp (EApp (EVar "implOwnerOf") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mid")))) (EApp (EApp (EVar "ieRowsOwnedBy") (EVar "cur")) (EVar "env"))))))
 (DTypeSig false "implOwnerOf" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "ImplOwner"))))
-(DFunDef false "implOwnerOf" ((PVar "gctx") (PVar "mid")) (EBlock (DoLet false false (PVar "config") (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value")) (DoLet false false (PVar "owned") (EIf (EBinOp "==" (EVar "mid") (ELit (LString "__user__"))) (EFieldAccess (EVar "config") "tcFlatEntryIsStdlib") (EBinOp "||" (EBinOp "==" (EVar "mid") (ELit (LString ""))) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EVar "config") "tcStdlibOwned"))))) (DoExpr (EIf (EApp (EVar "not") (EFieldAccess (EVar "config") "tcOwnershipKnown")) (EApp (EVar "UnknownOwner") (EVar "mid")) (EIf (EVar "owned") (EApp (EVar "StdlibModule") (EVar "mid")) (EApp (EVar "UserModule") (EVar "mid")))))))
+(DFunDef false "implOwnerOf" ((PVar "gctx") (PVar "mid")) (EBlock (DoLet false false (PVar "config") (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value")) (DoLet false false (PVar "owned") (EIf (EBinOp "==" (EVar "mid") (ELit (LString "__user__"))) (EFieldAccess (EVar "config") "tcFlatEntryIsStdlib") (EBinOp "||" (EBinOp "==" (EVar "mid") (ELit (LString ""))) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EVar "config") "tcStdlibOwned"))))) (DoExpr (EIf (EVar "owned") (EApp (EVar "StdlibModule") (EVar "mid")) (EApp (EVar "UserModule") (EVar "mid"))))))
 (DTypeSig false "orphanRowCheck" (TyFun (TyCon "ModuleCtx") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "ImplOwner") (TyFun (TyCon "ImplRow") (TyCon "Unit"))))))
 (DFunDef false "orphanRowCheck" ((PVar "mctx") (PVar "increment") (PVar "owner") (PVar "row")) (EBlock (DoLet false false (PTuple (PVar "iface") (PVar "tys") PWild) (EApp (EVar "ieRowTriple") (EVar "row"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "implPlacementAmong") (EVar "increment")) (EVar "owner")) (EVar "iface")) (EVar "tys")) (arm (PCon "Orphan" PWild) ((GBool (EApp (EVar "isSome") (EApp (EApp (EVar "openedHead") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deData") "deAliases")) (EVar "tys"))))) (ELit LUnit)) (arm (PCon "Orphan" (PVar "homes")) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TOrphanImpl")) (EApp (EVar "ieRowLoc") (EVar "row"))) (EApp (EApp (EApp (EVar "orphanImplMsg") (EFieldAccess (EVar "iface") "irName")) (EApp (EVar "orphanHeadText") (EVar "tys"))) (EVar "homes")))) (arm PWild () (ELit LUnit))))))
 (DTypeSig false "orphanHeadText" (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "String")))
@@ -4237,7 +4232,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DTypeSig true "checkImplOrphans" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "Int") (TyCon "Unit"))))))
 (DFunDef false "checkImplOrphans" ((PVar "mctx") (PVar "mid") (PVar "env") (PVar "cur")) (EBlock (DoLet false false (PVar "increments") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "config") "value") "tcIncrements")) (DoLet false true (PVar "increment") (ELam ((PVar "other")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "increments")) (EApp (EApp (EVar "omHasKey") (EVar "other")) (EVar "increments"))))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EApp (EApp (EVar "orphanRowCheck") (EVar "mctx")) (EVar "increment")) (EApp (EApp (EVar "implOwnerOf") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mid")))) (EApp (EApp (EVar "ieRowsOwnedBy") (EVar "cur")) (EVar "env"))))))
 (DTypeSig false "implOwnerOf" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "ImplOwner"))))
-(DFunDef false "implOwnerOf" ((PVar "gctx") (PVar "mid")) (EBlock (DoLet false false (PVar "config") (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value")) (DoLet false false (PVar "owned") (EIf (EBinOp "==" (EVar "mid") (ELit (LString "__user__"))) (EFieldAccess (EVar "config") "tcFlatEntryIsStdlib") (EBinOp "||" (EBinOp "==" (EVar "mid") (ELit (LString ""))) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EVar "config") "tcStdlibOwned"))))) (DoExpr (EIf (EApp (EVar "not") (EFieldAccess (EVar "config") "tcOwnershipKnown")) (EApp (EVar "UnknownOwner") (EVar "mid")) (EIf (EVar "owned") (EApp (EVar "StdlibModule") (EVar "mid")) (EApp (EVar "UserModule") (EVar "mid")))))))
+(DFunDef false "implOwnerOf" ((PVar "gctx") (PVar "mid")) (EBlock (DoLet false false (PVar "config") (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value")) (DoLet false false (PVar "owned") (EIf (EBinOp "==" (EVar "mid") (ELit (LString "__user__"))) (EFieldAccess (EVar "config") "tcFlatEntryIsStdlib") (EBinOp "||" (EBinOp "==" (EVar "mid") (ELit (LString ""))) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EVar "config") "tcStdlibOwned"))))) (DoExpr (EIf (EVar "owned") (EApp (EVar "StdlibModule") (EVar "mid")) (EApp (EVar "UserModule") (EVar "mid"))))))
 (DTypeSig false "orphanRowCheck" (TyFun (TyCon "ModuleCtx") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "ImplOwner") (TyFun (TyCon "ImplRow") (TyCon "Unit"))))))
 (DFunDef false "orphanRowCheck" ((PVar "mctx") (PVar "increment") (PVar "owner") (PVar "row")) (EBlock (DoLet false false (PTuple (PVar "iface") (PVar "tys") PWild) (EApp (EVar "ieRowTriple") (EVar "row"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "implPlacementAmong") (EVar "increment")) (EVar "owner")) (EVar "iface")) (EVar "tys")) (arm (PCon "Orphan" PWild) ((GBool (EApp (EVar "isSome") (EApp (EApp (EVar "openedHead") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deData") "deAliases")) (EVar "tys"))))) (ELit LUnit)) (arm (PCon "Orphan" (PVar "homes")) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TOrphanImpl")) (EApp (EVar "ieRowLoc") (EVar "row"))) (EApp (EApp (EApp (EVar "orphanImplMsg") (EFieldAccess (EVar "iface") "irName")) (EApp (EVar "orphanHeadText") (EVar "tys"))) (EVar "homes")))) (arm PWild () (ELit LUnit))))))
 (DTypeSig false "orphanHeadText" (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "String")))

@@ -1,0 +1,201 @@
+import ir.core_ir.{CProgram}
+import ir.core_opt_inline.{InlineReach(..), inlineCallsFor}
+import ir.core_opt_simplify.{simplifyProgram}
+import ir.core_opt_unfold.{
+  inlineTrivialCalls,
+  propagateLiteralGlobals,
+  renameCapturingLocals,
+}
+import ir.core_opt_unfold_test.{expectCase, expectKept, passCaseWith}
+import ir.core_opt_wrapper.{rewrapForwards, splitWrappedFunctions}
+import ir.core_ir_lower.{noInlineFnNames}
+import types.runtime_types.{BinderTypeTable}
+-- Sibling test module for `compiler/ir/core_opt_wrapper.mdk` ([P-TEST-SIBLING]).
+--
+-- `passCase` typechecks a source program, lowers it, runs the slot passes that
+-- precede `inline-small-calls`, then applies the pass under test.  It returns
+-- the before and after sexp of one binding with the interpreter's answer on
+-- each.  The programs define `P`, a parser over a position alone, and `runP`,
+-- which runs one.
+
+passCase : (List String -> Option BinderTypeTable -> CProgram -> CProgram) ->
+  String ->
+  String ->
+  (String, String, String, String)
+passCase pass =
+  passCaseWith
+    ""
+    (_ _ p =>
+      propagateLiteralGlobals
+        []
+        (inlineTrivialCalls [] (renameCapturingLocals p)))
+    (facts decls p => pass (noInlineFnNames decls) facts.pfBinders p)
+
+splitOnly : List String -> Option BinderTypeTable -> CProgram -> CProgram
+splitOnly noInline _ prog = splitWrappedFunctions noInline prog
+
+-- The slot of the emitting lowering from the split to `rewrap-forwards`.
+splitAndInline : List String -> Option BinderTypeTable -> CProgram -> CProgram
+splitAndInline noInline table prog =
+  rewrapForwards
+    (simplifyProgram
+      table
+      (inlineCallsFor
+        ThroughWrappers
+        noInline
+        table
+        (splitWrappedFunctions noInline prog)))
+
+preamble : String
+preamble =
+  """
+data PR = POk Int Int | PErr Int
+data P = P (Int -> PR)
+runP : P -> Int -> PR
+runP (P f) pos = f pos
+keep : P -> P
+keep p = p
+answer : PR -> Int
+answer (POk v q) = v * 100 + q
+answer (PErr q) = 0 - q
+step : Int -> P
+step n = P (pos => if pos > 50 then PErr pos else POk n (pos + n))
+"""
+
+useSrc : String
+useSrc =
+  preamble
+    ++ """
+loop : P
+loop = P (pos => if pos > 3 then POk 7 pos else runP loop (pos + 1))
+tok : P
+tok = P (pos => POk pos (pos + 1))
+use : Int -> Int -> Int
+use n pos = answer (runP (step n) pos)
+kept : Int -> P
+kept n = keep (step n)
+unknown : P -> Int -> Int
+unknown p pos = answer (runP p pos)
+walk : Int -> Int
+walk pos = answer (runP loop pos)
+main = use 3 10 + unknown (kept 2) 1 + walk 0 + unknown tok 5
+"""
+
+-- `step n = P (pos => …)` written out, and the wrapper the split leaves.
+stepBody : String
+stepBody =
+  "(CIf (CBinPrim \">\" (CVar \"pos\" AGlobal) (CLit (LInt 50)) \"Int\") (CApp (CVar \"PErr\" AGlobal) ((CVar \"pos\" AGlobal)) CallExact true) (CApp (CVar \"POk\" AGlobal) ((CVar \"n\" AGlobal) (CBinPrim \"+\" (CVar \"pos\" AGlobal) (CVar \"n\" AGlobal) \"Int\")) CallExact true))"
+
+stepWritten : String
+stepWritten =
+  "(CApp (CVar \"P\" AGlobal) ((CLam ((PVar \"pos\")) \{stepBody})) CallExact true)"
+
+stepWrapper : String
+stepWrapper =
+  "(CApp (CVar \"P\" AGlobal) ((CLam ((PVar \"pos\")) (CApp (CVar \"$worker$step\" AGlobal) ((CVar \"n\" AGlobal) (CVar \"pos\" AGlobal)) CallDynamic false))) CallExact true)"
+
+test "a function that returns a wrapped lambda keeps a forwarding wrapper" =
+  expectCase stepWritten stepWrapper "1726" (passCase splitOnly "step" useSrc)
+
+test "the worker takes the lambda's parameter after the function's" =
+  expectCase
+    "no binding $worker$step"
+    stepBody
+    "1726"
+    (passCase splitOnly "$worker$step" useSrc)
+
+-- `loop` reaches itself, so R8 copies its lambda nowhere.
+test "a value on a cycle holds its worker" =
+  expectCase
+    "(CApp (CVar \"P\" AGlobal) ((CLam ((PVar \"pos\")) (CIf (CBinPrim \">\" (CVar \"pos\" AGlobal) (CLit (LInt 3)) \"Int\") (CApp (CVar \"POk\" AGlobal) ((CLit (LInt 7)) (CVar \"pos\" AGlobal)) CallExact true) (CApp (CVar \"runP\" AGlobal) ((CVar \"loop\" AGlobal) (CBinPrim \"+\" (CVar \"pos\" AGlobal) (CLit (LInt 1)) \"Int\")) CallExact true)))) CallExact false)"
+    "(CApp (CVar \"P\" AGlobal) ((CVar \"$worker$loop\" AGlobal)) CallExact false)"
+    "1726"
+    (passCase splitOnly "loop" useSrc)
+
+test "a value whose lambda is copied where it is applied is left alone" =
+  expectKept
+    "(CApp (CVar \"P\" AGlobal) ((CLam ((PVar \"pos\")) (CApp (CVar \"POk\" AGlobal) ((CVar \"pos\" AGlobal) (CBinPrim \"+\" (CVar \"pos\" AGlobal) (CLit (LInt 1)) \"Int\")) CallExact true))) CallExact false)"
+    "1726"
+    (passCase splitOnly "tok" useSrc)
+
+test "a wrapper run on the spot becomes a call of its worker" =
+  expectCase
+    "(CApp (CVar \"answer\" AGlobal) ((CApp (CVar \"runP\" AGlobal) ((CApp (CVar \"step\" AGlobal) ((CVar \"n\" AGlobal)) CallExact false) (CVar \"pos\" AGlobal)) CallExact false)) CallExact true)"
+    "(CApp (CVar \"answer\" AGlobal) ((CApp (CVar \"$worker$step\" AGlobal) ((CVar \"n\" AGlobal) (CVar \"pos\" AGlobal)) CallDynamic false)) CallExact true)"
+    "1726"
+    (passCase splitAndInline "use" useSrc)
+
+-- `keep` is the identity, which `inline-trivial-calls` has taken: the wrapper's
+-- value is `kept`'s result.  The call is stamped again by `call-modes`.
+test "a wrapper whose value is kept is the call it was" =
+  expectCase
+    "(CApp (CVar \"step\" AGlobal) ((CVar \"n\" AGlobal)) CallExact false)"
+    "(CApp (CVar \"step\" AGlobal) ((CVar \"n\" AGlobal)) CallDynamic false)"
+    "1726"
+    (passCase splitAndInline "kept" useSrc)
+
+test "the wrapper's own body is not folded back" =
+  expectCase
+    stepWritten
+    stepWrapper
+    "1726"
+    (passCase splitAndInline "step" useSrc)
+
+test "running an unknown wrapped function reads its field without a test" =
+  expectCase
+    "(CApp (CVar \"answer\" AGlobal) ((CApp (CVar \"runP\" AGlobal) ((CVar \"p\" AGlobal) (CVar \"pos\" AGlobal)) CallExact false)) CallExact true)"
+    "(CApp (CVar \"answer\" AGlobal) ((CDecision (CVar \"p\" AGlobal) ((arm (PCon \"P\" (PVar \"f$inl3\")) () (CApp (CVar \"f$inl3\" AGlobal) ((CVar \"pos\" AGlobal)) CallDynamic true))) (CTLeaf 0))) CallExact true)"
+    "1726"
+    (passCase splitAndInline "unknown" useSrc)
+
+test "running a value on a cycle calls its worker" =
+  expectCase
+    "(CApp (CVar \"answer\" AGlobal) ((CApp (CVar \"runP\" AGlobal) ((CVar \"loop\" AGlobal) (CVar \"pos\" AGlobal)) CallExact false)) CallExact true)"
+    "(CApp (CVar \"answer\" AGlobal) ((CApp (CVar \"$worker$loop\" AGlobal) ((CVar \"pos\" AGlobal)) CallDynamic true)) CallExact true)"
+    "1726"
+    (passCase splitAndInline "walk" useSrc)
+
+-- ── bindings the split leaves alone ───────────────────────────────────────
+
+-- Each function below returns a wrapped lambda in a shape the split refuses, so
+-- the program has no worker for it.
+leftSrc : String
+leftSrc =
+  preamble
+    ++ """
+data Q = Q (Int -> PR) Int
+runQ : Q -> Int -> PR
+runQ (Q f _) pos = f pos
+two : Int -> Int -> Q
+two n = Q (pos => POk n pos)
+data T = T ((Int, Int) -> PR)
+runT : T -> Int -> PR
+runT (T f) pos = f (pos, pos)
+pair : Int -> T
+pair n = T ((a, b) => POk (n + a) b)
+same : Int -> P
+same pos = P (pos => POk pos pos)
+@noinline
+pinned : Int -> P
+pinned n = P (pos => POk n pos)
+main =
+  answer (runQ (two 1 0) 2)
+    + answer (runT (pair 3) 4)
+    + answer (runP (same 5) 6)
+    + answer (runP (pinned 7) 8)
+"""
+
+noWorker : String -> (String, String, String, String)
+noWorker name = passCase splitOnly "$worker$\{name}" leftSrc
+
+test "a constructor applied to one of its two fields is not a wrapper" =
+  expectKept "no binding $worker$two" "2120" (noWorker "two")
+
+test "a lambda that takes its parameter apart is not split" =
+  expectKept "no binding $worker$pair" "2120" (noWorker "pair")
+
+test "a lambda parameter that spells the function's own is not split" =
+  expectKept "no binding $worker$same" "2120" (noWorker "same")
+
+test "a function marked @noinline is not split" =
+  expectKept "no binding $worker$pinned" "2120" (noWorker "pinned")

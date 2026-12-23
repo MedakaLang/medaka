@@ -727,9 +727,10 @@ jsonText key row = match J.get key row
 mergedFallbackRow : String ->
   String ->
   String ->
+  Int ->
   List String ->
   <Exec, IO, FileRead, FileWrite> Expectation
-mergedFallbackRow dir name src expected =
+mergedFallbackRow dir name src line expected =
   let path = "\{dir}/\{name}.mdk"
   match writeFile path src
     Err e => fail "could not write \{name}.mdk: \{e}"
@@ -739,7 +740,7 @@ mergedFallbackRow dir name src expected =
         ["--json", path]
         1
         ""
-        ["\{name}.mdk (in the generated probe,"],
+        ["\{name}.mdk:\{intToString line} (in the doctest there,"],
       expectReportRows name path expected,
     ]
 
@@ -754,7 +755,7 @@ expectReportRows name path expected = match runVerb 300 ["test", "--json", path]
     Ok report => expectEqual expected (reportRows report)
 
 test "merged native probe: a build failure falls back to one probe per arm" = withScratchDir
-  (dir => mergedFallbackRow dir "merged_build_fail" mergedBuildFailSrc [
+  (dir => mergedFallbackRow dir "merged_build_fail" mergedBuildFailSrc 3 [
     "doctest 3 error", "prop double is even pass", "test double one pass"
   ])
 
@@ -780,12 +781,12 @@ mk n = Box n
 """
 
 test "native doctest probe: an example that does not build errors alone" = withScratchDir
-  (dir => mergedFallbackRow dir "one_example_fails" oneExampleFailsSrc [
+  (dir => mergedFallbackRow dir "one_example_fails" oneExampleFailsSrc 9 [
     "doctest 3 pass", "doctest 9 error"
   ])
 
 test "native probe: a panicking smoke example errors at its own turn" = withScratchDir
-  (dir => mergedFallbackRow dir "merged_startup" mergedStartupSrc [
+  (dir => mergedFallbackRow dir "merged_startup" mergedStartupSrc 5 [
     "doctest 3 pass", "doctest 5 error", "test double one pass"
   ])
 

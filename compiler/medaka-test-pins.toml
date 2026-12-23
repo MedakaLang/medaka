@@ -1,26 +1,6 @@
 version = 1
 
 [[pin]]
-file = "types/hm_core_property_test.mdk"
-kind = "prop"
-name = "every member of a group with a signed member generalizes at its principal type"
-engine = "eval"
-issue = 3955
-seed = 20261009
-cases = 25
-failure = "false"
-
-[[pin]]
-file = "types/hm_core_property_test.mdk"
-kind = "prop"
-name = "every member of a group with a signed member generalizes at its principal type"
-engine = "native"
-issue = 3955
-seed = 20261009
-cases = 500
-failure = "false"
-
-[[pin]]
 file = "types/dict_declaration_property_test.mdk"
 kind = "prop"
 name = "a phantom method is legal at its declaration and only an undetermined use is rejected"
@@ -28,6 +8,7 @@ engine = "eval"
 issue = 1134
 seed = 20261009
 cases = 25
+detail_lines = ["use = UseUnderGiven, blanket = False"]
 failure = "false"
 
 [[pin]]
@@ -38,4 +19,5 @@ engine = "native"
 issue = 1134
 seed = 20261009
 cases = 500
+detail_lines = ["use = UseUnderGiven", "blanket = False"]
 failure = "false"

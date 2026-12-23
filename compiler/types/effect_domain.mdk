@@ -778,6 +778,42 @@ pathSub (KPattern _ _ _) (KExact _ _) = False
 pathSub (KPattern a d1 s1) (KPattern b d2 s2) =
   a == b && (d1 == d2 && startsWith s2 s1 || underDir d2 s2 d1)
 
+-- Why a path that a reader would take to lie within a bound does not: a `..` after a
+-- named directory, which the checker does not resolve, or a last component `.` or `..`,
+-- which names a directory where the bound's text has it begin a name.
+-- A reason of its own, read by the diagnostics alone.
+-- lint-disable-next-line rule-clone-type
+public export data PathRefusal =
+  | ClimbsOut
+  | FinalDots String
+  deriving (Eq, Debug)
+
+-- The reason [lo] is not within [hi], when it is one of those.
+export
+pathRefusal : Param -> Param -> Option PathRefusal
+pathRefusal lo hi = match (pathText lo, pathText hi)
+  _ if dsub lo hi => None
+  (Some (KPopped _, _), Some _) => Some ClimbsOut
+  (Some _, Some (KPopped _, _)) => Some ClimbsOut
+  (Some (KExact _ _, a), Some (KPattern _ _ _, b)) =>
+    let final = match splitLast (splitOnChar '/' a)
+      Some (_, name) => name
+      None => a
+    if (final == "." || final == "..") && startsWith (prefixConcrete b) a then
+      Some (FinalDots final)
+    else
+      None
+  _ => None
+
+-- A path element's normalized form and its text; a program looked up in `PATH`
+-- is not a path.
+pathText : Param -> Option (PathKey, String)
+pathText (PPath (Some s)) = Some (pathKey s, pathSpelling s)
+pathText (PProgram (Some s))
+  | isProgramName s = None
+  | otherwise = Some (programKey s, programSpelling s)
+pathText _ = None
+
 underDir : List String -> String -> List String -> Bool
 underDir dir stem xs = match dropListPrefix dir xs
   Some (next :: _) => next /= ".." && startsWith stem next

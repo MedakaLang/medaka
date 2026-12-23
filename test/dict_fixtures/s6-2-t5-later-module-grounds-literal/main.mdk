@@ -1,0 +1,3 @@
+import a.{e}
+
+main = println (e ["s"])

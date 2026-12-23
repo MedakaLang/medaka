@@ -1,0 +1,13 @@
+-- §6.3 D3 and HM-CORE-SEMANTICS §5: `relay` is inferred before the signed `value`,
+-- which still uses it at its own `a`, so `relay`'s result is no defaulting candidate:
+-- `relay : Num a => Int -> a`.  Defaulted to `Int`, `value` would not be universal.
+-- Hand-derived: `relay 3 : Float` counts down to `fromInt 0` at `Float`, `0.0`; the
+-- use that fixes nothing defaults to `Int`, `0`.
+value : Num a => Int -> a
+value n = if n == 0 then fromInt n else relay (n - 1)
+
+relay n = value n
+
+main =
+  println (relay 3 : Float)
+  println (relay 3)

@@ -314,7 +314,7 @@ Bounding `readBeside` to `"cfg/*"`, or even to `"./*"`, is refused before
 anything runs:
 
 ```
-error: authority.mdk:5:27: performs <FileRead "cfg/../*"> where only <FileRead "cfg/*"> is allowed
+error: authority.mdk:5:27: performs <FileRead "cfg/../*"> where only <FileRead "cfg/*"> is allowed; a `..` after a named directory is not resolved, because the directory can be a symlink
   |
 5 | readBeside name = readFile ("cfg/../" ++ name)
   |                            ^

@@ -1,0 +1,16 @@
+-- §3 "Determination by the one unifying instance" and HM-CORE-SEMANTICS §5: `Mk Int`
+-- is the one instance, and `relay` is inferred before the signed `value`, which still
+-- uses it at its own `a`.  `relay`'s result is not the group's to determine:
+-- `relay : Mk a => Int -> a`.  Hand-derived: `relay 3` counts down to `mk 0`, and
+-- `main` poses `Mk Int`, so `7`.
+interface Mk a where
+  mk : Int -> a
+impl Mk Int where
+  mk n = n + 7
+
+value : Mk a => Int -> a
+value n = if n == 0 then mk n else relay (n - 1)
+
+relay n = value n
+
+main = println (relay 3 : Int)

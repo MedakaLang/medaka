@@ -1,5 +1,5 @@
 # META
-source_lines=971
+source_lines=1007
 stages=DESUGAR,MARK
 # SOURCE
 -- Concrete authority domains: the lattice each effect label's parameter is
@@ -782,6 +782,42 @@ pathSub (KPattern _ _ _) (KExact _ _) = False
 pathSub (KPattern a d1 s1) (KPattern b d2 s2) =
   a == b && (d1 == d2 && startsWith s2 s1 || underDir d2 s2 d1)
 
+-- Why a path that a reader would take to lie within a bound does not: a `..` after a
+-- named directory, which the checker does not resolve, or a last component `.` or `..`,
+-- which names a directory where the bound's text has it begin a name.
+-- A reason of its own, read by the diagnostics alone.
+-- lint-disable-next-line rule-clone-type
+public export data PathRefusal =
+  | ClimbsOut
+  | FinalDots String
+  deriving (Eq, Debug)
+
+-- The reason [lo] is not within [hi], when it is one of those.
+export
+pathRefusal : Param -> Param -> Option PathRefusal
+pathRefusal lo hi = match (pathText lo, pathText hi)
+  _ if dsub lo hi => None
+  (Some (KPopped _, _), Some _) => Some ClimbsOut
+  (Some _, Some (KPopped _, _)) => Some ClimbsOut
+  (Some (KExact _ _, a), Some (KPattern _ _ _, b)) =>
+    let final = match splitLast (splitOnChar '/' a)
+      Some (_, name) => name
+      None => a
+    if (final == "." || final == "..") && startsWith (prefixConcrete b) a then
+      Some (FinalDots final)
+    else
+      None
+  _ => None
+
+-- A path element's normalized form and its text; a program looked up in `PATH`
+-- is not a path.
+pathText : Param -> Option (PathKey, String)
+pathText (PPath (Some s)) = Some (pathKey s, pathSpelling s)
+pathText (PProgram (Some s))
+  | isProgramName s = None
+  | otherwise = Some (programKey s, programSpelling s)
+pathText _ = None
+
 underDir : List String -> String -> List String -> Bool
 underDir dir stem xs = match dropListPrefix dir xs
   Some (next :: _) => next /= ".." && startsWith stem next
@@ -1247,6 +1283,15 @@ retagParam _ p = p
 (DFunDef false "pathSub" ((PCon "KExact" (PVar "a") (PVar "xs")) (PCon "KPattern" (PVar "b") (PVar "dir") (PVar "stem"))) (EBinOp "&&" (EBinOp "==" (EVar "a") (EVar "b")) (EBinOp "||" (EBinOp "&&" (EBinOp "==" (EVar "xs") (EVar "dir")) (EBinOp "==" (EVar "stem") (ELit (LString "")))) (EApp (EApp (EApp (EVar "underDir") (EVar "dir")) (EVar "stem")) (EVar "xs")))))
 (DFunDef false "pathSub" ((PCon "KPattern" PWild PWild PWild) (PCon "KExact" PWild PWild)) (EVar "False"))
 (DFunDef false "pathSub" ((PCon "KPattern" (PVar "a") (PVar "d1") (PVar "s1")) (PCon "KPattern" (PVar "b") (PVar "d2") (PVar "s2"))) (EBinOp "&&" (EBinOp "==" (EVar "a") (EVar "b")) (EBinOp "||" (EBinOp "&&" (EBinOp "==" (EVar "d1") (EVar "d2")) (EApp (EApp (EVar "startsWith") (EVar "s2")) (EVar "s1"))) (EApp (EApp (EApp (EVar "underDir") (EVar "d2")) (EVar "s2")) (EVar "d1")))))
+(DData Public "PathRefusal" () ((variant "ClimbsOut" (ConPos)) (variant "FinalDots" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "PathRefusal")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "ClimbsOut") (PCon "ClimbsOut")) () (EVar "True")) (arm (PTuple (PCon "FinalDots" (PVar "$der$a0")) (PCon "FinalDots" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "PathRefusal")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "ClimbsOut") () (ELit (LString "ClimbsOut"))) (arm (PCon "FinalDots" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "FinalDots ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
+(DTypeSig true "pathRefusal" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyCon "PathRefusal")))))
+(DFunDef false "pathRefusal" ((PVar "lo") (PVar "hi")) (EMatch (ETuple (EApp (EVar "pathText") (EVar "lo")) (EApp (EVar "pathText") (EVar "hi"))) (arm PWild ((GBool (EApp (EApp (EVar "dsub") (EVar "lo")) (EVar "hi")))) (EVar "None")) (arm (PTuple (PCon "Some" (PTuple (PCon "KPopped" PWild) PWild)) (PCon "Some" PWild)) () (EApp (EVar "Some") (EVar "ClimbsOut"))) (arm (PTuple (PCon "Some" PWild) (PCon "Some" (PTuple (PCon "KPopped" PWild) PWild))) () (EApp (EVar "Some") (EVar "ClimbsOut"))) (arm (PTuple (PCon "Some" (PTuple (PCon "KExact" PWild PWild) (PVar "a"))) (PCon "Some" (PTuple (PCon "KPattern" PWild PWild PWild) (PVar "b")))) () (EBlock (DoLet false false (PVar "final") (EMatch (EApp (EVar "splitLast") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "a"))) (arm (PCon "Some" (PTuple PWild (PVar "name"))) () (EVar "name")) (arm (PCon "None") () (EVar "a")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "||" (EBinOp "==" (EVar "final") (ELit (LString "."))) (EBinOp "==" (EVar "final") (ELit (LString "..")))) (EApp (EApp (EVar "startsWith") (EApp (EVar "prefixConcrete") (EVar "b"))) (EVar "a"))) (EApp (EVar "Some") (EApp (EVar "FinalDots") (EVar "final"))) (EVar "None"))))) (arm PWild () (EVar "None"))))
+(DTypeSig false "pathText" (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyTuple (TyCon "PathKey") (TyCon "String")))))
+(DFunDef false "pathText" ((PCon "PPath" (PCon "Some" (PVar "s")))) (EApp (EVar "Some") (ETuple (EApp (EVar "pathKey") (EVar "s")) (EApp (EVar "pathSpelling") (EVar "s")))))
+(DFunDef false "pathText" ((PCon "PProgram" (PCon "Some" (PVar "s")))) (EIf (EApp (EVar "isProgramName") (EVar "s")) (EVar "None") (EIf (EVar "otherwise") (EApp (EVar "Some") (ETuple (EApp (EVar "programKey") (EVar "s")) (EApp (EVar "programSpelling") (EVar "s")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "pathText" (PWild) (EVar "None"))
 (DTypeSig false "underDir" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))))
 (DFunDef false "underDir" ((PVar "dir") (PVar "stem") (PVar "xs")) (EMatch (EApp (EApp (EVar "dropListPrefix") (EVar "dir")) (EVar "xs")) (arm (PCon "Some" (PCons (PVar "next") PWild)) () (EBinOp "&&" (EBinOp "/=" (EVar "next") (ELit (LString ".."))) (EApp (EApp (EVar "startsWith") (EVar "stem")) (EVar "next")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "dropListPrefix" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -1593,6 +1638,15 @@ retagParam _ p = p
 (DFunDef false "pathSub" ((PCon "KExact" (PVar "a") (PVar "xs")) (PCon "KPattern" (PVar "b") (PVar "dir") (PVar "stem"))) (EBinOp "&&" (EBinOp "==" (EVar "a") (EVar "b")) (EBinOp "||" (EBinOp "&&" (EBinOp "==" (EVar "xs") (EVar "dir")) (EBinOp "==" (EVar "stem") (ELit (LString "")))) (EApp (EApp (EApp (EVar "underDir") (EVar "dir")) (EVar "stem")) (EVar "xs")))))
 (DFunDef false "pathSub" ((PCon "KPattern" PWild PWild PWild) (PCon "KExact" PWild PWild)) (EVar "False"))
 (DFunDef false "pathSub" ((PCon "KPattern" (PVar "a") (PVar "d1") (PVar "s1")) (PCon "KPattern" (PVar "b") (PVar "d2") (PVar "s2"))) (EBinOp "&&" (EBinOp "==" (EVar "a") (EVar "b")) (EBinOp "||" (EBinOp "&&" (EBinOp "==" (EVar "d1") (EVar "d2")) (EApp (EApp (EVar "startsWith") (EVar "s2")) (EVar "s1"))) (EApp (EApp (EApp (EVar "underDir") (EVar "d2")) (EVar "s2")) (EVar "d1")))))
+(DData Public "PathRefusal" () ((variant "ClimbsOut" (ConPos)) (variant "FinalDots" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "PathRefusal")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "ClimbsOut") (PCon "ClimbsOut")) () (EVar "True")) (arm (PTuple (PCon "FinalDots" (PVar "$der$a0")) (PCon "FinalDots" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "PathRefusal")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "ClimbsOut") () (ELit (LString "ClimbsOut"))) (arm (PCon "FinalDots" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "FinalDots ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
+(DTypeSig true "pathRefusal" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyCon "PathRefusal")))))
+(DFunDef false "pathRefusal" ((PVar "lo") (PVar "hi")) (EMatch (ETuple (EApp (EVar "pathText") (EVar "lo")) (EApp (EVar "pathText") (EVar "hi"))) (arm PWild ((GBool (EApp (EApp (EVar "dsub") (EVar "lo")) (EVar "hi")))) (EVar "None")) (arm (PTuple (PCon "Some" (PTuple (PCon "KPopped" PWild) PWild)) (PCon "Some" PWild)) () (EApp (EVar "Some") (EVar "ClimbsOut"))) (arm (PTuple (PCon "Some" PWild) (PCon "Some" (PTuple (PCon "KPopped" PWild) PWild))) () (EApp (EVar "Some") (EVar "ClimbsOut"))) (arm (PTuple (PCon "Some" (PTuple (PCon "KExact" PWild PWild) (PVar "a"))) (PCon "Some" (PTuple (PCon "KPattern" PWild PWild PWild) (PVar "b")))) () (EBlock (DoLet false false (PVar "final") (EMatch (EApp (EVar "splitLast") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "a"))) (arm (PCon "Some" (PTuple PWild (PVar "name"))) () (EVar "name")) (arm (PCon "None") () (EVar "a")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "||" (EBinOp "==" (EVar "final") (ELit (LString "."))) (EBinOp "==" (EVar "final") (ELit (LString "..")))) (EApp (EApp (EVar "startsWith") (EApp (EVar "prefixConcrete") (EVar "b"))) (EVar "a"))) (EApp (EVar "Some") (EApp (EVar "FinalDots") (EVar "final"))) (EVar "None"))))) (arm PWild () (EVar "None"))))
+(DTypeSig false "pathText" (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyTuple (TyCon "PathKey") (TyCon "String")))))
+(DFunDef false "pathText" ((PCon "PPath" (PCon "Some" (PVar "s")))) (EApp (EVar "Some") (ETuple (EApp (EVar "pathKey") (EVar "s")) (EApp (EVar "pathSpelling") (EVar "s")))))
+(DFunDef false "pathText" ((PCon "PProgram" (PCon "Some" (PVar "s")))) (EIf (EApp (EVar "isProgramName") (EVar "s")) (EVar "None") (EIf (EVar "otherwise") (EApp (EVar "Some") (ETuple (EApp (EVar "programKey") (EVar "s")) (EApp (EVar "programSpelling") (EVar "s")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "pathText" (PWild) (EVar "None"))
 (DTypeSig false "underDir" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))))
 (DFunDef false "underDir" ((PVar "dir") (PVar "stem") (PVar "xs")) (EMatch (EApp (EApp (EVar "dropListPrefix") (EVar "dir")) (EVar "xs")) (arm (PCon "Some" (PCons (PVar "next") PWild)) () (EBinOp "&&" (EBinOp "/=" (EVar "next") (ELit (LString ".."))) (EApp (EApp (EVar "startsWith") (EVar "stem")) (EVar "next")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "dropListPrefix" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))

@@ -3,7 +3,8 @@ import support.util.{allList}
 import list.{drop as listDrop}
 import types.effect_domain.{
   Param(..), djoin, drender, dsub, extendParam, appendParam, dantichain,
-  setCardCap, writtenSetProblem, dsubAny, productPrimaryLift
+  setCardCap, writtenSetProblem, dsubAny, productPrimaryLift, PathRefusal(..),
+  pathRefusal
 }
 import types.effect_rows.{atomBuiltin, atomsDiff, atomsUnion, renderAtoms}
 import types.effect_authority.{Authority(..), authSub, authJoinAll}
@@ -50,6 +51,27 @@ test "a path that pops a named component is within only itself and the top" = ex
     expectEqual
       " \"a/../data/*\""
       (drender (extendParam (PPath (Some "./a//../data/")))),
+  ]
+
+test "a refused path that its bound's text begins has a reason, and any other none" = expectAll
+  [
+    expectEqual
+      (Some ClimbsOut)
+      (pathRefusal (PPath (Some "d/../x")) (PPath (Some "d/../x*"))),
+    expectEqual
+      (Some ClimbsOut)
+      (pathRefusal (PProgram (Some "/a/../sh")) (PProgram (Some "/a/../sh*"))),
+    expectEqual
+      (Some (FinalDots "."))
+      (pathRefusal (PPath (Some "x/.")) (PPath (Some "x/.*"))),
+    expectEqual
+      (Some (FinalDots ".."))
+      (pathRefusal (PPath (Some "..")) (PPath (Some "..*"))),
+    expectEqual None (pathRefusal (PPath (Some "x/.")) (PPath (Some "y/*"))),
+    expectEqual None (pathRefusal (PPath (Some "x/.")) (PPath (Some "x/*"))),
+    expectEqual
+      None
+      (pathRefusal (PPrefix (Some "d/../x")) (PPrefix (Some "e*"))),
   ]
 
 test "a path above the working directory is under no bound within it" = expectAll

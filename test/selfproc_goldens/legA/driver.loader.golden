@@ -42,6 +42,7 @@ faultManifest : List PackageError -> Option String
 fetchedKey : Option String -> List (String, String) -> String -> <IO> Option String
 fileHome : MintScope -> String -> Option (ModuleHome, String)
 fileOfModuleId : String -> String -> String
+fileOwnership : String -> String -> String -> <IO> (Bool, List String)
 fileUnderRoots : List String -> String -> <IO> Option (String, String)
 findImportLoc : String -> List Decl -> Option Loc
 findProjectRoot : String -> <IO> Option String
@@ -227,6 +228,7 @@ standInOwnership : String -> List (String, String) -> (Bool, List String) -> <IO
 stdinEntry : String
 stdinReadOverride : String -> String -> Option String
 stdlibHas : Option String -> String -> <IO> Bool
+stdlibHolds : String -> String -> <IO> Bool
 stdlibJudged : List (String, String) -> List String -> String -> List (String, List Decl) -> <IO> List ModuleJudgement
 stdlibOwnedMods : String -> List String -> String -> List (String, List Decl) -> <IO> List String
 stdlibOwnership : String -> List String -> String -> List (String, List Decl) -> <IO> (Bool, List String)

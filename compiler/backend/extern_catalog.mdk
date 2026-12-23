@@ -618,8 +618,8 @@ wasmUseRows = [
   ("stringToLower", [UseStrLeaf]),
 ]
 
-interpLlvmOnly : String
-interpLlvmOnly = "implemented by llvm, missing from the interpreter"
+runNoSockets : String
+runNoSockets = "sockets work only in a built program"
 
 wasmNoSockets : String
 wasmNoSockets =
@@ -1262,72 +1262,72 @@ catalogRows = [
     "netResolve"
     (CSymbol LlvmNet "mdk_net_resolve_granted")
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "netTcpConnect"
     (CSymbol LlvmNet "mdk_net_tcp_connect_granted")
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "netTcpListen"
     (CSymbol LlvmNet "mdk_net_tcp_listen_granted")
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "netListenPort"
     (CSymbol LlvmNet "mdk_net_listen_port")
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "netTcpAccept"
     (CSymbol LlvmNet "mdk_net_tcp_accept")
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "netSend"
     (CSymbol LlvmNet "mdk_net_send")
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "netSendFrom"
     (CSymbol LlvmNet "mdk_net_send_from")
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "netRecv"
     (CSymbol LlvmNet "mdk_net_recv")
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "netShutdown"
     (CSymbol LlvmNet "mdk_net_shutdown")
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "netClose"
     (CSymbol LlvmNet "mdk_net_close")
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "netCloseListener"
     (CSymbol LlvmNet "mdk_net_close")
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "netSetTimeout"
     (CSymbol LlvmNet "mdk_net_set_timeout")
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "socketFd"
     (Inline LlvmNet)
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "listenSocketFd"
     (Inline LlvmNet)
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "signalWatchRaw"
     (CSymbol LlvmNet "mdk_signal_watch")
@@ -1354,57 +1354,57 @@ catalogRows = [
     "netSetNonblock"
     (CSymbol LlvmNet "mdk_net_set_nonblock")
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "netSetNonblockListener"
     (CSymbol LlvmNet "mdk_net_set_nonblock")
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "netTryAccept"
     (CSymbol LlvmNet "mdk_net_try_accept")
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "netConnectStart"
     (CSymbol LlvmNet "mdk_net_connect_start_granted")
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "netConnectCheck"
     (CSymbol LlvmNet "mdk_net_connect_check")
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "netTryRecv"
     (CSymbol LlvmNet "mdk_net_try_recv")
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "netTryRecvBytes"
     (CSymbol LlvmNet "mdk_net_try_recv_bytes")
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "netTrySend"
     (CSymbol LlvmNet "mdk_net_try_send")
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "netTrySendFrom"
     (CSymbol LlvmNet "mdk_net_try_send_from")
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "netSendBytesFrom"
     (CSymbol LlvmNet "mdk_net_send_bytes_from")
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "netTrySendBytesFrom"
     (CSymbol LlvmNet "mdk_net_try_send_bytes_from")
     (NotProvided GapPermanent wasmNoSockets)
-    (NotProvided GapBug interpLlvmOnly),
+    (NotProvided GapPermanent runNoSockets),
   ExternRow
     "wallTimeSec"
     (CSymbol LlvmPerf "mdk_wall_time_sec")

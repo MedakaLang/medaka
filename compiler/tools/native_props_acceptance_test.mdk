@@ -299,6 +299,7 @@ pinEntry engine = unlines [
   "issue = 1",
   "seed = 1",
   "cases = 100",
+  "detail_lines = [\"n = 0\"]",
   "failure = \"false\"",
 ]
 
@@ -1289,6 +1290,7 @@ negativeReplayPin engine name = unlines [
   "issue = 1",
   "seed = -9",
   "cases = 20",
+  "detail_lines = [\"no counterexample\"]",
   "failure = \"false\"",
 ]
 

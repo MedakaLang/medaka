@@ -161,16 +161,6 @@ test "a stdlib module owns the stdlib-homed builtins and not the prelude's" =
       implPlacement (StdlibModule "u8") (ifaceIn "x" "I") [builtin "Int"],
     ]
 
-test "a module whose ownership the driver did not supply is allowed a stdlib-homed builtin" =
-  expectEqual
-    [PlacedByType "U8", Orphan ["x", "core"]]
-    [
-      implPlacement (UnknownOwner "np_runtime_dep_1.u8") (ifaceIn "x" "I") [
-        builtin "U8",
-      ],
-      implPlacement (UnknownOwner "app") (ifaceIn "x" "I") [builtin "Int"],
-    ]
-
 test "the message names the modules that may declare the impl, and no list when none is known" =
   expectEqual
     [
