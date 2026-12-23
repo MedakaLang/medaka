@@ -1,5 +1,5 @@
 # META
-source_lines=1545
+source_lines=1560
 stages=DESUGAR,MARK
 # SOURCE
 -- Identity + registry substrate — Stage A-2 unit A-2.0
@@ -600,11 +600,6 @@ export
 spEmpty : SpellingPop a
 spEmpty = SpellingPop omEmpty omEmpty []
 
--- A population whose floor is already [floor] and which has no rows.
-export
-spFromFloor : OrdMap a -> SpellingPop a
-spFromFloor floor = SpellingPop omEmpty floor []
-
 -- The population whose three projections are [rows], [floor] and [collided],
 -- for a reader rebuilding one from projections it was written as.  It checks
 -- nothing: projections that `spInsert` would not have produced stay so.
@@ -682,6 +677,26 @@ spLookupIdent ident spelling pop =
     (row => match row
       (_, _, payload) => payload)
     (find (row => spRowIdent row == ident) (spCandsOf spelling pop))
+
+-- The payload of the declaration an occurrence spelled [spelling] denotes: the
+-- one its [ident] names, or the latest under the spelling for an occurrence
+-- no scope resolved, which only a rejected module or a tree with no resolve
+-- holds.  An identity with no row answers nothing, never the spelling's.
+export
+spLookup : Option Ident -> String -> SpellingPop a -> Option a
+spLookup (Some ident) spelling pop = spLookupIdent ident spelling pop
+spLookup None spelling pop = omLookup spelling (spFloor pop)
+
+-- Every payload, one per declaration: a spelling's rows, or its floor when only
+-- unstamped declarations have it.
+export
+spPayloads : SpellingPop a -> List a
+spPayloads pop =
+  flatMap
+    ((spelling, payload) => match spCandsOf spelling pop
+      [] => [payload]
+      cands => map ((_, _, p) => p) cands)
+    (entries (spFloor pop))
 
 -- ── The COMPOSITE assoc-list half (A-2.4) ─────────────────────────────────
 -- `lookupTab`'s peer for a table whose key carries ORDINALS as well as
@@ -1674,8 +1689,6 @@ headU = HkDecl (TkBare NsType "Box")
 (DData Abstract "SpellingPop" ("a") ((variant "SpellingPop" (ConPos (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Ident") (TyCon "String") (TyVar "a")))) (TyApp (TyCon "OrdMap") (TyVar "a")) (TyApp (TyCon "List") (TyCon "String"))))) ())
 (DTypeSig true "spEmpty" (TyApp (TyCon "SpellingPop") (TyVar "a")))
 (DFunDef false "spEmpty" () (EApp (EApp (EApp (EVar "SpellingPop") (EVar "omEmpty")) (EVar "omEmpty")) (EListLit)))
-(DTypeSig true "spFromFloor" (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyApp (TyCon "SpellingPop") (TyVar "a"))))
-(DFunDef false "spFromFloor" ((PVar "floor")) (EApp (EApp (EApp (EVar "SpellingPop") (EVar "omEmpty")) (EVar "floor")) (EListLit)))
 (DTypeSig true "spFromProjections" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Ident") (TyCon "String") (TyVar "a")))) (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "SpellingPop") (TyVar "a"))))))
 (DFunDef false "spFromProjections" ((PVar "rows") (PVar "floor") (PVar "collided")) (EApp (EApp (EApp (EVar "SpellingPop") (EVar "rows")) (EVar "floor")) (EVar "collided")))
 (DTypeSig true "spInsert" (TyFun (TyApp (TyCon "Option") (TyCon "Ident")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyVar "a") (TyFun (TyApp (TyCon "SpellingPop") (TyVar "a")) (TyApp (TyCon "SpellingPop") (TyVar "a"))))))))
@@ -1697,6 +1710,11 @@ headU = HkDecl (TkBare NsType "Box")
 (DFunDef false "spCandsOf" ((PVar "spelling") (PVar "pop")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "spelling")) (EApp (EVar "spRows") (EVar "pop")))))
 (DTypeSig true "spLookupIdent" (TyFun (TyCon "Ident") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "SpellingPop") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))))
 (DFunDef false "spLookupIdent" ((PVar "ident") (PVar "spelling") (PVar "pop")) (EApp (EApp (EVar "map") (ELam ((PVar "row")) (EMatch (EVar "row") (arm (PTuple PWild PWild (PVar "payload")) () (EVar "payload"))))) (EApp (EApp (EVar "find") (ELam ((PVar "row")) (EBinOp "==" (EApp (EVar "spRowIdent") (EVar "row")) (EVar "ident")))) (EApp (EApp (EVar "spCandsOf") (EVar "spelling")) (EVar "pop")))))
+(DTypeSig true "spLookup" (TyFun (TyApp (TyCon "Option") (TyCon "Ident")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "SpellingPop") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))))
+(DFunDef false "spLookup" ((PCon "Some" (PVar "ident")) (PVar "spelling") (PVar "pop")) (EApp (EApp (EApp (EVar "spLookupIdent") (EVar "ident")) (EVar "spelling")) (EVar "pop")))
+(DFunDef false "spLookup" ((PCon "None") (PVar "spelling") (PVar "pop")) (EApp (EApp (EVar "omLookup") (EVar "spelling")) (EApp (EVar "spFloor") (EVar "pop"))))
+(DTypeSig true "spPayloads" (TyFun (TyApp (TyCon "SpellingPop") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
+(DFunDef false "spPayloads" ((PVar "pop")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "spelling") (PVar "payload"))) (EMatch (EApp (EApp (EVar "spCandsOf") (EVar "spelling")) (EVar "pop")) (arm (PList) () (EListLit (EVar "payload"))) (arm (PVar "cands") () (EApp (EApp (EVar "map") (ELam ((PTuple PWild PWild (PVar "p"))) (EVar "p"))) (EVar "cands")))))) (EApp (EVar "entries") (EApp (EVar "spFloor") (EVar "pop")))))
 (DTypeSig false "regKeyEq" (TyFun (TyCon "RegKey") (TyFun (TyCon "RegKey") (TyCon "Bool"))))
 (DFunDef false "regKeyEq" ((PCon "RegKey" (PVar "k1") (PVar "o1")) (PCon "RegKey" (PVar "k2") (PVar "o2"))) (EBinOp "&&" (EApp (EApp (EVar "intsEq") (EVar "o1")) (EVar "o2")) (EApp (EApp (EVar "tabKeysEq") (EVar "k1")) (EVar "k2"))))
 (DTypeSig false "intsEq" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bool"))))
@@ -1948,8 +1966,6 @@ headU = HkDecl (TkBare NsType "Box")
 (DData Abstract "SpellingPop" ("a") ((variant "SpellingPop" (ConPos (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Ident") (TyCon "String") (TyVar "a")))) (TyApp (TyCon "OrdMap") (TyVar "a")) (TyApp (TyCon "List") (TyCon "String"))))) ())
 (DTypeSig true "spEmpty" (TyApp (TyCon "SpellingPop") (TyVar "a")))
 (DFunDef false "spEmpty" () (EApp (EApp (EApp (EVar "SpellingPop") (EVar "omEmpty")) (EVar "omEmpty")) (EListLit)))
-(DTypeSig true "spFromFloor" (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyApp (TyCon "SpellingPop") (TyVar "a"))))
-(DFunDef false "spFromFloor" ((PVar "floor")) (EApp (EApp (EApp (EVar "SpellingPop") (EVar "omEmpty")) (EVar "floor")) (EListLit)))
 (DTypeSig true "spFromProjections" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Ident") (TyCon "String") (TyVar "a")))) (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "SpellingPop") (TyVar "a"))))))
 (DFunDef false "spFromProjections" ((PVar "rows") (PVar "floor") (PVar "collided")) (EApp (EApp (EApp (EVar "SpellingPop") (EVar "rows")) (EVar "floor")) (EVar "collided")))
 (DTypeSig true "spInsert" (TyFun (TyApp (TyCon "Option") (TyCon "Ident")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyVar "a") (TyFun (TyApp (TyCon "SpellingPop") (TyVar "a")) (TyApp (TyCon "SpellingPop") (TyVar "a"))))))))
@@ -1971,6 +1987,11 @@ headU = HkDecl (TkBare NsType "Box")
 (DFunDef false "spCandsOf" ((PVar "spelling") (PVar "pop")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "spelling")) (EApp (EVar "spRows") (EVar "pop")))))
 (DTypeSig true "spLookupIdent" (TyFun (TyCon "Ident") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "SpellingPop") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))))
 (DFunDef false "spLookupIdent" ((PVar "ident") (PVar "spelling") (PVar "pop")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (EMatch (EVar "row") (arm (PTuple PWild PWild (PVar "payload")) () (EVar "payload"))))) (EApp (EApp (EDictApp "find") (ELam ((PVar "row")) (EBinOp "==" (EApp (EVar "spRowIdent") (EVar "row")) (EVar "ident")))) (EApp (EApp (EVar "spCandsOf") (EVar "spelling")) (EVar "pop")))))
+(DTypeSig true "spLookup" (TyFun (TyApp (TyCon "Option") (TyCon "Ident")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "SpellingPop") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))))
+(DFunDef false "spLookup" ((PCon "Some" (PVar "ident")) (PVar "spelling") (PVar "pop")) (EApp (EApp (EApp (EVar "spLookupIdent") (EVar "ident")) (EVar "spelling")) (EVar "pop")))
+(DFunDef false "spLookup" ((PCon "None") (PVar "spelling") (PVar "pop")) (EApp (EApp (EVar "omLookup") (EVar "spelling")) (EApp (EVar "spFloor") (EVar "pop"))))
+(DTypeSig true "spPayloads" (TyFun (TyApp (TyCon "SpellingPop") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
+(DFunDef false "spPayloads" ((PVar "pop")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "spelling") (PVar "payload"))) (EMatch (EApp (EApp (EVar "spCandsOf") (EVar "spelling")) (EVar "pop")) (arm (PList) () (EListLit (EVar "payload"))) (arm (PVar "cands") () (EApp (EApp (EMethodRef "map") (ELam ((PTuple PWild PWild (PVar "p"))) (EVar "p"))) (EVar "cands")))))) (EApp (EVar "entries") (EApp (EVar "spFloor") (EVar "pop")))))
 (DTypeSig false "regKeyEq" (TyFun (TyCon "RegKey") (TyFun (TyCon "RegKey") (TyCon "Bool"))))
 (DFunDef false "regKeyEq" ((PCon "RegKey" (PVar "k1") (PVar "o1")) (PCon "RegKey" (PVar "k2") (PVar "o2"))) (EBinOp "&&" (EApp (EApp (EVar "intsEq") (EVar "o1")) (EVar "o2")) (EApp (EApp (EVar "tabKeysEq") (EVar "k1")) (EVar "k2"))))
 (DTypeSig false "intsEq" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bool"))))

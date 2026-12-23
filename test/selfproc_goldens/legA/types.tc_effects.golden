@@ -3,12 +3,13 @@ argumentAuthority : TcEnv -> Param -> Option Expr -> Mono -> Authority
 atomsAbsorbedInto : Int -> List AbsorptionEvent -> List Atom
 beginEffectContract : ModuleCtx -> EffRow -> Mono -> (Map Int Unit, Map Int Unit)
 beginEffectSummaryScope : ModuleCtx -> Unit -> Unit
+bodySpine : ModuleCtx -> Int -> Ty -> Ty
 borrowedEffectCells : ModuleCtx -> Mono -> Map Int (Ref Effvar) -> Map Int (Ref Effvar)
 checkArgEffVarCoverage : ModuleCtx -> Option String -> List (String, List Kind) -> String -> Ty -> Unit
 checkArgEffVars : ModuleCtx -> Option String -> String -> Ty -> List (String, List Atom) -> List (String, List Atom) -> List String -> Unit
 checkEffVarAtoms : ModuleCtx -> String -> List (String, List Atom) -> List (String, Ref Effvar) -> Option Loc -> Unit
-checkEffectEscape : DynCtx -> List (String, Ty) -> String -> List Atom -> EffRow -> Unit
-checkEffectEscapeIn : ModuleCtx -> GroupCtx -> List (String, Ty) -> String -> List Atom -> EffRow -> Unit
+checkEffectEscape : DynCtx -> Int -> String -> List Atom -> EffRow -> Unit
+checkEffectEscapeIn : ModuleCtx -> GroupCtx -> Int -> String -> List Atom -> EffRow -> Unit
 checkIfaceMethodEffs : ModuleCtx -> String -> List (String, List Kind) -> List IfaceMethod -> Unit
 checkImplEffVarRigidity : ModuleCtx -> String -> List (String, List Kind) -> Ty -> List (String, Ref Effvar) -> Bool -> List String -> Option Loc -> Unit
 checkIndexOnlyEffVarsOpen : ModuleCtx -> String -> Option Loc -> List String -> Unit
@@ -31,8 +32,7 @@ effVarCellPerformed : String -> List (String, Ref Effvar) -> List (Int, Int) -> 
 effVarChargedOccs : GraphCtx -> Ty -> List (String, List Atom)
 effVarOccAtoms : GraphCtx -> Ty -> List (String, List Atom)
 effVarOccEscape : GraphCtx -> String -> List Atom -> List (String, List Atom) -> List Atom
-effectSiteOf : ModuleCtx -> String -> Option String -> Option Authority -> Option Loc
-expandReturnSpine : ModuleCtx -> Ty -> Ty
+effectSiteOf : ModuleCtx -> ObligationSite -> Option String -> Option Authority -> Option Loc
 extensionBase : Expr -> Option Expr
 failureBound : SummaryFailure ObligationSite -> Option Authority
 finishEffectContract : DynCtx -> (Map Int Unit, Map Int Unit) -> Unit
@@ -51,6 +51,7 @@ launderEscapeFromLog : GraphCtx -> List EffRow -> List EffRow -> List Absorption
 launderOpenActualArrow : GraphCtx -> EffRow -> List AbsorptionEvent -> List Atom
 leftmostPart : Expr -> Expr
 lessDeferred : List Atom -> List Atom -> List Atom
+locWithin : Loc -> Loc -> Bool
 localBindingSummary : ModuleCtx -> LetBind -> (String, BindingSummary)
 localRole : Bool -> BindingRole
 markBinders : Ref (Map Int Unit) -> List (Ref Authvar) -> Unit
@@ -81,3 +82,5 @@ settleOpenScopeQualifiers : ModuleCtx -> Unit -> Unit
 signatureRow : ModuleCtx -> Option GroupCtx -> String -> List Atom -> List Atom -> Option (List Atom, Option String)
 summaryEscape : GraphCtx -> Bool -> List Atom -> List Atom -> List Atom
 undeterminedRetEffVars : ModuleCtx -> List (String, List Kind) -> Ty -> List String
+withinBound : Authority -> Option Authority -> Bool
+writesEffects : ModuleCtx -> Ty -> Bool

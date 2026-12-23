@@ -311,7 +311,7 @@ boundInsert (n :: rest) b = boundInsert rest (omInsert n "" b)
 -- every reference for a value.  A candidate that does not
 -- generalize with predicates abstracts nothing and its uses stay plain variables.
 localAbsCandidate : Expr -> Bool
-localAbsCandidate e = isSyntacticValue ctorHeadShaped e
+localAbsCandidate e = isSyntacticValue (_ name => ctorHeadShaped name) e
 
 localAbsCandidateBind : LetBind -> Bool
 localAbsCandidateBind (LetBind _ clauses _ _) =
@@ -1328,7 +1328,7 @@ finishModuleMarking mm env grouped prog =
 (DFunDef false "boundInsert" ((PList) (PVar "b")) (EVar "b"))
 (DFunDef false "boundInsert" ((PCons (PVar "n") (PVar "rest")) (PVar "b")) (EApp (EApp (EVar "boundInsert") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit (LString ""))) (EVar "b"))))
 (DTypeSig false "localAbsCandidate" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "localAbsCandidate" ((PVar "e")) (EApp (EApp (EVar "isSyntacticValue") (EVar "ctorHeadShaped")) (EVar "e")))
+(DFunDef false "localAbsCandidate" ((PVar "e")) (EApp (EApp (EVar "isSyntacticValue") (ELam (PWild (PVar "name")) (EApp (EVar "ctorHeadShaped") (EVar "name")))) (EVar "e")))
 (DTypeSig false "localAbsCandidateBind" (TyFun (TyCon "LetBind") (TyCon "Bool")))
 (DFunDef false "localAbsCandidateBind" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "anyList") (EVar "localAbsCandidateClause")) (EVar "clauses")))
 (DTypeSig false "localAbsCandidateClause" (TyFun (TyCon "FunClause") (TyCon "Bool")))
@@ -1562,7 +1562,7 @@ finishModuleMarking mm env grouped prog =
 (DFunDef false "boundInsert" ((PList) (PVar "b")) (EVar "b"))
 (DFunDef false "boundInsert" ((PCons (PVar "n") (PVar "rest")) (PVar "b")) (EApp (EApp (EVar "boundInsert") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit (LString ""))) (EVar "b"))))
 (DTypeSig false "localAbsCandidate" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "localAbsCandidate" ((PVar "e")) (EApp (EApp (EVar "isSyntacticValue") (EVar "ctorHeadShaped")) (EVar "e")))
+(DFunDef false "localAbsCandidate" ((PVar "e")) (EApp (EApp (EVar "isSyntacticValue") (ELam (PWild (PVar "name")) (EApp (EVar "ctorHeadShaped") (EVar "name")))) (EVar "e")))
 (DTypeSig false "localAbsCandidateBind" (TyFun (TyCon "LetBind") (TyCon "Bool")))
 (DFunDef false "localAbsCandidateBind" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "anyList") (EVar "localAbsCandidateClause")) (EVar "clauses")))
 (DTypeSig false "localAbsCandidateClause" (TyFun (TyCon "FunClause") (TyCon "Bool")))

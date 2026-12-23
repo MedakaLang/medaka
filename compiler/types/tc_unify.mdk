@@ -311,6 +311,7 @@ effectSiteKey fn label = "\{fn}\t\{label}"
 obligationSiteHere : ModuleCtx -> Bool -> ObligationSite
 obligationSiteHere mctx covering = ObligationSite {
   osLoc = mctx.mcLoc,
+  osBody = mctx.mcJudged,
   osFn = mctx.mcCells.currentFn.value,
   osCovering = covering,
 }

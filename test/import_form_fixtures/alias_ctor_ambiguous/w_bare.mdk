@@ -1,0 +1,7 @@
+-- THE REFUSAL.  Two wildcards bring two constructors `Node`, so the bare spelling
+-- names neither: one row per occurrence.
+import ca.*
+import cb.*
+
+x : TA
+x = Node 1

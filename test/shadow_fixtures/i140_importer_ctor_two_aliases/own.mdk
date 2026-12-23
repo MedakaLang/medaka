@@ -1,0 +1,27 @@
+import a as A
+
+data T = T String | U | P { shared : Int, own : Int } deriving (Eq, Ord, Debug)
+
+showOwn : T -> String
+showOwn (T s) = "own.T \{s}"
+showOwn U = "own.U"
+showOwn (P { shared, own }) = "own.P \{shared} \{own}"
+
+showA : A.T -> String
+showA A.T = "a.T"
+showA (A.U m n) = "a.U \{m} \{n}"
+showA (A.P { px, shared }) = "a.P \{px} \{shared}"
+
+main =
+  println (showOwn (T "s"))
+  println (showOwn U)
+  println (showOwn (P { shared = 1, own = 2 }))
+  println (showA A.T)
+  println (showA (A.U 3 4))
+  println (showA (A.P { px = 5, shared = 6 }))
+  let a = A.P { px = 7, shared = 8 }
+  let p = P { shared = 9, own = 10 }
+  println (showA (A.P { a | shared = 80 }))
+  println (showOwn (P { p | shared = 90 }))
+  println (debug (A.U 1 2, T "x", U, a, p))
+  println (debug (compare A.T (A.U 0 0), compare (T "x") U, T "x" == T "x"))

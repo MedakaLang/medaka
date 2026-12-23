@@ -496,14 +496,20 @@ linkSolutions owner makeJoin xs0 = go xs0
   where
     go [] = ()
     go (node :: rest) =
-      let row = match M.values node.ewnLeaves.value
-        [] => EffRow node.ewnAtoms.value None
-        [cell] => EffRow node.ewnAtoms.value (Some cell)
-        cells => EffRow node.ewnAtoms.value (Some (makeJoin cells))
+      let row =
+        rowOfCells makeJoin node.ewnAtoms.value (M.values node.ewnLeaves.value)
       match !node.ewnCell
         ESummary _ _ _ => solveSummaryCell owner node.ewnCell row
         _ => linkRow node.ewnCell row
       go rest
+
+rowOfCells : (List (Ref Effvar) -> Ref Effvar) ->
+  List Atom ->
+  List (Ref Effvar) ->
+  EffRow
+rowOfCells _ atoms [] = EffRow atoms None
+rowOfCells _ atoms [cell] = EffRow atoms (Some cell)
+rowOfCells makeJoin atoms cells = EffRow atoms (Some (makeJoin cells))
 
 missingLeaves : List (Ref Effvar) -> Map Int Unit -> Bool
 missingLeaves [] _ = False
@@ -511,28 +517,18 @@ missingLeaves (cell :: rest) upper =
   not (M.has (effvarId cell) upper) || missingLeaves rest upper
 
 validateRelations : SummarySolver c ->
-  Map Int Unit ->
+  (Int -> RowRelation c -> RowRelation c) ->
   (Bool -> List Atom -> List Atom -> List Atom) ->
   List (RowRelation c) ->
   List (SummaryFailure c)
-validateRelations solver protected escape xs0 = go xs0
+validateRelations solver publish escape xs0 = go xs0
   where
     go [] = []
     go (rel :: rest) =
       if rowHasSummary rel.esrLower
         || rowHasSummary rel.esrUpper then match solver.essStack.value
-        _ :: parent :: _ =>
-          retainRowAt parent.essLevel rel.esrLower
-          retainRowAt parent.essLevel rel.esrUpper
-          parent.essRelations :=
-            RowRelation {
-                esrLower = rel.esrLower,
-                esrUpper = rel.esrUpper,
-                esrExact = rel.esrExact,
-                esrContext = rel.esrContext,
-                esrProtected = protected,
-              }
-              :: parent.essRelations.value
+        scope :: parent :: _ =>
+          handOutward scope parent publish rel
           go rest
         -- An unresolved summary relation at the outermost boundary is a real
         -- unsatisfied effect obligation, not a reason to reach for a nonexistent
@@ -638,10 +634,23 @@ isSymbolic q = match authVars q
   _ => True
 
 -- A residual proof may move outward, but a local scheme cannot freshen its
--- flexible endpoints away from that proof. Keep exactly those leaves at the
--- parent's level; protected leaves retain their identities and protection.
-retainRowAt : Int -> EffRow -> Unit
-retainRowAt level row = retainLeavesAt level (snd (rowFlat row))
+-- flexible endpoints away from that proof. Keep exactly those leaves, and the
+-- authorities the row's atoms name, at the parent's level; protected leaves and
+-- [rigid] authorities retain their identities and protection.
+retainRowAt : Map Int Unit -> Int -> EffRow -> Unit
+retainRowAt rigid level row =
+  let (atoms, cells) = rowFlat row
+  retainLeavesAt level cells
+  fold
+    (_ cell => retainAuthAt rigid level cell)
+    ()
+    (flatMap (atom => authVars (atomAuth atom)) atoms)
+
+retainAuthAt : Map Int Unit -> Int -> Ref Authvar -> Unit
+retainAuthAt rigid level cell = match !cell
+  AUnbound id old top pat name if old > level && not (M.has id rigid) =>
+    cell := AUnbound id level top pat name
+  _ => ()
 
 retainLeavesAt : Int -> List (Ref Effvar) -> Unit
 retainLeavesAt _ [] = ()
@@ -685,7 +694,8 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
   let initialAllowances =
     snd (rowFlatMembers [] (M.values scope.essAllowances.value))
   let outward = outerRelationLeaves scope untransferred
-  let pending = transferAllowanceRelations solver frozen outward untransferred
+  let publish = publishedRelation scope frozen rigidAuths escape makeJoin
+  let pending = transferAllowanceRelations solver publish outward untransferred
   transferAllowances solver initialAllowances
   transferOutwardChoices solver roles.rlOutwardRows
   let retained2 = collapseInclusionCycles scope frozen retained pending
@@ -741,8 +751,17 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
     escape
     makeJoin
     makeResidual
-  let unproven = filter (rel => not (relationProven escape rel)) residual0
-  let failures = validateRelations solver frozen escape unproven
+  let bounded = filter (rel => not (relationProven escape rel)) residual0
+  solveFromAbove
+    scope
+    frozen
+    (leafSet (snd (rowFlatMembers [] (M.values borrowed))))
+    escape
+    makeJoin
+    widen
+    (filter summaryFreeRelation bounded)
+  let unproven = filter (rel => not (relationProven escape rel)) bounded
+  let failures = validateRelations solver publish escape unproven
   -- Row validation may have derived new authority obligations; solve the
   -- variables they bound, then decide every obligation this scope owns.
   let eligible = solveOwnedStaged scope rigidAuths roles widen
@@ -761,6 +780,101 @@ closeSummaryScope solver protected rigidAuths roles retained borrowed escape mak
   ScopeOutcome {
     esoFailures = failures ++ authFailures,
     esoResiduals = residuals,
+  }
+
+-- What still fails after the least solutions may hold a flexible row this
+-- scope owns that is bounded only from above: the row of a callback an
+-- unsigned function runs where a declared row must cover it.  Such a row has a
+-- solution within its bounds.  An input's is the greatest one, so the function
+-- admits every callback its bounds do, and any other row's is the pure one.
+-- A relation whose upper row holds a flexible member fixes no bound.
+-- Substituting a row leaves a proven relation proven, and the caller checks
+-- the others afterwards, so a relation no row satisfies still fails.
+solveFromAbove : SummaryScope c ->
+  Map Int Unit ->
+  Map Int Unit ->
+  (Bool -> List Atom -> List Atom -> List Atom) ->
+  (List (Ref Effvar) -> Ref Effvar) ->
+  (Int -> Authority -> Authority) ->
+  List (RowRelation c) ->
+  Unit
+solveFromAbove scope frozen inputs escape makeJoin widen relations =
+  let bounds = fold (boundLeaves scope frozen escape widen) M.empty relations
+  M.foldWithKey
+    (_ id bound =>
+      let row =
+        if M.has id inputs then
+          rowOfCells makeJoin bound.ubAtoms (M.values bound.ubMembers)
+        else
+          EffRow [] None
+      linkRow bound.ubCell row)
+    ()
+    bounds
+
+-- The meet of the rows an owned flexible leaf is bounded by.
+data UpperBound = UpperBound {
+  ubCell : Ref Effvar,
+  ubAtoms : List Atom,
+  ubMembers : Map Int (Ref Effvar),
+}
+
+-- Each owned flexible leaf the relation's lower row has beyond its upper one,
+-- with its bound narrowed by that upper row.
+boundLeaves : SummaryScope c ->
+  Map Int Unit ->
+  (Bool -> List Atom -> List Atom -> List Atom) ->
+  (Int -> Authority -> Authority) ->
+  Map Int UpperBound ->
+  RowRelation c ->
+  Map Int UpperBound
+boundLeaves scope frozen escape widen bounds rel =
+  let (atoms, upperCells) = rowFlat rel.esrUpper
+  if anyList (eligibleUpper scope frozen) upperCells then
+    bounds
+  else
+    fold
+      (acc cell =>
+        let id = effvarId cell
+        let bound = visibleBound widen cell atoms upperCells
+        let met = option bound (meetBounds escape bound) (M.get id acc)
+        M.insert id met acc)
+      bounds
+      (filter (eligibleUpper scope frozen) (snd (rowFlat rel.esrLower)))
+
+-- The part of a row a leaf may be solved to.  An atom at an authority a
+-- pattern opened after the leaf was made is no part of it ([widen] moves such
+-- an authority): the leaf's binding would publish that authority as one its
+-- caller chooses.
+visibleBound : (Int -> Authority -> Authority) ->
+  Ref Effvar ->
+  List Atom ->
+  List (Ref Effvar) ->
+  UpperBound
+visibleBound widen cell atoms members =
+  let level = inclusionLevel cell
+  UpperBound {
+    ubCell = cell,
+    ubAtoms =
+      filter
+        (atom => authSub (widen level (atomAuth atom)) (atomAuth atom))
+        atoms,
+    ubMembers =
+      fold (acc member => M.insert (effvarId member) member acc) M.empty members,
+  }
+
+-- A row within both.  Two atoms of one label neither of which covers the other
+-- leave that label out.
+meetBounds : (Bool -> List Atom -> List Atom -> List Atom) ->
+  UpperBound ->
+  UpperBound ->
+  UpperBound
+meetBounds escape a b =
+  let within = bound atom => isEmptyL (escape False [atom] bound.ubAtoms)
+  UpperBound {
+    ubCell = a.ubCell,
+    ubAtoms =
+      atomsUnion (filter (within b) a.ubAtoms) (filter (within a) b.ubAtoms),
+    ubMembers = M.intersection a.ubMembers b.ubMembers,
   }
 
 -- ── authorities ────────────────────────────────────────────────────────────
@@ -1466,46 +1580,118 @@ selectTransferRows work (root :: rest) =
     selectTransferRows work next
 
 transferAllowanceRelations : SummarySolver c ->
-  Map Int Unit ->
+  (Int -> RowRelation c -> RowRelation c) ->
   Map Int Unit ->
   List (RowRelation c) ->
   List (RowRelation c)
-transferAllowanceRelations solver protected outward relations =
+transferAllowanceRelations solver publish outward relations =
   match solver.essStack.value
-    _ :: parent :: _ =>
+    scope :: parent :: _ =>
       if M.isEmpty outward then
         relations
       else
         let work = indexTransferRelations relations 0 M.empty M.empty
         selectTransferRows work (M.keys outward)
-        partitionTransferred parent protected work.etwSelected.value 0 relations
+        partitionTransferred
+          scope
+          parent
+          publish
+          work.etwSelected.value
+          0
+          relations
     _ => relations
 
 partitionTransferred : SummaryScope c ->
-  Map Int Unit ->
+  SummaryScope c ->
+  (Int -> RowRelation c -> RowRelation c) ->
   Map Int Unit ->
   Int ->
   List (RowRelation c) ->
   List (RowRelation c)
-partitionTransferred parent protected selected id0 xs0 = go id0 xs0
+partitionTransferred scope parent publish selected id0 xs0 = go id0 xs0
   where
     go _ [] = []
     go id (rel :: rest) =
       if M.has id selected then
-        retainRowAt parent.essLevel rel.esrLower
-        retainRowAt parent.essLevel rel.esrUpper
-        parent.essRelations :=
-          RowRelation {
-              esrLower = rel.esrLower,
-              esrUpper = rel.esrUpper,
-              esrExact = rel.esrExact,
-              esrContext = rel.esrContext,
-              esrProtected = protected,
-            }
-            :: parent.essRelations.value
+        handOutward scope parent publish rel
         go (id + 1) rest
       else
         rel :: go (id + 1) rest
+
+-- A relation leaves [scope] with the inference choices it names: [parent]
+-- solves those, since a choice nothing registers there is never solved.  A
+-- tail [scope] merely observed stays a leaf.
+handOutward : SummaryScope c ->
+  SummaryScope c ->
+  (Int -> RowRelation c -> RowRelation c) ->
+  RowRelation c ->
+  Unit
+handOutward scope parent publish rel =
+  M.foldWithKey
+    (_ id _ => match M.get id scope.essExistentials.value
+      Some cell =>
+        parent.essExistentials := M.insert id cell parent.essExistentials.value
+      None => ())
+    ()
+    (relationRoots rel)
+  parent.essRelations :=
+    publish parent.essLevel rel :: parent.essRelations.value
+
+-- The relation as the scope at [level] may hold it.  The closing scope's scheme
+-- can quantify nothing the relation names, so its flexible rows and authorities
+-- are kept at [level].  An authority a pattern opened in the closing scope
+-- means nothing outside it, and the binding's row reads it as the whole domain,
+-- which would loosen a bound that names it: an upper atom at one is dropped,
+-- once the lower atoms the upper row covers are discharged.  So is an upper atom
+-- at any authority of the closing scope when the row has a flexible tail of that
+-- scope: the tail admits what the atom did, and the scheme may quantify it.
+publishedRelation : SummaryScope c ->
+  Map Int Unit ->
+  Map Int Unit ->
+  (Bool -> List Atom -> List Atom -> List Atom) ->
+  (List (Ref Effvar) -> Ref Effvar) ->
+  Int ->
+  RowRelation c ->
+  RowRelation c
+publishedRelation scope protected rigidAuths escape makeJoin level rel =
+  let (lowerAtoms, lowerCells) = rowFlat rel.esrLower
+  let (upperAtoms, upperCells) = rowFlat rel.esrUpper
+  let hasOwnTail =
+    anyList
+      (cell =>
+        M.has (effvarId cell) scope.essExistentials.value
+          && not (M.has (effvarId cell) protected))
+      upperCells
+  let dropped =
+    atom =>
+      anyList
+        (cell =>
+          authvarId cell > scope.essEffvarFloor
+            && (hasOwnTail || M.has (authvarId cell) rigidAuths))
+        (authVars (atomAuth atom))
+  let (lower, upper) =
+    if anyList dropped upperAtoms then
+      (
+        rowOfCells
+          makeJoin
+          (escape rel.esrExact lowerAtoms upperAtoms)
+          lowerCells,
+        rowOfCells
+          makeJoin
+          (filter (atom => not (dropped atom)) upperAtoms)
+          upperCells,
+      )
+    else
+      (rel.esrLower, rel.esrUpper)
+  retainRowAt rigidAuths level lower
+  retainRowAt rigidAuths level upper
+  RowRelation {
+    esrLower = lower,
+    esrUpper = upper,
+    esrExact = rel.esrExact,
+    esrContext = rel.esrContext,
+    esrProtected = protected,
+  }
 
 -- Transfer before solving: only original inference choices carry this role,
 -- never external leaves introduced by a solution's borrowed residual.

@@ -95,7 +95,7 @@ implRowMethods : ModuleCtx -> DeclEnvModule -> ImplRow -> Option (List ImplMetho
 instanceMethodClauses : ModuleCtx -> ImplRow -> String -> Option (String, List (List Pat, Expr))
 instanceMethodIsValue : ModuleCtx -> String -> IfaceRef -> List Mono -> Bool
 interpEVars : InterpPart -> List String
-isDeclaredCtorHead : TcEnv -> String -> Bool
+isDeclaredCtorHead : TcEnv -> Option Ident -> String -> Bool
 isLetrecGroup : List String -> Bool
 isNonexpansive : TcEnv -> Expr -> Bool
 isSyntacticLambda : Expr -> Bool

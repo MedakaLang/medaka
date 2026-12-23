@@ -715,17 +715,22 @@ goal's site. Enforced by `superGoalsEntered`, called from `residualPredsOf`,
 
 ### Improvement by the one matching instance
 
-`inst`'s matcher `φ` binds the **instance's** variables. It can also answer a
-goal that still carries free metavariables, where the instance head repeats a
-variable: `impl Pick a a a` matches `Pick (List t) (List Int) (List Int)` only if
-`t = Int`, because the three bindings of `a` must be one type (#3521). Matching
-alone leaves `t` free, and a goal still open at the selection point names no
-instance (§6.2 T4). Improvement is the step that commits `t`.
+`inst`'s matcher `φ` binds the **instance's** variables and no others: a goal's
+free metavariables are constants to it. Where an instance head repeats a variable,
+the types it stands at must therefore be equal as they are:
+`impl Pick a a a` does not match `Pick (List t) (List Int) (List Int)`, and will
+only once `t = Int`. Until then the goal is not that instance's. A binding group
+keeps it in its scheme
+(`test/dict_fixtures/match-goal-variable-is-constant.mdk`), a selection beside a
+less specific instance is not stable
+(`test/dict_fixtures/match-goal-variable-stable-selection.mdk`), and a goal nothing
+settles is ambiguous (`test/dict_fixtures/match-goal-variable-ambiguous.mdk`).
+Improvement is the one step that commits `t`.
 
 **Rule.** Let `π = C τ̄` be a goal with a free metavariable. Let `U` be the
 instances of `C` in `IE` whose heads **unify** with `π`, both sides' variables
-free. If `U = {I}`, and `I`'s head matches `π` with each repeated variable's
-bindings unified jointly (the #3521 matcher), then that unifier is applied to
+free. If `U = {I}`, and `I`'s head matches `π` once each repeated variable's
+bindings are unified jointly (#3521), then that unifier is applied to
 `π`'s metavariables. Otherwise nothing is committed:
 
 - `|U| = 0`: no instance can answer the goal, and the missing-instance
@@ -797,7 +802,12 @@ is held the same way, at its binder's close:
   instantiated, to the binder enclosing the use, whose own rule then judges it.
   A leaf of that residual goal is either quantified or an enclosing scope's
   variable, which stays itself in the instantiated goal
-  (`test/dict_fixtures/local-goal-on-enclosing-var.mdk`); an own variable that
+  (`test/dict_fixtures/local-goal-on-enclosing-var.mdk`). Inside an impl body it is
+  each use's goal, not the local's own, that `requires` must give
+  (`test/dict_fixtures/impl-body-local-goal-is-its-uses.mdk`,
+  `test/dict_fixtures/impl-body-local-goal-use-undeclared.mdk`), while a leaf on the
+  head's variables alone is the body's at once
+  (`test/dict_fixtures/impl-body-local-goal-head-leaf.mdk`). An own variable that
   improvement leaves open and no type of the local mentions is ambiguous at the
   local's boundary, as at a group's.
 
@@ -2415,7 +2425,14 @@ where it sits, which variables it may touch, and what it is not allowed to do.
   type, which a sibling or the enclosing body fixes and the enclosing boundary
   otherwise defaults, while the rest of the value generalizes
   (`test/dict_fixtures/g2-literal-is-a-value.mdk`,
-  `test/dict_fixtures/d3-where-value-numeral-shared-rejected.mdk`). Connection excludes a
+  `test/dict_fixtures/d3-where-value-numeral-shared-rejected.mdk`). A recursive `where`
+  component also hands over a variable that some member's type has, another's lacks and
+  a goal of any interface mentions: the member that lacks it has no use that could
+  supply the dictionary, so the enclosing boundary determines, defaults or rejects it
+  (`test/dict_fixtures/where-group-partial-variable-determined.mdk`,
+  `test/dict_fixtures/where-group-partial-variable-ambiguous.mdk`). One no goal mentions
+  takes no dictionary and generalizes
+  (`test/dict_fixtures/where-group-partial-variable-unconstrained.mdk`). Connection excludes a
   variable from defaulting only. Improvement and determination (§3) still treat it as
   the boundary's own, so the one instance whose head unifies with a goal may bind it
   there (`wrap y = pick [y] []` still generalizes to `a -> List a`).
@@ -3344,7 +3361,7 @@ not this paragraph.
 | §6.2 **T5** (the module boundary freezes) | the boundary that owns a goal's variable rejects it when the module closes (R-SC3, the T3/T4 row) | a goal no group of its module closes is `T-AMBIGUOUS-INSTANCE` at the goal | one shape pinned (`test/dict_fixtures/s6-2-t5-later-module-does-not-determine`); see the T3/T4 row's ⚠️ |
 | §6.3 **D1** (defaulting placement) | `finalizeNumBoundary` is the one sequencer for the five local/member boundaries, the SCC boundary, and the method-body driver `inferMethodBody` (impl and default kinds); it runs the boundary's numeric defaulting primitive before `registerAmbiguousConstraintsOwnedBy`. Each method path finalizes only after body inference and rigidity, and before the later obligation drains | defaulting is the last determination step at its boundary | ✅ ENFORCED by one operation over `NumBoundary`; callers choose a policy/owner, but cannot reverse defaulting and ambiguity rejection |
 | §6.3 **D2** (defaulting substitutes, never discharges) | `groundNumVars:9273` grounds by `unify m (TCon "Int")` (`:9277`) — an ordinary unification, so the now-ground predicate is checked by whatever would have checked it | a defaulted variable's obligations are still obligations | ENFORCED by mechanism (substitution, not removal). Note the *choice* this encodes: the target is always `Int`, with no `default`-declaration analogue and no fall-through to a second type |
-| §6.3 **D3** (the taint rule) | candidate set from `numConstrainedIds`/`numObligIds`; `numChannelRootSet` intersects those roots with an impl-kind method body's instance-head and declared-method-dictionary roots, while the generic default supplies its declared method mono; `NumBoundary.nbSurvivingIds` feeds `defaultBodyLocalNumWith` | which `Num`-constrained variables may ground | ✅ ENFORCED at method bodies: shared head/dictionary roots survive local defaulting, `checkImplHeadNumObligations` rejects a missing impl-level prerequisite, and an unrelated body-local literal remains eligible for `Int` defaulting. The same owned boundary then checks non-`Num` ambiguity without changing those channels |
+| §6.3 **D3** (the taint rule) | candidate set from `numConstrainedIds`/`numObligIds`; `numChannelRootSet` intersects those roots with an impl-kind method body's instance-head and declared-method-dictionary roots, while the generic default supplies its declared method mono; `NumBoundary.nbSurvivingIds` feeds `defaultBodyLocalNumWith` | which `Num`-constrained variables may ground | ✅ ENFORCED at method bodies: shared head/dictionary roots survive local defaulting, `checkImplHeadPrerequisites` rejects a missing impl-level prerequisite, `Num`'s reduced through its instance like any other goal's, and an unrelated body-local literal remains eligible for `Int` defaulting. The same owned boundary then checks non-`Num` ambiguity without changing those channels |
 | §6.3 **D4** (level discipline) | `NumBoundaryOwnedMethodBody` carries the level entered by `inferMethodBody` (impl or default kind); each exits that level before `finalizeNumBoundary`, and `registerDispatchMonos` compares `monoUnboundVarLevels` against that owner while excluding member/surviving roots | "belongs to this boundary" vs. an inner binder's leaked obligation | ✅ ENFORCED for both method paths. Body-owned roots may be defaulted/reported; declared method, active dictionary and impl-head roots survive through the member/channel sets; a deeper generalized local is not captured. The sibling test runs success → ambiguous failure → success in one process to pin balanced exit |
 | §7 single-evaluator law | `evalMethodAt:1223`/`dictOfRoute:1025`/`applyDicts:1013` (`compiler/eval/eval.mdk`); `emitMethod:4226` (`compiler/backend/llvm_emit.mdk`); `emitMethodRef:3548` (`compiler/backend/wasm_emit.mdk`); cross-engine agreement enforced by the GATE `test/lib_engines_differential.sh`, not a shared source site | three independent emit/eval implementations of the same `Route` dispatch stay in agreement | agreement is kept by convention + the differential gate, not by one shared function body |
 | §7.1 **U1/U2** (driver unimodality) | ✅ `checkBodyImpl` is the single graph-checking driver; one-file APIs project one module from that graph result, and all consumers share the same stamping and evidence route | one checking mode and one finalization order for every consumer | enforced by `diff_compiler_check_wrapper_callers_test.mdk` plus the retained one-module relation |

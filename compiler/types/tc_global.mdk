@@ -112,6 +112,7 @@ import types.tc_state.{
   currentScopeStore,
   defaultReceiverOrdinal,
   dynAtIfSome,
+  dynJudging,
   envAtIfSome,
   mctxAtIfSome,
   wMark,
@@ -192,7 +193,6 @@ import types.tc_solve_givens.{
   givenAnswers,
   knownPredicateSlot,
   methodLevelPredicateSlots,
-  predicateSlotKnownArgs,
   predicateSlotKnownSupers,
   publishMethodPredGivens,
   registerSlotPredGivens,
@@ -224,16 +224,13 @@ import types.tc_solve_check.{
   gateRefutes,
   goalResiduals,
   withKnownSupers,
-  ifaceSelfAndSupers,
   numConstrainedIds,
-  numObligIds,
   oblPredOf,
   registerImplRequires,
   rejectUndeterminedVectors,
   rejectWithheldAmbiguity,
   reportUndeterminedNoImpl,
   reqWalkReported,
-  survivorNameOfId,
 }
 import types.tc_effects.{
   beginEffectContract,
@@ -1452,7 +1449,7 @@ implRowMatchesSuper superKey superName goal (ImplRow _ _ ir tys _ _ _) =
 -- Whether the impl head [pats] covers the super goal [goal], which is the checked
 -- impl's own head with its variables rigid: one substitution for the whole vector
 -- (`matchOneSided`, as the min⊑ selector's `tySubsumesV` and the use site's
--- `implHeadSubst` match), so a variable [pats] repeats must bind equal types, and a
+-- `matchTyMonos` match), so a variable [pats] repeats must bind equal types, and a
 -- variable of [goal] matches only a variable of [pats].  `impl D (Pair a a)` does not
 -- cover `D (Pair a b)` or `D (Pair Int Bool)`.  Effect rows are transparent on both
 -- sides.  Type constructors compare by identity (`tyStep`), as at the use site.
@@ -2171,16 +2168,6 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   -- defaulted: the method must declare its `Num` (`checkWrittenContext`).
   let methodSig = [(mname, mty, inst.mbiSurvivors)]
   let methodVarIds = sccProtectedSignatureIds methodSig
-  match kind
-    ImplBody site =>
-      checkImplHeadNumObligations
-        env.teDyn.dcModule
-        subject
-        site.ibImplTvMap
-        site.ibRequires
-        survivingNumIds
-        addedObls
-    DefaultBody => ()
   exitLevel env.teDyn.dcModule ()
   checkMethodVarsEscaped
     env.teDyn.dcModule
@@ -2206,8 +2193,8 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   -- surviving set is the intersection of this body's Num roots with head roots and
   -- declared method-dictionary roots. A return-position method variable (`lift :
   -- Num b => a -> Box b`) survives through the latter; `b` in `impl Mk (Acc b)`
-  -- survives through the former and the rigidity owner above requires its impl-level
-  -- prerequisite. An unrelated body-local root remains outside both and grounds.
+  -- survives through the former, and `checkImplHeadPrerequisites` requires its
+  -- impl-level prerequisite. An unrelated body-local root remains outside both and grounds.
   -- Group defaulting is still the wrong policy here: its arg-position-only filter
   -- measurably traded #518's S0 for a new one.
   --
@@ -2281,17 +2268,9 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
       ++ nestedRequireGoals env.teDyn.dcModule bodyRigidIds omEmpty bodyObls)
   rejectWithheldAmbiguity env.teDyn.dcModule bodyRigidIds withheld bodyObls
   -- From here on every instance-head matcher holds the method's own variables rigid, as
-  -- `declareImplHead` does an impl head's.  A default body's receiver variables do not
-  -- join them: the module-end verdict on its open goal reads the instances they reach
-  -- (`test/dict_fixtures/undetermined-method-goal-default-body.mdk`).
-  let receiverIds = match kind
-    ImplBody _ => omEmpty
-    DefaultBody =>
-      monoRootIdSet
-        (predicateSlotKnownArgs (receiverSlot iface params inst).psArgs)
-  declareRigidVars
-    env.teDyn.dcModule
-    (filter (i => not (omHasKey i receiverIds)) (omKeys methodVarIds))
+  -- `declareImplHead` does an impl head's.  A default body's receiver variables are
+  -- among them.
+  declareRigidVars env.teDyn.dcModule (omKeys methodVarIds)
   match kind
     ImplBody _ => ()
     DefaultBody =>
@@ -2543,6 +2522,7 @@ checkMethodBodyAgainst env iface kind mname mty gscope inst contract loc pats bo
       pats
       body)
   let actual = fst inferred
+  let judging = dynJudging env.teDyn
   let check =
     if inferErred && gatesBodyCascade kind then
       MethodBodyCheck {
@@ -2554,7 +2534,7 @@ checkMethodBodyAgainst env iface kind mname mty gscope inst contract loc pats bo
       match kind
         ImplBody _ =>
           rowInto
-            env.teDyn
+            judging
             True
             (inst.mbiCheckedForce ())
             (effrowNorm (snd inferred))
@@ -2574,8 +2554,8 @@ checkMethodBodyAgainst env iface kind mname mty gscope inst contract loc pats bo
       let performedAt =
         if isEmptyL eager then None else performSiteIn sites actual
       let bodyDyn = match kind
-        DefaultBody => { env.teDyn | dcMethodMismatch = Some mname }
-        ImplBody _ => env.teDyn
+        DefaultBody => { judging | dcMethodMismatch = Some mname }
+        ImplBody _ => judging
       -- The body's type meets the signature at the value the body returns.
       let valueDyn = dynAtIfSome (valueSpanLoc body) bodyDyn
       let unifyDyn = match kind
@@ -2713,79 +2693,6 @@ defaultSurvivorMap ((name, m) :: rest) subst =
   match lookupAssocI (monoTyvarId m) subst
     Some fm => (name, fm) :: defaultSurvivorMap rest subst
     None => defaultSurvivorMap rest subst
-
--- #563's narrow instance-head prerequisite check. This reads the SAME protected
--- root set that body-local Num defaulting consumes, then asks only whether a root
--- carried by [implTvMap] has declared evidence in this impl's `requires`. Pinning is
--- `checkImplHeadRigidity`'s, and every other predicate on a head variable is
--- `checkImplHeadPrerequisites`'s, which renders a Num residual with this same
--- message, so the two report it once.
-checkImplHeadNumObligations : ModuleCtx ->
-  String ->
-  List (String, Mono) ->
-  List Require ->
-  OrdMap Unit ->
-  List UObligation ->
-  Unit
-checkImplHeadNumObligations mctx subject implTvMap reqs survivingIds l0 = go l0
-  where
-    go [] = ()
-    go (o :: rest) =
-      checkImplHeadNumIds
-        mctx
-        subject
-        implTvMap
-        reqs
-        survivingIds
-        (o : UObligation).loc
-        (dedupI (numObligIds o))
-      go rest
-
-checkImplHeadNumIds : ModuleCtx ->
-  String ->
-  List (String, Mono) ->
-  List Require ->
-  OrdMap Unit ->
-  Option Loc ->
-  List Int ->
-  Unit
-checkImplHeadNumIds mctx subject implTvMap reqs survivingIds loc xs0 = go xs0
-  where
-    go [] = ()
-    go (id :: rest) =
-      match survivorNameOfId id implTvMap
-        Some vname =>
-          if omHasKey (intToString id) survivingIds
-            && not (implRequiresRoot mctx "Num" id implTvMap reqs) then
-            pushTypeErrorOnceAt
-              mctx
-              TImplMissingRequires
-              loc
-              (undeclaredImplPrerequisiteMsg subject "Num" vname)
-        None => ()
-      go rest
-
-implRequiresRoot : ModuleCtx ->
-  String ->
-  Int ->
-  List (String, Mono) ->
-  List Require ->
-  Bool
-implRequiresRoot mctx wanted id implTvMap xs0 = go xs0
-  where
-    go [] = False
-    go ((Require { requireHead = iface, requireArgs = args, ... }) :: rest) =
-      contains wanted (ifaceSelfAndSupers mctx iface)
-          && requireArgsAreRoot id implTvMap args
-        || go rest
-
-requireArgsAreRoot : Int -> List (String, Mono) -> List Ty -> Bool
-requireArgsAreRoot id implTvMap [TyVar name] = match lookupAssoc name implTvMap
-  Some m => match normalize m
-    TVar cell => tyvarId cell == id
-    _ => False
-  None => False
-requireArgsAreRoot _ _ _ = False
 
 -- Every variable an impl head quantifies, under its written name: its type
 -- variables, and its row variables as the rows they stand for.
@@ -2962,10 +2869,19 @@ checkImplHeadGoal sx subject roots methodIds givens (iface, ds, loc) =
         anyList
           (i => omHasKey (intToString i) methodIds)
           (flatMap monoUnboundIds (snd leaf))
+    -- A local binding's: its scheme carries the goal, and each use poses it.
+    let ofLocal =
+      leaf =>
+        anyList
+          (i =>
+            omHasKey
+              (intToString i)
+              sx.sxModule.mcGraph.graphRun.localAbs.lasQuantified.value)
+          (flatMap monoUnboundIds (snd leaf))
     fold
       (_ leaf => reportImplHeadResidual sx.sxModule subject roots loc leaf)
       ()
-      (filterList (leaf => not (ofMethod leaf)) leaves)
+      (filterList (leaf => not (ofMethod leaf || ofLocal leaf)) leaves)
 
 -- What a method body is given: an impl body its head and the contexts written on the
 -- impl and the method, a default body its interface at the receiver and the method's.

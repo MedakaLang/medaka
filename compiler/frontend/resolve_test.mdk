@@ -52,7 +52,6 @@ import frontend.resolve.{
   ResolvedProgram,
   ResolveWalk(..),
   aliasCtx,
-  aliasShadowedCtors,
   bestOfNames,
   contiguityErrors,
   dbName,
@@ -1510,26 +1509,6 @@ ctorsBoundBy src expected =
   expectEqual
     expected
     (flatMap (importNamesIn NsCtor importKnown) (importPathsOf src))
-
-test "a module declaring a constructor an alias import also exports still shadows it" = expectAll
-  [
-    expectEqual
-      [("A.Circle", "ma"), ("A.Square", "ma")]
-      (aliasShadowedCtors
-        importKnown
-        (parse """
-          import ma as A
-          data Mine = Circle | Square
-          """)),
-    expectEqual
-      []
-      (aliasShadowedCtors
-        importKnown
-        (parse """
-          import ma as A
-          data Mine = Other
-          """)),
-  ]
 
 -- ── clause arity ─────────────────────────────────────────────────────────
 

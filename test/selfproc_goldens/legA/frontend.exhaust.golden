@@ -8,7 +8,6 @@ bucketFor : String -> Map String (List (List Pat, Expr)) -> List (List Pat, Expr
 buildOracle : List Decl -> Oracle
 buildOracleOver : OracleAcc -> List Decl -> Oracle
 builtinArity : List (String, Int)
-builtinCtorType : List (String, TabKey)
 builtinOracle : Unit -> Oracle
 builtinOracleCache : Ref (Option Oracle)
 builtinTypeCtors : List (TabKey, List String)
@@ -29,9 +28,9 @@ collectArmBinds : Arm -> List LetBind
 collectLetBindInner : LetBind -> List LetBind
 collectLetBinds : Expr -> List LetBind
 columnCtors : Oracle -> Option TabKey -> List (List Pat) -> Option (List String)
+ctorKey : TyConOrigin -> String -> String
 dataArity : Decl -> List (String, Int)
 dataCtorFields : Decl -> List (String, List String)
-dataCtorType : Decl -> List (String, TabKey)
 dataSiblings : Decl -> List (String, List String)
 dataTypeCtors : Decl -> List (TabKey, List String)
 declBodyWarnings : Oracle -> Decl -> List (DiagCode, String, Option Loc)
@@ -78,6 +77,7 @@ isDigitC : Char -> Bool
 isEmptyArgs : List Pat -> Bool
 isIrrefutablePat : Pat -> Bool
 isOrHead : List Pat -> Bool
+keyedBySpelling : Decl -> Decl
 letBindClauses : LetBind -> List (String, (List Pat, Expr))
 letGroupWarnings : Oracle -> Expr -> List (DiagCode, String, Option Loc)
 listConsCtor : String
@@ -87,20 +87,16 @@ locatedAt : (Unit -> Option Loc) -> (DiagCode, String, Option Loc) -> (DiagCode,
 lookupRecField : Oracle -> List RecPatField -> String -> Pat
 missingCtorPat : Oracle -> List String -> Map String (List (List Pat)) -> Pat
 newtypeArity : Decl -> List (String, Int)
-newtypeCtorType : Decl -> List (String, TabKey)
 newtypeSiblings : Decl -> List (String, List String)
 newtypeTypeCtors : Decl -> List (TabKey, List String)
 nonExhaustiveClausesMsg : Oracle -> String -> Int -> List (List Pat) -> String
 oGetArity : Oracle -> String -> Int
 oGetCtorFields : Oracle -> String -> Option (List String)
 oGetCtorSiblings : Oracle -> String -> Option (List String)
-oGetCtorType : Oracle -> String -> Option TabKey
 oGetCtors : Oracle -> TabKey -> Option (List String)
 oracleAccEmpty : OracleAcc
 oracleAccExtend : OracleAcc -> List Decl -> OracleAcc
-oracleCtorName : Oracle -> String -> String
 oracleForPats : Oracle -> List Pat -> Oracle
-oracleKnownName : Oracle -> String -> String -> String
 oracleMap : List (String, a) -> Map String a
 otherwiseUnbound : Unit -> Bool
 parenWrapWit : Bool -> String -> String
@@ -140,8 +136,8 @@ usefulHead : Oracle -> Option TabKey -> List (List Pat) -> Pat -> List Pat -> Bo
 usefulWild : Oracle -> Option TabKey -> List (List Pat) -> List Pat -> Bool
 usefulWildCtors : Oracle -> Option (List String) -> List (List Pat) -> List Pat -> Bool
 usefulWitness : Oracle -> Option TabKey -> List (List Pat) -> Int -> Option (List Pat)
-variantCtorFields : Variant -> List (String, List String)
-variantCtorType : TabKey -> Variant -> (String, TabKey)
+variantCtorFields : TyConOrigin -> Variant -> List (String, List String)
+variantKeys : TyConOrigin -> List Variant -> List String
 warningMessage : (DiagCode, String, Option Loc) -> String
 witnessBranch : Oracle -> String -> List (List Pat) -> Int -> Option (List Pat)
 witnessPrepend : Pat -> Option (List Pat) -> Option (List Pat)

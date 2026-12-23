@@ -1,5 +1,5 @@
 # META
-source_lines=260
+source_lines=251
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -15,7 +15,7 @@ import types.repr.{Scheme(..), Mono(..), normalize, spineParts}
 import types.effect_authority.{Authority(..), authNorm, authvarId}
 import types.effect_invocation.{InvocationOps, Variance(..)}
 import types.manifest_publish.{InvocationOwner(..)}
-import types.registry.{spRows}
+import types.registry.{spPayloads}
 import types.capability_manifest.{
   ManifestSelector(..), EntryKey, InvocationProtocol(..)
 }
@@ -27,18 +27,9 @@ import map as IdMap
 export
 recordInvocationView : TcEnv -> Unit
 recordInvocationView env =
-  let universe =
-    flatMap
-      (cands =>
-        map
-          (c => match c
-            (_, _, sch) => sch)
-          cands)
-      (IdMap.values
-        (spRows env.teDyn.dcModule.mcGraph.crossRun.universeCtorPop.value))
   env.teDyn.dcModule.mcCells.invocationViewRef :=
     InvocationView
-      (IdMap.values env.teCtors ++ universe)
+      (spPayloads env.teCtors)
       env.teDyn.dcModule.mcCells.dataParamPolarityRef.value
       env.teDyn.dcModule.mcCells.dataParamKindsRef.value
 
@@ -270,14 +261,14 @@ completionInvocationViews entry core views =
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authNorm" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "effect_invocation") ((mem "InvocationOps" false) (mem "Variance" true))))
 (DUse false (UseGroup ("types" "manifest_publish") ((mem "InvocationOwner" true))))
-(DUse false (UseGroup ("types" "registry") ((mem "spRows" false))))
+(DUse false (UseGroup ("types" "registry") ((mem "spPayloads" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestSelector" true) (mem "EntryKey" false) (mem "InvocationProtocol" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "maxI" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("list") ((mem "get" false) (mem "range" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DTypeSig true "recordInvocationView" (TyFun (TyCon "TcEnv") (TyCon "Unit")))
-(DFunDef false "recordInvocationView" ((PVar "env")) (EBlock (DoLet false false (PVar "universe") (EApp (EApp (EVar "flatMap") (ELam ((PVar "cands")) (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PTuple PWild PWild (PVar "sch")) () (EVar "sch"))))) (EVar "cands")))) (EApp (EVar "IdMap.values") (EApp (EVar "spRows") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph") "crossRun") "universeCtorPop") "value"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "invocationViewRef")) (EApp (EApp (EApp (EVar "InvocationView") (EBinOp "++" (EApp (EVar "IdMap.values") (EFieldAccess (EVar "env") "teCtors")) (EVar "universe"))) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "dataParamPolarityRef") "value")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "dataParamKindsRef") "value"))))))
+(DFunDef false "recordInvocationView" ((PVar "env")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "invocationViewRef")) (EApp (EApp (EApp (EVar "InvocationView") (EApp (EVar "spPayloads") (EFieldAccess (EVar "env") "teCtors"))) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "dataParamPolarityRef") "value")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "dataParamKindsRef") "value"))))
 (DTypeSig true "frozenInvocationView" (TyFun (TyCon "InvocationView") (TyCon "InvocationView")))
 (DFunDef false "frozenInvocationView" ((PCon "InvocationView" (PVar "ctors") (PVar "pols") (PVar "kinds"))) (EApp (EApp (EApp (EVar "InvocationView") (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EApp (EVar "snd") (EApp (EApp (EVar "zonkScheme") (EVar "emptyZonk")) (EVar "c"))))) (EVar "ctors"))) (EVar "pols")) (EVar "kinds")))
 (DTypeSig true "publishInvocationView" (TyFun (TyCon "InvocationView") (TyCon "PublishedInvocationView")))
@@ -344,14 +335,14 @@ completionInvocationViews entry core views =
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authNorm" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "effect_invocation") ((mem "InvocationOps" false) (mem "Variance" true))))
 (DUse false (UseGroup ("types" "manifest_publish") ((mem "InvocationOwner" true))))
-(DUse false (UseGroup ("types" "registry") ((mem "spRows" false))))
+(DUse false (UseGroup ("types" "registry") ((mem "spPayloads" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestSelector" true) (mem "EntryKey" false) (mem "InvocationProtocol" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "maxI" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("list") ((mem "get" false) (mem "range" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DTypeSig true "recordInvocationView" (TyFun (TyCon "TcEnv") (TyCon "Unit")))
-(DFunDef false "recordInvocationView" ((PVar "env")) (EBlock (DoLet false false (PVar "universe") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "cands")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PTuple PWild PWild (PVar "sch")) () (EVar "sch"))))) (EVar "cands")))) (EApp (EVar "IdMap.values") (EApp (EVar "spRows") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph") "crossRun") "universeCtorPop") "value"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "invocationViewRef")) (EApp (EApp (EApp (EVar "InvocationView") (EBinOp "++" (EApp (EVar "IdMap.values") (EFieldAccess (EVar "env") "teCtors")) (EVar "universe"))) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "dataParamPolarityRef") "value")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "dataParamKindsRef") "value"))))))
+(DFunDef false "recordInvocationView" ((PVar "env")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "invocationViewRef")) (EApp (EApp (EApp (EVar "InvocationView") (EApp (EVar "spPayloads") (EFieldAccess (EVar "env") "teCtors"))) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "dataParamPolarityRef") "value")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcCells") "dataParamKindsRef") "value"))))
 (DTypeSig true "frozenInvocationView" (TyFun (TyCon "InvocationView") (TyCon "InvocationView")))
 (DFunDef false "frozenInvocationView" ((PCon "InvocationView" (PVar "ctors") (PVar "pols") (PVar "kinds"))) (EApp (EApp (EApp (EVar "InvocationView") (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EApp (EVar "snd") (EApp (EApp (EVar "zonkScheme") (EVar "emptyZonk")) (EVar "c"))))) (EVar "ctors"))) (EVar "pols")) (EVar "kinds")))
 (DTypeSig true "publishInvocationView" (TyFun (TyCon "InvocationView") (TyCon "PublishedInvocationView")))

@@ -1,0 +1,18 @@
+import a.{T(..)}
+import b as B
+
+showA : T -> String
+showA T = "a.T"
+showA (U m n) = "a.U \{m} \{n}"
+showA (P { px, shared }) = "a.P \{px} \{shared}"
+
+showB : B.T -> String
+showB (B.T n) = "b.T \{n}"
+showB B.U = "b.U"
+showB (B.P { shared, py }) = "b.P \{shared} \{py}"
+
+main =
+  println (showA (U 1 2))
+  println (showB (B.T 3))
+  println (showA (P { px = 4, shared = 5 }))
+  println (showB (B.P { shared = 6, py = "w" }))

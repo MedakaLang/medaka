@@ -25,7 +25,7 @@ import types.prelude_interface.{
   currentPreludeInterface, InterfaceKey(..), interfaceKeyOf, keysMatch
 }
 import types.publish.{PubScheme(..), liveCells, ppPubScheme, freezeRows}
-import types.registry.{spFromFloor, spFloor}
+import types.registry.{spEmpty, spFloor, spInsert}
 import types.repr.{Mono(..), Tyvar(..), Scheme(..), VecObl(..), IfaceRef(..)}
 import frontend.ast.{TyConOrigin(..), Decl, externDecls}
 import types.tc_types.{
@@ -85,7 +85,7 @@ primedCtx : Unit -> GraphCtx
 primedCtx _ =
   let g = graphOf ()
   g.crossRun.universeCtorPop :=
-    spFromFloor (omInsert "Foo" (thawed identityPub) omEmpty)
+    spInsert None "Foo" "" (thawed identityPub) spEmpty
   g.graphRun.tyvarCounter := 41
   g.graphRun.effvarCounter := 5
   g.graphRun.anyExistentialsRef := True

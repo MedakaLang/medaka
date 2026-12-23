@@ -5,7 +5,7 @@ addFieldOwnerIdents : Ident -> String -> List Field -> DataEnv -> DataEnv
 addFieldOwners : String -> List String -> Map String (List String) -> Map String (List String)
 addRecordIdentRaw : String -> String -> Ident -> List Field -> DataEnv -> DataEnv
 addVariantIdentsRaw : String -> TyConOrigin -> List Variant -> DataEnv -> DataEnv
-addVariants : TcEnv -> List (String, Mono) -> SigVars -> List Int -> List Int -> List Int -> Mono -> List Variant -> List (List (String, KindAnn)) -> TcEnv
+addVariants : TcEnv -> TyConOrigin -> String -> List (String, Mono) -> SigVars -> List Int -> List Int -> List Int -> Mono -> List Variant -> List (List (String, KindAnn)) -> TcEnv
 aliasDeclaredBy : String -> TabKey -> Bool
 aliasDfsVisit : Map String (List String) -> Ref (Map String Unit) -> Ref (List String) -> Ref (Map String Unit) -> Ref (List String) -> String -> Unit
 aliasDfsVisitAll : Map String (List String) -> Ref (Map String Unit) -> Ref (List String) -> Ref (Map String Unit) -> Ref (List String) -> List String -> Unit
@@ -33,14 +33,10 @@ constraintMethodPredicateSlot : ModuleCtx -> List String -> List (String, Mono) 
 constraintNameMonos : List String -> List (String, Mono) -> List Mono
 constraintVarNames : Constraint -> List String
 constraintVarNamesTy : Ty -> List String
-ctorExportsInto : DeclEnvModule -> Map String (List (String, String, Ident)) -> Map String (List (String, String, Ident))
-ctorIdentRow : String -> TyConOrigin -> String -> List (String, String, Ident)
 dataEnvAddDecl : Int -> Bool -> Decl -> DataEnv -> DataEnv
 dataEnvFinish : DataEnv -> DataEnv
 dataEnvFromDeclsGo : Int -> List Decl -> DataEnv -> DataEnv
 dataEnvFromRowsGo : List DeclEnvModule -> DataEnv -> DataEnv
-declCtorIdents : List Decl -> List (String, String, Ident)
-declCtorIdentsOf : Decl -> List (String, String, Ident)
 declEnvAccOf : GraphCtx -> List DeclEnvModule -> DeclEnvAcc -> DeclEnvAcc
 declEnvDeclFieldOwners : List Decl -> Map String (List String) -> Map String (List String)
 declEnvDeclOwnerModules : String -> List Decl -> Map String (List String) -> Map String (List String)
@@ -123,11 +119,8 @@ recordExistentials : GraphCtx -> List (String, Ref Authvar) -> Unit
 recordParamKinds : ModuleCtx -> TyConOrigin -> String -> List Kind -> Unit
 recordParamRowAtoms : ModuleCtx -> TyConOrigin -> String -> List (List Atom) -> Unit
 recordSolvedKinds : ModuleCtx -> TyConOrigin -> String -> Option (TabKey, List Kind) -> Unit
-reexportCtorMember : UseMember -> List (String, String, Ident) -> List (String, String, Ident)
 reexportDefiners : Map String (List (String, (String, String))) -> List UsePath -> List (String, (String, String))
 reexportDefinersOf : Map String (List (String, (String, String))) -> UsePath -> List (String, (String, String))
-reexportedCtorIdents : Map String (List (String, String, Ident)) -> List Decl -> List (String, String, Ident)
-reexportedCtorIdentsOf : Map String (List (String, String, Ident)) -> UsePath -> List (String, String, Ident)
 registerAllData : TcEnv -> List Decl -> TcEnv
 registerAllDataGo : TcEnv -> List Decl -> TcEnv
 registerAllDataScoped : TcEnv -> List Decl -> List Decl -> TcEnv
@@ -143,7 +136,6 @@ restAtoms : List (List Atom) -> List (List Atom)
 rowArgAtomsApp : ModuleCtx -> List (String, List Kind) -> TyConOrigin -> String -> List Ty -> Option (List (String, List Atom))
 rowArgAtomsIn : ModuleCtx -> List (String, List Kind) -> Ty -> List (String, List Atom)
 rowArgAtomsVarApp : ModuleCtx -> List (String, List Kind) -> String -> List Ty -> Option (List (String, List Atom))
-rowBoundByMember : UseMember -> (String, String, Ident) -> Bool
 seedNumLitFromIntAnchor : ModuleCtx -> List MethodSchemeRow -> Unit
 setMethodPredicateSlotEntry : ModuleCtx -> String -> List MethodPredicateSlot -> Unit
 settledDefinerRows : String -> Map String (List (String, String)) -> List (String, (String, String)) -> List (String, (String, String))
@@ -167,7 +159,6 @@ tyAliasNormalFormKids : List (TabKey, (List String, Ty)) -> List TabKey -> Ty ->
 tyConNamesInConstraint : Constraint -> List String
 tyConNamesInTy : Ty -> List String
 tyVarNamesWithConstraints : Ty -> List String
-variantIdentRow : String -> TyConOrigin -> Variant -> List (String, String, Ident)
 withDeclParamKinds : ModuleCtx -> List Decl -> (Unit -> a) -> a
 withSiblingOrd : List SiblingPair -> List DeclEnvModule -> List DeclEnvModule
 writtenMono : ModuleCtx -> Ty -> Mono

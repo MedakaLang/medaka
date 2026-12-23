@@ -1,5 +1,5 @@
 # META
-source_lines=1935
+source_lines=1933
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable map from keys to values, ordered by key.
@@ -1402,8 +1402,6 @@ countOn key xs = fold (m x => insertWith (+) (key x) 1 m) Tip xs
    fromList [] -}
 export
 groupOn : Ord k => (a -> <e> k) -> List a -> <e> Map k (List a)
--- The fold is an argument, not a `let`: bound by a `let` here, the row of
--- `insertWith`'s pure callback stays unsolved and the definition is rejected.
 groupOn key xs =
   map reverse (fold (m x => insertWith (++) (key x) [x] m) Tip xs)
 

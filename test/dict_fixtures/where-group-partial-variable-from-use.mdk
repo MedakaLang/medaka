@@ -1,0 +1,17 @@
+-- As `where-group-partial-variable-determined.mdk`, with two instances: the enclosing body's
+-- `one q + 1` leaves a number, and `Int` is the one numeral type with an instance.
+interface Fresh a where
+  fresh : a
+impl Fresh (Ref (Option a)) where
+  fresh = Ref None
+impl Fresh Int where
+  fresh = 3
+data P a b = P a b
+two (P _ b) = b
+one (P a _) = a
+go : Int -> <Stdout> Unit
+go n = println (two q n ++ debug (one q + 1))
+  where
+    f x = if x == 0 then two q x else debug x
+    q = P fresh f
+main = go 5

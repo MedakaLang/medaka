@@ -1,5 +1,5 @@
 -- #1185: `A.Bin` names `a.mdk`'s constructor, whatever `b` and `one` declare.
--- `fe` and `ge` are exhaustive. `fq` misses `A.Leaf`, reported as `Leaf`;
+-- `fe` and `ge` are exhaustive. `fq` misses `A.Leaf`, reported as such;
 -- `gq` misses `Some A.Leaf`, reported as `Some Leaf`.
 import b.{B}
 import one.{One}

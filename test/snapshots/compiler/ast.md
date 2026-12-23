@@ -165,6 +165,14 @@ ifaceIdentity (OriginModule m) name = "\{m}::\{name}"
 ifaceIdentity OriginUnresolved _ = ""
 ifaceIdentity OriginBuiltin _ = ""
 
+-- The declared name in an `ifaceIdentity` string; a string that is no identity is
+-- its own name, the list constructor's spelling `::` included.
+export
+identityName : String -> String
+identityName key = match stringLastIndexOf "::" key
+  Some at if at > 0 => stringSlice (at + 2) (stringLength key) key
+  _ => key
+
 -- The ONLY legal comparison on two `ifaceIdentity` strings: absence never
 -- matches, not even itself.  A bare `==` would make two unstamped interfaces
 -- compare EQUAL, which is exactly the cross-module confusion the carrier exists
@@ -664,26 +672,18 @@ tabHasName n ((k, _) :: rest) = tabKeyName k == n || tabHasName n rest
 -- A WRONG SUPPLY BECOMES A FALSE REJECT.  Measured, not predicted: #1256's
 -- fixture is a valid program that this unit turned from `exit 0` into `Type
 -- mismatch: Cfg vs Cfg`.  Nothing about the comparison is wrong there — the
--- *supply* is.  `recordByNameRef` (`types/typecheck.mdk`) is keyed by BARE
--- record-type name and `omInsert` is last-write-wins across the whole import
--- graph, so `lookupRecordByName "Cfg"` hands back a `RecordInfo` whose head is
--- a perfectly well-formed identity BELONGING TO ANOTHER MODULE.  While nothing
--- read the field, the two `Cfg`s were interchangeable and the program merely
--- computed with the wrong field types; now the wrong identity is visible and
--- the program is refused.
+-- *supply* is.  A record table keyed by the bare type name and last-write-wins
+-- across the import graph hands back a `RecordInfo` whose head is a perfectly
+-- well-formed identity belonging to another module.  While nothing reads the
+-- field, the two `Cfg`s are interchangeable and the program merely computes with
+-- the wrong field types; with this rule the program is refused.
 --
 -- The class, stated so the next site is recognised rather than rediscovered:
 -- **a table keyed by a BARE NAME that STORES a type head is an identity-supply
 -- defect, and this rule converts each one from a silent wrong answer (S0) into
 -- a loud wrong rejection (S1).**  That is the direction `AGENTS.md`'s severity
--- ladder calls progress, and it is NOT a fix — the fixture stays pinned, with
--- its observable re-cut.  ⚠️ DERIVE the member set, do not read a list here: a
--- member is a table that is keyed by a BARE NAME **and** stores a type head or a
--- scheme containing one, which excludes the bare-name tables holding kinds or
--- mere name-membership.  Two are known: #1256 (`recordByNameRef`, measured above)
--- and #1259 (`universeCtorPop`'s floor, constructor schemes — a false reject
--- BEFORE this unit, which is why nothing about it moved here).  Whoever re-keys
--- one drains a row in `test/must_fail_fixtures/` as well as fixing the table.
+-- ladder calls progress, and it is NOT a fix.  The constructor and record
+-- populations are keyed by declaration identity (`SpellingPop`) for this reason.
 export
 sameTyConHead : String -> TyConOrigin -> String -> TyConOrigin -> Bool
 sameTyConHead n1 o1 n2 o2 = n1 == n2 && not (tyConIdsConflict o1 o2)
@@ -3245,6 +3245,8 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "ifaceIdentity" ((PCon "OriginModule" (PVar "m")) (PVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "::"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))))
 (DFunDef false "ifaceIdentity" ((PCon "OriginUnresolved") PWild) (ELit (LString "")))
 (DFunDef false "ifaceIdentity" ((PCon "OriginBuiltin") PWild) (ELit (LString "")))
+(DTypeSig true "identityName" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "identityName" ((PVar "key")) (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "::"))) (EVar "key")) (arm (PCon "Some" (PVar "at")) ((GBool (EBinOp ">" (EVar "at") (ELit (LInt 0))))) (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "at") (ELit (LInt 2)))) (EApp (EVar "stringLength") (EVar "key"))) (EVar "key"))) (arm PWild () (EVar "key"))))
 (DTypeSig true "ifaceIdMatches" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "ifaceIdMatches" ((PVar "a") (PVar "b")) (EBinOp "&&" (EBinOp "/=" (EVar "a") (ELit (LString ""))) (EBinOp "==" (EVar "a") (EVar "b"))))
 (DTypeSig true "defaultReceiverDict" (TyFun (TyCon "String") (TyCon "String")))
@@ -3937,6 +3939,8 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "ifaceIdentity" ((PCon "OriginModule" (PVar "m")) (PVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "::"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))))
 (DFunDef false "ifaceIdentity" ((PCon "OriginUnresolved") PWild) (ELit (LString "")))
 (DFunDef false "ifaceIdentity" ((PCon "OriginBuiltin") PWild) (ELit (LString "")))
+(DTypeSig true "identityName" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "identityName" ((PVar "key")) (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "::"))) (EVar "key")) (arm (PCon "Some" (PVar "at")) ((GBool (EBinOp ">" (EVar "at") (ELit (LInt 0))))) (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "at") (ELit (LInt 2)))) (EApp (EVar "stringLength") (EVar "key"))) (EVar "key"))) (arm PWild () (EVar "key"))))
 (DTypeSig true "ifaceIdMatches" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "ifaceIdMatches" ((PVar "a") (PVar "b")) (EBinOp "&&" (EBinOp "/=" (EVar "a") (ELit (LString ""))) (EBinOp "==" (EVar "a") (EVar "b"))))
 (DTypeSig true "defaultReceiverDict" (TyFun (TyCon "String") (TyCon "String")))

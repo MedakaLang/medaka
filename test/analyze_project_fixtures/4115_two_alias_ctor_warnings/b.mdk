@@ -1,0 +1,5 @@
+public export data T =
+  | U
+  | P { shared : Int, py : String }
+  | T Int
+  deriving (Eq, Ord, Debug)

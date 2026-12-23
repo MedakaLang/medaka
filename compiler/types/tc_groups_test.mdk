@@ -31,17 +31,21 @@ import frontend.ast.{
   LetBind(..),
   Lit(..),
   Loc(..),
+  NameRef(..),
+  Ns(..),
   Pat(..),
   Ty(..),
+  TyConOrigin(..),
+  mkIdent,
   noBinderId,
 }
 import frontend.ast_walk.{childExprs}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import types.repr.{AuthResidual(..), Mono(..), ppMono}
-import types.tc_mono.{tconBuiltin}
+import types.tc_mono.{monoScheme, tconBuiltin}
 import types.tc_grants.{clausesOf}
-import types.tc_env.{envFor}
+import types.tc_env.{addCtor, envFor}
 import types.tc_groups.{
   allEVars,
   checkAnnotTooGeneral,
@@ -400,6 +404,26 @@ test "a call is expansive, alone or inside a tuple, and an annotation does not c
     expectFalse (isNonexpansive env (ETuple [ELit (LInt 1), call])),
     expectFalse (isNonexpansive env (EAnnot call intTy)),
     expectTrue (isNonexpansive env (EAnnot (EVar "x") intTy)),
+  ]
+
+test "an application is a value only if the head's own identity is a declared constructor" =
+  let env =
+    addCtor
+      (envFor (fresh ()))
+      (OriginModule "a")
+      "T"
+      "Mk"
+      (monoScheme (tconBuiltin "Int"))
+  let stamped ns mid =
+    option
+      (EVar "Mk")
+      (ident => ERef "Mk" (Global ident))
+      (mkIdent ns (OriginModule mid) "Mk")
+  let appOf ns mid = EApp (stamped ns mid) (ELit (LInt 1))
+  expectAll [
+    expectTrue (isNonexpansive env (appOf NsCtor "a")),
+    expectFalse (isNonexpansive env (appOf NsCtor "b")),
+    expectFalse (isNonexpansive env (appOf NsValue "a")),
   ]
 
 test "a record is non-expansive exactly when every field expression is" =

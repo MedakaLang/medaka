@@ -657,6 +657,23 @@ test "mangleCtorCollisions renames only ctors declared by two units" = expectAll
               ]))))),
   ]
 
+-- No import binds a `newtype` constructor, so renaming its one declaration parts the
+-- two and the `data` constructor keeps its spelling.
+test "mangleCtorCollisions renames a newtype ctor beside another unit's data ctor" =
+  let units = parseUnits [
+    ("amod", amod),
+    ("bmod", "export newtype N = Wid Int\n"),
+  ]
+  let renamed = snd (mangleCtorCollisions [] [] units)
+  expectEqual
+    (["Wid", "Gad"], ["m626d6f64__Wid"])
+    (ctorNames (declsOf "amod" renamed), newtypeCtors (declsOf "bmod" renamed))
+
+newtypeCtors : List Decl -> List String
+newtypeCtors = flatMap (d => match d
+  DNewtype { newtypeCtor = c } => [c]
+  _ => [])
+
 test "mangleCtorCollisions renames a user Pass and keeps the test module's" = expectAll
   [
     expectEqual

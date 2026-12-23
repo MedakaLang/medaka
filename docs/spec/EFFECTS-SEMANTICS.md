@@ -1234,6 +1234,9 @@ outermost effect annotation, such as `value : <Audit> Unit`, bounds the binding'
 forcing computation; an effect on an arrow instead bounds application. For an
 ordinary binding with no written forcing annotation, infer its forcing row
 independently of the annotated value type. An explicit `<>` promises pure forcing.
+A clause body runs when its last parameter is supplied, so its row is held to the
+row on that arrow alone: with `f : A -> <p> B -> <q> C`, the body of `f a b = …`
+performs within `q`, and `f a`, which runs no body, is charged `p` all the same.
 An annotation on an expression or a local value bounds no forcing: the expression is
 evaluated where it stands, as part of the body around it. A row its type leads with,
 written or through an alias, is refused (`T-EFFECT-KIND-MISMATCH`). The body of a `test`
@@ -1518,6 +1521,13 @@ element row is fixed, equality must preserve it. A singleton constructor
 application with a pure callback must publish a pure element row, not an extra
 open tail. If an inference allowance belongs to an enclosing binding, its bounds
 and ownership transfer together and it is solved at that enclosing boundary.
+An authority such a bound names transfers with it, so the inner binding does not
+generalize it: in `outer k = let g h = tight h k in …`, with `tight : H p ->
+(Unit -> <FileRead p> Unit) -> …`, `g` holds one `p`, which bounds the row of `k`. A bound with a row variable of the
+inner binding's own (`<FileRead p | e>`) admits the row through that variable, and
+`p` stays general.
+An authority a pattern opened inside the inner binding (§4.1) names nothing there,
+so within that bound it admits nothing.
 
 Captured effects and an inference allowance are distinct: capture records what
 a body performs; a shared clause or recursive inference variable can accumulate
@@ -1537,6 +1547,17 @@ If an inferred input allowance has lower bound `Audit`, its principal solution
 may still contain other effects (`Audit | e`); exact effect-index equality does
 not introduce such residual freedom. Unproved constraints must fail even when
 their variables also occur in a recursive result.
+
+An inferred input allowance that a use bounds from above takes a solution within
+that bound. In `f b k = if b then pureOnly k else k ()`, with
+`pureOnly : (Unit -> Unit) -> Unit`, the row of `k` must lie within `<>`, so `f`
+has type `Bool -> (Unit -> Unit) -> Unit`; the same holds in a recursive group
+where a signed member bounds the callback of an unsigned one. The solution is the
+greatest row within every bound, so the function admits each callback its bounds
+admit, and a louder callback is refused where it is supplied. A declared row
+variable is never solved this way, and an atom at an authority a pattern opened
+inside the function (§4.1) is left out of the solution: published, it would be an
+authority the caller chooses.
 
 Composition follows the same rule as ordinary application. If `f : a -> <p> b`
 and `g : b -> <q> c`, then `f >> g` (equivalently `g << f`) has type
