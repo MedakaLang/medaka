@@ -20,7 +20,7 @@ import byte_parser.{
 -- `orElse` is read qualified: the prelude's `Alternative` method has the same
 -- name, and the unqualified import does not take precedence over it.
 import byte_parser as BP
-import byte_builder.{buildBytes, emitUvarint, new}
+import byte_builder.{buildBytes, emitBeUint, emitLeUint, emitUvarint, new}
 import bytes.{
   Bytes,
   fromArrayAssumeByteDomain,
@@ -182,6 +182,16 @@ test "a failed uvarint inside orElse leaves the position unmoved" =
       (Ok 255)
       (run (BP.orElse uvarint fallback) (fromU8Array (tenBytes 2))),
   ]
+
+-- # Fixed widths
+
+test "an unsigned integer in a width below one writes nothing" =
+  let buf = new ()
+  emitBeUint 0 7 buf
+  emitBeUint (-1) 7 buf
+  emitLeUint 0 7 buf
+  emitLeUint (-1) 7 buf
+  expectEqual 0 (bytesLength (buildBytes buf))
 
 -- # Properties
 
