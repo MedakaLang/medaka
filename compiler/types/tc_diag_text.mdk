@@ -1977,6 +1977,19 @@ locWithin (Loc outerFile l1 c1 l2 c2) (Loc file la ca lb cb) =
     && (lb < l2 || lb == l2 && cb <= c2)
     && outerFile == file
 
+-- Whether two reports, each a span with that of the expression it is part of, stand in
+-- one expression.  An unlocated one may stand in any.
+export
+sharesExpr : Option (Loc, Loc) -> Option (Loc, Loc) -> Bool
+sharesExpr (Some (a, wholeA)) (Some (b, wholeB)) =
+  locWithin a b || locWithin b a || wholeA == wholeB
+sharesExpr _ _ = True
+
+-- Spans with different keys differ.
+export
+startKey : Loc -> Int
+startKey (Loc _ line col _ _) = line * 65536 + col
+
 -- Membership key for "this message at this span".  A located diagnostic is a
 -- duplicate only of the same text at the same span, so two sites with identical
 -- text each report; an unlocated one folds on text alone.

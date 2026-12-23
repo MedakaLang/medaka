@@ -1,5 +1,5 @@
 # META
-source_lines=2940
+source_lines=2961
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls: declaration analysis above the written-type layer: building `DataEnv` and `DeclEnvs`
@@ -946,7 +946,11 @@ emitCyclicAliasErrors mctx prog table xs0 = go xs0
   where
     go [] = ()
     go (node :: rest) =
-      each report (find (e => aliasNode (fst e) == node) table)
+      each
+        report
+        (find
+          ((key, _) => aliasNode key == node && reportsAlias mctx key)
+          table)
       go rest
     report (key, (_, rhs)) =
       let loc =
@@ -959,6 +963,23 @@ emitCyclicAliasErrors mctx prog table xs0 = go xs0
         (mctxAtIfSome loc mctx)
         TRecursiveAlias
         "type alias `\{tabKeyName key}` is recursive; a type alias cannot refer to itself, so declare a `data` type instead"
+
+-- Whether the module being checked reports a cycle through the alias keyed [key]: one of
+-- its own, or one another module exports.  A private alias is out of its reader's hands,
+-- and the module declaring it reports it.
+reportsAlias : ModuleCtx -> TabKey -> Bool
+reportsAlias mctx key =
+  aliasDeclaredBy mctx.mcCells.currentModuleRef.value key
+    || anyList
+      (m =>
+        Some m.demId == tabKeyModule key
+          && anyList (declaresAlias (tabKeyName key)) m.demPubDecls)
+      mctx.mcGraph.declEnvsRef.value.deModules
+
+declaresAlias : String -> Decl -> Bool
+declaresAlias name d = match overlayUnattributed d
+  DTypeAlias { tyAliasName, ... } => tyAliasName == name
+  _ => False
 
 -- Does module [reader] declare the alias keyed [key]?  A key with no module
 -- (a flat program's) is the reader's own.
@@ -3075,7 +3096,11 @@ methodRowNumObservation saved caseName builtinDecls decls =
 (DTypeSig false "aliasDfsVisitAll" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))))))
 (DFunDef false "aliasDfsVisitAll" ((PVar "g") (PVar "vis") (PVar "stk") (PVar "stkSet") (PVar "cyc") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "k") (PVar "ks"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "aliasDfsVisit") (EVar "g")) (EVar "vis")) (EVar "stk")) (EVar "stkSet")) (EVar "cyc")) (EVar "k"))) (DoExpr (EApp (EVar "go") (EVar "ks"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "emitCyclicAliasErrors" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "emitCyclicAliasErrors" ((PVar "mctx") (PVar "prog") (PVar "table") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "node") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "each") (EVar "report")) (EApp (EApp (EVar "find") (ELam ((PVar "e")) (EBinOp "==" (EApp (EVar "aliasNode") (EApp (EVar "fst") (EVar "e"))) (EVar "node")))) (EVar "table")))) (DoExpr (EApp (EVar "go") (EVar "rest")))))) (lgb "report" (clause ((PTuple (PVar "key") (PTuple PWild (PVar "rhs")))) (EBlock (DoLet false false (PVar "loc") (EIf (EApp (EApp (EVar "aliasDeclaredBy") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EVar "key")) (EApp (EVar "firstTyLoc") (EVar "rhs")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "tabKeyModule") (EVar "key"))) (ELam ((PVar "owner")) (EApp (EApp (EApp (EVar "importLocFor") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deReach")) (EVar "prog")) (EVar "owner")))))) (DoExpr (EApp (EApp (EApp (EVar "pushTypeErrorOnce") (EApp (EApp (EVar "mctxAtIfSome") (EVar "loc")) (EVar "mctx"))) (EVar "TRecursiveAlias")) (EBinOp "++" (EBinOp "++" (ELit (LString "type alias `")) (EApp (EVar "$core.display") (EApp (EVar "tabKeyName") (EVar "key")))) (ELit (LString "` is recursive; a type alias cannot refer to itself, so declare a `data` type instead"))))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "emitCyclicAliasErrors" ((PVar "mctx") (PVar "prog") (PVar "table") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "node") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "each") (EVar "report")) (EApp (EApp (EVar "find") (ELam ((PTuple (PVar "key") PWild)) (EBinOp "&&" (EBinOp "==" (EApp (EVar "aliasNode") (EVar "key")) (EVar "node")) (EApp (EApp (EVar "reportsAlias") (EVar "mctx")) (EVar "key"))))) (EVar "table")))) (DoExpr (EApp (EVar "go") (EVar "rest")))))) (lgb "report" (clause ((PTuple (PVar "key") (PTuple PWild (PVar "rhs")))) (EBlock (DoLet false false (PVar "loc") (EIf (EApp (EApp (EVar "aliasDeclaredBy") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EVar "key")) (EApp (EVar "firstTyLoc") (EVar "rhs")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "tabKeyModule") (EVar "key"))) (ELam ((PVar "owner")) (EApp (EApp (EApp (EVar "importLocFor") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deReach")) (EVar "prog")) (EVar "owner")))))) (DoExpr (EApp (EApp (EApp (EVar "pushTypeErrorOnce") (EApp (EApp (EVar "mctxAtIfSome") (EVar "loc")) (EVar "mctx"))) (EVar "TRecursiveAlias")) (EBinOp "++" (EBinOp "++" (ELit (LString "type alias `")) (EApp (EVar "$core.display") (EApp (EVar "tabKeyName") (EVar "key")))) (ELit (LString "` is recursive; a type alias cannot refer to itself, so declare a `data` type instead"))))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig false "reportsAlias" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TabKey") (TyCon "Bool"))))
+(DFunDef false "reportsAlias" ((PVar "mctx") (PVar "key")) (EBinOp "||" (EApp (EApp (EVar "aliasDeclaredBy") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EVar "key")) (EApp (EApp (EVar "anyList") (ELam ((PVar "m")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "Some") (EFieldAccess (EVar "m") "demId")) (EApp (EVar "tabKeyModule") (EVar "key"))) (EApp (EApp (EVar "anyList") (EApp (EVar "declaresAlias") (EApp (EVar "tabKeyName") (EVar "key")))) (EFieldAccess (EVar "m") "demPubDecls"))))) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deModules"))))
+(DTypeSig false "declaresAlias" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyCon "Bool"))))
+(DFunDef false "declaresAlias" ((PVar "name") (PVar "d")) (EMatch (EApp (EVar "overlayUnattributed") (EVar "d")) (arm (PRec "DTypeAlias" ((rf "tyAliasName" None)) true) () (EBinOp "==" (EVar "tyAliasName") (EVar "name"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "aliasDeclaredBy" (TyFun (TyCon "String") (TyFun (TyCon "TabKey") (TyCon "Bool"))))
 (DFunDef false "aliasDeclaredBy" ((PVar "reader") (PVar "key")) (EMatch (EApp (EVar "tabKeyModule") (EVar "key")) (arm (PCon "Some" (PVar "owner")) () (EBinOp "==" (EVar "owner") (EVar "reader"))) (arm (PCon "None") () (EVar "True"))))
 (DTypeSig false "tabKeyModule" (TyFun (TyCon "TabKey") (TyApp (TyCon "Option") (TyCon "String"))))
@@ -3548,7 +3573,11 @@ methodRowNumObservation saved caseName builtinDecls decls =
 (DTypeSig false "aliasDfsVisitAll" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))))))
 (DFunDef false "aliasDfsVisitAll" ((PVar "g") (PVar "vis") (PVar "stk") (PVar "stkSet") (PVar "cyc") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "k") (PVar "ks"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "aliasDfsVisit") (EVar "g")) (EVar "vis")) (EVar "stk")) (EVar "stkSet")) (EVar "cyc")) (EVar "k"))) (DoExpr (EApp (EVar "go") (EVar "ks"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "emitCyclicAliasErrors" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "emitCyclicAliasErrors" ((PVar "mctx") (PVar "prog") (PVar "table") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "node") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EDictApp "each") (EVar "report")) (EApp (EApp (EDictApp "find") (ELam ((PVar "e")) (EBinOp "==" (EApp (EVar "aliasNode") (EApp (EVar "fst") (EVar "e"))) (EVar "node")))) (EVar "table")))) (DoExpr (EApp (EVar "go") (EVar "rest")))))) (lgb "report" (clause ((PTuple (PVar "key") (PTuple PWild (PVar "rhs")))) (EBlock (DoLet false false (PVar "loc") (EIf (EApp (EApp (EVar "aliasDeclaredBy") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EVar "key")) (EApp (EVar "firstTyLoc") (EVar "rhs")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "tabKeyModule") (EVar "key"))) (ELam ((PVar "owner")) (EApp (EApp (EApp (EVar "importLocFor") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deReach")) (EVar "prog")) (EVar "owner")))))) (DoExpr (EApp (EApp (EApp (EVar "pushTypeErrorOnce") (EApp (EApp (EVar "mctxAtIfSome") (EVar "loc")) (EVar "mctx"))) (EVar "TRecursiveAlias")) (EBinOp "++" (EBinOp "++" (ELit (LString "type alias `")) (EApp (EVar "$core.display") (EApp (EVar "tabKeyName") (EVar "key")))) (ELit (LString "` is recursive; a type alias cannot refer to itself, so declare a `data` type instead"))))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "emitCyclicAliasErrors" ((PVar "mctx") (PVar "prog") (PVar "table") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "node") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EDictApp "each") (EVar "report")) (EApp (EApp (EDictApp "find") (ELam ((PTuple (PVar "key") PWild)) (EBinOp "&&" (EBinOp "==" (EApp (EVar "aliasNode") (EVar "key")) (EVar "node")) (EApp (EApp (EVar "reportsAlias") (EVar "mctx")) (EVar "key"))))) (EVar "table")))) (DoExpr (EApp (EVar "go") (EVar "rest")))))) (lgb "report" (clause ((PTuple (PVar "key") (PTuple PWild (PVar "rhs")))) (EBlock (DoLet false false (PVar "loc") (EIf (EApp (EApp (EVar "aliasDeclaredBy") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EVar "key")) (EApp (EVar "firstTyLoc") (EVar "rhs")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "tabKeyModule") (EVar "key"))) (ELam ((PVar "owner")) (EApp (EApp (EApp (EVar "importLocFor") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deReach")) (EVar "prog")) (EVar "owner")))))) (DoExpr (EApp (EApp (EApp (EVar "pushTypeErrorOnce") (EApp (EApp (EVar "mctxAtIfSome") (EVar "loc")) (EVar "mctx"))) (EVar "TRecursiveAlias")) (EBinOp "++" (EBinOp "++" (ELit (LString "type alias `")) (EApp (EVar "$core.display") (EApp (EVar "tabKeyName") (EVar "key")))) (ELit (LString "` is recursive; a type alias cannot refer to itself, so declare a `data` type instead"))))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig false "reportsAlias" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TabKey") (TyCon "Bool"))))
+(DFunDef false "reportsAlias" ((PVar "mctx") (PVar "key")) (EBinOp "||" (EApp (EApp (EVar "aliasDeclaredBy") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EVar "key")) (EApp (EApp (EVar "anyList") (ELam ((PVar "m")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "Some") (EFieldAccess (EVar "m") "demId")) (EApp (EVar "tabKeyModule") (EVar "key"))) (EApp (EApp (EVar "anyList") (EApp (EVar "declaresAlias") (EApp (EVar "tabKeyName") (EVar "key")))) (EFieldAccess (EVar "m") "demPubDecls"))))) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deModules"))))
+(DTypeSig false "declaresAlias" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyCon "Bool"))))
+(DFunDef false "declaresAlias" ((PVar "name") (PVar "d")) (EMatch (EApp (EVar "overlayUnattributed") (EVar "d")) (arm (PRec "DTypeAlias" ((rf "tyAliasName" None)) true) () (EBinOp "==" (EVar "tyAliasName") (EVar "name"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "aliasDeclaredBy" (TyFun (TyCon "String") (TyFun (TyCon "TabKey") (TyCon "Bool"))))
 (DFunDef false "aliasDeclaredBy" ((PVar "reader") (PVar "key")) (EMatch (EApp (EVar "tabKeyModule") (EVar "key")) (arm (PCon "Some" (PVar "owner")) () (EBinOp "==" (EVar "owner") (EVar "reader"))) (arm (PCon "None") () (EVar "True"))))
 (DTypeSig false "tabKeyModule" (TyFun (TyCon "TabKey") (TyApp (TyCon "Option") (TyCon "String"))))

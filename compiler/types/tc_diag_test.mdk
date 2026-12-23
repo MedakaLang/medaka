@@ -18,9 +18,9 @@ import list.{replicate, reverse, sort}
 import types.publish.{TcDiag(..), tcCode, tcLoc, tcMsg}
 import types.tc_diag.{
   erredDuring, pushAmbiguityAt, pushNoImplError, pushTypeError, pushTypeErrorAt,
-  pushTypeErrorHelp, pushTypeErrorHelpFixAt, pushTypeErrorHelpOnceAt,
-  pushTypeErrorOnce, pushTypeErrorOnceAt, pushTypeErrorOncePerSite,
-  recordTypeError, typeErrorsArmed
+  noteExprPart, pushTypeErrorHelp, pushTypeErrorHelpFixAt,
+  pushTypeErrorHelpOnceAt, pushTypeErrorOnce, pushTypeErrorOnceAt,
+  pushTypeErrorOncePerSite, recordTypeError, typeErrorsArmed, wholeExprOf
 }
 import types.tc_mono.{tconBuiltin}
 import types.tc_state.{blankModuleCtx, mctxAt, probeGraphCtx, wAll}
@@ -175,6 +175,22 @@ test "a help-bearing push folds on its text and help within one expression" =
   pushTypeErrorHelpFixAt n TTypeMismatch siteA "text" "try this" None
   pushTypeErrorHelpFixAt n TTypeMismatch None "text" "try this" None
   expectEqual (2, 1) (storedCount m, storedCount n)
+
+test "spans noted as parts of one expression report once, and any other apart" =
+  let push = m at => pushTypeErrorHelpFixAt m TTypeMismatch at "text" "" None
+  let whole = Loc "probe.mdk" 3 0 3 4
+  let second = Loc "probe.mdk" 3 6 3 8
+  let third = Loc "probe.mdk" 3 10 3 12
+  let m = freshCtx ()
+  noteExprPart m second whole
+  noteExprPart m third (wholeExprOf m second)
+  push m (Some third)
+  push m (Some second)
+  push m (Some whole)
+  let n = freshCtx ()
+  push n (Some third)
+  push n (Some second)
+  expectEqual (1, 2) (storedCount m, storedCount n)
 
 test "a push once per program folds across sites, and keeps two helps apart" =
   let m = freshCtx ()

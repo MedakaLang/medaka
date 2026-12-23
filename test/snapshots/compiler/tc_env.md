@@ -1,5 +1,5 @@
 # META
-source_lines=4321
+source_lines=4322
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -150,7 +150,8 @@ import types.solver_contract.{GoalOrigin(..)}
 -- its subject's private aliases outright; either way the alias means its expansion.
 --
 -- Cyclic aliases are kept: `rejectCyclicAliases` deletes them from the per-run table
--- only, and each reading module finds the cycle again through its own call.
+-- only, and each reading module finds the cycle again through its own call, reporting it
+-- when it can name the alias (`reportsAlias`).
 -- `test/diff_compiler_check_cli_modules.sh` requires the report to name both the
 -- declaring module and the importer.
 --

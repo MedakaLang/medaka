@@ -62,10 +62,11 @@ import types.tc_diag_text.{
   findTupleCand,
   helpText,
   locKey,
-  locWithin,
   msgAtKey,
   noImplAdvice,
   noImplFoundMsg,
+  sharesExpr,
+  startKey,
   noImplImportAdvice,
   otherIfaceNote,
   tupleImplArity,
@@ -132,7 +133,8 @@ indexTypeError mctx (TcDiag _ _ at msg help _) =
   mctx.mcCells.typeErrorSitesRef :=
     omInsert
       key
-      (at :: optionOr [] (omLookup key mctx.mcCells.typeErrorSitesRef.value))
+      (reportSite mctx at
+        :: optionOr [] (omLookup key mctx.mcCells.typeErrorSitesRef.value))
       mctx.mcCells.typeErrorSitesRef.value
 
 -- The counter's ONLY incrementing statement, so "an error was
@@ -344,27 +346,41 @@ pushBoundaryAmbiguity mctx rigidIds args loc iface heads =
 -- One diagnostic per message, help and expression.  Two spans are two mistakes unless
 -- one holds the other: an operator and the literal under it, or a call and the call that
 -- is its argument, pose one failing goal between them (`x + 1` at a `String`), and so do
--- the statements of one `do` block.  An unlocated report cannot be told from another, so
--- it folds with any.
+-- the parts of one expression (`noteExprPart`).  An unlocated report cannot be told from
+-- another, so it folds with any.
 pushTypeErrorOncePerExpr : ModuleCtx -> TcDiag -> Unit
 pushTypeErrorOncePerExpr mctx (d@(TcDiag _ _ at msg help _)) =
   let reported =
     optionOr
       []
       (omLookup (helpedKey msg help) mctx.mcCells.typeErrorSitesRef.value)
-  recordUnlessSeen mctx (anyList (sharesExpr mctx at) reported) d
+  recordUnlessSeen mctx (anyList (sharesExpr (reportSite mctx at)) reported) d
 
-sharesExpr : ModuleCtx -> Option Loc -> Option Loc -> Bool
-sharesExpr mctx (Some a) (Some b) =
-  locWithin a b || locWithin b a || sharesDoBlock mctx a b
-sharesExpr _ _ _ = True
+-- A report's span with that of the expression it is part of.
+reportSite : ModuleCtx -> Option Loc -> Option (Loc, Loc)
+reportSite mctx = map (at => (at, wholeExprOf mctx at))
 
-sharesDoBlock : ModuleCtx -> Loc -> Loc -> Bool
-sharesDoBlock mctx a b =
-  let blockOf = l => lookup l mctx.mcCells.doStatementsRef.value
-  match blockOf a
-    Some block => blockOf b == Some block
-    None => False
+-- Notes that the span [part] poses its goals together with [whole], a span that stands
+-- for the expression both are in: the statements of a `do` block, or the operators of a
+-- chain, whose spans do not nest.
+export
+noteExprPart : ModuleCtx -> Loc -> Loc -> Unit
+noteExprPart mctx part whole =
+  let parts = mctx.mcCells.exprPartsRef.value
+  let key = startKey part
+  mctx.mcCells.exprPartsRef :=
+    IdMap.insert key ((part, whole) :: optionOr [] (IdMap.get key parts)) parts
+
+-- The span standing for the expression that [at] is part of, itself when it is part of
+-- none.
+export
+wholeExprOf : ModuleCtx -> Loc -> Loc
+wholeExprOf mctx at =
+  mctx.mcCells.exprPartsRef.value
+    |> IdMap.get (startKey at)
+    |> optionOr []
+    |> lookup at
+    |> optionOr at
 
 -- Push a type error that carries a human `help` string and an optional
 -- machine-applicable `fix` (ERROR-QUALITY dim F), a plain (Loc, String)

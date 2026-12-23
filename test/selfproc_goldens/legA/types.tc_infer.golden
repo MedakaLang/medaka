@@ -139,6 +139,7 @@ matchWarningLoc : Option Loc -> List Arm -> Option Loc
 negateOp : DynCtx -> Mono -> Mono
 nonExhaustiveMsg : ModuleCtx -> Oracle -> Mono -> List (List Pat) -> Bool -> (String, Option String)
 nonGuardedRows : ModuleCtx -> List Arm -> List (List Pat)
+noteChainedOp : ModuleCtx -> Option Loc -> Expr -> Unit
 noteDoStatement : DynCtx -> Unit
 noteHeadCtor : Pat -> Map String Unit -> Map String Unit
 numArithOp : DynCtx -> Mono -> Mono -> Mono

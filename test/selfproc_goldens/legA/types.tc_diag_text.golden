@@ -210,6 +210,7 @@ sameSpellingHint : Mono -> Mono -> Option String
 shadowIfaceLabel : IfaceRef -> String
 shapeMismatchHint : Mono -> Mono -> Option String
 sharedLabelClause : String -> List Atom -> String -> List Atom -> String
+sharesExpr : Option (Loc, Loc) -> Option (Loc, Loc) -> Bool
 sharesLabelSpelling : Atom -> Atom -> Bool
 siblingSharedSigVarMsg : String -> String -> String -> String
 sigOverExpansiveMsg : String -> Ty -> Option String -> String
@@ -218,6 +219,7 @@ sigVarGoalMsg : DeclaringBinder -> List (String, Ty, List (String, Mono)) -> Lis
 sigVarOwner : List (String, Ty, List (String, Mono)) -> Int -> List (String, (Int, String))
 signatureRowHelp : String -> List Atom -> List Atom -> Option String -> String
 starSpelling : String -> Option String -> String
+startKey : Loc -> Int
 stickyDiagsInPushOrder : List (String, TcDiag) -> List (String, TcDiag)
 superContextNoImplMsg : String -> Bool -> String -> String -> String -> String
 superContextUndeclaredMsg : String -> Bool -> String -> String -> String -> String

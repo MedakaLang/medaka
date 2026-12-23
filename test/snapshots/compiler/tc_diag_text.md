@@ -1,5 +1,5 @@
 # META
-source_lines=2077
+source_lines=2090
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -1981,6 +1981,19 @@ locWithin (Loc outerFile l1 c1 l2 c2) (Loc file la ca lb cb) =
     && (lb < l2 || lb == l2 && cb <= c2)
     && outerFile == file
 
+-- Whether two reports, each a span with that of the expression it is part of, stand in
+-- one expression.  An unlocated one may stand in any.
+export
+sharesExpr : Option (Loc, Loc) -> Option (Loc, Loc) -> Bool
+sharesExpr (Some (a, wholeA)) (Some (b, wholeB)) =
+  locWithin a b || locWithin b a || wholeA == wholeB
+sharesExpr _ _ = True
+
+-- Spans with different keys differ.
+export
+startKey : Loc -> Int
+startKey (Loc _ line col _ _) = line * 65536 + col
+
 -- Membership key for "this message at this span".  A located diagnostic is a
 -- duplicate only of the same text at the same span, so two sites with identical
 -- text each report; an unlocated one folds on text alone.
@@ -2662,6 +2675,11 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "locKey" ((PCon "Some" (PCon "Loc" (PVar "file") (PVar "line") (PVar "col") PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "col")))) (ELit (LString ""))))
 (DTypeSig true "locWithin" (TyFun (TyCon "Loc") (TyFun (TyCon "Loc") (TyCon "Bool"))))
 (DFunDef false "locWithin" ((PCon "Loc" (PVar "outerFile") (PVar "l1") (PVar "c1") (PVar "l2") (PVar "c2")) (PCon "Loc" (PVar "file") (PVar "la") (PVar "ca") (PVar "lb") (PVar "cb"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "||" (EBinOp "<" (EVar "l1") (EVar "la")) (EBinOp "&&" (EBinOp "==" (EVar "l1") (EVar "la")) (EBinOp "<=" (EVar "c1") (EVar "ca")))) (EBinOp "||" (EBinOp "<" (EVar "lb") (EVar "l2")) (EBinOp "&&" (EBinOp "==" (EVar "lb") (EVar "l2")) (EBinOp "<=" (EVar "cb") (EVar "c2"))))) (EBinOp "==" (EVar "outerFile") (EVar "file"))))
+(DTypeSig true "sharesExpr" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "Loc"))) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "Loc"))) (TyCon "Bool"))))
+(DFunDef false "sharesExpr" ((PCon "Some" (PTuple (PVar "a") (PVar "wholeA"))) (PCon "Some" (PTuple (PVar "b") (PVar "wholeB")))) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "locWithin") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "locWithin") (EVar "b")) (EVar "a"))) (EBinOp "==" (EVar "wholeA") (EVar "wholeB"))))
+(DFunDef false "sharesExpr" (PWild PWild) (EVar "True"))
+(DTypeSig true "startKey" (TyFun (TyCon "Loc") (TyCon "Int")))
+(DFunDef false "startKey" ((PCon "Loc" PWild (PVar "line") (PVar "col") PWild PWild)) (EBinOp "+" (EBinOp "*" (EVar "line") (ELit (LInt 65536))) (EVar "col")))
 (DTypeSig true "msgAtKey" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String"))))
 (DFunDef false "msgAtKey" ((PVar "msg") (PVar "at")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "\t@@\t"))) (EApp (EVar "$core.display") (EApp (EVar "locKey") (EVar "at")))) (ELit (LString ""))))
 (DTypeSig false "writtenNames" (TyFun (TyCon "String") (TyCon "String")))
@@ -3280,6 +3298,11 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "locKey" ((PCon "Some" (PCon "Loc" (PVar "file") (PVar "line") (PVar "col") PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "col")))) (ELit (LString ""))))
 (DTypeSig true "locWithin" (TyFun (TyCon "Loc") (TyFun (TyCon "Loc") (TyCon "Bool"))))
 (DFunDef false "locWithin" ((PCon "Loc" (PVar "outerFile") (PVar "l1") (PVar "c1") (PVar "l2") (PVar "c2")) (PCon "Loc" (PVar "file") (PVar "la") (PVar "ca") (PVar "lb") (PVar "cb"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "||" (EBinOp "<" (EVar "l1") (EVar "la")) (EBinOp "&&" (EBinOp "==" (EVar "l1") (EVar "la")) (EBinOp "<=" (EVar "c1") (EVar "ca")))) (EBinOp "||" (EBinOp "<" (EVar "lb") (EVar "l2")) (EBinOp "&&" (EBinOp "==" (EVar "lb") (EVar "l2")) (EBinOp "<=" (EVar "cb") (EVar "c2"))))) (EBinOp "==" (EVar "outerFile") (EVar "file"))))
+(DTypeSig true "sharesExpr" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "Loc"))) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "Loc"))) (TyCon "Bool"))))
+(DFunDef false "sharesExpr" ((PCon "Some" (PTuple (PVar "a") (PVar "wholeA"))) (PCon "Some" (PTuple (PVar "b") (PVar "wholeB")))) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "locWithin") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "locWithin") (EVar "b")) (EVar "a"))) (EBinOp "==" (EVar "wholeA") (EVar "wholeB"))))
+(DFunDef false "sharesExpr" (PWild PWild) (EVar "True"))
+(DTypeSig true "startKey" (TyFun (TyCon "Loc") (TyCon "Int")))
+(DFunDef false "startKey" ((PCon "Loc" PWild (PVar "line") (PVar "col") PWild PWild)) (EBinOp "+" (EBinOp "*" (EVar "line") (ELit (LInt 65536))) (EVar "col")))
 (DTypeSig true "msgAtKey" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String"))))
 (DFunDef false "msgAtKey" ((PVar "msg") (PVar "at")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "\t@@\t"))) (EApp (EVar "$core.display") (EApp (EVar "locKey") (EVar "at")))) (ELit (LString ""))))
 (DTypeSig false "writtenNames" (TyFun (TyCon "String") (TyCon "String")))
