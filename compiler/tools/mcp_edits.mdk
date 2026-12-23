@@ -43,7 +43,7 @@ import tools.text_edits.{
 -- ── schemas ──────────────────────────────────────────────────────────────────
 
 defaultLimit : Int
-defaultLimit = 500
+defaultLimit = 5000
 
 limitProperty : (String, Json)
 limitProperty =
@@ -280,7 +280,8 @@ deltaReport snap edits check isExported listsKept reachesAll =
             "checked",
             jObject
               ([
-                  ("entries", names check.ccEntries),
+                  ("entries", names (take mostNames check.ccEntries)),
+                  ("entryCount", JInt (length check.ccEntries)),
                   ("fileCount", JInt checked),
                   ("files", names (take mostNames check.ccChecked)),
                   ("profile", profile),
@@ -311,7 +312,7 @@ deltaReport snap edits check isExported listsKept reachesAll =
     drLines =
       [
           deltaHeadline delta kept,
-          "Checked before and after, with this compiler\{profileText check.ccProfile}: \{counted checked "file"} of the project, as loaded by \{join ", " check.ccEntries}.",
+          "Checked before and after, with this compiler\{profileText check.ccProfile}: \{counted checked "file"} of the project, as loaded by \{loadedBy check.ccEntries}.",
         ]
         ++ (if isExported then ["\{notSearched snap}."] else [])
         ++ (match notLoaded
@@ -377,6 +378,17 @@ deltaHeadline delta kept =
   "\{news}, \{length delta.dlGone} gone, \{length kept} unchanged\{unclear}."
 
 section : String -> Json -> List String
+-- The programs and tests the checks loaded, by name while they are few.
+loadedBy : List String -> String
+loadedBy entries =
+  if length entries <= mostLoaders then
+    join ", " entries
+  else
+    "\{intToString (length entries)} programs and tests"
+
+mostLoaders : Int
+mostLoaders = 4
+
 section title files = match toList (optionOr [||] (asArray files))
   [] => []
   entries => "\{title}:" :: flatMap fileLines entries
@@ -398,6 +410,10 @@ incompleteOf snap check unknown =
         left =>
           "these files depend on the change and were NOT checked (that takes \{counted left "more check"} of a program, before and after; a larger `limit` makes more)")
       check.ccUnchecked,
+    listed
+      "programsCheckedAsModules"
+      "these programs were checked as modules only, so whether what their `main` gives can be shown was not judged (`medaka_check` with them as `paths` judges it)"
+      check.ccAsModules,
     listed
       "typesNotCheckedAfter"
       "after the change the types of these files were not checked, since a name or an import in them or below them does not resolve"

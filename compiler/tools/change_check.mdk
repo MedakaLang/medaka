@@ -8,16 +8,17 @@
 -- dependents imports, and each one that reads other files on its own than below them.
 -- Checking those checks every dependent.
 --
--- The work is bounded by the number of files the checks load, and a caller may bound
--- its time: the checks a changed file needs are made whatever they take, and each other
--- one is started only while the caller allows.  A dependent left out is listed, never
--- passed over.  So is one whose types were not checked, because a name in
+-- The entries that can be are loaded together, so that a module many of them import is
+-- checked once (`Joint`).  The work is bounded by the number of files the checks load,
+-- and a caller may bound the time of the checks made one by one: those a changed file
+-- needs are made whatever they take, and each other one is started only while the caller
+-- allows.  A dependent left out is listed, never passed over.  So is one whose types were not checked, because a name in
 -- it, or in a file it imports, does not resolve.
 
 import driver.diagnostic_value.{Diag(..), diagIdKind, diagIdText}
 import driver.diagnostics.{
-  ProjectLoad(..), analyzeProjectResolved, checkQuery, diagIsError, freshLoad,
-  mainShapeWarnings, stdlibExportsReader
+  CheckDrive(..), ProjectAnalysis(..), ProjectLoad(..), analyzeProjectResolved,
+  checkQuery, diagIsError, freshLoad, mainShapeWarnings, stdlibExportsReader
 }
 import driver.loader.{
   dropPathTriple, readDeps, stdlibOwnership, targetSearchRoots
@@ -27,18 +28,22 @@ import frontend.ast.{Decl, Loc(..)}
 import frontend.parser.{parseLocatedResult}
 import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
 import hash_map as H
-import list.{head, reverse, sort, sortOn, take, unique}
-import string.{endsWith, replaceAll, split}
+import list.{head, indexed, partition, reverse, sort, sortOn, take, unique}
+import string.{chars, endsWith, replaceAll, split, stripPrefix, stripSuffix}
+import support.char.{isDigit, isLower}
 import support.ordmap.{OrdMap, omEmpty}
 import support.path.{dirOf}
-import support.util.{joinWith}
+import support.util.{joinWith, lookupAssoc}
 import tools.agent_symbols.{
-  Checked, Snapshot, Source(..), checkedOnce, importsByModule, pathInSnapshot,
-  projectSources, snapshotRoot, sourceText, wasChecked, writtenImports
+  Checked(..), Snapshot, Source(..), checkedOnce, importsByModule,
+  pathInSnapshot, projectSources, snapshotRoot, sourceText, wasChecked,
+  writtenImports
 }
 import tools.diagnostic_delta.{Delta(..), Finding(..), Matching, deltaOf}
 import tools.target_gate.{withTargetRefusal}
 import tools.text_edits.{FileEdit(..)}
+import types.publish.{PartialAnalysis(..), PubScheme(..), TcReport(..)}
+import types.repr.{Mono(..), Scheme(..), normalize}
 import types.target_profile.{profileName, selectedProfile}
 import types.typecheck.{driveInputsFor}
 import types.tc_types.{DriveInputs(..)}
@@ -50,9 +55,11 @@ public export data Toolchain = Toolchain {
   tcCoreSrc : String,
 }
 
--- [ccEntries] are the files whose check was asked for and [ccChecked] the project's
--- files those checks read.  [ccUnchecked] are the dependents the bound left out, which
--- [ccLeft] more checks would reach.
+-- [ccEntries] are the programs and tests the checks loaded, [ccJoint] of them in one
+-- load, and [ccChecked] the project's files those checks read.  [ccUnchecked] are the
+-- dependents the bound left out, which [ccLeft] more checks would reach, and
+-- [ccAsModules] the programs checked only as modules of that one load, whose `main` no
+-- check judged.
 -- [ccUntypedBefore] and [ccUntypedAfter] are files whose types were not checked on that
 -- side.  A diagnostic that is missing after the change from such a file is in
 -- [ccUnknown], not among the ones that are gone.
@@ -60,6 +67,8 @@ public export data ChangeCheck = ChangeCheck {
   ccDelta : Delta,
   ccUnknown : List Finding,
   ccEntries : List String,
+  ccJoint : Int,
+  ccAsModules : List String,
   ccChecked : List String,
   ccUnchecked : List String,
   ccUntypedBefore : List String,
@@ -80,8 +89,8 @@ data Graph = Graph {
   grReads : String -> String -> List String,
   -- whether a directory is the home of a file some import could mean
   grIsHome : String -> Bool,
-  -- how many files a load of the file reads, the library's included
-  grWeight : String -> Int,
+  -- how many files a load of the files together reads, the library's included
+  grWeight : List String -> Int,
 }
 
 graphOf : String -> Snapshot -> <IO> Graph
@@ -142,11 +151,11 @@ graphOf stdlibDir snap =
                 path),
     grIsHome = home => homeKey home /= "",
     grWeight =
-      path =>
+      paths =>
         length
           (closure
             (importedBy modules)
-            (toList (hmGet path moduleOf) ++ ["core"])),
+            (filterMap (path => hmGet path moduleOf) paths ++ ["core"])),
   }
 
 importedBy : HashMap String (List String) -> String -> List String
@@ -209,21 +218,25 @@ visit next seen order = go
 loadedBy : Graph -> String -> List String
 loadedBy graph entry = closure (graph.grReads entry) [entry]
 
--- The files to check, the dependents of the change those checks reach, and the others.
--- The first [scNeeded] of [scEntries] are the checks the changed files need, and
--- [scLeft] says how many more checks would reach the dependents the bound left out.
+-- The files to check one by one, the dependents of the change the checks reach, and the
+-- others.  The first [scNeeded] of [scEntries] are the checks the changed files need,
+-- and [scLeft] says how many more checks would reach the dependents the bound left out.
+-- [scLater] are the programs of the joint load that the bound leaves no check of their
+-- own for.
 data Scope = Scope {
   scEntries : List String,
   scNeeded : Int,
   scLeft : Int,
+  scLater : List String,
   scReached : List String,
   scUnreached : List String,
 }
 
--- The checks for a change of the files [changed], loading about [limit] files in all.
--- Every changed file is checked, whatever the bound (`coverChanged`).
-scopeIn : Graph -> Int -> List String -> Scope
-scopeIn graph limit changed =
+-- The entries a change of the files [changed] may show in: each file that nothing else
+-- among the dependents imports, and each one that reads other files on its own than
+-- below them.
+entriesIn : Graph -> List String -> List Entry
+entriesIn graph changed =
   let mayDepend = closure (importedBy graph.grImporters) changed
   let among = setOf mayDepend
   let isTop path =
@@ -249,33 +262,64 @@ scopeIn graph limit changed =
             (flatMap (e => e.enAlike) (toList found))
           found)
       (reverse mayDepend)
-  let entries = tops ++ others
+  tops ++ others
+
+-- The checks to make one by one for a change of the files [changed], loading about
+-- [limit] files in all, beside a joint load of [members].  [programs] are the members
+-- to check as programs too: the changed ones whatever the bound, the others within it.
+-- Every changed file is checked, whatever the bound (`coverChanged`).
+scopeAmong : Int ->
+  List String ->
+  List Entry ->
+  List Entry ->
+  List String ->
+  Scope
+scopeAmong limit changed entries members programs =
+  let taken = setOf (map (e => e.enPath) members)
+  let isProgram = setOf programs
+  let asked = setOf changed
   let state = Chosen {
     chLeft = Ref limit,
     chDone = hmNew (),
     chSettled = hmNew (),
     chEntries = Ref [],
   }
-  coverChanged state entries changed
+  each
+    (e =>
+      each (p => hmSet p () state.chDone) e.enCovers
+      each (p => hmSet p () state.chSettled) e.enAlike)
+    members
+  let (own, later) =
+    partition
+      (e => isSome (hmGet e.enPath asked))
+      (filter (e => isSome (hmGet e.enPath isProgram)) members)
+  each (choose state) own
+  let rest = filter (e => isNone (hmGet e.enPath taken)) entries
+  coverChanged state rest changed
   let needed = length !state.chEntries
-  let ranked = sortOn (e => (0 - length e.enCovers, e.enPath)) entries
+  let byReach = sortOn (e => (0 - length e.enCovers, e.enPath))
+  each (e => if e.enWeight <= !state.chLeft then choose state e) (byReach later)
+  let ranked = byReach rest
   each (coverWithin state) ranked
   let chosen = reverse !state.chEntries
+  let isChosen = setOf chosen
   let reached = H.keys state.chDone
-  let left = filter (brings state) entries
+  let left = filter (brings state) rest
   let isLeft p = isNone (hmGet p state.chDone)
   let unreached =
     unique
       (sort
         (map (e => e.enPath) left
-          ++ filter isLeft (flatMap (e => e.enCovers) entries)))
+          ++ filter isLeft (flatMap (e => e.enCovers) rest)))
   -- The same choice with no bound says how many checks the bound left out.
-  state.chLeft := sum (map (e => e.enWeight) entries)
+  state.chLeft := sum (map (e => e.enWeight) rest)
   each (coverWithin state) ranked
   Scope {
     scEntries = chosen,
     scNeeded = needed,
     scLeft = length !state.chEntries - length chosen,
+    scLater =
+      filter (p => isNone (hmGet p isChosen)) (map (e => e.enPath) later),
     scReached = reached,
     scUnreached = unreached,
   }
@@ -304,7 +348,7 @@ entryFor graph own changed path =
         enPath = path,
         enCovers = leading,
         enAlike = filter isAlike leading,
-        enWeight = graph.grWeight path,
+        enWeight = graph.grWeight [path],
       }
 
 -- [enCovers] are the files that lead to a changed one in a load of [enPath], and
@@ -367,6 +411,157 @@ setOf xs =
   each (x => hmSet x () table) xs
   table
 
+-- ── many entries in one load ─────────────────────────────────────────────────
+
+-- Entries to load together, from a file that imports each of them and that the project
+-- does not hold.  A check of an entry checks every module of its load, so the checks of
+-- a hundred tests check the modules they share a hundred times; one load checks each
+-- module once.  What a check finds in a module does not depend on the unrelated modules
+-- loaded beside it: an `impl` is in scope by import, and is declared with its interface
+-- or its type.
+--
+-- An entry is loaded so when it can be imported by its path below the project's
+-- directory, and when every file of its load imports the same files there as under the
+-- entry itself (`driver.loader.contextRootOf`).  A check of a program also judges what
+-- its `main` gives, which a load that imports the program does not; a `main` that gives
+-- `Unit` leaves nothing to judge (`types.entry_outcome.mainIsUnitNow`), and a program
+-- with any other is checked on its own too (`ownChecks`).  The load says which they
+-- are: a module it could not type has no `main` to judge either.  A target profile judges an
+-- entry as well, so under one every entry is checked alone.
+data Joint = Joint { jnPath : String, jnText : String, jnMembers : List Entry }
+
+-- The file a joint load starts from.  A test may import tests.
+jointFile : String
+jointFile = "medaka_joint_check_test.mdk"
+
+-- A joint load of those of [entries] that can be in one, when they are two or more and
+-- the load reads no more than [limit] files.
+jointOf : Snapshot -> Graph -> Int -> List Entry -> Option Joint
+jointOf snap graph limit entries =
+  let root = snapshotRoot snap
+  let path = "\{root}/\{jointFile}"
+  let isAlike e =
+    all
+      (file => graph.grReads e.enPath file == graph.grReads path file)
+      (loadedBy graph e.enPath)
+  let members =
+    filterMap
+      (e => match spellingOf root e.enPath
+        Some spelling if isAlike e => Some (e, spelling)
+        _ => None)
+      entries
+  if length members < 2
+    || isSome (sourceText snap path)
+    || loadedTogether graph (map fst members) > limit then
+    None
+  else
+    Some Joint {
+      jnPath = path,
+      jnText =
+        joinWith
+          ""
+          (map
+            ((i, (_, spelling)) => "import \{spelling} as J\{intToString i}\n")
+            (indexed members)),
+      jnMembers = map fst members,
+    }
+
+-- How the file at [path] is imported from [root], when its path below it spells a
+-- module.
+spellingOf : String -> String -> Option String
+spellingOf root path = do
+  below <- stripPrefix "\{root}/" path
+  name <- stripSuffix ".mdk" below
+  let segments = split "/" name
+  if all isSegment segments then Some (joinWith "." segments) else None
+
+isSegment : String -> Bool
+isSegment segment = match chars segment
+  first :: rest =>
+    isLower first && all (c => isLower c || isDigit c || c == '_') rest
+  [] => False
+
+-- What names a joint load among the checks a snapshot keeps.
+jointKey : Joint -> String
+jointKey joint = "joint\t\{joinWith "\n" (map (e => e.enPath) joint.jnMembers)}"
+
+-- What a load of [joint] finds in the files it reads, when it reads every member with
+-- all it imports.
+checkJoint : Toolchain ->
+  Snapshot ->
+  Ref (OrdMap (List Decl)) ->
+  (String -> Option String) ->
+  Joint ->
+  <IO> Checked
+checkJoint toolchain snap parses textAt joint =
+  let checked =
+    checkEntry
+      toolchain
+      snap
+      parses
+      (Some (joint.jnPath, joint.jnText))
+      textAt
+      joint.jnPath
+  let own = filter ((path, _) => path /= joint.jnPath) checked.ckFound
+  let read = setOf (map fst own)
+  { checked |
+    ckLoaded =
+      checked.ckLoaded
+        && all (e => isSome (hmGet e.enPath read)) joint.jnMembers,
+    ckFound = own,
+  }
+
+-- A joint load of those of [entries] that [check] can load together, with what it
+-- finds.  No load stands for a check of each entry under a target profile.  A file that
+-- cannot be read at all stops every load that reads it, so the entries that read it
+-- are left to checks of their own.
+jointChecked : Snapshot ->
+  Graph ->
+  Int ->
+  Option String ->
+  (Joint -> <IO> Checked) ->
+  List Entry ->
+  <IO> Option (Joint, Checked)
+jointChecked snap graph limit profile check entries = match profile
+  Some _ => None
+  None => go jointRetries entries
+  where
+    go left among = match jointOf snap graph limit among
+      None => None
+      Some joint =>
+        let found = check joint
+        if found.ckLoaded then
+          Some (joint, found)
+        else
+          let broken =
+            setOf
+              (map fst (filter ((_, ds) => any diagIsError ds) found.ckFound))
+          let reads e =
+            any (p => isSome (hmGet p broken)) (loadedBy graph e.enPath)
+          let spared = filter (not << reads) joint.jnMembers
+          if left == 0 || length spared == length joint.jnMembers then
+            None
+          else
+            go (left - 1) spared
+
+-- How many files a joint load of [members] reads.
+loadedTogether : Graph -> List Entry -> Int
+loadedTogether _ [] = 0
+loadedTogether graph members = graph.grWeight (map (e => e.enPath) members)
+
+-- How many times a joint load is tried again with fewer entries.
+jointRetries : Int
+jointRetries = 2
+
+-- The members of [joint] to check as programs too: those whose `main` gives a value in
+-- a load of [found].
+ownChecks : Joint -> List Checked -> List String
+ownChecks joint found =
+  let given = setOf (flatMap (c => c.ckValueMains) found)
+  filter
+    (path => isSome (hmGet path given))
+    (map (e => e.enPath) joint.jnMembers)
+
 -- ── the checks ───────────────────────────────────────────────────────────────
 
 -- What the checks of one side found.  [sdRead] are the files read, [sdUntyped] those of
@@ -390,20 +585,50 @@ checkChange : Toolchain ->
 checkChange toolchain snap limit matching edits =
   let changed = map (e => e.fePath) edits
   let graph = graphOf toolchain.tcStdlibDir snap
-  let scope = scopeIn graph limit changed
   let profile = projectProfile toolchain (snapshotRoot snap)
   let texts = hmNew ()
   each (e => hmSet e.fePath e.feAfter texts) edits
-  let parses = Ref omEmpty
-  let check = checkEntry toolchain snap parses
-  let before = sideOf graph scope.scEntries (entry =>
-    Some
-      (checkedOnce snap "\{optionOr "" profile}\t\{entry}" (() =>
-        check (sourceText snap) entry)))
   let textAfter path = match hmGet path texts
     Some text => Some text
     None => sourceText snap path
-  let after = sideOf graph scope.scEntries (Some << check textAfter)
+  let parses = Ref omEmpty
+  let check = checkEntry toolchain snap parses None
+  let keyOf what = "\{optionOr "" profile}\t\{what}"
+  let entries = entriesIn graph changed
+  let jointBefore =
+    jointChecked
+      snap
+      graph
+      limit
+      profile
+      (joint => checkedOnce snap (keyOf (jointKey joint)) (() =>
+        checkJoint toolchain snap parses (sourceText snap) joint))
+      entries
+  let together = andThen jointBefore ((joint, found) =>
+    let foundAfter = checkJoint toolchain snap parses textAfter joint
+    if foundAfter.ckLoaded then Some (joint, found, foundAfter) else None)
+  let (members, programs) = match together
+    Some (joint, found, foundAfter) => (
+      joint.jnMembers,
+      ownChecks joint [found, foundAfter],
+    )
+    None => ([], [])
+  let scope =
+    scopeAmong
+      (limit - loadedTogether graph members)
+      changed
+      entries
+      members
+      programs
+  let loads = toList (map ((j, _, _) => j.jnPath) together) ++ scope.scEntries
+  let before = sideOf graph loads (entry => match together
+    Some (j, found, _) if j.jnPath == entry => Some found
+    _ =>
+      Some
+        (checkedOnce snap (keyOf entry) (() => check (sourceText snap) entry)))
+  let after = sideOf graph loads (entry => match together
+    Some (j, _, found) if j.jnPath == entry => Some found
+    _ => Some (check textAfter entry))
   let found = deltaOf matching before.sdFindings after.sdFindings
   let isUnknown f = isSome (hmGet f.fdFile after.sdUntyped)
   let read = filter (isProjectFile snap) (H.keys before.sdRead)
@@ -415,7 +640,9 @@ checkChange toolchain snap limit matching edits =
   ChangeCheck {
     ccDelta = { found | dlGone = filter (not << isUnknown) found.dlGone },
     ccUnknown = filter isUnknown found.dlGone,
-    ccEntries = scope.scEntries,
+    ccEntries = map (e => e.enPath) members ++ scope.scEntries,
+    ccJoint = length members,
+    ccAsModules = scope.scLater,
     ccChecked = sort read,
     ccUnchecked =
       unique (sort (scope.scUnreached ++ filter isMissing scope.scReached)),
@@ -428,12 +655,17 @@ checkChange toolchain snap limit matching edits =
 -- What a check of some files and of their dependents found, as the snapshot has them.
 -- [skDependents] are the files that may depend on the files asked for, [skUnchecked]
 -- those of them the bounds left out, and [skUntyped] the files whose types were not
--- checked.  [skFindings] are of every file the checks read.  Of the checks in
--- [skEntries], [skWaiting] were not started, and [skLeft] more are beyond the bound on
--- files.
+-- checked.  [skFindings] are of every file the checks read.  [skEntries] are the
+-- programs and tests loaded, [skJoint] of them in one load, in [skMade] checks.
+-- [skWaiting] checks that reach more dependents were not started, and [skLeft] more are
+-- beyond the bound on files.  [skAsModules] are the programs checked only as modules of
+-- the one load, whose `main` no check judged.
 public export data ScopeCheck = ScopeCheck {
   skFindings : List Finding,
   skEntries : List String,
+  skJoint : Int,
+  skMade : Int,
+  skAsModules : List String,
   skWaiting : Int,
   skLeft : Int,
   skChecked : List String,
@@ -455,22 +687,52 @@ checkScope : Toolchain ->
   <IO> ScopeCheck
 checkScope toolchain snap limit mayStart files =
   let graph = graphOf toolchain.tcStdlibDir snap
-  let scope = scopeIn graph limit files
   let profile = projectProfile toolchain (snapshotRoot snap)
-  let check = checkEntry toolchain snap (Ref omEmpty) (sourceText snap)
+  let parses = Ref omEmpty
+  let check = checkEntry toolchain snap parses None (sourceText snap)
+  let keyOf what = "\{optionOr "" profile}\t\{what}"
+  let entries = entriesIn graph files
+  let together =
+    jointChecked
+      snap
+      graph
+      limit
+      profile
+      (joint => checkedOnce snap (keyOf (jointKey joint)) (() =>
+        checkJoint toolchain snap parses (sourceText snap) joint))
+      entries
+  let (members, programs) = match together
+    Some (joint, found) => (joint.jnMembers, ownChecks joint [found])
+    None => ([], [])
+  let scope =
+    scopeAmong
+      (limit - loadedTogether graph members)
+      files
+      entries
+      members
+      programs
   let needed = setOf (take scope.scNeeded scope.scEntries)
-  let side = sideOf graph scope.scEntries (entry =>
-    let key = "\{optionOr "" profile}\t\{entry}"
-    if isSome (hmGet entry needed) || wasChecked snap key || mayStart () then
-      Some (checkedOnce snap key (() => check entry))
-    else
-      None)
+  let loads = toList (map ((j, _) => j.jnPath) together) ++ scope.scEntries
+  let side = sideOf graph loads (entry => match together
+    Some (j, found) if j.jnPath == entry => Some found
+    _ =>
+      let key = keyOf entry
+      if isSome (hmGet entry needed) || wasChecked snap key || mayStart () then
+        Some (checkedOnce snap key (() => check entry))
+      else
+        None)
   let asked = setOf files
   let isRead p = isSome (hmGet p side.sdRead) || isSome (hmGet p side.sdUntyped)
+  let isProgram = setOf programs
+  let (asModules, waiting) =
+    partition (p => isSome (hmGet p isProgram)) side.sdWaiting
   ScopeCheck {
     skFindings = side.sdFindings,
-    skEntries = scope.scEntries,
-    skWaiting = length side.sdWaiting,
+    skEntries = map (e => e.enPath) members ++ scope.scEntries,
+    skJoint = length members,
+    skMade = length loads - length side.sdWaiting,
+    skAsModules = asModules ++ scope.scLater,
+    skWaiting = length waiting,
     skLeft = scope.scLeft,
     skChecked = sort (filter (isProjectFile snap) (H.keys side.sdRead)),
     skDependents =
@@ -514,7 +776,7 @@ sideOf graph entries check =
         None =>
           waiting := entry :: !waiting
           []
-        Some (loaded, found) =>
+        Some (Checked loaded found _) =>
           each ((p, _) => hmSet p () side.sdRead) found
           each
             (p => hmSet p () side.sdUntyped)
@@ -568,18 +830,21 @@ isResolveError : Diag -> Bool
 isResolveError (d@(Diag _ code _ _ _ _)) =
   diagIsError d && diagIdKind code == "resolve"
 
--- The diagnostics of every file a check of [entry] reads, and whether the program could
--- be loaded at all.
+-- What a check of [entry] finds in every file it reads.  [extra] is a file the snapshot
+-- does not hold, with its text.
 checkEntry : Toolchain ->
   Snapshot ->
   Ref (OrdMap (List Decl)) ->
+  Option (String, String) ->
   (String -> Option String) ->
   String ->
   <IO> Checked
-checkEntry toolchain snap parses textAt entry =
+checkEntry toolchain snap parses extra textAt entry =
   let stdlibDir = toolchain.tcStdlibDir
   let roots = targetSearchRoots stdlibDir entry
-  let read path = andThen (pathInSnapshot snap path) textAt
+  let read path = match extra
+    Some (held, text) if held == path => Some text
+    _ => andThen (pathInSnapshot snap path) textAt
   let owned mods =
     let (flat, names) =
       stdlibOwnership entry roots stdlibDir (map dropPathTriple mods)
@@ -610,4 +875,24 @@ checkEntry toolchain snap parses textAt entry =
   let shape = match andThen (textAt entry) (parseLocatedResult >> toOption)
     Some decls if clean => [(entry, mainShapeWarnings [] [] [] decls)]
     _ => []
-  (isSome analysis.paKeyed, found ++ shape)
+  let inSnapshot path = optionOr path (pathInSnapshot snap path)
+  let pathOf = option [] (drive => drive.cdPaths) analysis.paDrive
+  let valueMains = match analysis.paKeyed
+    Some ((report, _), _) =>
+      filterMap
+        ((mid, schemes) => match lookupAssoc "main" schemes
+          Some published if not (givesUnit published.psScheme) =>
+            map inSnapshot (lookupAssoc mid pathOf)
+          _ => None)
+        report.trPartial.paSchemes
+    None => []
+  Checked {
+    ckLoaded = isSome analysis.paKeyed,
+    ckFound = found ++ shape,
+    ckValueMains = valueMains,
+  }
+
+givesUnit : Scheme -> Bool
+givesUnit (Forall _ _ _ _ _ t) = match normalize t
+  TCon "Unit" _ => True
+  _ => False

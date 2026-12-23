@@ -1,5 +1,5 @@
 # META
-source_lines=1736
+source_lines=1741
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/agent_symbols.mdk — symbol search and navigation over one snapshot
@@ -186,8 +186,13 @@ filesKey stdlibDir root files =
               "\{f.gaPath} \{f.gaReal} \{f.gaPackage.pkRoot} \{debug f.gaLibrary} \{debug (isSome f.gaText)}")
             files.flRows))
 
--- Whether a program could be loaded, and the diagnostics of each file read.
-export type Checked = (Bool, List (String, List Diag))
+-- What a check of a program found: whether it could be loaded, the diagnostics of each
+-- file read, and the files read whose `main` gives something other than `Unit`.
+public export data Checked = Checked {
+  ckLoaded : Bool,
+  ckFound : List (String, List Diag),
+  ckValueMains : List String,
+}
 
 -- What [check] finds in the sources of [snap], which is the same whenever it is asked
 -- under one [key].
@@ -1768,7 +1773,7 @@ sliceLines rows first last =
 (DFunDef false "newKept" ((PVar "files")) (ERecordCreate "Kept" ((fa "kpFiles" (EVar "files")) (fa "kpIndexed" (EApp (EVar "hmNew") (ELit LUnit))) (fa "kpExtras" (EApp (EVar "hmNew") (ELit LUnit))) (fa "kpWalked" (EApp (EVar "Ref") (EListLit))))))
 (DTypeSig false "filesKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Files") (TyCon "String")))))
 (DFunDef false "filesKey" ((PVar "stdlibDir") (PVar "root") (PVar "files")) (EApp (EVar "hashStringHex") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "::" (EVar "stdlibDir") (EBinOp "::" (EVar "root") (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "path") (PVar "text"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "hashStringHex") (EVar "text")))) (ELit (LString ""))))) (EFieldAccess (EVar "files") "flManifests")) (EApp (EApp (EVar "map") (ELam ((PVar "f")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "f") "gaPath"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "f") "gaReal"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EFieldAccess (EFieldAccess (EVar "f") "gaPackage") "pkRoot"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EFieldAccess (EVar "f") "gaLibrary")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EApp (EVar "isSome") (EFieldAccess (EVar "f") "gaText"))))) (ELit (LString ""))))) (EFieldAccess (EVar "files") "flRows"))))))))
-(DTypeAlias true "Checked" () (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
+(DData Public "Checked" () ((variant "Checked" (ConNamed (field "ckLoaded" (TyCon "Bool")) (field "ckFound" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))) (field "ckValueMains" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig true "checkedOnce" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Checked"))) (TyEffect () (Some "e") (TyCon "Checked"))))))
 (DFunDef false "checkedOnce" ((PVar "snap") (PVar "key") (PVar "check")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "key")) (EFieldAccess (EVar "snap") "snChecks")) (arm (PCon "Some" (PVar "held")) () (EVar "held")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "found") (EApp (EVar "check") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "key")) (EVar "found")) (EFieldAccess (EVar "snap") "snChecks"))) (DoExpr (EVar "found"))))))
 (DTypeSig true "wasChecked" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -2094,7 +2099,7 @@ sliceLines rows first last =
 (DFunDef false "newKept" ((PVar "files")) (ERecordCreate "Kept" ((fa "kpFiles" (EVar "files")) (fa "kpIndexed" (EApp (EVar "hmNew") (ELit LUnit))) (fa "kpExtras" (EApp (EVar "hmNew") (ELit LUnit))) (fa "kpWalked" (EApp (EVar "Ref") (EListLit))))))
 (DTypeSig false "filesKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Files") (TyCon "String")))))
 (DFunDef false "filesKey" ((PVar "stdlibDir") (PVar "root") (PVar "files")) (EApp (EVar "hashStringHex") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "::" (EVar "stdlibDir") (EBinOp "::" (EVar "root") (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "path") (PVar "text"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "hashStringHex") (EVar "text")))) (ELit (LString ""))))) (EFieldAccess (EVar "files") "flManifests")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "f") "gaPath"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "f") "gaReal"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EFieldAccess (EFieldAccess (EVar "f") "gaPackage") "pkRoot"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EFieldAccess (EVar "f") "gaLibrary")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EApp (EVar "isSome") (EFieldAccess (EVar "f") "gaText"))))) (ELit (LString ""))))) (EFieldAccess (EVar "files") "flRows"))))))))
-(DTypeAlias true "Checked" () (TyTuple (TyCon "Bool") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
+(DData Public "Checked" () ((variant "Checked" (ConNamed (field "ckLoaded" (TyCon "Bool")) (field "ckFound" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))) (field "ckValueMains" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig true "checkedOnce" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Checked"))) (TyEffect () (Some "e") (TyCon "Checked"))))))
 (DFunDef false "checkedOnce" ((PVar "snap") (PVar "key") (PVar "check")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "key")) (EFieldAccess (EVar "snap") "snChecks")) (arm (PCon "Some" (PVar "held")) () (EVar "held")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "found") (EApp (EVar "check") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "key")) (EVar "found")) (EFieldAccess (EVar "snap") "snChecks"))) (DoExpr (EVar "found"))))))
 (DTypeSig true "wasChecked" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyCon "Bool"))))
