@@ -451,6 +451,11 @@ inlang-tools-native-runner-tests:
 inlang-tools-prop-plan-test:
 	./medaka test compiler/tools/prop_plan_test.mdk
 
+## The programs of effect_containment's generator are run by that gate; these
+## are the generator's own tests.
+inlang-tools-containment-gen-test:
+	./medaka test compiler/tools/containment_gen_test.mdk
+
 ## S-gate-registry (#2735): same reason, for gate_cmd.mdk's sibling. No
 ## gate script invokes `medaka test` on compiler/tools/gate_registry.mdk
 ## either, so without this step its tierPartOf/modePartOf/globMatch/
