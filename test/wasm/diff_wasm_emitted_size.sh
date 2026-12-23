@@ -174,7 +174,7 @@ FIXDIR_MODULES="$ROOT/test/wasm/fixtures_modules"
 # function is in the string-leaf group every modules fixture carries, so the
 # corpus grows by about 285 B a fixture: 1610058 -> 1628268 B.  No function is
 # added, so the counts and the ratio stand.
-MODULES_BYTES_CEIL=1640000   # measured 1634572 B; the bytes include absolute trap paths, so the ceiling keeps room
+MODULES_BYTES_CEIL=1710000   # measured 1698475 B; the bytes include absolute trap paths, so the ceiling keeps room
 # `map`, `set` and `string` import `seq` for their `toSeq` / `toSeqFrom`
 # adapters, which pulls `seq`'s instances and the private tree enumerations of
 # `map` and `set` into the modules corpus: 7062 -> 7085 funcs (+23).  `Eq` and
@@ -199,7 +199,10 @@ MODULES_BYTES_CEIL=1640000   # measured 1634572 B; the bytes include absolute tr
 # group that `ePutStr` and every panic path carry.  Seven modules fixtures carry
 # that group, and each gains the function: 7177 -> 7184 (+7).  The F1-floor
 # ratio goes 4727 -> 4732 (7184 * 1000 / 1518 = 4732.2).
-MODULES_FUNCS_CEIL=7184   # measured, exact (7062 + 23 + 5 + 59 + 28 + 7, see the blocks above)
+# `core_named_entry.mdk` maps, folds and prints a list, which keeps the prelude impls
+# those reach.  It measures 329 funcs and 87772 B; the corpus without it is 7082 funcs
+# and 1610703 B.  The F1-floor ratio is 4882 (7411 * 1000 / 1518 = 4882.1).
+MODULES_FUNCS_CEIL=7411   # measured, exact
 MODULES_RATIO_CEIL_X1000=150   # ratio * 1000, integer-only arithmetic (no bc/awk float compare)
 
 # Descriptor migration measured 508888 plain bytes and 3685 functions; the
@@ -211,8 +214,10 @@ MODULES_RATIO_CEIL_X1000=150   # ratio * 1000, integer-only arithmetic (no bc/aw
 # a `$force_` function plus the checked-arithmetic helpers and trap texts its body
 # calls; they stand, with room.  The Num Int fromInt fold shrinks the modules corpus
 # to 1368797 B (CI) / 6310 funcs; its ceilings stand.
-PLAIN_BYTES_CEIL=530000   # measured 521603 B; rounded up to the next 10000
-PLAIN_FUNCS_CEIL=3744   # measured, exact
+# `str_extern_in_guard_only.mdk` and `clos_call_in_guard_only.mdk` measure 62 funcs and
+# 8981 B together; the corpus without them is 3713 funcs and 523139 B.
+PLAIN_BYTES_CEIL=540000   # measured 532120 B; rounded up to the next 10000
+PLAIN_FUNCS_CEIL=3775   # measured, exact
 
 # The three sentinel_param_* fixtures (a user binder spelled like a generated
 # sentinel) measure 2763 + 2353 + 2739 = 7855 B and 19 + 18 + 19 = 56 funcs;
@@ -232,8 +237,8 @@ TYPED_FUNCS_CEIL=227   # 171 measured exact, + 56
 # (`w7_map_key_not_found.mdk`, `user_list_beside_hash_map/`) emits instead of
 # counting as a gap: 62 ok / 1 gap became 64 ok / 0 gap, 1249673 B / 5817 funcs
 # became 1388078 B / 6300 funcs, inside the ceilings above.
-MODULES_OK_EXACT=64
-PLAIN_OK_EXACT=172
+MODULES_OK_EXACT=65
+PLAIN_OK_EXACT=174
 TYPED_OK_EXACT=13
 
 # ── F1's wasm-opt-derived function-count floor (F2/S2-4) ───────────────────
@@ -245,7 +250,7 @@ TYPED_OK_EXACT=13
 # ("emitted-vs-reachable FUNCTION ratio") — the existing reach-ratio is a UNIT
 # ratio (S1's own notion), not this.
 F1_MODULES_FUNCS_FLOOR=1518
-MODULES_F1_RATIO_CEIL_X1000=4732  # 7184 * 1000 / 1518 = 4732.2, see the ceilings above
+MODULES_F1_RATIO_CEIL_X1000=4882  # 7411 * 1000 / 1518 = 4882.1, see the ceilings above
 
 command -v wasm-tools >/dev/null 2>&1 || { echo "wasm-tools not on PATH — skipping S5 emitted-size gate"; exit 2; }
 NODE=node

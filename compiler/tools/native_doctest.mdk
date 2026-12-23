@@ -118,9 +118,9 @@ import tools.doctest.{
 sentinelBase : String
 sentinelBase = "@@__mdk_native_doctest__@@"
 
--- Every tag this engine's probe prints, in the order it prints them — one per
--- example whose synth result is `Ok` (mirroring `mainLines`), then the
--- terminator.
+-- Every tag this engine's probe prints, in the order it prints them — two per
+-- example whose synth result is `Ok` (mirroring `mainLines`), its own and its
+-- value's, then the terminator.
 expectedTags : Int ->
   List Example ->
   List (Result String (List Decl)) ->
@@ -130,7 +130,12 @@ expectedTags _ (_ :: _) [] = [endTag]
 expectedTags i (_ :: rest) ((Err _) :: srRest) =
   expectedTags (i + 1) rest srRest
 expectedTags i (_ :: rest) ((Ok _) :: srRest) =
-  intToString i :: expectedTags (i + 1) rest srRest
+  intToString i :: valueTag i :: expectedTags (i + 1) rest srRest
+
+-- The tag of example `i`'s value.  Its own tag, `i`, opens what the example
+-- printed as it ran.
+valueTag : Int -> String
+valueTag i = "\{intToString i}.value"
 
 -- A transcript carrying a sentinel line this engine did not write.  Rendered
 -- values are printed quoted so a value cannot spell one; a module's own
@@ -573,7 +578,11 @@ synthLines nonce i (ex :: rest) ((Ok _) :: srRest) =
 synthLines nonce i (_ :: rest) ((Err _) :: srRest) =
   synthLines nonce (i + 1) rest srRest
 
--- Per example: the sentinel, then the value.
+-- Per example: the sentinel, the example run, the value's sentinel, then the
+-- value.  The example runs before the value's sentinel, so whatever it prints
+-- on its own account lands in its own chunk and not beside its value.  The
+-- value's sentinel follows a line break, so an example that left a line open
+-- does not take the sentinel onto it.
 --
 -- An example WITH an expected block synthesizes `__dt_i__ () = debug (expr)`, whose call
 -- is a String, printed directly.  A SMOKE example (no expected block) synthesizes the raw
@@ -591,19 +600,26 @@ mainLines _ _ (_ :: _) [] = []
 mainLines nonce i (_ :: rest) ((Err _) :: srRest) =
   mainLines nonce (i + 1) rest srRest
 mainLines nonce i (ex :: rest) ((Ok _) :: srRest) =
+  let print = "\{runtimeAlias nonce}.putStrLn"
+  let sentinel = sentinelLine (noncedPrefix sentinelBase nonce)
   [
-      "  let _ = \{runtimeAlias nonce}.putStrLn \"\{sentinelLine (noncedPrefix sentinelBase nonce) (intToString i)}\"",
-      valueLine nonce i ex,
+      "  let _ = \{print} \"\{sentinel (intToString i)}\"",
+      "  let \{resultName nonce i} = \{probeBindingName nonce i} ()",
+      "  let _ = \{print} \"\\n\{sentinel (valueTag i)}\"",
     ]
+    ++ valueLines nonce i ex
     ++ mainLines nonce (i + 1) rest srRest
 
-valueLine : String -> Int -> Example -> String
-valueLine nonce i ex =
-  let call = "\{probeBindingName nonce i} ()"
-  match exampleExpected ex
-    Some _ =>
-      "  let _ = \{valuePrintExprWith (runtimeAlias nonce ++ ".putStrLn") (runtimeAlias nonce ++ ".debugStringLit") call}"
-    None => "  let _ = \{call}"
+-- The local name `main` holds example `i`'s result under.
+resultName : String -> Int -> String
+resultName nonce i = "\{probeBindingName nonce i}r"
+
+valueLines : String -> Int -> Example -> List String
+valueLines nonce i ex = match exampleExpected ex
+  Some _ => [
+    "  let _ = \{valuePrintExprWith (runtimeAlias nonce ++ ".putStrLn") (runtimeAlias nonce ++ ".debugStringLit") (resultName nonce i)}",
+  ]
+  None => []
 
 -- ── reading the probe's stdout back ─────────────────────────────────────────
 
@@ -663,7 +679,7 @@ renderOne : List Chunk ->
   Result String (List Decl) ->
   Result String String
 renderOne _ _ _ (Err _) = Err "example did not parse"
-renderOne chunks note i (Ok _) = match lookupChunk (intToString i) chunks
+renderOne chunks note i (Ok _) = match lookupChunk (valueTag i) chunks
   Some (Chunk _ ls True) => match decodeValue ls
     Some v => Ok v
     None => Err note

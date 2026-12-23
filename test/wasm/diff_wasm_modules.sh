@@ -266,6 +266,10 @@ NODE_ABS="$(command -v "$NODE" 2>/dev/null || echo "$NODE")"
   mkdir -p "$WORK/nonident"
   cp "$FIXDIR/eq_custom_dispatch.mdk" "$WORK/nonident/café(1).mdk"
   printf '%s\t%s\t%s\n' "nonident_entry" "$WORK/nonident/café(1).mdk" "$WORK/nonident"
+  # An entry whose module id is the prelude's.
+  mkdir -p "$WORK/coreentry"
+  cp "$FIXDIR/core_named_entry.mdk" "$WORK/coreentry/core.mdk"
+  printf '%s\t%s\t%s\n' "core_entry" "$WORK/coreentry/core.mdk" "$WORK/coreentry"
 } > "$WORK/worklist.tsv"
 
 MEDAKA="$MEDAKA" EMITBIN="$EMITBIN" RUNTIME="$RUNTIME" CORE="$CORE" STDLIB="$STDLIB" \

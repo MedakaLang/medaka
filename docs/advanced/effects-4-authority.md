@@ -464,7 +464,7 @@ both subtrees:
 ```
 $ medaka manifest product.mdk
 [package.capabilities]
-Http = { host = "api.example.com/*" }
+Http = { Host = "api.example.com/*" }
 Stdout = true
 ```
 

@@ -1,0 +1,4 @@
+-- #4313: `export import` carries what the source module exports, core included.
+import lib.priv4313_facade as F
+
+main = println (F.derivedArgNeedsParens 0 "a b")

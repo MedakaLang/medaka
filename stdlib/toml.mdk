@@ -3,7 +3,8 @@
    `parse` reads a document with `[section]` and `[[table]]` headers and
    keys whose values are basic strings (double-quoted, with TOML 1.0.0's
    escapes `\b \t \n \f \r \" \\ \uXXXX \UXXXXXXXX`), arrays of basic
-   strings, integers, booleans, or inline tables of these, with `#` comments.
+   strings, integers, booleans, inline tables of these, or arrays of inline
+   tables, with `#` comments.
    Anything else is an error, never silently dropped: literal strings
    (`'..'`) as values, multi-line strings, an array written over more than
    one line, an integer with `_` between its digits or in hexadecimal, octal
@@ -20,6 +21,9 @@
    lookup finds it. As TOML 1.0.0 has it, an inline table is written on one
    line, takes no comma before its `}`, defines each member once, and is
    closed: a later `[env]` header, or another definition of env, is an error.
+   An array of inline tables, `step = [{ run = "a" }, { run = "b" }]`, is read as
+   if each table were written under a `[[step]]` header (`"step.0.run"`), and is
+   closed too.
 
    A key, and each segment of a header, is a bare key (`A-Za-z0-9_-`), a
    basic-quoted key with its escapes decoded, or a literal-quoted key:
@@ -550,6 +554,9 @@ parseKvValue : Array Char -> Int -> Int -> String -> Result String (List Member)
 parseKvValue arr n i key
   | i >= n = Err (stringConcat ["missing value for key: ", key])
   | arrayGetUnsafe i arr == '{' = parseKvInline arr n i key
+  | tableArrayAt arr n i = do
+    (members, j) <- parseTableArray arr n i (segmentName key)
+    map (_ => members) (checkLineConsumed arr j key)
   | otherwise =
     map
       (read => [(segmentName key, Some (snd read))])
@@ -603,6 +610,53 @@ parseInlineTable arr n i name =
     map
       (read => ((name, None) :: fst read, snd read))
       (inlineMembers arr n start name [])
+
+-- Whether an array whose first item is an inline table starts at `i`.
+tableArrayAt : Array Char -> Int -> Int -> Bool
+tableArrayAt arr n i =
+  isCharAt '[' arr i && isCharAt '{' arr (skipSpaces arr (i + 1) n)
+
+-- The array of inline tables named `name` whose `[` is at `i`, as the members
+-- of its tables and the index after its `]`.  The `k`-th table is named as the
+-- `k`-th `[[name]]` element is, and the array's own name comes first, as a name
+-- with no value.
+parseTableArray : Array Char ->
+  Int ->
+  Int ->
+  String ->
+  Result String (List Member, Int)
+parseTableArray arr n i name =
+  map
+    (read => ((name, None) :: fst read, snd read))
+    (arrayTables arr n name (skipSpaces arr (i + 1) n))
+
+-- The tables of the array `name` from the one at `start`, the first.  A `,` may
+-- stand before the `]`.
+arrayTables : Array Char ->
+  Int ->
+  String ->
+  Int ->
+  Result String (List Member, Int)
+arrayTables arr n name start = go start 0 []
+  where
+    -- Table number `k` is at `i`, after the members `groups` (last first).
+    go i k groups
+      | i >= n = Err (unclosedArrayMsg name)
+      | arrayGetUnsafe i arr == ']' = Ok (flat (reverse groups), i + 1)
+      | arrayGetUnsafe i arr == '{' = do
+        (members, j) <- parseInlineTable arr n i "\{name}.\{intToString k}"
+        afterTable (skipSpaces arr j n) k (members :: groups)
+      | otherwise =
+        Err
+          "array for key '\{name}' holds inline tables and an item that is none (it starts with '\{charToStr (arrayGetUnsafe i arr)}')"
+    afterTable i k groups
+      | i >= n = Err (unclosedArrayMsg name)
+      | arrayGetUnsafe i arr == ',' =
+        go (skipSpaces arr (i + 1) n) (k + 1) groups
+      | arrayGetUnsafe i arr == ']' = Ok (flat (reverse groups), i + 1)
+      | otherwise =
+        Err
+          "expected ',' or ']' in array, found: '\{charToStr (arrayGetUnsafe i arr)}'"
 
 unclosedInlineMsg : String -> String
 unclosedInlineMsg name = stringConcat [
@@ -682,6 +736,9 @@ inlineValue arr n member i name groups
   | i >= n = Err (unclosedInlineMsg name)
   | arrayGetUnsafe i arr == '{' = do
     (members, j) <- parseInlineTable arr n i member
+    inlineAfter arr n j name (members :: groups)
+  | tableArrayAt arr n i = do
+    (members, j) <- parseTableArray arr n i member
     inlineAfter arr n j name (members :: groups)
   | arrayGetUnsafe i arr == '"' = do
     (s, j) <- parseQuotedStr member arr i

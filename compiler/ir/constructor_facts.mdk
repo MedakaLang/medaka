@@ -75,6 +75,24 @@ declaredCtorOrdinal facts name = omLookup name facts.ordinals
 declaredTypeCtors : ConstructorFacts -> String -> List String
 declaredTypeCtors facts name = optionOr [] (omLookup name facts.rosters)
 
+-- The runtime type [ty] is a declaration of: `Option`, `Result` or `Ordering` when
+-- [ty] declares that type's constructors, in any order, and no others.  The prelude's
+-- own declarations are such types, and so is a prelude-free program's under its
+-- qualified name.  The constructors keep the runtime's words and tags either way, so a
+-- backend gives both one representation.
+export
+declaredRuntimeType : ConstructorFacts -> String -> Option String
+declaredRuntimeType facts ty =
+  let ctors = declaredTypeCtors facts ty
+  findMap
+    (owner =>
+      let roster = filterMap runtimeCtorName (runtimeRoster owner)
+      if length ctors == length roster && all (c => elem c ctors) roster then
+        runtimeOwnerWord owner
+      else
+        None)
+    [RuntimeOption, RuntimeResult, RuntimeOrdering]
+
 export
 validateConstructorFacts : CProgram -> ConstructorFacts -> List String
 validateConstructorFacts cp facts =

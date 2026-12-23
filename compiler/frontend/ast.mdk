@@ -2043,6 +2043,13 @@ export
 preludeAlias : String
 preludeAlias = "$core"
 
+-- The variable desugar writes as the pattern of the arm taken when a guard's bind
+-- misses.  The bind may be irrefutable, and no one wrote the arm, so the
+-- redundancy check never reports it.
+export
+guardMissName : String
+guardMissName = "$guard$miss"
+
 -- `name` as desugar spells a generated reference to the prelude's declaration.
 export
 preludeQualified : String -> String

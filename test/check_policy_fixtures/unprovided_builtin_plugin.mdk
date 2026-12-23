@@ -1,0 +1,12 @@
+-- The entry reaches a file primitive through a helper, and the sample run
+-- provides no such primitive.
+-- lint-disable-file rule-dead-code
+save : String -> <FileWrite "out/plug-*"> Unit
+save text =
+  let _ = writeFileMode "out/plug-b.txt" 420 text
+  ()
+
+transform : String -> <FileWrite "out/plug-*"> String
+transform req =
+  save req
+  "ok"

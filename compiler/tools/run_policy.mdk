@@ -13,6 +13,14 @@
 --   Host = ["api.github.com"]
 --   Method = ["GET"]
 --
+-- A product label's elements may also be tables of their own, one per element:
+-- `Net = { Host = "a.com/*" }`, or `Net = [{ Host = "a.com/*" }, …]`.
+--
+-- A key that puts a module in front of a label, `"m.Store"`, grants the label
+-- that module declares and no other.  The bare `Store` grants the label of
+-- every module that has no key of its own.  `medaka manifest` writes the
+-- longer key where one row holds two labels of one name.
+--
 -- A label with no key is not granted.  Every other table of the file is left
 -- alone, so the policy can live in a project's `medaka.toml`; a table under
 -- `agent` other than `capabilities` is refused, because a policy that states
@@ -22,16 +30,17 @@
 -- prints one) and grants nothing.  Its labels are kept so that a refusal of one
 -- can say the file states the need and not the grant.
 --
--- A grant is kept as written and becomes policy entries (`policyEntries`) once
--- the label's declared domain is known: an array is one set on a Set domain
--- and one entry per element on any other.
+-- A grant is kept as written and becomes policy entries (`policyEntries`) for
+-- the effect it is compared with, whose declared domain says how it reads: an
+-- array is one set on a Set domain and one entry per element on any other.
 
 import toml.{Toml(..), TomlValue(..), keySegments, parseKeepingRepeats}
-import string.{contains, split}
-import list.{last, unique}
+import string.{join, split}
+import char.{isDigit}
+import list.{init, last, unique}
 import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
 import types.capability_manifest.{FrozenAtom(..)}
-import types.capability_policy.{ioNotGranted}
+import types.capability_policy.{ioNotGranted, qualifiedLabel}
 import types.effect_domain.{Param(..)}
 import types.effect_param_decode.{dtopIn, writtenParam}
 import types.effect_authority.{Authority(..), GrantShape(..), authGrantShape}
@@ -39,13 +48,18 @@ import types.effect_rows.{EffLabel(..)}
 import support.util.{lookupAssoc}
 import map as M
 
--- What a policy grants one label: its whole domain, some of its elements, or
--- some of the elements of each axis it names (`None` for an axis it grants
--- whole, as one it leaves out is).
+-- The axes one table names, each with some of its elements, or `None` for an
+-- axis it grants whole, as one it leaves out is.
+export type AxisGrants = List (String, Option (List String))
+
+-- What a policy grants one label: its whole domain, some of its elements, the
+-- elements one table of axes describes, or those any of several tables does,
+-- each table under its index.
 public export data Grant =
   | Whole
   | Elements (List String)
-  | Axes (List (String, Option (List String)))
+  | Axes AxisGrants
+  | Tables (M.Map String AxisGrants)
   deriving (Eq, Debug)
 
 public export data RunPolicy = RunPolicy {
@@ -82,33 +96,72 @@ grantsOf rows0 = go rows0 empty
   where
     go [] grants = Ok grants
     go ((key, value) :: rest) grants = match keySegments key
-      "agent" :: "capabilities" :: label :: _ if contains "." label =>
-        Err (qualifiedLabel label)
-      "agent" :: "capabilities" :: "IO" :: _ => Err ioNotGranted
-      ["agent", "capabilities", label] => do
-        grant <- labelGrant label value
-        if M.has label grants then
-          Err (twiceGranted label)
-        else
-          go rest (M.insert label grant grants)
-      ["agent", "capabilities", label, axis] => do
-        elements <- axisElements label axis value
-        added <- withAxis label axis elements grants
+      "agent" :: "capabilities" :: label :: path => do
+        _ <- readableKey label
+        added <- withGrant label path value grants
         go rest added
-      "agent" :: "capabilities" :: label :: _ =>
-        Err
-          "`[agent.capabilities.\{label}]` has a table inside it; an axis of `\{label}` is one key with a string or an array of strings"
       "agent" :: table :: _ =>
         Err
           "`[agent.\{table}]` is not a table `medaka run --policy` reads; it reads `[agent.capabilities]`"
       _ => go rest grants
 
--- A policy grants a label by its name alone (`policyEntries`), so a key that
--- puts a module in front of one grants nothing it could mean.
-qualifiedLabel : String -> String
-qualifiedLabel label =
-  let bare = optionOr label (last (split "." label))
-  "`\"\{label}\"` under `[agent.capabilities]` is no label a policy grants: a policy names a label alone, so write `\{bare}`, which grants the label `\{bare}` of every module"
+-- [grants] with what one line of `[agent.capabilities]` grants [label]: [value]
+-- for the label itself, or for the axis [path] leads to.
+withGrant : String ->
+  List String ->
+  TomlValue ->
+  M.Map String Grant ->
+  Result String (M.Map String Grant)
+withGrant label [] value grants = do
+  grant <- labelGrant label value
+  if M.has label grants then
+    Err (twiceGranted label)
+  else
+    Ok (M.insert label grant grants)
+withGrant label [axis] value grants = do
+  elements <- axisElements label axis value
+  withAxis label axis elements grants
+withGrant label [index, axis] value grants
+  | isIndex index = do
+    elements <- axisElements label axis value
+    withTableAxis label index axis elements grants
+  | otherwise = Err (tableInside label)
+withGrant label _ _ _ = Err (tableInside label)
+
+tableInside : String -> String
+tableInside label =
+  "`[agent.capabilities.\{label}]` has a table inside it; an axis of `\{label}` is one key with a string or an array of strings"
+
+-- A key of `[agent.capabilities]` that grants nothing it could mean is refused.
+readableKey : String -> Result String Unit
+readableKey key = match splitKey key
+  (_, "IO") => Err ioNotGranted
+  (Some mid, label) if label == "" || any (== "") (split "." mid) =>
+    Err
+      "`\"\{key}\"` under `[agent.capabilities]` is no label a policy grants: a key with a `.` is a module and the label it declares, `\"module.Label\"`"
+  _ => Ok ()
+
+-- A key's module, when it names one, and its label.
+splitKey : String -> (Option String, String)
+splitKey key = match split "." key
+  parts@(_ :: _ :: _) =>
+    (map (join ".") (init parts), optionOr key (last parts))
+  _ => (None, key)
+
+-- The keys of [policy] that name a module, each with that module and label.
+export
+qualifiedKeys : RunPolicy -> List (String, (String, String))
+qualifiedKeys policy =
+  filterMap
+    ((key, _) => match splitKey key
+      (Some mid, label) => Some (key, (mid, label))
+      _ => None)
+    policy.grants
+
+-- Whether a key segment numbers an element of an array of tables.  A product's
+-- axis never reads as one.
+isIndex : String -> Bool
+isIndex segment = segment /= "" && all isDigit (stringToChars segment)
 
 twiceGranted : String -> String
 twiceGranted label =
@@ -148,22 +201,40 @@ withAxis label axis elements grants = match M.get label grants
     Ok (M.insert label (Axes (axes ++ [(axis, elements)])) grants)
   Some _ => Err (twiceGranted label)
 
--- The policy as the comparison reads one (`types.capability_policy`): each
--- grant written against the declared domain of its label.  [atoms] are the
--- demand's, which name the module a label of the program's own is declared
--- in; any other label is one of the language's.
+-- The same for the table numbered [index] of an array of tables.
+withTableAxis : String ->
+  String ->
+  String ->
+  Option (List String) ->
+  M.Map String Grant ->
+  Result String (M.Map String Grant)
+withTableAxis label index axis elements grants =
+  let withRow tables =
+    let axes = optionOr [] (M.get index tables) ++ [(axis, elements)]
+    Ok (M.insert label (Tables (M.insert index axes tables)) grants)
+  match M.get label grants
+    None => withRow M.empty
+    Some (Tables tables) => withRow tables
+    Some _ => Err (twiceGranted label)
+
+-- The key of [policy] that grants [atom]: the one that names its module, else
+-- its bare label.
 export
-policyEntries : List (String, Param) ->
-  List FrozenAtom ->
-  RunPolicy ->
-  List (String, EffParamTy)
-policyEntries domains atoms policy =
-  let top label = match find (a => (a : FrozenAtom).label == label) atoms
-    Some atom => atom.domainTop
-    None => dtopIn domains (EffLabel label OriginBuiltin)
-  flatMap
-    ((label, grant) => map (p => (label, p)) (written (top label) grant))
-    policy.grants
+policyKey : RunPolicy -> FrozenAtom -> Option String
+policyKey policy atom =
+  find
+    (key => isSome (lookupAssoc key policy.grants))
+    [qualifiedLabel atom, atom.label]
+
+-- What [policy] grants [atom], as the comparison reads it
+-- (`types.capability_policy`): the grant of its key, written against the
+-- declared domain of its label.
+export
+policyEntries : RunPolicy -> FrozenAtom -> List EffParamTy
+policyEntries policy atom = match policyKey policy atom
+  Some key =>
+    optionOr [] (map (written atom.domainTop) (lookupAssoc key policy.grants))
+  None => []
 
 -- The file bounds [policy] grants, as (label, elements): what a run held to it
 -- may reach, as real paths.  A label granted whole, or not at all, has none:
@@ -192,6 +263,8 @@ written _ Whole = [EPTop]
 written (PSet _) (Elements elements) = [EPSet elements]
 written _ (Elements elements) = map EPLit elements
 written (PProduct schema) (Axes axes) = map EPProduct (alternatives schema axes)
+written top (Tables tables) =
+  flatMap (axes => written top (Axes axes)) (M.values tables)
 written _ (Axes axes) =
   [EPProduct (map ((axis, xs) => (axis, option EPTop EPSet xs)) axes)]
 

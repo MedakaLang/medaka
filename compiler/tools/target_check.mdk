@@ -3,10 +3,14 @@ import types.capability_manifest.{
   CapabilityManifest(..), ManifestRequest(..), ManifestLookup(..),
   InvocationProtocol(..), FrozenAtom(..), lookupManifest
 }
-import types.capability_policy.{manifestAllowed}
+import types.capability_policy.{
+  Permit(..), manifestAllowed, manifestAllowedBy, permitAmong, qualifiedLabel
+}
 import driver.main_autoprint.{mainEntryKey}
-import tools.check_policy.{capabilityGrants, frozenAtomText, policyLabels}
-import tools.run_policy.{RunPolicy(..), policyEntries}
+import tools.check_policy.{
+  GrantLine(..), capabilityGrants, frozenAtomText, policyLabels
+}
+import tools.run_policy.{RunPolicy(..), policyEntries, policyKey, qualifiedKeys}
 -- compiler/tools/target_check.mdk — does a program fit a target profile?
 -- Three rules.  The entry's invocation summary, cut to the labels a profile
 -- gates, is judged by the same subsumption `check-policy` uses, and a refusal
@@ -46,7 +50,9 @@ import types.target_profile.{
   runProfile,
   selectedProfile,
 }
-import ir.dce.{ReachRoots(..), reachedExternChains, reachedExternRoutes}
+import ir.dce.{
+  ReachRoots(..), reachedExternChains, reachedExternRoutes, runtimeUnit
+}
 import types.effect_policy.{
   PolicyVerdict(..), buildCallGraph, fnEffectsTable, viaChain
 }
@@ -258,21 +264,31 @@ policyRefusal terms analysis = do
     analysis.tiOutputs.doManifests)
     Published manifest =>
       let domains = analysis.tiOutputs.doEffectDomains
-      let entries = policyEntries domains manifest.atoms policy
+      let granted = policyEntries policy
       let held = { manifest |
         atoms = filter (isHeld terms.asker policy) manifest.atoms,
       }
-      match manifestAllowed domains held entries
-        PolicyAdmitted => None
+      let admits a = match permitAmong domains a (granted a)
+        Permitted => True
+        _ => False
+      match manifestAllowedBy domains held granted
+        PolicyAdmitted =>
+          map
+            (message =>
+              mkDiag
+                SevError
+                runPolicyCode
+                message
+                (entryLoc analysis.tiEntryDecls))
+            (unplacedKey policy analysis held.atoms)
         PolicyRefused labels lines =>
           Some
             (policyDiag
               terms.asker
               policy
-              entries
               analysis
               manifest.atoms
-              (filter (a => contains a.label labels) held.atoms)
+              (filter (a => not (admits a)) held.atoms)
               (dedup labels)
               lines)
     _ =>
@@ -282,6 +298,34 @@ policyRefusal terms analysis = do
           runPolicyCode
           "missing checked ExecutedMain manifest"
           (entryLoc analysis.tiEntryDecls))
+
+-- Why an admitted run is refused all the same: a key names a module and a label
+-- that module does not declare, while an effect of that name in [performed] is
+-- granted by the bare label.  The key states a grant for some module's label,
+-- so the bare one may be wider than the policy means for this one.
+unplacedKey : RunPolicy -> TargetInputs -> List FrozenAtom -> Option String
+unplacedKey policy analysis performed =
+  let placed (mid, label) =
+    anyList (declaresEffect label) (optionOr [] (lookup mid analysis.tiModules))
+  let covered label =
+    find
+      (a =>
+        a.label == label
+          && not (isBuiltinAtom a)
+          && policyKey policy a == Some label)
+      performed
+  let misread (key, home) =
+    if placed home then None else map (a => (key, a)) (covered (snd home))
+  match filterMap misread (qualifiedKeys policy)
+    [] => None
+    (key, atom) :: _ =>
+      Some
+        "the policy `\{policy.file}` has the key `\"\{key}\"`, and no module of this program declares that label, so it does not say what `\"\{qualifiedLabel atom}\"` is granted; write that key, or take the other out"
+
+declaresEffect : String -> Decl -> Bool
+declaresEffect label (DEffect _ name _ _ _ _) = name == label
+declaresEffect label (DAttrib _ d) = declaresEffect label d
+declaresEffect _ _ = False
 
 -- The lines a policy for a test file writes under `[agent.capabilities]`: one
 -- for each effect its tests perform beyond what the verb grants, as `medaka
@@ -298,7 +342,10 @@ testPolicyLines analysis =
     analysis.tiOutputs.doManifests)
     Published manifest =>
       let wanted = filter (a => not (isHarnessAtom a)) manifest.atoms
-      dedup (map snd (capabilityGrants manifest.atoms wanted))
+      dedup
+        (map
+          (g => g.line)
+          (capabilityGrants (_ => False) manifest.atoms wanted))
     _ => []
 
 -- Whether the policy judges [atom].  A probe of `medaka test` writes
@@ -322,14 +369,13 @@ isBuiltinAtom a = match a.origin
 
 policyDiag : RunAsker ->
   RunPolicy ->
-  List (String, EffParamTy) ->
   TargetInputs ->
   List FrozenAtom ->
   List FrozenAtom ->
   List String ->
   List String ->
   Diag
-policyDiag TestVerb policy entries analysis atoms refused labels lines =
+policyDiag TestVerb policy analysis atoms refused labels lines =
   let chain =
     ownSteps
       (viaChain
@@ -342,13 +388,13 @@ policyDiag TestVerb policy entries analysis atoms refused labels lines =
     _ => " via `\{joinWith " → " chain}`"
   let detail = stringConcat (map (l => "; " ++ trim l) lines)
   withHelp
-    (grantHelp entries analysis atoms refused)
+    (grantHelp policy analysis atoms refused)
     (mkDiag
       SevError
       runPolicyCode
-      "a test performs <\{joinWith ", " (map frozenAtomText refused)}>\{route}, which the policy `\{policy.file}` does not grant; \{grantedText entries labels}\{declaredText policy entries labels}\{detail}"
+      "a test performs <\{joinWith ", " (map frozenAtomText refused)}>\{route}, which the policy `\{policy.file}` does not grant; \{grantedText policy refused}\{declaredText policy refused}\{detail}"
       None)
-policyDiag RunVerb policy entries analysis atoms refused labels lines =
+policyDiag RunVerb policy analysis atoms refused labels lines =
   let chain =
     viaChain
       (buildCallGraph analysis.tiEntryDecls)
@@ -364,11 +410,11 @@ policyDiag RunVerb policy entries analysis atoms refused labels lines =
       "; `main` is a value other than `Unit`, so it is printed with `println`"
     None => ""
   withHelp
-    (grantHelp entries analysis atoms refused)
+    (grantHelp policy analysis atoms refused)
     (mkDiag
       SevError
       runPolicyCode
-      "`main` performs <\{joinWith ", " (map frozenAtomText refused)}>\{route}, which the policy `\{policy.file}` does not grant; \{grantedText entries labels}\{declaredText policy entries labels}\{detail}\{printed}"
+      "`main` performs <\{joinWith ", " (map frozenAtomText refused)}>\{route}, which the policy `\{policy.file}` does not grant; \{grantedText policy refused}\{declaredText policy refused}\{detail}\{printed}"
       (entryLoc analysis.tiEntryDecls))
 
 withHelp : Option String -> Diag -> Diag
@@ -383,21 +429,30 @@ withHelp help (Diag sev code msg loc _ fix) = Diag sev code msg loc help fix
 --
 -- A label the program performs only as part of a written `IO` gets no line: the
 -- row says every label the target grants, and not what the program does.
-grantHelp : List (String, EffParamTy) ->
+--
+-- The line stands under the key that reaches the effect: with its module in
+-- front where the program performs two labels of one name, or where the policy
+-- has such a key for it already.
+grantHelp : RunPolicy ->
   TargetInputs ->
   List FrozenAtom ->
   List FrozenAtom ->
   Option String
-grantHelp entries analysis atoms refused =
-  let grants = capabilityGrants atoms refused
+grantHelp policy analysis atoms refused =
+  let keyedApart a =
+    not (isBuiltinAtom a) && policyKey policy a == Some (qualifiedLabel a)
+  let grants = capabilityGrants keyedApart atoms refused
   let shorthand = ioLabels atoms
-  let throughIo = filter (g => contains (fst g) shorthand) grants
-  let named = filter (g => not (contains (fst g) shorthand)) grants
+  let throughIo = filter (g => contains g.granted.label shorthand) grants
+  let named = filter (g => not (contains g.granted.label shorthand)) grants
   let writers = signaturesNaming (_ => "IO") analysis refused
-  match (grantLines entries (signaturesNaming (l => l) analysis refused) named
+  match (grantLines policy (signaturesNaming (l => l) analysis refused) named
     ++ shorthandNote
       (isNonEmptyL throughIo)
-      (unique (flatMap (g => optionOr [] (lookup (fst g) writers)) throughIo)))
+      (unique
+        (flatMap
+          (g => optionOr [] (lookup g.granted.label writers))
+          throughIo)))
     [] => None
     parts => Some (joinWith "; " parts)
 
@@ -412,17 +467,17 @@ ioLabels atoms =
 isWholeAtom : FrozenAtom -> Bool
 isWholeAtom a = frozenAtomText a == a.label
 
-grantLines : List (String, EffParamTy) ->
+grantLines : RunPolicy ->
   List (String, List String) ->
-  List (String, String) ->
+  List GrantLine ->
   List String
 grantLines _ _ [] = []
-grantLines entries wide grants =
+grantLines policy wide grants =
   let which = match grants
     [_] => "it"
     _ => "them"
-  let lines = joinWith ", " (map (g => "`\{snd g}`") grants)
-  let notes = stringConcat (map (grantNote entries wide) grants)
+  let lines = joinWith ", " (map (g => "`\{g.line}`") grants)
+  let notes = stringConcat (unique (map (grantNote policy wide) grants))
   ["grant \{which} under `[agent.capabilities]` with \{lines}\{notes}"]
 
 -- [names]: the signatures of the route that write `IO`.  Another module's, an
@@ -437,12 +492,14 @@ shorthandNote True names =
     "`IO` in \{writer} stands for every label the target grants, so write the labels performed in its place: with `<IO>` taken off, `medaka check` names them",
   ]
 
-grantNote : List (String, EffParamTy) ->
-  List (String, List String) ->
-  (String, String) ->
-  String
-grantNote entries wide (label, line) =
-  let held = filter (e => fst e == label) entries
+grantNote : RunPolicy -> List (String, List String) -> GrantLine -> String
+grantNote policy wide (GrantLine { granted, key, line }) =
+  let label = granted.label
+  -- A key the policy does not have yet is new, whatever else grants the label.
+  let held =
+    filter
+      (e => fst e == (if key == label then label else qualifiedLabel granted))
+      (entriesUsed policy [granted])
   let whole = endsWith " = true" line
   match (whole, optionOr [] (lookup label wide), held)
     (True, names@(_ :: _), []) =>
@@ -451,8 +508,8 @@ grantNote entries wide (label, line) =
       "; \{signatureNote label names}; if \{performers names} no more than the policy grants, write that there, `<\{joinWith ", " (policyLabels held)}>`, and the policy covers it as it is; for a value passed in, name the parameter that carries it, \{parameterForm label}, and each call performs only the value it passes"
     (_, _, []) => ""
     (True, [], _) =>
-      "; `\{label}` takes `true` because no narrower value covers what the program does"
-    (False, _, _) => "; `\{label}` takes a list, so keep the values it has"
+      "; `\{key}` takes `true` because no narrower value covers what the program does"
+    (False, _, _) => "; `\{key}` takes a list, so keep the values it has"
 
 signatureNote : String -> List String -> String
 signatureNote label names =
@@ -516,28 +573,39 @@ performedAtoms _ = []
 
 -- A refused label the file names under `[package.capabilities]` and grants
 -- nowhere: the output of `medaka manifest` handed over as a policy.
-declaredText : RunPolicy -> List (String, EffParamTy) -> List String -> String
-declaredText policy entries labels =
-  let ungranted l =
-    contains l policy.declared && not (anyList (e => fst e == l) entries)
-  match filter ungranted labels
+declaredText : RunPolicy -> List FrozenAtom -> String
+declaredText policy refused =
+  let ungranted a =
+    policyKey policy a == None
+      && (contains a.label policy.declared
+        || contains (qualifiedLabel a) policy.declared)
+  match dedup (map (a => a.label) (filter ungranted refused))
     [] => ""
     named =>
       "; `[package.capabilities]` names \{joinWith ", " named}, and that table states what a program needs: a policy grants under `[agent.capabilities]`"
 
--- What the policy says of the refused labels: its entries for them, and the
+-- What the policy says of the refused effects: its entries for them, and the
 -- labels it has none for.
-grantedText : List (String, EffParamTy) -> List String -> String
-grantedText entries labels =
-  let held = filter (e => contains (fst e) labels) entries
-  let missing = filter (l => not (anyList (e => fst e == l) entries)) labels
-  let grants = match held
+grantedText : RunPolicy -> List FrozenAtom -> String
+grantedText policy refused =
+  let grants = match entriesUsed policy refused
     [] => []
-    _ => ["grants \{joinWith ", " (policyLabels held)}"]
-  let lacks = match missing
+    held => ["grants \{joinWith ", " (policyLabels held)}"]
+  let ungranted = filter (a => isEmpty (policyEntries policy a)) refused
+  let lacks = match dedup (map (a => a.label) ungranted)
     [] => []
     named => ["has no entry for \{joinWith ", " named}"]
   "the policy \{joinWith " and " (grants ++ lacks)}"
+
+-- The entries of the policy that [atoms] are compared with, each under its key,
+-- in the policy's order.
+entriesUsed : RunPolicy -> List FrozenAtom -> List (String, EffParamTy)
+entriesUsed policy atoms =
+  flatMap
+    ((key, _) => match find (a => policyKey policy a == Some key) atoms
+      Some atom => map (p => (key, p)) (policyEntries policy atom)
+      None => [])
+    policy.grants
 
 -- ── the binding rule ────────────────────────────────────────────────────────
 -- Every user extern of every module that the program reaches (`dce`'s reach,
@@ -720,12 +788,6 @@ reachRootsOf EvalBackend = DispatchedRoots
 externRootsOf : Backend -> ReachRoots
 externRootsOf EvalBackend = StartupRoots
 externRootsOf column = reachRootsOf column
-
--- The module id the runtime's declarations are scoped under in the reach.  No
--- import path spells it, so a user module named `runtime` keeps its own names
--- apart from the built-ins.
-runtimeUnit : String
-runtimeUnit = "<runtime>"
 
 -- What the VM starts though the interpreter's column, which judges a run,
 -- leaves it unprovided.  A built-in held for a policy runs once a policy
