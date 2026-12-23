@@ -258,6 +258,34 @@ policyFileBounds domains policy =
       _ => [])
     runtimeBoundLabels
 
+-- The profile the runtime hands to the kernel for a run held to [policy]
+-- (`medakaConfineRun`, runtime/medaka_rt.c): one line for each grant of a
+-- label the kernel can hold, `R`, `W`, `X` for a label granted whole and
+-- `r`, `w`, `x` before one element; `N` for some grant of `Net` and `L` for
+-- `FileLink`.  A grant by axes counts as the whole label: the profile may be
+-- wider than the policy and never narrower.  The `Err` is an element with a
+-- line break in it, which no line can carry.
+export
+policyProfile : RunPolicy -> Result String String
+policyProfile policy =
+  let fileLines whole one label = match lookupAssoc label policy.grants
+    Some (Elements elements) => map (one ++ _) elements
+    Some _ => [whole]
+    None => []
+  let flag line label =
+    if isSome (lookupAssoc label policy.grants) then [line] else []
+  let lines =
+    fileLines "R" "r" "FileRead"
+      ++ fileLines "W" "w" "FileWrite"
+      ++ fileLines "X" "x" "Exec"
+      ++ flag "N" "Net"
+      ++ flag "L" "FileLink"
+  if any (line => isSome (stringIndexOf "\n" line)) lines then
+    Err
+      "an element holds a line break, which the kernel's profile of the run cannot carry"
+  else
+    Ok (join "\n" lines)
+
 written : Param -> Grant -> List EffParamTy
 written _ Whole = [EPTop]
 written (PSet _) (Elements elements) = [EPSet elements]
@@ -294,7 +322,20 @@ policyRemarks : (String -> String) -> Option String -> RunPolicy -> List String
 policyRemarks absolute entry policy =
   execWriteRemarks absolute policy
     ++ rereadRemarks absolute entry policy
+    ++ startedReadRemarks policy
     ++ hostRemarks policy
+
+-- `FileRead` narrowed beside `Exec` granted whole: the elements bound what the
+-- program reads, and nothing a program it starts reads.
+startedReadRemarks : RunPolicy -> List String
+startedReadRemarks policy = match (
+  lookupAssoc "Exec" policy.grants,
+  lookupAssoc "FileRead" policy.grants,
+)
+  (Some Whole, Some (Elements _)) => [
+    "`FileRead` is narrowed but `Exec` is granted whole, and a file that may be executed may be read: a program the run starts can read any file; list the programs it may start",
+  ]
+  _ => []
 
 -- [path] made absolute under the directory [cwd], which is a real path, so
 -- that each leading `..` names its parent.

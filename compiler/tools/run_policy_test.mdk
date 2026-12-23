@@ -5,6 +5,7 @@ import tools.run_policy.{
   policyEntries,
   policyFileBounds,
   policyRemarks,
+  policyProfile,
   absoluteIn,
 }
 import frontend.ast.{TyConOrigin(..), effParamSurface}
@@ -406,6 +407,43 @@ test "a `Net` element that is exact, whole or closed by a `/` is not remarked" =
         Elements ["api.example.com", "*", "https://api.example.com/*"],
       ),
     ])
+
+test "narrowed `FileRead` beside whole `Exec` is remarked" = expectAll [
+  expectEqual
+    [
+      "`FileRead` is narrowed but `Exec` is granted whole, and a file that may be executed may be read: a program the run starts can read any file; list the programs it may start",
+    ]
+    (remarksOf [("Exec", Whole), ("FileRead", Elements ["notes/*"])]),
+  expectEqual [] (remarksOf [("Exec", Whole), ("FileRead", Whole)]),
+  expectEqual [] (remarksOf [("Exec", Whole)]),
+  expectEqual
+    []
+    (remarksOf [("Exec", Elements ["git"]), ("FileRead", Elements ["notes/*"])]),
+]
+
+profileOf : List (String, Grant) -> Result String String
+profileOf grants =
+  policyProfile RunPolicy { file = "pol.toml", grants = grants, declared = [] }
+
+test "a policy's kernel profile has a line for each grant the kernel can hold" = expectAll
+  [
+    expectEqual
+      (Ok "rnotes/*\nra.txt\nW\nxgit\nx./bin/*\nN\nL")
+      (profileOf [
+        ("Stdout", Whole),
+        ("FileLink", Whole),
+        ("Net", Elements ["example.com"]),
+        ("Exec", Elements ["git", "./bin/*"]),
+        ("FileWrite", Whole),
+        ("FileRead", Elements ["notes/*", "a.txt"]),
+      ]),
+    expectEqual (Ok "") (profileOf [("Stdout", Whole), ("Clock", Whole)]),
+    expectEqual (Ok "R\nX") (profileOf [("FileRead", Whole), ("Exec", Whole)]),
+    expectEqual (Ok "W") (profileOf [("FileWrite", Axes [("path", None)])]),
+    expectErrContains
+      "line break"
+      (profileOf [("FileRead", Elements ["notes/a\nW"])]),
+  ]
 
 test "a leading `./` or `..` is taken against the working directory" = expectAll
   [

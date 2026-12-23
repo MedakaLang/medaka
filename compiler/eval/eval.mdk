@@ -3250,8 +3250,7 @@ canonFrom absolute cs k0 = go k0
         None => go (k - 1)
 
 -- The unresolved rest may not climb, and its first component must be absent
--- (lstat fails in the runtime).  A directory that cannot be listed cannot show
--- that, so it refuses.
+-- (lstat fails in the runtime).
 extendAbsent : String -> List String -> <FileRead | e> Option String
 extendAbsent r [] = Some r
 extendAbsent r (first :: rest) =
@@ -3260,12 +3259,11 @@ extendAbsent r (first :: rest) =
   else
     Some (fold appendComponent r (first :: rest))
 
+-- Asked of the entry, as the runtime asks: a directory the evaluator may
+-- search and not list, which a write grant is under a kernel profile, still
+-- answers.
 entryPresent : String -> String -> <FileRead | e> Bool
-entryPresent dir name = match listDir dir
-  Ok names => contains name names
-  Err _ => match statFile dir
-    Ok (_, isDir, _, _) => isDir
-    Err _ => False
+entryPresent dir name = pathEntryExists (appendComponent dir name)
 
 -- captured stdout: putStr/putStrLn append here instead of doing real IO, so the
 -- output buffer can be diffed against the === EVAL === goldens (no <IO> effect;

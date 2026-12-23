@@ -38,7 +38,8 @@ import tools.target_check.{
 }
 import tools.probe_transcript.{PolicySource(..)}
 import tools.run_policy.{
-  RunPolicy, readPolicy, policyFileBounds, policyRemarks, absoluteIn
+  RunPolicy, readPolicy, policyFileBounds, policyRemarks, absoluteIn,
+  policyProfile
 }
 import support.path.{hostTextAt}
 import args.{ArgSpec, spec, switch, value, unknownFlagMessage}
@@ -75,7 +76,7 @@ export
 runHelpText : String
 runHelpText = stringConcat [
   "medaka run — Type-check and run a program (interpreter)\n", "\n", "Usage:\n",
-  "  medaka run [--json] [--allow-internal] [--release] [--engine eval|vm] [--policy <file>] <file.mdk | -> [args...]\n",
+  "  medaka run [--json] [--allow-internal] [--release] [--engine eval|vm] [--policy <file> [--no-confine]] <file.mdk | -> [args...]\n",
   "\n",
   "  --json            emit the Diag JSON envelope on stderr instead of human\n",
   "                    text, for a runtime panic, or a static (resolve/type) error\n",
@@ -95,6 +96,13 @@ runHelpText = stringConcat [
   "                    it. Under a policy that grants `Exec`, `runCommand` and\n",
   "                    `runCommandBatch` start subprocesses; without one, `run`\n",
   "                    refuses a program that reaches them.\n",
+  "                    On Linux the kernel is given the policy too (Landlock),\n",
+  "                    and holds the run and every program it starts to the\n",
+  "                    files, programs and network the policy grants. A kernel\n",
+  "                    without Landlock refuses the run.\n",
+  "  --no-confine      with --policy: do not give the policy to the kernel. The\n",
+  "                    run is still checked call by call; a program it starts\n",
+  "                    is then held by nothing.\n",
   "  --allow-internal  permit internal-only externs outside stdlib/\n",
   "  --target <name>   target profile `main` must also fit; every run is\n",
   "                    checked against eval/run (default: [target] profile in\n",
@@ -123,6 +131,7 @@ runArgSpec = spec "run" [
   value ["--target"] "NAME" "target profile `main` must also fit",
   value ["--engine"] "eval|vm" "interpreter engine (default: vm)",
   value ["--policy"] "FILE" "policy the program's effects must fit",
+  switch ["--no-confine"] "with --policy, do not give the policy to the kernel",
 ]
 
 data PerfMarks = PerfMarks {
@@ -244,7 +253,7 @@ data RunInvocation =
 -- to a policy allows them to a stdlib target alone, whatever the sources held when the
 -- supervisor read them: a test that has run since may have rewritten one.
 export
-runVmProbeCmd : Bool -> List String -> <IO> Unit
+runVmProbeCmd : Bool -> List String -> <IO, FFI "c"> Unit
 runVmProbeCmd _ ("run" :: path :: arguments) =
   match executeVmProbe path arguments
     Ok () => ()
@@ -275,7 +284,7 @@ runVmProbeCmd sources ("build" :: entry :: output :: target :: roots) =
 runVmProbeCmd _ _ = runAbort "medaka test --vm-probe: invalid worker arguments"
 
 export
-runRunCmd : Bool -> List String -> <IO> Unit
+runRunCmd : Bool -> List String -> <IO, FFI "c"> Unit
 runRunCmd = runInvocation UserRun
 
 -- The text of the policy file at [path]; a run given one it cannot read
@@ -385,10 +394,14 @@ keptRun slot = do
 -- A kept run given [arguments]: the warnings the run that prepared the object
 -- printed, then the program. The warnings come first because loading the
 -- object evaluates the program's top-level values, which can end the run.
-runKept : List String -> CachedRun -> <IO> Unit
-runKept arguments kept =
+runKept : (Unit -> <IO, FFI "c"> Unit) ->
+  List String ->
+  CachedRun ->
+  <IO, FFI "c"> Unit
+runKept confine arguments kept =
   if kept.warnings /= "" then ePutStr kept.warnings
   let prepared = PreparedVm { entry = kept.entry, bytes = kept.object }
+  confine ()
   match runPreparedVm arguments prepared
     Ok () => ()
     Err reason => runAbort ("VM: " ++ reason)
@@ -414,7 +427,30 @@ remarkPolicy entry policy =
     (remark => ePutStrLn "warning: \{policy.file}: \{remark}")
     (policyRemarks absolute entry policy)
 
-runInvocation : RunInvocation -> Bool -> List String -> <IO> Unit
+-- The runtime's entry that hands a profile to the kernel
+-- (runtime/medaka_rt.c): "" when the profile holds the process, "elsewhere"
+-- on a system with no such mechanism, "none" on a Linux kernel without
+-- Landlock, and otherwise what failed.
+extern medakaConfineRun : String -> <FFI "c"> String
+
+-- Hands [policy] to the kernel, which from here holds this process and every
+-- process it starts to it.  The driver's work with files is over by now: the
+-- profile admits the policy's grants and not the driver's cache.
+confineRun : RunPolicy -> <IO, FFI "c"> Unit
+confineRun policy = match policyProfile policy
+  Err reason => runAbort "error: \{policy.file}: \{reason}"
+  Ok profile =>
+    let outcome = medakaConfineRun profile
+    if outcome == "" || outcome == "elsewhere" then
+      ()
+    else if outcome == "none" then
+      runAbort
+        "error: this kernel has no Landlock, so it cannot hold the run and the programs it starts to `\{policy.file}`; `--no-confine` runs the program checked call by call alone"
+    else
+      runAbort
+        "error: the kernel did not take the profile of `\{policy.file}`: \{outcome}"
+
+runInvocation : RunInvocation -> Bool -> List String -> <IO, FFI "c"> Unit
 runInvocation invocation sourcesMatch argv =
   let run = prepareInvocation invocation sourcesMatch argv
   run ()
@@ -422,7 +458,7 @@ runInvocation invocation sourcesMatch argv =
 prepareInvocation : RunInvocation ->
   Bool ->
   List String ->
-  <IO> (Unit -> <IO> Unit)
+  <IO> (Unit -> <IO, FFI "c"> Unit)
 prepareInvocation invocation sourcesMatch argv =
   let perfOn = perfEnabled ()
   setOpCounting perfOn
@@ -439,7 +475,7 @@ prepareInvocation invocation sourcesMatch argv =
   match runArgvFilter argv
     [] =>
       rejected
-        "usage: medaka run [--json] [--allow-internal] [--release] [--target <profile>] [--engine eval|vm] [--policy <file>] <file.mdk | -> [args...]"
+        "usage: medaka run [--json] [--allow-internal] [--release] [--target <profile>] [--engine eval|vm] [--policy <file> [--no-confine]] <file.mdk | -> [args...]"
     target :: _ if target /= "-"
       && stringLength target > 0
       && stringSlice 0 1 target == "-" =>
@@ -491,6 +527,10 @@ prepareInvocation invocation sourcesMatch argv =
         (UserRun, Some held) if not jsonMode =>
           remarkPolicy (if isStdin then None else Some target) held
         _ => ()
+      let confine = match (invocation, terms.policy)
+        (UserRun, Some held) if not (runFlagGiven "--no-confine" argv) =>
+          _ => confineRun held
+        _ => _ => ()
       progArgsRef := progArgs
       let prelude = orExit (readPreludeSources stdlibDir)
       let rsrc = prelude.pnRuntimeSrc
@@ -561,7 +601,7 @@ prepareInvocation invocation sourcesMatch argv =
         else
           None
       match keptRun slot
-        Some kept => _ => runKept progArgs kept
+        Some kept => _ => runKept confine progArgs kept
         None =>
           let rtD = desugaredPrelude rsrc
           let coreD = desugaredPrelude csrc
@@ -631,6 +671,7 @@ prepareInvocation invocation sourcesMatch argv =
               UserRun => None
               ProbeBuild { output } => Some (writeVmProbe output),
             keep = keepRun slot,
+            confine = confine,
             stdlibRoot = stdlibDir,
             arguments = !progArgsRef,
             target = target,

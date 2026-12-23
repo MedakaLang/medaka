@@ -6,13 +6,19 @@
    and compares what it prints: the script that ran, or the refusal. The
    programs hold the cases, one per line of output.
 
+   The last tests are about what a started program can reach. On Linux a run
+   under a policy gives the policy to the kernel, which holds the programs the
+   run starts as well. They build `reach.mdk`, which tries a file outside the
+   grants, a link, a socket and a program it wrote, and have a program held to
+   a policy start it.
+
    Runs under `medaka test --native`: it spawns `medaka` and what it builds. -}
 
 import string.{unlines}
-import test.{Expectation, expectEach, expectEqual, fail}
+import test.{Expectation, expectEach, expectEqual, fail, pass}
 import test_process.{
-  boundedVerbSeconds, expectSpawnFails, makeSymlink, medakaBin, underRoot,
-  withScratchDir
+  boundedVerb, boundedVerbSeconds, expectSpawnFails, makeSymlink, medakaBin,
+  underRoot, withScratchDir
 }
 
 fixture : String -> <Env "MEDAKA_ROOT"> String
@@ -165,3 +171,82 @@ test "the checker keeps ./name apart from name" =
     (medakaBin ())
     ["check", fixture "reject_name_as_path"]
     "performs <Exec \"./solo\"> where only <Exec \"solo\", Stdout> is allowed"
+
+-- The tree `reach.mdk` reaches into: a note the policy lets it read, a file
+-- outside every grant, a directory the policy lets it write, and itself.
+reachTree : String -> <Exec, Env, FileWrite> Result String Unit
+reachTree dir = do
+  each (d => makeDir "\{dir}/\{d}") ["in", "out", "work", "bin"]
+  writeFile "\{dir}/in/note" "note\n"
+  writeFile "\{dir}/out/secret" "secret\n"
+  build "reach" "\{dir}/bin/reach"
+
+reachPolicy : String -> String
+reachPolicy exec = unlines [
+  "[agent.capabilities]",
+  "Stdout = true",
+  "Clock = true",
+  "Env = true",
+  "FileRead = \"in/*\"",
+  "FileWrite = \"work/*\"",
+  "Exec = \{exec}",
+]
+
+-- What `reach.mdk` prints: its read outside the grants, its other attempts
+-- outside them, and the start of a program it wrote.
+reached : String -> String -> String -> String
+reached read others wrote = unlines [
+  "read inside: done",
+  "read outside: \{read}",
+  "write inside: done",
+  "write outside: \{others}",
+  "link: \{others}",
+  "listen: \{others}",
+  "start what it wrote: \{wrote}",
+]
+
+-- What the fixture [name] prints, run in the tree under a policy that grants
+-- the programs [exec], with [flags] before the policy.
+expectReached : String ->
+  String ->
+  List String ->
+  String ->
+  <Exec, Env, FileRead, FileWrite> Expectation
+expectReached name exec flags printed = match boundedVerb "uname" ["-s"]
+  Ok (0, "Linux\n", _) => withScratchDir (dir =>
+    let ready = do
+      reachTree dir
+      writeFile "\{dir}/policy.toml" (reachPolicy exec)
+    match ready
+      Err e => fail e
+      Ok _ =>
+        expectEqual
+          (Ok (0, printed))
+          (inTree
+            dir
+            (medakaBin ())
+            (["run"] ++ flags ++ ["--policy", "policy.toml", fixture name])))
+  _ => pass
+
+test "the kernel holds a started program to the policy" =
+  expectReached
+    "started"
+    "\"./bin/reach\""
+    []
+    (reached "EACCES" "EACCES" "did not run")
+
+test "--no-confine leaves a started program held by nothing" =
+  expectReached
+    "started"
+    "\"./bin/reach\""
+    ["--no-confine"]
+    (reached "done" "done" "done")
+
+-- `Exec` granted whole lets a started program read any file, since the kernel
+-- has no right to execute a file apart from the right to read it.
+test "a program launched from the runtime's own thread is held too" =
+  expectReached
+    "launched"
+    "true"
+    []
+    "start:\n\{reached "done" "EACCES" "done"}submit:\n\{reached "done" "EACCES" "done"}"

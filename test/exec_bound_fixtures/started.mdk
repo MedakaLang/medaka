@@ -1,0 +1,5 @@
+-- Starts the built `reach.mdk` with `runCommand` and prints what it could
+-- reach.
+main = match runCommand "./bin/reach" []
+  Ok (_, out, _) => putStr out
+  Err e => println e

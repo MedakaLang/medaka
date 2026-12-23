@@ -1,5 +1,5 @@
 # META
-source_lines=6078
+source_lines=6076
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -3254,8 +3254,7 @@ canonFrom absolute cs k0 = go k0
         None => go (k - 1)
 
 -- The unresolved rest may not climb, and its first component must be absent
--- (lstat fails in the runtime).  A directory that cannot be listed cannot show
--- that, so it refuses.
+-- (lstat fails in the runtime).
 extendAbsent : String -> List String -> <FileRead | e> Option String
 extendAbsent r [] = Some r
 extendAbsent r (first :: rest) =
@@ -3264,12 +3263,11 @@ extendAbsent r (first :: rest) =
   else
     Some (fold appendComponent r (first :: rest))
 
+-- Asked of the entry, as the runtime asks: a directory the evaluator may
+-- search and not list, which a write grant is under a kernel profile, still
+-- answers.
 entryPresent : String -> String -> <FileRead | e> Bool
-entryPresent dir name = match listDir dir
-  Ok names => contains name names
-  Err _ => match statFile dir
-    Ok (_, isDir, _, _) => isDir
-    Err _ => False
+entryPresent dir name = pathEntryExists (appendComponent dir name)
 
 -- captured stdout: putStr/putStrLn append here instead of doing real IO, so the
 -- output buffer can be diffed against the === EVAL === goldens (no <IO> effect;
@@ -7159,7 +7157,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "extendAbsent" ((PVar "r") (PList)) (EApp (EVar "Some") (EVar "r")))
 (DFunDef false "extendAbsent" ((PVar "r") (PCons (PVar "first") (PVar "rest"))) (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString ".."))) (EBinOp "::" (EVar "first") (EVar "rest"))) (EApp (EApp (EVar "entryPresent") (EVar "r")) (EVar "first"))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "fold") (EVar "appendComponent")) (EVar "r")) (EBinOp "::" (EVar "first") (EVar "rest"))))))
 (DTypeSig false "entryPresent" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyCon "Bool")))))
-(DFunDef false "entryPresent" ((PVar "dir") (PVar "name")) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EVar "contains") (EVar "name")) (EVar "names"))) (arm (PCon "Err" PWild) () (EMatch (EApp (EVar "statFile") (EVar "dir")) (arm (PCon "Ok" (PTuple PWild (PVar "isDir") PWild PWild)) () (EVar "isDir")) (arm (PCon "Err" PWild) () (EVar "False"))))))
+(DFunDef false "entryPresent" ((PVar "dir") (PVar "name")) (EApp (EVar "pathEntryExists") (EApp (EApp (EVar "appendComponent") (EVar "dir")) (EVar "name"))))
 (DTypeSig false "outputChunks" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "outputChunks" () (EApp (EVar "Ref") (EListLit)))
 (DTypeSig true "readOutput" (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "String"))))
@@ -9130,7 +9128,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "extendAbsent" ((PVar "r") (PList)) (EApp (EVar "Some") (EVar "r")))
 (DFunDef false "extendAbsent" ((PVar "r") (PCons (PVar "first") (PVar "rest"))) (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString ".."))) (EBinOp "::" (EVar "first") (EVar "rest"))) (EApp (EApp (EVar "entryPresent") (EVar "r")) (EVar "first"))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EMethodRef "fold") (EVar "appendComponent")) (EVar "r")) (EBinOp "::" (EVar "first") (EVar "rest"))))))
 (DTypeSig false "entryPresent" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("FileRead") (Some "e") (TyCon "Bool")))))
-(DFunDef false "entryPresent" ((PVar "dir") (PVar "name")) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Ok" (PVar "names")) () (EApp (EApp (EVar "contains") (EVar "name")) (EVar "names"))) (arm (PCon "Err" PWild) () (EMatch (EApp (EVar "statFile") (EVar "dir")) (arm (PCon "Ok" (PTuple PWild (PVar "isDir") PWild PWild)) () (EVar "isDir")) (arm (PCon "Err" PWild) () (EVar "False"))))))
+(DFunDef false "entryPresent" ((PVar "dir") (PVar "name")) (EApp (EVar "pathEntryExists") (EApp (EApp (EVar "appendComponent") (EVar "dir")) (EVar "name"))))
 (DTypeSig false "outputChunks" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "outputChunks" () (EApp (EVar "Ref") (EListLit)))
 (DTypeSig true "readOutput" (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "String"))))
