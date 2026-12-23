@@ -5,6 +5,7 @@ attributeMethodModulePredicateSlots : String -> List Decl -> List (String, List 
 attributeModuleEntries : String -> List Decl -> List (String, a) -> List ((String, String), a)
 attributeModuleSchemeObls : String -> List Decl -> List ((String, String), List VecObl) -> List ((String, Int), List VecObl) -> List ((String, String), List VecObl)
 attributeSchemeOblsGo : String -> Map String Unit -> Map String Unit -> List ((String, Int), List VecObl) -> List ((String, String), List VecObl)
+awaitedTypes : List BindingGroup -> List (String, Scheme) -> List Mono
 bindingGroups : TcEnv -> Map String (List String) -> Map String (List (List Pat, Expr)) -> List String -> (TcEnv, List BindingGroup)
 cachedRecordRow : SpellingPop RecordInfo -> Ident -> String -> ConPayload -> Option (Option RecordInfo)
 cachedVariantRows : SpellingPop Scheme -> SpellingPop RecordInfo -> TyConOrigin -> List Variant -> Option (List CachedCtor)
@@ -32,6 +33,7 @@ externSchemesGo : ModuleCtx -> List Decl -> List (String, Scheme)
 failureMentions : Map Int Unit -> SummaryFailure ObligationSite -> Bool
 findOverlayDecl : String -> String -> Bool -> Int -> Map String (List OverlayHit) -> Option Decl
 forcedEnv : ScopedMember -> TcEnv -> TcEnv
+goalMarks : ModuleCtx -> GoalMarks
 graphMarksNow : GraphCtx -> Unit -> GraphMarks
 groupRefFaults : (Ident -> Bool) -> Option ModuleMarking -> List String -> Map String (List (List Pat, Expr)) -> List RefFault
 ifaceDfsCycle : ClassEnv -> Int -> Ref (Map String Unit) -> List CeRow -> CeRow -> List String
@@ -100,6 +102,7 @@ seedBuiltinClasses : GraphCtx -> String -> List Decl -> Unit
 seedContext : ModuleCtx -> ModuleSeed -> Map String (List VecObl) -> String -> List VecObl
 seedRows : ModuleCtx -> Map String (List VecObl) -> List (String, PubScheme)
 selfNameRows : List Decl -> List (String, a) -> List (String, a)
+settleAwaited : DynCtx -> GoalMarks -> List Mono -> Unit
 settleClosedBody : ModuleCtx -> Mono -> Int -> Int -> Int -> Unit
 settleLiveGoals : ModuleCtx -> Unit -> Unit
 sigNamesToSet : List (String, Ty) -> Map String Unit -> Map String Unit

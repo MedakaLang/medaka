@@ -2410,7 +2410,9 @@ where it sits, which variables it may touch, and what it is not allowed to do.
   channels are: an **argument** the caller supplies, closed under connection (below);
   the binding's own **result**, when the binding's type is a *declared* scheme
   somebody else instantiates, or when signed members of its recursive group that use it
-  are still to be inferred (`HM-CORE-SEMANTICS.md` §5); and a
+  are still to be inferred (`HM-CORE-SEMANTICS.md` §5), a channel that closes with the
+  group (`settleAwaited`;
+  `test/dict_fixtures/recursive-group-awaited-value-defaults.mdk`); and a
   **dictionary** — an abstracted `d̄` (§4 `gen`), the method dictionary of an
   `impl`-method body, or the matcher `φ` of the instance head that body is checked at
   (§3 `inst`) — each of which lets a caller or a construction goal choose the

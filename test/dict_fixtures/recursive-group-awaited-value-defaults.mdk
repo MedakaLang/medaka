@@ -1,0 +1,18 @@
+-- §6.3 D3: `counts` and `scale` do not generalize, and the signed `f`, inferred after
+-- them, may still fix the numeral each holds.  It fixes `scale`'s at `Float` and says
+-- nothing of `counts`', which defaults when the group ends, before `shown` and `main`
+-- pose goals on it.  Hand-derived: `f 2` counts down through both closures to `f 0`, 3.
+f : Int -> Int
+f n = if n == 0 then 3 else if fst !scale > 0.5 then snd !counts (n - 1) else 9
+
+counts = Ref (0, n => snd !scale n)
+
+scale = Ref (1, n => f n)
+
+shown _ = display (fst !counts)
+
+main =
+  println (shown ())
+  println (fst !counts + 7)
+  println (fst !scale)
+  println (f 2)
