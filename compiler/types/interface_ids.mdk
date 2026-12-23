@@ -1,0 +1,133 @@
+-- An interface's S-expression with its variable ids renamed by first
+-- appearance, so that two checks of one module that minted different ids give
+-- one text.
+--
+-- A type variable id and an effect variable id are numbers from two process
+-- counters (an authority variable takes its id from the effect counter), and a
+-- frozen interface holds them raw (`types/interface_sexp.mdk`): the same module
+-- checked after another, or with a body edited, gets other numbers for the same
+-- schemes.  What an importer observes of the interface is the schemes up to that
+-- renaming.  The nodes that hold an id are listed here by tag and shape; a node
+-- this does not know keeps its numbers, so the text of an interface with such a
+-- node differs between two checks and is never equal by accident of renaming.
+
+import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
+import support.sexp_value.{SExp(..)}
+
+-- The tag of a list of effect-counter ids that has no node of its own in the
+-- file format.  No name a program declares starts with `#`.
+export
+effIdsTag : String
+effIdsTag = "#eids"
+
+-- The ids renamed so far in one namespace, and how many.
+data Renamed = Renamed (OrdMap String) Int
+
+-- [tree] with each type variable id written `t<n>` and each effect or
+-- authority variable id `e<n>`, numbered in the order the walk meets them.
+export
+canonicalIds : SExp -> SExp
+canonicalIds tree =
+  let ty = Ref (Renamed omEmpty 0)
+  let eff = Ref (Renamed omEmpty 0)
+  canon ty eff tree
+
+canon : Ref Renamed -> Ref Renamed -> SExp -> SExp
+canon _ _ (SAtom text) = SAtom text
+canon ty eff (SList ((SAtom tag) :: fields)) = match idNode ty eff tag fields
+  Some renamed => SList (SAtom tag :: renamed)
+  None => SList (SAtom tag :: canonEach ty eff fields)
+canon ty eff (SList items) = SList (canonEach ty eff items)
+
+-- The fields of a node tagged [tag] that holds ids, renamed; `None` for any
+-- other node, and for one whose shape is not the tag's.
+idNode : Ref Renamed -> Ref Renamed -> String -> List SExp -> Option (List SExp)
+idNode ty _ "tv" [SAtom id, lvl]
+  | isId id = Some [named ty "t" id, lvl]
+idNode _ eff "ev" [SAtom id, lvl]
+  | isId id = Some [named eff "e" id, lvl]
+idNode ty eff "ej" [SAtom id, lvl, members]
+  | isId id =
+    let name = named eff "e" id
+    Some [name, lvl, canon ty eff members]
+idNode ty eff "el" [SAtom id, row]
+  | isId id =
+    let name = named eff "e" id
+    Some [name, canon ty eff row]
+idNode ty eff "av" [SAtom id, lvl, top, pat, name]
+  | isId id =
+    let renamed = named eff "e" id
+    Some [renamed, lvl, canon ty eff top, pat, name]
+idNode ty eff "forall" [SList ids, SList effs, SList auths, residuals, row, t]
+  | allIds ids && allIds effs && allIds auths =
+    let tyIds = renameAll ty "t" ids
+    let effIds = renameAll eff "e" effs
+    let authIds = renameAll eff "e" auths
+    Some (tyIds :: effIds :: authIds :: canonEach ty eff [residuals, row, t])
+idNode ty eff "obl" [iface, SList ids, args]
+  | allIds ids =
+    let tyIds = renameAll ty "t" ids
+    Some [iface, tyIds, canon ty eff args]
+idNode ty eff "record" [SList ids, SList auths, result, fields, index]
+  | allIds ids && allIds auths =
+    let tyIds = renameAll ty "t" ids
+    let authIds = renameAll eff "e" auths
+    Some (tyIds :: authIds :: canonEach ty eff [result, fields, index])
+idNode ty eff "slot" [iface, args, SList ids]
+  | allIds ids =
+    let known = canon ty eff args
+    Some [iface, known, renameAll ty "t" ids]
+idNode ty eff "mslot" [slot, positions, SList rows, SList auths]
+  | allIds rows && allIds auths =
+    let predicate = canon ty eff slot
+    let rowIds = renameAll eff "e" rows
+    Some [predicate, positions, rowIds, renameAll eff "e" auths]
+idNode _ eff tag [SList ids]
+  | tag == effIdsTag && allIds ids = Some [renameAll eff "e" ids]
+idNode _ _ _ _ = None
+
+-- [items] in order: a rename depends on what came before it.
+canonEach : Ref Renamed -> Ref Renamed -> List SExp -> List SExp
+canonEach _ _ [] = []
+canonEach ty eff (item :: rest) =
+  let first = canon ty eff item
+  first :: canonEach ty eff rest
+
+renameAll : Ref Renamed -> String -> List SExp -> SExp
+renameAll seen prefix ids = SList (renameEach seen prefix ids)
+
+renameEach : Ref Renamed -> String -> List SExp -> List SExp
+renameEach _ _ [] = []
+renameEach seen prefix ((SAtom id) :: rest) =
+  let first = named seen prefix id
+  first :: renameEach seen prefix rest
+renameEach seen prefix (other :: rest) = other :: renameEach seen prefix rest
+
+-- The name of the raw id [id] in [seen]'s namespace, a new one at its first
+-- appearance.  A negative number is not an id but a mark, and stays.
+named : Ref Renamed -> String -> String -> SExp
+named seen prefix id =
+  let (Renamed known next) = !seen
+  if isMark id then
+    SAtom id
+  else match omLookup id known
+    Some name => SAtom name
+    None =>
+      let name = prefix ++ intToString next
+      seen := Renamed (omInsert id name known) (next + 1)
+      SAtom name
+
+isId : String -> Bool
+isId text = isSome (stringToInt text)
+
+isMark : String -> Bool
+isMark text = match stringToInt text
+  Some n => n < 0
+  None => False
+
+allIds : List SExp -> Bool
+allIds items = all isIdAtom items
+
+isIdAtom : SExp -> Bool
+isIdAtom (SAtom text) = isId text
+isIdAtom (SList _) = False

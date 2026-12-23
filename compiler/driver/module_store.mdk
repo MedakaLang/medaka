@@ -28,8 +28,8 @@ import driver.loader.{LoadedDecls, ModuleParser, loadedSourceDigest}
 import driver.prelude_write.{elaborateCore, writeAllAtomically}
 import driver.interface_files.{
   PreludeInputs(..), LoadedModule(..), FileVerdict(..), driveJoin,
-  highWaterOfSections, interfacesDisabled, loadPreludeElab, preludeInterfaceKey,
-  seedStoredTreeFiles, shippedInputsFor
+  encodeObserved, observedPath, highWaterOfSections, interfacesDisabled,
+  loadPreludeElab, preludeInterfaceKey, seedStoredTreeFiles, shippedInputsFor
 }
 import frontend.ast.{Decl}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
@@ -70,8 +70,9 @@ export
 moduleStoreEnv : String
 moduleStoreEnv = "MEDAKA_MODULE_STORE"
 
--- `MEDAKA_STORE_CUTOFF=1`: a module's stored files are keyed by what the
--- module observes of its imports, not by their sources
+-- `MEDAKA_STORE_CUTOFF=1`: a module's stored files are found by its source and
+-- the declarations its importers read of its imports, and served when its
+-- imports are what it was checked against, whatever their sources
 -- (`interface_files.seedStoredTreeFiles`).
 storeCutoffEnv : String
 storeCutoffEnv = "MEDAKA_STORE_CUTOFF"
@@ -340,7 +341,20 @@ persistModule join recorded seeded writable (m, key, base) =
             encodeModuleFileCarrying factsFileCodec key high [] sections
           let trees =
             encodeModuleFileWith (treeFileCodec facts) key high sections
-          [("\{base}i", facts), ("\{base}e", trees)])
+          let observed =
+            if mi.miContent == "" then
+              []
+            else
+              [
+                (
+                  observedPath base,
+                  encodeObserved
+                    mi.miContent
+                    (filter ((_, ident) => ident /= "") mi.miKey.mkImports)
+                    facts,
+                ),
+              ]
+          [("\{base}i", facts), ("\{base}e", trees)] ++ observed)
 
 persistParse : ModuleStore -> Bool -> ParsedMiss -> <IO> Bool
 persistParse store writable (ParsedMiss file digest decls) = storeWrite

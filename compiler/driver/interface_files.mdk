@@ -45,6 +45,7 @@ import types.serve_policy.{fileServable, headedModules, ServedLibraries(..)}
 import frontend.decl_heads.{declHeads, observedDecls}
 import driver.main_autoprint.{isDriverPin}
 import types.publish.{TcDiag}
+import support.sexp_value.{SExp(..), parseSExp, renderSExp}
 import types.interface_frame.{InterfaceFault(..), KeyGate, sha256Hex}
 import types.interface_sexp.{
   InterfaceSection, readInterfaceGated, readInterfaceKey, cacheOfSections,
@@ -898,9 +899,8 @@ data FactMemo = FactMemo (OrdMap FactReceipt) (Ref (OrdMap FactReceipt))
 -- [TreeFiles floor declarations base content]: a module's tree files are read
 -- beside the path [base] gives it under its key, its source path for the files
 -- `interface write` leaves.  [content] names each module the drive will name by
--- a digest of what importers observe of it: a module whose import is one of
--- them is seeded whether or not that import is, since the drive gives the
--- import the same identity when it checks it.
+-- what importers observe of it: such a module is seeded under the identities
+-- its files record (`observedPath`), whether or not its imports are seeded.
 data SeedFiles =
   | FactFiles (Option FactMemo)
   | TreeFiles Int (OrdMap (List Decl)) (LoadedModule -> FileKey -> String) (OrdMap String)
@@ -998,11 +998,14 @@ seedModules source keyed =
 -- gives its key, and no stale line is reported, a miss being the store's ordinary
 -- case.  Returns the seeded identities and each candidate with its key.  Without
 -- a held prelude nothing is seeded.  With [cutoff] a module's key holds, for each
--- import, a digest of what the import's importers observe
+-- import, a digest of the declarations its importers read
 -- (`frontend.decl_heads.observedDecls`, and the same of its own imports) in place
--- of a digest of its source, and that digest is the identity the drive names
--- the import by, returned second: a change to an import that no importer
--- observes leaves the module's files in use.
+-- of a digest of its source, so a change to an import that no importer observes
+-- leaves the module's files where they are found.  Whether they are served is
+-- decided by identity: the file beside them (`observedPath`) holds the identity
+-- the module was recorded under and those of the imports it was checked against,
+-- and the drive serves it when each import has that identity now
+-- (`StepKeys.RecordingForFiles`, whose digests are returned second).
 export
 seedStoredTreeFiles : Bool ->
   (FileKey -> String) ->
@@ -1025,13 +1028,19 @@ seedStoredTreeFiles cutoff base inputs loaded desugared =
       let source = TreeFiles floor declarations (_ key => base key) content
       ((seedModules source keyed).sdSeeded, content, keyed)
 
--- `moduleFileKeys` with each import named by what its importers observe, and
--- each module's identity: the digest of its key as an import.
+-- `moduleFileKeys` with each import named by the declarations its importers
+-- read, and each module's digest of those declarations.
 observedFileKeys : PreludeInputs ->
   OrdMap (List Decl) ->
   List LoadedModule ->
   (OrdMap String, List FileKey)
 observedFileKeys inputs declarations mods =
+  let digests =
+    map
+      (m => match omLookup m.lmId declarations
+        Some decls => sha256Hex (observedDecls m.lmId decls)
+        None => loadedSourceDigest m.lmPath m.lmSource)
+      mods
   let observed =
     fileKeysFromDigests
       sha256Hex
@@ -1041,18 +1050,10 @@ observedFileKeys inputs declarations mods =
         preludeSourceHash inputs.pnCoreSrc,
       ]
       inputs.pnCompiler
-      (map
-        (m => (
-          m.lmId,
-          match omLookup m.lmId declarations
-            Some decls => sha256Hex (observedDecls m.lmId decls)
-            None => loadedSourceDigest m.lmPath m.lmSource,
-          m.lmImports,
-        ))
-        mods)
+      (map ((m, digest) => (m.lmId, digest, m.lmImports)) (zip mods digests))
   (
     omFromPairs
-      (map (key => (key.fkModule, sha256Hex (fileKeyText key))) observed)
+      (map ((m, digest) => (m.lmId, digest)) (zip mods digests))
       omEmpty,
     map
       ((m, key) => { key |
@@ -1156,27 +1157,96 @@ seedOne source join ids st (m, key) =
   else match readFile path
     Err _ => withVerdict st m FileMissing
     Ok text =>
-      let receiver = receiverKey join content st m
-      let decoded = readSeedSection source beside key join receiver text
-      match decoded
-        Err fault => withVerdict st m (FileStale (faultComponent fault))
-        Ok (_, None) => withVerdict st m FileMissing
-        Ok (high, Some (stored, carried)) => match seedValue source m stored
-          None => withVerdict st m (FileStale "binder span")
-          Some read =>
-            let mi = { read |
-              miContent = optionOr "" (omLookup m.lmId content),
-            }
-            seedModuleInterfaces [mi]
-            withVerdict
-              { st |
-                sdSeeded =
-                  omInsert m.lmId (moduleInterfaceIdentity mi) st.sdSeeded,
-                sdCarried = omInsert m.lmId carried st.sdCarried,
-                sdHigh = max st.sdHigh high,
-              }
-              m
-              FileLoaded
+      let recorded =
+        if omHasKey m.lmId content then
+          readObserved beside
+        else
+          Some (Observed "" omEmpty)
+      match recorded
+        None => withVerdict st m FileMissing
+        Some observed => seedDecoded source join st m key beside text observed
+
+-- `seedOne` for a module whose tree file holds [text]: decode it for the key a
+-- drive will look it up under and seed the cache with it.
+seedDecoded : SeedFiles ->
+  List Atom ->
+  SeedState ->
+  LoadedModule ->
+  FileKey ->
+  String ->
+  String ->
+  Observed ->
+  <IO> SeedState
+seedDecoded source join st m key beside text (Observed own imports) =
+  let receiver = receiverKey join imports st m
+  match readSeedSection source beside key join receiver text
+    Err fault => withVerdict st m (FileStale (faultComponent fault))
+    Ok (_, None) => withVerdict st m FileMissing
+    Ok (high, Some (stored, carried)) => match seedValue source m stored
+      None => withVerdict st m (FileStale "binder span")
+      Some read =>
+        let mi = { read | miContent = own }
+        seedModuleInterfaces [mi]
+        withVerdict
+          { st |
+            sdSeeded = omInsert m.lmId (moduleInterfaceIdentity mi) st.sdSeeded,
+            sdCarried = omInsert m.lmId carried st.sdCarried,
+            sdHigh = max st.sdHigh high,
+          }
+          m
+          FileLoaded
+
+-- What a stored module's files record of the check that made them: the
+-- identity it was recorded under and that of each import it was checked
+-- against.
+export data Observed = Observed String (OrdMap String)
+
+-- The file beside the stored files at [base] that holds their `Observed`.
+export
+observedPath : String -> String
+observedPath base = base ++ "p"
+
+-- The text of `observedPath`'s file for a module recorded as [own] against
+-- [imports], whose interface file is [facts].  It names that file's header
+-- line, which holds a digest of everything below it, so a reader pairs the two.
+export
+encodeObserved : String -> List (String, String) -> String -> String
+encodeObserved own imports facts =
+  renderSExp
+      (SList [
+        SAtom "observed",
+        SAtom own,
+        SAtom (sha256Hex (headerLine facts)),
+        SList (map ((i, ident) => SList [SAtom i, SAtom ident]) imports),
+      ])
+    ++ "\n"
+
+headerLine : String -> String
+headerLine text = match S.indexOf "\n" text
+  Some at => S.take at text
+  None => text
+
+-- `observedPath`'s content for the files at [base], when it is whole and names
+-- the interface file that is there.
+readObserved : String -> <IO> Option Observed
+readObserved base = match (
+  readFile (observedPath base),
+  readFile (moduleInterfacePath base),
+)
+  (Ok text, Ok facts) => match parseSExp text
+    Ok (SList [SAtom "observed", SAtom own, SAtom header, SList imports]) =>
+      if header == sha256Hex (headerLine facts) then
+        map
+          (pairs => Observed own (omFromPairs pairs omEmpty))
+          (traverse observedImport imports)
+      else
+        None
+    _ => None
+  _ => None
+
+observedImport : SExp -> Option (String, String)
+observedImport (SList [SAtom i, SAtom ident]) = Some (i, ident)
+observedImport _ = None
 
 readSeedSection : SeedFiles ->
   String ->
@@ -1237,14 +1307,14 @@ withVerdict st m verdict =
 
 -- The key a read-only drive looks [m] up under, given the identities seeded so
 -- far: each import that is a seeded stdlib module with its identity, and no
--- other import (the prelude), as that drive names them.  An import [content]
--- names has that identity, seeded or checked.
+-- other import (the prelude), as that drive names them.  An import [recorded]
+-- names has that identity: the one [m]'s files were checked against.
 receiverKey : List Atom ->
   OrdMap String ->
   SeedState ->
   LoadedModule ->
   ModuleKey
-receiverKey join content st m = ModuleKey {
+receiverKey join recorded st m = ModuleKey {
   mkModule = m.lmId,
   mkSource = moduleSourceKey m.lmId m.lmPath m.lmSource,
   mkImports =
@@ -1252,7 +1322,7 @@ receiverKey join content st m = ModuleKey {
       (i =>
         map
           (ident => (i, ident))
-          (orElse (omLookup i content) (omLookup i st.sdSeeded)))
+          (orElse (omLookup i recorded) (omLookup i st.sdSeeded)))
       m.lmImports,
   mkGraph = joinKey join,
 }

@@ -14,9 +14,10 @@ import support.util.{
 }
 import types.chain_key.{chainGraphKey, interfaceRows}
 import types.invocation_basis.{readInvocationView}
+import types.module_interface_sexp.{observedIdentity, observedInterfaceText}
 import types.module_interface.{
   ModuleKey(..),
-  ModuleInterface,
+  ModuleInterface(..),
   ModuleRows,
   applyModuleInterface,
   applyModuleTrees,
@@ -558,7 +559,12 @@ recordChecked st key before mctx own private done =
           mctx
           trees
           (not st.ssForFiles || omHasKey mid st.ssCapture)
-      let mi = { frozen | miContent = optionOr "" (omLookup mid st.ssContent) }
+      let mi = { frozen |
+        miContent = match omLookup mid st.ssContent
+          Some decls =>
+            observedIdentity decls (observedInterfaceText frozen) key.mkImports
+          None => "",
+      }
       recordModuleInterface mi
       (
         (

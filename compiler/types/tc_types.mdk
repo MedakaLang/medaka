@@ -1069,10 +1069,12 @@ drivePrelude inputs core =
 -- are two ways of driving, not a success and a failure, so `Result` would misname them.
 -- `RecordingForFiles` is `RecordingWithTrees` for a process that writes the recorded
 -- interfaces out and drives no second time: an interface it records leaves out what
--- no file holds and only a later drive's hit would read.  Its last field gives
--- modules the identity a module checked here is recorded under: a digest of what
--- its importers observe, so that an importer seeded from a file is served when
--- that is what its file was checked against.
+-- no file holds and only a later drive's hit would read.  Its last field holds,
+-- for each module the drive names by what its importers observe of it, the
+-- digest of its declarations as an importer reads them: a module checked here
+-- is recorded under that, its interface and its imports' identities
+-- (`module_interface_sexp.observedIdentity`), so an importer seeded from a file
+-- is served exactly when that is what its file was checked against.
 -- lint-disable-next-line rule-clone-type
 public export data StepKeys =
   | Recording (List (Option String))
