@@ -1,5 +1,5 @@
 # META
-source_lines=4287
+source_lines=4293
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -1525,7 +1525,7 @@ export
 lookupVar : TcEnv -> String -> Option Scheme
 lookupVar env n = match omLookup n env.teVars
   Some binding => Some binding.ebValue.vsScheme
-  None => lookupCtor env OriginUnresolved n
+  None => lookupCtorIdent env None n
 
 export
 lookupMethodRow : TcEnv -> String -> Option MethodSchemeRow
@@ -1537,7 +1537,12 @@ lookupMethodRow env n = do
 -- being the declaring module resolve stamped on the occurrence.
 export
 lookupCtor : TcEnv -> TyConOrigin -> String -> Option Scheme
-lookupCtor env origin n = spLookup (mkIdent NsCtor origin n) n env.teCtors
+lookupCtor env origin n = lookupCtorIdent env (mkIdent NsCtor origin n) n
+
+-- As `lookupCtor`, for an occurrence that carries the constructor's own identity.
+export
+lookupCtorIdent : TcEnv -> Option Ident -> String -> Option Scheme
+lookupCtorIdent env ident n = spLookup ident n env.teCtors
 
 export
 extendVar : TcEnv -> String -> Scheme -> TcEnv
@@ -1731,7 +1736,8 @@ envVarType env x =
 -- identity to ask by.
 export
 lookupRecordByName : ModuleCtx -> String -> Option RecordInfo
-lookupRecordByName mctx name = lookupHeadRecord mctx name OriginUnresolved
+lookupRecordByName mctx name =
+  spLookup None name mctx.mcCells.recordPopRef.value
 
 -- The record a head spelled [name] names, [origin] being the declaring module
 -- the stamp gave the constructor the head binds.  A bound constructor that is
@@ -4551,11 +4557,13 @@ methodRowSameNameView rows =
 (DTypeSig true "lookupBinding" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "EnvBinding")))))
 (DFunDef false "lookupBinding" ((PVar "env") (PVar "n")) (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "env") "teVars")))
 (DTypeSig true "lookupVar" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Scheme")))))
-(DFunDef false "lookupVar" ((PVar "env") (PVar "n")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "env") "teVars")) (arm (PCon "Some" (PVar "binding")) () (EApp (EVar "Some") (EFieldAccess (EFieldAccess (EVar "binding") "ebValue") "vsScheme"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "lookupCtor") (EVar "env")) (EVar "OriginUnresolved")) (EVar "n")))))
+(DFunDef false "lookupVar" ((PVar "env") (PVar "n")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "env") "teVars")) (arm (PCon "Some" (PVar "binding")) () (EApp (EVar "Some") (EFieldAccess (EFieldAccess (EVar "binding") "ebValue") "vsScheme"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "lookupCtorIdent") (EVar "env")) (EVar "None")) (EVar "n")))))
 (DTypeSig true "lookupMethodRow" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "MethodSchemeRow")))))
 (DFunDef false "lookupMethodRow" ((PVar "env") (PVar "n")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupBinding") (EVar "env")) (EVar "n"))) (ELam ((PVar "binding")) (EFieldAccess (EVar "binding") "ebMethodRow"))))
 (DTypeSig true "lookupCtor" (TyFun (TyCon "TcEnv") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Scheme"))))))
-(DFunDef false "lookupCtor" ((PVar "env") (PVar "origin") (PVar "n")) (EApp (EApp (EApp (EVar "spLookup") (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EVar "origin")) (EVar "n"))) (EVar "n")) (EFieldAccess (EVar "env") "teCtors")))
+(DFunDef false "lookupCtor" ((PVar "env") (PVar "origin") (PVar "n")) (EApp (EApp (EApp (EVar "lookupCtorIdent") (EVar "env")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EVar "origin")) (EVar "n"))) (EVar "n")))
+(DTypeSig true "lookupCtorIdent" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "Option") (TyCon "Ident")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Scheme"))))))
+(DFunDef false "lookupCtorIdent" ((PVar "env") (PVar "ident") (PVar "n")) (EApp (EApp (EApp (EVar "spLookup") (EVar "ident")) (EVar "n")) (EFieldAccess (EVar "env") "teCtors")))
 (DTypeSig true "extendVar" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "TcEnv")))))
 (DFunDef false "extendVar" ((PVar "env") (PVar "n") (PVar "s")) (ERecordUpdate (EVar "env") ((fa "teVars" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "ordinaryEnvBinding") (EVar "s"))) (EFieldAccess (EVar "env") "teVars"))))))
 (DTypeSig true "extendVars" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "TcEnv"))))
@@ -4603,7 +4611,7 @@ methodRowSameNameView rows =
 (DTypeSig true "envVarType" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Mono")))))
 (DFunDef false "envVarType" ((PVar "env") (PVar "x")) (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EApp (EVar "schemeBodyOf") (EFieldAccess (EFieldAccess (EVar "b") "ebValue") "vsScheme")))) (EApp (EApp (EVar "lookupBinding") (EVar "env")) (EVar "x"))))
 (DTypeSig true "lookupRecordByName" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "RecordInfo")))))
-(DFunDef false "lookupRecordByName" ((PVar "mctx") (PVar "name")) (EApp (EApp (EApp (EVar "lookupHeadRecord") (EVar "mctx")) (EVar "name")) (EVar "OriginUnresolved")))
+(DFunDef false "lookupRecordByName" ((PVar "mctx") (PVar "name")) (EApp (EApp (EApp (EVar "spLookup") (EVar "None")) (EVar "name")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "recordPopRef") "value")))
 (DTypeSig true "lookupHeadRecord" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyApp (TyCon "Option") (TyCon "RecordInfo"))))))
 (DFunDef false "lookupHeadRecord" ((PVar "mctx") (PVar "name") (PVar "origin")) (EApp (EApp (EApp (EVar "spLookup") (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EVar "origin")) (EVar "name"))) (EVar "name")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "recordPopRef") "value")))
 (DTypeSig true "declParamKinds" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyApp (TyCon "List") (TyCon "Kind"))))))
@@ -5392,11 +5400,13 @@ methodRowSameNameView rows =
 (DTypeSig true "lookupBinding" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "EnvBinding")))))
 (DFunDef false "lookupBinding" ((PVar "env") (PVar "n")) (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "env") "teVars")))
 (DTypeSig true "lookupVar" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Scheme")))))
-(DFunDef false "lookupVar" ((PVar "env") (PVar "n")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "env") "teVars")) (arm (PCon "Some" (PVar "binding")) () (EApp (EVar "Some") (EFieldAccess (EFieldAccess (EVar "binding") "ebValue") "vsScheme"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "lookupCtor") (EVar "env")) (EVar "OriginUnresolved")) (EVar "n")))))
+(DFunDef false "lookupVar" ((PVar "env") (PVar "n")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EFieldAccess (EVar "env") "teVars")) (arm (PCon "Some" (PVar "binding")) () (EApp (EVar "Some") (EFieldAccess (EFieldAccess (EVar "binding") "ebValue") "vsScheme"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "lookupCtorIdent") (EVar "env")) (EVar "None")) (EVar "n")))))
 (DTypeSig true "lookupMethodRow" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "MethodSchemeRow")))))
 (DFunDef false "lookupMethodRow" ((PVar "env") (PVar "n")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupBinding") (EVar "env")) (EVar "n"))) (ELam ((PVar "binding")) (EFieldAccess (EVar "binding") "ebMethodRow"))))
 (DTypeSig true "lookupCtor" (TyFun (TyCon "TcEnv") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Scheme"))))))
-(DFunDef false "lookupCtor" ((PVar "env") (PVar "origin") (PVar "n")) (EApp (EApp (EApp (EVar "spLookup") (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EVar "origin")) (EVar "n"))) (EVar "n")) (EFieldAccess (EVar "env") "teCtors")))
+(DFunDef false "lookupCtor" ((PVar "env") (PVar "origin") (PVar "n")) (EApp (EApp (EApp (EVar "lookupCtorIdent") (EVar "env")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EVar "origin")) (EVar "n"))) (EVar "n")))
+(DTypeSig true "lookupCtorIdent" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "Option") (TyCon "Ident")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Scheme"))))))
+(DFunDef false "lookupCtorIdent" ((PVar "env") (PVar "ident") (PVar "n")) (EApp (EApp (EApp (EVar "spLookup") (EVar "ident")) (EVar "n")) (EFieldAccess (EVar "env") "teCtors")))
 (DTypeSig true "extendVar" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "TcEnv")))))
 (DFunDef false "extendVar" ((PVar "env") (PVar "n") (PVar "s")) (ERecordUpdate (EVar "env") ((fa "teVars" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "ordinaryEnvBinding") (EVar "s"))) (EFieldAccess (EVar "env") "teVars"))))))
 (DTypeSig true "extendVars" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "TcEnv"))))
@@ -5444,7 +5454,7 @@ methodRowSameNameView rows =
 (DTypeSig true "envVarType" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Mono")))))
 (DFunDef false "envVarType" ((PVar "env") (PVar "x")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EApp (EVar "schemeBodyOf") (EFieldAccess (EFieldAccess (EVar "b") "ebValue") "vsScheme")))) (EApp (EApp (EVar "lookupBinding") (EVar "env")) (EVar "x"))))
 (DTypeSig true "lookupRecordByName" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "RecordInfo")))))
-(DFunDef false "lookupRecordByName" ((PVar "mctx") (PVar "name")) (EApp (EApp (EApp (EVar "lookupHeadRecord") (EVar "mctx")) (EVar "name")) (EVar "OriginUnresolved")))
+(DFunDef false "lookupRecordByName" ((PVar "mctx") (PVar "name")) (EApp (EApp (EApp (EVar "spLookup") (EVar "None")) (EVar "name")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "recordPopRef") "value")))
 (DTypeSig true "lookupHeadRecord" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyApp (TyCon "Option") (TyCon "RecordInfo"))))))
 (DFunDef false "lookupHeadRecord" ((PVar "mctx") (PVar "name") (PVar "origin")) (EApp (EApp (EApp (EVar "spLookup") (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EVar "origin")) (EVar "name"))) (EVar "name")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "recordPopRef") "value")))
 (DTypeSig true "declParamKinds" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyApp (TyCon "List") (TyCon "Kind"))))))

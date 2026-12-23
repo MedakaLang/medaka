@@ -50,7 +50,7 @@ import types.tc_state.{probeGraphCtx}
 import types.typecheck.{defaultDriveInputs}
 import types.tc_mark_test.{answersOf, stampedUnits}
 import types.tc_test_support.{
-  codesOf, declsOf, firstSig, fresh, sizeable, withFirstSig
+  codesOf, declsOf, firstSig, fresh, noCtorOrigin, sizeable, withFirstSig
 }
 import types.tc_decls_types.{
   sigConstraintsOf,
@@ -324,11 +324,11 @@ test "registerAllData gives each constructor a scheme the environment can look u
   expectAll [
     expectEqual
       (Some "Int -> Shape")
-      (map ppScheme (lookupCtor env OriginUnresolved "Circle")),
+      (map ppScheme (lookupCtor env noCtorOrigin "Circle")),
     expectEqual
       (Some "Int -> Int -> Shape")
-      (map ppScheme (lookupCtor env OriginUnresolved "Square")),
-    expectEqual None (map ppScheme (lookupCtor env OriginUnresolved "Triangle")),
+      (map ppScheme (lookupCtor env noCtorOrigin "Square")),
+    expectEqual None (map ppScheme (lookupCtor env noCtorOrigin "Triangle")),
   ]
 
 test "registerAllData records a record's fields and registers it by name" =

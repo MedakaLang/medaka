@@ -1521,7 +1521,7 @@ export
 lookupVar : TcEnv -> String -> Option Scheme
 lookupVar env n = match omLookup n env.teVars
   Some binding => Some binding.ebValue.vsScheme
-  None => lookupCtor env OriginUnresolved n
+  None => lookupCtorIdent env None n
 
 export
 lookupMethodRow : TcEnv -> String -> Option MethodSchemeRow
@@ -1533,7 +1533,12 @@ lookupMethodRow env n = do
 -- being the declaring module resolve stamped on the occurrence.
 export
 lookupCtor : TcEnv -> TyConOrigin -> String -> Option Scheme
-lookupCtor env origin n = spLookup (mkIdent NsCtor origin n) n env.teCtors
+lookupCtor env origin n = lookupCtorIdent env (mkIdent NsCtor origin n) n
+
+-- As `lookupCtor`, for an occurrence that carries the constructor's own identity.
+export
+lookupCtorIdent : TcEnv -> Option Ident -> String -> Option Scheme
+lookupCtorIdent env ident n = spLookup ident n env.teCtors
 
 export
 extendVar : TcEnv -> String -> Scheme -> TcEnv
@@ -1727,7 +1732,8 @@ envVarType env x =
 -- identity to ask by.
 export
 lookupRecordByName : ModuleCtx -> String -> Option RecordInfo
-lookupRecordByName mctx name = lookupHeadRecord mctx name OriginUnresolved
+lookupRecordByName mctx name =
+  spLookup None name mctx.mcCells.recordPopRef.value
 
 -- The record a head spelled [name] names, [origin] being the declaring module
 -- the stamp gave the constructor the head binds.  A bound constructor that is

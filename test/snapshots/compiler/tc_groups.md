@@ -96,7 +96,7 @@ import types.tc_env.{
   ieRowsOwnedBy,
   ifaceTabKey,
   implMethodNameTc,
-  lookupCtor,
+  lookupCtorIdent,
   namesToSet,
   originMethodName,
   seedAlphaLets,
@@ -165,7 +165,7 @@ import frontend.ast.{
   FunClause(..), Guard(..), GuardArm(..), Ident(..), IfaceMethod(..),
   ImplMethod(..), InterpPart(..), LetBind(..), Loc(..), MethodDefault(..),
   NameRef(..), Ns(..), Pat(..), Require(..), Section(..), Super(..), Ty(..),
-  firstTyLoc, identModule, letBindName, stripLocE, TyConOrigin(..)
+  firstTyLoc, identModule, letBindName, stripLocE
 }
 import types.repr.{
   AuthResidual(..),
@@ -219,7 +219,7 @@ idSetInsertAll (i :: rest) m = idSetInsertAll rest (IdMap.insert i () m)
 --
 -- The head test is an actual constructor lookup, not a spelling test —
 -- issue 1150 (S0, memory-safety), fixed 2026-08-26.  `isDeclaredCtorHead`
--- asks `lookupCtor env name`, so the predicate now answers "is this name a
+-- asks `lookupCtorIdent`, so the predicate now answers "is this name a
 -- REAL, DECLARED constructor?" instead of "does this name start with a capital
 -- letter?".  Threading the `TcEnv` this needs is why `isNonexpansive`,
 -- `clausesAreValue`/`clauseIsValue`,
@@ -242,7 +242,7 @@ idSetInsertAll (i :: rest) m = idSetInsertAll rest (IdMap.insert i () m)
 -- the binding is value-restricted: `check` REJECTS the program.
 --
 -- Why the lookup is sound (i.e. why "present in the ctor map" implies "really a
--- constructor").  `lookupCtor` reads `TcEnv`'s 2nd `OrdMap`, and that map is
+-- constructor").  `lookupCtorIdent` reads `TcEnv`'s 2nd `OrdMap`, and that map is
 -- written in exactly TWO places — `addCtor` (sole call site, inside
 -- `addVariants`, reached only from `registerVariants`, itself called only from
 -- `registerData`'s `DData` and `DNewtype` arms) and the two prelude ctors
@@ -269,20 +269,20 @@ isNonexpansive : TcEnv -> Expr -> Bool
 isNonexpansive env e = isSyntacticValue (isDeclaredCtorHead env) e
 
 -- The head test itself: `name` is a constructor DECLARED in this `TcEnv`, asked of
--- the environment via `lookupCtor` rather than guessed from its spelling (issue
+-- the environment via `lookupCtorIdent` rather than guessed from its spelling (issue
 -- 1150; see the head-test paragraph on `isNonexpansive` above).  `Ref` stays
 -- excluded by name as defense-in-depth: it is an extern FUNCTION, never passed to
--- `addCtor`, so `lookupCtor` already rejects it on its own.
+-- `addCtor`, so `lookupCtorIdent` already rejects it on its own.
 --
 -- `ctorHeadShaped` is a pure FAST PATH in front of the lookup: an ordinary
 -- function-application head, the overwhelmingly common `let` RHS, fails on a
 -- character read instead of an `OrdMap` probe.  It accepts the emit path's mangled
 -- spelling (`<mid>__<Ctor>`, `types/private_mangle.mdk`) too, so it never narrows.
-isDeclaredCtorHead : TcEnv -> String -> Bool
-isDeclaredCtorHead env name =
+isDeclaredCtorHead : TcEnv -> Option Ident -> String -> Bool
+isDeclaredCtorHead env ident name =
   name /= "Ref"
     && ctorHeadShaped name
-    && isSome (lookupCtor env OriginUnresolved name)
+    && isSome (lookupCtorIdent env ident name)
 
 -- ── references that take evidence ────────────────────────────────────────────
 -- A reference to a method, to a constrained name or through a numeric literal is
@@ -551,7 +551,7 @@ clausesDenoteValue : ModuleCtx ->
 clausesDenoteValue mctx seen mid clauses = allList denotes clauses
   where
     denotes ([], rhs) =
-      isSyntacticValue (declaredCtorIn mctx mid) rhs
+      isSyntacticValue (_ => declaredCtorIn mctx mid) rhs
         && allList (declaredRefIsValue mctx seen mid) (valueReferences rhs)
     denotes _ = True
 
@@ -2322,7 +2322,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("types" "tc_mono") ((mem "boundTyvarIds" false) (mem "cohApply" false) (mem "containsI" false) (mem "declaredOblArgId" false) (mem "declaredOblArgOk" false) (mem "dedupI" false) (mem "hasDupI" false) (mem "headsUnifier" false) (mem "isBareTyvarMono" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "monoVectorClosed" false) (mem "oblArgKey" false) (mem "patVarsListTc" false) (mem "patVarsTc" false) (mem "propParamNamesTc" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "sigCellsOf" false) (mem "sigTvarIds" false) (mem "tyvarId" false) (mem "tyVarNames" false) (mem "unrigidSig" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "annotTooGeneralMsg" false) (mem "groundedSigVarMsg" false) (mem "letRecNonFunctionMsg" false) (mem "localCyclicValueMsg" false) (mem "escapedSigVarsMsg" false) (mem "sigOverExpansiveMsg" false) (mem "sigTooGeneralMsg" false) (mem "siblingSharedSigVarMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "mctxAtIfSome" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "builtinIfaceRef" false) (mem "ceLookupAt" false) (mem "ceRowOrd" false) (mem "envAlphaLets" false) (mem "extendLocalVar" false) (mem "funClausePair" false) (mem "funDefs" false) (mem "ieRowIface" false) (mem "ieRowInst" false) (mem "ieRowOrd" false) (mem "ieRowTys" false) (mem "ieRowsOwnedBy" false) (mem "ifaceTabKey" false) (mem "implMethodNameTc" false) (mem "lookupCtor" false) (mem "namesToSet" false) (mem "originMethodName" false) (mem "seedAlphaLets" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "builtinIfaceRef" false) (mem "ceLookupAt" false) (mem "ceRowOrd" false) (mem "envAlphaLets" false) (mem "extendLocalVar" false) (mem "funClausePair" false) (mem "funDefs" false) (mem "ieRowIface" false) (mem "ieRowInst" false) (mem "ieRowOrd" false) (mem "ieRowTys" false) (mem "ieRowsOwnedBy" false) (mem "ifaceTabKey" false) (mem "implMethodNameTc" false) (mem "lookupCtorIdent" false) (mem "namesToSet" false) (mem "originMethodName" false) (mem "seedAlphaLets" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "boundaryOwnsOpen" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnceAt" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "escapedVariables" false) (mem "freeGenVars" false) (mem "generalizeBindingDeclared" false) (mem "lowerAuthLevels" false) (mem "lowerRowLevels" false) (mem "lowerToCurrent" false) (mem "quantifiesNothing" false) (mem "unifyInto" false) (mem "wantAuthorityWith" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "fromAstTypeE" false) (mem "sigConstraintsOf" false))))
@@ -2336,7 +2336,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("types" "tc_grants") ((mem "clausesAt" false) (mem "clausesOf" false) (mem "evOrdinal" false))))
 (DUse false (UseGroup ("types" "tc_init") ((mem "InitViolation" true) (mem "localCycles" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "ctorHeadShaped" false) (mem "isSyntacticValue" false) (mem "valueReferences" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Require" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "firstTyLoc" false) (mem "identModule" false) (mem "letBindName" false) (mem "stripLocE" false) (mem "TyConOrigin" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Require" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "firstTyLoc" false) (mem "identModule" false) (mem "letBindName" false) (mem "stripLocE" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "BindingSummary" true))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "AlphaBinder" true))))
@@ -2355,8 +2355,8 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "idSetInsertAll" ((PCons (PVar "i") (PVar "rest")) (PVar "m")) (EApp (EApp (EVar "idSetInsertAll") (EVar "rest")) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "i")) (ELit LUnit)) (EVar "m"))))
 (DTypeSig true "isNonexpansive" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "isNonexpansive" ((PVar "env") (PVar "e")) (EApp (EApp (EVar "isSyntacticValue") (EApp (EVar "isDeclaredCtorHead") (EVar "env"))) (EVar "e")))
-(DTypeSig false "isDeclaredCtorHead" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "isDeclaredCtorHead" ((PVar "env") (PVar "name")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "name") (ELit (LString "Ref"))) (EApp (EVar "ctorHeadShaped") (EVar "name"))) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "lookupCtor") (EVar "env")) (EVar "OriginUnresolved")) (EVar "name")))))
+(DTypeSig false "isDeclaredCtorHead" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "Option") (TyCon "Ident")) (TyFun (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "isDeclaredCtorHead" ((PVar "env") (PVar "ident") (PVar "name")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "name") (ELit (LString "Ref"))) (EApp (EVar "ctorHeadShaped") (EVar "name"))) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "lookupCtorIdent") (EVar "env")) (EVar "ident")) (EVar "name")))))
 (DData Public "GoalMarks" () ((variant "GoalMarks" (ConNamed (field "gmGoals" (TyCon "Int")) (field "gmObls" (TyCon "Int")) (field "gmCalls" (TyCon "Int"))))) ())
 (DData Public "Obstacle" () ((variant "ExpansiveForm" (ConPos)) (variant "EvaluatedReference" (ConPos (TyCon "String")))) ())
 (DTypeSig false "valueObstacle" (TyFun (TyCon "TcEnv") (TyFun (TyCon "GoalMarks") (TyFun (TyFun (TyCon "Unit") (TyCon "Bool")) (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "Option") (TyCon "Obstacle"))))))))
@@ -2419,7 +2419,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "methodDefault" ((PVar "name") (PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild)) (EIf (EBinOp "==" (EVar "n") (EVar "name")) (EApp (EVar "Some") (EVar "clauses")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "methodDefault" (PWild PWild) (EVar "None"))
 (DTypeSig false "clausesDenoteValue" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (TyCon "Bool"))))))
-(DFunDef false "clausesDenoteValue" ((PVar "mctx") (PVar "seen") (PVar "mid") (PVar "clauses")) (ELetGroup ((lgb "denotes" (clause ((PTuple (PList) (PVar "rhs"))) (EBinOp "&&" (EApp (EApp (EVar "isSyntacticValue") (EApp (EApp (EVar "declaredCtorIn") (EVar "mctx")) (EVar "mid"))) (EVar "rhs")) (EApp (EApp (EVar "allList") (EApp (EApp (EApp (EVar "declaredRefIsValue") (EVar "mctx")) (EVar "seen")) (EVar "mid"))) (EApp (EVar "valueReferences") (EVar "rhs"))))) (clause (PWild) (EVar "True")))) (EApp (EApp (EVar "allList") (EVar "denotes")) (EVar "clauses"))))
+(DFunDef false "clausesDenoteValue" ((PVar "mctx") (PVar "seen") (PVar "mid") (PVar "clauses")) (ELetGroup ((lgb "denotes" (clause ((PTuple (PList) (PVar "rhs"))) (EBinOp "&&" (EApp (EApp (EVar "isSyntacticValue") (ELam (PWild) (EApp (EApp (EVar "declaredCtorIn") (EVar "mctx")) (EVar "mid")))) (EVar "rhs")) (EApp (EApp (EVar "allList") (EApp (EApp (EApp (EVar "declaredRefIsValue") (EVar "mctx")) (EVar "seen")) (EVar "mid"))) (EApp (EVar "valueReferences") (EVar "rhs"))))) (clause (PWild) (EVar "True")))) (EApp (EApp (EVar "allList") (EVar "denotes")) (EVar "clauses"))))
 (DTypeSig false "declaredCtorIn" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "declaredCtorIn" ((PVar "mctx") (PVar "mid") (PVar "name")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "name") (ELit (LString "Ref"))) (EApp (EVar "ctorHeadShaped") (EVar "name"))) (EApp (EApp (EVar "any") (ELam ((PVar "ms")) (EApp (EVar "isSome") (EApp (EApp (EApp (EFieldAccess (EVar "ms") "msNamespace") (EVar "mid")) (EVar "NsCtor")) (EVar "name"))))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "markSetsRef") "value"))))
 (DTypeSig false "declaredRefIsValue" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))))
@@ -2842,7 +2842,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("types" "tc_mono") ((mem "boundTyvarIds" false) (mem "cohApply" false) (mem "containsI" false) (mem "declaredOblArgId" false) (mem "declaredOblArgOk" false) (mem "dedupI" false) (mem "hasDupI" false) (mem "headsUnifier" false) (mem "isBareTyvarMono" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "monoVectorClosed" false) (mem "oblArgKey" false) (mem "patVarsListTc" false) (mem "patVarsTc" false) (mem "propParamNamesTc" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "sigCellsOf" false) (mem "sigTvarIds" false) (mem "tyvarId" false) (mem "tyVarNames" false) (mem "unrigidSig" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "annotTooGeneralMsg" false) (mem "groundedSigVarMsg" false) (mem "letRecNonFunctionMsg" false) (mem "localCyclicValueMsg" false) (mem "escapedSigVarsMsg" false) (mem "sigOverExpansiveMsg" false) (mem "sigTooGeneralMsg" false) (mem "siblingSharedSigVarMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "mctxAtIfSome" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "builtinIfaceRef" false) (mem "ceLookupAt" false) (mem "ceRowOrd" false) (mem "envAlphaLets" false) (mem "extendLocalVar" false) (mem "funClausePair" false) (mem "funDefs" false) (mem "ieRowIface" false) (mem "ieRowInst" false) (mem "ieRowOrd" false) (mem "ieRowTys" false) (mem "ieRowsOwnedBy" false) (mem "ifaceTabKey" false) (mem "implMethodNameTc" false) (mem "lookupCtor" false) (mem "namesToSet" false) (mem "originMethodName" false) (mem "seedAlphaLets" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "builtinIfaceRef" false) (mem "ceLookupAt" false) (mem "ceRowOrd" false) (mem "envAlphaLets" false) (mem "extendLocalVar" false) (mem "funClausePair" false) (mem "funDefs" false) (mem "ieRowIface" false) (mem "ieRowInst" false) (mem "ieRowOrd" false) (mem "ieRowTys" false) (mem "ieRowsOwnedBy" false) (mem "ifaceTabKey" false) (mem "implMethodNameTc" false) (mem "lookupCtorIdent" false) (mem "namesToSet" false) (mem "originMethodName" false) (mem "seedAlphaLets" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "boundaryOwnsOpen" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnceAt" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "escapedVariables" false) (mem "freeGenVars" false) (mem "generalizeBindingDeclared" false) (mem "lowerAuthLevels" false) (mem "lowerRowLevels" false) (mem "lowerToCurrent" false) (mem "quantifiesNothing" false) (mem "unifyInto" false) (mem "wantAuthorityWith" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "fromAstTypeE" false) (mem "sigConstraintsOf" false))))
@@ -2856,7 +2856,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("types" "tc_grants") ((mem "clausesAt" false) (mem "clausesOf" false) (mem "evOrdinal" false))))
 (DUse false (UseGroup ("types" "tc_init") ((mem "InitViolation" true) (mem "localCycles" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "ctorHeadShaped" false) (mem "isSyntacticValue" false) (mem "valueReferences" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Require" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "firstTyLoc" false) (mem "identModule" false) (mem "letBindName" false) (mem "stripLocE" false) (mem "TyConOrigin" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Require" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "firstTyLoc" false) (mem "identModule" false) (mem "letBindName" false) (mem "stripLocE" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "BindingSummary" true))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "AlphaBinder" true))))
@@ -2875,8 +2875,8 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "idSetInsertAll" ((PCons (PVar "i") (PVar "rest")) (PVar "m")) (EApp (EApp (EVar "idSetInsertAll") (EVar "rest")) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "i")) (ELit LUnit)) (EVar "m"))))
 (DTypeSig true "isNonexpansive" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "isNonexpansive" ((PVar "env") (PVar "e")) (EApp (EApp (EVar "isSyntacticValue") (EApp (EVar "isDeclaredCtorHead") (EVar "env"))) (EVar "e")))
-(DTypeSig false "isDeclaredCtorHead" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "isDeclaredCtorHead" ((PVar "env") (PVar "name")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "name") (ELit (LString "Ref"))) (EApp (EVar "ctorHeadShaped") (EVar "name"))) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "lookupCtor") (EVar "env")) (EVar "OriginUnresolved")) (EVar "name")))))
+(DTypeSig false "isDeclaredCtorHead" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "Option") (TyCon "Ident")) (TyFun (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "isDeclaredCtorHead" ((PVar "env") (PVar "ident") (PVar "name")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "name") (ELit (LString "Ref"))) (EApp (EVar "ctorHeadShaped") (EVar "name"))) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "lookupCtorIdent") (EVar "env")) (EVar "ident")) (EVar "name")))))
 (DData Public "GoalMarks" () ((variant "GoalMarks" (ConNamed (field "gmGoals" (TyCon "Int")) (field "gmObls" (TyCon "Int")) (field "gmCalls" (TyCon "Int"))))) ())
 (DData Public "Obstacle" () ((variant "ExpansiveForm" (ConPos)) (variant "EvaluatedReference" (ConPos (TyCon "String")))) ())
 (DTypeSig false "valueObstacle" (TyFun (TyCon "TcEnv") (TyFun (TyCon "GoalMarks") (TyFun (TyFun (TyCon "Unit") (TyCon "Bool")) (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyApp (TyCon "Option") (TyCon "Obstacle"))))))))
@@ -2939,7 +2939,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "methodDefault" ((PVar "name") (PCon "IfaceMethod" (PVar "n") PWild (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild)) (EIf (EBinOp "==" (EVar "n") (EVar "name")) (EApp (EVar "Some") (EVar "clauses")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "methodDefault" (PWild PWild) (EVar "None"))
 (DTypeSig false "clausesDenoteValue" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr"))) (TyCon "Bool"))))))
-(DFunDef false "clausesDenoteValue" ((PVar "mctx") (PVar "seen") (PVar "mid") (PVar "clauses")) (ELetGroup ((lgb "denotes" (clause ((PTuple (PList) (PVar "rhs"))) (EBinOp "&&" (EApp (EApp (EVar "isSyntacticValue") (EApp (EApp (EVar "declaredCtorIn") (EVar "mctx")) (EVar "mid"))) (EVar "rhs")) (EApp (EApp (EVar "allList") (EApp (EApp (EApp (EVar "declaredRefIsValue") (EVar "mctx")) (EVar "seen")) (EVar "mid"))) (EApp (EVar "valueReferences") (EVar "rhs"))))) (clause (PWild) (EVar "True")))) (EApp (EApp (EVar "allList") (EVar "denotes")) (EVar "clauses"))))
+(DFunDef false "clausesDenoteValue" ((PVar "mctx") (PVar "seen") (PVar "mid") (PVar "clauses")) (ELetGroup ((lgb "denotes" (clause ((PTuple (PList) (PVar "rhs"))) (EBinOp "&&" (EApp (EApp (EVar "isSyntacticValue") (ELam (PWild) (EApp (EApp (EVar "declaredCtorIn") (EVar "mctx")) (EVar "mid")))) (EVar "rhs")) (EApp (EApp (EVar "allList") (EApp (EApp (EApp (EVar "declaredRefIsValue") (EVar "mctx")) (EVar "seen")) (EVar "mid"))) (EApp (EVar "valueReferences") (EVar "rhs"))))) (clause (PWild) (EVar "True")))) (EApp (EApp (EVar "allList") (EVar "denotes")) (EVar "clauses"))))
 (DTypeSig false "declaredCtorIn" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "declaredCtorIn" ((PVar "mctx") (PVar "mid") (PVar "name")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "name") (ELit (LString "Ref"))) (EApp (EVar "ctorHeadShaped") (EVar "name"))) (EApp (EApp (EDictApp "any") (ELam ((PVar "ms")) (EApp (EVar "isSome") (EApp (EApp (EApp (EFieldAccess (EVar "ms") "msNamespace") (EVar "mid")) (EVar "NsCtor")) (EVar "name"))))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "markSetsRef") "value"))))
 (DTypeSig false "declaredRefIsValue" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))))

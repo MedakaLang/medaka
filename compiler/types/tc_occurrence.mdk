@@ -152,8 +152,11 @@ import frontend.ast.{
   Decl(..),
   EvId(..),
   Expr(..),
+  Ident(..),
   IfaceMethod(..),
   Loc(..),
+  NameRef(..),
+  Ns(..),
   Route(..),
   Ty(..),
   isUnminted,
@@ -634,7 +637,7 @@ mangledCtorShaped cs n i0 = go i0
 
 -- The expressions DICT section 4.1 G2 reads as values by their form, [isCtor] deciding
 -- whether an application's head is a constructor whose application allocates no mutable
--- cell.  The form is not the whole answer for a reference that takes a dictionary: the
+-- cell, by the declaration resolve stamped on it, if it did, and its spelling.  The form is not the whole answer for a reference that takes a dictionary: the
 -- value restriction asks the rest of `valueReferences` once the goals are solved
 -- (`valueObstacle`, compiler/types/tc_groups.mdk).  `isNonexpansive` and the mark
 -- pass, which decides before inference which let binders can take dictionary parameters
@@ -643,7 +646,7 @@ mangledCtorShaped cs n i0 = go i0
 -- dictionary between uses at different types, and a markable one that does not
 -- generalize abstracts nothing.
 export
-isSyntacticValue : (String -> Bool) -> Expr -> Bool
+isSyntacticValue : (Option Ident -> String -> Bool) -> Expr -> Bool
 isSyntacticValue isCtor (ELoc _ e) = isSyntacticValue isCtor e
 isSyntacticValue isCtor (EDoOrigin _ e) = isSyntacticValue isCtor e
 isSyntacticValue _ (ELit _) = True
@@ -689,13 +692,15 @@ isSyntacticValue _ (ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | E
 -- immediately.  Testing the argument first would walk its whole subtree before
 -- discovering the spine was never a constructor application at all.  Both
 -- operands are pure `Bool`, so the order is semantically invisible.
-isCtorAppSpine : (String -> Bool) -> Expr -> Bool
+isCtorAppSpine : (Option Ident -> String -> Bool) -> Expr -> Bool
 isCtorAppSpine isCtor (ELoc _ e) = isCtorAppSpine isCtor e
 isCtorAppSpine isCtor (EDoOrigin _ e) = isCtorAppSpine isCtor e
 isCtorAppSpine isCtor (EApp f x) =
   isCtorAppSpine isCtor f && isSyntacticValue isCtor x
-isCtorAppSpine isCtor (EVar name) = isCtor name
-isCtorAppSpine isCtor (ERef name _) = isCtor name
+isCtorAppSpine isCtor (EVar name) = isCtor None name
+isCtorAppSpine isCtor (ERef name (Global (ident@(Ident NsCtor _ _)))) =
+  isCtor (Some ident) name
+isCtorAppSpine _ (ERef _ _) = False
 isCtorAppSpine _ (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   False
 

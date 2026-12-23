@@ -23,6 +23,7 @@ import frontend.ast.{
 }
 import types.registry.{RegKey, headKeyOfCon, regKeyOfTab}
 import types.repr.{IfaceRef(..), Mono(..), Scheme, ppScheme}
+import types.tc_test_support.{noCtorOrigin}
 import types.tc_env.{
   importerReachIndex,
   addCtor,
@@ -413,16 +414,14 @@ test "a local binder is flagged local, replaces the outer scheme, and leaves the
   ]
 
 test "a constructor is found by lookupVar and lookupCtor, and a variable of its name hides it from lookupVar only" =
-  let withCtor = addCtor (freshEnv ()) OriginUnresolved "T" "Mk" intScheme
+  let withCtor = addCtor (freshEnv ()) noCtorOrigin "T" "Mk" intScheme
   let hidden = extendVar withCtor "Mk" boolScheme
   expectAll [
     expectEqual "Int" (schemeText (lookupVar withCtor "Mk")),
-    expectEqual "Int" (schemeText (lookupCtor withCtor OriginUnresolved "Mk")),
+    expectEqual "Int" (schemeText (lookupCtor withCtor noCtorOrigin "Mk")),
     expectEqual "Bool" (schemeText (lookupVar hidden "Mk")),
-    expectEqual "Int" (schemeText (lookupCtor hidden OriginUnresolved "Mk")),
-    expectEqual
-      "<none>"
-      (schemeText (lookupCtor withCtor OriginUnresolved "Nope")),
+    expectEqual "Int" (schemeText (lookupCtor hidden noCtorOrigin "Mk")),
+    expectEqual "<none>" (schemeText (lookupCtor withCtor noCtorOrigin "Nope")),
   ]
 
 -- Two modules declare `Mk`; the one registered last is not the answer for the other,
@@ -436,7 +435,7 @@ test "a stamped constructor reads its own module's scheme, whichever was registe
     expectEqual "Int" (schemeText (lookupCtor env ma "Mk")),
     expectEqual "Bool" (schemeText (lookupCtor env mb "Mk")),
     expectEqual "<none>" (schemeText (lookupCtor env (OriginModule "mc") "Mk")),
-    expectEqual "Bool" (schemeText (lookupCtor env OriginUnresolved "Mk")),
+    expectEqual "Bool" (schemeText (lookupCtor env noCtorOrigin "Mk")),
   ]
 
 test "lastComponent is the final element of a module path" = expectAll [
