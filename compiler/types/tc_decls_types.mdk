@@ -199,7 +199,7 @@ import support.util.{
   reverseL,
   zipL,
 }
-import list.{drop, findMap, get}
+import list.{drop, filterMap, findMap, get, mapWithIndex}
 import string.{join}
 import types.effect_param_decode.{
   atomicLabelParamText,
@@ -2771,17 +2771,49 @@ formKindError kj want (TyTuple ts) = firstKindError [
 ]
 formKindError kj want (TyEffect _ _ t) = kindErrorIn kj want t
 formKindError kj want (TyConstrained cs t) =
+  let clashing = clashingVars kj cs
   firstKindError
-    (map (c => _ => constraintKindError kj c) cs
+    (map (c => _ => constraintKindError kj clashing c) cs
       ++ [_ => kindErrorIn kj want t])
 formKindError kj want (TyNamed _ t _) = kindErrorIn kj want t
 formKindError kj want (TyQual t _ _) = kindErrorIn kj want t
 formKindError _ _ _ = None
 
--- A constraint's arguments at its interface's parameter kinds.
-constraintKindError : KindJudge -> Constraint -> Option KindError
-constraintKindError kj (Constraint { constraintHead = n, constraintOrigin = o, constraintArgs = args }) =
-  argKindErrors kj (optionOr [] (kj.kjScope.ksIfaces o n)) args
+-- A constraint's arguments at its interface's parameter kinds, but for the variables
+-- [clashing].
+constraintKindError : KindJudge -> List String -> Constraint -> Option KindError
+constraintKindError kj clashing c =
+  let judge =
+    (k, arg) => match arg
+      TyVar v if contains v clashing => None
+      _ => kindErrorIn kj k arg
+  findMap judge (constraintArgKinds kj c)
+
+-- The arguments of [c], each at the kind its interface's parameter has.
+constraintArgKinds : KindJudge -> Constraint -> List (Option Kind, Ty)
+constraintArgKinds kj (Constraint { constraintHead = n, constraintOrigin = o, constraintArgs = args }) =
+  let kinds = optionOr [] (kj.kjScope.ksIfaces o n)
+  mapWithIndex (i arg => (get i kinds, arg)) args
+
+-- The variables [cs] require at two kinds, one of them over `Effect` or `Authority`:
+-- such a variable has no one kind, and `qualifiedConstraintKinds` reports it.
+clashingVars : KindJudge -> List Constraint -> List String
+clashingVars kj cs =
+  let required = flatMap (constraintVarKinds kj) cs
+  filterList
+    (v =>
+      let kinds = filterMap ((w, k) => if w == v then Some k else None) required
+      anyList (k => not (kindTypeOnly k)) kinds
+        && anyList (k => anyList (j => not (kindEq j k)) kinds) kinds)
+    (dedup (map fst required))
+
+constraintVarKinds : KindJudge -> Constraint -> List (String, Kind)
+constraintVarKinds kj c =
+  filterMap
+    (arg => match arg
+      (Some k, TyVar v) => Some (v, k)
+      _ => None)
+    (constraintArgKinds kj c)
 
 -- Argument i at the i-th of [kinds]; an argument past them at no known kind.
 argKindErrors : KindJudge -> List Kind -> List Ty -> Option KindError

@@ -54,7 +54,10 @@ checkOneEffectParam : ModuleCtx -> String -> Param -> EffParamTy -> Unit
 checkPhantomAuthorityExport : ModuleCtx -> DataVis -> String -> List String -> List (Variant, Option Loc) -> Unit
 checkSuperKinds : ModuleCtx -> KindScope -> List Decl -> String -> List (String, Kind) -> List IfaceMethod -> List Super -> Unit
 checkWrittenElementCap : ModuleCtx -> List EffAtomTy -> Unit
-constraintKindError : KindJudge -> Constraint -> Option KindError
+clashingVars : KindJudge -> List Constraint -> List String
+constraintArgKinds : KindJudge -> Constraint -> List (Option Kind, Ty)
+constraintKindError : KindJudge -> List String -> Constraint -> Option KindError
+constraintVarKinds : KindJudge -> Constraint -> List (String, Kind)
 ctorsAt : Option Loc -> List (Option Loc) -> List Variant -> List (Variant, Option Loc)
 declaredAuthority : GraphCtx -> (String, Option KindAnn) -> List (String, Param)
 declaresIface : List Decl -> String -> Bool
