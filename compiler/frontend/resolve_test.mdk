@@ -1809,9 +1809,11 @@ scopeCore =
       """
 public export data Option a = Some a | None
 
+export
 optionOr : a -> Option a -> a
 optionOr d _ = d
 
+export
 display : a -> String
 display _ = ""
 """)
@@ -3467,7 +3469,9 @@ test "the entry resolved again is the appended graph resolved whole" =
 -- own declaration answers at the own rung under the key its door scoped it by, a
 -- prelude name at the prelude rung.
 test "a single file's scope answers its own value at the own rung under its key and a prelude value at the prelude rung" =
-  let core = desugar (parse """
+  let core =
+    desugar (parse """
+export
 optionOr : a -> Option a -> a
 optionOr d _ = d
 """)

@@ -9,7 +9,10 @@
 -- module fixtures, except the value rows', which a property over hub chains
 -- checks here.
 
-import test.{expectSatisfies, Expectation, expectEach, expectEqual, expectNone}
+import test.{
+  expectSatisfies, Expectation, expectAll, expectEach, expectEqual, expectFalse,
+  expectNone
+}
 import frontend.ast.{
   Decl(..),
   Loc(..),
@@ -29,6 +32,7 @@ import frontend.visibility.{
   ValueDecl(..),
   buildExportsWith,
   coreExports,
+  coreImportSurface,
   declExportsCtors,
   declExportsIn,
   directIn,
@@ -52,7 +56,7 @@ import frontend.visibility.{
   viewOf,
 }
 import list.{drop, take, zipWith}
-import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys, omLookup}
 
 declsOf : String -> List Decl
 declsOf src = desugar (parse src)
@@ -858,3 +862,44 @@ test "the constructors of a type a plain member or a dotted name names are the o
 typeOnlyCtorsFromM : UsePath -> Option (List (String, String))
 typeOnlyCtorsFromM path =
   map (exp => typeOnlyCtors path exp) (surfaceOf (hubKnown "") "m")
+
+-- ── the prelude's surface ─────────────────────────────────────────────────
+
+corePreludeSrc : String
+corePreludeSrc =
+  """
+export shown : Int -> Int
+shown n = hidden n
+hidden n = n
+export interface Sized a where
+  size : a -> Int
+"""
+
+test "a core use-path may name what core exports, interface methods included, and no other name" =
+  let imports = coreImportSurface (declsOf corePreludeSrc)
+  expectAll [
+    expectEqual ["shown", "size"] imports.expValues,
+    expectEqual ["hidden"] (imports.unexportedNames ()),
+    expectFalse (isPubExp imports "hidden"),
+  ]
+
+test "a surface lists the externs its own module declares, not those it re-exports" =
+  let lib =
+    buildExportsWith
+      (coreExports [])
+      omEmpty
+      "lib"
+      (declsOf "export extern prim : Int -> Int\nexport own : Int\nown = 1")
+      []
+  let hub =
+    buildExportsWith
+      (coreExports [])
+      (omInsert "lib" lib omEmpty)
+      "hub"
+      (declsOf "export import lib.{prim, own}")
+      []
+  expectAll [
+    expectEqual ["prim"] (omKeys lib.expExterns),
+    expectEqual ["prim", "own"] hub.expValues,
+    expectEqual [] (omKeys hub.expExterns),
+  ]

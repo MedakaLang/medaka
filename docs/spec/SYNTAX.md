@@ -1374,7 +1374,9 @@ and `export impl Foo Int where …` are the valid forms (both used already, in
 originates in the implicit prelude module `core`: a module that writes
 `export import core.{filter}` makes `import <mod>.{filter}` resolve in a third module,
 at every hop. (`filter` itself needs no import, since `core` is the prelude; the form
-matters to a module publishing a curated surface.)
+matters to a module publishing a curated surface.) It carries what `core` exports, as
+from any other module: naming one of core's private helpers in `import core.{helper}` or
+`export import core.{helper}` is an error at the member.
 
 ### Import aliasing (`as`)
 

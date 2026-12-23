@@ -596,9 +596,10 @@ Adopted under decision-triage, 2026-11-27, for step b (§5.4 holds the evidence)
   (§5.4), cut as three sprints in §5.5 (NM9 and NM10 landed b1 to b5 and clause 3): the stamp runs before the mark pass (N8), the scope
   travels in `ResolvedModule` (N9), the mark pass's own scope goes in b4 (N11), and the
   origin field lands with its filler (N10). NM11 landed b6 and clause 1's term half; names-nm12 landed b7 and clause 1's origin half. names-nm13 landed the type-origin stamp reading the scope (§5.5, Fifth), which completes step b.
-- #4313 and #2640 stay open; step b changes neither (N12). #4313 is retitled to its
-  mechanism, two readers of core's surface, and closes with the mangler's table under
-  `Names: NM4` once #2640 has answered whether a private core value is bindable.
+- #4313 is fixed apart from #2640: resolve reads a `core` use-path against core's exports
+  (`coreImportSurface`, `compiler/frontend/visibility.mdk`), the surface the mangler's
+  alias table already used, so a facade cannot carry a private core value. #2640 stays
+  open: the prelude rung still binds a private core value under its bare name.
 - A namespace's rule (constructors, types, interfaces and effect labels against the value
   ladder) is decided (N13: Rust's rule, option B, Val 2026-11-28); its slice landed in §5.5's second sprint (NM10), constructor row (i) deferred. The record head's rule landed as names-nm14 (§5.5, Sixth).
 - #5263: every front door resolves (§5.3) and every drive takes a `ResolvedProgram` (§3.8).
