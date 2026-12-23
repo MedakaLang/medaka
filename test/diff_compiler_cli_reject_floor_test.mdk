@@ -3,16 +3,17 @@
    source hands its spec to `requireArgs` prints a `(known: …)` roster; every such
    verb is visible to the floor. Replaces diff_compiler_cli_reject_floor.sh: sections
    D, R, R', K and S, and section U (source scan for unrouted flag literals) with
-   its U' check that every declared exemption is still needed.
+   its U' check that every declared exemption is still needed. Section N: every verb
+   hands its spec to `requireArgs` or is named in `unrouted`.
 
    Every verb and covered spec is derived from the binary's usage block and from
-   the compiler/ sources; none is listed here except the exemption `help`.
+   the compiler/ sources; none is listed here except the exemption `help` and the `unrouted` verbs.
 
    Runs under `medaka test --native`: it spawns the binary once per probe and reads
    compiler/ sources, neither of which the interpreter binds. -}
 
 import test_process.{medakaBin, medakaRoot, boundedVerb, withScratchDir}
-import test.{Expectation, expectAll, expectAtLeast, fail, pass}
+import test.{Expectation, expectAll, expectAtLeast, expectEqual, fail, pass}
 import string as S
 import regex as R
 import list.{lookup, reverse, take}
@@ -32,6 +33,17 @@ okFile = "ok.mdk"
 -- (R'). `help` is the usage printer and has no flag position at all.
 exempt : List String
 exempt = ["help"]
+
+-- Verbs that hand no spec to `requireArgs`:
+--   run        its operand ends the flags: what follows belongs to the program
+--   new        takes one name and scaffolds; its spec only words the refusal
+--   lsp, mcp   take no flags, and refuse one before the serving loop starts
+--   codemod    each codemod has its own flags, after the codemod's name
+--   gate       each subcommand parses its own arguments
+--   interface  a subcommand and a path, no flags
+--   help       the usage printer
+unrouted : List String
+unrouted = ["run", "new", "lsp", "mcp", "codemod", "gate", "interface", "help"]
 
 -- The source-derivation patterns, in the same shape the script's sed used.
 specRe : R.Regex
@@ -397,6 +409,30 @@ sExempt v True = [
 sFails : List String -> List String -> List String
 sFails verbs srcVerbs = fold (acc v => acc ++ sOne verbs v) [] srcVerbs
 
+-- N: every verb of the usage block is routed through `requireArgs` or named in
+-- `unrouted`, never both; K and S read the routed verbs only, so one that drops
+-- out of `requireArgs` has to be named here.
+nFails : List String -> List String -> List String
+nFails verbs srcVerbs =
+  flatMap (nVerb srcVerbs) verbs ++ flatMap (nStale verbs srcVerbs) unrouted
+
+nVerb : List String -> String -> List String
+nVerb srcVerbs v
+  | elem v srcVerbs || elem v unrouted = []
+  | otherwise = [
+    "N `medaka \{v}` hands no spec to `requireArgs`, so K and S do not cover it — route it, or name it in `unrouted` with the reason.",
+  ]
+
+nStale : List String -> List String -> String -> List String
+nStale verbs srcVerbs v
+  | not (elem v verbs) = [
+    "N `\{v}` is in `unrouted` but is not a verb the binary lists — delete it.",
+  ]
+  | elem v srcVerbs = [
+    "N `\{v}` is in `unrouted` and has a `requireArgs` call — delete it from the list, so K and S are what covers it.",
+  ]
+  | otherwise = []
+
 -- ── tests ────────────────────────────────────────────────────────────────────
 
 test "cli reject floor D: every requireArgs spec resolves to a verb" = withWork
@@ -427,6 +463,21 @@ test "cli reject floor S: every covered verb appears in the usage block" = withW
     expectAtLeast 16 (length (verbsFor dir)),
     verdictOf (sFails (verbsFor dir) (sourceVerbs files)),
   ]))
+
+test "cli reject floor N: every verb is routed through requireArgs or named as unrouted" = withWork
+  (dir => withFiles (files => expectAll [
+    expectAtLeast 16 (length (verbsFor dir)),
+    verdictOf (nFails (verbsFor dir) (sourceVerbs files)),
+  ]))
+
+test "cli reject floor N: a verb that leaves requireArgs, and a stale name, fail" =
+  let routed = ["check", "fmt"]
+  expectAll [
+    expectEqual [] (nFails (routed ++ unrouted) routed),
+    expectEqual 1 (length (nFails (routed ++ unrouted) ["check"])),
+    expectEqual 1 (length (nFails (routed ++ unrouted) ("run" :: routed))),
+    expectEqual (length unrouted) (length (nFails routed routed)),
+  ]
 
 -- ── U: every flag-literal argv arm outside stdlib/args.mdk is routed or exempt ─
 --
