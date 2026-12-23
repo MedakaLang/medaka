@@ -175,7 +175,7 @@ close conn
 ```
 
 Closes a connection. A task parked on it wakes with an error of kind
-`io_error.Closed`, which any later operation on it gives too.
+`io_error.Closed`, which any later operation but a second `close` gives too.
 
 ## `closeListener`
 

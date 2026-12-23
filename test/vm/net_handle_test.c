@@ -77,7 +77,7 @@ static int close_under(blocked_call *call, long long listener, long long port) {
   long long at_client = receive(field(client)), at_server = receive(field(server));
   failed = !is_ok(at_client) || *(const long long *)field(at_client) != 1 ||
            !is_ok(at_server) || *(const long long *)field(at_server) != 1;
-  return failed | !is_ebadf(mdk_net_close(call->handle)) |
+  return failed | !is_ok(mdk_net_close(call->handle)) |
          !is_ok(mdk_net_close(field(client))) | !is_ok(mdk_net_close(field(server)));
 }
 

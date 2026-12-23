@@ -6866,18 +6866,16 @@ long long mdk_net_shutdown(long long fd_tagged, long long how_tagged) {
   return mdk_ok(1);  /* Ok () */
 }
 
-/* netClose : socket -> Result String Unit.  A socket that is already closed is
- * EBADF, as a closed file stream is.  The handle is dead when this returns; the
- * descriptor is closed when the last call on it does.  A call blocked on it is
- * woken by the shutdown. */
+/* netClose : socket -> Result String Unit.  Closing one that is already closed
+ * is Ok and does nothing.  The handle is dead when this returns; the descriptor
+ * is closed when the last call on it does.  A call blocked on it is woken by the
+ * shutdown. */
 long long mdk_net_close(long long fd_tagged) {
   mdk_performed_extern("netClose", 0);
   mdk_socket *s = mdk_socket_acquire(fd_tagged);
-  if (!s) return mdk_err_errno(EBADF);
-  int users = mdk_handle_remove(&mdk_sockets, &s->handle);
-  if (users > 1) shutdown(s->fd, SHUT_RDWR);
+  if (!s) return mdk_ok(1);
+  if (mdk_handle_remove(&mdk_sockets, &s->handle) > 1) shutdown(s->fd, SHUT_RDWR);
   int err = mdk_socket_drop(s, NULL);
-  if (!users) err = EBADF;
   return err ? mdk_err_errno(err) : mdk_ok(1);
 }
 

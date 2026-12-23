@@ -17,7 +17,7 @@ setTimeout: EBADF: Bad file descriptor
 setNonblock: EBADF: Bad file descriptor
 connectCheck: EBADF: Bad file descriptor
 poll: [3]
-close: EBADF: Bad file descriptor
+close: Ok
 -- the connection opened since
 echo: 3 [1, 2, 3]
 echo back: 1 [4]
@@ -28,7 +28,7 @@ accept: EBADF: Bad file descriptor
 tryAccept: EBADF: Bad file descriptor
 setNonblock: EBADF: Bad file descriptor
 poll: [3]
-close: EBADF: Bad file descriptor
+close: Ok
 -- the listener opened since
 echo: 1 [9]
 -- numbers that stand for no socket

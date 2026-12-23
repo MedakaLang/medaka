@@ -1036,7 +1036,8 @@ Int -> <Net host> Result String (Socket host)`), and every extern that consumes
 one is charged at its index (`netSend : Socket h -> … <Net h> …`). A field of
 such a type carries its parameter, since no importer can build a value of it.
 The handle is a token the runtime hands out once, so an extern given a closed
-one answers `EBADF` and never acts on the descriptor that took its number.
+one answers `EBADF` (a second close is `Ok` and does nothing) and never acts on
+the descriptor that took its number.
 The number read from one (`socketFd`) is that token and grants nothing: no
 extern that reaches an endpoint accepts a number. A program adds no proof
 source: a redeclared catalog extern must be an instance of the catalog's

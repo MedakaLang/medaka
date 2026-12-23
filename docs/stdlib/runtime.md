@@ -610,7 +610,7 @@ Shuts down one or both directions of a connection: `0` for reading,
 netClose : Socket h -> <Net h> Result String Unit
 ```
 
-Closes a connection. One that is already closed is an error, `EBADF`.
+Closes a connection. Closing one twice is not an error.
 
 ### `netCloseListener`
 
@@ -618,7 +618,7 @@ Closes a connection. One that is already closed is an error, `EBADF`.
 netCloseListener : ListenSocket a -> <Net a> Result String Unit
 ```
 
-Closes a listener. One that is already closed is an error, `EBADF`.
+Closes a listener. Closing one twice is not an error.
 
 ### `netSetTimeout`
 

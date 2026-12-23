@@ -176,8 +176,8 @@ netSend	EXACT	<Net h>	Sends the bytes on the socket. The handle is a token in th
 netSendFrom	EXACT	<Net h>	Sends a window of the bytes on the socket. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
 netRecv	EXACT	<Net h>	Receives from the socket. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
 netShutdown	EXACT	<Net h>	Shuts the socket down in the directions asked for. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
-netClose	EXACT	<Net h>	Closes the socket. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
-netCloseListener	EXACT	<Net a>	Closes the listener. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
+netClose	EXACT	<Net h>	Closes the socket. The handle is a token in the runtime's socket table, not a descriptor: closing a closed one is Ok and does nothing, and no later socket has the same one.
+netCloseListener	EXACT	<Net a>	Closes the listener. The handle is a token in the runtime's socket table, not a descriptor: closing a closed one is Ok and does nothing, and no later socket has the same one.
 netSetTimeout	EXACT	<Net h>	Sets the socket's send and receive timeouts. The handle is a token in the runtime's socket table, not a descriptor: a closed one is EBADF, and no later socket has the same one.
 socketFd	PURE	-	Answers the handle's token, which only ioPoll accepts.
 listenSocketFd	PURE	-	Answers the handle's token, which only ioPoll accepts.

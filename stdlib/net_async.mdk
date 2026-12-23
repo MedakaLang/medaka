@@ -485,7 +485,7 @@ sendString : Connection h ->
 sendString conn s = sendAll conn (B.encodeUtf8 s)
 
 -- | Closes a connection. A task parked on it wakes with an error of kind
--- `io_error.Closed`, which any later operation on it gives too.
+-- `io_error.Closed`, which any later operation but a second `close` gives too.
 export
 close : Connection h -> Async <Net h | e> (Result IoError Unit)
 close conn = liftIO (u => N.close conn)

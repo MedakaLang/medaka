@@ -527,8 +527,8 @@ extern assertSnapshot : String ->
 -- socket is a `Socket h` or a `ListenSocket a` (declared `extern data` in
 -- core.mdk): only the externs below produce one, and each is produced at the
 -- authority its opening extern was granted, so an operation on it is charged
--- at that authority.  Once closed, a socket stays closed: an operation on it
--- is the error `EBADF`.  See NET-DESIGN.md.
+-- at that authority.  Once closed, a socket stays closed: an operation on it,
+-- other than closing it again, is the error `EBADF`.  See NET-DESIGN.md.
 
 -- | The numeric addresses a host name resolves to.
 extern netResolve : (host : String) -> <Net host> Result String (List String)
@@ -569,10 +569,10 @@ extern netRecv : Socket h -> Int -> <Net h> Result String (Array Int)
 -- `1` for writing, `2` for both.
 extern netShutdown : Socket h -> Int -> <Net h> Result String Unit
 
--- | Closes a connection. One that is already closed is an error, `EBADF`.
+-- | Closes a connection. Closing one twice is not an error.
 extern netClose : Socket h -> <Net h> Result String Unit
 
--- | Closes a listener. One that is already closed is an error, `EBADF`.
+-- | Closes a listener. Closing one twice is not an error.
 extern netCloseListener : ListenSocket a -> <Net a> Result String Unit
 
 -- | Sets a connection's send and receive timeout in milliseconds. `0`
