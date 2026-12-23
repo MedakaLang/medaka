@@ -4,10 +4,12 @@ erredDuring : ModuleCtx -> (Unit -> a) -> (Bool, a)
 firstTupleCallHint : ModuleCtx -> List Mono -> Option (String, Option (Loc, String))
 headIsStdlibOwned : GraphCtx -> Mono -> Bool
 ifaceIsStdlibOwned : GraphCtx -> IfaceRef -> Bool
+malformedImplAnswers : ModuleCtx -> IfaceRef -> List Mono -> Bool
 noImplFoundMsgHinted : ModuleCtx -> IfaceRef -> String -> List Mono -> (String, Option String)
 noImplHint : ModuleCtx -> IfaceRef -> String -> List Mono -> Option String
 noImplHintFor : ModuleCtx -> String -> String -> Int -> Option String
 noImplHintNamed : ModuleCtx -> IfaceRef -> String -> Mono -> Option String
+noteMalformedImplAnswer : ModuleCtx -> Option Loc -> Unit
 noteTypeErrorDetected : ModuleCtx -> Unit -> Unit
 pushAmbiguityAt : ModuleCtx -> Bool -> Option Loc -> String -> Unit
 pushBoundaryAmbiguity : ModuleCtx -> Map String Unit -> List Mono -> Option Loc -> String -> Unit

@@ -1,5 +1,5 @@
 # META
-source_lines=2534
+source_lines=2541
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve_entail: entailment as routes: the judgment `P ⊢ π ⇝ e` at a site (`entail` and its
@@ -132,6 +132,7 @@ import types.tc_env.{
   builtinIfaceRef,
   dispHeadTab,
   oblIfaceKey,
+  openMalformedHead,
 }
 import types.tc_diag.{
   erredDuring,
@@ -2282,8 +2283,14 @@ freshRowHeads mctx row = snd (freshRowHeadsTvs mctx row)
 -- stands for.
 export
 freshRowHeadsTvs : ModuleCtx -> ImplRow -> (List (String, Mono), List Mono)
-freshRowHeadsTvs mctx row = match implHeadScope mctx (ieRowTys row)
-  (tvs, _, heads) => (tvs, heads)
+freshRowHeadsTvs mctx row =
+  let head =
+    openMalformedHead
+      mctx.mcGraph.declEnvsRef.value.deData.deAliases
+      mctx.mcCells.bodyImplEnvRef.value
+      row
+  match implHeadScope mctx head
+    (tvs, _, heads) => (tvs, heads)
 
 export
 rowHeadMatches : List Mono -> ImplRow -> Bool
@@ -2545,7 +2552,7 @@ bucketArgsMatchReqs rows args =
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambiguousOverlapMsg" false) (mem "givenQualifiersDifferMsg" false) (mem "instanceQualifiersDifferMsg" false) (mem "instanceRowsDifferMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "mctxAt" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" false) (mem "authDomainTop" false) (mem "authNorm" false) (mem "authTop" false) (mem "authvarId" false) (mem "authVars" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "scopeRows" false) (mem "ieCandidatesForIface" false) (mem "ieCandidatesForMethod" false) (mem "ieDefinesReqMethodAt" false) (mem "ieHeadRows" false) (mem "ieRowHeadTriple" false) (mem "ieRowIface" false) (mem "ieRowOfEntry" false) (mem "ieRowOfIface" false) (mem "ieRowsAll" false) (mem "ieRowTys" false) (mem "keyEntryIface" false) (mem "originMethodName" false) (mem "sameIfaceDecl" false) (mem "superLookup" false) (mem "builtinClassOfMethod" false) (mem "builtinIfaceRef" false) (mem "dispHeadTab" false) (mem "oblIfaceKey" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "scopeRows" false) (mem "ieCandidatesForIface" false) (mem "ieCandidatesForMethod" false) (mem "ieDefinesReqMethodAt" false) (mem "ieHeadRows" false) (mem "ieRowHeadTriple" false) (mem "ieRowIface" false) (mem "ieRowOfEntry" false) (mem "ieRowOfIface" false) (mem "ieRowsAll" false) (mem "ieRowTys" false) (mem "keyEntryIface" false) (mem "originMethodName" false) (mem "sameIfaceDecl" false) (mem "superLookup" false) (mem "builtinClassOfMethod" false) (mem "builtinIfaceRef" false) (mem "dispHeadTab" false) (mem "oblIfaceKey" false) (mem "openMalformedHead" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "erredDuring" false) (mem "pushAmbiguityAt" false) (mem "pushTypeErrorOnceAt" false) (mem "typeErrorsArmed" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "methodAdmissionHere" false) (mem "methodEntryHere" false) (mem "methodIfaceHere" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "atomsEscape" false) (mem "wantAuthority" false))))
@@ -2835,7 +2842,7 @@ bucketArgsMatchReqs rows args =
 (DTypeSig true "freshRowHeads" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ImplRow") (TyApp (TyCon "List") (TyCon "Mono")))))
 (DFunDef false "freshRowHeads" ((PVar "mctx") (PVar "row")) (EApp (EVar "snd") (EApp (EApp (EVar "freshRowHeadsTvs") (EVar "mctx")) (EVar "row"))))
 (DTypeSig true "freshRowHeadsTvs" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ImplRow") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Mono"))))))
-(DFunDef false "freshRowHeadsTvs" ((PVar "mctx") (PVar "row")) (EMatch (EApp (EApp (EVar "implHeadScope") (EVar "mctx")) (EApp (EVar "ieRowTys") (EVar "row"))) (arm (PTuple (PVar "tvs") PWild (PVar "heads")) () (ETuple (EVar "tvs") (EVar "heads")))))
+(DFunDef false "freshRowHeadsTvs" ((PVar "mctx") (PVar "row")) (EBlock (DoLet false false (PVar "head") (EApp (EApp (EApp (EVar "openMalformedHead") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deData") "deAliases")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "bodyImplEnvRef") "value")) (EVar "row"))) (DoExpr (EMatch (EApp (EApp (EVar "implHeadScope") (EVar "mctx")) (EVar "head")) (arm (PTuple (PVar "tvs") PWild (PVar "heads")) () (ETuple (EVar "tvs") (EVar "heads")))))))
 (DTypeSig true "rowHeadMatches" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ImplRow") (TyCon "Bool"))))
 (DFunDef false "rowHeadMatches" ((PVar "args") (PVar "row")) (EApp (EVar "isSome") (EApp (EApp (EVar "matchTyMonos") (EApp (EVar "ieRowTys") (EVar "row"))) (EVar "args"))))
 (DTypeSig true "rowHeadMatchesByBinding" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ImplRow") (TyCon "Bool")))))
@@ -2875,7 +2882,7 @@ bucketArgsMatchReqs rows args =
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambiguousOverlapMsg" false) (mem "givenQualifiersDifferMsg" false) (mem "instanceQualifiersDifferMsg" false) (mem "instanceRowsDifferMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "mctxAt" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" false) (mem "authDomainTop" false) (mem "authNorm" false) (mem "authTop" false) (mem "authvarId" false) (mem "authVars" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "scopeRows" false) (mem "ieCandidatesForIface" false) (mem "ieCandidatesForMethod" false) (mem "ieDefinesReqMethodAt" false) (mem "ieHeadRows" false) (mem "ieRowHeadTriple" false) (mem "ieRowIface" false) (mem "ieRowOfEntry" false) (mem "ieRowOfIface" false) (mem "ieRowsAll" false) (mem "ieRowTys" false) (mem "keyEntryIface" false) (mem "originMethodName" false) (mem "sameIfaceDecl" false) (mem "superLookup" false) (mem "builtinClassOfMethod" false) (mem "builtinIfaceRef" false) (mem "dispHeadTab" false) (mem "oblIfaceKey" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "scopeRows" false) (mem "ieCandidatesForIface" false) (mem "ieCandidatesForMethod" false) (mem "ieDefinesReqMethodAt" false) (mem "ieHeadRows" false) (mem "ieRowHeadTriple" false) (mem "ieRowIface" false) (mem "ieRowOfEntry" false) (mem "ieRowOfIface" false) (mem "ieRowsAll" false) (mem "ieRowTys" false) (mem "keyEntryIface" false) (mem "originMethodName" false) (mem "sameIfaceDecl" false) (mem "superLookup" false) (mem "builtinClassOfMethod" false) (mem "builtinIfaceRef" false) (mem "dispHeadTab" false) (mem "oblIfaceKey" false) (mem "openMalformedHead" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "erredDuring" false) (mem "pushAmbiguityAt" false) (mem "pushTypeErrorOnceAt" false) (mem "typeErrorsArmed" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "methodAdmissionHere" false) (mem "methodEntryHere" false) (mem "methodIfaceHere" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "atomsEscape" false) (mem "wantAuthority" false))))
@@ -3165,7 +3172,7 @@ bucketArgsMatchReqs rows args =
 (DTypeSig true "freshRowHeads" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ImplRow") (TyApp (TyCon "List") (TyCon "Mono")))))
 (DFunDef false "freshRowHeads" ((PVar "mctx") (PVar "row")) (EApp (EVar "snd") (EApp (EApp (EVar "freshRowHeadsTvs") (EVar "mctx")) (EVar "row"))))
 (DTypeSig true "freshRowHeadsTvs" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ImplRow") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Mono"))))))
-(DFunDef false "freshRowHeadsTvs" ((PVar "mctx") (PVar "row")) (EMatch (EApp (EApp (EVar "implHeadScope") (EVar "mctx")) (EApp (EVar "ieRowTys") (EVar "row"))) (arm (PTuple (PVar "tvs") PWild (PVar "heads")) () (ETuple (EVar "tvs") (EVar "heads")))))
+(DFunDef false "freshRowHeadsTvs" ((PVar "mctx") (PVar "row")) (EBlock (DoLet false false (PVar "head") (EApp (EApp (EApp (EVar "openMalformedHead") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value") "deData") "deAliases")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "bodyImplEnvRef") "value")) (EVar "row"))) (DoExpr (EMatch (EApp (EApp (EVar "implHeadScope") (EVar "mctx")) (EVar "head")) (arm (PTuple (PVar "tvs") PWild (PVar "heads")) () (ETuple (EVar "tvs") (EVar "heads")))))))
 (DTypeSig true "rowHeadMatches" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ImplRow") (TyCon "Bool"))))
 (DFunDef false "rowHeadMatches" ((PVar "args") (PVar "row")) (EApp (EVar "isSome") (EApp (EApp (EVar "matchTyMonos") (EApp (EVar "ieRowTys") (EVar "row"))) (EVar "args"))))
 (DTypeSig true "rowHeadMatchesByBinding" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ImplRow") (TyCon "Bool")))))

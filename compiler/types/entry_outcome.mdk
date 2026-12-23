@@ -2,7 +2,10 @@ import types.invocation_basis.{frozenInvocationView}
 import support.util.{reverseL}
 -- The checked main-shape facts published at the end of a typecheck drive.
 
-import frontend.ast.{EvId, TyConOrigin(..), Decl(..), Expr(..), Ty(..), Loc}
+import frontend.ast.{
+  EvId, TyConOrigin(..), Decl(..), Expr(..), Ty(..), Loc, orElseLoc
+}
+import frontend.ast_walk.{firstExprLoc}
 import types.repr.{Mono(..), Scheme(..), normalize, IfaceRef(..)}
 import types.tc_types.{
   GraphCtx(..), ModuleCtx(..), DriveOutputs(..), InvocationView(..)
@@ -124,7 +127,6 @@ export
 mainBodySpan : List Decl -> Option Loc
 mainBodySpan [] = None
 mainBodySpan ((DAttrib _ d) :: rest) = mainBodySpan (d :: rest)
-mainBodySpan ((DFunDef _ "main" [] body site _) :: _) = match body
-  ELoc l _ => Some l
-  _ => Some site
+mainBodySpan ((DFunDef _ "main" [] body site _) :: _) =
+  orElseLoc (firstExprLoc body) (Some site)
 mainBodySpan (_ :: rest) = mainBodySpan rest

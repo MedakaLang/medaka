@@ -7944,8 +7944,8 @@ spanTable = [
   SpanRow {
     entry = "undetermined-nested-class-value-main.mdk",
     label =
-      "§6.2 T4: a value `main` whose body carries no location of its own is reported at the `main` binding, not at line 1",
-    want = "5:0",
+      "§6.2 T4: a value `main` whose body is a constructor application is reported at the start of that body, not at line 1",
+    want = "5:7",
   },
   SpanRow {
     entry = "undetermined-method-goal-default-body.mdk",

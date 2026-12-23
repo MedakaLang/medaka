@@ -660,6 +660,9 @@ public export data ImplEnv = ImplEnv {
   -- (a per-module rebuild is O(modules x impls), which
   -- `diff_compiler_perf_scaling.sh`'s modules shape grades).
   ieScope : ImplScope,
+  -- whether some head holds an alias applied to the wrong number of arguments
+  -- (`openMalformedHead`)
+  ieMalformedHeads : Bool,
 }
 
 -- The impls a reader may see (DICT-SEMANTICS §8 I5).  `ScopeAll` is the whole
@@ -2300,6 +2303,7 @@ public export data ModuleCells = ModuleCells {
   ambiguitySitesRef : Ref (OrdMap Bool),  -- the spans holding a `T-AMBIGUOUS-INSTANCE`, each with whether its message names the goal (`pushAmbiguityAt`)
   ambiguityVarsRef : Ref (Map Int Unit),  -- the boundary-owned variables a boundary has reported a `T-AMBIGUOUS-INSTANCE` on (`pushBoundaryAmbiguity`)
   errorsDetected : Ref Int,  -- issue 1146: the CONTROL signal split out of it — see recordTypeError / erredDuring
+  explainedSpans : Ref (List String),  -- the spans (`locKey`) of goals left unreported beside the diagnostic of the impl they may have wanted — see `noteMalformedImplAnswer`
   occursCheckFailed : Ref Bool,
   currentLevel : Ref Int,
   markingRef : Ref (Option ModuleMarking),
@@ -3692,7 +3696,8 @@ public export data StampCtx = StampCtx {
   scGoals : List Obligation,
   scNumlits : List (Mono, Ref (Option Float), Int, Ref Route),
   -- the spans (`locKey`) of the goals and admitted-set occurrences whose types
-  -- mention a live root's variable when the module closed (`liveLocsOf`)
+  -- mention a live root's variable when the module closed (`liveLocsOf`), and
+  -- `ModuleCells.explainedSpans`
   scLiveLocs : List String,
   -- the module's initialisation rules and order (`types/tc_init`), run after its
   -- stamp steps: given each evidence site's solved routes (`None` while unsolved), the
@@ -3705,7 +3710,8 @@ public export data StampCtx = StampCtx {
 -- drain decides (an error in its own right) or an evidence hole (`judgeEvidence`).
 -- A live one rests on what quiescence left a live root's variable
 -- (`GraphRun.liveRoots`), which an importer's own error can leave unground or ground
--- wrongly.
+-- wrongly, or is the hole of a goal another diagnostic explains
+-- (`ModuleCells.explainedSpans`).
 public export data DrainFinding = DrainFinding {
   dfModule : String,
   dfDiag : TcDiag,

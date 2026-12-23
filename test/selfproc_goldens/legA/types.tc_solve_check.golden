@@ -40,6 +40,7 @@ frozenAnnotationGoal : ModuleCtx -> WrittenContext -> UObligation -> Option (Wri
 funSlotTableAfterPass : ModuleCtx -> Map String Unit -> FunSlotTable -> FunSlotTable
 gateRefutes : ModuleCtx -> IfaceRef -> List Mono -> Bool
 gateRefutesSigned : ModuleCtx -> IfaceRef -> List Mono -> Bool
+goalIsAmbiguous : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
 goalIsOpen : WrittenContext -> List Mono -> Bool
 goalResiduals : SiteCtx -> ReqWalk -> Map String Unit -> (IfaceRef -> List Mono -> Bool) -> (IfaceRef -> List Mono -> Bool) -> IfaceRef -> List Mono -> List (IfaceRef, List Mono)
 goalSatisfiable : ModuleCtx -> Map String Unit -> UObligation -> List Mono -> Bool
@@ -87,6 +88,7 @@ predicateSlotView : PredicateSlot -> (CSlot, List Mono)
 predsLeftOver : ModuleCtx -> List Int -> Int -> Int -> List (IfaceRef, Int, List Mono)
 prerequisiteObligation : PrerequisiteEvidence -> (IfaceRef, List Mono)
 prerequisiteOnWalk : ModuleCtx -> ReqWalk -> UObligation -> List (UObligation, ReqWalk)
+reachesMany : GoalReach -> Bool
 registerAmbiguousConstraintsOwnedBy : ModuleCtx -> Int -> Option Int -> List UObligation -> List Mono -> Unit
 registerAmbiguousGo : ModuleCtx -> List UObligation -> Int -> List Int -> List Int -> Unit
 registerConstraintRegs : ModuleCtx -> List ConstraintReg -> Unit

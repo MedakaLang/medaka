@@ -280,6 +280,7 @@ emptyImplEnv = ImplEnv {
   ieHeadless = mregEmpty,
   ieByHead = mregEmpty,
   ieScope = ScopeAll,
+  ieMalformedHeads = False,
 }
 
 export
@@ -933,6 +934,7 @@ freshModuleCells seed mid = ModuleCells {
   ambiguitySitesRef = Ref omEmpty,
   ambiguityVarsRef = Ref Map.empty,
   errorsDetected = Ref 0,
+  explainedSpans = Ref [],
   occursCheckFailed = Ref False,
   currentLevel = Ref 0,
   markingRef = Ref None,
