@@ -10318,12 +10318,10 @@ rosterOwnedBy e ty roster =
 
 -- The roster a ctor NAME determines, or `None` when the name does not determine
 -- exactly one.  Asking `reservedRosterOf` FIRST is the wrong lookup for either
--- the REPRESENTATION or the EXHAUSTIVENESS question, because the
--- reserved constructor names are exempt from module mangling
--- (private_mangle.mdk), so a user type that declares one of them reaches the
--- emitter under the bare name too — compiler/tools/printer.mdk's `Doc` really
--- does declare a `Nil`, and reading it as the list `Nil` would make every
--- immediate `Doc` (Line/Softline/…) answer a low-bit test for `Nil`.  So: a name
+-- the REPRESENTATION or the EXHAUSTIVENESS question, because a driver that
+-- does not mangle (`compiler/entries/llvm_emit_main.mdk`) hands over a user type's own
+-- `Nil` under the bare name, and reading it as the list `Nil` would make every
+-- immediate of that type answer a low-bit test for `Nil`.  So: a name
 -- the ctor table knows is resolved through the table, and a name BOTH tables
 -- claim must have them agree.
 unambiguousRoster : Emit -> String -> Option (List String)
