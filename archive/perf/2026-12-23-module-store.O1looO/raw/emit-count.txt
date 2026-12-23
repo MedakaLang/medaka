@@ -1,0 +1,4 @@
+off # started on Tue Dec 22 20:28:27 2026  159620809270,,instructions:u,53548944241,100.00,, 53548.94,msec,task-clock,53548944241,100.00,0.994,CPUs utilized 
+empty # started on Tue Dec 22 20:29:21 2026  192980039219,,instructions:u,73039252028,100.00,, 73039.25,msec,task-clock,73039252028,100.00,0.991,CPUs utilized 
+warm # started on Tue Dec 22 20:30:35 2026  121909035110,,instructions:u,43604084991,100.00,, 43604.08,msec,task-clock,43604084991,100.00,0.991,CPUs utilized 
+warm2 # started on Tue Dec 22 20:31:19 2026  121919252602,,instructions:u,44202013253,100.00,, 44202.01,msec,task-clock,44202013253,100.00,0.989,CPUs utilized 

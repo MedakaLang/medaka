@@ -1,5 +1,5 @@
 # META
-source_lines=540
+source_lines=551
 stages=DESUGAR,MARK
 # SOURCE
 -- S-expression values with one canonical rendering and a fail-closed reader.
@@ -92,7 +92,18 @@ atomText s = renderAtom s
 export
 renderSExp : SExp -> String
 renderSExp (SAtom s) = renderAtom s
-renderSExp (SList items) = "(" ++ stringJoin " " (map renderSExp items) ++ ")"
+renderSExp node = stringConcat (reverse (renderPieces node []))
+
+-- The rendering's pieces onto [acc], last first.  One concatenation at the root
+-- copies each byte once, where joining at every list copies it once per level.
+renderPieces : SExp -> List String -> List String
+renderPieces (SAtom s) acc = renderAtom s :: acc
+renderPieces (SList items) acc = ")" :: renderItems items ("(" :: acc)
+
+renderItems : List SExp -> List String -> List String
+renderItems [] acc = acc
+renderItems [x] acc = renderPieces x acc
+renderItems (x :: rest) acc = renderItems rest (" " :: renderPieces x acc)
 
 failAt : Int -> String -> Result SexpError a
 failAt off what = Err SexpError { seOffset = off, sePath = "", seWhat = what }
@@ -573,7 +584,14 @@ skipNodeAt b n p depth inQ
 (DFunDef false "atomText" ((PVar "s")) (EApp (EVar "renderAtom") (EVar "s")))
 (DTypeSig true "renderSExp" (TyFun (TyCon "SExp") (TyCon "String")))
 (DFunDef false "renderSExp" ((PCon "SAtom" (PVar "s"))) (EApp (EVar "renderAtom") (EVar "s")))
-(DFunDef false "renderSExp" ((PCon "SList" (PVar "items"))) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EVar "stringJoin") (ELit (LString " "))) (EApp (EApp (EVar "map") (EVar "renderSExp")) (EVar "items")))) (ELit (LString ")"))))
+(DFunDef false "renderSExp" ((PVar "node")) (EApp (EVar "stringConcat") (EApp (EVar "reverse") (EApp (EApp (EVar "renderPieces") (EVar "node")) (EListLit)))))
+(DTypeSig false "renderPieces" (TyFun (TyCon "SExp") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "renderPieces" ((PCon "SAtom" (PVar "s")) (PVar "acc")) (EBinOp "::" (EApp (EVar "renderAtom") (EVar "s")) (EVar "acc")))
+(DFunDef false "renderPieces" ((PCon "SList" (PVar "items")) (PVar "acc")) (EBinOp "::" (ELit (LString ")")) (EApp (EApp (EVar "renderItems") (EVar "items")) (EBinOp "::" (ELit (LString "(")) (EVar "acc")))))
+(DTypeSig false "renderItems" (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "renderItems" ((PList) (PVar "acc")) (EVar "acc"))
+(DFunDef false "renderItems" ((PList (PVar "x")) (PVar "acc")) (EApp (EApp (EVar "renderPieces") (EVar "x")) (EVar "acc")))
+(DFunDef false "renderItems" ((PCons (PVar "x") (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "renderItems") (EVar "rest")) (EBinOp "::" (ELit (LString " ")) (EApp (EApp (EVar "renderPieces") (EVar "x")) (EVar "acc")))))
 (DTypeSig false "failAt" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")))))
 (DFunDef false "failAt" ((PVar "off") (PVar "what")) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (EVar "off")) (fa "sePath" (ELit (LString ""))) (fa "seWhat" (EVar "what"))))))
 (DTypeSig false "skipWsAt" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
@@ -688,7 +706,14 @@ skipNodeAt b n p depth inQ
 (DFunDef false "atomText" ((PVar "s")) (EApp (EVar "renderAtom") (EVar "s")))
 (DTypeSig true "renderSExp" (TyFun (TyCon "SExp") (TyCon "String")))
 (DFunDef false "renderSExp" ((PCon "SAtom" (PVar "s"))) (EApp (EVar "renderAtom") (EVar "s")))
-(DFunDef false "renderSExp" ((PCon "SList" (PVar "items"))) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EApp (EVar "stringJoin") (ELit (LString " "))) (EApp (EApp (EMethodRef "map") (EVar "renderSExp")) (EVar "items")))) (ELit (LString ")"))))
+(DFunDef false "renderSExp" ((PVar "node")) (EApp (EVar "stringConcat") (EApp (EVar "reverse") (EApp (EApp (EVar "renderPieces") (EVar "node")) (EListLit)))))
+(DTypeSig false "renderPieces" (TyFun (TyCon "SExp") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "renderPieces" ((PCon "SAtom" (PVar "s")) (PVar "acc")) (EBinOp "::" (EApp (EVar "renderAtom") (EVar "s")) (EVar "acc")))
+(DFunDef false "renderPieces" ((PCon "SList" (PVar "items")) (PVar "acc")) (EBinOp "::" (ELit (LString ")")) (EApp (EApp (EVar "renderItems") (EVar "items")) (EBinOp "::" (ELit (LString "(")) (EVar "acc")))))
+(DTypeSig false "renderItems" (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "renderItems" ((PList) (PVar "acc")) (EVar "acc"))
+(DFunDef false "renderItems" ((PList (PVar "x")) (PVar "acc")) (EApp (EApp (EVar "renderPieces") (EVar "x")) (EVar "acc")))
+(DFunDef false "renderItems" ((PCons (PVar "x") (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "renderItems") (EVar "rest")) (EBinOp "::" (ELit (LString " ")) (EApp (EApp (EVar "renderPieces") (EVar "x")) (EVar "acc")))))
 (DTypeSig false "failAt" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")))))
 (DFunDef false "failAt" ((PVar "off") (PVar "what")) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (EVar "off")) (fa "sePath" (ELit (LString ""))) (fa "seWhat" (EVar "what"))))))
 (DTypeSig false "skipWsAt" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))

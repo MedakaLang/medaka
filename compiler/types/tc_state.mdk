@@ -758,6 +758,7 @@ freshGraphRun _ = GraphRun {
   grants = freshGrantState (),
   binderPending = Ref [],
   binderRows = Ref emptyBinderTypes,
+  binderLog = Ref [],
   liveRoots = Ref [],
   liveNumRoots = Ref [],
   liveNumGoals = Ref [],
