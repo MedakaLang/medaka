@@ -4105,8 +4105,9 @@ static int mdk_element_admits(const char *elem, long long elem_len, const char *
 /* The performed log.  When MEDAKA_PERFORMED_LOG names a file, an engine
  * appends one line for each extern call a program makes, and this file one
  * `refused` line for each call it refused by its authority or for a NUL in a
- * name, so that a test can compare what a run performed with the manifest the checker derived for the
- * program (compiler/tools/containment_gate_test.mdk states the line format).
+ * name, so that a test can compare what a run performed with the manifest the
+ * checker derived for the program (compiler/tools/containment_gate_test.mdk
+ * states the line format).
  * The variable is read once.  A file that cannot be opened ends the process:
  * a run that was asked for a log and wrote none would read as a run that
  * performed nothing.  Each line is one write to a descriptor opened O_APPEND,
