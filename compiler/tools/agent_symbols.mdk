@@ -182,8 +182,13 @@ filesKey stdlibDir root files =
               "\{f.gaPath} \{f.gaReal} \{f.gaPackage.pkRoot} \{debug f.gaLibrary} \{debug (isSome f.gaText)}")
             files.flRows))
 
--- Whether a program could be loaded, and the diagnostics of each file read.
-export type Checked = (Bool, List (String, List Diag))
+-- What a check of a program found: whether it could be loaded, the diagnostics of each
+-- file read, and the files read whose `main` gives something other than `Unit`.
+public export data Checked = Checked {
+  ckLoaded : Bool,
+  ckFound : List (String, List Diag),
+  ckValueMains : List String,
+}
 
 -- What [check] finds in the sources of [snap], which is the same whenever it is asked
 -- under one [key].

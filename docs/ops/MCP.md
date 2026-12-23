@@ -42,7 +42,7 @@ Full argument schemas are self-described over `tools/list`; this is the short ve
 
 | Tool | Args | What it does |
 |------|------|---------------|
-| `medaka_check` | nothing; or `file`, `paths` or `source`; with `dependents?`, `since?`, `fix?`, `lint?`, `limit?`, `seconds?` | Type-check and report diagnostics. With no file, check the change (below). `fix` formats first, `lint` adds the style findings |
+| `medaka_check` | nothing; or `file`, `paths` or `source`; with `dependents?`, `since?`, `fix?`, `lint?`, `limit?` | Type-check and report diagnostics. With no file, check the change (below). `fix` formats first, `lint` adds the style findings |
 | `medaka_find` | `name`; or `file`, `line`, `col` \| `symbol`; or `handle`; with `what?`, `limit?` | Every use of a name (the default), its definition (`what: "definition"`) or the instances of an interface, a type or a method (`what: "impls"`), by binder identity, not spelling |
 | `medaka_find` | `query`, `file?`, `scope?`, `kind?`, `body?`, `limit?`, `cursor?` | Search the project's declared names (or the library's); each row has a signature, doc comment, location and `handle` |
 | `medaka_find` | `file` | The outline of a file: its top-level declarations with source ranges |
@@ -134,14 +134,27 @@ a tool error. The server continues handling subsequent requests.
   projects, each part starts `In <root>:`.
 - **Errors are reported wherever they are, warnings only in the files asked for.** A
   line counts the warnings left out elsewhere.
-- **Two bounds.** A file is checked through a program or a test that loads it, and
-  each further dependent may take a check of another program: a file that half of a
-  large project imports has a hundred of them, most of a minute each. The checks the
-  files asked for need are always made. A further one is started only within
-  `seconds` of the call's start, 60 by default, and only while the checks load no
-  more than `limit` files in all, 5000 by default. A dependent left out is listed on a
-  line that starts `INCOMPLETE:`, which says how many more checks reach the rest and
-  which bound stopped the call. A server keeps what its checks found while no file
+- **One load for the dependents.** A file is checked through a program or a test that
+  loads it. The programs and tests that depend on the files asked for are loaded
+  together, from one file that imports each of them and that is never written, so a
+  module they share is checked once: a file that half of a large project imports is
+  checked with its hundred tests in the time of two or three checks of one program.
+  What a check finds in a module is the same in that load as in a check of each
+  entry. The project's member of the document says how many entries were loaded so
+  in `checkedTogether`.
+- **Entries checked one by one.** An entry is left out of that load and checked alone
+  when a file of its load imports another file beside it than below the project,
+  when its path spells no module, when a file it reads cannot be parsed, and under a
+  target profile, which judges each entry. A program whose `main` gives a value is
+  in the load and is checked alone too, since only a check of the program says
+  whether that value can be shown. The checks the files asked for need are always
+  made. A further one is started only within 60 seconds of the call's start, and
+  only while the checks load no more than `limit` files in all, 5000 by default; a
+  project too large for one load within `limit` is checked entry by entry. A
+  dependent left out is listed on a line that starts `INCOMPLETE:`, which says how
+  many more checks reach the rest and which bound stopped the call, and a program
+  that was checked only as a module of the one load is listed on a line of its own
+  and in `asModulesOnly`. A server keeps what its checks found while no file
   changes, so the same call goes on from where the last one stopped. The project's
   member of the document has `checksMade`, `checksLeft` and `stoppedAfterSeconds`,
   which is `null` unless time stopped the call. `medaka check --changed` has no bound
@@ -307,10 +320,12 @@ answer.
   in `unclear`, and the first line of the text says how many errors among them may be
   new. A rename changes names inside messages, so there code and place decide.
 - **What was checked** is `checked`: the changed file and every file of the project that
-  imports it, directly or not, loaded through the programs and tests in `entries`. A load
-  looks for an import in its entry's directory first, so a file that reads other files on
-  its own than below a program is an entry too.
-  `limit` (500 files) bounds one call; the changed file is always checked, and each
+  imports it, directly or not, loaded through the programs and tests in `entries` (the
+  first 50 of `entryCount`), together where one load can hold them, as `medaka_check`
+  does. A load looks for an import in its entry's directory first, so a file that reads
+  other files on its own than below a program is an entry too. A program checked only
+  as a module of that load is in `incomplete.programsCheckedAsModules`.
+  `limit` (5000 files) bounds one call; the changed file is always checked, and each
   dependent the bound leaves out is in `incomplete.uncheckedDependents`, with the
   number of further checks that would reach them in the text. After a rename such a
   dependent is in `checked.notLoaded` instead and is no gap: the index places the
