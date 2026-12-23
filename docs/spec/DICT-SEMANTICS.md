@@ -2728,8 +2728,11 @@ module-qualified identity.
      expansion's identities. Two distinct alias identities with the same expansion
      denote the same type. I4 is about resolution, not about type equality, and does
      not turn an alias into a nominal type.
-     An instance head and an interface method's declared type are read as their
-     expansions, so an alias in either changes no instance and no interface argument.
+     An instance head and context and an interface method's declared type, its context
+     included, are read as their expansions, so an alias in any of them changes no
+     instance, no prerequisite and no interface argument, in whichever module the
+     instance or the method is used
+     (`test/dict_fixtures/alias-in-instance-context/main.mdk`).
 
   🚧 **Open: effect labels.** Whether two same-named `effect` declarations in
   different modules are one capability or two is **not settled by this clause**, and

@@ -187,6 +187,7 @@ import frontend.ast.{
   IfaceMethod(..),
   KindAnn(..),
   Loc(..),
+  Require(..),
   TabKey(..),
   Ty(..),
   TyConOrigin(..),
@@ -1992,8 +1993,17 @@ tyAliasNormalFormKids aliases seen (TyNamed n t d) =
 tyAliasNormalFormKids aliases seen (TyQual t ps l) =
   TyQual (tyAliasNormalForm aliases seen t) ps l
 tyAliasNormalFormKids aliases seen (TyConstrained cs t) =
-  TyConstrained cs (tyAliasNormalForm aliases seen t)
+  TyConstrained
+    (map (constraintAliasNormalForm aliases seen) cs)
+    (tyAliasNormalForm aliases seen t)
 tyAliasNormalFormKids _ _ t = t
+
+constraintAliasNormalForm : List (TabKey, (List String, Ty)) ->
+  List TabKey ->
+  Constraint ->
+  Constraint
+constraintAliasNormalForm aliases seen (c@(Constraint { constraintArgs = args })) =
+  Constraint { c | constraintArgs = map (tyAliasNormalForm aliases seen) args }
 
 -- One saturated alias application at the root of [ty], expanded once: the
 -- alias's key and its right-hand side with the arguments substituted.
@@ -2566,15 +2576,23 @@ graphAliasRow (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasRhs = rh
   [(tyTabKey o n, (ps, rhs))]
 graphAliasRow _ = []
 
--- An instance's head and an interface's method types, each as the type it denotes.
+-- An instance's head and context, and an interface's method types with the contexts
+-- they write, each as the type it denotes.  A superinterface's arguments are the
+-- interface's own parameters, so they name no alias.
 aliasNormalDecl : List (TabKey, (List String, Ty)) -> Decl -> Decl
 aliasNormalDecl aliases (DAttrib a d) = DAttrib a (aliasNormalDecl aliases d)
-aliasNormalDecl aliases (d@(DImpl { tys = tys })) =
-  DImpl { d | tys = map (tyAliasNormalForm aliases []) tys }
+aliasNormalDecl aliases (d@(DImpl { tys = tys, reqs = reqs })) = DImpl { d |
+  tys = map (tyAliasNormalForm aliases []) tys,
+  reqs = map (aliasNormalRequire aliases) reqs,
+}
 aliasNormalDecl aliases (d@(DInterface { methods = methods })) =
   DInterface { d | methods = map (aliasNormalMethod aliases) methods }
 aliasNormalDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DTypeAlias {} | DNewtype {} | DLetGroup _ _)) =
   d
+
+aliasNormalRequire : List (TabKey, (List String, Ty)) -> Require -> Require
+aliasNormalRequire aliases (r@(Require { requireArgs = args })) =
+  Require { r | requireArgs = map (tyAliasNormalForm aliases []) args }
 
 aliasNormalMethod : List (TabKey, (List String, Ty)) ->
   IfaceMethod ->
@@ -2584,10 +2602,12 @@ aliasNormalMethod aliases (IfaceMethod name ty body loc) =
 
 -- The graph every Module-mode driver typechecks: type-constructor identity
 -- acquired over the whole graph (`stampGraphTyOrigins`), then every impl head and
--- every interface method's type in alias normal form (`tyAliasNormalForm`).  An impl
--- head enters the instance environment here, once, as the type it denotes, so
--- instance selection, coherence, the super-context checks and both engines read the
--- same head, and none of them expands an alias on it.  A method's type is read the
+-- context and every interface method's type in alias normal form
+-- (`tyAliasNormalForm`).  An impl head enters the instance environment here, once,
+-- as the type it denotes, so instance selection, coherence, the super-context checks
+-- and both engines read the same head, and none of them expands an alias on it.  Its
+-- context is discharged at a use in any module, whose own alias table need not hold
+-- the alias the impl's module wrote it with.  A method's type is read the
 -- same way: an occurrence's interface arguments are matched out of it
 -- (`occurrenceParamMonos`), and the engines count its arguments and find its
 -- dispatch positions in it.  The alias table is the whole graph's,

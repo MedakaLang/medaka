@@ -23,9 +23,11 @@ import test.{
   expectEqual,
 }
 import frontend.parser.{parse}
-import frontend.ast.{Decl(..), Ty(..), tabKeyName}
+import frontend.ast.{
+  Constraint(..), Decl(..), IfaceMethod(..), Require(..), Ty(..), tabKeyName
+}
 import support.ordmap.{omEmpty, omKeys, omLookup}
-import types.repr.{ppMono, ppScheme}
+import types.repr.{ppMono, ppScheme, ppTy}
 import types.tc_types.{
   CeRow(..),
   DataEnv(..),
@@ -552,6 +554,38 @@ impl Sz A where
     ),
   ]
   expectEqual [Some "Int"] (implHeads (flatMap snd mods))
+
+-- Every type written in an instance's context or in a method's, as source text.
+contextTypes : List Decl -> List String
+contextTypes [] = []
+contextTypes ((DImpl { reqs, ... }) :: rest) =
+  flatMap (r => map ppTy r.requireArgs) reqs ++ contextTypes rest
+contextTypes ((DInterface { methods, ... }) :: rest) =
+  flatMap methodContextTypes methods ++ contextTypes rest
+contextTypes (_ :: rest) = contextTypes rest
+
+methodContextTypes : IfaceMethod -> List String
+methodContextTypes (IfaceMethod _ (TyConstrained cs _) _ _) =
+  flatMap (c => map ppTy c.constraintArgs) cs
+methodContextTypes _ = []
+
+test "an alias in an instance's context or a method's is rewritten to the type it stands for" =
+  let (_, mods) = stampedGraph [
+    (
+      "m",
+      declsOf
+        "m"
+        """
+type P a = List a
+interface Sz a where
+  sz : Sz (P b) => a -> b -> Int
+data Box a = Box a
+impl Sz (Box a) requires Sz (P a) where
+  sz _ _ = 1
+""",
+    ),
+  ]
+  expectEqual ["List b", "List a"] (contextTypes (flatMap snd mods))
 
 -- `main` reaches `lib`'s constructor only through the alias `L`.
 aliasCtorGraph : List (String, List Decl)

@@ -13,6 +13,7 @@ aliasDfsVisitNeighbors : Map String (List String) -> Ref (Map String Unit) -> Re
 aliasExpansionStep : List (TabKey, (List String, Ty)) -> Ty -> Option (TabKey, Ty)
 aliasNormalDecl : List (TabKey, (List String, Ty)) -> Decl -> Decl
 aliasNormalMethod : List (TabKey, (List String, Ty)) -> IfaceMethod -> IfaceMethod
+aliasNormalRequire : List (TabKey, (List String, Ty)) -> Require -> Require
 ambigRowsOf : String -> Map String (List (String, String)) -> List String -> List (String, List String)
 ambiguousExportRows : String -> Map String (List (String, String)) -> List (String, List String)
 asWritten : ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mono))
@@ -24,6 +25,7 @@ buildDeclEnvs : GraphCtx -> DeclEnvAcc -> DeclEnvModule -> List DeclEnvModule ->
 builtinClassSet : String -> TyConOrigin -> Bool -> BuiltinClasses -> BuiltinClasses
 builtinClassesGo : List Decl -> BuiltinClasses -> BuiltinClasses
 builtinClassesOf : List Decl -> BuiltinClasses
+constraintAliasNormalForm : List (TabKey, (List String, Ty)) -> List TabKey -> Constraint -> Constraint
 constraintArgVarNames : Constraint -> List String
 constraintIface : Constraint -> String
 constraintIsMethodLevel : List String -> Constraint -> Bool

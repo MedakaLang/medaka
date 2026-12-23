@@ -4576,6 +4576,28 @@ table = [
     codes = [],
   },
   Row {
+    entry = "alias-in-instance-context/main.mdk",
+    label =
+      "§8 I4.3 #4071: an alias private to the impl's module, in the impl's `requires` and in a method's context, is read at the type it denotes where another module discharges it",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "foo:1.\nfoo:P.\n7:33.\n",
+    codes = [],
+  },
+  Row {
+    entry = "named-binder-applied-type.mdk",
+    label =
+      "§5 #4870: an occurrence's interface argument is found inside a named binder over an applied type",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "1\n2\n3\n1\n",
+    codes = [],
+  },
+  Row {
     entry = "body-settle-index-element.mdk",
     label =
       "§3 settle sequence at an impl body (#3521's impl-body face): `Index (Array a) k e` with the head's `a` rigid has one unifying instance, so `k = Int` and `e = a` before defaulting. Hand-derived: 3.75, then 7. Base ran an Int dictionary on Floats",
@@ -6214,7 +6236,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 551
+tableRows = 553
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —
