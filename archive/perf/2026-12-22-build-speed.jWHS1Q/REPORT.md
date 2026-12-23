@@ -9,10 +9,10 @@
 ## Conclusion
 
 A rebuild of `./medaka` after a one-line edit to an ordinary compiler module went
-from 4:47 and 699 CPU-seconds to about 1:15 and 96 CPU-seconds. A rebuild with
-no change went from 2:47 / 285 to 1:14 / 88. An edit inside the typechecker
-went to 2:17 / 184, and an edit to a module nearly everything imports
-(`compiler/support/util.mdk`) from 6:05 / 871 to 2:54 / 332. A tree with a
+from 4:47 and 699 CPU-seconds to 1:10 to 1:16 and 87 to 96 CPU-seconds. A
+rebuild with no change went from 2:47 / 285 to 1:15 / 88. An edit inside the
+typechecker takes 1:35 / 129, and an edit to a module nearly everything imports
+(`compiler/support/util.mdk`) went from 6:05 / 871 to 2:12 / 263. A tree with a
 type error is refused in 6 to 30 s.
 
 Four changes carry most of it, in this order of effect:
@@ -70,13 +70,18 @@ Limits.
 
 ### Whole builds (wall / CPU-seconds)
 
-| Build | `main` | partitions fixed, two stages | one stage | + batched lookup, mawk, emitter fixes | + lint off (branch head then) |
-|---|---:|---:|---:|---:|---:|
-| leaf edit | 4:47 / 699 | 2:07 / 208 | 1:49 / 138 | 1:22 / 101 | 1:16 / 96 |
-| typechecker-closure edit | n/a | 3:19 / 350 | 2:43 / 210 | n/a | 2:17 / 184 |
-| hub edit | 6:05 / 871 | 4:26 / 599 | 3:11 / 340 | n/a | 2:54 / 332 |
-| no change | 2:47 / 285 | 3:25 / 309 | 2:02 / 139 | 1:35 / 112 | 1:14 / 88 |
-| type error in a leaf | falls to a seed bootstrap | n/a | 0:30 / 36 | n/a | n/a |
+| Build | `main` | partitions fixed, two stages | one stage | + batched lookup, mawk, emitter fixes | + lint off | + package heap, hashed ids (`a4476e163`) |
+|---|---:|---:|---:|---:|---:|---:|
+| leaf edit | 4:47 / 699 | 2:07 / 208 | 1:49 / 138 | 1:22 / 101 | 1:16 / 96 | 1:10 / 87 |
+| typechecker-closure edit | n/a | 3:19 / 350 | 2:43 / 210 | n/a | 2:17 / 184 | 1:35 / 129 |
+| hub edit | 6:05 / 871 | 4:26 / 599 | 3:11 / 340 | n/a | 2:54 / 332 | 2:12 / 263 |
+| no change | 2:47 / 285 | 3:25 / 309 | 2:02 / 139 | 1:35 / 112 | 1:14 / 88 | 1:15 / 88 |
+| type error in a leaf | falls to a seed bootstrap | n/a | 0:30 / 36 | n/a | n/a | n/a |
+
+The last column was taken at load average 10. In it the typechecker-closure and
+hub builds re-emit the stdlib package with the new binary in 19 to 21 s (52 to
+60 s before the 3 GiB heap), and the hub build's ThinLTO link is 49 s of its
+2:12.
 
 Where a leaf build's 82 s went at `9d5fbed4e` (timestamps on the build's own
 lines): fingerprints 1.5, builder emit 58, partition 5, cache lookup 1,
@@ -148,13 +153,10 @@ collector ran 21 times and stopped the world for 9.8 s of a 58 s emit.
   would not be byte-identical to today's.
 - A hub edit still relinks for about 50 s: ThinLTO recompiles every importer
   of the changed partition.
-- The typechecker-closure and hub rows were taken before the stdlib package
-  emit got its 3 GiB heap; each of those builds re-emits the package (52 to 60
-  s at 1 GiB, 18 to 25 s at 3 GiB), so both rows should now be about half a
-  minute lower. Not re-measured.
-- CI's `build` job (median 363 s over 16 runs: emits 31 + 57 s, links 72 + 148
-  s) is expected to save up to 150 s from the partition cache it now keeps
-  between runs, and `seed-health` about 55 s from the `-O0` bootstrap emitter;
-  neither has run on CI as of this report.
+- CI's `build` job had a median of 363 s over 16 runs on `main` (emits 31 + 57
+  s, links 72 + 148 s). Its first run on this branch, with no partition cache
+  yet and every partition changed by the code-generator edits, took 261 s, and
+  `seed-health` took 101 s. One run each; a run with the partition cache warm
+  has not been seen.
 - `interface write --stdlib` runs after every build (9 s) because interface
   files are keyed on the whole compiler's fingerprint.
