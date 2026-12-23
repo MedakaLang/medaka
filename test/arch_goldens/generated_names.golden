@@ -212,6 +212,7 @@ tools.mcp stopName "stoppedBoundary" spellable	1
 tools.mcp stopName "stoppedDelimiter" spellable	1
 tools.mcp stopName "stoppedLexically" spellable	1
 tools.native_doctest probeBindingName "__ndt_\{probeNameNonce nonce}_\{intToString i}__" unspellable	1
+tools.native_doctest resultName "\{probeBindingName nonce i}r" unspellable	1
 tools.native_doctest scratchEntryName "dt_" spellable	1
 tools.native_doctest text "__ndt_" text-level	2
 tools.native_probe entryName "__nps_\{probeNameNonce nonce}_\{intToString k}__" unspellable	1
