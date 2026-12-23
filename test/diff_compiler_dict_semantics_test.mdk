@@ -4356,6 +4356,50 @@ table = [
     codes = [],
   },
   Row {
+    entry = "determine-given-beside-instance.mdk",
+    label =
+      "§3 #5834: a stated `Pick Int b` keeps the one instance `Pick Float c` from fixing the literal; without it the instance does",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "int\nintb\nfloat\n",
+    codes = [],
+  },
+  Row {
+    entry = "determine-given-keeps-default.mdk",
+    label =
+      "§6.3 D3 clause 3 #5834: a literal defaults to the type a stated or required predicate has, where no instance unifies",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "ints\nint\n",
+    codes = [],
+  },
+  Row {
+    entry = "determine-given-ambiguous-rejected.mdk",
+    label =
+      "§3 Reject #5834: a stated predicate and an instance answer one goal at two types, and no literal decides",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "determine-given-one-position-rejected.mdk",
+    label =
+      "§3 #5834: a stated `Sz a` whose `a` the signature's type mentions keeps the sole instance from being chosen",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
     entry = "determine-two-unifying-instances-default.mdk",
     label =
       "§3 determination control: two instances unify, nothing is committed, and defaulting to Int selects `Ix Int Char` exactly as at base",
@@ -6170,7 +6214,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 547
+tableRows = 551
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —

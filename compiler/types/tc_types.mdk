@@ -1198,6 +1198,13 @@ public export data PredicateSlot = PredicateSlot {
   psBoundIds : List Int,
 }
 
+-- The predicates a binder's declaration writes, and the types it writes them for: its
+-- signature's, with the head's at an impl method.
+public export data StatedContext = StatedContext {
+  scSlots : List PredicateSlot,
+  scTypes : List Mono,
+}
+
 -- [slots] with their argument vectors dropped, as the bare cross-module table stores
 -- them: a vector from a different same-named definer is worse than none.
 export
@@ -2259,7 +2266,7 @@ public export data ModuleCells = ModuleCells {
   seedSchemesOut : Ref (List (String, Scheme)),
   funPredicateSlotsRef : Ref (List (String, List PredicateSlot)),
   funPredicateSlotsIdxRef : Ref PredicateSlotIndex,  -- first-wins index over funPredicateSlotsRef; written only through setFunPredicateSlots, setModulePredicateSlots, or alongside the cons at setFunConstraintEntry
-  statedContextRef : Ref (Map Int (List PredicateSlot)),  -- the predicates each binder's declaration gives its body, by the body scope's ordinal; written only through stateContext
+  statedContextRef : Ref (Map Int StatedContext),  -- the predicates each binder's declaration gives its body, by the body scope's ordinal; written only through stateContext
   funConstraintDeclaredRef : Ref (List (String, CDeclaredPrefix)),
   funConstraintDeclaredMemoRef : Ref (OrdMap (Option CDeclaredPrefix)),  -- first-match lookups over funConstraintDeclaredRef; written only through setFunConstraintDeclared, addFunConstraintDeclared and funConstraintDeclaredFor
   currentImportDefinersRef : Ref (OrdMap String),

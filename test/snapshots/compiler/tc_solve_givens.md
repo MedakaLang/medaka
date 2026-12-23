@@ -1,5 +1,5 @@
 # META
-source_lines=388
+source_lines=432
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve_givens: the given and assumption store of the solver: registering, scoping and answering
@@ -27,11 +27,13 @@ import types.tc_types.{
   MethodBodyInstance,
   ModuleCtx,
   SigVars,
+  StatedContext(..),
 }
 import types.tc_mono.{
   dedupI,
   evidenceHolds,
   monoTyvarIds,
+  monoUnboundIds,
   monoVecSameGiven,
   oblArgKey,
 }
@@ -255,13 +257,13 @@ givenVectorAt gctx iface args scope =
 -- the predicates themselves are the declaration's, and a scope that closes inside the
 -- body already reads its goals' authorities against them (`settleGoalQualifiers`).
 export
-stateContext : ModuleCtx -> ScopeId -> List PredicateSlot -> Unit
-stateContext _mctx _ [] = ()
-stateContext mctx scope slots =
+stateContext : ModuleCtx -> ScopeId -> List Mono -> List PredicateSlot -> Unit
+stateContext _mctx _ _ [] = ()
+stateContext mctx scope types slots =
   mctx.mcCells.statedContextRef :=
     Map.insert
       (Scopes.scopeOrdinal scope)
-      slots
+      StatedContext { scSlots = slots, scTypes = types }
       mctx.mcCells.statedContextRef.value
 
 -- The vectors that answer the goal [iface args], one per type: those of the contexts
@@ -274,19 +276,61 @@ contextVectorsAt : ModuleCtx ->
   ScopeId ->
   List (List Mono)
 contextVectorsAt mctx iface args scope =
+  vectorsStating (slotStates iface args) (contextSlotsAt mctx scope)
+
+-- The vector of each predicate of [iface] in the same contexts, whatever goal it
+-- answers.  One whose every variable is missing from the types its declaration writes
+-- (`Sz a => Int -> Int`) is left out: no type in the body can be one of them.
+export
+ifaceVectorsAt : ModuleCtx -> IfaceRef -> ScopeId -> List (List Mono)
+ifaceVectorsAt mctx iface scope =
+  let vectors =
+    vectorsStating
+      (s => iface.irName /= "" && sameIfaceDecl s.psIface iface)
+      (contextSlotsAt mctx scope)
+  if isEmpty vectors then
+    []
+  else
+    let untyped = untypedVarIds (statedContextsAt mctx scope)
+    filter
+      (vector =>
+        let ids = flatMap monoUnboundIds vector
+        isEmpty ids || any (i => not (elem i untyped)) ids)
+      vectors
+
+-- The variables of each context that its declaration's types do not mention.
+untypedVarIds : List StatedContext -> List Int
+untypedVarIds contexts =
+  flatMap
+    (c =>
+      let typed = flatMap monoUnboundIds c.scTypes
+      filter
+        (i => not (elem i typed))
+        (flatMap
+          (s => flatMap monoUnboundIds (predicateSlotKnownArgs s.psArgs))
+          c.scSlots))
+    contexts
+
+statedContextsAt : ModuleCtx -> ScopeId -> List StatedContext
+statedContextsAt mctx scope =
   let stated = mctx.mcCells.statedContextRef.value
-  let chain = Scopes.visibleChain (currentScopeStore mctx.mcGraph ()) scope
-  let slots = flatMap (i => optionOr [] (Map.get i stated)) chain
-  let withSupers =
-    flatMap (s => s :: map fst (predicateSlotKnownSupers mctx.mcGraph s)) slots
-  let vectorsOf slots =
-    map
-      (s => predicateSlotKnownArgs s.psArgs)
-      (filter (slotStates iface args) slots)
+  flatMap
+    (i => toList (Map.get i stated))
+    (Scopes.visibleChain (currentScopeStore mctx.mcGraph ()) scope)
+
+vectorsStating : (PredicateSlot -> Bool) ->
+  List PredicateSlot ->
+  List (List Mono)
+vectorsStating wanted slots =
   dedupBy
     (map oblArgKey >> stringConcat)
-    (vectorsOf withSupers
-      ++ vectorsOf (map (g => g.geSlot) (givensOnChain mctx.mcGraph scope)))
+    (map (s => predicateSlotKnownArgs s.psArgs) (filter wanted slots))
+
+contextSlotsAt : ModuleCtx -> ScopeId -> List PredicateSlot
+contextSlotsAt mctx scope =
+  let slots = flatMap (c => c.scSlots) (statedContextsAt mctx scope)
+  flatMap (s => s :: map fst (predicateSlotKnownSupers mctx.mcGraph s)) slots
+    ++ map (g => g.geSlot) (givensOnChain mctx.mcGraph scope)
 
 export
 goalGivenAt : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
@@ -392,8 +436,8 @@ knownPredicateSlot iface args = PredicateSlot {
 }
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_types") ((mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "AssumptionTraceEntry" true) (mem "AssumptionTraceKind" true) (mem "GivenEntry" true) (mem "GivenProvenance" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "GraphCtx" false) (mem "MethodBodyInstance" false) (mem "ModuleCtx" false) (mem "SigVars" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "dedupI" false) (mem "evidenceHolds" false) (mem "monoTyvarIds" false) (mem "monoVecSameGiven" false) (mem "oblArgKey" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "AssumptionTraceEntry" true) (mem "AssumptionTraceKind" true) (mem "GivenEntry" true) (mem "GivenProvenance" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "GraphCtx" false) (mem "MethodBodyInstance" false) (mem "ModuleCtx" false) (mem "SigVars" false) (mem "StatedContext" true))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "dedupI" false) (mem "evidenceHolds" false) (mem "monoTyvarIds" false) (mem "monoUnboundIds" false) (mem "monoVecSameGiven" false) (mem "oblArgKey" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "renderEvidenceBinder" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "oblIfaceKey" false) (mem "sameIfaceDecl" false) (mem "superLookup" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "fromAstTypeE" false))))
@@ -450,11 +494,21 @@ knownPredicateSlot iface args = PredicateSlot {
 (DFunDef false "givenArgs" ((PVar "g")) (EApp (EVar "predicateSlotKnownArgs") (EFieldAccess (EFieldAccess (EVar "g") "geSlot") "psArgs")))
 (DTypeSig true "givenVectorAt" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ScopeId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono"))))))))
 (DFunDef false "givenVectorAt" ((PVar "gctx") (PVar "iface") (PVar "args") (PVar "scope")) (EApp (EApp (EVar "map") (EVar "givenArgs")) (EApp (EApp (EApp (EApp (EVar "givenFor") (EVar "gctx")) (EVar "iface")) (EVar "args")) (EVar "scope"))))
-(DTypeSig true "stateContext" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyCon "Unit")))))
-(DFunDef false "stateContext" ((PVar "_mctx") PWild (PList)) (ELit LUnit))
-(DFunDef false "stateContext" ((PVar "mctx") (PVar "scope") (PVar "slots")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "statedContextRef")) (EApp (EApp (EApp (EVar "Map.insert") (EApp (EVar "Scopes.scopeOrdinal") (EVar "scope"))) (EVar "slots")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "statedContextRef") "value"))))
+(DTypeSig true "stateContext" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyCon "Unit"))))))
+(DFunDef false "stateContext" ((PVar "_mctx") PWild PWild (PList)) (ELit LUnit))
+(DFunDef false "stateContext" ((PVar "mctx") (PVar "scope") (PVar "types") (PVar "slots")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "statedContextRef")) (EApp (EApp (EApp (EVar "Map.insert") (EApp (EVar "Scopes.scopeOrdinal") (EVar "scope"))) (ERecordCreate "StatedContext" ((fa "scSlots" (EVar "slots")) (fa "scTypes" (EVar "types"))))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "statedContextRef") "value"))))
 (DTypeSig true "contextVectorsAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ScopeId") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))))))))
-(DFunDef false "contextVectorsAt" ((PVar "mctx") (PVar "iface") (PVar "args") (PVar "scope")) (EBlock (DoLet false false (PVar "stated") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "statedContextRef") "value")) (DoLet false false (PVar "chain") (EApp (EApp (EVar "Scopes.visibleChain") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EVar "scope"))) (DoLet false false (PVar "slots") (EApp (EApp (EVar "flatMap") (ELam ((PVar "i")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "Map.get") (EVar "i")) (EVar "stated"))))) (EVar "chain"))) (DoLet false false (PVar "withSupers") (EApp (EApp (EVar "flatMap") (ELam ((PVar "s")) (EBinOp "::" (EVar "s") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "predicateSlotKnownSupers") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "s")))))) (EVar "slots"))) (DoLet false true (PVar "vectorsOf") (ELam ((PVar "slots")) (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EApp (EVar "predicateSlotKnownArgs") (EFieldAccess (EVar "s") "psArgs")))) (EApp (EApp (EVar "filter") (EApp (EApp (EVar "slotStates") (EVar "iface")) (EVar "args"))) (EVar "slots"))))) (DoExpr (EApp (EApp (EVar "dedupBy") (EBinOp ">>" (EApp (EVar "map") (EVar "oblArgKey")) (EVar "stringConcat"))) (EBinOp "++" (EApp (EVar "vectorsOf") (EVar "withSupers")) (EApp (EVar "vectorsOf") (EApp (EApp (EVar "map") (ELam ((PVar "g")) (EFieldAccess (EVar "g") "geSlot"))) (EApp (EApp (EVar "givensOnChain") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "scope")))))))))
+(DFunDef false "contextVectorsAt" ((PVar "mctx") (PVar "iface") (PVar "args") (PVar "scope")) (EApp (EApp (EVar "vectorsStating") (EApp (EApp (EVar "slotStates") (EVar "iface")) (EVar "args"))) (EApp (EApp (EVar "contextSlotsAt") (EVar "mctx")) (EVar "scope"))))
+(DTypeSig true "ifaceVectorsAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "ScopeId") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono")))))))
+(DFunDef false "ifaceVectorsAt" ((PVar "mctx") (PVar "iface") (PVar "scope")) (EBlock (DoLet false false (PVar "vectors") (EApp (EApp (EVar "vectorsStating") (ELam ((PVar "s")) (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "iface") "irName") (ELit (LString ""))) (EApp (EApp (EVar "sameIfaceDecl") (EFieldAccess (EVar "s") "psIface")) (EVar "iface"))))) (EApp (EApp (EVar "contextSlotsAt") (EVar "mctx")) (EVar "scope")))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "vectors")) (EListLit) (EBlock (DoLet false false (PVar "untyped") (EApp (EVar "untypedVarIds") (EApp (EApp (EVar "statedContextsAt") (EVar "mctx")) (EVar "scope")))) (DoExpr (EApp (EApp (EVar "filter") (ELam ((PVar "vector")) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EVar "flatMap") (EVar "monoUnboundIds")) (EVar "vector"))) (DoExpr (EBinOp "||" (EApp (EVar "isEmpty") (EVar "ids")) (EApp (EApp (EVar "any") (ELam ((PVar "i")) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "i")) (EVar "untyped"))))) (EVar "ids"))))))) (EVar "vectors"))))))))
+(DTypeSig false "untypedVarIds" (TyFun (TyApp (TyCon "List") (TyCon "StatedContext")) (TyApp (TyCon "List") (TyCon "Int"))))
+(DFunDef false "untypedVarIds" ((PVar "contexts")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EBlock (DoLet false false (PVar "typed") (EApp (EApp (EVar "flatMap") (EVar "monoUnboundIds")) (EFieldAccess (EVar "c") "scTypes"))) (DoExpr (EApp (EApp (EVar "filter") (ELam ((PVar "i")) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "i")) (EVar "typed"))))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "s")) (EApp (EApp (EVar "flatMap") (EVar "monoUnboundIds")) (EApp (EVar "predicateSlotKnownArgs") (EFieldAccess (EVar "s") "psArgs"))))) (EFieldAccess (EVar "c") "scSlots"))))))) (EVar "contexts")))
+(DTypeSig false "statedContextsAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ScopeId") (TyApp (TyCon "List") (TyCon "StatedContext")))))
+(DFunDef false "statedContextsAt" ((PVar "mctx") (PVar "scope")) (EBlock (DoLet false false (PVar "stated") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "statedContextRef") "value")) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "i")) (EApp (EVar "toList") (EApp (EApp (EVar "Map.get") (EVar "i")) (EVar "stated"))))) (EApp (EApp (EVar "Scopes.visibleChain") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EVar "scope"))))))
+(DTypeSig false "vectorsStating" (TyFun (TyFun (TyCon "PredicateSlot") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))))))
+(DFunDef false "vectorsStating" ((PVar "wanted") (PVar "slots")) (EApp (EApp (EVar "dedupBy") (EBinOp ">>" (EApp (EVar "map") (EVar "oblArgKey")) (EVar "stringConcat"))) (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EApp (EVar "predicateSlotKnownArgs") (EFieldAccess (EVar "s") "psArgs")))) (EApp (EApp (EVar "filter") (EVar "wanted")) (EVar "slots")))))
+(DTypeSig false "contextSlotsAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ScopeId") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))
+(DFunDef false "contextSlotsAt" ((PVar "mctx") (PVar "scope")) (EBlock (DoLet false false (PVar "slots") (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "scSlots"))) (EApp (EApp (EVar "statedContextsAt") (EVar "mctx")) (EVar "scope")))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "s")) (EBinOp "::" (EVar "s") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "predicateSlotKnownSupers") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "s")))))) (EVar "slots")) (EApp (EApp (EVar "map") (ELam ((PVar "g")) (EFieldAccess (EVar "g") "geSlot"))) (EApp (EApp (EVar "givensOnChain") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "scope")))))))
 (DTypeSig true "goalGivenAt" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ScopeId") (TyCon "Bool"))))))
 (DFunDef false "goalGivenAt" ((PVar "gctx") (PVar "iface") (PVar "args") (PVar "scope")) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EVar "givenFor") (EVar "gctx")) (EVar "iface")) (EVar "args")) (EVar "scope"))))
 (DTypeSig true "publishMethodPredGivens" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyFun (TyCon "MethodBodyInstance") (TyFun (TyCon "ScopeId") (TyCon "Unit")))))))
@@ -475,8 +529,8 @@ knownPredicateSlot iface args = PredicateSlot {
 (DFunDef false "knownPredicateSlot" ((PVar "iface") (PVar "args")) (ERecordCreate "PredicateSlot" ((fa "psIface" (EVar "iface")) (fa "psArgs" (EApp (EVar "PSArgsKnown") (EVar "args"))) (fa "psBoundIds" (EApp (EVar "dedupI") (EApp (EApp (EVar "flatMap") (EVar "monoTyvarIds")) (EVar "args")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_types") ((mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "AssumptionTraceEntry" true) (mem "AssumptionTraceKind" true) (mem "GivenEntry" true) (mem "GivenProvenance" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "GraphCtx" false) (mem "MethodBodyInstance" false) (mem "ModuleCtx" false) (mem "SigVars" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "dedupI" false) (mem "evidenceHolds" false) (mem "monoTyvarIds" false) (mem "monoVecSameGiven" false) (mem "oblArgKey" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "AssumptionTraceEntry" true) (mem "AssumptionTraceKind" true) (mem "GivenEntry" true) (mem "GivenProvenance" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "GraphCtx" false) (mem "MethodBodyInstance" false) (mem "ModuleCtx" false) (mem "SigVars" false) (mem "StatedContext" true))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "dedupI" false) (mem "evidenceHolds" false) (mem "monoTyvarIds" false) (mem "monoUnboundIds" false) (mem "monoVecSameGiven" false) (mem "oblArgKey" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "renderEvidenceBinder" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "oblIfaceKey" false) (mem "sameIfaceDecl" false) (mem "superLookup" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "fromAstTypeE" false))))
@@ -533,11 +587,21 @@ knownPredicateSlot iface args = PredicateSlot {
 (DFunDef false "givenArgs" ((PVar "g")) (EApp (EVar "predicateSlotKnownArgs") (EFieldAccess (EFieldAccess (EVar "g") "geSlot") "psArgs")))
 (DTypeSig true "givenVectorAt" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ScopeId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono"))))))))
 (DFunDef false "givenVectorAt" ((PVar "gctx") (PVar "iface") (PVar "args") (PVar "scope")) (EApp (EApp (EMethodRef "map") (EVar "givenArgs")) (EApp (EApp (EApp (EApp (EVar "givenFor") (EVar "gctx")) (EVar "iface")) (EVar "args")) (EVar "scope"))))
-(DTypeSig true "stateContext" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyCon "Unit")))))
-(DFunDef false "stateContext" ((PVar "_mctx") PWild (PList)) (ELit LUnit))
-(DFunDef false "stateContext" ((PVar "mctx") (PVar "scope") (PVar "slots")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "statedContextRef")) (EApp (EApp (EApp (EVar "Map.insert") (EApp (EVar "Scopes.scopeOrdinal") (EVar "scope"))) (EVar "slots")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "statedContextRef") "value"))))
+(DTypeSig true "stateContext" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyCon "Unit"))))))
+(DFunDef false "stateContext" ((PVar "_mctx") PWild PWild (PList)) (ELit LUnit))
+(DFunDef false "stateContext" ((PVar "mctx") (PVar "scope") (PVar "types") (PVar "slots")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "statedContextRef")) (EApp (EApp (EApp (EVar "Map.insert") (EApp (EVar "Scopes.scopeOrdinal") (EVar "scope"))) (ERecordCreate "StatedContext" ((fa "scSlots" (EVar "slots")) (fa "scTypes" (EVar "types"))))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "statedContextRef") "value"))))
 (DTypeSig true "contextVectorsAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ScopeId") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))))))))
-(DFunDef false "contextVectorsAt" ((PVar "mctx") (PVar "iface") (PVar "args") (PVar "scope")) (EBlock (DoLet false false (PVar "stated") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "statedContextRef") "value")) (DoLet false false (PVar "chain") (EApp (EApp (EVar "Scopes.visibleChain") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EVar "scope"))) (DoLet false false (PVar "slots") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "i")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "Map.get") (EVar "i")) (EVar "stated"))))) (EVar "chain"))) (DoLet false false (PVar "withSupers") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "s")) (EBinOp "::" (EVar "s") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "predicateSlotKnownSupers") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "s")))))) (EVar "slots"))) (DoLet false true (PVar "vectorsOf") (ELam ((PVar "slots")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EApp (EVar "predicateSlotKnownArgs") (EFieldAccess (EVar "s") "psArgs")))) (EApp (EApp (EMethodRef "filter") (EApp (EApp (EVar "slotStates") (EVar "iface")) (EVar "args"))) (EVar "slots"))))) (DoExpr (EApp (EApp (EVar "dedupBy") (EBinOp ">>" (EApp (EMethodRef "map") (EVar "oblArgKey")) (EVar "stringConcat"))) (EBinOp "++" (EApp (EVar "vectorsOf") (EVar "withSupers")) (EApp (EVar "vectorsOf") (EApp (EApp (EMethodRef "map") (ELam ((PVar "g")) (EFieldAccess (EVar "g") "geSlot"))) (EApp (EApp (EVar "givensOnChain") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "scope")))))))))
+(DFunDef false "contextVectorsAt" ((PVar "mctx") (PVar "iface") (PVar "args") (PVar "scope")) (EApp (EApp (EVar "vectorsStating") (EApp (EApp (EVar "slotStates") (EVar "iface")) (EVar "args"))) (EApp (EApp (EVar "contextSlotsAt") (EVar "mctx")) (EVar "scope"))))
+(DTypeSig true "ifaceVectorsAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "ScopeId") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono")))))))
+(DFunDef false "ifaceVectorsAt" ((PVar "mctx") (PVar "iface") (PVar "scope")) (EBlock (DoLet false false (PVar "vectors") (EApp (EApp (EVar "vectorsStating") (ELam ((PVar "s")) (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "iface") "irName") (ELit (LString ""))) (EApp (EApp (EVar "sameIfaceDecl") (EFieldAccess (EVar "s") "psIface")) (EVar "iface"))))) (EApp (EApp (EVar "contextSlotsAt") (EVar "mctx")) (EVar "scope")))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "vectors")) (EListLit) (EBlock (DoLet false false (PVar "untyped") (EApp (EVar "untypedVarIds") (EApp (EApp (EVar "statedContextsAt") (EVar "mctx")) (EVar "scope")))) (DoExpr (EApp (EApp (EMethodRef "filter") (ELam ((PVar "vector")) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EDictApp "flatMap") (EVar "monoUnboundIds")) (EVar "vector"))) (DoExpr (EBinOp "||" (EApp (EMethodRef "isEmpty") (EVar "ids")) (EApp (EApp (EDictApp "any") (ELam ((PVar "i")) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "i")) (EVar "untyped"))))) (EVar "ids"))))))) (EVar "vectors"))))))))
+(DTypeSig false "untypedVarIds" (TyFun (TyApp (TyCon "List") (TyCon "StatedContext")) (TyApp (TyCon "List") (TyCon "Int"))))
+(DFunDef false "untypedVarIds" ((PVar "contexts")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EBlock (DoLet false false (PVar "typed") (EApp (EApp (EDictApp "flatMap") (EVar "monoUnboundIds")) (EFieldAccess (EVar "c") "scTypes"))) (DoExpr (EApp (EApp (EMethodRef "filter") (ELam ((PVar "i")) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "i")) (EVar "typed"))))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "s")) (EApp (EApp (EDictApp "flatMap") (EVar "monoUnboundIds")) (EApp (EVar "predicateSlotKnownArgs") (EFieldAccess (EVar "s") "psArgs"))))) (EFieldAccess (EVar "c") "scSlots"))))))) (EVar "contexts")))
+(DTypeSig false "statedContextsAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ScopeId") (TyApp (TyCon "List") (TyCon "StatedContext")))))
+(DFunDef false "statedContextsAt" ((PVar "mctx") (PVar "scope")) (EBlock (DoLet false false (PVar "stated") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "statedContextRef") "value")) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "i")) (EApp (EMethodRef "toList") (EApp (EApp (EVar "Map.get") (EVar "i")) (EVar "stated"))))) (EApp (EApp (EVar "Scopes.visibleChain") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EVar "scope"))))))
+(DTypeSig false "vectorsStating" (TyFun (TyFun (TyCon "PredicateSlot") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))))))
+(DFunDef false "vectorsStating" ((PVar "wanted") (PVar "slots")) (EApp (EApp (EVar "dedupBy") (EBinOp ">>" (EApp (EMethodRef "map") (EVar "oblArgKey")) (EVar "stringConcat"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EApp (EVar "predicateSlotKnownArgs") (EFieldAccess (EVar "s") "psArgs")))) (EApp (EApp (EMethodRef "filter") (EVar "wanted")) (EVar "slots")))))
+(DTypeSig false "contextSlotsAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ScopeId") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))
+(DFunDef false "contextSlotsAt" ((PVar "mctx") (PVar "scope")) (EBlock (DoLet false false (PVar "slots") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "scSlots"))) (EApp (EApp (EVar "statedContextsAt") (EVar "mctx")) (EVar "scope")))) (DoExpr (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "s")) (EBinOp "::" (EVar "s") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "predicateSlotKnownSupers") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "s")))))) (EVar "slots")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "g")) (EFieldAccess (EVar "g") "geSlot"))) (EApp (EApp (EVar "givensOnChain") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "scope")))))))
 (DTypeSig true "goalGivenAt" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ScopeId") (TyCon "Bool"))))))
 (DFunDef false "goalGivenAt" ((PVar "gctx") (PVar "iface") (PVar "args") (PVar "scope")) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EVar "givenFor") (EVar "gctx")) (EVar "iface")) (EVar "args")) (EVar "scope"))))
 (DTypeSig true "publishMethodPredGivens" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyFun (TyCon "MethodBodyInstance") (TyFun (TyCon "ScopeId") (TyCon "Unit")))))))

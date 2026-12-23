@@ -869,10 +869,19 @@ instance whose own open sibling no instance meets as the sole survivor. Under
 literal's `Num ?n`; `?n` defaults to `Int`, and the closed `Eq2 Int` has no
 instance (`test/dict_fixtures/determine-prerequisite-not-committed.mdk`).
 A prerequisite left open is judged at the boundary (**Reject**, below). If
-exactly one candidate remains, `π` is unified with a fresh instance of its
-head, the fresh variables minted at the
+exactly one candidate remains, and no predicate in scope at `π` is another type
+`π` could have (a given of `C`, its own variables rigid, that unifies with `π` and
+no longer does once `π` takes that head; a given whose every variable is absent from
+its declaration's type, the `Sz a` of `Sz a => Int -> Int`, is no type `π` can have,
+since nothing in the body has type `a`), `π` is unified with a fresh instance of
+its head, the fresh variables minted at the
 group's own level so that a goal variable unified with one still generalizes.
-Otherwise nothing is committed. A goal with fewer positions than its
+Otherwise nothing is committed. So under `f : Pick Int b => b -> String` the goal
+`Pick ?a b` of `pick 5 x` is not taken by the one instance `Pick Float c`; the
+literal defaults and the given answers
+(`test/dict_fixtures/determine-given-beside-instance.mdk`). A goal such a given and
+an instance both leave open after defaulting is ambiguous (**Reject**, below;
+`test/dict_fixtures/determine-given-ambiguous-rejected.mdk`). A goal with fewer positions than its
 interface's heads (a per-slot projection of a wider goal) is not determined: the
 positions it drops can still tell its candidates apart. Each pass sweeps the
 group's goals until a sweep commits nothing, so a goal that another goal's
@@ -2460,7 +2469,7 @@ where it sits, which variables it may touch, and what it is not allowed to do.
   at least two distinct variables when the boundary began defaulting; that set is
   taken once per boundary, so the outcome does not depend on the order candidates
   are visited in. `g` passes when, after `v := Int`, some instance head unifies with
-  it or a given covers it, the boundary's rigid set held rigid and the instance's
+  it or a given does, the boundary's rigid set held rigid and the instance's
   variables fresh; or when it was already unsatisfiable before the substitution,
   since withholding `v` could not help it. The rigid set is only what the boundary
   must hold for every instantiation: a top-level group's declared signature

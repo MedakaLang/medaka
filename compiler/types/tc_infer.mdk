@@ -3330,6 +3330,7 @@ preunifySigsEx mctx xs0 = go xs0
           stateContext
             mctx
             member.smScope
+            [signedMono]
             (declaredPredicateSlots reg.crIfaceMonos reg.crArgVecs)
           (reg :: restRegs, (m, ty, tvs) :: restTvs)
         None =>

@@ -197,6 +197,8 @@ import types.tc_solve.{
   builtinClassPresent,
   collectByParam,
   determinationCandidates,
+  givenReachable,
+  givenRulesOut,
   enclosingVarIds,
   goalAnsweredBy,
   goalDefersOpenWorld,
@@ -597,12 +599,12 @@ goalSatisfiableAfterDefault mctx guard id o =
       || not (goalSatisfiable mctx rigidIds o args)
 
 -- Some instance head unifies with [args], [rigidIds] held rigid and the
--- instance's variables fresh, or a given covers them.
+-- instance's variables fresh, or a predicate in scope is one the goal can become.
 goalSatisfiable : ModuleCtx -> OrdMap Unit -> UObligation -> List Mono -> Bool
 goalSatisfiable mctx rigidIds o args =
   isNonEmptyL
       (goalCandidates mctx rigidIds args (goalRows mctx o.pred.iface args))
-    || goalGivenAt mctx.mcGraph o.pred.iface args o.uoScope
+    || givenReachable mctx rigidIds o.pred.iface args o.uoScope
 
 -- D1: one operation performs defaulting first, then ambiguity registration.  It
 -- returns the candidates D3 clause 3 withheld, for the boundary's verdict.
@@ -1665,6 +1667,7 @@ checkUndeterminedObligations mctx iface args loc scope =
       (goalWindowOf mctx.mcGraph [])
       iface
       args
+      scope
       loc
 
 -- The candidates an undetermined goal's verdict counts: `determinationCandidates`,
@@ -1680,6 +1683,22 @@ verdictCandidates mctx window args unifying =
   match determinationCandidates mctx window args unifying
     [] => filterList (cand => rowCountsFor args (fst cand)) unifying
     counted => counted
+
+-- What those candidates decide, a predicate in scope counted beside them: an instance
+-- that rules one out leaves the goal two types.
+verdictReach : ModuleCtx ->
+  OrdMap Unit ->
+  GoalWindow ->
+  IfaceRef ->
+  List Mono ->
+  ScopeId ->
+  List (ImplRow, List (Int, Mono)) ->
+  GoalReach
+verdictReach mctx rigidIds window iface args scope unifying =
+  match goalReach mctx args (verdictCandidates mctx window args unifying)
+    ReachOne row if givenRulesOut mctx rigidIds iface args scope row =>
+      ReachMany
+    reach => reach
 
 -- An undetermined goal no verdict is owed for.  A `Num` goal belongs to literal
 -- defaulting (a spelling test, see `checkOneCallObligation`).  A closed goal is
@@ -1711,13 +1730,14 @@ reportUndeterminedGoal : ModuleCtx ->
   GoalWindow ->
   IfaceRef ->
   List Mono ->
+  ScopeId ->
   Option Loc ->
   Unit
-reportUndeterminedGoal mctx rigidIds window iface args loc =
+reportUndeterminedGoal mctx rigidIds window iface args scope loc =
   match goalCandidates mctx rigidIds args (goalRows mctx iface args)
     [] => reportUndeterminedNoImpl mctx iface args loc
     unifying =>
-      match goalReach mctx args (verdictCandidates mctx window args unifying)
+      match verdictReach mctx rigidIds window iface args scope unifying
         ReachMany => pushBoundaryAmbiguity mctx rigidIds args loc iface.irName
         _ => ()
 
@@ -1784,9 +1804,23 @@ undeterminedVectorVerdict mctx rigidIds liveIds window o =
       mctx.mcCells.quiescentGoalsRef :=
         (rigidIds, window, o) :: mctx.mcCells.quiescentGoalsRef.value
     else if isEmptyL (sigCellsOf rigidIds (flatMap monoVarCells args)) then
-      reportUndeterminedGoal mctx rigidIds window o.pred.iface args o.loc
+      reportUndeterminedGoal
+        mctx
+        rigidIds
+        window
+        o.pred.iface
+        args
+        o.uoScope
+        o.loc
     else
-      reportMixedGoalAmbiguity mctx rigidIds window o.pred.iface args o.loc
+      reportMixedGoalAmbiguity
+        mctx
+        rigidIds
+        window
+        o.pred.iface
+        args
+        o.uoScope
+        o.loc
   else if anyList isLive ids then
     mctx.mcCells.heldLiveGoalsRef :=
       (rigidIds, window, o) :: mctx.mcCells.heldLiveGoalsRef.value
@@ -1825,11 +1859,12 @@ reportMixedGoalAmbiguity : ModuleCtx ->
   GoalWindow ->
   IfaceRef ->
   List Mono ->
+  ScopeId ->
   Option Loc ->
   Unit
-reportMixedGoalAmbiguity mctx rigidIds window iface args loc =
+reportMixedGoalAmbiguity mctx rigidIds window iface args scope loc =
   let unifying = goalCandidates mctx omEmpty args (goalRows mctx iface args)
-  match goalReach mctx args (verdictCandidates mctx window args unifying)
+  match verdictReach mctx rigidIds window iface args scope unifying
     ReachMany => pushBoundaryAmbiguity mctx rigidIds args loc iface.irName
     _ => ()
 
@@ -1889,7 +1924,7 @@ withheldVectorVerdict mctx rigidIds window o =
   let iface = o.pred.iface
   if not (undeterminedGoalExempt mctx iface args o.uoScope) then
     let unifying = goalCandidates mctx rigidIds args (goalRows mctx iface args)
-    match goalReach mctx args (verdictCandidates mctx window args unifying)
+    match verdictReach mctx rigidIds window iface args o.uoScope unifying
       ReachMany => pushBoundaryAmbiguity mctx rigidIds args o.loc iface.irName
       _ => ()
 
