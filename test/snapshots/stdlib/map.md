@@ -1,5 +1,5 @@
 # META
-source_lines=1792
+source_lines=1933
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable map from keys to values, ordered by key.
@@ -49,7 +49,7 @@ import core.{
   FromEntries,
   Index,
 }
-import list.{intersperse, isSortedBy, reverse, take, sort, sortBy}
+import list.{intersperse, isSortedBy, reverse, take, sort}
 import seq.{Seq, unfold}
 
 {- | An immutable map from keys to values, ordered by key.
@@ -187,20 +187,161 @@ export
 fromListWith : Ord k => (v -> v -> <e> v) -> List (k, v) -> <e> Map k v
 fromListWith f xs = fold (m (k, v) => insertWith f k v m) Tip xs
 
--- Stable-sorts by key, keeps the last pair of each run of keys that `compare`
--- calls equal (the later pair wins, as `insert` decides it), and builds the tree
--- in one linear pass.
+-- Stable-sorts the pairs by key in an array, keeps the last pair of each run of
+-- keys that `compare` calls equal (the later pair wins, as `insert` decides it),
+-- and builds the tree from the array. The list holds two or more pairs: `fromList`
+-- sends a shorter one down the ascending path.
 fromUnsorted : Ord k => List (k, v) -> Map k v
 fromUnsorted xs =
-  let ys = dedupeLast (sortBy ((a, _) (b, _) => compare a b) xs)
-  fst (buildAscending (length ys) ys)
+  let src = arrayFromList xs
+  let n = arrayLength src
+  sortRunsByKey src n 0
+  let sorted =
+    if n <= sortRunWidth then
+      src
+    else
+      mergePassesByKey src (arrayMake n (arrayGetUnsafe 0 src)) n sortRunWidth
+  buildRange sorted 0 (keepLastOfEachKey sorted n 0 0)
 
-dedupeLast : Ord k => List (k, v) -> List (k, v)
-dedupeLast [] = []
-dedupeLast [p] = [p]
-dedupeLast ((k1, v1) :: rest@((k2, _) :: _)) = match compare k1 k2
-  Eq => dedupeLast rest
-  _ => (k1, v1) :: dedupeLast rest
+-- The run length `sortRunsByKey` insertion-sorts before the merge passes start.
+sortRunWidth : Int
+sortRunWidth = 8
+
+keyGt : Ord k => (k, v) -> (k, v) -> Bool
+keyGt (a, _) (b, _) = match compare a b
+  Gt => True
+  _ => False
+
+keyEq : Ord k => (k, v) -> (k, v) -> Bool
+keyEq (a, _) (b, _) = match compare a b
+  Eq => True
+  _ => False
+
+-- Insertion-sorts each run of `sortRunWidth` pairs of `a[lo, n)` in place.
+-- Stable: a pair moves left only past pairs with a strictly greater key.
+sortRunsByKey : Ord k => Array (k, v) -> Int -> Int -> Unit
+-- Bound: the specialize pass copies a top-level function per instance and not a where-local go, which would compare through the dictionary. The same holds for every `ByKey` function below.
+-- lint-disable-next-line rule-threaded-invariant
+sortRunsByKey a n lo
+  | lo >= n = ()
+  | otherwise =
+    let hi = min (lo + sortRunWidth) n
+    insertionRunByKey a lo hi (lo + 1)
+    sortRunsByKey a n hi
+
+insertionRunByKey : Ord k => Array (k, v) -> Int -> Int -> Int -> Unit
+-- Bound: kept top-level so the specialize pass copies it per instance, as `sortRunsByKey` is.
+-- lint-disable-next-line rule-threaded-invariant
+insertionRunByKey a lo hi i
+  | i >= hi = ()
+  | otherwise =
+    insertionShiftByKey a lo i (arrayGetUnsafe i a)
+    insertionRunByKey a lo hi (i + 1)
+
+insertionShiftByKey : Ord k => Array (k, v) -> Int -> Int -> (k, v) -> Unit
+-- Bound: kept top-level so the specialize pass copies it per instance, as `sortRunsByKey` is.
+-- lint-disable-next-line rule-threaded-invariant
+insertionShiftByKey a lo j x
+  | j <= lo = arraySetUnsafe j x a
+  | keyGt (arrayGetUnsafe (j - 1) a) x =
+    arraySetUnsafe j (arrayGetUnsafe (j - 1) a) a
+    insertionShiftByKey a lo (j - 1) x
+  | otherwise = arraySetUnsafe j x a
+
+-- Bottom-up merge sort over two buffers of `n` pairs. Each pass merges adjacent
+-- runs of `width` from `src` into `dst`, then the buffers swap and `width`
+-- doubles; the buffer that holds the sorted pairs is returned. Stable: on a tie
+-- the left run's pair is taken first.
+mergePassesByKey : Ord k =>
+  Array (k, v) ->
+  Array (k, v) ->
+  Int ->
+  Int ->
+  Array (k, v)
+-- Bound: kept top-level so the specialize pass copies it per instance, as `sortRunsByKey` is.
+-- lint-disable-next-line rule-threaded-invariant
+mergePassesByKey src dst n width
+  | width >= n = src
+  | otherwise =
+    mergeRunsByKey src dst n width 0
+    mergePassesByKey dst src n (width * 2)
+
+mergeRunsByKey : Ord k =>
+  Array (k, v) ->
+  Array (k, v) ->
+  Int ->
+  Int ->
+  Int ->
+  Unit
+-- Bound: kept top-level so the specialize pass copies it per instance, as `sortRunsByKey` is.
+-- lint-disable-next-line rule-threaded-invariant
+mergeRunsByKey src dst n width lo
+  | lo >= n = ()
+  | otherwise =
+    let mid = min (lo + width) n
+    let hi = min (lo + width + width) n
+    mergePairByKey src dst lo mid hi
+    mergeRunsByKey src dst n width hi
+
+-- Merges the adjacent runs `src[lo, mid)` and `src[mid, hi)` into `dst`. Two
+-- runs already in order are copied without a merge.
+mergePairByKey : Ord k =>
+  Array (k, v) ->
+  Array (k, v) ->
+  Int ->
+  Int ->
+  Int ->
+  Unit
+mergePairByKey src dst lo mid hi
+  | mid < hi && keyGt (arrayGetUnsafe (mid - 1) src) (arrayGetUnsafe mid src) =
+    mergeByKey src dst lo mid mid hi lo
+  | otherwise = arrayBlit src lo dst lo (hi - lo)
+
+-- Merges `src[i, iEnd)` and `src[j, jEnd)` into `dst` from index `k` on.
+mergeByKey : Ord k =>
+  Array (k, v) ->
+  Array (k, v) ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Unit
+-- Bound: kept top-level so the specialize pass copies it per instance, as `sortRunsByKey` is.
+-- lint-disable-next-line rule-threaded-invariant
+mergeByKey src dst i iEnd j jEnd k
+  | i >= iEnd = arrayBlit src j dst k (jEnd - j)
+  | j >= jEnd = arrayBlit src i dst k (iEnd - i)
+  | keyGt (arrayGetUnsafe i src) (arrayGetUnsafe j src) =
+    arraySetUnsafe k (arrayGetUnsafe j src) dst
+    mergeByKey src dst i iEnd (j + 1) jEnd (k + 1)
+  | otherwise =
+    arraySetUnsafe k (arrayGetUnsafe i src) dst
+    mergeByKey src dst (i + 1) iEnd j jEnd (k + 1)
+
+-- Moves the last pair of each run of equal keys in the sorted `a[0, n)` to the
+-- front of `a`, in order, and returns how many there are. `i` reads and `w`
+-- writes; `w` never passes `i`.
+keepLastOfEachKey : Ord k => Array (k, v) -> Int -> Int -> Int -> Int
+-- Bound: kept top-level so the specialize pass copies it per instance, as `sortRunsByKey` is.
+-- lint-disable-next-line rule-threaded-invariant
+keepLastOfEachKey a n i w
+  | i >= n = w
+  | i + 1 < n && keyEq (arrayGetUnsafe i a) (arrayGetUnsafe (i + 1) a) =
+    keepLastOfEachKey a n (i + 1) w
+  | otherwise =
+    arraySetUnsafe w (arrayGetUnsafe i a) a
+    keepLastOfEachKey a n (i + 1) (w + 1)
+
+-- A perfectly balanced tree of `a[lo, hi)`, whose keys must be strictly
+-- ascending. The left subtree takes the smaller half, as `buildNode` splits.
+buildRange : Array (k, v) -> Int -> Int -> Map k v
+buildRange a lo hi
+  | lo >= hi = Tip
+  | otherwise =
+    let mid = lo + (hi - lo - 1) / 2
+    let (k, v) = arrayGetUnsafe mid a
+    Bin (hi - lo) k v (buildRange a lo mid) (buildRange a (mid + 1) hi)
 
 -- Length of the longest prefix whose keys are strictly ascending.
 ascendingRunLength : Ord k => List (k, v) -> Int
@@ -1797,7 +1938,7 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Debug" false) (mem "Display" false) (mem "Mappable" false) (mem "Filterable" false) (mem "Semigroup" false) (mem "Monoid" false) (mem "Option" false) (mem "FromEntries" false) (mem "Index" false))))
-(DUse false (UseGroup ("list") ((mem "intersperse" false) (mem "isSortedBy" false) (mem "reverse" false) (mem "take" false) (mem "sort" false) (mem "sortBy" false))))
+(DUse false (UseGroup ("list") ((mem "intersperse" false) (mem "isSortedBy" false) (mem "reverse" false) (mem "take" false) (mem "sort" false))))
 (DUse false (UseGroup ("seq") ((mem "Seq" false) (mem "unfold" false))))
 (DData Abstract "Map" ("k" "v") ((variant "Tip" (ConPos)) (variant "Bin" (ConPos (TyCon "Int") (TyVar "k") (TyVar "v") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))) ())
 (DTypeSig false "bin" (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
@@ -1839,11 +1980,31 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DTypeSig true "fromListWith" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "v") (TyEffect () (Some "e") (TyVar "v")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
 (DFunDef false "fromListWith" ((PVar "f") (PVar "xs")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PTuple (PVar "k") (PVar "v"))) (EApp (EApp (EApp (EApp (EVar "insertWith") (EVar "f")) (EVar "k")) (EVar "v")) (EVar "m")))) (EVar "Tip")) (EVar "xs")))
 (DTypeSig false "fromUnsorted" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))
-(DFunDef false "fromUnsorted" ((PVar "xs")) (EBlock (DoLet false false (PVar "ys") (EApp (EVar "dedupeLast") (EApp (EApp (EVar "sortBy") (ELam ((PTuple (PVar "a") PWild) (PTuple (PVar "b") PWild)) (EApp (EApp (EVar "compare") (EVar "a")) (EVar "b")))) (EVar "xs")))) (DoExpr (EApp (EVar "fst") (EApp (EApp (EVar "buildAscending") (EApp (EVar "length") (EVar "ys"))) (EVar "ys"))))))
-(DTypeSig false "dedupeLast" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))))))
-(DFunDef false "dedupeLast" ((PList)) (EListLit))
-(DFunDef false "dedupeLast" ((PList (PVar "p"))) (EListLit (EVar "p")))
-(DFunDef false "dedupeLast" ((PCons (PTuple (PVar "k1") (PVar "v1")) (PAs "rest" (PCons (PTuple (PVar "k2") PWild) PWild)))) (EMatch (EApp (EApp (EVar "compare") (EVar "k1")) (EVar "k2")) (arm (PCon "Eq") () (EApp (EVar "dedupeLast") (EVar "rest"))) (arm PWild () (EBinOp "::" (ETuple (EVar "k1") (EVar "v1")) (EApp (EVar "dedupeLast") (EVar "rest"))))))
+(DFunDef false "fromUnsorted" ((PVar "xs")) (EBlock (DoLet false false (PVar "src") (EApp (EVar "arrayFromList") (EVar "xs"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "src"))) (DoExpr (EApp (EApp (EApp (EVar "sortRunsByKey") (EVar "src")) (EVar "n")) (ELit (LInt 0)))) (DoLet false false (PVar "sorted") (EIf (EBinOp "<=" (EVar "n") (EVar "sortRunWidth")) (EVar "src") (EApp (EApp (EApp (EApp (EVar "mergePassesByKey") (EVar "src")) (EApp (EApp (EVar "arrayMake") (EVar "n")) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "src")))) (EVar "n")) (EVar "sortRunWidth")))) (DoExpr (EApp (EApp (EApp (EVar "buildRange") (EVar "sorted")) (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "keepLastOfEachKey") (EVar "sorted")) (EVar "n")) (ELit (LInt 0))) (ELit (LInt 0)))))))
+(DTypeSig false "sortRunWidth" (TyCon "Int"))
+(DFunDef false "sortRunWidth" () (ELit (LInt 8)))
+(DTypeSig false "keyGt" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyTuple (TyVar "k") (TyVar "v")) (TyFun (TyTuple (TyVar "k") (TyVar "v")) (TyCon "Bool")))))
+(DFunDef false "keyGt" ((PTuple (PVar "a") PWild) (PTuple (PVar "b") PWild)) (EMatch (EApp (EApp (EVar "compare") (EVar "a")) (EVar "b")) (arm (PCon "Gt") () (EVar "True")) (arm PWild () (EVar "False"))))
+(DTypeSig false "keyEq" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyTuple (TyVar "k") (TyVar "v")) (TyFun (TyTuple (TyVar "k") (TyVar "v")) (TyCon "Bool")))))
+(DFunDef false "keyEq" ((PTuple (PVar "a") PWild) (PTuple (PVar "b") PWild)) (EMatch (EApp (EApp (EVar "compare") (EVar "a")) (EVar "b")) (arm (PCon "Eq") () (EVar "True")) (arm PWild () (EVar "False"))))
+(DTypeSig false "sortRunsByKey" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit"))))))
+(DFunDef false "sortRunsByKey" ((PVar "a") (PVar "n") (PVar "lo")) (EIf (EBinOp ">=" (EVar "lo") (EVar "n")) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "hi") (EApp (EApp (EVar "min") (EBinOp "+" (EVar "lo") (EVar "sortRunWidth"))) (EVar "n"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "insertionRunByKey") (EVar "a")) (EVar "lo")) (EVar "hi")) (EBinOp "+" (EVar "lo") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EVar "sortRunsByKey") (EVar "a")) (EVar "n")) (EVar "hi")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "insertionRunByKey" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit")))))))
+(DFunDef false "insertionRunByKey" ((PVar "a") (PVar "lo") (PVar "hi") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "hi")) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "insertionShiftByKey") (EVar "a")) (EVar "lo")) (EVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "insertionRunByKey") (EVar "a")) (EVar "lo")) (EVar "hi")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "insertionShiftByKey" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyTuple (TyVar "k") (TyVar "v")) (TyCon "Unit")))))))
+(DFunDef false "insertionShiftByKey" ((PVar "a") (PVar "lo") (PVar "j") (PVar "x")) (EIf (EBinOp "<=" (EVar "j") (EVar "lo")) (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "j")) (EVar "x")) (EVar "a")) (EIf (EApp (EApp (EVar "keyGt") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "j") (ELit (LInt 1)))) (EVar "a"))) (EVar "x")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "j")) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "j") (ELit (LInt 1)))) (EVar "a"))) (EVar "a"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "insertionShiftByKey") (EVar "a")) (EVar "lo")) (EBinOp "-" (EVar "j") (ELit (LInt 1)))) (EVar "x")))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "j")) (EVar "x")) (EVar "a")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "mergePassesByKey" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v")))))))))
+(DFunDef false "mergePassesByKey" ((PVar "src") (PVar "dst") (PVar "n") (PVar "width")) (EIf (EBinOp ">=" (EVar "width") (EVar "n")) (EVar "src") (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "mergeRunsByKey") (EVar "src")) (EVar "dst")) (EVar "n")) (EVar "width")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EApp (EVar "mergePassesByKey") (EVar "dst")) (EVar "src")) (EVar "n")) (EBinOp "*" (EVar "width") (ELit (LInt 2)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "mergeRunsByKey" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit"))))))))
+(DFunDef false "mergeRunsByKey" ((PVar "src") (PVar "dst") (PVar "n") (PVar "width") (PVar "lo")) (EIf (EBinOp ">=" (EVar "lo") (EVar "n")) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "mid") (EApp (EApp (EVar "min") (EBinOp "+" (EVar "lo") (EVar "width"))) (EVar "n"))) (DoLet false false (PVar "hi") (EApp (EApp (EVar "min") (EBinOp "+" (EBinOp "+" (EVar "lo") (EVar "width")) (EVar "width"))) (EVar "n"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "mergePairByKey") (EVar "src")) (EVar "dst")) (EVar "lo")) (EVar "mid")) (EVar "hi"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "mergeRunsByKey") (EVar "src")) (EVar "dst")) (EVar "n")) (EVar "width")) (EVar "hi")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "mergePairByKey" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit"))))))))
+(DFunDef false "mergePairByKey" ((PVar "src") (PVar "dst") (PVar "lo") (PVar "mid") (PVar "hi")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "mid") (EVar "hi")) (EApp (EApp (EVar "keyGt") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "mid") (ELit (LInt 1)))) (EVar "src"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "mid")) (EVar "src")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "mergeByKey") (EVar "src")) (EVar "dst")) (EVar "lo")) (EVar "mid")) (EVar "mid")) (EVar "hi")) (EVar "lo")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "src")) (EVar "lo")) (EVar "dst")) (EVar "lo")) (EBinOp "-" (EVar "hi") (EVar "lo"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "mergeByKey" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit"))))))))))
+(DFunDef false "mergeByKey" ((PVar "src") (PVar "dst") (PVar "i") (PVar "iEnd") (PVar "j") (PVar "jEnd") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EVar "iEnd")) (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "src")) (EVar "j")) (EVar "dst")) (EVar "k")) (EBinOp "-" (EVar "jEnd") (EVar "j"))) (EIf (EBinOp ">=" (EVar "j") (EVar "jEnd")) (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "src")) (EVar "i")) (EVar "dst")) (EVar "k")) (EBinOp "-" (EVar "iEnd") (EVar "i"))) (EIf (EApp (EApp (EVar "keyGt") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "src"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "src"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "k")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "src"))) (EVar "dst"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "mergeByKey") (EVar "src")) (EVar "dst")) (EVar "i")) (EVar "iEnd")) (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EVar "jEnd")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))))) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "k")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "src"))) (EVar "dst"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "mergeByKey") (EVar "src")) (EVar "dst")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "iEnd")) (EVar "j")) (EVar "jEnd")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DTypeSig false "keepLastOfEachKey" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))))
+(DFunDef false "keepLastOfEachKey" ((PVar "a") (PVar "n") (PVar "i") (PVar "w")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "w") (EIf (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "n")) (EApp (EApp (EVar "keyEq") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "a")))) (EApp (EApp (EApp (EApp (EVar "keepLastOfEachKey") (EVar "a")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "w")) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "w")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EVar "a"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "keepLastOfEachKey") (EVar "a")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EVar "w") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "buildRange" (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))
+(DFunDef false "buildRange" ((PVar "a") (PVar "lo") (PVar "hi")) (EIf (EBinOp ">=" (EVar "lo") (EVar "hi")) (EVar "Tip") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 1))) (ELit (LInt 2))))) (DoLet false false (PTuple (PVar "k") (PVar "v")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "mid")) (EVar "a"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (EBinOp "-" (EVar "hi") (EVar "lo"))) (EVar "k")) (EVar "v")) (EApp (EApp (EApp (EVar "buildRange") (EVar "a")) (EVar "lo")) (EVar "mid"))) (EApp (EApp (EApp (EVar "buildRange") (EVar "a")) (EBinOp "+" (EVar "mid") (ELit (LInt 1)))) (EVar "hi"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "ascendingRunLength" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyCon "Int"))))
 (DFunDef false "ascendingRunLength" ((PList)) (ELit (LInt 0)))
 (DFunDef false "ascendingRunLength" ((PCons (PTuple (PVar "k") PWild) (PVar "rest"))) (EApp (EApp (EApp (EVar "ascendingRunFrom") (EVar "k")) (ELit (LInt 1))) (EVar "rest")))
@@ -2216,7 +2377,7 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("core") ((mem "Ordering" true) (mem "Ord" false) (mem "Debug" false) (mem "Display" false) (mem "Mappable" false) (mem "Filterable" false) (mem "Semigroup" false) (mem "Monoid" false) (mem "Option" false) (mem "FromEntries" false) (mem "Index" false))))
-(DUse false (UseGroup ("list") ((mem "intersperse" false) (mem "isSortedBy" false) (mem "reverse" false) (mem "take" false) (mem "sort" false) (mem "sortBy" false))))
+(DUse false (UseGroup ("list") ((mem "intersperse" false) (mem "isSortedBy" false) (mem "reverse" false) (mem "take" false) (mem "sort" false))))
 (DUse false (UseGroup ("seq") ((mem "Seq" false) (mem "unfold" false))))
 (DData Abstract "Map" ("k" "v") ((variant "Tip" (ConPos)) (variant "Bin" (ConPos (TyCon "Int") (TyVar "k") (TyVar "v") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))) ())
 (DTypeSig false "bin" (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
@@ -2258,11 +2419,31 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DTypeSig true "fromListWith" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyFun (TyVar "v") (TyFun (TyVar "v") (TyEffect () (Some "e") (TyVar "v")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))))
 (DFunDef false "fromListWith" ((PVar "f") (PVar "xs")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PTuple (PVar "k") (PVar "v"))) (EApp (EApp (EApp (EApp (EDictApp "insertWith") (EVar "f")) (EVar "k")) (EVar "v")) (EVar "m")))) (EVar "Tip")) (EVar "xs")))
 (DTypeSig false "fromUnsorted" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))))
-(DFunDef false "fromUnsorted" ((PVar "xs")) (EBlock (DoLet false false (PVar "ys") (EApp (EDictApp "dedupeLast") (EApp (EApp (EVar "sortBy") (ELam ((PTuple (PVar "a") PWild) (PTuple (PVar "b") PWild)) (EApp (EApp (EMethodRef "compare") (EVar "a")) (EVar "b")))) (EVar "xs")))) (DoExpr (EApp (EVar "fst") (EApp (EApp (EVar "buildAscending") (EApp (EMethodRef "length") (EVar "ys"))) (EVar "ys"))))))
-(DTypeSig false "dedupeLast" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))))))
-(DFunDef false "dedupeLast" ((PList)) (EListLit))
-(DFunDef false "dedupeLast" ((PList (PVar "p"))) (EListLit (EVar "p")))
-(DFunDef false "dedupeLast" ((PCons (PTuple (PVar "k1") (PVar "v1")) (PAs "rest" (PCons (PTuple (PVar "k2") PWild) PWild)))) (EMatch (EApp (EApp (EMethodRef "compare") (EVar "k1")) (EVar "k2")) (arm (PCon "Eq") () (EApp (EDictApp "dedupeLast") (EVar "rest"))) (arm PWild () (EBinOp "::" (ETuple (EVar "k1") (EVar "v1")) (EApp (EDictApp "dedupeLast") (EVar "rest"))))))
+(DFunDef false "fromUnsorted" ((PVar "xs")) (EBlock (DoLet false false (PVar "src") (EApp (EVar "arrayFromList") (EVar "xs"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "src"))) (DoExpr (EApp (EApp (EApp (EDictApp "sortRunsByKey") (EVar "src")) (EVar "n")) (ELit (LInt 0)))) (DoLet false false (PVar "sorted") (EIf (EBinOp "<=" (EVar "n") (EVar "sortRunWidth")) (EVar "src") (EApp (EApp (EApp (EApp (EDictApp "mergePassesByKey") (EVar "src")) (EApp (EApp (EVar "arrayMake") (EVar "n")) (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "src")))) (EVar "n")) (EVar "sortRunWidth")))) (DoExpr (EApp (EApp (EApp (EVar "buildRange") (EVar "sorted")) (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EDictApp "keepLastOfEachKey") (EVar "sorted")) (EVar "n")) (ELit (LInt 0))) (ELit (LInt 0)))))))
+(DTypeSig false "sortRunWidth" (TyCon "Int"))
+(DFunDef false "sortRunWidth" () (ELit (LInt 8)))
+(DTypeSig false "keyGt" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyTuple (TyVar "k") (TyVar "v")) (TyFun (TyTuple (TyVar "k") (TyVar "v")) (TyCon "Bool")))))
+(DFunDef false "keyGt" ((PTuple (PVar "a") PWild) (PTuple (PVar "b") PWild)) (EMatch (EApp (EApp (EMethodRef "compare") (EVar "a")) (EVar "b")) (arm (PCon "Gt") () (EVar "True")) (arm PWild () (EVar "False"))))
+(DTypeSig false "keyEq" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyTuple (TyVar "k") (TyVar "v")) (TyFun (TyTuple (TyVar "k") (TyVar "v")) (TyCon "Bool")))))
+(DFunDef false "keyEq" ((PTuple (PVar "a") PWild) (PTuple (PVar "b") PWild)) (EMatch (EApp (EApp (EMethodRef "compare") (EVar "a")) (EVar "b")) (arm (PCon "Eq") () (EVar "True")) (arm PWild () (EVar "False"))))
+(DTypeSig false "sortRunsByKey" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit"))))))
+(DFunDef false "sortRunsByKey" ((PVar "a") (PVar "n") (PVar "lo")) (EIf (EBinOp ">=" (EVar "lo") (EVar "n")) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "hi") (EApp (EApp (EMethodRef "min") (EBinOp "+" (EVar "lo") (EVar "sortRunWidth"))) (EVar "n"))) (DoExpr (EApp (EApp (EApp (EApp (EDictApp "insertionRunByKey") (EVar "a")) (EVar "lo")) (EVar "hi")) (EBinOp "+" (EVar "lo") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EDictApp "sortRunsByKey") (EVar "a")) (EVar "n")) (EVar "hi")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "insertionRunByKey" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit")))))))
+(DFunDef false "insertionRunByKey" ((PVar "a") (PVar "lo") (PVar "hi") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "hi")) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EApp (EDictApp "insertionShiftByKey") (EVar "a")) (EVar "lo")) (EVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a")))) (DoExpr (EApp (EApp (EApp (EApp (EDictApp "insertionRunByKey") (EVar "a")) (EVar "lo")) (EVar "hi")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "insertionShiftByKey" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyTuple (TyVar "k") (TyVar "v")) (TyCon "Unit")))))))
+(DFunDef false "insertionShiftByKey" ((PVar "a") (PVar "lo") (PVar "j") (PVar "x")) (EIf (EBinOp "<=" (EVar "j") (EVar "lo")) (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "j")) (EVar "x")) (EVar "a")) (EIf (EApp (EApp (EDictApp "keyGt") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "j") (ELit (LInt 1)))) (EVar "a"))) (EVar "x")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "j")) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "j") (ELit (LInt 1)))) (EVar "a"))) (EVar "a"))) (DoExpr (EApp (EApp (EApp (EApp (EDictApp "insertionShiftByKey") (EVar "a")) (EVar "lo")) (EBinOp "-" (EVar "j") (ELit (LInt 1)))) (EVar "x")))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "j")) (EVar "x")) (EVar "a")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "mergePassesByKey" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v")))))))))
+(DFunDef false "mergePassesByKey" ((PVar "src") (PVar "dst") (PVar "n") (PVar "width")) (EIf (EBinOp ">=" (EVar "width") (EVar "n")) (EVar "src") (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EDictApp "mergeRunsByKey") (EVar "src")) (EVar "dst")) (EVar "n")) (EVar "width")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EApp (EDictApp "mergePassesByKey") (EVar "dst")) (EVar "src")) (EVar "n")) (EBinOp "*" (EVar "width") (ELit (LInt 2)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "mergeRunsByKey" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit"))))))))
+(DFunDef false "mergeRunsByKey" ((PVar "src") (PVar "dst") (PVar "n") (PVar "width") (PVar "lo")) (EIf (EBinOp ">=" (EVar "lo") (EVar "n")) (ELit LUnit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "mid") (EApp (EApp (EMethodRef "min") (EBinOp "+" (EVar "lo") (EVar "width"))) (EVar "n"))) (DoLet false false (PVar "hi") (EApp (EApp (EMethodRef "min") (EBinOp "+" (EBinOp "+" (EVar "lo") (EVar "width")) (EVar "width"))) (EVar "n"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EDictApp "mergePairByKey") (EVar "src")) (EVar "dst")) (EVar "lo")) (EVar "mid")) (EVar "hi"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EDictApp "mergeRunsByKey") (EVar "src")) (EVar "dst")) (EVar "n")) (EVar "width")) (EVar "hi")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "mergePairByKey" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit"))))))))
+(DFunDef false "mergePairByKey" ((PVar "src") (PVar "dst") (PVar "lo") (PVar "mid") (PVar "hi")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "mid") (EVar "hi")) (EApp (EApp (EDictApp "keyGt") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "mid") (ELit (LInt 1)))) (EVar "src"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "mid")) (EVar "src")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EDictApp "mergeByKey") (EVar "src")) (EVar "dst")) (EVar "lo")) (EVar "mid")) (EVar "mid")) (EVar "hi")) (EVar "lo")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "src")) (EVar "lo")) (EVar "dst")) (EVar "lo")) (EBinOp "-" (EVar "hi") (EVar "lo"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "mergeByKey" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit"))))))))))
+(DFunDef false "mergeByKey" ((PVar "src") (PVar "dst") (PVar "i") (PVar "iEnd") (PVar "j") (PVar "jEnd") (PVar "k")) (EIf (EBinOp ">=" (EVar "i") (EVar "iEnd")) (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "src")) (EVar "j")) (EVar "dst")) (EVar "k")) (EBinOp "-" (EVar "jEnd") (EVar "j"))) (EIf (EBinOp ">=" (EVar "j") (EVar "jEnd")) (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "src")) (EVar "i")) (EVar "dst")) (EVar "k")) (EBinOp "-" (EVar "iEnd") (EVar "i"))) (EIf (EApp (EApp (EDictApp "keyGt") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "src"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "src"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "k")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "j")) (EVar "src"))) (EVar "dst"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EDictApp "mergeByKey") (EVar "src")) (EVar "dst")) (EVar "i")) (EVar "iEnd")) (EBinOp "+" (EVar "j") (ELit (LInt 1)))) (EVar "jEnd")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))))) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "k")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "src"))) (EVar "dst"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EDictApp "mergeByKey") (EVar "src")) (EVar "dst")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "iEnd")) (EVar "j")) (EVar "jEnd")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DTypeSig false "keepLastOfEachKey" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))))
+(DFunDef false "keepLastOfEachKey" ((PVar "a") (PVar "n") (PVar "i") (PVar "w")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "w") (EIf (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "n")) (EApp (EApp (EDictApp "keyEq") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "a")))) (EApp (EApp (EApp (EApp (EDictApp "keepLastOfEachKey") (EVar "a")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "w")) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "w")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EVar "a"))) (DoExpr (EApp (EApp (EApp (EApp (EDictApp "keepLastOfEachKey") (EVar "a")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EVar "w") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "buildRange" (TyFun (TyApp (TyCon "Array") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))
+(DFunDef false "buildRange" ((PVar "a") (PVar "lo") (PVar "hi")) (EIf (EBinOp ">=" (EVar "lo") (EVar "hi")) (EVar "Tip") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "mid") (EBinOp "+" (EVar "lo") (EBinOp "/" (EBinOp "-" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 1))) (ELit (LInt 2))))) (DoLet false false (PTuple (PVar "k") (PVar "v")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "mid")) (EVar "a"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "Bin") (EBinOp "-" (EVar "hi") (EVar "lo"))) (EVar "k")) (EVar "v")) (EApp (EApp (EApp (EVar "buildRange") (EVar "a")) (EVar "lo")) (EVar "mid"))) (EApp (EApp (EApp (EVar "buildRange") (EVar "a")) (EBinOp "+" (EVar "mid") (ELit (LInt 1)))) (EVar "hi"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "ascendingRunLength" (TyConstrained ((cstr "Ord" (TyVar "k"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyCon "Int"))))
 (DFunDef false "ascendingRunLength" ((PList)) (ELit (LInt 0)))
 (DFunDef false "ascendingRunLength" ((PCons (PTuple (PVar "k") PWild) (PVar "rest"))) (EApp (EApp (EApp (EDictApp "ascendingRunFrom") (EVar "k")) (ELit (LInt 1))) (EVar "rest")))
