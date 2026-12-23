@@ -134,6 +134,8 @@ import types.typecheck.{checkedFfiExternTypeNamesModules}
 --     TYPES   diagnostic iff the pass accumulated a TYPE ERROR or a match warning
 --             (`hadTypeErrors` / `hadMatchWarnings` — the accumulators themselves, not
 --             a grep for "TYPE ERROR:" in the text the renderer just produced).
+--     LLVM, WASM
+--             diagnostic iff the program does not typecheck without the prelude.
 --     CRASH   always — it is a stderr dump by construction.
 --     (a future `# DIAGNOSTICS` section marks itself the same way, at its render site.)
 --
@@ -183,8 +185,10 @@ import ir.core_ir_lower.{
 }
 import ir.core_ir_sexp.{cprogramToSexp}
 import types.annotate.{annotateProgram}
+import types.publish.{tcMsg}
 import types.typecheck.{
   driveInputsFor,
+  checkOneDiags,
   checkOneToLinesWithRuntime,
   elaborateModules,
   elaborateModulesWithReport,
@@ -636,8 +640,34 @@ evalOf runtimeDecls coreDecls d =
 -- records the gap, substitutes a placeholder, and keeps going; the recorded gaps are
 -- appended to the section as backend-native comments, which is precisely FORK 1's
 -- point: wasm coverage drift becomes a visible diff instead of silence.
+--
+-- A program that does not typecheck without the prelude (it calls `println`, or
+-- compares a `deriving (Eq)` type with `==`) has no prelude-free elaboration, so its
+-- sections hold the errors in place of the text.
 emitBoth : String -> List String -> List Decl -> List Decl -> <IO> Unit
 emitBoth root sel runtimeDecls userDecls =
+  let (errors, _) =
+    checkOneDiags
+      (driveInputsFor !selectedProfile False [])
+      (resolveFile (openWalk runtimeDecls []) userModuleId userDecls)
+  if isEmpty errors then
+    emitElaborated root sel runtimeDecls userDecls
+  else
+    let messages = map tcMsg errors
+    if wants sel "LLVM" then
+      emitDiagSection root "LLVM" (refusedText ";" messages)
+    if wants sel "WASM" then
+      emitDiagSection root "WASM" (refusedText ";;" messages)
+
+-- The comments of a refused section: a heading, then every line of [messages].
+refusedText : String -> List String -> String
+refusedText cmt messages =
+  blockOf
+    ("\{cmt} REFUSED: the program does not typecheck without the prelude"
+      :: map (l => "\{cmt} \{l}") (flatMap contentLines messages))
+
+emitElaborated : String -> List String -> List Decl -> List Decl -> <IO> Unit
+emitElaborated root sel runtimeDecls userDecls =
   -- Elaborate then mangle, keyed off the MANGLED decls -- the order
   -- `entry_support.runEmitWith` runs (mirrors `llvm_emit_typed_main.mdk`'s
   -- `runEmit`), so a name-keyed table below sees the same stamped names a real
