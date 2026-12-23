@@ -1,0 +1,25 @@
+#!/bin/sh
+# tailpair.sh <label> <marker>: make-level unit builds after a string edit in types/tc_unify.mdk (inside the
+# emitter's closure, so the package is emitted again), first with the build script of HEAD, then with the one
+# that runs the package emit and the interface write side by side.  Restores the parallel script at the end.
+R=<tree>
+S=<scratch>
+L=$S/tailpair.$1; rm -rf $L; mkdir -p $L
+M=$2
+run() {
+  label=$1
+  /usr/bin/time -f "%e wall %U user %S sys" -o "$L/$label.time" env MEDAKA_BUILD_UNITS=1 MEDAKA_STORE_CUTOFF=1 python3 -I $S/tsrun.py systemd-run --user --scope -q -p MemoryMax=20G -p MemorySwapMax=0 sh /var/tmp/medaka-build-slots/run.sh make -C "$R" medaka > "$L/$label.log" 2>&1
+  printf '%s: ' "$label"; cat "$L/$label.time"
+  grep "stage B\|codegen:\|BUILT\|FAIL\|rror\|interface" "$L/$label.log" | grep -v "build cache: \(no entry\|stored\|evicted\)" | cut -c1-150
+}
+edit() { before=$(sha256sum < "$R/compiler/types/tc_unify.mdk"); sed -i "0,/; \\\\{note}\"/s|; \\\\{note}\"|; $1 \\\\{note}\"|" "$R/compiler/types/tc_unify.mdk"; [ "$before" != "$(sha256sum < "$R/compiler/types/tc_unify.mdk")" ] || echo "EDIT DID NOT APPLY"; }
+revert() { ( cd "$R" && git checkout -q compiler/types/tc_unify.mdk ); }
+( cd "$R" && git diff --quiet -- ':(glob)compiler/**/*.mdk' ':(glob)stdlib/**/*.mdk' ) || { echo "tree has source edits"; exit 1; }
+uptime | sed 's/.*load/load/'
+( cd "$R" && git checkout -q test/build_native_medaka.sh )
+edit "${M}a"; run before; revert
+cp $S/build_native_medaka.parallel.sh "$R/test/build_native_medaka.sh"
+edit "${M}b"; run after; revert
+run base-again
+uptime | sed 's/.*load/load/'
+( cd "$R" && git status --short | head -5 )

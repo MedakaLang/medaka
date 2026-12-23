@@ -1541,6 +1541,56 @@ unit_store_evict() {
   return 0
 }
 
+# ---- THE STDLIB'S INTERFACE FILES ----------------------------------------------
+#
+# Every build ends by writing them (see the end of the script), which checks the
+# whole stdlib. Two things keep that off the build's critical path where they can:
+#
+#   * The set a binary writes from given sources is kept in the build cache
+#     (iface_key and its neighbours in test/lib/interface_stamp.sh), so a build that
+#     restores a cached binary restores its set too.
+#   * A one-stage build that links has a second job for the new binary, the package
+#     emit, and runs the two together (iface_begin).
+IFACE_STAMP="$ROOT/.medaka/stdlib-interfaces.stamp"
+IFACE_PID=""
+# Sets kept. One is some 5 MB, and only a restored binary asks for its set.
+IFACE_CACHE_MAX=12
+
+# iface_make BINARY SOURCES LOG: the stdlib's interface files as BINARY writes them
+# from SOURCES: the cached set, or else written by BINARY and then cached. LOG gets
+# what the write printed, and LOG.how says which of the two it was.
+iface_make() {
+  _im_key="$(iface_key "$CACHE_DIR" "$1" "$2")"
+  if iface_restore "$CACHE_DIR" "$_im_key" "$ROOT/stdlib"; then
+    echo "restored from the build cache ($_im_key)" > "$3.how"
+    return 0
+  fi
+  MEDAKA_ROOT="$ROOT" "$1" interface write --stdlib >"$3" 2>&1 || return 1
+  iface_store "$CACHE_DIR" "$_im_key" "$ROOT/stdlib" "$IFACE_CACHE_MAX"
+  echo "written by $OUT" > "$3.how"
+}
+
+# iface_begin BINARY: start iface_make with BINARY, which is $OUT's bytes under
+# another name, when the end of the script would run it. The stamp goes first, so
+# an interrupted build leaves none.
+iface_begin() {
+  [ "$CLI_STAMP_APPLIES" = "1" ] || return 0
+  _ib_sources=""
+  [ "${CLI_FP:-}" = "$FP_COMPILER" ] && _ib_sources="$FP_COMPILER"
+  iface_fresh "$IFACE_STAMP" "$ROOT/stdlib" "$1" "$_ib_sources" && return 0
+  rm -f "$IFACE_STAMP"
+  iface_make "$1" "$_ib_sources" "$WORK/iface.out" &
+  IFACE_PID=$!
+}
+
+# iface_drop: let a write that was begun finish and forget it, so the end of the
+# script decides again. Its files are whole either way; a stamp is what it lacks.
+iface_drop() {
+  [ -n "$IFACE_PID" ] || return 0
+  wait "$IFACE_PID" 2>/dev/null
+  IFACE_PID=""
+}
+
 # ---- THE STDLIB PACKAGE: emitted once per build, compiled once per distinct text ----
 #
 # `medaka` links the package beside its own whole-program copy of the stdlib: the
@@ -1575,7 +1625,10 @@ PKG_WITH=""
 # No collection headroom for this emit (runtime/medaka_gc_headroom.c says why).
 pkg_emit() {
   if [ -n "$PKG_WITH" ]; then
-    MEDAKA_GC_HEADROOM="${MEDAKA_GC_HEADROOM:-1}" \
+    # It reads no interface file: the stdlib's are being written while this runs
+    # (iface_begin), and the ones they replace are another binary's, which this one
+    # refuses.
+    MEDAKA_GC_HEADROOM="${MEDAKA_GC_HEADROOM:-1}" MEDAKA_NO_INTERFACE=1 \
       MEDAKA_EMITTER_MODE=1 MEDAKA_EMIT_HALF=package "$PKG_WITH" "$RUNTIME" "$CORE" "$STDLIB"
   else
     MEDAKA_GC_HEADROOM="${MEDAKA_GC_HEADROOM:-1}" \
@@ -2196,8 +2249,13 @@ else
   # exist: the binary just linked is it. When its package differs from the one it
   # was linked with, it is linked again with its own, from the caches of the first.
   if [ "$ONE_STAGE" = "1" ] && [ "$PKG_KEPT" != "1" ]; then
+    # The binary's other job after a link is the stdlib's interface files (see the
+    # end of the script). The two read the same sources and write different files,
+    # so they run side by side.
+    iface_begin "$OUT_NEW"
     PKG_WITH="$OUT_NEW"
     if ! pkg_build "$PKG_DIR" "$CLI_OPT"; then
+      iface_drop
       rm -f "$OUT_NEW"
       echo "FAIL (stdlib package, emitted by the new binary): $(cat "$PKG_DIR/error" 2>/dev/null)"; exit 1
     fi
@@ -2209,6 +2267,8 @@ else
       PKG_O="$PKG_DIR/package.o"
       LINK_B_T0="$(date +%s)"
       echo "stage B: package: it differs from the one linked, so linking again with it ..."
+      # The files are then written by the binary that is kept.
+      iface_drop
       rm -f "$OUT_NEW"
       if ! cli_link "$CLI_LL" "$OUT_NEW" "$CLI_OPT" "$WORK/cc.err" "$PROV_O" "$PKG_O" "$PKG_LDFLAG"; then
         rm -f "$OUT_NEW"
@@ -2269,17 +2329,29 @@ fi
 #
 # The write is skipped when it would rewrite what is there (iface_fresh,
 # test/lib/interface_stamp.sh): this binary wrote the files from these sources and
-# nothing below stdlib/ changed since.
-IFACE_STAMP="$ROOT/.medaka/stdlib-interfaces.stamp"
+# nothing below stdlib/ changed since. Otherwise iface_make takes the set from the
+# build cache when this binary's is there, and writes it when not.
+#
+# A one-stage build that linked began that with the linked binary, beside its
+# package emit (iface_begin): then it is waited for here, and $OUT is that binary.
 IFACE_SOURCES=""
 [ "${CLI_FP:-}" = "$FP_COMPILER" ] && IFACE_SOURCES="$FP_COMPILER"
-if [ "$CLI_STAMP_APPLIES" = "1" ] && ! iface_fresh "$IFACE_STAMP" "$ROOT/stdlib" "$OUT" "$IFACE_SOURCES"; then
+IFACE_RAN=0
+if [ -n "$IFACE_PID" ]; then
+  IFACE_RAN=1
+  wait "$IFACE_PID" || IFACE_RAN=2
+elif [ "$CLI_STAMP_APPLIES" = "1" ] && ! iface_fresh "$IFACE_STAMP" "$ROOT/stdlib" "$OUT" "$IFACE_SOURCES"; then
+  IFACE_RAN=1
   rm -f "$IFACE_STAMP"
-  if ! MEDAKA_ROOT="$ROOT" "$OUT" interface write --stdlib >"$WORK/iface.out" 2>&1; then
-    echo "FAIL: '$OUT interface write --stdlib' failed, so some stdlib interface files (.mdki, .mdke, .mdkd) are not fresh:"
-    cat "$WORK/iface.out"; exit 1
-  fi
+  iface_make "$OUT" "$IFACE_SOURCES" "$WORK/iface.out" || IFACE_RAN=2
+fi
+if [ "$IFACE_RAN" = "2" ]; then
+  echo "FAIL: '$OUT interface write --stdlib' failed, so some stdlib interface files (.mdki, .mdke, .mdkd) are not fresh:"
+  cat "$WORK/iface.out"; exit 1
+fi
+if [ "$IFACE_RAN" = "1" ]; then
   iface_stamp "$IFACE_STAMP" "$ROOT/stdlib" "$OUT" "$IFACE_SOURCES"
+  echo "stdlib interface files: $(cat "$WORK/iface.out.how" 2>/dev/null)."
 fi
 
 # Record WHICH SOURCE this emitter was built from — FP_FULL (compiler + runtime), so
