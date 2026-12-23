@@ -1,0 +1,1389 @@
+-- An exact text codec for Core IR function bodies, for the bodies a per-module
+-- interface file stores and a later compiler run reads back.  Every field of
+-- every constructor reachable from `CBind` and `CImplEntry` is in the stream,
+-- so a decoded value is the encoded one.  `core_ir_sexp` is the readable dump
+-- format and drops locations and ids; it is not a substitute.
+--
+-- The text is a flat prefix-order token stream, tokens separated by one space:
+--
+--   mdkcore1 <count> <len>:<bytes>...  the version and the string table
+--   <binds> <entries> 0                the bodies and the end marker
+--
+-- An integer is in decimal.  A string is its index in the table; a table entry
+-- is its UTF-8 byte length, `:` and the bytes verbatim.  A constructor of a
+-- type with several is its position in the declaration, counted from 0; a type
+-- with one constructor is just its fields.  A list is its length and then its
+-- elements, an `Option` is `0` or `1 <value>`, a `Bool` is `0` or `1`, and a
+-- `Float` is the two 32-bit halves of its IEEE 754 bits.
+--
+-- Every writer match is exhaustive with no wildcard arm and binds every field
+-- by position, so a new field stops this module compiling and a new constructor
+-- draws a non-exhaustive-match warning here.  A reader records the first refusal and moves to the end of the input, so every
+-- later read is refused too; `decodeBodies` answers `Err` and discards the
+-- placeholder values.
+
+import byte_builder as BB
+import bytes.{encodeUtf8, decodeUtf8Lossy}
+import hash_map.{HashMap, new, get, insertInPlace}
+import u8 as U8
+import list.{reverse}
+import frontend.ast.{
+  Lit(..),
+  Loc(..),
+  TyConOrigin(..),
+  Ty(..),
+  Constraint(..),
+  EffAtomTy(..),
+  EffParamTy(..),
+  Route(..),
+  BinderId(..),
+  Addr(..),
+  Pat(..),
+  RecPatField(..),
+}
+import ir.core_ir.{
+  CExpr(..),
+  MethodEvidence(..),
+  CallMode(..),
+  CallSite(..),
+  CField(..),
+  CArm(..),
+  CGuard(..),
+  CTree(..),
+  FailSite(..),
+  CTBranch(..),
+  CHead(..),
+  CStmt(..),
+  CBind(..),
+  CClause(..),
+  CImplEntry(..),
+  CImplBody(..),
+  ImplSym(..),
+}
+
+-- ── entry points ────────────────────────────────────────────────────────────
+
+-- The text of [binds] and [entries]: everything in them, exactly.
+export
+encodeBodies : List CBind -> List CImplEntry -> String
+encodeBodies binds entries = encodeStream "mdkcore1" (writeBodies binds entries)
+
+writeBodies : List CBind -> List CImplEntry -> Writer -> Unit
+writeBodies binds entries w =
+  wList wBind w binds
+  wList wEntry w entries
+
+-- The inverse.  `Err` names what was malformed and roughly where (token index).
+export
+decodeBodies : String -> Result String (List CBind, List CImplEntry)
+decodeBodies text = decodeStream "mdkcore1" readBodies text
+
+readBodies : Reader -> (List CBind, List CImplEntry)
+readBodies r =
+  let binds = rList rBind r
+  let entries = rList rEntry r
+  (binds, entries)
+
+-- ── streams ─────────────────────────────────────────────────────────────────
+-- Other codecs share the token conventions through these: each has its own
+-- version [tag], and writes and reads its body with the helpers below.
+
+-- The text of what [body] writes, under the version [tag].
+export
+encodeStream : String -> (Writer -> Unit) -> String
+encodeStream tag body =
+  let w = Writer (BB.new ()) (new ()) (Ref []) (Ref 0)
+  body w
+  wInt w 0
+  withTable tag w
+
+-- What [body] reads of a text of version [tag], or the first refusal.
+export
+decodeStream : String -> (Reader -> a) -> String -> Result String a
+decodeStream tag body text =
+  let bytes = byteBlockFromString text
+  let len = byteBlockLength bytes
+  let r = Reader bytes text len (Ref 0) (Ref 0) (Ref "") (Ref (arrayMake 0 ""))
+  readHeader tag r
+  let value = body r
+  readEnd r
+  match r
+    Reader _ _ _ _ _ err _ => if !err == "" then Ok value else Err !err
+
+-- ── the writer ──────────────────────────────────────────────────────────────
+
+-- The body bytes, the string table's index, its strings (last first) and its
+-- size.
+export data Writer =
+  Writer BB.Builder (HashMap String Int) (Ref (List String)) (Ref Int)
+
+emitByte : BB.Builder -> Int -> Unit
+emitByte b c = BB.emitU8 (U8.truncate c) b
+
+emitText : BB.Builder -> String -> Unit
+emitText b s = BB.emitBytes (encodeUtf8 s) b
+
+-- The digits of [n], which is zero or negative so that the least `Int` has a
+-- magnitude to print.
+emitDigits : BB.Builder -> Int -> Unit
+emitDigits b n =
+  if n <= -10 then emitDigits b (n / 10)
+  emitByte b (48 - n % 10)
+
+emitDecimal : BB.Builder -> Int -> Unit
+emitDecimal b n =
+  if n < 0 then
+    emitByte b 45
+    emitDigits b n
+  else
+    emitDigits b (0 - n)
+
+emitToken : BB.Builder -> Int -> Unit
+emitToken b n =
+  emitByte b 32
+  emitDecimal b n
+
+withTable : String -> Writer -> String
+withTable tag (Writer body _ strings count) =
+  let head = BB.new ()
+  emitText head tag
+  emitToken head !count
+  emitEntries head (reverse !strings)
+  stringConcat [
+    decodeUtf8Lossy (BB.buildBytes head),
+    decodeUtf8Lossy (BB.buildBytes body),
+  ]
+
+emitEntries : BB.Builder -> List String -> Unit
+emitEntries _ [] = ()
+emitEntries b (s :: rest) =
+  emitToken b (stringByteLength s)
+  emitByte b 58
+  emitText b s
+  emitEntries b rest
+
+export
+wInt : Writer -> Int -> Unit
+wInt (Writer body _ _ _) n = emitToken body n
+
+export
+wStr : Writer -> String -> Unit
+wStr w s = wInt w (intern w s)
+
+intern : Writer -> String -> Int
+intern (Writer _ index strings count) s = match get s index
+  Some i => i
+  None =>
+    let i = !count
+    insertInPlace s i index
+    strings := s :: !strings
+    count := i + 1
+    i
+
+export
+wBool : Writer -> Bool -> Unit
+wBool w b = wInt w (if b then 1 else 0)
+
+wFloat : Writer -> Float -> Unit
+wFloat w f =
+  let bs = floatToBytes64 f
+  wInt w (word32At bs 0)
+  wInt w (word32At bs 4)
+
+word32At : Array Int -> Int -> Int
+word32At bs i =
+  arrayGetUnsafe i bs * 16777216
+    + arrayGetUnsafe (i + 1) bs * 65536
+    + arrayGetUnsafe (i + 2) bs * 256
+    + arrayGetUnsafe (i + 3) bs
+
+export
+wList : (Writer -> a -> Unit) -> Writer -> List a -> Unit
+wList f w xs =
+  wInt w (length xs)
+  wEach f w xs
+
+wEach : (Writer -> a -> Unit) -> Writer -> List a -> Unit
+wEach f w items = go items
+  where
+    go [] = ()
+    go (x :: rest) =
+      f w x
+      go rest
+
+export
+wOpt : (Writer -> a -> Unit) -> Writer -> Option a -> Unit
+wOpt _ w None = wInt w 0
+wOpt f w (Some x) =
+  wInt w 1
+  f w x
+
+-- ── writing the AST leaves ──────────────────────────────────────────────────
+
+export
+wLoc : Writer -> Loc -> Unit
+wLoc w (Loc file line col endLine endCol) =
+  wStr w file
+  wInt w line
+  wInt w col
+  wInt w endLine
+  wInt w endCol
+
+export
+wBinderId : Writer -> BinderId -> Unit
+wBinderId w (BinderId mid n) =
+  wStr w mid
+  wInt w n
+
+export
+wAddr : Writer -> Addr -> Unit
+wAddr w (ALocal frame slot) =
+  wInt w 0
+  wInt w frame
+  wInt w slot
+wAddr w AGlobal = wInt w 1
+
+export
+wLit : Writer -> Lit -> Unit
+wLit w (LInt n) =
+  wInt w 0
+  wInt w n
+wLit w (LFloat f) =
+  wInt w 1
+  wFloat w f
+wLit w (LU64 hi lo) =
+  wInt w 2
+  wInt w hi
+  wInt w lo
+wLit w (LI64 hi lo) =
+  wInt w 3
+  wInt w hi
+  wInt w lo
+wLit w (LString s) =
+  wInt w 4
+  wStr w s
+wLit w (LChar s) =
+  wInt w 5
+  wStr w s
+wLit w (LByte n) =
+  wInt w 6
+  wInt w n
+wLit w (LBool b) =
+  wInt w 7
+  wBool w b
+wLit w LUnit = wInt w 8
+
+wOrigin : Writer -> TyConOrigin -> Unit
+wOrigin w OriginUnresolved = wInt w 0
+wOrigin w OriginBuiltin = wInt w 1
+wOrigin w (OriginModule mid) =
+  wInt w 2
+  wStr w mid
+
+export
+wRoute : Writer -> Route -> Unit
+wRoute w RNone = wInt w 0
+wRoute w (RKey key reqs sups) =
+  wInt w 1
+  wStr w key
+  wList wRoute w reqs
+  wList wRoute w sups
+wRoute w (RDict name) =
+  wInt w 2
+  wStr w name
+wRoute w (RDictFwd name) =
+  wInt w 3
+  wStr w name
+wRoute w (RScalar name) =
+  wInt w 4
+  wStr w name
+wRoute w (RProj inner path) =
+  wInt w 5
+  wRoute w inner
+  wList wInt w path
+
+wPat : Writer -> Pat -> Unit
+wPat w (PVar name loc bid) =
+  wInt w 0
+  wStr w name
+  wLoc w loc
+  wBinderId w bid
+wPat w PWild = wInt w 1
+wPat w (PLit lit) =
+  wInt w 2
+  wLit w lit
+wPat w (PCon name origin ps) =
+  wInt w 3
+  wStr w name
+  wOrigin w origin
+  wList wPat w ps
+wPat w (PCons h t) =
+  wInt w 4
+  wPat w h
+  wPat w t
+wPat w (PTuple ps) =
+  wInt w 5
+  wList wPat w ps
+wPat w (PList ps) =
+  wInt w 6
+  wList wPat w ps
+wPat w (PAs name loc bid inner) =
+  wInt w 7
+  wStr w name
+  wLoc w loc
+  wBinderId w bid
+  wPat w inner
+wPat w (POr ps) =
+  wInt w 8
+  wList wPat w ps
+wPat w (PRng lo hi inclusive) =
+  wInt w 9
+  wLit w lo
+  wLit w hi
+  wBool w inclusive
+wPat w (PRec name origin fields rest) =
+  wInt w 10
+  wStr w name
+  wOrigin w origin
+  wList wRecField w fields
+  wBool w rest
+wPat w (PAnn inner ty) =
+  wInt w 11
+  wPat w inner
+  wTy w ty
+
+wRecField : Writer -> RecPatField -> Unit
+wRecField w (RecPatField name loc bid sub) =
+  wStr w name
+  wLoc w loc
+  wBinderId w bid
+  wOpt wPat w sub
+
+wTy : Writer -> Ty -> Unit
+wTy w (TyCon name loc origin) =
+  wInt w 0
+  wStr w name
+  wOpt wLoc w loc
+  wOrigin w origin
+wTy w (TyVar name) =
+  wInt w 1
+  wStr w name
+wTy w (TyApp f a) =
+  wInt w 2
+  wTy w f
+  wTy w a
+wTy w (TyFun a b) =
+  wInt w 3
+  wTy w a
+  wTy w b
+wTy w (TyTuple tys) =
+  wInt w 4
+  wList wTy w tys
+wTy w (TyEffect atoms vars inner) =
+  wInt w 5
+  wList wEffAtom w atoms
+  wList wStr w vars
+  wTy w inner
+wTy w (TyConstrained constraints inner) =
+  wInt w 6
+  wList wConstraint w constraints
+  wTy w inner
+wTy w (TyNamed name inner domain) =
+  wInt w 7
+  wStr w name
+  wTy w inner
+  wOpt wEffAtom w domain
+wTy w (TyQual inner terms loc) =
+  wInt w 8
+  wTy w inner
+  wList wEffParam w terms
+  wOpt wLoc w loc
+wTy w (TyRow atoms vars loc) =
+  wInt w 9
+  wList wEffAtom w atoms
+  wList wStr w vars
+  wOpt wLoc w loc
+wTy w (TyAuth terms loc) =
+  wInt w 10
+  wList wEffParam w terms
+  wOpt wLoc w loc
+
+wConstraint : Writer -> Constraint -> Unit
+wConstraint w (Constraint head args origin loc) =
+  wStr w head
+  wList wTy w args
+  wOrigin w origin
+  wOpt wLoc w loc
+
+wEffAtom : Writer -> EffAtomTy -> Unit
+wEffAtom w (EffAtomTy label origin param loc isPattern) =
+  wStr w label
+  wOrigin w origin
+  wEffParam w param
+  wOpt wLoc w loc
+  wBool w isPattern
+
+wEffParam : Writer -> EffParamTy -> Unit
+wEffParam w EPTop = wInt w 0
+wEffParam w (EPLit s) =
+  wInt w 1
+  wStr w s
+wEffParam w (EPName s) =
+  wInt w 2
+  wStr w s
+wEffParam w (EPSet ss) =
+  wInt w 3
+  wList wStr w ss
+wEffParam w (EPProduct fields) =
+  wInt w 4
+  wList wEffField w fields
+
+wEffField : Writer -> (String, EffParamTy) -> Unit
+wEffField w (name, param) =
+  wStr w name
+  wEffParam w param
+
+-- ── writing Core ────────────────────────────────────────────────────────────
+
+wExpr : Writer -> CExpr -> Unit
+wExpr w (CLit lit) =
+  wInt w 0
+  wLit w lit
+wExpr w (CVar name addr) =
+  wInt w 1
+  wStr w name
+  wAddr w addr
+wExpr w (CApp f args site) =
+  wInt w 2
+  wExpr w f
+  wList wExpr w args
+  wCallSite w site
+wExpr w (CLam pats body) =
+  wInt w 3
+  wList wPat w pats
+  wExpr w body
+wExpr w (CLet isRec pat rhs body) =
+  wInt w 4
+  wBool w isRec
+  wPat w pat
+  wExpr w rhs
+  wExpr w body
+wExpr w (CLetGroup binds body) =
+  wInt w 5
+  wList wBind w binds
+  wExpr w body
+wExpr w (CMatch scrut arms) =
+  wInt w 6
+  wExpr w scrut
+  wList wArm w arms
+wExpr w (CDecision scrut arms tree) =
+  wInt w 7
+  wExpr w scrut
+  wList wArm w arms
+  wTree w tree
+wExpr w (CIf cond yes no) =
+  wInt w 8
+  wExpr w cond
+  wExpr w yes
+  wExpr w no
+wExpr w (CBinPrim op l r tag site) =
+  wInt w 9
+  wStr w op
+  wExpr w l
+  wExpr w r
+  wStr w tag
+  wLoc w site
+wExpr w (CUnOp op x tag site) =
+  wInt w 10
+  wStr w op
+  wExpr w x
+  wStr w tag
+  wLoc w site
+wExpr w (CTuple es) =
+  wInt w 11
+  wList wExpr w es
+wExpr w (CList es) =
+  wInt w 12
+  wList wExpr w es
+wExpr w (CRecord name fields) =
+  wInt w 13
+  wStr w name
+  wList wField w fields
+wExpr w (CFieldAccess x label record ordinal) =
+  wInt w 14
+  wExpr w x
+  wStr w label
+  wStr w record
+  wInt w ordinal
+wExpr w (CRecordUpdate name base fields) =
+  wInt w 15
+  wStr w name
+  wExpr w base
+  wList wField w fields
+wExpr w (CVariantUpdate con base fields) =
+  wInt w 16
+  wStr w con
+  wExpr w base
+  wList wField w fields
+wExpr w (CArray es) =
+  wInt w 17
+  wList wExpr w es
+wExpr w (CRangeList lo hi inclusive) =
+  wInt w 18
+  wExpr w lo
+  wExpr w hi
+  wBool w inclusive
+wExpr w (CRangeArray lo hi inclusive) =
+  wInt w 19
+  wExpr w lo
+  wExpr w hi
+  wBool w inclusive
+wExpr w (CBlock stmts) =
+  wInt w 20
+  wList wStmt w stmts
+wExpr w (CMethod name ev) =
+  wInt w 21
+  wStr w name
+  wEvidence w ev
+wExpr w (CDict name routes) =
+  wInt w 22
+  wStr w name
+  wList wRoute w routes
+wExpr w (CStatic e) =
+  wInt w 23
+  wExpr w e
+
+export
+wEvidence : Writer -> MethodEvidence -> Unit
+wEvidence w (MethodEvidence iface arity dispatch prereqs context) =
+  wStr w iface
+  wInt w arity
+  wRoute w dispatch
+  wList wRoute w prereqs
+  wList wRoute w context
+
+wCallSite : Writer -> CallSite -> Unit
+wCallSite w (CallSite mode isTail loc) =
+  wCallMode w mode
+  wBool w isTail
+  wLoc w loc
+
+wCallMode : Writer -> CallMode -> Unit
+wCallMode w CallExact = wInt w 0
+wCallMode w (CallPartial n) =
+  wInt w 1
+  wInt w n
+wCallMode w (CallOver n) =
+  wInt w 2
+  wInt w n
+wCallMode w CallDynamic = wInt w 3
+
+wField : Writer -> CField -> Unit
+wField w (CField label ordinal e) =
+  wStr w label
+  wInt w ordinal
+  wExpr w e
+
+wArm : Writer -> CArm -> Unit
+wArm w (CArm pat guards body) =
+  wInt w 0
+  wPat w pat
+  wList wGuard w guards
+  wExpr w body
+wArm w (CArmAlt pat guards owner) =
+  wInt w 1
+  wPat w pat
+  wList wGuard w guards
+  wInt w owner
+
+wGuard : Writer -> CGuard -> Unit
+wGuard w (CGBool e) =
+  wInt w 0
+  wExpr w e
+wGuard w (CGBind pat e) =
+  wInt w 1
+  wPat w pat
+  wExpr w e
+
+wTree : Writer -> CTree -> Unit
+wTree w (CTFail site) =
+  wInt w 0
+  wFailSite w site
+wTree w (CTLeaf arm) =
+  wInt w 1
+  wInt w arm
+wTree w (CTGuard arm onFail) =
+  wInt w 2
+  wInt w arm
+  wTree w onFail
+wTree w (CTSwitch branches fallback) =
+  wInt w 3
+  wList wBranch w branches
+  wTree w fallback
+wTree w (CTDrop rest) =
+  wInt w 4
+  wTree w rest
+
+wFailSite : Writer -> FailSite -> Unit
+wFailSite w (NoArm loc) =
+  wInt w 0
+  wLoc w loc
+wFailSite w (LetRefuted loc) =
+  wInt w 1
+  wLoc w loc
+wFailSite w (VariantMiss loc con) =
+  wInt w 2
+  wLoc w loc
+  wStr w con
+
+wBranch : Writer -> CTBranch -> Unit
+wBranch w (CTBranch head tree) =
+  wHead w head
+  wTree w tree
+
+wHead : Writer -> CHead -> Unit
+wHead w (HCon name arity) =
+  wInt w 0
+  wStr w name
+  wInt w arity
+wHead w (HTuple arity) =
+  wInt w 1
+  wInt w arity
+wHead w HCons = wInt w 2
+wHead w HNil = wInt w 3
+wHead w HUnit = wInt w 4
+wHead w (HLit lit) =
+  wInt w 5
+  wLit w lit
+
+wStmt : Writer -> CStmt -> Unit
+wStmt w (CSExpr e) =
+  wInt w 0
+  wExpr w e
+wStmt w (CSLet isRec pat e) =
+  wInt w 1
+  wBool w isRec
+  wPat w pat
+  wExpr w e
+wStmt w (CSAssign name e) =
+  wInt w 2
+  wStr w name
+  wExpr w e
+
+export
+wBind : Writer -> CBind -> Unit
+wBind w (CBind name clauses site bid) =
+  wStr w name
+  wList wClause w clauses
+  wLoc w site
+  wBinderId w bid
+
+wClause : Writer -> CClause -> Unit
+wClause w (CClause pats body) =
+  wList wPat w pats
+  wExpr w body
+
+export
+wEntry : Writer -> CImplEntry -> Unit
+wEntry w (CImplEntry method score arity body) =
+  wStr w method
+  wInt w score
+  wInt w arity
+  wImplBody w body
+
+wImplBody : Writer -> CImplBody -> Unit
+wImplBody w (CImplTagged tag key iface sym positions pats body) =
+  wInt w 0
+  wStr w tag
+  wStr w key
+  wStr w iface
+  wImplSym w sym
+  wList wInt w positions
+  wList wPat w pats
+  wExpr w body
+wImplBody w (CImplDefault iface tag key sym positions pats body) =
+  wInt w 1
+  wStr w iface
+  wStr w tag
+  wStr w key
+  wImplSym w sym
+  wList wInt w positions
+  wList wPat w pats
+  wExpr w body
+
+wImplSym : Writer -> ImplSym -> Unit
+wImplSym w (ImplSym tag iface key) =
+  wStr w tag
+  wStr w iface
+  wStr w key
+
+-- ── the reader ──────────────────────────────────────────────────────────────
+
+-- The input as bytes and as text, its byte length, the offset of the next
+-- token's separator, the number of tokens read, the first refusal (`""` when
+-- there is none) and the string table.
+export data Reader =
+  Reader ByteBlock String Int (Ref Int) (Ref Int) (Ref String) (Ref (Array String))
+
+export
+refuse : Reader -> String -> a -> a
+refuse (Reader _ _ len pos tokens err _) what placeholder =
+  if !err == "" then
+    err := "\{what} at token \{!tokens} (byte \{!pos})"
+    pos := len
+  placeholder
+
+-- The byte at [p], or -1 past the end.
+byteAt : Reader -> Int -> Int
+byteAt (Reader bytes _ len _ _ _ _) p =
+  if p < len then byteBlockGetUnsafe p bytes else -1
+
+isTokenEnd : Int -> Bool
+isTokenEnd c = c == 32 || c == -1
+
+isDigit : Int -> Bool
+isDigit c = c >= 48 && c <= 57
+
+export
+rInt : Reader -> Int
+rInt (r@(Reader _ _ _ pos _ _ _)) =
+  let start = !pos
+  if byteAt r start /= 32 then
+    refuse r "truncated text or a missing separator" 0
+  else
+    let neg = byteAt r (start + 1) == 45
+    let first = if neg then start + 2 else start + 1
+    if not (isDigit (byteAt r first)) then
+      refuse r "expected an integer" 0
+    else
+      rDigits r first 0 neg
+
+-- Accumulates below zero so the least `Int` is representable.
+-- Bound: a where-local go would close over the reader on the decode hot path.
+-- lint-disable-next-line rule-threaded-invariant
+rDigits : Reader -> Int -> Int -> Bool -> Int
+rDigits (r@(Reader _ _ _ pos tokens _ _)) p acc neg =
+  let c = byteAt r p
+  if isDigit c then
+    let d = c - 48
+    if acc < intMinBound / 10
+      || acc == intMinBound / 10 && d > 0 - intMinBound % 10 then
+      refuse r "integer out of range" 0
+    else
+      rDigits r (p + 1) (acc * 10 - d) neg
+  else if not neg && acc == intMinBound then
+    refuse r "integer out of range" 0
+  else
+    pos := p
+    tokens := !tokens + 1
+    if neg then acc else 0 - acc
+
+-- The version, then the string table.
+readHeader : String -> Reader -> Unit
+readHeader tag (r@(Reader _ _ _ pos tokens _ strings)) =
+  let magic = byteBlockFromString tag
+  let after = byteBlockLength magic
+  if not (matchesAt r magic 0) || not (isTokenEnd (byteAt r after)) then
+    refuse r "not an \{tag} text" ()
+  else
+    pos := after
+    tokens := 1
+    let count = rLength r
+    strings := arrayFromList (rStrings r count [])
+
+matchesAt : Reader -> ByteBlock -> Int -> Bool
+matchesAt r magic start = go start
+  where
+    go i =
+      i >= byteBlockLength magic
+        || byteAt r i == byteBlockGetUnsafe i magic && go (i + 1)
+
+-- A count of following items.  Each takes at least two bytes, which bounds the
+-- work a corrupt count can ask for.
+rLength : Reader -> Int
+rLength (r@(Reader _ _ len pos _ _ _)) =
+  let n = rInt r
+  if n < 0 || n > (len - !pos) / 2 then refuse r "impossible length" 0 else n
+
+rStrings : Reader -> Int -> List String -> List String
+rStrings r n acc =
+  if n <= 0 then
+    reverse acc
+  else
+    let s = rTableEntry r
+    rStrings r (n - 1) (s :: acc)
+
+rTableEntry : Reader -> String
+rTableEntry (r@(Reader _ text len pos _ _ _)) =
+  let n = rInt r
+  let colon = !pos
+  if byteAt r colon /= 58 then
+    refuse r "expected `:` after a string length" ""
+  else
+    let start = colon + 1
+    -- The separator after the bytes is ASCII, so the slice ends on a codepoint
+    -- boundary and cannot panic.
+    if n < 0 || n > len - start || not (isTokenEnd (byteAt r (start + n))) then
+      refuse r "bad string length" ""
+    else
+      pos := start + n
+      stringSliceBytes start (start + n) text
+
+readEnd : Reader -> Unit
+readEnd (r@(Reader _ _ len pos _ _ _)) =
+  if rInt r /= 0 then
+    refuse r "missing end marker" ()
+  else if !pos /= len then
+    refuse r "trailing text" ()
+
+export
+rStr : Reader -> String
+rStr (r@(Reader _ _ _ _ _ _ strings)) =
+  let i = rInt r
+  let table = !strings
+  if i < 0 || i >= arrayLength table then
+    refuse r "string index out of range" ""
+  else
+    arrayGetUnsafe i table
+
+export
+rBool : Reader -> Bool
+rBool r = match rInt r
+  0 => False
+  1 => True
+  _ => refuse r "bad Bool" False
+
+rFloat : Reader -> Float
+rFloat r =
+  let hi = rInt r
+  let lo = rInt r
+  if hi < 0 || hi > 4294967295 || lo < 0 || lo > 4294967295 then
+    refuse r "bad Float" 0.0
+  else
+    bytesToFloat64
+      [|
+        hi / 16777216,
+        hi / 65536 % 256,
+        hi / 256 % 256,
+        hi % 256,
+        lo / 16777216,
+        lo / 65536 % 256,
+        lo / 256 % 256,
+        lo % 256,
+      |]
+      0
+
+export
+rList : (Reader -> a) -> Reader -> List a
+rList f r =
+  let n = rLength r
+  rItems f r n []
+
+rItems : (Reader -> a) -> Reader -> Int -> List a -> List a
+rItems f (r@(Reader _ _ _ _ _ err _)) count items = go count items
+  where
+    go n acc =
+      if n <= 0 || !err /= "" then
+        reverse acc
+      else
+        let x = f r
+        go (n - 1) (x :: acc)
+
+export
+rOpt : (Reader -> a) -> Reader -> Option a
+rOpt f r = match rInt r
+  0 => None
+  1 => Some (f r)
+  _ => refuse r "bad Option" None
+
+-- ── reading the AST leaves ──────────────────────────────────────────────────
+
+export
+rLoc : Reader -> Loc
+rLoc r =
+  let file = rStr r
+  let line = rInt r
+  let col = rInt r
+  let endLine = rInt r
+  let endCol = rInt r
+  Loc file line col endLine endCol
+
+export
+rBinderId : Reader -> BinderId
+rBinderId r =
+  let mid = rStr r
+  let n = rInt r
+  BinderId mid n
+
+export
+rAddr : Reader -> Addr
+rAddr r = match rInt r
+  0 =>
+    let frame = rInt r
+    let slot = rInt r
+    ALocal frame slot
+  1 => AGlobal
+  _ => refuse r "bad Addr tag" AGlobal
+
+export
+rLit : Reader -> Lit
+rLit r = match rInt r
+  0 => LInt (rInt r)
+  1 => LFloat (rFloat r)
+  2 =>
+    let hi = rInt r
+    let lo = rInt r
+    LU64 hi lo
+  3 =>
+    let hi = rInt r
+    let lo = rInt r
+    LI64 hi lo
+  4 => LString (rStr r)
+  5 => LChar (rStr r)
+  6 => LByte (rInt r)
+  7 => LBool (rBool r)
+  8 => LUnit
+  _ => refuse r "bad Lit tag" LUnit
+
+rOrigin : Reader -> TyConOrigin
+rOrigin r = match rInt r
+  0 => OriginUnresolved
+  1 => OriginBuiltin
+  2 => OriginModule (rStr r)
+  _ => refuse r "bad TyConOrigin tag" OriginUnresolved
+
+export
+rRoute : Reader -> Route
+rRoute r = match rInt r
+  0 => RNone
+  1 =>
+    let key = rStr r
+    let reqs = rList rRoute r
+    let sups = rList rRoute r
+    RKey key reqs sups
+  2 => RDict (rStr r)
+  3 => RDictFwd (rStr r)
+  4 => RScalar (rStr r)
+  5 =>
+    let inner = rRoute r
+    let path = rList rInt r
+    RProj inner path
+  _ => refuse r "bad Route tag" RNone
+
+rPat : Reader -> Pat
+rPat r = match rInt r
+  0 =>
+    let name = rStr r
+    let loc = rLoc r
+    let bid = rBinderId r
+    PVar name loc bid
+  1 => PWild
+  2 => PLit (rLit r)
+  3 =>
+    let name = rStr r
+    let origin = rOrigin r
+    let ps = rList rPat r
+    PCon name origin ps
+  4 =>
+    let h = rPat r
+    let t = rPat r
+    PCons h t
+  5 => PTuple (rList rPat r)
+  6 => PList (rList rPat r)
+  7 =>
+    let name = rStr r
+    let loc = rLoc r
+    let bid = rBinderId r
+    let inner = rPat r
+    PAs name loc bid inner
+  8 => POr (rList rPat r)
+  9 =>
+    let lo = rLit r
+    let hi = rLit r
+    let inclusive = rBool r
+    PRng lo hi inclusive
+  10 =>
+    let name = rStr r
+    let origin = rOrigin r
+    let fields = rList rRecField r
+    let rest = rBool r
+    PRec name origin fields rest
+  11 =>
+    let inner = rPat r
+    let ty = rTy r
+    PAnn inner ty
+  _ => refuse r "bad Pat tag" PWild
+
+rRecField : Reader -> RecPatField
+rRecField r =
+  let name = rStr r
+  let loc = rLoc r
+  let bid = rBinderId r
+  let sub = rOpt rPat r
+  RecPatField name loc bid sub
+
+rTy : Reader -> Ty
+rTy r = match rInt r
+  0 =>
+    let name = rStr r
+    let loc = rOpt rLoc r
+    let origin = rOrigin r
+    TyCon { tyConName = name, tyConLoc = loc, tyConOrigin = origin }
+  1 => TyVar (rStr r)
+  2 =>
+    let f = rTy r
+    let a = rTy r
+    TyApp f a
+  3 =>
+    let a = rTy r
+    let b = rTy r
+    TyFun a b
+  4 => TyTuple (rList rTy r)
+  5 =>
+    let atoms = rList rEffAtom r
+    let vars = rList rStr r
+    let inner = rTy r
+    TyEffect atoms vars inner
+  6 =>
+    let constraints = rList rConstraint r
+    let inner = rTy r
+    TyConstrained constraints inner
+  7 =>
+    let name = rStr r
+    let inner = rTy r
+    let domain = rOpt rEffAtom r
+    TyNamed name inner domain
+  8 =>
+    let inner = rTy r
+    let terms = rList rEffParam r
+    let loc = rOpt rLoc r
+    TyQual inner terms loc
+  9 =>
+    let atoms = rList rEffAtom r
+    let vars = rList rStr r
+    let loc = rOpt rLoc r
+    TyRow atoms vars loc
+  10 =>
+    let terms = rList rEffParam r
+    let loc = rOpt rLoc r
+    TyAuth terms loc
+  _ => refuse r "bad Ty tag" (TyVar "")
+
+rConstraint : Reader -> Constraint
+rConstraint r =
+  let head = rStr r
+  let args = rList rTy r
+  let origin = rOrigin r
+  let loc = rOpt rLoc r
+  Constraint {
+    constraintHead = head,
+    constraintArgs = args,
+    constraintOrigin = origin,
+    constraintLoc = loc,
+  }
+
+rEffAtom : Reader -> EffAtomTy
+rEffAtom r =
+  let label = rStr r
+  let origin = rOrigin r
+  let param = rEffParam r
+  let loc = rOpt rLoc r
+  let isPattern = rBool r
+  EffAtomTy {
+    eatLabel = label,
+    eatOrigin = origin,
+    eatParam = param,
+    eatLoc = loc,
+    eatPattern = isPattern,
+  }
+
+rEffParam : Reader -> EffParamTy
+rEffParam r = match rInt r
+  0 => EPTop
+  1 => EPLit (rStr r)
+  2 => EPName (rStr r)
+  3 => EPSet (rList rStr r)
+  4 => EPProduct (rList rEffField r)
+  _ => refuse r "bad EffParamTy tag" EPTop
+
+rEffField : Reader -> (String, EffParamTy)
+rEffField r =
+  let name = rStr r
+  let param = rEffParam r
+  (name, param)
+
+-- ── reading Core ────────────────────────────────────────────────────────────
+
+rExpr : Reader -> CExpr
+rExpr r = match rInt r
+  0 => CLit (rLit r)
+  1 =>
+    let name = rStr r
+    let addr = rAddr r
+    CVar name addr
+  2 =>
+    let f = rExpr r
+    let args = rList rExpr r
+    let site = rCallSite r
+    CApp f args site
+  3 =>
+    let pats = rList rPat r
+    let body = rExpr r
+    CLam pats body
+  4 =>
+    let isRec = rBool r
+    let pat = rPat r
+    let rhs = rExpr r
+    let body = rExpr r
+    CLet isRec pat rhs body
+  5 =>
+    let binds = rList rBind r
+    let body = rExpr r
+    CLetGroup binds body
+  6 =>
+    let scrut = rExpr r
+    let arms = rList rArm r
+    CMatch scrut arms
+  7 =>
+    let scrut = rExpr r
+    let arms = rList rArm r
+    let tree = rTree r
+    CDecision scrut arms tree
+  8 =>
+    let cond = rExpr r
+    let yes = rExpr r
+    let no = rExpr r
+    CIf cond yes no
+  9 =>
+    let op = rStr r
+    let left = rExpr r
+    let right = rExpr r
+    let tag = rStr r
+    let site = rLoc r
+    CBinPrim op left right tag site
+  10 =>
+    let op = rStr r
+    let x = rExpr r
+    let tag = rStr r
+    let site = rLoc r
+    CUnOp op x tag site
+  11 => CTuple (rList rExpr r)
+  12 => CList (rList rExpr r)
+  13 =>
+    let name = rStr r
+    let fields = rList rField r
+    CRecord name fields
+  14 =>
+    let x = rExpr r
+    let label = rStr r
+    let record = rStr r
+    let ordinal = rInt r
+    CFieldAccess x label record ordinal
+  15 =>
+    let name = rStr r
+    let base = rExpr r
+    let fields = rList rField r
+    CRecordUpdate name base fields
+  16 =>
+    let con = rStr r
+    let base = rExpr r
+    let fields = rList rField r
+    CVariantUpdate con base fields
+  17 => CArray (rList rExpr r)
+  18 =>
+    let lo = rExpr r
+    let hi = rExpr r
+    let inclusive = rBool r
+    CRangeList lo hi inclusive
+  19 =>
+    let lo = rExpr r
+    let hi = rExpr r
+    let inclusive = rBool r
+    CRangeArray lo hi inclusive
+  20 => CBlock (rList rStmt r)
+  21 =>
+    let name = rStr r
+    let ev = rEvidence r
+    CMethod name ev
+  22 =>
+    let name = rStr r
+    let routes = rList rRoute r
+    CDict name routes
+  23 => CStatic (rExpr r)
+  _ => refuse r "bad CExpr tag" (CLit LUnit)
+
+export
+rEvidence : Reader -> MethodEvidence
+rEvidence r =
+  let iface = rStr r
+  let arity = rInt r
+  let dispatch = rRoute r
+  let prereqs = rList rRoute r
+  let context = rList rRoute r
+  MethodEvidence {
+    meIface = iface,
+    meArity = arity,
+    meDispatch = dispatch,
+    mePrereqs = prereqs,
+    meContext = context,
+  }
+
+rCallSite : Reader -> CallSite
+rCallSite r =
+  let mode = rCallMode r
+  let isTail = rBool r
+  let loc = rLoc r
+  CallSite mode isTail loc
+
+rCallMode : Reader -> CallMode
+rCallMode r = match rInt r
+  0 => CallExact
+  1 => CallPartial (rInt r)
+  2 => CallOver (rInt r)
+  3 => CallDynamic
+  _ => refuse r "bad CallMode tag" CallDynamic
+
+rField : Reader -> CField
+rField r =
+  let label = rStr r
+  let ordinal = rInt r
+  let e = rExpr r
+  CField label ordinal e
+
+rArm : Reader -> CArm
+rArm r = match rInt r
+  0 =>
+    let pat = rPat r
+    let guards = rList rGuard r
+    let body = rExpr r
+    CArm pat guards body
+  1 =>
+    let pat = rPat r
+    let guards = rList rGuard r
+    let owner = rInt r
+    CArmAlt pat guards owner
+  _ => refuse r "bad CArm tag" (CArm PWild [] (CLit LUnit))
+
+rGuard : Reader -> CGuard
+rGuard r = match rInt r
+  0 => CGBool (rExpr r)
+  1 =>
+    let pat = rPat r
+    let e = rExpr r
+    CGBind pat e
+  _ => refuse r "bad CGuard tag" (CGBool (CLit LUnit))
+
+rTree : Reader -> CTree
+rTree r = match rInt r
+  0 => CTFail (rFailSite r)
+  1 => CTLeaf (rInt r)
+  2 =>
+    let arm = rInt r
+    let onFail = rTree r
+    CTGuard arm onFail
+  3 =>
+    let branches = rList rBranch r
+    let fallback = rTree r
+    CTSwitch branches fallback
+  4 => CTDrop (rTree r)
+  _ => refuse r "bad CTree tag" (CTLeaf 0)
+
+rFailSite : Reader -> FailSite
+rFailSite r = match rInt r
+  0 => NoArm (rLoc r)
+  1 => LetRefuted (rLoc r)
+  2 =>
+    let loc = rLoc r
+    let con = rStr r
+    VariantMiss loc con
+  _ => refuse r "bad FailSite tag" (NoArm (Loc "" 0 0 0 0))
+
+rBranch : Reader -> CTBranch
+rBranch r =
+  let head = rHead r
+  let tree = rTree r
+  CTBranch head tree
+
+rHead : Reader -> CHead
+rHead r = match rInt r
+  0 =>
+    let name = rStr r
+    let arity = rInt r
+    HCon name arity
+  1 => HTuple (rInt r)
+  2 => HCons
+  3 => HNil
+  4 => HUnit
+  5 => HLit (rLit r)
+  _ => refuse r "bad CHead tag" HUnit
+
+rStmt : Reader -> CStmt
+rStmt r = match rInt r
+  0 => CSExpr (rExpr r)
+  1 =>
+    let isRec = rBool r
+    let pat = rPat r
+    let e = rExpr r
+    CSLet isRec pat e
+  2 =>
+    let name = rStr r
+    let e = rExpr r
+    CSAssign name e
+  _ => refuse r "bad CStmt tag" (CSExpr (CLit LUnit))
+
+export
+rBind : Reader -> CBind
+rBind r =
+  let name = rStr r
+  let clauses = rList rClause r
+  let site = rLoc r
+  let bid = rBinderId r
+  CBind name clauses site bid
+
+rClause : Reader -> CClause
+rClause r =
+  let pats = rList rPat r
+  let body = rExpr r
+  CClause pats body
+
+export
+rEntry : Reader -> CImplEntry
+rEntry r =
+  let method = rStr r
+  let score = rInt r
+  let arity = rInt r
+  let body = rImplBody r
+  CImplEntry method score arity body
+
+rImplBody : Reader -> CImplBody
+rImplBody r = match rInt r
+  0 =>
+    let tag = rStr r
+    let key = rStr r
+    let iface = rStr r
+    let sym = rImplSym r
+    let positions = rList rInt r
+    let pats = rList rPat r
+    let body = rExpr r
+    CImplTagged tag key iface sym positions pats body
+  1 =>
+    let iface = rStr r
+    let tag = rStr r
+    let key = rStr r
+    let sym = rImplSym r
+    let positions = rList rInt r
+    let pats = rList rPat r
+    let body = rExpr r
+    CImplDefault iface tag key sym positions pats body
+  _ =>
+    refuse
+      r
+      "bad CImplBody tag"
+      (CImplDefault "" "" "" (ImplSym "" "" "") [] [] (CLit LUnit))
+
+rImplSym : Reader -> ImplSym
+rImplSym r =
+  let tag = rStr r
+  let iface = rStr r
+  let key = rStr r
+  ImplSym tag iface key

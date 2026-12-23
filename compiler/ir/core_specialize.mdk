@@ -8,8 +8,10 @@ import ir.core_ir.{
   CClause(..),
   CExpr(..),
   CProgram(..),
-  DeclFacts,
+  DeclFacts(..),
+  LinkedRows(..),
   MethodEvidence(..),
+  unitTag,
   leadingDictParams,
   originModule,
 }
@@ -68,6 +70,8 @@ data Selection = Selection {
   usedExpressions : Int,
   reporting : Bool,
   decisions : List SpecializeDecision,
+  -- what a worker's name ends with (`core_ir.unitTag`)
+  tag : String,
 }
 
 export
@@ -117,6 +121,7 @@ specializeRun reporting budget excluded (prog@(CProgram binds ca ct impls mc fac
     usedExpressions = 0,
     reporting = reporting,
     decisions = [],
+    tag = unitTag facts.factLinked,
   }
   match facts.factSymbolOrigins
     None =>
@@ -124,7 +129,13 @@ specializeRun reporting budget excluded (prog@(CProgram binds ca ct impls mc fac
       (prog, !state)
     Some origins =>
       let denied = omFromNames excluded omEmpty
-      let candidates = fold (candidateRow reporting budget denied) omEmpty binds
+      let own = fold (candidateRow reporting budget denied) omEmpty binds
+      let candidates =
+        foreignCandidates
+          budget
+          facts.factLinked.linkedBodies
+          (flatMap dictHeads binds)
+          own
       let occupied = omFromNames (map bindName binds ++ map fst ca) omEmpty
       let rewritten =
         map (rewriteCaller budget candidates occupied state facts) binds
@@ -145,6 +156,39 @@ specializeRun reporting budget excluded (prog@(CProgram binds ca ct impls mc fac
         },
         !state,
       )
+
+-- [acc] with each candidate among the functions another unit exposes
+-- (`LinkedRows.linkedBodies`) that a call in [names], or in such a
+-- candidate's body, is headed by.
+foreignCandidates : SpecializeBudget ->
+  OrdMap CBind ->
+  List String ->
+  OrdMap (Result String Candidate) ->
+  OrdMap (Result String Candidate)
+foreignCandidates budget bodies names0 acc0 = go names0 omEmpty acc0
+  where
+    go [] _ acc = acc
+    go (name :: rest) seen acc =
+      if omHasKey name seen || omHasKey name acc then
+        go rest seen acc
+      else match omLookup name bodies
+        None => go rest (omInsert name () seen) acc
+        Some b => match assessCandidate budget omEmpty b
+          Ok candidate =>
+            go
+              (dictHeads b ++ rest)
+              (omInsert name () seen)
+              (omInsert name (Ok candidate) acc)
+          Err _ => go rest (omInsert name () seen) acc
+
+-- The functions the dictionary calls of [b] are headed by.
+dictHeads : CBind -> List String
+dictHeads (CBind _ clauses _ _) =
+  fold (acc (CClause _ body) => foldExpr dictHead acc body) [] clauses
+
+dictHead : List String -> CExpr -> List String
+dictHead acc (CDict name _) = name :: acc
+dictHead acc _ = acc
 
 candidateRow : Bool ->
   SpecializeBudget ->
@@ -321,7 +365,7 @@ selectSite kind budget candidates occupied state caller scope (e@(CApp (CDict na
                 noteDecision state caller name routes "reused" worker 0
                 CApp (CDict worker [route]) args site
               None =>
-                let worker = "$specialize$" ++ identity
+                let worker = "$specialize$" ++ identity ++ (!state).tag
                 match budgetRejection budget candidate name !state
                   Some reason => skip reason
                   None =>

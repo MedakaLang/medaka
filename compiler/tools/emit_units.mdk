@@ -1,0 +1,858 @@
+-- Unit emission: each module of a program lowered on its own, against what the
+-- modules it imports hand on, as GHC compiles a module against the interfaces
+-- of its imports.  A unit sees its import closure and nothing else: its
+-- declarations are its module's whole and, of each module of the closure, only
+-- the declarations that have no body (`bodiless`); a reference to another
+-- module's function, value or instance resolves against that module's rows
+-- (`ir.core_ir.LinkedRows`).  So what a unit emits is a function of its own
+-- module, of what its closure handed on (`UnitOut`) and of the ids the program
+-- gives the closure's types and files (`UnitRun.runIdentity`).
+--
+-- That is what a unit store keys a unit by (`unitKey`): under
+-- `MEDAKA_UNIT_STORE` a unit whose key the store holds is not lowered again.
+-- Its IR is the stored file, and what it hands on is read back only when a unit
+-- that sees it has to be lowered.  The key holds a digest of what each unit of
+-- the closure hands on, not of its source, so an edit that changes no row and
+-- no exposed body of a module leaves every unit that sees it stored.
+--
+-- Modules arrive dependency-first, so everything a unit reads exists when the
+-- unit is lowered.
+
+import map as BM
+import backend.emit_plan.{EmitPlan, buildEmitPlanWithIdentity}
+import backend.emit_target.{Backend(..)}
+import backend.extern_catalog.{RuntimeExternDomain}
+import backend.package_identity.{
+  IdentityPlan, PackageIdentity, planNamedIdentity, sitePackable
+}
+import backend.package_interface.{linkedInstancesOf}
+import backend.package_plan.{
+  PackageBinding, PackageBindingKind(..), PackagePlan, planPackage
+}
+import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
+import driver.loader.{loadedSourceDigest, loadedSourceOf}
+import driver.prelude_write.{writeAllAtomically}
+import frontend.ast.{BinderId(..), Decl(..), Loc(..), noDeclLoc}
+import frontend.desugar.{freshBinderId}
+import frontend.visibility.{useModuleIds}
+import ir.core_ir.{
+  CBind(..),
+  CClause(..),
+  CImplBody(..),
+  CImplEntry(..),
+  CProgram(..),
+  entryKey,
+  entryMethod,
+  exposeBodies,
+  LinkedBinding(..),
+  LinkedRows,
+  LinkedUnfolding(..),
+  linkedRowsOf,
+  siteRef,
+  siteRefOf,
+  UnfoldTarget(..),
+  unitRows,
+}
+import ir.core_ir_lower.{ctorFieldTypeNames, lowerUnit, noInlineFnNames}
+import ir.core_locs.{mapBindLocs, mapEntryLocs, mapUnfoldingLocs}
+import ir.core_opt_inline.{inlineBudget}
+import ir.core_opt_unfold.{unfoldingRows}
+import ir.core_pass.{PassConfig}
+import ir.core_walk.{nodeCount}
+import ir.unit_rows.{
+  UnitRows(..),
+  bodyBinderIds,
+  decodeUnitRows,
+  encodeUnitRows,
+  renumberUnitRows,
+}
+import backend.llvm_emit.{
+  UnitFacts,
+  addUnitFacts,
+  decodeUnitFacts,
+  emitUnit,
+  encodeUnitFacts,
+  makeEmitInput,
+  noUnitFacts,
+  unitImplHeads,
+  withNoInlineFns,
+  withSelfChecks,
+  withUnit,
+}
+import hash_map.{HashMap, new, get, insertInPlace}
+import list.{reverse, sort, sortOn}
+import string.{join, startsWith}
+import support.ordmap.{
+  OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup, omSize
+}
+import support.stage_count.{stageExit}
+import support.util.{joinNl, listLen}
+import types.capability_manifest.{ManifestRequirement(..)}
+import types.dispatch_keys.{buildCtorToType}
+import types.interface_frame.{sha256Hex}
+import types.program_facts.{ProgramFacts}
+import types.runtime_types.{BinderRow, addBinderRows, binderRowIn}
+import types.target_profile.{targetProfileEnv}
+
+-- ── the declarations a unit is lowered from ──────────────────────────────────
+
+-- The declarations the unit of module [mid] is lowered from, when [units] are
+-- the modules it sees.
+unitDeclarations : String -> List (String, List Decl) -> List Decl
+unitDeclarations mid units =
+  flatMap
+    ((other, decls) => if other == mid then decls else filter bodiless decls)
+    units
+
+-- Whether a declaration has no function or method body a unit would lower.
+bodiless : Decl -> Bool
+bodiless (DAttrib _ inner) = bodiless inner
+bodiless (DData { ... }) = True
+bodiless (DNewtype { ... }) = True
+bodiless (DInterface { ... }) = True
+bodiless (DExtern _) = True
+bodiless (DTypeAlias { ... }) = True
+bodiless (DEffect _ _ _ _ _ _) = True
+-- lint-disable-next-line rule-walker-wildcard
+bodiless _ = False
+
+-- Each module of [units] with the modules it sees: itself and every module it
+-- imports, directly or not, and `core`.  The [entry] module sees them all: its
+-- `main` runs every unit's initialiser.
+importClosures : String -> List (String, List Decl) -> OrdMap (OrdMap Unit)
+importClosures entry units =
+  let every = omFromNames (map fst units) omEmpty
+  fold
+    (acc (mid, decls) =>
+      let seen =
+        if mid == entry then
+          every
+        else
+          fold
+            (set dep => match omLookup dep acc
+              Some more => omFromNames (omKeys more) set
+              None => set)
+            (omFromNames [mid, "core"] omEmpty)
+            (useModuleIds decls)
+      omInsert mid seen acc)
+    omEmpty
+    units
+
+-- ── what a unit hands on ─────────────────────────────────────────────────────
+
+-- What a unit hands on to the units that see it: its rows and exposed bodies,
+-- and what the emitter learned of it.
+data UnitOut = UnitOut { outRows : UnitRows, outFacts : UnitFacts }
+
+-- The rows a unit that sees the units of [outs], in order, is lowered against.
+rowsOver : List UnitOut -> LinkedRows
+rowsOver outs =
+  let rows = map (out => (out : UnitOut).outRows) outs
+  exposeBodies
+    (linkedRowsOf
+      (flatMap (r => (r : UnitRows).urBindings) rows)
+      (flatMap (r => (r : UnitRows).urInstances) rows)
+      (flatMap (r => (r : UnitRows).urUnfoldings) rows))
+    (flatMap (r => (r : UnitRows).urBinds) rows)
+    (flatMap (r => (r : UnitRows).urEntries) rows)
+
+planBindings : PackagePlan -> List LinkedBinding
+planBindings described =
+  map
+    ((b : PackageBinding) => LinkedBinding {
+      lbName = b.coreName,
+      lbOwner = b.owner,
+      lbArity = match b.kind
+        PackageFunction n => n
+        PackageGlobal => 0,
+      lbDicts = b.dicts,
+    })
+    described.bindings
+
+-- The bodies the optimised unit [program] exposes: every function that takes a
+-- parameter and that nothing marks `@noinline`, and every impl entry, of at
+-- most `UnitRun.runBodyLimit` nodes.  `MEDAKA_UNIT_BODIES=0` exposes none.
+exposed : UnitRun -> List Decl -> CProgram -> <IO> (List CBind, List CImplEntry)
+exposed run declarations (CProgram binds _ _ impls _ _) =
+  if getEnv "MEDAKA_UNIT_BODIES" == Some "0" then
+    ([], [])
+  else
+    let kept =
+      omFromNames
+        (noInlineFnNames declarations ++ run.runConfig.noInline)
+        omEmpty
+    let within =
+      nodes => match run.runBodyLimit
+        None => True
+        Some limit => nodes <= limit
+    (
+      filter
+        (b => match b
+          CBind name (clauses@((CClause (_ :: _) _) :: _)) _ _ =>
+            not (omHasKey name kept)
+              && within
+                (fold (n (CClause _ body) => n + nodeCount body) 0 clauses)
+          _ => False)
+        binds,
+      filter
+        (entry => match entry
+          CImplEntry _ _ _ (CImplTagged _ _ _ _ _ _ body) =>
+            within (nodeCount body)
+          CImplEntry _ _ _ (CImplDefault _ _ _ _ _ _ body) =>
+            within (nodeCount body))
+        impls,
+    )
+
+-- What a unit hands on with its locations made independent of its lines.
+data Sited = Sited {
+  sitedBinds : List CBind,
+  sitedEntries : List CImplEntry,
+  sitedUnfoldings : List LinkedUnfolding,
+  -- each site table the unit defines, with the sites it holds in order
+  sitedTables : List (String, List Loc),
+}
+
+-- [binds], [entries] and [unfoldings] as the unit of module [mid] hands them
+-- on.  Each location a trap can report becomes a reference into a site table
+-- of the unit (`ir.core_ir.siteRef`), one table for each function, and the
+-- unit's IR defines the tables.  The text handed on then holds no line of the
+-- module, so an edit that only moves lines changes the unit's own IR and no
+-- key of a unit that sees it.  `MEDAKA_UNIT_SITES=0` leaves the locations.
+sited : String ->
+  List CBind ->
+  List CImplEntry ->
+  List LinkedUnfolding ->
+  <IO> Sited
+sited mid binds entries unfoldings =
+  if getEnv "MEDAKA_UNIT_SITES" == Some "0" then
+    Sited {
+      sitedBinds = binds,
+      sitedEntries = entries,
+      sitedUnfoldings = unfoldings,
+      sitedTables = [],
+    }
+  else
+    let known = new ()
+    let tables = Ref omEmpty
+    let at = table => siteIn known tables "\{mid}\n\{table}"
+    let sitedBinds =
+      map ((b@(CBind name _ _ _)) => mapBindLocs (at name) b) binds
+    let sitedEntries =
+      map
+        (entry =>
+          mapEntryLocs (at "\{entryMethod entry}\n\{entryKey entry}") entry)
+        entries
+    let sitedUnfoldings =
+      map
+        (row => match row.luTarget
+          TopLevel name => mapUnfoldingLocs (at name) row
+          ImplEntry method word =>
+            mapUnfoldingLocs (at "\{method}\n\{word}") row)
+        unfoldings
+    let held = !tables
+    Sited {
+      sitedBinds = sitedBinds,
+      sitedEntries = sitedEntries,
+      sitedUnfoldings = sitedUnfoldings,
+      sitedTables =
+        map
+          (table => (table, reverse (optionOr [] (omLookup table held))))
+          (omKeys held),
+    }
+
+-- The reference that stands for [loc] in the site table [table], which takes a
+-- new entry when no location of the same file, line and column holds one: a
+-- packed site holds no more than those.  A reference (of a body another unit
+-- handed on) stays, and a location no trap can report, such as a pattern
+-- binder's, which names no file, becomes `noDeclLoc`.
+siteIn : HashMap String Int -> Ref (OrdMap (List Loc)) -> String -> Loc -> Loc
+siteIn known tables table (loc@(Loc file line col _ _)) =
+  if isSome (siteRefOf loc) then
+    loc
+  else if not (sitePackable loc) then
+    noDeclLoc
+  else
+    let key = "\{table}\n\{file}\n\{intToString line} \{intToString col}"
+    match get key known
+      Some index => siteRef table index
+      None =>
+        let sites = optionOr [] (omLookup table !tables)
+        let index = listLen sites
+        insertInPlace key index known
+        tables := omInsert table (loc :: sites) !tables
+        siteRef table index
+
+-- [rows] as a later process reads them back: every binder takes an id this
+-- process has not given out, since the ordinals a stored body carries are
+-- those of the process that wrote it.
+freshened : UnitRows -> UnitRows
+freshened rows =
+  let ids =
+    map (r => (r : BinderRow).brId) rows.urBinders
+      ++ bodyBinderIds rows.urBinds rows.urEntries
+  let table =
+    fold
+      (acc (BinderId m n) =>
+        if n < 0 || isSome (BM.get n acc) then
+          acc
+        else
+          BM.insert n (freshBinderId m) acc)
+      BM.empty
+      ids
+  renumberUnitRows
+    (bid => match bid
+      BinderId _ n => optionOr bid (BM.get n table))
+    rows
+
+-- [rows] as the store holds them: binder n of the unit, counted as the rows
+-- and bodies meet them, has the ordinal n.  The ordinals a lowered unit carries
+-- are those of the process that lowered it, and a stored unit's text has to be
+-- the same whichever process wrote it (`interfaceDigest`).
+canonical : UnitRows -> UnitRows
+canonical rows =
+  let ids =
+    map (r => (r : BinderRow).brId) rows.urBinders
+      ++ bodyBinderIds rows.urBinds rows.urEntries
+  let (table, _) =
+    fold
+      ((acc, next) (BinderId _ n) =>
+        if n < 0 || isSome (BM.get n acc) then
+          (acc, next)
+        else
+          (BM.insert n next acc, next + 1))
+      (BM.empty, 0)
+      ids
+  renumberUnitRows
+    (bid => match bid
+      BinderId m n => match BM.get n table
+        Some ordinal => BinderId m ordinal
+        None => bid)
+    rows
+
+-- The most nodes an exposed body has: the inliner's budget
+-- (`ir.core_opt_inline.inlineBudget`).  A body a unit does not expose can change
+-- without the units that see it being lowered again, and the compiler built
+-- from units ran no slower with this limit than with none: 62.78 G instructions
+-- for a `check` of the CLI both ways (2026-12-23).
+-- `MEDAKA_UNIT_BODY_LIMIT` names another, and no limit when it is not a number.
+exposedBodyLimit : Int
+exposedBodyLimit = inlineBudget
+
+bodyLimitOfEnv : Unit -> <IO> Option Int
+bodyLimitOfEnv () = match getEnv "MEDAKA_UNIT_BODY_LIMIT"
+  Some text => stringToInt text
+  None => Some exposedBodyLimit
+
+-- ── the unit store ───────────────────────────────────────────────────────────
+
+-- A unit store: its directory, the identity of the compiler writing to it and
+-- the digest of the source each module was loaded from, `core` standing for
+-- the two prelude texts.
+public export data UnitStore = UnitStore {
+  storeDir : String,
+  storeCompiler : String,
+  storeSources : OrdMap String,
+}
+
+export
+unitStoreEnv : String
+unitStoreEnv = "MEDAKA_UNIT_STORE"
+
+-- The store the environment names for the modules [mods] the loader handed
+-- over and the prelude texts [prelude]: none when the variable is unset or not
+-- an absolute directory, and none for a binary with no build fingerprint, whose
+-- units could not be told from another unstamped compiler's.
+-- `MEDAKA_UNIT_COMPILER` is the fingerprint when it is set: the build script
+-- knows which sources an emitter that carries none was built from.
+export
+unitStoreOfEnv : Option (String, String) ->
+  List (String, String, List Decl) ->
+  <IO> Option UnitStore
+unitStoreOfEnv prelude mods =
+  let compiler = match getEnv "MEDAKA_UNIT_COMPILER"
+    Some named if named /= "" => named
+    _ => buildFingerprint ()
+  match (getEnv unitStoreEnv, prelude)
+    (Some dir, Some texts) if startsWith "/" dir && compiler /= "" =>
+      let (runtimeText, coreText) = texts
+      Some UnitStore {
+        storeDir = dir,
+        storeCompiler = compiler,
+        storeSources =
+          fold
+            (acc (mid, path, _) => match loadedSourceOf path
+              Some text => omInsert mid (loadedSourceDigest path text) acc
+              None => acc)
+            (omInsert
+              "core"
+              (sha256Hex (sha256Hex runtimeText ++ sha256Hex coreText))
+              omEmpty)
+            mods,
+      }
+    _ => None
+
+-- The key of the unit [mid], when the store may hold it: a digest of everything
+-- its IR and what it hands on are a function of.  That is the compiler, the
+-- run's configuration, the module's source, the ids the program gives its types
+-- and its file, and the interface digest of every other unit it sees, in the
+-- order it sees them.  The entry has none: it sees every unit and holds the
+-- program's requirement.  A module with no source digest, or one that sees a
+-- unit with no interface digest, has none.
+unitKey : UnitRun -> UnitState -> String -> List Decl -> Option String
+unitKey run state mid decls = match run.runStore
+  Some store if mid /= run.runEntry =>
+    let others = filter (/= mid) (map fst (visibleTo run mid))
+    let seen =
+      filterMap
+        (other => match omLookup other state.stIfaces
+          Some digest => Some "\{other}=\{digest}"
+          None => None)
+        others
+    match omLookup mid store.storeSources
+      Some source if length seen == length others =>
+        Some
+          (sha256Hex
+            (joinNl
+              ([
+                  "mdk-unit-3",
+                  store.storeCompiler,
+                  run.runKeyConfig,
+                  mid,
+                  source,
+                ]
+                ++ identityRows run.runIdentity run.runFiles mid decls
+                ++ seen)))
+      _ => None
+  _ => None
+
+-- The digest of what the unit [mid] hands on: its rows and its emitter facts as
+-- the store holds them, and the ids the program gives its types and its file,
+-- which a unit that sees it compiles in.
+interfaceDigest : UnitRun -> String -> List Decl -> String -> String -> String
+interfaceDigest run mid decls rowsText factsText =
+  sha256Hex
+    (joinNl
+      (identityRows run.runIdentity run.runFiles mid decls
+        ++ [sha256Hex rowsText, sha256Hex factsText]))
+
+-- The ids [identity] gives the types module [mid] declares and its file.
+identityRows : PackageIdentity ->
+  OrdMap String ->
+  String ->
+  List Decl ->
+  List String
+identityRows identity files mid decls =
+  let numbered =
+    table name => "\{name}=\{debug (optionOr 0 (omLookup name table))}"
+  map
+      (numbered identity.types)
+      (sort (omKeys (omFromNames (map snd (buildCtorToType decls)) omEmpty)))
+    ++ (match omLookup mid files
+      Some file => [numbered identity.files file]
+      None => [])
+
+-- What of a run's configuration a unit's IR depends on, as text.  The entry's
+-- path is not in it: the emitter names it in its own errors alone, and a key
+-- with a path in it would be one tree's.
+configText : PassConfig -> <IO> String
+configText config = joinNl [
+  debug config.interpreted,
+  debug config.jitted,
+  join "," config.noInline,
+  join "," config.dumpAfter,
+  optionOr "" (getEnv "MEDAKA_UNIT_BODIES"),
+  optionOr "" (getEnv "MEDAKA_UNIT_BODY_LIMIT"),
+  optionOr "" (getEnv "MEDAKA_UNIT_SITES"),
+  optionOr "" (getEnv targetProfileEnv),
+  optionOr "" (getEnv "MEDAKA_EMISSION_DESTINATION"),
+  optionOr "" (getEnv "MEDAKA_MANIFEST_MATRIX_DIR"),
+  optionOr "" (getEnv "MEDAKA_MANIFEST_VICTIM"),
+]
+
+-- The files of the unit keyed [key]: its IR, its rows, its emitter facts and
+-- its interface digest.
+storedFiles : UnitStore -> String -> (String, String, String, String)
+storedFiles store key =
+  let stem = "\{store.storeDir}/\{key}"
+  ("\{stem}.ll", "\{stem}.rows", "\{stem}.facts", "\{stem}.iface")
+
+-- The IR file and the interface digest of the unit keyed [key], when the store
+-- holds all of the unit.
+storedUnit : UnitRun -> Option String -> <IO> Option (String, String)
+storedUnit run key = match (run.runStore, key)
+  (Some store, Some k) =>
+    let (ll, rows, facts, iface) = storedFiles store k
+    if fileExists ll
+      && fileExists rows
+      && fileExists facts then match readFile iface
+      Ok digest => Some (ll, digest)
+      Err _ => None
+    else
+      None
+  _ => None
+
+-- What the stored unit keyed [key] hands on.
+readStored : UnitStore -> String -> <IO> Result String UnitOut
+readStored store key =
+  let (_, rowsPath, factsPath, _) = storedFiles store key
+  match (readFile rowsPath, readFile factsPath)
+    (Ok rowsText, Ok factsText) => match (
+      decodeUnitRows rowsText,
+      decodeUnitFacts factsText,
+    )
+      (Ok rows, Ok facts) => Ok UnitOut {
+        outRows = freshened rows,
+        outFacts = facts,
+      }
+      (Err why, _) => Err "\{rowsPath}: \{why}"
+      (_, Err why) => Err "\{factsPath}: \{why}"
+    _ => Err "\{rowsPath}: unreadable"
+
+-- ── the run ──────────────────────────────────────────────────────────────────
+
+-- What every unit of one emission is emitted against.
+data UnitRun = UnitRun {
+  runDir : String,
+  runRequirement : ManifestRequirement,
+  runConfig : PassConfig,
+  runDomain : RuntimeExternDomain,
+  runSource : String,
+  runUnits : List (String, List Decl),
+  runEntry : String,
+  runIdentity : PackageIdentity,
+  runClosures : OrdMap (OrdMap Unit),
+  -- The units by the size of their closure and then by id, which puts a module
+  -- after everything it imports.
+  runSorted : List (String, List Decl),
+  runStore : Option UnitStore,
+  runKeyConfig : String,
+  runFiles : OrdMap String,
+  runBodyLimit : Option Int,
+}
+
+-- Where a run stands: what each unit lowered or read back hands on, the key of
+-- each unit the store served, the interface digest of each unit the store
+-- holds, the program's facts with the binder rows of the units read back, and
+-- the IR file of each unit but the entry's, last first.
+data UnitState = UnitState {
+  stOuts : OrdMap UnitOut,
+  stStored : OrdMap String,
+  stIfaces : OrdMap String,
+  stFacts : ProgramFacts,
+  stFiles : List String,
+}
+
+-- Emit the program [units] a unit at a time: the entry's unit, the last, on
+-- stdout, and every other as a file that `<dir>/manifest` lists, a path a
+-- line, in the order given.  Without a [store] the files are `<dir>/u<n>.ll`.
+-- [requirement] is the entry's manifest requirement, [srcName] its source path
+-- and [files] the path the trap sites of each module carry.
+export
+emitUnits : String ->
+  Option UnitStore ->
+  ManifestRequirement ->
+  PassConfig ->
+  RuntimeExternDomain ->
+  ProgramFacts ->
+  String ->
+  List (String, String) ->
+  List (String, List Decl) ->
+  <IO> Unit
+emitUnits dir store requirement config domain facts srcName files units =
+  let entry = match reverse units
+    (mid, _) :: _ => mid
+    [] => ""
+  let typeNames = map snd (buildCtorToType (flatMap snd units))
+  let keyConfig = configText config
+  let bodyLimit = bodyLimitOfEnv ()
+  match planNamedIdentity typeNames (map snd files)
+    None => refuse "units: the program has more types or files than ids"
+    Some identity =>
+      let closures = importClosures entry units
+      emitFrom
+        UnitRun {
+          runDir = dir,
+          runRequirement = requirement,
+          -- The pass lint does not read linked rows, so it would refuse every
+          -- reference to another unit.
+          runConfig = { config | wholeProgram = False, lint = False },
+          runDomain = domain,
+          runSource = srcName,
+          runUnits = units,
+          runEntry = entry,
+          runIdentity = identity,
+          runClosures = closures,
+          runSorted =
+            sortOn
+              ((mid, _) =>
+                (omSize (optionOr omEmpty (omLookup mid closures)), mid))
+              units,
+          runStore = store,
+          runKeyConfig = keyConfig,
+          runFiles =
+            fold (acc (mid, file) => omInsert mid file acc) omEmpty files,
+          runBodyLimit = bodyLimit,
+        }
+        0
+        units
+        UnitState {
+          stOuts = omEmpty,
+          stStored = omEmpty,
+          stIfaces = omEmpty,
+          stFacts = facts,
+          stFiles = [],
+        }
+
+refuse : String -> <IO> Unit
+refuse message =
+  ePutStrLn message
+  stageExit 2
+
+emitFrom : UnitRun -> Int -> List (String, List Decl) -> UnitState -> <IO> Unit
+emitFrom run _ [] state =
+  let listed = joinNl (reverse state.stFiles) ++ "\n"
+  match writeFile "\{run.runDir}/manifest" listed
+    Err reason => refuse "units: no manifest written: \{debug reason}"
+    Ok _ => ()
+emitFrom run n ((mid, decls) :: rest) state =
+  let key = unitKey run state mid decls
+  match (storedUnit run key, key)
+    (Some (file, digest), Some k) => emitFrom run (n + 1) rest { state |
+      stStored = omInsert mid k state.stStored,
+      stIfaces = omInsert mid digest state.stIfaces,
+      stFiles = file :: state.stFiles,
+    }
+    _ =>
+      let visible = visibleTo run mid
+      match readBack run (filter (/= mid) (map fst visible)) state
+        Err why => refuse "unit \{mid}: \{why}"
+        Ok ready => lowerOne run n (mid, decls) visible key rest ready
+
+-- The modules the unit [mid] sees, itself last.  Their order is a function of
+-- the closure alone (`UnitRun.runSorted`): the order the program loaded them
+-- in would let an import added elsewhere reorder what a stored unit was
+-- lowered from.  The entry takes the load order, which is the order the
+-- initialisers run in.
+visibleTo : UnitRun -> String -> List (String, List Decl)
+visibleTo run mid =
+  let seen = optionOr omEmpty (omLookup mid run.runClosures)
+  filter
+    ((other, _) => omHasKey other seen)
+    (if mid == run.runEntry then run.runUnits else run.runSorted)
+
+-- [state] with what each of the units [mids] hands on, read from the store
+-- where the run has not lowered or read it yet.
+readBack : UnitRun -> List String -> UnitState -> <IO> Result String UnitState
+readBack _ [] state = Ok state
+readBack run (mid :: rest) state = match (
+  run.runStore,
+  omLookup mid state.stStored,
+)
+  (Some store, Some key) if not
+    (omHasKey mid state.stOuts) => match readStored store key
+    Err why => Err why
+    Ok out => readBack run rest (withOut mid out state)
+  _ => readBack run rest state
+
+-- [state] with the unit [mid] handing on [out], whose binders the program's
+-- facts did not hold.
+withOut : String -> UnitOut -> UnitState -> UnitState
+withOut mid out state =
+  let facts = state.stFacts
+  { state |
+    stOuts = omInsert mid out state.stOuts,
+    stFacts = { facts |
+      pfBinders = map (addBinderRows out.outRows.urBinders) facts.pfBinders,
+    },
+  }
+
+-- Lower and emit the unit [mid], which sees [visible], and go on to [rest].
+-- lint-disable-next-line rule-threaded-invariant
+lowerOne : UnitRun ->
+  Int ->
+  (String, List Decl) ->
+  List (String, List Decl) ->
+  Option String ->
+  List (String, List Decl) ->
+  UnitState ->
+  <IO> Unit
+lowerOne run n (mid, decls) visible key rest state =
+  let imported =
+    flatMap
+      ((other, _) => match omLookup other state.stOuts
+        Some out if other /= mid => [out]
+        _ => [])
+      visible
+  let foreign =
+    fold
+      (acc (out : UnitOut) => addUnitFacts acc out.outFacts)
+      noUnitFacts
+      imported
+  let declarations = unitDeclarations mid visible
+  let (lowered, optimised) =
+    lowerUnit
+      (unitRows mid (rowsOver imported))
+      run.runConfig
+      state.stFacts
+      declarations
+  let (CProgram binds ctorArities ctorTypes impls contexts declFacts) = lowered
+  let program =
+    CProgram
+      binds
+      ctorArities
+      ctorTypes
+      (impls ++ unitImplHeads foreign)
+      contexts
+      declFacts
+  let isEntry = mid == run.runEntry
+  let (exposedBinds, exposedEntries) = exposed run declarations optimised
+  let handed =
+    sited
+      mid
+      exposedBinds
+      exposedEntries
+      (unfoldingRows
+        (noInlineFnNames declarations ++ run.runConfig.noInline)
+        lowered)
+  let input =
+    withUnit
+      isEntry
+      foreign
+      handed.sitedTables
+      (withSelfChecks
+        False
+        (withNoInlineFns
+          (noInlineFnNames declarations)
+          (makeEmitInput
+            (if isEntry then run.runRequirement else RawUnchecked)
+            run.runDomain
+            (ctorFieldTypeNames declarations)
+            0
+            []
+            []
+            run.runSource)))
+  let plan =
+    buildEmitPlanWithIdentity LlvmBackend run.runDomain run.runIdentity program
+  match strangers run plan
+    names@(_ :: _) =>
+      refuse "unit \{mid}: no program-wide id for \{join ", " names}"
+    [] => match emitUnit input plan program
+      Err defects => refuseLlvmSymbolDefects "" defects
+      Ok (text, told) =>
+        let ownPlan =
+          buildEmitPlanWithIdentity
+            LlvmBackend
+            run.runDomain
+            run.runIdentity
+            lowered
+        match planPackage ownPlan lowered
+          Err defects => refuse "unit \{mid}: \{join "; " defects}"
+          Ok described =>
+            let rows = UnitRows {
+              urBindings = planBindings described,
+              urInstances =
+                linkedInstancesOf described.instances described.methods,
+              urUnfoldings = handed.sitedUnfoldings,
+              urBinds = handed.sitedBinds,
+              urEntries = handed.sitedEntries,
+              urBinders =
+                filterMap
+                  (binderRowIn state.stFacts.pfBinders)
+                  (bodyBinderIds exposedBinds exposedEntries),
+            }
+            let isStored = isSome key || isRoundTrip ()
+            let rowsText =
+              if isStored then encodeUnitRows (canonical rows) else ""
+            let factsText = if isStored then encodeUnitFacts told else ""
+            let digest = interfaceDigest run mid decls rowsText factsText
+            let files =
+              if isEntry then
+                putStr text
+                Ok []
+              else
+                written run n key [text, rowsText, factsText, digest]
+            match files
+              Err why => refuse "unit \{mid}: \{why}"
+              Ok file => match handedOn rows told rowsText factsText
+                Err why => refuse "unit \{mid}: \{why}"
+                Ok out =>
+                  let next = withOut mid out state
+                  emitFrom run (n + 1) rest { next |
+                    stFiles = file ++ next.stFiles,
+                    stIfaces =
+                      if isSome key then
+                        omInsert mid digest next.stIfaces
+                      else
+                        next.stIfaces,
+                  }
+
+-- Write a lowered unit that is not the entry's: a keyed unit's [texts], which
+-- are its IR, its rows, its emitter facts and its interface digest, to the
+-- store, any other's IR beside the manifest.  Answers the IR file the manifest
+-- lists.
+written : UnitRun ->
+  Int ->
+  Option String ->
+  List String ->
+  <IO> Result String (List String)
+written run n key texts = match (run.runStore, key, texts)
+  (Some store, Some k, [text, rowsText, factsText, digest]) =>
+    let (ll, rowsPath, factsPath, ifacePath) = storedFiles store k
+    map
+      (_ => [ll])
+      (writeAllAtomically [
+        (ll, text),
+        (rowsPath, rowsText),
+        (factsPath, factsText),
+        (ifacePath, digest),
+      ])
+  (_, _, text :: _) =>
+    let file = "\{run.runDir}/u\{debug n}.ll"
+    match writeFile file text
+      Ok _ => Ok [file]
+      Err reason => Err "not written: \{debug reason}"
+  _ => Err "not written: no text"
+
+-- Whether every lowered unit goes through its stored form
+-- (`MEDAKA_UNIT_ROUNDTRIP=1`), so that a run with no store hands on what a
+-- later run would read back.
+isRoundTrip : Unit -> <IO> Bool
+isRoundTrip () = getEnv "MEDAKA_UNIT_ROUNDTRIP" == Some "1"
+
+-- What a lowered unit hands on: what a later process would read back of it,
+-- every binder under an id of its own.  A body that another unit inlined
+-- carries its binders' ids into that unit's bodies, and a unit that sees both
+-- would otherwise meet one id where a process that read the two back meets
+-- two, and number its own stored binders differently (`canonical`).  A round
+-- trip (`isRoundTrip`) decodes [rowsText] and [factsText] for it as well.
+handedOn : UnitRows ->
+  UnitFacts ->
+  String ->
+  String ->
+  <IO> Result String UnitOut
+handedOn rows told rowsText factsText =
+  if isRoundTrip () then match (
+    decodeUnitRows rowsText,
+    decodeUnitFacts factsText,
+  )
+    (Ok back, Ok facts) =>
+      Ok UnitOut { outRows = freshened back, outFacts = facts }
+    (Err why, _) => Err "rows do not read back: \{why}"
+    (_, Err why) => Err "facts do not read back: \{why}"
+  else
+    Ok UnitOut { outRows = freshened rows, outFacts = told }
+
+-- The types and files [plan] numbers that the program-wide identity of [run]
+-- does not: another unit would give such a name another id.
+strangers : UnitRun -> EmitPlan -> List String
+strangers run plan = match plan.identity
+  Err _ => []
+  Ok planned =>
+    let found : IdentityPlan = planned
+    let known = run.runIdentity
+    if omSize found.types == omSize known.types
+      && omSize found.files == omSize known.files then
+      []
+    else
+      filter (name => not (omHasKey name known.types)) (omKeys found.types)
+        ++ filter (name => not (omHasKey name known.files)) (omKeys found.files)

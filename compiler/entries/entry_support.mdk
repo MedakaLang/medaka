@@ -494,6 +494,15 @@ refuseJson path cj =
   writeDiagJson path cj
   stageExit emitDiagExitCode
 
+-- The two prelude texts this process's emit drive read, runtime then core: a
+-- unit store keys the prelude's unit by them (`tools.emit_units`).
+emitPreludeRef : Ref (Option (String, String))
+emitPreludeRef = Ref None
+
+export
+emitPreludeSources : Unit -> Option (String, String)
+emitPreludeSources () = !emitPreludeRef
+
 -- #2072: the FFI-stamp discriminator, derived before anything elaborates and
 -- handed to the emit in its ask.  `ffiStampModeOwned` defaults to "apply the
 -- `extern` declaration rules", so a drive given no ownership rejects a
@@ -517,6 +526,7 @@ emitLoaded : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List D
   List (String, List Decl) ->
   <IO> Unit
 emitLoaded runEmit srcs shipped store frontOf coreP entry roots mods runtimeD coreD modsD =
+  emitPreludeRef := Some srcs
   -- A store's prelude is held inside the drive, once its profile is selected.
   if isNone store then holdShippedPrelude shipped
   -- Only a `medaka test` scratch entry stands for another file: the
@@ -1146,6 +1156,13 @@ stampSiteFiles : List (String, String, List Decl) ->
 stampSiteFiles mods modules1 =
   let base = siteBaseOfArgs (args ())
   stampModulePaths (map (modulePath base) mods) modules1
+
+-- Each module of [mods] with the path `stampSiteFiles` stamps into it, in order.
+export
+siteFilesOf : List (String, String, List Decl) -> <IO> List (String, String)
+siteFilesOf mods =
+  let base = siteBaseOfArgs (args ())
+  map (modulePath base) mods
 
 -- Stamp each module's path, given as (module, path), into its trap sites.
 export

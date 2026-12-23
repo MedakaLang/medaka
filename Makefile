@@ -212,8 +212,14 @@ inlang-types:
 ##
 ## The Core IR walk rewrites, folds and collects binders over every `CExpr`
 ## constructor; no entry imports this sibling.
+##
+## The exact Core IR codec round-trips every constructor; no entry imports the
+## module or its sibling.
+##
+## The unit-rows codec and binder renumbering; no entry imports the module or
+## its sibling.
 inlang-ir-core-tests:
-	./medaka test compiler/ir/core_ir_lower_test.mdk compiler/ir/let_group_test.mdk compiler/ir/core_pass_test.mdk compiler/ir/core_lint_test.mdk compiler/ir/core_walk_test.mdk compiler/ir/extern_lower_test.mdk
+	./medaka test compiler/ir/core_ir_lower_test.mdk compiler/ir/let_group_test.mdk compiler/ir/core_pass_test.mdk compiler/ir/core_lint_test.mdk compiler/ir/core_walk_test.mdk compiler/ir/extern_lower_test.mdk compiler/ir/core_codec_test.mdk compiler/ir/unit_rows_test.mdk compiler/ir/core_locs_test.mdk
 
 ## Support property siblings have no production entry and require explicit discovery.
 inlang-support-ordmap-test:
@@ -277,8 +283,10 @@ inlang-eval-eval-test:
 ##
 ## The LLVM runtime preamble (backend/llvm_preamble.mdk): each row renders as
 ## the declaration its parts describe, and the registry checks calls against it.
+##
+## The unit-facts codec of llvm_emit.mdk round-trips every field.
 inlang-backend-llvm-emit-tests:
-	./medaka test compiler/backend/llvm_emit_orarm_test.mdk compiler/backend/llvm_emit_fastcc_test.mdk compiler/backend/llvm_emit_bytelit_test.mdk compiler/backend/llvm_preamble_test.mdk compiler/backend/trmc_analysis_test.mdk compiler/backend/extern_catalog_test.mdk compiler/backend/impl_groups_test.mdk
+	./medaka test compiler/backend/llvm_emit_orarm_test.mdk compiler/backend/llvm_emit_fastcc_test.mdk compiler/backend/llvm_emit_bytelit_test.mdk compiler/backend/llvm_preamble_test.mdk compiler/backend/trmc_analysis_test.mdk compiler/backend/extern_catalog_test.mdk compiler/backend/impl_groups_test.mdk compiler/backend/llvm_emit_test.mdk
 
 ## support/hooks.mdk has no importer until the first hooks consumer lands, so
 ## no entry's closure reaches it.

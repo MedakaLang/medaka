@@ -27,7 +27,7 @@
 import support.path.{hostTextAt}
 import fs.{makeDirAll}
 import support.diag_codes.{DiagCode(..)}
-import support.util.{joinWith, joinNl, envOr}
+import support.util.{joinWith, joinNl, envOr, splitOnChar}
 import string.{words, contains, startsWith, endsWith, split, trimAscii, lines}
 import support.stage_count.{forwardStageLines}
 import io.{runCommandOk}
@@ -1260,11 +1260,16 @@ runBuildNativeRootsGo paths tmpDir options frontGate =
       withStrictEmit emitProg1 emitArgs1
     else
       (emitProg1, emitArgs1)
-  let (emitProg, emitArgs) =
+  let (emitProg3, emitArgs3) =
     if useNative then
       withPreludeCompiler emitProg2 emitArgs2
     else
       (emitProg2, emitArgs2)
+  let (emitProg, emitArgs) =
+    if envOr "MEDAKA_BUILD_UNITS" "" == "1" then
+      withUnitEmit (joinPath tmpDir "units") emitProg3 emitArgs3
+    else
+      (emitProg3, emitArgs3)
   -- The build's packages and the libraries they declare are judged before the
   -- emitter runs, so a fault in them prints alone.
   let place = EntryPlace {
@@ -2413,9 +2418,10 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
         -- A linker reads archives left to right, and the VM's extern
         -- adapters call into the process runtime.
         Ok (vm ++ [process, stdio])
+      let unitInputs = unitInputsBeside llPath
       let objInputs runtimes =
         if preludeObj == "" then
-          [llPath, rtInput] ++ runtimes
+          [llPath] ++ unitInputs ++ [rtInput] ++ runtimes
         else
           [llPath, preludeObj, rtInput] ++ runtimes
       -- `--stamp-build`'s provenance object, LAST so it overrides the weak,
@@ -2484,6 +2490,29 @@ preludeObjOf _ =
 -- and runCommand takes no environment, and `env` is POSIX on both platforms.  argv[0]
 -- stays the emitter's own absolute path, so its argv[0]-relative asset lookup is
 -- unaffected.
+-- The same idiom for a unit build: the emitter writes every unit but the
+-- entry's into [dir], which this makes, and the entry's to stdout.
+withUnitEmit : String -> String -> List String -> <IO> (String, List String)
+withUnitEmit dir prog args =
+  let _ = makeDir dir
+  (
+    "env",
+    [
+        "MEDAKA_EMIT_UNITS=1",
+        "MEDAKA_UNIT_DIR=\{dir}",
+        prog,
+      ]
+      ++ args,
+  )
+
+-- The units a unit build's emitter wrote for the entry at [llPath], as its
+-- manifest lists them.
+unitInputsBeside : String -> <IO> List String
+unitInputsBeside llPath =
+  match readFile (joinPath (joinPath (dirOf llPath) "units") "manifest")
+    Ok text => filter (line => line /= "") (splitOnChar '\n' text)
+    Err _ => []
+
 withEmitHalf : String -> String -> List String -> (String, List String)
 withEmitHalf half prog args =
   ("env", ["MEDAKA_EMIT_HALF=\{half}", prog] ++ args)

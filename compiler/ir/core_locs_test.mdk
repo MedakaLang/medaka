@@ -1,0 +1,375 @@
+-- Sibling test module for `compiler/ir/core_locs.mdk` ([P-TEST-SIBLING]).
+--
+-- Each sample holds its locations in one position, so a position the walk misses
+-- fails for that sample alone.  Every location names `sampleFile`, and the
+-- encoders are the observers: what they write is what must not keep the file.
+
+import list.{drop, take}
+import string.{contains}
+import ir.core_locs.{mapBindLocs, mapEntryLocs, mapUnfoldingLocs}
+import test.{expectAll, expectTrue, expectEqual}
+import frontend.ast.{
+  Lit(..),
+  Loc(..),
+  TyConOrigin(..),
+  Ty(..),
+  Constraint(..),
+  EffAtomTy(..),
+  EffParamTy(..),
+  Addr(..),
+  Pat(..),
+  RecPatField(..),
+  BinderId(..),
+}
+import ir.core_ir.{
+  CExpr(..),
+  CallMode(..),
+  CallSite(..),
+  CField(..),
+  CArm(..),
+  CGuard(..),
+  CTree(..),
+  FailSite(..),
+  CTBranch(..),
+  CHead(..),
+  CStmt(..),
+  CBind(..),
+  CClause(..),
+  CImplEntry(..),
+  CImplBody(..),
+  ImplSym(..),
+  Unfolding(..),
+  UnfoldHead(..),
+  UnfoldTarget(..),
+  LinkedUnfolding(..),
+  siteSentinelName,
+}
+import ir.core_codec.{encodeBodies}
+import ir.unit_rows.{UnitRows(..), encodeUnitRows}
+
+-- ── locations ───────────────────────────────────────────────────────────────
+
+sampleFile : String
+sampleFile = "sample_file_qq.mdk"
+
+loc : Loc
+loc = Loc sampleFile 3 4 5 6
+
+nowhere : Loc
+nowhere = Loc "" 1 0 1 0
+
+erase : Loc -> Loc
+erase _ = Loc "ZZ" 7 7 7 7
+
+shift : Loc -> Loc
+shift (Loc file line col endLine endCol) =
+  if file == "" then
+    Loc file line col endLine endCol
+  else
+    Loc file (line + 1000) col (endLine + 1000) endCol
+
+-- ── samples ─────────────────────────────────────────────────────────────────
+
+bid : BinderId
+bid = BinderId "mod.sub" 17
+
+unit : CExpr
+unit = CLit LUnit
+
+-- a located pattern and a located expression, to fill one position each
+lp : Pat
+lp = PVar "x" loc bid
+
+le : CExpr
+le = CUnOp "-" unit "" loc
+
+siteArgs : List CExpr
+siteArgs = [
+  CLit (LString sampleFile),
+  CLit (LInt 10),
+  CLit (LInt 2),
+  CLit (LInt 10),
+  CLit (LInt 9),
+]
+
+bare : CallSite
+bare = CallSite CallExact False nowhere
+
+siteVar : CExpr
+siteVar = CVar siteSentinelName AGlobal
+
+con : Ty
+con = TyCon {
+  tyConName = "Int",
+  tyConLoc = Some loc,
+  tyConOrigin = OriginBuiltin,
+}
+
+atom : EffAtomTy
+atom = EffAtomTy {
+  eatLabel = "FileRead",
+  eatOrigin = OriginModule "fs",
+  eatParam = EPTop,
+  eatLoc = Some loc,
+  eatPattern = False,
+}
+
+tys : List Ty
+tys = [
+  con,
+  TyApp con (TyVar "a"),
+  TyApp (TyVar "a") con,
+  TyFun con (TyVar "a"),
+  TyFun (TyVar "a") con,
+  TyTuple [TyVar "a", con],
+  TyEffect [atom] ["e"] (TyVar "a"),
+  TyEffect [] ["e"] con,
+  TyConstrained
+    [
+      Constraint {
+        constraintHead = "Eq",
+        constraintArgs = [con],
+        constraintOrigin = OriginBuiltin,
+        constraintLoc = None,
+      },
+    ]
+    (TyVar "a"),
+  TyConstrained
+    [
+      Constraint {
+        constraintHead = "Eq",
+        constraintArgs = [TyVar "a"],
+        constraintOrigin = OriginBuiltin,
+        constraintLoc = Some loc,
+      },
+    ]
+    (TyVar "a"),
+  TyConstrained [] con,
+  TyNamed "n" con None,
+  TyNamed "n" (TyVar "a") (Some atom),
+  TyQual con [EPTop] None,
+  TyQual (TyVar "a") [EPTop] (Some loc),
+  TyRow [atom] ["r"] None,
+  TyRow [] ["r"] (Some loc),
+  TyAuth [EPTop] (Some loc),
+]
+
+pats : List Pat
+pats =
+  [
+      lp,
+      PCon "Just" OriginBuiltin [PWild, lp],
+      PCons lp PWild,
+      PCons PWild lp,
+      PTuple [PWild, lp],
+      PList [PWild, lp],
+      PAs "all" loc bid PWild,
+      PAs "all" nowhere bid lp,
+      POr [PWild, lp],
+      PRec "R" OriginBuiltin [RecPatField "a" loc bid None] False,
+      PRec "R" OriginBuiltin [RecPatField "a" nowhere bid (Some lp)] True,
+      PAnn lp (TyVar "a"),
+    ]
+    ++ map (t => PAnn PWild t) tys
+
+trees : List CTree
+trees = [
+  CTFail (NoArm loc),
+  CTFail (LetRefuted loc),
+  CTFail (VariantMiss loc "Con"),
+  CTGuard 0 (CTFail (NoArm loc)),
+  CTSwitch [CTBranch HNil (CTFail (NoArm loc))] (CTLeaf 0),
+  CTSwitch [] (CTFail (NoArm loc)),
+  CTDrop (CTFail (NoArm loc)),
+]
+
+arms : List CArm
+arms = [
+  CArm lp [] unit,
+  CArm PWild [CGBool le] unit,
+  CArm PWild [CGBind lp unit] unit,
+  CArm PWild [CGBind PWild le] unit,
+  CArm PWild [] le,
+  CArmAlt lp [] 0,
+  CArmAlt PWild [CGBool le] 0,
+]
+
+exprs : List CExpr
+exprs =
+  [
+      le,
+      CApp (CVar "f" AGlobal) [unit] (CallSite CallExact True loc),
+      CApp le [unit] bare,
+      CApp (CVar "f" AGlobal) [unit, le] bare,
+      CApp siteVar siteArgs bare,
+      CApp (CApp siteVar (take 2 siteArgs) bare) (drop 2 siteArgs) bare,
+      CApp
+        (CStatic (CApp siteVar (take 4 siteArgs) bare))
+        (drop 4 siteArgs)
+        bare,
+      CLam [PWild, lp] unit,
+      CLam [] le,
+      CLet False lp unit unit,
+      CLet False PWild le unit,
+      CLet False PWild unit le,
+      CLetGroup [CBind "g" [] loc bid] unit,
+      CLetGroup [CBind "g" [CClause [lp] unit] nowhere bid] unit,
+      CLetGroup [CBind "g" [CClause [] le] nowhere bid] unit,
+      CLetGroup [] le,
+      CMatch le [],
+      CDecision le [] (CTLeaf 0),
+      CIf le unit unit,
+      CIf unit le unit,
+      CIf unit unit le,
+      CBinPrim "+" unit unit "" loc,
+      CBinPrim "+" le unit "" nowhere,
+      CBinPrim "+" unit le "" nowhere,
+      CUnOp "-" le "" nowhere,
+      CTuple [unit, le],
+      CList [unit, le],
+      CRecord "R" [CField "a" 0 le],
+      CFieldAccess le "lbl" "Rec" 0,
+      CRecordUpdate "R" le [],
+      CRecordUpdate "R" unit [CField "a" 0 le],
+      CVariantUpdate "Con" le [],
+      CVariantUpdate "Con" unit [CField "a" 0 le],
+      CArray [unit, le],
+      CRangeList le unit True,
+      CRangeList unit le True,
+      CRangeArray le unit False,
+      CRangeArray unit le False,
+      CBlock [CSExpr le],
+      CBlock [CSLet False lp unit],
+      CBlock [CSLet False PWild le],
+      CBlock [CSAssign "r" le],
+      CStatic le,
+    ]
+    ++ map (a => CMatch unit [a]) arms
+    ++ map (a => CDecision unit [a] (CTLeaf 0)) arms
+    ++ map (t => CDecision unit [] t) trees
+
+bindOf : CExpr -> CBind
+bindOf e = CBind "f" [CClause [] e] nowhere bid
+
+binds : List CBind
+binds =
+  [CBind "f" [] loc bid]
+    ++ map (p => CBind "f" [CClause [p] unit] nowhere bid) pats
+    ++ map bindOf exprs
+
+entries : List CImplEntry
+entries =
+  let sym = ImplSym "tg" "if" "ky"
+  let tagged ps e = CImplEntry "m" 1 1 (CImplTagged "T" "k" "i" sym [0] ps e)
+  let dflt ps e = CImplEntry "m" 1 1 (CImplDefault "i" "T" "k" sym [0] ps e)
+  [tagged [lp] unit, tagged [] le, dflt [lp] unit, dflt [] le]
+
+unfoldingRow : Unfolding -> LinkedUnfolding
+unfoldingRow u = LinkedUnfolding { luTarget = TopLevel "w", luUnfolding = u }
+
+unfoldings : List LinkedUnfolding
+unfoldings = map unfoldingRow [
+  Forward 1 (HeadVar "g" AGlobal) loc,
+  ForwardAtLeast 0 1 2 (HeadVar "g" AGlobal) loc,
+  ForwardWithLiteral (LInt 1) 1 (HeadVar "g" AGlobal) loc,
+]
+
+-- ── observers ───────────────────────────────────────────────────────────────
+
+bindText : CBind -> String
+bindText b = encodeBodies [b] []
+
+entryText : CImplEntry -> String
+entryText e = encodeBodies [] [e]
+
+rowText : LinkedUnfolding -> String
+rowText row = encodeUnitRows UnitRows {
+  urBindings = [],
+  urInstances = [],
+  urUnfoldings = [row],
+  urBinds = [],
+  urEntries = [],
+  urBinders = [],
+}
+
+-- The samples [bad] holds for, by their text, so a failure names them.
+failing : (a -> String) -> (a -> Bool) -> List a -> List String
+failing text bad samples = map text (filter bad samples)
+
+-- ── identity ────────────────────────────────────────────────────────────────
+
+test "the identity leaves every bind, entry and unfolding as it was" = expectAll
+  [
+    expectEqual
+      []
+      (failing
+        bindText
+        (b => bindText (mapBindLocs (l => l) b) /= bindText b)
+        binds),
+    expectEqual
+      []
+      (failing
+        entryText
+        (e => entryText (mapEntryLocs (l => l) e) /= entryText e)
+        entries),
+    expectEqual
+      []
+      (failing
+        rowText
+        (r => rowText (mapUnfoldingLocs (l => l) r) /= rowText r)
+        unfoldings),
+  ]
+
+-- ── erasure ─────────────────────────────────────────────────────────────────
+
+-- [x] is unaffected by a shift once erased, the shift does change it, and the
+-- erased text names no sample location.
+erased : ((Loc -> Loc) -> a -> a) -> (a -> String) -> a -> Bool
+erased walk text x =
+  let once = text (walk erase x)
+  once == text (walk erase (walk shift x))
+    && text (walk shift x) /= text x
+    && contains sampleFile (text x)
+    && not (contains sampleFile once)
+
+test "erasing every location of a bind removes what a shift changes" =
+  expectEqual
+    []
+    (failing bindText (b => not (erased mapBindLocs bindText b)) binds)
+
+test "erasing every location of an impl entry removes what a shift changes" =
+  expectEqual
+    []
+    (failing entryText (e => not (erased mapEntryLocs entryText e)) entries)
+
+test "erasing every location of an unfolding removes what a shift changes" =
+  expectEqual
+    []
+    (failing rowText (r => not (erased mapUnfoldingLocs rowText r)) unfoldings)
+
+-- ── the trap-site literal ───────────────────────────────────────────────────
+
+mapped : CExpr -> CExpr
+mapped e = match mapBindLocs (_ => Loc "g.mdk" 1 2 3 4) (bindOf e)
+  CBind _ [CClause _ e2] _ _ => e2
+  _ => unit
+
+test "a trap-site literal comes back as the literals of the new location" = expectTrue
+  (match mapped (CApp siteVar siteArgs bare)
+    CApp (CVar "$site" _) [CLit (LString "g.mdk"), CLit (LInt 1), CLit (LInt 2), CLit (LInt 3), CLit (LInt 4)] _ =>
+      True
+    _ => False)
+
+test "a curried trap-site literal keeps its spine" =
+  let curried =
+    CApp (CApp siteVar (take 2 siteArgs) bare) (drop 2 siteArgs) bare
+  expectTrue (match mapped curried
+    CApp (CApp (CVar "$site" _) [CLit (LString "g.mdk"), CLit (LInt 1)] _) [CLit (LInt 2), CLit (LInt 3), CLit (LInt 4)] _ =>
+      True
+    _ => False)
+
+test "the same literals under another name are left alone" = expectTrue
+  (match mapped (CApp (CVar "site" AGlobal) siteArgs bare)
+    CApp _ [CLit (LString "sample_file_qq.mdk"), CLit (LInt 10), _, _, _] _ =>
+      True
+    _ => False)

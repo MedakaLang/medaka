@@ -1353,6 +1353,183 @@ pcg_link() {
   )
 }
 
+# ---- UNITS: one LLVM module a source module, lowered only when its key is new ----
+#
+# MEDAKA_BUILD_UNITS=1 asks a one-stage build's builder for the CLI a unit at a time
+# (compiler/tools/emit_units.mdk). The builder prints the entry unit, writes every
+# other unit under the key of what it was lowered from into the store
+# MEDAKA_UNIT_STORE names, lowering only the units whose key the store does not
+# hold, and lists every unit's IR file in $UNIT_DIR/manifest. A builder that
+# predates units prints the whole program and writes no manifest, and the build
+# goes on as it would without the switch.
+#
+# A two-stage build asks its own emitter the same, and tells it which compiler it
+# is (MEDAKA_UNIT_COMPILER): FP_FULL, which is what the ./medaka it compiles
+# answers when it runs as the emitter (runtime/medaka_cli_gc.c), and that binary
+# is the builder of the builds after. So the units a two-stage build stores are
+# the ones the next one-stage build finds.
+#
+# The store is one directory for the box, as the module store is: a key holds the
+# compiler's fingerprint, the module's source and what its imports hand on, and
+# no path.
+#
+# A unit's key changes whenever anything it imports does, and its IR mostly does
+# not: a comment in a module everything imports gives every unit a new key and
+# the same text. So a unit is compiled under the digest of its IR, from
+# <store>/ir/<digest>.ll into <store>/objects-<toolchain and flags>/<digest>.o,
+# and <key>.sum holds the digest: a unit that was not lowered is not hashed,
+# copied or compiled, and one that was lowered into the text it had costs its
+# hashing. The bitcode carries the path of the file it was compiled from, which
+# then names the text and is the same in every tree, so the link cache serves a
+# unit wherever its text is unchanged.
+UNIT_STORE_SHARED="$MEDAKA_SCRATCH/medaka-unit-store"
+UNIT_STORE_DAYS=2
+UNIT_DIR="$WORK/units"
+UNITS=0
+UNIT_STORE=""
+if [ "${MEDAKA_BUILD_UNITS:-0}" = "1" ] && [ -n "$PCG_BIN" ]; then
+  UNITS=1
+  UNIT_STORE="${MEDAKA_UNIT_STORE-$UNIT_STORE_SHARED}"
+  # The link reads the objects' paths from a response file, which splits at blanks.
+  case "$UNIT_STORE$UNIT_DIR" in *[!A-Za-z0-9_./+,:@=-]*) UNITS=0 ;; esac
+fi
+
+# unit_dirs: an empty $UNIT_DIR for an emit to list its units in, and the store.
+unit_dirs() {
+  rm -rf "$UNIT_DIR"
+  mkdir -p "$UNIT_DIR"
+  [ -z "$UNIT_STORE" ] || mkdir -p "$UNIT_STORE" 2>/dev/null
+}
+
+# unit_place SRC DST: DST holds SRC's bytes, put there whole.
+unit_place() {
+  ln "$1" "$2" 2>/dev/null && return 0
+  [ -f "$2" ] && return 0
+  cp "$1" "$2.tmp.$$" 2>/dev/null && mv -f "$2.tmp.$$" "$2"
+}
+
+# unit_link <entry.ll> <out-binary> <-O level> <errfile> [extra clang args ...]:
+# pcg_link for a program that came as units.
+unit_link() {
+  _ull="$1"; _uout="$2"; _uopt="$3"; _uerr="$4"
+  shift 4
+  case "$_ull"  in /*) ;; *) _ull="$PWD/$_ull" ;; esac
+  case "$_uout" in /*) ;; *) _uout="$PWD/$_uout" ;; esac
+  case "$_uerr" in /*) ;; *) _uerr="$PWD/$_uerr" ;; esac
+  _udir="$WORK/unit.$$"
+  rm -rf "$_udir"
+  mkdir -p "$_udir" || { echo "units: cannot create $_udir" >>"$_uerr"; return 1; }
+  _utag="$(pcg_key_text unit-objects-v1 "$_uopt" -flto=thin $GC_SECTION_CFLAGS | pcg_digest)" \
+    || { echo "units: no digest for the object directory" >>"$_uerr"; return 1; }
+  _uobjdir="$UNIT_STORE/objects-$_utag"
+  [ -z "$UNIT_STORE" ] || mkdir -p "$_uobjdir" "$UNIT_STORE/ir" || return 1
+  PCG_MODE_USED="$PCG_MODE"
+  PCG_PARTS_USED="$(wc -l < "$UNIT_DIR/manifest" | tr -d ' ')"
+  (
+    cd "$_udir" || exit 1
+    _ut0="$(date +%s)"
+    : > objs; : > todo; : > tohash
+    # The digests of the units that have none yet: those this run lowered.
+    if [ -n "$UNIT_STORE" ]; then
+      while IFS= read -r _u; do
+        case "$_u" in
+          "$UNIT_STORE"/*.ll) [ -s "${_u%.ll}.sum" ] || printf '%s\n' "$_u" >> tohash ;;
+        esac
+      done < "$UNIT_DIR/manifest"
+    fi
+    if [ -s tohash ]; then
+      pcg_hash_files < tohash > hashed 2>/dev/null || { echo "units: cannot hash the units' IR" >>"$_uerr"; exit 1; }
+      while read -r _us _u; do
+        case "$_us" in *[!0-9a-f]*|'') echo "units: no digest for $_u" >>"$_uerr"; exit 1 ;; esac
+        printf '%s\n' "$_us" > "${_u%.ll}.sum.tmp.$$" && mv -f "${_u%.ll}.sum.tmp.$$" "${_u%.ll}.sum" || exit 1
+      done < hashed
+    fi
+    while IFS= read -r _u; do
+      _ui="$_u"; _uo="$_u.o"
+      if [ -n "$UNIT_STORE" ]; then
+        case "$_u" in
+          "$UNIT_STORE"/*.ll)
+            _us=
+            read -r _us < "${_u%.ll}.sum" || :
+            [ "${#_us}" = 64 ] || { echo "units: no digest for $_u" >>"$_uerr"; exit 1; }
+            _ui="$UNIT_STORE/ir/$_us.ll"; _uo="$_uobjdir/$_us.o"
+            [ -f "$_ui" ] || unit_place "$_u" "$_ui" || { echo "units: cannot place $_ui" >>"$_uerr"; exit 1; } ;;
+        esac
+      fi
+      printf '%s\n' "$_uo" >> objs
+      [ -s "$_uo" ] || printf '%s\n%s\n' "$_ui" "$_uo" >> todo
+    done < "$UNIT_DIR/manifest"
+    # A pool of $MEDAKA_CODEGEN_JOBS workers, each taking every JOBSth unit, as
+    # pcg_link compiles partitions. An object is renamed into place whole.
+    _j=0
+    while [ "$_j" -lt "$MEDAKA_CODEGEN_JOBS" ]; do
+      (
+        _k=0
+        while IFS= read -r _u && IFS= read -r _uo; do
+          if [ $(( _k % MEDAKA_CODEGEN_JOBS )) = "$_j" ]; then
+            if "$CC" -x ir "$_uopt" -flto=thin -c $GC_SECTION_CFLAGS "$_u" -o "$_uo.tmp.$$.$_k" 2>"err.$_k" \
+               && [ -s "$_uo.tmp.$$.$_k" ] && mv -f "$_uo.tmp.$$.$_k" "$_uo"
+            then :
+            else rm -f "$_uo.tmp.$$.$_k"; : > "failed.$_k"
+            fi
+          fi
+          _k=$(( _k + 1 ))
+        done < todo
+      ) &
+      _j=$(( _j + 1 ))
+    done
+    wait
+    for _uf in failed.*; do
+      [ -e "$_uf" ] || continue
+      echo "units: unit ${_uf#failed.} of the units to compile produced no ThinLTO object:" >>"$_uerr"
+      cat "err.${_uf#failed.}" >>"$_uerr" 2>/dev/null
+      exit 1
+    done
+    # The entry unit is compiled under one name in every build, for the reason a
+    # partition is: the bitcode carries it.
+    ln "$_ull" entry.ll 2>/dev/null || cp "$_ull" entry.ll || exit 1
+    if ! pcg_cached_compile entry.ll "$_uopt" entry.err; then
+      echo "units: the entry unit produced no ThinLTO object:" >>"$_uerr"
+      cat entry.err >>"$_uerr" 2>/dev/null
+      exit 1
+    fi
+    _ut1="$(date +%s)"
+    _rtd="$ROOT/runtime"
+    rm -f runtime-src
+    ln -s "$ROOT/runtime" runtime-src 2>/dev/null && [ -f runtime-src/medaka_rt.c ] && _rtd=runtime-src
+    # $PCG_LTO_LDFLAGS and the GC flag vars are deliberately unquoted word lists.
+    "$CC" -pthread "$_uopt" -flto=thin $PCG_LTO_LDFLAGS "$@" $GC_SECTION_CFLAGS $GC_CFLAGS \
+          @objs entry.ll.o "$_rtd/medaka_rt.c" "$_rtd"/vm/*.c "$_rtd/medaka_process.c" "$_rtd/medaka_stdio.c" $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$_uout" 2>>"$_uerr"
+    _urc=$?
+    echo "  codegen: $PCG_PARTS_USED units and the entry; $(wc -l < tohash | tr -d ' ') lowered, $(( $(wc -l < todo | tr -d ' ') / 2 )) compiled, the entry $PCG_LAST, in $(( _ut1 - _ut0 ))s; ThinLTO link $(( $(date +%s) - _ut1 ))s."
+    exit "$_urc"
+  ) || return 1
+  # What this build used is the store's newest: unit_store_evict goes by access
+  # times, and a unit that was not lowered was not read.
+  if [ -n "$UNIT_STORE" ]; then
+    sed -n 's/\.ll$//p' "$UNIT_DIR/manifest" | awk '{ print $0 ".ll"; print $0 ".rows"; print $0 ".facts"; print $0 ".sum" }' \
+      | xargs touch -a -c 2>/dev/null || true
+  fi
+  return 0
+}
+
+# cli_link: the link of ./medaka, from units when the builder listed them.
+cli_link() {
+  if [ "$UNITS" = "1" ] && [ -s "$UNIT_DIR/manifest" ]; then unit_link "$@"; else pcg_link "$@"; fi
+}
+
+# Nothing in the compiler deletes a unit, so this does, once a day, as
+# module_store_evict does for the module store. A store named by MEDAKA_UNIT_STORE
+# is the caller's.
+unit_store_evict() {
+  [ "${MEDAKA_UNIT_STORE+set}" = set ] && return 0
+  [ -d "$UNIT_STORE_SHARED" ] || return 0
+  [ -z "$(find "$UNIT_STORE_SHARED/.swept" -mtime -1 2>/dev/null)" ] || return 0
+  : > "$UNIT_STORE_SHARED/.swept" 2>/dev/null || return 0
+  find "$UNIT_STORE_SHARED" -type f ! -name .swept -atime +"$UNIT_STORE_DAYS" -delete 2>/dev/null
+  return 0
+}
+
 # ---- THE STDLIB PACKAGE: emitted once per build, compiled once per distinct text ----
 #
 # `medaka` links the package beside its own whole-program copy of the stdlib: the
@@ -1573,7 +1750,14 @@ module_store_evict() {
 # alternating pairs), and printed the same IR.
 builder_emit() {
   [ "${MEDAKA_MODULE_STORE+set}" = set ] || mkdir -p "$MODULE_STORE_SHARED" 2>/dev/null
+  # Units for the CLI's graph alone (see UNITS): any other graph is one module.
+  _be_units=0
+  if [ "$UNITS" = "1" ] && [ "$4" = "$CLI" ]; then
+    _be_units=1
+    unit_dirs
+  fi
   MEDAKA_MODULE_STORE="${MEDAKA_MODULE_STORE-$MODULE_STORE_SHARED}" \
+    MEDAKA_EMIT_UNITS="$_be_units" MEDAKA_UNIT_DIR="$UNIT_DIR" MEDAKA_UNIT_STORE="$UNIT_STORE" MEDAKA_UNIT_COMPILER= \
     MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-0}" MEDAKA_EMIT_AUDIT="${MEDAKA_EMIT_AUDIT:-0}" \
     MEDAKA_EMITTER_MODE=1 "$1" "$RUNTIME" "$CORE" "$4" "$SELFHOST" "$STDLIB" > "$2" 2>"$3"
   case "$?" in
@@ -1594,10 +1778,20 @@ emit_graph() {
     builder_emit "$BUILDER" "$out_ll" "$err_file" "$target"
     return $?
   fi
-  if "$EMITTER" "$RUNTIME" "$CORE" "$target" "$SELFHOST" "$STDLIB" > "$out_ll" 2>"$err_file"; then
+  # This tree's emitter compiles the CLI a unit at a time under UNITS, as the
+  # compiler FP_FULL names when its stamp says it was built from these sources.
+  _eg_units=0
+  if [ "$UNITS" = "1" ] && [ "$target" = "$CLI" ] && [ -n "$EMITTER_FP" ] && [ "$EMITTER_FP" = "$FP_FULL" ]; then
+    _eg_units=1
+    unit_dirs
+  fi
+  if MEDAKA_EMIT_UNITS="$_eg_units" MEDAKA_UNIT_DIR="$UNIT_DIR" MEDAKA_UNIT_STORE="$UNIT_STORE" MEDAKA_UNIT_COMPILER="$FP_FULL" \
+     "$EMITTER" "$RUNTIME" "$CORE" "$target" "$SELFHOST" "$STDLIB" > "$out_ll" 2>"$err_file"; then
     abi_matches "$out_ll" && return 0
     echo "emitter IR does not match runtime ABI $ABI_VERSION" >> "$err_file"
   fi
+  # A reseeded emitter is another compiler: it emits the whole program.
+  rm -rf "$UNIT_DIR"
   reseed_emitter || return 1
   echo "  retrying emit with the seed-bootstrapped emitter ..."
   "$EMITTER" "$RUNTIME" "$CORE" "$target" "$SELFHOST" "$STDLIB" > "$out_ll" 2>"$err_file" || return 1
@@ -1963,7 +2157,7 @@ else
   LINK_B_T0="$(date +%s)"
   if [ -n "$PCG_BIN" ]; then
     echo "stage B: $PCG_MODE codegen ($MEDAKA_CODEGEN_JOBS jobs, $PCG_BIN) -> $OUT ..."
-    if ! pcg_link "$CLI_LL" "$OUT_NEW" "$CLI_OPT" "$WORK/cc.err" "$PROV_O" "$PKG_O" "$PKG_LDFLAG"; then
+    if ! cli_link "$CLI_LL" "$OUT_NEW" "$CLI_OPT" "$WORK/cc.err" "$PROV_O" "$PKG_O" "$PKG_LDFLAG"; then
       rm -f "$OUT_NEW"
       echo "FAIL ($PCG_MODE codegen, medaka): $(cat "$WORK/cc.err")"; exit 1
     fi
@@ -1997,7 +2191,7 @@ else
       LINK_B_T0="$(date +%s)"
       echo "stage B: package: it differs from the one linked, so linking again with it ..."
       rm -f "$OUT_NEW"
-      if ! pcg_link "$CLI_LL" "$OUT_NEW" "$CLI_OPT" "$WORK/cc.err" "$PROV_O" "$PKG_O" "$PKG_LDFLAG"; then
+      if ! cli_link "$CLI_LL" "$OUT_NEW" "$CLI_OPT" "$WORK/cc.err" "$PROV_O" "$PKG_O" "$PKG_LDFLAG"; then
         rm -f "$OUT_NEW"
         echo "FAIL ($PCG_MODE codegen, medaka, second link): $(cat "$WORK/cc.err")"; exit 1
       fi
@@ -2115,6 +2309,7 @@ fi
 
 pcg_evict_objects
 [ "$ONE_STAGE" = "1" ] && module_store_evict
+[ "$UNITS" = "1" ] && unit_store_evict
 
 echo
 echo "BUILT $OUT"

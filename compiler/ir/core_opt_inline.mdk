@@ -20,8 +20,11 @@ import ir.core_ir.{
   CStmt(..),
   CTBranch(..),
   CTree(..),
+  DeclFacts(..),
   FailSite(..),
+  LinkedRows(..),
   MethodEvidence(..),
+  entryArityKey,
   entryKey,
   entryMethod,
   entryParts,
@@ -159,6 +162,13 @@ data Inliner = Inliner {
   inDictCallees : OrdMap (Int, Callee),
   inEntries : OrdMap Callee,
   inFacts : SimplifyFacts,
+  -- the binder table, the rows of the units before this one, and the callees
+  -- already read from those rows (`foreignFunction`)
+  inTable : Option BinderTypeTable,
+  inLinked : LinkedRows,
+  inForeign : Ref (OrdMap (Option Callee)),
+  inForeignDict : Ref (OrdMap (Option (Int, Callee))),
+  inForeignEntries : Ref (OrdMap (Option Callee)),
   inFresh : Ref Int,
   inTrial : Ref Bool,
   inPath : String,
@@ -180,7 +190,7 @@ inlineCallsFor : InlineReach ->
   Option BinderTypeTable ->
   CProgram ->
   CProgram
-inlineCallsFor reach noInline table prog =
+inlineCallsFor reach noInline table (prog@(CProgram _ _ _ _ _ declFacts)) =
   let facts = programFacts table prog
   let inliner = Inliner {
     inReach = reach,
@@ -188,6 +198,11 @@ inlineCallsFor reach noInline table prog =
     inDictCallees = dictCalleeTable noInline table facts prog,
     inEntries = entryTable facts prog,
     inFacts = facts,
+    inTable = table,
+    inLinked = declFacts.factLinked,
+    inForeign = Ref omEmpty,
+    inForeignDict = Ref omEmpty,
+    inForeignEntries = Ref omEmpty,
     inFresh = Ref 0,
     inTrial = Ref False,
     inPath = "",
@@ -574,7 +589,59 @@ destructured _ _ _ _ _ rhs = rhs
 -- The callee a top-level function [f] names, unless a binder in [scope] rebinds it.
 lookupFunction : Inliner -> OrdMap Unit -> String -> Option Callee
 lookupFunction inliner scope f =
-  if omHasKey f scope then None else omLookup f inliner.inCallees
+  if omHasKey f scope then
+    None
+  else match omLookup f inliner.inCallees
+    Some callee => Some callee
+    None => foreignFunction inliner f
+
+-- The callee a function of another unit is, from the body its unit exposes
+-- (`LinkedRows.linkedBodies`).  Each name is judged once.
+foreignFunction : Inliner -> String -> Option Callee
+foreignFunction inliner f = match omLookup f !inliner.inForeign
+  Some found => found
+  None =>
+    let found = match omLookup f inliner.inLinked.linkedBodies
+      Some bind =>
+        omLookup
+          f
+          (calleeRow omEmpty inliner.inTable inliner.inFacts bind omEmpty)
+      None => None
+    inliner.inForeign := omInsert f found !inliner.inForeign
+    found
+
+foreignDictCallee : Inliner -> String -> Option (Int, Callee)
+foreignDictCallee inliner f = match omLookup f !inliner.inForeignDict
+  Some found => found
+  None =>
+    let found = match omLookup f inliner.inLinked.linkedBodies
+      Some bind => match unreadDictionaries bind
+        Some (count, stripped) =>
+          let row =
+            calleeRow omEmpty inliner.inTable inliner.inFacts stripped omEmpty
+          match omLookup f row
+            Some callee => Some (count, callee)
+            None => None
+        None => None
+      None => None
+    inliner.inForeignDict := omInsert f found !inliner.inForeignDict
+    found
+
+foreignEntry : Inliner -> String -> String -> Option Callee
+foreignEntry inliner method word =
+  let key = entryRowKey method word
+  match omLookup key !inliner.inForeignEntries
+    Some found => found
+    None =>
+      let rows = inliner.inLinked.linkedEntryBodies
+      let found = match omLookup (entryArityKey method word) rows
+        Some [ent] =>
+          omLookup key (entryRow inliner.inFacts omEmpty ent omEmpty)
+        Some ents =>
+          omLookup key (clausesRow inliner.inFacts key (reverseL ents) omEmpty)
+        None => None
+      inliner.inForeignEntries := omInsert key found !inliner.inForeignEntries
+      found
 
 -- The callee a constrained function [f] given [count] dictionaries names, when
 -- its body reads none of them, unless a binder in [scope] rebinds it.
@@ -582,17 +649,26 @@ lookupDictCallee : Inliner -> OrdMap Unit -> String -> Int -> Option Callee
 lookupDictCallee inliner scope f count =
   if omHasKey f scope then
     None
-  else match omLookup f inliner.inDictCallees
-    Some (n, callee) if n == count => Some callee
-    _ => None
+  else
+    let row = match omLookup f inliner.inDictCallees
+      Some own => Some own
+      None => foreignDictCallee inliner f
+    match row
+      Some (n, callee) if n == count => Some callee
+      _ => None
 
 -- The entry a method occurrence names: its evidence is a constant `RKey` and
 -- supplies no dictionary.
 lookupEntry : Inliner -> String -> MethodEvidence -> Option Callee
 lookupEntry inliner method ev = match ev.meDispatch
   RKey word _ _ =>
-    if isEmpty ev.mePrereqs && isEmpty ev.meContext then
-      omLookup (entryRowKey method word) inliner.inEntries
+    if isEmpty ev.mePrereqs
+      && isEmpty
+        ev.meContext then match (omLookup
+      (entryRowKey method word)
+      inliner.inEntries)
+      Some callee => Some callee
+      None => foreignEntry inliner method word
     else
       None
   _ => None
