@@ -1,0 +1,14 @@
+base   default-gc instr 68.613 G cycles 77.045 G cpu 26.90 s wall 20.50 s rss 2123 MB out 9a86dbbb
+cand5  default-gc instr 57.263 G cycles 68.330 G cpu 24.58 s wall 18.65 s rss 2040 MB out 9a86dbbb
+base   default-gc instr 69.579 G cycles 79.644 G cpu 27.82 s wall 21.42 s rss 2123 MB out 9a86dbbb
+cand5  default-gc instr 57.265 G cycles 69.225 G cpu 24.36 s wall 18.37 s rss 2040 MB out 9a86dbbb
+base   default-gc instr 68.507 G cycles 81.421 G cpu 29.33 s wall 22.74 s rss 2123 MB out 9a86dbbb
+cand5  default-gc instr 57.267 G cycles 63.493 G cpu 22.40 s wall 16.30 s rss 2039 MB out 9a86dbbb
+base   default-gc instr 68.631 G cycles 76.779 G cpu 26.76 s wall 20.45 s rss 2124 MB out 9a86dbbb
+cand5  default-gc instr 57.274 G cycles 69.017 G cpu 24.87 s wall 18.35 s rss 2040 MB out 9a86dbbb
+base   default-gc instr 68.613 G cycles 83.459 G cpu 29.89 s wall 22.86 s rss 2123 MB out 9a86dbbb
+cand5  default-gc instr 57.262 G cycles 68.567 G cpu 24.44 s wall 18.20 s rss 2040 MB out 9a86dbbb
+base   default-gc instr 68.603 G cycles 80.976 G cpu 28.69 s wall 22.19 s rss 2124 MB out 9a86dbbb
+cand5  default-gc instr 57.265 G cycles 68.553 G cpu 24.53 s wall 18.38 s rss 2040 MB out 9a86dbbb
+base   default-gc instr 68.541 G cycles 79.556 G cpu 27.78 s wall 21.56 s rss 2124 MB out 9a86dbbb
+cand5  default-gc instr 57.262 G cycles 68.809 G cpu 24.67 s wall 18.34 s rss 2040 MB out 9a86dbbb

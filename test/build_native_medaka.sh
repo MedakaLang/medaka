@@ -48,6 +48,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # FP_ENTRY, FP_ROOTS, HASH_KIND, hash_stream, fp_full_file_list, src_fingerprint_full.
 . "$ROOT/test/lib/emitter_fingerprint.sh"
 . "$ROOT/test/lib/builder_share.sh"
+. "$ROOT/test/lib/interface_stamp.sh"
 CC="${CC:-clang}"
 STACK_SIZE="${STACK_SIZE:-0x20000000}"
 
@@ -66,26 +67,8 @@ STACK_SIZE="${STACK_SIZE:-0x20000000}"
 # this figure indefinitely.
 # (Not applied to the parallel oracle build, where 10× the RSS causes memory
 # pressure that erases the win — see test/build_oracles.sh.) User env value wins.
-# The stdlib package emit is bound by collection at that size and takes its own,
-# PKG_HEAP. CPU seconds and peak RSS of that emit: 1 GiB 48 / 1.6 GB, 2 GiB 32 /
-# 2.4 GB, 3 GiB 24 / 3.4 GB, 4 GiB 20 / 4.5 GB; a GC_FREE_SPACE_DIVISOR of 2 gains
-# nothing over the runtime's 1. 3 GiB, because the package emit runs beside the CLI
-# emit (about 9 GB together) and this box runs two builds: a machine of 14 GiB or
-# more with 10 GiB available (macOS has no such figure, so there the total alone
-# decides). The CLI graph keeps 1 GiB: 4 GiB would save it 3% of its instructions
-# and about 10% of its CPU for another 1.1 GB. A GC_INITIAL_HEAP_SIZE in the
-# environment wins for both.
-pkg_heap_default() {
-  if [ -r /proc/meminfo ]; then
-    awk '/^MemTotal:/ { total = $2 } /^MemAvailable:/ { free = $2 }
-      END { print (total >= 14680064 && free >= 10485760) ? "3221225472" : "1073741824" }' /proc/meminfo
-  elif _mem="$(sysctl -n hw.memsize 2>/dev/null)" && [ "${_mem:-0}" -ge 15032385536 ]; then
-    echo 3221225472
-  else
-    echo 1073741824
-  fi
-}
-PKG_HEAP="${GC_INITIAL_HEAP_SIZE:-$(pkg_heap_default)}"
+# The stdlib package emit runs at the same size: 7 to 8 CPU-seconds and 1.3 GB at
+# 1 GiB, no faster at 2 or 3 GiB (archive/perf/2026-12-23-package-emit.hNhXkT/REPORT.md).
 export GC_INITIAL_HEAP_SIZE="${GC_INITIAL_HEAP_SIZE:-1073741824}"
 OUT="${1:-$ROOT/medaka}"
 EMITTER="$ROOT/medaka_emitter"
@@ -460,7 +443,6 @@ toolchain_fingerprint() {
 }
 FP_TOOLCHAIN="$(toolchain_fingerprint)" || exit 1
 echo "build toolchain: $("$CC" --version | head -n 1) ($FP_TOOLCHAIN)"
-echo "stdlib package emit initial GC heap: $PKG_HEAP bytes"
 
 toolchain_matches() {
   [ -f "$1" ] && [ "$(cat "$1")" = "$FP_TOOLCHAIN" ]
@@ -1402,14 +1384,13 @@ esac
 # pkg_build <dir> <-O level>: leaves <dir>/package.o, or the reason in <dir>/error.
 # PKG_WITH, when set, is a `medaka` to emit it with in place of $EMITTER.
 PKG_WITH=""
-# No collection headroom for this emit (runtime/medaka_gc_headroom.c says why), and
-# its own initial heap (PKG_HEAP).
+# No collection headroom for this emit (runtime/medaka_gc_headroom.c says why).
 pkg_emit() {
   if [ -n "$PKG_WITH" ]; then
-    GC_INITIAL_HEAP_SIZE="$PKG_HEAP" MEDAKA_GC_HEADROOM="${MEDAKA_GC_HEADROOM:-1}" \
+    MEDAKA_GC_HEADROOM="${MEDAKA_GC_HEADROOM:-1}" \
       MEDAKA_EMITTER_MODE=1 MEDAKA_EMIT_HALF=package "$PKG_WITH" "$RUNTIME" "$CORE" "$STDLIB"
   else
-    GC_INITIAL_HEAP_SIZE="$PKG_HEAP" MEDAKA_GC_HEADROOM="${MEDAKA_GC_HEADROOM:-1}" \
+    MEDAKA_GC_HEADROOM="${MEDAKA_GC_HEADROOM:-1}" \
       MEDAKA_EMIT_HALF=package "$EMITTER" "$RUNTIME" "$CORE" "$STDLIB"
   fi
 }
@@ -1545,11 +1526,34 @@ reseed_emitter() {
 }
 
 # The builder keeps its typecheck results, per module, in the directory
-# MEDAKA_MODULE_STORE names (compiler/driver/module_store.mdk): the default is
-# this tree's .medaka/module-store, and an empty value turns it off.  The files
-# are keyed by the builder's own fingerprint, so they serve until it is replaced.
-# Deleting the directory costs the next build its time and nothing else.
-#
+# MEDAKA_MODULE_STORE names (compiler/driver/module_store.mdk); an empty value
+# turns it off. The default is one directory for the box. An entry is addressed
+# by its key, which holds the module's source, the sources of all it imports and
+# the builder's own fingerprint, so every tree with that builder is served what
+# any of them checked, and a tree that returns to an earlier version of a module
+# finds it. Only this function writes there, and every graph it compiles is this
+# project's: the key says nothing of which project a module belongs to.
+# Deleting the directory costs the next builds their time and nothing else.
+MODULE_STORE_SHARED="$MEDAKA_SCRATCH/medaka-module-store"
+MODULE_STORE_DAYS=2
+
+# Nothing in the compiler deletes an entry, so this does, once a day: every file
+# of the box's store that no build has read for more than MODULE_STORE_DAYS full
+# days. The filesystem's access times say so (relatime keeps them to within a
+# day); where they are not kept, an entry lasts that long from its write and is
+# then checked again. A store named by MEDAKA_MODULE_STORE is the caller's.
+module_store_evict() {
+  [ "${MEDAKA_MODULE_STORE+set}" = set ] && return 0
+  # The store this script kept in each tree before the box had one.
+  rm -rf "$ROOT/.medaka/module-store"
+  [ -d "$MODULE_STORE_SHARED" ] || return 0
+  [ -z "$(find "$MODULE_STORE_SHARED/.swept" -mtime -1 2>/dev/null)" ] || return 0
+  : > "$MODULE_STORE_SHARED/.swept" 2>/dev/null || return 0
+  find "$MODULE_STORE_SHARED" -type f ! -name .swept -atime +"$MODULE_STORE_DAYS" -delete 2>/dev/null
+  find "$MODULE_STORE_SHARED" -mindepth 2 -type d -empty -delete 2>/dev/null
+  return 0
+}
+
 # builder_emit BINARY OUT_LL ERR_FILE TARGET_MDK: a `medaka` as the emitter, over
 # a graph. 0: IR that fits the runtime. 3: it rejected the tree (a parse error or a
 # diagnostic, in ERR_FILE). 4: it crashed, or its IR is for another ABI.
@@ -1568,7 +1572,8 @@ reseed_emitter() {
 # times, and 57.1 and 52.3 CPU-s against 64.3 and 61.2 (2026-12-22, two
 # alternating pairs), and printed the same IR.
 builder_emit() {
-  MEDAKA_MODULE_STORE="${MEDAKA_MODULE_STORE-$ROOT/.medaka/module-store}" \
+  [ "${MEDAKA_MODULE_STORE+set}" = set ] || mkdir -p "$MODULE_STORE_SHARED" 2>/dev/null
+  MEDAKA_MODULE_STORE="${MEDAKA_MODULE_STORE-$MODULE_STORE_SHARED}" \
     MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-0}" MEDAKA_EMIT_AUDIT="${MEDAKA_EMIT_AUDIT:-0}" \
     MEDAKA_EMITTER_MODE=1 "$1" "$RUNTIME" "$CORE" "$4" "$SELFHOST" "$STDLIB" > "$2" 2>"$3"
   case "$?" in
@@ -2048,11 +2053,20 @@ fi
 # fingerprints are unaffected. `--stdlib` is the one list of the modules (core first, in
 # one call so the others share their checking); a module that fails leaves no file and
 # fails the build, its diagnostic naming it.
-if [ "$CLI_STAMP_APPLIES" = "1" ]; then
+#
+# The write is skipped when it would rewrite what is there (iface_fresh,
+# test/lib/interface_stamp.sh): this binary wrote the files from these sources and
+# nothing below stdlib/ changed since.
+IFACE_STAMP="$ROOT/.medaka/stdlib-interfaces.stamp"
+IFACE_SOURCES=""
+[ "${CLI_FP:-}" = "$FP_COMPILER" ] && IFACE_SOURCES="$FP_COMPILER"
+if [ "$CLI_STAMP_APPLIES" = "1" ] && ! iface_fresh "$IFACE_STAMP" "$ROOT/stdlib" "$OUT" "$IFACE_SOURCES"; then
+  rm -f "$IFACE_STAMP"
   if ! MEDAKA_ROOT="$ROOT" "$OUT" interface write --stdlib >"$WORK/iface.out" 2>&1; then
     echo "FAIL: '$OUT interface write --stdlib' failed, so some stdlib interface files (.mdki, .mdke, .mdkd) are not fresh:"
     cat "$WORK/iface.out"; exit 1
   fi
+  iface_stamp "$IFACE_STAMP" "$ROOT/stdlib" "$OUT" "$IFACE_SOURCES"
 fi
 
 # Record WHICH SOURCE this emitter was built from — FP_FULL (compiler + runtime), so
@@ -2100,6 +2114,7 @@ if [ "$ONE_STAGE" != "1" ] && [ -z "${CI:-}" ] && [ "$CLI_STAMP_APPLIES" = "1" ]
 fi
 
 pcg_evict_objects
+[ "$ONE_STAGE" = "1" ] && module_store_evict
 
 echo
 echo "BUILT $OUT"

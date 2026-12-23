@@ -1,0 +1,31 @@
+#!/bin/sh
+# sbS.sh: the box-wide module store, measured with a private one. Tree A = this branch's head, called main in the clone, builds cold and stores a builder.
+# Trees B and C = the same with one module edited each (different modules); each takes the builder. B's emit fills the store, C's is served from it.
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+O=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt
+W=/var/tmp/medaka-scratch/claude-0/s/008116583886
+C=$O/sbS-cache; X=$O/sbS-store; H=$(git -C "$R" rev-parse HEAD)
+rm -rf "$C" "$X" "$W/sbSA" "$W/sbSB" "$W/sbSC"
+mk() {
+  git clone -q --shared --no-checkout "$R" "$1" || return 1
+  git -C "$1" checkout -q --detach "$H" || return 1
+  git -C "$1" update-ref refs/remotes/origin/main "$H" || return 1
+}
+b() { # label tree
+  ( cd "$2" && MEDAKA_BUILD_CACHE_DIR="$C" MEDAKA_MODULE_STORE="$X" MEDAKA_STAGE_COUNTS=1 MEDAKA_CODEGEN_JOBS=4 MEDAKA_PCG_TIMES=1 \
+    sh /var/tmp/medaka-build-slots/run.sh /usr/bin/time -v sh "$2/test/build_native_medaka.sh" > "$O/sbS.$1.log" 2>&1 )
+  echo "$1 rc=$? wall=$(awk '/Elapsed/{print $NF}' "$O/sbS.$1.log") cpu=$(awk '/User time/{u=$NF} /System time/{s=$NF} END{print u+s}' "$O/sbS.$1.log") rss_GB=$(awk '/Maximum resident/{printf "%.2f", $NF/1048576}' "$O/sbS.$1.log") load=$(cut -d' ' -f1 /proc/loadavg) store_MB=$(du -sm "$X" 2>/dev/null | cut -f1) store_dirs=$(ls "$X/modules" 2>/dev/null | wc -l)"
+  grep -E "codegen: partition|^cold start|^stage A: (not|rebuilt)|^stage B: (built|builder|package|the builder)|^builder:|module store|FAIL" "$O/sbS.$1.log" | cut -c1-200
+  printf 'main = println (debug (map (x => x + 1) [1, 2, 3]))\n' > "$O/sb.smoke.mdk"
+  echo "   smoke: run=$("$2/medaka" run "$O/sb.smoke.mdk" 2>&1 | head -1) strict=$(MEDAKA_STRICT=1 "$2/medaka" --version 2>&1 | head -1)"
+}
+mk "$W/sbSA" || exit 1
+b A "$W/sbSA"
+mk "$W/sbSB" || exit 1
+sed -i 's|^logMcp s = ePutStrLn (stringConcat \["\[mcp\] ", s\])$|logMcp s = ePutStrLn (stringConcat ["[mcp] ", s, ""])|' "$W/sbSB/compiler/tools/mcp.mdk"
+git -C "$W/sbSB" status --short | head -2
+b B "$W/sbSB"
+mk "$W/sbSC" || exit 1
+printf '%s\n' '-- one more line' >> "$W/sbSC/compiler/tools/fmt.mdk"
+git -C "$W/sbSC" status --short | head -2
+b C "$W/sbSC"

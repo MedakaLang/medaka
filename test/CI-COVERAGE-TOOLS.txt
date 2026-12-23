@@ -604,6 +604,11 @@ test/lib/builder_share         shell library, not a script: sourced by test/buil
                                before storing its `medaka` as the builder other trees take. Defines
                                one function; running it does nothing observable. Its behavior is
                                asserted by test/diff_compiler_preflight_base.sh.
+test/lib/interface_stamp       shell library, not a script: sourced by test/build_native_medaka.sh,
+                               which asks it whether the stdlib's interface files are those the
+                               build would write before writing them again. Defines three
+                               functions; running it does nothing observable. Its behavior is
+                               asserted by test/diff_compiler_preflight_base.sh.
 test/lib_engines_differential  the BODY of the three-engine differential, not a gate in its own
                                right (#3946): test/diff_compiler_engines_part{1,2,3}.sh each exec
                                it with ENGINE_PART=<k>, and those three are the registry gates,

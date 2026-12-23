@@ -3,7 +3,8 @@ import frontend.ast.{
 }
 import types.tc_types.{
   TcEnv(..), ModuleCtx(..), InvocationView(..), PublishedInvocationView(..),
-  DriveOutputs(..), DriveInputs(..), Polarity(..), Kind(..), manifestDriverFor
+  DriveOutputs(..), DriveInputs(..), Polarity(..), Kind(..), PolarityTable,
+  manifestDriverFor
 }
 import types.publish.{PubScheme(..), freezePub, zonkScheme, emptyZonk}
 import types.repr.{Scheme(..), Mono(..), normalize, spineParts}
@@ -191,14 +192,26 @@ refKey = tabKeyOf NsType OriginBuiltin "Ref"
 arrayKey : TabKey
 arrayKey = tabKeyOf NsType OriginBuiltin "Array"
 
--- The one whole-table writer for `dataParamPolarityRef`: it keeps the name index
--- in step with the list.
+-- The one whole-table writer for `dataParamPolarityRef`: the table arrives with
+-- its name index, so the two cells stay in step.
 export
-setPolarityTable : ModuleCtx -> List (TabKey, List Polarity) -> Unit
-setPolarityTable mctx tab =
+setPolarityTable : ModuleCtx -> PolarityTable -> Unit
+setPolarityTable mctx (tab, idx) =
   mctx.mcCells.dataParamPolarityRef := tab
-  mctx.mcCells.dataParamPolarityIdxRef :=
-    fold pushIndexed omEmpty (reverseL tab)
+  mctx.mcCells.dataParamPolarityIdxRef := idx
+
+-- The table of [rows] alone.
+export
+polarityTableOf : List (TabKey, List Polarity) -> PolarityTable
+polarityTableOf rows = extendPolarityTable rows ([], omEmpty)
+
+-- [entries] in order, ahead of [table]'s rows.
+export
+extendPolarityTable : List (TabKey, List Polarity) ->
+  PolarityTable ->
+  PolarityTable
+extendPolarityTable entries (tab, idx) =
+  (entries ++ tab, fold pushIndexed idx (reverseL entries))
 
 -- Prepend one entry, so it shadows an older entry for the same type.
 export
@@ -209,13 +222,12 @@ pushPolarityEntry mctx entry = pushPolarityEntries mctx [entry]
 export
 pushPolarityEntries : ModuleCtx -> List (TabKey, List Polarity) -> Unit
 pushPolarityEntries mctx entries =
-  mctx.mcCells.dataParamPolarityRef :=
-    entries ++ mctx.mcCells.dataParamPolarityRef.value
-  mctx.mcCells.dataParamPolarityIdxRef :=
-    fold
-      pushIndexed
-      mctx.mcCells.dataParamPolarityIdxRef.value
-      (reverseL entries)
+  setPolarityTable
+    mctx
+    (extendPolarityTable entries (
+      mctx.mcCells.dataParamPolarityRef.value,
+      mctx.mcCells.dataParamPolarityIdxRef.value,
+    ))
 
 pushIndexed : OrdMap (List (TabKey, List Polarity)) ->
   (TabKey, List Polarity) ->

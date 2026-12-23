@@ -823,7 +823,9 @@ After stage B, `test/build_native_medaka.sh` runs `./medaka interface write stdl
 fails the build if that fails. It sits after the three-way stage-B choice (skip-if-fresh, build-cache
 hit, real link), so all three paths leave a freshly derived, gitignored `stdlib/core.mdki`; a stale
 file never survives a build. It is skipped when the output is not `$ROOT/medaka`, because that binary
-resolves a different stdlib root. CI does not ship the file in the build-once artifact: the
+resolves a different stdlib root, and when the write would change nothing: the stamp
+`.medaka/stdlib-interfaces.stamp` names the binary that wrote the files, its sources and the number of
+files, and nothing below `stdlib/` is newer than it (`iface_fresh`, `test/lib/interface_stamp.sh`). CI does not ship the file in the build-once artifact: the
 `binary: artifact` arm of `.github/actions/setup-medaka/action.yml` re-runs `interface write` and
 `interface verify` after the download.
 

@@ -358,7 +358,9 @@ unknownTo : Supervisor ->
 unknownTo sup slot w name arguments = do
   tools <- declaredTools w
   what <- match lookup name tools
-    None => Some "has no tool `\{name}`"
+    None =>
+      Some
+        "has no tool `\{name}` (it has \{joinText ", " (map (fst >> quoted) tools)})"
     Some known => match filter (isUnknown known) arguments
       [] => None
       unknown =>
@@ -810,9 +812,8 @@ withRemarks _ member = member
 -- Whether a call changes the files it names itself. Their change while it ran
 -- is then its answer, and no reason to call again.
 writesFiles : String -> List (String, Json) -> Bool
-writesFiles "medaka_fmt" arguments =
-  lookup "check" arguments /= Some (JBool True)
-    && isNone (lookup "source" arguments)
+writesFiles "medaka_check" arguments =
+  lookup "fix" arguments == Some (JBool True)
 writesFiles "medaka_rename" arguments =
   lookup "dryRun" arguments /= Some (JBool True)
 writesFiles _ _ = False

@@ -89,6 +89,32 @@ prop "OrdMap pair construction uses the last duplicate value" (rows : List (Stri
   all ((k, _) => omLookup k tree == modelGet k (reverse bounded)) bounded
     && wellFormed tree
 
+-- Five or more pairs take the sorted build and fewer the inserts; both must
+-- overwrite the map they extend, and the later of two pairs with one key wins.
+prop "OrdMap pair construction onto a map matches inserting each pair in order" (base : List (String, Int)) (rows : List (String, Int)) =
+  let narrow = map ((k, v) => (intToString (stringLength k % 6), v))
+  let before = omFromPairs (narrow base) omEmpty
+  let after = omFromPairs (narrow rows) before
+  let inserted = fold (m (k, v) => omInsert k v m) before (narrow rows)
+  omKeys after == omKeys inserted
+    && all (k => omLookup k after == omLookup k inserted) (omKeys inserted)
+    && wellFormed after
+
+test "OrdMap pair and name construction of five or more entries onto a map" =
+  let before = omFromPairs [("b", 1), ("z", 2)] omEmpty
+  let rows = [("a", 10), ("b", 11), ("c", 12), ("a", 13), ("d", 14), ("e", 15)]
+  let after = omFromPairs rows before
+  let names =
+    omFromNames ["q", "b", "a", "q", "c", "d"] (omFromNames ["z"] omEmpty)
+  expectAll [
+    expectEqual ["a", "b", "c", "d", "e", "z"] (omKeys after),
+    expectEqual
+      [Some 13, Some 11, Some 12, Some 14, Some 15, Some 2]
+      (map (k => omLookup k after) (omKeys after)),
+    expectEqual ["a", "b", "c", "d", "q", "z"] (omKeys names),
+    expectTrue (wellFormed after && wellFormed names),
+  ]
+
 prop "OrdMap value mapping preserves keys and commutes with lookup" (rows : List (String, Int)) (key : String) =
   let before = omFromPairs rows omEmpty
   let after = omMapValues (+ 1) before

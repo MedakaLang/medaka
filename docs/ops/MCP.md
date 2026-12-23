@@ -6,10 +6,7 @@ sits in front of it: it keeps one connection open and asks the right compiler fo
 each call. Sections 1, 2 and 5 hold for both. The design is in
 [MCP-AGENT-SERVICE.md](../design/MCP-AGENT-SERVICE.md).
 
-**Status:** IMPLEMENTED — 58d050a7, 2026-07-16 (7 tools); `medaka_references`
-added #870/#912; `medaka_implementations` added for #850, `medaka_explain_dispatch` for #4774, `medaka_preview_edit` for #852, `medaka_rename` for #254. The first 8 tools shipped and merged (#246/#247/#249/#250/#251/
-#252/#255/#870/#912), protocol-version negotiation in place, verified READY
-against the real MCP SDK. This doc covers wiring it into the Medaka repo for
+**Status:** IMPLEMENTED. This doc covers wiring the server into the Medaka repo for
 coding agents and how to use it.
 
 ---
@@ -22,7 +19,7 @@ over stdio — one newline-delimited JSON object per message, exactly the shape
 checks/queries to coding agents: think of it as an LSP, but shaped for an
 agent's tool-call loop instead of an editor's request/notification loop. It
 negotiates the client's requested protocol version (falling back to the
-newest it knows) and advertises 12 tools via `tools/list`. Its `initialize`
+newest it knows) and advertises six tools via `tools/list`. Its `initialize`
 answer has `instructions`: a paragraph on when a tool does better than the shell,
 which a client shows its model before any tool is called (and alone, when the
 client holds tools back until they are searched for).
@@ -38,25 +35,53 @@ and #847).
 A client that has to know which compiler answered can ask for it: see the
 [worker boundary](../design/MCP-WORKER-PROTOCOL.md).
 
-## 2. The 12 tools
+## 2. The six tools
 
 Each appears to an agent as `mcp__medaka__<tool>` once the server is wired in.
-Full argument schemas are self-described over `tools/list`; this is the
-one-line version (positions use 0-based lines and UTF-16 code-unit columns,
-matching the default LSP encoding). This corrects the earlier codepoint-column
-behavior after astral characters; numeric columns from that behavior must be
-updated. The `symbol` addressing option avoids counting columns. LF, CRLF, and lone
-CR end lines; positions must be valid boundaries through EOF, and a column
-inside an astral character's UTF-16 surrogate pair is invalid.
-Parse-error positions from `medaka_symbols` also use 0-based lines; older
-versions returned the parser's 1-based line for that error response. Formatter
-errors use the same coordinate policy, and doctest example lines are zero-based.
+Full argument schemas are self-described over `tools/list`; this is the short version.
+
+| Tool | Args | What it does |
+|------|------|---------------|
+| `medaka_check` | nothing; or `file`, `paths` or `source`; with `dependents?`, `since?`, `fix?`, `lint?`, `limit?` | Type-check and report diagnostics. With no file, check the change (below). `fix` formats first, `lint` adds the style findings |
+| `medaka_find` | `name`; or `file`, `line`, `col` \| `symbol`; or `handle`; with `what?`, `limit?` | Every use of a name (the default), its definition (`what: "definition"`) or the instances of an interface, a type or a method (`what: "impls"`), by binder identity, not spelling |
+| `medaka_find` | `query`, `file?`, `scope?`, `kind?`, `body?`, `limit?`, `cursor?` | Search the project's declared names (or the library's); each row has a signature, doc comment, location and `handle` |
+| `medaka_find` | `file` | The outline of a file: its top-level declarations with source ranges |
+| `medaka_explain` | `file`, `line`, `col` \| `symbol` | The type at a position, and which `impl` a use there takes and why, from the typechecker's record |
+| `medaka_rename` | `newName` with `name`, `handle` or `file`, `line`, `col` \| `symbol`; `dryRun?`, `limit?` | Rename one binder in the whole project and write the files, once the result is checked; or a refusal with its place, and nothing written |
+| `medaka_preview_edit` | `file`, `edits`, `digest?`; or `action`, `text?` with `handle` or `file`, `line`, `col` \| `symbol`; `limit?` | Say what a change of one file does before it is made: the diagnostics that appear and go in the file and in what imports it, and the edits |
+| `medaka_test` | `file`, optional `engine` (`native` default, or `eval`) | Run a file's doctests and property tests |
+
+`medaka_find` decides by its arguments. With `name`, `line` or `handle` it looks a
+symbol up, and `what` is `"uses"`, `"definition"` or `"impls"`. Otherwise it
+searches with `query`, or outlines `file`. With none of them it is an argument error.
+
+A call of one of these names gets an error result that names the tool to call
+instead, such as ``medaka_fmt is medaka_check, with `fix` in this server``:
+
+| Gone name | What answers now |
+|-----------|------------------|
+| `medaka_symbols` | `medaka_find`, with `query` or `file` |
+| `medaka_definition` | `medaka_find`, with `what: "definition"` |
+| `medaka_references` | `medaka_find` |
+| `medaka_implementations` | `medaka_find`, with `what: "impls"` |
+| `medaka_type_at` | `medaka_explain` |
+| `medaka_explain_dispatch` | `medaka_explain` |
+| `medaka_fmt` | `medaka_check`, with `fix` |
+| `medaka_lint` | `medaka_check`, with `lint` |
+
+**Positions.** In arguments, `line` counts from 1 and `col` from 0 in UTF-16 code
+units, the default LSP encoding. A text answer prints a place as `line:col` the same
+way, as `medaka check` does. A document keeps language-server ranges, both numbers
+from 0; the `edits` of `medaka_preview_edit` are such ranges. The `symbol` argument
+avoids counting columns. LF, CRLF and lone CR end lines; positions must be valid
+boundaries through EOF, and a column inside an astral character's UTF-16 surrogate
+pair is invalid. Parse errors and formatter errors follow the same rule.
+
 When the `medaka_test` typecheck gate rejects a program, `typeError` contains
 diagnostic messages without human location prefixes and `typeDiagnostics`
 contains the gate's structured diagnostics and UTF-16 ranges. Setup failures
 remain verbatim text in `typeError` without structured ranges and may contain
-human-formatted locations. Earlier versions embedded one-based human
-locations in that string.
+human-formatted locations.
 A manifest fault (a refused line, a missing path dependency, a `[target]` that cannot be
 read) is neither: `medaka_check` returns its schema document for it, one diagnostic coded
 `R-PACKAGE-MANIFEST` with `range: null`, filed under the manifest and with `isError` set,
@@ -79,13 +104,13 @@ a name a stdlib module does not export is `R-PRIVATE-NAME`
 ``module `list` has no export `nosuchname` ``, as `medaka check` words them. The
 diagnostics are filed under `<source>`.
 
-`medaka_references` names an absolute `file` in the answer as the language server names
+`medaka_find` names an absolute `file` in a list of uses as the language server names
 it (`file:///…`); a relative one keeps `file://` plus the relative path (`./a.mdk` is
 answered as `file://./a.mdk`; a path under a directory, such as `sub/a.mdk`, as
 `file://sub/a.mdk`). A relative `file` is a path, never a URI scheme: one with no `/`
 in it (`a.mdk`), or with a `:` before its first `/` (`proj:x/main.mdk`), is named with
 `./` in front (`file://./a.mdk`, `file://./proj%3Ax/main.mdk`), so it answers as
-`./a.mdk` does. `medaka_type_at` reads its `file` by the same rule.
+`./a.mdk` does. `medaka_explain` reads its `file` by the same rule.
 
 For a file request, `medaka_check` reads verified syntax and checked interfaces
 for imported stdlib modules. A missing file falls back to source for that stage.
@@ -93,59 +118,79 @@ If a file fails validation, the tool uses the source and includes the reason in
 `result.staleStdlibInterfaces`. With `MEDAKA_STRICT=1`, that request returns
 a tool error. The server continues handling subsequent requests.
 
-| Tool | Args | What it does |
-|------|------|---------------|
-| `medaka_check` | `file` \| `paths` \| `source` | Type-check and return structured diagnostics — same schema as `medaka check --json`, with UTF-16 ranges; a manifest fault comes back as its `R-PACKAGE-MANIFEST` document; inline `source` is checked in no project |
-| `medaka_type_at` | `file`, `line`, `col` \| `symbol` | Infer the type/scheme at a position (stateless hover) |
-| `medaka_symbols` | `file` | List top-level declarations with source ranges (document outline) |
-| `medaka_symbols` | `query`, `file?`, `scope?`, `kind?`, `body?`, `limit?`, `cursor?` | Search the project's declared names (or the library's) for a name; each row has a signature, doc comment, location and `handle` |
-| `medaka_definition` | `name`; or `file`, `line`, `col` \| `symbol`; or `handle` | Find the declaration a name resolves to, in any file of the project, its dependencies or the standard library, with its source line |
-| `medaka_references` | `name`; or `file`, `line`, `col` \| `symbol`; or `handle`; `includeDeclaration?`, `limit?` | Find every use of a name, project-wide, import members included, each with its source line — resolves by binder identity, not spelling |
-| `medaka_implementations` | `name`; or `file`, `line`, `col` \| `symbol`; or `handle`; `limit?` | List the instances of an interface, of a type, or of one interface method, derived ones included |
-| `medaka_explain_dispatch` | `file`, `line`, `col` \| `symbol` | Say which `impl` an interface method, operator or literal uses at a position, and why, from the typechecker's record |
-| `medaka_preview_edit` | `file`, `edits`, `digest?`; or `action`, `text?` with `handle` or `file`, `line`, `col` \| `symbol`; `limit?` | Say what a change of one file does before it is made: the diagnostics that appear and go in the file and in what imports it, and the edits |
-| `medaka_rename` | `newName` with `name`, `handle` or `file`, `line`, `col` \| `symbol`; `dryRun?`, `limit?` | Rename one binder in the whole project and write the files, once the result is checked; or a refusal with its place, and nothing written |
-| `medaka_fmt` | `file` \| `paths` \| `source`, `check?` | Format files where they are, as `medaka fmt --write` does; `source` gets its formatted text back |
-| `medaka_lint` | `paths`, `deny?`, `only?`, `disable?` | Run the style linter over one or more files |
-| `medaka_test` | `file`, optional `engine` (`native` default, or `eval`) | Run a file's doctests (and property tests, if any) |
+### Checking a change
 
-**Position addressing (#849), for `medaka_type_at` and the navigation tools:** give `line` plus
-EXACTLY ONE of `col` (0-based UTF-16 code-unit column) or
-`symbol` (a name to locate on that line, so a caller that can't reliably
-count characters doesn't have to). `symbol` is resolved server-side against
-the identifier tokens of the queried line, so a word in a comment or a string
-is not one; a name matching more than one
-identifier on the line reports each match rather than guessing. Any miss —
-an off-identifier `col`, a `symbol` absent from the line, or a `line` past
-EOF — is a clean, actionable result naming the identifiers actually on that
-line (never a bare empty/`null` result indistinguishable from "there's
-nothing here").
+`medaka_check` with no `file`, `paths` or `source` checks what changed:
 
-**Addressing by name.** `medaka_definition`, `medaka_references`,
-`medaka_implementations`, `medaka_rename` and a `medaka_preview_edit` action take a
-`name` in place of a position: a declared name, exactly as written. One call then
-does what took a `medaka_symbols` search and a `handle`. The project searched is the
-one holding `file`, a path, when it is given beside `name`, else the server's. A name
-of the project is preferred to one of the library. To narrow a name several
-declarations have, write before it the dotted path of its module, of its owner (a
-field's record, a method's interface) or both, and a kind word: `map.get`,
-`Gate.name`, `field tools.gate.Gate.name`. A name that still means several is
-answered with each candidate and the `name` that means it alone (`address` in the
-document); `medaka_rename` refuses it with the same list. A local has no declared
-name: give `file`, `line` and `symbol`.
+- **Changed** means the `.mdk` files under the server's working directory that differ
+  from the commit `since` (default `HEAD`; `origin/main` covers a branch's whole
+  change), and those git neither tracks nor ignores. A deleted file is not one.
+  Outside a git repository the call is an argument error that says to pass `paths`.
+  With nothing changed the answer starts `Nothing to check:`.
+- **Dependents are checked by project.** Each changed file under a `medaka.toml`, or in
+  the stdlib, is checked with every file of its project that depends on it, in one
+  process. A file with no manifest above it is a program of its own and is checked
+  alone, under `Checked alone, with no project manifest above it:`. With several
+  projects, each part starts `In <root>:`.
+- **Errors are reported wherever they are, warnings only in the files asked for.** A
+  line counts the warnings left out elsewhere.
+- **`limit`** bounds the files the checks of dependents may load, 5000 by default. A
+  dependent left out is listed on a line that starts `INCOMPLETE:`. A larger `limit`
+  checks more. Files whose types were not checked, because a name does not resolve,
+  are listed too.
+- **Tests.** A last line names the `_test.mdk` files among the files checked and their
+  dependents. The check does not run them.
+- **`fix: true`** formats the changed files in place before checking them, and its
+  report comes first. Without `fix`, the files that are not formatted are named and
+  nothing is written.
+- **`lint: true`** adds the style findings of the files after `Style: `.
 
-**Navigation (#850, #4772).** `medaka_definition`, `medaka_references`,
-`medaka_implementations` and a `medaka_symbols` search answer from one snapshot
-of the project: the text of its files and of the library it reads, as they are
-on disk at the call. What a name means is the reference index's answer
+`dependents: true` with `file` or `paths` checks those files the same way, without the
+`Changed:` line. A change of `area` that one caller no longer fits answers like this:
+
+```
+Changed: shapes.mdk
+Checked 1 file and the 2 files that depend on it, with this compiler and no target profile: 2 errors.
+shapes_test.mdk:3:14-3:27 error T-TYPE-MISMATCH: type mismatch: Bool vs Expectation
+main.mdk:3:7-3:14 error T-NO-IMPL: no impl of Display for (Int -> Int)
+Tests that reach these files: shapes_test.mdk
+```
+
+The command line has the same check as `medaka check --changed [--since REV]`. It
+prints the same text and exits 1 when the text holds an error. It takes no file and
+no other flag.
+
+**Position addressing (#849).** Where a tool takes a position, give `line` plus
+exactly one of `col` or `symbol` (a name to locate on that line, so a caller that
+can't count characters reliably doesn't have to). `symbol` is resolved server-side
+against the identifier tokens of the queried line, so a word in a comment or a string
+is not one; a name matching more than one identifier on the line reports each match
+rather than guessing. A miss (an off-identifier `col`, a `symbol` absent from the
+line, or a `line` past EOF) is an actionable result naming the identifiers on that
+line, never an empty or `null` result.
+
+**Addressing by name.** `medaka_find`, `medaka_rename` and a `medaka_preview_edit`
+action take a `name` in place of a position: a declared name, exactly as written.
+The project searched is the one holding `file`, a path, when it is given beside
+`name`, else the server's. A name of the project is preferred to one of the library.
+To narrow a name several declarations have, write before it the dotted path of its
+module, of its owner (a field's record, a method's interface) or both, and a kind
+word: `map.get`, `Gate.name`, `field tools.gate.Gate.name`. A name that still means
+several is answered with each candidate and the `name` that means it alone (`address`
+in the document); `medaka_rename` refuses it with the same list. A local has no
+declared name: give `file`, `line` and `symbol`.
+
+**Navigation (#850, #4772).** A `medaka_find` lookup or search answers from one
+snapshot of the project: the text of its files and of the library it reads, as they
+are on disk at the call. What a name means is the reference index's answer
 (`compiler/tools/refindex.mdk`), never a match by spelling.
 
 - A **`handle`** (`<snapshot>:<number>:<name>`) from a search names one symbol.
   Treat it as opaque. Once a file of the project or its library has changed, or
   in another server, it is refused with the search to repeat.
-- **Definition** is one location: a function's signature (its first clause when
-  it has none), a method's declaration in its interface. `medaka_implementations`
-  lists the `impl`s.
+- **A definition** is one location: a function's signature (its first clause when
+  it has none), a method's declaration in its interface. `what: "impls"` lists the
+  `impl`s.
 - **Several candidates** come back as `{"ambiguous": true, "note", "matches"}`.
   This happens for a name two imports bind, and for a record field when
   the file reaches more than one field of that name: the record's type decides,
@@ -169,7 +214,7 @@ on disk at the call. What a name means is the reference index's answer
   `unresolvedNames` entry when it is spelled as the symbol asked about. `compiler/tools/token_account_test.mdk`
   holds the list of leftovers in `compiler/`, `stdlib/` and `agent-service/`, which is
   empty.
-- `medaka_references` lists uses in the project's own files. An operator is a use of the
+- A list of uses covers the project's own files. An operator is a use of the
   method it calls (`==` and `/=` of `eq`), at the operator's token. It does not look in
   dependencies or the standard library, nor in a project elsewhere on the disk that
   depends on this one.
@@ -195,19 +240,18 @@ compiler process that gave it: after a rebuild, an idle stop or a crash it is re
 A tool or an argument that a checkout's own compiler does not declare is refused with
 what to do, and that compiler is not asked.
 
-**`medaka_explain_dispatch`** checks the file from source, as `medaka_check` does, and
-reports what that check recorded; it decides nothing itself. `answer` says which kind of
-answer it is:
+**`medaka_explain`** answers the type at the position. It also checks the file from
+source, as `medaka_check` does, and when that check recorded a dispatch there, the
+answer is the type, a newline and the dispatches; it decides nothing itself. Where
+there is no dispatch the answer is the type alone. An operator or a literal is not a
+name, so its answer is the dispatches alone. The document of an answer with a
+dispatch is `{"type"?, "dispatch"}`, and `dispatch` has `answer: "dispatches"`, or is
+the list of matches of an ambiguous `symbol` of which one has a dispatch.
 
-| `answer` | Meaning |
-|----------|---------|
-| `dispatches` | every dispatch of the token there. An operator is at its own token, and a call with several constraints has one row for each. Where the token has none, `unplaced` lists uses of its name that the compiler records without a position, such as a recursive call among top-level functions |
-| `no_dispatch` | the program checks and dispatches nothing there; `dispatchesOnLine` lists what the line has |
-| `not_known` | the token may write a use the compiler records without its token: a method called for a notation (`x <- e`, `a[i]`, `arr[i] := v`, an interpolated string). `possible` lists those beside it, each with the range of an expression near it as `beside`, not `range` |
-| `not_observed` | the check recorded nothing for the file |
-| `withheld` | the program has errors and nothing was recorded there |
-| `no_such_position` | the line has no such column or token |
-
+A dispatch is reported for the token there. An operator is at its own token, and a
+call with several constraints has one row for each. Where the token has none,
+`unplaced` lists uses of its name that the compiler records without a position, such
+as a recursive call among top-level functions.
 A row's `status` is `impl` (with the impl's `requires` and what answered each), `given` (the
 caller supplies the impl; `constraint` is its index among those of the declaration `of`
 names, the index a call's `call_constraint` rows have), `builtin`, `not_decided` (with
@@ -221,7 +265,7 @@ when `derived` is true, which is also where the dispatches of a derived impl's o
 an impl of the prelude has a `uri` and no `range`, because the prelude is parsed without
 positions.
 
-**Changes (#852, #254, #4775).** `medaka_rename` and `medaka_fmt` write.
+**Changes (#852, #254, #4775).** `medaka_rename`, and `medaka_check` with `fix`, write.
 `medaka_preview_edit`, and `medaka_rename` with `dryRun: true`, write nothing and
 return `files`, one entry for a changed file: `file`, `digest` (the SHA-256 of the text
 the edits are for) and `edits` (`range`, `replacement`), which do not overlap and are
@@ -237,10 +281,9 @@ answer.
   document (`files`), not in the text. Should a file fail to be written, the answer
   is an error that names it: the other files are renamed already, so the project
   does not check until that one is done, and the edits of every file follow.
-- **`medaka_fmt`** formats each file of `file` or `paths` where it is, and says which
-  changed. `check: true` writes nothing and says which are not formatted. A
-  byte-pinned file, and formatted text that would not parse, are left as they are and
-  make the result an error; the other files are formatted all the same.
+- **`medaka_check` with `fix`** formats each file where it is, and says which changed.
+  A byte-pinned file, and formatted text that would not parse, are left as they are
+  and make the result an error; the other files are formatted all the same.
 
 - **An edit by range** gives in `expected` the text it replaces, or the call gives the
   file's `digest`. **An edit by declaration** has an `action`: `replace` writes `text`
@@ -294,7 +337,7 @@ answer.
 The `protocolVersion` a client asks for in `initialize` decides it (#848):
 
 - **`2025-06-18` or later:** the one text block is the answer, in lines: codes,
-  zero-based places, messages, fixes, the source line of a use. There is no
+  places as `line:col`, messages, fixes, the source line of a use. There is no
   `structuredContent`. A client that is given both may show its model the document
   alone (Claude Code does), and the document is several times the size of the text:
   in the [M4 evaluation](../findings/mcp-m4-evaluation/REPORT.md) a model was shown
@@ -305,7 +348,7 @@ The `protocolVersion` a client asks for in `initialize` decides it (#848):
   shorter or absent in the text and whole in the object.
 - **An older revision, no `protocolVersion`, or no `initialize`:** the text block holds
   the JSON document as a string, and there is no `structuredContent` except the parse
-  metadata of `medaka_symbols`.
+  metadata of a `medaka_find` outline.
 
 **`isError` says that the call could not be done**: a bad argument, an unreadable
 file, a refusal, a compiler that did not answer, a manifest fault that left the project
@@ -316,23 +359,24 @@ which leads with them, and do not set it. A client cuts the text of an error sho
 
 | Tool | `structuredContent` |
 |------|---------------------|
-| `medaka_check`, `medaka_lint` | `{"files": [{"file", "diagnostics"}]}` |
+| `medaka_check` | `{"files": [{"file", "diagnostics"}]}`, plus `"format"` when `fix` ran or a file is not formatted in a check of the change, and `"lint"` when asked |
+| `medaka_check` of a change, or with `dependents` | `{"files": [{"file", "diagnostics"}], "projects": [{"root", "files", "dependentCount", "entries", "unchecked", "untyped", "tests", "warningsLeftOut", "profile"}]}`, with the same `"format"` and `"lint"` |
+| `"format"` | `{"clean", "written", "files": [{"file", "changed"?, "runs"?, "failed"?}]}`: `runs` counts the runs of lines that changed, `failed` says why a file was left as it was |
+| `"lint"` | `{"files": [{"file", "diagnostics"}]}` |
 | `medaka_test` | the report: `file`, `engine`, `typeError`?, `typeDiagnostics`?, `testDeclsSkipped`, `doctests`, `properties`, `summary` (the text form's `note` is left out) |
-| `medaka_symbols` with `file` alone | `{"symbols": […], "origin", "completeness", "stop", "invalidRegions", "diagnostics"}` |
-| `medaka_symbols` with `query` | `{"snapshot", "total", "symbols": [{"handle", "name", "kind", "module", "owner"?, "public", "uri", "range", "signature", "doc"?, "body"?}], "nextCursor"?, "incomplete"?}` |
-| `medaka_definition` | a hit is `{"locations": [{"uri", "range", "text"}]}`, `text` being the source line, trimmed and at most 200 characters; a miss is `{"matches": [], "note", "identifiersOnLine"?}`; an ambiguous `symbol` is `{"ambiguous", "symbol", "matches": [{"col", "result"}]}`; several candidates for one name are `{"ambiguous", "note", "matches": [a symbol row, with `address` when the call gave a `name`]}` |
-| `medaka_references` | `{"locations": [{"uri", "range", "text"}], "incomplete"?}`; the misses and ambiguities of `medaka_definition` |
-| `medaka_implementations` | `{"name", "kind", "total", "implementations": [{"header", "interface", "uri", "range", "method"?, "usesDefault"?, "derived"?, "library"?}], "incomplete"?}`; the misses and ambiguities of `medaka_definition` |
-| `medaka_explain_dispatch` | `{"answer", …}` as above; an ambiguous `symbol` is `{"ambiguous", "symbol", "matches": [{"col", "result"}]}` |
+| `medaka_find` with `file` alone | `{"symbols": […], "origin", "completeness", "stop", "invalidRegions", "diagnostics"}` |
+| `medaka_find` with `query` | `{"snapshot", "total", "symbols": [{"handle", "name", "kind", "module", "owner"?, "public", "uri", "range", "signature", "doc"?, "body"?}], "nextCursor"?, "incomplete"?}` |
+| `medaka_find`, `what: "definition"` | a hit is `{"locations": [{"uri", "range", "text"}]}`, `text` being the source line, trimmed and at most 200 characters; a miss is `{"matches": [], "note", "identifiersOnLine"?}`; an ambiguous `symbol` is `{"ambiguous", "symbol", "matches": [{"col", "result"}]}`; several candidates for one name are `{"ambiguous", "note", "matches": [a symbol row, with `address` when the call gave a `name`]}` |
+| `medaka_find`, `what: "uses"` | `{"locations": [{"uri", "range", "text"}], "incomplete"?}`; the misses and ambiguities of a definition |
+| `medaka_find`, `what: "impls"` | `{"name", "kind", "total", "implementations": [{"header", "interface", "uri", "range", "method"?, "usesDefault"?, "derived"?, "library"?}], "incomplete"?}`; the misses and ambiguities of a definition |
+| `medaka_explain` | none when the answer is a type alone; with a dispatch, `{"type"?, "dispatch"}`: an operator or a literal has a dispatch and no `type` |
 | `medaka_preview_edit`, `medaka_rename` | `{"files": [{"file", "digest", "edits": [{"range", "replacement"}]}], "new", "gone", "unchangedCount", "unchanged", "unclear"?, "checked": {"entries", "fileCount", "files", "profile", "compiler", "notSearched"?}, "incomplete"?}`, and for a rename `renamed`, `written`, `mentionCount` and `mentions`; or `{"refused", "code", "reason", "places"}` with `isError` |
-| `medaka_fmt` with `source` and `check` | `{"clean"}` |
-| `medaka_fmt` with `file` or `paths` | `{"clean", "written", "files": [{"file", "changed"?, "runs"?, "failed"?}]}`: `runs` counts the runs of lines that changed, `failed` says why a file was left as it was |
 | `medaka_test_job` (agent service) | `{"job", "state", "verdict"?, "why"?, "partial", "engine", "seed", "filter"?, "seconds", "filesSelected", "filesFinished", "running"?, "tests", "files", "failures", "compiler", "changedSince"?, "remarks"?}`; a refusal is `{"state": "refused", "reason"}` |
 
 The agent service's `medaka_search`, `medaka_docs` and `medaka_test_job` follow the same rule (section 4).
-`medaka_type_at`, `medaka_fmt` with `source` and no `check`, and argument and unreadable-file errors
+A `medaka_explain` answer with no dispatch, and argument and unreadable-file errors,
 are plain text in every revision. `tools/list` declares no `outputSchema`, because
-`medaka_fmt` answers in both forms. A client may show its model only one of the two
+a tool answers in more than one form. A client may show its model only one of the two
 parts, so what a caller has to know about the answer, such as a stale build, is in
 both: as text blocks after the first, and as `remarks` in the object. MCP recommends
 that the text be the same JSON; here it is a summary, so read the object, not the text,
@@ -485,8 +529,9 @@ The answer has `job`, `state` (`waiting`, `running`, `finished`), and once finis
   a test has no verdict, or a file's tests are not known. The text says `PARTIAL`.
 - `files` has each file's outcome. Its numbers are null when the run ended before it said
   how many tests it selected; `tests` then leaves that file out, and a remark says so.
-- `failures` has each failure, with a 0-based `line` for a doctest or a `test` block and
-  null for a property. A line inside a `detail` is `medaka test`'s own, counted from 1.
+- `failures` has each failure, with a `line` for a doctest or a `test` block and
+  null for a property. The document's `line` counts from 0; the text says ` at line N`,
+  counted from 1, as does a line inside a `detail`.
 - `seed` repeats the random draws of a job: it is given to `medaka test` as `--seed`, for
   properties, and as `MEDAKA_SEED`. A property that failed has its own `seed`; start a
   job with that one and a `filter` for the property to repeat it.
@@ -574,11 +619,11 @@ subagent's worktree and can report a failure while calls succeed. Make a call.
   "passes" (#81). The engine runs the doctests and the property tests alike. The
   payload's `engine` field says which engine produced a result, as does its text
   (the `note` field, or the summary's first line).
-- ⚠️ **The ranges of a `medaka_symbols` outline are LINE-granular** —
-  `character` is always 0 (#331 tracks true name-column fidelity).
+- **The ranges of a `medaka_find` outline are line-granular**: `character` is
+  always 0 (#331 tracks name columns).
 - **A lambda parameter used twice under one name in a declaration has no
   definition location.** The parser does not place a pattern it reads from an
-  expression, so `medaka_definition` finds such a parameter only when it is the
+  expression, so `medaka_find` finds the definition of such a parameter only when it is the
   one of its name in the declaration, and says so otherwise. Its uses are found.
 
 ## 6. The dogfooding ask

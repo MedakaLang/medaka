@@ -26,7 +26,6 @@ public export data ReplyBody =
   | ReferencesAnswer Json
   | ImplementationsAnswer Json
   | SearchAnswer Json
-  | FormatVerdict Bool
   -- An answer whose tool wrote both the text and the document.
   | Worded String Json
 
@@ -99,9 +98,10 @@ jsonTextParts (DefinitionAnswer answer) = (render answer, None)
 jsonTextParts (ReferencesAnswer answer) = (render answer, None)
 jsonTextParts (ImplementationsAnswer answer) = (render answer, None)
 jsonTextParts (SearchAnswer answer) = (render answer, None)
-jsonTextParts (FormatVerdict clean) = (render (verdictDocument clean), None)
 jsonTextParts (Worded _ doc) = (render doc, None)
 
+-- A body as the text an agent reads, and the document it is the summary of.
+export
 structuredParts : ReplyBody -> (String, Option Json)
 structuredParts (PlainText text) = (text, None)
 structuredParts (DiagnosticFiles text) = match parse text
@@ -118,8 +118,6 @@ structuredParts (ReferencesAnswer answer) =
 structuredParts (ImplementationsAnswer answer) =
   summarized implementationsSummary answer
 structuredParts (SearchAnswer answer) = summarized searchSummary answer
-structuredParts (FormatVerdict clean) =
-  summarized (_ => verdictSummary clean) (verdictDocument clean)
 structuredParts (Worded text doc) = (text, Some doc)
 
 -- `structuredContent` has to be an object.
@@ -134,11 +132,3 @@ withoutMember : String -> Json -> Json
 withoutMember key j = match asObject j
   None => j
   Some members => jObject (filter ((name, _) => name /= key) (toList members))
-
-verdictDocument : Bool -> Json
-verdictDocument clean = jObject [("clean", JBool clean)]
-
-verdictSummary : Bool -> String
-verdictSummary True = "Already formatted."
-verdictSummary False =
-  "Not formatted. Call again without `check` for the formatted text."

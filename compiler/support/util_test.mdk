@@ -23,6 +23,23 @@ prop "dedupBy preserves the first representative and input order" (rows : List (
   let bounded = map ((k, v) => (intToString (stringLength k % 4), v)) rows
   dedupBy fst bounded == firstByKey bounded
 
+-- `dedupBy` scans a list of up to eight elements and hashes a longer one; the
+-- lengths cross that limit with keys that repeat early, late and not at all.
+keyedRows : Int -> Int -> List (String, Int)
+keyedRows keys n = map (i => (intToString (i * 3 % keys), i)) [1..=n]
+
+test "dedupBy keeps the first row of each key for 0 to 40 rows" =
+  expectAll
+    (flatMap
+      (n =>
+        map
+          (keys =>
+            expectEqual
+              (firstByKey (keyedRows keys n))
+              (dedupBy fst (keyedRows keys n)))
+          [1, 4, 9, 100])
+      [0..=40])
+
 prop "dedup is idempotent and duplicate concatenation changes nothing" (names : List String) =
   dedup (dedup names) == dedup names && dedup (names ++ names) == dedup names
 

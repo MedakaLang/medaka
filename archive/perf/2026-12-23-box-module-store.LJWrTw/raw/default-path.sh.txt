@@ -1,0 +1,26 @@
+#!/bin/sh
+# own-store.sh: the tests of the store change, then the default path of the build script in this tree: two one-stage builds over the box's store, and the sweep.
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+O=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt
+L=$O/own-store; rm -rf "$L"; mkdir -p "$L"
+X=/var/tmp/medaka-scratch/medaka-module-store
+cd "$R" || exit 1
+for t in compiler/driver/module_store_test.mdk compiler/driver/interface_files_test.mdk test/arch_boundaries_test.mdk; do
+  ./medaka test "$R/$t" > "$L/$(basename "$t").log" 2>&1; echo "$t rc=$? $(grep -E 'passed' "$L/$(basename "$t").log" | tail -1 | sed 's|.*/||')"
+done
+sh test/diff_compiler_partition_edits.sh > "$L/pe.log" 2>&1; echo "partition_edits rc=$? $(tail -1 "$L/pe.log" | cut -c1-100)"
+make snapshot-check > "$L/snap.log" 2>&1; echo "snapshot-check rc=$?"
+ls -d "$R/.medaka/module-store" "$X" 2>&1 | sed 's/^/before: /'
+b() { # label
+  MEDAKA_STAGE_COUNTS=1 MEDAKA_PCG_TIMES=1 sh /var/tmp/medaka-build-slots/run.sh /usr/bin/time -v sh "$R/test/build_native_medaka.sh" > "$L/$1.log" 2>&1
+  echo "$1 rc=$? wall=$(awk '/Elapsed/{print $NF}' "$L/$1.log") cpu=$(awk '/User time/{u=$NF} /System time/{s=$NF} END{print u+s}' "$L/$1.log") store_MB=$(du -sm "$X" 2>/dev/null | cut -f1) dirs=$(ls "$X/modules" 2>/dev/null | wc -l) swept=$(ls "$X/.swept" 2>/dev/null | wc -l) tree_store=$(ls -d "$R/.medaka/module-store" 2>/dev/null | wc -l)"
+  grep -E "^stage A: not|^stage B: (built|package)|module store|modstore|FAIL" "$L/$1.log" | cut -c1-170
+  echo "   strict=$(MEDAKA_STRICT=1 ./medaka --version 2>&1 | head -1)"
+}
+printf '%s\n' '-- one more line' >> "$R/compiler/tools/fmt.mdk"
+b edit1
+git -C "$R" checkout -q -- compiler/tools/fmt.mdk
+mkdir -p "$X/modules/00000000000000000000000000000000"; echo old > "$X/modules/00000000000000000000000000000000/x.mdki"; touch -a -m -d '5 days ago' "$X/modules/00000000000000000000000000000000/x.mdki"; rm -f "$X/.swept"
+b revert
+echo "old entry left: $(ls "$X/modules/00000000000000000000000000000000" 2>/dev/null | wc -l) (0 means swept)"
+git -C "$R" status --short | head -3

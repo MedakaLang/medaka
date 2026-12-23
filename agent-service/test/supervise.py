@@ -365,7 +365,8 @@ def unbuilt_checkout(bench):
     ready = time.monotonic() - client.started
     assert ready < 2, f'handshake and tool list took {ready:.2f} s'
     names = {tool['name'] for tool in tools}
-    assert {'medaka_status', 'medaka_search', 'medaka_docs', 'medaka_check', 'medaka_test'} <= names, names
+    assert names == {'medaka_check', 'medaka_find', 'medaka_explain', 'medaka_rename', 'medaka_preview_edit', 'medaka_test',
+                     'medaka_status', 'medaka_search', 'medaka_docs', 'medaka_test_job'}, names
     routed = next(tool for tool in tools if tool['name'] == 'medaka_check')['inputSchema']['properties']
     assert {'workspace', 'toolchain', 'file', 'source'} <= set(routed), routed
     assert 'make medaka' in client.status(root)['ownCompiler']
@@ -532,13 +533,13 @@ def navigation(bench):
         return root
 
     def search(client, root, query):
-        found = client.tool('medaka_symbols', workspace=str(root), query=query)
+        found = client.tool('medaka_find', workspace=str(root), query=query)
         rows = found['structuredContent']['symbols']
         assert rows and rows[0]['name'] == query and rows[0]['handle'] in text(found), found
         return rows[0]['handle']
 
     def refused(result):
-        assert result['isError'] and 'belongs to other sources' in text(result) and 'medaka_symbols' in text(result), result
+        assert result['isError'] and 'belongs to other sources' in text(result) and 'medaka_find' in text(result), result
         return True
 
     a, b = app('nav-a', 'n + n'), app('nav-b', '2 * n')
@@ -548,39 +549,42 @@ def navigation(bench):
     assert twice != other
     # A handle alone is about the client's own checkout.
     for arguments in ({}, {'workspace': str(a)}):
-        used = client.tool('medaka_references', handle=twice, **arguments)
+        used = client.tool('medaka_find', handle=twice, **arguments)
         uses = {(Path(row['uri']).name, row['range']['start']['line']) for row in used['structuredContent']['locations']}
         assert uses == {('shapes.mdk', 3), ('shapes.mdk', 4), ('main.mdk', 0), ('main.mdk', 2)}, used
-        assert 'main.mdk' in text(used) and '  2:7  main = twice 2' in text(used), used
+        assert 'main.mdk' in text(used) and '  3:7  main = twice 2' in text(used), used
         assert ('named no workspace' in text(used)) == (not arguments), used
-    impls = client.tool('medaka_implementations', workspace=str(a), handle=search(client, a, 'Area'))
+    impls = client.tool('medaka_find', what='impls', workspace=str(a), handle=search(client, a, 'Area'))
     assert [row['header'] for row in impls['structuredContent']['implementations']] == ['impl Area Square'], impls
     assert 'impl Area Square' in text(impls), impls
     # Another checkout's handle is refused, and the caller told where it is looked up.
-    lost = client.tool('medaka_definition', handle=other)
+    lost = client.tool('medaka_find', what='definition', handle=other)
     assert refused(lost) and f'this is about {a}' in text(lost) and '`workspace`' in text(lost), lost
-    assert 'structuredContent' in client.tool('medaka_definition', workspace=str(b), handle=other)
+    assert 'structuredContent' in client.tool('medaka_find', what='definition', workspace=str(b), handle=other)
     # The compiler that gave a handle is gone; the next one never saw it.
     for worker in client.status(a)['workers']:
         if worker['workspace'] == str(a):
             os.kill(worker['pid'], 9)
             await_dead([worker['pid']])
-    ended = client.tool('medaka_definition', workspace=str(a), handle=twice)
+    ended = client.tool('medaka_find', what='definition', workspace=str(a), handle=twice)
     # The supervisor may learn of the death from this call or before it.
     assert 'the next one starts a new compiler process' in text(ended) or refused(ended), ended
-    refused(client.tool('medaka_definition', workspace=str(a), handle=twice))
+    refused(client.tool('medaka_find', what='definition', workspace=str(a), handle=twice))
     again = search(client, a, 'twice')
-    assert not client.tool('medaka_definition', workspace=str(a), handle=again).get('isError')
+    assert not client.tool('medaka_find', what='definition', workspace=str(a), handle=again).get('isError')
     (a / 'main.mdk').write_text('import shapes.{twice}\n\nmain = twice 3\n')
-    refused(client.tool('medaka_definition', workspace=str(a), handle=again))
-    typo = client.tool('medaka_symbols', workspace=str(a), querry='twice')
+    refused(client.tool('medaka_find', what='definition', workspace=str(a), handle=again))
+    typo = client.tool('medaka_find', workspace=str(a), querry='twice')
     assert typo['isError'] and '`querry`' in text(typo) and '`query`' in text(typo), typo
     client.finish()
     idle = Client(bench.install('install-idle'), a, IDLE_SECONDS=1)
     idle.request('initialize', {'protocolVersion': '2025-11-25'})
     handle = search(idle, a, 'twice')
     await_dead([worker['pid'] for worker in idle.status(a)['workers']], timeout=8)
-    refused(idle.tool('medaka_definition', handle=handle))
+    refused(idle.tool('medaka_find', what='definition', handle=handle))
+    # A name the compiler does not list is not sent to it: the answer says which it has.
+    gone = idle.tool('medaka_references', workspace=str(a), name='twice')
+    assert gone['isError'] and 'has no tool `medaka_references` (it has `medaka_check`, `medaka_find`' in text(gone), gone
     idle.finish()
 
 
@@ -611,7 +615,7 @@ def proposed_edits(bench):
     a, b = app('edits-a'), app('edits-b')
     client = Client(bench.install(), a)
     client.request('initialize', {'protocolVersion': '2025-11-25'})
-    handle = client.tool('medaka_symbols', workspace=str(b), query='twice')['structuredContent']['symbols'][0]['handle']
+    handle = client.tool('medaka_find', workspace=str(b), query='twice')['structuredContent']['symbols'][0]['handle']
     before = {path: path.read_text() for root in (a, b) for path in root.iterdir()}
     # A handle alone is about the client's own checkout, which is not where this one is from.
     lost = client.tool('medaka_rename', handle=handle, newName='double')
@@ -622,7 +626,7 @@ def proposed_edits(bench):
     clash = client.tool('medaka_rename', workspace=str(b), handle=handle, newName='println')
     assert clash['isError'] and clash['structuredContent']['code'] == 'capture' and 'REFUSED' in text(clash), clash
     # A file under b is enough to say which checkout is meant.
-    renamed = client.tool('medaka_rename', file=str(b / 'shapes.mdk'), line=1, symbol='twice', newName='double',
+    renamed = client.tool('medaka_rename', file=str(b / 'shapes.mdk'), line=2, symbol='twice', newName='double',
                           dryRun=True)
     assert not renamed.get('isError') and renamed['structuredContent']['new'] == [], renamed
     assert 'incomplete' not in renamed['structuredContent'], renamed
@@ -639,7 +643,8 @@ def proposed_edits(bench):
 
 
 def tools_that_write(bench):
-    """A rename and a format write their files, which is no reason to call again; a use is named and shown by its line."""
+    """A rename and a format write their files, which is no reason to call again; a use is named and shown by its line;
+    a check that names no file is of what changed."""
     app = bench.tmp / 'writes'
     app.mkdir()
     (app / 'medaka.toml').write_text('[project]\nname = "writes"\n')
@@ -662,8 +667,8 @@ def tools_that_write(bench):
     rename = dict(file=str(shapes), name='twice', newName='double')
     planned = client.tool('medaka_rename', dryRun=True, **rename)
     assert 'Would rename' in told(planned) and 'Nothing was written' in told(planned), planned
-    unformatted = client.tool('medaka_fmt', paths=[str(loose)], check=True)
-    assert 'not formatted' in told(unformatted), unformatted
+    looked = client.tool('medaka_check', paths=[str(loose)])
+    assert 'Formatted and wrote' not in told(looked) and changed(looked) == [], looked
     assert before == {path: path.read_text() for path in before}, 'a plan or a check wrote to disk'
 
     renamed = client.tool('medaka_rename', **rename)
@@ -671,41 +676,53 @@ def tools_that_write(bench):
     assert shapes.read_text() == 'export double : Int -> Int\ndouble n = n + n\n'
     assert main.read_text() == 'import shapes.{double}\n\nmain = double 2\n'
 
-    formatted = client.tool('medaka_fmt', paths=[str(loose)])
+    formatted = client.tool('medaka_check', paths=[str(loose)], fix=True)
     assert 'Formatted and wrote 1 file of 1' in told(formatted) and changed(formatted) == ['loose.mdk'], formatted
     assert loose.read_text() == 'main = 1\n'
 
-    used = client.tool('medaka_references', workspace=str(app), name='double')
+    used = client.tool('medaka_find', workspace=str(app), name='double')
     said = told(used)
     assert said.startswith('4 references in 2 files') and 'file://' not in said, used
-    for line in ('  0:7  export double : Int -> Int', '  1:0  double n = n + n',
-                 '  0:15  import shapes.{double}', '  2:7  main = double 2'):
+    for line in ('  1:7  export double : Int -> Int', '  2:0  double n = n + n',
+                 '  1:15  import shapes.{double}', '  3:7  main = double 2'):
         assert line in said.splitlines(), (line, used)
     assert 'named no workspace' not in said, used
     # A name alone does not say which checkout is meant.
-    assumed = client.tool('medaka_references', name='double')
+    assumed = client.tool('medaka_find', name='double')
     assert f'named no workspace, so this is about {app}' in told(assumed), assumed
+
+    def git(*arguments):
+        subprocess.run(['git', '-C', str(app), '-c', 'user.name=t', '-c', 'user.email=t@invalid', *arguments],
+                       check=True, stdout=subprocess.DEVNULL)
+
+    git('init', '-q')
+    git('add', '.')
+    git('commit', '-q', '-m', 'start')
+    main.write_text('import shapes.{double}\n\nmain = double 3\n')
+    since = client.tool('medaka_check', workspace=str(app))
+    said = told(since)
+    assert 'Changed: main.mdk' in said.splitlines() and 'Checked 1 file' in said, since
     client.finish()
 
 
 def older_compiler(bench):
     """A checkout whose compiler lacks a tool or an argument is told so; the compiler is not asked."""
-    root = bench.fake('older', declares={'medaka_symbols': ['file'], 'medaka_definition': ['file', 'line', 'col'],
+    root = bench.fake('older', declares={'medaka_find': ['file'], 'medaka_explain': ['file', 'line', 'col'],
                                          'medaka_check': ['file', 'source']})
     (root / 'f.mdk').write_text('')
     client = Client(bench.install(), root)
     for name, arguments, what in (
-            ('medaka_symbols', {'file': str(root / 'f.mdk'), 'query': 'x'}, '`query`'),
-            ('medaka_definition', {'handle': 'a:1:x'}, '`handle`'),
-            ('medaka_implementations', {'handle': 'a:1:x'}, 'no tool `medaka_implementations`')):
+            ('medaka_find', {'file': str(root / 'f.mdk'), 'query': 'x'}, '`query`'),
+            ('medaka_explain', {'handle': 'a:1:x'}, '`handle`'),
+            ('medaka_rename', {'handle': 'a:1:x'}, 'no tool `medaka_rename`')):
         unasked = client.tool(name, workspace=str(root), **arguments)
         assert unasked['isError'] and what in text(unasked), unasked
         assert 'make medaka' in text(unasked) and '"installed"' in text(unasked), unasked
     assert not (root / 'calls').exists(), calls(root)
-    assert text(client.tool('medaka_symbols', file=str(root / 'f.mdk'))) == 'older:'
+    assert text(client.tool('medaka_find', file=str(root / 'f.mdk'))) == 'older:'
     # A rebuild brings the tool, with no reconnect.
-    bench.build(root, 'newer', declares={'medaka_symbols': ['file', 'query']})
-    assert text(client.tool('medaka_symbols', workspace=str(root), query='x')) == 'newer:'
+    bench.build(root, 'newer', declares={'medaka_find': ['file', 'query']})
+    assert text(client.tool('medaka_find', workspace=str(root), query='x')) == 'newer:'
     client.finish()
 
 
@@ -775,9 +792,9 @@ def routing(bench):
         crossed = client.tool('medaka_check', workspace=str(a), file=path)
         assert crossed['isError'] and 'is not in the workspace' in text(crossed), crossed
     assert len(starts(a)) == 1 and len(starts(b)) == 1
-    listed = client.tool('medaka_lint', paths=[str(a / 'trees')])
+    listed = client.tool('medaka_check', paths=[str(a / 'trees')], lint=True)
     assert listed['_meta'][PROVENANCE]['files'][0]['changedDuringCall'] is None, listed
-    both = client.tool('medaka_lint', paths=[str(a / 'f.mdk'), str(b / 'f.mdk')])
+    both = client.tool('medaka_check', paths=[str(a / 'f.mdk'), str(b / 'f.mdk')], lint=True)
     assert both['isError'] and 'one checkout in each call' in text(both), both
     outside = client.tool('medaka_check', workspace=str(a), file=str(b / 'f.mdk'))
     assert outside['isError'], outside
@@ -1214,6 +1231,9 @@ def test_jobs(bench):
     assert failed['verdict'] == 'failed' and [f['outcome'] for f in failed['files']] == ['passed', 'failed'], failed
     assert failed['tests']['executed'] == 5 and failed['tests']['failed'] == 3, failed
     assert failed['failures'][0]['line'] == 0 and '[cut: 2000 of 3009 characters]' in failed['failures'][0]['detail'], failed
+    # The document counts lines from 0, the text from 1.
+    worded = text(client.tool('medaka_test_job', action='status', job=failed['job']))
+    assert '"test 0" at line 1: fail: ' in worded and '0-based' not in worded, worded
     crashed = outcome(crash, good)
     assert crashed['verdict'] == 'error' and crashed['partial'] and crashed['tests']['unreported'] == 4, crashed
     assert 'signal 11' in crashed['files'][0]['why'] and 'scripted death' in crashed['files'][0]['why'], crashed

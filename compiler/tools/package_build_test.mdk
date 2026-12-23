@@ -20,7 +20,8 @@ import frontend.ast.{Decl}
 import types.program_facts.{ProgramFacts}
 import tools.package_fixture.{libraryModules, elaborateLibraries}
 import test_process.{underRoot}
-import string.{contains, startsWith, lines}
+import string.{contains, startsWith, lines, repeat}
+import backend.llvm_emit.{cStringParts}
 import bytes as B
 import list.{sort, last}
 import support.sexp_value.{SExp(..), parseSExp, renderSExp}
@@ -126,6 +127,31 @@ test "the record carries the interface text and no site-file table" =
         expectFalse (contains "site_files" artifact.nativeText),
       ])
     (built ())
+
+test "a text constant holds each byte as a backslash and two hex digits" =
+  expectEqual
+    (
+      4,
+      "[5 x i8]",
+      "private unnamed_addr constant [5 x i8] c\"\\41\\C3\\A9\\0A\\00\"",
+    )
+    (cStringParts "A\u{e9}\n")
+
+-- What building the constant of a text of [n] bytes allocates.
+constantAllocation : Int -> <IO> Float
+constantAllocation n =
+  let text = repeat n "a"
+  let before = allocBytes ()
+  let (size, _, _) = cStringParts text
+  let spent = allocBytes () - before
+  if size == n then spent else 0.0
+
+-- The interface text is one constant of some 270,000 bytes, so a constant
+-- built by appending each byte's escape to the rest costs the square of that.
+test "a text constant twice as long allocates about twice as much" =
+  let small = constantAllocation 20000
+  let large = constantAllocation 40000
+  expectAll [expectTrue (small > 0.0), expectTrue (large < small * 3.0)]
 
 -- A package links into a binary that holds its own copy of the stdlib, so its
 -- definitions are all local but the record.

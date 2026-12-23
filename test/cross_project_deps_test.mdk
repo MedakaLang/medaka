@@ -4062,13 +4062,13 @@ svToolRows file said result = match svToolDoc result
   Err e => fail e
   Ok doc => svFaultDocRows file said doc
 
--- MCP `medaka_lint` of [app]'s entry answers the manifest fault [said] as an
--- error result filed under its manifest.
+-- MCP `medaka_check` with `lint` of [app]'s entry answers the manifest fault
+-- [said] as an error result filed under its manifest.
 svMcpLintRows : String -> String -> <Exec, IO> Expectation
 svMcpLintRows app said =
   svMcpFaultRows
-    "medaka_lint"
-    "{\"paths\":[\"\{app}/main.mdk\"]}"
+    "medaka_check"
+    "{\"paths\":[\"\{app}/main.mdk\"],\"lint\":true}"
     "\{app}/medaka.toml"
     said
 
@@ -4418,14 +4418,14 @@ internal = 5
 """
       4)
 
-test "key pins: a manifest that is a directory is faulted by check, check --json, lint, MCP medaka_lint and the server" = withScratchDir
+test "key pins: a manifest that is a directory is faulted by check, check --json, lint, MCP medaka_check with lint and the server" = withScratchDir
   (dir => needs (svDirManifestApp dir) (app =>
     let said = "\{app}/medaka.toml: cannot read the manifest: Is a directory"
     expectAll [
       labelFail "check" (svVerbRefuses "check" app said),
       labelFail "check --json" (svKeyJson app "\{app}/medaka.toml" said),
       labelFail "lint" (svVerbRefuses "lint" app said),
-      labelFail "MCP medaka_lint" (svMcpLintRows app said),
+      labelFail "MCP medaka_check with lint" (svMcpLintRows app said),
       labelFail
         "the server"
         (svKeyServer app svNoImportMain FaultSite {
@@ -4435,12 +4435,12 @@ test "key pins: a manifest that is a directory is faulted by check, check --json
         }),
     ]))
 
-test "key pins: an unknown target is faulted by lint and MCP medaka_lint" = withScratchDir
+test "key pins: an unknown target is faulted by lint and MCP medaka_check with lint" = withScratchDir
   (dir => needs (svApp dir svTargetManifest svNoImportMain) (app =>
     let said = "\{app}/medaka.toml:5: unknown target `nope` (known: "
     expectAll [
       labelFail "lint" (svVerbRefuses "lint" app said),
-      labelFail "MCP medaka_lint" (svMcpLintRows app said),
+      labelFail "MCP medaka_check with lint" (svMcpLintRows app said),
     ]))
 
 -- A dependency's manifest is not read for the keys only the root's manifest
@@ -8797,8 +8797,8 @@ name = "app"
 -- # key rule: the servers
 
 -- The language server states the fault on the manifest at its line and at 0:0
--- on the buffer, and MCP `medaka_check` and `medaka_lint` answer it as an
--- error result.
+-- on the buffer, and MCP `medaka_check`, with `lint` or without, answers it
+-- as an error result.
 test "key rule: the language server and MCP state the fault" = withScratchDir
   (dir => needs (keyGamma dir "gamma") (_ => needs (keyApp
     dir
@@ -8824,7 +8824,7 @@ test "key rule: the language server and MCP state the fault" = withScratchDir
           "{\"file\":\"\{app}/main.mdk\"}"
           "\{app}/medaka.toml"
           said),
-      labelFail "medaka_lint" (svMcpLintRows app said),
+      labelFail "medaka_check with lint" (svMcpLintRows app said),
     ])))
 
 -- The frames of an editor over [project] whose notifications [events] follow

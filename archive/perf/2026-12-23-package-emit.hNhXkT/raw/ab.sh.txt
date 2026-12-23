@@ -1,0 +1,26 @@
+#!/bin/sh
+# ab.sh: rebuild this tree with the linear escapes, then the stdlib package emit and the CLI graph emit by the binary
+# from before and after; same sources on disk for both, one marker.
+R=$ROOT
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/pkg
+cd "$R" || exit 1
+cp "$R/medaka" "$S/medaka_before"
+MEDAKA_PCG_TIMES=1 sh /var/tmp/medaka-build-slots/run.sh /usr/bin/time -v make -C "$R" medaka > "$S/ab.build.log" 2>&1
+echo "build rc=$? wall=$(awk '/Elapsed/{print $NF}' "$S/ab.build.log") cpu=$(awk '/User time/{u=$NF} /System time/{s=$NF} END{print u+s}' "$S/ab.build.log")"
+grep -E "^stage B: package" "$S/ab.build.log" | cut -c1-120
+MEDAKA_STRICT=1 ./medaka --version || exit 1
+cp "$R/medaka" "$S/medaka_after"
+e() { # label binary graph...
+  l=$1; b=$2; shift 2
+  env GC_INITIAL_HEAP_SIZE=3221225472 MEDAKA_GC_HEADROOM=1 MEDAKA_EMITTER_MODE=1 GC_MARKERS=1 MEDAKA_MODULE_STORE= \
+    systemd-run --user --scope -q -p MemoryMax=12G -p MemorySwapMax=0 timeout 900 \
+    perf stat -x, -e instructions:u,task-clock -o "$S/$l.stat" "$b" "$@" > "$S/$l.ll" 2> "$S/$l.err"
+  echo "$l rc=$? ins_G=$(awk -F, '/instructions/{printf "%.2f", $1/1e9}' "$S/$l.stat") cpu_s=$(awk -F, '/task-clock/{printf "%.1f", $1/1000}' "$S/$l.stat") bytes=$(wc -c < "$S/$l.ll") sha=$(sha256sum < "$S/$l.ll" | cut -c1-12) err=$(wc -c < "$S/$l.err")"
+  rm -f "$S/$l.ll"
+}
+for i in 1 2; do
+  MEDAKA_EMIT_HALF=package e pkg.before.$i "$S/medaka_before" stdlib/runtime.mdk stdlib/core.mdk stdlib
+  MEDAKA_EMIT_HALF=package e pkg.after.$i "$S/medaka_after" stdlib/runtime.mdk stdlib/core.mdk stdlib
+done
+MEDAKA_EMIT_AUDIT=0 MEDAKA_CORE_LINT=0 e cli.before "$S/medaka_before" stdlib/runtime.mdk stdlib/core.mdk compiler/driver/medaka_cli.mdk compiler stdlib
+MEDAKA_EMIT_AUDIT=0 MEDAKA_CORE_LINT=0 e cli.after "$S/medaka_after" stdlib/runtime.mdk stdlib/core.mdk compiler/driver/medaka_cli.mdk compiler stdlib

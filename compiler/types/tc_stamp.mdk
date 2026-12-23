@@ -20,7 +20,7 @@ import frontend.ast.{
   UseMember(..), UsePath(..), Variant(..), EvTable
 }
 import types.runtime_types.{
-  BinderRow(..), RuntimeType(..), addBinderRow, binderOrdinal, runtimeTypeOf
+  BinderRow(..), RuntimeType(..), addBinderRows, binderOrdinal, runtimeTypeOf
 }
 import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
@@ -603,10 +603,9 @@ materializeBinderTypes gctx _ =
       let cells = cellTypeHeads gctx.declEnvsRef.value.deAllDecls
       let isCell = n o => omHasKey (cellHeadKey n o) cells
       g.binderRows :=
-        fold
-          (acc p => addBinderRow (materializeBinder isCell p) acc)
+        addBinderRows
+          (map (materializeBinder isCell) (reverseL pending))
           g.binderRows.value
-          (reverseL pending)
       g.binderLog :=
         fold
           (log (PendingBinder bid _ _ _ _) => binderOrdinal bid :: log)

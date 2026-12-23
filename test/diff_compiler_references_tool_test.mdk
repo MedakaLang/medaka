@@ -1,4 +1,4 @@
-{- | Gate for the `medaka_references` MCP tool: each fixture's canned JSON-RPC
+{- | Gate for the uses `medaka_find` answers (MCP): each fixture's canned JSON-RPC
    request stream, fed to `medaka mcp` on stdin, must reproduce its golden
    transcript byte for byte. Replaces diff_compiler_references_tool.sh.
    Every `.jsonl` under test/references_fixtures/query/ is a fixture.
@@ -59,7 +59,7 @@ requestStems () =
 declaredFixtureFloor : Int
 declaredFixtureFloor = 8
 
-test "references tool: golden MCP transcripts for every query fixture" =
+test "medaka_find uses: golden MCP transcripts for every query fixture" =
   match requestStems ()
     Err e => fail "could not list \{queryDir ()}: \{e}"
     Ok stems => expectAll [

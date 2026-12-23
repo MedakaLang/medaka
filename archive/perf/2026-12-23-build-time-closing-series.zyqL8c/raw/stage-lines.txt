@@ -1,0 +1,41 @@
+== leaf
+stage A: not taken — $ROOT/.medaka/builder/medaka_emitter compiles this tree (one stage; MEDAKA_TWO_STAGE=1 for two).
+stage B: builder -> medaka_cli.ll ...
+stage B: package: kept (the emitter's sources and the stdlib are those it was emitted from).
+stage B: thinlto-mod-auto-hot codegen (4 jobs, /usr/local/bin) -> $ROOT/medaka ...
+  codegen: partition 6s; compile 2s (1585 of 1587 partitions from the partition cache); ThinLTO link 7s.
+stage B: link done (thinlto-mod-auto-hot, 1587 partitions, 15s).
+stage B: built $ROOT/medaka (thinlto-mod-auto-hot, 56s for emit + link).
+== tc
+stage A: not taken — $ROOT/.medaka/builder/medaka_emitter compiles this tree (one stage; MEDAKA_TWO_STAGE=1 for two).
+stage B: builder -> medaka_cli.ll ...
+stage B: package: linking the last build's; the new binary emits this tree's below.
+stage B: thinlto-mod-auto-hot codegen (4 jobs, /usr/local/bin) -> $ROOT/medaka ...
+  codegen: partition 5s; compile 3s (1586 of 1587 partitions from the partition cache); ThinLTO link 8s.
+stage B: link done (thinlto-mod-auto-hot, 1587 partitions, 16s).
+stage B: package: hit (19704557 bytes of IR; emit 24s, hit 0s).
+stage B: package: the same object as the one linked.
+stage B: built $ROOT/medaka (thinlto-mod-auto-hot, 87s for emit + link).
+stage B: $ROOT/medaka_emitter is now $ROOT/medaka under the emitter's name.
+== hub
+stage A: not taken — $ROOT/.medaka/builder/medaka_emitter compiles this tree (one stage; MEDAKA_TWO_STAGE=1 for two).
+stage B: builder -> medaka_cli.ll ...
+stage B: package: linking the last build's; the new binary emits this tree's below.
+stage B: thinlto-mod-auto-hot codegen (4 jobs, /usr/local/bin) -> $ROOT/medaka ...
+  codegen: partition 6s; compile 2s (1585 of 1587 partitions from the partition cache); ThinLTO link 18s.
+stage B: link done (thinlto-mod-auto-hot, 1587 partitions, 26s).
+stage B: package: hit (19704557 bytes of IR; emit 25s, hit 0s).
+stage B: package: the same object as the one linked.
+stage B: built $ROOT/medaka (thinlto-mod-auto-hot, 110s for emit + link).
+stage B: $ROOT/medaka_emitter is now $ROOT/medaka under the emitter's name.
+== restore
+stage A: not taken — $ROOT/.medaka/builder/medaka_emitter compiles this tree (one stage; MEDAKA_TWO_STAGE=1 for two).
+stage B: builder -> medaka_cli.ll ...
+stage B: package: linking the last build's; the new binary emits this tree's below.
+stage B: thinlto-mod-auto-hot codegen (4 jobs, /usr/local/bin) -> $ROOT/medaka ...
+  codegen: partition 6s; compile 2s (1587 of 1587 partitions from the partition cache); ThinLTO link 5s.
+stage B: link done (thinlto-mod-auto-hot, 1587 partitions, 13s).
+stage B: package: hit (19704557 bytes of IR; emit 24s, hit 0s).
+stage B: package: the same object as the one linked.
+stage B: built $ROOT/medaka (thinlto-mod-auto-hot, 76s for emit + link).
+stage B: $ROOT/medaka_emitter is now $ROOT/medaka under the emitter's name.

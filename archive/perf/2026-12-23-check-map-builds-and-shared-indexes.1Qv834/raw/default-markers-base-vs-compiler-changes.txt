@@ -1,0 +1,10 @@
+base default-gc instr 68.592 G cycles 83.904 G task 29.87 s
+cand default-gc instr 65.846 G cycles 88.910 G task 31.20 s
+base default-gc instr 68.563 G cycles 82.064 G task 28.81 s
+cand default-gc instr 65.622 G cycles 78.176 G task 27.35 s
+base default-gc instr 69.524 G cycles 79.520 G task 27.77 s
+cand default-gc instr 65.824 G cycles 81.289 G task 28.51 s
+base default-gc instr 70.365 G cycles 85.042 G task 30.11 s
+cand default-gc instr 63.144 G cycles 77.878 G task 27.35 s
+base default-gc instr 68.334 G cycles 80.614 G task 28.32 s
+cand default-gc instr 63.491 G cycles 80.184 G task 28.57 s

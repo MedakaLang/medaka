@@ -660,21 +660,27 @@ aliasWitnessesMethod gctx me sites n ident =
 methodScopeHere : ModuleCtx -> String -> MethodScope
 methodScopeHere mctx n = match mctx.mcCells.methodScopeCtxRef.value
   None => MsAbsent
-  Some (prog, cur) => match omLookup n mctx.mcCells.methodScopeMemoRef.value
-    Some s => s
-    None =>
-      let s =
-        methodScopeAt
-          mctx.mcGraph
-          mctx.mcCells.currentModuleRef.value
-          (omHasKey n mctx.mcCells.standaloneValuesRef.value)
-          prog
-          n
-          cur
-          mctx.mcGraph.declEnvsRef.value
-      mctx.mcCells.methodScopeMemoRef :=
-        omInsert n s mctx.mcCells.methodScopeMemoRef.value
-      s
+  Some (prog, cur) => match mctx.mcCells.methodScopeMemoRef.value
+    (Some (lastName, lastScope), _) if lastName == n => lastScope
+    (_, memo) => match omLookup n memo
+      Some s =>
+        mctx.mcCells.methodScopeMemoRef := (Some (n, s), memo)
+        s
+      None =>
+        let s =
+          methodScopeAt
+            mctx.mcGraph
+            mctx.mcCells.currentModuleRef.value
+            (omHasKey n mctx.mcCells.standaloneValuesRef.value)
+            prog
+            n
+            cur
+            mctx.mcGraph.declEnvsRef.value
+        mctx.mcCells.methodScopeMemoRef := (
+          Some (n, s),
+          omInsert n s (snd mctx.mcCells.methodScopeMemoRef.value),
+        )
+        s
 
 -- The declaration this module's scope decides for [n], as the payload every
 -- single-winner reader consumes: `None` when no declaration is visible, none is
