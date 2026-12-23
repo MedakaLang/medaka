@@ -1,5 +1,5 @@
 # META
-source_lines=373
+source_lines=380
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/import_qualifier.mdk — the qualifier an import binds.
@@ -52,24 +52,31 @@ import frontend.ast_walk.{childExprs}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omSize
 }
-import support.util.{initList, joinDot, splitOnChar}
+import support.path.{baseOf, stripMdk}
+import support.util.{initList, joinDot, splitOnChar, startsWith}
 
 -- The qualifier the module [mid] is written with: the last segment of its id,
--- each `_`-separated word capitalized and the words joined.
+-- each `_`-separated word capitalized and the words joined.  The id of a module
+-- keyed by its file is the file's path (`moduleKey`, frontend/ast.mdk), whose
+-- last segment is the file's name.
 --
 -- > moduleQualifier "hash_map"
 -- "HashMap"
 -- > moduleQualifier "crypto.sha256"
 -- "Sha256"
+-- > moduleQualifier "/project/time/day_span.mdk"
+-- "DaySpan"
 export
 moduleQualifier : String -> String
 moduleQualifier mid =
   stringConcat (map capitalized (splitOnChar '_' (lastSegment mid)))
 
 lastSegment : String -> String
-lastSegment mid = match stringLastIndexOf "." mid
-  Some i => stringSlice (i + 1) (stringLength mid) mid
-  None => mid
+lastSegment mid
+  | startsWith "/" mid = stripMdk (baseOf mid)
+  | otherwise = match stringLastIndexOf "." mid
+    Some i => stringSlice (i + 1) (stringLength mid) mid
+    None => mid
 
 capitalized : String -> String
 capitalized "" = ""
@@ -380,11 +387,12 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "bareDecl" false) (mem "DeriveRef" true) (mem "DoStmt" true) (mem "EffAtomTy" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "Field" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "Require" true) (mem "Super" true) (mem "Ty" true) (mem "UsePath" true) (mem "ConPayload" true) (mem "Variant" true) (mem "stripLocE" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omSize" false))))
-(DUse false (UseGroup ("support" "util") ((mem "initList" false) (mem "joinDot" false) (mem "splitOnChar" false))))
+(DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "stripMdk" false))))
+(DUse false (UseGroup ("support" "util") ((mem "initList" false) (mem "joinDot" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DTypeSig true "moduleQualifier" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "moduleQualifier" ((PVar "mid")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (EVar "capitalized")) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "_"))) (EApp (EVar "lastSegment") (EVar "mid"))))))
 (DTypeSig false "lastSegment" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "lastSegment" ((PVar "mid")) (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "."))) (EVar "mid")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "mid"))) (EVar "mid"))) (arm (PCon "None") () (EVar "mid"))))
+(DFunDef false "lastSegment" ((PVar "mid")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "mid")) (EApp (EVar "stripMdk") (EApp (EVar "baseOf") (EVar "mid"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "."))) (EVar "mid")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "mid"))) (EVar "mid"))) (arm (PCon "None") () (EVar "mid"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "capitalized" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "capitalized" ((PLit (LString ""))) (ELit (LString "")))
 (DFunDef false "capitalized" ((PVar "w")) (EBinOp "++" (EApp (EVar "stringToUpper") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "w"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "w"))) (EVar "w"))))
@@ -520,11 +528,12 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "bareDecl" false) (mem "DeriveRef" true) (mem "DoStmt" true) (mem "EffAtomTy" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "Field" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "Require" true) (mem "Super" true) (mem "Ty" true) (mem "UsePath" true) (mem "ConPayload" true) (mem "Variant" true) (mem "stripLocE" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omSize" false))))
-(DUse false (UseGroup ("support" "util") ((mem "initList" false) (mem "joinDot" false) (mem "splitOnChar" false))))
+(DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "stripMdk" false))))
+(DUse false (UseGroup ("support" "util") ((mem "initList" false) (mem "joinDot" false) (mem "splitOnChar" false) (mem "startsWith" false))))
 (DTypeSig true "moduleQualifier" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "moduleQualifier" ((PVar "mid")) (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (EVar "capitalized")) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "_"))) (EApp (EVar "lastSegment") (EVar "mid"))))))
 (DTypeSig false "lastSegment" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "lastSegment" ((PVar "mid")) (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "."))) (EVar "mid")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "mid"))) (EVar "mid"))) (arm (PCon "None") () (EVar "mid"))))
+(DFunDef false "lastSegment" ((PVar "mid")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "mid")) (EApp (EVar "stripMdk") (EApp (EVar "baseOf") (EVar "mid"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "."))) (EVar "mid")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "mid"))) (EVar "mid"))) (arm (PCon "None") () (EVar "mid"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "capitalized" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "capitalized" ((PLit (LString ""))) (ELit (LString "")))
 (DFunDef false "capitalized" ((PVar "w")) (EBinOp "++" (EApp (EVar "stringToUpper") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "w"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "w"))) (EVar "w"))))

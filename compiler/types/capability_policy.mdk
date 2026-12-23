@@ -115,6 +115,7 @@ authorityTop (FrozenProduct axes) =
 authorityTop (FrozenJoin (m :: _)) = authorityTop m
 authorityTop (FrozenJoin []) = PUnit
 
+export
 entriesFor : FrozenAtom -> List (String, EffParamTy) -> List EffParamTy
 entriesFor atom policy = match entriesUnder (qualifiedLabel atom) policy
   [] => entriesUnder atom.label policy

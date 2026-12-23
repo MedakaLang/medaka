@@ -15,6 +15,7 @@ import frontend.ast.{
   LetBind(..),
   FunClause(..),
   FieldAssign(..),
+  IfaceMethod(..),
 }
 import types.effect_authority.{authVars, authvarDefaultName}
 import types.effect_rows.{
@@ -30,14 +31,15 @@ import types.repr.{Scheme(..), Mono(..), normalize}
 import types.effect_domain.{Param}
 import types.capability_manifest.{
   EntryKey(..), ManifestRequest(..), InvocationProtocol(..),
-  CapabilityManifest(..)
+  CapabilityManifest(..), FrozenAtom(..)
 }
 import types.manifest_publish.{freezeAtoms}
-import types.capability_policy.{manifestAllowed, permitFrozen}
-export import types.capability_policy.{PolicyVerdict(..), Permit(..), allOk}
-import support.util.{
-  sortUniqS, joinWith, reverseL, filterList, contains, anyList
+import types.capability_policy.{
+  manifestAllowed, permitAmong, permitFrozen, qualifiedLabel
 }
+export import types.capability_policy.{PolicyVerdict(..), Permit(..), allOk}
+import list.{findMap}
+import support.util.{sortUniqS, joinWith, reverseL, filterList, contains}
 import support.ordmap.{
   OrdMap, omEmpty, omFromPairs, omFromNames, omLookup, omHasKey
 }
@@ -159,12 +161,15 @@ concatMapCP : (a -> List b) -> List a -> List b
 concatMapCP _ [] = []
 concatMapCP f (x :: xs) = f x ++ concatMapCP f xs
 
--- A top-level name (DFunDef or DExtern), peeling DAttrib.
-topName : Decl -> Option String
-topName (DFunDef _ n _ _ _ _) = Some n
-topName (DExtern (ExternDecl { edName = n, ... })) = Some n
-topName (DAttrib _ d) = topName d
-topName _ = None
+-- The names a declaration puts at the top level: a function, an extern, or an
+-- interface's methods.
+topNames : Decl -> List String
+topNames (DFunDef _ n _ _ _ _) = [n]
+topNames (DExtern (ExternDecl { edName = n, ... })) = [n]
+topNames (DInterface { methods, ... }) =
+  map ((IfaceMethod n _ _ _) => n) methods
+topNames (DAttrib _ d) = topNames d
+topNames _ = []
 
 -- (name, body-EVars) for each top-level DFunDef (externs have no body).
 fnBody : Decl -> Option (String, List String)
@@ -175,7 +180,7 @@ fnBody _ = None
 export
 buildCallGraph : List Decl -> CallGraph
 buildCallGraph decls =
-  let tops = omFromNames (collectOpts (map topName decls)) omEmpty
+  let tops = omFromNames (flatMap topNames decls) omEmpty
   let bodies = collectOpts (map fnBody decls)
   omFromPairs (reverseL (map (restrictBody tops) bodies)) omEmpty
 
@@ -213,43 +218,57 @@ resultSpineRows m = match normalize m
   TEff row => effrowLabels row
   TVar _ | TCon _ _ | TRigid _ | TApp _ _ | TQual _ _ | TAuth _ => []
 
--- Does fn `name` carry an atom whose LABEL is `label`?  (Chain reconstruction
--- stays label-keyed — the param does not participate in the call-graph trace.)
-fnHasEffect : EffectTable -> String -> String -> Bool
-fnHasEffect table name label = match omLookup name table
-  None => False
-  Some effs => anyList (a => atomLabel a == label) effs
+-- Whether [atom] is of the label [culprit] is, the declaring module included.
+export
+ofLabel : FrozenAtom -> Atom -> Bool
+ofLabel culprit atom = qualifiedKey atom == frozenKey culprit
+
+frozenKey : FrozenAtom -> String
+frozenKey atom = match atom.origin
+  OriginModule _ => "\"\{qualifiedLabel atom}\""
+  _ => atom.label
+
+-- What a callee on the way to [culprit], an atom a policy refuses, performs: an
+-- atom of that label which [granted] does not admit.  One whose authority is
+-- settled comes first, since one that still names a parameter may be admitted
+-- at the call.
+export
+refusedLike : List (String, Param) ->
+  (FrozenAtom -> List EffParamTy) ->
+  FrozenAtom ->
+  List (Atom -> Bool)
+refusedLike domains granted culprit =
+  let admitted atom = match freezeAtoms domains [atom]
+    [frozen] => match permitAmong domains frozen (granted frozen)
+      Permitted => True
+      _ => False
+    _ => False
+  let refused atom = ofLabel culprit atom && not (admitted atom)
+  [atom => isEmpty (authVars (atomAuth atom)) && refused atom, refused]
 
 -- ── the via-chain ───────────────────────────────────────────────────────────
--- From `start`, repeatedly hop to the lexicographically-smallest callee that
--- carries `forbiddenLabel`, stopping at a leaf or a revisit.  Called only to
--- explain a refusal.
+-- From `start`, repeatedly hop to a callee that performs an atom the first of
+-- `wanted` to match any callee accepts, the lexicographically-smallest of them,
+-- stopping at a leaf or a revisit.  Called only to explain a refusal.
 export
-viaChain : CallGraph -> EffectTable -> String -> String -> List String
-viaChain callGraph effTable start forbiddenLabel =
-  traceChain callGraph effTable forbiddenLabel start [start]
-
-traceChain : CallGraph ->
+viaChain : CallGraph ->
   EffectTable ->
   String ->
-  String ->
-  List String ->
+  List (Atom -> Bool) ->
   List String
-traceChain callGraph effTable forbiddenLabel fn0 visited0 = go fn0 visited0
+viaChain callGraph effTable start wanted = go start [start]
   where
     go fn visited =
       let callees = match omLookup fn callGraph
         None => []
         Some s => s
-      match firstWithEffect effTable forbiddenLabel (sortUniqS callees)
+      match findMap (firstPerforming effTable (sortUniqS callees)) wanted
         None => [fn]
         Some c =>
           -- Bound: runs only while rendering a refusal's via-chain, and `visited` is one call-graph path that ends at the first revisit.
           -- lint-disable-next-line rule-list-as-set
           if contains c visited then [fn, c] else fn :: go c (c :: visited)
 
-firstWithEffect : EffectTable -> String -> List String -> Option String
-firstWithEffect effTable label xs0 = go xs0
-  where
-    go [] = None
-    go (c :: rest) = if fnHasEffect effTable c label then Some c else go rest
+firstPerforming : EffectTable -> List String -> (Atom -> Bool) -> Option String
+firstPerforming effTable names accepts =
+  find (name => any accepts (optionOr [] (omLookup name effTable))) names

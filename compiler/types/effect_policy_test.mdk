@@ -110,12 +110,24 @@ effTable : EffectTable
 effTable =
   omFromPairs [("a", netAtoms), ("c", netAtoms), ("d", netAtoms)] omEmpty
 
+named : String -> Atom -> Bool
+named label atom = atomLabel atom == label
+
+test "the via-chain takes a later callee that fits better" =
+  let table =
+    omFromPairs
+      [("b", [atomBuiltin "Net" (PPrefix None)]), ("c", [ffiAtom])]
+      omEmpty
+  expectEqual
+    ["a", "c"]
+    (viaChain callGraph table "a" [named "FFI", named "Net"])
+
 test "the via-chain follows the smallest effectful callee and stops on a cycle" = expectAll
   [
-    expectEqual ["a", "c", "a"] (viaChain callGraph effTable "a" "Net"),
-    expectEqual ["b"] (viaChain callGraph effTable "b" "Net"),
-    expectEqual ["d", "d"] (viaChain callGraph effTable "d" "Net"),
-    expectEqual ["a"] (viaChain callGraph effTable "a" "Stdout"),
+    expectEqual ["a", "c", "a"] (viaChain callGraph effTable "a" [named "Net"]),
+    expectEqual ["b"] (viaChain callGraph effTable "b" [named "Net"]),
+    expectEqual ["d", "d"] (viaChain callGraph effTable "d" [named "Net"]),
+    expectEqual ["a"] (viaChain callGraph effTable "a" [named "Stdout"]),
   ]
 
 -- The typechecker's `IO` join over a profile granting everything is the twelve

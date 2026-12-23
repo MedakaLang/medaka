@@ -1,0 +1,19 @@
+-- `exact` performs a bounded `FileRead`, and `go` one with no bound.
+import fs.{errCode}
+out : Result String String -> String
+out r = match r
+  Ok s => s
+  Err e => errCode e
+data Tok (p : Authority FileRead) = Tok (Unit -> <FileRead p> String)
+mk : (p : String) -> Tok p
+mk p = Tok (_ => out (readFile p))
+interface Go t where
+  go : t -> <FileRead> String
+impl Go (Tok p) where
+  go (Tok f) = f ()
+exact : Tok "notes/link/s.txt" -> <FileRead "notes/link/*"> String
+exact (Tok f) = f ()
+main : <FileRead, Stdout> Unit
+main =
+  println (go (mk "notes/link/s.txt"))
+  println (exact (mk "notes/link/s.txt"))
