@@ -151,6 +151,11 @@ bindersNamed fs name = filter (b => b.binderName == name) fs.fsBinders
 lineWithin : Int -> Int -> Loc -> Bool
 lineWithin lo hi (Loc _ l _ _ _) = lo <= l && l <= hi
 
+-- Whether a binder is one of an expression's or a clause's own, not of the file.
+export
+isLocalBinder : Binder -> Bool
+isLocalBinder binder = localKind binder.binderKind
+
 localKind : BinderKind -> Bool
 localKind BImport = False
 localKind BTopLevel = False
@@ -173,10 +178,7 @@ export
 unusedBinders : FileScopes -> List Binder
 unusedBinders fs =
   filter
-    (b =>
-      localKind b.binderKind
-        && not (isDiscard b.binderName)
-        && useCount fs b == 0)
+    (b => isLocalBinder b && not (isDiscard b.binderName) && useCount fs b == 0)
     fs.fsBinders
 
 isDiscard : String -> Bool
