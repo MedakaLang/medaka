@@ -251,6 +251,11 @@ esac
 # machine reran it. Setting it to 1 is not the same as MEDAKA_PARALLEL_CODEGEN=0 —
 # the module is still partitioned and still linked through ThinLTO, just serially.
 MEDAKA_CODEGEN_JOBS="${MEDAKA_CODEGEN_JOBS:-8}"
+# How many processes lower units at once in a unit build (MEDAKA_BUILD_UNITS=1).
+# The emitter forks them after its front end, so each costs the pages it
+# writes, not a front end of its own.  Four is where the gain flattens: a
+# unit waits for the units it imports.
+MEDAKA_UNIT_JOBS="${MEDAKA_UNIT_JOBS:-4}"
 
 # lld is the ONLY external tool this path needs, and it is where the parallel
 # ThinLTO backend and --thinlto-jobs come from, so every non-Darwin candidate
@@ -1758,6 +1763,7 @@ builder_emit() {
   fi
   MEDAKA_MODULE_STORE="${MEDAKA_MODULE_STORE-$MODULE_STORE_SHARED}" \
     MEDAKA_EMIT_UNITS="$_be_units" MEDAKA_UNIT_DIR="$UNIT_DIR" MEDAKA_UNIT_STORE="$UNIT_STORE" MEDAKA_UNIT_COMPILER= \
+    MEDAKA_UNIT_JOBS="$MEDAKA_UNIT_JOBS" \
     MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-0}" MEDAKA_EMIT_AUDIT="${MEDAKA_EMIT_AUDIT:-0}" \
     MEDAKA_EMITTER_MODE=1 "$1" "$RUNTIME" "$CORE" "$4" "$SELFHOST" "$STDLIB" > "$2" 2>"$3"
   case "$?" in
@@ -1786,6 +1792,7 @@ emit_graph() {
     unit_dirs
   fi
   if MEDAKA_EMIT_UNITS="$_eg_units" MEDAKA_UNIT_DIR="$UNIT_DIR" MEDAKA_UNIT_STORE="$UNIT_STORE" MEDAKA_UNIT_COMPILER="$FP_FULL" \
+     MEDAKA_UNIT_JOBS="$MEDAKA_UNIT_JOBS" \
      "$EMITTER" "$RUNTIME" "$CORE" "$target" "$SELFHOST" "$STDLIB" > "$out_ll" 2>"$err_file"; then
     abi_matches "$out_ll" && return 0
     echo "emitter IR does not match runtime ABI $ABI_VERSION" >> "$err_file"

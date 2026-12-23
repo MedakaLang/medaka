@@ -63,7 +63,7 @@ import types.program_facts.{ProgramFacts}
 -- stages; its stderr reaches the user through the parent's
 -- `forwardEmitterStderr`.  A caller must run nothing that prints before this.
 export
-runEmitter : Unit -> <IO, FileRead> Unit
+runEmitter : Unit -> <IO, FileRead, FFI "c"> Unit
 runEmitter () =
   stageCountInit ()
   sayEmitterStamp ()
@@ -74,7 +74,7 @@ runEmitter () =
 
 -- One whole program, or one half of it, from the command line.
 export
-emitModulesProgram : Unit -> <IO> Unit
+emitModulesProgram : Unit -> <IO, FFI "c"> Unit
 emitModulesProgram () = driveEmitLocated emitTail
 
 -- The entry module's path is the third argument; a program with no `main` is
@@ -130,7 +130,7 @@ emitTail : List (String, String, List Decl) ->
   List Decl ->
   List Decl ->
   List (String, List Decl) ->
-  <IO> Unit
+  <IO, FFI "c"> Unit
 emitTail mods requirement outputs facts runtimeDecls coreD modules1 =
   match getEnv "MEDAKA_EMIT_UNITS"
     Some "1" =>

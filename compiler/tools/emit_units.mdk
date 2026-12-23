@@ -34,6 +34,7 @@ import driver.loader.{loadedSourceDigest, loadedSourceOf}
 import driver.prelude_write.{writeAllAtomically}
 import frontend.ast.{BinderId(..), Decl(..), Loc(..), bareDecl, noDeclLoc}
 import frontend.ast_codec.{declsSExp}
+import frontend.decl_heads.{declHeads}
 import frontend.desugar.{freshBinderId}
 import frontend.visibility.{useModuleIds}
 import ir.core_ir.{
@@ -81,7 +82,7 @@ import backend.llvm_emit.{
   withUnit,
 }
 import hash_map.{HashMap, new, get, insertInPlace}
-import list.{reverse, sort, sortOn}
+import list.{indexed, range, reverse, sort, sortOn}
 import string.{join, startsWith}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup, omSize
@@ -416,7 +417,7 @@ unitKey run state mid decls = match run.runStore
           (sha256Hex
             (joinNl
               ([
-                  "mdk-unit-4",
+                  "mdk-unit-5",
                   store.storeCompiler,
                   run.runKeyConfig,
                   mid,
@@ -446,30 +447,22 @@ interfaceDigest run mid decls rowsText factsText =
 -- against, as text that holds no location and no binder id.  A unit that sees
 -- the module is lowered from its type, interface, effect and extern
 -- declarations whole (`bodiless`), and from the types of its own expressions,
--- which the module's signatures, impl heads and imports decide.  So the text
--- holds every declaration but two kinds of body: a function's clauses where a
--- signature gives its type, and an impl's methods.  A function with no
--- signature stays whole, since its body is what its type is inferred from.
+-- which the checker decides from the module's declarations as an importer
+-- reads them: `frontend.decl_heads.declHeads`, the view a served module is
+-- checked against.  A function with no signature stays whole here, since its
+-- body is what its type is inferred from.
 readByOthers : String -> List Decl -> String
 readByOthers mid decls =
   let signed = omFromNames (flatMap signedName decls) omEmpty
-  renderSExp (unplaced mid (declsSExp (filterMap (readDecl signed) decls)))
+  renderSExp
+    (unplaced
+      mid
+      (declsSExp (declHeads (name => not (omHasKey name signed)) decls)))
 
 signedName : Decl -> List String
 signedName decl = match bareDecl decl
   DTypeSig _ name _ _ => [name]
   _ => []
-
-readDecl : OrdMap Unit -> Decl -> Option Decl
-readDecl signed decl = match bareDecl decl
-  DFunDef _ name _ _ _ _ if omHasKey name signed => None
-  DImpl { ... } => Some (headOnly decl)
-  _ => Some decl
-
-headOnly : Decl -> Decl
-headOnly (DAttrib attrs inner) = DAttrib attrs (headOnly inner)
-headOnly (written@(DImpl { ... })) = DImpl { written | methods = [] }
-headOnly decl = decl
 
 -- [tree] with each location and each binder or evidence id of module [mid]
 -- replaced by one atom.  `frontend.ast_codec` writes a location as a file atom
@@ -608,7 +601,7 @@ emitUnits : String ->
   String ->
   List (String, String) ->
   List (String, List Decl) ->
-  <IO> Unit
+  <IO, FFI "c"> Unit
 emitUnits dir store requirement config domain facts srcName files units =
   let entry = match reverse units
     (mid, _) :: _ => mid
@@ -620,39 +613,203 @@ emitUnits dir store requirement config domain facts srcName files units =
     None => refuse "units: the program has more types or files than ids"
     Some identity =>
       let closures = importClosures entry units
-      emitFrom
-        UnitRun {
-          runDir = dir,
-          runRequirement = requirement,
-          -- The pass lint does not read linked rows, so it would refuse every
-          -- reference to another unit.
-          runConfig = { config | wholeProgram = False, lint = False },
-          runDomain = domain,
-          runSource = srcName,
-          runUnits = units,
-          runEntry = entry,
-          runIdentity = identity,
-          runClosures = closures,
-          runSorted =
-            sortOn
-              ((mid, _) =>
-                (omSize (optionOr omEmpty (omLookup mid closures)), mid))
-              units,
-          runStore = store,
-          runKeyConfig = keyConfig,
-          runFiles =
-            fold (acc (mid, file) => omInsert mid file acc) omEmpty files,
-          runBodyLimit = bodyLimit,
+      let run = UnitRun {
+        runDir = dir,
+        runRequirement = requirement,
+        -- The pass lint does not read linked rows, so it would refuse every
+        -- reference to another unit.
+        runConfig = { config | wholeProgram = False, lint = False },
+        runDomain = domain,
+        runSource = srcName,
+        runUnits = units,
+        runEntry = entry,
+        runIdentity = identity,
+        runClosures = closures,
+        runSorted =
+          sortOn
+            ((mid, _) =>
+              (omSize (optionOr omEmpty (omLookup mid closures)), mid))
+            units,
+        runStore = store,
+        runKeyConfig = keyConfig,
+        runFiles =
+          fold (acc (mid, file) => omInsert mid file acc) omEmpty files,
+        runBodyLimit = bodyLimit,
+      }
+      let start = UnitState {
+        stOuts = omEmpty,
+        stStored = omEmpty,
+        stIfaces = omEmpty,
+        stFacts = facts,
+        stFiles = [],
+      }
+      let jobs = unitJobs ()
+      let filled =
+        if jobs > 1 && isSome store && not (isRoundTrip ()) then
+          fillStore run jobs (filter ((mid, _) => mid /= entry) units) start
+        else
+          start
+      emitFrom run 0 units filled
+
+-- ── lowering in several processes ────────────────────────────────────────────
+
+-- The runtime's process primitives for the driver (`runtime/medaka_rt.c`): a
+-- fork that keeps the collector sound; whether a process this one made has
+-- failed or, in a made process, its maker is gone, asked without waiting and
+-- after waiting for every made process; and an exit that runs no handler.
+extern medakaUnitFork : Unit -> <FFI "c"> Int
+extern medakaUnitFailed : Unit -> <FFI "c"> Int
+extern medakaUnitJoin : Unit -> <FFI "c"> Int
+extern medakaUnitExit : Int -> <FFI "c"> Unit
+
+-- How many processes lower units at once: `MEDAKA_UNIT_JOBS`, one unless set.
+unitJobs : Unit -> <IO> Int
+unitJobs () = match getEnv "MEDAKA_UNIT_JOBS"
+  Some text => max 1 (optionOr 1 (stringToInt text))
+  None => 1
+
+-- [state] once the store holds every unit of [pending] that can have a key,
+-- each recorded as stored or lowered here.  The process forks [jobs] - 1
+-- workers once, after the front end, and each of the [jobs] processes then
+-- takes units the same way (`work`): a unit is ready when the process knows the
+-- interface digest of every other unit it sees, and the process that makes its
+-- claim directory under `<dir>/claims` lowers it into the store.  The others
+-- find it there.  What a unit's files hold does not depend on the process that
+-- wrote them, so the store ends as one process would have left it, and
+-- `emitFrom` then finds every unit there.
+fillStore : UnitRun ->
+  Int ->
+  List (String, List Decl) ->
+  UnitState ->
+  <IO, FFI "c"> UnitState
+fillStore run jobs pending state =
+  let claims = "\{run.runDir}/claims.\{processIdRaw ()}"
+  match makeDir claims
+    -- with nowhere to claim a unit, `emitFrom` lowers them all
+    Err _ => state
+    Ok _ =>
+      let started =
+        map (_ => startWorker run claims pending state) (range 1 jobs)
+      let worked = work run claims pending [] state
+      if any (pid => pid < 0) started || medakaUnitJoin () /= 0 then
+        refuse "units: a lowering process failed"
+        worked
+      else
+        each
+          (claim => attempted (removeDir "\{claims}/\{claim}"))
+          (resultOr [] (listDir claims))
+        attempted (removeDir claims)
+        -- `emitFrom` lists every unit's file as it finds it in the store
+        { worked | stFiles = [] }
+
+-- A removal in the claim directory, whose failure the run survives: what is
+-- left behind is named by a pid, and no later run reads it.
+attempted : Result String Unit -> Unit
+attempted _ = ()
+
+-- Start a process that takes units of [pending] as `work` does and leaves;
+-- answers its pid, or a negative number when none started.
+startWorker : UnitRun ->
+  String ->
+  List (String, List Decl) ->
+  UnitState ->
+  <IO, FFI "c"> Int
+startWorker run claims pending state =
+  let pid = medakaUnitFork ()
+  if pid == 0 then
+    let _ = work run claims pending [] state
+    medakaUnitExit 0
+    0
+  else
+    pid
+
+-- One pass over [pending], then again over what it left, until nothing is
+-- left that this process or another can still store.  [waiting] are the units
+-- another process claimed, with their keys: when a pass gets nowhere, the
+-- process sleeps until the store holds one of them.
+work : UnitRun ->
+  String ->
+  List (String, List Decl) ->
+  List (String, String) ->
+  UnitState ->
+  <IO, FFI "c"> UnitState
+work _ _ [] _ state = state
+work run claims pending _ state =
+  let pass = fold (attempt run claims) (Pass state [] [] False) pending
+  if pass.passMoved then
+    work run claims (reverse pass.passLeft) pass.passWaiting pass.passState
+  else match pass.passWaiting
+    [] => pass.passState
+    waiting =>
+      awaitStored run waiting
+      work run claims (reverse pass.passLeft) waiting pass.passState
+
+-- What one pass over the pending units made of them.
+data Pass = Pass {
+  passState : UnitState,
+  -- the units the pass could not settle, last first
+  passLeft : List (String, List Decl),
+  -- those of them another process claimed, with their keys
+  passWaiting : List (String, String),
+  -- whether the pass stored, lowered or dropped a unit
+  passMoved : Bool,
+}
+
+attempt : UnitRun -> String -> Pass -> (String, List Decl) -> <IO> Pass
+attempt run claims pass (mid, decls) =
+  let state = pass.passState
+  let others =
+    filter (/= mid) (omKeys (optionOr omEmpty (omLookup mid run.runClosures)))
+  if not (all (other => omHasKey other state.stIfaces) others) then
+    { pass | passLeft = (mid, decls) :: pass.passLeft }
+  else
+    let key = unitKey run state mid decls
+    match (storedUnit run key, key)
+      (_, None) => { pass | passMoved = True }
+      (Some (_, digest), Some k) => { pass |
+        passMoved = True,
+        passState = { state |
+          stStored = omInsert mid k state.stStored,
+          stIfaces = omInsert mid digest state.stIfaces,
+        },
+      }
+      (None, Some k) => match makeDir "\{claims}/\{k}"
+        Err _ => { pass |
+          passLeft = (mid, decls) :: pass.passLeft,
+          passWaiting = (mid, k) :: pass.passWaiting,
         }
-        0
-        units
-        UnitState {
-          stOuts = omEmpty,
-          stStored = omEmpty,
-          stIfaces = omEmpty,
-          stFacts = facts,
-          stFiles = [],
-        }
+        Ok _ =>
+          let visible = visibleTo run mid
+          match readBack run (filter (/= mid) (map fst visible)) state
+            Err why =>
+              refuse "unit \{mid}: \{why}"
+              pass
+            Ok ready =>
+              let after = Ref ready
+              lowerOne
+                run
+                0
+                (mid, decls)
+                visible
+                key
+                (lowered => after := lowered)
+                ready
+              { pass | passMoved = True, passState = after.value }
+
+-- Sleep until the store holds one of the [waiting] units, each claimed by
+-- another process.  A process leaves when one it made has failed or the one
+-- that made it is gone, since the claim it waits on may never be stored; the
+-- one that made the others is the one that says so.
+awaitStored : UnitRun -> List (String, String) -> <IO, FFI "c"> Unit
+awaitStored run waiting =
+  if any ((_, key) => isSome (storedUnit run (Some key))) waiting then
+    ()
+  else match medakaUnitFailed ()
+    0 =>
+      sleepMs 5
+      awaitStored run waiting
+    2 => medakaUnitExit 1
+    _ => refuse "units: a lowering process failed"
 
 refuse : String -> <IO> Unit
 refuse message =
@@ -677,7 +834,15 @@ emitFrom run n ((mid, decls) :: rest) state =
       let visible = visibleTo run mid
       match readBack run (filter (/= mid) (map fst visible)) state
         Err why => refuse "unit \{mid}: \{why}"
-        Ok ready => lowerOne run n (mid, decls) visible key rest ready
+        Ok ready =>
+          lowerOne
+            run
+            n
+            (mid, decls)
+            visible
+            key
+            (emitFrom run (n + 1) rest)
+            ready
 
 -- The modules the unit [mid] sees, itself last.  Their order is a function of
 -- the closure alone (`UnitRun.runSorted`): the order the program loaded them
@@ -717,17 +882,18 @@ withOut mid out state =
     },
   }
 
--- Lower and emit the unit [mid], which sees [visible], and go on to [rest].
+-- Lower and emit the unit [mid], which sees [visible], and go on with [next]
+-- from the state that holds what it hands on.
 -- lint-disable-next-line rule-threaded-invariant
 lowerOne : UnitRun ->
   Int ->
   (String, List Decl) ->
   List (String, List Decl) ->
   Option String ->
-  List (String, List Decl) ->
+  (UnitState -> <IO> Unit) ->
   UnitState ->
   <IO> Unit
-lowerOne run n (mid, decls) visible key rest state =
+lowerOne run n (mid, decls) visible key next state =
   let imported =
     flatMap
       ((other, _) => match omLookup other state.stOuts
@@ -827,14 +993,14 @@ lowerOne run n (mid, decls) visible key rest state =
               Ok file => match handedOn rows told rowsText factsText
                 Err why => refuse "unit \{mid}: \{why}"
                 Ok out =>
-                  let next = withOut mid out state
-                  emitFrom run (n + 1) rest { next |
-                    stFiles = file ++ next.stFiles,
+                  let after = withOut mid out state
+                  next { after |
+                    stFiles = file ++ after.stFiles,
                     stIfaces =
                       if isSome key then
-                        omInsert mid digest next.stIfaces
+                        omInsert mid digest after.stIfaces
                       else
-                        next.stIfaces,
+                        after.stIfaces,
                   }
 
 -- Write a lowered unit that is not the entry's: a keyed unit's [texts], which
