@@ -365,9 +365,9 @@ recordTopFunBinderType gctx schemes signed n bid arity =
 -- The negative direction -- an edge that must NOT be followed -- is
 -- `1557_a35c_samespelled_iface_bystander/`.  The set is the assertion; no member is.
 --
--- The visible class rows include private interfaces and the current module.
--- A private cyclic pair in an earlier module can therefore be reported in a
--- sibling with no import path to its definition.
+-- A module answers for the interfaces its import closure declares, private ones
+-- included.  The class rows visible at its ordinal also hold those of modules it
+-- does not import, whose cycles their own modules report.
 checkInterfaceCycles : ModuleCtx -> List Decl -> ClassEnv -> Int -> Unit
 checkInterfaceCycles mctx prog ce cur =
   -- #973: `done` is an OrdMap-backed SET (omHasKey/omInsert), NOT a growing `List` scanned
@@ -379,7 +379,23 @@ checkInterfaceCycles mctx prog ce cur =
   -- cycle messages are driven by `path`/the root list.  The key is `regKeyRender`, not a
   -- bare name.
   let done = Ref omEmpty
-  each (checkOneIfaceCycle mctx prog ce cur done) (ceRowsVisibleAt cur ce)
+  let envs = mctx.mcGraph.declEnvsRef.value
+  let closure =
+    optionOr omEmpty (omLookup mctx.mcCells.currentModuleRef.value envs.deReach)
+  each
+    (row =>
+      if ceRowInClosure closure cur row then
+        checkOneIfaceCycle mctx prog ce cur done row)
+    (ceRowsVisibleAt cur ce)
+
+-- Whether the module at ordinal [cur], of import closure [closure], sees [row].
+-- An interface whose module is not known is seen.
+ceRowInClosure : OrdMap Unit -> Int -> CeRow -> Bool
+ceRowInClosure closure cur row =
+  ceRowOrd row == cur
+    || (match (ceRowIface row).irOrigin
+      OriginModule owner => omHasKey owner closure
+      _ => True)
 
 -- #152: the whole-program final-checks tail, shared by all five entry points
 -- (the `checkOne*` projections and `checkModuleFullDiags`). [cohDecls] feeds coherence and
@@ -494,8 +510,7 @@ checkOneIfaceCycle mctx prog ce cur done row =
 -- the reading module [cur] declares it.  A module that only sees it reports it
 -- at its import of the declaring module, or else at its first import of a
 -- module that reaches the declaring one ([reach], each module's import
--- closure): the interface's span is in another file.  A module with no import
--- path to it reports it with no span.
+-- closure): the interface's span is in another file.
 cycleReportLoc : OrdMap (OrdMap Unit) -> List Decl -> Int -> CeRow -> Option Loc
 cycleReportLoc reach prog cur row
   | ceRowOrd row == cur = ceRowLoc row

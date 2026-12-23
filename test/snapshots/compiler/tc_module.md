@@ -1,5 +1,5 @@
 # META
-source_lines=3230
+source_lines=3245
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
@@ -369,9 +369,9 @@ recordTopFunBinderType gctx schemes signed n bid arity =
 -- The negative direction -- an edge that must NOT be followed -- is
 -- `1557_a35c_samespelled_iface_bystander/`.  The set is the assertion; no member is.
 --
--- The visible class rows include private interfaces and the current module.
--- A private cyclic pair in an earlier module can therefore be reported in a
--- sibling with no import path to its definition.
+-- A module answers for the interfaces its import closure declares, private ones
+-- included.  The class rows visible at its ordinal also hold those of modules it
+-- does not import, whose cycles their own modules report.
 checkInterfaceCycles : ModuleCtx -> List Decl -> ClassEnv -> Int -> Unit
 checkInterfaceCycles mctx prog ce cur =
   -- #973: `done` is an OrdMap-backed SET (omHasKey/omInsert), NOT a growing `List` scanned
@@ -383,7 +383,23 @@ checkInterfaceCycles mctx prog ce cur =
   -- cycle messages are driven by `path`/the root list.  The key is `regKeyRender`, not a
   -- bare name.
   let done = Ref omEmpty
-  each (checkOneIfaceCycle mctx prog ce cur done) (ceRowsVisibleAt cur ce)
+  let envs = mctx.mcGraph.declEnvsRef.value
+  let closure =
+    optionOr omEmpty (omLookup mctx.mcCells.currentModuleRef.value envs.deReach)
+  each
+    (row =>
+      if ceRowInClosure closure cur row then
+        checkOneIfaceCycle mctx prog ce cur done row)
+    (ceRowsVisibleAt cur ce)
+
+-- Whether the module at ordinal [cur], of import closure [closure], sees [row].
+-- An interface whose module is not known is seen.
+ceRowInClosure : OrdMap Unit -> Int -> CeRow -> Bool
+ceRowInClosure closure cur row =
+  ceRowOrd row == cur
+    || (match (ceRowIface row).irOrigin
+      OriginModule owner => omHasKey owner closure
+      _ => True)
 
 -- #152: the whole-program final-checks tail, shared by all five entry points
 -- (the `checkOne*` projections and `checkModuleFullDiags`). [cohDecls] feeds coherence and
@@ -498,8 +514,7 @@ checkOneIfaceCycle mctx prog ce cur done row =
 -- the reading module [cur] declares it.  A module that only sees it reports it
 -- at its import of the declaring module, or else at its first import of a
 -- module that reaches the declaring one ([reach], each module's import
--- closure): the interface's span is in another file.  A module with no import
--- path to it reports it with no span.
+-- closure): the interface's span is in another file.
 cycleReportLoc : OrdMap (OrdMap Unit) -> List Decl -> Int -> CeRow -> Option Loc
 cycleReportLoc reach prog cur row
   | ceRowOrd row == cur = ceRowLoc row
@@ -3308,7 +3323,9 @@ reportRefFaults mctx faults =
 (DTypeSig false "recordTopFunBinderType" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Scheme")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "BinderId") (TyFun (TyCon "Int") (TyCon "Unit"))))))))
 (DFunDef false "recordTopFunBinderType" ((PVar "gctx") (PVar "schemes") (PVar "signed") (PVar "n") (PVar "bid") (PVar "arity")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "schemes")) (arm (PCon "Some" (PVar "sch")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordBinderType") (EVar "gctx")) (EVar "bid")) (EVar "n")) (EApp (EVar "schemeMono") (EVar "sch"))) (EApp (EVar "Some") (EVar "arity"))) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "signed")))) (arm (PCon "None") () (ELit LUnit))))
 (DTypeSig false "checkInterfaceCycles" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ClassEnv") (TyFun (TyCon "Int") (TyCon "Unit"))))))
-(DFunDef false "checkInterfaceCycles" ((PVar "mctx") (PVar "prog") (PVar "ce") (PVar "cur")) (EBlock (DoLet false false (PVar "done") (EApp (EVar "Ref") (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "each") (EApp (EApp (EApp (EApp (EApp (EVar "checkOneIfaceCycle") (EVar "mctx")) (EVar "prog")) (EVar "ce")) (EVar "cur")) (EVar "done"))) (EApp (EApp (EVar "ceRowsVisibleAt") (EVar "cur")) (EVar "ce"))))))
+(DFunDef false "checkInterfaceCycles" ((PVar "mctx") (PVar "prog") (PVar "ce") (PVar "cur")) (EBlock (DoLet false false (PVar "done") (EApp (EVar "Ref") (EVar "omEmpty"))) (DoLet false false (PVar "envs") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value")) (DoLet false false (PVar "closure") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EFieldAccess (EVar "envs") "deReach")))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "row")) (EIf (EApp (EApp (EApp (EVar "ceRowInClosure") (EVar "closure")) (EVar "cur")) (EVar "row")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkOneIfaceCycle") (EVar "mctx")) (EVar "prog")) (EVar "ce")) (EVar "cur")) (EVar "done")) (EVar "row")) (ELit LUnit)))) (EApp (EApp (EVar "ceRowsVisibleAt") (EVar "cur")) (EVar "ce"))))))
+(DTypeSig false "ceRowInClosure" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Int") (TyFun (TyCon "CeRow") (TyCon "Bool")))))
+(DFunDef false "ceRowInClosure" ((PVar "closure") (PVar "cur") (PVar "row")) (EBinOp "||" (EBinOp "==" (EApp (EVar "ceRowOrd") (EVar "row")) (EVar "cur")) (EMatch (EFieldAccess (EApp (EVar "ceRowIface") (EVar "row")) "irOrigin") (arm (PCon "OriginModule" (PVar "owner")) () (EApp (EApp (EVar "omHasKey") (EVar "owner")) (EVar "closure"))) (arm PWild () (EVar "True")))))
 (DTypeSig false "runFinalChecks" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ClassEnv") (TyFun (TyCon "ClassEnv") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "Int") (TyCon "Unit"))))))))))
 (DFunDef false "runFinalChecks" ((PVar "mctx") (PVar "mid") (PVar "cohDecls") (PVar "ownCe") (PVar "cycCe") (PVar "cohIe") (PVar "cycIe") (PVar "cur")) (EBlock (DoExpr (EApp (EApp (EVar "ordinalSentinelGuard") (EVar "mctx")) (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EVar "checkCoherence") (EVar "mctx")) (EVar "cohIe")) (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "checkImplOrphans") (EVar "mctx")) (EVar "mid")) (EVar "cohIe")) (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "checkInterfaceCycles") (EVar "mctx")) (EVar "cohDecls")) (EVar "cycCe")) (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EVar "checkPhantomMethods") (EVar "mctx")) (EVar "ownCe")) (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "checkSuperImpls") (EVar "mctx")) (EVar "cohDecls")) (EVar "cycCe")) (EVar "cycIe")) (EVar "cur")))))
 (DTypeSig false "ordinalSentinelGuard" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Int") (TyCon "Unit"))))
@@ -3613,7 +3630,9 @@ reportRefFaults mctx faults =
 (DTypeSig false "recordTopFunBinderType" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Scheme")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "BinderId") (TyFun (TyCon "Int") (TyCon "Unit"))))))))
 (DFunDef false "recordTopFunBinderType" ((PVar "gctx") (PVar "schemes") (PVar "signed") (PVar "n") (PVar "bid") (PVar "arity")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "schemes")) (arm (PCon "Some" (PVar "sch")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordBinderType") (EVar "gctx")) (EVar "bid")) (EVar "n")) (EApp (EVar "schemeMono") (EVar "sch"))) (EApp (EVar "Some") (EVar "arity"))) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "signed")))) (arm (PCon "None") () (ELit LUnit))))
 (DTypeSig false "checkInterfaceCycles" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ClassEnv") (TyFun (TyCon "Int") (TyCon "Unit"))))))
-(DFunDef false "checkInterfaceCycles" ((PVar "mctx") (PVar "prog") (PVar "ce") (PVar "cur")) (EBlock (DoLet false false (PVar "done") (EApp (EVar "Ref") (EVar "omEmpty"))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EApp (EApp (EApp (EApp (EVar "checkOneIfaceCycle") (EVar "mctx")) (EVar "prog")) (EVar "ce")) (EVar "cur")) (EVar "done"))) (EApp (EApp (EVar "ceRowsVisibleAt") (EVar "cur")) (EVar "ce"))))))
+(DFunDef false "checkInterfaceCycles" ((PVar "mctx") (PVar "prog") (PVar "ce") (PVar "cur")) (EBlock (DoLet false false (PVar "done") (EApp (EVar "Ref") (EVar "omEmpty"))) (DoLet false false (PVar "envs") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value")) (DoLet false false (PVar "closure") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EFieldAccess (EVar "envs") "deReach")))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "row")) (EIf (EApp (EApp (EApp (EVar "ceRowInClosure") (EVar "closure")) (EVar "cur")) (EVar "row")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkOneIfaceCycle") (EVar "mctx")) (EVar "prog")) (EVar "ce")) (EVar "cur")) (EVar "done")) (EVar "row")) (ELit LUnit)))) (EApp (EApp (EVar "ceRowsVisibleAt") (EVar "cur")) (EVar "ce"))))))
+(DTypeSig false "ceRowInClosure" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Int") (TyFun (TyCon "CeRow") (TyCon "Bool")))))
+(DFunDef false "ceRowInClosure" ((PVar "closure") (PVar "cur") (PVar "row")) (EBinOp "||" (EBinOp "==" (EApp (EVar "ceRowOrd") (EVar "row")) (EVar "cur")) (EMatch (EFieldAccess (EApp (EVar "ceRowIface") (EVar "row")) "irOrigin") (arm (PCon "OriginModule" (PVar "owner")) () (EApp (EApp (EVar "omHasKey") (EVar "owner")) (EVar "closure"))) (arm PWild () (EVar "True")))))
 (DTypeSig false "runFinalChecks" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "ClassEnv") (TyFun (TyCon "ClassEnv") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "Int") (TyCon "Unit"))))))))))
 (DFunDef false "runFinalChecks" ((PVar "mctx") (PVar "mid") (PVar "cohDecls") (PVar "ownCe") (PVar "cycCe") (PVar "cohIe") (PVar "cycIe") (PVar "cur")) (EBlock (DoExpr (EApp (EApp (EVar "ordinalSentinelGuard") (EVar "mctx")) (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EVar "checkCoherence") (EVar "mctx")) (EVar "cohIe")) (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "checkImplOrphans") (EVar "mctx")) (EVar "mid")) (EVar "cohIe")) (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "checkInterfaceCycles") (EVar "mctx")) (EVar "cohDecls")) (EVar "cycCe")) (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EVar "checkPhantomMethods") (EVar "mctx")) (EVar "ownCe")) (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "checkSuperImpls") (EVar "mctx")) (EVar "cohDecls")) (EVar "cycCe")) (EVar "cycIe")) (EVar "cur")))))
 (DTypeSig false "ordinalSentinelGuard" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Int") (TyCon "Unit"))))

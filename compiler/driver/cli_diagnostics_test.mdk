@@ -447,3 +447,58 @@ test "a goal on a type whose stdlib module is not imported names the module" =
   ]
 
 -- ── one report for a cycle or an overlap ──────────────────────────────────
+
+test "an interface cycle is reported in the modules that import it, and no other" =
+  let cycle = "cyclic superinterface: `A` requires `B` requires `A`"
+  let files = [
+    (
+      "cyc.mdk",
+      """
+export interface A a requires B a where
+  fa : a -> Int
+
+export interface B a requires A a where
+  fb : a -> Int
+""",
+    ),
+    ("two.mdk", "export\ntwo : Int\ntwo = 2\n"),
+    (
+      "main.mdk",
+      "import cyc\nimport two.{two}\n\nmain = println (debug two)\n",
+    ),
+  ]
+  headlines files [
+    "error: cyc.mdk:1:17: \{cycle}",
+    "error: main.mdk:1:0: \{cycle}",
+  ]
+
+test "a match warning's range ends where a match that ends in a field access does" =
+  let files = [
+    (
+      "main.mdk",
+      """
+data R = R { value : Int }
+
+f : Option Int -> R -> Int
+f o r = match o
+  Some 1 => 1
+  Some 2 =>
+    r.value
+
+main = println "x"
+""",
+    ),
+  ]
+  withScratchDir (dir =>
+    let ran = do
+      _ <- writeFiles dir files
+      boundedVerb (medakaBin ()) ["check", "--json", "\{dir}/main.mdk"]
+    match ran
+      Err e => fail e
+      Ok (_, out, _) =>
+        expectEqual
+          2
+          (length
+            (split
+              "\"range\":{\"end\":{\"character\":11,\"line\":6},\"start\":{\"character\":8,\"line\":3}}"
+              out)))
