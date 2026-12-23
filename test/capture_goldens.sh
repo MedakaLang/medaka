@@ -594,7 +594,7 @@ if [ -n "$FROZEN_TAG" ]; then
       done
       if [ -d "$NCFIX/test_dir" ] && only_match dir; then
         nc_tmp="$(mktemp)"
-        MEDAKA_ROOT="$ROOT" ncbound "$MAIN" test "$NCFIX/test_dir" 2>/dev/null \
+        MEDAKA_SEED=1 MEDAKA_ROOT="$ROOT" ncbound "$MAIN" test "$NCFIX/test_dir" 2>/dev/null \
           | sed "s#$ROOT/##g" | nc_strip_unit > "$nc_tmp"
         fwrote=$((fwrote+1)); finish_write "$NCGOLD/test/dir.golden" "$nc_tmp"; rm -f "$nc_tmp"
       fi
