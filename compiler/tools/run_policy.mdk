@@ -284,3 +284,23 @@ alternatives schema ((axis, elements) :: rest) =
     (None, None) => withEach [EPTop]
     (Some xs, Some (PSet _)) => withEach [EPSet xs]
     (Some xs, _) => withEach (map EPLit xs)
+
+-- PROTOTYPE (host authority, Rule 2).  The policy as the profile the runtime
+-- hands to the kernel (`mdk_confine_install`, runtime/medaka_rt.c): the mark,
+-- then one line for each grant of a label the kernel can hold.
+export
+policyConfinement : RunPolicy -> List String
+policyConfinement policy =
+  let fileLines whole one label = match lookupAssoc label policy.grants
+    Some Whole => [whole]
+    Some (Elements elements) => map (e => one ++ e) elements
+    Some _ => [whole]
+    None => []
+  let flag line label =
+    if isSome (lookupAssoc label policy.grants) then [line] else []
+  "<medaka-confine>"
+    :: fileLines "R" "r" "FileRead"
+      ++ fileLines "W" "w" "FileWrite"
+      ++ fileLines "X" "x" "Exec"
+      ++ flag "N" "Net"
+      ++ flag "L" "FileLink"

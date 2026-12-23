@@ -4499,7 +4499,229 @@ long long mdk_file_bound_active(long long kind, long long grant) {
   return 0;
 }
 
+/* PROTOTYPE (host authority, Rule 2): hand a policy to the kernel for this
+ * thread and every process it starts.  `medaka run --policy` under
+ * MEDAKA_CONFINE=1 wraps `main` in a FileRead bound whose first element is
+ * MDK_CONFINE_MARK; the elements after it are the profile:
+ *   "R" / "W" / "X"   the label granted whole
+ *   "r<e>" "w<e>" "x<e>"   one element of FileRead, FileWrite, Exec
+ *   "N"   some Net grant      "L"   FileLink granted
+ * A label with no line is not granted.  Linux only; elsewhere the run stops. */
+#define MDK_CONFINE_MARK "<medaka-confine>"
+static int mdk_confined;
+
+#ifdef __linux__
+#include <linux/landlock.h>
+#include <linux/seccomp.h>
+#include <linux/filter.h>
+#include <linux/audit.h>
+#include <sys/syscall.h>
+#include <sys/prctl.h>
+#include <sys/mman.h>
+#include <stddef.h>
+
+#define MDK_LL_FILE_RIGHTS                                                    \
+  (LANDLOCK_ACCESS_FS_EXECUTE | LANDLOCK_ACCESS_FS_WRITE_FILE |               \
+   LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_TRUNCATE |               \
+   LANDLOCK_ACCESS_FS_IOCTL_DEV)
+#define MDK_LL_READ (LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR)
+#define MDK_LL_WRITE                                                          \
+  (LANDLOCK_ACCESS_FS_WRITE_FILE | LANDLOCK_ACCESS_FS_TRUNCATE |              \
+   LANDLOCK_ACCESS_FS_MAKE_REG | LANDLOCK_ACCESS_FS_MAKE_DIR |                \
+   LANDLOCK_ACCESS_FS_REMOVE_FILE | LANDLOCK_ACCESS_FS_REMOVE_DIR |           \
+   LANDLOCK_ACCESS_FS_MAKE_FIFO | LANDLOCK_ACCESS_FS_MAKE_SOCK |              \
+   LANDLOCK_ACCESS_FS_REFER)
+#define MDK_LL_ALL                                                            \
+  (MDK_LL_READ | MDK_LL_WRITE | LANDLOCK_ACCESS_FS_EXECUTE |                  \
+   LANDLOCK_ACCESS_FS_MAKE_CHAR | LANDLOCK_ACCESS_FS_MAKE_BLOCK |             \
+   LANDLOCK_ACCESS_FS_MAKE_SYM | LANDLOCK_ACCESS_FS_IOCTL_DEV)
+
+static int mdk_confine_trace(void) {
+  const char *t = getenv("MEDAKA_CONFINE_TRACE");
+  return t && *t;
+}
+
+static noreturn void mdk_confine_die(const char *what) {
+  fprintf(stderr, "medaka: MEDAKA_CONFINE: %s: %s\n", what, strerror(errno));
+  _exit(1);
+}
+
+/* A rule for `path`, or for its deepest ancestor that exists, which is wider. */
+static void mdk_confine_rule(int ruleset, const char *path, __u64 rights, __u64 handled) {
+  char at[PATH_MAX];
+  if (strlen(path) >= PATH_MAX) return;
+  strcpy(at, path);
+  int fd;
+  for (;;) {
+    fd = open(at, O_PATH | O_CLOEXEC);
+    if (fd >= 0 || errno != ENOENT) break;
+    char *slash = strrchr(at, '/');
+    if (!slash) return;
+    if (slash == at) { if (at[1] == '\0') return; at[1] = '\0'; } else *slash = '\0';
+  }
+  if (fd < 0) {
+    if (mdk_confine_trace()) fprintf(stderr, "confine: skip %s: %s\n", at, strerror(errno));
+    return;
+  }
+  struct stat st;
+  if (fstat(fd, &st) == 0 && !S_ISDIR(st.st_mode)) rights &= MDK_LL_FILE_RIGHTS;
+  rights &= handled;
+  struct landlock_path_beneath_attr rule = {.allowed_access = rights, .parent_fd = fd};
+  if (rights && syscall(SYS_landlock_add_rule, ruleset, LANDLOCK_RULE_PATH_BENEATH, &rule, 0))
+    mdk_confine_die("landlock_add_rule");
+  if (mdk_confine_trace())
+    fprintf(stderr, "confine: rule %s%s rights=%llx\n", at, strcmp(at, path) ? " (ancestor)" : "",
+            (unsigned long long)rights);
+  close(fd);
+}
+
+/* The directory or file a file element names, as the bounds read it. */
+static void mdk_confine_element(int ruleset, const char *elem, __u64 rights, __u64 handled) {
+  struct mdk_element_form form;
+  mdk_element_resolve(elem, (long long)strlen(elem), 0, &form);
+  if (form.kind == 0) { mdk_confine_rule(ruleset, "/", rights, handled); return; }
+  if (!form.has_followed) return;
+  if (form.kind == 1) {
+    char *slash = strrchr(form.followed, '/');
+    if (slash == form.followed) form.followed[1] = '\0'; else *slash = '\0';
+  }
+  mdk_confine_rule(ruleset, form.followed, rights, handled);
+}
+
+/* No socket of an internet family, for every thread of the process. */
+static void mdk_confine_no_sockets(void) {
+  struct sock_filter filter[] = {
+    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
+#if defined(__x86_64__)
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0),
+#elif defined(__aarch64__)
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_AARCH64, 1, 0),
+#endif
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_socket, 0, 4),
+    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AF_INET, 1, 0),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AF_INET6, 0, 1),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+  };
+  struct sock_fprog prog = {sizeof filter / sizeof filter[0], filter};
+  if (syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, &prog))
+    mdk_confine_die("seccomp");
+}
+
+static void mdk_confine_install(long long profile) {
+  if (mdk_confined) return;
+  int abi = (int)syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
+  if (abi < 1) mdk_confine_die("this kernel has no Landlock");
+  __u64 handled = MDK_LL_ALL;
+  if (abi < 2) handled &= ~LANDLOCK_ACCESS_FS_REFER;
+  if (abi < 3) handled &= ~LANDLOCK_ACCESS_FS_TRUNCATE;
+  if (abi < 5) handled &= ~LANDLOCK_ACCESS_FS_IOCTL_DEV;
+  int net = 0, links = 0, exec = 0;
+  for (long long g = profile; g != mdk_nil(); g = ((const long long *)g)[2]) {
+    const char *line = (const char *)((const long long *)g)[1] + 24;
+    if (line[0] == 'N') net = 1;
+    if (line[0] == 'L') links = 1;
+    if (line[0] == 'X' || line[0] == 'x') exec = 1;
+  }
+  struct landlock_ruleset_attr attr = {.handled_access_fs = handled};
+  size_t attr_size = offsetof(struct landlock_ruleset_attr, handled_access_net);
+#ifdef LANDLOCK_ACCESS_NET_BIND_TCP
+  if (abi >= 4) {
+    attr_size = offsetof(struct landlock_ruleset_attr, handled_access_net)
+              + sizeof attr.handled_access_net;
+    if (!net) attr.handled_access_net = LANDLOCK_ACCESS_NET_BIND_TCP | LANDLOCK_ACCESS_NET_CONNECT_TCP;
+  }
+#endif
+#ifdef LANDLOCK_SCOPE_SIGNAL
+  if (abi >= 6) {
+    attr_size = sizeof attr;
+    attr.scoped = LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET | LANDLOCK_SCOPE_SIGNAL;
+  }
+#endif
+  int ruleset = (int)syscall(SYS_landlock_create_ruleset, &attr, attr_size, 0);
+  if (ruleset < 0) mdk_confine_die("landlock_create_ruleset");
+  __u64 write = MDK_LL_WRITE | (links ? LANDLOCK_ACCESS_FS_MAKE_SYM : 0);
+  for (long long g = profile; g != mdk_nil(); g = ((const long long *)g)[2]) {
+    const char *line = (const char *)((const long long *)g)[1] + 24;
+    switch (line[0]) {
+    case 'R': mdk_confine_rule(ruleset, "/", MDK_LL_READ, handled); break;
+    case 'W': mdk_confine_rule(ruleset, "/", write, handled); break;
+    case 'X': mdk_confine_rule(ruleset, "/", MDK_LL_READ | LANDLOCK_ACCESS_FS_EXECUTE, handled); break;
+    case 'r': mdk_confine_element(ruleset, line + 1, MDK_LL_READ, handled); break;
+    case 'w': mdk_confine_element(ruleset, line + 1, write, handled); break;
+    case 'x':
+      if (strchr(line + 1, '/'))
+        mdk_confine_element(ruleset, line + 1, MDK_LL_READ | LANDLOCK_ACCESS_FS_EXECUTE, handled);
+      break;
+    default: break;
+    }
+  }
+  /* What a started program needs before its first line: the system's own
+     directories, read and executed, and the usual device files.  The list is
+     what the prototype measures; MEDAKA_CONFINE_BASELINE replaces the
+     directories (`:` between them, empty for none). */
+  if (exec) {
+    const char *base = getenv("MEDAKA_CONFINE_BASELINE");
+    if (!base) base = "/usr:/bin:/sbin:/lib:/lib32:/lib64:/etc:/proc:/sys";
+    char dirs[4096];
+    snprintf(dirs, sizeof dirs, "%s", base);
+    for (char *d = strtok(dirs, ":"); d; d = strtok(NULL, ":")) {
+      struct stat st;
+      if (stat(d, &st) != 0) continue;
+      __u64 rights = MDK_LL_READ;
+      if (strcmp(d, "/etc") && strcmp(d, "/proc") && strcmp(d, "/sys"))
+        rights |= LANDLOCK_ACCESS_FS_EXECUTE;
+      mdk_confine_rule(ruleset, d, rights, handled);
+    }
+    static const char *const devices[] = {"/dev/null", "/dev/zero", "/dev/full", "/dev/random",
+                                          "/dev/urandom", "/dev/tty", 0};
+    for (int i = 0; devices[i]; i++)
+      mdk_confine_rule(ruleset, devices[i],
+                       LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_WRITE_FILE |
+                       LANDLOCK_ACCESS_FS_IOCTL_DEV, handled);
+  }
+  /* The runtime's own log is opened by its path on first use. */
+  (void)mdk_performed_on();
+  if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) mdk_confine_die("no_new_privs");
+  if (!net) mdk_confine_no_sockets();
+  if (syscall(SYS_landlock_restrict_self, ruleset, 0)) mdk_confine_die("landlock_restrict_self");
+  close(ruleset);
+  mdk_confined = 1;
+  if (mdk_confine_trace())
+    fprintf(stderr, "confine: on (landlock abi %d, network %s, links %s)\n", abi,
+            net ? "open" : "closed", links ? "allowed" : "refused");
+}
+
+/* A file no path names, for what the runtime stages for itself: under a
+   profile it may have no directory to make a temporary file in. */
+static int mdk_confine_scratch_fd(const char *name) {
+  return memfd_create(name, MFD_CLOEXEC);
+}
+#else
+static void mdk_confine_install(long long profile) {
+  (void)profile;
+  fprintf(stderr, "medaka: MEDAKA_CONFINE is supported on Linux only\n");
+  _exit(1);
+}
+static int mdk_confine_scratch_fd(const char *name) { (void)name; return -1; }
+#endif
+
+/* Whether `grant` is a profile, and if so installs it. */
+static int mdk_confine_grant(long long grant) {
+  if (grant == mdk_nil()) return 0;
+  long long first = ((const long long *)grant)[1];
+  size_t n = sizeof MDK_CONFINE_MARK - 1;
+  if ((size_t)((const long long *)first)[1] != n || memcmp((const char *)first + 24, MDK_CONFINE_MARK, n))
+    return 0;
+  mdk_confine_install(((const long long *)grant)[2]);
+  return 1;
+}
+
 int mdk_file_bound_push(struct mdk_file_bound *storage, int kind, long long grant) {
+  if (mdk_confine_grant(grant)) return 0;
   if (mdk_file_bound_active(kind, grant)) return 0;
   *storage = (struct mdk_file_bound){kind, grant, mdk_file_bounds,
                                      mdk_bound_forms(kind, grant)};
@@ -5144,7 +5366,8 @@ long long mdk_copy_file(long long src, long long dst, long long src_grant,
     return mdk_err_errno_path(EISDIR, src);
   FILE *source = fopen(source_path, "rb");
   if (!source) return mdk_err_errno_path(errno, src);
-  FILE *staged = tmpfile();
+  int staged_fd = mdk_confined ? mdk_confine_scratch_fd("mdk_copy") : -1;
+  FILE *staged = staged_fd >= 0 ? fdopen(staged_fd, "w+b") : tmpfile();
   if (!staged) {
     int failure = errno ? errno : EIO;
     fclose(source);
@@ -5746,7 +5969,27 @@ typedef struct {
   pid_t pid;
   char out_path[sizeof "/tmp/mdk_cmd_out_XXXXXX"];
   char err_path[sizeof "/tmp/mdk_cmd_err_XXXXXX"];
+  int out_fd, err_fd; /* held when the capture has no path (confined), else -1 */
 } mdk_cmd_child;
+
+static void mdk_cmd_capture_drop(mdk_cmd_child *c) {
+  if (c->out_fd >= 0) { close(c->out_fd); close(c->err_fd); return; }
+  unlink(c->out_path); unlink(c->err_path);
+}
+
+static long long mdk_read_capture(int fd) {
+  struct stat st;
+  if (fstat(fd, &st) != 0 || lseek(fd, 0, SEEK_SET) != 0) return mdk_str_cstr("");
+  char *buf = (char *)mdk_alloc((size_t)st.st_size + 1);
+  size_t got = 0;
+  while (got < (size_t)st.st_size) {
+    ssize_t n = read(fd, buf + got, (size_t)st.st_size - got);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) break;
+    got += (size_t)n;
+  }
+  return mdk_str_lossy(buf, (long long)got);
+}
 
 /* Sets SIGCHLD to SIG_DFL, saving the previous disposition in *old.  Under an
  * inherited SIG_IGN (or SA_NOCLDWAIT) the kernel reaps children itself and
@@ -5845,12 +6088,20 @@ static int mdk_cmd_start(long long prog_w, long long args_w, long long grant,
 
   strcpy(c->out_path, "/tmp/mdk_cmd_out_XXXXXX");
   strcpy(c->err_path, "/tmp/mdk_cmd_err_XXXXXX");
-  int out_fd = mkstemp(c->out_path);
-  int err_fd = mkstemp(c->err_path);
+  c->out_fd = c->err_fd = -1;
+  int out_fd, err_fd;
+  if (mdk_confined) {
+    out_fd = mdk_confine_scratch_fd("mdk_cmd_out");
+    err_fd = mdk_confine_scratch_fd("mdk_cmd_err");
+    c->out_path[0] = c->err_path[0] = '\0';
+  } else {
+    out_fd = mkstemp(c->out_path);
+    err_fd = mkstemp(c->err_path);
+  }
   if (out_fd < 0 || err_fd < 0) {
     free(argv);
-    if (out_fd >= 0) { close(out_fd); unlink(c->out_path); }
-    if (err_fd >= 0) { close(err_fd); unlink(c->err_path); }
+    if (out_fd >= 0) { close(out_fd); if (!mdk_confined) unlink(c->out_path); }
+    if (err_fd >= 0) { close(err_fd); if (!mdk_confined) unlink(c->err_path); }
     *err = mdk_err(mdk_str_cstr("mkstemp failed"));
     return -1;
   }
@@ -5860,7 +6111,7 @@ static int mdk_cmd_start(long long prog_w, long long args_w, long long grant,
   if (pid < 0) {
     int saved_errno = errno;
     close(out_fd); close(err_fd);
-    unlink(c->out_path); unlink(c->err_path);
+    if (!mdk_confined) { unlink(c->out_path); unlink(c->err_path); }
     free(argv);
     *err = mdk_err(mdk_str_cstr(strerror(saved_errno)));
     return saved_errno ? saved_errno : -1;
@@ -5875,7 +6126,8 @@ static int mdk_cmd_start(long long prog_w, long long args_w, long long grant,
     write(STDERR_FILENO, msg, strlen(msg));
     _exit(127);
   }
-  close(out_fd); close(err_fd);
+  if (mdk_confined) { c->out_fd = out_fd; c->err_fd = err_fd; }
+  else { close(out_fd); close(err_fd); }
   free(argv);
   c->pid = pid;
   return 0;
@@ -5888,9 +6140,9 @@ static long long mdk_cmd_finish(mdk_cmd_child *c, int wstatus) {
   int code = WIFEXITED(wstatus)   ? WEXITSTATUS(wstatus)
            : WIFSIGNALED(wstatus) ? 128 + WTERMSIG(wstatus) : 1;
 
-  long long stdout_s = mdk_read_temp(c->out_path);
-  long long stderr_s = mdk_read_temp(c->err_path);
-  unlink(c->out_path); unlink(c->err_path);
+  long long stdout_s = c->out_fd >= 0 ? mdk_read_capture(c->out_fd) : mdk_read_temp(c->out_path);
+  long long stderr_s = c->err_fd >= 0 ? mdk_read_capture(c->err_fd) : mdk_read_temp(c->err_path);
+  mdk_cmd_capture_drop(c);
 
   return mdk_cmd_ended(code, stdout_s, stderr_s);
 }
@@ -5898,7 +6150,7 @@ static long long mdk_cmd_finish(mdk_cmd_child *c, int wstatus) {
 /* The Err for a started child whose status waitpid could not deliver, failing
  * with saved_errno; its temp files are removed. */
 static long long mdk_cmd_wait_failed(mdk_cmd_child *c, int saved_errno) {
-  unlink(c->out_path); unlink(c->err_path);
+  mdk_cmd_capture_drop(c);
   char msg[160];
   snprintf(msg, sizeof msg, "waitpid failed: %s", strerror(saved_errno));
   return mdk_err(mdk_str_cstr(msg));

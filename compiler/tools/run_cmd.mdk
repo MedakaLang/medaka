@@ -37,7 +37,7 @@ import tools.target_check.{
   RunTerms(..), RunAsker(..), runRefusal, ppTargetDiag, foldTargetDiags
 }
 import tools.probe_transcript.{PolicySource(..)}
-import tools.run_policy.{readPolicy, policyFileBounds}
+import tools.run_policy.{readPolicy, policyFileBounds, policyConfinement}
 import support.path.{hostTextAt}
 import args.{ArgSpec, spec, switch, value, unknownFlagMessage}
 import frontend.ast.{Decl(..), SiblingPair(..)}
@@ -448,6 +448,7 @@ prepareInvocation invocation sourcesMatch argv =
         ProbeBuild { extraRoots } => extraRoots
       let roots = targetEntryRoots stdlibDir target ++ extra ++ [stdlibDir]
       let allowInternal = runFlagGiven "--allow-internal" argv
+      let confine = envOr "MEDAKA_CONFINE" "" == "1"
       let policy = match invocation
         UserRun =>
           map
@@ -604,7 +605,14 @@ prepareInvocation invocation sourcesMatch argv =
               rtD
               inputs.diSibling
               executionDriver
-              (domains => option [] (policyFileBounds domains) terms.policy)
+              (domains => match terms.policy
+                None => []
+                Some held =>
+                  policyFileBounds domains held
+                    ++ (if confine then
+                      [("FileRead", policyConfinement held)]
+                    else
+                      []))
               (coreD, modsD)
           let options = RunOptions {
             engine = engine,
