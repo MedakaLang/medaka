@@ -1,0 +1,91 @@
+-- A closed socket or listener stays closed. The system gives a closed
+-- descriptor's number to the next one opened, so each stale handle below is
+-- used while another connection or listener holds the number it had.
+import bytes as B
+
+code : Result String a -> String
+code (Ok _) = "Ok"
+code (Err e) = e
+
+say : String -> Result String a -> <Stdout> Unit
+say what r = putStrLn "\{what}: \{code r}"
+
+orDie : String -> Result String a -> a
+orDie _ (Ok x) = x
+orDie what (Err e) = panic "\{what}: \{e}"
+
+pair : ListenSocket * -> Int -> <Net> (Socket *, Socket *)
+pair lis port =
+  let client = orDie "connect" (netTcpConnect "127.0.0.1" port)
+  let server = orDie "accept" (netTcpAccept lis)
+  let _ = orDie "setTimeout" (netSetTimeout server 5000)
+  let _ = orDie "setTimeout" (netSetTimeout client 5000)
+  (client, server)
+
+-- A closed handle is ready at once, though this waits for as long as it takes.
+polled : Int -> <Clock> String
+polled n = match ioPoll [|n|] [|1|] (0 - 1)
+  Ok ready => debug (toList ready)
+  Err e => e
+
+echo : Socket * -> Socket * -> List Int -> <Net> String
+echo from to bytes =
+  let sent = orDie "send" (netSend from (arrayFromList bytes))
+  let got = orDie "recv" (netRecv to 64)
+  "\{debug sent} \{debug (toList got)}"
+
+staleSocket : Socket * -> <Clock, Net, Stdout> Unit
+staleSocket s =
+  say "send" (netSend s [|1|])
+  say "sendFrom" (netSendFrom s [|1|] 0)
+  say "trySend" (netTrySend s [|1|])
+  say "trySendFrom" (netTrySendFrom s [|1|] 0)
+  let block = B.lendByteBlockUnsafe (B.encodeUtf8 "x")
+  say "sendBytesFrom" (netSendBytesFrom s block 0 1)
+  say "trySendBytesFrom" (netTrySendBytesFrom s block 0 1)
+  say "recv" (netRecv s 8)
+  say "tryRecv" (netTryRecv s 8)
+  say "tryRecvBytes" (netTryRecvBytes s 8)
+  say "shutdown" (netShutdown s 2)
+  say "setTimeout" (netSetTimeout s 10)
+  say "setNonblock" (netSetNonblock s True)
+  say "connectCheck" (netConnectCheck s)
+  putStrLn "poll: \{polled (socketFd s)}"
+  say "close" (netClose s)
+
+staleListener : ListenSocket * -> <Clock, Net, Stdout> Unit
+staleListener lis =
+  say "listenPort" (netListenPort lis)
+  say "accept" (netTcpAccept lis)
+  say "tryAccept" (netTryAccept lis)
+  say "setNonblock" (netSetNonblockListener lis True)
+  putStrLn "poll: \{polled (listenSocketFd lis)}"
+  say "close" (netCloseListener lis)
+
+main : <Clock, Net, Stdout> Unit
+main =
+  let lis = orDie "listen" (netTcpListen "127.0.0.1" 0)
+  let port = orDie "listenPort" (netListenPort lis)
+  let (first, firstPeer) = pair lis port
+  putStrLn "echo: \{echo first firstPeer [72, 73]}"
+  putStrLn "echo back: \{echo firstPeer first [74]}"
+  say "first close" (netClose first)
+  putStrLn "peer sees the end: \{debug (map toList (netRecv firstPeer 8))}"
+  let (second, secondPeer) = pair lis port
+  putStrLn "-- the closed socket"
+  staleSocket first
+  putStrLn "-- the connection opened since"
+  putStrLn "echo: \{echo second secondPeer [1, 2, 3]}"
+  putStrLn "echo back: \{echo secondPeer second [4]}"
+  say "listener close" (netCloseListener lis)
+  let next = orDie "listen" (netTcpListen "127.0.0.1" 0)
+  let nextPort = orDie "listenPort" (netListenPort next)
+  let waiting = orDie "connect" (netTcpConnect "127.0.0.1" nextPort)
+  putStrLn "-- the closed listener"
+  staleListener lis
+  putStrLn "-- the listener opened since"
+  let served = orDie "accept" (netTcpAccept next)
+  putStrLn "echo: \{echo waiting served [9]}"
+  putStrLn "-- numbers that stand for no socket"
+  putStrLn (polled (socketFd second + 1000000))
+  putStrLn (polled 3000000000)

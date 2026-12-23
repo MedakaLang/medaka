@@ -9,10 +9,10 @@
    fixture that uses one does not silently do nothing, it panics on the first
    readiness call with "unbound identifier".
 
-   The two Net fixtures (`echo_overlap`, `no_starvation`) are therefore
-   native-only, and the absence of their other arms is a declared, checked
-   property of this file (the last test below), not a call this file quietly
-   never makes. `overlap_sleeps` uses only the clock, which the WasmGC
+   The Net fixtures (`closed_while_parked`, `echo_overlap`,
+   `no_starvation`) are therefore native-only, and the absence of their other
+   arms is a declared, checked property of this file (the last test below),
+   not a call this file quietly never makes. `overlap_sleeps` uses only the clock, which the WasmGC
    backend binds, so it has a native arm and a wasm arm sharing one
    `.expected`. `async_deadlock` is compute-only and is graded on `run`,
    native and wasm, for its exit status and coded stderr line.
@@ -43,6 +43,10 @@
                       loop that ends when its listener closes.
      no_starvation    a slow sleeper and a fast ping both make progress
                        under one event loop.
+     closed_while_parked
+                      a receive or an accept whose handle another task closes
+                      ends with `Closed`, though the connection opened next
+                      has the closed descriptor's number and bytes waiting.
      async_deadlock   every task waiting on a flag nothing sets is reported
                       as a deadlock (exit 1, coded stderr line), not a hang.
 
@@ -90,11 +94,11 @@ corpus () = "\{medakaRoot ()}/test/async_fixtures"
 -- | The size of the corpus, written down so that a corpus which silently
 -- shrank is red. Growing it is expected: add the row and raise this.
 declaredFixtureCount : Int
-declaredFixtureCount = 6
+declaredFixtureCount = 7
 
 -- | Fixtures that use `Net`, which no wasm host binds: native arm only.
 nativeOnlyRoster : List String
-nativeOnlyRoster = ["echo_overlap", "no_starvation"]
+nativeOnlyRoster = ["closed_while_parked", "echo_overlap", "no_starvation"]
 
 -- | Fixtures with both a native and a wasm arm. A `Net` fixture added here
 -- is red (see the no-Net test below), because its wasm build cannot succeed.
@@ -120,7 +124,7 @@ exitZeroRoster = nativeOnlyRoster ++ wasmRoster
 roster : List String
 roster = exitZeroRoster ++ [deadlockFixture] ++ ioPollTrapRoster
 
-test "diff_async: exactly 6 fixtures on disk, matching the roster" =
+test "diff_async: exactly 7 fixtures on disk, matching the roster" =
   match fixtureStems (corpus ())
     Err e => fail "\{corpus ()}: \{e}"
     Ok found => match expectUnitCount declaredFixtureCount found

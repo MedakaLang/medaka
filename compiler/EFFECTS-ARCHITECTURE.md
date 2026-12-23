@@ -824,7 +824,8 @@ source for an `extern data` head.
 2. **The catalog charges at the index.** Every fd extern takes a socket and
    performs `<Net h>`; an accepted socket is at its listener's authority; a
    poll is `<Clock>`; `socketFd`/`listenSocketFd` are emitter identities over
-   the tagged word, and no endpoint extern takes a number.
+   the tagged word, which is a token of the runtime's socket table and not a
+   descriptor, and no endpoint extern takes a number.
 3. **Declared kinds before the catalog.** `graphPreamble` records the
    prelude's declared kinds before elaborating extern signatures, so an index
    slot in a catalog signature binds an authority.

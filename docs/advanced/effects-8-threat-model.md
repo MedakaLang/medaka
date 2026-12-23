@@ -282,9 +282,8 @@ These are open, and each is the thing to search the tracker for.
   the check and the open can escape the bound.
   [#3585](https://github.com/MedakaLang/medaka/issues/3585)
 - **A `Net` bound holds of strings only.** The socket operations are given no
-  bound at run time, a host is not normalized, and a socket handle that is used
-  after it was closed acts on whatever descriptor took its number. On the wasm
-  target `fetchText` follows redirects.
+  bound at run time, and a host is not normalized. On the wasm target
+  `fetchText` follows redirects.
   [#3592](https://github.com/MedakaLang/medaka/issues/3592)
 - **An `Exec` bound holds of strings only.** `runCommand` with a bare name
   searches `PATH`, follows a link at the program's path, and hands the child the
