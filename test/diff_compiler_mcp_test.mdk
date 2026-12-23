@@ -32,7 +32,9 @@ import test.{
 import fs.{fixtureFiles, makeDirAll, copyFile}
 import path.{stem}
 import json.{Json(..), jObject, jArray, render, parse, get, asString}
-import string.{split, endsWith, join, contains, repeat, lines, unlines}
+import string.{
+  split, endsWith, join, contains, repeat, lines, unlines, startsWith
+}
 import list.{drop, unsnoc, zipWith}
 
 corpus : Unit -> <IO> String
@@ -368,55 +370,59 @@ coordinateRun dir =
   let path = stringConcat [dir, "/unicode.mdk"]
   let one = stringConcat [dir, "/one.mdk"]
   let two = stringConcat [dir, "/two.mdk"]
+  let astral = stringConcat [dir, "/astral.mdk"]
   let request = stringConcat [dir, "/coordinate.jsonl"]
   let calls = [
     coordinateCall
       1
-      "medaka_definition"
+      "medaka_find"
       (jObject [
+        ("what", JString "definition"),
         ("file", JString path),
-        ("line", JInt 1),
+        ("line", JInt 2),
         ("col", JInt 18),
       ]),
     coordinateCall
       2
-      "medaka_definition"
+      "medaka_find"
       (jObject [
+        ("what", JString "definition"),
         ("file", JString path),
-        ("line", JInt 1),
+        ("line", JInt 2),
         ("symbol", JString "value"),
       ]),
     coordinateCall
       3
-      "medaka_definition"
+      "medaka_find"
       (jObject [
+        ("what", JString "definition"),
         ("file", JString path),
-        ("line", JInt 1),
+        ("line", JInt 2),
         ("symbol", JString "missing"),
       ]),
     coordinateCall
       4
-      "medaka_type_at"
+      "medaka_explain"
       (jObject [
         ("file", JString path),
-        ("line", JInt 1),
+        ("line", JInt 2),
         ("col", JInt 18),
       ]),
-    coordinateCall 5 "medaka_symbols" (coordinateFile one),
-    coordinateCall 6 "medaka_symbols" (coordinateFile two),
+    coordinateCall 5 "medaka_find" (coordinateFile one),
+    coordinateCall 6 "medaka_find" (coordinateFile two),
     coordinateCall
       7
       "medaka_check"
       (jObject [("source", JString "main = (\"😀\", 1 + \"x\")\n")]),
-    coordinateCall 8 "medaka_symbols" (coordinateFile path),
+    coordinateCall 8 "medaka_find" (coordinateFile path),
     coordinateCall
       9
       "medaka_check"
       (jObject [("source", JString "main = \"abc")]),
     coordinateCall
       10
-      "medaka_fmt"
-      (jObject [("source", JString "main = (\"😀\", )\n")]),
+      "medaka_check"
+      (jObject [("file", JString astral), ("fix", JBool True)]),
     coordinateCall
       12
       "medaka_check"
@@ -435,8 +441,9 @@ main = ("😀", value + value)""",
 bad = )
 """,
     writeOk request (stringConcat [join "\n" calls, "\n"]),
+    writeOk astral "main = (\"😀\", )\n",
   )
-    (Ok _, Ok _, Ok _, Ok _) => match mcpRun 30 request "" []
+    (Ok _, Ok _, Ok _, Ok _, Ok _) => match mcpRun 30 request "" []
       Err e => fail e
       Ok (code, out, _) => match map coordinateResponse (split "\n" out)
         (Some first) :: (Some ambiguous) :: (Some missing) :: (Some ty) :: (Some firstError) :: (Some secondError) :: (Some diag) :: (Some symbols) :: (Some eof) :: (Some fmt) :: (Some parseDiag) :: (Some absent) :: _ => expectEach
@@ -492,7 +499,7 @@ bad = )
         _ => fail "coordinate responses missing"
     _ => fail "coordinate fixture write failed"
 
-test "mcp positions use UTF-16 and parse errors use zero-based lines" =
+test "mcp positions use UTF-16 and documents count lines from 0" =
   withScratchDir coordinateRun
 
 scopeCoordinates : String -> <Exec, IO, FileRead> Expectation
@@ -503,34 +510,35 @@ scopeCoordinates dir =
   let calls = [
     coordinateCall
       1
-      "medaka_type_at"
+      "medaka_explain"
       (jObject [
         ("file", JString path),
-        ("line", JInt 1),
+        ("line", JInt 2),
         ("symbol", JString "x"),
       ]),
     coordinateCall
       2
-      "medaka_definition"
+      "medaka_find"
+      (jObject [
+        ("what", JString "definition"),
+        ("file", JString path),
+        ("line", JInt 2),
+        ("symbol", JString "x"),
+      ]),
+    coordinateCall
+      3
+      "medaka_explain"
       (jObject [
         ("file", JString path),
         ("line", JInt 1),
         ("symbol", JString "x"),
       ]),
     coordinateCall
-      3
-      "medaka_type_at"
-      (jObject [
-        ("file", JString path),
-        ("line", JInt 0),
-        ("symbol", JString "x"),
-      ]),
-    coordinateCall
       4
-      "medaka_type_at"
+      "medaka_explain"
       (jObject [
         ("file", JString bad),
-        ("line", JInt 0),
+        ("line", JInt 1),
         ("symbol", JString "x"),
       ]),
   ]
@@ -937,7 +945,7 @@ currentSymbolsWire dir =
     writeOk path source,
     writeOk
       request
-      (coordinateCall 1 "medaka_symbols" (coordinateFile path) ++ "\n"),
+      (coordinateCall 1 "medaka_find" (coordinateFile path) ++ "\n"),
   )
     (Ok _, Ok _) => match mcpRun 30 request "" []
       Err e => fail e
@@ -953,9 +961,9 @@ terminalSymbolsWire dir =
   let lexPath = dir ++ "/lex.mdk"
   let request = dir ++ "/terminal.jsonl"
   let calls = stringConcat [
-    coordinateCall 1 "medaka_symbols" (coordinateFile openPath),
+    coordinateCall 1 "medaka_find" (coordinateFile openPath),
     "\n",
-    coordinateCall 2 "medaka_symbols" (coordinateFile lexPath),
+    coordinateCall 2 "medaka_find" (coordinateFile lexPath),
     "\n",
   ]
   match (
@@ -992,9 +1000,9 @@ barrierSymbolsWire dir =
   let valid = dir ++ "/valid.mdk"
   let request = dir ++ "/barrier.jsonl"
   let calls = stringConcat [
-    coordinateCall 1 "medaka_symbols" (coordinateFile broken),
+    coordinateCall 1 "medaka_find" (coordinateFile broken),
     "\n",
-    coordinateCall 2 "medaka_symbols" (coordinateFile valid),
+    coordinateCall 2 "medaka_find" (coordinateFile valid),
     "\n",
   ]
   match (
@@ -1058,7 +1066,7 @@ budgetSymbolsWire dir =
     writeOk path (repeat 8388608 "x" ++ "\r\n😀"),
     writeOk
       request
-      (coordinateCall 1 "medaka_symbols" (coordinateFile path) ++ "\n"),
+      (coordinateCall 1 "medaka_find" (coordinateFile path) ++ "\n"),
   )
     (Ok _, Ok _) => match mcpRun 30 request "" []
       Err e => fail e
@@ -1110,13 +1118,17 @@ test "mcp repeats symbols and local definition in one session" = withScratchDir
   (dir =>
     let path = dir ++ "/repeat.mdk"
     let request = dir ++ "/repeat.jsonl"
-    let definition =
-      jObject [("file", JString path), ("line", JInt 1), ("col", JInt 1)]
+    let definition = jObject [
+      ("what", JString "definition"),
+      ("file", JString path),
+      ("line", JInt 2),
+      ("col", JInt 1),
+    ]
     let calls = [
-      coordinateCall 1 "medaka_symbols" (coordinateFile path),
-      coordinateCall 2 "medaka_definition" definition,
-      coordinateCall 3 "medaka_symbols" (coordinateFile path),
-      coordinateCall 4 "medaka_definition" definition,
+      coordinateCall 1 "medaka_find" (coordinateFile path),
+      coordinateCall 2 "medaka_find" definition,
+      coordinateCall 3 "medaka_find" (coordinateFile path),
+      coordinateCall 4 "medaka_find" definition,
     ]
     match (
       writeOk path "-- 😀\r\nmain = 1\r\n",
@@ -1140,24 +1152,25 @@ test "mcp repeats symbols and local definition in one session" = withScratchDir
           _ => fail "expected four MCP responses"
       _ => fail "repeat fixture write failed")
 
--- `medaka_fmt` leaves a listed file that formatting would change as it was,
--- and the result is an error naming why; `check` only reports, and the other
--- files of the call are formatted all the same.
+-- A check with `fix` leaves a listed file that formatting would change as it
+-- was, and the result is an error naming why; without `fix` nothing is written,
+-- and the other files of a `fix` call are formatted all the same.
 pinnedFmtRun : String -> <Exec, IO, FileRead> Expectation
 pinnedFmtRun dir =
   let pinned = dir ++ "/pinned.mdk"
   let free = dir ++ "/free.mdk"
   let request = dir ++ "/fmt.jsonl"
+  let fixing = path => jObject [("file", JString path), ("fix", JBool True)]
   let calls = [
-    coordinateCall 1 "medaka_fmt" (coordinateFile pinned),
-    coordinateCall
-      2
-      "medaka_fmt"
-      (jObject [("file", JString pinned), ("check", JBool True)]),
+    coordinateCall 1 "medaka_check" (fixing pinned),
+    coordinateCall 2 "medaka_check" (coordinateFile pinned),
     coordinateCall
       3
-      "medaka_fmt"
-      (jObject [("paths", jArray [JString pinned, JString free])]),
+      "medaka_check"
+      (jObject [
+        ("paths", jArray [JString pinned, JString free]),
+        ("fix", JBool True),
+      ]),
   ]
   match mapErr display (makeDirAll (dir ++ "/test"))
     Err e => fail e
@@ -1179,10 +1192,11 @@ pinnedFmtRun dir =
                 refused,
             ),
             (
-              "check is a verdict",
-              expectTextContainsAll
-                ["\"isError\":false", "clean\\\":false"]
-                checked,
+              "a check without `fix` rewrites nothing and is no error",
+              expectAll [
+                expectTextContainsAll ["\"isError\":false"] checked,
+                expectFalse (contains "byte-pinned" checked),
+              ],
             ),
             (
               "a list with a pinned file is an error",
@@ -1202,12 +1216,12 @@ pinnedFmtRun dir =
           _ => fail "expected three MCP responses"
       _ => fail "fmt fixture write failed"
 
-test "mcp medaka_fmt refuses the rewrite of a byte-pinned file" =
+test "mcp medaka_check with fix refuses the rewrite of a byte-pinned file" =
   withScratchDir pinnedFmtRun
 
 telemetryTranscript : String
 telemetryTranscript =
-  "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"medaka_check\",\"arguments\":{\"source\":\"main = 1 +\"}}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"medaka_check\",\"arguments\":{}}}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"unknown_secret\"}\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":1}}\n"
+  "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"medaka_check\",\"arguments\":{\"source\":\"main = 1 +\"}}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"medaka_rename\",\"arguments\":{}}}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"unknown_secret\"}\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":1}}\n"
 
 telemetryEventCount : String -> String -> Int
 telemetryEventCount event events =
@@ -1369,7 +1383,7 @@ test "trace files and stdout aliases preserve exact JSON-RPC frames" = withScrat
   (dir =>
     let input = "\{dir}/input"
     let transcript =
-      "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"medaka_fmt\",\"arguments\":{\"source\":\"main=1\"}}}\n"
+      "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"medaka_check\",\"arguments\":{\"source\":\"main=1\"}}}\n"
     match writeFile input (repeat 32 transcript)
       Err e => fail e
       Ok _ => match boundedVerbSeconds 30 "sh" [
@@ -1398,9 +1412,9 @@ test "trace files and stdout aliases preserve exact JSON-RPC frames" = withScrat
         Ok (code, _, err) =>
           fail "trace off: exited \{intToString code}: \{err}")
 
--- `medaka_lint` over files of two projects whose package graphs are rejected:
--- one diagnostic per project, each filed under its own manifest with its own
--- project's text.
+-- A check with `lint` over files of two projects whose package graphs are
+-- rejected: one diagnostic per project, each filed under its own manifest with
+-- its own project's text, and the call was not done.
 lintFaultEntry : Json -> (String, String)
 lintFaultEntry item =
   optionOr
@@ -1431,12 +1445,13 @@ lintFaultRun dir =
   let call =
     coordinateCall
       1
-      "medaka_lint"
+      "medaka_check"
       (jObject [
         (
           "paths",
           jArray [JString "\{dir}/a/x.mdk", JString "\{dir}/b/y.mdk"],
         ),
+        ("lint", JBool True),
       ])
   match (
     makeDirAll "\{dir}/a",
@@ -1457,6 +1472,7 @@ lintFaultRun dir =
         (Some text) :: _ => match lintFaultEntries text
           [(fileA, msgA), (fileB, msgB)] => expectEach [
             ("exit", expectEqual 0 code),
+            ("an error result", expectTextContainsAll ["\"isError\":true"] out),
             ("a's manifest", expectEqual "\{dir}/a/medaka.toml" fileA),
             ("b's manifest", expectEqual "\{dir}/b/medaka.toml" fileB),
             (
@@ -1479,10 +1495,10 @@ lintFaultRun dir =
           entries =>
             fail
               "expected two files, got \{intToString (length entries)}: \{text}"
-        _ => fail "no medaka_lint response: \{out}"
+        _ => fail "no medaka_check response: \{out}"
     _ => fail "could not stage the projects"
 
-test "mcp medaka_lint files each faulty project's fault under its own manifest" =
+test "mcp medaka_check with lint files each faulty project's fault under its own manifest" =
   withScratchDir lintFaultRun
 
 -- The `file`, code, range and message of each diagnostic of a `{"files":[…]}`
@@ -1609,7 +1625,7 @@ main : <IO> Unit
 main = println (debug (sortBy (a b => compare a b) [3, 1, 2]))
 """
 
--- `medaka_type_at` names the stdlib's `sortBy` for a server whose cwd is a
+-- `medaka_explain` names the stdlib's `sortBy` for a server whose cwd is a
 -- project, with no `MEDAKA_ROOT`: the stdlib is the one beside the binary.
 stdlibTypeAtRun : String -> <Exec, IO, FileRead> Expectation
 stdlibTypeAtRun dir =
@@ -1618,10 +1634,10 @@ stdlibTypeAtRun dir =
   let call =
     coordinateCall
       1
-      "medaka_type_at"
+      "medaka_explain"
       (jObject [
         ("file", JString main),
-        ("line", JInt 3),
+        ("line", JInt 4),
         ("symbol", JString "sortBy"),
       ])
   match (
@@ -1647,7 +1663,7 @@ stdlibTypeAtReply dir request =
           ["sortBy : (a -> a -> <b> Ordering) -> List a -> <b> List a"]
           (join "\n" (filterMap coordinateResponse (split "\n" out)))
 
-test "mcp medaka_type_at names a stdlib function for a server started in a project" =
+test "mcp medaka_explain names a stdlib function for a server started in a project" =
   withScratchDir stdlibTypeAtRun
 
 inlineHomeCalls : List (Int, String)
@@ -1762,7 +1778,7 @@ f x = x
 test "mcp inline source: imports resolve over the stdlib alone, whatever the working directory holds" =
   withScratchDir inlineHomeCase
 
--- One `Location` as `medaka_references` prints it, one character wide, on a
+-- One `Location` as `medaka_find` prints it, one character wide, on a
 -- line whose source is [text].
 pathKeyLocation : String -> Int -> Int -> String -> String
 pathKeyLocation uri line col text = stringConcat [
@@ -1791,28 +1807,28 @@ pathKeyCalls : List String
 pathKeyCalls = [
   coordinateCall
     1
-    "medaka_type_at"
+    "medaka_explain"
     (jObject [
       ("file", JString "proj:x/main.mdk"),
-      ("line", JInt 3),
+      ("line", JInt 4),
       ("symbol", JString "f"),
     ]),
   coordinateCall
     2
-    "medaka_references"
+    "medaka_find"
     (jObject [
       ("file", JString "proj:x/main.mdk"),
-      ("line", JInt 3),
+      ("line", JInt 4),
       ("col", JInt 29),
     ]),
   coordinateCall
     3
-    "medaka_references"
-    (jObject [("file", JString "a.mdk"), ("line", JInt 2), ("col", JInt 0)]),
+    "medaka_find"
+    (jObject [("file", JString "a.mdk"), ("line", JInt 3), ("col", JInt 0)]),
   coordinateCall
     4
-    "medaka_references"
-    (jObject [("file", JString "./a.mdk"), ("line", JInt 2), ("col", JInt 0)]),
+    "medaka_find"
+    (jObject [("file", JString "./a.mdk"), ("line", JInt 3), ("col", JInt 0)]),
 ]
 
 -- The server runs in [dir]/w over the relative `file` arguments of
@@ -1857,11 +1873,11 @@ pathKeyReply work request = match boundedVerbSeconds 60 "sh" [
       expectEach [
         ("exit", if code == 0 then pass else fail "exit \{intToString code}"),
         (
-          "a colon in the first segment is a directory, not a scheme: type_at",
+          "a colon in the first segment is a directory, not a scheme: explain",
           expectEqual "f : Int -> Int" typeAt,
         ),
         (
-          "a colon in the first segment is a directory, not a scheme: references",
+          "a colon in the first segment is a directory, not a scheme: find",
           expectEqual
             (pathKeyLocations [
               pathKeyLocation
@@ -1890,7 +1906,7 @@ pathKeyReply work request = match boundedVerbSeconds 60 "sh" [
       ]
     other => fail (debug other)
 
-test "mcp references and type_at read a relative file as a path, never a scheme" =
+test "mcp find and explain read a relative file as a path, never a scheme" =
   withScratchDir pathKeyCase
 
 -- The identity a worker gives of itself, asked for in `_meta`. The state must
@@ -1976,7 +1992,7 @@ noticeRequest missing = unlines [
   render (initializeRequest "2025-11-25"),
   "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"medaka_check\",\"arguments\":{\"source\":\"main = 1\"}}}",
   "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"_meta\":{\"medaka-lang.dev/identity\":true},\"name\":\"medaka_check\",\"arguments\":{\"source\":\"main = 1\"}}}",
-  "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"medaka_lint\",\"arguments\":{\"paths\":[\"\{missing}\"]}}}",
+  "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"medaka_check\",\"arguments\":{\"paths\":[\"\{missing}\"],\"lint\":true}}}",
 ]
 
 noticeCase : String -> <Exec, IO, FileRead, FileWrite, FileLink> Expectation
@@ -2229,43 +2245,28 @@ fmtInPlaceRun dir =
     _ <- writeOk tidy "g = 1\n"
     wanted <- formattedByCli "\{dir}/by_cli.mdk" unformattedSource
     answers <- sessionAnswers dir [
+      ("medaka_check", coordinateFile fresh),
       (
-        "medaka_fmt",
-        jObject [("file", JString fresh), ("check", JBool True)],
-      ),
-      (
-        "medaka_fmt",
-        jObject [("file", JString fresh), ("edits", JBool True)],
-      ),
-      (
-        "medaka_fmt",
-        jObject [("paths", jArray [JString messy, JString tidy])],
+        "medaka_check",
+        jObject [
+          ("paths", jArray [JString messy, JString tidy]),
+          ("fix", JBool True),
+        ],
       ),
     ]
     Ok (wanted, answers)
   match staged
     Err e => fail e
-    Ok (wanted, [checked, refused, written]) => expectEach [
+    Ok (wanted, [checked, written]) => expectEach [
       (
-        "check says what is not formatted",
+        "a check without `fix` is no error",
         expectAll [
-          expectTextContainsAll
-            ["1 file of 1 not formatted. Nothing was written"]
-            (resultText checked),
+          expectTextContainsAll ["No diagnostics in"] (resultText checked),
           expectEqual (Some (JBool False)) (answerIsError checked),
         ],
       ),
       (
-        "edits is refused",
-        expectAll [
-          expectTextContainsAll
-            ["there is no 'edits' any more"]
-            (resultText refused),
-          expectEqual (Some (JBool True)) (answerIsError refused),
-        ],
-      ),
-      (
-        "paths writes what changes",
+        "`fix` writes what changes",
         expectAll [
           expectTextContainsAll
             ["Formatted and wrote 1 file of 2; 1 formatted already."]
@@ -2277,13 +2278,13 @@ fmtInPlaceRun dir =
       ("the written file", expectEqual (Ok wanted) (readFile messy)),
       ("the formatted file", expectEqual (Ok "g = 1\n") (readFile tidy)),
       (
-        "check and edits wrote nothing",
+        "a check without `fix` wrote nothing",
         expectEqual (Ok unformattedSource) (readFile fresh),
       ),
     ]
-    Ok _ => fail "expected three answers"
+    Ok _ => fail "expected two answers"
 
-test "mcp medaka_fmt formats files where they are, and check writes nothing" =
+test "mcp medaka_check with fix formats files where they are, and without it writes nothing" =
   withScratchDir fmtInPlaceRun
 
 isErrorRun : String -> <Exec, IO, FileRead> Expectation
@@ -2301,11 +2302,8 @@ isErrorRun dir =
         jObject [("file", JString failing), ("engine", JString "eval")],
       ),
       (
-        "medaka_lint",
-        jObject [
-          ("paths", jArray [JString linted]),
-          ("deny", JString "rule-not-eq"),
-        ],
+        "medaka_check",
+        jObject [("paths", jArray [JString linted]), ("lint", JBool True)],
       ),
     ]
   match staged
@@ -2386,7 +2384,7 @@ main = println (greet "x")
 """
 
 named : String -> (String, Json)
-named name = ("medaka_references", jObject [("name", JString name)])
+named name = ("medaka_find", jObject [("name", JString name)])
 
 byNameRun : String -> <Exec, IO, FileRead> Expectation
 byNameRun dir =
@@ -2408,8 +2406,8 @@ byNameRun dir =
         expectTextContainsAll
           [
             "4 references in 2 files, each at the line:col it starts.",
-            "  1:0  greet who = \"hi \" ++ who",
-            "  3:16  main = println (greet \"x\")",
+            "  2:0  greet who = \"hi \" ++ who",
+            "  4:16  main = println (greet \"x\")",
           ]
           (resultText greet),
       ),
@@ -2443,7 +2441,7 @@ byNameRun dir =
     ]
     Ok _ => fail "expected four answers"
 
-test "mcp medaka_references takes a declared name" = withScratchDir byNameRun
+test "mcp medaka_find takes a declared name" = withScratchDir byNameRun
 
 -- One session over five calls. The files under test end the interpreter or read
 -- standard input, so each later answer shows the server and its request stream
@@ -2526,3 +2524,338 @@ isErrorOf line = do
 
 test "mcp medaka_test: a tested program neither reads the request stream nor ends the server" =
   withScratchDir isolatedTestRun
+
+-- A name this server had under another spelling answers with the one that
+-- replaced it, as an error result, never as an unknown tool.
+goneNames : List (String, String)
+goneNames = [
+  ("medaka_symbols", "medaka_find, with `query` or `file`"),
+  ("medaka_definition", "medaka_find, with `what: \"definition\"`"),
+  ("medaka_references", "medaka_find"),
+  ("medaka_implementations", "medaka_find, with `what: \"impls\"`"),
+  ("medaka_type_at", "medaka_explain"),
+  ("medaka_explain_dispatch", "medaka_explain"),
+  ("medaka_fmt", "medaka_check, with `fix`"),
+  ("medaka_lint", "medaka_check, with `lint`"),
+]
+
+errorSaying : String -> Json -> Expectation
+errorSaying said answer = expectAll [
+  expectEqual said (stripEnd (resultText answer)),
+  expectEqual (Some (JBool True)) (answerIsError answer),
+]
+
+stripEnd : String -> String
+stripEnd text = join "\n" (dropLastEmpty (split "\n" text))
+
+goneNameRun : String -> <Exec, IO, FileRead> Expectation
+goneNameRun dir =
+  let calls = map ((old, _) => (old, jObject [])) goneNames
+  match sessionAnswers dir calls
+    Err e => fail e
+    Ok answers =>
+      expectEach
+        (zipWith
+          ((old, now) answer => (
+            old,
+            errorSaying "\{old} is \{now} in this server" answer,
+          ))
+          goneNames
+          answers)
+
+test "mcp a gone tool name answers with the tool that replaced it" =
+  withScratchDir goneNameRun
+
+findArgumentRun : String -> <Exec, IO, FileRead> Expectation
+findArgumentRun dir =
+  let asked = sessionAnswers dir [
+    ("medaka_find", jObject []),
+    (
+      "medaka_find",
+      jObject [("name", JString "x"), ("what", JString "callers")],
+    ),
+  ]
+  match asked
+    Err e => fail e
+    Ok [nothing, badWhat] => expectEach [
+      (
+        "no argument",
+        errorSaying
+          "medaka_find: give a `name`, a `query`, or a `file` to outline"
+          nothing,
+      ),
+      (
+        "an unknown `what`",
+        errorSaying
+          "medaka_find: `what` is \"uses\", \"definition\" or \"impls\", not \"callers\""
+          badWhat,
+      ),
+    ]
+    Ok _ => fail "expected two answers"
+
+test "mcp medaka_find refuses a call that asks for nothing it knows" =
+  withScratchDir findArgumentRun
+
+findDeclarationsRun : String -> <Exec, IO, FileRead> Expectation
+findDeclarationsRun dir =
+  let lib = "\{dir}/lib.mdk"
+  let staged = do
+    _ <- writeOk "\{dir}/medaka.toml" "[package]\nname = \"p\"\n"
+    _ <- writeOk lib byNameLib
+    sessionAnswers dir [
+      ("medaka_find", coordinateFile lib),
+      ("medaka_find", jObject [("query", JString "gree")]),
+    ]
+  match staged
+    Err e => fail e
+    Ok [outline, searched] => expectEach [
+      (
+        "a file alone is its outline",
+        expectTextContainsAll
+          ["declarations in", "greet (function)", "Person (data)"]
+          (resultText outline),
+      ),
+      (
+        "a query searches by name",
+        expectAll [
+          expectTextContainsAll ["greet"] (resultText searched),
+          expectFalse (contains "Person" (resultText searched)),
+          expectEqual (Some (JBool False)) (answerIsError searched),
+        ],
+      ),
+    ]
+    Ok _ => fail "expected two answers"
+
+test "mcp medaka_find outlines a file and searches by a part of a name" =
+  withScratchDir findDeclarationsRun
+
+explainDispatchRun : String -> <Exec, IO, FileRead> Expectation
+explainDispatchRun dir =
+  let call = jObject [
+    ("file", JString "\{corpus ()}/explain_dispatch.mdk"),
+    ("line", JInt 13),
+    ("col", JInt 10),
+  ]
+  match sessionAnswers dir [("medaka_explain", call)]
+    Err e => fail e
+    Ok [answer] => expectAll [
+      expectTextContainsAll
+        ["tag : a -> Int\n1 dispatch here.", "13:10-13:13 method `tag`"]
+        (resultText answer),
+      expectTrue
+        (startsWith "tag : a -> Int\n1 dispatch here." (resultText answer)),
+      expectEqual (Some (JBool False)) (answerIsError answer),
+    ]
+    Ok _ => fail "expected one answer"
+
+test "mcp medaka_explain gives the type, then the dispatch at that place" =
+  withScratchDir explainDispatchRun
+
+-- A repository with one commit, then an edit of a module that breaks the file
+-- importing it, and leaves it unformatted.
+gitIn : String -> List String -> <Exec, IO> Result String String
+gitIn dir args =
+  match (boundedVerbSeconds
+    30
+    "git"
+    (["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+      ++ args))
+    Err e => Err e
+    Ok (0, out, _) => Ok out
+    Ok (code, _, err) => Err "git exited \{intToString code}: \{err}"
+
+changedRun : String -> <Exec, IO, FileRead> Expectation
+changedRun dir =
+  let staged = do
+    _ <- writeOk "\{dir}/medaka.toml" "[package]\nname = \"p\"\n"
+    _ <- writeOk "\{dir}/lib.mdk" "export count : Int\ncount = 1\n"
+    _ <- writeOk
+      "\{dir}/main.mdk"
+      "import lib.{count}\n\nmain = println (count + 1)\n"
+    _ <- gitIn dir ["init", "-q"]
+    _ <- gitIn dir ["add", "medaka.toml", "lib.mdk", "main.mdk"]
+    _ <- gitIn dir ["commit", "-q", "-m", "first"]
+    before <- sessionAnswers dir [("medaka_check", jObject [])]
+    _ <- writeOk "\{dir}/lib.mdk" "export count : String\ncount   = \"one\"\n"
+    after <- sessionAnswers dir [("medaka_check", jObject [])]
+    Ok (before, after)
+  match staged
+    Err e => fail e
+    Ok ([clean], [changed]) => expectEach [
+      (
+        "nothing changed",
+        expectTextContainsAll ["Nothing to check: "] (resultText clean),
+      ),
+      (
+        "the changed file is named, and its dependent's error reported",
+        expectTextContainsAll
+          [
+            "Changed: lib.mdk",
+            "and the 1 file that depends on it",
+            "main.mdk:3:",
+          ]
+          (resultText changed),
+      ),
+      (
+        "a changed file that is not formatted is named",
+        expectTextContainsAll ["lib.mdk: not formatted"] (resultText changed),
+      ),
+      (
+        "a report is no error",
+        expectEqual (Some (JBool False)) (answerIsError changed),
+      ),
+      (
+        "a file is named as the caller writes it",
+        expectFalse (contains "./" (resultText changed)),
+      ),
+      (
+        "nothing was written",
+        expectEqual
+          (Ok "export count : String\ncount   = \"one\"\n")
+          (readFile "\{dir}/lib.mdk"),
+      ),
+    ]
+    Ok _ => fail "expected one answer each time"
+
+test "mcp medaka_check with no argument checks what changed and what depends on it" =
+  withScratchDir changedRun
+
+outsideRepositoryRun : String -> <Exec, IO, FileRead> Expectation
+outsideRepositoryRun dir =
+  match sessionAnswers dir [("medaka_check", jObject [])]
+    Err e => fail e
+    Ok [answer] => expectAll [
+      expectEqual (Some (JBool True)) (answerIsError answer),
+      expectTextContainsAll
+        ["not in a git repository", "Pass `paths`."]
+        (resultText answer),
+    ]
+    Ok _ => fail "expected one answer"
+
+test "mcp medaka_check with no argument outside a repository asks for paths" =
+  withScratchDir outsideRepositoryRun
+
+listedTools : String -> <Exec, IO, FileRead> Expectation
+listedTools dir =
+  let request = "\{dir}/list.jsonl"
+  let call =
+    render
+      (jObject [
+        ("jsonrpc", JString "2.0"),
+        ("id", JInt 1),
+        ("method", JString "tools/list"),
+      ])
+  match writeOk request "\{call}\n"
+    Err e => fail e
+    Ok input => match mcpRun 30 input "" []
+      Err e => fail e
+      Ok (_, out, _) =>
+        expectEqual
+          (Some [
+            Some "medaka_check",
+            Some "medaka_find",
+            Some "medaka_explain",
+            Some "medaka_rename",
+            Some "medaka_preview_edit",
+            Some "medaka_test",
+          ])
+          (toolNames out)
+
+toolNames : String -> Option (List (Option String))
+toolNames out = do
+  message <- parsedMessage (stripEnd out)
+  result <- get "result" message
+  tools <- get "tools" result
+  match tools
+    JArray items => Some (map (symbolField "name") (toList items))
+    _ => None
+
+test "mcp tools/list has six tools, in order" = withScratchDir listedTools
+
+-- An operator has a dispatch and is no name: the answer is the dispatch alone.
+operatorRun : String -> <Exec, IO, FileRead> Expectation
+operatorRun dir =
+  let staged = do
+    _ <- writeOk
+      "\{dir}/op.mdk"
+      "main : <Stdout> Unit\nmain = println (1 == 2)\n"
+    sessionAnswers dir [
+      (
+        "medaka_explain",
+        jObject [
+          ("file", JString "op.mdk"),
+          ("line", JInt 2),
+          ("symbol", JString "=="),
+        ],
+      ),
+    ]
+  match staged
+    Err e => fail e
+    Ok [answer] => expectAll [
+      expectEqual (Some (JBool False)) (answerIsError answer),
+      expectTextContainsAll
+        ["1 dispatch here.", "2:18-2:20 operator (method `eq`)"]
+        (resultText answer),
+      expectFalse (contains "no identifier" (resultText answer)),
+    ]
+    Ok _ => fail "expected one answer"
+
+test "mcp medaka_explain at an operator gives its dispatch, with no type" =
+  withScratchDir operatorRun
+
+-- A file that does not parse is what the check found: `fix` leaves it as it is and
+-- says so, and its style has nothing to add to the parse error.
+unparsedRun : String -> <Exec, IO, FileRead> Expectation
+unparsedRun dir =
+  let source = "main : <Stdout> Unit\nmain = println (1 +\n"
+  let staged = do
+    _ <- writeOk "\{dir}/bad.mdk" source
+    sessionAnswers dir [
+      (
+        "medaka_check",
+        jObject [
+          ("paths", jArray [JString "bad.mdk"]),
+          ("fix", JBool True),
+          ("lint", JBool True),
+        ],
+      ),
+      (
+        "medaka_check",
+        jObject [("source", JString "x = 1\n"), ("fix", JBool True)],
+      ),
+    ]
+  match staged
+    Err e => fail e
+    Ok [checked, text] => expectAll [
+      expectEqual (Some (JBool False)) (answerIsError checked),
+      expectTextContainsAll
+        ["bad.mdk: not formatted, it does not parse", "bad.mdk:3:0", "P-PARSE"]
+        (resultText checked),
+      expectFalse (contains "Style:" (resultText checked)),
+      expectFalse (contains "Formatted already" (resultText checked)),
+      expectEqual (Ok source) (readFile "\{dir}/bad.mdk"),
+      expectEqual (Some (JBool True)) (answerIsError text),
+      expectTextContainsAll ["`source` is text"] (resultText text),
+    ]
+    Ok _ => fail "expected two answers"
+
+test "mcp medaka_check with fix and lint on a file that does not parse reports the parse error once" =
+  withScratchDir unparsedRun
+
+-- `medaka check --changed` takes `--since` and nothing else, and `--since` is its own.
+changedFlagRow : List String -> String -> <Exec, IO, FileRead> Expectation
+changedFlagRow args said =
+  match boundedVerbSeconds 30 (medakaBin ()) ("check" :: args)
+    Err e => fail e
+    Ok (code, out, err) => expectAll [
+      expectEqual 1 code,
+      expectEqual "" out,
+      expectTextContainsAll [said] err,
+    ]
+
+test "medaka check --changed refuses a file, another flag, and --since without it" = expectAll
+  [
+    changedFlagRow ["--since", "HEAD"] "--since goes with --changed",
+    changedFlagRow ["--changed", "--json"] "--changed takes no file",
+    changedFlagRow ["--changed", "x.mdk"] "--changed takes no file",
+  ]

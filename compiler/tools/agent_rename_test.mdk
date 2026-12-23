@@ -1151,7 +1151,7 @@ test "a rename is written unless `dryRun` asks for the edits" = inProject
       (
         "with the edits in its text",
         expectTextContainsAll
-          ["Would rename", "Nothing was written", "replace 1:7-1:12 with"]
+          ["Would rename", "Nothing was written", "replace 2:7-2:12 with"]
           (render (field "content" tried)),
       ),
       (
@@ -1164,7 +1164,7 @@ test "a rename is written unless `dryRun` asks for the edits" = inProject
           expectTextContainsAll
             ["Renamed the value `scale`", "Files written:"]
             (render (field "content" done)),
-          expectFalse (contains "replace 1:7" (render (field "content" done))),
+          expectFalse (contains "replace 2:7" (render (field "content" done))),
         ],
       ),
       (

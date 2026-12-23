@@ -706,7 +706,7 @@ hoverFor runtimeSrc coreSrc stdlibDir uri src params docs =
           Some hit => jHover name (ppHoverScheme hit)
     _ => JNull
 
--- Stateless type-at-point for the `medaka mcp` medaka_type_at tool (#251) — and
+-- Stateless type-at-point for the `medaka mcp` medaka_explain tool (#251) — and
 -- the shared query substrate #255 reuses.  It is `hoverFor` with two differences:
 -- it takes the (0-based, LSP-style) line/col as plain Ints rather than fishing
 -- them out of a synthetic params Json, and it returns the rendered `<name> :
@@ -2242,7 +2242,7 @@ isSchemeLessKey key = uriLocalPath key == Some key
 -- The URI [path] is named by: that of the open document whose file it is, as
 -- its client spelled it, else its ledger key's `file:` URI. A path that is not
 -- absolute, and a document keyed by a scheme-less string, belong to
--- medaka_references, whose goldens pin `uriOfPath`: no publication names them.
+-- medaka_find, whose goldens pin `uriOfPath`: no publication names them.
 nameOfPath : List (String, String) -> String -> <FileRead> String
 nameOfPath opens path
   | not (startsWith "/" path) = uriOfPath path

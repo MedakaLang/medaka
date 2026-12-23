@@ -33,8 +33,7 @@ import tools.mcp_navigation.{
 import tools.mcp_reply.{ReplyBody(..), ToolReply(..)}
 import tools.mcp_schema.{objectSchema, property}
 import tools.mcp_summary.{
-  counted, editText, fileLines, items, locationText, positionsNote,
-  severityCounts
+  counted, editText, fileLines, items, locationText, severityCounts
 }
 import tools.source_edits.{EditError(..)}
 import tools.text_edits.{
@@ -79,7 +78,7 @@ previewSchema =
                       (
                         "description",
                         JString
-                          "{start: {line, character}, end: {line, character}}, 0-based, UTF-16.",
+                          "{start: {line, character}, end: {line, character}}, both from 0, UTF-16.",
                       ),
                     ],
                   ),
@@ -142,7 +141,7 @@ refused code why places more =
         :: more)
   let at = match places
     [] => []
-    _ => ["At \{join ", " (map locationText places)}. \{positionsNote}"]
+    _ => ["At \{join ", " (map locationText places)}."]
   let found = match more
     [] => []
     _ => flatMap fileLines (flatMap (key => items key (jObject more)) ["new"])
@@ -187,6 +186,7 @@ fileEditLines file =
 -- ── the delta ────────────────────────────────────────────────────────────────
 
 -- Findings as `{"file", "diagnostics"}` entries, ranges in the texts [textAt] gives.
+export
 findingFiles : (String -> String) -> List Finding -> Json
 findingFiles textAt findings =
   findings
@@ -315,6 +315,7 @@ deltaReport snap edits check isExported listsKept =
 names : List String -> Json
 names xs = jArray (map JString xs)
 
+export
 profileText : Option String -> String
 profileText None = " and no target profile"
 profileText (Some name) = " under the profile \{name}"
@@ -337,7 +338,7 @@ deltaHeadline delta kept =
     n if possible > 0 && not (isEmpty added) =>
       ", \{counted n "group"} unclear with \{counted possible "ERROR"} THAT MAY BE NEW"
     n => ", \{counted n "group"} unclear"
-  "\{news}, \{length delta.dlGone} gone, \{length kept} unchanged\{unclear}. \{positionsNote}"
+  "\{news}, \{length delta.dlGone} gone, \{length kept} unchanged\{unclear}."
 
 section : String -> Json -> List String
 section title files = match toList (optionOr [||] (asArray files))

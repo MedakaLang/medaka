@@ -1,0 +1,314 @@
+# META
+source_lines=226
+stages=DESUGAR,MARK
+# SOURCE
+-- compiler/tools/mcp_changed.mdk — the check of a change: some files, with every file of
+-- their project that depends on them, in one answer.
+--
+-- A file under a project's manifest, or of the library, is checked with its dependents
+-- (`tools.change_check`).  A file with no manifest above it is a program of its own, in
+-- a directory whose other files say nothing about it: the caller checks it alone.
+--
+-- An error is reported wherever it is.  A warning is reported in the files asked for,
+-- and counted elsewhere, since a change does not make the warnings of a file it leaves
+-- as it was.
+
+import driver.diagnostics.{diagIsError}
+import hash_map.{get as hmGet, insertInPlace as hmSet, new as hmNew}
+import json.{Json(..), jArray, jObject}
+import list.{head, reverse, sort, take, unique}
+import string.{contains, endsWith, join, split, startsWith, stripPrefix, trim}
+import support.path.{canonicalOrSelf}
+import tools.agent_symbols.{
+  Session, isCurrent, openSnapshot, pathInSnapshot, rootOf, snapshotRoot,
+  sourceText
+}
+import tools.change_check.{ScopeCheck(..), Toolchain(..), checkScope}
+import tools.diagnostic_delta.{Finding(..)}
+import tools.mcp_edits.{findingFiles, profileText}
+import tools.mcp_summary.{counted, fileLines, items}
+
+-- The `.mdk` files under the directory [dir] that differ from the commit [since], or
+-- that git does not track and does not ignore.  A file that was deleted is not one.
+export
+changedFiles : String -> String -> <IO> Result String (List String)
+changedFiles dir since =
+  if startsWith "-" since || trim since == "" then
+    Err "`since` names a commit, such as `HEAD` or `origin/main`"
+  else do
+    tracked <- gitNames dir [
+      "diff", "--name-only", "--relative", "-z", since, "--"
+    ]
+    others <- gitNames dir ["ls-files", "--others", "--exclude-standard", "-z"]
+    let under = if dir == "." then identity else path => "\{dir}/\{path}"
+    Ok
+      (filter
+        (path => endsWith ".mdk" path && fileExists path)
+        (map under (unique (sort (tracked ++ others)))))
+
+gitNames : String -> List String -> <IO> Result String (List String)
+gitNames dir args = match runCommand "git" ("-C" :: dir :: args)
+  Ok (0, out, _) => Ok (filter (/= "") (split "\0" out))
+  Ok (_, _, err) if contains "ot a git repository" err =>
+    Err "the working directory is not in a git repository"
+  Ok (_, _, err) =>
+    Err "git could not say which files changed (\{firstLine err})"
+  Err why => Err "git could not be run (\{why})"
+
+firstLine : String -> String
+firstLine text = match split "\n" (trim text)
+  first :: _ => first
+  [] => ""
+
+-- What a check of files with their dependents says.  [cdFiles] are the
+-- `{"file", "diagnostics"}` entries to report, [cdLines] the answer's text for the
+-- projects, and [cdProjects] a member for each.  [cdAlone] are the files that are
+-- programs of their own, which no check here read.
+public export data Changed = Changed {
+  cdFiles : List Json,
+  cdLines : List String,
+  cdProjects : List Json,
+  cdErrors : Int,
+  cdAlone : List String,
+}
+
+mostNamed : Int
+mostNamed = 20
+
+-- The check of [files], each with the files of its project that depend on it.
+export
+checkWithDependents : Session -> Toolchain -> Int -> List String -> <IO> Changed
+checkWithDependents session toolchain limit files =
+  let stdlibDir = toolchain.tcStdlibDir
+  let roots = hmNew ()
+  let order = Ref []
+  let alone = Ref []
+  each
+    (file =>
+      let root = rootOf stdlibDir file
+      if isProject stdlibDir root then
+        if isNone (hmGet root roots) then order := root :: !order
+        hmSet root (file :: optionOr [] (hmGet root roots)) roots
+      else
+        alone := file :: !alone)
+    files
+  let reports =
+    map
+      (root =>
+        projectReport
+          session
+          toolchain
+          limit
+          (reverse (optionOr [] (hmGet root roots))))
+      (reverse !order)
+  let several = length reports > 1
+  Changed {
+    cdFiles = flatMap (r => r.prFiles) reports,
+    cdLines =
+      flatMap
+        (r => if several then "In \{r.prRoot}:" :: r.prLines else r.prLines)
+        reports,
+    cdProjects = map (r => r.prJson) reports,
+    cdErrors = sum (map (r => r.prErrors) reports),
+    cdAlone = reverse !alone ++ flatMap (r => r.prOutside) reports,
+  }
+
+isProject : String -> String -> <IO> Bool
+isProject stdlibDir root =
+  fileExists "\{root}/medaka.toml"
+    || canonicalOrSelf root == canonicalOrSelf stdlibDir
+
+data ProjectReport = ProjectReport {
+  prRoot : String,
+  prFiles : List Json,
+  prLines : List String,
+  prJson : Json,
+  prErrors : Int,
+  -- the files asked for that the project's snapshot does not hold
+  prOutside : List String,
+}
+
+projectReport : Session -> Toolchain -> Int -> List String -> <IO> ProjectReport
+projectReport session toolchain limit files =
+  let stdlibDir = toolchain.tcStdlibDir
+  let snap = openSnapshot session stdlibDir (optionOr "." (head files))
+  let held = filterMap (pathInSnapshot snap) files
+  let outside = filter (f => isNone (pathInSnapshot snap f)) files
+  let check = checkScope toolchain snap limit held
+  let asked = hmNew ()
+  each (p => hmSet p () asked) held
+  let isAsked f = isSome (hmGet f.fdFile asked)
+  let errors = filter (f => diagIsError f.fdDiag) check.skFindings
+  let warnings =
+    filter (f => not (diagIsError f.fdDiag) && isAsked f) check.skFindings
+  let leftOut = length check.skFindings - length errors - length warnings
+  let reader path = match sourceText snap path
+    Some text => text
+    None => optionOr "" (sourceText snap "./\{path}")
+  let entries =
+    findingFiles
+      reader
+      (map
+        (f => { f | fdFile = shown f.fdFile })
+        (filter (f => diagIsError f.fdDiag || isAsked f) check.skFindings))
+  let tests = filter (endsWith "_test.mdk") (held ++ check.skDependents)
+  let found = match (length errors, length warnings)
+    (0, 0) => "no errors"
+    (e, 0) => counted e "error"
+    (0, w) => "no errors, \{counted w "warning"}"
+    (e, w) => "\{counted e "error"}, \{counted w "warning"}"
+  let dependents = match length check.skDependents
+    0 => "which no other file of the project depends on"
+    1 => "and the 1 file that depends on \{themOrIt (length held)}"
+    n =>
+      "and the \{intToString n} files that depend on \{themOrIt (length held)}"
+  let headline =
+    "Checked \{counted (length held) "file"} \{dependents}, with this compiler\{profileText check.skProfile}: \{found}."
+  let stale =
+    if isCurrent stdlibDir snap then
+      []
+    else
+      ["A file of the project changed while this ran: call again."]
+  ProjectReport {
+    prRoot = snapshotRoot snap,
+    prFiles = items "files" (jObject [("files", entries)]),
+    prLines =
+      headline
+        :: flatMap fileLines (items "files" (jObject [("files", entries)]))
+          ++ (if leftOut == 0 then
+            []
+          else
+            [
+              "\{counted leftOut "warning"} in files that were not asked about \{wasOrWere leftOut} left out.",
+            ])
+          ++ listed
+            "INCOMPLETE: these files depend on the change and were NOT checked (a larger `limit` checks more)"
+            check.skUnchecked
+          ++ listed
+            "The types of these files were not checked, because a name in them or in a file they import does not resolve"
+            check.skUntyped
+          ++ listed "Tests that reach these files" tests
+          ++ stale,
+    prJson = jObject [
+      ("root", JString (snapshotRoot snap)),
+      ("files", names held),
+      ("dependentCount", JInt (length check.skDependents)),
+      ("entries", names check.skEntries),
+      ("unchecked", names check.skUnchecked),
+      ("untyped", names check.skUntyped),
+      ("tests", names tests),
+      ("warningsLeftOut", JInt leftOut),
+      ("profile", option JNull JString check.skProfile),
+    ],
+    prErrors = length errors,
+    prOutside = outside,
+  }
+
+themOrIt : Int -> String
+themOrIt 1 = "it"
+themOrIt _ = "them"
+
+wasOrWere : Int -> String
+wasOrWere 1 = "was"
+wasOrWere _ = "were"
+
+names : List String -> Json
+names xs = jArray (map (path => JString (shown path)) xs)
+
+-- A path as the caller writes it: a project at the working directory holds its
+-- files as `./a.mdk`.
+shown : String -> String
+shown path = optionOr path (stripPrefix "./" path)
+
+listed : String -> List String -> List String
+listed _ [] = []
+listed what given =
+  let paths = map shown given
+  let more = match length paths - mostNamed
+    n if n > 0 => " and \{intToString n} more"
+    _ => ""
+  ["\{what}: \{join ", " (take mostNamed paths)}\{more}"]
+# DESUGAR
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "diagIsError" false))))
+(DUse false (UseGroup ("hash_map") ((mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "new" false "hmNew"))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false))))
+(DUse false (UseGroup ("list") ((mem "head" false) (mem "reverse" false) (mem "sort" false) (mem "take" false) (mem "unique" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "endsWith" false) (mem "join" false) (mem "split" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "trim" false))))
+(DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false))))
+(DUse false (UseGroup ("tools" "agent_symbols") ((mem "Session" false) (mem "isCurrent" false) (mem "openSnapshot" false) (mem "pathInSnapshot" false) (mem "rootOf" false) (mem "snapshotRoot" false) (mem "sourceText" false))))
+(DUse false (UseGroup ("tools" "change_check") ((mem "ScopeCheck" true) (mem "Toolchain" true) (mem "checkScope" false))))
+(DUse false (UseGroup ("tools" "diagnostic_delta") ((mem "Finding" true))))
+(DUse false (UseGroup ("tools" "mcp_edits") ((mem "findingFiles" false) (mem "profileText" false))))
+(DUse false (UseGroup ("tools" "mcp_summary") ((mem "counted" false) (mem "fileLines" false) (mem "items" false))))
+(DTypeSig true "changedFiles" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "changedFiles" ((PVar "dir") (PVar "since")) (EIf (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "-"))) (EVar "since")) (EBinOp "==" (EApp (EVar "trim") (EVar "since")) (ELit (LString "")))) (EApp (EVar "Err") (ELit (LString "`since` names a commit, such as `HEAD` or `origin/main`"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gitNames") (EVar "dir")) (EListLit (ELit (LString "diff")) (ELit (LString "--name-only")) (ELit (LString "--relative")) (ELit (LString "-z")) (EVar "since") (ELit (LString "--"))))) (ELam ((PVar "tracked")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gitNames") (EVar "dir")) (EListLit (ELit (LString "ls-files")) (ELit (LString "--others")) (ELit (LString "--exclude-standard")) (ELit (LString "-z"))))) (ELam ((PVar "others")) (ELet false (PVar "under") (EIf (EBinOp "==" (EVar "dir") (ELit (LString "."))) (EVar "identity") (ELam ((PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ""))))) (EApp (EVar "Ok") (EApp (EApp (EVar "filter") (ELam ((PVar "path")) (EBinOp "&&" (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "path")) (EApp (EVar "fileExists") (EVar "path"))))) (EApp (EApp (EVar "map") (EVar "under")) (EApp (EVar "unique") (EApp (EVar "sort") (EBinOp "++" (EVar "tracked") (EVar "others"))))))))))))))
+(DTypeSig false "gitNames" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "gitNames" ((PVar "dir") (PVar "args")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EBinOp "::" (ELit (LString "-C")) (EBinOp "::" (EVar "dir") (EVar "args")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EApp (EVar "Ok") (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString "\0"))) (EVar "out"))))) (arm (PCon "Ok" (PTuple PWild PWild (PVar "err"))) ((GBool (EApp (EApp (EVar "contains") (ELit (LString "ot a git repository"))) (EVar "err")))) (EApp (EVar "Err") (ELit (LString "the working directory is not in a git repository")))) (arm (PCon "Ok" (PTuple PWild PWild (PVar "err"))) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "git could not say which files changed (")) (EApp (EVar "$core.display") (EApp (EVar "firstLine") (EVar "err")))) (ELit (LString ")"))))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "git could not be run (")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ")")))))))
+(DTypeSig false "firstLine" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "firstLine" ((PVar "text")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EApp (EVar "trim") (EVar "text"))) (arm (PCons (PVar "first") PWild) () (EVar "first")) (arm (PList) () (ELit (LString "")))))
+(DData Public "Changed" () ((variant "Changed" (ConNamed (field "cdFiles" (TyApp (TyCon "List") (TyCon "Json"))) (field "cdLines" (TyApp (TyCon "List") (TyCon "String"))) (field "cdProjects" (TyApp (TyCon "List") (TyCon "Json"))) (field "cdErrors" (TyCon "Int")) (field "cdAlone" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DTypeSig false "mostNamed" (TyCon "Int"))
+(DFunDef false "mostNamed" () (ELit (LInt 20)))
+(DTypeSig true "checkWithDependents" (TyFun (TyCon "Session") (TyFun (TyCon "Toolchain") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Changed")))))))
+(DFunDef false "checkWithDependents" ((PVar "session") (PVar "toolchain") (PVar "limit") (PVar "files")) (EBlock (DoLet false false (PVar "stdlibDir") (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (DoLet false false (PVar "roots") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "order") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "alone") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "file")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EVar "file"))) (DoExpr (EIf (EApp (EApp (EVar "isProject") (EVar "stdlibDir")) (EVar "root")) (EBlock (DoExpr (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "root")) (EVar "roots"))) (EApp (EApp (EVar "$setRef") (EVar "order")) (EBinOp "::" (EVar "root") (EUnOp "!" (EVar "order")))) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "root")) (EBinOp "::" (EVar "file") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "root")) (EVar "roots"))))) (EVar "roots")))) (EApp (EApp (EVar "$setRef") (EVar "alone")) (EBinOp "::" (EVar "file") (EUnOp "!" (EVar "alone"))))))))) (EVar "files"))) (DoLet false false (PVar "reports") (EApp (EApp (EVar "map") (ELam ((PVar "root")) (EApp (EApp (EApp (EApp (EVar "projectReport") (EVar "session")) (EVar "toolchain")) (EVar "limit")) (EApp (EVar "reverse") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "root")) (EVar "roots"))))))) (EApp (EVar "reverse") (EUnOp "!" (EVar "order"))))) (DoLet false false (PVar "several") (EBinOp ">" (EApp (EVar "length") (EVar "reports")) (ELit (LInt 1)))) (DoExpr (ERecordCreate "Changed" ((fa "cdFiles" (EApp (EApp (EVar "flatMap") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "prFiles"))) (EVar "reports"))) (fa "cdLines" (EApp (EApp (EVar "flatMap") (ELam ((PVar "r")) (EIf (EVar "several") (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "In ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "prRoot"))) (ELit (LString ":"))) (EFieldAccess (EVar "r") "prLines")) (EFieldAccess (EVar "r") "prLines")))) (EVar "reports"))) (fa "cdProjects" (EApp (EApp (EVar "map") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "prJson"))) (EVar "reports"))) (fa "cdErrors" (EApp (EVar "sum") (EApp (EApp (EVar "map") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "prErrors"))) (EVar "reports")))) (fa "cdAlone" (EBinOp "++" (EApp (EVar "reverse") (EUnOp "!" (EVar "alone"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "prOutside"))) (EVar "reports")))))))))
+(DTypeSig false "isProject" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool")))))
+(DFunDef false "isProject" ((PVar "stdlibDir") (PVar "root")) (EBinOp "||" (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka.toml")))) (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EVar "root")) (EApp (EVar "canonicalOrSelf") (EVar "stdlibDir")))))
+(DData Private "ProjectReport" () ((variant "ProjectReport" (ConNamed (field "prRoot" (TyCon "String")) (field "prFiles" (TyApp (TyCon "List") (TyCon "Json"))) (field "prLines" (TyApp (TyCon "List") (TyCon "String"))) (field "prJson" (TyCon "Json")) (field "prErrors" (TyCon "Int")) (field "prOutside" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DTypeSig false "projectReport" (TyFun (TyCon "Session") (TyFun (TyCon "Toolchain") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "ProjectReport")))))))
+(DFunDef false "projectReport" ((PVar "session") (PVar "toolchain") (PVar "limit") (PVar "files")) (EBlock (DoLet false false (PVar "stdlibDir") (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (DoLet false false (PVar "snap") (EApp (EApp (EApp (EVar "openSnapshot") (EVar "session")) (EVar "stdlibDir")) (EApp (EApp (EVar "optionOr") (ELit (LString "."))) (EApp (EVar "head") (EVar "files"))))) (DoLet false false (PVar "held") (EApp (EApp (EVar "filterMap") (EApp (EVar "pathInSnapshot") (EVar "snap"))) (EVar "files"))) (DoLet false false (PVar "outside") (EApp (EApp (EVar "filter") (ELam ((PVar "f")) (EApp (EVar "isNone") (EApp (EApp (EVar "pathInSnapshot") (EVar "snap")) (EVar "f"))))) (EVar "files"))) (DoLet false false (PVar "check") (EApp (EApp (EApp (EApp (EVar "checkScope") (EVar "toolchain")) (EVar "snap")) (EVar "limit")) (EVar "held"))) (DoLet false false (PVar "asked") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "p")) (EApp (EApp (EApp (EVar "hmSet") (EVar "p")) (ELit LUnit)) (EVar "asked")))) (EVar "held"))) (DoLet false true (PVar "isAsked") (ELam ((PVar "f")) (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EFieldAccess (EVar "f") "fdFile")) (EVar "asked"))))) (DoLet false false (PVar "errors") (EApp (EApp (EVar "filter") (ELam ((PVar "f")) (EApp (EVar "diagIsError") (EFieldAccess (EVar "f") "fdDiag")))) (EFieldAccess (EVar "check") "skFindings"))) (DoLet false false (PVar "warnings") (EApp (EApp (EVar "filter") (ELam ((PVar "f")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "diagIsError") (EFieldAccess (EVar "f") "fdDiag"))) (EApp (EVar "isAsked") (EVar "f"))))) (EFieldAccess (EVar "check") "skFindings"))) (DoLet false false (PVar "leftOut") (EBinOp "-" (EBinOp "-" (EApp (EVar "length") (EFieldAccess (EVar "check") "skFindings")) (EApp (EVar "length") (EVar "errors"))) (EApp (EVar "length") (EVar "warnings")))) (DoLet false true (PVar "reader") (ELam ((PVar "path")) (EMatch (EApp (EApp (EVar "sourceText") (EVar "snap")) (EVar "path")) (arm (PCon "Some" (PVar "text")) () (EVar "text")) (arm (PCon "None") () (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "sourceText") (EVar "snap")) (EBinOp "++" (EBinOp "++" (ELit (LString "./")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ""))))))))) (DoLet false false (PVar "entries") (EApp (EApp (EVar "findingFiles") (EVar "reader")) (EApp (EApp (EVar "map") (ELam ((PVar "f")) (ERecordUpdate (EVar "f") ((fa "fdFile" (EApp (EVar "shown") (EFieldAccess (EVar "f") "fdFile"))))))) (EApp (EApp (EVar "filter") (ELam ((PVar "f")) (EBinOp "||" (EApp (EVar "diagIsError") (EFieldAccess (EVar "f") "fdDiag")) (EApp (EVar "isAsked") (EVar "f"))))) (EFieldAccess (EVar "check") "skFindings"))))) (DoLet false false (PVar "tests") (EApp (EApp (EVar "filter") (EApp (EVar "endsWith") (ELit (LString "_test.mdk")))) (EBinOp "++" (EVar "held") (EFieldAccess (EVar "check") "skDependents")))) (DoLet false false (PVar "found") (EMatch (ETuple (EApp (EVar "length") (EVar "errors")) (EApp (EVar "length") (EVar "warnings"))) (arm (PTuple (PLit (LInt 0)) (PLit (LInt 0))) () (ELit (LString "no errors"))) (arm (PTuple (PVar "e") (PLit (LInt 0))) () (EApp (EApp (EVar "counted") (EVar "e")) (ELit (LString "error")))) (arm (PTuple (PLit (LInt 0)) (PVar "w")) () (EBinOp "++" (EBinOp "++" (ELit (LString "no errors, ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "w")) (ELit (LString "warning"))))) (ELit (LString "")))) (arm (PTuple (PVar "e") (PVar "w")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "e")) (ELit (LString "error"))))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "w")) (ELit (LString "warning"))))) (ELit (LString "")))))) (DoLet false false (PVar "dependents") (EMatch (EApp (EVar "length") (EFieldAccess (EVar "check") "skDependents")) (arm (PLit (LInt 0)) () (ELit (LString "which no other file of the project depends on"))) (arm (PLit (LInt 1)) () (EBinOp "++" (EBinOp "++" (ELit (LString "and the 1 file that depends on ")) (EApp (EVar "$core.display") (EApp (EVar "themOrIt") (EApp (EVar "length") (EVar "held"))))) (ELit (LString "")))) (arm (PVar "n") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "and the ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " files that depend on "))) (EApp (EVar "$core.display") (EApp (EVar "themOrIt") (EApp (EVar "length") (EVar "held"))))) (ELit (LString "")))))) (DoLet false false (PVar "headline") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Checked ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EApp (EVar "length") (EVar "held"))) (ELit (LString "file"))))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "dependents"))) (ELit (LString ", with this compiler"))) (EApp (EVar "$core.display") (EApp (EVar "profileText") (EFieldAccess (EVar "check") "skProfile")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "found"))) (ELit (LString ".")))) (DoLet false false (PVar "stale") (EIf (EApp (EApp (EVar "isCurrent") (EVar "stdlibDir")) (EVar "snap")) (EListLit) (EListLit (ELit (LString "A file of the project changed while this ran: call again."))))) (DoExpr (ERecordCreate "ProjectReport" ((fa "prRoot" (EApp (EVar "snapshotRoot") (EVar "snap"))) (fa "prFiles" (EApp (EApp (EVar "items") (ELit (LString "files"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "files")) (EVar "entries")))))) (fa "prLines" (EBinOp "::" (EVar "headline") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "fileLines")) (EApp (EApp (EVar "items") (ELit (LString "files"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "files")) (EVar "entries")))))) (EIf (EBinOp "==" (EVar "leftOut") (ELit (LInt 0))) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "leftOut")) (ELit (LString "warning"))))) (ELit (LString " in files that were not asked about "))) (EApp (EVar "$core.display") (EApp (EVar "wasOrWere") (EVar "leftOut")))) (ELit (LString " left out.")))))) (EApp (EApp (EVar "listed") (ELit (LString "INCOMPLETE: these files depend on the change and were NOT checked (a larger `limit` checks more)"))) (EFieldAccess (EVar "check") "skUnchecked"))) (EApp (EApp (EVar "listed") (ELit (LString "The types of these files were not checked, because a name in them or in a file they import does not resolve"))) (EFieldAccess (EVar "check") "skUntyped"))) (EApp (EApp (EVar "listed") (ELit (LString "Tests that reach these files"))) (EVar "tests"))) (EVar "stale")))) (fa "prJson" (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "root")) (EApp (EVar "JString") (EApp (EVar "snapshotRoot") (EVar "snap")))) (ETuple (ELit (LString "files")) (EApp (EVar "names") (EVar "held"))) (ETuple (ELit (LString "dependentCount")) (EApp (EVar "JInt") (EApp (EVar "length") (EFieldAccess (EVar "check") "skDependents")))) (ETuple (ELit (LString "entries")) (EApp (EVar "names") (EFieldAccess (EVar "check") "skEntries"))) (ETuple (ELit (LString "unchecked")) (EApp (EVar "names") (EFieldAccess (EVar "check") "skUnchecked"))) (ETuple (ELit (LString "untyped")) (EApp (EVar "names") (EFieldAccess (EVar "check") "skUntyped"))) (ETuple (ELit (LString "tests")) (EApp (EVar "names") (EVar "tests"))) (ETuple (ELit (LString "warningsLeftOut")) (EApp (EVar "JInt") (EVar "leftOut"))) (ETuple (ELit (LString "profile")) (EApp (EApp (EApp (EVar "option") (EVar "JNull")) (EVar "JString")) (EFieldAccess (EVar "check") "skProfile")))))) (fa "prErrors" (EApp (EVar "length") (EVar "errors"))) (fa "prOutside" (EVar "outside")))))))
+(DTypeSig false "themOrIt" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "themOrIt" ((PLit (LInt 1))) (ELit (LString "it")))
+(DFunDef false "themOrIt" (PWild) (ELit (LString "them")))
+(DTypeSig false "wasOrWere" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "wasOrWere" ((PLit (LInt 1))) (ELit (LString "was")))
+(DFunDef false "wasOrWere" (PWild) (ELit (LString "were")))
+(DTypeSig false "names" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Json")))
+(DFunDef false "names" ((PVar "xs")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (ELam ((PVar "path")) (EApp (EVar "JString") (EApp (EVar "shown") (EVar "path"))))) (EVar "xs"))))
+(DTypeSig false "shown" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "shown" ((PVar "path")) (EApp (EApp (EVar "optionOr") (EVar "path")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "./"))) (EVar "path"))))
+(DTypeSig false "listed" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "listed" (PWild (PList)) (EListLit))
+(DFunDef false "listed" ((PVar "what") (PVar "given")) (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "map") (EVar "shown")) (EVar "given"))) (DoLet false false (PVar "more") (EMatch (EBinOp "-" (EApp (EVar "length") (EVar "paths")) (EVar "mostNamed")) (arm (PVar "n") ((GBool (EBinOp ">" (EVar "n") (ELit (LInt 0))))) (EBinOp "++" (EBinOp "++" (ELit (LString " and ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " more")))) (arm PWild () (ELit (LString ""))))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EApp (EApp (EVar "take") (EVar "mostNamed")) (EVar "paths"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "more"))) (ELit (LString "")))))))
+# MARK
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "diagIsError" false))))
+(DUse false (UseGroup ("hash_map") ((mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "new" false "hmNew"))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false))))
+(DUse false (UseGroup ("list") ((mem "head" false) (mem "reverse" false) (mem "sort" false) (mem "take" false) (mem "unique" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "endsWith" false) (mem "join" false) (mem "split" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "trim" false))))
+(DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false))))
+(DUse false (UseGroup ("tools" "agent_symbols") ((mem "Session" false) (mem "isCurrent" false) (mem "openSnapshot" false) (mem "pathInSnapshot" false) (mem "rootOf" false) (mem "snapshotRoot" false) (mem "sourceText" false))))
+(DUse false (UseGroup ("tools" "change_check") ((mem "ScopeCheck" true) (mem "Toolchain" true) (mem "checkScope" false))))
+(DUse false (UseGroup ("tools" "diagnostic_delta") ((mem "Finding" true))))
+(DUse false (UseGroup ("tools" "mcp_edits") ((mem "findingFiles" false) (mem "profileText" false))))
+(DUse false (UseGroup ("tools" "mcp_summary") ((mem "counted" false) (mem "fileLines" false) (mem "items" false))))
+(DTypeSig true "changedFiles" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "changedFiles" ((PVar "dir") (PVar "since")) (EIf (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "-"))) (EVar "since")) (EBinOp "==" (EApp (EVar "trim") (EVar "since")) (ELit (LString "")))) (EApp (EVar "Err") (ELit (LString "`since` names a commit, such as `HEAD` or `origin/main`"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gitNames") (EVar "dir")) (EListLit (ELit (LString "diff")) (ELit (LString "--name-only")) (ELit (LString "--relative")) (ELit (LString "-z")) (EVar "since") (ELit (LString "--"))))) (ELam ((PVar "tracked")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "gitNames") (EVar "dir")) (EListLit (ELit (LString "ls-files")) (ELit (LString "--others")) (ELit (LString "--exclude-standard")) (ELit (LString "-z"))))) (ELam ((PVar "others")) (ELet false (PVar "under") (EIf (EBinOp "==" (EVar "dir") (ELit (LString "."))) (EVar "identity") (ELam ((PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ""))))) (EApp (EVar "Ok") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "path")) (EBinOp "&&" (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "path")) (EApp (EVar "fileExists") (EVar "path"))))) (EApp (EApp (EMethodRef "map") (EVar "under")) (EApp (EVar "unique") (EApp (EVar "sort") (EBinOp "++" (EVar "tracked") (EVar "others"))))))))))))))
+(DTypeSig false "gitNames" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "gitNames" ((PVar "dir") (PVar "args")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EBinOp "::" (ELit (LString "-C")) (EBinOp "::" (EVar "dir") (EVar "args")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EApp (EVar "Ok") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString "\0"))) (EVar "out"))))) (arm (PCon "Ok" (PTuple PWild PWild (PVar "err"))) ((GBool (EApp (EApp (EVar "contains") (ELit (LString "ot a git repository"))) (EVar "err")))) (EApp (EVar "Err") (ELit (LString "the working directory is not in a git repository")))) (arm (PCon "Ok" (PTuple PWild PWild (PVar "err"))) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "git could not say which files changed (")) (EApp (EVar "$core.display") (EApp (EVar "firstLine") (EVar "err")))) (ELit (LString ")"))))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "git could not be run (")) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString ")")))))))
+(DTypeSig false "firstLine" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "firstLine" ((PVar "text")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EApp (EVar "trim") (EVar "text"))) (arm (PCons (PVar "first") PWild) () (EVar "first")) (arm (PList) () (ELit (LString "")))))
+(DData Public "Changed" () ((variant "Changed" (ConNamed (field "cdFiles" (TyApp (TyCon "List") (TyCon "Json"))) (field "cdLines" (TyApp (TyCon "List") (TyCon "String"))) (field "cdProjects" (TyApp (TyCon "List") (TyCon "Json"))) (field "cdErrors" (TyCon "Int")) (field "cdAlone" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DTypeSig false "mostNamed" (TyCon "Int"))
+(DFunDef false "mostNamed" () (ELit (LInt 20)))
+(DTypeSig true "checkWithDependents" (TyFun (TyCon "Session") (TyFun (TyCon "Toolchain") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Changed")))))))
+(DFunDef false "checkWithDependents" ((PVar "session") (PVar "toolchain") (PVar "limit") (PVar "files")) (EBlock (DoLet false false (PVar "stdlibDir") (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (DoLet false false (PVar "roots") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "order") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "alone") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "file")) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "rootOf") (EVar "stdlibDir")) (EVar "file"))) (DoExpr (EIf (EApp (EApp (EVar "isProject") (EVar "stdlibDir")) (EVar "root")) (EBlock (DoExpr (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "root")) (EVar "roots"))) (EApp (EApp (EVar "$setRef") (EVar "order")) (EBinOp "::" (EVar "root") (EUnOp "!" (EVar "order")))) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "root")) (EBinOp "::" (EVar "file") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "root")) (EVar "roots"))))) (EVar "roots")))) (EApp (EApp (EVar "$setRef") (EVar "alone")) (EBinOp "::" (EVar "file") (EUnOp "!" (EVar "alone"))))))))) (EVar "files"))) (DoLet false false (PVar "reports") (EApp (EApp (EMethodRef "map") (ELam ((PVar "root")) (EApp (EApp (EApp (EApp (EVar "projectReport") (EVar "session")) (EVar "toolchain")) (EVar "limit")) (EApp (EVar "reverse") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "root")) (EVar "roots"))))))) (EApp (EVar "reverse") (EUnOp "!" (EVar "order"))))) (DoLet false false (PVar "several") (EBinOp ">" (EApp (EMethodRef "length") (EVar "reports")) (ELit (LInt 1)))) (DoExpr (ERecordCreate "Changed" ((fa "cdFiles" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "prFiles"))) (EVar "reports"))) (fa "cdLines" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "r")) (EIf (EVar "several") (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "In ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "prRoot"))) (ELit (LString ":"))) (EFieldAccess (EVar "r") "prLines")) (EFieldAccess (EVar "r") "prLines")))) (EVar "reports"))) (fa "cdProjects" (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "prJson"))) (EVar "reports"))) (fa "cdErrors" (EApp (EDictApp "sum") (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "prErrors"))) (EVar "reports")))) (fa "cdAlone" (EBinOp "++" (EApp (EVar "reverse") (EUnOp "!" (EVar "alone"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "prOutside"))) (EVar "reports")))))))))
+(DTypeSig false "isProject" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool")))))
+(DFunDef false "isProject" ((PVar "stdlibDir") (PVar "root")) (EBinOp "||" (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/medaka.toml")))) (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EVar "root")) (EApp (EVar "canonicalOrSelf") (EVar "stdlibDir")))))
+(DData Private "ProjectReport" () ((variant "ProjectReport" (ConNamed (field "prRoot" (TyCon "String")) (field "prFiles" (TyApp (TyCon "List") (TyCon "Json"))) (field "prLines" (TyApp (TyCon "List") (TyCon "String"))) (field "prJson" (TyCon "Json")) (field "prErrors" (TyCon "Int")) (field "prOutside" (TyApp (TyCon "List") (TyCon "String")))))) ())
+(DTypeSig false "projectReport" (TyFun (TyCon "Session") (TyFun (TyCon "Toolchain") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "ProjectReport")))))))
+(DFunDef false "projectReport" ((PVar "session") (PVar "toolchain") (PVar "limit") (PVar "files")) (EBlock (DoLet false false (PVar "stdlibDir") (EFieldAccess (EVar "toolchain") "tcStdlibDir")) (DoLet false false (PVar "snap") (EApp (EApp (EApp (EVar "openSnapshot") (EVar "session")) (EVar "stdlibDir")) (EApp (EApp (EVar "optionOr") (ELit (LString "."))) (EApp (EVar "head") (EVar "files"))))) (DoLet false false (PVar "held") (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "pathInSnapshot") (EVar "snap"))) (EVar "files"))) (DoLet false false (PVar "outside") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "f")) (EApp (EVar "isNone") (EApp (EApp (EVar "pathInSnapshot") (EVar "snap")) (EVar "f"))))) (EVar "files"))) (DoLet false false (PVar "check") (EApp (EApp (EApp (EApp (EVar "checkScope") (EVar "toolchain")) (EVar "snap")) (EVar "limit")) (EVar "held"))) (DoLet false false (PVar "asked") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "p")) (EApp (EApp (EApp (EVar "hmSet") (EVar "p")) (ELit LUnit)) (EVar "asked")))) (EVar "held"))) (DoLet false true (PVar "isAsked") (ELam ((PVar "f")) (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EFieldAccess (EVar "f") "fdFile")) (EVar "asked"))))) (DoLet false false (PVar "errors") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "f")) (EApp (EVar "diagIsError") (EFieldAccess (EVar "f") "fdDiag")))) (EFieldAccess (EVar "check") "skFindings"))) (DoLet false false (PVar "warnings") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "f")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "diagIsError") (EFieldAccess (EVar "f") "fdDiag"))) (EApp (EVar "isAsked") (EVar "f"))))) (EFieldAccess (EVar "check") "skFindings"))) (DoLet false false (PVar "leftOut") (EBinOp "-" (EBinOp "-" (EApp (EMethodRef "length") (EFieldAccess (EVar "check") "skFindings")) (EApp (EMethodRef "length") (EVar "errors"))) (EApp (EMethodRef "length") (EVar "warnings")))) (DoLet false true (PVar "reader") (ELam ((PVar "path")) (EMatch (EApp (EApp (EVar "sourceText") (EVar "snap")) (EVar "path")) (arm (PCon "Some" (PVar "text")) () (EVar "text")) (arm (PCon "None") () (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "sourceText") (EVar "snap")) (EBinOp "++" (EBinOp "++" (ELit (LString "./")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ""))))))))) (DoLet false false (PVar "entries") (EApp (EApp (EVar "findingFiles") (EVar "reader")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (ERecordUpdate (EVar "f") ((fa "fdFile" (EApp (EVar "shown") (EFieldAccess (EVar "f") "fdFile"))))))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "f")) (EBinOp "||" (EApp (EVar "diagIsError") (EFieldAccess (EVar "f") "fdDiag")) (EApp (EVar "isAsked") (EVar "f"))))) (EFieldAccess (EVar "check") "skFindings"))))) (DoLet false false (PVar "tests") (EApp (EApp (EMethodRef "filter") (EApp (EVar "endsWith") (ELit (LString "_test.mdk")))) (EBinOp "++" (EVar "held") (EFieldAccess (EVar "check") "skDependents")))) (DoLet false false (PVar "found") (EMatch (ETuple (EApp (EMethodRef "length") (EVar "errors")) (EApp (EMethodRef "length") (EVar "warnings"))) (arm (PTuple (PLit (LInt 0)) (PLit (LInt 0))) () (ELit (LString "no errors"))) (arm (PTuple (PVar "e") (PLit (LInt 0))) () (EApp (EApp (EVar "counted") (EVar "e")) (ELit (LString "error")))) (arm (PTuple (PLit (LInt 0)) (PVar "w")) () (EBinOp "++" (EBinOp "++" (ELit (LString "no errors, ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "w")) (ELit (LString "warning"))))) (ELit (LString "")))) (arm (PTuple (PVar "e") (PVar "w")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "e")) (ELit (LString "error"))))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "w")) (ELit (LString "warning"))))) (ELit (LString "")))))) (DoLet false false (PVar "dependents") (EMatch (EApp (EMethodRef "length") (EFieldAccess (EVar "check") "skDependents")) (arm (PLit (LInt 0)) () (ELit (LString "which no other file of the project depends on"))) (arm (PLit (LInt 1)) () (EBinOp "++" (EBinOp "++" (ELit (LString "and the 1 file that depends on ")) (EApp (EVar "$core.display") (EApp (EVar "themOrIt") (EApp (EMethodRef "length") (EVar "held"))))) (ELit (LString "")))) (arm (PVar "n") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "and the ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " files that depend on "))) (EApp (EVar "$core.display") (EApp (EVar "themOrIt") (EApp (EMethodRef "length") (EVar "held"))))) (ELit (LString "")))))) (DoLet false false (PVar "headline") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Checked ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EApp (EMethodRef "length") (EVar "held"))) (ELit (LString "file"))))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "dependents"))) (ELit (LString ", with this compiler"))) (EApp (EVar "$core.display") (EApp (EVar "profileText") (EFieldAccess (EVar "check") "skProfile")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "found"))) (ELit (LString ".")))) (DoLet false false (PVar "stale") (EIf (EApp (EApp (EVar "isCurrent") (EVar "stdlibDir")) (EVar "snap")) (EListLit) (EListLit (ELit (LString "A file of the project changed while this ran: call again."))))) (DoExpr (ERecordCreate "ProjectReport" ((fa "prRoot" (EApp (EVar "snapshotRoot") (EVar "snap"))) (fa "prFiles" (EApp (EApp (EVar "items") (ELit (LString "files"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "files")) (EVar "entries")))))) (fa "prLines" (EBinOp "::" (EVar "headline") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "fileLines")) (EApp (EApp (EVar "items") (ELit (LString "files"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "files")) (EVar "entries")))))) (EIf (EBinOp "==" (EVar "leftOut") (ELit (LInt 0))) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "leftOut")) (ELit (LString "warning"))))) (ELit (LString " in files that were not asked about "))) (EApp (EVar "$core.display") (EApp (EVar "wasOrWere") (EVar "leftOut")))) (ELit (LString " left out.")))))) (EApp (EApp (EVar "listed") (ELit (LString "INCOMPLETE: these files depend on the change and were NOT checked (a larger `limit` checks more)"))) (EFieldAccess (EVar "check") "skUnchecked"))) (EApp (EApp (EVar "listed") (ELit (LString "The types of these files were not checked, because a name in them or in a file they import does not resolve"))) (EFieldAccess (EVar "check") "skUntyped"))) (EApp (EApp (EVar "listed") (ELit (LString "Tests that reach these files"))) (EVar "tests"))) (EVar "stale")))) (fa "prJson" (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "root")) (EApp (EVar "JString") (EApp (EVar "snapshotRoot") (EVar "snap")))) (ETuple (ELit (LString "files")) (EApp (EVar "names") (EVar "held"))) (ETuple (ELit (LString "dependentCount")) (EApp (EVar "JInt") (EApp (EMethodRef "length") (EFieldAccess (EVar "check") "skDependents")))) (ETuple (ELit (LString "entries")) (EApp (EVar "names") (EFieldAccess (EVar "check") "skEntries"))) (ETuple (ELit (LString "unchecked")) (EApp (EVar "names") (EFieldAccess (EVar "check") "skUnchecked"))) (ETuple (ELit (LString "untyped")) (EApp (EVar "names") (EFieldAccess (EVar "check") "skUntyped"))) (ETuple (ELit (LString "tests")) (EApp (EVar "names") (EVar "tests"))) (ETuple (ELit (LString "warningsLeftOut")) (EApp (EVar "JInt") (EVar "leftOut"))) (ETuple (ELit (LString "profile")) (EApp (EApp (EApp (EVar "option") (EVar "JNull")) (EVar "JString")) (EFieldAccess (EVar "check") "skProfile")))))) (fa "prErrors" (EApp (EMethodRef "length") (EVar "errors"))) (fa "prOutside" (EVar "outside")))))))
+(DTypeSig false "themOrIt" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "themOrIt" ((PLit (LInt 1))) (ELit (LString "it")))
+(DFunDef false "themOrIt" (PWild) (ELit (LString "them")))
+(DTypeSig false "wasOrWere" (TyFun (TyCon "Int") (TyCon "String")))
+(DFunDef false "wasOrWere" ((PLit (LInt 1))) (ELit (LString "was")))
+(DFunDef false "wasOrWere" (PWild) (ELit (LString "were")))
+(DTypeSig false "names" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Json")))
+(DFunDef false "names" ((PVar "xs")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (ELam ((PVar "path")) (EApp (EVar "JString") (EApp (EVar "shown") (EVar "path"))))) (EVar "xs"))))
+(DTypeSig false "shown" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "shown" ((PVar "path")) (EApp (EApp (EVar "optionOr") (EVar "path")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "./"))) (EVar "path"))))
+(DTypeSig false "listed" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "listed" (PWild (PList)) (EListLit))
+(DFunDef false "listed" ((PVar "what") (PVar "given")) (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EMethodRef "map") (EVar "shown")) (EVar "given"))) (DoLet false false (PVar "more") (EMatch (EBinOp "-" (EApp (EMethodRef "length") (EVar "paths")) (EVar "mostNamed")) (arm (PVar "n") ((GBool (EBinOp ">" (EVar "n") (ELit (LInt 0))))) (EBinOp "++" (EBinOp "++" (ELit (LString " and ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " more")))) (arm PWild () (ELit (LString ""))))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EApp (EApp (EVar "take") (EVar "mostNamed")) (EVar "paths"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "more"))) (ELit (LString "")))))))

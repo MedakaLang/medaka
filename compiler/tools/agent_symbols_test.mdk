@@ -1696,7 +1696,7 @@ test "the text and the object of a navigation reply each stand alone" = inProjec
         "one definition",
         inBoth
           ["alpha.mdk"]
-          ["Defined at", ":1:7-1:12"]
+          ["Defined at", ":2:7-2:12"]
           ["\"locations\""]
           (ask
             DefinitionAnswer
@@ -1743,7 +1743,7 @@ test "the text and the object of a navigation reply each stand alone" = inProjec
         "uses by the name of what is declared, each with its line",
         inBoth
           ["alpha.mdk", "onlyAlpha n = onlyAlpha (n - 1)"]
-          ["references in", "each at the line:col it starts", "  13:14  "]
+          ["references in", "each at the line:col it starts", "  14:14  "]
           ["\"text\""]
           (ask ReferencesAnswer referencesReply (named "onlyAlpha")),
       ),
@@ -1766,10 +1766,7 @@ test "the text and the object of a navigation reply each stand alone" = inProjec
       (
         "a name nothing declares",
         expectTextContainsAll
-          [
-            "error: medaka_references",
-            "nothing is declared with the name `nowhere`"
-          ]
+          ["error: medaka_find", "nothing is declared with the name `nowhere`"]
           (fst (ask ReferencesAnswer referencesReply (named "nowhere"))),
       ),
       (
@@ -1799,7 +1796,7 @@ test "the text and the object of a navigation reply each stand alone" = inProjec
         "uses that have no place",
         inBoth
           ["a.mdk"]
-          ["INCOMPLETE: 2 more uses somewhere in a.mdk lines 3-7"]
+          ["INCOMPLETE: 2 more uses somewhere in a.mdk lines 4-8"]
           ["\"unplacedUses\""]
           (forms
             ReferencesAnswer
@@ -1827,10 +1824,7 @@ test "the text and the object of a navigation reply each stand alone" = inProjec
       (
         "a handle of other sources",
         expectTextContainsAll
-          [
-            "error: medaka_definition", "'x' belongs to other sources",
-            "medaka_symbols"
-          ]
+          ["error: medaka_find", "'x' belongs to other sources", "medaka_find"]
           (fst
             (ask
               DefinitionAnswer
