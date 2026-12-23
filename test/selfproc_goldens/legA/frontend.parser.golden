@@ -92,6 +92,7 @@ committedExpr : String -> ParserE <> Expr -> ParserE <> Expr
 concatMapC : List Ty -> List Constraint
 consField : RecPatField -> (List RecPatField, Bool) -> (List RecPatField, Bool)
 consLevel : Int
+constrainedTy : List Constraint -> Ty -> Ty
 constraintTail : Ty -> ParserE <> Ty
 ctorBinderColon : Token -> ParserE <> (String, KindAnn)
 ctorBinderFor : Token -> Token -> ParserE <> (String, KindAnn)
