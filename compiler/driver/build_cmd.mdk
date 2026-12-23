@@ -1265,8 +1265,10 @@ runBuildNativeRootsGo paths tmpDir options frontGate =
       withPreludeCompiler emitProg2 emitArgs2
     else
       (emitProg2, emitArgs2)
+  -- A prebuilt prelude object and units are two ways to split the program, and
+  -- the object wins: its link line names no unit.
   let (emitProg, emitArgs) =
-    if envOr "MEDAKA_BUILD_UNITS" "" == "1" then
+    if envOr "MEDAKA_BUILD_UNITS" "" == "1" && preludeObjOf () == "" then
       withUnitEmit (joinPath tmpDir "units") emitProg3 emitArgs3
     else
       (emitProg3, emitArgs3)
