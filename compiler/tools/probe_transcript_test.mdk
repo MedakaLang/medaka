@@ -46,6 +46,15 @@ test "a value main becomes a unit function" =
     "__probe_user_main__ () = println \"hi\"\n"
     (renameUserMain "main = println \"hi\"\n")
 
+test "main takes a name the source does not hold" = expectAll [
+  expectEqual
+    "__probe_user_main__ = 1\n__probe_user_main__2 () = 2\n"
+    (renameUserMain "__probe_user_main__ = 1\nmain = 2\n"),
+  expectEqual
+    "a = __probe_user_main__2\n__probe_user_main__3 () = 2\n"
+    (renameUserMain "a = __probe_user_main__2\nmain = 2\n"),
+]
+
 test "a main signature gains a Unit argument" =
   expectEqual
     "__probe_user_main__ : Unit -> <Stdout> Unit\n__probe_user_main__ () = println \"hi\"\n"

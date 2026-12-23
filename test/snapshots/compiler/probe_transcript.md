@@ -1,5 +1,5 @@
 # META
-source_lines=648
+source_lines=669
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_transcript.mdk — the sentinel-delimited stdout format
@@ -71,7 +71,7 @@ import frontend.lexer.{
 }
 import support.util.{joinNl, listLen, reverseL, splitNl, startsWith}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
-import string.{indexOf, replaceAll, trimAscii}
+import string.{contains, indexOf, replaceAll, trimAscii}
 import int as Int
 import list.{last}
 
@@ -472,13 +472,23 @@ abortLine stderrLines =
 -- a unit function, not a value: a top-level value other than `main` must have
 -- an empty effect row, and the target's `main` may perform effects.  Nothing
 -- in a probe calls it, so dead-code elimination drops it.
-export
 userMainName : String
 userMainName = "__probe_user_main__"
 
--- `src` with its top-level `main` turned into the unit function
--- `userMainName`: a clause head `main ...` becomes `userMainName () ...`, and
--- `main : T` becomes `userMainName : Unit -> T` with the `Unit ->` right after
+-- `userMainName`, or the first `userMainName` with a number after it that [src]
+-- has nowhere.
+freshMainName : String -> String
+freshMainName src
+  | contains userMainName src = go 2
+  | otherwise = userMainName
+  where
+    go n =
+      let name = "\{userMainName}\{intToString n}"
+      if contains name src then go (n + 1) else name
+
+-- `src` with its top-level `main` turned into a unit function `m`, named by
+-- `freshMainName`: a clause head `main ...` becomes `m () ...`, and
+-- `main : T` becomes `m : Unit -> T` with the `Unit ->` right after
 -- the colon wherever the signature's lines break.  `src` itself when it
 -- defines no top-level `main`.
 export
@@ -490,7 +500,12 @@ renameUserMain src =
     [] => blankShebang src
     heads =>
       blankShebang
-        (joinNl (applyEdits 1 (flatMap headEdits heads) (splitNl src)))
+        (joinNl
+          (applyEdits
+            (freshMainName src)
+            1
+            (flatMap headEdits heads)
+            (splitNl src)))
 
 -- Where a probe holds the target's source: the probe line the target's first
 -- line is on, how many lines the target has, and the regions that reprint a
@@ -636,26 +651,32 @@ isLayout TIndent = True
 isLayout TDedent = True
 isLayout _ = False
 
--- [lines] numbered from [n]; each line takes the edits on it in list order.
-applyEdits : Int -> List HeadEdit -> List String -> List String
-applyEdits _ [] lines = lines
-applyEdits _ _ [] = []
-applyEdits n edits (l :: ls) =
-  let edited =
-    fold (acc e => if editLine e == n then applyEdit e acc else acc) l edits
-  edited :: applyEdits (n + 1) (filter (e => editLine e > n) edits) ls
+-- [lines0] numbered from [first]; each line takes the edits on it in list
+-- order, a `main` renamed [name].
+applyEdits : String -> Int -> List HeadEdit -> List String -> List String
+applyEdits name first edits0 lines0 = go first edits0 lines0
+  where
+    go _ [] lines = lines
+    go _ _ [] = []
+    go n edits (l :: ls) =
+      let edited =
+        fold
+          (acc e => if editLine e == n then applyEdit name e acc else acc)
+          l
+          edits
+      edited :: go (n + 1) (filter (e => editLine e > n) edits) ls
 
-applyEdit : HeadEdit -> String -> String
-applyEdit (RenameMain _ suffix) l =
-  "\{userMainName}\{suffix}\{stringSlice (stringLength "main") (stringLength l) l}"
-applyEdit (UnitArg _ col) l =
+applyEdit : String -> HeadEdit -> String -> String
+applyEdit name (RenameMain _ suffix) l =
+  "\{name}\{suffix}\{stringSlice (stringLength "main") (stringLength l) l}"
+applyEdit _ (UnitArg _ col) l =
   "\{stringSlice 0 (col + 1) l} Unit ->\{stringSlice (col + 1) (stringLength l) l}"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "tokenizeWithOffsetPairs" false) (mem "lineStartsOf" false) (mem "offsetToLineColFast" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "listLen" false) (mem "reverseL" false) (mem "splitNl" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
-(DUse false (UseGroup ("string") ((mem "indexOf" false) (mem "replaceAll" false) (mem "trimAscii" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "indexOf" false) (mem "replaceAll" false) (mem "trimAscii" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DData Public "Section" () ((variant "Section" (ConNamed (field "secPrefix" (TyCon "String")) (field "secImports" (TyApp (TyCon "List") (TyCon "String"))) (field "secDecls" (TyApp (TyCon "List") (TyCon "String"))) (field "secEntry" (TyApp (TyCon "List") (TyCon "String")))))) ())
@@ -763,10 +784,12 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "firstNonEmptyLine" ((PCons (PVar "l") (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "l")) (ELit (LString ""))) (EApp (EVar "firstNonEmptyLine") (EVar "rest")) (EIf (EVar "otherwise") (EApp (EVar "trimAscii") (EVar "l")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "abortLine" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "abortLine" ((PVar "stderrLines")) (EMatch (EApp (EVar "last") (EApp (EApp (EVar "filter") (ELam ((PVar "line")) (EApp (EVar "isSome") (EApp (EApp (EVar "indexOf") (ELit (LString "runtime error [E-"))) (EVar "line"))))) (EVar "stderrLines"))) (arm (PCon "Some" (PVar "line")) () (EApp (EVar "trimAscii") (EVar "line"))) (arm (PCon "None") () (EApp (EVar "firstNonEmptyLine") (EVar "stderrLines")))))
-(DTypeSig true "userMainName" (TyCon "String"))
+(DTypeSig false "userMainName" (TyCon "String"))
 (DFunDef false "userMainName" () (ELit (LString "__probe_user_main__")))
+(DTypeSig false "freshMainName" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "freshMainName" ((PVar "src")) (ELetGroup ((lgb "go" (clause ((PVar "n")) (EBlock (DoLet false false (PVar "name") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "userMainName"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString "")))) (DoExpr (EIf (EApp (EApp (EVar "contains") (EVar "name")) (EVar "src")) (EApp (EVar "go") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "name"))))))) (EIf (EApp (EApp (EVar "contains") (EVar "userMainName")) (EVar "src")) (EApp (EVar "go") (ELit (LInt 2))) (EIf (EVar "otherwise") (EVar "userMainName") (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "renameUserMain" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "renameUserMain" ((PVar "src")) (EBlock (DoLet false false (PVar "starts") (EApp (EVar "lineStartsOf") (EVar "src"))) (DoLet false false (PTuple (PVar "toks") (PVar "spans")) (EApp (EVar "probeTokens") (EVar "src"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "mainHeads") (EVar "starts")) (EVar "toks")) (EVar "spans")) (arm (PList) () (EApp (EVar "blankShebang") (EVar "src"))) (arm (PVar "heads") () (EApp (EVar "blankShebang") (EApp (EVar "joinNl") (EApp (EApp (EApp (EVar "applyEdits") (ELit (LInt 1))) (EApp (EApp (EVar "flatMap") (EVar "headEdits")) (EVar "heads"))) (EApp (EVar "splitNl") (EVar "src"))))))))))
+(DFunDef false "renameUserMain" ((PVar "src")) (EBlock (DoLet false false (PVar "starts") (EApp (EVar "lineStartsOf") (EVar "src"))) (DoLet false false (PTuple (PVar "toks") (PVar "spans")) (EApp (EVar "probeTokens") (EVar "src"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "mainHeads") (EVar "starts")) (EVar "toks")) (EVar "spans")) (arm (PList) () (EApp (EVar "blankShebang") (EVar "src"))) (arm (PVar "heads") () (EApp (EVar "blankShebang") (EApp (EVar "joinNl") (EApp (EApp (EApp (EApp (EVar "applyEdits") (EApp (EVar "freshMainName") (EVar "src"))) (ELit (LInt 1))) (EApp (EApp (EVar "flatMap") (EVar "headEdits")) (EVar "heads"))) (EApp (EVar "splitNl") (EVar "src"))))))))))
 (DData Public "Splice" () ((variant "Splice" (ConPos (TyCon "Int") (TyCon "Int") (TyApp (TyCon "List") (TyCon "Region"))))) ())
 (DImpl true "Eq" ((TyCon "Splice")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Splice" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) (PCon "Splice" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2"))) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
 (DImpl true "Debug" ((TyCon "Splice")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Splice" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Splice ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a2")))))))))
@@ -812,19 +835,17 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "isLayout" ((PCon "TIndent")) (EVar "True"))
 (DFunDef false "isLayout" ((PCon "TDedent")) (EVar "True"))
 (DFunDef false "isLayout" (PWild) (EVar "False"))
-(DTypeSig false "applyEdits" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "HeadEdit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "applyEdits" (PWild (PList) (PVar "lines")) (EVar "lines"))
-(DFunDef false "applyEdits" (PWild PWild (PList)) (EListLit))
-(DFunDef false "applyEdits" ((PVar "n") (PVar "edits") (PCons (PVar "l") (PVar "ls"))) (EBlock (DoLet false false (PVar "edited") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "e")) (EIf (EBinOp "==" (EApp (EVar "editLine") (EVar "e")) (EVar "n")) (EApp (EApp (EVar "applyEdit") (EVar "e")) (EVar "acc")) (EVar "acc")))) (EVar "l")) (EVar "edits"))) (DoExpr (EBinOp "::" (EVar "edited") (EApp (EApp (EApp (EVar "applyEdits") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EVar "filter") (ELam ((PVar "e")) (EBinOp ">" (EApp (EVar "editLine") (EVar "e")) (EVar "n")))) (EVar "edits"))) (EVar "ls"))))))
-(DTypeSig false "applyEdit" (TyFun (TyCon "HeadEdit") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "applyEdit" ((PCon "RenameMain" PWild (PVar "suffix")) (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "userMainName"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "suffix"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (ELit (LString "main")))) (EApp (EVar "stringLength") (EVar "l"))) (EVar "l")))) (ELit (LString ""))))
-(DFunDef false "applyEdit" ((PCon "UnitArg" PWild (PVar "col")) (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "+" (EVar "col") (ELit (LInt 1)))) (EVar "l")))) (ELit (LString " Unit ->"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "col") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "l"))) (EVar "l")))) (ELit (LString ""))))
+(DTypeSig false "applyEdits" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "HeadEdit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "applyEdits" ((PVar "name") (PVar "first") (PVar "edits0") (PVar "lines0")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PVar "lines")) (EVar "lines")) (clause (PWild PWild (PList)) (EListLit)) (clause ((PVar "n") (PVar "edits") (PCons (PVar "l") (PVar "ls"))) (EBlock (DoLet false false (PVar "edited") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "e")) (EIf (EBinOp "==" (EApp (EVar "editLine") (EVar "e")) (EVar "n")) (EApp (EApp (EApp (EVar "applyEdit") (EVar "name")) (EVar "e")) (EVar "acc")) (EVar "acc")))) (EVar "l")) (EVar "edits"))) (DoExpr (EBinOp "::" (EVar "edited") (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EVar "filter") (ELam ((PVar "e")) (EBinOp ">" (EApp (EVar "editLine") (EVar "e")) (EVar "n")))) (EVar "edits"))) (EVar "ls")))))))) (EApp (EApp (EApp (EVar "go") (EVar "first")) (EVar "edits0")) (EVar "lines0"))))
+(DTypeSig false "applyEdit" (TyFun (TyCon "String") (TyFun (TyCon "HeadEdit") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "applyEdit" ((PVar "name") (PCon "RenameMain" PWild (PVar "suffix")) (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "suffix"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (ELit (LString "main")))) (EApp (EVar "stringLength") (EVar "l"))) (EVar "l")))) (ELit (LString ""))))
+(DFunDef false "applyEdit" (PWild (PCon "UnitArg" PWild (PVar "col")) (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "+" (EVar "col") (ELit (LInt 1)))) (EVar "l")))) (ELit (LString " Unit ->"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "col") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "l"))) (EVar "l")))) (ELit (LString ""))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "tokenizeWithOffsetPairs" false) (mem "lineStartsOf" false) (mem "offsetToLineColFast" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "listLen" false) (mem "reverseL" false) (mem "splitNl" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
-(DUse false (UseGroup ("string") ((mem "indexOf" false) (mem "replaceAll" false) (mem "trimAscii" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "indexOf" false) (mem "replaceAll" false) (mem "trimAscii" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DData Public "Section" () ((variant "Section" (ConNamed (field "secPrefix" (TyCon "String")) (field "secImports" (TyApp (TyCon "List") (TyCon "String"))) (field "secDecls" (TyApp (TyCon "List") (TyCon "String"))) (field "secEntry" (TyApp (TyCon "List") (TyCon "String")))))) ())
@@ -932,10 +953,12 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "firstNonEmptyLine" ((PCons (PVar "l") (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "l")) (ELit (LString ""))) (EApp (EVar "firstNonEmptyLine") (EVar "rest")) (EIf (EVar "otherwise") (EApp (EVar "trimAscii") (EVar "l")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "abortLine" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "abortLine" ((PVar "stderrLines")) (EMatch (EApp (EVar "last") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "line")) (EApp (EVar "isSome") (EApp (EApp (EVar "indexOf") (ELit (LString "runtime error [E-"))) (EVar "line"))))) (EVar "stderrLines"))) (arm (PCon "Some" (PVar "line")) () (EApp (EVar "trimAscii") (EVar "line"))) (arm (PCon "None") () (EApp (EVar "firstNonEmptyLine") (EVar "stderrLines")))))
-(DTypeSig true "userMainName" (TyCon "String"))
+(DTypeSig false "userMainName" (TyCon "String"))
 (DFunDef false "userMainName" () (ELit (LString "__probe_user_main__")))
+(DTypeSig false "freshMainName" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "freshMainName" ((PVar "src")) (ELetGroup ((lgb "go" (clause ((PVar "n")) (EBlock (DoLet false false (PVar "name") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "userMainName"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString "")))) (DoExpr (EIf (EApp (EApp (EVar "contains") (EVar "name")) (EVar "src")) (EApp (EVar "go") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "name"))))))) (EIf (EApp (EApp (EVar "contains") (EVar "userMainName")) (EVar "src")) (EApp (EVar "go") (ELit (LInt 2))) (EIf (EVar "otherwise") (EVar "userMainName") (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "renameUserMain" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "renameUserMain" ((PVar "src")) (EBlock (DoLet false false (PVar "starts") (EApp (EVar "lineStartsOf") (EVar "src"))) (DoLet false false (PTuple (PVar "toks") (PVar "spans")) (EApp (EVar "probeTokens") (EVar "src"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "mainHeads") (EVar "starts")) (EVar "toks")) (EVar "spans")) (arm (PList) () (EApp (EVar "blankShebang") (EVar "src"))) (arm (PVar "heads") () (EApp (EVar "blankShebang") (EApp (EVar "joinNl") (EApp (EApp (EApp (EVar "applyEdits") (ELit (LInt 1))) (EApp (EApp (EDictApp "flatMap") (EVar "headEdits")) (EVar "heads"))) (EApp (EVar "splitNl") (EVar "src"))))))))))
+(DFunDef false "renameUserMain" ((PVar "src")) (EBlock (DoLet false false (PVar "starts") (EApp (EVar "lineStartsOf") (EVar "src"))) (DoLet false false (PTuple (PVar "toks") (PVar "spans")) (EApp (EVar "probeTokens") (EVar "src"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "mainHeads") (EVar "starts")) (EVar "toks")) (EVar "spans")) (arm (PList) () (EApp (EVar "blankShebang") (EVar "src"))) (arm (PVar "heads") () (EApp (EVar "blankShebang") (EApp (EVar "joinNl") (EApp (EApp (EApp (EApp (EVar "applyEdits") (EApp (EVar "freshMainName") (EVar "src"))) (ELit (LInt 1))) (EApp (EApp (EDictApp "flatMap") (EVar "headEdits")) (EVar "heads"))) (EApp (EVar "splitNl") (EVar "src"))))))))))
 (DData Public "Splice" () ((variant "Splice" (ConPos (TyCon "Int") (TyCon "Int") (TyApp (TyCon "List") (TyCon "Region"))))) ())
 (DImpl true "Eq" ((TyCon "Splice")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Splice" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) (PCon "Splice" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2"))) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
 (DImpl true "Debug" ((TyCon "Splice")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Splice" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Splice ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a2")))))))))
@@ -981,10 +1004,8 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "isLayout" ((PCon "TIndent")) (EVar "True"))
 (DFunDef false "isLayout" ((PCon "TDedent")) (EVar "True"))
 (DFunDef false "isLayout" (PWild) (EVar "False"))
-(DTypeSig false "applyEdits" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "HeadEdit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "applyEdits" (PWild (PList) (PVar "lines")) (EVar "lines"))
-(DFunDef false "applyEdits" (PWild PWild (PList)) (EListLit))
-(DFunDef false "applyEdits" ((PVar "n") (PVar "edits") (PCons (PVar "l") (PVar "ls"))) (EBlock (DoLet false false (PVar "edited") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "e")) (EIf (EBinOp "==" (EApp (EVar "editLine") (EVar "e")) (EVar "n")) (EApp (EApp (EVar "applyEdit") (EVar "e")) (EVar "acc")) (EVar "acc")))) (EVar "l")) (EVar "edits"))) (DoExpr (EBinOp "::" (EVar "edited") (EApp (EApp (EApp (EVar "applyEdits") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "e")) (EBinOp ">" (EApp (EVar "editLine") (EVar "e")) (EVar "n")))) (EVar "edits"))) (EVar "ls"))))))
-(DTypeSig false "applyEdit" (TyFun (TyCon "HeadEdit") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "applyEdit" ((PCon "RenameMain" PWild (PVar "suffix")) (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "userMainName"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "suffix"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (ELit (LString "main")))) (EApp (EVar "stringLength") (EVar "l"))) (EVar "l")))) (ELit (LString ""))))
-(DFunDef false "applyEdit" ((PCon "UnitArg" PWild (PVar "col")) (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "+" (EVar "col") (ELit (LInt 1)))) (EVar "l")))) (ELit (LString " Unit ->"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "col") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "l"))) (EVar "l")))) (ELit (LString ""))))
+(DTypeSig false "applyEdits" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "HeadEdit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "applyEdits" ((PVar "name") (PVar "first") (PVar "edits0") (PVar "lines0")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PVar "lines")) (EVar "lines")) (clause (PWild PWild (PList)) (EListLit)) (clause ((PVar "n") (PVar "edits") (PCons (PVar "l") (PVar "ls"))) (EBlock (DoLet false false (PVar "edited") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "e")) (EIf (EBinOp "==" (EApp (EVar "editLine") (EVar "e")) (EVar "n")) (EApp (EApp (EApp (EVar "applyEdit") (EVar "name")) (EVar "e")) (EVar "acc")) (EVar "acc")))) (EVar "l")) (EVar "edits"))) (DoExpr (EBinOp "::" (EVar "edited") (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "e")) (EBinOp ">" (EApp (EVar "editLine") (EVar "e")) (EVar "n")))) (EVar "edits"))) (EVar "ls")))))))) (EApp (EApp (EApp (EVar "go") (EVar "first")) (EVar "edits0")) (EVar "lines0"))))
+(DTypeSig false "applyEdit" (TyFun (TyCon "String") (TyFun (TyCon "HeadEdit") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "applyEdit" ((PVar "name") (PCon "RenameMain" PWild (PVar "suffix")) (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "suffix"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (ELit (LString "main")))) (EApp (EVar "stringLength") (EVar "l"))) (EVar "l")))) (ELit (LString ""))))
+(DFunDef false "applyEdit" (PWild (PCon "UnitArg" PWild (PVar "col")) (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "+" (EVar "col") (ELit (LInt 1)))) (EVar "l")))) (ELit (LString " Unit ->"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "col") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "l"))) (EVar "l")))) (ELit (LString ""))))
