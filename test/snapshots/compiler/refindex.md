@@ -1,5 +1,5 @@
 # META
-source_lines=3328
+source_lines=3329
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/refindex.mdk — cross-file reference index (#254 Stage 0).
@@ -59,6 +59,7 @@ stages=DESUGAR,MARK
 -- non-allocating scan-quadratic, so op-count is the discriminator).
 
 import frontend.ast.{
+  guardMissName,
   implIfaceLoc,
   patAnnotTys,
   variantName,
@@ -539,7 +540,7 @@ headIsUpper s = match arrayGet 0 (stringToChars s)
 -- (`RecPatField name l None`) now carries the field-name token `Loc` too (#913
 -- Inc 2b), so the `fb` (fallback) Loc is used only for compiler-synthetic binders.
 patBinders : Loc -> Pat -> List (String, Loc)
-patBinders _ (PVar x l _) = [(x, l)]
+patBinders _ (PVar x l _) = if x == guardMissName then [] else [(x, l)]
 patBinders _ PWild = []
 patBinders _ (PLit _) = []
 patBinders fb (PCon _ _ ps) = flatMap (patBinders fb) ps
@@ -3332,7 +3333,7 @@ splitLastL [x] = Some ([], x)
 splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "implIfaceLoc" false) (mem "patAnnotTys" false) (mem "variantName" false) (mem "Loc" true) (mem "Ty" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "GuardArm" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLoc" false) (mem "useMemberOrigin" false) (mem "useMemberLocal" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "SiblingPair" false) (mem "FieldAssign" true) (mem "Constraint" true) (mem "Require" true) (mem "Super" true) (mem "DeriveRef" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "Attr" true) (mem "ExternBind" true) (mem "OpPlace" true) (mem "Section" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "guardMissName" false) (mem "implIfaceLoc" false) (mem "patAnnotTys" false) (mem "variantName" false) (mem "Loc" true) (mem "Ty" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "GuardArm" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLoc" false) (mem "useMemberOrigin" false) (mem "useMemberLocal" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "SiblingPair" false) (mem "FieldAssign" true) (mem "Constraint" true) (mem "Require" true) (mem "Super" true) (mem "DeriveRef" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "Attr" true) (mem "ExternBind" true) (mem "OpPlace" true) (mem "Section" true))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositionsOpt" false) (mem "positionsDecls" false) (mem "DeclPos" false) (mem "Positions" false) (mem "declPosNameLoc" false) (mem "declPosChildLocs" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedCached" false) (mem "canonicalPathId" false))))
@@ -3440,7 +3441,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig false "headIsUpper" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "headIsUpper" ((PVar "s")) (EMatch (EApp (EApp (EVar "arrayGet") (ELit (LInt 0))) (EApp (EVar "stringToChars") (EVar "s"))) (arm (PCon "Some" (PVar "c")) () (EApp (EVar "isUpper") (EVar "c"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "patBinders" (TyFun (TyCon "Loc") (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Loc"))))))
-(DFunDef false "patBinders" (PWild (PCon "PVar" (PVar "x") (PVar "l") PWild)) (EListLit (ETuple (EVar "x") (EVar "l"))))
+(DFunDef false "patBinders" (PWild (PCon "PVar" (PVar "x") (PVar "l") PWild)) (EIf (EBinOp "==" (EVar "x") (EVar "guardMissName")) (EListLit) (EListLit (ETuple (EVar "x") (EVar "l")))))
 (DFunDef false "patBinders" (PWild (PCon "PWild")) (EListLit))
 (DFunDef false "patBinders" (PWild (PCon "PLit" PWild)) (EListLit))
 (DFunDef false "patBinders" ((PVar "fb") (PCon "PCon" PWild PWild (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "patBinders") (EVar "fb"))) (EVar "ps")))
@@ -4060,7 +4061,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DFunDef false "splitLastL" ((PCons (PVar "x") (PVar "rest"))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "pre") (PVar "last"))) (ETuple (EBinOp "::" (EVar "x") (EVar "pre")) (EVar "last")))) (EApp (EVar "splitLastL") (EVar "rest"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "implIfaceLoc" false) (mem "patAnnotTys" false) (mem "variantName" false) (mem "Loc" true) (mem "Ty" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "GuardArm" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLoc" false) (mem "useMemberOrigin" false) (mem "useMemberLocal" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "SiblingPair" false) (mem "FieldAssign" true) (mem "Constraint" true) (mem "Require" true) (mem "Super" true) (mem "DeriveRef" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "Attr" true) (mem "ExternBind" true) (mem "OpPlace" true) (mem "Section" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "guardMissName" false) (mem "implIfaceLoc" false) (mem "patAnnotTys" false) (mem "variantName" false) (mem "Loc" true) (mem "Ty" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "GuardArm" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLoc" false) (mem "useMemberOrigin" false) (mem "useMemberLocal" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "SiblingPair" false) (mem "FieldAssign" true) (mem "Constraint" true) (mem "Require" true) (mem "Super" true) (mem "DeriveRef" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "Attr" true) (mem "ExternBind" true) (mem "OpPlace" true) (mem "Section" true))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositionsOpt" false) (mem "positionsDecls" false) (mem "DeclPos" false) (mem "Positions" false) (mem "declPosNameLoc" false) (mem "declPosChildLocs" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedCached" false) (mem "canonicalPathId" false))))
@@ -4168,7 +4169,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig false "headIsUpper" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "headIsUpper" ((PVar "s")) (EMatch (EApp (EApp (EVar "arrayGet") (ELit (LInt 0))) (EApp (EVar "stringToChars") (EVar "s"))) (arm (PCon "Some" (PVar "c")) () (EApp (EVar "isUpper") (EVar "c"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "patBinders" (TyFun (TyCon "Loc") (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Loc"))))))
-(DFunDef false "patBinders" (PWild (PCon "PVar" (PVar "x") (PVar "l") PWild)) (EListLit (ETuple (EVar "x") (EVar "l"))))
+(DFunDef false "patBinders" (PWild (PCon "PVar" (PVar "x") (PVar "l") PWild)) (EIf (EBinOp "==" (EVar "x") (EVar "guardMissName")) (EListLit) (EListLit (ETuple (EVar "x") (EVar "l")))))
 (DFunDef false "patBinders" (PWild (PCon "PWild")) (EListLit))
 (DFunDef false "patBinders" (PWild (PCon "PLit" PWild)) (EListLit))
 (DFunDef false "patBinders" ((PVar "fb") (PCon "PCon" PWild PWild (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "patBinders") (EVar "fb"))) (EVar "ps")))
