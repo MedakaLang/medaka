@@ -6,7 +6,7 @@
    fixture's warnings are sorted and compared against its `.expected`. Does
    NOT cover the same fixtures' `.analyze.golden` (the diagnostics row). -}
 
-import frontend.ast.{TyConOrigin(..), Lit(..), Pat(..), TabKey}
+import frontend.ast.{Loc(..), TyConOrigin(..), Lit(..), Pat(..), TabKey}
 import frontend.exhaust.{
   Oracle,
   buildOracle,
@@ -23,7 +23,7 @@ import frontend.exhaust.{
   renderWitness,
   usefulWitness,
 }
-import frontend.parser.{parse}
+import frontend.parser.{parse, parseLocated}
 import fs.{fixtureFiles}
 import list.{sort, take}
 import path.{dirname, stem}
@@ -115,6 +115,91 @@ outer x = inner x
 data T = A | B
 g A = 1
 """))),
+  ),
+  (
+    "a clause that covers a type's one constructor",
+    expectEqual
+      ""
+      (exhaustToLines
+        (parse
+          """
+@deprecated "use geometry2 instead"
+public export data Point = Point Int Int
+originX (Point x _) = x
+""")),
+  ),
+]
+
+test "a top-level `let rec` is checked as a plain definition is" = expectEach [
+  (
+    "a refutable clause",
+    expectSome
+      (indexOf
+        "clauses of `go`: missing `B`"
+        (exhaustToLines (parse "data T = A Int | B\nlet rec go (A x) = x\n"))),
+  ),
+  (
+    "a clause that covers its type",
+    expectEqual "" (exhaustToLines (parse "let rec go (a, b) = go (b, a)\n")),
+  ),
+  (
+    "clauses that cover their type together",
+    expectEqual
+      ""
+      (exhaustToLines
+        (parse """
+let rec go True = 1
+let rec go False = go True
+""")),
+  ),
+  (
+    "its local clauses",
+    expectSome
+      (indexOf
+        "clauses of `inner`: missing `False`"
+        (exhaustToLines
+          (parse """
+let rec go x = inner x
+  where
+    inner True = 1
+"""))),
+  ),
+]
+
+-- The start of each guard-pass warning on [src].
+warningStarts : String -> List (Option (Int, Int))
+warningStarts src =
+  map
+    ((_, _, loc) => map ((Loc _ l c _ _) => (l, c)) loc)
+    (checkGuardExhaustivenessWith
+      otherwiseUnbound
+      (_ => False)
+      []
+      (parseLocated src))
+
+-- An operator's application has no span of its own.
+test "a clause whose body has no span is reported at its name" = expectEach [
+  (
+    "definition",
+    expectEqual [Some (1, 0)] (warningStarts "f (Some x) = x + 0\n"),
+  ),
+  (
+    "under an attribute",
+    expectEqual [Some (2, 0)] (warningStarts "@inline\nf (Some x) = x + 0\n"),
+  ),
+  (
+    "top-level `let rec`",
+    expectEqual [Some (1, 8)] (warningStarts "let rec f (Some x) = x + 0\n"),
+  ),
+  (
+    "`where` clause",
+    expectEqual
+      [Some (3, 4)]
+      (warningStarts """
+f y = go y
+  where
+    go (Some x) = x + 0
+"""),
   ),
 ]
 
