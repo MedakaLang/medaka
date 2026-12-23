@@ -1,0 +1,9 @@
+{
+  "medaka": {
+    "command": "sh",
+    "args": ["${CLAUDE_PLUGIN_ROOT}/bin/medaka-lsp"],
+    "extensionToLanguage": {
+      ".mdk": "medaka"
+    }
+  }
+}
