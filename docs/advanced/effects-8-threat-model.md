@@ -11,7 +11,8 @@ There are four statements, and they are not equally strong.
 
 1. **Labels.** A program performs no effect whose label is absent from the row
    of its `main`. The compiler proves this before the program runs, and it holds
-   however the program is run.
+   however the program is run. One row is outside it on Linux: a `FileWrite`
+   that covers `/proc` (see "Files that are processes" below).
 2. **File paths.** A `FileRead` or `FileWrite` parameter bounds which files the
    program touches. The compiler checks it on the strings the program writes,
    and the runtime checks each call again against the real path, with `..` and
@@ -63,7 +64,16 @@ error: wide.mdk:1:0: `main` performs <FileRead "/etc/hostname">, which the polic
 The file paths a policy grants also bound the run itself, as real paths. A
 program whose row names `notes/link/*` fits a policy that grants `notes/*`, and
 if `notes/link` is a link you made that leads out of `notes/`, its reads through
-the link are refused with `ENOTCAPABLE` while it runs.
+the link are refused with `ENOTCAPABLE` while it runs. The programs a policy
+grants bound the run the same way: under `Exec "tools/*"`, a program reached
+through a link in `tools/` that leads out of it does not start.
+
+Some grants look like a bound and are not one. `medaka run --policy` prints a
+warning, and runs the program all the same, when the policy's elements grant
+writing a file that its `Exec` elements grant starting, when they grant
+writing the policy file or the program's source, and when a `Net` element is a
+host pattern. "Allowed on purpose" below says why each matters. A label
+granted whole, such as `FileWrite = true`, gets no warning: it claims no bound.
 
 A built binary takes no policy. Check its source before you build it:
 [`medaka check-policy`](effects-3-labels.md#checking-a-policy) compares a
@@ -132,6 +142,13 @@ so is a host written with one final dot. Nothing else is rewritten, so under
 `Net "127.0.0.1"` the host `localhost` is refused. Listening on the empty
 address, which is every interface, needs `Net` with no parameter.
 
+A pattern on a host is a prefix of its text, and a host name goes on to the
+right into another domain: `Net "api.example.com*"` admits
+`api.example.com.other.net`. A program that builds a host by adding to a
+literal has such a row, and its manifest shows the `*`. Grant exact names. The
+check also says nothing of the port, or of whether the program dials or
+listens: `Net "localhost"` admits every port of that name, either way.
+
 The same check runs in a built binary and under `medaka run`. The tree
 evaluator, `medaka run --engine eval`, compares text where the others compare
 bytes, and so it refuses every path that passes through a name that is not valid
@@ -164,6 +181,10 @@ system:
   later run does. A program that is granted `FileWrite` over any of them can
   change that, as a program that may write a shell script can. Its manifest
   shows the grant.
+- **The policy file and the program's source.** A run reads both once, when it
+  starts, so a program cannot change what it is held to. One that is granted
+  `FileWrite` over either changes what the next run is granted, or what it
+  does. Keep both outside every write grant.
 
 The rest of the standard library is ordinary Medaka, checked like your own code.
 
@@ -181,10 +202,18 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   `Exec "git"` grants whatever `git` can do, with any arguments: many tools
   have an option that runs another program. The caller also chooses the child's
   environment, and a tool may read a variable that does the same
-  (`PYTHONPATH`, `GIT_SSH_COMMAND`). The variables that load code into *any*
-  program (`LD_*`, `DYLD_*`, `GCONV_PATH`) are refused, unless the caller was
-  itself started with the same value, so `Exec "/usr/bin/true"` runs only
-  `true`.
+  (`PYTHONPATH`, `GIT_SSH_COMMAND`). The variables by which the loader and the
+  C library load code into a program (`LD_*`, `DYLD_*`, `GCONV_PATH`) are
+  refused, unless the caller was itself started with the same value, so
+  `Exec "/usr/bin/true"` runs only `true`. Those three are a list and not a
+  rule: a library can read a variable of its own that names code to load, and
+  a program that uses such a library is one the caller can hand code to.
+- **A program the run may write.** A write grant and an `Exec` grant that share
+  a file let the program choose what runs: it writes a program there and
+  starts it. So does a write grant over a directory of `PATH`, and a bare
+  `FileWrite` wherever the user may write the program file itself, which is
+  everywhere for root. Keep what a program may start outside what it may
+  write.
 - **Internal primitives.** `--allow-internal`, or `allow-internal = true` in a
   project's own `medaka.toml`, lets a program name the primitives the standard
   library is built from. Some skip bounds checks, and no row describes what one
@@ -237,7 +266,24 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   `/dev/stderr` is a file write, so it takes `FileWrite` and not `Stdout` or
   `Stderr`, and reading `/dev/stdin` takes `FileRead` and not `Stdin`. A bound
   such as `FileWrite "out/*"` leaves these names out; a bare `FileWrite` covers
-  them.
+  them, and the terminal's own name, `/dev/tty`, with them.
+- **Files that are processes.** On Linux the files under `/proc` include the
+  memory of the user's running processes, the program's own among them. A
+  program whose row has `FileWrite` over the whole domain, or over `/proc`,
+  can write there, and a process whose memory is written does what the writer
+  chooses. Such a program is held to none of its other labels. A bound that
+  names a directory of your own leaves `/proc` out. Give a bare `FileWrite`
+  only to a program you would give every label.
+- **Permission bits.** `setFileMode` and `writeFileMode` set any of a file's
+  twelve permission bits, the set-user-id bit among them. A program file with
+  that bit runs as the user who owns it, for whoever starts it later, so a
+  write grant given to a program that runs as root can leave root's authority
+  behind in a file.
+- **What a terminal does with output.** A terminal acts on some of the bytes
+  it is sent: an escape sequence can set the window's title and, on many
+  terminals, the clipboard. A program with `Stdout` or `Stderr` alone can send
+  them. Read the output of a program you do not trust through a pipe or a
+  file.
 - **A function that is called again.** A bound is resolved when its function
   is entered, unless the same bound is already in force around the call. A
   function that put a link under its own bound on one call is bounded on the
