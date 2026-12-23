@@ -48,7 +48,7 @@
 import compiler_cli_test_support.{chompNewlines, fixtureStems}
 import fs.{expectUnitCount}
 import json as J
-import list.{somes, sort}
+import list.{last, somes, sort}
 import string.{contains, lines, replaceAll, split, startsWith, trim, unlines}
 import test.{Expectation, expectAll, expectEach, expectEqual, fail, pass}
 import test_process.{
@@ -171,27 +171,37 @@ valPlus = (Some x) => x + 1
       Ok () =>
         let line =
           entry
-            ++ ":2:16: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match\n"
+            ++ ":2:16: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match"
+        -- The helper's own refutable-pattern warning comes first.
+        let lastLine = map ((code, out, err) => (
+          code,
+          out,
+          last (lines (chompNewlines err)),
+        ))
         match run "eval" ["--json"] "None"
           Ok (1, "", err) => match J.parse err
             Err why => fail (debug why)
             Ok envelope =>
               let pos edge key =
                 J.atPath
-                  ["files", "0", "diagnostics", "0", "range", edge, key]
+                  ["files", "1", "diagnostics", "0", "range", edge, key]
                   envelope
               expectAll [
-                expectEqual (Ok (1, "", line)) (run "eval" [] "Some 4, None"),
+                expectEqual
+                  (Ok (1, "", Some line))
+                  (lastLine (run "eval" [] "Some 4, None")),
                 expectEqual
                   (Ok (1, "", err))
                   (run "eval" ["--json"] "Some 4, None"),
-                expectEqual (Ok (1, "", line)) (run "vm" [] "Some 4, None"),
+                expectEqual
+                  (Ok (1, "", Some line))
+                  (lastLine (run "vm" [] "Some 4, None")),
                 expectEqual
                   (Ok (1, "", err))
                   (run "vm" ["--json"] "Some 4, None"),
                 expectEqual
                   (Ok (J.JString entry))
-                  (J.atPath ["files", "0", "file"] envelope),
+                  (J.atPath ["files", "1", "file"] envelope),
                 expectEqual (Ok (J.JInt 1)) (pos "start" "line"),
                 expectEqual (Ok (J.JInt 16)) (pos "start" "character"),
                 expectEqual (Ok (J.JInt 1)) (pos "end" "line"),
