@@ -434,6 +434,7 @@ import types.tc_module.{
   checkModuleFullDiags,
   elabModuleStamp,
   externSchemesGo,
+  seedRows,
   settleClosedBody,
 }
 import types.tc_stamp.{
@@ -607,26 +608,9 @@ coreOwnContexts mctx =
     (map (kv => (fst (fst kv), snd kv)) mctx.mcCells.schemeObligationsRef.value)
     omEmpty
 
--- The context a seed name renders with, by three steps in order.  A name the
--- module last checked BINDS takes that module's own context, or none, and never
--- reaches the prelude store, so a buffer's own `isEven x = "s"` cannot pick up the
--- prelude `isEven`'s context (#2054's shape).  The prelude's contexts are consulted
--- ONLY for a name this module does not bind and whose per-run table has no entry
--- at all: on the module arm each module gets its own `freshModuleCtx`, so the
--- prelude's obligations are not in [mctx], and a prelude scheme would otherwise
--- render without its `=>`.
--- The third step reads [coreContexts], the prelude's contexts keyed by bare name.
-seedContext : ModuleCtx -> OrdMap (List VecObl) -> String -> List VecObl
-seedContext mctx coreContexts n =
-  match omLookup n mctx.mcCells.schemeDefIdsRef.value
-    Some _ => ownContext mctx n
-    None => match lookupSchemeObls n 0 mctx.mcCells.schemeObligationsRef.value
-      Some obs => obs
-      None => optionOr [] (omLookup n coreContexts)
-
 -- The last module of [modules], checked in [mctx]: its locals and its import seed,
--- frozen with their contexts.  The seed's prelude contexts come from
--- [coreContexts], `graphPreamble`'s snapshot.
+-- frozen with their contexts.  [coreContexts] is `graphPreamble`'s snapshot of the
+-- prelude's.
 captureEntryTables : ModuleCtx ->
   OrdMap (List VecObl) ->
   List (String, List Decl) ->
@@ -637,15 +621,9 @@ captureEntryTables mctx coreContexts modules = match last modules
     etModule = mid,
     etLocals =
       map
-        ((n, loc, s) => (n, freezePub s (ownContext mctx n), loc))
+        ((n, p, loc) => (n, freezePub p.psScheme p.psContext, loc))
         mctx.mcCells.localSchemesOut.value,
-    etSeed =
-      map
-        (b => (
-          fst b,
-          freezePub (snd b) (seedContext mctx coreContexts (fst b)),
-        ))
-        mctx.mcCells.seedSchemesOut.value,
+    etSeed = freezeRows (seedRows mctx coreContexts),
   }
 
 -- How many grants a top-level binding with this scheme takes ahead of its value

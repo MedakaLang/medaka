@@ -2261,9 +2261,9 @@ public export data ModuleCells = ModuleCells {
   numlitUntainted : Ref (List (Mono, Loc)),
   numlitOpLocs : Ref (List Loc),
   numlitCtxTags : Ref (List (Loc, JoinContext)),
-  localBindRefs : Ref (List (String, Option Loc, Mono)),
-  localSchemesOut : Ref (List (String, Option Loc, Scheme)),
-  seedSchemesOut : Ref (List (String, Scheme)),
+  localBindRefs : Ref (List LocalBinder),
+  localSchemesOut : Ref (List (String, PubScheme, Option Loc)),  -- each local with the context its binder generalized under; not frozen
+  seedOut : Ref ModuleSeed,
   funPredicateSlotsRef : Ref (List (String, List PredicateSlot)),
   funPredicateSlotsIdxRef : Ref PredicateSlotIndex,  -- first-wins index over funPredicateSlotsRef; written only through setFunPredicateSlots, setModulePredicateSlots, or alongside the cons at setFunConstraintEntry
   statedContextRef : Ref (Map Int StatedContext),  -- the predicates each binder's declaration gives its body, by the body scope's ordinal; written only through stateContext
@@ -3389,6 +3389,15 @@ public export data ExportBinding = ExportBinding {
   xbStandalone : Option Scheme,
   xbExtern : Bool,
   xbDictionary : Bool,
+}
+
+-- A local binder as the hover table keeps it: [lbContext] is the predicates its
+-- scheme generalized over, empty for a binder that generalizes nothing.
+public export data LocalBinder = LocalBinder {
+  lbName : String,
+  lbLoc : Option Loc,
+  lbMono : Mono,
+  lbContext : List VecObl,
 }
 
 public export data ModuleSeed = ModuleSeed {

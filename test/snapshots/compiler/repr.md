@@ -10,9 +10,9 @@ stages=DESUGAR,MARK
 -- What lives here reads NO typechecker state cell — nothing in this module touches
 -- a `ModuleCtx` or a `GraphCtx` — and is closed under its own
 -- references.  That is the criterion for a file of its own rather than a region of
--- `typecheck.mdk` (#2586); the two context readers that DO read state
--- (`ownContext`, `seedContext`, which consult the scheme-obligation tables)
--- stay there.
+-- `typecheck.mdk` (#2586); the two context readers that DO read state, which consult
+-- the scheme-obligation tables, live with it: `ownContext` in `typecheck.mdk` and
+-- `seedRows` in `tc_module.mdk`.
 --
 -- Effect domains and rows have their own owners. Import those representations
 -- directly from effect_domain/effect_rows rather than through this module.

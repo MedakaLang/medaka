@@ -36,7 +36,7 @@ recPatFieldOpens : TcEnv -> RecPatField -> Bool
 recordBinderType : GraphCtx -> BinderId -> String -> Mono -> Option Int -> Bool -> Unit
 recordHasExistentials : GraphCtx -> Option RecordInfo -> Bool
 recordLetBindType : GraphCtx -> (LetBind, (String, BindingSummary)) -> Unit
-recordLocalBind : ModuleCtx -> String -> Option Loc -> BinderId -> Mono -> Unit
+recordLocalBind : ModuleCtx -> String -> Option Loc -> BinderId -> Mono -> List VecObl -> Unit
 refuseBoxedLitPat : ModuleCtx -> String -> String -> Option Loc -> Unit
 refuseOpenedExistentials : ModuleCtx -> Unit -> Unit
 settleDeferredPatLits : ModuleCtx -> Unit -> Unit

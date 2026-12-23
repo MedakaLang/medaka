@@ -1,5 +1,5 @@
 # META
-source_lines=2321
+source_lines=2332
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_groups: binding-group analysis and the generalization policy at a binding boundary: the
@@ -2007,38 +2007,49 @@ registerSchemeObligations : ModuleCtx ->
   List UObligation ->
   List (String, Scheme) ->
   Unit
-registerSchemeObligations mctx defIds regs sigTvMaps callObls addedObls xs0 = go xs0
-  where
-    go [] = ()
-    go ((m, sch) :: rest) =
-      -- Record this binding's QUANTIFIED (generalized) var ids as
-      -- caller-deferrable.  A var this binding ∀-quantifies is FORWARDED to its callers
-      -- (each use re-instantiates it fresh), so an end-of-run call obligation carrying
-      -- that exact id is this binding's own deferred predicate — undeterminedGoalExempt
-      -- defers it into the scheme instead of a spurious `Ambiguous instance` reject.
-      -- CRITICAL (S0 #855-review): this uses the POST-generalization `schemeIds`, NOT the
-      -- pre-generalization member monos.  A value-restricted intermediate (`let x = mk n`,
-      -- `mk : Int -> a`) does NOT quantify its var (`Forall []`), so an escaped ambiguous
-      -- var never enters this set and the undetermined-goal verdict rejects it (a1_greet/a1_letleak).
-      mctx.mcCells.deferrableVarIds :=
-        idSetInsertAll (schemeIds sch) mctx.mcCells.deferrableVarIds.value
-      let obs =
-        dedupVecObls
-          (schemeOblsForMember mctx regs sigTvMaps callObls addedObls m sch)
-      if isEmptyL obs then
-        ()
-      else
-        let defId = optionOr 0 (omLookup m defIds)
-        mctx.mcCells.schemeObligationsRef :=
-          ((m, defId), obs) :: mctx.mcCells.schemeObligationsRef.value
-      go rest
+registerSchemeObligations mctx defIds regs sigTvMaps callObls addedObls schemes =
+  each
+    ((m, sch) =>
+      deferQuantified mctx sch
+      recordSchemeContext
+        mctx
+        defIds
+        m
+        (schemeContext mctx regs sigTvMaps callObls addedObls m sch))
+    schemes
+
+-- Record a binding's QUANTIFIED (generalized) var ids as
+-- caller-deferrable.  A var this binding ∀-quantifies is FORWARDED to its callers
+-- (each use re-instantiates it fresh), so an end-of-run call obligation carrying
+-- that exact id is this binding's own deferred predicate — undeterminedGoalExempt
+-- defers it into the scheme instead of a spurious `Ambiguous instance` reject.
+-- This uses the POST-generalization `schemeIds`, NOT the
+-- pre-generalization member monos.  A value-restricted intermediate (`let x = mk n`,
+-- `mk : Int -> a`) does NOT quantify its var (`Forall []`), so an escaped ambiguous
+-- var never enters this set and the undetermined-goal verdict rejects it (a1_greet/a1_letleak).
+export
+deferQuantified : ModuleCtx -> Scheme -> Unit
+deferQuantified mctx sch =
+  mctx.mcCells.deferrableVarIds :=
+    idSetInsertAll (schemeIds sch) mctx.mcCells.deferrableVarIds.value
+
+-- Keep [m]'s [context] for the uses that instantiate it, under its binding id in
+-- [defIds], or 0 for a local.  An empty context has no entry.
+export
+recordSchemeContext : ModuleCtx -> OrdMap Int -> String -> List VecObl -> Unit
+recordSchemeContext _ _ _ [] = ()
+recordSchemeContext mctx defIds m context =
+  mctx.mcCells.schemeObligationsRef :=
+    ((m, optionOr 0 (omLookup m defIds)), context)
+      :: mctx.mcCells.schemeObligationsRef.value
 
 -- #619: a SIGNED binding's scheme context is EXACTLY its declared `=>` predicates
 -- (authoritative); an UNSIGNED binding's is its inferred principal context (direct
 -- dispatch + forwarded).  Signedness is `lookupSigTvMap … = Some` — true for any
 -- signed member, including a signed binding with an EMPTY `=>` (whose declared
 -- context is correctly empty), which is what distinguishes it from an unsigned one.
-schemeOblsForMember : ModuleCtx ->
+export
+schemeContext : ModuleCtx ->
   List ConstraintReg ->
   List (String, Ty, List (String, Mono)) ->
   List (IfaceRef, List Mono, Option Loc) ->
@@ -2046,12 +2057,12 @@ schemeOblsForMember : ModuleCtx ->
   String ->
   Scheme ->
   List VecObl
-schemeOblsForMember mctx regs sigTvMaps callObls addedObls m sch =
-  match lookupSigTvMap m sigTvMaps
+schemeContext mctx regs sigTvMaps callObls addedObls m sch = dedupVecObls
+  (match lookupSigTvMap m sigTvMaps
     Some _ => declaredSchemeOblsFor mctx regs sigTvMaps m (schemeIds sch)
     None =>
       schemeObligationsOf mctx True (schemeIds sch) addedObls
-        ++ forwardedVecObls mctx True (schemeIds sch) callObls
+        ++ forwardedVecObls mctx True (schemeIds sch) callObls)
 
 -- the DECLARED `=>` predicates of signed member [m], each as its argument vector of
 -- scheme-quantified tyvar ids.  A predicate is kept only if EVERY argument is a plain
@@ -2791,9 +2802,14 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "fixedSibling" (PWild (PList)) (EVar "None"))
 (DFunDef false "fixedSibling" ((PVar "id") (PCons (PTuple (PVar "i") (PVar "sibling")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "i") (EVar "id")) (EApp (EVar "Some") (EVar "sibling")) (EIf (EVar "otherwise") (EApp (EApp (EVar "fixedSibling") (EVar "id")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "registerSchemeObligations" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "ConstraintReg")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Loc")))) (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "Unit")))))))))
-(DFunDef false "registerSchemeObligations" ((PVar "mctx") (PVar "defIds") (PVar "regs") (PVar "sigTvMaps") (PVar "callObls") (PVar "addedObls") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple (PVar "m") (PVar "sch")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "deferrableVarIds")) (EApp (EApp (EVar "idSetInsertAll") (EApp (EVar "schemeIds") (EVar "sch"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "deferrableVarIds") "value")))) (DoLet false false (PVar "obs") (EApp (EVar "dedupVecObls") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "schemeOblsForMember") (EVar "mctx")) (EVar "regs")) (EVar "sigTvMaps")) (EVar "callObls")) (EVar "addedObls")) (EVar "m")) (EVar "sch")))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "obs")) (ELit LUnit) (EBlock (DoLet false false (PVar "defId") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "defIds")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeObligationsRef")) (EBinOp "::" (ETuple (ETuple (EVar "m") (EVar "defId")) (EVar "obs")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeObligationsRef") "value"))))))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "schemeOblsForMember" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "ConstraintReg")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Loc")))) (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyApp (TyCon "List") (TyCon "VecObl"))))))))))
-(DFunDef false "schemeOblsForMember" ((PVar "mctx") (PVar "regs") (PVar "sigTvMaps") (PVar "callObls") (PVar "addedObls") (PVar "m") (PVar "sch")) (EMatch (EApp (EApp (EVar "lookupSigTvMap") (EVar "m")) (EVar "sigTvMaps")) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "declaredSchemeOblsFor") (EVar "mctx")) (EVar "regs")) (EVar "sigTvMaps")) (EVar "m")) (EApp (EVar "schemeIds") (EVar "sch")))) (arm (PCon "None") () (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "schemeObligationsOf") (EVar "mctx")) (EVar "True")) (EApp (EVar "schemeIds") (EVar "sch"))) (EVar "addedObls")) (EApp (EApp (EApp (EApp (EVar "forwardedVecObls") (EVar "mctx")) (EVar "True")) (EApp (EVar "schemeIds") (EVar "sch"))) (EVar "callObls"))))))
+(DFunDef false "registerSchemeObligations" ((PVar "mctx") (PVar "defIds") (PVar "regs") (PVar "sigTvMaps") (PVar "callObls") (PVar "addedObls") (PVar "schemes")) (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "m") (PVar "sch"))) (EBlock (DoExpr (EApp (EApp (EVar "deferQuantified") (EVar "mctx")) (EVar "sch"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordSchemeContext") (EVar "mctx")) (EVar "defIds")) (EVar "m")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "schemeContext") (EVar "mctx")) (EVar "regs")) (EVar "sigTvMaps")) (EVar "callObls")) (EVar "addedObls")) (EVar "m")) (EVar "sch"))))))) (EVar "schemes")))
+(DTypeSig true "deferQuantified" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Scheme") (TyCon "Unit"))))
+(DFunDef false "deferQuantified" ((PVar "mctx") (PVar "sch")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "deferrableVarIds")) (EApp (EApp (EVar "idSetInsertAll") (EApp (EVar "schemeIds") (EVar "sch"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "deferrableVarIds") "value"))))
+(DTypeSig true "recordSchemeContext" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyCon "Unit"))))))
+(DFunDef false "recordSchemeContext" (PWild PWild PWild (PList)) (ELit LUnit))
+(DFunDef false "recordSchemeContext" ((PVar "mctx") (PVar "defIds") (PVar "m") (PVar "context")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeObligationsRef")) (EBinOp "::" (ETuple (ETuple (EVar "m") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "defIds")))) (EVar "context")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeObligationsRef") "value"))))
+(DTypeSig true "schemeContext" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "ConstraintReg")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Loc")))) (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyApp (TyCon "List") (TyCon "VecObl"))))))))))
+(DFunDef false "schemeContext" ((PVar "mctx") (PVar "regs") (PVar "sigTvMaps") (PVar "callObls") (PVar "addedObls") (PVar "m") (PVar "sch")) (EApp (EVar "dedupVecObls") (EMatch (EApp (EApp (EVar "lookupSigTvMap") (EVar "m")) (EVar "sigTvMaps")) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "declaredSchemeOblsFor") (EVar "mctx")) (EVar "regs")) (EVar "sigTvMaps")) (EVar "m")) (EApp (EVar "schemeIds") (EVar "sch")))) (arm (PCon "None") () (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "schemeObligationsOf") (EVar "mctx")) (EVar "True")) (EApp (EVar "schemeIds") (EVar "sch"))) (EVar "addedObls")) (EApp (EApp (EApp (EApp (EVar "forwardedVecObls") (EVar "mctx")) (EVar "True")) (EApp (EVar "schemeIds") (EVar "sch"))) (EVar "callObls")))))))
 (DTypeSig false "declaredSchemeOblsFor" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "ConstraintReg")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "VecObl"))))))))
 (DFunDef false "declaredSchemeOblsFor" ((PVar "mctx") (PVar "regs") (PVar "sigTvMaps") (PVar "m") (PVar "boundIds")) (EMatch (ETuple (EApp (EApp (EVar "lookupSigTvMap") (EVar "m")) (EVar "sigTvMaps")) (EApp (EApp (EVar "regSigVarsFor") (EVar "m")) (EVar "regs"))) (arm (PTuple (PCon "Some" (PTuple (PVar "ty") (PVar "tvMap"))) (PCon "Some" (PVar "sigVars"))) () (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EApp (EVar "declaredOblOne") (EVar "mctx")) (EVar "boundIds")) (EVar "sigVars")) (EVar "tvMap"))) (EApp (EVar "sigConstraintsOf") (EVar "ty")))) (arm PWild () (EListLit))))
 (DTypeSig false "regSigVarsFor" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ConstraintReg")) (TyApp (TyCon "Option") (TyCon "SigVars")))))
@@ -3306,9 +3322,14 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "fixedSibling" (PWild (PList)) (EVar "None"))
 (DFunDef false "fixedSibling" ((PVar "id") (PCons (PTuple (PVar "i") (PVar "sibling")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "i") (EVar "id")) (EApp (EVar "Some") (EVar "sibling")) (EIf (EVar "otherwise") (EApp (EApp (EVar "fixedSibling") (EVar "id")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "registerSchemeObligations" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "ConstraintReg")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Loc")))) (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "Unit")))))))))
-(DFunDef false "registerSchemeObligations" ((PVar "mctx") (PVar "defIds") (PVar "regs") (PVar "sigTvMaps") (PVar "callObls") (PVar "addedObls") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple (PVar "m") (PVar "sch")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "deferrableVarIds")) (EApp (EApp (EVar "idSetInsertAll") (EApp (EVar "schemeIds") (EVar "sch"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "deferrableVarIds") "value")))) (DoLet false false (PVar "obs") (EApp (EVar "dedupVecObls") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "schemeOblsForMember") (EVar "mctx")) (EVar "regs")) (EVar "sigTvMaps")) (EVar "callObls")) (EVar "addedObls")) (EVar "m")) (EVar "sch")))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "obs")) (ELit LUnit) (EBlock (DoLet false false (PVar "defId") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "defIds")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeObligationsRef")) (EBinOp "::" (ETuple (ETuple (EVar "m") (EVar "defId")) (EVar "obs")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeObligationsRef") "value"))))))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "schemeOblsForMember" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "ConstraintReg")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Loc")))) (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyApp (TyCon "List") (TyCon "VecObl"))))))))))
-(DFunDef false "schemeOblsForMember" ((PVar "mctx") (PVar "regs") (PVar "sigTvMaps") (PVar "callObls") (PVar "addedObls") (PVar "m") (PVar "sch")) (EMatch (EApp (EApp (EVar "lookupSigTvMap") (EVar "m")) (EVar "sigTvMaps")) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "declaredSchemeOblsFor") (EVar "mctx")) (EVar "regs")) (EVar "sigTvMaps")) (EVar "m")) (EApp (EVar "schemeIds") (EVar "sch")))) (arm (PCon "None") () (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "schemeObligationsOf") (EVar "mctx")) (EVar "True")) (EApp (EVar "schemeIds") (EVar "sch"))) (EVar "addedObls")) (EApp (EApp (EApp (EApp (EVar "forwardedVecObls") (EVar "mctx")) (EVar "True")) (EApp (EVar "schemeIds") (EVar "sch"))) (EVar "callObls"))))))
+(DFunDef false "registerSchemeObligations" ((PVar "mctx") (PVar "defIds") (PVar "regs") (PVar "sigTvMaps") (PVar "callObls") (PVar "addedObls") (PVar "schemes")) (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "m") (PVar "sch"))) (EBlock (DoExpr (EApp (EApp (EVar "deferQuantified") (EVar "mctx")) (EVar "sch"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordSchemeContext") (EVar "mctx")) (EVar "defIds")) (EVar "m")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "schemeContext") (EVar "mctx")) (EVar "regs")) (EVar "sigTvMaps")) (EVar "callObls")) (EVar "addedObls")) (EVar "m")) (EVar "sch"))))))) (EVar "schemes")))
+(DTypeSig true "deferQuantified" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Scheme") (TyCon "Unit"))))
+(DFunDef false "deferQuantified" ((PVar "mctx") (PVar "sch")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "deferrableVarIds")) (EApp (EApp (EVar "idSetInsertAll") (EApp (EVar "schemeIds") (EVar "sch"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "deferrableVarIds") "value"))))
+(DTypeSig true "recordSchemeContext" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyCon "Unit"))))))
+(DFunDef false "recordSchemeContext" (PWild PWild PWild (PList)) (ELit LUnit))
+(DFunDef false "recordSchemeContext" ((PVar "mctx") (PVar "defIds") (PVar "m") (PVar "context")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeObligationsRef")) (EBinOp "::" (ETuple (ETuple (EVar "m") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "defIds")))) (EVar "context")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeObligationsRef") "value"))))
+(DTypeSig true "schemeContext" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "ConstraintReg")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Loc")))) (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyApp (TyCon "List") (TyCon "VecObl"))))))))))
+(DFunDef false "schemeContext" ((PVar "mctx") (PVar "regs") (PVar "sigTvMaps") (PVar "callObls") (PVar "addedObls") (PVar "m") (PVar "sch")) (EApp (EVar "dedupVecObls") (EMatch (EApp (EApp (EVar "lookupSigTvMap") (EVar "m")) (EVar "sigTvMaps")) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "declaredSchemeOblsFor") (EVar "mctx")) (EVar "regs")) (EVar "sigTvMaps")) (EVar "m")) (EApp (EVar "schemeIds") (EVar "sch")))) (arm (PCon "None") () (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "schemeObligationsOf") (EVar "mctx")) (EVar "True")) (EApp (EVar "schemeIds") (EVar "sch"))) (EVar "addedObls")) (EApp (EApp (EApp (EApp (EVar "forwardedVecObls") (EVar "mctx")) (EVar "True")) (EApp (EVar "schemeIds") (EVar "sch"))) (EVar "callObls")))))))
 (DTypeSig false "declaredSchemeOblsFor" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "ConstraintReg")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "VecObl"))))))))
 (DFunDef false "declaredSchemeOblsFor" ((PVar "mctx") (PVar "regs") (PVar "sigTvMaps") (PVar "m") (PVar "boundIds")) (EMatch (ETuple (EApp (EApp (EVar "lookupSigTvMap") (EVar "m")) (EVar "sigTvMaps")) (EApp (EApp (EVar "regSigVarsFor") (EVar "m")) (EVar "regs"))) (arm (PTuple (PCon "Some" (PTuple (PVar "ty") (PVar "tvMap"))) (PCon "Some" (PVar "sigVars"))) () (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EApp (EVar "declaredOblOne") (EVar "mctx")) (EVar "boundIds")) (EVar "sigVars")) (EVar "tvMap"))) (EApp (EVar "sigConstraintsOf") (EVar "ty")))) (arm PWild () (EListLit))))
 (DTypeSig false "regSigVarsFor" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ConstraintReg")) (TyApp (TyCon "Option") (TyCon "SigVars")))))

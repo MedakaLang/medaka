@@ -132,7 +132,6 @@ resolveAliasMethodSpellings : GraphCtx -> (String, List Decl) -> (String, List D
 schemeLines : List (String, PubScheme) -> List String
 schemesPreamble : DriveInputs -> ResolvedProgram -> (List (String, List Decl), GraphPreamble)
 seedAbstractRecordTypes : GraphCtx -> List Decl -> List (String, List Decl) -> Unit
-seedContext : ModuleCtx -> Map String (List VecObl) -> String -> List VecObl
 serveOps : ServeOps
 setDictEligible : GraphCtx -> List String -> Unit
 setMainSchemeIfEntry : GraphCtx -> ModulePlace -> List (String, PubScheme) -> Unit

@@ -43,8 +43,8 @@ import types.tc_types.{
   ConstraintReg(..), DeclaringBinder(..), WrittenContext(..), DeclEnvModule(..),
   DeclEnvs(..), OverlayHit(..), DrainFinding(..), EnvBinding(..), GoalKind(..),
   GraphCtx(..), GraphMarks(..), GroupCtx(..), HeldVerdict(..), ImplEnv(..),
-  LiveGoal(..), MethodPredicateSlot(..), ModuleBindings(..), ModuleCtx(..),
-  ModuleMarking(..), ModuleSeed(..), NumBoundary(..),
+  LiveGoal(..), LocalBinder(..), MethodPredicateSlot(..), ModuleBindings(..),
+  ModuleCtx(..), ModuleMarking(..), ModuleSeed(..), NumBoundary(..),
   NumBoundaryDisposition(..), NumGuard(..), ObligationSite(..), RecordInfo(..),
   ScopedMember(..), ScopedScheme(..), StampCtx(..), TcEnv(..), UObligation(..),
   dynFor
@@ -61,7 +61,7 @@ import types.registry.{
   spLookupIdent
 }
 import types.effect_solver.{SummaryFailure}
-import types.publish.{TcDiag(..)}
+import types.publish.{PubScheme(..), TcDiag(..)}
 import types.tc_env.{
   ordinaryEnvBinding,
   addCtor,
@@ -177,8 +177,8 @@ import types.tc_global.{
 import types.tc_stamp.{InitStep, drainStampQueueArming, enqueueStampCtx}
 import types.tc_unify.{
   openScope, captureScope, closeScope, enterLevel, exitLevel, freshTvMap,
-  freshVar, generalize, resolvePendingJoins, rowInto, settleFieldReads,
-  settlePatLitsDeclared, unifyIn, unifyInto, widenOpenedFor
+  freshVar, generalize, qualConstraintKey, resolvePendingJoins, rowInto,
+  settleFieldReads, settlePatLitsDeclared, unifyIn, unifyInto, widenOpenedFor
 }
 import types.tc_decls_types.{
   checkDeclaredKinds, checkImplOrphans, kindScopeOf, checkDeclAuthorityUses,
@@ -218,7 +218,7 @@ import types.invocation_basis.{recordInvocationView}
 import types.tc_decls_variance.{seedParamPolarityFixpointScoped}
 import support.scc.{tarjanSCCs}
 import frontend.visibility.{
-  useModId, pubUsePaths, exportedValueNames, writtenImportsOf
+  explicitOverWild, exportedValueNames, pubUsePaths, useModId, writtenImportsOf
 }
 import map as IdMap
 import types.effect_solver as EffectSolver
@@ -241,11 +241,16 @@ recordModuleStart gctx mid =
 -- currentLevel is back at the top, so a still-free local var quantifies cleanly
 -- to `a`; a ground var (e.g. a `let` bound to a String) renders concretely.
 mapLocalSchemes : ModuleCtx ->
-  List (String, Option Loc, Mono) ->
-  List (String, Option Loc, Scheme)
-mapLocalSchemes _mctx [] = []
-mapLocalSchemes mctx ((n, l, m) :: rest) =
-  (n, l, generalize mctx m) :: mapLocalSchemes mctx rest
+  List LocalBinder ->
+  List (String, PubScheme, Option Loc)
+mapLocalSchemes mctx = map (b => (
+  b.lbName,
+  PubScheme {
+    psScheme = generalize mctx b.lbMono,
+    psContext = b.lbContext,
+  },
+  b.lbLoc,
+))
 
 -- Seed the table from the declaration list THIS pass treats as the prelude, so that a
 -- synthetic occurrence's key and the prelude's own `impl Num Int` key agree.
@@ -1150,7 +1155,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   checkWideLiterals mctx mctx.mcCells.wideLitRanges.value
   mctx.mcCells.localSchemesOut :=
     mapLocalSchemes mctx mctx.mcCells.localBindRefs.value
-  mctx.mcCells.seedSchemesOut := seed
+  mctx.mcCells.seedOut := moduleSeed
   -- #154 PR-A: grow the persistent DATA-universe by THIS module's PUBLIC data, AFTER the
   -- module's inference is complete (so the copy+overlay above saw pub 1..k-1 and NEVER this
   -- module's own pub twice) — the register-time mirror of foldModules' oracle
@@ -2241,16 +2246,68 @@ importedMethodBindingNames gctx mid prog aliases =
 -- `UseWild` arm there would change what `funPredicateSlotsRef` holds on the emit path, i.e.
 -- dict-passing arity — a different judgment, with a different blast radius, reached from
 -- here only by the coincidence that both read the same qual-table shape.
+--
+-- The rows follow `explicitOverWild`, as the seed's schemes do: a name an explicit
+-- import binds takes its context from that import, and has none here when that
+-- import's binding is unconstrained, whatever a wildcard's same-named export carries.
 importedSchemeOblEntries : List Decl ->
   List ((String, String), List VecObl) ->
   List (String, List VecObl)
-importedSchemeOblEntries [] _ = []
-importedSchemeOblEntries ((DAttrib _ d) :: rest) qual =
-  importedSchemeOblEntries [d] qual ++ importedSchemeOblEntries rest qual
-importedSchemeOblEntries ((DUse _ path _) :: rest) qual =
-  schemeOblEntriesFor (useModId path) path qual
-    ++ importedSchemeOblEntries rest qual
-importedSchemeOblEntries (_ :: rest) qual = importedSchemeOblEntries rest qual
+importedSchemeOblEntries prog qual =
+  flatMap
+    ((n, context) => match context
+      Some obs => [(n, obs)]
+      None => [])
+    (explicitOverWild fst (_ => True) (importedContextRows qual) prog)
+
+-- One import's rows: each name it lists, then a row with a context for each
+-- constrained binding it supplies.
+importedContextRows : List ((String, String), List VecObl) ->
+  Decl ->
+  List (String, Option (List VecObl))
+importedContextRows qual (DAttrib _ d) = importedContextRows qual d
+importedContextRows qual (DUse _ path _) =
+  map (b => (snd b, None)) (optionOr [] (importedBindings path))
+    ++ map
+      ((n, obs) => (n, Some obs))
+      (schemeOblEntriesFor (useModId path) path qual)
+importedContextRows _ _ = []
+
+-- The import seed of the module last checked in [mctx], one row a name: the binding
+-- the name denotes, an import's over the prelude's.  Each carries the context its
+-- declaring module gave it; [coreContexts] is the prelude's, by name.
+export
+seedRows : ModuleCtx -> OrdMap (List VecObl) -> List (String, PubScheme)
+seedRows mctx coreContexts =
+  let seed = mctx.mcCells.seedOut.value
+  map
+    ((n, scheme) => (
+      n,
+      PubScheme {
+        psScheme = scheme,
+        psContext = seedContext mctx seed coreContexts n,
+      },
+    ))
+    (reverseL (dedupBy fst (reverseL seed.msSchemes)))
+
+-- A name an import binds takes the context that import supplies, and none when it
+-- supplies none, unless what it denotes is a prelude function (a rename, or a hub's
+-- re-export), which the qual tables key under the definer `""`.
+seedContext : ModuleCtx ->
+  ModuleSeed ->
+  OrdMap (List VecObl) ->
+  String ->
+  List VecObl
+seedContext mctx seed coreContexts n = match qualConstraintKey mctx n
+  Some ("", origin) => contextIn coreContexts origin
+  _ =>
+    if omHasKey n seed.msImportedNames then
+      contextIn mctx.mcCells.importedSchemeOblsRef.value n
+    else
+      contextIn coreContexts n
+
+contextIn : OrdMap (List VecObl) -> String -> List VecObl
+contextIn contexts n = optionOr [] (omLookup n contexts)
 
 -- build THIS module's import-scoped seed: walk its DUse decls, and for each one
 -- pick the imported names out of the named dependency's public schemes (held in

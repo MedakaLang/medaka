@@ -77,6 +77,7 @@ test "formatting a byte-pinned file answers an error, not edits" = withScratchDi
    | `b4-hover-shadowed-local` | didOpen, hover on a local shadowing a prelude name | the LOCAL's type (#2092, an S0: the prelude's scheme was answered instead) |
    | `b4-hover-no-local-control` | didOpen, hover where no local is in scope | the PRELUDE's scheme — proving #2092's fix is position-scoped, not "locals always win" |
    | `kept-sibling-other-buffer` | didOpen a project entry, hover, didOpen its sibling with new text, hover | the second hover reads the sibling's BUFFER, not the analysis the entry's publish kept |
+   | `hover-contexts` | hover on imported and local names | the constraints each was generalized under, and an imported `count`'s own type rather than the prelude's |
    | `kept-value-main` | hover on `main` in `main = []`, single-file and project | `main : List a`, the same answer an un-retained drive gives |
    | `kept-resolve-error-project` | didOpen a project entry with a resolve error, hover | `level6 : Int`: a resolve-blocked publish keeps nothing and the hover drives |
    | `kept-resolve-error-single` | didOpen a single file with a resolve error, hover | `level6 : Int` and `bad : Int`, as a drive answers them |
@@ -436,6 +437,44 @@ projectFiles = [
   ("lib_bad.mdk", libBadSrc),
   ("main_app.mdk", mainAppSrc),
 ]
+
+-- # The contexts of imported and local names
+
+-- | `count` is also the name of a constrained prelude function; this one has
+-- no context.
+ctxLibSrc : String
+ctxLibSrc =
+  """
+    export interface Speak a where
+      speak : a -> String
+
+    export useA : Speak a => a -> String
+    useA x = speak x
+
+    export
+    inferred x = speak x
+
+    export count : Int -> String
+    count _ = "n"
+    """
+
+ctxMainSrc : String
+ctxMainSrc =
+  """
+    import ctx.{count, inferred, useA}
+    import core.{clamp as c}
+
+    sayA x = useA x
+    sayN = count 1
+    sayC = c 1 2 3
+    sayI x = inferred x
+    sayG x =
+      let g y = useA y
+      let k z = z
+      g (k x)
+
+    main = println sayN
+    """
 
 -- # The test sibling's view of its subject
 
@@ -968,6 +1007,32 @@ probes = [
       s => somes [
         hoverIs s 2 "show : Int",
         hoverIs s 3 "show : Char",
+      ],
+  },
+  Probe {
+    name = "hover-contexts",
+    files = [manifest, ("ctx.mdk", ctxLibSrc), ("main.mdk", ctxMainSrc)],
+    requests =
+      dir => [
+        initCaps,
+        didOpenMsg "file://\{dir}/main.mdk" ctxMainSrc,
+        rpc 2 "textDocument/hover" (posParams "file://\{dir}/main.mdk" 3 9),
+        rpc 3 "textDocument/hover" (posParams "file://\{dir}/main.mdk" 4 8),
+        rpc 4 "textDocument/hover" (posParams "file://\{dir}/main.mdk" 5 7),
+        rpc 5 "textDocument/hover" (posParams "file://\{dir}/main.mdk" 8 6),
+        rpc 6 "textDocument/hover" (posParams "file://\{dir}/main.mdk" 9 6),
+        rpc 7 "textDocument/hover" (posParams "file://\{dir}/main.mdk" 6 9),
+        bye,
+      ],
+    oracle = NoOracle,
+    grade =
+      s => somes [
+        hoverIs s 2 "useA : Speak a => a -> String",
+        hoverIs s 3 "count : Int -> String",
+        hoverIs s 4 "c : Ord a => a -> a -> a -> a",
+        hoverIs s 5 "g : Speak a => a -> String",
+        hoverIs s 6 "k : a -> a",
+        hoverIs s 7 "inferred : Speak a => a -> String",
       ],
   },
   Probe {
