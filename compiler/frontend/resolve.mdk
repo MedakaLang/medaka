@@ -3969,6 +3969,7 @@ useLocalName (UseAlias _ a) n = qualifiedLocal a n
 useLocalName _ n = n
 
 -- ── usePaths / pubUsePaths ─────────────────────────────────────────────────
+export
 usePathsOf : List Decl -> List UsePath
 usePathsOf [] = []
 usePathsOf ((DUse _ path _) :: rest) = path :: usePathsOf rest

@@ -1,5 +1,5 @@
 # META
-source_lines=2015
+source_lines=2009
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_walk.mdk — the lint runner: `lintProgram*` and the one
@@ -104,6 +104,8 @@ import tools.printer.{declToString}
 import support.path.{baseOf, chopExt, dirOf, canonicalOrSelf}
 import frontend.marker.{declRefs}
 import frontend.exhaust.{Oracle, buildOracle}
+import frontend.resolve.{usePathsOf}
+import frontend.visibility.{useMemberName}
 import support.stage_count.{stageBump}
 import frontend.lexer.{
   Comment,
@@ -314,14 +316,9 @@ siblingReadsOf path sibling = match lintParseSource sibling
     let subject = baseOf (chopExt path)
     decls
       |> map bareDecl
-      |> fold
-        (seen d => joinReads seen (readsOfDecl subject d))
-        (SiblingNames [])
-
-readsOfDecl : String -> Decl -> SiblingReads
-readsOfDecl subject (DUse _ path _)
-  | importsFrom subject path = readsOfPath path
-readsOfDecl _ _ = SiblingNames []
+      |> usePathsOf
+      |> filter (importsFrom subject)
+      |> fold (seen path => joinReads seen (readsOfPath path)) (SiblingNames [])
 
 readsOfPath : UsePath -> SiblingReads
 readsOfPath (UseGroup _ members) = SiblingNames (map useMemberName members)
@@ -336,9 +333,6 @@ joinReads _ _ = SiblingAny
 importsFrom : String -> UsePath -> Bool
 importsFrom subject (UseName ns) = elem subject ns
 importsFrom subject path = last (importedModule path) == Some subject
-
-useMemberName : UseMember -> String
-useMemberName (UseMember n _ _ _) = n
 
 withSiblingReads : Memo SiblingReads -> FileFacts -> FileFacts
 withSiblingReads reads ff = { ff | ffSiblingReads = reads }
@@ -2039,6 +2033,8 @@ appendIfPath file diag (path, src, diags) =
 (DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "chopExt" false) (mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "Oracle" false) (mem "buildOracle" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "usePathsOf" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "useMemberName" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "collectComments" false) (mem "tokenizeWithOffsetPairs" false) (mem "commentLine" false) (mem "commentText" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Ctx" true) (mem "DirScope" true) (mem "Directive" true) (mem "FileFacts" true) (mem "FixPlace" true) (mem "SiblingReads" true) (mem "Finding" true) (mem "Memo" false) (mem "Fix" true) (mem "Fixability" true) (mem "ProjectRule" true) (mem "Rule" true) (mem "RuleCheck" true) (mem "RuleMeta" false) (mem "StdlibIndex" true) (mem "Summary" false) (mem "StdlibIndexError" true) (mem "Visitor" true) (mem "factDeclLocs" false) (mem "fixToDiagFix" false) (mem "findingFixOf" false) (mem "factScopes" false) (mem "clampApplicability" false) (mem "emptyStdlibIndex" false) (mem "maxApplicability" false) (mem "memoGet" false) (mem "memoMap" false) (mem "memoNew" false) (mem "memoReady" false) (mem "mkStdlibIndex" false) (mem "mkStdlibIndexDeps" false) (mem "projectIndexOf" false) (mem "stdlibIndexFingerprint" false) (mem "stdlibLocalModAsked" false) (mem "withStdlibLocalMods" false) (mem "needsProjectIndex" false) (mem "needsScopes" false) (mem "needsStdlibIndex" false) (mem "needsWildIndex" false) (mem "readsIndex" false))))
@@ -2078,10 +2074,7 @@ appendIfPath file diag (path, src, diags) =
 (DTypeSig true "testSiblingSource" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "testSiblingSource" ((PVar "path")) (EBlock (DoLet false false (PVar "stem") (EApp (EVar "chopExt") (EApp (EVar "canonicalOrSelf") (EVar "path")))) (DoExpr (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "_test"))) (EVar "stem")) (ELit (LString "")) (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "readFile") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stem"))) (ELit (LString "_test.mdk")))))))))
 (DTypeSig true "siblingReadsOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "SiblingReads"))))
-(DFunDef false "siblingReadsOf" ((PVar "path") (PVar "sibling")) (EMatch (EApp (EVar "lintParseSource") (EVar "sibling")) (arm (PCon "Err" PWild) () (EVar "SiblingAny")) (arm (PCon "Ok" (PTuple (PVar "decls") PWild)) () (EBlock (DoLet false false (PVar "subject") (EApp (EVar "baseOf") (EApp (EVar "chopExt") (EVar "path")))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EVar "decls") (EApp (EVar "map") (EVar "bareDecl"))) (EApp (EApp (EVar "fold") (ELam ((PVar "seen") (PVar "d")) (EApp (EApp (EVar "joinReads") (EVar "seen")) (EApp (EApp (EVar "readsOfDecl") (EVar "subject")) (EVar "d"))))) (EApp (EVar "SiblingNames") (EListLit)))))))))
-(DTypeSig false "readsOfDecl" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyCon "SiblingReads"))))
-(DFunDef false "readsOfDecl" ((PVar "subject") (PCon "DUse" PWild (PVar "path") PWild)) (EIf (EApp (EApp (EVar "importsFrom") (EVar "subject")) (EVar "path")) (EApp (EVar "readsOfPath") (EVar "path")) (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "readsOfDecl" (PWild PWild) (EApp (EVar "SiblingNames") (EListLit)))
+(DFunDef false "siblingReadsOf" ((PVar "path") (PVar "sibling")) (EMatch (EApp (EVar "lintParseSource") (EVar "sibling")) (arm (PCon "Err" PWild) () (EVar "SiblingAny")) (arm (PCon "Ok" (PTuple (PVar "decls") PWild)) () (EBlock (DoLet false false (PVar "subject") (EApp (EVar "baseOf") (EApp (EVar "chopExt") (EVar "path")))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "decls") (EApp (EVar "map") (EVar "bareDecl"))) (EVar "usePathsOf")) (EApp (EVar "filter") (EApp (EVar "importsFrom") (EVar "subject")))) (EApp (EApp (EVar "fold") (ELam ((PVar "seen") (PVar "path")) (EApp (EApp (EVar "joinReads") (EVar "seen")) (EApp (EVar "readsOfPath") (EVar "path"))))) (EApp (EVar "SiblingNames") (EListLit)))))))))
 (DTypeSig false "readsOfPath" (TyFun (TyCon "UsePath") (TyCon "SiblingReads")))
 (DFunDef false "readsOfPath" ((PCon "UseGroup" PWild (PVar "members"))) (EApp (EVar "SiblingNames") (EApp (EApp (EVar "map") (EVar "useMemberName")) (EVar "members"))))
 (DFunDef false "readsOfPath" (PWild) (EVar "SiblingAny"))
@@ -2091,8 +2084,6 @@ appendIfPath file diag (path, src, diags) =
 (DTypeSig false "importsFrom" (TyFun (TyCon "String") (TyFun (TyCon "UsePath") (TyCon "Bool"))))
 (DFunDef false "importsFrom" ((PVar "subject") (PCon "UseName" (PVar "ns"))) (EApp (EApp (EVar "elem") (EVar "subject")) (EVar "ns")))
 (DFunDef false "importsFrom" ((PVar "subject") (PVar "path")) (EBinOp "==" (EApp (EVar "last") (EApp (EVar "importedModule") (EVar "path"))) (EApp (EVar "Some") (EVar "subject"))))
-(DTypeSig false "useMemberName" (TyFun (TyCon "UseMember") (TyCon "String")))
-(DFunDef false "useMemberName" ((PCon "UseMember" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DTypeSig false "withSiblingReads" (TyFun (TyApp (TyCon "Memo") (TyCon "SiblingReads")) (TyFun (TyCon "FileFacts") (TyCon "FileFacts"))))
 (DFunDef false "withSiblingReads" ((PVar "reads") (PVar "ff")) (ERecordUpdate (EVar "ff") ((fa "ffSiblingReads" (EVar "reads")))))
 (DTypeSig true "fixPlaceOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FixPlace")))))
@@ -2481,6 +2472,8 @@ appendIfPath file diag (path, src, diags) =
 (DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "chopExt" false) (mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "Oracle" false) (mem "buildOracle" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "usePathsOf" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "useMemberName" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "collectComments" false) (mem "tokenizeWithOffsetPairs" false) (mem "commentLine" false) (mem "commentText" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Ctx" true) (mem "DirScope" true) (mem "Directive" true) (mem "FileFacts" true) (mem "FixPlace" true) (mem "SiblingReads" true) (mem "Finding" true) (mem "Memo" false) (mem "Fix" true) (mem "Fixability" true) (mem "ProjectRule" true) (mem "Rule" true) (mem "RuleCheck" true) (mem "RuleMeta" false) (mem "StdlibIndex" true) (mem "Summary" false) (mem "StdlibIndexError" true) (mem "Visitor" true) (mem "factDeclLocs" false) (mem "fixToDiagFix" false) (mem "findingFixOf" false) (mem "factScopes" false) (mem "clampApplicability" false) (mem "emptyStdlibIndex" false) (mem "maxApplicability" false) (mem "memoGet" false) (mem "memoMap" false) (mem "memoNew" false) (mem "memoReady" false) (mem "mkStdlibIndex" false) (mem "mkStdlibIndexDeps" false) (mem "projectIndexOf" false) (mem "stdlibIndexFingerprint" false) (mem "stdlibLocalModAsked" false) (mem "withStdlibLocalMods" false) (mem "needsProjectIndex" false) (mem "needsScopes" false) (mem "needsStdlibIndex" false) (mem "needsWildIndex" false) (mem "readsIndex" false))))
@@ -2520,10 +2513,7 @@ appendIfPath file diag (path, src, diags) =
 (DTypeSig true "testSiblingSource" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "testSiblingSource" ((PVar "path")) (EBlock (DoLet false false (PVar "stem") (EApp (EVar "chopExt") (EApp (EVar "canonicalOrSelf") (EVar "path")))) (DoExpr (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "_test"))) (EVar "stem")) (ELit (LString "")) (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "readFile") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stem"))) (ELit (LString "_test.mdk")))))))))
 (DTypeSig true "siblingReadsOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "SiblingReads"))))
-(DFunDef false "siblingReadsOf" ((PVar "path") (PVar "sibling")) (EMatch (EApp (EVar "lintParseSource") (EVar "sibling")) (arm (PCon "Err" PWild) () (EVar "SiblingAny")) (arm (PCon "Ok" (PTuple (PVar "decls") PWild)) () (EBlock (DoLet false false (PVar "subject") (EApp (EVar "baseOf") (EApp (EVar "chopExt") (EVar "path")))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EVar "decls") (EApp (EMethodRef "map") (EVar "bareDecl"))) (EApp (EApp (EMethodRef "fold") (ELam ((PVar "seen") (PVar "d")) (EApp (EApp (EVar "joinReads") (EVar "seen")) (EApp (EApp (EVar "readsOfDecl") (EVar "subject")) (EVar "d"))))) (EApp (EVar "SiblingNames") (EListLit)))))))))
-(DTypeSig false "readsOfDecl" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyCon "SiblingReads"))))
-(DFunDef false "readsOfDecl" ((PVar "subject") (PCon "DUse" PWild (PVar "path") PWild)) (EIf (EApp (EApp (EVar "importsFrom") (EVar "subject")) (EVar "path")) (EApp (EVar "readsOfPath") (EVar "path")) (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "readsOfDecl" (PWild PWild) (EApp (EVar "SiblingNames") (EListLit)))
+(DFunDef false "siblingReadsOf" ((PVar "path") (PVar "sibling")) (EMatch (EApp (EVar "lintParseSource") (EVar "sibling")) (arm (PCon "Err" PWild) () (EVar "SiblingAny")) (arm (PCon "Ok" (PTuple (PVar "decls") PWild)) () (EBlock (DoLet false false (PVar "subject") (EApp (EVar "baseOf") (EApp (EVar "chopExt") (EVar "path")))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "decls") (EApp (EMethodRef "map") (EVar "bareDecl"))) (EVar "usePathsOf")) (EApp (EMethodRef "filter") (EApp (EVar "importsFrom") (EVar "subject")))) (EApp (EApp (EMethodRef "fold") (ELam ((PVar "seen") (PVar "path")) (EApp (EApp (EVar "joinReads") (EVar "seen")) (EApp (EVar "readsOfPath") (EVar "path"))))) (EApp (EVar "SiblingNames") (EListLit)))))))))
 (DTypeSig false "readsOfPath" (TyFun (TyCon "UsePath") (TyCon "SiblingReads")))
 (DFunDef false "readsOfPath" ((PCon "UseGroup" PWild (PVar "members"))) (EApp (EVar "SiblingNames") (EApp (EApp (EMethodRef "map") (EVar "useMemberName")) (EVar "members"))))
 (DFunDef false "readsOfPath" (PWild) (EVar "SiblingAny"))
@@ -2533,8 +2523,6 @@ appendIfPath file diag (path, src, diags) =
 (DTypeSig false "importsFrom" (TyFun (TyCon "String") (TyFun (TyCon "UsePath") (TyCon "Bool"))))
 (DFunDef false "importsFrom" ((PVar "subject") (PCon "UseName" (PVar "ns"))) (EApp (EApp (EDictApp "elem") (EVar "subject")) (EVar "ns")))
 (DFunDef false "importsFrom" ((PVar "subject") (PVar "path")) (EBinOp "==" (EApp (EVar "last") (EApp (EVar "importedModule") (EVar "path"))) (EApp (EVar "Some") (EVar "subject"))))
-(DTypeSig false "useMemberName" (TyFun (TyCon "UseMember") (TyCon "String")))
-(DFunDef false "useMemberName" ((PCon "UseMember" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DTypeSig false "withSiblingReads" (TyFun (TyApp (TyCon "Memo") (TyCon "SiblingReads")) (TyFun (TyCon "FileFacts") (TyCon "FileFacts"))))
 (DFunDef false "withSiblingReads" ((PVar "reads") (PVar "ff")) (ERecordUpdate (EVar "ff") ((fa "ffSiblingReads" (EVar "reads")))))
 (DTypeSig true "fixPlaceOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FixPlace")))))

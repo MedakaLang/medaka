@@ -1536,7 +1536,8 @@ error: hm.mdk: no `main` in this file; add `main = ...`
 working directory when the entry was spelled relative, and absolute otherwise, as every
 path is "as the loader spells them". Every verb's diagnostic names the path that reaches
 the real file, for a load error and for a type error, whether or not the entry imports a
-module.
+module. Under `--json`, the `file` of an entry that imports nothing is the path as it was
+typed.
 Probe `e10`: `app/lnk_load.mdk` links to `app/sub/load.mdk`, which imports a module that
 does not exist, `app/lnk_type.mdk` links to `app/sub/typ.mdk`, which imports `helper`
 and has a type error, and `app/lnk_alone.mdk` links to `app/sub/alone.mdk`, which imports

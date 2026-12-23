@@ -1,5 +1,5 @@
 # META
-source_lines=6503
+source_lines=6504
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -3973,6 +3973,7 @@ useLocalName (UseAlias _ a) n = qualifiedLocal a n
 useLocalName _ n = n
 
 -- ── usePaths / pubUsePaths ─────────────────────────────────────────────────
+export
 usePathsOf : List Decl -> List UsePath
 usePathsOf [] = []
 usePathsOf ((DUse _ path _) :: rest) = path :: usePathsOf rest
@@ -7544,7 +7545,7 @@ stampOneModule mid answer prog =
 (DTypeSig false "useLocalName" (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "useLocalName" ((PCon "UseAlias" PWild (PVar "a")) (PVar "n")) (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EVar "n")))
 (DFunDef false "useLocalName" (PWild (PVar "n")) (EVar "n"))
-(DTypeSig false "usePathsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "UsePath"))))
+(DTypeSig true "usePathsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "UsePath"))))
 (DFunDef false "usePathsOf" ((PList)) (EListLit))
 (DFunDef false "usePathsOf" ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBinOp "::" (EVar "path") (EApp (EVar "usePathsOf") (EVar "rest"))))
 (DFunDef false "usePathsOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "usePathsOf") (EVar "rest")))
@@ -9162,7 +9163,7 @@ stampOneModule mid answer prog =
 (DTypeSig false "useLocalName" (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "useLocalName" ((PCon "UseAlias" PWild (PVar "a")) (PVar "n")) (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EVar "n")))
 (DFunDef false "useLocalName" (PWild (PVar "n")) (EVar "n"))
-(DTypeSig false "usePathsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "UsePath"))))
+(DTypeSig true "usePathsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "UsePath"))))
 (DFunDef false "usePathsOf" ((PList)) (EListLit))
 (DFunDef false "usePathsOf" ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBinOp "::" (EVar "path") (EApp (EVar "usePathsOf") (EVar "rest"))))
 (DFunDef false "usePathsOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "usePathsOf") (EVar "rest")))

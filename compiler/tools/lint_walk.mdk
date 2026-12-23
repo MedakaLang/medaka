@@ -100,6 +100,8 @@ import tools.printer.{declToString}
 import support.path.{baseOf, chopExt, dirOf, canonicalOrSelf}
 import frontend.marker.{declRefs}
 import frontend.exhaust.{Oracle, buildOracle}
+import frontend.resolve.{usePathsOf}
+import frontend.visibility.{useMemberName}
 import support.stage_count.{stageBump}
 import frontend.lexer.{
   Comment,
@@ -310,14 +312,9 @@ siblingReadsOf path sibling = match lintParseSource sibling
     let subject = baseOf (chopExt path)
     decls
       |> map bareDecl
-      |> fold
-        (seen d => joinReads seen (readsOfDecl subject d))
-        (SiblingNames [])
-
-readsOfDecl : String -> Decl -> SiblingReads
-readsOfDecl subject (DUse _ path _)
-  | importsFrom subject path = readsOfPath path
-readsOfDecl _ _ = SiblingNames []
+      |> usePathsOf
+      |> filter (importsFrom subject)
+      |> fold (seen path => joinReads seen (readsOfPath path)) (SiblingNames [])
 
 readsOfPath : UsePath -> SiblingReads
 readsOfPath (UseGroup _ members) = SiblingNames (map useMemberName members)
@@ -332,9 +329,6 @@ joinReads _ _ = SiblingAny
 importsFrom : String -> UsePath -> Bool
 importsFrom subject (UseName ns) = elem subject ns
 importsFrom subject path = last (importedModule path) == Some subject
-
-useMemberName : UseMember -> String
-useMemberName (UseMember n _ _ _) = n
 
 withSiblingReads : Memo SiblingReads -> FileFacts -> FileFacts
 withSiblingReads reads ff = { ff | ffSiblingReads = reads }
