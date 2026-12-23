@@ -1250,9 +1250,18 @@ pcg_link() {
 
     _pcg_t2="$(date +%s)"
     _pcg_hits=$(( $(wc -l < hits | tr -d ' ') + $(ls | grep -c '\.hit$') ))
+    # The C runtime becomes thin bitcode in this link, and bitcode carries the name
+    # its source was given. A partition that imports from the runtime is keyed in the
+    # link cache by the runtime's bytes, so under an absolute path no two trees share
+    # an entry: the link of a new worktree ran 40 s with every partition cached,
+    # where a second link in one tree runs 5 (2026-12-22). Named through a link in
+    # this directory, the bytes are the same in every tree.
+    _rtd="$ROOT/runtime"
+    rm -f runtime-src
+    ln -s "$ROOT/runtime" runtime-src 2>/dev/null && [ -f runtime-src/medaka_rt.c ] && _rtd=runtime-src
     # $_objs, $PCG_LTO_LDFLAGS and the GC flag vars are deliberately unquoted word lists.
     "$CC" -pthread "$_popt" -flto=thin $PCG_LTO_LDFLAGS "$@" $GC_SECTION_CFLAGS $GC_CFLAGS \
-          $_objs "$RT" "$ROOT"/runtime/vm/*.c "$PROCESS_RT" "$STDIO_RT" $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$_pout" 2>>"$_perr"
+          $_objs "$_rtd/medaka_rt.c" "$_rtd"/vm/*.c "$_rtd/medaka_process.c" "$_rtd/medaka_stdio.c" $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$_pout" 2>>"$_perr"
     _pcg_rc=$?
     echo "  codegen: partition $(( _pcg_t1 - _pcg_t0 ))s; compile $(( _pcg_t2 - _pcg_t1 ))s ($_pcg_hits of $PCG_PARTS_USED partitions from the partition cache); ThinLTO link $(( $(date +%s) - _pcg_t2 ))s."
     exit "$_pcg_rc"
