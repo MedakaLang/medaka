@@ -6629,6 +6629,39 @@ table = [
     pinned = "5\n15\n4\n8\n",
     codes = [],
   },
+  Row {
+    entry = "context-closed-expansive-rejected.mdk",
+    label =
+      "§4.1 G2: a context over no type variable on a body that is not a value is refused: the body would run again at every use",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-SIG-OVER-EXPANSIVE"],
+  },
+  Row {
+    entry = "context-main-rejected.mdk",
+    label =
+      "§4 var: `main` writes no context, since nothing uses it to supply one",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-SIG-OVER-EXPANSIVE"],
+  },
+  Row {
+    entry = "context-closed-reference-value.mdk",
+    label =
+      "§4.1 G2 (a): a context over no type variable makes the binding abstract a dictionary, so a reference that takes evidence is a value in it",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "None\n",
+    codes = [],
+  },
 ]
 
 {- | How many rows `table` owes.
@@ -6640,7 +6673,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 590
+tableRows = 593
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —

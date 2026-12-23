@@ -1567,6 +1567,17 @@ sigOverExpansiveMsg name ty evaluated =
     None => ""
   "the signature of `\{name}` is polymorphic (`\{ppTy ty}`) but its body is not a value, so it cannot be generalized\{why}; give `\{name}` a parameter or declare a monomorphic type"
 
+-- [name]'s signature writes a context and declares no variable.
+export
+contextOverExpansiveMsg : String -> Ty -> String
+contextOverExpansiveMsg name ty =
+  "the signature of `\{name}` writes a context (`\{ppTy ty}`), so each use passes it a dictionary, but its body is not a value and is evaluated once; leave the context out of the signature or give `\{name}` a parameter"
+
+export
+mainContextMsg : Ty -> String
+mainContextMsg ty =
+  "the signature of `main` writes a context (`\{ppTy ty}`), but nothing passes `main` a dictionary; leave the context out of the signature"
+
 export
 sigTooGeneralMsg : String -> Ty -> String
 sigTooGeneralMsg name ty =

@@ -72,6 +72,8 @@ import types.tc_diag_text.{
   letRecNonFunctionMsg,
   localCyclicValueMsg,
   escapedSigVarsMsg,
+  contextOverExpansiveMsg,
+  mainContextMsg,
   sigOverExpansiveMsg,
   sigTooGeneralMsg,
   siblingSharedSigVarMsg,
@@ -113,7 +115,7 @@ import types.tc_unify.{
   wantAuthorityWith,
 }
 import types.tc_decls_types.{fromAstTypeE, sigConstraintsOf}
-import types.tc_decls.{constraintArgVarNames, constraintNameMonos}
+import types.tc_decls.{constraintNameMonos}
 import types.tc_solve_givens.{
   goalGivenAt, lookupPredicateSlots, predicateSlotKnownArgs
 }
@@ -295,10 +297,12 @@ public export data GoalMarks = GoalMarks {
 }
 
 -- What makes a binding evaluate once something its uses would share: the form of its
--- right-hand side, or a reference in it, as written.  Neither case is an absence, so
--- this is not an `Option`.
--- lint-disable-next-line rule-clone-type
-public export data Obstacle = ExpansiveForm | EvaluatedReference String
+-- right-hand side, or a reference in it, as written; or that the binding is `main`, which
+-- the program runs once and passes no dictionary.
+public export data Obstacle =
+  | ExpansiveForm
+  | EvaluatedReference String
+  | RunWithoutDictionary
 
 -- Why a binding of the right-hand sides [bodies] at type [t] is not a value, if it is
 -- not.  Asked once the binding's scope has closed and its goals are improved, determined
@@ -358,12 +362,9 @@ memberAbstracts : ModuleCtx -> GoalMarks -> ScopedMember -> Bool
 memberAbstracts mctx marks member
   | member.smSigned.value =
     any
-      (ty => anyList constrainsVariable (sigConstraintsOf ty))
+      (ty => isNonEmptyL (slotConstraintsOf ty))
       (declaredTypeOf mctx member.smName)
   | otherwise = abstractsOverOwn mctx marks member.smMono
-
-constrainsVariable : Constraint -> Bool
-constrainsVariable c = isNonEmptyL (constraintArgVarNames c)
 
 -- The goals recorded since [mark], under the ordinal of the node each was posed for.
 goalsByNodeSince : ModuleCtx -> Int -> Map Int (List Obligation)
@@ -1630,31 +1631,43 @@ memberClauseIsValue _env (_, _) = True
 -- ── polymorphic signature over an expansive body ─────────────────────────────
 -- HM-CORE-SEMANTICS §1 clause 4 / DICT-SEMANTICS §4.1 G2.  A signed member whose
 -- signature declares a variable (a type, a row or an authority: the value
--- restriction keeps all three) but whose clauses are not syntactic values
--- cannot generalize to what it declares: `sccSchemes` keeps it monomorphic, and
+-- restriction keeps all three), or writes a context, but whose clauses are not
+-- syntactic values cannot generalize to what it declares: `sccSchemes` keeps it monomorphic, and
 -- the declared scheme would otherwise be exported over a body that carries no
 -- dictionary parameter — `check` narrowed it silently to its first use while
 -- `build` panicked on an unbound witness (the former "point-free constrained
--- CAF", `sumOf : (Foldable t, Num a) => t a -> a ; sumOf = fold (+) 0`).  Reject
--- at the definition and name the remedy.
+-- CAF", `sumOf : (Foldable t, Num a) => t a -> a ; sumOf = fold (+) 0`).  A context
+-- over no variable is a dictionary parameter too, under which each use would run the
+-- body again: `r : Eq Int => Ref Int ; r = Ref 0` would be a new cell at every use.
+-- Reject at the definition and name the remedy.
 export
 checkSigsOverExpansive : TcEnv -> List (ScopedMember, Option Obstacle) -> Unit
 checkSigsOverExpansive env members = each check members
   where
     check (_, None) = ()
     check (member, Some obstacle) =
-      if isNonEmptyL member.smDeclaredVars.value then
-        each
-          (ty =>
-            pushTypeError
-              env.teDyn.dcModule
-              TSigOverExpansive
-              (sigOverExpansiveMsg member.smName ty (evaluatedOnce obstacle)))
-          (declaredTypeOf env.teDyn.dcModule member.smName)
+      each
+        (ty =>
+          each
+            (pushTypeError env.teDyn.dcModule TSigOverExpansive)
+            (overExpansiveMsg member obstacle ty))
+        (declaredTypeOf env.teDyn.dcModule member.smName)
+
+-- What is wrong with the signature [ty] of a member that is no value, if anything is.
+overExpansiveMsg : ScopedMember -> Obstacle -> Ty -> Option String
+overExpansiveMsg member obstacle ty
+  | member.smName == "main" && isNonEmptyL (slotConstraintsOf ty) =
+    Some (mainContextMsg ty)
+  | isNonEmptyL member.smDeclaredVars.value =
+    Some (sigOverExpansiveMsg member.smName ty (evaluatedOnce obstacle))
+  | isNonEmptyL (slotConstraintsOf ty) =
+    Some (contextOverExpansiveMsg member.smName ty)
+  | otherwise = None
 
 evaluatedOnce : Obstacle -> Option String
-evaluatedOnce ExpansiveForm = None
 evaluatedOnce (EvaluatedReference name) = Some name
+evaluatedOnce ExpansiveForm = None
+evaluatedOnce RunWithoutDictionary = None
 
 -- Each member with why it is not a value, if it is not, asked once the group's goals are
 -- solved: the one answer its generalization and the checks on its signature read.
@@ -1668,14 +1681,28 @@ memberVerdicts env marks grouped members =
   map
     (member => (
       member,
-      valueObstacle
+      memberObstacle
         env
         marks
-        (_ => memberAbstracts env.teDyn.dcModule marks member)
-        member.smMono
+        member
         (memberBodies (clausesOf member.smName grouped)),
     ))
     members
+
+memberObstacle : TcEnv ->
+  GoalMarks ->
+  ScopedMember ->
+  List Expr ->
+  Option Obstacle
+memberObstacle env marks member bodies =
+  let abstracts = _ => memberAbstracts env.teDyn.dcModule marks member
+  match valueObstacle env marks abstracts member.smMono bodies
+    Some obstacle => Some obstacle
+    None if member.smName == "main"
+      && member.smSigned.value
+      && isNonEmptyL bodies
+      && abstracts () => Some RunWithoutDictionary
+    None => None
 
 memberIsValue : TcEnv -> OrdMap (List (List Pat, Expr)) -> ScopedMember -> Bool
 memberIsValue env grouped member =

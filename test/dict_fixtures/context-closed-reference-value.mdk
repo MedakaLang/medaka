@@ -1,0 +1,10 @@
+-- §4.1 G2 (a): a signed binding that writes a context, over no variable too, abstracts a
+-- dictionary, so a reference that takes evidence is a value in it: each use of `cell`
+-- evaluates `fresh`.  By hand: None.
+interface F a where
+  fresh : a
+impl F (Ref (Option a)) where
+  fresh = Ref None
+cell : Eq Int => Ref (Option a)
+cell = fresh
+main = println (!cell : Option Int)

@@ -27,7 +27,6 @@ clausesDenoteValue : ModuleCtx -> Map String Unit -> String -> List (List Pat, E
 clausesNamed : String -> List Decl -> List (List Pat, Expr)
 clausesRefsUnder : Map String Unit -> List FunClause -> List String
 clausesSpanLoc : List FunClause -> Option Loc
-constrainsVariable : Constraint -> Bool
 constraintArgMono : Ty -> List (String, Mono) -> Option Mono
 constraintArgMonos : List Ty -> List (String, Mono) -> Option (List Mono)
 constraintArgVarName : Ty -> Option String
@@ -118,6 +117,7 @@ memberBodies : List (List Pat, Expr) -> List Expr
 memberClauseIsValue : TcEnv -> (List Pat, Expr) -> Bool
 memberForce : ScopedMember -> EffRow
 memberIsValue : TcEnv -> Map String (List (List Pat, Expr)) -> ScopedMember -> Bool
+memberObstacle : TcEnv -> GoalMarks -> ScopedMember -> List Expr -> Option Obstacle
 memberRole : Bool -> Bool -> BindingRole
 memberVerdicts : TcEnv -> GoalMarks -> Map String (List (List Pat, Expr)) -> List ScopedMember -> List (ScopedMember, Option Obstacle)
 mergeLevels : List (List a) -> List (List a) -> List (List a)
@@ -125,6 +125,7 @@ methodAtIsValue : ModuleCtx -> String -> Mono -> Option (List Mono) -> Bool
 methodDefault : String -> IfaceMethod -> Option (List FunClause)
 methodGoalIsValue : ModuleCtx -> String -> Obligation -> Bool
 nestedRequireGoals : ModuleCtx -> Map String Unit -> Map String Unit -> List UObligation -> List UObligation
+overExpansiveMsg : ScopedMember -> Obstacle -> Ty -> Option String
 quantifiableAuthorities : TcEnv -> Map String (List (List Pat, Expr)) -> List ScopedMember -> ScopeRoles
 recordSchemeContext : ModuleCtx -> Map String Int -> String -> List VecObl -> Unit
 refIsValue : TcEnv -> Map Int (List Obligation) -> Expr -> Bool

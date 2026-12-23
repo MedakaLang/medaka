@@ -1,0 +1,3 @@
+-- §4 var: a context is owed by the uses of a binding, and `main` is run, not used.
+main : Num Int => Int
+main = 5

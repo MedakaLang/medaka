@@ -71,7 +71,8 @@ Five clauses make the rule total, each the site of a measured defect:
 
 4. **A declared polymorphic signature over an expansive body is a definition-site
    error, never a silent narrowing.** If a binding's signature quantifies a type,
-   row or authority variable (with or without a context) and its bound expression is expansive, the
+   row or authority variable (with or without a context), or writes a context over no
+   variable (`r : Eq Int => Ref Int`), and its bound expression is expansive, the
    binding cannot generalize to what it declares; the implementation rejects it there
    (`T-SIG-OVER-EXPANSIVE`), naming the remedy: give the binding a parameter, or write
    the monomorphic type. It must not accept the signature and then narrow the binding

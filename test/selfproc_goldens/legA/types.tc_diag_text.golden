@@ -58,6 +58,7 @@ collapsesTyvarsMsg : String -> Ty -> String
 constrainedApplicationText : Mono -> Mono -> List String -> String
 containerArgHint : Option String -> String -> String
 containerArgMsg : Option String -> String -> String
+contextOverExpansiveMsg : String -> Ty -> String
 contraRowMsg : List Atom -> List Atom -> List Atom -> String
 countTypeArguments : Int -> String
 cyclicSuperIfaceMsg : List String -> String
@@ -140,6 +141,7 @@ letRecNonFunctionMsg : String -> String
 locGoalKey : Option Loc -> String
 locKey : Option Loc -> String
 localCyclicValueMsg : String -> List String -> String
+mainContextMsg : Ty -> String
 methodBodyLaunderMsg : MethodBodyKind -> String -> String -> List Atom -> String
 methodBodySubject : MethodBodyKind -> String -> String -> String
 missingArgNames : List String
