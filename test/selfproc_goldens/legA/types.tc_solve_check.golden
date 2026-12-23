@@ -101,6 +101,7 @@ registerOneAmbiguous : ModuleCtx -> IfaceRef -> List String -> Ty -> Mono -> Opt
 registerReqSlots : ModuleCtx -> ScopeId -> SigVars -> List (String, Mono) -> Int -> List Require -> Unit
 registersElementDict : ModuleCtx -> String -> List String -> Bool
 rejectUndeterminedVectors : ModuleCtx -> Map String Unit -> Map String Unit -> List UObligation -> List UObligation -> Unit
+rejectUnsuppliedCalls : ModuleCtx -> Map String Unit -> List UObligation -> Unit
 rejectWithheldAmbiguity : ModuleCtx -> Map String Unit -> List Mono -> List UObligation -> Unit
 reportGivenAnswer : SiteCtx -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
 reportMixedGoalAmbiguity : ModuleCtx -> Map String Unit -> GoalWindow -> IfaceRef -> List Mono -> ScopeId -> Option Loc -> Unit

@@ -94,8 +94,9 @@ import types.tc_mono.{
   isBareTyvarMono,
   locEq,
   matchTyMono,
+  groupArgUnboundIds,
   monoArgUnboundIds,
-  monoArrowUnboundIds,
+  groupArrowUnboundIds,
   monoClosed,
   monoTyvarIds,
   monoUnboundIds,
@@ -642,7 +643,7 @@ finalizeNumBoundary dyn boundary =
       handOffNumVars
         dyn.dcModule
         owner
-        (flatMap monoArrowUnboundIds boundary.nbMembers)
+        (groupArrowUnboundIds boundary.nbMembers)
         boundary.nbDefaultObls
     NumBoundaryOwnedScc _ =>
       defaultGroupNumWith
@@ -718,7 +719,7 @@ defaultAmbiguousNumWith dyn ownerPolicy guard protectedIds obls t =
       candidates)
 
 -- group-level defaulting: ground every unprotected Num-constrained var NOT reachable
--- from an ARGUMENT position of ANY member's type.  [monos] = the group's member
+-- from the group's arguments (`groupArgUnboundIds`).  [monos] = the group's member
 -- placeholder monos; [obls] = ONLY this group's newly-added obligations (an earlier
 -- group's already-generalized var must not be touched).  Unlike the member policy,
 -- this does NOT require the var to appear in a member's type (a var consumed inside a
@@ -732,7 +733,7 @@ defaultGroupNumWith : DynCtx ->
   List Mono ->
   Unit
 defaultGroupNumWith dyn ownerPolicy guard protectedIds obls monos =
-  let argIds = flatMap monoArgUnboundIds monos
+  let argIds = groupArgUnboundIds monos
   let candidates = unprotectedNumCandidates protectedIds obls
   groundNumVarsWith
     dyn
@@ -797,7 +798,7 @@ connectedTiedIds : GraphCtx ->
   List UObligation ->
   List Int
 connectedTiedIds gctx enclosing members obls =
-  match enclosing ++ flatMap monoArgUnboundIds members
+  match enclosing ++ groupArgUnboundIds members
     [] => []
     seedList =>
       let seeds = idSetOf seedList Map.empty
@@ -1780,6 +1781,34 @@ rejectUndeterminedVectors mctx rigidIds liveIds implObls callObls =
   if isNonEmptyL obls then
     let window = goalWindowOf mctx.mcGraph obls
     each (o => undeterminedVectorVerdict mctx rigidIds liveIds window o) obls
+
+-- The verdict on what a group's own calls owe ([goals], `groupCallGoals`) that the
+-- calling member was not given.  Its type lacks a variable the callee's does not, so
+-- no caller of it chooses that variable and the callee's scheme does not answer for
+-- it.  A goal on a declared variable is the signature's (`checkWrittenContext`).
+export
+rejectUnsuppliedCalls : ModuleCtx -> OrdMap Unit -> List UObligation -> Unit
+rejectUnsuppliedCalls mctx declaredIds goals =
+  let window = goalWindowOf mctx.mcGraph goals
+  each
+    (o =>
+      let args = map normalize (uOblArgs mctx.mcGraph o)
+      if monoVectorClosed args
+        || goalGivenAt mctx.mcGraph o.pred.iface args o.uoScope
+        || anyList
+          (i => omHasKey (intToString i) declaredIds)
+          (flatMap monoUnboundIds args) then
+        ()
+      else
+        reportUndeterminedGoal
+          mctx
+          declaredIds
+          window
+          o.pred.iface
+          args
+          o.uoScope
+          o.loc)
+    goals
 
 -- [window] is the boundary's goal window.  A goal on a live variable waits for
 -- quiescence (`judgeQuiescentGoals`) with the boundary's [rigidIds] and [window].

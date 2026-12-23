@@ -847,8 +847,10 @@ against the head's rigid `a`, so the dictionary that runs is the impl's own
 **Rule.** At the same group close, after improvement, let `π = C τ̄` be a goal
 of any arity that is not closed. The group's **unowned** variables are
 its declared signatures' variables and the variables in an argument position of
-a member's type; every other variable of `π` (a result-position or body-local
-one) the group owns. Let `U` be the instances of `C` whose heads unify with `π`,
+a member's type that every member's type mentions (§6.3 D3); every other variable
+of `π` (a result-position or body-local one, or an argument's that some member's type
+lacks) the group owns
+(`test/dict_fixtures/d3-group-variable-missing-determined.mdk`). Let `U` be the instances of `C` whose heads unify with `π`,
 the unowned variables held rigid and the instance's variables fresh; every head
 shape unifies by its structure, data, tuple, arrow, qualified and variable heads
 alike (`goalCandidates`). Every instance in `U` is a candidate except one whose
@@ -949,6 +951,8 @@ its goal whether or not the callee's body reads the dictionary: a declared
 constraint whose variable the callee's type does not mention is instantiated at
 a fresh variable (`test/dict_fixtures/undetermined-dict-unused-ambiguous.mdk`,
 `test/dict_fixtures/undetermined-dict-unused-no-impl.mdk`). So is such
+a goal that a group's own call poses on a variable the calling member's type lacks
+(`test/dict_fixtures/d3-group-variable-missing-ambiguous.mdk`), and
 a goal on a variable that defaulting withheld (§6.3 D3 clause 3), wherever it was
 posed: the boundary owns the variable and nothing after it can choose
 (`test/dict_fixtures/default-guard-withheld-ambiguous-method-body.mdk`). Its
@@ -2372,7 +2376,15 @@ where it sits, which variables it may touch, and what it is not allowed to do.
   **The argument channel is closed under connection.** It reaches every variable in an
   argument position of a member's type, and every variable of a member's type that the
   boundary's goals connect to one, where two variables are connected when one goal
-  mentions both, transitively. `dbl b = get b + get b` poses `Get b e` and `Num e`; `e`
+  mentions both, transitively. At a mutually recursive group an argument position of one
+  member is a channel only for a variable that the type of **every** member mentions:
+  the group shares one `λd̄.` prefix (§4 `gen-rec`), and a member whose own type lacks the
+  variable has no caller that could supply a dictionary at it. In
+  `wideR n = nar 0; nar n = let k = (x => wideR x) in 1`, `nar`'s argument is in no type
+  `wideR` has, so the literal defaults and `nar : Int -> Int`; in
+  `down x n = x + 1 :: up x (n - 1)` beside such an `up`, `x` is in both types and stays
+  the caller's (`test/dict_fixtures/d3-group-variable-missing-from-member.mdk`). A `where`
+  component reads its members the same way. `dbl b = get b + get b` poses `Get b e` and `Num e`; `e`
   is in `dbl`'s type and `Get b e` connects it to the argument `b`, so the caller's `b`
   determines it and it is not a candidate: `dbl : (Get a b, Num b) => a -> b`, and
   `dbl (Box 1.5)` fixes `e := Float` through the one instance `Get (Box a) a`

@@ -116,7 +116,7 @@ import types.tc_scope.{
   resolveMemberRows, schemeOblEntriesFor
 }
 import types.tc_mono.{
-  containsI, dedupI, findTvarInMonos, monoArgUnboundIds, monoScheme,
+  containsI, dedupI, findTvarInMonos, groupArgUnboundIds, monoScheme,
   monoUnboundIds, schemeMono, tconBuiltin, tconUnresolved, tyVarNames,
   unquantifiedAuthIds
 }
@@ -165,7 +165,7 @@ import types.tc_solve_check.{
   callOblsWindow, checkCallObligationsU, checkWrittenContext, gateRefutesSigned,
   declaredPredicateSlots, withKnownSupers, finalizeNumBoundary, liveNumVarGo,
   funSlotTableAfterPass, idSetOf, numConstrainedIds, registerConstraintRegs,
-  registerInferredConstraints, rejectUndeterminedVectors,
+  registerInferredConstraints, rejectUndeterminedVectors, rejectUnsuppliedCalls,
   rejectWithheldAmbiguity, setModulePredicateSlots, settleWrittenGoals,
   tiedSurvivors, undeterminedVectorVerdict
 }
@@ -1757,11 +1757,11 @@ processSCC outer sigs grouped0 members =
   let addedObls = wWindow env.teDyn.dcModule.mcCells.implObls oblN0
   let groupObls = addedObls ++ callUOblsWindow env.teDyn.dcModule callN0
   -- Determination holds rigid exactly the variables this group does not own: the
-  -- declared ones and those in an argument position of a member's type, which the
-  -- caller supplies.  A result-position or body-local variable is the group's.
+  -- declared ones and those the caller supplies by argument (`groupArgUnboundIds`).
+  -- A result-position or body-local variable is the group's.
   let unownedIds =
     omFromNames
-      (map intToString (flatMap monoArgUnboundIds (map snd placeholders)))
+      (map intToString (groupArgUnboundIds (map snd placeholders)))
       protectedSigIds
   improveByUniqueImpl env.teDyn protectedSigIds addedObls
   improveByUniqueImpl
@@ -1883,14 +1883,17 @@ processSCC outer sigs grouped0 members =
     None => grouped
   -- The members' givens are registered by now, so each call is held to the context
   -- of the member that makes it.
-  checkWrittenContext
-    env.teDyn.dcModule
-    { writtenContext | wcGivens = [] }
-    (flatMap
+  let groupCalls =
+    flatMap
       (groupCallGoals env.teDyn.dcModule (name => membersSpanLoc grouped [
         name,
       ]))
-      (goalsSince env.teDyn.dcModule.mcGraph groupCallsMark))
+      (goalsSince env.teDyn.dcModule.mcGraph groupCallsMark)
+  checkWrittenContext
+    env.teDyn.dcModule
+    { writtenContext | wcGivens = [] }
+    groupCalls
+  rejectUnsuppliedCalls env.teDyn.dcModule protectedSigIds groupCalls
   match marking
     Some _ =>
       recordTopGrants

@@ -1,0 +1,11 @@
+-- DICT-SEMANTICS §4 `gen-rec`, §6.2 T4: `nar` owes its callers `Debug` at its list's
+-- element, and `wide`'s call passes a list whose element nothing fixes and no caller of
+-- `wide` can choose.  `Debug` has many instances, so the goal is ambiguous.
+wide n = nar []
+
+nar xs =
+  let s = debug xs
+  let k = (x => wide x)
+  1
+
+main = println (wide 1)
