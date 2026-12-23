@@ -1,0 +1,26 @@
+#!/bin/sh
+# cutseries.sh <label> [VAR=value ...]: emitter-level edit series on the CLI graph (compiler/driver/medaka_cli.mdk)
+# over fresh stores: base, no change, a comment at the end of support/util.mdk, a string edit in a big
+# function of types/tc_unify.mdk.  Reports wall time and how many units got a new key. Reverts every edit.
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+E=$R/compiler/driver/medaka_cli.mdk
+L=$1; shift
+D=$S/cut.$L; rm -rf $D; mkdir -p $D/U $D/M
+emit() { l=$1; shift; printf '%-20s ' "$l"; /usr/bin/time -f "%U user" -o $D/$l.time sh $S/uemit.sh $E $D/$l MEDAKA_UNIT_STORE=$D/U MEDAKA_MODULE_STORE=$D/M MEDAKA_UNIT_JOBS=4 "$@" | tr '\n' ' '; tr '\n' ' ' < $D/$l.time; }
+cmp_() { python3 -I - $D/base/manifest $D/$1/manifest <<'PY'
+import sys
+a=open(sys.argv[1]).read().split(); b=open(sys.argv[2]).read().split()
+print('rekeyed %d of %d' % (len([1 for x,y in zip(a,b) if x!=y]),len(a)))
+PY
+}
+revert() { ( cd "$R" && git checkout -q compiler/types/tc_unify.mdk compiler/support/util.mdk ); }
+( cd "$R" && git diff --quiet -- compiler/types/tc_unify.mdk compiler/support/util.mdk ) || { echo "tree has edits in the probe files"; exit 1; }
+emit base "$@"; echo
+emit nochange "$@"; cmp_ nochange
+printf '%s\n' '-- probe comment at the end' >> "$R/compiler/support/util.mdk"
+emit hub-comment "$@"; cmp_ hub-comment; revert
+before=$(sha256sum < $R/compiler/types/tc_unify.mdk)
+sed -i '1704s|; \\{note}"|;  \\{note}"|' $R/compiler/types/tc_unify.mdk
+[ "$before" != "$(sha256sum < $R/compiler/types/tc_unify.mdk)" ] || echo "EDIT DID NOT APPLY"
+emit mid-big-body "$@"; cmp_ mid-big-body; revert
