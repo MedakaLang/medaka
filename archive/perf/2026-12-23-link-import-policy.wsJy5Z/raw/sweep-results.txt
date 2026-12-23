@@ -1,0 +1,249 @@
+A.cold rc=0 cpu=390.4 wall=131.01 task_ms=379107.45 ins=1153947258419 rss=475504 load=10.08
+A.cold thinlto_entries=1600   codegen: partition 9s; compile 54s (0 of 1580 partitions from the partition cache); ThinLTO link 68s.
+A.hub rc=0 cpu=205.2 wall=73.23 task_ms=201523.75 ins=723014682733 rss=472324 load=13.37
+A.hub new_thinlto_entries=222   codegen: partition 10s; compile 14s (1578 of 1580 partitions from the partition cache); ThinLTO link 49s.
+A.leaf rc=0 cpu=41.4 wall=26.96 task_ms=38071.76 ins=131425203168 rss=388652 load=10.33
+A.leaf new_thinlto_entries=3   codegen: partition 10s; compile 11s (1578 of 1580 partitions from the partition cache); ThinLTO link 6s.
+A.emlink rc=0 cpu=199.1 wall=64.78 task_ms=192007.65 ins=615360431675 rss=305248 load=9.61
+A.emhub rc=0 cpu=121.8 wall=42.50 task_ms=119079.58 ins=388856053771 rss=298608 load=9.01
+A.emhub new_thinlto_entries=113   codegen: partition 5s; compile 8s (1159 of 1160 partitions from the partition cache); ThinLTO link 29s.
+A.check1 rc=0 cpu=27.6 wall=22.58 task_ms=27434.93 ins=71855045482 rss=2433572 load=9.57
+A.test1 rc=0 cpu=4.7 wall=4.43 task_ms=4511.39 ins=13314699549 rss=189872 load=9.13
+A.check2 rc=0 cpu=29.9 wall=23.97 task_ms=29719.62 ins=74092787940 rss=2407836 load=8.71
+A.test2 rc=0 cpu=2.4 wall=2.27 task_ms=2379.19 ins=8112156290 rss=197528 load=9.29
+A.emit1 rc=0 cpu=106.2 wall=82.07 task_ms=105899.42 ins=246231634537 rss=5658016 load=7.90
+A.emit2 rc=0 cpu=117.7 wall=150.75 task_ms=117481.77 ins=245163715803 rss=5668504 load=27.10
+A.size medaka=29015112 stripped=19690872 emitter=11509440 emitter_output_identical=yes check_out=dbc222ac16c7 test_tail= /root/medaka/.claude/worktrees/agent-af0ef87acdd5452e1/stdlib/list.mdk: total 235/235 passed 
+# B0 PART_OPT= PART_LTO=default LINK_OPT= LINK_LTO=default XLD=-Wl,-mllvm,-import-instr-limit=0 CC=clang
+B0.cold rc=0 cpu=278.0 wall=120.54 task_ms=267564.04 ins=728037017143 rss=436872 load=17.76
+B0.cold thinlto_entries=1600   codegen: partition 13s; compile 66s (0 of 1580 partitions from the partition cache); ThinLTO link 40s.
+B0.hub rc=0 cpu=69.3 wall=43.47 task_ms=65064.26 ins=195048257274 rss=407124 load=16.51
+B0.hub new_thinlto_entries=29   codegen: partition 10s; compile 20s (1578 of 1580 partitions from the partition cache); ThinLTO link 13s.
+B0.leaf rc=0 cpu=51.3 wall=49.67 task_ms=46959.94 ins=118022397466 rss=337972 load=15.69
+B0.leaf new_thinlto_entries=2   codegen: partition 12s; compile 28s (1578 of 1580 partitions from the partition cache); ThinLTO link 9s.
+B0.emlink rc=0 cpu=172.0 wall=78.21 task_ms=163512.68 ins=412238466487 rss=259352 load=14.39
+B0.emhub rc=0 cpu=44.2 wall=28.00 task_ms=41064.74 ins=114148762175 rss=243772 load=14.74
+B0.emhub new_thinlto_entries=18   codegen: partition 4s; compile 13s (1159 of 1160 partitions from the partition cache); ThinLTO link 10s.
+B0.check1 rc=0 cpu=29.8 wall=28.84 task_ms=29590.20 ins=82050755714 rss=2484676 load=14.28
+B0.test1 rc=0 cpu=2.9 wall=2.88 task_ms=2801.67 ins=8193496130 rss=197424 load=13.94
+B0.check2 rc=0 cpu=31.0 wall=26.80 task_ms=30773.90 ins=84869150379 rss=2483708 load=13.52
+B0.test2 rc=0 cpu=2.7 wall=2.53 task_ms=2637.95 ins=8213911529 rss=197348 load=14.04
+B0.emit1 rc=0 cpu=115.8 wall=96.64 task_ms=115436.96 ins=285609527268 rss=5589760 load=14.37
+B0.emit2 rc=0 cpu=113.8 wall=97.16 task_ms=113490.62 ins=294547713001 rss=5610824 load=9.70
+B0.size medaka=25891056 stripped=16296248 emitter=10269056 emitter_output_identical=yes check_out=dbc222ac16c7 test_tail= /root/medaka/.claude/worktrees/agent-af0ef87acdd5452e1/stdlib/list.mdk: total 235/235 passed 
+# B10 PART_OPT= PART_LTO=default LINK_OPT= LINK_LTO=default XLD=-Wl,-mllvm,-import-instr-limit=10 CC=clang
+B10.cold rc=0 cpu=265.2 wall=95.05 task_ms=255238.15 ins=759614067892 rss=418936 load=12.57
+B10.cold thinlto_entries=1600   codegen: partition 9s; compile 48s (0 of 1580 partitions from the partition cache); ThinLTO link 37s.
+B10.hub rc=0 cpu=90.9 wall=41.48 task_ms=87503.37 ins=299891886534 rss=414360 load=12.02
+B10.hub new_thinlto_entries=97   codegen: partition 8s; compile 13s (1578 of 1580 partitions from the partition cache); ThinLTO link 20s.
+B10.leaf rc=0 cpu=39.3 wall=26.40 task_ms=35831.54 ins=118358323995 rss=340192 load=11.05
+B10.leaf new_thinlto_entries=2   codegen: partition 9s; compile 12s (1578 of 1580 partitions from the partition cache); ThinLTO link 5s.
+B10.emlink rc=0 cpu=152.4 wall=53.38 task_ms=145125.71 ins=427191975737 rss=263896 load=9.63
+B10.emhub rc=0 cpu=57.3 wall=24.30 task_ms=54881.99 ins=190009792864 rss=253856 load=9.96
+B10.emhub new_thinlto_entries=57   codegen: partition 4s; compile 8s (1159 of 1160 partitions from the partition cache); ThinLTO link 12s.
+B10.check1 rc=0 cpu=28.1 wall=22.04 task_ms=27969.82 ins=81353088255 rss=2447880 load=9.73
+B10.test1 rc=0 cpu=2.6 wall=2.39 task_ms=2542.47 ins=8106360741 rss=189764 load=9.35
+B10.check2 rc=0 cpu=27.5 wall=22.05 task_ms=27355.99 ins=84000311444 rss=2446300 load=8.53
+B10.test2 rc=0 cpu=2.3 wall=2.21 task_ms=2258.61 ins=8197745940 rss=197264 load=8.40
+B10.emit1 rc=0 cpu=111.1 wall=88.08 task_ms=110940.64 ins=292352681847 rss=5637292 load=7.70
+B10.emit2 rc=0 cpu=111.8 wall=88.00 task_ms=111591.81 ins=292044416672 rss=5639316 load=7.48
+B10.size medaka=25824800 stripped=16338008 emitter=10204448 emitter_output_identical=yes check_out=dbc222ac16c7 test_tail= /root/medaka/.claude/worktrees/agent-af0ef87acdd5452e1/stdlib/list.mdk: total 235/235 passed 
+# B30 PART_OPT= PART_LTO=default LINK_OPT= LINK_LTO=default XLD=-Wl,-mllvm,-import-instr-limit=30 CC=clang
+B30.cold rc=0 cpu=298.9 wall=107.44 task_ms=288084.11 ins=849168326566 rss=433836 load=13.06
+B30.cold thinlto_entries=1600   codegen: partition 9s; compile 53s (0 of 1580 partitions from the partition cache); ThinLTO link 45s.
+B30.hub rc=0 cpu=136.8 wall=59.45 task_ms=132813.81 ins=420110219308 rss=430188 load=14.04
+B30.hub new_thinlto_entries=151   codegen: partition 10s; compile 16s (1578 of 1580 partitions from the partition cache); ThinLTO link 33s.
+B30.leaf rc=0 cpu=47.3 wall=33.77 task_ms=43189.37 ins=119133926506 rss=345484 load=12.25
+B30.leaf new_thinlto_entries=2   codegen: partition 8s; compile 17s (1578 of 1580 partitions from the partition cache); ThinLTO link 8s.
+B30.emlink rc=0 cpu=200.1 wall=82.57 task_ms=191098.99 ins=470174480724 rss=277516 load=17.86
+B30.emhub rc=0 cpu=98.7 wall=39.31 task_ms=94572.51 ins=246036239624 rss=264976 load=7.53
+B30.emhub new_thinlto_entries=85   codegen: partition 5s; compile 13s (1159 of 1160 partitions from the partition cache); ThinLTO link 21s.
+B30.check1 rc=0 cpu=30.4 wall=26.18 task_ms=30199.33 ins=75545047362 rss=2431256 load=8.09
+B30.test1 rc=0 cpu=2.9 wall=2.47 task_ms=2811.51 ins=7968835164 rss=196908 load=7.92
+B30.check2 rc=0 cpu=31.6 wall=27.84 task_ms=31486.45 ins=78987620813 rss=2374032 load=9.58
+B30.test2 rc=0 cpu=2.9 wall=2.84 task_ms=2892.10 ins=8046092887 rss=189740 load=10.33
+B30.emit1 rc=0 cpu=118.6 wall=111.92 task_ms=118435.38 ins=230475996269 rss=5577760 load=13.31
+B30.emit2 rc=0 cpu=114.8 wall=103.26 task_ms=114373.21 ins=229639298424 rss=5631648 load=13.11
+B30.size medaka=26588536 stripped=17229464 emitter=10447432 emitter_output_identical=yes check_out=dbc222ac16c7 test_tail= /root/medaka/.claude/worktrees/agent-af0ef87acdd5452e1/stdlib/list.mdk: total 235/235 passed 
+# C PART_OPT= PART_LTO= LINK_OPT= LINK_LTO= XLD= CC=clang
+C.cold rc=0 cpu=285.1 wall=115.07 task_ms=271931.64 ins=607484990691 rss=245948 load=15.09
+C.cold thinlto_entries=0   codegen: partition 10s; compile 97s (0 of 1580 partitions from the partition cache); ThinLTO link 8s.
+C.hub rc=0 cpu=55.0 wall=33.18 task_ms=49634.01 ins=119735317668 rss=247076 load=6.84
+C.hub new_thinlto_entries=0   codegen: partition 10s; compile 16s (1578 of 1580 partitions from the partition cache); ThinLTO link 7s.
+C.leaf rc=0 cpu=53.0 wall=35.32 task_ms=48298.13 ins=121049857895 rss=246148 load=7.60
+C.leaf new_thinlto_entries=0   codegen: partition 10s; compile 17s (1578 of 1580 partitions from the partition cache); ThinLTO link 8s.
+C.emlink rc=0 cpu=193.9 wall=76.85 task_ms=182975.63 ins=362437262489 rss=138504 load=8.09
+C.emhub rc=0 cpu=36.8 wall=25.28 task_ms=33364.21 ins=75302418741 rss=138592 load=9.27
+C.emhub new_thinlto_entries=0   codegen: partition 5s; compile 12s (1159 of 1160 partitions from the partition cache); ThinLTO link 8s.
+C.check1 rc=0 cpu=32.9 wall=28.27 task_ms=32693.30 ins=82048535855 rss=2379252 load=8.50
+C.test1 rc=0 cpu=3.2 wall=2.91 task_ms=3113.42 ins=8214899863 rss=197524 load=8.38
+C.check2 rc=0 cpu=32.4 wall=26.77 task_ms=32294.64 ins=83368756372 rss=2322580 load=8.00
+C.test2 rc=0 cpu=3.1 wall=2.89 task_ms=3072.45 ins=8130502820 rss=197632 load=7.84
+C.emit1 rc=0 cpu=143.2 wall=109.75 task_ms=142947.41 ins=290709448476 rss=5454032 load=10.58
+C.emit2 rc=0 cpu=145.6 wall=115.90 task_ms=145002.37 ins=304646536982 rss=5498376 load=9.65
+C.size medaka=27329648 stripped=16978304 emitter=11202920 emitter_output_identical=yes check_out=dbc222ac16c7 test_tail= /root/medaka/.claude/worktrees/agent-af0ef87acdd5452e1/stdlib/list.mdk: total 235/235 passed 
+# D1 PART_OPT=-O1 PART_LTO=default LINK_OPT= LINK_LTO=default XLD= CC=clang
+D1.cold rc=0 cpu=540.3 wall=163.60 task_ms=520332.89 ins=1126911657863 rss=461088 load=12.26
+D1.cold thinlto_entries=1600   codegen: partition 11s; compile 60s (0 of 1580 partitions from the partition cache); ThinLTO link 92s.
+D1.hub rc=0 cpu=305.8 wall=105.63 task_ms=299048.12 ins=740303147613 rss=476716 load=11.62
+D1.hub new_thinlto_entries=222   codegen: partition 11s; compile 26s (1578 of 1580 partitions from the partition cache); ThinLTO link 68s.
+D1.leaf rc=0 cpu=58.1 wall=37.96 task_ms=53111.88 ins=131880334064 rss=386276 load=10.57
+D1.leaf new_thinlto_entries=3   codegen: partition 11s; compile 18s (1578 of 1580 partitions from the partition cache); ThinLTO link 8s.
+D1.emlink rc=0 cpu=278.4 wall=89.83 task_ms=266576.65 ins=600929991185 rss=294000 load=10.98
+D1.emhub rc=0 cpu=156.5 wall=54.16 task_ms=152116.77 ins=397908680784 rss=286244 load=10.95
+D1.emhub new_thinlto_entries=113   codegen: partition 5s; compile 14s (1159 of 1160 partitions from the partition cache); ThinLTO link 35s.
+D1.check1 rc=0 cpu=32.6 wall=26.95 task_ms=32414.69 ins=71523300436 rss=2425512 load=10.23
+D1.test1 rc=0 cpu=3.2 wall=2.93 task_ms=3144.26 ins=8096269119 rss=189700 load=10.23
+D1.check2 rc=0 cpu=30.6 wall=25.29 task_ms=30335.92 ins=72157588990 rss=2425368 load=10.63
+D1.test2 rc=0 cpu=2.5 wall=2.46 task_ms=2528.25 ins=8017832780 rss=197004 load=10.58
+D1.emit1 rc=0 cpu=113.9 wall=83.76 task_ms=113772.13 ins=222566486450 rss=5478920 load=6.91
+D1.emit2 rc=0 cpu=104.3 wall=77.37 task_ms=104241.86 ins=222993678023 rss=5480828 load=9.65
+D1.size medaka=29118920 stripped=19748056 emitter=11581384 emitter_output_identical=yes check_out=dbc222ac16c7 test_tail= /root/medaka/.claude/worktrees/agent-af0ef87acdd5452e1/stdlib/list.mdk: total 235/235 passed 
+# D2 PART_OPT= PART_LTO=default LINK_OPT= LINK_LTO=default XLD=-Wl,--lto-O1 CC=clang
+D2.cold rc=0 cpu=375.2 wall=114.42 task_ms=363592.97 ins=1042109090694 rss=475580 load=10.06
+D2.cold thinlto_entries=1600   codegen: partition 9s; compile 47s (0 of 1580 partitions from the partition cache); ThinLTO link 58s.
+D2.hub rc=0 cpu=192.8 wall=63.53 task_ms=189191.77 ins=633946651082 rss=466240 load=7.61
+D2.hub new_thinlto_entries=222   codegen: partition 8s; compile 12s (1578 of 1580 partitions from the partition cache); ThinLTO link 43s.
+D2.leaf rc=0 cpu=45.1 wall=27.63 task_ms=41309.95 ins=129048337857 rss=373860 load=6.51
+D2.leaf new_thinlto_entries=3   codegen: partition 8s; compile 12s (1578 of 1580 partitions from the partition cache); ThinLTO link 7s.
+D2.emlink rc=0 cpu=205.3 wall=66.10 task_ms=197485.72 ins=561164934873 rss=309348 load=6.05
+D2.emhub rc=0 cpu=107.2 wall=37.60 task_ms=103987.15 ins=344304608371 rss=299812 load=5.97
+D2.emhub new_thinlto_entries=113   codegen: partition 5s; compile 10s (1159 of 1160 partitions from the partition cache); ThinLTO link 23s.
+D2.check1 rc=0 cpu=27.4 wall=21.22 task_ms=27256.55 ins=72650247170 rss=2321132 load=5.12
+D2.test1 rc=0 cpu=2.5 wall=2.14 task_ms=2473.23 ins=8148336225 rss=197820 load=4.95
+D2.check2 rc=0 cpu=29.3 wall=22.99 task_ms=29200.82 ins=75722412108 rss=2321696 load=4.54
+D2.test2 rc=0 cpu=2.5 wall=2.14 task_ms=2452.42 ins=8136185194 rss=197400 load=4.42
+D2.emit1 rc=0 cpu=97.2 wall=73.48 task_ms=96926.86 ins=233936653362 rss=5712208 load=3.49
+D2.emit2 rc=0 cpu=100.8 wall=75.62 task_ms=100548.45 ins=233500985279 rss=5749284 load=3.20
+D2.size medaka=29573912 stripped=20146072 emitter=11956776 emitter_output_identical=yes check_out=dbc222ac16c7 test_tail= /root/medaka/.claude/worktrees/agent-af0ef87acdd5452e1/stdlib/list.mdk: total 235/235 passed 
+# F_nopre PART_OPT= PART_LTO=-flto=thin -Xclang -disable-llvm-passes LINK_OPT= LINK_LTO=default XLD= CC=clang
+F_nopre.cold rc=0 cpu=229.7 wall=164.63 task_ms=219408.03 ins=602534889015 rss=1134408 load=3.56
+F_nopre.cold thinlto_entries=20   codegen: partition 9s; compile 28s (0 of 1580 partitions from the partition cache); ThinLTO link 128s.
+F_nopre.hub rc=0 cpu=151.0 wall=137.23 task_ms=147652.55 ins=485139162586 rss=1134628 load=4.14
+F_nopre.hub new_thinlto_entries=0   codegen: partition 8s; compile 10s (1578 of 1580 partitions from the partition cache); ThinLTO link 119s.
+F_nopre.leaf rc=0 cpu=176.8 wall=163.39 task_ms=172639.29 ins=485201629462 rss=1134692 load=9.41
+F_nopre.leaf new_thinlto_entries=0   codegen: partition 9s; compile 14s (1578 of 1580 partitions from the partition cache); ThinLTO link 140s.
+F_nopre.emlink rc=0 cpu=160.1 wall=109.10 task_ms=151748.88 ins=348040250631 rss=667076 load=8.29
+F_nopre.emhub rc=0 cpu=96.3 wall=88.35 task_ms=94063.89 ins=261843793871 rss=666708 load=8.43
+F_nopre.emhub new_thinlto_entries=0   codegen: partition 4s; compile 8s (1159 of 1160 partitions from the partition cache); ThinLTO link 76s.
+F_nopre.check1 rc=0 cpu=30.7 wall=25.93 task_ms=30640.63 ins=86714518967 rss=2339276 load=8.81
+F_nopre.test1 rc=0 cpu=2.9 wall=2.68 task_ms=2845.99 ins=8197361775 rss=197544 load=8.66
+F_nopre.check2 rc=0 cpu=32.4 wall=27.27 task_ms=32283.94 ins=86616644986 rss=2339580 load=7.94
+F_nopre.test2 rc=0 cpu=3.0 wall=2.64 task_ms=2940.72 ins=8212969440 rss=197472 load=7.70
+F_nopre.emit1 rc=0 cpu=112.2 wall=89.90 task_ms=111787.84 ins=286651769398 rss=5774636 load=8.01
+F_nopre.emit2 rc=0 cpu=108.7 wall=84.32 task_ms=108267.68 ins=289435286023 rss=5726436 load=5.14
+F_nopre.size medaka=25736512 stripped=17057688 emitter=10148200 emitter_output_identical=yes check_out=dbc222ac16c7 test_tail= /root/medaka/.claude/worktrees/agent-af0ef87acdd5452e1/stdlib/list.mdk: total 235/235 passed 
+# F_cgo1 PART_OPT= PART_LTO=default LINK_OPT= LINK_LTO=default XLD=-Wl,--lto-CGO1 CC=clang
+F_cgo1.cold rc=0 cpu=351.1 wall=107.15 task_ms=341331.66 ins=1154071513376 rss=467976 load=7.43
+F_cgo1.cold thinlto_entries=1600   codegen: partition 8s; compile 42s (0 of 1580 partitions from the partition cache); ThinLTO link 56s.
+F_cgo1.hub rc=0 cpu=214.6 wall=86.06 task_ms=211563.70 ins=722975919102 rss=444116 load=16.57
+F_cgo1.hub new_thinlto_entries=222   codegen: partition 8s; compile 14s (1578 of 1580 partitions from the partition cache); ThinLTO link 64s.
+F_cgo1.leaf rc=0 cpu=42.4 wall=33.85 task_ms=39490.83 ins=131508375117 rss=386044 load=17.45
+F_cgo1.leaf new_thinlto_entries=3   codegen: partition 10s; compile 14s (1578 of 1580 partitions from the partition cache); ThinLTO link 9s.
+F_cgo1.emlink rc=0 cpu=230.7 wall=82.68 task_ms=223178.71 ins=615498358597 rss=305280 load=15.75
+F_cgo1.emhub rc=0 cpu=120.2 wall=43.84 task_ms=117829.32 ins=388943466146 rss=287848 load=15.79
+F_cgo1.emhub new_thinlto_entries=113   codegen: partition 4s; compile 10s (1159 of 1160 partitions from the partition cache); ThinLTO link 29s.
+F_cgo1.check1 rc=0 cpu=26.4 wall=22.00 task_ms=26197.15 ins=71587470051 rss=2433208 load=16.63
+F_cgo1.test1 rc=0 cpu=2.2 wall=1.98 task_ms=2149.38 ins=7895578222 rss=190636 load=16.63
+F_cgo1.check2 rc=0 cpu=23.6 wall=19.54 task_ms=23480.17 ins=71860429114 rss=2434144 load=16.80
+F_cgo1.test2 rc=0 cpu=2.1 wall=1.94 task_ms=2109.43 ins=8050000859 rss=189532 load=16.25
+F_cgo1.emit1 rc=0 cpu=113.0 wall=81.25 task_ms=112791.81 ins=237216980134 rss=5648120 load=12.25
+F_cgo1.emit2 rc=0 cpu=110.4 wall=85.29 task_ms=110062.12 ins=245788829671 rss=5683144 load=9.02
+F_cgo1.size medaka=29013672 stripped=19689432 emitter=11509184 emitter_output_identical=yes check_out=dbc222ac16c7 test_tail= /root/medaka/.claude/worktrees/agent-af0ef87acdd5452e1/stdlib/list.mdk: total 235/235 passed 
+SWEEP1
+# F_o0 PART_OPT=-O0 PART_LTO=default LINK_OPT= LINK_LTO=default XLD= CC=clang
+F_o0.cold rc=0 cpu=332.2 wall=106.09 task_ms=322084.74 ins=1086481757225 rss=538472 load=10.03
+F_o0.cold thinlto_entries=1600   codegen: partition 8s; compile 32s (0 of 1580 partitions from the partition cache); ThinLTO link 65s.
+F_o0.hub rc=0 cpu=219.3 wall=70.54 task_ms=215628.18 ins=743814400833 rss=540936 load=7.17
+F_o0.hub new_thinlto_entries=218   codegen: partition 7s; compile 12s (1578 of 1580 partitions from the partition cache); ThinLTO link 51s.
+F_o0.leaf rc=0 cpu=45.9 wall=29.31 task_ms=42131.04 ins=135742283568 rss=453088 load=6.01
+F_o0.leaf new_thinlto_entries=3   codegen: partition 9s; compile 12s (1578 of 1580 partitions from the partition cache); ThinLTO link 8s.
+F_o0.emlink rc=0 cpu=182.5 wall=56.06 task_ms=175391.28 ins=579786032294 rss=349200 load=5.94
+F_o0.emhub rc=0 cpu=107.0 wall=35.32 task_ms=105018.63 ins=400285572528 rss=328008 load=6.50
+F_o0.emhub new_thinlto_entries=111   codegen: partition 3s; compile 7s (1159 of 1160 partitions from the partition cache); ThinLTO link 25s.
+F_o0.check1 rc=0 cpu=26.5 wall=21.91 task_ms=26454.18 ins=76474076320 rss=2349560 load=7.47
+F_o0.test1 rc=0 cpu=2.5 wall=2.32 task_ms=2444.48 ins=8087372022 rss=189736 load=7.47
+F_o0.check2 rc=0 cpu=26.1 wall=21.46 task_ms=26054.77 ins=76242170806 rss=2351536 load=6.34
+F_o0.test2 rc=0 cpu=2.2 wall=1.95 task_ms=2135.60 ins=8119843617 rss=197460 load=6.34
+F_o0.emit1 rc=0 cpu=91.2 wall=64.87 task_ms=91294.85 ins=222709728500 rss=5516924 load=4.59
+F_o0.emit2 rc=0 cpu=91.0 wall=69.01 task_ms=90731.68 ins=227854423730 rss=5534516 load=3.54
+F_o0.size medaka=28559040 stripped=19110808 emitter=11265232 emitter_output_identical=yes check_out=dbc222ac16c7 test_tail= /root/medaka/.claude/worktrees/agent-af0ef87acdd5452e1/stdlib/list.mdk: total 235/235 passed 
+# A2 PART_OPT= PART_LTO=default LINK_OPT= LINK_LTO=default XLD= CC=clang
+A2.cold rc=0 cpu=370.3 wall=117.32 task_ms=359948.61 ins=1153987391988 rss=467060 load=13.02
+A2.cold thinlto_entries=1600   codegen: partition 7s; compile 45s (0 of 1580 partitions from the partition cache); ThinLTO link 65s.
+A2.hub rc=0 cpu=201.2 wall=73.49 task_ms=198068.69 ins=723058431509 rss=464408 load=12.68
+A2.hub new_thinlto_entries=222   codegen: partition 9s; compile 15s (1578 of 1580 partitions from the partition cache); ThinLTO link 49s.
+A2.leaf rc=0 cpu=46.2 wall=30.93 task_ms=42584.27 ins=131451524390 rss=388304 load=11.72
+A2.leaf new_thinlto_entries=3   codegen: partition 9s; compile 14s (1578 of 1580 partitions from the partition cache); ThinLTO link 8s.
+A2.emlink rc=0 cpu=211.2 wall=68.89 task_ms=203173.06 ins=615476843545 rss=305944 load=10.51
+A2.emhub rc=0 cpu=115.7 wall=39.66 task_ms=112807.11 ins=388900882661 rss=298480 load=9.14
+A2.emhub new_thinlto_entries=113   codegen: partition 5s; compile 9s (1159 of 1160 partitions from the partition cache); ThinLTO link 25s.
+SWEEP3
+DIAG
+# G_coldrt PART_OPT= PART_LTO=default LINK_OPT= LINK_LTO=default XLD= CC=clang
+G_coldrt.cold rc=0 cpu=375.7 wall=133.88 task_ms=365030.98 ins=1139225309841 rss=454700 load=15.82
+G_coldrt.cold thinlto_entries=1599   codegen: partition 8s; compile 55s (0 of 1580 partitions from the partition cache); ThinLTO link 71s.
+G_coldrt.hub rc=0 cpu=190.4 wall=60.73 task_ms=186801.35 ins=720151368085 rss=461704 load=10.14
+G_coldrt.hub new_thinlto_entries=222   codegen: partition 8s; compile 11s (1578 of 1580 partitions from the partition cache); ThinLTO link 41s.
+G_coldrt.leaf rc=0 cpu=45.2 wall=26.71 task_ms=41498.44 ins=132772038552 rss=380492 load=8.05
+G_coldrt.leaf new_thinlto_entries=3   codegen: partition 7s; compile 13s (1578 of 1580 partitions from the partition cache); ThinLTO link 6s.
+G_coldrt.emlink rc=0 cpu=207.9 wall=65.33 task_ms=200164.39 ins=606308690700 rss=305228 load=10.36
+G_coldrt.check1 rc=0 cpu=25.8 wall=20.83 task_ms=25646.40 ins=70372923470 rss=2432304 load=9.89
+G_coldrt.test1 rc=0 cpu=2.3 wall=2.16 task_ms=2288.79 ins=8051355074 rss=189968 load=9.89
+G_coldrt.check2 rc=0 cpu=26.3 wall=21.42 task_ms=26129.05 ins=71654796543 rss=2433396 load=10.89
+G_coldrt.test2 rc=0 cpu=2.7 wall=2.55 task_ms=2645.79 ins=8118131956 rss=197624 load=10.89
+G_coldrt.emit1 rc=0 cpu=110.7 wall=80.15 task_ms=110564.42 ins=237392840140 rss=5646748 load=10.13
+G_coldrt.emit2 rc=0 cpu=107.1 wall=83.59 task_ms=106900.95 ins=245752171540 rss=5682996 load=10.00
+G_coldrt.size medaka=29055176 stripped=19734968 emitter=11529304 emitter_output_identical=yes check_out=dbc222ac16c7 test_tail= /root/medaka/.claude/worktrees/agent-af0ef87acdd5452e1/stdlib/list.mdk: total 235/235 passed 
+SWEEP4
+DIAG2
+EDONE
+# E_official PART_OPT= PART_LTO=default LINK_OPT= LINK_LTO=default XLD= CC=/var/tmp/medaka-scratch/linksweep/tools/llvm/bin/clang
+E_official.cold rc=0 cpu=282.0 wall=92.78 task_ms=273223.29 ins=854544817295 rss=442832 load=8.45
+E_official.cold thinlto_entries=1600   codegen: partition 9s; compile 32s (0 of 1580 partitions from the partition cache); ThinLTO link 45s.
+E_official.hub rc=0 cpu=161.7 wall=57.98 task_ms=158171.71 ins=539817429981 rss=457784 load=10.57
+E_official.hub new_thinlto_entries=222   codegen: partition 9s; compile 14s (1578 of 1580 partitions from the partition cache); ThinLTO link 34s.
+E_official.leaf rc=0 cpu=48.0 wall=29.39 task_ms=43621.80 ins=122973387155 rss=370368 load=11.27
+E_official.leaf new_thinlto_entries=3   codegen: partition 9s; compile 14s (1578 of 1580 partitions from the partition cache); ThinLTO link 6s.
+E_official.emlink rc=0 cpu=164.9 wall=55.30 task_ms=157942.52 ins=443110254481 rss=286952 load=12.23
+E_official.emhub rc=0 cpu=97.4 wall=36.58 task_ms=94300.63 ins=289740220670 rss=277100 load=12.79
+E_official.emhub new_thinlto_entries=113   codegen: partition 4s; compile 12s (1159 of 1160 partitions from the partition cache); ThinLTO link 20s.
+E_official.check1 rc=0 cpu=26.9 wall=21.91 task_ms=26789.18 ins=76114123511 rss=2432328 load=11.71
+E_official.test1 rc=0 cpu=3.9 wall=4.00 task_ms=3778.76 ins=11089744229 rss=189820 load=11.65
+E_official.check2 rc=0 cpu=28.4 wall=22.33 task_ms=28235.51 ins=74090535332 rss=2415712 load=10.73
+E_official.test2 rc=0 cpu=2.4 wall=2.22 task_ms=2347.35 ins=7602347465 rss=196952 load=10.73
+E_official.emit1 rc=0 cpu=113.0 wall=88.32 task_ms=112639.37 ins=265620714450 rss=5685376 load=10.86
+E_official.emit2 rc=0 cpu=116.5 wall=84.88 task_ms=116280.76 ins=255170500479 rss=5649224 load=13.20
+E_official.size medaka=29013016 stripped=19690032 emitter=11507656 emitter_output_identical=yes check_out=dbc222ac16c7 test_tail= /root/medaka/.claude/worktrees/agent-af0ef87acdd5452e1/stdlib/list.mdk: total 235/235 passed 
+SWEEP5
+# B0g PART_OPT= PART_LTO=default LINK_OPT= LINK_LTO=default XLD=-Wl,-mllvm,-import-instr-limit=0 -Wl,-mllvm,-import-constants-with-refs=false CC=clang
+B0g.cold rc=0 cpu=256.1 wall=86.76 task_ms=245425.23 ins=728099853795 rss=415276 load=12.62
+B0g.cold thinlto_entries=1600   codegen: partition 8s; compile 45s (0 of 1580 partitions from the partition cache); ThinLTO link 34s.
+B0g.hub rc=0 cpu=59.7 wall=32.27 task_ms=56038.87 ins=195069719748 rss=410260 load=12.69
+B0g.hub new_thinlto_entries=29   codegen: partition 10s; compile 12s (1578 of 1580 partitions from the partition cache); ThinLTO link 10s.
+SWEEP6
+# A2 PART_OPT= PART_LTO=default LINK_OPT= LINK_LTO=default XLD= CC=clang
+A2.check1 rc=0 cpu=28.9 wall=25.34 task_ms=28723.61 ins=71561033992 rss=2433708 load=13.43
+A2.test1 rc=0 cpu=2.8 wall=2.69 task_ms=2715.22 ins=8129525261 rss=197064 load=14.12
+A2.check2 rc=0 cpu=28.6 wall=25.01 task_ms=28454.54 ins=71400929584 rss=2432324 load=16.20
+A2.test2 rc=0 cpu=2.9 wall=3.13 task_ms=2868.43 ins=8104316779 rss=197640 load=16.20
+A2.emit1 rc=0 cpu=104.5 wall=85.99 task_ms=104168.39 ins=246269565184 rss=5679140 load=17.74
+A2.emit2 rc=0 cpu=117.6 wall=87.75 task_ms=117396.34 ins=237132593442 rss=5648456 load=16.13
+A2.size medaka=29015112 stripped=19690872 emitter=11509440 emitter_output_identical=yes check_out=dbc222ac16c7 test_tail= /root/medaka/.claude/worktrees/agent-af0ef87acdd5452e1/stdlib/list.mdk: total 235/235 passed 
+# G_B0hot PART_OPT= PART_LTO=default LINK_OPT= LINK_LTO=default XLD=-Wl,-mllvm,-import-instr-limit=0 CC=clang
+G_B0hot.cold rc=0 cpu=276.7 wall=101.95 task_ms=266885.88 ins=849043693961 rss=431376 load=18.02
+G_B0hot.cold thinlto_entries=1599   codegen: partition 9s; compile 52s (0 of 1580 partitions from the partition cache); ThinLTO link 41s.
+G_B0hot.hub rc=0 cpu=74.7 wall=38.81 task_ms=71338.21 ins=246200406611 rss=414348 load=17.08
+G_B0hot.hub new_thinlto_entries=29   codegen: partition 8s; compile 16s (1578 of 1580 partitions from the partition cache); ThinLTO link 15s.
+G_B0hot.emlink rc=0 cpu=173.0 wall=64.26 task_ms=165376.55 ins=457833497431 rss=275532 load=15.28
+G_B0hot.check1 rc=0 cpu=27.9 wall=23.93 task_ms=27819.12 ins=72634901115 rss=2438616 load=14.23
+G_B0hot.test1 rc=0 cpu=2.5 wall=2.58 task_ms=2479.96 ins=8064117621 rss=189652 load=13.73
+G_B0hot.check2 rc=0 cpu=26.8 wall=21.91 task_ms=26631.70 ins=72654439793 rss=2440068 load=11.89
+G_B0hot.test2 rc=0 cpu=2.8 wall=2.92 task_ms=2723.77 ins=8169582050 rss=197404 load=12.06
+G_B0hot.emit1 rc=0 cpu=106.2 wall=83.17 task_ms=105843.39 ins=256605715353 rss=5603568 load=9.08
+G_B0hot.emit2 rc=0 cpu=110.6 wall=88.92 task_ms=110201.25 ins=261313354571 rss=5595232 load=11.81
+G_B0hot.size medaka=26767264 stripped=17276184 emitter=10437016 emitter_output_identical=yes check_out=dbc222ac16c7 test_tail= /root/medaka/.claude/worktrees/agent-af0ef87acdd5452e1/stdlib/list.mdk: total 235/235 passed 
+SWEEP7
+# G_B0hot PART_OPT= PART_LTO=default LINK_OPT= LINK_LTO=default XLD=-Wl,-mllvm,-import-instr-limit=0 CC=clang
+G_B0hot.leaf rc=0 cpu=49.3 wall=31.95 task_ms=44802.47 ins=119760430878 rss=380492 load=10.08
+G_B0hot.leaf new_thinlto_entries=2   codegen: partition 9s; compile 17s (1578 of 1580 partitions from the partition cache); ThinLTO link 5s.

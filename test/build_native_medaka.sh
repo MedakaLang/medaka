@@ -356,8 +356,26 @@ fi
 # what it produces, so folding it in would split the cache for no gain.
 PCG_PARTS_USED=""
 PCG_MODE_USED=""
+#
+# CROSS-PARTITION IMPORTING. lld's ThinLTO imports a function into every partition
+# that might inline it, and a partition's cache entry is keyed on the content of each
+# module it imports from, so one edited module re-runs the back end for every
+# partition that imports anything from it. `hot` (the default) sets the import limit
+# to zero and compiles the C runtime with MDK_LTO_IMPORT_HOT, which marks the few
+# runtime functions generated code calls most `always_inline`; those are imported
+# whatever the limit. A partition then depends on its own text and the runtime's.
+# `MEDAKA_LTO_IMPORT=full` restores lld's default limit. The policy is part of
+# $PCG_MODE, so each has its own cached binaries. Apple's `ld` is left on its
+# default: the flag's spelling there is untested.
+PCG_IMPORT="${MEDAKA_LTO_IMPORT:-hot}"
+case "$PCG_IMPORT" in
+  hot|full) ;;
+  *) echo "MEDAKA_LTO_IMPORT must be hot or full" >&2; exit 1 ;;
+esac
+[ "$(uname -s)" = Darwin ] && PCG_IMPORT=full
 if [ -n "$PCG_BIN" ]; then
   PCG_MODE="thinlto-mod-${MEDAKA_CODEGEN_PARTS:-auto}"
+  [ "$PCG_IMPORT" = hot ] && PCG_MODE="$PCG_MODE-hot"
 else
   PCG_MODE="plain"
 fi
@@ -966,6 +984,7 @@ if [ -n "$PCG_BIN" ]; then
     Darwin) PCG_LTO_LDFLAGS="-Wl,-cache_path_lto,$PCG_CACHE_DIR" ;;
     *) PCG_LTO_LDFLAGS="-fuse-ld=$PCG_BIN/ld.lld -Wl,--thinlto-jobs=$MEDAKA_CODEGEN_JOBS -Wl,--thinlto-cache-dir=$PCG_CACHE_DIR" ;;
   esac
+  [ "$PCG_IMPORT" = hot ] && PCG_LTO_LDFLAGS="$PCG_LTO_LDFLAGS -Wl,-mllvm,-import-instr-limit=0 -DMDK_LTO_IMPORT_HOT"
 fi
 
 # pcg_partition() now lives in test/lib/pcg_partition.sh (sourced near the top
