@@ -2725,7 +2725,9 @@ checkPolicyHelpText = stringConcat [
   "  --fn name          the function whose inferred effect row is checked\n",
   "                     (default: transform)\n", "\n",
   "Prints an accept/reject header; on accept, also runs the plugin on a\n",
-  "sample request. Exit 0 on accept, 1 on reject.\n"
+  "sample request, unless the plugin reaches a function the sample run does\n",
+  "not provide. Exit 0 on accept, 1 on reject. A plugin that fails on the\n",
+  "sample prints its error after the accept header and exits 1.\n"
 ]
 
 -- `--allow`/`--fn` take values; only the space form would be read, so

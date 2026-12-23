@@ -24,7 +24,17 @@ manifestAllowed : List (String, Param) ->
   List (String, EffParamTy) ->
   PolicyVerdict
 manifestAllowed domains manifest policy =
-  let judgments = map (a => (a, permitFrozen domains a policy)) manifest.atoms
+  manifestAllowedBy domains manifest (atom => entriesFor atom policy)
+
+-- `manifestAllowed` under a policy given as what it grants each atom.
+export
+manifestAllowedBy : List (String, Param) ->
+  CapabilityManifest ->
+  (FrozenAtom -> List EffParamTy) ->
+  PolicyVerdict
+manifestAllowedBy domains manifest granted =
+  let judgments =
+    map (a => (a, permitAmong domains a (granted a))) manifest.atoms
   let refused =
     filterList
       (j => match snd j
@@ -37,7 +47,7 @@ manifestAllowed domains manifest policy =
       PolicyRefused
         (map (j => (fst j).label) refused)
         (flatMap malformedLine judgments
-          ++ flatMap (notProvenLine policy) judgments)
+          ++ flatMap (notProvenLine granted) judgments)
 
 malformedLine : (FrozenAtom, Permit) -> List String
 malformedLine (a, Malformed message) =
@@ -49,19 +59,21 @@ permitFrozen : List (String, Param) ->
   FrozenAtom ->
   List (String, EffParamTy) ->
   Permit
-permitFrozen domains atom policy = match entriesFor atom policy
-  [] => Forbidden
-  written =>
-    match (allOk
-      (map
-        (decodeWrittenParam domains (EffLabel atom.label atom.origin))
-        written))
-      Err message => Malformed message
-      Ok grants =>
-        if within atom.authority (dantichain grants) then
-          Permitted
-        else
-          Forbidden
+permitFrozen domains atom policy =
+  permitAmong domains atom (entriesFor atom policy)
+
+-- Whether [entries], every entry a policy has for [atom], admits it.
+export
+permitAmong : List (String, Param) -> FrozenAtom -> List EffParamTy -> Permit
+permitAmong _ _ [] = Forbidden
+permitAmong domains atom entries =
+  match (allOk
+    (map
+      (decodeWrittenParam domains (EffLabel atom.label atom.origin))
+      entries))
+    Err message => Malformed message
+    Ok grants =>
+      if within atom.authority (dantichain grants) then Permitted else Forbidden
 
 -- The refusal of a policy that names `IO`: `IO` is shorthand a row is written
 -- with, and a policy states what is granted label by label.
@@ -104,22 +116,28 @@ authorityTop (FrozenJoin (m :: _)) = authorityTop m
 authorityTop (FrozenJoin []) = PUnit
 
 entriesFor : FrozenAtom -> List (String, EffParamTy) -> List EffParamTy
-entriesFor atom policy =
-  let qualified = match atom.origin
-    OriginModule m => "\{m}.\{atom.label}"
-    _ => atom.label
-  match entriesUnder qualified policy
-    [] => entriesUnder atom.label policy
-    entries => entries
+entriesFor atom policy = match entriesUnder (qualifiedLabel atom) policy
+  [] => entriesUnder atom.label policy
+  entries => entries
+
+-- The key that grants the label of [atom] alone: `module.Label`, or the bare
+-- name of one of the language's own.
+export
+qualifiedLabel : FrozenAtom -> String
+qualifiedLabel atom = match atom.origin
+  OriginModule m => "\{m}.\{atom.label}"
+  _ => atom.label
 
 entriesUnder : String -> List (String, EffParamTy) -> List EffParamTy
 entriesUnder key policy =
   map snd (filterList (entry => fst entry == key) policy)
 
-notProvenLine : List (String, EffParamTy) -> (FrozenAtom, Permit) -> List String
-notProvenLine policy (atom, Forbidden) =
+notProvenLine : (FrozenAtom -> List EffParamTy) ->
+  (FrozenAtom, Permit) ->
+  List String
+notProvenLine granted (atom, Forbidden) =
   let vars = M.values (variablesInto atom.authority M.empty)
-  match (vars, entriesFor atom policy)
+  match (vars, granted atom)
     ([], _) => []
     (_, []) => []
     _ =>

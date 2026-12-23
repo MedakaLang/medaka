@@ -34,7 +34,7 @@ test "manifest quotes effect parameters as valid TOML strings" = expectAll [
     "[package.capabilities]\nStore = \"a\\u0000b\"\n"
     (manifestToml [storeAt "m" "a\0b"]),
   expectEqual
-    "[package.capabilities]\nQ = { a = \"x/1\\\" B=\\\"y/*\", m = [\"POST\\\"\\\\GET\"] }\n"
+    "[package.capabilities]\nQ = { A = \"x/1\\\" B=\\\"y/*\", M = [\"POST\\\"\\\\GET\"] }\n"
     (manifestToml [
       Atom
         (EffLabel "Q" (OriginModule "m"))

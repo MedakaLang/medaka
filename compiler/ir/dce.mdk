@@ -87,6 +87,13 @@ reachedExternChains roots builtins core modules =
 -- none for.
 public export data ReachRoots = EmittedRoots | DispatchedRoots | StartupRoots
 
+-- The module id the runtime's declarations are scoped under when a reach reads
+-- them as a unit of their own.  No import path spells it, so a user module named
+-- `runtime` keeps its own names apart from the built-ins.
+export
+runtimeUnit : String
+runtimeUnit = "<runtime>"
+
 -- The same chains with each name's module, `""` for a name no module of the
 -- program declares (a prelude binding or a method name), reached from `roots`.
 export

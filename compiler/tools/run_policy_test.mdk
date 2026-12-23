@@ -1,10 +1,15 @@
 import tools.run_policy.{
   RunPolicy(..), Grant(..), readPolicy, policyEntries, policyFileBounds
 }
-import frontend.ast.{EffParamTy(..), effParamSurface}
+import frontend.ast.{TyConOrigin(..), effParamSurface}
 import types.effect_domain.{Param(..)}
 import string.{contains}
-import test.{expectAll, expectEqual, expectErrContains, expectSatisfies}
+import types.capability_manifest.{FrozenAtom(..), FrozenAuthority(..)}
+import support.util.{lookupAssoc}
+import map as M
+import test.{
+  expectAll, expectEach, expectEqual, expectErrContains, expectSatisfies
+}
 
 grantsIn : String -> Result String (List (String, Grant))
 grantsIn text = map (policy => policy.grants) (readPolicy "p.toml" text)
@@ -73,14 +78,56 @@ test "a policy file that states what this reader does not apply is refused" = ex
       (grantsIn "[agent.capabilities]\nIO = true\n"),
   ]
 
-test "a policy key that puts a module before its label is refused, as a key and as a table" = expectAll
+test "a policy key may put a module before its label, as a key and as a table" = expectAll
   [
-    expectErrContains
-      "`\"m.Store\"` under `[agent.capabilities]` is no label a policy grants: a policy names a label alone, so write `Store`"
-      (grantsIn "[agent.capabilities]\nStdout = true\n\"m.Store\" = true\n"),
-    expectErrContains
-      "`\"m.Store\"` under `[agent.capabilities]` is no label a policy grants"
+    expectEqual
+      (Ok [("Stdout", Whole), ("a.m.Store", Elements ["x/*"])])
+      (grantsIn
+        "[agent.capabilities]\nStdout = true\n\"a.m.Store\" = \"x/*\"\n"),
+    expectEqual
+      (Ok [("m.Store", Axes [("Host", Some ["x"])])])
       (grantsIn "[agent.capabilities.\"m.Store\"]\nHost = \"x\"\n"),
+  ]
+
+test "a policy key with a `.` that is no module and label is refused" =
+  expectEach
+    (map
+      (key => (
+        key,
+        expectErrContains
+          "`\"\{key}\"` under `[agent.capabilities]` is no label a policy grants"
+          (grantsIn "[agent.capabilities]\n\"\{key}\" = true\n"),
+      ))
+      [".", "m.", ".Store", "a..Store"])
+
+test "a module's `IO` is refused as the bare one is" =
+  expectErrContains
+    "`IO` is shorthand for a row in source and no label a policy grants"
+    (grantsIn "[agent.capabilities]\n\"m.IO\" = true\n")
+
+test "an array of tables grants a label the elements its tables describe" = expectAll
+  [
+    expectEqual
+      (Ok [
+        (
+          "Http",
+          Tables
+            (M.fromList [
+              ("0", [("Host", Some ["a.com/*"]), ("Method", Some ["GET"])]),
+              ("1", [("Host", Some ["b.com/*"])]),
+            ]),
+        ),
+      ])
+      (grantsIn
+        "[agent.capabilities]\nHttp = [{ Host = \"a.com/*\", Method = [\"GET\"] }, { Host = \"b.com/*\" }]\n"),
+    expectErrContains
+      "`Http` is granted both as a key and as a table"
+      (grantsIn
+        "[agent.capabilities]\nHttp = [{ Host = \"a.com/*\" }]\nHttp = true\n"),
+    expectErrContains
+      "`Http` is granted both as a key and as a table"
+      (grantsIn
+        "[agent.capabilities]\nHttp = [{ Host = \"a.com/*\" }]\n[agent.capabilities.Http]\nMethod = [\"GET\"]\n"),
   ]
 
 test "a label the program's table names with its module is kept whole" =
@@ -100,15 +147,60 @@ domains = [
   ("Net", PProduct [("Host", PPrefix None), ("Method", PSet None)]),
 ]
 
+-- An effect a program performs, of a label [domains] has or an atomic one.
+atomOf : TyConOrigin -> String -> FrozenAtom
+atomOf origin label =
+  let top = optionOr PUnit (lookupAssoc label domains)
+  FrozenAtom {
+    label = label,
+    origin = origin,
+    domainTop = top,
+    authority = FrozenConst top,
+  }
+
+entriesFor : FrozenAtom -> List (String, Grant) -> List String
+entriesFor atom grants =
+  map
+    (p => atom.label ++ effParamSurface (s => "\"\{s}\"") p)
+    (policyEntries
+      RunPolicy { file = "p.toml", grants = grants, declared = [] }
+      atom)
+
+-- What [grants] grant the language's own label of each name they use.
 entriesOf : List (String, Grant) -> List String
 entriesOf grants =
-  map
-    ((label, p) => label ++ effParamSurface (s => "\"\{s}\"") p)
-    (policyEntries domains [] RunPolicy {
-      file = "p.toml",
-      grants = grants,
-      declared = [],
-    })
+  flatMap ((label, _) => entriesFor (atomOf OriginBuiltin label) grants) grants
+
+test "a key with a module grants that module's label, and the bare key the others" =
+  let grants = [
+    ("Exec", Elements ["git"]),
+    ("m.Exec", Elements ["gh"]),
+    ("n.Exec", Elements []),
+  ]
+  let granted origin = entriesFor (atomOf origin "Exec") grants
+  expectAll [
+    expectEqual ["Exec \"git\""] (granted OriginBuiltin),
+    expectEqual ["Exec \"gh\""] (granted (OriginModule "m")),
+    expectEqual [] (granted (OriginModule "n")),
+    expectEqual ["Exec \"git\""] (granted (OriginModule "p")),
+  ]
+
+test "each table of an array is an entry of its own" =
+  expectEqual
+    [
+      "Net Host=\"a.com\" Method={\"GET\"}",
+      "Net Host=\"b.com\" Method={\"POST\"}",
+    ]
+    (entriesOf [
+      (
+        "Net",
+        Tables
+          (M.fromList [
+            ("0", [("Host", Some ["a.com"]), ("Method", Some ["GET"])]),
+            ("1", [("Host", Some ["b.com"]), ("Method", Some ["POST"])]),
+          ]),
+      ),
+    ])
 
 test "an array is one set on a Set domain and one entry per element elsewhere" = expectAll
   [
