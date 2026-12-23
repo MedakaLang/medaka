@@ -1,5 +1,6 @@
+alphaEnvOf : (Mono -> String -> Option Mono) -> TcEnv -> AlphaEnv
 argPerformableOccs : ModuleCtx -> List (String, List Kind) -> Bool -> Ty -> List (String, List Atom)
-argumentAuthority : TcEnv -> Param -> Option Expr -> Mono -> Authority
+argumentAuthority : (Mono -> String -> Option Mono) -> TcEnv -> Param -> Option Expr -> Mono -> Authority
 atomsAbsorbedInto : Int -> List AbsorptionEvent -> List Atom
 beginEffectContract : ModuleCtx -> EffRow -> Mono -> (Map Int Unit, Map Int Unit)
 beginEffectSummaryScope : ModuleCtx -> Unit -> Unit
@@ -51,7 +52,6 @@ launderEscapeFromLog : GraphCtx -> List EffRow -> List EffRow -> List Absorption
 launderOpenActualArrow : GraphCtx -> EffRow -> List AbsorptionEvent -> List Atom
 leftmostPart : Expr -> Expr
 lessDeferred : List Atom -> List Atom -> List Atom
-locWithin : Loc -> Loc -> Bool
 localBindingSummary : ModuleCtx -> LetBind -> (String, BindingSummary)
 localRole : Bool -> BindingRole
 markBinders : Ref (Map Int Unit) -> List (Ref Authvar) -> Unit
@@ -61,7 +61,7 @@ methodEffArgOccs : ModuleCtx -> List (String, List Kind) -> Ty -> List (String, 
 methodEffChargedOccs : GraphCtx -> Ty -> List (String, List Atom)
 methodEffRetOccs : ModuleCtx -> List (String, List Kind) -> Ty -> List (String, List Atom)
 methodRet : Ty -> Ty
-noteArgumentShape : TcEnv -> Param -> Bool -> Authority -> Expr -> Mono -> Unit
+noteArgumentShape : TcEnv -> Param -> AlphaEnv -> Authority -> Expr -> Mono -> Unit
 notePerformSite : TcEnv -> EffRow -> Unit
 occsOfTails : GraphCtx -> List String -> List EffAtomTy -> List (String, List Atom)
 pairRowCells : Mono -> Mono -> List (Int, Int)

@@ -839,10 +839,10 @@ patterns starts an equation guard instead, as in `f x | x > 0 = x`.
   the same rule.
 - An alternative that an earlier arm, or an earlier alternative of the same unguarded
   arm, already covers warns `W-UNREACHABLE-ALT`. An arm whose alternatives are all covered
-  warns `W-UNREACHABLE-ARM` instead. Only the alternatives at the top of an arm's
-  pattern are checked, and only constructor patterns: a literal is not checked for
-  redundancy, so a repeated literal arm or alternative does not warn. In a guarded arm
-  an earlier alternative never covers a later one, since the guard may fail and retry it.
+  warns `W-UNREACHABLE-ARM` instead. Alternatives nested in a pattern are checked too,
+  and a literal covers the arms and alternatives that match only its value. A range
+  covers nothing here, and neither does an arm with a guard; in a guarded arm an earlier
+  alternative never covers a later one, since the guard may fail and retry it.
 - Exhaustiveness counts the constructors the alternatives name. On a type with a
   third constructor `Tc`, the arm `Ta | Tb => 1` alone warns `W-NONEXHAUSTIVE`, naming
   `Tc`.
@@ -1493,7 +1493,7 @@ A `foo_test.mdk` beside `foo.mdk` is the test sibling of `foo`: same directory, 
 name with `.mdk` replaced by `_test.mdk`, one level only. A sibling may import any top-level
 name of `foo`, exported or not: private values and types, the constructors of `export data`
 types, private interfaces, and the names `foo` itself imports. It sees only its own subject's
-names. A private type alias imported by name does not expand in the sibling (`type mismatch: (Int, Int) vs Pair`), so keep an alias exported when a sibling uses it. Two errors guard that privilege.
+names. Two errors guard that privilege.
 
 A file whose name does not end in `_test.mdk` cannot import a `*_test.mdk` module. The
 import is rejected with `R-TEST-MODULE-IMPORT`, located at the `import`:

@@ -59,9 +59,9 @@ liftIO2 act = Suspend (u => Done (act u))
 # TYPES_USER
 netGet : String -> <FFI "c", Net "a.com/foo"> String
 fetch : String -> <FFI "c*", Net "a.com/foo"> String
-runAsync : Async a b -> <a> b
-liftIO : (Unit -> <a> b) -> Async a b
-yld : Async a Unit
-seqIO : Async a b -> (b -> Async a c) -> Async a c
+runAsync : Async e a -> <e> a
+liftIO : (Unit -> <e> a) -> Async e a
+yld : Async e Unit
+seqIO : Async e a -> (a -> Async e b) -> Async e b
 main : <IO> Unit
-liftIO2 : (Unit -> <IO | a> b) -> Async <IO | a> b
+liftIO2 : (Unit -> <IO | e> a) -> Async <IO | e> a

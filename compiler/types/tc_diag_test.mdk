@@ -18,8 +18,9 @@ import list.{replicate, reverse, sort}
 import types.publish.{TcDiag(..), tcCode, tcLoc, tcMsg}
 import types.tc_diag.{
   erredDuring, pushAmbiguityAt, pushNoImplError, pushTypeError, pushTypeErrorAt,
-  pushTypeErrorHelpFixAt, pushTypeErrorOnce, pushTypeErrorOnceAt,
-  pushTypeErrorOncePerSite, recordTypeError, typeErrorsArmed
+  noteExprPart, pushTypeErrorHelp, pushTypeErrorHelpFixAt,
+  pushTypeErrorHelpOnceAt, pushTypeErrorOnce, pushTypeErrorOnceAt,
+  pushTypeErrorOncePerSite, recordTypeError, typeErrorsArmed, wholeExprOf
 }
 import types.tc_mono.{tconBuiltin}
 import types.tc_state.{blankModuleCtx, mctxAt, probeGraphCtx, wAll}
@@ -163,11 +164,39 @@ test "an ambiguity is one diagnostic per span, and the goal-naming message wins"
     ]
     (stored m)
 
-test "a help-bearing push folds on its text and help together, and carries its help" =
+test "a help-bearing push folds on its text and help within one expression" =
+  let inA = Some (Loc "probe.mdk" 3 4 3 6)
   let m = freshCtx ()
   pushTypeErrorHelpFixAt m TTypeMismatch siteA "text" "try this" None
+  pushTypeErrorHelpFixAt m TTypeMismatch inA "text" "try this" None
   pushTypeErrorHelpFixAt m TTypeMismatch siteB "text" "try this" None
-  pushTypeErrorHelpFixAt m TTypeMismatch siteB "text" "or this" None
+  let n = freshCtx ()
+  pushTypeErrorHelpFixAt n TTypeMismatch inA "text" "try this" None
+  pushTypeErrorHelpFixAt n TTypeMismatch siteA "text" "try this" None
+  pushTypeErrorHelpFixAt n TTypeMismatch None "text" "try this" None
+  expectEqual (2, 1) (storedCount m, storedCount n)
+
+test "spans noted as parts of one expression report once, and any other apart" =
+  let push = m at => pushTypeErrorHelpFixAt m TTypeMismatch at "text" "" None
+  let whole = Loc "probe.mdk" 3 0 3 4
+  let second = Loc "probe.mdk" 3 6 3 8
+  let third = Loc "probe.mdk" 3 10 3 12
+  let m = freshCtx ()
+  noteExprPart m second whole
+  noteExprPart m third (wholeExprOf m second)
+  push m (Some third)
+  push m (Some second)
+  push m (Some whole)
+  let n = freshCtx ()
+  push n (Some third)
+  push n (Some second)
+  expectEqual (1, 2) (storedCount m, storedCount n)
+
+test "a push once per program folds across sites, and keeps two helps apart" =
+  let m = freshCtx ()
+  pushTypeErrorHelpOnceAt m TTypeMismatch siteA "text" "try this"
+  pushTypeErrorHelpOnceAt m TTypeMismatch siteB "text" "try this"
+  pushTypeErrorHelpOnceAt m TTypeMismatch siteB "text" "or this"
   expectAll [
     expectEqual 2 (storedCount m),
     expectEqual
@@ -178,6 +207,20 @@ test "a help-bearing push folds on its text and help together, and carries its h
             TcDiag _ _ _ _ help _ => optionOr "" help)
           (wAll m.mcCells.typeErrors))),
   ]
+
+test "a push at the enclosing span is one diagnostic per binding, code, text and help" =
+  let m = mctxAt siteA (freshCtx ())
+  pushTypeError m TInfiniteType "text"
+  pushTypeError m TInfiniteType "text"
+  pushTypeErrorHelp m TInfiniteType "text" "try this"
+  pushTypeErrorHelp m TInfiniteType "text" "try this"
+  expectEqual (2, 4) (storedCount m, m.mcCells.errorsDetected.value)
+
+test "a missing impl is reported at each use" =
+  let m = freshCtx ()
+  pushNoImplError m displayRef siteA [tconBuiltin "Int"]
+  pushNoImplError m displayRef siteB [tconBuiltin "Int"]
+  expectEqual 2 (storedCount m)
 
 test "a missing impl for a builtin type is a T-NO-IMPL naming the interface and type" =
   let m = freshCtx ()

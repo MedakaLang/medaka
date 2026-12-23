@@ -100,7 +100,7 @@ test "A Set qualifier on a result admits exactly its members" = expectCheckRejec
 
 test "A returned literal lifts into a Product binder's primary axis" = expectCheckTypes
   "qualified_result_product_accept.mdk"
-  ["hostOr : Bool -> (h : String) -> String @(\"api.example.com/*\" | h)"]
+  ["hostOr : Bool -> (h : String @Http) -> String @(\"api.example.com/*\" | h)"]
 
 test "A returned literal outside a Product binder's qualifier is refused" = expectCheckReject
   (fixture "qualified_result_product_reject.mdk")

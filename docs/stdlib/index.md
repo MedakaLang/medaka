@@ -1108,8 +1108,8 @@ A persistent priority queue in which every entry has a key.
 Operations on `List a`.
 
 - [`Filterable`](list.md#filterable): `re-export of core.Filterable`
-- [`filter`](list.md#filter): `(a -> <b> Bool) -> c a -> <b> c a`
-- [`filterMap`](list.md#filtermap): `(a -> <b> Option c) -> d a -> <b> d c`
+- [`filter`](list.md#filter): `(a -> <e> Bool) -> b a -> <e> b a`
+- [`filterMap`](list.md#filtermap): `(a -> <e> Option b) -> c a -> <e> c b`
 - [`singleton`](list.md#singleton): `a -> List a`
 - [`range`](list.md#range): `Int -> Int -> List Int`
 - [`rangeStep`](list.md#rangestep): `Int -> Int -> Int -> List Int`

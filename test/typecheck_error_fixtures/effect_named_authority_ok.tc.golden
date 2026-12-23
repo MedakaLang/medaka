@@ -1,4 +1,4 @@
-apply : (a -> <b> c) -> a -> <b> c
+apply : (a -> <e> b) -> a -> <e> b
 cfg : Unit -> <FileRead "config/*"> Result String String
 cfgAlias : Unit -> <FileRead "config/*"> Result String String
 cfgApply : Unit -> <FileRead "config/*"> Result String String

@@ -136,7 +136,7 @@ factsFileCodecReading reader = ModuleFileCodec {
 
 export
 moduleFormatVersion : Int
-moduleFormatVersion = 17
+moduleFormatVersion = 18
 
 fileTag : String
 fileTag = "medaka-module"

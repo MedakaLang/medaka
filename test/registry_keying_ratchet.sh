@@ -1218,6 +1218,7 @@ effectSitesRef W -- OrdMap keyed `fn\tlabelKey`: a binding name inside this modu
 effectSummaries - -- binding-scope summary solver; keyed by scope ids of this run, which are run-unique
 errorsDetected W -- one counter; not a table
 escapedExistentialsRef W -- Map keyed by cell id; ids are run-unique
+exprPartsRef W -- Map keyed by where a source span of this module starts
 extendedBindersRef - -- Map keyed by authority-variable id; ids are run-unique
 fieldOwnerModulesRef W -- OrdMap keyed by field-owner registry key to declaring module ids; a copy of the graph-global deOwnerModules, which check 1 argues
 fieldOwnerReachRef W -- OrdMap Unit keyed by module id: the modules this module reaches through DUse
@@ -1286,6 +1287,7 @@ statedContextRef W -- keyed by the binder`s body-scope ordinal, minted once per 
 tupleCallCandidates W -- list; not keyed
 typeErrorKeySetRef W -- OrdMap keyed by the (code, location, message) triple of this module`s own diagnostics
 typeErrorMsgSetRef W -- OrdMap Unit keyed by rendered message and by message-at-site: a membership index over typeErrors of this record
+typeErrorSitesRef W -- keyed by rendered message and help: the spans typeErrors of this record holds each at
 typeErrors - -- windowed diagnostic channel; not keyed
 wideLitRanges W -- list; not keyed
 ALLOWLIST_EOF

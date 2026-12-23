@@ -21,7 +21,8 @@ import json.{Json(..), jObject, jArray}
 import tools.test_gate.{TestReportError, renderTestReportError}
 import tools.test_report.{
   GradedReport(..), cliCountFailedGradedProps, cliCountFailedGradedTests,
-  cliCountPassedGradedProps, cliCountPassedGradedTests, gradedRows
+  cliCountPassedGradedProps, cliCountPassedGradedTests, gradedRows,
+  propLineField
 }
 
 cliAllDoctestRunsOk : List (Engine, RunResult) -> Bool
@@ -106,13 +107,16 @@ allGradedTestsPass [] = True
 allGradedTestsPass (row :: rest) =
   gradedTestPassed row && allGradedTestsPass rest
 
-cliGradedPropJson : GradedProp -> Json
-cliGradedPropJson row =
+cliGradedPropJson : List (String, Int) -> GradedProp -> Json
+cliGradedPropJson lines row =
   let raw = gradedPropRaw row
   jObject
     ([
         ("engine", JString (propResultEngine raw)),
         ("name", JString (propResultName raw)),
+      ]
+      ++ propLineField lines row
+      ++ [
         ("status", JString (gradedPropStatus row)),
         ("rawStatus", JString (gradedPropRawStatus row)),
         ("detail", JString (propResultDetail raw)),
@@ -172,7 +176,7 @@ cliGradedTestReportJson : String ->
   Result TestReportError GradedReport ->
   Json
 cliGradedTestReportJson path engines outcome =
-  let GradedReport { doctests, props, tests } = gradedRows outcome
+  let GradedReport { doctests, props, propLines, tests } = gradedRows outcome
   let runEngines =
     if isOk outcome then cliDoctestRunEngineNames doctests else engines
   let known = knownRedCountProps props + knownRedCountTests tests
@@ -185,7 +189,7 @@ cliGradedTestReportJson path engines outcome =
       ++ cliTypeErrorField outcome
       ++ [
         ("doctests", cliDoctestsJson doctests),
-        ("properties", jArray (map cliGradedPropJson props)),
+        ("properties", jArray (map (cliGradedPropJson propLines) props)),
         ("tests", jArray (map cliGradedTestJson tests)),
         (
           "summary",

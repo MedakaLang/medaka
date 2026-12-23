@@ -1623,12 +1623,38 @@ determinationCandidates mctx window args unifying =
 export
 goalWindowOf : GraphCtx -> List UObligation -> GoalWindow
 goalWindowOf gctx obls =
-  let goals = indexed obls
+  let goals = indexed (distinctOpenGoals gctx obls)
   GoalWindow {
     gwGoals = goals,
     gwByIndex = fold (m (i, o) => IdMap.insert i o m) Map.empty goals,
     gwByVar = Ref (fold (m (i, o) => fileGoal gctx i o m) Map.empty goals),
   }
+
+-- [obls] in order, each open predicate once per scope: a commit made for one goal
+-- answers every other that poses the same predicate, and the sibling test gives them
+-- one verdict.  A closed goal has no variable for either to reach.
+--
+-- PERF: a long chain of one operator, or a long list literal, poses one predicate per
+-- element on one variable, and each goal in the window is tested against every
+-- sibling on its variables.
+distinctOpenGoals : GraphCtx -> List UObligation -> List UObligation
+distinctOpenGoals gctx obls = go Map.empty obls
+  where
+    go _ [] = []
+    go seen (o :: rest) =
+      let args = uOblArgs gctx o
+      match flatMap monoUnboundIds args
+        [] => go seen rest
+        id :: _ =>
+          let onVar = optionOr [] (IdMap.get id seen)
+          if anyListM (g => sameScopedGoal g (o, args)) onVar then
+            go seen rest
+          else
+            o :: go (IdMap.insert id ((o, args) :: onVar) seen) rest
+
+sameScopedGoal : (UObligation, List Mono) -> (UObligation, List Mono) -> Bool
+sameScopedGoal (g, gArgs) (o, oArgs) =
+  g.uoScope == o.uoScope && walkGoalSame g.pred.iface gArgs o.pred.iface oArgs
 
 fileGoal : GraphCtx ->
   Int ->

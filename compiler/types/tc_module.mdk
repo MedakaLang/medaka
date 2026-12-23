@@ -72,10 +72,10 @@ import types.tc_env.{
   namesToSet, publicDataDecl, publicDataDecls, withCtors
 }
 import types.tc_decls.{
-  addFieldOwners, builtinClassesGo, builtinClassesOf, declEnvSeedDataUniverse,
-  ifaceMethodSchemeRows, importerDefiners, isAliasDecl, loadDataUniverse,
-  recordDeclKinds, registerAllData, registerAllDataScoped, registerData,
-  rejectCyclicAliases, seedNumLitFromIntAnchor, sigToScheme
+  addFieldOwners, astTypeFreshTbl, builtinClassesGo, builtinClassesOf,
+  declEnvSeedDataUniverse, ifaceMethodSchemeRows, importerDefiners, isAliasDecl,
+  loadDataUniverse, recordDeclKinds, registerAllData, registerAllDataScoped,
+  registerData, rejectCyclicAliases, seedNumLitFromIntAnchor, sigToScheme
 }
 import types.tc_scope.{
   withoutAliasRows, isAliasRowName, aliasConstraintEntries,
@@ -86,11 +86,10 @@ import types.tc_scope.{
 }
 import types.tc_mono.{
   containsI, dedupI, findTvarInMonos, groupArgUnboundIds, monoScheme,
-  monoUnboundIds, schemeMono, tconBuiltin, tconUnresolved, tyVarNames,
-  unquantifiedAuthIds
+  monoUnboundIds, schemeMono, tconBuiltin, tconUnresolved, unquantifiedAuthIds
 }
 import support.util.{
-  allList, anyList, contains, dedup, dedupBy, filterList, isEmptyL, isNonEmptyL,
+  allList, anyList, contains, dedupBy, filterList, isEmptyL, isNonEmptyL,
   listLen, orElseOpt, reverseL
 }
 import types.tc_occurrence.{
@@ -126,9 +125,9 @@ import types.tc_grants.{
   recordTopGrants
 }
 import types.tc_state.{
-  callUOblsWindow, checkRunResidue, currentScopeStore, dynAtIfSome, dynJudging,
-  envAtIfSome, freshModuleCtx, mctxAt, plainModuleSeed, seedCheckRunOver, wMark,
-  wWindow
+  mctxAtIfSome, callUOblsWindow, checkRunResidue, currentScopeStore,
+  dynAtIfSome, dynJudging, envAtIfSome, freshModuleCtx, mctxAt, plainModuleSeed,
+  seedCheckRunOver, wMark, wWindow
 }
 import frontend.exhaust.{OracleAcc}
 import types.tc_solve_check.{
@@ -146,13 +145,13 @@ import types.tc_global.{
 }
 import types.tc_stamp.{InitStep, drainStampQueueArming, enqueueStampCtx}
 import types.tc_unify.{
-  openScope, captureScope, closeScope, enterLevel, exitLevel, freshTvMap,
-  freshVar, generalize, qualConstraintKey, resolvePendingJoins, rowInto,
-  settleFieldReads, settlePatLitsDeclared, unifyIn, unifyInto, widenOpenedFor
+  openScope, captureScope, closeScope, enterLevel, exitLevel, freshVar,
+  generalize, qualConstraintKey, resolvePendingJoins, rowInto, settleFieldReads,
+  settlePatLitsDeclared, unifyIn, unifyInto, widenOpenedFor
 }
 import types.tc_decls_types.{
   checkDeclaredKinds, checkImplOrphans, kindScopeOf, checkDeclAuthorityUses,
-  checkEffectParams, checkExternAliases, fromAstType
+  checkEffectParams, checkExternAliases
 }
 import types.tc_infer.{
   checkDeferredMatches, checkFixedWidthLiterals, checkWideLiterals,
@@ -1178,18 +1177,14 @@ settleClosedBody mctx bodyTy oblMark callMark dictMark =
       ++ nestedRequireGoals mctx rigidIds omEmpty bodyObls)
   rejectWithheldAmbiguity mctx rigidIds withheld bodyObls
 
--- bind each prop param `x : ty` as a monomorphic scheme in the env (fresh tyvars
--- for any free type variable in ty; props are normally concrete, e.g. `List Int`).
+-- Binds each parameter `x : ty` at the type its annotation writes, a fresh variable for
+-- each type variable in it.
 extendPropParams : TcEnv -> List PropParam -> TcEnv
 extendPropParams env [] = env
-extendPropParams env ((PropParam x _ _ ty) :: rest) =
-  let scheme =
-    monoScheme
-      (fromAstType
-        env.teDyn.dcModule
-        (freshTvMap env.teDyn.dcModule (dedup (tyVarNames ty)))
-        ty)
-  extendPropParams (extendLocalVar env x scheme) rest
+extendPropParams env ((PropParam x at _ ty) :: rest) =
+  let (declared, _, _) =
+    astTypeFreshTbl (mctxAtIfSome (Some at) env.teDyn.dcModule) ty
+  extendPropParams (extendLocalVar env x (monoScheme declared)) rest
 
 -- The settle sequence at the module's quiescence (DICT-SEMANTICS §3, §6.2 T4), over the
 -- goals on a variable a non-generalized member left open.  Such a variable in an

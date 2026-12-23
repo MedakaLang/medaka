@@ -1,5 +1,5 @@
 # META
-source_lines=3245
+source_lines=3244
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -505,9 +505,8 @@ tabKeyOf ns origin name = match mkIdent ns origin name
 
 -- The BARE name inside a key, for the residual consumers that genuinely ask a
 -- name question rather than an identity question (`noImplHint`'s
--- "is any user-declared type called this?", `rejectCyclicAliases`' name-keyed
--- dependency graph). Marked at each such call site; it never feeds a
--- lookup key.
+-- "is any user-declared type called this?"). Marked at each such call site; it
+-- never feeds a lookup key.
 export
 tabKeyName : TabKey -> String
 tabKeyName (TkIdent (Ident _ _ name)) = name

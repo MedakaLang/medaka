@@ -88,6 +88,7 @@ litEq : Lit -> Lit -> Bool
 locatedAt : (Unit -> Option Loc) -> (DiagCode, String, Option Loc) -> (DiagCode, String, Option Loc)
 lookupRecField : Oracle -> List RecPatField -> String -> Pat
 missingCtorPat : Oracle -> List String -> Map String (List (List Pat)) -> Pat
+nestedSites : (Pat -> Pat) -> Pat -> List OrSite
 newtypeArity : Decl -> List (String, Int)
 newtypeSiblings : Decl -> List (String, List String)
 newtypeTypeCtors : Decl -> List (TabKey, List String)
@@ -96,6 +97,7 @@ oGetArity : Oracle -> String -> Int
 oGetCtorFields : Oracle -> String -> Option (List String)
 oGetCtorSiblings : Oracle -> String -> Option (List String)
 oGetCtors : Oracle -> TabKey -> Option (List String)
+orSites : Pat -> List OrSite
 oracleAccEmpty : OracleAcc
 oracleAccExtend : OracleAcc -> List Decl -> OracleAcc
 oracleForPats : Oracle -> List Pat -> Oracle
@@ -131,6 +133,7 @@ tupleArityCheck : Array Char -> Int -> Option Int
 tupleArityOfName : String -> Option Int
 tupleCtorName : Int -> String
 unitCtor : String
+unreachableAlts : Oracle -> Option TabKey -> List (List Pat) -> Bool -> Pat -> List DeadAlt
 useful : Oracle -> Option TabKey -> List (List Pat) -> List Pat -> Bool
 usefulBranch : Oracle -> List (List Pat) -> List Pat -> String -> Bool
 usefulBranchIn : Oracle -> Map String (List (List Pat)) -> List Pat -> String -> Bool

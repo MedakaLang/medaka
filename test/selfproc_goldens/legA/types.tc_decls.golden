@@ -1,4 +1,4 @@
-addAliasDecl : String -> TyConOrigin -> List String -> Ty -> Int -> Bool -> Bool -> DataEnv -> DataEnv
+addAliasDecl : String -> TyConOrigin -> List String -> Ty -> Int -> DataEnv -> DataEnv
 addCtorIdentRaw : String -> TyConOrigin -> String -> ConPayload -> DataEnv -> DataEnv
 addDataTypeDecl : String -> TyConOrigin -> List String -> List Variant -> DataEnv -> DataEnv
 addFieldOwnerIdents : Ident -> String -> List Field -> DataEnv -> DataEnv
@@ -11,6 +11,7 @@ aliasDfsVisit : Map String (List String) -> Ref (Map String Unit) -> Ref (List S
 aliasDfsVisitAll : Map String (List String) -> Ref (Map String Unit) -> Ref (List String) -> Ref (Map String Unit) -> Ref (List String) -> List String -> Unit
 aliasDfsVisitNeighbors : Map String (List String) -> Ref (Map String Unit) -> Ref (List String) -> Ref (Map String Unit) -> Ref (List String) -> List String -> Unit
 aliasExpansionStep : List (TabKey, (List String, Ty)) -> Ty -> Option (TabKey, Ty)
+aliasNode : TabKey -> String
 aliasNormalDecl : List (TabKey, (List String, Ty)) -> Decl -> Decl
 aliasNormalMethod : List (TabKey, (List String, Ty)) -> IfaceMethod -> IfaceMethod
 aliasNormalRequire : List (TabKey, (List String, Ty)) -> Require -> Require
@@ -32,7 +33,7 @@ constraintMethodPredicateSlot : ModuleCtx -> List (String, Mono) -> SigVars -> L
 constraintNameMonos : List String -> List (String, Mono) -> List Mono
 constraintVarNames : Constraint -> List String
 constraintVarNamesTy : Ty -> List String
-dataEnvAddDecl : Int -> Bool -> Decl -> DataEnv -> DataEnv
+dataEnvAddDecl : Int -> Decl -> DataEnv -> DataEnv
 dataEnvFinish : DataEnv -> DataEnv
 dataEnvFromDeclsGo : Int -> List Decl -> DataEnv -> DataEnv
 dataEnvFromRowsGo : List DeclEnvModule -> DataEnv -> DataEnv
@@ -59,6 +60,7 @@ declEnvVariantFieldOwners : List Variant -> Map String (List String) -> Map Stri
 declEnvVariantOwnerModules : String -> List Variant -> Map String (List String) -> Map String (List String)
 declKindEntry : GraphCtx -> Decl -> Option (TyConOrigin, String, List Kind)
 declaredVarMonos : List (String, Mono) -> SigVars -> List (String, Mono)
+declaresAlias : String -> Decl -> Bool
 dedupBinders : List (String, Param) -> List (String, Param) -> List (String, Param)
 definerPairsOf : String -> Map String (List (String, String)) -> List (String, String)
 directIfaceSchemeRows : ModuleCtx -> Decl -> List MethodSchemeRow
@@ -87,6 +89,7 @@ krowRows : List String -> List Kind -> List Mono -> List (String, Ref Effvar)
 ktypeTvs : List String -> List Kind -> List Mono -> List (String, Mono)
 loadDataUniverse : ModuleCtx -> Int -> Unit
 locateTyAt : Option Loc -> Ty -> Ty
+mapTyLocs : (Option Loc -> Option Loc) -> Ty -> Ty
 methodDictArityOf : ModuleCtx -> String -> Int
 methodInterfacePredicateTemplate : List String -> List (String, Mono) -> List (Option Mono)
 methodPredicateSlotsOfType : ModuleCtx -> Ty -> List (String, Mono) -> SigVars -> List Int -> List MethodPredicateSlot
@@ -131,6 +134,7 @@ registerRecordInfoKeyed : ModuleCtx -> TyConOrigin -> String -> String -> List S
 registerVariants : TyConOrigin -> TcEnv -> Bool -> String -> List String -> List (Option KindAnn) -> List Variant -> List (List (String, KindAnn)) -> TcEnv
 registeringAt : Option Loc -> TcEnv -> (TcEnv -> TcEnv) -> TcEnv
 rejectCyclicAliases : ModuleCtx -> List Decl -> Unit
+reportsAlias : ModuleCtx -> TabKey -> Bool
 restAtoms : List (List Atom) -> List (List Atom)
 rowArgAtomsApp : ModuleCtx -> List (String, List Kind) -> TyConOrigin -> String -> List Ty -> Option (List (String, List Atom))
 rowArgAtomsIn : ModuleCtx -> List (String, List Kind) -> Ty -> List (String, List Atom)
@@ -158,6 +162,8 @@ tyAliasNormalFormKids : List (TabKey, (List String, Ty)) -> List TabKey -> Ty ->
 tyConNamesInConstraint : Constraint -> List String
 tyConNamesInTy : Ty -> List String
 tyVarNamesWithConstraints : Ty -> List String
+tyWithLoc : (Option Loc -> Option Loc) -> Ty -> Ty
+unlocatedTy : Ty -> Ty
 withDeclParamKinds : ModuleCtx -> List Decl -> (Unit -> a) -> a
 withSiblingOrd : List SiblingPair -> List DeclEnvModule -> List DeclEnvModule
 writtenMono : ModuleCtx -> Ty -> Mono

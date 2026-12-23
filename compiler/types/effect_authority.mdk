@@ -33,13 +33,26 @@ public export data Authority =
 
 -- id, inference level, the domain's top, whether the variable ranges over
 -- the domain's patterns only (a binder written `@L*` or `Authority L*`), and
--- the source binder's name when the variable came from a written signature.
+-- the source binder when the variable came from a written signature.
 -- Identity belongs to the cell and survives linking, as an effect variable's
 -- does, and so does the domain: a linked variable still has its label's
 -- declared schema, never the axes of the constant it was linked to.
 public export data Authvar =
-  | AUnbound Int Int Param Bool (Option String)
+  | AUnbound Int Int Param Bool (Option AuthBinder)
   | ALink Int Param Authority
+
+-- A binder as its declaration writes it: its name, and the domain written after
+-- its type (` @Store*`), empty where none is.  Both are for printing; the
+-- variable's own domain and range decide what it admits.
+public export data AuthBinder = AuthBinder {
+  abName : String,
+  abDomain : String,
+}
+
+-- A binder that writes no domain of its own.
+export
+plainBinder : String -> AuthBinder
+plainBinder n = AuthBinder { abName = n, abDomain = "" }
 
 export
 authvarId : Ref Authvar -> Int
@@ -67,10 +80,14 @@ authvarDomain cell = match !cell
   ALink _ top _ => top
 
 export
-authvarName : Ref Authvar -> Option String
-authvarName cell = match !cell
-  AUnbound _ _ _ _ name => name
+authvarBinder : Ref Authvar -> Option AuthBinder
+authvarBinder cell = match !cell
+  AUnbound _ _ _ _ binder => binder
   ALink _ _ _ => None
+
+export
+authvarName : Ref Authvar -> Option String
+authvarName cell = map (b => b.abName) (authvarBinder cell)
 
 -- Whether an unbound variable ranges over its domain's patterns only. A
 -- linked cell is no longer a variable; its target answers for it.

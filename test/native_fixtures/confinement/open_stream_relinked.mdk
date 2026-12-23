@@ -1,0 +1,44 @@
+-- An open stream is refused once the name it was opened by leads outside the
+-- grant, and goes on when the file is only moved.
+import bytes as B
+import file.{Writer, closeWriter, flush, openWriter, write}
+import fs.{createSymlink, rename}
+import io_error.{IoError(..)}
+
+code : Result IoError a -> String
+code (Ok _) = "Ok"
+code (Err e) = e.code
+
+writes : Writer p -> <FileWrite p> List String
+writes w = [
+  code (write w (B.fromArrayAssumeByteDomain [|65|])),
+  code (flush w),
+  code (closeWriter w),
+]
+
+moved : Unit -> <FileRead "*", FileWrite "*", FileLink> List String
+moved () = match openWriter "cfg/one.txt"
+  Err e => [e.code]
+  Ok w => code (rename "cfg/one.txt" "cfg/two.txt") :: writes w
+
+relinked : Unit -> <FileRead "*", FileWrite "*", FileLink> List String
+relinked () = match openWriter "cfg/three.txt"
+  Err e => [e.code]
+  Ok w =>
+    code (rename "cfg/three.txt" "cfg/four.txt")
+      :: code (createSymlink "../secret.txt" "cfg/three.txt")
+      :: writes w
+
+relinkedBound : Unit ->
+  <FileRead "cfg/*", FileWrite "cfg/*", FileLink> List String
+relinkedBound () = match openWriter "cfg/five.txt"
+  Err e => [e.code]
+  Ok w =>
+    code (rename "cfg/five.txt" "cfg/six.txt")
+      :: code (createSymlink "../secret.txt" "cfg/five.txt")
+      :: writes w
+
+main =
+  println "moved: \{debug (moved ())}"
+  println "relinked: \{debug (relinked ())}"
+  println "relinked under a bound: \{debug (relinkedBound ())}"

@@ -1,5 +1,5 @@
 # META
-source_lines=130
+source_lines=138
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Decl(..), ExternDecl(..), externBindings}
@@ -99,14 +99,22 @@ externSourceHeadRows sources =
       _ => [])
     sources
 
+-- The module and the name that `sourceExternSymbol` made [symbol] from.
+export
+externSourceName : String -> Option (String, String)
+externSourceName symbol
+  | not (stringStartsWith "$extern$u" symbol) = None
+  | otherwise = do
+    (mid, rest) <- readLenKey
+      (stringToUtf8Bytes (stringSlice 9 (stringLength symbol) symbol))
+    (name, _) <- readLenKey rest
+    Some (mid, name)
+
 export
 externDisplayName : String -> Option String
 externDisplayName symbol =
   if stringStartsWith "$extern$u" symbol then
-    let bytes = stringToUtf8Bytes (stringSlice 9 (stringLength symbol) symbol)
-    do
-      (_, rest) <- readLenKey bytes
-      map fst (readLenKey rest)
+    map snd (externSourceName symbol)
   else if stringStartsWith "$extern$r" symbol then
     map
       fst
@@ -166,8 +174,10 @@ readLenDigits bytes i n
 (DFunDef false "externRecords" ((PCons PWild (PVar "rest"))) (EApp (EVar "externRecords") (EVar "rest")))
 (DTypeSig true "externSourceHeadRows" (TyFun (TyApp (TyCon "List") (TyCon "ExternSource")) (TyCon "ExternHeadRows")))
 (DFunDef false "externSourceHeadRows" ((PVar "sources")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "s")) (EMatch (ETuple (EFieldAccess (EVar "s") "sourceBinding") (EFieldAccess (EVar "s") "sourceAbi")) (arm (PTuple (PCon "ForeignBinding") (PCon "Some" (PVar "shape"))) () (EListLit (ETuple (EFieldAccess (EVar "s") "sourceSymbol") (ETuple (EFieldAccess (EVar "s") "sourceHosts") (ETuple (EFieldAccess (EVar "shape") "parameterHeads") (EFieldAccess (EVar "shape") "resultHead")))))) (arm PWild () (EListLit))))) (EVar "sources")))
+(DTypeSig true "externSourceName" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "externSourceName" ((PVar "symbol")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "stringStartsWith") (ELit (LString "$extern$u"))) (EVar "symbol"))) (EVar "None") (EIf (EVar "otherwise") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readLenKey") (EApp (EVar "stringToUtf8Bytes") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 9))) (EApp (EVar "stringLength") (EVar "symbol"))) (EVar "symbol"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "mid") (PVar "rest")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readLenKey") (EVar "rest"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "name") PWild) () (EApp (EVar "Some") (ETuple (EVar "mid") (EVar "name"))))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "externDisplayName" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "externDisplayName" ((PVar "symbol")) (EIf (EApp (EApp (EVar "stringStartsWith") (ELit (LString "$extern$u"))) (EVar "symbol")) (EBlock (DoLet false false (PVar "bytes") (EApp (EVar "stringToUtf8Bytes") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 9))) (EApp (EVar "stringLength") (EVar "symbol"))) (EVar "symbol")))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readLenKey") (EVar "bytes"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "rest")) () (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "readLenKey") (EVar "rest"))))))))) (EIf (EApp (EApp (EVar "stringStartsWith") (ELit (LString "$extern$r"))) (EVar "symbol")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "readLenKey") (EApp (EVar "stringToUtf8Bytes") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 9))) (EApp (EVar "stringLength") (EVar "symbol"))) (EVar "symbol"))))) (EVar "None"))))
+(DFunDef false "externDisplayName" ((PVar "symbol")) (EIf (EApp (EApp (EVar "stringStartsWith") (ELit (LString "$extern$u"))) (EVar "symbol")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EVar "externSourceName") (EVar "symbol"))) (EIf (EApp (EApp (EVar "stringStartsWith") (ELit (LString "$extern$r"))) (EVar "symbol")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "readLenKey") (EApp (EVar "stringToUtf8Bytes") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 9))) (EApp (EVar "stringLength") (EVar "symbol"))) (EVar "symbol"))))) (EVar "None"))))
 (DTypeSig false "readLenKey" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Array") (TyCon "Int"))))))
 (DFunDef false "readLenKey" ((PVar "bytes")) (EApp (EApp (EApp (EVar "readLenDigits") (EVar "bytes")) (ELit (LInt 0))) (ELit (LInt 0))))
 (DTypeSig false "readLenDigits" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Array") (TyCon "Int"))))))))
@@ -206,8 +216,10 @@ readLenDigits bytes i n
 (DFunDef false "externRecords" ((PCons PWild (PVar "rest"))) (EApp (EVar "externRecords") (EVar "rest")))
 (DTypeSig true "externSourceHeadRows" (TyFun (TyApp (TyCon "List") (TyCon "ExternSource")) (TyCon "ExternHeadRows")))
 (DFunDef false "externSourceHeadRows" ((PVar "sources")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "s")) (EMatch (ETuple (EFieldAccess (EVar "s") "sourceBinding") (EFieldAccess (EVar "s") "sourceAbi")) (arm (PTuple (PCon "ForeignBinding") (PCon "Some" (PVar "shape"))) () (EListLit (ETuple (EFieldAccess (EVar "s") "sourceSymbol") (ETuple (EFieldAccess (EVar "s") "sourceHosts") (ETuple (EFieldAccess (EVar "shape") "parameterHeads") (EFieldAccess (EVar "shape") "resultHead")))))) (arm PWild () (EListLit))))) (EVar "sources")))
+(DTypeSig true "externSourceName" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
+(DFunDef false "externSourceName" ((PVar "symbol")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "stringStartsWith") (ELit (LString "$extern$u"))) (EVar "symbol"))) (EVar "None") (EIf (EVar "otherwise") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readLenKey") (EApp (EVar "stringToUtf8Bytes") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 9))) (EApp (EVar "stringLength") (EVar "symbol"))) (EVar "symbol"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "mid") (PVar "rest")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readLenKey") (EVar "rest"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "name") PWild) () (EApp (EVar "Some") (ETuple (EVar "mid") (EVar "name"))))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "externDisplayName" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "externDisplayName" ((PVar "symbol")) (EIf (EApp (EApp (EVar "stringStartsWith") (ELit (LString "$extern$u"))) (EVar "symbol")) (EBlock (DoLet false false (PVar "bytes") (EApp (EVar "stringToUtf8Bytes") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 9))) (EApp (EVar "stringLength") (EVar "symbol"))) (EVar "symbol")))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readLenKey") (EVar "bytes"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "rest")) () (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "readLenKey") (EVar "rest"))))))))) (EIf (EApp (EApp (EVar "stringStartsWith") (ELit (LString "$extern$r"))) (EVar "symbol")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "readLenKey") (EApp (EVar "stringToUtf8Bytes") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 9))) (EApp (EVar "stringLength") (EVar "symbol"))) (EVar "symbol"))))) (EVar "None"))))
+(DFunDef false "externDisplayName" ((PVar "symbol")) (EIf (EApp (EApp (EVar "stringStartsWith") (ELit (LString "$extern$u"))) (EVar "symbol")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EVar "externSourceName") (EVar "symbol"))) (EIf (EApp (EApp (EVar "stringStartsWith") (ELit (LString "$extern$r"))) (EVar "symbol")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "readLenKey") (EApp (EVar "stringToUtf8Bytes") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 9))) (EApp (EVar "stringLength") (EVar "symbol"))) (EVar "symbol"))))) (EVar "None"))))
 (DTypeSig false "readLenKey" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Array") (TyCon "Int"))))))
 (DFunDef false "readLenKey" ((PVar "bytes")) (EApp (EApp (EApp (EVar "readLenDigits") (EVar "bytes")) (ELit (LInt 0))) (ELit (LInt 0))))
 (DTypeSig false "readLenDigits" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Array") (TyCon "Int"))))))))

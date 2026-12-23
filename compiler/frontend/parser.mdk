@@ -7,10 +7,10 @@ import frontend.parse_engine.{
   PR(..), PFail(..), ParserE(..), Parser, ParseContext, ParseMark,
   ParseMode(..), newParseContext, newParseContextWith, newParseContextLines,
   runPWith, runP, contextTokens, contextOffsets, contextLineStarts,
-  contextHasTab, contextP, getPos, peekTok, peekP, peek2P, peek3P, advance,
-  emit, expectTok, failP, fatalP, fatalProblemAtP, fatalAtP, failProblem,
-  orElse as parseOrElse, many, sepBy1, mark, rewind, locOfSpan, spanLoc,
-  depthOf, withDepth, recordTrailingComma, recordUnitStart,
+  contextHasTab, contextP, getPos, peekTok, peekP, peek2P, peek3P, peek4P,
+  advance, emit, expectTok, failP, fatalP, fatalProblemAtP, fatalAtP,
+  failProblem, orElse as parseOrElse, many, sepBy1, mark, rewind, locOfSpan,
+  spanLoc, depthOf, withDepth, recordTrailingComma, recordUnitStart,
   forgetLatestUnitStart, contextCues, unexpectedTokenMsg, forgetDiscarded,
   discardedBeyond, reportedFailure, reportedFatal, noteDiscarded, renderFail
 }
@@ -3428,8 +3428,10 @@ parseExternFor pub _ = defer
   e <- getPos
   t <- peekP
   u <- peek2P
+  _ <- if endsInBindClause ty then failP bindClauseLineMsg else deferPure ()
   binds <- externBindsFor t u
   skipNewlines
+  strayBindClauseP
   deferPure
     (DExtern ExternDecl {
       edPub = pub,
@@ -3438,6 +3440,40 @@ parseExternFor pub _ = defer
       edLoc = locOfSpan ctx s e,
       edBinds = binds,
     })
+
+bindClauseLineMsg : String
+bindClauseLineMsg =
+  "each `bind` clause goes on a line of its own under the signature, all at one indentation"
+
+-- `bind c "sym"` on the signature's own line is read as arguments of its result type.
+-- Only a foreign signature is asked, whose result is never applied to a variable.
+endsInBindClause : Ty -> Bool
+endsInBindClause (TyConstrained _ t) = endsInBindClause t
+endsInBindClause (TyFun _ t) = endsInBindClause t
+endsInBindClause (TyEffect atoms _ t) =
+  any isFfiAtom atoms && spineBinds t || endsInBindClause t
+endsInBindClause _ = False
+
+isFfiAtom : EffAtomTy -> Bool
+isFfiAtom atom = atom.eatLabel == "FFI"
+
+spineBinds : Ty -> Bool
+spineBinds (TyApp (TyApp (TyApp _ (TyVar "bind")) (TyVar _)) _) = True
+spineBinds (TyApp f _) = spineBinds f
+spineBinds _ = False
+
+-- A `bind` clause left over after the signature's block, which ended at a deeper
+-- indentation.  A definition named `bind` does not end at its patterns.
+strayBindClauseP : Parser Unit
+strayBindClauseP = defer
+  t <- peekP
+  u <- peek2P
+  v <- peek3P
+  end <- peek4P
+  match (t, u, v, end)
+    (TIdent "bind", TIdent _, TString _, TNewline | TEof) =>
+      failP bindClauseLineMsg
+    _ => deferPure ()
 
 -- The indented `bind` clause lines under an extern's signature, which the
 -- layout opens as a block of their own (`frontend/lex_layout.mdk`).
@@ -3452,10 +3488,18 @@ externBindsFor _ _ = deferPure []
 externBindLines : Parser (List ExternBind)
 externBindLines = defer
   b <- externBindP
+  end <- peekP
+  _ <- bindClauseEndP end
   skipNewlines
   t <- peekP
   rest <- if t == TDedent then deferPure [] else externBindLines
   deferPure (b :: rest)
+
+bindClauseEndP : Token -> Parser Unit
+bindClauseEndP (TNewline | TDedent | TEof) = deferPure ()
+bindClauseEndP TIndent = failP bindClauseLineMsg
+bindClauseEndP _ =
+  failP "a `bind` clause ends at its symbol; remove what follows it"
 
 -- `bind <host> "<symbol>"`.  Which hosts and symbols are valid is the
 -- typechecker's question (`types/ffi_bindings.mdk`), so any lowercase host

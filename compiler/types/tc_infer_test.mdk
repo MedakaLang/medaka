@@ -279,7 +279,7 @@ main =
 
 test "a lambda-bound function is monomorphic, so two uses at different types are rejected" = checks
   "main = f => (f 'c', f True)"
-  "(Char -> <a> b) -> <a> (b, b)"
+  "(Char -> <e> a) -> <e> (a, a)"
   ["T-TYPE-MISMATCH"]
 
 test "a local function may call itself" =
@@ -851,7 +851,7 @@ test "operators relate their operands: comparison and boolean give Bool, append 
   ]
 
 test "a pipe into a value that is not a function is a type mismatch" =
-  says "main = 'c' |> 'd'" "a" ["type mismatch: Char vs Char -> <a> b"]
+  says "main = 'c' |> 'd'" "a" ["type mismatch: Char vs Char -> <e> a"]
 
 test "a list literal of three elements is rejected at the element that differs" =
   says "main = ['a', 'b', True]" "List Char" ["type mismatch: Char vs Bool"]
@@ -1132,12 +1132,12 @@ clausesGive arity clauses =
 
 test "the clauses of a function publish the arrow of their patterns to their result" = expectAll
   [
-    expectEqual ("a -> <b> a", []) (clausesGive 1 [([pvar "x"], EVar "x")]),
+    expectEqual ("a -> <e> a", []) (clausesGive 1 [([pvar "x"], EVar "x")]),
     expectEqual
-      ("Char -> <a> Bool", [])
+      ("Char -> <e> Bool", [])
       (clausesGive 1 [([charPat], trueE), ([PWild], ELit (LBool False))]),
     expectEqual
-      ("a -> b -> <c> (a, b)", [])
+      ("a -> b -> <e> (a, b)", [])
       (clausesGive 2 [([pvar "x", pvar "y"], ETuple [EVar "x", EVar "y"])]),
   ]
 
@@ -1146,12 +1146,12 @@ test "a value binding without parameters publishes its body's type" =
 
 test "clauses that return different types are a type mismatch" =
   expectEqual
-    ("a -> <b> Char", ["T-TYPE-MISMATCH"])
+    ("a -> <e> Char", ["T-TYPE-MISMATCH"])
     (clausesGive 1 [([PWild], charE), ([pvar "y"], trueE)])
 
 test "clauses whose patterns have different types are a type mismatch" =
   expectEqual
-    ("Char -> <a> Char", ["T-TYPE-MISMATCH"])
+    ("Char -> <e> Char", ["T-TYPE-MISMATCH"])
     (clausesGive 1 [([charPat], charE), ([PLit (LBool True)], charE)])
 
 test "a binding with no clauses infers nothing" =

@@ -129,13 +129,13 @@ freezeAuthority state (AProduct axes) =
   (more, FrozenProduct frozen)
 freezeAuthority state (AVar cell) = match !cell
   ALink _ _ target => freezeAuthority state (authNorm target)
-  AUnbound _ _ top pattern name => match M.get (authvarId cell) state
+  AUnbound _ _ top pattern binder => match M.get (authvarId cell) state
     Some variable => (state, FrozenVar variable)
     None =>
       let variable = FrozenVariable {
         localId = M.size state,
         domainTop = top,
         patternOnly = pattern,
-        sourceName = name,
+        sourceName = map (b => b.abName) binder,
       }
       (M.insert (authvarId cell) variable state, FrozenVar variable)

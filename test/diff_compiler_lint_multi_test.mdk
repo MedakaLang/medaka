@@ -19,7 +19,8 @@
 
 import compiler_cli_test_support.{boundedInTree, inFreshDirOf, writeEach}
 import regex.{compileOrPanic, isMatch}
-import fs.{makeDirAll}
+import bytes.{fromArrayAssumeByteDomain}
+import fs.{makeDirAll, writeFileBytes}
 import string.{contains, lines, replaceAll, startsWith, unwords}
 import env
 import test_process.{medakaBin, medakaRoot, underRoot}
@@ -211,6 +212,25 @@ malformedLintIn dir =
 
 test "malformed lint input is diagnosed on every output path" =
   inFreshDirOf malformedLintIn (e => fail e)
+
+-- A file `lint` cannot read, as `check --json` states it: one error with no range.
+unreadLintIn : String -> <Exec, FileWrite, IO> Expectation
+unreadLintIn dir =
+  let path = "\{dir}/latin1.mdk"
+  let stated =
+    """{"code":"R-FILE-NOT-UTF8","kind":"resolve","message":"\{path}: not valid UTF-8; re-save the file as UTF-8","range":null,"severity":1,"source":"medaka"}"""
+  let latin1 = fromArrayAssumeByteDomain [|120, 32, 61, 32, 233, 10|]
+  match writeFileBytes path latin1
+    Err e => fail "could not write \{path}: \{display e}"
+    Ok () => match lintBoth ["lint", "--json", path]
+      Err e => fail "could not run lint: \{e}"
+      Ok (exit, both) => expectAll [
+        expectEqual 1 exit,
+        expectTextContainsAll [stated] both,
+      ]
+
+test "a file lint cannot read is an error under --json" =
+  inFreshDirOf unreadLintIn (e => fail e)
 
 test "repl survives malformed input with session state intact" =
   match boundedInTree 120 "sh" [

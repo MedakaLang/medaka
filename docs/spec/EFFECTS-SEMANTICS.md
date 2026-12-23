@@ -741,8 +741,9 @@ is the safe default):
 | string interpolation `"s\{e}…"` | the `++`-chain rule, with each part `\{e}` read like `e` written directly (the prelude's `display` is the identity at `String`; under a program's own `display` the part is `⊤`): the leading literal `s` is the known prefix, extended to `s*` by the first interpolated expression |
 | `let x = e₁ in …x…` | propagate `α(e₁)` to uses of `x` |
 | `if c then e₁ else e₂` | `α(e₁) ⊔ α(e₂)` (join of branch authorities) |
-| `match … { … ⇒ eᵢ }` | `⊔ᵢ α(eᵢ)` (join over arms) |
-| a value whose checked type is `τ @q` | `q`, including variables, application results and field reads |
+| `match … { … ⇒ eᵢ }` | `⊔ᵢ α(eᵢ)` (join over arms); an arm whose pattern is a name binds it to the scrutinee as a `let` does |
+| `r.f`, for `r` a name or a field of one | `q` where the field's type at `r`'s checked type is `τ @q`, `⊤` otherwise |
+| any other value whose checked type is `τ @q` | `q`, including variables and application results |
 | application result, parameter, or field without an authority qualifier; anything else | `⊤` |
 
 **Extending an authority variable gives the domain's top.** No term names the
@@ -897,8 +898,9 @@ body's abstraction. Where the expression is a lambda, the written arrow is known
 before its body is judged: its parameters have the arrow's parameter types and its
 body flows into the arrow's result, one arrow after another. So `q => load q` is a
 `(p : String) →^<Store p> Int` wherever it is written against that type: as a signed
-binding's body, as the body of a method's clause or default, as a supplied field, and
-under an annotation. A flexible `κ` accumulates lower bounds by
+binding's body, as the body of a method's clause or default, as a supplied field,
+under an annotation, and as a branch of an `if`, an arm of a `match` or the last
+expression of a block or `let` that is itself written against that type. A flexible `κ` accumulates lower bounds by
 symbolic join, subject to its upper bounds; the scope that owns it takes the
 least solution, variables bounded by each other collapsing to one representative
 first. A pattern-ranging `κ` takes the least solution among patterns, `π` of
@@ -1046,7 +1048,11 @@ the binder: in `look : String @p -> <Env p> String`, or under an index, the top
 would admit an argument the value never did, so such a field is reached by a
 pattern; an update of
 such a record replaces every field that mentions the binder or none of them,
-since one binder cannot name two values at different authorities; and an
+since one binder cannot name two values at different authorities (a record's
+own authority parameter follows the same reasoning: an update that replaces
+every field that mentions it has the index the new values give it,
+`{ base | root = "b/y" } : H "b/y"` for `base : H "a/x"`, and any other update
+keeps the base's index and holds the new values to it); and an
 unsigned binding whose authority variable occurs in no argument position of
 its type publishes the top for it (`mkRaw = Raw` is `Int -> Raw *`), while a
 written signature publishes as written.
@@ -1405,7 +1411,9 @@ for `ρ = e` and for `ρ = <Store p | e>`. The scope that owns `ρ` takes the le
 row its other bounds allow (§6.8), so `ρ` holds `Store p` only where something else
 puts it there. An open authority κ in `<Store κ | ρ>` is that shared atom once a value
 bounds it below by `p`: the other side covers `Store κ` only for `κ ⊑ p`, which leaves
-`κ = p`. An impl head
+`κ = p`. The atoms are compared element by element (§2.2): where the other side's atom
+is `Store ("a" | q)` and the bounds of `κ` cover only `q`, the two share `Store q`, and
+`ρ` must hold `Store "a"`, not the whole atom. An impl head
 abstracts over an authority index — `impl I (Handle p)` covers every index,
 since an instance is chosen by the type's head and the index is erased — so a
 written term in an impl head's `Authority` slot is refused. This remains true when ordinary
@@ -1861,15 +1869,11 @@ cannot move a bound it runs under (§2.3). Five edges bound that claim:
   Closing that needs the operation itself to resolve beneath the granted
   directory (`openat` with `O_NOFOLLOW`, or `openat2` with `RESOLVE_BENEATH`),
   which the runtime does not do.
-- **The wasm target.** Its host reads the path alone and cannot refuse one, so
-  `medaka build --target wasm` accepts a program only when no grant it writes
-  for a function that can reach a file operation needs a check: each is the
-  whole domain or a set of exact paths (no `*`). A grant parameter a wrapper
-  forwards (`fs.readLines`, `fs.isFile`) is not written there, and holds only
-  what its callers write, so a wrapper builds under a whole-domain caller. A
-  narrower grant (`"cfg/*"`) is a compile-time error at the call that writes
-  it, in the program's own code. A closed declared file bound that needs a
-  physical check is refused as well, even when the call's own grant is exact.
+- **The wasm target.** Its host makes the same check, for a pattern grant
+  (`"cfg/*"`) as for an exact path, against the call's grant and each enclosing
+  declared bound (WASM-SEMANTICS §3). The browser's in-memory file system has no
+  symbolic links, and the host measures a path against Linux's `PATH_MAX` on every
+  platform.
 - **Sourceless authorities.** An authority opened from an existential, and an
   instance head's index inside a method body, have no caller to supply them
   and are granted the whole domain. The escape check holds the declaration

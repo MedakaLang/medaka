@@ -1,1 +1,1 @@
-TYPE ERROR: `speak` performs <Stdout> on a caller-chosen row <a>; declare it, `<Stdout | a>`, or perform it through an argument
+TYPE ERROR: `speak` performs <Stdout> on a caller-chosen row <e>; declare it, `<Stdout | e>`, or perform it through an argument

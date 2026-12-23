@@ -225,6 +225,8 @@ Columns: `name | holds | lifetime | owner-today | writers | reset | target | int
 | SiteCtx.sxModule | the ModuleCtx of the module the resolver walk runs in (in the drain, the stamp record entered for it) | module | SiteCtx | siteFor (called by stampNoting with the entered stamp record, and by every walk that starts outside a stamp) | none (immutable; a nested walk gets an updated copy with the same record) | ModuleCtx | n/a | - | - |
 | ModuleCells.typeErrors | windowed diagnostic output channel | module | ModuleCtx | recordTypeError, replaceAmbiguityAt | freshModuleCtx | ModuleCtx | no | - | #1146 |
 | ModuleCells.typeErrorMsgSetRef | membership index over typeErrors rendered messages | module | ModuleCtx | recordTypeError, replaceAmbiguityAt | freshModuleCtx | ModuleCtx | no | - | #2068 |
+| ModuleCells.typeErrorSitesRef | the spans each rendered message and help was reported at | module | ModuleCtx | indexTypeError | freshModuleCtx | ModuleCtx | no | - | #4012 |
+| ModuleCells.exprPartsRef | the spans that pose one goal with others of their expression, each with a span standing for them all | module | ModuleCtx | noteExprPart | freshModuleCtx | ModuleCtx | no | - | #4012 |
 | ModuleCells.ambiguitySitesRef | spans holding a T-AMBIGUOUS-INSTANCE | module | ModuleCtx | pushAmbiguityAt | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.ambiguityVarsRef | boundary-owned variables already reported ambiguous | module | ModuleCtx | pushBoundaryAmbiguity | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.errorsDetected | control signal counting detected type errors | module | ModuleCtx | noteTypeErrorDetected | freshModuleCtx | ModuleCtx | no | - | #1146 |

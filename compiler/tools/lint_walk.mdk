@@ -48,6 +48,8 @@ import driver.loader.{
   packageFaultsOf,
   projectRootOfPath,
   readDeps,
+  readSourceE,
+  sourceNotUtf8Message,
   targetSearchRoots,
 }
 import support.cli_targets.{collectMdkFiles}
@@ -67,9 +69,11 @@ import driver.diagnostics.{
   Diag(..),
   DiagId(..),
   ppSeverity,
+  mkDiag,
   readFileSafe,
   parseErrDiag,
 }
+import support.diag_codes.{DiagCode(..)}
 import support.util.{
   contains,
   listLen,
@@ -1604,11 +1608,8 @@ findingToDiag f =
 -- Shared by `medaka lint --json` (medaka_cli.mdk) and the medaka_check MCP
 -- tool (mcp.mdk) so both surfaces serialize through the SAME envelope
 -- `check --json` uses, with the lint rule name landing in each diagnostic's
--- "code" (via `findingToDiag`).  Uses `readFileSafe` (the same ""-on-read-error
--- helper `checkJsonFile` uses), so an unreadable path parses as empty source
--- and yields `(path, "", [], <positions of "">, [])` — total, no crash, and
--- consistent with `check --json`'s own file-variant behaviour on a missing
--- target. A `Finding` at a nested sub-expression (`exprRuleVisitors`)
+-- "code" (via `findingToDiag`).  A path that cannot be read has one unlocated
+-- error, under the code `check --json` gives it. A `Finding` at a nested sub-expression (`exprRuleVisitors`)
 -- carries THAT expression's own location,
 -- not the enclosing decl's.
 -- `idx` is the stdlib reference index.  It is a PARAMETER rather than something
@@ -1623,24 +1624,39 @@ lintFileDiagTripleParsed : StdlibIndex ->
   List String ->
   String ->
   <IO> (String, String, List Diag, Positions, List Decl)
-lintFileDiagTripleParsed idx disable only deny path =
-  let src = readFileSafe path
-  match lintParseSource src
-    Err e => (path, src, [parseErrDiag path e], Positions [] [] 0 [], [])
-    Ok (decls, pos) =>
-      let facts = mkFileFactsAt path src decls pos
-      let allFindings =
-        applySuppressionsDirs
-          (factDirectives facts)
-          (lintProgramFacts idx (selectRules only disable) path facts pos decls)
-      let findings = applyFindingFilters disable only deny allFindings
-      (
-        path,
-        src,
-        map findingToDiag (demoteOverComments path src findings),
-        pos,
-        decls,
-      )
+lintFileDiagTripleParsed idx disable only deny path = match readSourceE path
+  Ok src => lintSourceTriple idx disable only deny path src
+  Err failure => (path, "", [unreadDiag path failure], Positions [] [] 0 [], [])
+
+unreadDiag : String -> Option String -> Diag
+unreadDiag path None =
+  mkDiag SevError RFileNotUtf8 (sourceNotUtf8Message path) None
+unreadDiag path (Some reason) =
+  mkDiag SevError RFileNotFound "cannot read file `\{path}`: \{reason}" None
+
+lintSourceTriple : StdlibIndex ->
+  List String ->
+  List String ->
+  List String ->
+  String ->
+  String ->
+  <IO> (String, String, List Diag, Positions, List Decl)
+lintSourceTriple idx disable only deny path src = match lintParseSource src
+  Err e => (path, src, [parseErrDiag path e], Positions [] [] 0 [], [])
+  Ok (decls, pos) =>
+    let facts = mkFileFactsAt path src decls pos
+    let allFindings =
+      applySuppressionsDirs
+        (factDirectives facts)
+        (lintProgramFacts idx (selectRules only disable) path facts pos decls)
+    let findings = applyFindingFilters disable only deny allFindings
+    (
+      path,
+      src,
+      map findingToDiag (demoteOverComments path src findings),
+      pos,
+      decls,
+    )
 
 -- `lintFileDiagTripleParsed`, dropping the parse — the shape every existing
 -- caller that does not need the project-rule tier's inputs still wants.
