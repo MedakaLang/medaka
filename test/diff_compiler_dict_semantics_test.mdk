@@ -4663,6 +4663,17 @@ table = [
     codes = [],
   },
   Row {
+    entry = "signed-member-goal-stays-its-own.mdk",
+    label =
+      "§4.2 OD2 in a recursive group: a signed member's goal on a variable an unsigned member does not quantify is no part of the unsigned member's context",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "t\n(7,t)(7,t)t\n(4,5)5\n",
+    codes = [],
+  },
+  Row {
     entry = "match-goal-variable-ambiguous.mdk",
     label =
       "§6.2 T4 at a repeated head variable: an open goal that one instance matches only by binding is ambiguous, not answered by the other",
@@ -6466,7 +6477,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 574
+tableRows = 575
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —
