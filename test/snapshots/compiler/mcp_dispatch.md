@@ -1,5 +1,5 @@
 # META
-source_lines=727
+source_lines=730
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/mcp_dispatch.mdk — the MCP tool `medaka_explain_dispatch`: its input
@@ -14,7 +14,7 @@ import frontend.lexer.{tokenizeWithOffsetPairs}
 import json.{Json(..), asInt, get, jArray, jObject}
 import list.{last, lookup, sort, unique, zipWith}
 import path.{stem}
-import string.{join, trim}
+import string.{join, stripPrefix, trim}
 import support.path.{hostTextAt}
 import support.source_index.{
   SourceIndex, indexSource, offsetToSourcePosition, offsetToUtf16Position,
@@ -497,14 +497,17 @@ implKind : ImplSource -> String
 implKind (WrittenImpl _) = "impl"
 implKind (DerivedImpl _) = "derived impl"
 
+pathOf : String -> String
+pathOf uri = optionOr uri (stripPrefix "file://" uri)
+
 implText : Sources -> ImplFacts -> String
 implText sources facts =
   let context = match facts.implRequires
     [] => ""
     some => " requires \{join ", " some}"
   let place = match implPlace sources facts
-    Some (uri, Some range) => " at \{uri}:\{startText range}"
-    Some (uri, None) => " in \{uri}"
+    Some (uri, Some range) => " at \{pathOf uri}:\{startText range}"
+    Some (uri, None) => " in \{pathOf uri}"
     None => ""
   "`\{implKind facts.implSource} \{facts.implHead}\{context}` of module `\{sources.scNames facts.implModule}`\{place}"
 
@@ -737,7 +740,7 @@ implJson sources facts =
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "asInt" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "lookup" false) (mem "sort" false) (mem "unique" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("path") ((mem "stem" false))))
-(DUse false (UseGroup ("string") ((mem "join" false) (mem "trim" false))))
+(DUse false (UseGroup ("string") ((mem "join" false) (mem "stripPrefix" false) (mem "trim" false))))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "offsetToSourcePosition" false) (mem "offsetToUtf16Position" false) (mem "sourcePositionToOffset" false) (mem "utf16PositionToOffset" false))))
 (DUse false (UseGroup ("tools" "agent_explain") ((mem "Answer" true) (mem "Failure" true) (mem "Finding" true) (mem "Observation" true) (mem "Place" true) (mem "Verdict" true) (mem "explainAt" false))))
@@ -842,8 +845,10 @@ implJson sources facts =
 (DTypeSig false "implKind" (TyFun (TyCon "ImplSource") (TyCon "String")))
 (DFunDef false "implKind" ((PCon "WrittenImpl" PWild)) (ELit (LString "impl")))
 (DFunDef false "implKind" ((PCon "DerivedImpl" PWild)) (ELit (LString "derived impl")))
+(DTypeSig false "pathOf" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "pathOf" ((PVar "uri")) (EApp (EApp (EVar "optionOr") (EVar "uri")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "file://"))) (EVar "uri"))))
 (DTypeSig false "implText" (TyFun (TyCon "Sources") (TyFun (TyCon "ImplFacts") (TyCon "String"))))
-(DFunDef false "implText" ((PVar "sources") (PVar "facts")) (EBlock (DoLet false false (PVar "context") (EMatch (EFieldAccess (EVar "facts") "implRequires") (arm (PList) () (ELit (LString ""))) (arm (PVar "some") () (EBinOp "++" (EBinOp "++" (ELit (LString " requires ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EVar "some")))) (ELit (LString "")))))) (DoLet false false (PVar "place") (EMatch (EApp (EApp (EVar "implPlace") (EVar "sources")) (EVar "facts")) (arm (PCon "Some" (PTuple (PVar "uri") (PCon "Some" (PVar "range")))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " at ")) (EApp (EVar "$core.display") (EVar "uri"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "startText") (EVar "range")))) (ELit (LString "")))) (arm (PCon "Some" (PTuple (PVar "uri") (PCon "None"))) () (EBinOp "++" (EBinOp "++" (ELit (LString " in ")) (EApp (EVar "$core.display") (EVar "uri"))) (ELit (LString "")))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "implKind") (EFieldAccess (EVar "facts") "implSource")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "facts") "implHead"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "context"))) (ELit (LString "` of module `"))) (EApp (EVar "$core.display") (EApp (EFieldAccess (EVar "sources") "scNames") (EFieldAccess (EVar "facts") "implModule")))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "place"))) (ELit (LString ""))))))
+(DFunDef false "implText" ((PVar "sources") (PVar "facts")) (EBlock (DoLet false false (PVar "context") (EMatch (EFieldAccess (EVar "facts") "implRequires") (arm (PList) () (ELit (LString ""))) (arm (PVar "some") () (EBinOp "++" (EBinOp "++" (ELit (LString " requires ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EVar "some")))) (ELit (LString "")))))) (DoLet false false (PVar "place") (EMatch (EApp (EApp (EVar "implPlace") (EVar "sources")) (EVar "facts")) (arm (PCon "Some" (PTuple (PVar "uri") (PCon "Some" (PVar "range")))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " at ")) (EApp (EVar "$core.display") (EApp (EVar "pathOf") (EVar "uri")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "startText") (EVar "range")))) (ELit (LString "")))) (arm (PCon "Some" (PTuple (PVar "uri") (PCon "None"))) () (EBinOp "++" (EBinOp "++" (ELit (LString " in ")) (EApp (EVar "$core.display") (EApp (EVar "pathOf") (EVar "uri")))) (ELit (LString "")))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "implKind") (EFieldAccess (EVar "facts") "implSource")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "facts") "implHead"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "context"))) (ELit (LString "` of module `"))) (EApp (EVar "$core.display") (EApp (EFieldAccess (EVar "sources") "scNames") (EFieldAccess (EVar "facts") "implModule")))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "place"))) (ELit (LString ""))))))
 (DTypeSig false "startText" (TyFun (TyCon "Json") (TyCon "String")))
 (DFunDef false "startText" ((PVar "range")) (EApp (EApp (EVar "optionOr") (ELit (LString "?"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (ELit (LString "start"))) (EVar "range"))) (ELam ((PVar "start")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "intField") (ELit (LString "line"))) (EVar "start"))) (ELam ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "intField") (ELit (LString "character"))) (EVar "start"))) (ELam ((PVar "col")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "col"))) (ELit (LString ""))))))))))))
 (DTypeSig false "rangeText" (TyFun (TyCon "Json") (TyCon "String")))
@@ -905,7 +910,7 @@ implJson sources facts =
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "asInt" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "lookup" false) (mem "sort" false) (mem "unique" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("path") ((mem "stem" false))))
-(DUse false (UseGroup ("string") ((mem "join" false) (mem "trim" false))))
+(DUse false (UseGroup ("string") ((mem "join" false) (mem "stripPrefix" false) (mem "trim" false))))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "offsetToSourcePosition" false) (mem "offsetToUtf16Position" false) (mem "sourcePositionToOffset" false) (mem "utf16PositionToOffset" false))))
 (DUse false (UseGroup ("tools" "agent_explain") ((mem "Answer" true) (mem "Failure" true) (mem "Finding" true) (mem "Observation" true) (mem "Place" true) (mem "Verdict" true) (mem "explainAt" false))))
@@ -1010,8 +1015,10 @@ implJson sources facts =
 (DTypeSig false "implKind" (TyFun (TyCon "ImplSource") (TyCon "String")))
 (DFunDef false "implKind" ((PCon "WrittenImpl" PWild)) (ELit (LString "impl")))
 (DFunDef false "implKind" ((PCon "DerivedImpl" PWild)) (ELit (LString "derived impl")))
+(DTypeSig false "pathOf" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "pathOf" ((PVar "uri")) (EApp (EApp (EVar "optionOr") (EVar "uri")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "file://"))) (EVar "uri"))))
 (DTypeSig false "implText" (TyFun (TyCon "Sources") (TyFun (TyCon "ImplFacts") (TyCon "String"))))
-(DFunDef false "implText" ((PVar "sources") (PVar "facts")) (EBlock (DoLet false false (PVar "context") (EMatch (EFieldAccess (EVar "facts") "implRequires") (arm (PList) () (ELit (LString ""))) (arm (PVar "some") () (EBinOp "++" (EBinOp "++" (ELit (LString " requires ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EVar "some")))) (ELit (LString "")))))) (DoLet false false (PVar "place") (EMatch (EApp (EApp (EVar "implPlace") (EVar "sources")) (EVar "facts")) (arm (PCon "Some" (PTuple (PVar "uri") (PCon "Some" (PVar "range")))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " at ")) (EApp (EVar "$core.display") (EVar "uri"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "startText") (EVar "range")))) (ELit (LString "")))) (arm (PCon "Some" (PTuple (PVar "uri") (PCon "None"))) () (EBinOp "++" (EBinOp "++" (ELit (LString " in ")) (EApp (EVar "$core.display") (EVar "uri"))) (ELit (LString "")))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "implKind") (EFieldAccess (EVar "facts") "implSource")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "facts") "implHead"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "context"))) (ELit (LString "` of module `"))) (EApp (EVar "$core.display") (EApp (EFieldAccess (EVar "sources") "scNames") (EFieldAccess (EVar "facts") "implModule")))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "place"))) (ELit (LString ""))))))
+(DFunDef false "implText" ((PVar "sources") (PVar "facts")) (EBlock (DoLet false false (PVar "context") (EMatch (EFieldAccess (EVar "facts") "implRequires") (arm (PList) () (ELit (LString ""))) (arm (PVar "some") () (EBinOp "++" (EBinOp "++" (ELit (LString " requires ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EVar "some")))) (ELit (LString "")))))) (DoLet false false (PVar "place") (EMatch (EApp (EApp (EVar "implPlace") (EVar "sources")) (EVar "facts")) (arm (PCon "Some" (PTuple (PVar "uri") (PCon "Some" (PVar "range")))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " at ")) (EApp (EVar "$core.display") (EApp (EVar "pathOf") (EVar "uri")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "startText") (EVar "range")))) (ELit (LString "")))) (arm (PCon "Some" (PTuple (PVar "uri") (PCon "None"))) () (EBinOp "++" (EBinOp "++" (ELit (LString " in ")) (EApp (EVar "$core.display") (EApp (EVar "pathOf") (EVar "uri")))) (ELit (LString "")))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "implKind") (EFieldAccess (EVar "facts") "implSource")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "facts") "implHead"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "context"))) (ELit (LString "` of module `"))) (EApp (EVar "$core.display") (EApp (EFieldAccess (EVar "sources") "scNames") (EFieldAccess (EVar "facts") "implModule")))) (ELit (LString "`"))) (EApp (EVar "$core.display") (EVar "place"))) (ELit (LString ""))))))
 (DTypeSig false "startText" (TyFun (TyCon "Json") (TyCon "String")))
 (DFunDef false "startText" ((PVar "range")) (EApp (EApp (EVar "optionOr") (ELit (LString "?"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (ELit (LString "start"))) (EVar "range"))) (ELam ((PVar "start")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "intField") (ELit (LString "line"))) (EVar "start"))) (ELam ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "intField") (ELit (LString "character"))) (EVar "start"))) (ELam ((PVar "col")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "col"))) (ELit (LString ""))))))))))))
 (DTypeSig false "rangeText" (TyFun (TyCon "Json") (TyCon "String")))

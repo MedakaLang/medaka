@@ -1,13 +1,14 @@
 -- compiler/tools/mcp_summary.mdk — an MCP tool's JSON answer as text.
 --
--- Each function reads the document a tool returns as structuredContent and
--- says the same thing in lines a person or a model can act on without it: codes,
--- ranges, messages and fixes. Nothing is cut off. Two things are shortened, and
--- are whole in the document: files with no diagnostics are counted, not named,
--- and doctests that passed are listed by line.
+-- Each function reads the document a tool computes and says the same thing in
+-- lines a person or a model can act on without it: codes, ranges, messages,
+-- fixes, and the source line of a use. This text is the whole answer of a
+-- session that is not sent the document. Nothing is cut off. Three things are
+-- shortened: files with no diagnostics are counted, not named, doctests that
+-- passed are listed by line, and a use is placed by where it starts.
 import json.{Json(..), asArray, asInt, asString, get, jObject, render}
 import list.{groupBy, partition}
-import string.{contains, replaceAll}
+import string.{contains, replaceAll, stripPrefix}
 import support.util.{joinWith}
 
 -- # Reading a document
@@ -60,10 +61,24 @@ rangeText j = do
 rangeOf : Json -> Option String
 rangeOf j = andThen (get "range" j) rangeText
 
+-- A file as a path a shell or a file reader takes: without the scheme of a URI.
+pathText : Json -> String
+pathText location =
+  let uri = textOr "?" "uri" location
+  optionOr uri (stripPrefix "file://" uri)
+
 export
 locationText : Json -> String
 locationText location =
-  "\{textOr "?" "uri" location}:\{optionOr "?" (rangeOf location)}"
+  "\{pathText location}:\{optionOr "?" (rangeOf location)}"
+
+-- Where a location starts, and the source line there when the answer has it.
+startLine : Json -> String
+startLine location =
+  let at = optionOr "?" (startOf "range" location)
+  match textField "text" location
+    Some text => "\{at}  \{text}"
+    None => at
 
 -- # Diagnostics
 
@@ -88,7 +103,7 @@ diagnosticsSummary doc =
 cleanScope : List Json -> String
 cleanScope [] = ""
 cleanScope [file] = " in \{textOr "?" "file" file}"
-cleanScope files = " in \{length files} files (named in `files`)"
+cleanScope files = " in \{length files} files"
 
 export
 severityCounts : List Json -> String
@@ -226,7 +241,7 @@ export
 outlineSummary : Json -> String
 outlineSummary doc =
   let symbols = items "symbols" doc
-  let uri = option "?" (textOr "?" "uri") (get "origin" doc)
+  let uri = option "?" pathText (get "origin" doc)
   let partial = match textField "completeness" doc
     Some "partial" => [
       "PARTIAL (\{textOr "?" "stop" doc}): the source was not read to its end, so declarations may be missing.",
@@ -331,13 +346,18 @@ missLines doc =
 
 definitionLines : Json -> List String
 definitionLines doc =
-  ["Defined at \{joinWith ", " (map locationText (items "locations" doc))}."]
+  flatMap
+    (location =>
+      "Defined at \{locationText location}"
+        :: option [] (text => ["  \{text}"]) (textField "text" location))
+    (items "locations" doc)
 
 referencesLines : Json -> List String
 referencesLines doc =
   let locations = items "locations" doc
   let runs = groupBy (a b => textField "uri" a == textField "uri" b) locations
-  "\{counted (length locations) "reference"}." :: map referenceLine runs
+  "\{counted (length locations) "reference"} in \{counted (length runs) "file"}, each at the line:col it starts."
+    :: flatMap referenceLines runs
 
 implementationsLines : Json -> List String
 implementationsLines doc = match textField "note" doc
@@ -367,18 +387,23 @@ incompleteLines doc = match get "incomplete" doc
   None => []
   Some why =>
     map
-      (reason => "INCOMPLETE: \{reason}")
-      (limitReason why
-        ++ unparsedReason why
-        ++ (if isSet "fileLimitReached" why then
-          ["the project has more files than one call reads"]
-        else
-          [])
-        ++ otherProjectsReason why
-        ++ unresolvedReason why
-        ++ withoutNameReason why
-        ++ map unplacedReason (items "unplacedUses" why)
-        ++ possibleReason why)
+        (reason => "INCOMPLETE: \{reason}")
+        (limitReason why
+          ++ unparsedReason why
+          ++ (if isSet "fileLimitReached" why then
+            ["the project has more files than one call reads"]
+          else
+            [])
+          ++ otherProjectsReason why
+          ++ unresolvedReason why
+          ++ withoutNameReason why
+          ++ map unplacedReason (items "unplacedUses" why)
+          ++ possibleReason why)
+      ++ flatMap
+        referenceLines
+        (groupBy
+          (a b => textField "uri" a == textField "uri" b)
+          (items "possibleUses" why))
 
 limitReason : Json -> List String
 limitReason why = match intField "limitReached" why
@@ -419,14 +444,17 @@ withoutNameReason why = match items "usesWithoutName" why
 
 unplacedReason : Json -> String
 unplacedReason row =
-  "\{counted (countField "count" row) "more use"} somewhere in \{textOr "?" "uri" row} lines \{countField "firstLine" row}-\{countField "lastLine" row}"
+  "\{counted (countField "count" row) "more use"} somewhere in \{pathText row} lines \{countField "firstLine" row}-\{countField "lastLine" row}"
 
 possibleReason : Json -> List String
 possibleReason why = match intField "possibleFieldUses" why
   None => []
-  Some n => [
-    "\{counted n "access"} to a field of this name may read this one or another: \{textOr "" "note" why}",
-  ]
+  Some n =>
+    let places =
+      if n == 1 then "1 more place reads" else "\{n} more places read"
+    [
+      "\{places} a field of this name, this one or another record's or the value of a `Ref`. The type before the `.` decides, and they are:",
+    ]
 
 {- | A medaka_symbols search: each symbol with its place, handle, signature, doc
    comment and body. -}
@@ -453,7 +481,10 @@ symbolRowLines whole row =
     Some _ => " in \{textOr "?" "module" row} at \{locationText row}"
   let secret =
     if get "public" row == Some (JBool False) then ", private" else ""
-  let handle = option "" (h => ", handle \{h}") (textField "handle" row)
+  let handle = match (textField "address" row, textField "handle" row)
+    (Some address, _) => ", `name`: \{address}"
+    (None, Some h) => ", handle \{h}"
+    (None, None) => ""
   let below key =
     option [] (text => ["  \{key}: \{indented text}"]) (textField key row)
   "\{textOr "?" "name" row} (\{textOr "?" "kind" row}\{owner}\{secret})\{place}\{handle}"
@@ -466,7 +497,8 @@ identifiersText ids =
     ", "
     (map (i => "\{textOr "?" "name" i} (col \{countField "col" i})") ids)
 
-referenceLine : List Json -> String
-referenceLine [] = ""
-referenceLine (uses@(first :: _)) =
-  "\{textOr "?" "uri" first}: \{joinWith ", " (map (use => optionOr "?" (rangeOf use)) uses)}"
+-- The uses in one file: its path, then a line for each.
+referenceLines : List Json -> List String
+referenceLines [] = []
+referenceLines (uses@(first :: _)) =
+  pathText first :: map (use => "  \{startLine use}") uses
