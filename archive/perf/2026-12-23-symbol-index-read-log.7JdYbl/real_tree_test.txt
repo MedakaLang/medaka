@@ -1,0 +1,65 @@
+-- Appended to compiler/tools/agent_symbols_test.mdk for the run, and not kept there.
+-- It needs `readFile`, `appendFile` from `fs` and `Session` from `tools.agent_symbols`.
+-- [realTree] is a second worktree of the baseline commit; [stagesDir] is where
+-- stages.py wrote the stages.  Run with
+--   medaka test compiler/tools/agent_symbols_test.mdk --filter "zz the real tree"
+-- and restore the tree after.
+
+realTree : String
+realTree = "<a worktree of the baseline>"
+
+stagesDir : String
+stagesDir = "<the directory stages.py wrote>"
+
+putRow : String -> <IO> Unit
+putRow row = match splitOnce "\t" row
+  Some (rel, from) => match readFile from
+    Ok text =>
+      let _ = writeText "\{realTree}/\{rel}" text
+      ()
+    Err _ => ()
+  None => ()
+
+applyStage : Int -> <IO> Option String
+applyStage n = match readFile "\{stagesDir}/\{intToString n}.txt"
+  Err _ => None
+  Ok manifest => match textLines manifest
+    [] => None
+    label :: rows =>
+      each putRow rows
+      Some label
+
+firstDiff : Int -> List String -> List String -> String
+firstDiff n (a :: restA) (b :: restB) =
+  if a == b then firstDiff (n + 1) restA restB else "line \{intToString n}: warm <\{a}> cold <\{b}>"
+firstDiff n [] [] = "none"
+firstDiff n (a :: _) [] = "line \{intToString n}: warm has more <\{a}>"
+firstDiff n [] (b :: _) = "line \{intToString n}: cold has more <\{b}>"
+
+runStages : Session -> String -> String -> Int -> <IO> List Bool
+runStages session lib entry n = match applyStage n
+  None => []
+  Some label =>
+    let warm = openSnapshot session lib entry
+    let count = length (indexedFor warm)
+    let warmLines = everythingIn warm
+    let coldLines = everythingIn (openSnapshot (newSession ()) lib entry)
+    let same = warmLines == coldLines
+    let _ =
+      appendFile
+        "\{stagesDir}/out.txt"
+        "\{intToString n} \{label}: indexed \{intToString count}, lines \{intToString (length warmLines)}, same \{debug same}, first difference \{firstDiff 1 warmLines coldLines}\n"
+    same :: runStages session lib entry (n + 1)
+
+test "zz the real tree, warm against cold" =
+  let lib = canonicalOrSelf "\{realTree}/stdlib"
+  let entry = "\{realTree}/compiler/tools/mcp.mdk"
+  let session = newSession ()
+  let first = length (indexedFor (openSnapshot session lib entry))
+  let _ = appendFile "\{stagesDir}/out.txt" "first build indexed \{intToString first}\n"
+  let rows = runStages session lib entry 1
+  expectEach [
+    ("the first build indexes the tree", expectTrue (first > 500)),
+    ("eight stages ran", expectEqual 8 (length rows)),
+    ("every stage agrees", expectTrue (all (same => same) rows)),
+  ]

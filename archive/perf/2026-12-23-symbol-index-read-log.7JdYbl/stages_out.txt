@@ -1,0 +1,9 @@
+first build indexed 883
+1 a private function in a module with a test sibling, and an export nobody asks for in a hub: indexed 4, lines 989126, same True, first difference none
+2 an export of a hub renamed under its importers: indexed 15, lines 989164, same True, first difference none
+3 a constructor of a hub renamed under its uses: indexed 140, lines 989705, same True, first difference none
+4 a test file that stops parsing: indexed 2, lines 989385, same True, first difference none
+5 a hub that loses all but one export: indexed 76, lines 989718, same True, first difference none
+6 two hubs that import each other: indexed 3, lines 989719, same True, first difference none
+7 a body and a comment: indexed 4, lines 989723, same True, first difference none
+8 every first text again: indexed 211, lines 989112, same True, first difference none

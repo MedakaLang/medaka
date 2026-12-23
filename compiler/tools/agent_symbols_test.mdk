@@ -24,6 +24,7 @@ import tools.packed_index.{
 }
 import tools.refindex.{ImplSite(..)}
 import hash_map as HashMap
+import array.{get as textAt}
 import tools.agent_symbols.{
   locLine,
   Kept(..),
@@ -1858,7 +1859,7 @@ everythingIn snap =
     let (Site path loc) = s.sySite
     "symbol \{intToString s.syOrdinal} \{s.syKey} \{s.syName} \{s.syModule} \{baseName path}@\{locText loc} \{intToString s.syFirst}-\{intToString s.syLast} defs \{sitesText (defsOf px s.syKey)} uses \{sitesText (usesOf px s.syKey)} imports \{sitesText (importSitesOf px s.syKey)} loose \{intToString (length (looseUsesOf px s.syKey))}"
   let token path (TokenRow loc key) =
-    "token \{baseName path}@\{locText loc} \{optionOr "?" (get key (toList texts))}"
+    "token \{baseName path}@\{locText loc} \{optionOr "?" (textAt key texts)}"
   let instance i =
     "impl \{i.isIface} \{join "," i.isTypes} \{baseName i.isUri}@\{locText i.isLoc} \{sitesText (map ((name, loc) => (name, loc)) i.isMethods)}"
   map symbol (allSymbols snap)
@@ -1885,7 +1886,8 @@ everythingIn snap =
         (HashMap.entries snap.snAliases))
     ++ map (path => "unparsed \{baseName path}") snap.snUnparsed
 
--- The files the build of [snap] indexed, by name.
+-- The files the newest build of [snap]'s session indexed, by name: a snapshot shares
+-- the list with those after it.
 indexedFor : Snapshot -> List String
 indexedFor snap = sort (map baseName !snap.snKept.kpWalked)
 
@@ -1910,6 +1912,10 @@ test "a snapshot after an edit answers as one built from nothing, and indexes on
       writeIn dir ("alpha.mdk", "\{body}\nexport added : Int\nadded = value\n")
     let afterExport = indexedFor (warm ())
     let exportAgrees = agrees "a new export"
+    let wroteWild =
+      writeIn dir ("beta.mdk", "\{betaSource}\nexport more : Int\nmore = 3\n")
+    let afterWild = indexedFor (warm ())
+    let wildAgrees = agrees "a new export under an import of everything"
     let wroteBroken =
       writeIn dir ("middle.mdk", "export import alpha.{onlyAlpha\n")
     let brokenAgrees = agrees "a file that stops parsing"
@@ -1923,7 +1929,12 @@ test "a snapshot after an edit answers as one built from nothing, and indexes on
       (
         "every edit is written",
         expectTrue
-          (wroteBody && wroteExport && wroteBroken && wroteGone && wroteFirst),
+          (wroteBody
+            && wroteExport
+            && wroteWild
+            && wroteBroken
+            && wroteGone
+            && wroteFirst),
       ),
       ("the first build indexes every file", expectTrue (whole > 10)),
       (
@@ -1932,12 +1943,17 @@ test "a snapshot after an edit answers as one built from nothing, and indexes on
       ),
       bodyAgrees,
       (
-        "a new export is indexed with the files that import its module",
-        expectEqual
-          ["alpha.mdk", "core.mdk", "main.mdk", "middle.mdk", "runtime.mdk"]
-          afterExport,
+        "a new export no file asks for is indexed alone",
+        expectEqual ["alpha.mdk", "core.mdk", "runtime.mdk"] afterExport,
       ),
       exportAgrees,
+      (
+        "a file that imports everything of a module is indexed with its new export",
+        expectEqual
+          ["beta.mdk", "core.mdk", "ring.mdk", "runtime.mdk"]
+          afterWild,
+      ),
+      wildAgrees,
       brokenAgrees,
       goneAgrees,
       restoredAgrees,
@@ -2018,4 +2034,97 @@ test "modules that import each other answer after an edit as a build from nothin
       ("the first build indexes every file", expectTrue (first > 3)),
       afterTwo,
       afterOne,
+    ])
+
+baseSource : String
+baseSource =
+  "public export data Shape = Dot | Box Int\n\nexport unit : Int\nunit = 1\n"
+
+chainFiles : List (String, String)
+chainFiles = [
+  ("base.mdk", baseSource),
+  ("pass.mdk", "export import base.{Shape(..)}\n"),
+  (
+    "mid.mdk",
+    "import base.{unit}\n\nexport twice : Int\ntwice = unit + unit\n",
+  ),
+  (
+    "far.mdk",
+    "import pass.{Shape(..)}\n\nexport boxed : Int -> Shape\nboxed width = Box { width }\n",
+  ),
+  (
+    "top.mdk",
+    "import mid.{twice}\n\nexport top : Int\ntop = twice + Mid.later\n",
+  ),
+  ("main.mdk", "import far.{boxed}\nimport top.{top}\n\nmain = top\n"),
+]
+
+test "a change to a module's names is indexed again in the files that asked for them" = inProject
+  chainFiles
+  (dir =>
+    let session = newSession ()
+    let warm () = openSnapshot session (library ()) "\{dir}/main.mdk"
+    let cold () = openSnapshot (newSession ()) (library ()) "\{dir}/main.mdk"
+    let agrees label = (
+      "\{label}: the answers are those of a build from nothing",
+      expectEqual (everythingIn (cold ())) (everythingIn (warm ())),
+    )
+    let inFar snap = filter (contains "far.mdk") (everythingIn snap)
+    let first = length (indexedFor (warm ()))
+    let withExport = "\{baseSource}\nexport extra : Int\nextra = 2\n"
+    let wroteExport = writeIn dir ("base.mdk", withExport)
+    let afterExport = warm ()
+    let exportIndexed = indexedFor afterExport
+    let exportAgrees = agrees "a new export"
+    let withFields =
+      okOr withExport (replaceOnce "Box Int" "Box { width : Int }" withExport)
+    let wroteFields = writeIn dir ("base.mdk", withFields)
+    let afterFields = warm ()
+    let fieldsIndexed = indexedFor afterFields
+    let fieldsAgree = agrees "a constructor that takes named fields"
+    let withRing =
+      okOr withFields (replaceOnce "Dot | Box" "Dot | Ring | Box" withFields)
+    let wroteRing = writeIn dir ("base.mdk", withRing)
+    let afterRing = indexedFor (warm ())
+    let ringAgrees = agrees "a new constructor"
+    let wroteLater = writeIn dir (
+      "mid.mdk",
+      "import base.{unit}\n\nexport twice : Int\ntwice = unit + unit\n\nexport later : Int\nlater = 4\n",
+    )
+    let afterLater = indexedFor (warm ())
+    let laterAgrees = agrees "a name a file asked for before it was there"
+    [
+      (
+        "the edits are written",
+        expectTrue (wroteExport && wroteFields && wroteRing && wroteLater),
+      ),
+      ("the first build indexes every file", expectTrue (first > 6)),
+      (
+        "a new export no file asks for is indexed alone",
+        expectEqual ["base.mdk", "core.mdk", "runtime.mdk"] exportIndexed,
+      ),
+      exportAgrees,
+      (
+        "a constructor's fields reach a file that gets it through a re-export",
+        expectEqual
+          ["base.mdk", "core.mdk", "far.mdk", "runtime.mdk"]
+          fieldsIndexed,
+      ),
+      (
+        "that file's answers change with the fields",
+        expectNotEqual (inFar afterExport) (inFar afterFields),
+      ),
+      fieldsAgree,
+      (
+        "a new constructor reaches the re-export and the file behind it",
+        expectEqual
+          ["base.mdk", "core.mdk", "far.mdk", "pass.mdk", "runtime.mdk"]
+          afterRing,
+      ),
+      ringAgrees,
+      (
+        "a name asked for before it was there reaches the file that asked",
+        expectEqual ["core.mdk", "mid.mdk", "runtime.mdk", "top.mdk"] afterLater,
+      ),
+      laterAgrees,
     ])

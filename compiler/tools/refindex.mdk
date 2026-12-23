@@ -323,6 +323,9 @@ public export data ImplSite = ImplSite {
 --   opCnt    : total hash/push op count (the perf-gate signal)
 --   fresh    : monotonic local-binder id source
 --   scopeLog : the scope writes of the module being indexed, newest first (`scope`)
+--   scopeReads : what the module being indexed asked of other modules' scope tables,
+--     and was answered, newest first; kept only where `reader` is set
+--   reader : the start of every key the module being indexed declares, or ""
 -- The rest are `RefIndex`'s fields under construction.
 data Ctx = Ctx {
   defs : HashMap String (Ref (List (String, Loc))),
@@ -352,6 +355,8 @@ data Ctx = Ctx {
   opCnt : Ref Int,
   fresh : Ref Int,
   scopeLog : Ref (List ScopeWrite),
+  scopeReads : Ref (List (ScopeRead, Answer)),
+  reader : String,
 }
 
 -- One write to the tables a later module reads.  A module's writes, in order, are all
@@ -365,13 +370,106 @@ public export data ScopeWrite =
   | TypeOrigin String String
   | Origin Bool String String
   | Member Bool String String String String
-  deriving (Debug)
 
 -- Make a scope write and keep it for the module being indexed.
 scope : Ctx -> ScopeWrite -> Unit
 scope ctx write =
   ctx.scopeLog := write :: !ctx.scopeLog
   applyScope ctx write
+
+-- One question a module asks of the scope tables of the modules before it.  What it
+-- records is a function of its text, the prelude's, and the answers to these.
+public export data ScopeRead =
+  | ReadOrigin Bool String
+  | ReadMembers Bool String
+  | ReadLabels String
+  | ReadTypes String
+  | ReadCtors String
+  | ReadMethods String
+  | ReadRecord String
+
+public export data Answer =
+  | GotKey (Option String)
+  | GotRows (List (String, String, String))
+  | GotPairs (List (String, String))
+  | GotNames (List String)
+  | GotFlag Bool
+  deriving (Eq)
+
+-- The answer the scope tables give [read] now.
+answerNow : Ctx -> ScopeRead -> Answer
+answerNow ctx (ReadOrigin hidden slot) =
+  GotKey (hmGet slot (originTable ctx hidden))
+answerNow ctx (ReadMembers hidden mid) =
+  GotRows (optionOr [] (hmGet mid (memberTable ctx hidden)))
+answerNow ctx (ReadLabels mid) =
+  GotPairs (optionOr [] (hmGet mid ctx.modLabels))
+answerNow ctx (ReadTypes slot) =
+  GotNames (optionOr [] (hmGet slot ctx.tyOrigins))
+answerNow ctx (ReadCtors key) = GotNames (optionOr [] (hmGet key ctx.tyCtors))
+answerNow ctx (ReadMethods key) =
+  GotPairs (optionOr [] (hmGet key ctx.ifaceMethods))
+answerNow ctx (ReadRecord key) = GotFlag (isSome (hmGet key ctx.recordCtors))
+
+originTable : Ctx -> Bool -> HashMap String String
+originTable ctx hidden = if hidden then ctx.privOrigin else ctx.originOf
+
+memberTable : Ctx -> Bool -> HashMap String (List (String, String, String))
+memberTable ctx hidden = if hidden then ctx.modPriv else ctx.modExp
+
+-- Keep a question and its answer for the module being indexed.
+noteRead : Ctx -> ScopeRead -> Answer -> Unit
+noteRead ctx read answer = ctx.scopeReads := (read, answer) :: !ctx.scopeReads
+
+-- A table filed by a declaration's key is the module's own when the key is, and what
+-- it holds then follows from the module's text.
+elsewhere : Ctx -> String -> Bool
+elsewhere ctx key = ctx.reader /= "" && not (startsWith ctx.reader key)
+
+-- The origin key [slot] names: among a module's exports, or with [hidden] among the
+-- names it keeps to itself.
+originIn : Ctx -> Bool -> String -> Option String
+originIn ctx hidden slot =
+  let found = hmGetC ctx (originTable ctx hidden) slot
+  if ctx.reader /= "" then noteRead ctx (ReadOrigin hidden slot) (GotKey found)
+  found
+
+-- Every name module [mid] exports, or with [hidden] keeps to itself.
+membersIn : Ctx -> Bool -> String -> List (String, String, String)
+membersIn ctx hidden mid =
+  let rows = optionOr [] (hmGetC ctx (memberTable ctx hidden) mid)
+  if ctx.reader /= "" then noteRead ctx (ReadMembers hidden mid) (GotRows rows)
+  rows
+
+labelsIn : Ctx -> String -> List (String, String)
+labelsIn ctx mid =
+  let labels = optionOr [] (hmGetC ctx ctx.modLabels mid)
+  if ctx.reader /= "" then noteRead ctx (ReadLabels mid) (GotPairs labels)
+  labels
+
+typesIn : Ctx -> String -> List String
+typesIn ctx slot =
+  let keys = optionOr [] (hmGetC ctx ctx.tyOrigins slot)
+  if ctx.reader /= "" then noteRead ctx (ReadTypes slot) (GotNames keys)
+  keys
+
+ctorsIn : Ctx -> String -> List String
+ctorsIn ctx key =
+  let ctors = optionOr [] (hmGetC ctx ctx.tyCtors key)
+  if elsewhere ctx key then noteRead ctx (ReadCtors key) (GotNames ctors)
+  ctors
+
+methodsIn : Ctx -> String -> List (String, String)
+methodsIn ctx key =
+  let methods = optionOr [] (hmGetC ctx ctx.ifaceMethods key)
+  if elsewhere ctx key then noteRead ctx (ReadMethods key) (GotPairs methods)
+  methods
+
+takesFields : Ctx -> String -> Bool
+takesFields ctx key =
+  let named = isSome (hmGetC ctx ctx.recordCtors key)
+  if elsewhere ctx key then noteRead ctx (ReadRecord key) (GotFlag named)
+  named
 
 applyScope : Ctx -> ScopeWrite -> Unit
 applyScope ctx (TypeCtors key ctors) = hmSetC ctx ctx.tyCtors key ctors
@@ -387,9 +485,9 @@ applyScope ctx (EffectLabel mid name key) =
 applyScope ctx (TypeOrigin slot key) =
   hmSetC ctx ctx.tyOrigins slot (key :: optionOr [] (hmGet slot ctx.tyOrigins))
 applyScope ctx (Origin hidden slot key) =
-  hmSetC ctx (if hidden then ctx.privOrigin else ctx.originOf) slot key
+  hmSetC ctx (originTable ctx hidden) slot key
 applyScope ctx (Member hidden mid ns name key) =
-  let perMod = if hidden then ctx.modPriv else ctx.modExp
+  let perMod = memberTable ctx hidden
   hmSetC ctx perMod mid ((ns, name, key) :: optionOr [] (hmGetC ctx perMod mid))
 
 -- Per-module walk bundle: the shared Ctx plus this module's identity and env.
@@ -826,11 +924,9 @@ upperNamespace w n =
 -- with named fields, as `desugar.mdk`'s `rewriteRecordPun` decides.
 isRecordBrace : W -> String -> List Expr -> Bool
 isRecordBrace w name es =
-  let ctx = ctxOf w
-  let named key = isSome (hmGetC ctx ctx.recordCtors key)
   not (isEmpty es)
     && all isNameExpr es
-    && option' False named (lookupIn w nsCtor name)
+    && option' False (takesFields (ctxOf w)) (lookupIn w nsCtor name)
 
 option' : b -> (a -> b) -> Option a -> b
 option' fallback f x = optionOr fallback (map f x)
@@ -1977,11 +2073,13 @@ addPrivate ctx mid ns name originKey = addEntry ctx True mid ns name originKey
 -- the origin key of `o` in `srcMod` as seen by importer `me`: its exports, and
 -- for the subject's own test sibling also its private names.
 originFor : Ctx -> String -> String -> String -> String -> Option String
-originFor ctx me srcMod ns o = match hmGetC ctx ctx.originOf (mkKey srcMod ns o)
-  Some k => Some k
-  None => match viewFor ctx.sibs me srcMod
-    FullView => hmGetC ctx ctx.privOrigin (mkKey srcMod ns o)
-    ExportedView => None
+originFor ctx me srcMod ns o =
+  let slot = mkKey srcMod ns o
+  match originIn ctx False slot
+    Some k => Some k
+    None => match viewFor ctx.sibs me srcMod
+      FullView => originIn ctx True slot
+      ExportedView => None
 
 -- record `<mid> exports <name>@<ns>` with origin key, both in the flat originOf
 -- map (O(1) member lookup) and the per-module list (wildcard enumeration).
@@ -2000,7 +2098,7 @@ addTypeOrigin ctx slot originKey =
 addEntry : Ctx -> Bool -> String -> String -> String -> String -> Unit
 addEntry ctx hidden mid ns name originKey =
   let slot = mkKey mid ns name
-  let flat = if hidden then ctx.privOrigin else ctx.originOf
+  let flat = originTable ctx hidden
   -- a module's own declaration is what its name exports, over one it re-exports
   if hmGetC ctx flat slot /= Some slot then
     scope ctx (Origin hidden slot originKey)
@@ -2063,15 +2161,12 @@ reExportOne : Ctx -> String -> String -> String -> String -> Unit
 reExportOne ctx mid srcMod o l = forEachNs (reExportNs ctx mid srcMod o l)
 
 reExportNs : Ctx -> String -> String -> String -> String -> String -> Unit
-reExportNs ctx mid srcMod o l ns =
-  match hmGetC ctx ctx.originOf (mkKey srcMod ns o)
-    Some originKey => addExport ctx mid ns l originKey
-    None => ()
+reExportNs ctx mid srcMod o l ns = match originIn ctx False (mkKey srcMod ns o)
+  Some originKey => addExport ctx mid ns l originKey
+  None => ()
 
 reExportWild : Ctx -> String -> String -> Unit
-reExportWild ctx mid srcMod = match hmGetC ctx ctx.modExp srcMod
-  Some entries => addExportsGo ctx mid entries
-  None => ()
+reExportWild ctx mid srcMod = addExportsGo ctx mid (membersIn ctx False srcMod)
 
 addExportsGo : Ctx -> String -> List (String, String, String) -> Unit
 addExportsGo ctx mid xs0 = go xs0
@@ -2121,7 +2216,7 @@ importLabelRows sc d = match importPathOf d
   Some path if useModId path /= "core" =>
     map
       ((name, key) => (nsEffect, name, key))
-      (optionOr [] (hmGetC sc.impCtx sc.impCtx.modLabels (useModId path)))
+      (labelsIn sc.impCtx (useModId path))
   _ => []
 
 unboundRows : ImportScope ->
@@ -2192,9 +2287,7 @@ tyCtorsOf ctx me srcMod o =
   if isNone (originFor ctx me srcMod nsTy o) then
     []
   else
-    flatMap
-      (tyKey => optionOr [] (hmGetC ctx ctx.tyCtors tyKey))
-      (optionOr [] (hmGetC ctx ctx.tyOrigins (mkKey srcMod nsTy o)))
+    flatMap (ctorsIn ctx) (typesIn ctx (mkKey srcMod nsTy o))
 
 reExportTyCtors : Ctx -> String -> String -> String -> Unit
 reExportTyCtors ctx mid srcMod o = forEachUnit (tyCtorsOf
@@ -2263,17 +2356,13 @@ trackMethods : ImportScope -> String -> Unit
 trackMethods sc ifaceKey =
   each
     ((name, key) => addPrivate sc.impCtx sc.impMe nsMethod name key)
-    (optionOr [] (hmGetC sc.impCtx sc.impCtx.ifaceMethods ifaceKey))
+    (methodsIn sc.impCtx ifaceKey)
 
 importWildRows : ImportScope -> String -> List (String, String, String)
 importWildRows sc srcMod =
-  let exported = match hmGetC sc.impCtx sc.impCtx.modExp srcMod
-    Some entries => entries
-    None => []
+  let exported = membersIn sc.impCtx False srcMod
   let private = match viewFor sc.impCtx.sibs sc.impMe srcMod
-    FullView => match hmGetC sc.impCtx sc.impCtx.modPriv srcMod
-      Some entries => entries
-      None => []
+    FullView => membersIn sc.impCtx True srcMod
     ExportedView => []
   exported ++ private
 
@@ -2538,12 +2627,14 @@ newCtx sibs = Ctx {
   opCnt = Ref 0,
   fresh = Ref 0,
   scopeLog = Ref [],
+  scopeReads = Ref [],
+  reader = "",
 }
 
--- [ctx] with tables of its own for what a module records, and the scope of [ctx].  A
--- local's key names its module, so its number starts again here.
-ownRows : Ctx -> Ctx
-ownRows ctx = { ctx |
+-- [ctx] with tables of its own for what module [mid] records, and the scope of
+-- [ctx].  A local's key names its module, so its number starts again here.
+ownRows : Ctx -> String -> Ctx
+ownRows ctx mid = { ctx |
   defs = hmNew (),
   refs = hmNew (),
   occ = hmNew (),
@@ -2559,6 +2650,8 @@ ownRows ctx = { ctx |
   span = Ref (0, 0),
   fresh = Ref 0,
   scopeLog = Ref [],
+  scopeReads = Ref [],
+  reader = mid ++ sep,
 }
 
 emptyIndex : Unit -> RefIndex
@@ -2913,23 +3006,43 @@ public export data SymbolSources = SymbolSources {
   siReused : String -> Unit,
 }
 
--- What indexing one module gives the modules after it: [ixImports] the modules it
--- imports and [ixScope] its scope writes in order.  [ixGiven] is a digest of the
--- writes any importer reads, and [ixHidden] of those only its test sibling does.
+-- What indexing one module leaves: [ixImports] the modules it imports, [ixScope] its
+-- scope writes in order, and [ixReads] each question it asked of the scope tables,
+-- once, with the answer it had.
 public export data Indexed = Indexed {
   ixImports : List String,
   ixScope : List ScopeWrite,
-  ixGiven : String,
-  ixHidden : String,
+  ixReads : List (ScopeRead, Answer),
 }
 
-isHidden : ScopeWrite -> Bool
-isHidden (Origin hidden _ _) = hidden
-isHidden (Member hidden _ _ _ _) = hidden
-isHidden _ = False
+-- [reads] with each question once.  A module's questions are of other modules'
+-- tables, which do not change while it is indexed, so the answers to one agree.
+distinctReads : List (ScopeRead, Answer) -> List (ScopeRead, Answer)
+distinctReads reads =
+  let seen = hmNew ()
+  let kept = Ref []
+  each
+    ((read, answer) =>
+      let id = questionId read
+      if isNone (hmGet id seen) then
+        hmSet id () seen
+        kept := (read, answer) :: !kept)
+    reads
+  !kept
+
+questionId : ScopeRead -> String
+questionId (ReadOrigin False slot) = "o\{slot}"
+questionId (ReadOrigin True slot) = "h\{slot}"
+questionId (ReadMembers False mid) = "m\{mid}"
+questionId (ReadMembers True mid) = "k\{mid}"
+questionId (ReadLabels mid) = "l\{mid}"
+questionId (ReadTypes slot) = "t\{slot}"
+questionId (ReadCtors key) = "c\{key}"
+questionId (ReadMethods key) = "i\{key}"
+questionId (ReadRecord key) = "r\{key}"
 
 -- A module's result as kept: [hdText] is the digest of the text it was made from, and
--- [hdKey] of all it was made from.
+-- [hdKey] that with the prelude's.
 public export data Held = Held {
   hdText : String,
   hdKey : String,
@@ -3007,8 +3120,9 @@ orderVisit ctx plan byMid visited acc mid = match hmGetC ctx visited mid
 -- library too, so a prelude name has a definition.
 --
 -- A module is indexed into tables of its own, so what it records is a function of
--- its text, the prelude's, and what the modules it imports gave.  Under the digest of
--- those it is kept, and not indexed again while the digest is the same.
+-- its text, the prelude's, and the answers the scope tables gave it.  It is kept with
+-- those, and not indexed again while the texts are the same and the tables answer
+-- as they did.
 export
 buildSymbolIndex : SymbolSources -> <IO> Unit
 buildSymbolIndex srcs =
@@ -3026,8 +3140,7 @@ buildSymbolIndex srcs =
   -- is walked.
   each (seedScope ctx plan mods) preludeModules
   let prelude = join " " (map (preludeDigest plan mods) preludeModules)
-  let given = hmNew ()
-  each (indexFile ctx plan library prelude given) mods
+  each (indexFile ctx plan library prelude) mods
 
 preludeModules : List String
 preludeModules = ["core", "runtime"]
@@ -3064,57 +3177,41 @@ noteValue ctx s d = match bareDecl d
   DFunDef _ name _ _ _ _ => hmSetC ctx s name ()
   _ => ()
 
--- [given] holds, for each module done, the digest of what it and the modules it
--- imports give any importer, and the digest of what it gives its test sibling alone.  A module of an import cycle is done before one it imports, which
--- gives it nothing then.
+-- A module is done after the modules it imports, so the tables hold then what they
+-- would in a build from nothing, and a kept result whose questions they answer as
+-- before is the result indexing would give.  A module of an import cycle is done
+-- before one it imports, which answers it nothing then.
 indexFile : Ctx ->
   Plan ->
   HashMap String Unit ->
   String ->
-  HashMap String (String, String) ->
   (String, String, List String) ->
   <IO> Unit
-indexFile ctx plan library prelude given (mid, path, imports) =
+indexFile ctx plan library prelude (mid, path, imports) =
   let srcs = plan.plSources
   let text = textDigest plan path
-  let done = map (i => (i, hmGet i given)) imports
-  let below = join " " (map ((_, g) => option "-" fst g) done)
-  let seen =
-    join
-      " "
-      (map
-        ((i, g) => match (g, viewFor ctx.sibs mid i)
-          (Some (all, hidden), FullView) => "\{all}+\{hidden}"
-          (Some (all, _), ExportedView) => all
-          (None, _) => "-")
-        done)
-  let key = hashStringHex "\{mid}\n\{text}\n\{prelude}\n\{seen}"
+  let key = "\{text} \{prelude}"
   let isPrelude = any (== mid) preludeModules
   let fresh (decls, positions) =
-    let own = ownRows ctx
+    let own = ownRows ctx mid
     let depth = if isSome (hmGetC ctx library mid) then Surface else Whole
     indexAs depth own mid path decls positions
     if isPrelude then fillPrelude ctx
     srcs.siWalked (depth == Whole) (indexOf own) path
-    let writes = reverseList !own.scopeLog
     let made = Indexed {
       ixImports = imports,
-      ixScope = writes,
-      ixGiven = hashStringHex (debug (filter (w => not (isHidden w)) writes)),
-      ixHidden = hashStringHex (debug (filter isHidden writes)),
+      ixScope = reverseList !own.scopeLog,
+      ixReads = distinctReads !own.scopeReads,
     }
     srcs.siKeep path Held { hdText = text, hdKey = key, hdIndexed = made }
-    made
-  let indexed = match srcs.siHeld path
-    Some held if held.hdKey == key && not isPrelude =>
+  let answered (read, was) = answerNow ctx read == was
+  match srcs.siHeld path
+    Some held if held.hdKey == key
+      && not isPrelude
+      && all answered held.hdIndexed.ixReads =>
       each (applyScope ctx) held.hdIndexed.ixScope
       srcs.siReused path
-      Some held.hdIndexed
-    _ => map fresh (parseOf plan path)
-  match indexed
-    None => ()
-    Some ix =>
-      hmSet mid (hashStringHex "\{ix.ixGiven}\n\{below}", ix.ixHidden) given
+    _ => each fresh (toList (parseOf plan path))
 
 -- Disk-only convenience (no editor-buffer overrides) — the CLI/probe entry.
 export
