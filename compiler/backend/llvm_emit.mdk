@@ -227,7 +227,7 @@ import backend.llvm_symbols.{
 import backend.llvm_text_coverage.{
   CallCoverage, CallModifier(..), CoveragePolicy(..), checkedCallWithConvention,
   checkedNativeIndirectCall, currentDefine, emptyCoverage, enterDefine,
-  fastDefines, finishCheckedText, retuneCoverage
+  fastDefines, finishCheckedText, finishUncheckedText, retuneCoverage
 }
 import support.symbol_origin.{SymbolOrigin(..)}
 import backend.extern_catalog.{
@@ -236,7 +236,7 @@ import backend.extern_catalog.{
 import backend.core_validate.{
   ExternFinding, findingBinding, isUnprovidedOn, renderExternFinding,
   renderExternRefusal, unrefusedExternMessage, validateForEmission,
-  coreDefectMessage
+  coreDefectMessage, externFindingsOf
 }
 import support.ordmap.{
   OrdMap,
@@ -716,6 +716,8 @@ data EmitInputData = EmitInputData {
   -- a library package has no program `main`: `emitPackage` sets this, so no
   -- `main` body is resolved and no `@mdk_program_main` is defined
   noMain : Bool,
+  -- whether the emitter validates its Core and audits its text
+  selfChecks : Bool,
 }
 
 -- The constructor is intentionally private: callers supply raw declaration facts
@@ -741,7 +743,15 @@ makeEmitInput requirement domain ctorFieldTypes emitHalf preludeBinds preludeImp
   runtimeExterns = domain,
   noInlineFns = omEmpty,
   noMain = False,
+  selfChecks = True,
 }
+
+-- With [on] False the emitter skips the two checks that only a compiler defect
+-- can fail: it validates its Core for extern findings alone and finishes its
+-- text without the audit.  The bytes and the refusals are the same either way.
+export
+withSelfChecks : Bool -> EmitInput -> EmitInput
+withSelfChecks on input = { input | selfChecks = on }
 
 -- The input with the top-level functions a `@noinline` attribute marks, by bind
 -- name (`ir.core_ir_lower.noInlineFnNames`).
@@ -13743,7 +13753,9 @@ runStrictEmissionBridges bridges extra e input plan groups implEntries =
       let fast = fastDefines !e.symbols (omKeys !e.internalDefines) !e.coverage
       let fastSet = omFromNames fast omEmpty
       let headers = fastHeaders fast !e.internalDefines omEmpty
-      finishCheckedText
+      let finish =
+        if e.input.selfChecks then finishCheckedText else finishUncheckedText
+      finish
         (RecordedGaps !e.excusedCalls)
         (retuneRegistry fast !e.symbols)
         (retuneCoverage fastSet !e.coverage)
@@ -14368,6 +14380,19 @@ unprovidedExterns : GapMode ->
   CProgram ->
   List ExternFinding
 unprovidedExterns mode input plan cp =
+  let findings =
+    if input.selfChecks then
+      validatedExterns input plan cp
+    else
+      externFindingsOf LlvmBackend cp
+  match mode
+    Record => findings
+    Strict => match findings
+      [] => []
+      found => panic (renderExternRefusal found)
+
+validatedExterns : EmitInput -> EmitPlan -> CProgram -> List ExternFinding
+validatedExterns input plan cp =
   let validation =
     validateForEmission
       LlvmBackend
@@ -14377,11 +14402,7 @@ unprovidedExterns mode input plan cp =
       cp
   match validation.defects
     bad :: _ => panic (coreDefectMessage bad)
-    [] => match mode
-      Record => validation.externFindings
-      Strict => match validation.externFindings
-        [] => []
-        found => panic (renderExternRefusal found)
+    [] => validation.externFindings
 
 -- Record mode's one gap event per refused extern.  The emitter's own
 -- fallthrough for such a name then records nothing (`unprovidedExtern`).

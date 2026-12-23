@@ -1,0 +1,5 @@
+-- #5568: an import is above the runtime on the ladder (SHADOW-SEMANTICS L3), so
+-- the call is the imported definition, not the internal primitive.
+import lib.prim5568_own.{arrayGetUnsafe}
+
+main = println (arrayGetUnsafe 3)

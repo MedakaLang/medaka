@@ -1,0 +1,4 @@
+-- A definition of its own, spelled like the runtime's internal primitive.
+export
+arrayGetUnsafe : Int -> Int
+arrayGetUnsafe x = x + 100

@@ -1,0 +1,10 @@
+-- The entry calls a foreign function of the plugin's own, which the sample run
+-- cannot call.  `plain` reaches none.
+-- lint-disable-file rule-dead-code
+extern cUpper : String -> <FFI "c"> String
+
+shout : String -> <FFI "c"> String
+shout s = cUpper s
+
+plain : String -> String
+plain s = s ++ "!"

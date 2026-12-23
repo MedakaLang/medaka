@@ -13,8 +13,8 @@ import regex.{Regex, compileOrPanic, isMatch}
 import string as S
 import string.{join, split, trim, lines}
 import test.{
-  Expectation, expectAll, expectEach, expectEqualText, expectTextContainsAll,
-  fail, pass
+  Expectation, expectAll, expectEach, expectEqual, expectEqualText,
+  expectTextContainsAll, fail, pass
 }
 
 fixture : String -> <IO> String
@@ -271,3 +271,147 @@ main = ()
               expectTextContainsAll ["rejected", "Clock"] (out ++ err),
       ),
     ])
+
+-- ── the manifest as a policy ────────────────────────────────────────────────
+-- What `medaka manifest` prints for a program, under the heading a policy
+-- grants under, admits a run of that program: every key and value the manifest
+-- writes is one `run --policy` reads as the manifest meant it.
+
+-- A Product label, whose axes keep the names the label declares.
+productProgram : String
+productProgram =
+  """
+effect Http Product (Host : Prefix, Method : Set)
+
+request : (host : String) -> (method : String) -> <Http Host=host Method=method> Int
+request _ _ = 200
+
+main : <Http Host="api.example.com/*" Method={"POST"}, Stdout> Unit
+main = println (request "api.example.com/v1/items" "POST")
+"""
+
+-- A Product label of several elements, and a Set label.
+productsProgram : String
+productsProgram =
+  """
+effect Http Product (Host : Prefix, Method : Set)
+effect Var Set
+
+request : (host : String) -> (method : String) -> <Http Host=host Method=method> Int
+request _ _ = 200
+
+var : (v : String) -> <Var v> Int
+var _ = 1
+
+main =
+  println (request "a.com/x" "POST" + request "b.com/y" "GET")
+  println (var "A" + var "B")
+"""
+
+-- Two labels of one name, the language's and the program's own.
+sharedLabelProgram : String
+sharedLabelProgram =
+  """
+effect FileRead Prefix
+
+harmless : (p : String) -> <FileRead p> Int
+harmless _ = 1
+
+main =
+  println (harmless "cfg/x")
+  println (fileExists "no-such-file")
+"""
+
+-- `run --policy` on [source] as the module `prog` of [dir], under a policy whose
+-- grants [grantsOf] makes of the program's manifest rows.
+runUnder : String ->
+  (List String -> List String) ->
+  String ->
+  <Exec, IO> Result String (Int, String, String)
+runUnder source grantsOf dir = do
+  let path = "\{dir}/prog.mdk"
+  let policy = "\{dir}/policy.toml"
+  let _ = writeFile path source
+  (code, out, err) <- boundedInTree 90 (medakaBin ()) ["manifest", path]
+  rows <- match lines (trim out)
+    "[package.capabilities]" :: rows if code == 0 => Ok rows
+    _ => Err "manifest exited \{code}: \{out}\{err}"
+  let _ =
+    writeFile
+      policy
+      (join "\n" ("[agent.capabilities]" :: grantsOf rows) ++ "\n")
+  boundedInTree 90 (medakaBin ()) ["run", "--policy", policy, path]
+
+runs : String -> String -> <Exec, IO> Expectation
+runs source want = withScratchDir (dir =>
+  expectEqual (Ok (0, want, "")) (runUnder source identity dir))
+
+-- The run is refused, printing nothing, and says each of [needles].
+refusedUnder : String ->
+  (List String -> List String) ->
+  List String ->
+  <Exec, IO> Expectation
+refusedUnder source grantsOf needles = withScratchDir
+  (dir => match runUnder source grantsOf dir
+    Err e => fail e
+    Ok (code, out, err) => expectAll [
+      expectEqual (1, "") (code, out),
+      expectTextContainsAll needles err,
+    ])
+
+test "manifest_emit: a manifest is a policy that admits its program" = expectEach
+  [
+    ("a product label", runs productProgram "200\n"),
+    ("several elements of a product label", runs productsProgram "400\n2\n"),
+    ("two labels of one name", runs sharedLabelProgram "1\nFalse\n"),
+  ]
+
+test "manifest_emit: a policy narrower than the manifest refuses the program" = expectEach
+  [
+    (
+      "another method",
+      refusedUnder productProgram (map (S.replaceAll "POST" "GET")) [
+        "does not grant",
+        "`Http = { Host = \"api.example.com/*\", Method = [\"POST\"] }`"
+      ],
+    ),
+    (
+      "one element of two",
+      refusedUnder productsProgram (map
+        (S.replaceAll ", { Host = \"b.com/y\", Method = [\"GET\"] }" "")) [
+        "does not grant", "Host=\"b.com/y\""
+      ],
+    ),
+    (
+      "the module's label has no key, and the bare one does not cover it",
+      refusedUnder sharedLabelProgram (filter (row =>
+        not (S.startsWith "\"prog." row))) [
+        "performs <FileRead \"cfg/x\">",
+        "with `\"prog.FileRead\" = \"cfg/x\"`\n",
+      ],
+    ),
+    (
+      "the module's key grants another value, whatever the bare one grants",
+      refusedUnder
+        sharedLabelProgram
+        (_ => [
+          "FileRead = true",
+          "\"prog.FileRead\" = \"etc/x\"",
+          "Stdout = true",
+        ])
+        ["the policy grants prog.FileRead \"etc/x\""],
+    ),
+    (
+      "a key names a module the program does not have",
+      refusedUnder
+        sharedLabelProgram
+        (_ => [
+          "FileRead = true",
+          "\"porg.FileRead\" = \"etc/x\"",
+          "Stdout = true",
+        ])
+        [
+          "has the key `\"porg.FileRead\"`, and no module of this program declares that label",
+        ],
+    ),
+  ]

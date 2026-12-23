@@ -5,7 +5,8 @@ A reader for a subset of TOML.
 `parse` reads a document with `[section]` and `[[table]]` headers and
 keys whose values are basic strings (double-quoted, with TOML 1.0.0's
 escapes `\b \t \n \f \r \" \\ \uXXXX \UXXXXXXXX`), arrays of basic
-strings, integers, booleans, or inline tables of these, with `#` comments.
+strings, integers, booleans, inline tables of these, or arrays of inline
+tables, with `#` comments.
 Anything else is an error, never silently dropped: literal strings
 (`'..'`) as values, multi-line strings, an array written over more than
 one line, an integer with `_` between its digits or in hexadecimal, octal
@@ -22,6 +23,9 @@ rules of every other key. `{}` defines the table and adds no value, so no
 lookup finds it. As TOML 1.0.0 has it, an inline table is written on one
 line, takes no comma before its `}`, defines each member once, and is
 closed: a later `[env]` header, or another definition of env, is an error.
+An array of inline tables, `step = [{ run = "a" }, { run = "b" }]`, is read as
+if each table were written under a `[[step]]` header (`"step.0.run"`), and is
+closed too.
 
 A key, and each segment of a header, is a bare key (`A-Za-z0-9_-`), a
 basic-quoted key with its escapes decoded, or a literal-quoted key:

@@ -320,6 +320,39 @@ test "every vm_split_fixtures program equals the whole-native build or is ledger
   else
     pass
 
+-- One `main` per result kind a whole native program prints, with the line it
+-- prints.
+printedMains : List (String, String)
+printedMains = [
+  ("greet 4", "n=4"),
+  ("greet 4 == \"n=4\"", "True"),
+  ("greet 4 == \"n=5\"", "False"),
+  ("(if greet 4 == \"n=4\" then 'é' else 'x')", "é"),
+  ("(18446744073709551615 : U64)", "18446744073709551615"),
+  ("(-5 : I64)", "-5"),
+  ("(200 : U8)", "200"),
+  ("1.5", "1.5"),
+  ("7", "7"),
+]
+
+printsMain : String ->
+  (String, String) ->
+  <Exec, FileWrite, Env "MEDAKA_ROOT"> Expectation
+printsMain dir (body, printed) =
+  let entry = "\{dir}/entry.mdk"
+  let run = do
+    _ <- writeFile
+      "\{dir}/lib.mdk"
+      "export\ngreet : Int -> String\ngreet n = \"n=\\{n}\"\n"
+    _ <- writeFile entry "import i64\nimport lib.{greet}\n\nmain = \{body}\n"
+    splitOutput "with-prelude" entry ["lib"] []
+  expectOkThen
+    (result => expectEqual (printed, 0) (trim result.output, result.exitCode))
+    run
+
+test "a split run prints a scalar or String main as the native program does" = withScratchDir
+  (dir => expectEach (map (row => (fst row, printsMain dir row)) printedMains))
+
 -- # The package arm
 
 typedFixtureRoot : Unit -> <Env "MEDAKA_ROOT"> String

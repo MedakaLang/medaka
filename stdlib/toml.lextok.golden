@@ -2752,6 +2752,44 @@ IDENT "i"
 IDENT "key"
 NEWLINE
 PIPE
+IDENT "tableArrayAt"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+EQUAL
+DO
+INDENT
+LPAREN
+IDENT "members"
+COMMA
+IDENT "j"
+RPAREN
+LARROW
+IDENT "parseTableArray"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+LPAREN
+IDENT "segmentName"
+IDENT "key"
+RPAREN
+NEWLINE
+IDENT "map"
+LPAREN
+UNDERSCORE
+FAT_ARROW
+IDENT "members"
+RPAREN
+LPAREN
+IDENT "checkLineConsumed"
+IDENT "arr"
+IDENT "j"
+IDENT "key"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
 IDENT "otherwise"
 EQUAL
 INDENT
@@ -3048,6 +3086,338 @@ IDENT "name"
 LBRACKET
 RBRACKET
 RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "tableArrayAt"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "tableArrayAt"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+EQUAL
+INDENT
+IDENT "isCharAt"
+CHAR "["
+IDENT "arr"
+IDENT "i"
+AND
+IDENT "isCharAt"
+CHAR "{"
+IDENT "arr"
+LPAREN
+IDENT "skipSpaces"
+IDENT "arr"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+IDENT "n"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "parseTableArray"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+INDENT
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "String"
+ARROW
+NEWLINE
+UPPER "Result"
+UPPER "String"
+LPAREN
+UPPER "List"
+UPPER "Member"
+COMMA
+UPPER "Int"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "parseTableArray"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+IDENT "name"
+EQUAL
+INDENT
+IDENT "map"
+LPAREN
+IDENT "read"
+FAT_ARROW
+LPAREN
+LPAREN
+IDENT "name"
+COMMA
+UPPER "None"
+RPAREN
+CONS
+IDENT "fst"
+IDENT "read"
+COMMA
+IDENT "snd"
+IDENT "read"
+RPAREN
+RPAREN
+LPAREN
+IDENT "arrayTables"
+IDENT "arr"
+IDENT "n"
+IDENT "name"
+LPAREN
+IDENT "skipSpaces"
+IDENT "arr"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+IDENT "n"
+RPAREN
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "arrayTables"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+INDENT
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "String"
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "Result"
+UPPER "String"
+LPAREN
+UPPER "List"
+UPPER "Member"
+COMMA
+UPPER "Int"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "arrayTables"
+IDENT "arr"
+IDENT "n"
+IDENT "name"
+IDENT "start"
+EQUAL
+IDENT "go"
+IDENT "start"
+INT 0
+LBRACKET
+RBRACKET
+INDENT
+WHERE
+INDENT
+IDENT "go"
+IDENT "i"
+IDENT "k"
+IDENT "groups"
+INDENT
+PIPE
+IDENT "i"
+GEQ
+IDENT "n"
+EQUAL
+UPPER "Err"
+LPAREN
+IDENT "unclosedArrayMsg"
+IDENT "name"
+RPAREN
+NEWLINE
+PIPE
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+EQ_EQ
+CHAR "]"
+EQUAL
+UPPER "Ok"
+LPAREN
+IDENT "flat"
+LPAREN
+IDENT "reverse"
+IDENT "groups"
+RPAREN
+COMMA
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+PIPE
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+EQ_EQ
+CHAR "{"
+EQUAL
+DO
+INDENT
+LPAREN
+IDENT "members"
+COMMA
+IDENT "j"
+RPAREN
+LARROW
+IDENT "parseInlineTable"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+INTERP_OPEN ""
+IDENT "name"
+INTERP_MID "."
+IDENT "intToString"
+IDENT "k"
+INTERP_END ""
+NEWLINE
+IDENT "afterTable"
+LPAREN
+IDENT "skipSpaces"
+IDENT "arr"
+IDENT "j"
+IDENT "n"
+RPAREN
+IDENT "k"
+LPAREN
+IDENT "members"
+CONS
+IDENT "groups"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+INDENT
+UPPER "Err"
+INTERP_OPEN "array for key '"
+IDENT "name"
+INTERP_MID "' holds inline tables and an item that is none (it starts with '"
+IDENT "charToStr"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+RPAREN
+INTERP_END "')"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "afterTable"
+IDENT "i"
+IDENT "k"
+IDENT "groups"
+INDENT
+PIPE
+IDENT "i"
+GEQ
+IDENT "n"
+EQUAL
+UPPER "Err"
+LPAREN
+IDENT "unclosedArrayMsg"
+IDENT "name"
+RPAREN
+NEWLINE
+PIPE
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+EQ_EQ
+CHAR ","
+EQUAL
+INDENT
+IDENT "go"
+LPAREN
+IDENT "skipSpaces"
+IDENT "arr"
+LPAREN
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+IDENT "n"
+RPAREN
+LPAREN
+IDENT "k"
+PLUS
+INT 1
+RPAREN
+IDENT "groups"
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+EQ_EQ
+CHAR "]"
+EQUAL
+UPPER "Ok"
+LPAREN
+IDENT "flat"
+LPAREN
+IDENT "reverse"
+IDENT "groups"
+RPAREN
+COMMA
+IDENT "i"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+INDENT
+UPPER "Err"
+INTERP_OPEN "expected ',' or ']' in array, found: '"
+IDENT "charToStr"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "i"
+IDENT "arr"
+RPAREN
+INTERP_END "'"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -3440,6 +3810,39 @@ IDENT "j"
 RPAREN
 LARROW
 IDENT "parseInlineTable"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+IDENT "member"
+NEWLINE
+IDENT "inlineAfter"
+IDENT "arr"
+IDENT "n"
+IDENT "j"
+IDENT "name"
+LPAREN
+IDENT "members"
+CONS
+IDENT "groups"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "tableArrayAt"
+IDENT "arr"
+IDENT "n"
+IDENT "i"
+EQUAL
+DO
+INDENT
+LPAREN
+IDENT "members"
+COMMA
+IDENT "j"
+RPAREN
+LARROW
+IDENT "parseTableArray"
 IDENT "arr"
 IDENT "n"
 IDENT "i"

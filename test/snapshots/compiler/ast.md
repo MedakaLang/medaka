@@ -1,5 +1,5 @@
 # META
-source_lines=3193
+source_lines=3200
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -2047,6 +2047,13 @@ export
 preludeAlias : String
 preludeAlias = "$core"
 
+-- The variable desugar writes as the pattern of the arm taken when a guard's bind
+-- misses.  The bind may be irrefutable, and no one wrote the arm, so the
+-- redundancy check never reports it.
+export
+guardMissName : String
+guardMissName = "$guard$miss"
+
 -- `name` as desugar spells a generated reference to the prelude's declaration.
 export
 preludeQualified : String -> String
@@ -3620,6 +3627,8 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "qualifiedLocal" ((PVar "alias") (PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ""))))
 (DTypeSig true "preludeAlias" (TyCon "String"))
 (DFunDef false "preludeAlias" () (ELit (LString "$core")))
+(DTypeSig true "guardMissName" (TyCon "String"))
+(DFunDef false "guardMissName" () (ELit (LString "$guard$miss")))
 (DTypeSig true "preludeQualified" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "preludeQualified" ((PVar "n")) (EApp (EApp (EVar "qualifiedLocal") (EVar "preludeAlias")) (EVar "n")))
 (DTypeSig true "isPreludeSpelling" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -4307,6 +4316,8 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "qualifiedLocal" ((PVar "alias") (PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "alias"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ""))))
 (DTypeSig true "preludeAlias" (TyCon "String"))
 (DFunDef false "preludeAlias" () (ELit (LString "$core")))
+(DTypeSig true "guardMissName" (TyCon "String"))
+(DFunDef false "guardMissName" () (ELit (LString "$guard$miss")))
 (DTypeSig true "preludeQualified" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "preludeQualified" ((PVar "n")) (EApp (EApp (EVar "qualifiedLocal") (EVar "preludeAlias")) (EVar "n")))
 (DTypeSig true "isPreludeSpelling" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))

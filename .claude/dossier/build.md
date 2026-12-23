@@ -192,6 +192,25 @@ reads from both.
 The builder changes only when a two-stage build outside CI finishes. That is deliberate:
 what the builder keeps between runs is keyed on its identity.
 
+A tree with no builder for its code generator takes one from the box's build cache
+(`builder-<code generator>-…` under `$MEDAKA_SCRATCH/medaka-build-cache`): a `medaka`,
+the stdlib package it was linked with and that package's key, stored by a two-stage build
+of a tree whose `compiler/`, `stdlib/` and `runtime/` are those of a first-parent commit
+of `origin/main` (`test/lib/builder_share.sh`). No other tree stores one, because the
+stored front end compiles trees it was not built from. The taken builder may be a few
+commits older than the tree: what it refuses in an edited tree is reported as that
+tree's error, with `MEDAKA_TWO_STAGE=1` named as the way past it, and what it refuses in
+a tree whose sources are main's sends the build to two stages. A cold start outside CI
+takes the newest stored builder, of any code generator, as its first emitter in place of
+the seed's; stage A rebuilds the emitter from the tree's source either way, and falls
+back to the seed when that emitter is too old for it.
+
+The ThinLTO link names the C runtime through a symbolic link in the partition directory.
+Bitcode carries the name its source was given, and a partition that imports from the
+runtime is keyed in lld's cache by the runtime's bytes, so under an absolute path no two
+worktrees shared a cache entry.
+Measurements of all three: `archive/perf/2026-12-23-new-worktree-builds.mlt9AS/REPORT.md`.
+
 What it keeps is the module store (`compiler/driver/module_store.mdk`): each module's
 typecheck result, under `.medaka/module-store` of the tree being built, served on the
 next run when the module's source and the sources of everything it imports, directly or

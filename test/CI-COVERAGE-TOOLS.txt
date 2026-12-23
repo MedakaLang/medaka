@@ -599,6 +599,11 @@ test/lib/emitter_fingerprint   shell library, not a script: sourced by test/buil
                                fingerprint baked into the emitter and the live one it is compared
                                with come from one definition. Running it does nothing observable.
                                Its behavior is asserted by test/check_fingerprint_parity.sh.
+test/lib/builder_share         shell library, not a script: sourced by test/build_native_medaka.sh,
+                               which asks it whether a tree's sources are a tested commit of main
+                               before storing its `medaka` as the builder other trees take. Defines
+                               one function; running it does nothing observable. Its behavior is
+                               asserted by test/diff_compiler_preflight_base.sh.
 test/lib_engines_differential  the BODY of the three-engine differential, not a gate in its own
                                right (#3946): test/diff_compiler_engines_part{1,2,3}.sh each exec
                                it with ENGINE_PART=<k>, and those three are the registry gates,

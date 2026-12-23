@@ -55,6 +55,7 @@ fixtureDirs t = [
   "\{t}/groupmod",
   "\{t}/both/a",
   "\{t}/coremod",
+  "\{t}/coremap",
   "\{t}/lone",
   "\{t}/sib",
   "\{t}/npl",
@@ -218,6 +219,18 @@ fixtureFiles t = [
       "main =",
       "  println \"before\"",
       "  println (if True then 1 else \"x\")",
+    ],
+  ),
+  (
+    "\{t}/coremap/core.mdk",
+    unlines [
+      "import map.{Map}",
+      "map f xs = match xs",
+      "  [] => []",
+      "  x :: rest => f x + 1 :: map f rest",
+      "main =",
+      "  println (Map.size (Map.fromList [(1, 2)]))",
+      "  println (debug (map (n => n * 2) [1, 2]))",
     ],
   ),
   (
@@ -853,6 +866,9 @@ test "a user core.mdk entry is checked before run evaluates it (MedakaLang/medak
       (inDirArgs "\{t}/coremod" ["run", "--engine", "vm", "core.mdk"])
       "branches have different types",
   ])
+
+test "a user core.mdk with its own map imports the module map (MedakaLang/medaka#4915)" =
+  onFixtures (t => expectOnEngines "\{t}/coremap" "core.mdk" ["1", "[3, 5]"])
 
 test "an import of a.b beside only a flat a.b.mdk says the file is not importable (MedakaLang/medaka#1955)" = onFixtures
   (t =>

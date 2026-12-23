@@ -1,0 +1,11 @@
+
+fdc6bf085 test: the emitter's snapshot follows the merge of main
+on-nostore rc=0 ins_G=156.58 cpu_s=61.3 bytes=130816886 sha=ac3e266ae2b8 stderr=0
+off-nostore rc=0 ins_G=139.26 cpu_s=59.7 bytes=130816886 sha=ac3e266ae2b8 stderr=0
+fill rc=0 ins_G=188.38 cpu_s=83.1 bytes=130816886 sha=ac3e266ae2b8 stderr=0
+on-warm rc=0 ins_G=124.68 cpu_s=51.6 bytes=130816886 sha=ac3e266ae2b8 stderr=0
+off-warm rc=0 ins_G=103.20 cpu_s=40.9 bytes=130816886 sha=ac3e266ae2b8 stderr=0
+on-warm2 rc=0 ins_G=124.66 cpu_s=48.0 bytes=130816886 sha=ac3e266ae2b8 stderr=0
+off-warm2 rc=0 ins_G=103.19 cpu_s=39.8 bytes=130816886 sha=ac3e266ae2b8 stderr=0
+
+[exited with code 0]

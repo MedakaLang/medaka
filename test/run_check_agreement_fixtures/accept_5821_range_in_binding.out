@@ -1,0 +1,9 @@
+(in, in, out, out)
+(in, out, out)
+(two, one, other, other)
+(in, out)
+(letter, other)
+(small, seven, large)
+Some in
+9
+3

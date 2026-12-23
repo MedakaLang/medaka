@@ -24,12 +24,26 @@ extern void mdk_vm_export_init(void);
 #endif
 extern void mdk_set_args(int argc, char **argv);
 extern long long mdk_args(long long);
-extern long long mdk_float_to_string(double);
+extern void mdk_print_num(long long);
+extern void mdk_print_bool(long long);
+extern void mdk_print_char(long long);
+extern void mdk_print_str(long long);
+
+/* Prints a `main` result of [kind] as the whole-native program does. */
+static void print_result(unsigned kind, long long value) {
+  switch (kind) {
+    case MDK_BC_KIND_BOOL: mdk_print_bool(value >> 1); break;
+    case MDK_BC_KIND_CHAR: mdk_print_char(value); break;
+    case MDK_BC_KIND_STRING: mdk_print_str(value); break;
+    case MDK_BC_KIND_UNIT: break;
+    default: mdk_print_num(value);
+  }
+}
 
 /* Runs the bytecode half (argv[1]) from entry function argv[2] against the
    native half's export table. argv[3] is the result kind of `main`: a whole
-   native program prints an Int or Float result, so this does too; a `main`
-   of any other type runs and prints nothing. argv[4..] are the program's
+   native program prints a scalar or String result, so this does too; a `main`
+   of any other type is passed as Unit and prints nothing. argv[4..] are the program's
    arguments, what `args ()` returns. `exit n` leaves through the runtime with
    the program's code; a normal return is 0. */
 int mdk_program_main(int argc, char **argv) {
@@ -81,15 +95,9 @@ int mdk_program_main(int argc, char **argv) {
     return 67;
   }
   unsigned kind = (unsigned)strtoul(argv[3], NULL, 10);
-  if (kind == MDK_BC_KIND_INT) printf("%lld\n", (long long)out.value >> 1);
-  else if (kind == MDK_BC_KIND_FLOAT) {
-    uint64_t bits;
-    double number;
-    if (!mdk_vm_number_bits(kind, out.value, &bits)) return 69;
-    memcpy(&number, &bits, sizeof(number));
-    const long long *text = (const long long *)(uintptr_t)mdk_float_to_string(number);
-    printf("%.*s\n", (int)text[1], (const char *)text + MDK_STRING_BYTES_OFFSET);
-  }
+  uint64_t bits;
+  if (kind <= MDK_BC_KIND_I64 && !mdk_vm_number_bits(kind, out.value, &bits)) return 69;
+  print_result(kind, (long long)out.value);
   fflush(stdout);
   mdk_vm_result_destroy(&out);
   mdk_vm_program_destroy(program);

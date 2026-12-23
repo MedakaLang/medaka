@@ -1,0 +1,9 @@
+E rc=0 wall=4:02.34 cpu=288.32 rss_GB=3.78 load=9.63
+cold start: no /var/tmp/medaka-scratch/claude-0/s/008116583886/sbE/medaka_emitter — bootstrapping emitter_v0 from the gzipped seed (tolerant) ...
+  codegen: partition 3s; compile 1s (1164 of 1164 partitions from the partition cache); ThinLTO link 5s.
+stage A: rebuilt /var/tmp/medaka-scratch/claude-0/s/008116583886/sbE/medaka_emitter from current source (thinlto-mod-auto-hot, 66s for emit + link).
+stage B: package: emitting the stdlib package beside the CLI emit ...
+stage B: package: hit (emit skipped; 7857600 bytes of object; 0s).
+  codegen: partition 5s; compile 1s (1587 of 1587 partitions from the partition cache); ThinLTO link 5s.
+stage B: built /var/tmp/medaka-scratch/claude-0/s/008116583886/sbE/medaka (thinlto-mod-auto-hot, 75s for emit + link).
+builder: /var/tmp/medaka-scratch/claude-0/s/008116583886/sbE/medaka is kept as the builder of the one-stage builds after this one.

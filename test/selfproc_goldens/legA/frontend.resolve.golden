@@ -34,8 +34,9 @@ bestInPool : SugQuery -> List SugCand -> Option (String, Int) -> Option (String,
 bestOfNames : SugQuery -> List String -> Option String
 bestOfPool : SugQuery -> List SugCand -> Option String
 bindsIn : Ns -> (Ns -> String -> Option NameRef) -> String -> Bool
+bindsPrimitive : Env -> NameRung -> Ident -> Bool
 bitsAtMost : Int -> Int -> Bool
-buildEnv : NameScope -> List Decl -> List Decl -> List Decl -> InternalGuard -> Env
+buildEnv : NameScope -> List Decl -> List Decl -> ModuleExports -> List Decl -> InternalGuard -> Env
 buildEnvMM : NameScope -> PreludeScope -> Map String ModuleExports -> List Decl -> ImportAdds -> InternalGuard -> Env
 buildErrors : NameScope -> List Decl -> ModuleExports -> List Decl -> List ResError
 buildFieldOwnerIndex : List (String, (String, String)) -> Map String (List (String, String))
@@ -97,7 +98,6 @@ contigGo : Int -> Map String Int -> List Decl -> List ResError
 contiguityErrors : List Decl -> List ResError
 coreAliasImports : List String -> List Decl -> List String
 coreAliasNames : List String -> UsePath -> List String
-coreAliasableValues : List Decl -> List String
 coreRenamedMember : List String -> UseMember -> List String
 coreUseErrors : ModuleExports -> List Decl -> List ResError
 coreUseErrorsOf : ModuleExports -> Decl -> List ResError
@@ -161,6 +161,7 @@ foldImports : Map String ModuleExports -> List (UsePath, Loc) -> ImportAdds
 foldMergedProvenance : (UsePath -> String -> String) -> (Map String (List String), Map String Unit) -> List (UsePath, List (String, String, List String)) -> (Map String (List String), Map String Unit)
 foreignKeywordNotes : List (String, String)
 funClauseArity : Option Loc -> FunClause -> (Int, Option Loc)
+guardedPrimitive : Env -> String -> Option String
 hasCtor : Env -> String -> Bool
 hasNullaryClause : List FunClause -> Bool
 hasType : Env -> String -> Bool
@@ -246,7 +247,6 @@ moduleAliasNames : List Decl -> List String
 moduleBindsValue : Env -> String -> Bool
 moduleClass : TrustClasses -> String -> TrustClass
 moduleErrorPair : ResolvedModule -> (String, List ResError)
-moduleGuard : List String -> Map String Unit -> List Decl -> Map String Unit
 moduleTrusted : Bool -> List String -> String -> Bool
 modulesBehind : Map String ModuleExports -> List Decl -> String -> List String
 modulesExportingName : Env -> String -> List String
