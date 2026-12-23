@@ -685,13 +685,17 @@ moduleTrusted allowInternal trusted mid = allowInternal || contains mid trusted
 
 -- Where a module stands when it may not reference an internal-only extern:
 -- a module of the entry's own project, a dependency's module, or a module of
--- no project.  The class picks the remedy `ppResError` prints.  `TrustHeld`
+-- no project: a file, a program read with the working directory as its home
+-- (standard input, the repl), or a text with no file and no home.  The class
+-- picks the remedy `ppResError` prints.  `TrustHeld`
 -- is a module of a program read for the claim its rows make (a run held to a
 -- policy, `manifest`, `check-policy`), whose own manifest is not asked.
 public export data TrustClass =
   | TrustOwnProject
   | TrustDependency
   | TrustNoProject
+  | TrustWorkingDirectory
+  | TrustNoFile
   | TrustHeld
 
 -- The class of every module of a graph: the entry's [TrustClass] for a module
@@ -3609,6 +3613,10 @@ internalRemedy TrustDependency =
   "a dependency's module is never allowed an internal primitive, whatever its own `medaka.toml` says"
 internalRemedy TrustNoProject =
   "add a `medaka.toml` with `allow-internal = true` next to the file"
+internalRemedy TrustWorkingDirectory =
+  "add a `medaka.toml` with `allow-internal = true` to the working directory"
+internalRemedy TrustNoFile =
+  "a program text with no file is never allowed an internal primitive"
 internalRemedy TrustHeld =
   "a program held to a policy or read for its manifest is never allowed one by its own `medaka.toml`"
 

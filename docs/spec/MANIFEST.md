@@ -1776,7 +1776,8 @@ What the language server shows, whether or not the open file imports anything:
   grant, and uses `arrayGetUnsafe`, is published `R-INTERNAL-EXTERN` at the extern (`0:16`
   for `main = println (arrayGetUnsafe 0 …)`) with ``…cannot be used outside the standard library; add `allow-internal = true` to the project's `medaka.toml` ``;
   a dependency's module with ``…; a dependency's module is never allowed an internal primitive, whatever its own `medaka.toml` says``;
-  a file in no project with ``…; add a `medaka.toml` with `allow-internal = true` next to the file``.
+  a file in no project with ``…; add a `medaka.toml` with `allow-internal = true` next to the file``;
+  a document with no file, or a text given to MCP, with ``…; a program text with no file is never allowed an internal primitive``.
   A grant that is itself a fault (`allow-internal = "true"`) grants nothing, so both the fault
   and the refusal are published. Hover and the MCP query tools (`medaka_explain`) stay
   unguarded: they answer for the name whether or not it may be used.
@@ -2160,7 +2161,8 @@ behind the prefix `<repl>: `, and the session continues with the next line. In a
 with a manifest and no grant, the line `arrayGetUnsafe 0 (arrayFromList [1])` prints
 ``<repl>: `arrayGetUnsafe` is an internal-only primitive and cannot be used outside the standard library; add `allow-internal = true` to the project's `medaka.toml` ``
 and the next line, `1 + 1`, prints `2 : Int`; in a directory with no manifest above it the
-remedy is ``…; add a `medaka.toml` with `allow-internal = true` next to the file``; in a
+remedy is ``…; add a `medaka.toml` with `allow-internal = true` to the working directory``,
+as for a program `medaka run -` reads from standard input; in a
 project that grants, the line prints `1 : Int`. The repl takes no `--allow-internal` flag
 (``medaka repl: unrecognized flag '--allow-internal' (known: --engine)``).
 

@@ -2214,7 +2214,13 @@ projectTrust entry roots stdlibRoot mods = match entryProjectRoot roots entry
         stdlibRoot
         trustedRoots
         (map fst mods))
-  None => trustAndClasses TrustNoProject (stdlibJudged [] roots stdlibRoot mods)
+  None =>
+    trustAndClasses
+      (match entryDirectory entry
+        None => TrustNoFile
+        Some _ if entry == stdinEntry => TrustWorkingDirectory
+        Some _ => TrustNoProject)
+      (stdlibJudged [] roots stdlibRoot mods)
 
 -- `projectTrust` for a program read for the claim its rows make: a run held
 -- to a policy, `manifest`, `check-policy`.  An internal primitive performs

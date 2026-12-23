@@ -369,6 +369,8 @@ classesField (TrustClasses entry dependencies) =
     TrustOwnProject => "own"
     TrustDependency => "dependency"
     TrustNoProject => "none"
+    TrustWorkingDirectory => "cwd"
+    TrustNoFile => "text"
     TrustHeld => "held"
   framedFields (entryClass :: omKeys dependencies)
 

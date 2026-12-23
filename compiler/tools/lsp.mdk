@@ -1846,7 +1846,7 @@ placedTrust : String -> Placement -> <IO> EntryTrust
 placedTrust stdlibDir (OnDisk file derived) =
   entryTrustFrom (projectRootFrom derived) file stdlibDir
 placedTrust _ (NoFile _) =
-  EntryTrust { etTrusted = False, etClass = TrustNoProject }
+  EntryTrust { etTrusted = False, etClass = TrustNoFile }
 
 export
 uriOfPath : String -> String

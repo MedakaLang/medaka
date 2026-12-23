@@ -2259,6 +2259,8 @@ classKey : TrustClass -> String
 classKey TrustOwnProject = "own"
 classKey TrustDependency = "dep"
 classKey TrustNoProject = "none"
+classKey TrustWorkingDirectory = "cwd"
+classKey TrustNoFile = "text"
 classKey TrustHeld = "held"
 
 -- ── typecheck pass (per module, ISOLATED) ───────────────────────────────────
