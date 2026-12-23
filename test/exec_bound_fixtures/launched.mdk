@@ -1,0 +1,60 @@
+import process.{
+  LaunchProgress(..), SpawnOptions(..), PipeChoice(..), GroupChoice(..),
+  ProcessSignal(..), checkStart, dispose, pollExit, signal, start, submit
+}
+
+-- Starts the built `reach.mdk` with the process module's `start` and `submit`;
+-- `submit` launches from a thread of the runtime's own. Each child prints what
+-- it could reach. Then stops a program it submitted, which the kernel allows
+-- only when the launch was in the program's own domain.
+options : String -> SpawnOptions
+options dir = SpawnOptions {
+  arguments = [],
+  workDir = dir,
+  environment = [],
+  stdin = Null,
+  stdout = Inherit,
+  stderr = Null,
+  group = SameGroup,
+}
+
+finished : Process p -> Int -> <Clock, Exec p, Stdout> Unit
+finished p left = match pollExit p
+  Ok None if left > 0 =>
+    sleepMs 10
+    finished p (left - 1)
+  Ok None => println "still running"
+  Ok (Some _) => match dispose p
+    Ok _ => ()
+    Err e => println (display e)
+  Err e => println (display e)
+
+settled : Bool -> LaunchTicket p -> Int -> <Clock, Exec p, Stdout> Unit
+settled stop ticket left = match checkStart ticket
+  Ok LaunchPending if left > 0 =>
+    sleepMs 10
+    settled stop ticket (left - 1)
+  Ok (LaunchStarted p) =>
+    if stop then match signal p Kill
+      Ok _ => println "signalled"
+      Err e => println (display e)
+    finished p 1000
+  Ok _ => println "not started"
+  Err e => println (display e)
+
+main = match currentDir ()
+  Err e => println e
+  Ok dir =>
+    let reach = "\{dir}/bin/reach"
+    println "start:"
+    match start reach (options dir)
+      Ok p => finished p 1000
+      Err e => println (display e)
+    println "submit:"
+    match submit reach (options dir)
+      Ok ticket => settled False ticket 1000
+      Err e => println (display e)
+    println "stop what was submitted:"
+    match submit "/bin/sleep" { options dir | arguments = ["20"] }
+      Ok ticket => settled True ticket 1000
+      Err e => println (display e)

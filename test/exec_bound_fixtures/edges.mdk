@@ -1,0 +1,23 @@
+import fs.{errCode}
+
+-- The places where a kernel profile and the policy it comes from could part:
+-- a pattern whose directory is not there yet, a file the run writes and reads
+-- back, a directory named exactly, and a file that is a process.
+shown : Result String a -> String
+shown (Ok _) = "done"
+shown (Err e) = errCode e
+
+-- Whether a program the run starts could run [command].
+started : String -> <Exec "sh"> String
+started command = match runCommand "sh" ["-c", command]
+  Ok (0, _, _) => "done"
+  Ok _ => "refused"
+  Err e => e
+
+main =
+  println "make a pattern's directory: \{shown (makeDir "a/fresh")}"
+  println "write an exact element: \{shown (writeFile "b/state" "1")}"
+  println "read it back: \{shown (readFile "b/state")}"
+  println "started, beside a named directory: \{started "echo x > c/beside"}"
+  println
+    "started, a file that is a process: \{started "echo x > /proc/self/comm"}"

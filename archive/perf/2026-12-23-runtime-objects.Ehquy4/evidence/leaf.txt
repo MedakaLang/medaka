@@ -1,0 +1,9 @@
+27.24 wall 24.69 user 4.95 sys
+   1.5 stage B: builder -> medaka_cli.ll ...
+  14.7 stage B: package: kept (the emitter's sources and the stdlib are those it was emitted from).
+  14.7 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <tree>/medaka ...
+  18.1   codegen: 453 units and the entry; 1 lowered, 1 compiled, the entry hit, in 1s; ThinLTO link 3s.
+  18.2 stage B: link done (thinlto-mod-auto-hot, 453 partitions, 4s).
+  18.2 stage B: built <tree>/medaka (thinlto-mod-auto-hot, 17s for emit + link).
+  26.8 stdlib interface files: written by <tree>/medaka.
+  27.2 BUILT <tree>/medaka

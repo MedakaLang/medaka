@@ -455,8 +455,65 @@ else
   rm -f "$IFACE/medaka"; iface_case write "no binary" 2>/dev/null
 fi
 
+# ── A binary's set of interface files, kept in the build cache ─────────────────────
+#
+# A set that is restored stands for a write that did not run, so a restore must
+# leave the bytes the binary wrote, and must be refused for any other binary, other
+# sources, or an entry that is not whole.
+ICACHE="$WORK/iface-cache"
+# iface_sums DIR: the interface files below DIR and their contents, in one line each.
+iface_sums() {
+  ( cd "$1" && find . -type f \( -name '*.mdki' -o -name '*.mdke' -o -name '*.mdkd' \) -print | LC_ALL=C sort \
+      | while IFS= read -r _f; do printf '%s %s\n' "$_f" "$(hash_stream < "$_f" | cut -d' ' -f1)"; done )
+}
+echo binary-one >"$IFACE/medaka"
+for _m in core list crypto/sha256; do
+  for _x in mdki mdke mdkd; do echo "$_m as binary-one writes it" >"$IFACE/stdlib/$_m.$_x"; done
+done
+if [ "$HASH_KIND" = cksum ]; then
+  [ -z "$(iface_key "$ICACHE" "$IFACE/medaka" sources-one)" ] || fail "interface cache: a key under the cksum floor"
+else
+  _k1="$(iface_key "$ICACHE" "$IFACE/medaka" sources-one)"
+  [ -n "$_k1" ] || fail "interface cache: no key for a binary and its sources"
+  [ -z "$(iface_key "" "$IFACE/medaka" sources-one)" ] || fail "interface cache: a key with no cache"
+  [ -z "$(iface_key "$ICACHE" "$IFACE/medaka" "")" ] || fail "interface cache: a key for a binary whose sources moved"
+  [ "$(iface_key "$ICACHE" "$IFACE/medaka" sources-two)" != "$_k1" ] || fail "interface cache: other sources, the same key"
+  iface_restore "$ICACHE" "$_k1" "$IFACE/stdlib" && fail "interface cache: a set restored before any was kept"
+  iface_restore "$ICACHE" "" "$IFACE/stdlib" && fail "interface cache: a set restored under no key"
+  _wrote="$(iface_sums "$IFACE/stdlib")"
+  iface_store "$ICACHE" "$_k1" "$IFACE/stdlib" 3
+  [ -f "$ICACHE/$_k1.tgz" ] && [ -f "$ICACHE/$_k1.tgz.sha" ] || fail "interface cache: the set was not kept"
+  # Another binary writes other files over them; the first binary's set comes back whole.
+  echo binary-two >"$IFACE/medaka"
+  _k2="$(iface_key "$ICACHE" "$IFACE/medaka" sources-one)"
+  [ "$_k2" != "$_k1" ] || fail "interface cache: another binary, the same key"
+  iface_restore "$ICACHE" "$_k2" "$IFACE/stdlib" && fail "interface cache: another binary took the first one's set"
+  for _m in core list crypto/sha256; do
+    for _x in mdki mdke mdkd; do echo "$_m as binary-two writes it" >"$IFACE/stdlib/$_m.$_x"; done
+  done
+  rm -f "$IFACE/stdlib/list.mdke"
+  echo binary-one >"$IFACE/medaka"
+  iface_restore "$ICACHE" "$(iface_key "$ICACHE" "$IFACE/medaka" sources-one)" "$IFACE/stdlib" \
+    || fail "interface cache: the kept set was not restored"
+  [ "$(iface_sums "$IFACE/stdlib")" = "$_wrote" ] || fail "interface cache: the restored files are not the ones kept"
+  [ "$(cat "$IFACE/stdlib/core.mdk")" = source ] || fail "interface cache: a restore touched a source file"
+  # An entry whose bytes are not the ones its digest names is a miss, and is dropped.
+  echo damage >>"$ICACHE/$_k1.tgz"
+  iface_restore "$ICACHE" "$_k1" "$IFACE/stdlib" && fail "interface cache: a damaged set was restored"
+  [ ! -f "$ICACHE/$_k1.tgz" ] || fail "interface cache: a damaged set was left in the cache"
+  # Storing keeps the sets used last.
+  for _n in 1 2 3 4 5; do
+    iface_store "$ICACHE" "iface-n$_n" "$IFACE/stdlib" 3
+    touch -t "20200101000$_n" "$ICACHE/iface-n$_n.tgz"
+  done
+  iface_store "$ICACHE" "iface-n6" "$IFACE/stdlib" 3
+  _kept="$(cd "$ICACHE" && ls iface-*.tgz | LC_ALL=C sort | tr '\n' ' ')"
+  [ "$_kept" = "iface-n4.tgz iface-n5.tgz iface-n6.tgz " ] || fail "interface cache: kept '$_kept', should be the three used last"
+  [ ! -f "$ICACHE/iface-n1.tgz.sha" ] || fail "interface cache: a dropped set left its digest"
+fi
+
 if [ "$fails" -ne 0 ]; then
   echo "diff_compiler_preflight_base: $fails assertion(s) FAILED"
   exit 1
 fi
-echo "diff_compiler_preflight_base: PASS (base selection, frontend selector parity, whose sources are main's, and when the interface files are left alone)"
+echo "diff_compiler_preflight_base: PASS (base selection, frontend selector parity, whose sources are main's, when the interface files are left alone, and a kept set of them)"

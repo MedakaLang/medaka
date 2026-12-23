@@ -457,12 +457,12 @@ outsideRefPairs libs (CProgram binds _ _ impls _ facts) =
       impls
 
 -- The module a generated binding was made from: a `lifted-local` name is
--- `<local>$<module>$<k>$lb` and a dictionary worker's is `$specialize$<len>:<name>..`;
+-- `<local>$<module>$<declaration>$<k>$lb` and a dictionary worker's is `$specialize$<len>:<name>..`;
 -- a static-argument worker's origin names, after itself, the function it was
 -- copied or floated out of.
 generatedSource : DeclFacts -> String -> String -> Option String
 generatedSource _ "lifted-local" name = match reverse (S.split "$" name)
-  "lb" :: _ :: mid :: _ => Some mid
+  "lb" :: _ :: _ :: mid :: _ => Some mid
   _ => None
 generatedSource facts "dictionary-worker" name = do
   rest <- S.stripPrefix "$specialize$" name

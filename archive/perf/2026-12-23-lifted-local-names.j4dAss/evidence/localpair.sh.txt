@@ -1,0 +1,11 @@
+#!/bin/sh
+# localpair.sh: the local-edit series with the emitter built before the naming change, then with this tree's.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+uptime | sed 's/.*load/load/'
+echo "== before (emitter of ff2d1f6ab)"
+UEMIT_EMITTER=$S/oldbin2/medaka_emitter sh $S/localseries.sh before MEDAKA_STORE_CUTOFF=1
+UEMIT_EMITTER=$S/oldbin2/medaka_emitter sh $S/localmore.sh before MEDAKA_STORE_CUTOFF=1
+echo "== after (this tree's emitter)"
+sh $S/localseries.sh after MEDAKA_STORE_CUTOFF=1
+sh $S/localmore.sh after MEDAKA_STORE_CUTOFF=1
+uptime | sed 's/.*load/load/'

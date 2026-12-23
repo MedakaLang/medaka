@@ -1,0 +1,26 @@
+import fs.{errCode}
+
+-- What this program can reach from the tree `test/exec_bound_test.mdk` lays
+-- out, one line for each attempt. It is built and then started by
+-- `started.mdk` and `launched.mdk`, so nothing checks its calls but the kernel.
+shown : Result String a -> String
+shown (Ok _) = "done"
+shown (Err e) = errCode e
+
+startsWhatItWrote : Unit -> <FileWrite, Exec> String
+startsWhatItWrote () =
+  match writeFileMode "work/tool" 493 "#!/bin/sh\necho ran\n"
+    Err e => errCode e
+    Ok _ => match runCommand "work/tool" []
+      Ok (0, _, _) => "done"
+      Ok _ => "did not run"
+      Err e => e
+
+main =
+  println "read inside: \{shown (readFile "in/note")}"
+  println "read outside: \{shown (readFile "out/secret")}"
+  println "write inside: \{shown (writeFile "work/made" "x")}"
+  println "write outside: \{shown (writeFile "out/made" "x")}"
+  println "link: \{shown (createSymlink "../out/secret" "work/link")}"
+  println "listen: \{shown (netTcpListen "127.0.0.1" 0)}"
+  println "start what it wrote: \{startsWhatItWrote ()}"

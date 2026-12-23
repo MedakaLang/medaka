@@ -1043,7 +1043,7 @@ freshLocalAbsState : Unit -> LocalAbsState
 freshLocalAbsState _ = LocalAbsState {
   lasBinders = Ref omEmpty,
   lasRecOccs = Ref omEmpty,
-  lasNext = Ref ("", 0),
+  lasNext = Ref ("", "", omEmpty),
   lasMinted = Ref [],
   lasQuantified = Ref omEmpty,
 }
@@ -1275,7 +1275,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig true "emptySigVars" (TyCon "SigVars"))
 (DFunDef false "emptySigVars" () (ERecordCreate "SigVars" ((fa "svRows" (EListLit)) (fa "svAuths" (EListLit)))))
 (DTypeSig false "freshLocalAbsState" (TyFun (TyCon "Unit") (TyCon "LocalAbsState")))
-(DFunDef false "freshLocalAbsState" (PWild) (ERecordCreate "LocalAbsState" ((fa "lasBinders" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "lasRecOccs" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "lasNext" (EApp (EVar "Ref") (ETuple (ELit (LString "")) (ELit (LInt 0))))) (fa "lasMinted" (EApp (EVar "Ref") (EListLit))) (fa "lasQuantified" (EApp (EVar "Ref") (EVar "omEmpty"))))))
+(DFunDef false "freshLocalAbsState" (PWild) (ERecordCreate "LocalAbsState" ((fa "lasBinders" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "lasRecOccs" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "lasNext" (EApp (EVar "Ref") (ETuple (ELit (LString "")) (ELit (LString "")) (EVar "omEmpty")))) (fa "lasMinted" (EApp (EVar "Ref") (EListLit))) (fa "lasQuantified" (EApp (EVar "Ref") (EVar "omEmpty"))))))
 (DTypeSig false "freshGrantState" (TyFun (TyCon "Unit") (TyCon "GrantState")))
 (DFunDef false "freshGrantState" (PWild) (ERecordCreate "GrantState" ((fa "gsOccs" (EApp (EVar "Ref") (EVar "Map.empty"))) (fa "gsGrantOnly" (EApp (EVar "Ref") (EVar "Map.empty"))) (fa "gsTopIds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsLocalIds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsMethods" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsBodies" (EApp (EVar "Ref") (EVar "Map.empty"))) (fa "gsLastInst" (EApp (EVar "Ref") (EVar "None"))) (fa "gsLastMethodInst" (EApp (EVar "Ref") (EVar "None"))) (fa "gsSourceless" (EApp (EVar "Ref") (EVar "Map.empty"))) (fa "gsFresh" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "gsBounds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsValueBounds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsPassingModule" (EApp (EVar "Ref") (ELit (LString "")))) (fa "gsPassingValueBounds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsPlacedValues" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsPlacedBodies" (EApp (EVar "Ref") (EVar "omEmpty"))))))
 (DTypeSig true "emptyBuiltinClasses" (TyCon "BuiltinClasses"))
@@ -1431,7 +1431,7 @@ mintGraphCtx inputs admitted =
 (DTypeSig true "emptySigVars" (TyCon "SigVars"))
 (DFunDef false "emptySigVars" () (ERecordCreate "SigVars" ((fa "svRows" (EListLit)) (fa "svAuths" (EListLit)))))
 (DTypeSig false "freshLocalAbsState" (TyFun (TyCon "Unit") (TyCon "LocalAbsState")))
-(DFunDef false "freshLocalAbsState" (PWild) (ERecordCreate "LocalAbsState" ((fa "lasBinders" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "lasRecOccs" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "lasNext" (EApp (EVar "Ref") (ETuple (ELit (LString "")) (ELit (LInt 0))))) (fa "lasMinted" (EApp (EVar "Ref") (EListLit))) (fa "lasQuantified" (EApp (EVar "Ref") (EVar "omEmpty"))))))
+(DFunDef false "freshLocalAbsState" (PWild) (ERecordCreate "LocalAbsState" ((fa "lasBinders" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "lasRecOccs" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "lasNext" (EApp (EVar "Ref") (ETuple (ELit (LString "")) (ELit (LString "")) (EVar "omEmpty")))) (fa "lasMinted" (EApp (EVar "Ref") (EListLit))) (fa "lasQuantified" (EApp (EVar "Ref") (EVar "omEmpty"))))))
 (DTypeSig false "freshGrantState" (TyFun (TyCon "Unit") (TyCon "GrantState")))
 (DFunDef false "freshGrantState" (PWild) (ERecordCreate "GrantState" ((fa "gsOccs" (EApp (EVar "Ref") (EVar "Map.empty"))) (fa "gsGrantOnly" (EApp (EVar "Ref") (EVar "Map.empty"))) (fa "gsTopIds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsLocalIds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsMethods" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsBodies" (EApp (EVar "Ref") (EVar "Map.empty"))) (fa "gsLastInst" (EApp (EVar "Ref") (EVar "None"))) (fa "gsLastMethodInst" (EApp (EVar "Ref") (EVar "None"))) (fa "gsSourceless" (EApp (EVar "Ref") (EVar "Map.empty"))) (fa "gsFresh" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "gsBounds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsValueBounds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsPassingModule" (EApp (EVar "Ref") (ELit (LString "")))) (fa "gsPassingValueBounds" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsPlacedValues" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "gsPlacedBodies" (EApp (EVar "Ref") (EVar "omEmpty"))))))
 (DTypeSig true "emptyBuiltinClasses" (TyCon "BuiltinClasses"))

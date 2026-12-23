@@ -2006,7 +2006,7 @@ export
 msgAtKey : String -> Option Loc -> String
 msgAtKey msg at = "\{msg}\t@@\t\{locKey at}"
 
--- Diagnostic text with every renamed local binder (`f$m$3$lb`) shown as written.
+-- Diagnostic text with every renamed local binder (`f$m$d$3$lb`) shown as written.
 writtenNames : String -> String
 writtenNames text = match splitOnChar '$' text
   [only] => only
@@ -2015,7 +2015,7 @@ writtenNames text = match splitOnChar '$' text
 dropRenameSuffixes : List String -> String
 dropRenameSuffixes [] = ""
 dropRenameSuffixes [a] = a
-dropRenameSuffixes (a :: _ :: n :: lb :: more)
+dropRenameSuffixes (a :: _ :: _ :: n :: lb :: more)
   | allDigits n && startsWith "lb" lb =
     a ++ dropRenameSuffixes (stringSlice 2 (stringLength lb) lb :: more)
 dropRenameSuffixes (a :: rest) = "\{a}$\{dropRenameSuffixes rest}"

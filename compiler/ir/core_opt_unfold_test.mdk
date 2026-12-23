@@ -638,8 +638,8 @@ g n =
   k
 main = g 7
 """
-    "(CBlock (CSLet false (PVar \"k$passcase$0$lb\") (CVar \"n\" AGlobal)) (CSExpr (CVar \"k$passcase$0$lb\" AGlobal)))"
-    "(CBlock (CSLet false (PVar \"k$passcase$0$lb\") (CVar \"n\" AGlobal)) (CSExpr (CVar \"k$passcase$0$lb\" AGlobal)))"
+    "(CBlock (CSLet false (PVar \"k$passcase$g$0$lb\") (CVar \"n\" AGlobal)) (CSExpr (CVar \"k$passcase$g$0$lb\" AGlobal)))"
+    "(CBlock (CSLet false (PVar \"k$passcase$g$0$lb\") (CVar \"n\" AGlobal)) (CSExpr (CVar \"k$passcase$g$0$lb\" AGlobal)))"
 
 test "an arm binder spelling a global is renamed" =
   renameCase
@@ -669,8 +669,8 @@ g n = k n
     k m = m
 main = g 7
 """
-    "(CLetGroup ((CBind \"k$passcase$0$lb\" (CClause ((PVar \"m\")) (CVar \"m\" AGlobal)))) (CApp (CVar \"k$passcase$0$lb\" AGlobal) ((CVar \"n\" AGlobal)) CallExact true))"
-    "(CLetGroup ((CBind \"k$passcase$0$lb\" (CClause ((PVar \"m\")) (CVar \"m\" AGlobal)))) (CApp (CVar \"k$passcase$0$lb\" AGlobal) ((CVar \"n\" AGlobal)) CallExact true))"
+    "(CLetGroup ((CBind \"k$passcase$g$0$lb\" (CClause ((PVar \"m\")) (CVar \"m\" AGlobal)))) (CApp (CVar \"k$passcase$g$0$lb\" AGlobal) ((CVar \"n\" AGlobal)) CallExact true))"
+    "(CLetGroup ((CBind \"k$passcase$g$0$lb\" (CClause ((PVar \"m\")) (CVar \"m\" AGlobal)))) (CApp (CVar \"k$passcase$g$0$lb\" AGlobal) ((CVar \"n\" AGlobal)) CallExact true))"
 
 test "an inner binder shadowing a renamed outer one keeps its meaning" =
   renameCase
@@ -685,8 +685,8 @@ g k =
   k + j
 main = g 7
 """
-    "(CBlock (CSLet false (PVar \"j$passcase$0$lb\") (CVar \"k\" AGlobal)) (CSLet false (PVar \"k\") (CBinPrim \"-\" (CVar \"j$passcase$0$lb\" AGlobal) (CVar \"j$passcase$0$lb\" AGlobal) \"Int\")) (CSExpr (CBinPrim \"+\" (CVar \"k\" AGlobal) (CVar \"j$passcase$0$lb\" AGlobal) \"Int\")))"
-    "(CBlock (CSLet false (PVar \"j$passcase$0$lb\") (CVar \"k$rn\" AGlobal)) (CSLet false (PVar \"k$rn\") (CBinPrim \"-\" (CVar \"j$passcase$0$lb\" AGlobal) (CVar \"j$passcase$0$lb\" AGlobal) \"Int\")) (CSExpr (CBinPrim \"+\" (CVar \"k$rn\" AGlobal) (CVar \"j$passcase$0$lb\" AGlobal) \"Int\")))"
+    "(CBlock (CSLet false (PVar \"j$passcase$g$0$lb\") (CVar \"k\" AGlobal)) (CSLet false (PVar \"k\") (CBinPrim \"-\" (CVar \"j$passcase$g$0$lb\" AGlobal) (CVar \"j$passcase$g$0$lb\" AGlobal) \"Int\")) (CSExpr (CBinPrim \"+\" (CVar \"k\" AGlobal) (CVar \"j$passcase$g$0$lb\" AGlobal) \"Int\")))"
+    "(CBlock (CSLet false (PVar \"j$passcase$g$0$lb\") (CVar \"k$rn\" AGlobal)) (CSLet false (PVar \"k$rn\") (CBinPrim \"-\" (CVar \"j$passcase$g$0$lb\" AGlobal) (CVar \"j$passcase$g$0$lb\" AGlobal) \"Int\")) (CSExpr (CBinPrim \"+\" (CVar \"k$rn\" AGlobal) (CVar \"j$passcase$g$0$lb\" AGlobal) \"Int\")))"
 
 test "a free occurrence of a global is untouched" =
   renameCase

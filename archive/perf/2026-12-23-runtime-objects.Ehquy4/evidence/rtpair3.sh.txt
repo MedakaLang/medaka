@@ -1,0 +1,26 @@
+#!/bin/sh
+# rtpair3.sh: the default (whole-program, partitioned) build relinked with the old and the new script,
+# both under a dirty tree so the baked commit string is the same; binaries compared byte for byte.
+R=<tree>
+S=<scratch>
+L=$S/rtpair.b; rm -rf $L; mkdir -p $L
+run() {
+  label=$1
+  rm -f "$R/.medaka.srcstamp"
+  /usr/bin/time -f "%e wall %U user %S sys" -o "$L/$label.time" env MEDAKA_BUILD_CACHE_DIR= python3 -I $S/tsrun.py systemd-run --user --scope -q -p MemoryMax=20G -p MemorySwapMax=0 sh /var/tmp/medaka-build-slots/run.sh make -C "$R" medaka > "$L/$label.log" 2>&1
+  printf '%s: ' "$label"; cat "$L/$label.time"
+  grep "codegen:\|link done\|BUILT\|FAIL\|rror" "$L/$label.log" | cut -c1-170
+  cp "$R/medaka" "$L/medaka.$label"
+}
+( cd "$R" && git checkout -q test/build_native_medaka.sh )
+printf '\n' >> "$R/compiler/BOOTSTRAP.md"
+run old1
+run old2
+( cd "$R" && git checkout -q compiler/BOOTSTRAP.md )
+cp $S/build_native_medaka.rtobj.sh "$R/test/build_native_medaka.sh"
+run new1
+run new2
+cmp "$L/medaka.old2" "$L/medaka.new2" && echo "default build: old == new, byte-identical"
+cmp "$L/medaka.new1" "$L/medaka.new2" && echo "new1 == new2"
+( cd "$R" && git status --short | head -5 )
+uptime | sed 's/.*load/load/'

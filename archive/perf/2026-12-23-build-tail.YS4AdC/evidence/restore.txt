@@ -1,0 +1,25 @@
+load average: 17.51, 17.56, 15.12
+1-edit: 31.77 wall 32.89 user 6.16 sys
+  16.4 stage B: package: linking the last build's; the new binary emits this tree's below.
+  23.2 stage B: link done (thinlto-mod-auto-hot, 453 partitions, 7s).
+  29.2 stage B: package: hit (20894292 bytes of IR; emit 6s, hit 0s).
+  29.3 stage B: package: the same object as the one linked.
+  29.3 stage B: built <tree>/medaka (thinlto-mod-auto-hot, 28s for emit + link).
+  31.4 stdlib interface files: written by <tree>/medaka.
+  31.7 BUILT <tree>/medaka
+2-base: 9.55 wall 9.02 user 1.17 sys
+   1.5 stage B: medaka restored from build cache (medaka-94d324760cf9ad60883f298a24f0529d8aca14761de769da57afefbcb00221f6-cb1576da910cb989eb35d4578740
+   9.2 stdlib interface files: written by <tree>/medaka.
+   9.5 BUILT <tree>/medaka
+3-edit-again: 3.11 wall 1.88 user 0.97 sys
+   1.6 stage B: medaka restored from build cache (medaka-17a6f171326f415dc22c59781dddaf084e1e35bc33ab52362492792b2c418660-cb1576da910cb989eb35d4578740
+   2.7 stdlib interface files: restored from the build cache (iface-cb084d0fb1c5c25b0314da50262c8c412f99890ac96bceed8594c5dcf06f1271).
+   3.1 BUILT <tree>/medaka
+4-base-again: 3.16 wall 1.94 user 0.91 sys
+   1.6 stage B: medaka restored from build cache (medaka-94d324760cf9ad60883f298a24f0529d8aca14761de769da57afefbcb00221f6-cb1576da910cb989eb35d4578740
+   2.7 stdlib interface files: restored from the build cache (iface-3ac96dcd47fc149c5edb38e0e467696b8ca3f5629dddd7868270e669e67c633e).
+   3.1 BUILT <tree>/medaka
+check rc=0 -- <tree>/stdlib/hex.mdk: ok (9 de
+load average: 14.09, 16.62, 14.91
+
+[exited with code 0]

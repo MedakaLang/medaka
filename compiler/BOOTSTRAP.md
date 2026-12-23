@@ -829,6 +829,14 @@ files, and nothing below `stdlib/` is newer than it (`iface_fresh`, `test/lib/in
 `binary: artifact` arm of `.github/actions/setup-medaka/action.yml` re-runs `interface write` and
 `interface verify` after the download.
 
+Where the write is due, two things shorten it. The set of files a binary writes from given sources
+is kept in the build cache beside the binary (`iface-<digest>.tgz`, keyed by the binary's bytes and
+its sources' digest; `iface_key`, `iface_restore`, `iface_store` in `test/lib/interface_stamp.sh`),
+so a build that restores a cached binary unpacks its set instead of checking the stdlib again. And a
+one-stage build that links starts the write with the linked binary while that binary emits the
+stdlib package for the comparison with the one linked (`iface_begin`), where the two used to run one
+after the other; that package emit reads no interface file (`MEDAKA_NO_INTERFACE=1`).
+
 `interface write` also writes `stdlib/core.mdke` beside `core.mdki`: core elaborated once, the
 dict-passed trees the tree arm (`run`, the emitter child, `medaka test`'s eval drives) continues from
 instead of re-elaborating core. It has the same key components as `core.mdki` and its own format tag

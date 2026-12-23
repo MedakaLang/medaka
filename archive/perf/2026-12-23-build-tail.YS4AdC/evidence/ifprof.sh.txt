@@ -1,0 +1,15 @@
+#!/bin/sh
+# ifprof.sh <label>: call-graph profile of `medaka interface write --stdlib` over a copy of the stdlib.
+R=<tree>
+S=<scratch>
+label=$1
+work="$S/ifprof.$label"; rm -rf "$work"; mkdir -p "$work/root"
+cp -r "$R/stdlib" "$work/root/stdlib"
+/usr/bin/time -f "%e wall %U user %S sys %M KB" -o "$work/time" systemd-run --user --scope -q -p MemoryMax=12G -p MemorySwapMax=0 \
+  env MEDAKA_ROOT="$work/root" GC_MARKERS=1 \
+  perf record -q -F 199 --call-graph dwarf,32768 -o "$work/perf.data" \
+  "$R/medaka" interface write --stdlib > "$work/out" 2> "$work/err"
+echo "rc=$?"; cat "$work/time"; tail -2 "$work/out" | cut -c1-160
+perf report -i "$work/perf.data" --children --sort symbol --stdio -g none 2>/dev/null | grep -v "^#" | grep -v "^$" | grep "%" > "$S/ifprof.$label.txt"
+wc -l < "$S/ifprof.$label.txt"
+ls -la "$work/perf.data" | cut -c20-70

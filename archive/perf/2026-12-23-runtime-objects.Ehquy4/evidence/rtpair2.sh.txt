@@ -1,0 +1,16 @@
+#!/bin/sh
+# rtpair2.sh: the old script once more with the tree dirty (a doc line), so both arms bake the same commit string.
+R=<tree>
+S=<scratch>
+L=$S/rtpair.a
+( cd "$R" && git checkout -q test/build_native_medaka.sh )
+printf '\n' >> "$R/compiler/BOOTSTRAP.md"
+rm -f "$R/.medaka.srcstamp"
+env MEDAKA_BUILD_CACHE_DIR= MEDAKA_BUILD_UNITS=1 MEDAKA_STORE_CUTOFF=1 python3 -I $S/tsrun.py systemd-run --user --scope -q -p MemoryMax=20G -p MemorySwapMax=0 sh /var/tmp/medaka-build-slots/run.sh make -C "$R" medaka > "$L/old3.log" 2>&1
+grep "codegen:\|BUILT\|FAIL" "$L/old3.log" | cut -c1-140
+cp "$R/medaka" "$L/medaka.old3"
+( cd "$R" && git checkout -q compiler/BOOTSTRAP.md )
+cp $S/build_native_medaka.rtobj.sh "$R/test/build_native_medaka.sh"
+"$L/medaka.old3" --version; "$L/medaka.new3" --version
+cmp "$L/medaka.old3" "$L/medaka.new3" && echo "old (dirty tree) == new: byte-identical"
+( cd "$R" && git status --short | head -5 )
