@@ -1,5 +1,5 @@
 # META
-source_lines=971
+source_lines=1001
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_foreign: extern signatures checked against the FFI-ABI crossable set and the FFI-ABI rules on
@@ -25,6 +25,7 @@ import types.tc_types.{
   ModuleCtx,
 }
 import types.tc_diag_text.{ffiArrowNote}
+import types.route_key.{ifaceWordOf}
 import types.tc_diag.{pushTypeErrorAt}
 import types.tc_unify.{atomsEscape, freshAuthvar}
 import types.tc_decls_types.{
@@ -35,6 +36,7 @@ import types.tc_decls_types.{
 }
 import types.effect_authority.{Authvar(..)}
 import frontend.ast.{
+  Constraint(..),
   Decl(..),
   EffAtomTy(..),
   EffParamTy(..),
@@ -366,16 +368,44 @@ ffiSigInstance mctx cat decl =
         (namedArgOrder (signatureSpine mctx decl))))
 
 -- Two written signatures are the same type up to renaming: each an instance of
--- the other, with the same row on every arrow of the spine (`ffiSigInstance`
--- reads only the shape, and lets a declaration widen the row each arrow's
--- result carries).
+-- the other, with the same row on every arrow of the spine and the same class
+-- constraints in the same order (`ffiSigInstance` reads only the shape, and lets a
+-- declaration widen the row each arrow's result carries).
 export
 ffiSigAlphaEqual : ModuleCtx -> Ty -> Ty -> Bool
 ffiSigAlphaEqual mctx a b =
   let aliases = mctx.mcCells.aliasTableRef.value
-  isSome (ffiSigInstance mctx a b)
-    && isSome (ffiSigInstance mctx b a)
-    && sameSpineRows (ffiSpineRows aliases a) (ffiSpineRows aliases b)
+  match (ffiSigInstance mctx a b, ffiSigInstance mctx b a)
+    (Some renaming, Some _) =>
+      sameSpineRows (ffiSpineRows aliases a) (ffiSpineRows aliases b)
+        && sameConstraints
+          aliases
+          renaming
+          (ffiSigConstraints aliases a)
+          (ffiSigConstraints aliases b)
+    _ => False
+
+-- The class constraints a signature writes, in order.
+ffiSigConstraints : List (TabKey, (List String, Ty)) -> Ty -> List Constraint
+ffiSigConstraints aliases t = match expandAliasHeadTyWith aliases t
+  TyConstrained cs inner => cs ++ ffiSigConstraints aliases inner
+  TyNamed _ inner _ => ffiSigConstraints aliases inner
+  _ => []
+
+-- Whether each constraint of the first list is its counterpart in the second under
+-- [renaming], the variables of the first signature against those of the second.
+sameConstraints : List (TabKey, (List String, Ty)) ->
+  List (String, Ty) ->
+  List Constraint ->
+  List Constraint ->
+  Bool
+sameConstraints aliases renaming xs ys =
+  let same x y =
+    ifaceWordOf x.constraintOrigin x.constraintHead
+        == ifaceWordOf y.constraintOrigin y.constraintHead
+      && isSome
+        (ffiMatchTys aliases x.constraintArgs y.constraintArgs (Some renaming))
+  listLen xs == listLen ys && allList (p => same (fst p) (snd p)) (zipL xs ys)
 
 sameSpineRows : List (List EffAtomTy, List String) ->
   List (List EffAtomTy, List String) ->
@@ -978,11 +1008,12 @@ declExternNames decls = map fst (directExternSigs decls)
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "SigVars" true) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "ffiArrowNote" false))))
+(DUse false (UseGroup ("types" "route_key") ((mem "ifaceWordOf" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorAt" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "atomsEscape" false) (mem "freshAuthvar" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "atomsOfWrittenIn" false) (mem "expandAliasHeadTy" false) (mem "expandAliasHeadTyWith" false) (mem "signatureSpine" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authvar" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternDecl" true) (mem "Loc" true) (mem "TabKey" true) (mem "Ty" true) (mem "effParamNames" false) (mem "externRowCons" false) (mem "firstTyLoc" false) (mem "isFixedIntHead" false) (mem "orElseLoc" false) (mem "sameTyConHead" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Constraint" true) (mem "Decl" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternDecl" true) (mem "Loc" true) (mem "TabKey" true) (mem "Ty" true) (mem "effParamNames" false) (mem "externRowCons" false) (mem "firstTyLoc" false) (mem "isFixedIntHead" false) (mem "orElseLoc" false) (mem "sameTyConHead" false))))
 (DUse false (UseGroup ("types" "ffi_bindings") ((mem "FfiDiag" true) (mem "ffiCatalogNarrowMsg" false) (mem "ffiCatalogTailMsg" false) (mem "ffiDeclarationDiags" false) (mem "ffiGeneratedNameMsg" false) (mem "ffiNonCrossableMsg" false) (mem "ffiShadowMsg" false))))
 (DUse false (UseGroup ("list") ((mem "range" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
@@ -1032,7 +1063,11 @@ declExternNames decls = map fst (directExternSigs decls)
 (DTypeSig false "ffiSigInstance" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))))))))
 (DFunDef false "ffiSigInstance" ((PVar "mctx") (PVar "cat") (PVar "decl")) (EApp (EApp (EApp (EApp (EVar "ffiMatchSpine") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (EVar "cat")) (EVar "decl")) (EApp (EVar "Some") (EApp (EApp (EVar "ffiBinderSeed") (EApp (EVar "namedArgOrder") (EVar "cat"))) (EApp (EVar "namedArgOrder") (EApp (EApp (EVar "signatureSpine") (EVar "mctx")) (EVar "decl")))))))
 (DTypeSig true "ffiSigAlphaEqual" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyFun (TyCon "Ty") (TyCon "Bool")))))
-(DFunDef false "ffiSigAlphaEqual" ((PVar "mctx") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "aliases") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (DoExpr (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "ffiSigInstance") (EVar "mctx")) (EVar "a")) (EVar "b"))) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "ffiSigInstance") (EVar "mctx")) (EVar "b")) (EVar "a")))) (EApp (EApp (EVar "sameSpineRows") (EApp (EApp (EVar "ffiSpineRows") (EVar "aliases")) (EVar "a"))) (EApp (EApp (EVar "ffiSpineRows") (EVar "aliases")) (EVar "b")))))))
+(DFunDef false "ffiSigAlphaEqual" ((PVar "mctx") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "aliases") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (DoExpr (EMatch (ETuple (EApp (EApp (EApp (EVar "ffiSigInstance") (EVar "mctx")) (EVar "a")) (EVar "b")) (EApp (EApp (EApp (EVar "ffiSigInstance") (EVar "mctx")) (EVar "b")) (EVar "a"))) (arm (PTuple (PCon "Some" (PVar "renaming")) (PCon "Some" PWild)) () (EBinOp "&&" (EApp (EApp (EVar "sameSpineRows") (EApp (EApp (EVar "ffiSpineRows") (EVar "aliases")) (EVar "a"))) (EApp (EApp (EVar "ffiSpineRows") (EVar "aliases")) (EVar "b"))) (EApp (EApp (EApp (EApp (EVar "sameConstraints") (EVar "aliases")) (EVar "renaming")) (EApp (EApp (EVar "ffiSigConstraints") (EVar "aliases")) (EVar "a"))) (EApp (EApp (EVar "ffiSigConstraints") (EVar "aliases")) (EVar "b"))))) (arm PWild () (EVar "False"))))))
+(DTypeSig false "ffiSigConstraints" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty")))) (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Constraint")))))
+(DFunDef false "ffiSigConstraints" ((PVar "aliases") (PVar "t")) (EMatch (EApp (EApp (EVar "expandAliasHeadTyWith") (EVar "aliases")) (EVar "t")) (arm (PCon "TyConstrained" (PVar "cs") (PVar "inner")) () (EBinOp "++" (EVar "cs") (EApp (EApp (EVar "ffiSigConstraints") (EVar "aliases")) (EVar "inner")))) (arm (PCon "TyNamed" PWild (PVar "inner") PWild) () (EApp (EApp (EVar "ffiSigConstraints") (EVar "aliases")) (EVar "inner"))) (arm PWild () (EListLit))))
+(DTypeSig false "sameConstraints" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyApp (TyCon "List") (TyCon "Constraint")) (TyFun (TyApp (TyCon "List") (TyCon "Constraint")) (TyCon "Bool"))))))
+(DFunDef false "sameConstraints" ((PVar "aliases") (PVar "renaming") (PVar "xs") (PVar "ys")) (EBlock (DoLet false true (PVar "same") (ELam ((PVar "x")) (ELam ((PVar "y")) (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "ifaceWordOf") (EFieldAccess (EVar "x") "constraintOrigin")) (EFieldAccess (EVar "x") "constraintHead")) (EApp (EApp (EVar "ifaceWordOf") (EFieldAccess (EVar "y") "constraintOrigin")) (EFieldAccess (EVar "y") "constraintHead"))) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EVar "ffiMatchTys") (EVar "aliases")) (EFieldAccess (EVar "x") "constraintArgs")) (EFieldAccess (EVar "y") "constraintArgs")) (EApp (EVar "Some") (EVar "renaming")))))))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EVar "listLen") (EVar "xs")) (EApp (EVar "listLen") (EVar "ys"))) (EApp (EApp (EVar "allList") (ELam ((PVar "p")) (EApp (EApp (EVar "same") (EApp (EVar "fst") (EVar "p"))) (EApp (EVar "snd") (EVar "p"))))) (EApp (EApp (EVar "zipL") (EVar "xs")) (EVar "ys")))))))
 (DTypeSig false "sameSpineRows" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "String")))) (TyCon "Bool"))))
 (DFunDef false "sameSpineRows" ((PList) (PList)) (EVar "True"))
 (DFunDef false "sameSpineRows" ((PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EBinOp "&&" (EApp (EApp (EApp (EApp (EVar "ffiSameRow") (EApp (EVar "fst") (EVar "x"))) (EApp (EVar "snd") (EVar "x"))) (EApp (EVar "fst") (EVar "y"))) (EApp (EVar "snd") (EVar "y"))) (EApp (EApp (EVar "sameSpineRows") (EVar "xs")) (EVar "ys"))))
@@ -1153,11 +1188,12 @@ declExternNames decls = map fst (directExternSigs decls)
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "SigVars" true) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "ffiArrowNote" false))))
+(DUse false (UseGroup ("types" "route_key") ((mem "ifaceWordOf" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorAt" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "atomsEscape" false) (mem "freshAuthvar" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "atomsOfWrittenIn" false) (mem "expandAliasHeadTy" false) (mem "expandAliasHeadTyWith" false) (mem "signatureSpine" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authvar" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternDecl" true) (mem "Loc" true) (mem "TabKey" true) (mem "Ty" true) (mem "effParamNames" false) (mem "externRowCons" false) (mem "firstTyLoc" false) (mem "isFixedIntHead" false) (mem "orElseLoc" false) (mem "sameTyConHead" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Constraint" true) (mem "Decl" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternDecl" true) (mem "Loc" true) (mem "TabKey" true) (mem "Ty" true) (mem "effParamNames" false) (mem "externRowCons" false) (mem "firstTyLoc" false) (mem "isFixedIntHead" false) (mem "orElseLoc" false) (mem "sameTyConHead" false))))
 (DUse false (UseGroup ("types" "ffi_bindings") ((mem "FfiDiag" true) (mem "ffiCatalogNarrowMsg" false) (mem "ffiCatalogTailMsg" false) (mem "ffiDeclarationDiags" false) (mem "ffiGeneratedNameMsg" false) (mem "ffiNonCrossableMsg" false) (mem "ffiShadowMsg" false))))
 (DUse false (UseGroup ("list") ((mem "range" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
@@ -1207,7 +1243,11 @@ declExternNames decls = map fst (directExternSigs decls)
 (DTypeSig false "ffiSigInstance" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))))))))
 (DFunDef false "ffiSigInstance" ((PVar "mctx") (PVar "cat") (PVar "decl")) (EApp (EApp (EApp (EApp (EVar "ffiMatchSpine") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (EVar "cat")) (EVar "decl")) (EApp (EVar "Some") (EApp (EApp (EVar "ffiBinderSeed") (EApp (EVar "namedArgOrder") (EVar "cat"))) (EApp (EVar "namedArgOrder") (EApp (EApp (EVar "signatureSpine") (EVar "mctx")) (EVar "decl")))))))
 (DTypeSig true "ffiSigAlphaEqual" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyFun (TyCon "Ty") (TyCon "Bool")))))
-(DFunDef false "ffiSigAlphaEqual" ((PVar "mctx") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "aliases") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (DoExpr (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "ffiSigInstance") (EVar "mctx")) (EVar "a")) (EVar "b"))) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "ffiSigInstance") (EVar "mctx")) (EVar "b")) (EVar "a")))) (EApp (EApp (EVar "sameSpineRows") (EApp (EApp (EVar "ffiSpineRows") (EVar "aliases")) (EVar "a"))) (EApp (EApp (EVar "ffiSpineRows") (EVar "aliases")) (EVar "b")))))))
+(DFunDef false "ffiSigAlphaEqual" ((PVar "mctx") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "aliases") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (DoExpr (EMatch (ETuple (EApp (EApp (EApp (EVar "ffiSigInstance") (EVar "mctx")) (EVar "a")) (EVar "b")) (EApp (EApp (EApp (EVar "ffiSigInstance") (EVar "mctx")) (EVar "b")) (EVar "a"))) (arm (PTuple (PCon "Some" (PVar "renaming")) (PCon "Some" PWild)) () (EBinOp "&&" (EApp (EApp (EVar "sameSpineRows") (EApp (EApp (EVar "ffiSpineRows") (EVar "aliases")) (EVar "a"))) (EApp (EApp (EVar "ffiSpineRows") (EVar "aliases")) (EVar "b"))) (EApp (EApp (EApp (EApp (EVar "sameConstraints") (EVar "aliases")) (EVar "renaming")) (EApp (EApp (EVar "ffiSigConstraints") (EVar "aliases")) (EVar "a"))) (EApp (EApp (EVar "ffiSigConstraints") (EVar "aliases")) (EVar "b"))))) (arm PWild () (EVar "False"))))))
+(DTypeSig false "ffiSigConstraints" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty")))) (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Constraint")))))
+(DFunDef false "ffiSigConstraints" ((PVar "aliases") (PVar "t")) (EMatch (EApp (EApp (EVar "expandAliasHeadTyWith") (EVar "aliases")) (EVar "t")) (arm (PCon "TyConstrained" (PVar "cs") (PVar "inner")) () (EBinOp "++" (EVar "cs") (EApp (EApp (EVar "ffiSigConstraints") (EVar "aliases")) (EVar "inner")))) (arm (PCon "TyNamed" PWild (PVar "inner") PWild) () (EApp (EApp (EVar "ffiSigConstraints") (EVar "aliases")) (EVar "inner"))) (arm PWild () (EListLit))))
+(DTypeSig false "sameConstraints" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyApp (TyCon "List") (TyCon "Constraint")) (TyFun (TyApp (TyCon "List") (TyCon "Constraint")) (TyCon "Bool"))))))
+(DFunDef false "sameConstraints" ((PVar "aliases") (PVar "renaming") (PVar "xs") (PVar "ys")) (EBlock (DoLet false true (PVar "same") (ELam ((PVar "x")) (ELam ((PVar "y")) (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "ifaceWordOf") (EFieldAccess (EVar "x") "constraintOrigin")) (EFieldAccess (EVar "x") "constraintHead")) (EApp (EApp (EVar "ifaceWordOf") (EFieldAccess (EVar "y") "constraintOrigin")) (EFieldAccess (EVar "y") "constraintHead"))) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EVar "ffiMatchTys") (EVar "aliases")) (EFieldAccess (EVar "x") "constraintArgs")) (EFieldAccess (EVar "y") "constraintArgs")) (EApp (EVar "Some") (EVar "renaming")))))))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EVar "listLen") (EVar "xs")) (EApp (EVar "listLen") (EVar "ys"))) (EApp (EApp (EVar "allList") (ELam ((PVar "p")) (EApp (EApp (EVar "same") (EApp (EVar "fst") (EVar "p"))) (EApp (EVar "snd") (EVar "p"))))) (EApp (EApp (EVar "zipL") (EVar "xs")) (EVar "ys")))))))
 (DTypeSig false "sameSpineRows" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "String")))) (TyCon "Bool"))))
 (DFunDef false "sameSpineRows" ((PList) (PList)) (EVar "True"))
 (DFunDef false "sameSpineRows" ((PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EBinOp "&&" (EApp (EApp (EApp (EApp (EVar "ffiSameRow") (EApp (EVar "fst") (EVar "x"))) (EApp (EVar "snd") (EVar "x"))) (EApp (EVar "fst") (EVar "y"))) (EApp (EVar "snd") (EVar "y"))) (EApp (EApp (EVar "sameSpineRows") (EVar "xs")) (EVar "ys"))))

@@ -42,6 +42,7 @@ ffiSameRow : List EffAtomTy -> List String -> List EffAtomTy -> List String -> B
 ffiSameTy : List (TabKey, (List String, Ty)) -> Ty -> Ty -> Bool
 ffiSigAlphaEqual : ModuleCtx -> Ty -> Ty -> Bool
 ffiSigArgHeadsWith : List (TabKey, (List String, Ty)) -> Ty -> List String
+ffiSigConstraints : List (TabKey, (List String, Ty)) -> Ty -> List Constraint
 ffiSigInstance : ModuleCtx -> Ty -> Ty -> Option (List (String, Ty))
 ffiSigRetHeadWith : List (TabKey, (List String, Ty)) -> Ty -> String
 ffiSigStrip : List (TabKey, (List String, Ty)) -> Ty -> Ty
@@ -57,5 +58,6 @@ nonGeneratedExternDecls : List Decl -> List Decl
 positionCells : ModuleCtx -> List (String, Int) -> List (Int, Ref Authvar)
 positionalSigVars : List (String, Int) -> List (Int, Ref Authvar) -> SigVars
 pushFfiDiag : ModuleCtx -> FfiDiag -> Unit
+sameConstraints : List (TabKey, (List String, Ty)) -> List (String, Ty) -> List Constraint -> List Constraint -> Bool
 sameSpineRows : List (List EffAtomTy, List String) -> List (List EffAtomTy, List String) -> Bool
 withFreeAuths : List (String, Ref Authvar) -> SigVars -> SigVars
