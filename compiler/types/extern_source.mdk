@@ -95,14 +95,22 @@ externSourceHeadRows sources =
       _ => [])
     sources
 
+-- The module and the name that `sourceExternSymbol` made [symbol] from.
+export
+externSourceName : String -> Option (String, String)
+externSourceName symbol
+  | not (stringStartsWith "$extern$u" symbol) = None
+  | otherwise = do
+    (mid, rest) <- readLenKey
+      (stringToUtf8Bytes (stringSlice 9 (stringLength symbol) symbol))
+    (name, _) <- readLenKey rest
+    Some (mid, name)
+
 export
 externDisplayName : String -> Option String
 externDisplayName symbol =
   if stringStartsWith "$extern$u" symbol then
-    let bytes = stringToUtf8Bytes (stringSlice 9 (stringLength symbol) symbol)
-    do
-      (_, rest) <- readLenKey bytes
-      map fst (readLenKey rest)
+    map snd (externSourceName symbol)
   else if stringStartsWith "$extern$r" symbol then
     map
       fst

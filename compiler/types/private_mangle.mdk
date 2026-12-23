@@ -105,7 +105,9 @@ import types.symbol_origins.{SymbolOrigins, emptyOrigins, addUnitOrigins}
 -- let / lambda arg / match-pattern var) named `f` shadows it.  Mirrors the
 -- binder-threading of typecheck.mdk's `rewriteArgScoped`.
 
-import types.extern_source.{sourceExternSymbol, externDisplayName}
+import types.extern_source.{
+  externDisplayName, externSourceName, sourceExternSymbol
+}
 import frontend.ast.{
   letBindName,
   declBinderNames,
@@ -1166,6 +1168,21 @@ externDeclaredName n binds
   | otherwise = match stringIndexOf "__" n
     Some i => stringSlice (i + 2) (stringLength n) n
     None => n
+
+-- Two foreign declarations of the C symbol [sym] as a message names them: as each was
+-- written, with its module where the two spellings are one.
+export
+externNamesApart : String -> String -> String -> String
+externNamesApart sym a b =
+  let written = n => externDeclaredName n [("c", sym)]
+  let qualified =
+    n => match externSourceName n
+      Some (mid, name) if mid /= "" => "\{mid}.\{name}"
+      _ => written n
+  if written a == written b then
+    "\{qualified a}, \{qualified b}"
+  else
+    "\{written a}, \{written b}"
 
 externImportEntries : OrdMap (OrdMap String) -> Decl -> List (String, String)
 externImportEntries exports (DUse _ path _) =
