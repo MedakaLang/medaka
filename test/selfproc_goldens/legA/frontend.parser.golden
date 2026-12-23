@@ -59,9 +59,11 @@ binOpName : Token -> String
 binRhs : ParseMark -> Int -> ParseContext -> Expr -> Int -> Token -> PR Expr -> PR Expr
 binRhsLevel : Int -> Int
 binTry : Int -> ParseContext -> PR Expr -> Expr -> Int -> Token -> PR Expr
-bindAnnot : Expr -> Ty -> Expr -> Option (List DoStmt)
+bindAnnot : Expr -> Ty -> Option (Expr -> List DoStmt)
 bindHostFor : Token -> ParserE <> String
-bindStmts : Expr -> Expr -> Option (List DoStmt)
+bindStmt : (Expr -> List DoStmt) -> ParserE <> (List DoStmt)
+bindStmts : Expr -> Option (Expr -> List DoStmt)
+bindTo : Pat -> Expr -> List DoStmt
 binderDomainP : Token -> Token -> ParserE <> (Option EffAtomTy)
 blockOrExpr : List DoStmt -> Expr
 blockWord : Token -> String
@@ -137,7 +139,6 @@ effectBody : ParserE <> (List EffAtomTy, List String)
 effectBodyFor : Token -> ParserE <> (List EffAtomTy, List String)
 elseBranch : ParserE <> Expr
 elsePresent : ParserE <> Expr
-endOf : PR a -> Int
 endsDecl : Token -> Bool
 eqGuardIfMsg : ParseDiagnosticKind
 eqGuardShapeFrom : Array Token -> Int -> Int -> Bool
@@ -148,7 +149,7 @@ expectMinus : ParserE <> Unit
 expectMinusGo : Token -> ParserE <> Unit
 expectWhereIndent : ParserE <> Unit
 exprStmtFor : Int -> Expr -> Token -> ParserE <> (List DoStmt)
-exprThenPat : ParserE <> Expr -> (Expr -> ParserE <> a) -> ParserE <> b -> Token -> (b -> ParserE <> a) -> ParserE <> a
+exprThenPat : ParserE <> Expr -> (Token -> Bool) -> (Expr -> Option a) -> ParserE <> a -> (a -> ParserE <> b) -> (Expr -> Int -> PR b) -> ParseContext -> Int -> PR b
 exprToParams : Expr -> Option (List Pat)
 exprToPat : Expr -> Option Pat
 externBindLines : ParserE <> (List ExternBind)
@@ -168,11 +169,11 @@ finishSingletonList : Expr -> ParserE <> Expr
 firstLexError : Array Token -> Int -> Option (Int, ParseDiagnosticKind)
 flattenFieldPath : Expr -> Option (String, List String)
 followsNoAnnotation : Token -> Bool
+gaveUp : ParseContext -> Int -> PR a -> Bool
 guardArmsCons : ParserE <> (List GuardArm)
 guardArmsLoop : ParserE <> (List GuardArm)
 guardArmsWhereOpt : List GuardArm -> ParserE <> Expr
 guardBind : Pat -> ParserE <> Guard
-guardFor : Int -> Expr -> Token -> ParserE <> Guard
 headIsNumeric : Expr -> Bool
 identNameFor : Token -> ParserE <> String
 identNameP : ParserE <> String
@@ -231,8 +232,10 @@ interpRestFor : Expr -> Token -> ParserE <> (List InterpPart)
 interpolatedNameMsg : String -> String
 isCtorChars : Array Char -> Bool
 isCtorName : String -> Bool
-isEllipsisTok : Token -> Bool
+isFatArrowTok : Token -> Bool
 isIntMinLit : Int -> Bool
+isLArrowTok : Token -> Bool
+isPatOnlyTok : Token -> Bool
 itemElem : KvItem -> Option Expr
 itemEntry : KvItem -> Option (Expr, Expr)
 itemField : KvItem -> Option FieldAssign
@@ -245,11 +248,7 @@ kindExpectedMsg : String
 kindP : ParserE <> KindAnn
 kvKVorElemFor : Expr -> Token -> ParserE <> KvItem
 lamBody : List Pat -> ParserE <> Expr
-lamOpt : Int -> Expr -> ParserE <> Expr
 lamParamPats : ParserE <> (List Pat)
-lamRhs : List Pat -> ParserE <> Expr
-lamTail : Int -> Expr -> ParserE <> Expr
-lamTailRaw : Int -> Expr -> ParserE <> Expr
 leadingColonKind : String -> Array Token -> Array Int -> Int -> ParseDiagnosticKind -> Int -> ParseDiagnosticKind
 leadingIndentAllBlank : Array Char -> Int -> Int -> Bool
 leadingIndentAt : String -> Int -> Option Int
@@ -462,9 +461,9 @@ parseWithPositionsOpt : String -> Option (List Decl, Positions)
 parseWithPositionsOptPairs : String -> List Token -> List (Int, Int) -> Option (List Decl, Positions)
 patAlt : ParserE <> Pat
 patAppFor : Token -> ParserE <> Pat
+patBefore : ParseContext -> ParseMark -> (Token -> Bool) -> ParserE <> a -> Int -> Option (a, Int)
 patConsTail : Pat -> ParserE <> Pat
 patListFor : Token -> ParserE <> Pat
-patOrFail : Int -> Option a -> ParserE <> a
 patParenFor : Token -> ParserE <> Pat
 pathsThrough : String -> List PathAssign -> (List PathAssign, List PathAssign)
 patternMarkFor : Token -> ParserE <> Bool
@@ -515,7 +514,6 @@ repeatedFieldMsg : String -> String
 reservedIdentKeyword : Token -> Option String
 reservedKeywordMsg : String -> ParseDiagnosticKind
 reservedOrPatFail : Token -> ParserE <> Pat
-restBindStmt : Pat -> ParserE <> (List DoStmt)
 resultDecls : Array Token -> PR (List Decl) -> List Decl
 resultDeclsResult : ParseContext -> String -> (Unit -> SourceIndex) -> Array Token -> Array Int -> (Unit -> Array Int) -> Int -> PR (List Decl) -> Result ParseError (List Decl)
 rngPatRest : Lit -> ParserE <> Lit -> Token -> ParserE <> Pat
@@ -536,15 +534,16 @@ spanDeclThenNoise : ParserE <> (Decl, Int, Int)
 spineHead : Expr -> Expr
 spineList : Expr -> List Expr
 spineOnto : Expr -> List Expr -> List Expr
+startsSuperArg : Token -> Bool
 stmtFor : Token -> ParserE <> (List DoStmt)
 stmtsCons : ParserE <> (List DoStmt)
 stmtsLoop : ParserE <> (List DoStmt)
-stoppedAtRest : ParseContext -> Int -> Bool
 stringLitFor : Token -> ParserE <> String
 stringLitP : ParserE <> String
 stripLoc : Expr -> Expr
 stripLoc1 : Expr -> Expr
-thenPR : ParseContext -> PR a -> (a -> ParserE <> b) -> PR b
+superArgNotVariableMsg : String -> ParseDiagnosticKind
+thenPR : PR a -> (a -> Int -> PR b) -> PR b
 tupleCtorTailFor : Int -> Int -> Token -> ParserE <> Ty
 tupleCtorTyName : Int -> String
 tupleCtorTyOfArity : Option Loc -> Int -> ParserE <> Ty

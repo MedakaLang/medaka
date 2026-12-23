@@ -1158,7 +1158,7 @@ interface Eq2 a where
 
 interface Ord2 a requires Eq2 a where
   compare2 : a -> a -> Ordering
--- superclass constraint
+-- superclass constraint: its arguments are type variables of the interface
 
 interface Greeter a where
   -- default method body
