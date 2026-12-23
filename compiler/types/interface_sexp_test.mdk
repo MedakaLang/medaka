@@ -6,7 +6,7 @@ import types.interface_sexp.{invocationViewSExp, invocationViewOfSExp}
 -- is refused with its path.
 import types.tc_types.{StepKeys(..)}
 import test.{
-  Expectation, expectEqual, expectEach, expectAll, expectAtLeast,
+  expectErr, Expectation, expectEqual, expectEach, expectAll, expectAtLeast,
   expectTextContainsAll, labelFail, fail
 }
 import list.{sort, indexed, take, drop}
@@ -528,6 +528,37 @@ test "a variable written twice decodes to one cell" =
       a := Unbound 9 1
       expectEqual "(tv 9 1)" (renderSExp (monoSExp (TVar b)))
     _ => fail "the arrow did not decode to an arrow of two variables"
+
+-- What no encoder writes is refused, not read as something near it.
+test "a decoder refuses an effect variable inside itself and a nameless module" = expectAll
+  [
+    expectErr
+      (map
+        monoSExp
+        (monoOfSExp
+          (SList [
+            SAtom "eff",
+            SList [
+              SAtom "row",
+              SList [],
+              SList [
+                SAtom "ej",
+                SAtom "3",
+                SAtom "1",
+                SList [SList [SAtom "ev", SAtom "3", SAtom "1"]],
+              ],
+            ],
+          ]))),
+    expectErr
+      (map
+        tyConOriginSExp
+        (tyConOriginOfSExp (SList [SAtom "module", SAtom ""]))),
+    expectEqual
+      (Ok (SList [SAtom "module", SAtom "m"]))
+      (map
+        tyConOriginSExp
+        (tyConOriginOfSExp (SList [SAtom "module", SAtom "m"]))),
+  ]
 
 -- A linked type variable is followed: the text holds its target.
 test "a link is followed" =

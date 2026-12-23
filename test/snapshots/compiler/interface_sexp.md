@@ -1,5 +1,5 @@
 # META
-source_lines=1912
+source_lines=1919
 stages=DESUGAR,MARK
 # SOURCE
 -- The scheme-level interface codec: every type a published scheme is built
@@ -665,8 +665,12 @@ decOpt path node = optionOfSExp expectAtom path node
 decOrigin : String -> SExp -> Result SexpError TyConOrigin
 decOrigin _ (SAtom "unresolved") = Ok OriginUnresolved
 decOrigin _ (SAtom "builtin") = Ok OriginBuiltin
-decOrigin path (SList [SAtom "module", m]) =
-  map OriginModule (expectAtom (at path "module" 1) m)
+decOrigin path (node@(SList [SAtom "module", m])) = do
+  name <- expectAtom (at path "module" 1) m
+  if name == "" then
+    refuse path node "a module has a name"
+  else
+    Ok (OriginModule name)
 decOrigin path node =
   misfit path [("unresolved", 0), ("builtin", 0), ("module", 1)] node
 
@@ -780,8 +784,11 @@ memoEff z path node id build = match IdMap.get id z.zEffs
   Some c => same path node (effvarNode c) (z, c)
   None => do
     (z1, v) <- build z
-    let c = Ref v
-    Ok ({ z1 | zEffs = IdMap.insert id c z1.zEffs }, c)
+    if IdMap.has id z1.zEffs then
+      refuse path node "an effect variable stands inside its own definition"
+    else
+      let c = Ref v
+      Ok ({ z1 | zEffs = IdMap.insert id c z1.zEffs }, c)
 
 effvarHeads : List (String, Int)
 effvarHeads = [("closed", 0), ("ev", 2), ("ej", 3), ("el", 2)]
@@ -2160,7 +2167,7 @@ decodeParsed _ _ top =
 (DTypeSig false "decOrigin" (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "TyConOrigin")))))
 (DFunDef false "decOrigin" (PWild (PCon "SAtom" (PLit (LString "unresolved")))) (EApp (EVar "Ok") (EVar "OriginUnresolved")))
 (DFunDef false "decOrigin" (PWild (PCon "SAtom" (PLit (LString "builtin")))) (EApp (EVar "Ok") (EVar "OriginBuiltin")))
-(DFunDef false "decOrigin" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "module"))) (PVar "m")))) (EApp (EApp (EVar "map") (EVar "OriginModule")) (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "module"))) (ELit (LInt 1)))) (EVar "m"))))
+(DFunDef false "decOrigin" ((PVar "path") (PAs "node" (PCon "SList" (PList (PCon "SAtom" (PLit (LString "module"))) (PVar "m"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "module"))) (ELit (LInt 1)))) (EVar "m"))) (ELam ((PVar "name")) (EIf (EBinOp "==" (EVar "name") (ELit (LString ""))) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "a module has a name"))) (EApp (EVar "Ok") (EApp (EVar "OriginModule") (EVar "name")))))))
 (DFunDef false "decOrigin" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "unresolved")) (ELit (LInt 0))) (ETuple (ELit (LString "builtin")) (ELit (LInt 0))) (ETuple (ELit (LString "module")) (ELit (LInt 1))))) (EVar "node")))
 (DTypeSig false "paramHeads" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))
 (DFunDef false "paramHeads" () (EListLit (ETuple (ELit (LString "unit")) (ELit (LInt 0))) (ETuple (ELit (LString "prefix")) (ELit (LInt 1))) (ETuple (ELit (LString "path")) (ELit (LInt 1))) (ETuple (ELit (LString "program")) (ELit (LInt 1))) (ETuple (ELit (LString "set")) (ELit (LInt 1))) (ETuple (ELit (LString "product")) (ELit (LInt 1)))))
@@ -2200,7 +2207,7 @@ decodeParsed _ _ top =
 (DFunDef false "decTail" ((PVar "z") PWild (PCon "SAtom" (PLit (LString "closed")))) (EApp (EVar "Ok") (ETuple (EVar "z") (EVar "None"))))
 (DFunDef false "decTail" ((PVar "z") (PVar "path") (PVar "node")) (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ETuple (EApp (EVar "fst") (EVar "r")) (EApp (EVar "Some") (EApp (EVar "snd") (EVar "r")))))) (EApp (EApp (EApp (EApp (EVar "decEffvar") (EVar "False")) (EVar "z")) (EVar "path")) (EVar "node"))))
 (DTypeSig false "memoEff" (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "ZState") (TyApp (TyCon "Dec") (TyCon "Effvar"))) (TyApp (TyCon "Dec") (TyApp (TyCon "Ref") (TyCon "Effvar")))))))))
-(DFunDef false "memoEff" ((PVar "z") (PVar "path") (PVar "node") (PVar "id") (PVar "build")) (EMatch (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EFieldAccess (EVar "z") "zEffs")) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EApp (EApp (EVar "same") (EVar "path")) (EVar "node")) (EApp (EVar "effvarNode") (EVar "c"))) (ETuple (EVar "z") (EVar "c")))) (arm (PCon "None") () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "build") (EVar "z"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "v")) () (ELet false (PVar "c") (EApp (EVar "Ref") (EVar "v")) (EApp (EVar "Ok") (ETuple (ERecordUpdate (EVar "z1") ((fa "zEffs" (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (EVar "c")) (EFieldAccess (EVar "z1") "zEffs"))))) (EVar "c")))))))))))
+(DFunDef false "memoEff" ((PVar "z") (PVar "path") (PVar "node") (PVar "id") (PVar "build")) (EMatch (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EFieldAccess (EVar "z") "zEffs")) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EApp (EApp (EVar "same") (EVar "path")) (EVar "node")) (EApp (EVar "effvarNode") (EVar "c"))) (ETuple (EVar "z") (EVar "c")))) (arm (PCon "None") () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "build") (EVar "z"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "v")) () (EIf (EApp (EApp (EVar "IdMap.has") (EVar "id")) (EFieldAccess (EVar "z1") "zEffs")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "an effect variable stands inside its own definition"))) (EBlock (DoLet false false (PVar "c") (EApp (EVar "Ref") (EVar "v"))) (DoExpr (EApp (EVar "Ok") (ETuple (ERecordUpdate (EVar "z1") ((fa "zEffs" (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (EVar "c")) (EFieldAccess (EVar "z1") "zEffs"))))) (EVar "c")))))))))))))
 (DTypeSig false "effvarHeads" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))
 (DFunDef false "effvarHeads" () (EListLit (ETuple (ELit (LString "closed")) (ELit (LInt 0))) (ETuple (ELit (LString "ev")) (ELit (LInt 2))) (ETuple (ELit (LString "ej")) (ELit (LInt 3))) (ETuple (ELit (LString "el")) (ELit (LInt 2)))))
 (DTypeSig false "decEffvar" (TyFun (TyCon "Bool") (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyApp (TyCon "Ref") (TyCon "Effvar"))))))))
@@ -2834,7 +2841,7 @@ decodeParsed _ _ top =
 (DTypeSig false "decOrigin" (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "TyConOrigin")))))
 (DFunDef false "decOrigin" (PWild (PCon "SAtom" (PLit (LString "unresolved")))) (EApp (EVar "Ok") (EVar "OriginUnresolved")))
 (DFunDef false "decOrigin" (PWild (PCon "SAtom" (PLit (LString "builtin")))) (EApp (EVar "Ok") (EVar "OriginBuiltin")))
-(DFunDef false "decOrigin" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "module"))) (PVar "m")))) (EApp (EApp (EMethodRef "map") (EVar "OriginModule")) (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "module"))) (ELit (LInt 1)))) (EVar "m"))))
+(DFunDef false "decOrigin" ((PVar "path") (PAs "node" (PCon "SList" (PList (PCon "SAtom" (PLit (LString "module"))) (PVar "m"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "module"))) (ELit (LInt 1)))) (EVar "m"))) (ELam ((PVar "name")) (EIf (EBinOp "==" (EVar "name") (ELit (LString ""))) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "a module has a name"))) (EApp (EVar "Ok") (EApp (EVar "OriginModule") (EVar "name")))))))
 (DFunDef false "decOrigin" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "unresolved")) (ELit (LInt 0))) (ETuple (ELit (LString "builtin")) (ELit (LInt 0))) (ETuple (ELit (LString "module")) (ELit (LInt 1))))) (EVar "node")))
 (DTypeSig false "paramHeads" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))
 (DFunDef false "paramHeads" () (EListLit (ETuple (ELit (LString "unit")) (ELit (LInt 0))) (ETuple (ELit (LString "prefix")) (ELit (LInt 1))) (ETuple (ELit (LString "path")) (ELit (LInt 1))) (ETuple (ELit (LString "program")) (ELit (LInt 1))) (ETuple (ELit (LString "set")) (ELit (LInt 1))) (ETuple (ELit (LString "product")) (ELit (LInt 1)))))
@@ -2874,7 +2881,7 @@ decodeParsed _ _ top =
 (DFunDef false "decTail" ((PVar "z") PWild (PCon "SAtom" (PLit (LString "closed")))) (EApp (EVar "Ok") (ETuple (EVar "z") (EVar "None"))))
 (DFunDef false "decTail" ((PVar "z") (PVar "path") (PVar "node")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ETuple (EApp (EVar "fst") (EVar "r")) (EApp (EVar "Some") (EApp (EVar "snd") (EVar "r")))))) (EApp (EApp (EApp (EApp (EVar "decEffvar") (EVar "False")) (EVar "z")) (EVar "path")) (EVar "node"))))
 (DTypeSig false "memoEff" (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "ZState") (TyApp (TyCon "Dec") (TyCon "Effvar"))) (TyApp (TyCon "Dec") (TyApp (TyCon "Ref") (TyCon "Effvar")))))))))
-(DFunDef false "memoEff" ((PVar "z") (PVar "path") (PVar "node") (PVar "id") (PVar "build")) (EMatch (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EFieldAccess (EVar "z") "zEffs")) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EApp (EApp (EVar "same") (EVar "path")) (EVar "node")) (EApp (EVar "effvarNode") (EVar "c"))) (ETuple (EVar "z") (EVar "c")))) (arm (PCon "None") () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "build") (EVar "z"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "v")) () (ELet false (PVar "c") (EApp (EVar "Ref") (EVar "v")) (EApp (EVar "Ok") (ETuple (ERecordUpdate (EVar "z1") ((fa "zEffs" (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (EVar "c")) (EFieldAccess (EVar "z1") "zEffs"))))) (EVar "c")))))))))))
+(DFunDef false "memoEff" ((PVar "z") (PVar "path") (PVar "node") (PVar "id") (PVar "build")) (EMatch (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EFieldAccess (EVar "z") "zEffs")) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EApp (EApp (EVar "same") (EVar "path")) (EVar "node")) (EApp (EVar "effvarNode") (EVar "c"))) (ETuple (EVar "z") (EVar "c")))) (arm (PCon "None") () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "build") (EVar "z"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "v")) () (EIf (EApp (EApp (EVar "IdMap.has") (EVar "id")) (EFieldAccess (EVar "z1") "zEffs")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "an effect variable stands inside its own definition"))) (EBlock (DoLet false false (PVar "c") (EApp (EVar "Ref") (EVar "v"))) (DoExpr (EApp (EVar "Ok") (ETuple (ERecordUpdate (EVar "z1") ((fa "zEffs" (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (EVar "c")) (EFieldAccess (EVar "z1") "zEffs"))))) (EVar "c")))))))))))))
 (DTypeSig false "effvarHeads" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))
 (DFunDef false "effvarHeads" () (EListLit (ETuple (ELit (LString "closed")) (ELit (LInt 0))) (ETuple (ELit (LString "ev")) (ELit (LInt 2))) (ETuple (ELit (LString "ej")) (ELit (LInt 3))) (ETuple (ELit (LString "el")) (ELit (LInt 2)))))
 (DTypeSig false "decEffvar" (TyFun (TyCon "Bool") (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyApp (TyCon "Ref") (TyCon "Effvar"))))))))
