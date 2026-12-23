@@ -284,6 +284,16 @@ list. The comparison is why
 `report` and `capture` below say `<Stdout>` and not `<IO>`: `IO` stands for every
 host effect, and this policy grants two.
 
+On Linux the policy also holds the programs the script starts. `medaka run
+--policy` gives it to the kernel, so `printf` and `sh`, and whatever they start
+in turn, read and write only the files the policy grants and the system's own
+directories, and open no network socket unless it grants `Net`. A command that
+needs a temporary file, such as a compiler or `mktemp`, fails until the policy
+grants a directory to write and `TMPDIR` names it. `--no-confine` runs the
+script without the kernel's part.
+[What the Check Guarantees](../advanced/effects-8-threat-model.md#what-the-kernel-holds)
+says exactly what the kernel admits.
+
 
 ```medaka
 import diff.{unified}

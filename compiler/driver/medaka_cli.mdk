@@ -464,7 +464,7 @@ main = match getEnv "MEDAKA_EMITTER_MODE"
   Some "1" => runEmitter ()
   _ => runNamedVerb ()
 
-runNamedVerb : Unit -> <IO> Unit
+runNamedVerb : Unit -> <IO, FFI "c"> Unit
 runNamedVerb () =
   stageCountInit ()
   let sources = buildSources ()
@@ -472,7 +472,7 @@ runNamedVerb () =
   runCli sources
   stageDump ()
 
-runCli : BuildSources -> <IO> Unit
+runCli : BuildSources -> <IO, FFI "c"> Unit
 runCli sources = match args ()
   [] => usage ()
   "help" :: _ => usage ()
@@ -520,7 +520,10 @@ runCli sources = match args ()
 -- at the FIRST position only — a `--help` appearing after a real target is
 -- passed through unchanged (e.g. a program's own `--help` passthrough arg
 -- to `medaka run prog.mdk --help`).
-dispatchSub : String -> (List String -> <IO> Unit) -> List String -> <IO> Unit
+dispatchSub : String ->
+  (List String -> <IO, FFI "c"> Unit) ->
+  List String ->
+  <IO, FFI "c"> Unit
 dispatchSub help _ ("--help" :: _) =
   flushStaleNoticeProse ()
   putStrLn help

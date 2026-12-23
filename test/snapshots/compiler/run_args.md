@@ -1,5 +1,5 @@
 # META
-source_lines=79
+source_lines=80
 stages=DESUGAR,MARK
 # SOURCE
 import string.{startsWith}
@@ -11,6 +11,7 @@ isSwitch name =
   name == "--json"
     || name == "--release"
     || name == "--allow-internal"
+    || name == "--no-confine"
     || name == "--types"
 
 -- The one roster of valued flags. Each takes the next token as its value, and
@@ -85,7 +86,7 @@ runFlagGiven wanted (name :: rest)
 (DUse false (UseGroup ("string") ((mem "startsWith" false))))
 (DData Public "RunEngine" () ((variant "EvalEngine" (ConPos)) (variant "VmEngine" (ConPos))) ())
 (DTypeSig false "isSwitch" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isSwitch" ((PVar "name")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString "--json"))) (EBinOp "==" (EVar "name") (ELit (LString "--release")))) (EBinOp "==" (EVar "name") (ELit (LString "--allow-internal")))) (EBinOp "==" (EVar "name") (ELit (LString "--types")))))
+(DFunDef false "isSwitch" ((PVar "name")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString "--json"))) (EBinOp "==" (EVar "name") (ELit (LString "--release")))) (EBinOp "==" (EVar "name") (ELit (LString "--allow-internal")))) (EBinOp "==" (EVar "name") (ELit (LString "--no-confine")))) (EBinOp "==" (EVar "name") (ELit (LString "--types")))))
 (DTypeSig false "valuedFlags" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "valuedFlags" () (EListLit (ELit (LString "--target")) (ELit (LString "--engine")) (ELit (LString "--policy"))))
 (DTypeSig false "isValuedFlag" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -114,7 +115,7 @@ runFlagGiven wanted (name :: rest)
 (DUse false (UseGroup ("string") ((mem "startsWith" false))))
 (DData Public "RunEngine" () ((variant "EvalEngine" (ConPos)) (variant "VmEngine" (ConPos))) ())
 (DTypeSig false "isSwitch" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isSwitch" ((PVar "name")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString "--json"))) (EBinOp "==" (EVar "name") (ELit (LString "--release")))) (EBinOp "==" (EVar "name") (ELit (LString "--allow-internal")))) (EBinOp "==" (EVar "name") (ELit (LString "--types")))))
+(DFunDef false "isSwitch" ((PVar "name")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString "--json"))) (EBinOp "==" (EVar "name") (ELit (LString "--release")))) (EBinOp "==" (EVar "name") (ELit (LString "--allow-internal")))) (EBinOp "==" (EVar "name") (ELit (LString "--no-confine")))) (EBinOp "==" (EVar "name") (ELit (LString "--types")))))
 (DTypeSig false "valuedFlags" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "valuedFlags" () (EListLit (ELit (LString "--target")) (ELit (LString "--engine")) (ELit (LString "--policy"))))
 (DTypeSig false "isValuedFlag" (TyFun (TyCon "String") (TyCon "Bool")))

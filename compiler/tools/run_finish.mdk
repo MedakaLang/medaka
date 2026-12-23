@@ -28,11 +28,13 @@ import string.{join}
 -- whether `--json` was given; for the VM, the link verdict read before the drive
 -- (`runLinkVerdict`) and the stdlib modules that drive served, if it did.
 -- [keep] is handed the warnings a VM run printed and the object it prepared,
--- before the program starts.
+-- before the program starts.  [confine] is the driver's last step before the
+-- program's first: it hands the run's policy to the kernel.
 public export data RunOptions = RunOptions {
   engine : RunEngine,
   saveProbe : Option (PreparedVm -> <IO> Result String Unit),
   keep : String -> PreparedVm -> <IO> Unit,
+  confine : Unit -> <IO, FFI "c"> Unit,
   stdlibRoot : String,
   arguments : List String,
   target : String,
@@ -78,7 +80,7 @@ finishRun : RunOptions ->
   (String -> <IO> Unit) ->
   (List (String, String, List Diag) -> <IO> Unit) ->
   (Unit -> <IO> Unit) ->
-  <IO> (Unit -> <IO> Unit)
+  <IO> (Unit -> <IO, FFI "c"> Unit)
 finishRun options program entry warnings abort abortJson postPerf =
   let target = options.target
   let jsonMode = options.jsonMode
@@ -105,6 +107,7 @@ finishRun options program entry warnings abort abortJson postPerf =
   let execute = match options.engine
     EvalEngine =>
       _ =>
+        options.confine ()
         putStr
           (evalModulesOutputRunFacts program.facts program.core program.modules)
     VmEngine =>
@@ -118,6 +121,7 @@ finishRun options program entry warnings abort abortJson postPerf =
         None =>
           vm =>
             options.keep warningText vm
+            options.confine ()
             runPreparedReporting reporting options.arguments vm
       let prepared =
         prepareRunVm

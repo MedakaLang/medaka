@@ -1,6 +1,6 @@
 import tools.run_policy.{
   RunPolicy(..), Grant(..), decidingEntries, entryCount, readPolicy,
-  policyEntries, policyFileBounds, policyRemarks, absoluteIn
+  policyEntries, policyFileBounds, policyRemarks, policyProfile, absoluteIn
 }
 import frontend.ast.{TyConOrigin(..), effParamSurface}
 import types.effect_domain.{Param(..)}
@@ -405,6 +405,63 @@ test "a `Net` element that is exact, whole or closed by a `/` is not remarked" =
         Elements ["api.example.com", "*", "https://api.example.com/*"],
       ),
     ])
+
+startedReadRemark : String
+startedReadRemark =
+  "`FileRead` is narrowed but `Exec` is granted whole, and a file that may be executed may be read: a program the run starts can read any file; list the programs it may start"
+
+test "narrowed `FileRead` beside whole `Exec` is remarked" = expectAll [
+  expectEqual
+    [startedReadRemark]
+    (remarksOf [("Exec", Whole), ("FileRead", Elements ["notes/*"])]),
+  expectEqual
+    [startedReadRemark]
+    (remarksOf [("Exec", Elements ["*"]), ("FileRead", Elements ["a.txt"])]),
+  expectEqual [] (remarksOf [("Exec", Whole), ("FileRead", Whole)]),
+  expectEqual [] (remarksOf [("Exec", Whole)]),
+  expectEqual
+    []
+    (remarksOf [("Exec", Elements ["git"]), ("FileRead", Elements ["notes/*"])]),
+]
+
+test "an exact `FileWrite` element beside `Exec` is remarked" = expectAll [
+  expectEqual
+    [
+      "`FileWrite` \"notes.txt\" names one file, but a program the run starts can write every file in its directory: the kernel holds a started program to a directory at the finest; give what the run writes a directory of its own",
+    ]
+    (remarksOf [
+      ("Exec", Elements ["git"]),
+      ("FileWrite", Elements ["out/*", "notes.txt"]),
+    ]),
+  expectEqual
+    []
+    (remarksOf [("Exec", Elements ["git"]), ("FileWrite", Elements ["out/*"])]),
+  expectEqual [] (remarksOf [("FileWrite", Elements ["notes.txt"])]),
+]
+
+profileOf : List (String, Grant) -> Result String String
+profileOf grants =
+  policyProfile RunPolicy { file = "pol.toml", grants = grants, declared = [] }
+
+test "a policy's kernel profile has a line for each grant the kernel can hold" = expectAll
+  [
+    expectEqual
+      (Ok "rnotes/*\nra.txt\nW\nxgit\nx./bin/*\nN\nL")
+      (profileOf [
+        ("Stdout", Whole),
+        ("FileLink", Whole),
+        ("Net", Elements ["example.com"]),
+        ("Exec", Elements ["git", "./bin/*"]),
+        ("FileWrite", Whole),
+        ("FileRead", Elements ["notes/*", "a.txt"]),
+      ]),
+    expectEqual (Ok "") (profileOf [("Stdout", Whole), ("Clock", Whole)]),
+    expectEqual (Ok "R\nX") (profileOf [("FileRead", Whole), ("Exec", Whole)]),
+    expectEqual (Ok "W") (profileOf [("FileWrite", Axes [("path", None)])]),
+    expectErrContains
+      "line break"
+      (profileOf [("FileRead", Elements ["notes/a\nW"])]),
+  ]
 
 test "a leading `./` or `..` is taken against the working directory" = expectAll
   [
