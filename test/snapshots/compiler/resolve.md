@@ -1,5 +1,5 @@
 # META
-source_lines=6477
+source_lines=6474
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -144,7 +144,6 @@ import frontend.visibility.{
   nsValues,
   nsTypes,
   nsFieldOwners,
-  nsCtorOrigins,
   exportsIn,
   directIn,
   directUnder,
@@ -159,7 +158,6 @@ import frontend.visibility.{
   singleImportName,
   useBaseName,
   filterNsInSetFor,
-  originsByName,
   boundIn,
   typeOnlyCtorRows,
   refusedAbstractCtors,
@@ -4263,11 +4261,10 @@ importNameOrigins : OrdMap ModuleExports ->
 importNameOrigins known path = match findExports (useModId path) known
   None => []
   Some exp =>
-    let origins = originsByName (exportsIn nsCtorOrigins exp)
     map
       (n =>
         let base = useBaseName path n
-        (n, base, optionOr [exp.modId] (omLookup base origins)))
+        (n, base, optionOr [exp.modId] (omLookup base exp.ctorDeclarers)))
       (importNamesIn NsCtor known path)
 
 foldImports : OrdMap ModuleExports -> List (UsePath, Loc) -> ImportAdds
@@ -6492,7 +6489,7 @@ stampOneModule mid answer prog =
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "editDistance" false) (mem "minI" false) (mem "maxI" false) (mem "listLen" false) (mem "escStr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "filterList" false) (mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "splitOnChar" false) (mem "startsWith" false) (mem "sortUniqS" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
-(DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" true) (mem "ExpNs" true) (mem "ifaceMethodsOf" false) (mem "dataRecordNames" false) (mem "effectNames" false) (mem "ctorNames" false) (mem "ifaceMethodNm" false) (mem "interfaceList" false) (mem "preludeValueNames" false) (mem "fieldOwnersOf" false) (mem "useModId" false) (mem "useModuleIds" false) (mem "findExports" false) (mem "isPubExp" false) (mem "typeCtorsOf" false) (mem "TypeDeclKind" true) (mem "typeDeclOf" false) (mem "typeOfCtor" false) (mem "valueDeclsByName" false) (mem "newtypeTypeOfCtor" false) (mem "isNewtypeExport" false) (mem "bindsNonCtorExport" false) (mem "pubUsesLocated" false) (mem "expandMemberNames" false) (mem "coreExports" false) (mem "coreImportSurface" false) (mem "nsValues" false) (mem "nsTypes" false) (mem "nsFieldOwners" false) (mem "nsCtorOrigins" false) (mem "exportsIn" false) (mem "directIn" false) (mem "directUnder" false) (mem "ExportView" true) (mem "nsIfaceMethods" false) (mem "buildExports" false) (mem "buildExportsWith" false) (mem "withSubjectView" false) (mem "subjectOf" false) (mem "privilegedCarry" false) (mem "pathBoundNames" false) (mem "singleImportName" false) (mem "useBaseName" false) (mem "filterNsInSetFor" false) (mem "originsByName" false) (mem "boundIn" false) (mem "typeOnlyCtorRows" false) (mem "refusedAbstractCtors" false) (mem "Spelling" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" true) (mem "ExpNs" true) (mem "ifaceMethodsOf" false) (mem "dataRecordNames" false) (mem "effectNames" false) (mem "ctorNames" false) (mem "ifaceMethodNm" false) (mem "interfaceList" false) (mem "preludeValueNames" false) (mem "fieldOwnersOf" false) (mem "useModId" false) (mem "useModuleIds" false) (mem "findExports" false) (mem "isPubExp" false) (mem "typeCtorsOf" false) (mem "TypeDeclKind" true) (mem "typeDeclOf" false) (mem "typeOfCtor" false) (mem "valueDeclsByName" false) (mem "newtypeTypeOfCtor" false) (mem "isNewtypeExport" false) (mem "bindsNonCtorExport" false) (mem "pubUsesLocated" false) (mem "expandMemberNames" false) (mem "coreExports" false) (mem "coreImportSurface" false) (mem "nsValues" false) (mem "nsTypes" false) (mem "nsFieldOwners" false) (mem "exportsIn" false) (mem "directIn" false) (mem "directUnder" false) (mem "ExportView" true) (mem "nsIfaceMethods" false) (mem "buildExports" false) (mem "buildExportsWith" false) (mem "withSubjectView" false) (mem "subjectOf" false) (mem "privilegedCarry" false) (mem "pathBoundNames" false) (mem "singleImportName" false) (mem "useBaseName" false) (mem "filterNsInSetFor" false) (mem "boundIn" false) (mem "typeOnlyCtorRows" false) (mem "refusedAbstractCtors" false) (mem "Spelling" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "collectRecordNames" false) (mem "punImportedRecords" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "moduleQualifier" false))))
 (DUse false (UseGroup ("frontend" "let_order") ((mem "orderLetGroup" false))))
@@ -7598,7 +7595,7 @@ stampOneModule mid answer prog =
 (DTypeSig false "importNamesIn" (TyFun (TyCon "Ns") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "importNamesIn" ((PVar "ns") (PVar "known") (PVar "path")) (EIf (EBinOp "==" (EApp (EVar "useModId") (EVar "path")) (ELit (LString "core"))) (EListLit) (EMatch (EApp (EApp (EVar "findExports") (EApp (EVar "useModId") (EVar "path"))) (EVar "known")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "exp")) () (EApp (EApp (EApp (EApp (EVar "boundIn") (EVar "ns")) (EVar "path")) (EVar "exp")) (EApp (EApp (EVar "pathBoundNames") (EVar "path")) (EVar "exp")))))))
 (DTypeSig false "importNameOrigins" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "importNameOrigins" ((PVar "known") (PVar "path")) (EMatch (EApp (EApp (EVar "findExports") (EApp (EVar "useModId") (EVar "path"))) (EVar "known")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "exp")) () (EBlock (DoLet false false (PVar "origins") (EApp (EVar "originsByName") (EApp (EApp (EVar "exportsIn") (EVar "nsCtorOrigins")) (EVar "exp")))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "useBaseName") (EVar "path")) (EVar "n"))) (DoExpr (ETuple (EVar "n") (EVar "base") (EApp (EApp (EVar "optionOr") (EListLit (EFieldAccess (EVar "exp") "modId"))) (EApp (EApp (EVar "omLookup") (EVar "base")) (EVar "origins")))))))) (EApp (EApp (EApp (EVar "importNamesIn") (EVar "NsCtor")) (EVar "known")) (EVar "path"))))))))
+(DFunDef false "importNameOrigins" ((PVar "known") (PVar "path")) (EMatch (EApp (EApp (EVar "findExports") (EApp (EVar "useModId") (EVar "path"))) (EVar "known")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "exp")) () (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "useBaseName") (EVar "path")) (EVar "n"))) (DoExpr (ETuple (EVar "n") (EVar "base") (EApp (EApp (EVar "optionOr") (EListLit (EFieldAccess (EVar "exp") "modId"))) (EApp (EApp (EVar "omLookup") (EVar "base")) (EFieldAccess (EVar "exp") "ctorDeclarers")))))))) (EApp (EApp (EApp (EVar "importNamesIn") (EVar "NsCtor")) (EVar "known")) (EVar "path"))))))
 (DTypeSig false "foldImports" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "UsePath") (TyCon "Loc"))) (TyCon "ImportAdds"))))
 (DFunDef false "foldImports" (PWild (PList)) (EVar "emptyAdds"))
 (DFunDef false "foldImports" ((PVar "known") (PCons (PTuple (PVar "p") (PVar "loc")) (PVar "rest"))) (EApp (EApp (EVar "mergeAdds") (EApp (EApp (EApp (EVar "oneImport") (EVar "known")) (EVar "p")) (EVar "loc"))) (EApp (EApp (EVar "foldImports") (EVar "known")) (EVar "rest"))))
@@ -8115,7 +8112,7 @@ stampOneModule mid answer prog =
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "editDistance" false) (mem "minI" false) (mem "maxI" false) (mem "listLen" false) (mem "escStr" false) (mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "filterList" false) (mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "splitOnChar" false) (mem "startsWith" false) (mem "sortUniqS" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
-(DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" true) (mem "ExpNs" true) (mem "ifaceMethodsOf" false) (mem "dataRecordNames" false) (mem "effectNames" false) (mem "ctorNames" false) (mem "ifaceMethodNm" false) (mem "interfaceList" false) (mem "preludeValueNames" false) (mem "fieldOwnersOf" false) (mem "useModId" false) (mem "useModuleIds" false) (mem "findExports" false) (mem "isPubExp" false) (mem "typeCtorsOf" false) (mem "TypeDeclKind" true) (mem "typeDeclOf" false) (mem "typeOfCtor" false) (mem "valueDeclsByName" false) (mem "newtypeTypeOfCtor" false) (mem "isNewtypeExport" false) (mem "bindsNonCtorExport" false) (mem "pubUsesLocated" false) (mem "expandMemberNames" false) (mem "coreExports" false) (mem "coreImportSurface" false) (mem "nsValues" false) (mem "nsTypes" false) (mem "nsFieldOwners" false) (mem "nsCtorOrigins" false) (mem "exportsIn" false) (mem "directIn" false) (mem "directUnder" false) (mem "ExportView" true) (mem "nsIfaceMethods" false) (mem "buildExports" false) (mem "buildExportsWith" false) (mem "withSubjectView" false) (mem "subjectOf" false) (mem "privilegedCarry" false) (mem "pathBoundNames" false) (mem "singleImportName" false) (mem "useBaseName" false) (mem "filterNsInSetFor" false) (mem "originsByName" false) (mem "boundIn" false) (mem "typeOnlyCtorRows" false) (mem "refusedAbstractCtors" false) (mem "Spelling" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" true) (mem "ExpNs" true) (mem "ifaceMethodsOf" false) (mem "dataRecordNames" false) (mem "effectNames" false) (mem "ctorNames" false) (mem "ifaceMethodNm" false) (mem "interfaceList" false) (mem "preludeValueNames" false) (mem "fieldOwnersOf" false) (mem "useModId" false) (mem "useModuleIds" false) (mem "findExports" false) (mem "isPubExp" false) (mem "typeCtorsOf" false) (mem "TypeDeclKind" true) (mem "typeDeclOf" false) (mem "typeOfCtor" false) (mem "valueDeclsByName" false) (mem "newtypeTypeOfCtor" false) (mem "isNewtypeExport" false) (mem "bindsNonCtorExport" false) (mem "pubUsesLocated" false) (mem "expandMemberNames" false) (mem "coreExports" false) (mem "coreImportSurface" false) (mem "nsValues" false) (mem "nsTypes" false) (mem "nsFieldOwners" false) (mem "exportsIn" false) (mem "directIn" false) (mem "directUnder" false) (mem "ExportView" true) (mem "nsIfaceMethods" false) (mem "buildExports" false) (mem "buildExportsWith" false) (mem "withSubjectView" false) (mem "subjectOf" false) (mem "privilegedCarry" false) (mem "pathBoundNames" false) (mem "singleImportName" false) (mem "useBaseName" false) (mem "filterNsInSetFor" false) (mem "boundIn" false) (mem "typeOnlyCtorRows" false) (mem "refusedAbstractCtors" false) (mem "Spelling" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "collectRecordNames" false) (mem "punImportedRecords" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "moduleQualifier" false))))
 (DUse false (UseGroup ("frontend" "let_order") ((mem "orderLetGroup" false))))
@@ -9221,7 +9218,7 @@ stampOneModule mid answer prog =
 (DTypeSig false "importNamesIn" (TyFun (TyCon "Ns") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "importNamesIn" ((PVar "ns") (PVar "known") (PVar "path")) (EIf (EBinOp "==" (EApp (EVar "useModId") (EVar "path")) (ELit (LString "core"))) (EListLit) (EMatch (EApp (EApp (EVar "findExports") (EApp (EVar "useModId") (EVar "path"))) (EVar "known")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "exp")) () (EApp (EApp (EApp (EApp (EVar "boundIn") (EVar "ns")) (EVar "path")) (EVar "exp")) (EApp (EApp (EVar "pathBoundNames") (EVar "path")) (EVar "exp")))))))
 (DTypeSig false "importNameOrigins" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "importNameOrigins" ((PVar "known") (PVar "path")) (EMatch (EApp (EApp (EVar "findExports") (EApp (EVar "useModId") (EVar "path"))) (EVar "known")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "exp")) () (EBlock (DoLet false false (PVar "origins") (EApp (EVar "originsByName") (EApp (EApp (EVar "exportsIn") (EVar "nsCtorOrigins")) (EVar "exp")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "useBaseName") (EVar "path")) (EVar "n"))) (DoExpr (ETuple (EVar "n") (EVar "base") (EApp (EApp (EVar "optionOr") (EListLit (EFieldAccess (EVar "exp") "modId"))) (EApp (EApp (EVar "omLookup") (EVar "base")) (EVar "origins")))))))) (EApp (EApp (EApp (EVar "importNamesIn") (EVar "NsCtor")) (EVar "known")) (EVar "path"))))))))
+(DFunDef false "importNameOrigins" ((PVar "known") (PVar "path")) (EMatch (EApp (EApp (EVar "findExports") (EApp (EVar "useModId") (EVar "path"))) (EVar "known")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "exp")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EBlock (DoLet false false (PVar "base") (EApp (EApp (EVar "useBaseName") (EVar "path")) (EVar "n"))) (DoExpr (ETuple (EVar "n") (EVar "base") (EApp (EApp (EVar "optionOr") (EListLit (EFieldAccess (EVar "exp") "modId"))) (EApp (EApp (EVar "omLookup") (EVar "base")) (EFieldAccess (EVar "exp") "ctorDeclarers")))))))) (EApp (EApp (EApp (EVar "importNamesIn") (EVar "NsCtor")) (EVar "known")) (EVar "path"))))))
 (DTypeSig false "foldImports" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "UsePath") (TyCon "Loc"))) (TyCon "ImportAdds"))))
 (DFunDef false "foldImports" (PWild (PList)) (EVar "emptyAdds"))
 (DFunDef false "foldImports" ((PVar "known") (PCons (PTuple (PVar "p") (PVar "loc")) (PVar "rest"))) (EApp (EApp (EVar "mergeAdds") (EApp (EApp (EApp (EVar "oneImport") (EVar "known")) (EVar "p")) (EVar "loc"))) (EApp (EApp (EVar "foldImports") (EVar "known")) (EVar "rest"))))

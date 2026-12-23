@@ -1,5 +1,5 @@
 # META
-source_lines=1108
+source_lines=1106
 stages=DESUGAR,MARK
 # SOURCE
 -- The binding of every value, interface method, constructor, type, interface
