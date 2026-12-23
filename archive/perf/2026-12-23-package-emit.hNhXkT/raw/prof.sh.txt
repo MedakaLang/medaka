@@ -1,0 +1,12 @@
+#!/bin/sh
+# prof.sh: call-stack profile of the stdlib package emit by this tree's medaka.
+R=$ROOT
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/pkg
+cd "$R" || exit 1
+GC_INITIAL_HEAP_SIZE=3221225472 MEDAKA_GC_HEADROOM=1 MEDAKA_EMIT_HALF=package MEDAKA_EMITTER_MODE=1 GC_MARKERS=1 \
+  systemd-run --user --scope -q -p MemoryMax=12G -p MemorySwapMax=0 timeout 900 \
+  perf record -o "$S/pkg.data" -F 199 --call-graph dwarf,8192 -- "$R/medaka" stdlib/runtime.mdk stdlib/core.mdk stdlib > /dev/null 2> "$S/prof.err"
+echo "exit $?"
+systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 timeout 900 perf script -i "$S/pkg.data" -F ip,sym 2>/dev/null > "$S/pkg.script"
+rm -f "$S/pkg.data"
+ls -la "$S/pkg.script" | awk '{print $5}'

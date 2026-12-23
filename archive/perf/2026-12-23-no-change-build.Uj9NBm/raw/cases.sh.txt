@@ -1,0 +1,17 @@
+#!/bin/sh
+# skip.sh: the stdlib interface write is skipped only when the files are as the same binary left them.
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/ovh
+cd "$R" || exit 1
+b() { # label
+  /usr/bin/time -v make -C "$R" medaka > "$S/skip.$1.log" 2>&1
+  echo "$1 rc=$? wall=$(awk '/Elapsed/{print $NF}' "$S/skip.$1.log") cpu=$(awk '/User time/{u=$NF} /System time/{s=$NF} END{print u+s}' "$S/skip.$1.log") core.mdki=$(sha256sum < stdlib/core.mdki | cut -c1-10) list.mdki=$(test -f stdlib/list.mdki && sha256sum < stdlib/list.mdki | cut -c1-10) files=$(find stdlib -name '*.mdk[ied]' | wc -l)"
+}
+b first
+b again
+rm -f stdlib/list.mdki;                      b after-delete
+printf 'x' >> stdlib/list.mdki;              b after-append
+cp -p stdlib/core.mdki "$S/core.keep"; sed -i '1s/(compiler \([0-9a-f]*\))/(compiler 0\1)/' stdlib/core.mdki; b after-edit
+./medaka run "$S/../smoke.mdk" > /dev/null 2>&1; echo "run rc=$?"; b after-run
+rm -f .medaka/stdlib-interfaces.stamp;       b after-stamp-removed
+b last

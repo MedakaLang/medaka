@@ -1,0 +1,7 @@
+tc rc=0 wall=1:35.38 cpu=110.37 load=12.29 | stage B: package: hit (19732881 bytes of IR; emit 8s, hit 0s). | thinlto-mod-auto-hot, 84s for emit + link).
+   strict=0 run=[2, 3, 4]
+tc-reverted rc=0 wall=0:11.28 cpu=11.62 load=12.67 |  | 
+   strict=0 run=[2, 3, 4]
+ M compiler/backend/llvm_emit.mdk
+ M compiler/tools/package_build_test.mdk
+ M test/snapshots/compiler/llvm_emit.md

@@ -375,8 +375,57 @@ share_at "$side"; share_case no "a commit that reached main only inside a merged
 share_at "$m2"; git -C "$SHARE" update-ref -d refs/remotes/origin/main; share_case no "a repository with no origin/main"
 cd "$WORK" || exit 1
 
+# ── When the stdlib's interface files are left alone (test/lib/interface_stamp.sh) ──
+#
+# A build that skips the write vouches for files it did not make. Every case that
+# must take the write is a state in which the files may differ from what this
+# binary would write: another binary, other sources, a file gone, added or rewritten.
+. "$ROOT/test/lib/emitter_fingerprint.sh"
+. "$ROOT/test/lib/interface_stamp.sh"
+IFACE="$WORK/iface"
+mkdir -p "$IFACE/stdlib/crypto" || exit 1
+echo binary-one >"$IFACE/medaka"
+for _m in core list crypto/sha256; do
+  echo source >"$IFACE/stdlib/$_m.mdk"
+  for _x in mdki mdke mdkd; do echo "$_m" >"$IFACE/stdlib/$_m.$_x"; done
+done
+# A written file takes the clock's time, and two writes within one tick of it share a
+# time, so the files and the stamp are dated apart and every later write is newer.
+iface_settle() {
+  find "$IFACE/stdlib" -exec touch -t 202001010000 {} + || return 1
+  iface_stamp "$IFACE/stamp" "$IFACE/stdlib" "$IFACE/medaka" "$1" || return 1
+  touch -t 202001010001 "$IFACE/stamp"
+}
+# iface_case WANT LABEL [SOURCES]: iface_fresh answers WANT (skip or write).
+iface_case() {
+  if iface_fresh "$IFACE/stamp" "$IFACE/stdlib" "$IFACE/medaka" "${3-sources-one}"; then _got=skip; else _got=write; fi
+  [ "$_got" = "$1" ] || fail "interface stamp: $2: answered $_got, should be $1"
+}
+if [ "$HASH_KIND" = cksum ]; then
+  iface_settle sources-one; iface_case write "no strong digest on this machine"
+else
+  rm -f "$IFACE/stamp"; iface_case write "no stamp"
+  iface_settle sources-one || fail "interface stamp: could not write the stamp"
+  iface_case skip "the files as the same binary left them"
+  iface_case write "other sources" sources-two
+  iface_case write "a binary whose sources moved" ""
+  echo binary-two >"$IFACE/medaka"; iface_case write "another binary"
+  echo binary-one >"$IFACE/medaka"; iface_case skip "the first binary back"
+  rm -f "$IFACE/stdlib/list.mdki"; iface_case write "a file deleted"
+  iface_settle sources-one; iface_case skip "stamped again without it"
+  echo list >"$IFACE/stdlib/list.mdki"; iface_case write "a file added"
+  iface_settle sources-one
+  echo edited >"$IFACE/stdlib/crypto/sha256.mdke"; iface_case write "a file rewritten in a nested directory"
+  iface_settle sources-one
+  echo cfg >"$IFACE/stdlib/medaka.toml"; iface_case write "a new file that is not an interface file"
+  iface_settle sources-one
+  : >"$IFACE/stamp"; iface_case write "an empty stamp"
+  iface_settle sources-one
+  rm -f "$IFACE/medaka"; iface_case write "no binary" 2>/dev/null
+fi
+
 if [ "$fails" -ne 0 ]; then
   echo "diff_compiler_preflight_base: $fails assertion(s) FAILED"
   exit 1
 fi
-echo "diff_compiler_preflight_base: PASS (base selection, frontend selector parity, and whose sources are main's)"
+echo "diff_compiler_preflight_base: PASS (base selection, frontend selector parity, whose sources are main's, and when the interface files are left alone)"

@@ -1150,6 +1150,7 @@ while IFS= read -r f; do
                                    add 'diff_compiler_partition_edits' ;;
     # Sourced by the build script; the preflight-base gate holds its cases.
     test/lib/builder_share.sh)     add 'diff_compiler_preflight_base' ;;
+    test/lib/interface_stamp.sh)   add 'diff_compiler_preflight_base' ;;
     # This script itself: a tool (test/CI-COVERAGE-TOOLS.txt), run by the two
     # gates that grade its derivation, base-ref handling and project arm.
     test/preflight.sh)             add 'diff_compiler_preflight_base'

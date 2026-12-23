@@ -1,0 +1,17 @@
+#!/bin/sh
+# count.sh: this tree's CLI graph emitted by the emitter from before and after the literal change; audit off, no store, one marker.
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/lit
+cd "$R" || exit 1
+one() { # label binary
+  MEDAKA_MODULE_STORE= MEDAKA_EMIT_AUDIT=0 MEDAKA_CORE_LINT=0 MEDAKA_EMITTER_MODE=1 GC_MARKERS=1 MEDAKA_NO_RUN_CACHE=1 \
+    systemd-run --user --scope -q -p MemoryMax=12G -p MemorySwapMax=0 timeout 900 \
+    perf stat -x, -e instructions:u,task-clock -o "$S/$1.stat" \
+    "$2" "$R/stdlib/runtime.mdk" "$R/stdlib/core.mdk" "$R/compiler/driver/medaka_cli.mdk" "$R/compiler" "$R/stdlib" > "$S/$1.out" 2> "$S/$1.err"
+  echo "$1 rc=$? ins_G=$(awk -F, '/instructions/{printf "%.2f", $1/1e9}' "$S/$1.stat") cpu_s=$(awk -F, '/task-clock/{printf "%.1f", $1/1000}' "$S/$1.stat") bytes=$(wc -c < "$S/$1.out") sha=$(sha256sum < "$S/$1.out" | cut -c1-12) stderr=$(wc -c < "$S/$1.err")"
+}
+one before1 "$S/emitter_before"
+one after1 "$S/emitter_after"
+one before2 "$S/emitter_before"
+one after2 "$S/emitter_after"
+rm -f "$S"/*.out
