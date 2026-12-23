@@ -10,20 +10,9 @@ what: available on neither. `medaka check` and `medaka run` both reject at exit 
 what: R-CANNOT-DERIVE; the message is honest about what it OBSERVED (no deriver claims
 what: this name) rather than claiming the interface is unknown -- `Num` is a real
 what: interface. This is unfinished port work, not a design decision.
-what: WHY THIS FIXTURE EXISTS AT ALL: `test/ported/test_eval_divergent_ported.mdk`
-what: (added in PR #1459 for #1445) holds exactly these two declarations as the ONE
-what: genuinely-untypecheckable file in that corpus, and the #1445 follow-up will grant
-what: it the residual typecheck exemption. Without this pin that file is a SKIP-LIST:
-what: if newtypeDerivers grows Num/Generic, nothing in the tree fails, the file
-what: silently becomes typecheckable, and the residue table rots -- the exact failure
-what: `test/diff_compiler_ported.sh`'s KNOWN_FAIL comment forbids ("a skip-list is
-what: exactly how test/ported/ rotted in the first place"). This row is that corpus's
-what: drain. It is deliberately NOT in test/ported/: a must-fail pin must be graded by
-what: the must-fail harness, and test/ported/ is graded by `medaka test` pass/fail.
-what: The assertions that once surrounded these declarations were removed 2026-07-11
-what: for an UNRELATED reason (newtype constructors are unbound at eval -- recorded in
-what: test_eval_ported.mdk's own removed-cases note), which is why the declarations
-what: stand with no test around them and why an ordinary golden cannot pin them.
+what: This is also the only record of two cases ported from the old evaluator suite
+what: (t_newtype_deriving_num_add, t_newtype_deriving_num_mul); test/ported/ cannot
+what: hold them, because `medaka test` runs no file `medaka check` rejects.
 cmd: check-json main.mdk
 exit: 1
 diag-code: R-CANNOT-DERIVE 5:34-5:37
@@ -63,6 +52,5 @@ why-control: `Num` is deliberately ABSENT from the control: no deriver table has
 why-control: `data … deriving (Num)` is rejected too, and a control must exit 0. That
 why-control: asymmetry is stated in `what:` rather than wired as a second control.
 why-note: this row drains when either range stops reporting R-CANNOT-DERIVE. When it
-why-note: does: close 1461, delete this fixture, and check whether
-why-note: test/ported/test_eval_divergent_ported.mdk can be folded back into
-why-note: test_eval_ported.mdk -- that file's header says so and names this issue.
+why-note: does: close 1461, delete this fixture, and add the newtype cases to
+why-note: test/ported/test_eval_ported.mdk.

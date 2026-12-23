@@ -106,7 +106,8 @@ test_eval_ported.mdk — 18 diagnostics under --allow-internal, + 6 policy rows 
         the assertion anyway: `expandDecl` DROPS a derive it has no deriver for, the newtype
         is representationally its payload, and untyped eval's arg-tag dispatch then finds
         `Num Int` / the data `Generic`.  That is exactly the eval-vs-check divergence this
-        corpus exists to pin.  ISOLATED to test_eval_divergent_ported.mdk.
+        corpus exists to pin.  REMOVED 2026-12-22 with the exemption (#1445): `medaka test`
+        no longer runs a file `medaka check` rejects.  The #1461 must-fail fixture pins both.
 
 129:33  'factLR'   is bound by 'let rec' but its right-hand side is not a function         (D)
 129:33  'isEvenLR' — same                                                                 (D)
@@ -194,13 +195,6 @@ run, and a REJECT row PROMOTEs (reddening the gate) the moment its issue is fixe
 two ever disagree, the ledger is right.  Derive it:
   grep -A8 '^typecheck_ledger=' test/diff_compiler_ported.sh
 
-  test_eval_divergent_ported.mdk        (B) by design, while newtypeDerivers omits
-                                            Num/Generic.  THE only genuinely-untypecheckable
-                                            file in the corpus.  Tracked as #1461 and drained
-                                            by test/must_fail_fixtures/1461-newtype-deriving-
-                                            num-generic/ — the file itself asserts nothing
-                                            about the divergence and must not be read as
-                                            coverage (its own header says so).
   test_eval_letrec_toplevel_ported.mdk  FIXED (#807) — merged back into test_eval_ported.mdk.
   test_loader_ported.mdk                FIXED 2026-08-26 — was (D) blocked on #1457, the
                                             multi-module superclass-entailment false reject
@@ -211,7 +205,4 @@ two ever disagree, the ledger is right.  Derive it:
   test_run_ported.mdk, test_eval_ported.mdk, and (as of 2026-08-26) test_loader_ported.mdk
   now check clean at exit 0.
 
-So the by-design residue the #1445 follow-up must still grant an exemption to is ONE FILE
-(test_eval_divergent_ported.mdk).  One (#807, test_eval_letrec_toplevel_ported.mdk) has been
-merged back into test_eval_ported.mdk, and one (test_loader_ported.mdk, formerly #1457 debt) is
-now clean.
+So no file of the corpus needs an exemption, and `medaka test` grants none (#1445).

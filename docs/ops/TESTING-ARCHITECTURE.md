@@ -62,7 +62,7 @@ Seven reports, scratch-only; the load-bearing numbers, each with its source repo
 | CPU saved by removing every genuine duplicate | ~5 s; ~7 s if the `bootstrap_*` ladder is retired (a decision §5.2 leaves to the owner); ~28 near-clone scripts, 108 redundant goldens | C |
 | Gate-budget enforcement | built (4 clauses + override trailer), **a required check** (sprint cost-governor-on S4, #2596 item 2) | D |
 | Native vehicle real deficiencies | no IO/subprocess under eval (`testCapableExterns` = 5 names); a panic kills the run and every later file on a dir target; no derived `*_test.mdk` discovery | B |
-| Native vehicle folklore that is false | takes one file (dirs and multi-target work); sibling can't see subject (it loads the graph); doesn't typecheck (it does — `underProjectTestDir`, `test_cmd.mdk:377-413`) | B |
+| Native vehicle folklore that is false | takes one file (dirs and multi-target work); sibling can't see subject (it loads the graph); doesn't typecheck (it does, for every file and engine) | B |
 | `medaka test` on `pds/test/scalar_test.mdk` | 311–324 s wall for 38 decls, **dev box**. Separately: the whole 15-file `pds_test_inlang_test_oracle` gate is a 419 s **CI** median. Different machines, so no share is quoted; the direction (one file dominates) is the finding | B, F |
 | pds native `_main.mdk` drivers kept because eval is too slow | 26 files; one measured 4 min → 4 s eval→native | F |
 | One native build of a minimal gate-shaped program | 1.6–1.9 s wall on the dev box, against 0.27 s for `mq/test/check.sh` end to end today; 109 of the 191 unblocked gates have a CI median under 5 s | review |

@@ -1664,7 +1664,7 @@ primaryDoctestRun : List (Engine, RunResult) -> RunResult
 primaryDoctestRun [] = RunResult 0 0 0 0 []
 primaryDoctestRun ((_, run) :: _) = run
 
--- The run OVERALL passed iff the module type-checked (or was exempted, #1443)
+-- The run OVERALL passed iff the module type-checked
 -- AND every engine's doctest run and every property passed.  Drives both the
 -- `summary.ok` field and the result's `isError` flag.  A refused file ran no
 -- phase, so it did not pass.
@@ -1701,23 +1701,9 @@ testDiagnosticMessages (_, _, diags) =
 testDiagnosticFile : (String, String, List Diag) -> Json
 testDiagnosticFile (path, src, diags) = cjFileEntry path src diags
 
--- F7 (#1680/#1443): a distinct boolean field, present only when True — the
--- human `medaka test` arm announces this on stderr (`typecheckSkipNotice`,
--- tools/test_gate.mdk); this is the machine-readable equivalent for a caller
--- of medaka_test, which has no stderr channel of its own to read that
--- announcement from.  Kept SEPARATE from the existing `note` field above
--- (the interpreter-engine caveat) rather than folded into it — `note` is a
--- fixed single-purpose string already described in the tool's own
--- description; overloading it with a second, unrelated fact would make both
--- harder for a machine consumer to parse reliably.
-typecheckSkippedField : Bool -> List (String, Json)
-typecheckSkippedField False = []
-typecheckSkippedField True = [("typecheckSkipped", JBool True)]
-
 -- `runTestTool` always asks for `PropsOnly` (a panicking `test "…"` body must not crash the MCP server),
--- so the `test "…"` phase never runs here at all, and unlike
--- `typecheckSkippedField` above there is no live/absent case to distinguish
--- — the field is unconditional, always `true`, for exactly the one call site
+-- so the `test "…"` phase never runs here at all, and the field is
+-- unconditional, always `true`, for exactly the one call site
 -- that ever builds this envelope. It says in the JSON itself what previously
 -- only the tool's prose description said, so a caller reading the envelope
 -- alone (not the description) is not misled by `ok:true`/`summary` counts
@@ -1738,8 +1724,7 @@ testReportJson : String ->
   Result TestReportError GradedReport ->
   Json
 testReportJson path requested outcome =
-  let GradedReport { doctests, props, typecheckSkipped, ... } =
-    gradedRows outcome
+  let GradedReport { doctests, props, ... } = gradedRows outcome
   let engines =
     if isOk outcome then cliDoctestRunEngineNames doctests else requested
   jObject
@@ -1749,7 +1734,6 @@ testReportJson path requested outcome =
         ("note", JString (mcpTestCaveat engines)),
       ]
       ++ typeErrorField outcome
-      ++ typecheckSkippedField typecheckSkipped
       ++ testDeclsSkippedField
       ++ [
         ("doctests", doctestsJson (primaryDoctestRun doctests)),

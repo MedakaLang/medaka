@@ -43,8 +43,6 @@ public export data GradedReport = GradedReport {
   doctests : List (Engine, RunResult),
   props : List GradedProp,
   tests : List GradedTest,
-  -- the file is exempt (`typecheckExempt`), and this path prints no notice
-  typecheckSkipped : Bool,
 }
 
 -- The rows an envelope shows for [outcome]: none for a file refused before any
@@ -57,7 +55,6 @@ gradedRows outcome =
       doctests = [],
       props = [],
       tests = [],
-      typecheckSkipped = False,
     }
     outcome
 

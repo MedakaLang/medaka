@@ -332,7 +332,7 @@ test_propsdoc_eval.desugar	4
 test_propsdoc_eval.exhaust.guards	1
 test_propsdoc_eval.exhaust.oracle	6
 test_propsdoc_eval.lex.pairs	3
-test_propsdoc_eval.lint.comments	2
+test_propsdoc_eval.lint.comments	1
 test_propsdoc_eval.parse.prescan	3
 test_propsdoc_eval.read.source	2
 test_propsdoc_eval.resolve	3
@@ -343,7 +343,7 @@ test_arb_eval.desugar	7
 test_arb_eval.exhaust.guards	1
 test_arb_eval.exhaust.oracle	7
 test_arb_eval.lex.pairs	6
-test_arb_eval.lint.comments	2
+test_arb_eval.lint.comments	1
 test_arb_eval.parse.prescan	6
 test_arb_eval.read.source	2
 test_arb_eval.resolve	4

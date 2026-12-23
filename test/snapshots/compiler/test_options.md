@@ -1,5 +1,5 @@
 # META
-source_lines=295
+source_lines=273
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_options.mdk — what a caller asks one `medaka test` run to
@@ -14,7 +14,7 @@ import tools.doctest.{Engine(..), engineName}
 import tools.probe_backend.{ProbeBackend(..), probeBackendOf, probeBackendReady}
 import tools.probe_transcript.{testPolicyRef}
 import tools.run_policy.{readPolicy}
-import support.util.{filterList, joinWith, anyList}
+import support.util.{filterList, joinWith}
 import support.path.{hostTextAt}
 import args.{
   ArgSpec, Args, spec, switch, value, internal, flag, flagValue, flagValues,
@@ -261,28 +261,6 @@ hasInterpEngine [] = False
 hasInterpEngine (EngInterp :: _) = True
 hasInterpEngine (_ :: rest) = hasInterpEngine rest
 
--- Keep native and wasm first in mixed-engine notices.
-compiledBuildName : List Engine -> Option Engine
-compiledBuildName engines
-  | anyList (e => probeBackendOf e == Some NativeProbe) engines = Some EngNative
-  | anyList (e => probeBackendOf e == Some WasmProbe) engines = Some EngWasm
-  | anyList (e => probeBackendOf e == Some VmProbe) engines = Some EngVm
-  | otherwise = None
-
--- Does the run typecheck an exempt file whole before any engine runs it?  A
--- compiled engine cannot run an ill-typed file: its build enforces the
--- typechecker's verdict, and under `--filter` it builds only the selected
--- tests, so an unselected ill-typed one would never meet a typechecker.  Both
--- arms therefore gate the file as `medaka check` does (`gateRefusal`): each error
--- is reported once, at its place in the source, where the build would report
--- it at a position in the generated probe and fail every test of the file with
--- it.  The skip note is not printed for such a run.  The interpreter arm stays
--- exempt: it runs the file untyped.  A mixed run takes the compiled engine's
--- rule.
-export
-typecheckFirst : List Engine -> Bool
-typecheckFirst engines = isSome (compiledBuildName engines)
-
 -- Every tool the selected engines need, checked before anything is built: the
 -- first missing one, as the sentence that says how to supply it.
 export
@@ -303,7 +281,7 @@ engineNotReady target reason = "error: medaka test \{target}: \{reason}"
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" true) (mem "probeBackendOf" false) (mem "probeBackendReady" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "testPolicyRef" false))))
 (DUse false (UseGroup ("tools" "run_policy") ((mem "readPolicy" false))))
-(DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "joinWith" false) (mem "anyList" false))))
+(DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "joinWith" false))))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" false) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "flag" false) (mem "flagValue" false) (mem "flagValues" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false) (mem "split" false))))
@@ -347,10 +325,6 @@ engineNotReady target reason = "error: medaka test \{target}: \{reason}"
 (DFunDef false "hasInterpEngine" ((PList)) (EVar "False"))
 (DFunDef false "hasInterpEngine" ((PCons (PCon "EngInterp") PWild)) (EVar "True"))
 (DFunDef false "hasInterpEngine" ((PCons PWild (PVar "rest"))) (EApp (EVar "hasInterpEngine") (EVar "rest")))
-(DTypeSig false "compiledBuildName" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyApp (TyCon "Option") (TyCon "Engine"))))
-(DFunDef false "compiledBuildName" ((PVar "engines")) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "e")) (EBinOp "==" (EApp (EVar "probeBackendOf") (EVar "e")) (EApp (EVar "Some") (EVar "NativeProbe"))))) (EVar "engines")) (EApp (EVar "Some") (EVar "EngNative")) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "e")) (EBinOp "==" (EApp (EVar "probeBackendOf") (EVar "e")) (EApp (EVar "Some") (EVar "WasmProbe"))))) (EVar "engines")) (EApp (EVar "Some") (EVar "EngWasm")) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "e")) (EBinOp "==" (EApp (EVar "probeBackendOf") (EVar "e")) (EApp (EVar "Some") (EVar "VmProbe"))))) (EVar "engines")) (EApp (EVar "Some") (EVar "EngVm")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))
-(DTypeSig true "typecheckFirst" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyCon "Bool")))
-(DFunDef false "typecheckFirst" ((PVar "engines")) (EApp (EVar "isSome") (EApp (EVar "compiledBuildName") (EVar "engines"))))
 (DTypeSig true "enginesReady" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "enginesReady" ((PList)) (EApp (EVar "Ok") (ELit LUnit)))
 (DFunDef false "enginesReady" ((PCons (PVar "engine") (PVar "rest"))) (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "Some" (PVar "backend")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "probeBackendReady") (EVar "backend"))) (ELam (PWild) (EApp (EVar "enginesReady") (EVar "rest"))))) (arm (PCon "None") () (EApp (EVar "enginesReady") (EVar "rest")))))
@@ -362,7 +336,7 @@ engineNotReady target reason = "error: medaka test \{target}: \{reason}"
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" true) (mem "probeBackendOf" false) (mem "probeBackendReady" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "testPolicyRef" false))))
 (DUse false (UseGroup ("tools" "run_policy") ((mem "readPolicy" false))))
-(DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "joinWith" false) (mem "anyList" false))))
+(DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "joinWith" false))))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" false) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "flag" false) (mem "flagValue" false) (mem "flagValues" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false) (mem "split" false))))
@@ -406,10 +380,6 @@ engineNotReady target reason = "error: medaka test \{target}: \{reason}"
 (DFunDef false "hasInterpEngine" ((PList)) (EVar "False"))
 (DFunDef false "hasInterpEngine" ((PCons (PCon "EngInterp") PWild)) (EVar "True"))
 (DFunDef false "hasInterpEngine" ((PCons PWild (PVar "rest"))) (EApp (EVar "hasInterpEngine") (EVar "rest")))
-(DTypeSig false "compiledBuildName" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyApp (TyCon "Option") (TyCon "Engine"))))
-(DFunDef false "compiledBuildName" ((PVar "engines")) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "e")) (EBinOp "==" (EApp (EVar "probeBackendOf") (EVar "e")) (EApp (EVar "Some") (EVar "NativeProbe"))))) (EVar "engines")) (EApp (EVar "Some") (EVar "EngNative")) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "e")) (EBinOp "==" (EApp (EVar "probeBackendOf") (EVar "e")) (EApp (EVar "Some") (EVar "WasmProbe"))))) (EVar "engines")) (EApp (EVar "Some") (EVar "EngWasm")) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "e")) (EBinOp "==" (EApp (EVar "probeBackendOf") (EVar "e")) (EApp (EVar "Some") (EVar "VmProbe"))))) (EVar "engines")) (EApp (EVar "Some") (EVar "EngVm")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))
-(DTypeSig true "typecheckFirst" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyCon "Bool")))
-(DFunDef false "typecheckFirst" ((PVar "engines")) (EApp (EVar "isSome") (EApp (EVar "compiledBuildName") (EVar "engines"))))
 (DTypeSig true "enginesReady" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "enginesReady" ((PList)) (EApp (EVar "Ok") (ELit LUnit)))
 (DFunDef false "enginesReady" ((PCons (PVar "engine") (PVar "rest"))) (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "Some" (PVar "backend")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "probeBackendReady") (EVar "backend"))) (ELam (PWild) (EApp (EVar "enginesReady") (EVar "rest"))))) (arm (PCon "None") () (EApp (EVar "enginesReady") (EVar "rest")))))

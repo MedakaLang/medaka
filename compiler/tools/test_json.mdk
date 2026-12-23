@@ -73,13 +73,6 @@ cliTypeErrorField (Err err) =
   [("typeError", JString (renderTestReportError err))]
 cliTypeErrorField (Ok _) = []
 
--- F7 (#1680/#1443): present only when True — see `mcp.mdk`'s
--- `typecheckSkippedField` (the CLI JSON envelope's own twin of the human
--- arm's stderr `typecheckSkipNotice`).
-cliTypecheckSkippedField : Bool -> List (String, Json)
-cliTypecheckSkippedField False = []
-cliTypecheckSkippedField True = [("typecheckSkipped", JBool True)]
-
 -- The engines whose doctest runs a report holds, in run order.
 export
 cliDoctestRunEngineNames : List (Engine, RunResult) -> List Engine
@@ -179,8 +172,7 @@ cliGradedTestReportJson : String ->
   Result TestReportError GradedReport ->
   Json
 cliGradedTestReportJson path engines outcome =
-  let GradedReport { doctests, props, tests, typecheckSkipped } =
-    gradedRows outcome
+  let GradedReport { doctests, props, tests } = gradedRows outcome
   let runEngines =
     if isOk outcome then cliDoctestRunEngineNames doctests else engines
   let known = knownRedCountProps props + knownRedCountTests tests
@@ -191,7 +183,6 @@ cliGradedTestReportJson path engines outcome =
         ("engine", JString (cliPrimaryEngineName runEngines)),
       ]
       ++ cliTypeErrorField outcome
-      ++ cliTypecheckSkippedField typecheckSkipped
       ++ [
         ("doctests", cliDoctestsJson doctests),
         ("properties", jArray (map cliGradedPropJson props)),

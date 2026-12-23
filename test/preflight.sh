@@ -948,7 +948,7 @@ while IFS= read -r f; do
     compiler/tools/*test*|compiler/tools/doctest.mdk|compiler/tools/prop_runner.mdk)
       add 'diff_compiler_fmt'; add 'diff_compiler_ported'
       # #1229: diff_compiler_test_typecheck.sh pins the typecheck-first gate in
-      # test_gate.mdk (`typecheckExempt`) and test_trees.mdk (`prepareMulti`) — including
+      # test_gate.mdk (`gateRefusal`) and test_trees.mdk (`prepareMulti`) — including
       # the zero-doctest cell, whose whole failure mode is exit 0 with no output,
       # i.e. invisible to every golden gate, and cell n, which pins that `medaka
       # test` and `medaka check` cannot reach different verdicts on one tree.

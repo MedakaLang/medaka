@@ -1583,7 +1583,7 @@ the same diagnostic (`typeError`, with the code `R-MODULE-LOAD`) for such a targ
 the tools or any engine, whether the file declares no tests, doctests, `test` blocks or
 properties. A fault of the graph (a manifest line that is refused, a key that is not read, a
 `[target]` that cannot be read, a manifest that cannot be read) is printed as `check` prints
-it, every fault in the graph's order, alone: no `typechecking was skipped` note, no
+it, every fault in the graph's order, alone: no
 `name error in` or `type error in` header, no doctest `ERROR` and no property `FAILED`, and the
 exit code is 1. For a project whose `medaka.toml` holds `site-root = 5` on line 3,
 `medaka test main.mdk` (no tests), `t_test.mdk`, `d.mdk` (a doctest) and `p.mdk` (a property)
@@ -1596,8 +1596,7 @@ and then ``./medaka.toml:6: unknown target `nope` (known: llvm/native-posix, eva
 (PK68), once the graph is clean. The stdlib's modules are trusted, and so are the entry project's
 own modules when its manifest says `allow-internal = true`; a dependency's modules never are,
 whatever its manifest or the root's says. A refusal is printed as `check` prints it, under the
-same header line as a load fault (after the note that typechecking was skipped, for a file of
-`test` blocks), the exit code is 1, and no engine runs, on the native and `vm` engines alike.
+same header line as a load fault, the exit code is 1, and no engine runs, on the native and `vm` engines alike.
 The remedy is the one for the refused module's class (`TrustClass`,
 `compiler/frontend/resolve.mdk`), and none names a flag. Probe `t3` (no grant; `t_test.mdk`
 calls `arrayGetUnsafe`) prints
@@ -2115,7 +2114,6 @@ manifest into lines itself, so none has a header, comment or escape rule of its 
 | `compiler/driver/loader.mdk:1897` `manifestLintInternal`, `compiler/driver/manifest_keys.mdk:199` `lintInternalOf` | `[lint] internal` |
 | `compiler/driver/profile_select.mdk:33` `manifestProfileOf`, `compiler/driver/manifest_keys.mdk:169` `targetOf`, `compiler/support/manifest.mdk:418` `targetProfile`, `:449` `targetLine` | `[target] profile`, and its line; the fault it returns is the package graph's `ManifestUnread` (`compiler/driver/package_graph.mdk:991`) |
 | `compiler/driver/manifest_keys.mdk:64` `rootKeyFaults`, `:77` `packageKeyFaults` | the judges the package graph runs over each manifest it reads (`readPackage`, `compiler/driver/package_graph.mdk:1137`): the keys above, in line order, each a `ManifestUnread` at its line; `rootKeyFaults` for the entry project's manifest, `packageKeyFaults` for every other |
-| `compiler/tools/test_gate.mdk:190` `underMedakaRepoTestDir` | the existence of `compiler/medaka.toml` beside a `test/` directory |
 
 The sentence for a value that holds a control character is one function for every reader
 of a path or a name, `controlCharText` (`compiler/support/manifest.mdk:350`, with
