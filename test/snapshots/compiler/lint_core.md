@@ -1,5 +1,5 @@
 # META
-source_lines=744
+source_lines=775
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_core.mdk — the lint framework's data types: `Finding`,
@@ -160,6 +160,8 @@ public export data ProseComments = ProseComments {
 -- canonical path, which a path typed with `..` or through a symlink is not.
 -- `ffStdlibRel` is the path below the canonical stdlib directory when the file's
 -- canonical path lies under it (`withStdlibRel`), else `None`.
+-- `ffSiblingReads` is what the file's test sibling reads through it
+-- (`withSiblingReads`).
 -- The comment-reading rules share one pass over the comments against the source
 -- split on `\n`: `ffCodeLines` is each line's code portion (`codePortions`),
 -- `ffCommentBlocks` the comments grouped into blocks (`commentBlocks`), and
@@ -179,7 +181,36 @@ public export data FileFacts = FileFacts {
   ffLocalMods : List String,
   ffCanonPath : String,
   ffStdlibRel : Option String,
+  ffSiblingReads : Memo SiblingReads,
 }
+
+-- What a file's test sibling (`foo_test.mdk` beside `foo.mdk`) reads through
+-- it: the names it lists in `import foo.{…}`, or any name, when it imports the
+-- file in a form that lists none.  A sibling sees the names its subject imports.
+-- `SiblingAny` is the widest reading, not an absence, so this is no `Option`.
+-- lint-disable-next-line rule-clone-type
+public export data SiblingReads =
+  | SiblingNames (List String)
+  | SiblingAny
+  deriving (Eq, Debug)
+
+export
+siblingMayRead : String -> SiblingReads -> Bool
+siblingMayRead name (SiblingNames names) = elem name names
+siblingMayRead _ SiblingAny = True
+
+-- What a fix of a source has to know about the files around it, read by the IO
+-- caller: the source's `import m.*` modules that are files of the project, and
+-- what its test sibling reads.
+public export data FixPlace = FixPlace {
+  fpLocalMods : List String,
+  fpSiblingReads : SiblingReads,
+}
+
+-- A source with no files around it.
+export
+noPlace : FixPlace
+noPlace = FixPlace { fpLocalMods = [], fpSiblingReads = SiblingNames [] }
 
 export
 factComments : FileFacts -> List Comment
@@ -787,7 +818,16 @@ public export data DupClause = DupClause {
 (DFunDef false "findingFixOf" ((PVar "f")) (EApp (EVar "memoGet") (EFieldAccess (EVar "f") "fix")))
 (DData Public "CommentBlock" () ((variant "CommentBlock" (ConNamed (field "blockFirst" (TyCon "Int")) (field "blockLast" (TyCon "Int")) (field "blockTrailing" (TyCon "Bool")) (field "blockText" (TyCon "String"))))) ())
 (DData Public "ProseComments" () ((variant "ProseComments" (ConNamed (field "proseBlocks" (TyApp (TyCon "List") (TyCon "Comment"))) (field "proseLines" (TyApp (TyCon "List") (TyCon "Comment")))))) ())
-(DData Public "FileFacts" () ((variant "FileFacts" (ConNamed (field "ffSrc" (TyCon "String")) (field "ffComments" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "Comment")))) (field "ffCodeLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffCommentBlocks" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "CommentBlock")))) (field "ffProseComments" (TyApp (TyCon "Memo") (TyCon "ProseComments"))) (field "ffOracle" (TyApp (TyCon "Memo") (TyCon "Oracle"))) (field "ffDeclLocs" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "ffDirectives" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "Directive")))) (field "ffDupClauses" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "DupClause")))) (field "ffScopes" (TyApp (TyCon "Memo") (TyCon "FileScopes"))) (field "ffLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffLocalMods" (TyApp (TyCon "List") (TyCon "String"))) (field "ffCanonPath" (TyCon "String")) (field "ffStdlibRel" (TyApp (TyCon "Option") (TyCon "String")))))) ())
+(DData Public "FileFacts" () ((variant "FileFacts" (ConNamed (field "ffSrc" (TyCon "String")) (field "ffComments" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "Comment")))) (field "ffCodeLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffCommentBlocks" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "CommentBlock")))) (field "ffProseComments" (TyApp (TyCon "Memo") (TyCon "ProseComments"))) (field "ffOracle" (TyApp (TyCon "Memo") (TyCon "Oracle"))) (field "ffDeclLocs" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "ffDirectives" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "Directive")))) (field "ffDupClauses" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "DupClause")))) (field "ffScopes" (TyApp (TyCon "Memo") (TyCon "FileScopes"))) (field "ffLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffLocalMods" (TyApp (TyCon "List") (TyCon "String"))) (field "ffCanonPath" (TyCon "String")) (field "ffStdlibRel" (TyApp (TyCon "Option") (TyCon "String"))) (field "ffSiblingReads" (TyApp (TyCon "Memo") (TyCon "SiblingReads")))))) ())
+(DData Public "SiblingReads" () ((variant "SiblingNames" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "SiblingAny" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "SiblingReads")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SiblingNames" (PVar "$der$a0")) (PCon "SiblingNames" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "SiblingAny") (PCon "SiblingAny")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "SiblingReads")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "SiblingNames" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "SiblingNames ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "SiblingAny") () (ELit (LString "SiblingAny")))))))
+(DTypeSig true "siblingMayRead" (TyFun (TyCon "String") (TyFun (TyCon "SiblingReads") (TyCon "Bool"))))
+(DFunDef false "siblingMayRead" ((PVar "name") (PCon "SiblingNames" (PVar "names"))) (EApp (EApp (EVar "elem") (EVar "name")) (EVar "names")))
+(DFunDef false "siblingMayRead" (PWild (PCon "SiblingAny")) (EVar "True"))
+(DData Public "FixPlace" () ((variant "FixPlace" (ConNamed (field "fpLocalMods" (TyApp (TyCon "List") (TyCon "String"))) (field "fpSiblingReads" (TyCon "SiblingReads"))))) ())
+(DTypeSig true "noPlace" (TyCon "FixPlace"))
+(DFunDef false "noPlace" () (ERecordCreate "FixPlace" ((fa "fpLocalMods" (EListLit)) (fa "fpSiblingReads" (EApp (EVar "SiblingNames") (EListLit))))))
 (DTypeSig true "factComments" (TyFun (TyCon "FileFacts") (TyApp (TyCon "List") (TyCon "Comment"))))
 (DFunDef false "factComments" ((PVar "ff")) (EApp (EVar "memoGet") (EFieldAccess (EVar "ff") "ffComments")))
 (DTypeSig true "factCodeLines" (TyFun (TyCon "FileFacts") (TyApp (TyCon "Array") (TyCon "String"))))
@@ -968,7 +1008,16 @@ public export data DupClause = DupClause {
 (DFunDef false "findingFixOf" ((PVar "f")) (EApp (EVar "memoGet") (EFieldAccess (EVar "f") "fix")))
 (DData Public "CommentBlock" () ((variant "CommentBlock" (ConNamed (field "blockFirst" (TyCon "Int")) (field "blockLast" (TyCon "Int")) (field "blockTrailing" (TyCon "Bool")) (field "blockText" (TyCon "String"))))) ())
 (DData Public "ProseComments" () ((variant "ProseComments" (ConNamed (field "proseBlocks" (TyApp (TyCon "List") (TyCon "Comment"))) (field "proseLines" (TyApp (TyCon "List") (TyCon "Comment")))))) ())
-(DData Public "FileFacts" () ((variant "FileFacts" (ConNamed (field "ffSrc" (TyCon "String")) (field "ffComments" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "Comment")))) (field "ffCodeLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffCommentBlocks" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "CommentBlock")))) (field "ffProseComments" (TyApp (TyCon "Memo") (TyCon "ProseComments"))) (field "ffOracle" (TyApp (TyCon "Memo") (TyCon "Oracle"))) (field "ffDeclLocs" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "ffDirectives" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "Directive")))) (field "ffDupClauses" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "DupClause")))) (field "ffScopes" (TyApp (TyCon "Memo") (TyCon "FileScopes"))) (field "ffLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffLocalMods" (TyApp (TyCon "List") (TyCon "String"))) (field "ffCanonPath" (TyCon "String")) (field "ffStdlibRel" (TyApp (TyCon "Option") (TyCon "String")))))) ())
+(DData Public "FileFacts" () ((variant "FileFacts" (ConNamed (field "ffSrc" (TyCon "String")) (field "ffComments" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "Comment")))) (field "ffCodeLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffCommentBlocks" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "CommentBlock")))) (field "ffProseComments" (TyApp (TyCon "Memo") (TyCon "ProseComments"))) (field "ffOracle" (TyApp (TyCon "Memo") (TyCon "Oracle"))) (field "ffDeclLocs" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "ffDirectives" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "Directive")))) (field "ffDupClauses" (TyApp (TyCon "Memo") (TyApp (TyCon "List") (TyCon "DupClause")))) (field "ffScopes" (TyApp (TyCon "Memo") (TyCon "FileScopes"))) (field "ffLines" (TyApp (TyCon "Memo") (TyApp (TyCon "Array") (TyCon "String")))) (field "ffLocalMods" (TyApp (TyCon "List") (TyCon "String"))) (field "ffCanonPath" (TyCon "String")) (field "ffStdlibRel" (TyApp (TyCon "Option") (TyCon "String"))) (field "ffSiblingReads" (TyApp (TyCon "Memo") (TyCon "SiblingReads")))))) ())
+(DData Public "SiblingReads" () ((variant "SiblingNames" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "SiblingAny" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "SiblingReads")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SiblingNames" (PVar "$der$a0")) (PCon "SiblingNames" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "SiblingAny") (PCon "SiblingAny")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "SiblingReads")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "SiblingNames" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "SiblingNames ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "SiblingAny") () (ELit (LString "SiblingAny")))))))
+(DTypeSig true "siblingMayRead" (TyFun (TyCon "String") (TyFun (TyCon "SiblingReads") (TyCon "Bool"))))
+(DFunDef false "siblingMayRead" ((PVar "name") (PCon "SiblingNames" (PVar "names"))) (EApp (EApp (EDictApp "elem") (EVar "name")) (EVar "names")))
+(DFunDef false "siblingMayRead" (PWild (PCon "SiblingAny")) (EVar "True"))
+(DData Public "FixPlace" () ((variant "FixPlace" (ConNamed (field "fpLocalMods" (TyApp (TyCon "List") (TyCon "String"))) (field "fpSiblingReads" (TyCon "SiblingReads"))))) ())
+(DTypeSig true "noPlace" (TyCon "FixPlace"))
+(DFunDef false "noPlace" () (ERecordCreate "FixPlace" ((fa "fpLocalMods" (EListLit)) (fa "fpSiblingReads" (EApp (EVar "SiblingNames") (EListLit))))))
 (DTypeSig true "factComments" (TyFun (TyCon "FileFacts") (TyApp (TyCon "List") (TyCon "Comment"))))
 (DFunDef false "factComments" ((PVar "ff")) (EApp (EVar "memoGet") (EFieldAccess (EVar "ff") "ffComments")))
 (DTypeSig true "factCodeLines" (TyFun (TyCon "FileFacts") (TyApp (TyCon "Array") (TyCon "String"))))

@@ -95,8 +95,9 @@ import tools.lint.{
   mkFileFacts,
   mkFileFactsAt,
   mkFileFactsIn,
+  fixPlaceOf,
   localModStates,
-  projectWildMods,
+  testSiblingSource,
   projectRuleSelected,
   ranked,
   selectRules,
@@ -1067,7 +1068,7 @@ cachedEntryWith : (StdlibIndex -> StdlibIndex) ->
   String ->
   <IO> Result ParseError LintEntry
 cachedEntryWith view roster keyOf idx cacheDir stamp target src =
-  let hash = shardKeyOf (underStdlibDir target) src
+  let hash = shardKeyOf (underStdlibDir target) (testSiblingSource target) src
   let key = keyOf roster idx
   let loaded =
     localAnswersChecked
@@ -1209,10 +1210,8 @@ lintOneFileFix idx unsafeMode onlyNames disableNames target =
       True
     Ok src =>
       let limit = if unsafeMode then Unsafe else Safe
-      let localMods = match lintParseSource src
-        Ok (decls, _) => projectWildMods target decls
-        Err _ => []
-      match fixSource idx limit onlyNames disableNames localMods target src
+      let place = fixPlaceOf target src
+      match fixSource idx limit onlyNames disableNames place target src
         Err msg =>
           ePutStrLn msg
           True
@@ -1222,7 +1221,7 @@ lintOneFileFix idx unsafeMode onlyNames disableNames target =
           else
             let fixed = fst (runParts run)
             let left =
-              fixLeftovers idx onlyNames disableNames localMods target fixed
+              fixLeftovers idx onlyNames disableNames place target fixed
             match leftoversText unsafeMode target left
               Some line => putStrLn line
               None => ()

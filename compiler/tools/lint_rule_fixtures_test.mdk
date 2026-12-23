@@ -85,6 +85,8 @@ import tools.lint.{
   Applicability(..),
   FixRun(..),
   fixSource,
+  FixPlace(..),
+  siblingReadsOf,
   indexForRules,
   runParts,
   applySuppressions,
@@ -94,6 +96,7 @@ import tools.lint.{
   maxApplicability,
   mkFileFacts,
   mkStdlibIndex,
+  noPlace,
   selectRules,
 }
 
@@ -314,7 +317,7 @@ fixMatchesFixed name =
 -- ceiling is `Unsafe` also leaves the source as it is under plain `--fix`.
 fixOutcome : StdlibIndex -> String -> String -> String -> Expectation
 fixOutcome idx rule src expected =
-  match fixSource idx (ruleCeiling rule) [rule] [] [] (fixturePath src) src
+  match fixSource idx (ruleCeiling rule) [rule] [] noPlace (fixturePath src) src
     Err e => fail "the fix: \{e}"
     Ok run =>
       let fixed = fst (runParts run)
@@ -339,7 +342,7 @@ ruleCeiling rule = match selectRules [rule] []
 plainFixOutcome : StdlibIndex -> String -> String -> Expectation
 plainFixOutcome idx rule src = match ruleCeiling rule
   Safe => pass
-  _ => match fixSource idx Safe [rule] [] [] (fixturePath src) src
+  _ => match fixSource idx Safe [rule] [] noPlace (fixturePath src) src
     Err e => fail "the plain fix: \{e}"
     Ok run => expectEqual src (fst (runParts run))
 
@@ -733,11 +736,52 @@ main = other
           Safe
           ["rule-unused-import"]
           []
-          []
+          noPlace
           "user.mdk"
           "@deprecated \"x\"\nimport other.{Other}\nmain = 1\n")),
   ),
 ]
+
+-- The names `import helper.{twice, thrice}` keeps under `--fix` in a file that
+-- uses neither, beside a test sibling that imports [siblingImport].
+keptBesideSibling : String -> Result String String
+keptBesideSibling siblingImport =
+  let place =
+    { noPlace | fpSiblingReads = siblingReadsOf "/p/sub.mdk" siblingImport }
+  let src = "import helper.{twice, thrice}\nmain = 1\n"
+  map
+    (run => fst (runParts run))
+    (fixSource
+      emptyStdlibIndex
+      Safe
+      ["rule-unused-import"]
+      []
+      place
+      "/p/sub.mdk"
+      src)
+
+test "--fix keeps an unused import that the test sibling reads through the file" = expectEach
+  [
+    (
+      "the sibling names one of them",
+      expectEqual
+        (Ok "import helper.{twice}\nmain = 1\n")
+        (keptBesideSibling "import p.sub.{twice}\nmain = 1\n"),
+    ),
+    (
+      "the sibling imports the whole file",
+      expectEqual
+        (Ok "import helper.{twice, thrice}\nmain = 1\n")
+        (keptBesideSibling "import sub.*\nmain = 1\n"),
+    ),
+    (
+      "the sibling imports the name from its own module",
+      expectEqual
+        (Ok "main = 1\n")
+        (keptBesideSibling "import helper.{twice}\nimport sub.{main}\n"),
+    ),
+    ("no sibling", expectEqual (Ok "main = 1\n") (keptBesideSibling "")),
+  ]
 
 test "a directive above an attributed signature reaches the clause's line" =
   expectEqual
@@ -861,12 +905,12 @@ unsafeCase (rule, src, fixed) = labelFail rule (match indexForRules [rule]
       "plain --fix"
       (expectEqual
         (Ok (Settled src 0))
-        (fixSource idx Safe [rule] [] [] "ev.mdk" src)),
+        (fixSource idx Safe [rule] [] noPlace "ev.mdk" src)),
     labelFail
       "--unsafe-fixes"
       (expectEqual
         (Ok (Settled fixed 1))
-        (fixSource idx Unsafe [rule] [] [] "ev.mdk" src)),
+        (fixSource idx Unsafe [rule] [] noPlace "ev.mdk" src)),
   ])
 
 -- The point of the rule-eager-default rewrite, run rather than read: the
