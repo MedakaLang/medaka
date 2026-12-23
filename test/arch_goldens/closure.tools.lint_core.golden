@@ -77,9 +77,12 @@ types.ffi_bindings
 types.iface_spelling
 types.impl_orphan
 types.interface_frame
+types.interface_ids
+types.interface_sexp
 types.invocation_basis
 types.manifest_publish
 types.module_interface
+types.module_interface_sexp
 types.prelude_elab
 types.prelude_interface
 types.private_mangle

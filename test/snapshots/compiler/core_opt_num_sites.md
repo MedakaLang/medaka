@@ -1,5 +1,5 @@
 # META
-source_lines=105
+source_lines=111
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Addr(..), Lit(..), Loc(..), Pat(..), noBinderId, noDeclLoc}
@@ -17,7 +17,6 @@ import ir.core_ir.{
   undecidedCall,
 }
 import ir.core_walk.{rewriteProgram}
-import support.ordmap.{omFromNames, omEmpty, omKeys}
 import support.symbol_encoding.{hashName}
 import types.private_mangle.{dictTag}
 -- Arithmetic on a type known only through a `Num` dictionary, where the source
@@ -32,13 +31,16 @@ import types.private_mangle.{dictTag}
 --
 -- A dictionary carries a hash of its instance key as its header, so the test is
 -- exact only while no other instance of `Num` in the program shares `Num Int`'s
--- hash.  The rewrite is left out of a program where one does, and the caller
--- runs the pass on whole programs only.
+-- hash.  The rewrite is left out of a whole program ([whole]) where one does.
+-- A unit of several (`LinkedRows.linkedUnit`) does not hold every instance, so
+-- it is rewritten, and the driver that lowers the units refuses a program
+-- where an instance shares the header (`numTestClash`).  Any other part of a
+-- program is left as it is.
 
 export
-siteGenericInt : CProgram -> CProgram
-siteGenericInt (prog@(CProgram _ _ _ impls _ _)) =
-  if testIsExact impls then
+siteGenericInt : Bool -> CProgram -> CProgram
+siteGenericInt whole (prog@(CProgram _ _ _ impls _ facts)) =
+  if isSome facts.factLinked.linkedUnit || whole && testIsExact impls then
     let fresh = Ref 0
     rewriteProgram (siteCall fresh) prog
   else
@@ -48,14 +50,18 @@ siteGenericInt (prog@(CProgram _ _ _ impls _ _)) =
 -- dictionary header on either backend.
 testIsExact : List CImplEntry -> Bool
 testIsExact impls =
+  let keys = map entryKey impls
+  elem intNumKey keys && isNone (numTestClash keys)
+
+-- The first of the instance [keys] that is a `Num` instance other than
+-- `Num Int`'s and has its dictionary header on either backend.
+export
+numTestClash : List String -> Option String
+numTestClash keys =
   let iface = ifaceWordOfKey intNumKey
-  let keys =
-    omKeys
-      (omFromNames
-        (filter (key => ifaceWordOfKey key == iface) (map entryKey impls))
-        omEmpty)
-  elem intNumKey keys
-    && not (any (key => key /= intNumKey && sharesHeader key) keys)
+  find
+    (key => key /= intNumKey && ifaceWordOfKey key == iface && sharesHeader key)
+    keys
 
 sharesHeader : String -> Bool
 sharesHeader key =
@@ -112,13 +118,14 @@ named fresh x k =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CImplEntry" false) (mem "CProgram" true) (mem "CallSite" true) (mem "MethodEvidence" true) (mem "entryKey" false) (mem "ifaceWordOfKey" false) (mem "intNumKey" false) (mem "intNumTestName" false) (mem "isGivenRooted" false) (mem "undecidedCall" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "rewriteProgram" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omFromNames" false) (mem "omEmpty" false) (mem "omKeys" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "hashName" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "dictTag" false))))
-(DTypeSig true "siteGenericInt" (TyFun (TyCon "CProgram") (TyCon "CProgram")))
-(DFunDef false "siteGenericInt" ((PAs "prog" (PCon "CProgram" PWild PWild PWild (PVar "impls") PWild PWild))) (EIf (EApp (EVar "testIsExact") (EVar "impls")) (EBlock (DoLet false false (PVar "fresh") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "rewriteProgram") (EApp (EVar "siteCall") (EVar "fresh"))) (EVar "prog")))) (EVar "prog")))
+(DTypeSig true "siteGenericInt" (TyFun (TyCon "Bool") (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
+(DFunDef false "siteGenericInt" ((PVar "whole") (PAs "prog" (PCon "CProgram" PWild PWild PWild (PVar "impls") PWild (PVar "facts")))) (EIf (EBinOp "||" (EApp (EVar "isSome") (EFieldAccess (EFieldAccess (EVar "facts") "factLinked") "linkedUnit")) (EBinOp "&&" (EVar "whole") (EApp (EVar "testIsExact") (EVar "impls")))) (EBlock (DoLet false false (PVar "fresh") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "rewriteProgram") (EApp (EVar "siteCall") (EVar "fresh"))) (EVar "prog")))) (EVar "prog")))
 (DTypeSig false "testIsExact" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyCon "Bool")))
-(DFunDef false "testIsExact" ((PVar "impls")) (EBlock (DoLet false false (PVar "iface") (EApp (EVar "ifaceWordOfKey") (EVar "intNumKey"))) (DoLet false false (PVar "keys") (EApp (EVar "omKeys") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "filter") (ELam ((PVar "key")) (EBinOp "==" (EApp (EVar "ifaceWordOfKey") (EVar "key")) (EVar "iface")))) (EApp (EApp (EVar "map") (EVar "entryKey")) (EVar "impls")))) (EVar "omEmpty")))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "elem") (EVar "intNumKey")) (EVar "keys")) (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PVar "key")) (EBinOp "&&" (EBinOp "/=" (EVar "key") (EVar "intNumKey")) (EApp (EVar "sharesHeader") (EVar "key"))))) (EVar "keys")))))))
+(DFunDef false "testIsExact" ((PVar "impls")) (EBlock (DoLet false false (PVar "keys") (EApp (EApp (EVar "map") (EVar "entryKey")) (EVar "impls"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "elem") (EVar "intNumKey")) (EVar "keys")) (EApp (EVar "isNone") (EApp (EVar "numTestClash") (EVar "keys")))))))
+(DTypeSig true "numTestClash" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "numTestClash" ((PVar "keys")) (EBlock (DoLet false false (PVar "iface") (EApp (EVar "ifaceWordOfKey") (EVar "intNumKey"))) (DoExpr (EApp (EApp (EVar "find") (ELam ((PVar "key")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "key") (EVar "intNumKey")) (EBinOp "==" (EApp (EVar "ifaceWordOfKey") (EVar "key")) (EVar "iface"))) (EApp (EVar "sharesHeader") (EVar "key"))))) (EVar "keys")))))
 (DTypeSig false "sharesHeader" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "sharesHeader" ((PVar "key")) (EBinOp "||" (EBinOp "==" (EApp (EVar "hashName") (EVar "key")) (EApp (EVar "hashName") (EVar "intNumKey"))) (EBinOp "==" (EApp (EVar "dictTag") (EVar "key")) (EApp (EVar "dictTag") (EVar "intNumKey")))))
 (DTypeSig false "siteCall" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
@@ -144,13 +151,14 @@ named fresh x k =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CImplEntry" false) (mem "CProgram" true) (mem "CallSite" true) (mem "MethodEvidence" true) (mem "entryKey" false) (mem "ifaceWordOfKey" false) (mem "intNumKey" false) (mem "intNumTestName" false) (mem "isGivenRooted" false) (mem "undecidedCall" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "rewriteProgram" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omFromNames" false) (mem "omEmpty" false) (mem "omKeys" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "hashName" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "dictTag" false))))
-(DTypeSig true "siteGenericInt" (TyFun (TyCon "CProgram") (TyCon "CProgram")))
-(DFunDef false "siteGenericInt" ((PAs "prog" (PCon "CProgram" PWild PWild PWild (PVar "impls") PWild PWild))) (EIf (EApp (EVar "testIsExact") (EVar "impls")) (EBlock (DoLet false false (PVar "fresh") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "rewriteProgram") (EApp (EVar "siteCall") (EVar "fresh"))) (EVar "prog")))) (EVar "prog")))
+(DTypeSig true "siteGenericInt" (TyFun (TyCon "Bool") (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
+(DFunDef false "siteGenericInt" ((PVar "whole") (PAs "prog" (PCon "CProgram" PWild PWild PWild (PVar "impls") PWild (PVar "facts")))) (EIf (EBinOp "||" (EApp (EVar "isSome") (EFieldAccess (EFieldAccess (EVar "facts") "factLinked") "linkedUnit")) (EBinOp "&&" (EVar "whole") (EApp (EVar "testIsExact") (EVar "impls")))) (EBlock (DoLet false false (PVar "fresh") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "rewriteProgram") (EApp (EVar "siteCall") (EVar "fresh"))) (EVar "prog")))) (EVar "prog")))
 (DTypeSig false "testIsExact" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyCon "Bool")))
-(DFunDef false "testIsExact" ((PVar "impls")) (EBlock (DoLet false false (PVar "iface") (EApp (EVar "ifaceWordOfKey") (EVar "intNumKey"))) (DoLet false false (PVar "keys") (EApp (EVar "omKeys") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "key")) (EBinOp "==" (EApp (EVar "ifaceWordOfKey") (EVar "key")) (EVar "iface")))) (EApp (EApp (EMethodRef "map") (EVar "entryKey")) (EVar "impls")))) (EVar "omEmpty")))) (DoExpr (EBinOp "&&" (EApp (EApp (EDictApp "elem") (EVar "intNumKey")) (EVar "keys")) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PVar "key")) (EBinOp "&&" (EBinOp "/=" (EVar "key") (EVar "intNumKey")) (EApp (EVar "sharesHeader") (EVar "key"))))) (EVar "keys")))))))
+(DFunDef false "testIsExact" ((PVar "impls")) (EBlock (DoLet false false (PVar "keys") (EApp (EApp (EMethodRef "map") (EVar "entryKey")) (EVar "impls"))) (DoExpr (EBinOp "&&" (EApp (EApp (EDictApp "elem") (EVar "intNumKey")) (EVar "keys")) (EApp (EVar "isNone") (EApp (EVar "numTestClash") (EVar "keys")))))))
+(DTypeSig true "numTestClash" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "numTestClash" ((PVar "keys")) (EBlock (DoLet false false (PVar "iface") (EApp (EVar "ifaceWordOfKey") (EVar "intNumKey"))) (DoExpr (EApp (EApp (EDictApp "find") (ELam ((PVar "key")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "key") (EVar "intNumKey")) (EBinOp "==" (EApp (EVar "ifaceWordOfKey") (EVar "key")) (EVar "iface"))) (EApp (EVar "sharesHeader") (EVar "key"))))) (EVar "keys")))))
 (DTypeSig false "sharesHeader" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "sharesHeader" ((PVar "key")) (EBinOp "||" (EBinOp "==" (EApp (EVar "hashName") (EVar "key")) (EApp (EVar "hashName") (EVar "intNumKey"))) (EBinOp "==" (EApp (EVar "dictTag") (EVar "key")) (EApp (EVar "dictTag") (EVar "intNumKey")))))
 (DTypeSig false "siteCall" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))

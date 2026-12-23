@@ -4,3 +4,4 @@ backend.wasm_preamble
 eval.eval
 frontend.parser
 frontend.resolve
+ir.core_ir_lower

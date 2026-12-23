@@ -1,12 +1,12 @@
 # META
-source_lines=479
+source_lines=500
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Loc(..), Lit(..)}
 import ir.core_ir.{
   CProgram(..), CBind(..), CClause(..), CExpr(..), CField(..), CArm(..),
   CGuard(..), CTree(..), CTBranch(..), FailSite(..), CStmt(..), CImplEntry(..),
-  CImplBody(..), CallSite(..), siteSentinelName
+  CImplBody(..), CallSite(..), siteRefOf, siteSentinelName
 }
 import ir.constructor_facts.{planConstructors}
 import support.symbol_encoding.{hashName, posMod}
@@ -94,6 +94,8 @@ export
 sitePackable : Loc -> Bool
 sitePackable (Loc f sl sc el ec) =
   f /= ""
+    -- a reference into a unit's site table names no file
+    && isNone (siteRefOf (Loc f sl sc el ec))
     && not (sl == 1 && sc == 0 && el == 1 && ec == 0)
     && sl >= 0
     && sl < shiftLeft 1 siteLineBits
@@ -280,6 +282,25 @@ packageDefects p =
     ++ mapDefects
       (IdentityBounds FileIdentity (shiftLeft 1 siteFileBits) p.fileHigh)
       p.files
+
+-- The identity of a program whose types are [typeNames] and whose files are
+-- [fileNames], for a program emitted in units: each unit is planned over it, so
+-- that every unit gives a name the same id.  None when either range is too small.
+export
+planNamedIdentity : List String -> List String -> Option PackageIdentity
+planNamedIdentity typeNames fileNames = match (
+  assignIds typeSlots omEmpty typeNames,
+  assignIds (fileSlots 0) omEmpty fileNames,
+)
+  (Some types, Some files) => Some PackageIdentity {
+    fingerprint = "",
+    abi = abiVersion,
+    types = types,
+    files = files,
+    typeHigh = highWater 0 types,
+    fileHigh = highWater 0 files,
+  }
+  _ => None
 
 export
 planProgramIdentity : PackageIdentity ->
@@ -484,7 +505,7 @@ packageRangeRows sites = map fst (sortOn snd (entries sites))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Lit" true))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CArm" true) (mem "CGuard" true) (mem "CTree" true) (mem "CTBranch" true) (mem "FailSite" true) (mem "CStmt" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CallSite" true) (mem "siteSentinelName" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CArm" true) (mem "CGuard" true) (mem "CTree" true) (mem "CTBranch" true) (mem "FailSite" true) (mem "CStmt" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CallSite" true) (mem "siteRefOf" false) (mem "siteSentinelName" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "planConstructors" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "hashName" false) (mem "posMod" false))))
 (DUse false (UseGroup ("backend" "runtime_layout") ((mem "abiVersion" false) (mem "reservedTypeBase" false) (mem "siteFileBits" false) (mem "siteLineBits" false) (mem "siteColumnBits" false) (mem "siteFileShift" false) (mem "siteLineShift" false))))
@@ -518,7 +539,7 @@ packageRangeRows sites = map fst (sortOn snd (entries sites))
 (DTypeSig true "emptyPackage" (TyCon "PackageIdentity"))
 (DFunDef false "emptyPackage" () (ERecordCreate "PackageIdentity" ((fa "fingerprint" (ELit (LString ""))) (fa "abi" (EVar "abiVersion")) (fa "types" (EVar "omEmpty")) (fa "files" (EVar "omEmpty")) (fa "typeHigh" (ELit (LInt 0))) (fa "fileHigh" (ELit (LInt 0))))))
 (DTypeSig true "sitePackable" (TyFun (TyCon "Loc") (TyCon "Bool")))
-(DFunDef false "sitePackable" ((PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "f") (ELit (LString ""))) (EApp (EVar "not") (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "sl") (ELit (LInt 1))) (EBinOp "==" (EVar "sc") (ELit (LInt 0)))) (EBinOp "==" (EVar "el") (ELit (LInt 1)))) (EBinOp "==" (EVar "ec") (ELit (LInt 0)))))) (EBinOp ">=" (EVar "sl") (ELit (LInt 0)))) (EBinOp "<" (EVar "sl") (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EVar "siteLineBits")))) (EBinOp ">=" (EVar "sc") (ELit (LInt 0)))) (EBinOp "<" (EVar "sc") (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EVar "siteColumnBits")))))
+(DFunDef false "sitePackable" ((PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "f") (ELit (LString ""))) (EApp (EVar "isNone") (EApp (EVar "siteRefOf") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec"))))) (EApp (EVar "not") (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "sl") (ELit (LInt 1))) (EBinOp "==" (EVar "sc") (ELit (LInt 0)))) (EBinOp "==" (EVar "el") (ELit (LInt 1)))) (EBinOp "==" (EVar "ec") (ELit (LInt 0)))))) (EBinOp ">=" (EVar "sl") (ELit (LInt 0)))) (EBinOp "<" (EVar "sl") (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EVar "siteLineBits")))) (EBinOp ">=" (EVar "sc") (ELit (LInt 0)))) (EBinOp "<" (EVar "sc") (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EVar "siteColumnBits")))))
 (DTypeSig false "fileOf" (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "Int")))))
 (DFunDef false "fileOf" ((PAs "l" (PCon "Loc" (PVar "f") PWild PWild PWild PWild)) (PVar "files")) (EIf (EBinOp "&&" (EApp (EVar "sitePackable") (EVar "l")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "files")))) (EApp (EApp (EApp (EVar "omInsert") (EVar "f")) (ELit (LInt 0))) (EVar "files")) (EVar "files")))
 (DTypeSig false "bindFiles" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "CBind") (TyApp (TyCon "OrdMap") (TyCon "Int")))))
@@ -601,6 +622,8 @@ packageRangeRows sites = map fst (sortOn snd (entries sites))
 (DFunDef false "assignmentDefect" ((PVar "bounds") (PTuple (PVar "name") (PVar "n"))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString ""))) (EBinOp "<" (EVar "n") (ELit (LInt 1)))) (EBinOp ">=" (EVar "n") (EFieldAccess (EVar "bounds") "limit"))) (EBinOp ">" (EVar "n") (EFieldAccess (EVar "bounds") "high"))) (EListLit (EApp (EApp (EVar "InvalidAssignment") (EFieldAccess (EVar "bounds") "kind")) (EVar "name"))) (EListLit)))
 (DTypeSig true "packageDefects" (TyFun (TyCon "PackageIdentity") (TyApp (TyCon "List") (TyCon "IdentityDefect"))))
 (DFunDef false "packageDefects" ((PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EIf (EBinOp "==" (EFieldAccess (EVar "p") "abi") (EVar "abiVersion")) (EListLit) (EListLit (EVar "IdentityIncompatibleAbi"))) (EIf (EBinOp "&&" (EBinOp ">=" (EFieldAccess (EVar "p") "typeHigh") (ELit (LInt 0))) (EBinOp "<" (EFieldAccess (EVar "p") "typeHigh") (EVar "reservedTypeBase"))) (EListLit) (EListLit (EApp (EVar "InvalidHighWater") (EVar "TypeIdentity"))))) (EIf (EBinOp "&&" (EBinOp ">=" (EFieldAccess (EVar "p") "fileHigh") (ELit (LInt 0))) (EBinOp "<" (EFieldAccess (EVar "p") "fileHigh") (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EVar "siteFileBits")))) (EListLit) (EListLit (EApp (EVar "InvalidHighWater") (EVar "FileIdentity"))))) (EApp (EApp (EVar "mapDefects") (EApp (EApp (EApp (EVar "IdentityBounds") (EVar "TypeIdentity")) (EVar "reservedTypeBase")) (EFieldAccess (EVar "p") "typeHigh"))) (EFieldAccess (EVar "p") "types"))) (EApp (EApp (EVar "mapDefects") (EApp (EApp (EApp (EVar "IdentityBounds") (EVar "FileIdentity")) (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EVar "siteFileBits"))) (EFieldAccess (EVar "p") "fileHigh"))) (EFieldAccess (EVar "p") "files"))))
+(DTypeSig true "planNamedIdentity" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "PackageIdentity")))))
+(DFunDef false "planNamedIdentity" ((PVar "typeNames") (PVar "fileNames")) (EMatch (ETuple (EApp (EApp (EApp (EVar "assignIds") (EVar "typeSlots")) (EVar "omEmpty")) (EVar "typeNames")) (EApp (EApp (EApp (EVar "assignIds") (EApp (EVar "fileSlots") (ELit (LInt 0)))) (EVar "omEmpty")) (EVar "fileNames"))) (arm (PTuple (PCon "Some" (PVar "types")) (PCon "Some" (PVar "files"))) () (EApp (EVar "Some") (ERecordCreate "PackageIdentity" ((fa "fingerprint" (ELit (LString ""))) (fa "abi" (EVar "abiVersion")) (fa "types" (EVar "types")) (fa "files" (EVar "files")) (fa "typeHigh" (EApp (EApp (EVar "highWater") (ELit (LInt 0))) (EVar "types"))) (fa "fileHigh" (EApp (EApp (EVar "highWater") (ELit (LInt 0))) (EVar "files"))))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "planProgramIdentity" (TyFun (TyCon "PackageIdentity") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "IdentityDefect"))) (TyCon "IdentityPlan")))))
 (DFunDef false "planProgramIdentity" ((PVar "imported") (PVar "cp")) (EBlock (DoLet false false (PVar "typeNames") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "entries") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EApp (EVar "planConstructors") (EVar "cp")) "typeOrder")) (EVar "omEmpty"))))) (DoLet false false (PVar "types") (EApp (EApp (EApp (EVar "assignIds") (EVar "typeSlots")) (EFieldAccess (EVar "imported") "types")) (EVar "typeNames"))) (DoLet false false (PVar "files") (EApp (EApp (EApp (EVar "assignIds") (EApp (EVar "fileSlots") (EFieldAccess (EVar "imported") "fileHigh"))) (EFieldAccess (EVar "imported") "files")) (EApp (EVar "programFiles") (EVar "cp")))) (DoLet false false (PVar "defects") (EBinOp "++" (EBinOp "++" (EApp (EVar "packageDefects") (EVar "imported")) (EIf (EApp (EVar "isSome") (EVar "types")) (EListLit) (EListLit (EApp (EVar "Exhausted") (EVar "TypeIdentity"))))) (EIf (EApp (EVar "isSome") (EVar "files")) (EListLit) (EListLit (EApp (EVar "Exhausted") (EVar "FileIdentity")))))) (DoExpr (EMatch (ETuple (EVar "types") (EVar "files")) (arm (PTuple (PCon "Some" (PVar "types")) (PCon "Some" (PVar "files"))) ((GBool (EApp (EVar "isEmpty") (EVar "defects")))) (EApp (EVar "Ok") (ERecordCreate "IdentityPlan" ((fa "imported" (EVar "imported")) (fa "types" (EVar "types")) (fa "files" (EVar "files")) (fa "orderedFiles" (EApp (EVar "ordered") (EVar "files"))))))) (arm PWild () (EApp (EVar "Err") (EVar "defects")))))))
 (DTypeSig true "planPackageIdentity" (TyFun (TyCon "String") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "IdentityDefect"))) (TyCon "PackageIdentity")))))
@@ -635,7 +658,7 @@ packageRangeRows sites = map fst (sortOn snd (entries sites))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Lit" true))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CArm" true) (mem "CGuard" true) (mem "CTree" true) (mem "CTBranch" true) (mem "FailSite" true) (mem "CStmt" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CallSite" true) (mem "siteSentinelName" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CArm" true) (mem "CGuard" true) (mem "CTree" true) (mem "CTBranch" true) (mem "FailSite" true) (mem "CStmt" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CallSite" true) (mem "siteRefOf" false) (mem "siteSentinelName" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "planConstructors" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "hashName" false) (mem "posMod" false))))
 (DUse false (UseGroup ("backend" "runtime_layout") ((mem "abiVersion" false) (mem "reservedTypeBase" false) (mem "siteFileBits" false) (mem "siteLineBits" false) (mem "siteColumnBits" false) (mem "siteFileShift" false) (mem "siteLineShift" false))))
@@ -669,7 +692,7 @@ packageRangeRows sites = map fst (sortOn snd (entries sites))
 (DTypeSig true "emptyPackage" (TyCon "PackageIdentity"))
 (DFunDef false "emptyPackage" () (ERecordCreate "PackageIdentity" ((fa "fingerprint" (ELit (LString ""))) (fa "abi" (EVar "abiVersion")) (fa "types" (EVar "omEmpty")) (fa "files" (EVar "omEmpty")) (fa "typeHigh" (ELit (LInt 0))) (fa "fileHigh" (ELit (LInt 0))))))
 (DTypeSig true "sitePackable" (TyFun (TyCon "Loc") (TyCon "Bool")))
-(DFunDef false "sitePackable" ((PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "f") (ELit (LString ""))) (EApp (EVar "not") (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "sl") (ELit (LInt 1))) (EBinOp "==" (EVar "sc") (ELit (LInt 0)))) (EBinOp "==" (EVar "el") (ELit (LInt 1)))) (EBinOp "==" (EVar "ec") (ELit (LInt 0)))))) (EBinOp ">=" (EVar "sl") (ELit (LInt 0)))) (EBinOp "<" (EVar "sl") (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EVar "siteLineBits")))) (EBinOp ">=" (EVar "sc") (ELit (LInt 0)))) (EBinOp "<" (EVar "sc") (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EVar "siteColumnBits")))))
+(DFunDef false "sitePackable" ((PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "f") (ELit (LString ""))) (EApp (EVar "isNone") (EApp (EVar "siteRefOf") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec"))))) (EApp (EVar "not") (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "sl") (ELit (LInt 1))) (EBinOp "==" (EVar "sc") (ELit (LInt 0)))) (EBinOp "==" (EVar "el") (ELit (LInt 1)))) (EBinOp "==" (EVar "ec") (ELit (LInt 0)))))) (EBinOp ">=" (EVar "sl") (ELit (LInt 0)))) (EBinOp "<" (EVar "sl") (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EVar "siteLineBits")))) (EBinOp ">=" (EVar "sc") (ELit (LInt 0)))) (EBinOp "<" (EVar "sc") (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EVar "siteColumnBits")))))
 (DTypeSig false "fileOf" (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "Int")))))
 (DFunDef false "fileOf" ((PAs "l" (PCon "Loc" (PVar "f") PWild PWild PWild PWild)) (PVar "files")) (EIf (EBinOp "&&" (EApp (EVar "sitePackable") (EVar "l")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "files")))) (EApp (EApp (EApp (EVar "omInsert") (EVar "f")) (ELit (LInt 0))) (EVar "files")) (EVar "files")))
 (DTypeSig false "bindFiles" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "CBind") (TyApp (TyCon "OrdMap") (TyCon "Int")))))
@@ -752,6 +775,8 @@ packageRangeRows sites = map fst (sortOn snd (entries sites))
 (DFunDef false "assignmentDefect" ((PVar "bounds") (PTuple (PVar "name") (PVar "n"))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString ""))) (EBinOp "<" (EVar "n") (ELit (LInt 1)))) (EBinOp ">=" (EVar "n") (EFieldAccess (EVar "bounds") "limit"))) (EBinOp ">" (EVar "n") (EFieldAccess (EVar "bounds") "high"))) (EListLit (EApp (EApp (EVar "InvalidAssignment") (EFieldAccess (EVar "bounds") "kind")) (EVar "name"))) (EListLit)))
 (DTypeSig true "packageDefects" (TyFun (TyCon "PackageIdentity") (TyApp (TyCon "List") (TyCon "IdentityDefect"))))
 (DFunDef false "packageDefects" ((PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EIf (EBinOp "==" (EFieldAccess (EVar "p") "abi") (EVar "abiVersion")) (EListLit) (EListLit (EVar "IdentityIncompatibleAbi"))) (EIf (EBinOp "&&" (EBinOp ">=" (EFieldAccess (EVar "p") "typeHigh") (ELit (LInt 0))) (EBinOp "<" (EFieldAccess (EVar "p") "typeHigh") (EVar "reservedTypeBase"))) (EListLit) (EListLit (EApp (EVar "InvalidHighWater") (EVar "TypeIdentity"))))) (EIf (EBinOp "&&" (EBinOp ">=" (EFieldAccess (EVar "p") "fileHigh") (ELit (LInt 0))) (EBinOp "<" (EFieldAccess (EVar "p") "fileHigh") (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EVar "siteFileBits")))) (EListLit) (EListLit (EApp (EVar "InvalidHighWater") (EVar "FileIdentity"))))) (EApp (EApp (EVar "mapDefects") (EApp (EApp (EApp (EVar "IdentityBounds") (EVar "TypeIdentity")) (EVar "reservedTypeBase")) (EFieldAccess (EVar "p") "typeHigh"))) (EFieldAccess (EVar "p") "types"))) (EApp (EApp (EVar "mapDefects") (EApp (EApp (EApp (EVar "IdentityBounds") (EVar "FileIdentity")) (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EVar "siteFileBits"))) (EFieldAccess (EVar "p") "fileHigh"))) (EFieldAccess (EVar "p") "files"))))
+(DTypeSig true "planNamedIdentity" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "PackageIdentity")))))
+(DFunDef false "planNamedIdentity" ((PVar "typeNames") (PVar "fileNames")) (EMatch (ETuple (EApp (EApp (EApp (EVar "assignIds") (EVar "typeSlots")) (EVar "omEmpty")) (EVar "typeNames")) (EApp (EApp (EApp (EVar "assignIds") (EApp (EVar "fileSlots") (ELit (LInt 0)))) (EVar "omEmpty")) (EVar "fileNames"))) (arm (PTuple (PCon "Some" (PVar "types")) (PCon "Some" (PVar "files"))) () (EApp (EVar "Some") (ERecordCreate "PackageIdentity" ((fa "fingerprint" (ELit (LString ""))) (fa "abi" (EVar "abiVersion")) (fa "types" (EVar "types")) (fa "files" (EVar "files")) (fa "typeHigh" (EApp (EApp (EVar "highWater") (ELit (LInt 0))) (EVar "types"))) (fa "fileHigh" (EApp (EApp (EVar "highWater") (ELit (LInt 0))) (EVar "files"))))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "planProgramIdentity" (TyFun (TyCon "PackageIdentity") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "IdentityDefect"))) (TyCon "IdentityPlan")))))
 (DFunDef false "planProgramIdentity" ((PVar "imported") (PVar "cp")) (EBlock (DoLet false false (PVar "typeNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "entries") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EApp (EVar "planConstructors") (EVar "cp")) "typeOrder")) (EVar "omEmpty"))))) (DoLet false false (PVar "types") (EApp (EApp (EApp (EVar "assignIds") (EVar "typeSlots")) (EFieldAccess (EVar "imported") "types")) (EVar "typeNames"))) (DoLet false false (PVar "files") (EApp (EApp (EApp (EVar "assignIds") (EApp (EVar "fileSlots") (EFieldAccess (EVar "imported") "fileHigh"))) (EFieldAccess (EVar "imported") "files")) (EApp (EVar "programFiles") (EVar "cp")))) (DoLet false false (PVar "defects") (EBinOp "++" (EBinOp "++" (EApp (EVar "packageDefects") (EVar "imported")) (EIf (EApp (EVar "isSome") (EVar "types")) (EListLit) (EListLit (EApp (EVar "Exhausted") (EVar "TypeIdentity"))))) (EIf (EApp (EVar "isSome") (EVar "files")) (EListLit) (EListLit (EApp (EVar "Exhausted") (EVar "FileIdentity")))))) (DoExpr (EMatch (ETuple (EVar "types") (EVar "files")) (arm (PTuple (PCon "Some" (PVar "types")) (PCon "Some" (PVar "files"))) ((GBool (EApp (EMethodRef "isEmpty") (EVar "defects")))) (EApp (EVar "Ok") (ERecordCreate "IdentityPlan" ((fa "imported" (EVar "imported")) (fa "types" (EVar "types")) (fa "files" (EVar "files")) (fa "orderedFiles" (EApp (EVar "ordered") (EVar "files"))))))) (arm PWild () (EApp (EVar "Err") (EVar "defects")))))))
 (DTypeSig true "planPackageIdentity" (TyFun (TyCon "String") (TyFun (TyCon "CProgram") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "IdentityDefect"))) (TyCon "PackageIdentity")))))

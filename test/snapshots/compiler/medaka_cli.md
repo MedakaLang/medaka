@@ -466,7 +466,7 @@ testExit code =
 -- emitter is compiling a tree newer than itself, and may print nothing the
 -- emitter does not.  runtime/medaka_cli_gc.c sets the variable for a binary
 -- started under the name medaka_emitter.
-main : <IO> Unit
+main : <IO, FFI "c"> Unit
 main = match getEnv "MEDAKA_EMITTER_MODE"
   Some "1" => runEmitter ()
   _ => runNamedVerb ()
@@ -3950,7 +3950,7 @@ runMcpEvalTestFromEnv path =
 (DFunDef false "testDie" ((PVar "msg")) (EBlock (DoExpr (EApp (EVar "flushStaleNoticeProse") (ELit LUnit))) (DoExpr (EApp (EVar "dieMsg") (EVar "msg")))))
 (DTypeSig false "testExit" (TyFun (TyCon "Int") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "testExit" ((PVar "code")) (EBlock (DoExpr (EApp (EVar "flushStaleNoticeProse") (ELit LUnit))) (DoExpr (EApp (EVar "stageExit") (EVar "code")))))
-(DTypeSig false "main" (TyEffect ("IO") None (TyCon "Unit")))
+(DTypeSig false "main" (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit")))
 (DFunDef false "main" () (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_EMITTER_MODE"))) (arm (PCon "Some" (PLit (LString "1"))) () (EApp (EVar "runEmitter") (ELit LUnit))) (arm PWild () (EApp (EVar "runNamedVerb") (ELit LUnit)))))
 (DTypeSig false "runNamedVerb" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "runNamedVerb" ((PLit LUnit)) (EBlock (DoExpr (EApp (EVar "stageCountInit") (ELit LUnit))) (DoLet false false (PVar "sources") (EApp (EVar "buildSources") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "checkSourceStaleness") (EVar "sources")) (EApp (EVar "args") (ELit LUnit)))) (DoExpr (EApp (EVar "runCli") (EVar "sources"))) (DoExpr (EApp (EVar "stageDump") (ELit LUnit)))))
@@ -4455,7 +4455,7 @@ runMcpEvalTestFromEnv path =
 (DFunDef false "testDie" ((PVar "msg")) (EBlock (DoExpr (EApp (EVar "flushStaleNoticeProse") (ELit LUnit))) (DoExpr (EApp (EVar "dieMsg") (EVar "msg")))))
 (DTypeSig false "testExit" (TyFun (TyCon "Int") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "testExit" ((PVar "code")) (EBlock (DoExpr (EApp (EVar "flushStaleNoticeProse") (ELit LUnit))) (DoExpr (EApp (EVar "stageExit") (EVar "code")))))
-(DTypeSig false "main" (TyEffect ("IO") None (TyCon "Unit")))
+(DTypeSig false "main" (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit")))
 (DFunDef false "main" () (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_EMITTER_MODE"))) (arm (PCon "Some" (PLit (LString "1"))) () (EApp (EVar "runEmitter") (ELit LUnit))) (arm PWild () (EApp (EVar "runNamedVerb") (ELit LUnit)))))
 (DTypeSig false "runNamedVerb" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "runNamedVerb" ((PLit LUnit)) (EBlock (DoExpr (EApp (EVar "stageCountInit") (ELit LUnit))) (DoLet false false (PVar "sources") (EApp (EVar "buildSources") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "checkSourceStaleness") (EVar "sources")) (EApp (EVar "args") (ELit LUnit)))) (DoExpr (EApp (EVar "runCli") (EVar "sources"))) (DoExpr (EApp (EVar "stageDump") (ELit LUnit)))))

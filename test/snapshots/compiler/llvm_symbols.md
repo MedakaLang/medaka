@@ -1,5 +1,5 @@
 # META
-source_lines=410
+source_lines=415
 stages=DESUGAR,MARK
 # SOURCE
 -- The physical symbols of one LLVM module under emission: each function and
@@ -300,6 +300,11 @@ excuseSymbol : LlvmSymbol -> SymbolRegistry -> SymbolRegistry
 excuseSymbol sym reg =
   { reg | excused = omInsert (symbolName sym) () reg.excused }
 
+-- The names some call or reference still waits for, in name order.
+export
+waitingNames : SymbolRegistry -> List String
+waitingNames reg = omKeys reg.waiting
+
 -- Once the module is complete: one defect for each name some call or reference
 -- still waits for, at its first use, in name order; then, in a whole module, one for each
 -- generated symbol it only declares.
@@ -492,6 +497,8 @@ registryScope reg = reg.scope
 (DFunDef false "wait" ((PVar "name") (PVar "w") (PVar "reg")) (EBlock (DoLet false false (PVar "earlier") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "reg") "waiting")))) (DoExpr (ERecordUpdate (EVar "reg") ((fa "waiting" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EBinOp "::" (EVar "w") (EVar "earlier"))) (EFieldAccess (EVar "reg") "waiting"))))))))
 (DTypeSig true "excuseSymbol" (TyFun (TyCon "LlvmSymbol") (TyFun (TyCon "SymbolRegistry") (TyCon "SymbolRegistry"))))
 (DFunDef false "excuseSymbol" ((PVar "sym") (PVar "reg")) (ERecordUpdate (EVar "reg") ((fa "excused" (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "symbolName") (EVar "sym"))) (ELit LUnit)) (EFieldAccess (EVar "reg") "excused"))))))
+(DTypeSig true "waitingNames" (TyFun (TyCon "SymbolRegistry") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "waitingNames" ((PVar "reg")) (EApp (EVar "omKeys") (EFieldAccess (EVar "reg") "waiting")))
 (DTypeSig true "unresolved" (TyFun (TyCon "SymbolRegistry") (TyApp (TyCon "List") (TyCon "SymbolDefect"))))
 (DFunDef false "unresolved" ((PVar "reg")) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EVar "unresolvedAt") (EVar "reg"))) (EApp (EVar "omKeys") (EFieldAccess (EVar "reg") "waiting"))) (EMatch (EFieldAccess (EVar "reg") "scope") (arm (PCon "WholeModule") () (EApp (EApp (EVar "flatMap") (EApp (EVar "declaredOnly") (EVar "reg"))) (EApp (EVar "omKeys") (EFieldAccess (EVar "reg") "entries")))) (arm (PCon "ModuleHalf") () (EListLit)))))
 (DTypeSig false "unresolvedAt" (TyFun (TyCon "SymbolRegistry") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "SymbolDefect")))))
@@ -618,6 +625,8 @@ registryScope reg = reg.scope
 (DFunDef false "wait" ((PVar "name") (PVar "w") (PVar "reg")) (EBlock (DoLet false false (PVar "earlier") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "reg") "waiting")))) (DoExpr (ERecordUpdate (EVar "reg") ((fa "waiting" (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EBinOp "::" (EVar "w") (EVar "earlier"))) (EFieldAccess (EVar "reg") "waiting"))))))))
 (DTypeSig true "excuseSymbol" (TyFun (TyCon "LlvmSymbol") (TyFun (TyCon "SymbolRegistry") (TyCon "SymbolRegistry"))))
 (DFunDef false "excuseSymbol" ((PVar "sym") (PVar "reg")) (ERecordUpdate (EVar "reg") ((fa "excused" (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "symbolName") (EVar "sym"))) (ELit LUnit)) (EFieldAccess (EVar "reg") "excused"))))))
+(DTypeSig true "waitingNames" (TyFun (TyCon "SymbolRegistry") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "waitingNames" ((PVar "reg")) (EApp (EVar "omKeys") (EFieldAccess (EVar "reg") "waiting")))
 (DTypeSig true "unresolved" (TyFun (TyCon "SymbolRegistry") (TyApp (TyCon "List") (TyCon "SymbolDefect"))))
 (DFunDef false "unresolved" ((PVar "reg")) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EVar "unresolvedAt") (EVar "reg"))) (EApp (EVar "omKeys") (EFieldAccess (EVar "reg") "waiting"))) (EMatch (EFieldAccess (EVar "reg") "scope") (arm (PCon "WholeModule") () (EApp (EApp (EDictApp "flatMap") (EApp (EVar "declaredOnly") (EVar "reg"))) (EApp (EVar "omKeys") (EFieldAccess (EVar "reg") "entries")))) (arm (PCon "ModuleHalf") () (EListLit)))))
 (DTypeSig false "unresolvedAt" (TyFun (TyCon "SymbolRegistry") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "SymbolDefect")))))
