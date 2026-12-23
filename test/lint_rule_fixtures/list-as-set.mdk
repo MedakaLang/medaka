@@ -240,3 +240,25 @@ test "loop in a test" =
     else
       go ("a" :: seen) (n - 1)
   expectEqual ["a"] (go [] 3)
+
+-- a test in the clause that ends the loop runs once
+testAtEnd : List String -> List String -> Bool
+testAtEnd seen [] = contains "a" seen
+testAtEnd seen (x :: xs) = testAtEnd (x :: seen) xs
+
+-- the same clause of a function that calls itself twice runs once per leaf
+data Tree = Leaf String | Node String Tree Tree
+
+testAtLeaf : List String -> Tree -> Int
+-- expect-next-line rule-list-as-set unfixed
+testAtLeaf seen (Leaf x) = if contains x seen then 1 else 0
+testAtLeaf seen (Node x l r) = testAtLeaf (x :: seen) l + testAtLeaf (x :: seen) r
+
+-- a parameter called like a membership function is not one
+shadowedName : (String -> List String -> Bool) -> List String -> List String -> Int
+shadowedName elem seen [] = 0
+shadowedName elem seen (x :: xs) =
+  if elem x seen then
+    shadowedName elem seen xs
+  else
+    shadowedName elem (x :: seen) xs

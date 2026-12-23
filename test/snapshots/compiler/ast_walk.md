@@ -1,5 +1,5 @@
 # META
-source_lines=423
+source_lines=424
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/ast_walk.mdk — exhaustive traversal of the raw (pre-desugar)
@@ -179,6 +179,7 @@ childExprs (EWideLit _ _ _ _) = []
 armExprs : Arm -> List Expr
 armExprs (Arm _ gs body) = flatMap guardExprs gs ++ [body]
 
+export
 guardExprs : Guard -> List Expr
 guardExprs (GBool e) = [e]
 guardExprs (GBind _ e) = [e]
@@ -521,7 +522,7 @@ stmtLoc (DoFieldAssign _ _ e) = firstExprLoc e
 (DFunDef false "childExprs" ((PCon "EWideLit" PWild PWild PWild PWild)) (EListLit))
 (DTypeSig false "armExprs" (TyFun (TyCon "Arm") (TyApp (TyCon "List") (TyCon "Expr"))))
 (DFunDef false "armExprs" ((PCon "Arm" PWild (PVar "gs") (PVar "body"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "guardExprs")) (EVar "gs")) (EListLit (EVar "body"))))
-(DTypeSig false "guardExprs" (TyFun (TyCon "Guard") (TyApp (TyCon "List") (TyCon "Expr"))))
+(DTypeSig true "guardExprs" (TyFun (TyCon "Guard") (TyApp (TyCon "List") (TyCon "Expr"))))
 (DFunDef false "guardExprs" ((PCon "GBool" (PVar "e"))) (EListLit (EVar "e")))
 (DFunDef false "guardExprs" ((PCon "GBind" PWild (PVar "e"))) (EListLit (EVar "e")))
 (DTypeSig true "stmtExprs" (TyFun (TyCon "DoStmt") (TyApp (TyCon "List") (TyCon "Expr"))))
@@ -778,7 +779,7 @@ stmtLoc (DoFieldAssign _ _ e) = firstExprLoc e
 (DFunDef false "childExprs" ((PCon "EWideLit" PWild PWild PWild PWild)) (EListLit))
 (DTypeSig false "armExprs" (TyFun (TyCon "Arm") (TyApp (TyCon "List") (TyCon "Expr"))))
 (DFunDef false "armExprs" ((PCon "Arm" PWild (PVar "gs") (PVar "body"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "guardExprs")) (EVar "gs")) (EListLit (EVar "body"))))
-(DTypeSig false "guardExprs" (TyFun (TyCon "Guard") (TyApp (TyCon "List") (TyCon "Expr"))))
+(DTypeSig true "guardExprs" (TyFun (TyCon "Guard") (TyApp (TyCon "List") (TyCon "Expr"))))
 (DFunDef false "guardExprs" ((PCon "GBool" (PVar "e"))) (EListLit (EVar "e")))
 (DFunDef false "guardExprs" ((PCon "GBind" PWild (PVar "e"))) (EListLit (EVar "e")))
 (DTypeSig true "stmtExprs" (TyFun (TyCon "DoStmt") (TyApp (TyCon "List") (TyCon "Expr"))))

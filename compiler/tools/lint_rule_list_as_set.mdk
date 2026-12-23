@@ -44,7 +44,7 @@ import frontend.ast.{
   Ty(..),
   orElseLoc,
 }
-import frontend.ast_walk.{ExprKind(..), childExprs, stmtExprs}
+import frontend.ast_walk.{ExprKind(..), childExprs, guardExprs, stmtExprs}
 import frontend.parser.{Positions(..)}
 import list.{findMap, get, indexed, last, unique}
 import map as M
@@ -90,7 +90,7 @@ rule =
       summary =
         "a `List` a loop grows and membership-tests on every step: each test walks the whole list. Keep a `Set` or `Map` beside it, or build the set once",
       doc =
-        "A membership test on a `List` (`contains`, `elem`, `notElem`, `lookupAssoc`, `lookup`, or a hand-rolled function of the file that walks a list and returns `Bool` or `Option`) walks the list. When a loop grows the list and tests it on every step, the loop does work quadratic in the number of steps. The rule reports a membership test whose container is a parameter that a self-call of the same function passes grown (`x :: seen`, `seen ++ xs`, `xs ++ seen`, a `let` bound to one of those, or a helper of the file that returns its argument grown), and a test on the accumulator of a fold lambda that returns the accumulator grown. A test made by a helper of the same file that the loop calls with the list is reported at the call. A container that is only passed on unchanged or shrinks is not reported, nor is one held in a `Ref`, a record field or a top-level table, nor a test two helpers away. A partial application and a call to a different function (mutual recursion) are not self-calls. `*_test.mdk` files are not checked.\n\nKeep the names in a `Set` (or the pairs in a `Map`) beside the list, or build the set once before the loop. A list whose length is small and fixed can carry a `-- lint-disable-next-line rule-list-as-set` with the bound as its reason.\n\nBefore:\n  go seen (x :: xs) = if contains x seen then go seen xs else go (x :: seen) xs\nAfter:\n  go seen (x :: xs) = if has x seen then go seen xs else go (insert x seen) xs  -- with `seen : Set String`",
+        "A membership test on a `List` (`contains`, `elem`, `notElem`, `lookupAssoc`, `lookup`, or a hand-rolled function of the file that walks a list and returns `Bool` or `Option`) walks the list. When a loop grows the list and tests it on every step, the loop does work quadratic in the number of steps. The rule reports a membership test whose container is a parameter that a self-call of the same function passes grown (`x :: seen`, `seen ++ xs`, `xs ++ seen`, a `let` bound to one of those, or a helper of the file that returns its argument grown), and a test on the accumulator of a fold lambda that returns the accumulator grown. A test made by a helper of the same file that the loop calls with the list is reported at the call. A container that is only passed on unchanged or shrinks is not reported, nor is one held in a `Ref`, a record field or a top-level table, nor a test two helpers away, nor a test in a clause without a self-call of a function that calls itself at most once per step, which runs once. A partial application and a call to a different function (mutual recursion) are not self-calls. A name bound to something else in the file (a parameter called `contains`, `string.contains`) is not a membership test. `*_test.mdk` files are not checked, nor is a file whose text holds none of the words `contains`, `elem` and `lookup`: there a hand-rolled membership function goes unreported.\n\nKeep the names in a `Set` (or the pairs in a `Map`) beside the list, or build the set once before the loop. A list whose length is small and fixed can carry a `-- lint-disable-next-line rule-list-as-set` with the bound as its reason.\n\nBefore:\n  go seen (x :: xs) = if contains x seen then go seen xs else go (x :: seen) xs\nAfter:\n  go seen (x :: xs) = if has x seen then go seen xs else go (insert x seen) xs  -- with `seen : Set String`",
       category = Perf,
       scope = Universal,
       ratchet = Gated,
@@ -335,7 +335,7 @@ probesIn (rd@(Reader _ hs)) e =
 -- The membership tests a call makes.  `self` is the top-level function being
 -- read, whose own calls are self-calls, not helper calls.
 callProbes : Reader -> Option String -> Call -> List Probe
-callProbes rd self (Call site n hd args) = match membershipName n
+callProbes rd self (Call site n hd args) = match membershipCallee rd n hd
   Some m => match args
     [_, c] => [Probe site m None c]
     _ => []
@@ -363,6 +363,15 @@ membershipName n
   | isMembership n = Some n
   | contains "." n && isMembership (lastSegment n) = Some (lastSegment n)
   | otherwise = None
+
+-- The membership name a call's head is, unless the scope model binds the name to
+-- something else: a parameter or a local, or an import of `string`.
+membershipCallee : Reader -> String -> Expr -> Option String
+membershipCallee (Reader scopes _) n hd =
+  match flatMap (binderOf scopes) (varSite hd)
+    Some b if b.binderKind == BImport && b.binderFrom == ["string"] => None
+    Some b if b.binderKind /= BImport && b.binderKind /= BTopLevel => None
+    _ => membershipName n
 
 isMembership : String -> Bool
 isMembership n =
@@ -508,16 +517,17 @@ headFindings : Reader ->
   Option Loc ->
   (String, Loc, List Pat, Expr) ->
   List Finding
-headFindings rd defs fallback (name, site, ps, _) =
+headFindings rd defs fallback (name, site, ps, body) =
   let ds = M.getOr [] name defs
   match findMap ((Def l _ _ calls) => if l == site then Some calls else None) ds
     Some calls => match paramProbes rd (Some name) ps calls
       [] => []
       probes =>
-        reportGrown
-          fallback
-          (grownPositions rd name None (map defClause ds))
-          probes
+        let clauses = map defClause ds
+        if runsOnce name body clauses then
+          []
+        else
+          reportGrown fallback (grownPositions rd name None clauses) probes
     None => []
 
 defClause : Def -> (List Pat, Expr)
@@ -540,10 +550,32 @@ ownerFindings (rd@(Reader _ hs)) fallback owners (Owner name ps site, body) =
   match paramProbes rd None ps (callsIn hs None body [])
     [] => []
     probes =>
-      reportGrown
-        fallback
-        (grownPositions rd name site (sameOwner name site owners))
-        probes
+      let clauses = sameOwner name site owners
+      if runsOnce name body clauses then
+        []
+      else
+        reportGrown fallback (grownPositions rd name site clauses) probes
+
+-- Whether a clause of a loop runs at most once per call of the loop: it does not
+-- name the function, and every clause names it at most once on any path, so
+-- the calls form one chain and this clause ends it.
+runsOnce : String -> Expr -> List (List Pat, Expr) -> Bool
+runsOnce name body clauses =
+  selfUses name body == 0 && all ((_, b) => selfUses name b <= 1) clauses
+
+-- The most uses of `name` on one path through `e`.  A lambda may run any number
+-- of times, so a use inside one counts twice.
+selfUses : String -> Expr -> Int
+selfUses name expr0 = go expr0
+  where
+    go e = match unwrapLoc e
+      EVar n => if n == name then 1 else 0
+      EIf c t f => go c + max (go t) (go f)
+      EMatch s arms => go s + fold (m a => max m (armUses a)) 0 arms
+      ELam _ b => 2 * go b
+      e2 => goAll (childExprs e2)
+    goAll es = fold (n e => n + go e) 0 es
+    armUses (Arm _ gs b) = goAll (flatMap guardExprs gs) + go b
 
 sameOwner : String -> Option Loc -> List (Owner, Expr) -> List (List Pat, Expr)
 sameOwner name site owners = flatMap (o => ownerClause name site o) owners
