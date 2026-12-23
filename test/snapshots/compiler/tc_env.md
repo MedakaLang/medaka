@@ -1,5 +1,5 @@
 # META
-source_lines=4347
+source_lines=4348
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
