@@ -1,0 +1,8 @@
+prof.nw.txt            total  59.60  medaka  32.24  runtime+libc  4.85  alloc  7.18  gc  14.97  other 0.36
+prof.nu.txt            total  61.83  medaka  32.79  runtime+libc  4.67  alloc  7.71  gc  16.13  other 0.54
+prof.c.w.after.txt     total  60.45  medaka  32.11  runtime+libc  4.90  alloc  7.40  gc  15.71  other 0.33
+prof.c.u.before.txt    total  62.05  medaka  33.08  runtime+libc  4.73  alloc  7.64  gc  15.94  other 0.65
+prof.c.u.after.txt     total  59.21  medaka  32.51  runtime+libc  4.58  alloc  7.24  gc  14.29  other 0.60
+prof.c.w.imp1.txt      total  59.76  medaka  31.65  runtime+libc  4.97  alloc  7.61  gc  15.12  other 0.41
+prof.c.u.imp1.txt      total  59.14  medaka  32.30  runtime+libc  4.68  alloc  7.32  gc  14.23  other 0.61
+prof.c.uf.imp1.txt     total  57.30  medaka  30.56  runtime+libc  4.37  alloc  7.29  gc  14.71  other 0.37
