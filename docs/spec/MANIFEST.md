@@ -574,6 +574,14 @@ its directory, as `check main.mdk`, with a file where the entry belongs):
 ./medaka.toml:5: dependency `json5` (`git+file://<dir>/json5#<commit>`) has a file where its cache entry belongs: `<cache>/pkg/json5/<commit>` is not a directory. Remove the file, and run `medaka fetch` in . to fetch the entry.
 ```
 
+Only `medaka fetch` and `medaka add` make entries, and neither makes a link, so an entry
+reached through a symbolic link (at `<cache>/pkg/<repo>` or at `<commit>`) is refused, and
+nothing under it is read:
+
+```
+./medaka.toml:5: dependency `json5` (`git+file://<dir>/json5#<commit>`) has a symbolic link where its cache entry belongs: `<cache>/pkg/json5/<commit>` is another directory. Remove the link, and run `medaka fetch` in . to fetch the entry; to build against a working copy, name its directory in the root manifest.
+```
+
 Not a full commit (probe `pgitshort`; a tag, as in probe `pgittag`, reads the same with
 the tag in place of `3f2a9c1`):
 
@@ -667,7 +675,10 @@ renamed into place, so a half-fetched entry is never visible. A fetch that is ki
 may leave its scratch directory, `<cache>/pkg/.fetch@XXXXXXXX` (so may a `medaka add`
 killed the same way), which is safe to delete and is never read as an entry. A fetch that fails leaves no `<cache>/pkg/<repo>`
 directory that holds no entry. A repository's symlinks are checked out as plain files
-(`core.symlinks=false`). An entry that another
+(`core.symlinks=false`), and every file with the bytes the commit holds: no filter,
+line-ending or encoding conversion the user or the repository configures is applied. The
+rounds end by themselves: a commit's id covers the manifest that pins the next commit, so
+no chain of pins returns to a commit it has passed. An entry that another
 `medaka fetch` made in the meantime counts as fetched. A commit that is not the tip of
 any branch can be fetched when the server hands out a commit by its id; otherwise
 `medaka fetch` fetches every branch and tag and looks for the commit there.

@@ -5024,6 +5024,66 @@ test "fetch: a file at an entry's path is not a directory, and nothing is fetche
         labelFail "the file stays" (expectEqual (Ok "") (readFile made)),
       ]))))
 
+-- A link where an entry belongs is another directory's files: nothing under it is
+-- read, and the message does not speak of what its manifest says.
+test "fetch: an entry reached through a symbolic link is refused as a link" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = fetchEnv cache
+    needs (json5At dir "fetched-value") (c => needs (appOn
+      dir
+      "json5"
+      c) (entry =>
+      let made = "\{cache}/pkg/json5/\{c}"
+      let text =
+        "\{dir}/app/medaka.toml:5: dependency `json5` (`git+file://\{dir}/json5#\{c}`) has a symbolic link where its cache entry belongs: `\{made}` is another directory. Remove the link, and run `medaka fetch` in \{dir}/app to fetch the entry; to build against a working copy, name its directory in the root manifest."
+      let copy = "\{dir}/copy"
+      let linked = do
+        _ <- putFiles
+          copy
+          (packageFiles "json5" (helloCore "linked") ["inner = \"sub\"\n"])
+        _ <- putFiles "\{cache}/pkg/json5" []
+        spawnOut "ln" ["-s", copy, made]
+      needs linked (_ => expectAll [
+        rejectsOn env [text] entry "check",
+        fetchGrades env [entry] 1 [text],
+        labelFail
+          "the link stays"
+          (expectEqual True (fileExists "\{made}/core.mdk")),
+      ]))))
+
+-- The files of an entry are the commit's bytes, whatever git configuration the
+-- user has: a filter does not run, and line ends are not converted.
+test "fetch: a filter and a line-end conversion the user configured are not applied" = withScratchDir
+  (dir =>
+    let cache = "\{dir}/cache"
+    let env = "GIT_CONFIG_GLOBAL=\{dir}/gitconfig" :: fetchEnv cache
+    needs (json5At dir "fetched-value") (c => needs (appOn
+      dir
+      "json5"
+      c) (entry =>
+      let configured = putFiles dir [
+        ("attributes", "* filter=loud text\n"),
+        (
+          "gitconfig",
+          "[core]\n\tattributesFile = \{dir}/attributes\n\tautocrlf = true\n[filter \"loud\"]\n\tsmudge = \"touch \{dir}/ran; cat\"\n",
+        ),
+      ]
+      needs configured (_ => thenAll (fetchGrades
+        env
+        [entry]
+        0
+        ["fetched 1"]) (_ => expectAll [
+        labelFail
+          "the filter did not run"
+          (expectEqual False (fileExists "\{dir}/ran")),
+        labelFail
+          "the bytes"
+          (expectEqual
+            (Ok (helloCore "fetched-value"))
+            (readFile "\{cache}/pkg/json5/\{c}/core.mdk")),
+      ])))))
+
 -- A source that names a working copy's `.git` makes the entry of the
 -- directory that holds it.
 test "fetch: a working copy's .git names its entry by the directory that holds it" = withScratchDir

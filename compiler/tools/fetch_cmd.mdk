@@ -342,11 +342,13 @@ place scratch entry = do
   run "chmod" ["755", "--", scratch]
   placeAt scratch entry
 
--- The repository's directory is made at the rename and again at the retry,
--- because another fetch of the same repository that failed removes it when it
--- is empty, which can be between the two.
+-- The repository's directory is made at each try, because another fetch of the
+-- same repository that failed removes it when it is empty, which can be between
+-- the making and the rename.  Each lost try is another fetch that failed in that
+-- window, so a few tries outlast any run of them; a rename that fails for a
+-- reason of its own fails every time.
 placeAt : String -> String -> <IO> Result String Fetched
-placeAt scratch entry = go 2
+placeAt scratch entry = go 8
   where
     go attempts = match renameInto scratch entry
       Ok _ => Ok Made
@@ -369,6 +371,7 @@ renameInto scratch entry = do
 fillScratch : String -> Pin -> <IO> Result String Unit
 fillScratch dir pin = do
   git dir ["init", "-q", "--template="]
+  verbatimCheckout dir
   fetchCommit dir pin.pinUrl pin.pinCommit
   git dir ["checkout", "-q", "--detach", pin.pinCommit, "--"]
   out <- git dir ["rev-parse", "HEAD"]
@@ -378,6 +381,18 @@ fillScratch dir pin = do
     Ok ()
   else
     Err "the checkout is at \{head}, not the pinned commit"
+
+-- Has [dir] check files out with the bytes the commit holds.  This file is the
+-- attribute source git reads over every other, so no filter the user configured
+-- runs on a package's files, and the entry is the same on every machine.
+verbatimCheckout : String -> <IO> Result String Unit
+verbatimCheckout dir = do
+  run "mkdir" ["-p", "--", "\{dir}/.git/info"]
+  mapErr
+    hostText
+    (writeFile
+      "\{dir}/.git/info/attributes"
+      "* -filter -text -ident -working-tree-encoding\n")
 
 fetchCommit : String -> String -> String -> <IO> Result String Unit
 fetchCommit dir url commit =
