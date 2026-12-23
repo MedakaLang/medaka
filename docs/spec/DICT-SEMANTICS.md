@@ -2547,6 +2547,25 @@ and native at different opt levels each did something different) is by this
 law a spec violation of exactly the same kind as an eval-vs-emit dispatch
 fork, regardless of which engine happens to print the intended value.
 
+**A method defined without parameters** (`tick = counter ()`), supplied or
+inherited, is a function of its dictionary and of nothing else, as a constrained
+nullary binding is (`docs/spec/language-design.md` I6). Each evaluation of an
+occurrence runs the body once, and the value it returns is an ordinary value:
+
+- an argument or a monomorphic `let` right-hand side is evaluated once, so
+  `map tick xs` runs the body once, however long `xs` is;
+- the head of an application is evaluated by that application, so `tick 1` runs the
+  body at each call, after the arguments;
+- a `let` or a top-level name that abstracts a dictionary (`let f = tick` with no
+  annotation) runs the body at each use (§4.1 G3);
+- a top-level value (`each = map tick`) runs it when the value initialises (I1).
+
+No instance keeps a shared cell for such a method, whether or not it has a `requires`.
+An evaluator that evaluates an occurrence once more, once less, or later than this
+breaks the law when the body allocates a cell, panics or performs an effect
+(`test/engine_fixtures/nullary_method_per_occurrence.mdk`,
+`test/engine_fixtures/nullary_method_per_occurrence_xmod.mdk`).
+
 This law is the formal statement of the unification the implementation has been
 moving toward: elaboration is the *only* place dispatch is decided, and the
 evaluators are interchangeable refinements.

@@ -3594,11 +3594,14 @@ emitMethodRef : Prog ->
 -- dicts.  Any other application builds the method's value closure (whose own body is
 -- that exact call) and applies every argument through $__mdk_apply, whose
 -- under-application arm makes the residual PAP and whose over-application arm applies
--- the surplus to the call's result -- after every argument is evaluated.  A dynamic
+-- the surplus to the call's result -- after every argument is evaluated.  An entry
+-- with no value parameter has no such closure: its call computes the head, and is
+-- made once the arguments are evaluated.  A dynamic
 -- mode names no selected entry's arity, and keeps the direct call.
 emitMethodRef prog env d name iface siteArity (route@(RKey _tag _ _)) implRoutes methRoutes args mode end =
   if missesArity mode then
-    emitMethodValueRef
+    let head =
+      emitMethodValueRef
         prog
         env
         d
@@ -3608,8 +3611,14 @@ emitMethodRef prog env d name iface siteArity (route@(RKey _tag _ _)) implRoutes
         route
         implRoutes
         methRoutes
-      ++ emitArgsArray prog env d args
-      ++ [callFnW prog end "__mdk_apply" 2]
+    let node =
+      CMethod name (MethodEvidence iface siteArity route implRoutes methRoutes)
+    if methodValueArityW prog node <= 0 then
+      emitLateHeadApp prog env d head args end
+    else
+      head
+        ++ emitArgsArray prog env d args
+        ++ [callFnW prog end "__mdk_apply" 2]
   else
     emitMethodRKeyCallRef
       prog
@@ -4173,6 +4182,14 @@ emitDictRef prog env d name routes args mode end =
       dictWords
         ++ argInstrs
         ++ [callFnW prog end (userFnW name) (listLen routes + listLen args)]
+    else if optionOr 0 (definedArityW prog (CDict name routes)) <= 0 then
+      emitLateHeadApp
+        prog
+        env
+        d
+        (emitDictValueRef prog env d name routes)
+        args
+        end
     else
       emitIndirectApp prog env d (CDict name routes) args end
   else
@@ -7371,6 +7388,27 @@ emitIndirectApp prog env d hd args end =
   let hi = emitRefExpr prog env d hd
   let arr = emitArgsArray prog env d args
   hi ++ arr ++ [callFnW prog end "__mdk_apply" 2]
+
+-- Apply the value [head] computes to [args], each of which is evaluated before
+-- [head]'s instructions run: the head is a method or a constrained function with no
+-- value parameter, so its body is what the application enters.
+emitLateHeadApp : Prog ->
+  Env ->
+  Int ->
+  List String ->
+  List CExpr ->
+  CallEndW ->
+  List String
+emitLateHeadApp prog env d head args end =
+  let argsL = w7Local (progEmit prog) WN.W7Oargs d
+  emitArgsArray prog env d args
+    ++ ["local.set " ++ argsL]
+    ++ head
+    ++ [
+      "local.get " ++ argsL,
+      "ref.as_non_null",
+      callFnW prog end "__mdk_apply" 2,
+    ]
 
 -- How an application's final call is made: for its value, which the code after it
 -- consumes, or as the tail call that replaces the enclosing function's frame.
@@ -10631,6 +10669,8 @@ w7LocalKinds = [
   (WN.W7Aexbits, "i64"),
   -- the record/variant update base (emitUpdateCopy).
   (WN.W7Rub, "(ref eq)"),
+  -- the argument array of an application whose head runs after it (emitLateHeadApp).
+  (WN.W7Oargs, "(ref null $argarr)"),
   -- B5: the i64 divisor-guard scratch for a concrete-Int `/`/`%`.
   (WN.W7Divr, "i64"),
   (WN.WTrapOperand, "(ref eq)"),

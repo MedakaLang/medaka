@@ -1,0 +1,100 @@
+import ir.core_ir.{CBind(..), CClause(..), CExpr(..), CProgram(..)}
+import ir.core_opt_unfold_test.{loweredWith}
+import ir.core_walk.{bindName, foldExpr}
+import ir.occurrence_work.{occurrenceRuns, occurrenceWork}
+import test.{expectEqual}
+-- Sibling test module for `compiler/ir/occurrence_work.mdk` ([P-TEST-SIBLING]).
+
+-- Each method and constrained-function occurrence of the binding `uses`, by
+-- name, with whether evaluating it runs a body.
+verdicts : String -> List (String, Bool)
+verdicts uses =
+  let prog = loweredWith "" "\{subject}\n\{uses}"
+  let work = occurrenceWork prog
+  let (CProgram binds _ _ _ _ _) = prog
+  match find (b => bindName b == "uses") binds
+    Some (CBind _ [CClause _ body] _ _) =>
+      foldExpr
+        (acc e => match e
+          CMethod name _ => acc ++ [(name, occurrenceRuns work e)]
+          CDict name _ => acc ++ [(name, occurrenceRuns work e)]
+          _ => acc)
+        []
+        body
+    _ => []
+
+subject : String
+subject =
+  """
+data Coin = Coin
+
+pick : Unit -> a -> Int
+pick () = (_ => 1)
+
+one : a -> Int
+one _ = 1
+
+interface Tick a where
+  computed : a -> Int
+  declared : a -> Int
+  lambda : a -> Int
+  named : a -> Int
+  forwarded : a -> Int
+  inherited : a -> Int
+  inherited = pick ()
+
+impl Tick Int where
+  computed = pick ()
+  declared _ = 1
+  lambda = (_ => 1)
+  named = one
+  forwarded = computed
+
+impl Tick Coin where
+  computed _ = 1
+  declared _ = 1
+  lambda _ = 1
+  named _ = 1
+  forwarded = declared
+
+through : Tick a => a -> Int
+through = computed
+
+applied : Tick a => a -> Int
+applied x = declared x
+
+apply : (a -> Int) -> a -> Int
+apply f x = f x
+"""
+
+test "a method with no parameter runs its body where it is named, unless the body is a function" =
+  expectEqual
+    [
+      ("computed", True),
+      ("declared", False),
+      ("lambda", False),
+      ("named", False),
+      ("forwarded", True),
+      ("inherited", True),
+    ]
+    (verdicts
+      "uses = [apply computed 1, apply declared 1, apply lambda 1, apply named 1, apply forwarded 1, apply inherited 1]")
+
+test "the instance an occurrence selects decides" =
+  expectEqual
+    [("computed", False), ("forwarded", False)]
+    (verdicts "uses = [apply computed Coin, apply forwarded Coin]")
+
+test "through a dictionary, any instance's body may run" =
+  expectEqual
+    [("computed", True), ("declared", False), ("forwarded", True)]
+    (verdicts
+      """
+uses : Tick a => a -> List Int
+uses x = [apply computed x, apply declared x, apply forwarded x]
+""")
+
+test "a constrained value runs its body, a constrained function does not" =
+  expectEqual
+    [("through", True), ("applied", False)]
+    (verdicts "uses = [apply through 1, apply applied 1]")
