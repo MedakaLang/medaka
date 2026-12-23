@@ -130,7 +130,6 @@ import types.tc_env.{
   oblIfaceKey,
 }
 import types.tc_diag.{
-  erredDuring,
   pushAmbiguityAt,
   pushTypeErrorOnceAt,
   typeErrorsArmed,
@@ -217,8 +216,7 @@ requiresNonShrinkingFuel = 32
 newWalkMemo : Unit -> WalkMemo
 newWalkMemo _ = WalkMemo {
   wmRoutes = Ref omEmpty,
-  wmDischarged = Ref omEmpty,
-  wmCuts = Ref 0,
+  wmJudged = Ref omEmpty,
   wmSolved = Ref omEmpty,
   wmFollowed = Ref omEmpty,
   wmStopped = Ref False,
@@ -240,6 +238,8 @@ reqWalkStart _ = ReqWalk [] requiresNonShrinkingFuel (newWalkMemo ())
 
 export
 reqWalkEnter : ReqWalk -> IfaceRef -> List Mono -> ReqStep
+reqWalkEnter (ReqWalk _ _ memo) _ _
+  | memo.wmStopped.value = ReqStopped
 reqWalkEnter (ReqWalk path fuel memo) iface args =
   let size = monoSizes args
   match path
@@ -250,6 +250,7 @@ reqWalkEnter (ReqWalk path fuel memo) iface args =
       else if size < parentSize then
         ReqOn (ReqWalk ((iface, args, size) :: path) fuel memo)
       else if fuel <= 0 then
+        memo.wmStopped := True
         ReqDeep iface args
       else
         ReqOn (ReqWalk ((iface, args, size) :: path) (fuel - 1) memo)
@@ -272,7 +273,7 @@ reqWalkMemo (ReqWalk _ _ memo) = memo
 
 -- The route walk below the goal [row]'s `requires` discharge at [goals], which [walk]
 -- has just entered: the recorded routes if this walk already built them, otherwise
--- [follow]'s, recorded when they came out clean.
+-- [follow]'s, recorded.
 routeWalkMemoized : SiteCtx ->
   String ->
   ScopeId ->
@@ -291,29 +292,24 @@ routeWalkMemoized sx encl useScope goals row walk follow =
       noteInner sx entry.rweInner
       entry.rweRoutes
     None =>
-      let cutsBefore = memo.wmCuts.value
       let acc = Ref innerNone
-      let (erred, routes) =
-        erredDuring sx.sxModule (_ => follow { sx | sxInner = Some acc })
+      let routes = follow { sx | sxInner = Some acc }
       let inner = acc.value
       noteInner sx inner
-      if erred || memo.wmCuts.value /= cutsBefore then
-        ()
-      else
-        let entry = RouteWalkEntry {
-          rweIface = iface,
-          rweGoals = goals,
-          rweRow = row,
-          rweEncl = encl,
-          rweScope = useScope,
-          rweRoutes = routes,
-          rweInner = inner,
-        }
-        memo.wmRoutes :=
-          omInsert
-            key
-            (entry :: optionOr [] (omLookup key memo.wmRoutes.value))
-            memo.wmRoutes.value
+      let entry = RouteWalkEntry {
+        rweIface = iface,
+        rweGoals = goals,
+        rweRow = row,
+        rweEncl = encl,
+        rweScope = useScope,
+        rweRoutes = routes,
+        rweInner = inner,
+      }
+      memo.wmRoutes :=
+        omInsert
+          key
+          (entry :: optionOr [] (omLookup key memo.wmRoutes.value))
+          memo.wmRoutes.value
       routes
 
 routeWalkRecorded : IfaceRef ->
@@ -350,12 +346,6 @@ noteInnerRoute : SiteCtx -> Route -> Route
 noteInnerRoute sx r =
   noteInner sx (innerOfRoute r)
   r
-
--- A route walk's cut, counted so no subtree containing one is recorded.
-noteRouteWalkCut : ReqWalk -> Unit
-noteRouteWalkCut walk =
-  let memo = reqWalkMemo walk
-  memo.wmCuts := memo.wmCuts.value + 1
 
 -- Two goals are one goal when their interface is the same declaration and their
 -- argument vectors are pointwise identical (`monoVecSameGiven`); equal sizes are
@@ -1999,9 +1989,7 @@ argImplRequiresRoutesForRow sx encl useScope m goals walk row =
             Some subst => argImplReqRoutes walkSx encl useScope subst reqs next
             None => []
         None => [])
-    cut =>
-      noteRouteWalkCut walk
-      requiresRouteWalkCut sx.sxModule.mcGraph cut
+    cut => requiresRouteWalkCut sx.sxModule.mcGraph cut
 
 -- A route walk that met a cycle or ran out of fuel.  The solving walks share its
 -- measure and follow the same goals, a super instance's `requires` included
@@ -2472,6 +2460,22 @@ heldRowReqs use sx iface tys reqs args = match headScopeAt sx.sxModule tys args
       reportHeadRowsDiffer sx iface tys args
       Some ([], [])
     ReadsHead => map (subst => (subst, reqs)) (matchTyMonos tys args)
+
+-- Whether the instance selection finds for [args] writes another effect row than they
+-- do, so that it does not hold at them (EFFECTS-SEMANTICS §6.9).  Asked where the rows
+-- of [args] are written ones, as an impl declaration's are.
+export
+selectedHeadRowsDiffer : SiteCtx -> IfaceRef -> List Mono -> Bool
+selectedHeadRowsDiffer sx iface args =
+  match (ieSelectRowByIface
+    sx
+    sx.sxModule.mcCells.bodyImplEnvRef.value
+    iface
+    args)
+    Some (ImplRow _ _ _ itys _ _ _) => match headScopeAt sx.sxModule itys args
+      HeadRowsDiffer => True
+      HeadHolds _ | HeadShapeDiffers => False
+    None => False
 
 firstReqMatch : HeadUse ->
   SiteCtx ->

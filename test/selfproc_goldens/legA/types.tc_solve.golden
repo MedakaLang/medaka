@@ -9,6 +9,7 @@ collectByParam : List String -> List (String, Mono) -> List Mono
 collectByParamGo : List String -> List (String, Mono) -> Option (List Mono)
 commitImprovement : DynCtx -> Map String Unit -> List (Mono, Mono) -> Unit
 currentModuleMarks : GraphCtx -> Unit -> GraphMarks
+declaredHeadInstance : SiteCtx -> Map String Unit -> IfaceRef -> List Mono -> DeclaredHeadInstance
 dedupWalkGoals : List (IfaceRef, List Mono) -> List (IfaceRef, List Mono)
 dedupWalkGoalsGo : List (IfaceRef, List Mono) -> Map String (List (IfaceRef, List Mono)) -> List (IfaceRef, List Mono) -> List (IfaceRef, List Mono)
 determinationCandidates : ModuleCtx -> GoalWindow -> List Mono -> List (ImplRow, List (Int, Mono)) -> List (ImplRow, List (Int, Mono))
@@ -98,8 +99,8 @@ methodSlotIdsAtPositions : List Int -> List MethodPredicateSlot -> List (List In
 methodSlotPositions : List MethodPredicateSlot -> List (List Int)
 methodTemplateGivenScan : MethodPredicateTemplate -> List GivenEntry -> MethodTemplateGivenResult -> MethodTemplateGivenResult
 noteMethodReturnTrace : ModuleCtx -> MethodReturnTraceStage -> MethodReturnRequest -> Option Route -> List Route -> Unit
-noteWalkGoalDischarged : ReqWalk -> IfaceRef -> List Mono -> Unit
 noteWalkGoalFollowed : ReqWalk -> IfaceRef -> List Mono -> Unit
+noteWalkGoalJudged : ReqWalk -> IfaceRef -> List Mono -> Unit
 numAnchorObservationView : NumAnchorTestObservation -> (String, Bool, Bool, String, String)
 numericReturnRoute : Route -> List Route -> Route
 occurrenceDispatchMonos : List String -> Ty -> Mono -> List (String, Mono) -> List Mono
@@ -117,6 +118,7 @@ residualSelectionStable : ModuleCtx -> List Int -> List (IfaceRef, List Mono) ->
 returnPosMethod : List String -> IfaceMethod -> List String
 returnPosMethodNames : List Decl -> List String
 returnPosOfDecl : Decl -> List String
+rigidArgs : SiteCtx -> Map String Unit -> List Mono -> List Mono
 rigidHeadInstanceContext : SiteCtx -> Map String Unit -> IfaceRef -> List Mono -> Option (List (IfaceRef, List Mono))
 routableSelection : ModuleCtx -> String -> AdmittedAnswer -> AdmittedAnswer
 routeOf : SiteCtx -> IfaceRef -> String -> ScopeId -> Undetermined -> Mono -> Route
@@ -134,8 +136,8 @@ slotRoutes : SiteCtx -> String -> ScopeId -> List PredicateSlot -> List Route
 solveExactReturn : SiteCtx -> MethodReturnRequest -> MethodReturnResolution
 solveExactReturnInstance : SiteCtx -> MethodReturnRequest -> Wanted -> List Mono -> MethodReturnResolution
 solveExactReturnOnce : SiteCtx -> MethodReturnRequest -> MethodReturnResolution
-solvedCleanly : ModuleCtx -> (a -> List Mono) -> (Unit -> a) -> (Bool, a)
 solvedOnWalk : ModuleCtx -> ReqWalk -> IfaceRef -> List Mono -> (Unit -> List (IfaceRef, List Mono)) -> List (IfaceRef, List Mono)
+solvedReusably : ModuleCtx -> (a -> List Mono) -> (Unit -> a) -> (Bool, a)
 superGoalClosure : GraphCtx -> IfaceRef -> List Mono -> List (IfaceRef, List Mono)
 topRouteV : SiteCtx -> String -> ScopeId -> IfaceRef -> Mono -> List Mono -> Route
 uOblArgs : GraphCtx -> UObligation -> List Mono
@@ -143,8 +145,8 @@ uniqueMethodTemplateGiven : MethodPredicateTemplate -> List GivenEntry -> Option
 vectorGoal : IfaceRef -> List Mono -> Option (Mono, List Mono)
 vectorUnifies : ModuleCtx -> Map String Unit -> List Mono -> List Mono -> Ref (List (Int, Mono)) -> Bool
 walkDispatch : List String -> Ty -> Mono -> List (String, Mono)
-walkGoalDischarged : ReqWalk -> IfaceRef -> List Mono -> Bool
 walkGoalFollowed : ReqWalk -> IfaceRef -> List Mono -> Bool
+walkGoalJudged : ReqWalk -> IfaceRef -> List Mono -> Bool
 walkGoalSame : IfaceRef -> List Mono -> IfaceRef -> List Mono -> Bool
 wantedMatches : Wanted -> Wanted -> Bool
 withDeclaredVars : ModuleCtx -> Map String Unit -> List Mono -> Map String Unit

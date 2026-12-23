@@ -61,7 +61,6 @@ import types.tc_decls.{
   addFieldOwners,
   buildDeclEnvs,
   constraintIface,
-  constraintIsMethodLevel,
   constraintNameMonos,
   constraintVarNames,
   dataEnvFromDeclsGo,
@@ -499,12 +498,6 @@ test "a constraint exposes its interface and its variable names" = withFirstSig
       expectEqual ["Eq", "Ord"] (map constraintIface cs),
       expectEqual [["a"], ["b"]] (map constraintVarNames cs),
     ])
-
-test "a constraint is method-level when it mentions any variable, and not when it is ground" = withFirstSig
-  "f : (Eq a, Ord b, Show Int) => a -> b -> Bool\n"
-  (t => match sigConstraintsOf t
-    cs =>
-      expectEqual [True, True, False] (map (constraintIsMethodLevel ["a"]) cs))
 
 test "constraintNameMonos keeps the monos of the names that have one, in the names' order" =
   expectEqual

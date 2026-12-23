@@ -1,5 +1,5 @@
 # META
-source_lines=3314
+source_lines=3319
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify: fresh variables and levels (including level lowering, `lowerToCurrent`,
@@ -907,11 +907,15 @@ generalizableEffvar mctx v = match !v
 -- round-trip comparator below panics instead of silently normalising it.
 export
 predicateSlotCSlots : List PredicateSlot -> List CSlot
-predicateSlotCSlots [] = []
-predicateSlotCSlots (s :: rest) = match s.psBoundIds
-  id :: _ =>
-    CSlot { csIface = s.psIface, csId = id } :: predicateSlotCSlots rest
-  _ => predicateSlotCSlots rest
+predicateSlotCSlots slots = map predicateSlotCSlot slots
+
+predicateSlotCSlot : PredicateSlot -> CSlot
+predicateSlotCSlot slot = CSlot {
+  csIface = slot.psIface,
+  csId = match slot.psBoundIds
+    id :: _ => id
+    [] => 0,
+}
 
 export
 predicateSlotArgs : List PredicateSlot -> List (List Mono)
@@ -2677,6 +2681,7 @@ vecOblsOfSlotVecs ((s, v) :: rest)
 -- which is only the LEAD one and would understate a `Ix a b =>` vector.
 xmodVecObl : CSlot -> List Mono -> VecObl
 xmodVecObl s v
+  | s.csId == 0 = VecObl { voIface = s.csIface, voIds = [], voArgs = v }
   | isEmptyL v || isEmptyL (flatMap xmodOblArgId v) =
     VecObl { voIface = s.csIface, voIds = [s.csId], voArgs = [] }
   | otherwise =
@@ -3465,8 +3470,9 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig false "generalizableEffvar" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "generalizableEffvar" ((PVar "mctx") (PVar "v")) (EMatch (EUnOp "!" (EVar "v")) (arm (PCon "EUnbound" (PVar "id") (PVar "lvl")) () (EIf (EBinOp ">" (EVar "lvl") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")) (EListLit (EVar "id")) (EListLit))) (arm (PCon "ELink" PWild PWild) () (EListLit)) (arm (PCon "EJoin" PWild PWild PWild) () (EListLit)) (arm (PCon "ESummary" PWild PWild PWild) () (EListLit))))
 (DTypeSig true "predicateSlotCSlots" (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyApp (TyCon "List") (TyCon "CSlot"))))
-(DFunDef false "predicateSlotCSlots" ((PList)) (EListLit))
-(DFunDef false "predicateSlotCSlots" ((PCons (PVar "s") (PVar "rest"))) (EMatch (EFieldAccess (EVar "s") "psBoundIds") (arm (PCons (PVar "id") PWild) () (EBinOp "::" (ERecordCreate "CSlot" ((fa "csIface" (EFieldAccess (EVar "s") "psIface")) (fa "csId" (EVar "id")))) (EApp (EVar "predicateSlotCSlots") (EVar "rest")))) (arm PWild () (EApp (EVar "predicateSlotCSlots") (EVar "rest")))))
+(DFunDef false "predicateSlotCSlots" ((PVar "slots")) (EApp (EApp (EVar "map") (EVar "predicateSlotCSlot")) (EVar "slots")))
+(DTypeSig false "predicateSlotCSlot" (TyFun (TyCon "PredicateSlot") (TyCon "CSlot")))
+(DFunDef false "predicateSlotCSlot" ((PVar "slot")) (ERecordCreate "CSlot" ((fa "csIface" (EFieldAccess (EVar "slot") "psIface")) (fa "csId" (EMatch (EFieldAccess (EVar "slot") "psBoundIds") (arm (PCons (PVar "id") PWild) () (EVar "id")) (arm (PList) () (ELit (LInt 0))))))))
 (DTypeSig true "predicateSlotArgs" (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono")))))
 (DFunDef false "predicateSlotArgs" ((PList)) (EListLit))
 (DFunDef false "predicateSlotArgs" ((PCons (PVar "slot") (PVar "rest"))) (EMatch (EFieldAccess (EVar "slot") "psArgs") (arm (PCon "PSArgsUnknown") () (EListLit)) (arm (PCon "PSArgsKnown" (PVar "args")) () (EBinOp "::" (EVar "args") (EApp (EVar "predicateSlotArgs") (EVar "rest"))))))
@@ -3785,7 +3791,7 @@ zipBindFrom _dyn _ _ = ()
 (DFunDef false "vecOblsOfSlotVecs" ((PList)) (EListLit))
 (DFunDef false "vecOblsOfSlotVecs" ((PCons (PTuple (PVar "s") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "s") "csIface") "irName") (ELit (LString ""))) (EApp (EVar "vecOblsOfSlotVecs") (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EVar "xmodVecObl") (EVar "s")) (EVar "v")) (EApp (EVar "vecOblsOfSlotVecs") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "xmodVecObl" (TyFun (TyCon "CSlot") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "VecObl"))))
-(DFunDef false "xmodVecObl" ((PVar "s") (PVar "v")) (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "v")) (EApp (EVar "isEmptyL") (EApp (EApp (EVar "flatMap") (EVar "xmodOblArgId")) (EVar "v")))) (ERecordCreate "VecObl" ((fa "voIface" (EFieldAccess (EVar "s") "csIface")) (fa "voIds" (EListLit (EFieldAccess (EVar "s") "csId"))) (fa "voArgs" (EListLit)))) (EIf (EVar "otherwise") (ERecordCreate "VecObl" ((fa "voIface" (EFieldAccess (EVar "s") "csIface")) (fa "voIds" (EApp (EApp (EVar "flatMap") (EVar "xmodOblArgId")) (EVar "v"))) (fa "voArgs" (EVar "v")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "xmodVecObl" ((PVar "s") (PVar "v")) (EIf (EBinOp "==" (EFieldAccess (EVar "s") "csId") (ELit (LInt 0))) (ERecordCreate "VecObl" ((fa "voIface" (EFieldAccess (EVar "s") "csIface")) (fa "voIds" (EListLit)) (fa "voArgs" (EVar "v")))) (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "v")) (EApp (EVar "isEmptyL") (EApp (EApp (EVar "flatMap") (EVar "xmodOblArgId")) (EVar "v")))) (ERecordCreate "VecObl" ((fa "voIface" (EFieldAccess (EVar "s") "csIface")) (fa "voIds" (EListLit (EFieldAccess (EVar "s") "csId"))) (fa "voArgs" (EListLit)))) (EIf (EVar "otherwise") (ERecordCreate "VecObl" ((fa "voIface" (EFieldAccess (EVar "s") "csIface")) (fa "voIds" (EApp (EApp (EVar "flatMap") (EVar "xmodOblArgId")) (EVar "v"))) (fa "voArgs" (EVar "v")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "recordSchemeCallObligations" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyFun (TyCon "MethodInstantiationSubst") (TyCon "Unit"))))))
 (DFunDef false "recordSchemeCallObligations" ((PVar "mctx") (PVar "originId") (PVar "xs0") (PVar "subst")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "o") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "substVecOblArgs") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "o")) (EVar "subst")) (arm (PCon "Some" (PVar "monos")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "recordObl") (EVar "mctx")) (ERecordCreate "Predicate" ((fa "iface" (EFieldAccess (EVar "o") "voIface")) (fa "args" (EVar "monos"))))) (EVar "originId")) (EVar "PSchemeReinst")) (EFieldAccess (EVar "mctx") "mcLoc"))) (DoExpr (EApp (EVar "go") (EVar "rest"))))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "substVecOblArgs" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "VecObl") (TyFun (TyCon "MethodInstantiationSubst") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono")))))))
@@ -4069,8 +4075,9 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig false "generalizableEffvar" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "generalizableEffvar" ((PVar "mctx") (PVar "v")) (EMatch (EUnOp "!" (EVar "v")) (arm (PCon "EUnbound" (PVar "id") (PVar "lvl")) () (EIf (EBinOp ">" (EVar "lvl") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentLevel") "value")) (EListLit (EVar "id")) (EListLit))) (arm (PCon "ELink" PWild PWild) () (EListLit)) (arm (PCon "EJoin" PWild PWild PWild) () (EListLit)) (arm (PCon "ESummary" PWild PWild PWild) () (EListLit))))
 (DTypeSig true "predicateSlotCSlots" (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyApp (TyCon "List") (TyCon "CSlot"))))
-(DFunDef false "predicateSlotCSlots" ((PList)) (EListLit))
-(DFunDef false "predicateSlotCSlots" ((PCons (PVar "s") (PVar "rest"))) (EMatch (EFieldAccess (EVar "s") "psBoundIds") (arm (PCons (PVar "id") PWild) () (EBinOp "::" (ERecordCreate "CSlot" ((fa "csIface" (EFieldAccess (EVar "s") "psIface")) (fa "csId" (EVar "id")))) (EApp (EVar "predicateSlotCSlots") (EVar "rest")))) (arm PWild () (EApp (EVar "predicateSlotCSlots") (EVar "rest")))))
+(DFunDef false "predicateSlotCSlots" ((PVar "slots")) (EApp (EApp (EMethodRef "map") (EVar "predicateSlotCSlot")) (EVar "slots")))
+(DTypeSig false "predicateSlotCSlot" (TyFun (TyCon "PredicateSlot") (TyCon "CSlot")))
+(DFunDef false "predicateSlotCSlot" ((PVar "slot")) (ERecordCreate "CSlot" ((fa "csIface" (EFieldAccess (EVar "slot") "psIface")) (fa "csId" (EMatch (EFieldAccess (EVar "slot") "psBoundIds") (arm (PCons (PVar "id") PWild) () (EVar "id")) (arm (PList) () (ELit (LInt 0))))))))
 (DTypeSig true "predicateSlotArgs" (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono")))))
 (DFunDef false "predicateSlotArgs" ((PList)) (EListLit))
 (DFunDef false "predicateSlotArgs" ((PCons (PVar "slot") (PVar "rest"))) (EMatch (EFieldAccess (EVar "slot") "psArgs") (arm (PCon "PSArgsUnknown") () (EListLit)) (arm (PCon "PSArgsKnown" (PVar "args")) () (EBinOp "::" (EVar "args") (EApp (EVar "predicateSlotArgs") (EVar "rest"))))))
@@ -4389,7 +4396,7 @@ zipBindFrom _dyn _ _ = ()
 (DFunDef false "vecOblsOfSlotVecs" ((PList)) (EListLit))
 (DFunDef false "vecOblsOfSlotVecs" ((PCons (PTuple (PVar "s") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "s") "csIface") "irName") (ELit (LString ""))) (EApp (EVar "vecOblsOfSlotVecs") (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EVar "xmodVecObl") (EVar "s")) (EVar "v")) (EApp (EVar "vecOblsOfSlotVecs") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "xmodVecObl" (TyFun (TyCon "CSlot") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "VecObl"))))
-(DFunDef false "xmodVecObl" ((PVar "s") (PVar "v")) (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "v")) (EApp (EVar "isEmptyL") (EApp (EApp (EDictApp "flatMap") (EVar "xmodOblArgId")) (EVar "v")))) (ERecordCreate "VecObl" ((fa "voIface" (EFieldAccess (EVar "s") "csIface")) (fa "voIds" (EListLit (EFieldAccess (EVar "s") "csId"))) (fa "voArgs" (EListLit)))) (EIf (EVar "otherwise") (ERecordCreate "VecObl" ((fa "voIface" (EFieldAccess (EVar "s") "csIface")) (fa "voIds" (EApp (EApp (EDictApp "flatMap") (EVar "xmodOblArgId")) (EVar "v"))) (fa "voArgs" (EVar "v")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "xmodVecObl" ((PVar "s") (PVar "v")) (EIf (EBinOp "==" (EFieldAccess (EVar "s") "csId") (ELit (LInt 0))) (ERecordCreate "VecObl" ((fa "voIface" (EFieldAccess (EVar "s") "csIface")) (fa "voIds" (EListLit)) (fa "voArgs" (EVar "v")))) (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "v")) (EApp (EVar "isEmptyL") (EApp (EApp (EDictApp "flatMap") (EVar "xmodOblArgId")) (EVar "v")))) (ERecordCreate "VecObl" ((fa "voIface" (EFieldAccess (EVar "s") "csIface")) (fa "voIds" (EListLit (EFieldAccess (EVar "s") "csId"))) (fa "voArgs" (EListLit)))) (EIf (EVar "otherwise") (ERecordCreate "VecObl" ((fa "voIface" (EFieldAccess (EVar "s") "csIface")) (fa "voIds" (EApp (EApp (EDictApp "flatMap") (EVar "xmodOblArgId")) (EVar "v"))) (fa "voArgs" (EVar "v")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "recordSchemeCallObligations" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyFun (TyCon "MethodInstantiationSubst") (TyCon "Unit"))))))
 (DFunDef false "recordSchemeCallObligations" ((PVar "mctx") (PVar "originId") (PVar "xs0") (PVar "subst")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "o") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "substVecOblArgs") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "o")) (EVar "subst")) (arm (PCon "Some" (PVar "monos")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "recordObl") (EVar "mctx")) (ERecordCreate "Predicate" ((fa "iface" (EFieldAccess (EVar "o") "voIface")) (fa "args" (EVar "monos"))))) (EVar "originId")) (EVar "PSchemeReinst")) (EFieldAccess (EVar "mctx") "mcLoc"))) (DoExpr (EApp (EVar "go") (EVar "rest"))))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "substVecOblArgs" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "VecObl") (TyFun (TyCon "MethodInstantiationSubst") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono")))))))

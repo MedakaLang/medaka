@@ -92,7 +92,7 @@ inferUserImplBodies : TcEnv -> List Decl -> ClassEnv -> Int -> List Decl -> Unit
 instantiateMethodBody : ModuleCtx -> MethodBodyKind -> List String -> Ty -> List (String, List Kind) -> MethodBodyInstance
 instantiateSigVars : SigVars -> MethodInstantiationSubst -> SigVars
 locatedImpls : Option Loc -> List Decl -> List (Option Loc, Decl)
-methodBodyContext : ModuleCtx -> MethodBodyKind -> List String -> Ty -> MethodBodyInstance -> List PredicateSlot
+methodBodyContext : ModuleCtx -> MethodBodyKind -> Ty -> MethodBodyInstance -> List PredicateSlot
 methodBodyGivens : ModuleCtx -> IfaceRef -> MethodBodyKind -> List String -> Ty -> MethodBodyInstance -> List PredicateSlot
 methodBodyHeadMonos : MethodBodyKind -> List Mono
 methodLevelConstraintMonos : List String -> Ty -> List (String, Mono) -> List Mono

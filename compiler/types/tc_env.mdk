@@ -30,10 +30,10 @@ import types.tc_state.{
   emptyMethodEnv,
 }
 import frontend.ast.{
-  ImplSource, implIfaceLoc, Constraint(..), DataVis(..), Decl(..), Expr(..),
-  FunClause(..), Ident(..), IfaceMethod(..), ImplMethod(..), KindAnn(..),
-  LetBind(..), Loc(..), Ns(..), Pat(..), Require(..), Super(..), TabKey(..),
-  Ty(..), TyConOrigin(..), UseMember(..), UsePath(..), Variant(..),
+  methodLevelConstraints, ImplSource, implIfaceLoc, Constraint(..), DataVis(..),
+  Decl(..), Expr(..), FunClause(..), Ident(..), IfaceMethod(..), ImplMethod(..),
+  KindAnn(..), LetBind(..), Loc(..), Ns(..), Pat(..), Require(..), Super(..),
+  TabKey(..), Ty(..), TyConOrigin(..), UseMember(..), UsePath(..), Variant(..),
   identOriginFold, identOriginOf, lookupTab, mkIdent, orElseLoc, sameTyConHead,
   tabKeyEq, tabKeyName, tabKeyOf, tyConBuiltin, variantFieldTys, useMemberLocal,
   useMemberOrigin
@@ -2554,7 +2554,6 @@ anyArgMentions typarams (ty :: rest) =
 
 -- the dispatch var of a method-level slot: its first tyvar that is not an
 -- interface param, else its first tyvar.  Empty for a constraint over no tyvar.
-export
 constraintSlotDispatchVar : List String -> Constraint -> List String
 constraintSlotDispatchVar typarams (Constraint { constraintArgs = args }) =
   let vars = flatMap tyVarNames args
@@ -3318,8 +3317,8 @@ export
 ieRowTys : ImplRow -> List Ty
 ieRowTys (ImplRow _ _ _ tys _ _ _) = tys
 
--- the dispatch var name of each method-level constraint (constraintSlotDispatchVar),
--- in declaration order.  One name per constraint slot.
+-- the dispatch var name of each method-level constraint that has one
+-- (constraintSlotDispatchVar), in declaration order.
 export
 methodLevelConstraintVarNames : List String -> Ty -> List String
 methodLevelConstraintVarNames typarams (TyConstrained cs t) =
@@ -3999,12 +3998,12 @@ emptyMethodModulePredicateSlots _ [] = []
 emptyMethodModulePredicateSlots mid ((DAttrib _ d) :: rest) =
   emptyMethodModulePredicateSlots mid [d]
     ++ emptyMethodModulePredicateSlots mid rest
-emptyMethodModulePredicateSlots mid ((DInterface { name, typarams, methods, ifaceOrigin, ... }) :: rest) =
+emptyMethodModulePredicateSlots mid ((DInterface { name, methods, ifaceOrigin, ... }) :: rest) =
   flatMap
-      (emptyMethodModulePredicateSlot
-        mid
-        IfaceRef { irName = name, irOrigin = ifaceOrigin }
-        typarams)
+      (emptyMethodModulePredicateSlot mid IfaceRef {
+        irName = name,
+        irOrigin = ifaceOrigin,
+      })
       methods
     ++ emptyMethodModulePredicateSlots mid rest
 emptyMethodModulePredicateSlots mid (_ :: rest) =
@@ -4012,11 +4011,10 @@ emptyMethodModulePredicateSlots mid (_ :: rest) =
 
 emptyMethodModulePredicateSlot : String ->
   IfaceRef ->
-  List String ->
   IfaceMethod ->
   List ((String, String), List MethodPredicateSlot)
-emptyMethodModulePredicateSlot mid iface typarams (IfaceMethod name ty _ _)
-  | isEmptyL (methodLevelConstraintVarNames typarams ty) =
+emptyMethodModulePredicateSlot mid iface (IfaceMethod name ty _ _)
+  | isEmptyL (methodLevelConstraints ty) =
     [((mid, methodSlotKey iface name), [])]
   | otherwise = []
 

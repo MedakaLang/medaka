@@ -1,0 +1,21 @@
+-- EFFECTS §6.9, DICT §3 W-super: `N` holds at the row the impl of `Z` writes, and a
+-- `requires` gives it for the other impl.  `z eff` is `n eff`, which is 1.
+interface S a where
+  s : a -> Int
+interface N a where
+  n : a -> Int
+impl N (Unit -> <Stdout> Int) where
+  n _ = 1
+impl S (Unit -> <Stdout> Int) where
+  s _ = 1
+interface Z a requires N a where
+  z : a -> Int
+impl Z (Unit -> <Stdout> Int) where
+  z f = n f
+impl Z (Option a) requires N (Option a) where
+  z f = n f
+eff : Unit -> <Stdout> Int
+eff () =
+  println "x"
+  3
+main = println (z eff)

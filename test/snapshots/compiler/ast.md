@@ -1,5 +1,5 @@
 # META
-source_lines=3224
+source_lines=3241
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -1425,6 +1425,23 @@ export
 orElseLoc : Option Loc -> Option Loc -> Option Loc
 orElseLoc (Some l) _ = Some l
 orElseLoc None fallback = fallback
+
+-- Whether a written constraint takes a dictionary parameter: every predicate does, over
+-- type variables, over a row alone or over neither, so that the binder's own given
+-- answers the goal it states (DICT-SEMANTICS §3).  A constraint with no argument is not
+-- a predicate.
+export
+constraintTakesSlot : Constraint -> Bool
+constraintTakesSlot c = not (isEmpty c.constraintArgs)
+
+-- The constraints a method type writes in its own context, in declaration order: one
+-- dictionary parameter each.
+export
+methodLevelConstraints : Ty -> List Constraint
+methodLevelConstraints (TyConstrained cs t) =
+  filter constraintTakesSlot cs ++ methodLevelConstraints t
+methodLevelConstraints (TyEffect _ _ t) = methodLevelConstraints t
+methodLevelConstraints _ = []
 
 -- First `Loc` in a PRE-ORDER walk of a `Ty`, keep-first, `None` if the type
 -- carries none.  Only `TyCon` and `TyRow` carry a span of their own; `TyVar`
@@ -3561,6 +3578,12 @@ public export data SiblingPair = SiblingPair {
 (DTypeSig true "orElseLoc" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "Option") (TyCon "Loc")))))
 (DFunDef false "orElseLoc" ((PCon "Some" (PVar "l")) PWild) (EApp (EVar "Some") (EVar "l")))
 (DFunDef false "orElseLoc" ((PCon "None") (PVar "fallback")) (EVar "fallback"))
+(DTypeSig true "constraintTakesSlot" (TyFun (TyCon "Constraint") (TyCon "Bool")))
+(DFunDef false "constraintTakesSlot" ((PVar "c")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EFieldAccess (EVar "c") "constraintArgs"))))
+(DTypeSig true "methodLevelConstraints" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Constraint"))))
+(DFunDef false "methodLevelConstraints" ((PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBinOp "++" (EApp (EApp (EVar "filter") (EVar "constraintTakesSlot")) (EVar "cs")) (EApp (EVar "methodLevelConstraints") (EVar "t"))))
+(DFunDef false "methodLevelConstraints" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "methodLevelConstraints") (EVar "t")))
+(DFunDef false "methodLevelConstraints" (PWild) (EListLit))
 (DTypeSig true "firstTyLoc" (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "firstTyLoc" ((PRec "TyCon" ((rf "tyConLoc" (PVar "loc"))) false)) (EVar "loc"))
 (DFunDef false "firstTyLoc" ((PCon "TyVar" PWild)) (EVar "None"))
@@ -4255,6 +4278,12 @@ public export data SiblingPair = SiblingPair {
 (DTypeSig true "orElseLoc" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "Option") (TyCon "Loc")))))
 (DFunDef false "orElseLoc" ((PCon "Some" (PVar "l")) PWild) (EApp (EVar "Some") (EVar "l")))
 (DFunDef false "orElseLoc" ((PCon "None") (PVar "fallback")) (EVar "fallback"))
+(DTypeSig true "constraintTakesSlot" (TyFun (TyCon "Constraint") (TyCon "Bool")))
+(DFunDef false "constraintTakesSlot" ((PVar "c")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "c") "constraintArgs"))))
+(DTypeSig true "methodLevelConstraints" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Constraint"))))
+(DFunDef false "methodLevelConstraints" ((PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBinOp "++" (EApp (EApp (EMethodRef "filter") (EVar "constraintTakesSlot")) (EVar "cs")) (EApp (EVar "methodLevelConstraints") (EVar "t"))))
+(DFunDef false "methodLevelConstraints" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "methodLevelConstraints") (EVar "t")))
+(DFunDef false "methodLevelConstraints" (PWild) (EListLit))
 (DTypeSig true "firstTyLoc" (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "firstTyLoc" ((PRec "TyCon" ((rf "tyConLoc" (PVar "loc"))) false)) (EVar "loc"))
 (DFunDef false "firstTyLoc" ((PCon "TyVar" PWild)) (EVar "None"))

@@ -11,7 +11,7 @@ import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import ir.core_ir_lower.{
   noInlineFnNames, methodResultFacts, lower, lowerProgramEmitWith, treeFailSite,
-  methodLevelConstraintIfaces, programArities, ArityEnv(..)
+  programArities, ArityEnv(..)
 }
 import ir.core_ir.{
   ifaceMethodArityKey,
@@ -37,6 +37,7 @@ import ir.core_ir.{
 }
 import support.ordmap.{omLookup}
 import frontend.ast.{
+  methodLevelConstraints,
   Arm(..),
   Decl(..),
   Expr(..),
@@ -505,8 +506,7 @@ test "explicit origins group clauses in order without merging equal names" =
 -- method whose dict is threaded per-call by the result type, not the container)
 -- to the threaded method-dict PARAM and dispatch it at run time — so one shared
 -- `@mdk_default_foldMap_List` serves both a List-monoid and a String-monoid fold.
--- Every constraint that mentions a tyvar is a slot, interface params included;
--- the same predicate as typecheck's `constraintIsMethodLevel`.
+-- Every constraint is a slot (`methodLevelConstraints`).
 -- Qualified rows include an explicit [] so a selected unconstrained method cannot
 -- fall through to a same-spelled interface method's legacy bare row.
 methodConstraintIfaces : List Decl -> List (String, List String)
@@ -520,7 +520,7 @@ test "qualified method constraints preserve a selected empty row" =
           "interface Plain a where",
           "  collide : a -> Int",
           "interface Rich a where",
-          "  collide : Num b => a -> b -> Int",
+          "  collide : (Num b, Eq Int) => a -> b -> Int",
         ]))
   let rows = methodConstraintIfaces program
   expectAll [
@@ -528,9 +528,9 @@ test "qualified method constraints preserve a selected empty row" =
       (Some [])
       (lookupAssoc (ifaceMethodArityKey "Plain" "collide") rows),
     expectEqual
-      (Some ["Num"])
+      (Some ["Num", "Eq"])
       (lookupAssoc (ifaceMethodArityKey "Rich" "collide") rows),
-    expectEqual (Some ["Num"]) (lookupAssoc "collide" rows),
+    expectEqual (Some ["Num", "Eq"]) (lookupAssoc "collide" rows),
   ]
 
 methodConstraintIfaceEntries : Decl -> List (String, List String)
@@ -542,7 +542,7 @@ methodConstraintIfaceEntries _ = []
 
 methodConstraintIfaceEntry : String -> IfaceMethod -> List (String, List String)
 methodConstraintIfaceEntry ifaceWord (IfaceMethod mname mty _ _) =
-  let ifaces = methodLevelConstraintIfaces mty
+  let ifaces = map (c => c.constraintHead) (methodLevelConstraints mty)
   let qualified = (ifaceMethodArityKey ifaceWord mname, ifaces)
   if isEmptyL ifaces then
     [qualified]

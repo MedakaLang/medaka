@@ -14,8 +14,8 @@ goalGivenAt : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
 ifaceVectorsAt : ModuleCtx -> IfaceRef -> ScopeId -> List (List Mono)
 knownPredicateSlot : IfaceRef -> List Mono -> PredicateSlot
 lookupPredicateSlots : String -> PredicateSlotIndex -> Option (List PredicateSlot)
-methodLevelPredicateSlot : ModuleCtx -> List String -> SigVars -> List (String, Mono) -> Constraint -> List PredicateSlot
-methodLevelPredicateSlots : ModuleCtx -> List String -> Ty -> SigVars -> List (String, Mono) -> List PredicateSlot
+methodLevelPredicateSlot : ModuleCtx -> SigVars -> List (String, Mono) -> Constraint -> PredicateSlot
+methodLevelPredicateSlots : ModuleCtx -> Ty -> SigVars -> List (String, Mono) -> List PredicateSlot
 noteAssumption : GraphCtx -> ScopeId -> GivenEntry -> Unit
 predicateNodeKey : IfaceRef -> List Mono -> String
 predicateSlotIds : List PredicateSlot -> List Int
@@ -25,7 +25,7 @@ predicateSlotKnownSupers : GraphCtx -> PredicateSlot -> List (PredicateSlot, Lis
 predicateSuperStep : List String -> List Mono -> Super -> Option (List Mono)
 predicateSupers : GraphCtx -> IfaceRef -> List Mono -> List (SuperNode (List Mono))
 projectedGivenOf : GraphCtx -> EvidenceBinderId -> List Int -> Option GivenEntry
-publishMethodPredGivens : ModuleCtx -> List String -> Ty -> MethodBodyInstance -> ScopeId -> Unit
+publishMethodPredGivens : ModuleCtx -> Ty -> MethodBodyInstance -> ScopeId -> Unit
 pushGiven : GraphCtx -> GivenProvenance -> PredicateSlot -> EvidenceBinderId -> Unit
 registerSlotPredGivens : GraphCtx -> ScopeId -> Int -> List PredicateSlot -> Unit
 slotStates : IfaceRef -> List Mono -> PredicateSlot -> Bool

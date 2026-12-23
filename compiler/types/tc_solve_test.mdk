@@ -44,7 +44,7 @@ import types.tc_solve.{
   methodSlotBoundIds,
   methodSlotIdsAtPositions,
   methodSlotPositions,
-  noteWalkGoalDischarged,
+  noteWalkGoalJudged,
   noteWalkGoalFollowed,
   numericReturnRoute,
   refileDeterminedRows,
@@ -56,7 +56,7 @@ import types.tc_solve.{
   predicateSlotKnownArgs,
   returnPosMethodNames,
   walkDispatch,
-  walkGoalDischarged,
+  walkGoalJudged,
   walkGoalSame,
 }
 import types.tc_solve_entail.{reqWalkSeed}
@@ -277,23 +277,23 @@ test "an occurrence's dispatch monos keep every interface position, an omitted o
           (occurrenceDispatchMonos ["a", "b"] t occurrence [("b", intM)]))
       (sigsOf (parse "x : a -> Int")))
 
-test "a walk has discharged the goal it noted, under the same interface and arguments only" =
+test "a walk has judged the goal it noted, under the same interface and arguments only" =
   let walk = reqWalkSeed (ifaceOf "A") [intM]
-  let before = walkGoalDischarged walk (ifaceOf "A") [intM]
-  noteWalkGoalDischarged walk (ifaceOf "A") [intM]
+  let before = walkGoalJudged walk (ifaceOf "A") [intM]
+  noteWalkGoalJudged walk (ifaceOf "A") [intM]
   expectEach [
     ("before noting", expectFalse before),
     (
       "the same goal",
-      expectTrue (walkGoalDischarged walk (ifaceOf "A") [intM]),
+      expectTrue (walkGoalJudged walk (ifaceOf "A") [intM]),
     ),
     (
       "another interface",
-      expectFalse (walkGoalDischarged walk (ifaceOf "B") [intM]),
+      expectFalse (walkGoalJudged walk (ifaceOf "B") [intM]),
     ),
     (
       "other arguments",
-      expectFalse (walkGoalDischarged walk (ifaceOf "A") [boolM]),
+      expectFalse (walkGoalJudged walk (ifaceOf "A") [boolM]),
     ),
   ]
 

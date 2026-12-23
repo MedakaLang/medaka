@@ -688,7 +688,7 @@ checkPhantomAuthorityExport mctx x0 tyName xs0 variants = go x0 xs0
       fold
         (_ (v, loc) =>
           let tys = payloadAstTypes (variantPayload v)
-          if anyList (tyCarries mctx.mcGraph [] p) tys then
+          if anyList (tyCarries mctx [] p) tys then
             ()
           else
             pushTypeErrorOnceAt
@@ -733,53 +733,58 @@ authorityParamNames params anns =
 -- registered constructors and carries nothing.  Recursion through a head
 -- assumes the head carries (the greatest fixpoint): a finite value bottoms
 -- out in a carrying constructor, or the type is empty.
-tyCarries : GraphCtx -> List TabKey -> String -> Ty -> Bool
-tyCarries gctx seen p x0 = go x0
+-- An alias is its expansion (§6.4), so `Q p` over `type Q (p : Authority L) = String @p`
+-- carries, and an alias that leaves its parameter unused does not.
+tyCarries : ModuleCtx -> List TabKey -> String -> Ty -> Bool
+tyCarries mctx seen p x0 = go x0
   where
     go (TyVar n) = n == p
     go (TyQual t ps _) =
       isNonEmptyL ps && allList (q => authTermNames [q] == [p]) ps || go t
-    go (TyTuple ts) = anyList (tyCarries gctx seen p) ts
+    go (TyTuple ts) = anyList (tyCarries mctx seen p) ts
     go (TyConstrained _ t) = go t
     go (TyNamed _ t _) = go t
-    go (TyApp a b) = match tyAppSpine (TyApp a b)
-      (TyCon { tyConName = n, tyConOrigin = o }, args) =>
-        argsCarry gctx seen p (tyTabKey o n) 0 args
-      _ => False
+    go (t@(TyApp _ _)) = match expandAliasHeadTy mctx t
+      e@(TyApp _ _) => match tyAppSpine e
+        (TyCon { tyConName = n, tyConOrigin = o }, args) =>
+          argsCarry mctx seen p (tyTabKey o n) 0 args
+        _ => False
+      expanded => go expanded
     go (TyCon {} | TyFun _ _ | TyEffect _ _ _ | TyRow _ _ _ | TyAuth _ _) =
       False
 
 -- Argument [i] of head [key] carries [p] when the head's parameter [i]
 -- carries and the argument is [p] itself or carries it.
-argsCarry : GraphCtx ->
+argsCarry : ModuleCtx ->
   List TabKey ->
   String ->
   TabKey ->
   Int ->
   List Ty ->
   Bool
-argsCarry gctx seen p key i0 xs0 = go i0 xs0
+argsCarry mctx seen p key i0 xs0 = go i0 xs0
   where
     go _ [] = False
     go i (arg :: rest) =
-      paramCarries gctx seen key i && tyCarries gctx seen p arg
+      paramCarries mctx seen key i && tyCarries mctx seen p arg
         || go (i + 1) rest
 
-paramCarries : GraphCtx -> List TabKey -> TabKey -> Int -> Bool
-paramCarries gctx seen key i
+paramCarries : ModuleCtx -> List TabKey -> TabKey -> Int -> Bool
+paramCarries mctx seen key i
   | anyList (k => tabKeyEq k key) seen = True
-  | otherwise = match lookupTab key gctx.crossRun.universeDataCtors.value
-    None => False
-    Some (VisPublic, params, variants) => match get i params
+  | otherwise =
+    match lookupTab key mctx.mcGraph.crossRun.universeDataCtors.value
       None => False
-      Some q =>
-        allList
-          (v =>
-            anyList
-              (tyCarries gctx (key :: seen) q)
-              (payloadAstTypes (variantPayload v)))
-          variants
-    Some _ => True
+      Some (VisPublic, params, variants) => match get i params
+        None => False
+        Some q =>
+          allList
+            (v =>
+              anyList
+                (tyCarries mctx (key :: seen) q)
+                (payloadAstTypes (variantPayload v)))
+            variants
+      Some _ => True
 
 -- data / newtype / alias heads: [fieldTys] are every type the declaration's
 -- body mentions.
@@ -2485,8 +2490,8 @@ spliceRowTails sub (n :: rest) =
 -- arguments with its parameter kinds (`declKindsIn`), and a constructor
 -- written where a type goes applied to every parameter.  A variable has the
 -- kind its declaration gives it, or else the one its uses fix (`kindUses`).
--- A position whose kind involves `Effect` or `Authority` is judged by the
--- checks above, and an alias applied at the wrong arity by `T-ALIAS-ARITY`.
+-- A position of kind `Effect` or `Authority` is judged by the checks above, except where
+-- a variable is applied, and an alias applied at the wrong arity by `T-ALIAS-ARITY`.
 -- A written type reports its first error only.
 
 -- The kinds one module's written types are judged against: a head's and an
@@ -2686,7 +2691,8 @@ appKindError kj counts want n misapplied loc params args
 -- A variable applied to [args], judged as a head of kind [k] is.  Its
 -- arguments' kinds come from its own inferred kind, so a head among them is
 -- not told to take more arguments.  The variable has no span, so neither has
--- its error (`writtenTypeSpan`).
+-- its error (`writtenTypeSpan`).  A variable used at a row or an authority is
+-- judged by the checks of those kinds.
 varKindError : KindJudge ->
   Option Kind ->
   String ->
@@ -2694,7 +2700,7 @@ varKindError : KindJudge ->
   List Ty ->
   Option KindError
 varKindError kj want v k args
-  | not (kindTypeOnly k) = argKindErrors kj [] args
+  | isEmptyL (kindParams k) && not (kindTypeOnly k) = argKindErrors kj [] args
   | listLen args > listLen (kindParams k) =
     Some
       (KindError
@@ -2715,6 +2721,8 @@ varKindError kj want v k args
       want)
 
 varArgKindErrors : KindJudge -> List Kind -> List Ty -> Option KindError
+varArgKindErrors _ (KRow :: _) (a :: _)
+  | isTypeNotRow a = Some (KindError (firstTyLoc a) (typeInRowSlotMsg a))
 varArgKindErrors kj (k :: ks) (a :: as2) =
   let here = match tyAppSpine a
     (TyCon { tyConName = n, tyConOrigin = o, tyConLoc = loc }, args) =>
@@ -2734,6 +2742,12 @@ varArgKindErrors kj (k :: ks) (a :: as2) =
   orElseWith here (_ => varArgKindErrors kj ks as2)
 varArgKindErrors kj [] args = argKindErrors kj [] args
 varArgKindErrors _ _ [] = None
+
+-- Whether [ty] is written as a type.  A bare name can be a row's.
+isTypeNotRow : Ty -> Bool
+isTypeNotRow (TyVar _ | TyRow _ _ _ | TyAuth _ _) = False
+isTypeNotRow (TyCon { tyConName = _ } | TyApp _ _ | TyFun _ _ | TyTuple _ | TyEffect _ _ _ | TyConstrained _ _ | TyNamed _ _ _ | TyQual _ _ _) =
+  True
 
 -- The forms `tyAppSpine` leaves whole: an arrow and a tuple are of kind
 -- `Type`; a row and an authority term are judged where their slots are.
@@ -2777,8 +2791,9 @@ argKindErrors kj (k :: ks) (a :: as2) =
 argKindErrors kj [] (a :: as2) =
   orElseWith (kindErrorIn kj None a) (_ => argKindErrors kj [] as2)
 
--- [written], of kind [got], where [want] is expected.  Only kinds of `Type`
--- and arrows are compared here.  [written] renders only for a message;
+-- [written], of kind [got], where [want] is expected.  Only a position of a kind of
+-- `Type` and arrows is judged here, and what is written there may not be a lone row or
+-- authority, which the checks of those kinds judge.  [written] renders only for a message;
 -- [applied] is how many arguments it was given, so that, where [counts], a
 -- head still wanting arguments reads as a count (`Option` expects 1 type
 -- argument, got 0).
@@ -2791,7 +2806,8 @@ kindAgainst : KindJudge ->
   Option Kind ->
   Option KindError
 kindAgainst kj counts loc written applied got (Some want) =
-  if kindTypeOnly got && kindTypeOnly want && not (kindEq got want) then
+  let judged = kindTypeOnly got || isNonEmptyL (kindParams got)
+  if judged && kindTypeOnly want && not (kindEq got want) then
     let missing = listLen (kindParams got) - listLen (kindParams want)
     let msg =
       if counts && missing > 0 then
@@ -2876,7 +2892,7 @@ recoverIn mctx kj want n ty
         None => recoverArgs mctx kj hd [] n args
     (hd@(TyVar v), args) =>
       let k = optionOr KType (lookupAssoc v kj.kjVars)
-      let kinds = if kindTypeOnly k then map Some (kindParams k) else []
+      let kinds = map Some (kindParams k)
       recoverArgs mctx kj hd kinds n args
     (hd, []) => recoverForm mctx kj want n hd
     (hd, args) => recoverArgs mctx kj hd [] n args

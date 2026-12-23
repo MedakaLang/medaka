@@ -194,6 +194,7 @@ The tables below stay as narrative.
 | `R-TEST-MODULE-IMPORT` | live | a file that is not `*_test.mdk` imports a `*_test.mdk` module |
 | `R-UNBOUND` | live | resolve error `UnboundVariable` |
 | `R-UNBOUND-AUTHORITY` | live | resolve error `UnboundAuthority` |
+| `R-UNBOUND-TYPE-VAR` | live | resolve error `UnboundSuperVariable` |
 | `R-UNKNOWN-CTOR` | live | resolve error `UnknownConstructor` |
 | `R-UNKNOWN-EFFECT` | live | resolve error `UnknownEffect` |
 | `R-UNKNOWN-FIELD` | live | resolve error `UnknownField` |
@@ -579,6 +580,7 @@ kebab-case; never renumber (append only).
 | `R-UNKNOWN-EFFECT` | `UnknownEffect` — special-cases the removed `Mut`/`Panic` labels with a migration hint (same code) |
 | `R-AMBIGUOUS-EFFECT` | `AmbiguousEffect` — an effect label WRITTEN in a row that ≥2 non-`core` imports bring into scope under one spelling. The effect peer of `R-AMBIGUOUS-TYPE`: labels are identified by their declaring module (`EffLabel`, `compiler/types/effect_rows.mdk`, keyed `mod::Name`), so two modules' same-spelled `Audit` are distinct labels that a joined row keeps apart; the collision is only in the importing module's scope, and it is fired where the label is written, never on import alone. The module's own declaration settles the name. Located at the atom (`eatLoc`, the atom's own span since 2026-09-25), as are `R-UNKNOWN-EFFECT` and an atom's `R-UNBOUND-AUTHORITY`; a qualifier's `R-UNBOUND-AUTHORITY` (`String @p`) still falls back to the enclosing expression, since `TyQual` carries no span |
 | `R-UNBOUND-AUTHORITY` | `UnboundAuthority` — an atom's parameter (`<FileRead p>`) or a qualifier (`String @p`) names an identifier that nothing to its LEFT in the same signature writes — neither a named arrow `(p : String) ->`, nor a bare name in a type argument (`Handle p`, which the typechecker reads as an authority binder when the slot's declared kind is `Authority L`) — and that is not an `Authority`-kinded parameter of the enclosing `data`/`newtype`/`type` head or an existential binder of the constructor. Binders are lexical: a local annotation cannot refer to the enclosing function's binder. Resolve checks only that the name was WRITTEN to the left; whether it is an authority or a type variable is `T-AUTHORITY-KIND`'s question |
+| `R-UNBOUND-TYPE-VAR` | `UnboundSuperVariable` — an interface's `requires` clause names a type variable that is not one of the interface's parameters (`interface Sub a requires Sup b`). A dictionary of the interface carries one for each superinterface at the interface's own arguments (DICT-SEMANTICS §2), so the clause names no type the superinterface's dictionary could be built at. Located at the superinterface's name |
 | `R-MISPLACED-AUTHORITY-BINDER` | `MisplacedAuthorityBinder` — a named parameter `(p : String)` written anywhere but immediately left of an arrow (as a tuple component, a type argument, a result). A `(p : Authority L)` group is not this: on a head it is a kinded parameter, leading a constructor's fields it is an existential binder |
 | `R-UNKNOWN-FIELD` | `UnknownField` |
 | `R-FIELD-NOT-IN-RECORD` | `FieldNotInRecord` |

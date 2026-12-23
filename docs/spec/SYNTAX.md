@@ -1185,6 +1185,9 @@ Write several clauses for a default, next to each other; every one is kept, in o
 typed against the method's signature, and they take the same number of parameters (see
 Function definitions).
 
+The arguments of a superinterface are type parameters of the interface that requires it:
+`interface Sub a requires Sup b` is refused (`R-UNBOUND-TYPE-VAR`).
+
 An impl method body accepts the same equation-guard shapes as a top-level
 multi-clause function — inline `| cond = body`, an indented `| … = …` arm
 block, and multiple guarded/unguarded clauses stacked by name (#508):

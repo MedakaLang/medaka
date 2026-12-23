@@ -414,6 +414,10 @@ public export data ResError =
   -- Authority names are lexically bound, never implicitly quantified: a typo
   -- would otherwise silently become "any authority".
   | UnboundAuthority String (Option Loc)
+  -- a type variable of an interface's `requires` clause that is not one of the
+  -- interface's parameters: interface, variable, parameters.  A dictionary of the
+  -- interface has no type to build that superinterface's dictionary at.
+  | UnboundSuperVariable String String (List String) (Option Loc)
   -- a `(name : T)` binder somewhere other than an arrow's domain.
   | MisplacedAuthorityBinder String (Option Loc)
   -- an internal-only array-kernel extern (arrayGetUnsafe, …) referenced from a
@@ -578,6 +582,7 @@ resErrorLoc (AmbiguousType _ _ l) = l
 resErrorLoc (AmbiguousInterface _ _ l) = l
 resErrorLoc (AmbiguousEffect _ _ l) = l
 resErrorLoc (UnboundAuthority _ l) = l
+resErrorLoc (UnboundSuperVariable _ _ _ l) = l
 resErrorLoc (MisplacedAuthorityBinder _ l) = l
 resErrorLoc (InternalExternAccess _ _ l) = l
 resErrorLoc (InternalExternWrapped _ _ _ l) = l
@@ -2482,8 +2487,8 @@ checkDecl env (DData { dataParams = ps, dataParamKinds = ks, dataCtors = vs, dat
     ++ checkVariants env (authorityParams ps ks) vs (padBinders vs bs)
 checkDecl env (DProp _ _ params body) = checkProp env params body
 checkDecl env (DTest _ _ body) = checkExpr None env emptyScope body
-checkDecl env (DInterface { supers, methods, ... }) =
-  checkInterfaceDecl env supers methods
+checkDecl env (DInterface { name, typarams, supers, methods, ... }) =
+  checkInterfaceDecl env name typarams supers methods
 checkDecl env (DImpl { iface, tys, reqs, methods, implSource, ... }) =
   checkImplDecl env iface (implIfaceLoc implSource) tys reqs methods
 checkDecl env (DTypeAlias { tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs }) =
@@ -2549,16 +2554,25 @@ checkProp env params body =
 checkPropParamTy : Env -> PropParam -> List ResError
 checkPropParamTy env (PropParam _ _ _ t) = checkType None env t
 
-checkInterfaceDecl : Env -> List Super -> List IfaceMethod -> List ResError
-checkInterfaceDecl env supers methods =
-  flatMap (checkSuper env) supers ++ flatMap (checkIfaceMethod env) methods
+checkInterfaceDecl : Env ->
+  String ->
+  List String ->
+  List Super ->
+  List IfaceMethod ->
+  List ResError
+checkInterfaceDecl env name typarams supers methods =
+  flatMap (checkSuper env name typarams) supers
+    ++ flatMap (checkIfaceMethod env) methods
 
-checkSuper : Env -> Super -> List ResError
-checkSuper env (Super { superHead = iface, superLoc = loc }) =
-  if contains iface env.interfaces then
-    ambiguousIfaceErrors env iface loc
-  else
-    [UnknownInterface iface loc]
+checkSuper : Env -> String -> List String -> Super -> List ResError
+checkSuper env name typarams (Super { superHead = iface, superParams = params, superLoc = loc, ... }) =
+  let unbound = filterList (p => not (contains p typarams)) (dedup params)
+  let headErrors =
+    if contains iface env.interfaces then
+      ambiguousIfaceErrors env iface loc
+    else
+      [UnknownInterface iface loc]
+  headErrors ++ map (v => UnboundSuperVariable name v typarams loc) unbound
 
 checkIfaceMethod : Env -> IfaceMethod -> List ResError
 checkIfaceMethod env (IfaceMethod _ t None _) = checkType None env t
@@ -3493,6 +3507,8 @@ resErrorSexp (AmbiguousInterface n mods _) =
 resErrorSexp (AmbiguousEffect n mods _) =
   "(AmbiguousEffect " ++ joinWith " " (escStr n :: map escStr mods) ++ ")"
 resErrorSexp (UnboundAuthority n _) = "(UnboundAuthority " ++ escStr n ++ ")"
+resErrorSexp (UnboundSuperVariable iface v _ _) =
+  "(UnboundSuperVariable \{escStr iface} \{escStr v})"
 resErrorSexp (MisplacedAuthorityBinder n _) =
   "(MisplacedAuthorityBinder " ++ escStr n ++ ")"
 resErrorSexp (ReassignImmutable n _) = "(ReassignImmutable " ++ escStr n ++ ")"
@@ -3779,6 +3795,8 @@ ppResError (AmbiguousType n mods _) =
 -- exist and not that one.
 ppResError (UnboundAuthority n _) =
   "unknown authority `\{n}`: an authority name must be bound to its left in the same signature, such as `(\{n} : String) -> <FileRead \{n}>`; bind it there or write the label bare"
+ppResError (UnboundSuperVariable iface v params _) =
+  "`\{v}` in the `requires` clause of interface `\{iface}` is not one of its type parameters; a superinterface takes the parameters of the interface that requires it (here \{S.join ", " (map (p => "`\{p}`") params)})"
 ppResError (MisplacedAuthorityBinder n _) =
   "a named argument `(\{n} : ...)` can only be the argument of an arrow; move it to an arrow's argument position or drop the name"
 ppResError (AmbiguousEffect n mods _) =
@@ -3863,6 +3881,7 @@ resErrorCode (AmbiguousType _ _ _) = RAmbiguousType
 resErrorCode (AmbiguousInterface _ _ _) = RAmbiguousInterface
 resErrorCode (AmbiguousEffect _ _ _) = RAmbiguousEffect
 resErrorCode (UnboundAuthority _ _) = RUnboundAuthority
+resErrorCode (UnboundSuperVariable _ _ _ _) = RUnboundTypeVar
 resErrorCode (MisplacedAuthorityBinder _ _) = RMisplacedAuthorityBinder
 resErrorCode (InternalExternAccess _ _ _) = RInternalExtern
 resErrorCode (InternalExternWrapped _ _ _ _) = RInternalExtern

@@ -1,0 +1,8 @@
+-- §4 gen-sig, var: `g` is given `N (List Bool)`, and its caller has no such instance.
+interface N a where
+  n : a -> Int
+impl N Bool where
+  n _ = 1
+g : N (List Bool) => List Bool -> Int
+g x = n x
+main = println (g [True])

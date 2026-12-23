@@ -1,5 +1,5 @@
--- Tests of `types.tc_shadow`'s own API: the method-cell lookup and the monos a call
--- instantiates for a callee's declared constraint ids.  The mark sets are `tc_mark`'s, tested
+-- Tests of `types.tc_shadow`'s own API: the method-cell lookup and the lead types a call
+-- gives a callee's declared slots.  The mark sets are `tc_mark`'s, tested
 -- in `tc_mark_test`, which reuses the fixtures here.  Each test builds the module record it
 -- reads; none reaches the inference recursion.
 
@@ -14,7 +14,7 @@ import types.repr.{
   ppMono,
 }
 import types.tc_shadow.{
-  constraintMonosOf,
+  callSlotMonos,
   methodCellLookup,
 }
 import types.tc_state.{
@@ -22,9 +22,12 @@ import types.tc_state.{
 }
 import types.tc_test_support.{
   boolM,
+  ifaceOf,
   intM,
+  varM,
 }
 import types.tc_types.{
+  CSlot(..),
   EvCell(..),
 }
 import support.util.{
@@ -50,15 +53,20 @@ export
 standalone : String -> String
 standalone name = joinNl ["\{name} : Int -> Int", "\{name} n = n"]
 
-test "a constraint's mono is the instantiation of its id, and an id the call did not instantiate is left out" =
+test "a slot's type is the instantiation of its id, and a slot whose id the call did not instantiate is left out" =
   let subst = [(1, intM), (3, boolM)]
-  let shown = ids => map ppMono (constraintMonosOf ids subst)
+  let slotOf id = (CSlot { csIface = ifaceOf "A", csId = id }, [varM id])
+  let shown = ids => map ppMono (callSlotMonos (map slotOf ids) subst)
   expectAll [
     expectEqual ["Int", "Bool"] (shown [1, 3]),
     expectEqual ["Int"] (shown [1, 2]),
     expectEqual [] (shown []),
     expectEqual [] (shown [7]),
   ]
+
+test "a slot over no type variable is its first argument at every call" =
+  let closed = (CSlot { csIface = ifaceOf "A", csId = 0 }, [boolM, intM])
+  expectEqual ["Bool"] (map ppMono (callSlotMonos [closed] [(1, intM)]))
 
 -- ── the method-cell lookup ────────────────────────────────────────────────
 

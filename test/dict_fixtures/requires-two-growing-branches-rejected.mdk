@@ -1,0 +1,13 @@
+-- §3 W2: each impl requires both of two goals larger than its own, so no derivation is
+-- finite.  The walk stops at the goal that has no fuel left and judges no other branch.
+data Box a = Box a
+data Two a = Two a
+interface A a where
+  aa : a -> String
+interface B a where
+  bb : a -> String
+impl A (Box a) requires A (Box (Two a)), B (Box (Two a)) where
+  aa _ = "A"
+impl B (Box a) requires A (Box (Two a)), B (Box (Two a)) where
+  bb _ = "B"
+main = println (aa (Box (1 : Int)))

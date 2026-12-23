@@ -1,0 +1,29 @@
+-- §3 super, §4 gen-rec: a predicate over no type variable gives its superinterfaces, and
+-- each member of a recursive group takes its own parameter.  By hand: `rr` and `f` are
+-- `p [True]`, 9; `ev 2` is 1 + (1 + ev 0), 11.
+interface P a where
+  p : a -> Int
+interface Q a requires P a where
+  q : a -> Int
+impl P (List Bool) where
+  p _ = 9
+impl Q (List Bool) where
+  q _ = 1
+data Box a = Box a
+interface R a where
+  rr : a -> Int
+impl R (Box a) requires P (List Bool) where
+  rr _ = p [True]
+f : Q (List Bool) => Int -> Int
+f _ = p [True]
+ev : Q (List Bool) => Int -> Int
+ev 0 = p [True]
+ev k = 1 + od (k - 1)
+od : Q (List Bool) => Int -> Int
+od 0 = q [True]
+od k = 1 + ev (k - 1)
+main : <Stdout> Unit
+main =
+  println (rr (Box 1))
+  println (f 0)
+  println (ev 2)

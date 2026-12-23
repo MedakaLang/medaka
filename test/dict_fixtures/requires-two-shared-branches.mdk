@@ -1,0 +1,18 @@
+-- §3 W2: the shared goals of the fixture beside this one, every one with an impl.
+-- By hand: `aa (S x)` is `aa x` then `bb x`, `bb Z` is z and every other b, so the
+-- twelve steps print z, z and eleven b.
+interface A a where
+  aa : a -> String
+interface B a where
+  bb : a -> String
+data Z = Z
+data S a = S a
+impl A (S a) requires A a, B a where
+  aa (S x) = aa x ++ bb x
+impl B (S a) requires A a, B a where
+  bb _ = "b"
+impl A Z where
+  aa _ = "z"
+impl B Z where
+  bb _ = "z"
+main = println (aa ((S (S (S (S (S (S (S (S (S (S (S (S Z))))))))))))))

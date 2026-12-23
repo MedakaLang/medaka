@@ -1,0 +1,14 @@
+-- EFFECTS §6.9, DICT §3 W-super: `N` has an instance at `<Stdout>` and none at the empty
+-- row, so `S` at the empty row has no superinterface dictionary.
+interface N a where
+  nul : a
+interface S a requires N a where
+  sz : a -> Int
+impl N (Unit -> <Stdout> Int) where
+  nul =
+    () =>
+      println "x"
+      1
+impl S (Unit -> <> Int) where
+  sz _ = 1
+main = println 1

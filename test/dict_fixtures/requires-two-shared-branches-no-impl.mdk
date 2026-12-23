@@ -1,0 +1,42 @@
+-- §3 W2: both branches of every step reach the same smaller goal, which the walk judges
+-- once.  `B Z` has no impl, so the program is refused for that goal.
+interface A a where
+  aa : a -> String
+interface B a where
+  bb : a -> String
+data Z = Z
+data S a = S a
+impl A (S a) requires A a, B a where
+  aa _ = "A"
+impl B (S a) requires A a, B a where
+  bb _ = "B"
+impl A Z where
+  aa _ = "z"
+main =
+  println
+    (aa
+      (S
+        (S
+          (S
+            (S
+              (S
+                (S
+                  (S
+                    (S
+                      (S
+                        (S
+                          (S
+                            (S
+                              (S
+                                (S
+                                  (S
+                                    (S
+                                      (S
+                                        (S
+                                          (S
+                                            (S
+                                              (S
+                                                (S
+                                                  (S
+                                                    (S
+                                                      Z)))))))))))))))))))))))))

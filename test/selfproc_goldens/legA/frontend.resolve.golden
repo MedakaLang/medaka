@@ -59,7 +59,7 @@ checkIfaceMethod : Env -> IfaceMethod -> List ResError
 checkImplDecl : Env -> String -> Option Loc -> List Ty -> List Require -> List ImplMethod -> List ResError
 checkImplIface : Env -> String -> Option Loc -> List ImplMethod -> List ResError
 checkImplMethod : Env -> ImplMethod -> List ResError
-checkInterfaceDecl : Env -> List Super -> List IfaceMethod -> List ResError
+checkInterfaceDecl : Env -> String -> List String -> List Super -> List IfaceMethod -> List ResError
 checkInterp : Option Loc -> Env -> Scope -> InterpPart -> List ResError
 checkKindLabel : Env -> Option KindAnn -> List ResError
 checkKindLabels : Env -> List (Option KindAnn) -> List ResError
@@ -78,7 +78,7 @@ checkRequire : Env -> Require -> List ResError
 checkSection : Option Loc -> Env -> Scope -> Section -> List ResError
 checkStmt : Option Loc -> Env -> Scope -> DoStmt -> (List ResError, Scope)
 checkStmts : Option Loc -> Env -> Scope -> List DoStmt -> List ResError
-checkSuper : Env -> Super -> List ResError
+checkSuper : Env -> String -> List String -> Super -> List ResError
 checkType : Option Loc -> Env -> Ty -> List ResError
 checkTypeGo : List String -> Option Loc -> Env -> Ty -> (List ResError, List String)
 checkTypeIn : List String -> Option Loc -> Env -> Ty -> List ResError

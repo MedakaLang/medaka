@@ -14,7 +14,7 @@
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
 import support.diag_codes.{DiagCode(..)}
-import list.{findMap, reverse, sortBy, zip}
+import list.{findMap, sortBy, zip}
 import types.tc_types.{
   OblProjection(..),
   GoalReach(..),
@@ -127,8 +127,6 @@ import types.tc_solve_entail.{
   occurrenceParamMonos,
   rowHeadMatches,
   selectedRowReqMatch,
-  reqWalkEnter,
-  reqWalkMemo,
   reqWalkSeed,
 }
 import types.tc_solve.{
@@ -141,7 +139,7 @@ import types.tc_solve.{
   reqToObligation,
   uOblArgs,
   noteWalkGoalFollowed,
-  solvedCleanly,
+  solvedReusably,
   walkGoalFollowed,
 }
 import types.tc_solve_check.{
@@ -157,11 +155,11 @@ import types.tc_grants.{clausesAt, clausesOf, evOrdinal}
 import types.tc_init.{InitViolation(..), localCycles}
 import types.tc_occurrence.{ctorHeadShaped, isSyntacticValue, valueReferences}
 import frontend.ast.{
-  Arm(..), Constraint(..), Decl(..), DoStmt(..), Expr(..), FieldAssign(..),
-  FunClause(..), Guard(..), GuardArm(..), Ident(..), IfaceMethod(..),
-  ImplMethod(..), InterpPart(..), LetBind(..), Loc(..), MethodDefault(..),
-  NameRef(..), Ns(..), Pat(..), Require(..), Section(..), Super(..), Ty(..),
-  firstTyLoc, identModule, letBindName, stripLocE
+  constraintTakesSlot, Arm(..), Constraint(..), Decl(..), DoStmt(..), Expr(..),
+  FieldAssign(..), FunClause(..), Guard(..), GuardArm(..), Ident(..),
+  IfaceMethod(..), ImplMethod(..), InterpPart(..), LetBind(..), Loc(..),
+  MethodDefault(..), NameRef(..), Ns(..), Pat(..), Require(..), Section(..),
+  Super(..), Ty(..), firstTyLoc, identModule, letBindName, stripLocE
 }
 import types.repr.{
   AuthResidual(..),
@@ -935,14 +933,14 @@ clauseIsValue : TcEnv -> FunClause -> Bool
 clauseIsValue env (FunClause [] rhs) = isNonexpansive env rhs
 clauseIsValue _env (FunClause _ _) = True
 
--- [o]'s prerequisites, each entered on [o]'s walk by [enter].
+-- [o]'s prerequisites under the one instance its goal selects as it stands, each
+-- entered on [o]'s walk.
 requireGoalsBelow : ModuleCtx ->
-  (ReqWalk -> UObligation -> List (UObligation, ReqWalk)) ->
   OrdMap Unit ->
   OrdMap Unit ->
   (UObligation, ReqWalk) ->
   List (UObligation, ReqWalk)
-requireGoalsBelow mctx enter rigidIds liveIds (o, walk) =
+requireGoalsBelow mctx rigidIds liveIds (o, walk) =
   let args = map normalize (uOblArgs mctx.mcGraph o)
   let iface = o.pred.iface
   let parentIds = flatMap monoUnboundIds args
@@ -967,7 +965,7 @@ requireGoalsBelow mctx enter rigidIds liveIds (o, walk) =
             flatMap
               (req =>
                 flatMap
-                  (enter walk)
+                  (prerequisiteOnWalk mctx walk)
                   (requireGoalAt o ids (reqToObligation mctx subst req)))
               reqs
         match selectedRowReqMatch mctx args row
@@ -1076,129 +1074,56 @@ groupCallGoals mctx spanOf o =
 -- under the shared `requires` measure (`reqWalkEnter`), which bounds a chain that does
 -- not shrink; a repeated or out-of-fuel prerequisite is reported at its site.
 -- The goals come level by level, in the order the walk reaches them.  A goal one
--- seed's walk reaches again, at the same fuel, after following it cleanly is the same
--- goal with the same prerequisites, so it is kept and followed once (`wmFollowed`).
--- That pass reports nothing; when a step of it repeats a goal or runs out of fuel,
--- the goals come from a second pass that follows every path and reports each such
--- step, because the walk's path then decides what is reported.
+-- seed's walk reaches again, at the same fuel, is the same goal with the same
+-- prerequisites, so it is kept and followed once (`wmFollowed`).  Each seed's walk
+-- goes down one branch before the next, so a context that keeps growing its goal
+-- ends the walk (`wmStopped`) at the foot of the first one.
 export
 nestedRequireGoals : ModuleCtx ->
   OrdMap Unit ->
   OrdMap Unit ->
   List UObligation ->
   List UObligation
-nestedRequireGoals mctx rigidIds liveIds obls =
-  let seeds = requireGoalSeeds mctx.mcGraph obls
-  let goals =
-    nestedRequireGoalsOnce
-      mctx
-      rigidIds
-      liveIds
-      (flatMap (followRequireGoal mctx rigidIds liveIds) seeds)
-  if anyList (s => (reqWalkMemo (snd s)).wmStopped.value) seeds then
-    nestedRequireGoalsGo
-      mctx
-      rigidIds
-      liveIds
-      (requireGoalSeeds mctx.mcGraph obls)
-  else
-    goals
-
--- Each goal of [obls] as the seed of its own walk.
-requireGoalSeeds : GraphCtx -> List UObligation -> List (UObligation, ReqWalk)
-requireGoalSeeds gctx obls =
-  map
-    (o => (o, reqWalkSeed o.pred.iface (map normalize (uOblArgs gctx o))))
-    obls
-
-nestedRequireGoalsGo : ModuleCtx ->
-  OrdMap Unit ->
-  OrdMap Unit ->
-  List (UObligation, ReqWalk) ->
-  List UObligation
-nestedRequireGoalsGo mctx rigidIds liveIds walks0 = go walks0
+nestedRequireGoals mctx rigidIds liveIds obls = flatMap identity (foldRight mergeLevels [] (map levelsBelowSeed obls))
   where
-    go walks = match flatMap (selectedRequireGoals mctx rigidIds liveIds) walks
-      [] => []
-      derived => map fst derived ++ go derived
+    levelsBelowSeed o =
+      let walk = reqWalkSeed o.pred.iface (uOblGoalArgs mctx.mcGraph o)
+      levelsBelow (o, walk)
+    levelsBelow goal =
+      foldRight
+        mergeLevels
+        []
+        (map levelsFrom (followRequireGoal mctx rigidIds liveIds goal))
+    levelsFrom (o, walk)
+      | walkGoalFollowed walk o.pred.iface (uOblGoalArgs mctx.mcGraph o) = []
+      | otherwise = [o] :: levelsBelow (o, walk)
 
--- The goals from level [walks] down, each goal its walk has already followed left out.
-nestedRequireGoalsOnce : ModuleCtx ->
-  OrdMap Unit ->
-  OrdMap Unit ->
-  List (UObligation, ReqWalk) ->
-  List UObligation
-nestedRequireGoalsOnce mctx rigidIds liveIds walks0 = go walks0
-  where
-    go [] = []
-    go walks =
-      let (kept, derived) = followRequireLevel mctx rigidIds liveIds walks [] []
-      kept ++ go derived
+-- The goals of two subtrees, level with level, the left subtree's first.
+mergeLevels : List (List a) -> List (List a) -> List (List a)
+mergeLevels [] ys = ys
+mergeLevels xs [] = xs
+mergeLevels (x :: xs) (y :: ys) = x ++ y :: mergeLevels xs ys
 
--- One level, in order: a goal its walk has already followed is left out,
--- each other is kept and followed, and the goals it selects form the next level.
-followRequireLevel : ModuleCtx ->
-  OrdMap Unit ->
-  OrdMap Unit ->
-  List (UObligation, ReqWalk) ->
-  List UObligation ->
-  List (List (UObligation, ReqWalk)) ->
-  (List UObligation, List (UObligation, ReqWalk))
-followRequireLevel mctx rigidIds liveIds xs0 k0 d0 = go xs0 k0 d0
-  where
-    go [] kept derived = (reverse kept, flatMap identity (reverse derived))
-    go ((o, walk) :: rest) kept derived =
-      if walkGoalFollowed walk o.pred.iface (uOblGoalArgs mctx.mcGraph o) then
-        go rest kept derived
-      else
-        let below = followRequireGoal mctx rigidIds liveIds (o, walk)
-        go rest (o :: kept) (below :: derived)
-
--- [o]'s prerequisites on the pass that reports nothing; [o] is recorded as followed
--- when selecting them detected no error and minted none of their variables
--- (`solvedCleanly`).
+-- [o]'s prerequisites, a repeated or out-of-fuel one reported at its site; [o] is
+-- recorded as followed when selecting them minted none of their variables
+-- (`solvedReusably`).
 followRequireGoal : ModuleCtx ->
   OrdMap Unit ->
   OrdMap Unit ->
   (UObligation, ReqWalk) ->
   List (UObligation, ReqWalk)
 followRequireGoal mctx rigidIds liveIds (o, walk) =
-  let (clean, below) =
-    solvedCleanly
+  let (reusable, below) =
+    solvedReusably
       mctx
       (goals => flatMap (g => uOblArgs mctx.mcGraph (fst g)) goals)
-      (_ => requireGoalsBelow mctx prerequisiteUnreported rigidIds liveIds (
-        o,
-        walk,
-      ))
-  if clean then
+      (_ => requireGoalsBelow mctx rigidIds liveIds (o, walk))
+  if reusable then
     noteWalkGoalFollowed walk o.pred.iface (uOblGoalArgs mctx.mcGraph o)
   below
 
 uOblGoalArgs : GraphCtx -> UObligation -> List Mono
 uOblGoalArgs gctx o = map normalize (uOblArgs gctx o)
-
--- [o]'s prerequisites under the one instance its goal selects as it stands, each
--- with the walk that reaches it from [o]'s.
-selectedRequireGoals : ModuleCtx ->
-  OrdMap Unit ->
-  OrdMap Unit ->
-  (UObligation, ReqWalk) ->
-  List (UObligation, ReqWalk)
-selectedRequireGoals mctx rigidIds liveIds walk =
-  requireGoalsBelow mctx (prerequisiteOnWalk mctx) rigidIds liveIds walk
-
--- A prerequisite entered on its parent's walk without a report: a repeated or
--- out-of-fuel one stops the walk (`wmStopped`), which `nestedRequireGoals` then runs
--- again with `prerequisiteOnWalk`.
-prerequisiteUnreported : ReqWalk -> UObligation -> List (UObligation, ReqWalk)
-prerequisiteUnreported walk g =
-  match reqWalkEnter walk g.pred.iface (map normalize g.pred.args)
-    ReqOn next => [(g, next)]
-    _ =>
-      let memo = reqWalkMemo walk
-      memo.wmStopped := True
-      []
 
 -- every variable reference in an expr, bound ones included (an over-approximation
 -- of its free references); the dependency graph uses `freeEVars` instead
@@ -1548,110 +1473,55 @@ sccProtectedSignatureIds : List (String, Ty, List (String, Mono)) -> OrdMap Unit
 sccProtectedSignatureIds sigTvMaps =
   omFromNames (map intToString (flatMap sigTvMapUnboundIds sigTvMaps)) omEmpty
 
--- One entry per predicate (#1318) — the (iface, bare
--- tyvar NAMES) pairs of a signature's `=>` constraints, ONE per constraint that has at
--- least one bare type variable ANYWHERE in its argument types, direct or NESTED
--- (`tyVarArgNames`'s `dedup (flatMap tyVarNames tys)` walks into `TyApp`/`TyFun`/`TyTuple`
--- spines, not just top-level `TyVar` arguments — S-structured-predicate-carry). So a
--- STRUCTURED-only constraint (`Tag (Wrap a) =>`, no bare argument, `a` only reachable by
--- descending into `Wrap a`) DOES carry a dict slot now.  Only a constraint whose
--- arguments are entirely ground/closed — no bare type variable anywhere in them, nested
--- or not — carries no dict slot and contributes nothing.
+-- One entry per predicate a signature's context writes: its interface and the names of
+-- the type variables its arguments mention anywhere, of which a predicate over a row
+-- alone, or over neither, has none.  A binding takes one dictionary parameter per entry,
+-- and `sigConstraintArgTys` gives the arguments of the same entries in the same order.
 --
--- This list IS the dict-param cardinality of a `=>`-constrained top-level fn: it feeds
--- member-slot registration → the function-constraints table, which `dictArityOf` (define side) and
--- `inferDictAtFound` (call side) both size from.  It emits one entry per PREDICATE,
--- not per bare tyvar ARGUMENT: `Ix a b =>` is ONE dict param, matching the
--- METHOD-level channel (`methodLevelConstraintVarNames`/`constraintSlotDispatchVar`,
--- one slot per constraint) and the impl-`requires` channel (`registerReqSlots`, one
--- slot per ENTRY).  All three channels agree: one dict per predicate.  The names are kept
--- as a LIST, not collapsed to the first one here, because WHICH of them is still an abstract tyvar after body inference is not knowable
--- until member-slot registration normalizes the instantiated monos, and a predicate with
+-- All the names are kept, because which of them is still an abstract type variable once
+-- the body is inferred is known only at member-slot registration, and a predicate with
 -- any abstract one takes its parameter.
 export
 sigConstraints : Ty -> List (IfaceRef, List String)
-sigConstraints (TyConstrained cs _) = flatMap constraintTyVars cs
-sigConstraints _ = []
+sigConstraints ty = map constraintTyVars (slotConstraintsOf ty)
 
--- U1b (#1482): carries `constraintOrigin` (the #1110 interface-occurrence identity)
--- alongside the spelling, so `registerMember`'s slot-parallel iface list — and hence
--- every obligation `recordCallObligations` later mints from it — is identity-carrying.
-constraintTyVars : Constraint -> List (IfaceRef, List String)
+-- The predicates of a signature's own context that take a dictionary parameter.
+slotConstraintsOf : Ty -> List Constraint
+slotConstraintsOf (TyConstrained cs _) = filterList constraintTakesSlot cs
+slotConstraintsOf _ = []
+
+constraintTyVars : Constraint -> (IfaceRef, List String)
 constraintTyVars (Constraint { constraintHead = iface, constraintArgs = tys, constraintOrigin = co }) =
-  match tyVarArgNames tys
-    [] => []
-    ns => [(IfaceRef { irName = iface, irOrigin = co }, ns)]
+  (IfaceRef { irName = iface, irOrigin = co }, tyVarArgNames tys)
 
 tyVarArgNames : List Ty -> List String
 tyVarArgNames tys = dedup (flatMap tyVarNames tys)
 
--- #1161 (F-3a-ii): slot-parallel to `sigConstraints` — the WHOLE predicate's argument
--- type list, ONE per slot.  `Ix a Char` and `Ix a b` are each ONE slot carrying their
--- full argument list (`[TyVar a, TyCon Char]` / `[TyVar a, TyVar b]`) — evidence for one
--- predicate, so one goal.
--- Length-parallel to sigConstraints by construction: both are `flatMap … cs` over the
--- SAME constraint list, and both emit one element per constraint that has at least one
--- bare tyvar argument.
--- Matches sigConstraints' TOP-LEVEL-`TyConstrained`-only shape deliberately, so the two
--- cannot desynchronize on a nested-constraint spine.
+-- The argument types of each entry of `sigConstraints`, in the same order.
 export
 sigConstraintArgTys : Ty -> List (List Ty)
-sigConstraintArgTys (TyConstrained cs _) = flatMap constraintTyVarArgs cs
-sigConstraintArgTys _ = []
+sigConstraintArgTys ty = map (c => c.constraintArgs) (slotConstraintsOf ty)
 
-constraintTyVarArgs : Constraint -> List (List Ty)
-constraintTyVarArgs (Constraint { constraintArgs = tys }) =
-  match tyVarArgNames tys
-    [] => []
-    _ => [tys]
-
--- like constraintVarMonos but KEEPS the iface name paired with each constraint var's
--- mono (slot order preserved), so registerMember can register call-obligation ifaces.
--- S-dict-arity-contract: the payload is now the predicate's WHOLE bare-tyvar mono list,
--- one entry per predicate.  An entry survives when at least one of its names is in
--- [tvMap] (the drop rule `constraintVarArgMonos` mirrors exactly); the monos of the
--- names that are absent are simply not carried, which is what the per-name walk did.
+-- Each constraint with the monos its variables were instantiated to; a name absent from
+-- [tvMap] contributes none.
 export
 constraintVarIfaceMonos : List (IfaceRef, List String) ->
   List (String, Mono) ->
   List (IfaceRef, List Mono)
-constraintVarIfaceMonos [] _ = []
-constraintVarIfaceMonos ((iface, names) :: rest) tvMap =
-  match constraintNameMonos names tvMap
-    [] => constraintVarIfaceMonos rest tvMap
-    monos => (iface, monos) :: constraintVarIfaceMonos rest tvMap
+constraintVarIfaceMonos constraints tvMap =
+  map ((iface, names) => (iface, constraintNameMonos names tvMap)) constraints
 
--- #1161 (F-3a-ii): as constraintVarIfaceMonos, but yields each kept slot's predicate
--- argument vector as MONOS at the signature instantiation.  Drops exactly the slots
--- constraintVarIfaceMonos drops (same `lookupAssoc name tvMap` test, same walk), so the
--- two lists stay slot-parallel.
--- Resolves arguments under the instance's own [sigVars] and [tvMap], so a row or an
--- authority the context names is the one the signature's body names, and NOT with
--- `constraintArgMonos` — the latter
--- returns `None` for any argument that is not a bare type variable, i.e. exactly the
--- concrete `Char` in `Ix a Char` that is the whole point of recording the vector.
--- Every tyvar NAME reachable inside an argument is in [tvMap]: instantiateSigTracked
--- builds it from `tyVarNamesWithConstraints`, whose constraint half
--- (`constraintArgVarNames`) is a full structural `tyVarNames` walk of each argument —
--- so the interior `b` of `List b` is mapped, and the conversion's unmapped-var →
--- `TCon n` fallback is unreachable here.
+-- Each predicate's argument vector at the signature's instantiation.  The arguments are
+-- read under the instance's own [sigVars] and [tvMap], so a row or an authority the
+-- context names is the one the signature's body names.
 export
 constraintVarArgMonos : ModuleCtx ->
-  List (IfaceRef, List String) ->
   List (List Ty) ->
   SigVars ->
   List (String, Mono) ->
   List (List Mono)
-constraintVarArgMonos mctx reqs argLists sigVars tvMap = go reqs argLists
-  where
-    go [] _ = []
-    go _ [] = []
-    go ((_, names) :: rest) (args :: argsRest) =
-      match constraintNameMonos names tvMap
-        [] => go rest argsRest
-        _ =>
-          let tys : List Ty = args
-          map (fromAstTypeE mctx sigVars tvMap) tys :: go rest argsRest
+constraintVarArgMonos mctx argLists sigVars tvMap =
+  map (tys => map (fromAstTypeE mctx sigVars tvMap) tys) argLists
 
 -- generalize each member's (sig-and-body-unified) placeholder.  A signature was
 -- already unified into the placeholder by preunifySigs, so generalizing the
@@ -2042,9 +1912,9 @@ schemeContext mctx regs sigTvMaps callObls addedObls m sch = dedupVecObls
 
 -- the DECLARED `=>` predicates of signed member [m], each as its argument vector of
 -- scheme-quantified tyvar ids.  A predicate is kept only if EVERY argument is a plain
--- tyvar that instantiated to one of this scheme's quantified vars: a concrete-grounded
--- argument (`Sz Int =>`) carries no per-use obligation here, and a partial vector would
--- be a different predicate.  An unsigned member contributes nothing.
+-- tyvar that instantiated to one of this scheme's quantified vars: a predicate
+-- over no type variable is kept whole, and a partial vector would be a different
+-- predicate.  An unsigned member contributes nothing.
 declaredSchemeOblsFor : ModuleCtx ->
   List ConstraintReg ->
   List (String, Ty, List (String, Mono)) ->
@@ -2109,9 +1979,8 @@ declaredOblOne mctx boundIds sigVars tvMap (Constraint { constraintHead = iface,
 --     substitutes to a wrong-but-CONCRETE goal;
 --   * nothing else.  An unbound tyvar — bare, or as a leaf of a structured argument —
 --     has no id to defer on and is dropped exactly as before.
--- At least one bare bound tyvar is REQUIRED: a fully ground declared context (`Sz Int =>`)
--- carries no per-use obligation on this channel and stays dropped, which keeps the
--- narrowing to the shape the issue is about.
+-- A predicate over no type variable (`Sz Int =>`) is a goal of every use as well, at that
+-- use's rows: the caller supplies its evidence like any other's.
 declaredOblMixed : ModuleCtx ->
   List Int ->
   IfaceRef ->
@@ -2122,11 +1991,10 @@ declaredOblMixed : ModuleCtx ->
 declaredOblMixed mctx boundIds ifref sigVars tvMap args =
   let monos = map (fromAstTypeE mctx sigVars tvMap) args
   let ids = flatMap (declaredOblArgId boundIds) monos
-  if isEmptyL ids
-    || not (allList (declaredOblArgOk (i => containsI i boundIds)) monos) then
-    []
-  else
+  if allList (declaredOblArgOk (i => containsI i boundIds)) monos then
     [VecObl { voIface = ifref, voIds = ids, voArgs = monos }]
+  else
+    []
 
 -- the monos a predicate's arguments resolve to under a tyvar-name -> mono map, in
 -- declaration order; None if ANY argument is not a plain tyvar or is absent from the
@@ -2139,8 +2007,7 @@ constraintArgMonos (a :: rest) tvMap = do
   map (mono :: _) (constraintArgMonos rest tvMap)
 
 -- the mono ONE predicate argument resolves to: None unless it is a plain tyvar
--- present in [tvMap] (a concrete-grounded argument like `Sz Int =>` carries no
--- per-use obligation here).
+-- present in [tvMap].
 constraintArgMono : Ty -> List (String, Mono) -> Option Mono
 constraintArgMono a tvMap = do
   v <- constraintArgVarName a

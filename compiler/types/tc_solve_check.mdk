@@ -138,14 +138,12 @@ import types.tc_env.{
   ieHeadCandidateExists,
   ieRowOfIface,
   ieRowTys,
-  methodLevelConstraintVarNames,
   methodSlotKey,
   oblIfaceKey,
   sameIfaceDecl,
 }
 import types.tc_diag.{
   boundaryOwnsOpen,
-  erredDuring,
   pushAmbiguityAt,
   pushBoundaryAmbiguity,
   pushNoImplError,
@@ -213,7 +211,7 @@ import types.tc_solve.{
   methodReturnResolutionValid,
   methodReturnWanted,
   noteMethodReturnTrace,
-  noteWalkGoalDischarged,
+  noteWalkGoalJudged,
   occurrenceDispatchMonos,
   outerRigidIds,
   pushLocalDictApp,
@@ -225,7 +223,7 @@ import types.tc_solve.{
   superGoalClosure,
   uOblArgs,
   walkDispatch,
-  walkGoalDischarged,
+  walkGoalJudged,
 }
 import types.solver_contract.{
   SolverOutcome(..),
@@ -233,7 +231,8 @@ import types.solver_contract.{
   ClassPredicate(..),
 }
 import frontend.ast.{
-  Decl(..), Loc(..), Require(..), Super(..), Ty(..), implMethodName
+  methodLevelConstraints, Decl(..), Loc(..), Require(..), Super(..), Ty(..),
+  implMethodName
 }
 import types.evidence.{
   SolverEvidence(..),
@@ -337,6 +336,7 @@ reqWalkReported mctx loc (ReqCycle parentIface parentArgs iface args) =
 reqWalkReported mctx loc (ReqDeep iface args) =
   pushTypeErrorOncePerSite mctx TRequiresDepth loc (requiresDepthMsg iface args)
   None
+reqWalkReported _mctx _ ReqStopped = None
 
 -- After a candidate local generalized: the predicates its scheme quantifies become
 -- its dictionary parameters, registered as givens of its own scope so the sites in
@@ -2252,25 +2252,20 @@ checkNestedReqs : SiteCtx ->
 checkNestedReqs sx univ walk iface args loc scope =
   match reqWalkReported sx.sxModule loc (reqWalkEnter walk iface args)
     None => ()
-    -- A goal this walk already checked clean is not checked again (`WalkMemo`): every
+    -- A goal this walk already checked is not checked again (`WalkMemo`): every
     -- diagnostic below it is pushed at the walk's one [loc], so a repeat can only
     -- repeat a push.
-    Some next if walkGoalDischarged next iface args => ()
+    Some next if walkGoalJudged next iface args => ()
     Some next =>
-      let (erred, _) = erredDuring sx.sxModule (_ =>
-        checkEnteredReqs sx univ next iface args loc scope
-        each
-          (e => match givenVectorAt sx.sxModule.mcGraph e.sgIface e.sgArgs scope
-            Some given =>
-              reportGivenQualifiers
-                { sx | sxSite = loc }
-                e.sgIface
-                given
-                e.sgArgs
-            None =>
-              checkEnteredReqs sx univ e.sgWalk e.sgIface e.sgArgs loc scope)
-          (superGoalsEntered sx.sxModule univ walk loc [] iface args))
-      if erred then () else noteWalkGoalDischarged next iface args
+      checkEnteredReqs sx univ next iface args loc scope
+      each
+        (e => match givenVectorAt sx.sxModule.mcGraph e.sgIface e.sgArgs scope
+          Some given =>
+            reportGivenQualifiers { sx | sxSite = loc } e.sgIface given e.sgArgs
+          None =>
+            checkEnteredReqs sx univ e.sgWalk e.sgIface e.sgArgs loc scope)
+        (superGoalsEntered sx.sxModule univ walk loc [] iface args)
+      noteWalkGoalJudged next iface args
 
 -- R-SUPER-CARRY (DICT-SEMANTICS §6.1.4 point 4).  A dictionary for a goal carries one
 -- for each of its interface's supers at the same arguments, transitively, each built
@@ -2675,8 +2670,7 @@ methodDictArityInClassEnv : ModuleCtx ->
   Int
 methodDictArityInClassEnv mctx ce cur iface method =
   match ceMethodTyAt iface method cur ce
-    Some (typarams, ty, _) =>
-      listLen (methodLevelConstraintVarNames typarams ty)
+    Some (_, ty, _) => listLen (methodLevelConstraints ty)
     None => methodDictArityOf mctx (methodSlotKey iface method)
 
 -- a method registers an element dict if it is return-position (rpNames) or — on
@@ -2799,10 +2793,9 @@ registerMember mctx m scope ifaceMonos argVecs =
 -- (`constraintNameMonos`/`constraintVarArgMonos`).  Each entry of [monos] is therefore
 -- always a `TVar` at the signature instantiation, never a structured mono, even when the
 -- predicate's own argument was structured.  The slot survives when at
--- least one of them is still abstract after body inference (a predicate ALL of whose
--- variables the body forced concrete takes no dict, as before), and it is keyed on the
--- FIRST such id — the same "first dispatch variable" rule the method-level channel has
--- used since #818 (`constraintSlotDispatchVar`).
+-- least one of them is still abstract after body inference (a predicate all of whose
+-- variables the body forced concrete takes no dict), or when the predicate names no type
+-- variable at all, and it is keyed on the first such id, if it has one.
 --
 -- A predicate the context writes twice is one slot (`dedupPredicateSlots`).
 export
@@ -2822,25 +2815,16 @@ writtenPredicateSlots : List (IfaceRef, List Mono) ->
   List (List Mono) ->
   List PredicateSlot
 writtenPredicateSlots [] _ = []
-writtenPredicateSlots ((iface, monos) :: rest) [] = match abstractSlotIds monos
-  [] => writtenPredicateSlots rest []
-  id :: more =>
-    PredicateSlot {
-        psIface = iface,
-        psArgs = PSArgsUnknown,
-        psBoundIds = id :: more,
-      }
-      :: writtenPredicateSlots rest []
-writtenPredicateSlots ((iface, monos) :: rest) (args :: argRest) =
-  match abstractSlotIds monos
-    [] => writtenPredicateSlots rest argRest
-    id :: more =>
-      PredicateSlot {
-          psIface = iface,
-          psArgs = PSArgsKnown args,
-          psBoundIds = id :: more,
-        }
-        :: writtenPredicateSlots rest argRest
+writtenPredicateSlots ((iface, monos) :: rest) argVecs =
+  let (args, argRest) = match argVecs
+    [] => (PSArgsUnknown, [])
+    v :: vs => (PSArgsKnown v, vs)
+  let ids = abstractSlotIds monos
+  if isNonEmptyL monos && isEmptyL ids then
+    writtenPredicateSlots rest argRest
+  else
+    PredicateSlot { psIface = iface, psArgs = args, psBoundIds = ids }
+      :: writtenPredicateSlots rest argRest
 
 -- ── inferred-constraint promotion (unsignatured `=>` — the two-pass layer) ──
 -- After a group is generalized, an UNSIGNATURED eligible member that uses a

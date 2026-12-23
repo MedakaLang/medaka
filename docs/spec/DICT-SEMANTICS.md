@@ -405,6 +405,9 @@ Notes.
   from one that is given
   (`test/run_check_agreement_fixtures/reject_super_second_argument.mdk`,
   `test/run_check_agreement_fixtures/accept_super_second_argument.mdk`).
+  Each argument is a parameter of `C`: a `C` dictionary has no other type to build
+  the superinterface's at, so a clause that names another variable is refused (`R-UNBOUND-TYPE-VAR`,
+  `test/dict_fixtures/super-clause-unbound-variable-rejected.mdk`).
 - **`inst`** is the only rule that *builds* a fresh dictionary. It selects the
   goal's **unique most-specific matching instance** `I` and resolves to *`I`'s*
   evidence: it recursively discharges **`I`'s own
@@ -672,7 +675,10 @@ is accepted with no `D` impl. The existence is asked of every impl row in the
 program graph, by one matcher for the whole argument vector with `c̄` rigid
 (`impl D (Box Int)` does not cover `D (Box a)`) and a repeated variable of the row's
 head bound to one type (`impl D (Pair a a)` covers neither `D (Pair a b)` nor
-`D (Pair Int Bool)`), so a super impl declared in a downstream module counts. Direct supers suffice,
+`D (Pair Int Bool)`), so a super impl declared in a downstream module counts. The rows of the selected impl's
+head hold at the head's own (EFFECTS-SEMANTICS §6.9): `impl D (Unit -> <Stdout> Int)`
+is no super of `impl C (Unit -> <> Int)`, which is `T-MISSING-SUPER-IMPL`
+(`test/dict_fixtures/super-instance-other-row-rejected.mdk`). Direct supers suffice,
 because every impl is checked: in `Sub2 requires Sub`, `Sub requires Sup`, the impl of `Sub` is the one that
 must entail the `Sup` instance's context, and the impl of `Sub2` only the `Sub`
 instance's. This is a rule on declarations, so it rejects an impl that no use ever
@@ -1065,6 +1071,12 @@ Reading.
     - a declared predicate the body never dispatches on is **still abstracted** —
       it is part of the contract (`sz2 : Sz a ⇒ a → Int` whose body ignores `Sz`
       still has `Sz a` in its scheme and every caller discharges it);
+    - so is one over no type variable, or over a row variable alone
+      (`N (List Bool) ⇒ …`, `Run (Unit -> <e> Int) ⇒ …`): it is a given of the body,
+      which answers its goals there before any instance (§3 `assum`), and a goal of
+      every use, at that use's row. A method's own context is read the same way
+      (`test/dict_fixtures/context-row-only.mdk`,
+      `test/dict_fixtures/context-closed-given.mdk`);
     - a predicate the body infers that `Q_sig` **already entails via a superclass**
       is **dropped, not displayed** (`when : Thenable m ⇒ …` whose body's `pure`
       infers `Applicative m` has scheme context exactly `Thenable m`, since
