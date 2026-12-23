@@ -1730,9 +1730,12 @@ sliceArrayCopy arr lo hi =
 
 -- The inclusive last index a slice error reports for the half-open end `hi`.
 -- `hi - 1` has no `Int` when `hi` is `intMinBound`; that refusal reports
--- `intMinBound` itself rather than overflowing before it can refuse.
+-- `intMinBound` itself rather than overflowing before it can refuse.  An end of
+-- `intMaxBound` is also what `sliceInclusiveEnd` gives for `..=intMaxBound`, so
+-- it reports itself, the bound the program wrote.
 sliceLastIndex : Int -> Int
-sliceLastIndex hi = if hi == intMinBound then hi else hi - 1
+sliceLastIndex hi =
+  if hi == intMinBound || hi == intMaxBound then hi else hi - 1
 
 -- The half-open end of `a.[lo..=hi]` (desugar.mdk).  `hi + 1` has no `Int` when
 -- `hi` is `intMaxBound`, and no container reaches that index, so the end stays
