@@ -288,7 +288,7 @@ stampCtxOf mctx mid implDecls init goals numlits =
     scRpNames = returnPosMethodNames implDecls,
     scGoals = goals,
     scNumlits = numlits,
-    scLiveLocs = liveLocsOf mctx goals,
+    scLiveLocs = mctx.mcCells.explainedSpans.value ++ liveLocsOf mctx goals,
     scInit = init,
   }
 

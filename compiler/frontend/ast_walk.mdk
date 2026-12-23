@@ -30,6 +30,7 @@ import frontend.ast.{
   PropParam,
   Section(..),
 }
+import list.{findMap}
 
 -- One constructor per `Expr` constructor, for selecting nodes by kind.
 public export data ExprKind =
@@ -354,3 +355,69 @@ implMethodBody iface (ImplMethod m ps body) =
 letGroupBodies : LetBind -> List DeclBody
 letGroupBodies (LetBind name clauses _ _) =
   map ((FunClause ps body) => DeclBody (OwnerLetGroup name ps) body) clauses
+
+-- First ELoc span in a pre-order traversal of an expr (None if the subtree has
+-- no ELoc wrapper).  Pre-order so it matches map_expr's outermost-first order.
+-- Exported for `tools/test_runner.mdk`'s `exprLine`, which needs exactly this
+-- deep-pre-order judgment to locate a `test "…"`/`prop "…"` body whose head is
+-- a `let`/`match`/lambda and therefore carries no `ELoc` of its own.
+export
+firstExprLoc : Expr -> Option Loc
+firstExprLoc (ELoc l _) = Some l
+firstExprLoc (EApp f x) = firstLocOrExpr (firstExprLoc f) x
+firstExprLoc (ELam _ body) = firstExprLoc body
+firstExprLoc (ELet _ _ _ e1 e2) = firstLocOrExpr (firstExprLoc e1) e2
+firstExprLoc (ELetGroup binds body) = firstLocOrExpr (firstBindLoc binds) body
+firstExprLoc (EMatch e0 _) = firstExprLoc e0
+firstExprLoc (EIf c t el) = firstLocList [c, t, el]
+firstExprLoc (EBinOp _ a b _) = firstLocOrExpr (firstExprLoc a) b
+firstExprLoc (EUnOp _ a _) = firstExprLoc a
+firstExprLoc (EInfix _ a b) = firstLocOrExpr (firstExprLoc a) b
+firstExprLoc (EFieldAccess e0 _ _) = firstExprLoc e0
+firstExprLoc (ETuple es) = firstLocList es
+firstExprLoc (EListLit es) = firstLocList es
+firstExprLoc (EArrayLit es) = firstLocList es
+firstExprLoc (EAnnot e0 _) = firstExprLoc e0
+firstExprLoc (EHeadAnnot e0 _) = firstExprLoc e0
+firstExprLoc (ERangeList lo hi _) = firstLocOrExpr (firstExprLoc lo) hi
+firstExprLoc (ERangeArray lo hi _) = firstLocOrExpr (firstExprLoc lo) hi
+firstExprLoc (EIndex e0 i) = firstLocOrExpr (firstExprLoc e0) i
+firstExprLoc (ESlice e0 lo hi _) = firstLocList [e0, lo, hi]
+firstExprLoc (EBlock stmts) = firstStmtLoc stmts
+firstExprLoc (EDo _ stmts) = firstStmtLoc stmts
+firstExprLoc (EDoOrigin _ e) = firstExprLoc e
+firstExprLoc (ELit _ | EVar _ | ESection _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+  None
+
+firstLocOrExpr : Option Loc -> Expr -> Option Loc
+firstLocOrExpr None expr = firstExprLoc expr
+firstLocOrExpr found _ = found
+
+firstLocList : List Expr -> Option Loc
+firstLocList exprs = findMap firstExprLoc exprs
+
+-- A let-group's BOUND expressions, left to right.  Pre-order means the binds
+-- come before the body: `let c = f x` on the line after a `prop`'s `=` is the
+-- only located sub-expression that decl has, and skipping it left the whole
+-- group unlocated.
+firstBindLoc : List LetBind -> Option Loc
+firstBindLoc binds =
+  findMap ((LetBind _ clauses _ _) => firstClauseLoc clauses) binds
+
+firstClauseLoc : List FunClause -> Option Loc
+firstClauseLoc clauses =
+  findMap ((FunClause _ body) => firstExprLoc body) clauses
+
+-- A statement block's own expressions, in order.  A layout block headed by a
+-- `let` statement parses as `EBlock`, which carries no `ELoc` of its own — so
+-- without this arm a `test`/`prop`/function body written that way had no
+-- recoverable line at all.
+firstStmtLoc : List DoStmt -> Option Loc
+firstStmtLoc stmts = findMap stmtLoc stmts
+
+stmtLoc : DoStmt -> Option Loc
+stmtLoc (DoExpr e) = firstExprLoc e
+stmtLoc (DoBind _ e) = firstExprLoc e
+stmtLoc (DoLet _ _ _ e _) = firstExprLoc e
+stmtLoc (DoAssign _ e) = firstExprLoc e
+stmtLoc (DoFieldAssign _ _ e) = firstExprLoc e

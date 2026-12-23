@@ -177,7 +177,8 @@ import types.tc_foreign.{
   ffiCheckExternsCrossable, ffiCheckExternsLabelled, ffiCheckExternsShadow,
   ffiStampMode, nonGeneratedExternDecls
 }
-import frontend.resolve.{firstExprLoc, stampDeclWith, stampTopScope}
+import frontend.ast_walk.{firstExprLoc}
+import frontend.resolve.{stampDeclWith, stampTopScope}
 import list.{findMap, updateAt}
 import types.effect_bindings.{newBindingSummary}
 import types.tc_diag.{pushTypeError, pushTypeErrorAt, pushTypeErrorOnce}

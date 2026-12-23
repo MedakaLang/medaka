@@ -3044,17 +3044,12 @@ case "$sa6_out$sa6_flat" in
     fi ;;
 esac
 
-# 26. #1719 — human `check` must NOT silently drop a non-entry module's
-#     non-exhaustive-match warning.  `mid26.mdk` (imported, non-entry) has an
-#     incomplete `match` over `Shape`; the entry only calls the covered arm, so
-#     the ENTRY's own exhaustiveness check (which only ever looks at the
-#     entry) sees nothing and the project is otherwise clean (exit 0).  Before
-#     the fix, plain `check` printed exactly "main : Unit" with NOTHING on
-#     either channel — reading as a clean bill of health — while `check --json`
-#     already reported the warning against `mid26.mdk`.  The fix adds a
-#     one-line stderr NOTE naming the hidden count and pointing at `--json`,
-#     without changing stdout (the scheme dump, then the summary line, which
-#     counts errors only) or the exit code.
+# 26. #1719, #2474, #2818 — `check` reports a non-exhaustive match
+#     in a module the entry imports, located in that module's file, on stderr and
+#     with exit 0.  `mid26.mdk` has an incomplete `match` over
+#     `Shape26`; the entry only calls the covered arm, so its own exhaustiveness
+#     check sees nothing.  `check`'s stdout holds the scheme dump and the summary
+#     line alone; `compiler/driver/cli_diagnostics_test.mdk` grades `run` and `build`.
 cat > "$TMP/mid26.mdk" <<'EOF'
 public export data Shape26 = Circle26 Int | Square26 Int
 
@@ -3075,16 +3070,16 @@ case "$main26_out" in
   "main : <Stdout> Unit
 $main26_ok")
     case "$main26_err" in
-      *"further diagnostic"*"--json"*)
+      *"mid26.mdk:4:"*"missing \`Square26 _\`"*)
         if [ "$main26_code" -eq 0 ]; then
-          pass=$((pass+1)); printf 'ok   1719/hidden-note (non-entry non-exhaustive warning surfaced as a note, exit 0)\n'
+          pass=$((pass+1)); printf 'ok   1719/imported-warning (located in the imported module, exit 0)\n'
         else
-          fail=$((fail+1)); printf 'FAIL 1719/hidden-note (note present but exit %d)\n' "$main26_code"
+          fail=$((fail+1)); printf 'FAIL 1719/imported-warning (warning present but exit %d)\n' "$main26_code"
         fi ;;
       *)
-        fail=$((fail+1)); printf 'FAIL 1719/hidden-note (no hidden-diagnostic note on stderr: [%s])\n' "$main26_err" ;;
+        fail=$((fail+1)); printf 'FAIL 1719/imported-warning (no located warning on stderr: [%s])\n' "$main26_err" ;;
     esac ;;
-  *) fail=$((fail+1)); printf 'FAIL 1719/hidden-note (stdout changed: [%s])\n' "$main26_out" ;;
+  *) fail=$((fail+1)); printf 'FAIL 1719/imported-warning (stdout changed: [%s])\n' "$main26_out" ;;
 esac
 
 # ── FIELD-OWNER CANDIDACY (#1586, #1597) ─────────────────────────────────────

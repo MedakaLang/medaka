@@ -25,13 +25,13 @@ import driver.diagnostics.{
   sourceCheckFiles, ppCheckJson, checkJsonText, stdlibExportsReader,
   exportsAmong, desugaredModPairs, checkedGuardLines, ChainSteps(..),
   ppDiagCliSrc, DiagId(..), Severity(..), Fix(..), cjFileEntry, cjDiagnostic,
-  internalFrontWalk, guardedFrontWalk, diagOfCarried, rawPassRows, carriedKept,
-  GraphWarnings(..), deriveErrToDiag, guardWarnToDiag, preludeShadowWarnToDiag,
+  internalFrontWalk, guardedFrontWalk, diagOfCarried, rawPassRows,
+  projectWarnings, deriveErrToDiag, guardWarnToDiag, preludeShadowWarnToDiag,
   diagOfTypeError, servedResolve, LibraryTrees(..), noLibraryTrees,
   desugarGraphSkipping, desugarGraph, moduleDesugarCacheRef, resDiagText,
   resErrorHelpFix
 }
-import support.diag_codes.{DiagCode(..), codeText}
+import support.diag_codes.{DiagCode(..)}
 import frontend.resolve.{
   ResError(..), ResolvedModule, ResolveWalk(..), noClasses, assembleResolved,
   ppResError, resolvedModuleErrors, resolveModuleIn, resolvedExports,
@@ -64,8 +64,7 @@ import test.{
   expectAtLeast, expectTextContainsAll, fail
 }
 import types.publish.{
-  TcDiag(..), tcCode, PubScheme(..), LiveCell(..), TcReport(..), graphCells,
-  pubSchemes
+  TcDiag(..), PubScheme(..), LiveCell(..), TcReport(..), graphCells, pubSchemes
 }
 import types.repr.{ppSchemeCon}
 import test_process.{withScratchDir}
@@ -2286,21 +2285,35 @@ test "only the rows the raw passes give are carried" =
     (map diagRow rawRows)
     (map (r => diagRow (diagOfCarried r)) (rawPassRows (tc :: rawRows)))
 
-test "a project run's warnings drop the carried guard rows, a check's keep every row" =
-  let rows = rawPassRows rawRows
-  let kept = w => map (r => codeText (tcCode r)) (filter (carriedKept w) rows)
+-- What a report shows of [rawRows] in a file of the program's and in a file of a
+-- library's, and how many it leaves out.
+projectWarningCodes : List String -> <IO> (List (String, List String), Int)
+projectWarningCodes foreign =
+  let (shown, hidden) =
+    projectWarnings
+      (_ => omFromNames foreign omEmpty)
+      [("lib.mdk", "", rawRows), ("main.mdk", "", rawRows)]
+  (
+    map
+      ((path, _, ds) =>
+        (path, map ((Diag _ code _ _ _ _) => diagIdText code) ds))
+      shown,
+    hidden,
+  )
+
+test "a report shows a module's own warnings in full and a library's by code" =
+  let every = [
+    "W-NONEXHAUSTIVE-CLAUSES",
+    "W-GUARD-INEXHAUSTIVE",
+    "W-PRELUDE-METHOD-SHADOW",
+  ]
   expectAll [
     expectEqual
-      [
-        "R-CANNOT-DERIVE",
-        "W-NONEXHAUSTIVE-CLAUSES",
-        "W-GUARD-INEXHAUSTIVE",
-        "W-PRELUDE-METHOD-SHADOW",
-      ]
-      (kept CompleteWarnings),
+      ([("lib.mdk", every), ("main.mdk", every)], 0)
+      (projectWarningCodes []),
     expectEqual
-      ["R-CANNOT-DERIVE", "W-PRELUDE-METHOD-SHADOW"]
-      (kept ProjectRunWarnings),
+      ([("lib.mdk", ["W-PRELUDE-METHOD-SHADOW"]), ("main.mdk", every)], 2)
+      (projectWarningCodes ["lib.mdk"]),
   ]
 
 test "a module named by an unbound name is kept though it exports none of them" =

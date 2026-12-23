@@ -3,9 +3,10 @@
 -- (`autoPrintWanted`, types/typecheck.mdk).  Pure functions over the AST; no
 -- typechecker state.
 
-import frontend.ast.{Decl(..), Expr(..), Loc(..), letBindName}
+import frontend.ast.{Decl(..), Expr(..), Loc(..), NameRef(..)}
 import frontend.ast_walk.{mapChildExprs}
-import frontend.marker.{declBodies, declRefs, localBoundNames}
+import frontend.marker.{declBodies}
+import list.{findMap}
 import support.util.{anyList}
 
 -- A spelling under which a module's declarations can name a top-level `main`:
@@ -18,22 +19,26 @@ public export data MainSpelling = MainSpelling {
 
 -- The first use of a top-level `main` among [decls] under one of [spellings],
 -- located at the innermost span around it, else at its declaration.  The
--- module's own `main` binding may mention its own name.  A declaration that
--- binds a local of the spelling anywhere (a parameter, a `let`, a pattern) is
--- read as using that local, so none of its occurrences count.
+-- module's own `main` binding may mention its own name.
 export
 mainUseSite : List MainSpelling ->
   List Decl ->
   Option (Option Loc, MainSpelling)
 mainUseSite [] _ = None
 mainUseSite _ [] = None
-mainUseSite spellings (d :: rest) = match find (s => usesMainAs s d) spellings
-  Some s =>
-    let at = match firstVarSpan s.msName (declBodies d)
-      Some l => Some l
-      None => declSite d
-    Some (at, s)
-  None => mainUseSite spellings rest
+mainUseSite spellings (d :: rest) =
+  match findMap (s => map (at => (at, s)) (mainUseIn s d)) spellings
+    Some found => Some found
+    None => mainUseSite spellings rest
+
+-- Where [d] uses the top-level `main` that [s] spells.
+mainUseIn : MainSpelling -> Decl -> Option (Option Loc)
+mainUseIn s d
+  | isNone s.msOwner && definesMain d = None
+  | otherwise =
+    map
+      (at => if isNone at then declSite d else at)
+      (firstTopUse s.msName (declBodies d))
 
 declSite : Decl -> Option Loc
 declSite (DAttrib _ d) = declSite d
@@ -48,25 +53,6 @@ mainUsedMsg s = match s.msOwner
   Some m =>
     "`\{s.msName}` is the `main` of module `\{m}`, the program body, not a value: it is never initialised, so another binding cannot use it; move the shared value into its own exported binding in `\{m}` and use that instead"
 
-usesMainAs : MainSpelling -> Decl -> Bool
-usesMainAs s d =
-  not (isNone s.msOwner && definesMain d)
-    && anyList (== s.msName) (declRefs d)
-    && not (anyList (== s.msName) (localBoundNames [d] ++ localFunNames d))
-
--- The names the `let` and `where` functions of [d] define, which
--- `localBoundNames` leaves out (it counts only their parameters).
-localFunNames : Decl -> List String
-localFunNames d =
-  let found = Ref []
-  each (walkLocated (visitLetGroup found) None) (declBodies d)
-  !found
-
-visitLetGroup : Ref (List String) -> Option Loc -> Expr -> Unit
-visitLetGroup found _ (ELetGroup binds _) =
-  found := map letBindName binds ++ !found
-visitLetGroup _ _ _ = ()
-
 -- Whether [decls] define a top-level `main`.
 export
 definesTopMain : List Decl -> Bool
@@ -77,18 +63,25 @@ definesMain (DAttrib _ d) = definesMain d
 definesMain (DFunDef _ "main" _ _ _ _) = True
 definesMain _ = False
 
--- The innermost span around the first occurrence of [name] in [bodies].
-firstVarSpan : String -> List Expr -> Option Loc
-firstVarSpan name bodies =
+-- The innermost span around the first occurrence of [name] in [bodies] that names
+-- a top-level binding; the span is None where nothing around it carries one.  Such
+-- an occurrence is stamped `Global`, and one of a local of that spelling `Local`
+-- (`frontend/resolve.mdk`, `stampExpr`).
+firstTopUse : String -> List Expr -> Option (Option Loc)
+firstTopUse name bodies =
   let found = Ref None
-  let _ = map (walkLocated (visitVar name found) None) bodies
+  let _ = map (walkLocated (visitTopUse name found) None) bodies
   !found
 
-visitVar : String -> Ref (Option Loc) -> Option Loc -> Expr -> Unit
-visitVar name found at (EVar x | ERef x _) = match !found
-  None => if x == name then found := at
+visitTopUse : String -> Ref (Option (Option Loc)) -> Option Loc -> Expr -> Unit
+visitTopUse name found at e = match !found
+  None => if namesTopLevel name e then found := Some at
   Some _ => ()
-visitVar _ _ _ _ = ()
+
+namesTopLevel : String -> Expr -> Bool
+namesTopLevel name (EVar x | ERef x (Global _) | EMethodAt x (Global _) _ | EDictAt x (Global _) _) =
+  x == name
+namesTopLevel _ _ = False
 
 -- Visit every subexpression of [e] top-down with the innermost `ELoc` span
 -- enclosing it.

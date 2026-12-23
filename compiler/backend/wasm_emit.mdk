@@ -2084,6 +2084,7 @@ emitLitI32 : WasmEmit -> Lit -> (List String, WTy)
 -- layer-17 §2.1: scalar mode is now uniformly i64 (Int/Bool/Unit all i64 0/1/value)
 -- so >2^30 Int arithmetic computes in i64 and never truncates.
 emitLitI32 _ (LInt n) = (["i64.const " ++ intToString n], WInt)
+emitLitI32 _ (LByte n) = (["i64.const " ++ intToString n], WInt)
 emitLitI32 _ (LBool b) = ([if b then "i64.const 1" else "i64.const 0"], WBool)
 emitLitI32 _ LUnit = (["i64.const 0"], WUnit)
 emitLitI32 emit (LFloat _) =
@@ -4623,6 +4624,7 @@ emitLitRef prog (LInt n) =
     ["i32.const " ++ intToString n, "ref.i31"]
   else
     ["i64.const " ++ intToString n, boxIntW prog]
+emitLitRef _ (LByte n) = ["i32.const " ++ intToString n, "ref.i31"]
 emitLitRef _ (LBool b) = [if b then "i32.const 1" else "i32.const 0", "ref.i31"]
 emitLitRef _ LUnit = ["i32.const 0", "ref.i31"]
 -- W8b: a Float literal in ref-mode boxes the double into a `(struct $float (f64))`.

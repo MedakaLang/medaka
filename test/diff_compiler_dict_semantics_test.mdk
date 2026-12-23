@@ -7127,7 +7127,7 @@ schemeTable = [
   },
 ]
 
--- # Section 5 -- the DEMOTED warning reaches every verb, and NOTHING ELSE does
+-- # Section 5 -- a warning or a reject reaches every verb
 --
 -- Lifted from the shell gate's `VERBS` table (F-3d / #614/#311: a hard
 -- `T-CONFLICTING-IMPL` became the `W-INCOMPARABLE-IMPLS` warning, and a
@@ -7135,12 +7135,8 @@ schemeTable = [
 -- `build`). `verb` names which spawn a row grades; `assertion` grades that
 -- spawn's STDERR ALONE -- an imported module's warnings, since the entry
 -- module's own warnings land on `check`'s stdout instead (`checkRoute`'s
--- multi-module arm), which Section 1 already grades. `AEmpty` rows are half
--- the section and the more easily lost half: the first fix for the silence
--- surfaced the whole `matchWarnings` channel (issue 1185's cross-module
--- constructor-oracle spew, measured 0 -> 4896 stderr lines on
--- `compiler/driver/medaka_cli.mdk`), so a clean program getting NOTHING on
--- run/build stderr is what pins that the filter stayed narrow.
+-- multi-module arm), which Section 1 already grades. `AEmpty` rows pin that a clean
+-- program gets nothing on the run and build stderr.
 
 data VAssertion =
   | AEmpty
@@ -7395,7 +7391,7 @@ verbTable = [
   VerbRow {
     ventry = "s6-t4-channel-multimodule/main.mdk",
     vlabel =
-      "...and ONLY the error: lib.mdk also carries a deliberate `W-NONEXHAUSTIVE`, an imported modules NON-allowlisted warning, which must not reach `run`s stderr -- #1185s 0 -> 4896 stderr lines",
+      "...and ONLY the error: lib.mdk also carries a deliberate `W-NONEXHAUSTIVE`, and a rejected program reports its errors alone",
     verb = "run",
     assertion = ANot "non-exhaustive",
   },
@@ -7409,14 +7405,13 @@ verbTable = [
   },
   VerbRow {
     ventry = "s6-t4-channel-multimodule/main.mdk",
-    vlabel =
-      "...and `build` withholds that imported `W-NONEXHAUSTIVE`, the same negative half",
+    vlabel = "...and `build` withholds the warning beside the error too",
     verb = "build",
     assertion = ANot "non-exhaustive",
   },
   VerbRow {
     ventry = "s6-t4-channel-multimodule/main.mdk",
-    vlabel = "`check` withholds the imported `W-NONEXHAUSTIVE` from stderr too",
+    vlabel = "`check` withholds the warning beside the error too",
     verb = "check",
     assertion = ANot "non-exhaustive",
   },
@@ -7464,28 +7459,28 @@ verbTable = [
   VerbRow {
     ventry = "s6-1c-multimodule-overlap/main.mdk",
     vlabel =
-      "🚨 THE REGRESSION `cohSoftInScope` TRADED FOR THE DE-DUPLICATION: human `check` reported the pair for the ENTRY and for the split-across-modules case but NOTHING AT ALL when it sat in an imported module -- 0 occurrences on either channel while --json/run/build all said 1. Measured across all seven graph positions a pair can occupy. `dropEntryTriple` closes it; this row is the only thing that grades `check` for a NON-ENTRY module",
+      "🚨 THE REGRESSION `cohSoftInScope` TRADED FOR THE DE-DUPLICATION: human `check` reported the pair for the ENTRY and for the split-across-modules case but NOTHING AT ALL when it sat in an imported module -- 0 occurrences on either channel while --json/run/build all said 1. Measured across all seven graph positions a pair can occupy. This row is the only thing that grades `check` for a NON-ENTRY module",
     verb = "check",
     assertion = AOnce "lib.mdk:[0-9]+:[0-9]+: overlapping impls of C",
   },
   VerbRow {
     ventry = "s6-1c-multimodule-overlap/main.mdk",
     vlabel =
-      "...and ONLY the demoted code: lib.mdk also carries a deliberate W-NONEXHAUSTIVE, an IMPORTED module`s non-coherence warning, which `check` must NOT pull onto stderr. This is what makes the multi-module rows able to fail -- every other fixture in the corpus is clean, so an EMPTY row could not tell \"one code\" from \"the whole channel\"",
+      "...and that module`s other warnings are reported with it, once and at its own span: lib.mdk also carries a deliberate W-NONEXHAUSTIVE",
     verb = "check",
-    assertion = ANot "non-exhaustive",
+    assertion = AOnce "lib.mdk:[0-9]+:[0-9]+: non-exhaustive match on .Colour.",
   },
   VerbRow {
     ventry = "s6-1c-multimodule-overlap/main.mdk",
-    vlabel = "...nor may `run` surface that imported W-NONEXHAUSTIVE",
+    vlabel = "...`run` reports that imported W-NONEXHAUSTIVE too",
     verb = "run",
-    assertion = ANot "non-exhaustive",
+    assertion = AOnce "lib.mdk:[0-9]+:[0-9]+: non-exhaustive match on .Colour.",
   },
   VerbRow {
     ventry = "s6-1c-multimodule-overlap/main.mdk",
-    vlabel = "...nor `build`",
+    vlabel = "...and so does `build`",
     verb = "build",
-    assertion = ANot "non-exhaustive",
+    assertion = AOnce "lib.mdk:[0-9]+:[0-9]+: non-exhaustive match on .Colour.",
   },
   VerbRow {
     ventry = "s6-1c-multimodule-overlap/main.mdk",
@@ -7509,15 +7504,13 @@ verbTable = [
   },
   VerbRow {
     ventry = "s6-1c-unrelated-warning-not-surfaced.mdk",
-    vlabel =
-      "S-warning-parity (#2400/F4, this diff): single-file `run` now surfaces the FULL warning channel, not just the coherence allowlist -- #1185`s cross-module constructor-oracle spew this row used to guard against cannot fire single-file (no imported constructor universe to draw from), so `W-NONEXHAUSTIVE` correctly reaches `run` here now. This row FLIPPED from EMPTY; see the fixture`s own header for the updated spec derivation",
+    vlabel = "single-file `run` surfaces the full warning channel",
     verb = "run",
     assertion = AHas "non-exhaustive match on .Colour.",
   },
   VerbRow {
     ventry = "s6-1c-unrelated-warning-not-surfaced.mdk",
-    vlabel =
-      "...and the same on `build` -- single-file `build` shares the widened arm, and #1185`s spew (the 0 -> 4896 lines measurement this row`s name refers to) is a MULTI-MODULE-only failure mode, unaffected here",
+    vlabel = "...and so does `build`",
     verb = "build",
     assertion = AHas "non-exhaustive match on .Colour.",
   },
@@ -8125,8 +8118,8 @@ spanTable = [
   SpanRow {
     entry = "undetermined-nested-class-value-main.mdk",
     label =
-      "§6.2 T4: a value `main` whose body carries no location of its own is reported at the `main` binding, not at line 1",
-    want = "5:0",
+      "§6.2 T4: a value `main` whose body is a constructor application is reported at the start of that body, not at line 1",
+    want = "5:7",
   },
   SpanRow {
     entry = "undetermined-method-goal-default-body.mdk",

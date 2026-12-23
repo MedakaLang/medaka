@@ -121,7 +121,6 @@ import types.tc_diag_text.{
   ambiguousImplMsg,
   elselessIfHelp,
   ordinalWord,
-  qualifiedIfaceLabel,
   requiresUnroutedMsg,
   sigVarGoalMsg,
   uncoveredGoalMsg,
@@ -144,10 +143,11 @@ import types.tc_env.{
 }
 import types.tc_diag.{
   boundaryOwnsOpen,
+  malformedImplAnswers,
+  noteMalformedImplAnswer,
   pushAmbiguityAt,
   pushBoundaryAmbiguity,
   pushNoImplError,
-  pushNoImplErrorAs,
   pushTypeErrorHelpFixAt,
   pushTypeErrorOnceAt,
   pushTypeErrorOncePerSite,
@@ -1304,11 +1304,17 @@ consumeExactReturnOutcome mctx univ request resolution =
         (map prerequisiteObligation prerequisites)
     Deferred _ _ => ()
     Insoluble wanted MissingInstance =>
-      pushNoImplError
-        mctx
-        wanted.predicate.predicateInterface
-        request.mrrLoc
-        wanted.predicate.predicateArguments
+      let iface = wanted.predicate.predicateInterface
+      let args = map normalize wanted.predicate.predicateArguments
+      if goalIsAmbiguous mctx iface args request.mrrScope then
+        checkUndeterminedObligations
+          mctx
+          iface
+          args
+          request.mrrLoc
+          request.mrrScope
+      else
+        pushNoImplError mctx iface request.mrrLoc args
     Insoluble _ (AmbiguousInstances _) =>
       panic "ordinary return solver produced an unrendered ambiguity"
     Insoluble _ (ResolutionCycle _) =>
@@ -1592,6 +1598,8 @@ checkOneCallObligationNoImpl mctx iface args loc scope =
     (flatMap monoUnboundIds args) then
     -- A variable of the goal is one an earlier diagnostic explained.
     ()
+  else if goalIsAmbiguous mctx iface args scope then
+    checkUndeterminedObligations mctx iface args loc scope
   else
     -- reportNumOrNoImpl is a strict superset
     -- of pushNoImplError — it reframes a ground `Num`-obligation tracing to a numeric
@@ -1665,6 +1673,31 @@ checkUndeterminedObligations mctx iface args loc scope =
       scope
       loc
 
+-- Whether an unmatched goal is an undetermined one with two impls or more to choose
+-- between (`reportUndeterminedGoal`).  The matchers bind no variable of a goal, so an
+-- open goal several impls would accept fails to match just as one no impl accepts does.
+goalIsAmbiguous : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
+goalIsAmbiguous mctx iface args scope =
+  let rigidIds = mctx.mcCells.declaredSigVarIds.value
+  match goalCandidates mctx rigidIds args (goalRows mctx iface args)
+    [] => False
+    unifying =>
+      isEmptyL (sigCellsOf rigidIds (flatMap monoVarCells args))
+        && not (undeterminedGoalExempt mctx iface args scope)
+        && reachesMany
+          (verdictReach
+            mctx
+            rigidIds
+            (goalWindowOf mctx.mcGraph [])
+            iface
+            args
+            scope
+            unifying)
+
+reachesMany : GoalReach -> Bool
+reachesMany ReachMany = True
+reachesMany _ = False
+
 -- The candidates an undetermined goal's verdict counts: `determinationCandidates`,
 -- or, when a sibling refutes every one of them, every candidate `rowCountsFor`
 -- keeps.  Such a goal has no type that satisfies the boundary's goals together,
@@ -1736,24 +1769,23 @@ reportUndeterminedGoal mctx rigidIds window iface args scope loc =
         ReachMany => pushBoundaryAmbiguity mctx rigidIds args loc iface.irName
         _ => ()
 
--- DIAGNOSTIC-CODES-DESIGN `T-NO-IMPL` for an undetermined goal.  A one-position
--- goal names its interface by its declaring module, so the diagnostic says which
--- of two same-spelled declarations lacks an impl; a vector renders each variable
--- as `_`.
+-- DIAGNOSTIC-CODES-DESIGN `T-NO-IMPL` for an undetermined goal.  A vector renders
+-- each variable as `_`.
 export
 reportUndeterminedNoImpl : ModuleCtx ->
   IfaceRef ->
   List Mono ->
   Option Loc ->
   Unit
-reportUndeterminedNoImpl mctx iface [a] loc =
-  pushNoImplErrorAs mctx iface (qualifiedIfaceLabel iface) loc [a]
-reportUndeterminedNoImpl mctx iface args loc =
-  pushTypeErrorOnceAt
-    mctx
-    TNoImpl
-    loc
-    (undeterminedNoImplMsg mctx.mcGraph iface.irName args)
+reportUndeterminedNoImpl mctx iface [a] loc = pushNoImplError mctx iface loc [a]
+reportUndeterminedNoImpl mctx iface args loc
+  | malformedImplAnswers mctx iface args = noteMalformedImplAnswer mctx loc
+  | otherwise =
+    pushTypeErrorOnceAt
+      mctx
+      TNoImpl
+      loc
+      (undeterminedNoImplMsg mctx.mcGraph iface.irName args)
 
 -- The verdict on a boundary's goals that determination left open, once the
 -- group's schemes are registered.  A goal is this boundary's to judge when it has a

@@ -1409,7 +1409,7 @@ tyParamSources (p :: ps) [] = p :: tyParamSources ps []
 --
 -- ⚠️ The `Expr` walkers are deliberately NOT here.  There are five of them
 -- (`exprLoc` in types/typecheck.mdk AND a differently-behaved `exprLoc` in
--- frontend/desugar.mdk, `firstExprLoc` in frontend/resolve.mdk,
+-- frontend/desugar.mdk, `firstExprLoc` in frontend/ast_walk.mdk,
 -- `clauseBodyLoc` in frontend/exhaust.mdk, `implBodyLoc` in
 -- types/typecheck.mdk) and they are five DIFFERENT judgments — shallow vs
 -- app-head-descending vs deep pre-order vs guard-arm-descending vs

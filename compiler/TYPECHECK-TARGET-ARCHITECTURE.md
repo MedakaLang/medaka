@@ -1011,9 +1011,9 @@ both landed — see item 9. #2549 is landed for its first half only — see item
    `{"file":…,"diagnostics":[]}` rows for clean modules and `run --json` drops them
    (`nonEmptyTriples`), so a consumer keying on `files[0].file` sees a different document.
    (c) On the ACCEPT path there is nothing to match — a clean `run --json` emits no envelope
-   at all (`flushRunEnvelope`'s `([], []) => ()`), and a multi-module program's warnings are
-   not reported by `run` at all (#2818). Both are pre-existing and reproduce on the base arm;
-   `run --help` describes them as they are.
+   at all (`flushRunEnvelope`'s `([], []) => ()`), and of a library's modules `run`
+   reports only the warnings about how the program's modules compose (`projectWarnings`);
+   `run --help` describes both.
    **`T-RESIDUAL` is a new diagnostic code** and is now a row in
    `compiler/DIAGNOSTIC-CODES-DESIGN.md`. Nothing known reaches it: `test/diag_census.sh`
    only sees codes that FIRE, so its "0 undocumented" was structurally blind to this one.

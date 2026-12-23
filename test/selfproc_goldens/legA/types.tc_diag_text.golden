@@ -133,6 +133,7 @@ joinDomainMsg : List String -> String
 joinMismatchMsg : String -> String -> String
 kindDomainName : Kind -> String
 kindName : Kind -> String
+labelOriginPhrase : Atom -> String
 lambdaCallMeantHelp : String -> List String -> String
 lambdaWhereValueMsg : Option (List String) -> Int -> String -> String
 letRecNonFunctionMsg : String -> String
@@ -176,7 +177,6 @@ pinsTyvarMsg : String -> Ty -> List String -> String
 prependConflict : Option String -> List TcDiag -> List TcDiag
 prependDiagOpt : DiagCode -> Int -> Option String -> Option String -> List TcDiag -> List TcDiag
 prependIncomparable : Option String -> List TcDiag -> List TcDiag
-qualifiedIfaceLabel : IfaceRef -> String
 qualifierBinderTypeMsg : String -> String -> String
 quotedNames : List String -> String
 renderAtomsOrEmpty : List Atom -> String
@@ -195,6 +195,8 @@ rowText : String -> String
 sameSpellingHint : Mono -> Mono -> Option String
 shadowIfaceLabel : IfaceRef -> String
 shapeMismatchHint : Mono -> Mono -> Option String
+sharedLabelClause : String -> List Atom -> String -> List Atom -> String
+sharesLabelSpelling : Atom -> Atom -> Bool
 siblingSharedSigVarMsg : String -> String -> String -> String
 sigOverExpansiveMsg : String -> Ty -> Option String -> String
 sigTooGeneralMsg : String -> Ty -> String

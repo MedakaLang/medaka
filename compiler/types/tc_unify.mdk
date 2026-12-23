@@ -101,7 +101,7 @@ import types.tc_diag_text.{
   deferRequiresMonadMsg, doRequiresMonadMsg, elselessIfHelp,
   indexRowMismatchMsg, joinMismatchMsg, paramVarianceMismatchMsg,
   patternIndexMsg, renderFlatRow, residualFailureMsg, sameSpellingHint,
-  shapeMismatchHint, starSpelling
+  sharedLabelClause, shapeMismatchHint, starSpelling
 }
 import types.effect_authority.{
   Authority(..),
@@ -825,7 +825,7 @@ export
 effectLeakMsg : GraphCtx -> List Atom -> List Atom -> String
 effectLeakMsg gctx bound extras =
   let render = if ioJoinIsNarrowed gctx then renderAtomsListed else renderAtoms
-  "performs <\{render extras}> where only <\{render bound}> is allowed\{ioJoinClause gctx bound extras}"
+  "performs <\{render extras}> where only <\{render bound}> is allowed\{ioJoinClause gctx bound extras}\{sharedLabelClause "performed one" extras "allowed one" bound}"
 
 -- What `IO` means on the selected profile, for a message whose rows hold all of
 -- it: a reader who wrote `IO` cannot otherwise tell why a host label is missing.

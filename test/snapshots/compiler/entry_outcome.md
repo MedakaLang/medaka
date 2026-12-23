@@ -1,12 +1,15 @@
 # META
-source_lines=130
+source_lines=132
 stages=DESUGAR,MARK
 # SOURCE
 import types.invocation_basis.{frozenInvocationView}
 import support.util.{reverseL}
 -- The checked main-shape facts published at the end of a typecheck drive.
 
-import frontend.ast.{EvId, TyConOrigin(..), Decl(..), Expr(..), Ty(..), Loc}
+import frontend.ast.{
+  EvId, TyConOrigin(..), Decl(..), Expr(..), Ty(..), Loc, orElseLoc
+}
+import frontend.ast_walk.{firstExprLoc}
 import types.repr.{Mono(..), Scheme(..), normalize, IfaceRef(..)}
 import types.tc_types.{
   GraphCtx(..), ModuleCtx(..), DriveOutputs(..), InvocationView(..)
@@ -128,14 +131,14 @@ export
 mainBodySpan : List Decl -> Option Loc
 mainBodySpan [] = None
 mainBodySpan ((DAttrib _ d) :: rest) = mainBodySpan (d :: rest)
-mainBodySpan ((DFunDef _ "main" [] body site _) :: _) = match body
-  ELoc l _ => Some l
-  _ => Some site
+mainBodySpan ((DFunDef _ "main" [] body site _) :: _) =
+  orElseLoc (firstExprLoc body) (Some site)
 mainBodySpan (_ :: rest) = mainBodySpan rest
 # DESUGAR
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "frozenInvocationView" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "EvId" false) (mem "TyConOrigin" true) (mem "Decl" true) (mem "Expr" true) (mem "Ty" true) (mem "Loc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "EvId" false) (mem "TyConOrigin" true) (mem "Decl" true) (mem "Expr" true) (mem "Ty" true) (mem "Loc" false) (mem "orElseLoc" false))))
+(DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false) (mem "IfaceRef" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "ModuleCtx" true) (mem "DriveOutputs" true) (mem "InvocationView" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "EntryOutcome" true))))
@@ -164,12 +167,13 @@ mainBodySpan (_ :: rest) = mainBodySpan rest
 (DTypeSig true "mainBodySpan" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "mainBodySpan" ((PList)) (EVar "None"))
 (DFunDef false "mainBodySpan" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "mainBodySpan") (EBinOp "::" (EVar "d") (EVar "rest"))))
-(DFunDef false "mainBodySpan" ((PCons (PCon "DFunDef" PWild (PLit (LString "main")) (PList) (PVar "body") (PVar "site") PWild) PWild)) (EMatch (EVar "body") (arm (PCon "ELoc" (PVar "l") PWild) () (EApp (EVar "Some") (EVar "l"))) (arm PWild () (EApp (EVar "Some") (EVar "site")))))
+(DFunDef false "mainBodySpan" ((PCons (PCon "DFunDef" PWild (PLit (LString "main")) (PList) (PVar "body") (PVar "site") PWild) PWild)) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstExprLoc") (EVar "body"))) (EApp (EVar "Some") (EVar "site"))))
 (DFunDef false "mainBodySpan" ((PCons PWild (PVar "rest"))) (EApp (EVar "mainBodySpan") (EVar "rest")))
 # MARK
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "frozenInvocationView" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "EvId" false) (mem "TyConOrigin" true) (mem "Decl" true) (mem "Expr" true) (mem "Ty" true) (mem "Loc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "EvId" false) (mem "TyConOrigin" true) (mem "Decl" true) (mem "Expr" true) (mem "Ty" true) (mem "Loc" false) (mem "orElseLoc" false))))
+(DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false) (mem "IfaceRef" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "ModuleCtx" true) (mem "DriveOutputs" true) (mem "InvocationView" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "EntryOutcome" true))))
@@ -198,5 +202,5 @@ mainBodySpan (_ :: rest) = mainBodySpan rest
 (DTypeSig true "mainBodySpan" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "mainBodySpan" ((PList)) (EVar "None"))
 (DFunDef false "mainBodySpan" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "mainBodySpan") (EBinOp "::" (EVar "d") (EVar "rest"))))
-(DFunDef false "mainBodySpan" ((PCons (PCon "DFunDef" PWild (PLit (LString "main")) (PList) (PVar "body") (PVar "site") PWild) PWild)) (EMatch (EVar "body") (arm (PCon "ELoc" (PVar "l") PWild) () (EApp (EVar "Some") (EVar "l"))) (arm PWild () (EApp (EVar "Some") (EVar "site")))))
+(DFunDef false "mainBodySpan" ((PCons (PCon "DFunDef" PWild (PLit (LString "main")) (PList) (PVar "body") (PVar "site") PWild) PWild)) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstExprLoc") (EVar "body"))) (EApp (EVar "Some") (EVar "site"))))
 (DFunDef false "mainBodySpan" ((PCons PWild (PVar "rest"))) (EApp (EVar "mainBodySpan") (EVar "rest")))

@@ -101,7 +101,6 @@ import types.tc_diag_text.{
   missingImplMethodMsg,
   narrowsImplHeadMsg,
   pinsTyvarMsg,
-  qualifiedIfaceLabel,
   superContextNoImplMsg,
   superContextUndeclaredMsg,
   undeclaredImplPredicateMsg,
@@ -276,7 +275,8 @@ import frontend.ast.{
   sameTyConHead,
 }
 import types.repr.{
-  IfaceRef(..), Mono(..), lookupAssocI, normalize, ppEach, ppTy, ppTyAtom
+  IfaceRef(..), Mono(..), lookupAssocI, normalize, ppEach, ppTy, ppTyAtom,
+  qualifiedIfaceLabel
 }
 import map.{Map}
 import support.ordmap.{omEmpty, omFromNames, omHasKey, omKeys, omLookup, OrdMap}
@@ -300,7 +300,7 @@ import string.{join}
 import types.effect_authority.{Authority(..)}
 import types.effect_rows.{EffRow(..), effrowNorm}
 import frontend.desugar.{exprSpanLoc}
-import frontend.resolve.{firstExprLoc}
+import frontend.ast_walk.{firstExprLoc}
 import types.route_key.{ifaceWordOf}
 import types.superclass.{lookupPos, mapAll, superIfaceRef}
 import types.registry.{regKeyOfTab}
@@ -738,6 +738,8 @@ cohStep g0 s0 =
     TAuth _ => match s
       TAuth _ => MOk
       _ => MFail
+    -- `peelQual` leaves none at the head.
+    TQual _ _ => MFail
 
 -- [a] strictly more specific than [b]: b subsumes a but not a subsumes b
 cohStrictlyMoreSpecific : List Mono -> List Mono -> Bool
@@ -2627,7 +2629,7 @@ registerReceiverGiven gctx iface params inst scope = registerSlotPredGivens
 -- the first source span inside an impl-method body, for locating T-EFFECT-LAUNDER
 -- at the offending body rather than the shared interface signature.  Peels the
 -- let-chain a `let _ = putStr …; body` body desugars to (a partial mirror of
--- resolve.mdk's firstExprLoc, which is not exported); falls back at the call site
+-- `ast_walk.firstExprLoc`); falls back at the call site
 -- to the method-signature loc when the body carries no span.
 implBodyLoc : Expr -> Option Loc
 implBodyLoc (ELoc l _) = Some l

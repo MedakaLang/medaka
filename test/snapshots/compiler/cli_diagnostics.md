@@ -1,5 +1,5 @@
 # META
-source_lines=127
+source_lines=117
 stages=DESUGAR,MARK
 # SOURCE
 import driver.interface_files.{
@@ -10,9 +10,10 @@ import support.util.{joinNl}
 import support.stage_count.{stageExit}
 import support.timer.{emitAbortTotal, flushPerfSinkProse}
 import driver.diagnostics.{
-  Diag(..), pendingStaleNotice, pendingPreludeNotices, readDiagSrc, diagIsWarn,
-  cohWarnsOfTriple, joinedOrNone, renderTripleErrors, isCoherenceWarn
+  Diag(..), pendingStaleNotice, pendingPreludeNotices, readDiagSrc,
+  joinedOrNone, projectWarnings, renderTripleErrors
 }
+import support.ordmap.{OrdMap}
 
 export
 reportTrees : Option (String -> Unit) ->
@@ -105,36 +106,26 @@ emitWarningLines : List String -> <IO> Unit
 emitWarningLines [] = ()
 emitWarningLines ls = ePutStrLn (joinNl ls)
 
--- The loader puts the entry last. Only imported warnings hidden by the
--- coherence filter contribute to the additional-diagnostics count.
+-- The errors of a project's files, rendered; the warnings its report shows; and how
+-- many more its libraries carry (`projectWarnings`, which reads [foreignOf]).
 export
-locatedProjectDiags : List (String, List Diag) ->
+locatedProjectDiags : (Unit -> <IO> OrdMap Unit) ->
+  List (String, List Diag) ->
   <IO> (Option String, List (String, String, List Diag), Int)
-locatedProjectDiags results =
+locatedProjectDiags foreignOf results =
   let triples = map readDiagSrc results
-  (
-    joinedOrNone (flatMap renderTripleErrors triples),
-    map cohWarnsOfTriple triples,
-    length (flatMap hiddenWarnsOfTriple (dropEntryTriple triples)),
-  )
-
-hiddenWarnsOfTriple : (String, String, List Diag) -> List Diag
-hiddenWarnsOfTriple (_, _, diags) = filter isHiddenNonEntryWarn diags
-
-isHiddenNonEntryWarn : Diag -> Bool
-isHiddenNonEntryWarn d = diagIsWarn d && not (isCoherenceWarn d)
-
-dropEntryTriple : List (String, String, List Diag) ->
-  List (String, String, List Diag)
-dropEntryTriple [] = []
-dropEntryTriple [_] = []
-dropEntryTriple (t :: rest) = t :: dropEntryTriple rest
+  match joinedOrNone (flatMap renderTripleErrors triples)
+    Some errText => (Some errText, [], 0)
+    None =>
+      let (warns, hidden) = projectWarnings foreignOf triples
+      (None, warns, hidden)
 # DESUGAR
 (DUse false (UseGroup ("driver" "interface_files") ((mem "loadPreludeInterface" false) (mem "PreludeInputs" true) (mem "SideFile" true) (mem "staleLine" false) (mem "FileVerdict" false) (mem "checkPreludeElab" false) (mem "loadPreludeElab" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "emitAbortTotal" false) (mem "flushPerfSinkProse" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "pendingStaleNotice" false) (mem "pendingPreludeNotices" false) (mem "readDiagSrc" false) (mem "diagIsWarn" false) (mem "cohWarnsOfTriple" false) (mem "joinedOrNone" false) (mem "renderTripleErrors" false) (mem "isCoherenceWarn" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "pendingStaleNotice" false) (mem "pendingPreludeNotices" false) (mem "readDiagSrc" false) (mem "joinedOrNone" false) (mem "projectWarnings" false) (mem "renderTripleErrors" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false))))
 (DTypeSig true "reportTrees" (TyFun (TyApp (TyCon "Option") (TyFun (TyCon "String") (TyCon "Unit"))) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "FileVerdict") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "reportTrees" ((PVar "staging") (PVar "stop") (PVar "verdict")) (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "staging")) (EApp (EApp (EVar "staleLine") (EVar "TreesFile")) (EVar "verdict"))))
 (DTypeSig true "reportDecls" (TyFun (TyApp (TyCon "Option") (TyFun (TyCon "String") (TyCon "Unit"))) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))))
@@ -158,22 +149,15 @@ dropEntryTriple (t :: rest) = t :: dropEntryTriple rest
 (DTypeSig true "emitWarningLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "emitWarningLines" ((PList)) (ELit LUnit))
 (DFunDef false "emitWarningLines" ((PVar "ls")) (EApp (EVar "ePutStrLn") (EApp (EVar "joinNl") (EVar "ls"))))
-(DTypeSig true "locatedProjectDiags" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Int")))))
-(DFunDef false "locatedProjectDiags" ((PVar "results")) (EBlock (DoLet false false (PVar "triples") (EApp (EApp (EVar "map") (EVar "readDiagSrc")) (EVar "results"))) (DoExpr (ETuple (EApp (EVar "joinedOrNone") (EApp (EApp (EVar "flatMap") (EVar "renderTripleErrors")) (EVar "triples"))) (EApp (EApp (EVar "map") (EVar "cohWarnsOfTriple")) (EVar "triples")) (EApp (EVar "length") (EApp (EApp (EVar "flatMap") (EVar "hiddenWarnsOfTriple")) (EApp (EVar "dropEntryTriple") (EVar "triples"))))))))
-(DTypeSig false "hiddenWarnsOfTriple" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyApp (TyCon "List") (TyCon "Diag"))))
-(DFunDef false "hiddenWarnsOfTriple" ((PTuple PWild PWild (PVar "diags"))) (EApp (EApp (EVar "filter") (EVar "isHiddenNonEntryWarn")) (EVar "diags")))
-(DTypeSig false "isHiddenNonEntryWarn" (TyFun (TyCon "Diag") (TyCon "Bool")))
-(DFunDef false "isHiddenNonEntryWarn" ((PVar "d")) (EBinOp "&&" (EApp (EVar "diagIsWarn") (EVar "d")) (EApp (EVar "not") (EApp (EVar "isCoherenceWarn") (EVar "d")))))
-(DTypeSig false "dropEntryTriple" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
-(DFunDef false "dropEntryTriple" ((PList)) (EListLit))
-(DFunDef false "dropEntryTriple" ((PList PWild)) (EListLit))
-(DFunDef false "dropEntryTriple" ((PCons (PVar "t") (PVar "rest"))) (EBinOp "::" (EVar "t") (EApp (EVar "dropEntryTriple") (EVar "rest"))))
+(DTypeSig true "locatedProjectDiags" (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Int"))))))
+(DFunDef false "locatedProjectDiags" ((PVar "foreignOf") (PVar "results")) (EBlock (DoLet false false (PVar "triples") (EApp (EApp (EVar "map") (EVar "readDiagSrc")) (EVar "results"))) (DoExpr (EMatch (EApp (EVar "joinedOrNone") (EApp (EApp (EVar "flatMap") (EVar "renderTripleErrors")) (EVar "triples"))) (arm (PCon "Some" (PVar "errText")) () (ETuple (EApp (EVar "Some") (EVar "errText")) (EListLit) (ELit (LInt 0)))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "warns") (PVar "hidden")) (EApp (EApp (EVar "projectWarnings") (EVar "foreignOf")) (EVar "triples"))) (DoExpr (ETuple (EVar "None") (EVar "warns") (EVar "hidden")))))))))
 # MARK
 (DUse false (UseGroup ("driver" "interface_files") ((mem "loadPreludeInterface" false) (mem "PreludeInputs" true) (mem "SideFile" true) (mem "staleLine" false) (mem "FileVerdict" false) (mem "checkPreludeElab" false) (mem "loadPreludeElab" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "emitAbortTotal" false) (mem "flushPerfSinkProse" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "pendingStaleNotice" false) (mem "pendingPreludeNotices" false) (mem "readDiagSrc" false) (mem "diagIsWarn" false) (mem "cohWarnsOfTriple" false) (mem "joinedOrNone" false) (mem "renderTripleErrors" false) (mem "isCoherenceWarn" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "pendingStaleNotice" false) (mem "pendingPreludeNotices" false) (mem "readDiagSrc" false) (mem "joinedOrNone" false) (mem "projectWarnings" false) (mem "renderTripleErrors" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false))))
 (DTypeSig true "reportTrees" (TyFun (TyApp (TyCon "Option") (TyFun (TyCon "String") (TyCon "Unit"))) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "FileVerdict") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "reportTrees" ((PVar "staging") (PVar "stop") (PVar "verdict")) (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "staging")) (EApp (EApp (EVar "staleLine") (EVar "TreesFile")) (EVar "verdict"))))
 (DTypeSig true "reportDecls" (TyFun (TyApp (TyCon "Option") (TyFun (TyCon "String") (TyCon "Unit"))) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))))
@@ -197,13 +181,5 @@ dropEntryTriple (t :: rest) = t :: dropEntryTriple rest
 (DTypeSig true "emitWarningLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "emitWarningLines" ((PList)) (ELit LUnit))
 (DFunDef false "emitWarningLines" ((PVar "ls")) (EApp (EVar "ePutStrLn") (EApp (EVar "joinNl") (EVar "ls"))))
-(DTypeSig true "locatedProjectDiags" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Int")))))
-(DFunDef false "locatedProjectDiags" ((PVar "results")) (EBlock (DoLet false false (PVar "triples") (EApp (EApp (EMethodRef "map") (EVar "readDiagSrc")) (EVar "results"))) (DoExpr (ETuple (EApp (EVar "joinedOrNone") (EApp (EApp (EDictApp "flatMap") (EVar "renderTripleErrors")) (EVar "triples"))) (EApp (EApp (EMethodRef "map") (EVar "cohWarnsOfTriple")) (EVar "triples")) (EApp (EMethodRef "length") (EApp (EApp (EDictApp "flatMap") (EVar "hiddenWarnsOfTriple")) (EApp (EVar "dropEntryTriple") (EVar "triples"))))))))
-(DTypeSig false "hiddenWarnsOfTriple" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyApp (TyCon "List") (TyCon "Diag"))))
-(DFunDef false "hiddenWarnsOfTriple" ((PTuple PWild PWild (PVar "diags"))) (EApp (EApp (EMethodRef "filter") (EVar "isHiddenNonEntryWarn")) (EVar "diags")))
-(DTypeSig false "isHiddenNonEntryWarn" (TyFun (TyCon "Diag") (TyCon "Bool")))
-(DFunDef false "isHiddenNonEntryWarn" ((PVar "d")) (EBinOp "&&" (EApp (EVar "diagIsWarn") (EVar "d")) (EApp (EVar "not") (EApp (EVar "isCoherenceWarn") (EVar "d")))))
-(DTypeSig false "dropEntryTriple" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
-(DFunDef false "dropEntryTriple" ((PList)) (EListLit))
-(DFunDef false "dropEntryTriple" ((PList PWild)) (EListLit))
-(DFunDef false "dropEntryTriple" ((PCons (PVar "t") (PVar "rest"))) (EBinOp "::" (EVar "t") (EApp (EVar "dropEntryTriple") (EVar "rest"))))
+(DTypeSig true "locatedProjectDiags" (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Int"))))))
+(DFunDef false "locatedProjectDiags" ((PVar "foreignOf") (PVar "results")) (EBlock (DoLet false false (PVar "triples") (EApp (EApp (EMethodRef "map") (EVar "readDiagSrc")) (EVar "results"))) (DoExpr (EMatch (EApp (EVar "joinedOrNone") (EApp (EApp (EDictApp "flatMap") (EVar "renderTripleErrors")) (EVar "triples"))) (arm (PCon "Some" (PVar "errText")) () (ETuple (EApp (EVar "Some") (EVar "errText")) (EListLit) (ELit (LInt 0)))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "warns") (PVar "hidden")) (EApp (EApp (EVar "projectWarnings") (EVar "foreignOf")) (EVar "triples"))) (DoExpr (ETuple (EVar "None") (EVar "warns") (EVar "hidden")))))))))

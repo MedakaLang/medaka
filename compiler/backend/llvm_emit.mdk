@@ -6037,6 +6037,8 @@ emitMethod e env name iface _siteArity (RProj r path) _implRoutes methRoutes arg
   emitMethodDispatch e env name iface (RProj r path) methRoutes argOps
 emitMethod e _env name iface siteArity RNone _implRoutes _methRoutes argOps _ =
   emitMethodArgDispatch e name iface siteArity argOps
+emitMethod e _env name _iface _siteArity (RScalar tag) _implRoutes _methRoutes _argOps _ =
+  gapE e "scalar route \{tag} for method '\{name}'"
 -- native backend: a method whose RESULT mentions the interface/self
 -- type variable (map/ap/andThen) returns the CONTAINER; type its
 -- RKey-dispatched result as the impl's own type (tagToLTy tag) so a
@@ -7659,6 +7661,8 @@ dictWordOfRoute e env x0 = go x0
     go (RDictFwd d) = dictOperand e env d
     go (RProj r path) = loadSuperPath e (go r) (receiverPath e r path)
     go RNone = "0"
+    -- an operator's operand type, which selects no dictionary
+    go (RScalar _) = "0"
 
 -- A projection's path.  Its first index reads a `requires` dictionary when it is
 -- past the supers of an inherited default's receiver (`core_ir_lower.
@@ -12703,6 +12707,7 @@ litTy (LFloat _) = LTFloat
 litTy (LBool _) = LTBool
 litTy (LString _) = LTStr
 litTy (LChar _) = LTChar
+litTy (LByte _) = LTInt
 litTy (LU64 _ _) = LTU64
 litTy (LI64 _ _) = LTI64
 litTy LUnit = LTInt
@@ -14641,6 +14646,11 @@ emitPrint e v LTNum = emit e (rtLine e "" "void" "mdk_print_num" (i64Ops [v]))
 emitPrint e v LTU64 = emit e (rtLine e "" "void" "mdk_print_u64" (i64Ops [v]))
 -- an I64 cell: @mdk_print_num's I64 arm, which renders it signed.
 emitPrint e v LTI64 = emit e (rtLine e "" "void" "mdk_print_num" (i64Ops [v]))
+-- An unboxed register prints as the word `lookupVarG` turns it into.
+emitPrint e v LTFloatU = emitPrint e (boxFloat e v) LTFloat
+emitPrint e v LTU64U = emitPrint e (boxU64 e v) LTU64
+emitPrint e v LTU32U = emitPrint e (tagU32 e v) LTInt
+emitPrint e v LTI32U = emitPrint e (tagI32 e v) LTInt
 emitPrint _ _ LTCon =
   panic
     "llvm: cannot print an ADT value (`main` must reduce to a scalar Int/Bool/Float)"

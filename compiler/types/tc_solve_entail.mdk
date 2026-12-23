@@ -128,6 +128,7 @@ import types.tc_env.{
   builtinIfaceRef,
   dispHeadTab,
   oblIfaceKey,
+  openMalformedHead,
 }
 import types.tc_diag.{
   pushAmbiguityAt,
@@ -2266,8 +2267,14 @@ freshRowHeads mctx row = snd (freshRowHeadsTvs mctx row)
 -- stands for.
 export
 freshRowHeadsTvs : ModuleCtx -> ImplRow -> (List (String, Mono), List Mono)
-freshRowHeadsTvs mctx row = match implHeadScope mctx (ieRowTys row)
-  (tvs, _, heads) => (tvs, heads)
+freshRowHeadsTvs mctx row =
+  let head =
+    openMalformedHead
+      mctx.mcGraph.declEnvsRef.value.deData.deAliases
+      mctx.mcCells.bodyImplEnvRef.value
+      row
+  match implHeadScope mctx head
+    (tvs, _, heads) => (tvs, heads)
 
 export
 rowHeadMatches : List Mono -> ImplRow -> Bool

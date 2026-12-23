@@ -6,9 +6,10 @@ import support.util.{joinNl}
 import support.stage_count.{stageExit}
 import support.timer.{emitAbortTotal, flushPerfSinkProse}
 import driver.diagnostics.{
-  Diag(..), pendingStaleNotice, pendingPreludeNotices, readDiagSrc, diagIsWarn,
-  cohWarnsOfTriple, joinedOrNone, renderTripleErrors, isCoherenceWarn
+  Diag(..), pendingStaleNotice, pendingPreludeNotices, readDiagSrc,
+  joinedOrNone, projectWarnings, renderTripleErrors
 }
+import support.ordmap.{OrdMap}
 
 export
 reportTrees : Option (String -> Unit) ->
@@ -101,27 +102,16 @@ emitWarningLines : List String -> <IO> Unit
 emitWarningLines [] = ()
 emitWarningLines ls = ePutStrLn (joinNl ls)
 
--- The loader puts the entry last. Only imported warnings hidden by the
--- coherence filter contribute to the additional-diagnostics count.
+-- The errors of a project's files, rendered; the warnings its report shows; and how
+-- many more its libraries carry (`projectWarnings`, which reads [foreignOf]).
 export
-locatedProjectDiags : List (String, List Diag) ->
+locatedProjectDiags : (Unit -> <IO> OrdMap Unit) ->
+  List (String, List Diag) ->
   <IO> (Option String, List (String, String, List Diag), Int)
-locatedProjectDiags results =
+locatedProjectDiags foreignOf results =
   let triples = map readDiagSrc results
-  (
-    joinedOrNone (flatMap renderTripleErrors triples),
-    map cohWarnsOfTriple triples,
-    length (flatMap hiddenWarnsOfTriple (dropEntryTriple triples)),
-  )
-
-hiddenWarnsOfTriple : (String, String, List Diag) -> List Diag
-hiddenWarnsOfTriple (_, _, diags) = filter isHiddenNonEntryWarn diags
-
-isHiddenNonEntryWarn : Diag -> Bool
-isHiddenNonEntryWarn d = diagIsWarn d && not (isCoherenceWarn d)
-
-dropEntryTriple : List (String, String, List Diag) ->
-  List (String, String, List Diag)
-dropEntryTriple [] = []
-dropEntryTriple [_] = []
-dropEntryTriple (t :: rest) = t :: dropEntryTriple rest
+  match joinedOrNone (flatMap renderTripleErrors triples)
+    Some errText => (Some errText, [], 0)
+    None =>
+      let (warns, hidden) = projectWarnings foreignOf triples
+      (None, warns, hidden)

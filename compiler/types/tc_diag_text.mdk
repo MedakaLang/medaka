@@ -73,7 +73,7 @@ import types.tc_types.{
   MethodBodyKind(..),
   RecordInfo,
 }
-import list.{filterMap, lookup, take}
+import list.{filterMap, findMap, lookup, take}
 import support.diag_codes.{DiagCode(..)}
 import types.publish.{TcDiag(..), tcCode}
 import support.util.{
@@ -94,7 +94,10 @@ import support.util.{
   splitOnChar,
   startsWith,
 }
-import types.effect_rows.{Atom(..), effLabelName, Effvar(..), renderAtoms}
+import types.effect_rows.{
+  Atom(..), atomKey, atomLabel, atomLabelOf, effLabelName, effLabelOrigin,
+  Effvar(..), renderAtoms
+}
 import types.effect_authority.{authIsTop, Authority(..)}
 
 -- The directed judgment `required <= allowed` failed against an allowed row the
@@ -159,7 +162,7 @@ joinMismatchMsg a b =
 export
 indexRowMismatchMsg : List Atom -> List Atom -> String
 indexRowMismatchMsg l1 l2 =
-  "effect index mismatch: <\{renderAtoms l1}> vs <\{renderAtoms l2}>; an effect row in a type argument is invariant, so write the same row on both sides or use a row variable, \{openRowHint l1}"
+  "effect index mismatch: <\{renderAtoms l1}> vs <\{renderAtoms l2}>; an effect row in a type argument is invariant, so write the same row on both sides or use a row variable, \{openRowHint l1}\{sharedLabelClause "one" l1 "other" l2}"
 
 -- The "make it row-polymorphic" spelling for a row that may be EMPTY: `<>` has no
 -- labels, so the naive `<\{renderAtoms l1} | e>` renders the un-writable `< | e>`.
@@ -172,7 +175,7 @@ openRowHint atoms = "`<\{renderAtoms atoms} | e>`"
 export
 closedRowMismatchMsg : List Atom -> List Atom -> String
 closedRowMismatchMsg l1 l2 =
-  "effect rows <\{renderAtoms l1}> and <\{renderAtoms l2}> cannot be made equal: the two values must have one type, and this position neither widens nor narrows a row; write the same row on both sides"
+  "effect rows <\{renderAtoms l1}> and <\{renderAtoms l2}> cannot be made equal: the two values must have one type, and this position neither widens nor narrows a row; write the same row on both sides\{sharedLabelClause "one" l1 "other" l2}"
 
 export
 patternDomainMsg : String -> String -> String
@@ -480,7 +483,7 @@ starSpelling n None = "`\{n}` pattern-ranging, `@L*` or `Authority L*`"
 export
 paramVarianceMismatchMsg : List Atom -> List Atom -> String
 paramVarianceMismatchMsg l1 l2 =
-  "effect row mismatch inside a non-covariant type argument: <\{renderAtoms l1}> vs <\{renderAtoms l2}>; the two rows must be equal here, so write the same row on both sides, or eta-expand a freshly built function, `(s => f s)`"
+  "effect row mismatch inside a non-covariant type argument: <\{renderAtoms l1}> vs <\{renderAtoms l2}>; the two rows must be equal here, so write the same row on both sides, or eta-expand a freshly built function, `(s => f s)`\{sharedLabelClause "one" l1 "other" l2}"
 
 -- A selected instance whose head writes another effect row than the type it
 -- was selected for.  Both are rendered under one naming, so a variable the two
@@ -605,6 +608,23 @@ idConflictHelp (name, o1, o2) =
     else
       "import the one you mean instead of declaring a second type with that name"
   "two different types share the name `\{name}`: one comes from \{originPhrase o1}, the other from \{originPhrase o2}; \{remedy}"
+
+-- What tells apart two effect labels of one spelling in a message that prints both
+-- rows: where each is declared.  [one] and [other] say which row is which.
+export
+sharedLabelClause : String -> List Atom -> String -> List Atom -> String
+sharedLabelClause one xs other ys =
+  match findMap (x => map (y => (x, y)) (find (sharesLabelSpelling x) ys)) xs
+    None => ""
+    Some (x, y) =>
+      let lead = if one == "one" then one else "the \{one}"
+      "; two different effects share the name `\{atomLabel x}`: \{lead} comes from \{labelOriginPhrase x}, the \{other} from \{labelOriginPhrase y}"
+
+sharesLabelSpelling : Atom -> Atom -> Bool
+sharesLabelSpelling a b = atomLabel a == atomLabel b && atomKey a /= atomKey b
+
+labelOriginPhrase : Atom -> String
+labelOriginPhrase = atomLabelOf >> effLabelOrigin >> originPhrase
 
 -- User vocabulary, never a constructor spelling (ERROR-QUALITY.md §1).  The
 -- unresolved case is unreachable from `firstIdConflict` (a conflict needs two
@@ -945,7 +965,7 @@ bangOnBoolHelp =
 export
 contraRowMsg : List Atom -> List Atom -> List Atom -> String
 contraRowMsg le la extras =
-  "a function whose parameter admits only <\{renderAtoms la}> is used where one admitting <\{renderAtoms le}> is expected, so a caller could pass an argument performing <\{renderAtoms extras}>; declare that parameter with <\{renderAtoms le}>"
+  "a function whose parameter admits only <\{renderAtoms la}> is used where one admitting <\{renderAtoms le}> is expected, so a caller could pass an argument performing <\{renderAtoms extras}>; declare that parameter with <\{renderAtoms le}>\{sharedLabelClause "performed one" extras "admitted one" la}"
 
 -- A lambda stands where the type expected is known and is no function.
 -- [names] are its parameters when each of them is a plain name.
@@ -1355,18 +1375,6 @@ boundaryAmbiguityMsg iface args ids
     let open = dedup (filterMap (i => lookup i ctx.value) ids)
     ambiguousGoalMsg (joinWith " " (iface :: shown)) open
 
--- An interface's name qualified by its declaring module (`mb.Sz`), for a diagnostic
--- that must say WHICH declaration lacks an impl when two modules declare the same
--- spelling.  An interface with no module origin renders bare, and so does one
--- declared by the flat single-file entry: `"__user__"` is a synthetic id, not a
--- name the user wrote (`originPhrase` treats it the same way).
-export
-qualifiedIfaceLabel : IfaceRef -> String
-qualifiedIfaceLabel ir = match ir.irOrigin
-  OriginModule "__user__" => ir.irName
-  OriginModule m => "\{m}.\{ir.irName}"
-  _ => ir.irName
-
 -- The goal is rendered with each declared variable under its declared name; the
 -- renderer names every other variable with a letter those names leave free.
 export
@@ -1529,7 +1537,7 @@ ffiArrowNote i arrows =
 export
 effectEscapeMsg : String -> List Atom -> List String -> List Atom -> String
 effectEscapeMsg name declared tail extras =
-  "`\{name}` performs <\{renderAtoms extras}> but its signature allows only \{renderDeclaredRow declared tail}; add <\{renderAtoms extras}> to the declared row"
+  "`\{name}` performs <\{renderAtoms extras}> but its signature allows only \{renderDeclaredRow declared tail}; add <\{renderAtoms extras}> to the declared row\{sharedLabelClause "performed one" extras "allowed one" declared}"
 
 -- The `help:` line of an effect that a binding performs beyond the closed
 -- row of its own signature.  [passed] is the row variable its arguments

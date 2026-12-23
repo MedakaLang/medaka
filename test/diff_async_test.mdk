@@ -650,7 +650,7 @@ lookalikeMain = unlines [
 ]
 
 lookalikeRefusal : String
-lookalikeRefusal = "no impl of core.Display for Async a Unit"
+lookalikeRefusal = "no impl of Display for Async a Unit"
 
 -- The three verbs' refusals of one program, written into `dir`.
 gradeLookalike : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
@@ -667,21 +667,21 @@ gradeLookalike param dir =
         expectSpawnFails
           (medakaBin ())
           ["run", entry]
-          "main.mdk:4:0: \{lookalikeRefusal}",
+          "main.mdk:4:7: \{lookalikeRefusal}",
       ),
       (
         "build",
         expectSpawnFails
           (medakaBin ())
           ["build", entry, "-o", "\{dir}/bin"]
-          "main.mdk:4:0: \{lookalikeRefusal}",
+          "main.mdk:4:7: \{lookalikeRefusal}",
       ),
       (
         "build --json",
         expectSpawnFails
           (medakaBin ())
           ["build", "--json", entry, "-o", "\{dir}/jbin"]
-          "\"code\":\"T-NO-IMPL\",\"help\":\"write `impl core.Display (Async a b)`\",\"kind\":\"type\",\"message\":\"\{lookalikeRefusal}\",\"range\":{\"end\":{\"character\":4,\"line\":3},\"start\":{\"character\":0,\"line\":3}}",
+          "\"code\":\"T-NO-IMPL\",\"help\":\"add `deriving (Display)` to `Async` or write `impl Display (Async a b)`\",\"kind\":\"type\",\"message\":\"\{lookalikeRefusal}\",\"range\":{\"end\":{\"character\":11,\"line\":3},\"start\":{\"character\":7,\"line\":3}}",
       ),
     ]
 

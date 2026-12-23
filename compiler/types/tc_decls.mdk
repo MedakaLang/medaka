@@ -102,6 +102,7 @@ import types.tc_env.{
   dtopFor,
   effTailNames,
   implAccFinish,
+  markMalformedHeads,
   importLocFor,
   kindHasArrow,
   kindPublicDataDecl,
@@ -294,6 +295,7 @@ buildDeclEnvs : GraphCtx ->
 buildDeclEnvs gctx acc coreRow modRows =
   let mods = coreRow :: modRows
   let a = declEnvAccOf gctx modRows acc
+  let deData = dataEnvFinish a.daData
   DeclEnvs {
     deModules = mods,
     deOrdIndex = a.daOrdIndex,
@@ -304,12 +306,10 @@ buildDeclEnvs gctx acc coreRow modRows =
     deAllDecls = declEnvDeclsOf mods,
     -- `IE` and `CE` inherit this fold's ordering and
     -- its must-run-after-`stampGraphTyOrigins` precondition, exactly as `deData`
-    -- does.  All three are pure folds over the same rows, none mutates a ref, and
-    -- none reads another's output -- so the order they are listed in is not
-    -- observable.  If a later unit gives any of them a side effect, that stops
-    -- being true and this comment is the thing it invalidates.
-    deData = dataEnvFinish a.daData,
-    deImpls = implAccFinish a.daImpls,
+    -- does.  All three are pure folds over the same rows and none mutates a ref;
+    -- `IE` reads `DE`'s aliases to find its malformed heads.
+    deData = deData,
+    deImpls = markMalformedHeads deData.deAliases (implAccFinish a.daImpls),
     deIfaces = classEnvFinish a.daIfaces,
     deMethods = a.daMethods,
     deKindsBefore = a.daSeeds.dsKinds,
