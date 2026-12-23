@@ -1,5 +1,5 @@
 # META
-source_lines=4196
+source_lines=4171
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -43,6 +43,7 @@ import ir.core_pass.{
   runPasses
 }
 import frontend.ast.{
+  methodLevelConstraints,
   isWildPat,
   variantArity,
   letBindName,
@@ -597,6 +598,7 @@ treeablePat (PAs _ _ _ p) = treeablePat p
 treeablePat (PRng _ _ _) = True
 treeablePat (PRec _ _ _ _) = True
 treeablePat (POr ps) = allList treeablePat ps
+treeablePat (PAnn _ _) = False
 
 compileArms : FailSite -> List Arm -> CTree
 compileArms site arms =
@@ -867,6 +869,7 @@ canonPat (PRec _ _ _ _) = PWild
 -- were one to reach it, a wildcard re-tested at a guarded leaf
 -- (`patNeedsGuard`) would still select the right arm.
 canonPat (POr _) = PWild
+canonPat (PAnn p _) = canonPat p
 
 -- ── matrix predicates / column analysis ────────────────────────────────────
 allWild : List Pat -> Bool
@@ -3882,37 +3885,9 @@ methodContextRows _ = []
 
 methodContextRow : String -> IfaceMethod -> List (String, Int)
 methodContextRow ifaceWord (IfaceMethod mname mty _ _) =
-  match listLen (methodLevelConstraintIfaces mty)
+  match listLen (methodLevelConstraints mty)
     0 => []
     n => [(ifaceMethodArityKey ifaceWord mname, n)]
-
--- the interface name of each method-level constraint in [ty], in declaration
--- order (peels TyConstrained/TyEffect like methodConstraintSlotIds).
-methodLevelConstraintIfaces : Ty -> List String
-methodLevelConstraintIfaces (TyConstrained cs t) =
-  flatMap constraintIfaceIfMethodLevel cs ++ methodLevelConstraintIfaces t
-methodLevelConstraintIfaces (TyEffect _ _ t) = methodLevelConstraintIfaces t
-methodLevelConstraintIfaces _ = []
-
-constraintIfaceIfMethodLevel : Constraint -> List String
-constraintIfaceIfMethodLevel (Constraint { constraintHead = ifaceName, constraintArgs = args })
-  | anyList tyMentionsTyVar args = [ifaceName]
-  | otherwise = []
-
--- does [t] mention an ordinary type variable?  Exactly typecheck's `tyVarNames`
--- being non-empty: a row atom's tail is an effect-namespace name, not a tyvar.
-tyMentionsTyVar : Ty -> Bool
-tyMentionsTyVar (TyVar _) = True
-tyMentionsTyVar (TyCon { tyConName = _ }) = False
-tyMentionsTyVar (TyApp a b) = tyMentionsTyVar a || tyMentionsTyVar b
-tyMentionsTyVar (TyFun a b) = tyMentionsTyVar a || tyMentionsTyVar b
-tyMentionsTyVar (TyTuple ts) = anyList tyMentionsTyVar ts
-tyMentionsTyVar (TyEffect _ _ t) = tyMentionsTyVar t
-tyMentionsTyVar (TyRow _ _ _) = False
-tyMentionsTyVar (TyAuth _ _) = False
-tyMentionsTyVar (TyConstrained _ t) = tyMentionsTyVar t
-tyMentionsTyVar (TyNamed _ t _) = tyMentionsTyVar t
-tyMentionsTyVar (TyQual t _ _) = tyMentionsTyVar t
 
 -- ── constructor → DECLARED field type-head names (native backend, Gap E2) ────
 -- Per data-constructor name: the head type-name of each declared field, IN
@@ -4216,7 +4191,7 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("ir" "core_opt_unfold") ((mem "inlineTrivialCalls" false) (mem "propagateLiteralGlobals" false) (mem "renameCapturingLocals" false))))
 (DUse false (UseGroup ("ir" "core_specialize") ((mem "specializeDictionaries" false) (mem "specializeWithReport" false) (mem "defaultSpecializeBudget" false))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "CorePass" true) (mem "PassConfig" true) (mem "PassRun" true) (mem "PassFault" true) (mem "defaultPassConfig" false) (mem "runPasses" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "isWildPat" false) (mem "variantArity" false) (mem "letBindName" false) (mem "noBinderId" false) (mem "BinderId" true) (mem "Lit" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "Pat" true) (mem "RecPatField" true) (mem "Expr" true) (mem "Arm" true) (mem "Guard" true) (mem "DoStmt" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Addr" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "hostRows" false) (mem "Attr" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "Ty" true) (mem "Constraint" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "OpPlace" true) (mem "Route" true) (mem "TyConOrigin" true) (mem "ifaceIdentity" false) (mem "guardMissName" false) (mem "defaultReceiverDict" false) (mem "patHasOr" false) (mem "orCandidates" false) (mem "paramCandidates" false) (mem "armCandidates" false) (mem "armHasOr" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "methodLevelConstraints" false) (mem "isWildPat" false) (mem "variantArity" false) (mem "letBindName" false) (mem "noBinderId" false) (mem "BinderId" true) (mem "Lit" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "Pat" true) (mem "RecPatField" true) (mem "Expr" true) (mem "Arm" true) (mem "Guard" true) (mem "DoStmt" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Addr" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "hostRows" false) (mem "Attr" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "Ty" true) (mem "Constraint" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "OpPlace" true) (mem "Route" true) (mem "TyConOrigin" true) (mem "ifaceIdentity" false) (mem "guardMissName" false) (mem "defaultReceiverDict" false) (mem "patHasOr" false) (mem "orCandidates" false) (mem "paramCandidates" false) (mem "armCandidates" false) (mem "armHasOr" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false) (mem "ifaceWordOf" false) (mem "evDictRoutesIn" false) (mem "evMethodRoutesIn" false) (mem "evSiteHeadIn" false) (mem "evSiteScalarIn" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "isGivenRooted" false) (mem "ifaceMethodArityKey" false) (mem "ifaceWordOfKey" false) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "entryKey" false) (mem "ImplSym" true) (mem "noImplSym" false) (mem "CProgram" true) (mem "DeclFacts" true) (mem "EntryFact" true) (mem "MethodResultFact" true) (mem "noDeclFacts" false) (mem "CallMode" true) (mem "CallSite" true) (mem "mkApp" false) (mem "leadingDictParams" false) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "FailSite" true) (mem "siteSentinelName" false) (mem "mapProgramBinders" false) (mem "BinderSite" true) (mem "obviousRuntimeType" false) (mem "withBinderRows" false) (mem "LinkedRows" true) (mem "LinkedInstance" true) (mem "LinkedMethod" true) (mem "LinkedTables" true) (mem "noLinkedRows" false) (mem "withLinkedRows" false) (mem "entryValueArity" false) (mem "entryArityKey" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapProg" false) (mem "freshBinderId" false))))
@@ -4371,6 +4346,7 @@ nodeTag _ = "?"
 (DFunDef false "treeablePat" ((PCon "PRng" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "treeablePat" ((PCon "PRec" PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "treeablePat" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "allList") (EVar "treeablePat")) (EVar "ps")))
+(DFunDef false "treeablePat" ((PCon "PAnn" PWild PWild)) (EVar "False"))
 (DTypeSig false "compileArms" (TyFun (TyCon "FailSite") (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyCon "CTree"))))
 (DFunDef false "compileArms" ((PVar "site") (PVar "arms")) (EApp (EApp (EApp (EVar "compileTree") (EVar "site")) (EApp (EApp (EVar "map") (EVar "armHasGuard")) (EVar "arms"))) (EApp (EApp (EVar "initialRows") (EVar "arms")) (ELit (LInt 0)))))
 (DTypeSig false "armHasGuard" (TyFun (TyCon "Arm") (TyCon "Bool")))
@@ -4482,6 +4458,7 @@ nodeTag _ = "?"
 (DFunDef false "canonPat" ((PCon "PRng" PWild PWild PWild)) (EVar "PWild"))
 (DFunDef false "canonPat" ((PCon "PRec" PWild PWild PWild PWild)) (EVar "PWild"))
 (DFunDef false "canonPat" ((PCon "POr" PWild)) (EVar "PWild"))
+(DFunDef false "canonPat" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "canonPat") (EVar "p")))
 (DTypeSig false "allWild" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Bool")))
 (DFunDef false "allWild" ((PVar "ps")) (EApp (EApp (EVar "allList") (EVar "isWildPat")) (EVar "ps")))
 (DTypeSig false "rowHasCon" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int")) (TyCon "Bool")))
@@ -5350,25 +5327,7 @@ nodeTag _ = "?"
 (DFunDef false "methodContextRows" ((PRec "DInterface" ((rf "name" (PVar "ifaceName")) (rf "ifaceOrigin" (PVar "o")) (rf "methods" None)) true)) (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EApp (EApp (EVar "methodContextRow") (EApp (EApp (EVar "ifaceWordOf") (EVar "o")) (EVar "ifaceName"))) (EVar "m")))) (EVar "methods")))
 (DFunDef false "methodContextRows" (PWild) (EListLit))
 (DTypeSig false "methodContextRow" (TyFun (TyCon "String") (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))))
-(DFunDef false "methodContextRow" ((PVar "ifaceWord") (PCon "IfaceMethod" (PVar "mname") (PVar "mty") PWild PWild)) (EMatch (EApp (EVar "listLen") (EApp (EVar "methodLevelConstraintIfaces") (EVar "mty"))) (arm (PLit (LInt 0)) () (EListLit)) (arm (PVar "n") () (EListLit (ETuple (EApp (EApp (EVar "ifaceMethodArityKey") (EVar "ifaceWord")) (EVar "mname")) (EVar "n"))))))
-(DTypeSig false "methodLevelConstraintIfaces" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "methodLevelConstraintIfaces" ((PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "constraintIfaceIfMethodLevel")) (EVar "cs")) (EApp (EVar "methodLevelConstraintIfaces") (EVar "t"))))
-(DFunDef false "methodLevelConstraintIfaces" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "methodLevelConstraintIfaces") (EVar "t")))
-(DFunDef false "methodLevelConstraintIfaces" (PWild) (EListLit))
-(DTypeSig false "constraintIfaceIfMethodLevel" (TyFun (TyCon "Constraint") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "constraintIfaceIfMethodLevel" ((PRec "Constraint" ((rf "constraintHead" (PVar "ifaceName")) (rf "constraintArgs" (PVar "args"))) false)) (EIf (EApp (EApp (EVar "anyList") (EVar "tyMentionsTyVar")) (EVar "args")) (EListLit (EVar "ifaceName")) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "tyMentionsTyVar" (TyFun (TyCon "Ty") (TyCon "Bool")))
-(DFunDef false "tyMentionsTyVar" ((PCon "TyVar" PWild)) (EVar "True"))
-(DFunDef false "tyMentionsTyVar" ((PRec "TyCon" ((rf "tyConName" PWild)) false)) (EVar "False"))
-(DFunDef false "tyMentionsTyVar" ((PCon "TyApp" (PVar "a") (PVar "b"))) (EBinOp "||" (EApp (EVar "tyMentionsTyVar") (EVar "a")) (EApp (EVar "tyMentionsTyVar") (EVar "b"))))
-(DFunDef false "tyMentionsTyVar" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "||" (EApp (EVar "tyMentionsTyVar") (EVar "a")) (EApp (EVar "tyMentionsTyVar") (EVar "b"))))
-(DFunDef false "tyMentionsTyVar" ((PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EVar "anyList") (EVar "tyMentionsTyVar")) (EVar "ts")))
-(DFunDef false "tyMentionsTyVar" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "tyMentionsTyVar") (EVar "t")))
-(DFunDef false "tyMentionsTyVar" ((PCon "TyRow" PWild PWild PWild)) (EVar "False"))
-(DFunDef false "tyMentionsTyVar" ((PCon "TyAuth" PWild PWild)) (EVar "False"))
-(DFunDef false "tyMentionsTyVar" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "tyMentionsTyVar") (EVar "t")))
-(DFunDef false "tyMentionsTyVar" ((PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EVar "tyMentionsTyVar") (EVar "t")))
-(DFunDef false "tyMentionsTyVar" ((PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EVar "tyMentionsTyVar") (EVar "t")))
+(DFunDef false "methodContextRow" ((PVar "ifaceWord") (PCon "IfaceMethod" (PVar "mname") (PVar "mty") PWild PWild)) (EMatch (EApp (EVar "listLen") (EApp (EVar "methodLevelConstraints") (EVar "mty"))) (arm (PLit (LInt 0)) () (EListLit)) (arm (PVar "n") () (EListLit (ETuple (EApp (EApp (EVar "ifaceMethodArityKey") (EVar "ifaceWord")) (EVar "mname")) (EVar "n"))))))
 (DTypeSig true "ctorFieldTypeNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "ctorFieldTypeNames" ((PVar "prog")) (EApp (EApp (EVar "flatMap") (EVar "ctorFieldTypeEntries")) (EVar "prog")))
 (DTypeSig false "ctorFieldTypeEntries" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -5492,7 +5451,7 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("ir" "core_opt_unfold") ((mem "inlineTrivialCalls" false) (mem "propagateLiteralGlobals" false) (mem "renameCapturingLocals" false))))
 (DUse false (UseGroup ("ir" "core_specialize") ((mem "specializeDictionaries" false) (mem "specializeWithReport" false) (mem "defaultSpecializeBudget" false))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "CorePass" true) (mem "PassConfig" true) (mem "PassRun" true) (mem "PassFault" true) (mem "defaultPassConfig" false) (mem "runPasses" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "isWildPat" false) (mem "variantArity" false) (mem "letBindName" false) (mem "noBinderId" false) (mem "BinderId" true) (mem "Lit" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "Pat" true) (mem "RecPatField" true) (mem "Expr" true) (mem "Arm" true) (mem "Guard" true) (mem "DoStmt" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Addr" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "hostRows" false) (mem "Attr" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "Ty" true) (mem "Constraint" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "OpPlace" true) (mem "Route" true) (mem "TyConOrigin" true) (mem "ifaceIdentity" false) (mem "guardMissName" false) (mem "defaultReceiverDict" false) (mem "patHasOr" false) (mem "orCandidates" false) (mem "paramCandidates" false) (mem "armCandidates" false) (mem "armHasOr" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "methodLevelConstraints" false) (mem "isWildPat" false) (mem "variantArity" false) (mem "letBindName" false) (mem "noBinderId" false) (mem "BinderId" true) (mem "Lit" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "Pat" true) (mem "RecPatField" true) (mem "Expr" true) (mem "Arm" true) (mem "Guard" true) (mem "DoStmt" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Addr" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "hostRows" false) (mem "Attr" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Field" true) (mem "Ty" true) (mem "Constraint" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "OpPlace" true) (mem "Route" true) (mem "TyConOrigin" true) (mem "ifaceIdentity" false) (mem "guardMissName" false) (mem "defaultReceiverDict" false) (mem "patHasOr" false) (mem "orCandidates" false) (mem "paramCandidates" false) (mem "armCandidates" false) (mem "armHasOr" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false) (mem "ifaceWordOf" false) (mem "evDictRoutesIn" false) (mem "evMethodRoutesIn" false) (mem "evSiteHeadIn" false) (mem "evSiteScalarIn" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "isGivenRooted" false) (mem "ifaceMethodArityKey" false) (mem "ifaceWordOfKey" false) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "entryKey" false) (mem "ImplSym" true) (mem "noImplSym" false) (mem "CProgram" true) (mem "DeclFacts" true) (mem "EntryFact" true) (mem "MethodResultFact" true) (mem "noDeclFacts" false) (mem "CallMode" true) (mem "CallSite" true) (mem "mkApp" false) (mem "leadingDictParams" false) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "FailSite" true) (mem "siteSentinelName" false) (mem "mapProgramBinders" false) (mem "BinderSite" true) (mem "obviousRuntimeType" false) (mem "withBinderRows" false) (mem "LinkedRows" true) (mem "LinkedInstance" true) (mem "LinkedMethod" true) (mem "LinkedTables" true) (mem "noLinkedRows" false) (mem "withLinkedRows" false) (mem "entryValueArity" false) (mem "entryArityKey" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapProg" false) (mem "freshBinderId" false))))
@@ -5647,6 +5606,7 @@ nodeTag _ = "?"
 (DFunDef false "treeablePat" ((PCon "PRng" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "treeablePat" ((PCon "PRec" PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "treeablePat" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "allList") (EVar "treeablePat")) (EVar "ps")))
+(DFunDef false "treeablePat" ((PCon "PAnn" PWild PWild)) (EVar "False"))
 (DTypeSig false "compileArms" (TyFun (TyCon "FailSite") (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyCon "CTree"))))
 (DFunDef false "compileArms" ((PVar "site") (PVar "arms")) (EApp (EApp (EApp (EVar "compileTree") (EVar "site")) (EApp (EApp (EMethodRef "map") (EVar "armHasGuard")) (EVar "arms"))) (EApp (EApp (EVar "initialRows") (EVar "arms")) (ELit (LInt 0)))))
 (DTypeSig false "armHasGuard" (TyFun (TyCon "Arm") (TyCon "Bool")))
@@ -5758,6 +5718,7 @@ nodeTag _ = "?"
 (DFunDef false "canonPat" ((PCon "PRng" PWild PWild PWild)) (EVar "PWild"))
 (DFunDef false "canonPat" ((PCon "PRec" PWild PWild PWild PWild)) (EVar "PWild"))
 (DFunDef false "canonPat" ((PCon "POr" PWild)) (EVar "PWild"))
+(DFunDef false "canonPat" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "canonPat") (EVar "p")))
 (DTypeSig false "allWild" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Bool")))
 (DFunDef false "allWild" ((PVar "ps")) (EApp (EApp (EVar "allList") (EVar "isWildPat")) (EVar "ps")))
 (DTypeSig false "rowHasCon" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int")) (TyCon "Bool")))
@@ -6626,25 +6587,7 @@ nodeTag _ = "?"
 (DFunDef false "methodContextRows" ((PRec "DInterface" ((rf "name" (PVar "ifaceName")) (rf "ifaceOrigin" (PVar "o")) (rf "methods" None)) true)) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EApp (EApp (EVar "methodContextRow") (EApp (EApp (EVar "ifaceWordOf") (EVar "o")) (EVar "ifaceName"))) (EVar "m")))) (EVar "methods")))
 (DFunDef false "methodContextRows" (PWild) (EListLit))
 (DTypeSig false "methodContextRow" (TyFun (TyCon "String") (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))))
-(DFunDef false "methodContextRow" ((PVar "ifaceWord") (PCon "IfaceMethod" (PVar "mname") (PVar "mty") PWild PWild)) (EMatch (EApp (EVar "listLen") (EApp (EVar "methodLevelConstraintIfaces") (EVar "mty"))) (arm (PLit (LInt 0)) () (EListLit)) (arm (PVar "n") () (EListLit (ETuple (EApp (EApp (EVar "ifaceMethodArityKey") (EVar "ifaceWord")) (EVar "mname")) (EVar "n"))))))
-(DTypeSig false "methodLevelConstraintIfaces" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "methodLevelConstraintIfaces" ((PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "constraintIfaceIfMethodLevel")) (EVar "cs")) (EApp (EVar "methodLevelConstraintIfaces") (EVar "t"))))
-(DFunDef false "methodLevelConstraintIfaces" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "methodLevelConstraintIfaces") (EVar "t")))
-(DFunDef false "methodLevelConstraintIfaces" (PWild) (EListLit))
-(DTypeSig false "constraintIfaceIfMethodLevel" (TyFun (TyCon "Constraint") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "constraintIfaceIfMethodLevel" ((PRec "Constraint" ((rf "constraintHead" (PVar "ifaceName")) (rf "constraintArgs" (PVar "args"))) false)) (EIf (EApp (EApp (EVar "anyList") (EVar "tyMentionsTyVar")) (EVar "args")) (EListLit (EVar "ifaceName")) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "tyMentionsTyVar" (TyFun (TyCon "Ty") (TyCon "Bool")))
-(DFunDef false "tyMentionsTyVar" ((PCon "TyVar" PWild)) (EVar "True"))
-(DFunDef false "tyMentionsTyVar" ((PRec "TyCon" ((rf "tyConName" PWild)) false)) (EVar "False"))
-(DFunDef false "tyMentionsTyVar" ((PCon "TyApp" (PVar "a") (PVar "b"))) (EBinOp "||" (EApp (EVar "tyMentionsTyVar") (EVar "a")) (EApp (EVar "tyMentionsTyVar") (EVar "b"))))
-(DFunDef false "tyMentionsTyVar" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "||" (EApp (EVar "tyMentionsTyVar") (EVar "a")) (EApp (EVar "tyMentionsTyVar") (EVar "b"))))
-(DFunDef false "tyMentionsTyVar" ((PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EVar "anyList") (EVar "tyMentionsTyVar")) (EVar "ts")))
-(DFunDef false "tyMentionsTyVar" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "tyMentionsTyVar") (EVar "t")))
-(DFunDef false "tyMentionsTyVar" ((PCon "TyRow" PWild PWild PWild)) (EVar "False"))
-(DFunDef false "tyMentionsTyVar" ((PCon "TyAuth" PWild PWild)) (EVar "False"))
-(DFunDef false "tyMentionsTyVar" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "tyMentionsTyVar") (EVar "t")))
-(DFunDef false "tyMentionsTyVar" ((PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EVar "tyMentionsTyVar") (EVar "t")))
-(DFunDef false "tyMentionsTyVar" ((PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EVar "tyMentionsTyVar") (EVar "t")))
+(DFunDef false "methodContextRow" ((PVar "ifaceWord") (PCon "IfaceMethod" (PVar "mname") (PVar "mty") PWild PWild)) (EMatch (EApp (EVar "listLen") (EApp (EVar "methodLevelConstraints") (EVar "mty"))) (arm (PLit (LInt 0)) () (EListLit)) (arm (PVar "n") () (EListLit (ETuple (EApp (EApp (EVar "ifaceMethodArityKey") (EVar "ifaceWord")) (EVar "mname")) (EVar "n"))))))
 (DTypeSig true "ctorFieldTypeNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "ctorFieldTypeNames" ((PVar "prog")) (EApp (EApp (EDictApp "flatMap") (EVar "ctorFieldTypeEntries")) (EVar "prog")))
 (DTypeSig false "ctorFieldTypeEntries" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
