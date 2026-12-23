@@ -1,0 +1,17 @@
+#!/bin/sh
+# e2e.sh <pairs> <candidate binary> : default collector, interleaved pairs, check medaka_cli on the base tree.
+B=/var/tmp/medaka-scratch/claude-0/fe-base
+S=/var/tmp/medaka-scratch/claude-0/s/980246323598/scratchpad
+n=$1; cand=$2
+i=1
+while [ $i -le $n ]; do
+  for arm in base cand; do
+    if [ $arm = base ]; then bin=$B/medaka; else bin=$cand; fi
+    systemd-run --quiet --scope -p MemoryMax=8G \
+      perf stat -x, -e instructions:u,task-clock -o $S/e2e.$arm.$i.stat \
+      /usr/bin/time -f "%M %e" -o $S/e2e.$arm.$i.rss "$bin" check $B/compiler/driver/medaka_cli.mdk > $S/e2e.$arm.$i.out 2> /dev/null
+    awk -F, -v l="$arm $i" -v r="$(tail -1 $S/e2e.$arm.$i.rss)" '/instructions/{i=$1} /task-clock/{t=$1} END{split(r,a," "); printf "%-8s instr %.3f G  cpu %.2f s  wall %s s  rss %.0f MB\n", l, i/1e9, t/1000, a[2], a[1]/1024}' $S/e2e.$arm.$i.stat
+  done
+  i=$((i+1))
+done
+md5sum $S/e2e.*.out | awk '{print $1}' | sort | uniq -c

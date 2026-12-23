@@ -186,6 +186,38 @@ test "xor of False and False is False" = expectFalse (xor False False)
 
 -- # Tuple ordering
 
+test "string compare orders by byte, a prefix before what extends it" =
+  expectEqual
+    [Eq, Eq, Lt, Gt, Lt, Gt, Lt, Gt, Lt, Gt, Lt, Gt]
+    [
+      compare "" "",
+      compare "abc" "abc",
+      compare "" "a",
+      compare "a" "",
+      compare "ab" "abc",
+      compare "abc" "ab",
+      compare "abc" "abd",
+      compare "b" "abc",
+      compare "Z" "a",
+      compare "é" "z",
+      compare "z" "é",
+      compare "😀" "é",
+    ]
+
+-- The operators and `compare` are separate runtime entries; a sort that mixes
+-- them needs one order.
+prop "string compare agrees with the comparison operators" (a : String) (b : String) =
+  match compare a b
+    Lt => a < b && not (a > b) && a /= b
+    Gt => a > b && not (a < b) && a /= b
+    Eq => a == b && not (a < b) && not (a > b)
+
+prop "string compare of a shared first character agrees with the operators" (a : String) (b : String) =
+  match compare ("k" ++ a) ("k" ++ b)
+    Lt => a < b
+    Gt => a > b
+    Eq => a == b
+
 test "pair compare decides on the first field" =
   expectEqual [Lt, Gt] [compare (1, 9) (2, 0), compare (3, 0) (2, 9)]
 

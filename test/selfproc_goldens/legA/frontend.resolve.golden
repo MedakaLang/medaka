@@ -133,6 +133,7 @@ externNames : List Decl -> List String
 externSpelling : Decl -> List String
 externWithBodyErrors : List String -> List Decl -> List ResError
 fieldKnownErr : Option Loc -> Env -> String -> List ResError
+fieldOwnerIndexOver : Map String (List (String, String)) -> List (String, (String, String)) -> Map String (List (String, String))
 fieldVerdict : Option Loc -> Env -> String -> (String, String) -> String -> List ResError
 fileModule : InternalGuard -> List Decl -> List Decl -> String -> List Decl -> ResolvedModule
 fileOfModuleErrors : List (String, String) -> (String, List ResError) -> (String, List ResError)

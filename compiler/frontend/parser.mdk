@@ -5,14 +5,14 @@ import frontend.parse_hints.{
 }
 import frontend.parse_engine.{
   PR(..), PFail(..), ParserE(..), Parser, ParseContext, ParseMark,
-  ParseMode(..), newParseContext, newParseContextWith, runPWith, runP,
-  contextTokens, contextOffsets, contextLineStarts, contextHasTab, contextP,
-  getPos, peekTok, peekP, peek2P, peek3P, advance, emit, expectTok, failP,
-  fatalP, fatalProblemAtP, fatalAtP, failProblem, orElse as parseOrElse, many,
-  sepBy1, mark, rewind, locOfSpan, spanLoc, depthOf, withDepth,
-  recordTrailingComma, recordUnitStart, forgetLatestUnitStart, contextCues,
-  unexpectedTokenMsg, forgetDiscarded, discardedBeyond, reportedFailure,
-  reportedFatal, noteDiscarded, renderFail
+  ParseMode(..), newParseContext, newParseContextWith, newParseContextLines,
+  runPWith, runP, contextTokens, contextOffsets, contextLineStarts,
+  contextHasTab, contextP, getPos, peekTok, peekP, peek2P, peek3P, advance,
+  emit, expectTok, failP, fatalP, fatalProblemAtP, fatalAtP, failProblem,
+  orElse as parseOrElse, many, sepBy1, mark, rewind, locOfSpan, spanLoc,
+  depthOf, withDepth, recordTrailingComma, recordUnitStart,
+  forgetLatestUnitStart, contextCues, unexpectedTokenMsg, forgetDiscarded,
+  discardedBeyond, reportedFailure, reportedFatal, noteDiscarded, renderFail
 }
 import frontend.parse_result.{
   ParsedSource, makeParsedSource, makeParseMetadata, parsedDecls,
@@ -33,7 +33,9 @@ import frontend.parse_diagnostic.{
   renderParseProblem,
 }
 import support.ordmap.{omEmpty, omHasKey, omInsert}
-import support.source_index.{SourceIndex, indexSource}
+import support.source_index.{
+  SourceIndex, indexSource, lineStartsOf, lineStartsOfChars
+}
 import support.stage_count.{stageBump}
 import frontend.ast.{
   OpPlace(..),
@@ -102,6 +104,8 @@ import frontend.ast.{
 }
 import frontend.lexer.{
   Token(..),
+  LexedSource(..),
+  lexSource,
   tokenize,
   tokenizeWithOffsetPairs,
   isThenTok,
@@ -5785,8 +5789,7 @@ firstLexError toks i
 -- drivers (check / eval / fmt) rely on.
 export
 parseResult : String -> Result ParseError (List Decl)
-parseResult src = match tokenizeWithOffsetPairs src
-  (tokList, offList) => parseResultWith UnlocatedChecked src tokList offList
+parseResult src = parseLexed UnlocatedChecked src (lexSource src)
 
 -- `parseResult` over an ALREADY-tokenized stream: `tokList` and `offPairs` must
 -- be `tokenizeWithOffsetPairs src` (its pair starts are `tokenizeWithOffsets`'s
@@ -5802,8 +5805,7 @@ parseResultPairs src tokList offPairs =
 -- Strict parsing with real expression locations and structured errors.
 export
 parseLocatedResult : String -> Result ParseError (List Decl)
-parseLocatedResult src = match tokenizeWithOffsetPairs src
-  (tokList, offPairs) => parseResultWith LocatedChecked src tokList offPairs
+parseLocatedResult src = parseLexed LocatedChecked src (lexSource src)
 
 export
 prescanError : String ->
@@ -5855,14 +5857,43 @@ parseResultWith : ParseMode ->
   List (Int, Int) ->
   Result ParseError (List Decl)
 parseResultWith mode src tokList offList =
-  let toks = arrayFromList tokList
-  let offs = arrayFromList (map fst offList)
-  let ends () = arrayFromList (map snd offList)
+  parseResultOver
+    mode
+    src
+    (lineStartsOf src)
+    (arrayFromList tokList)
+    (arrayFromList (map fst offList))
+    (arrayFromList offList)
+
+-- `parseResultWith` over the arrays the lexer built, with the line starts read
+-- off the characters it holds.
+parseLexed : ParseMode -> String -> LexedSource -> Result ParseError (List Decl)
+parseLexed mode src lexed =
+  parseResultOver
+    mode
+    src
+    (lineStartsOfChars lexed.lexChars)
+    lexed.lexTokens
+    lexed.lexStarts
+    lexed.lexSpans
+
+-- [toks], [offs] and [spans] are the tokens of `src`, their start offsets and
+-- their (start, end) offsets; [lineStarts] is `lineStartsOf src`.
+parseResultOver : ParseMode ->
+  String ->
+  Array Int ->
+  Array Token ->
+  Array Int ->
+  Array (Int, Int) ->
+  Result ParseError (List Decl)
+parseResultOver mode src lineStarts toks offs spans =
+  let ends () =
+    arrayMakeWith (arrayLength spans) (i => snd (arrayGetUnsafe i spans))
   let index () = indexSource src
   match prescanErrorWithEnds src index toks offs ends
     Some e => Err e
     None =>
-      let ctx = newParseContextWith mode src toks (arrayFromList offList)
+      let ctx = newParseContextLines mode src lineStarts toks spans
       resultDeclsResult
         ctx
         src
