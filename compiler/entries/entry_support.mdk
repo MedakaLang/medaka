@@ -19,7 +19,7 @@ import types.typecheck.{checkedFfiExternTypeNamesModules}
 -- graph, through compiler/tools/emitter_cmd.mdk.
 
 import frontend.ast.{Decl(..)}
-import types.publish.{CheckedProgram(..), TcReport(..)}
+import types.publish.{CheckedProgram(..), TcReport(..), tcMsg}
 import types.program_facts.{
   ProgramFacts,
   emptyFacts,
@@ -53,8 +53,10 @@ import frontend.resolve.{
   ResolvedProgram,
   noClasses,
   openWalk,
+  ppResError,
   resolveFile,
   resolveGraph,
+  resolvedErrors,
   resolvedCore,
   resolvedPreludeKey,
   resolvedModules,
@@ -90,13 +92,14 @@ import driver.front_gate.{
   writeDiagJson,
 }
 export import support.util.{rootsOrDefault}
-import support.util.{anyList, splitLast, startsWith, joinNl}
+import support.util.{anyList, isEmptyL, splitLast, startsWith, joinNl}
 import types.tc_types.{
-  ElabResult, DriveInputs(..), DriveOutputs(..), StepKeys(..)
+  ElabResult(..), DriveInputs(..), DriveOutputs(..), StepKeys(..)
 }
 import types.typecheck.{
   defaultDriveInputs,
   driveInputsFor,
+  elaborateModules,
   elaborateOneFacts,
   elaborateModulesWithReport,
   elaborateModulesKeyed,
@@ -161,6 +164,18 @@ import driver.main_autoprint.{
   factsForExecutedTrees,
   asyncMainShapeError,
 }
+
+-- The elaboration of [resolved], or the errors `check` refuses it with, one per
+-- line: an oracle that runs trees the check rejects grades no program.
+export
+elaborateAccepted : DriveInputs -> ResolvedProgram -> Result String ElabResult
+elaborateAccepted inputs resolved = match resolvedErrors resolved
+  [] =>
+    let elab = elaborateModules inputs resolved
+    let errs =
+      flatMap (d => fst (snd d)) elab.erPerModule ++ map snd elab.erResidual
+    if isEmptyL errs then Ok elab else Err (joinNl (map tcMsg errs))
+  errs => Err (joinNl (map ppResError errs))
 
 -- ── file readers ───────────────────────────────────────────────────────────────
 
