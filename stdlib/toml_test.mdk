@@ -1386,10 +1386,10 @@ test "an inline table's malformed forms are refused with their line" = expectEac
         (parse "env = { a = [1] }"),
     ),
     (
-      "an inline table in an array",
+      "an inline table after a string in an array",
       expectErrContains
         "array for key 'env.a' holds an item that is not a quoted string (it starts with '{')"
-        (parse "env = { a = [{ b = 1 }] }"),
+        (parse "env = { a = [\"c\", { b = 1 }] }"),
     ),
   ]
 
@@ -1438,4 +1438,61 @@ test "a leading byte order mark is refused by name" = expectAll [
   expectEqual
     (Ok (Toml [("k", TString "\u{feff}")]))
     (parse "k = \"\u{feff}\"\n"),
+]
+
+test "an array of inline tables reads as an array of tables does" = expectEach [
+  (
+    "two tables",
+    expectEqual
+      (parse "[s]\n[[s.a]]\nb = 1\n[[s.a]]\nc = [\"d\"]")
+      (parse "[s]\na = [{ b = 1 }, { c = [\"d\"] }]"),
+  ),
+  (
+    "a comma may end it",
+    expectEqual (Ok (Toml [("a.0.b", TInt 1)])) (parse "a = [ {b = 1} , ] # c"),
+  ),
+  (
+    "in an inline table",
+    expectEqual
+      (Ok (Toml [("a.b.0.c", TInt 1), ("a.d", TInt 2)]))
+      (parse "a = { b = [{ c = 1 }], d = 2 }"),
+  ),
+  (
+    "an empty table takes its number",
+    expectEqual (Ok (Toml [("a.1.b", TInt 1)])) (parse "a = [{}, { b = 1 }]"),
+  ),
+]
+
+test "a malformed array of inline tables is refused" = expectEach [
+  (
+    "a table and a string",
+    expectEqual
+      (Err
+        "line 1: array for key 'a' holds inline tables and an item that is none (it starts with '\"')")
+      (parse "a = [{ b = 1 }, \"c\"]"),
+  ),
+  (
+    "no comma",
+    expectEqual
+      (Err "line 1: expected ',' or ']' in array, found: '{'")
+      (parse "a = [{ b = 1 } { b = 2 }]"),
+  ),
+  (
+    "not closed",
+    expectErrContains
+      "line 1: array for key 'a' is not closed on its line"
+      (parse "a = [{ b = 1 },"),
+  ),
+  (
+    "a later element",
+    expectErrContains
+      "'a' is written as a key on line 1 and as the table `a` on line 2"
+      (parse "a = [{ b = 1 }]\n[[a]]\nc = 2"),
+  ),
+  (
+    "text after it",
+    expectErrContains
+      "trailing content after value for key 'a': x"
+      (parse "a = [{ b = 1 }] x"),
+  ),
 ]
