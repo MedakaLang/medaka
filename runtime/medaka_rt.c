@@ -62,6 +62,7 @@ const long long MDK_ABI_SYMBOL = MDK_ABI_VERSION;
 #include <unistd.h>
 #include <sys/wait.h>
 #include <signal.h>
+#include <sys/ucontext.h>
 #include <spawn.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -7318,6 +7319,35 @@ static int mdk_addr_near_stack(void *addr) {
   return a >= (mdk_stack_lo - (1 << 20)) && a <= mdk_stack_hi;
 }
 
+/* The stack pointer of the code a signal interrupted, or NULL on a target whose
+   context layout is not listed. */
+static char *mdk_interrupted_sp(void *uctx) {
+  if (!uctx) return NULL;
+  ucontext_t *uc = (ucontext_t *)uctx;
+#if defined(__linux__) && defined(__x86_64__)
+  return (char *)(uintptr_t)uc->uc_mcontext.gregs[REG_RSP];
+#elif defined(__linux__) && defined(__aarch64__)
+  return (char *)(uintptr_t)uc->uc_mcontext.sp;
+#elif defined(__APPLE__) && defined(__x86_64__)
+  return (char *)(uintptr_t)uc->uc_mcontext->__ss.__rsp;
+#elif defined(__APPLE__) && defined(__aarch64__)
+  return (char *)(uintptr_t)__darwin_arm_thread_state64_get_sp(uc->uc_mcontext->__ss);
+#else
+  (void)uc;
+  return NULL;
+#endif
+}
+
+/* An overflowing thread faults on its own stack, so its stack pointer has reached
+   the low end too.  The collector's heap can end a few KiB below the worker stack,
+   and a fault there with stack to spare is an ordinary memory fault.  The margin
+   covers a frame that is touched before the pointer moves past the guard. */
+static int mdk_fault_is_stack_overflow(void *addr, void *uctx) {
+  if (!mdk_addr_near_stack(addr)) return 0;
+  char *sp = mdk_interrupted_sp(uctx);
+  return !sp || sp <= mdk_stack_lo + (64 << 10);
+}
+
 static void mdk_chain_previous(int sig, siginfo_t *info, void *uctx) {
   struct sigaction *old = (sig == SIGBUS) ? &mdk_old_bus : &mdk_old_segv;
   if (old->sa_flags & SA_SIGINFO) {
@@ -7369,7 +7399,7 @@ void mdk_session_withheld(const char *what, const char *instead) {
 }
 
 static void mdk_fault_handler(int sig, siginfo_t *info, void *uctx) {
-  if (mdk_addr_near_stack(info ? info->si_addr : NULL)) {
+  if (mdk_fault_is_stack_overflow(info ? info->si_addr : NULL, uctx)) {
     mdk_flush_run_stdout_on_abort();
     mdk_flush_build_stdout_on_fatal_signal();
     /* No frame below this handler can be resumed. */
