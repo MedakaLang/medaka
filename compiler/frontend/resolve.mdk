@@ -3299,8 +3299,8 @@ externWithBodyErrors [] _ = []
 externWithBodyErrors externs prog = filterMap bodyError prog
   where
     names = omFromNames externs omEmpty
-    bodyError (DFunDef _ n _ _ _ _) =
-      if omHasKey n names then Some (ExternWithBody n None) else None
+    bodyError (DFunDef _ n _ _ site _) =
+      if omHasKey n names then Some (ExternWithBody n (Some site)) else None
     bodyError (DAttrib _ d) = bodyError d
     bodyError _ = None
 

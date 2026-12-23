@@ -977,6 +977,51 @@ test "an orphan signature is located at its name" = expectEach [
   ),
 ]
 
+-- Read as `check` reads it, after desugar has taken the attributes off.
+externBodySpans : String -> List (Int, Int, Int)
+externBodySpans src =
+  flatMap
+    errorSpan
+    (filterList
+      (e => codeText (resErrorCode e) == "R-EXTERN-WITH-BODY")
+      (resolveProgram [] [] (desugar (parseLocated src))))
+
+test "a body for an extern is refused at the body's name" = expectEach [
+  (
+    "bare",
+    expectEqual
+      [(2, 0, 1)]
+      (externBodySpans """
+        extern f : Int -> Int
+        f x = x
+        main = f 1
+        """),
+  ),
+  (
+    "attributed extern",
+    expectEqual
+      [(3, 0, 1)]
+      (externBodySpans """
+        @inline
+        extern f : Int -> Int
+        f x = x
+        main = f 1
+        """),
+  ),
+  (
+    "attributed body",
+    expectEqual
+      [(3, 0, 1)]
+      (externBodySpans
+        """
+        extern f : Int -> Int
+        @noinline
+        f x = x
+        main = f 1
+        """),
+  ),
+]
+
 test "an orphan signature's misspelling is its did-you-mean" =
   expectEqual
     [Some ("total", "totl")]
