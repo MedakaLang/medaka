@@ -38,6 +38,8 @@ tools.repl_vm DUse	1
 tools.syntax_queries DUse	2
 types.annotate DUse	1
 types.annotate UseMember	1
+types.iface_spelling DUse	1
+types.iface_spelling UseMember	1
 types.prelude_elab DUse	1
 types.private_mangle DUse	13
 types.private_mangle UseMember	8

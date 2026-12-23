@@ -631,13 +631,19 @@ ppEffArg ctx cnt r = match effrowNorm r
           ppEffArgFmt lbl tailS
       None => ppEffArgFmt lbl tailS
 
+-- The key a naming context files the row variable [id] under, apart from the type
+-- variables', whose ids it shares.
+export
+effvarNameKey : Int -> Int
+effvarNameKey id = id + 1000000
+
 export
 ppEffvarName : Ref (List (Int, String)) -> Ref Int -> Ref Effvar -> String
 ppEffvarName ctx cnt cell =
   joinWith
     " | "
     (map
-      (m => nameOf ctx cnt (effvarId m + 1000000))
+      (m => nameOf ctx cnt (effvarNameKey (effvarId m)))
       (snd (rowFlat (EffRow [] (Some cell)))))
 
 export

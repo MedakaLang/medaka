@@ -75,6 +75,7 @@ inferBindingChecked : Bool -> TcEnv -> Option Mono -> List Pat -> Expr -> (Mono,
 inferBinop : DynCtx -> String -> Mono -> Mono -> Mono
 inferBinopE : TcEnv -> EvId -> String -> Expr -> Expr -> Mono
 inferBlock : TcEnv -> List DoStmt -> Mono
+inferCall : TcEnv -> Expr -> Expr -> Mono -> Mono -> Mono
 inferClauseEff : TcEnv -> Option Mono -> (List Pat, Expr) -> (Mono, EffRow)
 inferClauseValues : TcEnv -> Option Mono -> BindingSummary -> List (List Pat, Expr) -> (List (Option Loc, Mono), List EffRow)
 inferDictAt : TcEnv -> String -> EvId -> Mono

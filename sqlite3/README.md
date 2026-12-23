@@ -229,7 +229,8 @@ rejects a literal path with a `..` component or a final `.`, though `./x.db`
 and `d/./y.db` pass. A program whose `main` row is the bare
 `<FFI "c/libc", FFI "c/sqlite3", FileRead, FileWrite>` and that says
 `open "d/../x.db"` stops at `medaka check` with ``reaches "d/../x.db" where
-only "d/../x.db*" is admitted``. A path built as a named root plus a suffix
+only "d/../x.db*" is admitted``, and says that the `..` is not resolved because
+`d` can be a symlink. A path built as a named root plus a suffix
 (`root ++ "/../x.db"`) is admitted, which is one reason the run-time refusal
 above matters.
 

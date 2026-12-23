@@ -95,10 +95,11 @@ import support.util.{
   startsWith,
 }
 import types.effect_rows.{
-  Atom(..), atomKey, atomLabel, atomLabelOf, effLabelName, effLabelOrigin,
-  Effvar(..), renderAtoms
+  Atom(..), atomAuth, atomKey, atomLabel, atomLabelOf, effLabelName,
+  effLabelOrigin, Effvar(..), renderAtoms
 }
-import types.effect_authority.{authIsTop, Authority(..)}
+import types.effect_authority.{authConsts, authIsTop, Authority(..)}
+import types.effect_domain.{PathRefusal(..), pathRefusal}
 
 -- The directed judgment `required <= allowed` failed against an allowed row the
 -- body cannot solve: a signature's own row variable, or a row the caller
@@ -619,6 +620,36 @@ sharedLabelClause one xs other ys =
     Some (x, y) =>
       let lead = if one == "one" then one else "the \{one}"
       "; two different effects share the name `\{atomLabel x}`: \{lead} comes from \{labelOriginPhrase x}, the \{other} from \{labelOriginPhrase y}"
+
+-- Why a path in [xs] is not within the bound [ys] states for its label, when the two
+-- print as if it were.
+export
+pathRefusalClause : List Atom -> List Atom -> String
+pathRefusalClause xs ys =
+  let refusalIn =
+    x => do
+      y <- find (y => atomKey x == atomKey y) ys
+      authorityPathRefusal (atomAuth x) (atomAuth y)
+  match findMap refusalIn xs
+    Some why => "; \{pathRefusalText why}"
+    None => ""
+
+export
+authorityPathRefusal : Authority -> Authority -> Option PathRefusal
+authorityPathRefusal lower upper = do
+  los <- authConsts lower
+  his <- authConsts upper
+  if isEmptyL his then
+    None
+  else
+    findMap (lo => findMap (pathRefusal lo) his) los
+
+export
+pathRefusalText : PathRefusal -> String
+pathRefusalText ClimbsOut =
+  "a `..` after a named directory is not resolved, because the directory can be a symlink"
+pathRefusalText (FinalDots dots) =
+  "the path's last component `\{dots}` names a directory, not a file whose name begins with `\{dots}`"
 
 sharesLabelSpelling : Atom -> Atom -> Bool
 sharesLabelSpelling a b = atomLabel a == atomLabel b && atomKey a /= atomKey b
@@ -1375,32 +1406,34 @@ boundaryAmbiguityMsg iface args ids
     let open = dedup (filterMap (i => lookup i ctx.value) ids)
     ambiguousGoalMsg (joinWith " " (iface :: shown)) open
 
--- The goal is rendered with each declared variable under its declared name; the
--- renderer names every other variable with a letter those names leave free.
+-- The goal is rendered with each declared variable under its declared name.  A goal
+-- that also holds a variable of the body's ([hasOpen], rendered `_` by the caller) is
+-- one no written context can state, so only the type is offered.
 export
 sigVarGoalMsg : DeclaringBinder ->
   List (String, Ty, List (String, Mono)) ->
   List Int ->
-  IfaceRef ->
+  String ->
+  Bool ->
   List Mono ->
   String
-sigVarGoalMsg binder sigTvMaps sigVarIds iface args =
+sigVarGoalMsg binder sigTvMaps sigVarIds iface hasOpen args =
   let owners = flatMap (sigVarOwner sigTvMaps) (dedupI sigVarIds)
   let named = map snd owners
-  let pred =
-    "\{iface.irName} \{joinWith " " (ppEach (Ref named) (Ref 0) 3 args)}"
+  let pred = "\{iface} \{joinWith " " (ppEach (Ref named) (Ref 0) 3 args)}"
   let vars = joinWith " and " (map (owner => "`\{snd (snd owner)}`") owners)
+  let orContext = if hasOpen then "" else " or add `\{pred} =>`"
   match binder
     DeclaredBySignature | DeclaredByMethod _ _ =>
       let member = match owners
         (m, _) :: _ => m
         [] => ""
-      "the body of `\{member}` requires `\{pred}`, which its signature does not declare and which only a specific \{vars} satisfies; write that type in the signature or add `\{pred} =>`"
+      "the body of `\{member}` requires `\{pred}`, which its signature does not declare and which only a specific \{vars} satisfies; write that type in the signature\{orContext}"
     DeclaredByAnnotation _ =>
       let written = match sigTvMaps
         (_, ty, _) :: _ => ppTy ty
         [] => ""
-      "this expression requires `\{pred}`, which its annotation `\{written}` does not declare and which only a specific \{vars} satisfies; write that type in the annotation or add `\{pred} =>`"
+      "this expression requires `\{pred}`, which its annotation `\{written}` does not declare and which only a specific \{vars} satisfies; write that type in the annotation\{orContext}"
 
 -- (member, (id, declared name)) for the signature in [sigTvMaps] that declares [id].
 sigVarOwner : List (String, Ty, List (String, Mono)) ->
@@ -1438,10 +1471,17 @@ implSubject iface mname = "impl of `\{mname}` for `\{iface}`"
 defaultSubject : String -> String -> String
 defaultSubject iface mname = "default body of `\{mname}` in `\{iface}`"
 
+-- [writable] is false where the narrower head has no spelling: a row is not written in
+-- a type an impl head applies to fewer arguments than it takes.
 export
-narrowsImplHeadMsg : String -> List String -> String -> String
-narrowsImplHeadMsg subject narrowed head =
-  "\{subject} fixes the instance-head type \{tyVarNoun narrowed} \{quotedNames narrowed}, but the impl is declared for every type in their place; narrow the head to `\{head}`, or make the body parametric in \{quotedNames narrowed}"
+narrowsImplHeadMsg : String -> List String -> String -> Bool -> String
+narrowsImplHeadMsg subject narrowed head writable =
+  let fault =
+    "\{subject} fixes the instance-head type \{tyVarNoun narrowed} \{quotedNames narrowed}, but the impl is declared for every type in their place"
+  if writable then
+    "\{fault}; narrow the head to `\{head}`, or make the body parametric in \{quotedNames narrowed}"
+  else
+    "\{fault}, and `\{head}` is not a head an impl can write; make the body parametric in \{quotedNames narrowed}"
 
 export
 indexEagerMsg : String -> String -> String
@@ -1461,14 +1501,14 @@ pinsTyvarMsg subject mty pinned =
 export
 uncoveredGoalMsg : DeclaringBinder ->
   List (String, Ty, List (String, Mono)) ->
-  IfaceRef ->
+  String ->
   List Mono ->
   String
 uncoveredGoalMsg binder varMaps iface args =
   let owners =
     flatMap (sigVarOwner varMaps) (dedupI (flatMap monoUnboundIds args))
   let rendered = ppEach (Ref (map snd owners)) (Ref 0) 3 args
-  let pred = joinWith " " (iface.irName :: rendered)
+  let pred = joinWith " " (iface :: rendered)
   match binder
     DeclaredBySignature =>
       let member = match owners
@@ -1482,7 +1522,7 @@ uncoveredGoalMsg binder varMaps iface args =
       "this expression requires `\{pred}`, which its annotation `\{written}` does not declare; add `\{pred} =>`"
     DeclaredByMethod subject mty => match (map normalize args, rendered)
       ([TVar _], [vname]) =>
-        "\{subject} requires `\{iface.irName}` on the method's quantified type variable `\{vname}`, which the declared type `\{ppTy mty}` does not; add `\{pred} =>` to the method's signature"
+        "\{subject} requires `\{iface}` on the method's quantified type variable `\{vname}`, which the declared type `\{ppTy mty}` does not; add `\{pred} =>` to the method's signature"
       _ =>
         "\{subject} requires `\{pred}`, which the declared type `\{ppTy mty}` does not; add `\{pred} =>` to the method's signature"
 
@@ -1769,9 +1809,13 @@ ordinalWord i = "\{intToString (i + 1)}th"
 -- to mis-group, and `ppMonosShared` is kept there so every existing single-argument
 -- reject (`No impl of Eq for List Int`) renders byte-identically.  This message is prose,
 -- not source — `renderConstraintCtx` is the surface that owes parens unconditionally.
+-- A goal that is one open variable has no impl only when the interface has none, and a
+-- letter for it would read as a type the program names.
 export
 noImplFoundMsg : String -> List Mono -> String
-noImplFoundMsg iface [arg] = "no impl of \{iface} for \{ppMonosShared [arg]}"
+noImplFoundMsg iface [arg]
+  | isUnboundTvar arg = "no impl of \{iface} for any type"
+  | otherwise = "no impl of \{iface} for \{ppMonosShared [arg]}"
 noImplFoundMsg iface args = "no impl of \{iface} for \{ppPredArgsShared args}"
 
 -- Roadmap #18a: only a DERIVABLE interface may be suggested via `deriving`.  A
@@ -1782,13 +1826,16 @@ noImplFoundMsg iface args = "no impl of \{iface} for \{ppPredArgsShared args}"
 -- pre-existing user-interface case (`No impl of Printable for Foo`).  For those the
 -- only real fix is to write the impl, so that is all we advise.
 --
--- [homes] are the modules that may declare the impl, empty when the module being
+-- [iface] is the name the impl is written with, once its module has the import
+-- [needed].  [homes] are the modules that may declare the impl, empty when the module being
 -- checked may.
 export
-noImplAdvice : String -> String -> Int -> List String -> String
-noImplAdvice iface n applied homes
+noImplAdvice : String -> Option String -> String -> Int -> List String -> String
+noImplAdvice iface needed n applied homes
   | derivableIface iface = "add `deriving (\{iface})` to `\{n}` or \{written}"
-  | otherwise = written
+  | otherwise = match needed
+    Some line => "add `\{line}` and \{written}"
+    None => written
   where
     place =
       if isEmptyL homes then
@@ -1796,6 +1843,12 @@ noImplAdvice iface n applied homes
       else
         " in \{joinWith " or " (map backticked homes)}"
     written = "write `impl \{iface} \{implHeadText n applied}`\{place}"
+
+-- [other] is a second interface that declares [method], which the type implements.
+export
+otherIfaceNote : String -> List Mono -> String -> String
+otherIfaceNote other args method =
+  "`\{ppPredArgsShared args}` implements `\{other}`, a different interface that also declares `\{method}`"
 
 -- The help for a goal whose impl is in the stdlib module [home], which the module
 -- being checked does not import.

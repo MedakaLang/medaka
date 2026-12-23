@@ -2489,6 +2489,11 @@ public export data TcEnv = TcEnv {
 --   dcArgument — while unifying one argument of an application with the slot it
 --     fills: the slot's type and the argument's, in that order.  A mismatch found
 --     inside them names both whole types.
+--   dcTupleCall — while applying a function to a tuple of as many elements as the
+--     function takes arguments: the help and the edit for a call written `f(a, b)`,
+--     which a mismatch there carries.
+--   dcPins — inside a method body: the variables the body must leave free, and where
+--     it fixed one.
 --   dcMethodMismatch — while unifying an interface default body against its
 --     declared type: a leaf mismatch names the method.
 --   dcGroup — inside the inference of a top-level binding group: that group's
@@ -2531,6 +2536,14 @@ public export data PendingEscape = PendingEscape {
   peExtras : List Atom,
 }
 
+-- The declared variables of one method body, by the id each is known by, and the span
+-- of the first unification that fixed one or made it another's.  A variable bound to
+-- one the body introduced is followed under the new id.
+public export data PinWatch = PinWatch {
+  pwVars : Ref (List (Int, String)),
+  pwPins : Ref (List (String, Option Loc)),
+}
+
 -- [dcForcing]: the expression is evaluated while a top-level value is forced,
 -- with no function around it.
 public export data DynCtx = DynCtx {
@@ -2540,6 +2553,8 @@ public export data DynCtx = DynCtx {
   dcMethodMismatch : Option String,
   dcCallee : Option String,
   dcArgument : Option (Mono, Mono),
+  dcTupleCall : Option (String, Option (Loc, String)),
+  dcPins : Option PinWatch,
   dcGroup : Option GroupCtx,
   dcPerformSites : Option (Ref (List (Ref Effvar, Option Loc))),
   dcForcing : Bool,
@@ -2556,6 +2571,8 @@ dynFor mctx = DynCtx {
   dcMethodMismatch = None,
   dcCallee = None,
   dcArgument = None,
+  dcTupleCall = None,
+  dcPins = None,
   dcGroup = None,
   dcPerformSites = None,
   dcForcing = False,

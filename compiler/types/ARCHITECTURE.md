@@ -95,6 +95,7 @@ the side tables `ir/`, `eval/` and `backend/` read (dispositions, runtime types,
 | `runtime_grants.mdk` | Path-argument counts of the file-grant externs | `runtimePathCount`, `fileGrantExterns` |
 | `runtime_ops.mdk` | Runtime facts for primitive operators, read from the solved type representation only: no graph, evidence or backend state | `arithmeticTag` |
 | `value_main.mdk` | What the auto-print judgment of a value `main` reads off the entry module's declarations: another binding's use of `main`, and whether a diagnostic lies inside `main`'s binding; pure over the AST | `mainUseSite`, `inMainBinding`, `mainUsedMsg` |
+| `iface_spelling.mdk` | How a module writes an interface's name under its own imports, and the import it needs first, for the remedies a diagnostic prints; pure over the import declarations | `writtenIface`, `ifaceHome`, `WrittenIface`, `IfaceView` |
 | `impl_orphan.mdk` | Whether an impl may be declared in a module: the interface's module, or the module of a type constructor written anywhere in the head, with the home table of the compiler-provided types and of their impls | `implPlacement`, `ImplPlacement`, `builtinTypeHome`, `builtinImplHome` |
 
 ## Module-to-spec map
@@ -184,6 +185,7 @@ One row per module in the Parts table. The `tc_*` and `typecheck` rows are the `
 | `runtime_grants.mdk` | unsourced here (the header cites no spec) |
 | `runtime_ops.mdk` | unsourced here (the header cites no spec) |
 | `value_main.mdk` | unsourced here (the header cites no spec) |
+| `iface_spelling.mdk` | ERROR-QUALITY.md section 0 (one remedy that works); SYNTAX Import aliasing. |
 | `impl_orphan.mdk` | language-design No Orphan Instances |
 
 ## Cell lifetimes

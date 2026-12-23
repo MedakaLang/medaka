@@ -12,10 +12,10 @@ checkImplHeadGoal : SiteCtx -> String -> List (String, Int) -> Map String Unit -
 checkImplHeadIndices : ModuleCtx -> Ty -> Unit
 checkImplHeadPrerequisites : ModuleCtx -> String -> IfaceRef -> ImplBodySite -> MethodBodyInstance -> Ty -> List UObligation -> List (IfaceRef, List Mono, Option Loc) -> Unit
 checkImplHeadQualifiers : ModuleCtx -> Ty -> Unit
-checkImplHeadRigidity : ModuleCtx -> String -> String -> ImplBodySite -> List (String, HeadVarRoot) -> Option Loc -> Unit
+checkImplHeadRigidity : ModuleCtx -> String -> String -> ImplBodySite -> List (String, HeadVarRoot) -> PinWatch -> Option Loc -> Unit
 checkImplSuperContexts : ModuleCtx -> List Decl -> ClassEnv -> Int -> List ImplRow -> Decl -> Unit
 checkMethodBodyAgainst : TcEnv -> IfaceRef -> MethodBodyKind -> String -> Ty -> List (String, List Kind) -> MethodBodyInstance -> (Map Int Unit, Map Int Unit) -> Option Loc -> List Pat -> Expr -> MethodBodyCheck
-checkMethodRigidityCore : ModuleCtx -> String -> Ty -> List Mono -> List (String, Mono) -> Option Loc -> Bool
+checkMethodRigidityCore : ModuleCtx -> String -> Ty -> List Mono -> List (String, Mono) -> PinWatch -> Option Loc -> Bool
 checkMethodVarsEscaped : ModuleCtx -> String -> Ty -> MethodBodyInstance -> Option Loc -> Unit
 checkPhantomMethods : ModuleCtx -> ClassEnv -> Int -> Unit
 checkSuperImpls : ModuleCtx -> List Decl -> ClassEnv -> ImplEnv -> Int -> Unit
@@ -93,11 +93,13 @@ inferRequiresImpl : TcEnv -> List String -> ClassEnv -> Int -> IfaceRef -> List 
 inferUserImplBodies : TcEnv -> List Decl -> ClassEnv -> Int -> List Decl -> Unit
 instantiateMethodBody : ModuleCtx -> MethodBodyKind -> List String -> Ty -> List (String, List Kind) -> MethodBodyInstance
 instantiateSigVars : SigVars -> MethodInstantiationSubst -> SigVars
+isRowMono : Mono -> Bool
 locatedImpls : Option Loc -> List Decl -> List (Option Loc, Decl)
 methodBodyContext : ModuleCtx -> MethodBodyKind -> Ty -> MethodBodyInstance -> List PredicateSlot
 methodBodyGivens : ModuleCtx -> IfaceRef -> MethodBodyKind -> List String -> Ty -> MethodBodyInstance -> List PredicateSlot
 methodBodyHeadMonos : MethodBodyKind -> List Mono
 methodLevelConstraintMonos : List String -> Ty -> List (String, Mono) -> List Mono
+namedTypeRoots : List (String, HeadVarRoot) -> List (Int, String)
 narrowedImplHead : String -> ImplBodySite -> String
 noteImplMethods : ModuleCtx -> List (String, Mono) -> List Ty -> ImplSource -> List ScopedImplMethod -> Unit
 numCallObls : GraphCtx -> List UObligation -> List UObligation
@@ -106,6 +108,7 @@ numDictObls : GraphCtx -> List PendingDictApp -> List UObligation
 openMethodBodyScope : ModuleCtx -> IfaceRef -> String -> MethodBodyKind -> ScopeId
 phantomMethodMsg : String -> List String -> (String, Ty, List (String, List Kind)) -> List (Option Loc, String)
 phantomMethodMsgs : CeRow -> List (Option Loc, String)
+pinnedAt : List String -> PinWatch -> Option Loc -> Option Loc
 pushCoherenceWarning : ModuleCtx -> Option Loc -> String -> Unit
 pushIncompleteImpl : ModuleCtx -> (Option Loc, String) -> Unit
 receiverSlot : IfaceRef -> List String -> MethodBodyInstance -> PredicateSlot
@@ -116,12 +119,15 @@ reportMissingSuperImpl : ModuleCtx -> SuperCheck -> IfaceRef -> List Mono -> Uni
 reportSuperContextLeaf : ModuleCtx -> SuperCheck -> IfaceRef -> List Mono -> (IfaceRef, List Mono) -> Unit
 requirePredicateSlot : ModuleCtx -> SigVars -> List (String, Mono) -> Require -> PredicateSlot
 requireSlotKinds : KindScope -> Require -> List (Option Kind, Ty)
+rowInPartialType : ModuleCtx -> Mono -> Bool
 scopeImplMethods : ModuleCtx -> IfaceRef -> ScopeId -> List ImplMethod -> List ScopedImplMethod
 slotKindsFor : List Kind -> List Ty -> List (Option Kind, Ty)
+spineArgs : Mono -> List Mono
 substParams : List String -> List (String, Ty) -> List Ty
 superHeadCovers : List Ty -> List Ty -> Bool
 superHeadStep : Ty -> Ty -> MStep String Ty Ty
 superImplExists : List ImplRow -> TabKey -> String -> List Ty -> Bool
 superNamed : SuperCheck -> Ref (List (Int, String))
 superRowExists : List ImplRow -> List (String, Ty) -> Super -> Bool
+typeVarNames : List (String, Mono) -> List (Int, String)
 uOblIsDecidableNow : GraphCtx -> UObligation -> Bool
