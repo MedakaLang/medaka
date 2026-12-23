@@ -1,0 +1,54 @@
+-- Sibling tests for `interface_ids.mdk`: which interfaces `canonicalIds` gives
+-- one text, and which it keeps apart.
+
+import support.sexp_value.{parseSExp, renderSExp}
+import test.{expectAll, expectEqual, expectNotEqual, labelFail}
+import types.interface_ids.{canonicalIds}
+
+canonical : String -> String
+canonical text = match parseSExp text
+  Ok tree => renderSExp (canonicalIds tree)
+  Err _ => "unparsed: \{text}"
+
+test "two checks that minted other ids give one text" = expectAll [
+  labelFail
+    "a scheme's type variables"
+    (expectEqual
+      (canonical "(forall (7 9) () () () () (fn (tv 7 0) (tv 9 0) (tv 7 0)))")
+      (canonical
+        "(forall (41 40) () () () () (fn (tv 41 0) (tv 40 0) (tv 41 0)))")),
+  labelFail
+    "an effect variable and an authority variable share a counter"
+    (expectEqual
+      (canonical "(pair (ev 12 0) (av 13 0 () p n))")
+      (canonical "(pair (ev 3 0) (av 4 0 () p n))")),
+  labelFail
+    "an obligation's and a slot's ids"
+    (expectEqual
+      (canonical "(pair (obl Show (5) ((tv 5 0))) (slot Show ((tv 5 0)) (5)))")
+      (canonical "(pair (obl Show (8) ((tv 8 0))) (slot Show ((tv 8 0)) (8)))")),
+]
+
+test "ids that differ in more than their numbers keep their texts apart" = expectAll
+  [
+    labelFail
+      "one variable in place of two"
+      (expectNotEqual
+        (canonical "(fn (tv 7 0) (tv 9 0))")
+        (canonical "(fn (tv 7 0) (tv 7 0))")),
+    labelFail
+      "a type variable in place of an effect variable"
+      (expectNotEqual (canonical "(tv 7 0)") (canonical "(ev 7 0)")),
+    labelFail
+      "another level"
+      (expectNotEqual (canonical "(tv 7 0)") (canonical "(tv 7 1)")),
+  ]
+
+test "a mark, a number that is no id, and an unknown node stay as written" = expectAll
+  [
+    labelFail "a negative id" (expectEqual "(tv -1 0)" (canonical "(tv -1 0)")),
+    labelFail "an arity" (expectEqual "(arity 7)" (canonical "(arity 7)")),
+    labelFail
+      "a node of another shape"
+      (expectEqual "(tv 7 0 extra)" (canonical "(tv 7 0 extra)")),
+  ]

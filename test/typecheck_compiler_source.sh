@@ -306,6 +306,10 @@ compiler/tools/prop_runner_test.mdk"
 # other post-resolve rebuild carries the origin it matched or writes `OriginBuiltin`.
 # `frontend/resolved_check.mdk` is validator clause 1's origin half: it matches the
 # sentinel to report a head left without a declaring module, and builds none.
+# `ir/core_codec.mdk` is the binary codec of the Core a unit hands on: it writes the
+# sentinel as tag 0 and reads that tag back, so it reproduces an origin the encoded tree
+# already held; its third line is the placeholder of a refused read, which fails the
+# whole decode. Its sibling test builds the node as a round-trip input.
 originun_allowed="compiler/backend/bc_emit_pattern_test.mdk
 compiler/backend/package_identity_sexp_test.mdk
 compiler/backend/wasm_fn_values_test.mdk
@@ -322,6 +326,8 @@ compiler/frontend/parser.mdk
 compiler/frontend/resolve.mdk
 compiler/frontend/resolved_check.mdk
 compiler/frontend/resolved_check_test.mdk
+compiler/ir/core_codec.mdk
+compiler/ir/core_codec_test.mdk
 compiler/ir/core_ir_eval.mdk
 compiler/ir/core_ir_lower_test.mdk
 compiler/ir/core_ir_sexp.mdk
@@ -520,6 +526,11 @@ check_origin_observers compiler/ir/core_ir_sexp_parse.mdk \
   'PCon (toStr name) OriginUnresolved (map toPat args)
 PRec (toStr name) OriginUnresolved (map toRecPatField fields) (toBool rest)
 SAtom "unresolved" => OriginUnresolved' || exit 1
+# The binary codec's tag for the sentinel, each way, and the placeholder of a refused read.
+check_origin_observers compiler/ir/core_codec.mdk \
+  '0 => OriginUnresolved
+_ => refuse r "bad TyConOrigin tag" OriginUnresolved
+wOrigin w OriginUnresolved = wInt w 0' || exit 1
 check_origin_observers compiler/tools/check_policy.mdk \
   'frozenOrigin OriginUnresolved = "unresolved"' || exit 1
 check_origin_observers compiler/types/capability_manifest.mdk \

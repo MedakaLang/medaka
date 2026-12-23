@@ -29,12 +29,15 @@ import types.route_key.{numFloatWord}
 
 -- The bodies of a program's definitions that take no value parameter: impl
 -- entries by group key (`entryArityKey`) and by method, constrained bindings by
--- name.  A linked library's rows hold arities and no bodies.
+-- name.  A linked library's rows hold arities and no bodies.  A program that
+-- is one unit of several (`LinkedRows.linkedUnit`) does not hold every impl of
+-- an interface: a unit after it may declare one.
 export data OccurrenceWork = OccurrenceWork {
   owEntries : OrdMap CExpr,
   owMethods : OrdMap (List CExpr),
   owBinds : OrdMap CExpr,
   owLinked : LinkedTables,
+  owOpen : Bool,
 }
 
 export
@@ -60,6 +63,7 @@ occurrenceWork (CProgram binds _ _ impls _ facts) =
         omEmpty
         (flatMap bareBind binds),
     owLinked = facts.factLinked.linkedTables,
+    owOpen = isSome facts.factLinked.linkedUnit,
   }
 
 bareEntry : CImplEntry -> List (String, String, CExpr)
@@ -79,7 +83,8 @@ onlyDicts pats = leadingDictParams pats == length pats
 -- function, runs a body.  A body that is a constant, a read or a lambda counts
 -- as none, and one that names a further definition is judged by that
 -- definition.  A linked definition with no value parameter counts as running,
--- as its body is not known here.
+-- as its body is not known here, and so does a method reached through a
+-- dictionary parameter in a unit, as the impl may be one the unit cannot see.
 export
 occurrenceRuns : OccurrenceWork -> CExpr -> Bool
 occurrenceRuns work occurrence = runsWithin maxForwards work occurrence
@@ -96,7 +101,10 @@ runsWithin fuel work (CMethod name ev) = match ev.meDispatch
     Some body => bodyRuns fuel work body
     None => omLookup (entryArityKey name key) work.owLinked.ltEntries == Some 0
   route if isGivenRooted route =>
-    anyList (bodyRuns fuel work) (optionOr [] (omLookup name work.owMethods))
+    work.owOpen
+      || anyList
+        (bodyRuns fuel work)
+        (optionOr [] (omLookup name work.owMethods))
       || omLookup name work.owLinked.ltLeast == Some 0
   _ => False
 runsWithin fuel work (CDict name _) = match omLookup name work.owBinds

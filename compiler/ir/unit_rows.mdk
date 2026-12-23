@@ -1,0 +1,387 @@
+-- What a unit hands the units that see it, except what the emitter learned
+-- (`backend.llvm_emit.UnitFacts`): its exact text codec and the renumbering of
+-- the binder ids it carries, which are ordinals of the process that made them.
+--
+-- The text follows `ir.core_codec`'s token conventions under its own version,
+-- with one string table for the whole text:
+--
+--   mdkunit1 <count> <len>:<bytes>...
+--   <bindings> <instances> <unfoldings> <binds> <entries> <binders> 0
+
+import hash_map.{HashMap, new, get, insertInPlace}
+import list.{reverse}
+import frontend.ast.{BinderId(..), noBinderId}
+import ir.core_ir.{
+  CBind,
+  CImplEntry,
+  LinkedBinding(..),
+  LinkedMethod(..),
+  LinkedInstance(..),
+  Unfolding(..),
+  UnfoldHead(..),
+  UnfoldTarget(..),
+  LinkedUnfolding(..),
+}
+import ir.core_locs.{mapBindBinderIds, mapEntryBinderIds}
+import types.runtime_types.{BinderRow(..), RuntimeType(..)}
+import ir.core_codec.{
+  Writer,
+  Reader,
+  encodeStream,
+  decodeStream,
+  refuse,
+  wInt,
+  wStr,
+  wBool,
+  wList,
+  wOpt,
+  wLoc,
+  wBinderId,
+  wAddr,
+  wLit,
+  wRoute,
+  wEvidence,
+  wBind,
+  wEntry,
+  rInt,
+  rStr,
+  rBool,
+  rList,
+  rOpt,
+  rLoc,
+  rBinderId,
+  rAddr,
+  rLit,
+  rRoute,
+  rEvidence,
+  rBind,
+  rEntry,
+}
+
+-- What a unit hands the units that see it, except what the emitter learned.
+public export data UnitRows = UnitRows {
+  urBindings : List LinkedBinding,
+  urInstances : List LinkedInstance,
+  urUnfoldings : List LinkedUnfolding,
+  urBinds : List CBind,  -- exposed function bodies
+  urEntries : List CImplEntry,  -- exposed impl entries
+  urBinders : List BinderRow,  -- one row per BinderId that urBinds/urEntries carry
+}
+
+-- ── entry points ────────────────────────────────────────────────────────────
+
+-- The text of [rows]: everything in them, exactly.
+export
+encodeUnitRows : UnitRows -> String
+encodeUnitRows rows = encodeStream "mdkunit1" (wRows rows)
+
+-- The inverse.  `Err` names what was malformed and roughly where (token index).
+export
+decodeUnitRows : String -> Result String UnitRows
+decodeUnitRows text = decodeStream "mdkunit1" rRows text
+
+-- Every binder id that occurs in [binds] and [entries], each once, in the order
+-- first met.  An id with a negative ordinal (`noBinderId`) is left out.
+export
+bodyBinderIds : List CBind -> List CImplEntry -> List BinderId
+bodyBinderIds binds entries =
+  let seen = new ()
+  let found = Ref []
+  let note bid = noteBinder seen found bid
+  let _ = map (mapBindBinderIds note) binds
+  let _ = map (mapEntryBinderIds note) entries
+  reverse !found
+
+noteBinder : HashMap String Unit -> Ref (List BinderId) -> BinderId -> BinderId
+noteBinder seen found (bid@(BinderId mid n)) =
+  if n >= 0 then
+    let key = "\{intToString n} \{mid}"
+    match get key seen
+      Some _ => ()
+      None =>
+        insertInPlace key () seen
+        found := bid :: !found
+  bid
+
+-- [rows] with [fresh] applied to every binder id whose ordinal is not negative,
+-- in the bodies and in the binder table alike.  [fresh] must be a function of
+-- its argument, so that the two stay in step.
+export
+renumberUnitRows : (BinderId -> BinderId) -> UnitRows -> UnitRows
+renumberUnitRows fresh rows =
+  let f bid = renumbered fresh bid
+  { rows |
+    urBinds = map (mapBindBinderIds f) rows.urBinds,
+    urEntries = map (mapEntryBinderIds f) rows.urEntries,
+    urBinders = map (mapRow f) rows.urBinders,
+  }
+
+-- [entry] with no binder id: a head that stands for an entry whose body is
+-- elsewhere binds nothing a reader could ask after, and the ordinals a lowered
+-- entry carries are those of the process that lowered it.
+export
+binderlessEntry : CImplEntry -> CImplEntry
+binderlessEntry entry = mapEntryBinderIds (_ => noBinderId) entry
+
+renumbered : (BinderId -> BinderId) -> BinderId -> BinderId
+renumbered fresh (bid@(BinderId _ n)) = if n >= 0 then fresh bid else bid
+
+-- ── the binder table ────────────────────────────────────────────────────────
+
+mapRow : (BinderId -> BinderId) -> BinderRow -> BinderRow
+mapRow f row = { row | brId = f row.brId }
+
+-- ── writing ─────────────────────────────────────────────────────────────────
+
+wRows : UnitRows -> Writer -> Unit
+wRows (UnitRows bindings instances unfoldings binds entries binders) w =
+  wList wBinding w bindings
+  wList wInstance w instances
+  wList wUnfoldingRow w unfoldings
+  wList wBind w binds
+  wList wEntry w entries
+  wList wBinderRow w binders
+
+wBinding : Writer -> LinkedBinding -> Unit
+wBinding w (LinkedBinding name owner arity dicts) =
+  wStr w name
+  wStr w owner
+  wInt w arity
+  wInt w dicts
+
+wMethod : Writer -> LinkedMethod -> Unit
+wMethod w (LinkedMethod method arity) =
+  wStr w method
+  wInt w arity
+
+wInstance : Writer -> LinkedInstance -> Unit
+wInstance w (LinkedInstance key iface supers requires_ slots methods) =
+  wStr w key
+  wStr w iface
+  wInt w supers
+  wInt w requires_
+  wInt w slots
+  wList wMethod w methods
+
+wUnfoldingRow : Writer -> LinkedUnfolding -> Unit
+wUnfoldingRow w (LinkedUnfolding target unfolding) =
+  wTarget w target
+  wUnfolding w unfolding
+
+wTarget : Writer -> UnfoldTarget -> Unit
+wTarget w (TopLevel name) =
+  wInt w 0
+  wStr w name
+wTarget w (ImplEntry method key) =
+  wInt w 1
+  wStr w method
+  wStr w key
+
+wUnfolding : Writer -> Unfolding -> Unit
+wUnfolding w (Literal lit) =
+  wInt w 0
+  wLit w lit
+wUnfolding w (NullaryCtor name) =
+  wInt w 1
+  wStr w name
+wUnfolding w Identity = wInt w 2
+wUnfolding w (Forward arity head site) =
+  wInt w 3
+  wInt w arity
+  wHead w head
+  wLoc w site
+wUnfolding w (ForwardAtLeast slot bound arity head site) =
+  wInt w 4
+  wInt w slot
+  wInt w bound
+  wInt w arity
+  wHead w head
+  wLoc w site
+wUnfolding w (ForwardWithLiteral lit arity head site) =
+  wInt w 5
+  wLit w lit
+  wInt w arity
+  wHead w head
+  wLoc w site
+
+wHead : Writer -> UnfoldHead -> Unit
+wHead w (HeadVar name addr) =
+  wInt w 0
+  wStr w name
+  wAddr w addr
+wHead w (HeadMethod name ev) =
+  wInt w 1
+  wStr w name
+  wEvidence w ev
+wHead w (HeadDict name routes) =
+  wInt w 2
+  wStr w name
+  wList wRoute w routes
+
+wBinderRow : Writer -> BinderRow -> Unit
+wBinderRow w (BinderRow bid name ty returns signed) =
+  wBinderId w bid
+  wStr w name
+  wRuntimeType w ty
+  wOpt wRuntimeType w returns
+  wBool w signed
+
+wRuntimeType : Writer -> RuntimeType -> Unit
+wRuntimeType w RTInt = wInt w 0
+wRuntimeType w RTFloat = wInt w 1
+wRuntimeType w RTBool = wInt w 2
+wRuntimeType w RTChar = wInt w 3
+wRuntimeType w RTString = wInt w 4
+wRuntimeType w RTUnit = wInt w 5
+wRuntimeType w RTU64 = wInt w 6
+wRuntimeType w RTI64 = wInt w 7
+wRuntimeType w RTU32 = wInt w 8
+wRuntimeType w RTI32 = wInt w 9
+wRuntimeType w RTU16 = wInt w 10
+wRuntimeType w RTU8 = wInt w 11
+wRuntimeType w RTCon = wInt w 12
+wRuntimeType w RTValue = wInt w 13
+
+-- ── reading ─────────────────────────────────────────────────────────────────
+
+rRows : Reader -> UnitRows
+rRows r =
+  let bindings = rList rBinding r
+  let instances = rList rInstance r
+  let unfoldings = rList rUnfoldingRow r
+  let binds = rList rBind r
+  let entries = rList rEntry r
+  let binders = rList rBinderRow r
+  UnitRows {
+    urBindings = bindings,
+    urInstances = instances,
+    urUnfoldings = unfoldings,
+    urBinds = binds,
+    urEntries = entries,
+    urBinders = binders,
+  }
+
+rBinding : Reader -> LinkedBinding
+rBinding r =
+  let name = rStr r
+  let owner = rStr r
+  let arity = rInt r
+  let dicts = rInt r
+  LinkedBinding {
+    lbName = name,
+    lbOwner = owner,
+    lbArity = arity,
+    lbDicts = dicts,
+  }
+
+rMethod : Reader -> LinkedMethod
+rMethod r =
+  let method = rStr r
+  let arity = rInt r
+  LinkedMethod { lmMethod = method, lmArity = arity }
+
+rInstance : Reader -> LinkedInstance
+rInstance r =
+  let key = rStr r
+  let iface = rStr r
+  let supers = rInt r
+  let requires_ = rInt r
+  let slots = rInt r
+  let methods = rList rMethod r
+  LinkedInstance {
+    liKey = key,
+    liIface = iface,
+    liSupers = supers,
+    liRequires = requires_,
+    liSlots = slots,
+    liMethods = methods,
+  }
+
+rUnfoldingRow : Reader -> LinkedUnfolding
+rUnfoldingRow r =
+  let target = rTarget r
+  let unfolding = rUnfolding r
+  LinkedUnfolding { luTarget = target, luUnfolding = unfolding }
+
+rTarget : Reader -> UnfoldTarget
+rTarget r = match rInt r
+  0 => TopLevel (rStr r)
+  1 =>
+    let method = rStr r
+    let key = rStr r
+    ImplEntry method key
+  _ => refuse r "bad UnfoldTarget tag" (TopLevel "")
+
+rUnfolding : Reader -> Unfolding
+rUnfolding r = match rInt r
+  0 => Literal (rLit r)
+  1 => NullaryCtor (rStr r)
+  2 => Identity
+  3 =>
+    let arity = rInt r
+    let head = rHead r
+    let site = rLoc r
+    Forward arity head site
+  4 =>
+    let slot = rInt r
+    let bound = rInt r
+    let arity = rInt r
+    let head = rHead r
+    let site = rLoc r
+    ForwardAtLeast slot bound arity head site
+  5 =>
+    let lit = rLit r
+    let arity = rInt r
+    let head = rHead r
+    let site = rLoc r
+    ForwardWithLiteral lit arity head site
+  _ => refuse r "bad Unfolding tag" Identity
+
+rHead : Reader -> UnfoldHead
+rHead r = match rInt r
+  0 =>
+    let name = rStr r
+    let addr = rAddr r
+    HeadVar name addr
+  1 =>
+    let name = rStr r
+    let ev = rEvidence r
+    HeadMethod name ev
+  2 =>
+    let name = rStr r
+    let routes = rList rRoute r
+    HeadDict name routes
+  _ => refuse r "bad UnfoldHead tag" (HeadDict "" [])
+
+rBinderRow : Reader -> BinderRow
+rBinderRow r =
+  let bid = rBinderId r
+  let name = rStr r
+  let ty = rRuntimeType r
+  let returns = rOpt rRuntimeType r
+  let signed = rBool r
+  BinderRow {
+    brId = bid,
+    brName = name,
+    brType = ty,
+    brReturns = returns,
+    brSigned = signed,
+  }
+
+rRuntimeType : Reader -> RuntimeType
+rRuntimeType r = match rInt r
+  0 => RTInt
+  1 => RTFloat
+  2 => RTBool
+  3 => RTChar
+  4 => RTString
+  5 => RTUnit
+  6 => RTU64
+  7 => RTI64
+  8 => RTU32
+  9 => RTI32
+  10 => RTU16
+  11 => RTU8
+  12 => RTCon
+  13 => RTValue
+  _ => refuse r "bad RuntimeType tag" RTValue

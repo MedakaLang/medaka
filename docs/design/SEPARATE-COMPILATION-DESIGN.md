@@ -1,0 +1,130 @@
+# Separate compilation of the compiler: units and stored checks
+
+**Status:** EXPERIMENTAL, opt-in (2026-12-23). Direction chosen by Val on 2026-12-23
+(option C of the build-speed discussion: GHC-style separate native compilation, with
+function bodies in interfaces). Two switches turn it on for a compiler build:
+`MEDAKA_BUILD_UNITS=1` and `MEDAKA_STORE_CUTOFF=1`. Neither is a default, and no CI job
+sets either. Measurements are in `archive/perf/` under `separate-compilation`.
+
+## 1. The problem
+
+A whole-program build lowers and optimises every module of the compiler after any edit.
+The module store already keeps each module's typecheck result, but it names a stored
+module by the *sources* of its imports, so an edit to a module that many others import
+has every one of them typechecked again. After the earlier build-speed work, a one-line
+edit to a leaf module cost about 70 s and an edit to a widely imported one about 130 s.
+
+GHC and OCaml answer this with separate compilation: a module is compiled against the
+*interfaces* of its imports, and it is compiled again only when an interface it reads
+has changed (GHC calls this early cutoff). GHC keeps cross-module inlining by writing
+the bodies of small functions into the interface (unfoldings). This design is that one.
+
+## 2. Units
+
+A **unit** is one module lowered to one LLVM module (`compiler/tools/emit_units.mdk`).
+It is lowered from its own declarations and from what the units of its import closure
+**hand on**, never from their source:
+
+| Handed on | Where | What reads it |
+|---|---|---|
+| Rows: each binding's arity and dictionary count, each instance, each trivial unfolding | `ir.unit_rows`, `ir.core_ir.LinkedRows` | Core lowering and the optimiser, in place of the binding |
+| Exposed bodies: each function and impl entry no larger than the inliner's budget, with its binder rows | `ir.unit_rows` | The inliner, so a call across units is inlined as in a whole build |
+| Facts: each function's signature and workers, each value's type, each exported symbol, each impl head, the module's initialiser | `backend.llvm_emit` (`UnitFacts`) | The LLVM emitter, to declare what it calls |
+
+The entry module is the last unit. It sees every unit, holds `@mdk_program_main`, and
+is lowered on every build.
+
+### 2.1 The key and early cutoff
+
+With `MEDAKA_UNIT_STORE` set, a unit is stored under a key and not lowered again while
+the key is the same (`unitKey`). The key is a digest of the compiler, the run's
+configuration, the module's id and source, the ids the program gives its types and
+file, and the **interface digest** of every other unit it sees. An interface digest
+covers what the unit hands on and the declarations of its module as an importer reads
+them (`frontend.observed_decls.observedDecls`). It does not cover the module's source.
+
+So an edit that changes nothing a unit hands on (a comment, a moved line, the body of
+a function too large to expose) changes the edited unit's key and no other.
+
+Two things had to be true for that to hold in practice, and neither was at first:
+
+- **No location in what a unit hands on.** A trap site in an exposed body is named
+  `siteRef "<module>\n<table>" k`, an index into a constant array the owning unit
+  defines (`@mdk.sites.<hex>`). An importer that inlines the body loads the site from
+  the owner's table, so a moved line changes the owner's table and nothing else.
+- **No binder id of the module's own.** `observedDecls` writes each location and each
+  of the module's own binder ids as one atom.
+
+### 2.2 A unit does not see the whole program
+
+A whole-program build can ask "is this the only instance?" or "does any instance of
+`Num` test exactness?". A unit cannot, because a unit that is lowered later may add an
+instance. Three places asked such a question and each has a unit rule:
+
+- `ir.occurrence_work`: a method reached through a dictionary a function was given may
+  run a body in a unit, whatever the unit's own instances say.
+- `ir.core_opt_num_sites.siteGenericInt`: generic integer arithmetic is given its trap
+  site in a unit whether or not the unit holds a `Num` instance.
+- `numTestClash`: the unit driver refuses a program in which two instances that it can
+  see would make that rewrite wrong, and names them.
+
+Any new whole-program question in the optimiser needs the same treatment. The tests in
+`test/build_cmd_test.mdk` compare unit builds with whole builds on the cases found so
+far.
+
+### 2.3 Lowering in several processes
+
+After the front end, the emitter makes `MEDAKA_UNIT_JOBS - 1` copies of itself
+(`medakaUnitFork` in `runtime/medaka_rt.c`). Each process repeatedly claims a unit whose
+closure is stored, by making a directory named for the unit's key, lowers it and writes
+it to the store; a process that loses the claim waits for the file. When no unit is
+left, the first process reads the store as an ordinary serial run would and lowers the
+entry. The stores, manifests and entry IR are byte-identical to a serial run's. A
+process that dies makes the run refuse.
+
+## 3. The module store's cutoff
+
+`MEDAKA_STORE_CUTOFF=1` gives the front end the same property. A checked module is
+recorded under an **identity**: a digest of
+
+1. its declarations as an importer reads them (`observedDecls`),
+2. the interface its check produced, with every type, effect and authority variable id
+   renamed by first appearance (`types.interface_ids.canonicalIds`), and
+3. the identities of its imports.
+
+The store writes that identity, and those of the imports the module was checked
+against, beside the module's files (`<key>/<module>.mdkp`). A later drive serves the
+stored module exactly when each import has the recorded identity now
+(`driver.interface_files.seedStoredTreeFiles`). The digest of declarations alone
+decides where a module's files are looked for; whether they are used is decided by
+what the imports' checks produced.
+
+The identities chain: a change an importer can observe changes the identity of every
+module downstream, because a module's check reads its whole import closure (instances
+above all). Only a change no importer can observe is cut off.
+
+Part 2 of the identity is there because part 1 is a statement about the typechecker
+("a check reads nothing else of an import") that the code does not enforce. If a check
+comes to read something `observedDecls` leaves out, the checked interface still
+differs and the importer is checked again.
+
+## 4. What stays expensive
+
+- An edit to a function small enough to be exposed re-lowers every unit that sees the
+  module: its body is in the interface. That is the price of cross-module inlining.
+- Adding or removing a local function renames the later ones in its module, because a
+  lifted local is numbered within its module (`types.tc_mark.freshLocalAbsName`), and
+  exposed bodies name them. Numbering within the top-level declaration would fix it.
+- The entry unit is lowered on every build, and the front end still parses, resolves
+  and loads every module: a build with nothing to do costs about 11 s of CPU.
+- The first stage of a two-stage build does not use units.
+
+## 5. Switches
+
+| Variable | Meaning |
+|---|---|
+| `MEDAKA_BUILD_UNITS=1` | `make medaka` and `medaka build` lower one unit a module. A build that is also offered `MEDAKA_PRELUDE_OBJ` ignores it. |
+| `MEDAKA_UNIT_STORE=<absolute dir>` | Where units are stored. `make medaka` defaults to `$MEDAKA_SCRATCH/medaka-unit-store`. |
+| `MEDAKA_UNIT_JOBS=<n>` | How many processes lower units. `make medaka` defaults to 4. |
+| `MEDAKA_UNIT_BODY_LIMIT=<n>` | The largest body a unit exposes, in Core nodes. The default is the inliner's budget. |
+| `MEDAKA_STORE_CUTOFF=1` | The module store serves a module by identity (§3). |

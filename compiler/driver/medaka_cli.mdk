@@ -459,7 +459,7 @@ testExit code =
 -- emitter is compiling a tree newer than itself, and may print nothing the
 -- emitter does not.  runtime/medaka_cli_gc.c sets the variable for a binary
 -- started under the name medaka_emitter.
-main : <IO> Unit
+main : <IO, FFI "c"> Unit
 main = match getEnv "MEDAKA_EMITTER_MODE"
   Some "1" => runEmitter ()
   _ => runNamedVerb ()

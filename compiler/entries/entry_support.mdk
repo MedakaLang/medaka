@@ -326,8 +326,8 @@ holdShippedPrelude (Some inputs) =
 -- render against.  It is the door of the emitters `medaka build` and `medaka
 -- test` spawn, which refuse a program their resolve rejects.
 export
-driveModulesLocated : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit) ->
-  <IO> Unit
+driveModulesLocated : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
+  <IO | e> Unit
 driveModulesLocated runEmit = driveModulesFor EmitterChild runEmit
 
 -- Who is driving: the emitter a verb spawns, which owns the refusal of a
@@ -335,8 +335,8 @@ driveModulesLocated runEmit = driveModulesFor EmitterChild runEmit
 data EmitRole = EmitterChild | OracleProbe
 
 driveModulesFor : EmitRole ->
-  (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit) ->
-  <IO> Unit
+  (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
+  <IO | e> Unit
 driveModulesFor role runEmit = match args ()
   runtimeP :: coreP :: entry :: roots =>
     driveModulesGo
@@ -381,12 +381,12 @@ loadModulesLocated entry roots =
 -- `(module <mid>)` with no caret.  `ELoc` is transparent to every backend, so
 -- the emitted IR is unchanged by the swap.
 driveModulesGo : EmitRole ->
-  (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit) ->
+  (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   String ->
   String ->
   String ->
   List String ->
-  <IO> Unit
+  <IO | e> Unit
 driveModulesGo role runEmit runtimeP coreP entry roots =
   let r = do
     rsrc <- readFile runtimeP
@@ -508,6 +508,15 @@ refuseJson path cj =
   writeDiagJson path cj
   stageExit emitDiagExitCode
 
+-- The two prelude texts this process's emit drive read, runtime then core: a
+-- unit store keys the prelude's unit by them (`tools.emit_units`).
+emitPreludeRef : Ref (Option (String, String))
+emitPreludeRef = Ref None
+
+export
+emitPreludeSources : Unit -> Option (String, String)
+emitPreludeSources () = !emitPreludeRef
+
 -- #2072: the FFI-stamp discriminator, derived before anything elaborates and
 -- handed to the emit in its ask.  `ffiStampModeOwned` defaults to "apply the
 -- `extern` declaration rules", so a drive given no ownership rejects a
@@ -517,7 +526,7 @@ refuseJson path cj =
 -- root is `dirOf coreP`: this driver's CLI shape hands it the stdlib's own
 -- `core.mdk`, which is the file the parent spells `<root>/stdlib/core.mdk`.
 -- [frontOf] gives the route's front end from the graph's test sibling pairs.
-emitLoaded : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit) ->
+emitLoaded : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   (String, String) ->
   Option PreludeInputs ->
   Option EmitStore ->
@@ -529,8 +538,9 @@ emitLoaded : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List D
   List Decl ->
   List Decl ->
   List (String, List Decl) ->
-  <IO> Unit
+  <IO | e> Unit
 emitLoaded runEmit srcs shipped store frontOf coreP entry roots mods runtimeD coreD modsD =
+  emitPreludeRef := Some srcs
   -- A store's prelude is held inside the drive, once its profile is selected.
   if isNone store then holdShippedPrelude shipped
   -- Only a `medaka test` scratch entry stands for another file: the
@@ -726,7 +736,11 @@ emitTreeKeys ask d = match (ask.askShipped, ask.askFront)
         seedStore store inputs d.fdMods (resolvedModules d.fdResolved) !misses
       let keys =
         map
-          (_ => RecordingForFiles (graphIdOf d.fdMods).giSteps pending.spSeeded)
+          (_ =>
+            RecordingForFiles
+              (graphIdOf d.fdMods).giSteps
+              pending.spSeeded
+              pending.spContent)
           (resolvedPreludeKey d.fdResolved)
       (keys, map (_ => pending) keys)
     None =>
@@ -875,12 +889,12 @@ data EmitKept = EmitKept {
 runEmitAsked : EmitAsk ->
   ManifestRequirement ->
   EntryKey ->
-  (ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit) ->
+  (ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   List (String, String, List Decl) ->
   List Decl ->
   List Decl ->
   List (String, List Decl) ->
-  <IO> Unit
+  <IO | e> Unit
 runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls coreDecls modules =
   -- Elaborate the program the user wrote, then mangle its elaborated trees.
   -- Elaboration reads the import structure (`DUse` member spellings, alias
@@ -1007,12 +1021,12 @@ emitElaborated : List SiblingPair ->
   DriveOutputs ->
   ManifestRequirement ->
   EntryKey ->
-  (ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit) ->
+  (ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   List Decl ->
   List Decl ->
   List (String, List Decl) ->
   TcReport ->
-  <IO> Unit
+  <IO | e> Unit
 emitElaborated sibling outputs requirement asyncDriver emitTail runtimeDecls coreDecls modules report =
   match asyncMainShapeError outputs.doEntryOutcome modules
     Some msg => failWith msg
@@ -1050,8 +1064,8 @@ emitElaborated sibling outputs requirement asyncDriver emitTail runtimeDecls cor
 -- the loader's (module, path, decls): its `Async` main is run by
 -- `runMain`.
 export
-driveEmitLocated : (List (String, String, List Decl) -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit) ->
-  <IO> Unit
+driveEmitLocated : (List (String, String, List Decl) -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
+  <IO | e> Unit
 driveEmitLocated emitTail = driveModulesLocated (ask mods =>
   runEmitAsked
     ask
@@ -1160,6 +1174,13 @@ stampSiteFiles : List (String, String, List Decl) ->
 stampSiteFiles mods modules1 =
   let base = siteBaseOfArgs (args ())
   stampModulePaths (map (modulePath base) mods) modules1
+
+-- Each module of [mods] with the path `stampSiteFiles` stamps into it, in order.
+export
+siteFilesOf : List (String, String, List Decl) -> <IO> List (String, String)
+siteFilesOf mods =
+  let base = siteBaseOfArgs (args ())
+  map (modulePath base) mods
 
 -- Stamp each module's path, given as (module, path), into its trap sites.
 export

@@ -2,7 +2,7 @@ import frontend.ast.{Loc(..), Lit(..)}
 import ir.core_ir.{
   CProgram(..), CBind(..), CClause(..), CExpr(..), CField(..), CArm(..),
   CGuard(..), CTree(..), CTBranch(..), FailSite(..), CStmt(..), CImplEntry(..),
-  CImplBody(..), CallSite(..), siteSentinelName
+  CImplBody(..), CallSite(..), siteRefOf, siteSentinelName
 }
 import ir.constructor_facts.{planConstructors}
 import support.symbol_encoding.{hashName, posMod}
@@ -90,6 +90,8 @@ export
 sitePackable : Loc -> Bool
 sitePackable (Loc f sl sc el ec) =
   f /= ""
+    -- a reference into a unit's site table names no file
+    && isNone (siteRefOf (Loc f sl sc el ec))
     && not (sl == 1 && sc == 0 && el == 1 && ec == 0)
     && sl >= 0
     && sl < shiftLeft 1 siteLineBits
@@ -276,6 +278,25 @@ packageDefects p =
     ++ mapDefects
       (IdentityBounds FileIdentity (shiftLeft 1 siteFileBits) p.fileHigh)
       p.files
+
+-- The identity of a program whose types are [typeNames] and whose files are
+-- [fileNames], for a program emitted in units: each unit is planned over it, so
+-- that every unit gives a name the same id.  None when either range is too small.
+export
+planNamedIdentity : List String -> List String -> Option PackageIdentity
+planNamedIdentity typeNames fileNames = match (
+  assignIds typeSlots omEmpty typeNames,
+  assignIds (fileSlots 0) omEmpty fileNames,
+)
+  (Some types, Some files) => Some PackageIdentity {
+    fingerprint = "",
+    abi = abiVersion,
+    types = types,
+    files = files,
+    typeHigh = highWater 0 types,
+    fileHigh = highWater 0 files,
+  }
+  _ => None
 
 export
 planProgramIdentity : PackageIdentity ->

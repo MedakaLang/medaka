@@ -1,0 +1,26 @@
+#!/bin/sh
+# cutmore.sh <label> [VAR=value ...]: more edits over the stores cutseries.sh <label> left: a blank line on top
+# of support/util.mdk, a new local in types/tc_unify.mdk, a string edit in a small exposed function there.
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+E=$R/compiler/driver/medaka_cli.mdk
+L=$1; shift
+D=$S/cut.$L
+emit() { l=$1; shift; printf '%-20s ' "$l"; /usr/bin/time -f "%U user" -o $D/$l.time sh $S/uemit.sh $E $D/$l MEDAKA_UNIT_STORE=$D/U MEDAKA_MODULE_STORE=$D/M MEDAKA_UNIT_JOBS=4 "$@" | tr '\n' ' '; tr '\n' ' ' < $D/$l.time; }
+cmp_() { python3 -I - $D/base/manifest $D/$1/manifest <<'PY'
+import sys
+a=open(sys.argv[1]).read().split(); b=open(sys.argv[2]).read().split()
+print('rekeyed %d of %d' % (len([1 for x,y in zip(a,b) if x!=y]),len(a)))
+PY
+}
+edit() { before=$(sha256sum < "$R/$1"); sed -i "$2" "$R/$1"; [ "$before" != "$(sha256sum < "$R/$1")" ] || echo "EDIT DID NOT APPLY: $1"; }
+revert() { ( cd "$R" && git checkout -q compiler/types/tc_unify.mdk compiler/support/util.mdk ); }
+( cd "$R" && git diff --quiet -- compiler/types/tc_unify.mdk compiler/support/util.mdk ) || { echo "tree has edits in the probe files"; exit 1; }
+edit compiler/support/util.mdk '1s|^|\n|'
+emit hub-line-shift "$@"; cmp_ hub-line-shift; revert
+edit compiler/types/tc_unify.mdk '1s|^|\n|'
+emit mid-line-shift "$@"; cmp_ mid-line-shift; revert
+edit compiler/types/tc_unify.mdk '444s|^  let fa = rowFlat r1$|  let fa = rowFlat r1\n  let probeBinder = fa|'
+emit mid-new-binder "$@"; cmp_ mid-new-binder; revert
+edit compiler/types/tc_unify.mdk 's|("cannot construct an infinite type involving `"|("cannot construct an  infinite type involving `"|'
+emit mid-small-body "$@"; cmp_ mid-small-body; revert

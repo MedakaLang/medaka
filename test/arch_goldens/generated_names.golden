@@ -28,6 +28,7 @@ backend.llvm_symbol_names llvmName "mdk.ctor." unspellable	1
 backend.llvm_symbol_names llvmName "mdk.global." unspellable	1
 backend.llvm_symbol_names llvmName "mdk.init." unspellable	1
 backend.llvm_symbol_names llvmName "mdk.prelude.abi." unspellable	1
+backend.llvm_symbol_names llvmName "mdk.sites." unspellable	1
 backend.llvm_symbol_names llvmName "mdk.slotcall." unspellable	1
 backend.llvm_symbol_names llvmName "mdk.supers." unspellable	1
 backend.llvm_symbol_names llvmName "mdk.tailapply." unspellable	1
@@ -155,6 +156,7 @@ ir.core_ir_lower unitName "__unit__" spellable	1
 ir.core_opt_inline clauseParamName "$clause\{intToString i}" unspellable	1
 ir.core_opt_simplify CVar "\{field}$same" unspellable	1
 ir.core_opt_simplify PVar "\{field}$same" unspellable	1
+ir.core_opt_static_args copyPrefix "$static$" unspellable	1
 ir.core_opt_wrapper PVar "$fw\{intToString i}" unspellable	1
 ir.core_opt_wrapper workerPrefix "$worker$" unspellable	1
 ir.let_group cellName "\{x}$cell" unspellable	1

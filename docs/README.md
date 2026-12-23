@@ -135,6 +135,7 @@ Live design docs: **OPEN** = not started, **PARTIAL** = in progress. Read before
 | [`REGEX-DESIGN.md`](design/REGEX-DESIGN.md) | Regular expressions in the stdlib | — |
 | [`REVIEW-WORKFLOW-DESIGN.md`](design/REVIEW-WORKFLOW-DESIGN.md) | Review workflow: a cheap reviewer and the benchmark that measures it | — |
 | [`RUNTIME-TRAP-UNIFY-DESIGN.md`](design/RUNTIME-TRAP-UNIFY-DESIGN.md) | Runtime-trap-format unification — design | OPEN, but the `Array.set`/`Vector.set` OOB row is discharged: `setInPlace` |
+| [`SEPARATE-COMPILATION-DESIGN.md`](design/SEPARATE-COMPILATION-DESIGN.md) | Separate compilation of the compiler: units and stored checks | EXPERIMENTAL, opt-in |
 | [`SOURCE-POSITION-DESIGN.md`](design/SOURCE-POSITION-DESIGN.md) | SOURCE-POSITION-DESIGN.md — principled, unified line:column (source-span) tracking; #331 as increment 1 | DESIGN |
 | [`SQLITE3-BINDING.md`](design/SQLITE3-BINDING.md) | sqlite3: libsqlite3 through Medaka's FFI | as built by sprint `sqlite-ffi-core` |
 | [`STDLIB-ROADMAP.md`](design/STDLIB-ROADMAP.md) | Standard library roadmap: what is left to build | — |

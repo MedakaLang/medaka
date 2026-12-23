@@ -296,6 +296,11 @@ excuseSymbol : LlvmSymbol -> SymbolRegistry -> SymbolRegistry
 excuseSymbol sym reg =
   { reg | excused = omInsert (symbolName sym) () reg.excused }
 
+-- The names some call or reference still waits for, in name order.
+export
+waitingNames : SymbolRegistry -> List String
+waitingNames reg = omKeys reg.waiting
+
 -- Once the module is complete: one defect for each name some call or reference
 -- still waits for, at its first use, in name order; then, in a whole module, one for each
 -- generated symbol it only declares.

@@ -1,0 +1,376 @@
+-- Sibling test module for `compiler/ir/unit_rows.mdk` ([P-TEST-SIBLING]).
+--
+-- The Core bodies' own codec is covered by `core_codec_test.mdk`; here every
+-- constructor and field of the rows around them, and the binder walk.
+
+import test.{expectAll, expectTrue, expectEqual}
+import list.{sort}
+import frontend.ast.{
+  Lit(..),
+  Loc(..),
+  TyConOrigin(..),
+  Ty(..),
+  Route(..),
+  BinderId(..),
+  Addr(..),
+  Pat(..),
+  RecPatField(..),
+  noBinderId,
+  noDeclLoc,
+}
+import ir.core_ir.{
+  CExpr(..),
+  MethodEvidence(..),
+  CallMode(..),
+  CallSite(..),
+  CField(..),
+  CArm(..),
+  CGuard(..),
+  CTree(..),
+  CStmt(..),
+  CBind(..),
+  CClause(..),
+  CImplEntry(..),
+  CImplBody(..),
+  ImplSym(..),
+  LinkedBinding(..),
+  LinkedMethod(..),
+  LinkedInstance(..),
+  Unfolding(..),
+  UnfoldHead(..),
+  UnfoldTarget(..),
+  LinkedUnfolding(..),
+}
+import types.runtime_types.{BinderRow(..), RuntimeType(..)}
+import ir.unit_rows.{
+  UnitRows(..),
+  encodeUnitRows,
+  decodeUnitRows,
+  bodyBinderIds,
+  renumberUnitRows,
+}
+
+-- ── helpers ─────────────────────────────────────────────────────────────────
+
+noRows : UnitRows
+noRows = UnitRows {
+  urBindings = [],
+  urInstances = [],
+  urUnfoldings = [],
+  urBinds = [],
+  urEntries = [],
+  urBinders = [],
+}
+
+-- [rows] through the codec, or `None` when decoding fails or the decoded value
+-- encodes to other text.
+round : UnitRows -> Option UnitRows
+round rows =
+  let text = encodeUnitRows rows
+  match decodeUnitRows text
+    Ok back => if encodeUnitRows back == text then Some back else None
+    Err _ => None
+
+loc : Loc
+loc = Loc "dir/a b.mdk" 3 4 5 6
+
+evidence : MethodEvidence
+evidence = MethodEvidence {
+  meIface = "core::Num",
+  meArity = 2,
+  meDispatch = RDict "a",
+  mePrereqs = [RNone],
+  meContext = [RDict "c"],
+}
+
+-- ── rows ────────────────────────────────────────────────────────────────────
+
+test "the empty rows are the version, an empty table and six empty lists" =
+  expectEqual "mdkunit1 0 0 0 0 0 0 0 0" (encodeUnitRows noRows)
+
+test "bindings and instances keep every field" =
+  let rows = { noRows |
+    urBindings = [
+      LinkedBinding { lbName = "f", lbOwner = "m.a", lbArity = 3, lbDicts = 1 },
+      LinkedBinding { lbName = "g", lbOwner = "m.a", lbArity = 0, lbDicts = 0 },
+    ],
+    urInstances = [
+      LinkedInstance {
+        liKey = "I|T",
+        liIface = "I",
+        liSupers = 1,
+        liRequires = 2,
+        liSlots = 3,
+        liMethods = [
+          LinkedMethod { lmMethod = "m", lmArity = 4 },
+          LinkedMethod { lmMethod = "n", lmArity = 0 },
+        ],
+      },
+      LinkedInstance {
+        liKey = "J|T",
+        liIface = "J",
+        liSupers = 0,
+        liRequires = 0,
+        liSlots = 0,
+        liMethods = [],
+      },
+    ],
+  }
+  expectTrue (match round rows
+    Some (UnitRows [LinkedBinding "f" "m.a" 3 1, LinkedBinding "g" "m.a" 0 0] [LinkedInstance "I|T" "I" 1 2 3 [LinkedMethod "m" 4, LinkedMethod "n" 0], LinkedInstance "J|T" "J" 0 0 0 []] [] [] [] []) =>
+      True
+    _ => False)
+
+test "every unfolding, head and target" =
+  let row target unfolding =
+    LinkedUnfolding { luTarget = target, luUnfolding = unfolding }
+  let rows = { noRows |
+    urUnfoldings = [
+      row (TopLevel "a") (Literal (LString "s t")),
+      row (ImplEntry "show" "Show|T") (NullaryCtor "None"),
+      row (TopLevel "c") Identity,
+      row (TopLevel "d") (Forward 2 (HeadVar "v" (ALocal 1 2)) loc),
+      row
+        (TopLevel "e")
+        (ForwardAtLeast 1 (-5) 3 (HeadMethod "add" evidence) noDeclLoc),
+      row
+        (TopLevel "f")
+        (ForwardWithLiteral (LInt 7) 1 (HeadDict "h" [RDict "x", RNone]) loc),
+      row (TopLevel "g") (Forward 0 (HeadVar "w" AGlobal) loc),
+    ],
+  }
+  expectTrue (match round rows
+    Some (UnitRows [] [] [LinkedUnfolding (TopLevel "a") (Literal (LString "s t")), LinkedUnfolding (ImplEntry "show" "Show|T") (NullaryCtor "None"), LinkedUnfolding (TopLevel "c") Identity, LinkedUnfolding (TopLevel "d") (Forward 2 (HeadVar "v" (ALocal 1 2)) (Loc "dir/a b.mdk" 3 4 5 6)), LinkedUnfolding (TopLevel "e") (ForwardAtLeast 1 bound 3 (HeadMethod "add" (MethodEvidence "core::Num" 2 (RDict "a") [RNone] [RDict "c"])) (Loc "" 1 0 1 0)), LinkedUnfolding (TopLevel "f") (ForwardWithLiteral (LInt 7) 1 (HeadDict "h" [RDict "x", RNone]) (Loc "dir/a b.mdk" 3 4 5 6)), LinkedUnfolding (TopLevel "g") (Forward 0 (HeadVar "w" AGlobal) _)] [] [] []) =>
+      bound == -5
+    _ => False)
+
+everyType : List RuntimeType
+everyType = [
+  RTInt,
+  RTFloat,
+  RTBool,
+  RTChar,
+  RTString,
+  RTUnit,
+  RTU64,
+  RTI64,
+  RTU32,
+  RTI32,
+  RTU16,
+  RTU8,
+  RTCon,
+  RTValue,
+]
+
+binderRow : Int -> RuntimeType -> Option RuntimeType -> Bool -> BinderRow
+binderRow n ty returns signed = BinderRow {
+  brId = BinderId "m.a" n,
+  brName = "x\{intToString n}",
+  brType = ty,
+  brReturns = returns,
+  brSigned = signed,
+}
+
+rowFields : BinderRow ->
+  (BinderId, String, RuntimeType, Option RuntimeType, Bool)
+rowFields (BinderRow bid name ty returns signed) =
+  (bid, name, ty, returns, signed)
+
+test "every runtime type, both arms of the return type and both flags" =
+  let binders =
+    map (ty => binderRow 1 ty None False) everyType
+      ++ map (ty => binderRow 2 ty (Some ty) True) everyType
+  expectEqual
+    (Some (map rowFields binders))
+    (map
+      (back => map rowFields back.urBinders)
+      (round { noRows | urBinders = binders }))
+
+test "a binder row keeps its id and name" = expectTrue (match round { noRows |
+  urBinders = [binderRow 9 RTU8 (Some RTCon) True],
+}
+  Some (UnitRows [] [] [] [] [] [BinderRow (BinderId "m.a" 9) "x9" RTU8 (Some RTCon) True]) =>
+    True
+  _ => False)
+
+test "bodies and entries keep their content" =
+  let rows = { noRows |
+    urBinds = [
+      CBind
+        "f"
+        [CClause [PVar "x" loc (BinderId "m" 1)] (CVar "x" AGlobal)]
+        loc
+        (BinderId "m" 2),
+    ],
+    urEntries = [
+      CImplEntry
+        "show"
+        3
+        1
+        (CImplTagged
+          "T"
+          "k"
+          "Show"
+          (ImplSym "a" "b" "c")
+          [0]
+          [PWild]
+          (CLit LUnit)),
+    ],
+  }
+  expectTrue (match round rows
+    Some (UnitRows [] [] [] [CBind "f" [CClause [PVar "x" _ (BinderId "m" 1)] (CVar "x" AGlobal)] _ (BinderId "m" 2)] [CImplEntry "show" 3 1 (CImplTagged "T" "k" "Show" (ImplSym "a" "b" "c") [0] [PWild] (CLit LUnit))] []) =>
+      True
+    _ => False)
+
+-- ── refusals ────────────────────────────────────────────────────────────────
+
+-- The texts of [texts] the decoder takes.
+accepted : List String -> List String
+accepted texts = filter (t => isOk (decodeUnitRows t)) texts
+
+test "malformed text is refused" =
+  expectEqual
+    []
+    (accepted
+      [
+        "",
+        "mdkunit1",
+        "mdkunit2 0 0 0 0 0 0 0 0",
+        "mdkcore1 0 0 0 0",
+        "mdkunit1 0 0 0 0 0 0 0",
+        "mdkunit1 0 0 0 0 0 0 0 1",
+        "mdkunit1 0 0 0 0 0 0 0 0 0",
+        -- an UnfoldTarget tag, an Unfolding tag and a RuntimeType tag that
+        -- name nothing
+        "mdkunit1 1 0: 0 0 1 9 0 0 0 0 0 0 0 0 0 0",
+        "mdkunit1 1 0: 0 0 1 0 0 9 0 0 0 0 0 0 0 0",
+        "mdkunit1 1 0: 0 0 0 0 0 1 0 0 0 99 0 0 0",
+      ])
+
+test "every truncation of a text is refused" =
+  let text = encodeUnitRows { noRows |
+    urBinders = [binderRow 3 RTInt (Some RTCon) True],
+    urUnfoldings = [
+      LinkedUnfolding {
+        luTarget = TopLevel "é",
+        luUnfolding = Forward 1 (HeadVar "g" AGlobal) loc,
+      },
+    ],
+  }
+  let chars = stringToChars text
+  let prefix n = stringFromChars (arrayMakeWith n (i => arrayGetUnsafe i chars))
+  expectAll [
+    expectEqual [text] (accepted [text]),
+    expectEqual [] (accepted (map prefix [0..arrayLength chars - 1])),
+  ]
+
+-- ── the binder walk ─────────────────────────────────────────────────────────
+
+pv : Int -> Pat
+pv n = PVar "v\{intToString n}" noDeclLoc (BinderId "m" n)
+
+u : CExpr
+u = CLit LUnit
+
+-- One binder of every kind, ids 1 to 20, and `noBinderId` among them.
+walkBinds : List CBind
+walkBinds = [
+  CBind
+    "f"
+    [
+      CClause
+        [pv 1, PVar "none" noDeclLoc noBinderId]
+        (CLam
+          [PCon "C" OriginBuiltin [pv 2], PCons (pv 3) PWild]
+          (CLet
+            False
+            (PTuple [pv 4, PList [POr [pv 5]]])
+            u
+            (CLetGroup
+              [CBind "g" [CClause [pv 6] u] noDeclLoc (BinderId "m" 7)]
+              body))),
+    ]
+    noDeclLoc
+    (BinderId "m" 20),
+]
+
+body : CExpr
+body = CTuple [
+  CMatch u [
+    CArm
+      (PAs
+        "a"
+        noDeclLoc
+        (BinderId "m" 8)
+        (PRec
+          "R"
+          OriginBuiltin
+          [
+            RecPatField "pun" noDeclLoc (BinderId "m" 9) None,
+            RecPatField "sub" noDeclLoc (BinderId "m" 10) (Some (pv 11)),
+          ]
+          True))
+      [CGBind (PAnn (pv 12) (TyVar "t")) u]
+      u,
+    CArmAlt (pv 13) [CGBool (CLam [pv 14] u)] 0,
+  ],
+  CDecision u [CArm (pv 15) [] u] (CTLeaf 0),
+  CBlock [
+    CSLet False (pv 16) u,
+    CSExpr (CStatic (CLam [pv 17] u)),
+    CSAssign
+      "r"
+      (CApp (CLam [pv 18] u) [u] (CallSite CallExact False noDeclLoc)),
+  ],
+  CRecordUpdate "R" u [CField "a" 0 (CLam [pv 19] u)],
+]
+
+walkEntries : List CImplEntry
+walkEntries = [
+  CImplEntry
+    "m"
+    0
+    1
+    (CImplTagged "T" "k" "I" (ImplSym "" "" "") [] [pv 21] (CLam [pv 1] u)),
+  CImplEntry "d" 0 1 (CImplDefault "I" "T" "k" (ImplSym "" "" "") [] [pv 22] u),
+]
+
+ordinals : List BinderId -> List Int
+ordinals ids = sort (map ((BinderId _ n) => n) ids)
+
+shift : BinderId -> BinderId
+shift (BinderId m n) = BinderId m (n + 1000)
+
+test "every binder id is found once, noBinderId left out" =
+  expectEqual [1..=22] (ordinals (bodyBinderIds walkBinds walkEntries))
+
+test "renumbering moves every id once, in bodies and binder table alike" =
+  let rows = { noRows |
+    urBinds = walkBinds,
+    urEntries = walkEntries,
+    urBinders = [
+      binderRow 1 RTInt None False,
+      { binderRow 2 RTInt None False | brId = noBinderId },
+    ],
+  }
+  let moved = renumberUnitRows shift rows
+  expectAll
+    [
+      expectEqual
+        [1001..=1022]
+        (ordinals (bodyBinderIds moved.urBinds moved.urEntries)),
+      expectEqual
+        [BinderId "m.a" 1001, noBinderId]
+        (map ((r : BinderRow) => r.brId) moved.urBinders),
+      -- `noBinderId` stayed where it was
+      expectTrue
+        (match moved.urBinds
+          (CBind _ ((CClause [_, PVar "none" _ (BinderId "" n)] _) :: _) _ _) :: _ =>
+            n == -1
+          _ => False),
+      -- the same text as moving the ids back again gives the original
+      expectEqual
+        (encodeUnitRows rows)
+        (encodeUnitRows
+          (renumberUnitRows ((BinderId m n) => BinderId m (n - 1000)) moved)),
+    ]

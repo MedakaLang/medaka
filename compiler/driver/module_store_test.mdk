@@ -98,13 +98,18 @@ stage root = do
 -- One emit of the program at [root] over [store], none when it is empty: its IR
 -- and its stage counts.
 emit : String -> String -> <IO> Result String (String, String)
-emit store root =
+emit store root = emitUnder "" store root
+
+-- `emit` with `MEDAKA_STORE_CUTOFF` set to [cutoff].
+emitUnder : String -> String -> String -> <IO> Result String (String, String)
+emitUnder cutoff store root =
   let run = boundedVerbSeconds 300 "env" [
     "MEDAKA_EMITTER_MODE=1",
     "MEDAKA_STAGE_COUNTS=1",
     "MEDAKA_NO_INTERFACE=",
     "MEDAKA_EMIT_HALF=",
     "MEDAKA_MODULE_STORE=\{store}",
+    "MEDAKA_STORE_CUTOFF=\{cutoff}",
     medakaBin (),
     underRoot "stdlib/runtime.mdk",
     underRoot "stdlib/core.mdk",
@@ -187,3 +192,130 @@ test "a module that returns to an earlier version is served that version" = with
           (expectEqual 2 (moduleEntries store)),
         labelFail "the return" (expectServed returned),
       ])
+
+-- ── the cutoff ───────────────────────────────────────────────────────────
+
+-- `main` imports `mid`, which imports `hub`: the store holds `hub` and `mid`.
+cutMainSrc : String
+cutMainSrc =
+  """
+  import mid.{describe}
+
+  main : <Stdout> Unit
+  main = println (describe 4)
+  """
+
+cutMidSrc : String
+cutMidSrc =
+  """
+  import hub.{Shape(..), scale, bump, label}
+
+  export
+  describe : Int -> String
+  describe n = match pick n
+    Circle => label ++ intToString (bump (scale n))
+    Square => "square"
+
+  pick : Int -> Shape
+  pick n = if n > 3 then Circle else Square
+  """
+
+cutHubSrc : String
+cutHubSrc =
+  """
+  public export data Shape =
+    | Circle
+    | Square
+
+  export
+  scale : Int -> Int
+  scale n = n * 2
+
+  export
+  bump n = n + 1
+
+  export
+  label : String
+  label = "n="
+  """
+
+stageCut : String -> <IO> Result String Unit
+stageCut root = do
+  _ <- makeDir root
+  _ <- writeFile "\{root}/main.mdk" cutMainSrc
+  _ <- writeFile "\{root}/mid.mdk" cutMidSrc
+  writeFile "\{root}/hub.mdk" cutHubSrc
+
+-- What a second emit over one store does after `hub` is edited from [old] to
+-- [new], with `MEDAKA_STORE_CUTOFF` at [cutoff]: how many module versions the
+-- store then holds, whether the emit's IR is that of an emit with no store,
+-- and the stage counts of a third emit of the same sources.
+data AfterEdit = AfterEdit Int Bool String
+
+afterEdit : String -> String -> String -> String -> <IO> Result String AfterEdit
+afterEdit cutoff dir old new =
+  let store = "\{dir}/store"
+  let root = "\{dir}/p"
+  do
+    _ <- stageCut root
+    _ <- emitUnder cutoff store root
+    _ <- writeFile "\{root}/hub.mdk" (S.replaceAll old new cutHubSrc)
+    (served, _) <- emitUnder cutoff store root
+    (plain, _) <- emit "" root
+    (_, third) <- emitUnder cutoff store root
+    Ok (AfterEdit (moduleEntries store) (served == plain) third)
+
+-- An edit of `hub` under the cutoff leaves [versions] module versions, lowers
+-- as an emit with no store does, and is served whole the next time.
+expectAfterEdit : Int -> String -> String -> <IO> Expectation
+expectAfterEdit versions old new = withScratchDir
+  (dir => match afterEdit "1" dir old new
+    Err e => fail e
+    Ok (AfterEdit entries same third) => expectAll [
+      if old == new || S.contains old cutHubSrc then
+        pass
+      else
+        fail "the edit names text the source does not hold",
+      labelFail "module versions" (expectEqual versions entries),
+      if same then pass else fail "the IR differs from an emit with no store",
+      labelFail "the next drive" (expectServed third),
+    ])
+
+-- `hub` and `mid`, then a second `hub`: `mid`'s files stay in use.
+test "with the cutoff, an edit no importer observes leaves the importers' files in use" = expectAll
+  [
+    labelFail
+      "a signed function's body"
+      (expectAfterEdit 3 "scale n = n * 2" "scale n = n * 3"),
+    labelFail
+      "a blank line on top"
+      (expectAfterEdit
+        3
+        "public export data Shape"
+        "\npublic export data Shape"),
+    labelFail
+      "a comment"
+      (expectAfterEdit 3 "export\nscale" "-- doubles\nexport\nscale"),
+  ]
+
+-- `hub` and `mid`, then a second version of each.
+test "with the cutoff, an edit an importer observes has the importers checked again" = expectAll
+  [
+    labelFail
+      "constructors reordered"
+      (expectAfterEdit 4 "  | Circle\n  | Square\n" "  | Square\n  | Circle\n"),
+    labelFail
+      "an unsigned function's body"
+      (expectAfterEdit 4 "bump n = n + 1" "bump n = n + 2"),
+    labelFail
+      "a parameterless definition's body"
+      (expectAfterEdit 4 "label = \"n=\"" "label = \"m=\""),
+  ]
+
+test "without the cutoff, an edit of an import's body has its importers checked again" = withScratchDir
+  (dir => match afterEdit "" dir "scale n = n * 2" "scale n = n * 3"
+    Err e => fail e
+    Ok (AfterEdit entries same _) => expectAll [
+      labelFail "module versions" (expectEqual 4 entries),
+      if same then pass else fail "the IR differs from an emit with no store",
+    ])

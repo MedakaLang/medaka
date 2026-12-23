@@ -10,9 +10,14 @@ import ir.core_ir.{
   CProgram(..),
   CStmt(..),
   CallSite,
-  DeclFacts,
+  DeclFacts(..),
+  LinkedRows(..),
+  LinkedTables(..),
   MethodEvidence(..),
+  unitTag,
+  entryArityKey,
   entryKey,
+  entryParts,
   entryMethod,
   implOwner,
   givenNames,
@@ -45,7 +50,7 @@ import support.ordmap.{
   omLookup,
 }
 import support.content_digest.{sha256Hex}
-import support.util.{dedup, joinWith, lenKey}
+import support.util.{dedup, joinWith, lenKey, startsWith}
 import types.symbol_origins.{SymbolOrigin(..), moduleOwner}
 -- Core IR specialization of a recursive function on a function argument that
 -- every recursive call passes on unchanged, as GHC's static-argument
@@ -105,10 +110,14 @@ specializeStaticArgs noInline (prog@(CProgram binds ca ct impls mc facts)) =
         caller = "",
         site = "",
         callers = omEmpty,
+        tag = unitTag facts.factLinked,
       }
-      let table = targetTable noInline binds impls
+      let linked = facts.factLinked
+      let reads = foreignReads binds impls
+      let table =
+        fold (foreignTarget linked) (targetTable noInline binds impls) reads
       let known = ArgFacts {
-        afArities = arityTable binds,
+        afArities = fold (foreignArity linked) (arityTable binds) reads,
         afWork = occurrenceWork prog,
       }
       let rewritten = map (rewriteBind table known made facts) binds
@@ -143,6 +152,66 @@ specializeStaticArgs noInline (prog@(CProgram binds ca ct impls mc facts)) =
       CProgram (rewritten ++ map fst workers) ca ct entries mc { facts |
         factSymbolOrigins = Some ({ origins | functions = functions }),
       }
+
+-- A name or an instance's method the program reads.
+data Read = ReadName String | ReadRow String String
+
+-- Every top-level name and closed method occurrence in [binds] and [impls].
+foreignReads : List CBind -> List CImplEntry -> List Read
+foreignReads binds impls =
+  let fromBinds =
+    fold
+      (acc (CBind _ clauses _ _) =>
+        fold
+          (inner (CClause _ body) => foldExpr noteRead inner body)
+          acc
+          clauses)
+      []
+      binds
+  fold (acc ent => foldExpr noteRead acc (snd (entryParts ent))) fromBinds impls
+
+noteRead : List Read -> CExpr -> List Read
+noteRead acc (CVar f _) = ReadName f :: acc
+noteRead acc (CMethod m ev) = match ev.meDispatch
+  RKey word _ _ => ReadRow m word :: acc
+  _ => acc
+noteRead acc _ = acc
+
+-- [table] with the target another unit's function or method row is, when the
+-- program holds none of that key and the unit exposes its body
+-- (`LinkedRows.linkedBodies`).  A copy another unit made is no target: a copy
+-- of it would bind `freeParam` names it already binds, and a whole program
+-- never copies a copy either.
+foreignTarget : LinkedRows -> OrdMap Target -> Read -> OrdMap Target
+foreignTarget linked table (ReadName f) =
+  if omHasKey f table || startsWith copyPrefix f then
+    table
+  else match omLookup f linked.linkedBodies
+    Some (CBind _ clauses _ _) =>
+      addTarget (unitTag linked) f (SelfBind f) clauses table
+    None => table
+foreignTarget linked table (ReadRow m word) =
+  let key = rowKey m word
+  if omHasKey key table then
+    table
+  else match omLookup (entryArityKey m word) linked.linkedEntryBodies
+    Some row =>
+      addTarget
+        (unitTag linked)
+        key
+        (SelfEntry m word)
+        (map entryClause row)
+        table
+    None => table
+
+foreignArity : LinkedRows -> OrdMap Int -> Read -> OrdMap Int
+foreignArity linked arities (ReadName f) =
+  if omHasKey f arities then
+    arities
+  else match omLookup f linked.linkedTables.ltArities
+    Some arity => omInsert f arity arities
+    None => arities
+foreignArity _ arities (ReadRow _ _) = arities
 
 -- The largest function body, in nodes, that is copied.
 maxCopyBody : Int
@@ -179,13 +248,14 @@ targetTable noInline binds impls =
         if omHasKey name denied then
           acc
         else
-          addTarget name (SelfBind name) clauses acc)
+          addTarget "" name (SelfBind name) clauses acc)
       omEmpty
       binds
   fold
     (acc (key, row) => match row
       first :: _ =>
         addTarget
+          ""
           key
           (SelfEntry (entryMethod first) (entryKey first))
           (map entryClause row)
@@ -194,8 +264,15 @@ targetTable noInline binds impls =
     fromBinds
     (entryRows impls)
 
-addTarget : String -> SelfRef -> List CClause -> OrdMap Target -> OrdMap Target
-addTarget key self clauses acc = match sharedArity clauses
+-- [salt] goes into the names of the target's floated locals: `""` for a
+-- target of the program's own, whose key no other program holds.
+addTarget : String ->
+  String ->
+  SelfRef ->
+  List CClause ->
+  OrdMap Target ->
+  OrdMap Target
+addTarget salt key self clauses acc = match sharedArity clauses
   Some arity =>
     let size = fold (n (CClause _ body) => n + nodeCount body) 0 clauses
     let static =
@@ -206,7 +283,7 @@ addTarget key self clauses acc = match sharedArity clauses
     if isEmpty static then
       acc
     else
-      let (floatedClauses, floated) = floatClosed key clauses
+      let (floatedClauses, floated) = floatClosed (key ++ salt) clauses
       omInsert
         key
         Target {
@@ -495,6 +572,8 @@ data Made = Made {
   caller : String,
   site : String,
   callers : OrdMap String,
+  -- what a copy's key ends with (`core_ir.unitTag`)
+  tag : String,
 }
 
 -- A known function passed in a static position: what each application of the
@@ -718,8 +797,12 @@ workerFor made tgt p value =
   match omLookup key m.byKey
     Some name => Some name
     None =>
-      let stable = copyName tgt (siteKey tgt p value m.site)
-      let name = if omHasKey stable m.sources then copyName tgt key else stable
+      let stable = copyName tgt (siteKey tgt p value m.site ++ m.tag)
+      let name =
+        if omHasKey stable m.sources then
+          copyName tgt (key ++ m.tag)
+        else
+          stable
       let tag = stringSlice 8 24 name
       let worker =
         CBind
@@ -747,7 +830,10 @@ workerFor made tgt p value =
 -- depend on the other copies a program makes.
 copyName : Target -> String -> String
 copyName tgt key =
-  "$static$\{stringSlice 0 16 (sha256Hex key)}$\{selfLabel tgt.tgSelf}"
+  "\{copyPrefix}\{stringSlice 0 16 (sha256Hex key)}$\{selfLabel tgt.tgSelf}"
+
+copyPrefix : String
+copyPrefix = "$static$"
 
 -- The name a copy carries after its digest: the function's, or the method's.
 selfLabel : SelfRef -> String
