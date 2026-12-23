@@ -6486,6 +6486,19 @@ long long mdk_net_resolve(long long host_cell) {
   return mdk_ok(acc);
 }
 
+/* The port as the text getaddrinfo reads, or 0 when it is no port number: getaddrinfo
+ * keeps the low 16 bits of a larger one, which name another port. */
+static int mdk_port_text(long long port_tagged, char *out, size_t size) {
+  long long port = port_tagged >> 1;
+  if (port < 0 || port > 65535) return 0;
+  snprintf(out, size, "%lld", port);
+  return 1;
+}
+
+static long long mdk_err_port(void) {
+  return mdk_err_token("EINVAL", mdk_str_cstr("not a port: write a number from 0 to 65535"));
+}
+
 /* netTcpConnect : host -> port -> Result String Int (connected fd). */
 long long mdk_net_tcp_connect(long long host_cell, long long port_tagged) {
   mdk_performed_extern("netTcpConnect", 1, host_cell);
@@ -6493,7 +6506,8 @@ long long mdk_net_tcp_connect(long long host_cell, long long port_tagged) {
   if (mdk_name_has_nul(host_cell)) return mdk_err_errno(EINVAL);
   const char *host = (const char *)host_cell + 24;
   if (mdk_host_is_disguised_ipv4(host)) return mdk_err_disguised_ipv4();
-  char port[16]; snprintf(port, sizeof port, "%d", MDK_NET_UNTAG(port_tagged));
+  char port[16];
+  if (!mdk_port_text(port_tagged, port, sizeof port)) return mdk_err_port();
   struct addrinfo hints = {0}, *res, *ai;
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;
@@ -6521,7 +6535,8 @@ long long mdk_net_tcp_listen(long long addr_cell, long long port_tagged) {
   if (mdk_name_has_nul(addr_cell)) return mdk_err_errno(EINVAL);
   const char *addr = (const char *)addr_cell + 24;
   if (mdk_host_is_disguised_ipv4(addr)) return mdk_err_disguised_ipv4();
-  char port[16]; snprintf(port, sizeof port, "%d", MDK_NET_UNTAG(port_tagged));
+  char port[16];
+  if (!mdk_port_text(port_tagged, port, sizeof port)) return mdk_err_port();
   struct addrinfo hints = {0}, *res;
   hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM; hints.ai_flags = AI_PASSIVE;
   int gai = getaddrinfo(addr[0] ? addr : NULL, port, &hints, &res);
@@ -6996,7 +7011,8 @@ long long mdk_net_connect_start(long long host_cell, long long port_tagged) {
   if (mdk_name_has_nul(host_cell)) return mdk_err_errno(EINVAL);
   const char *host = (const char *)host_cell + 24;
   if (mdk_host_is_disguised_ipv4(host)) return mdk_err_disguised_ipv4();
-  char port[16]; snprintf(port, sizeof port, "%d", MDK_NET_UNTAG(port_tagged));
+  char port[16];
+  if (!mdk_port_text(port_tagged, port, sizeof port)) return mdk_err_port();
   struct addrinfo hints = {0}, *res, *ai;
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;

@@ -1,0 +1,24 @@
+-- A number outside 0 to 65535 is refused, not read as the port its low 16 bits name.
+-- The offsets are from a port that is listening, so a wrapped one would connect.
+import net as N
+
+refused : Result e a -> Bool
+refused r = isErr r
+
+checks : Int -> <Net "127.0.0.1"> List Bool
+checks port =
+  let host = "127.0.0.1"
+  let wrapped = [port + 65536, port + 4294967296, port - 65536, -1]
+  let connects =
+    map (p => refused (N.withConnection host p (_ => Ok ()))) wrapped
+  let starts = map (p => refused (netConnectStart host p)) wrapped
+  let listens =
+    map (p => refused (N.withListener host p (_ => Ok ()))) [65536, -1]
+  connects ++ starts ++ listens
+
+main =
+  println
+    (debug
+      (N.withListener "127.0.0.1" 0 (l => do
+        port <- N.listenPort l
+        Ok (checks port))))
