@@ -547,22 +547,39 @@ test "array allocation rejects invalid sizes and allocator failure before writin
 -- Each case of the probe `held_object.c` with what it prints. In the first
 -- group a name comes to lead out of the grant after the runtime judged it and
 -- before the system opens it; the file outside is not read, written or
--- listed. In the second the name stays, or no authority is in force.
+-- listed. `twice` is the case only the open file's own path decides, and
+-- `replaced` a file renamed over inside the grant, which is read. In the last
+-- group the name stays, or no authority is in force.
 heldObjectCases : List (String, String)
 heldObjectCases = [
+  ("twice", "readFile: Err ENOTCAPABLE\n"),
+  ("replaced", "readFile: Ok replaced\n"),
   ("read", "readFile: Err ENOTCAPABLE\n"),
   ("bytes", "readFileBytes: Err ENOTCAPABLE\n"),
   ("hash", "hashFile: Err ENOTCAPABLE\n"),
   ("stream", "openReader: Err\n"),
   ("write", "writeFile: Err ENOTCAPABLE\noutside: outside\n"),
+  ("write-bytes", "writeFileBytes: Err ENOTCAPABLE\noutside: outside\n"),
+  ("write-mode", "writeFileMode: Err ENOTCAPABLE\noutside: outside\n"),
   ("append", "appendFile: Err ENOTCAPABLE\noutside: outside\n"),
+  (
+    "append-except",
+    "appendFileExceptStdout: Err ENOTCAPABLE\noutside: outside\n",
+  ),
+  ("fsync", "fsync: Err ENOTCAPABLE\n"),
   ("copy-from", "copyFile: Err ENOTCAPABLE\ncopy: unreadable\n"),
   ("copy-to", "copyFile: Err ENOTCAPABLE\noutside: outside\n"),
   ("list", "listDir: Err ENOTCAPABLE\n"),
   ("bound-read", "readFile: Err ENOTCAPABLE\n"),
   ("bound-write", "writeFile: Err ENOTCAPABLE\noutside: outside\n"),
   ("steady-read", "readFile: Ok inside\n"),
-  ("steady-write", "writeFile: Ok\noutside: outside\n"),
+  ("steady-write", "writeFile: Ok\noutside: outside\ninside: written\n"),
+  (
+    "steady-write-bytes",
+    "writeFileBytes: Ok\noutside: outside\ninside: hi\n",
+  ),
+  ("steady-write-mode", "writeFileMode: Ok\noutside: outside\ninside: moded\n"),
+  ("steady-fsync", "fsync: Ok\n"),
   ("steady-append", "appendFile: Ok\noutside: outside\n"),
   ("steady-copy-to", "copyFile: Ok\noutside: outside\n"),
   ("steady-list", "listDir: Ok inner\n"),
@@ -574,11 +591,11 @@ heldObjectCases = [
 heldObjectCase : String -> String -> <Exec> Result String (Int, String, String)
 heldObjectCase dir name =
   let layout =
-    "d=$1/$2 && mkdir -p \"$d/in/dir\" \"$d/out\" && echo inside > \"$d/in/name\" && : > \"$d/in/dir/inner\" && echo outside > \"$d/out/kept.txt\" && : > \"$d/out/outer\" && exec \"$1/probe\" \"$2\" \"$d\""
+    "d=$1/$2 && mkdir -p \"$d/in/dir\" \"$d/out\" && echo inside > \"$d/in/name\" && : > \"$d/in/dir/inner\" && echo inside > \"$d/in/dir/both\" && echo outside > \"$d/out/kept.txt\" && : > \"$d/out/outer\" && echo outside > \"$d/out/both\" && exec \"$1/probe\" \"$2\" \"$d\""
   boundedVerb "sh" ["-c", layout, "sh", dir, name]
 
--- The linker's `--wrap` puts the probe between the runtime and the three
--- calls that open a file by name.
+-- The linker's `--wrap` puts the probe between the runtime and the calls
+-- that open a file by name, and `stat`.
 heldObject : String -> <Exec, IO> Expectation
 heldObject dir =
   let root = medakaRoot ()
@@ -590,7 +607,7 @@ heldObject dir =
     "\{root}/runtime/medaka_rt.c",
     "\{root}/runtime/medaka_process.c",
     "\{root}/runtime/medaka_stdio.c",
-    "-Wl,--wrap=open,--wrap=fopen,--wrap=opendir",
+    "-Wl,--wrap=open,--wrap=fopen,--wrap=opendir,--wrap=stat",
     "-o",
     "\{dir}/probe",
   ]

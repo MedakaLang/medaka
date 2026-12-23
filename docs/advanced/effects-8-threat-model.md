@@ -307,12 +307,15 @@ These are open, and each is the thing to search the tracker for.
   file they opened: on Linux the system says where an open file is, and a name
   that came to lead elsewhere after it was checked is refused with nothing
   read and nothing written. The calls that act on an entry do not hold it:
-  removing, renaming, making a directory or a link, changing a mode or a time,
-  and asking whether a path exists or what kind it is. A link swapped in
-  between the check and the call can take one of those outside the bound. A
-  write whose name is swapped can still leave a new, empty file there. On
-  macOS the opened file is compared with the one the name leads to when it is
-  read again, which a name swapped twice can pass.
+  removing, renaming, making a directory, a link or a private temporary file,
+  changing a mode or a time, and asking whether a path exists or what kind it
+  is. A link swapped in between the check and the call can take one of those
+  outside the bound. A write whose name is swapped can still leave a new,
+  empty file there. On macOS, and on a Linux system with no `/proc`, the
+  opened file is compared with the one the name leads to when it is read
+  again, which a name swapped twice can pass. Where a file system ignores
+  case, an open file is judged under the spelling the file system stores, so
+  a grant has to use that spelling.
   [#3585](https://github.com/MedakaLang/medaka/issues/3585)
 - **A program is checked, then started.** Something else that replaces the file
   between the check and the start changes what runs. It is the same gap as for
