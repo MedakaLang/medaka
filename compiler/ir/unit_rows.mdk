@@ -10,17 +10,10 @@
 
 import hash_map.{HashMap, new, get, insertInPlace}
 import list.{reverse}
-import frontend.ast.{Pat(..), RecPatField(..), BinderId(..), noBinderId}
+import frontend.ast.{BinderId(..), noBinderId}
 import ir.core_ir.{
-  CExpr(..),
-  CField(..),
-  CArm(..),
-  CGuard(..),
-  CStmt(..),
-  CBind(..),
-  CClause(..),
-  CImplEntry(..),
-  CImplBody(..),
+  CBind,
+  CImplEntry,
   LinkedBinding(..),
   LinkedMethod(..),
   LinkedInstance(..),
@@ -29,6 +22,7 @@ import ir.core_ir.{
   UnfoldTarget(..),
   LinkedUnfolding(..),
 }
+import ir.core_locs.{mapBindBinderIds, mapEntryBinderIds}
 import types.runtime_types.{BinderRow(..), RuntimeType(..)}
 import ir.core_codec.{
   Writer,
@@ -94,8 +88,8 @@ bodyBinderIds binds entries =
   let seen = new ()
   let found = Ref []
   let note bid = noteBinder seen found bid
-  let _ = map (mapBind note) binds
-  let _ = map (mapEntry note) entries
+  let _ = map (mapBindBinderIds note) binds
+  let _ = map (mapEntryBinderIds note) entries
   reverse !found
 
 noteBinder : HashMap String Unit -> Ref (List BinderId) -> BinderId -> BinderId
@@ -117,8 +111,8 @@ renumberUnitRows : (BinderId -> BinderId) -> UnitRows -> UnitRows
 renumberUnitRows fresh rows =
   let f bid = renumbered fresh bid
   { rows |
-    urBinds = map (mapBind f) rows.urBinds,
-    urEntries = map (mapEntry f) rows.urEntries,
+    urBinds = map (mapBindBinderIds f) rows.urBinds,
+    urEntries = map (mapEntryBinderIds f) rows.urEntries,
     urBinders = map (mapRow f) rows.urBinders,
   }
 
@@ -127,143 +121,15 @@ renumberUnitRows fresh rows =
 -- entry carries are those of the process that lowered it.
 export
 binderlessEntry : CImplEntry -> CImplEntry
-binderlessEntry entry = mapEntry (_ => noBinderId) entry
+binderlessEntry entry = mapEntryBinderIds (_ => noBinderId) entry
 
 renumbered : (BinderId -> BinderId) -> BinderId -> BinderId
 renumbered fresh (bid@(BinderId _ n)) = if n >= 0 then fresh bid else bid
 
--- ── the binder walk ─────────────────────────────────────────────────────────
--- Every `BinderId` the codec writes.  `core_ir.mapProgramBinders` is a walk of
--- binders in the program's sense: it leaves the id of a record field that has a
--- sub-pattern, and has no `PAnn` arm, so it is not used here.  Every match is
--- exhaustive with no wildcard arm.
+-- ── the binder table ────────────────────────────────────────────────────────
 
 mapRow : (BinderId -> BinderId) -> BinderRow -> BinderRow
 mapRow f row = { row | brId = f row.brId }
-
-mapBind : (BinderId -> BinderId) -> CBind -> CBind
-mapBind f (CBind name clauses site bid) =
-  let clauses2 = map (mapClause f) clauses
-  CBind name clauses2 site (f bid)
-
-mapClause : (BinderId -> BinderId) -> CClause -> CClause
-mapClause f (CClause pats body) =
-  let pats2 = map (mapPat f) pats
-  CClause pats2 (mapExpr f body)
-
-mapEntry : (BinderId -> BinderId) -> CImplEntry -> CImplEntry
-mapEntry f (CImplEntry method score arity body) =
-  CImplEntry method score arity (mapBody f body)
-
-mapBody : (BinderId -> BinderId) -> CImplBody -> CImplBody
-mapBody f (CImplTagged tag key iface sym positions pats body) =
-  let pats2 = map (mapPat f) pats
-  CImplTagged tag key iface sym positions pats2 (mapExpr f body)
-mapBody f (CImplDefault iface tag key sym positions pats body) =
-  let pats2 = map (mapPat f) pats
-  CImplDefault iface tag key sym positions pats2 (mapExpr f body)
-
-mapPat : (BinderId -> BinderId) -> Pat -> Pat
-mapPat f (PVar name loc bid) = PVar name loc (f bid)
-mapPat _ PWild = PWild
-mapPat _ (PLit lit) = PLit lit
-mapPat f (PCon name origin ps) = PCon name origin (map (mapPat f) ps)
-mapPat f (PCons h t) =
-  let h2 = mapPat f h
-  PCons h2 (mapPat f t)
-mapPat f (PTuple ps) = PTuple (map (mapPat f) ps)
-mapPat f (PList ps) = PList (map (mapPat f) ps)
-mapPat f (PAs name loc bid inner) =
-  let bid2 = f bid
-  PAs name loc bid2 (mapPat f inner)
-mapPat f (POr ps) = POr (map (mapPat f) ps)
-mapPat _ (PRng lo hi inclusive) = PRng lo hi inclusive
-mapPat f (PRec name origin fields rest) =
-  PRec name origin (map (mapRecField f) fields) rest
-mapPat f (PAnn inner ty) = PAnn (mapPat f inner) ty
-
-mapRecField : (BinderId -> BinderId) -> RecPatField -> RecPatField
-mapRecField f (RecPatField name loc bid sub) =
-  let bid2 = f bid
-  RecPatField name loc bid2 (map (mapPat f) sub)
-
-mapExpr : (BinderId -> BinderId) -> CExpr -> CExpr
-mapExpr _ (CLit lit) = CLit lit
-mapExpr _ (CVar name addr) = CVar name addr
-mapExpr f (CApp head args site) =
-  let head2 = mapExpr f head
-  CApp head2 (map (mapExpr f) args) site
-mapExpr f (CLam pats body) =
-  let pats2 = map (mapPat f) pats
-  CLam pats2 (mapExpr f body)
-mapExpr f (CLet isRec pat rhs body) =
-  let pat2 = mapPat f pat
-  let rhs2 = mapExpr f rhs
-  CLet isRec pat2 rhs2 (mapExpr f body)
-mapExpr f (CLetGroup binds body) =
-  let binds2 = map (mapBind f) binds
-  CLetGroup binds2 (mapExpr f body)
-mapExpr f (CMatch scrut arms) =
-  let scrut2 = mapExpr f scrut
-  CMatch scrut2 (map (mapArm f) arms)
-mapExpr f (CDecision scrut arms tree) =
-  let scrut2 = mapExpr f scrut
-  CDecision scrut2 (map (mapArm f) arms) tree
-mapExpr f (CIf cond yes no) =
-  let cond2 = mapExpr f cond
-  let yes2 = mapExpr f yes
-  CIf cond2 yes2 (mapExpr f no)
-mapExpr f (CBinPrim op l r tag site) =
-  let l2 = mapExpr f l
-  CBinPrim op l2 (mapExpr f r) tag site
-mapExpr f (CUnOp op x tag site) = CUnOp op (mapExpr f x) tag site
-mapExpr f (CTuple es) = CTuple (map (mapExpr f) es)
-mapExpr f (CList es) = CList (map (mapExpr f) es)
-mapExpr f (CRecord name fields) = CRecord name (map (mapField f) fields)
-mapExpr f (CFieldAccess x label record ordinal) =
-  CFieldAccess (mapExpr f x) label record ordinal
-mapExpr f (CRecordUpdate name base fields) =
-  let base2 = mapExpr f base
-  CRecordUpdate name base2 (map (mapField f) fields)
-mapExpr f (CVariantUpdate con base fields) =
-  let base2 = mapExpr f base
-  CVariantUpdate con base2 (map (mapField f) fields)
-mapExpr f (CArray es) = CArray (map (mapExpr f) es)
-mapExpr f (CRangeList lo hi inclusive) =
-  let lo2 = mapExpr f lo
-  CRangeList lo2 (mapExpr f hi) inclusive
-mapExpr f (CRangeArray lo hi inclusive) =
-  let lo2 = mapExpr f lo
-  CRangeArray lo2 (mapExpr f hi) inclusive
-mapExpr f (CBlock stmts) = CBlock (map (mapStmt f) stmts)
-mapExpr _ (CMethod name ev) = CMethod name ev
-mapExpr _ (CDict name routes) = CDict name routes
-mapExpr f (CStatic e) = CStatic (mapExpr f e)
-
-mapField : (BinderId -> BinderId) -> CField -> CField
-mapField f (CField label ordinal e) = CField label ordinal (mapExpr f e)
-
-mapArm : (BinderId -> BinderId) -> CArm -> CArm
-mapArm f (CArm pat guards body) =
-  let pat2 = mapPat f pat
-  let guards2 = map (mapGuard f) guards
-  CArm pat2 guards2 (mapExpr f body)
-mapArm f (CArmAlt pat guards owner) =
-  let pat2 = mapPat f pat
-  CArmAlt pat2 (map (mapGuard f) guards) owner
-
-mapGuard : (BinderId -> BinderId) -> CGuard -> CGuard
-mapGuard f (CGBool e) = CGBool (mapExpr f e)
-mapGuard f (CGBind pat e) =
-  let pat2 = mapPat f pat
-  CGBind pat2 (mapExpr f e)
-
-mapStmt : (BinderId -> BinderId) -> CStmt -> CStmt
-mapStmt f (CSExpr e) = CSExpr (mapExpr f e)
-mapStmt f (CSLet isRec pat e) =
-  let pat2 = mapPat f pat
-  CSLet isRec pat2 (mapExpr f e)
-mapStmt f (CSAssign name e) = CSAssign name (mapExpr f e)
 
 -- ── writing ─────────────────────────────────────────────────────────────────
 
