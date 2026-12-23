@@ -1,0 +1,19 @@
+#!/bin/sh
+# two.sh: the stdlib package emit by a stage-A emitter and by this tree's medaka in emitter mode, same heap settings.
+R=$ROOT
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/pkg
+cd "$R" || exit 1
+e() { # label binary env...
+  l=$1; b=$2; shift 2
+  env GC_INITIAL_HEAP_SIZE=3221225472 MEDAKA_GC_HEADROOM=1 MEDAKA_EMIT_HALF=package "$@" \
+    systemd-run --user --scope -q -p MemoryMax=12G -p MemorySwapMax=0 timeout 600 \
+    perf stat -x, -e instructions:u,task-clock -o "$S/$l.stat" "$b" stdlib/runtime.mdk stdlib/core.mdk stdlib > "$S/$l.ll" 2> "$S/$l.err"
+  echo "$l rc=$? ins_G=$(awk -F, '/instructions/{printf "%.2f", $1/1e9}' "$S/$l.stat") cpu_s=$(awk -F, '/task-clock/{printf "%.1f", $1/1000}' "$S/$l.stat") bytes=$(wc -c < "$S/$l.ll") sha=$(sha256sum < "$S/$l.ll" | cut -c1-12) err=$(wc -c < "$S/$l.err")"
+  rm -f "$S/$l.ll"
+}
+e stageA1 "$S/emitter_stageA"
+e cli1 "$R/medaka" MEDAKA_EMITTER_MODE=1
+e stageA2 "$S/emitter_stageA"
+e cli2 "$R/medaka" MEDAKA_EMITTER_MODE=1
+e cli-noaudit "$R/medaka" MEDAKA_EMITTER_MODE=1 MEDAKA_EMIT_AUDIT=0 MEDAKA_CORE_LINT=0
+head -c 300 "$S/stageA1.err"

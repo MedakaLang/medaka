@@ -252,6 +252,9 @@ openSnapshot : Session -> String -> String -> <IO> Snapshot
 openSnapshot session stdlibDir path =
   snapshotOf session stdlibDir (rootOf stdlibDir path)
 
+-- The directory of the project a file or a directory at [path] is in: the one that
+-- holds its manifest, or its own when no manifest is above it.
+export
 rootOf : String -> String -> <IO> String
 rootOf stdlibDir path =
   let entry = match listDir path

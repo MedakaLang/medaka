@@ -1,0 +1,6 @@
+medaka 0.1.0-preview (75712c845-dirty, built 2026-12-23)
+heap_gib=1 rc=0 wall=7.28 user=7.01 sys=0.69 rss_kb=1281824 sha=8d5e5209b199
+heap_gib=2 rc=0 wall=7.32 user=6.71 sys=1.06 rss_kb=2420832 sha=8d5e5209b199
+heap_gib=3 rc=0 wall=8.25 user=6.02 sys=2.14 rss_kb=3564884 sha=8d5e5209b199
+heap_gib=1 rc=0 wall=6.88 user=6.75 sys=0.76 rss_kb=1282136 sha=8d5e5209b199
+heap_gib=3 rc=0 wall=8.40 user=6.69 sys=1.89 rss_kb=3564780 sha=8d5e5209b199

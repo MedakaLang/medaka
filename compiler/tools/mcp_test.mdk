@@ -5,8 +5,14 @@ import fs.{withTempDir}
 import json.{Json(..), asString, get, jArray, jObject}
 import list.{sort}
 import support.path.{canonicalOrSelf}
-import test.{expectEach, expectEqual, expectNotEqual, fail}
+import test.{
+  expectEach, expectEqual, expectNotEqual, fail, expectTrue, expectFalse
+}
+import string.{contains}
+import tools.agent_symbols.{newSession}
+import tools.change_check.{Toolchain(..)}
 import tools.mcp.{runCheckTool}
+import tools.mcp_changed.{changedFiles}
 import tools.mcp_edits_test.{elements, fileOf, writeIn}
 import tools.mcp_reply.{ReplyStyle(..), toolResult}
 
@@ -25,16 +31,12 @@ files = [
 -- `file: message` for each diagnostic of a check of [paths], sorted.
 messages : List String -> <IO> List String
 messages paths =
-  let stdlibDir = canonicalOrSelf "stdlib"
-  let result =
-    toolResult
-      Structured
-      (runCheckTool
-        (resultOr "" (readFile "\{stdlibDir}/runtime.mdk"))
-        (resultOr "" (readFile "\{stdlibDir}/core.mdk"))
-        stdlibDir
-        (jObject [("paths", jArray (map JString paths))]))
-  let doc = optionOr JNull (get "structuredContent" result)
+  let doc =
+    optionOr
+      JNull
+      (get
+        "structuredContent"
+        (checked [("paths", jArray (map JString paths))]))
   sort
     (flatMap
       (entry =>
@@ -42,6 +44,26 @@ messages paths =
           (d => "\{fileOf entry}: \{messageOf d}")
           (elements "diagnostics" entry))
       (elements "files" doc))
+
+-- The result of a call of the check tool, with its document.
+checked : List (String, Json) -> <IO> Json
+checked arguments =
+  let stdlibDir = canonicalOrSelf "stdlib"
+  toolResult
+    Structured
+    (runCheckTool
+      (newSession ())
+      Toolchain {
+        tcStdlibDir = stdlibDir,
+        tcRuntimeSrc = resultOr "" (readFile "\{stdlibDir}/runtime.mdk"),
+        tcCoreSrc = resultOr "" (readFile "\{stdlibDir}/core.mdk"),
+      }
+      (jObject arguments))
+
+textOf : Json -> String
+textOf result = match elements "content" result
+  block :: _ => optionOr "" (andThen (get "text" block) asString)
+  [] => ""
 
 messageOf : Json -> String
 messageOf d = optionOr "?" (andThen (get "message" d) asString)
@@ -64,3 +86,119 @@ test "a file's diagnostics under several programs are all given, each once" =
   match result
     Ok cases => expectEach cases
     Err _ => fail "cannot make the project's directory"
+
+-- `lib` is right alone; the program and the test that import it are not.
+dependentFiles : List (String, String)
+dependentFiles = [
+  ("medaka.toml", "[project]\nname = \"dependents\"\n"),
+  (
+    "lib.mdk",
+    "export size : String\nsize = \"\"\n\nunused x = match x\n  True => 1\n",
+  ),
+  ("main.mdk", "import lib.{size}\n\nmain = println (size + 1)\n"),
+  ("lib_test.mdk", "import lib.{size}\n\ntest \"a size\" = size == 2\n"),
+  ("other.mdk", "export other x = match x\n  True => 1\n"),
+]
+
+test "a file is checked with the files that depend on it when `dependents` asks" =
+  let result = withTempDir "medaka-check-" (dir =>
+    if all isOk (map (writeIn dir) dependentFiles) then
+      let lib = JString "\{dir}/lib.mdk"
+      let alone = textOf (checked [("file", lib)])
+      let wide = checked [("file", lib), ("dependents", JBool True)]
+      let text = textOf wide
+      let doc = optionOr JNull (get "structuredContent" wide)
+      [
+        ("alone it has no error", expectFalse (contains "error" alone)),
+        (
+          "its dependents have",
+          expectEqual
+            ["lib_test.mdk", "main.mdk"]
+            (sort
+              (map
+                fileOf
+                (filter
+                  (entry => any isAnError (elements "diagnostics" entry))
+                  (elements "files" doc)))),
+        ),
+        (
+          "the count of what was checked",
+          expectTrue
+            (contains "Checked 1 file and the 2 files that depend on it" text),
+        ),
+        (
+          "its own warning is given, and no file's that does not depend on it",
+          expectEqual
+            (True, False)
+            (contains "lib.mdk:4:" text, contains "other.mdk" text),
+        ),
+        (
+          "the test that reaches it is named",
+          expectTrue (contains "Tests that reach these files: " text),
+        ),
+        (
+          "a report is not an error",
+          expectEqual (Some (JBool False)) (get "isError" wide),
+        ),
+      ]
+    else
+      [("setup", fail "cannot write the project")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the project's directory"
+
+isAnError : Json -> Bool
+isAnError d = get "severity" d == Some (JInt 1)
+
+-- A repository with one commit of all its files.
+gitSteps : String -> List (List String)
+gitSteps dir = map ([
+  "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid"
+] ++ _) [
+  ["init", "-q"],
+  ["add", "-A"],
+  ["commit", "-q", "-m", "first"],
+]
+
+ran : List String -> <IO> Bool
+ran args = match runCommand "git" args
+  Ok (0, _, _) => True
+  _ => False
+
+test "the files that changed are those that differ from the commit, and the untracked" =
+  let result = withTempDir "medaka-changed-" (dir =>
+    let files = [
+      ("kept.mdk", "a = 1\n"),
+      ("edited.mdk", "b = 1\n"),
+      ("gone.mdk", "c = 1\n"),
+      ("notes.txt", "n\n"),
+    ]
+    if all isOk (map (writeIn dir) files) && all ran (gitSteps dir) then
+      let rewritten = map (writeIn dir) [
+        ("edited.mdk", "b = 2\n"),
+        ("new.mdk", "d = 1\n"),
+        ("notes.txt", "m\n"),
+      ]
+      let removed = removeFile "\{dir}/gone.mdk"
+      [
+        ("setup", expectTrue (all isOk rewritten && isOk removed)),
+        (
+          "changed",
+          expectEqual
+            (Ok ["\{dir}/edited.mdk", "\{dir}/new.mdk"])
+            (changedFiles dir "HEAD"),
+        ),
+        (
+          "an option is not a commit",
+          expectTrue (isErr (changedFiles dir "--output=x")),
+        ),
+        (
+          "an unknown commit is said",
+          expectTrue (isErr (changedFiles dir "no-such-commit")),
+        ),
+      ]
+    else
+      [("setup", fail "cannot make the repository")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the directory"

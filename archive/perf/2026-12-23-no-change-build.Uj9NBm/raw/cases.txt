@@ -1,0 +1,9 @@
+first rc=0 wall=0:02.55 cpu=2.59 core.mdki=583b32bf13 list.mdki=7304bcb209 files=279
+again rc=0 wall=0:01.60 cpu=1.6 core.mdki=583b32bf13 list.mdki=7304bcb209 files=279
+after-delete rc=0 wall=0:13.10 cpu=13.76 core.mdki=583b32bf13 list.mdki=7304bcb209 files=279
+after-append rc=0 wall=0:14.17 cpu=13.5 core.mdki=583b32bf13 list.mdki=7304bcb209 files=279
+after-edit rc=0 wall=0:13.22 cpu=13.06 core.mdki=583b32bf13 list.mdki=7304bcb209 files=279
+run rc=0
+after-run rc=0 wall=0:02.18 cpu=1.94 core.mdki=583b32bf13 list.mdki=7304bcb209 files=279
+after-stamp-removed rc=0 wall=0:14.21 cpu=14.39 core.mdki=583b32bf13 list.mdki=7304bcb209 files=279
+last rc=0 wall=0:02.77 cpu=2.43 core.mdki=583b32bf13 list.mdki=7304bcb209 files=279

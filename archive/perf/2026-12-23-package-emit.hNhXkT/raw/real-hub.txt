@@ -1,0 +1,9 @@
+hub rc=0 wall=1:26.59 cpu=124.64 load=8.83 | stage B: package: hit (19732881 bytes of IR; emit 7s, hit 0s). | thinlto-mod-auto-hot, 76s for emit + link).
+   strict=0 run=[2, 3, 4]
+hub-reverted rc=0 wall=0:09.97 cpu=10.88 load=8.39 |  | 
+   strict=0 run=[2, 3, 4]
+ M compiler/backend/llvm_emit.mdk
+ M compiler/tools/package_build_test.mdk
+ M test/build_native_medaka.sh
+ M test/snapshots/compiler/llvm_emit.md
+?? archive/perf/2026-12-23-package-emit.hNhXkT/

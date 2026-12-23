@@ -39,9 +39,9 @@ counted : Int -> String -> String
 counted 1 noun = "1 \{noun}"
 counted n noun = "\{n} \{noun}s"
 
-export
-positionsNote : String
-positionsNote = "Lines and columns are zero-based (UTF-16)."
+-- A place in a text answer is `line:col` as `medaka check` prints it, the line from 1
+-- and the column from 0, in UTF-16 units.  A document keeps the language server's
+-- ranges, which count both from 0.
 
 -- A multi-line message stays inside its own entry.
 indented : String -> String
@@ -49,7 +49,7 @@ indented text = replaceAll "\n" "\n  " text
 
 positionText : Json -> String
 positionText p = match (intField "line" p, intField "character" p)
-  (Some line, Some col) => "\{line}:\{col}"
+  (Some line, Some col) => "\{line + 1}:\{col}"
   _ => "?"
 
 rangeText : Json -> Option String
@@ -97,8 +97,7 @@ diagnosticsSummary doc =
         if clean == 0 then "" else " \{counted clean "other file"} had none."
       joinWith
         "\n"
-        ("\{severityCounts found}.\{rest} \{positionsNote}"
-          :: flatMap fileLines faulty)
+        ("\{severityCounts found}.\{rest}" :: flatMap fileLines faulty)
 
 cleanScope : List Json -> String
 cleanScope [] = ""
@@ -167,11 +166,11 @@ testSummary doc =
         ("\{file}: FAILED before any test ran."
           :: (match items "typeDiagnostics" doc
             [] => [failure]
-            files => positionsNote :: flatMap fileLines files))
+            files => flatMap fileLines files))
     None =>
       joinWith
         "\n"
-        ("\{file}: \{outcome doc} under \{engine}. `test` declarations were not run. Doctest lines are zero-based."
+        ("\{file}: \{outcome doc} under \{engine}. `test` declarations were not run."
           :: exampleLines (option [] (items "examples") (get "doctests" doc))
             ++ map propertyLine (items "properties" doc))
 
@@ -208,7 +207,7 @@ exampleLines examples =
   flatMap failedExampleLines others ++ passedLine
 
 exampleLineNumber : Json -> String
-exampleLineNumber e = option "?" display (intField "line" e)
+exampleLineNumber e = option "?" (n => display (n + 1)) (intField "line" e)
 
 failedExampleLines : Json -> List String
 failedExampleLines e =
@@ -236,7 +235,7 @@ propertyLine p =
 
 -- # Symbols and positions
 
-{- | A medaka_symbols outline. -}
+{- | A medaka_find outline. -}
 export
 outlineSummary : Json -> String
 outlineSummary doc =
@@ -249,7 +248,7 @@ outlineSummary doc =
     _ => []
   joinWith
     "\n"
-    ("\{counted (length symbols) "declaration"} in \{uri}. \{positionsNote}"
+    ("\{counted (length symbols) "declaration"} in \{uri}."
       :: partial
         ++ map regionLine (items "invalidRegions" doc)
         ++ flatMap (diagnosticLines uri) (items "diagnostics" doc)
@@ -290,24 +289,22 @@ symbolKind 24 = "effect"
 symbolKind 26 = "type alias"
 symbolKind other = "symbol kind \{other}"
 
-{- | A medaka_definition answer: `locations`, or `matches` with a note or one
+{- | A medaka_find answer: `locations`, or `matches` with a note or one
    entry per column. -}
 export
 definitionSummary : Json -> String
-definitionSummary doc =
-  joinWith "\n" (answerLines definitionLines doc ++ [positionsNote])
+definitionSummary doc = joinWith "\n" (answerLines definitionLines doc)
 
-{- | A medaka_references answer, one line per run of uses in one file. -}
+{- | A medaka_find answer, one line per run of uses in one file. -}
 export
 referencesSummary : Json -> String
-referencesSummary doc =
-  joinWith "\n" (answerLines referencesLines doc ++ [positionsNote])
+referencesSummary doc = joinWith "\n" (answerLines referencesLines doc)
 
-{- | A medaka_implementations answer, one line per instance. -}
+{- | A medaka_find answer, one line per instance. -}
 export
 implementationsSummary : Json -> String
 implementationsSummary doc =
-  joinWith "\n" (answerLines implementationsLines doc ++ [positionsNote])
+  joinWith "\n" (answerLines implementationsLines doc)
 
 -- An answer about a position. [found] says what was found; the other cases, which
 -- every navigation tool has, are several identifiers of the name asked for, several
@@ -444,7 +441,7 @@ withoutNameReason why = match items "usesWithoutName" why
 
 unplacedReason : Json -> String
 unplacedReason row =
-  "\{counted (countField "count" row) "more use"} somewhere in \{pathText row} lines \{countField "firstLine" row}-\{countField "lastLine" row}"
+  "\{counted (countField "count" row) "more use"} somewhere in \{pathText row} lines \{countField "firstLine" row + 1}-\{countField "lastLine" row + 1}"
 
 possibleReason : Json -> List String
 possibleReason why = match intField "possibleFieldUses" why
@@ -456,7 +453,7 @@ possibleReason why = match intField "possibleFieldUses" why
       "\{places} a field of this name, this one or another record's or the value of a `Ref`. The type before the `.` decides, and they are:",
     ]
 
-{- | A medaka_symbols search: each symbol with its place, handle, signature, doc
+{- | A medaka_find search: each symbol with its place, handle, signature, doc
    comment and body. -}
 export
 searchSummary : Json -> String
@@ -469,7 +466,7 @@ searchSummary doc =
       (textField "nextCursor" doc)
   joinWith
     "\n"
-    ("\{counted (countField "total" doc) "symbol"} found, \{length rows} here. \{positionsNote}"
+    ("\{counted (countField "total" doc) "symbol"} found, \{length rows} here."
       :: flatMap (symbolRowLines True) rows ++ next ++ incompleteLines doc)
 
 -- A symbol on a line of its own, with what the row says of it below when [whole].

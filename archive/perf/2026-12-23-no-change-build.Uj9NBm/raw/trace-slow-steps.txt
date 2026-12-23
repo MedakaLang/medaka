@@ -1,0 +1,3 @@
+ 0.13 s after   0.09  + awk -v entry=compiler/entries/llvm_emit_modules_main.mdk -v roots=compiler:stdlib -f test/emitter_source_set.awk /dev/null
+ 8.92 s after   1.44  + MEDAKA_ROOT=$ROOT $ROOT/medaka interface wri
+end 10.46

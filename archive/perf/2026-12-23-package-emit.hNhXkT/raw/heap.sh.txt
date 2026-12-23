@@ -1,0 +1,13 @@
+#!/bin/sh
+# heap.sh: the stdlib package emit by this tree's medaka at three initial heap sizes, as the build runs it (default markers).
+R=$ROOT
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/pkg
+cd "$R" || exit 1
+MEDAKA_STRICT=1 ./medaka --version || exit 1
+for h in 1073741824 2147483648 3221225472 1073741824 3221225472; do
+  env GC_INITIAL_HEAP_SIZE=$h MEDAKA_GC_HEADROOM=1 MEDAKA_EMITTER_MODE=1 MEDAKA_EMIT_HALF=package \
+    systemd-run --user --scope -q -p MemoryMax=12G -p MemorySwapMax=0 timeout 600 \
+    /usr/bin/time -f "wall=%e user=%U sys=%S rss_kb=%M" "$R/medaka" stdlib/runtime.mdk stdlib/core.mdk stdlib > "$S/heap.ll" 2> "$S/heap.err"
+  echo "heap_gib=$((h / 1073741824)) rc=$? $(tail -1 "$S/heap.err") sha=$(sha256sum < "$S/heap.ll" | cut -c1-12)"
+done
+rm -f "$S/heap.ll"

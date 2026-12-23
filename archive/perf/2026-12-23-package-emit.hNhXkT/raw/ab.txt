@@ -1,0 +1,10 @@
+build rc=0 wall=3:24.54 cpu=289.22
+stage B: package: emitting the stdlib package beside the CLI emit ...
+stage B: package: hit (19732881 bytes of IR; emit 7s, hit 1s).
+medaka 0.1.0-preview (75712c845-dirty, built 2026-12-23)
+pkg.before.1 rc=0 ins_G=35.46 cpu_s=17.6 bytes=19732881 sha=8d5e5209b199 err=0
+pkg.after.1 rc=0 ins_G=18.94 cpu_s=6.3 bytes=19732881 sha=8d5e5209b199 err=0
+pkg.before.2 rc=0 ins_G=35.81 cpu_s=18.8 bytes=19732881 sha=8d5e5209b199 err=0
+pkg.after.2 rc=0 ins_G=18.94 cpu_s=6.4 bytes=19732881 sha=8d5e5209b199 err=0
+cli.before rc=0 ins_G=135.75 cpu_s=50.0 bytes=131414940 sha=7eaadce0e7a8 err=0
+cli.after rc=0 ins_G=135.96 cpu_s=50.3 bytes=131414940 sha=7eaadce0e7a8 err=0
