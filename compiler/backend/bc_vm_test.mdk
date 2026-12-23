@@ -33,7 +33,7 @@ import types.tc_types.{ElabResult}
 import frontend.parser.{parse, parseLocated}
 import frontend.ast.{Decl(..)}
 import frontend.desugar.{desugarIn}
-import ir.core_ir_lower.{lowerProgramEmitWith, lowerProgramEmitLinked}
+import ir.core_ir_lower.{lowerProgramEmitChecked, lowerProgramEmitLinked}
 import test.{
   Expectation, expectEach, expectEqual, expectAll, expectTrue,
   expectTextContainsAll, fail
@@ -55,6 +55,10 @@ compileObject = compileObjectWithNatives []
 compileCheckedCore : String -> <IO, FileRead> Result String CProgram
 compileCheckedCore source = compileCheckedModules [("sample", source)]
 
+-- [sources] lowered as a split build lowers its program (`vm_probe`): with the
+-- whole-program passes off, since a native half serves modules the program's
+-- own code does not exhaust, and the VM reads a native function's tail calls
+-- from the body as it is written (`llvm_vm_bridge`).
 compileCheckedModules : List (String, String) ->
   <IO, FileRead> Result String CProgram
 compileCheckedModules sources = do
@@ -63,7 +67,7 @@ compileCheckedModules sources = do
     mangleUnitsEv (elab : ElabResult).erCore elab.erModules
   let decls = coreDecls ++ flatMap snd modules
   let facts = withSymbolOrigins origins (factsOfElab elab)
-  Ok (lowerProgramEmitWith facts decls)
+  Ok (lowerProgramEmitChecked defaultPassConfig facts [] decls)
 
 checkedModules : List (String, String) ->
   <IO, FileRead> Result String ElabResult

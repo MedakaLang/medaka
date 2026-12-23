@@ -19,7 +19,7 @@ every production that takes a parameter built a closure and a `ParserE` cell per
 and every run of a parser went through an out-of-line `runPWith` and a closure call.
 The Core optimizer already fused `defer` blocks; it did nothing about the wrapper.
 
-Three additions to the emitting lowering, native backend only:
+Three additions to the emitting lowering, for a whole program on the native backend:
 
 1. `split-wrapped-functions` (`compiler/ir/core_opt_wrapper.mdk`). A top-level
    `f a = K (x => body)`, `K` a constructor of one field, becomes
@@ -53,16 +53,22 @@ box is shared.
 - Mutator instructions and bytes: collections off, `GC_MARKERS=1
   GC_INITIAL_HEAP_SIZE=12884901888`, `perf stat -e instructions:u`; peak RSS is then
   the bytes allocated. Repeatable to the last reported digit.
-  [`check_no_collection.sh`](check_no_collection.sh).
-- Collector on: `GC_MARKERS=1`, default heap, same counter, runs interleaved base and
-  candidate. [`check_collector_on.sh`](check_collector_on.sh).
+
+  ```sh
+  GC_MARKERS=1 GC_INITIAL_HEAP_SIZE=12884901888 systemd-run --quiet --scope -p MemoryMax=13G \
+    perf stat -x, -e instructions:u /usr/bin/time -f %M \
+    <tree>/medaka check <base tree>/compiler/driver/medaka_cli.mdk
+  ```
+- Collector on: the same command with `GC_MARKERS=1` alone and the default heap, runs
+  interleaved base and candidate.
 - Build side: `medaka_emitter stdlib/runtime.mdk stdlib/core.mdk
   compiler/driver/medaka_cli.mdk compiler stdlib`, same heap settings as the mutator
   run, instructions and bytes of IR written.
 - Attribution: `perf record -e instructions:u -c 1000003` flat profiles of `check`, and
   `callgrind` inclusive counts of the emit of `compiler/entries/parse_main.mdk`.
-- Both scripts name machine-local scratch paths; they record the exact commands and are
-  not durable inputs.
+- The measurements ran on the commit named under Sources. A later commit on the
+  branch limits the passes to a whole-program lowering (see Limits); the Core of
+  `parse_main` after the last pass is byte-identical before and after it.
 
 ## Results
 
@@ -132,8 +138,14 @@ The lint that runs after every pass is 809 M of the base's 11,254 M, 7.2% of thi
   each argument as a built `ParserE` when the argument is not a top-level value.
   `$worker$orElse` is now the hottest parser symbol. Removing those cells needs a worker
   specialised on a known wrapper argument (call-pattern specialisation); not attempted.
-- A worker has no package row, so a program that links a library by reference could not
-  call one. The passes run for the native backend only; the bytecode VM and Wasm
-  lowerings are unchanged, apart from the `simplify` rule, which they share.
+- The passes run only for a whole program lowered for the native backend. The bytecode
+  VM and Wasm lowerings are unchanged, apart from the `simplify` rule, which they share.
+  A library package is left as written as well: the VM follows a tail call of an export
+  or of a callback by the shape of the body it is in, and a call inlined through a
+  wrapper no longer has that shape. The first push ran the passes on the stdlib package
+  and `test/diff_compiler_vm_split_test.mdk` caught it: a parser alternative that
+  tail-calls its bytecode fallback overflowed the stack after a million steps. The
+  prelude-object halves (`MEDAKA_PRELUDE_OBJ`) are not whole programs either, so a build
+  that uses them does not get the passes.
 - The two new passes cost one lint run each. Folding them into `simplify` and
   `resimplify` would save that and hide them from `MEDAKA_DUMP_CORE_AFTER`; not done.

@@ -1897,21 +1897,27 @@ typedOnly UntypedLowering _ p = p
 unlessJitted : PassCtx -> (CProgram -> CProgram) -> CProgram -> CProgram
 unlessJitted c f p = if c.pcJitted then p else typedOnly c.pcLowering f p
 
--- A pass that makes or reads the workers of `core_opt_wrapper`, which only a
--- program lowered whole for the native backend may call.
+-- A pass that makes or reads the workers of `core_opt_wrapper`.
 nativeOnly : PassCtx -> (CProgram -> CProgram) -> CProgram -> CProgram
-nativeOnly c f p =
-  if c.pcInterpreted || c.pcJitted then p else typedOnly c.pcLowering f p
+nativeOnly c f p = if wrapsFunctions c then typedOnly c.pcLowering f p else p
+
+-- The lowering splits wrapped functions and inlines through them: a whole
+-- program for the native backend.  A package is left as written: the VM follows
+-- a tail call of an export or of a callback by the shape of the body it is in
+-- (`llvm_vm_bridge.tailsToExport`, `callbackBody`), which a call inlined through
+-- a wrapper no longer has, and a worker has no package row.
+wrapsFunctions : PassCtx -> Bool
+wrapsFunctions c = c.pcWholeProgram && not c.pcInterpreted && not c.pcJitted
 
 -- The calls the inliner takes for the backend the program is lowered for.
 inlineReach : PassCtx -> InlineReach
 inlineReach c =
   if c.pcInterpreted then
     EverySmallCall
-  else if c.pcJitted then
-    PayingCalls
-  else
+  else if wrapsFunctions c then
     ThroughWrappers
+  else
+    PayingCalls
 
 -- The names of `emitPasses`, in order: what a dump request may name.
 export

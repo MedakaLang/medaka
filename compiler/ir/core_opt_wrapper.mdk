@@ -39,10 +39,9 @@ import types.symbol_origins.{SymbolOrigin(..)}
 -- the copy runs no call at all.  A function an `@noinline` attribute marks is
 -- left alone as well.
 --
--- A worker has no row in a package (`package_plan.bindingIdentity`), so a
--- program that links a library by reference could not call one.  The emitting
--- lowering therefore runs these passes for the native backend only, where
--- every worker a call names is lowered with it.
+-- The emitting lowering runs these passes for a whole program lowered for the
+-- native backend, where every worker a call names is lowered with it.  A
+-- package is lowered without them (`core_ir_lower.wrapsFunctions`).
 
 -- The prefix of a worker's name; `$` makes it unspellable.
 export
