@@ -36,6 +36,7 @@ effectNames : List Decl -> List String
 expandMemberNames : ModuleExports -> UseMember -> List ExpandedMember
 explicitImportNames : (Decl -> List String) -> List Decl -> Map String Unit
 explicitOverWild : (a -> String) -> (a -> Bool) -> (Decl -> List a) -> List Decl -> List a
+exportedExtern : String -> List String
 exportedValueNames : List Decl -> List String
 exportsIn : ExpNs a -> ModuleExports -> List a
 fieldOwnersOf : List Decl -> List (String, String)

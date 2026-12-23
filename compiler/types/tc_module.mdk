@@ -90,7 +90,7 @@ import types.tc_mono.{
 }
 import support.util.{
   allList, anyList, contains, dedupBy, filterList, isEmptyL, isNonEmptyL,
-  listLen, orElseOpt, reverseL
+  listLen, orElseOpt, reverseL, zipL
 }
 import types.tc_occurrence.{
   argDispatchIndicesById, binopDispatchMethod, dropResolvedNumlits, unopMethod
@@ -164,7 +164,7 @@ import types.tc_groups.{
   declRefNames, depGraphMap, groupCallGoals, groupClauses, groupNames,
   isLetrecGroup, isSyntacticLambda, memberForce, memberVerdicts,
   nestedRequireGoals, quantifiableAuthorities, registerSchemeObligations,
-  sccProtectedSignatureIds, sccSchemes
+  quantifyGoalVars, sccProtectedSignatureIds, sccSchemes
 }
 import types.tc_diag_text.{
   cyclicSuperIfaceMsg, cyclicValueMsg, ordinalSentinelMsg, topLevelEffectMsg
@@ -1908,15 +1908,19 @@ processSCC outer sigs grouped0 (BindingGroup { bgMembers = members, bgAwaited })
     wcReported = gateRefutesSigned env.teDyn.dcModule,
   }
   checkWrittenContext env.teDyn.dcModule writtenContext groupObls
-  let verdicts =
-    memberVerdicts
-      env2
-      GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
-      grouped
-      scopedMembers
+  let marks = GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
+  let verdicts = memberVerdicts env2 marks grouped scopedMembers
   checkSigsFixedByExpansive env2 verdicts sigTvMaps
-  let schemes =
+  let typeSchemes =
     sccSchemes env2 sigs (isLetrecGroup members) residuals 0 verdicts
+  -- A signed member's context is the one it declares.
+  let schemes =
+    if anyList (member => member.smSigned.value) scopedMembers then
+      typeSchemes
+    else
+      zipL
+        (map fst typeSchemes)
+        (quantifyGoalVars env.teDyn.dcModule marks (map snd typeSchemes))
   let scopedSchemes = alignScopedSchemes scopedMembers schemes
   checkSigsOverExpansive env2 verdicts
   -- From here on every instance-head matcher holds this group's declared variables

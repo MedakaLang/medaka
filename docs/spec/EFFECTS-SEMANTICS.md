@@ -980,11 +980,10 @@ its row publishes it as top under the publication rule above, which can make
 the residual unprovable. A component bounded below by top likewise has no
 remaining freedom and is solved to it.
 
-The implementation currently keeps only the single-member case; the
-mention-closed extension is ratified in
-[#3482](https://github.com/MedakaLang/medaka/issues/3482) and remains to be built.
-The current grouping also treats a whole `where` block as one group; refining
-that grouping is separate from this residual-sharing rule.
+`componentKeepers` (`compiler/types/effect_solver.mdk`) finds the set: the members
+that mention any variable of the component, kept only when each of them quantifies
+all of its local variables
+(`test/effect_param_fixtures/recursive_group_shared_relation.mdk`).
 
 A binding the value restriction keeps monomorphic
 has no context: the authorities of its type belong to the enclosing scope,

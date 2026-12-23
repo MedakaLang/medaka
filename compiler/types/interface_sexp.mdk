@@ -661,8 +661,12 @@ decOpt path node = optionOfSExp expectAtom path node
 decOrigin : String -> SExp -> Result SexpError TyConOrigin
 decOrigin _ (SAtom "unresolved") = Ok OriginUnresolved
 decOrigin _ (SAtom "builtin") = Ok OriginBuiltin
-decOrigin path (SList [SAtom "module", m]) =
-  map OriginModule (expectAtom (at path "module" 1) m)
+decOrigin path (node@(SList [SAtom "module", m])) = do
+  name <- expectAtom (at path "module" 1) m
+  if name == "" then
+    refuse path node "a module has a name"
+  else
+    Ok (OriginModule name)
 decOrigin path node =
   misfit path [("unresolved", 0), ("builtin", 0), ("module", 1)] node
 
@@ -776,8 +780,11 @@ memoEff z path node id build = match IdMap.get id z.zEffs
   Some c => same path node (effvarNode c) (z, c)
   None => do
     (z1, v) <- build z
-    let c = Ref v
-    Ok ({ z1 | zEffs = IdMap.insert id c z1.zEffs }, c)
+    if IdMap.has id z1.zEffs then
+      refuse path node "an effect variable stands inside its own definition"
+    else
+      let c = Ref v
+      Ok ({ z1 | zEffs = IdMap.insert id c z1.zEffs }, c)
 
 effvarHeads : List (String, Int)
 effvarHeads = [("closed", 0), ("ev", 2), ("ej", 3), ("el", 2)]

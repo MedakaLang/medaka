@@ -174,8 +174,8 @@ test "a cursor advanced inside a codepoint decodes the remaining bytes" =
   cursorAdvance atom
   cursorAdvance skipped
   expectAll [
-    expectEqual "�x" (cursorAtom atom),
-    expectEqual "�x" (cursorSkipText skipped),
+    expectEqual "\u{fffd}x" (cursorAtom atom),
+    expectEqual "\u{fffd}x" (cursorSkipText skipped),
     expectTrue (cursorAtEnd atom),
     expectTrue (cursorAtEnd skipped),
   ]
@@ -271,6 +271,10 @@ test "node helpers accept the right shape and name the path on failure" = expect
     expectEqual (Ok "x") (expectAtom "a" (SAtom "x")),
     expectEqual (Ok [SAtom "x"]) (expectList 1 "l" (SList [SAtom "x"])),
     expectErr (atomInt "n" (SAtom "4x")),
+    expectEqual (Ok (-7)) (atomInt "n" (SAtom "-7")),
+    expectErr (atomInt "n" (SAtom "07")),
+    expectErr (atomInt "n" (SAtom "+7")),
+    expectErr (atomInt "n" (SAtom "-0")),
     expectErr (atomInt "n" (SList [])),
     expectErr (atomBool "b" (SAtom "yes")),
     expectErr (expectAtom "a" (SList [])),

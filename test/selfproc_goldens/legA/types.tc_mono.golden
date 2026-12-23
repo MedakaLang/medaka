@@ -7,7 +7,7 @@ anyContainsI : List Int -> List Int -> Bool
 anyListM : (a -> Bool) -> List a -> Bool
 anyMember : List String -> List String -> Bool
 applyParams : Mono -> List Mono -> Mono
-argKeyWith : (Authority -> String) -> (Authority -> String) -> Mono -> String
+argKeyWith : (Int -> String) -> (Authority -> String) -> (Authority -> String) -> Mono -> String
 argMentions : List String -> Ty -> Bool
 arrowArity : Mono -> Int
 atomsSame : List Atom -> List Atom -> Bool
@@ -146,6 +146,7 @@ nthFunDomain : Int -> Mono -> Option Mono
 nthMono : Int -> List Mono -> Option Mono
 nthTy : Int -> List Ty -> Option Ty
 oblArgKey : Mono -> String
+oblArgKeyNaming : (Int -> String) -> Mono -> String
 patVarsListTc : List Pat -> List String
 patVarsTc : Pat -> List String
 peelArrows : Int -> Mono -> List Mono

@@ -46,6 +46,7 @@ import support.ordmap.{
 import support.util.{
   anyList,
   contains,
+  generatedExternSpelling,
   listLen,
   lookupAssoc,
   reverseL,
@@ -873,6 +874,12 @@ public export data ExpNs a = ExpNs {
   nsCarry : UsePath -> ModuleExports -> List a,
 }
 
+-- An extern a module exports, by name.  The declaration of a generated name
+-- (`generatedExternSpelling`) is no export: only desugar writes a reference to one,
+-- and it means the runtime's own.
+exportedExtern : String -> List String
+exportedExtern n = if isSome (generatedExternSpelling n) then [] else [n]
+
 -- pub DTypeSig/DExtern/DFunDef, and the binders of a pub `let rec` group.  The
 -- carriage rule is the only one that adds a SECOND source beside the re-exported
 -- bindings themselves: a re-exported interface carries its value-bound methods
@@ -884,14 +891,14 @@ nsValues = ExpNs {
   nsDirectOf =
     d => match d
       DTypeSig True n _ _ => [n]
-      DExtern (ExternDecl { edPub = True, edName = n, ... }) => [n]
+      DExtern (ExternDecl { edPub = True, edName = n, ... }) => exportedExtern n
       DFunDef True n _ _ _ _ => [n]
       DLetGroup True binds => map letBindName binds
       _ => [],
   nsFullOf =
     d => match d
       DTypeSig _ n _ _ => [n]
-      DExtern (ExternDecl { edName = n, ... }) => [n]
+      DExtern (ExternDecl { edName = n, ... }) => exportedExtern n
       DFunDef _ n _ _ _ _ => [n]
       DLetGroup _ binds => map letBindName binds
       _ => [],
@@ -1245,11 +1252,11 @@ nsExterns = ExpNs {
   nsGet = exp => omKeys exp.expExterns,
   nsDirectOf =
     d => match d
-      DExtern (ExternDecl { edPub = True, edName = n, ... }) => [n]
+      DExtern (ExternDecl { edPub = True, edName = n, ... }) => exportedExtern n
       _ => [],
   nsFullOf =
     d => match d
-      DExtern (ExternDecl { edName = n, ... }) => [n]
+      DExtern (ExternDecl { edName = n, ... }) => exportedExtern n
       _ => [],
   nsCarry = noCarry,
 }

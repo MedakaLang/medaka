@@ -2405,20 +2405,29 @@ declaredOblArgOk isBound m = match normalize m
 -- already carry.
 export
 oblArgKey : Mono -> String
-oblArgKey m = argKeyWith authorityKey qualifierKey m
+oblArgKey m = oblArgKeyNaming intToString m
+
+-- `oblArgKey` with each type variable written as [nameOf] its id.
+export
+oblArgKeyNaming : (Int -> String) -> Mono -> String
+oblArgKeyNaming nameOf m = argKeyWith nameOf authorityKey qualifierKey m
 
 -- The same key with every authority erased, as `monoSameGiven` compares: goals equal
 -- under it share a key.  It names a selection or a dictionary, which one instance
 -- answers at every authority, never what a goal is judged at.
 export
 selectionArgKey : Mono -> String
-selectionArgKey m = argKeyWith (_ => "") (_ => "") m
+selectionArgKey m = argKeyWith intToString (_ => "") (_ => "") m
 
-argKeyWith : (Authority -> String) -> (Authority -> String) -> Mono -> String
-argKeyWith indexKey qualKey t0 = go t0
+argKeyWith : (Int -> String) ->
+  (Authority -> String) ->
+  (Authority -> String) ->
+  Mono ->
+  String
+argKeyWith nameOf indexKey qualKey t0 = go t0
   where
     go t = match normalize t
-      TVar cell => "v\{intToString (tyvarId cell)}."
+      TVar cell => "v\{nameOf (tyvarId cell)}."
       TCon name _ => "c\{lenKey name}"
       TRigid name => "c\{lenKey name}"
       TApp a b => "a\{go a}\{go b}"

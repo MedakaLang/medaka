@@ -19,16 +19,16 @@ viaDict x = fmtWith x 7
 partialVia : Fmt a => a -> Int -> String
 partialVia x = fmtWith x
 
--- The integer arguments are annotated: the native gate links no prelude, and
--- without `Num` a bare literal at a constrained call is not resolved to `Fmt Int`.
+-- The native gate links no prelude.  With no `Num` class a bare literal is still an
+-- `Int`, so `viaDict 5` runs `Fmt Int`.
 main : <IO> Unit
 main =
-  let _ = putStrLn (viaDict (5 : Int))
+  let _ = putStrLn (viaDict 5)
   let _ = putStrLn (viaDict (Tag "t"))
   let _ = putStrLn (viaDict [3, 4])
   let f = partialVia (Tag "u")
   let _ = putStrLn (f 8)
   let g = partialVia [9]
   let _ = putStrLn (g 1)
-  let h = partialVia (6 : Int)
+  let h = partialVia 6
   putStrLn (h 2)
