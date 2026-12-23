@@ -903,11 +903,15 @@ generalizableEffvar mctx v = match !v
 -- round-trip comparator below panics instead of silently normalising it.
 export
 predicateSlotCSlots : List PredicateSlot -> List CSlot
-predicateSlotCSlots [] = []
-predicateSlotCSlots (s :: rest) = match s.psBoundIds
-  id :: _ =>
-    CSlot { csIface = s.psIface, csId = id } :: predicateSlotCSlots rest
-  _ => predicateSlotCSlots rest
+predicateSlotCSlots slots = map predicateSlotCSlot slots
+
+predicateSlotCSlot : PredicateSlot -> CSlot
+predicateSlotCSlot slot = CSlot {
+  csIface = slot.psIface,
+  csId = match slot.psBoundIds
+    id :: _ => id
+    [] => 0,
+}
 
 export
 predicateSlotArgs : List PredicateSlot -> List (List Mono)
@@ -2673,6 +2677,7 @@ vecOblsOfSlotVecs ((s, v) :: rest)
 -- which is only the LEAD one and would understate a `Ix a b =>` vector.
 xmodVecObl : CSlot -> List Mono -> VecObl
 xmodVecObl s v
+  | s.csId == 0 = VecObl { voIface = s.csIface, voIds = [], voArgs = v }
   | isEmptyL v || isEmptyL (flatMap xmodOblArgId v) =
     VecObl { voIface = s.csIface, voIds = [s.csId], voArgs = [] }
   | otherwise =

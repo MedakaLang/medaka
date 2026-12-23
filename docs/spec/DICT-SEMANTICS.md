@@ -1071,6 +1071,12 @@ Reading.
     - a declared predicate the body never dispatches on is **still abstracted** —
       it is part of the contract (`sz2 : Sz a ⇒ a → Int` whose body ignores `Sz`
       still has `Sz a` in its scheme and every caller discharges it);
+    - so is one over no type variable, or over a row variable alone
+      (`N (List Bool) ⇒ …`, `Run (Unit -> <e> Int) ⇒ …`): it is a given of the body,
+      which answers its goals there before any instance (§3 `assum`), and a goal of
+      every use, at that use's row. A method's own context is read the same way
+      (`test/dict_fixtures/context-row-only.mdk`,
+      `test/dict_fixtures/context-closed-given.mdk`);
     - a predicate the body infers that `Q_sig` **already entails via a superclass**
       is **dropped, not displayed** (`when : Thenable m ⇒ …` whose body's `pure`
       infers `Applicative m` has scheme context exactly `Thenable m`, since

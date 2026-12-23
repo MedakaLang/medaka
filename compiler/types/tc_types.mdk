@@ -1186,6 +1186,8 @@ public export data Windowed a = Windowed { items : Ref (List a), n : Ref Int }
 -- by corruption, which the downstream zips then silently truncated away.  `CSlot` construction
 -- is now the single place an id list meets an iface list, and the mismatch policy lives
 -- there, once.
+--
+-- [csId] is 0 for a predicate over no type variable: its lead is its first argument.
 public export data CSlot = CSlot { csIface : IfaceRef, csId : Int }
 
 -- B-4 (#1318): a non-authoritative view of ONE predicate-owned dictionary slot.
@@ -1609,7 +1611,7 @@ public export data CDeclared = CDeclared {
 -- shatter a multi-argument predicate into `Ix Int _`, first-declared-wins.  They travel as ONE record
 -- for the reason `CDeclared` does: three parallel lists a reader must re-align is the
 -- hazard `CSlot` was introduced to remove, and `callArgVecsV` only guarantees
--- slot-parallelism with the `constraintMonosOf` output computed from the same expansion.
+-- slot-parallelism with the `callSlotMonos` output computed from the same expansion.
 -- [sdArgVecs] empty ⇒ `routesOfMonosTopV` IS `routesOfMonosTop`, term for term.
 public export data ShadowDicts = ShadowDicts {
   sdMonos : List Mono,

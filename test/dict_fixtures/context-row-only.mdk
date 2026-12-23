@@ -1,0 +1,10 @@
+-- §3 assum: `Run` over a row variable alone is given by the context of `g`, and the call
+-- supplies the instance at the empty row.
+interface Run a where
+  run : a -> Int
+impl Run (Unit -> <> Int) where
+  run f = f ()
+g : Run (Unit -> <e> Int) => (Unit -> <e> Int) -> <e> Int
+g f = run f
+main : <Stdout> Unit
+main = println (g (() => 1))

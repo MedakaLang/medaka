@@ -15,7 +15,7 @@ import types.tc_types.{
   AdmittedAnswer(..),
   CDeclared(..),
   CDeclaredPrefix(..),
-  CSlot,
+  CSlot(..),
   EvCell,
   GraphCtx,
   ImplEnv,
@@ -181,9 +181,8 @@ localDeclaredConstraintFor mctx name =
     cdArgs = predicateSlotArgs stored,
   }
 
--- Slot-parallel to constraintMonosOf's OUTPUT, and it must stay that way: it walks the
--- SAME slot list against the SAME [subst] and applies the SAME drop rule (an id absent
--- from the instantiation is skipped on both sides), so slot i of the result describes
+-- Slot-parallel to `callSlotMonos`, and it must stay that way: both walk the same slot
+-- list and drop a slot by the one rule `callSlotMono` states, so slot i of the result describes
 -- slot i of [monos].
 -- S-dict-arity-contract: each slot now arrives PAIRED with its own vector — the stored
 -- signature vector of the declared slot.  A slot whose vector is empty — an
@@ -199,7 +198,7 @@ callArgVecsV : GraphCtx ->
 callArgVecsV gctx slots0 subst = go slots0
   where
     go [] = []
-    go ((s, v) :: rest) = match lookupAssocI s.csId subst
+    go ((s, v) :: rest) = match callSlotMono subst (s, v)
       Some m => substArgVec gctx subst m v :: go rest
       None => go rest
 
@@ -220,11 +219,15 @@ substArgVec _gctx _ m [] = [m]
 substArgVec gctx subst _ v = map (substMono gctx subst [] []) v
 
 export
-constraintMonosOf : List Int -> List (Int, Mono) -> List Mono
-constraintMonosOf [] _ = []
-constraintMonosOf (id :: rest) subst = match lookupAssocI id subst
-  Some m => m :: constraintMonosOf rest subst
-  None => constraintMonosOf rest subst
+callSlotMonos : List (CSlot, List Mono) -> List (Int, Mono) -> List Mono
+callSlotMonos slots subst = filterMap (callSlotMono subst) slots
+
+-- The lead type of a slot at a call: what the call instantiates its variable to, or, for
+-- a predicate over no type variable (`csId` 0), its first argument.  None for a slot
+-- whose variable the call does not instantiate.
+callSlotMono : List (Int, Mono) -> (CSlot, List Mono) -> Option Mono
+callSlotMono _ (CSlot { csId = 0, ... }, args) = List.head args
+callSlotMono subst (slot, _) = lookupAssocI slot.csId subst
 
 export
 checkAdmittedOccObls : ModuleCtx -> Unit -> Unit
@@ -320,7 +323,7 @@ shadowStandaloneDictSlots gctx slots args subst =
     -- is slot-parallel to [sdMonos] by construction (that function's own header states
     -- the invariant and the shared drop rule that preserves it).
     ShadowDicts {
-      sdMonos = constraintMonosOf (map (sl => sl.csId) expanded) subst,
+      sdMonos = callSlotMonos expandedV subst,
       sdIfaces = map (sl => sl.csIface) expanded,
       sdArgVecs = callArgVecsV gctx expandedV subst,
     }

@@ -1,0 +1,20 @@
+-- §8 I7: the dictionary parameters of an imported binding are its declaration's,
+-- a predicate over no type variable or over a row alone included.
+export interface N a where
+  n : a -> Int
+export impl N (List Bool) where
+  n xs = 5
+export g : N (List Bool) => List Bool -> Int
+g x = n x
+export k : (N (List Bool), Debug a) => a -> String
+k x = "\{debug x}\{n [True]}"
+export interface Run a where
+  run : a -> Int
+export impl Run (Unit -> <> Int) where
+  run f = f ()
+export gr : Run (Unit -> <e> Int) => (Unit -> <e> Int) -> Int
+gr f = run f
+export interface M a where
+  m : N (List Bool) => a -> Int
+export impl M Int where
+  m x = x + n [False]

@@ -84,7 +84,6 @@ import types.tc_env.{
   buildImplEnvGo,
   builtinIfaceRef,
   classEnvFinish,
-  constraintSlotDispatchVar,
   declEnvDeclsOf,
   declEnvModule,
   declEnvImportClosure,
@@ -171,6 +170,7 @@ import types.effect_rows.{
   Atom(..), EffLabel(..), EffRow(..), Effvar(..), atomsNorm, pureRow
 }
 import frontend.ast.{
+  methodLevelConstraints,
   UsePath(..),
   Ns(..),
   Lit(..),
@@ -1938,14 +1938,6 @@ addVariants env0 o tyName tvs etbl pIds rIds aIds res vs0 bs0 = go env0 vs0 bs0
       go env2 rest brest
     go env _ _ = env
 
--- a constraint in a method's own `=>` context is method-level iff it mentions a
--- tyvar.  One over only interface params is a slot too: an impl head such as
--- `Pair b` leaves `Show2 (Pair b)` open, so the caller must supply its dict.
-export
-constraintIsMethodLevel : List String -> Constraint -> Bool
-constraintIsMethodLevel typarams c =
-  isNonEmptyL (constraintSlotDispatchVar typarams c)
-
 -- [key] is a `methodSlotKey`.
 export
 methodDictArityOf : ModuleCtx -> String -> Int
@@ -2080,13 +2072,7 @@ methodSchemeRows mctx scope iface typarams xs0 = go xs0
     go ((IfaceMethod mname mty _ _) :: rest) =
       let (scheme, tvs, sigVars) = sigToSchemeTvsIn mctx scope mty
       let slots =
-        methodPredicateSlotsOfType
-          mctx
-          typarams
-          mty
-          tvs
-          sigVars
-          (schemeIds scheme)
+        methodPredicateSlotsOfType mctx mty tvs sigVars (schemeIds scheme)
       installMethodPredicateSlots mctx (methodSlotKey iface mname) slots
       MethodSchemeRow {
           msrIface = iface,
@@ -2208,50 +2194,39 @@ setMethodPredicateSlotEntry mctx key slots =
     omInsert key (Some slots) mctx.mcCells.methodPredicateSlotsMemoRef.value
 
 methodPredicateSlotsOfType : ModuleCtx ->
-  List String ->
   Ty ->
   List (String, Mono) ->
   SigVars ->
   List Int ->
   List MethodPredicateSlot
-methodPredicateSlotsOfType mctx typarams x0 tvs sigVars fullIds = go x0
-  where
-    go (TyConstrained cs t) =
-      flatMap
-          (constraintMethodPredicateSlot mctx typarams tvs sigVars fullIds)
-          cs
-        ++ go t
-    go (TyEffect _ _ t) = go t
-    go _ = []
+methodPredicateSlotsOfType mctx mty tvs sigVars fullIds =
+  map
+    (constraintMethodPredicateSlot mctx tvs sigVars fullIds)
+    (methodLevelConstraints mty)
 
 constraintMethodPredicateSlot : ModuleCtx ->
-  List String ->
   List (String, Mono) ->
   SigVars ->
   List Int ->
   Constraint ->
-  List MethodPredicateSlot
-constraintMethodPredicateSlot mctx typarams tvs sigVars fullIds c
-  | not (constraintIsMethodLevel typarams c) = []
-  | otherwise =
-    let bound = constraintNameMonos (constraintVarNames c) tvs
-    let ids = map monoTyvarId bound
-    [
-      MethodPredicateSlot {
-        mpsPredicate = PredicateSlot {
-          psIface = IfaceRef {
-            irName = constraintIface c,
-            irOrigin = c.constraintOrigin,
-          },
-          psArgs =
-            PSArgsKnown (map (fromAstTypeE mctx sigVars tvs) c.constraintArgs),
-          psBoundIds = ids,
-        },
-        mpsPositions = map (id => optionOr (0 - 1) (elemIndex id fullIds)) ids,
-        mpsRowIds = map effvarIdOf sigVars.svRows,
-        mpsAuthIds = map authvarIdOf sigVars.svAuths,
+  MethodPredicateSlot
+constraintMethodPredicateSlot mctx tvs sigVars fullIds c =
+  let bound = constraintNameMonos (constraintVarNames c) tvs
+  let ids = map monoTyvarId bound
+  MethodPredicateSlot {
+    mpsPredicate = PredicateSlot {
+      psIface = IfaceRef {
+        irName = constraintIface c,
+        irOrigin = c.constraintOrigin,
       },
-    ]
+      psArgs =
+        PSArgsKnown (map (fromAstTypeE mctx sigVars tvs) c.constraintArgs),
+      psBoundIds = ids,
+    },
+    mpsPositions = map (id => optionOr (0 - 1) (elemIndex id fullIds)) ids,
+    mpsRowIds = map effvarIdOf sigVars.svRows,
+    mpsAuthIds = map authvarIdOf sigVars.svAuths,
+  }
 
 -- S0-3: the polarity pre-seed runs here, once per call, and this is the
 -- Reason the fold moved into A `…Go` HELPER.  `registerData` →

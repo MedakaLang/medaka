@@ -117,7 +117,6 @@ import types.tc_unify.{
   zipSlotVecs,
 }
 import types.tc_decls.{
-  constraintIsMethodLevel,
   ifaceMethodSchemeRows,
 }
 import types.tc_solve_givens.{predicateSlotIds, predicateSlotIdsAt}
@@ -137,7 +136,7 @@ import types.tc_solve.{
 import types.tc_solve_check.{checkCallObligationsU, dispatchMonosOf}
 import types.tc_shadow.{
   callArgVecsV,
-  constraintMonosOf,
+  callSlotMonos,
   declaredConstraintFor,
   declaredEffectsAt,
   declaredRowsAt,
@@ -146,6 +145,7 @@ import types.tc_shadow.{
 }
 import types.tc_grants.{evOrdinal, recordMethodGrantOcc}
 import frontend.ast.{
+  methodLevelConstraints,
   FieldAssign(..),
   ImplSource,
   Constraint(..),
@@ -744,7 +744,7 @@ recordDeclaredBindingCall mctx dc subst =
   recordCallObligations
     mctx
     (map fst expanded)
-    (constraintMonosOf (map (pair => (fst pair).csId) expanded) subst)
+    (callSlotMonos expanded subst)
     (callArgVecsV mctx.mcGraph expanded subst)
 
 -- a method occurrence.  Return-position: record (routeRef, result mono) so
@@ -1117,7 +1117,7 @@ isGrantOnlyEv gctx ev =
 -- ids only become valid after this pass's registerInferredConstraints re-registers
 -- them; defer to realizeRecDictApps (which forwards the enclosing dict).  We MUST NOT
 -- take the normal branch here (as a stale cross-module funConstraintsRef seed makes us
--- do): constraintMonosOf maps the registered ids through the empty subst → [] → the
+-- do): callSlotMonos maps the registered ids through the empty subst → [] → the
 -- recursive call's route ref stays empty while dictPass still prepends the param → the
 -- call under-applies → dispatch fails.  Detect (2) as "no registered id is pinned by
 -- the instantiation subst" (mirrors the oracle's empty-`sub` self-recursion case).
@@ -1193,7 +1193,7 @@ inferDictAtFound mctx name ev occurrence =
   let known = match q
     Some _ => True
     None => hasPredicateSlots name mctx.mcCells.funPredicateSlotsIdxRef.value
-  -- #739: an explicitly-imported callee with NO cross-module constraint (declaredIds empty
+  -- #739: an explicitly-imported callee with NO cross-module constraint (no declared slot
   -- and source-exact per Fix A above) is genuinely UNCONSTRAINED — it only reached this
   -- EDictAt path because the marker's dict-name set is source-blind and a DIFFERENT module
   -- exports a same-named CONSTRAINED fn (`p.f`).  It needs NO dict routing, so [ev] is
@@ -1203,7 +1203,7 @@ inferDictAtFound mctx name ev occurrence =
   -- `if` branch would record a phantom obligation off the bare-name collision, and the
   -- `else` (recursive) branch's realizeRecDictApps does its OWN source-blind bare-name
   -- funConstraintsRef lookup and would forward the wrong module's dict slot.
-  if isEmptyL declaredIds && hasImportDefiner mctx name then
+  if isEmptyL dc.cdSlots && hasImportDefiner mctx name then
     pushDictApp mctx.mcGraph PendingDictApp {
       pdaRoutesRef = Ref [],
       pdaEv = ev,
@@ -1251,8 +1251,7 @@ inferDeclaredDictAt mctx name ev dc inst =
   -- route built for the slot carries them.
   let expandedV = zipSlotVecs dc.cdSlots dc.cdArgs
   let expanded = map fst expandedV
-  let ids = map (s => s.csId) expanded
-  let monos = constraintMonosOf ids (snd inst)
+  let monos = callSlotMonos expandedV (snd inst)
   let argVecs = callArgVecsV mctx.mcGraph expandedV (snd inst)
   -- the ROUTING goal stays a spelling (`resolveDictApps` asks the SPELLING-keyed
   -- `KeyBuckets` a route-word question — see `dispHeadTab`); only the OBLIGATION goal
@@ -1902,7 +1901,7 @@ recordImplObligation mctx x mono subst omitted
       -- time instead of silently becoming an RNone route (a wrong answer / segfault
       -- at run/build).  Recorded here so BOTH the check path (inferVarPlainId) and the
       -- emit path (inferMethodAt) — the two recordImplObligation callers — cover it.
-      if hasMethodLevelConstraint typarams mty then
+      if hasMethodLevelConstraint mty then
         let key = methodSlotKey iface (originMethodName mctx x)
         let slots = optionOr [] (methodPredicateSlotsFor mctx.mcCells key)
         recordInstantiatedMethodLevelSlots
@@ -2156,28 +2155,19 @@ methodConstraintNames prog = flatMap methodConstraintNamesOfDecl prog
 
 methodConstraintNamesOfDecl : Decl -> List String
 methodConstraintNamesOfDecl (DAttrib _ d) = methodConstraintNamesOfDecl d
-methodConstraintNamesOfDecl (DInterface { typarams, methods, ... }) =
-  flatMap (methodConstraintNameOf typarams) methods
+methodConstraintNamesOfDecl (DInterface { methods, ... }) =
+  flatMap methodConstraintNameOf methods
 methodConstraintNamesOfDecl _ = []
 
-methodConstraintNameOf : List String -> IfaceMethod -> List String
-methodConstraintNameOf typarams (IfaceMethod mname mty _ _)
-  | hasMethodLevelConstraint typarams mty = [mname]
+methodConstraintNameOf : IfaceMethod -> List String
+methodConstraintNameOf (IfaceMethod mname mty _ _)
+  | hasMethodLevelConstraint mty = [mname]
   | otherwise = []
 
--- does this method type carry a leading `=>` constraint over some tyvar? (a
+-- does this method type carry a leading `=>` constraint? (a
 -- method-LEVEL constraint: the method's own context, as opposed to an impl `requires`)
-hasMethodLevelConstraint : List String -> Ty -> Bool
-hasMethodLevelConstraint typarams (TyConstrained cs t) =
-  constraintsHaveMethodLevel typarams cs || hasMethodLevelConstraint typarams t
-hasMethodLevelConstraint typarams (TyEffect _ _ t) =
-  hasMethodLevelConstraint typarams t
-hasMethodLevelConstraint _ _ = False
-
-constraintsHaveMethodLevel : List String -> List Constraint -> Bool
-constraintsHaveMethodLevel _ [] = False
-constraintsHaveMethodLevel typarams (c :: rest) =
-  constraintIsMethodLevel typarams c || constraintsHaveMethodLevel typarams rest
+hasMethodLevelConstraint : Ty -> Bool
+hasMethodLevelConstraint ty = isNonEmptyL (methodLevelConstraints ty)
 
 instantiateMethodPredicateTemplate : GraphCtx ->
   MethodPredicateTemplate ->

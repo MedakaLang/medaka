@@ -2700,12 +2700,7 @@ writtenPredicates : ModuleCtx ->
 writtenPredicates mctx ty tvs sigVars =
   declaredPredicateSlots
     (constraintVarIfaceMonos (sigConstraints ty) tvs)
-    (constraintVarArgMonos
-      mctx
-      (sigConstraints ty)
-      (sigConstraintArgTys ty)
-      sigVars
-      tvs)
+    (constraintVarArgMonos mctx (sigConstraintArgTys ty) sigVars tvs)
 
 standsAtLevel : Int -> Mono -> Bool
 standsAtLevel level t = allList (snd >> (>= level)) (monoUnboundVarLevels t)
@@ -3306,7 +3301,6 @@ preunifySigsEx mctx xs0 = go xs0
               (constraintVarIfaceMonos (sigConstraints ty) declaredTvs)
               (constraintVarArgMonos
                 mctx
-                (sigConstraints ty)
                 (sigConstraintArgTys ty)
                 declaredSigVars
                 declaredTvs)
@@ -3338,12 +3332,7 @@ preunifySigsEx mctx xs0 = go xs0
             crSigVars = sigVars,
             crIfaceMonos = constraintVarIfaceMonos (sigConstraints ty) tvs,
             crArgVecs =
-              constraintVarArgMonos
-                mctx
-                (sigConstraints ty)
-                (sigConstraintArgTys ty)
-                sigVars
-                tvs,
+              constraintVarArgMonos mctx (sigConstraintArgTys ty) sigVars tvs,
           }
           stateContext
             mctx

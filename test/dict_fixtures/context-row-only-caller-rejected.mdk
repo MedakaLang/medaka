@@ -1,0 +1,12 @@
+-- §4 var: the call takes `e` to `<Stdout>`, at which `Run` has no instance.
+interface Run a where
+  run : a -> Int
+impl Run (Unit -> <> Int) where
+  run f = f ()
+g : Run (Unit -> <e> Int) => (Unit -> <e> Int) -> Int
+g f = run f
+eff : Unit -> <Stdout> Int
+eff () =
+  println "x"
+  3
+main = println (g eff)

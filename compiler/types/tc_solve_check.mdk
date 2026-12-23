@@ -138,7 +138,6 @@ import types.tc_env.{
   ieHeadCandidateExists,
   ieRowOfIface,
   ieRowTys,
-  methodLevelConstraintVarNames,
   methodSlotKey,
   oblIfaceKey,
   sameIfaceDecl,
@@ -232,7 +231,8 @@ import types.solver_contract.{
   ClassPredicate(..),
 }
 import frontend.ast.{
-  Decl(..), Loc(..), Require(..), Super(..), Ty(..), implMethodName
+  methodLevelConstraints, Decl(..), Loc(..), Require(..), Super(..), Ty(..),
+  implMethodName
 }
 import types.evidence.{
   SolverEvidence(..),
@@ -2670,8 +2670,7 @@ methodDictArityInClassEnv : ModuleCtx ->
   Int
 methodDictArityInClassEnv mctx ce cur iface method =
   match ceMethodTyAt iface method cur ce
-    Some (typarams, ty, _) =>
-      listLen (methodLevelConstraintVarNames typarams ty)
+    Some (_, ty, _) => listLen (methodLevelConstraints ty)
     None => methodDictArityOf mctx (methodSlotKey iface method)
 
 -- a method registers an element dict if it is return-position (rpNames) or — on
@@ -2794,10 +2793,9 @@ registerMember mctx m scope ifaceMonos argVecs =
 -- (`constraintNameMonos`/`constraintVarArgMonos`).  Each entry of [monos] is therefore
 -- always a `TVar` at the signature instantiation, never a structured mono, even when the
 -- predicate's own argument was structured.  The slot survives when at
--- least one of them is still abstract after body inference (a predicate ALL of whose
--- variables the body forced concrete takes no dict, as before), and it is keyed on the
--- FIRST such id — the same "first dispatch variable" rule the method-level channel has
--- used since #818 (`constraintSlotDispatchVar`).
+-- least one of them is still abstract after body inference (a predicate all of whose
+-- variables the body forced concrete takes no dict), or when the predicate names no type
+-- variable at all, and it is keyed on the first such id, if it has one.
 --
 -- A predicate the context writes twice is one slot (`dedupPredicateSlots`).
 export
@@ -2817,25 +2815,16 @@ writtenPredicateSlots : List (IfaceRef, List Mono) ->
   List (List Mono) ->
   List PredicateSlot
 writtenPredicateSlots [] _ = []
-writtenPredicateSlots ((iface, monos) :: rest) [] = match abstractSlotIds monos
-  [] => writtenPredicateSlots rest []
-  id :: more =>
-    PredicateSlot {
-        psIface = iface,
-        psArgs = PSArgsUnknown,
-        psBoundIds = id :: more,
-      }
-      :: writtenPredicateSlots rest []
-writtenPredicateSlots ((iface, monos) :: rest) (args :: argRest) =
-  match abstractSlotIds monos
-    [] => writtenPredicateSlots rest argRest
-    id :: more =>
-      PredicateSlot {
-          psIface = iface,
-          psArgs = PSArgsKnown args,
-          psBoundIds = id :: more,
-        }
-        :: writtenPredicateSlots rest argRest
+writtenPredicateSlots ((iface, monos) :: rest) argVecs =
+  let (args, argRest) = match argVecs
+    [] => (PSArgsUnknown, [])
+    v :: vs => (PSArgsKnown v, vs)
+  let ids = abstractSlotIds monos
+  if isNonEmptyL monos && isEmptyL ids then
+    writtenPredicateSlots rest argRest
+  else
+    PredicateSlot { psIface = iface, psArgs = args, psBoundIds = ids }
+      :: writtenPredicateSlots rest argRest
 
 -- ── inferred-constraint promotion (unsignatured `=>` — the two-pass layer) ──
 -- After a group is generalized, an UNSIGNATURED eligible member that uses a

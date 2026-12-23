@@ -6542,6 +6542,82 @@ table = [
     pinned = "",
     codes = [Present "R-UNBOUND-TYPE-VAR"],
   },
+  Row {
+    entry = "context-row-only.mdk",
+    label =
+      "§3 assum: a context over a row variable alone is a given of the body and is supplied by the caller (#5802)",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "1\n",
+    codes = [],
+  },
+  Row {
+    entry = "context-row-only-caller-rejected.mdk",
+    label =
+      "§4 var: the caller of the row above instantiates the row to one with no instance",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-EFFECT-LEAK"],
+  },
+  Row {
+    entry = "context-closed-given.mdk",
+    label =
+      "§4 gen-sig: a context over no type variable is abstracted by every form of binding and supplied at every use (#5802)",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n5\n6\n1\n5\n5\n6\n7\n[5, 6]\n",
+    codes = [],
+  },
+  Row {
+    entry = "context-closed-super-and-group.mdk",
+    label =
+      "§3 super, §4 gen-rec: a given over no type variable projects its superinterfaces and is passed around a recursive group",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "9\n9\n11\n",
+    codes = [],
+  },
+  Row {
+    entry = "context-closed-caller-rejected.mdk",
+    label =
+      "§4 var: a caller with no instance for the closed predicate its callee declares is refused at the call",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "context-closed-method-caller-rejected.mdk",
+    label = "§4 var: the same for a predicate in a method's own context",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "context-closed-xmod/main.mdk",
+    label =
+      "§8 I7: an importer supplies the closed and the row-only predicates an imported binding or method declares",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "5\n15\n4\n8\n",
+    codes = [],
+  },
 ]
 
 {- | How many rows `table` owes.
@@ -6553,7 +6629,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 582
+tableRows = 589
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —

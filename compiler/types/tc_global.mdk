@@ -2021,7 +2021,7 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
     env.teDyn.dcModule
     bodyScope
     (inst.mbiExpected :: methodBodyHeadMonos kind)
-    (methodBodyContext env.teDyn.dcModule kind params mty inst)
+    (methodBodyContext env.teDyn.dcModule kind mty inst)
   let headBefore = match kind
     ImplBody site => implHeadVarRoots (implHeadVars site)
     DefaultBody => []
@@ -2243,7 +2243,7 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   let headSig = match kind
     ImplBody site => [(mname, mty, site.ibImplTvMap)]
     DefaultBody => []
-  publishMethodPredGivens env.teDyn.dcModule params mty inst bodyScope
+  publishMethodPredGivens env.teDyn.dcModule mty inst bodyScope
   -- The goals of a body that fixes a declared variable are over what it fixed.
   if bodyIsGeneral then
     checkWrittenContext
@@ -2316,13 +2316,11 @@ openMethodBodyScope mctx iface mname DefaultBody =
 -- context, and for an impl body its impl's `requires`.
 methodBodyContext : ModuleCtx ->
   MethodBodyKind ->
-  List String ->
   Ty ->
   MethodBodyInstance ->
   List PredicateSlot
-methodBodyContext mctx kind params mty inst =
-  let own =
-    methodLevelPredicateSlots mctx params mty inst.mbiSigVars inst.mbiNamedVars
+methodBodyContext mctx kind mty inst =
+  let own = methodLevelPredicateSlots mctx mty inst.mbiSigVars inst.mbiNamedVars
   match kind
     ImplBody site =>
       own
