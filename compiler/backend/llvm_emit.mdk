@@ -2019,8 +2019,15 @@ utf8Bytes cp
 -- (Both callers are `emitGlobal` compile-time constants; nothing copies at run
 -- time.)
 escBytes : List Int -> String
-escBytes [] = ""
-escBytes (b :: rest) = "\\\{hex2 b}\{escBytes rest}"
+escBytes bytes = stringConcat (map (b => arrayGetUnsafe b byteEscapes) bytes)
+
+-- The escape of each byte value, built once.  A constant is then one
+-- concatenation of shared strings; appending each escape to the escaped rest
+-- copies about 3 * n * n / 2 bytes for a constant of n, and a package's
+-- interface text is one constant of some 270,000.  Every caller passes the
+-- bytes of a string, so each index is below 256.
+byteEscapes : Array String
+byteEscapes = arrayMakeWith 256 (b => "\\" ++ hex2 b)
 
 hex2 : Int -> String
 hex2 b = hexDigit (b / 16) ++ hexDigit (b % 16)

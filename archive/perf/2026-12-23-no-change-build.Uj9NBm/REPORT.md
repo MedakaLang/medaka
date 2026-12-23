@@ -2,7 +2,7 @@
 
 **Status:** CLOSED RECORD.
 **Date:** 2026-12-23
-**Outcome:** improvement, with one rejected attempt recorded below
+**Outcome:** improvement
 **Sources:** base `45d45801a` (the head of PR #5853); candidate is the commit that adds this report
 **Related work:** PR #5851, PR #5853; reports [new worktree builds](../2026-12-23-new-worktree-builds.mlt9AS/REPORT.md), [box module store](../2026-12-23-box-module-store.LJWrTw/REPORT.md)
 
@@ -73,14 +73,12 @@ files.
   and is not sound as it stands: start-up code outside that set can set state the
   typechecker reads.
 
-## Rejected in the same session: string literal escapes
+## A measurement taken on the wrong workload: string literal escapes
 
-A call-stack profile of the emit put 3.4% of samples in `hex2` and 2.5% in `emitLit`
-(`compiler/backend/llvm_emit.mdk`), nearly all inside the collector. `escBytes` builds
-a literal's `\HH` escapes by appending each to the rest, which copies a literal of n
-bytes about n * n / 2 times over. Replacing it with one concatenation over a table of
-the 256 escapes left the output byte-identical and moved the emit of the compiler from
-139.27 G to 139.10 G instructions (-0.12%, two runs each, `raw/literal-escapes.txt`).
-The samples were collections that those allocations happened to start, not work done
-there. Not kept. A function's share of samples taken inside the collector says which
-allocation crossed the threshold, and is not a measure of what removing it saves.
+A call-stack profile of the compiler's own emit put 3.4% of samples in `hex2` and 2.5%
+in `emitLit` (`compiler/backend/llvm_emit.mdk`), nearly all inside the collector.
+Making `escBytes` linear left that emit's output byte-identical and moved it from
+139.27 G to 139.10 G instructions (-0.12%, two runs each, `raw/literal-escapes.txt`),
+and the change was dropped. It was the right change measured on a workload that does
+not pay for it: the stdlib package emit holds one constant of 268,434 bytes and spent
+63% of its samples there. See the [package emit report](../2026-12-23-package-emit.hNhXkT/REPORT.md).

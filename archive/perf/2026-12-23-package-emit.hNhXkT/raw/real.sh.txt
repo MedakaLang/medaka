@@ -1,0 +1,18 @@
+#!/bin/sh
+# real.sh: two one-stage builds after an edit inside the emitter's imports (the typechecker edit, then its revert); the
+# package emit by the new binary is the line read.
+R=$ROOT
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/pkg
+cd "$R" || exit 1
+b() {
+  MEDAKA_CODEGEN_JOBS=4 sh /var/tmp/medaka-build-slots/run.sh /usr/bin/time -v make -C "$R" medaka > "$S/real.$1.log" 2>&1
+  echo "$1 rc=$? wall=$(awk '/Elapsed/{print $NF}' "$S/real.$1.log") cpu=$(awk '/User time/{u=$NF} /System time/{s=$NF} END{print u+s}' "$S/real.$1.log") load=$(cut -d' ' -f1 /proc/loadavg) | $(grep -E '^stage B: package: (hit|emitted|kept)' "$S/real.$1.log" | cut -c1-90) | $(grep -E '^stage B: built' "$S/real.$1.log" | sed 's/.*(//')"
+  echo "   strict=$(MEDAKA_STRICT=1 ./medaka --version > /dev/null 2>&1; echo $?) run=$(./medaka run "$S/../smoke.mdk" 2>&1 | head -1)"
+}
+cp compiler/types/tc_unify.mdk "$S/keep.tc"
+sed -i 's|^  dedup (map (o => o.pred.iface.irName) onVar)$|  dedup (map (o => o.pred.iface.irName ++ "") onVar)|' compiler/types/tc_unify.mdk
+cmp -s compiler/types/tc_unify.mdk "$S/keep.tc" && echo "EDIT DID NOT APPLY"
+b tc
+cp "$S/keep.tc" compiler/types/tc_unify.mdk
+b tc-reverted
+git status --short

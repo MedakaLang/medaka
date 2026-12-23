@@ -59,8 +59,10 @@ the same IR.
   package again (`raw/stage-lines.txt`), not because the store missed.
 - What could still be cut, with what was measured for each:
   - The package emit after an edit inside the emitter's imports, 24 s and about 25
-    CPU-seconds on about half of edits. It is needed as it stands: the package is the
+    CPU-seconds on about half of edits. The step is needed: the package is the
     stdlib as the new compiler compiles it, and only the new binary can say that.
+    Its cost was one quadratic constant, fixed after this series was taken: 7 to 8 s
+    ([package emit report](../2026-12-23-package-emit.hNhXkT/REPORT.md)).
   - Early cutoff, an importer served when an import's interface did not change: 25
     CPU-seconds on a hub edit and 7 on a typechecker edit (module store report). It
     needs an audit of the ids a stored importer can hold of an import.
