@@ -1,0 +1,10 @@
+-- `pick [y] []` needs `Pick (List a) (List t) (List a)`, which the one instance answers for
+-- every `a` with `t` equal to `a`.  That is settled inside the annotation, before the use
+-- makes `a` a `String`.
+interface Pick a b c where
+  pick : a -> b -> c
+
+impl Pick a a a where
+  pick _ y = y
+
+main = println (debug (((y => pick [y] []) : a -> List a) "s"))

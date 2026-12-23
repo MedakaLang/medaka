@@ -145,8 +145,6 @@ testSummary : Json -> String
 testSummary doc =
   let file = textOr "?" "file" doc
   let engine = engineText (textOr "?" "engine" doc)
-  let skipped =
-    if isSet "typecheckSkipped" doc then " It was not typechecked." else ""
   match textField "typeError" doc
     Some failure =>
       joinWith
@@ -158,7 +156,7 @@ testSummary doc =
     None =>
       joinWith
         "\n"
-        ("\{file}: \{outcome doc} under \{engine}.\{skipped} `test` declarations were not run. Doctest lines are zero-based."
+        ("\{file}: \{outcome doc} under \{engine}. `test` declarations were not run. Doctest lines are zero-based."
           :: exampleLines (option [] (items "examples") (get "doctests" doc))
             ++ map propertyLine (items "properties" doc))
 

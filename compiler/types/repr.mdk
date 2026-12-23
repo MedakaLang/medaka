@@ -273,7 +273,7 @@ public export data IfaceRef = IfaceRef {
 -- vector as monos, at the recording site's instantiation — the `Predicate.args`
 -- shape, carried here so a predicate with a GROUND argument (`Ix a Bool =>`)
 -- survives the channel at all.  `[]` means "no vector was recoverable", exactly
--- the convention `enclPreds` and its slot-argument zip already use for the slot channel, and
+-- the convention the slot channel's `PSArgsUnknown` uses, and
 -- it reproduces the pre-widening ids-only behaviour byte for byte.
 --
 -- [voIds] cannot be derived from it.  One

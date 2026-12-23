@@ -1868,6 +1868,35 @@ IDENT "swapInPlace"
 IDENT "i"
 IDENT "j"
 IDENT "arr"
+INDENT
+PIPE
+IDENT "i"
+LT
+INT 0
+OR
+IDENT "i"
+GEQ
+IDENT "arrayLength"
+IDENT "arr"
+EQUAL
+IDENT "indexErrorAt"
+IDENT "i"
+NEWLINE
+PIPE
+IDENT "j"
+LT
+INT 0
+OR
+IDENT "j"
+GEQ
+IDENT "arrayLength"
+IDENT "arr"
+EQUAL
+IDENT "indexErrorAt"
+IDENT "j"
+NEWLINE
+PIPE
+IDENT "otherwise"
 EQUAL
 INDENT
 LET
@@ -1877,22 +1906,21 @@ IDENT "arrayGetUnsafe"
 IDENT "i"
 IDENT "arr"
 NEWLINE
-LET
-IDENT "xj"
-EQUAL
+IDENT "arraySetUnsafe"
+IDENT "i"
+LPAREN
 IDENT "arrayGetUnsafe"
 IDENT "j"
 IDENT "arr"
-NEWLINE
-IDENT "arraySetUnsafe"
-IDENT "i"
-IDENT "xj"
+RPAREN
 IDENT "arr"
 NEWLINE
 IDENT "arraySetUnsafe"
 IDENT "j"
 IDENT "xi"
 IDENT "arr"
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE

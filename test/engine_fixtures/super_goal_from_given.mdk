@@ -1,0 +1,56 @@
+-- A given that states a goal's super answers it, so the super's own instance is not
+-- reduced and asks for nothing more.
+data NoEq = NoEq
+
+impl Eq (List NoEq) where
+  eq _ _ = True
+
+interface Key a requires Eq a where
+  same : a -> a -> Bool
+  same x y = x == y
+
+impl Key (List a) requires Eq (List a)
+
+interface Deep a requires Key a where
+  deep : a -> a -> Bool
+  deep x y = same x y
+
+impl Deep (List a) requires Key (List a)
+
+interface Rank a requires Ord a where
+  top : a -> a -> Bool
+  top x y = x > y
+
+impl Rank (Option a) requires Ord (Option a)
+
+interface Through t where
+  through : Eq (List b) => t -> b -> Bool
+
+impl Through Int where
+  through _ x = same [x] [x]
+
+data Box a = Box a
+
+interface Boxed t where
+  boxed : t -> Bool
+
+impl Boxed (Box a) requires Eq (List a) where
+  boxed (Box x) = same [x] [x]
+
+signed : Eq (List b) => b -> Bool
+signed y = same [y] [y]
+
+twoLevels : Key (List b) => b -> Bool
+twoLevels y = deep [y] [y]
+
+ranked : Ord (Option b) => b -> b -> Bool
+ranked x y = top (Some x) (Some y)
+
+main = println [
+  signed NoEq,
+  through 1 NoEq,
+  boxed (Box NoEq),
+  twoLevels NoEq,
+  ranked 2 1,
+  ranked 1 2,
+]

@@ -1,6 +1,6 @@
 import runtime.*
 
-main : <Stdin, Stdout> Unit
+main : <Signal, Stderr, Stdin, Stdout> Unit
 main = match stdioOpenRaw ()
   Err _ => ()
   Ok t =>

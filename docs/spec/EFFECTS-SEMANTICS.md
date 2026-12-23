@@ -1707,6 +1707,12 @@ the run reaches lies within the real paths the policy's elements name. A label
 the policy grants whole has no such bound. `check-policy` has no run to bound,
 and a binary built after it is held by its own rows alone.
 
+The policy is the text its file held when the run started. `medaka test --policy`
+starts a process for each file and each build, and gives them that text; none
+reads the file again, so a test that writes it changes nothing for the tests
+after it. Each build judges the sources it reads, internal primitives included,
+so neither does a test that rewrites a module.
+
 Unresolved symbolic authority at a host boundary is conservatively top in its
 domain, or an explicit unresolved-manifest error. It must never be omitted or
 rendered as empty authority. A forcing effect cannot disappear merely because

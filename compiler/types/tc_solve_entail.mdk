@@ -1,6 +1,5 @@
 -- tc_solve_entail: entailment as routes: the judgment `P ⊢ π ⇝ e` at a site (`entail` and its
--- assumption, instance, determined and rigid-lead arms `entailAssum`, `entailInst`,
--- `entailDetermined`, `entailRigidLead`), the selection of the most specific matching impl row
+-- assumption, instance and open-head arms `entailAssum`, `entailInst`, `entailOpenHead`), the selection of the most specific matching impl row
 -- (`ieSelectRowByIface`, `ieSelectRowByMethod`, `pickMostSpecificEntry`, `goalCandidates`,
 -- `goalReach`) with the closed-goal ambiguous-overlap report (`goalsClosed`,
 -- `reportAmbiguousOverlap`), the route words a site stamps (`keyForSite`, `stampOpRouteVal`,
@@ -37,7 +36,6 @@ import types.tc_types.{
   PredicateSlot(..),
   SiteKind(..),
   PredicateSlotArgs(..),
-  AssumAnswer(..),
   EntailKind(..),
   GoalReach(..),
   HeadScope(..),
@@ -45,7 +43,7 @@ import types.tc_types.{
   ImplUniverse(..),
   NumericPredicateTraceEntry(..),
   NumericPredicateTraceStage(..),
-  PredicateRequest(..),
+  GivenEntry(..),
   QualifierDebt(..),
   ReqStep(..),
   RouteWalkEntry(..),
@@ -115,7 +113,6 @@ import types.tc_env.{
   ieCandidatesForIface,
   ieCandidatesForMethod,
   ieDefinesReqMethodAt,
-  ieEntriesForIface,
   ieHeadRows,
   ieRowHeadTriple,
   ieRowIface,
@@ -127,6 +124,8 @@ import types.tc_env.{
   originMethodName,
   sameIfaceDecl,
   superLookup,
+  builtinClassOfMethod,
+  builtinIfaceRef,
   dispHeadTab,
   oblIfaceKey,
 }
@@ -141,18 +140,7 @@ import types.tc_unify.{atomsEscape, wantAuthority}
 import types.tc_decls_types.{reqTyToMono}
 import types.tc_decls.{implHeadScope}
 import types.tc_solve_givens.{
-  activeDictPredOf,
-  activeDictVarAnswering,
-  activeDictVarOf,
-  activeDictVarOfEncl,
-  activeFunDictPredOf,
-  activeFunDictPredOfResidual,
-  assumAnswerRoute,
-  contextVectorsAt,
-  enclDictVarOf,
-  implReqDictVarOf,
-  noteAssumption,
-  scalarGivenAnswers,
+  contextVectorsAt, givenEntryRoute, givenFor, noteAssumption
 }
 import types.solver_contract.{ClassPredicate(..)}
 import types.registry.{
@@ -182,11 +170,12 @@ import support.util.{
   listLen,
   lookupAssoc,
   isNonEmptyL,
+  orElseOpt,
 }
 import types.runtime_ops.{arithmeticTag}
 import types.route_key.{implRouteKeyWord}
 import types.superclass.{lookupPos, mapAll, superIfaceRef}
-import list.{reverse, take, zip}
+import list.{head, reverse, take, zip}
 import map as IdMap
 
 export
@@ -389,7 +378,7 @@ sameWalkGoal iface args size (otherIface, otherArgs, otherSize) =
 -- occurrence `List Int -> Set _a`, this yields [Set _a, Int] (c then e) — the element
 -- grounding (`e ↦ Int`) the result-only `resultMono` (= c = Set _a) had lost.  None
 -- when the method has no registered interface (a plain `=>`-constrained fn) or the
--- declared/occurrence shapes do not match — resolveSite falls back to [resultMono].
+-- declared/occurrence shapes do not match (`occurrenceVector`).
 ifaceParamMonos : ModuleCtx -> String -> Mono -> Option (List Mono)
 ifaceParamMonos mctx name fullMono = occurrenceParamMonos mctx name fullMono []
 
@@ -408,6 +397,22 @@ occurrenceParamMonos mctx name fullMono omitted = do
     (subst => map (paramMonoOf (subst ++ omitted)) typarams)
     (matchTyMono mty fullMono)
 
+-- The argument vector an occurrence of [name] selects its instance on: the interface's
+-- whole vector, or the dispatched type [m] alone where [name] is no one method.  A method
+-- whose written type does not match the occurrence has no vector, so no instance answers
+-- it and its evidence is refused: the leading argument alone would choose among instances
+-- that differ in the others.
+export
+occurrenceVector : ModuleCtx ->
+  String ->
+  Mono ->
+  Mono ->
+  List (String, Mono) ->
+  List Mono
+occurrenceVector mctx name m fullMono omitted
+  | isNone (methodEntryHere mctx name) = [m]
+  | otherwise = optionOr [] (occurrenceParamMonos mctx name fullMono omitted)
+
 -- RIGID PRODUCER 2 of 2 (#1110): [tp] is an interface type-PARAMETER name, so
 -- the fallback when the head match bound nothing for it is a rigid variable,
 -- not a type constructor.  See `Mono.TRigid`.
@@ -415,46 +420,19 @@ export
 paramMonoOf : List (String, Mono) -> String -> Mono
 paramMonoOf subst tp = optionOr (TRigid tp) (lookupAssoc tp subst)
 
--- #1177: the predicate a METHOD occurrence discharges — the interface [name] is
--- declared by, plus its full instantiated type-parameter vector when [fullMono] lets
--- `ifaceParamMonos` recover one.  `None` for a non-method name (a top-level
--- constrained call), which is what keeps those sites on the tyvar-keyed lookup.
---
--- The interface is read from `methodIfaceHere` (#1182), so the goal carries the
--- declaration's identity rather than `OriginUnresolved`.  This predicate's only
--- consumers are `enclSlotIndex`/`indexOfPredGo` and `implReqDictVarOf`/
--- `firstPredForEnclAt`, both of which compare `sp.iface.irName == p.iface.irName` — a
--- NAME compare that cannot see an origin — so the identity selects nothing there yet;
--- it is the precondition for re-keying those two comparators onto `sameTyConHead`.
-goalPredOf : ModuleCtx -> String -> Mono -> Option PredicateRequest
-goalPredOf mctx name fullMono = occurrencePredOf mctx name fullMono []
-
--- `goalPredOf` at an occurrence that posed its goal with [omitted]: the request
--- reads the vector `occurrenceParamMonos` builds, the one `entailInst` selects the
--- impl row on, so a typaram the declared type never mentions compares as the goal's
--- own variable rather than as the interface's rigid parameter name.
-occurrencePredOf : ModuleCtx ->
+-- The goal an occurrence of the method [name] poses, at its interface's whole parameter
+-- vector (DICT-SEMANTICS §5): the vector `occurrenceParamMonos` builds, so an interface
+-- parameter the method's type never mentions is the occurrence's own variable for it.
+-- None when [name] is no method, or its declared type does not match the occurrence.
+occurrenceGoalOf : ModuleCtx ->
   String ->
   Mono ->
   List (String, Mono) ->
-  Option PredicateRequest
-occurrencePredOf mctx name fullMono omitted =
-  let args = match occurrenceParamMonos mctx name fullMono omitted
-    Some xs => PSArgsKnown xs
-    None => PSArgsUnknown
-  map
-    (ifr => PredicateRequest { prIface = ifr, prArgs = args })
-    (methodIfaceHere mctx name)
-
--- the operator/unop form: the node carries one operand mono, not a method occurrence,
--- so no argument vector is recoverable (`stampOpRouteVal` says the same).  Every
--- operator interface is single-param anyway, so the interface alone is the predicate.
--- Same SLICE-1 supply as `goalPredOf` above, same table, same reasoning.
-goalPredOfOp : ModuleCtx -> String -> Option PredicateRequest
-goalPredOfOp mctx name =
-  map
-    (ifr => PredicateRequest { prIface = ifr, prArgs = PSArgsUnknown })
-    (methodIfaceHere mctx name)
+  Option ClassPredicate
+occurrenceGoalOf mctx name fullMono omitted = do
+  iface <- methodIfaceHere mctx name
+  args <- occurrenceParamMonos mctx name fullMono omitted
+  Some ClassPredicate { predicateInterface = iface, predicateArguments = args }
 
 -- Phase 151 / Gap G: stamp each comparison/equality OPERATOR site's EBinOp route
 -- ref with the resolved Eq/Ord impl key (RKey) — but ONLY when the operand type
@@ -504,86 +482,9 @@ builtinOperandHead : Bool -> SiteKind -> String -> Mono -> Option String
 builtinOperandHead isBinop site method m = do
   head <- map headKeyTag (headTyconMono m)
   let builtin = match site
-    SKPredicateOp _ _ => isSome (predicateScalarRoute method m)
+    SKPredicateOp _ => isSome (predicateScalarRoute method m)
     _ => isBuiltinHead isBinop method head
   if builtin then Some head else None
-
--- G4: an `==`/`<`/… INSIDE an impl body ([inImpl]) whose operand is the enclosing
--- impl's abstract `requires`-constrained tyvar routes RDict that impl's element dict
--- (`activeDictVarOf` maps the operand's surviving tyvar id → `$dict_<method>_<slot>`,
--- registered by registerImplRequires after body inference; this deferred batch sees
--- the populated table).  binopMethodApp then rewrites it to a dict-dispatched
--- `eq x y` and `usesImplDict` prepends the matching param.  Without this the abstract
--- operand never grounds to a head tycon → the route stayed RNone → the SHALLOW
--- structural builtin (`mdk_value_eq` / pointer-eq), silently mis-comparing any non-Int
--- element (List → False, nested Box → False) and crashing once the dicts were threaded.
--- The [inImpl] gate is REQUIRED for the GLOBAL activeDictVars route: activeDictVars
--- is global + uncleared, so a TOP-LEVEL comparison's operand tyvar id can collide
--- with a stale impl element-var entry → a spurious RDict (this flipped the repl's
--- String-keyed `:browse` sort).  But a legitimately-constrained TOP-LEVEL operator
--- (`f x y = x == y` under `Eq a =>`) must STILL forward the enclosing fn's own class
--- dict, exactly as the direct `eq x y` arg-stamp path does.  enclDictVarOf draws that
--- line PRECISELY: it consults `funPredicateSlotsRef[encl]` (the enclosing fn's OWN
--- declared constraint slots, keyed by fn name) — NOT the global activeDictVars — so
--- it fires ONLY when the operand var is genuinely one of encl's constraint vars, and
--- can never pick up a stale cross-impl element-var id.  A concrete operand (no active
--- dict var / not a constraint var, grounds to Some tag) keeps the existing RKey path.
---
--- Roadmap #18a RESIDUAL — `++`/`append` does NOT take the IN-IMPL element-dict route.
--- The binop dict-var lookup sends `append` to `enclDictVarOf` even when inImpl, so an operand
--- that is an impl's abstract `requires` tyvar stays RNone (the structural builtin)
--- instead of routing the impl's threaded element dict.
---
--- WHY (measured, not assumed).  Taking that route for `append` regresses
--- `test/eval_typed_modules_fixtures/impl_requires_nonfunctor_sibling`:
---     impl Applicative (VT e) requires Semigroup e where
---       pure a = VS a
---       ap (VF e1) (VF e2) = VF (e1 ++ e2)
--- Routing `e1 ++ e2` to `$dict_ap_0` makes `usesImplDict "ap"` true for the FIRST
--- time, so `implDictPassMethods` PREPENDS an impl-`requires` dict param to `ap` —
--- which shifts `ap`'s arg-position dispatch index by one.  The VTypedImpl's recorded
--- discriminating indices are NOT re-offset to match, so the impl then tag-checks its
--- leading DICT argument instead of its receiver, rejects it, and every candidate
--- falls through → `no matching impl for dispatch`.  (Before #18a that
--- `requires Semigroup e` was effectively DEAD — nothing in the body consumed it —
--- which is why the latent hole never fired.)  Fixing it properly means re-offsetting
--- arg-dispatch indices when impl-dict params are prepended: Phase 83/84 territory,
--- across ast/typecheck/dict_pass/eval, and deliberately NOT attempted here.
---
--- What still works (all gated): a GROUND non-builtin operand (`Rope "a" ++ Rope "b"`)
--- routes RKey to the user impl — the whole point of #18a, and the fix for the `build`
--- SIGSEGV; a TOP-LEVEL declared `Semigroup a => a -> a` routes RDict through
--- `enclDictVarOf` (the enclosing fn's OWN declared constraint slot, a different and
--- already-sound dict source); and String/List stay on the structural builtin.
--- What does NOT: `++` on an impl's abstract `requires`-bound tyvar — it keeps the
--- pre-#18a builtin behaviour exactly (correct for List/String, which is every such
--- site in the tree today), so this is a residual, not a regression.
--- BINOP path (`isBinop`): `append` → enclDictVarOf even when inImpl (Roadmap #18a
--- residual, above); any other method → activeDictVarOf when inImpl, else enclDictVarOf.
--- UNOP path (not `isBinop`): ALWAYS enclDictVarOf.  Roadmap #18a/#45 landmine (same
--- shape as the `append` residual): routing `-x` through activeDictVarOf can make
--- usesImplDict true for a method for the FIRST time, prepending a dict param that
--- shifts the impl's arg-dispatch index without re-offsetting the VTypedImpl's
--- discriminating indices — dispatch then tag-checks the dict instead of the receiver.
--- So `-x` on an impl's own abstract `requires`-bound tyvar stays on the structural
--- builtin (RNone) via a top-level fn's own declared constraint slot, never
--- activeDictVarOf — a residual, not a regression (mirrors the `++` residual exactly).
-opDictVarOf : ModuleCtx ->
-  Option PredicateRequest ->
-  Bool ->
-  String ->
-  Mono ->
-  Bool ->
-  String ->
-  ScopeId ->
-  Option AssumAnswer
-opDictVarOf mctx request True "append" m _ encl useScope =
-  map LegacyScalar (enclDictVarOf mctx request m encl useScope)
-opDictVarOf mctx request True _ m inImpl encl useScope
-  | inImpl = map LegacyScalar (activeDictVarOf mctx.mcGraph m useScope)
-  | otherwise = map LegacyScalar (enclDictVarOf mctx request m encl useScope)
-opDictVarOf mctx request False _ m _ encl useScope =
-  map LegacyScalar (enclDictVarOf mctx request m encl useScope)
 
 -- Native Gap C: a tuple (or other parametric-with-requires) Eq/Ord impl carries
 -- element `requires` dicts (Eq a, Eq b) that the rewritten `eq`/`compare` method body
@@ -1046,8 +947,7 @@ entryCovers (KeyEntry _ _ _ _ _ candTys _ _) (KeyEntry _ _ _ _ _ otherTys _ _) =
 -- makes that bite unstatable, and a `KeyEntry`-returning one loses the identity on
 -- the way out (`keyEntryOfRow` is lossy: it keeps `instRefSeq`, not `InstRef`).
 --
--- A goal with no head tycon keys no bucket and selects nothing — the `None => None` arm
--- below.
+-- `selectableHead` says which goals select at all, and from which bucket.
 export
 ieSelectRowByIface : SiteCtx ->
   ImplEnv ->
@@ -1055,7 +955,7 @@ ieSelectRowByIface : SiteCtx ->
   List Mono ->
   Option ImplRow
 ieSelectRowByIface sx env iface goals = do
-  hk <- goalHeadCon goals
+  head <- selectableHead sx.sxModule goals
   ieRowOfEntry
     env
     (pickMostSpecificEntry
@@ -1063,7 +963,31 @@ ieSelectRowByIface sx env iface goals = do
       env
       (Some iface)
       goals
-      (ieCandidatesForIface env hk iface goals))
+      (ieCandidatesForIface env head iface goals))
+
+-- The bucket whose instances can match the goal [goals], its first position's head
+-- constructor or none, or no answer when the goal selects no instance.  A goal whose
+-- first position is a variable is matched only by an instance whose head is a variable
+-- there.  It selects one when some position is constructed and every variable is one a
+-- binder has quantified: such a variable is rigid in the matcher (DICT-SEMANTICS §3
+-- W3-inst, §6.1 points 2-3).  A goal over variables alone is its own residual, and a goal
+-- with a variable still open waits for it.
+selectableHead : ModuleCtx -> List Mono -> Option (Option HeadKey)
+selectableHead mctx goals = match goalHeadCon goals
+  Some hk => Some (Some hk)
+  None if not (allList isBareTyvarMono goals) && allVarsQuantified mctx goals =>
+    Some None
+  None => None
+
+-- Whether every variable of [goals] is quantified, by a declaration (`declaredSigVarIds`)
+-- or by a scheme inference generalized (`goalsClosed`'s set).
+allVarsQuantified : ModuleCtx -> List Mono -> Bool
+allVarsQuantified mctx goals =
+  allList
+    (i =>
+      IdMap.has i mctx.mcCells.deferrableVarIds.value
+        || omHasKey (intToString i) mctx.mcCells.declaredSigVarIds.value)
+    (flatMap monoUnboundIds goals)
 
 -- ENTRY POINT 2 of 3 — the METHOD-keyed row selector, read by the two element-dict
 -- route sites AND by the route WORD itself, through `keyForSite`.
@@ -1078,15 +1002,15 @@ ieSelectRowByIface sx env iface goals = do
 --
 -- ONE `omLookup` PER SELECTION, hoisted out of the row scan for the same reason
 -- `ieImplExistsForHead` hoists its own ([T-PERF-HUNT]: Medaka is strict, so an in-loop
--- projection is rebuilt once per row).  It is inside the `Some hk` arm because a goal
--- with no head tycon selects nothing and must not pay for the lookup.
+-- projection is rebuilt once per row).  It follows `selectableHead` because a goal that
+-- selects nothing must not pay for the lookup.
 ieSelectRowByMethod : SiteCtx ->
   ImplEnv ->
   String ->
   List Mono ->
   Option ImplRow
 ieSelectRowByMethod sx env name goals = do
-  hk <- goalHeadCon goals
+  head <- selectableHead sx.sxModule goals
   let admitted = methodAdmissionHere sx.sxModule name
   ieRowOfEntry
     env
@@ -1100,7 +1024,7 @@ ieSelectRowByMethod sx env name goals = do
       (ieCandidatesForMethod
         sx.sxModule.mcGraph
         env
-        hk
+        head
         (originMethodName sx.sxModule name)
         admitted
         goals))
@@ -1528,11 +1452,8 @@ repeatedBindings ((k, v) :: rest) seen = match lookupAssoc k seen
 -- THE LADDER'S SELECTOR-REACHABILITY PROPERTY, inscribed so the next refactor
 -- cannot violate it silently.  Every impl-row SELECTOR call reachable from `entail`
 -- lies in an inst arm (`entailInst`) or in an element-route helper called from one.
--- No selector call may be reachable from `entailAssum`, `entailAssumVar` or
--- `entailAssumRoute` — verified at this pin by enumerating the assum chain
--- (`activeDictVarOfEncl`/`activeDictVarOf`/`enclDictVarOf`/`opDictVarOf`/
--- `activeDictPredOf`): every one is a module-record registry lookup and
--- none reaches a selector.
+-- No selector call may be reachable from `entailAssum` or
+-- `entailAssumRoute`: the assum rung is one lookup in the given store (`givenFor`).
 --
 -- `entailFallback` has two reaching paths, and neither is a violation, but they are why
 -- the rule above stops naming it.  `EKNestedTop`'s `CountImpls` policy goes
@@ -1595,101 +1516,54 @@ entail : SiteCtx ->
   EntailKind ->
   (Route, List Route)
 entail sx name m encl useScope kind =
-  match entailAssum sx.sxModule m encl name useScope kind
-    Some answer =>
-      noteAssumption sx.sxModule.mcGraph useScope answer
-      let result = (
-        assumAnswerRoute sx.sxModule.mcGraph answer (goalIfaceOfKind
-          sx.sxModule
-          name
-          kind) useScope (dname =>
-          entailAssumRoute dname kind),
-        [],
-      )
-      noteNumericEntailment sx kind useScope None (fst result) (snd result)
-      result
+  let goal = goalOfKind sx.sxModule name m kind
+  match entailAssum sx.sxModule goal useScope
+    Some given =>
+      noteAssumption sx.sxModule.mcGraph useScope given
+      let route = givenEntryRoute sx.sxModule.mcGraph given (dname =>
+        entailAssumRoute dname kind)
+      noteNumericEntailment sx kind useScope None route []
+      (route, [])
     None => match headTyconMono m
       Some hk => entailInst sx name m encl useScope (headKeyTag hk) kind
-      -- Each later rung is an instance search that must run only when the earlier ones miss, and the final fallback records a numeric entailment; the lazy forms would not shorten this.
-      -- lint-disable-next-line rule-orelse-staircase
-      None => match entailRigidLead sx m encl useScope kind
+      None => match entailOpenHead sx name goal encl useScope kind
         Some result => result
-        None => match entailDetermined sx name encl useScope kind
-          Some result => result
-          None =>
-            let result = (entailFallback sx encl useScope m kind, [])
-            noteNumericEntailment
-              sx
-              kind
-              useScope
-              None
-              (fst result)
-              (snd result)
-            result
+        None =>
+          let route = entailFallback sx encl useScope m kind
+          noteNumericEntailment sx kind useScope None route []
+          (route, [])
 
--- An argument-position occurrence whose goal a boundary determined by its one
--- unifying instance (DICT-SEMANTICS §3 "Determination by the one unifying
--- instance") dispatches through that instance, though its lead position is still
--- a variable that selection by head cannot read.
-entailDetermined : SiteCtx ->
+-- inst for a goal whose site's own type, the one the dispatch tag is read from, is a
+-- variable.  The goal can still select an instance by its other positions
+-- (`selectableHead`), or have been determined by the one instance it unifies with at a
+-- boundary (DICT-SEMANTICS §3 "Determination by the one unifying instance"), whose commit
+-- is then its evidence.  The word and the prerequisites are projections of that one row.
+entailOpenHead : SiteCtx ->
   String ->
+  Option ClassPredicate ->
   String ->
   ScopeId ->
   EntailKind ->
   Option (Route, List Route)
-entailDetermined sx name encl useScope (EKArg fullMono omitted) = match (
-  occurrenceParamMonos sx.sxModule name fullMono omitted,
-  methodIfaceHere sx.sxModule name,
-)
-  (Some goals, Some iface) =>
-    map
-      (row => (
-        RKey
-          (rowRouteKey row)
-          []
-          (selectedCallSupers sx name (Some row) encl useScope goals),
-        implDictRoutesForRow sx encl useScope goals row,
-      ))
-      (determinedGoalInstance sx.sxModule iface goals)
-  _ => None
-entailDetermined _sx _ _ _ _ = None
-
--- inst for a nested/top goal whose lead position is a variable, when every variable
--- of the vector is one a closed binder declared (DICT-SEMANTICS §6.1 points 2-3, §3
--- W3-inst).  Such a goal is closed: its variables are rigid in the matcher, so an
--- instance reduces it when some position is constructed, and it selects min⊑ of the
--- matches.  A goal over variables alone is its own residual and is not reduced.  Only
--- an instance whose first head position is a variable can match a variable lead, so
--- the headless bucket is the whole candidate set.  The rung lives here rather than in
--- `ieSelectRowByIface`'s headless arm because rigidity is a property of the goal's
--- scope, which that selector's other callers do not share.
-entailRigidLead : SiteCtx ->
-  Mono ->
-  String ->
-  ScopeId ->
-  EntailKind ->
-  Option (Route, List Route)
-entailRigidLead sx m encl useScope (EKNestedTop iface _ walk rest) =
-  let goals = m :: rest
-  let ids = flatMap monoUnboundIds goals
-  let declared = sx.sxModule.mcCells.declaredSigVarIds.value
-  if isEmptyL ids
-    || anyList (i => not (omHasKey (intToString i) declared)) ids
-    || allList isBareTyvarMono goals then
-    None
-  else
-    let env = sx.sxModule.mcCells.bodyImplEnvRef.value
-    let picked =
-      pickMostSpecificEntry
-        sx
-        env
-        (Some iface)
-        goals
-        (ieEntriesForIface (ieHeadRows None env) iface goals)
-    map
-      (row => (nestedRowRoute sx encl useScope m goals walk row, []))
-      (ieRowOfEntry env picked)
-entailRigidLead _sx _ _ _ _ = None
+entailOpenHead _sx _ None _ _ _ = None
+entailOpenHead sx name (Some goal) encl useScope kind = do
+  let goals = goal.predicateArguments
+  let env = sx.sxModule.mcCells.bodyImplEnvRef.value
+  row <- orElseOpt
+    (ieSelectRowByIface sx env goal.predicateInterface goals)
+    (determinedGoalInstance sx.sxModule goal.predicateInterface goals)
+  match kind
+    EKNestedTop _ _ walk _ =>
+      map
+        (m => (nestedRowRoute sx encl useScope m goals walk row, []))
+        (head goals)
+    _ => Some (
+      RKey
+        (rowRouteKey row)
+        []
+        (selectedCallSupers sx name (Some row) encl useScope goals),
+      implDictRoutesForRow sx encl useScope goals row,
+    )
 
 noteNumericEntailment : SiteCtx ->
   EntailKind ->
@@ -1708,7 +1582,7 @@ noteNumericEntailment sx (EKNumReturn predicate _ _ origin) scope selected route
     selected
     (Some route)
     prereqs
-noteNumericEntailment sx (EKPredicateOp _ _ predicate) scope selected route prereqs =
+noteNumericEntailment sx (EKPredicateOp _ predicate) scope selected route prereqs =
   noteNumericPredicateTrace
     sx.sxModule.mcGraph
     NPTArithmetic
@@ -1720,116 +1594,35 @@ noteNumericEntailment sx (EKPredicateOp _ _ predicate) scope selected route prer
     prereqs
 noteNumericEntailment _sx _ _ _ _ _ = ()
 
--- Assum, both halves.  DICT-SEMANTICS §3 pins the precedence — assum/super
--- takes precedence over inst; a predicate already in scope is USED, and inst fires only
--- when no assumption matches (GHC's rule) — which is what makes :160's "sub-evidence is
--- never pre-baked at the instance declaration" realisable.  The tyvar-keyed registry runs
--- first and unchanged; the predicate-keyed one (registerPredGiven) then answers the
--- STRUCTURED given (`requires S (List a)`) that `activeDictVarOf` structurally cannot see,
--- because it recurses to the spine head and a structured subject has a TCon there.
--- Strictly additive: every goal the tyvar path already answers routes exactly as before.
-entailAssum : ModuleCtx ->
-  Mono ->
-  String ->
-  String ->
-  ScopeId ->
-  EntailKind ->
-  Option AssumAnswer
-entailAssum mctx m encl name useScope kind =
-  let request = goalRequestOfKind mctx name kind
-  match entailAssumVar mctx request m encl name useScope kind
-    Some answer => Some answer
-    None => do
-      req <- request
-      activeDictPredOf mctx.mcGraph req m useScope
+-- Assum and super (DICT-SEMANTICS §3): the given in scope that states the goal, its
+-- interface and its whole argument vector (`givenFor`).  It takes precedence over inst: a
+-- predicate in scope is used, and an instance answers only when no given does.
+entailAssum : ModuleCtx -> Option ClassPredicate -> ScopeId -> Option GivenEntry
+entailAssum mctx goal useScope = do
+  p <- goal
+  givenFor mctx.mcGraph p.predicateInterface p.predicateArguments useScope
 
-goalRequestOfKind : ModuleCtx -> String -> EntailKind -> Option PredicateRequest
-goalRequestOfKind mctx name (EKReturn fullMono _) =
-  goalPredOf mctx name fullMono
-goalRequestOfKind _mctx _ (EKNumReturn predicate _ _ _) = Some
-  PredicateRequest {
-    prIface = predicate.predicateInterface,
-    prArgs = PSArgsKnown predicate.predicateArguments,
-  }
-goalRequestOfKind mctx name (EKArg fullMono omitted) =
-  occurrencePredOf mctx name fullMono omitted
-goalRequestOfKind mctx name (EKOp _ _) = goalPredOfOp mctx name
-goalRequestOfKind _mctx _ (EKPredicateOp _ _ predicate) = Some
-  PredicateRequest {
-    prIface = predicate.predicateInterface,
-    prArgs = PSArgsKnown predicate.predicateArguments,
-  }
-goalRequestOfKind _mctx _ (EKNestedTop _ _ _ _) = None
-
--- assum: which in-scope dict-param (if any) does [m]'s head constraint var read?  The
--- genuine/arg kinds prefer the enclosing method's own slot (activeDictVarOfEncl); the
--- nested/top kind uses the plain lookup (activeDictVarOf); the op kind
--- routes through opDictVarOf (isBinop/inImpl-keyed, needs the method [name]).  [name] is
--- ignored by the non-op kinds.
-entailAssumVar : ModuleCtx ->
-  Option PredicateRequest ->
-  Mono ->
-  String ->
-  String ->
-  ScopeId ->
-  EntailKind ->
-  Option AssumAnswer
--- #1177: the genuine/arg kinds now hand `activeDictVarOfEncl` the site's PREDICATE —
--- [name]'s interface plus the vector `ifaceParamMonos` recovers from the kind's own
--- full occurrence mono, the SAME vector `entailInst` selects the impl row on — so the
--- slot the body reads and the impl the site dispatches to answer one question.  The
--- nested/top kind keeps `activeDictVarOf` (no predicate: [name] there is a
--- constrained FUNCTION, not a method occurrence).
-entailAssumVar mctx request m encl _ useScope (EKReturn _ _) =
-  activeDictVarOfEncl mctx request m encl useScope
-entailAssumVar mctx request m encl _ useScope (EKNumReturn _ _ _ _) =
-  activeDictVarOfEncl mctx request m encl useScope
-entailAssumVar mctx _ m _encl _ useScope (EKNestedTop iface _ _ rest) =
-  let request =
-    PredicateRequest { prIface = iface, prArgs = PSArgsKnown (m :: rest) }
-  -- Each later rung scans the dictionary-slot graph and is a costlier fallback than the one before; it must run only on a miss.
-  -- lint-disable-next-line rule-orelse-staircase
-  match activeFunDictPredOf mctx.mcGraph request useScope
-    Some answer => Some answer
-    -- #1318 residual: EKNestedTop can still carry OriginUnresolved (#1507).  Preserve
-    -- its pre-migration spelling fallback until that producer has declaration identity.
-    None =>
-      match (activeFunDictPredOfResidual
-        mctx.mcGraph
-        iface.irName
-        (m :: rest)
-        useScope)
-        Some answer => Some answer
-        -- An impl's `requires` givens are id-witnessed, so the predicate-only rungs above
-        -- cannot see them; this rung matches them by predicate, as a method occurrence's
-        -- does (#1154).  The tyvar-keyed registry that follows holds one entry per
-        -- `requires` predicate on the variable, so it answers with the first binder
-        -- whose interface is the goal's or reaches it through superclasses.
-        None => match implReqDictVarOf mctx.mcGraph (Some request) m useScope
-          Some answer => Some answer
-          None =>
-            map
-              LegacyScalar
-              (activeDictVarAnswering mctx.mcGraph m useScope (b =>
-                scalarGivenAnswers mctx.mcGraph b iface useScope))
-entailAssumVar mctx request m encl _ useScope (EKArg _ _) =
-  activeDictVarOfEncl mctx request m encl useScope
-entailAssumVar mctx request m encl name useScope (EKOp isBinop inImpl) =
-  -- #1318: the in-impl non-append operator arm in opDictVarOf retains its scalar
-  -- bypass pending a parameter-offset contract fix.
-  opDictVarOf mctx request isBinop name m inImpl encl useScope
-entailAssumVar mctx request m encl _ useScope (EKPredicateOp _ _ _) =
-  activeDictVarOfEncl mctx request m encl useScope
-
--- The interface of the predicate a goal of [kind] discharges, when the kind knows it.
-goalIfaceOfKind : ModuleCtx -> String -> EntailKind -> Option IfaceRef
-goalIfaceOfKind _mctx _ (EKNestedTop iface _ _ _) =
-  if iface.irName == "" then None else Some iface
-goalIfaceOfKind _mctx _ (EKNumReturn predicate _ _ _) =
-  Some predicate.predicateInterface
-goalIfaceOfKind _mctx _ (EKPredicateOp _ _ predicate) =
-  Some predicate.predicateInterface
-goalIfaceOfKind mctx name _ = methodIfaceHere mctx name
+-- The predicate a site of [kind] poses.  An operator's is its built-in class at the
+-- operand's type (R-CLASS-IDENTITY), whichever method of that spelling the module's scope
+-- binds; a nested goal's vector is [m] and the positions the kind carries.
+goalOfKind : ModuleCtx -> String -> Mono -> EntailKind -> Option ClassPredicate
+goalOfKind mctx name _ (EKReturn fullMono _) =
+  occurrenceGoalOf mctx name fullMono []
+goalOfKind mctx name _ (EKArg fullMono omitted) =
+  occurrenceGoalOf mctx name fullMono omitted
+goalOfKind _mctx _ _ (EKNumReturn predicate _ _ _) = Some predicate
+goalOfKind _mctx _ _ (EKPredicateOp _ predicate) = Some predicate
+goalOfKind mctx name m (EKOp _) =
+  map
+    (c => ClassPredicate {
+      predicateInterface = builtinIfaceRef mctx.mcGraph c,
+      predicateArguments = [m],
+    })
+    (builtinClassOfMethod name)
+goalOfKind _mctx _ m (EKNestedTop iface _ _ rest) = Some ClassPredicate {
+  predicateInterface = iface,
+  predicateArguments = m :: rest,
+}
 
 entailAssumRoute : String -> EntailKind -> Route
 entailAssumRoute dname (EKReturn _ isRp) =
@@ -1838,8 +1631,8 @@ entailAssumRoute dname (EKNumReturn _ _ isRp _) =
   if isRp then RDictFwd dname else RDict dname
 entailAssumRoute dname (EKNestedTop _ _ _ _) = RDict dname
 entailAssumRoute dname (EKArg _ _) = RDict dname
-entailAssumRoute dname (EKOp _ _) = RDict dname
-entailAssumRoute dname (EKPredicateOp _ _ _) = RDict dname
+entailAssumRoute dname (EKOp _) = RDict dname
+entailAssumRoute dname (EKPredicateOp _ _) = RDict dname
 
 selectReturnRow : SiteCtx -> ImplEnv -> String -> List Mono -> Option ImplRow
 selectReturnRow sx env name goals = match ieSelectRowByMethod sx env name goals
@@ -1901,6 +1694,8 @@ entailInst sx name m encl useScope _ (EKReturn fullMono _) =
         )
       -- No row: the goal has no instance, and the site keeps no route.
       None => (RNone, [])
+    -- A method's occurrence with no vector selects nothing (`occurrenceVector`).
+    None if isSome (methodEntryHere sx.sxModule name) => (RNone, [])
     -- A method without predicate-vector metadata retains the scalar result-head
     -- selection and substitution used by the compatibility path.
     None => match ieSelectRowByMethod sx env name [m]
@@ -1964,8 +1759,7 @@ entailInst sx _ m encl useScope _ (EKNestedTop iface _ walk rest) =
 -- argImplDictRoutesForEncl would let the two arms select differently at n≥2.  Sharing
 -- one binding makes them agree by construction.
 entailInst sx name m encl useScope tag (EKArg fullMono omitted) =
-  let goals =
-    optionOr [m] (occurrenceParamMonos sx.sxModule name fullMono omitted)
+  let goals = occurrenceVector sx.sxModule name m fullMono omitted
   let (siteKey, selected) = keyForSite sx name goals
   -- Graph-global, off `bodyImplEnvRef` — see `ieDefinesReqMethodAt`,
   -- which carries the measured repro.  The head is `headTyconMono m`, the `HeadKey`
@@ -1995,9 +1789,9 @@ entailInst sx name m encl useScope tag (EKArg fullMono omitted) =
       RKey routeKey [] (selectedCallSupers sx name selected encl useScope goals)
     None => RNone
   (word, argImplDictRoutesForEncl sx encl useScope dictName tag subject goals)
-entailInst sx name m encl useScope tag (EKOp isBinop _) =
+entailInst sx name m encl useScope tag (EKOp isBinop) =
   (stampOpRouteVal sx isBinop encl useScope name m tag, [])
-entailInst sx name m encl useScope _ (EKPredicateOp _ _ predicate) =
+entailInst sx name m encl useScope _ (EKPredicateOp _ predicate) =
   (stampPredicateOpRouteVal sx encl useScope name m predicate, [])
 
 -- A dictionary's super segment at the goal vector [goals]: one route per DIRECT
@@ -2095,8 +1889,8 @@ entailFallback _sx _ _ _ (EKNumReturn _ _ _ _) = RNone
 entailFallback sx encl scope m (EKNestedTop iface policy walk rest) =
   undeterminedRoute sx encl scope iface policy walk (m :: rest)
 entailFallback _sx _ _ _ (EKArg _ _) = RNone
-entailFallback _sx _ _ _ (EKOp _ _) = RNone
-entailFallback _sx _ _ _ (EKPredicateOp _ _ _) = RNone
+entailFallback _sx _ _ _ (EKOp _) = RNone
+entailFallback _sx _ _ _ (EKPredicateOp _ _) = RNone
 
 -- #217: the walk-carrying core of routeOf.  [walk] threads the shared `requires`
 -- measure through the aware recursion (routeOfD → argImplRequiresRoutesForRow →
@@ -2189,19 +1983,16 @@ undeterminedRowRoute sx scope ifaceRef (m :: rest) row =
           (routeUndeterminedTop sx scope superIface (m :: rest)))
       (directSuperGoals sx.sxModule.mcGraph ifaceRef []))
 
--- Native #54/#21 residual: the activeDictVar-AWARE requires recursion.  Recursing
--- via routeOf (not the removed blind reqRoute) keeps every nesting level
--- activeDictVar-aware: e.g. a `Debug (Map k v)` impl body's `debug (toList m)` arg-
+-- The requires recursion, which answers every nesting level by the whole ladder, givens
+-- first: e.g. a `Debug (Map k v)` impl body's `debug (toList m)` arg-
 -- stamps `List (k, v)` → RKey "List" recursing into the tuple `(k, v)` whose element
 -- vars `k`/`v` ARE the enclosing impl's `requires Debug k, Debug v` dict params
--- (registered in activeDictVars), so they route RDict $dict_debug_<slot>, NOT RNone.
+-- (givens of its body's scope), so they route RDict $dict_debug_<slot>, NOT RNone.
 -- The emitted element-dict cell carries the live impl dicts instead of a null (0)
 -- field — the null field was the SIGSEGV (the inner per-element debug/eq/compare
 -- dispatched through a 0 dict).
 -- #217: this is now the SOLE requires recursion — the return position
--- (implDictRoutesIn) routes through here too, no longer through a blind twin.  [encl]
--- threads the enclosing method so nested element dicts forward its own
--- `$dict_<encl>_<slot>` params (encl == "" recovers the global routing).
+-- (implDictRoutesIn) routes through here too, no longer through a blind twin.
 -- (There is no depth-0 wrapper: seed `reqWalkStart` at an entry point.)
 --
 -- Termination is the shared `requires` measure (`reqWalkEnter`, DICT §3 W2), the same
@@ -2258,7 +2049,7 @@ requiresRouteWalkCut gctx _ =
 -- ── D3b-1: arg-position element-dict routing ────────────────────────────────
 -- The argument-position analogue of implDictRoutesFor.  Same impl-table match +
 -- head-pattern unification against the discriminating-argument mono, but each
--- requires route is computed by routeOf (activeDictVar-aware): a recursive
+-- requires route is computed by routeOf: a recursive
 -- element of the SAME parametric type (the impl's own element tyvar `a`, still a
 -- registered constraint var) forwards the in-scope `$dict_<method>_<slot>` param
 -- (RDict); a concrete element (`MyList Int`) materializes a static RKey.  #217: the
@@ -2272,10 +2063,6 @@ requiresRouteWalkCut gctx _ =
 -- reduces to matchTyMono hty m.  Should a multi-param interface ever own an
 -- operator, entryHeadMatches degrades to the arg-0 fallback rather than
 -- mis-selecting.
--- encl-aware variant: thread the ENCLOSING method [encl] so the recursively-routed
--- element dicts forward [encl]'s own `$dict_<encl>_<slot>` params (not whichever
--- method registered the shared impl tyvar id LAST — see activeDictVarOf).  An
--- empty [encl] has no lexical dict owner and therefore cannot forward one.
 -- #203: the arg/op-position element routes select the MOST-SPECIFIC matching impl over
 -- the module-scoped impl universe (`IE`) via the shared method-keyed selector
 -- (`ieSelectRowByMethod`) and discharge THAT impl's OWN requires; a first-match scan

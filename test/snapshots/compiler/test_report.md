@@ -1,5 +1,5 @@
 # META
-source_lines=490
+source_lines=487
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_report.mdk — the graded rows of a run and the human report
@@ -47,8 +47,6 @@ public export data GradedReport = GradedReport {
   doctests : List (Engine, RunResult),
   props : List GradedProp,
   tests : List GradedTest,
-  -- the file is exempt (`typecheckExempt`), and this path prints no notice
-  typecheckSkipped : Bool,
 }
 
 -- The rows an envelope shows for [outcome]: none for a file refused before any
@@ -61,7 +59,6 @@ gradedRows outcome =
       doctests = [],
       props = [],
       tests = [],
-      typecheckSkipped = False,
     }
     outcome
 
@@ -502,9 +499,9 @@ cliCountFailedGradedTests (row :: rest) =
 (DUse false (UseGroup ("list") ((mem "somes" false))))
 (DUse false (UseGroup ("tools" "test_gate") ((mem "TestReportError" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "Report" true))))
-(DData Public "GradedReport" () ((variant "GradedReport" (ConNamed (field "doctests" (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "RunResult")))) (field "props" (TyApp (TyCon "List") (TyCon "GradedProp"))) (field "tests" (TyApp (TyCon "List") (TyCon "GradedTest"))) (field "typecheckSkipped" (TyCon "Bool"))))) ())
+(DData Public "GradedReport" () ((variant "GradedReport" (ConNamed (field "doctests" (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "RunResult")))) (field "props" (TyApp (TyCon "List") (TyCon "GradedProp"))) (field "tests" (TyApp (TyCon "List") (TyCon "GradedTest")))))) ())
 (DTypeSig true "gradedRows" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "GradedReport")) (TyCon "GradedReport")))
-(DFunDef false "gradedRows" ((PVar "outcome")) (EApp (EApp (EVar "resultOr") (ERecordCreate "GradedReport" ((fa "doctests" (EListLit)) (fa "props" (EListLit)) (fa "tests" (EListLit)) (fa "typecheckSkipped" (EVar "False"))))) (EVar "outcome")))
+(DFunDef false "gradedRows" ((PVar "outcome")) (EApp (EApp (EVar "resultOr") (ERecordCreate "GradedReport" ((fa "doctests" (EListLit)) (fa "props" (EListLit)) (fa "tests" (EListLit))))) (EVar "outcome")))
 (DTypeSig true "reportDoctests" (TyFun (TyCon "Report") (TyFun (TyCon "String") (TyFun (TyCon "RunResult") (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyCon "Tally")))))))
 (DFunDef false "reportDoctests" ((PVar "report") (PVar "target") (PVar "result")) (EBlock (DoExpr (EApp (EApp (EVar "printDoctestDetails") (EVar "target")) (EApp (EApp (EVar "quietDoctestRows") (EVar "report")) (EApp (EVar "runDetails") (EVar "result"))))) (DoLet false false (PVar "total") (EBinOp "+" (EBinOp "+" (EApp (EVar "runPassed") (EVar "result")) (EApp (EVar "runFailed") (EVar "result"))) (EApp (EVar "runErrors") (EVar "result")))) (DoExpr (EApp (EVar "putStr") (EBinOp "++" (ELit (LString "\n")) (EApp (EApp (EApp (EApp (EVar "summaryLineText") (EVar "target")) (EVar "plainKind")) (EApp (EVar "runPassed") (EVar "result"))) (EVar "total"))))) (DoExpr (EApp (EVar "putStr") (EApp (EVar "doctestFailSuffix") (EVar "result")))) (DoExpr (EApp (EVar "putStr") (ELit (LString "\n")))) (DoExpr (ETuple (EBinOp "&&" (EBinOp "==" (EApp (EVar "runFailed") (EVar "result")) (ELit (LInt 0))) (EBinOp "==" (EApp (EVar "runErrors") (EVar "result")) (ELit (LInt 0)))) (ERecordCreate "Tally" ((fa "tallyPassed" (EApp (EVar "runPassed") (EVar "result"))) (fa "tallyFailed" (EBinOp "+" (EApp (EVar "runFailed") (EVar "result")) (EApp (EVar "runErrors") (EVar "result")))) (fa "tallyErrors" (EApp (EVar "runErrors") (EVar "result"))) (fa "tallyKnownRed" (ELit (LInt 0)))))))))
 (DData Public "Tally" () ((variant "Tally" (ConNamed (field "tallyPassed" (TyCon "Int")) (field "tallyFailed" (TyCon "Int")) (field "tallyErrors" (TyCon "Int")) (field "tallyKnownRed" (TyCon "Int"))))) ())
@@ -628,9 +625,9 @@ cliCountFailedGradedTests (row :: rest) =
 (DUse false (UseGroup ("list") ((mem "somes" false))))
 (DUse false (UseGroup ("tools" "test_gate") ((mem "TestReportError" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "Report" true))))
-(DData Public "GradedReport" () ((variant "GradedReport" (ConNamed (field "doctests" (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "RunResult")))) (field "props" (TyApp (TyCon "List") (TyCon "GradedProp"))) (field "tests" (TyApp (TyCon "List") (TyCon "GradedTest"))) (field "typecheckSkipped" (TyCon "Bool"))))) ())
+(DData Public "GradedReport" () ((variant "GradedReport" (ConNamed (field "doctests" (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "RunResult")))) (field "props" (TyApp (TyCon "List") (TyCon "GradedProp"))) (field "tests" (TyApp (TyCon "List") (TyCon "GradedTest")))))) ())
 (DTypeSig true "gradedRows" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "GradedReport")) (TyCon "GradedReport")))
-(DFunDef false "gradedRows" ((PVar "outcome")) (EApp (EApp (EVar "resultOr") (ERecordCreate "GradedReport" ((fa "doctests" (EListLit)) (fa "props" (EListLit)) (fa "tests" (EListLit)) (fa "typecheckSkipped" (EVar "False"))))) (EVar "outcome")))
+(DFunDef false "gradedRows" ((PVar "outcome")) (EApp (EApp (EVar "resultOr") (ERecordCreate "GradedReport" ((fa "doctests" (EListLit)) (fa "props" (EListLit)) (fa "tests" (EListLit))))) (EVar "outcome")))
 (DTypeSig true "reportDoctests" (TyFun (TyCon "Report") (TyFun (TyCon "String") (TyFun (TyCon "RunResult") (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyCon "Tally")))))))
 (DFunDef false "reportDoctests" ((PVar "report") (PVar "target") (PVar "result")) (EBlock (DoExpr (EApp (EApp (EVar "printDoctestDetails") (EVar "target")) (EApp (EApp (EVar "quietDoctestRows") (EVar "report")) (EApp (EVar "runDetails") (EVar "result"))))) (DoLet false false (PVar "total") (EBinOp "+" (EBinOp "+" (EApp (EVar "runPassed") (EVar "result")) (EApp (EVar "runFailed") (EVar "result"))) (EApp (EVar "runErrors") (EVar "result")))) (DoExpr (EApp (EVar "putStr") (EBinOp "++" (ELit (LString "\n")) (EApp (EApp (EApp (EApp (EVar "summaryLineText") (EVar "target")) (EVar "plainKind")) (EApp (EVar "runPassed") (EVar "result"))) (EVar "total"))))) (DoExpr (EApp (EVar "putStr") (EApp (EVar "doctestFailSuffix") (EVar "result")))) (DoExpr (EApp (EVar "putStr") (ELit (LString "\n")))) (DoExpr (ETuple (EBinOp "&&" (EBinOp "==" (EApp (EVar "runFailed") (EVar "result")) (ELit (LInt 0))) (EBinOp "==" (EApp (EVar "runErrors") (EVar "result")) (ELit (LInt 0)))) (ERecordCreate "Tally" ((fa "tallyPassed" (EApp (EVar "runPassed") (EVar "result"))) (fa "tallyFailed" (EBinOp "+" (EApp (EVar "runFailed") (EVar "result")) (EApp (EVar "runErrors") (EVar "result")))) (fa "tallyErrors" (EApp (EVar "runErrors") (EVar "result"))) (fa "tallyKnownRed" (ELit (LInt 0)))))))))
 (DData Public "Tally" () ((variant "Tally" (ConNamed (field "tallyPassed" (TyCon "Int")) (field "tallyFailed" (TyCon "Int")) (field "tallyErrors" (TyCon "Int")) (field "tallyKnownRed" (TyCon "Int"))))) ())

@@ -36,6 +36,7 @@ import types.target_profile.{runProfile, selectedProfile}
 import tools.target_check.{
   RunTerms(..), RunAsker(..), runRefusal, ppTargetDiag, foldTargetDiags
 }
+import tools.probe_transcript.{PolicySource(..)}
 import tools.run_policy.{readPolicy, policyFileBounds}
 import support.path.{hostTextAt}
 import args.{ArgSpec, spec, switch, value, unknownFlagMessage}
@@ -46,8 +47,8 @@ import frontend.desugar.{desugarIn}
 import driver.loader.{
   loadProgramFilesUsing, stdinEntry, readStdinProgram, stdinReadOverride,
   targetEntryRoots, dropPathTriple, modIdToPath, projectTrust, heldTrust,
-  stdlibOwnership, scratchOwnership, LoadedDecls, loadedSourceOf,
-  loadedSourceDigest
+  heldEntryTrust, stdlibOwnership, scratchOwnership, LoadedDecls,
+  loadedSourceOf, loadedSourceDigest
 }
 import driver.front_gate.{cliStdlibExports, ppParseError}
 import driver.diagnostics.{
@@ -229,6 +230,7 @@ tripleHasDiags _ = True
 data RunInvocation =
   | UserRun
   | ProbeBuild {
+    heldTo : Option PolicySource,
     sourceTarget : String,
     extraRoots : List String,
     output : String,
@@ -237,21 +239,38 @@ data RunInvocation =
 -- The runner builds one object per probe and invokes a fresh child for each
 -- selected section. Its scratch module stands for the original test sibling.
 -- The build allows internal externs: the `medaka test` supervisor judged them
--- at the target's real path, as `check` does, before any probe is built.
+-- at the target's real path, as `check` does, before any probe is built.  A build held
+-- to a policy allows them to a stdlib target alone, whatever the sources held when the
+-- supervisor read them: a test that has run since may have rewritten one.
 export
 runVmProbeCmd : Bool -> List String -> <IO> Unit
 runVmProbeCmd _ ("run" :: path :: arguments) =
   match executeVmProbe path arguments
     Ok () => ()
     Err reason => runAbort ("VM test probe: " ++ reason)
-runVmProbeCmd sources ("build-held" :: policy :: entry :: output :: target :: roots) = runInvocation
-  (ProbeBuild target roots output)
-  sources
-  ["--engine", "vm", "--allow-internal", "--policy", policy, entry]
-runVmProbeCmd sources ("build" :: entry :: output :: target :: roots) = runInvocation
-  (ProbeBuild target roots output)
-  sources
-  ["--engine", "vm", "--allow-internal", entry]
+runVmProbeCmd sources ("build-held" :: file :: text :: entry :: output :: target :: roots) =
+  let stdlibDir = envOr "MEDAKA_ROOT" (defaultMedakaRoot ()) ++ "/stdlib"
+  let trust = heldEntryTrust target stdlibDir
+  let allowed = if trust.etTrusted then ["--allow-internal"] else []
+  runInvocation
+    ProbeBuild {
+      heldTo = Some PolicySource { psFile = file, psText = text },
+      sourceTarget = target,
+      extraRoots = roots,
+      output = output,
+    }
+    sources
+    (["--engine", "vm"] ++ allowed ++ [entry])
+runVmProbeCmd sources ("build" :: entry :: output :: target :: roots) =
+  runInvocation
+    ProbeBuild {
+      heldTo = None,
+      sourceTarget = target,
+      extraRoots = roots,
+      output = output,
+    }
+    sources
+    ["--engine", "vm", "--allow-internal", entry]
 runVmProbeCmd _ _ = runAbort "medaka test --vm-probe: invalid worker arguments"
 
 export
@@ -430,19 +449,23 @@ prepareInvocation invocation sourcesMatch argv =
         ProbeBuild { extraRoots } => extraRoots
       let roots = targetEntryRoots stdlibDir target ++ extra ++ [stdlibDir]
       let allowInternal = runFlagGiven "--allow-internal" argv
-      let policyText =
-        map
-          (path => (path, readPolicyFile path))
-          (orExit (mapErr (reason => "error: \{reason}") (runPolicyFlag argv)))
+      let policy = match invocation
+        UserRun =>
+          map
+            (path =>
+              PolicySource { psFile = path, psText = readPolicyFile path })
+            (orExit
+              (mapErr (reason => "error: \{reason}") (runPolicyFlag argv)))
+        ProbeBuild { heldTo } => heldTo
       let terms = RunTerms {
         policy =
           map
-            ((path, text) =>
+            (source =>
               orExit
                 (mapErr
                   (reason => "error: the policy \{reason}")
-                  (readPolicy path text)))
-            policyText,
+                  (readPolicy source.psFile source.psText)))
+            policy,
         vm = match engine
           VmEngine => True
           EvalEngine => False,
@@ -480,7 +503,7 @@ prepareInvocation invocation sourcesMatch argv =
       let cacheable = match (invocation, engine)
         (UserRun, VmEngine) => not (jsonMode || perfOn || isStdin)
         _ => False
-      let (trusted, classes) = match policyText
+      let (trusted, classes) = match policy
         Some _ => heldTrust target roots stdlibDir mods
         None => projectTrust target roots stdlibDir mods
       let standsFor = match invocation
@@ -500,7 +523,7 @@ prepareInvocation invocation sourcesMatch argv =
         if cacheable then
           runSlot RunSlotFacts {
             slotFlags = take (length argv - length progArgs - 1) argv,
-            slotPolicy = map snd policyText,
+            slotPolicy = map (source => source.psText) policy,
             slotTarget = target,
             slotStdlib = stdlibDir,
             slotRoots = roots,

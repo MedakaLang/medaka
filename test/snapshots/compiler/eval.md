@@ -1,5 +1,5 @@
 # META
-source_lines=6031
+source_lines=6032
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -1800,21 +1800,24 @@ applyMethodDicts : EvalEnv (Value e) ->
   List Route ->
   <e> Value e
 applyMethodDicts env name route narrowed fwdReqs0 implRoutes methodRoutes =
-  -- ONE indexed lookup per dispatch. Both consumers below derive from this single
-  -- Option: fwdReqs wants it as a count (absent ⇒ 0), implDictRoutes wants the
-  -- absent/present distinction.  A narrowed candidate is asked by its own canonical
-  -- key, which names one interface's impl where the route tag may name a head
-  -- several interfaces implement.
+  -- ONE indexed lookup per dispatch, less the method-level dictionaries, which the
+  -- definition's leading dictionary parameters count and [methodRoutes] already
+  -- supplies.  Both consumers below derive from this single Option: fwdReqs wants it
+  -- as a count (absent ⇒ 0), implDictRoutes wants the absent/present distinction.  A
+  -- narrowed candidate is asked by its own canonical key, which names one interface's
+  -- impl where the route tag may name a head several interfaces implement.
   let word = narrowedWord env route narrowed
-  let reqCount = lookupMethodReqCountOpt name word
+  let reqCount =
+    map
+      (n => subClampZero n (listLen methodRoutes))
+      (lookupMethodReqCountOpt name word)
   let fwdReqs = takeN (optionOr 0 reqCount) fwdReqs0
   if awaitsArgs narrowed then
     let v1 = applyDicts env narrowed methodRoutes
     if isInheritedEntry name word then
       applyValues v1 [receiverOf env route implRoutes]
     else
-      let v2 =
-        applyDicts env v1 (implDictRoutes reqCount methodRoutes implRoutes)
+      let v2 = applyDicts env v1 (implDictRoutes reqCount implRoutes)
       applyValues v2 fwdReqs
   else
     narrowed
@@ -1841,15 +1844,13 @@ narrowedWord env route _ = routeTag env route
 -- NULLARY terminal body; one that still takes value params slips through.
 -- Emit never had this bug because it sizes the call from the DEFINITION (llvm_emit's
 -- dispatch chain loads only the matched impl's reqCount dicts).  Mirror that: keep
--- only as many impl dicts as this impl method actually declared, i.e. reqCount
--- (= impl pats − declared interface arity) minus the method-level dicts already
--- applied.  None (unknown callee — a default method has no ImplMethod entry) ⇒
--- unchanged.  Takes the already-looked-up count so the hot path scans the table
+-- only as many impl dicts as this impl method actually declared, i.e. [reqCount]
+-- (its leading dictionary parameters, the method-level ones not counted).  None
+-- (unknown callee — a default method has no ImplMethod entry) ⇒ unchanged.  Takes the already-looked-up count so the hot path scans the table
 -- once, not once per consumer.
-implDictRoutes : Option Int -> List Route -> List Route -> List Route
-implDictRoutes (Some reqCount) methodRoutes implRoutes =
-  takeN (subClampZero reqCount (listLen methodRoutes)) implRoutes
-implDictRoutes None _ implRoutes = implRoutes
+implDictRoutes : Option Int -> List Route -> List Route
+implDictRoutes (Some reqCount) implRoutes = takeN reqCount implRoutes
+implDictRoutes None implRoutes = implRoutes
 
 export
 evalRange : Value e -> Value e -> Bool -> (List Int -> Value e) -> Value e
@@ -6655,16 +6656,16 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "candOfIface" ((PVar "barFree") (PVar "iface") (PVar "prefix") (PCon "VTypedImpl" PWild (PVar "key") PWild PWild PWild)) (EBinOp "&&" (EVar "barFree") (EBinOp "||" (EBinOp "==" (EVar "key") (EVar "iface")) (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "key")))))
 (DFunDef false "candOfIface" (PWild PWild PWild PWild) (EVar "True"))
 (DTypeSig true "applyMethodDicts" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "String") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))))
-(DFunDef false "applyMethodDicts" ((PVar "env") (PVar "name") (PVar "route") (PVar "narrowed") (PVar "fwdReqs0") (PVar "implRoutes") (PVar "methodRoutes")) (EBlock (DoLet false false (PVar "word") (EApp (EApp (EApp (EVar "narrowedWord") (EVar "env")) (EVar "route")) (EVar "narrowed"))) (DoLet false false (PVar "reqCount") (EApp (EApp (EVar "lookupMethodReqCountOpt") (EVar "name")) (EVar "word"))) (DoLet false false (PVar "fwdReqs") (EApp (EApp (EVar "takeN") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EVar "reqCount"))) (EVar "fwdReqs0"))) (DoExpr (EIf (EApp (EVar "awaitsArgs") (EVar "narrowed")) (EBlock (DoLet false false (PVar "v1") (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EVar "narrowed")) (EVar "methodRoutes"))) (DoExpr (EIf (EApp (EApp (EVar "isInheritedEntry") (EVar "name")) (EVar "word")) (EApp (EApp (EVar "applyValues") (EVar "v1")) (EListLit (EApp (EApp (EApp (EVar "receiverOf") (EVar "env")) (EVar "route")) (EVar "implRoutes")))) (EBlock (DoLet false false (PVar "v2") (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EVar "v1")) (EApp (EApp (EApp (EVar "implDictRoutes") (EVar "reqCount")) (EVar "methodRoutes")) (EVar "implRoutes")))) (DoExpr (EApp (EApp (EVar "applyValues") (EVar "v2")) (EVar "fwdReqs"))))))) (EVar "narrowed")))))
+(DFunDef false "applyMethodDicts" ((PVar "env") (PVar "name") (PVar "route") (PVar "narrowed") (PVar "fwdReqs0") (PVar "implRoutes") (PVar "methodRoutes")) (EBlock (DoLet false false (PVar "word") (EApp (EApp (EApp (EVar "narrowedWord") (EVar "env")) (EVar "route")) (EVar "narrowed"))) (DoLet false false (PVar "reqCount") (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EVar "subClampZero") (EVar "n")) (EApp (EVar "listLen") (EVar "methodRoutes"))))) (EApp (EApp (EVar "lookupMethodReqCountOpt") (EVar "name")) (EVar "word")))) (DoLet false false (PVar "fwdReqs") (EApp (EApp (EVar "takeN") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EVar "reqCount"))) (EVar "fwdReqs0"))) (DoExpr (EIf (EApp (EVar "awaitsArgs") (EVar "narrowed")) (EBlock (DoLet false false (PVar "v1") (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EVar "narrowed")) (EVar "methodRoutes"))) (DoExpr (EIf (EApp (EApp (EVar "isInheritedEntry") (EVar "name")) (EVar "word")) (EApp (EApp (EVar "applyValues") (EVar "v1")) (EListLit (EApp (EApp (EApp (EVar "receiverOf") (EVar "env")) (EVar "route")) (EVar "implRoutes")))) (EBlock (DoLet false false (PVar "v2") (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EVar "v1")) (EApp (EApp (EVar "implDictRoutes") (EVar "reqCount")) (EVar "implRoutes")))) (DoExpr (EApp (EApp (EVar "applyValues") (EVar "v2")) (EVar "fwdReqs"))))))) (EVar "narrowed")))))
 (DTypeSig false "receiverOf" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "receiverOf" ((PVar "env") (PCon "RKey" (PVar "key") PWild (PVar "sups")) (PVar "implRoutes")) (EApp (EApp (EApp (EVar "VDict") (EVar "key")) (EApp (EApp (EVar "map") (EApp (EVar "dictOfRoute") (EVar "env"))) (EVar "implRoutes"))) (EApp (EApp (EVar "map") (EApp (EVar "dictOfRoute") (EVar "env"))) (EVar "sups"))))
 (DFunDef false "receiverOf" ((PVar "env") (PVar "route") PWild) (EApp (EApp (EVar "dictOfRoute") (EVar "env")) (EVar "route")))
 (DTypeSig false "narrowedWord" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyCon "String"))))))
 (DFunDef false "narrowedWord" (PWild PWild (PCon "VTypedImpl" PWild (PVar "k") PWild PWild PWild)) (EVar "k"))
 (DFunDef false "narrowedWord" ((PVar "env") (PVar "route") PWild) (EApp (EApp (EVar "routeTag") (EVar "env")) (EVar "route")))
-(DTypeSig false "implDictRoutes" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route"))))))
-(DFunDef false "implDictRoutes" ((PCon "Some" (PVar "reqCount")) (PVar "methodRoutes") (PVar "implRoutes")) (EApp (EApp (EVar "takeN") (EApp (EApp (EVar "subClampZero") (EVar "reqCount")) (EApp (EVar "listLen") (EVar "methodRoutes")))) (EVar "implRoutes")))
-(DFunDef false "implDictRoutes" ((PCon "None") PWild (PVar "implRoutes")) (EVar "implRoutes"))
+(DTypeSig false "implDictRoutes" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route")))))
+(DFunDef false "implDictRoutes" ((PCon "Some" (PVar "reqCount")) (PVar "implRoutes")) (EApp (EApp (EVar "takeN") (EVar "reqCount")) (EVar "implRoutes")))
+(DFunDef false "implDictRoutes" ((PCon "None") (PVar "implRoutes")) (EVar "implRoutes"))
 (DTypeSig true "evalRange" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyCon "Bool") (TyFun (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "Value") (TyVar "e"))) (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "evalRange" ((PCon "VInt" (PVar "lo")) (PCon "VInt" (PVar "hi")) (PCon "True") (PVar "mk")) (EApp (EVar "mk") (EApp (EApp (EVar "intSeqIncl") (EVar "lo")) (EVar "hi"))))
 (DFunDef false "evalRange" ((PCon "VInt" (PVar "lo")) (PCon "VInt" (PVar "hi")) (PCon "False") (PVar "mk")) (EApp (EVar "mk") (EApp (EApp (EVar "intSeq") (EVar "lo")) (EVar "hi"))))
@@ -8608,16 +8609,16 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "candOfIface" ((PVar "barFree") (PVar "iface") (PVar "prefix") (PCon "VTypedImpl" PWild (PVar "key") PWild PWild PWild)) (EBinOp "&&" (EVar "barFree") (EBinOp "||" (EBinOp "==" (EVar "key") (EVar "iface")) (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "key")))))
 (DFunDef false "candOfIface" (PWild PWild PWild PWild) (EVar "True"))
 (DTypeSig true "applyMethodDicts" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "String") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))))
-(DFunDef false "applyMethodDicts" ((PVar "env") (PVar "name") (PVar "route") (PVar "narrowed") (PVar "fwdReqs0") (PVar "implRoutes") (PVar "methodRoutes")) (EBlock (DoLet false false (PVar "word") (EApp (EApp (EApp (EVar "narrowedWord") (EVar "env")) (EVar "route")) (EVar "narrowed"))) (DoLet false false (PVar "reqCount") (EApp (EApp (EVar "lookupMethodReqCountOpt") (EVar "name")) (EVar "word"))) (DoLet false false (PVar "fwdReqs") (EApp (EApp (EVar "takeN") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EVar "reqCount"))) (EVar "fwdReqs0"))) (DoExpr (EIf (EApp (EVar "awaitsArgs") (EVar "narrowed")) (EBlock (DoLet false false (PVar "v1") (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EVar "narrowed")) (EVar "methodRoutes"))) (DoExpr (EIf (EApp (EApp (EVar "isInheritedEntry") (EVar "name")) (EVar "word")) (EApp (EApp (EVar "applyValues") (EVar "v1")) (EListLit (EApp (EApp (EApp (EVar "receiverOf") (EVar "env")) (EVar "route")) (EVar "implRoutes")))) (EBlock (DoLet false false (PVar "v2") (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EVar "v1")) (EApp (EApp (EApp (EVar "implDictRoutes") (EVar "reqCount")) (EVar "methodRoutes")) (EVar "implRoutes")))) (DoExpr (EApp (EApp (EVar "applyValues") (EVar "v2")) (EVar "fwdReqs"))))))) (EVar "narrowed")))))
+(DFunDef false "applyMethodDicts" ((PVar "env") (PVar "name") (PVar "route") (PVar "narrowed") (PVar "fwdReqs0") (PVar "implRoutes") (PVar "methodRoutes")) (EBlock (DoLet false false (PVar "word") (EApp (EApp (EApp (EVar "narrowedWord") (EVar "env")) (EVar "route")) (EVar "narrowed"))) (DoLet false false (PVar "reqCount") (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EVar "subClampZero") (EVar "n")) (EApp (EVar "listLen") (EVar "methodRoutes"))))) (EApp (EApp (EVar "lookupMethodReqCountOpt") (EVar "name")) (EVar "word")))) (DoLet false false (PVar "fwdReqs") (EApp (EApp (EVar "takeN") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EVar "reqCount"))) (EVar "fwdReqs0"))) (DoExpr (EIf (EApp (EVar "awaitsArgs") (EVar "narrowed")) (EBlock (DoLet false false (PVar "v1") (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EVar "narrowed")) (EVar "methodRoutes"))) (DoExpr (EIf (EApp (EApp (EVar "isInheritedEntry") (EVar "name")) (EVar "word")) (EApp (EApp (EVar "applyValues") (EVar "v1")) (EListLit (EApp (EApp (EApp (EVar "receiverOf") (EVar "env")) (EVar "route")) (EVar "implRoutes")))) (EBlock (DoLet false false (PVar "v2") (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EVar "v1")) (EApp (EApp (EVar "implDictRoutes") (EVar "reqCount")) (EVar "implRoutes")))) (DoExpr (EApp (EApp (EVar "applyValues") (EVar "v2")) (EVar "fwdReqs"))))))) (EVar "narrowed")))))
 (DTypeSig false "receiverOf" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "receiverOf" ((PVar "env") (PCon "RKey" (PVar "key") PWild (PVar "sups")) (PVar "implRoutes")) (EApp (EApp (EApp (EVar "VDict") (EVar "key")) (EApp (EApp (EMethodRef "map") (EApp (EVar "dictOfRoute") (EVar "env"))) (EVar "implRoutes"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "dictOfRoute") (EVar "env"))) (EVar "sups"))))
 (DFunDef false "receiverOf" ((PVar "env") (PVar "route") PWild) (EApp (EApp (EVar "dictOfRoute") (EVar "env")) (EVar "route")))
 (DTypeSig false "narrowedWord" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyCon "String"))))))
 (DFunDef false "narrowedWord" (PWild PWild (PCon "VTypedImpl" PWild (PVar "k") PWild PWild PWild)) (EVar "k"))
 (DFunDef false "narrowedWord" ((PVar "env") (PVar "route") PWild) (EApp (EApp (EVar "routeTag") (EVar "env")) (EVar "route")))
-(DTypeSig false "implDictRoutes" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route"))))))
-(DFunDef false "implDictRoutes" ((PCon "Some" (PVar "reqCount")) (PVar "methodRoutes") (PVar "implRoutes")) (EApp (EApp (EVar "takeN") (EApp (EApp (EVar "subClampZero") (EVar "reqCount")) (EApp (EVar "listLen") (EVar "methodRoutes")))) (EVar "implRoutes")))
-(DFunDef false "implDictRoutes" ((PCon "None") PWild (PVar "implRoutes")) (EVar "implRoutes"))
+(DTypeSig false "implDictRoutes" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route")))))
+(DFunDef false "implDictRoutes" ((PCon "Some" (PVar "reqCount")) (PVar "implRoutes")) (EApp (EApp (EVar "takeN") (EVar "reqCount")) (EVar "implRoutes")))
+(DFunDef false "implDictRoutes" ((PCon "None") (PVar "implRoutes")) (EVar "implRoutes"))
 (DTypeSig true "evalRange" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyCon "Bool") (TyFun (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "Value") (TyVar "e"))) (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "evalRange" ((PCon "VInt" (PVar "lo")) (PCon "VInt" (PVar "hi")) (PCon "True") (PVar "mk")) (EApp (EVar "mk") (EApp (EApp (EVar "intSeqIncl") (EVar "lo")) (EVar "hi"))))
 (DFunDef false "evalRange" ((PCon "VInt" (PVar "lo")) (PCon "VInt" (PVar "hi")) (PCon "False") (PVar "mk")) (EApp (EVar "mk") (EApp (EApp (EVar "intSeq") (EVar "lo")) (EVar "hi"))))

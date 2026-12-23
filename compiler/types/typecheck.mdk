@@ -730,7 +730,7 @@ preludeReturnPosDictNames preludeDecls allDecls =
 -- emit + dict_pp-oracle drivers ONLY (llvm_emit_typed_main / core_ir_dict_pp_main),
 -- which no golden driver shares — so module/`=== TYPES ===`/eval goldens stay
 -- byte-identical; the body sites route RDict $dict_<method>_<slot> through the same
--- activeDictVars layer registerConstraintRegs already builds for return-position.
+-- givens registerConstraintRegs already registers for return-position.
 export
 preludeArgPosDictNames : List Decl -> List Decl -> List String
 preludeArgPosDictNames preludeDecls allDecls =

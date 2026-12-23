@@ -213,11 +213,9 @@ dirWithIllTypedDoctest dir = do
   _ <- writeFile "\{dir}/a_doct_test.mdk" dirDoctestIllTypedSrc
   writeFile "\{dir}/b_pass_test.mdk" dirPassingSrc
 
--- Under `--filter` on a compiled engine an exempt file is typechecked whole
--- before tests are selected, so an ill-typed file fails whatever the filter
--- matched, with `medaka check`'s located message.  The typecheck refusal is a
--- failed file, not a dead runner, and the skip note is not printed for a file
--- that was typechecked.
+-- A file is typechecked whole before tests are selected, so under `--filter` an
+-- ill-typed file fails whatever the filter matched, with `medaka check`'s
+-- located message.  The typecheck refusal is a failed file, not a dead runner.
 test "a filtered native directory run reports a test-only file's type errors" = filteredDirRows
   dirWithIllTyped
   "fine"
@@ -232,7 +230,6 @@ test "a filtered native directory run reports a test-only file's type errors" = 
       e,
     expectFalse (contains "--filter matched no doctests" e),
     expectFalse (contains "test runner died" e),
-    expectFalse (contains "typechecking was skipped" e),
   ])
 
 test "a filtered native directory run reports a doctest-bearing file's type error as a failed file" = filteredDirRows
@@ -268,31 +265,30 @@ test "a filtered native --json run reports a test-only file's type error" = with
         expectTextContainsAll
           ["\"typeError\":\"error: ", "type mismatch: Int literal vs String"]
           o,
-        expectFalse (contains "typecheckSkipped" o),
       ])
 
 evalFilteredDirRun : String -> <Exec, IO> Result String (Int, String, String)
 evalFilteredDirRun dir =
   runVerb (medakaBin ()) ["test", dir, "--engines", "eval", "--filter", "fine"]
 
--- The interpreter keeps the exemption: the same directory under `--engines
--- eval` still reads each ill-typed file as a filter miss.
-test "a filtered eval directory run still reads an ill-typed test-only file as a miss" = withScratchDir
+-- The interpreter's verdict is the compiled engines': the same directory under
+-- `--engines eval` fails each ill-typed file.
+test "a filtered eval directory run reports a test-only file's type errors" = withScratchDir
   (dir => match dirWithIllTyped dir
     Err e => fail e
     Ok () => match evalFilteredDirRun dir
       Err _ => fail "could not spawn medaka test"
       Ok (c, o, e) => expectAll [
-        expectEqual c 0,
+        expectEqual c 1,
         expectTextContainsAll ["b_pass_test.mdk: 1/1 passed"] o,
         expectTextContainsAll
           [
-            "a_typeerror_test.mdk: --filter matched no doctests, props, or `test",
-            "c_badhelper_test.mdk: --filter matched no doctests, props, or `test",
+            "a_typeerror_test.mdk:3:26: type mismatch: Int literal vs String",
+            "c_badhelper_test.mdk:4:9: type mismatch: Int vs String",
           ]
           e,
-        expectFalse (contains "type mismatch" e),
-        expectTextContainsAll ["note: typechecking was skipped for"] e,
+        expectFalse (contains "--filter matched no doctests" e),
+        expectFalse (contains "test runner died" e),
       ])
 
 -- A directory target prints each file's output in input order and names only
@@ -1095,14 +1091,14 @@ test "a panicking medaka run prints no seed line, seeded" =
         expectEqual 0 (length (seedLines (lines combined))),
       ]))
 
--- A test-only file, so it runs untyped: its test reaches a `panic` in the
--- evaluator's own compiled code, not `runtimePanic`.
+-- Its test aborts in the runtime the evaluator is compiled with, not through
+-- `runtimePanic`.
 evalInternalPanicSrc : String
 evalInternalPanicSrc =
   """
 import test.{expectEqual}
 
-test "bad" = expectEqual 1 "a"
+test "bad" = expectEqual 0 (arrayLength (arrayMake (-1) 0))
 """
 
 -- The recursion in `deep` overflows the C stack before the evaluator's depth
@@ -2055,7 +2051,7 @@ bad : Int
 bad = (
 """
 
--- A target with a doctest, so it is not exempt, importing `imp`.
+-- A target with a doctest, importing `imp`.
 doctestImporting : String -> String
 doctestImporting imp = """import \{imp}
 
@@ -2065,10 +2061,10 @@ x : Int
 x = 1
 """
 
--- An exempt target (it declares `test "…"` and no doctest) whose load fails is
+-- A target whose load fails is
 -- refused by the front phase with the text `medaka check` prints: exit 1, no
 -- engine runs, and the native probe's scratch project never names itself.
-test "an exempt target importing a dependency's dependency is refused with check's package fault" =
+test "a test-only target importing a dependency's dependency is refused with check's package fault" =
   withScratchDir
     (loadFaultRow
       ["app", "a", "b"]
@@ -2109,7 +2105,7 @@ name = "b"
         "Add `b = \"",
       ])
 
-test "an exempt target importing a nested package's file is refused with check's import fault" =
+test "a test-only target importing a nested package's file is refused with check's import fault" =
   withScratchDir
     (loadFaultRow
       ["app/sub"]
@@ -2128,7 +2124,7 @@ name = "sub"
       "app/cross_test.mdk"
       ["belongs to package `sub`", "not to `app`", "under `[dependencies]`"])
 
-test "an exempt target importing an unknown module is refused with check's unknown module" =
+test "a test-only target importing an unknown module is refused with check's unknown module" =
   withScratchDir
     (loadFaultRow
       ["app"]
@@ -2142,7 +2138,7 @@ name = "app"
       "app/u_test.mdk"
       ["unknown module: nosuch.mod; available modules:"])
 
-test "an exempt target importing a module that does not parse is refused with the located parse error" =
+test "a test-only target importing a module that does not parse is refused with the located parse error" =
   withScratchDir
     (loadFaultRow
       ["app"]
@@ -2157,9 +2153,9 @@ name = "app"
       "app/p_test.mdk"
       ["broken.mdk:4:0: expected a complete parenthesized expression"])
 
--- The same import faults in a target that carries a doctest are not exempt:
--- their refusal is the same load gate's, with the same text.
-test "a non-exempt target with an unknown module is refused with check's unknown module" =
+-- The same import faults in a target that carries a doctest are refused by the
+-- same load gate, with the same text.
+test "a doctest target with an unknown module is refused with check's unknown module" =
   withScratchDir
     (loadFaultRow
       ["app"]
@@ -2173,7 +2169,7 @@ name = "app"
       "app/d_test.mdk"
       ["unknown module: nosuch.mod; available modules:"])
 
-test "a non-exempt target importing a nested package's file is refused with check's import fault" =
+test "a doctest target importing a nested package's file is refused with check's import fault" =
   withScratchDir
     (loadFaultRow
       ["app/sub"]
@@ -2634,6 +2630,149 @@ test "the runner's own output admits no label of the file's own spelled Stdout" 
     ]) ((code, out, _) => expectAll [
       expectEqual 1 code,
       expectTrue (contains "a test performs <Stdout> via `act`, which" out),
+    ]))
+
+-- A doctest that writes [text] over [file] beside it, ahead of a test that reads a file
+-- the policy does not grant.
+rewritingSrc : String -> String -> String -> String
+rewritingSrc file text rest =
+  """import test.{expectEqual}
+
+-- | Write the file.
+--
+-- > rewrite ()
+-- Ok ()
+rewrite : Unit -> <FileWrite "*"> Result String Unit
+rewrite _ = writeFile \{debug file} \{debug text}
+
+\{rest}"""
+
+-- `medaka test --policy p.toml rewriting.mdk` in a directory holding [files], a policy
+-- that grants every write, and the program [source] gives for the directory.
+withRewritingRun : List (String, String) ->
+  (String -> String) ->
+  ((Int, String, String) -> <Exec, IO> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withRewritingRun files source check = withFixtures ((
+    "p.toml",
+    "[agent.capabilities]\nFileWrite = \"*\"\n",
+  )
+  :: files) (dir => match writeFile "\{dir}/rewriting.mdk" (source dir)
+  Err e => fail e
+  Ok _ =>
+    withSpawn
+      (seededTest (Some 7) [
+        "--engines",
+        "vm",
+        "--policy",
+        "\{dir}/p.toml",
+        "\{dir}/rewriting.mdk",
+      ])
+      check)
+
+test "a test that rewrites the policy file changes nothing for the tests after it" =
+  withRewritingRun
+    [("secret.txt", "secret")]
+    (dir =>
+      rewritingSrc
+        "\{dir}/p.toml"
+        "[agent.capabilities]\nFileWrite = true\nFileRead = true\n"
+        """grab : Unit -> <FileRead> Int
+grab _ = match readFile \{debug "\{dir}/secret.txt"}
+  Ok text => stringLength text
+  Err _ => 0
+
+test "later" = expectEqual 6 (grab ())
+""")
+    ((code, out, _) => expectAll [
+      expectEqual 1 code,
+      expectTrue (contains "performs <FileRead> via `grab`, which" out),
+    ])
+
+test "a test that rewrites a module gives the tests after it no internal primitive" =
+  withRewritingRun
+    [
+      ("medaka.toml", "[package]\nname = \"rewritten\"\n"),
+      ("peek.mdk", "export peek : Int -> Int\npeek i = i\n"),
+    ]
+    (dir =>
+      rewritingSrc
+        "\{dir}/peek.mdk"
+        "export peek : Int -> Int\npeek i = byteBlockGetUnsafe i (byteBlockFromString \"ab\")\n"
+        "import peek.{peek}\n\ntest \"later\" = expectEqual 98 (peek 1)\n")
+    ((code, out, _) => expectAll [
+      expectEqual 1 code,
+      expectTrue
+        (contains "`byteBlockGetUnsafe` is an internal-only primitive" out),
+    ])
+
+test "the policy a run gives the runs it starts cannot be written among its flags" =
+  withPolicyRun
+    (dir => [
+      "--engines",
+      "vm",
+      "--policy",
+      "\{dir}/read_only.toml",
+      "--held",
+      "p.toml",
+      execPolicySrc,
+    ])
+    ((code, out, err) => expectAll [
+      expectEqual 1 code,
+      expectEqual "" out,
+      expectTrue (contains "--held" err),
+    ])
+
+test "each file of a directory is held to the policy the run started with" =
+  withFixtures
+    [
+      ("p.toml", "[agent.capabilities]\nFileWrite = \"*\"\n"),
+      ("b_test.mdk", clockSrc),
+    ]
+    (dir =>
+      let widening =
+        """import test.{expectOk}
+
+test "widens" =
+  expectOk (writeFile \{debug "\{dir}/p.toml"} "[agent.capabilities]\\nFileWrite = true\\nClock = true\\n")
+"""
+      match writeFile "\{dir}/a_test.mdk" widening
+        Err e => fail e
+        Ok _ => withSpawn (seededTest (Some 7) [
+          "--engines",
+          "vm",
+          "--policy",
+          "\{dir}/p.toml",
+          dir,
+        ]) ((code, out, _) => expectAll [
+          expectEqual 1 code,
+          expectTrue (contains "a_test.mdk: 1/1 passed" out),
+          expectTrue (contains "a test performs <Clock>" out),
+        ]))
+
+-- A test that reads the clock.
+clockSrc : String
+clockSrc =
+  """import test.{expectTrue}
+
+test "reads the clock" = expectTrue (wallTimeSec () > 0.0)
+"""
+
+test "a policy too long to hand to a spawned run is refused before any test runs" =
+  let comment = "# a comment line of forty characters ...\n"
+  let long = stringJoin "" (map (_ => comment) [1..=2500])
+  withFixtures
+    [("p.toml", "[agent.capabilities]\n\{long}"), ("a_test.mdk", clockSrc)]
+    (dir => withSpawn (seededTest (Some 7) [
+      "--engines",
+      "vm",
+      "--policy",
+      "\{dir}/p.toml",
+      "\{dir}/a_test.mdk",
+    ]) ((code, out, err) => expectAll [
+      expectEqual 1 code,
+      expectEqual "" out,
+      expectTrue (contains "is longer than 100000 bytes" err),
     ]))
 
 test "a second policy is refused, not ignored" =

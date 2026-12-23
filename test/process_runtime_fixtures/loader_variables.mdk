@@ -1,0 +1,18 @@
+-- Run with LD_BIND_NOW=1 in its environment. The program may pass the variable
+-- on as it is, and may not give it another value.
+import process.{
+  ProcessError(..), RunOptions(..), inheritOptions, run, runOptions
+}
+
+attempt : List (String, String) -> <Clock, Exec "/usr/bin/true"> String
+attempt variables =
+  match run "/usr/bin/true" { runOptions | environment = variables }
+    Ok _ => "started"
+    Err (InvalidSpawn _) => "refused"
+    Err e => debug e
+
+main =
+  println "same value: \{attempt [("LD_BIND_NOW", "1")]}"
+  println "other value: \{attempt [("LD_BIND_NOW", "2")]}"
+  println "not its own: \{attempt [("LD_PRELOAD", "")]}"
+  println "inherited: \{attempt (inheritOptions ()).environment}"

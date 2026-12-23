@@ -206,7 +206,10 @@ standaloneNode _ None = SAtom "none"
 
 export
 grantNode : MethodGrant -> SExp
-grantNode g = tagged "grant" [intNode g.mgArity, listSExp SAtom g.mgNames]
+grantNode g = tagged "grant" [
+  intNode g.mgArity,
+  listSExp SAtom g.mgNames,
+]
 
 binderNode : BinderRow -> SExp
 binderNode row = SList [

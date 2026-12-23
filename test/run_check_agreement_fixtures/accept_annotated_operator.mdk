@@ -1,0 +1,13 @@
+-- A type written on an operator application is not the operator's scalar tag.
+type Ints = List Int
+
+join a b = (a ++ b : String)
+
+main =
+  let s : String = "a" ++ "b"
+  println s
+  println (join s "c")
+  let xs : Ints = 1 :: [2]
+  println (debug xs)
+  println (("x" == "y" : Bool))
+  println ((1.5 + 2.0 : Float))

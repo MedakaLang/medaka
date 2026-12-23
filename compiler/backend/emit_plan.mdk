@@ -21,7 +21,10 @@ import frontend.ast.{Lit(..), Pat(..)}
 import ir.extern_types.{ExternDeclFact}
 import ir.core_ir.{
   CProgram(..),
+  DeclFacts(..),
   EntryFact(..),
+  LinkedInstance(..),
+  LinkedRows(..),
   MethodResultFact(..),
   CArm(..),
   CBind(..),
@@ -36,6 +39,7 @@ import ir.core_ir.{
   CTBranch(..),
   CTree(..),
   ifaceMethodArityKey,
+  ifaceWordOfKey,
 }
 import backend.extern_catalog.{
   RuntimeExternDomain,
@@ -136,7 +140,8 @@ public export data MethodSlot = MethodSlot {
 } deriving (Eq, Debug)
 
 -- An instance's table: its interface word and, per slot of that interface, the
--- groups that fill it.
+-- groups that fill it.  An instance of an interface with no methods has a table
+-- with no fills.
 public export data InstanceTable = InstanceTable {
   iface : String,
   fills : List (List SlotCallee),
@@ -166,8 +171,32 @@ planMethodTables (CProgram _ _ _ impls mctx facts) groups =
   let byKey = fillsByKey entries groups 0 omEmpty
   MethodTables {
     slots = slots,
-    instances = omMapValues (instanceTable slots) byKey,
+    instances =
+      addSlotlessInstances slots facts (omMapValues (instanceTable slots) byKey),
   }
+
+-- [tables] with an empty table for each of the program's own instances of an
+-- interface with no methods.  Such an instance has no impl group to be found by,
+-- but it still has a dictionary, which holds its supers and `requires`.  A linked
+-- instance stays out: its dictionary belongs to its library.
+addSlotlessInstances : OrdMap (List MethodSlot) ->
+  DeclFacts ->
+  OrdMap InstanceTable ->
+  OrdMap InstanceTable
+addSlotlessInstances slots facts tables =
+  let linked =
+    omFromNames
+      (map ((i : LinkedInstance) => i.liKey) facts.factLinked.linkedInstances)
+      omEmpty
+  fold
+    (acc (key, _) =>
+      let iface = ifaceWordOfKey key
+      if omHasKey iface slots || omHasKey key acc || omHasKey key linked then
+        acc
+      else
+        omInsert key InstanceTable { iface = iface, fills = [] } acc)
+    tables
+    facts.factRequires
 
 instanceTable : OrdMap (List MethodSlot) ->
   (String, OrdMap (List SlotCallee)) ->

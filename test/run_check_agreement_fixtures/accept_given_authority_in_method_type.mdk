@@ -1,0 +1,47 @@
+-- A given answers a method whose type writes an authority: on a named parameter, on
+-- a qualifier under a constructor, and as the index of a data type.
+data Handle (p : Authority FileRead) = Handle (String @p)
+
+interface Source s where
+  named : s -> (path : String) -> String
+  qualified : s -> (path : String @FileRead) -> List (String @path) -> String
+  indexed : s -> Handle p -> String
+
+data Disk = Disk
+
+data Echo = Echo
+
+impl Source Disk where
+  named _ path = "disk \{path}"
+  qualified _ _ paths = "disk \{debug paths}"
+  indexed _ (Handle path) = "disk \{path}"
+
+impl Source Echo where
+  named _ path = "echo \{path}"
+  qualified _ _ paths = "echo \{debug paths}"
+  indexed _ (Handle path) = "echo \{path}"
+
+viaNamed : Source s => s -> (path : String) -> String
+viaNamed src path = named src path
+
+viaQualified : Source s =>
+  s ->
+  (path : String @FileRead) ->
+  List (String @path) ->
+  String
+viaQualified src path paths = qualified src path paths
+
+viaIndexed : Source s => s -> Handle p -> String
+viaIndexed src handle = indexed src handle
+
+unsigned src path = named src path
+
+main =
+  println (viaNamed Disk "a")
+  println (viaNamed Echo "a")
+  println (viaQualified Disk "a" ["a"])
+  println (viaQualified Echo "a" ["a"])
+  println (viaIndexed Disk (Handle "b"))
+  println (viaIndexed Echo (Handle "b"))
+  println (unsigned Disk "c")
+  println (unsigned Echo "c")

@@ -1,0 +1,19 @@
+-- The unsigned member's own requirement, `Tag a`, is what the signed one gives.
+data W a = W a
+
+interface Tag a where
+  tag : a -> String
+
+impl Tag Int where
+  tag _ = "int"
+
+impl Tag (W a) requires Tag a where
+  tag (W x) = "W " ++ tag x
+
+f : Tag a => Bool -> a -> String
+f n x = g n x
+
+-- lint-disable-next-line rule-missing-signature
+g n x = if n then tag (W x) else f True x
+
+main = println (f False 1)

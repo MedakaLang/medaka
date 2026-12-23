@@ -1,0 +1,13 @@
+-- The variable of each annotation is the enclosing function's, whose context, written or
+-- inferred, states what the annotated expression needs.
+signed : Num a => a -> a -> a
+signed x y =
+  let z : a = x + y
+  z
+
+unsigned x = (x + x * 0 : a)
+
+main =
+  println (signed 1 2)
+  println (unsigned 3)
+  println (unsigned 2.5)

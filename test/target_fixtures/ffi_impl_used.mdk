@@ -1,0 +1,10 @@
+-- The impl method that reaches the extern is one `main` dispatches to.
+extern cMag : Int -> <FFI "c"> Int
+
+interface Mag a where
+  mag : a -> <FFI "c"> Int
+
+impl Mag Int where
+  mag n = cMag n
+
+main = println (mag 3)

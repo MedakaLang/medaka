@@ -490,17 +490,19 @@ setInPlace i x arr =
 
 {- | Exchanges the elements at indices `i` and `j`.
 
-   Both indices must be in range.
+   Panics when either is out of range.
 
    > let arr = fromList [1, 2, 3] in let _ = swapInPlace 0 2 arr in toList arr
    [3, 2, 1] -}
 export
 swapInPlace : Int -> Int -> Array a -> Unit
-swapInPlace i j arr =
-  let xi = arrayGetUnsafe i arr
-  let xj = arrayGetUnsafe j arr
-  arraySetUnsafe i xj arr
-  arraySetUnsafe j xi arr
+swapInPlace i j arr
+  | i < 0 || i >= arrayLength arr = indexErrorAt i
+  | j < 0 || j >= arrayLength arr = indexErrorAt j
+  | otherwise =
+    let xi = arrayGetUnsafe i arr
+    arraySetUnsafe i (arrayGetUnsafe j arr) arr
+    arraySetUnsafe j xi arr
 
 {- | Replaces every element with `x`.
 

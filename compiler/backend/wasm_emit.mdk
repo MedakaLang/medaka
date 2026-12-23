@@ -269,6 +269,7 @@ import ir.core_ir.{
   CallMode(..),
   CallSite(..),
   siteSentinelName,
+  ifaceWordOfKey,
 }
 import list.{range, replicate, get, zip}
 import map.{values}
@@ -313,7 +314,6 @@ import support.util.{
 }
 import ir.core_ir_lower.{
   ArityEnv,
-  ifaceWordOfKey,
   callModeFor,
   isPartialMode,
   definedArityOf,

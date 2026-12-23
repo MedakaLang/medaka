@@ -1,0 +1,37 @@
+-- A method's own variables are held constant in its body, in an impl and in a default: the
+-- goal `Cv b (R Int)` is answered by the instance that is generic in `b`, whose context the
+-- method gives, and not by the one that would need `b` to be a `W`.
+data W a = W a
+
+data R a = R a
+
+interface Cv a b where
+  cv : a -> b -> Int
+
+impl Cv Bool Int where
+  cv _ _ = 2
+
+impl Cv a (R b) requires Cv a b where
+  cv a (R b) = 10 + cv a b
+
+impl Cv (W a) a where
+  cv _ _ = 5
+
+call : Cv c d => c -> d -> Int
+call z w = cv z w
+
+interface M k where
+  m : Cv b Int => k -> b -> R Int -> Int
+
+impl M Int where
+  m _ x y = call x y
+
+interface N k where
+  n : Cv b Int => k -> b -> R Int -> Int
+  n _ x y = call x y
+
+impl N Int
+
+main =
+  println (m 1 True (R 1))
+  println (n 1 True (R 1))

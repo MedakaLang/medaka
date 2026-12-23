@@ -279,7 +279,7 @@ test "reached externs: each with the chain from its root, and none reached only 
       (("main", "valueOnly"), ["main", "table", "valueOnly"]),
       (("main", "viaImpl"), ["viaImpl"]),
     ]
-    (reachedExternChains None [] [("main", main)])
+    (reachedExternChains EmittedRoots None [] [("main", main)])
 
 test "all clauses contribute extern routes and the latest clause wins a shared route" =
   let decls = [
@@ -296,7 +296,7 @@ test "all clauses contribute extern routes and the latest clause wins a shared r
       (("entry", "shared"), ["main", "pick", "right", "shared"]),
       (("entry", "firstOnly"), ["main", "pick", "left", "firstOnly"]),
     ]
-    (reachedExternChains None [] [("entry", decls)])
+    (reachedExternChains EmittedRoots None [] [("entry", decls)])
 
 test "a method in a reached group can fire a second interface through a function" =
   let iface name methodName = dInterfaceUnresolved False False name [] [] [] [
@@ -334,6 +334,29 @@ test "a method in a reached group can fire a second interface through a function
     ]
     (reachedExternRoutes DispatchedRoots None [] [("entry", decls)])
 
+test "startup roots add the top-level values an interpreter evaluates before main" =
+  let decls = [
+    mkExtern False "listed" (TyVar "a"),
+    mkExtern False "delayed" (TyVar "a"),
+    mkExtern False "inImpl" (TyVar "a"),
+    dInterfaceUnresolved False False "Idle" [] [] [] [
+      IfaceMethod "idle" (TyVar "a") None None,
+    ],
+    dImplUnresolved False "Idle" [] [] [ImplMethod "idle" [] (EVar "inImpl")],
+    DFunDef False "table" [] (EListLit [EVar "listed"]) testLoc noBinderId,
+    DFunDef False "thunk" [] (ELam [PWild] (EVar "delayed")) testLoc noBinderId,
+    funDecl "main" [],
+  ]
+  let reachedFrom roots =
+    map fst (reachedExternChains roots None [] [("entry", decls)])
+  expectAll [
+    expectEqual [] (reachedFrom DispatchedRoots),
+    expectEqual [("entry", "listed")] (reachedFrom StartupRoots),
+    expectEqual
+      [("entry", "listed"), ("entry", "inImpl")]
+      (reachedFrom EmittedRoots),
+  ]
+
 test "reached externs: a reference reaches the declaration it resolves to" =
   let lib = [
     mkExtern True "aliased" (TyVar "a"),
@@ -369,7 +392,7 @@ test "reached externs: a reference reaches the declaration it resolves to" =
       (("lib", "aliased"), ["main", "aliased"]),
       (("lib", "qualified"), ["main", "qualified"]),
     ]
-    (reachedExternChains None [] [
+    (reachedExternChains EmittedRoots None [] [
       ("lib", lib),
       ("other", other),
       ("main", main),

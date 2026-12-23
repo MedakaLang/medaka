@@ -1,0 +1,37 @@
+-- `Pairs a b` requires `Part a` and `Part b`.  The second is owed at every use:
+-- `Part (Wrap (List a))` holds only with `Shown a`, and `Shown Bool` has no instance.
+data Wrap a = Wrap a
+
+interface Part a where
+  part : a -> String
+
+interface Shown a where
+  shown : a -> String
+
+interface Pairs a b requires Part a, Part b where
+  pairs : a -> b -> String
+
+impl Shown Int where
+  shown _ = "int"
+
+impl Part Int where
+  part _ = "int"
+
+impl Part (Wrap a) where
+  part _ = "any"
+
+impl Part (Wrap (List a)) requires Shown a where
+  part (Wrap xs) = match xs
+    x :: _ => "list of \{shown x}"
+    [] => "list"
+
+impl Pairs Int (Wrap a) where
+  pairs _ _ = "pairs"
+
+second : Pairs a b => a -> b -> String
+second _ y = part y
+
+-- lint-disable-next-line rule-missing-signature
+wrapped xs = second 1 (Wrap xs)
+
+main = println (wrapped [True])

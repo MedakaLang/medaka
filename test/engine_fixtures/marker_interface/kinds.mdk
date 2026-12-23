@@ -1,0 +1,10 @@
+-- Declares a method-less interface with an instance, for an importing entry.
+export interface Tagged a
+
+public export data Token = Token Int
+
+export impl Tagged Token
+
+export
+tokenValue : Tagged a => a -> Int
+tokenValue _ = 11

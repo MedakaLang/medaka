@@ -10,7 +10,6 @@ Run with:
     medaka test test/ported/test_run_ported.mdk
     medaka test test/ported/test_eval_ported.mdk
     medaka test test/ported/test_loader_ported.mdk
-    medaka test test/ported/test_eval_divergent_ported.mdk
 
 (Or via the built binary: `./medaka test test/ported/test_run_ported.mdk`)
 
@@ -20,8 +19,6 @@ already been stale once:
 
     grep -A3 '^files=' test/diff_compiler_ported.sh
 
-The last three files were split out of `test_eval_ported.mdk` by the #1445 typecheck
-triage; each one's own header says why it exists and what would let it be folded back.
 `test/ported/TYPECHECK-TRIAGE.txt` is the per-diagnostic record, and
 `diff_compiler_ported.sh`'s **typecheck ledger** is what keeps it from rotting.
 
@@ -219,7 +216,7 @@ cases not yet ported. They could be added in a follow-up pass:
 | `t_float_add`…`t_float_neg_lit` | 6 assertions | Float/modulo |
 | `t_where_single`…`t_where_on_new_line` (11) | 11 assertions | Where clauses |
 | `t_guard_basic_neg`…`t_pguard_match_arm` (8) | 8 assertions | Function guards |
-| `t_newtype_wrap`…`t_newtype_deriving_ord` (8) | 8 assertions | Newtypes. The `deriving (Num)` declarations moved to **`test_eval_divergent_ported.mdk`** (#1461) |
+| `t_newtype_wrap`…`t_newtype_deriving_ord` (8) | 8 assertions | Newtypes. `deriving (Num)` and `deriving (Generic)` on a newtype are rejected; `test/must_fail_fixtures/1461-newtype-deriving-num-generic/` pins that (#1461) |
 | `t_interp_basic`…`t_interp_derived` (9) | 9 assertions | String interpolation |
 | `t_bang_true`…`t_bang_chain` | 3 assertions | Unary operators |
 | `t_escape_newline`…`t_leading_newline_indent` (8) | 8 assertions | String escapes |

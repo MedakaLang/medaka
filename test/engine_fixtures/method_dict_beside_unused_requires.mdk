@@ -1,0 +1,41 @@
+-- A method with a constraint of its own, in an instance whose `requires` the method's
+-- body does not read, takes the method's dictionary alone, however it is reached.
+data Tagged k a = Tagged k a
+
+impl Foldable (Tagged k) requires Display k where
+  fold f z (Tagged _ a) = f z a
+  foldRight f z (Tagged _ a) = f a z
+  foldMap g (Tagged _ a) = g a
+  toList (Tagged _ a) = [a]
+  isEmpty _ = False
+  length _ = 1
+
+data Box a = Box a
+
+interface Say a where
+  say : Say c => a -> c -> String
+  both : Say c => a -> c -> String
+
+impl Say String where
+  say s _ = s
+  both s c = s ++ say c "!"
+
+impl Say (Box a) requires Say a where
+  say _ _ = "box"
+  both (Box x) c = both x c ++ say c c
+
+folded : Foldable t => t Int -> String
+folded t = foldMap (n => "n\{debug n}") t
+
+given : (Say a, Say c) => a -> c -> String
+given x y = say x y ++ "," ++ both x y
+
+unsigned x y = say x y ++ ";" ++ both x y
+
+main =
+  println (folded (Tagged "k" 1))
+  println (foldMap (n => debug n) (Tagged "k" 2))
+  println (given (Box "s") "t")
+  println (given (Box (Box "s")) (Box "t"))
+  println (unsigned (Box "s") (Box "t"))
+  println (say (Box "s") "t")

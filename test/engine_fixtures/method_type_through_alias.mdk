@@ -1,0 +1,83 @@
+-- An interface method typed through an alias is the method its expansion types: the
+-- instance is chosen by every interface parameter, a sibling method answers a default
+-- body, and the code generator counts the arguments the expansion takes.
+type Text = String
+
+type Same a = a -> a -> Bool
+
+type Named a = a -> Text
+
+type Both a = (a, a)
+
+type Id a = a
+
+type Flip a b = b -> a -> Text
+
+-- The first parameter alone fits both instances.
+interface Go a b where
+  go : a -> b -> Text
+
+impl Go Int (Int -> String) where
+  go n f = f n
+
+impl Go a b where
+  go _ _ = "general"
+
+interface Conv a b where
+  conv : a -> b -> Id Int
+
+impl Conv Int String where
+  conv _ _ = 1
+
+impl Conv Int Bool where
+  conv _ _ = 2
+
+interface Q a where
+  same : Same a
+  differ : a -> a -> Bool
+  differ x y = not (same x y)
+
+impl Q Bool where
+  same _ _ = True
+
+impl Q Int where
+  same x y = x == y
+
+interface I a where
+  name : Named a
+  twice : a -> String
+  twice x = name x ++ name x
+
+impl I Int where
+  name n = "i\{debug n}"
+
+impl I String where
+  name s = "s" ++ s
+
+impl I (List a) requires I a where
+  name [] = "."
+  name (x :: _) = name x ++ "+"
+
+interface Pairs a where
+  pairs : Both a -> Text
+  flipped : Flip a Int
+
+impl Pairs Int where
+  pairs (a, b) = debug (a + b)
+  flipped n a = debug (n - a)
+
+given : I a => a -> String
+given x = name x ++ "|" ++ twice x
+
+unsigned x y = debug (differ x y) ++ name x
+
+main =
+  println (go 1 (_ => True))
+  println (go 1 (n => debug (n + 1)))
+  println (debug (conv 1 "x" + 10 * conv 1 True))
+  println (debug [differ 1 2, differ 1 1])
+  println (debug (differ True False))
+  println (twice 7 ++ twice "x" ++ twice [[3]])
+  println (given 7 ++ given "x" ++ given ["y"])
+  println (unsigned 4 5)
+  println (pairs (1, 2) ++ flipped 9 4)

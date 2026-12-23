@@ -1558,8 +1558,9 @@ printExprRaw _ (EOrPat es) =
     (Cat (sepBy (text " | ") (map (printExpr precTop) es)) (text ")"))
 printExprRaw _ (EBlock stmts) = printBlock stmts
 printExprRaw _ (EDo d stmts) = Cat (text (doKeyword d)) (printBlock stmts)
+-- A lambda, an `if` or a `let` would take the annotation into its last part.
 printExprRaw _ (EAnnot e t) =
-  Cat (printExpr precTop e) (Cat (text " : ") (printType t))
+  Cat (printExpr precAssign e) (Cat (text " : ") (printType t))
 printExprRaw _ (EHeadAnnot e _) = printExpr precTop e
 printExprRaw _ (EInfix op l r) =
   Cat
@@ -1652,11 +1653,12 @@ mapKvDoc k v =
   let kD = noClaimDoc (_ => printExpr precPipe k)
   Cat kD (Cat (text " => ") (printExpr precTop v))
 
--- An interpolated expression never breaks: a string literal is one line.
+-- An interpolated expression breaks only where its own syntax does: a `match`
+-- keeps its arms on their lines, and everything else stays on the literal's.
 interpPartDoc : InterpPart -> Doc
 interpPartDoc (InterpStr s) = text (stringEscaped s)
 interpPartDoc (InterpExpr e) =
-  Cat (text "\\{") (Cat (text (renderFlat (printExpr precTop e))) (text "}"))
+  Cat (text "\\{") (Cat (flatDoc (printExpr precTop e)) (text "}"))
 
 -- OCaml `String.escaped`: backslash, quote, \n \t \r (printable passthrough).
 stringEscaped : String -> String

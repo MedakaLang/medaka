@@ -2999,8 +2999,7 @@ ieRowHeadMatches [] _ = False
 -- there.  The other (`entailInst`'s `EKNestedTop` arm) forwards the interface its
 -- caller supplies: identity-bearing on the `requires` leg
 -- (`argImplReqRoutes` reads `requireOrigin`, #3534), and possibly the bare route word
--- `pushDictApp` projects into on the top-level constrained-call leg
--- (`ifaceForInferredId`'s third fallback).
+-- `pushDictApp` projects into on the top-level constrained-call leg.
 --
 -- what that makes reachable, stated because B-4b-i's neutrality argument DEPENDED on it
 -- being unreachable: a row whose interface carries `OriginBuiltin` would now conflict
@@ -3141,27 +3140,32 @@ ieRowInheritsDefault gctx r name =
 -- the fast path costs one call and one match, not a bucket copy.
 export
 ieCandidatesForIface : ImplEnv ->
-  HeadKey ->
+  Option HeadKey ->
   IfaceRef ->
   List Mono ->
   List KeyEntry
-ieCandidatesForIface env hk iface goals =
-  mergeByDeclIdx
-    (ieEntriesForIface (ieHeadRows (Some hk) env) iface goals)
-    (ieEntriesForIface (ieHeadRows None env) iface goals)
+ieCandidatesForIface env hd iface goals =
+  candidatesUnder hd (h => ieEntriesForIface (ieHeadRows h env) iface goals)
+
+-- The matching entries filed under the head [hd] and those filed under none, in
+-- declaration order; for a goal with no head, the latter alone.
+candidatesUnder : Option HeadKey ->
+  (Option HeadKey -> List KeyEntry) ->
+  List KeyEntry
+candidatesUnder None entriesUnder = entriesUnder None
+candidatesUnder hd entriesUnder =
+  mergeByDeclIdx (entriesUnder hd) (entriesUnder None)
 
 export
 ieCandidatesForMethod : GraphCtx ->
   ImplEnv ->
-  HeadKey ->
+  Option HeadKey ->
   String ->
   Option (List IfaceRef) ->
   List Mono ->
   List KeyEntry
-ieCandidatesForMethod gctx env hk name admitted goals =
-  mergeByDeclIdx
-    (ieEntriesForMethod gctx (ieHeadRows (Some hk) env) name admitted goals)
-    (ieEntriesForMethod gctx (ieHeadRows None env) name admitted goals)
+ieCandidatesForMethod gctx env hd name admitted goals = candidatesUnder hd (h =>
+  ieEntriesForMethod gctx (ieHeadRows h env) name admitted goals)
 
 -- The inverse of `keyEntryOfRow`, and it is EXACT rather than heuristic: the
 -- winner's `idx` IS its row's `instRefSeq`, a whole-graph counter unique within one
@@ -3217,8 +3221,6 @@ ieRowHeadTriple (Some _) = None
 -- identity-carrying `IfaceRef` `methodEntryHere` already held, instead of stripping it
 -- via `ifaceRefBare iface.irName`, so every call site of `ifaceRefBare` is its
 -- definition or a reader that holds only a spelling.
--- `ifaceForInferredId`'s pending-dictionary fallback mints none: it returns the
--- callee slot's `pdaIfaces` entry, declaration included.
 --
 -- **and the leg still may not be deleted — measured, not inferred from the
 -- CENSUS ABOVE.**  Zero remaining `ifaceRefBare` *goal-producer* call sites does not by
@@ -3365,8 +3367,7 @@ ieRowTys : ImplRow -> List Ty
 ieRowTys (ImplRow _ _ _ tys _ _ _) = tys
 
 -- the dispatch var name of each method-level constraint (constraintSlotDispatchVar),
--- in declaration order — the name-returning mirror of methodConstraintSlotIds (which
--- returns the ids).  One name per constraint slot.
+-- in declaration order.  One name per constraint slot.
 export
 methodLevelConstraintVarNames : List String -> Ty -> List String
 methodLevelConstraintVarNames typarams (TyConstrained cs t) =
@@ -4116,6 +4117,17 @@ builtinClassName BNum = "Num"
 builtinClassName BEq = "Eq"
 builtinClassName BOrd = "Ord"
 builtinClassName BSemigroup = "Semigroup"
+
+-- The built-in class a method an operator or literal denotes belongs to.
+export
+builtinClassOfMethod : String -> Option BuiltinClass
+builtinClassOfMethod "eq" = Some BEq
+builtinClassOfMethod "append" = Some BSemigroup
+builtinClassOfMethod m
+  | contains m ["compare", "lt", "gt", "lte", "gte"] = Some BOrd
+  | contains m ["add", "sub", "mul", "div", "rem", "negate", "fromInt"] =
+    Some BNum
+  | otherwise = None
 
 export
 builtinClassOrigin : GraphCtx -> BuiltinClass -> TyConOrigin

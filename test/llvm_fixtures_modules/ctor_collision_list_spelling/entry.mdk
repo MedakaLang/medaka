@@ -1,0 +1,14 @@
+-- Two modules each declare a constructor spelled `Nil`, the backends' own name
+-- for the empty list, with different arities.  Each must keep its declaration,
+-- and neither may be the list's.
+--
+-- Expected, derived by hand: fa (Nil 7) = 7; fb Nil = 2;
+-- heads [Nil, Zed, Nil] = 10 + 1 + 10 = 21; heads [] = 0.
+import a.{fa, mkA}
+import b.{M(..), fb, mkB, heads}
+
+main =
+  let _ = putStrLn (intToString (fa mkA))
+  let _ = putStrLn (intToString (fb mkB))
+  let _ = putStrLn (intToString (heads [mkB, Zed, Nil]))
+  putStrLn (intToString (heads []))

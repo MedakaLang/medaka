@@ -1,5 +1,5 @@
 # META
-source_lines=572
+source_lines=601
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{
@@ -25,7 +25,10 @@ import frontend.ast.{Lit(..), Pat(..)}
 import ir.extern_types.{ExternDeclFact}
 import ir.core_ir.{
   CProgram(..),
+  DeclFacts(..),
   EntryFact(..),
+  LinkedInstance(..),
+  LinkedRows(..),
   MethodResultFact(..),
   CArm(..),
   CBind(..),
@@ -40,6 +43,7 @@ import ir.core_ir.{
   CTBranch(..),
   CTree(..),
   ifaceMethodArityKey,
+  ifaceWordOfKey,
 }
 import backend.extern_catalog.{
   RuntimeExternDomain,
@@ -140,7 +144,8 @@ public export data MethodSlot = MethodSlot {
 } deriving (Eq, Debug)
 
 -- An instance's table: its interface word and, per slot of that interface, the
--- groups that fill it.
+-- groups that fill it.  An instance of an interface with no methods has a table
+-- with no fills.
 public export data InstanceTable = InstanceTable {
   iface : String,
   fills : List (List SlotCallee),
@@ -170,8 +175,32 @@ planMethodTables (CProgram _ _ _ impls mctx facts) groups =
   let byKey = fillsByKey entries groups 0 omEmpty
   MethodTables {
     slots = slots,
-    instances = omMapValues (instanceTable slots) byKey,
+    instances =
+      addSlotlessInstances slots facts (omMapValues (instanceTable slots) byKey),
   }
+
+-- [tables] with an empty table for each of the program's own instances of an
+-- interface with no methods.  Such an instance has no impl group to be found by,
+-- but it still has a dictionary, which holds its supers and `requires`.  A linked
+-- instance stays out: its dictionary belongs to its library.
+addSlotlessInstances : OrdMap (List MethodSlot) ->
+  DeclFacts ->
+  OrdMap InstanceTable ->
+  OrdMap InstanceTable
+addSlotlessInstances slots facts tables =
+  let linked =
+    omFromNames
+      (map ((i : LinkedInstance) => i.liKey) facts.factLinked.linkedInstances)
+      omEmpty
+  fold
+    (acc (key, _) =>
+      let iface = ifaceWordOfKey key
+      if omHasKey iface slots || omHasKey key acc || omHasKey key linked then
+        acc
+      else
+        omInsert key InstanceTable { iface = iface, fills = [] } acc)
+    tables
+    facts.factRequires
 
 instanceTable : OrdMap (List MethodSlot) ->
   (String, OrdMap (List SlotCallee)) ->
@@ -587,7 +616,7 @@ data DemandScope = DemandScope {
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Pat" true))))
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "EntryFact" true) (mem "MethodResultFact" true) (mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CGuard" true) (mem "CHead" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CStmt" true) (mem "CTBranch" true) (mem "CTree" true) (mem "ifaceMethodArityKey" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "DeclFacts" true) (mem "EntryFact" true) (mem "LinkedInstance" true) (mem "LinkedRows" true) (mem "MethodResultFact" true) (mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CGuard" true) (mem "CHead" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CStmt" true) (mem "CTBranch" true) (mem "CTree" true) (mem "ifaceMethodArityKey" false) (mem "ifaceWordOfKey" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "RuntimeExternDomain" false) (mem "WasmUse" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "reverseL" false) (mem "filterList" false) (mem "listLen" false))))
@@ -608,7 +637,9 @@ data DemandScope = DemandScope {
 (DTypeSig true "interfaceSlots" (TyFun (TyCon "MethodTables") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "MethodSlot")))))
 (DFunDef false "interfaceSlots" ((PVar "tables") (PVar "iface")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "iface")) (EFieldAccess (EVar "tables") "slots"))))
 (DTypeSig false "planMethodTables" (TyFun (TyCon "CProgram") (TyFun (TyApp (TyCon "List") (TyCon "ImplClauseGroup")) (TyCon "MethodTables"))))
-(DFunDef false "planMethodTables" ((PCon "CProgram" PWild PWild PWild (PVar "impls") (PVar "mctx") (PVar "facts")) (PVar "groups")) (EBlock (DoLet false false (PVar "contexts") (EApp (EApp (EVar "omFromPairs") (EVar "mctx")) (EVar "omEmpty"))) (DoLet false false (PVar "slots") (EApp (EApp (EVar "planSlots") (EVar "contexts")) (EFieldAccess (EVar "facts") "factMethodResults"))) (DoLet false false (PVar "entries") (EApp (EApp (EApp (EVar "indexImplEntries") (EVar "impls")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoLet false false (PVar "byKey") (EApp (EApp (EApp (EApp (EVar "fillsByKey") (EVar "entries")) (EVar "groups")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoExpr (ERecordCreate "MethodTables" ((fa "slots" (EVar "slots")) (fa "instances" (EApp (EApp (EVar "omMapValues") (EApp (EVar "instanceTable") (EVar "slots"))) (EVar "byKey"))))))))
+(DFunDef false "planMethodTables" ((PCon "CProgram" PWild PWild PWild (PVar "impls") (PVar "mctx") (PVar "facts")) (PVar "groups")) (EBlock (DoLet false false (PVar "contexts") (EApp (EApp (EVar "omFromPairs") (EVar "mctx")) (EVar "omEmpty"))) (DoLet false false (PVar "slots") (EApp (EApp (EVar "planSlots") (EVar "contexts")) (EFieldAccess (EVar "facts") "factMethodResults"))) (DoLet false false (PVar "entries") (EApp (EApp (EApp (EVar "indexImplEntries") (EVar "impls")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoLet false false (PVar "byKey") (EApp (EApp (EApp (EApp (EVar "fillsByKey") (EVar "entries")) (EVar "groups")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoExpr (ERecordCreate "MethodTables" ((fa "slots" (EVar "slots")) (fa "instances" (EApp (EApp (EApp (EVar "addSlotlessInstances") (EVar "slots")) (EVar "facts")) (EApp (EApp (EVar "omMapValues") (EApp (EVar "instanceTable") (EVar "slots"))) (EVar "byKey")))))))))
+(DTypeSig false "addSlotlessInstances" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodSlot"))) (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "InstanceTable")) (TyApp (TyCon "OrdMap") (TyCon "InstanceTable"))))))
+(DFunDef false "addSlotlessInstances" ((PVar "slots") (PVar "facts") (PVar "tables")) (EBlock (DoLet false false (PVar "linked") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ELet false PWild (EAnnot (EVar "i") (TyCon "LinkedInstance")) (EFieldAccess (EVar "i") "liKey")))) (EFieldAccess (EFieldAccess (EVar "facts") "factLinked") "linkedInstances"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "key") PWild)) (EBlock (DoLet false false (PVar "iface") (EApp (EVar "ifaceWordOfKey") (EVar "key"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "iface")) (EVar "slots")) (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "acc"))) (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "linked"))) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ERecordCreate "InstanceTable" ((fa "iface" (EVar "iface")) (fa "fills" (EListLit))))) (EVar "acc"))))))) (EVar "tables")) (EFieldAccess (EVar "facts") "factRequires")))))
 (DTypeSig false "instanceTable" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodSlot"))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "SlotCallee")))) (TyCon "InstanceTable"))))
 (DFunDef false "instanceTable" ((PVar "slots") (PTuple (PVar "iface") (PVar "byMethod"))) (ERecordCreate "InstanceTable" ((fa "iface" (EVar "iface")) (fa "fills" (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EFieldAccess (EAnnot (EVar "s") (TyCon "MethodSlot")) "method")) (EVar "byMethod"))))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "iface")) (EVar "slots"))))))))
 (DTypeSig false "planSlots" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "MethodResultFact")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodSlot"))))))
@@ -696,7 +727,7 @@ data DemandScope = DemandScope {
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Pat" true))))
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "EntryFact" true) (mem "MethodResultFact" true) (mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CGuard" true) (mem "CHead" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CStmt" true) (mem "CTBranch" true) (mem "CTree" true) (mem "ifaceMethodArityKey" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "DeclFacts" true) (mem "EntryFact" true) (mem "LinkedInstance" true) (mem "LinkedRows" true) (mem "MethodResultFact" true) (mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CGuard" true) (mem "CHead" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CStmt" true) (mem "CTBranch" true) (mem "CTree" true) (mem "ifaceMethodArityKey" false) (mem "ifaceWordOfKey" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "RuntimeExternDomain" false) (mem "WasmUse" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "reverseL" false) (mem "filterList" false) (mem "listLen" false))))
@@ -717,7 +748,9 @@ data DemandScope = DemandScope {
 (DTypeSig true "interfaceSlots" (TyFun (TyCon "MethodTables") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "MethodSlot")))))
 (DFunDef false "interfaceSlots" ((PVar "tables") (PVar "iface")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "iface")) (EFieldAccess (EVar "tables") "slots"))))
 (DTypeSig false "planMethodTables" (TyFun (TyCon "CProgram") (TyFun (TyApp (TyCon "List") (TyCon "ImplClauseGroup")) (TyCon "MethodTables"))))
-(DFunDef false "planMethodTables" ((PCon "CProgram" PWild PWild PWild (PVar "impls") (PVar "mctx") (PVar "facts")) (PVar "groups")) (EBlock (DoLet false false (PVar "contexts") (EApp (EApp (EVar "omFromPairs") (EVar "mctx")) (EVar "omEmpty"))) (DoLet false false (PVar "slots") (EApp (EApp (EVar "planSlots") (EVar "contexts")) (EFieldAccess (EVar "facts") "factMethodResults"))) (DoLet false false (PVar "entries") (EApp (EApp (EApp (EVar "indexImplEntries") (EVar "impls")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoLet false false (PVar "byKey") (EApp (EApp (EApp (EApp (EVar "fillsByKey") (EVar "entries")) (EVar "groups")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoExpr (ERecordCreate "MethodTables" ((fa "slots" (EVar "slots")) (fa "instances" (EApp (EApp (EVar "omMapValues") (EApp (EVar "instanceTable") (EVar "slots"))) (EVar "byKey"))))))))
+(DFunDef false "planMethodTables" ((PCon "CProgram" PWild PWild PWild (PVar "impls") (PVar "mctx") (PVar "facts")) (PVar "groups")) (EBlock (DoLet false false (PVar "contexts") (EApp (EApp (EVar "omFromPairs") (EVar "mctx")) (EVar "omEmpty"))) (DoLet false false (PVar "slots") (EApp (EApp (EVar "planSlots") (EVar "contexts")) (EFieldAccess (EVar "facts") "factMethodResults"))) (DoLet false false (PVar "entries") (EApp (EApp (EApp (EVar "indexImplEntries") (EVar "impls")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoLet false false (PVar "byKey") (EApp (EApp (EApp (EApp (EVar "fillsByKey") (EVar "entries")) (EVar "groups")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoExpr (ERecordCreate "MethodTables" ((fa "slots" (EVar "slots")) (fa "instances" (EApp (EApp (EApp (EVar "addSlotlessInstances") (EVar "slots")) (EVar "facts")) (EApp (EApp (EVar "omMapValues") (EApp (EVar "instanceTable") (EVar "slots"))) (EVar "byKey")))))))))
+(DTypeSig false "addSlotlessInstances" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodSlot"))) (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "InstanceTable")) (TyApp (TyCon "OrdMap") (TyCon "InstanceTable"))))))
+(DFunDef false "addSlotlessInstances" ((PVar "slots") (PVar "facts") (PVar "tables")) (EBlock (DoLet false false (PVar "linked") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ELet false PWild (EAnnot (EVar "i") (TyCon "LinkedInstance")) (EFieldAccess (EVar "i") "liKey")))) (EFieldAccess (EFieldAccess (EVar "facts") "factLinked") "linkedInstances"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "key") PWild)) (EBlock (DoLet false false (PVar "iface") (EApp (EVar "ifaceWordOfKey") (EVar "key"))) (DoExpr (EIf (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "iface")) (EVar "slots")) (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "acc"))) (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "linked"))) (EVar "acc") (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (ERecordCreate "InstanceTable" ((fa "iface" (EVar "iface")) (fa "fills" (EListLit))))) (EVar "acc"))))))) (EVar "tables")) (EFieldAccess (EVar "facts") "factRequires")))))
 (DTypeSig false "instanceTable" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodSlot"))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "SlotCallee")))) (TyCon "InstanceTable"))))
 (DFunDef false "instanceTable" ((PVar "slots") (PTuple (PVar "iface") (PVar "byMethod"))) (ERecordCreate "InstanceTable" ((fa "iface" (EVar "iface")) (fa "fills" (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EFieldAccess (EAnnot (EVar "s") (TyCon "MethodSlot")) "method")) (EVar "byMethod"))))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "iface")) (EVar "slots"))))))))
 (DTypeSig false "planSlots" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "MethodResultFact")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodSlot"))))))

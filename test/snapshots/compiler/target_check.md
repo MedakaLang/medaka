@@ -1,5 +1,5 @@
 # META
-source_lines=1080
+source_lines=1092
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -548,6 +548,7 @@ grantedText entries labels =
 -- over the whole program the drive read, each reference resolved to the
 -- declaration it denotes) and that has no binding for the profile's host.  A
 -- catalog extern declared again runs the built-in, so it is not judged here.
+-- The reach starts from what the profile's column runs (`externRootsOf`).
 -- A program declaring no user extern skips the reach.
 bindingRefusals : TargetProfile ->
   List (String, String) ->
@@ -567,7 +568,12 @@ bindingRefusals profile paths analysis =
   match userExterns
     [] => []
     _ =>
-      let chains = reachedExternChains None analysis.tiCore analysis.tiModules
+      let chains =
+        reachedExternChains
+          (externRootsOf (profileColumn profile))
+          None
+          analysis.tiCore
+          analysis.tiModules
       filterMap (unboundReached profile paths chains) userExterns
 
 externDecls : List Decl -> List ExternDecl
@@ -712,6 +718,12 @@ reachRootsOf LlvmBackend = EmittedRoots
 reachRootsOf WasmBackend = EmittedRoots
 reachRootsOf VmBackend = EmittedRoots
 reachRootsOf EvalBackend = DispatchedRoots
+
+-- What it starts from for a user extern, which the interpreter holds no cell
+-- for: a top-level value that names one fails before `main` runs.
+externRootsOf : Backend -> ReachRoots
+externRootsOf EvalBackend = StartupRoots
+externRootsOf column = reachRootsOf column
 
 -- The module id the runtime's declarations are scoped under in the reach.  No
 -- import path spells it, so a user module named `runtime` keeps its own names
@@ -1005,13 +1017,13 @@ definitionLoc n ((DLetGroup _ binds) :: rest) =
 definitionLoc n (_ :: rest) = definitionLoc n rest
 
 -- How a reached name is reached: from `main`, or from a body the program
--- emits whatever `main` calls.
+-- emits, or a value it evaluates at startup, whatever `main` calls.
 reachRoute : List String -> String
 reachRoute [_] =
-  " from an impl method, interface default or top-level let group"
+  " from a top-level value, impl method, interface default or top-level let group"
 reachRoute ("main" :: rest) = " via `\{joinWith " → " ("main" :: rest)}`"
 reachRoute chain =
-  " from an impl method, interface default or top-level let group, via `\{joinWith " → " chain}`"
+  " from a top-level value, impl method, interface default or top-level let group, via `\{joinWith " → " chain}`"
 
 inFile : Option String -> Loc -> Loc
 inFile (Some f) (Loc _ sl sc el ec) = Loc f sl sc el ec
@@ -1194,7 +1206,7 @@ firstOr _ (x :: _) = x
 (DTypeSig false "grantedText" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "grantedText" ((PVar "entries") (PVar "labels")) (EBlock (DoLet false false (PVar "held") (EApp (EApp (EVar "filter") (ELam ((PVar "e")) (EApp (EApp (EVar "contains") (EApp (EVar "fst") (EVar "e"))) (EVar "labels")))) (EVar "entries"))) (DoLet false false (PVar "missing") (EApp (EApp (EVar "filter") (ELam ((PVar "l")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "e")) (EBinOp "==" (EApp (EVar "fst") (EVar "e")) (EVar "l")))) (EVar "entries"))))) (EVar "labels"))) (DoLet false false (PVar "grants") (EMatch (EVar "held") (arm (PList) () (EListLit)) (arm PWild () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "grants ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EVar "policyLabels") (EVar "held"))))) (ELit (LString ""))))))) (DoLet false false (PVar "lacks") (EMatch (EVar "missing") (arm (PList) () (EListLit)) (arm (PVar "named") () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "has no entry for ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "named")))) (ELit (LString ""))))))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "the policy ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " and "))) (EBinOp "++" (EVar "grants") (EVar "lacks"))))) (ELit (LString ""))))))
 (DTypeSig false "bindingRefusals" (TyFun (TyCon "TargetProfile") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "TargetInputs") (TyApp (TyCon "List") (TyCon "Diag"))))))
-(DFunDef false "bindingRefusals" ((PVar "profile") (PVar "paths") (PVar "analysis")) (EBlock (DoLet false false (PVar "builtins") (EApp (EApp (EVar "map") (ELam ((PVar "ed")) (EFieldAccess (EVar "ed") "edName"))) (EApp (EVar "externDecls") (EFieldAccess (EVar "analysis") "tiRuntime")))) (DoLet false false (PVar "userExterns") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (EApp (EApp (EVar "map") (ELam ((PVar "ed")) (ETuple (EVar "mid") (EVar "ed")))) (EApp (EApp (EVar "filter") (ELam ((PVar "ed")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EFieldAccess (EVar "ed") "edName")) (EVar "builtins"))))) (EApp (EVar "externDecls") (EVar "decls")))))) (EFieldAccess (EVar "analysis") "tiModules"))) (DoExpr (EMatch (EVar "userExterns") (arm (PList) () (EListLit)) (arm PWild () (EBlock (DoLet false false (PVar "chains") (EApp (EApp (EApp (EVar "reachedExternChains") (EVar "None")) (EFieldAccess (EVar "analysis") "tiCore")) (EFieldAccess (EVar "analysis") "tiModules"))) (DoExpr (EApp (EApp (EVar "filterMap") (EApp (EApp (EApp (EVar "unboundReached") (EVar "profile")) (EVar "paths")) (EVar "chains"))) (EVar "userExterns")))))))))
+(DFunDef false "bindingRefusals" ((PVar "profile") (PVar "paths") (PVar "analysis")) (EBlock (DoLet false false (PVar "builtins") (EApp (EApp (EVar "map") (ELam ((PVar "ed")) (EFieldAccess (EVar "ed") "edName"))) (EApp (EVar "externDecls") (EFieldAccess (EVar "analysis") "tiRuntime")))) (DoLet false false (PVar "userExterns") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (EApp (EApp (EVar "map") (ELam ((PVar "ed")) (ETuple (EVar "mid") (EVar "ed")))) (EApp (EApp (EVar "filter") (ELam ((PVar "ed")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EFieldAccess (EVar "ed") "edName")) (EVar "builtins"))))) (EApp (EVar "externDecls") (EVar "decls")))))) (EFieldAccess (EVar "analysis") "tiModules"))) (DoExpr (EMatch (EVar "userExterns") (arm (PList) () (EListLit)) (arm PWild () (EBlock (DoLet false false (PVar "chains") (EApp (EApp (EApp (EApp (EVar "reachedExternChains") (EApp (EVar "externRootsOf") (EApp (EVar "profileColumn") (EVar "profile")))) (EVar "None")) (EFieldAccess (EVar "analysis") "tiCore")) (EFieldAccess (EVar "analysis") "tiModules"))) (DoExpr (EApp (EApp (EVar "filterMap") (EApp (EApp (EApp (EVar "unboundReached") (EVar "profile")) (EVar "paths")) (EVar "chains"))) (EVar "userExterns")))))))))
 (DTypeSig false "externDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ExternDecl"))))
 (DFunDef false "externDecls" ((PList)) (EListLit))
 (DFunDef false "externDecls" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "externDecls") (EBinOp "::" (EVar "d") (EVar "rest"))))
@@ -1217,6 +1229,9 @@ firstOr _ (x :: _) = x
 (DFunDef false "reachRootsOf" ((PCon "WasmBackend")) (EVar "EmittedRoots"))
 (DFunDef false "reachRootsOf" ((PCon "VmBackend")) (EVar "EmittedRoots"))
 (DFunDef false "reachRootsOf" ((PCon "EvalBackend")) (EVar "DispatchedRoots"))
+(DTypeSig false "externRootsOf" (TyFun (TyCon "Backend") (TyCon "ReachRoots")))
+(DFunDef false "externRootsOf" ((PCon "EvalBackend")) (EVar "StartupRoots"))
+(DFunDef false "externRootsOf" ((PVar "column")) (EApp (EVar "reachRootsOf") (EVar "column")))
 (DTypeSig false "runtimeUnit" (TyCon "String"))
 (DFunDef false "runtimeUnit" () (ELit (LString "<runtime>")))
 (DTypeSig false "startedOnVm" (TyFun (TyCon "RunTerms") (TyFun (TyCon "Backend") (TyFun (TyCon "String") (TyCon "Bool")))))
@@ -1289,9 +1304,9 @@ firstOr _ (x :: _) = x
 (DFunDef false "definitionLoc" ((PVar "n") (PCons (PCon "DLetGroup" PWild (PVar "binds")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "b")) (EBinOp "==" (EApp (EVar "letBindName") (EVar "b")) (EVar "n")))) (EVar "binds")) (arm (PCons (PCon "LetBind" PWild PWild (PVar "l") PWild) PWild) () (EApp (EVar "Some") (EVar "l"))) (arm (PList) () (EApp (EApp (EVar "definitionLoc") (EVar "n")) (EVar "rest")))))
 (DFunDef false "definitionLoc" ((PVar "n") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "definitionLoc") (EVar "n")) (EVar "rest")))
 (DTypeSig false "reachRoute" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
-(DFunDef false "reachRoute" ((PList PWild)) (ELit (LString " from an impl method, interface default or top-level let group")))
+(DFunDef false "reachRoute" ((PList PWild)) (ELit (LString " from a top-level value, impl method, interface default or top-level let group")))
 (DFunDef false "reachRoute" ((PCons (PLit (LString "main")) (PVar "rest"))) (EBinOp "++" (EBinOp "++" (ELit (LString " via `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " → "))) (EBinOp "::" (ELit (LString "main")) (EVar "rest"))))) (ELit (LString "`"))))
-(DFunDef false "reachRoute" ((PVar "chain")) (EBinOp "++" (EBinOp "++" (ELit (LString " from an impl method, interface default or top-level let group, via `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " → "))) (EVar "chain")))) (ELit (LString "`"))))
+(DFunDef false "reachRoute" ((PVar "chain")) (EBinOp "++" (EBinOp "++" (ELit (LString " from a top-level value, impl method, interface default or top-level let group, via `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " → "))) (EVar "chain")))) (ELit (LString "`"))))
 (DTypeSig false "inFile" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Loc") (TyCon "Loc"))))
 (DFunDef false "inFile" ((PCon "Some" (PVar "f")) (PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec")))
 (DFunDef false "inFile" ((PCon "None") (PVar "l")) (EVar "l"))
@@ -1428,7 +1443,7 @@ firstOr _ (x :: _) = x
 (DTypeSig false "grantedText" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "grantedText" ((PVar "entries") (PVar "labels")) (EBlock (DoLet false false (PVar "held") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "e")) (EApp (EApp (EVar "contains") (EApp (EVar "fst") (EVar "e"))) (EVar "labels")))) (EVar "entries"))) (DoLet false false (PVar "missing") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "l")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "e")) (EBinOp "==" (EApp (EVar "fst") (EVar "e")) (EVar "l")))) (EVar "entries"))))) (EVar "labels"))) (DoLet false false (PVar "grants") (EMatch (EVar "held") (arm (PList) () (EListLit)) (arm PWild () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "grants ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EVar "policyLabels") (EVar "held"))))) (ELit (LString ""))))))) (DoLet false false (PVar "lacks") (EMatch (EVar "missing") (arm (PList) () (EListLit)) (arm (PVar "named") () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "has no entry for ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "named")))) (ELit (LString ""))))))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "the policy ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " and "))) (EBinOp "++" (EVar "grants") (EVar "lacks"))))) (ELit (LString ""))))))
 (DTypeSig false "bindingRefusals" (TyFun (TyCon "TargetProfile") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "TargetInputs") (TyApp (TyCon "List") (TyCon "Diag"))))))
-(DFunDef false "bindingRefusals" ((PVar "profile") (PVar "paths") (PVar "analysis")) (EBlock (DoLet false false (PVar "builtins") (EApp (EApp (EMethodRef "map") (ELam ((PVar "ed")) (EFieldAccess (EVar "ed") "edName"))) (EApp (EVar "externDecls") (EFieldAccess (EVar "analysis") "tiRuntime")))) (DoLet false false (PVar "userExterns") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "ed")) (ETuple (EVar "mid") (EVar "ed")))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "ed")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EFieldAccess (EVar "ed") "edName")) (EVar "builtins"))))) (EApp (EVar "externDecls") (EVar "decls")))))) (EFieldAccess (EVar "analysis") "tiModules"))) (DoExpr (EMatch (EVar "userExterns") (arm (PList) () (EListLit)) (arm PWild () (EBlock (DoLet false false (PVar "chains") (EApp (EApp (EApp (EVar "reachedExternChains") (EVar "None")) (EFieldAccess (EVar "analysis") "tiCore")) (EFieldAccess (EVar "analysis") "tiModules"))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (EApp (EApp (EApp (EVar "unboundReached") (EVar "profile")) (EVar "paths")) (EVar "chains"))) (EVar "userExterns")))))))))
+(DFunDef false "bindingRefusals" ((PVar "profile") (PVar "paths") (PVar "analysis")) (EBlock (DoLet false false (PVar "builtins") (EApp (EApp (EMethodRef "map") (ELam ((PVar "ed")) (EFieldAccess (EVar "ed") "edName"))) (EApp (EVar "externDecls") (EFieldAccess (EVar "analysis") "tiRuntime")))) (DoLet false false (PVar "userExterns") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "ed")) (ETuple (EVar "mid") (EVar "ed")))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "ed")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EFieldAccess (EVar "ed") "edName")) (EVar "builtins"))))) (EApp (EVar "externDecls") (EVar "decls")))))) (EFieldAccess (EVar "analysis") "tiModules"))) (DoExpr (EMatch (EVar "userExterns") (arm (PList) () (EListLit)) (arm PWild () (EBlock (DoLet false false (PVar "chains") (EApp (EApp (EApp (EApp (EVar "reachedExternChains") (EApp (EVar "externRootsOf") (EApp (EVar "profileColumn") (EVar "profile")))) (EVar "None")) (EFieldAccess (EVar "analysis") "tiCore")) (EFieldAccess (EVar "analysis") "tiModules"))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (EApp (EApp (EApp (EVar "unboundReached") (EVar "profile")) (EVar "paths")) (EVar "chains"))) (EVar "userExterns")))))))))
 (DTypeSig false "externDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ExternDecl"))))
 (DFunDef false "externDecls" ((PList)) (EListLit))
 (DFunDef false "externDecls" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "externDecls") (EBinOp "::" (EVar "d") (EVar "rest"))))
@@ -1451,6 +1466,9 @@ firstOr _ (x :: _) = x
 (DFunDef false "reachRootsOf" ((PCon "WasmBackend")) (EVar "EmittedRoots"))
 (DFunDef false "reachRootsOf" ((PCon "VmBackend")) (EVar "EmittedRoots"))
 (DFunDef false "reachRootsOf" ((PCon "EvalBackend")) (EVar "DispatchedRoots"))
+(DTypeSig false "externRootsOf" (TyFun (TyCon "Backend") (TyCon "ReachRoots")))
+(DFunDef false "externRootsOf" ((PCon "EvalBackend")) (EVar "StartupRoots"))
+(DFunDef false "externRootsOf" ((PVar "column")) (EApp (EVar "reachRootsOf") (EVar "column")))
 (DTypeSig false "runtimeUnit" (TyCon "String"))
 (DFunDef false "runtimeUnit" () (ELit (LString "<runtime>")))
 (DTypeSig false "startedOnVm" (TyFun (TyCon "RunTerms") (TyFun (TyCon "Backend") (TyFun (TyCon "String") (TyCon "Bool")))))
@@ -1523,9 +1541,9 @@ firstOr _ (x :: _) = x
 (DFunDef false "definitionLoc" ((PVar "n") (PCons (PCon "DLetGroup" PWild (PVar "binds")) (PVar "rest"))) (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "b")) (EBinOp "==" (EApp (EVar "letBindName") (EVar "b")) (EVar "n")))) (EVar "binds")) (arm (PCons (PCon "LetBind" PWild PWild (PVar "l") PWild) PWild) () (EApp (EVar "Some") (EVar "l"))) (arm (PList) () (EApp (EApp (EVar "definitionLoc") (EVar "n")) (EVar "rest")))))
 (DFunDef false "definitionLoc" ((PVar "n") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "definitionLoc") (EVar "n")) (EVar "rest")))
 (DTypeSig false "reachRoute" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
-(DFunDef false "reachRoute" ((PList PWild)) (ELit (LString " from an impl method, interface default or top-level let group")))
+(DFunDef false "reachRoute" ((PList PWild)) (ELit (LString " from a top-level value, impl method, interface default or top-level let group")))
 (DFunDef false "reachRoute" ((PCons (PLit (LString "main")) (PVar "rest"))) (EBinOp "++" (EBinOp "++" (ELit (LString " via `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " → "))) (EBinOp "::" (ELit (LString "main")) (EVar "rest"))))) (ELit (LString "`"))))
-(DFunDef false "reachRoute" ((PVar "chain")) (EBinOp "++" (EBinOp "++" (ELit (LString " from an impl method, interface default or top-level let group, via `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " → "))) (EVar "chain")))) (ELit (LString "`"))))
+(DFunDef false "reachRoute" ((PVar "chain")) (EBinOp "++" (EBinOp "++" (ELit (LString " from a top-level value, impl method, interface default or top-level let group, via `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " → "))) (EVar "chain")))) (ELit (LString "`"))))
 (DTypeSig false "inFile" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Loc") (TyCon "Loc"))))
 (DFunDef false "inFile" ((PCon "Some" (PVar "f")) (PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec")))
 (DFunDef false "inFile" ((PCon "None") (PVar "l")) (EVar "l"))

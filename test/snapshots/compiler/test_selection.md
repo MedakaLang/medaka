@@ -32,7 +32,7 @@ substringMatch needle haystack = isSome (stringIndexOf needle haystack)
 -- `--filter <sub>` that matches nothing in any of the three phases (doctests,
 -- props, `test "…"`) would otherwise report `0/0 passed` and exit 0, so a filter
 -- typo would look like a clean run.  A module that declares no doctest, prop or
--- test at all stays a vacuous pass (`typecheckExempt`, tools/test_gate.mdk): this
+-- test at all stays a vacuous pass: this
 -- answers True only when a filter was given and matched nothing anywhere.
 export
 filterMatchedNothing : Option String -> TestTarget -> Bool

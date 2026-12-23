@@ -228,18 +228,20 @@ export impl IndexMut (Vector a) Int a where
 
 {- | Exchanges the elements at indices `i` and `j`.
 
-   Both indices must be in range.
+   Panics when either is out of range.
 
    > let v = fromList [1, 2, 3] in let _ = swapInPlace 0 2 v in toList v
    [3, 2, 1] -}
 export
 swapInPlace : Int -> Int -> Vector a -> Unit
-swapInPlace i j (Vector backing _) =
-  let arr = !backing
-  let xi = arrayGetUnsafe i arr
-  let xj = arrayGetUnsafe j arr
-  arraySetUnsafe i xj arr
-  arraySetUnsafe j xi arr
+swapInPlace i j (Vector backing len)
+  | i < 0 || i >= !len = indexErrorAt i
+  | j < 0 || j >= !len = indexErrorAt j
+  | otherwise =
+    let arr = !backing
+    let xi = arrayGetUnsafe i arr
+    arraySetUnsafe i (arrayGetUnsafe j arr) arr
+    arraySetUnsafe j xi arr
 
 {- | Removes every element.
 
@@ -270,6 +272,16 @@ truncateInPlace n (Vector _ len)
 -- > let v = fromList [1, 2] in let _ = truncateInPlace (-3) v in toList v
 -- []
 
+-- Runs [body] on the storage and length [v] has now. [body] rewrites the storage and
+-- answers the new length, at most the one it was given. A callback it runs may change
+-- [v], and so replace its storage or length: both are put back.
+rebuildInPlace : Vector a -> (Array a -> Int -> <e> Int) -> <e> Unit
+rebuildInPlace (Vector backing len) body =
+  let arr = !backing
+  let kept = body arr !len
+  backing := arr
+  len := kept
+
 mapInPlaceGo : (a -> <e> a) -> Array a -> Int -> Int -> <e> Unit
 mapInPlaceGo f arr i0 n = go i0
   where
@@ -281,11 +293,15 @@ mapInPlaceGo f arr i0 n = go i0
 
 {- | Replaces every element with `f` applied to it.
 
+   A change that `f` makes to the vector itself is lost.
+
    > let v = fromList [1, 2, 3] in let _ = mapInPlace (x => x * 10) v in toList v
    [10, 20, 30] -}
 export
 mapInPlace : (a -> <e> a) -> Vector a -> <e> Unit
-mapInPlace f (Vector backing len) = mapInPlaceGo f !backing 0 !len
+mapInPlace f v = rebuildInPlace v (arr n =>
+  mapInPlaceGo f arr 0 n
+  n)
 
 filterInPlaceGo : (a -> <e> Bool) -> Array a -> Int -> <e> Int
 filterInPlaceGo p arr n = go 0 0
@@ -303,15 +319,14 @@ filterInPlaceGo p arr n = go 0 0
 
 {- | Removes every element the predicate rejects, keeping the others in order.
 
-   The capacity is kept.
+   The capacity is kept. A change that the predicate makes to the vector itself
+   is lost.
 
    > let v = fromList [1, 2, 3, 4] in let _ = filterInPlace isEven v in toList v
    [2, 4] -}
 export
 filterInPlace : (a -> <e> Bool) -> Vector a -> <e> Unit
-filterInPlace p (Vector backing len) =
-  let kept = filterInPlaceGo p !backing !len
-  len := kept
+filterInPlace p v = rebuildInPlace v (filterInPlaceGo p)
 
 -- > let v = fromList ([] : List Int) in let _ = filterInPlace isEven v in toList v
 -- []
@@ -425,15 +440,16 @@ removeAtInPlace i (Vector backing len)
 {- | Sorts the elements in place by `cmp`.
 
    The sort is stable: elements that compare equal keep their original
-   order.
+   order. A change that `cmp` makes to the vector itself is lost.
 
    > let v = fromList [3, 1, 4, 1, 5] in let _ = sortInPlaceBy compare v in toList v
    [1, 1, 3, 4, 5] -}
 export
 sortInPlaceBy : (a -> a -> <e> Ordering) -> Vector a -> <e> Unit
-sortInPlaceBy cmp (Vector backing len) =
-  let sorted = A.sortBy cmp (toArray (Vector backing len))
-  arrayBlit sorted 0 !backing 0 !len
+sortInPlaceBy cmp v = rebuildInPlace v (arr n =>
+  let sorted = A.sortBy cmp (toArray v)
+  arrayBlit sorted 0 arr 0 n
+  n)
 
 {- | Sorts the elements in place in ascending order.
 

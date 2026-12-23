@@ -1,0 +1,9 @@
+-- The annotation covers the whole expression, so its parentheses stay.
+ap : (Int -> String) -> String
+ap f = f 1
+
+main =
+  println (ap ((u => "q") : Int -> String))
+  println (ap ((if True then (u => "a") else (u => "b")) : Int -> String))
+  println ((let x = 1 in x + 1) : Int)
+  println ((1 + 2 : Int))

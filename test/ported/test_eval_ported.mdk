@@ -485,11 +485,9 @@ fooNtWrapped = match FooNt 5
 
 unwrapFoo (FooNt n) = n
 
--- `newtype Dist = Dist Int deriving (Eq, Num)` and its `add`/`mul` bindings moved
--- to test_eval_divergent_ported.mdk: `newtypeDerivers` (compiler/frontend/desugar.mdk)
--- has no `Num` deriver, so `medaka check` rejects the declaration while eval reaches
--- it anyway.  That divergence is the point of those lines, so they are isolated
--- rather than repaired.
+-- `deriving (Num)` and `deriving (Generic)` on a newtype are rejected (#1461), so
+-- their cases are pinned in
+-- `test/must_fail_fixtures/1461-newtype-deriving-num-generic/`.
 
 newtype UserId = UserId Int deriving (Debug, Display, Eq, Ord)
 
@@ -932,10 +930,6 @@ genNullaryLen = match toRep RedG
   _ => -1
 test "generic data nullary ctor name" = expectEqual "RedG" genNullaryName
 test "generic data nullary field count" = expectEqual 0 genNullaryLen
-
--- The newtype case (`newtype WrapGen = WrapGen Int deriving (Generic)`) moved to
--- test_eval_divergent_ported.mdk for the same reason as `Dist` above: the newtype
--- deriver table has no `Generic` entry, so it is a check-rejects/eval-accepts shape.
 
 data BoxEq a = BoxEq a deriving (Eq)
 test "derive Eq param true" = expectTrue (BoxEq 1 == BoxEq 1)

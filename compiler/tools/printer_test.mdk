@@ -181,6 +181,35 @@ unchanged name sourceLines =
   let source = join "\n" sourceLines ++ "\n"
   (name, expectEqual source (formatSource source))
 
+test "a record rest in a guard, a `do` bind and a lambda is printed as written" = expectEach
+  [
+    unchanged "guard" [
+      "f s", "  | C { w = r, ... } <- s = r", "  | otherwise = 0"
+    ],
+    unchanged "bind" ["f o = do", "  C { w, ... } <- o", "  Some w"],
+    unchanged "lambda" ["f = map ((C { w, ... }) => w)"],
+  ]
+
+test "a `match` in an interpolation keeps its arms on their lines" = expectEach
+  [
+    unchanged "one hole" [
+      "f : Option Int -> String",
+      "f o =",
+      "  \"a \\{match o",
+      "    Some x => debug x",
+      "    None => \"none\"} b\"",
+    ],
+    unchanged "beside a hole that stays on the line" [
+      "g : Option Int -> String",
+      "g o =",
+      "  let s =",
+      "    \"a \\{match o",
+      "      Some x => debug x",
+      "      None => \"none\"} b \\{debug o}\"",
+      "  s",
+    ],
+  ]
+
 test "a comment of a `where` block stays in the block" = expectEach [
   unchanged "under a match body" [
     "f : Option Int -> Int",

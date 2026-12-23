@@ -1,0 +1,50 @@
+-- A method that takes a grant runs its body when it has the arguments its clause is
+-- written with, once, as the same method without a bound does.
+interface Source s where
+  bounded : s -> (path : String) -> Unit -> <FileRead path> String
+  unbounded : s -> (path : String) -> Unit -> <FileRead> String
+  usual : s -> (path : String) -> Unit -> <FileRead path> String
+  usual _ path =
+    let count = Ref 0
+    () =>
+      count := count.value + 1
+      "\{count.value}\{sizeOf path}"
+
+sizeOf : (path : String) -> <FileRead path> Int
+sizeOf path = match readFile path
+  Ok text => stringLength text
+  Err _ => 0 - 1
+
+data Counter = Counter
+
+impl Source Counter where
+  bounded _ path =
+    let count = Ref 0
+    () =>
+      count := count.value + 1
+      "\{count.value}\{sizeOf path}"
+  unbounded _ path =
+    let count = Ref 0
+    () =>
+      count := count.value + 1
+      "\{count.value}\{sizeOf path}"
+
+data Guarded = Guarded Int
+
+-- The first clause's guard can fail before the arguments it leaves out arrive.
+impl Source Guarded where
+  bounded (Guarded n) path
+    | n > 5 = () => "big \{sizeOf path}"
+  bounded _ path = () => "small \{sizeOf path}"
+  unbounded _ _ = () => ""
+
+twice : (Unit -> <e> String) -> <e> List String
+twice f = [f (), f ()]
+
+main : <FileRead, FileWrite "cfg/t.txt", Stdout> Unit
+main =
+  bestEffort "the file" (writeFile "cfg/t.txt" "abcd")
+  println (debug (twice (bounded Counter "cfg/t.txt")))
+  println (debug (twice (unbounded Counter "cfg/t.txt")))
+  println (debug (twice (usual Counter "cfg/t.txt")))
+  println (debug (map (n => bounded (Guarded n) "cfg/t.txt" ()) [9, 1]))

@@ -1,5 +1,5 @@
 # META
-source_lines=625
+source_lines=642
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_transcript.mdk — the sentinel-delimited stdout format
@@ -93,27 +93,35 @@ export
 testSeedRef : Ref (Option Int)
 testSeedRef = Ref None
 
--- The policy file `medaka test --policy` was given: one per run, as the seed
--- is.  The build of a VM probe is held to it, and a per-file child is given
--- the flag again.
+-- A policy file as the run read it: the name it was given by, and its text.
+public export data PolicySource = PolicySource {
+  psFile : String,
+  psText : String,
+}
+
+-- The policy `medaka test --policy` was given: one per run, as the seed is.  The build
+-- of a VM probe is held to it, and a per-file child is given it again.  A child is
+-- handed the text and reads no file: a test that has run by then may have written one.
 export
-testPolicyRef : Ref (Option String)
+testPolicyRef : Ref (Option PolicySource)
 testPolicyRef = Ref None
 
--- The flag as a spawned `medaka test` reads it.
+-- The words that open the `medaka test` a run spawns for one file: `test`, or `test
+-- --held <file> <text>` for a run held to a policy.  `--held` is read there alone, ahead
+-- of the flags, so a caller's own arguments cannot replace the policy of a run.
 export
-policyFlagArgs : Unit -> List String
-policyFlagArgs _ = match !testPolicyRef
-  Some path => ["--policy", path]
-  None => []
+testChildWords : Unit -> List String
+testChildWords _ = match !testPolicyRef
+  Some policy => ["test", "--held", policy.psFile, policy.psText]
+  None => ["test"]
 
 -- The words that open a VM probe build, as the worker (`runVmProbeCmd`) reads
--- them: `build`, or `build-held <policy>` for a run held to a policy.  The
+-- them: `build`, or `build-held <file> <text>` for a run held to a policy.  The
 -- worker's arguments are positional, so the policy is a word and not a flag.
 export
 probeBuildWords : Unit -> List String
 probeBuildWords _ = match !testPolicyRef
-  Some path => ["build-held", path]
+  Some policy => ["build-held", policy.psFile, policy.psText]
   None => ["build"]
 
 export
@@ -136,14 +144,23 @@ recordWithheld _ = match getEnv testRecordEnv
   None => []
   Some _ => ["\{testRecordEnv}="]
 
+-- Whether a spawned probe or worker gets an empty standard input.  Under
+-- `medaka test` it reads the user's, as the program under test would.  `medaka
+-- mcp` sets this: its own standard input is the client's request stream.
+export
+emptyInputRef : Ref Bool
+emptyInputRef = Ref False
+
 -- `env` run with the run's seed assignment ahead of [assignmentsAndCommand], and
 -- without the record this run was asked for.
 export
 runUnderSeed : List String -> <IO> Result String (Int, String, String)
 runUnderSeed assignmentsAndCommand =
-  runCommand
-    "env"
-    (seedAssignments () ++ recordWithheld () ++ assignmentsAndCommand)
+  let words = seedAssignments () ++ recordWithheld () ++ assignmentsAndCommand
+  if !emptyInputRef then
+    runCommand "sh" (["-c", "exec env \"$@\" < /dev/null", "sh"] ++ words)
+  else
+    runCommand "env" words
 
 -- The tag of a sentinel line under `prefix`, or None for an ordinary output
 -- line.
@@ -638,20 +655,23 @@ applyEdit (UnitArg _ col) l =
 (DData Public "Section" () ((variant "Section" (ConNamed (field "secPrefix" (TyCon "String")) (field "secImports" (TyApp (TyCon "List") (TyCon "String"))) (field "secDecls" (TyApp (TyCon "List") (TyCon "String"))) (field "secEntry" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig true "testSeedRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "testSeedRef" () (EApp (EVar "Ref") (EVar "None")))
-(DTypeSig true "testPolicyRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "String"))))
+(DData Public "PolicySource" () ((variant "PolicySource" (ConNamed (field "psFile" (TyCon "String")) (field "psText" (TyCon "String"))))) ())
+(DTypeSig true "testPolicyRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "PolicySource"))))
 (DFunDef false "testPolicyRef" () (EApp (EVar "Ref") (EVar "None")))
-(DTypeSig true "policyFlagArgs" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "policyFlagArgs" (PWild) (EMatch (EUnOp "!" (EVar "testPolicyRef")) (arm (PCon "Some" (PVar "path")) () (EListLit (ELit (LString "--policy")) (EVar "path"))) (arm (PCon "None") () (EListLit))))
+(DTypeSig true "testChildWords" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "testChildWords" (PWild) (EMatch (EUnOp "!" (EVar "testPolicyRef")) (arm (PCon "Some" (PVar "policy")) () (EListLit (ELit (LString "test")) (ELit (LString "--held")) (EFieldAccess (EVar "policy") "psFile") (EFieldAccess (EVar "policy") "psText"))) (arm (PCon "None") () (EListLit (ELit (LString "test"))))))
 (DTypeSig true "probeBuildWords" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "probeBuildWords" (PWild) (EMatch (EUnOp "!" (EVar "testPolicyRef")) (arm (PCon "Some" (PVar "path")) () (EListLit (ELit (LString "build-held")) (EVar "path"))) (arm (PCon "None") () (EListLit (ELit (LString "build"))))))
+(DFunDef false "probeBuildWords" (PWild) (EMatch (EUnOp "!" (EVar "testPolicyRef")) (arm (PCon "Some" (PVar "policy")) () (EListLit (ELit (LString "build-held")) (EFieldAccess (EVar "policy") "psFile") (EFieldAccess (EVar "policy") "psText"))) (arm (PCon "None") () (EListLit (ELit (LString "build"))))))
 (DTypeSig true "seedAssignments" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "seedAssignments" (PWild) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" (PVar "n")) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_SEED=")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "testRecordEnv" (TyCon "String"))
 (DFunDef false "testRecordEnv" () (ELit (LString "MEDAKA_TEST_RECORD")))
 (DTypeSig false "recordWithheld" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "recordWithheld" (PWild) (EMatch (EApp (EVar "getEnv") (EVar "testRecordEnv")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" PWild) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "testRecordEnv"))) (ELit (LString "=")))))))
+(DTypeSig true "emptyInputRef" (TyApp (TyCon "Ref") (TyCon "Bool")))
+(DFunDef false "emptyInputRef" () (EApp (EVar "Ref") (EVar "False")))
 (DTypeSig true "runUnderSeed" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))))
-(DFunDef false "runUnderSeed" ((PVar "assignmentsAndCommand")) (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EBinOp "++" (EBinOp "++" (EApp (EVar "seedAssignments") (ELit LUnit)) (EApp (EVar "recordWithheld") (ELit LUnit))) (EVar "assignmentsAndCommand"))))
+(DFunDef false "runUnderSeed" ((PVar "assignmentsAndCommand")) (EBlock (DoLet false false (PVar "words") (EBinOp "++" (EBinOp "++" (EApp (EVar "seedAssignments") (ELit LUnit)) (EApp (EVar "recordWithheld") (ELit LUnit))) (EVar "assignmentsAndCommand"))) (DoExpr (EIf (EUnOp "!" (EVar "emptyInputRef")) (EApp (EApp (EVar "runCommand") (ELit (LString "sh"))) (EBinOp "++" (EListLit (ELit (LString "-c")) (ELit (LString "exec env \"$@\" < /dev/null")) (ELit (LString "sh"))) (EVar "words"))) (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EVar "words"))))))
 (DTypeSig true "sentTagOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "sentTagOf" ((PVar "prefix") (PVar "line")) (EIf (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "line")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "prefix"))) (EApp (EVar "stringLength") (EVar "line"))) (EVar "line"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "sentinelLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -802,20 +822,23 @@ applyEdit (UnitArg _ col) l =
 (DData Public "Section" () ((variant "Section" (ConNamed (field "secPrefix" (TyCon "String")) (field "secImports" (TyApp (TyCon "List") (TyCon "String"))) (field "secDecls" (TyApp (TyCon "List") (TyCon "String"))) (field "secEntry" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig true "testSeedRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "testSeedRef" () (EApp (EVar "Ref") (EVar "None")))
-(DTypeSig true "testPolicyRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "String"))))
+(DData Public "PolicySource" () ((variant "PolicySource" (ConNamed (field "psFile" (TyCon "String")) (field "psText" (TyCon "String"))))) ())
+(DTypeSig true "testPolicyRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "PolicySource"))))
 (DFunDef false "testPolicyRef" () (EApp (EVar "Ref") (EVar "None")))
-(DTypeSig true "policyFlagArgs" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "policyFlagArgs" (PWild) (EMatch (EUnOp "!" (EVar "testPolicyRef")) (arm (PCon "Some" (PVar "path")) () (EListLit (ELit (LString "--policy")) (EVar "path"))) (arm (PCon "None") () (EListLit))))
+(DTypeSig true "testChildWords" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "testChildWords" (PWild) (EMatch (EUnOp "!" (EVar "testPolicyRef")) (arm (PCon "Some" (PVar "policy")) () (EListLit (ELit (LString "test")) (ELit (LString "--held")) (EFieldAccess (EVar "policy") "psFile") (EFieldAccess (EVar "policy") "psText"))) (arm (PCon "None") () (EListLit (ELit (LString "test"))))))
 (DTypeSig true "probeBuildWords" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "probeBuildWords" (PWild) (EMatch (EUnOp "!" (EVar "testPolicyRef")) (arm (PCon "Some" (PVar "path")) () (EListLit (ELit (LString "build-held")) (EVar "path"))) (arm (PCon "None") () (EListLit (ELit (LString "build"))))))
+(DFunDef false "probeBuildWords" (PWild) (EMatch (EUnOp "!" (EVar "testPolicyRef")) (arm (PCon "Some" (PVar "policy")) () (EListLit (ELit (LString "build-held")) (EFieldAccess (EVar "policy") "psFile") (EFieldAccess (EVar "policy") "psText"))) (arm (PCon "None") () (EListLit (ELit (LString "build"))))))
 (DTypeSig true "seedAssignments" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "seedAssignments" (PWild) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" (PVar "n")) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_SEED=")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "testRecordEnv" (TyCon "String"))
 (DFunDef false "testRecordEnv" () (ELit (LString "MEDAKA_TEST_RECORD")))
 (DTypeSig false "recordWithheld" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "recordWithheld" (PWild) (EMatch (EApp (EVar "getEnv") (EVar "testRecordEnv")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" PWild) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "testRecordEnv"))) (ELit (LString "=")))))))
+(DTypeSig true "emptyInputRef" (TyApp (TyCon "Ref") (TyCon "Bool")))
+(DFunDef false "emptyInputRef" () (EApp (EVar "Ref") (EVar "False")))
 (DTypeSig true "runUnderSeed" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))))
-(DFunDef false "runUnderSeed" ((PVar "assignmentsAndCommand")) (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EBinOp "++" (EBinOp "++" (EApp (EVar "seedAssignments") (ELit LUnit)) (EApp (EVar "recordWithheld") (ELit LUnit))) (EVar "assignmentsAndCommand"))))
+(DFunDef false "runUnderSeed" ((PVar "assignmentsAndCommand")) (EBlock (DoLet false false (PVar "words") (EBinOp "++" (EBinOp "++" (EApp (EVar "seedAssignments") (ELit LUnit)) (EApp (EVar "recordWithheld") (ELit LUnit))) (EVar "assignmentsAndCommand"))) (DoExpr (EIf (EUnOp "!" (EVar "emptyInputRef")) (EApp (EApp (EVar "runCommand") (ELit (LString "sh"))) (EBinOp "++" (EListLit (ELit (LString "-c")) (ELit (LString "exec env \"$@\" < /dev/null")) (ELit (LString "sh"))) (EVar "words"))) (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EVar "words"))))))
 (DTypeSig true "sentTagOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "sentTagOf" ((PVar "prefix") (PVar "line")) (EIf (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "line")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "prefix"))) (EApp (EVar "stringLength") (EVar "line"))) (EVar "line"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "sentinelLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))

@@ -3952,6 +3952,10 @@ COLON
 UPPER "Unit"
 ARROW
 LT
+UPPER "Signal"
+COMMA
+UPPER "Stderr"
+COMMA
 UPPER "Stdin"
 COMMA
 UPPER "Stdout"

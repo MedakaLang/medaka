@@ -1,0 +1,29 @@
+-- `cv x y` at `Cv b (R c)` is not the given `Cv b c`: the instance answers it, and the
+-- given answers the instance's own context.
+data R a = R a
+
+interface Cv a b where
+  cv : a -> b -> Int
+
+impl Cv Bool Int where
+  cv _ _ = 2
+
+impl Cv a (R b) requires Cv a b where
+  cv a (R b) = 10 + cv a b
+
+call : Cv c d => c -> d -> Int
+call z w = cv z w
+
+once : Cv b c => b -> R c -> Int
+once x y = cv x y
+
+nested : Cv b c => b -> R (R c) -> Int
+nested x y = call x y
+
+fixed : Cv b Int => b -> R Int -> Int
+fixed x y = call x y
+
+main =
+  println (once True (R (1 : Int)))
+  println (nested True (R (R (1 : Int))))
+  println (fixed True (R 1))

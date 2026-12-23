@@ -175,7 +175,6 @@ remarksOn : Option String -> Job -> Option Verdict -> Bool -> Int -> List String
 remarksOn waiting job verdict partial waited =
   let results = !job.results
   let whenever cond text = if cond then ["[medaka] " ++ text] else []
-  let unchecked = filter (r => r.uncheckedTypes) results
   let empty = filter (r => r.outcome == Report.NothingRan) results
   let uncounted = count (r => not r.counted) results
   let root = job.about.root
@@ -206,9 +205,6 @@ remarksOn waiting job verdict partial waited =
     ++ whenever
       (verdict == Some AllPassed && not (isEmpty empty))
       "\{Int.toString (length empty)} of the files ran no test."
-    ++ whenever
-      (not (isEmpty unchecked))
-      "The eval engine ran \{Int.toString (length unchecked)} of the files without checking their types (#1445)."
     ++ whenever
       (not (isEmpty !job.changed))
       "This may be obsolete. Changed since the job started: \{Str.join ", " (take 5 !job.changed)}\{if length !job.changed > 5 then " and \{Int.toString (length !job.changed - 5)} more" else ""}."

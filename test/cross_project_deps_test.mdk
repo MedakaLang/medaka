@@ -6894,9 +6894,9 @@ test "doors: a trap site of an entry linked into a package with a site-root is t
           (expectEqualText (chompNewlines want) (chompNewlines got)),
       ]
 
--- t1, t2, m2: an exempt `medaka test` target's load fault is judged as `check`
+-- t1, t2, m2: a `medaka test` target's load fault is judged as `check`
 -- judges it (PK43).
-test "doors: medaka test refuses an exempt target's load fault as check does" = expectAll
+test "doors: medaka test refuses a target's load fault as check does" = expectAll
   [
     testDoorRejects (doorEntry "t1/app/und_test.mdk") [
       "`b` is a dependency of `a`",
@@ -6913,13 +6913,13 @@ test "doors: medaka test refuses an exempt target's load fault as check does" = 
     ],
   ]
 
--- m1: an exempt `medaka test` target whose manifest has a fault is refused as
+-- m1: a `medaka test` target whose manifest has a fault is refused as
 -- `check` refuses it, and no native probe runs.
-test "doors: medaka test refuses an exempt target's manifest fault as check does" =
+test "doors: medaka test refuses a target's manifest fault as check does" =
   testDoorRejects (doorEntry "m1/app/a_test.mdk") pathNeedles
 
 -- c1: a clean project; `check`, `run` and the built binary print its output,
--- and its exempt test file passes under `medaka test`.
+-- and its test file passes under `medaka test`.
 test "doors: a clean project is accepted on every verb and its test file passes" = expectAll
   [
     acceptedAt (doorEntry "c1/app/main.mdk") "CLEAN-helper",

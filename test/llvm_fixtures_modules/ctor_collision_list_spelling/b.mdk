@@ -1,0 +1,17 @@
+-- `Nil` is nullary and second here; `heads` matches the built-in list beside it.
+public export data M = Zed | Nil
+
+export
+fb : M -> Int
+fb Zed = 1
+fb Nil = 2
+
+export
+mkB : M
+mkB = Nil
+
+export
+heads : List M -> Int
+heads [] = 0
+heads (Nil :: rest) = 10 + heads rest
+heads (Zed :: rest) = 1 + heads rest

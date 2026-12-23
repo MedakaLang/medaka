@@ -26,11 +26,8 @@ import types.tc_types.{
   GoalReach(..),
   GoalPayload(..),
   HeadUse(..),
-  GivenScope(..),
   GivenProvenance(..),
-  GivenMatch(..),
   AdmittedAnswer(..),
-  AssumAnswer(..),
   BuiltinClass(..),
   EvDest(..),
   GoalKind(..),
@@ -43,7 +40,6 @@ import types.tc_types.{
   MethodTemplateGivenResult(..),
   Obligation(..),
   PendingDictApp(..),
-  PredicateRequest(..),
   PredicateSlot(..),
   PredicateSlotArgs(..),
   SiteCtx(..),
@@ -78,8 +74,6 @@ import types.tc_mono.{
   cohOverlap,
   cohOverlapGo,
   dedupI,
-  findTvarInMono,
-  headTyconMono,
   matchEqMono,
   matchOneSided,
   matchStep,
@@ -141,19 +135,16 @@ import types.tc_unify.{
 }
 import types.tc_decls_types.{reqTyToMono}
 import types.tc_solve_givens.{
-  activeDictPredOf,
-  activeDictVarOfEncl,
-  assumAnswerEvidence,
-  assumAnswerRoute,
-  enclSlot,
-  givenInScope,
+  givenEvidence,
+  givenFor,
   givenRoute,
-  givensForScope,
-  goalMatchesGiven,
+  givensOnChain,
+  goalGivenAt,
   noteAssumption,
-  predicateRequestMatchesSlot,
   predicateSlotKnownArgs,
+  predicateSupers,
   projectedGivenOf,
+  slotStates,
 }
 import types.tc_solve_entail.{
   determinedGoalInstance,
@@ -177,7 +168,6 @@ import types.tc_solve_entail.{
   selectedCallSupers,
   selectedRowReqMatch,
   stableGoalReach,
-  superRoutesAt,
   findMatchingImplReqsU,
 }
 import types.solver_contract.{
@@ -220,7 +210,6 @@ import types.evidence.{
 }
 import types.registry.{
   HeadKey(..),
-  headKeyTag,
 }
 import types.repr.{
   IfaceRef(..),
@@ -408,24 +397,19 @@ methodReturnPredicateFromTemplate gctx template typarams omitted scope =
       predicateInterface = template.mptInterface,
       predicateArguments = arguments,
     }
-    None =>
-      match (uniqueMethodTemplateGiven
-        gctx
-        template
-        scope
-        (givensForScope gctx scope))
-        Some given => Some ClassPredicate {
-          predicateInterface = template.mptInterface,
-          predicateArguments = predicateSlotKnownArgs given.geSlot.psArgs,
-        }
-        None =>
-          map
-            (arguments => ClassPredicate {
-              predicateInterface = template.mptInterface,
-              predicateArguments = arguments,
-            })
-            (methodPredicateTemplateArgs
-              (fillOmittedTemplateArgs typarams template.mptArguments omitted))
+    None => match uniqueMethodTemplateGiven template (givensOnChain gctx scope)
+      Some given => Some ClassPredicate {
+        predicateInterface = template.mptInterface,
+        predicateArguments = predicateSlotKnownArgs given.geSlot.psArgs,
+      }
+      None =>
+        map
+          (arguments => ClassPredicate {
+            predicateInterface = template.mptInterface,
+            predicateArguments = arguments,
+          })
+          (methodPredicateTemplateArgs
+            (fillOmittedTemplateArgs typarams template.mptArguments omitted))
 
 -- [arguments] with each absent position read from [omitted] by its typaram name.
 fillOmittedTemplateArgs : List String ->
@@ -458,17 +442,13 @@ methodReturnWanted mctx request = match methodReturnInstantiation mctx request
 -- What is LEFT — grep this name for the live worklist, do not trust this list:
 --   * `recordImplObligation`'s METHOD-OCCURRENCE goal, which is a decl-layer /
 --     occurrence-layer reconciliation and not a table widening.  Owned by #1507, and
---     it is the LAST condition on deleting the bare compatibility leg;
---   * `ifaceForInferredId`'s third fallback, which recovers a slot's interface from
---     the pending dict-apps — a SPELLING-keyed routing channel (see `resolveDictApps` /
---     `dispHeadTab`) whose iface component must stay a route word, so the recovery is
---     bare by construction rather than by omission.
+--     it is the LAST condition on deleting the bare compatibility leg.
 export
 ifaceRefBare : String -> IfaceRef
 ifaceRefBare n = IfaceRef { irName = n, irOrigin = OriginUnresolved }
 
 -- The ABSENT-interface sentinel: the empty name means "this slot has no recoverable
--- interface" (see `ifaceForInferredId`), and every reader tests it and skips.  It is
+-- interface", and every reader tests it and skips.  It is
 -- deliberately NOT spelled `ifaceRefBare ""`: that name is the residual worklist for a
 -- goal whose identity is UNRECOVERABLE, and "no interface at all" is a different fact
 -- that must not pollute the grep.
@@ -487,16 +467,6 @@ uOblArgs gctx o = match o.oblProj
     occurrenceDispatchMonos typarams mty occ omitted
   OpExactReturn request => optionOr [] (methodReturnArgs gctx request)
   OpNumLit _ => o.pred.args
-
--- cons [x] onto the entry for [fn] (absent ⇒ a fresh single-element entry)
-export
-consSiteFn : String -> a -> OrdMap (List a) -> OrdMap (List a)
-consSiteFn fn x idx = omInsert fn (x :: sitesFor fn idx) idx
-
--- the sites recorded for [fn], most-recent-first
-export
-sitesFor : String -> OrdMap (List a) -> List a
-sitesFor fn idx = optionOr [] (omLookup fn idx)
 
 sameTraceEvId : EvId -> EvId -> Bool
 sameTraceEvId (EvId moduleA ordinalA) (EvId moduleB ordinalB) =
@@ -722,8 +692,6 @@ pushLocalDictApp mctx name ev la subst useScope at occurrence =
     pdaCallee = localSourceName name,
     pdaOccurrence = occurrence,
   }
-  mctx.mcCells.dictAppFns :=
-    consSiteFn mctx.mcCells.currentFn.value monos mctx.mcCells.dictAppFns.value
 
 localSlotArgs : ModuleCtx -> List (Int, Mono) -> PredicateSlot -> List Mono
 localSlotArgs mctx subst slot = match slot.psArgs
@@ -855,6 +823,20 @@ improveLocalGoals dyn addedObls callN0 =
       omEmpty
   improveByUniqueImpl dyn outer goals
 
+-- An annotated expression's goals are improved before its context is checked, for the
+-- same reason: its declared variables, [declared], and an enclosing binder's take part as
+-- constants.  Left to the enclosing boundary, the commit could come after a declared
+-- variable has met the type the expression is used at.
+export
+improveAnnotatedGoals : DynCtx -> OrdMap Unit -> List UObligation -> Unit
+improveAnnotatedGoals dyn declared goals =
+  let outer =
+    outerRigidIds
+      (Some dyn.dcModule.mcCells.currentLevel.value)
+      (flatMap (uOblArgs dyn.dcModule.mcGraph) goals)
+      declared
+  improveByUniqueImpl dyn outer goals
+
 -- methods whose interface type param appears ONLY in the result (no argument
 -- mentions it) — pure/empty/minBound/maxBound/fromInt/… — are return-position
 export
@@ -942,32 +924,26 @@ methodPredicateTemplateArgs ((Some argument) :: rest) =
   map (argument :: _) (methodPredicateTemplateArgs rest)
 methodPredicateTemplateArgs (None :: _) = None
 
-uniqueMethodTemplateGiven : GraphCtx ->
-  MethodPredicateTemplate ->
-  ScopeId ->
+uniqueMethodTemplateGiven : MethodPredicateTemplate ->
   List GivenEntry ->
   Option GivenEntry
-uniqueMethodTemplateGiven gctx template useScope givens =
-  let chain = Scopes.visibleChain (currentScopeStore gctx ()) useScope
-  match methodTemplateGivenScan template chain givens MethodTemplateGivenNone
+uniqueMethodTemplateGiven template givens =
+  match methodTemplateGivenScan template givens MethodTemplateGivenNone
     MethodTemplateGivenOne given => Some given
     _ => None
 
 methodTemplateGivenScan : MethodPredicateTemplate ->
-  List Int ->
   List GivenEntry ->
   MethodTemplateGivenResult ->
   MethodTemplateGivenResult
-methodTemplateGivenScan template chain xs0 result0 = go xs0 result0
+methodTemplateGivenScan template xs0 result0 = go xs0 result0
   where
     go [] result = result
     go (given :: rest) result =
       let result2 =
-        if givenInScope GSPredicateOnly given
-          && Scopes.visibleOnChain chain (Scopes.binderScope given.geBinder)
-          && methodPredicateTemplateMatchesSlot
-            template
-            given.geSlot then match result
+        if methodPredicateTemplateMatchesSlot
+          template
+          given.geSlot then match result
           MethodTemplateGivenNone => MethodTemplateGivenOne given
           _ => MethodTemplateGivenMany
         else
@@ -1134,91 +1110,14 @@ routesOfMonosTop sx encl useScope monos0 ifaces0 = go monos0 ifaces0
       routeOf sx iface encl useScope (CountImpls iface) m :: go rest ifacesRest
 
 export
-methodPredicateRoutes : SiteCtx ->
-  String ->
-  ScopeId ->
-  List PredicateSlot ->
-  List Route
-methodPredicateRoutes sx encl scope slots =
-  map (methodPredicateRoute sx encl scope) slots
+slotRoutes : SiteCtx -> String -> ScopeId -> List PredicateSlot -> List Route
+slotRoutes sx encl scope slots = map (slotRoute sx encl scope) slots
 
-methodPredicateRoute : SiteCtx -> String -> ScopeId -> PredicateSlot -> Route
-methodPredicateRoute sx encl scope slot = match slot.psArgs
+slotRoute : SiteCtx -> String -> ScopeId -> PredicateSlot -> Route
+slotRoute sx encl scope slot = match slot.psArgs
   PSArgsKnown (g0 :: gs) =>
     routeOfD sx slot.psIface encl scope KeepNone g0 gs (reqWalkStart ())
   _ => RNone
-
--- ── recursive dict-app realization (self/mutual recursion) ──────────────────
-export
-recRoutes : SiteCtx ->
-  String ->
-  ScopeId ->
-  Mono ->
-  List PredicateSlot ->
-  List Route
-recRoutes sx encl scope mono slots = map (recRoute sx encl scope mono) slots
-
--- For one of the callee's constraint ids, recover the live occurrence type from
--- [mono] (the var the body unified it to).  Concrete head → RKey; still a
--- constraint variable that is one of [encl]'s own → forward [encl]'s dict param
--- (RDict, the slot it sits at); otherwise leave the route unresolved.
-recRoute : SiteCtx -> String -> ScopeId -> Mono -> PredicateSlot -> Route
-recRoute sx encl scope mono slot =
-  match recPredicateArgs sx.sxModule.mcGraph mono slot
-    Some (g0 :: gs) =>
-      routeOfD sx slot.psIface encl scope KeepNone g0 gs (reqWalkStart ())
-    _ => match slot.psBoundIds
-      id :: _ => match findTvarInMono mono id
-        None => RNone
-        Some m => resolveRecMono sx encl scope slot.psIface m
-      [] => RNone
-
-export
-recPredicateArgs : GraphCtx -> Mono -> PredicateSlot -> Option (List Mono)
-recPredicateArgs gctx mono slot = match slot.psArgs
-  PSArgsUnknown => None
-  PSArgsKnown args =>
-    map
-      (subst => map (substMono gctx subst [] []) args)
-      (recSlotSubst mono slot.psBoundIds)
-
-recSlotSubst : Mono -> List Int -> Option (List (Int, Mono))
-recSlotSubst _ [] = Some []
--- Bound: a recursion through `map` that is not a tail call, run once per slot of every
--- recursive predicate; the `do` form allocates a closure per element.
--- lint-disable-next-line rule-passthrough-arm
-recSlotSubst mono (id :: rest) = match findTvarInMono mono id
-  None => None
-  Some m => map ((id, m) :: _) (recSlotSubst mono rest)
-
-resolveRecMono : SiteCtx -> String -> ScopeId -> IfaceRef -> Mono -> Route
-resolveRecMono sx encl scope iface m = match headTyconMono m
-  -- a rigid variable names no instance, so its spelled head is left as it was
-  Some (hk@(HkRigid _)) =>
-    RKey
-      (headKeyTag hk)
-      []
-      (superRoutesAt sx iface encl scope [m] (reqWalkStart ()))
-  -- a concrete head names an instance: select it like any other predicate goal, so
-  -- the dictionary carries that instance's word and `requires`
-  Some _ => routeOfD sx iface encl scope KeepNone m [] (reqWalkStart ())
-  -- the enclosing slot is found by tyvar alone, so it may hold a SUB-interface of
-  -- the callee's predicate: read the super out of it
-  None => match enclSlot sx.sxModule encl m
-    Some slot =>
-      let binder =
-        Scopes.binderAt
-          (Scopes.declarationScope
-            (currentScopeStore sx.sxModule.mcGraph ())
-            scope)
-          slot
-      assumAnswerRoute
-        sx.sxModule.mcGraph
-        (LegacyScalar binder)
-        (Some iface)
-        scope
-        RDict
-    None => routeOf sx ifaceRefNone "" scope KeepNone m
 
 -- The sole production decision for a complete ordinary return.  The request keeps
 -- the result so checking and route publication cannot observe different selections.
@@ -1237,10 +1136,8 @@ methodReturnAmbiguousWithoutGiven mctx request =
   methodPredicateTemplateHasAbsent request.mrrPredicateTemplate
     && isNone
       (uniqueMethodTemplateGiven
-        mctx.mcGraph
         request.mrrPredicateTemplate
-        request.mrrScope
-        (givensForScope mctx.mcGraph request.mrrScope))
+        (givensOnChain mctx.mcGraph request.mrrScope))
     && methodPredicateTemplateCandidateCount
         request.mrrPredicateTemplate
         (ieRowsAll mctx.mcCells.bodyImplEnvRef.value)
@@ -1289,30 +1186,13 @@ solveExactReturn sx request = match methodReturnWanted sx.sxModule request
   Some wanted =>
     let predicate = wanted.predicate
     let args = map normalize predicate.predicateArguments
-    let predRequest = PredicateRequest {
-      prIface = predicate.predicateInterface,
-      prArgs = PSArgsKnown args,
-    }
-    let resultMono = stripArrows request.mrrOccurrence
-    let given =
-      orElseOpt
-        (activeDictVarOfEncl
-          sx.sxModule
-          (Some predRequest)
-          resultMono
-          request.mrrEnclosing
-          wanted.scope)
-        (activeDictPredOf
-          sx.sxModule.mcGraph
-          predRequest
-          resultMono
-          wanted.scope)
-    match given
-      Some answer =>
-        noteAssumption sx.sxModule.mcGraph wanted.scope answer
+    let gctx = sx.sxModule.mcGraph
+    match givenFor gctx predicate.predicateInterface args wanted.scope
+      Some given =>
+        noteAssumption gctx wanted.scope given
         MethodReturnResolution {
           mrrWanted = wanted,
-          mrrOutcome = Solved (assumAnswerEvidence answer),
+          mrrOutcome = Solved (givenEvidence given),
           mrrSelectedRow = None,
         }
       None => solveExactReturnInstance sx request wanted args
@@ -1414,12 +1294,9 @@ methodReturnResolutionValid mctx request resolution =
       (Solved (SuperclassEvidence parent path), None) =>
         match projectedGivenOf mctx.mcGraph parent path
           Some g =>
-            predicateRequestMatchesSlot
-              PredicateRequest {
-                prIface = resolution.mrrWanted.predicate.predicateInterface,
-                prArgs =
-                  PSArgsKnown resolution.mrrWanted.predicate.predicateArguments,
-              }
+            slotStates
+              resolution.mrrWanted.predicate.predicateInterface
+              resolution.mrrWanted.predicate.predicateArguments
               g.geSlot
           None => False
       (Solved (InstanceEvidence identity args prerequisites _), Some row) =>
@@ -1827,31 +1704,15 @@ goalAnsweredBy gctx answered iface args =
           (superGoalClosure gctx (fst g) (snd g)))
     answered
 
--- The goals of [iface]'s supers at [args], transitively, each interface once, so a
--- cyclic super graph (rejected by W1) still ends.
+-- The goals of [iface]'s supers at [args], transitively, each predicate once
+-- (`predicateSupers`).
 export
 superGoalClosure : GraphCtx ->
   IfaceRef ->
   List Mono ->
   List (IfaceRef, List Mono)
 superGoalClosure gctx iface args =
-  superGoalClosureGo gctx [(iface, args)] [iface] []
-
-superGoalClosureGo : GraphCtx ->
-  List (IfaceRef, List Mono) ->
-  List IfaceRef ->
-  List (IfaceRef, List Mono) ->
-  List (IfaceRef, List Mono)
-superGoalClosureGo _gctx [] _ acc = reverse acc
-superGoalClosureGo gctx ((iface, args) :: rest) seen acc =
-  let step =
-    st sg => match sg
-      (sup, Some supArgs) if not (anyList (sameIfaceDecl sup) (fst st)) =>
-        (sup :: fst st, (sup, supArgs) :: snd st)
-      _ => st
-  let (seen2, found) = fold step (seen, []) (directSuperGoals gctx iface args)
-  let fresh = reverse found
-  superGoalClosureGo gctx (rest ++ fresh) seen2 (found ++ acc)
+  map (n => (n.superIface, n.superPayload)) (predicateSupers gctx iface args)
 
 export
 reqToObligation : ModuleCtx ->
@@ -1997,23 +1858,8 @@ goalSelectionStable mctx chosen iface args =
 --     it lands nowhere; HEAD printed `wrapChar|boxInt=123`, `Box Int`'s body applied to
 --     a `Char`.  Conjunct 5.
 --   * S0-1 — `f : Conv (Wrap a) Int => a -> String`.  The MULTI-PARAMETER goal has a
---     landing site (the declared context IS the goal) but no CONSUMPTION-side answer:
---     `registerPredGiven` matches `[subject]` only and registers nothing for a longer
---     vector, so `entailAssum` can never see it, `entail` falls to `entailInst`, and the
---     body is statically committed to whichever impl was most specific at ABSTRACTION
---     time while the caller's correct dict goes unread.  HEAD printed `T/T` for
---     `"\{f True}/\{f 41}"` (expected `T/n=42`), and swapping the two `impl` blocks
---     changed the answer to `intInt/intInt` — selection by declaration order, which
---     DICT-SEMANTICS §3 forbids outright.  Conjunct 5, via `goalMatchesGiven`, which is
---     deliberately `registerPredGiven`'s OWN shape: this gate admits exactly what that
---     registry can answer, so the two cannot drift into another silent accept.
---     SUPERSEDED AS A reject, not as A RULE (#1956).  `registerPredGiven` is now keyed
---     on the WHOLE argument vector, so this exact program HAS a consumption-side answer:
---     `entailAssum` finds the declared context's dict and S0-1 is ACCEPTED, printing
---     `T/n=42` — the answer DICT-SEMANTICS §3 requires (assum before inst; the caller's
---     dict is used, not an abstraction-time commitment).  The invariant above is
---     unchanged and is what made the reject safe to lift: the gate still admits exactly
---     what the registry answers — the registry simply answers more.
+--     landing site, the declared context, and conjunct 5 asks for it by the lookup that
+--     routes the goal (`givenFor`), so the gate admits exactly what the router answers.
 --   * S2-5 — `data Bad = Bad zzz ; use (Bad v) = qq (Wrap v)`.  `zzz` is a `TRigid` no
 --     scheme quantifies, so `monoUnboundIds` is empty and conjunct 4 passed VACUOUSLY —
 --     the rigid-head forgery `monoHeadIsDecl` catches at the top level, leaking through
@@ -2045,13 +1891,12 @@ goalDefersOpenWorld mctx scope iface args =
     && allList
       (i => IdMap.has i mctx.mcCells.deferrableVarIds.value)
       (flatMap monoUnboundIds args)
-    && (goalMatchesGiven mctx.mcGraph scope iface args
+    && (goalGivenAt mctx.mcGraph iface args scope
       || goalSlotStillOpen mctx args)
 
 -- COULD a given for this goal still be registered, once the enclosing binding finishes
--- generalizing?  Both conditions are `registerPredGiven`'s own, because it is the only
--- writer that can ever answer a structured goal:
---   * NON-EMPTY.  It returns `()` for the empty vector and registers nothing, so an
+-- generalizing?
+--   * NON-EMPTY.  No given states a predicate with no arguments, so an
 --     empty goal can never acquire an answer.  (The registry matches the whole argument
 --     vector on all three channels (`requires`, declared, inferred), so a MULTI-PARAMETER
 --     structured goal has a consumption-side answer and this arm withholds none.
@@ -2061,6 +1906,7 @@ goalDefersOpenWorld mctx scope iface args =
 --     Asked of the vector's WHOLE unbound-id set, for the same reason the match above is
 --     pointwise: a slot is open only if NO binding has already fixed a context claiming
 --     any variable this predicate mentions, at any position.
+export
 goalSlotStillOpen : ModuleCtx -> List Mono -> Bool
 goalSlotStillOpen _mctx [] = False
 goalSlotStillOpen mctx args =
@@ -2102,8 +1948,8 @@ siteKindMonos (SKAdmittedReturn _ _ m) = [m]
 siteKindMonos (SKExactReturn _ request) = [request.mrrOccurrence]
 siteKindMonos (SKNumReturn _ m) = [m]
 siteKindMonos (SKArg _ m omitted) = m :: map snd omitted
-siteKindMonos (SKOp _) = []
-siteKindMonos (SKPredicateOp _ _) = []
+siteKindMonos SKOp = []
+siteKindMonos (SKPredicateOp _) = []
 
 -- Observation declarations exported for readers outside this module: the method-slot and
 -- method-return probes that `tc_occurrence` (its own probe section), `tc_occurrence_test`,

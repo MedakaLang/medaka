@@ -267,7 +267,7 @@ main = println (name (Srv "db.local"))
         "impl_unused.mdk"
         1
         [
-          "the built-in `netResolve` is reached from an impl method",
+          "the built-in `netResolve` is reached from a top-level value, impl method",
           "`wasmgc/node`"
         ],
     ),
@@ -280,7 +280,7 @@ main = println (name (Srv "db.local"))
         "fetch_impl_unused.mdk"
         1
         [
-          "the built-in `fetchText` is reached from an impl method",
+          "the built-in `fetchText` is reached from a top-level value, impl method",
           "`llvm/native-posix`"
         ],
     ),

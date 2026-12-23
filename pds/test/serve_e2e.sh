@@ -3624,6 +3624,84 @@ grep -Fq 'serve: shutdown complete; connections drained' "$WORK/serve69a.out" \
   || fail 'case 69a: no drained-exit log'
 require_empty "$WORK/serve69a.err" 'case 69a second SIGTERM'
 
+# 69b. A server that is draining still holds its data directory. One write is
+# left half sent across the SIGTERM, and a second server is started over the
+# same directory. It must be refused, as case 61's is, because the first is
+# still going to write there. The write is then finished, acknowledged, and
+# present after a restart.
+start_server '' "$WORK/serve69b.out" "$WORK/serve69b.err"
+PORT69B=$(wait_for_port "$WORK/serve69b.out") \
+  || fail 'case 69b: server did not start'
+LOGIN69B=$(client login "$PORT69B" "$HANDLE" "$PASSWORD") \
+  || fail 'case 69b: login failed'
+HOLDER69B="$SERVER_PID"
+python3 - "$PORT69B" "$HOLDER69B" "${LOGIN69B%% *}" "$DID" "$COLLECTION" \
+  "$RECORD_TEXT" "$WORK/serve69b.draining" "$WORK/serve69b.finish" <<'PY' &
+import json, os, pathlib, socket, sys, time
+port, pid, token, did, collection, text, draining, finish = sys.argv[1:]
+body = json.dumps({'repo': did, 'collection': collection, 'rkey': 'drain-ack',
+                   'record': {'$type': 'app.bsky.feed.post', 'text': text,
+                              'createdAt': '2026-09-02T00:00:00.000Z'},
+                   'validate': False}).encode()
+s = socket.create_connection(('127.0.0.1', int(port)), timeout=10)
+s.sendall((f'POST /xrpc/com.atproto.repo.createRecord HTTP/1.1\r\n'
+           f'Host: 127.0.0.1\r\nAuthorization: Bearer {token}\r\n'
+           f'Content-Type: application/json\r\nContent-Length: {len(body)}\r\n'
+           f'Connection: close\r\n\r\n').encode() + body[:-16])
+time.sleep(0.2)  # the server has time to park on this admitted body
+os.kill(int(pid), 15)
+pathlib.Path(draining).touch()
+# One byte a second keeps the body inside the server's progress budget.
+left = body[-16:]
+while len(left) > 1 and not pathlib.Path(finish).exists():
+    s.sendall(left[:1])
+    left = left[1:]
+    for _ in range(10):
+        if pathlib.Path(finish).exists():
+            break
+        time.sleep(0.1)
+s.sendall(left)
+response = b''
+while True:
+    part = s.recv(4096)
+    if not part:
+        break
+    response += part
+assert response.startswith(b'HTTP/1.1 200'), response[:200]
+PY
+WRITER69B=$!
+STUB_PIDS="$STUB_PIDS $HOLDER69B $WRITER69B"
+i=0
+while [ ! -e "$WORK/serve69b.draining" ] && [ "$i" -lt 100 ]; do
+  i=$((i + 1))
+  sleep 0.1
+done
+[ -e "$WORK/serve69b.draining" ] || fail 'case 69b: the write was never started'
+run_until_exit "$RUN" "$DATA" "$WORK/serve69c.out" "$WORK/serve69c.err" \
+  --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
+  --port 0
+SERVER_PID="$HOLDER69B"
+touch "$WORK/serve69b.finish"
+wait "$WRITER69B" || fail 'case 69b: the write in flight was not acknowledged'
+[ "$RC" -ne 0 ] \
+  || fail 'case 69b: a second server took the directory of one still draining'
+grep -Fq 'is already locked by a running server' "$WORK/serve69c.err" \
+  || fail 'case 69b: the refusal did not name the lock'
+wait "$SERVER_PID" || fail 'case 69b: the draining server exited nonzero'
+SERVER_PID=""
+grep -Fq 'serve: shutdown complete; connections drained' "$WORK/serve69b.out" \
+  || fail 'case 69b: no drained-exit log'
+require_empty "$WORK/serve69b.err" 'case 69b drain'
+start_server '' "$WORK/serve69d.out" "$WORK/serve69d.err"
+PORT69D=$(wait_for_port "$WORK/serve69d.out") \
+  || fail 'case 69b: no restart after the drain'
+client sync-get-record "$PORT69D" "$DID" "$COLLECTION" drain-ack "$RECORD_TEXT" \
+  || fail 'case 69b: acknowledged write absent after restart'
+kill -TERM "$SERVER_PID"
+wait "$SERVER_PID" || fail 'case 69b: restarted server did not stop cleanly'
+SERVER_PID=""
+require_empty "$WORK/serve69d.err" 'case 69b restart'
+
 # 70. A native binary that opens no signal watch keeps the ordinary SIGTERM
 # disposition (status 128+15), rather than silently intercepting it.
 "$WORK/appview" stall 0 >"$WORK/serve70.out" 2>"$WORK/serve70.err" &

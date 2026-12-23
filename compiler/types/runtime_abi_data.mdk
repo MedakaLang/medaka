@@ -2857,7 +2857,7 @@ runtimeAbiRows = [
       parameterHeads = ["Unit"],
       resultHead = "Result",
       canonicalSignature =
-        "v1:Unit -> <Stdin, Stdout> Result (Int, Int, String) StdioToken",
+        "v1:Unit -> <Signal, Stderr, Stdin, Stdout> Result (Int, Int, String) StdioToken",
     },
   ),
   (

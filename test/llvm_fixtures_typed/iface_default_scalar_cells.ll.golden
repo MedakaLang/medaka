@@ -461,35 +461,109 @@ else2:
 ; mdk-module impl.5f5f757365725f5f3a3a4b657965647c466c6f61747c.6f726465726564
 define internal tailcc i64 @mdk.default.7a5a5f35665f5f35665f757365725f35665f5f35665f5f33615f5f33615f4b65796564.6f726465726564.7a5a5f35665f5f35665f757365725f35665f5f35665f5f33615f5f33615f4b657965645f37635f466c6f61745f37635f(i64 %arg0, i64 %arg1, i64 %arg2) {
 entry:
-  %t0 = inttoptr i64 %arg1 to ptr
+  %t0 = inttoptr i64 %arg0 to ptr
   %t1 = getelementptr i8, ptr %t0, i64 8
-  %t2 = load double, ptr %t1
-  %t3 = inttoptr i64 %arg2 to ptr
-  %t4 = getelementptr i8, ptr %t3, i64 8
-  %t5 = load double, ptr %t4
-  %t6 = fcmp olt double %t2, %t5
-  %t7 = zext i1 %t6 to i64
-  %t8 = shl i64 %t7, 1
-  %t9 = or i64 %t8, 1
-  ret i64 %t9
+  %t2 = load i64, ptr %t1
+  %t3 = icmp eq i64 %t2, 0 ; slot __user__::Ord.lt
+  br i1 %t3, label %slotnull4, label %slotok4
+slotnull4:
+  notail call void @mdk_dispatch_no_impl()
+  unreachable
+slotok4:
+  %t5 = inttoptr i64 %t2 to ptr
+  %t6 = getelementptr i8, ptr %t5, i64 8
+  %t7 = load i64, ptr %t6
+  %t8 = inttoptr i64 %t7 to ptr
+  %t9 = load i64, ptr %t8
+  %t10 = icmp eq i64 %t9, 3
+  %t11 = inttoptr i64 %t7 to ptr
+  %t12 = getelementptr i8, ptr %t11, i64 8
+  %t13 = load i64, ptr %t12
+  %t14 = icmp ne i64 %t13, 0
+  %t15 = and i1 %t10, %t14
+  br i1 %t15, label %apfast16, label %apslow16
+apfast16:
+  %t17 = inttoptr i64 %t7 to ptr
+  %t18 = getelementptr i8, ptr %t17, i64 8
+  %t19 = load i64, ptr %t18
+  %t20 = inttoptr i64 %t19 to ptr
+  %t21 = musttail call tailcc i64 %t20(i64 %t7, i64 %t2, i64 %arg1, i64 %arg2)
+  ret i64 %t21
+apslow16:
+  %t22 = musttail call tailcc i64 @mdk.tailapply.3(i64 %t7, i64 %t2, i64 %arg1, i64 %arg2)
+  ret i64 %t22
 }
 
 ; mdk-module impl.5f5f757365725f5f3a3a4b657965647c537472696e677c.6f726465726564
 define internal tailcc i64 @mdk.default.7a5a5f35665f5f35665f757365725f35665f5f35665f5f33615f5f33615f4b65796564.6f726465726564.7a5a5f35665f5f35665f757365725f35665f5f35665f5f33615f5f33615f4b657965645f37635f537472696e675f37635f(i64 %arg0, i64 %arg1, i64 %arg2) {
 entry:
-  %t0 = notail call i64 @mdk_string_compare_raw(i64 %arg1, i64 %arg2)
-  %t1 = icmp slt i64 %t0, 0
-  %t2 = zext i1 %t1 to i64
-  %t3 = shl i64 %t2, 1
-  %t4 = or i64 %t3, 1
-  ret i64 %t4
+  %t0 = inttoptr i64 %arg0 to ptr
+  %t1 = getelementptr i8, ptr %t0, i64 8
+  %t2 = load i64, ptr %t1
+  %t3 = icmp eq i64 %t2, 0 ; slot __user__::Ord.lt
+  br i1 %t3, label %slotnull4, label %slotok4
+slotnull4:
+  notail call void @mdk_dispatch_no_impl()
+  unreachable
+slotok4:
+  %t5 = inttoptr i64 %t2 to ptr
+  %t6 = getelementptr i8, ptr %t5, i64 8
+  %t7 = load i64, ptr %t6
+  %t8 = inttoptr i64 %t7 to ptr
+  %t9 = load i64, ptr %t8
+  %t10 = icmp eq i64 %t9, 3
+  %t11 = inttoptr i64 %t7 to ptr
+  %t12 = getelementptr i8, ptr %t11, i64 8
+  %t13 = load i64, ptr %t12
+  %t14 = icmp ne i64 %t13, 0
+  %t15 = and i1 %t10, %t14
+  br i1 %t15, label %apfast16, label %apslow16
+apfast16:
+  %t17 = inttoptr i64 %t7 to ptr
+  %t18 = getelementptr i8, ptr %t17, i64 8
+  %t19 = load i64, ptr %t18
+  %t20 = inttoptr i64 %t19 to ptr
+  %t21 = musttail call tailcc i64 %t20(i64 %t7, i64 %t2, i64 %arg1, i64 %arg2)
+  ret i64 %t21
+apslow16:
+  %t22 = musttail call tailcc i64 @mdk.tailapply.3(i64 %t7, i64 %t2, i64 %arg1, i64 %arg2)
+  ret i64 %t22
 }
 
 ; mdk-module impl.5f5f757365725f5f3a3a4b657965647c496e747c.6f726465726564
 define internal tailcc i64 @mdk.default.7a5a5f35665f5f35665f757365725f35665f5f35665f5f33615f5f33615f4b65796564.6f726465726564.7a5a5f35665f5f35665f757365725f35665f5f35665f5f33615f5f33615f4b657965645f37635f496e745f37635f(i64 %arg0, i64 %arg1, i64 %arg2) {
 entry:
-  %t0 = notail call i64 @mdk_value_lt(i64 %arg1, i64 %arg2)
-  ret i64 %t0
+  %t0 = inttoptr i64 %arg0 to ptr
+  %t1 = getelementptr i8, ptr %t0, i64 8
+  %t2 = load i64, ptr %t1
+  %t3 = icmp eq i64 %t2, 0 ; slot __user__::Ord.lt
+  br i1 %t3, label %slotnull4, label %slotok4
+slotnull4:
+  notail call void @mdk_dispatch_no_impl()
+  unreachable
+slotok4:
+  %t5 = inttoptr i64 %t2 to ptr
+  %t6 = getelementptr i8, ptr %t5, i64 8
+  %t7 = load i64, ptr %t6
+  %t8 = inttoptr i64 %t7 to ptr
+  %t9 = load i64, ptr %t8
+  %t10 = icmp eq i64 %t9, 3
+  %t11 = inttoptr i64 %t7 to ptr
+  %t12 = getelementptr i8, ptr %t11, i64 8
+  %t13 = load i64, ptr %t12
+  %t14 = icmp ne i64 %t13, 0
+  %t15 = and i1 %t10, %t14
+  br i1 %t15, label %apfast16, label %apslow16
+apfast16:
+  %t17 = inttoptr i64 %t7 to ptr
+  %t18 = getelementptr i8, ptr %t17, i64 8
+  %t19 = load i64, ptr %t18
+  %t20 = inttoptr i64 %t19 to ptr
+  %t21 = musttail call tailcc i64 %t20(i64 %t7, i64 %t2, i64 %arg1, i64 %arg2)
+  ret i64 %t21
+apslow16:
+  %t22 = musttail call tailcc i64 @mdk.tailapply.3(i64 %t7, i64 %t2, i64 %arg1, i64 %arg2)
+  ret i64 %t22
 }
 
 ; mdk-module impl.5f5f757365725f5f3a3a4b657965647c466c6f61747c.6b65794f66
@@ -510,8 +584,8 @@ entry:
   ret i64 %arg0
 }
 
-; mdk-module impl.5f5f757365725f5f3a3a4f72647c466c6f61747c.6c6573735468616e
-define internal tailcc i64 @mdk.impl.466c6f6174.6c6573735468616e(i64 %arg0, i64 %arg1) {
+; mdk-module impl.5f5f757365725f5f3a3a4f72647c466c6f61747c.6c74
+define internal tailcc i64 @mdk.impl.466c6f6174.6c74(i64 %arg0, i64 %arg1) {
 entry:
   %t0 = inttoptr i64 %arg0 to ptr
   %t1 = getelementptr i8, ptr %t0, i64 8
@@ -526,8 +600,8 @@ entry:
   ret i64 %t9
 }
 
-; mdk-module impl.5f5f757365725f5f3a3a4f72647c537472696e677c.6c6573735468616e
-define internal tailcc i64 @mdk.impl.537472696e67.6c6573735468616e(i64 %arg0, i64 %arg1) {
+; mdk-module impl.5f5f757365725f5f3a3a4f72647c537472696e677c.6c74
+define internal tailcc i64 @mdk.impl.537472696e67.6c74(i64 %arg0, i64 %arg1) {
 entry:
   %t0 = notail call i64 @mdk_string_compare_raw(i64 %arg0, i64 %arg1)
   %t1 = icmp slt i64 %t0, 0
@@ -537,8 +611,8 @@ entry:
   ret i64 %t4
 }
 
-; mdk-module impl.5f5f757365725f5f3a3a4f72647c496e747c.6c6573735468616e
-define internal tailcc i64 @mdk.impl.496e74.6c6573735468616e(i64 %arg0, i64 %arg1) {
+; mdk-module impl.5f5f757365725f5f3a3a4f72647c496e747c.6c74
+define internal tailcc i64 @mdk.impl.496e74.6c74(i64 %arg0, i64 %arg1) {
 entry:
   %t0 = icmp slt i64 %arg0, %arg1
   %t1 = zext i1 %t0 to i64
@@ -554,9 +628,9 @@ entry:
 ; mdk-module program
 @mdk_program_abi_4 = constant i64 4
 ; mdk-module program
-define internal tailcc i64 @mdk.slot.5f5f757365725f5f3a3a4f72647c466c6f61747c.6c6573735468616e(i64 %clos, i64 %dict, i64 %arg0, i64 %arg1) {
+define internal tailcc i64 @mdk.slot.5f5f757365725f5f3a3a4f72647c466c6f61747c.6c74(i64 %clos, i64 %dict, i64 %arg0, i64 %arg1) {
 entry:
-  %t0 = musttail call tailcc i64 @mdk.impl.466c6f6174.6c6573735468616e(i64 %arg0, i64 %arg1)
+  %t0 = musttail call tailcc i64 @mdk.impl.466c6f6174.6c74(i64 %arg0, i64 %arg1)
   ret i64 %t0
 }
 
@@ -595,9 +669,9 @@ entry:
 }
 
 ; mdk-module program
-@mdk.slotclosure.5f5f757365725f5f3a3a4f72647c466c6f61747c.6c6573735468616e = internal constant [3 x i64] [i64 3, i64 ptrtoint (ptr @mdk.slot.5f5f757365725f5f3a3a4f72647c466c6f61747c.6c6573735468616e to i64), i64 ptrtoint (ptr @mdk.vectorcall.3 to i64)]
+@mdk.slotclosure.5f5f757365725f5f3a3a4f72647c466c6f61747c.6c74 = internal constant [3 x i64] [i64 3, i64 ptrtoint (ptr @mdk.slot.5f5f757365725f5f3a3a4f72647c466c6f61747c.6c74 to i64), i64 ptrtoint (ptr @mdk.vectorcall.3 to i64)]
 ; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..0 = internal constant [2 x i64] [i64 -3522064109247241529, i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a4f72647c466c6f61747c.6c6573735468616e to i64)]
+@mdk.gen.dictcell.70726f6772616d..0 = internal constant [2 x i64] [i64 -3522064109247241529, i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a4f72647c466c6f61747c.6c74 to i64)]
 ; mdk-module program
 define internal tailcc i64 @mdk.slot.5f5f757365725f5f3a3a4b657965647c466c6f61747c.6b65794f66(i64 %clos, i64 %dict, i64 %arg0) {
 entry:
@@ -653,16 +727,16 @@ entry:
 ; mdk-module program
 @mdk.gen.string.70726f6772616d..3 = private unnamed_addr constant { i64, i64, i64, [2 x i8] } { i64 1, i64 1, i64 1, [2 x i8] c"\62\00" }
 ; mdk-module program
-define internal tailcc i64 @mdk.slot.5f5f757365725f5f3a3a4f72647c537472696e677c.6c6573735468616e(i64 %clos, i64 %dict, i64 %arg0, i64 %arg1) {
+define internal tailcc i64 @mdk.slot.5f5f757365725f5f3a3a4f72647c537472696e677c.6c74(i64 %clos, i64 %dict, i64 %arg0, i64 %arg1) {
 entry:
-  %t0 = musttail call tailcc i64 @mdk.impl.537472696e67.6c6573735468616e(i64 %arg0, i64 %arg1)
+  %t0 = musttail call tailcc i64 @mdk.impl.537472696e67.6c74(i64 %arg0, i64 %arg1)
   ret i64 %t0
 }
 
 ; mdk-module program
-@mdk.slotclosure.5f5f757365725f5f3a3a4f72647c537472696e677c.6c6573735468616e = internal constant [3 x i64] [i64 3, i64 ptrtoint (ptr @mdk.slot.5f5f757365725f5f3a3a4f72647c537472696e677c.6c6573735468616e to i64), i64 ptrtoint (ptr @mdk.vectorcall.3 to i64)]
+@mdk.slotclosure.5f5f757365725f5f3a3a4f72647c537472696e677c.6c74 = internal constant [3 x i64] [i64 3, i64 ptrtoint (ptr @mdk.slot.5f5f757365725f5f3a3a4f72647c537472696e677c.6c74 to i64), i64 ptrtoint (ptr @mdk.vectorcall.3 to i64)]
 ; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..4 = internal constant [2 x i64] [i64 3675720891059119944, i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a4f72647c537472696e677c.6c6573735468616e to i64)]
+@mdk.gen.dictcell.70726f6772616d..4 = internal constant [2 x i64] [i64 3675720891059119944, i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a4f72647c537472696e677c.6c74 to i64)]
 ; mdk-module program
 define internal tailcc i64 @mdk.slot.5f5f757365725f5f3a3a4b657965647c537472696e677c.6b65794f66(i64 %clos, i64 %dict, i64 %arg0) {
 entry:
@@ -684,16 +758,16 @@ entry:
 ; mdk-module program
 @mdk.gen.dictcell.70726f6772616d..5 = internal constant [4 x i64] [i64 1842472865616454229, i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..4 to i64), i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a4b657965647c537472696e677c.6b65794f66 to i64), i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a4b657965647c537472696e677c.6f726465726564 to i64)]
 ; mdk-module program
-define internal tailcc i64 @mdk.slot.5f5f757365725f5f3a3a4f72647c496e747c.6c6573735468616e(i64 %clos, i64 %dict, i64 %arg0, i64 %arg1) {
+define internal tailcc i64 @mdk.slot.5f5f757365725f5f3a3a4f72647c496e747c.6c74(i64 %clos, i64 %dict, i64 %arg0, i64 %arg1) {
 entry:
-  %t0 = musttail call tailcc i64 @mdk.impl.496e74.6c6573735468616e(i64 %arg0, i64 %arg1)
+  %t0 = musttail call tailcc i64 @mdk.impl.496e74.6c74(i64 %arg0, i64 %arg1)
   ret i64 %t0
 }
 
 ; mdk-module program
-@mdk.slotclosure.5f5f757365725f5f3a3a4f72647c496e747c.6c6573735468616e = internal constant [3 x i64] [i64 3, i64 ptrtoint (ptr @mdk.slot.5f5f757365725f5f3a3a4f72647c496e747c.6c6573735468616e to i64), i64 ptrtoint (ptr @mdk.vectorcall.3 to i64)]
+@mdk.slotclosure.5f5f757365725f5f3a3a4f72647c496e747c.6c74 = internal constant [3 x i64] [i64 3, i64 ptrtoint (ptr @mdk.slot.5f5f757365725f5f3a3a4f72647c496e747c.6c74 to i64), i64 ptrtoint (ptr @mdk.vectorcall.3 to i64)]
 ; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..6 = internal constant [2 x i64] [i64 -54051695436414980, i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a4f72647c496e747c.6c6573735468616e to i64)]
+@mdk.gen.dictcell.70726f6772616d..6 = internal constant [2 x i64] [i64 -54051695436414980, i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a4f72647c496e747c.6c74 to i64)]
 ; mdk-module program
 define internal tailcc i64 @mdk.slot.5f5f757365725f5f3a3a4b657965647c496e747c.6b65794f66(i64 %clos, i64 %dict, i64 %arg0) {
 entry:
@@ -714,6 +788,32 @@ entry:
 @mdk.slotclosure.5f5f757365725f5f3a3a4b657965647c496e747c.6f726465726564 = internal constant [3 x i64] [i64 3, i64 ptrtoint (ptr @mdk.slot.5f5f757365725f5f3a3a4b657965647c496e747c.6f726465726564 to i64), i64 ptrtoint (ptr @mdk.vectorcall.3 to i64)]
 ; mdk-module program
 @mdk.gen.dictcell.70726f6772616d..7 = internal constant [4 x i64] [i64 -3522267172021662167, i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..6 to i64), i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a4b657965647c496e747c.6b65794f66 to i64), i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a4b657965647c496e747c.6f726465726564 to i64)]
+; mdk-module program
+define internal tailcc i64 @mdk.tailapply.3(i64 %clos, i64 %arg0, i64 %arg1, i64 %arg2) noinline {
+entry:
+  %argv = alloca i64, i64 3
+  %transfer = alloca { ptr, i64, ptr }
+  %t0 = getelementptr i64, ptr %argv, i64 0
+  store i64 %arg0, ptr %t0
+  %t1 = getelementptr i64, ptr %argv, i64 1
+  store i64 %arg1, ptr %t1
+  %t2 = getelementptr i64, ptr %argv, i64 2
+  store i64 %arg2, ptr %t2
+  %value = notail call i64 @mdk_apply_tail(i64 %clos, i64 3, ptr %argv, ptr %transfer)
+  %adapter = load ptr, ptr %transfer
+  %ready = icmp ne ptr %adapter, null
+  br i1 %ready, label %invoke, label %done
+done:
+  ret i64 %value
+invoke:
+  %cw.slot = getelementptr { ptr, i64, ptr }, ptr %transfer, i32 0, i32 1
+  %cw = load i64, ptr %cw.slot
+  %args.slot = getelementptr { ptr, i64, ptr }, ptr %transfer, i32 0, i32 2
+  %args = load ptr, ptr %args.slot
+  %result = musttail call tailcc i64 %adapter(i64 %cw, ptr %args)
+  ret i64 %result
+}
+
 ; mdk-module image
 @mdk.gen.dictcell.696d616765..0 = internal constant [2 x { ptr, ptr, i64 }] [{ ptr, ptr, i64 } { ptr @mdk.vectorcall.3, ptr @mdk.vectortail.3, i64 3 }, { ptr, ptr, i64 } { ptr @mdk.vectorcall.2, ptr @mdk.vectortail.2, i64 2 }]
 ; mdk-module image

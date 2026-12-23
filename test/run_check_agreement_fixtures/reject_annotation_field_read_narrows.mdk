@@ -1,0 +1,7 @@
+-- Two records declare `v`, so the read waits for its receiver.  The annotation gives it,
+-- and the read makes the annotation's `b` an `Int`.
+data P a = P { v : a, n : Int }
+
+data Q a = Q { v : a, m : Int }
+
+main = println (((q => q.v + (1 : Int)) : P b -> Int) (P { v = 1, n = 1 }))

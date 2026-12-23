@@ -39,8 +39,7 @@ import tools.test_decls.{
 }
 import tools.test_doctests.{DoctestTrees(..), doctestReport, runChosenOn}
 import tools.test_gate.{
-  GateRule(..), TestReportError(..), exemptNotice, gateRefusal, gateRuleFor,
-  loadFailure, renderTestReportError
+  TestReportError(..), gateRefusal, loadFailure, renderTestReportError
 }
 import tools.test_options.{
   Report(..), TestOptions, engineNotReady, enginesReady
@@ -163,8 +162,6 @@ runTestUnderProfile options report runtimeP path roots =
             decls = targetDesugared source,
             roots = roots,
           }
-          let rule = gateRuleFor options.engines target
-          exemptNotice rule target
           match loadTargetPins target
             Err err =>
               ePutStrLn err
@@ -173,21 +170,19 @@ runTestUnderProfile options report runtimeP path roots =
               holdTestPrelude True inputs
               -- The prelude halves go through the content-keyed `desugaredPrelude`
               -- memo; only the user source is parsed and desugared fresh here.
-              driveAll options report (testPrelude inputs) target rule pins
+              driveAll options report (testPrelude inputs) target pins
 
 driveAll : TestOptions ->
   Report ->
   TestPrelude ->
   TestTarget ->
-  GateRule ->
   TargetPins ->
   <IO> Bool
-driveAll options report prelude target rule pins
-  | hasUseDecls target.decls =
-    driveMulti options report prelude target rule pins
-  | otherwise = match singleFileGate prelude target rule
+driveAll options report prelude target pins
+  | hasUseDecls target.decls = driveMulti options report prelude target pins
+  | otherwise = match singleFileGate prelude target
     Err err =>
-      ePutStrLn (gateRefusal rule target err)
+      ePutStrLn (gateRefusal target err)
       False
     Ok held => driveSingle options report prelude target held pins
 
@@ -195,10 +190,9 @@ driveMulti : TestOptions ->
   Report ->
   TestPrelude ->
   TestTarget ->
-  GateRule ->
   TargetPins ->
   <IO> Bool
-driveMulti options report prelude target rule pins =
+driveMulti options report prelude target pins =
   currentEvalFile := target.path
   let allExamples = targetExamples target.source
   let batch =
@@ -207,7 +201,6 @@ driveMulti options report prelude target rule pins =
   let gated = prepareMulti MultiRequest {
     prelude = prelude,
     target = target,
-    rule = rule,
     treeUse = treeUseOf options.engines target allExamples,
     batch = batch,
     stdlibTrees = FromShippedFiles,
@@ -215,7 +208,7 @@ driveMulti options report prelude target rule pins =
   }
   match gated
     Err err =>
-      ePutStrLn (gateRefusal rule target err)
+      ePutStrLn (gateRefusal target err)
       False
     Ok (prepared, judged) =>
       if filterMatchedNothing options.filter target then
@@ -545,9 +538,8 @@ runTestDeclsPinned options report target pins rows
 -- see a miscompile, so a caller that asked for the interpreter presents its rows
 -- as passing under eval, never as an unqualified pass.
 --
--- Under `PropsOnly` the `test "…"` phase is not evaluated:
--- medaka_test passes it, because a panicking body would end the MCP server for a
--- result the tool does not report.
+-- Under `PropsOnly` the `test "…"` phase is not evaluated: medaka_test passes it,
+-- because the tool does not report that phase.
 export
 runTestGradedReport : TestOptions ->
   PreludeInputs ->
@@ -566,16 +558,15 @@ reportPinned : TestOptions ->
   <IO> Result TestReportError GradedReport
 reportPinned options inputs target pins =
   let prelude = testPrelude inputs
-  let rule = gateRuleFor options.engines target
   -- A panic during a graded run names the target, as `driveSingle`/`driveMulti`
   -- do for the printing arm.
   currentEvalFile := target.path
   if hasUseDecls target.decls then
-    reportMulti options prelude target rule pins
+    reportMulti options prelude target pins
   else
     map
-      (held => reportSingle options prelude target rule held pins)
-      (singleFileGate prelude target rule)
+      (held => reportSingle options prelude target held pins)
+      (singleFileGate prelude target)
 
 -- The import-bearing arm of `runTestGradedReport`: the SAME one load + one
 -- elaboration + one gate `medaka test`'s printing arm uses (`driveMulti`), so
@@ -583,17 +574,15 @@ reportPinned options inputs target pins =
 reportMulti : TestOptions ->
   TestPrelude ->
   TestTarget ->
-  GateRule ->
   TargetPins ->
   <IO> Result TestReportError GradedReport
-reportMulti options prelude target rule pins =
+reportMulti options prelude target pins =
   let allExamples = targetExamples target.source
   let batch =
     doctestBatch target.decls (filterExamplesByName options.filter allExamples)
   let gated = prepareMulti MultiRequest {
     prelude = prelude,
     target = target,
-    rule = rule,
     treeUse = treeUseOf options.engines target allExamples,
     batch = batch,
     stdlibTrees = FromSource,
@@ -611,7 +600,6 @@ reportMulti options prelude target rule pins =
         doctests = doctests,
         props = props,
         tests = tests,
-        typecheckSkipped = rule == JudgeNames,
       })
     gated
 
@@ -621,11 +609,10 @@ reportMulti options prelude target rule pins =
 reportSingle : TestOptions ->
   TestPrelude ->
   TestTarget ->
-  GateRule ->
   Option ProgramTrees ->
   TargetPins ->
   <IO> GradedReport
-reportSingle options prelude target rule held pins =
+reportSingle options prelude target held pins =
   let examples =
     filterExamplesByName options.filter (targetExamples target.source)
   let (batch, examplesProgram) = singleExamplesResolved prelude target examples
@@ -651,7 +638,6 @@ reportSingle options prelude target rule held pins =
     doctests = doctests,
     props = props,
     tests = tests,
-    typecheckSkipped = rule == JudgeNames,
   }
 
 -- Original single-file path, unchanged: read <MEDAKA_ROOT>/stdlib sources,

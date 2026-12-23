@@ -93,9 +93,7 @@ the subject imports under another name (`import m.{a as b}`) is not carried, bec
   one project root).
 
 The relation is physical, not a comparison of module ids. Stdlib module ids are bare names, so
-an id rule would let a user's root-level `net_test.mdk` see stdlib `net`'s private names. The
-path canonicalization matches `isNewVehiclePath` in `compiler/tools/test_gate.mdk`, which
-already classifies sibling files.
+an id rule would let a user's root-level `net_test.mdk` see stdlib `net`'s private names.
 
 ### 3.4 Example
 

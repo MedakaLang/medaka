@@ -723,8 +723,37 @@ IDENT "j"
 LPAREN
 UPPER "Vector"
 IDENT "backing"
-UNDERSCORE
+IDENT "len"
 RPAREN
+INDENT
+PIPE
+IDENT "i"
+LT
+INT 0
+OR
+IDENT "i"
+GEQ
+BANG
+IDENT "len"
+EQUAL
+IDENT "indexErrorAt"
+IDENT "i"
+NEWLINE
+PIPE
+IDENT "j"
+LT
+INT 0
+OR
+IDENT "j"
+GEQ
+BANG
+IDENT "len"
+EQUAL
+IDENT "indexErrorAt"
+IDENT "j"
+NEWLINE
+PIPE
+IDENT "otherwise"
 EQUAL
 INDENT
 LET
@@ -740,22 +769,21 @@ IDENT "arrayGetUnsafe"
 IDENT "i"
 IDENT "arr"
 NEWLINE
-LET
-IDENT "xj"
-EQUAL
+IDENT "arraySetUnsafe"
+IDENT "i"
+LPAREN
 IDENT "arrayGetUnsafe"
 IDENT "j"
 IDENT "arr"
-NEWLINE
-IDENT "arraySetUnsafe"
-IDENT "i"
-IDENT "xj"
+RPAREN
 IDENT "arr"
 NEWLINE
 IDENT "arraySetUnsafe"
 IDENT "j"
 IDENT "xi"
 IDENT "arr"
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -825,6 +853,61 @@ IDENT "n"
 NEWLINE
 DEDENT
 NEWLINE
+IDENT "rebuildInPlace"
+COLON
+UPPER "Vector"
+IDENT "a"
+ARROW
+LPAREN
+UPPER "Array"
+IDENT "a"
+ARROW
+UPPER "Int"
+ARROW
+LT
+IDENT "e"
+GT
+UPPER "Int"
+RPAREN
+ARROW
+LT
+IDENT "e"
+GT
+UPPER "Unit"
+NEWLINE
+IDENT "rebuildInPlace"
+LPAREN
+UPPER "Vector"
+IDENT "backing"
+IDENT "len"
+RPAREN
+IDENT "body"
+EQUAL
+INDENT
+LET
+IDENT "arr"
+EQUAL
+BANG
+IDENT "backing"
+NEWLINE
+LET
+IDENT "kept"
+EQUAL
+IDENT "body"
+IDENT "arr"
+BANG
+IDENT "len"
+NEWLINE
+IDENT "backing"
+COLONEQ
+IDENT "arr"
+NEWLINE
+IDENT "len"
+COLONEQ
+IDENT "kept"
+NEWLINE
+DEDENT
+NEWLINE
 IDENT "mapInPlaceGo"
 COLON
 LPAREN
@@ -924,19 +1007,25 @@ UPPER "Unit"
 NEWLINE
 IDENT "mapInPlace"
 IDENT "f"
-LPAREN
-UPPER "Vector"
-IDENT "backing"
-IDENT "len"
-RPAREN
+IDENT "v"
 EQUAL
+IDENT "rebuildInPlace"
+IDENT "v"
+LPAREN
+IDENT "arr"
+IDENT "n"
+FAT_ARROW
+INDENT
 IDENT "mapInPlaceGo"
 IDENT "f"
-BANG
-IDENT "backing"
+IDENT "arr"
 INT 0
-BANG
-IDENT "len"
+IDENT "n"
+NEWLINE
+IDENT "n"
+NEWLINE
+DEDENT
+RPAREN
 NEWLINE
 IDENT "filterInPlaceGo"
 COLON
@@ -1059,28 +1148,14 @@ UPPER "Unit"
 NEWLINE
 IDENT "filterInPlace"
 IDENT "p"
+IDENT "v"
+EQUAL
+IDENT "rebuildInPlace"
+IDENT "v"
 LPAREN
-UPPER "Vector"
-IDENT "backing"
-IDENT "len"
-RPAREN
-EQUAL
-INDENT
-LET
-IDENT "kept"
-EQUAL
 IDENT "filterInPlaceGo"
 IDENT "p"
-BANG
-IDENT "backing"
-BANG
-IDENT "len"
-NEWLINE
-IDENT "len"
-COLONEQ
-IDENT "kept"
-NEWLINE
-DEDENT
+RPAREN
 NEWLINE
 EXPORT
 NEWLINE
@@ -1504,12 +1579,14 @@ UPPER "Unit"
 NEWLINE
 IDENT "sortInPlaceBy"
 IDENT "cmp"
-LPAREN
-UPPER "Vector"
-IDENT "backing"
-IDENT "len"
-RPAREN
+IDENT "v"
 EQUAL
+IDENT "rebuildInPlace"
+IDENT "v"
+LPAREN
+IDENT "arr"
+IDENT "n"
+FAT_ARROW
 INDENT
 LET
 IDENT "sorted"
@@ -1520,23 +1597,20 @@ IDENT "sortBy"
 IDENT "cmp"
 LPAREN
 IDENT "toArray"
-LPAREN
-UPPER "Vector"
-IDENT "backing"
-IDENT "len"
-RPAREN
+IDENT "v"
 RPAREN
 NEWLINE
 IDENT "arrayBlit"
 IDENT "sorted"
 INT 0
-BANG
-IDENT "backing"
+IDENT "arr"
 INT 0
-BANG
-IDENT "len"
+IDENT "n"
+NEWLINE
+IDENT "n"
 NEWLINE
 DEDENT
+RPAREN
 NEWLINE
 EXPORT
 NEWLINE

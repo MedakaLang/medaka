@@ -1,0 +1,22 @@
+import runtime.*
+import stdio_async.{open, release}
+
+-- Whether appending to [path] was refused.
+refuses : (path : String) -> <FileWrite path> Bool
+refuses path = isErr (appendFileExceptStdout path "x\n")
+
+-- Run with standard output sent to the file the first argument names, and
+-- standard error to the file the second names.
+main : <FileWrite, Signal, Stderr, Stdin, Stdout> Unit
+main = match args ()
+  [out, err] =>
+    let before = refuses out
+    match open ()
+      Err _ => ePutStrLn "open-failed"
+      Ok channel =>
+        let during = refuses out
+        let stderrFile = refuses err
+        match release channel
+          Err _ => ePutStrLn "release-failed"
+          Ok () => println (debug (before, during, stderrFile, refuses out))
+  _ => ePutStrLn "usage"

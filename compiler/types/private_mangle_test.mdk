@@ -479,11 +479,25 @@ test "reserved constructors are never mangled" = expectAll [
           ("amod", "public export data Opt = None | Mk\n"),
           ("app", "main = 1\n"),
         ]))),
-  expectTrue (isReservedCtor "Cons"),
   expectTrue (isReservedCtor "False"),
   expectFalse (isReservedCtor "Pass"),
   expectFalse (isReservedCtor "Wid"),
 ]
+
+test "a declared Cons or Nil is mangled like any other constructor" = expectAll
+  [
+    expectEqual
+      ["m616d6f64__Nil", "m616d6f64__Cons"]
+      (ctorNames
+        (declsOf
+          "amod"
+          (mangled [
+            ("amod", "public export data L = Nil | Cons Int L\n"),
+            ("app", "main = 1\n"),
+          ]))),
+    expectFalse (isReservedCtor "Cons"),
+    expectFalse (isReservedCtor "Nil"),
+  ]
 
 test "mangledName and sanitizeId build a legal module-qualified symbol" = expectAll
   [

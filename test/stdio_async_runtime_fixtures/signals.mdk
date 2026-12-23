@@ -18,7 +18,7 @@ exposed () =
   run (sleep (seconds 20))
   say "nothing came"
 
-opened : Unit -> <Stdin, Stdout> Stdio
+opened : Unit -> <Signal, Stderr, Stdin, Stdout> Stdio
 opened () = match open ()
   Ok channel => channel
   Err _ => panic "open failed"

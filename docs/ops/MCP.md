@@ -62,6 +62,12 @@ the same diagnostic in `typeDiagnostics`.
 Malformed entry source also returns structured parse diagnostics before the
 test gate, and leaves the MCP session open.
 
+A program `medaka_test` runs gets an empty standard input, never the server's request
+stream. With `engine: "eval"` the file runs in a child process, so a doctest that ends
+the interpreter (an extern it does not have, such as `readFile`, or a panic) ends that
+child alone: the result is text with `isError` set, it quotes the abort, and it gives no
+test in the file a verdict.
+
 Inline `source` is checked in no project: the working directory's `medaka.toml` is not
 read and a module of the working directory is not found. Its imports are the stdlib's, so
 an unknown module is `R-MODULE-LOAD` `unknown module: <name>; available modules: …`, and
@@ -259,7 +265,7 @@ The `protocolVersion` a client asks for in `initialize` decides it (#848):
 | Tool | `structuredContent` |
 |------|---------------------|
 | `medaka_check`, `medaka_lint` | `{"files": [{"file", "diagnostics"}]}` |
-| `medaka_test` | the report: `file`, `engine`, `typeError`?, `typeDiagnostics`?, `typecheckSkipped`?, `testDeclsSkipped`, `doctests`, `properties`, `summary` (the text form's `note` is left out) |
+| `medaka_test` | the report: `file`, `engine`, `typeError`?, `typeDiagnostics`?, `testDeclsSkipped`, `doctests`, `properties`, `summary` (the text form's `note` is left out) |
 | `medaka_symbols` with `file` alone | `{"symbols": […], "origin", "completeness", "stop", "invalidRegions", "diagnostics"}` |
 | `medaka_symbols` with `query` | `{"snapshot", "total", "symbols": [{"handle", "name", "kind", "module", "owner"?, "public", "uri", "range", "signature", "doc"?, "body"?}], "nextCursor"?, "incomplete"?}` |
 | `medaka_definition` | a hit is `{"locations": [{"uri", "range"}]}`; a miss is `{"matches": [], "note", "identifiersOnLine"?}`; an ambiguous `symbol` is `{"ambiguous", "symbol", "matches": [{"col", "result"}]}`; several candidates for one name are `{"ambiguous", "note", "matches": [a symbol row]}` |
@@ -446,9 +452,8 @@ A job keeps its first 50 failures, 2000 characters of any text, and reads at mos
 of report per file. A finished job is kept for an hour, the last 20 of them. No job
 outlives its connection.
 
-A job is no truer than `medaka test`: under `eval` a file without doctests is run without
-checking its types (#1445), which a remark says, and doctests that need a module's own
-identity through an import can be wrong (#1223).
+A job is no truer than `medaka test`: doctests that need a module's own identity through
+an import can be wrong (#1223).
 
 #### Which compiler it was
 
@@ -513,7 +518,7 @@ subagent's worktree and can report a failure while calls succeed. Make a call.
   `medaka test` defaults to, so the two agree on a file (#3441); it costs one
   clang build per call. Pass `engine: "eval"` for the interpreter, whose
   results must be reported as "passes under eval," never an unqualified
-  "passes" (#81). Property tests always run under the interpreter. The
+  "passes" (#81). The engine runs the doctests and the property tests alike. The
   payload's `engine` field says which engine produced a result, as does its text
   (the `note` field, or the summary's first line).
 - ⚠️ **The ranges of a `medaka_symbols` outline are LINE-granular** —

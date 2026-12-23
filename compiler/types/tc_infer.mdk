@@ -40,6 +40,8 @@ import types.tc_types.{
   RecordInfo,
   RecordSubst,
   ScopedMember,
+  SigVars,
+  PredicateSlot,
 }
 import types.tc_mono.{
   authRoots,
@@ -67,6 +69,7 @@ import types.tc_mono.{
   schemeMono,
   tconBuiltin,
   tupleMono,
+  tyVarNames,
 }
 import types.tc_diag_text.{
   annotationRowMsg,
@@ -147,6 +150,7 @@ import types.tc_unify.{
   recordFileValueFlow,
   refStored,
   settleFieldReads,
+  settlePatLitsSince,
   unify,
   unifyIn,
   unifyIntoOrd,
@@ -156,6 +160,8 @@ import types.tc_unify.{
   wantAuthority,
   zipBindFrom,
   closeScope,
+  lowerToCurrent,
+  monoUnboundVarLevels,
 }
 import types.tc_decls_types.{signatureSpine}
 import types.tc_decls.{
@@ -168,6 +174,7 @@ import types.tc_decls.{
 }
 import types.tc_solve.{
   goalsMark,
+  improveAnnotatedGoals,
   improveLocalGoals,
   isLocalAbsName,
   pushLocalDictApp,
@@ -176,12 +183,13 @@ import types.tc_solve_givens.{stateContext}
 import types.tc_solve_check.{
   callOblsWindow,
   checkWrittenContext,
-  gateRefutes,
+  gateRefutesSigned,
   declaredPredicateSlots,
   finalizeNumBoundary,
   localNumGuard,
   memberTiedSurvivors,
   numConstrainedIds,
+  withKnownSupers,
 }
 import types.tc_shadow.{methodCellOf, standaloneValueBinding}
 import types.tc_effects.{
@@ -354,6 +362,7 @@ import support.util.{
   joinWith,
   listLen,
   zipL,
+  filterList,
 }
 import types.effect_infer.{captureEffects}
 import frontend.exhaust.{
@@ -2591,38 +2600,97 @@ storedAt env members elem =
   each ((e, ty) => recordValueFileBound env.teDyn.dcModule e elem ty) members
 
 inferAnnot : TcEnv -> Expr -> Ty -> Mono
-inferAnnot env e ty =
+inferAnnot env e ty
+  | isEmptyL (tyVarNames ty) =
+    let (annot, _, _) = inferAscribed env e ty
+    annot
+  | otherwise = inferAnnotOverVars env e ty
+
+-- [e] at the type [ty] writes, with [ty]'s type variables, and its rows and authorities.
+inferAscribed : TcEnv -> Expr -> Ty -> (Mono, List (String, Mono), SigVars)
+inferAscribed env e ty =
   checkAnnotationRow env.teDyn.dcModule ty
-  let oblN0 = wMark env.teDyn.dcModule.mcCells.implObls
-  let callN0 = wMark env.teDyn.dcModule.mcCells.obls
   let t = infer env e
-  let pair = astTypeFreshTbl env.teDyn.dcModule ty
-  let annot = fst pair
+  let (annot, written, sigVars) = astTypeFreshTbl env.teDyn.dcModule ty
   -- The annotated expression flows into the written type as an argument
   -- into its parameter: a qualified annotation bounds its abstraction.
   argumentIntoOrd True env (Some e) annot t
-  checkAnnotTooGeneral env.teDyn.dcModule ty (map snd (snd pair))
-  -- The written variables are declared for the annotated expression's goals.
+  (annot, written, sigVars)
+
+-- An annotation with type variables.  It is inferred one level in, so a variable that met
+-- one of the enclosing binder's stands below the annotation's own.  Such a variable is the
+-- binder's: its goals are held to the binder's context, not to this one (DICT §3).
+inferAnnotOverVars : TcEnv -> Expr -> Ty -> Mono
+inferAnnotOverVars env e ty =
+  let mctx = env.teDyn.dcModule
+  let oblN0 = wMark mctx.mcCells.implObls
+  let callN0 = wMark mctx.mcCells.obls
+  let lits0 = listLen mctx.mcCells.patLitDeferred.value
+  enterLevel mctx ()
+  let (annot, written, sigVars) = inferAscribed env e ty
+  -- The written type can give a held field read its receiver, and the read can then fix
+  -- one of the annotation's variables.
+  settleFieldReads mctx False
+  let own =
+    filterList (snd >> standsAtLevel mctx.mcCells.currentLevel.value) written
+  settlePatLitsSince env.teDyn lits0 (map snd own)
+  checkAnnotTooGeneral mctx ty (map snd written)
+  -- The annotation's variables are declared for the annotated expression's goals.
   -- Past it they are not: an annotated local that generalizes declares them as
   -- its quantified variables, and one that does not leaves them to its binder.
-  let annotation = [("", ty, snd pair)]
+  let given = writtenPredicates mctx ty written sigVars
+  checkAnnotatedGoals env (ty, own, given) oblN0 callN0
+  exitLevel mctx ()
+  lowerToCurrent mctx annot
+  annot
+
+-- Holds the goals recorded since the marks to an annotation: its type, its own variables
+-- and the predicates its context states.
+checkAnnotatedGoals : TcEnv ->
+  (Ty, List (String, Mono), List PredicateSlot) ->
+  Int ->
+  Int ->
+  Unit
+checkAnnotatedGoals env (ty, own, given) oblN0 callN0 =
+  let mctx = env.teDyn.dcModule
+  let annotation = [("", ty, own)]
   let declared = sccProtectedSignatureIds annotation
   if omSize declared == 0 then
     ()
   else
+    let goals =
+      wWindow mctx.mcCells.implObls oblN0 ++ callUOblsWindow mctx callN0
+    improveAnnotatedGoals env.teDyn declared goals
     checkWrittenContext
-      env.teDyn.dcModule
+      mctx
       WrittenContext {
-        wcBinder = DeclaredByAnnotation,
+        wcBinder = DeclaredByAnnotation (captureScope mctx ()),
         wcVarMaps = annotation,
         wcVars = declared,
         wcRigid = declared,
-        wcGivens = [],
-        wcReported = gateRefutes env.teDyn.dcModule,
+        wcGivens = withKnownSupers mctx given,
+        wcReported = gateRefutesSigned mctx,
       }
-      (wWindow env.teDyn.dcModule.mcCells.implObls oblN0
-        ++ callUOblsWindow env.teDyn.dcModule callN0)
-  annot
+      goals
+
+-- The predicates the context of [ty] states.
+writtenPredicates : ModuleCtx ->
+  Ty ->
+  List (String, Mono) ->
+  SigVars ->
+  List PredicateSlot
+writtenPredicates mctx ty tvs sigVars =
+  declaredPredicateSlots
+    (constraintVarIfaceMonos (sigConstraints ty) tvs)
+    (constraintVarArgMonos
+      mctx
+      (sigConstraints ty)
+      (sigConstraintArgTys ty)
+      sigVars
+      tvs)
+
+standsAtLevel : Int -> Mono -> Bool
+standsAtLevel level t = allList (snd >> (>= level)) (monoUnboundVarLevels t)
 
 -- An annotated expression is evaluated where it stands, by no call, so a row its
 -- type leads with would be a bound that holds nothing.

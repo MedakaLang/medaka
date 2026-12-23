@@ -1,8 +1,8 @@
 # META
-source_lines=1915
+source_lines=1922
 stages=DESUGAR,MARK
 # SOURCE
-import frontend.runtime_constructors.{namedRuntimeCtor}
+import frontend.runtime_constructors.{RuntimeCtorId(..), namedRuntimeCtor}
 import support.symbol_encoding.{encodePair, hashName, posMod}
 import types.symbol_origins.{SymbolOrigins, emptyOrigins, addUnitOrigins}
 -- UNIVERSAL PER-MODULE NAME MANGLING for the flat multi-module EMIT path.
@@ -67,9 +67,12 @@ import types.symbol_origins.{SymbolOrigins, emptyOrigins, addUnitOrigins}
 --     spelling too unless it has bind clauses (`externSymbolName`).
 --   • interface/impl method names, dict names — they have their own naming in the
 --     emitter (impl keys), and are not DFunDef/DData binders this pass touches.
---   • RESERVED constructors (Cons/Nil/Some/None/Ok/Err/Lt/Eq/Gt/True/False) — the
+--   • RESERVED constructors (Some/None/Ok/Err/Lt/Eq/Gt/True/False) — the
 --     emitter gives these fixed reserved tags (llvm_emit.mdk `reservedTag`); mangling
 --     would lose the tag.  Excluded at the ctor-export step (`isReservedCtor`).
+--     `Cons`/`Nil` are not among them: source spells the built-in list `::`/`[]`, so
+--     a declared `Cons` or `Nil` is an ordinary constructor and is mangled, and the
+--     bare words reach a backend only as its own names for the list's cells.
 --
 -- CONSTRUCTOR MANGLING (the cross-module ctor-name-collision fix).  The flat emit
 -- path also folds EVERY module's `DData`/`DNewtype` ctors into ONE global
@@ -862,13 +865,17 @@ variantCtorName : Variant -> String
 variantCtorName (Variant n _) = n
 
 -- The emitter's fixed-tag constructors (reservedTag + True/False immediates in
--- llvm_emit.mdk).  Mangling any of these would break the reserved-tag match.
+-- llvm_emit.mdk) that source can name.  Mangling any of these would break the
+-- reserved-tag match.  `Cons` and `Nil` have fixed tags too, but no source name
+-- denotes them, so a declaration so spelled must not reach a tag table bare.
 nonReservedCtor : String -> Bool
 nonReservedCtor n = not (isReservedCtor n)
 
 export
 isReservedCtor : String -> Bool
-isReservedCtor n = isSome (namedRuntimeCtor n)
+isReservedCtor n = match namedRuntimeCtor n
+  Some RuntimeCons | Some RuntimeNil | None => False
+  Some _ => True
 
 -- ── the unit's CONSTRUCTOR rename map ─────────────────────────────────────────
 -- local ctors → `<mid>__<ctor>` (local shadows imports), then imported ctors →
@@ -1919,7 +1926,7 @@ stripModPrefix n = match stringIndexOf "__" n
   None => n
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "runtime_constructors") ((mem "namedRuntimeCtor" false))))
+(DUse false (UseGroup ("frontend" "runtime_constructors") ((mem "RuntimeCtorId" true) (mem "namedRuntimeCtor" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false) (mem "hashName" false) (mem "posMod" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigins" false) (mem "emptyOrigins" false) (mem "addUnitOrigins" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "sourceExternSymbol" false) (mem "externDisplayName" false))))
@@ -2044,7 +2051,7 @@ stripModPrefix n = match stringIndexOf "__" n
 (DTypeSig false "nonReservedCtor" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "nonReservedCtor" ((PVar "n")) (EApp (EVar "not") (EApp (EVar "isReservedCtor") (EVar "n"))))
 (DTypeSig true "isReservedCtor" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isReservedCtor" ((PVar "n")) (EApp (EVar "isSome") (EApp (EVar "namedRuntimeCtor") (EVar "n"))))
+(DFunDef false "isReservedCtor" ((PVar "n")) (EMatch (EApp (EVar "namedRuntimeCtor") (EVar "n")) (arm (POr (PCon "Some" (PCon "RuntimeCons")) (PCon "Some" (PCon "RuntimeNil")) (PCon "None")) () (EVar "False")) (arm (PCon "Some" PWild) () (EVar "True"))))
 (DTypeSig false "buildUnitCtorRenameMap" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
 (DFunDef false "buildUnitCtorRenameMap" ((PVar "mid") (PVar "ctorExportsPerUnit") (PVar "decls")) (EBlock (DoLet false false (PVar "localCtors") (EApp (EVar "dedup") (EApp (EVar "unitLocalCtorNames") (EVar "decls")))) (DoLet false false (PVar "localEntries") (EApp (EApp (EVar "flatMap") (EApp (EVar "localCtorRenameEntry") (EVar "mid"))) (EVar "localCtors"))) (DoLet false false (PVar "importEntries") (EApp (EApp (EApp (EVar "ctorImportEntries") (EVar "mid")) (EVar "ctorExportsPerUnit")) (EVar "decls"))) (DoExpr (EBinOp "++" (EVar "localEntries") (EVar "importEntries")))))
 (DTypeSig false "unitLocalCtorNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
@@ -2334,7 +2341,7 @@ stripModPrefix n = match stringIndexOf "__" n
 (DFunDef false "stripModPrefix" ((PVar "n")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "__"))) (EVar "n")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EApp (EVar "stringLength") (EVar "n"))) (EVar "n"))) (arm (PCon "None") () (EVar "n"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "runtime_constructors") ((mem "namedRuntimeCtor" false))))
+(DUse false (UseGroup ("frontend" "runtime_constructors") ((mem "RuntimeCtorId" true) (mem "namedRuntimeCtor" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false) (mem "hashName" false) (mem "posMod" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigins" false) (mem "emptyOrigins" false) (mem "addUnitOrigins" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "sourceExternSymbol" false) (mem "externDisplayName" false))))
@@ -2459,7 +2466,7 @@ stripModPrefix n = match stringIndexOf "__" n
 (DTypeSig false "nonReservedCtor" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "nonReservedCtor" ((PVar "n")) (EApp (EVar "not") (EApp (EVar "isReservedCtor") (EVar "n"))))
 (DTypeSig true "isReservedCtor" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isReservedCtor" ((PVar "n")) (EApp (EVar "isSome") (EApp (EVar "namedRuntimeCtor") (EVar "n"))))
+(DFunDef false "isReservedCtor" ((PVar "n")) (EMatch (EApp (EVar "namedRuntimeCtor") (EVar "n")) (arm (POr (PCon "Some" (PCon "RuntimeCons")) (PCon "Some" (PCon "RuntimeNil")) (PCon "None")) () (EVar "False")) (arm (PCon "Some" PWild) () (EVar "True"))))
 (DTypeSig false "buildUnitCtorRenameMap" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
 (DFunDef false "buildUnitCtorRenameMap" ((PVar "mid") (PVar "ctorExportsPerUnit") (PVar "decls")) (EBlock (DoLet false false (PVar "localCtors") (EApp (EVar "dedup") (EApp (EVar "unitLocalCtorNames") (EVar "decls")))) (DoLet false false (PVar "localEntries") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "localCtorRenameEntry") (EVar "mid"))) (EVar "localCtors"))) (DoLet false false (PVar "importEntries") (EApp (EApp (EApp (EVar "ctorImportEntries") (EVar "mid")) (EVar "ctorExportsPerUnit")) (EVar "decls"))) (DoExpr (EBinOp "++" (EVar "localEntries") (EVar "importEntries")))))
 (DTypeSig false "unitLocalCtorNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))

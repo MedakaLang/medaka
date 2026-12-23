@@ -1,0 +1,8 @@
+-- `swapInPlace` checks its second index as well as its first.
+import array.{swapInPlace}
+
+main : <Stdout> Unit
+main =
+  let xs = [|10, 20, 30|]
+  swapInPlace 0 5 xs
+  println (debug xs)
