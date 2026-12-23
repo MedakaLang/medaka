@@ -1,6 +1,16 @@
-import json.{Json(..), jObject}
+import async.{Async}
+import async.cancel_token as CancelToken
+import docs_tools.{ResultForm(..)}
+import json.{Json(..), get, jObject}
+import map as M
+import supervisor.{Config(..), Route(..), newSupervisor, slotFor}
 import test.{expectAll, expectEqual, expectFalse, expectTrue}
+import test_job.{Job(..), Phase(..)}
+import test_job_answer.{describe}
 import test_jobs.{Request(..), Wanted(..), isPrompt, readRequest}
+import test_report.{FileResult(..), Outcome(..), noTests}
+import time.duration.{seconds}
+import workspace.{Kind(..), Toolchain(..)}
 
 -- What a call with these arguments asks for, in short.
 asks : List (String, Json) -> Result String String
@@ -61,4 +71,68 @@ test "only a call that cancels, or looks without waiting, is prompt" =
     expectTrue (asked "status" [job]),
     expectFalse (asked "status" [job, ("wait", JInt 1)]),
     expectFalse (asked "start" []),
+  ]
+
+-- The answer about a finished job whose one file ended with [outcome].
+finishedWith : Outcome -> <Clock, Exec, FileRead> Json
+finishedWith outcome =
+  let about = Route {
+    root = "/nowhere",
+    kind = Application,
+    toolchain = Installed,
+    arguments = [],
+    files = [],
+    assumed = False,
+  }
+  let result = FileResult {
+    path = "/nowhere/x.mdk",
+    outcome = outcome,
+    why = "",
+    counted = True,
+    counts = noTests,
+    failures = [],
+  }
+  let job = Async.run (defer
+    token <- CancelToken.new ()
+    sup <- newSupervisor Config {
+      installed = None,
+      home = "/nowhere",
+      environment = [],
+      callLimit = seconds 1,
+      idleLimit = seconds 1,
+      workerLimit = 1,
+    }
+    slot <- slotFor sup about
+    deferPure Job {
+      id = "1-a",
+      slot = slot,
+      about = about,
+      files = ["/nowhere/x.mdk"],
+      filter = None,
+      engine = "native",
+      seed = 1,
+      token = token,
+      over = token,
+      phase = Ref Over,
+      current = Ref None,
+      began = Ref None,
+      ended = Ref None,
+      early = Ref None,
+      results = Ref [result],
+      omitted = Ref 0,
+      verdicts = Ref [],
+      identity = Ref None,
+      named = [],
+      reads = Ref M.empty,
+      changed = Ref [],
+      notes = Ref [],
+    })
+  describe Text None job 0
+
+test "a finished job that failed is a report, not an error" =
+  let failed = finishedWith Failed
+  let broken = finishedWith Errored
+  expectAll [
+    expectEqual (Some (JBool False)) (get "isError" failed),
+    expectEqual (Some (JBool False)) (get "isError" broken),
   ]

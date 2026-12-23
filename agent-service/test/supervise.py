@@ -184,7 +184,10 @@ class Client:
         env = {key: value for key, value in os.environ.items()
                if not key.startswith('MEDAKA_')}
         env['CLAUDE_PROJECT_DIR'] = str(home)
-        env.update({'MEDAKA_MCP_' + key: str(value) for key, value in settings.items()})
+        # Most scenarios read what an answer holds from its document, which is
+        # sent only when asked for. `STRUCTURED=None` leaves the variable unset.
+        settings.setdefault('STRUCTURED', 1)
+        env.update({'MEDAKA_MCP_' + key: str(value) for key, value in settings.items() if value is not None})
         env.update(environment or {})
         self.started = time.monotonic()
         self.process = subprocess.Popen(command or [str(install / 'supervisor')], cwd=home, env=env, text=True,
@@ -220,10 +223,10 @@ class Client:
     def request(self, method, params):
         return self.wait(self.send(method, params))
 
-    def start(self, name, **arguments):
+    def start(self, name, /, **arguments):
         return self.send('tools/call', {'name': name, 'arguments': arguments})
 
-    def tool(self, name, **arguments):
+    def tool(self, name, /, **arguments):
         return self.wait(self.start(name, **arguments))['result']
 
     def check(self, root, source, **more):
@@ -234,7 +237,8 @@ class Client:
         result = self.tool('medaka_test_job', action=action, **arguments)
         told = result['structuredContent']
         if 'verdict' in told:
-            assert result['isError'] == (told['verdict'] in ('failed', 'error')), result
+            # A job that ran was a call that was done, whatever its verdict.
+            assert result['isError'] is False, result
             assert told['verdict'].upper() in text(result) and f"{told['tests']['executed']} executed" in text(result), result
             assert told['partial'] == ('PARTIAL' in text(result)), result
         for remark in told.get('remarks', []):
@@ -258,6 +262,12 @@ def text(result):
 
 def said_by(result):
     return result['_meta'][PROVENANCE]['answeredBy']
+
+
+def instructed(answer):
+    """The handshake tells the client's model what the tools are for, within what a client keeps."""
+    told = answer['result']['instructions']
+    assert isinstance(told, str) and 0 < len(told) < 4096 and 'medaka_check' in told, answer
 
 
 class Bench:
@@ -350,7 +360,7 @@ def unbuilt_checkout(bench):
     """Handshake, tools, status and docs with no compiler; then a build, with no reconnect."""
     root = bench.bare('unbuilt')
     client = Client(bench.install(), root)
-    client.request('initialize', {'protocolVersion': '2025-06-18'})
+    instructed(client.request('initialize', {'protocolVersion': '2025-06-18'}))
     tools = client.request('tools/list', {})['result']['tools']
     ready = time.monotonic() - client.started
     assert ready < 2, f'handshake and tool list took {ready:.2f} s'
@@ -442,42 +452,71 @@ def real_semantics(bench):
 
 
 def result_forms(bench):
-    """A client gets results in the form of the revision it asked for, and remarks in every part."""
+    """The form of the revision asked for, with the document only when it is asked for too, and remarks in every part."""
     root = bench.real('forms')
     wrong = 'main = "x" + 1'
-    for revision, structured in (('2025-11-25', True), ('2025-03-26', False), (None, False)):
+    for number, (revision, worded, asked_for) in enumerate(
+            (revision, worded, asked_for)
+            for revision, worded in (('2025-11-25', True), ('2025-03-26', False), (None, False))
+            for asked_for in (False, True)):
+        case = (revision, asked_for)
+        document = worded and asked_for
         params = {'protocolVersion': revision} if revision else {}
-        client = Client(bench.install(f'install-{revision}'), root)
-        client.request('initialize', params)
+        client = Client(bench.install(f'install-{number}'), root, STRUCTURED=1 if asked_for else None)
+        if revision:
+            instructed(client.request('initialize', params))
+        else:
+            instructed(client.request('initialize', {}))
         through = client.check(root, wrong)
         for tool, asked in (('medaka_search', {'query': 'sort', 'limit': 2}), ('medaka_docs', {'id': 'list.sort'})):
             found = client.tool(tool, toolchain='installed', **asked)
-            assert ('structuredContent' in found) == structured, (revision, found)
-            answer = found['structuredContent'] if structured else json.loads(text(found))
-            assert answer['state'] == 'ready' and answer['next' if tool == 'medaka_search' else 'text'], answer
-            assert answer['docs']['source'] == 'installed', answer
+            assert ('structuredContent' in found) == document and len(found['content']) == 1, (case, found)
+            if worded:
+                assert not text(found).startswith('{') and 'sort' in text(found), (case, found)
+                assert ('after: "' in text(found)) == (tool == 'medaka_search'), (case, found)
+            if document or not worded:
+                answer = found['structuredContent'] if document else json.loads(text(found))
+                assert answer['state'] == 'ready' and answer['next' if tool == 'medaka_search' else 'text'], answer
+                assert answer['docs']['source'] == 'installed', answer
         client.finish()
         asked = [{'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': params},
                  {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call',
                   'params': {'name': 'medaka_check', 'arguments': {'source': wrong}}}]
+        environment = {k: v for k, v in os.environ.items() if k != 'MEDAKA_MCP_STRUCTURED'}
+        environment['MEDAKA_ROOT'] = str(root)
+        if asked_for:
+            environment['MEDAKA_MCP_STRUCTURED'] = '1'
         direct = subprocess.run([str(root / 'medaka'), 'mcp'], input=''.join(json.dumps(m) + '\n' for m in asked),
-                                env=dict(os.environ, MEDAKA_ROOT=str(root)), capture_output=True, text=True, timeout=60)
-        plain = json.loads(direct.stdout.splitlines()[1])['result']
-        assert ('structuredContent' in plain) == structured, (revision, plain)
-        assert {k: v for k, v in through.items() if k != '_meta'} == plain, (revision, through, plain)
-    client = Client(bench.install('install-late'), root)
-    for revision, structured in ((None, False), ('2025-08-01', True), ('2025-03-26', False)):
-        if revision:
-            client.request('initialize', {'protocolVersion': revision})
-        assert ('structuredContent' in client.check(root, wrong)) == structured, revision
-    client.finish()
+                                env=environment, capture_output=True, text=True, timeout=60)
+        hello, plain = (json.loads(line) for line in direct.stdout.splitlines()[:2])
+        instructed(hello)
+        plain = plain['result']
+        assert ('structuredContent' in plain) == document, (case, plain)
+        # A diagnostic is a report, not a call that failed.
+        assert plain['isError'] is False and 'T-NO-IMPL' in text(plain), (case, plain)
+        assert text(plain).startswith('{') != worded, (case, plain)
+        assert {k: v for k, v in through.items() if k != '_meta'} == plain, (case, through, plain)
+    for asked_for in (False, True):
+        client = Client(bench.install(f'install-late-{asked_for}'), root, STRUCTURED=1 if asked_for else None)
+        for revision, worded in ((None, False), ('2025-08-01', True), ('2025-03-26', False)):
+            if revision:
+                client.request('initialize', {'protocolVersion': revision})
+            checked = client.check(root, wrong)
+            assert ('structuredContent' in checked) == (worded and asked_for), (revision, asked_for, checked)
+            assert text(checked).startswith('{') != worded, (revision, asked_for, checked)
+        client.finish()
     (root / 'compiler/tools/mcp.mdk').open('a').write('\n-- an edit\n')
-    client = Client(bench.install('install-stale'), root)
-    client.request('initialize', {'protocolVersion': '2025-11-25'})
-    stale = client.check(root, wrong)
-    remarks = stale['structuredContent']['remarks']
-    assert len(remarks) == 1 and 'make medaka' in remarks[0] and remarks[0] in text(stale), stale
-    client.finish()
+    for asked_for in (False, True):
+        client = Client(bench.install(f'install-stale-{asked_for}'), root, STRUCTURED=1 if asked_for else None)
+        client.request('initialize', {'protocolVersion': '2025-11-25'})
+        stale = client.check(root, wrong)
+        said = [line for line in text(stale).splitlines() if line.startswith('[medaka]')]
+        assert len(said) == 1 and 'make medaka' in said[0], stale
+        if asked_for:
+            assert stale['structuredContent']['remarks'] == said, stale
+        else:
+            assert 'structuredContent' not in stale, stale
+        client.finish()
 
 
 def navigation(bench):
@@ -512,7 +551,7 @@ def navigation(bench):
         used = client.tool('medaka_references', handle=twice, **arguments)
         uses = {(Path(row['uri']).name, row['range']['start']['line']) for row in used['structuredContent']['locations']}
         assert uses == {('shapes.mdk', 3), ('shapes.mdk', 4), ('main.mdk', 0), ('main.mdk', 2)}, used
-        assert 'main.mdk' in text(used) and '2:7-2:12' in text(used), used
+        assert 'main.mdk' in text(used) and '  2:7  main = twice 2' in text(used), used
         assert ('named no workspace' in text(used)) == (not arguments), used
     impls = client.tool('medaka_implementations', workspace=str(a), handle=search(client, a, 'Area'))
     assert [row['header'] for row in impls['structuredContent']['implementations']] == ['impl Area Square'], impls
@@ -583,7 +622,8 @@ def proposed_edits(bench):
     clash = client.tool('medaka_rename', workspace=str(b), handle=handle, newName='println')
     assert clash['isError'] and clash['structuredContent']['code'] == 'capture' and 'REFUSED' in text(clash), clash
     # A file under b is enough to say which checkout is meant.
-    renamed = client.tool('medaka_rename', file=str(b / 'shapes.mdk'), line=1, symbol='twice', newName='double')
+    renamed = client.tool('medaka_rename', file=str(b / 'shapes.mdk'), line=1, symbol='twice', newName='double',
+                          dryRun=True)
     assert not renamed.get('isError') and renamed['structuredContent']['new'] == [], renamed
     assert 'incomplete' not in renamed['structuredContent'], renamed
     assert before == {path: path.read_text() for path in before}, 'a proposal was written to disk'
@@ -595,6 +635,56 @@ def proposed_edits(bench):
     assert all(entry['diagnostics'] == [] for entry in entries), checked
     stale = client.tool('medaka_rename', workspace=str(b), handle=handle, newName='triple')
     assert stale['isError'] and 'belongs to other sources' in text(stale), stale
+    client.finish()
+
+
+def tools_that_write(bench):
+    """A rename and a format write their files, which is no reason to call again; a use is named and shown by its line."""
+    app = bench.tmp / 'writes'
+    app.mkdir()
+    (app / 'medaka.toml').write_text('[project]\nname = "writes"\n')
+    shapes, main, loose = app / 'shapes.mdk', app / 'main.mdk', app / 'loose.mdk'
+    shapes.write_text('export twice : Int -> Int\ntwice n = n + n\n')
+    main.write_text('import shapes.{twice}\n\nmain = twice 2\n')
+    loose.write_text('main   =   1\n')
+    client = Client(bench.install(), app, STRUCTURED=None)
+    client.request('initialize', {'protocolVersion': '2025-11-25'})
+
+    def told(result):
+        assert not result['isError'] and 'structuredContent' not in result, result
+        assert 'changed while this call ran' not in text(result), result
+        return text(result)
+
+    def changed(result):
+        return [Path(f['path']).name for f in result['_meta'][PROVENANCE]['files'] if f['changedDuringCall']]
+
+    before = {path: path.read_text() for path in (shapes, main, loose)}
+    rename = dict(file=str(shapes), name='twice', newName='double')
+    planned = client.tool('medaka_rename', dryRun=True, **rename)
+    assert 'Would rename' in told(planned) and 'Nothing was written' in told(planned), planned
+    unformatted = client.tool('medaka_fmt', paths=[str(loose)], check=True)
+    assert 'not formatted' in told(unformatted), unformatted
+    assert before == {path: path.read_text() for path in before}, 'a plan or a check wrote to disk'
+
+    renamed = client.tool('medaka_rename', **rename)
+    assert 'Files written:' in told(renamed) and changed(renamed) == ['shapes.mdk'], renamed
+    assert shapes.read_text() == 'export double : Int -> Int\ndouble n = n + n\n'
+    assert main.read_text() == 'import shapes.{double}\n\nmain = double 2\n'
+
+    formatted = client.tool('medaka_fmt', paths=[str(loose)])
+    assert 'Formatted and wrote 1 file of 1' in told(formatted) and changed(formatted) == ['loose.mdk'], formatted
+    assert loose.read_text() == 'main = 1\n'
+
+    used = client.tool('medaka_references', workspace=str(app), name='double')
+    said = told(used)
+    assert said.startswith('4 references in 2 files') and 'file://' not in said, used
+    for line in ('  0:7  export double : Int -> Int', '  1:0  double n = n + n',
+                 '  0:15  import shapes.{double}', '  2:7  main = double 2'):
+        assert line in said.splitlines(), (line, used)
+    assert 'named no workspace' not in said, used
+    # A name alone does not say which checkout is meant.
+    assumed = client.tool('medaka_references', name='double')
+    assert f'named no workspace, so this is about {app}' in told(assumed), assumed
     client.finish()
 
 
@@ -962,7 +1052,8 @@ def real_emitter(bench):
     def judged(path=probe):
         result = client.tool('medaka_test', file=str(path))
         worker = result['_meta'][PROVENANCE]['worker']
-        assert result['isError'] == (path == wrong), result
+        # A file that does not type-check is a report too.
+        assert result['isError'] is False, result
         return said_by(result), worker['sources']['state'], worker['emitter']['state']
 
     assert judged() == ('matching', 'matching', 'matching')
@@ -1397,7 +1488,7 @@ def real_jobs(bench):
     client.finish()
 
 
-SCENARIOS = [unbuilt_checkout, documentation, real_semantics, result_forms, navigation, proposed_edits, older_compiler, edited_manifest, real_crash, routing,
+SCENARIOS = [unbuilt_checkout, documentation, real_semantics, result_forms, navigation, proposed_edits, tools_that_write, older_compiler, edited_manifest, real_crash, routing,
              stuck_call, escaped_child, cancelled_call, failing_worker, rebuilt_compiler, bounded_workers, shared_places, queued_calls, foreign_environment,
              native_verdicts, real_emitter, deaf_client, damaged_install, signalled, closing_down,
              test_jobs, edited_sources, cancelled_job, slow_launch, bounded_jobs, abandoned_jobs, real_jobs]
