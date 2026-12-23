@@ -122,8 +122,8 @@ import types.tc_env.{
   lookupHeadRecord, lookupMethodRow, lookupVar, seedAlphaLets
 }
 import types.tc_diag.{
-  erredDuring, noteTypeErrorDetected, pushTypeError, pushTypeErrorHelpFixAt,
-  recordTypeError
+  erredDuring, noteExprPart, noteTypeErrorDetected, pushTypeError,
+  pushTypeErrorHelpFixAt, recordTypeError, wholeExprOf
 }
 import types.tc_unify.{
   openScope,
@@ -1171,7 +1171,9 @@ inferBinopE env ev op l r =
   -- `l <op> r` span (l's start .. r's end): the Num-obligation errors and the
   -- comparison/Eq/Ord `typeMismatch` binop errors squiggle the operator
   -- expression rather than a lone operand.
-  let at = envAtIfSome (binopSpanLoc l r) env
+  let span = binopSpanLoc l r
+  noteChainedOp env.teDyn.dcModule span l
+  let at = envAtIfSome span env
   recordBinopGoals at.teDyn.dcModule ev op dref lt
   if op == "|>" then
     pipeOp at l r lt rt
@@ -1233,6 +1235,16 @@ storedAtHead : TcEnv -> Expr -> Mono -> Mono -> Unit
 storedAtHead env headExpr headType list = match normalize list
   TApp _ elem => storedAt env [(headExpr, headType)] elem
   _ => ()
+
+-- The operators of a chain (`a + b + c`) pose one goal between them, and the span of one
+-- after the first leaves out the operands before it (`operandSpan`).  [span] is an
+-- operator's, and [left] its left operand.
+noteChainedOp : ModuleCtx -> Option Loc -> Expr -> Unit
+noteChainedOp mctx (Some at) (EBinOp _ l r _) =
+  each
+    (before => noteExprPart mctx at (wholeExprOf mctx before))
+    (binopSpanLoc l r)
+noteChainedOp _ _ _ = ()
 
 -- Synthesize the whole-binop span from its operand Exprs: file + start of the
 -- left operand, end of the right operand.  An operand the parser leaves
@@ -2209,9 +2221,7 @@ inferApp env appExpr ft xt =
 -- [dyn] is at the bind a `do` statement lowers to, whose span its goals are posed at.
 noteDoStatement : DynCtx -> Unit
 noteDoStatement dyn = match (dyn.dcModule.mcLoc, dyn.dcDo)
-  (Some at, Some block) =>
-    dyn.dcModule.mcCells.doStatementsRef :=
-      (at, block.doLoc) :: dyn.dcModule.mcCells.doStatementsRef.value
+  (Some at, Some block) => noteExprPart dyn.dcModule at block.doLoc
   _ => ()
 
 -- A `do` block of `Unit` statements is one mistake, the `do`, however many it holds.

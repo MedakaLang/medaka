@@ -1095,6 +1095,32 @@ test "an operator and the literal under it are one missing impl" = checks (only
   "error: main.mdk:2:4: no impl of Num for String",
 ]
 
+test "the operators of a chain are one missing impl, however its operands are written" = checks
+  (only
+    """
+name = "x"
+
+f x = x
+
+a = name + f name + "b" + name
+
+b =
+  name
+    ++ "y"
+    + name
+    + f name
+
+c = (name + "a", name + "b")
+
+main = println "x"
+""")
+  [
+    "error: main.mdk:13:17: no impl of Num for String",
+    "error: main.mdk:13:5: no impl of Num for String",
+    "error: main.mdk:11:6: no impl of Num for String",
+    "error: main.mdk:5:26: no impl of Num for String",
+  ]
+
 test "a do block of Unit statements is one error, and each such block has its own" = checks
   (only
     """
@@ -1429,6 +1455,20 @@ main = println "x"
     "error: main.mdk:11:7: no impl of Thenable for W",
     "error: main.mdk:5:7: no impl of Thenable for W",
   ]
+
+test "a cycle of private aliases is reported where it stands, and in no other module" =
+  checks
+    [
+      ("lib.mdk", "type Loop = List Loop\n\nexport one : Int\none = 1\n"),
+      ("apart.mdk", "export two : Int\ntwo = 2\n"),
+      (
+        "main.mdk",
+        "import lib.{one}\nimport apart.{two}\n\nmain = println (one + two)\n",
+      ),
+    ]
+    [
+      "error: lib.mdk:1:12: type alias `Loop` is recursive; a type alias cannot refer to itself, so declare a `data` type instead",
+    ]
 
 test "aliases of one name in two modules make no cycle between them" =
   prints

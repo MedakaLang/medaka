@@ -2273,8 +2273,8 @@ public export data ModuleCells = ModuleCells {
   fieldOwnerReachRef : Ref (OrdMap Unit),  -- #1597: the module ids THIS module can reach through DUse — see declEnvSeedDataUniverse
   typeErrors : Windowed TcDiag,  -- issue 1146: the diagnostic OUTPUT channel, on the Windowed discipline
   typeErrorMsgSetRef : Ref (OrdMap Unit),  -- #2068: membership INDEX over typeErrors' rendered messages and message-at-site keys — see recordTypeError
-  typeErrorSitesRef : Ref (OrdMap (List (Option Loc))),  -- the spans each message was reported at, by message and help (`helpedKey`) — see recordTypeError
-  doStatementsRef : Ref (List (Loc, Loc)),  -- each `do` statement's span with its block's (`DoCtx.doLoc`): the statements pose one goal between them — see sharesExpr
+  typeErrorSitesRef : Ref (OrdMap (List (Option (Loc, Loc)))),  -- the spans each message was reported at, each with its whole expression's (`wholeExprOf`), by message and help (`helpedKey`) — see recordTypeError
+  exprPartsRef : Ref (Map Int (List (Loc, Loc))),  -- a span that poses one goal with others of its expression, by where it starts, with a span that stands for them all — see noteExprPart
   ambiguitySitesRef : Ref (OrdMap Bool),  -- the spans holding a `T-AMBIGUOUS-INSTANCE`, each with whether its message names the goal (`pushAmbiguityAt`)
   ambiguityVarsRef : Ref (Map Int Unit),  -- the boundary-owned variables a boundary has reported a `T-AMBIGUOUS-INSTANCE` on (`pushBoundaryAmbiguity`)
   errorsDetected : Ref Int,  -- issue 1146: the CONTROL signal split out of it — see recordTypeError / erredDuring

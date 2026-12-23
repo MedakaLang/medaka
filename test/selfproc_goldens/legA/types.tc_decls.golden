@@ -60,6 +60,7 @@ declEnvVariantFieldOwners : List Variant -> Map String (List String) -> Map Stri
 declEnvVariantOwnerModules : String -> List Variant -> Map String (List String) -> Map String (List String)
 declKindEntry : GraphCtx -> Decl -> Option (TyConOrigin, String, List Kind)
 declaredVarMonos : List (String, Mono) -> SigVars -> List (String, Mono)
+declaresAlias : String -> Decl -> Bool
 dedupBinders : List (String, Param) -> List (String, Param) -> List (String, Param)
 definerPairsOf : String -> Map String (List (String, String)) -> List (String, String)
 directIfaceSchemeRows : ModuleCtx -> Decl -> List MethodSchemeRow
@@ -133,6 +134,7 @@ registerRecordInfoKeyed : ModuleCtx -> TyConOrigin -> String -> String -> List S
 registerVariants : TyConOrigin -> TcEnv -> Bool -> String -> List String -> List (Option KindAnn) -> List Variant -> List (List (String, KindAnn)) -> TcEnv
 registeringAt : Option Loc -> TcEnv -> (TcEnv -> TcEnv) -> TcEnv
 rejectCyclicAliases : ModuleCtx -> List Decl -> Unit
+reportsAlias : ModuleCtx -> TabKey -> Bool
 restAtoms : List (List Atom) -> List (List Atom)
 rowArgAtomsApp : ModuleCtx -> List (String, List Kind) -> TyConOrigin -> String -> List Ty -> Option (List (String, List Atom))
 rowArgAtomsIn : ModuleCtx -> List (String, List Kind) -> Ty -> List (String, List Atom)

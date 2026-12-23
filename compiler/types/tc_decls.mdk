@@ -946,7 +946,11 @@ emitCyclicAliasErrors mctx prog table xs0 = go xs0
   where
     go [] = ()
     go (node :: rest) =
-      each report (find (e => aliasNode (fst e) == node) table)
+      each
+        report
+        (find
+          ((key, _) => aliasNode key == node && reportsAlias mctx key)
+          table)
       go rest
     report (key, (_, rhs)) =
       let loc =
@@ -959,6 +963,23 @@ emitCyclicAliasErrors mctx prog table xs0 = go xs0
         (mctxAtIfSome loc mctx)
         TRecursiveAlias
         "type alias `\{tabKeyName key}` is recursive; a type alias cannot refer to itself, so declare a `data` type instead"
+
+-- Whether the module being checked reports a cycle through the alias keyed [key]: one of
+-- its own, or one another module exports.  A private alias is out of its reader's hands,
+-- and the module declaring it reports it.
+reportsAlias : ModuleCtx -> TabKey -> Bool
+reportsAlias mctx key =
+  aliasDeclaredBy mctx.mcCells.currentModuleRef.value key
+    || anyList
+      (m =>
+        Some m.demId == tabKeyModule key
+          && anyList (declaresAlias (tabKeyName key)) m.demPubDecls)
+      mctx.mcGraph.declEnvsRef.value.deModules
+
+declaresAlias : String -> Decl -> Bool
+declaresAlias name d = match overlayUnattributed d
+  DTypeAlias { tyAliasName, ... } => tyAliasName == name
+  _ => False
 
 -- Does module [reader] declare the alias keyed [key]?  A key with no module
 -- (a flat program's) is the reader's own.

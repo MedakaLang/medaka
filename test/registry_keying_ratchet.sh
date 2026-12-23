@@ -1214,11 +1214,11 @@ declaredSigVarIds W -- OrdMap Unit keyed by variable id; ids are run-unique
 deferrableVarIds W -- Map keyed by variable id; ids are run-unique
 determinedRowsRef W -- Map keyed by variable id; ids are run-unique
 displayHiddenBindersRef - -- Map keyed by authority-variable id; ids are run-unique
-doStatementsRef W -- keyed by source span of this module`s own `do` statements
 effectSitesRef W -- OrdMap keyed `fn\tlabelKey`: a binding name inside this module`s own record, never across modules
 effectSummaries - -- binding-scope summary solver; keyed by scope ids of this run, which are run-unique
 errorsDetected W -- one counter; not a table
 escapedExistentialsRef W -- Map keyed by cell id; ids are run-unique
+exprPartsRef W -- Map keyed by where a source span of this module starts
 extendedBindersRef - -- Map keyed by authority-variable id; ids are run-unique
 fieldOwnerModulesRef W -- OrdMap keyed by field-owner registry key to declaring module ids; a copy of the graph-global deOwnerModules, which check 1 argues
 fieldOwnerReachRef W -- OrdMap Unit keyed by module id: the modules this module reaches through DUse
