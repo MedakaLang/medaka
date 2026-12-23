@@ -3691,7 +3691,7 @@ startRepl session =
     -- verb's route; consumed live by `initSession` below.
     let runtimeDecls = desugaredPrelude prelude.pnRuntimeSrc
     let preludeDecls = desugaredPrelude prelude.pnCoreSrc
-    let _ = initSession runtimeDecls preludeDecls trusted
+    let _ = initSession (root ++ "/stdlib") runtimeDecls preludeDecls trusted
     let _ = takeShippedPrelude unstaged prelude
     if session then do
       host <- openHost (root ++ "/stdlib") prelude trusted

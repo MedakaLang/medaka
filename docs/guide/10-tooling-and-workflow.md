@@ -350,7 +350,7 @@ A module file is read when it is imported. To pick up an edit made after that, e
 `:reset` and import the module again.
 
 `medaka repl --engine eval` runs the older tree evaluator in place of the VM. It
-re-checks every earlier declaration on each line, cannot import a module, and binds
+re-checks every earlier declaration on each line, and binds
 the stricter set of primitives that [Engines and Targets](../advanced/engines-and-targets.md)
 describes for `medaka test --engines eval`. Reach for it only to compare the two
 engines. The REPL is for finding out what an expression does, not for building
