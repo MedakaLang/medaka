@@ -1,22 +1,30 @@
-import test.{expectAll, expectEqual, expectFalse}
+import test.{expectAll, expectEqual}
 import frontend.ast.{Addr(..), Lit(..), Pat(..), noBinderId, noDeclLoc}
 import ir.core_ir.{
   CArm(..),
+  CBind(..),
   CClause(..),
   CExpr(..),
+  CField(..),
   CGuard(..),
+  CHead(..),
+  CImplBody(..),
+  CImplEntry(..),
   CProgram(..),
   CStmt(..),
+  CTBranch(..),
   CTree(..),
   CallMode(..),
   CallSite(..),
   FailSite(..),
   noDeclFacts,
+  noImplSym,
   synthBind,
 }
 import ir.core_lint.{lintProgram}
 import ir.core_pass.{
   CorePass(..),
+  LintWhen(..),
   PassConfig(..),
   PassFault(..),
   PassRun(..),
@@ -163,6 +171,150 @@ test "decision: a leaf must index an existing arm" =
     expectEqual 0 (faultCount (withTree (CTFail (NoArm noDeclLoc)))),
   ]
 
+-- One fixture per `CExpr` constructor that holds sub-expressions: a function of
+-- the name it reads, which it reads once in every sub-expression position, and
+-- the number of those positions.  Read as the parameter `x` the fixture is clean;
+-- read as a name bound nowhere, a position the walk skipped is a fault short.
+readingArms : String -> List CArm
+readingArms x = [
+  CArm PWild [CGBool (v x), CGBind PWild (v x)] (v x),
+  CArm PWild [] (v x),
+  CArmAlt PWild [CGBool (v x), CGBind PWild (v x)] 0,
+]
+
+positions : List (String, Int, String -> CExpr)
+positions = [
+  ("CApp", 3, x => CApp (v x) [v x, v x] site),
+  ("CLam", 1, x => CLam [PWild] (v x)),
+  ("CLet", 2, x => CLet False PWild (v x) (v x)),
+  (
+    "CLetGroup",
+    3,
+    x =>
+      CLetGroup [synthBind "g" [CClause [PWild] (v x), CClause [] (v x)]] (v x),
+  ),
+  ("CMatch", 7, x => CMatch (v x) (readingArms x)),
+  (
+    "CDecision",
+    7,
+    x =>
+      CDecision
+        (v x)
+        (readingArms x)
+        (CTSwitch [CTBranch HNil (CTLeaf 0)] (CTGuard 1 (CTLeaf 2))),
+  ),
+  ("CIf", 3, x => CIf (v x) (v x) (v x)),
+  ("CBinPrim", 2, x => CBinPrim "+" (v x) (v x) "Int" noDeclLoc),
+  ("CUnOp", 1, x => CUnOp "-" (v x) "" noDeclLoc),
+  ("CTuple", 2, x => CTuple [v x, v x]),
+  ("CList", 2, x => CList [v x, v x]),
+  ("CRecord", 2, x => CRecord "R" [CField "a" 0 (v x), CField "b" 1 (v x)]),
+  ("CFieldAccess", 1, x => CFieldAccess (v x) "a" "R" 0),
+  ("CRecordUpdate", 2, x => CRecordUpdate "R" (v x) [CField "a" 0 (v x)]),
+  ("CVariantUpdate", 2, x => CVariantUpdate "K" (v x) [CField "a" 0 (v x)]),
+  ("CArray", 2, x => CArray [v x, v x]),
+  ("CRangeList", 2, x => CRangeList (v x) (v x) True),
+  ("CRangeArray", 2, x => CRangeArray (v x) (v x) False),
+  (
+    "CBlock",
+    3,
+    x => CBlock [CSExpr (v x), CSLet False PWild (v x), CSAssign "z" (v x)],
+  ),
+]
+
+positionCounts : (String, Int, String -> CExpr) -> (String, Int, Int)
+positionCounts (label, _, mk) =
+  (label, faultCount (mk "x"), faultCount (mk "nowhere"))
+
+test "scope: every sub-expression position of every constructor is walked" =
+  expectEqual
+    (map ((label, n, _) => (label, 0, n)) positions)
+    (map positionCounts positions)
+
+test "scope: a let-group clause parameter binds in that clause only" =
+  let group = [synthBind "g" [CClause [pv "a"] (v "a"), CClause [] (v "a")]]
+  expectEqual 1 (faultCount (CLetGroup group (num 1)))
+
+test "scope: a pattern guard of an arm with no body binds for the guards after it" =
+  let alt guards = CMatch (v "x") [CArmAlt PWild guards 0]
+  expectAll [
+    expectEqual 0 (faultCount (alt [CGBind (pv "y") (v "x"), CGBool (v "y")])),
+    expectEqual 1 (faultCount (alt [CGBool (v "y"), CGBind (pv "y") (v "x")])),
+  ]
+
+test "scope: a recursive block let binds in its own right-hand side" = expectAll
+  [
+    expectEqual 0 (faultCount (CBlock [CSLet True (pv "y") (v "y")])),
+    expectEqual 1 (faultCount (CBlock [CSLet False (pv "y") (v "y")])),
+  ]
+
+test "scope: an impl entry's parameters bind in its body, and a fault names the entry" =
+  let entry body =
+    CImplEntry
+      "show$Int"
+      0
+      0
+      (CImplDefault "show" "Int" "" noImplSym [] [pv "a"] body)
+  let lint body = lintProgram (CProgram [] [] [] [entry body] [] noDeclFacts)
+  expectAll [
+    expectEqual [] (lint (v "a")),
+    expectEqual ["impl show$Int: unbound variable b"] (lint (v "b")),
+  ]
+
+test "scope: an impl entry and an extern symbol are in scope" =
+  let entry =
+    CImplEntry
+      "show$Int"
+      0
+      0
+      (CImplTagged "show" "Int" "" noImplSym [] [] (num 1))
+  expectEqual
+    []
+    (lintProgram
+      (CProgram
+        [synthBind "f" [CClause [] (CTuple [v "show$Int", v "$extern$putStr"])]]
+        []
+        []
+        [entry]
+        []
+        noDeclFacts))
+
+test "faults come in program order, each under its binding" =
+  expectEqual
+    [
+      "binding f: unbound variable a",
+      "binding f: application with no arguments",
+      "binding f: unbound variable b",
+      "binding g: unbound variable c",
+    ]
+    (lintProgram
+      (CProgram
+        [
+          synthBind "f" [
+            CClause [] (CTuple [v "a", CApp (v "f") [] site]),
+            CClause [] (v "b"),
+          ],
+          synthBind "g" [CClause [] (v "c")],
+        ]
+        []
+        []
+        []
+        []
+        noDeclFacts))
+
+test "decision: every leaf of a switch is checked, default included" =
+  let arms = [arm PWild (num 1)]
+  let withTree tree = CDecision (v "x") arms tree
+  expectAll [
+    expectEqual
+      2
+      (faultCount
+        (withTree (CTSwitch [CTBranch HNil (CTLeaf 3)] (CTDrop (CTLeaf 4))))),
+    expectEqual
+      ["binding f: decision leaf -1 outside 1 arms"]
+      (lintProgram (programOf (withTree (CTLeaf (0 - 1))))),
+  ]
+
 -- ── the runner ──────────────────────────────────────────────────────────────
 breakVar : CorePass String
 breakVar = CorePass {
@@ -176,7 +328,7 @@ keep : CorePass String
 keep = CorePass { passName = "keep", passRun = _ p => p }
 
 lintOn : PassConfig
-lintOn = { defaultPassConfig | lint = True }
+lintOn = { defaultPassConfig | lint = LintEveryPass }
 
 lintOff : PassConfig
 lintOff = defaultPassConfig
@@ -204,7 +356,7 @@ test "a lint-off run finds nothing" =
   expectEqual 0 (length (runPasses lintOff "ctx" [breakVar] clean).faults)
 
 test "the library default config does not lint" =
-  expectFalse defaultPassConfig.lint
+  expectEqual LintNever defaultPassConfig.lint
 
 test "a clean program through lint-on passes has no faults" =
   expectEqual 0 (length (runPasses lintOn "ctx" [keep, keep] clean).faults)
@@ -226,3 +378,16 @@ test "static: a marker inside a marker is a fault" =
 
 test "static: a marker over a node that is not constant data is a fault" =
   expectEqual 1 (faultCount (CStatic (CIf (num 1) (num 2) (num 3))))
+
+test "static: a spine fault under a marker is still a fault" =
+  expectEqual
+    ["binding f: application with no arguments"]
+    (lintProgram (programOf (CStatic (CApp (v "Some") [] site))))
+
+test "static: a node under two markers is reported once" =
+  expectEqual
+    [
+      "binding f: static data holds a node that is not constant data",
+      "binding f: static data is not closed: unbound variable x",
+    ]
+    (lintProgram (programOf (CStatic (CTuple [CStatic (v "x")]))))

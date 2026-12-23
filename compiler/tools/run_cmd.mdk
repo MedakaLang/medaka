@@ -37,7 +37,9 @@ import tools.target_check.{
   RunTerms(..), RunAsker(..), runRefusal, ppTargetDiag, foldTargetDiags
 }
 import tools.probe_transcript.{PolicySource(..)}
-import tools.run_policy.{readPolicy, policyFileBounds}
+import tools.run_policy.{
+  RunPolicy, readPolicy, policyFileBounds, policyRemarks, absoluteIn
+}
 import support.path.{hostTextAt}
 import args.{ArgSpec, spec, switch, value, unknownFlagMessage}
 import frontend.ast.{Decl(..), SiblingPair(..)}
@@ -400,6 +402,16 @@ keepRun (Some (dir, key)) warnings prepared =
       object = prepared.bytes,
     }
 
+-- Prints what `policyRemarks` says about the policy the run is held to.
+remarkPolicy : Option String -> RunPolicy -> <IO> Unit
+remarkPolicy entry policy =
+  let absolute = match currentDir ()
+    Ok cwd => absoluteIn cwd
+    Err _ => path => path
+  each
+    (remark => ePutStrLn "warning: \{policy.file}: \{remark}")
+    (policyRemarks absolute entry policy)
+
 runInvocation : RunInvocation -> Bool -> List String -> <IO> Unit
 runInvocation invocation sourcesMatch argv =
   let run = prepareInvocation invocation sourcesMatch argv
@@ -472,6 +484,11 @@ prepareInvocation invocation sourcesMatch argv =
           UserRun => RunVerb
           ProbeBuild { output } => TestVerb,
       }
+      -- Ahead of the kept-object lookup, so a second run says the same.
+      match (invocation, terms.policy)
+        (UserRun, Some held) if not jsonMode =>
+          remarkPolicy (if isStdin then None else Some target) held
+        _ => ()
       progArgsRef := progArgs
       let prelude = orExit (readPreludeSources stdlibDir)
       let rsrc = prelude.pnRuntimeSrc

@@ -116,6 +116,7 @@ Live design docs: **OPEN** = not started, **PARTIAL** = in progress. Read before
 | [`FILE-LINKS-DESIGN.md`](design/FILE-LINKS-DESIGN.md) | File links: a stated permission | decided by Val on 2026-12-19 and built |
 | [`GAP3-SLICE7-DESIGN.md`](design/GAP3-SLICE7-DESIGN.md) | Gap 3 — slice-7 arg-tag dispatch on a generic prelude free function | OPEN |
 | [`GZIP-DESIGN.md`](design/GZIP-DESIGN.md) | DEFLATE / gzip — a compression codec in pure Medaka | PARTIAL |
+| [`HOST-AUTHORITY-DESIGN.md`](design/HOST-AUTHORITY-DESIGN.md) | Host authority: where the effect system meets the operating system | direction chosen by Val on 2026-12-23: name the limits and remark |
 | [`INSTANCE-SCOPE-DESIGN.md`](design/INSTANCE-SCOPE-DESIGN.md) | Instance scope: a module means what its imports say | implemented by sprint `instance-scope` |
 | [`INTEGER-TYPES-DESIGN.md`](design/INTEGER-TYPES-DESIGN.md) | The integer stack | — |
 | [`INTERFACE-CANDIDATES.md`](design/INTERFACE-CANDIDATES.md) | INTERFACE-CANDIDATES.md — which built-in constructs could generalize behind an interface | PARTIAL |

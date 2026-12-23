@@ -41,11 +41,11 @@ import list.{init, last, unique}
 import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
 import types.capability_manifest.{FrozenAtom(..)}
 import types.capability_policy.{ioNotGranted, qualifiedLabel}
-import types.effect_domain.{Param(..)}
+import types.effect_domain.{Param(..), dsub}
 import types.effect_param_decode.{dtopIn, writtenParam}
 import types.effect_authority.{Authority(..), GrantShape(..), authGrantShape}
 import types.effect_rows.{EffLabel(..), runtimeBoundLabels}
-import support.util.{lookupAssoc}
+import support.util.{lookupAssoc, endsWith, contains}
 import map as M
 
 -- The axes one table names, each with some of its elements, or `None` for an
@@ -284,3 +284,125 @@ alternatives schema ((axis, elements) :: rest) =
     (None, None) => withEach [EPTop]
     (Some xs, Some (PSet _)) => withEach [EPSet xs]
     (Some xs, _) => withEach (map EPLit xs)
+
+-- The warnings `run --policy` prints about grants that are not the bound they
+-- look like.  [absolute] gives a path's absolute spelling and [entry] is the
+-- program's source file, when it has one.  A remark refuses nothing.  A label
+-- granted whole looks like no bound, so only elements are remarked on.
+export
+policyRemarks : (String -> String) -> Option String -> RunPolicy -> List String
+policyRemarks absolute entry policy =
+  execWriteRemarks absolute policy
+    ++ rereadRemarks absolute entry policy
+    ++ hostRemarks policy
+
+-- [path] made absolute under the directory [cwd], which is a real path, so
+-- that each leading `..` names its parent.
+export
+absoluteIn : String -> String -> String
+absoluteIn cwd path
+  | stringStartsWith "/" path = path
+  | stringStartsWith "./" path = absoluteIn cwd (afterPrefix 2 path)
+  | path == ".." || stringStartsWith "../" path =
+    absoluteIn (parentDir cwd) (afterPrefix 3 path)
+  | otherwise = "\{cwd}/\{path}"
+
+afterPrefix : Int -> String -> String
+afterPrefix n path = stringSlice n (stringLength path) path
+
+parentDir : String -> String
+parentDir dir = match stringLastIndexOf "/" dir
+  Some i => stringSlice 0 i dir
+  None => ""
+
+-- The elements [policy] grants a path label, none when it does not grant it;
+-- `None` when it grants the label whole.
+grantedPaths : String -> RunPolicy -> Option (List String)
+grantedPaths label policy = match lookupAssoc label policy.grants
+  Some Whole => None
+  Some (Elements elements) =>
+    if contains "*" elements then None else Some (filter (/= "") elements)
+  _ => Some []
+
+pathWithin : String -> String -> Bool
+pathWithin a b = dsub (PPath (Some a)) (PPath (Some b))
+
+-- Whether some file is admitted by both elements.  Two path elements share one
+-- exactly when either lies within the other; the runtime resolves a relative
+-- element against the working directory, so their absolute spellings count.
+overlaps : (String -> String) -> String -> String -> Bool
+overlaps absolute a b =
+  let related x y = pathWithin x y || pathWithin y x
+  related a b || related (absolute a) (absolute b)
+
+execWriteRemarks : (String -> String) -> RunPolicy -> List String
+execWriteRemarks absolute policy = match (
+  grantedPaths "Exec" policy,
+  grantedPaths "FileWrite" policy,
+)
+  (Some programs, Some writes) =>
+    filterMap
+      (program =>
+        map
+          (execWriteRemark program)
+          (writeOverlapping absolute program writes))
+      programs
+  _ => []
+
+-- The write element under which the program the `Exec` element [program]
+-- admits can be written.  A bare name is looked up in `PATH`, which no element
+-- is known to reach.
+writeOverlapping : (String -> String) -> String -> List String -> Option String
+writeOverlapping absolute program writes
+  | isNone (stringIndexOf "/" program) = None
+  | otherwise = find (overlaps absolute program) writes
+
+execWriteRemark : String -> String -> String
+execWriteRemark program write =
+  "`Exec` \"\{program}\" and `FileWrite` \"\{write}\" overlap: the program can write a file that this `Exec` grant admits and start it, so the grant does not limit which program runs; keep the programs it may start outside every directory it may write"
+
+-- The next run reads the policy and the source again.
+rereadRemarks : (String -> String) -> Option String -> RunPolicy -> List String
+rereadRemarks absolute entry policy =
+  let writes = grantedPaths "FileWrite" policy
+  let admitted path = match writes
+    None => False
+    Some elements => any (overlaps absolute path) elements
+  let ofPolicy =
+    if admitted policy.file then
+      [
+        "`FileWrite` admits this policy file (`\{policy.file}`): a run can change what the next run is granted; keep the policy outside every write grant",
+      ]
+    else
+      []
+  let ofSource = match entry
+    Some source if admitted source => [
+      "`FileWrite` admits the program's source file (`\{source}`): a run can change the program the next run starts; keep the source outside every write grant",
+    ]
+    _ => []
+  ofPolicy ++ ofSource
+
+-- The host elements [policy] grants `Net`, on the key or on the `Host` axis.
+grantedHosts : RunPolicy -> List String
+grantedHosts policy =
+  let onAxis axes = match lookupAssoc "Host" axes
+    Some (Some hosts) => hosts
+    _ => []
+  match lookupAssoc "Net" policy.grants
+    Some (Elements hosts) => hosts
+    Some (Axes axes) => onAxis axes
+    Some (Tables tables) => flatMap onAxis (M.values tables)
+    _ => []
+
+-- A `Net` pattern with a `/` before its `*` is a URL whose host is complete.
+hostRemarks : RunPolicy -> List String
+hostRemarks policy =
+  let open host =
+    host /= "*" && endsWith "*" host && isNone (stringIndexOf "/" host)
+  map hostRemark (unique (filter open (grantedHosts policy)))
+
+hostRemark : String -> String
+hostRemark pattern =
+  let stem = stringSlice 0 (stringLength pattern - 1) pattern
+  let dot = if endsWith "." stem then "" else "."
+  "`Net` \"\{pattern}\" is a text prefix, and also admits a host such as `\{stem}\{dot}other.net`; grant the exact host names"

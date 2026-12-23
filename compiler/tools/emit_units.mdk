@@ -59,7 +59,7 @@ import ir.core_opt_num_sites.{numTestClash}
 import ir.core_locs.{mapBindLocs, mapEntryLocs, mapUnfoldingLocs}
 import ir.core_opt_inline.{inlineBudget}
 import ir.core_opt_unfold.{unfoldingRows}
-import ir.core_pass.{PassConfig}
+import ir.core_pass.{LintWhen(..), PassConfig}
 import ir.core_walk.{nodeCount}
 import ir.unit_rows.{
   UnitRows(..),
@@ -581,7 +581,7 @@ emitUnits dir store requirement config domain facts srcName files units =
         runRequirement = requirement,
         -- The pass lint does not read linked rows, so it would refuse every
         -- reference to another unit.
-        runConfig = { config | wholeProgram = False, lint = False },
+        runConfig = { config | wholeProgram = False, lint = LintNever },
         runDomain = domain,
         runSource = srcName,
         runUnits = units,

@@ -11,7 +11,7 @@
 -- stays valid.
 
 import frontend.ast.{Pat(..), RecPatField(..), BinderId, patBindings}
-import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey, omInsert}
 import support.util.{fallthroughName}
 import ir.core_ir.{
   CArm(..),
@@ -50,7 +50,7 @@ mapBindClauses g (CBind n clauses site bid) = CBind n (map g clauses) site bid
 
 -- Rewrite bottom-up like `rewriteExpr`; [f] also receives the names bound by
 -- the binders enclosing the node.  A top-level name is not in the scope, and
--- the binding rules are `core_lint.scopeFaults`'s: a recursive `let` binds its
+-- the binding rules are `core_lint.exprFaults`'s: a recursive `let` binds its
 -- pattern in its own right-hand side, a guard pattern binds for the later
 -- guards and the arm body, a let-group name binds in every clause.
 export
@@ -184,7 +184,7 @@ mapField g (CField k o e) = CField k o (g e)
 
 -- Fold [f] over the immediate sub-expressions of a node and everything below
 -- them, in the order `mapChildren` rebuilds them.  No list of children is
--- built: this walk runs after every lowering pass when the Core lint is on.
+-- built: the optimizer passes count and search bodies with this walk.
 foldChildren : (a -> CExpr -> a) -> a -> CExpr -> a
 foldChildren _ acc (CLit _) = acc
 foldChildren _ acc (CVar _ _) = acc
@@ -281,7 +281,16 @@ fieldExpr (CField _ _ e) = e
 -- The scope extended with every name the patterns bind.
 export
 bindPats : List Pat -> OrdMap Unit -> OrdMap Unit
-bindPats pats scope = omFromNames (flatMap patBinders pats) scope
+bindPats [] scope = scope
+bindPats (p :: rest) scope = bindPats rest (bindPat p scope)
+
+-- The scope extended with every name [p] binds.  A variable and a wildcard,
+-- which most patterns of a Core program are, build no list of names.
+export
+bindPat : Pat -> OrdMap Unit -> OrdMap Unit
+bindPat (PVar x _ _) scope = omInsert x () scope
+bindPat PWild scope = scope
+bindPat p scope = omFromNames (patBinders p) scope
 
 -- The names [body] reads that no binder of its own binds, [params] excepted.  A
 -- method or constrained-function occurrence reads its name too.
@@ -415,7 +424,7 @@ scopedStmts f s ((CSLet isRec pat e) :: rest) =
 
 -- Rename every local binder for which [f] answers `Some`, and each occurrence it
 -- binds.  Free occurrences stay.  The scope rules are `rewriteExprScoped`'s, so
--- an occurrence is renamed exactly when `core_lint.scopeFaults` resolves it to a
+-- an occurrence is renamed exactly when `core_lint.exprFaults` resolves it to a
 -- binder, a local constrained function's `CDict` heads included; [f] depends on
 -- the name alone, so a shadowing chain keeps its shape.
 export

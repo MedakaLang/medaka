@@ -30,10 +30,13 @@ import types.program_facts.{
 import frontend.parser.{parse}
 import ir.core_ir.{CProgram}
 import ir.core_pass.{
+  LintWhen(..),
   PassConfig(..),
   PassRun(..),
+  coreLintSwitch,
   defaultPassConfig,
   dumpSwitch,
+  faultReport,
   jittedSwitch,
   lintSwitch,
 }
@@ -87,7 +90,7 @@ import driver.front_gate.{
   writeDiagJson,
 }
 export import support.util.{rootsOrDefault}
-import support.util.{anyList, splitLast, startsWith, joinNl, filterList}
+import support.util.{anyList, splitLast, startsWith, joinNl}
 import types.tc_types.{
   ElabResult, DriveInputs(..), DriveOutputs(..), StepKeys(..)
 }
@@ -1228,19 +1231,21 @@ sitePath (Some base) path =
     path
 
 -- The pass configuration the two real emit entries run with. Each entry calls
--- this once per process, since it reads the environment: `MEDAKA_CORE_LINT` (`1` on, `0` off; unset is on, unlike
--- `defaultPassConfig`, which library callers use unlinted), `MEDAKA_DUMP_CORE_AFTER`
+-- this once per process, since it reads the environment: `MEDAKA_CORE_LINT`
+-- (`1` checks after every pass, `0` never; unset checks the program the last
+-- pass leaves, unlike `defaultPassConfig`, which library callers use unlinted),
+-- `MEDAKA_DUMP_CORE_AFTER`
 -- (comma-separated names of `emitPasses`, `input`, or `all`) and
 -- `MEDAKA_CORE_JITTED` (`1` lowers as for a jitted backend; unset is off).  A
 -- value outside those is a usage error naming the valid ones.
 export
 passConfigOfEnv : Unit -> <IO> PassConfig
 passConfigOfEnv () =
-  let lintOn =
+  let lintWhen =
     switchOrFail
       "MEDAKA_CORE_LINT"
-      (lintSwitch (getEnv "MEDAKA_CORE_LINT"))
-      True
+      (coreLintSwitch (getEnv "MEDAKA_CORE_LINT"))
+      LintLast
   let dumps =
     switchOrFail
       "MEDAKA_DUMP_CORE_AFTER"
@@ -1252,7 +1257,7 @@ passConfigOfEnv () =
       (jittedSwitch (getEnv "MEDAKA_CORE_JITTED"))
       False
   PassConfig {
-    lint = lintOn,
+    lint = lintWhen,
     dumpAfter = dumps,
     wholeProgram = False,
     noInline = [],
@@ -1310,19 +1315,15 @@ lowerForEmit config facts pins decls =
     programOfRun (lowerProgramEmitConfigured config facts pins decls)
 
 -- The program of a pass run, after writing each requested dump to stderr framed
--- `[core-after <pass>]`.  A lint finding is an internal compiler error that
--- names its pass and every finding of that pass.
+-- `[core-after <pass>]`.  A lint finding is an internal compiler error
+-- (`core_pass.faultReport`).
 export
 programOfRun : PassRun -> <IO> CProgram
 programOfRun run =
   each writeDumpFrame run.dumps
-  match run.faults
-    [] => run.program
-    fault :: _ =>
-      let same = filterList (f => f.faultPass == fault.faultPass) run.faults
-      panic
-        ("core lint after \{fault.faultPass}: "
-          ++ joinNl (map (f => f.faultMessage) same))
+  match faultReport run.faults
+    None => run.program
+    Some report => panic report
 
 -- The Core IR of [decls] lowered with no program facts under the default pass
 -- configuration, as `programOfRun` reports it.
