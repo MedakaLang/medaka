@@ -2439,3 +2439,85 @@ byNameRun dir =
     Ok _ => fail "expected four answers"
 
 test "mcp medaka_references takes a declared name" = withScratchDir byNameRun
+
+-- One session over five calls. The files under test end the interpreter or read
+-- standard input, so each later answer shows the server and its request stream
+-- outlived them.
+isolatedTestRun : String -> <Exec, IO, FileRead> Expectation
+isolatedTestRun dir =
+  let reads = "\{dir}/reads.mdk"
+  let drains = "\{dir}/drains.mdk"
+  let refused = "\{dir}/refused.mdk"
+  let clean = "\{dir}/clean.mdk"
+  let input = "\{dir}/isolated.jsonl"
+  let call =
+    id path engine =>
+      coordinateCall
+        id
+        "medaka_test"
+        (jObject [("file", JString path), ("engine", JString engine)])
+  let setup = do
+    _ <- writeOk reads "-- | E.\n--\n-- > readLine ()\n-- \"\"\na = 1\n"
+    _ <- writeOk drains "-- | E.\n--\n-- > readAll ()\n-- \"\"\na = 1\n"
+    _ <- writeOk refused "-- > isOk (readFile \"\{reads}\")\n-- True\nk = 1\n"
+    _ <- writeOk clean "-- > 1 + 1\n-- 2\nk = 1\n"
+    writeOk
+      input
+      (unlines [
+        call 1 reads "native",
+        call 2 drains "native",
+        call 3 refused "eval",
+        call 4 reads "eval",
+        call 5 clean "eval",
+      ])
+  match andThen setup (_ => mcpRun 120 input "" [])
+    Err e => fail e
+    Ok (code, out, _) =>
+      match map coordinateResponse (dropLastEmpty (split "\n" out))
+        [Some first, Some second, Some third, Some fourth, Some fifth] => expectEach
+          [
+            ("exit", expectEqual 0 code),
+            (
+              "readLine gets no request",
+              expectTextContainsAll ["\"ok\":true"] first,
+            ),
+            (
+              "readAll gets no request",
+              expectTextContainsAll ["\"ok\":true"] second,
+            ),
+            (
+              "a refused extern is an error result",
+              expectTextContainsAll
+                [refused, "unbound identifier: readFile"]
+                third,
+            ),
+            (
+              "so is a refused read of standard input",
+              expectTextContainsAll
+                [reads, "unbound identifier: readLine"]
+                fourth,
+            ),
+            (
+              "the server still answers",
+              expectTextContainsAll ["\"ok\":true", "\"engine\":\"eval\""] fifth,
+            ),
+            (
+              "an abort gives no verdict, so it is an error",
+              expectEqual
+                [Some False, Some False, Some True, Some True, Some False]
+                (map isErrorOf (dropLastEmpty (split "\n" out))),
+            ),
+          ]
+        _ => fail "not five answers: \{out}"
+
+isErrorOf : String -> Option Bool
+isErrorOf line = do
+  message <- parsedMessage line
+  result <- get "result" message
+  flag <- get "isError" result
+  match flag
+    JBool b => Some b
+    _ => None
+
+test "mcp medaka_test: a tested program neither reads the request stream nor ends the server" =
+  withScratchDir isolatedTestRun

@@ -1,0 +1,14 @@
+import writer.{Column(..)}
+import catalog as C
+
+key : Column
+key = Column { colName = "id", isPrimaryKey = True }
+
+label : Column -> String
+label (Column { colName, isPrimaryKey }) =
+  if isPrimaryKey then colName ++ "*" else colName
+
+main =
+  println (label key)
+  println (label Column { key | colName = "rowid" })
+  println (C.columnName (C.named "other"))

@@ -66,6 +66,12 @@ the same diagnostic in `typeDiagnostics`.
 Malformed entry source also returns structured parse diagnostics before the
 test gate, and leaves the MCP session open.
 
+A program `medaka_test` runs gets an empty standard input, never the server's request
+stream. With `engine: "eval"` the file runs in a child process, so a doctest that ends
+the interpreter (an extern it does not have, such as `readFile`, or a panic) ends that
+child alone: the result is text with `isError` set, it quotes the abort, and it gives no
+test in the file a verdict.
+
 Inline `source` is checked in no project: the working directory's `medaka.toml` is not
 read and a module of the working directory is not found. Its imports are the stdlib's, so
 an unknown module is `R-MODULE-LOAD` `unknown module: <name>; available modules: …`, and
@@ -564,7 +570,7 @@ subagent's worktree and can report a failure while calls succeed. Make a call.
   `medaka test` defaults to, so the two agree on a file (#3441); it costs one
   clang build per call. Pass `engine: "eval"` for the interpreter, whose
   results must be reported as "passes under eval," never an unqualified
-  "passes" (#81). Property tests always run under the interpreter. The
+  "passes" (#81). The engine runs the doctests and the property tests alike. The
   payload's `engine` field says which engine produced a result, as does its text
   (the `note` field, or the summary's first line).
 - ⚠️ **The ranges of a `medaka_symbols` outline are LINE-granular** —

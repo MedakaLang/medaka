@@ -290,7 +290,7 @@ define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_4
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
-  %t1 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f7061727469616c(i64 562949953421315)
+  %t1 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f7061727469616c(i64 449940773928961)
   %t2 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f7061727469616c(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64))
   %t3 = sub i64 21, 1
   %t4 = ashr i64 %t2, 1
@@ -316,7 +316,7 @@ intovf16:
   notail call void @mdk_int_overflow(i64 0, i64 %t17, i64 %t18)
   unreachable
 intok16:
-  %t19 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f66756c6c(i64 562949953421315)
+  %t19 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f66756c6c(i64 449940773928961)
   %t20 = sub i64 201, 1
   %t21 = ashr i64 %t19, 1
   %t22 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t21, i64 %t20)
@@ -436,13 +436,13 @@ discbox2:
   br label %disccont2
 disccont2:
   %t8 = phi i64 [ %t5, %discimm2 ], [ %t7, %discbox2 ]
-  %t9 = icmp eq i64 %t8, 281474976710657
+  %t9 = icmp eq i64 %t8, 224970386964480
   br i1 %t9, label %conyes10, label %connext10
 conyes10:
   store i64 3, ptr %t0
   br label %decend1
 connext10:
-  %t11 = icmp eq i64 %t8, 281474976710656
+  %t11 = icmp eq i64 %t8, 224970386964481
   br i1 %t11, label %conyes12, label %connext12
 conyes12:
   %t13 = inttoptr i64 %arg0 to ptr
@@ -505,13 +505,13 @@ discbox2:
   br label %disccont2
 disccont2:
   %t8 = phi i64 [ %t5, %discimm2 ], [ %t7, %discbox2 ]
-  %t9 = icmp eq i64 %t8, 281474976710657
+  %t9 = icmp eq i64 %t8, 224970386964480
   br i1 %t9, label %conyes10, label %connext10
 conyes10:
   store i64 21, ptr %t0
   br label %decend1
 connext10:
-  %t11 = icmp eq i64 %t8, 281474976710656
+  %t11 = icmp eq i64 %t8, 224970386964481
   br i1 %t11, label %conyes12, label %connext12
 conyes12:
   %t13 = inttoptr i64 %arg0 to ptr
@@ -680,8 +680,8 @@ decend1:
 ; mdk-module program
 @mdk_program_abi_4 = constant i64 4
 ; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..0 = internal constant [3 x i64] [i64 281474976710656, i64 3, i64 5]
+@mdk.gen.dictcell.70726f6772616d..0 = internal constant [3 x i64] [i64 224970386964481, i64 3, i64 5]
 ; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..1 = internal constant [3 x i64] [i64 281474976710656, i64 7, i64 9]
+@mdk.gen.dictcell.70726f6772616d..1 = internal constant [3 x i64] [i64 224970386964481, i64 7, i64 9]
 ; mdk-module program
 @mdk.gen.dictcell.70726f6772616d..2 = internal constant [2 x i64] [i64 224970386964482, i64 11]

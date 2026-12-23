@@ -1,5 +1,5 @@
 # META
-source_lines=658
+source_lines=657
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_cmd.mdk — `medaka test` of one file, from its path to its
@@ -542,9 +542,8 @@ runTestDeclsPinned options report target pins rows
 -- see a miscompile, so a caller that asked for the interpreter presents its rows
 -- as passing under eval, never as an unqualified pass.
 --
--- Under `PropsOnly` the `test "…"` phase is not evaluated:
--- medaka_test passes it, because a panicking body would end the MCP server for a
--- result the tool does not report.
+-- Under `PropsOnly` the `test "…"` phase is not evaluated: medaka_test passes it,
+-- because the tool does not report that phase.
 export
 runTestGradedReport : TestOptions ->
   PreludeInputs ->

@@ -1,0 +1,3 @@
+-- The interface whose impl the constructor of a value selects.
+export interface Label a where
+  label : a -> String

@@ -1,4 +1,4 @@
-import support.path.{canonicalOrSelf, dirOf, hostText, hostTextAt}
+import support.path.{canonicalOrSelf, dirOf, hostText, hostTextAt, joinPath}
 import tools.source_snapshot.{
   SourceRevision(..), SourceSnapshot(..), SnapshotId(..)
 }
@@ -140,11 +140,14 @@ import tools.lint.{
 }
 import driver.loader.{targetSearchRoots}
 import tools.target_parse.{TestTarget(..)}
+import tools.probe_transcript.{emptyInputRef, runUnderSeed}
 import tools.test_cmd.{runTestGradedReport}
 import tools.test_gate.{TestReportError(..)}
 import tools.test_json.{cliDoctestRunEngineNames, cliPrimaryEngineName}
 import tools.test_options.{PhaseScope(..), TestOptions(..)}
 import tools.test_report.{gradedRows, GradedReport(..)}
+import tools.test_worker.{workerAbortDetail}
+import support.stage_count.{forwardStageLines}
 import driver.interface_files.{
   lastPreludeStaleLine, seedCheckedNotice, servedHeadsUnlessProfile,
   shippedInputs, stdlibModuleParser
@@ -1729,13 +1732,10 @@ testDiagnosticMessages (_, _, diags) =
 testDiagnosticFile : (String, String, List Diag) -> Json
 testDiagnosticFile (path, src, diags) = cjFileEntry path src diags
 
--- `runTestTool` always asks for `PropsOnly` (a panicking `test "…"` body must not crash the MCP server),
--- so the `test "…"` phase never runs here at all, and the field is
--- unconditional, always `true`, for exactly the one call site
--- that ever builds this envelope. It says in the JSON itself what previously
--- only the tool's prose description said, so a caller reading the envelope
--- alone (not the description) is not misled by `ok:true`/`summary` counts
--- that silently cover doctests+props only.
+-- `testFileReport` always asks for `PropsOnly`, so the `test "…"` phase never runs
+-- here and the field is always `true`. It says in the JSON itself what the tool's
+-- description says, so a caller reading the envelope alone is not misled by
+-- `ok:true`/`summary` counts that cover doctests and properties only.
 testDeclsSkippedField : List (String, Json)
 testDeclsSkippedField = [("testDeclsSkipped", JBool True)]
 
@@ -1794,6 +1794,10 @@ testReportJson path requested outcome =
 -- report's `summary.ok`, not in `isError`.  A missing or unreadable file is an
 -- argument error.  Which engines ran is in `engine` and `note`, derived from the
 -- requested `engine` (default native).
+--
+-- An abort of the interpreter ends its process and cannot be caught, so an
+-- interpreter run happens in a child (`evalTestReply`).  A native run evaluates
+-- nothing here: its probe is a process of its own.
 runTestTool : String -> String -> String -> Json -> <IO> ToolReply
 runTestTool runtimeSrc coreSrc stdlibDir args = match fieldStr "file" args
   None =>
@@ -1803,32 +1807,86 @@ runTestTool runtimeSrc coreSrc stdlibDir args = match fieldStr "file" args
     Err msg => toolArgError msg
     Ok engines => match readFile path
       Err e => cannotReadFile "medaka_test" path e
-      Ok tsrc => match parseResult tsrc
-        -- medaka_test covers doctests and properties only.  `PropsOnly` leaves
-        -- the `test "…"` phase unevaluated, not merely unreported, so a panicking
-        -- `test "…"` decl in the target cannot end the server.
+      Ok tsrc =>
+        if mcpTestEngineHasNative engines then
+          testReply
+            (testFileReport runtimeSrc coreSrc stdlibDir engines path tsrc)
+        else
+          evalTestReply stdlibDir path
 
-        Err err =>
-          let failure =
-            Err (TestDiagnosticError [(path, tsrc, [parseErrDiag path err])])
-          succeeded (TestReport (testReportJson path engines failure))
-        Ok decls =>
-          let outcome =
-            runTestGradedReport
-              TestOptions {
-                engines = engines,
-                cases = 100,
-                filter = None,
-                phases = PropsOnly,
-              }
-              (shippedInputs stdlibDir runtimeSrc coreSrc)
-              TestTarget {
-                path = path,
-                source = tsrc,
-                decls = desugar decls,
-                roots = targetSearchRoots stdlibDir path,
-              }
-          succeeded (TestReport (testReportJson path engines outcome))
+-- A report as the tool's reply: its verdict is in the report, not in `isError`.
+testReply : Json -> ToolReply
+testReply report = succeeded (TestReport report)
+
+-- medaka_test covers doctests and properties only, so `PropsOnly` leaves the
+-- `test "…"` phase unevaluated, not merely unreported.
+testFileReport : String ->
+  String ->
+  String ->
+  List Engine ->
+  String ->
+  String ->
+  <IO> Json
+testFileReport runtimeSrc coreSrc stdlibDir engines path tsrc =
+  let outcome = match parseResult tsrc
+    Err err => Err (TestDiagnosticError [(path, tsrc, [parseErrDiag path err])])
+    Ok decls =>
+      runTestGradedReport
+        TestOptions {
+          engines = engines,
+          cases = 100,
+          filter = None,
+          phases = PropsOnly,
+        }
+        (shippedInputs stdlibDir runtimeSrc coreSrc)
+        TestTarget {
+          path = path,
+          source = tsrc,
+          decls = desugar decls,
+          roots = targetSearchRoots stdlibDir path,
+        }
+  testReportJson path engines outcome
+
+-- The reply for [path] from a child of this binary (`runMcpEvalTest`), which
+-- prints the report as its whole standard output.  A child that ended without
+-- one gave no test a verdict, whatever its exit code.
+evalTestReply : String -> String -> <IO> ToolReply
+evalTestReply stdlibDir path =
+  let root = dirOf stdlibDir
+  let argv =
+    ["MEDAKA_ROOT=\{root}", serverBinary root, "mcp", "--eval-test", path]
+  match runUnderSeed argv
+    Err message =>
+      toolArgError "medaka_test: could not start the interpreter: \{message}"
+    Ok (code, out, childErr) =>
+      let err = forwardStageLines childErr
+      ePutStr err
+      match (code, parse out)
+        (0, Ok report) => testReply report
+        _ =>
+          toolArgError
+            (workerAbortDetail
+              "medaka_test: the interpreter stopped before it reported on \{path}, so no test in it has a verdict"
+              code
+              err)
+
+-- The file this server runs from, or, once a rebuild has replaced it, the
+-- `medaka` of the root it serves.
+serverBinary : String -> <IO> String
+serverBinary root =
+  let own = executablePath ()
+  if fileExists own then own else joinPath root "medaka"
+
+{- | The child `medaka_test` starts for the interpreter: prints the report of
+   the file at [path] as one line of JSON. -}
+export
+runMcpEvalTest : String -> String -> String -> String -> <IO> Result String Unit
+runMcpEvalTest runtimeSrc coreSrc stdlibDir path =
+  map
+    (testFileReport runtimeSrc coreSrc stdlibDir [EngInterp] path
+      >> render
+      >> putStrLn)
+    (readFile path)
 
 -- ── tools/call handler ───────────────────────────────────────────────────────
 
@@ -2066,6 +2124,7 @@ runMcpServer : String ->
   <IO> Unit
 runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
   logMcp "medaka mcp server start"
+  emptyInputRef := True
   let path = optionOr "" (getEnv "MEDAKA_MCP_TRACE")
   let settings =
     if path == "" then

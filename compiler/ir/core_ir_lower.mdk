@@ -96,6 +96,7 @@ import ir.core_ir.{
   MethodEvidence(..),
   isGivenRooted,
   ifaceMethodArityKey,
+  ifaceWordOfKey,
   CArm(..),
   CGuard(..),
   CStmt(..),
@@ -187,7 +188,6 @@ import support.util.{
   isNonEmptyL,
   joinWith,
   reverseL,
-  splitOnChar,
   fallthroughName,
 }
 
@@ -3869,16 +3869,6 @@ ifaceMethodArityEntry : String ->
   (String, (String, String, Int))
 ifaceMethodArityEntry ifaceWord ifaceName (IfaceMethod mname mty _ _) =
   (mname, (ifaceName, ifaceWord, listLen (methodArgTys mty)))
-
--- The interface DECLARATION word an impl route key carries in its first field
--- (`route_key.implRouteKeyWord` = `<iface word>|<type args>|<method>`).  This is a
--- READ of the key's existing, already-identity-bearing content -- NOT a re-keying
--- of it.  `CImplTagged`'s interface field carries this same word.
-export
-ifaceWordOfKey : String -> String
-ifaceWordOfKey key = match splitOnChar '|' key
-  w :: _ => w
-  [] => key
 
 -- The program's method-context table (`core_ir.CProgram`): each interface method
 -- whose declared `=>` context has a slot, with that slot count, keyed like the

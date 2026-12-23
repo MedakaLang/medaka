@@ -1,0 +1,60 @@
+-- A program's own `Cons`/`Nil` beside the built-in list, in one function.  The
+-- constructors here differ from the list's in arity and in order, so a value or
+-- pattern that crossed over would change a line or trap.  Debug prints the
+-- names the source declares.
+--
+-- Expected, derived by hand:
+--   mix Nil's payload over []        = 7 + 0            = 7
+--   mix over [1, 2]                  = 7 + 1 * 10 + 1   = 18
+--   mix Cons over []                 = 100
+--   mix Cons over [5]                = 100 + 5 * 10 + 0 = 150
+--   mix End over [3, 4, 5]           = 3 * 10 + 2       = 32
+import list.{zipWith}
+
+data Chain = End | Nil Int | Cons Chain deriving (Debug, Eq)
+
+mix : Chain -> List Int -> Int
+mix chain ints = base chain + lead ints
+  where
+    base (Nil n) = n
+    base (Cons _) = 100
+    base End = 0
+    lead [] = 0
+    lead (x :: rest) = x * 10 + length rest
+
+pair : Chain -> List Int -> String
+pair chain ints = match (chain, ints)
+  (Nil _, []) => "Nil, []"
+  (Nil n, x :: _) => "Nil \{debug n}, \{debug x} ::"
+  (Cons inner, y :: []) => "Cons (\{debug inner}), [\{debug y}]"
+  (Cons _, _) => "Cons, other"
+  (End, [_, _]) => "End, two"
+  (End, _) => "End, other"
+
+wrapAll : List Chain -> List Chain
+wrapAll [] = []
+wrapAll (c :: rest) = Cons c :: wrapAll rest
+
+depth : Chain -> List Int -> List Int
+depth (Cons inner) acc = depth inner (length acc :: acc)
+depth (Nil n) acc = n :: acc
+depth End acc = acc
+
+main =
+  println (mix (Nil 7) [])
+  println (mix (Nil 7) [1, 2])
+  println (mix (Cons End) [])
+  println (mix (Cons End) [5])
+  println (mix End [3, 4, 5])
+  println (pair (Nil 1) [])
+  println (pair (Nil 1) [2])
+  println (pair (Cons (Nil 3)) [4])
+  println (pair (Cons End) [])
+  println (pair End [8, 9])
+  println (debug (wrapAll [Nil 1, End, Cons (Nil 2)]))
+  println (debug (map Nil [1, 2]))
+  println (debug (zipWith (::) [1, 2] [[], [3]]))
+  println (depth (Cons (Cons (Nil 9))) [])
+  println (Cons (Nil 1) == Cons (Nil 1))
+  println (Nil 1 == Nil 2)
+  println ([Nil 1, End] == [Nil 1, End])

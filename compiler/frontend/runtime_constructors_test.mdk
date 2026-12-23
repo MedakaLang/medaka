@@ -84,8 +84,8 @@ test "consumer membership projections" =
   expectAll [
     expectEqual
       [
-        True, True, True, True, True, True, True, True, True, True, True, False,
-        False
+        False, False, True, True, True, True, True, True, True, True, True,
+        False, False
       ]
       (map M.isReservedCtor names),
     expectEqual

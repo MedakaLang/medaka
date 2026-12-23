@@ -67,7 +67,7 @@ import support.ordmap.{
 }
 import ir.extern_types.{ExternDeclFact}
 import types.runtime_types.{BinderRow(..), RuntimeType(..)}
-import support.util.{lenKey, reverseL, startsWith}
+import support.util.{lenKey, reverseL, splitOnChar, startsWith}
 
 -- ── expressions ────────────────────────────────────────────────────────────
 public export data CExpr =
@@ -662,6 +662,15 @@ noLinkedRows = linkedRowsOf [] [] []
 export
 entryArityKey : String -> String -> String
 entryArityKey method key = lenKey method ++ key
+
+-- The word of the interface an instance key names: the key's first field
+-- (`route_key.implRouteKeyWord`), which `CImplTagged` and `CImplDefault` also
+-- carry.
+export
+ifaceWordOfKey : String -> String
+ifaceWordOfKey key = match splitOnChar '|' key
+  w :: _ => w
+  [] => key
 
 -- Each method of a linked instance by its group key, with its value arity.
 linkedEntryRows : LinkedInstance -> List (String, Int)

@@ -1143,6 +1143,21 @@ main = match Some 1
   _ => 0
 """))
 
+errorText : String -> String
+errorText src = match P.parseResult src
+  Ok _ => "parsed"
+  Err e => parseErrorMessage e
+
+test "a record rest is refused where no pattern stands" = expectAll [
+  expectEqual
+    "unexpected `...`; expected `}`"
+    (errorText "main = f (C { w = 1, ... })\n"),
+  expectEqual
+    "unexpected `...`; expected `}`"
+    (errorText "f s\n  | C { w, ... } == s = 1\n"),
+  expectEqual "expected an expression" (errorText "main = [1, ...]\n"),
+]
+
 -- ── or-patterns ──────────────────────────────────────────────────────────
 
 patShape : Pat -> String
