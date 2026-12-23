@@ -1,0 +1,96 @@
+import async.{Async, run}
+import io_error.{IoError}
+import net.{Connection, close, connect, listenPort, listen}
+import net_async as A
+
+-- Connects to a listener of its own on 127.0.0.1, and prints for each call what
+-- it gave and how many connections had reached the listener by then.
+
+outcome : Result IoError a -> String
+outcome (Err e) = "\{debug e.kind}: \{e.message}"
+outcome (Ok _) = "connected"
+
+said : Result IoError (Connection h) -> <Net h> String
+said made =
+  match made
+    Err _ => ()
+    Ok conn => bestEffort "nothing was sent" (close conn)
+  outcome made
+
+arrived : ListenSocket a -> <Net a> Int
+arrived lis = match netTryAccept lis
+  Ok (Some conn) =>
+    bestEffort "nothing was sent" (netClose conn)
+    1 + arrived lis
+  Ok None => 0
+  Err e => panic e
+
+exact : Int -> <Net "127.0.0.1"> String
+exact port = said (connect "127.0.0.1" port)
+
+prefix : String -> Int -> <Net "127.0.*"> String
+prefix rest port = said (connect ("127.0." ++ rest) port)
+
+upperCase : String -> Int -> <Net "LOCAL*"> String
+upperCase rest port = said (connect ("LOCAL" ++ rest) port)
+
+finalDot : Int -> <Net "localhost."> String
+finalDot port = said (connect "localhost." port)
+
+-- The normal form of "localhost." has no dot, so the pattern leaves it out.
+belowDot : String -> Int -> <Net "localhost.*"> String
+belowDot rest port = said (connect ("localhost." ++ rest) port)
+
+belowDotAsync : String -> Int -> Async <Clock, Net "localhost.*"> String
+belowDotAsync rest port = defer
+  got <- A.connect ("localhost." ++ rest) port
+  deferPure (outcome got)
+
+exactAsync : Int -> Async <Clock, Net "127.0.0.1"> String
+exactAsync port = defer
+  got <- A.connect "127.0.0.1" port
+  deferPure (outcome got)
+
+resolved : String -> <Net "localhost.*"> String
+resolved rest = match netResolve ("localhost." ++ rest)
+  Err e => e
+  Ok _ => "resolved"
+
+listened : String -> <Net "localhost.*"> String
+listened rest = match listen ("localhost." ++ rest) 0
+  Err e => debug e.kind
+  Ok lis =>
+    bestEffort "only refusals count" (netCloseListener lis)
+    "listening"
+
+-- An accepted connection is at the authority of its listener.
+echoed : Unit -> <Net "127.0.0.1"> Result String (Array Int)
+echoed () = do
+  lis <- netTcpListen "127.0.0.1" 0
+  port <- netListenPort lis
+  client <- netTcpConnect "127.0.0.1" port
+  server <- netTcpAccept lis
+  _ <- netSend server (arrayFromList [72, 105])
+  netRecv client 16
+
+main =
+  match listen "127.0.0.1" 0
+    Err e => println (display e)
+    Ok lis => match listenPort lis
+      Err e => println (display e)
+      Ok port =>
+        bestEffort
+          "a blocking accept shows as a timeout"
+          (netSetNonblockListener lis True)
+        let report =
+          name got => println "\{name}: \{got}; \{debug (arrived lis)}"
+        report "exact" (exact port)
+        report "prefix" (prefix "0.1" port)
+        report "upper case" (upperCase "host" port)
+        report "final dot" (finalDot port)
+        report "below a dot" (belowDot "" port)
+        report "below a dot, async" (run (belowDotAsync "" port))
+        report "exact, async" (run (exactAsync port))
+        report "resolve" (resolved "")
+        report "listen" (listened "")
+  println (debug (echoed ()))

@@ -167,6 +167,7 @@ paramNode : Param -> SExp
 paramNode PUnit = SAtom "unit"
 paramNode (PPrefix s) = tagged "prefix" [optNode s]
 paramNode (PPath s) = tagged "path" [optNode s]
+paramNode (PProgram s) = tagged "program" [optNode s]
 paramNode (PSet None) = tagged "set" [SAtom "none"]
 paramNode (PSet (Some members)) = tagged "set" [SList (map SAtom members)]
 paramNode (PProduct axes) =
@@ -663,8 +664,14 @@ decOrigin path node =
   misfit path [("unresolved", 0), ("builtin", 0), ("module", 1)] node
 
 paramHeads : List (String, Int)
-paramHeads =
-  [("unit", 0), ("prefix", 1), ("path", 1), ("set", 1), ("product", 1)]
+paramHeads = [
+  ("unit", 0),
+  ("prefix", 1),
+  ("path", 1),
+  ("program", 1),
+  ("set", 1),
+  ("product", 1),
+]
 
 decParam : String -> SExp -> Result SexpError Param
 decParam _ (SAtom "unit") = Ok PUnit
@@ -672,6 +679,8 @@ decParam path (SList [SAtom "prefix", s]) =
   map PPrefix (decOpt (at path "prefix" 1) s)
 decParam path (SList [SAtom "path", s]) =
   map PPath (decOpt (at path "path" 1) s)
+decParam path (SList [SAtom "program", s]) =
+  map PProgram (decOpt (at path "program" 1) s)
 decParam _ (SList [SAtom "set", SAtom "none"]) = Ok (PSet None)
 decParam path (SList [SAtom "set", members]) =
   map (ms => PSet (Some ms)) (decList expectAtom (at path "set" 1) members)

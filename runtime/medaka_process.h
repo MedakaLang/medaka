@@ -18,6 +18,14 @@ long long mdk_process_submit_group(long long program, long long argv, long long 
 long long mdk_process_start_group(long long program, long long argv, long long cwd,
                                  long long env, long long in_mode, long long out_mode,
                                  long long err_mode, long long group);
+/* grant is the `Exec` authority of the call, Nil for the whole domain; the
+   program must lie within it and within every `Exec` bound in force. */
+long long mdk_process_submit_granted(long long program, long long argv, long long cwd,
+                                    long long env, long long in_mode, long long out_mode,
+                                    long long err_mode, long long group, long long grant);
+long long mdk_process_start_granted(long long program, long long argv, long long cwd,
+                                   long long env, long long in_mode, long long out_mode,
+                                   long long err_mode, long long group, long long grant);
 long long mdk_process_retry_start(long long ticket);
 long long mdk_process_check_start(long long ticket);
 long long mdk_process_abort_start(long long ticket);

@@ -188,13 +188,21 @@ long long mdk_some(long long value);
 long long mdk_ok(long long value);
 long long mdk_err(long long value);
 long long mdk_runtime_string(const char *value);
+long long mdk_nil(void);
 
 /* Nonzero once any legacy stdin reader (readLine, readLineOpt, readExactly,
    readAll) has run; defined in medaka_rt.c. */
 extern int mdk_stdin_legacy_read;
 extern int mdk_stdout_fd;
 
-/* One element of a bound as the file system read it when the bound was entered;
+/* What a bound holds of. The compiler writes the numbers (`runtimeBoundKind`,
+   compiler/ir/core_ir.mdk; the VM's bound opcodes). */
+enum mdk_bound_kind {
+  MDK_BOUND_READ = 0, MDK_BOUND_WRITE = 1, MDK_BOUND_EXEC = 2, MDK_BOUND_NET = 3
+};
+
+/* One element of a bound as the file system read it when the bound was entered,
+   or, for `Net`, the normal form of its text;
    the last of an array has kind -1. */
 struct mdk_fixed_element {
   int kind;
@@ -202,7 +210,7 @@ struct mdk_fixed_element {
 };
 
 struct mdk_file_bound {
-  int write;
+  int kind;
   long long grant;
   struct mdk_file_bound *parent;
   struct mdk_fixed_element *fixed;
@@ -210,8 +218,21 @@ struct mdk_file_bound {
 
 /* Storage must remain stable and keep the grant rooted until restore. */
 struct mdk_file_bound *mdk_file_bound_checkpoint(void);
-int mdk_file_bound_push(struct mdk_file_bound *storage, int write, long long grant);
+int mdk_file_bound_push(struct mdk_file_bound *storage, int kind, long long grant);
 void mdk_file_bound_restore(struct mdk_file_bound *checkpoint);
+
+/* What a call that starts a program may do under its own grant and the `Exec`
+   bounds in force (EFFECTS-SEMANTICS section 2.3).
+   OPEN: nothing confines it, so the program runs as it is written.
+   JUDGED: `file` holds the real path that was admitted, the one to execute.
+   MISSING: the name is within every authority as text and `PATH` gives no
+   program for it; `*error` is why, and there is nothing to execute.
+   REFUSED: `*refusal` is the message. `file` holds PATH_MAX bytes. */
+enum mdk_program_verdict {
+  MDK_PROGRAM_OPEN, MDK_PROGRAM_JUDGED, MDK_PROGRAM_MISSING, MDK_PROGRAM_REFUSED
+};
+enum mdk_program_verdict mdk_program_judge(long long program, long long grant, char *file,
+                                           int *error, long long *refusal);
 
 struct mdk_args_scope {
   long long arguments;

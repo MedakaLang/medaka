@@ -16,13 +16,15 @@ import support.util.{
 -- `PPath` is a Prefix element of a path label, a built-in label whose runtime
 -- resolves a path with the file system (`FileRead`, `FileWrite`): its order
 -- compares lexically normalized paths (`pathKey`), where `PPrefix`'s compares
--- text. Both
--- are one domain (`domainKey`); where they meet, the covering side's order
--- decides.
+-- text. `PProgram` is one of a label whose runtime starts programs (`Exec`):
+-- a name without a `/` is looked up in `PATH`, and one with a `/` is a path
+-- (`programKey`). All three are one domain (`domainKey`); where two meet, the
+-- covering side's order decides.
 public export data Param =
   | PUnit
   | PPrefix (Option String)
   | PPath (Option String)
+  | PProgram (Option String)
   | PSet (Option (List String))
   | PProduct (List (String, Param))
 
@@ -31,13 +33,16 @@ public export data Param =
 -- top must cover it. One representation keeps join, coverage, rendering and a
 -- solver's covered-atom skip in agreement; a producer that abstracts a value
 -- to `""` builds the top parameter through this function. A path element
--- keeps its spelling, which the runtime resolves; it is compared, joined and
--- rendered in its append form (`pathSpelling`).
+-- or a program element keeps its spelling, which the runtime resolves; it is
+-- compared, joined and rendered in its append form (`pathSpelling`,
+-- `programSpelling`).
 export
 canonParam : Param -> Param
 canonParam (PPrefix (Some s)) =
   if s == "" then PPrefix None else PPrefix (Some s)
 canonParam (PPath (Some s)) = if s == "" then PPath None else PPath (Some s)
+canonParam (PProgram (Some s)) =
+  if s == "" then PProgram None else PProgram (Some s)
 canonParam (PProduct ax) = productNorm ax
 canonParam p = p
 
@@ -46,6 +51,7 @@ export
 subTopOf : Param -> Param
 subTopOf (PPrefix _) = PPrefix None
 subTopOf (PPath _) = PPath None
+subTopOf (PProgram _) = PProgram None
 subTopOf (PSet _) = PSet None
 subTopOf (PProduct ax) = PProduct (map (a => (fst a, subTopOf (snd a))) ax)
 subTopOf _ = PUnit
@@ -90,6 +96,11 @@ extendParam p = match canonParam p
       PPath (Some s)
     else
       canonParam (PPath (Some (s ++ "*")))
+  PProgram (Some s) =>
+    if isPrefixPattern s then
+      PProgram (Some s)
+    else
+      canonParam (PProgram (Some (s ++ "*")))
   PProduct ((name, v) :: rest) => productNorm ((name, extendParam v) :: rest)
   q => subTopOf q
 
@@ -109,6 +120,11 @@ appendParam suffix p = match canonParam p
       PPath (Some s)
     else
       canonParam (PPath (Some (s ++ suffix)))
+  PProgram (Some s) =>
+    if isPrefixPattern s then
+      PProgram (Some s)
+    else
+      canonParam (PProgram (Some (s ++ suffix)))
   PProduct ((name, v) :: rest) =>
     productNorm ((name, appendParam suffix v) :: rest)
   q => subTopOf q
@@ -148,6 +164,11 @@ djoinN _ (PPath None) = PPath None
 djoinN (PPath (Some a)) (PPath (Some b)) = pathJoin a b
 djoinN (PPath (Some a)) (PPrefix (Some b)) = pathJoin a b
 djoinN (PPrefix (Some a)) (PPath (Some b)) = pathJoin a b
+djoinN (PProgram None) _ = PProgram None
+djoinN _ (PProgram None) = PProgram None
+djoinN (PProgram (Some a)) (PProgram (Some b)) = programJoin a b
+djoinN (PProgram (Some a)) (PPrefix (Some b)) = programJoin a b
+djoinN (PPrefix (Some a)) (PProgram (Some b)) = programJoin a b
 djoinN (PSet None) _ = PSet None
 djoinN _ (PSet None) = PSet None
 djoinN (PSet (Some a)) (PSet (Some b)) =
@@ -194,11 +215,12 @@ dantichain ps =
   else match cs
     (PSet _) :: _ => [PSet (Some (sortUniqS (flatMap setMembers cs)))]
     (PPrefix _) :: _ =>
-      if anyList isPathParam cs then
+      if anyList isFileParam cs then
         sortParams (maximalPaths cs)
       else
         sortParams (maximalPrefixes cs)
     (PPath _) :: _ => sortParams (maximalPaths cs)
+    (PProgram _) :: _ => sortParams (maximalPaths cs)
     (PProduct _) :: _ => sortParams (canonProducts cs)
     [] => []
     _ => sortParams (maximalOf cs)
@@ -245,7 +267,7 @@ setMembers _ = []
 largestSet : Param -> Int
 largestSet (PSet (Some xs)) = listLen xs
 largestSet (PProduct ax) = fold (acc a => max acc (largestSet (snd a))) 0 ax
-largestSet (PUnit | PPrefix _ | PPath _ | PSet _) = 0
+largestSet (PUnit | PPrefix _ | PPath _ | PProgram _ | PSet _) = 0
 
 headParam : List Param -> Param
 headParam (p :: _) = p
@@ -350,6 +372,7 @@ domainKey : Param -> String
 domainKey PUnit = "u"
 domainKey (PPrefix _) = "p"
 domainKey (PPath _) = "p"
+domainKey (PProgram _) = "p"
 domainKey (PSet _) = "s"
 domainKey (PProduct ax) =
   "x("
@@ -411,6 +434,8 @@ paramKey (PPrefix (Some s)) = "p" ++ lenKey s
 paramKey (PPrefix None) = "P"
 paramKey (PPath (Some s)) = "f" ++ lenKey s
 paramKey (PPath None) = "F"
+paramKey (PProgram (Some s)) = "e" ++ lenKey s
+paramKey (PProgram None) = "E"
 paramKey (PSet (Some xs)) = "s" ++ joinWith "" (map lenKey xs)
 paramKey (PSet None) = "S"
 paramKey (PProduct ax) = "x(" ++ axesKey ax ++ ")"
@@ -505,6 +530,7 @@ export
 isSubTop : Param -> Bool
 isSubTop (PPrefix None) = True
 isSubTop (PPath None) = True
+isSubTop (PProgram None) = True
 isSubTop (PSet None) = True
 isSubTop (PProduct ax) = allList (a => isSubTop (snd a)) ax
 isSubTop PUnit = True
@@ -540,6 +566,8 @@ drenderN (PPrefix None) = ""
 drenderN (PPrefix (Some s)) = " " ++ quoteStr s
 drenderN (PPath None) = ""
 drenderN (PPath (Some s)) = " " ++ quoteStr (pathSpelling s)
+drenderN (PProgram None) = ""
+drenderN (PProgram (Some s)) = " " ++ quoteStr (programSpelling s)
 drenderN (PSet None) = ""
 drenderN (PSet (Some xs)) = " {" ++ joinWith ", " (map quoteStr xs) ++ "}"
 drenderN (PProduct ax) = match renderProductLit ax
@@ -590,6 +618,13 @@ dsubN _ (PPath None) = True
 dsubN (PPath (Some a)) (PPath (Some b)) = pathSub (pathKey a) (pathKey b)
 dsubN (PPrefix (Some a)) (PPath (Some b)) = pathSub (pathKey a) (pathKey b)
 dsubN (PPath (Some a)) (PPrefix (Some b)) =
+  dsubN (PPrefix (Some a)) (PPrefix (Some b))
+dsubN _ (PProgram None) = True
+dsubN (PProgram (Some a)) (PProgram (Some b)) =
+  pathSub (programKey a) (programKey b)
+dsubN (PPrefix (Some a)) (PProgram (Some b)) =
+  pathSub (programKey a) (programKey b)
+dsubN (PProgram (Some a)) (PPrefix (Some b)) =
   dsubN (PPrefix (Some a)) (PPrefix (Some b))
 dsubN _ (PSet None) = True
 dsubN (PSet (Some a)) (PSet (Some b)) = subsetStr a b
@@ -647,9 +682,14 @@ subsetStr (x :: xs) b = if contains x b then subsetStr xs b else False
 -- normalized form (`pathKey`). A pattern's append form is its normalized form.
 data PathKey =
   | KAll
-  | KExact Bool (List String)
-  | KPattern Bool (List String) String
+  | KExact Root (List String)
+  | KPattern Root (List String) String
   | KPopped String
+
+-- Where the runtime starts from to resolve an element. Which directory the
+-- working one is, and what `PATH` holds, are runtime facts, so elements of two
+-- roots are never compared.
+data Root = Absolute | Working | Search deriving (Eq)
 
 -- The append form of a path element's spelling.
 export
@@ -690,7 +730,7 @@ pathKey s =
         if popsNamed False d then
           KPopped ("p" ++ pathSpelling s)
         else
-          KPattern abs d stem
+          KPattern (rootOf abs) d stem
       None => KAll
   else
     let abs = startsWith "/" s
@@ -698,7 +738,10 @@ pathKey s =
     if popsNamed False xs then
       KPopped "e\{rootSlash abs}\{joinWith "/" xs}"
     else
-      KExact abs xs
+      KExact (rootOf abs) xs
+
+rootOf : Bool -> Root
+rootOf abs = if abs then Absolute else Working
 
 rootSlash : Bool -> String
 rootSlash abs = if abs then "/" else ""
@@ -721,8 +764,7 @@ popsNamed named (c :: cs) =
 -- Coverage of normalized forms: an exact path admits itself; a pattern admits
 -- its directory when its stem is empty, and every path under the directory
 -- whose next component begins with the stem, never a `..` that climbs out of
--- it. A relative path is never compared with an absolute one: which one the
--- working directory makes it is a runtime fact.
+-- it.
 pathSub : PathKey -> PathKey -> Bool
 pathSub _ KAll = True
 pathSub KAll _ = False
@@ -752,27 +794,59 @@ dropListPrefix _ [] = None
 -- `setCardCap` folds elements by the join (`authWidenValue`), and a later
 -- suffix extends the pattern, so it is formed from the text both begin with.
 pathJoin : String -> String -> Param
-pathJoin a b =
-  let ca = prefixConcrete (pathSpelling a)
-  let cb = prefixConcrete (pathSpelling b)
+pathJoin a b = PPath (joinSpellings pathSpelling pathKey a b)
+
+programJoin : String -> String -> Param
+programJoin a b = PProgram (joinSpellings programSpelling programKey a b)
+
+joinSpellings : (String -> String) ->
+  (String -> PathKey) ->
+  String ->
+  String ->
+  Option String
+joinSpellings spelling key a b =
+  let ca = prefixConcrete (spelling a)
+  let cb = prefixConcrete (spelling b)
   let k = commonPrefixLen ca cb 0
-  if pathSpelling a == pathSpelling b then
-    PPath (Some a)
+  if spelling a == spelling b then
+    Some a
   else if k == 0 then
-    PPath None
+    None
   else
-    let joined = pathSpelling (stringSlice 0 k ca ++ "*")
-    let jk = pathKey joined
-    if pathSub (pathKey a) jk && pathSub (pathKey b) jk then
-      PPath (Some joined)
-    else
-      PPath None
+    let joined = spelling (stringSlice 0 k ca ++ "*")
+    let jk = key joined
+    if pathSub (key a) jk && pathSub (key b) jk then Some joined else None
 
-isPathParam : Param -> Bool
-isPathParam (PPath _) = True
-isPathParam _ = False
+-- ── Program elements ───────────────────────────────────────────────────────
+-- An element of a label that starts programs. One with a `/` before any
+-- trailing `*` is a path and is ordered as one. One without is a name, which
+-- the runtime looks up in `PATH`: `"git"` admits that name, and `"git*"` the
+-- names that begin with it. `"./git"` is the file in the working directory,
+-- another program, so the append form of a relative path keeps a `/`.
+export
+programSpelling : String -> String
+programSpelling s
+  | isProgramName s = s
+  | otherwise =
+    let spelled = pathSpelling s
+    if isProgramName spelled then "./" ++ spelled else spelled
 
--- The maximal elements of a join that holds a path element. Two spellings of
+programKey : String -> PathKey
+programKey s
+  | s == "*" || not (isProgramName s) = pathKey s
+  | isPrefixPattern s = KPattern Search [] (prefixConcrete s)
+  | otherwise = KExact Search [s]
+
+isProgramName : String -> Bool
+isProgramName s = listLen (splitOnChar '/' s) == 1
+
+-- An element the runtime resolves with the file system, a path or a program.
+isFileParam : Param -> Bool
+isFileParam (PPath _) = True
+isFileParam (PProgram _) = True
+isFileParam _ = False
+
+-- The maximal elements of a join that holds such an element. Two spellings of
 -- one exact path are both kept unless they are one append form, since a
 -- suffix appended later extends each differently (`pathSpelling`). Path
 -- elements alone are swept in order of key text (`pathKeyText`); a join that
@@ -780,7 +854,7 @@ isPathParam _ = False
 -- its covering side's order.
 maximalPaths : List Param -> List Param
 maximalPaths ps =
-  if allList isPathParam ps then
+  if allList isFileParam ps then
     pathSweep (sortByKey pathEntryOrder (map pathEntry ps)) [] None []
   else
     fold (acc p => keepMaximalPath p acc) [] ps
@@ -799,6 +873,7 @@ pathCovers q p =
 paramSpelling : Param -> String
 paramSpelling (PPrefix (Some s)) = s
 paramSpelling (PPath (Some s)) = pathSpelling s
+paramSpelling (PProgram (Some s)) = programSpelling s
 paramSpelling _ = ""
 
 -- A path element for the sweep: its key's text, whether it can cover another
@@ -806,23 +881,28 @@ paramSpelling _ = ""
 data PathEntry = PathEntry String Bool PathKey String Param
 
 pathEntry : Param -> PathEntry
-pathEntry (p@(PPath (Some s))) =
-  let k = pathKey s
-  PathEntry (pathKeyText k) (keyCoversOthers k) k (pathSpelling s) p
+pathEntry (p@(PPath (Some s))) = keyedEntry (pathKey s) p
+pathEntry (p@(PProgram (Some s))) = keyedEntry (programKey s) p
 pathEntry p = PathEntry "" True KAll "*" p
+
+keyedEntry : PathKey -> Param -> PathEntry
+keyedEntry k p =
+  PathEntry (pathKeyText k) (keyCoversOthers k) k (paramSpelling p) p
 
 -- A key's text begins with the text of every key that covers it (`pathSub`),
 -- so the elements a key covers follow it consecutively in text order.
 -- Components never hold `/`, which separates them.
 pathKeyText : PathKey -> String
 pathKeyText KAll = ""
-pathKeyText (KExact abs xs) = "\{rootTag abs}\{componentsText xs}/"
-pathKeyText (KPattern abs dir stem) =
-  "\{rootTag abs}\{componentsText dir}/\{stem}"
+pathKeyText (KExact root xs) = "\{rootTag root}\{componentsText xs}/"
+pathKeyText (KPattern root dir stem) =
+  "\{rootTag root}\{componentsText dir}/\{stem}"
 pathKeyText (KPopped t) = "x" ++ t
 
-rootTag : Bool -> String
-rootTag abs = if abs then "a" else "r"
+rootTag : Root -> String
+rootTag Absolute = "a"
+rootTag Working = "r"
+rootTag Search = "n"
 
 componentsText : List String -> String
 componentsText xs = joinWith "" (map ("/" ++ _) xs)
@@ -876,15 +956,16 @@ entryCovers (PathEntry _ _ k sp _) (PathEntry _ _ qk qsp _) =
 export
 pathClimbs : Param -> Bool
 pathClimbs (PPath (Some s)) = match pathKey s
-  KExact False (".." :: _) => True
-  KPattern False (".." :: _) _ => True
+  KExact Working (".." :: _) => True
+  KPattern Working (".." :: _) _ => True
   _ => False
 pathClimbs _ = False
 
 -- A Prefix term read at a label of [top]'s domain takes that label's order: a
 -- constant written without a label (a qualifier's literal) becomes a path
--- element at a path label.
+-- element at a path label and a program element at a program one.
 export
 retagParam : Param -> Param -> Param
 retagParam (PPath _) (PPrefix (Some s)) = canonParam (PPath (Some s))
+retagParam (PProgram _) (PPrefix (Some s)) = canonParam (PProgram (Some s))
 retagParam _ p = p

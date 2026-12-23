@@ -67,7 +67,7 @@ import support.ordmap.{
 }
 import ir.extern_types.{ExternDeclFact}
 import types.runtime_types.{BinderRow(..), RuntimeType(..)}
-import support.util.{lenKey, reverseL, splitOnChar, startsWith}
+import support.util.{lenKey, lookupAssoc, reverseL, splitOnChar, startsWith}
 
 -- ── expressions ────────────────────────────────────────────────────────────
 public export data CExpr =
@@ -405,6 +405,27 @@ synthBind name clauses = CBind name clauses noDeclLoc noBinderId
 export
 siteSentinelName : String
 siteSentinelName = "$site"
+
+-- The heads the checker wraps around the body of a binding whose row is closed
+-- and names a narrow authority the runtime holds calls to (`fileBoundExpr`,
+-- `types/tc_elab.mdk`), each with the number the runtime knows the bound's kind
+-- by (`enum mdk_bound_kind`, `runtime/medaka_runtime.h`).
+export
+runtimeBoundHeads : List (String, Int)
+runtimeBoundHeads = [
+  ("$withFileReadBound", 0),
+  ("$withFileWriteBound", 1),
+  ("$withExecBound", 2),
+  ("$withNetBound", 3),
+]
+
+export
+runtimeBoundKind : String -> Option Int
+runtimeBoundKind name = lookupAssoc name runtimeBoundHeads
+
+export
+isRuntimeBoundHead : String -> Bool
+isRuntimeBoundHead name = isSome (runtimeBoundKind name)
 public export data CClause = CClause (List Pat) CExpr
 
 -- ── typeclass impls (slice 5) ───────────────────────────────────────────────

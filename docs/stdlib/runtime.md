@@ -479,7 +479,10 @@ runCommand : (program : String) -> List String -> <Exec program> Result String (
 Runs a program with arguments and waits for it. `Ok` carries the exit
 code, the captured standard output, and the captured standard error; a
 non-zero exit code is still `Ok`. `Err` carries the host's message when
-the program could not be started. The captured output is read as UTF-8:
+the program could not be started, and begins `ENOTCAPABLE` when the file
+that would run is outside an `Exec` bound of the call. A `program` written
+without a `/` is looked up in `PATH`. The program inherits the environment,
+the working directory, and the standard input. The captured output is read as UTF-8:
 bytes that are not valid UTF-8 read as U+FFFD, so output that is binary
 data does not come back unchanged.
 
@@ -547,7 +550,7 @@ netTcpListen : (host : String) -> Int -> <Net host> Result String (ListenSocket 
 ```
 
 Starts listening for TCP connections on an address and port. Port `0`
-picks a free port.
+picks a free port. The empty address is every interface.
 
 ### `netListenPort`
 
@@ -610,7 +613,7 @@ Shuts down one or both directions of a connection: `0` for reading,
 netClose : Socket h -> <Net h> Result String Unit
 ```
 
-Closes a connection.
+Closes a connection. Closing one twice is not an error.
 
 ### `netCloseListener`
 
@@ -618,7 +621,7 @@ Closes a connection.
 netCloseListener : ListenSocket a -> <Net a> Result String Unit
 ```
 
-Closes a listener.
+Closes a listener. Closing one twice is not an error.
 
 ### `netSetTimeout`
 
@@ -635,8 +638,8 @@ means no timeout.
 socketFd : Socket h -> Int
 ```
 
-The descriptor number of a connection, for `ioPoll`. The number grants
-nothing: every other extern takes the socket itself.
+The number that stands for a connection in `ioPoll`. It is no descriptor
+of the system's, it grants nothing, and no later connection has the same one.
 
 ### `listenSocketFd`
 
@@ -644,7 +647,8 @@ nothing: every other extern takes the socket itself.
 listenSocketFd : ListenSocket a -> Int
 ```
 
-The descriptor number of a listener, for `ioPoll`.
+The number that stands for a listener in `ioPoll`, as `socketFd` answers
+a connection's.
 
 ### `ioPoll`
 
@@ -655,7 +659,7 @@ ioPoll : Array Int -> Array Int -> Int -> <Clock> Result String (Array Int)
 Waits until any of the descriptors is ready, or the timeout in
 milliseconds passes (`-1` waits forever). The interests are parallel to the
 descriptors: bit 1 asks for readable, bit 2 for writable. The result is parallel too: bit 1 readable, bit 2 writable,
-both bits on an error or hangup so a retry surfaces the error. A wait
+both bits on an error, a hangup or a closed socket so a retry surfaces the error. A wait
 reaches no endpoint: it reads and writes nothing on any descriptor it
 watches, so it is a timed wait, charged as the clock.
 
@@ -805,9 +809,11 @@ fetchText : (url : String) -> <Net url> Result String String
 Fetches a URL with an HTTP GET. A 2xx response gives `Ok body`, decoding
 the body leniently when it is not valid UTF-8; any other status gives
 `Err "<status> <statusText>"`, and a request that fails to complete, or a URL
-that is not http or https, gives `Err <message>`. Available only on the
-`wasmgc/edge` target, under a host with JSPI; every other target refuses it
-at check time.
+that is not http or https, gives `Err <message>`. A URL outside a `Net`
+bound of the call is not fetched, and under a bound that leaves any URL out
+a redirect is not followed: both give an `Err` that begins `ENOTCAPABLE`.
+Available only on the `wasmgc/edge` target, under a host with JSPI; every
+other target refuses it at check time.
 
 ### `allocBytes`
 

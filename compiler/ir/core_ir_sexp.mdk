@@ -641,6 +641,7 @@ manifestParamSexp : Param -> String
 manifestParamSexp PUnit = "unit"
 manifestParamSexp (PPrefix value) = node "prefix" [manifestStringSexp value]
 manifestParamSexp (PPath value) = node "path" [manifestStringSexp value]
+manifestParamSexp (PProgram value) = node "program" [manifestStringSexp value]
 manifestParamSexp (PSet value) =
   node "set" [option "none" (members => node "some" (map escStr members)) value]
 manifestParamSexp (PProduct axes) =

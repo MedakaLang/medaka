@@ -137,7 +137,7 @@ static int observe(const mdk_vm_word *args, mdk_vm_word *result, const struct md
   int depth = 0; unsigned mask = 0;
   for (; scope; scope = scope->parent) {
     if (!mdk_vm_string_list(scope->grant) || depth >= 16) return 0;
-    if (scope->write) mask |= 1u << depth;
+    if (scope->kind == MDK_BOUND_WRITE) mask |= 1u << depth;
     ++depth;
   }
   long long nil = MDK_TAG_NIL * 2 + 1;

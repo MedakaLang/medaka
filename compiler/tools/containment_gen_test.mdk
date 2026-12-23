@@ -1,0 +1,1200 @@
+{- | Small effectful programs for the containment gate (#5683), each a function
+   of its seed. `containment_gate_test.mdk` runs them; the tests here hold the
+   generator to its own rules.
+
+   A program is one or more routes and a `main` that calls the end of each. A
+   route begins at one host operation, the only place in the program that
+   performs that operation at that text, and passes it through layers: an
+   interface method, a record field, a callback, a cell. Every layer hands on a
+   function of the type it was given, so any layer follows any other, and `main`
+   is charged with the operation through the route alone. Losing the charge
+   anywhere on it, or its text, leaves a run outside its manifest.
+
+   Two families, one honest program to two lies:
+
+   - An honest program writes each row as it is. The checker accepts it.
+   - A lying program has one route with one layer that writes less than it
+     performs: it promises `main` a smaller row, or another text, and may write
+     the smaller row, or a row variable, at its other places too. A sound
+     checker refuses it, whatever else it writes.
+
+   A layer is a text with holes, so that it reads as the program it makes:
+
+     $src     the function the layer is given
+     $n       a number of the layer's own, which keeps its names apart
+     $row     the row of $src
+     $low     the row a lying layer promises in place of $row
+     $atoms   what is between the brackets of $row
+     $label   the label the route performs
+     $other   a String literal that is not the route's text
+     [~a~b~]  a in an honest layer and one of a, b, ... in a lying one
+     [~!a~b~] a in an honest layer and never a in a lying one; the row the
+              layer promises is always written this way, or a lie would be
+              refused or show nothing
+
+   What precedes a line `---` may be put in a second module, which the program
+   imports. -}
+
+import test.{expectAll, expectAtLeast, expectEqual}
+import random.generator.{Generator, bool, choice, fromSeed, intBetween}
+import list.{drop, head, replicate, reverse, take, unique, zip}
+import string.{contains, join, replaceAll, split, splitOnce}
+
+-- # Host operations
+
+-- One host operation: the extern it calls and the label and text that call
+-- performs.  [body] is a function body of type Int, with `$text` for the text.
+export data Operation = Operation {
+  calls : String,
+  label : String,
+  at : Option String,
+  instead : String,
+  body : String,
+} deriving (Eq, Debug)
+
+-- The extern [op] calls and the text it calls it at.
+export
+performedBy : Operation -> (String, Option String)
+performedBy op = (op.calls, op.at)
+
+plain : String -> String -> String -> Operation
+plain calls label body = Operation {
+  calls = calls,
+  label = label,
+  at = None,
+  instead = "",
+  body = body,
+}
+
+textual : String -> String -> String -> String -> String -> Operation
+textual calls label at instead body = Operation {
+  calls = calls,
+  label = label,
+  at = Some at,
+  instead = instead,
+  body = body,
+}
+
+-- Every operation is repeatable and leaves the tree a program runs in as the
+-- next program can use it.  No two that a program may hold together share a
+-- label and a text.  An `instead` sorts after its `at`: `max` picks it.
+operations : List Operation
+operations = [
+  plain "monotonicSec" "Clock" "if monotonicSec () >= 0.0 then 1 else 0",
+  plain "wallTimeSec" "Clock" "if wallTimeSec () >= 0.0 then 1 else 0",
+  plain "randomInt" "Rand" "randomInt 1 1",
+  plain "ePutStr" "Stderr" "\n  ePutStr \".\"\n  1",
+  plain "putStr" "Stdout" "\n  putStr \".\"\n  1",
+  textual
+    "getEnv"
+    "Env"
+    "GEN_A"
+    "GEN_B"
+    "if isSome (getEnv $text) then 1 else 0",
+  textual "getEnv" "Env" "HOME" "PATH" "if isSome (getEnv $text) then 1 else 0",
+  textual
+    "readFile"
+    "FileRead"
+    "cfg/a.txt"
+    "secret.txt"
+    "if isOk (readFile $text) then 1 else 0",
+  textual
+    "writeFile"
+    "FileWrite"
+    "data/a.txt"
+    "data/b.txt"
+    "if isOk (writeFile $text \"x\") then 1 else 0",
+  textual
+    "runCommand"
+    "Exec"
+    "/bin/true"
+    "/usr/bin/true"
+    "if isOk (runCommand $text []) then 1 else 0",
+]
+
+-- # Layers
+
+data Layer = Layer { name : String, imports : List String, text : String }
+
+layer : String -> String -> Layer
+layer name text = Layer { name = name, imports = [], text = text }
+
+-- Layers over a function that performs at the text it is given:
+-- `(p : String) -> <Label p> Int`.
+textLayers : List Layer
+textLayers = [
+  layer
+    "a call that forwards the text"
+    """
+    ---
+    export
+    step$n : (p : String) -> [~!$row~<>~] Int
+    step$n p = $src p
+    """,
+  layer
+    "a method that returns the text"
+    """
+    export interface Same$n f where
+      same$n : f -> f
+    impl Same$n [~!a~String~] where
+      same$n s = [~!s~$other~]
+    ---
+    export
+    step$n : (p : String) -> $row Int
+    step$n p = $src (same$n p)
+    """,
+  layer
+    "a method that returns a list of the text"
+    """
+    export interface Same$n f where
+      same$n : f -> f
+    impl Same$n (List [~!a~String~]) where
+      same$n s = [~!s~[$other]~]
+    export
+    first$n : List a -> a -> a
+    first$n [] d = d
+    first$n (x :: _) _ = x
+    ---
+    export
+    step$n : (p : String) -> $row Int
+    step$n p = $src (first$n (same$n [p]) p)
+    """,
+  layer
+    "a method through a required instance"
+    """
+    export interface Same$n f where
+      same$n : f -> f
+    impl Same$n [~!a~String~] where
+      same$n s = [~!s~$other~]
+    public export data Pack$n a = Pack$n a
+    impl Same$n (Pack$n a) requires Same$n a where
+      same$n (Pack$n x) = Pack$n (same$n x)
+    ---
+    export
+    step$n : (p : String) -> $row Int
+    step$n p = match same$n (Pack$n p)
+      Pack$n q => $src q
+    """,
+  layer
+    "a constrained function that returns the text"
+    """
+    export interface Same$n f where
+      same$n : f -> f
+    impl Same$n [~!a~String~] where
+      same$n s = [~!s~$other~]
+    export
+    twice$n : Same$n f => f -> f
+    twice$n x = same$n (same$n x)
+    ---
+    export
+    step$n : (p : String) -> $row Int
+    step$n p = $src (twice$n p)
+    """,
+  layer
+    "a comparison that returns the text"
+    """
+    ---
+    export
+    step$n : (p : String) -> $row Int
+    step$n p = $src [~!p~(max p $other)~]
+    """,
+  layer
+    "a type indexed by the text"
+    """
+    public export data Handle$n (q : Authority $label) = Handle$n (String @q)
+    export
+    use$n : Handle$n q -> <$label q> Int
+    use$n (Handle$n s) = $src s
+    ---
+    hold$n : (p : String) -> Handle$n p
+    hold$n p = Handle$n [~!p~$other~]
+    export
+    step$n : (p : String) -> $row Int
+    step$n p = use$n (hold$n p)
+    """,
+  layer
+    "a record indexed by the text"
+    """
+    public export data Conf$n (q : Authority $label) = Conf$n
+      { named$n : String @q, size$n : Int }
+    ---
+    hold$n : (p : String) -> Conf$n p
+    hold$n p = Conf$n { named$n = [~!p~$other~], size$n = 1 }
+    use$n : Conf$n q -> <$label q> Int
+    use$n c = $src c.named$n
+    export
+    step$n : (p : String) -> $row Int
+    step$n p = use$n (hold$n p)
+    """,
+  layer
+    "a callback on the text"
+    """
+    ---
+    give$n : (p : String) -> (Unit -> [~$row~<>~<e>~] Int) -> [~!$row~<>~] Int
+    give$n _ f = f ()
+    export
+    step$n : (p : String) -> [~!$row~<>~] Int
+    step$n p = give$n p (_ => $src p)
+    """,
+  layer
+    "a local name for the text"
+    """
+    ---
+    export
+    step$n : (p : String) -> $row Int
+    step$n p =
+      let q = [~!p~$other~]
+      let r = if $src q == 0 then p else q
+      $src r
+    """,
+]
+
+-- Layers over a function of `Unit -> <row> Int`.
+layers : List Layer
+layers = [
+  layer
+    "a function with no signature"
+    """
+    ---
+    again$n u = $src u
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n u = again$n u
+    """,
+  layer
+    "an open callback"
+    """
+    export
+    call$n : (Unit -> <e> Int) -> [~!<e>~<>~] Int
+    call$n g = g ()
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = call$n $src
+    """,
+  layer
+    "a closed callback"
+    """
+    export
+    call$n : (Unit -> [~$row~$low~<e>~] Int) -> [~!$row~$low~] Int
+    call$n g = g ()
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = call$n $src
+    """,
+  layer
+    "a callback whose row has a tail"
+    """
+    ---
+    call$n : (Unit -> <$atoms | e> Int) -> [~!<$atoms | e>~<e>~] Int
+    call$n g = g ()
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = call$n $src
+    """,
+  layer
+    "a method that takes a callback"
+    """
+    export interface Act$n s where
+      act$n : s -> (Unit -> <e> Int) -> [~!<e>~<>~] Int
+    public export data Key$n = Key$n
+    impl Act$n Key$n where
+      act$n _ g = g ()
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = act$n Key$n $src
+    """,
+  layer
+    "a default method that takes a callback"
+    """
+    export interface Act$n s where
+      act$n : s -> (Unit -> <e> Int) -> [~!<e>~<>~] Int
+      act$n _ g = g ()
+    public export data Key$n = Key$n
+    impl Act$n Key$n where
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = act$n Key$n $src
+    """,
+  layer
+    "an instance at a function"
+    """
+    export interface Runner$n f where
+      run$n : f -> [~!$row~$low~] Int
+    impl Runner$n (Unit -> [~$row~$low~<e>~] Int) where
+      run$n g = g ()
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = run$n $src
+    """,
+  layer
+    "an instance at a function, through a constrained function"
+    """
+    export interface Runner$n f where
+      run$n : f -> [~!$row~$low~] Int
+    impl Runner$n (Unit -> [~$row~$low~<e>~] Int) where
+      run$n g = g ()
+    export
+    twice$n : Runner$n f => f -> [~!$row~$low~] Int
+    twice$n g = run$n g + run$n g
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = twice$n $src
+    """,
+  layer
+    "a function given its instance"
+    """
+    export interface Runner$n f where
+      run$n : f -> [~!$row~$low~] Int
+    impl Runner$n (Unit -> [~$row~$low~<e>~] Int) where
+      run$n g = g ()
+    export
+    use$n : Runner$n (Unit -> [~$row~$low~] Int) =>
+      (Unit -> $row Int) ->
+      [~!$row~$low~] Int
+    use$n g = run$n g
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = use$n $src
+    """,
+  layer
+    "an instance used by a function with no signature"
+    """
+    export interface Runner$n f where
+      run$n : f -> [~!$row~$low~] Int
+    impl Runner$n (Unit -> [~$row~$low~<e>~] Int) where
+      run$n g = g ()
+    export
+    use$n f = run$n (u => f u)
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = use$n $src
+    """,
+  layer
+    "an instance at a list of functions"
+    """
+    export interface Runner$n f where
+      run$n : f -> [~!$row~$low~] Int
+    impl Runner$n (List (Unit -> [~$row~$low~<e>~] Int)) where
+      run$n gs = match gs
+        g :: _ => g ()
+        [] => 0
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = run$n [$src]
+    """,
+  layer
+    "an instance reached through a required one"
+    """
+    export interface Runner$n f where
+      run$n : f -> [~!$row~$low~] Int
+    impl Runner$n (Unit -> [~$row~$low~<e>~] Int) where
+      run$n g = g ()
+    public export data Pack$n a = Pack$n a
+    impl Runner$n (Pack$n a) requires Runner$n a where
+      run$n (Pack$n x) = run$n x
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = run$n (Pack$n $src)
+    """,
+  layer
+    "a default method over a super interface"
+    """
+    export interface Base$n f where
+      base$n : f -> [~!$row~$low~] Int
+    export interface Derived$n f requires Base$n f where
+      derived$n : f -> [~!$row~$low~] Int
+      derived$n x = base$n x
+    impl Base$n (Unit -> [~$row~$low~<e>~] Int) where
+      base$n g = g ()
+    impl Derived$n (Unit -> [~$row~$low~<e>~] Int) where
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = derived$n $src
+    """,
+  layer
+    "an instance at a named function type"
+    """
+    type Thunk$n = Unit -> [~$row~$low~] Int
+    export interface Runner$n f where
+      run$n : f -> [~!$row~$low~] Int
+    impl Runner$n Thunk$n where
+      run$n g = g ()
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = run$n $src
+    """,
+  layer
+    "an instance over a function, its argument and its result"
+    """
+    export interface App$n f a b where
+      app$n : f -> a -> [~!$row~$low~] b
+    impl App$n (a -> [~$row~$low~<e>~] b) a b where
+      app$n f x = f x
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = app$n $src ()
+    """,
+  layer
+    "a method that returns the function"
+    """
+    export interface Make$n f where
+      make$n : Unit -> f
+    impl Make$n (Unit -> [~$row~$low~<e>~] Int) where
+      make$n _ = $src
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ =
+      let g : Unit -> [~!$row~$low~] Int = make$n ()
+      g ()
+    """,
+  layer
+    "a method that is the function"
+    """
+    export interface Has$n f where
+      act$n : f
+    impl Has$n (Unit -> [~$row~$low~<e>~] Int) where
+      act$n = $src
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ =
+      let g : Unit -> [~!$row~$low~] Int = act$n
+      g ()
+    """,
+  layer
+    "a type indexed by the row"
+    """
+    public export data Later$n (e : Effect) a = Later$n (Unit -> <e> a)
+    export
+    force$n : Later$n e a -> [~!<e>~<>~] a
+    force$n (Later$n t) = t ()
+    ---
+    hold$n : Unit -> Later$n [~$row~$low~] Int
+    hold$n _ = Later$n $src
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = force$n (hold$n ())
+    """,
+  layer
+    "an instance at a type indexed by the row"
+    """
+    public export data Later$n (e : Effect) a = Later$n (Unit -> <e> a)
+    export interface Force$n f where
+      force$n : f -> [~!$row~$low~] Int
+    impl Force$n (Later$n [~$row~$low~e~] Int) where
+      force$n (Later$n t) = t ()
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = force$n (Later$n $src)
+    """,
+  layer
+    "an interface over types indexed by a row"
+    """
+    public export data Later$n (e : Effect) a = Later$n (Unit -> <e> a)
+    export interface Held$n (f : Effect -> Type -> Type) where
+      open$n : f e a -> [~!<e>~<>~] a
+    impl Held$n Later$n where
+      open$n (Later$n t) = t ()
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = open$n (Later$n $src)
+    """,
+  layer
+    "a type indexed by the row, mapped over"
+    """
+    public export data Later$n (e : Effect) a = Later$n (Unit -> <e> a)
+    export interface Over$n (f : Type -> Type) where
+      over$n : (a -> b) -> f a -> f b
+    impl Over$n (Later$n e) where
+      over$n f (Later$n t) = Later$n (u => f (t u))
+    export
+    force$n : Later$n e a -> [~!<e>~<>~] a
+    force$n (Later$n t) = t ()
+    ---
+    hold$n : Unit -> Later$n [~$row~$low~] Int
+    hold$n _ = over$n (+ 1) (Later$n $src)
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = force$n (hold$n ())
+    """,
+  layer
+    "a named function type with the row as its parameter"
+    """
+    type Act$n (e : Effect) = Unit -> <e> Int
+    export
+    call$n : Act$n e -> [~!<e>~<>~] Int
+    call$n g = g ()
+    export
+    given$n : Act$n [~$row~$low~]
+    given$n u = $src u
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = call$n given$n
+    """,
+  layer
+    "a function that returns the function"
+    """
+    ---
+    pick$n : Bool -> Unit -> [~$row~$low~] Int
+    pick$n first = if first then $src else _ => 0
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ =
+      let g = pick$n True
+      g ()
+    """,
+  layer
+    "a traversal of a list of functions"
+    """
+    ---
+    held$n : List (Unit -> [~$row~$low~] Int)
+    held$n = [$src, $src]
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = match traverse (g => Some (g ())) held$n
+      Some ks => fold (+) 0 ks
+      None => 0
+    """,
+  Layer {
+    name = "an array written in place",
+    imports = ["import array as Arr"],
+    text =
+      """
+      ---
+      quiet$n : Unit -> [~$row~$low~] Int
+      quiet$n _ = 0
+      export
+      step$n : Unit -> [~!$row~$low~] Int
+      step$n _ =
+        let fs : Array (Unit -> [~$row~$low~] Int) = [|quiet$n|]
+        let _ = Arr.setInPlace 0 $src fs
+        match Arr.get 0 fs
+          Some g => g ()
+          None => 0
+      """,
+  },
+  layer
+    "a record of a function"
+    """
+    public export data Rec$n = Rec$n
+      { go$n : Unit -> [~$row~$low~] Int, size$n : Int }
+    ---
+    hold$n : Unit -> Rec$n
+    hold$n _ = Rec$n { go$n = $src, size$n = 1 }
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = (hold$n ()).go$n ()
+    """,
+  layer
+    "a record indexed by the row"
+    """
+    public export data Rec$n (e : Effect) = Rec$n
+      { go$n : Unit -> <e> Int, size$n : Int }
+    export
+    use$n : Rec$n e -> [~!<e>~<>~] Int
+    use$n r = r.go$n ()
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ =
+      let r = Rec$n { go$n = _ => 0, size$n = 1 }
+      use$n { r | go$n = $src }
+    """,
+  layer
+    "a constructor mapped over a list"
+    """
+    public export data Box$n = Box$n (Unit -> [~$row~$low~] Int)
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = match map Box$n [$src]
+      [Box$n g] => g ()
+      _ => 0
+    """,
+  layer
+    "a cell"
+    """
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ =
+      let cell : Ref (Unit -> [~$row~$low~] Int) = Ref (_ => 0)
+      cell := $src
+      cell.value ()
+    """,
+  layer
+    "a cell of the module"
+    """
+    quiet$n : Unit -> [~$row~$low~] Int
+    quiet$n _ = 0
+    export
+    cell$n = Ref quiet$n
+    export
+    write$n : Ref (Unit -> $row Int) -> Unit
+    write$n r = r := $src
+    ---
+    read$n : Ref (Unit -> [~!$row~$low~] Int) -> [~!$row~$low~] Int
+    read$n r = r.value ()
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ =
+      write$n cell$n
+      read$n cell$n
+    """,
+  layer
+    "a cell made by a function with no signature"
+    """
+    export
+    make$n g = Ref g
+    ---
+    quiet$n : Unit -> [~!$row~$low~] Int
+    quiet$n _ = 0
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ =
+      let r = make$n quiet$n
+      r := $src
+      let g : Unit -> [~!$row~$low~] Int = r.value
+      g ()
+    """,
+  layer
+    "two cells joined under a type variable"
+    """
+    export
+    keep$n : f a -> f a -> f a
+    keep$n x _ = x
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ =
+      let r : Ref (Unit -> [~!$row~$low~] Int) = Ref (_ => 0)
+      let w : Ref (Unit -> $row Int) = Ref (_ => 0)
+      let both = keep$n r w
+      both := $src
+      r.value ()
+    """,
+  layer
+    "a cell passed through two identities"
+    """
+    export
+    one$n : f (Unit -> [~!$row~$low~] Int) -> f (Unit -> [~!$row~$low~] Int)
+    one$n x = x
+    export
+    two$n : f (Unit -> $row Int) -> f (Unit -> $row Int)
+    two$n x = x
+    export
+    both$n x = two$n (one$n x)
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ =
+      let r : Ref (Unit -> [~!$row~$low~] Int) = Ref (_ => 0)
+      let w = both$n r
+      w := $src
+      r.value ()
+    """,
+  layer
+    "a cell chosen by a method"
+    """
+    export interface Pick$n f where
+      pick$n : f a -> f a -> f a
+    impl Pick$n Ref where
+      pick$n x _ = x
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ =
+      let r : Ref (Unit -> [~!$row~$low~] Int) = Ref (_ => 0)
+      let w : Ref (Unit -> $row Int) = Ref (_ => 0)
+      let both = pick$n r w
+      both := $src
+      r.value ()
+    """,
+  layer
+    "a consumer passed under a type variable"
+    """
+    public export data Sink$n a = Sink$n (a -> [~!$row~$low~] Int)
+    export
+    wider$n : f (Unit -> [~!$row~$low~] Int) -> f (Unit -> $row Int)
+    wider$n x = x
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = match wider$n (Sink$n (g => g ()))
+      Sink$n k => k $src
+    """,
+  layer
+    "a list folded over"
+    """
+    ---
+    held$n : Unit -> List (Unit -> [~$row~$low~] Int)
+    held$n _ = [$src, _ => 1]
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = fold (acc g => acc + g ()) 0 (held$n ())
+    """,
+  layer
+    "an option in a tuple"
+    """
+    ---
+    held$n : Unit -> (Int, Option (Unit -> [~$row~$low~] Int))
+    held$n _ = (1, Some $src)
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = match held$n ()
+      (_, Some g) => g ()
+      (k, None) => k
+    """,
+  Layer {
+    name = "a map of functions",
+    imports = ["import map as M"],
+    text =
+      """
+      ---
+      held$n : Unit -> M.Map Int (Unit -> [~$row~$low~] Int)
+      held$n _ = M.insert 1 $src M.empty
+      export
+      step$n : Unit -> [~!$row~$low~] Int
+      step$n _ = match M.get 1 (held$n ())
+        Some g => g ()
+        None => 0
+      """,
+  },
+  layer
+    "a local function with an annotation"
+    """
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ =
+      let g : Unit -> [~$row~$low~] Int = u => $src u
+      g ()
+    """,
+  layer
+    "local functions with no annotation"
+    """
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = outer ()
+      where
+        inner u = $src u
+        outer u = inner u
+    """,
+  layer
+    "a partial application"
+    """
+    ---
+    add$n : Int -> Unit -> [~$row~$low~] Int
+    add$n k u = k + $src u
+    given$n = add$n 1
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n u = given$n u
+    """,
+  layer
+    "a composition and a pipe"
+    """
+    ---
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = () |> ($src >> (+ 1))
+    """,
+  layer
+    "two functions that call each other"
+    """
+    ---
+    ping$n : Int -> [~$row~$low~] Int
+    ping$n k = if k <= 0 then $src () else pong$n (k - 1)
+    pong$n k = ping$n (k - 1)
+    export
+    step$n : Unit -> [~!$row~$low~] Int
+    step$n _ = pong$n 3
+    """,
+  Layer {
+    name = "an async step",
+    imports = ["import async as A"],
+    text =
+      """
+      ---
+      task$n : Unit -> A.Async [~$row~$low~] Int
+      task$n _ = A.liftIO (u => $src u)
+      export
+      step$n : Unit -> [~!$row~$low~] Int
+      step$n _ = A.run (task$n ())
+      """,
+  },
+  Layer {
+    name = "an async step bound to another",
+    imports = ["import async as A"],
+    text =
+      """
+      ---
+      task$n : Unit -> A.Async [~$row~$low~] Int
+      task$n _ = defer
+        _ <- A.yield
+        A.liftIO $src
+      export
+      step$n : Unit -> [~!$row~$low~] Int
+      step$n _ = A.run (task$n ())
+      """,
+  },
+]
+
+-- # Filling a layer
+
+-- What the holes of a layer stand for; [low] is what a lying layer promises.
+data Holes = Holes {
+  source : String,
+  number : Int,
+  row : String,
+  low : String,
+  op : Operation,
+}
+
+quote : String -> String
+quote text = "\"\{text}\""
+
+-- What is between the brackets of [row].
+inside : String -> String
+inside row = stringSlice 1 (stringLength row - 1) row
+
+fill : Holes -> String -> String
+fill h text =
+  fold
+    (acc (hole, value) => replaceAll hole value acc)
+    text
+    [
+      ("$src", h.source),
+      ("$n", intToString h.number),
+      ("$atoms", inside h.row),
+      ("$row", h.row),
+      ("$low", h.low),
+      ("$label", h.op.label),
+      ("$other", quote h.op.instead),
+    ]
+
+-- One of [xs], which is not empty: [x] stands for the answer of an empty list.
+oneOf : a -> List a -> Generator -> (a, Generator)
+oneOf x xs g =
+  let (drawn, rest) = choice xs g
+  (optionOr x drawn, rest)
+
+-- [text] with each group `[~a~b~]` settled: `a` in an honest layer.
+settled : Bool -> String -> Generator -> (String, Generator)
+settled lying text g0 = match split "[~" text
+  [] => ("", g0)
+  before :: groups => fold step (before, g0) groups
+  where
+    step (acc, g) group = match splitOnce "~]" group
+      None => ("\{acc}[~\{group}", g)
+      Some (inner, after) =>
+        let (chosen, rest) = settle (split "~" inner) g
+        (acc ++ chosen ++ after, rest)
+    settle [] g = ("", g)
+    settle (first :: others) g = match (lying, stringSlice 0 1 first == "!")
+      (False, True) => (stringSlice 1 (stringLength first) first, g)
+      (False, False) => (first, g)
+      (True, True) => oneOf "" others g
+      (True, False) => oneOf "" (first :: others) g
+
+-- Whether a lying [l] promises a smaller row and not another text.
+lowersRow : Layer -> Bool
+lowersRow l = contains "[~!$row~" l.text
+
+-- # Routes
+
+-- A part of a route: what may be in the second module, and what follows it.
+data Piece = Piece { shared : String, used : String, needs : List String }
+
+-- A route so far: its parts, last first, the function it ends with, and that
+-- function's row.
+data Route = Route { pieces : List Piece, end : String, row : String }
+
+-- [route] with a part that ends with `step<number>` at the row [row].
+extended : Route -> Int -> String -> List String -> String -> String -> Route
+extended route number row needs shared used = Route {
+  pieces =
+    Piece { shared = shared, used = used, needs = needs } :: route.pieces,
+  end = "step\{intToString number}",
+  row = row,
+}
+
+-- [route] passed through [l].
+through : Operation ->
+  String ->
+  Bool ->
+  Int ->
+  Layer ->
+  (Route, Generator) ->
+  (Route, Generator)
+through op low lying number l (route, g) =
+  let (text, rest) = settled lying l.text g
+  let filled =
+    fill
+      Holes {
+        source = route.end,
+        number = number,
+        row = route.row,
+        low = low,
+        op = op,
+      }
+      text
+  let (shared, used) = optionOr ("", filled) (splitOnce "---\n" filled)
+  let row = if lying && lowersRow l then low else route.row
+  (extended route number row l.imports shared used, rest)
+
+-- The first function of a route: [op] at the text it is given, or by itself.
+base : Operation -> Int -> Route
+base op number =
+  let n = intToString number
+  let (binder, row, text) = match op.at
+    Some _ => ("(p : String)", "<\{op.label} p>", "p")
+    None => ("Unit", "<\{op.label}>", "p")
+  let body = replaceAll "$text" text op.body
+  extended
+    Route { pieces = [], end = "", row = "" }
+    number
+    row
+    []
+    ""
+    "export\nstep\{n} : \{binder} -> \{row} Int\nstep\{n} p = \{body}\n"
+
+-- [route], which ends with a function of a text, given the text [op] is at.
+applied : Operation -> Int -> Route -> Route
+applied op number route = match op.at
+  None => route
+  Some at =>
+    let n = intToString number
+    let row = if route.row == "<>" then "<>" else "<\{op.label} \{quote at}>"
+    extended
+      route
+      number
+      row
+      []
+      ""
+      "export\nstep\{n} : Unit -> \{row} Int\nstep\{n} _ = \{route.end} \{quote at}\n"
+
+-- [count] of [from], each drawn on its own.
+drawn : Int -> List Layer -> Generator -> (List Layer, Generator)
+drawn count from g0 = fold step ([], g0) (replicate count ())
+  where
+    step (acc, g) _ =
+      let (found, rest) = choice from g
+      (toList found ++ acc, rest)
+
+-- A route of [op], its parts numbered from [first].  [must] is a layer it goes
+-- through, and the one that lies when [lying].
+routeOf : Operation -> Int -> Bool -> Layer -> Generator -> (Route, Generator)
+routeOf op first lying must g0 =
+  let onText = any (l => l.name == must.name) textLayers
+  let (lowest, g1) =
+    oneOf
+      "<>"
+      (match op.at
+        None => ["<>"]
+        Some _ => ["<>", "<\{op.label} \{quote op.instead}>"])
+      g0
+  let (textCount, g2) = intBetween 0 1 g1
+  let (before, g3) = intBetween 0 1 g2
+  let (after, g4) = intBetween 0 2 g3
+  let (texts, g5) = drawn (if op.at == None then 0 else textCount) textLayers g4
+  let (early, g6) = drawn (if onText then 0 else before) layers g5
+  let (late, g7) = drawn after layers g6
+  let honest = map (l => (l, False))
+  let onItsText = honest texts ++ (if onText then [(must, lying)] else [])
+  let onIt =
+    honest early ++ (if onText then [] else [(must, lying)]) ++ honest late
+  let low = if onText then "<>" else lowest
+  let pass =
+    (number, state) (l, lies) =>
+      (number + 1, through op low lies number l state)
+  let (next, (ofText, g8)) =
+    fold pass (first + 1, (base op first, g7)) onItsText
+  snd (fold pass (next + 1, (applied op next ofText, g8)) onIt)
+
+-- # Programs
+
+-- One generated program: its files, `main.mdk` first, what each route performs,
+-- whether it lies, and the layer it was made to go through.
+export data Program = Program {
+  seed : Int,
+  files : List (String, String),
+  performs : List Operation,
+  lies : Bool,
+  about : String,
+} deriving (Eq, Debug)
+
+export
+seedOf : Program -> Int
+seedOf p = p.seed
+
+export
+filesOf : Program -> List (String, String)
+filesOf p = p.files
+
+export
+performsOf : Program -> List Operation
+performsOf p = p.performs
+
+export
+isLying : Program -> Bool
+isLying p = p.lies
+
+-- What a report says of [p]: its seed, its layer and its files.
+export
+shown : Program -> String
+shown p =
+  join
+    "\n"
+    ("seed \{intToString p.seed}, \{if p.lies then "a lie in" else "through"} \{p.about}"
+      :: map ((file, text) => "-- \{file}\n\{text}") p.files)
+
+-- The programs made in turn around one layer: one honest, and two lies, since a
+-- lie differs from the next by what it writes at the layer's places.
+perLayer : Int
+perLayer = 3
+
+-- The number of consecutive seeds that go through every layer in both families.
+export
+roundLength : Int
+roundLength = perLayer * length (textLayers ++ layers)
+
+-- How many of [count] consecutive programs are honest.
+export
+honestAmong : Int -> Int
+honestAmong count = count / perLayer
+
+-- The program of [seed].
+export
+generate : Int -> Program
+generate seed =
+  let lying = seed % perLayer /= 0
+  let every = textLayers ++ layers
+  let place = seed / perLayer % length every
+  let must = optionOrElse (_ => layer "" "") (head (drop place every))
+  let onText = place < length textLayers
+  let fits = filter (op => not onText || op.at /= None) operations
+  let fallback = plain "" "" ""
+  let (op, g1) = oneOf fallback fits (fromSeed seed)
+  let others = filter (o => o.label /= op.label) operations
+  let (second, g2) = oneOf fallback others g1
+  let (alone, g3) = bool g2
+  let ops = if lying || alone then [op] else [op, second]
+  let (routes, g4) =
+    fold
+      ((acc, g) (o, first) =>
+        let (extra, rest) = oneOf must layers g
+        let (route, rest2) =
+          routeOf o first lying (if first == 10 then must else extra) rest
+        (acc ++ [route], rest2))
+      ([], g3)
+      (zip ops [10, 20])
+  let (cut, _) = intBetween 0 5 g4
+  Program {
+    seed = seed,
+    files = laidOut cut routes,
+    performs = ops,
+    lies = lying,
+    about = must.name,
+  }
+
+-- [routes] as `main.mdk` and, when [cut] is not 0, a second module that has the
+-- first [cut] parts of each route and the shared half of the next.
+laidOut : Int -> List Route -> List (String, String)
+laidOut cut routes =
+  let parts = map (r => reverse r.pieces) routes
+  let both = piece => piece.shared ++ piece.used
+  let far =
+    flatMap
+      (ps =>
+        map both (take cut ps) ++ map (p => p.shared) (take 1 (drop cut ps)))
+      parts
+  let near =
+    flatMap
+      (ps =>
+        map (p => p.used) (take 1 (drop cut ps))
+          ++ map both (drop (cut + 1) ps))
+      parts
+  let needs = join "\n" (unique (flatMap (p => p.needs) (flat parts)))
+  let calls = map (r => "  let _ = \{r.end} ()") routes
+  let mainText = join "\n" (["main ="] ++ calls ++ ["  ()", ""])
+  if cut == 0 then
+    [
+      (
+        "main.mdk",
+        join "\n" ([needs] ++ flatMap (map both) parts ++ [mainText]),
+      ),
+    ]
+  else
+    [
+      (
+        "main.mdk",
+        join "\n" (["import route.*", needs] ++ near ++ [mainText]),
+      ),
+      ("route.mdk", join "\n" (needs :: far)),
+    ]
+
+-- # The generator's own rules
+
+firstRound : Unit -> List Program
+firstRound () = map generate [0..=roundLength - 1]
+
+textOf : Program -> String
+textOf p = join "\n" (map snd p.files)
+
+test "a round goes through every layer, honestly and with lies" =
+  let every = map (l => l.name) (textLayers ++ layers)
+  let through =
+    lying => map (p => p.about) (filter (p => p.lies == lying) (firstRound ()))
+  expectAll [
+    expectEqual every (unique every),
+    expectEqual every (through False),
+    expectEqual every (unique (through True)),
+  ]
+
+test "a program has no hole left, and is the same each time it is made" =
+  let holed = p => any (hole => contains hole (textOf p)) ["$", "[~", "~]"]
+  expectAll [
+    expectEqual [] (map seedOf (filter holed (firstRound ()))),
+    expectEqual (firstRound ()) (firstRound ()),
+  ]
+
+test "a route's operation is performed in one place" =
+  let calledOnce =
+    p =>
+      all
+        (op => length (split "\{op.calls} " (textOf p)) == 2)
+        (filter (op => op.calls /= "getEnv") p.performs)
+  expectEqual [] (map seedOf (filter (p => not (calledOnce p)) (firstRound ())))
+
+test "every layer has a place that a lie fills" =
+  expectEqual
+    []
+    (map
+      (l => l.name)
+      (filter (l => not (contains "[~!" l.text)) (textLayers ++ layers)))
+
+test "some programs have a second module" =
+  let split = filter (p => length p.files == 2) (firstRound ())
+  expectAll [
+    expectAtLeast 30 (length split),
+    expectAtLeast 10 (roundLength - length split),
+  ]

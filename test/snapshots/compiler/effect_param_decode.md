@@ -1,5 +1,5 @@
 # META
-source_lines=217
+source_lines=222
 stages=DESUGAR,MARK
 # SOURCE
 -- Written effect parameters decoded against declared domains, without inference state.
@@ -23,6 +23,7 @@ dtopIn : List (String, Param) -> EffLabel -> Param
 dtopIn domains label = match lookupDomain (labelKey label) domains
   PPrefix None => PPrefix None
   PPath None => PPath None
+  PProgram None => PProgram None
   PSet None => PSet None
   p@(PProduct _) => p
   _ => PUnit
@@ -40,6 +41,7 @@ writtenParam : Param -> EffParamTy -> Param
 writtenParam top EPTop = top
 writtenParam (PPrefix None) (EPLit s) = canonParam (PPrefix (Some s))
 writtenParam (PPath None) (EPLit s) = canonParam (PPath (Some s))
+writtenParam (PProgram None) (EPLit s) = canonParam (PProgram (Some s))
 writtenParam (PSet None) (EPLit s) = PSet (Some [s])
 writtenParam (PSet None) (EPSet xs) = PSet (Some (sortUniqS xs))
 writtenParam (PProduct schema) (EPLit s) = productPrimaryLift schema s
@@ -108,6 +110,7 @@ effectParamProblems _ _ (EPName _) = []
 effectParamProblems _ _ EPTop = []
 effectParamProblems l (PPrefix None) (EPLit pat) = prefixLiteralProblems l pat
 effectParamProblems l (PPath None) (EPLit pat) = prefixLiteralProblems l pat
+effectParamProblems l (PProgram None) (EPLit pat) = prefixLiteralProblems l pat
 effectParamProblems _ (PSet None) (EPLit _) = []
 -- A bare literal on a Product label lifts into the first axis as the
 -- domain does (`productPrimaryLift`): a prefix pattern for a Prefix axis, a
@@ -122,6 +125,8 @@ effectParamProblems _ (PSet None) (EPSet _) = []
 effectParamProblems l (PPrefix None) (EPSet _) =
   ["label `\{l}` takes a prefix pattern, not a set"]
 effectParamProblems l (PPath None) (EPSet _) =
+  ["label `\{l}` takes a prefix pattern, not a set"]
+effectParamProblems l (PProgram None) (EPSet _) =
   ["label `\{l}` takes a prefix pattern, not a set"]
 effectParamProblems l (PProduct _) (EPSet _) = [
   "label `\{l}` takes named axes such as `Host=... Method=...`, not a bare set",
@@ -230,13 +235,14 @@ axisProblems schema name p = match lookupAxis name schema
 (DFunDef false "lookupDomain" (PWild (PList)) (EVar "PUnit"))
 (DFunDef false "lookupDomain" ((PVar "l") (PCons (PTuple (PVar "k") (PVar "p")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "l") (EVar "k")) (EVar "p") (EApp (EApp (EVar "lookupDomain") (EVar "l")) (EVar "rest"))))
 (DTypeSig true "dtopIn" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "EffLabel") (TyCon "Param"))))
-(DFunDef false "dtopIn" ((PVar "domains") (PVar "label")) (EMatch (EApp (EApp (EVar "lookupDomain") (EApp (EVar "labelKey") (EVar "label"))) (EVar "domains")) (arm (PCon "PPrefix" (PCon "None")) () (EApp (EVar "PPrefix") (EVar "None"))) (arm (PCon "PPath" (PCon "None")) () (EApp (EVar "PPath") (EVar "None"))) (arm (PCon "PSet" (PCon "None")) () (EApp (EVar "PSet") (EVar "None"))) (arm (PAs "p" (PCon "PProduct" PWild)) () (EVar "p")) (arm PWild () (EVar "PUnit"))))
+(DFunDef false "dtopIn" ((PVar "domains") (PVar "label")) (EMatch (EApp (EApp (EVar "lookupDomain") (EApp (EVar "labelKey") (EVar "label"))) (EVar "domains")) (arm (PCon "PPrefix" (PCon "None")) () (EApp (EVar "PPrefix") (EVar "None"))) (arm (PCon "PPath" (PCon "None")) () (EApp (EVar "PPath") (EVar "None"))) (arm (PCon "PProgram" (PCon "None")) () (EApp (EVar "PProgram") (EVar "None"))) (arm (PCon "PSet" (PCon "None")) () (EApp (EVar "PSet") (EVar "None"))) (arm (PAs "p" (PCon "PProduct" PWild)) () (EVar "p")) (arm PWild () (EVar "PUnit"))))
 (DTypeSig true "atomOfLabel" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "String") (TyCon "Atom"))))
 (DFunDef false "atomOfLabel" ((PVar "domains") (PVar "l")) (EApp (EApp (EVar "atomWith") (EApp (EVar "builtinLabel") (EVar "l"))) (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EApp (EVar "builtinLabel") (EVar "l")))))
 (DTypeSig true "writtenParam" (TyFun (TyCon "Param") (TyFun (TyCon "EffParamTy") (TyCon "Param"))))
 (DFunDef false "writtenParam" ((PVar "top") (PCon "EPTop")) (EVar "top"))
 (DFunDef false "writtenParam" ((PCon "PPrefix" (PCon "None")) (PCon "EPLit" (PVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s")))))
 (DFunDef false "writtenParam" ((PCon "PPath" (PCon "None")) (PCon "EPLit" (PVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PPath") (EApp (EVar "Some") (EVar "s")))))
+(DFunDef false "writtenParam" ((PCon "PProgram" (PCon "None")) (PCon "EPLit" (PVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "Some") (EVar "s")))))
 (DFunDef false "writtenParam" ((PCon "PSet" (PCon "None")) (PCon "EPLit" (PVar "s"))) (EApp (EVar "PSet") (EApp (EVar "Some") (EListLit (EVar "s")))))
 (DFunDef false "writtenParam" ((PCon "PSet" (PCon "None")) (PCon "EPSet" (PVar "xs"))) (EApp (EVar "PSet") (EApp (EVar "Some") (EApp (EVar "sortUniqS") (EVar "xs")))))
 (DFunDef false "writtenParam" ((PCon "PProduct" (PVar "schema")) (PCon "EPLit" (PVar "s"))) (EApp (EApp (EVar "productPrimaryLift") (EVar "schema")) (EVar "s")))
@@ -265,12 +271,14 @@ axisProblems schema name p = match lookupAxis name schema
 (DFunDef false "effectParamProblems" (PWild PWild (PCon "EPTop")) (EListLit))
 (DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPrefix" (PCon "None")) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "prefixLiteralProblems") (EVar "l")) (EVar "pat")))
 (DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPath" (PCon "None")) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "prefixLiteralProblems") (EVar "l")) (EVar "pat")))
+(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PProgram" (PCon "None")) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "prefixLiteralProblems") (EVar "l")) (EVar "pat")))
 (DFunDef false "effectParamProblems" (PWild (PCon "PSet" (PCon "None")) (PCon "EPLit" PWild)) (EListLit))
 (DFunDef false "effectParamProblems" ((PVar "_l") (PCon "PProduct" (PVar "schema")) (PCon "EPLit" (PVar "pat"))) (EBinOp "++" (EApp (EApp (EVar "primaryLiteralProblems") (EVar "schema")) (EVar "pat")) (EApp (EApp (EVar "productAxesProblems") (EVar "schema")) (EApp (EApp (EVar "productPrimaryLift") (EVar "schema")) (EVar "pat")))))
 (DFunDef false "effectParamProblems" ((PVar "l") PWild (PCon "EPLit" PWild)) (EListLit (EApp (EVar "atomicLabelParamText") (EVar "l"))))
 (DFunDef false "effectParamProblems" (PWild (PCon "PSet" (PCon "None")) (PCon "EPSet" PWild)) (EListLit))
 (DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPrefix" (PCon "None")) (PCon "EPSet" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` takes a prefix pattern, not a set")))))
 (DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPath" (PCon "None")) (PCon "EPSet" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` takes a prefix pattern, not a set")))))
+(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PProgram" (PCon "None")) (PCon "EPSet" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` takes a prefix pattern, not a set")))))
 (DFunDef false "effectParamProblems" ((PVar "l") (PCon "PProduct" PWild) (PCon "EPSet" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` takes named axes such as `Host=... Method=...`, not a bare set")))))
 (DFunDef false "effectParamProblems" ((PVar "l") PWild (PCon "EPSet" PWild)) (EListLit (EApp (EVar "atomicLabelParamText") (EVar "l"))))
 (DFunDef false "effectParamProblems" (PWild (PCon "PProduct" (PVar "schema")) (PCon "EPProduct" (PVar "axes"))) (EBinOp "++" (EApp (EApp (EVar "map") (EVar "repeatedAxisText")) (EApp (EApp (EVar "repeatedNames") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "axes"))) (EListLit))) (EApp (EApp (EVar "productAxesProblems") (EVar "schema")) (EApp (EVar "PProduct") (EApp (EApp (EVar "map") (EApp (EVar "checkedAxis") (EVar "schema"))) (EVar "axes"))))))
@@ -306,13 +314,14 @@ axisProblems schema name p = match lookupAxis name schema
 (DFunDef false "lookupDomain" (PWild (PList)) (EVar "PUnit"))
 (DFunDef false "lookupDomain" ((PVar "l") (PCons (PTuple (PVar "k") (PVar "p")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "l") (EVar "k")) (EVar "p") (EApp (EApp (EVar "lookupDomain") (EVar "l")) (EVar "rest"))))
 (DTypeSig true "dtopIn" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "EffLabel") (TyCon "Param"))))
-(DFunDef false "dtopIn" ((PVar "domains") (PVar "label")) (EMatch (EApp (EApp (EVar "lookupDomain") (EApp (EVar "labelKey") (EVar "label"))) (EVar "domains")) (arm (PCon "PPrefix" (PCon "None")) () (EApp (EVar "PPrefix") (EVar "None"))) (arm (PCon "PPath" (PCon "None")) () (EApp (EVar "PPath") (EVar "None"))) (arm (PCon "PSet" (PCon "None")) () (EApp (EVar "PSet") (EVar "None"))) (arm (PAs "p" (PCon "PProduct" PWild)) () (EVar "p")) (arm PWild () (EVar "PUnit"))))
+(DFunDef false "dtopIn" ((PVar "domains") (PVar "label")) (EMatch (EApp (EApp (EVar "lookupDomain") (EApp (EVar "labelKey") (EVar "label"))) (EVar "domains")) (arm (PCon "PPrefix" (PCon "None")) () (EApp (EVar "PPrefix") (EVar "None"))) (arm (PCon "PPath" (PCon "None")) () (EApp (EVar "PPath") (EVar "None"))) (arm (PCon "PProgram" (PCon "None")) () (EApp (EVar "PProgram") (EVar "None"))) (arm (PCon "PSet" (PCon "None")) () (EApp (EVar "PSet") (EVar "None"))) (arm (PAs "p" (PCon "PProduct" PWild)) () (EVar "p")) (arm PWild () (EVar "PUnit"))))
 (DTypeSig true "atomOfLabel" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "String") (TyCon "Atom"))))
 (DFunDef false "atomOfLabel" ((PVar "domains") (PVar "l")) (EApp (EApp (EVar "atomWith") (EApp (EVar "builtinLabel") (EVar "l"))) (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EApp (EVar "builtinLabel") (EVar "l")))))
 (DTypeSig true "writtenParam" (TyFun (TyCon "Param") (TyFun (TyCon "EffParamTy") (TyCon "Param"))))
 (DFunDef false "writtenParam" ((PVar "top") (PCon "EPTop")) (EVar "top"))
 (DFunDef false "writtenParam" ((PCon "PPrefix" (PCon "None")) (PCon "EPLit" (PVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s")))))
 (DFunDef false "writtenParam" ((PCon "PPath" (PCon "None")) (PCon "EPLit" (PVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PPath") (EApp (EVar "Some") (EVar "s")))))
+(DFunDef false "writtenParam" ((PCon "PProgram" (PCon "None")) (PCon "EPLit" (PVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "Some") (EVar "s")))))
 (DFunDef false "writtenParam" ((PCon "PSet" (PCon "None")) (PCon "EPLit" (PVar "s"))) (EApp (EVar "PSet") (EApp (EVar "Some") (EListLit (EVar "s")))))
 (DFunDef false "writtenParam" ((PCon "PSet" (PCon "None")) (PCon "EPSet" (PVar "xs"))) (EApp (EVar "PSet") (EApp (EVar "Some") (EApp (EVar "sortUniqS") (EVar "xs")))))
 (DFunDef false "writtenParam" ((PCon "PProduct" (PVar "schema")) (PCon "EPLit" (PVar "s"))) (EApp (EApp (EVar "productPrimaryLift") (EVar "schema")) (EVar "s")))
@@ -341,12 +350,14 @@ axisProblems schema name p = match lookupAxis name schema
 (DFunDef false "effectParamProblems" (PWild PWild (PCon "EPTop")) (EListLit))
 (DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPrefix" (PCon "None")) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "prefixLiteralProblems") (EVar "l")) (EVar "pat")))
 (DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPath" (PCon "None")) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "prefixLiteralProblems") (EVar "l")) (EVar "pat")))
+(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PProgram" (PCon "None")) (PCon "EPLit" (PVar "pat"))) (EApp (EApp (EVar "prefixLiteralProblems") (EVar "l")) (EVar "pat")))
 (DFunDef false "effectParamProblems" (PWild (PCon "PSet" (PCon "None")) (PCon "EPLit" PWild)) (EListLit))
 (DFunDef false "effectParamProblems" ((PVar "_l") (PCon "PProduct" (PVar "schema")) (PCon "EPLit" (PVar "pat"))) (EBinOp "++" (EApp (EApp (EVar "primaryLiteralProblems") (EVar "schema")) (EVar "pat")) (EApp (EApp (EVar "productAxesProblems") (EVar "schema")) (EApp (EApp (EVar "productPrimaryLift") (EVar "schema")) (EVar "pat")))))
 (DFunDef false "effectParamProblems" ((PVar "l") PWild (PCon "EPLit" PWild)) (EListLit (EApp (EVar "atomicLabelParamText") (EVar "l"))))
 (DFunDef false "effectParamProblems" (PWild (PCon "PSet" (PCon "None")) (PCon "EPSet" PWild)) (EListLit))
 (DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPrefix" (PCon "None")) (PCon "EPSet" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` takes a prefix pattern, not a set")))))
 (DFunDef false "effectParamProblems" ((PVar "l") (PCon "PPath" (PCon "None")) (PCon "EPSet" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` takes a prefix pattern, not a set")))))
+(DFunDef false "effectParamProblems" ((PVar "l") (PCon "PProgram" (PCon "None")) (PCon "EPSet" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` takes a prefix pattern, not a set")))))
 (DFunDef false "effectParamProblems" ((PVar "l") (PCon "PProduct" PWild) (PCon "EPSet" PWild)) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "label `")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` takes named axes such as `Host=... Method=...`, not a bare set")))))
 (DFunDef false "effectParamProblems" ((PVar "l") PWild (PCon "EPSet" PWild)) (EListLit (EApp (EVar "atomicLabelParamText") (EVar "l"))))
 (DFunDef false "effectParamProblems" (PWild (PCon "PProduct" (PVar "schema")) (PCon "EPProduct" (PVar "axes"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "repeatedAxisText")) (EApp (EApp (EVar "repeatedNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "axes"))) (EListLit))) (EApp (EApp (EVar "productAxesProblems") (EVar "schema")) (EApp (EVar "PProduct") (EApp (EApp (EMethodRef "map") (EApp (EVar "checkedAxis") (EVar "schema"))) (EVar "axes"))))))

@@ -1103,7 +1103,7 @@ static int call_processSignalRaw(const mdk_vm_word *args, mdk_vm_word *result, c
   return 1;
 }
 
-extern long long mdk_process_start_group(long long, long long, long long, long long, long long, long long, long long, long long);
+extern long long mdk_process_start_granted(long long, long long, long long, long long, long long, long long, long long, long long, long long);
 static int call_processStartRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
   if (!mdk_vm_native_word(args[0], "String")) return 0;
@@ -1114,8 +1114,9 @@ static int call_processStartRaw(const mdk_vm_word *args, mdk_vm_word *result, co
   if (!mdk_vm_native_word(args[5], "Int")) return 0;
   if (!mdk_vm_native_word(args[6], "Int")) return 0;
   if (!mdk_vm_native_word(args[7], "Int")) return 0;
+  if (!mdk_vm_native_list(args[8], 1)) return 0;
   if (!mdk_vm_native_pairs(args[3])) return 0;
-  *result = mdk_process_start_group(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7]);
+  *result = mdk_process_start_granted(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8]);
   return 1;
 }
 
@@ -1128,7 +1129,7 @@ static int call_processStreamFdRaw(const mdk_vm_word *args, mdk_vm_word *result,
   return 1;
 }
 
-extern long long mdk_process_submit_group(long long, long long, long long, long long, long long, long long, long long, long long);
+extern long long mdk_process_submit_granted(long long, long long, long long, long long, long long, long long, long long, long long, long long);
 static int call_processSubmitRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
   if (!mdk_vm_native_word(args[0], "String")) return 0;
@@ -1139,8 +1140,9 @@ static int call_processSubmitRaw(const mdk_vm_word *args, mdk_vm_word *result, c
   if (!mdk_vm_native_word(args[5], "Int")) return 0;
   if (!mdk_vm_native_word(args[6], "Int")) return 0;
   if (!mdk_vm_native_word(args[7], "Int")) return 0;
+  if (!mdk_vm_native_list(args[8], 1)) return 0;
   if (!mdk_vm_native_pairs(args[3])) return 0;
-  *result = mdk_process_submit_group(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7]);
+  *result = mdk_process_submit_granted(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8]);
   return 1;
 }
 
@@ -1345,22 +1347,24 @@ static int call_round(const mdk_vm_word *args, mdk_vm_word *result, const struct
   return mdk_vm_native_box(mdk_round(arg_0), result);
 }
 
-extern long long mdk_run_command(long long, long long);
+extern long long mdk_run_command_granted(long long, long long, long long);
 static int call_runCommand(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
   if (!mdk_vm_native_word(args[0], "String")) return 0;
   if (!mdk_vm_native_word(args[1], "List")) return 0;
-  *result = mdk_run_command(args[0], args[1]);
+  if (!mdk_vm_native_list(args[2], 1)) return 0;
+  *result = mdk_run_command_granted(args[0], args[1], args[2]);
   return 1;
 }
 
-extern long long mdk_run_command_batch(long long, long long, long long);
+extern long long mdk_run_command_batch_granted(long long, long long, long long, long long);
 static int call_runCommandBatch(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
   if (!mdk_vm_native_word(args[0], "String")) return 0;
   if (!mdk_vm_native_word(args[1], "Int")) return 0;
   if (!mdk_vm_native_word(args[2], "List")) return 0;
-  *result = mdk_run_command_batch(args[0], args[1], args[2]);
+  if (!mdk_vm_native_list(args[3], 1)) return 0;
+  *result = mdk_run_command_batch_granted(args[0], args[1], args[2], args[3]);
   return 1;
 }
 
@@ -1902,9 +1906,9 @@ static const mdk_vm_extern externs[] = {
   {"processPollExitRaw", 1, call_processPollExitRaw, 0},
   {"processRetryStartRaw", 1, call_processRetryStartRaw, 0},
   {"processSignalRaw", 2, call_processSignalRaw, 0},
-  {"processStartRaw", 8, call_processStartRaw, 0},
+  {"processStartRaw", 9, call_processStartRaw, 0},
   {"processStreamFdRaw", 2, call_processStreamFdRaw, 0},
-  {"processSubmitRaw", 8, call_processSubmitRaw, 0},
+  {"processSubmitRaw", 9, call_processSubmitRaw, 0},
   {"processTryReadRaw", 3, call_processTryReadRaw, 0},
   {"processTryWriteRaw", 4, call_processTryWriteRaw, 0},
   {"putStr", 1, call_putStr, 0},
@@ -1928,8 +1932,8 @@ static const mdk_vm_extern externs[] = {
   {"renameLink", 4, call_renameLink, 0},
   {"restoreRandomState", 1, call_restoreRandomState, 0},
   {"round", 1, call_round, 0},
-  {"runCommand", 2, call_runCommand, 0},
-  {"runCommandBatch", 3, call_runCommandBatch, 0},
+  {"runCommand", 3, call_runCommand, 0},
+  {"runCommandBatch", 4, call_runCommandBatch, 0},
   {"setAbortReport", 2, call_setAbortReport, 0},
   {"setFileMode", 3, call_setFileMode, 0},
   {"setModifiedTime", 3, call_setModifiedTime, 0},

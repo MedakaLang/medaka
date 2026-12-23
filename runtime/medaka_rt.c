@@ -3868,6 +3868,8 @@ long long mdk_runtime_string(const char *s) {
  *     canonical `<dir>` followed by `/<stem>`, and a pattern whose stem is empty
  *     also admits `<dir>` itself; a pattern with no `/` has the working
  *     directory as its `<dir>`, and `*` alone admits every path.
+ * An `Exec` element that names no path is read by `mdk_fix_programs` instead,
+ * and a `Net` element, which is text, by `mdk_fix_hosts`.
  * A refused path is reported as "<path> is outside the granted authority
  * [<elements>]": an Err from an extern that returns a Result, a panic from
  * fileExists and canonicalizePath.  The interpreter's confinePath in
@@ -4256,11 +4258,172 @@ static struct mdk_fixed_element *mdk_fix_elements(long long grant) {
   return fixed;
 }
 
+/* The list a program name is looked up in: PATH, or the system's own when it
+ * is unset.  `standard` holds the latter. */
+static const char *mdk_search_path(char *standard, size_t size) {
+  const char *path = getenv("PATH");
+  if (path) return path;
+  size_t n = confstr(_CS_PATH, standard, size);
+  return n > 0 && n <= size ? standard : "/bin:/usr/bin";
+}
+
+/* The directory `*at` starts with into `dir`, `*at` moved past it; 0 at the end
+ * of the list.  One too long to be a path is given as empty with *fits 0. */
+static int mdk_search_next(const char **at, char *dir, int *fits) {
+  if (!*at) return 0;
+  const char *end = strchr(*at, ':');
+  size_t n = end ? (size_t)(end - *at) : strlen(*at);
+  *fits = n < PATH_MAX;
+  if (n == 0) strcpy(dir, ".");
+  else if (*fits) { memcpy(dir, *at, n); dir[n] = '\0'; }
+  *at = end ? end + 1 : 0;
+  return 1;
+}
+
+/* The program file posix_spawnp finds for a name without a `/`, into `file`: the
+ * first directory of the list that holds a regular file of that name this
+ * process may execute, an empty directory being the working one.  Otherwise 0,
+ * with errno the reason a search that fails gives: EACCES when some directory
+ * holds the name, else ENOENT. */
+static int mdk_find_program(const char *name, char *file) {
+  char standard[256], dir[PATH_MAX];
+  int held = 0, fits;
+  if (name[0] == '\0') { errno = ENOENT; return 0; }
+  const char *at = mdk_search_path(standard, sizeof standard);
+  while (mdk_search_next(&at, dir, &fits)) {
+    struct stat st;
+    if (!fits || !mdk_path_append(dir, name)) continue;
+    if (stat(dir, &st) != 0) { if (errno == EACCES) held = 1; continue; }
+    if (S_ISREG(st.st_mode) && faccessat(AT_FDCWD, dir, X_OK, AT_EACCESS) == 0) {
+      strcpy(file, dir);
+      return 1;
+    }
+    held = 1;
+  }
+  errno = held ? EACCES : ENOENT;
+  return 0;
+}
+
+/* The elements of an `Exec` authority as the file system reads them now.  One
+ * with a `/` before any trailing `*` is a path, read as a file element is.  An
+ * exact name is the file PATH gives for it, and a pattern `s*` is the pattern
+ * `d/s*` for each directory `d` of PATH.  Either also has a form of its text,
+ * MDK_NAME_EXACT or MDK_NAME_PATTERN, for a name that leads to no program. */
+enum { MDK_NAME_EXACT = 3, MDK_NAME_PATTERN = 4 };
+
+struct mdk_program_forms { size_t count, room; struct mdk_fixed_element *at; };
+
+static void mdk_program_form(struct mdk_program_forms *forms, int kind,
+                             const char *followed, const char *named) {
+  if (forms->count == forms->room) {
+    size_t room = forms->room ? 2 * forms->room : 4;
+    struct mdk_fixed_element *wider = GC_malloc(room * sizeof *wider);
+    if (forms->count) memcpy(wider, forms->at, forms->count * sizeof *wider);
+    forms->at = wider; forms->room = room;
+  }
+  forms->at[forms->count++] = (struct mdk_fixed_element){
+      kind, followed ? mdk_form_text(1, followed) : 0, named ? mdk_form_text(1, named) : 0};
+}
+
+static void mdk_program_path_form(struct mdk_program_forms *forms, const char *elem,
+                                  long long length) {
+  struct mdk_element_form form;
+  mdk_element_resolve(elem, length, 0, &form);
+  mdk_program_form(forms, form.kind, form.has_followed ? form.followed : 0,
+                   form.has_named ? form.named : 0);
+}
+
+static struct mdk_fixed_element *mdk_fix_programs(long long grant) {
+  struct mdk_program_forms forms = {0, 0, 0};
+  for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2]) {
+    long long cell = ((const long long *)g)[1];
+    const char *text = (const char *)cell + 24;
+    long long length = ((const long long *)cell)[1];
+    char name[PATH_MAX], file[PATH_MAX];
+    if (length <= 0 || length >= PATH_MAX - 1 || memchr(text, 0, (size_t)length)) continue;
+    if ((length == 1 && text[0] == '*') || memchr(text, '/', (size_t)length)) {
+      mdk_program_path_form(&forms, text, length);
+      continue;
+    }
+    memcpy(name, text, (size_t)length);
+    name[length] = '\0';
+    if (name[length - 1] != '*') {
+      if (mdk_find_program(name, file))
+        mdk_program_path_form(&forms, file, (long long)strlen(file));
+      mdk_program_form(&forms, MDK_NAME_EXACT, 0, name);
+      continue;
+    }
+    char standard[256];
+    int fits;
+    const char *at = mdk_search_path(standard, sizeof standard);
+    while (mdk_search_next(&at, file, &fits))
+      if (fits && mdk_path_append(file, name))
+        mdk_program_path_form(&forms, file, (long long)strlen(file));
+    name[length - 1] = '\0';
+    mdk_program_form(&forms, MDK_NAME_PATTERN, 0, name);
+  }
+  mdk_program_form(&forms, -1, 0, 0);
+  return forms.at;
+}
+
+/* Whether some form admits the program file `canon`, or, when `canon` is NULL,
+ * the name `name` that leads to none. */
+static int mdk_program_admits(const struct mdk_fixed_element *forms, const char *canon,
+                              const char *name) {
+  for (const struct mdk_fixed_element *f = forms; f->kind >= 0; f++) {
+    if (f->kind == 0) return 1;
+    if (canon && f->kind < MDK_NAME_EXACT
+        && mdk_form_admits(f->kind, f->followed, f->named, canon, 0)) return 1;
+    if (!canon && f->kind == MDK_NAME_EXACT && strcmp(f->named, name) == 0) return 1;
+    if (!canon && f->kind == MDK_NAME_PATTERN && strncmp(name, f->named, strlen(f->named)) == 0)
+      return 1;
+  }
+  return 0;
+}
+
+/* A host as the bounds compare it: its ASCII letters in lower case, without the
+ * one dot that may end it when `whole`.  Nothing is decoded or looked up, so
+ * another spelling of an address is another name. */
+static char *mdk_host_normal(const char *text, size_t length, int whole) {
+  char *normal = GC_malloc_atomic(length + 1);
+  for (size_t i = 0; i < length; i++)
+    normal[i] = text[i] >= 'A' && text[i] <= 'Z' ? (char)(text[i] + ('a' - 'A')) : text[i];
+  if (whole && length > 1 && normal[length - 1] == '.') length--;
+  normal[length] = '\0';
+  return normal;
+}
+
+/* The elements of a `Net` authority: kind 0 for `*`, else MDK_NAME_EXACT or
+ * MDK_NAME_PATTERN over the normal form.  The empty element and one holding a
+ * NUL admit nothing and have no form. */
+static struct mdk_fixed_element *mdk_fix_hosts(long long grant) {
+  struct mdk_program_forms forms = {0, 0, 0};
+  for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2]) {
+    long long cell = ((const long long *)g)[1];
+    const char *text = (const char *)cell + 24;
+    long long length = ((const long long *)cell)[1];
+    if (length <= 0 || memchr(text, '\0', (size_t)length)) continue;
+    if (text[length - 1] != '*')
+      mdk_program_form(&forms, MDK_NAME_EXACT, 0, mdk_host_normal(text, (size_t)length, 1));
+    else if (length == 1)
+      mdk_program_form(&forms, 0, 0, 0);
+    else
+      mdk_program_form(&forms, MDK_NAME_PATTERN, 0,
+                       mdk_host_normal(text, (size_t)length - 1, 0));
+  }
+  mdk_program_form(&forms, -1, 0, 0);
+  return forms.at;
+}
+
+/* What a kind's elements are resolved against, so which forms they have. */
+enum mdk_form_class { MDK_FORMS_FILES, MDK_FORMS_PROGRAMS, MDK_FORMS_HOSTS };
+
 /* The forms last taken for a few grants, and the count of host operations when
  * each was taken. */
 #define MDK_TAKEN_FORMS 8
 static struct {
   long long grant, operations;
+  enum mdk_form_class taken_as;
   struct mdk_fixed_element *forms;
 } mdk_taken_forms[MDK_TAKEN_FORMS];
 static int mdk_taken_next;
@@ -4271,21 +4434,27 @@ static pthread_mutex_t mdk_taken_lock = PTHREAD_MUTEX_INITIALIZER;
  * through could otherwise put a link there and move the bound, and so could a
  * child process or the host.  A loop that enters a bound and performs nothing
  * keeps the forms its first entry took, which are older and so no wider than
- * the program was started with. */
-static struct mdk_fixed_element *mdk_bound_forms(long long grant) {
+ * the program was started with.  A host's forms are its text's, which nothing
+ * changes. */
+static struct mdk_fixed_element *mdk_bound_forms(int kind, long long grant) {
+  enum mdk_form_class taken_as = kind == MDK_BOUND_EXEC ? MDK_FORMS_PROGRAMS
+                               : kind == MDK_BOUND_NET ? MDK_FORMS_HOSTS : MDK_FORMS_FILES;
   long long now = __atomic_load_n(&mdk_host_operations, __ATOMIC_RELAXED);
   struct mdk_fixed_element *forms = 0;
   pthread_mutex_lock(&mdk_taken_lock);
   for (int i = 0; i < MDK_TAKEN_FORMS && !forms; i++)
-    if (mdk_taken_forms[i].forms && mdk_taken_forms[i].operations == now &&
+    if (mdk_taken_forms[i].forms && mdk_taken_forms[i].taken_as == taken_as &&
+        (mdk_taken_forms[i].operations == now || taken_as == MDK_FORMS_HOSTS) &&
         mdk_same_file_grant(mdk_taken_forms[i].grant, grant))
       forms = mdk_taken_forms[i].forms;
   pthread_mutex_unlock(&mdk_taken_lock);
   if (forms) return forms;
-  forms = mdk_fix_elements(grant);
+  forms = taken_as == MDK_FORMS_PROGRAMS ? mdk_fix_programs(grant)
+        : taken_as == MDK_FORMS_HOSTS ? mdk_fix_hosts(grant) : mdk_fix_elements(grant);
   pthread_mutex_lock(&mdk_taken_lock);
   mdk_taken_forms[mdk_taken_next].grant = grant;
   mdk_taken_forms[mdk_taken_next].operations = now;
+  mdk_taken_forms[mdk_taken_next].taken_as = taken_as;
   mdk_taken_forms[mdk_taken_next].forms = forms;
   mdk_taken_next = (mdk_taken_next + 1) % MDK_TAKEN_FORMS;
   pthread_mutex_unlock(&mdk_taken_lock);
@@ -4299,18 +4468,18 @@ struct mdk_file_bound *mdk_file_bound_checkpoint(void) {
 /* Whether entering the bound adds no restriction: it grants everything, or an
  * equal one is in force.  Emitted code asks before a call in tail position, which
  * stays a tail call when it does. */
-long long mdk_file_bound_active(long long write, long long grant) {
+long long mdk_file_bound_active(long long kind, long long grant) {
   if (grant == mdk_nil()) return 1;
   for (struct mdk_file_bound *b = mdk_file_bounds; b; b = b->parent)
-    if (b->write == (int)write && mdk_same_file_grant(b->grant, grant))
+    if (b->kind == (int)kind && mdk_same_file_grant(b->grant, grant))
       return 1;
   return 0;
 }
 
-int mdk_file_bound_push(struct mdk_file_bound *storage, int write, long long grant) {
-  if (mdk_file_bound_active(write, grant)) return 0;
-  *storage = (struct mdk_file_bound){write, grant, mdk_file_bounds,
-                                     mdk_bound_forms(grant)};
+int mdk_file_bound_push(struct mdk_file_bound *storage, int kind, long long grant) {
+  if (mdk_file_bound_active(kind, grant)) return 0;
+  *storage = (struct mdk_file_bound){kind, grant, mdk_file_bounds,
+                                     mdk_bound_forms(kind, grant)};
   mdk_file_bounds = storage;
   return 1;
 }
@@ -4348,9 +4517,9 @@ void mdk_recover_leave(struct mdk_recover_scope *scope) {
   mdk_active_recover = scope->previous;
 }
 
-long long mdk_with_file_bound(long long write, long long grant, long long thunk) {
+long long mdk_with_file_bound(long long kind, long long grant, long long thunk) {
   struct mdk_file_bound frame;
-  if (!mdk_file_bound_push(&frame, (int)write, grant))
+  if (!mdk_file_bound_push(&frame, (int)kind, grant))
     return __mdk_apply(thunk, 1, &mdk_file_bound_unit);
   long long result = __mdk_apply(thunk, 1, &mdk_file_bound_unit);
   mdk_file_bound_restore(frame.parent);
@@ -4363,7 +4532,7 @@ static long long mdk_confine_bounds(long long path, long long grant, int entry, 
     char canon[PATH_MAX];
     int ok = -1;
     for (struct mdk_file_bound *b = mdk_file_bounds; !refused && b; b = b->parent) {
-      if (b->write != write) continue;
+      if (b->kind != write) continue;
       if (ok < 0) ok = mdk_canon_path((const char *)path + 24, entry, canon);
       if (!ok || !mdk_file_bound_admits(b, canon, entry))
         refused = mdk_refusal(path, b->grant, ok);
@@ -4371,6 +4540,61 @@ static long long mdk_confine_bounds(long long path, long long grant, int entry, 
   }
   if (refused) mdk_performed_line("refused\n", 8);
   return refused;
+}
+
+/* A program is judged by the real file that would run, as a path is by its
+ * canonical form: a name with a `/` is a path, and one without is the file PATH
+ * gives for it.  The caller executes `file`, not the name, so that a second
+ * lookup cannot find another. */
+enum mdk_program_verdict mdk_program_judge(long long program, long long grant, char *file,
+                                           int *error, long long *refusal) {
+  int bounded = grant != mdk_nil();
+  for (struct mdk_file_bound *b = mdk_file_bounds; !bounded && b; b = b->parent)
+    bounded = b->kind == MDK_BOUND_EXEC;
+  if (!bounded) return MDK_PROGRAM_OPEN;
+  const char *name = (const char *)program + 24;
+  char found[PATH_MAX];
+  int resolved = 1, missing = 0;
+  if (strchr(name, '/')) resolved = mdk_canon_path(name, 0, file);
+  else if (mdk_find_program(name, found)) resolved = mdk_canon_path(found, 0, file);
+  else { missing = 1; *error = errno; }
+  const char *canon = missing ? 0 : file;
+  long long refused = 0;
+  if (grant != mdk_nil()
+      && !(resolved && mdk_program_admits(mdk_fix_programs(grant), canon, name)))
+    refused = grant;
+  for (struct mdk_file_bound *b = mdk_file_bounds; !refused && b; b = b->parent)
+    if (b->kind == MDK_BOUND_EXEC
+        && !(resolved && mdk_program_admits(b->fixed, canon, name))) refused = b->grant;
+  if (refused) {
+    mdk_performed_line("refused\n", 8);
+    *refusal = mdk_refusal(program, refused, resolved);
+    return MDK_PROGRAM_REFUSED;
+  }
+  return missing ? MDK_PROGRAM_MISSING : MDK_PROGRAM_JUDGED;
+}
+
+static long long mdk_err_token(const char *token, long long message);
+
+/* 0 when the call's grant and the `Net` bounds in force admit the host, else the
+ * Err of the refusal.  Judged before the name is looked up.  The empty listen
+ * address is every interface, so `*` alone admits it. */
+static long long mdk_confine_host(long long host, long long grant) {
+  int bounded = grant != mdk_nil();
+  for (struct mdk_file_bound *b = mdk_file_bounds; !bounded && b; b = b->parent)
+    bounded = b->kind == MDK_BOUND_NET;
+  if (!bounded) return 0;
+  const char *name =
+      mdk_host_normal((const char *)host + 24, (size_t)((const long long *)host)[1], 1);
+  long long refused = 0;
+  if (grant != mdk_nil() && !mdk_program_admits(mdk_bound_forms(MDK_BOUND_NET, grant), 0, name))
+    refused = grant;
+  for (struct mdk_file_bound *b = mdk_file_bounds; !refused && b; b = b->parent)
+    if (b->kind == MDK_BOUND_NET && !mdk_program_admits(b->fixed, 0, name)) refused = b->grant;
+  if (!refused) return 0;
+  mdk_performed_line("refused\n", 8);
+  long long named = name[0] ? host : mdk_str_cstr("the empty host");
+  return mdk_err_token("ENOTCAPABLE", mdk_refusal(named, refused, 1));
 }
 
 /* An Err text read from the host begins with a token: "TOKEN: message".  The
@@ -5550,24 +5774,48 @@ static pid_t mdk_cmd_spawn(const char *prog, char **argv, int out_fd, int err_fd
   return pid;
 }
 
+/* Ok (code, out, err), the value of a run that ended. */
+static long long mdk_cmd_ended(int code, long long out, long long err) {
+  long long *tup = (long long *)mdk_alloc(4 * 8);
+  tup[0] = MDK_TUPLE_TAG;
+  tup[1] = ((long long)code << 1) | 1;  /* tagged int */
+  tup[2] = out;
+  tup[3] = err;
+  return mdk_ok((long long)tup);
+}
+
 /* Starts the program named by the String prog_w with the Medaka List String
  * args, its stdout and stderr redirected to fresh temp files.  Returns 0 once
- * the child is running.  Otherwise stores in *err the Err value runCommand
- * reports and returns fork's errno, or -1 when mkstemp failed or a name holds
- * a NUL (EINVAL).  An exec failure is not reported here: the child writes
- * strerror to its captured stderr and exits 127, so it reads back as an
- * ordinary exit. */
-static int mdk_cmd_start(long long prog_w, long long args_w, mdk_cmd_child *c,
-                         long long *err) {
+ * the child is running.  Otherwise stores in *err the value runCommand reports
+ * and returns fork's errno, or -1 when mkstemp failed, a name holds a NUL
+ * (EINVAL), the authority refuses the program, or a confined name leads to no
+ * program (the value an exec failure gives, with no child made).  An exec
+ * failure is not reported here: the child writes strerror to its captured
+ * stderr and exits 127, so it reads back as an ordinary exit. */
+static int mdk_cmd_start(long long prog_w, long long args_w, long long grant,
+                         mdk_cmd_child *c, long long *err) {
   mdk_session_withheld("start a subprocess", MDK_SESSION_EXEC_INSTEAD);
   if (mdk_name_has_nul(prog_w) || mdk_names_have_nul(args_w)) {
     *err = mdk_err_errno(EINVAL);
     return -1;
   }
   const char *prog = (const char *)prog_w + 24;
+  char file[PATH_MAX];
+  int missing = 0;
+  long long refusal = 0;
+  switch (mdk_program_judge(prog_w, grant, file, &missing, &refusal)) {
+  case MDK_PROGRAM_OPEN: break;
+  case MDK_PROGRAM_JUDGED: prog = file; break;
+  case MDK_PROGRAM_MISSING:
+    *err = mdk_cmd_ended(127, mdk_str_cstr(""), mdk_str_cstr(strerror(missing)));
+    return -1;
+  case MDK_PROGRAM_REFUSED:
+    *err = mdk_err_token("ENOTCAPABLE", refusal);
+    return -1;
+  }
   int argc = 0;
   char **argv = mdk_list_to_argv(args_w, &argc);
-  argv[0] = (char *)prog;
+  argv[0] = (char *)prog_w + 24;
 
   strcpy(c->out_path, "/tmp/mdk_cmd_out_XXXXXX");
   strcpy(c->err_path, "/tmp/mdk_cmd_err_XXXXXX");
@@ -5618,12 +5866,7 @@ static long long mdk_cmd_finish(mdk_cmd_child *c, int wstatus) {
   long long stderr_s = mdk_read_temp(c->err_path);
   unlink(c->out_path); unlink(c->err_path);
 
-  long long *tup = (long long *)mdk_alloc(4 * 8);
-  tup[0] = MDK_TUPLE_TAG;
-  tup[1] = ((long long)code << 1) | 1;  /* tagged int */
-  tup[2] = stdout_s;
-  tup[3] = stderr_s;
-  return mdk_ok((long long)tup);
+  return mdk_cmd_ended(code, stdout_s, stderr_s);
 }
 
 /* The Err for a started child whose status waitpid could not deliver, failing
@@ -5642,14 +5885,14 @@ static pid_t mdk_cmd_waitpid(pid_t pid, int *wstatus, int flags) {
   return r;
 }
 
-long long mdk_run_command(long long prog_w, long long args_w) {
+long long mdk_run_command_granted(long long prog_w, long long args_w, long long grant) {
   mdk_performed_extern("runCommand", 1, prog_w);
   mdk_stdout_sync();
   struct sigaction old;
   mdk_cmd_sigchld_default(&old);
   mdk_cmd_child c;
   long long err = 0;
-  if (mdk_cmd_start(prog_w, args_w, &c, &err)) {
+  if (mdk_cmd_start(prog_w, args_w, grant, &c, &err)) {
     mdk_cmd_sigchld_restore(&old);
     return err;
   }
@@ -5659,6 +5902,12 @@ long long mdk_run_command(long long prog_w, long long args_w) {
   mdk_cmd_sigchld_restore(&old);
   if (r < 0) return mdk_cmd_wait_failed(&c, saved_errno);
   return mdk_cmd_finish(&c, wstatus);
+}
+
+/* The entries without a grant are what a compiler older than it calls: the seed,
+ * and a kept builder. */
+long long mdk_run_command(long long prog_w, long long args_w) {
+  return mdk_run_command_granted(prog_w, args_w, mdk_nil());
 }
 
 /* runCommandBatch : String -> Int -> List (List String)
@@ -5672,8 +5921,8 @@ long long mdk_run_command(long long prog_w, long long args_w) {
  *
  * Children are reaped by pid with WNOHANG, never with waitpid(-1), so a child
  * this call did not start keeps its exit status for whoever waits on it. */
-long long mdk_run_command_batch(long long prog_w, long long jobs_w,
-                                long long argvs_w) {
+long long mdk_run_command_batch_granted(long long prog_w, long long jobs_w,
+                                        long long argvs_w, long long grant) {
   mdk_performed_extern("runCommandBatch", 1, prog_w);
   mdk_stdout_sync();
   long long jobs = jobs_w >> 1;  /* tagged int */
@@ -5701,7 +5950,7 @@ long long mdk_run_command_batch(long long prog_w, long long jobs_w,
   while (next < n || running > 0) {
     while (running < jobs && next < n) {
       long long err = 0;
-      int failed = mdk_cmd_start(prog_w, rows[next], &kids[next], &err);
+      int failed = mdk_cmd_start(prog_w, rows[next], grant, &kids[next], &err);
       if (failed == EAGAIN && running > 0) break;
       if (failed) {
         kids[next].pid = 0;
@@ -5742,6 +5991,11 @@ long long mdk_run_command_batch(long long prog_w, long long jobs_w,
   long long acc = mdk_nil();
   for (long long k = n - 1; k >= 0; k--) acc = mdk_cons(res[k], acc);
   return acc;
+}
+
+long long mdk_run_command_batch(long long prog_w, long long jobs_w,
+                                long long argvs_w) {
+  return mdk_run_command_batch_granted(prog_w, jobs_w, argvs_w, mdk_nil());
 }
 
 /* executablePath : Unit -> String — absolute path of the running executable,
@@ -5873,8 +6127,9 @@ long long mdk_cpu_count(long long unit_ignored) {
  * terminal does not know its size. Descriptor 1 asks about standard output,
  * which an open byte channel keeps elsewhere (`mdk_stdout_fd`). */
 static int mdk_terminal_fd(long long fd_tagged) {
-  int fd = (int)(fd_tagged >> 1);
-  return fd == STDOUT_FILENO ? mdk_stdout_fd : fd;
+  long long fd = fd_tagged >> 1;
+  if (fd < 0 || fd > INT_MAX) return -1;
+  return fd == STDOUT_FILENO ? mdk_stdout_fd : (int)fd;
 }
 long long mdk_is_terminal_fd(long long fd_tagged) {
   return isatty(mdk_terminal_fd(fd_tagged)) ? 3 : 1;
@@ -6413,14 +6668,199 @@ void mdk_sleep_ms(long long ms_t) {
   nanosleep(&req, NULL);
 }
 
+/* ── Handle tables ───────────────────────────────────────────────────────────
+ * What a program holds for an open file stream or socket is a token, never an
+ * OS descriptor: a table hands each token out once, so one that was closed is
+ * never another's, though the system reuses the descriptor's number at once.
+ *
+ * The table owns one reference to each entry in it. A call borrows another
+ * before it drops the table's lock, so an entry closed meanwhile stays whole,
+ * and its descriptor open, until the last call on it has returned. */
+typedef struct mdk_handle {
+  long long token;
+  int users;
+  int closed;
+  struct mdk_handle *next;
+} mdk_handle;
+
+enum { MDK_HANDLE_INITIAL_BUCKETS = 64 };
+typedef struct {
+  pthread_mutex_t lock;
+  mdk_handle *initial[MDK_HANDLE_INITIAL_BUCKETS];
+  mdk_handle **buckets;
+  size_t bucket_count, count;
+  long long next_token;
+} mdk_handle_table;
+#define MDK_HANDLE_TABLE(name, first_token) \
+  { .lock = PTHREAD_MUTEX_INITIALIZER, .buckets = name.initial, \
+    .bucket_count = MDK_HANDLE_INITIAL_BUCKETS, .next_token = first_token }
+
+static size_t mdk_handle_bucket(long long token, size_t count) {
+  uint64_t hash = (uint64_t)token;
+  hash ^= hash >> 30;
+  hash *= UINT64_C(0xbf58476d1ce4e5b9);
+  hash ^= hash >> 27;
+  hash *= UINT64_C(0x94d049bb133111eb);
+  hash ^= hash >> 31;
+  return (size_t)hash & (count - 1);
+}
+
+/* The `_locked` functions are called with the table's lock held. */
+static void mdk_handle_resize_locked(mdk_handle_table *table, size_t count) {
+  mdk_handle **buckets;
+  if (count == MDK_HANDLE_INITIAL_BUCKETS) {
+    buckets = table->initial;
+    memset(buckets, 0, sizeof table->initial);
+  } else {
+    buckets = (mdk_handle **)calloc(count, sizeof *buckets);
+    if (!buckets) return;
+  }
+  for (size_t i = 0; i < table->bucket_count; i++) {
+    mdk_handle *handle = table->buckets[i];
+    while (handle) {
+      mdk_handle *next = handle->next;
+      size_t slot = mdk_handle_bucket(handle->token, count);
+      handle->next = buckets[slot];
+      buckets[slot] = handle;
+      handle = next;
+    }
+  }
+  if (table->buckets != table->initial) free(table->buckets);
+  table->buckets = buckets;
+  table->bucket_count = count;
+}
+
+/* A token no entry has had, or 0 when they have run out. */
+static long long mdk_handle_new_token(mdk_handle_table *table) {
+  pthread_mutex_lock(&table->lock);
+  long long token = table->next_token < LLONG_MAX / 2 ? table->next_token++ : 0;
+  pthread_mutex_unlock(&table->lock);
+  return token;
+}
+
+static void mdk_handle_insert(mdk_handle_table *table, mdk_handle *handle) {
+  handle->users = 1;
+  handle->closed = 0;
+  pthread_mutex_lock(&table->lock);
+  if (table->count >= table->bucket_count - table->bucket_count / 4 &&
+      table->bucket_count <= SIZE_MAX / 2 / sizeof *table->buckets)
+    mdk_handle_resize_locked(table, table->bucket_count * 2);
+  size_t slot = mdk_handle_bucket(handle->token, table->bucket_count);
+  handle->next = table->buckets[slot];
+  table->buckets[slot] = handle;
+  table->count++;
+  pthread_mutex_unlock(&table->lock);
+}
+
+/* The entry of a token, borrowed, or NULL when it is not open. */
+static mdk_handle *mdk_handle_acquire_locked(mdk_handle_table *table, long long token) {
+  mdk_handle *handle = table->buckets[mdk_handle_bucket(token, table->bucket_count)];
+  while (handle && handle->token != token) handle = handle->next;
+  if (handle) handle->users++;
+  return handle;
+}
+
+static mdk_handle *mdk_handle_acquire(mdk_handle_table *table, long long tagged_token) {
+  pthread_mutex_lock(&table->lock);
+  mdk_handle *handle = mdk_handle_acquire_locked(table, tagged_token >> 1);
+  pthread_mutex_unlock(&table->lock);
+  return handle;
+}
+
+/* Returns a borrowed entry. Answers whether that was the last reference, so
+ * that the caller frees it; *closed says whether it was closed meanwhile. */
+static int mdk_handle_release(mdk_handle_table *table, mdk_handle *handle, int *closed) {
+  pthread_mutex_lock(&table->lock);
+  int last = --handle->users == 0;
+  if (closed) *closed = handle->closed;
+  pthread_mutex_unlock(&table->lock);
+  return last;
+}
+
+/* Takes a borrowed entry out of the table and drops the table's reference.
+ * Answers 0 when another call had closed it, else the references left. */
+static int mdk_handle_remove(mdk_handle_table *table, mdk_handle *handle) {
+  int users = 0;
+  pthread_mutex_lock(&table->lock);
+  if (!handle->closed) {
+    mdk_handle **cursor =
+        &table->buckets[mdk_handle_bucket(handle->token, table->bucket_count)];
+    while (*cursor != handle) cursor = &(*cursor)->next;
+    *cursor = handle->next;
+    handle->closed = 1;
+    users = --handle->users;
+    table->count--;
+    if (table->bucket_count > MDK_HANDLE_INITIAL_BUCKETS) {
+      if (table->count == 0)
+        mdk_handle_resize_locked(table, MDK_HANDLE_INITIAL_BUCKETS);
+      else if (table->count < table->bucket_count / 8)
+        mdk_handle_resize_locked(table, table->bucket_count / 2);
+    }
+  }
+  pthread_mutex_unlock(&table->lock);
+  return users;
+}
+
 /* ── Networking (NET-DESIGN.md) ──────────────────────────────────────────────
  * Thin blocking BSD-socket shims mirroring the file-extern ABI: String args at
  * ptr+24, tagged Int args (>>1 to untag), Result via mdk_ok/mdk_err, errno mapped
- * through strerror.  fds traffic as tagged Int ((fd<<1)|1) exactly like every Int.
+ * through strerror.  A socket is the tagged token of an mdk_socket.
  * Native-only; the wasm backend rejects the whole net set. */
 
 #define MDK_NET_UNTAG(x) ((int)((long long)(x) >> 1))
 #define MDK_NET_TAG(v)   ((((long long)(v)) << 1) | 1)
+
+/* The first token lies above every descriptor number, so ioPoll, which takes
+ * both, reads neither as the other. */
+#define MDK_SOCKET_FIRST_TOKEN (1LL << 32)
+_Static_assert(INT_MAX < MDK_SOCKET_FIRST_TOKEN, "a descriptor number could be a socket token");
+
+typedef struct {
+  mdk_handle handle; /* first, so that an entry is its socket */
+  int fd;
+} mdk_socket;
+
+static mdk_handle_table mdk_sockets = MDK_HANDLE_TABLE(mdk_sockets, MDK_SOCKET_FIRST_TOKEN);
+
+/* The tagged handle of a new socket, which owns `fd` from here on. On failure
+ * `fd` is closed, errno says why, and the answer is 0. */
+static long long mdk_socket_open(int fd) {
+  mdk_socket *s = (mdk_socket *)malloc(sizeof *s);
+  long long token = s ? mdk_handle_new_token(&mdk_sockets) : 0;
+  if (!token) {
+    int why = s ? EMFILE : ENOMEM;
+    free(s);
+    close(fd);
+    errno = why;
+    return 0;
+  }
+  s->fd = fd;
+  s->handle.token = token;
+  mdk_handle_insert(&mdk_sockets, &s->handle);
+  return MDK_NET_TAG(token);
+}
+
+static mdk_socket *mdk_socket_acquire(long long tagged_token) {
+  return (mdk_socket *)mdk_handle_acquire(&mdk_sockets, tagged_token);
+}
+
+/* Returns a borrowed socket. The last call to let go of a closed one closes the
+ * descriptor, so its number belongs to nothing else while a call may still use
+ * it. Answers the errno of that close, or 0. */
+static int mdk_socket_drop(mdk_socket *s, int *closed) {
+  if (!mdk_handle_release(&mdk_sockets, &s->handle, closed)) return 0;
+  int err = close(s->fd) != 0 ? errno : 0;
+  free(s);
+  return err;
+}
+
+/* Ends a call on a borrowed socket. Answers the error the call reports: `err`,
+ * its own errno or 0, or EBADF when the socket was closed while it ran. */
+static int mdk_socket_release(mdk_socket *s, int err) {
+  int closed;
+  mdk_socket_drop(s, &closed);
+  return closed ? EBADF : err;
+}
 
 /* Belt-and-suspenders SIGPIPE guard (F7): ignore process-wide so a write to a
  * closed peer surfaces as EPIPE (a Result Err) instead of killing the process.
@@ -6478,11 +6918,17 @@ static long long mdk_err_disguised_ipv4(void) {
     "not an IPv4 address: write four decimal numbers from 0 to 255 with no leading zeros"));
 }
 
+/* The calls that name a host take the `Net` authority of the call last, Nil for
+ * the whole domain.  The entries without one are what a compiler older than it
+ * calls: the seed, and a kept builder. */
+
 /* netResolve : String -> Result String (List String) — getaddrinfo -> numeric IPs. */
-long long mdk_net_resolve(long long host_cell) {
+long long mdk_net_resolve_granted(long long host_cell, long long grant) {
   mdk_performed_extern("netResolve", 1, host_cell);
   mdk_session_withheld("use the network", MDK_SESSION_BUILD_INSTEAD);
   if (mdk_name_has_nul(host_cell)) return mdk_err_errno(EINVAL);
+  long long refused = mdk_confine_host(host_cell, grant);
+  if (refused) return refused;
   const char *host = (const char *)host_cell + 24;
   if (mdk_host_is_disguised_ipv4(host)) return mdk_err_disguised_ipv4();
   struct addrinfo hints = {0}, *res, *ai;
@@ -6503,6 +6949,9 @@ long long mdk_net_resolve(long long host_cell) {
   freeaddrinfo(res);
   return mdk_ok(acc);
 }
+long long mdk_net_resolve(long long host_cell) {
+  return mdk_net_resolve_granted(host_cell, mdk_nil());
+}
 
 /* The port as the text getaddrinfo reads, or 0 when it is no port number: getaddrinfo
  * keeps the low 16 bits of a larger one, which name another port. */
@@ -6517,11 +6966,40 @@ static long long mdk_err_port(void) {
   return mdk_err_token("EINVAL", mdk_str_cstr("not a port: write a number from 0 to 65535"));
 }
 
+/* A socket no started program inherits.  Linux makes it so in the call; where
+ * there is no such call, a child another thread starts between the two can
+ * still hold it. */
+#ifndef __linux__
+static int mdk_keep_from_children(int fd) {
+  if (fd >= 0) fcntl(fd, F_SETFD, FD_CLOEXEC);
+  return fd;
+}
+#endif
+
+static int mdk_open_socket(const struct addrinfo *ai) {
+#ifdef __linux__
+  return socket(ai->ai_family, ai->ai_socktype | SOCK_CLOEXEC, ai->ai_protocol);
+#else
+  return mdk_keep_from_children(socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol));
+#endif
+}
+
+static int mdk_accept(int listener) {
+#ifdef __linux__
+  return accept4(listener, NULL, NULL, SOCK_CLOEXEC);
+#else
+  return mdk_keep_from_children(accept(listener, NULL, NULL));
+#endif
+}
+
 /* netTcpConnect : host -> port -> Result String Int (connected fd). */
-long long mdk_net_tcp_connect(long long host_cell, long long port_tagged) {
+long long mdk_net_tcp_connect_granted(long long host_cell, long long port_tagged,
+                                      long long grant) {
   mdk_performed_extern("netTcpConnect", 1, host_cell);
   mdk_session_withheld("use the network", MDK_SESSION_BUILD_INSTEAD);
   if (mdk_name_has_nul(host_cell)) return mdk_err_errno(EINVAL);
+  long long refused = mdk_confine_host(host_cell, grant);
+  if (refused) return refused;
   const char *host = (const char *)host_cell + 24;
   if (mdk_host_is_disguised_ipv4(host)) return mdk_err_disguised_ipv4();
   char port[16];
@@ -6533,7 +7011,7 @@ long long mdk_net_tcp_connect(long long host_cell, long long port_tagged) {
   if (gai != 0) return mdk_err_gai(gai);
   int fd = -1, last = 0;
   for (ai = res; ai; ai = ai->ai_next) {
-    fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+    fd = mdk_open_socket(ai);
     if (fd < 0) { last = errno; continue; }
     if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0) break;
     last = errno; close(fd); fd = -1;
@@ -6543,14 +7021,21 @@ long long mdk_net_tcp_connect(long long host_cell, long long port_tagged) {
 #ifdef SO_NOSIGPIPE
   { int on = 1; setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on); }
 #endif
-  return mdk_ok(MDK_NET_TAG(fd));
+  long long opened = mdk_socket_open(fd);
+  return opened ? mdk_ok(opened) : mdk_err_errno(errno);
+}
+long long mdk_net_tcp_connect(long long host_cell, long long port_tagged) {
+  return mdk_net_tcp_connect_granted(host_cell, port_tagged, mdk_nil());
 }
 
 /* netTcpListen : bindAddr -> port (0=ephemeral) -> Result String Int (listening fd). */
-long long mdk_net_tcp_listen(long long addr_cell, long long port_tagged) {
+long long mdk_net_tcp_listen_granted(long long addr_cell, long long port_tagged,
+                                     long long grant) {
   mdk_performed_extern("netTcpListen", 1, addr_cell);
   mdk_session_withheld("use the network", MDK_SESSION_BUILD_INSTEAD);
   if (mdk_name_has_nul(addr_cell)) return mdk_err_errno(EINVAL);
+  long long refused = mdk_confine_host(addr_cell, grant);
+  if (refused) return refused;
   const char *addr = (const char *)addr_cell + 24;
   if (mdk_host_is_disguised_ipv4(addr)) return mdk_err_disguised_ipv4();
   char port[16];
@@ -6559,22 +7044,29 @@ long long mdk_net_tcp_listen(long long addr_cell, long long port_tagged) {
   hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM; hints.ai_flags = AI_PASSIVE;
   int gai = getaddrinfo(addr[0] ? addr : NULL, port, &hints, &res);
   if (gai != 0) return mdk_err_gai(gai);
-  int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+  int fd = mdk_open_socket(res);
   if (fd < 0) { int e = errno; freeaddrinfo(res); return mdk_err_errno(e); }
   { int on = 1; setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on); }
   if (bind(fd, res->ai_addr, res->ai_addrlen) != 0 || listen(fd, 128) != 0) {
     int e = errno; close(fd); freeaddrinfo(res); return mdk_err_errno(e);
   }
   freeaddrinfo(res);
-  return mdk_ok(MDK_NET_TAG(fd));
+  long long opened = mdk_socket_open(fd);
+  return opened ? mdk_ok(opened) : mdk_err_errno(errno);
+}
+long long mdk_net_tcp_listen(long long addr_cell, long long port_tagged) {
+  return mdk_net_tcp_listen_granted(addr_cell, port_tagged, mdk_nil());
 }
 
 /* netListenPort : fd -> Result String Int (actual bound port; for port-0 ephemeral). */
 long long mdk_net_listen_port(long long fd_tagged) {
   mdk_performed_extern("netListenPort", 0);
+  mdk_socket *s = mdk_socket_acquire(fd_tagged);
+  if (!s) return mdk_err_errno(EBADF);
   struct sockaddr_storage ss; socklen_t len = sizeof ss;
-  if (getsockname(MDK_NET_UNTAG(fd_tagged), (struct sockaddr *)&ss, &len) != 0)
-    return mdk_err_errno(errno);
+  int err = getsockname(s->fd, (struct sockaddr *)&ss, &len) != 0 ? errno : 0;
+  err = mdk_socket_release(s, err);
+  if (err) return mdk_err_errno(err);
   int port = (ss.ss_family == AF_INET6)
     ? ntohs(((struct sockaddr_in6 *)&ss)->sin6_port)
     : ntohs(((struct sockaddr_in  *)&ss)->sin_port);
@@ -6584,12 +7076,19 @@ long long mdk_net_listen_port(long long fd_tagged) {
 /* netTcpAccept : listening fd -> Result String Int (accepted connection fd; blocks). */
 long long mdk_net_tcp_accept(long long lis_tagged) {
   mdk_performed_extern("netTcpAccept", 0);
-  int c = accept(MDK_NET_UNTAG(lis_tagged), NULL, NULL);
-  if (c < 0) return mdk_err_errno(errno);
+  mdk_socket *s = mdk_socket_acquire(lis_tagged);
+  if (!s) return mdk_err_errno(EBADF);
+  int c = mdk_accept(s->fd);
+  int err = mdk_socket_release(s, c < 0 ? errno : 0);
+  if (err) {
+    if (c >= 0) close(c);
+    return mdk_err_errno(err);
+  }
 #ifdef SO_NOSIGPIPE
   { int on = 1; setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on); }
 #endif
-  return mdk_ok(MDK_NET_TAG(c));
+  long long opened = mdk_socket_open(c);
+  return opened ? mdk_ok(opened) : mdk_err_errno(errno);
 }
 
 /* netSend : fd -> Array Int -> Result String Int (count written).
@@ -6604,8 +7103,11 @@ long long mdk_net_send(long long fd_tagged, long long arr) {
 #ifdef MSG_NOSIGNAL
   flags = MSG_NOSIGNAL;
 #endif
-  ssize_t w = send(MDK_NET_UNTAG(fd_tagged), buf, (size_t)n, flags);
-  if (w < 0) return mdk_err_errno(errno);
+  mdk_socket *s = mdk_socket_acquire(fd_tagged);
+  if (!s) return mdk_err_errno(EBADF);
+  ssize_t w = send(s->fd, buf, (size_t)n, flags);
+  int err = mdk_socket_release(s, w < 0 ? errno : 0);
+  if (err) return mdk_err_errno(err);
   return mdk_ok(MDK_NET_TAG((long long)w));
 }
 
@@ -6627,8 +7129,11 @@ long long mdk_net_send_from(long long fd_tagged, long long arr, long long off_ta
 #ifdef MSG_NOSIGNAL
   flags = MSG_NOSIGNAL;
 #endif
-  ssize_t w = send(MDK_NET_UNTAG(fd_tagged), buf, (size_t)n, flags);
-  if (w < 0) return mdk_err_errno(errno);
+  mdk_socket *s = mdk_socket_acquire(fd_tagged);
+  if (!s) return mdk_err_errno(EBADF);
+  ssize_t w = send(s->fd, buf, (size_t)n, flags);
+  int err = mdk_socket_release(s, w < 0 ? errno : 0);
+  if (err) return mdk_err_errno(err);
   return mdk_ok(MDK_NET_TAG((long long)w));
 }
 
@@ -6638,8 +7143,11 @@ long long mdk_net_recv(long long fd_tagged, long long max_tagged) {
   mdk_performed_extern("netRecv", 0);
   long long max = max_tagged >> 1;
   unsigned char *buf = (unsigned char *)mdk_alloc(max > 0 ? max : 1);
-  ssize_t r = recv(MDK_NET_UNTAG(fd_tagged), buf, (size_t)(max > 0 ? max : 0), 0);
-  if (r < 0) return mdk_err_errno(errno);
+  mdk_socket *s = mdk_socket_acquire(fd_tagged);
+  if (!s) return mdk_err_errno(EBADF);
+  ssize_t r = recv(s->fd, buf, (size_t)(max > 0 ? max : 0), 0);
+  int err = mdk_socket_release(s, r < 0 ? errno : 0);
+  if (err) return mdk_err_errno(err);
   long long *cell = (long long *)mdk_alloc(8 * (r + 1));
   cell[0] = (long long)r;
   for (ssize_t i = 0; i < r; i++) cell[i + 1] = (((long long)buf[i]) << 1) | 1;
@@ -6651,18 +7159,25 @@ long long mdk_net_shutdown(long long fd_tagged, long long how_tagged) {
   mdk_performed_extern("netShutdown", 0);
   int how = MDK_NET_UNTAG(how_tagged);
   int sw = how == 0 ? SHUT_RD : (how == 1 ? SHUT_WR : SHUT_RDWR);
-  if (shutdown(MDK_NET_UNTAG(fd_tagged), sw) != 0 && errno != ENOTCONN)
-    return mdk_err_errno(errno);
+  mdk_socket *s = mdk_socket_acquire(fd_tagged);
+  if (!s) return mdk_err_errno(EBADF);
+  int err = shutdown(s->fd, sw) != 0 && errno != ENOTCONN ? errno : 0;
+  err = mdk_socket_release(s, err);
+  if (err) return mdk_err_errno(err);
   return mdk_ok(1);  /* Ok () */
 }
 
-/* netClose : fd -> Result String Unit — close(2); idempotent-safe. */
+/* netClose : socket -> Result String Unit.  Closing one that is already closed
+ * is Ok and does nothing.  The handle is dead when this returns; the descriptor
+ * is closed when the last call on it does.  A call blocked on it is woken by the
+ * shutdown. */
 long long mdk_net_close(long long fd_tagged) {
   mdk_performed_extern("netClose", 0);
-  int fd = MDK_NET_UNTAG(fd_tagged);
-  if (fd < 0) return mdk_ok(1);
-  if (close(fd) != 0 && errno != EBADF) return mdk_err_errno(errno);
-  return mdk_ok(1);  /* Ok () */
+  mdk_socket *s = mdk_socket_acquire(fd_tagged);
+  if (!s) return mdk_ok(1);
+  if (mdk_handle_remove(&mdk_sockets, &s->handle) > 1) shutdown(s->fd, SHUT_RDWR);
+  int err = mdk_socket_drop(s, NULL);
+  return err ? mdk_err_errno(err) : mdk_ok(1);
 }
 
 /* netSetTimeout : fd -> milliseconds (0=blocking) -> Result String Unit.
@@ -6670,14 +7185,15 @@ long long mdk_net_close(long long fd_tagged) {
 long long mdk_net_set_timeout(long long fd_tagged, long long ms_tagged) {
   mdk_performed_extern("netSetTimeout", 0);
   long long ms = ms_tagged >> 1;
-  int fd = MDK_NET_UNTAG(fd_tagged);
+  mdk_socket *s = mdk_socket_acquire(fd_tagged);
+  if (!s) return mdk_err_errno(EBADF);
   struct timeval tv;
   tv.tv_sec = ms / 1000;
   tv.tv_usec = (ms % 1000) * 1000;
-  if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv) != 0)
-    return mdk_err_errno(errno);
-  if (setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv) != 0)
-    return mdk_err_errno(errno);
+  int err = setsockopt(s->fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv) != 0 ||
+            setsockopt(s->fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv) != 0 ? errno : 0;
+  err = mdk_socket_release(s, err);
+  if (err) return mdk_err_errno(err);
   return mdk_ok(1);  /* Ok () */
 }
 
@@ -6966,7 +7482,12 @@ void mdk_signal_unwatch(long long fd_tagged) {
  * writable); timeout is milliseconds (-1 = wait forever).  Returns one
  * readiness word per fd: bit 1 readable, bit 2 writable.  An error or hangup
  * condition marks the fd readable AND writable so the parked task retries its
- * syscall and surfaces the error through the ordinary Result path. */
+ * syscall and surfaces the error through the ordinary Result path.
+ *
+ * An fd is a socket's token (`socketFd`), looked up here, or the number of a
+ * descriptor: a child's pipe, a signal watch, the stdio channel.  A socket that
+ * is closed, before the wait or during it, is ready both ways, and so is a
+ * number no descriptor can have.  A negative number is never ready. */
 long long mdk_io_poll(long long fds_arr, long long ints_arr, long long timeout_tagged) {
   mdk_performed_extern("ioPoll", 0);
   mdk_stdout_sync();
@@ -6976,38 +7497,49 @@ long long mdk_io_poll(long long fds_arr, long long ints_arr, long long timeout_t
   if (ints[0] != n) return mdk_err_token("EINVAL", mdk_str_cstr("ioPoll: fds and interests differ in length"));
   int timeout = (int)(timeout_tagged >> 1);
   struct pollfd *pfds = (struct pollfd *)mdk_alloc(sizeof(struct pollfd) * (n ? n : 1));
+  mdk_socket **held = (mdk_socket **)mdk_alloc(sizeof(mdk_socket *) * (n ? n : 1));
+  long long *cell = (long long *)mdk_alloc(8 * (n + 1));
+  cell[0] = n;
+  pthread_mutex_lock(&mdk_sockets.lock);
   for (long long i = 0; i < n; i++) {
-    long long interest = ints[i + 1] >> 1;
-    pfds[i].fd = MDK_NET_UNTAG(fds[i + 1]);
+    long long interest = ints[i + 1] >> 1, fd = fds[i + 1] >> 1;
+    held[i] = fd < MDK_SOCKET_FIRST_TOKEN ? NULL
+      : (mdk_socket *)mdk_handle_acquire_locked(&mdk_sockets, fd);
+    int gone = fd > INT_MAX && !held[i];
+    if (gone) timeout = 0;
+    cell[i + 1] = gone ? 3 : 0;
+    pfds[i].fd = held[i] ? held[i]->fd : fd < 0 || gone ? -1 : (int)fd;
     pfds[i].events = (short)(((interest & 1) ? POLLIN : 0) | ((interest & 2) ? POLLOUT : 0));
     pfds[i].revents = 0;
   }
+  pthread_mutex_unlock(&mdk_sockets.lock);
   int rc = poll(pfds, (nfds_t)n, timeout);
-  if (rc < 0 && errno != EINTR) return mdk_err_errno(errno);
-  long long *cell = (long long *)mdk_alloc(8 * (n + 1));
-  cell[0] = n;
+  int err = rc < 0 && errno != EINTR ? errno : 0;
   for (long long i = 0; i < n; i++) {
-    long long ready = 0;
+    long long ready = cell[i + 1];
     if (rc > 0) {
       short re = pfds[i].revents;
       if (re & (POLLIN | POLLPRI)) ready |= 1;
       if (re & POLLOUT) ready |= 2;
       if (re & (POLLERR | POLLHUP | POLLNVAL)) ready |= 3;
     }
+    if (held[i] && mdk_socket_release(held[i], 0)) ready = 3;
     cell[i + 1] = (ready << 1) | 1;
   }
-  return mdk_ok((long long)cell);
+  return err ? mdk_err_errno(err) : mdk_ok((long long)cell);
 }
 
 /* netSetNonblock : fd -> Bool -> Result String Unit — fcntl O_NONBLOCK on/off. */
 long long mdk_net_set_nonblock(long long fd_tagged, long long on_tagged) {
   mdk_performed_extern("netSetNonblock", 0);
-  int fd = MDK_NET_UNTAG(fd_tagged);
+  mdk_socket *s = mdk_socket_acquire(fd_tagged);
+  if (!s) return mdk_err_errno(EBADF);
   int on = (int)(on_tagged >> 1);
-  int flags = fcntl(fd, F_GETFL, 0);
-  if (flags < 0) return mdk_err_errno(errno);
-  flags = on ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK);
-  if (fcntl(fd, F_SETFL, flags) < 0) return mdk_err_errno(errno);
+  int flags = fcntl(s->fd, F_GETFL, 0);
+  int err = flags < 0 ||
+            fcntl(s->fd, F_SETFL, on ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK)) < 0 ? errno : 0;
+  err = mdk_socket_release(s, err);
+  if (err) return mdk_err_errno(err);
   return mdk_ok(1);  /* Ok () */
 }
 
@@ -7023,10 +7555,13 @@ static int mdk_net_would_block(int e) {
  * Unlike mdk_net_tcp_connect this does NOT walk the whole address list to
  * completion — a caller cannot park on a descriptor it was never handed, so the
  * first address whose connect either succeeds or starts is the one returned. */
-long long mdk_net_connect_start(long long host_cell, long long port_tagged) {
+long long mdk_net_connect_start_granted(long long host_cell, long long port_tagged,
+                                        long long grant) {
   mdk_performed_extern("netConnectStart", 1, host_cell);
   mdk_session_withheld("use the network", MDK_SESSION_BUILD_INSTEAD);
   if (mdk_name_has_nul(host_cell)) return mdk_err_errno(EINVAL);
+  long long refused = mdk_confine_host(host_cell, grant);
+  if (refused) return refused;
   const char *host = (const char *)host_cell + 24;
   if (mdk_host_is_disguised_ipv4(host)) return mdk_err_disguised_ipv4();
   char port[16];
@@ -7038,7 +7573,7 @@ long long mdk_net_connect_start(long long host_cell, long long port_tagged) {
   if (gai != 0) return mdk_err_gai(gai);
   int fd = -1, last = 0;
   for (ai = res; ai; ai = ai->ai_next) {
-    fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+    fd = mdk_open_socket(ai);
     if (fd < 0) { last = errno; continue; }
     int flags = fcntl(fd, F_GETFL, 0);
     if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
@@ -7053,7 +7588,11 @@ long long mdk_net_connect_start(long long host_cell, long long port_tagged) {
 #ifdef SO_NOSIGPIPE
   { int on = 1; setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on); }
 #endif
-  return mdk_ok(MDK_NET_TAG(fd));
+  long long opened = mdk_socket_open(fd);
+  return opened ? mdk_ok(opened) : mdk_err_errno(errno);
+}
+long long mdk_net_connect_start(long long host_cell, long long port_tagged) {
+  return mdk_net_connect_start_granted(host_cell, port_tagged, mdk_nil());
 }
 
 /* netConnectCheck : fd -> Result String (Option Unit) — None = still in flight.
@@ -7065,36 +7604,42 @@ long long mdk_net_connect_start(long long host_cell, long long port_tagged) {
  * POLLERR/POLLHUP arrive with SO_ERROR set, so they need no arm of their own. */
 long long mdk_net_connect_check(long long fd_tagged) {
   mdk_performed_extern("netConnectCheck", 0);
-  struct pollfd pfd;
-  pfd.fd = MDK_NET_UNTAG(fd_tagged);
-  pfd.events = POLLOUT;
-  pfd.revents = 0;
-  int rc = poll(&pfd, 1, 0);
+  mdk_socket *s = mdk_socket_acquire(fd_tagged);
+  if (!s) return mdk_err_errno(EBADF);
+  struct pollfd pfd = {.fd = s->fd, .events = POLLOUT};
+  int rc = poll(&pfd, 1, 0), err = 0, answered = 0;
   if (rc < 0) {
-    if (mdk_net_would_block(errno)) return mdk_ok(mdk_none());
-    return mdk_err_errno(errno);
+    err = errno;
+  } else if (rc == 0 || !(pfd.revents & (POLLOUT | POLLERR | POLLHUP | POLLNVAL))) {
+    err = EINPROGRESS;
+  } else {
+    socklen_t len = sizeof err;
+    answered = 1;
+    if (getsockopt(s->fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0) err = errno;
   }
-  if (rc == 0 || !(pfd.revents & (POLLOUT | POLLERR | POLLHUP | POLLNVAL)))
-    return mdk_ok(mdk_none());
-  int err = 0; socklen_t len = sizeof err;
-  if (getsockopt(pfd.fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0)
-    return mdk_err_errno(errno);
-  if (err != 0) return mdk_err_errno(err);
+  err = mdk_socket_release(s, err);
+  if (!answered && mdk_net_would_block(err)) return mdk_ok(mdk_none());
+  if (err) return mdk_err_errno(err);
   return mdk_ok(mdk_some(1));  /* Ok (Some ()) */
 }
 
 /* netTryAccept : listening fd -> Result String (Option Int) — None = would-block. */
 long long mdk_net_try_accept(long long lis_tagged) {
   mdk_performed_extern("netTryAccept", 0);
-  int c = accept(MDK_NET_UNTAG(lis_tagged), NULL, NULL);
-  if (c < 0) {
-    if (mdk_net_would_block(errno)) return mdk_ok(mdk_none());
-    return mdk_err_errno(errno);
+  mdk_socket *s = mdk_socket_acquire(lis_tagged);
+  if (!s) return mdk_err_errno(EBADF);
+  int c = mdk_accept(s->fd);
+  int err = mdk_socket_release(s, c < 0 ? errno : 0);
+  if (err) {
+    if (c >= 0) close(c);
+    if (mdk_net_would_block(err)) return mdk_ok(mdk_none());
+    return mdk_err_errno(err);
   }
 #ifdef SO_NOSIGPIPE
   { int on = 1; setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on); }
 #endif
-  return mdk_ok(mdk_some(MDK_NET_TAG(c)));
+  long long opened = mdk_socket_open(c);
+  return opened ? mdk_ok(mdk_some(opened)) : mdk_err_errno(errno);
 }
 
 /* netTryRecv : fd -> maxBytes -> Result String (Option (Array Int))
@@ -7103,10 +7648,13 @@ long long mdk_net_try_recv(long long fd_tagged, long long max_tagged) {
   mdk_performed_extern("netTryRecv", 0);
   long long max = max_tagged >> 1;
   unsigned char *buf = (unsigned char *)mdk_alloc(max > 0 ? max : 1);
-  ssize_t r = recv(MDK_NET_UNTAG(fd_tagged), buf, (size_t)(max > 0 ? max : 0), 0);
-  if (r < 0) {
-    if (mdk_net_would_block(errno)) return mdk_ok(mdk_none());
-    return mdk_err_errno(errno);
+  mdk_socket *s = mdk_socket_acquire(fd_tagged);
+  if (!s) return mdk_err_errno(EBADF);
+  ssize_t r = recv(s->fd, buf, (size_t)(max > 0 ? max : 0), 0);
+  int err = mdk_socket_release(s, r < 0 ? errno : 0);
+  if (err) {
+    if (mdk_net_would_block(err)) return mdk_ok(mdk_none());
+    return mdk_err_errno(err);
   }
   long long *cell = (long long *)mdk_alloc(8 * (r + 1));
   cell[0] = (long long)r;
@@ -7130,11 +7678,14 @@ long long mdk_net_try_recv_bytes(long long fd_tagged, long long max_tagged) {
   long long max = max_tagged >> 1;
   if (max < 0) max = 0;
   long long *cell = mdk_byteblock_alloc(max);
-  ssize_t r = recv(MDK_NET_UNTAG(fd_tagged),
+  mdk_socket *s = mdk_socket_acquire(fd_tagged);
+  if (!s) return mdk_err_errno(EBADF);
+  ssize_t r = recv(s->fd,
                    mdk_byteblock_bytes((long long)cell), (size_t)max, 0);
-  if (r < 0) {
-    if (mdk_net_would_block(errno)) return mdk_ok(mdk_none());
-    return mdk_err_errno(errno);
+  int err = mdk_socket_release(s, r < 0 ? errno : 0);
+  if (err) {
+    if (mdk_net_would_block(err)) return mdk_ok(mdk_none());
+    return mdk_err_errno(err);
   }
   if (r < max) {
     long long *fit = mdk_byteblock_alloc((long long)r);
@@ -7157,10 +7708,13 @@ long long mdk_net_try_send(long long fd_tagged, long long arr) {
 #ifdef MSG_NOSIGNAL
   flags = MSG_NOSIGNAL;
 #endif
-  ssize_t w = send(MDK_NET_UNTAG(fd_tagged), buf, (size_t)n, flags);
-  if (w < 0) {
-    if (mdk_net_would_block(errno)) return mdk_ok(mdk_none());
-    return mdk_err_errno(errno);
+  mdk_socket *s = mdk_socket_acquire(fd_tagged);
+  if (!s) return mdk_err_errno(EBADF);
+  ssize_t w = send(s->fd, buf, (size_t)n, flags);
+  int err = mdk_socket_release(s, w < 0 ? errno : 0);
+  if (err) {
+    if (mdk_net_would_block(err)) return mdk_ok(mdk_none());
+    return mdk_err_errno(err);
   }
   return mdk_ok(mdk_some(MDK_NET_TAG((long long)w)));
 }
@@ -7185,10 +7739,13 @@ long long mdk_net_try_send_from(long long fd_tagged, long long arr, long long of
 #ifdef MSG_NOSIGNAL
   flags = MSG_NOSIGNAL;
 #endif
-  ssize_t w = send(MDK_NET_UNTAG(fd_tagged), buf, (size_t)n, flags);
-  if (w < 0) {
-    if (mdk_net_would_block(errno)) return mdk_ok(mdk_none());
-    return mdk_err_errno(errno);
+  mdk_socket *s = mdk_socket_acquire(fd_tagged);
+  if (!s) return mdk_err_errno(EBADF);
+  ssize_t w = send(s->fd, buf, (size_t)n, flags);
+  int err = mdk_socket_release(s, w < 0 ? errno : 0);
+  if (err) {
+    if (mdk_net_would_block(err)) return mdk_ok(mdk_none());
+    return mdk_err_errno(err);
   }
   return mdk_ok(mdk_some(MDK_NET_TAG((long long)w)));
 }
@@ -7219,16 +7776,19 @@ static int mdk_net_send_window(const char *who, long long bb, long long start,
 long long mdk_net_send_bytes_from(long long fd_tagged, long long bb,
                                   long long start_tagged, long long end_tagged) {
   mdk_performed_extern("netSendBytesFrom", 0);
-  long long start = start_tagged >> 1, n = 0, err = 0;
-  if (!mdk_net_send_window("netSendBytesFrom", bb, start, end_tagged >> 1, &n, &err))
-    return err;
+  long long start = start_tagged >> 1, n = 0, refused = 0;
+  if (!mdk_net_send_window("netSendBytesFrom", bb, start, end_tagged >> 1, &n, &refused))
+    return refused;
   int flags = 0;
 #ifdef MSG_NOSIGNAL
   flags = MSG_NOSIGNAL;
 #endif
-  ssize_t w = send(MDK_NET_UNTAG(fd_tagged), mdk_byteblock_bytes(bb) + start,
+  mdk_socket *s = mdk_socket_acquire(fd_tagged);
+  if (!s) return mdk_err_errno(EBADF);
+  ssize_t w = send(s->fd, mdk_byteblock_bytes(bb) + start,
                    (size_t)n, flags);
-  if (w < 0) return mdk_err_errno(errno);
+  int err = mdk_socket_release(s, w < 0 ? errno : 0);
+  if (err) return mdk_err_errno(err);
   return mdk_ok(MDK_NET_TAG((long long)w));
 }
 
@@ -7237,18 +7797,21 @@ long long mdk_net_send_bytes_from(long long fd_tagged, long long bb,
 long long mdk_net_try_send_bytes_from(long long fd_tagged, long long bb,
                                       long long start_tagged, long long end_tagged) {
   mdk_performed_extern("netTrySendBytesFrom", 0);
-  long long start = start_tagged >> 1, n = 0, err = 0;
-  if (!mdk_net_send_window("netTrySendBytesFrom", bb, start, end_tagged >> 1, &n, &err))
-    return err;
+  long long start = start_tagged >> 1, n = 0, refused = 0;
+  if (!mdk_net_send_window("netTrySendBytesFrom", bb, start, end_tagged >> 1, &n, &refused))
+    return refused;
   int flags = 0;
 #ifdef MSG_NOSIGNAL
   flags = MSG_NOSIGNAL;
 #endif
-  ssize_t w = send(MDK_NET_UNTAG(fd_tagged), mdk_byteblock_bytes(bb) + start,
+  mdk_socket *s = mdk_socket_acquire(fd_tagged);
+  if (!s) return mdk_err_errno(EBADF);
+  ssize_t w = send(s->fd, mdk_byteblock_bytes(bb) + start,
                    (size_t)n, flags);
-  if (w < 0) {
-    if (mdk_net_would_block(errno)) return mdk_ok(mdk_none());
-    return mdk_err_errno(errno);
+  int err = mdk_socket_release(s, w < 0 ? errno : 0);
+  if (err) {
+    if (mdk_net_would_block(err)) return mdk_ok(mdk_none());
+    return mdk_err_errno(err);
   }
   return mdk_ok(mdk_some(MDK_NET_TAG((long long)w)));
 }
@@ -7453,65 +8016,18 @@ int main(int argc, char **argv) {
   return a.ret;
 }
 
-/* A stream token is a monotonically assigned identity, never an OS descriptor.
- * Closing removes it from the registry before the descriptor can be reused. */
-typedef struct mdk_file_stream {
-  long long token;
+typedef struct {
+  mdk_handle handle; /* first, so that an entry is its stream */
   int fd;
   int writing;
   size_t path_len;
   char *path;
   char *canonical;
-  int users;
-  int closed;
   int failed;
   pthread_mutex_t lock;
-  struct mdk_file_stream *next;
 } mdk_file_stream;
 
-static pthread_mutex_t mdk_file_streams_lock = PTHREAD_MUTEX_INITIALIZER;
-enum { MDK_FILE_STREAM_INITIAL_BUCKETS = 64 };
-static mdk_file_stream *mdk_file_initial_buckets[MDK_FILE_STREAM_INITIAL_BUCKETS];
-static mdk_file_stream **mdk_file_buckets = mdk_file_initial_buckets;
-static size_t mdk_file_bucket_count = MDK_FILE_STREAM_INITIAL_BUCKETS;
-static size_t mdk_file_stream_count;
-static long long mdk_next_file_stream = 1;
-
-/* Bucket operations hold mdk_file_streams_lock. The token never wraps or
- * repeats, and a close removes its entry before releasing the registry lock. */
-static size_t mdk_file_bucket(long long token, size_t count) {
-  uint64_t hash = (uint64_t)token;
-  hash ^= hash >> 30;
-  hash *= UINT64_C(0xbf58476d1ce4e5b9);
-  hash ^= hash >> 27;
-  hash *= UINT64_C(0x94d049bb133111eb);
-  hash ^= hash >> 31;
-  return (size_t)hash & (count - 1);
-}
-
-static void mdk_file_resize_buckets(size_t count) {
-  mdk_file_stream **new_buckets;
-  if (count == MDK_FILE_STREAM_INITIAL_BUCKETS) {
-    new_buckets = mdk_file_initial_buckets;
-    memset(new_buckets, 0, sizeof(mdk_file_initial_buckets));
-  } else {
-    new_buckets = (mdk_file_stream **)calloc(count, sizeof(*new_buckets));
-    if (!new_buckets) return;
-  }
-  for (size_t i = 0; i < mdk_file_bucket_count; i++) {
-    mdk_file_stream *stream = mdk_file_buckets[i];
-    while (stream) {
-      mdk_file_stream *next = stream->next;
-      size_t slot = mdk_file_bucket(stream->token, count);
-      stream->next = new_buckets[slot];
-      new_buckets[slot] = stream;
-      stream = next;
-    }
-  }
-  if (mdk_file_buckets != mdk_file_initial_buckets) free(mdk_file_buckets);
-  mdk_file_buckets = new_buckets;
-  mdk_file_bucket_count = count;
-}
+static mdk_handle_table mdk_file_streams = MDK_HANDLE_TABLE(mdk_file_streams, 1);
 
 static int mdk_file_error_kind(int code) {
   switch (code) {
@@ -7544,30 +8060,16 @@ static long long mdk_file_error(int code) {
                                 mdk_str_cstr(strerror(code)));
 }
 
-/* The registry owns one reference. Callers borrow a reference before dropping
- * its mutex, so close can remove an entry while a pending operation finishes. */
 static mdk_file_stream *mdk_file_stream_acquire(long long tagged_token) {
-  long long token = tagged_token >> 1;
-  pthread_mutex_lock(&mdk_file_streams_lock);
-  size_t slot = mdk_file_bucket(token, mdk_file_bucket_count);
-  mdk_file_stream *stream = mdk_file_buckets[slot];
-  while (stream && stream->token != token) stream = stream->next;
-  if (stream) stream->users++;
-  pthread_mutex_unlock(&mdk_file_streams_lock);
-  return stream;
+  return (mdk_file_stream *)mdk_handle_acquire(&mdk_file_streams, tagged_token);
 }
 
 static void mdk_file_stream_release(mdk_file_stream *stream) {
-  int free_stream;
-  pthread_mutex_lock(&mdk_file_streams_lock);
-  free_stream = --stream->users == 0;
-  pthread_mutex_unlock(&mdk_file_streams_lock);
-  if (free_stream) {
-    pthread_mutex_destroy(&stream->lock);
-    free(stream->path);
-    free(stream->canonical);
-    free(stream);
-  }
+  if (!mdk_handle_release(&mdk_file_streams, &stream->handle, NULL)) return;
+  pthread_mutex_destroy(&stream->lock);
+  free(stream->path);
+  free(stream->canonical);
+  free(stream);
 }
 
 static int mdk_stream_bounds_admit(const char *canonical, long long grant,
@@ -7592,8 +8094,6 @@ static long long mdk_file_open_stream(long long path, long long grant, int writi
   stream->canonical = NULL;
   stream->path_len = (size_t)path_len;
   stream->writing = writing;
-  stream->users = 1;
-  stream->closed = 0;
   stream->failed = 0;
   if (pthread_mutex_init(&stream->lock, NULL) != 0) {
     free(stream->path);
@@ -7660,9 +8160,8 @@ static long long mdk_file_open_stream(long long path, long long grant, int writi
     free(stream);
     return mdk_file_error_message(MDK_NOT_CAPABLE, message);
   }
-  pthread_mutex_lock(&mdk_file_streams_lock);
-  if (mdk_next_file_stream >= LLONG_MAX / 2) {
-    pthread_mutex_unlock(&mdk_file_streams_lock);
+  stream->handle.token = mdk_handle_new_token(&mdk_file_streams);
+  if (!stream->handle.token) {
     close(fd);
     pthread_mutex_destroy(&stream->lock);
     free(stream->path);
@@ -7670,8 +8169,6 @@ static long long mdk_file_open_stream(long long path, long long grant, int writi
     free(stream);
     return mdk_file_error(EMFILE);
   }
-  stream->token = mdk_next_file_stream++;
-  pthread_mutex_unlock(&mdk_file_streams_lock);
   if (writing && !append && S_ISREG(st.st_mode) && ftruncate(fd, 0) < 0) {
     int saved = errno;
     close(fd);
@@ -7682,16 +8179,8 @@ static long long mdk_file_open_stream(long long path, long long grant, int writi
     return mdk_file_error(saved);
   }
   stream->fd = fd;
-  pthread_mutex_lock(&mdk_file_streams_lock);
-  if (mdk_file_stream_count >= mdk_file_bucket_count - mdk_file_bucket_count / 4 &&
-      mdk_file_bucket_count <= SIZE_MAX / 2 / sizeof(*mdk_file_buckets))
-    mdk_file_resize_buckets(mdk_file_bucket_count * 2);
-  size_t slot = mdk_file_bucket(stream->token, mdk_file_bucket_count);
-  stream->next = mdk_file_buckets[slot];
-  mdk_file_buckets[slot] = stream;
-  mdk_file_stream_count++;
-  long long token = stream->token;
-  pthread_mutex_unlock(&mdk_file_streams_lock);
+  long long token = stream->handle.token;
+  mdk_handle_insert(&mdk_file_streams, &stream->handle);
   return mdk_ok((token << 1) | 1);
 }
 
@@ -7727,7 +8216,7 @@ static int mdk_stream_bounds_admit(const char *canonical, long long grant,
                                    int writing) {
   if (!mdk_stream_grant_admits(canonical, grant)) return 0;
   for (struct mdk_file_bound *bound = mdk_file_bounds; bound; bound = bound->parent)
-    if (bound->write == writing && !mdk_file_bound_admits(bound, canonical, 0))
+    if (bound->kind == writing && !mdk_file_bound_admits(bound, canonical, 0))
       return 0;
   return 1;
 }
@@ -7746,7 +8235,7 @@ static long long mdk_file_stream_check(mdk_file_stream *stream, long long path,
     return mdk_file_error_message(MDK_NOT_CAPABLE, message);
   }
   long long len = ((const long long *)path)[1];
-  if (stream->closed || stream->writing != writing || len < 0 ||
+  if (stream->fd < 0 || stream->writing != writing || len < 0 ||
       (size_t)len != stream->path_len ||
       memcmp((const char *)path + 24, stream->path, stream->path_len))
     return mdk_file_error(EBADF);
@@ -7904,33 +8393,19 @@ long long mdk_file_seek_write(long long path, long long token, long long offset,
 }
 
 static long long mdk_file_close_stream(long long path, long long tagged_token, int writing) {
-  long long token = tagged_token >> 1;
-  pthread_mutex_lock(&mdk_file_streams_lock);
-  size_t slot = mdk_file_bucket(token, mdk_file_bucket_count);
-  mdk_file_stream **cursor = &mdk_file_buckets[slot];
-  while (*cursor && (*cursor)->token != token) cursor = &(*cursor)->next;
-  mdk_file_stream *stream = *cursor;
-  long long len = ((const long long *)path)[1];
-  if (stream && stream->writing == writing && len >= 0 &&
-      (size_t)len == stream->path_len &&
-      memcmp((const char *)path + 24, stream->path, stream->path_len) == 0)
-  {
-    *cursor = stream->next;
-    mdk_file_stream_count--;
-    if (mdk_file_bucket_count > MDK_FILE_STREAM_INITIAL_BUCKETS) {
-      if (mdk_file_stream_count == 0)
-        mdk_file_resize_buckets(MDK_FILE_STREAM_INITIAL_BUCKETS);
-      else if (mdk_file_stream_count < mdk_file_bucket_count / 8)
-        mdk_file_resize_buckets(mdk_file_bucket_count / 2);
-    }
-  }
-  else stream = NULL;
-  pthread_mutex_unlock(&mdk_file_streams_lock);
+  mdk_file_stream *stream = mdk_file_stream_acquire(tagged_token);
   if (!stream) return mdk_file_error(EBADF);
+  long long len = ((const long long *)path)[1];
+  if (stream->writing != writing || len < 0 || (size_t)len != stream->path_len ||
+      memcmp((const char *)path + 24, stream->path, stream->path_len) != 0 ||
+      !mdk_handle_remove(&mdk_file_streams, &stream->handle)) {
+    mdk_file_stream_release(stream);
+    return mdk_file_error(EBADF);
+  }
   pthread_mutex_lock(&stream->lock);
-  stream->closed = 1;
   int result = close(stream->fd);
   int saved = errno;
+  stream->fd = -1;
   pthread_mutex_unlock(&stream->lock);
   mdk_file_stream_release(stream);
   return result ? mdk_file_error(saved) : mdk_ok(1);

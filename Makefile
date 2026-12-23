@@ -319,6 +319,12 @@ inlang-tools-target-native-tests:
 inlang-guide-scripts-test:
 	./medaka test --native test/guide_scripts_test.mdk
 
+## What a run may start under an `Exec` bound, built and under a policy, and
+## what it may connect to under a `Net` bound.
+## Native: they spawn `medaka` and what it builds.
+inlang-exec-bound-test:
+	./medaka test --native test/exec_bound_test.mdk test/net_bound_test.mdk
+
 ## `MEDAKA_PERF=1 medaka run`'s eval row carries a deterministic op count; the
 ## test runs a regex-census program through the binary and grades the count.
 ## Native: it spawns `medaka`.
@@ -445,6 +451,11 @@ inlang-tools-native-runner-tests:
 
 inlang-tools-prop-plan-test:
 	./medaka test compiler/tools/prop_plan_test.mdk
+
+## The programs of effect_containment's generator are run by that gate; these
+## are the generator's own tests.
+inlang-tools-containment-gen-test:
+	./medaka test compiler/tools/containment_gen_test.mdk
 
 ## S-gate-registry (#2735): same reason, for gate_cmd.mdk's sibling. No
 ## gate script invokes `medaka test` on compiler/tools/gate_registry.mdk

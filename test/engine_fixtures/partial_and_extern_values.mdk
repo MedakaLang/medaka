@@ -6,6 +6,7 @@
 --   `apply 2 intToString 5` is 5, and so is the extern taken out of a tuple;
 --   `stringSlice 0 2` of hello is he; `stringReverse` twice gives back ab;
 --   `arrayLength` and `charCode` out of a list are 3 and 97.
+--   `bitAnd` under a local name, applied to 7 alone, masks 13 to 5 and [8, 9] to [0, 1].
 data V = V { a : String, b : Option (List String), c : String }
 
 fields : V -> (String, Option (List String), String)
@@ -39,3 +40,6 @@ main =
   println (apply 2 intToString 5, pick 2 (intToString, 1) 5)
   println (slice 1 stringSlice, iter 2 stringReverse "ab")
   println (map (f => f [|1, 2, 3|]) [arrayLength], map (f => f 'a') [charCode])
+  let mask = bitAnd
+  let low = mask 7
+  println (low 13, map low [8, 9])

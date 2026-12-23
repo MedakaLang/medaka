@@ -217,8 +217,8 @@ export import types.tc_env.{kindsEq}
 -- (carries a pattern)"; a `PPath None` entry is a Prefix domain whose elements are
 -- file-system paths, so its order compares lexically normalized paths: `FileRead` and
 -- `FileWrite`, whose externs also take a grant the runtime checks against the
--- canonical path, and `Exec`, whose element is the path of the program run.  Absence
--- means atomic (Unit).
+-- canonical path.  `PProgram None` is the same for `Exec`, whose element names a
+-- program: a name looked up in `PATH`, or a path.  Absence means atomic (Unit).
 -- Seeded with the builtin labels and extended per program from `effect Net Prefix`
 -- decls, each under its declaration's own identity, so two modules' same-spelled
 -- labels own separate schemas.  An assoc-list Ref (the label set is tiny).
@@ -229,7 +229,7 @@ seedEffectDomains gctx _ =
     ("FileRead", PPath None),
     ("FileWrite", PPath None),
     ("Env", PSet None),
-    ("Exec", PPath None),
+    ("Exec", PProgram None),
     ("FFI", PPrefix None),
   ]
   gctx.effectDomains := builtins

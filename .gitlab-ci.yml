@@ -453,7 +453,7 @@ detect:
         # test: target names for them, are not under compiler_touched, so they are
         # listed here too.
         case "$f" in
-          test/ported/*|test/diff_compiler_ported.sh|test/CAPABILITY-EXCEPTIONS.txt|test/lint_internal_fixtures/*|docs/guide/11-writing-scripts.md|test/guide_scripts/*|test/guide_scripts_test.mdk|test/run_opcount_test.mdk)
+          test/ported/*|test/diff_compiler_ported.sh|test/CAPABILITY-EXCEPTIONS.txt|test/lint_internal_fixtures/*|docs/guide/11-writing-scripts.md|test/guide_scripts/*|test/guide_scripts_test.mdk|test/exec_bound_test.mdk|test/exec_bound_fixtures/*|test/net_bound_test.mdk|test/net_bound_fixtures/*|test/run_opcount_test.mdk)
             inlang_corpora=true ;;
         esac
 

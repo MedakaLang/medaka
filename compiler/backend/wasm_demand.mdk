@@ -17,7 +17,7 @@ import ir.core_ir.{
   CProgram(..), DeclFacts(..), EntryFact(..), CBind(..), CClause(..), CExpr(..),
   CField(..), CGuard(..), CImplEntry(..), CImplBody(..), CStmt(..), CArm(..),
   CHead(..), CTree(..), CTBranch(..), CallSite(..), CallMode(..), FailSite(..),
-  litRuntimeType, ifaceMethodArityKey, MethodResultFact(..)
+  litRuntimeType, ifaceMethodArityKey, MethodResultFact(..), isRuntimeBoundHead
 }
 import ir.extern_types.{ExternDeclFact(..)}
 import ir.extern_lower.{externRuntimeKey}
@@ -167,21 +167,26 @@ noteArity acc n =
 noteRefBox : DemandAcc -> DemandAcc
 noteRefBox acc = if acc.seenRefBox then acc else { acc | seenRefBox = True }
 
+-- a declared bound this target's host holds calls to: it starts no program, so an
+-- `Exec` bound is its body alone
+isHostBoundHead : String -> Bool
+isHostBoundHead name = isRuntimeBoundHead name && name /= "$withExecBound"
+
 -- an occurrence of a name: every demand and host key the catalog lists for it
 noteName : DemandAcc -> String -> DemandAcc
-noteName acc "$withFileReadBound" = noteFileBound acc
-noteName acc "$withFileWriteBound" = noteFileBound acc
-noteName acc name =
-  let acc = match wasmFamily name
-    Some WasmRefCell => noteRefBox acc
-    _ => acc
-  walkEach
-    noteArity
-    (walkEach
-      noteKey
-      (walkEach noteUse acc (wasmUses name))
-      (wasmHostKeys name))
-    (wasmTupleArities name)
+noteName acc name
+  | isHostBoundHead name = noteFileBound acc
+  | otherwise =
+    let acc = match wasmFamily name
+      Some WasmRefCell => noteRefBox acc
+      _ => acc
+    walkEach
+      noteArity
+      (walkEach
+        noteKey
+        (walkEach noteUse acc (wasmUses name))
+        (wasmHostKeys name))
+      (wasmTupleArities name)
 
 -- a name the emitter lowers as an extern: a user `js` binding, else a catalog
 -- extern
@@ -189,11 +194,7 @@ noteExtern : DemandScope -> DemandAcc -> String -> DemandAcc
 noteExtern sc acc name = match omLookup name sc.jsBinds
   None => match externRuntimeKey sc.externFacts name
     Some key => noteName acc key
-    None =>
-      if name == "$withFileReadBound" || name == "$withFileWriteBound" then
-        noteFileBound acc
-      else
-        acc
+    None => if isHostBoundHead name then noteFileBound acc else acc
   Some (js, (params, result)) =>
     if omHasKey name acc.seenJs then
       acc
@@ -238,7 +239,7 @@ jsPathKeys = ["mdk_path_reset", "mdk_path_push"]
 jsResultKeys : List String
 jsResultKeys = ["mdk_result_len", "mdk_result_byte"]
 
--- a declared file bound pushes its grant, a cons list of $str elements
+-- a declared bound pushes its grant, a cons list of $str elements
 noteFileBound : DemandAcc -> DemandAcc
 noteFileBound acc =
   walkEach noteKey (noteUse (noteUse acc UseStr) UseList) fileBoundHostKeys
@@ -2187,8 +2188,8 @@ helperManifestWith _ _ _ "ioReadFileLines" =
     ])
 helperManifestWith _ _ _ "ioFetchTextLines" =
   helperFunctions
-    [("mdk_fetch_text_io", 1)]
-    ["mdk_push_path", "mdk_fetch_text", "mdk_io_result_to_str"]
+    [("mdk_fetch_text_io", 2)]
+    (grantedPathCalls ["mdk_fetch_text"])
 helperManifestWith _ _ _ "ioFileExistsLines" =
   helperFunctions
     [("mdk_file_exists_io", 2)]
@@ -2647,7 +2648,8 @@ helperDependencies _ "ioArgsLines" = ["utf8LossyRuntimeLines"]
 helperDependencies _ "ioCanonicalizeLines" =
   ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
 helperDependencies _ "ioExecutablePathLines" = ["ioResultLines"]
-helperDependencies _ "ioFetchTextLines" = ["ioPushPathLines", "ioResultLines"]
+helperDependencies _ "ioFetchTextLines" =
+  ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
 helperDependencies _ "ioFileExistsLines" =
   ["ioPushGrantLines", "ioPushPathLines", "ioRefusedPanicLines"]
 helperDependencies _ "ioPathEntryExistsLines" =

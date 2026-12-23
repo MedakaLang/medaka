@@ -1,5 +1,5 @@
 # META
-source_lines=334
+source_lines=335
 stages=DESUGAR,MARK
 # SOURCE
 -- The declaration rules for a user `extern`'s host bindings and declared row,
@@ -333,6 +333,7 @@ atomParamIsTop a = match atomConst a
 paramIsTopDomain : Param -> Bool
 paramIsTopDomain (PPrefix None) = True
 paramIsTopDomain (PPath None) = True
+paramIsTopDomain (PProgram None) = True
 paramIsTopDomain (PSet None) = True
 paramIsTopDomain (p@(PProduct _)) = isSubTop p
 paramIsTopDomain _ = False
@@ -432,6 +433,7 @@ paramIsTopDomain _ = False
 (DTypeSig false "paramIsTopDomain" (TyFun (TyCon "Param") (TyCon "Bool")))
 (DFunDef false "paramIsTopDomain" ((PCon "PPrefix" (PCon "None"))) (EVar "True"))
 (DFunDef false "paramIsTopDomain" ((PCon "PPath" (PCon "None"))) (EVar "True"))
+(DFunDef false "paramIsTopDomain" ((PCon "PProgram" (PCon "None"))) (EVar "True"))
 (DFunDef false "paramIsTopDomain" ((PCon "PSet" (PCon "None"))) (EVar "True"))
 (DFunDef false "paramIsTopDomain" ((PAs "p" (PCon "PProduct" PWild))) (EApp (EVar "isSubTop") (EVar "p")))
 (DFunDef false "paramIsTopDomain" (PWild) (EVar "False"))
@@ -531,6 +533,7 @@ paramIsTopDomain _ = False
 (DTypeSig false "paramIsTopDomain" (TyFun (TyCon "Param") (TyCon "Bool")))
 (DFunDef false "paramIsTopDomain" ((PCon "PPrefix" (PCon "None"))) (EVar "True"))
 (DFunDef false "paramIsTopDomain" ((PCon "PPath" (PCon "None"))) (EVar "True"))
+(DFunDef false "paramIsTopDomain" ((PCon "PProgram" (PCon "None"))) (EVar "True"))
 (DFunDef false "paramIsTopDomain" ((PCon "PSet" (PCon "None"))) (EVar "True"))
 (DFunDef false "paramIsTopDomain" ((PAs "p" (PCon "PProduct" PWild))) (EApp (EVar "isSubTop") (EVar "p")))
 (DFunDef false "paramIsTopDomain" (PWild) (EVar "False"))

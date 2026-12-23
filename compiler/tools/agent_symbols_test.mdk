@@ -18,8 +18,21 @@ import test.{
   expectTrue, expectTextContainsAll, fail
 }
 import frontend.ast.{Loc(..)}
+import tools.packed_index.{
+  TokenRow(..), defsOf, importSitesOf, looseUsesOf, packedTexts, tokenRowsIn,
+  usesOf
+}
+import tools.refindex.{ImplSite(..)}
+import hash_map as HashMap
 import tools.agent_symbols.{
   locLine,
+  Kept(..),
+  Source(..),
+  allSymbols,
+  implSites,
+  importsByModule,
+  packedIndexOf,
+  projectSources,
   Answer(..),
   Coverage(..),
   Detail(..),
@@ -29,7 +42,7 @@ import tools.agent_symbols.{
   References(..),
   Scope(..),
   Site(..),
-  Snapshot,
+  Snapshot(..),
   Symbol(..),
   SymbolKind(..),
   Target(..),
@@ -1831,4 +1844,187 @@ test "the text and the object of a navigation reply each stand alone" = inProjec
               definitionReply
               (jObject [("handle", JString "0123456789abcdef:3:x")]))),
       ),
+    ])
+
+-- ── a snapshot after an edit ─────────────────────────────────────────
+
+locText : Loc -> String
+locText (Loc _ line col endLine endCol) =
+  "\{intToString line}:\{intToString col}-\{intToString endLine}:\{intToString endCol}"
+
+sitesText : List (String, Loc) -> String
+sitesText sites =
+  join " " (map ((path, loc) => "\{baseName path}@\{locText loc}") sites)
+
+-- Everything a snapshot answers from, as lines: each symbol with its definitions, uses
+-- and import sites, each located token of the project's files with its binder, what
+-- is left over, the instances, and the smaller tables.
+everythingIn : Snapshot -> List String
+everythingIn snap =
+  let px = packedIndexOf snap
+  let texts = packedTexts px
+  let symbol s =
+    let (Site path loc) = s.sySite
+    "symbol \{intToString s.syOrdinal} \{s.syKey} \{s.syName} \{s.syModule} \{baseName path}@\{locText loc} \{intToString s.syFirst}-\{intToString s.syLast} defs \{sitesText (defsOf px s.syKey)} uses \{sitesText (usesOf px s.syKey)} imports \{sitesText (importSitesOf px s.syKey)} loose \{intToString (length (looseUsesOf px s.syKey))}"
+  let token path (TokenRow loc key) =
+    "token \{baseName path}@\{locText loc} \{optionOr "?" (get key (toList texts))}"
+  let instance i =
+    "impl \{i.isIface} \{join "," i.isTypes} \{baseName i.isUri}@\{locText i.isLoc} \{sitesText (map ((name, loc) => (name, loc)) i.isMethods)}"
+  map symbol (allSymbols snap)
+    ++ flatMap
+      (source => map (token source.scPath) (tokenRowsIn px source.scPath))
+      (projectSources snap)
+    ++ map
+      (site =>
+        let (path, line, col) = siteOrder site
+        "left \{baseName path} \{intToString line}:\{intToString col}")
+      (leftOver snap)
+    ++ map instance (implSites snap)
+    ++ sort
+      (map
+        ((mid, uses) => "module \{mid} \{join "," uses}")
+        (HashMap.entries (importsByModule snap)))
+    ++ sort
+      (map
+        ((key, spellings) => "renamed \{key} \{join "," spellings}")
+        (HashMap.entries snap.snRenames))
+    ++ sort
+      (map
+        ((key, target) => "alias \{key} \{target}")
+        (HashMap.entries snap.snAliases))
+    ++ map (path => "unparsed \{baseName path}") snap.snUnparsed
+
+-- The files the build of [snap] indexed, by name.
+indexedFor : Snapshot -> List String
+indexedFor snap = sort (map baseName !snap.snKept.kpWalked)
+
+test "a snapshot after an edit answers as one built from nothing, and indexes only what the edit reaches" = inProject
+  projectFiles
+  (dir =>
+    let session = newSession ()
+    let warm () = openSnapshot session (library ()) "\{dir}/main.mdk"
+    let cold () = openSnapshot (newSession ()) (library ()) "\{dir}/main.mdk"
+    let agrees label = (
+      "\{label}: the answers are those of a build from nothing",
+      expectEqual (everythingIn (cold ())) (everythingIn (warm ())),
+    )
+    let first = warm ()
+    let whole = length (indexedFor first)
+    let body =
+      okOr alphaSource (replaceOnce "value = 11" "value = 12" alphaSource)
+    let wroteBody = writeIn dir ("alpha.mdk", body)
+    let afterBody = indexedFor (warm ())
+    let bodyAgrees = agrees "a changed body"
+    let wroteExport =
+      writeIn dir ("alpha.mdk", "\{body}\nexport added : Int\nadded = value\n")
+    let afterExport = indexedFor (warm ())
+    let exportAgrees = agrees "a new export"
+    let wroteBroken =
+      writeIn dir ("middle.mdk", "export import alpha.{onlyAlpha\n")
+    let brokenAgrees = agrees "a file that stops parsing"
+    let wroteGone =
+      writeIn dir ("middle.mdk", middleSource)
+        && writeIn dir ("alpha.mdk", "export other : Int\nother = 1\n")
+    let goneAgrees = agrees "exports that go away under their uses"
+    let wroteFirst = writeIn dir ("alpha.mdk", alphaSource)
+    let restoredAgrees = agrees "the first texts again"
+    [
+      (
+        "every edit is written",
+        expectTrue
+          (wroteBody && wroteExport && wroteBroken && wroteGone && wroteFirst),
+      ),
+      ("the first build indexes every file", expectTrue (whole > 10)),
+      (
+        "a changed body is indexed alone, beside the prelude",
+        expectEqual ["alpha.mdk", "core.mdk", "runtime.mdk"] afterBody,
+      ),
+      bodyAgrees,
+      (
+        "a new export is indexed with the files that import its module",
+        expectEqual
+          ["alpha.mdk", "core.mdk", "main.mdk", "middle.mdk", "runtime.mdk"]
+          afterExport,
+      ),
+      exportAgrees,
+      brokenAgrees,
+      goneAgrees,
+      restoredAgrees,
+    ])
+
+subjectFiles : List (String, String)
+subjectFiles = [
+  (
+    "sub.mdk",
+    "export shown : Int\nshown = inner + 1\n\ninner : Int\ninner = 1\n",
+  ),
+  (
+    "sub_test.mdk",
+    "import sub.{shown, inner}\n\nboth : Int\nboth = shown + inner\n",
+  ),
+  ("user.mdk", "import sub.{shown}\n\nexport used : Int\nused = shown\n"),
+  ("main.mdk", "import user.{used}\n\nmain = used\n"),
+]
+
+test "a private name is indexed again for its module's test sibling, and for no other importer" = inProject
+  subjectFiles
+  (dir =>
+    let session = newSession ()
+    let warm () = openSnapshot session (library ()) "\{dir}/main.mdk"
+    let cold () = openSnapshot (newSession ()) (library ()) "\{dir}/main.mdk"
+    let first = length (indexedFor (warm ()))
+    let wrote = writeIn dir (
+      "sub.mdk",
+      "export shown : Int\nshown = kept + 1\n\nkept : Int\nkept = 1\n",
+    )
+    let after = warm ()
+    [
+      ("the edit is written", expectTrue wrote),
+      ("the first build indexes every file", expectTrue (first > 4)),
+      (
+        "the module and its test sibling are indexed, beside the prelude",
+        expectEqual
+          ["core.mdk", "runtime.mdk", "sub.mdk", "sub_test.mdk"]
+          (indexedFor after),
+      ),
+      (
+        "the answers are those of a build from nothing",
+        expectEqual (everythingIn (cold ())) (everythingIn after),
+      ),
+    ])
+
+cycleFiles : List (String, String)
+cycleFiles = [
+  (
+    "one.mdk",
+    "import two.{second}\n\nexport first : Int\nfirst = 1\n\nexport third : Int\nthird = second\n",
+  ),
+  ("two.mdk", "import one.{first}\n\nexport second : Int\nsecond = first\n"),
+  ("main.mdk", "import one.{first, third}\n\nmain = first + third\n"),
+]
+
+test "modules that import each other answer after an edit as a build from nothing does" = inProject
+  cycleFiles
+  (dir =>
+    let session = newSession ()
+    let warm () = openSnapshot session (library ()) "\{dir}/main.mdk"
+    let cold () = openSnapshot (newSession ()) (library ()) "\{dir}/main.mdk"
+    let agrees label =
+      (label, expectEqual (everythingIn (cold ())) (everythingIn (warm ())))
+    let first = length (indexedFor (warm ()))
+    let wroteTwo = writeIn dir (
+      "two.mdk",
+      "import one.{first}\n\nexport second : Int\nsecond = first\n\nexport fourth : Int\nfourth = second\n",
+    )
+    let afterTwo = agrees "after an export in the one indexed first"
+    let wroteOne = writeIn dir (
+      "one.mdk",
+      "import two.{second, fourth}\n\nexport first : Int\nfirst = 1\n\nexport third : Int\nthird = second + fourth\n",
+    )
+    let afterOne = agrees "after a use of it in the other"
+    [
+      ("the edits are written", expectTrue (wroteTwo && wroteOne)),
+      ("the first build indexes every file", expectTrue (first > 3)),
+      afterTwo,
+      afterOne,
     ])

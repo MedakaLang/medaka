@@ -29,7 +29,9 @@
 #endif
 
 typedef struct { int operation, error; const char *message; } MdkProcessError;
-typedef struct { char *program, *cwd; char **argv, **env; int mode[3], group; } MdkSpawnSpec;
+/* `image` is the real path the program was judged by, NULL when nothing confines
+   it and `program` runs as written; the child's argv[0] is `program` either way. */
+typedef struct { char *program, *cwd; char **argv, **env; int mode[3], group; char *image; } MdkSpawnSpec;
 typedef enum { MDK_LAUNCH_PENDING, MDK_LAUNCH_OWNED, MDK_LAUNCH_FAILED,
   MDK_LAUNCH_ABORTED, MDK_LAUNCH_LOST_WAIT, MDK_LAUNCH_ERROR } MdkLaunchStep;
 typedef enum { SUBMITTED, LAUNCHING, FAILING, ABORTING, RUNNING, REAPED, LOST, DISPOSED } State;
@@ -66,21 +68,27 @@ static int test_read_error, test_write_error;
 #endif
 
 static long long box_int(int n) { return (long long)n * 2 + 1; }
-static long long error_tuple(int op, int err, const char *message) {
+static long long error_tuple_of(int op, int err, long long message) {
   long long *tuple = mdk_alloc(4 * sizeof(long long));
   tuple[0] = MDK_TUPLE_TAG; tuple[1] = box_int(op); tuple[2] = box_int(err);
-  tuple[3] = mdk_runtime_string(message);
+  tuple[3] = message;
   return (long long)tuple;
+}
+static long long error_tuple(int op, int err, const char *message) {
+  return error_tuple_of(op, err, mdk_runtime_string(message));
 }
 static long long error_result(int op, int err, const char *message) {
   return mdk_err(error_tuple(op, err, message));
 }
-static long long start_error(MdkProcessError error, MdkProcess *ticket) {
+static long long start_error_of(int op, int err, long long message, MdkProcess *ticket) {
   long long *tuple = mdk_alloc(5 * sizeof(long long));
-  tuple[0] = MDK_TUPLE_TAG; tuple[1] = box_int(error.operation);
-  tuple[2] = box_int(error.error); tuple[3] = mdk_runtime_string(error.message);
+  tuple[0] = MDK_TUPLE_TAG; tuple[1] = box_int(op);
+  tuple[2] = box_int(err); tuple[3] = message;
   tuple[4] = ticket ? mdk_some((long long)ticket) : mdk_none();
   return mdk_err((long long)tuple);
+}
+static long long start_error(MdkProcessError error, MdkProcess *ticket) {
+  return start_error_of(error.operation, error.error, mdk_runtime_string(error.message), ticket);
 }
 static long long launch_result(MdkLaunchStep step, MdkProcess *p, MdkProcessError error) {
   if (step == MDK_LAUNCH_ERROR) return error_result(error.operation, error.error, error.message);
@@ -112,7 +120,7 @@ static void close_streams(MdkProcess *p) {
   for (int i = 0; i < 3; ++i) close_once(&p->streams[i]);
 }
 static void free_spec(MdkSpawnSpec *s) {
-  free(s->program); free(s->cwd);
+  free(s->program); free(s->image); free(s->cwd);
   if (s->argv) { for (size_t i = 0; s->argv[i]; ++i) free(s->argv[i]); free(s->argv); }
   if (s->env) { for (size_t i = 0; s->env[i]; ++i) free(s->env[i]); free(s->env); }
 }
@@ -239,6 +247,24 @@ static const char *fill_spec(MdkSpawnSpec *s, long long program, long long argv,
   return NULL;
 }
 #ifdef __linux__
+/* Whether the call's grant and the `Exec` bounds in force admit the program, an
+   absolute path with no NUL. When they do, *image is a new copy of the real
+   path to run, or NULL when nothing confines the program. Otherwise
+   *operation and *message are the error's. */
+static int program_admitted(long long program, long long grant, char **image,
+                            int *operation, long long *message) {
+  char file[PATH_MAX];
+  int missing;
+  *image = NULL;
+  *operation = MDK_PROCESS_REFUSED;
+  switch (mdk_program_judge(program, grant, file, &missing, message)) {
+  case MDK_PROGRAM_REFUSED: return 0;
+  case MDK_PROGRAM_JUDGED:
+    if ((*image = strdup(file))) return 1;
+    *operation = 0; *message = mdk_runtime_string(refused_memory); return 0;
+  default: return 1;
+  }
+}
 static int move_fd(int fd) {
   if (fd > 2) return fd;
   int moved = fcntl(fd, F_DUPFD_CLOEXEC, 3);
@@ -288,6 +314,8 @@ typedef struct {
      slot is released. */
   char *arena, **argv, **env;
   size_t bytes, argc, envc;
+  /* The launch's `image`, set at submission and freed with the slot. */
+  char *image;
 } Submission;
 static Submission submissions[8];
 /* Boehm scans static storage; malloc-only sidecars would not retain these graphs. */
@@ -358,10 +386,11 @@ static int child_main(void *arg) {
   failure[0] = 10; if (s->group && setpgid(0, 0)) goto child_failure;
   if (syscall(SYS_close_range, 3U, UINT_MAX, CLOSE_RANGE_CLOEXEC) < 0) goto child_failure;
   failure[0] = 3; if (chdir(s->cwd) < 0) goto child_failure;
-  failure[0] = 4; execve(s->program, s->argv, s->env);
+  const char *image = s->image ? s->image : s->program;
+  failure[0] = 4; execve(image, s->argv, s->env);
   /* ENOENT for a program file that exists: the file `execve` did not find
      is the interpreter its `#!` line names. */
-  if (errno == ENOENT && !access(s->program, F_OK)) { failure[0] = 14; errno = ENOENT; }
+  if (errno == ENOENT && !access(image, F_OK)) { failure[0] = 14; errno = ENOENT; }
 child_failure:
   failure[1] = errno;
   while (write(c->error_fd, failure, sizeof(failure)) < 0 && errno == EINTR) {}
@@ -656,6 +685,7 @@ static void release_submission(MdkProcess *p) {
       atomic_load_explicit(&q->phase, memory_order_acquire) != SUBMISSION_DONE) abort();
   submission_owners[i] = NULL;
   free_copies(q);
+  free(q->image); q->image = NULL;
   memset(submission_inputs[i], 0, sizeof(submission_inputs[i]));
   p->submission_slot = 0;
   atomic_store_explicit(&q->phase, SUBMISSION_FREE, memory_order_release);
@@ -897,7 +927,7 @@ int mdk_process_test_calls(int operation) {
 long long mdk_process_test_begin(int gate, int ready) {
   char *argv[] = {"/bin/true", NULL};
   char *env[] = {NULL};
-  MdkSpawnSpec spec = {"/bin/true", "/tmp", argv, env, {1, 1, 1}, 0};
+  MdkSpawnSpec spec = {"/bin/true", "/tmp", argv, env, {1, 1, 1}, 0, NULL};
   MdkProcessError error = {0};
   test_gate = gate; test_ready = ready;
   pthread_mutex_lock(&process_lock);
@@ -946,13 +976,14 @@ void mdk_process_submission_init(void) {
   submission_available = 1;
 #endif
 }
-long long mdk_process_submit_group(long long program, long long argv, long long cwd, long long env,
-                                  long long in, long long out, long long err, long long group) {
+long long mdk_process_submit_granted(long long program, long long argv, long long cwd, long long env,
+                                    long long in, long long out, long long err, long long group,
+                                    long long grant) {
   mdk_performed_extern("processSubmitRaw", 1, program);
   mdk_session_withheld("start a subprocess", MDK_SESSION_BUILD_INSTEAD);
   mdk_stdout_sync();
 #ifndef __linux__
-  (void)program; (void)argv; (void)cwd; (void)env; (void)in; (void)out; (void)err; (void)group;
+  (void)program; (void)argv; (void)cwd; (void)env; (void)in; (void)out; (void)err; (void)group; (void)grant;
   return error_result(10, 0, "native process submission unsupported");
 #else
   if (!submission_available) return error_result(10, submission_init_error, "native process submission unavailable");
@@ -960,18 +991,25 @@ long long mdk_process_submit_group(long long program, long long argv, long long 
   const char *refused = group != 1 && group != 3 ? refused_group
                       : bounded_inputs(program, argv, cwd, env, in, out, err, &size);
   if (refused) return error_result(0, 0, refused);
+  /* Judged here and not on the worker, which has none of the caller's bounds. */
+  char *image;
+  int operation;
+  long long message;
+  if (!program_admitted(program, grant, &image, &operation, &message))
+    return mdk_err(error_tuple_of(operation, 0, message));
   MdkProcess *p = new_owner();
-  if (pthread_mutex_trylock(&process_lock)) return error_result(MDK_PROCESS_BUSY, 0, "process busy");
+  if (pthread_mutex_trylock(&process_lock)) { free(image); return error_result(MDK_PROCESS_BUSY, 0, "process busy"); }
   unsigned i;
   for (i = 0; i < 8; ++i)
     if (atomic_load_explicit(&submissions[i].phase, memory_order_acquire) == SUBMISSION_FREE &&
         submissions[i].generation != UINT64_MAX) break;
-  if (i == 8) { pthread_mutex_unlock(&process_lock); return error_result(MDK_PROCESS_QUEUE_FULL, 0, "submission queue full"); }
+  if (i == 8) { pthread_mutex_unlock(&process_lock); free(image); return error_result(MDK_PROCESS_QUEUE_FULL, 0, "submission queue full"); }
   Submission *q = &submissions[i];
   ++q->generation; native_init(&q->launch);
   q->bytes = size.bytes; q->argc = size.argc; q->envc = size.envc;
   atomic_store_explicit(&q->stop, 0, memory_order_relaxed);
   q->launch.stop = &q->stop;
+  q->image = q->launch.spec.image = image;
   q->launch.spec.mode[0] = (int)(in >> 1);
   q->launch.spec.mode[1] = (int)(out >> 1);
   q->launch.spec.mode[2] = (int)(err >> 1);
@@ -987,13 +1025,18 @@ long long mdk_process_submit_group(long long program, long long argv, long long 
   return mdk_ok((long long)p);
 #endif
 }
+long long mdk_process_submit_group(long long program, long long argv, long long cwd, long long env,
+                                  long long in, long long out, long long err, long long group) {
+  return mdk_process_submit_granted(program, argv, cwd, env, in, out, err, group, mdk_nil());
+}
 long long mdk_process_submit(long long program, long long argv, long long cwd, long long env,
                             long long in, long long out, long long err) {
   return mdk_process_submit_group(program, argv, cwd, env, in, out, err, 1);
 }
 
-long long mdk_process_start_group(long long program, long long argv, long long cwd, long long env,
-                                 long long in, long long out, long long err, long long group) {
+long long mdk_process_start_granted(long long program, long long argv, long long cwd, long long env,
+                                   long long in, long long out, long long err, long long group,
+                                   long long grant) {
   mdk_performed_extern("processStartRaw", 1, program);
   mdk_session_withheld("start a subprocess", MDK_SESSION_BUILD_INSTEAD);
   mdk_stdout_sync();
@@ -1003,9 +1046,15 @@ long long mdk_process_start_group(long long program, long long argv, long long c
   if (refused) { free_spec(&spec); return start_error((MdkProcessError){0, 0, refused}, NULL); }
   spec.group = (int)(group >> 1);
 #ifndef __linux__
+  (void)grant;
   free_spec(&spec); return start_error((MdkProcessError){10, 0, "native process unsupported"}, NULL);
 #else
   MdkProcessError error = {0};
+  int operation;
+  long long message;
+  if (!program_admitted(program, grant, &spec.image, &operation, &message)) {
+    free_spec(&spec); return start_error_of(operation, 0, message, NULL);
+  }
   pthread_mutex_lock(&process_lock);
   MdkProcess *p = process_begin(&spec, &error);
   free_spec(&spec);
@@ -1016,6 +1065,10 @@ long long mdk_process_start_group(long long program, long long argv, long long c
   if (step == MDK_LAUNCH_OWNED) return mdk_ok((long long)p);
   return start_error(error, ticket);
 #endif
+}
+long long mdk_process_start_group(long long program, long long argv, long long cwd, long long env,
+                                 long long in, long long out, long long err, long long group) {
+  return mdk_process_start_granted(program, argv, cwd, env, in, out, err, group, mdk_nil());
 }
 long long mdk_process_start(long long program, long long argv, long long cwd, long long env,
                             long long in, long long out, long long err) {
