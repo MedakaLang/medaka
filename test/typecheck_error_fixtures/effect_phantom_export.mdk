@@ -18,11 +18,20 @@ data Handle (p : Authority FileRead) = Handle (String @p)
 public export data Tok (p : Authority FileRead) = Tok Int (List (Handle p))
 
 public export data Cb (p : Authority FileRead) =
-  | Cb Int (Unit -> <FileRead p> Unit)
+  Cb Int (Unit -> <FileRead p> Unit)
 
 -- a carrying field of a carrying head, through a carrying type parameter
 data Box a = Box a
 
 public export data Boxed (p : Authority FileRead) = Boxed (Box (Handle p))
+
+-- an alias is its expansion: `Path p` carries, and `Text p` is a `String`
+type Path (p : Authority FileRead) = String @p
+
+public export data Aliased (p : Authority FileRead) = Aliased (Path p)
+
+type Text (p : Authority FileRead) = String
+
+public export data Hollow (p : Authority FileRead) = Hollow (Text p)
 
 main = println 1
