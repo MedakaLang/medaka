@@ -1,0 +1,6 @@
+# GC_MARKERS=1, check of the CLI graph (raw/../ab.sh in the sibling report)
+base (one state of the tree)   67.560 67.563 67.562 G
+base (other state)             69.802 69.809 69.808 69.807 G
+stack-only                     61.969 61.967 61.972 G
+candidate, compiler changes    64.876 64.879 64.879 G
+candidate, both                56.664 56.662 56.663 G
