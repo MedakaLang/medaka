@@ -1195,6 +1195,7 @@ admittedOccObls W -- list of this module`s admitted-occurrence goals; not keyed
 aliasMethodOriginsRef W -- OrdMap keyed by the alias-qualified spelling of this module`s own imports
 aliasTableRef W -- assoc list keyed by TabKey, identity-bearing; seeded from the alias universe projected at the reader`s ordinal
 ambiguitySitesRef W -- OrdMap keyed by source span of this module`s own diagnostics
+explainedSpans W -- List of source spans of this module`s own goals
 ambiguityVarsRef - -- Map keyed by variable id; ids are run-unique
 bodyImplEnvRef W -- one graph-global IE value, not a keyed table of this record
 curEffect - -- stack of effect rows of the walk; not keyed
