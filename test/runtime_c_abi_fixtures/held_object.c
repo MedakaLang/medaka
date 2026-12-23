@@ -15,6 +15,10 @@
  * is opened, as a writer that replaces a file whole does.  Both files are
  * inside the grant, and the call reads the one the name leads to now.
  *
+ * A case named `filtered-...` answers the runtime's openat2 with EPERM, as a
+ * system call filter that does not know the call does; the case must come
+ * out as it does without the filter.
+ *
  * Run as `probe <case> <dir>`, where <dir> is an absolute directory holding
  *   in/name        a file inside the grant, "inside\n"
  *   in/dir/        a directory inside the grant, holding `inner` and
@@ -30,7 +34,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
@@ -58,6 +64,24 @@ extern int __real_open(const char *path, int flags, ...);
 extern DIR *__real_opendir(const char *path);
 extern int __real_stat(const char *path, struct stat *st);
 extern FILE *__real_fopen(const char *path, const char *mode);
+
+extern long __real_syscall(long number, ...);
+static int filtered;            /* openat2 is refused */
+
+long __wrap_syscall(long number, ...) {
+  va_list ap;
+  va_start(ap, number);
+  long a = va_arg(ap, long), b = va_arg(ap, long), c = va_arg(ap, long);
+  long d = va_arg(ap, long), e = va_arg(ap, long), f = va_arg(ap, long);
+  va_end(ap);
+#ifdef SYS_openat2
+  if (filtered && number == SYS_openat2) {
+    errno = EPERM;
+    return -1;
+  }
+#endif
+  return __real_syscall(number, a, b, c, d, e, f);
+}
 
 static const char *swap_name;   /* the name to redirect, or NULL when not armed */
 static const char *swap_target; /* where it leads afterwards */
@@ -187,6 +211,7 @@ int mdk_program_main(int argc, char **argv) {
   snprintf(pattern, sizeof pattern, "%s/in/*", dir);
   snprintf(fresh, sizeof fresh, "%s/in/copy.txt", dir);
   long long grant = mdk_cons(str(pattern), mdk_nil());
+  if (strncmp(which, "filtered-", 9) == 0) { filtered = 1; which += 9; }
   int open_run = strncmp(which, "open-", 5) == 0;  /* no grant: nothing is judged */
   if (open_run) { grant = mdk_nil(); which += 5; }
   int bound_run = strncmp(which, "bound-", 6) == 0; /* a bound in force, no grant */

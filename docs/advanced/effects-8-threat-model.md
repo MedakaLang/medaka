@@ -311,9 +311,10 @@ These are open, and each is the thing to search the tracker for.
   changing a mode or a time, and asking whether a path exists or what kind it
   is. A link swapped in between the check and the call can take one of those
   outside the bound. A write whose name is swapped can still leave a new,
-  empty file there. On macOS, and on a Linux system with no `/proc`, the
-  opened file is compared with the one the name leads to when it is read
-  again, which a name swapped twice can pass. Where a file system ignores
+  empty file there. On macOS, and on Linux when the system gives no path for
+  the open file (no `/proc`, or a path too long for it to report), the opened
+  file is compared with the one the name leads to when it is read again, which
+  a name swapped twice can pass. Where a file system ignores
   case, an open file is judged under the spelling the file system stores, so
   a grant has to use that spelling.
   [#3585](https://github.com/MedakaLang/medaka/issues/3585)

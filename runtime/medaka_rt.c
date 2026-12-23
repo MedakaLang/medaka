@@ -4961,7 +4961,10 @@ enum mdk_held_verdict {
 };
 
 /* Whether `path`, walked from the root with no link followed, reaches the
- * file `held` describes. */
+ * file `held` describes.  openat2 answers that in one call.  Where it cannot
+ * be asked (a kernel before 5.6, a system call filter, no descriptor left),
+ * the path must be its own canonical form and name the file, which says the
+ * same with the links read one at a time. */
 static int mdk_path_is_file(const char *path, const struct stat *held) {
   struct stat named;
 #if defined(__linux__) && defined(SYS_openat2)
@@ -4974,10 +4977,11 @@ static int mdk_path_is_file(const char *path, const struct stat *held) {
     close(at);
     return same;
   }
-  if (errno != ENOSYS) return 0;
+  if (errno == ELOOP || errno == ENOENT || errno == ENOTDIR) return 0;
 #endif
-  return lstat(path, &named) == 0 && named.st_dev == held->st_dev
-         && named.st_ino == held->st_ino;
+  char real[PATH_MAX];
+  return mdk_realpath(path, real) && strcmp(real, path) == 0 && lstat(path, &named) == 0
+         && named.st_dev == held->st_dev && named.st_ino == held->st_ino;
 }
 
 /* The path of the file `fd` holds, into `out` (PATH_MAX bytes): where the
@@ -5057,7 +5061,7 @@ static int mdk_open_held(long long path, long long grant, int writing, int flags
 #endif
   if (!bounded) return open(p, flags, mode);
   int cut = flags & O_TRUNC;
-  int attempts = flags & O_EXCL ? 1 : 4;
+  int attempts = 4;
   enum mdk_held_verdict verdict = MDK_HELD_MOVED;
   char canonical[PATH_MAX];
   long long refusing = 0;

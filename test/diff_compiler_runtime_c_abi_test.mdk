@@ -548,8 +548,9 @@ test "array allocation rejects invalid sizes and allocator failure before writin
 -- group a name comes to lead out of the grant after the runtime judged it and
 -- before the system opens it; the file outside is not read, written or
 -- listed. `twice` is the case only the open file's own path decides, and
--- `replaced` a file renamed over inside the grant, which is read. In the last
--- group the name stays, or no authority is in force.
+-- `replaced` a file renamed over inside the grant, which is read. In the next
+-- group the name stays, or no authority is in force. A `filtered-` case runs
+-- with the system call that walks a path without links refused.
 heldObjectCases : List (String, String)
 heldObjectCases = [
   ("twice", "readFile: Err ENOTCAPABLE\n"),
@@ -585,6 +586,17 @@ heldObjectCases = [
   ("steady-list", "listDir: Ok inner\n"),
   ("steady-stream", "openReader: Ok\n"),
   ("open-read", "readFile: Ok outside\n"),
+  ("filtered-twice", "readFile: Err ENOTCAPABLE\n"),
+  ("filtered-read", "readFile: Err ENOTCAPABLE\n"),
+  ("filtered-replaced", "readFile: Ok replaced\n"),
+  ("filtered-steady-read", "readFile: Ok inside\n"),
+  (
+    "filtered-steady-write",
+    "writeFile: Ok\noutside: outside\ninside: written\n",
+  ),
+  ("filtered-steady-list", "listDir: Ok inner\n"),
+  ("filtered-steady-stream", "openReader: Ok\n"),
+  ("filtered-open-steady-stream", "openReader: Ok\n"),
 ]
 
 -- The probe at `<dir>/probe` run for [name] on a fresh layout `<dir>/<name>`.
@@ -595,7 +607,7 @@ heldObjectCase dir name =
   boundedVerb "sh" ["-c", layout, "sh", dir, name]
 
 -- The linker's `--wrap` puts the probe between the runtime and the calls
--- that open a file by name, and `stat`.
+-- that open a file by name, `stat` and `syscall`.
 heldObject : String -> <Exec, IO> Expectation
 heldObject dir =
   let root = medakaRoot ()
@@ -607,7 +619,7 @@ heldObject dir =
     "\{root}/runtime/medaka_rt.c",
     "\{root}/runtime/medaka_process.c",
     "\{root}/runtime/medaka_stdio.c",
-    "-Wl,--wrap=open,--wrap=fopen,--wrap=opendir,--wrap=stat",
+    "-Wl,--wrap=open,--wrap=fopen,--wrap=opendir,--wrap=stat,--wrap=syscall",
     "-o",
     "\{dir}/probe",
   ]
