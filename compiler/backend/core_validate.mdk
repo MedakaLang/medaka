@@ -109,6 +109,7 @@ import ir.core_ir.{
   ifaceMethodArityKey,
   LinkedRows(..),
   LinkedTables(..),
+  ifaceWordOfKey,
 }
 import types.runtime_types.{
   BinderRow(..),
@@ -128,7 +129,6 @@ import ir.core_ir_lower.{
   definedArityOf,
   entryArityRow,
   programArities,
-  ifaceWordOfKey,
 }
 import ir.core_ir_sexp.{callModeSexp}
 import frontend.ast.{

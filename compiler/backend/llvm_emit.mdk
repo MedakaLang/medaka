@@ -166,6 +166,7 @@ import ir.core_ir.{
   entryIdentity,
   entryKey,
   entryMethod,
+  ifaceWordOfKey,
 }
 import ir.core_ir_lower.{
   ArityEnv,
@@ -173,7 +174,6 @@ import ir.core_ir_lower.{
   compileTree,
   canonPat,
   definedArityOf,
-  ifaceWordOfKey,
   patNeedsGuard,
   programArities,
 }

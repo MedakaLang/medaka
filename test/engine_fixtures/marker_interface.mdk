@@ -1,0 +1,43 @@
+-- An instance of an interface with no methods still has a dictionary
+-- (docs/spec/DICT-SEMANTICS.md): a constrained function takes it, and a super
+-- is read through it.
+import marker_interface.kinds.{Tagged, Token(..), tokenValue}
+
+interface Empty a
+
+impl Empty Int
+impl Empty (List a) requires Empty a
+
+interface Sub a requires Eq a
+
+impl Sub Int
+impl Sub (List a) requires Sub a
+
+data Local = Local
+
+impl Tagged Local
+
+useEmpty : Empty a => a -> Int
+useEmpty _ = 7
+
+-- reaches `Empty (List a)` from the `Empty a` it is given
+useNested : Empty a => a -> Int
+useNested x = useEmpty [x] + 1
+
+same : Sub a => a -> a -> Bool
+same x y = x == y
+
+useTagged : Tagged a => a -> Int
+useTagged x = tokenValue x + 1
+
+main =
+  println (useEmpty (3 : Int))
+  println (useEmpty [3 : Int])
+  println (useNested (3 : Int))
+  println (same (3 : Int) 3)
+  println (same (3 : Int) 4)
+  println (same [1 : Int, 2] [1, 2])
+  println (same [1 : Int, 2] [1, 3])
+  println (tokenValue (Token 5))
+  println (useTagged (Token 5))
+  println (tokenValue Local)
