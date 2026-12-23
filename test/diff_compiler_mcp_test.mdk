@@ -2847,11 +2847,10 @@ changedFlagRow : List String -> String -> <Exec, IO, FileRead> Expectation
 changedFlagRow args said =
   match boundedVerbSeconds 30 (medakaBin ()) ("check" :: args)
     Err e => fail e
-    Ok (code, out, err) => expectAll [
-      expectEqual 1 code,
-      expectEqual "" out,
-      expectTextContainsAll [said] err,
-    ]
+    Ok (1, "", err) => expectTextContainsAll [said] err
+    Ok (code, out, err) =>
+      fail
+        "expected exit 1 and nothing on standard output, got exit \{intToString code}, `\{out}` and `\{err}`"
 
 test "medaka check --changed refuses a file, another flag, and --since without it" = expectAll
   [

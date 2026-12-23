@@ -43,7 +43,7 @@ changedFiles dir since =
         (map under (unique (sort (tracked ++ others)))))
 
 gitNames : String -> List String -> <IO> Result String (List String)
-gitNames dir args = match runCommand "git" ("-C" :: dir :: args)
+gitNames dir args = match runCommand "git" (["-C", dir] ++ args)
   Ok (0, out, _) => Ok (filter (/= "") (split "\0" out))
   Ok (_, _, err) if contains "ot a git repository" err =>
     Err "the working directory is not in a git repository"
