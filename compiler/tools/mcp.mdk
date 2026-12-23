@@ -738,8 +738,13 @@ checkPaths runtimeSrc coreSrc stdlibDir paths = match firstUnreadable paths
     let body = match checked
       [(json, _)] => json
       _ => mergedFiles (map fst checked)
+    let unchecked = hasManifestFault body
     match reverse !notices |> unique
-      [] => succeeded (DiagnosticFiles body)
+      [] => ToolReply {
+        body = DiagnosticFiles body,
+        isError = unchecked,
+        notices = [],
+      }
       messages =>
         let reason = joinWith "\n" messages
         if envOr "MEDAKA_STRICT" "" /= "" then
@@ -747,9 +752,23 @@ checkPaths runtimeSrc coreSrc stdlibDir paths = match firstUnreadable paths
         else
           ToolReply {
             body = DiagnosticFiles body,
-            isError = False,
+            isError = unchecked,
             notices = [("staleStdlibInterfaces", JString reason)],
           }
+
+-- Whether a `{"files": [...]}` document holds a fault of a project's manifest.  No
+-- file of such a project was checked, so the call was not done: its diagnostic says
+-- why, and is no report on the sources.
+hasManifestFault : String -> Bool
+hasManifestFault document = match parse document
+  Err _ => False
+  Ok doc =>
+    any
+      (file =>
+        any
+          (d => get "code" d == Some (JString "R-PACKAGE-MANIFEST"))
+          (option [] toList (andThen (get "diagnostics" file) asArray)))
+      (option [] toList (andThen (get "files" doc) asArray))
 
 -- [paths] without a second spelling of a file.
 distinctFiles : List String -> <IO> List String

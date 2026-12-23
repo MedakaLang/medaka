@@ -1547,8 +1547,13 @@ targetFaultRun dir =
               expectEach [
                 ("exit", expectEqual 0 code),
                 (
-                  "both reports are calls that were done",
-                  expectEqual 2 (length (split "\"isError\":false" out) - 1),
+                  "the check was not done, and the test's report was",
+                  expectEqual
+                    (1, 1)
+                    (
+                      length (split "\"isError\":true" out) - 1,
+                      length (split "\"isError\":false" out) - 1,
+                    ),
                 ),
                 (
                   "check code and range",

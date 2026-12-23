@@ -59,8 +59,8 @@ human-formatted locations. Earlier versions embedded one-based human
 locations in that string.
 A manifest fault (a refused line, a missing path dependency, a `[target]` that cannot be
 read) is neither: `medaka_check` returns its schema document for it, one diagnostic coded
-`R-PACKAGE-MANIFEST` with `range: null`, filed under the manifest (a report like any other
-diagnostic, so `isError` is not set);
+`R-PACKAGE-MANIFEST` with `range: null`, filed under the manifest and with `isError` set,
+since no file of the project was checked;
 `medaka_test` puts the manifest's located text (`<manifest>:<line>: ...`) in `typeError` and
 the same diagnostic in `typeDiagnostics`.
 Malformed entry source also returns structured parse diagnostics before the
@@ -308,7 +308,8 @@ The `protocolVersion` a client asks for in `initialize` decides it (#848):
   metadata of `medaka_symbols`.
 
 **`isError` says that the call could not be done**: a bad argument, an unreadable
-file, a refusal, a compiler that did not answer. A report is a call that was done,
+file, a refusal, a compiler that did not answer, a manifest fault that left the project
+unchecked. A report is a call that was done,
 whatever it found: diagnostics, failed tests and a failed test job are in the text,
 which leads with them, and do not set it. A client cuts the text of an error short
 (Claude Code keeps the first and last 5,000 characters of a long one).
