@@ -1971,8 +1971,8 @@ prerequisiteOnWalk mctx walk g =
     None => []
 
 -- The verdict on the goals on a variable D3 clause 3 withheld, once the second
--- determination has run.  The boundary owns that variable and nothing after it
--- can choose it, so a goal on it that two or more candidates still unify with is
+-- determination has run.  The boundary owns that variable and, unless a scheme
+-- quantifies it, nothing after it can choose it, so a goal on it that two or more candidates still unify with is
 -- `T-AMBIGUOUS-INSTANCE`, even when it also mentions a rigid variable: the
 -- candidates are counted with [rigidIds] held rigid, and an instantiation of a
 -- rigid variable can only add candidates, never remove one.  Zero candidates is

@@ -1,0 +1,33 @@
+-- §4.1 G5: `f2` calls `f1` twice and `f1` calls `f0` twice, and each call poses its own
+-- `K a ?b`.  Goals alike but for their open variables are one, so `f2` takes one
+-- dictionary, not one for each path to `k`.  Hand-derived: ACCEPT on all three verbs,
+-- four `k`s at each use, and `f2 : K a b => a -> String`.
+interface K a b where
+  k : a -> String
+  mk : b -> a
+
+data Box a = Box a
+
+data Foo = Foo
+
+impl K (Box Int) Bool where
+  k _ = "box int"
+  mk _ = Box 2
+
+impl K (Box String) Int where
+  k _ = "box string"
+  mk _ = Box "s"
+
+impl K Foo Int where
+  k _ = "foo"
+  mk _ = Foo
+
+f0 x = k x
+
+f1 x = f0 x ++ "," ++ f0 x
+
+f2 x = f1 x ++ "," ++ f1 x
+
+main =
+  println (f2 Foo)
+  println (f2 (Box 1))

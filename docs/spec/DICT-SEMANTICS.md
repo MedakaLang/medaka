@@ -814,8 +814,8 @@ is held the same way, at its binder's close:
   `test/dict_fixtures/impl-body-local-goal-use-undeclared.mdk`), while a leaf on the
   head's variables alone is the body's at once
   (`test/dict_fixtures/impl-body-local-goal-head-leaf.mdk`). An own variable that
-  improvement leaves open and no type of the local mentions is ambiguous at the
-  local's boundary, as at a group's.
+  improvement leaves open and no type of the local mentions is quantified or
+  ambiguous at the local's boundary as at a group's (§4.1 G5).
 
 Uniqueness is counted over unifying heads, not matching ones, because a
 one-sided match undercounts. At `Pick (List t) (List n) (List Int)`, with `n` a
@@ -938,17 +938,17 @@ as `No impl of Ix for Int Bool`
 (`test/dict_fixtures/s-nary-truncated-goal-joint-rejects/main.mdk`).
 
 **Reject.** A goal that generalization abstracts belongs to the caller: when
-every free variable of it is quantified by a member's scheme (a result-position
-variable of the member's type), the goal enters that scheme and each caller
-discharges it at its own type. `mk () = conv (Wrap 1)` with no instance of
+every free variable of it is quantified by a member's scheme (a variable of the
+member's type, or one §4.1 G5 joins to it), the goal enters that scheme and each
+caller discharges it at its own type. `mk () = conv (Wrap 1)` with no instance of
 `Conv` publishes `mk : Conv (Wrap Int) a => Unit -> a`, and an importer that
 never calls `mk` owes nothing for it
 (`test/dict_fixtures/determine-scheme-variable-exempt.mdk`,
 `test/dict_fixtures/determine-scheme-variable-library/main.mdk`). After
 defaulting, a goal that is still open, that no instance head unifies with, whose
 variables the group all owns, and that generalization does not abstract has no
-type that can satisfy it, because a variable in no member's type has no later
-boundary. It is rejected at its site with `T-NO-IMPL`, the vector's variables
+type that can satisfy it, because a variable no member's scheme quantifies has no
+later boundary. It is rejected at its site with `T-NO-IMPL`, the vector's variables
 rendered `_` (`No impl of Ix for _ Bool`), unless a given answers it or a
 primary mismatch already explained one of its variables
 (`test/dict_fixtures/determine-no-unifying-instance-rejected.mdk`). The check
@@ -979,8 +979,9 @@ a fresh variable (`test/dict_fixtures/undetermined-dict-unused-ambiguous.mdk`,
 `test/dict_fixtures/undetermined-dict-unused-no-impl.mdk`). So is such
 a goal that a group's own call poses on a variable the calling member's type lacks
 (`test/dict_fixtures/d3-group-variable-missing-ambiguous.mdk`), and
-a goal on a variable that defaulting withheld (§6.3 D3 clause 3), wherever it was
-posed: the boundary owns the variable and nothing after it can choose
+a goal on a variable that defaulting withheld (§6.3 D3 clause 3) and no scheme
+quantifies, wherever it was posed: the boundary owns the variable and nothing after
+it can choose
 (`test/dict_fixtures/default-guard-withheld-ambiguous-method-body.mdk`). Its
 candidates are counted with the boundary's rigid variables held rigid, so a rigid
 variable in it does not exempt it: an instantiation of a rigid variable can only
@@ -1363,6 +1364,46 @@ tracked as #1082, gated on this clause).
   specified answer. **An implementation that cannot yet abstract locals must REJECT
   the multi-type use with a located diagnostic; declining to generalize is not an
   admissible approximation of this clause, it is a different and unsound rule.**
+
+- **G5 — A variable no type mentions, joined to one that is.** A goal can have a
+  variable of the binder's own that no member's type mentions: an interface
+  parameter the method's type omits, `K a ?b` for `k : a -> String` under
+  `interface K a b`, or the type of an intermediate value, `C a ?m` and `K ?m ?b`
+  for `k (c x)`. After improvement, defaulting and determination, let `S` be the
+  variables **every** member's scheme quantifies, and join two goals when both
+  mention one open variable that no member's type mentions. The open variables of a
+  set of joined goals are quantified by every member's scheme when some goal of the
+  set mentions a variable of `S`, and each goal of the set enters the scheme's
+  context. Each use then poses the set at variables of its own, and its choice of
+  `S` is what determines them: `top x = k x` is `top : K a b => a -> String`, and
+  `top (Box 1)` and `top (Box "s")` run the instances `k (Box 1)` and `k (Box "s")`
+  would (`test/dict_fixtures/g5-omitted-param-top-level.mdk`,
+  `test/dict_fixtures/g5-intermediate-type.mdk`). A use that leaves such a variable
+  undetermined is ambiguous at the use
+  (`test/dict_fixtures/g5-omitted-param-use-ambiguous.mdk`).
+
+  The rule is one for a top-level group, a local binding and a group of mutually
+  recursive locals (`test/dict_fixtures/g5-omitted-param-recursive-group.mdk`).
+  It does not reach:
+  - a set no goal of which mentions a variable of `S`: no use could determine it, so
+    it is ambiguous at the group's boundary
+    (`test/dict_fixtures/g5-unjoined-variable-ambiguous.mdk`);
+  - a set one of whose goals mentions a variable that only some members' types
+    mention: the group shares one `λd̄.` prefix, and the other members' callers have
+    nothing to supply at it (§6.3 D3 clause 2);
+  - a variable that defaulted (§6.3 D3), which is no longer open. One D3 clause 3
+    withholds is open, and is quantified as any other: `h b = debug (get b 0 + 1)`
+    is `h : (Debug v, Get k Int v, Num v) => k -> String`
+    (`test/dict_fixtures/g5-withheld-variable.mdk`);
+  - a signed binding, whose context is the one it declares. A goal at an omitted
+    parameter is not answered by a declared `K a b =>`
+    ([#4121](https://github.com/MedakaLang/medaka/issues/4121)).
+
+  Two such sets that differ only in their open variables are one set in the context:
+  nothing outside a set mentions its open variables, so every use answers both
+  alike, and one dictionary serves both. `f1 x = f0 x ++ f0 x` abstracts `K` once,
+  not once for each call of `f0`
+  (`test/dict_fixtures/g5-alike-goals-one-dictionary.mdk`).
 
 **Implementation note (`registerLocalScheme`, `compiler/types/tc_infer.mdk`).**
 Local-scheme obligations are registered everywhere a local generalizes, not only
@@ -2549,8 +2590,8 @@ where it sits, which variables it may touch, and what it is not allowed to do.
   `Index (Array a) Int Int`, which no head unifies with while `a` is held; so `e`
   is withheld, and the second determination fixes `e = a`
   (`test/dict_fixtures/body-settle-3809-float-key.mdk`). A goal on a withheld
-  variable that determination still leaves open is rejected (§3 "Reject"). The
-  clause runs at the four boundaries that default: a top-level group, a local `let`,
+  variable that determination still leaves open is rejected (§3 "Reject"), unless
+  the group's schemes quantify the variable (§4.1 G5). The clause runs at the four boundaries that default: a top-level group, a local `let`,
   a method body, and a closed `test` or property body. A
   `test` or property body settles as a method body does (`settleClosedBody`):
   improvement and determination, defaulting under this clause, improvement and

@@ -4609,6 +4609,94 @@ table = [
     codes = [],
   },
   Row {
+    entry = "g5-omitted-param-top-level.mdk",
+    label =
+      "§4.1 G5: a top-level binding quantifies the parameter its method omits, and each use runs the instance of its own argument",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "box int\nbox string\nfoo!\n",
+    codes = [],
+  },
+  Row {
+    entry = "g5-omitted-param-recursive-group.mdk",
+    label =
+      "§4.1 G5: a recursive group, top-level or local, quantifies the omitted parameter, so uses at instances that differ at it stay apart",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "foo\nodd box int\nfoo\nodd box int\n",
+    codes = [],
+  },
+  Row {
+    entry = "g5-intermediate-type.mdk",
+    label =
+      "§4.1 G5: the type of an intermediate value, joined to the argument by one goal, joins the omitted parameter of the next",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "box int, box string\nbox int, box string\n",
+    codes = [],
+  },
+  Row {
+    entry = "g5-withheld-variable.mdk",
+    label =
+      "§4.1 G5 + §6.3 D3 clause 3: a withheld variable a goal joins to the argument is quantified, by a top-level binding as by a local one",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "N 9\nN 9\n",
+    codes = [],
+  },
+  Row {
+    entry = "g5-alike-goals-one-dictionary.mdk",
+    label =
+      "§4.1 G5: goals alike but for their open variables share one dictionary, however many calls pose them",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "foo,foo,foo,foo\nbox int,box int,box int,box int\n",
+    codes = [],
+  },
+  Row {
+    entry = "g5-omitted-param-use-ambiguous.mdk",
+    label =
+      "§4.1 G5 + §3 Reject: a use whose argument type leaves two instances is the ambiguous one",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "g5-unjoined-variable-ambiguous.mdk",
+    label =
+      "§4.1 G5: a variable no goal joins to the binding's type is ambiguous in the binding",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "g5-partial-variable-ambiguous.mdk",
+    label =
+      "§4.1 G5 + §6.3 D3 clause 2: a goal on a variable one member's type lacks joins nothing into the group's scheme",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
     entry = "d3-group-variable-missing-from-member.mdk",
     label =
       "§6.3 D3 clause 2 #5800: an argument variable one member's type lacks is no channel of the group, so its numeral defaults; one in every member's type stays the caller's",
@@ -6816,7 +6904,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 606
+tableRows = 614
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —
@@ -7082,10 +7170,15 @@ data SchemeRow = SchemeRow { entry : String, label : String, want : String }
 {- | How many rows `schemeTable` owes -- see `tableRows`'s header for why
    this is written down rather than discovered. -}
 schemeRows : Int
-schemeRows = 38
+schemeRows = 39
 
 schemeTable : List SchemeRow
 schemeTable = [
+  SchemeRow {
+    entry = "g5-alike-goals-one-dictionary.mdk",
+    label = "§4.1 G5: a chain of calls carries its callee's constraint once",
+    want = "f2 : K a b => a -> String",
+  },
   SchemeRow {
     entry = "unsigned-blanket-goal-scheme.mdk",
     label =

@@ -1,0 +1,39 @@
+-- §4.1 G5: `via x = k (c x)` poses `C a ?m` and `K ?m ?b`.  Neither `?m` nor `?b` is
+-- in `via`'s type; the first goal joins `?m` to `a` and the second joins `?b` to
+-- `?m`, so both enter the scheme.  Hand-derived: ACCEPT on all three verbs: `Foo`
+-- goes through `Box Int` and `Box Int` through `Box String`.
+interface K a b where
+  k : a -> String
+  mk : b -> a
+
+data Box a = Box a
+
+data Foo = Foo
+
+impl K (Box Int) Bool where
+  k _ = "box int"
+  mk _ = Box 2
+
+impl K (Box String) Int where
+  k _ = "box string"
+  mk _ = Box "s"
+
+impl K Foo Int where
+  k _ = "foo"
+  mk _ = Foo
+
+interface C a b where
+  c : a -> b
+
+impl C Foo (Box Int) where
+  c _ = Box 1
+
+impl C (Box Int) (Box String) where
+  c _ = Box "s"
+
+via x = k (c x)
+
+main =
+  let viaL x = k (c x)
+  println (via Foo ++ ", " ++ via (Box 1))
+  println (viaL Foo ++ ", " ++ viaL (Box 1))

@@ -1,0 +1,32 @@
+-- §4.1 G5: `k : a -> String` never mentions `K`'s `b`, so `top` poses `K a ?b` with
+-- `?b` in no type.  The goal joins `?b` to `a`, so `top : K a b => a -> String`, and
+-- each use determines its own `?b`.  Hand-derived: ACCEPT on all three verbs, each
+-- line the instance at that use's argument type.
+interface K a b where
+  k : a -> String
+  mk : b -> a
+
+data Box a = Box a
+
+data Foo = Foo
+
+impl K (Box Int) Bool where
+  k _ = "box int"
+  mk _ = Box 2
+
+impl K (Box String) Int where
+  k _ = "box string"
+  mk _ = Box "s"
+
+impl K Foo Int where
+  k _ = "foo"
+  mk _ = Foo
+
+top x = k x
+
+pointFree = y => top y ++ "!"
+
+main =
+  println (top (Box 1))
+  println (top (Box "s"))
+  println (pointFree Foo)
