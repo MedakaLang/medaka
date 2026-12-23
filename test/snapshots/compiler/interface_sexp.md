@@ -1,5 +1,5 @@
 # META
-source_lines=1893
+source_lines=1902
 stages=DESUGAR,MARK
 # SOURCE
 -- The scheme-level interface codec: every type a published scheme is built
@@ -171,6 +171,7 @@ paramNode : Param -> SExp
 paramNode PUnit = SAtom "unit"
 paramNode (PPrefix s) = tagged "prefix" [optNode s]
 paramNode (PPath s) = tagged "path" [optNode s]
+paramNode (PProgram s) = tagged "program" [optNode s]
 paramNode (PSet None) = tagged "set" [SAtom "none"]
 paramNode (PSet (Some members)) = tagged "set" [SList (map SAtom members)]
 paramNode (PProduct axes) =
@@ -667,8 +668,14 @@ decOrigin path node =
   misfit path [("unresolved", 0), ("builtin", 0), ("module", 1)] node
 
 paramHeads : List (String, Int)
-paramHeads =
-  [("unit", 0), ("prefix", 1), ("path", 1), ("set", 1), ("product", 1)]
+paramHeads = [
+  ("unit", 0),
+  ("prefix", 1),
+  ("path", 1),
+  ("program", 1),
+  ("set", 1),
+  ("product", 1),
+]
 
 decParam : String -> SExp -> Result SexpError Param
 decParam _ (SAtom "unit") = Ok PUnit
@@ -676,6 +683,8 @@ decParam path (SList [SAtom "prefix", s]) =
   map PPrefix (decOpt (at path "prefix" 1) s)
 decParam path (SList [SAtom "path", s]) =
   map PPath (decOpt (at path "path" 1) s)
+decParam path (SList [SAtom "program", s]) =
+  map PProgram (decOpt (at path "program" 1) s)
 decParam _ (SList [SAtom "set", SAtom "none"]) = Ok (PSet None)
 decParam path (SList [SAtom "set", members]) =
   map (ms => PSet (Some ms)) (decList expectAtom (at path "set" 1) members)
@@ -1932,6 +1941,7 @@ decodeParsed _ _ top =
 (DFunDef false "paramNode" ((PCon "PUnit")) (EApp (EVar "SAtom") (ELit (LString "unit"))))
 (DFunDef false "paramNode" ((PCon "PPrefix" (PVar "s"))) (EApp (EApp (EVar "tagged") (ELit (LString "prefix"))) (EListLit (EApp (EVar "optNode") (EVar "s")))))
 (DFunDef false "paramNode" ((PCon "PPath" (PVar "s"))) (EApp (EApp (EVar "tagged") (ELit (LString "path"))) (EListLit (EApp (EVar "optNode") (EVar "s")))))
+(DFunDef false "paramNode" ((PCon "PProgram" (PVar "s"))) (EApp (EApp (EVar "tagged") (ELit (LString "program"))) (EListLit (EApp (EVar "optNode") (EVar "s")))))
 (DFunDef false "paramNode" ((PCon "PSet" (PCon "None"))) (EApp (EApp (EVar "tagged") (ELit (LString "set"))) (EListLit (EApp (EVar "SAtom") (ELit (LString "none"))))))
 (DFunDef false "paramNode" ((PCon "PSet" (PCon "Some" (PVar "members")))) (EApp (EApp (EVar "tagged") (ELit (LString "set"))) (EListLit (EApp (EVar "SList") (EApp (EApp (EVar "map") (EVar "SAtom")) (EVar "members"))))))
 (DFunDef false "paramNode" ((PCon "PProduct" (PVar "axes"))) (EApp (EApp (EVar "tagged") (ELit (LString "product"))) (EListLit (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "paramNode"))) (EVar "axes")))))
@@ -2141,11 +2151,12 @@ decodeParsed _ _ top =
 (DFunDef false "decOrigin" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "module"))) (PVar "m")))) (EApp (EApp (EVar "map") (EVar "OriginModule")) (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "module"))) (ELit (LInt 1)))) (EVar "m"))))
 (DFunDef false "decOrigin" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "unresolved")) (ELit (LInt 0))) (ETuple (ELit (LString "builtin")) (ELit (LInt 0))) (ETuple (ELit (LString "module")) (ELit (LInt 1))))) (EVar "node")))
 (DTypeSig false "paramHeads" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))
-(DFunDef false "paramHeads" () (EListLit (ETuple (ELit (LString "unit")) (ELit (LInt 0))) (ETuple (ELit (LString "prefix")) (ELit (LInt 1))) (ETuple (ELit (LString "path")) (ELit (LInt 1))) (ETuple (ELit (LString "set")) (ELit (LInt 1))) (ETuple (ELit (LString "product")) (ELit (LInt 1)))))
+(DFunDef false "paramHeads" () (EListLit (ETuple (ELit (LString "unit")) (ELit (LInt 0))) (ETuple (ELit (LString "prefix")) (ELit (LInt 1))) (ETuple (ELit (LString "path")) (ELit (LInt 1))) (ETuple (ELit (LString "program")) (ELit (LInt 1))) (ETuple (ELit (LString "set")) (ELit (LInt 1))) (ETuple (ELit (LString "product")) (ELit (LInt 1)))))
 (DTypeSig false "decParam" (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "Param")))))
 (DFunDef false "decParam" (PWild (PCon "SAtom" (PLit (LString "unit")))) (EApp (EVar "Ok") (EVar "PUnit")))
 (DFunDef false "decParam" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "prefix"))) (PVar "s")))) (EApp (EApp (EVar "map") (EVar "PPrefix")) (EApp (EApp (EVar "decOpt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "prefix"))) (ELit (LInt 1)))) (EVar "s"))))
 (DFunDef false "decParam" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "path"))) (PVar "s")))) (EApp (EApp (EVar "map") (EVar "PPath")) (EApp (EApp (EVar "decOpt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "path"))) (ELit (LInt 1)))) (EVar "s"))))
+(DFunDef false "decParam" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "program"))) (PVar "s")))) (EApp (EApp (EVar "map") (EVar "PProgram")) (EApp (EApp (EVar "decOpt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "program"))) (ELit (LInt 1)))) (EVar "s"))))
 (DFunDef false "decParam" (PWild (PCon "SList" (PList (PCon "SAtom" (PLit (LString "set"))) (PCon "SAtom" (PLit (LString "none")))))) (EApp (EVar "Ok") (EApp (EVar "PSet") (EVar "None"))))
 (DFunDef false "decParam" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "set"))) (PVar "members")))) (EApp (EApp (EVar "map") (ELam ((PVar "ms")) (EApp (EVar "PSet") (EApp (EVar "Some") (EVar "ms"))))) (EApp (EApp (EApp (EVar "decList") (EVar "expectAtom")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "set"))) (ELit (LInt 1)))) (EVar "members"))))
 (DFunDef false "decParam" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "product"))) (PVar "axes")))) (EApp (EApp (EVar "map") (EVar "PProduct")) (EApp (EApp (EApp (EVar "decList") (EVar "decParamAxis")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "product"))) (ELit (LInt 1)))) (EVar "axes"))))
@@ -2600,6 +2611,7 @@ decodeParsed _ _ top =
 (DFunDef false "paramNode" ((PCon "PUnit")) (EApp (EVar "SAtom") (ELit (LString "unit"))))
 (DFunDef false "paramNode" ((PCon "PPrefix" (PVar "s"))) (EApp (EApp (EVar "tagged") (ELit (LString "prefix"))) (EListLit (EApp (EVar "optNode") (EVar "s")))))
 (DFunDef false "paramNode" ((PCon "PPath" (PVar "s"))) (EApp (EApp (EVar "tagged") (ELit (LString "path"))) (EListLit (EApp (EVar "optNode") (EVar "s")))))
+(DFunDef false "paramNode" ((PCon "PProgram" (PVar "s"))) (EApp (EApp (EVar "tagged") (ELit (LString "program"))) (EListLit (EApp (EVar "optNode") (EVar "s")))))
 (DFunDef false "paramNode" ((PCon "PSet" (PCon "None"))) (EApp (EApp (EVar "tagged") (ELit (LString "set"))) (EListLit (EApp (EVar "SAtom") (ELit (LString "none"))))))
 (DFunDef false "paramNode" ((PCon "PSet" (PCon "Some" (PVar "members")))) (EApp (EApp (EVar "tagged") (ELit (LString "set"))) (EListLit (EApp (EVar "SList") (EApp (EApp (EMethodRef "map") (EVar "SAtom")) (EVar "members"))))))
 (DFunDef false "paramNode" ((PCon "PProduct" (PVar "axes"))) (EApp (EApp (EVar "tagged") (ELit (LString "product"))) (EListLit (EApp (EApp (EVar "listSExp") (EApp (EApp (EVar "pairSExp") (EVar "SAtom")) (EVar "paramNode"))) (EVar "axes")))))
@@ -2809,11 +2821,12 @@ decodeParsed _ _ top =
 (DFunDef false "decOrigin" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "module"))) (PVar "m")))) (EApp (EApp (EMethodRef "map") (EVar "OriginModule")) (EApp (EApp (EVar "expectAtom") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "module"))) (ELit (LInt 1)))) (EVar "m"))))
 (DFunDef false "decOrigin" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "unresolved")) (ELit (LInt 0))) (ETuple (ELit (LString "builtin")) (ELit (LInt 0))) (ETuple (ELit (LString "module")) (ELit (LInt 1))))) (EVar "node")))
 (DTypeSig false "paramHeads" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))
-(DFunDef false "paramHeads" () (EListLit (ETuple (ELit (LString "unit")) (ELit (LInt 0))) (ETuple (ELit (LString "prefix")) (ELit (LInt 1))) (ETuple (ELit (LString "path")) (ELit (LInt 1))) (ETuple (ELit (LString "set")) (ELit (LInt 1))) (ETuple (ELit (LString "product")) (ELit (LInt 1)))))
+(DFunDef false "paramHeads" () (EListLit (ETuple (ELit (LString "unit")) (ELit (LInt 0))) (ETuple (ELit (LString "prefix")) (ELit (LInt 1))) (ETuple (ELit (LString "path")) (ELit (LInt 1))) (ETuple (ELit (LString "program")) (ELit (LInt 1))) (ETuple (ELit (LString "set")) (ELit (LInt 1))) (ETuple (ELit (LString "product")) (ELit (LInt 1)))))
 (DTypeSig false "decParam" (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "Param")))))
 (DFunDef false "decParam" (PWild (PCon "SAtom" (PLit (LString "unit")))) (EApp (EVar "Ok") (EVar "PUnit")))
 (DFunDef false "decParam" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "prefix"))) (PVar "s")))) (EApp (EApp (EMethodRef "map") (EVar "PPrefix")) (EApp (EApp (EVar "decOpt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "prefix"))) (ELit (LInt 1)))) (EVar "s"))))
 (DFunDef false "decParam" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "path"))) (PVar "s")))) (EApp (EApp (EMethodRef "map") (EVar "PPath")) (EApp (EApp (EVar "decOpt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "path"))) (ELit (LInt 1)))) (EVar "s"))))
+(DFunDef false "decParam" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "program"))) (PVar "s")))) (EApp (EApp (EMethodRef "map") (EVar "PProgram")) (EApp (EApp (EVar "decOpt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "program"))) (ELit (LInt 1)))) (EVar "s"))))
 (DFunDef false "decParam" (PWild (PCon "SList" (PList (PCon "SAtom" (PLit (LString "set"))) (PCon "SAtom" (PLit (LString "none")))))) (EApp (EVar "Ok") (EApp (EVar "PSet") (EVar "None"))))
 (DFunDef false "decParam" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "set"))) (PVar "members")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "ms")) (EApp (EVar "PSet") (EApp (EVar "Some") (EVar "ms"))))) (EApp (EApp (EApp (EVar "decList") (EVar "expectAtom")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "set"))) (ELit (LInt 1)))) (EVar "members"))))
 (DFunDef false "decParam" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "product"))) (PVar "axes")))) (EApp (EApp (EMethodRef "map") (EVar "PProduct")) (EApp (EApp (EApp (EVar "decList") (EVar "decParamAxis")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "product"))) (ELit (LInt 1)))) (EVar "axes"))))

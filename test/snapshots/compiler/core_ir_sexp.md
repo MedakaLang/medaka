@@ -1,5 +1,5 @@
 # META
-source_lines=652
+source_lines=653
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{SymbolOrigin(..), CoreSymbolOrigins(..)}
@@ -645,6 +645,7 @@ manifestParamSexp : Param -> String
 manifestParamSexp PUnit = "unit"
 manifestParamSexp (PPrefix value) = node "prefix" [manifestStringSexp value]
 manifestParamSexp (PPath value) = node "path" [manifestStringSexp value]
+manifestParamSexp (PProgram value) = node "program" [manifestStringSexp value]
 manifestParamSexp (PSet value) =
   node "set" [option "none" (members => node "some" (map escStr members)) value]
 manifestParamSexp (PProduct axes) =
@@ -819,6 +820,7 @@ manifestStringSexp = option "none" (value => node "some" [escStr value])
 (DFunDef false "manifestParamSexp" ((PCon "PUnit")) (ELit (LString "unit")))
 (DFunDef false "manifestParamSexp" ((PCon "PPrefix" (PVar "value"))) (EApp (EApp (EVar "node") (ELit (LString "prefix"))) (EListLit (EApp (EVar "manifestStringSexp") (EVar "value")))))
 (DFunDef false "manifestParamSexp" ((PCon "PPath" (PVar "value"))) (EApp (EApp (EVar "node") (ELit (LString "path"))) (EListLit (EApp (EVar "manifestStringSexp") (EVar "value")))))
+(DFunDef false "manifestParamSexp" ((PCon "PProgram" (PVar "value"))) (EApp (EApp (EVar "node") (ELit (LString "program"))) (EListLit (EApp (EVar "manifestStringSexp") (EVar "value")))))
 (DFunDef false "manifestParamSexp" ((PCon "PSet" (PVar "value"))) (EApp (EApp (EVar "node") (ELit (LString "set"))) (EListLit (EApp (EApp (EApp (EVar "option") (ELit (LString "none"))) (ELam ((PVar "members")) (EApp (EApp (EVar "node") (ELit (LString "some"))) (EApp (EApp (EVar "map") (EVar "escStr")) (EVar "members"))))) (EVar "value")))))
 (DFunDef false "manifestParamSexp" ((PCon "PProduct" (PVar "axes"))) (EApp (EApp (EVar "node") (ELit (LString "axes"))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "name") (PVar "value"))) (EApp (EVar "slist") (EListLit (EApp (EVar "escStr") (EVar "name")) (EApp (EVar "manifestParamSexp") (EVar "value")))))) (EVar "axes"))))
 (DTypeSig false "manifestStringSexp" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))
@@ -988,6 +990,7 @@ manifestStringSexp = option "none" (value => node "some" [escStr value])
 (DFunDef false "manifestParamSexp" ((PCon "PUnit")) (ELit (LString "unit")))
 (DFunDef false "manifestParamSexp" ((PCon "PPrefix" (PVar "value"))) (EApp (EApp (EVar "node") (ELit (LString "prefix"))) (EListLit (EApp (EVar "manifestStringSexp") (EVar "value")))))
 (DFunDef false "manifestParamSexp" ((PCon "PPath" (PVar "value"))) (EApp (EApp (EVar "node") (ELit (LString "path"))) (EListLit (EApp (EVar "manifestStringSexp") (EVar "value")))))
+(DFunDef false "manifestParamSexp" ((PCon "PProgram" (PVar "value"))) (EApp (EApp (EVar "node") (ELit (LString "program"))) (EListLit (EApp (EVar "manifestStringSexp") (EVar "value")))))
 (DFunDef false "manifestParamSexp" ((PCon "PSet" (PVar "value"))) (EApp (EApp (EVar "node") (ELit (LString "set"))) (EListLit (EApp (EApp (EApp (EVar "option") (ELit (LString "none"))) (ELam ((PVar "members")) (EApp (EApp (EVar "node") (ELit (LString "some"))) (EApp (EApp (EMethodRef "map") (EVar "escStr")) (EVar "members"))))) (EVar "value")))))
 (DFunDef false "manifestParamSexp" ((PCon "PProduct" (PVar "axes"))) (EApp (EApp (EVar "node") (ELit (LString "axes"))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "name") (PVar "value"))) (EApp (EVar "slist") (EListLit (EApp (EVar "escStr") (EVar "name")) (EApp (EVar "manifestParamSexp") (EVar "value")))))) (EVar "axes"))))
 (DTypeSig false "manifestStringSexp" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))
