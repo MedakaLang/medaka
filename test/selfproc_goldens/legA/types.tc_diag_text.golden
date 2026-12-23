@@ -151,8 +151,9 @@ msgAtKey : String -> Option Loc -> String
 nameNotAuthorityMsg : String -> String
 namedParameters : Option (List String) -> String
 narrowsImplHeadMsg : String -> List String -> String -> String
-noImplAdvice : String -> String -> Int -> String
+noImplAdvice : String -> String -> Int -> List String -> String
 noImplFoundMsg : String -> List Mono -> String
+noImplImportAdvice : String -> String -> String -> String
 noMinimumClause : Int -> String
 nonExhaustiveMatchWarning : String
 notAFunctionHint : Option String -> String

@@ -2,9 +2,13 @@
 
 import frontend.ast.{Ty(..), TyConOrigin(..)}
 import types.repr.{IfaceRef(..)}
-import test.{expectEqual}
+import list.{sort}
+import string.{split}
+import test.{Expectation(..), expectEach, expectEqual, fail}
+import test_process.{underRoot}
 import types.impl_orphan.{
-  ImplOwner(..), ImplPlacement(..), implPlacement, implPlacementAmong
+  ImplOwner(..), ImplPlacement(..), builtinImplHome, implPlacement,
+  implPlacementAmong
 }
 import types.tc_diag_text.{orphanImplMsg}
 
@@ -191,3 +195,49 @@ test "an increment of a module declares what the other increments declare" =
         builtin "U8",
       ],
     ]
+
+-- The interfaces the stdlib module [home] declares an impl of at [ty], its own type.
+declaredAt : String -> String -> <Env, FileRead> Result String (List String)
+declaredAt home ty = do
+  source <- readFile (underRoot "stdlib/\{home}.mdk")
+  pure
+    (flatMap
+      (line => match split " " line
+        "export" :: "impl" :: iface :: head :: _ if head == ty => [iface]
+        _ => [])
+      (split "\n" source))
+
+-- Every interface some builtin type's module or the prelude has an impl of.
+asked : List String
+asked = [
+  "Eq",
+  "Ord",
+  "Num",
+  "Bounded",
+  "Hashable",
+  "Display",
+  "Debug",
+  "Filterable",
+  "Mappable",
+  "Foldable",
+  "Traversable",
+  "Semigroup",
+  "Monoid",
+  "Index",
+  "Slice",
+  "Arbitrary",
+]
+
+test "the interfaces a builtin type's home is named for are those its module declares" =
+  expectEach
+    (map
+      ((home, ty) => (
+        ty,
+        match declaredAt home ty
+          Err e => fail e
+          Ok declared =>
+            expectEqual
+              (sort declared)
+              (sort (filter (i => builtinImplHome i ty == Some home) asked)),
+      ))
+      homed)

@@ -7,7 +7,7 @@ import test.{Expectation(..), expectEach, expectEqual, fail}
 import test_process.{boundedVerb, medakaBin, withScratchDir}
 import fs.{makeDirAll}
 import list.{head}
-import string.{split, join, replaceAll}
+import string.{split, join, replaceAll, startsWith}
 import support.path.{dirOf}
 
 -- A project's files, by path under its directory.
@@ -353,3 +353,97 @@ main = println "x"
     [
       "error: main.mdk:5:9: performs <E> where only <E, FFI \"c\"> is allowed; two different effects share the name `E`: the performed one comes from module `a`, the allowed one from module `b`",
     ]
+
+-- ── what a report advises ─────────────────────────────────────────────────
+
+-- Runs `check` on `main.mdk` of [files] and compares the lines of its standard error
+-- that hold any of [marks] with [expected].
+lines : List String ->
+  Files ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+lines marks files expected = withScratchDir (dir =>
+  let ran = do
+    _ <- writeFiles dir files
+    boundedVerb (medakaBin ()) ["check", "\{dir}/main.mdk"]
+  match ran
+    Err e => fail e
+    Ok (_, _, err) =>
+      expectEqual
+        expected
+        (map
+          (replaceAll "\{dir}/" "")
+          (filter (l => any (m => startsWith m l) marks) (split "\n" err))))
+
+helps : Files -> List String -> <Exec, IO, FileRead, FileWrite> Expectation
+helps files expected =
+  lines ["  help: "] files (map (h => "  help: \{h}") expected)
+
+-- The headlines of [files], those with no source location included.
+headlines : Files -> List String -> <Exec, IO, FileRead, FileWrite> Expectation
+headlines files expected = lines ["error: ", "warning: "] files expected
+
+test "a missing impl is offered where the orphan rule lets it be written" =
+  let shape =
+    "export interface Desc a where\n  desc : a -> String\n\npublic export data T = MkT\n"
+  let twoModules =
+    use => [("shape.mdk", shape), ("main.mdk", "import shape.*\n\n\{use}\n")]
+  expectEach [
+    (
+      "the interface and the type are another module's",
+      helps (twoModules "main = println (desc MkT)") [
+        "write `impl Desc T` in `shape`",
+      ],
+    ),
+    (
+      "a derivable interface",
+      helps (twoModules "main = println (debug MkT)") [
+        "add `deriving (Debug)` to `T` or write `impl Debug T` in `shape`",
+      ],
+    ),
+    (
+      "the type is the module's own",
+      helps (twoModules "data Own = MkOwn\n\nmain = println (desc MkOwn)") [
+        "write `impl Desc Own`",
+      ],
+    ),
+    (
+      "the interface and the type are two other modules'",
+      helps
+        [
+          ("shape.mdk", shape),
+          ("other.mdk", "public export data Other = MkOther\n"),
+          (
+            "main.mdk",
+            "import shape.{desc}\nimport other.{Other(..)}\n\nmain = println (desc MkOther)\n",
+          ),
+        ]
+        ["write `impl Desc Other` in `shape` or `other`"],
+    ),
+  ]
+
+test "a goal on a type whose stdlib module is not imported names the module" =
+  let user =
+    imports body => [
+      (
+        "user.mdk",
+        "\{imports}export\nuse : U8 -> U8 -> Bool\nuse x y = \{body}\n",
+      ),
+      (
+        "main.mdk",
+        "import u8.{truncate}\nimport user.{use}\n\nmain = println (use (truncate 3) (truncate 4))\n",
+      ),
+    ]
+  expectEach [
+    (
+      "not imported",
+      helps (user "" "x == y") ["import `u8`, which declares `impl Eq U8`"],
+    ),
+    ("imported", checks (user "import u8\n\n" "x == y") []),
+    (
+      "an interface the module has no impl of",
+      helps (user "" "(_ => True) (x ++ y)") [],
+    ),
+  ]
+
+-- ── one report for a cycle or an overlap ──────────────────────────────────

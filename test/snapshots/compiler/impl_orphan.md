@@ -1,5 +1,5 @@
 # META
-source_lines=129
+source_lines=141
 stages=DESUGAR,MARK
 # SOURCE
 -- impl_orphan: decide whether an impl may be declared in a module.
@@ -61,6 +61,18 @@ builtinTypeHome "I32" = Some "i32"
 builtinTypeHome "I64" = Some "i64"
 builtinTypeHome "Array" = Some "array"
 builtinTypeHome _ = None
+
+-- The module a goal of a stdlib interface at a builtin type needs in scope: the type's
+-- `builtinTypeHome` when the impl is declared there, `None` when the prelude has it or
+-- there is none.
+export
+builtinImplHome : String -> String -> Option String
+builtinImplHome iface ty =
+  let declared = match ty
+    "Array" => ["Filterable"]
+    "U64" => ["Bounded", "Hashable", "Display", "Debug"]
+    _ => ["Eq", "Ord", "Num", "Bounded", "Hashable", "Display", "Debug"]
+  if elem iface declared then builtinTypeHome ty else None
 
 -- Where a name is declared: in one module, or (a `builtinTypeHome` type) by the
 -- stdlib as a whole, with the module that carries its impls named for the diagnostic.
@@ -160,6 +172,8 @@ declaredAmong _ (StdlibShared _) = False
 (DFunDef false "builtinTypeHome" ((PLit (LString "I64"))) (EApp (EVar "Some") (ELit (LString "i64"))))
 (DFunDef false "builtinTypeHome" ((PLit (LString "Array"))) (EApp (EVar "Some") (ELit (LString "array"))))
 (DFunDef false "builtinTypeHome" (PWild) (EVar "None"))
+(DTypeSig true "builtinImplHome" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "builtinImplHome" ((PVar "iface") (PVar "ty")) (EBlock (DoLet false false (PVar "declared") (EMatch (EVar "ty") (arm (PLit (LString "Array")) () (EListLit (ELit (LString "Filterable")))) (arm (PLit (LString "U64")) () (EListLit (ELit (LString "Bounded")) (ELit (LString "Hashable")) (ELit (LString "Display")) (ELit (LString "Debug")))) (arm PWild () (EListLit (ELit (LString "Eq")) (ELit (LString "Ord")) (ELit (LString "Num")) (ELit (LString "Bounded")) (ELit (LString "Hashable")) (ELit (LString "Display")) (ELit (LString "Debug")))))) (DoExpr (EIf (EApp (EApp (EVar "elem") (EVar "iface")) (EVar "declared")) (EApp (EVar "builtinTypeHome") (EVar "ty")) (EVar "None")))))
 (DData Private "Home" () ((variant "DeclaredIn" (ConPos (TyCon "String"))) (variant "StdlibShared" (ConPos (TyCon "String")))) ())
 (DTypeSig false "homeName" (TyFun (TyCon "Home") (TyCon "String")))
 (DFunDef false "homeName" ((PCon "DeclaredIn" (PVar "m"))) (EVar "m"))
@@ -223,6 +237,8 @@ declaredAmong _ (StdlibShared _) = False
 (DFunDef false "builtinTypeHome" ((PLit (LString "I64"))) (EApp (EVar "Some") (ELit (LString "i64"))))
 (DFunDef false "builtinTypeHome" ((PLit (LString "Array"))) (EApp (EVar "Some") (ELit (LString "array"))))
 (DFunDef false "builtinTypeHome" (PWild) (EVar "None"))
+(DTypeSig true "builtinImplHome" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "builtinImplHome" ((PVar "iface") (PVar "ty")) (EBlock (DoLet false false (PVar "declared") (EMatch (EVar "ty") (arm (PLit (LString "Array")) () (EListLit (ELit (LString "Filterable")))) (arm (PLit (LString "U64")) () (EListLit (ELit (LString "Bounded")) (ELit (LString "Hashable")) (ELit (LString "Display")) (ELit (LString "Debug")))) (arm PWild () (EListLit (ELit (LString "Eq")) (ELit (LString "Ord")) (ELit (LString "Num")) (ELit (LString "Bounded")) (ELit (LString "Hashable")) (ELit (LString "Display")) (ELit (LString "Debug")))))) (DoExpr (EIf (EApp (EApp (EDictApp "elem") (EVar "iface")) (EVar "declared")) (EApp (EVar "builtinTypeHome") (EVar "ty")) (EVar "None")))))
 (DData Private "Home" () ((variant "DeclaredIn" (ConPos (TyCon "String"))) (variant "StdlibShared" (ConPos (TyCon "String")))) ())
 (DTypeSig false "homeName" (TyFun (TyCon "Home") (TyCon "String")))
 (DFunDef false "homeName" ((PCon "DeclaredIn" (PVar "m"))) (EVar "m"))

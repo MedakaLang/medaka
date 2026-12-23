@@ -1781,14 +1781,28 @@ noImplFoundMsg iface args = "no impl of \{iface} for \{ppPredArgsShared args}"
 -- interface — including the `Semigroup` reject `a ++ b` now raises, and the
 -- pre-existing user-interface case (`No impl of Printable for Foo`).  For those the
 -- only real fix is to write the impl, so that is all we advise.
+--
+-- [homes] are the modules that may declare the impl, empty when the module being
+-- checked may.
 export
-noImplAdvice : String -> String -> Int -> String
-noImplAdvice iface n applied
-  | derivableIface iface =
-    "add `deriving (\{iface})` to `\{n}` or write `impl \{iface} \{head}`"
-  | otherwise = "write `impl \{iface} \{head}`"
+noImplAdvice : String -> String -> Int -> List String -> String
+noImplAdvice iface n applied homes
+  | derivableIface iface = "add `deriving (\{iface})` to `\{n}` or \{written}"
+  | otherwise = written
   where
-    head = implHeadText n applied
+    place =
+      if isEmptyL homes then
+        ""
+      else
+        " in \{joinWith " or " (map backticked homes)}"
+    written = "write `impl \{iface} \{implHeadText n applied}`\{place}"
+
+-- The help for a goal whose impl is in the stdlib module [home], which the module
+-- being checked does not import.
+export
+noImplImportAdvice : String -> String -> String -> String
+noImplImportAdvice iface n home =
+  "import `\{home}`, which declares `impl \{iface} \{n}`"
 
 -- How many arguments the head of [t] is applied to.
 export

@@ -669,7 +669,7 @@ test "no-impl hint is dropped for a stdlib-owned type" =
       ("TYPE ERROR: no impl of Eq for Box", [None]),
       (
         "TYPE ERROR: no impl of Eq for Box",
-        [Some "add `deriving (Eq)` to `Box` or write `impl Eq Box`"],
+        [Some "add `deriving (Eq)` to `Box` or write `impl Eq Box` in `boxes`"],
       ),
     )
     (
@@ -3601,7 +3601,7 @@ test "a missing impl of the prelude's interface for a stdlib module's type offer
 
 test "a missing impl for a type of a module the stdlib does not own offers the impl" =
   expectEqual
-    ["no impl of Addable for LibT\nhelp: write `impl Addable LibT`"]
+    ["no impl of Addable for LibT\nhelp: write `impl Addable LibT` in `lib`"]
     (noImplMessages (driveInputsFor None False []) libEntry)
 
 -- The labels a written `IO` stands for on `wasmgc/node`, as a message lists
