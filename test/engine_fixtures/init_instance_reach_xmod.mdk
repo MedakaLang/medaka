@@ -1,0 +1,28 @@
+-- `lib`'s values call `sh` at `Int` while this module's `impl Sh T` reads `w`, which is
+-- initialised after them: an initialiser reaches only the instances it names (#5289).
+-- `stored` holds the call in a lambda, `passed` runs such a lambda as it is
+-- initialised, and `called` reaches `sh` through a constrained function.  `late` does
+-- the same at `T`, so it follows `w`.
+import init_instance_reach_xmod.lib.{
+  Box(..), Sh, sh, stored, passed, called, twice
+}
+
+data T = T
+
+late : String
+late = twice T
+
+w : String
+w = "w" ++ "!"
+
+impl Sh T where
+  sh _ = w
+
+main =
+  println (sh T)
+  println (sh 5)
+  match stored
+    Box g => println (g 1)
+  println passed
+  println called
+  println late

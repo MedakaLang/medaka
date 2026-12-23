@@ -1,0 +1,26 @@
+public export data Box = Box (Int -> String)
+
+export interface Sh t where
+  sh : t -> String
+
+impl Sh Int where
+  sh n = "i\{debug n}"
+
+apply : (Int -> String) -> Int -> String
+apply f n = f n
+
+export
+twice : Sh t => t -> String
+twice x = sh x ++ sh x
+
+export
+stored : Box
+stored = Box (x => sh x)
+
+export
+passed : String
+passed = apply (x => sh x) 1
+
+export
+called : String
+called = twice 7

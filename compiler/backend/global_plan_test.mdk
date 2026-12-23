@@ -27,7 +27,7 @@ import support.ordmap.{omInsert}
 import support.util.{endsWith}
 import ir.core_walk.{bindName}
 import test_process.{underRoot}
-import test.{expectEach, expectEqual, expectNotEqual, fail}
+import test.{Expectation, expectEach, expectEqual, expectNotEqual, fail}
 
 program : String -> CProgram
 program src =
@@ -173,17 +173,17 @@ test "contiguity: one row per module, holding only that module's values" =
     ),
   ]
 
-test "dependency: what a value may reach precedes it, lambda bodies included" =
+mayReach : String -> String -> List String
+mayReach v w = [
+  "global init: `\{v}` may reach `\{w}`, which the module order places after it",
+]
+
+test "dependency: what a value may reach precedes it" =
   let cp = program """
     a = (c, 1)
     b = 5
     c = 40
     main = a
-    """
-  let closure = program """
-    d = n => c + n
-    c = 1
-    main = d 1
     """
   expectEach [
     (
@@ -193,18 +193,75 @@ test "dependency: what a value may reach precedes it, lambda bodies included" =
     (
       "a later dependency",
       expectEqual
-        [
-          "global init: `a` may reach `c`, which the module order places after it",
-        ]
+        (mayReach "a" "c")
         (verdict (carrying [("", ["a", "b", "c"])] cp)),
     ),
+  ]
+
+-- `v`'s closure reads `c`.  Placed before `c`, `v` is admitted exactly when its
+-- initialiser only stores the closure.
+test "dependency: a closure an initialiser stores is read by whoever calls it" =
+  let placed body =
+    let cp =
+      program
+        """
+    data Box = Box (Int -> Int)
+    data Rec = Rec { run : Int -> Int }
+    apply f n = f n
+    pick b n = if b then c else n
+    v = \{body}
+    c = 1
+    main = c
+    """
+    verdict (carrying [("", ["v", "c"])] cp)
+  let stores = [
+    "n => c + n",
+    "Box (n => c + n)",
+    "(1, [n => c + n])",
+    "Rec { run = n => c + n }",
+    "if 1 < 2 then Box (n => c + n) else Box (n => n)",
+    "Box (pick True)",
+    "Box (apply (n => c + n))",
+  ]
+  let runs = [
+    "c",
+    "Box (let k = c in n => k + n)",
+    "apply (n => c + n) 1",
+    "Box (apply (m => n => c + n) 1)",
+    "(n => c + n) 1",
+    "let g = n => c + n in g 1",
+    "pick True 1",
+    "(1, [pick True 1])",
+  ]
+  expectEach
+    (map (b => ("stores: \{b}", expectEqual [] (placed b))) stores
+      ++ map
+        (b => ("runs: \{b}", expectEqual (mayReach "v" "c") (placed b)))
+        runs)
+
+-- `v` may stay before `c`, but nothing that reads `v` may.
+test "dependency: a value that reads a stored closure is held to what it reads" =
+  let cp =
+    program
+      """
+    data Box = Box (Int -> Int)
+    run b n = match b
+      Box f => f n
+    v = Box (n => c + n)
+    c = 1
+    e = run v 2
+    main = e
+    """
+  expectEach [
     (
-      "a closure's body",
+      "after the closure's reads",
+      expectEqual [] (verdict (carrying [("", ["v", "c", "e"])] cp)),
+    ),
+    (
+      "before them",
       expectEqual
-        [
-          "global init: `d` may reach `c`, which the module order places after it",
-        ]
-        (verdict (carrying [("", ["d", "c"])] closure)),
+        (mayReach "e" "c")
+        (verdict (carrying [("", ["v", "e", "c"])] cp)),
     ),
   ]
 
@@ -309,9 +366,19 @@ coreNamed src (CProgram binds _ _ _ _ _) =
     [] => src
 
 -- The impl that `x`'s initialiser dispatches to is an orphan in `b`, which
--- imports `a`, so it reads a value initialised after `x`.  `check` admits it;
--- the dependency arm refuses it at emit.
-test "an orphan impl in a later module is refused at emit" =
+-- imports `a`, so it reads a value initialised after `x`.  `check` rejects the
+-- program; the dependency arm refuses it at emit when `x` runs the dispatch, also
+-- from a lambda it passes to a function, and has nothing to refuse when `x` stores it.
+test "an orphan impl in a later module is refused at emit when it runs" = expectEach
+  [
+    ("dispatched", orphanVerdict "Reads (desc MkT)" True),
+    ("in a lambda applied", orphanVerdict "Reads (run (_ => desc MkT))" True),
+    ("through a stored lambda", orphanVerdict "Reads (runLater later)" True),
+    ("in a lambda stored", orphanVerdict "Later (_ => desc MkT)" False),
+  ]
+
+orphanVerdict : String -> Bool -> <IO, FileRead> Expectation
+orphanVerdict body refused =
   let program = typedProgram [
     (
       "a",
@@ -321,9 +388,22 @@ test "an orphan impl in a later module is refused at emit" =
 
     public export data T = MkT
 
+    public export data Text = Reads String | Later (Int -> String)
+
+    run : (Int -> String) -> String
+    run f = f 0
+
+    runLater : Text -> String
+    runLater t = match t
+      Reads s => s
+      Later f => f 0
+
+    later : Text
+    later = Later (_ => desc MkT)
+
     export
-    x : String
-    x = desc MkT
+    x : Text
+    x = \{body}
     """,
     ),
     (
@@ -349,13 +429,138 @@ test "an orphan impl in a later module is refused at emit" =
   match program
     Err e => fail e
     Ok cp =>
-      let x = coreNamed "x" cp
-      let greeting = coreNamed "greeting" cp
-      expectEqual
-        [
-          "global init: `\{x}` may reach `\{greeting}`, which the module order places after it",
-        ]
-        (verdict cp)
+      let expected =
+        if refused then
+          mayReach (coreNamed "x" cp) (coreNamed "greeting" cp)
+        else
+          []
+      expectEqual expected (verdict cp)
+
+-- `a`'s values reach `sh` at `Int` alone, whether they store the call, run it or
+-- pass the instance to a function that makes it.  `main`'s `impl Sh T` reads `w`,
+-- which is initialised after all of them.
+test "dependency: a dispatch reaches the instances its evidence names" =
+  let program = typedProgram [
+    (
+      "a",
+      """
+    public export data Box = Box (Int -> String)
+
+    export interface Sh t where
+      sh : t -> String
+
+    impl Sh Int where
+      sh _ = "i"
+
+    apply : (Int -> String) -> Int -> String
+    apply f n = f n
+
+    export
+    viaDict : Sh t => t -> String
+    viaDict x = sh x
+
+    export
+    stored : Box
+    stored = Box (x => sh x)
+
+    export
+    passed : String
+    passed = apply (x => sh x) 1
+
+    export
+    called : String
+    called = viaDict 7
+    """,
+    ),
+    (
+      "main",
+      """
+    import a.{Sh, sh, viaDict, stored, passed, called}
+
+    data T = T
+
+    late : String
+    late = viaDict T
+
+    w : String
+    w = "w"
+
+    impl Sh T where
+      sh _ = w
+
+    main = (stored, passed, called, late)
+    """,
+    ),
+  ]
+  match program
+    Err e => fail e
+    Ok cp =>
+      let late = coreNamed "late" cp
+      let w = coreNamed "w" cp
+      let (CProgram binds cs ts impls ms facts) = cp
+      let swap row = match row
+        (m, [x, y]) => if x == w && y == late then (m, [late, w]) else row
+        _ => row
+      let early = CProgram binds cs ts impls ms { facts |
+        factInitOrder = map (map swap) facts.factInitOrder,
+      }
+      expectEach [
+        ("as ordered", expectEqual [] (verdict cp)),
+        (
+          "`late` before `w`",
+          expectEqual (mayReach late w) (verdict early),
+        ),
+      ]
+
+-- The typechecker gives `viaDict`'s given-routed call an edge to every local impl, so
+-- `v`, `u` and `w` are one group to it, ordered by source position.  Read through the
+-- evidence, `w` reaches `v` and not the reverse, but only from closures it stores.
+test "dependency: members of one initialisation group keep source order" =
+  let program = typedProgram [
+    (
+      "main",
+      """
+    data Box = Box (Int -> String)
+
+    interface Sh t where
+      sh : t -> String
+
+    impl Sh Int where
+      sh _ = "i"
+
+    data T = T
+
+    viaDict : Sh t => t -> Int -> String
+    viaDict t _ = sh t
+
+    run : Box -> Int -> String
+    run b n = match b
+      Box g => g n
+
+    w : Box
+    w = Box (x => run v x)
+
+    useV : Int -> Int -> String
+    useV _ n = run v n
+
+    u : Box
+    u = Box (useV 1)
+
+    v : Box
+    v = Box (x => viaDict 5 x)
+
+    impl Sh T where
+      sh _ = match run u 1
+        "" => run w 1
+        other => other
+
+    main = sh T
+    """,
+    ),
+  ]
+  match program
+    Err e => fail e
+    Ok cp => expectEqual [] (verdict cp)
 
 -- `v` reaches `w` through the method `sh` and its `impl Sh T`, and `w` reads `v`:
 -- one cycle across two modules.  The emitting lowering simplifies `w`, which must

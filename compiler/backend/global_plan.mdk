@@ -1,9 +1,18 @@
+import frontend.ast.{Lit(..)}
 import ir.core_ir.{
   CProgram(..),
+  CExpr(..),
+  CallMode(..),
+  CallSite(..),
+  CArm(..),
   CBind(..),
   CClause(..),
-  CImplEntry(..),
+  CField(..),
+  CImplEntry,
+  CStmt(..),
   DeclFacts,
+  entryKey,
+  entryMethod,
   isModuleMain,
   originModule,
 }
@@ -11,6 +20,7 @@ import backend.emit_support.{
   Mention(..),
   bindMentions,
   eagerReachMap,
+  exprMentions,
   implMentions,
 }
 import support.scc.{tarjanSCCs}
@@ -188,7 +198,7 @@ validateGlobalInit prog candidate =
 -- before the dependency arm so that its refusal is the one a reader sees.
 validateModuleOrder : CProgram -> List ModuleInit -> List String
 validateModuleOrder prog order =
-  let (CProgram binds _ _ impls _ facts) = prog
+  let (CProgram binds _ _ _ _ facts) = prog
   let values = map nameOf (filterList isValue binds)
   let placed = flatMap (m => m.values) order
   let ranks = rankNames placed 0 omEmpty
@@ -201,7 +211,7 @@ validateModuleOrder prog order =
         () => contiguityDefects facts order,
       ]
       ++ untyped
-      ++ [() => dependencyDefects binds impls placed ranks])
+      ++ [() => dependencyDefects prog placed ranks])
 
 firstDefect : List (Unit -> List String) -> List String
 firstDefect [] = []
@@ -257,22 +267,39 @@ contiguityDefects facts order =
           (filterList (n => originModule facts n /= row.module) row.values))
       order
 
--- Dependency: a value that [v] may reach and that lies outside [v]'s may-reach
--- component precedes [v].  Within a component the typechecker's rule I3 keeps
--- every initialiser from reading a member, so any order there is safe.  Eager
--- reach is not enough here: it follows an under-saturated application into its
--- callee as if it ran.
-dependencyDefects : List CBind ->
-  List CImplEntry ->
-  List String ->
-  OrdMap Int ->
-  List String
-dependencyDefects binds impls placed ranks =
+-- Dependency: every value that running [v]'s initialiser may read precedes [v].
+-- What runs is what the initialiser mentions outside the closures it only stores
+-- (`ranAtInit`), and then everything that may reach, lambda bodies included, since
+-- the code it runs may call any closure it finds.  A closure [v] stores runs once
+-- something reads [v], and a value whose initialiser reads [v] is held to all that
+-- [v] may reach.
+--
+-- Within a component the typechecker's rule I3 keeps every initialiser from
+-- reading a member, so any order there is safe.
+dependencyDefects : CProgram -> List String -> OrdMap Int -> List String
+dependencyDefects prog placed ranks =
+  let (CProgram binds ctorArities _ impls _ _) = prog
   let graph = mayReachGraph binds impls placed
   let g = components graph.nodes placed graph.adj
   let latest = latestReached g ranks
+  let ctors = omFromNames (map fst ctorArities) omEmpty
+  let arities = fold (m b => omInsert (nameOf b) (bindArity b) m) omEmpty binds
+  let bodies = fold (m b => omInsert (nameOf b) b m) omEmpty binds
+  -- the latest value that running [v]'s mention of the node [target] may read
+  let readThrough v target =
+    let c = owner g target
+    let outside = lookup None c latest
+    if c == owner g v then
+      outside
+    else
+      later outside (latestOf ranks (lookup [] c g.members))
   filterMap
     (v =>
+      let ran = match omLookup v bodies
+        Some (CBind _ [CClause [] body] _ _) => ranAtInit ctors arities body
+        _ => CLit LUnit
+      let starts = filterMap graph.target (exprMentions ran)
+      let latestRead = fold (best t => later best (readThrough v t)) None starts
       flatMap
         (reached =>
           let (rank, w) = reached
@@ -281,46 +308,99 @@ dependencyDefects binds impls placed ranks =
               "global init: `\{v}` may reach `\{w}`, which the module order places after it"
           else
             None)
-        (lookup None (owner g v) latest))
+        latestRead)
     placed
 
+bindArity : CBind -> Int
+bindArity (CBind _ ((CClause pats _) :: _) _ _) = length pats
+bindArity _ = 0
+
+-- An initialiser's body without the parts it only stores: a lambda, a function
+-- named or applied to too few arguments, in the position of the whole value or of a
+-- component the value is built from.  A lambda anywhere else is kept, since what it
+-- is passed to, or bound in reach of, may call it.  [ctors] holds the constructors
+-- and [arities] each top-level binding's parameter count, dictionaries included.
+ranAtInit : OrdMap Unit -> OrdMap Int -> CExpr -> CExpr
+ranAtInit ctors arities e0 = go e0
+  where
+    -- A shape the arms do not name is kept whole, which counts all of it as run.
+    -- lint-disable-next-line rule-walker-wildcard
+    go (CLam _ _) = stored
+    go (e@(CVar f _)) = if lookup 0 f arities > 0 then stored else e
+    go (e@(CDict f routes)) =
+      if lookup 0 f arities > length routes then stored else e
+    go (e@(CApp f args (CallSite mode _ _))) = match (mode, f)
+      (CallPartial _, _) => CTuple (map go args)
+      (_, CVar c _) => if omHasKey c ctors then CTuple (map go args) else e
+      _ => e
+    go (CStatic e) = go e
+    go (CTuple es) = CTuple (map go es)
+    go (CList es) = CTuple (map go es)
+    go (CArray es) = CTuple (map go es)
+    go (CBinPrim "::" h t _ _) = CTuple [go h, go t]
+    go (CRecord c fields) = CRecord c (map field fields)
+    go (CIf c t f) = CIf c (go t) (go f)
+    go (CLet recF pat rhs body) = CLet recF pat rhs (go body)
+    go (CLetGroup binds body) = CLetGroup binds (go body)
+    go (CBlock stmts) = CBlock (mapLast stmt stmts)
+    go (CMatch scrut arms) = CMatch scrut (map arm arms)
+    go (CDecision scrut arms tree) = CDecision scrut (map arm arms) tree
+    go e = e
+    stored = CLit LUnit
+    field (CField name ordinal e) = CField name ordinal (go e)
+    stmt (CSExpr e) = CSExpr (go e)
+    stmt s = s
+    arm (CArm pat guards body) = CArm pat guards (go body)
+    arm (CArmAlt pat guards i) = CArmAlt pat guards i
+
+mapLast : (a -> a) -> List a -> List a
+mapLast _ [] = []
+mapLast f [x] = [f x]
+mapLast f (x :: xs) = x :: mapLast f xs
+
+-- [target] is the node a mention reaches, if the program holds it.
 data MayReachGraph = MayReachGraph {
   nodes : List String,
   adj : OrdMap (List String),
+  target : Mention -> Option String,
 }
 
 -- The graph of what [roots] may reach: one node per top-level bind, per impl
--- entry and per method.  A method mention reaches the method's node, and the
--- method's node every impl entry of that method, so a mention costs one edge.
--- Impl entry and method node names hold a space, which no bind name can.  A
--- component holding a reached node is reached whole, so the components of this
--- subgraph are those of the whole program.
+-- entry, per instance and per method.  An instance's node reaches every entry of
+-- it, since a dictionary carries every slot, and a method's node every impl entry
+-- of that method, so a mention costs one edge.  The names of these nodes hold a
+-- space, which no bind name can.  A component holding a reached node is reached
+-- whole, so the components of this subgraph are those of the whole program.
 mayReachGraph : List CBind -> List CImplEntry -> List String -> MayReachGraph
 mayReachGraph binds impls roots =
   let bindIndex = fold (m b => omInsert (nameOf b) b m) omEmpty binds
   let entries = mapWithIndex (i e => ("impl " ++ intToString i, e)) impls
   let entryIndex = fold (m (key, e) => omInsert key e m) omEmpty entries
-  let methods =
+  let groups =
     fold
-      (m (key, CImplEntry method _ _ _) =>
-        let node = "method " ++ method
-        omInsert node (key :: lookup [] node m) m)
+      (m (key, e) =>
+        fold
+          (m2 node => omInsert node (key :: lookup [] node m2) m2)
+          m
+          ["method " ++ entryMethod e, "instance " ++ entryKey e])
       omEmpty
       entries
-  let targets mentions = filterMap (mentionTarget bindIndex methods) mentions
+  let target mention = mentionTarget bindIndex groups mention
+  let targets mentions = filterMap target mentions
   let successors node = match omLookup node bindIndex
     Some b => targets (bindMentions b)
     None => match omLookup node entryIndex
       Some e => targets (implMentions e)
-      None => lookup [] node methods
-  reachFrom successors roots omEmpty []
+      None => lookup [] node groups
+  let (nodes, adj) = reachFrom successors roots omEmpty []
+  MayReachGraph { nodes = nodes, adj = adj, target = target }
 
 reachFrom : (String -> List String) ->
   List String ->
   OrdMap (List String) ->
   List String ->
-  MayReachGraph
-reachFrom _ [] adj seen = MayReachGraph { nodes = reverseL seen, adj = adj }
+  (List String, OrdMap (List String))
+reachFrom _ [] adj seen = (reverseL seen, adj)
 reachFrom successors (n :: todo) adj seen =
   if omHasKey n adj then
     reachFrom successors todo adj seen
@@ -337,20 +417,19 @@ mentionTarget bindSet _ (MentionName x) =
   else
     let mangled = encodePair preludeModuleId x
     if omHasKey mangled bindSet then Some mangled else None
-mentionTarget _ methods (MentionMethod m) =
-  let node = "method " ++ m
-  if omHasKey node methods then Some node else None
+mentionTarget _ groups (MentionInstance key) =
+  groupTarget groups ("instance " ++ key)
+mentionTarget _ groups (MentionMethod m) = groupTarget groups ("method " ++ m)
+
+groupTarget : OrdMap (List String) -> String -> Option String
+groupTarget groups node = if omHasKey node groups then Some node else None
 
 -- For each component, the latest-placed value it may reach outside itself, as
 -- (rank, name), folded in the order Tarjan emits components (dependencies
 -- first).  A component that reaches nothing has no entry.
 latestReached : Components -> OrdMap Int -> OrdMap (Option (Int, String))
 latestReached g ranks =
-  let own c =
-    fold
-      (best n => later best (map (r => (r, n)) (omLookup n ranks)))
-      None
-      (lookup [] c g.members)
+  let own c = latestOf ranks (lookup [] c g.members)
   fold
     (acc c =>
       omInsert
@@ -362,6 +441,11 @@ latestReached g ranks =
         acc)
     omEmpty
     g.ids
+
+-- The latest-placed of [names], with its rank.
+latestOf : OrdMap Int -> List String -> Option (Int, String)
+latestOf ranks names =
+  fold (best n => later best (map (r => (r, n)) (omLookup n ranks))) None names
 
 later : Option (Int, String) -> Option (Int, String) -> Option (Int, String)
 later best None = best

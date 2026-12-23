@@ -181,7 +181,7 @@ scattered places, moved rather than reinvented:
 | Field | Today |
 |---|---|
 | reachability roots and edges | `ir/dce.mdk` (pre-lower) and `backend/wasm_reach.mdk` (post-lower, Wasm only) |
-| global initialization order | `EmitPlan.globalInit` carries `moduleOrder`, one row per module in the order the typechecker recorded (`DeclFacts.factInitOrder`), built once by `backend/global_plan.mdk` and validated against Core: membership, module contiguity, and that a value follows every value it may reach. No emitter sorts, and no global is lazy |
+| global initialization order | `EmitPlan.globalInit` carries `moduleOrder`, one row per module in the order the typechecker recorded (`DeclFacts.factInitOrder`), built once by `backend/global_plan.mdk` and validated against Core: membership, module contiguity, and that a value follows every value its initialiser may read. No emitter sorts, and no global is lazy |
 | TRMC eligibility and groups | `backend/trmc_analysis.mdk`'s predicates, computed once by `buildEmitPlan` (`EmitPlan.trmc`, `EmitPlan.dispGroups`) and read by both backends |
 | linkage map and injectivity | `private_mangle`; of the three X-L.H guards, the module-symbol guard runs in `private_mangle.mangleUnits`, and the impl-symbol and dict-tag guards are `core_validate` arms (`validateImplSymbolInjectivity`, `validateDictTags`) each emitter runs before it writes any text |
 | reachable extern requirements | per-backend extern ladders |
