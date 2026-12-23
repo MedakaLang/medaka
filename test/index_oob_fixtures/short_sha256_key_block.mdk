@@ -1,0 +1,8 @@
+-- `foldKeyBlock` reads 64 bytes with no bounds test, so it refuses any other length.
+import bytes.{encodeUtf8}
+import crypto.sha256.{foldKeyBlock}
+
+main : <Stdout> Unit
+main =
+  let (word, _, _, _, _, _, _, _) = foldKeyBlock (encodeUtf8 "12345678")
+  println (debug word)
