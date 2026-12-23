@@ -722,7 +722,11 @@ emitTreeKeys ask d = match (ask.askShipped, ask.askFront)
         seedStore store inputs d.fdMods (resolvedModules d.fdResolved) !misses
       let keys =
         map
-          (_ => RecordingForFiles (graphIdOf d.fdMods).giSteps pending.spSeeded)
+          (_ =>
+            RecordingForFiles
+              (graphIdOf d.fdMods).giSteps
+              pending.spSeeded
+              pending.spContent)
           (resolvedPreludeKey d.fdResolved)
       (keys, map (_ => pending) keys)
     None =>

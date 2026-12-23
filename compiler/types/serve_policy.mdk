@@ -102,6 +102,7 @@ export data ServeState = ServeState {
   ssForFiles : Bool,
   ssReplayTrees : Bool,
   ssSeeded : OrdMap String,
+  ssContent : OrdMap String,
   ssCompleted : CompletedMains,
   ssCapture : OrdMap Unit,
   ssKeys : List (Option String),
@@ -134,12 +135,15 @@ serveStateOf ops capture gctx modules (chain, keys) =
     RecordingWithFiles ks files => (True, False, files, ks)
     RecordingWithValues ks _ => (True, False, omEmpty, ks)
     RecordingWithTrees ks files => (True, True, files, ks)
-    RecordingForFiles ks files => (True, True, files, ks)
+    RecordingForFiles ks files _ => (True, True, files, ks)
     ReadOnly ks => (False, False, omEmpty, ks)
     ReadOnlyTrees ks => (False, True, omEmpty, ks)
   let forFiles = match keys
-    RecordingForFiles _ _ => True
+    RecordingForFiles _ _ _ => True
     _ => False
+  let content = match keys
+    RecordingForFiles _ _ ids => ids
+    _ => omEmpty
   ServeState {
     ssOps = ops,
     ssTrees = False,
@@ -147,6 +151,7 @@ serveStateOf ops capture gctx modules (chain, keys) =
     ssForFiles = forFiles,
     ssReplayTrees = replayTrees,
     ssSeeded = seeded,
+    ssContent = content,
     ssCompleted = match keys
       RecordingWithValues _ values => values
       _ => emptyCompletedMains,
@@ -542,7 +547,7 @@ recordChecked st key before mctx own private done =
           Some (freezeModuleTrees mid payload.dpMarked published before mctx)
         else
           None
-      let mi =
+      let frozen =
         freezeModuleInterface
           key
           (freshModuleSerial ())
@@ -553,6 +558,7 @@ recordChecked st key before mctx own private done =
           mctx
           trees
           (not st.ssForFiles || omHasKey mid st.ssCapture)
+      let mi = { frozen | miContent = optionOr "" (omLookup mid st.ssContent) }
       recordModuleInterface mi
       (
         (

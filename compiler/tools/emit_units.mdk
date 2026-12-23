@@ -32,9 +32,8 @@ import backend.package_plan.{
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 import driver.loader.{loadedSourceDigest, loadedSourceOf}
 import driver.prelude_write.{writeAllAtomically}
-import frontend.ast.{BinderId(..), Decl(..), Loc(..), bareDecl, noDeclLoc}
-import frontend.ast_codec.{declsSExp}
-import frontend.decl_heads.{declHeads}
+import frontend.ast.{BinderId(..), Decl(..), Loc(..), noDeclLoc}
+import frontend.decl_heads.{observedDecls}
 import frontend.desugar.{freshBinderId}
 import frontend.visibility.{useModuleIds}
 import ir.core_ir.{
@@ -83,12 +82,12 @@ import backend.llvm_emit.{
   withUnit,
 }
 import hash_map.{HashMap, new, get, insertInPlace}
-import list.{range, reverse, sort, sortOn, zip}
+import list.{range, reverse, sort, sortOn}
 import string.{join, startsWith}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup, omSize
 }
-import support.sexp_value.{SExp(..), renderSExp}
+import support.sexp_value.{SExp(..)}
 import support.stage_count.{stageExit}
 import support.util.{joinNl, listLen}
 import types.capability_manifest.{ManifestRequirement(..)}
@@ -432,7 +431,7 @@ unitKey run state mid decls = match run.runStore
 -- The digest of everything a unit that sees the unit [mid] is lowered from:
 -- its rows and its emitter facts as the store holds them, the ids the program
 -- gives its types and its file, and its declarations as another module reads
--- them (`readByOthers`).
+-- them (`frontend.decl_heads.observedDecls`).
 interfaceDigest : UnitRun -> String -> List Decl -> String -> String -> String
 interfaceDigest run mid decls rowsText factsText =
   sha256Hex
@@ -441,57 +440,8 @@ interfaceDigest run mid decls rowsText factsText =
         ++ [
           sha256Hex rowsText,
           sha256Hex factsText,
-          sha256Hex (readByOthers mid decls),
+          sha256Hex (observedDecls mid decls),
         ]))
-
--- The declarations of module [mid] that another module is checked and lowered
--- against, as text that holds no location and no binder id.  A unit that sees
--- the module is lowered from its type, interface, effect and extern
--- declarations whole (`bodiless`), and from the types of its own expressions,
--- which the checker decides from the module's signatures, from the body of a
--- function that has no signature, and from any definition that takes no
--- parameter, whose being a value or not it reads
--- (`types/tc_groups.clausesDenoteValue`).  So the one body left out is that of
--- a function with a signature and parameters, and of an impl method with
--- parameters (`frontend.decl_heads`), a `test` and a `prop`.
-readByOthers : String -> List Decl -> String
-readByOthers mid decls =
-  let signed = omFromNames (flatMap signedName decls) omEmpty
-  renderSExp
-    (unplaced
-      mid
-      (declsSExp
-        (filterMap
-          (readDecl signed)
-          (zip decls (declHeads (_ => True) decls)))))
-
--- What is read of a declaration, given it whole and as `declHeads` leaves it
--- with every function kept.
-readDecl : OrdMap Unit -> (Decl, Decl) -> Option Decl
-readDecl signed (whole, headed) = match bareDecl whole
-  DFunDef _ name (_ :: _) _ _ _ if omHasKey name signed => None
-  DLetGroup _ _ => Some whole
-  _ => Some headed
-
-signedName : Decl -> List String
-signedName decl = match bareDecl decl
-  DTypeSig _ name _ _ => [name]
-  _ => []
-
--- [tree] with each location and each binder or evidence id of module [mid]
--- replaced by one atom.  `frontend.ast_codec` writes a location as a file atom
--- and four numbers, or as `z`, and an id as the module atom and a number;
--- every other list starts with its constructor's tag, a number.
-unplaced : String -> SExp -> SExp
-unplaced _ (SList [SAtom file, SAtom a, SAtom b, SAtom c, SAtom d])
-  | not (isNumber file) && all isNumber [a, b, c, d] = SAtom "z"
-unplaced mid (SList [SAtom owner, SAtom n])
-  | owner == mid && isNumber n = SAtom "b"
-unplaced mid (SList items) = SList (map (unplaced mid) items)
-unplaced _ atom = atom
-
-isNumber : String -> Bool
-isNumber text = isSome (stringToInt text)
 
 -- The ids [identity] gives the types module [mid] declares and its file.
 identityRows : PackageIdentity ->

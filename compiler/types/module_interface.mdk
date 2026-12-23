@@ -233,6 +233,9 @@ public export data ModuleInterface = ModuleInterface {
   miKey : ModuleKey,
   miKeyText : String,
   miSerial : Int,
+  -- What importers observe of the module, as a digest, when the drive that
+  -- holds it names modules by that (`StepKeys.RecordingForFiles`); else "".
+  miContent : String,
   miRow : ModDiags,
   miExports : List (String, FrozenExport),
   miPrivate : List (String, FrozenExport),
@@ -413,6 +416,7 @@ freezeModuleInterface key serial row exports private before mctx trees served =
     miKey = key,
     miKeyText = moduleKeyText key,
     miSerial = serial,
+    miContent = "",
     miRow = row,
     miExports = map (b => (fst b, freezeExport (snd b))) exports,
     miPrivate =
@@ -804,10 +808,12 @@ freshModuleSerial _ =
   moduleCacheRef := { cache | mcSerial = next }
   next
 
--- What an importer's key carries for this module: its serial, in decimal.
+-- What an importer's key carries for this module: the digest of what importers
+-- observe of it when the drive gave it one, else its serial, in decimal.
 export
 moduleInterfaceIdentity : ModuleInterface -> String
-moduleInterfaceIdentity mi = intToString mi.miSerial
+moduleInterfaceIdentity mi =
+  if mi.miContent == "" then intToString mi.miSerial else mi.miContent
 
 export
 moduleCacheHit : ModuleKey -> Option ModuleInterface

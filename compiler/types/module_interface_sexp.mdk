@@ -230,7 +230,7 @@ optionList (Some x) = SList [x]
 -- build error here until it has an arm.  The fields the module header notes as
 -- not written are bound to `_`.
 interfaceNode : ModuleInterface -> SExp
-interfaceNode (ModuleInterface _key _keyText _serial row exports _private dispatchIdx dataCtors ctorPop recordPop funSlots funSlotsQual declared declaredQual methodSlots methodSlotsQual schemeObls existentials patternAuth anyEx _evTable binders topIds grants sticky _view _trees) = tagged
+interfaceNode (ModuleInterface _key _keyText _serial _content row exports _private dispatchIdx dataCtors ctorPop recordPop funSlots funSlotsQual declared declaredQual methodSlots methodSlotsQual schemeObls existentials patternAuth anyEx _evTable binders topIds grants sticky _view _trees) = tagged
   "module-interface"
   [
     modDiagsNode row,
@@ -458,6 +458,7 @@ decInterface key path (SList [SAtom "module-interface", n1, n2, n3, n4, n5, n6, 
       miKey = key,
       miKeyText = moduleKeyText key,
       miSerial = freshModuleSerial (),
+      miContent = "",
       miRow = row,
       miExports = exports,
       miPrivate = [],

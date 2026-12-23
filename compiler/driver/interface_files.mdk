@@ -18,7 +18,7 @@ import frontend.visibility.{useModuleIds}
 import types.effect_rows.{Atom}
 import types.module_interface.{
   FileKey(..), ModuleKey(..), ModuleInterface(..), ModuleTrees(..),
-  fileKeysFromDigests, moduleInterfaceIdentity, moduleSourceKey,
+  fileKeysFromDigests, fileKeyText, moduleInterfaceIdentity, moduleSourceKey,
   seedModuleInterfaces, forgetModuleInterfaces, moduleKeyText
 }
 import types.module_interface_sexp.{
@@ -42,7 +42,7 @@ import frontend.parser.{parseLocatedResult}
 import types.tc_types.{DriveInputs(..)}
 import types.invocation_basis.{captureModulesOf}
 import types.serve_policy.{fileServable, headedModules, ServedLibraries(..)}
-import frontend.decl_heads.{declHeads}
+import frontend.decl_heads.{declHeads, observedDecls}
 import driver.main_autoprint.{isDriverPin}
 import types.publish.{TcDiag}
 import types.interface_frame.{InterfaceFault(..), KeyGate, sha256Hex}
@@ -895,12 +895,15 @@ export data FactReceipt =
 
 data FactMemo = FactMemo (OrdMap FactReceipt) (Ref (OrdMap FactReceipt))
 
--- [TreeFiles floor declarations base]: a module's tree files are read beside the
--- path [base] gives it under its key, its source path for the files `interface
--- write` leaves.
+-- [TreeFiles floor declarations base content]: a module's tree files are read
+-- beside the path [base] gives it under its key, its source path for the files
+-- `interface write` leaves.  [content] names each module the drive will name by
+-- a digest of what importers observe of it: a module whose import is one of
+-- them is seeded whether or not that import is, since the drive gives the
+-- import the same identity when it checks it.
 data SeedFiles =
   | FactFiles (Option FactMemo)
-  | TreeFiles Int (OrdMap (List Decl)) (LoadedModule -> FileKey -> String)
+  | TreeFiles Int (OrdMap (List Decl)) (LoadedModule -> FileKey -> String) (OrdMap String)
 
 export
 seedSessionFacts : Ref (OrdMap FactReceipt) ->
@@ -949,7 +952,11 @@ seedStdlibTreeFiles stop inputs owned loaded desugared =
     Some floor =>
       let done =
         seedFilesFrom
-          (TreeFiles floor (omFromPairs desugared omEmpty) (m _ => m.lmPath))
+          (TreeFiles
+            floor
+            (omFromPairs desugared omEmpty)
+            (m _ => m.lmPath)
+            omEmpty)
           inputs
           owned
           loaded
@@ -990,22 +997,69 @@ seedModules source keyed =
 -- [loaded] before its entry is a candidate, its files hang off the path [base]
 -- gives its key, and no stale line is reported, a miss being the store's ordinary
 -- case.  Returns the seeded identities and each candidate with its key.  Without
--- a held prelude nothing is seeded.
+-- a held prelude nothing is seeded.  With [cutoff] a module's key holds, for each
+-- import, a digest of what the import's importers observe
+-- (`frontend.decl_heads.observedDecls`, and the same of its own imports) in place
+-- of a digest of its source, and that digest is the identity the drive names
+-- the import by, returned second: a change to an import that no importer
+-- observes leaves the module's files in use.
 export
-seedStoredTreeFiles : (FileKey -> String) ->
+seedStoredTreeFiles : Bool ->
+  (FileKey -> String) ->
   PreludeInputs ->
   List LoadedDecls ->
   List (String, List Decl) ->
-  <IO> (OrdMap String, List (LoadedModule, FileKey))
-seedStoredTreeFiles base inputs loaded desugared =
+  <IO> (OrdMap String, OrdMap String, List (LoadedModule, FileKey))
+seedStoredTreeFiles cutoff base inputs loaded desugared =
   let mods = filterMap loadedModuleOf (initList loaded)
-  let keyed = zip mods (moduleFileKeys inputs mods)
+  let declarations = omFromPairs desugared omEmpty
+  let (content, keys) =
+    if cutoff then
+      observedFileKeys inputs declarations mods
+    else
+      (omEmpty, moduleFileKeys inputs mods)
+  let keyed = zip mods keys
   match heldPreludeEvCounter ()
-    None => (omEmpty, keyed)
+    None => (omEmpty, omEmpty, keyed)
     Some floor =>
-      let source =
-        TreeFiles floor (omFromPairs desugared omEmpty) (_ key => base key)
-      ((seedModules source keyed).sdSeeded, keyed)
+      let source = TreeFiles floor declarations (_ key => base key) content
+      ((seedModules source keyed).sdSeeded, content, keyed)
+
+-- `moduleFileKeys` with each import named by what its importers observe, and
+-- each module's identity: the digest of its key as an import.
+observedFileKeys : PreludeInputs ->
+  OrdMap (List Decl) ->
+  List LoadedModule ->
+  (OrdMap String, List FileKey)
+observedFileKeys inputs declarations mods =
+  let observed =
+    fileKeysFromDigests
+      sha256Hex
+      moduleFormatVersion
+      [
+        preludeSourceHash inputs.pnRuntimeSrc,
+        preludeSourceHash inputs.pnCoreSrc,
+      ]
+      inputs.pnCompiler
+      (map
+        (m => (
+          m.lmId,
+          match omLookup m.lmId declarations
+            Some decls => sha256Hex (observedDecls m.lmId decls)
+            None => loadedSourceDigest m.lmPath m.lmSource,
+          m.lmImports,
+        ))
+        mods)
+  (
+    omFromPairs
+      (map (key => (key.fkModule, sha256Hex (fileKeyText key))) observed)
+      omEmpty,
+    map
+      ((m, key) => { key |
+        fkSource = loadedSourceDigest m.lmPath m.lmSource,
+      })
+      (zip mods observed),
+  )
 
 loadedModuleOf : LoadedDecls -> <IO> Option LoadedModule
 loadedModuleOf (mid, path, decls) =
@@ -1083,27 +1137,36 @@ seedOne : SeedFiles ->
 seedOne source join ids st (m, key) =
   let beside = match source
     FactFiles _ => m.lmPath
-    TreeFiles _ _ base => base m key
+    TreeFiles _ _ base _ => base m key
   let path = match source
     FactFiles _ => moduleInterfacePath beside
-    TreeFiles _ _ _ => beside ++ "e"
+    TreeFiles _ _ _ _ => beside ++ "e"
+  let content = match source
+    FactFiles _ => omEmpty
+    TreeFiles _ _ _ named => named
   if not
-    (all (i => omHasKey i st.sdSeeded || not (omHasKey i ids)) m.lmImports) then
+    (all
+      (i =>
+        omHasKey i st.sdSeeded || not (omHasKey i ids) || omHasKey i content)
+      m.lmImports) then
     let header = match source
       FactFiles _ => factsFileCodec
-      TreeFiles _ _ _ => treeFileCodec ""
+      TreeFiles _ _ _ _ => treeFileCodec ""
     withVerdict st m (headerVerdict header key path)
   else match readFile path
     Err _ => withVerdict st m FileMissing
     Ok text =>
-      let receiver = receiverKey join st m
+      let receiver = receiverKey join content st m
       let decoded = readSeedSection source beside key join receiver text
       match decoded
         Err fault => withVerdict st m (FileStale (faultComponent fault))
         Ok (_, None) => withVerdict st m FileMissing
         Ok (high, Some (stored, carried)) => match seedValue source m stored
           None => withVerdict st m (FileStale "binder span")
-          Some mi =>
+          Some read =>
+            let mi = { read |
+              miContent = optionOr "" (omLookup m.lmId content),
+            }
             seedModuleInterfaces [mi]
             withVerdict
               { st |
@@ -1146,7 +1209,7 @@ readSeedSection source path key join receiver text =
             omInsert key.fkModule (FactReceipt text key high mi carried) !kept
           decoded
         _ => decoded
-    TreeFiles _ _ _ => do
+    TreeFiles _ _ _ _ => do
       facts <- mapErr
         (_ => StaleKey "interface (.mdki) missing")
         (readFile (moduleInterfacePath path))
@@ -1157,7 +1220,7 @@ seedValue : SeedFiles ->
   ModuleInterface ->
   Option ModuleInterface
 seedValue (FactFiles _) _ mi = Some mi
-seedValue (TreeFiles floor declarations _) m mi = do
+seedValue (TreeFiles floor declarations _ _) m mi = do
   trees <- mi.miTrees
   decls <- omLookup m.lmId declarations
   source <- binderSpan trees.mtMarked
@@ -1174,14 +1237,22 @@ withVerdict st m verdict =
 
 -- The key a read-only drive looks [m] up under, given the identities seeded so
 -- far: each import that is a seeded stdlib module with its identity, and no
--- other import (the prelude), as that drive names them.
-receiverKey : List Atom -> SeedState -> LoadedModule -> ModuleKey
-receiverKey join st m = ModuleKey {
+-- other import (the prelude), as that drive names them.  An import [content]
+-- names has that identity, seeded or checked.
+receiverKey : List Atom ->
+  OrdMap String ->
+  SeedState ->
+  LoadedModule ->
+  ModuleKey
+receiverKey join content st m = ModuleKey {
   mkModule = m.lmId,
   mkSource = moduleSourceKey m.lmId m.lmPath m.lmSource,
   mkImports =
     filterMap
-      (i => map (ident => (i, ident)) (omLookup i st.sdSeeded))
+      (i =>
+        map
+          (ident => (i, ident))
+          (orElse (omLookup i content) (omLookup i st.sdSeeded)))
       m.lmImports,
   mkGraph = joinKey join,
 }
