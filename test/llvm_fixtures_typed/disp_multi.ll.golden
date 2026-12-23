@@ -285,7 +285,7 @@ declare void @mdk_stash_run_stdout(i64)
 declare void @mdk_set_abort_report(i64, i64)
 declare void @mdk_enable_run_stdout_flush(i64)
 
-; mdk-module program
+; mdk-module module.5f5f757365725f5f
 define internal fastcc void @mdk.init.5f5f757365725f5f() {
 entry:
   %t0 = call fastcc i64 @mdk.impl.496e74.7a65726f()
@@ -302,14 +302,14 @@ entry:
   call fastcc void @mdk.init.5f5f757365725f5f()
   %t1 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f666c61675a65726f
   %t2 = alloca i64
-  %t4 = icmp eq i64 %t1, 8589934593
+  %t4 = icmp eq i64 %t1, 519527834058753
   br i1 %t4, label %conyes5, label %connext5
 conyes5:
   %t6 = load i64, ptr @mdk.global.6d356635663735373336353732356635665f5f696e745a65726f
   store i64 %t6, ptr %t2
   br label %decend3
 connext5:
-  %t7 = icmp eq i64 %t1, 8589934595
+  %t7 = icmp eq i64 %t1, 519527834058755
   br i1 %t7, label %conyes8, label %connext8
 conyes8:
   store i64 199, ptr %t2
@@ -332,7 +332,7 @@ entry:
 ; mdk-module impl.5f5f757365725f5f3a3a5a65726f7c5f5f757365725f5f2e466c61677c.7a65726f
 define internal fastcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f466c6167.7a65726f() {
 entry:
-  ret i64 8589934593
+  ret i64 519527834058753
 }
 
 ; mdk-module program

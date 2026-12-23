@@ -285,7 +285,7 @@ declare void @mdk_stash_run_stdout(i64)
 declare void @mdk_set_abort_report(i64, i64)
 declare void @mdk_enable_run_stdout_flush(i64)
 
-; mdk-module program
+; mdk-module module.5f5f757365725f5f
 define internal fastcc void @mdk.init.5f5f757365725f5f() {
 entry:
   %t0 = notail call ptr @mdk_alloc_fields(i64 32)

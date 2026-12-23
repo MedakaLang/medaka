@@ -301,7 +301,7 @@ entry:
   store double 4.0, ptr %t5
   %t6 = ptrtoint ptr %t4 to i64
   %t7 = notail call ptr @mdk_alloc_fields(i64 24)
-  store i64 4294967296, ptr %t7
+  store i64 243361436925952, ptr %t7
   %t8 = getelementptr i8, ptr %t7, i64 8
   store i64 %t3, ptr %t8
   %t9 = getelementptr i8, ptr %t7, i64 16
@@ -319,7 +319,7 @@ entry:
   store double 2.0, ptr %t16
   %t17 = ptrtoint ptr %t15 to i64
   %t18 = notail call ptr @mdk_alloc_fields(i64 24)
-  store i64 4294967296, ptr %t18
+  store i64 243361436925952, ptr %t18
   %t19 = getelementptr i8, ptr %t18, i64 8
   store i64 %t14, ptr %t19
   %t20 = getelementptr i8, ptr %t18, i64 16

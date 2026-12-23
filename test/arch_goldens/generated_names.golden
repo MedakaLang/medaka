@@ -277,6 +277,7 @@ types.runtime_types runtimeTypeName "RTU64" unspellable	1
 types.runtime_types runtimeTypeName "RTU8" unspellable	1
 types.runtime_types runtimeTypeName "RTUnit" unspellable	1
 types.runtime_types runtimeTypeName "RTValue" unspellable	1
+types.symbol_origins modulePrefix "@" unspellable	1
 types.target_profile backendName "eval" spellable	1
 types.target_profile backendName "llvm" spellable	1
 types.target_profile backendName "wasmgc" spellable	1
