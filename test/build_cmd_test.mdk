@@ -339,13 +339,17 @@ sameRun sets code needles whole units = match (
   runWith sets whole,
   runWith sets units,
 )
-  (Ok (wc, wo, we), Ok (uc, uo, ue)) => expectAll [
-    labelFail "the whole build's exit" (expectEqual code wc),
-    labelFail "the whole build's stderr" (expectTextContainsAll needles we),
-    labelFail
-      "the unit build against the whole build"
-      (expectEqual (wc, wo, we) (uc, uo, ue)),
-  ]
+  (Ok (wholeCode, wo, we), Ok (uc, uo, ue)) =>
+    if wholeCode /= code then
+      fail
+        "the whole build exited \{intToString wholeCode}, not \{intToString code}: \{we}"
+    else
+      expectAll [
+        labelFail "the whole build's stderr" (expectTextContainsAll needles we),
+        labelFail
+          "the unit build against the whole build"
+          (expectEqual (wholeCode, wo, we) (uc, uo, ue)),
+      ]
   (Err e, _) => fail "could not run \{whole}: \{e}"
   (_, Err e) => fail "could not run \{units}: \{e}"
 
@@ -764,7 +768,9 @@ test "unit build: several lowering processes store what one stores" = withScratc
           "the stores"
           (match boundedVerb "diff" ["-r", serial, parallel]
             Err e => fail e
-            Ok (code, out, err) => expectEqual (0, "", "") (code, out, err)),
+            Ok (0, "", "") => pass
+            Ok (code, out, err) =>
+              fail "diff -r exited \{intToString code}:\n\{out}\{err}"),
         match storedUnits serial
           Err e => fail e
           Ok n => expectAtLeast 4 n,
