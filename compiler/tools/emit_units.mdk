@@ -83,7 +83,7 @@ import backend.llvm_emit.{
   withUnit,
 }
 import hash_map.{HashMap, new, get, insertInPlace}
-import list.{indexed, range, reverse, sort, sortOn}
+import list.{range, reverse, sort, sortOn, zip}
 import string.{join, startsWith}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omLookup, omSize
@@ -418,7 +418,7 @@ unitKey run state mid decls = match run.runStore
           (sha256Hex
             (joinNl
               ([
-                  "mdk-unit-5",
+                  "mdk-unit-6",
                   store.storeCompiler,
                   run.runKeyConfig,
                   mid,
@@ -448,17 +448,30 @@ interfaceDigest run mid decls rowsText factsText =
 -- against, as text that holds no location and no binder id.  A unit that sees
 -- the module is lowered from its type, interface, effect and extern
 -- declarations whole (`bodiless`), and from the types of its own expressions,
--- which the checker decides from the module's declarations as an importer
--- reads them: `frontend.decl_heads.declHeads`, the view a served module is
--- checked against.  A function with no signature stays whole here, since its
--- body is what its type is inferred from.
+-- which the checker decides from the module's signatures, from the body of a
+-- function that has no signature, and from any definition that takes no
+-- parameter, whose being a value or not it reads
+-- (`types/tc_groups.clausesDenoteValue`).  So the one body left out is that of
+-- a function with a signature and parameters, and of an impl method with
+-- parameters (`frontend.decl_heads`), a `test` and a `prop`.
 readByOthers : String -> List Decl -> String
 readByOthers mid decls =
   let signed = omFromNames (flatMap signedName decls) omEmpty
   renderSExp
     (unplaced
       mid
-      (declsSExp (declHeads (name => not (omHasKey name signed)) decls)))
+      (declsSExp
+        (filterMap
+          (readDecl signed)
+          (zip decls (declHeads (_ => True) decls)))))
+
+-- What is read of a declaration, given it whole and as `declHeads` leaves it
+-- with every function kept.
+readDecl : OrdMap Unit -> (Decl, Decl) -> Option Decl
+readDecl signed (whole, headed) = match bareDecl whole
+  DFunDef _ name (_ :: _) _ _ _ if omHasKey name signed => None
+  DLetGroup _ _ => Some whole
+  _ => Some headed
 
 signedName : Decl -> List String
 signedName decl = match bareDecl decl
