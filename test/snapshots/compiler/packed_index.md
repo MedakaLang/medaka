@@ -1,5 +1,5 @@
 # META
-source_lines=384
+source_lines=501
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/packed_index.mdk — a `RefIndex` as a few flat arrays, to be kept
@@ -156,101 +156,216 @@ locOf : Int -> Int -> Loc
 locOf start end =
   Loc "" (placeLine start) (placeCol start) (placeLine end) (placeCol end)
 
--- The rows of [groups], one group after another, and where each group starts.
-packRows : Int -> List (List (List Int)) -> (Array Int, Array Int)
-packRows width groups =
-  let total = fold (n g => n + length g) 0 groups
-  let rows = arrayMake (total * width) 0
-  let starts = arrayMake (length groups + 1) 0
-  let at = Ref 0
-  let group = Ref 0
-  each
-    (g =>
-      each
-        (row =>
-          each
-            (x =>
-              arraySetUnsafe !at x rows
-              at := !at + 1)
-            row)
-        g
-      group := !group + 1
-      arraySetUnsafe !group (!at / width) starts)
-    groups
-  (rows, starts)
+-- # One file
 
--- The rows [table] files under [key], oldest first.
-filed : HashMap String (Ref (List a)) -> String -> List a
-filed table key = match hmGet key table
-  Some rows => reverse !rows
-  None => []
+-- What the index recorded walking one file, [fpTexts] and [fpPaths] being the keys,
+-- names and files its rows number.  A row of [fpSites] is a text, a path and what the
+-- site is to the key as one number, and the place; one of [fpTokens] a place and a
+-- text; one of [fpLoose] as in `pxLoose`.  [fpRuns] says how many rows of [fpTokens]
+-- are of which path, in order.
+export data FilePack = FilePack {
+  fpTexts : Array String,
+  fpPaths : Array String,
+  fpSites : Array Int,
+  fpTokens : Array Int,
+  fpRuns : Array Int,
+  fpLoose : Array Int,
+}
 
+fileSiteWidth : Int
+fileSiteWidth = 4
+
+-- Numbers for texts as they are first met, and the texts in that order.
+data Numbering = Numbering {
+  nmOf : HashMap String Int,
+  nmOrder : Ref (List String),
+}
+
+newNumbering : Unit -> Numbering
+newNumbering () = Numbering { nmOf = hmNew (), nmOrder = Ref [] }
+
+numberIn : Numbering -> String -> Int
+numberIn numbering text = match hmGet text numbering.nmOf
+  Some n => n
+  None =>
+    let n = H.size numbering.nmOf
+    hmSet text n numbering.nmOf
+    numbering.nmOrder := text :: !numbering.nmOrder
+    n
+
+numbered : Numbering -> Array String
+numbered numbering = arrayFromList (reverse !numbering.nmOrder)
+
+rowCount : HashMap String (Ref (List a)) -> Int
+rowCount table = fold (n rows => n + length !rows) 0 (H.values table)
+
+-- The rows of [index], which is what one file recorded, oldest first under each key.
 export
-pack : RefIndex -> PackedIndex
-pack index =
-  let numbers = hmNew ()
-  let order = Ref []
-  let number text = match hmGet text numbers
-    Some n => n
-    None =>
-      let n = H.size numbers
-      hmSet text n numbers
-      order := text :: !order
-      n
-  let files = hmNew ()
-  let paths = Ref []
-  let file path = match hmGet path files
-    Some n => n
-    None =>
-      let n = H.size files
-      hmSet path n files
-      paths := path :: !paths
-      n
-  each (key => ignore (number key)) (H.keys index.defs)
-  each (key => ignore (number key)) (H.keys index.refs)
-  each (key => ignore (number key)) (H.keys index.imports)
-  let siteKeys = reverse !order
-  each (path => ignore (file path)) (H.keys index.occ)
-  let tokenPaths = reverse !paths
-  let siteRow kind (path, loc) = [file path * 4 + kind, startOf loc, endOf loc]
-  let (sites, siteStart) =
-    packRows
-      siteWidth
-      (map
-        (key =>
-          map (siteRow siteDef) (filed index.defs key)
-            ++ map (siteRow siteUse) (filed index.refs key)
-            ++ map (siteRow siteImport) (filed index.imports key))
-        siteKeys)
-  let tokenRow (loc, key) = [startOf loc, endOf loc, number key]
-  let (tokens, tokenStart) =
-    packRows
-      tokenWidth
-      (map (path => map tokenRow (filed index.occ path)) tokenPaths)
-  let looseRow u =
-    let (start, end) = match u.luAt
-      Some loc => (startOf loc, endOf loc)
-      None => (-1, -1)
-    [
-      number u.luKey,
-      number u.luName,
-      file u.luUri,
-      u.luFirst,
-      u.luLast,
-      start,
-      end,
-      if u.luBinder then 1 else 0,
-    ]
-  let (loose, _) =
-    packRows
-      looseWidth
-      (map
-        (path => map looseRow (filed index.looseIn path))
-        (H.keys index.looseIn))
+packFile : RefIndex -> FilePack
+packFile index =
+  let texts = newNumbering ()
+  let paths = newNumbering ()
+  let sites =
+    arrayMake
+      (fileSiteWidth
+        * (rowCount index.defs + rowCount index.refs + rowCount index.imports))
+      0
+  let at = Ref 0
+  let put rows x =
+    arraySetUnsafe !at x rows
+    at := !at + 1
+  let fileSites kind table =
+    each
+      ((key, rows) =>
+        let k = numberIn texts key
+        each
+          ((path, loc) =>
+            put sites k
+            put sites (numberIn paths path * 4 + kind)
+            put sites (startOf loc)
+            put sites (endOf loc))
+          (reverse !rows))
+      (H.entries table)
+  fileSites siteDef index.defs
+  fileSites siteUse index.refs
+  fileSites siteImport index.imports
+  let tokens = arrayMake (tokenWidth * rowCount index.occ) 0
+  at := 0
+  let runs =
+    flatMap
+      ((path, rows) =>
+        each
+          ((loc, key) =>
+            put tokens (startOf loc)
+            put tokens (endOf loc)
+            put tokens (numberIn texts key))
+          (reverse !rows)
+        [numberIn paths path, length !rows])
+      (H.entries index.occ)
+  let loose = arrayMake (looseWidth * rowCount index.looseIn) 0
+  at := 0
+  each
+    ((_, rows) =>
+      each
+        (u =>
+          let (start, end) = match u.luAt
+            Some loc => (startOf loc, endOf loc)
+            None => (-1, -1)
+          put loose (numberIn texts u.luKey)
+          put loose (numberIn texts u.luName)
+          put loose (numberIn paths u.luUri)
+          put loose u.luFirst
+          put loose u.luLast
+          put loose start
+          put loose end
+          put loose (if u.luBinder then 1 else 0))
+        (reverse !rows))
+    (H.entries index.looseIn)
+  FilePack {
+    fpTexts = numbered texts,
+    fpPaths = numbered paths,
+    fpSites = sites,
+    fpTokens = tokens,
+    fpRuns = arrayFromList runs,
+    fpLoose = loose,
+  }
+
+-- # Every file
+
+-- The index of the files that recorded [packs], in their order.  Nothing here reads a
+-- row's text: a pack's numbers are mapped to the whole's once for each text it has.
+export
+assemble : List FilePack -> PackedIndex
+assemble packs =
+  let texts = newNumbering ()
+  let paths = newNumbering ()
+  let mapped =
+    map
+      (pack => (
+        pack,
+        arrayFromList (map (numberIn texts) (toList pack.fpTexts)),
+        arrayFromList (map (numberIn paths) (toList pack.fpPaths)),
+      ))
+      packs
+  let textCount = H.size texts.nmOf
+  let pathCount = H.size paths.nmOf
+  -- how many sites each key has and how many tokens each file, then where each starts
+  let siteStart = arrayMake (textCount + 1) 0
+  let tokenStart = arrayMake (pathCount + 1) 0
+  let looseCount = Ref 0
+  each
+    ((pack, textOf, pathOf) =>
+      eachIndex (arrayLength pack.fpSites / fileSiteWidth) (row =>
+        let k =
+          arrayGetUnsafe
+            (arrayGetUnsafe (row * fileSiteWidth) pack.fpSites)
+            textOf
+        arraySetUnsafe (k + 1) (arrayGetUnsafe (k + 1) siteStart + 1) siteStart)
+      eachIndex (arrayLength pack.fpRuns / 2) (run =>
+        let f = arrayGetUnsafe (arrayGetUnsafe (run * 2) pack.fpRuns) pathOf
+        arraySetUnsafe
+          (f + 1)
+          (arrayGetUnsafe (f + 1) tokenStart
+            + arrayGetUnsafe (run * 2 + 1) pack.fpRuns)
+          tokenStart)
+      looseCount := !looseCount + arrayLength pack.fpLoose)
+    mapped
+  runningSum siteStart
+  runningSum tokenStart
+  let sites = arrayMake (arrayGetUnsafe textCount siteStart * siteWidth) 0
+  let tokens = arrayMake (arrayGetUnsafe pathCount tokenStart * tokenWidth) 0
+  let loose = arrayMake !looseCount 0
+  let siteNext = arrayMake textCount 0
+  let tokenNext = arrayMake pathCount 0
+  let looseAt = Ref 0
+  each
+    ((pack, textOf, pathOf) =>
+      eachIndex (arrayLength pack.fpSites / fileSiteWidth) (row =>
+        let from = row * fileSiteWidth
+        let k = arrayGetUnsafe (arrayGetUnsafe from pack.fpSites) textOf
+        let tag = arrayGetUnsafe (from + 1) pack.fpSites
+        let to =
+          (arrayGetUnsafe k siteStart + arrayGetUnsafe k siteNext) * siteWidth
+        arraySetUnsafe k (arrayGetUnsafe k siteNext + 1) siteNext
+        arraySetUnsafe to (arrayGetUnsafe (tag / 4) pathOf * 4 + tag % 4) sites
+        arraySetUnsafe (to + 1) (arrayGetUnsafe (from + 2) pack.fpSites) sites
+        arraySetUnsafe (to + 2) (arrayGetUnsafe (from + 3) pack.fpSites) sites)
+      let fromRow = Ref 0
+      eachIndex (arrayLength pack.fpRuns / 2) (run =>
+        let f = arrayGetUnsafe (arrayGetUnsafe (run * 2) pack.fpRuns) pathOf
+        eachIndex (arrayGetUnsafe (run * 2 + 1) pack.fpRuns) (_ =>
+          let from = !fromRow * tokenWidth
+          let to =
+            (arrayGetUnsafe f tokenStart + arrayGetUnsafe f tokenNext)
+              * tokenWidth
+          arraySetUnsafe f (arrayGetUnsafe f tokenNext + 1) tokenNext
+          arraySetUnsafe to (arrayGetUnsafe from pack.fpTokens) tokens
+          arraySetUnsafe
+            (to + 1)
+            (arrayGetUnsafe (from + 1) pack.fpTokens)
+            tokens
+          arraySetUnsafe
+            (to + 2)
+            (arrayGetUnsafe (arrayGetUnsafe (from + 2) pack.fpTokens) textOf)
+            tokens
+          fromRow := !fromRow + 1))
+      eachIndex (arrayLength pack.fpLoose) (i =>
+        let x = arrayGetUnsafe i pack.fpLoose
+        let field = i % looseWidth
+        let y =
+          if field < 2 then
+            arrayGetUnsafe x textOf
+          else if field == 2 then
+            arrayGetUnsafe x pathOf
+          else
+            x
+        arraySetUnsafe (!looseAt + i) y loose)
+      looseAt := !looseAt + arrayLength pack.fpLoose)
+    mapped
   PackedIndex {
-    pxTexts = packTexts (reverse !order),
-    pxPaths = arrayFromList (reverse !paths),
-    pxFiles = files,
+    pxTexts = packTexts (reverse !texts.nmOrder),
+    pxPaths = numbered paths,
+    pxFiles = paths.nmOf,
     pxSites = sites,
     pxSiteStart = siteStart,
     pxTokens = tokens,
@@ -258,8 +373,10 @@ pack index =
     pxLoose = loose,
   }
 
-ignore : a -> Unit
-ignore _ = ()
+-- Each element becomes the sum of those up to it.
+runningSum : Array Int -> Unit
+runningSum xs = eachIndex (arrayLength xs - 1) (i =>
+  arraySetUnsafe (i + 1) (arrayGetUnsafe i xs + arrayGetUnsafe (i + 1) xs) xs)
 
 -- # Queries
 
@@ -443,14 +560,24 @@ allLooseUses px = looseWhere px (_ _ _ => True)
 (DFunDef false "endOf" ((PCon "Loc" PWild PWild PWild (PVar "line") (PVar "col"))) (EApp (EApp (EVar "place") (EVar "line")) (EVar "col")))
 (DTypeSig false "locOf" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Loc"))))
 (DFunDef false "locOf" ((PVar "start") (PVar "end")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EApp (EVar "placeLine") (EVar "start"))) (EApp (EVar "placeCol") (EVar "start"))) (EApp (EVar "placeLine") (EVar "end"))) (EApp (EVar "placeCol") (EVar "end"))))
-(DTypeSig false "packRows" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))) (TyTuple (TyApp (TyCon "Array") (TyCon "Int")) (TyApp (TyCon "Array") (TyCon "Int"))))))
-(DFunDef false "packRows" ((PVar "width") (PVar "groups")) (EBlock (DoLet false false (PVar "total") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "n") (PVar "g")) (EBinOp "+" (EVar "n") (EApp (EVar "length") (EVar "g"))))) (ELit (LInt 0))) (EVar "groups"))) (DoLet false false (PVar "rows") (EApp (EApp (EVar "arrayMake") (EBinOp "*" (EVar "total") (EVar "width"))) (ELit (LInt 0)))) (DoLet false false (PVar "starts") (EApp (EApp (EVar "arrayMake") (EBinOp "+" (EApp (EVar "length") (EVar "groups")) (ELit (LInt 1)))) (ELit (LInt 0)))) (DoLet false false (PVar "at") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "group") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "g")) (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "row")) (EApp (EApp (EVar "each") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EUnOp "!" (EVar "at"))) (EVar "x")) (EVar "rows"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "at")) (EBinOp "+" (EUnOp "!" (EVar "at")) (ELit (LInt 1)))))))) (EVar "row")))) (EVar "g"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "group")) (EBinOp "+" (EUnOp "!" (EVar "group")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EUnOp "!" (EVar "group"))) (EBinOp "/" (EUnOp "!" (EVar "at")) (EVar "width"))) (EVar "starts")))))) (EVar "groups"))) (DoExpr (ETuple (EVar "rows") (EVar "starts")))))
-(DTypeSig false "filed" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyVar "a")))) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "filed" ((PVar "table") (PVar "key")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "key")) (EVar "table")) (arm (PCon "Some" (PVar "rows")) () (EApp (EVar "reverse") (EUnOp "!" (EVar "rows")))) (arm (PCon "None") () (EListLit))))
-(DTypeSig true "pack" (TyFun (TyCon "RefIndex") (TyCon "PackedIndex")))
-(DFunDef false "pack" ((PVar "index")) (EBlock (DoLet false false (PVar "numbers") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "order") (EApp (EVar "Ref") (EListLit))) (DoLet false true (PVar "number") (ELam ((PVar "text")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "text")) (EVar "numbers")) (arm (PCon "Some" (PVar "n")) () (EVar "n")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "n") (EApp (EVar "H.size") (EVar "numbers"))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "text")) (EVar "n")) (EVar "numbers"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "order")) (EBinOp "::" (EVar "text") (EUnOp "!" (EVar "order"))))) (DoExpr (EVar "n"))))))) (DoLet false false (PVar "files") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "paths") (EApp (EVar "Ref") (EListLit))) (DoLet false true (PVar "file") (ELam ((PVar "path")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "files")) (arm (PCon "Some" (PVar "n")) () (EVar "n")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "n") (EApp (EVar "H.size") (EVar "files"))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "path")) (EVar "n")) (EVar "files"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "paths")) (EBinOp "::" (EVar "path") (EUnOp "!" (EVar "paths"))))) (DoExpr (EVar "n"))))))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "key")) (EApp (EVar "ignore") (EApp (EVar "number") (EVar "key"))))) (EApp (EVar "H.keys") (EFieldAccess (EVar "index") "defs")))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "key")) (EApp (EVar "ignore") (EApp (EVar "number") (EVar "key"))))) (EApp (EVar "H.keys") (EFieldAccess (EVar "index") "refs")))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "key")) (EApp (EVar "ignore") (EApp (EVar "number") (EVar "key"))))) (EApp (EVar "H.keys") (EFieldAccess (EVar "index") "imports")))) (DoLet false false (PVar "siteKeys") (EApp (EVar "reverse") (EUnOp "!" (EVar "order")))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "path")) (EApp (EVar "ignore") (EApp (EVar "file") (EVar "path"))))) (EApp (EVar "H.keys") (EFieldAccess (EVar "index") "occ")))) (DoLet false false (PVar "tokenPaths") (EApp (EVar "reverse") (EUnOp "!" (EVar "paths")))) (DoLet false true (PVar "siteRow") (ELam ((PVar "kind")) (ELam ((PTuple (PVar "path") (PVar "loc"))) (EListLit (EBinOp "+" (EBinOp "*" (EApp (EVar "file") (EVar "path")) (ELit (LInt 4))) (EVar "kind")) (EApp (EVar "startOf") (EVar "loc")) (EApp (EVar "endOf") (EVar "loc")))))) (DoLet false false (PTuple (PVar "sites") (PVar "siteStart")) (EApp (EApp (EVar "packRows") (EVar "siteWidth")) (EApp (EApp (EVar "map") (ELam ((PVar "key")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "siteRow") (EVar "siteDef"))) (EApp (EApp (EVar "filed") (EFieldAccess (EVar "index") "defs")) (EVar "key"))) (EApp (EApp (EVar "map") (EApp (EVar "siteRow") (EVar "siteUse"))) (EApp (EApp (EVar "filed") (EFieldAccess (EVar "index") "refs")) (EVar "key")))) (EApp (EApp (EVar "map") (EApp (EVar "siteRow") (EVar "siteImport"))) (EApp (EApp (EVar "filed") (EFieldAccess (EVar "index") "imports")) (EVar "key")))))) (EVar "siteKeys")))) (DoLet false true (PVar "tokenRow") (ELam ((PTuple (PVar "loc") (PVar "key"))) (EListLit (EApp (EVar "startOf") (EVar "loc")) (EApp (EVar "endOf") (EVar "loc")) (EApp (EVar "number") (EVar "key"))))) (DoLet false false (PTuple (PVar "tokens") (PVar "tokenStart")) (EApp (EApp (EVar "packRows") (EVar "tokenWidth")) (EApp (EApp (EVar "map") (ELam ((PVar "path")) (EApp (EApp (EVar "map") (EVar "tokenRow")) (EApp (EApp (EVar "filed") (EFieldAccess (EVar "index") "occ")) (EVar "path"))))) (EVar "tokenPaths")))) (DoLet false true (PVar "looseRow") (ELam ((PVar "u")) (EBlock (DoLet false false (PTuple (PVar "start") (PVar "end")) (EMatch (EFieldAccess (EVar "u") "luAt") (arm (PCon "Some" (PVar "loc")) () (ETuple (EApp (EVar "startOf") (EVar "loc")) (EApp (EVar "endOf") (EVar "loc")))) (arm (PCon "None") () (ETuple (EUnOp "-" (ELit (LInt 1))) (EUnOp "-" (ELit (LInt 1))))))) (DoExpr (EListLit (EApp (EVar "number") (EFieldAccess (EVar "u") "luKey")) (EApp (EVar "number") (EFieldAccess (EVar "u") "luName")) (EApp (EVar "file") (EFieldAccess (EVar "u") "luUri")) (EFieldAccess (EVar "u") "luFirst") (EFieldAccess (EVar "u") "luLast") (EVar "start") (EVar "end") (EIf (EFieldAccess (EVar "u") "luBinder") (ELit (LInt 1)) (ELit (LInt 0)))))))) (DoLet false false (PTuple (PVar "loose") PWild) (EApp (EApp (EVar "packRows") (EVar "looseWidth")) (EApp (EApp (EVar "map") (ELam ((PVar "path")) (EApp (EApp (EVar "map") (EVar "looseRow")) (EApp (EApp (EVar "filed") (EFieldAccess (EVar "index") "looseIn")) (EVar "path"))))) (EApp (EVar "H.keys") (EFieldAccess (EVar "index") "looseIn"))))) (DoExpr (ERecordCreate "PackedIndex" ((fa "pxTexts" (EApp (EVar "packTexts") (EApp (EVar "reverse") (EUnOp "!" (EVar "order"))))) (fa "pxPaths" (EApp (EVar "arrayFromList") (EApp (EVar "reverse") (EUnOp "!" (EVar "paths"))))) (fa "pxFiles" (EVar "files")) (fa "pxSites" (EVar "sites")) (fa "pxSiteStart" (EVar "siteStart")) (fa "pxTokens" (EVar "tokens")) (fa "pxTokenStart" (EVar "tokenStart")) (fa "pxLoose" (EVar "loose")))))))
-(DTypeSig false "ignore" (TyFun (TyVar "a") (TyCon "Unit")))
-(DFunDef false "ignore" (PWild) (ELit LUnit))
+(DData Abstract "FilePack" () ((variant "FilePack" (ConNamed (field "fpTexts" (TyApp (TyCon "Array") (TyCon "String"))) (field "fpPaths" (TyApp (TyCon "Array") (TyCon "String"))) (field "fpSites" (TyApp (TyCon "Array") (TyCon "Int"))) (field "fpTokens" (TyApp (TyCon "Array") (TyCon "Int"))) (field "fpRuns" (TyApp (TyCon "Array") (TyCon "Int"))) (field "fpLoose" (TyApp (TyCon "Array") (TyCon "Int")))))) ())
+(DTypeSig false "fileSiteWidth" (TyCon "Int"))
+(DFunDef false "fileSiteWidth" () (ELit (LInt 4)))
+(DData Private "Numbering" () ((variant "Numbering" (ConNamed (field "nmOf" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Int"))) (field "nmOrder" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))))))) ())
+(DTypeSig false "newNumbering" (TyFun (TyCon "Unit") (TyCon "Numbering")))
+(DFunDef false "newNumbering" ((PLit LUnit)) (ERecordCreate "Numbering" ((fa "nmOf" (EApp (EVar "hmNew") (ELit LUnit))) (fa "nmOrder" (EApp (EVar "Ref") (EListLit))))))
+(DTypeSig false "numberIn" (TyFun (TyCon "Numbering") (TyFun (TyCon "String") (TyCon "Int"))))
+(DFunDef false "numberIn" ((PVar "numbering") (PVar "text")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "text")) (EFieldAccess (EVar "numbering") "nmOf")) (arm (PCon "Some" (PVar "n")) () (EVar "n")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "n") (EApp (EVar "H.size") (EFieldAccess (EVar "numbering") "nmOf"))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "text")) (EVar "n")) (EFieldAccess (EVar "numbering") "nmOf"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "numbering") "nmOrder")) (EBinOp "::" (EVar "text") (EUnOp "!" (EFieldAccess (EVar "numbering") "nmOrder"))))) (DoExpr (EVar "n"))))))
+(DTypeSig false "numbered" (TyFun (TyCon "Numbering") (TyApp (TyCon "Array") (TyCon "String"))))
+(DFunDef false "numbered" ((PVar "numbering")) (EApp (EVar "arrayFromList") (EApp (EVar "reverse") (EUnOp "!" (EFieldAccess (EVar "numbering") "nmOrder")))))
+(DTypeSig false "rowCount" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyVar "a")))) (TyCon "Int")))
+(DFunDef false "rowCount" ((PVar "table")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "n") (PVar "rows")) (EBinOp "+" (EVar "n") (EApp (EVar "length") (EUnOp "!" (EVar "rows")))))) (ELit (LInt 0))) (EApp (EVar "H.values") (EVar "table"))))
+(DTypeSig true "packFile" (TyFun (TyCon "RefIndex") (TyCon "FilePack")))
+(DFunDef false "packFile" ((PVar "index")) (EBlock (DoLet false false (PVar "texts") (EApp (EVar "newNumbering") (ELit LUnit))) (DoLet false false (PVar "paths") (EApp (EVar "newNumbering") (ELit LUnit))) (DoLet false false (PVar "sites") (EApp (EApp (EVar "arrayMake") (EBinOp "*" (EVar "fileSiteWidth") (EBinOp "+" (EBinOp "+" (EApp (EVar "rowCount") (EFieldAccess (EVar "index") "defs")) (EApp (EVar "rowCount") (EFieldAccess (EVar "index") "refs"))) (EApp (EVar "rowCount") (EFieldAccess (EVar "index") "imports"))))) (ELit (LInt 0)))) (DoLet false false (PVar "at") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false true (PVar "put") (ELam ((PVar "rows")) (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EUnOp "!" (EVar "at"))) (EVar "x")) (EVar "rows"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "at")) (EBinOp "+" (EUnOp "!" (EVar "at")) (ELit (LInt 1))))))))) (DoLet false true (PVar "fileSites") (ELam ((PVar "kind")) (ELam ((PVar "table")) (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "key") (PVar "rows"))) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EVar "numberIn") (EVar "texts")) (EVar "key"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "path") (PVar "loc"))) (EBlock (DoExpr (EApp (EApp (EVar "put") (EVar "sites")) (EVar "k"))) (DoExpr (EApp (EApp (EVar "put") (EVar "sites")) (EBinOp "+" (EBinOp "*" (EApp (EApp (EVar "numberIn") (EVar "paths")) (EVar "path")) (ELit (LInt 4))) (EVar "kind")))) (DoExpr (EApp (EApp (EVar "put") (EVar "sites")) (EApp (EVar "startOf") (EVar "loc")))) (DoExpr (EApp (EApp (EVar "put") (EVar "sites")) (EApp (EVar "endOf") (EVar "loc"))))))) (EApp (EVar "reverse") (EUnOp "!" (EVar "rows")))))))) (EApp (EVar "H.entries") (EVar "table")))))) (DoExpr (EApp (EApp (EVar "fileSites") (EVar "siteDef")) (EFieldAccess (EVar "index") "defs"))) (DoExpr (EApp (EApp (EVar "fileSites") (EVar "siteUse")) (EFieldAccess (EVar "index") "refs"))) (DoExpr (EApp (EApp (EVar "fileSites") (EVar "siteImport")) (EFieldAccess (EVar "index") "imports"))) (DoLet false false (PVar "tokens") (EApp (EApp (EVar "arrayMake") (EBinOp "*" (EVar "tokenWidth") (EApp (EVar "rowCount") (EFieldAccess (EVar "index") "occ")))) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "at")) (ELit (LInt 0)))) (DoLet false false (PVar "runs") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "path") (PVar "rows"))) (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "loc") (PVar "key"))) (EBlock (DoExpr (EApp (EApp (EVar "put") (EVar "tokens")) (EApp (EVar "startOf") (EVar "loc")))) (DoExpr (EApp (EApp (EVar "put") (EVar "tokens")) (EApp (EVar "endOf") (EVar "loc")))) (DoExpr (EApp (EApp (EVar "put") (EVar "tokens")) (EApp (EApp (EVar "numberIn") (EVar "texts")) (EVar "key"))))))) (EApp (EVar "reverse") (EUnOp "!" (EVar "rows"))))) (DoExpr (EListLit (EApp (EApp (EVar "numberIn") (EVar "paths")) (EVar "path")) (EApp (EVar "length") (EUnOp "!" (EVar "rows")))))))) (EApp (EVar "H.entries") (EFieldAccess (EVar "index") "occ")))) (DoLet false false (PVar "loose") (EApp (EApp (EVar "arrayMake") (EBinOp "*" (EVar "looseWidth") (EApp (EVar "rowCount") (EFieldAccess (EVar "index") "looseIn")))) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "at")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple PWild (PVar "rows"))) (EApp (EApp (EVar "each") (ELam ((PVar "u")) (EBlock (DoLet false false (PTuple (PVar "start") (PVar "end")) (EMatch (EFieldAccess (EVar "u") "luAt") (arm (PCon "Some" (PVar "loc")) () (ETuple (EApp (EVar "startOf") (EVar "loc")) (EApp (EVar "endOf") (EVar "loc")))) (arm (PCon "None") () (ETuple (EUnOp "-" (ELit (LInt 1))) (EUnOp "-" (ELit (LInt 1))))))) (DoExpr (EApp (EApp (EVar "put") (EVar "loose")) (EApp (EApp (EVar "numberIn") (EVar "texts")) (EFieldAccess (EVar "u") "luKey")))) (DoExpr (EApp (EApp (EVar "put") (EVar "loose")) (EApp (EApp (EVar "numberIn") (EVar "texts")) (EFieldAccess (EVar "u") "luName")))) (DoExpr (EApp (EApp (EVar "put") (EVar "loose")) (EApp (EApp (EVar "numberIn") (EVar "paths")) (EFieldAccess (EVar "u") "luUri")))) (DoExpr (EApp (EApp (EVar "put") (EVar "loose")) (EFieldAccess (EVar "u") "luFirst"))) (DoExpr (EApp (EApp (EVar "put") (EVar "loose")) (EFieldAccess (EVar "u") "luLast"))) (DoExpr (EApp (EApp (EVar "put") (EVar "loose")) (EVar "start"))) (DoExpr (EApp (EApp (EVar "put") (EVar "loose")) (EVar "end"))) (DoExpr (EApp (EApp (EVar "put") (EVar "loose")) (EIf (EFieldAccess (EVar "u") "luBinder") (ELit (LInt 1)) (ELit (LInt 0)))))))) (EApp (EVar "reverse") (EUnOp "!" (EVar "rows")))))) (EApp (EVar "H.entries") (EFieldAccess (EVar "index") "looseIn")))) (DoExpr (ERecordCreate "FilePack" ((fa "fpTexts" (EApp (EVar "numbered") (EVar "texts"))) (fa "fpPaths" (EApp (EVar "numbered") (EVar "paths"))) (fa "fpSites" (EVar "sites")) (fa "fpTokens" (EVar "tokens")) (fa "fpRuns" (EApp (EVar "arrayFromList") (EVar "runs"))) (fa "fpLoose" (EVar "loose")))))))
+(DTypeSig true "assemble" (TyFun (TyApp (TyCon "List") (TyCon "FilePack")) (TyCon "PackedIndex")))
+(DFunDef false "assemble" ((PVar "packs")) (EBlock (DoLet false false (PVar "texts") (EApp (EVar "newNumbering") (ELit LUnit))) (DoLet false false (PVar "paths") (EApp (EVar "newNumbering") (ELit LUnit))) (DoLet false false (PVar "mapped") (EApp (EApp (EVar "map") (ELam ((PVar "pack")) (ETuple (EVar "pack") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (EApp (EVar "numberIn") (EVar "texts"))) (EApp (EVar "toList") (EFieldAccess (EVar "pack") "fpTexts")))) (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (EApp (EVar "numberIn") (EVar "paths"))) (EApp (EVar "toList") (EFieldAccess (EVar "pack") "fpPaths"))))))) (EVar "packs"))) (DoLet false false (PVar "textCount") (EApp (EVar "H.size") (EFieldAccess (EVar "texts") "nmOf"))) (DoLet false false (PVar "pathCount") (EApp (EVar "H.size") (EFieldAccess (EVar "paths") "nmOf"))) (DoLet false false (PVar "siteStart") (EApp (EApp (EVar "arrayMake") (EBinOp "+" (EVar "textCount") (ELit (LInt 1)))) (ELit (LInt 0)))) (DoLet false false (PVar "tokenStart") (EApp (EApp (EVar "arrayMake") (EBinOp "+" (EVar "pathCount") (ELit (LInt 1)))) (ELit (LInt 0)))) (DoLet false false (PVar "looseCount") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "pack") (PVar "textOf") (PVar "pathOf"))) (EBlock (DoExpr (EApp (EApp (EVar "eachIndex") (EBinOp "/" (EApp (EVar "arrayLength") (EFieldAccess (EVar "pack") "fpSites")) (EVar "fileSiteWidth"))) (ELam ((PVar "row")) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EVar "arrayGetUnsafe") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "*" (EVar "row") (EVar "fileSiteWidth"))) (EFieldAccess (EVar "pack") "fpSites"))) (EVar "textOf"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EBinOp "+" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "siteStart")) (ELit (LInt 1)))) (EVar "siteStart"))))))) (DoExpr (EApp (EApp (EVar "eachIndex") (EBinOp "/" (EApp (EVar "arrayLength") (EFieldAccess (EVar "pack") "fpRuns")) (ELit (LInt 2)))) (ELam ((PVar "run")) (EBlock (DoLet false false (PVar "f") (EApp (EApp (EVar "arrayGetUnsafe") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "*" (EVar "run") (ELit (LInt 2)))) (EFieldAccess (EVar "pack") "fpRuns"))) (EVar "pathOf"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EBinOp "+" (EVar "f") (ELit (LInt 1)))) (EBinOp "+" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "f") (ELit (LInt 1)))) (EVar "tokenStart")) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EBinOp "*" (EVar "run") (ELit (LInt 2))) (ELit (LInt 1)))) (EFieldAccess (EVar "pack") "fpRuns")))) (EVar "tokenStart"))))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "looseCount")) (EBinOp "+" (EUnOp "!" (EVar "looseCount")) (EApp (EVar "arrayLength") (EFieldAccess (EVar "pack") "fpLoose")))))))) (EVar "mapped"))) (DoExpr (EApp (EVar "runningSum") (EVar "siteStart"))) (DoExpr (EApp (EVar "runningSum") (EVar "tokenStart"))) (DoLet false false (PVar "sites") (EApp (EApp (EVar "arrayMake") (EBinOp "*" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "textCount")) (EVar "siteStart")) (EVar "siteWidth"))) (ELit (LInt 0)))) (DoLet false false (PVar "tokens") (EApp (EApp (EVar "arrayMake") (EBinOp "*" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pathCount")) (EVar "tokenStart")) (EVar "tokenWidth"))) (ELit (LInt 0)))) (DoLet false false (PVar "loose") (EApp (EApp (EVar "arrayMake") (EUnOp "!" (EVar "looseCount"))) (ELit (LInt 0)))) (DoLet false false (PVar "siteNext") (EApp (EApp (EVar "arrayMake") (EVar "textCount")) (ELit (LInt 0)))) (DoLet false false (PVar "tokenNext") (EApp (EApp (EVar "arrayMake") (EVar "pathCount")) (ELit (LInt 0)))) (DoLet false false (PVar "looseAt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "pack") (PVar "textOf") (PVar "pathOf"))) (EBlock (DoExpr (EApp (EApp (EVar "eachIndex") (EBinOp "/" (EApp (EVar "arrayLength") (EFieldAccess (EVar "pack") "fpSites")) (EVar "fileSiteWidth"))) (ELam ((PVar "row")) (EBlock (DoLet false false (PVar "from") (EBinOp "*" (EVar "row") (EVar "fileSiteWidth"))) (DoLet false false (PVar "k") (EApp (EApp (EVar "arrayGetUnsafe") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "from")) (EFieldAccess (EVar "pack") "fpSites"))) (EVar "textOf"))) (DoLet false false (PVar "tag") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "from") (ELit (LInt 1)))) (EFieldAccess (EVar "pack") "fpSites"))) (DoLet false false (PVar "to") (EBinOp "*" (EBinOp "+" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "siteStart")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "siteNext"))) (EVar "siteWidth"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "k")) (EBinOp "+" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "siteNext")) (ELit (LInt 1)))) (EVar "siteNext"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "to")) (EBinOp "+" (EBinOp "*" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "/" (EVar "tag") (ELit (LInt 4)))) (EVar "pathOf")) (ELit (LInt 4))) (EBinOp "%" (EVar "tag") (ELit (LInt 4))))) (EVar "sites"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EBinOp "+" (EVar "to") (ELit (LInt 1)))) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "from") (ELit (LInt 2)))) (EFieldAccess (EVar "pack") "fpSites"))) (EVar "sites"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EBinOp "+" (EVar "to") (ELit (LInt 2)))) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "from") (ELit (LInt 3)))) (EFieldAccess (EVar "pack") "fpSites"))) (EVar "sites"))))))) (DoLet false false (PVar "fromRow") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "eachIndex") (EBinOp "/" (EApp (EVar "arrayLength") (EFieldAccess (EVar "pack") "fpRuns")) (ELit (LInt 2)))) (ELam ((PVar "run")) (EBlock (DoLet false false (PVar "f") (EApp (EApp (EVar "arrayGetUnsafe") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "*" (EVar "run") (ELit (LInt 2)))) (EFieldAccess (EVar "pack") "fpRuns"))) (EVar "pathOf"))) (DoExpr (EApp (EApp (EVar "eachIndex") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EBinOp "*" (EVar "run") (ELit (LInt 2))) (ELit (LInt 1)))) (EFieldAccess (EVar "pack") "fpRuns"))) (ELam (PWild) (EBlock (DoLet false false (PVar "from") (EBinOp "*" (EUnOp "!" (EVar "fromRow")) (EVar "tokenWidth"))) (DoLet false false (PVar "to") (EBinOp "*" (EBinOp "+" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "f")) (EVar "tokenStart")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "f")) (EVar "tokenNext"))) (EVar "tokenWidth"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "f")) (EBinOp "+" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "f")) (EVar "tokenNext")) (ELit (LInt 1)))) (EVar "tokenNext"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "to")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "from")) (EFieldAccess (EVar "pack") "fpTokens"))) (EVar "tokens"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EBinOp "+" (EVar "to") (ELit (LInt 1)))) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "from") (ELit (LInt 1)))) (EFieldAccess (EVar "pack") "fpTokens"))) (EVar "tokens"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EBinOp "+" (EVar "to") (ELit (LInt 2)))) (EApp (EApp (EVar "arrayGetUnsafe") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "from") (ELit (LInt 2)))) (EFieldAccess (EVar "pack") "fpTokens"))) (EVar "textOf"))) (EVar "tokens"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "fromRow")) (EBinOp "+" (EUnOp "!" (EVar "fromRow")) (ELit (LInt 1))))))))))))) (DoExpr (EApp (EApp (EVar "eachIndex") (EApp (EVar "arrayLength") (EFieldAccess (EVar "pack") "fpLoose"))) (ELam ((PVar "i")) (EBlock (DoLet false false (PVar "x") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "pack") "fpLoose"))) (DoLet false false (PVar "field") (EBinOp "%" (EVar "i") (EVar "looseWidth"))) (DoLet false false (PVar "y") (EIf (EBinOp "<" (EVar "field") (ELit (LInt 2))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "x")) (EVar "textOf")) (EIf (EBinOp "==" (EVar "field") (ELit (LInt 2))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "x")) (EVar "pathOf")) (EVar "x")))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EBinOp "+" (EUnOp "!" (EVar "looseAt")) (EVar "i"))) (EVar "y")) (EVar "loose"))))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "looseAt")) (EBinOp "+" (EUnOp "!" (EVar "looseAt")) (EApp (EVar "arrayLength") (EFieldAccess (EVar "pack") "fpLoose")))))))) (EVar "mapped"))) (DoExpr (ERecordCreate "PackedIndex" ((fa "pxTexts" (EApp (EVar "packTexts") (EApp (EVar "reverse") (EUnOp "!" (EFieldAccess (EVar "texts") "nmOrder"))))) (fa "pxPaths" (EApp (EVar "numbered") (EVar "paths"))) (fa "pxFiles" (EFieldAccess (EVar "paths") "nmOf")) (fa "pxSites" (EVar "sites")) (fa "pxSiteStart" (EVar "siteStart")) (fa "pxTokens" (EVar "tokens")) (fa "pxTokenStart" (EVar "tokenStart")) (fa "pxLoose" (EVar "loose")))))))
+(DTypeSig false "runningSum" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyCon "Unit")))
+(DFunDef false "runningSum" ((PVar "xs")) (EApp (EApp (EVar "eachIndex") (EBinOp "-" (EApp (EVar "arrayLength") (EVar "xs")) (ELit (LInt 1)))) (ELam ((PVar "i")) (EApp (EApp (EApp (EVar "arraySetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "xs")) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "xs")))) (EVar "xs")))))
 (DTypeSig false "collect" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyVar "a"))) (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "collect" ((PVar "first") (PVar "end") (PVar "read")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp "<" (EVar "i") (EVar "first")) (EVar "acc") (EMatch (EApp (EVar "read") (EVar "i")) (arm (PCon "Some" (PVar "x")) () (EApp (EApp (EVar "go") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EVar "x") (EVar "acc")))) (arm (PCon "None") () (EApp (EApp (EVar "go") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "acc")))))))) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "end") (ELit (LInt 1)))) (EListLit))))
 (DTypeSig false "bounds" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyTuple (TyCon "Int") (TyCon "Int")))))
@@ -538,14 +665,24 @@ allLooseUses px = looseWhere px (_ _ _ => True)
 (DFunDef false "endOf" ((PCon "Loc" PWild PWild PWild (PVar "line") (PVar "col"))) (EApp (EApp (EVar "place") (EVar "line")) (EVar "col")))
 (DTypeSig false "locOf" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Loc"))))
 (DFunDef false "locOf" ((PVar "start") (PVar "end")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EApp (EVar "placeLine") (EVar "start"))) (EApp (EVar "placeCol") (EVar "start"))) (EApp (EVar "placeLine") (EVar "end"))) (EApp (EVar "placeCol") (EVar "end"))))
-(DTypeSig false "packRows" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))) (TyTuple (TyApp (TyCon "Array") (TyCon "Int")) (TyApp (TyCon "Array") (TyCon "Int"))))))
-(DFunDef false "packRows" ((PVar "width") (PVar "groups")) (EBlock (DoLet false false (PVar "total") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "n") (PVar "g")) (EBinOp "+" (EVar "n") (EApp (EMethodRef "length") (EVar "g"))))) (ELit (LInt 0))) (EVar "groups"))) (DoLet false false (PVar "rows") (EApp (EApp (EVar "arrayMake") (EBinOp "*" (EVar "total") (EVar "width"))) (ELit (LInt 0)))) (DoLet false false (PVar "starts") (EApp (EApp (EVar "arrayMake") (EBinOp "+" (EApp (EMethodRef "length") (EVar "groups")) (ELit (LInt 1)))) (ELit (LInt 0)))) (DoLet false false (PVar "at") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "group") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "g")) (EBlock (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "row")) (EApp (EApp (EDictApp "each") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EUnOp "!" (EVar "at"))) (EVar "x")) (EVar "rows"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "at")) (EBinOp "+" (EUnOp "!" (EVar "at")) (ELit (LInt 1)))))))) (EVar "row")))) (EVar "g"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "group")) (EBinOp "+" (EUnOp "!" (EVar "group")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EUnOp "!" (EVar "group"))) (EBinOp "/" (EUnOp "!" (EVar "at")) (EVar "width"))) (EVar "starts")))))) (EVar "groups"))) (DoExpr (ETuple (EVar "rows") (EVar "starts")))))
-(DTypeSig false "filed" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyVar "a")))) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "filed" ((PVar "table") (PVar "key")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "key")) (EVar "table")) (arm (PCon "Some" (PVar "rows")) () (EApp (EVar "reverse") (EUnOp "!" (EVar "rows")))) (arm (PCon "None") () (EListLit))))
-(DTypeSig true "pack" (TyFun (TyCon "RefIndex") (TyCon "PackedIndex")))
-(DFunDef false "pack" ((PVar "index")) (EBlock (DoLet false false (PVar "numbers") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "order") (EApp (EVar "Ref") (EListLit))) (DoLet false true (PVar "number") (ELam ((PVar "text")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "text")) (EVar "numbers")) (arm (PCon "Some" (PVar "n")) () (EVar "n")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "n") (EApp (EVar "H.size") (EVar "numbers"))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "text")) (EVar "n")) (EVar "numbers"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "order")) (EBinOp "::" (EVar "text") (EUnOp "!" (EVar "order"))))) (DoExpr (EVar "n"))))))) (DoLet false false (PVar "files") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "paths") (EApp (EVar "Ref") (EListLit))) (DoLet false true (PVar "file") (ELam ((PVar "path")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "files")) (arm (PCon "Some" (PVar "n")) () (EVar "n")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "n") (EApp (EVar "H.size") (EVar "files"))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "path")) (EVar "n")) (EVar "files"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "paths")) (EBinOp "::" (EVar "path") (EUnOp "!" (EVar "paths"))))) (DoExpr (EVar "n"))))))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "key")) (EApp (EVar "ignore") (EApp (EVar "number") (EVar "key"))))) (EApp (EVar "H.keys") (EFieldAccess (EMethodRef "index") "defs")))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "key")) (EApp (EVar "ignore") (EApp (EVar "number") (EVar "key"))))) (EApp (EVar "H.keys") (EFieldAccess (EMethodRef "index") "refs")))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "key")) (EApp (EVar "ignore") (EApp (EVar "number") (EVar "key"))))) (EApp (EVar "H.keys") (EFieldAccess (EMethodRef "index") "imports")))) (DoLet false false (PVar "siteKeys") (EApp (EVar "reverse") (EUnOp "!" (EVar "order")))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "path")) (EApp (EVar "ignore") (EApp (EVar "file") (EVar "path"))))) (EApp (EVar "H.keys") (EFieldAccess (EMethodRef "index") "occ")))) (DoLet false false (PVar "tokenPaths") (EApp (EVar "reverse") (EUnOp "!" (EVar "paths")))) (DoLet false true (PVar "siteRow") (ELam ((PVar "kind")) (ELam ((PTuple (PVar "path") (PVar "loc"))) (EListLit (EBinOp "+" (EBinOp "*" (EApp (EVar "file") (EVar "path")) (ELit (LInt 4))) (EVar "kind")) (EApp (EVar "startOf") (EVar "loc")) (EApp (EVar "endOf") (EVar "loc")))))) (DoLet false false (PTuple (PVar "sites") (PVar "siteStart")) (EApp (EApp (EVar "packRows") (EVar "siteWidth")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "key")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "siteRow") (EVar "siteDef"))) (EApp (EApp (EVar "filed") (EFieldAccess (EMethodRef "index") "defs")) (EVar "key"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "siteRow") (EVar "siteUse"))) (EApp (EApp (EVar "filed") (EFieldAccess (EMethodRef "index") "refs")) (EVar "key")))) (EApp (EApp (EMethodRef "map") (EApp (EVar "siteRow") (EVar "siteImport"))) (EApp (EApp (EVar "filed") (EFieldAccess (EMethodRef "index") "imports")) (EVar "key")))))) (EVar "siteKeys")))) (DoLet false true (PVar "tokenRow") (ELam ((PTuple (PVar "loc") (PVar "key"))) (EListLit (EApp (EVar "startOf") (EVar "loc")) (EApp (EVar "endOf") (EVar "loc")) (EApp (EVar "number") (EVar "key"))))) (DoLet false false (PTuple (PVar "tokens") (PVar "tokenStart")) (EApp (EApp (EVar "packRows") (EVar "tokenWidth")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "path")) (EApp (EApp (EMethodRef "map") (EVar "tokenRow")) (EApp (EApp (EVar "filed") (EFieldAccess (EMethodRef "index") "occ")) (EVar "path"))))) (EVar "tokenPaths")))) (DoLet false true (PVar "looseRow") (ELam ((PVar "u")) (EBlock (DoLet false false (PTuple (PVar "start") (PVar "end")) (EMatch (EFieldAccess (EVar "u") "luAt") (arm (PCon "Some" (PVar "loc")) () (ETuple (EApp (EVar "startOf") (EVar "loc")) (EApp (EVar "endOf") (EVar "loc")))) (arm (PCon "None") () (ETuple (EUnOp "-" (ELit (LInt 1))) (EUnOp "-" (ELit (LInt 1))))))) (DoExpr (EListLit (EApp (EVar "number") (EFieldAccess (EVar "u") "luKey")) (EApp (EVar "number") (EFieldAccess (EVar "u") "luName")) (EApp (EVar "file") (EFieldAccess (EVar "u") "luUri")) (EFieldAccess (EVar "u") "luFirst") (EFieldAccess (EVar "u") "luLast") (EVar "start") (EVar "end") (EIf (EFieldAccess (EVar "u") "luBinder") (ELit (LInt 1)) (ELit (LInt 0)))))))) (DoLet false false (PTuple (PVar "loose") PWild) (EApp (EApp (EVar "packRows") (EVar "looseWidth")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "path")) (EApp (EApp (EMethodRef "map") (EVar "looseRow")) (EApp (EApp (EVar "filed") (EFieldAccess (EMethodRef "index") "looseIn")) (EVar "path"))))) (EApp (EVar "H.keys") (EFieldAccess (EMethodRef "index") "looseIn"))))) (DoExpr (ERecordCreate "PackedIndex" ((fa "pxTexts" (EApp (EVar "packTexts") (EApp (EVar "reverse") (EUnOp "!" (EVar "order"))))) (fa "pxPaths" (EApp (EVar "arrayFromList") (EApp (EVar "reverse") (EUnOp "!" (EVar "paths"))))) (fa "pxFiles" (EVar "files")) (fa "pxSites" (EVar "sites")) (fa "pxSiteStart" (EVar "siteStart")) (fa "pxTokens" (EVar "tokens")) (fa "pxTokenStart" (EVar "tokenStart")) (fa "pxLoose" (EVar "loose")))))))
-(DTypeSig false "ignore" (TyFun (TyVar "a") (TyCon "Unit")))
-(DFunDef false "ignore" (PWild) (ELit LUnit))
+(DData Abstract "FilePack" () ((variant "FilePack" (ConNamed (field "fpTexts" (TyApp (TyCon "Array") (TyCon "String"))) (field "fpPaths" (TyApp (TyCon "Array") (TyCon "String"))) (field "fpSites" (TyApp (TyCon "Array") (TyCon "Int"))) (field "fpTokens" (TyApp (TyCon "Array") (TyCon "Int"))) (field "fpRuns" (TyApp (TyCon "Array") (TyCon "Int"))) (field "fpLoose" (TyApp (TyCon "Array") (TyCon "Int")))))) ())
+(DTypeSig false "fileSiteWidth" (TyCon "Int"))
+(DFunDef false "fileSiteWidth" () (ELit (LInt 4)))
+(DData Private "Numbering" () ((variant "Numbering" (ConNamed (field "nmOf" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Int"))) (field "nmOrder" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))))))) ())
+(DTypeSig false "newNumbering" (TyFun (TyCon "Unit") (TyCon "Numbering")))
+(DFunDef false "newNumbering" ((PLit LUnit)) (ERecordCreate "Numbering" ((fa "nmOf" (EApp (EVar "hmNew") (ELit LUnit))) (fa "nmOrder" (EApp (EVar "Ref") (EListLit))))))
+(DTypeSig false "numberIn" (TyFun (TyCon "Numbering") (TyFun (TyCon "String") (TyCon "Int"))))
+(DFunDef false "numberIn" ((PVar "numbering") (PVar "text")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "text")) (EFieldAccess (EVar "numbering") "nmOf")) (arm (PCon "Some" (PVar "n")) () (EVar "n")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "n") (EApp (EVar "H.size") (EFieldAccess (EVar "numbering") "nmOf"))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "text")) (EVar "n")) (EFieldAccess (EVar "numbering") "nmOf"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "numbering") "nmOrder")) (EBinOp "::" (EVar "text") (EUnOp "!" (EFieldAccess (EVar "numbering") "nmOrder"))))) (DoExpr (EVar "n"))))))
+(DTypeSig false "numbered" (TyFun (TyCon "Numbering") (TyApp (TyCon "Array") (TyCon "String"))))
+(DFunDef false "numbered" ((PVar "numbering")) (EApp (EVar "arrayFromList") (EApp (EVar "reverse") (EUnOp "!" (EFieldAccess (EVar "numbering") "nmOrder")))))
+(DTypeSig false "rowCount" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyVar "a")))) (TyCon "Int")))
+(DFunDef false "rowCount" ((PVar "table")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "n") (PVar "rows")) (EBinOp "+" (EVar "n") (EApp (EMethodRef "length") (EUnOp "!" (EVar "rows")))))) (ELit (LInt 0))) (EApp (EVar "H.values") (EVar "table"))))
+(DTypeSig true "packFile" (TyFun (TyCon "RefIndex") (TyCon "FilePack")))
+(DFunDef false "packFile" ((PVar "index")) (EBlock (DoLet false false (PVar "texts") (EApp (EVar "newNumbering") (ELit LUnit))) (DoLet false false (PVar "paths") (EApp (EVar "newNumbering") (ELit LUnit))) (DoLet false false (PVar "sites") (EApp (EApp (EVar "arrayMake") (EBinOp "*" (EVar "fileSiteWidth") (EBinOp "+" (EBinOp "+" (EApp (EVar "rowCount") (EFieldAccess (EMethodRef "index") "defs")) (EApp (EVar "rowCount") (EFieldAccess (EMethodRef "index") "refs"))) (EApp (EVar "rowCount") (EFieldAccess (EMethodRef "index") "imports"))))) (ELit (LInt 0)))) (DoLet false false (PVar "at") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false true (PVar "put") (ELam ((PVar "rows")) (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EUnOp "!" (EVar "at"))) (EVar "x")) (EVar "rows"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "at")) (EBinOp "+" (EUnOp "!" (EVar "at")) (ELit (LInt 1))))))))) (DoLet false true (PVar "fileSites") (ELam ((PVar "kind")) (ELam ((PVar "table")) (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "key") (PVar "rows"))) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EVar "numberIn") (EVar "texts")) (EVar "key"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "path") (PVar "loc"))) (EBlock (DoExpr (EApp (EApp (EVar "put") (EVar "sites")) (EVar "k"))) (DoExpr (EApp (EApp (EVar "put") (EVar "sites")) (EBinOp "+" (EBinOp "*" (EApp (EApp (EVar "numberIn") (EVar "paths")) (EVar "path")) (ELit (LInt 4))) (EVar "kind")))) (DoExpr (EApp (EApp (EVar "put") (EVar "sites")) (EApp (EVar "startOf") (EVar "loc")))) (DoExpr (EApp (EApp (EVar "put") (EVar "sites")) (EApp (EVar "endOf") (EVar "loc"))))))) (EApp (EVar "reverse") (EUnOp "!" (EVar "rows")))))))) (EApp (EVar "H.entries") (EVar "table")))))) (DoExpr (EApp (EApp (EVar "fileSites") (EVar "siteDef")) (EFieldAccess (EMethodRef "index") "defs"))) (DoExpr (EApp (EApp (EVar "fileSites") (EVar "siteUse")) (EFieldAccess (EMethodRef "index") "refs"))) (DoExpr (EApp (EApp (EVar "fileSites") (EVar "siteImport")) (EFieldAccess (EMethodRef "index") "imports"))) (DoLet false false (PVar "tokens") (EApp (EApp (EVar "arrayMake") (EBinOp "*" (EVar "tokenWidth") (EApp (EVar "rowCount") (EFieldAccess (EMethodRef "index") "occ")))) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "at")) (ELit (LInt 0)))) (DoLet false false (PVar "runs") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "path") (PVar "rows"))) (EBlock (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "loc") (PVar "key"))) (EBlock (DoExpr (EApp (EApp (EVar "put") (EVar "tokens")) (EApp (EVar "startOf") (EVar "loc")))) (DoExpr (EApp (EApp (EVar "put") (EVar "tokens")) (EApp (EVar "endOf") (EVar "loc")))) (DoExpr (EApp (EApp (EVar "put") (EVar "tokens")) (EApp (EApp (EVar "numberIn") (EVar "texts")) (EVar "key"))))))) (EApp (EVar "reverse") (EUnOp "!" (EVar "rows"))))) (DoExpr (EListLit (EApp (EApp (EVar "numberIn") (EVar "paths")) (EVar "path")) (EApp (EMethodRef "length") (EUnOp "!" (EVar "rows")))))))) (EApp (EVar "H.entries") (EFieldAccess (EMethodRef "index") "occ")))) (DoLet false false (PVar "loose") (EApp (EApp (EVar "arrayMake") (EBinOp "*" (EVar "looseWidth") (EApp (EVar "rowCount") (EFieldAccess (EMethodRef "index") "looseIn")))) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "at")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple PWild (PVar "rows"))) (EApp (EApp (EDictApp "each") (ELam ((PVar "u")) (EBlock (DoLet false false (PTuple (PVar "start") (PVar "end")) (EMatch (EFieldAccess (EVar "u") "luAt") (arm (PCon "Some" (PVar "loc")) () (ETuple (EApp (EVar "startOf") (EVar "loc")) (EApp (EVar "endOf") (EVar "loc")))) (arm (PCon "None") () (ETuple (EUnOp "-" (ELit (LInt 1))) (EUnOp "-" (ELit (LInt 1))))))) (DoExpr (EApp (EApp (EVar "put") (EVar "loose")) (EApp (EApp (EVar "numberIn") (EVar "texts")) (EFieldAccess (EVar "u") "luKey")))) (DoExpr (EApp (EApp (EVar "put") (EVar "loose")) (EApp (EApp (EVar "numberIn") (EVar "texts")) (EFieldAccess (EVar "u") "luName")))) (DoExpr (EApp (EApp (EVar "put") (EVar "loose")) (EApp (EApp (EVar "numberIn") (EVar "paths")) (EFieldAccess (EVar "u") "luUri")))) (DoExpr (EApp (EApp (EVar "put") (EVar "loose")) (EFieldAccess (EVar "u") "luFirst"))) (DoExpr (EApp (EApp (EVar "put") (EVar "loose")) (EFieldAccess (EVar "u") "luLast"))) (DoExpr (EApp (EApp (EVar "put") (EVar "loose")) (EVar "start"))) (DoExpr (EApp (EApp (EVar "put") (EVar "loose")) (EVar "end"))) (DoExpr (EApp (EApp (EVar "put") (EVar "loose")) (EIf (EFieldAccess (EVar "u") "luBinder") (ELit (LInt 1)) (ELit (LInt 0)))))))) (EApp (EVar "reverse") (EUnOp "!" (EVar "rows")))))) (EApp (EVar "H.entries") (EFieldAccess (EMethodRef "index") "looseIn")))) (DoExpr (ERecordCreate "FilePack" ((fa "fpTexts" (EApp (EVar "numbered") (EVar "texts"))) (fa "fpPaths" (EApp (EVar "numbered") (EVar "paths"))) (fa "fpSites" (EVar "sites")) (fa "fpTokens" (EVar "tokens")) (fa "fpRuns" (EApp (EVar "arrayFromList") (EVar "runs"))) (fa "fpLoose" (EVar "loose")))))))
+(DTypeSig true "assemble" (TyFun (TyApp (TyCon "List") (TyCon "FilePack")) (TyCon "PackedIndex")))
+(DFunDef false "assemble" ((PVar "packs")) (EBlock (DoLet false false (PVar "texts") (EApp (EVar "newNumbering") (ELit LUnit))) (DoLet false false (PVar "paths") (EApp (EVar "newNumbering") (ELit LUnit))) (DoLet false false (PVar "mapped") (EApp (EApp (EMethodRef "map") (ELam ((PVar "pack")) (ETuple (EVar "pack") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (EApp (EVar "numberIn") (EVar "texts"))) (EApp (EMethodRef "toList") (EFieldAccess (EVar "pack") "fpTexts")))) (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (EApp (EVar "numberIn") (EVar "paths"))) (EApp (EMethodRef "toList") (EFieldAccess (EVar "pack") "fpPaths"))))))) (EVar "packs"))) (DoLet false false (PVar "textCount") (EApp (EVar "H.size") (EFieldAccess (EVar "texts") "nmOf"))) (DoLet false false (PVar "pathCount") (EApp (EVar "H.size") (EFieldAccess (EVar "paths") "nmOf"))) (DoLet false false (PVar "siteStart") (EApp (EApp (EVar "arrayMake") (EBinOp "+" (EVar "textCount") (ELit (LInt 1)))) (ELit (LInt 0)))) (DoLet false false (PVar "tokenStart") (EApp (EApp (EVar "arrayMake") (EBinOp "+" (EVar "pathCount") (ELit (LInt 1)))) (ELit (LInt 0)))) (DoLet false false (PVar "looseCount") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "pack") (PVar "textOf") (PVar "pathOf"))) (EBlock (DoExpr (EApp (EApp (EVar "eachIndex") (EBinOp "/" (EApp (EVar "arrayLength") (EFieldAccess (EVar "pack") "fpSites")) (EVar "fileSiteWidth"))) (ELam ((PVar "row")) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EVar "arrayGetUnsafe") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "*" (EVar "row") (EVar "fileSiteWidth"))) (EFieldAccess (EVar "pack") "fpSites"))) (EVar "textOf"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EBinOp "+" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "siteStart")) (ELit (LInt 1)))) (EVar "siteStart"))))))) (DoExpr (EApp (EApp (EVar "eachIndex") (EBinOp "/" (EApp (EVar "arrayLength") (EFieldAccess (EVar "pack") "fpRuns")) (ELit (LInt 2)))) (ELam ((PVar "run")) (EBlock (DoLet false false (PVar "f") (EApp (EApp (EVar "arrayGetUnsafe") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "*" (EVar "run") (ELit (LInt 2)))) (EFieldAccess (EVar "pack") "fpRuns"))) (EVar "pathOf"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EBinOp "+" (EVar "f") (ELit (LInt 1)))) (EBinOp "+" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "f") (ELit (LInt 1)))) (EVar "tokenStart")) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EBinOp "*" (EVar "run") (ELit (LInt 2))) (ELit (LInt 1)))) (EFieldAccess (EVar "pack") "fpRuns")))) (EVar "tokenStart"))))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "looseCount")) (EBinOp "+" (EUnOp "!" (EVar "looseCount")) (EApp (EVar "arrayLength") (EFieldAccess (EVar "pack") "fpLoose")))))))) (EVar "mapped"))) (DoExpr (EApp (EVar "runningSum") (EVar "siteStart"))) (DoExpr (EApp (EVar "runningSum") (EVar "tokenStart"))) (DoLet false false (PVar "sites") (EApp (EApp (EVar "arrayMake") (EBinOp "*" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "textCount")) (EVar "siteStart")) (EVar "siteWidth"))) (ELit (LInt 0)))) (DoLet false false (PVar "tokens") (EApp (EApp (EVar "arrayMake") (EBinOp "*" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pathCount")) (EVar "tokenStart")) (EVar "tokenWidth"))) (ELit (LInt 0)))) (DoLet false false (PVar "loose") (EApp (EApp (EVar "arrayMake") (EUnOp "!" (EVar "looseCount"))) (ELit (LInt 0)))) (DoLet false false (PVar "siteNext") (EApp (EApp (EVar "arrayMake") (EVar "textCount")) (ELit (LInt 0)))) (DoLet false false (PVar "tokenNext") (EApp (EApp (EVar "arrayMake") (EVar "pathCount")) (ELit (LInt 0)))) (DoLet false false (PVar "looseAt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "pack") (PVar "textOf") (PVar "pathOf"))) (EBlock (DoExpr (EApp (EApp (EVar "eachIndex") (EBinOp "/" (EApp (EVar "arrayLength") (EFieldAccess (EVar "pack") "fpSites")) (EVar "fileSiteWidth"))) (ELam ((PVar "row")) (EBlock (DoLet false false (PVar "from") (EBinOp "*" (EVar "row") (EVar "fileSiteWidth"))) (DoLet false false (PVar "k") (EApp (EApp (EVar "arrayGetUnsafe") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "from")) (EFieldAccess (EVar "pack") "fpSites"))) (EVar "textOf"))) (DoLet false false (PVar "tag") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "from") (ELit (LInt 1)))) (EFieldAccess (EVar "pack") "fpSites"))) (DoLet false false (PVar "to") (EBinOp "*" (EBinOp "+" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "siteStart")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "siteNext"))) (EVar "siteWidth"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "k")) (EBinOp "+" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "siteNext")) (ELit (LInt 1)))) (EVar "siteNext"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "to")) (EBinOp "+" (EBinOp "*" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "/" (EVar "tag") (ELit (LInt 4)))) (EVar "pathOf")) (ELit (LInt 4))) (EBinOp "%" (EVar "tag") (ELit (LInt 4))))) (EVar "sites"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EBinOp "+" (EVar "to") (ELit (LInt 1)))) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "from") (ELit (LInt 2)))) (EFieldAccess (EVar "pack") "fpSites"))) (EVar "sites"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EBinOp "+" (EVar "to") (ELit (LInt 2)))) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "from") (ELit (LInt 3)))) (EFieldAccess (EVar "pack") "fpSites"))) (EVar "sites"))))))) (DoLet false false (PVar "fromRow") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "eachIndex") (EBinOp "/" (EApp (EVar "arrayLength") (EFieldAccess (EVar "pack") "fpRuns")) (ELit (LInt 2)))) (ELam ((PVar "run")) (EBlock (DoLet false false (PVar "f") (EApp (EApp (EVar "arrayGetUnsafe") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "*" (EVar "run") (ELit (LInt 2)))) (EFieldAccess (EVar "pack") "fpRuns"))) (EVar "pathOf"))) (DoExpr (EApp (EApp (EVar "eachIndex") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EBinOp "*" (EVar "run") (ELit (LInt 2))) (ELit (LInt 1)))) (EFieldAccess (EVar "pack") "fpRuns"))) (ELam (PWild) (EBlock (DoLet false false (PVar "from") (EBinOp "*" (EUnOp "!" (EVar "fromRow")) (EVar "tokenWidth"))) (DoLet false false (PVar "to") (EBinOp "*" (EBinOp "+" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "f")) (EVar "tokenStart")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "f")) (EVar "tokenNext"))) (EVar "tokenWidth"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "f")) (EBinOp "+" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "f")) (EVar "tokenNext")) (ELit (LInt 1)))) (EVar "tokenNext"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "to")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "from")) (EFieldAccess (EVar "pack") "fpTokens"))) (EVar "tokens"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EBinOp "+" (EVar "to") (ELit (LInt 1)))) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "from") (ELit (LInt 1)))) (EFieldAccess (EVar "pack") "fpTokens"))) (EVar "tokens"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EBinOp "+" (EVar "to") (ELit (LInt 2)))) (EApp (EApp (EVar "arrayGetUnsafe") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "from") (ELit (LInt 2)))) (EFieldAccess (EVar "pack") "fpTokens"))) (EVar "textOf"))) (EVar "tokens"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "fromRow")) (EBinOp "+" (EUnOp "!" (EVar "fromRow")) (ELit (LInt 1))))))))))))) (DoExpr (EApp (EApp (EVar "eachIndex") (EApp (EVar "arrayLength") (EFieldAccess (EVar "pack") "fpLoose"))) (ELam ((PVar "i")) (EBlock (DoLet false false (PVar "x") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "pack") "fpLoose"))) (DoLet false false (PVar "field") (EBinOp "%" (EVar "i") (EVar "looseWidth"))) (DoLet false false (PVar "y") (EIf (EBinOp "<" (EVar "field") (ELit (LInt 2))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "x")) (EVar "textOf")) (EIf (EBinOp "==" (EVar "field") (ELit (LInt 2))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "x")) (EVar "pathOf")) (EVar "x")))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EBinOp "+" (EUnOp "!" (EVar "looseAt")) (EVar "i"))) (EVar "y")) (EVar "loose"))))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "looseAt")) (EBinOp "+" (EUnOp "!" (EVar "looseAt")) (EApp (EVar "arrayLength") (EFieldAccess (EVar "pack") "fpLoose")))))))) (EVar "mapped"))) (DoExpr (ERecordCreate "PackedIndex" ((fa "pxTexts" (EApp (EVar "packTexts") (EApp (EVar "reverse") (EUnOp "!" (EFieldAccess (EVar "texts") "nmOrder"))))) (fa "pxPaths" (EApp (EVar "numbered") (EVar "paths"))) (fa "pxFiles" (EFieldAccess (EVar "paths") "nmOf")) (fa "pxSites" (EVar "sites")) (fa "pxSiteStart" (EVar "siteStart")) (fa "pxTokens" (EVar "tokens")) (fa "pxTokenStart" (EVar "tokenStart")) (fa "pxLoose" (EVar "loose")))))))
+(DTypeSig false "runningSum" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyCon "Unit")))
+(DFunDef false "runningSum" ((PVar "xs")) (EApp (EApp (EVar "eachIndex") (EBinOp "-" (EApp (EVar "arrayLength") (EVar "xs")) (ELit (LInt 1)))) (ELam ((PVar "i")) (EApp (EApp (EApp (EVar "arraySetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "xs")) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "xs")))) (EVar "xs")))))
 (DTypeSig false "collect" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyVar "a"))) (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "collect" ((PVar "first") (PVar "end") (PVar "read")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp "<" (EVar "i") (EVar "first")) (EVar "acc") (EMatch (EApp (EVar "read") (EVar "i")) (arm (PCon "Some" (PVar "x")) () (EApp (EApp (EVar "go") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EVar "x") (EVar "acc")))) (arm (PCon "None") () (EApp (EApp (EVar "go") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "acc")))))))) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "end") (ELit (LInt 1)))) (EListLit))))
 (DTypeSig false "bounds" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyTuple (TyCon "Int") (TyCon "Int")))))

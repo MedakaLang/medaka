@@ -152,101 +152,216 @@ locOf : Int -> Int -> Loc
 locOf start end =
   Loc "" (placeLine start) (placeCol start) (placeLine end) (placeCol end)
 
--- The rows of [groups], one group after another, and where each group starts.
-packRows : Int -> List (List (List Int)) -> (Array Int, Array Int)
-packRows width groups =
-  let total = fold (n g => n + length g) 0 groups
-  let rows = arrayMake (total * width) 0
-  let starts = arrayMake (length groups + 1) 0
-  let at = Ref 0
-  let group = Ref 0
-  each
-    (g =>
-      each
-        (row =>
-          each
-            (x =>
-              arraySetUnsafe !at x rows
-              at := !at + 1)
-            row)
-        g
-      group := !group + 1
-      arraySetUnsafe !group (!at / width) starts)
-    groups
-  (rows, starts)
+-- # One file
 
--- The rows [table] files under [key], oldest first.
-filed : HashMap String (Ref (List a)) -> String -> List a
-filed table key = match hmGet key table
-  Some rows => reverse !rows
-  None => []
+-- What the index recorded walking one file, [fpTexts] and [fpPaths] being the keys,
+-- names and files its rows number.  A row of [fpSites] is a text, a path and what the
+-- site is to the key as one number, and the place; one of [fpTokens] a place and a
+-- text; one of [fpLoose] as in `pxLoose`.  [fpRuns] says how many rows of [fpTokens]
+-- are of which path, in order.
+export data FilePack = FilePack {
+  fpTexts : Array String,
+  fpPaths : Array String,
+  fpSites : Array Int,
+  fpTokens : Array Int,
+  fpRuns : Array Int,
+  fpLoose : Array Int,
+}
 
+fileSiteWidth : Int
+fileSiteWidth = 4
+
+-- Numbers for texts as they are first met, and the texts in that order.
+data Numbering = Numbering {
+  nmOf : HashMap String Int,
+  nmOrder : Ref (List String),
+}
+
+newNumbering : Unit -> Numbering
+newNumbering () = Numbering { nmOf = hmNew (), nmOrder = Ref [] }
+
+numberIn : Numbering -> String -> Int
+numberIn numbering text = match hmGet text numbering.nmOf
+  Some n => n
+  None =>
+    let n = H.size numbering.nmOf
+    hmSet text n numbering.nmOf
+    numbering.nmOrder := text :: !numbering.nmOrder
+    n
+
+numbered : Numbering -> Array String
+numbered numbering = arrayFromList (reverse !numbering.nmOrder)
+
+rowCount : HashMap String (Ref (List a)) -> Int
+rowCount table = fold (n rows => n + length !rows) 0 (H.values table)
+
+-- The rows of [index], which is what one file recorded, oldest first under each key.
 export
-pack : RefIndex -> PackedIndex
-pack index =
-  let numbers = hmNew ()
-  let order = Ref []
-  let number text = match hmGet text numbers
-    Some n => n
-    None =>
-      let n = H.size numbers
-      hmSet text n numbers
-      order := text :: !order
-      n
-  let files = hmNew ()
-  let paths = Ref []
-  let file path = match hmGet path files
-    Some n => n
-    None =>
-      let n = H.size files
-      hmSet path n files
-      paths := path :: !paths
-      n
-  each (key => ignore (number key)) (H.keys index.defs)
-  each (key => ignore (number key)) (H.keys index.refs)
-  each (key => ignore (number key)) (H.keys index.imports)
-  let siteKeys = reverse !order
-  each (path => ignore (file path)) (H.keys index.occ)
-  let tokenPaths = reverse !paths
-  let siteRow kind (path, loc) = [file path * 4 + kind, startOf loc, endOf loc]
-  let (sites, siteStart) =
-    packRows
-      siteWidth
-      (map
-        (key =>
-          map (siteRow siteDef) (filed index.defs key)
-            ++ map (siteRow siteUse) (filed index.refs key)
-            ++ map (siteRow siteImport) (filed index.imports key))
-        siteKeys)
-  let tokenRow (loc, key) = [startOf loc, endOf loc, number key]
-  let (tokens, tokenStart) =
-    packRows
-      tokenWidth
-      (map (path => map tokenRow (filed index.occ path)) tokenPaths)
-  let looseRow u =
-    let (start, end) = match u.luAt
-      Some loc => (startOf loc, endOf loc)
-      None => (-1, -1)
-    [
-      number u.luKey,
-      number u.luName,
-      file u.luUri,
-      u.luFirst,
-      u.luLast,
-      start,
-      end,
-      if u.luBinder then 1 else 0,
-    ]
-  let (loose, _) =
-    packRows
-      looseWidth
-      (map
-        (path => map looseRow (filed index.looseIn path))
-        (H.keys index.looseIn))
+packFile : RefIndex -> FilePack
+packFile index =
+  let texts = newNumbering ()
+  let paths = newNumbering ()
+  let sites =
+    arrayMake
+      (fileSiteWidth
+        * (rowCount index.defs + rowCount index.refs + rowCount index.imports))
+      0
+  let at = Ref 0
+  let put rows x =
+    arraySetUnsafe !at x rows
+    at := !at + 1
+  let fileSites kind table =
+    each
+      ((key, rows) =>
+        let k = numberIn texts key
+        each
+          ((path, loc) =>
+            put sites k
+            put sites (numberIn paths path * 4 + kind)
+            put sites (startOf loc)
+            put sites (endOf loc))
+          (reverse !rows))
+      (H.entries table)
+  fileSites siteDef index.defs
+  fileSites siteUse index.refs
+  fileSites siteImport index.imports
+  let tokens = arrayMake (tokenWidth * rowCount index.occ) 0
+  at := 0
+  let runs =
+    flatMap
+      ((path, rows) =>
+        each
+          ((loc, key) =>
+            put tokens (startOf loc)
+            put tokens (endOf loc)
+            put tokens (numberIn texts key))
+          (reverse !rows)
+        [numberIn paths path, length !rows])
+      (H.entries index.occ)
+  let loose = arrayMake (looseWidth * rowCount index.looseIn) 0
+  at := 0
+  each
+    ((_, rows) =>
+      each
+        (u =>
+          let (start, end) = match u.luAt
+            Some loc => (startOf loc, endOf loc)
+            None => (-1, -1)
+          put loose (numberIn texts u.luKey)
+          put loose (numberIn texts u.luName)
+          put loose (numberIn paths u.luUri)
+          put loose u.luFirst
+          put loose u.luLast
+          put loose start
+          put loose end
+          put loose (if u.luBinder then 1 else 0))
+        (reverse !rows))
+    (H.entries index.looseIn)
+  FilePack {
+    fpTexts = numbered texts,
+    fpPaths = numbered paths,
+    fpSites = sites,
+    fpTokens = tokens,
+    fpRuns = arrayFromList runs,
+    fpLoose = loose,
+  }
+
+-- # Every file
+
+-- The index of the files that recorded [packs], in their order.  Nothing here reads a
+-- row's text: a pack's numbers are mapped to the whole's once for each text it has.
+export
+assemble : List FilePack -> PackedIndex
+assemble packs =
+  let texts = newNumbering ()
+  let paths = newNumbering ()
+  let mapped =
+    map
+      (pack => (
+        pack,
+        arrayFromList (map (numberIn texts) (toList pack.fpTexts)),
+        arrayFromList (map (numberIn paths) (toList pack.fpPaths)),
+      ))
+      packs
+  let textCount = H.size texts.nmOf
+  let pathCount = H.size paths.nmOf
+  -- how many sites each key has and how many tokens each file, then where each starts
+  let siteStart = arrayMake (textCount + 1) 0
+  let tokenStart = arrayMake (pathCount + 1) 0
+  let looseCount = Ref 0
+  each
+    ((pack, textOf, pathOf) =>
+      eachIndex (arrayLength pack.fpSites / fileSiteWidth) (row =>
+        let k =
+          arrayGetUnsafe
+            (arrayGetUnsafe (row * fileSiteWidth) pack.fpSites)
+            textOf
+        arraySetUnsafe (k + 1) (arrayGetUnsafe (k + 1) siteStart + 1) siteStart)
+      eachIndex (arrayLength pack.fpRuns / 2) (run =>
+        let f = arrayGetUnsafe (arrayGetUnsafe (run * 2) pack.fpRuns) pathOf
+        arraySetUnsafe
+          (f + 1)
+          (arrayGetUnsafe (f + 1) tokenStart
+            + arrayGetUnsafe (run * 2 + 1) pack.fpRuns)
+          tokenStart)
+      looseCount := !looseCount + arrayLength pack.fpLoose)
+    mapped
+  runningSum siteStart
+  runningSum tokenStart
+  let sites = arrayMake (arrayGetUnsafe textCount siteStart * siteWidth) 0
+  let tokens = arrayMake (arrayGetUnsafe pathCount tokenStart * tokenWidth) 0
+  let loose = arrayMake !looseCount 0
+  let siteNext = arrayMake textCount 0
+  let tokenNext = arrayMake pathCount 0
+  let looseAt = Ref 0
+  each
+    ((pack, textOf, pathOf) =>
+      eachIndex (arrayLength pack.fpSites / fileSiteWidth) (row =>
+        let from = row * fileSiteWidth
+        let k = arrayGetUnsafe (arrayGetUnsafe from pack.fpSites) textOf
+        let tag = arrayGetUnsafe (from + 1) pack.fpSites
+        let to =
+          (arrayGetUnsafe k siteStart + arrayGetUnsafe k siteNext) * siteWidth
+        arraySetUnsafe k (arrayGetUnsafe k siteNext + 1) siteNext
+        arraySetUnsafe to (arrayGetUnsafe (tag / 4) pathOf * 4 + tag % 4) sites
+        arraySetUnsafe (to + 1) (arrayGetUnsafe (from + 2) pack.fpSites) sites
+        arraySetUnsafe (to + 2) (arrayGetUnsafe (from + 3) pack.fpSites) sites)
+      let fromRow = Ref 0
+      eachIndex (arrayLength pack.fpRuns / 2) (run =>
+        let f = arrayGetUnsafe (arrayGetUnsafe (run * 2) pack.fpRuns) pathOf
+        eachIndex (arrayGetUnsafe (run * 2 + 1) pack.fpRuns) (_ =>
+          let from = !fromRow * tokenWidth
+          let to =
+            (arrayGetUnsafe f tokenStart + arrayGetUnsafe f tokenNext)
+              * tokenWidth
+          arraySetUnsafe f (arrayGetUnsafe f tokenNext + 1) tokenNext
+          arraySetUnsafe to (arrayGetUnsafe from pack.fpTokens) tokens
+          arraySetUnsafe
+            (to + 1)
+            (arrayGetUnsafe (from + 1) pack.fpTokens)
+            tokens
+          arraySetUnsafe
+            (to + 2)
+            (arrayGetUnsafe (arrayGetUnsafe (from + 2) pack.fpTokens) textOf)
+            tokens
+          fromRow := !fromRow + 1))
+      eachIndex (arrayLength pack.fpLoose) (i =>
+        let x = arrayGetUnsafe i pack.fpLoose
+        let field = i % looseWidth
+        let y =
+          if field < 2 then
+            arrayGetUnsafe x textOf
+          else if field == 2 then
+            arrayGetUnsafe x pathOf
+          else
+            x
+        arraySetUnsafe (!looseAt + i) y loose)
+      looseAt := !looseAt + arrayLength pack.fpLoose)
+    mapped
   PackedIndex {
-    pxTexts = packTexts (reverse !order),
-    pxPaths = arrayFromList (reverse !paths),
-    pxFiles = files,
+    pxTexts = packTexts (reverse !texts.nmOrder),
+    pxPaths = numbered paths,
+    pxFiles = paths.nmOf,
     pxSites = sites,
     pxSiteStart = siteStart,
     pxTokens = tokens,
@@ -254,8 +369,10 @@ pack index =
     pxLoose = loose,
   }
 
-ignore : a -> Unit
-ignore _ = ()
+-- Each element becomes the sum of those up to it.
+runningSum : Array Int -> Unit
+runningSum xs = eachIndex (arrayLength xs - 1) (i =>
+  arraySetUnsafe (i + 1) (arrayGetUnsafe i xs + arrayGetUnsafe (i + 1) xs) xs)
 
 -- # Queries
 
