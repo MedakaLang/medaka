@@ -516,10 +516,23 @@ test "match hint fallback retains diagnostic location" =
 """,
     ])
 
-test "missing operand after an astral character is located at EOF" =
-  expectEqual
-    (Some (2, 0, "expected an expression after the binary operator"))
-    (parseVerdict "main = (\"🐟\" +\n")
+test "a failure at the end of the input is located after the last token" = expectAll
+  [
+    expectEqual
+      (Some (1, 13, "expected an expression after the binary operator"))
+      (parseVerdict "main = (\"🐟\" +\n"),
+    expectEqual
+      (Some (1, 12, "unexpected end of input; expected `)`"))
+      (parseVerdict "f x = (x + 1\n"),
+    -- The lines below the text hold no fault, whatever they hold.
+    expectEqual
+      (Some (2, 12, "unexpected end of input; expected `)`"))
+      (parseVerdict "-- a\nf x = (x + 1\n\n-- b\n"),
+    -- A token below the open bracket is a place of its own.
+    expectEqual
+      (Some (2, 2, "unexpected `=`; expected `)`"))
+      (parseVerdict "f = (1\ng = 2\n"),
+  ]
 
 -- ── The furthest failure a loop or an optional construct gave up on ───────
 -- A statement or an argument that fails past its first token is dropped by
@@ -583,7 +596,7 @@ test "a failure inside a statement or an argument is reported where it lies" =
   expectEqual
     [
       Some (2, 16, "expected an expression"),
-      Some (5, 0, "unexpected line break; expected `]`"),
+      Some (4, 3, "unexpected line break; expected `]`"),
       Some (4, 14, "expected an expression"),
       Some (
         1,

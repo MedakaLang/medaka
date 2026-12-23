@@ -1,4 +1,4 @@
-import frontend.lex_token.{Token(..), peekTok, isEofTok}
+import frontend.lex_token.{Token(..), peekTok, isEofTok, isLayoutTok}
 import frontend.parse_diagnostic.{
   ParseDiagnostic, ParseDiagnosticKind, locateParseProblem
 }
@@ -17,6 +17,31 @@ locateOffset toks offs srcLen pos
   | isEofTok (peekTok toks pos) = srcLen
   | otherwise = offsetAt offs srcLen pos
 
+-- The end of the last token that is not layout, when every token from [pos] on is:
+-- the end of the program's text, past which there is nothing to point at.
+endOfText : Array Token -> Array Int -> Int -> Option Int
+endOfText toks ends pos
+  | pos < arrayLength toks && not (layoutOnlyFrom toks pos) = None
+  | otherwise = lastTextEnd toks ends (min pos (arrayLength toks) - 1)
+
+layoutOnlyFrom : Array Token -> Int -> Bool
+layoutOnlyFrom toks i
+  | i >= arrayLength toks = True
+  | isEofTok (peekTok toks i) || isLayoutTok (peekTok toks i) =
+    layoutOnlyFrom toks (i + 1)
+  | otherwise = False
+
+-- The end offset of the last token at or before [from] that is not layout.
+lastTextEnd : Array Token -> Array Int -> Int -> Option Int
+lastTextEnd toks ends from = go from
+  where
+    go i
+      | i < 0 || i >= arrayLength ends = None
+      | isLayoutTok (peekTok toks i) = go (i - 1)
+      | otherwise = Some (arrayGetUnsafe i ends)
+
+-- A failure at the end of the input is located just after the program's last token:
+-- the line a trailing line break or a comment leaves below it holds no fault.
 export
 locateTokenDiagnostic : (Unit -> SourceIndex) ->
   Array Token ->
@@ -27,10 +52,12 @@ locateTokenDiagnostic : (Unit -> SourceIndex) ->
   Int ->
   ParseDiagnostic
 locateTokenDiagnostic index toks offs ends srcLen kind pos =
-  let start = locateOffset toks offs srcLen pos
-  let end =
-    if pos >= arrayLength toks || isEofTok (peekTok toks pos) then
-      srcLen
-    else
-      max start (offsetAt ends srcLen pos)
+  let (start, end) = match endOfText toks ends pos
+    Some at => (at, at)
+    None =>
+      let start = locateOffset toks offs srcLen pos
+      if pos >= arrayLength toks || isEofTok (peekTok toks pos) then
+        (start, srcLen)
+      else
+        (start, max start (offsetAt ends srcLen pos))
   locateParseProblem (index ()) start end kind
