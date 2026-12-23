@@ -713,17 +713,6 @@ medakaCheckSchema = jObject [
         ],
       ),
       (
-        "seconds",
-        jObject [
-          ("type", JString "integer"),
-          (
-            "description",
-            JString
-              "After this long, no further check of dependents is started. Default 60.",
-          ),
-        ],
-      ),
-      (
         "source",
         jObject [
           ("type", JString "string"),

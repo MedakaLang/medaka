@@ -16,7 +16,7 @@ import test.{
   expectTextContainsAll, expectTrue, fail
 }
 import tools.agent_symbols.{
-  Symbol(..), allSymbols, checkedOnce, newSession, openSnapshot
+  Checked(..), Symbol(..), allSymbols, checkedOnce, newSession, openSnapshot
 }
 import tools.change_check.{Toolchain(..)}
 import tools.mcp_edits.{previewReply}
@@ -553,8 +553,8 @@ test "a check of one snapshot runs once" = inProject (dir =>
   let runs = Ref 0
   let check key = checkedOnce snap key (() =>
     runs := !runs + 1
-    (True, []))
-  let answers = map (key => fst (check key)) ["a", "a", "b"]
+    Checked { ckLoaded = True, ckFound = [], ckValueMains = [] })
+  let answers = map (key => (check key).ckLoaded) ["a", "a", "b"]
   [
     ("the answers", expectEqual [True, True, True] answers),
     ("the checks", expectEqual 2 !runs),

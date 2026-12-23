@@ -186,7 +186,7 @@ projectReport session toolchain limit (within, mayStart) files =
       "and the \{intToString n} files that depend on \{themOrIt (length held)}"
     n =>
       "and \{intToString reached} of the \{counted n "file"} that depend on \{themOrIt (length held)}"
-  let ran = length check.skEntries - check.skWaiting
+  let ran = check.skMade
   let left = check.skWaiting + check.skLeft
   let seconds = if check.skWaiting > 0 then within else None
   let notChecked = match (left, seconds)
@@ -218,6 +218,9 @@ projectReport session toolchain limit (within, mayStart) files =
             "INCOMPLETE: these files depend on the change and were NOT checked (\{notChecked})"
             check.skUnchecked
           ++ listed
+            "These programs were checked as modules only, so whether what their `main` gives can be shown was not judged (the same call goes on from here)"
+            check.skAsModules
+          ++ listed
             "The types of these files were not checked, because a name in them or in a file they import does not resolve"
             check.skUntyped
           ++ listed "Tests that reach these files" tests
@@ -227,6 +230,8 @@ projectReport session toolchain limit (within, mayStart) files =
       ("files", names held),
       ("dependentCount", JInt (length check.skDependents)),
       ("entries", names check.skEntries),
+      ("checkedTogether", JInt check.skJoint),
+      ("asModulesOnly", names check.skAsModules),
       ("unchecked", names check.skUnchecked),
       ("checksMade", JInt ran),
       ("checksLeft", JInt left),

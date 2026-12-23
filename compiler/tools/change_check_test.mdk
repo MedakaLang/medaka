@@ -1,0 +1,206 @@
+-- Sibling test module for `compiler/tools/change_check.mdk` ([P-TEST-SIBLING]): which
+-- entries one load checks together, and what such a load stands for.
+
+import driver.diagnostic_value.{Diag(..)}
+import fs.{withTempDir}
+import list.{last, sort, unique}
+import string.{split}
+import support.path.{canonicalOrSelf}
+import test.{Expectation, expectEach, expectEqual, fail}
+import tools.agent_symbols.{newSession, openSnapshot}
+import tools.change_check.{
+  Entry(..), Joint(..), ScopeCheck(..), Toolchain(..), checkScope, entriesIn,
+  graphOf, jointOf, spellingOf
+}
+import tools.diagnostic_delta.{Finding(..)}
+import tools.mcp_edits_test.{writeIn}
+
+toolchain : Unit -> <IO> Toolchain
+toolchain _ =
+  let stdlibDir = canonicalOrSelf "stdlib"
+  Toolchain {
+    tcStdlibDir = stdlibDir,
+    tcRuntimeSrc = resultOr "" (readFile "\{stdlibDir}/runtime.mdk"),
+    tcCoreSrc = resultOr "" (readFile "\{stdlibDir}/core.mdk"),
+  }
+
+-- `lib` has three tests and two programs.  One test is wrong, one holds a program as a
+-- text, and what `shown` gives cannot be shown, which only a check of `shown` as a
+-- program says.
+files : List (String, String)
+files = [
+  ("medaka.toml", "[project]\nname = \"joint\"\n"),
+  ("lib.mdk", "export size : Int\nsize = 1\n"),
+  (
+    "lib_test.mdk",
+    "import lib.{size}\nimport test.{expectEqual}\n\ntest \"a size\" = expectEqual 1 size\n",
+  ),
+  (
+    "more_test.mdk",
+    "import lib.{size}\nimport test.{expectEqual}\n\ntest \"more\" = expectEqual \"\" size\n",
+  ),
+  ("main.mdk", "import lib.{size}\n\nmain = println size\n"),
+  (
+    "quoted_test.mdk",
+    "import lib.{size}\nimport test.{expectEqual}\n\nprogram = \"\"\"\nmain = 6.0\n\"\"\"\n\ntest \"quoted\" = expectEqual 1 size\n",
+  ),
+  ("shown.mdk", "import lib.{size}\n\ndata Q = Q Int\n\nmain = Q size\n"),
+]
+
+inFiles : List (String, String) ->
+  (String -> <IO> List (String, Expectation)) ->
+  <IO> Expectation
+inFiles given body =
+  let result = withTempDir "medaka-joint-" (dir =>
+    if all isOk (map (writeIn dir) given) then
+      body dir
+    else
+      [("setup", fail "cannot write the project")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the project's directory"
+
+-- A check of `lib.mdk` and its dependents in the project at [dir], and whether a check
+-- beyond the needed ones may start.
+scopeOf : String -> Bool -> <IO> ScopeCheck
+scopeOf dir mayStart =
+  let tc = toolchain ()
+  let snap = openSnapshot (newSession ()) tc.tcStdlibDir "\{dir}/lib.mdk"
+  checkScope tc snap 100000 (_ => mayStart) ["\{dir}/lib.mdk"]
+
+-- `file: message` of each error found, sorted, the files by their names.
+errorsOf : ScopeCheck -> List String
+errorsOf check =
+  sort
+    (map
+      (f =>
+        let (Diag _ _ message _ _ _) = f.fdDiag
+        "\{nameOf f.fdFile}: \{message}")
+      check.skFindings)
+
+nameOf : String -> String
+nameOf path = optionOr path (last (split "/" path))
+
+test "the dependents of a file are checked in one load, and a program whose `main` gives no `Unit` on its own too" = inFiles
+  files
+  (dir =>
+    let check = scopeOf dir True
+    [
+      (
+        "one load of the five, and a check of the program",
+        expectEqual
+          (5, 2, [], 0)
+          (
+            check.skJoint,
+            check.skMade,
+            check.skAsModules,
+            check.skWaiting,
+          ),
+      ),
+      (
+        "what the load and the check of the program find",
+        expectEqual
+          [
+            "more_test.mdk: type mismatch: String vs Int",
+            "shown.mdk: no impl of Display for Q",
+          ]
+          (errorsOf check),
+      ),
+      ("every dependent is reached", expectEqual [] check.skUnchecked),
+    ])
+
+test "out of time, the program is named as checked as a module only" = inFiles
+  files
+  (dir =>
+    let check = scopeOf dir False
+    [
+      (
+        "the one load is made",
+        expectEqual
+          (5, 1, ["shown.mdk"])
+          (
+            check.skJoint,
+            check.skMade,
+            map nameOf check.skAsModules,
+          ),
+      ),
+      (
+        "and finds what a module's check finds",
+        expectEqual
+          ["more_test.mdk: type mismatch: String vs Int"]
+          (errorsOf check),
+      ),
+      ("which reaches every dependent", expectEqual [] check.skUnchecked),
+    ])
+
+test "an entry that reads a file that does not parse is checked alone, and the others together" = inFiles
+  (files
+    ++ [
+      ("broken.mdk", "export b : Int\nb = (\n"),
+      (
+        "broken_test.mdk",
+        "import broken.{b}\nimport lib.{size}\nimport test.{expectEqual}\n\ntest \"b\" = expectEqual b size\n",
+      ),
+    ])
+  (dir =>
+    let check = scopeOf dir True
+    [
+      ("the five are loaded together", expectEqual 5 check.skJoint),
+      (
+        "the sixth is checked alone, and the program",
+        expectEqual 3 check.skMade,
+      ),
+      (
+        "each file's errors are found",
+        expectEqual
+          ["broken.mdk", "more_test.mdk", "shown.mdk"]
+          (unique (sort (map (f => nameOf f.fdFile) check.skFindings))),
+      ),
+    ])
+
+-- `util` is the one beside the entry, so `shared` reads another file under each entry.
+homes : List (String, String)
+homes = [
+  ("medaka.toml", "[project]\nname = \"homes\"\n"),
+  ("a/util.mdk", "export u : String\nu = \"\"\n"),
+  ("b/util.mdk", "export u : Char\nu = 'b'\n"),
+  ("shared.mdk", "import util.{u}\n\nexport v : Int\nv = u\n"),
+  ("a/main.mdk", "import shared.{v}\n\nmain = println v\n"),
+  ("b/main.mdk", "import shared.{v}\n\nmain = println v\n"),
+  ("shared_test.mdk", "import shared.{v}\n\ntest \"v\" = v == 0\n"),
+  ("other_test.mdk", "import shared.{v}\n\ntest \"v\" = v == 1\n"),
+]
+
+test "an entry whose files read others beside it than below the project is left out of the load" = inFiles
+  homes
+  (dir =>
+    let tc = toolchain ()
+    let snap = openSnapshot (newSession ()) tc.tcStdlibDir "\{dir}/shared.mdk"
+    let graph = graphOf tc.tcStdlibDir snap
+    let entries = entriesIn graph ["\{dir}/shared.mdk"]
+    let members = match jointOf snap graph 100000 entries
+      Some joint => sort (map (e => nameOf e.enPath) joint.jnMembers)
+      None => []
+    [
+      (
+        "the entries",
+        expectEqual
+          ["main.mdk", "main.mdk", "other_test.mdk", "shared_test.mdk"]
+          (sort (map (e => nameOf e.enPath) entries)),
+      ),
+      (
+        "those loaded together",
+        expectEqual ["other_test.mdk", "shared_test.mdk"] members,
+      ),
+    ])
+
+test "a path spells a module when each part of it is a name" =
+  expectEqual
+    [Some "a.b_test", Some "main", None, None, None]
+    (map (spellingOf "/p") [
+      "/p/a/b_test.mdk",
+      "/p/main.mdk",
+      "/p/a/My_test.mdk",
+      "/p/a-b/c.mdk",
+      "/q/main.mdk",
+    ])
