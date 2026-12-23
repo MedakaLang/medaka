@@ -59,10 +59,10 @@ entry : CBind
 entry = fn "main" [] (CApp (CVar "Wrap" AGlobal) [int] undecided)
 
 libLift : CBind
-libLift = fn "go$lib$0$lb" [p "x"] (local "x")
+libLift = fn "go$lib$f$0$lb" [p "x"] (local "x")
 
 userLift : CBind
-userLift = fn "go$main$1$lb" [p "x"] (local "x")
+userLift = fn "go$main$f$1$lb" [p "x"] (local "x")
 
 facts : DeclFacts
 facts = { noDeclFacts |
@@ -76,8 +76,8 @@ facts = { noDeclFacts |
           ("answer", ModuleOrigin "lib" "answer"),
           ("reader", ModuleOrigin "lib" "reader"),
           ("main", ModuleOrigin "main" "main"),
-          ("go$lib$0$lb", GeneratedOrigin "lifted-local" ["go$lib$0$lb"]),
-          ("go$main$1$lb", GeneratedOrigin "lifted-local" ["go$main$1$lb"]),
+          ("go$lib$f$0$lb", GeneratedOrigin "lifted-local" ["go$lib$f$0$lb"]),
+          ("go$main$f$1$lb", GeneratedOrigin "lifted-local" ["go$main$f$1$lb"]),
         ],
     constructors =
       omInsert
@@ -302,7 +302,7 @@ linkFacts = { facts |
             staticCopy,
             GeneratedOrigin "static-argument-worker" [staticCopy, "id"],
           ),
-          ("go$lib$0$lb", GeneratedOrigin "lifted-local" ["go$lib$0$lb"]),
+          ("go$lib$f$0$lb", GeneratedOrigin "lifted-local" ["go$lib$f$0$lb"]),
           ("main", ModuleOrigin "main" "main"),
         ],
     constructors = omEmpty,
@@ -402,11 +402,11 @@ test "an absent row a retained specialised copy or lifted local names is refused
         [copyNaming "$specialize$2:id" "reader"]
         ["$specialize$2:id"]).refused,
     expectEqual
-      ["lib.reader: not exported, referenced by go$lib$0$lb"]
+      ["lib.reader: not exported, referenced by go$lib$f$0$lb"]
       (linkingCopies
         [
-          copyNaming "$specialize$2:id" "go$lib$0$lb",
-          copyNaming "go$lib$0$lb" "reader",
+          copyNaming "$specialize$2:id" "go$lib$f$0$lb",
+          copyNaming "go$lib$f$0$lb" "reader",
         ]
         ["$specialize$2:id"]).refused,
   ]

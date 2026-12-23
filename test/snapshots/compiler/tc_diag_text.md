@@ -1952,7 +1952,7 @@ export
 msgAtKey : String -> Option Loc -> String
 msgAtKey msg at = "\{msg}\t@@\t\{locKey at}"
 
--- Diagnostic text with every renamed local binder (`f$m$3$lb`) shown as written.
+-- Diagnostic text with every renamed local binder (`f$m$d$3$lb`) shown as written.
 writtenNames : String -> String
 writtenNames text = match splitOnChar '$' text
   [only] => only
@@ -1961,7 +1961,7 @@ writtenNames text = match splitOnChar '$' text
 dropRenameSuffixes : List String -> String
 dropRenameSuffixes [] = ""
 dropRenameSuffixes [a] = a
-dropRenameSuffixes (a :: _ :: n :: lb :: more)
+dropRenameSuffixes (a :: _ :: _ :: n :: lb :: more)
   | allDigits n && startsWith "lb" lb =
     a ++ dropRenameSuffixes (stringSlice 2 (stringLength lb) lb :: more)
 dropRenameSuffixes (a :: rest) = "\{a}$\{dropRenameSuffixes rest}"
@@ -2620,7 +2620,7 @@ helpedKey msg help = "\{msg}\t+help\t\{help}"
 (DTypeSig false "dropRenameSuffixes" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "dropRenameSuffixes" ((PList)) (ELit (LString "")))
 (DFunDef false "dropRenameSuffixes" ((PList (PVar "a"))) (EVar "a"))
-(DFunDef false "dropRenameSuffixes" ((PCons (PVar "a") (PCons PWild (PCons (PVar "n") (PCons (PVar "lb") (PVar "more")))))) (EIf (EBinOp "&&" (EApp (EVar "allDigits") (EVar "n")) (EApp (EApp (EVar "startsWith") (ELit (LString "lb"))) (EVar "lb"))) (EBinOp "++" (EVar "a") (EApp (EVar "dropRenameSuffixes") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EApp (EVar "stringLength") (EVar "lb"))) (EVar "lb")) (EVar "more")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "dropRenameSuffixes" ((PCons (PVar "a") (PCons PWild (PCons PWild (PCons (PVar "n") (PCons (PVar "lb") (PVar "more"))))))) (EIf (EBinOp "&&" (EApp (EVar "allDigits") (EVar "n")) (EApp (EApp (EVar "startsWith") (ELit (LString "lb"))) (EVar "lb"))) (EBinOp "++" (EVar "a") (EApp (EVar "dropRenameSuffixes") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EApp (EVar "stringLength") (EVar "lb"))) (EVar "lb")) (EVar "more")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "dropRenameSuffixes" ((PCons (PVar "a") (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "$"))) (EApp (EVar "$core.display") (EApp (EVar "dropRenameSuffixes") (EVar "rest")))) (ELit (LString ""))))
 (DTypeSig true "writtenDiag" (TyFun (TyCon "TcDiag") (TyCon "TcDiag")))
 (DFunDef false "writtenDiag" ((PCon "TcDiag" (PVar "code") (PVar "sev") (PVar "loc") (PVar "msg") (PVar "help") (PVar "fix"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EVar "loc")) (EApp (EVar "writtenNames") (EVar "msg"))) (EApp (EApp (EVar "map") (EVar "writtenNames")) (EVar "help"))) (EVar "fix")))
@@ -3225,7 +3225,7 @@ helpedKey msg help = "\{msg}\t+help\t\{help}"
 (DTypeSig false "dropRenameSuffixes" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "dropRenameSuffixes" ((PList)) (ELit (LString "")))
 (DFunDef false "dropRenameSuffixes" ((PList (PVar "a"))) (EVar "a"))
-(DFunDef false "dropRenameSuffixes" ((PCons (PVar "a") (PCons PWild (PCons (PVar "n") (PCons (PVar "lb") (PVar "more")))))) (EIf (EBinOp "&&" (EApp (EVar "allDigits") (EVar "n")) (EApp (EApp (EVar "startsWith") (ELit (LString "lb"))) (EVar "lb"))) (EBinOp "++" (EVar "a") (EApp (EVar "dropRenameSuffixes") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EApp (EVar "stringLength") (EVar "lb"))) (EVar "lb")) (EVar "more")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "dropRenameSuffixes" ((PCons (PVar "a") (PCons PWild (PCons PWild (PCons (PVar "n") (PCons (PVar "lb") (PVar "more"))))))) (EIf (EBinOp "&&" (EApp (EVar "allDigits") (EVar "n")) (EApp (EApp (EVar "startsWith") (ELit (LString "lb"))) (EVar "lb"))) (EBinOp "++" (EVar "a") (EApp (EVar "dropRenameSuffixes") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EApp (EVar "stringLength") (EVar "lb"))) (EVar "lb")) (EVar "more")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "dropRenameSuffixes" ((PCons (PVar "a") (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "$"))) (EApp (EVar "$core.display") (EApp (EVar "dropRenameSuffixes") (EVar "rest")))) (ELit (LString ""))))
 (DTypeSig true "writtenDiag" (TyFun (TyCon "TcDiag") (TyCon "TcDiag")))
 (DFunDef false "writtenDiag" ((PCon "TcDiag" (PVar "code") (PVar "sev") (PVar "loc") (PVar "msg") (PVar "help") (PVar "fix"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EVar "loc")) (EApp (EVar "writtenNames") (EVar "msg"))) (EApp (EApp (EMethodRef "map") (EVar "writtenNames")) (EVar "help"))) (EVar "fix")))

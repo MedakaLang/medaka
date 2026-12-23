@@ -85,7 +85,7 @@ output (c, outputs) = match c.cpTrees
     evalModulesOutputFacts (factsOfChecked outputs c) core mods
   None => "(no trees)"
 
--- The suffix of every `<name>$<module>$<k>$lb` atom in [decls].  Deliberately not
+-- The suffix of every `<name>$<module>$<declaration>$<k>$lb` atom in [decls].  Deliberately not
 -- `prelude_elab`'s own `localSuffix`: this is the oracle the loader's counter is
 -- judged against.
 localSuffixes : List Decl -> List Int

@@ -111,6 +111,7 @@ import types.tc_types.{
 import types.tc_grants.{clausesOf}
 import support.util.{
   joinNl,
+  listLen,
   lookupAssoc,
 }
 import types.tc_occurrence_test.{
@@ -124,6 +125,7 @@ import types.tc_occurrence_test.{
   groupedOfDecls,
 }
 import list.{
+  reverse,
   sort,
   take,
 }
@@ -417,6 +419,29 @@ g needs = needs
     (
       kindsOf (flatMap nodesOf (bodiesOf "f" marked)),
       kindsOf (flatMap nodesOf (bodiesOf "g" marked)),
+    )
+
+test "a candidate local is named after its declaration and counted within it" =
+  let m = scoped ()
+  let marked =
+    markedAs
+      m
+      (marking [] [] [])
+      ["f", "g"]
+      """
+f x =
+  let go y = y
+  let aux y = go y
+  aux x
+g x =
+  let go y = y
+  go x
+"""
+  expectEqual
+    (1, ["go$$f$0$lb", "aux$$f$1$lb", "go$$g$0$lb"])
+    (
+      listLen (bodiesOf "g" marked),
+      reverse m.mcGraph.graphRun.localAbs.lasMinted.value,
     )
 
 test "every member of the group is marked and a name outside it is not" =

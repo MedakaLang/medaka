@@ -112,9 +112,9 @@ differs and the importer is checked again.
 
 - An edit to a function small enough to be exposed re-lowers every unit that sees the
   module: its body is in the interface. That is the price of cross-module inlining.
-- Adding or removing a local function renames the later ones in its module, because a
-  lifted local is numbered within its module (`types.tc_mark.freshLocalAbsName`), and
-  exposed bodies name them. Numbering within the top-level declaration would fix it.
+- Adding or removing a local function renames the later ones of its own top-level
+  declaration only: a lifted local is numbered within its declaration
+  (`types.tc_mark.freshLocalAbsName`), so no other declaration's exposed body changes.
 - The entry unit is lowered on every build, and the front end still parses, resolves
   and loads every module: a build with nothing to do costs about 11 s of CPU.
 - The first stage of a two-stage build does not use units.

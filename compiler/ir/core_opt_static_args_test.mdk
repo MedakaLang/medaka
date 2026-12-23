@@ -198,7 +198,7 @@ test "the copy of an impl row keeps every clause" =
 
 test "a lambda that calls a local constrained function is not specialized on" =
   expectKept
-    "(CBlock (CSLet true (PVar \"dbl$passcase$0$lb\") (CLam ((PVar \"$dict_dbl$passcase$0$lb_0\") (PVar \"z\")) (CApp (CMethod \"twice\" \"passcase::Twice\" 1 (RDict \"$dict_dbl$passcase$0$lb_0\") () ()) ((CVar \"z\" AGlobal)) CallDynamic true))) (CSExpr (CApp (CVar \"walk\" AGlobal) ((CLam ((PVar \"x\")) (CApp (CDict \"dbl$passcase$0$lb\" ((RKey \"passcase::Twice|Int|\"))) ((CVar \"x\" AGlobal)) CallExact true)) (CVar \"xs\" AGlobal)) CallExact true)))"
+    "(CBlock (CSLet true (PVar \"dbl$passcase$use$0$lb\") (CLam ((PVar \"$dict_dbl$passcase$use$0$lb_0\") (PVar \"z\")) (CApp (CMethod \"twice\" \"passcase::Twice\" 1 (RDict \"$dict_dbl$passcase$use$0$lb_0\") () ()) ((CVar \"z\" AGlobal)) CallDynamic true))) (CSExpr (CApp (CVar \"walk\" AGlobal) ((CLam ((PVar \"x\")) (CApp (CDict \"dbl$passcase$use$0$lb\" ((RKey \"passcase::Twice|Int|\"))) ((CVar \"x\" AGlobal)) CallExact true)) (CVar \"xs\" AGlobal)) CallExact true)))"
     "6"
     (passCase
       "use"
@@ -289,7 +289,7 @@ test "a function whose local loop applies the parameter is copied" =
 test "the copy's local loop, renamed apart, applies the lambda in place" =
   expectCase
     "no binding $static$0$mapVia"
-    "(CLetGroup ((CBind \"go$passcase$0$lb$7b8e98308c751ae4\" (CClause ((PList)) (CList)) (CClause ((PCons (PVar \"y\") (PVar \"ys\"))) (CBinPrim \"::\" (CBlock (CSExpr (CBinPrim \"+\" (CVar \"y\" AGlobal) (CVar \"$sa0\" AGlobal) \"Int\"))) (CApp (CVar \"go$passcase$0$lb$7b8e98308c751ae4\" AGlobal) ((CVar \"ys\" AGlobal)) CallExact false))))) (CApp (CVar \"go$passcase$0$lb$7b8e98308c751ae4\" AGlobal) ((CVar \"xs\" AGlobal)) CallExact true))"
+    "(CLetGroup ((CBind \"go$passcase$mapVia$0$lb$7b8e98308c751ae4\" (CClause ((PList)) (CList)) (CClause ((PCons (PVar \"y\") (PVar \"ys\"))) (CBinPrim \"::\" (CBlock (CSExpr (CBinPrim \"+\" (CVar \"y\" AGlobal) (CVar \"$sa0\" AGlobal) \"Int\"))) (CApp (CVar \"go$passcase$mapVia$0$lb$7b8e98308c751ae4\" AGlobal) ((CVar \"ys\" AGlobal)) CallExact false))))) (CApp (CVar \"go$passcase$mapVia$0$lb$7b8e98308c751ae4\" AGlobal) ((CVar \"xs\" AGlobal)) CallExact true))"
     "9"
     (passCase "$static$0$mapVia" localLoopSrc)
 
@@ -317,7 +317,7 @@ main = total (bump 3 [1, 2])
 test "a copy calls its function's closed local function, moved to the top level once" =
   expectCase
     "no binding $static$0$mapRev"
-    "(CLetGroup ((CBind \"go$passcase$0$lb$c3e92410d4544fc2\" (CClause ((PList) (PVar \"acc\")) (CVar \"acc\" AGlobal)) (CClause ((PCons (PVar \"y\") (PVar \"ys\")) (PVar \"acc\")) (CApp (CVar \"go$passcase$0$lb$c3e92410d4544fc2\" AGlobal) ((CVar \"ys\" AGlobal) (CBinPrim \"::\" (CBlock (CSExpr (CBinPrim \"+\" (CVar \"y\" AGlobal) (CVar \"$sa0\" AGlobal) \"Int\"))) (CVar \"acc\" AGlobal))) CallExact true)))) (CApp (CVar \"rev$passcase$1$lb$fca45d942\" AGlobal) ((CApp (CVar \"go$passcase$0$lb$c3e92410d4544fc2\" AGlobal) ((CVar \"xs\" AGlobal) (CList)) CallExact false) (CList)) CallExact true))"
+    "(CLetGroup ((CBind \"go$passcase$mapRev$0$lb$c3e92410d4544fc2\" (CClause ((PList) (PVar \"acc\")) (CVar \"acc\" AGlobal)) (CClause ((PCons (PVar \"y\") (PVar \"ys\")) (PVar \"acc\")) (CApp (CVar \"go$passcase$mapRev$0$lb$c3e92410d4544fc2\" AGlobal) ((CVar \"ys\" AGlobal) (CBinPrim \"::\" (CBlock (CSExpr (CBinPrim \"+\" (CVar \"y\" AGlobal) (CVar \"$sa0\" AGlobal) \"Int\"))) (CVar \"acc\" AGlobal))) CallExact true)))) (CApp (CVar \"rev$passcase$mapRev$1$lb$fca45d942\" AGlobal) ((CApp (CVar \"go$passcase$mapRev$0$lb$c3e92410d4544fc2\" AGlobal) ((CVar \"xs\" AGlobal) (CList)) CallExact false) (CList)) CallExact true))"
     "9"
     (passCase "$static$0$mapRev" floatSrc)
 

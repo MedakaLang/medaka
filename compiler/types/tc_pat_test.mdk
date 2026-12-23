@@ -398,7 +398,7 @@ test "a scope over no existentials opens no level" =
 
 test "a local binder is recorded under its source name, not its mangled local name" =
   let m = fresh ()
-  recordLocalBind m "go$m$3$lb" (Some at) noBinderId intM []
+  recordLocalBind m "go$m$d$3$lb" (Some at) noBinderId intM []
   expectEqual ["go"] (map (b => b.lbName) m.mcCells.localBindRefs.value)
 
 test "a binder with a minted id is queued for the runtime-type table and one without is skipped" =

@@ -654,7 +654,7 @@ export
 isLocalAbsName : String -> Bool
 isLocalAbsName n = endsWith "$lb" n
 
--- The name a candidate local was written with (`f` for `f$m$3$lb`); `$` never occurs in
+-- The name a candidate local was written with (`f` for `f$m$d$3$lb`); `$` never occurs in
 -- a source identifier.
 export
 localSourceName : String -> String

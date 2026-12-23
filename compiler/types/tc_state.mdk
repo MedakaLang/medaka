@@ -1037,7 +1037,7 @@ freshLocalAbsState : Unit -> LocalAbsState
 freshLocalAbsState _ = LocalAbsState {
   lasBinders = Ref omEmpty,
   lasRecOccs = Ref omEmpty,
-  lasNext = Ref ("", 0),
+  lasNext = Ref ("", "", omEmpty),
   lasMinted = Ref [],
   lasQuantified = Ref omEmpty,
 }

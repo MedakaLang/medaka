@@ -121,9 +121,9 @@ test "ifaceRefBare carries the spelling it is given and ifaceRefNone carries non
 
 test "a local abstraction's name ends in the local suffix and reads back as its source name" = expectAll
   [
-    expectTrue (isLocalAbsName "f$m$3$lb"),
+    expectTrue (isLocalAbsName "f$m$d$3$lb"),
     expectFalse (isLocalAbsName "f"),
-    expectEqual "f" (localSourceName "f$m$3$lb"),
+    expectEqual "f" (localSourceName "f$m$d$3$lb"),
     expectEqual "f" (localSourceName "f"),
   ]
 
