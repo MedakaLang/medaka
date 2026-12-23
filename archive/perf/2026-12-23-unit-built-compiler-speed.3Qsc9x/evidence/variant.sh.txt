@@ -1,0 +1,21 @@
+#!/bin/sh
+# variant.sh <label> <file> <sed-expr>: a measurement-only variant of the compiler. Applies the edit, builds
+# two-stage (the builder then holds the edit), builds the CLI in units into a private store with no build
+# cache, measures `check`, then reverts the edit. The variant binary is kept as medaka.var.<label>.
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+label=$1; file=$2; expr=$3
+cd "$R" || exit 1
+git diff --quiet || { echo "tree has edits"; exit 1; }
+before=$(sha256sum < "$R/$file"); sed -i "$expr" "$R/$file"
+[ "$before" != "$(sha256sum < "$R/$file")" ] || { echo "EDIT DID NOT APPLY"; exit 1; }
+git diff --stat | cat
+run() { systemd-run --user --scope -q -p MemoryMax=20G -p MemorySwapMax=0 env "$@" sh /var/tmp/medaka-build-slots/run.sh make -C "$R" medaka; }
+run MEDAKA_BUILD_CACHE_DIR= MEDAKA_TWO_STAGE=1 > "$S/var.$label.stage.log" 2>&1; echo "two-stage rc=$?"
+rm -rf "$S/ustore.var"; mkdir -p "$S/ustore.var"
+run MEDAKA_BUILD_CACHE_DIR= MEDAKA_BUILD_UNITS=1 MEDAKA_UNIT_STORE="$S/ustore.var" > "$S/var.$label.units.log" 2>&1; echo "units rc=$?"
+grep "codegen:" "$S/var.$label.units.log" | cut -c1-160
+cp "$R/medaka" "$S/medaka.var.$label"
+git checkout -q "$file"
+sh "$S/chk.sh" "$S/medaka.var.$label" 2
+rm -rf "$S/ustore.var"

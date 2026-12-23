@@ -1,0 +1,27 @@
+#!/bin/sh
+# treepair.sh <tree> <label>: the tree built two-stage and whole (medaka.w.<label>), then by units into a fresh
+# private store (medaka.u.<label>), no build cache; `check` of the tree's own CLI measured on each with no
+# interface file read (instructions:u, one GC marker thread, the private stdlib copy as root).
+T=$1; label=$2
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+cd "$T" || exit 1
+git -C "$T" status --short | grep -v '^??' | head -5
+run() { systemd-run --user --scope -q -p MemoryMax=20G -p MemorySwapMax=0 env "$@" sh /var/tmp/medaka-build-slots/run.sh make -C "$T" medaka; }
+run MEDAKA_BUILD_CACHE_DIR= MEDAKA_TWO_STAGE=1 > "$S/tp.$label.whole.log" 2>&1; echo "whole rc=$?"
+cp "$T/medaka" "$S/medaka.w.$label"
+rm -rf "$S/ustore.$label"; mkdir -p "$S/ustore.$label"
+run MEDAKA_BUILD_CACHE_DIR= MEDAKA_BUILD_UNITS=1 MEDAKA_UNIT_STORE="$S/ustore.$label" > "$S/tp.$label.units.log" 2>&1; echo "units rc=$?"
+grep "codegen:" "$S/tp.$label.units.log" | cut -c1-160
+cp "$T/medaka" "$S/medaka.u.$label"
+rm -rf "$S/ustore.$label"
+for b in w u; do
+  i=0
+  while [ $i -lt 2 ]; do
+    systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 \
+      env MEDAKA_ROOT="$S/root" MEDAKA_NO_INTERFACE=1 GC_MARKERS=1 perf stat -x, -e instructions:u -o "$S/tp.perf" \
+      "$S/medaka.$b.$label" check "$T/compiler/driver/medaka_cli.mdk" > "$S/tp.out" 2>&1
+    rc=$?
+    awk -F, -v b="medaka.$b.$label" -v rc=$rc '/instructions/ {printf "%s rc=%s %.2f G\n", b, rc, $1/1e9}' "$S/tp.perf"
+    i=$((i+1))
+  done
+done

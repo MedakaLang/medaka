@@ -12,6 +12,7 @@ import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup, omSize
 }
 import support.util.{startsWith}
+import string.{stripPrefix}
 import types.symbol_origins.{SymbolOrigin(..)}
 -- Core IR worker/wrapper split of a function that returns a wrapped function,
 -- as GHC's worker/wrapper transformation splits a function on the shape of its
@@ -40,8 +41,11 @@ import types.symbol_origins.{SymbolOrigin(..)}
 -- left alone as well.
 --
 -- The emitting lowering runs these passes for a whole program lowered for the
--- native backend, where every worker a call names is lowered with it.  A
--- package is lowered without them (`core_ir_lower.wrapsFunctions`).
+-- native backend, where every worker a call names is lowered with it, and for
+-- a unit of one: a unit exposes its wrappers among its bodies
+-- (`LinkedRows.linkedBodies`), so a unit after it inlines them and calls the
+-- workers, which have rows as its other functions do.  A package is lowered
+-- without them (`core_ir_lower.wrapsFunctions`).
 
 -- The prefix of a worker's name; `$` makes it unspellable.
 export
@@ -213,13 +217,24 @@ data Wrapper = Wrapper {
 -- construction captured it.
 export
 rewrapForwards : CProgram -> CProgram
-rewrapForwards (prog@(CProgram binds _ _ _ _ _)) =
+rewrapForwards (prog@(CProgram binds _ _ _ _ declared)) =
   let table = fold wrapperRow omEmpty binds
-  if omSize table == 0 then
+  let exposed = declared.factLinked.linkedBodies
+  if omSize table == 0 && omSize exposed == 0 then
     prog
-  else match rewriteProgramScoped (rewrap table) prog
+  else match rewriteProgramScoped (rewrap (wrapperOf table exposed)) prog
     CProgram out ca ct impls mc facts =>
       CProgram (map (keepWrapper table) (zip binds out)) ca ct impls mc facts
+
+-- The wrapper whose worker is [w]: the program's own, or the one a unit before
+-- it exposes, read from the body that unit handed on.
+wrapperOf : OrdMap Wrapper -> OrdMap CBind -> String -> Option Wrapper
+wrapperOf table exposed w = match omLookup w table
+  Some row => Some row
+  None => do
+    name <- stripPrefix workerPrefix w
+    bind <- omLookup name exposed
+    omLookup w (wrapperRow omEmpty bind)
 
 -- A wrapper's own body is the form `rewrap` reads, and stays as it is.
 keepWrapper : OrdMap Wrapper -> (CBind, CBind) -> CBind
@@ -249,9 +264,9 @@ readsOf ((PVar x _ _) :: pats) ((CVar y _) :: args) =
 readsOf [] [] = True
 readsOf _ _ = False
 
-rewrap : OrdMap Wrapper -> OrdMap Unit -> CExpr -> CExpr
-rewrap table scope (e@(CApp (CVar con _) [CLam inner (CApp (CVar w _) args _)] _)) =
-  match omLookup w table
+rewrap : (String -> Option Wrapper) -> OrdMap Unit -> CExpr -> CExpr
+rewrap wrapper scope (e@(CApp (CVar con _) [CLam inner (CApp (CVar w _) args _)] _)) =
+  match wrapper w
     Some row if standsFor row scope con inner args =>
       mkApp (CVar row.wrName AGlobal) (take row.wrOuter args)
     _ => e
