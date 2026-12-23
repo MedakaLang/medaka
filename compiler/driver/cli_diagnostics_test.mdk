@@ -531,6 +531,26 @@ test "an overlap is not reported once an impl in scope ranks the two" =
     ),
   ]
 
+test "an attribute on a foreign declaration does not hide it from the boundary check" =
+  let program = decl => [("main.mdk", "\{decl}\n\nmain = println \"x\"\n")]
+  let refusal =
+    "type `List Int` cannot cross the foreign-function boundary in extern `total`; marshal it into one of Int, Float, Bool, Char, String, Unit, U8, U16, U32, U64, I32, I64 or Array Int"
+  expectEach [
+    (
+      "a type that cannot cross",
+      checks (program
+        "@deprecated \"x\"\nextern total : List Int -> <FFI \"c\"> Int") [
+        "error: main.mdk:2:15: \{refusal}",
+      ],
+    ),
+    (
+      "one that can",
+      checks
+        (program "@deprecated \"x\"\nextern labs : Int -> <FFI \"c\"> Int")
+        [],
+    ),
+  ]
+
 test "a match warning's range ends where a match that ends in a field access does" =
   let files = [
     (
