@@ -1,5 +1,5 @@
 # META
-source_lines=1323
+source_lines=1324
 stages=DESUGAR,MARK
 # SOURCE
 -- The declaration index lint rules query about modules other than the one they
@@ -181,6 +181,7 @@ mkRow m n k sig parent fields arity exp loc = IndexRow {
 
 -- Signatured declarations first (in source order), then the values that have a
 -- body and no signature.
+export
 rowsOfDecls : String -> List Decl -> List IndexRow
 rowsOfDecls modId decls =
   let signed = new ()
@@ -1360,7 +1361,7 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "rowHasSig" ((PVar "r")) (EMatch (EFieldAccess (EVar "r") "ixrSig") (arm (PCon "NoSig") () (EVar "False")) (arm (PCon "SigVal" PWild) () (EVar "True")) (arm (PCon "SigRaw" PWild) () (EVar "True"))))
 (DTypeSig false "mkRow" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "RowKind") (TyFun (TyCon "SigSlot") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "IndexRow")))))))))))
 (DFunDef false "mkRow" ((PVar "m") (PVar "n") (PVar "k") (PVar "sig") (PVar "parent") (PVar "fields") (PVar "arity") (PVar "exp") (PVar "loc")) (ERecordCreate "IndexRow" ((fa "ixrModule" (EVar "m")) (fa "ixrName" (EVar "n")) (fa "ixrKind" (EVar "k")) (fa "ixrSig" (EVar "sig")) (fa "ixrParent" (EVar "parent")) (fa "ixrFields" (EVar "fields")) (fa "ixrArity" (EVar "arity")) (fa "ixrExported" (EVar "exp")) (fa "ixrLoc" (EVar "loc")))))
-(DTypeSig false "rowsOfDecls" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "IndexRow")))))
+(DTypeSig true "rowsOfDecls" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "IndexRow")))))
 (DFunDef false "rowsOfDecls" ((PVar "modId") (PVar "decls")) (EBlock (DoLet false false (PVar "signed") (EApp (EVar "new") (ELit LUnit))) (DoLet false false (PVar "sigRows") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "sigRowsOf") (EVar "modId")) (EVar "signed"))) (EVar "decls"))) (DoLet false false (PVar "seen") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EBinOp "++" (EVar "sigRows") (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "unsignedRowsOf") (EVar "modId")) (EVar "signed")) (EVar "seen"))) (EVar "decls"))))))
 (DTypeSig false "sigOf" (TyFun (TyCon "Ty") (TyCon "SigSlot")))
 (DFunDef false "sigOf" ((PVar "t")) (EApp (EVar "SigVal") (EApp (EVar "stripTy") (EVar "t"))))
@@ -1706,7 +1707,7 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "rowHasSig" ((PVar "r")) (EMatch (EFieldAccess (EVar "r") "ixrSig") (arm (PCon "NoSig") () (EVar "False")) (arm (PCon "SigVal" PWild) () (EVar "True")) (arm (PCon "SigRaw" PWild) () (EVar "True"))))
 (DTypeSig false "mkRow" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "RowKind") (TyFun (TyCon "SigSlot") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "IndexRow")))))))))))
 (DFunDef false "mkRow" ((PVar "m") (PVar "n") (PVar "k") (PVar "sig") (PVar "parent") (PVar "fields") (PVar "arity") (PVar "exp") (PVar "loc")) (ERecordCreate "IndexRow" ((fa "ixrModule" (EVar "m")) (fa "ixrName" (EVar "n")) (fa "ixrKind" (EVar "k")) (fa "ixrSig" (EVar "sig")) (fa "ixrParent" (EVar "parent")) (fa "ixrFields" (EVar "fields")) (fa "ixrArity" (EVar "arity")) (fa "ixrExported" (EVar "exp")) (fa "ixrLoc" (EVar "loc")))))
-(DTypeSig false "rowsOfDecls" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "IndexRow")))))
+(DTypeSig true "rowsOfDecls" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "IndexRow")))))
 (DFunDef false "rowsOfDecls" ((PVar "modId") (PVar "decls")) (EBlock (DoLet false false (PVar "signed") (EApp (EVar "new") (ELit LUnit))) (DoLet false false (PVar "sigRows") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "sigRowsOf") (EVar "modId")) (EVar "signed"))) (EVar "decls"))) (DoLet false false (PVar "seen") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EBinOp "++" (EVar "sigRows") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "unsignedRowsOf") (EVar "modId")) (EVar "signed")) (EVar "seen"))) (EVar "decls"))))))
 (DTypeSig false "sigOf" (TyFun (TyCon "Ty") (TyCon "SigSlot")))
 (DFunDef false "sigOf" ((PVar "t")) (EApp (EVar "SigVal") (EApp (EVar "stripTy") (EVar "t"))))

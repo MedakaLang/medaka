@@ -88,6 +88,15 @@ importedModule (UseGroup ns _) = ns
 importedModule (UseWild ns) = ns
 importedModule (UseAlias ns _) = ns
 
+-- The dotted path an import declaration writes.  `import a.b` gives `a.b`, which
+-- names no module when the line reads the name `b` of `a`.
+export
+writtenModule : Decl -> Option String
+writtenModule d = match bareDecl d
+  DUse _ (UseName ns) _ => Some (joinDot ns)
+  DUse _ path _ => Some (joinDot (importedModule path))
+  _ => None
+
 -- The qualifier an import derives, or `None` for an `as` import.
 export
 derivedQualifier : UsePath -> Option String

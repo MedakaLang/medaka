@@ -1,5 +1,5 @@
 # META
-source_lines=371
+source_lines=373
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/import_qualifier.mdk — the qualifier an import binds.
@@ -52,31 +52,24 @@ import frontend.ast_walk.{childExprs}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys, omSize
 }
-import support.path.{baseOf, stripMdk}
-import support.util.{initList, joinDot, splitOnChar, startsWith}
+import support.util.{initList, joinDot, splitOnChar}
 
 -- The qualifier the module [mid] is written with: the last segment of its id,
--- each `_`-separated word capitalized and the words joined.  The id of a module
--- keyed by its file is the file's path (`moduleKey`, frontend/ast.mdk), whose
--- last segment is the file's name.
+-- each `_`-separated word capitalized and the words joined.
 --
 -- > moduleQualifier "hash_map"
 -- "HashMap"
 -- > moduleQualifier "crypto.sha256"
 -- "Sha256"
--- > moduleQualifier "/project/time/day_span.mdk"
--- "DaySpan"
 export
 moduleQualifier : String -> String
 moduleQualifier mid =
   stringConcat (map capitalized (splitOnChar '_' (lastSegment mid)))
 
 lastSegment : String -> String
-lastSegment mid
-  | startsWith "/" mid = stripMdk (baseOf mid)
-  | otherwise = match stringLastIndexOf "." mid
-    Some i => stringSlice (i + 1) (stringLength mid) mid
-    None => mid
+lastSegment mid = match stringLastIndexOf "." mid
+  Some i => stringSlice (i + 1) (stringLength mid) mid
+  None => mid
 
 capitalized : String -> String
 capitalized "" = ""
@@ -91,6 +84,15 @@ importedModule (UseName ns) = ns
 importedModule (UseGroup ns _) = ns
 importedModule (UseWild ns) = ns
 importedModule (UseAlias ns _) = ns
+
+-- The dotted path an import declaration writes.  `import a.b` gives `a.b`, which
+-- names no module when the line reads the name `b` of `a`.
+export
+writtenModule : Decl -> Option String
+writtenModule d = match bareDecl d
+  DUse _ (UseName ns) _ => Some (joinDot ns)
+  DUse _ path _ => Some (joinDot (importedModule path))
+  _ => None
 
 -- The qualifier an import derives, or `None` for an `as` import.
 export
@@ -378,12 +380,11 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "bareDecl" false) (mem "DeriveRef" true) (mem "DoStmt" true) (mem "EffAtomTy" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "Field" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "Require" true) (mem "Super" true) (mem "Ty" true) (mem "UsePath" true) (mem "ConPayload" true) (mem "Variant" true) (mem "stripLocE" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omSize" false))))
-(DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "stripMdk" false))))
-(DUse false (UseGroup ("support" "util") ((mem "initList" false) (mem "joinDot" false) (mem "splitOnChar" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "initList" false) (mem "joinDot" false) (mem "splitOnChar" false))))
 (DTypeSig true "moduleQualifier" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "moduleQualifier" ((PVar "mid")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (EVar "capitalized")) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "_"))) (EApp (EVar "lastSegment") (EVar "mid"))))))
 (DTypeSig false "lastSegment" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "lastSegment" ((PVar "mid")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "mid")) (EApp (EVar "stripMdk") (EApp (EVar "baseOf") (EVar "mid"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "."))) (EVar "mid")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "mid"))) (EVar "mid"))) (arm (PCon "None") () (EVar "mid"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "lastSegment" ((PVar "mid")) (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "."))) (EVar "mid")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "mid"))) (EVar "mid"))) (arm (PCon "None") () (EVar "mid"))))
 (DTypeSig false "capitalized" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "capitalized" ((PLit (LString ""))) (ELit (LString "")))
 (DFunDef false "capitalized" ((PVar "w")) (EBinOp "++" (EApp (EVar "stringToUpper") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "w"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "w"))) (EVar "w"))))
@@ -393,6 +394,8 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DFunDef false "importedModule" ((PCon "UseGroup" (PVar "ns") PWild)) (EVar "ns"))
 (DFunDef false "importedModule" ((PCon "UseWild" (PVar "ns"))) (EVar "ns"))
 (DFunDef false "importedModule" ((PCon "UseAlias" (PVar "ns") PWild)) (EVar "ns"))
+(DTypeSig true "writtenModule" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "writtenModule" ((PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PCon "DUse" PWild (PCon "UseName" (PVar "ns")) PWild) () (EApp (EVar "Some") (EApp (EVar "joinDot") (EVar "ns")))) (arm (PCon "DUse" PWild (PVar "path") PWild) () (EApp (EVar "Some") (EApp (EVar "joinDot") (EApp (EVar "importedModule") (EVar "path"))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "derivedQualifier" (TyFun (TyCon "UsePath") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "derivedQualifier" ((PCon "UseAlias" PWild PWild)) (EVar "None"))
 (DFunDef false "derivedQualifier" ((PVar "path")) (EMatch (EApp (EVar "importedModule") (EVar "path")) (arm (PList) () (EVar "None")) (arm (PVar "ns") () (EApp (EVar "Some") (EApp (EVar "moduleQualifier") (EApp (EVar "joinDot") (EVar "ns")))))))
@@ -517,12 +520,11 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "bareDecl" false) (mem "DeriveRef" true) (mem "DoStmt" true) (mem "EffAtomTy" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "Field" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "Require" true) (mem "Super" true) (mem "Ty" true) (mem "UsePath" true) (mem "ConPayload" true) (mem "Variant" true) (mem "stripLocE" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omSize" false))))
-(DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "stripMdk" false))))
-(DUse false (UseGroup ("support" "util") ((mem "initList" false) (mem "joinDot" false) (mem "splitOnChar" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "initList" false) (mem "joinDot" false) (mem "splitOnChar" false))))
 (DTypeSig true "moduleQualifier" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "moduleQualifier" ((PVar "mid")) (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (EVar "capitalized")) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "_"))) (EApp (EVar "lastSegment") (EVar "mid"))))))
 (DTypeSig false "lastSegment" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "lastSegment" ((PVar "mid")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "mid")) (EApp (EVar "stripMdk") (EApp (EVar "baseOf") (EVar "mid"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "."))) (EVar "mid")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "mid"))) (EVar "mid"))) (arm (PCon "None") () (EVar "mid"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "lastSegment" ((PVar "mid")) (EMatch (EApp (EApp (EVar "stringLastIndexOf") (ELit (LString "."))) (EVar "mid")) (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "mid"))) (EVar "mid"))) (arm (PCon "None") () (EVar "mid"))))
 (DTypeSig false "capitalized" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "capitalized" ((PLit (LString ""))) (ELit (LString "")))
 (DFunDef false "capitalized" ((PVar "w")) (EBinOp "++" (EApp (EVar "stringToUpper") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "w"))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "w"))) (EVar "w"))))
@@ -532,6 +534,8 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DFunDef false "importedModule" ((PCon "UseGroup" (PVar "ns") PWild)) (EVar "ns"))
 (DFunDef false "importedModule" ((PCon "UseWild" (PVar "ns"))) (EVar "ns"))
 (DFunDef false "importedModule" ((PCon "UseAlias" (PVar "ns") PWild)) (EVar "ns"))
+(DTypeSig true "writtenModule" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "writtenModule" ((PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PCon "DUse" PWild (PCon "UseName" (PVar "ns")) PWild) () (EApp (EVar "Some") (EApp (EVar "joinDot") (EVar "ns")))) (arm (PCon "DUse" PWild (PVar "path") PWild) () (EApp (EVar "Some") (EApp (EVar "joinDot") (EApp (EVar "importedModule") (EVar "path"))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "derivedQualifier" (TyFun (TyCon "UsePath") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "derivedQualifier" ((PCon "UseAlias" PWild PWild)) (EVar "None"))
 (DFunDef false "derivedQualifier" ((PVar "path")) (EMatch (EApp (EVar "importedModule") (EVar "path")) (arm (PList) () (EVar "None")) (arm (PVar "ns") () (EApp (EVar "Some") (EApp (EVar "moduleQualifier") (EApp (EVar "joinDot") (EVar "ns")))))))

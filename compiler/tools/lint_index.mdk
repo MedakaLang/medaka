@@ -177,6 +177,7 @@ mkRow m n k sig parent fields arity exp loc = IndexRow {
 
 -- Signatured declarations first (in source order), then the values that have a
 -- body and no signature.
+export
 rowsOfDecls : String -> List Decl -> List IndexRow
 rowsOfDecls modId decls =
   let signed = new ()
