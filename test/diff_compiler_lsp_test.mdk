@@ -6675,3 +6675,77 @@ q = R { w = 7 }
 
 main = println (debug q.w)
 """
+
+-- # The Claude Code plugin
+
+{- | The plugin under `plugins/medaka-lsp` gives Claude Code a file's diagnostics
+   after each edit, with no tool call. Claude Code reads three files and starts
+   one program; a file it cannot read, or a launcher that does not start the
+   server, shows there only as diagnostics that never come. -}
+pluginDir : Unit -> <Env> String
+pluginDir () = "\{medakaRoot ()}/plugins/medaka-lsp"
+
+jsonAt : String -> <IO> Result String Json
+jsonAt path = match readFile path
+  Err e => Err "\{path}: \{e}"
+  Ok text => mapErr (e => "\{path}: \{display e}") (parse text)
+
+test "the Claude Code plugin's files name its launcher, the .mdk extension and its own directory" =
+  match (
+    jsonAt "\{pluginDir ()}/.lsp.json",
+    jsonAt "\{pluginDir ()}/.claude-plugin/plugin.json",
+    jsonAt "\{medakaRoot ()}/.claude-plugin/marketplace.json",
+  )
+    (Ok lsp, Ok plugin, Ok market) =>
+      let server = optionOr JNull (get "medaka" lsp)
+      let listed = match get "plugins" market
+        Some (JArray rows) => toList rows
+        _ => []
+      expectEach [
+        (
+          "the server is started by sh",
+          expectEqual "sh" (strField "command" server),
+        ),
+        (
+          "its argument is the launcher beside it",
+          expectEqual
+            (Some (jArray [JString "${CLAUDE_PLUGIN_ROOT}/bin/medaka-lsp"]))
+            (get "args" server),
+        ),
+        (
+          "a .mdk file is its language",
+          expectEqual
+            (Some (jObject [(".mdk", JString "medaka")]))
+            (get "extensionToLanguage" server),
+        ),
+        (
+          "the plugin has its name",
+          expectEqual "medaka-lsp" (strField "name" plugin),
+        ),
+        (
+          "the marketplace lists it at its directory",
+          expectEqual
+            [("medaka-lsp", "./plugins/medaka-lsp")]
+            (map (row => (strField "name" row, strField "source" row)) listed),
+        ),
+      ]
+    (Err e, _, _) => fail e
+    (_, Err e, _) => fail e
+    (_, _, Err e) => fail e
+
+test "the Claude Code plugin's launcher starts the server, which publishes a file's diagnostics" =
+  let uri = "file:///plugin_probe.mdk"
+  let (errors, out) =
+    driveWith
+      "cd \"$3\" && printf '%s' \"$1\" | env -u CLAUDE_PROJECT_DIR MEDAKA=\"$2\" sh \"$4\""
+      [medakaRoot (), "\{pluginDir ()}/bin/medaka-lsp"]
+      [initBare, inited, didOpenMsg uri errSrc, bye]
+  match decodeFrames out
+    Err e => fail e
+    Ok objs => expectEach [
+      ("process", expectEqual [] errors),
+      (
+        "the type error is published",
+        expectEqual ["T-NO-IMPL"] (map (strField "code") (onUri objs uri)),
+      ),
+    ]

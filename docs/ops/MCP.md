@@ -447,6 +447,37 @@ install. If `./medaka` is missing it says `no built binary at …` and exits: ru
 borrow another checkout's binary, which would answer for the wrong compiler. After a
 rebuild, reconnect; until then results carry `staleBinary`, described below.
 
+### Diagnostics with no call: the language-server plugin
+
+`plugins/medaka-lsp` is a Claude Code plugin that registers `medaka lsp` for `.mdk`
+files. With it installed, Claude Code gives its model a file's errors and warnings after
+each edit of the file, with no tool call, and its own `LSP` tool answers definitions,
+references and hovers from the server. `medaka_check` remains the check of a whole
+change: the server's diagnostics are those of the file that was edited, not of the files
+that depend on it.
+
+```
+/plugin marketplace add MedakaLang/medaka
+/plugin install medaka-lsp@medaka
+```
+
+In a checkout, `/plugin marketplace add .` reads the same marketplace file,
+`.claude-plugin/marketplace.json`. Each person installs the plugin once; the repository's
+settings do not enable it for them. A cloud session does not start a plugin's language
+server.
+
+The plugin starts `plugins/medaka-lsp/bin/medaka-lsp`, which picks the compiler:
+
+- In a checkout of the compiler, the checkout's own `./medaka`, as the MCP wrapper does.
+  With none built it says so on standard error and exits; run `make medaka` and start the
+  server again from `/plugin`.
+- Anywhere else, the `medaka` on `PATH`.
+- `MEDAKA=<path>` names another compiler in either case.
+
+To see that it works, edit a `.mdk` file so that it has a type error: the conversation
+shows a line that counts the new diagnostics (`Found 1 new diagnostic issue …`). The `/plugin` screen's Errors tab and
+`claude --debug` show a server that did not start, with what the launcher said.
+
 ## 4. Which compiler answers
 
 ### With the agent service

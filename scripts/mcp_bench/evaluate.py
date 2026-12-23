@@ -6,13 +6,15 @@
     evaluate.py run        run trials: --arms, --reps, --tasks, --jobs, --label
     evaluate.py judge      have a separate model judge the criteria that need reading
     evaluate.py regrade    grade stored outcomes again, after a check was corrected
-    evaluate.py report     write the results JSON and print the table
+    evaluate.py report     write the results JSON and print the tables
 
 Everything it reads and writes besides the task files is under --root:
 
     install/old, install/service    the toolchain on PATH; the installed agent service
     compiler/, pds/                 the source trees that some tasks work on
     results/<label>/<run>/          transcript.jsonl, result.json, the final workspace's changes
+
+The tree arm also reads --tree-root, a release tree of the compiler under test.
 
 It needs root and systemd, because a trial is a transient systemd unit. The unit has an
 empty /root, /home, /var and /tmp, no network but a relay to the model's API, no
@@ -33,9 +35,11 @@ import tempfile
 import threading
 import time
 
+import paired
+
 HERE = pathlib.Path(__file__).resolve().parent
 CREDENTIALS = pathlib.Path("/root/.claude/.credentials.json")
-MODEL, JUDGE_MODEL, EFFORT = "claude-sonnet-5-6", "claude-opus-5-6", "medium"
+MODEL, JUDGE_MODEL, EFFORT = "claude-sonnet-5-6", "claude-opus-5-6", "medium"  # MODEL: the default of --model
 SECONDS, DOLLARS, MEMORY = 900, 1.25, 10  # MEMORY in GB
 BUILTIN = "Bash,Read,Grep,Glob,Edit,Write"
 API_HOSTS = {"api.anthropic.com"}
@@ -54,6 +58,7 @@ SERVERS = {
     "shell": {},
     "old": {"medaka": {"command": "/opt/medaka/medaka", "args": ["mcp"]}},
     "service": {"medaka": {"command": "/opt/medaka-service/current/supervisor", "args": []}},
+    "tree": {"medaka": {"command": "/opt/medaka-tree/medaka", "args": ["mcp"]}},  # --tree-root
 }
 # Runs in the unit: relays 127.0.0.1:8118 to the harness's socket, then runs the command.
 INNER = """
@@ -156,12 +161,14 @@ def relay(path):
     threading.Thread(target=accept, daemon=True).start()
 
 
-def sandbox(root, name, work, command, *, seconds, model=False, service=False, env=(), stdout=None):
+def sandbox(root, name, work, command, *, seconds, model=False, service=False, tree=None, env=(), stdout=None):
     """Runs a command in its own unit and returns its CompletedProcess; exit status 124 is a timeout."""
     binds = [f"BindPaths={work}:{PROJECT}"]
     binds.append(f"BindReadOnlyPaths={root}/install/old:/opt/medaka")
     if service:
         binds.append(f"BindReadOnlyPaths={root}/install/service:/opt/medaka-service")
+    if tree:
+        binds.append(f"BindReadOnlyPaths={tree}:/opt/medaka-tree")
     if model:
         cli = pathlib.Path(shutil.which("claude")).resolve()
         binds += [f"BindReadOnlyPaths={cli}:/opt/claude/claude",
@@ -305,7 +312,11 @@ def read_transcript(path):
     # A run that was stopped has no result event; its messages still say what it used up to then.
     usage = final.get("usage") or {key: sum(u.get(key) or 0 for u in used.values()) for key in (
         "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")}
+    first = next(iter(used.values()), {})
     return {
+        # What the first request carried: this shows whether tool descriptions were in it.
+        "first_request_input_tokens": sum(first.get(key) or 0 for key in (
+            "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")) if first else None,
         "answer": final.get("result") or "", "ended": final.get("subtype", "no result"),
         "turns": final.get("num_turns"), "cost_usd": final.get("total_cost_usd"),
         "input_tokens": usage.get("input_tokens"), "cache_write_tokens": usage.get("cache_creation_input_tokens"),
@@ -315,12 +326,21 @@ def read_transcript(path):
     }
 
 
-def claude(prompt, system, arm, extra=()):
-    return ["/opt/claude/claude", "-p", prompt, *system, "--model", MODEL, "--effort", EFFORT, "--tools", BUILTIN,
-            "--allowed-tools", BUILTIN + ",mcp__medaka", "--permission-mode", "dontAsk", "--setting-sources", "",
+def claude(prompt, system, arm, model=MODEL, tool_search="false", extra=()):
+    # Claude Code loads every MCP tool upfront when --tools leaves out ToolSearch.
+    tools = BUILTIN if tool_search == "false" else BUILTIN + ",ToolSearch"
+    return ["/opt/claude/claude", "-p", prompt, *system, "--model", model, "--effort", EFFORT, "--tools", tools,
+            "--allowed-tools", tools + ",mcp__medaka", "--permission-mode", "dontAsk", "--setting-sources", "",
             "--strict-mcp-config", "--mcp-config", json.dumps({"mcpServers": SERVERS[arm]}),
             "--disable-slash-commands", "--no-session-persistence", "--no-chrome", "--max-budget-usd", str(DOLLARS),
             "--output-format", "stream-json", "--verbose", *extra]
+
+
+def tool_search_value(text):
+    """A value of ENABLE_TOOL_SEARCH."""
+    if re.fullmatch(r"true|false|auto(:(100|[1-9]?[0-9]))?", text):
+        return text
+    raise argparse.ArgumentTypeError(f"not true, false, auto or auto:N with N from 0 to 100: {text}")
 
 
 def spent(root):
@@ -373,10 +393,13 @@ def trial(args, task, projects, arm, repetition):
             work = pathlib.Path(scratch) / "work"
             materialize(task, projects, args.root, work)
             before, load, begun = snapshot(work), os.getloadavg()[0], time.time()
+            env = [] if args.tool_search == "false" else [f"ENABLE_TOOL_SEARCH={args.tool_search}"]
             with open(out / "transcript.jsonl", "w") as transcript:
                 done = sandbox(args.root, f"{args.label}-{name}", work,
-                               claude(task["prompt"], ["--append-system-prompt", PREAMBLE], arm),
-                               seconds=task.get("seconds", SECONDS), model=True, service=arm == "service", stdout=transcript)
+                               claude(task["prompt"], ["--append-system-prompt", PREAMBLE], arm,
+                                      args.model, args.tool_search),
+                               seconds=task.get("seconds", SECONDS), model=True, service=arm == "service",
+                               tree=args.tree_root if arm == "tree" else None, env=env, stdout=transcript)
             wall = time.time() - begun
             after = snapshot(work)
         leaked = without_secrets(out / "transcript.jsonl")
@@ -384,6 +407,7 @@ def trial(args, task, projects, arm, repetition):
         changed = {k: after[k].decode(errors="replace") for k in after if before.get(k) != after[k]}
         verdicts = grade(args, task, before, after, seen["answer"], f"{args.label}-{name}")
         result = {"run": name, "task": task["id"], "suite": task["suite"], "arm": arm, "repetition": repetition,
+                  "model": args.model, "tool_search": args.tool_search,
                   "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(begun)), "wall_seconds": round(wall, 1),
                   "load": round(load, 1), "exit": done.returncode, "stderr": done.stderr[-2000:], "credentials_seen": leaked, **seen,
                   "deleted": sorted(before.keys() - after.keys()), "changed": changed, "verdicts": verdicts}
@@ -399,6 +423,14 @@ def trial(args, task, projects, arm, repetition):
 
 
 def run(args, tasks, projects):
+    arms = [arm for arm, _ in args.mix] if args.mix else args.arms
+    if "tree" in arms and not (args.tree_root and (args.tree_root / "medaka").is_file()):
+        raise SystemExit("the tree arm needs --tree-root, a release tree with `medaka` at its top")
+    # A trial with a result is skipped, so a label must hold one model and tool search setting.
+    for path in (args.root / "results" / args.label).glob("*/result.json"):
+        held = paired.settings(json.loads(path.read_text()))
+        if held != (args.model, args.tool_search):
+            raise SystemExit(f"label {args.label} holds runs of model {held[0]}, tool search {held[1]}: use another --label")
     order = random.Random(args.seed)
     queue = []
     for repetition in args.reps:
@@ -417,6 +449,7 @@ def run(args, tasks, projects):
         for one in concurrent.futures.as_completed(waiting):
             if one.exception():
                 print("harness error:", repr(one.exception()), flush=True)
+    print(f"model {args.model}, tool search {args.tool_search}, arms {','.join(arms)}")
     print(f"spent so far: ${spent(args.root):.2f}")
 
 
@@ -505,10 +538,28 @@ def report(args, tasks, _projects):
         row["changed"] = sorted(row["changed"])
         for key in ("stderr", "servers", "tools_offered"):
             row.pop(key)
+        row["model"], row["tool_search"] = paired.settings(row)
         rows.append(row)
+    groups = paired.by_settings(rows)
     if args.out:
-        args.out.write_text(json.dumps({"model": MODEL, "effort": EFFORT, "seconds": SECONDS, "dollars": DOLLARS,
-                                        "judge": JUDGE_MODEL, "runs": rows}, indent=1, ensure_ascii=False) + "\n")
+        args.out.write_text(json.dumps({
+            "models": sorted({model for model, _ in groups}), "tool_search": sorted({search for _, search in groups}),
+            "effort": EFFORT, "seconds": SECONDS, "dollars": DOLLARS, "judge": JUDGE_MODEL, "runs": rows},
+            indent=1, ensure_ascii=False) + "\n")
+    if len(groups) > 1:
+        print(f"MIXED SET: {len(groups)} combinations of model and tool search, reported apart.")
+    for (model, search), some in groups.items():
+        print(f"\n## model {model}, tool search {search}\n")
+        print_tables(some, tasks)
+    print(f"spent so far: ${spent(args.root):.2f}")
+
+
+def print_tables(rows, tasks):
+    """The paired tables, then the means by task and by set."""
+    suites = {}
+    for task in tasks:
+        suites.setdefault(task["suite"], []).append(task["id"])
+    print("\n".join(paired.lines(rows, suites, list(SERVERS))) + "\n")
 
     def line(label, some):
         def mean(key):
@@ -540,7 +591,6 @@ def report(args, tasks, _projects):
             some = [r for r in rows if r["suite"] == suite and r["arm"] == arm]
             if some:
                 line(f"all {suite}, {arm}", some)
-    print(f"spent so far: ${spent(args.root):.2f}")
 
 
 def check(args, tasks, projects):
@@ -596,6 +646,10 @@ def main():
     parser.add_argument("--mix", type=lambda s: [(arm, [int(n) for n in reps.split(",")]) for arm, reps in (
         part.split(":") for part in s.split("/"))],
         help="instead of --arms and --reps: repetitions by arm, shuffled together, as shell:4,5,6/service:1,2,3")
+    parser.add_argument("--model", default=MODEL, help="the model of the trials")
+    parser.add_argument("--tool-search", type=tool_search_value, default="false",
+                        help="ENABLE_TOOL_SEARCH of the trials; false loads every MCP tool upfront")
+    parser.add_argument("--tree-root", type=pathlib.Path, help="the release tree whose `medaka mcp` the tree arm runs")
     parser.add_argument("--tasks", type=lambda s: s.split(","))
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--seed", type=int, default=4777)

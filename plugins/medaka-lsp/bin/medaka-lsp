@@ -1,0 +1,32 @@
+#!/bin/sh
+# Starts the Medaka language server for the Claude Code plugin beside this file.
+#
+# In a checkout of the compiler the server is that checkout's own `medaka`: its
+# sources are written for the compiler they build, and another one may refuse
+# them or accept what this one refuses. Anywhere else it is the `medaka` on PATH.
+# MEDAKA names a compiler to use instead of either.
+#
+# Standard output is the protocol's channel, so everything said here goes to
+# standard error, which Claude Code shows under /plugin and with --debug.
+set -eu
+
+root="${CLAUDE_PROJECT_DIR:-$PWD}"
+
+if [ -n "${MEDAKA:-}" ]; then
+  exec "$MEDAKA" lsp "$@"
+fi
+
+if [ -f "$root/compiler/medaka.toml" ]; then
+  if [ -x "$root/medaka" ]; then
+    exec "$root/medaka" lsp "$@"
+  fi
+  echo "medaka lsp: $root is a checkout of the compiler with no built ./medaka. Run 'make medaka' there, then start the language server again (/plugin)." >&2
+  exit 1
+fi
+
+if command -v medaka >/dev/null 2>&1; then
+  exec medaka lsp "$@"
+fi
+
+echo "medaka lsp: no 'medaka' on PATH. Install Medaka (https://medaka-lang.dev) or set MEDAKA to a compiler, then start the language server again (/plugin)." >&2
+exit 1

@@ -218,7 +218,7 @@ skip does not establish isolation support.
 
 `evaluate.py` answers a different question than the M0 tools above: whether an agent
 finishes tasks more often, or with less time and context, with an MCP server than
-without. It runs `claude -p` with one fixed model on the six tasks of `tasks.json` and
+without. It ran `claude -p` with `claude-sonnet-5-6` on the six tasks of `tasks.json` and
 the six of `evaluation_tasks.json`, in three arms that differ only in the MCP
 configuration: none, the old `medaka mcp`, and the installed agent service.
 Method and results are in the
@@ -277,3 +277,61 @@ repository without its scripts and without the tests that need them.
 The CLI's credentials file is readable in a trial. After each trial `run` compares the
 transcript and the result with the strings in that file, replaces any it finds, and says
 so in the result (`credentials_seen`).
+
+## The next evaluation
+
+It runs three arms: `shell` (no server), `tree` (`medaka mcp` of the compiler under test,
+six tools, started directly) and `service` (the installed agent service). `--tree-root`
+names a release tree with `medaka` at its top; a trial mounts it at `/opt/medaka-tree`.
+The `medaka` on PATH is `install/old` under `--root` in every arm, so build `install/old`
+and `install/service` from the same commit as `--tree-root`. Otherwise a server arm
+answers with another compiler than the one the agent runs in the shell.
+
+Each command below spends money. A new `--root` starts the spending count at zero;
+`--budget` is the most that all labels under one root may cost.
+
+With tool search on:
+
+```sh
+python3 scripts/mcp_bench/evaluate.py run --root /var/tmp/mcp-eval-2 --label search \
+  --arms shell,tree,service --reps 1,2,3 --tool-search true \
+  --tree-root /var/tmp/mcp-eval-2/install/tree
+```
+
+With the weaker model:
+
+```sh
+python3 scripts/mcp_bench/evaluate.py run --root /var/tmp/mcp-eval-2 --label search-haiku \
+  --model claude-haiku-5-5 --arms shell,tree,service --reps 1,2,3 --tool-search true \
+  --tree-root /var/tmp/mcp-eval-2/install/tree
+```
+
+Then `judge` and `report`, each with the same `--root` and `--label`.
+
+`--tool-search` sets `ENABLE_TOOL_SEARCH` (`true`, `auto`, `auto:N` or `false`) in the
+trial. For any value but `false` it also adds `ToolSearch` to the trial's `--tools`:
+Claude Code loads every MCP tool upfront when that list leaves it out, whatever the
+variable says. The default is `false`. To see that descriptions are held back, compare
+`first_request_input_tokens` in the results of a server arm and of the shell arm, before
+running a whole series.
+
+A label holds the runs of one model and one tool search setting, and `run` refuses to add
+others to it. Every result records both. A result without them is read as
+`claude-sonnet-5-6` with tool search `false`. `report` prints one set of tables for each
+combination and says when there is more than one.
+
+### The paired table
+
+The first table of a report gives each arm's median wall seconds and tokens for each task,
+and for each set the median of those over the tasks that every arm ran. "uncached input"
+is input not read from the cache, cache writes included. The correct count is the guard: a
+cheaper arm that is less often correct is not ahead. "stopped" counts runs that a limit
+ended; their time and tokens are in the medians and are less than what finishing needed.
+
+The second table compares two arms task by task. A cell such as `-33 (7:2)` in the row
+`service - shell` says that the median over tasks of (service's median - shell's median)
+is -33, that the service is lower on 7 tasks and the shell on 2. Ties are in neither
+count. A busy box raises both arms of a task together, so this table holds up better than
+the arms' own figures. It does so only within one label, whose queue interleaves the arms;
+do not compare times between labels. A difference whose two counts are close is not a
+difference.
