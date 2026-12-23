@@ -47,6 +47,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/test/lib/pcg_partition.sh"
 # FP_ENTRY, FP_ROOTS, HASH_KIND, hash_stream, fp_full_file_list, src_fingerprint_full.
 . "$ROOT/test/lib/emitter_fingerprint.sh"
+. "$ROOT/test/lib/builder_share.sh"
 CC="${CC:-clang}"
 STACK_SIZE="${STACK_SIZE:-0x20000000}"
 
@@ -771,6 +772,81 @@ CLI_KEY="$(cli_key_for "$PCG_MODE")"
 # either.
 CLI_KEY_ONE=""
 [ -n "$CLI_KEY" ] && CLI_KEY_ONE="$CLI_KEY-one"
+# A BUILDER FOR A TREE THAT HAS NONE (see ONE STAGE). A tree with no builder, or one
+# whose builder has another code generator, would take two stages, and a new worktree
+# with sources the box has not built would first bootstrap from the seed: 4:48 and 512
+# CPU-seconds on 2026-12-22 with every partition already compiled. Any `medaka` with
+# this tree's code generator can compile it instead, so a two-stage build stores its
+# ./medaka under FP_CODEGEN, with the stdlib package it was linked with and that
+# package's key, and a tree in need takes the three: 2:06 and 138 CPU-seconds for the
+# same tree with one module edited.
+#
+# The stored binary's front end compiles other trees, so only a tree whose compiler,
+# stdlib and runtime are those of a commit the merge queue tested stores one
+# (builder_sources_on_main, test/lib/builder_share.sh). The key holds the link and
+# toolchain the binary was built with, because it has to run here.
+BUILDER_TAIL="$(cache_tag "${CLI_OPT:--O2}")-$(cache_tag "$PCG_MODE")-gc$GC_LINK-$FP_TOOLCHAIN"
+BUILDER_KEY="builder-$(cache_tag "$FP_CODEGEN")-$BUILDER_TAIL"
+
+# builder_put: store $OUT, the kept package and its key as the entry $BUILDER_KEY,
+# unless there is one. One archive, so that a tree takes all of it or none.
+builder_put() {
+  [ -n "$CACHE_DIR" ] && [ ! -f "$CACHE_DIR/$BUILDER_KEY.bin" ] && [ -s "$PKG_KEEP_DIR/package.o" ] || return 0
+  _bp="$BUILDER_DIR/put.$$"
+  rm -rf "$_bp" "$_bp.tar"
+  mkdir -p "$_bp" || return 0
+  if cp "$OUT" "$_bp/medaka_emitter" && cp "$PKG_KEEP_DIR/package.o" "$_bp/package.o" \
+     && { cp "$PKG_KEEP_DIR/key" "$_bp/key" 2>/dev/null || : > "$_bp/key"; } \
+     && tar -cf "$_bp.tar" -C "$_bp" medaka_emitter package.o key 2>/dev/null; then
+    cache_put "$BUILDER_KEY" "$_bp.tar"
+  fi
+  rm -rf "$_bp" "$_bp.tar"
+  return 0
+}
+
+# builder_first_emitter: install the newest stored builder that runs here, whatever
+# its code generator, as $EMITTER with no stamp. Sets FIRST_EMITTER_KEY.
+builder_first_emitter() {
+  [ -n "$CACHE_DIR" ] || return 1
+  _bf="$(ls -t "$CACHE_DIR"/builder-*-"$BUILDER_TAIL".bin 2>/dev/null | head -n 1)"
+  [ -n "$_bf" ] || return 1
+  FIRST_EMITTER_KEY="$(basename "${_bf%.bin}")"
+  _bfd="$ROOT/.medaka/first-emitter.$$"
+  _bf_ok=0
+  rm -rf "$_bfd"
+  mkdir -p "$_bfd" || return 1
+  if cache_get "$FIRST_EMITTER_KEY" "$_bfd/entry.tar" "$_bfd/no-stamp" \
+     && tar -xf "$_bfd/entry.tar" -C "$_bfd" medaka_emitter 2>/dev/null && [ -s "$_bfd/medaka_emitter" ] \
+     && chmod +x "$_bfd/medaka_emitter" && rm -f "$SRC_STAMP" && mv "$_bfd/medaka_emitter" "$EMITTER"; then
+    _bf_ok=1
+  fi
+  rm -rf "$_bfd"
+  [ "$_bf_ok" = 1 ]
+}
+
+# builder_take: install the entry $BUILDER_KEY as this tree's builder. The package
+# comes with it when the tree keeps none, under the key it was emitted for, so a
+# tree whose emitter sources are the storing tree's links it as its own.
+builder_take() {
+  _bt="$BUILDER_DIR/take.$$"
+  _bt_ok=0
+  rm -rf "$_bt"
+  mkdir -p "$_bt" "$PKG_KEEP_DIR" || return 1
+  rm -f "$BUILDER_STAMP"
+  if cache_get "$BUILDER_KEY" "$_bt/entry.tar" "$BUILDER_STAMP" \
+     && tar -xf "$_bt/entry.tar" -C "$_bt" medaka_emitter package.o key 2>/dev/null \
+     && [ -s "$_bt/medaka_emitter" ] && [ -s "$_bt/package.o" ]; then
+    if [ ! -s "$PKG_KEEP_DIR/package.o" ]; then
+      rm -f "$PKG_KEEP_DIR/key"
+      mv "$_bt/package.o" "$PKG_KEEP_DIR/package.o" || { rm -rf "$_bt"; return 1; }
+      [ ! -s "$_bt/key" ] || mv "$_bt/key" "$PKG_KEEP_DIR/key"
+    fi
+    chmod +x "$_bt/medaka_emitter" && mv "$_bt/medaka_emitter" "$BUILDER" \
+      && printf '%s\n' "$FP_CODEGEN" > "$BUILDER_STAMP" && _bt_ok=1
+  fi
+  rm -rf "$_bt"
+  [ "$_bt_ok" = 1 ]
+}
 
 # Each entry is two files: <key>.bin (the binary) and <key>.sha (the digest of exactly
 # those stored bytes). Validation recomputes the digest BEFORE the entry is copied
@@ -862,9 +938,15 @@ cache_evict() {
   find "$CACHE_DIR" -maxdepth 1 -name '*.evicted' -mtime +7 -delete 2>/dev/null || true
   ls -t "$CACHE_DIR"/*.bin 2>/dev/null | {
     _n=0
+    _b=0
     while IFS= read -r _e; do
-      _n=$((_n + 1))
-      [ "$_n" -le "$CACHE_MAX" ] && continue
+      # A builder is one entry that every tree with its code generator shares, so
+      # builders are counted apart: the churn of per-tree binaries must not evict
+      # them. The four most recently taken stay.
+      case "$(basename "$_e")" in
+        builder-*) _b=$((_b + 1)); [ "$_b" -le 4 ] && continue ;;
+        *) _n=$((_n + 1)); [ "$_n" -le "$CACHE_MAX" ] && continue ;;
+      esac
       _key="$(basename "${_e%.bin}")"
       rm -f "$_e" "${_e%.bin}.sha"
       # Leave a tombstone so a future cache_get miss on this exact key can report
@@ -901,6 +983,16 @@ fi
 cold_start() {
 if [ ! -x "$EMITTER" ]; then
   rm -f "$EMITTER_TOOLCHAIN_STAMP" || exit 1
+  # The first emitter only has to compile this tree's emitter once: stage A rebuilds
+  # it from current source, and an emitter too old for that source, or for this
+  # runtime's ABI, is replaced from the seed there (reseed_emitter). A stored
+  # builder is a tested `medaka` and is the emitter under that name, so it serves,
+  # and the seed's compile and emit (92 CPU-s, see below) are not run. CI starts
+  # from the seed.
+  if [ -z "${CI:-}" ] && builder_first_emitter; then
+    echo "cold start: no $EMITTER; the first emitter is a stored builder ($FIRST_EMITTER_KEY), and stage A rebuilds it from this tree's source."
+    return 0
+  fi
   echo "cold start: no $EMITTER — bootstrapping emitter_v0 from the gzipped seed (tolerant) ..."
   # -O0: stage A below rebuilds this emitter, so it runs once.  Its compile plus
   # that one emit cost 92 CPU-s at -O0, 135 at -O1 and 164 at -O2, on 2026-12-22.
@@ -912,6 +1004,17 @@ if [ ! -x "$EMITTER" ]; then
   fi
 fi
 }
+
+# A tree with no builder for its code generator takes the box's (see BUILDER_KEY).
+# Not when two stages were asked for, and not in CI, which keeps no builder.
+if [ "$MEDAKA_TWO_STAGE" != "1" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -z "${CI:-}" ] \
+   && [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] && [ -n "$PCG_BIN" ] \
+   && ! { [ -x "$BUILDER" ] && [ "$(cat "$BUILDER_STAMP" 2>/dev/null)" = "$FP_CODEGEN" ]; } \
+   && [ -n "$CACHE_DIR" ] && [ -f "$CACHE_DIR/$BUILDER_KEY.bin" ]; then
+  if builder_take; then
+    echo "builder: taken from the build cache ($BUILDER_KEY), a medaka built from a tested commit of main with this tree's code generator."
+  fi
+fi
 
 # One stage or two (see ONE STAGE). Decided here, ahead of the cold start, which a
 # one-stage build has no use for: it never runs $EMITTER to compile.
@@ -1728,10 +1831,18 @@ else
            echo "stage B: the kept stdlib package is gone, so this build takes two stages."
            ONE_STAGE=0
          fi ;;
-      3) echo "FAIL: this tree does not compile. The builder, a medaka built from earlier source, says:"
-         cat "$WORK/emit.err"
-         echo "(If the compiler in this tree would accept it: MEDAKA_TWO_STAGE=1 make medaka.)"
-         exit 1 ;;
+      3) # Sources that are a main commit's passed the required checks, so what the
+         # builder refuses there is its own age, not an error in the tree.
+         if builder_sources_on_main "$ROOT"; then
+           echo "stage B: the builder refuses sources that are a main commit's, so it is too old for them and this build takes two stages. It said:"
+           sed -n '1,12p' "$WORK/emit.err"
+           ONE_STAGE=0
+         else
+           echo "FAIL: this tree does not compile. The builder, a medaka built from earlier source, says:"
+           cat "$WORK/emit.err"
+           echo "(If the compiler in this tree would accept it: MEDAKA_TWO_STAGE=1 make medaka.)"
+           exit 1
+         fi ;;
       *) echo "stage B: the builder could not compile this tree, so this build takes two stages. It said:"
          sed -n '1,12p' "$WORK/emit.err"
          ONE_STAGE=0 ;;
@@ -1983,6 +2094,9 @@ if [ "$ONE_STAGE" != "1" ] && [ -z "${CI:-}" ] && [ "$CLI_STAMP_APPLIES" = "1" ]
     && cp "$OUT" "$BUILDER.new.$$" && mv "$BUILDER.new.$$" "$BUILDER" \
     && printf '%s\n' "$FP_CODEGEN" > "$BUILDER_STAMP" \
     && echo "builder: $OUT is kept as the builder of the one-stage builds after this one."
+  # ...and of other trees with this code generator, when its sources are main's
+  # (see BUILDER_KEY).
+  if builder_sources_on_main "$ROOT"; then builder_put; fi
 fi
 
 pcg_evict_objects
