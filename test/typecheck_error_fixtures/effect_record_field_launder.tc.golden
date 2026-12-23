@@ -1,2 +1,2 @@
-TYPE ERROR: `swapRun` runs the caller-chosen row <(a | b)> where only <a> is allowed; declare it on the arrow that runs it, `-> <(a | b)> ...`
+TYPE ERROR: `swapRun` runs the caller-chosen row <(e | e2)> where only <e> is allowed; declare it on the arrow that runs it, `-> <(e | e2)> ...`
 TYPE ERROR: `retag` runs the caller-chosen row <e> where only <e2> is allowed; declare it on the arrow that runs it, `-> <e> ...`
