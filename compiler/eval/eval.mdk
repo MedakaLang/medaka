@@ -2915,6 +2915,31 @@ refusedCopy _ _ = panic "copyFileRaw: expected String String"
 -- component or at the entry itself, as an `Err` or as a panic.
 data Confine = Follow | Entry | Presence Bool
 
+-- The file `MEDAKA_PERFORMED_LOG` names during `medaka run`, else "".  The
+-- runtime logs every effectful extern call of this process, the evaluator's own
+-- as well as those it makes for the program, so the evaluator writes the `begin`
+-- and `end` that tell a reader which are the program's
+-- (`compiler/tools/containment_gate_test.mdk` states the format).
+performedLog : Ref String
+performedLog = Ref ""
+
+-- Appends [text] to the performed log, if there is one.  The append is an extern
+-- call too, so its own line, which names the log, comes before [text].
+markPerformed : String -> <FileWrite | e> Unit
+markPerformed text = match !performedLog
+  "" => ()
+  path => match appendFile path "\{text}\n"
+    Ok _ => ()
+    Err reason => panic "cannot write MEDAKA_PERFORMED_LOG \{path}: \{reason}"
+
+-- [work]'s answer, its extern calls marked as the evaluator's own.
+asEvaluator : (Unit -> <e> a) -> <FileWrite | e> a
+asEvaluator work =
+  markPerformed "end"
+  let result = work ()
+  markPerformed "begin"
+  result
+
 -- The bounds in force, innermost first: whether each bounds writes, its
 -- elements as written, and the files those named when it was entered.  It keeps
 -- naming them, so that a link put at one of the names afterwards does not move
@@ -2933,7 +2958,8 @@ scopedFileBound write = VPrim (g => VPrim (thunk =>
   if any ((w, held, _) => w == write && held == grant) saved then
     apply thunk VUnit
   else
-    fileBounds := (write, grant, map (resolveElement True) grant) :: saved
+    let forms = asEvaluator (_ => map (resolveElement True) grant)
+    fileBounds := (write, grant, forms) :: saved
     let result = apply thunk VUnit
     fileBounds := saved
     result))
@@ -2997,12 +3023,15 @@ confineFileBounds : Bool ->
   Bool ->
   List String ->
   String ->
-  <FileRead | e> Option String
+  <FileRead, FileWrite | e> Option String
 confineFileBounds write entry grant path =
-  let own = if isEmptyL grant then None else confinePath entry grant path
-  match own
-    Some msg => Some msg
-    None => confineEnclosing write entry path fileBounds.value
+  if isEmptyL grant && isEmptyL fileBounds.value then
+    None
+  else
+    asEvaluator
+      (_ => match if isEmptyL grant then None else confinePath entry grant path
+        Some msg => Some msg
+        None => confineEnclosing write entry path fileBounds.value)
 
 confineEnclosing : Bool ->
   Bool ->
@@ -5775,12 +5804,12 @@ runRngRef = Ref 0
 runRngSeeded : Ref Bool
 runRngSeeded = Ref False
 
-runRngEnsure : Unit -> <Env, Rand | e> Unit
+runRngEnsure : Unit -> <Env, FileWrite, Rand | e> Unit
 runRngEnsure _ =
   if !runRngSeeded then
     ()
   else
-    let seed = match getEnv "MEDAKA_SEED"
+    let seed = match asEvaluator (_ => getEnv "MEDAKA_SEED")
       Some text => match stringToInt text
         Some n => U64.truncate n
         None =>
@@ -5797,7 +5826,7 @@ entropyU64 _ =
     0
     (arrayToListG (osEntropyBytes 8))
 
-runRngDraw : Unit -> <Env, Rand | e> U64
+runRngDraw : Unit -> <Env, FileWrite, Rand | e> U64
 runRngDraw _ =
   runRngEnsure ()
   rngStep runRngRef
@@ -5816,7 +5845,7 @@ runSeeds f v =
   runRngSeeded := True
   r
 
-runRandomState : Value e -> <Env, Rand | e> Value e
+runRandomState : Value e -> <Env, FileWrite, Rand | e> Value e
 runRandomState v =
   runRngEnsure ()
   pRandomState runRngRef v
@@ -5963,9 +5992,15 @@ evalModulesOutputRunFacts facts preludeDecls modules =
   -- pure differential-oracle probes — see appendOutput/stashRunStdout above),
   -- so this is the one place it is safe to arm the abort-time flush.
   enableRunStdoutFlush ()
+  performedLog := optionOr "" (getEnv "MEDAKA_PERFORMED_LOG")
+  markPerformed "begin"
   let binds = evalModulesWith facts (ioExternBindings ()) preludeDecls modules
   let _ = runMainForEffect binds
-  readOutput ()
+  let output = readOutput ()
+  -- The caller prints [output] after the program has ended, so the program's
+  -- write to stdout is logged here.
+  markPerformed (if output == "" then "end" else "call\tputStr\nend")
+  output
 
 -- ── 1-module eval wrappers over evalModulesWith ──
 -- evalOneFacts / evalOneOutputFacts / evalOneRootEnvFacts run a SINGLE program as
