@@ -31,6 +31,7 @@ import frontend.ast.{
   Loc(..),
   Ty(..),
   TyConOrigin(..),
+  bareDecl,
   externBindings,
   letBindName,
 }
@@ -552,12 +553,13 @@ signaturesNaming written analysis refused =
   map (a => (a.label, declarers a.label)) refused
 
 declaresWhole : String -> String -> Decl -> Bool
-declaresWhole name label (DTypeSig _ n t _) =
-  n == name
-    && anyList
-      (a => isWhole a.eatParam && a.eatLabel == label)
-      (performedAtoms t)
-declaresWhole _ _ _ = False
+declaresWhole name label d = match bareDecl d
+  DTypeSig _ n t _ =>
+    n == name
+      && anyList
+        (a => isWhole a.eatParam && a.eatLabel == label)
+        (performedAtoms t)
+  _ => False
 
 isWhole : EffParamTy -> Bool
 isWhole EPTop = True

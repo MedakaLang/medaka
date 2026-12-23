@@ -1,5 +1,5 @@
 # META
-source_lines=1112
+source_lines=1110
 stages=DESUGAR,MARK
 # SOURCE
 -- The binding of every value, interface method, constructor, type, interface
@@ -764,8 +764,7 @@ data SpaceImport = SpaceImport {
 }
 
 -- Each namespace's table: the module's own declarations over what its imports
--- bind.  `core` binds none of these names, the prelude being no rung here, and
--- neither does an attributed import, which resolve's import fold does not read.
+-- bind.  `core` binds none of these names, the prelude being no rung here.
 spaceTables : String ->
   List Decl ->
   List ImportedSurface ->
@@ -937,8 +936,7 @@ spaceClashes prog surfaces = match flatMap namedSpellings surfaces
 -- `T(..)` member brings are named as constructors, at that member; a plain
 -- member and a dotted name name a type, an interface or a label (SYNTAX.md,
 -- MedakaLang/medaka#3314).  A wildcard, a module alias and a bare module import
--- name none, and neither does an attributed import, which resolve's import fold
--- does not read.
+-- name none.
 namedSpellings : ImportedSurface -> List (String, Loc, List Ns, ModuleExports)
 namedSpellings (ImportedSurface (DUse _ path useLoc) exp) =
   if useModId path == "core" then

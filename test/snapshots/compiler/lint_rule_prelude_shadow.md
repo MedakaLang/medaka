@@ -1,10 +1,10 @@
 # META
-source_lines=106
+source_lines=107
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-prelude-shadow: a module declares a top-level `isOk`/`isErr`/`isSome`/`isNone`, shadowing the prelude function of that name (suggest-only).
 
-import frontend.ast.{Loc(..), Decl(..)}
+import frontend.ast.{Loc(..), Decl(..), bareDecl}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
 import list.{lookup}
@@ -91,8 +91,9 @@ declaredTypes : List Decl -> List String
 declaredTypes prog = flatMap declaredType prog
 
 declaredType : Decl -> List String
-declaredType (DData { dataName = n }) = [n]
-declaredType _ = []
+declaredType d = match bareDecl d
+  DData { dataName = n } => [n]
+  _ => []
 
 preludeShadowHit : List String -> (String, Option Loc) -> List Finding
 preludeShadowHit owned (name, loc) = match lookup name preludeShadowedNames
@@ -110,7 +111,7 @@ preludeShadowFinding name loc = Finding {
 }
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Decl" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Decl" true) (mem "bareDecl" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("list") ((mem "lookup" false))))
@@ -126,15 +127,14 @@ preludeShadowFinding name loc = Finding {
 (DTypeSig false "declaredTypes" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "declaredTypes" ((PVar "prog")) (EApp (EApp (EVar "flatMap") (EVar "declaredType")) (EVar "prog")))
 (DTypeSig false "declaredType" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "declaredType" ((PRec "DData" ((rf "dataName" (PVar "n"))) false)) (EListLit (EVar "n")))
-(DFunDef false "declaredType" (PWild) (EListLit))
+(DFunDef false "declaredType" ((PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PRec "DData" ((rf "dataName" (PVar "n"))) false) () (EListLit (EVar "n"))) (arm PWild () (EListLit))))
 (DTypeSig false "preludeShadowHit" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "List") (TyCon "Finding")))))
 (DFunDef false "preludeShadowHit" ((PVar "owned") (PTuple (PVar "name") (PVar "loc"))) (EMatch (EApp (EApp (EVar "lookup") (EVar "name")) (EVar "preludeShadowedNames")) (arm (PCon "Some" (PVar "ty")) () (EIf (EApp (EApp (EVar "contains") (EVar "ty")) (EVar "owned")) (EListLit) (EListLit (EApp (EApp (EVar "preludeShadowFinding") (EVar "name")) (EVar "loc"))))) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "preludeShadowFinding" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Finding"))))
 (DFunDef false "preludeShadowFinding" ((PVar "name") (PVar "loc")) (ERecordCreate "Finding" ((fa "rule" (EVar "ruleNamePreludeShadow")) (fa "message" (EBinOp "++" (EBinOp "++" (ELit (LString "top-level `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` shadows the prelude function of that name for this file only; other modules, and any `deriving` impl, keep calling the prelude one. Remove the local declaration")))) (fa "severity" (EVar "SevWarning")) (fa "loc" (EVar "loc")) (fa "fix" (EVar "noFix")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Decl" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Decl" true) (mem "bareDecl" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("list") ((mem "lookup" false))))
@@ -150,8 +150,7 @@ preludeShadowFinding name loc = Finding {
 (DTypeSig false "declaredTypes" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "declaredTypes" ((PVar "prog")) (EApp (EApp (EDictApp "flatMap") (EVar "declaredType")) (EVar "prog")))
 (DTypeSig false "declaredType" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "declaredType" ((PRec "DData" ((rf "dataName" (PVar "n"))) false)) (EListLit (EVar "n")))
-(DFunDef false "declaredType" (PWild) (EListLit))
+(DFunDef false "declaredType" ((PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PRec "DData" ((rf "dataName" (PVar "n"))) false) () (EListLit (EVar "n"))) (arm PWild () (EListLit))))
 (DTypeSig false "preludeShadowHit" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "List") (TyCon "Finding")))))
 (DFunDef false "preludeShadowHit" ((PVar "owned") (PTuple (PVar "name") (PVar "loc"))) (EMatch (EApp (EApp (EVar "lookup") (EVar "name")) (EVar "preludeShadowedNames")) (arm (PCon "Some" (PVar "ty")) () (EIf (EApp (EApp (EVar "contains") (EVar "ty")) (EVar "owned")) (EListLit) (EListLit (EApp (EApp (EVar "preludeShadowFinding") (EVar "name")) (EVar "loc"))))) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "preludeShadowFinding" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Finding"))))

@@ -1,5 +1,5 @@
 # META
-source_lines=1154
+source_lines=1156
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -35,6 +35,7 @@ import frontend.ast.{
   Loc(..),
   Ty(..),
   TyConOrigin(..),
+  bareDecl,
   externBindings,
   letBindName,
 }
@@ -556,12 +557,13 @@ signaturesNaming written analysis refused =
   map (a => (a.label, declarers a.label)) refused
 
 declaresWhole : String -> String -> Decl -> Bool
-declaresWhole name label (DTypeSig _ n t _) =
-  n == name
-    && anyList
-      (a => isWhole a.eatParam && a.eatLabel == label)
-      (performedAtoms t)
-declaresWhole _ _ _ = False
+declaresWhole name label d = match bareDecl d
+  DTypeSig _ n t _ =>
+    n == name
+      && anyList
+        (a => isWhole a.eatParam && a.eatLabel == label)
+        (performedAtoms t)
+  _ => False
 
 isWhole : EffParamTy -> Bool
 isWhole EPTop = True
@@ -1165,7 +1167,7 @@ firstOr _ (x :: _) = x
 (DUse false (UseGroup ("tools" "check_policy") ((mem "GrantLine" true) (mem "capabilityGrants" false) (mem "frozenAtomText" false) (mem "policyLabels" false))))
 (DUse false (UseGroup ("tools" "run_policy") ((mem "RunPolicy" true) (mem "policyEntries" false) (mem "policyKey" false) (mem "qualifiedKeys" false))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true) (mem "profileColumn" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternBind" true) (mem "ExternDecl" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "externBindings" false) (mem "letBindName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternBind" true) (mem "ExternDecl" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "bareDecl" false) (mem "externBindings" false) (mem "letBindName" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
 (DUse false (UseGroup ("backend" "core_validate") ((mem "unprovidedOn" false) (mem "isUnprovidedOn" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "GapKind" true) (mem "gapKindName" false) (mem "policyHeld" false) (mem "vmBound" false))))
@@ -1259,8 +1261,7 @@ firstOr _ (x :: _) = x
 (DTypeSig false "signaturesNaming" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "TargetInputs") (TyFun (TyApp (TyCon "List") (TyCon "FrozenAtom")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "signaturesNaming" ((PVar "written") (PVar "analysis") (PVar "refused")) (EBlock (DoLet false false (PVar "graph") (EApp (EVar "buildCallGraph") (EFieldAccess (EVar "analysis") "tiEntryDecls"))) (DoLet false false (PVar "table") (EApp (EVar "fnEffectsTable") (EFieldAccess (EVar "analysis") "tiSchemes"))) (DoLet false true (PVar "declarers") (ELam ((PVar "label")) (EApp (EApp (EVar "filter") (ELam ((PVar "step")) (EApp (EApp (EVar "anyList") (EApp (EApp (EVar "declaresWhole") (EVar "step")) (EApp (EVar "written") (EVar "label")))) (EFieldAccess (EVar "analysis") "tiEntryDecls")))) (EApp (EApp (EApp (EApp (EVar "viaChain") (EVar "graph")) (EVar "table")) (ELit (LString "main"))) (EVar "label"))))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "a")) (ETuple (EFieldAccess (EVar "a") "label") (EApp (EVar "declarers") (EFieldAccess (EVar "a") "label"))))) (EVar "refused")))))
 (DTypeSig false "declaresWhole" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyCon "Bool")))))
-(DFunDef false "declaresWhole" ((PVar "name") (PVar "label") (PCon "DTypeSig" PWild (PVar "n") (PVar "t") PWild)) (EBinOp "&&" (EBinOp "==" (EVar "n") (EVar "name")) (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EBinOp "&&" (EApp (EVar "isWhole") (EFieldAccess (EVar "a") "eatParam")) (EBinOp "==" (EFieldAccess (EVar "a") "eatLabel") (EVar "label"))))) (EApp (EVar "performedAtoms") (EVar "t")))))
-(DFunDef false "declaresWhole" (PWild PWild PWild) (EVar "False"))
+(DFunDef false "declaresWhole" ((PVar "name") (PVar "label") (PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PCon "DTypeSig" PWild (PVar "n") (PVar "t") PWild) () (EBinOp "&&" (EBinOp "==" (EVar "n") (EVar "name")) (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EBinOp "&&" (EApp (EVar "isWhole") (EFieldAccess (EVar "a") "eatParam")) (EBinOp "==" (EFieldAccess (EVar "a") "eatLabel") (EVar "label"))))) (EApp (EVar "performedAtoms") (EVar "t"))))) (arm PWild () (EVar "False"))))
 (DTypeSig false "isWhole" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
 (DFunDef false "isWhole" ((PCon "EPTop")) (EVar "True"))
 (DFunDef false "isWhole" (PWild) (EVar "False"))
@@ -1408,7 +1409,7 @@ firstOr _ (x :: _) = x
 (DUse false (UseGroup ("tools" "check_policy") ((mem "GrantLine" true) (mem "capabilityGrants" false) (mem "frozenAtomText" false) (mem "policyLabels" false))))
 (DUse false (UseGroup ("tools" "run_policy") ((mem "RunPolicy" true) (mem "policyEntries" false) (mem "policyKey" false) (mem "qualifiedKeys" false))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true) (mem "profileColumn" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternBind" true) (mem "ExternDecl" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "externBindings" false) (mem "letBindName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternBind" true) (mem "ExternDecl" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "bareDecl" false) (mem "externBindings" false) (mem "letBindName" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
 (DUse false (UseGroup ("backend" "core_validate") ((mem "unprovidedOn" false) (mem "isUnprovidedOn" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "GapKind" true) (mem "gapKindName" false) (mem "policyHeld" false) (mem "vmBound" false))))
@@ -1502,8 +1503,7 @@ firstOr _ (x :: _) = x
 (DTypeSig false "signaturesNaming" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "TargetInputs") (TyFun (TyApp (TyCon "List") (TyCon "FrozenAtom")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "signaturesNaming" ((PVar "written") (PVar "analysis") (PVar "refused")) (EBlock (DoLet false false (PVar "graph") (EApp (EVar "buildCallGraph") (EFieldAccess (EVar "analysis") "tiEntryDecls"))) (DoLet false false (PVar "table") (EApp (EVar "fnEffectsTable") (EFieldAccess (EVar "analysis") "tiSchemes"))) (DoLet false true (PVar "declarers") (ELam ((PVar "label")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "step")) (EApp (EApp (EVar "anyList") (EApp (EApp (EVar "declaresWhole") (EVar "step")) (EApp (EVar "written") (EVar "label")))) (EFieldAccess (EVar "analysis") "tiEntryDecls")))) (EApp (EApp (EApp (EApp (EVar "viaChain") (EVar "graph")) (EVar "table")) (ELit (LString "main"))) (EVar "label"))))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "a")) (ETuple (EFieldAccess (EVar "a") "label") (EApp (EVar "declarers") (EFieldAccess (EVar "a") "label"))))) (EVar "refused")))))
 (DTypeSig false "declaresWhole" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyCon "Bool")))))
-(DFunDef false "declaresWhole" ((PVar "name") (PVar "label") (PCon "DTypeSig" PWild (PVar "n") (PVar "t") PWild)) (EBinOp "&&" (EBinOp "==" (EVar "n") (EVar "name")) (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EBinOp "&&" (EApp (EVar "isWhole") (EFieldAccess (EVar "a") "eatParam")) (EBinOp "==" (EFieldAccess (EVar "a") "eatLabel") (EVar "label"))))) (EApp (EVar "performedAtoms") (EVar "t")))))
-(DFunDef false "declaresWhole" (PWild PWild PWild) (EVar "False"))
+(DFunDef false "declaresWhole" ((PVar "name") (PVar "label") (PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PCon "DTypeSig" PWild (PVar "n") (PVar "t") PWild) () (EBinOp "&&" (EBinOp "==" (EVar "n") (EVar "name")) (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EBinOp "&&" (EApp (EVar "isWhole") (EFieldAccess (EVar "a") "eatParam")) (EBinOp "==" (EFieldAccess (EVar "a") "eatLabel") (EVar "label"))))) (EApp (EVar "performedAtoms") (EVar "t"))))) (arm PWild () (EVar "False"))))
 (DTypeSig false "isWhole" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
 (DFunDef false "isWhole" ((PCon "EPTop")) (EVar "True"))
 (DFunDef false "isWhole" (PWild) (EVar "False"))

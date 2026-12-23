@@ -1,0 +1,7 @@
+-- `tool`'s signature stands under an attribute that desugar keeps.
+@noinline
+tool : Unit -> <Env> String
+@noinline
+tool () = optionOr "none" (getEnv "TOOL")
+
+main = putStrLn (tool ())

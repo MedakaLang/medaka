@@ -1,6 +1,6 @@
 -- lint rule rule-prelude-shadow: a module declares a top-level `isOk`/`isErr`/`isSome`/`isNone`, shadowing the prelude function of that name (suggest-only).
 
-import frontend.ast.{Loc(..), Decl(..)}
+import frontend.ast.{Loc(..), Decl(..), bareDecl}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
 import list.{lookup}
@@ -87,8 +87,9 @@ declaredTypes : List Decl -> List String
 declaredTypes prog = flatMap declaredType prog
 
 declaredType : Decl -> List String
-declaredType (DData { dataName = n }) = [n]
-declaredType _ = []
+declaredType d = match bareDecl d
+  DData { dataName = n } => [n]
+  _ => []
 
 preludeShadowHit : List String -> (String, Option Loc) -> List Finding
 preludeShadowHit owned (name, loc) = match lookup name preludeShadowedNames

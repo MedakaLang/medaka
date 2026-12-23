@@ -17,6 +17,7 @@ import frontend.ast.{
   FunClause(..),
   LetBind(..),
   Pat,
+  bareDecl,
 }
 import frontend.ast_walk.{
   BodyOwner(..),
@@ -237,8 +238,9 @@ hasModuleFile : List String -> String -> <IO> Bool
 hasModuleFile roots m = isSome (moduleFileOf [] roots m)
 
 wildPathsOf : Decl -> List (List String)
-wildPathsOf (DUse _ (UseWild p) _) = [p]
-wildPathsOf _ = []
+wildPathsOf d = match bareDecl d
+  DUse _ (UseWild p) _ => [p]
+  _ => []
 
 -- `facts` knowing which wildcard imports are the project's own modules.
 export

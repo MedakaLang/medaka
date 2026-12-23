@@ -22,6 +22,11 @@ unBox (Box v) = v
 -- expect-next-line rule-destructure-in-param
 sumPt (Point { x = xx, y = yy }) = xx + yy
 
+-- POSITIVE: a function under an attribute, which the rewrite keeps.
+-- expect-next-line rule-destructure-in-param
+@noinline
+unBoxed (Box v) = v
+
 -- NEGATIVE: >= 2 arms — that's rule-match-on-param, not this rule.
 colorName c = match c
   Red => "red"

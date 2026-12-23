@@ -607,6 +607,11 @@ test "target_fixtures: a run under a policy starts what it grants and refuses th
       "env_echo.toml"
       "declared_whole.mdk",
     policyCase
+      "policy_refuses_declared_whole_env_attributed"
+      []
+      "env_echo.toml"
+      "declared_whole_attributed.mdk",
+    policyCase
       "policy_refuses_declared_io"
       []
       "echo_stdout.toml"

@@ -6,7 +6,7 @@ import frontend.ast.{
   Loc(..), Expr(..), Decl(..), orElseLoc, noBinderId, noDeclLoc, Ty(..),
   Pat(..), UseMember(..), Guard(..), Arm(..), ImplMethod(..), DoStmt(..),
   Section(..), InterpPart(..), GuardArm(..), FieldAssign(..), LetBind(..),
-  FunClause(..), Ns(..)
+  FunClause(..), Ns(..), bareDecl
 }
 import frontend.name_scope.{spellingNs}
 import frontend.parser.{
@@ -301,18 +301,16 @@ declPosSpan : DeclPos -> (Int, Int)
 declPosSpan p = (declPosLine p, declPosEndLine p)
 
 -- For each type signature directly followed by a clause of the same name, the
--- signature's first line and the first line of that clause: the two lines of a
--- declaration's header.
+-- signature's first line and the line of the clause's name, which stands below
+-- the clause's attributes: the two lines of a declaration's header.
 export
 signatureHeads : List Decl -> Positions -> List (Int, Int)
-signatureHeads prog pos = headsOf (zipDeclPos prog (positionsDecls pos))
+signatureHeads prog pos =
+  headsOf (zipDeclPos (map bareDecl prog) (positionsDecls pos))
 
 headsOf : List (Decl, DeclPos) -> List (Int, Int)
-headsOf ((DTypeSig _ n _ _, p) :: rest@((DFunDef _ m _ _ _ _, q) :: _)) =
-  if n == m then
-    (declPosLine p, declPosLine q) :: headsOf rest
-  else
-    headsOf rest
+headsOf ((DTypeSig _ n _ _, p) :: rest@((DFunDef _ m _ _ (Loc _ l _ _ _) _, _) :: _)) =
+  if n == m then (declPosLine p, l) :: headsOf rest else headsOf rest
 headsOf (_ :: rest) = headsOf rest
 headsOf [] = []
 
@@ -787,6 +785,16 @@ exprRuleEditHit excl det fixOf mkFinding ctx e
       [mkFinding (nodeLoc ctx e) hit (fixLater (_ => fixOf ctx e hit))]
     None => []
 
+-- [fix] on the declaration under the attributes of a declaration, which keeps
+-- them.  A fix that makes several declarations of it is dropped: the attributes
+-- stand over one.
+export
+underAttributes : (Decl -> Option (List Decl)) -> Decl -> Option (List Decl)
+underAttributes fix (DAttrib attrs d) = match underAttributes fix d
+  Some [d2] => Some [DAttrib attrs d2]
+  _ => None
+underAttributes fix d = fix d
+
 -- ── generic fix driver ────────────────────────────────────────────────────────
 -- Rebuild the decl's bodies with `rw` and return `Some [newDecl]` only when the
 -- location-stripped sexp changed (the change-detection every fixer uses).  `excl`
@@ -805,9 +813,7 @@ declBodyFix tests excl rw d0 = go d0
     go (DFunDef vis name pats body site bid)
       | excl name = None
       | otherwise = bodyFix (b => DFunDef vis name pats b site bid) rw body
-    go (DAttrib a d) = match go d
-      Some [d2] => Some [DAttrib a d2]
-      _ => None
+    go (d@(DAttrib _ _)) = underAttributes go d
     go (d@(DImpl { implOrigin = _, methods })) =
       let methods2 = map (fixImplMethodWith excl rw) methods
       if implMethodsBodyKey methods2 == implMethodsBodyKey methods then
