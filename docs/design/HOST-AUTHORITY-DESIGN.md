@@ -1,9 +1,10 @@
 # Host authority: where the effect system meets the operating system
 
 **Status:** direction chosen by Val on 2026-12-23: name the limits and remark
-on them at policy time now, then a Linux prototype of Rule 2, then Rule 1. The
-decisions of §6 after the first are open. Epic #5690 (EPIC: checkable agents),
-after milestone C1.
+on them at policy time now, then a Linux prototype of Rule 2, then Rule 1.
+Rule 2 is in `medaka run --policy` on Linux, on by default (§6, decision 2);
+Rule 1 holds for the primitives that open a file. Epic #5690 (EPIC: checkable
+agents), after milestone C1.
 
 ## 1. The problem, stated once
 
@@ -178,11 +179,12 @@ it. The whole grants, `FFI` and `FileLink` belong in what `manifest` and
 1. Whether the manifest becomes a kernel-enforced limit on the process tree
    (Rule 2). This changes what the public claim can say about `Exec`.
    **Decided 2026-12-23: yes, starting with a prototype.**
-2. After the prototype (§8), one at a time: what a started program may read
-   by default (the baseline of §8, `/proc` in or out, a temporary
-   directory of the run's own); whether confinement is on by default under
-   `--policy`; what a run does on a kernel that lacks it; whether a built
-   binary confines itself.
+2. After the prototype (§8), one at a time: whether confinement is on by
+   default under `--policy` (**decided 2026-12-23: on by default**, with
+   `--no-confine` to turn it off); what a run does on a kernel that lacks it
+   (it refuses the run, as §3 says, and `--no-confine` runs it); what a started program
+   may read by default (the baseline of §8, `/proc` in or out, a temporary
+   directory of the run's own); whether a built binary confines itself.
 3. Independently: warn or refuse for the policy-time remarks.
 
 ## 7. Not proposed
@@ -283,3 +285,39 @@ kept run is keyed by whether it is confined.
   message. A built binary does not confine itself.
 - As root, `sudo` still works: `no_new_privs` takes nothing from a process
   that is already root. The file and network rules hold for root too.
+
+## 9. What `run --policy` does now
+
+The prototype's result is in `medaka run --policy` on Linux, on unless
+`--no-confine` is given. What changed from §8 on the way:
+
+- **The profile has its own way in.** The prototype carried the profile as one
+  more bound around `main`, marked by its first element. A program's own
+  source can write a bound, so the driver now calls the runtime directly
+  (`medakaConfineRun`, bound through the C FFI in `compiler/tools/run_cmd.mdk`)
+  as its last step before the program's first, on either engine and for a
+  kept run.
+- **The launch thread takes the profile.** Landlock holds the thread that asks
+  and what that thread starts. `process.submit` launches from a thread the
+  runtime made at start-up, and in the prototype a program launched that way
+  was held by nothing: it wrote a file outside every grant. That thread now
+  takes the profile before each launch (`mdk_confine_thread`).
+- **A socket filter that cannot be stepped round.** It refuses every family
+  but Unix, `io_uring`, and system calls made through another calling
+  convention of the machine.
+- **Exact elements.** A write element is its directory; a read or `Exec`
+  element is the file there at the start, and nothing when none is. The
+  prototype climbed to the nearest directory that existed, which could be far
+  above the grant.
+- **`Exec` granted whole** carries the right to read any file, because Landlock
+  opens a program to read it. `run --policy` warns when `FileRead` is narrowed
+  beside it.
+- **`FileWrite` granted whole** leaves `/proc` and `/sys` out.
+- **The system directories are readable by every run**, not only one granted
+  `Exec`: name lookup and time zones read `/etc` from inside the process.
+- **A started Medaka program can capture output.** `runCommand` and `copyFile`
+  fall back to an unnamed file when no temporary file can be made, so a built
+  binary started under a profile still runs commands of its own.
+
+Still open from §6: the baseline (`/proc`, a temporary directory of the run's
+own), built binaries, `medaka test --policy`, macOS, and Unix sockets by path.

@@ -1816,6 +1816,16 @@ program it starts, lies within the real paths the policy's elements name. A labe
 the policy grants whole has no such bound. `check-policy` has no run to bound,
 and a binary built after it is held by its own rows alone.
 
+On Linux `run --policy` also gives the policy to the kernel before the
+program's first step, as a profile that holds the process and every process it
+starts (`medakaConfineRun`, `runtime/medaka_rt.c`). The profile is made of
+files and whole directories, so it admits at least what the bounds admit, with
+two exceptions: an exact `FileRead` or `Exec` element is the file present when
+the run starts, and `FileWrite` granted whole leaves out `/proc` and `/sys`.
+`--no-confine` leaves the kernel out, and a kernel without Landlock refuses the
+run. [Effects VIII](../advanced/effects-8-threat-model.md#what-the-kernel-holds)
+lists what the profile admits.
+
 The policy is the text its file held when the run started. `medaka test --policy`
 starts a process for each file and each build, and gives them that text; none
 reads the file again, so a test that writes it changes nothing for the tests
