@@ -34,6 +34,8 @@ dataCtorFields : Decl -> List (String, List String)
 dataSiblings : Decl -> List (String, List String)
 dataTypeCtors : Decl -> List (TabKey, List String)
 declBodyWarnings : Oracle -> Decl -> List (DiagCode, String, Option Loc)
+declSpellings : Decl -> List (String, String)
+declaredCtorName : String -> String
 defRow : List Pat -> Option (List Pat)
 defaultMatrix : List (List Pat) -> List (List Pat)
 desugarPat : Oracle -> Pat -> Pat
@@ -77,7 +79,7 @@ isDigitC : Char -> Bool
 isEmptyArgs : List Pat -> Bool
 isIrrefutablePat : Pat -> Bool
 isOrHead : List Pat -> Bool
-keyedBySpelling : Decl -> Decl
+keyedByName : Decl -> Decl
 letBindClauses : LetBind -> List (String, (List Pat, Expr))
 letGroupWarnings : Oracle -> Expr -> List (DiagCode, String, Option Loc)
 listConsCtor : String
@@ -102,6 +104,7 @@ otherwiseUnbound : Unit -> Bool
 parenWrapWit : Bool -> String -> String
 parseDigits : Array Char -> Int -> Int -> Option Int
 parseDigitsGo : Array Char -> Int -> Int -> Int -> Bool -> Option Int
+patCtorKey : Oracle -> TyConOrigin -> String -> String
 patHasRange : Pat -> Bool
 patUnreachable : Oracle -> Option TabKey -> List (List Pat) -> Pat -> Bool
 plainCatchAll : (List Pat, Expr) -> Bool
@@ -114,6 +117,7 @@ renderConWit : Bool -> String -> List Pat -> String
 renderCons : Bool -> List Pat -> String
 renderWit : Bool -> Pat -> String
 renderWitness : Pat -> String
+respelledWitness : Oracle -> Pat -> Pat
 rowSiblings : (TabKey, List String) -> List (String, List String)
 siblingsOfHeads : Oracle -> List String -> Option (List String)
 specConRow : String -> Int -> List Pat -> Option (List Pat)
@@ -139,6 +143,7 @@ usefulWitness : Oracle -> Option TabKey -> List (List Pat) -> Int -> Option (Lis
 variantCtorFields : TyConOrigin -> Variant -> List (String, List String)
 variantKeys : TyConOrigin -> List Variant -> List String
 warningMessage : (DiagCode, String, Option Loc) -> String
+withSpellings : List Decl -> Oracle -> Oracle
 witnessBranch : Oracle -> String -> List (List Pat) -> Int -> Option (List Pat)
 witnessPrepend : Pat -> Option (List Pat) -> Option (List Pat)
 witnessSig : Oracle -> List String -> List (List Pat) -> Int -> Option (List Pat)

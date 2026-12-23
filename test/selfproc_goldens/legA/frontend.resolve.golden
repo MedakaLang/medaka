@@ -10,6 +10,7 @@ aliasCtx : List String -> (Ns -> String -> Option NameRef) -> AliasCtx
 aliasIfaceMethods : UsePath -> List (String, List String) -> List (String, List String)
 aliasModuleOf : UsePath -> List (String, String)
 aliasOfUsePath : UsePath -> List String
+aliasRecordCtors : Map String ModuleExports -> UsePath -> List String
 aliasStampHead : List String -> Ty -> String -> TyConOrigin -> (Ty, Bool)
 ambigDecl : Env -> Ident -> AmbigDecl
 ambigModPhrase : List String -> String
@@ -107,6 +108,7 @@ declClauseArityErrors : Decl -> List ResError
 declDeclaresCtorIn : Map String Unit -> Decl -> Bool
 declLoc : Decl -> Option Loc
 declRemedy : String -> (String -> String) -> List AmbigDecl -> String
+declaredIn : String -> Decl -> Decl
 declaresCtor : Env -> String -> (String, TypeDeclKind) -> Bool
 declsDeclaringCtorIn : Map String (Map String Unit) -> Map String (List Decl) -> String -> List Decl
 dedupResErrors : List ResError -> List ResError
@@ -292,6 +294,7 @@ realImport : Map String ModuleExports -> ModuleExports -> UsePath -> Loc -> Impo
 recCreateHead : Option Loc -> Env -> String -> List FieldAssign -> List ResError
 recFieldSub : Option Loc -> Env -> RecPatField -> List ResError
 recUpdateField : Option Loc -> Env -> Scope -> FieldAssign -> List ResError
+recordCtorsOf : Map String ModuleExports -> String -> List String
 reexportLeaks : ModuleExports -> ModuleExports -> (UsePath, Loc) -> List ResError
 refusedCtorOccurrence : Env -> String -> Bool
 renamedHint : List (String, List String) -> String -> Option Loc -> Option String -> ResError

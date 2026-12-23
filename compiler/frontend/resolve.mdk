@@ -4081,7 +4081,9 @@ collectImports known prog = foldImports known (usePathLocsOf prog)
 -- module's same-spelled constructor answers whenever its module comes first.
 --
 -- An alias import's decls spell their constructors as this module writes them,
--- `A.C`, so a constructor two aliased modules declare has one row for each.
+-- `A.C`, so a constructor two aliased modules declare has one row for each.  Every
+-- decl carries its declaring module, so two spellings of one constructor (`C` and
+-- `A.C`, from two imports of one module) are known for one.
 --
 -- `importedCtorDeclsLast` answers for the LAST of [mods]; the modules before it
 -- only contribute their exports.
@@ -4189,8 +4191,19 @@ declsDeclaringCtorIn byDeclarer pool m = match (
   omLookup m byDeclarer,
   omLookup m pool,
 )
-  (Some names, Some decls) => filterList (declDeclaresCtorIn names) decls
+  (Some names, Some decls) =>
+    map (declaredIn m) (filterList (declDeclaresCtorIn names) decls)
   _ => []
+
+-- [d], which declares a constructor, under the identity of its module [m].
+declaredIn : String -> Decl -> Decl
+declaredIn m (d@(DData { ... })) = DData { d | dataOrigin = OriginModule m }
+declaredIn m (d@(DNewtype { ... })) =
+  DNewtype { d | newtypeOrigin = OriginModule m }
+declaredIn m (DAttrib attrs d) = DAttrib attrs (declaredIn m d)
+-- No other declaration declares a constructor.
+-- lint-disable-next-line rule-walker-wildcard
+declaredIn _ d = d
 
 declDeclaresCtorIn : OrdMap Unit -> Decl -> Bool
 declDeclaresCtorIn names d = anyList (n => omHasKey n names) (ctorNames [d])
@@ -5077,23 +5090,32 @@ resolveGraphModule checked walk subject known mid written =
   ResolvedModule mid prog errs (Some exp) scope
 
 -- The record constructors a punned `Name { a, b }` in [prog] may name beyond its
--- own: those of the modules it imports, and every record of its test subject,
--- whose private names a test sibling sees.  A constructor an import does not
--- bring is still refused at the occurrence, as a record built with `=` is.
+-- own: those of the modules it imports, bare and through an alias, and every record
+-- of its test subject, whose private names a test sibling sees.  A constructor an
+-- import does not bring is still refused at the occurrence, as a record built with `=`
+-- is.
 importedRecordCtors : OrdMap ModuleExports ->
   Option (String, List Decl) ->
   List Decl ->
   List String
 importedRecordCtors known subject prog =
   let imported =
-    flatMap
-      (mid => match findExports mid known
-        Some exp => map snd exp.expFieldOwners
-        None => [])
-      (useModuleIds prog)
+    flatMap (recordCtorsOf known) (useModuleIds prog)
+      ++ flatMap (aliasRecordCtors known) (usePathsOf prog)
   match subject
     Some (_, own) => collectRecordNames own ++ imported
     None => imported
+
+recordCtorsOf : OrdMap ModuleExports -> String -> List String
+recordCtorsOf known mid = match findExports mid known
+  Some exp => map snd exp.expFieldOwners
+  None => []
+
+-- The record constructors `import m as A` brings, as `A.C`.
+aliasRecordCtors : OrdMap ModuleExports -> UsePath -> List String
+aliasRecordCtors known (path@(UseAlias _ a)) =
+  map (qualifiedLocal a) (recordCtorsOf known (useModId path))
+aliasRecordCtors _ _ = []
 
 -- [prog], resolved under [walk], with its last module resolved again from
 -- [decls]: what `resolveGraph walk` gives for the same modules with the last
