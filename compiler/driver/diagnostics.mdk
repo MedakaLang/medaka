@@ -938,7 +938,6 @@ rejectedCtorSpelling (NewtypeCtorUnbound n _) = [n]
 rejectedCtorSpelling (AbstractCtorUnbound n _ _) = [n]
 rejectedCtorSpelling (CtorTypeNotImported n _ _) = [n]
 rejectedCtorSpelling (AmbiguousConstructor n _ _) = [n]
-rejectedCtorSpelling (AmbiguousAliasCtor n _ _) = [n]
 rejectedCtorSpelling _ = []
 
 export
@@ -2146,46 +2145,40 @@ resolvePass : (List String -> <e> List (String, List String)) ->
   List (String, List Diag) ->
   List ResolvedModule ->
   <e> (List (String, List Diag), List ResolvedModule)
--- Bound: written as a where-local `go`, the body is refused: `resolvePass runs the
--- caller-chosen row <(a | b)> where only <a> is allowed` against the declared `<e>`.
--- lint-disable-next-line rule-threaded-invariant
-resolvePass _ _ _ _ _ _ _ [] buckets done = (buckets, reverseL done)
-resolvePass exportsFor walk subjectOf trees served known ids ((m@(mid, path, desugared)) :: rest) buckets done =
-  let trusted = moduleTrusted walk.rwAllowInternal walk.rwTrusted mid
-  -- A module's verdict reads, beside its own decls and its imports' exports, its
-  -- trust (#1362), whether any module came before it (a missing import is
-  -- `UnknownModule` after the first module and a stub in the first), and whether
-  -- it judges its imports as its subject's test sibling.
-  let subject = subjectOf mid
-  let checked = omHasKey mid trees.ltChecked && not (isEmpty rest)
-  let graph =
-    map
-      (k => joinNl [
-        k,
-        boolKey trusted,
-        classKey (moduleClass walk.rwClasses mid),
-        boolKey (omSize known == 0),
-        boolKey (isSome subject),
-        treeKey trees checked,
-      ])
-      served
-  let (diags, resolved, ident) = servedPass resolveSlot graph ids m (_ =>
-    let r = resolveGraphModule checked walk subject known mid desugared
-    (resolveErrorDiags exportsFor (resolvedModuleErrors r), r))
-  resolvePass
-    exportsFor
-    walk
-    subjectOf
-    trees
-    served
-    (option
-      known
-      (exp => omInsert exp.modId exp known)
-      (resolvedExports resolved))
-    (withIdentity mid ident ids)
-    rest
-    (pushDiags path diags buckets)
-    (resolved :: done)
+resolvePass exportsFor walk subjectOf trees served = go
+  where
+    go _ _ [] buckets done = (buckets, reverseL done)
+    go known ids ((m@(mid, path, desugared)) :: rest) buckets done =
+      let trusted = moduleTrusted walk.rwAllowInternal walk.rwTrusted mid
+      -- A module's verdict reads, beside its own decls and its imports' exports, its
+      -- trust (#1362), whether any module came before it (a missing import is
+      -- `UnknownModule` after the first module and a stub in the first), and whether
+      -- it judges its imports as its subject's test sibling.
+      let subject = subjectOf mid
+      let checked = omHasKey mid trees.ltChecked && not (isEmpty rest)
+      let graph =
+        map
+          (k => joinNl [
+            k,
+            boolKey trusted,
+            classKey (moduleClass walk.rwClasses mid),
+            boolKey (omSize known == 0),
+            boolKey (isSome subject),
+            treeKey trees checked,
+          ])
+          served
+      let (diags, resolved, ident) = servedPass resolveSlot graph ids m (_ =>
+        let r = resolveGraphModule checked walk subject known mid desugared
+        (resolveErrorDiags exportsFor (resolvedModuleErrors r), r))
+      go
+        (option
+          known
+          (exp => omInsert exp.modId exp known)
+          (resolvedExports resolved))
+        (withIdentity mid ident ids)
+        rest
+        (pushDiags path diags buckets)
+        (resolved :: done)
 
 -- The modules a pass resolves as checked libraries (a fresh interface file stands
 -- for their body checks; the last module of a graph never is one), and whether

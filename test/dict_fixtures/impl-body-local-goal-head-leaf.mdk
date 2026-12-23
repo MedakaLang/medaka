@@ -1,0 +1,18 @@
+-- `C (Box p) a` reduces to `D a`, a goal on the head variable alone, which the impl does not declare.
+interface D a where
+  d : a -> String
+impl D String where
+  d s = "d" ++ s
+data Box a = Box a
+interface C a b where
+  c : a -> b -> String
+impl C (Box x) a requires D a where
+  c _ a = "box " ++ d a
+interface I a where
+  i : a -> String
+impl I (Option a) where
+  i o = match o
+    None => "n"
+    Some x => h 'c' where
+      h p = c (Box p) x
+main = println (i (Some "z"))

@@ -1,0 +1,14 @@
+-- `f`'s type lacks the element of `q`, so no caller of `f` supplies `Fresh`'s dictionary; the
+-- enclosing function's boundary determines it by the one instance.
+interface Fresh a where
+  fresh : a
+impl Fresh (Ref (Option a)) where
+  fresh = Ref None
+data P a b = P a b
+two (P _ b) = b
+go : Int -> <Stdout> Unit
+go n = println (two q n)
+  where
+    f x = if x == 0 then two q x else debug x
+    q = P fresh f
+main = go 5

@@ -49,6 +49,7 @@ identModule : Ident -> String
 identOriginBuiltin : IdentOrigin
 identOriginFold : a -> (String -> a) -> IdentOrigin -> a
 identOriginOf : TyConOrigin -> Option IdentOrigin
+identityName : String -> String
 ifaceIdMatches : String -> String -> Bool
 ifaceIdentity : TyConOrigin -> String -> String
 ifaceMethodName : IfaceMethod -> String

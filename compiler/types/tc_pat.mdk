@@ -199,7 +199,7 @@ inferPatNode env (PLit (LI64 hi lo)) =
     env.teDyn.dcModule.mcLoc
   (tconBuiltin "I64", [])
 inferPatNode _env (PLit l) = (litType l, [])
-inferPatNode env (PCon name _ pats) = inferPatCon env name pats
+inferPatNode env (PCon name org pats) = inferPatCon env name org pats
 inferPatNode env (PTuple pats) = inferPatTuple env pats
 inferPatNode env (PCons h t) = inferPatCons env h t
 inferPatNode env (PList pats) = inferPatList env pats
@@ -483,8 +483,12 @@ inferU64LitPat mctx hi lo =
   refuseBoxedLitPat mctx "U64" ("0x" ++ u64HalvesHex hi lo) mctx.mcLoc
   (tconBuiltin "U64", [])
 
-inferPatCon : TcEnv -> String -> List Pat -> (Mono, List (String, Scheme))
-inferPatCon env name pats = match lookupCtor env name
+inferPatCon : TcEnv ->
+  String ->
+  TyConOrigin ->
+  List Pat ->
+  (Mono, List (String, Scheme))
+inferPatCon env name org pats = match lookupCtor env org name
   None =>
     pushTypeError env.teDyn.dcModule TUnknownCtor (unknownCtorMsg name)
     let pr = inferPatsNode env pats
@@ -554,8 +558,8 @@ inferPatAs env x xloc bid p =
 -- before inference so the arm can enter its level first.
 export
 patOpensExistentials : TcEnv -> Pat -> Bool
-patOpensExistentials env (PCon name _ pats) =
-  ctorHasExistentials env.teDyn.dcModule.mcGraph (lookupCtor env name)
+patOpensExistentials env (PCon name org pats) =
+  ctorHasExistentials env.teDyn.dcModule.mcGraph (lookupCtor env org name)
     || anyList (patOpensExistentials env) pats
 patOpensExistentials env (PRec name org fields _) =
   recordHasExistentials

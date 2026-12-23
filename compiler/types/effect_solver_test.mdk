@@ -733,3 +733,61 @@ test "external fan-in reaches its sink without whole-map rescanning" =
     expectLessThan (smallOps * 8 + 500) largeOps,
     expectLessThan (smallAlloc * 10.0 + 65536.0) largeAlloc,
   ]
+
+test "a choice a transferred relation names is solved by the enclosing scope" =
+  let solver = newSolver ()
+  openSummaryScope solver 280 1
+  let root = openTail 2801
+  let protected = M.insert 2801 () M.empty
+  openSummaryScope solver 282 2
+  let unbounded = EffRow [] (Some (Ref (EUnbound 2802 2)))
+  let slot = EffRow [] (Some (Ref (EUnbound 2803 2)))
+  registerExistential solver (tailCell unbounded)
+  registerExistential solver (tailCell slot)
+  recordRelation
+    solver
+    False
+    "callback"
+    (EffRow [] (Some (makeJoin [tailCell root, tailCell unbounded])))
+    slot
+  let innerFailures = finish solver protected
+  recordRelation solver False "signature" slot root
+  let outerFailures = finish solver protected
+  expectAll [
+    expectEqual 0 (length innerFailures),
+    expectEqual 0 (length outerFailures),
+    expectEqual [] (tailIds unbounded),
+    expectEqual [2801] (tailIds slot),
+  ]
+
+-- Close a scope whose published type holds [row] in an argument.
+finishInput : SummarySolver c -> EffRow -> List (SummaryFailure c)
+finishInput solver row =
+  (closeSummaryScope solver M.empty M.empty noScopeRoles (M.insert
+    (effvarId (tailCell row))
+    ()
+    M.empty) (M.insert
+    (effvarId (tailCell row))
+    (tailCell row)
+    M.empty) capabilityEscape makeJoin makeResidual (_ q =>
+    q)).esoFailures
+
+test "an input row bounded only from above is solved to the meet of its bounds" =
+  let clock = atomBuiltin "Clock" PUnit
+  let solve =
+    id lower bounds =>
+      let solver = newSolver ()
+      openSummaryScope solver id 1
+      let input = openTail (id + 1)
+      if lower then
+        recordRelation solver False "lower" (withAudit pureRow) input
+      let _ = map (recordRelation solver False "upper" input) bounds
+      let failures = finishInput solver input
+      (length failures, rowLabels input, tailIds input)
+  let both = EffRow [auditAtom, clock] None
+  expectAll [
+    expectEqual (0, "", []) (solve 300 False [pureRow]),
+    expectEqual (0, "Audit", []) (solve 310 False [both, withAudit pureRow]),
+    expectEqual (0, "Audit", []) (solve 320 True [withAudit pureRow]),
+    expectEqual (1, "Audit", []) (solve 330 True [pureRow]),
+  ]

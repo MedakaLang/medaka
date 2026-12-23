@@ -2,7 +2,7 @@
    `test/shadow_fixtures`.
 
    One fixture per question the lexical ladder answers; every row's `label`
-   names the spec clause (L1-L10, NS1-NS5) that decides it.
+   names the spec clause (L1-L10, NS1-NS6) that decides it.
    The spec's clause L9 says `check`, `run` and `build` agree on every cell and
    that agreement is not evidence: a name that resolves to the wrong
    declaration resolves the same wrong way on all three paths. Every cell that
@@ -1215,6 +1215,35 @@ table = [
     "i138_importer_record_head_beside_alias_record/alias_last.mdk"
     "The same two imports in the other order bind the same constructor: id*, rowid*, other"
     "id*\nrowid*\nother\n",
+  accepts
+    "i140_importer_ctor_two_aliases/main.mdk"
+    "NS6: two aliases of modules that each declare constructors `T`, `U`, `P` at different arities and fields; `A.T` and `B.T` are each their own module's in expressions, patterns, record heads, updates, one `match` over both, and derived instances"
+    "a.T\na.U 3 4\na.P 5 6\nb.T 7\nb.U\nb.P 8 y\na.P 1 20\nb.P 30 z\n1 40 2\n2 50 3\n1 42 98 0\n[T, U 1 2, P { px = 1, shared = 2 }]\n[T 1, U, P { shared = 3, py = \"z\" }]\n(True, False, True, False)\n(Lt, Gt)\n(Gt, Lt)\n([U 1 2, U 1 3], [T 4, T 5])\n",
+  accepts
+    "i140_importer_ctor_two_aliases/own.mdk"
+    "NS6: an own `T` beside `import a as A`; the bare spelling is the own constructor and `A.T` is a's"
+    "own.T s\nown.U\nown.P 1 2\na.T\na.U 3 4\na.P 5 6\na.P 7 80\nown.P 90 10\n(U 1 2, T \"x\", U, P { px = 7, shared = 8 }, P { shared = 9, own = 10 })\n(Lt, Lt, True)\n",
+  accepts
+    "i140_importer_ctor_two_aliases/own_newtype.mdk"
+    "NS6: the same beside an own `newtype` constructor `T`, and a private newtype constructor `U` in a third module"
+    "5\na.T\na.U 1 2\n9\n(T 5, T)\n",
+  accepts
+    "i140_importer_ctor_two_aliases/explicit_beside_alias.mdk"
+    "NS6: `import a.{T(..)}` binds the bare `T`, so it is a's, and `B.T` is b's"
+    "a.U 1 2\nb.T 3\na.P 4 5\nb.P 6 w\n",
+  accepts
+    "i140_importer_ctor_two_aliases/through_hub.mdk"
+    "NS6: `H.T` through a hub's `export import a.{T(..)}` is the declaration `A.T` names, beside b's"
+    "a.T\na.U 1 2\na.P 3 4\nb.T 5\nb.P 6 q\n(True, U)\n",
+  accepts
+    "i140_importer_ctor_two_aliases/private_record.mdk"
+    "NS6: field access and update on an own private record `P`, beside a third module that holds a's `P` and its own private one: 1 2, then 10 + 20 * 30 + 40"
+    "1 2 650\n[4, 0]\n7\n",
+  rejectsOne
+    "i140_importer_ctor_two_aliases/bare.mdk"
+    "NS3: two wildcards bring two constructors `T`, so the bare `T` is ambiguous on every verb, with the alias as the remedy"
+    "`T` is brought into scope by both `a` and `b`; qualify it with a module alias"
+    "R-AMBIGUOUS-CTOR",
   Row {
     entry = "x1_prelude_standalone_not_left_operand.mdk",
     label =

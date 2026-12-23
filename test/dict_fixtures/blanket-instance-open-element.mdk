@@ -1,0 +1,13 @@
+-- `C a (Box (List t))` is answered by the instance that is generic in the element, whatever
+-- `t` is, so nothing is ambiguous and no dictionary is owed.
+data Box a = Box a
+
+interface C a b where
+  c : a -> b -> String
+
+impl C a (Box b) where
+  c _ _ = "aB"
+
+f x = c x (Box [])
+
+main = println (f (1 : Int))

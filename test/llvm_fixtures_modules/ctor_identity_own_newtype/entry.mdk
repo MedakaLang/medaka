@@ -1,0 +1,26 @@
+-- An engine's constructor tables are keyed by the name a value is built with, so
+-- this module's newtype constructor `T` and `ma`'s nullary `T` must be two names
+-- there, as must `ma`'s `U` and the `U` private to `wrap`.
+--
+-- Expected, by hand: 5; then 10 * 1 + 2 = 12, and 7 for `A.T`; then 9.
+import ma as A
+import wrap.{box, unbox}
+
+newtype W = T Int
+
+unW : W -> Int
+unW (T n) = n
+
+score : A.T -> Int
+score A.T = 7
+score (A.U m n) = 10 * m + n
+
+out : Int -> <Stdout> Unit
+out n = putStrLn (intToString n)
+
+main : <Stdout> Unit
+main =
+  out (unW (T 5))
+  out (score (A.U 1 2))
+  out (score A.T)
+  out (unbox (box 9))

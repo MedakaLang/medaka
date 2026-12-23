@@ -1,5 +1,5 @@
 blankModuleCtx : GraphCtx -> String -> ModuleCtx
-builtinCtors : Map String Scheme
+builtinCtors : SpellingPop Scheme
 callUOblsWindow : ModuleCtx -> Int -> List UObligation
 carryModuleCtx : GraphCtx -> ModuleCtx -> ModuleCtx
 checkRunResidue : ModuleCtx -> CheckRunSeed
@@ -8,6 +8,7 @@ defaultReceiverOrdinal : Int
 dictParamName : String -> Int -> String
 dynAt : Option Loc -> DynCtx -> DynCtx
 dynAtIfSome : Option Loc -> DynCtx -> DynCtx
+dynJudging : DynCtx -> DynCtx
 emptyBuiltinClasses : BuiltinClasses
 emptyClassEnv : ClassEnv
 emptyDataEnv : DataEnv
@@ -22,7 +23,7 @@ emptyTcConfig : TcConfig
 enterStampCtx : ModuleCtx -> StampCtx -> ModuleCtx
 envAt : Option Loc -> TcEnv -> TcEnv
 envAtIfSome : Option Loc -> TcEnv -> TcEnv
-freshCrossRun : Map String Scheme -> CrossRun
+freshCrossRun : SpellingPop Scheme -> CrossRun
 freshGrantState : Unit -> GrantState
 freshGraphRun : Unit -> GraphRun
 freshLocalAbsState : Unit -> LocalAbsState
@@ -30,7 +31,7 @@ freshModuleCells : CheckRunSeed -> String -> ModuleCells
 freshModuleCtx : GraphCtx -> CheckRunSeed -> String -> ModuleCtx
 freshSubRecordsOf : GraphCtx -> GraphCtx
 graphLineageRun : Lineage -> GraphRun
-initialGraphCtx : Map String Scheme -> GraphRun -> GraphCtx
+initialGraphCtx : SpellingPop Scheme -> GraphRun -> GraphCtx
 initialModuleCtx : GraphCtx -> ModuleCtx
 interfaceHighWater : Unit -> Int
 interners : Ref Interners

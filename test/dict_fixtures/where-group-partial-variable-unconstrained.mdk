@@ -1,0 +1,13 @@
+-- The element of `q` is in no goal, so it takes no dictionary and generalizes.
+data P a b = P (List a) b
+two (P _ b) = b
+one (P a _) = a
+go : Int -> <Stdout> Unit
+go n =
+  println (two q n)
+  println (debug (1 :: one q))
+  println (debug ("s" :: one q))
+  where
+    f x = if x == 0 then two q x else debug x
+    q = P [] f
+main = go 5

@@ -1,0 +1,53 @@
+import a as A
+import b as B
+
+showA : A.T -> String
+showA x = match x
+  A.T => "a.T"
+  A.U m n => "a.U \{m} \{n}"
+  A.P { px, shared } => "a.P \{px} \{shared}"
+
+showB : B.T -> String
+showB x = match x
+  B.T n => "b.T \{n}"
+  B.U => "b.U"
+  B.P { shared, py } => "b.P \{shared} \{py}"
+
+clauseA : A.T -> Int
+clauseA A.T = 1
+clauseA (A.U m _) = m
+clauseA (A.P { shared, ... }) = shared
+
+clauseB : B.T -> Int
+clauseB B.U = 2
+clauseB (B.T n) = n
+clauseB (B.P { shared, ... }) = shared
+
+both : A.T -> B.T -> Int
+both a b = match (a, b)
+  (A.T, B.U) => 1
+  (A.U x _, B.T y) => x * y
+  (A.P { px = 9, ... }, B.P { shared = 8, ... }) => 98
+  (A.P { ... }, _) => 5
+  _ => 0
+
+main =
+  println (showA A.T)
+  println (showA (A.U 3 4))
+  println (showA (A.P { px = 5, shared = 6 }))
+  println (showB (B.T 7))
+  println (showB B.U)
+  println (showB (B.P { shared = 8, py = "y" }))
+  let a = A.P { px = 1, shared = 2 }
+  let b = B.P { shared = 3, py = "z" }
+  println (showA (A.P { a | shared = 20 }))
+  println (showB (B.P { b | shared = 30 }))
+  println "\{clauseA A.T} \{clauseA (A.U 40 0)} \{clauseA a}"
+  println "\{clauseB B.U} \{clauseB (B.T 50)} \{clauseB b}"
+  println "\{both A.T B.U} \{both (A.U 6 0) (B.T 7)} \{both (A.P { px = 9, shared = 0 }) (B.P { shared = 8, py = "" })} \{both A.T (B.T 1)}"
+  println (debug [A.T, A.U 1 2, a])
+  println (debug [B.T 1, B.U, b])
+  println (debug (A.U 1 2 == A.U 1 2, A.U 1 2 == A.T, B.T 1 == B.T 1, B.T 1 == B.T 2))
+  println (debug (compare A.T (A.U 0 0), compare (A.P { px = 0, shared = 0 }) A.T))
+  println (debug (compare (B.T 0) B.U, compare B.U b))
+  println (debug (map (A.U 1) [2, 3], map B.T [4, 5]))

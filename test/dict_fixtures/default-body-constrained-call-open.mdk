@@ -1,0 +1,14 @@
+-- The element of `[]` is the default body's own, and two instances reach `R a b` at `a = Int`.
+interface R a b where
+  r : a -> b -> String
+impl R Int Int where
+  r _ _ = "int"
+impl R Int Bool where
+  r _ _ = "bool"
+g : R d b => d -> List b -> String
+g x y = "g"
+interface C a where
+  c : a -> String
+  c x = g x []
+impl C Int
+main = println (c (1 : Int))

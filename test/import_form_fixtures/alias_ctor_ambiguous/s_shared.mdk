@@ -1,0 +1,7 @@
+-- ONE ALIAS, TWO MODULES.  `S.Node` could be either module's, and the shared
+-- qualifier cannot say which: one row.
+import ca as S
+import cb as S
+
+x : S.TA
+x = S.Node 1

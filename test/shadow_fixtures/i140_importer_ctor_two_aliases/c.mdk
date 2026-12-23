@@ -1,0 +1,15 @@
+import a as A
+
+data T = P { left : Int, right : Int } | U
+
+export data Pair = Pair T A.T
+
+export
+mk : Pair
+mk = Pair (P { left = 10, right = 20 }) (A.P { px = 30, shared = 40 })
+
+export
+total : Pair -> Int
+total (Pair (P { left, right }) (A.P { px, shared })) =
+  left + right * px + shared
+total _ = 0

@@ -143,6 +143,7 @@ import frontend.ast.{
   NameRef(..),
   Ident(..),
   Ns(..),
+  identityName,
   ifaceIdentity,
   identOriginFold,
 }
@@ -485,8 +486,7 @@ renameUnitEntry (mid, (rm, decls)) = (
 --
 -- An alias-qualified constructor reference (`import m as A` … `A.Ctor`) reaches
 -- this pass shortened to `Ctor` (#1287) and stamped with its declaration, so
--- `UseAlias` keys its constructors by identity (`ctorIdentEntries`) and the
--- filters below read a key's constructor name (`keyCtorName`).
+-- `UseAlias` keys its constructors by identity (`ctorIdentEntries`).
 --
 -- [siblings] are the graph's (test sibling, subject) pairs: a sibling's unit binds
 -- its subject's constructors through the full view, as `mangleUnitsEvFor` does.
@@ -497,8 +497,8 @@ mangleCtorCollisions : List SiblingPair ->
   (List Decl, List (String, List Decl))
 mangleCtorCollisions siblings coreDecls modules =
   let allUnits = ("core", coreDecls) :: modules
-  let collided = collidingCtorNames allUnits
-  if omSize collided == 0 then
+  let renamed = renamedCtors allUnits
+  if omSize renamed == 0 then
     (coreDecls, modules)
   else
     let surfaces = unitSurfaces allUnits
@@ -510,13 +510,12 @@ mangleCtorCollisions siblings coreDecls modules =
           ctorExportsFrom (fullSurfaces p.spSubject allUnits surfaces),
         ))
         siblings
-    let coreOut =
-      mangleCtorUnitU collided ctorExportsPerUnit ("core", coreDecls)
+    let coreOut = mangleCtorUnitU renamed ctorExportsPerUnit ("core", coreDecls)
     let modsOut =
       map
         (m =>
           mangleCtorModule
-            collided
+            renamed
             (optionOr ctorExportsPerUnit (lookupAssoc (fst m) siblingCtors))
             m)
         modules
@@ -532,12 +531,29 @@ mangleCtorCollisionsPair : List SiblingPair ->
 mangleCtorCollisionsPair siblings (coreDecls, modules) =
   mangleCtorCollisions siblings coreDecls modules
 
--- the constructor names DECLARED by two or more distinct units, as a set.
--- Per-unit `dedup` first, so one unit declaring a name twice (which is a resolve
--- error, not a cross-module collision) never enters the set on its own.
-collidingCtorNames : List (String, List Decl) -> OrdMap Unit
-collidingCtorNames units =
-  collidedGo (flatMap unitMangleCtorNames units) omEmpty omEmpty
+-- The constructors this pass renames, by the name each is renamed to
+-- (`mangledName`, which holds its declaring unit): a `data` constructor another
+-- unit's `data` spells too, and a `newtype` constructor any other unit spells.
+--
+-- A `newtype` constructor alone never makes a `data` constructor renamed: no import
+-- binds it (`offeredCtor`), so renaming the one declaration is enough, and the
+-- `data` constructor keeps the spelling `ppValue` prints.
+renamedCtors : List (String, List Decl) -> OrdMap Unit
+renamedCtors units =
+  let datas = flatMap (unitCtorsOf localDataCtorNames) units
+  let newtypes = flatMap (unitCtorsOf localNewtypeCtorNames) units
+  let dataNames = map snd datas
+  let twiceAsData = collidedGo dataNames omEmpty omEmpty
+  let twice = collidedGo (dataNames ++ map snd newtypes) omEmpty omEmpty
+  omFromNames
+    (renamedFrom twiceAsData datas ++ renamedFrom twice newtypes)
+    omEmpty
+
+renamedFrom : OrdMap Unit -> List (String, String) -> List String
+renamedFrom collided ctors =
+  map
+    ((mid, n) => mangledName mid n)
+    (filterList (c => omHasKey (snd c) collided) ctors)
 
 collidedGo : List String -> OrdMap Unit -> OrdMap Unit -> OrdMap Unit
 collidedGo [] _ dup = dup
@@ -545,22 +561,27 @@ collidedGo (n :: rest) seen dup
   | omHasKey n seen = collidedGo rest seen (omInsert n () dup)
   | otherwise = collidedGo rest (omInsert n () seen) dup
 
--- ⚠️ DATA constructors only -- `unitLocalCtorNames`' `DNewtype` arm is deliberately
--- NOT consulted here.  A newtype constructor is not importable by ANY spelling (see
--- `offeredCtor`'s #1305 note), so counting one as a collision would rename a
--- DATA constructor that has no cross-module ambiguity at all: measured, that turned
--- `test/eval_modules_fixtures/ctor_type_member_newtype_not_bound` (kmodv's
--- `data KT = Wrap Int Int` beside nmodv's `newtype NT = Wrap Int`) from `1 / 9` to
--- an unbound-variable exit.  #1292's newtype half is explicitly out of scope.
-unitMangleCtorNames : (String, List Decl) -> List String
-unitMangleCtorNames (_, decls) =
-  dedup (filterList evalMangleCandidate (flatMap localDataCtorNames decls))
+-- (unit, constructor) for each constructor [names] reads off the unit's decls.  A
+-- name counts once per unit: a unit declaring it twice is a resolve error, not a
+-- collision.
+unitCtorsOf : (Decl -> List String) ->
+  (String, List Decl) ->
+  List (String, String)
+unitCtorsOf names (mid, decls) =
+  map
+    (n => (mid, n))
+    (dedup (filterList evalMangleCandidate (flatMap names decls)))
 
 localDataCtorNames : Decl -> List String
 localDataCtorNames (DData { dataCtors = variants }) =
   map variantCtorName variants
 localDataCtorNames (DAttrib _ d) = localDataCtorNames d
 localDataCtorNames _ = []
+
+localNewtypeCtorNames : Decl -> List String
+localNewtypeCtorNames (DNewtype { newtypeCtor = c }) = [c]
+localNewtypeCtorNames (DAttrib _ d) = localNewtypeCtorNames d
+localNewtypeCtorNames _ = []
 
 evalMangleCandidate : String -> Bool
 evalMangleCandidate n = not (isReservedCtor n)
@@ -579,32 +600,40 @@ evalMangleCandidate n = not (isReservedCtor n)
 -- `mangleUnits` must still rename a `Pass`/`Fail` collision on the emit path.
 keepsTestSpelling : (String, String) -> Bool
 keepsTestSpelling (key, target) =
-  let n = keyCtorName key
+  let n = identityName key
   (n == "Pass" || n == "Fail") && target == mangledName "test" n
 
 mangleCtorModule : OrdMap Unit ->
   List (String, List (String, String, List String)) ->
   (String, List Decl) ->
   (String, List Decl)
-mangleCtorModule collided ctorExportsPerUnit (mid, decls) =
-  (mid, mangleCtorUnitU collided ctorExportsPerUnit (mid, decls))
+mangleCtorModule renamed ctorExportsPerUnit (mid, decls) =
+  (mid, mangleCtorUnitU renamed ctorExportsPerUnit (mid, decls))
 
--- The constructor rename map, with the map filtered down to colliding keys
+-- The constructor rename map, with the map filtered down to the renamed constructors
 -- and the function half omitted entirely.
 mangleCtorUnitU : OrdMap Unit ->
   List (String, List (String, String, List String)) ->
   (String, List Decl) ->
   List Decl
-mangleCtorUnitU collided ctorExportsPerUnit (mid, decls) =
+mangleCtorUnitU renamed ctorExportsPerUnit (mid, decls) =
   let rmList =
-    filterList
-      (e => renameKeyCollides collided e && not (keepsTestSpelling e))
+    flatMap
+      (collisionEntry renamed)
       (buildUnitCtorRenameMap mid ctorExportsPerUnit decls)
   let rm = omFromPairs (reverseL rmList) omEmpty
   if isEmptyL rmList then decls else map (renameDecl (makeRenamePlan rm)) decls
 
-renameKeyCollides : OrdMap Unit -> (String, String) -> Bool
-renameKeyCollides collided (key, _) = omHasKey (keyCtorName key) collided
+-- One rename entry as the collision pass keeps it.  A constructor it does not
+-- rename still takes an entry under an identity key, to its own spelling: without
+-- one the occurrence would fall to the bare key (`renameCtorOcc`), which this
+-- unit's own renamed constructor may hold.
+collisionEntry : OrdMap Unit -> (String, String) -> List (String, String)
+collisionEntry renamed (key, target)
+  | omHasKey target renamed && not (keepsTestSpelling (key, target)) =
+    [(key, target)]
+  | identityName key /= key = [(key, identityName key)]
+  | otherwise = []
 
 -- ── the export surfaces the three export maps read ───────────────────────────
 -- Every unit's `ModuleExports`, built by the same `frontend.visibility` producer
@@ -1020,12 +1049,6 @@ ctorIdentEntries (_, definer, ctors) = flatMap (identCtorEntry definer) ctors
 
 identCtorEntry : String -> String -> List (String, String)
 identCtorEntry mid n = [(ifaceIdentity (OriginModule mid) n, mangledName mid n)]
-
--- The constructor a rename key names: the key, or an identity key's name.
-keyCtorName : String -> String
-keyCtorName k = match stringLastIndexOf "::" k
-  Some i => stringSlice (i + 2) (stringLength k) k
-  None => k
 
 originCtorEntry : String -> String -> List (String, String)
 originCtorEntry mid n = [(n, mangledName mid n)]

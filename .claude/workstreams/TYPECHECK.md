@@ -86,8 +86,8 @@ removing it:
   `inferFieldAccess`/`inferRecordUpdateField` now write `stampedRecordHead`, which qualifies the
   selected record's key with the module that DECLARED it (read off the record's own result-type
   head), in the mangler's spelling — so the stamp's cross-module identity no longer comes from
-  `mangleUnits` happening to run before `elaborateModules`. What is still bare-keyed is
-  `recordByNameRef` itself (#1319 unit 4 / #1288).
+  `mangleUnits` happening to run before `elaborateModules`. The record
+  population (`recordPopRef`) is keyed by the same identity since #4115.
   **Amended 2026-09-10 (the #2809 reorder's fix round):** two sentences of the above were true
   only while the mangler still ran first. "On the emit path the qualification is the identity
   function, so the emitted IR is byte-identical" — the emit path now elaborates an UNMANGLED

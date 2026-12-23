@@ -73,7 +73,7 @@ import types.tc_mono.{
   isBareTyvarMono,
   matchEqMono,
   matchTyMono,
-  mergeOne,
+  matchTyMonos,
   mergeSubstPreferConcrete,
   evidenceHolds,
   monoHasAuthority,
@@ -1056,10 +1056,10 @@ selectedRowReqMatch mctx goals (ImplRow _ _ _ itys reqs _ _) =
 -- use, never a reason to try another instance.
 -- A head that writes no arrow and no row has no row of its own to differ in,
 -- and its row variables in `Effect` slots are bound by the shape match, which
--- holds a repeated variable to one full type (`implHeadSubst`).
+-- holds a repeated variable to one full type (`matchTyMonos`).
 export
 headScopeAt : ModuleCtx -> List Ty -> List Mono -> HeadScope
-headScopeAt mctx tys goals = match implHeadSubst mctx tys goals
+headScopeAt mctx tys goals = match matchTyMonos tys goals
   None => HeadShapeDiffers
   Some subst =>
     if not (anyList tyWritesRow tys) then
@@ -1335,9 +1335,7 @@ legacyReturnReqRoutesForRow : SiteCtx ->
 legacyReturnReqRoutesForRow sx encl useScope resultMono row =
   match ieRowHeadTriple (Some row)
     Some (headTy, implTys, reqs) =>
-      match (headSubstWithParams sx.sxModule headTy implTys resultMono [
-        resultMono,
-      ])
+      match headSubstWithParams headTy implTys resultMono [resultMono]
         Some subst =>
           argImplReqRoutes
             sx
@@ -1358,58 +1356,34 @@ legacyReturnReqRoutesForRow sx encl useScope resultMono row =
 -- (Int) over a free var (_a) on a key collision.  This recovers the element grounding
 -- (`a ↦ Int`) the head-only match lost.  When the param monos don't line up (a plain
 -- result-only call, or a shape mismatch) the head match alone stands.
-headSubstWithParams : ModuleCtx ->
-  Ty ->
+headSubstWithParams : Ty ->
   List Ty ->
   Mono ->
   List Mono ->
   Option (List (String, Mono))
-headSubstWithParams mctx headTy implTys resultMono paramMonos =
+headSubstWithParams headTy implTys resultMono paramMonos =
   map
-    (headSub => augmentWithParams mctx headSub implTys paramMonos)
+    (headSub => augmentWithParams headSub implTys paramMonos)
     (matchTyMono headTy resultMono)
 
 -- When the impl's full type-arg patterns line up with the interface's full param
 -- monos (a multi-param interface), fold the trailing element groundings into the
 -- head subst (concrete-wins); otherwise return the head subst unchanged.
-augmentWithParams : ModuleCtx ->
-  List (String, Mono) ->
+augmentWithParams : List (String, Mono) ->
   List Ty ->
   List Mono ->
   List (String, Mono)
-augmentWithParams mctx headSub implTys paramMonos
+augmentWithParams headSub implTys paramMonos
   | listLen implTys == listLen paramMonos
-    && listLen paramMonos > 1 = match implHeadSubst mctx implTys paramMonos
+    && listLen paramMonos > 1 = match matchTyMonos implTys paramMonos
     Some full => mergeSubstPreferConcrete headSub full
     None => headSub
   | otherwise = headSub
 
--- Match the impl's full type-arg patterns [pats] (`[Set a, a]`) against the
--- interface's concrete param monos [concretes] (`[Set _a, Int]`), accumulating a
--- name→mono subst.  When the SAME impl var appears in several positions (here `a`
--- is both the head element and the standalone element param), prefer the binding
--- whose mono has a CONCRETE head tycon (Int) over a still-free var (_a) — that is
--- what recovers the element grounding the result-only match missed.  Mirrors the
--- oracle's impl_head_subst (Hashtbl.replace last-wins, with concrete winning here).
--- A length mismatch / structural failure → None (no match, try the next impl), so a
--- single-param interface ([resultMono] only) behaves exactly as the old matchTyMono.
-export
-implHeadSubst : ModuleCtx ->
-  List Ty ->
-  List Mono ->
-  Option (List (String, Mono))
-implHeadSubst mctx pats concretes
-  | listLen pats /= listLen concretes = None
-  | otherwise = do
-    binds <- positionBindings pats concretes []
-    if matchEqPairs mctx (repeatedBindings binds []) then
-      Some (fold (acc b => mergeOne acc (fst b) (snd b)) [] binds)
-    else
-      None
-
--- A variable a closed binder declared (`declaredSigVarIds`) is a constant here, not
--- one of the goal's free variables: a repeated head variable never equates it with
--- another type (DICT-SEMANTICS §3).
+-- Whether the pairs a repeated head variable binds are one type under one substitution
+-- of the goal's free variables.  A variable a closed binder declared
+-- (`declaredSigVarIds`) is a constant here, not one of the goal's free variables: a
+-- repeated head variable never equates it with another type (DICT-SEMANTICS §3).
 matchEqPairs : ModuleCtx -> List (Mono, Mono) -> Bool
 matchEqPairs _mctx [] = True
 matchEqPairs mctx pairs0 =
@@ -1433,11 +1407,7 @@ positionBindings (p :: ps) (c :: cs) acc = match matchTyMono p c
   Some s => positionBindings ps cs (acc ++ s)
 positionBindings _ _ _ = None
 
--- A variable the head repeats is one type: every later binding of it must
--- unify with its first, all of them under one substitution of the goal's free
--- variables (`cohOverlapGo`), so `Get (Box a) a` never matches
--- `Get (Box Float) Int`, nor `Pick a a a` a goal whose three positions cannot
--- be made equal together, whatever order they are visited in.
+-- The bindings of a variable the head repeats, each later one paired with the first.
 export
 repeatedBindings : List (String, Mono) ->
   List (String, Mono) ->
@@ -1859,7 +1829,7 @@ committedSuperRoute : SiteCtx ->
 committedSuperRoute _sx _ _ _ _ [] = RNone
 committedSuperRoute sx encl useScope iface walk (goals@(m :: _)) =
   match stableGoalReach sx.sxModule [] iface goals
-    ReachOne row if rowHeadMatches sx.sxModule goals row =>
+    ReachOne row if rowHeadMatches goals row =>
       nestedRowRoute sx encl useScope m goals walk row
     _ => RNone
 
@@ -1938,7 +1908,6 @@ routeUndeterminedTop sx scope ifaceRef goal
   | ifaceRef.irName == "" = RNone
   | otherwise =
     match (goalReach
-      sx.sxModule
       goal
       (goalCandidates
         sx.sxModule
@@ -2026,7 +1995,7 @@ argImplRequiresRoutesForRow sx encl useScope m goals walk row =
       next
       (walkSx => match ieRowHeadTriple (Some row)
         Some (headTy, itys, reqs) =>
-          match headSubstWithParams sx.sxModule headTy itys m goals
+          match headSubstWithParams headTy itys m goals
             Some subst => argImplReqRoutes walkSx encl useScope subst reqs next
             None => []
         None => [])
@@ -2107,7 +2076,7 @@ argImplDictRoutesForEncl sx encl useScope name _tag mono goals =
       name
       goals))
     Some (headTy, implTys, reqs) =>
-      match headSubstWithParams sx.sxModule headTy implTys mono goals
+      match headSubstWithParams headTy implTys mono goals
         Some subst =>
           argImplReqRoutes sx encl useScope subst reqs (reqWalkStart ())
         None => []
@@ -2260,21 +2229,18 @@ distinctPrefixes k (cand :: rest) kept =
     distinctPrefixes k rest (cand :: kept)
 
 export
-goalReach : ModuleCtx ->
-  List Mono ->
-  List (ImplRow, List (Int, Mono)) ->
-  GoalReach
-goalReach _mctx _ [] = ReachNone
-goalReach _mctx _ [(row, _)] = ReachOne row
-goalReach mctx args cands =
+goalReach : List Mono -> List (ImplRow, List (Int, Mono)) -> GoalReach
+goalReach _ [] = ReachNone
+goalReach _ [(row, _)] = ReachOne row
+goalReach args cands =
   let rows = map fst cands
-  match filterList (row => stableMinimum mctx args rows row) rows
+  match filterList (row => stableMinimum args rows row) rows
     row :: _ => ReachOne row
     [] => ReachMany
 
-stableMinimum : ModuleCtx -> List Mono -> List ImplRow -> ImplRow -> Bool
-stableMinimum mctx args rows row =
-  rowHeadMatches mctx args row
+stableMinimum : List Mono -> List ImplRow -> ImplRow -> Bool
+stableMinimum args rows row =
+  rowHeadMatches args row
     && allList (other => tySubsumesV (ieRowTys other) (ieRowTys row)) rows
 
 -- A candidate does not count when its first head unifies with the goal only by
@@ -2316,8 +2282,20 @@ freshRowHeadsTvs mctx row = match implHeadScope mctx (ieRowTys row)
   (tvs, _, heads) => (tvs, heads)
 
 export
-rowHeadMatches : ModuleCtx -> List Mono -> ImplRow -> Bool
-rowHeadMatches mctx args row = isSome (implHeadSubst mctx (ieRowTys row) args)
+rowHeadMatches : List Mono -> ImplRow -> Bool
+rowHeadMatches args row = isSome (matchTyMonos (ieRowTys row) args)
+
+-- Whether [row]'s head matches [args] once the types a repeated head variable stands
+-- at are made equal (`matchEqPairs`), so `Get (Box a) a` accepts `Get (Box t) Int` by
+-- `t = Int`, never `Get (Box Float) Int`.  Only improvement may ask this of a goal
+-- it means to answer, since only improvement commits the binding; to every other
+-- reader the goal's variables are constants (`rowHeadMatches`).
+export
+rowHeadMatchesByBinding : ModuleCtx -> List Mono -> ImplRow -> Bool
+rowHeadMatchesByBinding mctx args row =
+  match positionBindings (ieRowTys row) args []
+    Some binds => matchEqPairs mctx (repeatedBindings binds [])
+    None => False
 
 -- What the instance heads that unify with the goal decide (`goalReach`), with the
 -- goal's variables that some binder declared (`declaredSigVarIds`) and [chosen] does
@@ -2335,7 +2313,6 @@ stableGoalReach mctx chosen iface args =
           (dedupI (flatMap monoUnboundIds args))))
       omEmpty
   goalReach
-    mctx
     args
     (filterList
       (c => rowCountsFor args (fst c))
@@ -2343,18 +2320,16 @@ stableGoalReach mctx chosen iface args =
 
 -- does SOME impl of [iface] match the concrete dispatch monos [args]? (existence)
 export
-implMatchesU : ModuleCtx -> ImplUniverse -> IfaceRef -> List Mono -> Bool
-implMatchesU _mctx _ _ [] = False
-implMatchesU mctx univ iface (a0 :: rest) =
+implMatchesU : ImplUniverse -> IfaceRef -> List Mono -> Bool
+implMatchesU _ _ [] = False
+implMatchesU univ iface (a0 :: rest) =
   bucketArgsMatch
-      mctx
       (univConcreteBucket univ iface (headTyconMono a0))
       (a0 :: rest)
-    || bucketArgsMatch mctx (univHeadless univ iface) (a0 :: rest)
+    || bucketArgsMatch (univHeadless univ iface) (a0 :: rest)
 
-bucketArgsMatch : ModuleCtx -> List ImplRow -> List Mono -> Bool
-bucketArgsMatch mctx rows args =
-  anyList (row => implHeadMatchesArgs mctx (ieRowTys row) args) rows
+bucketArgsMatch : List ImplRow -> List Mono -> Bool
+bucketArgsMatch rows args = anyList (rowHeadMatches args) rows
 
 -- the impl of [iface] whose `requires` we must check at a dispatch to [args] (the
 -- receiver-head mono [args[0]]), with its (subst, reqs) — the impl checkNestedReqs
@@ -2496,8 +2471,7 @@ heldRowReqs use sx iface tys reqs args = match headScopeAt sx.sxModule tys args
     JudgesHead =>
       reportHeadRowsDiffer sx iface tys args
       Some ([], [])
-    ReadsHead =>
-      map (subst => (subst, reqs)) (implHeadSubst sx.sxModule tys args)
+    ReadsHead => map (subst => (subst, reqs)) (matchTyMonos tys args)
 
 firstReqMatch : HeadUse ->
   SiteCtx ->
@@ -2535,7 +2509,7 @@ univHeadless (ImplUniverse scope _ hl) iface =
 
 -- does SOME impl of [iface] matching [args] carry a non-empty `requires`?  The
 -- reqs-aware twin of `implMatchesU`: same buckets, same concrete-then-headless order,
--- same `implHeadMatchesArgs` success condition, so True-here-with-`findMatchingImplReqsU`-None
+-- same `matchTyMonos` success condition, so True-here-with-`findMatchingImplReqsU`-None
 -- isolates precisely the two-registry disagreement on a goal that needs a dict.
 -- TWO CALLERS, and they must stay the same predicate: `unroutedGroundReqs` (the ground
 -- obligation site, SA-1) and `unroutedResidual` (Door 4's residual site, moved here by
@@ -2544,31 +2518,17 @@ univHeadless (ImplUniverse scope _ hl) iface =
 -- two guards ever disagree about what counts as a match, one of them starts reporting a
 -- defect the other has already ruled out.
 export
-implMatchesWithReqsU : ModuleCtx ->
-  ImplUniverse ->
-  IfaceRef ->
-  List Mono ->
-  Bool
-implMatchesWithReqsU _mctx _ _ [] = False
-implMatchesWithReqsU mctx univ iface (a0 :: rest) =
+implMatchesWithReqsU : ImplUniverse -> IfaceRef -> List Mono -> Bool
+implMatchesWithReqsU _ _ [] = False
+implMatchesWithReqsU univ iface (a0 :: rest) =
   bucketArgsMatchReqs
-      mctx
       (univConcreteBucket univ iface (headTyconMono a0))
       (a0 :: rest)
-    || bucketArgsMatchReqs mctx (univHeadless univ iface) (a0 :: rest)
+    || bucketArgsMatchReqs (univHeadless univ iface) (a0 :: rest)
 
-bucketArgsMatchReqs : ModuleCtx -> List ImplRow -> List Mono -> Bool
-bucketArgsMatchReqs mctx rows args =
+bucketArgsMatchReqs : List ImplRow -> List Mono -> Bool
+bucketArgsMatchReqs rows args =
   anyList
     ((ImplRow _ _ _ tys reqs _ _) =>
-      isNonEmptyL reqs && implHeadMatchesArgs mctx tys args)
+      isNonEmptyL reqs && isSome (matchTyMonos tys args))
     rows
-
--- The keyed matchers (`bucketArgsMatch`, `bucketArgsMatchReqs`) test a bucket entry with
--- implHeadMatchesArgs: each head-arg type pattern is
--- matched against the corresponding mono via matchTyMono (a TyVar in the head is a
--- wildcard; a parametric impl `impl Eq (List a)` thus matches `List Int`), and a
--- variable the head repeats must be bound consistently across positions
--- (`implHeadSubst`).
-implHeadMatchesArgs : ModuleCtx -> List Ty -> List Mono -> Bool
-implHeadMatchesArgs mctx tys args = isSome (implHeadSubst mctx tys args)

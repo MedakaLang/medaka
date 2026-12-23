@@ -1,0 +1,25 @@
+-- The twin of `impl-head-num-through-instance.mdk` without `requires Num a`.
+data Pt a = Pt a a
+impl Num (Pt a) requires Num a where
+  fromInt n = Pt (fromInt n) (fromInt n)
+  add (Pt a b) (Pt c d) = Pt (a + c) (b + d)
+  sub (Pt a b) (Pt c d) = Pt (a - c) (b - d)
+  mul (Pt a b) (Pt c d) = Pt (a * c) (b * d)
+  div a _ = a
+  rem a _ = a
+  negate a = a
+  abs a = a
+  signum a = a
+impl Eq (Pt a) requires Eq a where
+  eq (Pt a b) (Pt c d) = a == c && b == d
+interface Dbl a where
+  dbl : a -> a
+  one : a
+impl Dbl (Pt a) where
+  dbl x = x + x + 1
+  one = 1
+main =
+  let (Pt a b) = dbl (Pt 2.5 3.0)
+  println "\{a} \{b}"
+  let (Pt c d) = add one (Pt 2.5 3.0)
+  println "\{c} \{d}"

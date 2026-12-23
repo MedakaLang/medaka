@@ -8,11 +8,12 @@ ctorFieldConflictHere : ModuleCtx -> Mono -> String -> RecordInfo -> String -> O
 ctorFieldSlot : ModuleCtx -> HeadKey -> String -> String -> Option (String, Int, RecordInfo)
 ctorFieldSlots : ModuleCtx -> HeadKey -> String -> List String -> List (String, Int, RecordInfo)
 ctorOracleKeyOf : Option HeadKey -> Option TabKey
-ctorRecordFromCompanion : GraphCtx -> HeadKey -> String -> Option RecordInfo
+ctorRecordFromCompanion : ModuleCtx -> HeadKey -> String -> Option RecordInfo
 ctorRecordOfType : ModuleCtx -> HeadKey -> String -> Option RecordInfo
 ctorSiblingWithholdingName : ModuleCtx -> Option HeadKey -> String -> String -> Option String
 ctorSiblingWithholds : ModuleCtx -> HeadKey -> String -> String -> Bool
 ctorsOfHead : ModuleCtx -> HeadKey -> Option (List String)
+declsKeyed : ModuleCtx -> String -> List (String, RecordInfo)
 fieldAssignNamePair : FieldAssign -> (String, Unit)
 fieldDeclReachFilter : ModuleCtx -> List (String, RecordInfo) -> List (String, RecordInfo)
 fieldDeclReachable : ModuleCtx -> (String, RecordInfo) -> Bool
@@ -44,7 +45,7 @@ narrowingBlockedByCtorSibling : ModuleCtx -> Option HeadKey -> String -> String 
 noOwnerFieldMsg : String -> Mono -> String
 onlyProduces : ModuleCtx -> List Int -> Mono -> Bool
 ownerCandidates : ModuleCtx -> List String -> List (String, RecordInfo)
-ownerDeclMatches : GraphCtx -> Ident -> List String -> List (String, RecordInfo)
+ownerDeclMatches : ModuleCtx -> Ident -> List String -> List (String, RecordInfo)
 ownerDeclOfReceiver : ModuleCtx -> Mono -> String -> List String -> Option (String, RecordInfo)
 ownerQualifiedHead : String -> String -> String
 pairRecordByName : ModuleCtx -> String -> Option (String, RecordInfo)
@@ -59,7 +60,7 @@ recordCandIsReceiverDecl : Option HeadKey -> (String, RecordInfo) -> Bool
 recordCandIsType : Ident -> Ident -> String -> Bool
 recordFieldMap : RecordInfo -> Map String Mono
 recordFieldNames : RecordInfo -> List String
-recordForReceiverIdent : GraphCtx -> Mono -> String -> Option RecordInfo
+recordForReceiverIdent : ModuleCtx -> Mono -> String -> Option RecordInfo
 recordOfOtherType : Mono -> RecordInfo -> Bool
 recordUpdateWellTyped : ModuleCtx -> Mono -> String -> RecordInfo -> String -> Unit
 renameParam : Mono -> Mono -> (List (Int, Mono), List (Int, Ref Effvar), List (Int, Authority)) -> (List (Int, Mono), List (Int, Ref Effvar), List (Int, Authority))

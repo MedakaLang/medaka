@@ -1,0 +1,14 @@
+-- The variable of `g`'s literal is not in the signed member's type, so it defaults; both
+-- recursive calls agree on it.
+interface Tag a where
+  tag : a -> String
+
+impl Tag Bool where
+  tag _ = "B"
+
+f : Tag b => b -> String
+f y = g 1 y
+
+g n y = if n == 0 then f y else tag y
+
+main = println (f True)

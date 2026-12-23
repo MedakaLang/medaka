@@ -1,5 +1,5 @@
 # META
-source_lines=4116
+source_lines=4109
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -942,7 +942,6 @@ rejectedCtorSpelling (NewtypeCtorUnbound n _) = [n]
 rejectedCtorSpelling (AbstractCtorUnbound n _ _) = [n]
 rejectedCtorSpelling (CtorTypeNotImported n _ _) = [n]
 rejectedCtorSpelling (AmbiguousConstructor n _ _) = [n]
-rejectedCtorSpelling (AmbiguousAliasCtor n _ _) = [n]
 rejectedCtorSpelling _ = []
 
 export
@@ -2150,46 +2149,40 @@ resolvePass : (List String -> <e> List (String, List String)) ->
   List (String, List Diag) ->
   List ResolvedModule ->
   <e> (List (String, List Diag), List ResolvedModule)
--- Bound: written as a where-local `go`, the body is refused: `resolvePass runs the
--- caller-chosen row <(a | b)> where only <a> is allowed` against the declared `<e>`.
--- lint-disable-next-line rule-threaded-invariant
-resolvePass _ _ _ _ _ _ _ [] buckets done = (buckets, reverseL done)
-resolvePass exportsFor walk subjectOf trees served known ids ((m@(mid, path, desugared)) :: rest) buckets done =
-  let trusted = moduleTrusted walk.rwAllowInternal walk.rwTrusted mid
-  -- A module's verdict reads, beside its own decls and its imports' exports, its
-  -- trust (#1362), whether any module came before it (a missing import is
-  -- `UnknownModule` after the first module and a stub in the first), and whether
-  -- it judges its imports as its subject's test sibling.
-  let subject = subjectOf mid
-  let checked = omHasKey mid trees.ltChecked && not (isEmpty rest)
-  let graph =
-    map
-      (k => joinNl [
-        k,
-        boolKey trusted,
-        classKey (moduleClass walk.rwClasses mid),
-        boolKey (omSize known == 0),
-        boolKey (isSome subject),
-        treeKey trees checked,
-      ])
-      served
-  let (diags, resolved, ident) = servedPass resolveSlot graph ids m (_ =>
-    let r = resolveGraphModule checked walk subject known mid desugared
-    (resolveErrorDiags exportsFor (resolvedModuleErrors r), r))
-  resolvePass
-    exportsFor
-    walk
-    subjectOf
-    trees
-    served
-    (option
-      known
-      (exp => omInsert exp.modId exp known)
-      (resolvedExports resolved))
-    (withIdentity mid ident ids)
-    rest
-    (pushDiags path diags buckets)
-    (resolved :: done)
+resolvePass exportsFor walk subjectOf trees served = go
+  where
+    go _ _ [] buckets done = (buckets, reverseL done)
+    go known ids ((m@(mid, path, desugared)) :: rest) buckets done =
+      let trusted = moduleTrusted walk.rwAllowInternal walk.rwTrusted mid
+      -- A module's verdict reads, beside its own decls and its imports' exports, its
+      -- trust (#1362), whether any module came before it (a missing import is
+      -- `UnknownModule` after the first module and a stub in the first), and whether
+      -- it judges its imports as its subject's test sibling.
+      let subject = subjectOf mid
+      let checked = omHasKey mid trees.ltChecked && not (isEmpty rest)
+      let graph =
+        map
+          (k => joinNl [
+            k,
+            boolKey trusted,
+            classKey (moduleClass walk.rwClasses mid),
+            boolKey (omSize known == 0),
+            boolKey (isSome subject),
+            treeKey trees checked,
+          ])
+          served
+      let (diags, resolved, ident) = servedPass resolveSlot graph ids m (_ =>
+        let r = resolveGraphModule checked walk subject known mid desugared
+        (resolveErrorDiags exportsFor (resolvedModuleErrors r), r))
+      go
+        (option
+          known
+          (exp => omInsert exp.modId exp known)
+          (resolvedExports resolved))
+        (withIdentity mid ident ids)
+        rest
+        (pushDiags path diags buckets)
+        (resolved :: done)
 
 -- The modules a pass resolves as checked libraries (a fresh interface file stands
 -- for their body checks; the last module of a graph never is one), and whether
@@ -4276,7 +4269,6 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "rejectedCtorSpelling" ((PCon "AbstractCtorUnbound" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "CtorTypeNotImported" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "AmbiguousConstructor" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
-(DFunDef false "rejectedCtorSpelling" ((PCon "AmbiguousAliasCtor" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" (PWild) (EListLit))
 (DTypeSig true "checkedGuardLines" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
 (DFunDef false "checkedGuardLines" ((PVar "oracleDecls") (PVar "checked")) (EApp (EApp (EApp (EVar "exhaustToLinesWith") (EApp (EVar "otherwiseBoundIn") (EVar "checked"))) (EVar "oracleDecls")) (EVar "checked")))
@@ -4443,8 +4435,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "foldStale" ((PList) (PVar "buckets")) (EVar "buckets"))
 (DFunDef false "foldStale" ((PCons (PTuple (PVar "path") (PVar "d")) (PVar "rest")) (PVar "buckets")) (EApp (EApp (EVar "foldStale") (EVar "rest")) (EApp (EApp (EApp (EVar "pushDiag") (EVar "path")) (EVar "d")) (EApp (EApp (EVar "seedBucket") (EVar "path")) (EVar "buckets")))))
 (DTypeSig false "resolvePass" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyCon "ResolveWalk") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyFun (TyCon "LibraryTrees") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyFun (TyApp (TyCon "List") (TyCon "ResolvedModule")) (TyEffect () (Some "e") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyCon "ResolvedModule")))))))))))))))
-(DFunDef false "resolvePass" (PWild PWild PWild PWild PWild PWild PWild (PList) (PVar "buckets") (PVar "done")) (ETuple (EVar "buckets") (EApp (EVar "reverseL") (EVar "done"))))
-(DFunDef false "resolvePass" ((PVar "exportsFor") (PVar "walk") (PVar "subjectOf") (PVar "trees") (PVar "served") (PVar "known") (PVar "ids") (PCons (PAs "m" (PTuple (PVar "mid") (PVar "path") (PVar "desugared"))) (PVar "rest")) (PVar "buckets") (PVar "done")) (EBlock (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "mid"))) (DoLet false false (PVar "subject") (EApp (EVar "subjectOf") (EVar "mid"))) (DoLet false false (PVar "checked") (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EVar "trees") "ltChecked")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "rest"))))) (DoLet false false (PVar "graph") (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EApp (EVar "joinNl") (EListLit (EVar "k") (EApp (EVar "boolKey") (EVar "trusted")) (EApp (EVar "classKey") (EApp (EApp (EVar "moduleClass") (EFieldAccess (EVar "walk") "rwClasses")) (EVar "mid"))) (EApp (EVar "boolKey") (EBinOp "==" (EApp (EVar "omSize") (EVar "known")) (ELit (LInt 0)))) (EApp (EVar "boolKey") (EApp (EVar "isSome") (EVar "subject"))) (EApp (EApp (EVar "treeKey") (EVar "trees")) (EVar "checked")))))) (EVar "served"))) (DoLet false false (PTuple (PVar "diags") (PVar "resolved") (PVar "ident")) (EApp (EApp (EApp (EApp (EApp (EVar "servedPass") (EVar "resolveSlot")) (EVar "graph")) (EVar "ids")) (EVar "m")) (ELam (PWild) (EBlock (DoLet false false (PVar "r") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveGraphModule") (EVar "checked")) (EVar "walk")) (EVar "subject")) (EVar "known")) (EVar "mid")) (EVar "desugared"))) (DoExpr (ETuple (EApp (EApp (EVar "resolveErrorDiags") (EVar "exportsFor")) (EApp (EVar "resolvedModuleErrors") (EVar "r"))) (EVar "r"))))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolvePass") (EVar "exportsFor")) (EVar "walk")) (EVar "subjectOf")) (EVar "trees")) (EVar "served")) (EApp (EApp (EApp (EVar "option") (EVar "known")) (ELam ((PVar "exp")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "exp") "modId")) (EVar "exp")) (EVar "known")))) (EApp (EVar "resolvedExports") (EVar "resolved")))) (EApp (EApp (EApp (EVar "withIdentity") (EVar "mid")) (EVar "ident")) (EVar "ids"))) (EVar "rest")) (EApp (EApp (EApp (EVar "pushDiags") (EVar "path")) (EVar "diags")) (EVar "buckets"))) (EBinOp "::" (EVar "resolved") (EVar "done"))))))
+(DFunDef false "resolvePass" ((PVar "exportsFor") (PVar "walk") (PVar "subjectOf") (PVar "trees") (PVar "served")) (ELetGroup ((lgb "go" (clause (PWild PWild (PList) (PVar "buckets") (PVar "done")) (ETuple (EVar "buckets") (EApp (EVar "reverseL") (EVar "done")))) (clause ((PVar "known") (PVar "ids") (PCons (PAs "m" (PTuple (PVar "mid") (PVar "path") (PVar "desugared"))) (PVar "rest")) (PVar "buckets") (PVar "done")) (EBlock (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "mid"))) (DoLet false false (PVar "subject") (EApp (EVar "subjectOf") (EVar "mid"))) (DoLet false false (PVar "checked") (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EVar "trees") "ltChecked")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "rest"))))) (DoLet false false (PVar "graph") (EApp (EApp (EVar "map") (ELam ((PVar "k")) (EApp (EVar "joinNl") (EListLit (EVar "k") (EApp (EVar "boolKey") (EVar "trusted")) (EApp (EVar "classKey") (EApp (EApp (EVar "moduleClass") (EFieldAccess (EVar "walk") "rwClasses")) (EVar "mid"))) (EApp (EVar "boolKey") (EBinOp "==" (EApp (EVar "omSize") (EVar "known")) (ELit (LInt 0)))) (EApp (EVar "boolKey") (EApp (EVar "isSome") (EVar "subject"))) (EApp (EApp (EVar "treeKey") (EVar "trees")) (EVar "checked")))))) (EVar "served"))) (DoLet false false (PTuple (PVar "diags") (PVar "resolved") (PVar "ident")) (EApp (EApp (EApp (EApp (EApp (EVar "servedPass") (EVar "resolveSlot")) (EVar "graph")) (EVar "ids")) (EVar "m")) (ELam (PWild) (EBlock (DoLet false false (PVar "r") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveGraphModule") (EVar "checked")) (EVar "walk")) (EVar "subject")) (EVar "known")) (EVar "mid")) (EVar "desugared"))) (DoExpr (ETuple (EApp (EApp (EVar "resolveErrorDiags") (EVar "exportsFor")) (EApp (EVar "resolvedModuleErrors") (EVar "r"))) (EVar "r"))))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "option") (EVar "known")) (ELam ((PVar "exp")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "exp") "modId")) (EVar "exp")) (EVar "known")))) (EApp (EVar "resolvedExports") (EVar "resolved")))) (EApp (EApp (EApp (EVar "withIdentity") (EVar "mid")) (EVar "ident")) (EVar "ids"))) (EVar "rest")) (EApp (EApp (EApp (EVar "pushDiags") (EVar "path")) (EVar "diags")) (EVar "buckets"))) (EBinOp "::" (EVar "resolved") (EVar "done")))))))) (EVar "go")))
 (DData Private "LibraryTrees" () ((variant "LibraryTrees" (ConNamed (field "ltChecked" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "ltHeaded" (TyCon "Bool"))))) ())
 (DTypeSig false "noLibraryTrees" (TyCon "LibraryTrees"))
 (DFunDef false "noLibraryTrees" () (ERecordCreate "LibraryTrees" ((fa "ltChecked" (EVar "omEmpty")) (fa "ltHeaded" (EVar "False")))))
@@ -4982,7 +4973,6 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "rejectedCtorSpelling" ((PCon "AbstractCtorUnbound" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "CtorTypeNotImported" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" ((PCon "AmbiguousConstructor" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
-(DFunDef false "rejectedCtorSpelling" ((PCon "AmbiguousAliasCtor" (PVar "n") PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "rejectedCtorSpelling" (PWild) (EListLit))
 (DTypeSig true "checkedGuardLines" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String"))))
 (DFunDef false "checkedGuardLines" ((PVar "oracleDecls") (PVar "checked")) (EApp (EApp (EApp (EVar "exhaustToLinesWith") (EApp (EVar "otherwiseBoundIn") (EVar "checked"))) (EVar "oracleDecls")) (EVar "checked")))
@@ -5149,8 +5139,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "foldStale" ((PList) (PVar "buckets")) (EVar "buckets"))
 (DFunDef false "foldStale" ((PCons (PTuple (PVar "path") (PVar "d")) (PVar "rest")) (PVar "buckets")) (EApp (EApp (EVar "foldStale") (EVar "rest")) (EApp (EApp (EApp (EVar "pushDiag") (EVar "path")) (EVar "d")) (EApp (EApp (EVar "seedBucket") (EVar "path")) (EVar "buckets")))))
 (DTypeSig false "resolvePass" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyCon "ResolveWalk") (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyFun (TyCon "LibraryTrees") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyFun (TyApp (TyCon "List") (TyCon "ResolvedModule")) (TyEffect () (Some "e") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyCon "ResolvedModule")))))))))))))))
-(DFunDef false "resolvePass" (PWild PWild PWild PWild PWild PWild PWild (PList) (PVar "buckets") (PVar "done")) (ETuple (EVar "buckets") (EApp (EVar "reverseL") (EVar "done"))))
-(DFunDef false "resolvePass" ((PVar "exportsFor") (PVar "walk") (PVar "subjectOf") (PVar "trees") (PVar "served") (PVar "known") (PVar "ids") (PCons (PAs "m" (PTuple (PVar "mid") (PVar "path") (PVar "desugared"))) (PVar "rest")) (PVar "buckets") (PVar "done")) (EBlock (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "mid"))) (DoLet false false (PVar "subject") (EApp (EVar "subjectOf") (EVar "mid"))) (DoLet false false (PVar "checked") (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EVar "trees") "ltChecked")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "rest"))))) (DoLet false false (PVar "graph") (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EApp (EVar "joinNl") (EListLit (EVar "k") (EApp (EVar "boolKey") (EVar "trusted")) (EApp (EVar "classKey") (EApp (EApp (EVar "moduleClass") (EFieldAccess (EVar "walk") "rwClasses")) (EVar "mid"))) (EApp (EVar "boolKey") (EBinOp "==" (EApp (EVar "omSize") (EVar "known")) (ELit (LInt 0)))) (EApp (EVar "boolKey") (EApp (EVar "isSome") (EVar "subject"))) (EApp (EApp (EVar "treeKey") (EVar "trees")) (EVar "checked")))))) (EVar "served"))) (DoLet false false (PTuple (PVar "diags") (PVar "resolved") (PVar "ident")) (EApp (EApp (EApp (EApp (EApp (EVar "servedPass") (EVar "resolveSlot")) (EVar "graph")) (EVar "ids")) (EVar "m")) (ELam (PWild) (EBlock (DoLet false false (PVar "r") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveGraphModule") (EVar "checked")) (EVar "walk")) (EVar "subject")) (EVar "known")) (EVar "mid")) (EVar "desugared"))) (DoExpr (ETuple (EApp (EApp (EVar "resolveErrorDiags") (EVar "exportsFor")) (EApp (EVar "resolvedModuleErrors") (EVar "r"))) (EVar "r"))))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolvePass") (EVar "exportsFor")) (EVar "walk")) (EVar "subjectOf")) (EVar "trees")) (EVar "served")) (EApp (EApp (EApp (EVar "option") (EVar "known")) (ELam ((PVar "exp")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "exp") "modId")) (EVar "exp")) (EVar "known")))) (EApp (EVar "resolvedExports") (EVar "resolved")))) (EApp (EApp (EApp (EVar "withIdentity") (EVar "mid")) (EVar "ident")) (EVar "ids"))) (EVar "rest")) (EApp (EApp (EApp (EVar "pushDiags") (EVar "path")) (EVar "diags")) (EVar "buckets"))) (EBinOp "::" (EVar "resolved") (EVar "done"))))))
+(DFunDef false "resolvePass" ((PVar "exportsFor") (PVar "walk") (PVar "subjectOf") (PVar "trees") (PVar "served")) (ELetGroup ((lgb "go" (clause (PWild PWild (PList) (PVar "buckets") (PVar "done")) (ETuple (EVar "buckets") (EApp (EVar "reverseL") (EVar "done")))) (clause ((PVar "known") (PVar "ids") (PCons (PAs "m" (PTuple (PVar "mid") (PVar "path") (PVar "desugared"))) (PVar "rest")) (PVar "buckets") (PVar "done")) (EBlock (DoLet false false (PVar "trusted") (EApp (EApp (EApp (EVar "moduleTrusted") (EFieldAccess (EVar "walk") "rwAllowInternal")) (EFieldAccess (EVar "walk") "rwTrusted")) (EVar "mid"))) (DoLet false false (PVar "subject") (EApp (EVar "subjectOf") (EVar "mid"))) (DoLet false false (PVar "checked") (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EVar "trees") "ltChecked")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "rest"))))) (DoLet false false (PVar "graph") (EApp (EApp (EMethodRef "map") (ELam ((PVar "k")) (EApp (EVar "joinNl") (EListLit (EVar "k") (EApp (EVar "boolKey") (EVar "trusted")) (EApp (EVar "classKey") (EApp (EApp (EVar "moduleClass") (EFieldAccess (EVar "walk") "rwClasses")) (EVar "mid"))) (EApp (EVar "boolKey") (EBinOp "==" (EApp (EVar "omSize") (EVar "known")) (ELit (LInt 0)))) (EApp (EVar "boolKey") (EApp (EVar "isSome") (EVar "subject"))) (EApp (EApp (EVar "treeKey") (EVar "trees")) (EVar "checked")))))) (EVar "served"))) (DoLet false false (PTuple (PVar "diags") (PVar "resolved") (PVar "ident")) (EApp (EApp (EApp (EApp (EApp (EVar "servedPass") (EVar "resolveSlot")) (EVar "graph")) (EVar "ids")) (EVar "m")) (ELam (PWild) (EBlock (DoLet false false (PVar "r") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveGraphModule") (EVar "checked")) (EVar "walk")) (EVar "subject")) (EVar "known")) (EVar "mid")) (EVar "desugared"))) (DoExpr (ETuple (EApp (EApp (EVar "resolveErrorDiags") (EVar "exportsFor")) (EApp (EVar "resolvedModuleErrors") (EVar "r"))) (EVar "r"))))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "option") (EVar "known")) (ELam ((PVar "exp")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "exp") "modId")) (EVar "exp")) (EVar "known")))) (EApp (EVar "resolvedExports") (EVar "resolved")))) (EApp (EApp (EApp (EVar "withIdentity") (EVar "mid")) (EVar "ident")) (EVar "ids"))) (EVar "rest")) (EApp (EApp (EApp (EVar "pushDiags") (EVar "path")) (EVar "diags")) (EVar "buckets"))) (EBinOp "::" (EVar "resolved") (EVar "done")))))))) (EVar "go")))
 (DData Private "LibraryTrees" () ((variant "LibraryTrees" (ConNamed (field "ltChecked" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "ltHeaded" (TyCon "Bool"))))) ())
 (DTypeSig false "noLibraryTrees" (TyCon "LibraryTrees"))
 (DFunDef false "noLibraryTrees" () (ERecordCreate "LibraryTrees" ((fa "ltChecked" (EVar "omEmpty")) (fa "ltHeaded" (EVar "False")))))

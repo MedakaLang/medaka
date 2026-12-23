@@ -88,7 +88,6 @@ import types.tc_test_support.{
   genKinds,
   kindLit,
   kindName,
-  noCtorOrigin,
   nthInt,
   messagesOf,
   pvar,
@@ -199,8 +198,12 @@ warningHelps m = reverse (map tcHelp m.mcCells.matchWarnings.value)
 tyT : Mono
 tyT = tconFrom (OriginModule "m") "T"
 
+-- The stamp resolve writes on a constructor of `shapes`, which module "m" declares.
+shapesOrigin : TyConOrigin
+shapesOrigin = OriginModule "m"
+
 armOf : String -> Arm
-armOf c = Arm (PCon c noCtorOrigin []) [] (ELit LUnit)
+armOf c = Arm (PCon c shapesOrigin []) [] (ELit LUnit)
 
 -- ── variables and lambdas ─────────────────────────────────────────────────
 
@@ -454,13 +457,13 @@ checksOf arms codes =
 test "an arm with a guard does not cover its constructor" = expectAll [
   checksOf
     [
-      Arm (PCon "Ta" noCtorOrigin []) [GBool (ELit (LBool True))] (ELit LUnit),
+      Arm (PCon "Ta" shapesOrigin []) [GBool (ELit (LBool True))] (ELit LUnit),
       armOf "Tb",
     ]
     ["W-NONEXHAUSTIVE"],
   checksOf
     [
-      Arm (PCon "Ta" noCtorOrigin []) [GBool (ELit (LBool True))] (ELit LUnit),
+      Arm (PCon "Ta" shapesOrigin []) [GBool (ELit (LBool True))] (ELit LUnit),
       armOf "Ta",
       armOf "Tb",
     ]
@@ -472,7 +475,7 @@ test "an or-pattern arm covers its alternatives, a guarded one covers none, and 
     checksOf
       [
         Arm
-          (POr [PCon "Ta" noCtorOrigin [], PCon "Tb" noCtorOrigin []])
+          (POr [PCon "Ta" shapesOrigin [], PCon "Tb" shapesOrigin []])
           []
           (ELit LUnit),
       ]
@@ -480,7 +483,7 @@ test "an or-pattern arm covers its alternatives, a guarded one covers none, and 
     checksOf
       [
         Arm
-          (POr [PCon "Ta" noCtorOrigin [], PCon "Tb" noCtorOrigin []])
+          (POr [PCon "Ta" shapesOrigin [], PCon "Tb" shapesOrigin []])
           [GBool (ELit (LBool True))]
           (ELit LUnit),
       ]
@@ -488,7 +491,7 @@ test "an or-pattern arm covers its alternatives, a guarded one covers none, and 
     checksOf
       [
         Arm
-          (POr [PCon "Ta" noCtorOrigin [], PCon "Ta" noCtorOrigin []])
+          (POr [PCon "Ta" shapesOrigin [], PCon "Ta" shapesOrigin []])
           []
           (ELit LUnit),
         armOf "Tb",
@@ -498,7 +501,7 @@ test "an or-pattern arm covers its alternatives, a guarded one covers none, and 
       [
         armOf "Ta",
         Arm
-          (POr [PCon "Ta" noCtorOrigin [], PCon "Tb" noCtorOrigin []])
+          (POr [PCon "Ta" shapesOrigin [], PCon "Tb" shapesOrigin []])
           []
           (ELit LUnit),
       ]
@@ -508,7 +511,7 @@ test "an or-pattern arm covers its alternatives, a guarded one covers none, and 
         armOf "Ta",
         armOf "Tb",
         Arm
-          (POr [PCon "Ta" noCtorOrigin [], PCon "Tb" noCtorOrigin []])
+          (POr [PCon "Ta" shapesOrigin [], PCon "Tb" shapesOrigin []])
           []
           (ELit LUnit),
       ]
@@ -520,7 +523,7 @@ test "a guarded or-pattern arm re-tries later alternatives, so overlapping alter
     checksOf
       [
         Arm
-          (POr [PCon "Ta" noCtorOrigin [], PCon "Ta" noCtorOrigin []])
+          (POr [PCon "Ta" shapesOrigin [], PCon "Ta" shapesOrigin []])
           [GBool (ELit (LBool True))]
           (ELit LUnit),
         armOf "Ta",
@@ -531,7 +534,7 @@ test "a guarded or-pattern arm re-tries later alternatives, so overlapping alter
       [
         armOf "Ta",
         Arm
-          (POr [PCon "Ta" noCtorOrigin [], PCon "Tb" noCtorOrigin []])
+          (POr [PCon "Ta" shapesOrigin [], PCon "Tb" shapesOrigin []])
           [GBool (ELit (LBool True))]
           (ELit LUnit),
         armOf "Tb",
@@ -542,7 +545,7 @@ test "a guarded or-pattern arm re-tries later alternatives, so overlapping alter
 test "a refutable binding pattern warns in the words of a binding, not of a match" =
   let m = scopedWith shapes
   let _ = envWithData m shapes
-  checkMatchChecks m tyT [Arm (PCon "Ta" noCtorOrigin []) [] (EVar "<binder>")]
+  checkMatchChecks m tyT [Arm (PCon "Ta" shapesOrigin []) [] (EVar "<binder>")]
   expectAll [
     expectEqual ["W-NONEXHAUSTIVE"] (warningCodes m),
     expectEqual
@@ -1280,7 +1283,7 @@ test "an expression let of a refutable pattern warns of the case it misses" =
   let m = scopedWith shapes
   let env = envWithData m shapes
   let t =
-    infer env (ELet at False (PCon "Ta" noCtorOrigin []) (EVar "Ta") charE)
+    infer env (ELet at False (PCon "Ta" shapesOrigin []) (EVar "Ta") charE)
   expectEqual ("Char", ["W-NONEXHAUSTIVE"]) (ppMono t, warningCodes m)
 
 test "a recursive expression let binds its function for its own body and for the let's" =
@@ -1381,7 +1384,7 @@ atLoc : ModuleCtx -> Loc -> ModuleCtx
 atLoc m loc = { m | mcLoc = Some loc }
 
 binderArm : String -> Arm
-binderArm c = Arm (PCon c noCtorOrigin []) [] (EVar "<binder>")
+binderArm c = Arm (PCon c shapesOrigin []) [] (EVar "<binder>")
 
 test "refutable binders at one location warn once, and at two locations warn twice" =
   let one = scopedWith shapes
