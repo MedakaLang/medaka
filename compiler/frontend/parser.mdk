@@ -4119,7 +4119,8 @@ ifaceMembersCons = defer
   rest <- ifaceMembersLoop
   deferPure (m :: rest)
 
--- a method signature `name : ty`, or a default method `name pats = body`
+-- a method signature `name : ty`, or a clause of its default, which takes every
+-- shape an impl method's clause does (`implMethodRest`)
 -- #1499 / D2: the [s, q) token span brackets the method NAME alone, so a
 -- declaration-site diagnostic about the method (`W-PRELUDE-METHOD-SHADOW`)
 -- lands on the name token rather than on the enclosing `interface` header.
@@ -4144,17 +4145,19 @@ ifaceMemberRest name nameLoc _ TColon = defer
   advance
   ty <- sigTy
   deferPure (IfaceMethod name ty None nameLoc)
-ifaceMemberRest name nameLoc pats TEqual = defer
-  advance
-  body <- parseBody
-  deferPure
-    (IfaceMethod
-      name
-      (TyVar "_")
-      (Some (MethodDefault [FunClause pats body]))
-      nameLoc)
-ifaceMemberRest _ _ _ _ =
-  failP "expected `:` or `=` after the interface member name"
+ifaceMemberRest name nameLoc pats t
+  | startsClauseBody t = defer
+    (ImplMethod _ ps body) <- implMethodRest name pats t
+    let clause = FunClause ps body
+    deferPure
+      (IfaceMethod name (TyVar "_") (Some (MethodDefault [clause])) nameLoc)
+  | otherwise = failP "expected `:`, `=` or `|` after the interface member name"
+
+startsClauseBody : Token -> Bool
+startsClauseBody TEqual = True
+startsClauseBody TPipe = True
+startsClauseBody TIndent = True
+startsClauseBody _ = False
 
 -- ── impl declarations ────────────────────────────────────────────────────
 parseImpl : Bool -> Parser Decl

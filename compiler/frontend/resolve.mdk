@@ -2258,16 +2258,39 @@ checkLetGroup cur env scope binds body =
 -- each later LetBind of a name already seen in the group, function or value
 -- (clauses merged into one LetBind are letBindDupErrors' concern).
 splitFunctionGroupErrors : Option Loc -> List LetBind -> List ResError
-splitFunctionGroupErrors cur binds = go omEmpty binds
+splitFunctionGroupErrors cur binds =
+  reopenedGroupErrors
+    (map
+      (b => match b
+        LetBind n clauses _ _ => (n, orElseLoc (firstClauseLoc clauses) cur))
+      binds)
+
+firstClauseLoc : List FunClause -> Option Loc
+firstClauseLoc ((FunClause _ body) :: _) = firstExprLoc body
+firstClauseLoc [] = None
+
+-- One entry per run of clauses, in source order: a later entry of a name already
+-- seen is a clause group another one interrupts.
+reopenedGroupErrors : List (String, Option Loc) -> List ResError
+reopenedGroupErrors runs = go omEmpty runs
   where
     go _ [] = []
-    go seen ((LetBind n clauses _ _) :: rest)
-      | omHasKey n seen =
-        DuplicateBinding n (orElseLoc (firstClauseLoc clauses) cur)
-          :: go seen rest
+    go seen ((n, loc) :: rest)
+      | omHasKey n seen = DuplicateBinding n loc :: go seen rest
       | otherwise = go (omInsert n () seen) rest
-    firstClauseLoc ((FunClause _ body) :: _) = firstExprLoc body
-    firstClauseLoc [] = None
+
+-- The defaults of an interface whose clauses another member's default
+-- interrupts: `mergeIfaceMethods` (desugar.mdk) leaves those apart.
+splitDefaultErrors : Decl -> List ResError
+splitDefaultErrors (DAttrib _ d) = splitDefaultErrors d
+splitDefaultErrors (DInterface { methods, ... }) =
+  reopenedGroupErrors
+    (filterMap
+      (m => match m
+        IfaceMethod n _ (Some _) loc => Some (n, loc)
+        IfaceMethod _ _ None _ => None)
+      methods)
+splitDefaultErrors _ = []
 
 checkLetBind : Option Loc -> Env -> Scope -> LetBind -> List ResError
 checkLetBind cur env scope (LetBind _ [clause] _ _) =
@@ -2863,6 +2886,7 @@ buildErrors scope preludeDecls coreExp prog =
     ++ sigDups
     ++ orphanSignatureErrors prog
     ++ contigErrs
+    ++ flatMap splitDefaultErrors prog
     ++ dupValErrs
     ++ filterOutNamesIn nullaryDupNames dvbName (topClauseArityErrors prog)
     ++ flatMap declClauseArityErrors prog
