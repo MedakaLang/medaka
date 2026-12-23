@@ -153,6 +153,45 @@ main = println (c \{arg})
     ("the whole head", checks (program "(1, 2)") [arity]),
   ]
 
+test "the bodies of an impl whose head misapplies an alias are not a second error" =
+  let program =
+    decl => [
+      (
+        "main.mdk",
+        "type P a b = (a, b)\n\ninterface C a where\n  c : a -> String\n\n\{decl}\n\nmain = println \"x\"\n",
+      ),
+    ]
+  let arity = "type alias `P` takes 2 arguments but is applied to 1"
+  expectEach [
+    (
+      "a tuple pattern",
+      checks (program "impl C (P Int) where\n  c (x, y) = \"P\"") [
+        "error: main.mdk:6:5: \{arity}",
+      ],
+    ),
+    (
+      "a goal on the parameter",
+      checks (program
+        "impl C (List (P a)) requires C a where\n  c xs = display xs") [
+        "error: main.mdk:6:5: \{arity}",
+      ],
+    ),
+    (
+      "an interface the module may not implement for a tuple",
+      checks (program
+        "impl Mappable (P Int) where\n  map f (x, y) = (x, f y)") [
+        "error: main.mdk:6:5: \{arity}",
+      ],
+    ),
+    (
+      "a mistake of the body's own",
+      checks (program "impl C (P Int) where\n  c _ = 'x'") [
+        "error: main.mdk:6:5: \{arity}",
+        "error: main.mdk:7:9: type mismatch: String vs Char",
+      ],
+    ),
+  ]
+
 test "a misapplied alias in an imported impl is one error in the program" =
   checks
     [

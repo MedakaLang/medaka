@@ -269,6 +269,7 @@ openAlias : List (TabKey, AliasDecl) -> String -> Ty -> Ty
 openAliases : List (TabKey, AliasDecl) -> String -> List Ty -> List Ty
 openHeadMatches : List (TabKey, AliasDecl) -> List Ty -> List Mono -> Bool
 openMalformedHead : List (TabKey, AliasDecl) -> ImplEnv -> ImplRow -> List Ty
+openedHead : List (TabKey, AliasDecl) -> List Ty -> Option (List Ty)
 ordOfIndex : String -> Map String Int -> Int
 ordinaryEnvBinding : Scheme -> EnvBinding
 ordinaryValueScheme : Scheme -> ValueScheme
