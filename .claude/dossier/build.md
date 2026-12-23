@@ -186,6 +186,15 @@ reads from both.
 The builder changes only when a two-stage build outside CI finishes. That is deliberate:
 what the builder keeps between runs is keyed on its identity.
 
+What it keeps is the module store (`compiler/driver/module_store.mdk`): each module's
+typecheck result, under `.medaka/module-store` of the tree being built, served on the
+next run when the module's source and its imports' interfaces are unchanged.
+`MEDAKA_MODULE_STORE=<absolute dir>` moves it, an empty value turns it off, and deleting
+the directory only costs the next build its time. Only the builder emit uses it by
+default. A run that has to check and record most of the graph (an empty store, or an edit
+to a module nearly everything imports) costs more CPU than the same run without a store;
+a run after an edit to a leaf costs less.
+
 Measured the day it landed (4 codegen jobs, shared box at load 8-10): a leaf edit
 4:47 / 699 CPU-s on `main` to 1:22 / 101 CPU-s; a type error reported in 6 to 30 s where
 the old path fell through to a seed bootstrap. Report: `archive/perf/` under
