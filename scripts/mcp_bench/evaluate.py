@@ -595,6 +595,7 @@ def print_tables(rows, tasks):
 
 def check(args, tasks, projects):
     """A reference solution must pass every check of its task, and an untouched workspace must fail."""
+    wrong = []
     for task in tasks:
         if not task["checks"]:
             continue
@@ -608,9 +609,16 @@ def check(args, tasks, projects):
                     assert done.returncode == 0, done.stderr
                 verdicts = grade(args, task, before, snapshot(work), solution.get("answer", ""), f"check-{task['id']}")
                 print(label, task["id"], " ".join(mark(v) for v in verdicts))
-                for v in verdicts:
-                    if label == "reference" and not v["passed"]:
+                failed = [v for v in verdicts if not v["passed"]]
+                if label == "reference":
+                    for v in failed:
                         print(v["detail"])
+                    if failed:
+                        wrong.append(f"{task['id']}: the reference fails {', '.join(v['id'] for v in failed)}")
+                elif not failed:
+                    wrong.append(f"{task['id']}: an untouched workspace passes every check")
+    if wrong:
+        raise SystemExit("\n".join(wrong))
 
 
 def isolation(args, _tasks, _projects):
