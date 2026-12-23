@@ -1,6 +1,6 @@
 -- 🚨 REGRESSION CELL — the receiver-identity narrowing must NOT trust a lone
 -- surviving candidate when the receiver's TYPE has another named-field constructor
--- that withholds the field.  (`resolveFieldOwnersNarrowed` / `narrowedPick` /
+-- that withholds the field.  (`resolveFieldOwnersNarrowed` /
 -- `narrowingBlockedByCtorSibling`, compiler/types/typecheck.mdk.)
 --
 -- `mkOth.x` projects a field that only the receiver's SIBLING constructor `Zed`

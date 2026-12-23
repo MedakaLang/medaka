@@ -1,4 +1,5 @@
 import array
+import list.{head}
 import frontend.ast.{
   DeriveRef(..),
   Ty(..),
@@ -249,6 +250,7 @@ innerDeclOf d = d
 declChildNameIdxs : Array Token -> (Decl, Int, Int) -> List (Option Int)
 declChildNameIdxs toks (d, s, e) = match innerDeclOf d
   DData { dataCtors = variants } => dataChildIdxs toks s e variants
+  DNewtype { ... } => [head (variantBoundaryIdxs toks s e)]
   DInterface { ... } => methodNameIdxs toks s e
   DImpl { ... } => methodNameIdxs toks s e
   DLetGroup _ _ => [declNameTokIdx toks d s]

@@ -29,6 +29,7 @@ import types.tc_mono.{
   isUnboundTvar,
   recordOwnerModule,
   recordResultMono,
+  tconFrom,
 }
 import frontend.ast.{
   authTermsSurface,
@@ -63,6 +64,7 @@ import types.repr.{
   ppPredArgsShared,
   ppTy,
   ppTyAtom,
+  qualifiedLabel,
   tupleHeadTagTc,
 }
 import types.registry.{headKeyOfCon}
@@ -561,9 +563,35 @@ constrainedApplicationText app plain ifaces =
 -- (`Result vs Result a b`): their heads are compared as well.
 export
 sameSpellingHint : Mono -> Mono -> Option String
-sameSpellingHint a b
-  | ppMono a /= ppMono b = map idConflictHelp (headIdConflict a b)
-  | otherwise = map idConflictHelp (firstIdConflict a b)
+sameSpellingHint a b = map idConflictHelp (sameSpelledTypes a b)
+
+sameSpelledTypes : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
+sameSpelledTypes a b
+  | ppMono a /= ppMono b = headIdConflict a b
+  | otherwise = firstIdConflict a b
+
+export
+typeMismatchMsg : Mono -> Mono -> String
+typeMismatchMsg a b =
+  let (left, right) = mismatchSides a b
+  "type mismatch: \{left} vs \{right}"
+
+-- The two sides of a mismatch as a message prints them.  A type name that means
+-- a different declaration on each side is qualified by its module (`a.R`).
+export
+mismatchSides : Mono -> Mono -> (String, String)
+mismatchSides a b = match sameSpelledTypes a b
+  None => (ppMono a, ppMono b)
+  Some (name, _, _) =>
+    (ppMono (withQualifiedHead name a), ppMono (withQualifiedHead name b))
+
+withQualifiedHead : String -> Mono -> Mono
+withQualifiedHead name t = match normalize t
+  TApp f x => TApp (withQualifiedHead name f) (withQualifiedHead name x)
+  TFun d row r => TFun (withQualifiedHead name d) row (withQualifiedHead name r)
+  TQual inner q => TQual (withQualifiedHead name inner) q
+  TCon n o => if n == name then tconFrom o (qualifiedLabel o n) else t
+  TVar _ | TRigid _ | TEff _ | TAuth _ => t
 
 -- One side is an `Option` of the other, as where what a lookup such as `head` or `get`
 -- returns fills a slot for the value it may hold.  `unify` has no expected/actual

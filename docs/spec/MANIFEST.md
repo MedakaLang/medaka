@@ -1003,7 +1003,7 @@ printed once, and `q` is in the cache):
 
 ```
 <cache>/pkg/q/<commit>/medaka.toml:5: dependency `list` has the name of a module `list` of the stdlib, so `import list.x` could mean either, and a package named `list` cannot be declared here.
-<cache>/pkg/q/<commit>/medaka.toml:5: dependency `list` names a directory that does not exist: `./x` (as written), `<cache>/pkg/q/<commit>/./x` (resolved).
+<cache>/pkg/q/<commit>/medaka.toml:5: dependency `list` names a directory that does not exist: `./x` (as written), `<cache>/pkg/q/<commit>/x` (resolved).
 medaka add: the line was rejected and has been taken back
 ```
 
@@ -1395,7 +1395,7 @@ a package (the extent row `extent: an importer in a dependency whose manifest de
 nothing gets the line added there`, run in `app/`):
 
 ```
-error: ./vendor/d/api.mdk:1:0: import `inner.y` in ././vendor/d/api.mdk: ././vendor/d/inner/y.mdk belongs to package `inner` (././vendor/d/inner), not to `d`. Add `inner = "./inner"` under `[dependencies]` in ././vendor/d/medaka.toml.
+error: vendor/d/api.mdk:1:0: import `inner.y` in ./vendor/d/api.mdk: ./vendor/d/inner/y.mdk belongs to package `inner` (./vendor/d/inner), not to `d`. Add `inner = "./inner"` under `[dependencies]` in ./vendor/d/medaka.toml.
 ```
 
 Adding that line to `vendor/d/medaka.toml` is enough, and the program loads and prints
@@ -1534,15 +1534,15 @@ error: hm.mdk: no `main` in this file; add `main = ...`
 
 **E5. Spelling.** The paths of a re-rooted entry's package are spelled relative to the
 working directory when the entry was spelled relative, and absolute otherwise, as every
-path is "as the loader spells them". A load error names the entry as it was typed, and a
-type error in an entry that imports a module names the path that reaches the real file.
+path is "as the loader spells them". A load error at an import, and a type error in an
+entry that imports a module, name the path that reaches the real file.
 Probe `e10`: `app/lnk_load.mdk` links to `app/sub/load.mdk`, which imports a module that
 does not exist, and `app/lnk_type.mdk` links to `app/sub/typ.mdk`, which imports `helper`
 and has a type error. The first line of each, the first up to the list of modules:
 
 <!-- fixture: doors/e10/app/lnk_load.mdk check 1 -->
 ```
-error: lnk_load.mdk:1:0: unknown module: nosuch; available modules:
+error: sub/load.mdk:1:0: unknown module: nosuch; available modules:
 ```
 
 <!-- fixture: doors/e10/app/lnk_type.mdk check 1 -->
@@ -1776,7 +1776,8 @@ What the language server shows, whether or not the open file imports anything:
   grant, and uses `arrayGetUnsafe`, is published `R-INTERNAL-EXTERN` at the extern (`0:16`
   for `main = println (arrayGetUnsafe 0 …)`) with ``…cannot be used outside the standard library; add `allow-internal = true` to the project's `medaka.toml` ``;
   a dependency's module with ``…; a dependency's module is never allowed an internal primitive, whatever its own `medaka.toml` says``;
-  a file in no project with ``…; add a `medaka.toml` with `allow-internal = true` next to the file``.
+  a file in no project with ``…; add a `medaka.toml` with `allow-internal = true` next to the file``;
+  a document with no file, or a text given to MCP, with ``…; a program text with no file is never allowed an internal primitive``.
   A grant that is itself a fault (`allow-internal = "true"`) grants nothing, so both the fault
   and the refusal are published. Hover and the MCP query tools (`medaka_explain`) stay
   unguarded: they answer for the name whether or not it may be used.
@@ -2160,7 +2161,8 @@ behind the prefix `<repl>: `, and the session continues with the next line. In a
 with a manifest and no grant, the line `arrayGetUnsafe 0 (arrayFromList [1])` prints
 ``<repl>: `arrayGetUnsafe` is an internal-only primitive and cannot be used outside the standard library; add `allow-internal = true` to the project's `medaka.toml` ``
 and the next line, `1 + 1`, prints `2 : Int`; in a directory with no manifest above it the
-remedy is ``…; add a `medaka.toml` with `allow-internal = true` next to the file``; in a
+remedy is ``…; add a `medaka.toml` with `allow-internal = true` to the working directory``,
+as for a program `medaka run -` reads from standard input; in a
 project that grants, the line prints `1 : Int`. The repl takes no `--allow-internal` flag
 (``medaka repl: unrecognized flag '--allow-internal' (known: --engine)``).
 

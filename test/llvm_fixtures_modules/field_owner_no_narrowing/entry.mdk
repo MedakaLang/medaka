@@ -22,7 +22,7 @@
 --
 -- ⚠️ ONE UNDOCUMENTED DEPENDENCY, WRITTEN DOWN SO A RENAME DOES NOT LOOK LIKE A REGRESSION.
 -- This cell is green PARTLY because of an ordering accident: `dx` has two owner keys,
--- `fieldOwnerNames` returns them `sortUniqS`ed, and `resolveFieldAmbiguous` takes
+-- `fieldOwnerNames` returns them `sortUniqS`ed, and `resolveFieldOwnersNarrowed` takes
 -- `headL owners` — so `Dup` sorting before `Wrec` is what makes `mkA.dx` land on the right
 -- record.  Rename `Wrec` to something sorting before `Dup` and this cell REDDENS, for a
 -- reason that has nothing to do with the narrowing it guards.  (That is the same

@@ -685,13 +685,17 @@ moduleTrusted allowInternal trusted mid = allowInternal || contains mid trusted
 
 -- Where a module stands when it may not reference an internal-only extern:
 -- a module of the entry's own project, a dependency's module, or a module of
--- no project.  The class picks the remedy `ppResError` prints.  `TrustHeld`
+-- no project: a file, a program read with the working directory as its home
+-- (standard input, the repl), or a text with no file and no home.  The class
+-- picks the remedy `ppResError` prints.  `TrustHeld`
 -- is a module of a program read for the claim its rows make (a run held to a
 -- policy, `manifest`, `check-policy`), whose own manifest is not asked.
 public export data TrustClass =
   | TrustOwnProject
   | TrustDependency
   | TrustNoProject
+  | TrustWorkingDirectory
+  | TrustNoFile
   | TrustHeld
 
 -- The class of every module of a graph: the entry's [TrustClass] for a module
@@ -2258,16 +2262,39 @@ checkLetGroup cur env scope binds body =
 -- each later LetBind of a name already seen in the group, function or value
 -- (clauses merged into one LetBind are letBindDupErrors' concern).
 splitFunctionGroupErrors : Option Loc -> List LetBind -> List ResError
-splitFunctionGroupErrors cur binds = go omEmpty binds
+splitFunctionGroupErrors cur binds =
+  reopenedGroupErrors
+    (map
+      (b => match b
+        LetBind n clauses _ _ => (n, orElseLoc (firstClauseLoc clauses) cur))
+      binds)
+
+firstClauseLoc : List FunClause -> Option Loc
+firstClauseLoc ((FunClause _ body) :: _) = firstExprLoc body
+firstClauseLoc [] = None
+
+-- One entry per run of clauses, in source order: a later entry of a name already
+-- seen is a clause group another one interrupts.
+reopenedGroupErrors : List (String, Option Loc) -> List ResError
+reopenedGroupErrors runs = go omEmpty runs
   where
     go _ [] = []
-    go seen ((LetBind n clauses _ _) :: rest)
-      | omHasKey n seen =
-        DuplicateBinding n (orElseLoc (firstClauseLoc clauses) cur)
-          :: go seen rest
+    go seen ((n, loc) :: rest)
+      | omHasKey n seen = DuplicateBinding n loc :: go seen rest
       | otherwise = go (omInsert n () seen) rest
-    firstClauseLoc ((FunClause _ body) :: _) = firstExprLoc body
-    firstClauseLoc [] = None
+
+-- The defaults of an interface whose clauses another member's default
+-- interrupts: `mergeIfaceMethods` (desugar.mdk) leaves those apart.
+splitDefaultErrors : Decl -> List ResError
+splitDefaultErrors (DAttrib _ d) = splitDefaultErrors d
+splitDefaultErrors (DInterface { methods, ... }) =
+  reopenedGroupErrors
+    (filterMap
+      (m => match m
+        IfaceMethod n _ (Some _) loc => Some (n, loc)
+        IfaceMethod _ _ None _ => None)
+      methods)
+splitDefaultErrors _ = []
 
 checkLetBind : Option Loc -> Env -> Scope -> LetBind -> List ResError
 checkLetBind cur env scope (LetBind _ [clause] _ _) =
@@ -2863,6 +2890,7 @@ buildErrors scope preludeDecls coreExp prog =
     ++ sigDups
     ++ orphanSignatureErrors prog
     ++ contigErrs
+    ++ flatMap splitDefaultErrors prog
     ++ dupValErrs
     ++ filterOutNamesIn nullaryDupNames dvbName (topClauseArityErrors prog)
     ++ flatMap declClauseArityErrors prog
@@ -3585,6 +3613,10 @@ internalRemedy TrustDependency =
   "a dependency's module is never allowed an internal primitive, whatever its own `medaka.toml` says"
 internalRemedy TrustNoProject =
   "add a `medaka.toml` with `allow-internal = true` next to the file"
+internalRemedy TrustWorkingDirectory =
+  "add a `medaka.toml` with `allow-internal = true` to the working directory"
+internalRemedy TrustNoFile =
+  "a program text with no file is never allowed an internal primitive"
 internalRemedy TrustHeld =
   "a program held to a policy or read for its manifest is never allowed one by its own `medaka.toml`"
 

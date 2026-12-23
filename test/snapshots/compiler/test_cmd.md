@@ -1,5 +1,5 @@
 # META
-source_lines=657
+source_lines=660
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_cmd.mdk — `medaka test` of one file, from its path to its
@@ -17,7 +17,9 @@ import frontend.ast.{programIsCore}
 import tools.target_parse.{
   TestTarget(..), parseTargetResult, targetDesugared, targetExamples
 }
-import driver.loader.{packageFaultsOf, targetSearchRoots, readVerbTarget}
+import driver.loader.{
+  namelessFault, packageFaultsOf, targetSearchRoots, readVerbTarget
+}
 import driver.build_cmd.{readPreludeSources, defaultMedakaRoot}
 import driver.interface_files.{PreludeInputs}
 import driver.profile_select.{carryManifestProfile}
@@ -115,7 +117,8 @@ prepareTarget : List Engine ->
   String ->
   <IO> Result TestReportError Unit
 prepareTarget engines stdlibDir target =
-  match packageFaultsOf target (targetSearchRoots stdlibDir target)
+  let roots = targetSearchRoots stdlibDir target
+  match orElse (namelessFault target) (packageFaultsOf target roots)
     Some le => Err (loadFailure stdlibDir target le)
     None => match enginesReady engines
       Err m => Err (TestSetupError (engineNotReady target m))
@@ -663,7 +666,7 @@ runTestOne options report target =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "programIsCore" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" true) (mem "parseTargetResult" false) (mem "targetDesugared" false) (mem "targetExamples" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "packageFaultsOf" false) (mem "targetSearchRoots" false) (mem "readVerbTarget" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "namelessFault" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false) (mem "readVerbTarget" false))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeSources" false) (mem "defaultMedakaRoot" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false))))
@@ -692,7 +695,7 @@ runTestOne options report target =
 (DTypeSig true "runTest" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool")))))))))
 (DFunDef false "runTest" ((PVar "options") (PVar "report") (PVar "runtimeP") (PVar "coreP") (PVar "target") (PVar "roots")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "besideRuntime") (EVar "runtimeP")) (EVar "coreP"))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "error: `core.mdk` must be the one beside `runtime.mdk`, got `")) (EApp (EVar "$core.display") (EVar "coreP"))) (ELit (LString "`"))))) (DoExpr (EVar "False"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EVar "prepareTarget") (EFieldAccess (EVar "options") "engines")) (EApp (EVar "dirOf") (EVar "runtimeP"))) (EVar "target")) (arm (PCon "Err" (PVar "failure")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "renderTestReportError") (EVar "failure")))) (DoExpr (EVar "False")))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "runTestUnderProfile") (EVar "options")) (EVar "report")) (EVar "runtimeP")) (EVar "target")) (EVar "roots")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "prepareTarget" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "Unit")))))))
-(DFunDef false "prepareTarget" ((PVar "engines") (PVar "stdlibDir") (PVar "target")) (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "target")) (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "target"))) (arm (PCon "Some" (PVar "le")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "loadFailure") (EVar "stdlibDir")) (EVar "target")) (EVar "le")))) (arm (PCon "None") () (EMatch (EApp (EVar "enginesReady") (EVar "engines")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EApp (EVar "TestSetupError") (EApp (EApp (EVar "engineNotReady") (EVar "target")) (EVar "m"))))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the package graph judged the manifest above"))) (EApp (EApp (EVar "carryManifestProfile") (EVar "stdlibDir")) (EVar "target")))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))))))
+(DFunDef false "prepareTarget" ((PVar "engines") (PVar "stdlibDir") (PVar "target")) (EBlock (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "target"))) (DoExpr (EMatch (EApp (EApp (EVar "orElse") (EApp (EVar "namelessFault") (EVar "target"))) (EApp (EApp (EVar "packageFaultsOf") (EVar "target")) (EVar "roots"))) (arm (PCon "Some" (PVar "le")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "loadFailure") (EVar "stdlibDir")) (EVar "target")) (EVar "le")))) (arm (PCon "None") () (EMatch (EApp (EVar "enginesReady") (EVar "engines")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EApp (EVar "TestSetupError") (EApp (EApp (EVar "engineNotReady") (EVar "target")) (EVar "m"))))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the package graph judged the manifest above"))) (EApp (EApp (EVar "carryManifestProfile") (EVar "stdlibDir")) (EVar "target")))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))))))))
 (DTypeSig false "besideRuntime" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool")))))
 (DFunDef false "besideRuntime" ((PVar "runtimeP") (PVar "coreP")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "baseOf") (EVar "coreP")) (ELit (LString "core.mdk"))) (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EApp (EVar "dirOf") (EVar "coreP"))) (EApp (EVar "canonicalOrSelf") (EApp (EVar "dirOf") (EVar "runtimeP"))))))
 (DTypeSig false "runTestUnderProfile" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))))))
@@ -744,7 +747,7 @@ runTestOne options report target =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "programIsCore" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" true) (mem "parseTargetResult" false) (mem "targetDesugared" false) (mem "targetExamples" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "packageFaultsOf" false) (mem "targetSearchRoots" false) (mem "readVerbTarget" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "namelessFault" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false) (mem "readVerbTarget" false))))
 (DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeSources" false) (mem "defaultMedakaRoot" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false))))
@@ -773,7 +776,7 @@ runTestOne options report target =
 (DTypeSig true "runTest" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool")))))))))
 (DFunDef false "runTest" ((PVar "options") (PVar "report") (PVar "runtimeP") (PVar "coreP") (PVar "target") (PVar "roots")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "besideRuntime") (EVar "runtimeP")) (EVar "coreP"))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "error: `core.mdk` must be the one beside `runtime.mdk`, got `")) (EApp (EVar "$core.display") (EVar "coreP"))) (ELit (LString "`"))))) (DoExpr (EVar "False"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EVar "prepareTarget") (EFieldAccess (EVar "options") "engines")) (EApp (EVar "dirOf") (EVar "runtimeP"))) (EVar "target")) (arm (PCon "Err" (PVar "failure")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EVar "renderTestReportError") (EVar "failure")))) (DoExpr (EVar "False")))) (arm (PCon "Ok" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "runTestUnderProfile") (EVar "options")) (EVar "report")) (EVar "runtimeP")) (EVar "target")) (EVar "roots")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "prepareTarget" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "TestReportError")) (TyCon "Unit")))))))
-(DFunDef false "prepareTarget" ((PVar "engines") (PVar "stdlibDir") (PVar "target")) (EMatch (EApp (EApp (EVar "packageFaultsOf") (EVar "target")) (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "target"))) (arm (PCon "Some" (PVar "le")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "loadFailure") (EVar "stdlibDir")) (EVar "target")) (EVar "le")))) (arm (PCon "None") () (EMatch (EApp (EVar "enginesReady") (EVar "engines")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EApp (EVar "TestSetupError") (EApp (EApp (EVar "engineNotReady") (EVar "target")) (EVar "m"))))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the package graph judged the manifest above"))) (EApp (EApp (EVar "carryManifestProfile") (EVar "stdlibDir")) (EVar "target")))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))))))
+(DFunDef false "prepareTarget" ((PVar "engines") (PVar "stdlibDir") (PVar "target")) (EBlock (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "target"))) (DoExpr (EMatch (EApp (EApp (EMethodRef "orElse") (EApp (EVar "namelessFault") (EVar "target"))) (EApp (EApp (EVar "packageFaultsOf") (EVar "target")) (EVar "roots"))) (arm (PCon "Some" (PVar "le")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "loadFailure") (EVar "stdlibDir")) (EVar "target")) (EVar "le")))) (arm (PCon "None") () (EMatch (EApp (EVar "enginesReady") (EVar "engines")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EApp (EVar "TestSetupError") (EApp (EApp (EVar "engineNotReady") (EVar "target")) (EVar "m"))))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the package graph judged the manifest above"))) (EApp (EApp (EVar "carryManifestProfile") (EVar "stdlibDir")) (EVar "target")))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))))))))))
 (DTypeSig false "besideRuntime" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool")))))
 (DFunDef false "besideRuntime" ((PVar "runtimeP") (PVar "coreP")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "baseOf") (EVar "coreP")) (ELit (LString "core.mdk"))) (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EApp (EVar "dirOf") (EVar "coreP"))) (EApp (EVar "canonicalOrSelf") (EApp (EVar "dirOf") (EVar "runtimeP"))))))
 (DTypeSig false "runTestUnderProfile" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))))))

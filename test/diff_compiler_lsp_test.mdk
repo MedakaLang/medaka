@@ -160,7 +160,7 @@ import json.{
   parse,
   render,
 }
-import list.{drop, unique, reverse, somes, sort, take}
+import list.{drop, mapWithIndex, unique, reverse, somes, sort, take}
 import path.{basename}
 import string.{
   contains, countOccurrences, join, lines, split, startsWith, trim, unlines
@@ -6744,6 +6744,57 @@ test "definition on an own constructor beside a plain member of the same spellin
 
 test "definition on a record head spelled as an own constructor beside a plain member" =
   withScratchDir (definitionInScratch "ownhead" ownCtorHead 4 4)
+
+-- Each occurrence, as (line, column), with the span on line 0 or 1 of its
+-- constructor's own name in the declaration.
+ctorOccurrences : List ((Int, Int), String)
+ctorOccurrences = [
+  ((3, 10), "0:9-0:14"),
+  ((4, 10), "0:21-0:26"),
+  ((5, 10), "1:12-1:15"),
+]
+
+ctorProgram : String
+ctorProgram =
+  """data Q = Alpha Int | Gamma { w : Int }
+newtype N = MkN Int
+main =
+  let a = Alpha 1
+  let b = Gamma { w = 1 }
+  let c = MkN 3
+  println 1
+"""
+
+test "definition on a constructor answers the constructor's own name" = withScratchDir
+  (dir => match layOut dir [
+    ("medaka.toml", """
+[package]
+name = "p"
+"""),
+    ("main.mdk", ctorProgram),
+  ]
+    Err e => fail e
+    Ok _ =>
+      let main = "file://\{dir}/main.mdk"
+      let asks =
+        mapWithIndex
+          (i ((line, col), _) =>
+            rpc (i + 2) "textDocument/definition" (posParams main line col))
+          ctorOccurrences
+      let (errors, out) = drive ([didOpenMsg main ctorProgram] ++ asks ++ [bye])
+      match decodeFrames out
+        Err e => fail e
+        Ok objs => expectAll [
+          expectEqual [] errors,
+          expectEqual
+            (map (row => [snd row]) ctorOccurrences)
+            (mapWithIndex
+              (i _ =>
+                map
+                  (l => "\{endpoint "start" l}-\{endpoint "end" l}")
+                  (elems (resultTo (i + 2) objs)))
+              ctorOccurrences),
+        ])
 
 ownCtorExpr : String
 ownCtorExpr =

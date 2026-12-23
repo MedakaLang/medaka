@@ -70,7 +70,9 @@ import support.manifest.{
   tryReadManifestAt,
   withoutBom,
 }
-import support.util.{joinWith, reverseL, splitNl, startsWith, sortUniqS}
+import support.util.{
+  joinWith, reverseL, splitNl, splitOnChar, startsWith, sortUniqS
+}
 import toml.{TomlValue(..)}
 import driver.manifest_keys.{
   KeyFault(..), packageKeyFaults, packageNameOf, rootKeyFaults
@@ -934,7 +936,8 @@ rawValAfterEq line = match stringIndexOf "=" line
   None => ""
 
 -- A manifest path joined onto its manifest's directory [root].  An absolute
--- path is kept; `..` is left for the operating system to resolve.
+-- path is kept.  A `.` segment names no directory and is dropped, so a message
+-- spells the joined path one way; `..` is left for the operating system to resolve.
 -- `rule-stdlib-reimpl` matches on the declared signature alone, which
 -- `path.joinPath` shares; that one appends an absolute [p] under [root].
 export
@@ -943,10 +946,11 @@ joinPathL : String -> String -> String
 joinPathL root p =
   if startsWith "/" p then
     p
-  else if root == "" then
-    p
   else
-    stringConcat [root, "/", p]
+    let start = if root == "" then [] else [root]
+    match start ++ filter (/= ".") (splitOnChar '/' p)
+      [] => "."
+      steps => joinWith "/" steps
 
 -- ── faults ───────────────────────────────────────────────────────────────────
 

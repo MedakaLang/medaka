@@ -101,8 +101,8 @@ import types.tc_diag_text.{
   constrainedApplicationText, contraRowMsg, deferRequiresMonadMsg,
   doRequiresMonadMsg, elselessIfHelp, indexRowMismatchMsg, joinMismatchMsg,
   paramVarianceMismatchMsg, pathRefusalClause, pathRefusalText, patternIndexMsg,
-  renderFlatRow, residualFailureMsg, sameSpellingHint, sharedLabelClause,
-  shapeMismatchHint, starSpelling
+  renderFlatRow, residualFailureMsg, mismatchSides, sameSpellingHint,
+  sharedLabelClause, shapeMismatchHint, typeMismatchMsg, starSpelling
 }
 import types.effect_domain.{PathRefusal(..)}
 import types.effect_authority.{
@@ -1719,17 +1719,18 @@ activeDo dyn = do
 typeMismatchReport : DynCtx -> Mono -> Mono -> Unit
 typeMismatchReport dyn a b = match dyn.dcMethodMismatch
   Some mname =>
+    let (declared, written) = mismatchSides a b
     pushTypeError
       dyn.dcModule
       TMethodMismatch
-      "method `\{mname}` has type \{ppMono b} but its interface declares \{ppMono a}"
+      "method `\{mname}` has type \{written} but its interface declares \{declared}"
   None => match dyn.dcTupleCall
     Some (help, fix) =>
       pushTypeErrorHelpFixAt
         dyn.dcModule
         TTypeMismatch
         dyn.dcModule.mcLoc
-        "type mismatch: \{ppMono a} vs \{ppMono b}"
+        (typeMismatchMsg a b)
         help
         fix
     None => typeMismatchReportJoin dyn a b
@@ -1745,7 +1746,7 @@ typeMismatchReportJoin dyn a b = match dyn.dcJoin
       dyn.dcModule
       TTypeMismatch
       dyn.dcModule.mcLoc
-      "type mismatch: \{ppMono a} vs \{ppMono b}"
+      (typeMismatchMsg a b)
       elselessIfHelp
       None
   _ => match (activeDo dyn, constrainedApplicationHelp dyn.dcModule a b)
@@ -1754,7 +1755,7 @@ typeMismatchReportJoin dyn a b = match dyn.dcJoin
         dyn.dcModule
         TTypeMismatch
         dyn.dcModule.mcLoc
-        "type mismatch: \{ppMono a} vs \{ppMono b}"
+        (typeMismatchMsg a b)
         help
         None
     _ => typeMismatchReportRest dyn a b
@@ -1802,19 +1803,12 @@ typeMismatchReportRest dyn a b = match activeDo dyn
         dyn.dcModule
         TTypeMismatch
         dyn.dcModule.mcLoc
-        "type mismatch: \{ppMono a} vs \{ppMono b}"
+        (typeMismatchMsg a b)
         help
         fix
     None => match sameSpellingHint a b
-      -- Two modules' unrelated `T`s now mismatch, and the message renders two
-      -- identical sides (`Type mismatch: T vs T`) — true, and useless without
-      -- this hint.
       Some help =>
-        pushTypeErrorHelp
-          dyn.dcModule
-          TTypeMismatch
-          "type mismatch: \{ppMono a} vs \{ppMono b}"
-          help
+        pushTypeErrorHelp dyn.dcModule TTypeMismatch (typeMismatchMsg a b) help
       None => match (
         argumentNote dyn a b,
         orElseOpt (shapeMismatchHint a b) (importedCalleeHelp dyn),
@@ -1823,24 +1817,21 @@ typeMismatchReportRest dyn a b = match activeDo dyn
           pushTypeErrorHelp
             dyn.dcModule
             TTypeMismatch
-            "type mismatch: \{ppMono a} vs \{ppMono b}; \{note}"
+            "\{typeMismatchMsg a b}; \{note}"
             help
         (None, Some help) =>
           pushTypeErrorHelp
             dyn.dcModule
             TTypeMismatch
-            "type mismatch: \{ppMono a} vs \{ppMono b}"
+            (typeMismatchMsg a b)
             help
         (Some note, None) =>
           pushTypeError
             dyn.dcModule
             TTypeMismatch
-            "type mismatch: \{ppMono a} vs \{ppMono b}; \{note}"
+            "\{typeMismatchMsg a b}; \{note}"
         (None, None) =>
-          pushTypeError
-            dyn.dcModule
-            TTypeMismatch
-            "type mismatch: \{ppMono a} vs \{ppMono b}"
+          pushTypeError dyn.dcModule TTypeMismatch (typeMismatchMsg a b)
 
 -- The mismatch is inside an argument and the slot it fills: the pair reported is
 -- a part of each (`List` and `Array`), which does not say what the argument is.
@@ -1911,8 +1902,7 @@ typeMismatchInDo : ModuleCtx -> Mono -> Mono -> DoCtx -> Unit
 typeMismatchInDo mctx a b doCtx
   | monoIsApp (normalize a) /= monoIsApp (normalize b) =
     recordDoMonadError mctx doCtx
-  | otherwise =
-    pushTypeError mctx TTypeMismatch "type mismatch: \{ppMono a} vs \{ppMono b}"
+  | otherwise = pushTypeError mctx TTypeMismatch (typeMismatchMsg a b)
 
 -- This push site routes through `recordTypeError` like every other push, so this
 -- path's detection reaches the counter too.  (The counter is not equal to the

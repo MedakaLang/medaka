@@ -1413,7 +1413,7 @@ gen_wrapchain() {
 #     per-module constant;
 #   * SHORT-FORM records with UNIQUE names (`R<i>_<j>`), which keeps the fixture
 #     0-diagnostic.  Named-field variants sharing a field name would NOT be: a concrete
-#     receiver whose head tycon is not a registry key falls to `resolveFieldAmbiguous`,
+#     receiver whose head tycon is not a registry key falls to `resolveFieldOwnersNarrowed`,
 #     which picks `headL owners` — right for exactly one of them and a `Type mismatch` for
 #     the rest.  (That gap is real and unfixed; it is pinned behaviourally by
 #     `test/llvm_fixtures_modules/field_owner_no_narrowing/`, not here, because this

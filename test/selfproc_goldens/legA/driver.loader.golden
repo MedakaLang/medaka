@@ -131,6 +131,7 @@ moduleIdsUnder : List String -> String -> String -> <IO> List String
 modulesShown : Int
 modulesText : List String -> String
 nameStep : DepLine -> Unnamed -> String -> String
+namelessFault : String -> Option LoadError
 namesDependency : List String -> List String -> Bool
 namesNoPackageText : PackageNotes -> DepLine -> Unnamed -> String
 nestedImportNote : List String -> String -> List Decl -> <IO> String
@@ -242,9 +243,9 @@ textEntry : String
 trustAndClasses : TrustClass -> List ModuleJudgement -> (List String, TrustClasses)
 trustedNames : List ModuleJudgement -> List String
 twoWhat : DepLine -> DepLine -> String
+typedFile : String -> String
 underDir : String -> String -> Bool
 uniqueNames : List String -> List String
-unknownModuleIdOf : String -> Option String
 visitModChecked : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> <FileRead> Option String) -> MintScope -> PackageGraph -> List String -> List ModuleId -> List ModuleId -> List (String, String, List Decl) -> String -> ImportEdge -> <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
 visitModF : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> <FileRead> Option String) -> MintScope -> PackageGraph -> List String -> List ModuleId -> List ModuleId -> List (String, String, List Decl) -> String -> ImportEdge -> <IO> Result LoadError (List ModuleId, List (String, String, List Decl))
 visitModsF : (String -> String -> <IO> Result ParseError (List Decl)) -> (String -> <FileRead> Option String) -> MintScope -> PackageGraph -> List String -> List ModuleId -> List ModuleId -> List (String, String, List Decl) -> String -> List ImportEdge -> <IO> Result LoadError (List ModuleId, List (String, String, List Decl))

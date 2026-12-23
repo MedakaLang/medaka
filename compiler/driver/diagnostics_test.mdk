@@ -2241,12 +2241,12 @@ main = println (last [1])
       ],
     ),
     (
-      "an internal primitive is refused with the remedy of no project",
+      "an internal primitive is refused with no manifest to add",
       expectAll [
         expectTextContainsAll
           [
             "\"code\":\"R-INTERNAL-EXTERN\"",
-            "add a `medaka.toml` with `allow-internal = true` next to the file"
+            "a program text with no file is never allowed an internal primitive"
           ]
           internal,
         expectTrue internalErr,

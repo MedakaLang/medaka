@@ -592,7 +592,7 @@ p7 =
     None => 0
 ```
 
-A parameter is a pattern: text that is not a pattern, such as `(1 + 2) => x`, is a parse error (`expected a pattern`), never a wildcard.
+A parameter is a pattern: text that is not a pattern, such as `(1 + 2) => x`, is a parse error (`expected a pattern`, at the first token no pattern has there), never a wildcard.
 
 ## Operators
 
@@ -1188,7 +1188,9 @@ impl Eq2 (Box a) requires Eq2 a where
 
 Write several clauses for a default, next to each other; every one is kept, in order,
 typed against the method's signature, and they take the same number of parameters (see
-Function definitions).
+Function definitions). A clause may have equation guards, as a function's may. A clause
+of a member after another member's default is an error (`clauses of ... must be
+contiguous`); signatures between the clauses do not separate them.
 
 The arguments of a superinterface are type parameters of the interface that requires it:
 `interface Sub a requires Sup b` is refused (`R-UNBOUND-TYPE-VAR`).

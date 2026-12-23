@@ -460,13 +460,14 @@ ranInternalSession (code, out, err) = expectAll [
   expectEqual "" err,
 ]
 
--- The remedy `medaka check` prints for each class of refused line.
+-- The remedy for each class of refused line.  A session has no file, so the one of
+-- no project names the directory it was started in.
 ownProjectRemedy : String
 ownProjectRemedy = "add `allow-internal = true` to the project's `medaka.toml`"
 
 noProjectRemedy : String
 noProjectRemedy =
-  "add a `medaka.toml` with `allow-internal = true` next to the file"
+  "add a `medaka.toml` with `allow-internal = true` to the working directory"
 
 refusedInternalLine : String -> (Int, String, String) -> Expectation
 refusedInternalLine remedy (code, out, err) = expectAll [

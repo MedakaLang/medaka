@@ -111,8 +111,6 @@ import driver.loader.{
   LoadedDecls,
   stdlibOwnership,
   loadProgramFilesLocatedCachedE,
-  unknownModuleIdOf,
-  findImportLoc,
   loadErrorSite,
   loadErrorMessage,
 }
@@ -322,22 +320,6 @@ run emit runtimeP coreP entry roots ownedOf exportsFor = match readFile runtimeP
             -- #100: a parse/lex error in an IMPORTED module squiggles THAT module,
             -- exactly as an entry-file parse error squiggles the entry.
             Err (LoadParseFailed mpath msrc pe) => emitParseError mpath msrc pe
-            Err (LoadMsg lmsg) =>
-              -- Recover the failing import's own span so the squiggle lands on the
-              -- bad `import` line, not line 1 (mirrors medaka_cli's F3 Chunk B
-              -- entry-scan). Available-modules help is CLI-only (needs a stdlib dir
-              -- listing, unavailable over the browser vfs).
-              let mloc = do
-                mid <- unknownModuleIdOf lmsg
-                findImportLoc mid (parseLocated tsrc)
-              emitDiagnostics
-                (cjAllToJson [
-                  (
-                    entry,
-                    tsrc,
-                    [Diag SevError (Coded RModuleLoad) lmsg mloc None None],
-                  ),
-                ])
             Err le => match loadErrorSite entry le
               Some (code, cmsg, cfile, csrc, cloc) =>
                 emitDiagnostics

@@ -75,6 +75,9 @@ import types.tc_types.{
 }
 import frontend.visibility.{
   ExportView(..),
+  directUnder,
+  nsIfaceMethods,
+  nsValues,
   plainUsePaths,
   subjectOf,
   viewFor,
@@ -1448,7 +1451,9 @@ methodEnvGo gctx (m :: rest) env =
       insertUnlessEmpty
         m.demId
         exportRow
-        (flatMap (reexportedMethodIdentsOf env) carried)
+        (withoutOwnValues
+          m.demDecls
+          (flatMap (reexportedMethodIdentsOf env) carried))
         env.meSubjectExports,
     meSubjectIfaceExports =
       insertUnlessEmpty
@@ -1457,6 +1462,17 @@ methodEnvGo gctx (m :: rest) env =
         (flatMap (reexportedIfaceMethodsOf env.meIfaceExports) carried)
         env.meSubjectIfaceExports,
   }
+
+-- The rows of a test subject's plain imports without the names it declares itself:
+-- its own declaration hides them in its sibling as it does in the subject.
+withoutOwnValues : List Decl -> List (String, a) -> List (String, a)
+withoutOwnValues decls rows =
+  let own =
+    omFromNames
+      (directUnder FullView nsValues decls
+        ++ flatMap snd (directUnder FullView nsIfaceMethods decls))
+      omEmpty
+  filterList (r => not (omHasKey (fst r) own)) rows
 
 -- [idx] with [mid]'s row [own] ++ [extra], unless [extra] adds nothing: a subject
 -- whose plain imports carry nothing reads its exported row.

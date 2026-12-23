@@ -13,7 +13,9 @@ import frontend.ast.{programIsCore}
 import tools.target_parse.{
   TestTarget(..), parseTargetResult, targetDesugared, targetExamples
 }
-import driver.loader.{packageFaultsOf, targetSearchRoots, readVerbTarget}
+import driver.loader.{
+  namelessFault, packageFaultsOf, targetSearchRoots, readVerbTarget
+}
 import driver.build_cmd.{readPreludeSources, defaultMedakaRoot}
 import driver.interface_files.{PreludeInputs}
 import driver.profile_select.{carryManifestProfile}
@@ -111,7 +113,8 @@ prepareTarget : List Engine ->
   String ->
   <IO> Result TestReportError Unit
 prepareTarget engines stdlibDir target =
-  match packageFaultsOf target (targetSearchRoots stdlibDir target)
+  let roots = targetSearchRoots stdlibDir target
+  match orElse (namelessFault target) (packageFaultsOf target roots)
     Some le => Err (loadFailure stdlibDir target le)
     None => match enginesReady engines
       Err m => Err (TestSetupError (engineNotReady target m))

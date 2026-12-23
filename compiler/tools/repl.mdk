@@ -322,7 +322,10 @@ judgeReplProject stdlibDir =
       bestEffort
         "the package graph judged the manifest above"
         (carryManifestProfile stdlibDir replEntry)
-      Ok (entryTrust (joinPath (canonicalOrSelf ".") "repl") stdlibDir)
+      let trust = entryTrust (joinPath (canonicalOrSelf ".") "repl") stdlibDir
+      Ok (match trust.etClass
+        TrustNoProject => { trust | etClass = TrustWorkingDirectory }
+        _ => trust)
 
 -- What an input comes to: its errors, or none with the schemes of the session's
 -- own names and the values the session sees.

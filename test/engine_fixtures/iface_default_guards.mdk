@@ -1,0 +1,24 @@
+-- Interface defaults written with guards, one of them in a later clause of its member.
+interface Pick a where
+  pick : a -> Int -> Int
+  pick _ n
+    | n > 10 = 1
+    | otherwise = 2
+  other : a -> Option Int -> Int
+  other _ None = 3
+  other _ (Some n)
+    | n > 5 = n
+    | otherwise = 0
+
+impl Pick Int where
+  pick x n = x + n
+
+impl Pick Bool
+
+main =
+  println (pick True 11)
+  println (pick True 3)
+  println (pick 4 3)
+  println (other True None)
+  println (other 1 (Some 7))
+  println (other 1 (Some 2))
