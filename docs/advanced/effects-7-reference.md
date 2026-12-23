@@ -138,9 +138,10 @@ the system does guarantee, and is the page to read before relying on a row.
   carries a context such as `(a <= d) =>` (the relation the compiler kept, see
   chapter IV) must stay unsigned.
   [#3566](https://github.com/MedakaLang/medaka/issues/3566)
-- **A relation cannot be shared by a recursive group.** Two mutually recursive
-  functions over a captured handle are refused where one function would be
-  accepted. [#3482](https://github.com/MedakaLang/medaka/issues/3482)
+- **A recursive group shares a relation only whole.** Mutually recursive functions
+  over a captured handle keep its relation when every one of them that mentions an
+  authority of it mentions all of them. Otherwise the group is refused where one
+  function would be accepted.
 
 ## Further reading
 

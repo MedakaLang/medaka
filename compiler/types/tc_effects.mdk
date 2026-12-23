@@ -163,7 +163,7 @@ import support.util.{
   lookupAssoc,
   reverseL,
 }
-import list.{findMap}
+import list.{findMap, indexed}
 import types.effect_values.{producedInputTypes}
 import types.effect_solver as EffectSolver
 import map as IdMap
@@ -288,53 +288,44 @@ finishEffectSummaryScopeKeeping mctx group roles retained borrowed =
     outcome.esoResiduals
 
 -- [members] in group order, each with its role and type.  A quantifying
--- member's argument-position authorities are quantified (a variable two
--- members share is a recursive group's monomorphic link and is solved as
--- before); a monomorphic member hands every authority of its type outward.
+-- member's argument-position authorities are quantified; a monomorphic member
+-- hands every authority of its type outward.
 export
 scopeRolesOf : List (BindingRole, Mono) -> ScopeRoles
-scopeRolesOf members =
-  let owners =
+scopeRolesOf members = ScopeRoles {
+  rlQuantified = _ => quantifyingMembers members,
+  rlOutward =
     fold
-      ((acc, index) (role, mono) =>
-        let ids = match role
-          RoleQuantifies => IdMap.keys (qualifierAuthIds mono Map.empty)
-          _ => []
-        (
-          fold
-            (m id => IdMap.insert id (index :: optionOr [] (IdMap.get id m)) m)
-            acc
-            ids,
-          index + 1,
-        ))
-      (Map.empty, 0)
-      members
-  ScopeRoles {
-    rlQuantified =
-      IdMap.foldWithKey
-        (acc id indices => match indices
-          [index] => IdMap.insert id index acc
-          _ => acc)
-        Map.empty
-        (fst owners),
-    rlOutward =
+      (acc (role, mono) => match role
+        RoleMonomorphic => authIdsIn mono acc
+        _ => acc)
+      Map.empty
+      members,
+  rlOutwardRows =
+    fold
+      (acc (role, mono) => match role
+        RoleMonomorphic => effectRoots mono acc
+        _ => acc)
+      Map.empty
+      members,
+  rlTyped = Some (fold (acc (_, mono) => authIdsIn mono acc) Map.empty members),
+  rlMemberAuths = _ => map ((_, mono) => authIdsIn mono Map.empty) members,
+}
+
+-- Each authority with the indices of the members that quantify it, ascending.
+quantifyingMembers : List (BindingRole, Mono) -> Map Int (List Int)
+quantifyingMembers members =
+  let quantified (role, mono) = match role
+    RoleQuantifies => IdMap.keys (qualifierAuthIds mono Map.empty)
+    _ => []
+  foldRight
+    ((index, member) acc =>
       fold
-        (acc (role, mono) => match role
-          RoleMonomorphic => authIdsIn mono acc
-          _ => acc)
-        Map.empty
-        members,
-    rlOutwardRows =
-      fold
-        (acc (role, mono) => match role
-          RoleMonomorphic => effectRoots mono acc
-          _ => acc)
-        Map.empty
-        members,
-    rlTyped =
-      Some (fold (acc (_, mono) => authIdsIn mono acc) Map.empty members),
-    rlMemberAuths = _ => map ((_, mono) => authIdsIn mono Map.empty) members,
-  }
+        (m id => IdMap.insert id (index :: optionOr [] (IdMap.get id m)) m)
+        acc
+        (quantified member))
+    Map.empty
+    (indexed members)
 
 -- Close a local binding scope over [members]: whether each generalizes, and
 -- its type.  Joins recorded in the scope are decided first when a member

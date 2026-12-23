@@ -1,0 +1,17 @@
+-- `q1` reads `x` under `h`, a relation between two authorities; `q2` mentions only
+-- `h`'s.  No scheme of `q2` could state it, so neither member keeps it and the group
+-- decides it: the two handles of `q1` have one authority.
+data Dir (d : Authority FileRead) = Dir (String @d)
+
+mk : (s : String) -> Dir s
+mk s = Dir s
+
+readUnder : Dir d -> (p : String @d) -> <FileRead d> Result String String
+readUnder _ p = readFile p
+
+nowhere : Unit -> Dir d
+nowhere u = nowhere u
+
+q1 h n (Dir p) = if n <= 0 then readUnder h p else q2 h n
+
+q2 h n = q1 h (n - 1) (nowhere ())

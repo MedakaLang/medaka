@@ -86,7 +86,7 @@ public export data SummaryFailure c = SummaryFailure {
 }
 
 -- What the closing binding group says about the authorities in its members'
--- types: which member's scheme quantifies each, which belong to a member
+-- types: which members' schemes quantify each, which belong to a member
 -- that stays monomorphic, and every authority any member's type mentions.
 -- The monomorphic ones are the enclosing scope's: they are lowered to it
 -- once the group closes, and later uses there bound them.  An owned variable
@@ -94,7 +94,9 @@ public export data SummaryFailure c = SummaryFailure {
 -- takes the empty authority.  [rlTyped] is `None` for a scope that names no
 -- member types, which defaults nothing.
 public export data ScopeRoles = ScopeRoles {
-  rlQuantified : Map Int Int,
+  -- each authority with the members, by index, whose schemes quantify it, read
+  -- when asked as [rlMemberAuths] is
+  rlQuantified : Unit -> Map Int (List Int),
   rlOutward : Map Int Unit,
   -- the effect rows in the types of the members that stay monomorphic: the
   -- scope's inference choices among them go to the enclosing scope with the
@@ -109,7 +111,7 @@ public export data ScopeRoles = ScopeRoles {
 export
 noScopeRoles : ScopeRoles
 noScopeRoles = ScopeRoles {
-  rlQuantified = M.empty,
+  rlQuantified = _ => M.empty,
   rlOutward = M.empty,
   rlOutwardRows = M.empty,
   rlTyped = None,
@@ -960,7 +962,7 @@ binderAuth scope rigid outward roles cell = match roles.rlTyped
 solveOwnedAuthorities : SummaryScope c ->
   Map Int Unit ->
   Map Int Unit ->
-  Map Int Int ->
+  Map Int (List Int) ->
   (Ref Authvar -> Bool) ->
   (Int -> Authority -> Authority) ->
   Unit
@@ -1005,9 +1007,9 @@ solveOwnedStaged : SummaryScope c ->
   Map Int Unit ->
   ScopeRoles ->
   (Int -> Authority -> Authority) ->
-  Map Int Int
+  Map Int (List Int)
 solveOwnedStaged scope rigid roles widen =
-  let quantifiable = roles.rlQuantified
+  let quantifiable = roles.rlQuantified ()
   if M.isEmpty quantifiable then
     solveOwnedAuthorities
       scope
@@ -1029,7 +1031,7 @@ solveOwnedStaged scope rigid roles widen =
     let eligible =
       residualEligible
         scope
-        quantifiable
+        (roles.rlQuantified ())
         outward
         rigid
         (roles.rlMemberAuths ())
@@ -1044,23 +1046,25 @@ solveOwnedStaged scope rigid roles widen =
     eligible
 
 -- The quantifiable variables whose obligations become residuals rather than
--- being solved: those whose whole constraint component (local variables
--- linked by a shared obligation) is quantified by one member, and whose
--- variables no other member's type mentions.  Authorities outside this scope
--- are no part of a component: a residual names them as they stand.  A
--- component that also reaches a local variable the group does not quantify is
--- decided as before, and so is one another member of a recursive group
--- mentions (its scheme would quantify the variable with no relation), and so
--- is one bounded below by a domain's top: its variable has no freedom left,
--- and solving it is exact.  [mentions] is each member's authorities after the
+-- being solved, each with the members that keep them: those whose whole
+-- constraint component (local variables linked by a shared obligation) is
+-- quantified by each member that mentions any of it.  Every such member keeps the
+-- component's residuals whole, so its scheme states each relation its variables
+-- are under.  Authorities outside this scope are no part of a component: a
+-- residual names them as they stand.  A component that also reaches a local
+-- variable the group does not quantify is decided as before, and so is one some
+-- member mentions only a part of, or mentions without quantifying (its scheme
+-- would hold the variable with no relation), and so is one bounded below by a
+-- domain's top: its variable has no freedom left, and solving it is exact.
+-- [quantifiable] and [mentions], each member's authorities, are read after the
 -- first solve, which may have linked one member's variable to another's.
 residualEligible : SummaryScope c ->
-  Map Int Int ->
+  Map Int (List Int) ->
   Map Int Unit ->
   Map Int Unit ->
   List (Map Int Unit) ->
   List (AuthWanted c) ->
-  Map Int Int
+  Map Int (List Int)
 residualEligible _ quantifiable _ _ _ _
   | M.isEmpty quantifiable = M.empty
 residualEligible scope quantifiable outward rigid mentions wanteds =
@@ -1103,15 +1107,18 @@ residualEligible scope quantifiable outward rigid mentions wanteds =
           let comp = componentOf edges [id] M.empty
           let seen2 = M.foldWithKey (m k _ => M.insert k () m) seen comp
           let ids = M.keys comp
-          match componentMember quantifiable rigid outside forced mentions ids
-            Some member => (
-              seen2,
+          let members =
+            componentKeepers quantifiable rigid outside forced mentions ids
+          (
+            seen2,
+            if isEmptyL members then
+              acc
+            else
               fold
-                (m k => if M.has k quantifiable then M.insert k member m else m)
+                (m k => if outside k then m else M.insert k members m)
                 acc
                 ids,
-            )
-            None => (seen2, acc))
+          ))
       (M.empty, M.empty)
       edges)
 
@@ -1139,48 +1146,36 @@ componentOf edges (id :: rest) seen =
       (optionOr [] (M.get id edges) ++ rest)
       (M.insert id () seen)
 
--- The one member quantifying every local variable of a component, when the
--- rest lie outside the scope, none is forced to top, and no other member's
--- type mentions one of them.
-componentMember : Map Int Int ->
+-- The members that mention a component's local variables, when each of them
+-- quantifies every one, the rest lie outside the scope and none is forced to top;
+-- otherwise none.
+componentKeepers : Map Int (List Int) ->
   Map Int Unit ->
   (Int -> Bool) ->
   Map Int Unit ->
   List (Map Int Unit) ->
   List Int ->
-  Option Int
-componentMember quantifiable rigid outside forced mentions ids =
+  List Int
+componentKeepers quantifiable rigid outside forced mentions ids =
   let locals = filter (id => not (outside id)) ids
-  let quantifying =
-    fold
-      (acc id => match M.get id quantifiable
-        Some member => M.insert member () acc
-        None => acc)
-      M.empty
-      ids
-  let members = mentioningMembers mentions locals 0 quantifying
-  let local =
-    allList
-      (id =>
-        not (M.has id forced)
-          && (M.has id quantifiable && not (M.has id rigid) || outside id))
-      ids
-  match M.keys members
-    [member] => if local then Some member else None
-    _ => None
+  let isForced = anyList (id => M.has id forced) ids
+  match locals
+    _ :: _ if not isForced =>
+      let keepers = mentioningMembers mentions locals
+      let quantifiedByAll =
+        id =>
+          not (M.has id rigid) && optionOr [] (M.get id quantifiable) == keepers
+      if allList quantifiedByAll locals then keepers else []
+    _ => []
 
--- [acc] plus the index of every member whose authorities include one of [ids].
-mentioningMembers : List (Map Int Unit) ->
-  List Int ->
-  Int ->
-  Map Int Unit ->
-  Map Int Unit
-mentioningMembers [] _ _ acc = acc
-mentioningMembers (auths :: rest) ids index acc = mentioningMembers
-  rest
-  ids
-  (index + 1)
-  (if anyList (id => M.has id auths) ids then M.insert index () acc else acc)
+-- The index of every member whose authorities include one of [ids], ascending.
+mentioningMembers : List (Map Int Unit) -> List Int -> List Int
+mentioningMembers mentions ids = go 0 mentions
+  where
+    go _ [] = []
+    go index (auths :: rest)
+      | anyList (id => M.has id auths) ids = index :: go (index + 1) rest
+      | otherwise = go (index + 1) rest
 
 solveAuthorities : (Ref Authvar -> Bool) ->
   (Ref Authvar -> Bool) ->
@@ -1335,7 +1330,7 @@ checkAuthorities : SummarySolver c ->
   Map Int Unit ->
   Map Int Unit ->
   (Ref Authvar -> Bool) ->
-  Map Int Int ->
+  Map Int (List Int) ->
   (List (Int, AuthWanted c), List (SummaryFailure c))
 checkAuthorities solver scope rigid outward binder eligible =
   let wanteds = reverseL scope.essAuthorities.value
@@ -1344,43 +1339,29 @@ checkAuthorities solver scope rigid outward binder eligible =
   let decided = filter (w => isEmptyL (keep w)) wanteds
   (kept, decideAuthorities solver scope rigid outward binder decided)
 
--- An unproven obligation over one member's eligible variables, constants and
--- authorities outside this scope is kept for that member, normalised.
+-- An unproven obligation over eligible variables, constants and authorities
+-- outside this scope is kept for each member that keeps those variables,
+-- normalised.
 keptResidual : (Ref Authvar -> Bool) ->
-  Map Int Int ->
+  Map Int (List Int) ->
   AuthWanted c ->
   List (Int, AuthWanted c)
 keptResidual outside eligible w =
   let lo = authNorm w.awLower
   let hi = authNorm w.awUpper
   let cells = authVars lo ++ authVars hi
-  let members =
-    fold
-      (acc c => match M.get (authvarId c) eligible
-        Some member => M.insert member () acc
-        None => acc)
-      M.empty
-      cells
-  match M.keys members
-    [member] =>
-      if authSub lo hi
-        || not
-          (allList (c => M.has (authvarId c) eligible || outside c) cells) then
-        []
-      else
-        [
-          (
-            member,
-            AuthWanted {
-              awLower = lo,
-              awUpper = hi,
-              awContext = w.awContext,
-              awLabel = w.awLabel,
-              awExact = w.awExact,
-              awResidualOf = w.awResidualOf,
-            },
-          ),
-        ]
+  let isKept c = M.has (authvarId c) eligible || outside c
+  match filterMap (c => M.get (authvarId c) eligible) cells
+    members :: _ if not (authSub lo hi) && allList isKept cells =>
+      let kept = AuthWanted {
+        awLower = lo,
+        awUpper = hi,
+        awContext = w.awContext,
+        awLabel = w.awLabel,
+        awExact = w.awExact,
+        awResidualOf = w.awResidualOf,
+      }
+      map (member => (member, kept)) members
     _ => []
 
 decideAuthorities : SummarySolver c ->

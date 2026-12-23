@@ -860,16 +860,17 @@ rendering; normative text in [Effects semantics](../docs/spec/EFFECTS-SEMANTICS.
 2. **Keeping.** `closeSummaryScope` takes the closing group's `ScopeRoles`
    (`quantifiableAuthorities`, `scopeRolesOf`): the authorities each member
    will quantify (the `qualifierAuthIds` of an unsigned value member, a
-   variable two members share excluded) and the outward ones, every authority
+   variable listed with every member that does) and the outward ones, every authority
    of a member that stays monomorphic, which belong to the enclosing scope and
    are neither solved nor refused here. `solveOwnedStaged` solves the local
    variables first with every quantifiable one held back, decides eligibility
-   on what remains (`residualEligible`: a constraint component quantified by
-   one member whose other authorities lie outside the scope, `outsideAuth`,
+   on what remains (`residualEligible`: a constraint component each member
+   that mentions any of it quantifies whole, `componentKeepers`, whose other
+   authorities lie outside the scope, `outsideAuth`,
    and none bounded below by the top, found by one walk per component), and
    solves any ineligible quantifiable variable as before. `checkAuthorities`
-   keeps an unproven obligation over eligible variables and constants
-   (`keptResidual`, which may name an outside authority as it stands) and
+   keeps an unproven obligation over eligible variables and constants for each
+   of those members (`keptResidual`, which may name an outside authority as it stands) and
    decides the rest, handing an obligation over an outward authority or an
    outer variable to the enclosing scope, unless it names a binder of the
    group (`binderAuth`: its own universal, or a variable a member's type

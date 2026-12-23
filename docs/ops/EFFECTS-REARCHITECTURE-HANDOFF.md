@@ -1132,9 +1132,8 @@ named only by the residual context.
    the empty authority. No hits across the 142 stdlib and pds modules.
 2. The empty authority prints `{}` with its label kept, has no written form,
    and a host boundary stays conservative.
-3. The residual shared by every member of a recursive group is #3482's
-   follow-up; the honest pair is pinned as
-   `test/must_fail_fixtures/3482-mutual-recursion-shared-residual`.
+3. The residual shared by every member of a recursive group is #3482's; the
+   honest pair is `test/effect_param_fixtures/recursive_group_shared_relation.mdk`.
 
 **Traps paid for (#3462):**
 
