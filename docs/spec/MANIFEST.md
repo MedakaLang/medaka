@@ -125,7 +125,7 @@ by `check`, `check --json` (`"range":null`), `run`, `build` (plain, and `--json`
 target; "Order, and one limit" says what `--json` of a wasm one prints), `lint`, `doc`,
 `medaka test` of any file (one with no tests, doctests, `test` declarations and properties
 alike, before the profile, the tools or any engine), `medaka repl` (at its start, before the
-prompt), the MCP tools `medaka_check`, `medaka_lint` and `medaka_test`, and the language
+prompt), the MCP tools `medaka_check` and `medaka_test`, and the language
 server. A flag chooses the profile and does not excuse the key: `check --target native` on a
 manifest whose `profile = "nope"` is refused. The first occurrence of `site-root` and of
 `profile` decides. `fmt` formats the text of one file and reads no manifest, so it judges
@@ -1644,10 +1644,10 @@ directory that does not exist:
 ./medaka.toml:5: dependency `x` names a directory that does not exist: `../nonexist` (as written), `./../nonexist` (resolved).
 ```
 
-`medaka mcp`'s `medaka_lint` returns the same diagnostic, code `R-PACKAGE-MANIFEST`, with
-`isError:true`. Files of several faulty projects give one diagnostic per project, in
-`lint --json` and in `medaka_lint`, each filed under its own manifest; a faulty project
-refuses the whole invocation, so the files of the clean projects in the same run are not
+`medaka mcp`'s `medaka_check` returns the same diagnostic, code `R-PACKAGE-MANIFEST`, with
+`isError:true`, and with `lint` adds no style findings to it. Files of several faulty
+projects give one diagnostic per project in `lint --json`, each filed under its own
+manifest; a faulty project refuses the whole invocation, so the files of the clean projects in the same run are not
 linted.
 
 ### Codes
@@ -1778,7 +1778,7 @@ What the language server shows, whether or not the open file imports anything:
   a dependency's module with ``…; a dependency's module is never allowed an internal primitive, whatever its own `medaka.toml` says``;
   a file in no project with ``…; add a `medaka.toml` with `allow-internal = true` next to the file``.
   A grant that is itself a fault (`allow-internal = "true"`) grants nothing, so both the fault
-  and the refusal are published. Hover and the MCP query tools (`medaka_type_at`) stay
+  and the refusal are published. Hover and the MCP query tools (`medaka_explain`) stay
   unguarded: they answer for the name whether or not it may be used.
 
 Not covered: re-analysing the other open documents of a project when one analysis sees
@@ -1799,7 +1799,7 @@ Every door that reads the graph prints the fault and exits 1: `check`, `check --
 document filed under the manifest, `"range":null`), `run`, `build`, `test`, `lint`, `doc`
 and `repl`, which stops on it. `medaka fetch` fetches the entries a git line names, then
 prints it. The language server publishes it on the manifest's URI at the line and a copy on
-the open document, and MCP `medaka_check` and `medaka_lint` answer it as an error result.
+the open document, and MCP `medaka_check` answers it as an error result.
 Each block below is what `medaka check main.mdk` prints in the project's directory, `app`;
 the page writes `<cache>` for the package cache and `<stdlib>` for the stdlib's directory.
 

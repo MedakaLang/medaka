@@ -181,6 +181,18 @@ Its presence marks the project root: `medaka run` and `medaka check` with no fil
 argument resolve `entry` from the `medaka.toml` in the cwd (walking up), and
 `import` paths in any file under the project tree resolve relative to the root.
 
+## Checking a change
+
+```sh
+medaka check --changed                      # what differs from HEAD, and what depends on it
+medaka check --changed --since origin/main  # a branch's whole change
+```
+
+`--changed` checks the `.mdk` files under the working directory that differ from a
+commit, `HEAD` unless `--since REV` names another, and those git does not track.
+Each is checked with the files of its project that depend on it. It exits 1 on an
+error. [MCP.md](MCP.md) § "Checking a change" describes the answer.
+
 ## Formatter, doc, and lint flags
 
 ```sh
