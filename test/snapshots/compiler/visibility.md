@@ -1,5 +1,5 @@
 # META
-source_lines=1688
+source_lines=1693
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's export surface, built from its declarations and the surfaces of
@@ -256,16 +256,21 @@ writtenImportsOf prog = match aliasImportSites prog
 -- The module path and location of one `import m as A`.  Built with record
 -- syntax and read with `.field`: eval represents positional and record
 -- construction differently, so one form per type (#4923).
-public export data AliasSite = AliasSite { asQuals : List String, asLoc : Loc }
+public export data AliasSite = AliasSite {
+  asQuals : List String,
+  asAlias : String,
+  asLoc : Loc,
+}
 
--- The module path and location of each `import m as A` in [prog].
+-- The module path, alias and location of each `import m as A` in [prog].
 export
 aliasImportSites : List Decl -> List AliasSite
 aliasImportSites [] = []
 aliasImportSites ((DAttrib _ d) :: rest) =
   aliasImportSites [d] ++ aliasImportSites rest
-aliasImportSites ((DUse _ (UseAlias quals _) loc) :: rest) =
-  AliasSite { asQuals = quals, asLoc = loc } :: aliasImportSites rest
+aliasImportSites ((DUse _ (UseAlias quals alias) loc) :: rest) =
+  AliasSite { asQuals = quals, asAlias = alias, asLoc = loc }
+    :: aliasImportSites rest
 aliasImportSites (_ :: rest) = aliasImportSites rest
 
 -- Only a `UseGroup` import is ever synthesized, so the final catch-all answering False
@@ -1773,11 +1778,11 @@ overPubUse coreExp known f path =
 (DFunDef false "importFormIn" (PWild PWild) (EVar "NoBareImport"))
 (DTypeSig true "writtenImportsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "writtenImportsOf" ((PVar "prog")) (EMatch (EApp (EVar "aliasImportSites") (EVar "prog")) (arm (PList) () (EVar "prog")) (arm (PVar "sites") () (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "isAliasMethodImport") (EVar "sites")) (EVar "d"))))) (EVar "prog")))))
-(DData Public "AliasSite" () ((variant "AliasSite" (ConNamed (field "asQuals" (TyApp (TyCon "List") (TyCon "String"))) (field "asLoc" (TyCon "Loc"))))) ())
+(DData Public "AliasSite" () ((variant "AliasSite" (ConNamed (field "asQuals" (TyApp (TyCon "List") (TyCon "String"))) (field "asAlias" (TyCon "String")) (field "asLoc" (TyCon "Loc"))))) ())
 (DTypeSig true "aliasImportSites" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "AliasSite"))))
 (DFunDef false "aliasImportSites" ((PList)) (EListLit))
 (DFunDef false "aliasImportSites" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBinOp "++" (EApp (EVar "aliasImportSites") (EListLit (EVar "d"))) (EApp (EVar "aliasImportSites") (EVar "rest"))))
-(DFunDef false "aliasImportSites" ((PCons (PCon "DUse" PWild (PCon "UseAlias" (PVar "quals") PWild) (PVar "loc")) (PVar "rest"))) (EBinOp "::" (ERecordCreate "AliasSite" ((fa "asQuals" (EVar "quals")) (fa "asLoc" (EVar "loc")))) (EApp (EVar "aliasImportSites") (EVar "rest"))))
+(DFunDef false "aliasImportSites" ((PCons (PCon "DUse" PWild (PCon "UseAlias" (PVar "quals") (PVar "alias")) (PVar "loc")) (PVar "rest"))) (EBinOp "::" (ERecordCreate "AliasSite" ((fa "asQuals" (EVar "quals")) (fa "asAlias" (EVar "alias")) (fa "asLoc" (EVar "loc")))) (EApp (EVar "aliasImportSites") (EVar "rest"))))
 (DFunDef false "aliasImportSites" ((PCons PWild (PVar "rest"))) (EApp (EVar "aliasImportSites") (EVar "rest")))
 (DTypeSig false "isAliasMethodImport" (TyFun (TyApp (TyCon "List") (TyCon "AliasSite")) (TyFun (TyCon "Decl") (TyCon "Bool"))))
 (DFunDef false "isAliasMethodImport" ((PVar "sites") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "isAliasMethodImport") (EVar "sites")) (EVar "d")))
@@ -2114,11 +2119,11 @@ overPubUse coreExp known f path =
 (DFunDef false "importFormIn" (PWild PWild) (EVar "NoBareImport"))
 (DTypeSig true "writtenImportsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "writtenImportsOf" ((PVar "prog")) (EMatch (EApp (EVar "aliasImportSites") (EVar "prog")) (arm (PList) () (EVar "prog")) (arm (PVar "sites") () (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "isAliasMethodImport") (EVar "sites")) (EVar "d"))))) (EVar "prog")))))
-(DData Public "AliasSite" () ((variant "AliasSite" (ConNamed (field "asQuals" (TyApp (TyCon "List") (TyCon "String"))) (field "asLoc" (TyCon "Loc"))))) ())
+(DData Public "AliasSite" () ((variant "AliasSite" (ConNamed (field "asQuals" (TyApp (TyCon "List") (TyCon "String"))) (field "asAlias" (TyCon "String")) (field "asLoc" (TyCon "Loc"))))) ())
 (DTypeSig true "aliasImportSites" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "AliasSite"))))
 (DFunDef false "aliasImportSites" ((PList)) (EListLit))
 (DFunDef false "aliasImportSites" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBinOp "++" (EApp (EVar "aliasImportSites") (EListLit (EVar "d"))) (EApp (EVar "aliasImportSites") (EVar "rest"))))
-(DFunDef false "aliasImportSites" ((PCons (PCon "DUse" PWild (PCon "UseAlias" (PVar "quals") PWild) (PVar "loc")) (PVar "rest"))) (EBinOp "::" (ERecordCreate "AliasSite" ((fa "asQuals" (EVar "quals")) (fa "asLoc" (EVar "loc")))) (EApp (EVar "aliasImportSites") (EVar "rest"))))
+(DFunDef false "aliasImportSites" ((PCons (PCon "DUse" PWild (PCon "UseAlias" (PVar "quals") (PVar "alias")) (PVar "loc")) (PVar "rest"))) (EBinOp "::" (ERecordCreate "AliasSite" ((fa "asQuals" (EVar "quals")) (fa "asAlias" (EVar "alias")) (fa "asLoc" (EVar "loc")))) (EApp (EVar "aliasImportSites") (EVar "rest"))))
 (DFunDef false "aliasImportSites" ((PCons PWild (PVar "rest"))) (EApp (EVar "aliasImportSites") (EVar "rest")))
 (DTypeSig false "isAliasMethodImport" (TyFun (TyApp (TyCon "List") (TyCon "AliasSite")) (TyFun (TyCon "Decl") (TyCon "Bool"))))
 (DFunDef false "isAliasMethodImport" ((PVar "sites") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "isAliasMethodImport") (EVar "sites")) (EVar "d")))

@@ -1,5 +1,5 @@
 # META
-source_lines=14749
+source_lines=14747
 stages=DESUGAR,MARK
 # SOURCE
 import backend.native_call_plan.{
@@ -23,8 +23,7 @@ import frontend.runtime_constructors.{
 import types.symbol_origins.{CoreSymbolOrigins}
 import types.symbol_origins as SO
 import backend.llvm_symbol_names as LN
-import support.symbol_encoding.{encodeComponent}
-import support.symbol_encoding.{encodePair}
+import support.symbol_encoding.{encodeComponent, encodePair, hashName}
 import ir.core_walk.{fieldExpr, foldExpr, guardBinders, patBinders}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 -- Core IR -> textual LLVM IR, the native backend (STAGE2-DESIGN.md §2.4).  It
@@ -282,7 +281,6 @@ import backend.trmc_analysis.{
   clauseArityOf,
   lastStmtExpr,
 }
-import types.private_mangle.{hashName}
 import backend.impl_groups.{ImplClauseGroup(..)}
 import backend.global_plan.{ModuleInit(..), initialisedModules}
 import backend.package_plan.{
@@ -14761,8 +14759,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "CoreSymbolOrigins" false))))
 (DUse false (UseAlias ("types" "symbol_origins") "SO"))
 (DUse false (UseAlias ("backend" "llvm_symbol_names") "LN"))
-(DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
-(DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
+(DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false) (mem "encodePair" false) (mem "hashName" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "fieldExpr" false) (mem "foldExpr" false) (mem "guardBinders" false) (mem "patBinders" false))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "TrmcVerdicts" false) (mem "isTrmcFn" false) (mem "isTrmcImpl" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "ExternBindingKind" true))))
@@ -14786,7 +14783,6 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseGroup ("backend" "core_validate") ((mem "ExternFinding" false) (mem "findingBinding" false) (mem "isUnprovidedOn" false) (mem "renderExternFinding" false) (mem "renderExternRefusal" false) (mem "unrefusedExternMessage" false) (mem "validateForEmission" false) (mem "coreDefectMessage" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omMapValues" false) (mem "omSize" false) (mem "omEmpty" false) (mem "omKeys" false))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "SelfRef" true) (mem "methodSelf" false) (mem "flattenApp" false) (mem "lengthS" false) (mem "freeVars" false) (mem "bindName" false) (mem "bindNames" false) (mem "isCtorTail" false) (mem "isSelfSatApp" false) (mem "consTailArgs" false) (mem "ctorTailName" false) (mem "ctorTailLeadFields" false) (mem "ctorTailSelfIdx" false) (mem "DispGroup" true) (mem "dispRootOf" false) (mem "dispMembersOf" false) (mem "dispEntriesOf" false) (mem "dispGroupOf" false) (mem "dispSpineParts" false) (mem "dropFirstN" false) (mem "clauseArityOf" false) (mem "lastStmtExpr" false))))
-(DUse false (UseGroup ("types" "private_mangle") ((mem "hashName" false))))
 (DUse false (UseGroup ("backend" "impl_groups") ((mem "ImplClauseGroup" true))))
 (DUse false (UseGroup ("backend" "global_plan") ((mem "ModuleInit" true) (mem "initialisedModules" false))))
 (DUse false (UseGroup ("backend" "package_plan") ((mem "PackageBinding" false) (mem "PackageBindingKind" true) (mem "PackageInstance" false) (mem "PackagePlan" true) (mem "planPackage" false) (mem "exportRowsFor" false) (mem "instanceRowsFor" false))))
@@ -17208,8 +17204,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "CoreSymbolOrigins" false))))
 (DUse false (UseAlias ("types" "symbol_origins") "SO"))
 (DUse false (UseAlias ("backend" "llvm_symbol_names") "LN"))
-(DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
-(DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
+(DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false) (mem "encodePair" false) (mem "hashName" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "fieldExpr" false) (mem "foldExpr" false) (mem "guardBinders" false) (mem "patBinders" false))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "TrmcVerdicts" false) (mem "isTrmcFn" false) (mem "isTrmcImpl" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "ExternBindingKind" true))))
@@ -17233,7 +17228,6 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DUse false (UseGroup ("backend" "core_validate") ((mem "ExternFinding" false) (mem "findingBinding" false) (mem "isUnprovidedOn" false) (mem "renderExternFinding" false) (mem "renderExternRefusal" false) (mem "unrefusedExternMessage" false) (mem "validateForEmission" false) (mem "coreDefectMessage" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omMapValues" false) (mem "omSize" false) (mem "omEmpty" false) (mem "omKeys" false))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "SelfRef" true) (mem "methodSelf" false) (mem "flattenApp" false) (mem "lengthS" false) (mem "freeVars" false) (mem "bindName" false) (mem "bindNames" false) (mem "isCtorTail" false) (mem "isSelfSatApp" false) (mem "consTailArgs" false) (mem "ctorTailName" false) (mem "ctorTailLeadFields" false) (mem "ctorTailSelfIdx" false) (mem "DispGroup" true) (mem "dispRootOf" false) (mem "dispMembersOf" false) (mem "dispEntriesOf" false) (mem "dispGroupOf" false) (mem "dispSpineParts" false) (mem "dropFirstN" false) (mem "clauseArityOf" false) (mem "lastStmtExpr" false))))
-(DUse false (UseGroup ("types" "private_mangle") ((mem "hashName" false))))
 (DUse false (UseGroup ("backend" "impl_groups") ((mem "ImplClauseGroup" true))))
 (DUse false (UseGroup ("backend" "global_plan") ((mem "ModuleInit" true) (mem "initialisedModules" false))))
 (DUse false (UseGroup ("backend" "package_plan") ((mem "PackageBinding" false) (mem "PackageBindingKind" true) (mem "PackageInstance" false) (mem "PackagePlan" true) (mem "planPackage" false) (mem "exportRowsFor" false) (mem "instanceRowsFor" false))))
