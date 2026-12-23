@@ -1,15 +1,21 @@
-import ir.core_ir.{CBind(..), CClause(..), CExpr(..), CProgram(..)}
+import ir.core_ir.{
+  CBind(..), CClause(..), CExpr(..), CProgram(..), DeclFacts(..), LinkedRows(..)
+}
 import ir.core_opt_unfold_test.{loweredWith}
 import ir.core_walk.{bindName, foldExpr}
 import ir.occurrence_work.{occurrenceRuns, occurrenceWork}
-import test.{expectEqual}
+import test.{expectAll, expectEqual}
 -- Sibling test module for `compiler/ir/occurrence_work.mdk` ([P-TEST-SIBLING]).
 
 -- Each method and constrained-function occurrence of the binding `uses`, by
 -- name, with whether evaluating it runs a body.
 verdicts : String -> List (String, Bool)
-verdicts uses =
-  let prog = loweredWith "" "\{subject}\n\{uses}"
+verdicts uses = verdictsIn (x => x) uses
+
+-- `verdicts` of the program after [placed], which says what the program is.
+verdictsIn : (CProgram -> CProgram) -> String -> List (String, Bool)
+verdictsIn placed uses =
+  let prog = placed (loweredWith "" "\{subject}\n\{uses}")
   let work = occurrenceWork prog
   let (CProgram binds _ _ _ _ _) = prog
   match find (b => bindName b == "uses") binds
@@ -22,6 +28,14 @@ verdicts uses =
         []
         body
     _ => []
+
+-- The program as one unit of several.
+asUnit : CProgram -> CProgram
+asUnit (CProgram binds ctorArities ctorTypes impls contexts facts) =
+  let linked = facts.factLinked
+  CProgram binds ctorArities ctorTypes impls contexts { facts |
+    factLinked = { linked | linkedUnit = Some "passcase" },
+  }
 
 subject : String
 subject =
@@ -98,3 +112,25 @@ test "a constrained value runs its body, a constrained function does not" =
   expectEqual
     [("through", True), ("applied", False)]
     (verdicts "uses = [apply through 1, apply applied 1]")
+
+dictUses : String
+dictUses =
+  """
+uses : Tick a => a -> List Int
+uses x = [apply declared x, apply lambda x]
+"""
+
+-- No impl of `declared` or `lambda` here runs a body, but a unit after this one
+-- may declare one that does.
+test "in a unit, a method reached through a dictionary may run a body" = expectAll
+  [
+    expectEqual [("declared", False), ("lambda", False)] (verdicts dictUses),
+    expectEqual
+      [("declared", True), ("lambda", True)]
+      (verdictsIn asUnit dictUses),
+  ]
+
+test "in a unit, an instance selected statically is still read" =
+  expectEqual
+    [("computed", False), ("declared", False)]
+    (verdictsIn asUnit "uses = [apply computed Coin, apply declared 1]")
