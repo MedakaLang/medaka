@@ -2490,6 +2490,10 @@ preludeObjOf _ =
 -- and runCommand takes no environment, and `env` is POSIX on both platforms.  argv[0]
 -- stays the emitter's own absolute path, so its argv[0]-relative asset lookup is
 -- unaffected.
+withEmitHalf : String -> String -> List String -> (String, List String)
+withEmitHalf half prog args =
+  ("env", ["MEDAKA_EMIT_HALF=\{half}", prog] ++ args)
+
 -- The same idiom for a unit build: the emitter writes every unit but the
 -- entry's into [dir], which this makes, and the entry's to stdout.
 withUnitEmit : String -> String -> List String -> <IO> (String, List String)
@@ -2512,10 +2516,6 @@ unitInputsBeside llPath =
   match readFile (joinPath (joinPath (dirOf llPath) "units") "manifest")
     Ok text => filter (/= "") (splitOnChar '\n' text)
     Err _ => []
-
-withEmitHalf : String -> String -> List String -> (String, List String)
-withEmitHalf half prog args =
-  ("env", ["MEDAKA_EMIT_HALF=\{half}", prog] ++ args)
 
 -- Same `env` idiom, for the emit subprocess's #2089 gate (see runBuildNativeRoots's
 -- `boStrictEmit`).  Composes with withEmitHalf — nesting two `env` calls is a plain
