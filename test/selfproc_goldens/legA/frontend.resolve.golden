@@ -350,6 +350,7 @@ restrictResolved : List String -> ResolvedProgram -> ResolvedProgram
 rewriteNonRec : List String -> ResError -> ResError
 sameBinders : List String -> List String -> Bool
 sameCase : Bool -> Bool -> Bool
+sameMember : ImplMethod -> ImplMethod -> Bool
 scopeAdd : String -> Scope -> Scope
 scopeExtend : List String -> Scope -> Scope
 scopeMem : String -> Scope -> Bool

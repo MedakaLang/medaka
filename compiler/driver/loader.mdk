@@ -3343,7 +3343,13 @@ walkGraph parseFn read roots entry graph =
     None => []
   let scope = mintScopeOf deps roots
   let spelled = moduleIdOfPath roots entry
-  let target = match entryUnderRoots roots entry
+  -- An entry that is no file but that [read] serves lies where its path says.
+  let held = match entryUnderRoots roots entry
+    None => match find (r => entryUnder r entry) roots
+      Some root if isSome (read entry) => Some (entry, root)
+      _ => None
+    found => found
+  let target = match held
     Some (path, root) => Found path root
     None => match head roots
       Some first => resolveImport (contextOf graph first) spelled
