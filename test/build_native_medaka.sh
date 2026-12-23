@@ -48,6 +48,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # FP_ENTRY, FP_ROOTS, HASH_KIND, hash_stream, fp_full_file_list, src_fingerprint_full.
 . "$ROOT/test/lib/emitter_fingerprint.sh"
 . "$ROOT/test/lib/builder_share.sh"
+. "$ROOT/test/lib/interface_stamp.sh"
 CC="${CC:-clang}"
 STACK_SIZE="${STACK_SIZE:-0x20000000}"
 
@@ -2072,11 +2073,20 @@ fi
 # fingerprints are unaffected. `--stdlib` is the one list of the modules (core first, in
 # one call so the others share their checking); a module that fails leaves no file and
 # fails the build, its diagnostic naming it.
-if [ "$CLI_STAMP_APPLIES" = "1" ]; then
+#
+# The write is skipped when it would rewrite what is there (iface_fresh,
+# test/lib/interface_stamp.sh): this binary wrote the files from these sources and
+# nothing below stdlib/ changed since.
+IFACE_STAMP="$ROOT/.medaka/stdlib-interfaces.stamp"
+IFACE_SOURCES=""
+[ "${CLI_FP:-}" = "$FP_COMPILER" ] && IFACE_SOURCES="$FP_COMPILER"
+if [ "$CLI_STAMP_APPLIES" = "1" ] && ! iface_fresh "$IFACE_STAMP" "$ROOT/stdlib" "$OUT" "$IFACE_SOURCES"; then
+  rm -f "$IFACE_STAMP"
   if ! MEDAKA_ROOT="$ROOT" "$OUT" interface write --stdlib >"$WORK/iface.out" 2>&1; then
     echo "FAIL: '$OUT interface write --stdlib' failed, so some stdlib interface files (.mdki, .mdke, .mdkd) are not fresh:"
     cat "$WORK/iface.out"; exit 1
   fi
+  iface_stamp "$IFACE_STAMP" "$ROOT/stdlib" "$OUT" "$IFACE_SOURCES"
 fi
 
 # Record WHICH SOURCE this emitter was built from — FP_FULL (compiler + runtime), so
