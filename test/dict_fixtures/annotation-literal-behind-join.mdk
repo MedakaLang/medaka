@@ -1,0 +1,6 @@
+-- The annotation of the fixture beside this one at `Int`: 0 is matched by the first arm.
+f =
+  (y => match y :: []
+    [0] => "z"
+    _ => "n") : Int -> String
+main = println (f 0)

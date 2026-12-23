@@ -145,6 +145,7 @@ import types.tc_unify.{
   refStored,
   settleFieldReads,
   settlePatLitsSince,
+  settlePendingJoins,
   unify,
   unifyIn,
   unifyIntoOrd,
@@ -2642,6 +2643,9 @@ inferAnnotOverVars env e ty =
   let lits0 = listLen mctx.mcCells.patLitDeferred.value
   enterLevel mctx ()
   let (annot, written, sigVars) = inferAscribed env e ty
+  -- A join recorded in the expression can equate one of the annotation's variables with
+  -- another type.
+  settlePendingJoins env.teDyn mctx.mcCells.currentLevel.value
   -- The written type can give a held field read its receiver, and the read can then fix
   -- one of the annotation's variables.
   settleFieldReads mctx False

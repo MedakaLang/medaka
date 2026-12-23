@@ -6487,6 +6487,28 @@ table = [
     pinned = "zzbbbbbbbbbbb\n",
     codes = [],
   },
+  Row {
+    entry = "annotation-literal-behind-join-rejected.mdk",
+    label =
+      "§3 improvement: a literal pattern whose type reaches the annotation's variable through a deferred join of the scrutinee is refused like a direct one (#5828)",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-TYPE-TOO-GENERAL"],
+  },
+  Row {
+    entry = "annotation-literal-behind-join.mdk",
+    label =
+      "the control for the row above: the same expression annotated at Int",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "z\n",
+    codes = [],
+  },
 ]
 
 {- | How many rows `table` owes.
@@ -6498,7 +6520,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 577
+tableRows = 579
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —
