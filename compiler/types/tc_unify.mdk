@@ -1600,7 +1600,7 @@ mentionsOpened mctx q =
 -- which reads as the written bound it is.
 solvedUpper : ModuleCtx -> Option Authority -> Bool
 solvedUpper mctx (Some (AVar cell)) = match !cell
-  ALink _ _ _ =>
+  ALink _ _ _ _ =>
     not (IdMap.has (authvarId cell) mctx.mcCells.indexSubstitutedRef.value)
   AUnbound _ _ _ _ _ => False
 solvedUpper _mctx _ = False
@@ -2279,7 +2279,7 @@ lowerAuthLevels level q =
     (_ cell => match !cell
       AUnbound id lvl top pat name =>
         if lvl > level then cell := AUnbound id level top pat name
-      ALink _ _ _ => ())
+      ALink _ _ _ _ => ())
     ()
     (authVars q)
 
@@ -2317,7 +2317,7 @@ withWrittenDomain written (n, cell) =
           top
           pat
           (Some AuthBinder { abName = n, abDomain = domain })
-    ALink _ _ _ => ()
+    ALink _ _ _ _ => ()
   (n, cell)
 
 -- Every named argument with its written domain, if any.
@@ -3473,7 +3473,7 @@ export
 raiseAuthvarLevel : Int -> Ref Authvar -> Unit
 raiseAuthvarLevel level cell = match !cell
   AUnbound id _ top pat name => cell := AUnbound id level top pat name
-  ALink _ _ _ => ()
+  ALink _ _ _ _ => ()
 
 export
 polarityAt : List Polarity -> Int -> Polarity

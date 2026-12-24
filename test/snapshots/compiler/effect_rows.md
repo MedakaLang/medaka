@@ -1,5 +1,5 @@
 # META
-source_lines=517
+source_lines=519
 stages=DESUGAR,MARK
 # SOURCE
 -- Effect atoms and rows. An atom is a resolved label refined by an authority
@@ -10,14 +10,15 @@ stages=DESUGAR,MARK
 
 import support.util.{anyList, contains, filterList, joinWith, listLen, reverseL}
 import support.opcount.{opBump}
-import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omKeys}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import types.effect_domain.{Param}
 import types.effect_authority.{
-  Authority(..), Authvar, GrantShape(..), authJoin, authSub, authConst,
-  authvarDefaultName, authGrantShape, authIsTop, authNorm, renderAuthorityWith
+  Authority(..), Authvar, GrantShape(..), authJoin, authJoinOnto, authSub,
+  authConst, authvarDefaultName, authGrantShape, authIsTop, authNorm,
+  renderAuthorityWith
 }
 import frontend.ast.{TyConOrigin(..)}
-import map.{Map, has, insert}
+import map.{Map, entries, has, insert}
 
 -- A label is its spelling together with the identity of the declaration it
 -- names: `OriginBuiltin` for the language's own labels, the declaring module
@@ -213,16 +214,23 @@ atomsNorm xs = atomsFromIndex (atomIndex xs omEmpty)
 -- Rows normally contain one or two labels, where a tree would be needless
 -- allocation. Once a row grows past that fixed small case, index by the sort
 -- key. The map's in-order keys also retain the canonical rendering order.
--- `authJoin x old` deliberately matches atomInsert: a later occurrence is
--- joined into the earlier one in the same direction.
-atomIndex : List Atom -> OrdMap Atom -> OrdMap Atom
+-- A label's authorities are gathered latest first and joined at the end, a
+-- later occurrence onto the earlier ones as `atomInsert` joins them.
+atomIndex : List Atom -> OrdMap Gathered -> OrdMap Gathered
 atomIndex [] m = m
 atomIndex (x :: xs) m =
   let k = sortKey x
   let next = match omLookup k m
-    None => x
-    Some old => Atom (atomLabelOf old) (authJoin (atomAuth x) (atomAuth old))
+    None => Gathered (atomLabelOf x) [atomAuth x]
+    Some (Gathered label auths) => Gathered label (atomAuth x :: auths)
   atomIndex xs (omInsert k next m)
+
+-- One label's first spelling and the authorities it was written at.
+data Gathered = Gathered EffLabel (List Authority)
+
+joinGathered : Gathered -> Atom
+joinGathered (Gathered label [auth]) = Atom label auth
+joinGathered (Gathered label auths) = Atom label (authJoinOnto auths)
 
 atomIndexFirst : List Atom -> OrdMap Atom -> OrdMap Atom
 atomIndexFirst [] m = m
@@ -230,14 +238,8 @@ atomIndexFirst (x :: xs) m = match omLookup (sortKey x) m
   None => atomIndexFirst xs (omInsert (sortKey x) x m)
   Some _ => atomIndexFirst xs m
 
-atomsFromIndex : OrdMap Atom -> List Atom
-atomsFromIndex m = atomsFromKeys (omKeys m) m
-
-atomsFromKeys : List String -> OrdMap Atom -> List Atom
-atomsFromKeys [] _ = []
-atomsFromKeys (k :: ks) m = match omLookup k m
-  Some atom => atom :: atomsFromKeys ks m
-  None => atomsFromKeys ks m
+atomsFromIndex : OrdMap Gathered -> List Atom
+atomsFromIndex m = map (kv => joinGathered (snd kv)) (entries m)
 
 export
 atomsUnion : List Atom -> List Atom -> List Atom
@@ -523,11 +525,11 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "filterList" false) (mem "joinWith" false) (mem "listLen" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omKeys" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" false))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" false) (mem "GrantShape" true) (mem "authJoin" false) (mem "authSub" false) (mem "authConst" false) (mem "authvarDefaultName" false) (mem "authGrantShape" false) (mem "authIsTop" false) (mem "authNorm" false) (mem "renderAuthorityWith" false))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" false) (mem "GrantShape" true) (mem "authJoin" false) (mem "authJoinOnto" false) (mem "authSub" false) (mem "authConst" false) (mem "authvarDefaultName" false) (mem "authGrantShape" false) (mem "authIsTop" false) (mem "authNorm" false) (mem "renderAuthorityWith" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true))))
-(DUse false (UseGroup ("map") ((mem "Map" false) (mem "has" false) (mem "insert" false))))
+(DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false) (mem "has" false) (mem "insert" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DData Public "EffLabel" () ((variant "EffLabel" (ConPos (TyCon "String") (TyCon "TyConOrigin")))) ())
 (DData Public "Atom" () ((variant "Atom" (ConPos (TyCon "EffLabel") (TyCon "Authority")))) ())
@@ -587,17 +589,18 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DFunDef false "atomsNorm" ((PList (PVar "x") (PVar "y"))) (EApp (EApp (EVar "atomInsert") (EVar "y")) (EListLit (EVar "x"))))
 (DFunDef false "atomsNorm" ((PList (PVar "x") (PVar "y") (PVar "z"))) (EApp (EApp (EVar "atomInsert") (EVar "z")) (EApp (EApp (EVar "atomInsert") (EVar "y")) (EListLit (EVar "x")))))
 (DFunDef false "atomsNorm" ((PVar "xs")) (EApp (EVar "atomsFromIndex") (EApp (EApp (EVar "atomIndex") (EVar "xs")) (EVar "omEmpty"))))
-(DTypeSig false "atomIndex" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Atom")) (TyApp (TyCon "OrdMap") (TyCon "Atom")))))
+(DTypeSig false "atomIndex" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Gathered")) (TyApp (TyCon "OrdMap") (TyCon "Gathered")))))
 (DFunDef false "atomIndex" ((PList) (PVar "m")) (EVar "m"))
-(DFunDef false "atomIndex" ((PCons (PVar "x") (PVar "xs")) (PVar "m")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "sortKey") (EVar "x"))) (DoLet false false (PVar "next") (EMatch (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m")) (arm (PCon "None") () (EVar "x")) (arm (PCon "Some" (PVar "old")) () (EApp (EApp (EVar "Atom") (EApp (EVar "atomLabelOf") (EVar "old"))) (EApp (EApp (EVar "authJoin") (EApp (EVar "atomAuth") (EVar "x"))) (EApp (EVar "atomAuth") (EVar "old"))))))) (DoExpr (EApp (EApp (EVar "atomIndex") (EVar "xs")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EVar "next")) (EVar "m"))))))
+(DFunDef false "atomIndex" ((PCons (PVar "x") (PVar "xs")) (PVar "m")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "sortKey") (EVar "x"))) (DoLet false false (PVar "next") (EMatch (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m")) (arm (PCon "None") () (EApp (EApp (EVar "Gathered") (EApp (EVar "atomLabelOf") (EVar "x"))) (EListLit (EApp (EVar "atomAuth") (EVar "x"))))) (arm (PCon "Some" (PCon "Gathered" (PVar "label") (PVar "auths"))) () (EApp (EApp (EVar "Gathered") (EVar "label")) (EBinOp "::" (EApp (EVar "atomAuth") (EVar "x")) (EVar "auths")))))) (DoExpr (EApp (EApp (EVar "atomIndex") (EVar "xs")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EVar "next")) (EVar "m"))))))
+(DData Private "Gathered" () ((variant "Gathered" (ConPos (TyCon "EffLabel") (TyApp (TyCon "List") (TyCon "Authority"))))) ())
+(DTypeSig false "joinGathered" (TyFun (TyCon "Gathered") (TyCon "Atom")))
+(DFunDef false "joinGathered" ((PCon "Gathered" (PVar "label") (PList (PVar "auth")))) (EApp (EApp (EVar "Atom") (EVar "label")) (EVar "auth")))
+(DFunDef false "joinGathered" ((PCon "Gathered" (PVar "label") (PVar "auths"))) (EApp (EApp (EVar "Atom") (EVar "label")) (EApp (EVar "authJoinOnto") (EVar "auths"))))
 (DTypeSig false "atomIndexFirst" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Atom")) (TyApp (TyCon "OrdMap") (TyCon "Atom")))))
 (DFunDef false "atomIndexFirst" ((PList) (PVar "m")) (EVar "m"))
 (DFunDef false "atomIndexFirst" ((PCons (PVar "x") (PVar "xs")) (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "sortKey") (EVar "x"))) (EVar "m")) (arm (PCon "None") () (EApp (EApp (EVar "atomIndexFirst") (EVar "xs")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "sortKey") (EVar "x"))) (EVar "x")) (EVar "m")))) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "atomIndexFirst") (EVar "xs")) (EVar "m")))))
-(DTypeSig false "atomsFromIndex" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom"))))
-(DFunDef false "atomsFromIndex" ((PVar "m")) (EApp (EApp (EVar "atomsFromKeys") (EApp (EVar "omKeys") (EVar "m"))) (EVar "m")))
-(DTypeSig false "atomsFromKeys" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))
-(DFunDef false "atomsFromKeys" ((PList) PWild) (EListLit))
-(DFunDef false "atomsFromKeys" ((PCons (PVar "k") (PVar "ks")) (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m")) (arm (PCon "Some" (PVar "atom")) () (EBinOp "::" (EVar "atom") (EApp (EApp (EVar "atomsFromKeys") (EVar "ks")) (EVar "m")))) (arm (PCon "None") () (EApp (EApp (EVar "atomsFromKeys") (EVar "ks")) (EVar "m")))))
+(DTypeSig false "atomsFromIndex" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Gathered")) (TyApp (TyCon "List") (TyCon "Atom"))))
+(DFunDef false "atomsFromIndex" ((PVar "m")) (EApp (EApp (EVar "map") (ELam ((PVar "kv")) (EApp (EVar "joinGathered") (EApp (EVar "snd") (EVar "kv"))))) (EApp (EVar "entries") (EVar "m"))))
 (DTypeSig true "atomsUnion" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))
 (DFunDef false "atomsUnion" ((PVar "a") (PVar "b")) (EApp (EVar "atomsNorm") (EBinOp "++" (EVar "a") (EVar "b"))))
 (DTypeSig true "atomsDiff" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))
@@ -694,11 +697,11 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "filterList" false) (mem "joinWith" false) (mem "listLen" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omKeys" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" false))))
-(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" false) (mem "GrantShape" true) (mem "authJoin" false) (mem "authSub" false) (mem "authConst" false) (mem "authvarDefaultName" false) (mem "authGrantShape" false) (mem "authIsTop" false) (mem "authNorm" false) (mem "renderAuthorityWith" false))))
+(DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" false) (mem "GrantShape" true) (mem "authJoin" false) (mem "authJoinOnto" false) (mem "authSub" false) (mem "authConst" false) (mem "authvarDefaultName" false) (mem "authGrantShape" false) (mem "authIsTop" false) (mem "authNorm" false) (mem "renderAuthorityWith" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true))))
-(DUse false (UseGroup ("map") ((mem "Map" false) (mem "has" false) (mem "insert" false))))
+(DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false) (mem "has" false) (mem "insert" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DData Public "EffLabel" () ((variant "EffLabel" (ConPos (TyCon "String") (TyCon "TyConOrigin")))) ())
 (DData Public "Atom" () ((variant "Atom" (ConPos (TyCon "EffLabel") (TyCon "Authority")))) ())
@@ -758,17 +761,18 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DFunDef false "atomsNorm" ((PList (PVar "x") (PVar "y"))) (EApp (EApp (EVar "atomInsert") (EVar "y")) (EListLit (EVar "x"))))
 (DFunDef false "atomsNorm" ((PList (PVar "x") (PVar "y") (PVar "z"))) (EApp (EApp (EVar "atomInsert") (EVar "z")) (EApp (EApp (EVar "atomInsert") (EVar "y")) (EListLit (EVar "x")))))
 (DFunDef false "atomsNorm" ((PVar "xs")) (EApp (EVar "atomsFromIndex") (EApp (EApp (EVar "atomIndex") (EVar "xs")) (EVar "omEmpty"))))
-(DTypeSig false "atomIndex" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Atom")) (TyApp (TyCon "OrdMap") (TyCon "Atom")))))
+(DTypeSig false "atomIndex" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Gathered")) (TyApp (TyCon "OrdMap") (TyCon "Gathered")))))
 (DFunDef false "atomIndex" ((PList) (PVar "m")) (EVar "m"))
-(DFunDef false "atomIndex" ((PCons (PVar "x") (PVar "xs")) (PVar "m")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "sortKey") (EVar "x"))) (DoLet false false (PVar "next") (EMatch (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m")) (arm (PCon "None") () (EVar "x")) (arm (PCon "Some" (PVar "old")) () (EApp (EApp (EVar "Atom") (EApp (EVar "atomLabelOf") (EVar "old"))) (EApp (EApp (EVar "authJoin") (EApp (EVar "atomAuth") (EVar "x"))) (EApp (EVar "atomAuth") (EVar "old"))))))) (DoExpr (EApp (EApp (EVar "atomIndex") (EVar "xs")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EVar "next")) (EVar "m"))))))
+(DFunDef false "atomIndex" ((PCons (PVar "x") (PVar "xs")) (PVar "m")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "sortKey") (EVar "x"))) (DoLet false false (PVar "next") (EMatch (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m")) (arm (PCon "None") () (EApp (EApp (EVar "Gathered") (EApp (EVar "atomLabelOf") (EVar "x"))) (EListLit (EApp (EVar "atomAuth") (EVar "x"))))) (arm (PCon "Some" (PCon "Gathered" (PVar "label") (PVar "auths"))) () (EApp (EApp (EVar "Gathered") (EVar "label")) (EBinOp "::" (EApp (EVar "atomAuth") (EVar "x")) (EVar "auths")))))) (DoExpr (EApp (EApp (EVar "atomIndex") (EVar "xs")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EVar "next")) (EVar "m"))))))
+(DData Private "Gathered" () ((variant "Gathered" (ConPos (TyCon "EffLabel") (TyApp (TyCon "List") (TyCon "Authority"))))) ())
+(DTypeSig false "joinGathered" (TyFun (TyCon "Gathered") (TyCon "Atom")))
+(DFunDef false "joinGathered" ((PCon "Gathered" (PVar "label") (PList (PVar "auth")))) (EApp (EApp (EVar "Atom") (EVar "label")) (EVar "auth")))
+(DFunDef false "joinGathered" ((PCon "Gathered" (PVar "label") (PVar "auths"))) (EApp (EApp (EVar "Atom") (EVar "label")) (EApp (EVar "authJoinOnto") (EVar "auths"))))
 (DTypeSig false "atomIndexFirst" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Atom")) (TyApp (TyCon "OrdMap") (TyCon "Atom")))))
 (DFunDef false "atomIndexFirst" ((PList) (PVar "m")) (EVar "m"))
 (DFunDef false "atomIndexFirst" ((PCons (PVar "x") (PVar "xs")) (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "sortKey") (EVar "x"))) (EVar "m")) (arm (PCon "None") () (EApp (EApp (EVar "atomIndexFirst") (EVar "xs")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "sortKey") (EVar "x"))) (EVar "x")) (EVar "m")))) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "atomIndexFirst") (EVar "xs")) (EVar "m")))))
-(DTypeSig false "atomsFromIndex" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom"))))
-(DFunDef false "atomsFromIndex" ((PVar "m")) (EApp (EApp (EVar "atomsFromKeys") (EApp (EVar "omKeys") (EVar "m"))) (EVar "m")))
-(DTypeSig false "atomsFromKeys" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))
-(DFunDef false "atomsFromKeys" ((PList) PWild) (EListLit))
-(DFunDef false "atomsFromKeys" ((PCons (PVar "k") (PVar "ks")) (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m")) (arm (PCon "Some" (PVar "atom")) () (EBinOp "::" (EVar "atom") (EApp (EApp (EVar "atomsFromKeys") (EVar "ks")) (EVar "m")))) (arm (PCon "None") () (EApp (EApp (EVar "atomsFromKeys") (EVar "ks")) (EVar "m")))))
+(DTypeSig false "atomsFromIndex" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Gathered")) (TyApp (TyCon "List") (TyCon "Atom"))))
+(DFunDef false "atomsFromIndex" ((PVar "m")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "kv")) (EApp (EVar "joinGathered") (EApp (EVar "snd") (EVar "kv"))))) (EApp (EVar "entries") (EVar "m"))))
 (DTypeSig true "atomsUnion" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))
 (DFunDef false "atomsUnion" ((PVar "a") (PVar "b")) (EApp (EVar "atomsNorm") (EBinOp "++" (EVar "a") (EVar "b"))))
 (DTypeSig true "atomsDiff" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))

@@ -1,5 +1,5 @@
 # META
-source_lines=1025
+source_lines=1068
 stages=DESUGAR,MARK
 # SOURCE
 -- Concrete authority domains: the lattice each effect label's parameter is
@@ -928,6 +928,49 @@ pathCovers : Param -> Param -> Bool
 pathCovers q p =
   dsubN p q && (paramSpelling p == paramSpelling q || not (dsubN q p))
 
+-- Whether the antichain of [ps] is one list of elements however they are
+-- grouped before it is taken: one domain, and no two elements that stand for
+-- each other yet are written differently. A Product's elements are regrouped
+-- along an axis, and a path beside a text element is compared in the covering
+-- side's order, so neither is known to be.
+export
+joinsInAnyGrouping : List Param -> Bool
+joinsInAnyGrouping [] = True
+joinsInAnyGrouping (p :: ps) = match p
+  PUnit =>
+    allList
+      (q => match q
+        PUnit => True
+        _ => False)
+      ps
+  PPrefix _ =>
+    allList
+      (q => match q
+        PPrefix _ => True
+        _ => False)
+      ps
+  PSet _ =>
+    allList
+      (q => match q
+        PSet _ => True
+        _ => False)
+      ps
+  PPath _ =>
+    allList
+      (q => match q
+        PPath (Some s) => paramSpelling q == s
+        PPath None => True
+        _ => False)
+      (p :: ps)
+  PProgram _ =>
+    allList
+      (q => match q
+        PProgram (Some s) => paramSpelling q == s
+        PProgram None => True
+        _ => False)
+      (p :: ps)
+  PProduct _ => False
+
 paramSpelling : Param -> String
 paramSpelling (PPrefix (Some s)) = s
 paramSpelling (PPath (Some s)) = pathSpelling s
@@ -1341,6 +1384,9 @@ retagParam _ p = p
 (DFunDef false "keepMaximalPath" ((PVar "p") (PVar "acc")) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "q")) (EApp (EApp (EVar "pathCovers") (EVar "q")) (EVar "p")))) (EVar "acc")) (EVar "acc") (EBinOp "::" (EVar "p") (EApp (EApp (EVar "filterList") (ELam ((PVar "q")) (EApp (EVar "not") (EApp (EApp (EVar "pathCovers") (EVar "p")) (EVar "q"))))) (EVar "acc")))))
 (DTypeSig false "pathCovers" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "Bool"))))
 (DFunDef false "pathCovers" ((PVar "q") (PVar "p")) (EBinOp "&&" (EApp (EApp (EVar "dsubN") (EVar "p")) (EVar "q")) (EBinOp "||" (EBinOp "==" (EApp (EVar "paramSpelling") (EVar "p")) (EApp (EVar "paramSpelling") (EVar "q"))) (EApp (EVar "not") (EApp (EApp (EVar "dsubN") (EVar "q")) (EVar "p"))))))
+(DTypeSig true "joinsInAnyGrouping" (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyCon "Bool")))
+(DFunDef false "joinsInAnyGrouping" ((PList)) (EVar "True"))
+(DFunDef false "joinsInAnyGrouping" ((PCons (PVar "p") (PVar "ps"))) (EMatch (EVar "p") (arm (PCon "PUnit") () (EApp (EApp (EVar "allList") (ELam ((PVar "q")) (EMatch (EVar "q") (arm (PCon "PUnit") () (EVar "True")) (arm PWild () (EVar "False"))))) (EVar "ps"))) (arm (PCon "PPrefix" PWild) () (EApp (EApp (EVar "allList") (ELam ((PVar "q")) (EMatch (EVar "q") (arm (PCon "PPrefix" PWild) () (EVar "True")) (arm PWild () (EVar "False"))))) (EVar "ps"))) (arm (PCon "PSet" PWild) () (EApp (EApp (EVar "allList") (ELam ((PVar "q")) (EMatch (EVar "q") (arm (PCon "PSet" PWild) () (EVar "True")) (arm PWild () (EVar "False"))))) (EVar "ps"))) (arm (PCon "PPath" PWild) () (EApp (EApp (EVar "allList") (ELam ((PVar "q")) (EMatch (EVar "q") (arm (PCon "PPath" (PCon "Some" (PVar "s"))) () (EBinOp "==" (EApp (EVar "paramSpelling") (EVar "q")) (EVar "s"))) (arm (PCon "PPath" (PCon "None")) () (EVar "True")) (arm PWild () (EVar "False"))))) (EBinOp "::" (EVar "p") (EVar "ps")))) (arm (PCon "PProgram" PWild) () (EApp (EApp (EVar "allList") (ELam ((PVar "q")) (EMatch (EVar "q") (arm (PCon "PProgram" (PCon "Some" (PVar "s"))) () (EBinOp "==" (EApp (EVar "paramSpelling") (EVar "q")) (EVar "s"))) (arm (PCon "PProgram" (PCon "None")) () (EVar "True")) (arm PWild () (EVar "False"))))) (EBinOp "::" (EVar "p") (EVar "ps")))) (arm (PCon "PProduct" PWild) () (EVar "False"))))
 (DTypeSig false "paramSpelling" (TyFun (TyCon "Param") (TyCon "String")))
 (DFunDef false "paramSpelling" ((PCon "PPrefix" (PCon "Some" (PVar "s")))) (EVar "s"))
 (DFunDef false "paramSpelling" ((PCon "PPath" (PCon "Some" (PVar "s")))) (EApp (EVar "pathSpelling") (EVar "s")))
@@ -1699,6 +1745,9 @@ retagParam _ p = p
 (DFunDef false "keepMaximalPath" ((PVar "p") (PVar "acc")) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "q")) (EApp (EApp (EVar "pathCovers") (EVar "q")) (EVar "p")))) (EVar "acc")) (EVar "acc") (EBinOp "::" (EVar "p") (EApp (EApp (EVar "filterList") (ELam ((PVar "q")) (EApp (EVar "not") (EApp (EApp (EVar "pathCovers") (EVar "p")) (EVar "q"))))) (EVar "acc")))))
 (DTypeSig false "pathCovers" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "Bool"))))
 (DFunDef false "pathCovers" ((PVar "q") (PVar "p")) (EBinOp "&&" (EApp (EApp (EVar "dsubN") (EVar "p")) (EVar "q")) (EBinOp "||" (EBinOp "==" (EApp (EVar "paramSpelling") (EVar "p")) (EApp (EVar "paramSpelling") (EVar "q"))) (EApp (EVar "not") (EApp (EApp (EVar "dsubN") (EVar "q")) (EVar "p"))))))
+(DTypeSig true "joinsInAnyGrouping" (TyFun (TyApp (TyCon "List") (TyCon "Param")) (TyCon "Bool")))
+(DFunDef false "joinsInAnyGrouping" ((PList)) (EVar "True"))
+(DFunDef false "joinsInAnyGrouping" ((PCons (PVar "p") (PVar "ps"))) (EMatch (EVar "p") (arm (PCon "PUnit") () (EApp (EApp (EVar "allList") (ELam ((PVar "q")) (EMatch (EVar "q") (arm (PCon "PUnit") () (EVar "True")) (arm PWild () (EVar "False"))))) (EVar "ps"))) (arm (PCon "PPrefix" PWild) () (EApp (EApp (EVar "allList") (ELam ((PVar "q")) (EMatch (EVar "q") (arm (PCon "PPrefix" PWild) () (EVar "True")) (arm PWild () (EVar "False"))))) (EVar "ps"))) (arm (PCon "PSet" PWild) () (EApp (EApp (EVar "allList") (ELam ((PVar "q")) (EMatch (EVar "q") (arm (PCon "PSet" PWild) () (EVar "True")) (arm PWild () (EVar "False"))))) (EVar "ps"))) (arm (PCon "PPath" PWild) () (EApp (EApp (EVar "allList") (ELam ((PVar "q")) (EMatch (EVar "q") (arm (PCon "PPath" (PCon "Some" (PVar "s"))) () (EBinOp "==" (EApp (EVar "paramSpelling") (EVar "q")) (EVar "s"))) (arm (PCon "PPath" (PCon "None")) () (EVar "True")) (arm PWild () (EVar "False"))))) (EBinOp "::" (EVar "p") (EVar "ps")))) (arm (PCon "PProgram" PWild) () (EApp (EApp (EVar "allList") (ELam ((PVar "q")) (EMatch (EVar "q") (arm (PCon "PProgram" (PCon "Some" (PVar "s"))) () (EBinOp "==" (EApp (EVar "paramSpelling") (EVar "q")) (EVar "s"))) (arm (PCon "PProgram" (PCon "None")) () (EVar "True")) (arm PWild () (EVar "False"))))) (EBinOp "::" (EVar "p") (EVar "ps")))) (arm (PCon "PProduct" PWild) () (EVar "False"))))
 (DTypeSig false "paramSpelling" (TyFun (TyCon "Param") (TyCon "String")))
 (DFunDef false "paramSpelling" ((PCon "PPrefix" (PCon "Some" (PVar "s")))) (EVar "s"))
 (DFunDef false "paramSpelling" ((PCon "PPath" (PCon "Some" (PVar "s")))) (EApp (EVar "pathSpelling") (EVar "s")))
