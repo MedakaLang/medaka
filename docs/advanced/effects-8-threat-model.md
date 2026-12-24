@@ -74,7 +74,8 @@ through a link in `tools/` that leads out of it does not start.
 Some grants look like a bound and are not one. `medaka run --policy` prints a
 warning, and runs the program all the same, when the policy's elements grant
 writing a file that its `Exec` elements grant starting, when they grant
-writing the policy file or the program's source, when a `Net` element is a
+writing the policy file, the program's source, a module it imports or a
+`medaka.toml` it is read under, when a `Net` element is a
 host pattern, and when `FileRead` is narrowed beside an `Exec` granted whole.
 "Allowed on purpose" and "What the kernel holds" below say why each matters. A
 label granted whole, such as `FileWrite = true`, gets no warning of its own: it
@@ -455,7 +456,20 @@ system:
 - **The policy file and the program's source.** A run reads both once, when it
   starts, so a program cannot change what it is held to. One that is granted
   `FileWrite` over either changes what the next run is granted, or what it
-  does. Keep both outside every write grant.
+  does. Keep both outside every write grant. The source is every module the
+  program imports and the `medaka.toml` of its project and of each
+  dependency: a manifest that gains `allow-internal = true` lifts a check
+  from every later run in the project. `run --policy` warns when a write
+  element admits any of them.
+
+- **A repository's own git configuration.** `medaka check --changed`,
+  `medaka test <dir>`, `medaka build --stamp-build` and the MCP server's
+  check ask `git` about the directory. Git runs programs that the
+  directory's `.git/config` names. A clone does not carry that file; a
+  directory unpacked from an archive does. These calls turn off the
+  file-system monitor and hooks. A filter that `.gitattributes` assigns and
+  `.git/config` defines still runs when git compares a changed file, here as
+  for any `git status` in that directory.
 
 The rest of the standard library is ordinary Medaka, checked like your own code.
 
