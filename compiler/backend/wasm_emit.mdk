@@ -25,16 +25,6 @@ import backend.wasm_demand.{JsImport(..), WasmDemand(..)}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 import backend.global_plan.{ModuleInit(..), initialisedModules}
 import ir.core_walk.{armChildren, guardBinders, patBinders}
--- lint-disable-file rule-prefer-assign-op
--- ⚠️ The `setRef r v` -> `r := v` migration DELIBERATELY SKIPS this file (#1746).
--- `test/wasm/diff_wasm_typed.sh` pins ~60 of this file's `setRef` call sites as
--- LITERAL SOURCE TEXT (the leaf-demand carrier ratchets), including NEGATIVE regex
--- checks asserting a given writer does NOT exist — and a negative check that is not
--- taught the `:=` spelling stops seeing a rogue writer, i.e. fails OPEN. Migrating
--- the calls without rewriting that suite in lockstep would silently weaken a
--- soundness ratchet for a purely stylistic gain, so the two move together or not at
--- all. #1746 does both.
---
 -- ── Value initialisation ────────────────────────────────────────────
 -- Strict: one `$f.init.<module>` per module with a value stores that module's values
 -- in `GlobalInitPlan.moduleOrder`; the module's `start` function calls them in module
@@ -633,7 +623,7 @@ seedPhysicalW : WasmEmit -> WasmDemandPlan -> Unit
 seedPhysicalW emit physical =
   seedDemandW emit physical.representation
   forEachU
-    ((name, cell) => setRef cell (hasWasmHelper physical name))
+    ((name, cell) => cell := hasWasmHelper physical name)
     [
       ("strLeafRuntimeLines", emit.useStrLeaf),
       ("strSearchRuntimeLines", emit.useStrSearch),
@@ -648,9 +638,9 @@ seedPhysicalW emit physical =
       ("stderrByteImportLines", emit.trapImportNeeded),
       ("trapIntRuntimeLines", emit.trapIntNeeded),
     ]
-  setRef emit.intRtUsed physical.intHelpers
-  setRef emit.siteRtUsed physical.siteRuntime
-  setRef emit.siteNonexhUsed physical.nonexhaustiveRuntime
+  emit.intRtUsed := physical.intHelpers
+  emit.siteRtUsed := physical.siteRuntime
+  emit.siteNonexhUsed := physical.nonexhaustiveRuntime
 
 -- ── program info threaded through the ref-mode emitter ───────────────────────
 -- WasmProgramIndex owns the declaration-derived function, value, constructor,
@@ -1228,7 +1218,7 @@ noteGapW prog reason =
 
 noteGapAtW : WasmEmit -> String -> String -> Unit
 noteGapAtW emit binding reason =
-  setRef emit.gapLog ("\{binding}\t\{reason}" :: !emit.gapLog)
+  emit.gapLog := "\{binding}\t\{reason}" :: !emit.gapLog
 
 -- typed gap-tolerant variants, one per return shape the `gap` call sites need.
 -- Each records (census mode) or panics (default), returning a placeholder.
@@ -1369,9 +1359,9 @@ freshStrSeg prog bytes =
     Some i => i
     None =>
       let i = !emit.nextStringSegmentId
-      setRef emit.nextStringSegmentId (i + 1)
-      setRef emit.stringSegments ((i, bytes) :: !emit.stringSegments)
-      setRef emit.strSegIds (omInsert key i !emit.strSegIds)
+      emit.nextStringSegmentId := i + 1
+      emit.stringSegments := (i, bytes) :: !emit.stringSegments
+      emit.strSegIds := omInsert key i !emit.strSegIds
       registerW
         emit
         (declareSymbol
@@ -1401,7 +1391,7 @@ strSegKey bytes = joinWith "," (map intToString bytes)
 freshLamId : WasmEmit -> Int
 freshLamId emit =
   let n = !emit.nextLambdaId
-  setRef emit.nextLambdaId (n + 1)
+  emit.nextLambdaId := n + 1
   n
 
 -- Lift the definition [def] of function [name], whose shape is [shape].  The
@@ -1411,7 +1401,7 @@ addLifted : Prog -> String -> WasmShape -> List String -> Unit
 addLifted prog name shape def =
   let emit = progEmit prog
   let _ = if progUseClos prog then defineFnW prog name shape
-  setRef emit.liftedDefinitions (def :: !emit.liftedDefinitions)
+  emit.liftedDefinitions := def :: !emit.liftedDefinitions
 
 -- addLifted, but keyed by a unique define name: a second call
 -- with an already-seen name is a no-op, so a point-free ctor/extern used at N sites
@@ -1422,9 +1412,7 @@ addLiftedNamed prog name shape def =
   if omHasKey name !emit.liftedDefinitionNames then
     ()
   else
-    setRef
-      emit.liftedDefinitionNames
-      (omInsert name () !emit.liftedDefinitionNames)
+    emit.liftedDefinitionNames := omInsert name () !emit.liftedDefinitionNames
     addLifted prog name shape def
 
 -- the shape of a `$codety` function: its self and its argument array
@@ -1439,8 +1427,8 @@ registerW : WasmEmit ->
   (SymbolRegistry -> Result SymbolDefect SymbolRegistry) ->
   Unit
 registerW emit step = match step !emit.symbols
-  Ok reg => setRef emit.symbols reg
-  Err d => setRef emit.symbolDefects (d :: !emit.symbolDefects)
+  Ok reg => emit.symbols := reg
+  Err d => emit.symbolDefects := d :: !emit.symbolDefects
 
 -- a physical name as the registry keys it: without its `$`
 symNameW : String -> String
@@ -1475,11 +1463,11 @@ callFnAtW emit origin end target operands =
     origin
     !emit.callCoverage)
     Ok (reg, coverage, text) =>
-      setRef emit.symbols reg
-      setRef emit.callCoverage coverage
+      emit.symbols := reg
+      emit.callCoverage := coverage
       text
     Err d =>
-      setRef emit.symbolDefects (d :: !emit.symbolDefects)
+      emit.symbolDefects := d :: !emit.symbolDefects
       ""
 
 -- `call $<name>` of a runtime helper or host import, with [operands] operands
@@ -1650,12 +1638,11 @@ hoistConstW prog ty initBody =
           (WasmGlobal (symNameW g))
           GlobalDecl
           (progFnCtx prog).origin)
-      setRef emit.nextConstClosId (!emit.nextConstClosId + 1)
-      setRef emit.constClosIdx (omInsert initBody g !emit.constClosIdx)
-      setRef
-        emit.constClosCells
-        (ConstCell { global = g, ty = ty, init = initBody }
-          :: !emit.constClosCells)
+      emit.nextConstClosId := !emit.nextConstClosId + 1
+      emit.constClosIdx := omInsert initBody g !emit.constClosIdx
+      emit.constClosCells :=
+        ConstCell { global = g, ty = ty, init = initBody }
+          :: !emit.constClosCells
       [globalW prog "global.get" g]
 
 -- The longest string, in bytes, a static root spells with `array.new_fixed`: each byte
@@ -1683,9 +1670,9 @@ staticOpOk ins =
 emitStaticRef : Prog -> Env -> Int -> CExpr -> List String
 emitStaticRef prog env d x =
   let emit = progEmit prog
-  setRef emit.inStatic True
+  emit.inStatic := True
   let ins = emitRefExpr prog env d x
-  setRef emit.inStatic False
+  emit.inStatic := False
   if all staticOpOk ins then
     hoistConstW prog "eq" ("\n    " ++ joinWith "\n    " ins ++ "\n  ")
   else if any (i => startsWith "array.new_fixed $u8arr" i) ins then
@@ -1940,7 +1927,7 @@ emitFnsGapsW prog fragments xs0 = go xs0
         emitRefFnBind
           (progWithCensus ("fn " ++ name) prog)
           (CBind name cs site bid)
-      setRef fragments (lines :: !fragments)
+      fragments := lines :: !fragments
       go rest
 
 emitImplsGapsW : Prog -> Ref (List (List String)) -> List ImplG -> Unit
@@ -1950,7 +1937,7 @@ emitImplsGapsW prog fragments xs0 = go xs0
     go ((g@(ImplG method headTag _ _ _ _)) :: rest) =
       let lines =
         emitImplGroup (progWithCensus "impl \{method}@\{headTag}" prog) g
-      setRef fragments (lines :: !fragments)
+      fragments := lines :: !fragments
       go rest
 
 emitValsGapsW : Prog -> Ref (List (List String)) -> List CBind -> Unit
@@ -1959,7 +1946,7 @@ emitValsGapsW prog fragments xs0 = go xs0
     go [] = ()
     go (b :: rest) =
       let lines = emitRefValInit (progWithCensus ("val " ++ bindName b) prog) b
-      setRef fragments (lines :: !fragments)
+      fragments := lines :: !fragments
       go rest
 
 externFamilyW : WasmEmit -> String -> Option WasmFamily
@@ -2012,39 +1999,39 @@ fileBoundEnterW prog env d g mode keep =
 seedDemandW : WasmEmit -> WasmDemand -> Unit
 seedDemandW emit d =
   forEachU (u => noteWasmUse emit u) d.uses
-  let _ = if d.refBox then setRef emit.useRefBox True
-  let _ = if d.divGuard then setRef emit.useDivGuard True
-  setRef emit.tupleArities (reverseL d.tupleArities)
+  if d.refBox then emit.useRefBox := True
+  if d.divGuard then emit.useDivGuard := True
+  emit.tupleArities := reverseL d.tupleArities
 
 -- The `WasmEmit` flag that carries one catalog demand.
 noteWasmUse : WasmEmit -> WasmUse -> Unit
-noteWasmUse emit UseStr = setRef emit.useStr True
-noteWasmUse emit UseStrLeaf = setRef emit.useStrLeaf True
-noteWasmUse emit UseRng = setRef emit.useRng True
-noteWasmUse emit UseHash = setRef emit.useHash True
-noteWasmUse emit UseFloat = setRef emit.useFloat True
-noteWasmUse emit UseU64 = setRef emit.useU64 True
-noteWasmUse emit UseI64 = setRef emit.useI64 True
+noteWasmUse emit UseStr = emit.useStr := True
+noteWasmUse emit UseStrLeaf = emit.useStrLeaf := True
+noteWasmUse emit UseRng = emit.useRng := True
+noteWasmUse emit UseHash = emit.useHash := True
+noteWasmUse emit UseFloat = emit.useFloat := True
+noteWasmUse emit UseU64 = emit.useU64 := True
+noteWasmUse emit UseI64 = emit.useI64 := True
 -- the libm and clock imports are the extern's own host keys (`EmitPlan.hostKeys`)
 noteWasmUse _ UseMath = ()
 noteWasmUse _ UseFloatStr = ()
-noteWasmUse emit UseFloatHash = setRef emit.useFloatHash True
-noteWasmUse emit UseFloatRng = setRef emit.useFloatRng True
-noteWasmUse emit UseStrSearch = setRef emit.useStrSearch True
-noteWasmUse emit UseStrCodec = setRef emit.useStrCodec True
-noteWasmUse emit UseArray = setRef emit.useArray True
-noteWasmUse emit UseList = setRef emit.useList True
-noteWasmUse emit UseCharFromCode = setRef emit.useCharFromCode True
-noteWasmUse emit UseCharClass = setRef emit.useCharClass True
-noteWasmUse emit UseEPut = setRef emit.useEPut True
-noteWasmUse emit UseByteBlock = setRef emit.useByteBlock True
+noteWasmUse emit UseFloatHash = emit.useFloatHash := True
+noteWasmUse emit UseFloatRng = emit.useFloatRng := True
+noteWasmUse emit UseStrSearch = emit.useStrSearch := True
+noteWasmUse emit UseStrCodec = emit.useStrCodec := True
+noteWasmUse emit UseArray = emit.useArray := True
+noteWasmUse emit UseList = emit.useList := True
+noteWasmUse emit UseCharFromCode = emit.useCharFromCode := True
+noteWasmUse emit UseCharClass = emit.useCharClass := True
+noteWasmUse emit UseEPut = emit.useEPut := True
+noteWasmUse emit UseByteBlock = emit.useByteBlock := True
 noteWasmUse _ UseArgs = ()
-noteWasmUse emit UseFileBytes = setRef emit.useFileBytes True
+noteWasmUse emit UseFileBytes = emit.useFileBytes := True
 noteWasmUse _ UseStdinBytes = ()
 noteWasmUse _ UseClock = ()
-noteWasmUse emit UseStrToInt = setRef emit.useStrToInt True
-noteWasmUse emit UseStrReverse = setRef emit.useStrReverse True
-noteWasmUse emit UseStrJoin = setRef emit.useStrJoin True
+noteWasmUse emit UseStrToInt = emit.useStrToInt := True
+noteWasmUse emit UseStrReverse = emit.useStrReverse := True
+noteWasmUse emit UseStrJoin = emit.useStrJoin := True
 cFieldExpr : CField -> CExpr
 cFieldExpr (CField _ _ e) = e
 
@@ -2149,24 +2136,21 @@ mintLocalW prog name bid =
     let ctx = progFnCtx prog
     let key = rawSlotKeyW (intToString (binderOrdinal bid)) name
     let index = ctx.nextLocal.value
-    setRef ctx.nextLocal (index + 1)
-    setRef
-      ctx.localSlots
-      (omInsert key (LocalSlot index WInt63) ctx.localSlots.value)
-    setRef ctx.localTypes (WInt63 :: ctx.localTypes.value)
+    ctx.nextLocal := index + 1
+    ctx.localSlots := omInsert key (LocalSlot index WInt63) ctx.localSlots.value
+    ctx.localTypes := WInt63 :: ctx.localTypes.value
 
 installRawParamsW : Prog -> Int -> List Pat -> Unit
-installRawParamsW prog index [] = setRef (progFnCtx prog).nextLocal index
+installRawParamsW prog index [] = (progFnCtx prog).nextLocal := index
 installRawParamsW prog index (pat :: rest) =
   let ctx = progFnCtx prog
   let _ = match pat
     PVar x _ bid =>
-      setRef
-        ctx.localSlots
-        (omInsert
+      ctx.localSlots :=
+        omInsert
           (rawSlotKeyW (intToString (binderOrdinal bid)) x)
           (LocalSlot index WInt63)
-          ctx.localSlots.value)
+          ctx.localSlots.value
     _ => ()
   installRawParamsW prog (index + 1) rest
 
@@ -2287,7 +2271,7 @@ emitRefProgram prog plan groups =
   -- BEFORE emitting fns, so emitRefFnBind can route a group member to the
   -- dest-passing reset-wrapper + inner-loop emit.
   let dispGroups = plan.dispGroups
-  setRef (progEmit prog).wDispGroups dispGroups
+  (progEmit prog).wDispGroups := dispGroups
   -- W8: the SplitMix64 seed lives in a mutable i64 global (emitted before the value globals).
   let rngGlobal =
     if (progEmit prog).useRng.value then rngStateGlobalLines else []
@@ -5312,14 +5296,14 @@ trapMsgCall emit text = match omLookup text !emit.trapMsgIds
   Some k => [trapCallW emit ("trapmsg_" ++ intToString k) 0]
   None =>
     let k = omSize !emit.trapMsgIds
-    setRef emit.trapMsgIds (omInsert text k !emit.trapMsgIds)
+    emit.trapMsgIds := omInsert text k !emit.trapMsgIds
     let def =
       ["  (func $trapmsg_" ++ intToString k]
         ++ map
           ("    " ++ _)
           (flatMap (trapWordInstr emit) (textWords (strBytesW text)))
         ++ ["  )"]
-    setRef emit.trapMsgFns (reverseL def ++ !emit.trapMsgFns)
+    emit.trapMsgFns := reverseL def ++ !emit.trapMsgFns
     registerW
       emit
       (defineSymbol
@@ -6056,13 +6040,11 @@ emitStrExternRef prog env d "stringFromUtf8Bytes" [a] =
     ++ ["ref.cast (ref $arr)", rtCallW prog "mdk_utf8_bytes_to_str" 1]
 emitStrExternRef prog _env _d "stringFromUtf8Bytes" _ =
   gapLP prog "wasm W11b: stringFromUtf8Bytes takes exactly one argument"
--- W11b: charFromCode : Int -> Option Char.  Range-check the i31 Int (valid = 0..0x10FFFF
--- EXCLUDING surrogates 0xD800..0xDFFF, byte-identical to medaka_rt.c mdk_char_from_code)
--- → Some <char i31> (struct.new $C_Some, ordinal 0) / None (i31 ordinal 1).  Inlined
--- (peer to the runtime-built stringIndexOf Option, but small enough to emit directly).
+-- charFromCode : Int -> Option Char.  The helper range-checks the whole Int, so one no
+-- i31 holds is `None`, as on native.
 emitStrExternRef prog env d "charFromCode" [a] =
   emitRefExpr prog env d a
-    ++ ["ref.cast (ref i31)", "i31.get_s", rtCallW prog "mdk_char_from_code" 1]
+    ++ [unboxIntW prog, rtCallW prog "mdk_char_from_code" 1]
 emitStrExternRef prog _env _d "charFromCode" _ =
   gapLP prog "wasm W11b: charFromCode takes exactly one argument"
 -- W9: debugStringLit s : $str -> $str (quote+escape with double-quotes).
@@ -6340,7 +6322,8 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
     -- args takes a Unit (dropped); exit takes an i31 Int.  Each routes through the
     -- byte-channel host-import runtime (ioHostRuntimeLines).  readFile returns a Result
     -- (ref eq), fileExists a Bool i31, getEnv an Option (ref eq), args a List (ref eq),
-    -- exit traps (mdk_exit + unreachable, stack-polymorphic like panic).
+    -- exit traps (mdk_exit + unreachable, stack-polymorphic like panic).  The host takes
+    -- the code's low 32 bits, as C's `exit(int)` does.
     -- A file extern whose path is an authority takes its grant last
     -- (EFFECTS-SEMANTICS §8), and its runtime body hands both to the host, which
     -- confines the path (`ioHostRuntimeLines`).
@@ -6444,8 +6427,8 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
     go "exit" [code] =
       emitRefExpr prog env d code
         ++ [
-          "ref.cast (ref i31)",
-          "i31.get_s",
+          unboxIntW prog,
+          "i32.wrap_i64",
           rtCallW prog "mdk_exit" 1,
           "unreachable",
         ]
@@ -10512,7 +10495,7 @@ w7Local : Prog -> WN.WasmGeneratedFamily -> Int -> String
 w7Local prog family depth =
   let name = WN.wasmName (WN.WSyntheticLocal family depth)
   let ctx = progFnCtx prog
-  setRef ctx.w7Used (omInsert name depth !ctx.w7Used)
+  ctx.w7Used := omInsert name depth !ctx.w7Used
   "$" ++ name
 
 -- The `(local …)` lines for the W7 locals the body emitted with [prog] recorded, over

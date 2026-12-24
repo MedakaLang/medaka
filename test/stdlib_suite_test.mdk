@@ -94,11 +94,8 @@ import test_process.{
    two arms stop agreeing, and then by moving to a one-arm engine with the
    reason written down, never by dropping the second spawn.
 
-   `Vm` is the VM arm alone, and `Eval` the tree evaluator alone. The tree
-   evaluator is slower than the VM by an order of magnitude on these
-   modules and the VM covers the same ground, so `Eval` is kept only for a
-   module no other runner can execute. -}
-data Engine = Eval | Vm | NativeCapability | NativeSpeed | VmAndNative
+   `Vm` is the VM arm alone. -}
+data Engine = Vm | NativeCapability | NativeSpeed | VmAndNative
 
 -- The extra `medaka test` arguments a module is spawned with.
 --
@@ -106,7 +103,6 @@ data Engine = Eval | Vm | NativeCapability | NativeSpeed | VmAndNative
 -- `engineArms` matches it before it can reach here, and its arm below
 -- exists only because this function must be total.
 engineArgs : Engine -> List String
-engineArgs Eval = ["--engines", "eval"]
 engineArgs Vm = ["--engines", "vm"]
 engineArgs NativeCapability = ["--native"]
 engineArgs NativeSpeed = ["--native"]
@@ -115,7 +111,6 @@ engineArgs VmAndNative = []
 -- How a module's engine is named in this gate's own failure message, so a
 -- spawn error says which arm produced it.
 engineLabel : Engine -> String
-engineLabel Eval = "eval"
 engineLabel Vm = "vm"
 engineLabel NativeCapability = "native (capability)"
 engineLabel NativeSpeed = "native (speed)"
@@ -147,13 +142,6 @@ engineLabel VmAndNative = "vm+native"
    call `runCommandBatch` in the module that declares the extern, and the
    eval arm reports a capability error naming it a "user-declared FFI
    extern" that `medaka run` cannot call.
-
-   `core` is `Eval`: `medaka test --native stdlib/core.mdk` and `medaka
-   test --engines vm stdlib/core.mdk` both skip its DOCTESTS with a loud
-   named skip citing #1334 (the prelude cannot be built as a program), and
-   `test/diff_compiler_test_native.sh` asserts on the native one. Its 36
-   `prop` declarations run on every engine; only its 119 doctest lines need
-   the tree evaluator. The row moves to `VmAndNative` when #1334 closes.
 
    `async` is `Vm` for a reason that is a bug rather than a policy: its
    native doctest build fails whole-file, so the native arm runs none of its
@@ -232,7 +220,7 @@ suites = [
   ("bytes_stack_test", (1, NativeSpeed)),
   ("bytes_test", (7, VmAndNative)),
   ("container_alloc_test", (5, VmAndNative)),
-  ("core", (154, Eval)),
+  ("core", (154, VmAndNative)),
   ("core_stack_test", (8, NativeSpeed)),
   ("core_test", (145, VmAndNative)),
   ("crypto/hmac", (12, VmAndNative)),
@@ -446,7 +434,6 @@ modulePath name = underRoot "stdlib/\{name}.mdk"
    `agreeingArms` must see each engine's count apart. -}
 engineArms : Engine -> List (List String)
 engineArms VmAndNative = [["--engines", "vm"], ["--native"]]
-engineArms Eval = [engineArgs Eval]
 engineArms Vm = [engineArgs Vm]
 engineArms NativeCapability = [engineArgs NativeCapability]
 engineArms NativeSpeed = [engineArgs NativeSpeed]
@@ -468,7 +455,6 @@ moduleSpawns (_, name, _, engine) =
 gradeArms : String -> Engine -> List (Result String Int) -> Result String Int
 gradeArms path VmAndNative [vmCounted, nativeCounted] =
   agreeingArms path VmAndNative "vm" vmCounted nativeCounted
-gradeArms path Eval [counted] = oneArm path Eval counted
 gradeArms path Vm [counted] = oneArm path Vm counted
 gradeArms path NativeCapability [counted] = oneArm path NativeCapability counted
 gradeArms path NativeSpeed [counted] = oneArm path NativeSpeed counted

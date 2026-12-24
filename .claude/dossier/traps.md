@@ -280,7 +280,7 @@ generic *"unexpected `else`; expected a dedent"* that unrelated broken code also
 don't read that message as a parser bug. `@Name` has no replacement (named instances are gone).
 **The table is
 `docs/spec/SYNTAX.md` § "Removed — do not use"**, which is also the accepted-construct list.
-`test/parse_fixtures/rare_constructs.mdk` has examples. Check PLAN.md "Known parser gaps" first.
+`test/parse_fixtures/rare_constructs.mdk` has examples.
 
 ## Writing tests
 

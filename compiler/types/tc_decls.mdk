@@ -2311,23 +2311,33 @@ declKindEntry gctx (DTypeAlias { tyAliasName = name, tyAliasParams = params, tyA
   Some (o, name, declParamKinds gctx params anns)
 declKindEntry _gctx _ = None
 
--- Runs `k` with the declared kinds of `ds` in the table of [mctx], the current
--- record, then puts the table back as it was. A reader that elaborates signatures
--- against declarations whose own pass comes later (the extern catalog against the prelude) sees
--- their kinds, and that later pass still records each head once, so no
+-- Runs [k] on the prelude of the drive over [coreDecls] and [modules], with its declared
+-- kinds in the table of [mctx], the current record, then puts the table back as it was.
+-- The extern catalog's signatures are elaborated against the prelude, whose own pass comes
+-- later: they see its kinds, and that later pass still records each head once, so no
 -- lookup scans a duplicate row. Only a head with a parameter whose kind is
 -- not `Type` is recorded: every other head reads as it does with no entry,
 -- which is how the catalog read before any prelude head declared a kind.
 export
-withDeclParamKinds : ModuleCtx -> List Decl -> (Unit -> a) -> a
-withDeclParamKinds mctx ds k =
+withDeclParamKinds : ModuleCtx ->
+  List Decl ->
+  List (String, List Decl) ->
+  (List Decl -> a) ->
+  a
+withDeclParamKinds mctx coreDecls modules k =
+  let prelude = drivenPrelude coreDecls modules
   let kinds = mctx.mcCells.dataParamKindsRef.value
   let names = mctx.mcCells.dataParamNameIndexRef.value
-  each (recordDeclaredKinds mctx) ds
-  let result = k ()
+  each (recordDeclaredKinds mctx) prelude
+  let result = k prelude
   mctx.mcCells.dataParamKindsRef := kinds
   mctx.mcCells.dataParamNameIndexRef := names
   result
+
+-- The prelude of a drive: when the prelude is the program, the drive's one module.
+drivenPrelude : List Decl -> List (String, List Decl) -> List Decl
+drivenPrelude [] [("core", prog)] = prog
+drivenPrelude coreDecls _ = coreDecls
 
 recordDeclaredKinds : ModuleCtx -> Decl -> Unit
 recordDeclaredKinds mctx d = match declKindEntry mctx.mcGraph d

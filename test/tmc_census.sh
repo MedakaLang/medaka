@@ -51,6 +51,9 @@
 # parallel; the graph item (check_main, the largest) is dispatched first.  Each
 # worker leaves item.<n>.{out,pins,rc} in outdir and the main run replays them in
 # corpus order, so stdout, PINFAILS, SUMMARY and the exit status are order-stable.
+# Under another shell (`sh <script>`), start again in bash: dash stops at bash syntax
+# with exit 2, the code of a toolchain skip.
+[ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

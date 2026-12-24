@@ -305,8 +305,8 @@ closeReport options target ok tallies =
 
 -- The compiled arms share one merged probe when one compiled engine runs alone,
 -- the file is not the prelude, and its arms would otherwise build two probes or
--- more.  The prelude keeps one probe per arm: its doctest arm is never built
--- (`nativeSkipReason`) and its property arm drops the spliced source.  A file
+-- more.  The prelude keeps one probe per arm: neither arm's probe splices its
+-- source, so there is no copy for them to share.  A file
 -- with a smoke example also keeps them.  A smoke example is a unit function its
 -- own section calls (`native_doctest.mdk` `valueLine`), so a merged binary would
 -- run it once; the split stands only because no gate measures the merged probe

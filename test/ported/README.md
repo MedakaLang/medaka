@@ -216,7 +216,7 @@ cases not yet ported. They could be added in a follow-up pass:
 | `t_float_add`…`t_float_neg_lit` | 6 assertions | Float/modulo |
 | `t_where_single`…`t_where_on_new_line` (11) | 11 assertions | Where clauses |
 | `t_guard_basic_neg`…`t_pguard_match_arm` (8) | 8 assertions | Function guards |
-| `t_newtype_wrap`…`t_newtype_deriving_ord` (8) | 8 assertions | Newtypes. `deriving (Num)` and `deriving (Generic)` on a newtype are rejected; `test/must_fail_fixtures/1461-newtype-deriving-num-generic/` pins that (#1461) |
+| `t_newtype_wrap`…`t_newtype_deriving_ord` (8) | 8 assertions | Newtypes. `deriving (Num)` is rejected on a newtype as on a `data`, so the two `Num` cases are not here |
 | `t_interp_basic`…`t_interp_derived` (9) | 9 assertions | String interpolation |
 | `t_bang_true`…`t_bang_chain` | 3 assertions | Unary operators |
 | `t_escape_newline`…`t_leading_newline_indent` (8) | 8 assertions | String escapes |
