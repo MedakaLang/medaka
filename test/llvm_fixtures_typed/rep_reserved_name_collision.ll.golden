@@ -317,7 +317,7 @@ intovf16:
   notail call void @mdk_int_overflow(i64 0, i64 %t17, i64 %t18)
   unreachable
 intok16:
-  %t19 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f69734e696c(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..1 to i64))
+  %t19 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f69734e696c(i64 ptrtoint (ptr @mdk.gen.datacell.70726f6772616d..0 to i64))
   %t20 = sub i64 201, 1
   %t21 = ashr i64 %t19, 1
   %t22 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t21, i64 %t20)
@@ -417,7 +417,7 @@ intovf84:
   notail call void @mdk_int_overflow(i64 0, i64 %t85, i64 %t86)
   unreachable
 intok84:
-  %t87 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f72656e646572(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..3 to i64))
+  %t87 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f72656e646572(i64 ptrtoint (ptr @mdk.gen.datacell.70726f6772616d..1 to i64))
   %t88 = sub i64 2000001, 1
   %t89 = ashr i64 %t87, 1
   %t90 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t89, i64 %t88)
@@ -442,7 +442,7 @@ intovf101:
   notail call void @mdk_int_overflow(i64 0, i64 %t102, i64 %t103)
   unreachable
 intok101:
-  %t104 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f72656e646572(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..4 to i64))
+  %t104 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f72656e646572(i64 ptrtoint (ptr @mdk.gen.datacell.70726f6772616d..2 to i64))
   %t105 = sub i64 20000001, 1
   %t106 = ashr i64 %t104, 1
   %t107 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t106, i64 %t105)
@@ -467,7 +467,7 @@ intovf118:
   notail call void @mdk_int_overflow(i64 0, i64 %t119, i64 %t120)
   unreachable
 intok118:
-  %t121 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f73756d4c(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..7 to i64))
+  %t121 = notail call fastcc i64 @mdk.user.6d356635663735373336353732356635665f5f73756d4c(i64 ptrtoint (ptr @mdk.gen.datacell.70726f6772616d..5 to i64))
   %t122 = sub i64 200000001, 1
   %t123 = ashr i64 %t121, 1
   %t124 = notail call { i64, i1 } @llvm.smul.with.overflow.i64(i64 %t123, i64 %t122)
@@ -726,16 +726,16 @@ decend1:
 ; mdk-module program
 @mdk.gen.string.70726f6772616d..0 = private unnamed_addr constant { i64, i64, i64, [2 x i8] } { i64 1, i64 1, i64 1, [2 x i8] c"\78\00" }
 ; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..1 = internal constant [2 x i64] [i64 224970386964483, i64 ptrtoint (ptr @mdk.gen.string.70726f6772616d..0 to i64)]
+@mdk.gen.datacell.70726f6772616d..0 = internal constant [2 x i64] [i64 224970386964483, i64 ptrtoint (ptr @mdk.gen.string.70726f6772616d..0 to i64)]
 ; mdk-module program
-@mdk.gen.string.70726f6772616d..2 = private unnamed_addr constant { i64, i64, i64, [2 x i8] } { i64 1, i64 1, i64 1, [2 x i8] c"\79\00" }
+@mdk.gen.string.70726f6772616d..1 = private unnamed_addr constant { i64, i64, i64, [2 x i8] } { i64 1, i64 1, i64 1, [2 x i8] c"\79\00" }
 ; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..3 = internal constant [2 x i64] [i64 224970386964483, i64 ptrtoint (ptr @mdk.gen.string.70726f6772616d..2 to i64)]
+@mdk.gen.datacell.70726f6772616d..1 = internal constant [2 x i64] [i64 224970386964483, i64 ptrtoint (ptr @mdk.gen.string.70726f6772616d..1 to i64)]
 ; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..4 = internal constant [3 x i64] [i64 224970386964484, i64 449940773928961, i64 449940773928963]
+@mdk.gen.datacell.70726f6772616d..2 = internal constant [3 x i64] [i64 224970386964484, i64 449940773928961, i64 449940773928963]
 ; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..5 = internal constant [3 x i64] [i64 281474976710656, i64 9, i64 562949953421315]
+@mdk.gen.datacell.70726f6772616d..3 = internal constant [3 x i64] [i64 281474976710656, i64 9, i64 562949953421315]
 ; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..6 = internal constant [3 x i64] [i64 281474976710656, i64 5, i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..5 to i64)]
+@mdk.gen.datacell.70726f6772616d..4 = internal constant [3 x i64] [i64 281474976710656, i64 5, i64 ptrtoint (ptr @mdk.gen.datacell.70726f6772616d..3 to i64)]
 ; mdk-module program
-@mdk.gen.dictcell.70726f6772616d..7 = internal constant [3 x i64] [i64 281474976710656, i64 3, i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..6 to i64)]
+@mdk.gen.datacell.70726f6772616d..5 = internal constant [3 x i64] [i64 281474976710656, i64 3, i64 ptrtoint (ptr @mdk.gen.datacell.70726f6772616d..4 to i64)]
