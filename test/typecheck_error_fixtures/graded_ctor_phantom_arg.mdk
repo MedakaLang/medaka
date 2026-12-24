@@ -2,8 +2,8 @@
 -- UNANNOTATED — no field uses it in an effect position — so its resolved kind
 -- defaults to Type (declaring it `(e : Effect)` is legal on its own per
 -- EFFECTS-SEMANTICS.md §6.4(b), but this file pins the unannotated case) and
--- `Box e Unit` pins NOTHING about <e> (a Type-kinded var and an Effect-kinded
--- one may share a spelling and still be independent variables).  <e> therefore
+-- `Box e Unit` pins NOTHING about <e>, and it makes `e` a type where `<e>` makes
+-- it a row (T-EFFECT-KIND-MISMATCH, §6.2).  <e> therefore
 -- rides only the callback: T-EFFECT-ARG-UNCOVERED.  Its sibling
 -- graded_ctor_row_arg_ok.mdk differs by ONE annotated constructor field.
 data Box e a = Mk a
