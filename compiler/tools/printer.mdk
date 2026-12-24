@@ -1989,8 +1989,19 @@ ifBranch kw b
 
 printMatch : Expr -> List Arm -> Doc
 printMatch sc arms =
-  let scD = noClaimDoc (_ => matchScrutineeDoc sc)
+  let scD = noClaimDoc (_ => boundedScrutineeDoc sc)
   Cat (text "match ") (Cat scD (printMatchArms arms))
+
+-- The scrutinee printed with no comment in reach when it holds none: a comment
+-- of an arm read as the scrutinee's own would keep a hugged literal from
+-- breaking inside its brackets, and the arms' block would begin at its break.
+boundedScrutineeDoc : Expr -> Doc
+boundedScrutineeDoc sc = match exprSpan sc
+  (s, scol, en, ec) =>
+    if pendingInside s scol en ec then
+      matchScrutineeDoc sc
+    else
+      withBound s (_ => matchScrutineeDoc sc)
 
 -- A scrutinee wraps only INSIDE brackets: the lexer reads a deeper line after a
 -- bare `match …` header as the arms block.  An atom (already bracketed) prints
