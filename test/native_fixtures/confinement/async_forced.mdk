@@ -1,0 +1,17 @@
+-- What forcing an `Async` main performs is in `main`'s own row, outside the
+-- bound its index names: the read of other/cfg/a.txt is no part of `cfg/*`,
+-- and the driver's reads are held to `cfg/*`.
+-- run.sh installs cfg/link -> ../outdir/sub.
+import async.{Async, liftIO}
+
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) = "Err \{e}"
+
+main : <FileRead "other/cfg/a.txt", Stdout> Async <Stdout, FileRead "cfg/*"> Unit
+main =
+  println "forcing: \{said (readFile "other/cfg/a.txt")}"
+  liftIO
+    (_ =>
+      println "driven inside: \{said (readFile "cfg/a.txt")}"
+      println "driven through the link: \{said (readFile "cfg/link/a.txt")}")

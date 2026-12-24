@@ -1,5 +1,5 @@
 # META
-source_lines=512
+source_lines=533
 stages=DESUGAR,MARK
 # SOURCE
 import string.{split}
@@ -34,6 +34,7 @@ import string.{split}
 -- elaborated trees (`executedTrees`), so the program is elaborated once.
 
 import frontend.ast.{
+  noBinderId,
   Decl(..),
   Expr(..),
   Pat(..),
@@ -337,6 +338,8 @@ isWrapCall (EApp (EVar n) _) =
   n == asyncMainPinName || n == mangledName asyncModuleId asyncMainPinName
 isWrapCall (EApp (EApp (EVar bound) _) (ELam [PWild] held)) =
   isRunBound bound && isWrapCall held
+isWrapCall (EApp (ELam [PVar forced _ _] held) _) =
+  forced == asyncForcedName && isWrapCall held
 -- A shape test, not a walk: no other expression is a driver's call.
 -- lint-disable-next-line rule-walker-wildcard
 isWrapCall _ = False
@@ -443,7 +446,10 @@ definesFun n (_ :: rest) = definesFun n rest
 -- driver's result, not `Async`.
 -- The driver's call runs inside the file bounds [bounds] of `main`'s index
 -- (EFFECTS-SEMANTICS §2.3): `main` is forced before the program runs, so a
--- bound around `main`'s own body would not hold the run.
+-- bound around `main`'s own body would not hold the run.  What forcing `main`
+-- performs is in `main`'s own row and no part of its index, so `<e>` is
+-- evaluated before the bounds are entered:
+--   main = (0asyncmain => bound (_ => 0runasync 0asyncmain)) <e>
 export
 asyncWrapModules : EntryKey ->
   List (String, List String) ->
@@ -498,10 +504,25 @@ wrapAsyncEntry : EntryKey ->
   List (String, List Decl) ->
   List (String, List Decl)
 wrapAsyncEntry driver bounds = onEntry (decls =>
-  asyncPinImport driver
-    :: wrapEntryMain
-      (site body => heldRun bounds (wrapCall (EVar asyncMainPinName) site body))
-      decls)
+  asyncPinImport driver :: wrapEntryMain (drivenMain bounds) decls)
+
+-- The driver's call on the `main` body [body], inside [bounds].  With no bound
+-- the driver is applied to the body itself.
+drivenMain : List (String, List String) -> Loc -> Expr -> Expr
+drivenMain [] site body = wrapCall (EVar asyncMainPinName) site body
+drivenMain bounds site body =
+  EApp
+    (ELam
+      [PVar asyncForcedName synthLoc noBinderId]
+      (heldRun
+        bounds
+        (wrapCall (EVar asyncMainPinName) site (EVar asyncForcedName))))
+    body
+
+-- The forced `main` of a bounded `Async` entry: no source name starts with a
+-- digit.
+asyncForcedName : String
+asyncForcedName = "0asyncmain"
 
 synthLoc : Loc
 synthLoc = Loc "" 0 0 0 0
@@ -517,7 +538,7 @@ asyncPinImport driver =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("string") ((mem "split" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Pat" true) (mem "Lit" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "TyConOrigin" true) (mem "UsePath" true) (mem "UseMember" true) (mem "mkIdent" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "noBinderId" false) (mem "Decl" true) (mem "Expr" true) (mem "Pat" true) (mem "Lit" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "TyConOrigin" true) (mem "UsePath" true) (mem "UseMember" true) (mem "mkIdent" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangledName" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcReport" true) (mem "CheckedProgram" true) (mem "EntryOutcome" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "runtimeBoundLabels" false))))
@@ -586,6 +607,7 @@ asyncPinImport driver =
 (DFunDef false "isWrapCall" ((PCon "EApp" (PCon "EDictAt" (PVar "n") PWild PWild) PWild)) (EBinOp "||" (EBinOp "==" (EVar "n") (EVar "autoPrintPinName")) (EBinOp "==" (EVar "n") (EApp (EApp (EVar "mangledName") (ELit (LString "core"))) (EVar "autoPrintPinName")))))
 (DFunDef false "isWrapCall" ((PCon "EApp" (PCon "EVar" (PVar "n")) PWild)) (EBinOp "||" (EBinOp "==" (EVar "n") (EVar "asyncMainPinName")) (EBinOp "==" (EVar "n") (EApp (EApp (EVar "mangledName") (EVar "asyncModuleId")) (EVar "asyncMainPinName")))))
 (DFunDef false "isWrapCall" ((PCon "EApp" (PCon "EApp" (PCon "EVar" (PVar "bound")) PWild) (PCon "ELam" (PList (PCon "PWild")) (PVar "held")))) (EBinOp "&&" (EApp (EVar "isRunBound") (EVar "bound")) (EApp (EVar "isWrapCall") (EVar "held"))))
+(DFunDef false "isWrapCall" ((PCon "EApp" (PCon "ELam" (PList (PCon "PVar" (PVar "forced") PWild PWild)) (PVar "held")) PWild)) (EBinOp "&&" (EBinOp "==" (EVar "forced") (EVar "asyncForcedName")) (EApp (EVar "isWrapCall") (EVar "held"))))
 (DFunDef false "isWrapCall" (PWild) (EVar "False"))
 (DTypeSig false "onEntry" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))
 (DFunDef false "onEntry" (PWild (PList)) (EListLit))
@@ -630,7 +652,12 @@ asyncPinImport driver =
 (DTypeSig false "pinAsyncDriver" (TyFun (TyCon "EntryKey") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "pinAsyncDriver" ((PVar "driver") (PTuple (PVar "mid") (PVar "decls"))) (EIf (EBinOp "==" (EVar "mid") (EFieldAccess (EVar "driver") "moduleId")) (ETuple (EVar "mid") (EBinOp "++" (EVar "decls") (EApp (EApp (EApp (EVar "pinnedCopies") (EFieldAccess (EVar "driver") "binding")) (EVar "asyncMainPinName")) (EVar "decls")))) (ETuple (EVar "mid") (EVar "decls"))))
 (DTypeSig false "wrapAsyncEntry" (TyFun (TyCon "EntryKey") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))
-(DFunDef false "wrapAsyncEntry" ((PVar "driver") (PVar "bounds")) (EApp (EVar "onEntry") (ELam ((PVar "decls")) (EBinOp "::" (EApp (EVar "asyncPinImport") (EVar "driver")) (EApp (EApp (EVar "wrapEntryMain") (ELam ((PVar "site") (PVar "body")) (EApp (EApp (EVar "heldRun") (EVar "bounds")) (EApp (EApp (EApp (EVar "wrapCall") (EApp (EVar "EVar") (EVar "asyncMainPinName"))) (EVar "site")) (EVar "body"))))) (EVar "decls"))))))
+(DFunDef false "wrapAsyncEntry" ((PVar "driver") (PVar "bounds")) (EApp (EVar "onEntry") (ELam ((PVar "decls")) (EBinOp "::" (EApp (EVar "asyncPinImport") (EVar "driver")) (EApp (EApp (EVar "wrapEntryMain") (EApp (EVar "drivenMain") (EVar "bounds"))) (EVar "decls"))))))
+(DTypeSig false "drivenMain" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyCon "Expr")))))
+(DFunDef false "drivenMain" ((PList) (PVar "site") (PVar "body")) (EApp (EApp (EApp (EVar "wrapCall") (EApp (EVar "EVar") (EVar "asyncMainPinName"))) (EVar "site")) (EVar "body")))
+(DFunDef false "drivenMain" ((PVar "bounds") (PVar "site") (PVar "body")) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "ELam") (EListLit (EApp (EApp (EApp (EVar "PVar") (EVar "asyncForcedName")) (EVar "synthLoc")) (EVar "noBinderId")))) (EApp (EApp (EVar "heldRun") (EVar "bounds")) (EApp (EApp (EApp (EVar "wrapCall") (EApp (EVar "EVar") (EVar "asyncMainPinName"))) (EVar "site")) (EApp (EVar "EVar") (EVar "asyncForcedName")))))) (EVar "body")))
+(DTypeSig false "asyncForcedName" (TyCon "String"))
+(DFunDef false "asyncForcedName" () (ELit (LString "0asyncmain")))
 (DTypeSig false "synthLoc" (TyCon "Loc"))
 (DFunDef false "synthLoc" () (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))
 (DTypeSig false "asyncPinImport" (TyFun (TyCon "EntryKey") (TyCon "Decl")))
@@ -638,7 +665,7 @@ asyncPinImport driver =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("string") ((mem "split" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Pat" true) (mem "Lit" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "TyConOrigin" true) (mem "UsePath" true) (mem "UseMember" true) (mem "mkIdent" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "noBinderId" false) (mem "Decl" true) (mem "Expr" true) (mem "Pat" true) (mem "Lit" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "TyConOrigin" true) (mem "UsePath" true) (mem "UseMember" true) (mem "mkIdent" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangledName" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcReport" true) (mem "CheckedProgram" true) (mem "EntryOutcome" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "runtimeBoundLabels" false))))
@@ -707,6 +734,7 @@ asyncPinImport driver =
 (DFunDef false "isWrapCall" ((PCon "EApp" (PCon "EDictAt" (PVar "n") PWild PWild) PWild)) (EBinOp "||" (EBinOp "==" (EVar "n") (EVar "autoPrintPinName")) (EBinOp "==" (EVar "n") (EApp (EApp (EVar "mangledName") (ELit (LString "core"))) (EVar "autoPrintPinName")))))
 (DFunDef false "isWrapCall" ((PCon "EApp" (PCon "EVar" (PVar "n")) PWild)) (EBinOp "||" (EBinOp "==" (EVar "n") (EVar "asyncMainPinName")) (EBinOp "==" (EVar "n") (EApp (EApp (EVar "mangledName") (EVar "asyncModuleId")) (EVar "asyncMainPinName")))))
 (DFunDef false "isWrapCall" ((PCon "EApp" (PCon "EApp" (PCon "EVar" (PVar "bound")) PWild) (PCon "ELam" (PList (PCon "PWild")) (PVar "held")))) (EBinOp "&&" (EApp (EVar "isRunBound") (EVar "bound")) (EApp (EVar "isWrapCall") (EVar "held"))))
+(DFunDef false "isWrapCall" ((PCon "EApp" (PCon "ELam" (PList (PCon "PVar" (PVar "forced") PWild PWild)) (PVar "held")) PWild)) (EBinOp "&&" (EBinOp "==" (EVar "forced") (EVar "asyncForcedName")) (EApp (EVar "isWrapCall") (EVar "held"))))
 (DFunDef false "isWrapCall" (PWild) (EVar "False"))
 (DTypeSig false "onEntry" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))
 (DFunDef false "onEntry" (PWild (PList)) (EListLit))
@@ -751,7 +779,12 @@ asyncPinImport driver =
 (DTypeSig false "pinAsyncDriver" (TyFun (TyCon "EntryKey") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "pinAsyncDriver" ((PVar "driver") (PTuple (PVar "mid") (PVar "decls"))) (EIf (EBinOp "==" (EVar "mid") (EFieldAccess (EVar "driver") "moduleId")) (ETuple (EVar "mid") (EBinOp "++" (EVar "decls") (EApp (EApp (EApp (EVar "pinnedCopies") (EFieldAccess (EVar "driver") "binding")) (EVar "asyncMainPinName")) (EVar "decls")))) (ETuple (EVar "mid") (EVar "decls"))))
 (DTypeSig false "wrapAsyncEntry" (TyFun (TyCon "EntryKey") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))
-(DFunDef false "wrapAsyncEntry" ((PVar "driver") (PVar "bounds")) (EApp (EVar "onEntry") (ELam ((PVar "decls")) (EBinOp "::" (EApp (EVar "asyncPinImport") (EVar "driver")) (EApp (EApp (EVar "wrapEntryMain") (ELam ((PVar "site") (PVar "body")) (EApp (EApp (EVar "heldRun") (EVar "bounds")) (EApp (EApp (EApp (EVar "wrapCall") (EApp (EVar "EVar") (EVar "asyncMainPinName"))) (EVar "site")) (EVar "body"))))) (EVar "decls"))))))
+(DFunDef false "wrapAsyncEntry" ((PVar "driver") (PVar "bounds")) (EApp (EVar "onEntry") (ELam ((PVar "decls")) (EBinOp "::" (EApp (EVar "asyncPinImport") (EVar "driver")) (EApp (EApp (EVar "wrapEntryMain") (EApp (EVar "drivenMain") (EVar "bounds"))) (EVar "decls"))))))
+(DTypeSig false "drivenMain" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyCon "Expr")))))
+(DFunDef false "drivenMain" ((PList) (PVar "site") (PVar "body")) (EApp (EApp (EApp (EVar "wrapCall") (EApp (EVar "EVar") (EVar "asyncMainPinName"))) (EVar "site")) (EVar "body")))
+(DFunDef false "drivenMain" ((PVar "bounds") (PVar "site") (PVar "body")) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "ELam") (EListLit (EApp (EApp (EApp (EVar "PVar") (EVar "asyncForcedName")) (EVar "synthLoc")) (EVar "noBinderId")))) (EApp (EApp (EVar "heldRun") (EVar "bounds")) (EApp (EApp (EApp (EVar "wrapCall") (EApp (EVar "EVar") (EVar "asyncMainPinName"))) (EVar "site")) (EApp (EVar "EVar") (EVar "asyncForcedName")))))) (EVar "body")))
+(DTypeSig false "asyncForcedName" (TyCon "String"))
+(DFunDef false "asyncForcedName" () (ELit (LString "0asyncmain")))
 (DTypeSig false "synthLoc" (TyCon "Loc"))
 (DFunDef false "synthLoc" () (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))))
 (DTypeSig false "asyncPinImport" (TyFun (TyCon "EntryKey") (TyCon "Decl")))
