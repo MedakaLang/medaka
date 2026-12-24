@@ -1357,13 +1357,13 @@ fnNames e = !e.fnNames
 -- list REVERSED at the call sites below so the FIRST list entry wins on a
 -- duplicate key (matches lookupAssoc's first-match). For CONSTANT tables only.
 
-installKnownFnMap : Emit -> List String -> Unit
-installKnownFnMap e fns = e.knownFnMap := Some (omFromNames fns omEmpty)
+installKnownFnMap : Emit -> List String -> OrdMap Unit -> Unit
+installKnownFnMap e fns foreign = e.knownFnMap := Some (omFromNames fns foreign)
 
 -- the signature index, read by `sigLookup`; `reverseL` makes the FIRST entry win
--- on a duplicate name.
-installSigMap : Emit -> List (String, FnSig) -> Unit
-installSigMap e t = e.sigMap := Some (omFromPairs (reverseL t) omEmpty)
+-- on a duplicate name, and an entry of [t] wins over [foreign]'s.
+installSigMap : Emit -> List (String, FnSig) -> OrdMap FnSig -> Unit
+installSigMap e t foreign = e.sigMap := Some (omFromPairs (reverseL t) foreign)
 
 -- The defined arity of a callee reached outside an application (a value-position
 -- occurrence, a dictionary-routed call), read from the program as `core_ir_lower.stampCallModes`
@@ -6910,25 +6910,31 @@ noUnitFacts = UnitFacts {
   ufInits = [],
 }
 
--- [earlier] and the facts of a unit emitted after it.
+-- The facts of [units], which are in the order they were emitted in.  A name
+-- two of them hold takes the row of the later one.
 export
-addUnitFacts : UnitFacts -> UnitFacts -> UnitFacts
-addUnitFacts earlier later = UnitFacts {
-  ufFunctions = omAddAll earlier.ufFunctions later.ufFunctions,
-  ufValues = omAddAll earlier.ufValues later.ufValues,
-  ufSymbols = omAddAll earlier.ufSymbols later.ufSymbols,
-  ufImpls = earlier.ufImpls ++ later.ufImpls,
-  ufInits = earlier.ufInits ++ later.ufInits,
+mergedUnitFacts : List UnitFacts -> UnitFacts
+mergedUnitFacts units = UnitFacts {
+  ufFunctions = lastRows (map ((u : UnitFacts) => u.ufFunctions) units),
+  ufValues = lastRows (map ((u : UnitFacts) => u.ufValues) units),
+  ufSymbols = lastRows (map ((u : UnitFacts) => u.ufSymbols) units),
+  ufImpls = flatMap ((u : UnitFacts) => u.ufImpls) units,
+  ufInits = flatMap ((u : UnitFacts) => u.ufInits) units,
 }
 
-omAddAll : OrdMap a -> OrdMap a -> OrdMap a
-omAddAll base more =
-  fold
-    (acc key => match omLookup key more
-      Some row => omInsert key row acc
-      None => acc)
-    base
-    (omKeys more)
+-- One map of the rows of [maps], the row of a later map for a name two hold.
+-- A unit sees the facts of every unit it imports from, however far, so this is
+-- one sort of their rows where an insert a row would copy a path for each.
+lastRows : List (OrdMap a) -> OrdMap a
+lastRows maps = BM.fromList (flatMap BM.entries maps)
+
+-- The rows [pick] takes of [rows], each under its name.
+pickedRows : (a -> Option b) -> OrdMap a -> OrdMap b
+pickedRows pick rows =
+  BM.fromList
+    (filterMap
+      ((name, row) => map (taken => (name, taken)) (pick row))
+      (BM.entries rows))
 
 -- The impl entries [facts] describe, each with a placeholder body: a unit's
 -- program holds them beside its own so that a call or a dictionary finds them.
@@ -7218,51 +7224,35 @@ withoutOwn groups foreign = { foreign |
   ufValues = fold (acc b => omDelete (bindName b) acc) foreign.ufValues groups,
 }
 
-foreignSig : UnitFacts -> String -> FnSig
-foreignSig foreign name = match omLookup name foreign.ufFunctions
-  Some fn => fn.ffSig
-  None => FnSig [] (runtimeLTy RTValue)
-
 foreignFloatWorkers : UnitFacts -> List (String, (Int, List Int))
 foreignFloatWorkers foreign =
-  flatMap
-    (name => match omLookup name foreign.ufFunctions
-      Some fn => match fn.ffFloat
-        Some worker => [(name, worker)]
-        None => []
-      None => [])
-    (omKeys foreign.ufFunctions)
+  filterMap floatWorkerRow (BM.entries foreign.ufFunctions)
+
+floatWorkerRow : (String, ForeignFn) -> Option (String, (Int, List Int))
+floatWorkerRow (name, fn) = map (worker => (name, worker)) fn.ffFloat
 
 foreignFloatClosures : UnitFacts -> List String
 foreignFloatClosures foreign =
-  filter
-    (name => match omLookup name foreign.ufFunctions
-      Some fn => fn.ffFloatClosure
-      None => False)
-    (omKeys foreign.ufFunctions)
+  filterMap floatClosureName (BM.entries foreign.ufFunctions)
+
+floatClosureName : (String, ForeignFn) -> Option String
+floatClosureName (name, fn) = if fn.ffFloatClosure then Some name else None
 
 -- [own] and the raw workers of other units' functions.
 withForeignRaw : Emit -> OrdMap RawWorker -> OrdMap RawWorker
 withForeignRaw e own =
-  let foreign = foreignFacts e.input
-  fold
-    (acc name => match omLookup name foreign.ufFunctions
-      Some fn => match fn.ffRaw
-        Some worker => omInsert name worker acc
-        None => acc
-      None => acc)
+  BM.union
+    (pickedRows
+      ((fn : ForeignFn) => fn.ffRaw)
+      (foreignFacts e.input).ufFunctions)
     own
-    (omKeys foreign.ufFunctions)
 
 withForeignArities : UnitFacts -> ArityEnv -> ArityEnv
 withForeignArities foreign (ArityEnv binds ctors entries least) =
   ArityEnv
-    (fold
-      (acc name => match omLookup name foreign.ufFunctions
-        Some fn => omInsert name fn.ffArity acc
-        None => acc)
-      binds
-      (omKeys foreign.ufFunctions))
+    (BM.union
+      (omMapValues ((fn : ForeignFn) => fn.ffArity) foreign.ufFunctions)
+      binds)
     ctors
     entries
     least
@@ -15019,12 +15009,9 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     nativePrototypes = cfg.externRequirements.nativePrototypes,
     superCounts = omFromPairs facts.factSupers omEmpty,
     globalTys =
-      fold
-        (acc name => match omLookup name foreign.ufValues
-          Some (_, Some stamp) => omInsert name stamp acc
-          _ => acc)
-        (globalStampTys rows (filter (b => not (isFnBind b)) groups))
-        (omKeys foreign.ufValues),
+      BM.union
+        (pickedRows ((_, stamp) => stamp) foreign.ufValues)
+        (globalStampTys rows (filter (b => not (isFnBind b)) groups)),
     lams = Ref [],
     entryAllocas = Ref [],
     implEntries = Ref implEntries,
@@ -15036,12 +15023,9 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
           (CProgram groups ctorArs ctorTypes implEntries [] noDeclFacts)),
     globalsReg =
       Ref
-        (fold
-          (acc name => match omLookup name foreign.ufValues
-            Some (ty, _) => omInsert name (True, ty) acc
-            None => acc)
-          cfg.globalsReg0
-          (omKeys foreign.ufValues)),
+        (BM.union
+          (omMapValues ((ty, _) => (True, ty)) foreign.ufValues)
+          cfg.globalsReg0),
     gapMode = cfg.gapMode,
     gapLog = Ref [],
     curGapBind = Ref "?",
@@ -15103,13 +15087,14 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
         omEmpty,
     orScope = Ref None,
   }
-  installKnownFnMap e (collectFns groups ++ omKeys foreign.ufFunctions)
+  installKnownFnMap
+    e
+    (collectFns groups)
+    (omMapValues (_ => ()) foreign.ufFunctions)
   installSigMap
     e
-    (programSigs e (fnBinds groups)
-      ++ map
-        (name => (name, foreignSig foreign name))
-        (omKeys foreign.ufFunctions))
+    (programSigs e (fnBinds groups))
+    (omMapValues ((fn : ForeignFn) => fn.ffSig) foreign.ufFunctions)
   -- #990: group the flat impl-entry list by interface method ONCE, so every per-site
   -- dispatch scan (implsOf) is O(bucket) not
   -- O(impls) — byte-identical IR, O(N²)→O(N log N) emit on dispatch-heavy code.

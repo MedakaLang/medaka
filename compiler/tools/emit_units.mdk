@@ -75,12 +75,11 @@ import ir.unit_rows.{
 }
 import backend.llvm_emit.{
   UnitFacts,
-  addUnitFacts,
+  mergedUnitFacts,
   decodeUnitFacts,
   emitUnit,
   encodeUnitFacts,
   makeEmitInput,
-  noUnitFacts,
   unitImplHeads,
   withNoInlineFns,
   withProgramProfile,
@@ -1009,11 +1008,7 @@ lowerOne run n (mid, decls) visible key next state =
         Some out if other /= mid => [out]
         _ => [])
       visible
-  let foreign =
-    fold
-      (acc (out : UnitOut) => addUnitFacts acc out.outFacts)
-      noUnitFacts
-      imported
+  let foreign = mergedUnitFacts (map ((out : UnitOut) => out.outFacts) imported)
   let declarations = unitDeclarations mid visible
   let (lowered, optimised) =
     lowerUnit
