@@ -598,6 +598,47 @@ test "a file made after the run starts is read and started by an exact element" 
     ),
   ]
 
+-- The tree of `through_link.mdk`: a link in `in` that leads to `out`.
+linkedTree : String -> <Exec, FileWrite> Result String Unit
+linkedTree dir = do
+  makeDir "\{dir}/in"
+  makeDir "\{dir}/out"
+  writeFile "\{dir}/out/b.txt" "outside\n"
+  match boundedVerb "ln" ["-s", "../out", "\{dir}/in/lnk"]
+    Ok (0, _, _) => Ok ()
+    _ => Err "could not make the link in/lnk"
+
+test "a policy element that names a link is kept beside the directory that holds the link" = expectEach
+  [
+    (
+      "the directory and the link",
+      expectHeld
+        linkedTree
+        "through_link"
+        (policyOf ["FileRead = [\"in/*\", \"in/lnk/*\"]"])
+        []
+        "through the link: outside\n",
+    ),
+    (
+      "the same, held by the runtime alone",
+      expectHeld
+        linkedTree
+        "through_link"
+        (policyOf ["FileRead = [\"in/*\", \"in/lnk/*\"]"])
+        ["--no-confine"]
+        "through the link: outside\n",
+    ),
+    (
+      "the directory alone",
+      expectHeld
+        linkedTree
+        "through_link"
+        (policyOf ["FileRead = \"in/*\""])
+        ["--no-confine"]
+        "through the link: ENOTCAPABLE\n",
+    ),
+  ]
+
 -- The tree of `remade.mdk`: the file it reads before it puts another in its
 -- place.  The directory it makes is not there.
 remadeTree : String -> <FileWrite> Result String Unit

@@ -279,6 +279,11 @@ test "a policy's bounds are the elements of the file labels and Exec it narrows"
         ("FileWrite", Elements ["out/*"]),
       ]),
     expectEqual [] (fileBoundsOf [("FileRead", Whole), ("Stdout", Whole)]),
+    -- `in/lnk` may be a link that leads out of `in`, so the element that
+    -- names it is not one `in/*` stands for.
+    expectEqual
+      [("FileRead", ["in/*", "in/lnk/*"])]
+      (fileBoundsOf [("FileRead", Elements ["in/*", "in/lnk/*", "in/*"])]),
     expectEqual
       [("FileWrite", [""])]
       (fileBoundsOf [("FileWrite", Elements [])]),

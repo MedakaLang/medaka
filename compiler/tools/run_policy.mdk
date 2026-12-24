@@ -359,7 +359,9 @@ firstMalformed atom choices first =
 -- The bounds [policy] grants at the labels the runtime holds calls to, as
 -- (label, elements): what a run held to it may reach.  A label granted whole, or not at all, has none:
 -- the first needs no bound and a program that performs the second does not
--- start.
+-- start.  Every element is kept, one that another covers as text too: the
+-- runtime compares real paths, and `in/lnk/*` names the files a link leads
+-- to, which `in/*` does not.
 export
 policyFileBounds : List (String, Param) ->
   RunPolicy ->
@@ -369,12 +371,29 @@ policyFileBounds domains policy =
     (label => match lookupAssoc label policy.grants
       Some (Elements elements) =>
         let top = dtopIn domains (EffLabel label OriginBuiltin)
-        let granted =
-          AJoin (map (e => AConst (writtenParam top (EPLit e))) elements)
-        match authGrantShape granted
-          GrantParts (parts@(_ :: _)) _ => [(label, parts)]
-          GrantBottom => [(label, [""])]
-          _ => []
+        let shapes =
+          map
+            (e => authGrantShape (AConst (writtenParam top (EPLit e))))
+            elements
+        let whole =
+          any
+            (shape => match shape
+              GrantTop => True
+              _ => False)
+            shapes
+        let parts =
+          unique
+            (flatMap
+              (shape => match shape
+                GrantParts ps _ => ps
+                _ => [])
+              shapes)
+        if whole then
+          []
+        else if isEmpty parts then
+          [(label, [""])]
+        else
+          [(label, parts)]
       _ => [])
     runtimeBoundLabels
 
