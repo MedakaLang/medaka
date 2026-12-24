@@ -908,11 +908,20 @@ referencesOf snap limit target found elsewhere =
       ),
     ]
     _ => []
-  if isEmpty missing && isEmpty decided && isEmpty unused then
+  -- The library's own files are not listed, so the answer says where the name is.
+  let declared = match target
+    OfSymbol s if s.syLibrary =>
+      [("libraryDeclaration", location snap documentUri s.sySite)]
+    _ => []
+  if isEmpty missing
+    && isEmpty decided
+    && isEmpty unused
+    && isEmpty declared then
     rows
   else
     jObject
       ([("locations", rows)]
+        ++ declared
         ++ unused
         ++ decided
         ++ (if isEmpty missing then [] else [("incomplete", jObject missing)]))

@@ -1506,6 +1506,53 @@ handleOutcome (Ok (_, s)) = "\{s.syModule}.\{s.syName}"
 handleOutcome (Err (StaleHandle name)) = "stale \{name}"
 handleOutcome (Err MalformedHandle) = "malformed"
 
+test "the library below a project's directory is the library" =
+  inProject
+    [
+      ("lib/runtime.mdk", ""),
+      ("lib/core.mdk", ""),
+      ("lib/text.mdk", "export shout : String -> String\nshout s = s\n"),
+      (
+        "main.mdk",
+        "import text.{shout}\n\nloud : String\nloud = shout \"a\"\n",
+      ),
+      ("own/text.mdk", "export shout : String -> String\nshout s = s\n"),
+    ]
+    (dir =>
+      let snap = openSnapshot (newSession ()) "\{dir}/lib" "\{dir}/main.mdk"
+      let found scope text =
+        map
+          (s => (s.syModule, s.syName, s.syLibrary))
+          (search snap Filter { fiText = text, fiKind = None, fiScope = scope })
+      [
+        (
+          "a search of the library finds it",
+          expectEqual [("text", "shout", True)] (found InLibrary "shout"),
+        ),
+        (
+          "the project's is the one in its own directory",
+          expectEqual [("own.text", "shout", False)] (found InProject "shout"),
+        ),
+        (
+          "the project's own file is the project's",
+          expectEqual [("main", "loud", False)] (found InProject "loud"),
+        ),
+        (
+          "a module's whole id is that module, here the library's",
+          expectEqual ["text"] (map (s => s.syModule) (named snap "text.shout")),
+        ),
+        (
+          "a longer id is the project's module",
+          expectEqual
+            ["own.text"]
+            (map (s => s.syModule) (named snap "own.text.shout")),
+        ),
+        (
+          "a bare name is the project's before the library's",
+          expectEqual ["own.text"] (map (s => s.syModule) (named snap "shout")),
+        ),
+      ])
+
 test "a handle names one symbol of one snapshot" =
   inProject
     [

@@ -2570,6 +2570,9 @@ nearNamesRun dir =
         "a library name the project does not use",
         expectTextContainsAll
           [
+            "A name of the library, declared at ",
+            "The library's own files are not listed.",
+            "  intersperse : a -> List a -> List a",
             "No file of the project uses the value `intersperse` of the library's `list`.",
           ]
           (resultText unused),
