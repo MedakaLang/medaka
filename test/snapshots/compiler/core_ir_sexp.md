@@ -1,5 +1,5 @@
 # META
-source_lines=653
+source_lines=654
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{SymbolOrigin(..), CoreSymbolOrigins(..)}
@@ -88,9 +88,10 @@ export
 defaultSexpMode : SexpMode
 defaultSexpMode = SexpMode { faithfulRoutes = False }
 
--- The faithful nested-route projection.  DEBUG-ONLY: never serialize a
--- golden-producing path (snapshot.mdk / round-trip) in this mode — it moves the
--- corpus.  Its one caller is core_ir_typed_modules_dump_main.mdk.
+-- The faithful nested-route projection, for a dump that has to show the routes
+-- and for a key that has to tell two expressions apart
+-- (`core_opt_static_args.valueSexp`).  Never serialize a golden-producing path
+-- (snapshot.mdk / round-trip) in this mode — it moves the corpus.
 export
 faithfulSexpMode : SexpMode
 faithfulSexpMode = SexpMode { faithfulRoutes = True }

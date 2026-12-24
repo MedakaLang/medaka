@@ -346,7 +346,7 @@ cost = "medium"
 kind = "exec"
 migration = "native-rewrite"
 run = "test/wasm/diff_wasm.sh"
-oracles = ["wasm_emit_main"]
+oracles = ["wasm_emit_typed_main"]
 sources = ["playground/medaka_host.mjs", "test/wasm/run.js", "compiler/backend/wasm_*.mdk"]
 corpus = ["test/wasm/fixtures", "test/wasm/fixtures_demand"]
 toolchain = ["wasm-tools", "node>=24"]
@@ -3289,7 +3289,7 @@ kind = "native"
 migration = "done"
 run = "test/diff_compiler_wasm_single_traversal_test.mdk"
 oracles = []
-sources = ["compiler/backend/*.mdk", "compiler/entries/wasm_emit_main.mdk", "compiler/entries/wasm_emit_typed_main.mdk", "compiler/entries/wasm_emit_modules_main.mdk", "compiler/entries/playground_main.mdk", "compiler/entries/entry_support.mdk", "compiler/frontend/*.mdk", "compiler/support/manifest.mdk", "compiler/types/*.mdk", "compiler/ir/*.mdk", "compiler/driver/*.mdk", "compiler/support/*.mdk", "stdlib/*.mdk", "runtime/medaka_rt.c", "test/wasm/run.js", "playground/medaka_host.mjs", "test/engine_fixtures/binop_parametric_eq.mdk"]
+sources = ["compiler/backend/*.mdk", "compiler/entries/wasm_emit_typed_main.mdk", "compiler/entries/wasm_emit_modules_main.mdk", "compiler/entries/playground_main.mdk", "compiler/entries/entry_support.mdk", "compiler/frontend/*.mdk", "compiler/support/manifest.mdk", "compiler/types/*.mdk", "compiler/ir/*.mdk", "compiler/driver/*.mdk", "compiler/support/*.mdk", "stdlib/*.mdk", "runtime/medaka_rt.c", "test/wasm/run.js", "playground/medaka_host.mjs", "test/engine_fixtures/binop_parametric_eq.mdk"]
 corpus = ["test/llvm_fixtures_typed"]
 toolchain = ["clang", "wasm-tools", "node>=24"]
 prepare = []
@@ -3442,7 +3442,7 @@ kind = "native"
 migration = "done"
 run = "compiler/types/target_profile_host_test.mdk"
 oracles = []
-sources = ["playground/medaka_host.mjs", "test/wasm/host_profile_table.mjs", "stdlib/runtime.mdk", "compiler/types/target_profile.mdk", "compiler/backend/core_validate.mdk", "compiler/frontend/parse*.mdk"]
+sources = ["compiler/backend/extern_catalog.mdk", "playground/medaka_host.mjs", "test/wasm/host_profile_table.mjs", "stdlib/runtime.mdk", "compiler/types/target_profile.mdk", "compiler/backend/core_validate.mdk", "compiler/frontend/parse*.mdk"]
 corpus = []
 toolchain = ["node>=24"]
 prepare = []

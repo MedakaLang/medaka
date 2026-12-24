@@ -28,7 +28,9 @@ public export data CorePass c = CorePass {
 -- JIT compiles the emitted code with call feedback, as V8 compiles WasmGC: it
 -- inlines a call through a known function itself, so the static-argument pass
 -- makes no copies, which would cost the module size and compile time, and the
--- inliner runs one round, not two.
+-- inliner runs one round, not two.  [closedRoots] is `Some` only for a program
+-- every instance of which is constructed by code in it: its entry bindings, from
+-- which the reach passes keep what a run can use (`ir.dispatch_reach`).
 public export data PassConfig = PassConfig {
   lint : LintWhen,
   dumpAfter : List String,
@@ -36,6 +38,7 @@ public export data PassConfig = PassConfig {
   noInline : List String,
   interpreted : Bool,
   jitted : Bool,
+  closedRoots : Option (List String),
 }
 
 -- When a run checks its program against `core_lint`.  `LintLast` checks the
@@ -59,6 +62,7 @@ defaultPassConfig = PassConfig {
   noInline = [],
   interpreted = False,
   jitted = False,
+  closedRoots = None,
 }
 
 -- [config] for a backend a JIT compiles (`jitted`).

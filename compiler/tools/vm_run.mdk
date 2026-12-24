@@ -42,7 +42,7 @@ import backend.package_plan.{
   planPackage, PackagePlan(..), PackageInstance(..), instanceRows, methodRows
 }
 import backend.emit_target.{Backend(..)}
-import backend.dispatch_reach.{reachProgram}
+import ir.dispatch_reach.{reachProgram}
 import backend.extern_catalog.{runtimeDomain}
 import frontend.ast.{Decl(..), Expr(..), Lit(..), externDecls, declBinderNames}
 import types.program_facts.{ProgramFacts(..), withSymbolOrigins}

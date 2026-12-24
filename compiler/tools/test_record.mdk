@@ -33,7 +33,7 @@ import tools.probe_transcript.{testRecordEnv}
 -- as the run names them, how the build compared with its sources
 -- when the run began, and how to compare them again. [prelude] is what every load
 -- reads besides its imports, by path.
-data TestRecord = TestRecord {
+export data TestRecord = TestRecord {
   path : String,
   target : String,
   stdlibDir : String,

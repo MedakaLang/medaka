@@ -18,24 +18,32 @@ public export data Backend =
   | BackendEval
   deriving (Eq, Debug)
 
--- name, backend, host ABI, grants.
+-- Whether the host runs a program as a process: one with an argument list and
+-- an exit status.  Neither is an effect, so no label states it.
+public export data HostRuns = AsProcess | AsGuest deriving (Eq, Debug)
+
+-- name, backend, host ABI, how the host runs a program, grants.
 public export data TargetProfile =
-  TargetProfile String Backend String (List (String, EffParamTy))
+  TargetProfile String Backend String HostRuns (List (String, EffParamTy))
 
 export
 profileName : TargetProfile -> String
-profileName (TargetProfile n _ _ _) = n
+profileName (TargetProfile n _ _ _ _) = n
 
 export
 profileBackend : TargetProfile -> Backend
-profileBackend (TargetProfile _ b _ _) = b
+profileBackend (TargetProfile _ b _ _ _) = b
 
 profileAbi : TargetProfile -> String
-profileAbi (TargetProfile _ _ a _) = a
+profileAbi (TargetProfile _ _ a _ _) = a
+
+export
+profileHostRuns : TargetProfile -> HostRuns
+profileHostRuns (TargetProfile _ _ _ r _) = r
 
 export
 profileGrants : TargetProfile -> List (String, EffParamTy)
-profileGrants (TargetProfile _ _ _ g) = g
+profileGrants (TargetProfile _ _ _ _ g) = g
 
 -- The host a foreign call is bound to under the profile, as an extern's bind
 -- clause names it: `c` on llvm, `js` on wasmgc.  The interpreter binds foreign
@@ -103,12 +111,14 @@ profileRows = [
     "llvm/native-posix"
     BackendLlvm
     "C symbols"
+    AsProcess
     (wholeDomain (hostLabels ++ ["FFI"])),
   evalRunProfile,
   TargetProfile
     "wasmgc/node"
     BackendWasmgc
     "env"
+    AsProcess
     (wholeDomain [
       "Stdout",
       "Stderr",
@@ -125,6 +135,7 @@ profileRows = [
     "wasmgc/browser-worker"
     BackendWasmgc
     "env"
+    AsGuest
     (wholeDomain [
       "Stdout",
       "Stderr",
@@ -139,8 +150,14 @@ profileRows = [
     "wasmgc/edge"
     BackendWasmgc
     "env"
+    AsGuest
     (wholeDomain ["Stdout", "Stderr", "Clock", "Rand", "Net", "FFI"]),
-  TargetProfile "wasmgc/wasi-p2" BackendWasmgc "WIT" (wholeDomain ["FFI"]),
+  TargetProfile
+    "wasmgc/wasi-p2"
+    BackendWasmgc
+    "WIT"
+    AsGuest
+    (wholeDomain ["FFI"]),
 ]
 
 evalRunProfile : TargetProfile
@@ -149,6 +166,7 @@ evalRunProfile =
     "eval/run"
     BackendEval
     "ioExternBindings"
+    AsProcess
     (wholeDomain hostLabels)
 
 aliasRows : List (String, String)
@@ -218,7 +236,8 @@ isGatedLabel : String -> Bool
 isGatedLabel l = l == "FFI" || any (== l) hostLabels
 
 -- What `medaka run` checks against: the interpreter's grants, narrowed to the
--- labels the selected profile also grants.  `eval/run` grants each of its
+-- labels the selected profile also grants, and to the way its host runs a
+-- program.  `eval/run` grants each of its
 -- labels over the whole domain, so the selected profile's own entries for
 -- those labels are the intersection.
 export
@@ -232,6 +251,7 @@ runProfile (Some p) =
       "\{profileName evalRunProfile} ∩ \{profileName p}"
       BackendEval
       (profileAbi evalRunProfile)
+      (profileHostRuns p)
       (filter (g => grantsLabel evalRunProfile (fst g)) (profileGrants p))
 
 -- The profile `check`, `run` and `build` resolved from `--target` or the

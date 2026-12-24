@@ -1,5 +1,5 @@
 import frontend.ast.{
-  Addr(..), BinderId(..), Pat(..), Route(..), noBinderId, noDeclLoc
+  Addr(..), BinderId(..), Loc(..), Pat(..), Route(..), noBinderId, noDeclLoc
 }
 import ir.core_ir.{
   BinderSite(..),
@@ -9,8 +9,11 @@ import ir.core_ir.{
   CImplEntry,
   CProgram(..),
   CStmt(..),
+  CTBranch(..),
+  CTree(..),
   CallSite,
   DeclFacts(..),
+  FailSite(..),
   LinkedRows(..),
   LinkedTables(..),
   MethodEvidence(..),
@@ -27,7 +30,7 @@ import ir.core_ir.{
   linkedEntryBody,
   mapProgramBinders,
 }
-import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
+import ir.core_ir_sexp.{cexprSexp, faithfulSexpMode}
 import ir.core_opt_inline.{entryClause}
 import ir.occurrence_work.{OccurrenceWork, occurrenceWork, occurrenceRuns}
 import ir.core_walk.{
@@ -41,7 +44,7 @@ import ir.core_walk.{
   rewriteExprScoped,
   rewriteProgramScoped,
 }
-import list.{get, indexed, partition, removeAt, reverse}
+import list.{get, indexed, partition, removeAt, reverse, take}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -842,12 +845,46 @@ selfLabel : SelfRef -> String
 selfLabel (SelfBind name) = name
 selfLabel (SelfEntry method _) = method
 
+-- A value as a key holds it.  The routes are written whole: `Ord (Pair Int Text)`
+-- and `Ord (Pair Text Int)` name one instance and differ in the dictionaries it
+-- is given.  The dump leaves out where a division or a match is written, which is
+-- what the runtime error it raises names, so those places are added.
+valueSexp : Value -> String
+valueSexp value =
+  let places = foldExpr (acc e => raisePlaces e ++ acc) [] value.vaTemplate
+  cexprSexp faithfulSexpMode value.vaTemplate ++ joinWith "" places
+
+raisePlaces : CExpr -> List String
+raisePlaces (CBinPrim op _ _ _ site)
+  | elem op ["/", "%"] = [placeKey site]
+raisePlaces (CDecision _ _ tree) = missPlace tree
+raisePlaces _ = []
+
+-- Every miss of one decision tree raises the same error.
+missPlace : CTree -> List String
+missPlace (CTFail (NoArm site)) = [placeKey site]
+missPlace (CTFail (LetRefuted site)) = [placeKey site]
+missPlace (CTFail (VariantMiss site _)) = [placeKey site]
+missPlace (CTLeaf _) = []
+missPlace (CTGuard _ onFail) = missPlace onFail
+missPlace (CTDrop rest) = missPlace rest
+missPlace (CTSwitch branches fallback) = match missPlace fallback
+  [] => take 1 (flatMap branchPlace branches)
+  place => place
+
+branchPlace : CTBranch -> List String
+branchPlace (CTBranch _ tree) = missPlace tree
+
+placeKey : Loc -> String
+placeKey (Loc file line column _ _) =
+  "@\{lenKey file}\{intToString line}:\{intToString column}"
+
 -- Two values reuse a copy when they are the same expression with the same free
 -- locals' binder ids.
 copyKey : Target -> Int -> Value -> String
 copyKey tgt p value =
   let ids = joinWith "," (map (fv => bidKey (snd fv)) value.vaFree)
-  "\{lenKey tgt.tgName}\{intToString p}|\{ids}|\{cexprSexp defaultSexpMode value.vaTemplate}"
+  "\{lenKey tgt.tgName}\{intToString p}|\{ids}|\{valueSexp value}"
 
 -- What a copy is named from.  A binder id is an ordinal over the whole program,
 -- so a name made from `copyKey` would change in every later module when an
@@ -860,7 +897,7 @@ siteKey tgt p value site = match value.vaFree
   [] => copyKey tgt p value
   free =>
     let names = joinWith "" (map (fv => lenKey (fst fv)) free)
-    "\{lenKey tgt.tgName}\{intToString p}|\{lenKey site}\{names}|\{cexprSexp defaultSexpMode value.vaTemplate}"
+    "\{lenKey tgt.tgName}\{intToString p}|\{lenKey site}\{names}|\{valueSexp value}"
 
 bidKey : BinderId -> String
 bidKey (BinderId file n) = "\{lenKey file}\{intToString n}"

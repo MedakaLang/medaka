@@ -186,6 +186,7 @@ import types.tc_decls_types.{
   kindsEq,
   recoveredScope,
   reportIfaceArity,
+  reportMixedVariables,
   reportWrittenKinds,
   rowArgNamesIn,
   sigConstraintsOf,
@@ -347,7 +348,8 @@ import map as IdMap
 --
 -- Every impl head is also judged as a written type (EFFECTS-SEMANTICS §6.2): each
 -- head type at its interface slot's kind, and each `requires` argument at its
--- interface's, a graded slot excepted (`reportWrittenKinds`), [sc] the module's.  An
+-- interface's, a graded slot excepted (`reportWrittenKinds`), [sc] the module's, and
+-- each variable of the head has one kind (`reportMixedVariables`).  An
 -- interface given the wrong number of arguments is that error alone.
 export
 checkGradedImplHeads : ModuleCtx ->
@@ -378,6 +380,11 @@ checkGradedImplHeadDecl mctx sc ce cur x0 = go x0
         ()
       else
         checkGradedImplTys mctx ce cur o iface 0 tys
+        reportMixedVariables
+          mctx
+          []
+          site
+          (tys ++ flatMap (r => r.requireArgs) wellFormed)
         reportWrittenKinds
           mctx
           sc

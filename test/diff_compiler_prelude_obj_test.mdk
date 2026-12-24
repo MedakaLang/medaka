@@ -29,9 +29,11 @@ import test.{
   expectAll,
   expectEach,
   expectAtLeast,
+  expectAtMost,
   expectEqual,
   expectTextContainsAll,
   fail,
+  labelFail,
   pass,
 }
 
@@ -390,8 +392,17 @@ noLazySymbol : String -> String -> Expectation
 noLazySymbol label ll =
   expectNoSymbols ["mdk.force.", "mdk.state.", "mdk_cyclic_value"] label ll
 
--- One initialiser per module that has a value, defined in this module and called
--- by `@mdk_program_main` in module order, the prelude first (#4788).
+-- A one-line program that prints through `Display String` holds that instance and
+-- what it calls, not the prelude's other few hundred functions (#5653).
+onlyReached : String -> Expectation
+onlyReached ll =
+  labelFail
+    "functions in the hello program"
+    (expectAtMost 20 (count (startsWith "define ") (lines ll)))
+
+-- One initialiser per module that has a value the program reaches, defined in this
+-- module and called by `@mdk_program_main` in module order, the prelude first
+-- (#4788).
 wholeInits : String -> List String -> String -> Expectation
 wholeInits label modules ll =
   expectEach
@@ -417,7 +428,9 @@ definesInit m ll =
 wholeInitRow : String -> <Exec, IO, FileRead, FileWrite> Expectation
 wholeInitRow w =
   let hello = "\{w}/hello_init.mdk"
-  match writeFile hello "main = putStrLn \"hello\"\n"
+  let source =
+    "greeting = stringConcat [\"hel\", \"lo\"]\nmain = if otherwise then println greeting else ()\n"
+  match writeFile hello source
     Err e => fail "could not write the hello probe: \{e}"
     Ok _ =>
       let xmod = underRoot "test/engine_fixtures/init_order_xmod.mdk"
@@ -429,16 +442,19 @@ wholeInitRow w =
 
 wholeInitsOf : (Result String String, Result String String) -> Expectation
 wholeInitsOf built = match built
-  (Ok helloLl, Ok xmodLl) => expectAll [
-    noLazySymbol "hello" helloLl,
-    noLabelRow helloLl,
-    noLazySymbol "init_order_xmod" xmodLl,
-    wholeInits "hello" ["core"] helloLl,
-    wholeInits
-      "init_order_xmod"
-      ["core", "init_order_xmod.lib", "init_order_xmod"]
-      xmodLl,
-  ]
+  (Ok helloLl, Ok xmodLl) => expectAll
+    [
+      noLazySymbol "hello" helloLl,
+      noLabelRow helloLl,
+      noLazySymbol "init_order_xmod" xmodLl,
+      wholeInits "hello" ["core", "hello_init"] helloLl,
+      onlyReached helloLl,
+      -- no value of the prelude is read here, so it has no initialiser
+      wholeInits
+        "init_order_xmod"
+        ["init_order_xmod.lib", "init_order_xmod"]
+        xmodLl,
+    ]
   (Err e, _) => fail e
   (_, Err e) => fail e
 

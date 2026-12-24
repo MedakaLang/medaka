@@ -24,16 +24,15 @@
 #     the real-world corpus: lexer/layout/parser/typecheck families + prelude impls)
 #
 # Each fixture is emitted through TWO arms:
-#   • the PROBE arm (llvm_emit_main / wasm_emit_main): parse→desugar→lower→emit,
-#     NO typecheck, NO prelude — a cheap detection-drift signal, but blind to the
-#     dict-param population (no typecheck ⇒ no dictPass ⇒ no `$dict` params);
+#   • the PROBE arm (llvm_emit_typed_main / wasm_emit_typed_main, with runtime.mdk and
+#     core.mdk): the typed front end, and no pruning on either side, so the two sets
+#     must be equal;
 #   • the SHIPPING arm (medaka_emitter / wasm_emit_modules_main with
 #     stdlib/runtime.mdk + stdlib/core.mdk — the exact pair `medaka build` shells
 #     out to): the path users take.  Written as <name>.ship.{llvm,wasm}.tmc.
-#     An unannotated polymorphic builder carries a `$dict` param ONLY here, which
-#     is how TMC once silently declined on every such builder while this census
-#     stayed green (archive/design/WASM-TMC-GAP-DESIGN.md).
-#     The LLVM side runs with MEDAKA_CORE_JITTED=1, the lowering every WasmGC
+#     An unannotated polymorphic builder carries a `$dict` param, and TMC must not
+#     decline on it (archive/design/WASM-TMC-GAP-DESIGN.md).
+#     On both arms the LLVM side runs with MEDAKA_CORE_JITTED=1, the lowering every WasmGC
 #     emitter uses (`PassConfig.jitted`: no static-argument copies), so both
 #     backends decide TMC over the same Core.
 #
@@ -58,8 +57,8 @@ set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 EMITTER="$ROOT/medaka_emitter"
-LLVM_ONE="$ROOT/test/bin/llvm_emit_main"
-WASM_ONE="$ROOT/test/bin/wasm_emit_main"
+LLVM_ONE="$ROOT/test/bin/llvm_emit_typed_main"
+WASM_ONE="$ROOT/test/bin/wasm_emit_typed_main"
 WASM_MODS="$ROOT/test/bin/wasm_emit_modules_main"
 RUNTIME="$ROOT/stdlib/runtime.mdk"
 CORE="$ROOT/stdlib/core.mdk"
@@ -82,6 +81,11 @@ else
   mkdir -p "$OUT"
 fi
 
+# source_names — an inlined copy under the name of the function it copies.  `$inl<n>`
+# numbers the inlining sites of one lowering, and the backends lower different subsets of
+# the program (each drops what it cannot reach), so the number is no part of a name.
+source_names() { sed -e 's/^mdk_//' -e 's/\$inl[a-z]*[0-9][0-9]*//g' | sort -u; }
+
 # extract_ll FILE — one "<fn> <mode>" line per TMC'd source function, sorted.
 extract_ll() {
   if grep -q '^; tmc: ' "$1"; then
@@ -90,7 +94,7 @@ extract_ll() {
     awk '/^define /{fn=$0; sub(/.*@/,"",fn); sub(/\(.*/,"",fn); cur=fn}
          /br label %trmcloop/{print cur " trmc"}
          /gdispexit[0-9]*:/{print cur " group-root"}' "$1"
-  fi | sed 's/^mdk_//' | sort -u
+  fi | source_names
 }
 
 # extract_wat FILE — same contract for a WAT artifact.
@@ -102,7 +106,7 @@ extract_wat() {
            /\$l[.]tmcloop[.]0/{print cur " trmc"}' "$1"
       grep -o '(func \$[A-Za-z0-9_]*__disploop' "$1" \
         | sed 's/(func \$//; s/__disploop//; s/$/ group-root/'; }
-  fi | sed 's/^mdk_//' | sort -u
+  fi | source_names
 }
 
 # extract_pair NAME — both artifacts already emitted to $OUT/NAME.{ll,wat}.
@@ -132,10 +136,10 @@ run_arm() {
       emit_to wasm "$name" "$WASM_MODS" "$RUNTIME" "$CORE" "$GRAPH_ENTRY" "$ROOT/compiler" "$ROOT/stdlib"
     fi
   elif [ "$be" = llvm ]; then
-    emit_to llvm "$name" "$LLVM_ONE" "$fx"
+    emit_to llvm "$name" env MEDAKA_CORE_JITTED=1 "$LLVM_ONE" "$RUNTIME" "$CORE" "$fx"
     emit_to llvm "$name.ship" env MEDAKA_CORE_JITTED=1 "$EMITTER" "$RUNTIME" "$CORE" "$fx"
   else
-    emit_to wasm "$name" "$WASM_ONE" "$fx"
+    emit_to wasm "$name" "$WASM_ONE" "$RUNTIME" "$CORE" "$fx"
     emit_to wasm "$name.ship" "$WASM_MODS" "$RUNTIME" "$CORE" "$fx"
   fi
 }
@@ -245,7 +249,7 @@ is_shipping_item() {
 #
 # Comparison semantics differ BY ARM, and that asymmetry is by design:
 #
-#   • PROBE arm (llvm_emit_main / wasm_emit_main): EXACT parity, as always.
+#   • PROBE arm (llvm_emit_typed_main / wasm_emit_typed_main): EXACT parity, as always.
 #     Neither probe calls wasmReachPass, so any set difference at all is a
 #     real detection/eligibility drift — exactly what this census exists for.
 #
@@ -255,11 +259,10 @@ is_shipping_item() {
 #     wasm-emit-only-what-runs sprint) over the CProgram AFTER TRMC marking,
 #     dropping dispatch-unreachable functions before emission — so a TMC'd
 #     helper this fixture never reaches is simply never emitted, and therefore
-#     carries no census marker.  LLVM has no such filter: dceFilter
-#     (compiler/ir/dce.mdk, shared with wasm and deliberately out of that
-#     sprint's scope) never removes an impl/method body, so llvm's shipping set
-#     is a superset of anything wasm's pruned set can hold.  wasm ⊆ llvm on this
-#     arm is expected and permanent; it is reported as SUBSET, not DIFF.
+#     carries no census marker.  The LLVM side prunes too, before lowering
+#     (`compiler/ir/dispatch_reach.mdk`), and keeps at least what wasm's pass
+#     keeps.  wasm ⊆ llvm on this arm is reported as SUBSET, not DIFF; a
+#     function wasm keeps and llvm drops is a DIFF.
 #
 # Still a hard DIFF on EITHER arm — this is what keeps the subset rule honest:
 #   • a wasm line with no identical counterpart in llvm.  Lines carry

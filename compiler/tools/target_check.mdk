@@ -23,7 +23,7 @@ import tools.run_policy.{
 -- code through, else it is a `T-TARGET-NO-BINDING` diagnostic located at the
 -- declaration, and must not return an `Array Int`, which no target can receive
 -- (`T-FFI-NONCROSSABLE`).  And every built-in the program reaches must be provided by the
--- profile's column of the extern catalog, else it is a `T-TARGET-NOT-PROVIDED`
+-- profile, by its column of the extern catalog and by its host, else it is a `T-TARGET-NOT-PROVIDED`
 -- diagnostic located at the binding that names it.
 import backend.emit_target.{Backend(..), profileColumn}
 import frontend.ast.{
@@ -42,8 +42,11 @@ import frontend.ast.{
 }
 import frontend.marker.{declRefs}
 import backend.core_validate.{unprovidedOn, isUnprovidedOn}
-import backend.extern_catalog.{GapKind(..), gapKindName, policyHeld, vmBound}
+import backend.extern_catalog.{
+  GapKind(..), gapKindName, needsProcess, policyHeld, vmBound
+}
 import types.target_profile.{
+  HostRuns(..),
   TargetProfile,
   buildable,
   lookupProfile,
@@ -51,6 +54,7 @@ import types.target_profile.{
   profileNames,
   profileGrants,
   profileBindingHost,
+  profileHostRuns,
   isGatedLabel,
   ioJoinGrants,
   runProfile,
@@ -757,8 +761,8 @@ noBindingDiag profile path (ed, chain) =
     (Some (inFile path ed.edLoc))
 
 -- ── the built-in rule ───────────────────────────────────────────────────────
--- Every built-in the program reaches whose catalog row gives the profile's
--- column (`profileColumn`) no lowering, one diagnostic per built-in.  A
+-- Every built-in the program reaches that the profile lacks (`lackedOn`), one
+-- diagnostic per built-in.  A
 -- built-in is an extern of `stdlib/runtime.mdk`, which every module sees
 -- without an import.
 -- The reach is the binding rule's, with the runtime as a module of its own,
@@ -779,7 +783,9 @@ builtinRefusals terms profile file paths analysis =
   let named =
     anyList
       ((_, decls) =>
-        anyList (d => anyList (isUnprovidedOn column) (declRefs d)) decls)
+        anyList
+          (d => anyList (n => isSome (lackedOn profile n)) (declRefs d))
+          decls)
       analysis.tiModules
   if named then
     let routes =
@@ -801,6 +807,23 @@ builtinRefusals terms profile file paths analysis =
         (dedupBy routeBuiltin routes))
   else
     []
+
+-- Why a profile does not provide a built-in, or `None` when it does: the
+-- catalog row gives the profile's column no lowering, or the built-in belongs to
+-- a process and the profile's host does not run the program as one.
+export
+lackedOn : TargetProfile -> String -> Option (GapKind, String)
+lackedOn profile name = match unprovidedOn (profileColumn profile) name
+  Some gap => Some gap
+  None if lacksProcess profile name => Some (
+    GapPermanent,
+    "a program has no command line and no exit status on this host",
+  )
+  _ => None
+
+lacksProcess : TargetProfile -> String -> Bool
+lacksProcess profile name =
+  profileHostRuns profile == AsGuest && needsProcess name
 
 -- The built-in a reached route ends at.
 routeBuiltin : ((String, String), List (String, String)) -> String
@@ -905,15 +928,15 @@ refusedBuiltin terms profile file paths analysis name alike route =
         mkDiag
           SevError
           targetNotProvidedCode
-          "the built-in `\{name}` is reached\{reachRoute (map snd route)}, and the target `\{profileName profile}` does not provide it (\{gapKindName kind}: \{why}): \{gapCause kind}\{gapAdvice profile column kind name}"
+          "the built-in `\{name}` is reached\{reachRoute (map snd route)}, and the target `\{profileName profile}` does not provide it (\{gapKindName kind}: \{why}): \{gapCause kind}\{gapAdvice profile kind name}"
           (namingBindingLoc paths analysis route))
-    (unprovidedOn column name)
+    (lackedOn profile name)
 
 -- The interpreter's refusal of a built-in the native column runs: chosen, not
 -- a gap, so it is worded as a refusal with the build command to take instead.
 deliberateRefusal : Backend -> GapKind -> String -> Bool
 deliberateRefusal EvalBackend GapPermanent name =
-  not (isUnprovidedOn LlvmBackend name)
+  isUnprovidedOn EvalBackend name && not (isUnprovidedOn LlvmBackend name)
 deliberateRefusal _ _ _ = False
 
 deliberateMessage : RunTerms ->
@@ -1063,15 +1086,15 @@ gapCause GapUnported = "its lowering for this backend is not written yet"
 -- target, so its advice is to build.  An emitter's is to choose another
 -- target, except for a gap the compiler owes (`GapBug`), which no choice of
 -- target remedies.
-gapAdvice : TargetProfile -> Backend -> GapKind -> String -> String
-gapAdvice profile EvalBackend _ name =
-  if contains name vmBound then
-    "; run it on the default engine: leave `--engine eval` out"
-  else
-    runAdvice profile name
-gapAdvice _ _ GapBug _ = ""
-gapAdvice _ _ _ name =
-  if emitterProvides name then "; choose a target that provides it" else ""
+gapAdvice : TargetProfile -> GapKind -> String -> String
+gapAdvice profile kind name = match (profileColumn profile, kind)
+  (EvalBackend, _) if isUnprovidedOn EvalBackend name =>
+    if contains name vmBound then
+      "; run it on the default engine: leave `--engine eval` out"
+    else
+      runAdvice profile name
+  (_, GapBug) => ""
+  _ => if emitterProvides name then "; choose a target that provides it" else ""
 
 runAdvice : TargetProfile -> String -> String
 runAdvice profile name =

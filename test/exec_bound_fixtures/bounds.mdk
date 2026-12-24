@@ -81,6 +81,8 @@ main =
   println "missing under a pattern: \{missingStem "x"}"
   println "missing path: \{missingPath ()}"
   println "missing path outside: \{inDirectory "../other/absent"}"
+  println "a program named as a directory: \{inDirectory "tool/"}"
+  println "a directory: \{inDirectory "../bin/"}"
   println "batch refused: \{joined (batch ())}"
   println "batch: \{joined (admittedBatch ())}"
   println "planted earlier in PATH: \{plant ()}"

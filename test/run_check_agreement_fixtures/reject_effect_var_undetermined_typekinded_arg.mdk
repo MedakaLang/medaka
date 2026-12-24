@@ -1,6 +1,6 @@
 -- #784 (S0, review follow-up): the KIND-AWARE half. A Type-kinded type var `e`
 -- (here in the arg `List e`) and the Row-kinded effect var `<e>` in the return
--- merely SHARE A SPELLING — they are independent variables. A name-based
+-- are one name written at two kinds, which is itself T-EFFECT-KIND-MISMATCH. A name-based
 -- "argument-carried" test wrongly counts `List e` as pinning the effect and
 -- re-opens the laundering hole (a pure `pureUse` performs <Stdout> at run). The
 -- kind-aware predicate counts ONLY row-kinded argument occurrences, so `List e`

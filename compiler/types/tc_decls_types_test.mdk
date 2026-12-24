@@ -124,6 +124,69 @@ test "an unannotated parameter used as an effect tail is T-EFFECT-KIND-MISMATCH"
     ["T-EFFECT-KIND-MISMATCH"]
     (srcCodes "data Box e a = Mk (Unit -> <e> a)\n")
 
+-- One variable of one written type has one kind (EFFECTS-SEMANTICS §6.2).
+test "a variable written both as an effect row and as a type is T-EFFECT-KIND-MISMATCH" =
+  expectEach
+    (map
+      (kv => (
+        fst kv,
+        expectEqual
+          [
+            (
+              "T-EFFECT-KIND-MISMATCH",
+              "`e` is written both as an effect row and as a type; a variable has one kind, so give the row or the type another name",
+            ),
+          ]
+          (checkedErrors (snd kv)),
+      ))
+      [
+        (
+          "a row alone",
+          "f : (Unit -> <e> Int) -> e -> <e> Int\nf g _ = g ()\n",
+        ),
+        (
+          "a row's tail",
+          "f : (Unit -> <Stdout | e> Int) -> List e -> <Stdout | e> Int\nf g _ = g ()\n",
+        ),
+        (
+          "an interface method",
+          "interface I a where\n  m : a -> (Unit -> <e> Int) -> e -> <e> Int\n",
+        ),
+        ("an annotation", "f = ((g x => 1) : (Unit -> <e> Int) -> e -> Int)\n"),
+      ])
+
+test "a variable of one kind, and one name of two kinds in two signatures, are accepted" =
+  expectEach
+    (map
+      (kv => (fst kv, expectEqual [] (checkedErrors (snd kv))))
+      [
+        ("a row", "f : (a -> <e> b) -> a -> <e> b\nf g x = g x\n"),
+        (
+          "a row that is an index",
+          """
+        data Box (e : Effect) a = Box (Unit -> <e> a)
+        run : Box e a -> <e> a
+        run (Box g) = g ()
+        """,
+        ),
+        (
+          "an index of an interface's parameter",
+          """
+        interface Run (f : Effect -> Type -> Type) where
+          run : f e a -> <e> a
+        """,
+        ),
+        (
+          "two signatures",
+          """
+        f : (Unit -> <e> Int) -> <e> Int
+        f g = g ()
+        k : e -> e
+        k x = x
+        """,
+        ),
+      ])
+
 test "an ordinary type at a row-kinded argument position is T-EFFECT-KIND-MISMATCH" =
   expectEqual
     ["T-EFFECT-KIND-MISMATCH"]

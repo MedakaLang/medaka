@@ -20,7 +20,6 @@ backend.bc_native_exports
 backend.bc_object
 backend.bc_validate
 backend.core_validate
-backend.dispatch_reach
 backend.emit_plan
 backend.emit_support
 backend.emit_target
@@ -102,6 +101,7 @@ ir.core_specialize
 ir.core_specialize_report
 ir.core_walk
 ir.dce
+ir.dispatch_reach
 ir.extern_lower
 ir.extern_types
 ir.extern_uses
@@ -112,7 +112,6 @@ support.char
 support.content_digest
 support.diag_codes
 support.foreign_names
-support.graph
 support.manifest
 support.opcount
 support.ordmap

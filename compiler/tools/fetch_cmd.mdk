@@ -335,11 +335,24 @@ run program argv = do
   (code, out, err) <- runCommand program argv
   if code == 0 then Ok out else Err (trimAscii err)
 
--- Rename the finished scratch tree to [entry].  A rename that fails because the
+-- Rename the finished scratch tree to [entry], its files read-only, since a
+-- commit's text never changes; its directories stay writable, so that an entry
+-- can be removed and fetched again.  A rename that fails because the
 -- entry is fetched means it was there already, or another fetch made it first.
 place : String -> String -> <IO> Result String Fetched
 place scratch entry = do
   run "chmod" ["755", "--", scratch]
+  run "find" [
+    scratch,
+    "-type",
+    "f",
+    "-exec",
+    "chmod",
+    "a-w",
+    "--",
+    "{}",
+    "+",
+  ]
   placeAt scratch entry
 
 -- The repository's directory is made at each try, because another fetch of the

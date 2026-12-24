@@ -1662,6 +1662,29 @@ test "unit emit: an emission from the record leaves what an emission of the whol
             :: recordRows work ("shapes.mdk", shapesSrc) 0 recordEdits
               ++ recordRows work ("mid.mdk", midSrc) 100 importEdits))
 
+-- A unit's key holds nothing of the modules it does not see, so two programs
+-- that differ in their entry alone share the units of the modules both import.
+test "unit emit: programs with different entries share the units both import" = withScratchDir
+  (work => match (do
+    _ <- writeTree work [("shapes.mdk", shapesSrc), ("mid.mdk", midSrc)]
+    _ <- writeTree work [("main.mdk", entrySrc)]
+    one <- emitOver work "\{work}/one" "dir" []
+    _ <- writeTree work [
+      (
+        "main.mdk",
+        "\{entrySrc}\ncount : List a -> Int\ncount xs = fold (n _ => n + 1) 0 xs\n",
+      ),
+    ]
+    other <- emitOver work "\{work}/other" "dir" []
+    Ok (one, other))
+    Err e => fail e
+    Ok (Emitted code _ _ listed, Emitted otherCode _ _ otherListed) => expectAll
+      [
+        labelFail "the exit statuses" (expectEqual (0, 0) (code, otherCode)),
+        expectAtLeast 3 (length listed),
+        labelFail "the units" (expectEqual listed otherListed),
+      ])
+
 -- # Lowering in several processes
 
 -- `outer` inlines `inner`, so what `outer` hands on holds binders it read back,

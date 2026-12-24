@@ -1,5 +1,5 @@
 # META
-source_lines=508
+source_lines=510
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/native_probe.mdk — one native probe build for all the native
@@ -198,11 +198,13 @@ testArms : Option (List (String, Int, Expr), List (String, Int, Expr)) ->
   List Arm
 testArms None = []
 testArms (Some (ordinary, pinned)) =
-  TestArm 0 ordinary :: pinnedArms (listLen ordinary) pinned
+  TestArm 0 ordinary :: pinnedArms (listLen ordinary + 1) pinned
 
+-- An arm takes one number for each of its tests and one for the runner that
+-- ends its section, so no two arms bind the same runner.
 pinnedArms : Int -> List (String, Int, Expr) -> List Arm
 pinnedArms _ [] = []
-pinnedArms i (t :: rest) = TestArm i [t] :: pinnedArms (i + 1) rest
+pinnedArms i (t :: rest) = TestArm i [t] :: pinnedArms (i + 2) rest
 
 -- A single arm gains nothing from merging, so it runs on its own probe.
 runArms : ProbeBackend ->
@@ -543,10 +545,10 @@ propResult _ = None
 (DFunDef false "docArms" ((PCon "Some" (PVar "batch"))) (EListLit (EApp (EVar "DocArm") (EVar "batch"))))
 (DTypeSig false "testArms" (TyFun (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))) (TyApp (TyCon "List") (TyCon "Arm"))))
 (DFunDef false "testArms" ((PCon "None")) (EListLit))
-(DFunDef false "testArms" ((PCon "Some" (PTuple (PVar "ordinary") (PVar "pinned")))) (EBinOp "::" (EApp (EApp (EVar "TestArm") (ELit (LInt 0))) (EVar "ordinary")) (EApp (EApp (EVar "pinnedArms") (EApp (EVar "listLen") (EVar "ordinary"))) (EVar "pinned"))))
+(DFunDef false "testArms" ((PCon "Some" (PTuple (PVar "ordinary") (PVar "pinned")))) (EBinOp "::" (EApp (EApp (EVar "TestArm") (ELit (LInt 0))) (EVar "ordinary")) (EApp (EApp (EVar "pinnedArms") (EBinOp "+" (EApp (EVar "listLen") (EVar "ordinary")) (ELit (LInt 1)))) (EVar "pinned"))))
 (DTypeSig false "pinnedArms" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyCon "Arm")))))
 (DFunDef false "pinnedArms" (PWild (PList)) (EListLit))
-(DFunDef false "pinnedArms" ((PVar "i") (PCons (PVar "t") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "TestArm") (EVar "i")) (EListLit (EVar "t"))) (EApp (EApp (EVar "pinnedArms") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
+(DFunDef false "pinnedArms" ((PVar "i") (PCons (PVar "t") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "TestArm") (EVar "i")) (EListLit (EVar "t"))) (EApp (EApp (EVar "pinnedArms") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "rest"))))
 (DTypeSig false "runArms" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "ArmOut")))))))))
 (DFunDef false "runArms" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "arms")) (EIf (EBinOp "<" (EApp (EVar "listLen") (EVar "arms")) (ELit (LInt 2))) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EVar "armAlone") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls"))) (EVar "arms")) (EIf (EVar "otherwise") (EMatch (EApp (EVar "makeTempDir") (ELit LUnit)) (arm (PCon "Err" PWild) () (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EVar "armAlone") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls"))) (EVar "arms"))) (arm (PCon "Ok" (PVar "tmpDir")) () (EBlock (DoLet false false (PVar "nonce") (EApp (EApp (EApp (EVar "freshProbeNonce") (EApp (EVar "mintNonce") (ELit LUnit))) (EVar "mergedPrefixes")) (EVar "tsrc"))) (DoLet false false (PVar "outs") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runMerged") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "arms")) (EVar "tmpDir")) (EVar "nonce"))) (DoExpr (EApp (EVar "cleanupTempDir") (EVar "tmpDir"))) (DoExpr (EVar "outs"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "mergedPrefixes" (TyApp (TyCon "List") (TyCon "String")))
@@ -650,10 +652,10 @@ propResult _ = None
 (DFunDef false "docArms" ((PCon "Some" (PVar "batch"))) (EListLit (EApp (EVar "DocArm") (EVar "batch"))))
 (DTypeSig false "testArms" (TyFun (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))) (TyApp (TyCon "List") (TyCon "Arm"))))
 (DFunDef false "testArms" ((PCon "None")) (EListLit))
-(DFunDef false "testArms" ((PCon "Some" (PTuple (PVar "ordinary") (PVar "pinned")))) (EBinOp "::" (EApp (EApp (EVar "TestArm") (ELit (LInt 0))) (EVar "ordinary")) (EApp (EApp (EVar "pinnedArms") (EApp (EVar "listLen") (EVar "ordinary"))) (EVar "pinned"))))
+(DFunDef false "testArms" ((PCon "Some" (PTuple (PVar "ordinary") (PVar "pinned")))) (EBinOp "::" (EApp (EApp (EVar "TestArm") (ELit (LInt 0))) (EVar "ordinary")) (EApp (EApp (EVar "pinnedArms") (EBinOp "+" (EApp (EVar "listLen") (EVar "ordinary")) (ELit (LInt 1)))) (EVar "pinned"))))
 (DTypeSig false "pinnedArms" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyCon "Arm")))))
 (DFunDef false "pinnedArms" (PWild (PList)) (EListLit))
-(DFunDef false "pinnedArms" ((PVar "i") (PCons (PVar "t") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "TestArm") (EVar "i")) (EListLit (EVar "t"))) (EApp (EApp (EVar "pinnedArms") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
+(DFunDef false "pinnedArms" ((PVar "i") (PCons (PVar "t") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "TestArm") (EVar "i")) (EListLit (EVar "t"))) (EApp (EApp (EVar "pinnedArms") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "rest"))))
 (DTypeSig false "runArms" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "ArmOut")))))))))
 (DFunDef false "runArms" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "arms")) (EIf (EBinOp "<" (EApp (EVar "listLen") (EVar "arms")) (ELit (LInt 2))) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EVar "armAlone") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls"))) (EVar "arms")) (EIf (EVar "otherwise") (EMatch (EApp (EVar "makeTempDir") (ELit LUnit)) (arm (PCon "Err" PWild) () (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EVar "armAlone") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls"))) (EVar "arms"))) (arm (PCon "Ok" (PVar "tmpDir")) () (EBlock (DoLet false false (PVar "nonce") (EApp (EApp (EApp (EVar "freshProbeNonce") (EApp (EVar "mintNonce") (ELit LUnit))) (EVar "mergedPrefixes")) (EVar "tsrc"))) (DoLet false false (PVar "outs") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runMerged") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "arms")) (EVar "tmpDir")) (EVar "nonce"))) (DoExpr (EApp (EVar "cleanupTempDir") (EVar "tmpDir"))) (DoExpr (EVar "outs"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "mergedPrefixes" (TyApp (TyCon "List") (TyCon "String")))

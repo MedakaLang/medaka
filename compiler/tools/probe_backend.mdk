@@ -28,6 +28,7 @@ import tools.probe_transcript.{
   Splice, probeBuildWords, regionLine, runUnderSeed, spliceLine
 }
 import tools.doctest.{Engine(..), engineName}
+import types.target_profile.{lookupProfile}
 import support.path.{joinPath}
 import support.util.{envOr, joinNl, joinWith, splitNl}
 import string.{
@@ -79,7 +80,7 @@ buildProbe : ProbeBackend ->
   BuildOptions ->
   <IO> Result BuildReport BuildReport
 buildProbe NativeProbe paths tmpDir options =
-  runBuildNativeRoots paths tmpDir options
+  runBuildNativeRoots paths tmpDir (heldTo "llvm/native-posix" options)
 buildProbe WasmProbe paths tmpDir options =
   runBuildWasmRoots paths tmpDir options
 buildProbe VmProbe paths _ options = match options.boRealTarget
@@ -95,6 +96,15 @@ buildProbe VmProbe paths _ options = match options.boRealTarget
       Err reason => buildErr reason
       Ok (0, _, _) => buildOk paths.bpOut
       Ok (_, out, err) => buildErr (err ++ out)
+
+-- The options of a probe that runs on the host of the profile [name], whatever
+-- profile the package selects: the emitter child refuses what `medaka build
+-- --target <name>` refuses.  A wasm probe is not held: under `wasmgc/node` a
+-- library's `IO` names fewer labels than the externs it calls perform, so every
+-- probe over `stdlib/benchmark.mdk` would be refused.
+heldTo : String -> BuildOptions -> BuildOptions
+heldTo name options =
+  { options | boHostProfile = toOption (lookupProfile name) }
 
 -- Run the probe built to `paths.bpOut` with the run's seed, the environment the
 -- probe's own spawns read (`probeEnv`) and the [extra] assignments after it.

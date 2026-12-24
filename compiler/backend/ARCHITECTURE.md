@@ -31,7 +31,6 @@ Core IR and the Plan rather than reaching for a mangling module of its own.
 | `wasm_emit.mdk` | WasmGC emitter, peer of `llvm_emit.mdk` over the same Core IR; one recursive value/control traversal selects raw or boxed physical instructions | `emitProgram` |
 | `wasm_repr.mdk` | WasmGC physical value representations and typed local-slot accessors; no traversal or explicit imports | `WasmRepr`, `WasmValue`, `LocalSlot` |
 | `wasm_preamble.mdk` | The fixed lines heading every WAT module, as helper blocks; the registry is seeded from the `HelperManifest` rows in `wasm_demand.mdk` (`helperManifest`), which state per block the functions it defines, external calls and counted named type/global Uses, so a helper call is judged without reading helper text | `declarePlannedHelpers`, `checkPlannedHelperUses`, `plannedHelperBlock` |
-| `dispatch_reach.mdk` | Dispatch-rooted Core reachability; retains complete the instances reachable dictionary routes construct | `reachProgram` |
 | `wasm_reach.mdk` | The shared reachability as the Wasm modules route's own Core pass, `wasm-reach` | `wasmReachPass`, `buildEmitPlanReached` |
 | `bc_emit.mdk` | Checked Core to bytecode for a module, a closed program or a program linked against package exports | `emitObject`, `emitProgramObject`, `emitProgramObjectLinked` |
 | `wasm_file_grants.mdk` | Wasm file-capability prerequisites on the elaborated AST, shared with the in-browser compiler | `moduleGrantDiags` |

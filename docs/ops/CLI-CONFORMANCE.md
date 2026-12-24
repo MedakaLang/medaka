@@ -264,6 +264,14 @@ lines when `MEDAKA_PERF` is set, what the tests wrote there themselves on the ev
 probe's is in the row's `detail`), and the staleness notice. Only an abort of the `medaka test` process
 itself, with an interpreting engine selected and after its phases start, leaves no report: it writes the
 `run --json` error envelope to stderr with the seed as a top-level `seed` member, after any such prose.
+
+A program refused before any of it runs, because it cannot be read, does not parse, does not load or does
+not check, is that one JSON document as well, on the verb's own channel and with its usual exit code:
+`check`, `build` and `lint` print the `{"files":[...]}` envelope on stdout, `run` prints the same envelope
+on stderr, and `test` prints its report on stdout with the refusal's text in `typeError`. A usage error (an
+unknown flag, a missing argument, a directory where a file is wanted) is not about a program and stays prose
+on stderr.
+
 On `run --json` the staleness notice and the `[perf]` lines ride inside the envelope on an abort, except
 that an abort raised in the C runtime drops the notice; what the program wrote to stderr itself comes before
 the envelope and is outside the contract.
@@ -426,7 +434,7 @@ baseline.**
 | `codemod` | `medaka codemod: missing codemod name — 'empty' is a path, and a codemod name must come first` | stderr | 1 | ✅ (no longer reads the directory as a codemod NAME) |
 | `check` | `medaka check: no .mdk files found` | stderr | 1 | ✅ |
 | `doc` / `check-policy` / `manifest` / `build` | `medaka <verb>: empty: Is a directory` | stderr | 1 | ✅ names the verb and the path |
-| `run` | `medaka run: empty: Is a directory` | stderr | 1 | ✅ names the verb and the path; a missing file path is reported as `error: no such file: <path>` |
+| `run` | `medaka run: empty: Is a directory` | stderr | 1 | ✅ names the verb and the path; a missing file path is reported as `error: no such file: <path>`, and under `--json` as an `R-FILE-NOT-FOUND` envelope |
 | `snapshot` | usage line | stderr | 1 | ✅ |
 
 ### 5c. `--json` availability and channel (C4) — probe `medaka <verb> --json bad.mdk`
@@ -607,7 +615,7 @@ build                --release              NOT-PARSED     error: medaka build t
 | `doc <a> <b>` | second and later positionals silently ignored, exit 0 | ✅ **DRAINED by S-unknown-flag-floor** — `medaka doc a.mdk b.mdk` now answers `usage: medaka doc <file.mdk> (doc takes exactly one file)`, rc 1. |
 | `lint --only=nosuchrule` / `--disable=nosuchrule` | unknown rule name silently accepted, exit 0 | ✅ **DRAINED by S-unknown-flag-floor** — both now answer `medaka lint: unknown rule <name> (known: …)`, rc 1. |
 | `fmt --write --stdout` | mutually exclusive modes both accepted; `--stdout` wins, no write, exit 0 | ✅ **DRAINED by S-unknown-flag-floor** — now `medaka fmt: --stdout --write are mutually exclusive; pass one`, rc 1 (`snapshot`'s own mode-conflict rejection was already the right model, now mirrored here). |
-| `fmt --write` / `-w`, `codemod --write`, `lint --fix` on a byte-pinned file | the guard is `compiler/support/pinned_paths.mdk`. Every `test/pinned_paths.txt` from the file's directory up to `/` is consulted, each list's entries relative to its own directory, and a file listed by any of them that the write would change is refused: the message names the file and `test/pinned_paths.sh` on stderr, nothing is written, the file counts as failed (rc 1), and the remaining files are still processed. A file needing no change is not refused (for `codemod`, a rewrite byte-identical to the source counts as no change), and a tree with no list behaves as before. Three outcomes fail closed, each refusing the write: a list that cannot be read, a `test/` directory the guard cannot look into, and a target that `canonicalizePath` cannot resolve. Paths are compared, not files: a hard link or bind mount to a listed file is not covered, because `statFile` reports no inode or device. MCP `medaka_fmt` (`file`) and LSP `textDocument/formatting` consult the same guard and answer an error instead of edits. A multi-file `fmt --write` run that refused or failed a file reports `formatted N file(s); M not rewritten (see above)` instead of `already formatted` | ✅ conforming |
+| `fmt --write` / `-w`, `codemod --write`, `lint --fix` on a byte-pinned file | the guard is `compiler/support/pinned_paths.mdk`. Every `test/pinned_paths.txt` from the file's directory up to `/` is consulted, each list's entries relative to its own directory, and a file listed by any of them that the write would change is refused: the message names the file and `test/pinned_paths.sh` on stderr, nothing is written, the file counts as failed (rc 1), and the remaining files are still processed. A file needing no change is not refused (for `codemod`, a rewrite byte-identical to the source counts as no change), and a tree with no list behaves as before. Three outcomes fail closed, each refusing the write: a list that cannot be read, a `test/` directory the guard cannot look into, and a target that `canonicalizePath` cannot resolve. A rewrite replaces the file: the text goes to a new file beside it, at the file's permission bits, which is renamed over it, following a symbolic link to the file it names (`compiler/support/replace_file.mdk`). So another hard link to a pinned file may be rewritten, gets a file of its own, and leaves the pinned file as it was. Paths are compared, not files: a bind mount of a listed file is not covered, because `statFile` reports no inode or device. MCP `medaka_fmt` (`file`) and LSP `textDocument/formatting` consult the same guard and answer an error instead of edits. A multi-file `fmt --write` run that refused or failed a file reports `formatted N file(s); M not rewritten (see above)` instead of `already formatted` | ✅ conforming |
 | `gate run --jobs <n>` | accepted, ignored, **documented as such** | ✅ conforming dead surface (E6) |
 
 ### 5f-lint. `medaka lint` registry-view and activation flags

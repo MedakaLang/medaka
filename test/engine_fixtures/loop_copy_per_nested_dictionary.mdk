@@ -1,0 +1,22 @@
+-- One instance taken at two types is two dictionaries: `Ord (Pair (List Int)
+-- Text)` and `Ord (Pair Text Int)` compare their fields differently, also in a
+-- fold whose step is otherwise the same function.
+data Pair a b = Pair a b deriving (Eq, Ord, Debug)
+
+insert : Ord a => a -> List a -> List a
+insert x [] = [x]
+insert x (y :: ys) = match compare x y
+  Lt => x :: y :: ys
+  Eq => y :: ys
+  Gt => y :: insert x ys
+
+size : Debug a => a -> Int
+size x = stringLength (debug x)
+
+main =
+  println (debug (fold (acc x => insert x acc) [] [Pair [3] "a", Pair [1] "b"]))
+  println (debug (fold (acc x => insert x acc) [] [Pair "b" 1, Pair "b" 0]))
+  println (debug (fold (acc x => insert x acc) [] [Some 2, None, Some 1]))
+  println (debug (fold (acc x => insert x acc) [] [Some "z", Some "y", None]))
+  println (debug (fold (n x => n + size x) 0 [[1], [2, 3]]))
+  println (debug (fold (n x => n + size x) 0 [["a"], ["b", "c"]]))

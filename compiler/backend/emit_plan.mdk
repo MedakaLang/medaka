@@ -72,11 +72,10 @@ import backend.trmc_analysis.{
 
 -- `wasmOnlyReach` is `Some` only on a plan from `prepareReachedWasmPlan`: the unit
 -- counts (top-level binds plus impl entries) before and after the dispatch-rooted
--- reach filter, whose result the plan's other fields were computed over.  Reach is
--- wasm-only because native whole mode emits every function but `@mdk_program_main`
--- as `define internal`, so clang's GlobalDCE already drops the same functions and
--- the pass would buy no measurable CPU time.  The prelude-object halves must be
--- identity: the prelude half has to define every prelude symbol a program half may
+-- reach filter, whose result the plan's other fields were computed over.  A native
+-- plan has none: the lowering of a closed native program filters it before the plan
+-- is built (`PassConfig.closedRoots`).  The prelude-object halves are never
+-- filtered: the prelude half has to define every prelude symbol a program half may
 -- link against, which no reach from a single program can know.
 --
 -- `target` is the backend the plan was built for; the emitter asserts it is its own.

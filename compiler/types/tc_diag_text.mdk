@@ -239,6 +239,11 @@ typeParamAsRowMsg name p =
   "type parameter `\{p}` of `\{name}` is declared `(\{p} : Type)` but is used as an effect row; declare it `(\{p} : Effect)`"
 
 export
+mixedVariableMsg : String -> String
+mixedVariableMsg n =
+  "`\{n}` is written both as an effect row and as a type; a variable has one kind, so give the row or the type another name"
+
+export
 effectParamAsTypeMsg : String -> String -> String
 effectParamAsTypeMsg name p =
   "type parameter `\{p}` of `\{name}` is declared `(\{p} : Effect)` but is used as an ordinary type; drop the annotation, or move `\{p}` into an effect position such as `Unit -> <\{p}> a`"

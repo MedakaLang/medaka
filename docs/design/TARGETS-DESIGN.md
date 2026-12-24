@@ -219,6 +219,13 @@ program that reaches a built-in whose row is `NotProvided` on the profile's
 column is refused there (`T-TARGET-NOT-PROVIDED`), naming the extern, the route
 that reaches it and the row's reason.
 
+One need is no backend's: `args` and `exit` want a process, which a browser worker,
+an edge isolate and a `wasi:http` component are not. The catalog names the host
+keys that want one (`needsProcess`), each profile says whether its program is a
+process (`HostRuns`), and `lackedOn` in `compiler/tools/target_check.mdk` joins the
+two, so a program that reaches `args` or `exit` on such a profile is refused with the
+same code. Neither built-in gains an effect label for it.
+
 The manifest stays the single truth about authority, and the catalog stays the
 single truth about what each backend implements; a profile is not a 196-row
 table. The label claim is a ratchet: the 22 `WASM-GAP` rows each get a host
@@ -340,7 +347,7 @@ Issue: #3668 (one host module). Closes #375, #376, #449.
 | Profile | Host | Slices installed |
 |---|---|---|
 | `wasmgc/node` | `test/wasm/run.js`; every wasm gate | all but `jsffi` unless a bindings module is given |
-| `wasmgc/browser-worker` | `playground/worker.js` | `stdout stderr floatfmt math strtod clock entropy`, `fs` over the in-memory vfs; `exit` is a capability error by design |
+| `wasmgc/browser-worker` | `playground/worker.js` | `stdout stderr floatfmt math strtod clock entropy`, `fs` over the in-memory vfs; `args` and `exit` are refused at `check` and a capability error at run time |
 | the compiler itself in the browser | `playground/compile.mjs` | `fs` over the source vfs, `args` as the call's argv; `env` returns `None` |
 | `wasmgc/edge` | the T5 loader | §8.2 |
 

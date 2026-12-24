@@ -29,6 +29,7 @@ import support.util.{
 }
 import support.path.{canonicalOrSelf, hostTextAt}
 import support.pinned_paths.{pinnedRefusal}
+import support.replace_file.{rewriteSource}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import string as Str
 import json.{Json(..), jArray, jObject, render}
@@ -1285,7 +1286,7 @@ writeFixedSource target src newSrc n =
     Some refusal =>
       ePutStrLn refusal
       True
-    None => match writeFile target newSrc
+    None => match rewriteSource target newSrc
       Err msg =>
         ePutStrLn "\{target}: \{hostTextAt target msg}"
         stageExit 1

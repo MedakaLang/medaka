@@ -94,7 +94,7 @@ toolchain — the gate degrades to T1-only and says so; see §4.)
 > **The two TYPED corpora joined on 2026-07-14, and could not have before.** This gate is
 > a THREE-WAY differential, so a fixture must run on all three arms to be in the corpus at
 > all — **the corpus is capped by the weakest arm.** Until then the wasm arm was the
-> prelude-free probe `test/bin/wasm_emit_main` (no typecheck, no prelude), so no fixture
+> prelude-free untyped probe, since deleted (no typecheck, no prelude), so no fixture
 > that needed the prelude could join, and **the gate structurally could not express a
 > type-directed bug** — it could not have caught the record-update miscompile (#38).
 > Moving the wasm arm onto `medaka build --target wasm` raised the ceiling and the typed
@@ -588,7 +588,7 @@ its own gaps, which is to its credit. Distinct causes, by frequency:
 
 > ⚠️ **The paragraph that used to sit here was stale, and it was load-bearing.** It said
 > the real-prelude wasm path had a point-free-impl eta-expansion gap "which is why this
-> gate drives the prelude-free `wasm_emit_main` entry". That gap is closed
+> gate drives the prelude-free untyped entry" (since deleted). That gap is closed
 > (`installMethodIface`, W9b), and driving the probe was costing far more than it saved:
 > **17 ledger rows blamed on the wasm backend were artifacts of the probe**, and they
 > dissolved the moment the arm moved to the shipping CLI (2026-07-14). See

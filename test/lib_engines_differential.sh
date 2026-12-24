@@ -77,7 +77,7 @@
 # whole point of that day's change (see "Arms" below).  The gate is a THREE-WAY
 # differential, so a fixture must run on ALL THREE arms to be in the corpus at all —
 # the corpus is therefore capped by the WEAKEST arm.  The wasm arm used to be the
-# prelude-free probe `test/bin/wasm_emit_main` (parse → desugar → annotate → lower →
+# prelude-free untyped probe, since deleted (parse → desugar → annotate → lower →
 # emit: NO TYPECHECK, NO PRELUDE), so no fixture that needs the prelude could join,
 # and the gate STRUCTURALLY COULD NOT EXPRESS A TYPE-DIRECTED BUG.  It could not have
 # caught the record-update miscompile (#38).  Moving the wasm arm onto the shipping
@@ -132,8 +132,8 @@
 #   wasm    medaka build --target wasm --allow-internal <f> -o <UNIQUE>.wasm && node run.js
 #
 # ⚠️ ALL THREE ARMS ARE NOW THE COMPILER USERS ACTUALLY RUN.  Until 2026-07-14 the wasm
-# arm shelled the probe `test/bin/wasm_emit_main`, whose entry (compiler/entries/
-# wasm_emit_main.mdk) runs parse → desugar → annotate → lower → emit — NO TYPECHECK and
+# arm shelled an untyped probe, since deleted, that ran
+# parse → desugar → annotate → lower → emit — NO TYPECHECK and
 # NO PRELUDE.  That is a DIFFERENT COMPILER from `medaka build --target wasm`, and the
 # consequences were not academic:
 #
@@ -242,7 +242,7 @@ esac
 VMBIN="${MEDAKA_VM_ORACLE:-$ROOT/test/bin/vm_autoprint_main}"
 # The COMPILED wasm emitter the `medaka build --target wasm` CLI path shells out to
 # (build_cmd.mdk reads it from $MEDAKA_WASM_EMITTER).  This is the real-prelude modules
-# entry — NOT the prelude-free `wasm_emit_main` probe this gate used before 2026-07-14.
+# entry — NOT the prelude-free untyped probe this gate used before 2026-07-14.
 WASMBIN="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 RUNTIME="$ROOT/stdlib/runtime.mdk"
 CORE="$ROOT/stdlib/core.mdk"
