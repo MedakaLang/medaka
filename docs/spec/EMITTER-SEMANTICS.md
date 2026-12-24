@@ -469,7 +469,7 @@ laws bind **all four engines** and every reflective helper (V6).
 
 | Law | Status | Evidence / issue |
 |---|---|---|
-| R1/R2 refinement | ✅ sampled | `diff_compiler_engines` + llvm/build/typed gates; known violations pinned in `test/engine_divergence.txt` |
+| R1/R2 refinement | ✅ sampled | `diff_compiler_engines_part*` + llvm/build/typed gates; known violations pinned in `test/engine_divergence.txt` |
 | R1 — Num-poly Float `%` | ✅ **FIXED (#345)** | `mdk_num_mod` float arm is now `fmod` (`medaka_rt.c`); wasm's `$mdk_value_mod` + `$mdk_float_rem` are an exact power-of-two-reduction fmod (byte-identical to libm across large/negative/small ratios); eval==native==wasm pinned by `polynum_mod_float{,_large,_neg}` |
 | R5 — unguarded `sdiv/srem` | ✅ | divisor guarded pre-instruction (`emitIntDivZeroChecked`); i64 `INT_MIN/-1` structurally unreachable under V2 (63-bit payloads) |
 | R5/N7 — `floatToInt` | ✅ **FIXED (#346/#372)** | saturates: `llvm.fptosi.sat.i64.f64` (native) / `i64.trunc_sat_f64_s` (wasm), each **clamped to the 63-bit Int bounds before tag/box** (the intrinsic saturates to i64 — out of domain). The status quo was worse than a wrong number: out-of-range `fptosi` poison was read back as a **live pointer**, so `floatToInt 1.0e19` printed an **ASLR-randomized address** (stable under `setarch -R`) — an address-disclosure primitive from safe surface. Pinned eval==native==wasm by `float_to_int_{nan,pos_inf,neg_inf,over,under,clamp_i64,trunc_pos,trunc_neg}` + `engine_value_pins` |

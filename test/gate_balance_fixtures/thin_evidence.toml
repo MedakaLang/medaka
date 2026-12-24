@@ -8,7 +8,9 @@
 # without proving the count is counting anything. This fixture is deliberately
 # MIXED: two gates at `samples = 1` (`small1`, `small2`) and two above the
 # threshold (`pinned1` at 2, `big` at 3) — so "2 of 4 gates are scheduled off a
-# single sample" is only right if the count is real.
+# single sample" is only right if the count is real. The baseline also carries a
+# one-sample row, `renamed_away`, that no gate here declares: counting baseline
+# rows instead of scheduled gates reads "3 of 5".
 
 [[gate]]
 name = "big"

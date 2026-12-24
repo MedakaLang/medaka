@@ -172,7 +172,7 @@
 #      one bucketing pass read once per branch. Alone: r1 2.560 r2 2.651 — better,
 #      but still over this gate's own promotion bar.
 #   2. `leafOrGuard` looked its arm's guard flag up in a `List Bool` BY INDEX
-#      (`nthBool`), O(i) per leaf and O(N^2) over N leaves. Measured on its own,
+#      (a list-index walk), O(i) per leaf and O(N^2) over N leaves. Measured on its own,
 #      inclusive Ir at 125/250/500: 1 256 062 -> 4 955 062 -> 19 759 312, i.e.
 #      x3.945 x3.988 — textbook quadratic, and after fix (1) it was ALL of the
 #      residual. Replaced by an `OrdMap Unit` index set built once per entry.
@@ -327,8 +327,8 @@ WIDEIFACE_N="${STAGE_IR_WIDEIFACE_N:-125}"
 # band-specific, so the two knobs move independently and neither number transfers.
 GUARDWILD_N="${STAGE_IR_GUARDWILD_N:-25}"
 # S-5-scoperefs-attribution (#2172): per-stage attribution, NOT a re-grade of
-# ir_scaling.sh's module-level scoperefs row (KNOWN_CEIL_scoperefs=3.26 at
-# IR_SCOPEREFS_N=3000 — a different gate, different cost budget). Callgrind here
+# ir_scaling.sh's module-level scoperefs row (at IR_SCOPEREFS_N=3000 — a different
+# gate, different cost budget). Callgrind here
 # already costs ~1 min per shape at N=35/70/140 (measured, this box), so the band
 # is picked for the smallest N that shows a CLEARLY superlinear stage without
 # crossing this gate's own THRESH=3.0 (attribution only — landing an over-3.0
@@ -340,10 +340,9 @@ GUARDWILD_N="${STAGE_IR_GUARDWILD_N:-25}"
 # S-5-scoperefs-attribution's report for the full derivation table.
 #
 # PLACEMENT (per [W-SHARD-DERIVED]): this shape is graded by the `full` tier only —
-# nightly, not per-PR (see STAGE_IR_TIER below), at ~1 min of callgrind. #2172's MODULE-level ceiling
-# (KNOWN_CEIL_scoperefs in test/diff_compiler_ir_scaling.sh, a separate merge-tier
-# gate) is unaffected and still runs on every PR; nightly holds the
-# per-stage attribution half graded here.
+# nightly, not per-PR (see STAGE_IR_TIER below), at ~1 min of callgrind. The
+# whole-program `scoperefs` row of test/diff_compiler_ir_scaling.sh, a separate
+# merge-tier gate, runs on every PR; nightly holds the per-stage half graded here.
 SCOPEREFS_N="${STAGE_IR_SCOPEREFS_N:-35}"
 
 # ── the multi-module band ────────────────────────────────────────────────────
@@ -448,7 +447,7 @@ MIN_NET_FRAC="${STAGE_IR_MIN_NET_FRAC:-0.02}"
 # ⚠️ `parse`'s inclusive count is NOT polluted by the profiler's `fmt`/`lint` stages,
 # which also parse. Checked first-hand rather than assumed: both go through
 # `parseWithPositions`, which callgrind reports as its own separate symbol
-# (`mdk_frontend_parser__parseWithPositions`, 775 797 037 Ir at xref N=500, alongside
+# (775 797 037 Ir at xref N=500, alongside
 # `parse`'s 681 584 196). A future refactor that routes fmt/lint back through `parse`
 # would silently fold a second linear term into this row — re-derive with
 # `nm $PROFILE | grep parse` if this row's margins ever move without a source cause.
@@ -496,18 +495,8 @@ lint=$(stage_symbol tools.lint_walk lintProgram)"
 # two drivers, and the O(modules^2) family (#153/#154) lands on stages ONLY this
 # arm can name.
 #
-# ⚠️ THE PARENTHETICAL THAT USED TO NAME THE SITES — "checkModuleFullImpl's
-# per-module rescan, elabModuleStamp's buildKeyTable over the accumulated universe" —
-# IS REFUTED BY MEASUREMENT, not merely unverified. Callgrind per-symbol attribution
-# at N=200 -> N=800 (see the `modules:typecheck` KNOWN_SLOW entry below for the full
-# table) puts the residual quadratic in `declEnvReachIndex`, `buildDataEnv`'s
-# `addFieldOwnerIdents`, the `importedCtorTypeDeclsLastWins` -> `overlayScanRows`
-# chain, and `ieAddRows` — three of which are whole-graph PREAMBLE work
-# (`graphPreamble` -> `buildDeclEnvs`, reading 8.87x/9.89x against a linear
-# 4.00x) that did not exist when #153/#154 were written. `checkModuleFullImpl` itself
-# reads 5.02x, i.e. it CONTAINS the overlay term but is not itself the rescan the old
-# parenthetical describes, and `elabModuleStamp`/`buildKeyTable` do not appear on this
-# driver's profile at all (`checkModules`, not `elaborateModules`, is what runs here).
+# The sites behind the residual are listed at the `modules:typecheck` KNOWN_SLOW
+# entry below.
 #
 # Unlike the frontend rows above, this arm is NOT free: it is a second driver over
 # a second corpus, so it costs 4 additional callgrind runs. See the MOD_N block
@@ -577,7 +566,9 @@ MOD_SYMS="parse=$(stage_symbol frontend.parser parseResult) \
 load=$(stage_symbol driver.loader loadProgram) \
 desugar=$(stage_symbol frontend.desugar desugarIn) \
 resolve=$(stage_symbol frontend.resolve resolveGraphWithCheckedLibraries) \
-typecheck=$(stage_symbol types.typecheck checkModules)"
+typecheck=$(stage_symbol types.typecheck checkModules) \
+datarows=$(stage_symbol types.tc_decls dataEnvFromRowsGo) \
+implrows=$(stage_symbol types.tc_env ieInsertRow)"
 
 # ── KNOWN SLOW — a self-draining ledger, NOT a skip list ────────────────────
 #
@@ -598,13 +589,8 @@ typecheck=$(stage_symbol types.typecheck checkModules)"
 # NO FRONTEND ROW IS LEDGERED EITHER, and that is a measurement, not an omission:
 # none of the six frontend stages reddens on `xref`, `match` or `vchain` at the
 # shipped bands (margins in the STAGE_SYMS block above). The frontend quadratic this
-# arm was scoped around (#2030, `localPinPairs`) needed a shape none of the three
-# carries and was pinned on diff_compiler_perf_scaling.sh's OP arm instead
-# (`conlocal:typecheck` / `conlocal:mark`), for 33x less machine time on the same
-# band. HISTORICAL: `localPinPairs` and the local-dict pin it served are deleted
-# tree-wide under #1082 (2026-09-26), and `conlocal:typecheck`'s ledger row there
-# self-drained the same run (`ops typecheck: ok r1=1.41 r2=1.58`) — there is no
-# longer a frontend quadratic of this shape to pin anywhere.
+# arm was scoped around (#2030) went with the local-dict pin it came from; the OP arm
+# of diff_compiler_perf_scaling.sh keeps its `conlocal` shape as a linear guard.
 #
 # ── modules:typecheck — #1879, LEDGERED 2026-08-28. THE ARM OF RECORD FOR IT. ──
 #
@@ -622,33 +608,12 @@ typecheck=$(stage_symbol types.typecheck checkModules)"
 #     typecheck net 398091174 -> 871828884 -> 1932587912    r1=2.190 r2=2.217
 #     every other MOD_SYMS stage in the same run: r1 2.086-2.089, r2 2.041-2.044
 #
-# THE ATTRIBUTION, which is why this is a LEDGER and not a fix. Callgrind inclusive Ir
-# per symbol, module count x4 (N=200 -> N=800, same generator, K=8; LINEAR reads 4.00,
-# QUADRATIC reads 16.00). `checkModules` itself reads 6.93, and its quadratic EXCESS
-# over linear (33.399e9 - 4x4.821e9 = 14.115e9 Ir) decomposes into FOUR INDEPENDENT
-# sites, none a majority:
-#
-#   declEnvReachIndex               23.47x   4.606e9 excess  33%  compiler/types/typecheck.mdk
-#   buildDataEnv/addFieldOwnerIdents 16.11x  4.027e9 excess  29%
-#   importedCtorTypeDeclsLastWins    15.47x  3.652e9 excess  26%   -> findOverlayDecl -> overlayScanRows
-#   ieAddRows (in buildImplEnv)       7.39x  2.746e9 excess  19%
-#
-# Cross-validated on an INDEPENDENT channel (invocation counts out of the callgrind
-# `calls=` records), which discriminates two distinct mechanisms rather than merely
-# re-reading the first: `overlayScan` and the `declEnvReach*` walk have QUADRATIC CALL
-# COUNTS (15.85x / 15.82x) — a per-module scan of a whole-graph list; while
-# `addFieldOwnerIdents` (4.00x calls) and `ieInsertRow` (3.80x calls) have LINEAR call
-# counts and quadratic COST PER CALL — the house `existing ++ [new]` append onto a list
-# that grows with the module count.
-#
-# Two of the four are one-line fixes their own headers already record as OWED
-# (`ieInsertRow`'s header names the remedy verbatim: "cons and `reverseL` once in
-# `buildImplEnv`"), and two are quadratic BY CONSTRUCTION on an import chain
-# (`declEnvReachIndex`'s own header: "the index's own SIZE is already quadratic on a
-# chain ... so no build can be cheaper"; `findOverlayDecl`'s: "`pool` is the WHOLE
-# accumulated universe and this runs once per UseGroup member of every module"). So no
-# single fix drops this row's slope, which is exactly why it is ledgered rather than
-# left as a threshold to be widened later.
+# WHERE THE EXCESS IS, by callgrind inclusive Ir over the same run (r2 per doubling,
+# 4.0 = quadratic): `spPayloads` and `spCandsOf` (compiler/types/registry.mdk) read
+# 4.02 and 3.94, `tabKeyIndexHas` under `seedParamPolarityFixpointScoped`
+# (compiler/types/tc_decls_variance.mdk) 3.71, and `registerImportOverlay`
+# (compiler/types/tc_module.mdk) 3.76. No single fix drops this row's slope, so it is
+# ledgered.
 #
 # CEILING 2.45 clears the measured r2=2.217 by ~10%, the same margin convention
 # `match:lower` used (4.00 against 3.640). Ir is deterministic, so the margin absorbs
@@ -670,49 +635,34 @@ guardwild:lower
 guardwild:emit
 "
 #
-# ── 🚨 2026-08-31, sprint hold-the-gains S-2 (#2331 Case 2): THIS CEILING DOES NOT
-# CATCH A #2146/#2147 REVERT, AND THAT IS NOW MEASURED RATHER THAN SUSPECTED.
-#
-# The 2.217 above is the CALIBRATION reading, and the calibration run CONTAINED both
-# defects: it was taken in 869d85483 (2026-08-28 05:19) and the #2146/#2147 fix
-# landed in b6b61ed8d (2026-08-29 21:36).
-#   Derive: git log --format='%h %ci' -L 630,630:test/diff_compiler_stage_ir_scaling.sh
-# So "CEILING 2.45 clears the measured r2=2.217 by ~10%" above is clearing the
-# DEFECT'S OWN READING by 10% — a full revert lands at ~2.217, under 2.45, GREEN.
-#
-# Re-measured post-fix on this box, this tree (STAGE_IR_ONLY=modules):
-#
-#   typecheck net 325911341 -> 707869343 -> 1537319318   r1=2.172  r2=2.172
-#
-# FIXED reads 2.172; the DEFECT reads 2.217.
-#
-# ⚠️ THE TWO ARE NOT EQUAL-STRENGTH EVIDENCE, and the separation below must be read
-# with that in mind (2026-08-31, F-1, end-of-sprint review finding S2-2). 2.172 is
-# a FRESH, SAME-TREE, SAME-BOX reading taken for this comment. 2.217 is a RELAYED
-# CROSS-TREE number: it is the 869d85483 calibration reading (2026-08-28), three
-# days and an unrelated sprint of compiler change earlier, and it is quoted here
-# WITHOUT re-measurement. Using it that way is licensed — the dates alone establish
-# that the calibration run contained both defects, which is the only property the
-# argument below needs, and the sprint contract's F4 rule permits a relayed reading
-# for exactly that kind of use — but a 2.1% "separation" computed across two trees
-# is not the same object as a 2.1% separation measured within one. A same-tree
-# two-arm revert of #2146/#2147 has NOT been run; it is part of what #2331 stays
-# open for.
-#
-# The separation is 2.1%, so the ceiling
-# would have to sit in 2.172 < CEIL < 2.217 to tell them apart. The sprint's own
-# headroom convention (10% over a freshly measured r2) gives 2.39; the tree's other
-# convention (20%) gives 2.61; BOTH are above 2.217 and so is the shipped 2.45.
-# No percentage headroom rule discharges this. A ceiling inside a 2.1% window on a
-# row whose siblings spread 2.041-2.089 in the same run is a false-red generator.
-#
-# ⇒ 2.45 IS NOT RAISED AND NOT LOWERED. Raising is [W-QUIETER]; lowering into the
-# window trades a silent miss for a flap that gets "repaired" by raising it again.
-# What this row honestly bounds is THE LEDGERED FOUR-SITE COST GETTING WORSE (the
-# attribution above), not a #2146/#2147 reintroduction. Do not read it as the
-# latter, and do not discharge #2331 by moving this number — the lever is the band
-# (N=25/50/100, K=8), which needs a fresh two-arm ladder nobody has paid for yet.
+# THE STAGE TOTAL IS TOO COARSE TO CATCH ONE TABLE BUILD GOING QUADRATIC (#2331).
+# Putting back the three `++ [x]` appends of #2146/#2147 moves it from r2=2.241 to
+# r2=2.296, measured in one tree, so no ceiling here separates the two. The two table
+# builds are graded on their own below, as `datarows` and `implrows`.
 KNOWN_CEIL_modules_typecheck="2.45";  KNOWN_FIXED_modules_typecheck="2.10"
+
+# Rows held to a tighter line than THRESH: <shape>:<stage>:<line>:<reverted>, where
+# <reverted> is the r2 the row reads with its fix undone in the same tree. A line at
+# or over that reading cannot catch the defect, so the gate refuses it.
+#
+#   datarows  the constructor, record and field tables (#2147): 2.19 now, 3.47 reverted
+#   implrows  the impl table (#2146): 2.20 now, 2.58 reverted
+LINEAR_LINES="
+modules:datarows:2.80:3.47
+modules:implrows:2.40:2.58
+"
+linear_line() {
+  for _ll in $LINEAR_LINES; do
+    case "$_ll" in
+      "$1":*)
+        _ll="${_ll#"$1":}"
+        awk -v l="${_ll%%:*}" -v r="${_ll#*:}" -v t="$THRESH" \
+          'BEGIN { if (l + 0 >= r + 0) exit 1; print (l + 0 < t + 0) ? l : t }'
+        return ;;
+    esac
+  done
+  printf '%s' "$THRESH"
+}
 
 # ── guardwild:lower / guardwild:emit — #2125, the residual of #408's fix ──────
 #
@@ -1107,12 +1057,11 @@ gen_constrained() {
 # gen_wideiface — #1018's own shape, new for this slice. ONE interface with N
 # methods, each written as the parser's SPLIT entry pair (a signature line, `f :
 # T`, then a separate default-clause line, `f p = body`) — the exact shape
-# `mergeIfaceDefaults`/`mergeIfaceMethods`/`foldlMethods` coalesce back into one
-# `IfaceMethod` per name. Pre-fix, `insertMethod`'s `containsMethod` linear scan
-# (a miss on the signature-line insert, a hit-then-`mergeInto`-scan on the
-# default-line insert) is O(current acc size) per insert => O(N^2) over N
+# `mergeIfaceDefaults`/`mergeIfaceMethods` coalesce back into one
+# `IfaceMethod` per name. A linear scan for the name in `insertMethod` is
+# O(current acc size) per insert => O(N^2) over N
 # methods. This is DELIBERATELY not `gen_marksweep` (signature-only methods, no
-# split/default lines — never exercises `mergeInto`) — see the packet's own
+# split/default lines — never merges a duplicate name) — see the packet's own
 # note that `gen_marksweep` triple-blinds #1018 on the OLD (TIME/ALLOC/OP) arms
 # without ever reaching this merge path with a duplicate-name insert.
 #
@@ -1123,7 +1072,7 @@ gen_constrained() {
 # the #2173 flip, and BOTH ratios in this reading are over 3.0 either way) —
 # this shape genuinely failed the gate before the fix. Fixed by commit `6df20241`
 # (S-frontend-list-as-set: converted `mergeIfaceDefaults`/`mergeIfaceMethods`'s
-# `insertMethod`/`containsMethod` linear scan off List-as-set), after which the
+# `insertMethod` linear scan off List-as-set), after which the
 # row reads linear (see the S-frontend-list-as-set report's §6.2 post-fix table).
 gen_wideiface() {
   gn=$1; gf=$2; : > "$gf"
@@ -1558,7 +1507,11 @@ grade_modules() {
     mdr2="$(awk -v a="$mdd2" -v b="$mdd3" 'BEGIN{printf "%.3f", b/a}')"
     # r2 ALONE — see the note in grade_shape above. These two functions are a
     # lockstep pair and the rule must be identical in both.
-    mdover="$(awk -v y="$mdr2" -v t="$THRESH" 'BEGIN{print (y>t) ? "yes" : "no"}')"
+    mdline="$(linear_line "modules:$mdst")" || {
+      printf '  %-9s ** LINE OVER ITS OWN DEFECT ** the LINEAR_LINES row for "modules:%s" cannot catch what it names.\n' "$mdst" "$mdst"
+      fail=$((fail + 1)); continue
+    }
+    mdover="$(awk -v y="$mdr2" -v t="$mdline" 'BEGIN{print (y>t) ? "yes" : "no"}')"
     printf '  %-9s net %s -> %s -> %s\n' "$mdst" "$mdd1" "$mdd2" "$mdd3"
     if is_known "modules:${mdst}"; then
       mdlk="$(printf 'modules_%s' "$mdst" | tr -c 'a-zA-Z0-9_' '_')"
@@ -1584,10 +1537,10 @@ grade_modules() {
       fi
     elif [ "$mdover" = "yes" ]; then
       printf '  %-9s ** SUPERLINEAR (stage Ir) ** r1=%s r2=%s (threshold %s, r2 alone)\n' \
-        "$mdst" "$mdr1" "$mdr2" "$THRESH"
+        "$mdst" "$mdr1" "$mdr2" "$mdline"
       fail=$((fail + 1))
     else
-      printf '  %-9s ok   r1=%s r2=%s (threshold %s)\n' "$mdst" "$mdr1" "$mdr2" "$THRESH"
+      printf '  %-9s ok   r1=%s r2=%s (threshold %s)\n' "$mdst" "$mdr1" "$mdr2" "$mdline"
     fi
   done
 

@@ -387,15 +387,44 @@ expect_corpus_green() {
 
 # Split once per build: the closure walks look definitions up by name rather
 # than rescanning the whole module for every symbol and every fixpoint pass.
+# Every definition is indexed, whatever it returns: a raw worker's result is the
+# width of its type (`define i32 @..__rw` for a U32), so an i64-only index would
+# leave it out. `ir-refs` holds one `<definition> <name it mentions>` line per
+# mention, from function bodies and from the constant data that holds a
+# function's address.
 index_ir_functions() {
   input=$1
   IR_INDEX="$WORK/ir-index"
+  IR_REFS="$WORK/ir-refs"
   rm -rf "$IR_INDEX"
   mkdir "$IR_INDEX"
-  awk -v dir="$IR_INDEX" '
-    /^define i64 @/ { name = $0; sub(/^define i64 @/, "", name); sub(/\(.*/, "", name); out = dir "/" name ".ll"; inside = 1 }
-    inside { print > out }
-    inside && /^}/ { inside = 0; close(out) }
+  : > "$IR_REFS"
+  awk -v dir="$IR_INDEX" -v refs="$IR_REFS" '
+    function mentions(owner, text,   word) {
+      while (match(text, /@"?[A-Za-z0-9_.$]+/)) {
+        word = substr(text, RSTART + 1, RLENGTH - 1)
+        sub(/^"/, "", word)
+        print owner " " word > refs
+        text = substr(text, RSTART + RLENGTH)
+      }
+    }
+    /^define / {
+      match($0, /@"?[A-Za-z0-9_.$]+/)
+      name = substr($0, RSTART + 1, RLENGTH - 1)
+      sub(/^"/, "", name)
+      out = dir "/" name ".ll"
+      inside = 1
+      print > out
+      next
+    }
+    inside { print > out; mentions(name, $0) }
+    inside && /^}/ { inside = 0; close(out); next }
+    !inside && /^@/ {
+      split($0, side, " = ")
+      name = side[1]
+      gsub(/[@"]/, "", name)
+      mentions(name, substr($0, length(side[1]) + 1))
+    }
   ' "$input"
 }
 
@@ -409,31 +438,83 @@ is_ir_definition() {
   [ -s "$IR_INDEX/$1.ll" ]
 }
 
+# Every definition the root can reach. The walk follows each mention of a
+# definition, not each direct call: a lambda or a function passed as a value is
+# entered through `__mdk_apply` or `mdk.vectorcall.*`, so its body has no call
+# site that names it, only the place that stores its address in a closure. What
+# it does not follow is a function value that a module initialiser stored in a
+# top-level value before `main`, since the reader mentions only that value.
 collect_full_closure() {
   root=$1
-  rm -f "$WORK/closure.calls" "$WORK/closure.current" "$WORK/closure.next" "$WORK/closure.sorted"
-  printf '%s\n' "$root" > "$WORK/closure.current"
-  while :; do
-    cp "$WORK/closure.current" "$WORK/closure.next"
-    rm -f "$WORK/closure.calls"
-    while IFS= read -r symbol; do
-      extract_ir_function "$symbol" "$WORK/function.ll" || fail "emitted closure helper $symbol exists"
-      sed -n 's/.*call i64 @\(mdk[._][^ (]*\).*/\1/p' "$WORK/function.ll" >> "$WORK/closure.calls"
-    done < "$WORK/closure.current"
-    if [ -f "$WORK/closure.calls" ]; then
-      while IFS= read -r callee; do
-        if is_ir_definition "$callee"; then printf '%s\n' "$callee" >> "$WORK/closure.next"; fi
-      done < "$WORK/closure.calls"
-    fi
-    LC_ALL=C sort -u "$WORK/closure.next" > "$WORK/closure.sorted"
-    if cmp "$WORK/closure.current" "$WORK/closure.sorted" >/dev/null; then break; fi
-    cp "$WORK/closure.sorted" "$WORK/closure.current"
-  done
-  cp "$WORK/closure.current" "$WORK/full-closure.lst"
+  is_ir_definition "$root" || fail "emitted closure root $root exists"
+  awk -v root="$root" '
+    { callees[$1] = callees[$1] " " $2 }
+    END {
+      queue[1] = root
+      seen[root] = 1
+      last = 1
+      for (at = 1; at <= last; at++) {
+        print queue[at]
+        count = split(callees[queue[at]], next_names, " ")
+        for (k = 1; k <= count; k++) {
+          if (!(next_names[k] in seen)) { seen[next_names[k]] = 1; queue[++last] = next_names[k] }
+        }
+      }
+    }' "$IR_REFS" | while IFS= read -r symbol; do
+      if is_ir_definition "$symbol"; then printf '%s\n' "$symbol"; fi
+    done | LC_ALL=C sort -u > "$WORK/full-closure.lst"
 }
 
-# Columns: symbol, control branches, value comparisons, indexes, writes,
-# makes, copies, calls, trap branches. A trap branch is one the emitter adds to
+# The control for the walk itself. Each reachable leaf below is one the walk
+# must find by a different kind of mention, and `unreached` is one it must not.
+closure_walk_control() {
+  cat > "$WORK/walk-control.ll" <<'EOF'
+@table = private constant { i64, ptr } { i64 1, ptr @by_table }
+define i64 @root(i64 %x) {
+  %a = call i64 @by_call(i64 %x)
+  %b = call i32 @by_narrow_call__rw(i32 7)
+  store i64 ptrtoint (ptr @mdk.gen.lambda.6d..0 to i64), ptr %p
+  %c = load i64, ptr @table
+  ret i64 %a
+}
+define i64 @by_call(i64 %x) {
+  ret i64 %x
+}
+define i32 @by_narrow_call__rw(i32 %x) {
+  %a = call i8 @under_narrow_call__rw(i8 0)
+  ret i32 %x
+}
+define i8 @under_narrow_call__rw(i8 %x) {
+  ret i8 %x
+}
+define i64 @mdk.gen.lambda.6d..0(i64 %clos, i64 %x) {
+  call void @under_lambda(i64 %x)
+  ret i64 %x
+}
+define void @under_lambda(i64 %x) {
+  ret void
+}
+define internal i64 @by_table(i64 %x) {
+  ret i64 %x
+}
+define i64 @unreached(i64 %x) {
+  %a = call i64 @root(i64 %x)
+  ret i64 %x
+}
+EOF
+  index_ir_functions "$WORK/walk-control.ll"
+  collect_full_closure root
+  printf '%s\n' by_call by_narrow_call__rw by_table mdk.gen.lambda.6d..0 root under_lambda \
+    under_narrow_call__rw > "$WORK/walk-control.expected"
+  cmp "$WORK/walk-control.expected" "$WORK/full-closure.lst" >&2 || {
+    cat "$WORK/full-closure.lst" >&2
+    fail 'the closure walk reaches narrow-result workers, lambda bodies and functions held in constant data'
+  }
+  pass 'the closure walk reaches narrow-result workers, lambda bodies and functions held in constant data'
+}
+
+# Columns: symbol, control branches (`br i1` and `switch`), value comparisons,
+# indexes, writes, makes, copies, calls, trap branches. A trap branch is one the emitter adds to
 # an Int operation that can panic: the overflow check after `+ - *` (#3377,
 # `label %intovf`) or the zero-divisor test before `/` and `%`
 # (`label %divzero`). They are counted apart so that the control column still
@@ -445,7 +526,7 @@ collect_full_closure() {
 write_control_manifest() {
   while IFS= read -r symbol; do
     extract_ir_function "$symbol" "$WORK/function.ll" || exit 1
-    all_branches=$(grep -c 'br i1' "$WORK/function.ll" || true)
+    all_branches=$(grep -E -c 'br i1|^ *switch ' "$WORK/function.ll" || true)
     traps=$(grep -E -c 'br i1 .*label %(intovf|divzero)[0-9]+,' "$WORK/function.ll" || true)
     branches=$((all_branches - traps))
     comparisons=$(grep -E -c 'call i64 @mdk_value_(eq|ne|lt|le|gt|ge)\(' "$WORK/function.ll" || true)
@@ -691,6 +772,8 @@ cmp "$ROOT/pds/test/vectors/wycheproof_secp256k1_sha256_p1363.txt" "$WORK/pds/te
 cmp "$ROOT/pds/tools/gen_signing_corpus.sh" "$WORK/pds/tools/gen_signing_corpus.sh" >/dev/null
 pass 'all contract mutations restored task-owned blobs byte-exactly'
 
+closure_walk_control
+
 MEDAKA_ROOT="$ROOT" MEDAKA_STRICT=1 ct_build_ir build "$INTERNAL_SOURCE" -o "$WORK/signing-internal" --keep-ir > "$WORK/internal-build.log" 2>&1 || {
   cat "$WORK/internal-build.log" >&2
   fail 'native internal signing evidence probe builds'
@@ -820,7 +903,13 @@ closure_grade=$(cksum "$WORK/full-closure.lst" | awk '{print $1 " " $2}')
 # `mdk_mut_bytes__fill` is `mdk_mut_bytes__fillInPlace`. The earlier list with
 # those four names rewritten, sorted, is this list byte for byte. Nothing
 # entered or left. 100 definitions.
-[ "$closure_grade" = '2697037667 2926' ] || fail "emitted transitive closure drifted ($closure_grade)"
+# Re-derived when the walk began to follow every mention of a definition rather
+# than each `call i64` alone, symbol by symbol against the 100 above. Two enter
+# and none leaves: the byte accessor `processFullBlocks` passes to
+# `compressBlock` (`mdk.gen.lambda.<crypto.sha256>..4`, which reads a message
+# byte) and `mdk.vectorcall.1`, the adapter an unknown call enters it through.
+# No narrow-result worker is reachable today. 102 definitions.
+[ "$closure_grade" = '2669653812 3028' ] || fail "emitted transitive closure drifted ($closure_grade)"
 # Two of the modules live in stdlib/crypto/, which mangles as `crypto_` rather
 # than `lib_`, and one is stdlib/u32.mdk, so the prefixes are spelled out
 # rather than built from a module name.
@@ -1007,7 +1096,13 @@ control_grade=$(cksum "$WORK/control.manifest" | awk '{print $1 " " $2}')
 # Re-derived 2026-12-18 for the stdlib renames: the four rows named at the
 # closure grade above carry their new symbol names and the same eight counts,
 # and no other row moved.
-[ "$control_grade" = '695927489 4554' ] || fail "emitted control/index/allocation manifest drifted ($control_grade)"
+# Re-derived for the walk that follows every mention, row by row against the
+# rows above. The two rows of the two symbols that entered are new and no other
+# row moved: the lambda has no control branch, one call (the runtime block read)
+# and one trap, the overflow check of the public offset `base + j`; the adapter
+# is straight-line. A `switch` counts in the branch column with `br i1`; no
+# definition in the closure has one.
+[ "$control_grade" = '906317541 4688' ] || fail "emitted control/index/allocation manifest drifted ($control_grade)"
 pass 'emitted helper bodies retain the audited branch/index/allocation shape; only fixed public controls remain'
 
 for symbol in \
@@ -1341,7 +1436,10 @@ public_control_grade=$(cksum "$WORK/public-control.manifest" | awk '{print $1 " 
 # Re-derived 2026-12-18 for the stdlib renames: the same four symbols renamed
 # as in the internal grade above, in the closure and in the control rows. The
 # counts are unchanged and no public-only row moved.
-if [ "$public_closure_grade" != '4144664725 3281' ] || [ "$public_control_grade" != '2393389014 5106' ]; then
+# Re-derived for the walk that follows every mention: the same two symbols enter
+# as in the internal grades above (112 -> 114, none leaves) with the same two
+# control rows, and no other row moved.
+if [ "$public_closure_grade" != '2296455904 3383' ] || [ "$public_control_grade" != '4257459811 5240' ]; then
   fail "public union exact grades drifted (closure=$public_closure_grade control=$public_control_grade)"
 fi
 pass "public-root LLVM union excludes ForTest and retains the audited signing/key topology ($(wc -l < "$WORK/full-closure.lst") definitions)"

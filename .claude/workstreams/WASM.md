@@ -62,7 +62,7 @@ Needs **node ≥ 24** for the wasm gates; `sh test/wasm/build_wasm_oracle.sh` bu
 ## 🚧 The boundary with ws:emitter — draw it at SEMANTICS vs BACKEND-INTERNAL
 
 **Not at "wasm files" vs "llvm files".** That is the load-bearing rule when the two workstreams run
-as parallel sessions, and it falls out of the gates: `diff_compiler_engines` (eval == native == wasm),
+as parallel sessions, and it falls out of the gates: `diff_compiler_engines_part*` (eval == native == wasm),
 `diff_compiler_tmc_parity`, and `diff_compiler_capability_matrix` force the backends to **agree on
 every merge**. So a change that moves only ONE backend's OUTPUT turns the engines gate RED ⇒ **any
 cross-backend SEMANTICS change is ATOMIC: one PR touching both backends.**
