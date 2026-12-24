@@ -3,7 +3,8 @@
 **Status:** direction chosen by Val on 2026-12-23: name the limits and remark
 on them at policy time now, then a Linux prototype of Rule 2, then Rule 1.
 Rule 2 is in `medaka run --policy` on Linux, on by default (§6, decision 2);
-Rule 1 holds for the primitives that open a file. Epic #5690 (EPIC: checkable
+Rule 1 holds on Linux for the primitives that open a file, act on an entry
+or ask what a file is; program start is left. Epic #5690 (EPIC: checkable
 agents), after milestone C1.
 
 ## 1. The problem, stated once
@@ -183,7 +184,8 @@ it. The whole grants, `FFI` and `FileLink` belong in what `manifest` and
    default under `--policy` (**decided 2026-12-23: on by default**, with
    `--no-confine` to turn it off); what a run does on a kernel that lacks it
    (it refuses the run, as §3 says, and `--no-confine` runs it); what a started program
-   may read by default (the baseline of §8, `/proc` in or out); a temporary
+   may read by default (the baseline of §8; **decided 2026-12-23: `/proc`
+   stays readable**, never writable); a temporary
    directory of the run's own (**decided 2026-12-23: every held run gets
    one**, §9); whether a built binary confines itself.
 3. Independently: warn or refuse for the policy-time remarks.
@@ -361,5 +363,68 @@ The prototype's result is in `medaka run --policy` on Linux, on unless
   any process of the same user read and set them, Landlock does not judge the
   call, and a limit can stop a process outside the run, the keeper included.
 
-Still open from §6: the baseline (`/proc`), built binaries, `medaka test
---policy`, macOS, and Unix sockets by path.
+Still open from §6: built binaries, `medaka test --policy`, macOS, and Unix
+sockets by path.
+
+## 10. Rule 1 for entries and for what a file is
+
+The primitives that make, remove, move or inspect an entry (`makeDir`,
+`removeFile`, `removeDir`, `rename`, `renameLink`, `createSymlink`,
+`createPrivateEntryRaw`, `setFileMode`, `isSymlink`, `readLink`,
+`pathEntryExists`) judged the entry's path and then gave the same text to the
+system, which walked it again. On Linux they now hold the directory:
+
+1. The name is judged as before, so a call outside the authority opens
+   nothing.
+2. The directory part of the path is opened without the right to read it
+   (`O_PATH`), links followed, as the system would follow them.
+3. The system says where the open directory is; the last name is added to
+   that and judged as an entry, against the call's grant and every bound in
+   force.
+4. The call is made on that name in that directory (`unlinkat`, `mkdirat`,
+   `renameat`, `symlinkat`, `fchmodat`, `readlinkat`, `fstatat`).
+
+`rename` holds two directories. The slashes written after a last name go to
+the call with it: the calls that make, remove or move an entry follow no link
+there either way. A path whose last name is `.` or `..` names no entry the
+system makes, removes or moves, and fails as written.
+
+The primitives that ask what a file is or set its time (`statFile`,
+`fileMode`, `fileExists`, `canonicalizePath`, `setModifiedTime`) hold the file
+the same way and act on the descriptor; `canonicalizePath` answers with the
+path the file was judged by. A primitive that inspects an entry or sets its
+mode (`isSymlink`, `readLink`, `pathEntryExists`, `setFileMode`) through a
+path that ends in `/`, `.` or `..` is one of these: the system resolves the
+last name, so what it leads to is held.
+
+`setFileMode` never follows the last name. Where the C library refuses to set
+a mode without following (it answers `ENOTSUP`, as it does for every link),
+the entry is opened as itself in the held directory and its mode set through
+that descriptor.
+
+`fileExists` and `pathEntryExists` answer with a `Bool`, so a hold that finds
+the place outside the authority stops the program, as a refused name did. A
+hold that fails because no descriptor is left stops it too: `False` would
+read as "free to create".
+
+What this slice does not change:
+
+- A directory or file that is held can still be moved by someone else. The
+  call then lands where it went, on the object that was judged; this is the
+  reading the first slice gave an open file.
+- The call's own grant is resolved when the call is made, for the name and
+  again for what is held. A swap on the grant's own path between the two
+  leaves the call as one made after the swap. What keeps an element naming
+  one place is a bound, whose forms are fixed when it is entered
+  (`docs/spec/EFFECTS-SEMANTICS.md`: a function runs inside the file bound
+  of its own row, and a call inside the bound of the row it is called at).
+- `rename` looks at whether the source is a link, then moves it; a link put
+  there in between is moved without `FileLink`, inside the bound.
+- With no grant and no bound in force nothing is held and the calls are the
+  ones made before. macOS has no open without the right to read, and is
+  unchanged.
+- Every held call needs a free descriptor (`rename` two), where the calls by
+  name needed none.
+
+Left for Rule 1: the program a run starts, which is judged by its real file
+and then started by that file's path.
