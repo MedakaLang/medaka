@@ -937,11 +937,11 @@ echo "  ok: $mono_tcon_mints Mono.TCon mint(s) + $mono_tcon_pats origin-binding 
 # the module's scope, compiler/frontend/name_scope.mdk) gives builtin heads the LOWEST
 # rung, under prelude, imports and the module's own declarations. What closes the gap is
 # a different fact -- `primitiveTypes` is ALSO the duplicate-type seed
-# (`duplicateErrors`'s `typeSeed = primitiveTypes ++ …`, unconditional), so no module
+# (`duplicateErrors` rejects one unconditionally), so no module
 # can declare a TYPE of one of these names and the higher layers are empty at those
 # keys. Measured: `data List a = …` -> `Duplicate type: List`.
 #
-# ⚠️ Only the TYPE namespace: `primitiveTypes` does not seed `ifaceSeed`, so
+# ⚠️ Only the TYPE namespace: `primitiveTypes` is not checked against interface names, so
 # `interface Int a where …` is accepted (measured, exit 0). It cannot collide here
 # because an interface occurrence asks the scope in the interface namespace while the
 # builtin layer answers only the type namespace -- witness
@@ -1752,7 +1752,7 @@ fi
 # Passes 1 and 2 run ONE driver: `analyzeProject` / `diagnostics_project_main` —
 # the same pass `medaka check` uses.  `medaka run` / `medaka build` do NOT use it
 # alone: they run a SECOND typecheck through `elaborateModules`, which first runs
-# `buildStandaloneShadowsGraph` + `prePassDictArg` over the WHOLE graph (mangled,
+# `buildStandaloneShadowsGraph` + the argument-dictionary rewrite over the WHOLE graph (mangled,
 # graph-global) and only then typechecks.  A type error that only that rewrite
 # derives is invisible to passes 1 and 2 by construction — `check` exits 0 while
 # `run`/`build` exit 1 with "type error … detected during elaboration" (#1812).
