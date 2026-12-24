@@ -6,7 +6,9 @@ import types.effect_domain.{
 import types.effect_rows.{
   EffLabel, Atom, labelKey, builtinLabel, atomWith, effLabelName
 }
-import support.util.{sortUniqS, filterList, contains, joinWith}
+import support.util.{
+  sortUniqS, filterList, contains, escStr, initList, joinWith
+}
 import string.{split}
 
 lookupDomain : String -> List (String, Param) -> Param
@@ -83,6 +85,54 @@ splitOnComma s = split "," s
 prefixPatternOk : String -> Bool
 prefixPatternOk s = stringLength s > 0
 
+-- The problems a written parameter's elements have where a row, a qualifier or
+-- an authority argument of the source spells them.  Only a pattern has a `*`,
+-- and only as its last character (EFFECTS-SEMANTICS §2.3).  A Set's members are
+-- names, where `*` is an ordinary character.  A policy and a manifest are not
+-- judged here: an element derived from a value may hold a `*`, since a file name
+-- can, and a manifest is accepted back as a policy.
+export
+wildcardProblems : Param -> EffParamTy -> List String
+wildcardProblems (PPrefix None | PPath None | PProgram None) (EPLit pat) =
+  wildcardProblem "" pat
+wildcardProblems (PProduct ((name, PPrefix _) :: _)) (EPLit pat) =
+  wildcardProblem "\{name} " pat
+wildcardProblems (PProduct _) (EPProduct axes) =
+  flatMap
+    ((name, value) => match value
+      EPLit pat => wildcardProblem "\{name} " pat
+      _ => [])
+    axes
+wildcardProblems _ _ = []
+
+wildcardProblem : String -> String -> List String
+wildcardProblem axis pat = match stringIndexOf "*" pat
+  Some at if at < stringLength pat - 1 =>
+    let begins = escStr (stringSlice 0 at pat ++ "*")
+    let whole =
+      if at == 0 then
+        "every \{axis}element"
+      else
+        "every \{axis}element that begins with \{escStr (stringSlice 0 at pat)}"
+    [
+      "\{axis}element \{escStr pat} has a `*` before its last character, where it matches nothing but itself; write \{begins} for \{whole}, or write out each exact element, such as \{escStr (exampleOf pat)}",
+    ]
+  _ => []
+
+-- [pat] with a name in the place of each run of `*`.
+exampleOf : String -> String
+exampleOf pat = joinWith "x" (starless (split "*" pat))
+
+starless : List String -> List String
+starless (first :: rest) =
+  first :: filterList (/= "") (initList rest) ++ lastPart rest
+starless [] = []
+
+lastPart : List String -> List String
+lastPart [] = []
+lastPart [part] = [part]
+lastPart (_ :: rest) = lastPart rest
+
 -- v2 Stage 2a: diagnostic for a rejected written effect param.
 export
 effectParamMsg : String -> String -> String
@@ -98,7 +148,8 @@ prefixPatternErrMsg noun =
 -- is [top], each a message; empty when it is an element.  One rule for every
 -- consumer: the typechecker reports them at the atom, and `check-policy`
 -- refuses an `--allow` entry that has any, so a policy is read exactly as a
--- source atom is.
+-- source atom is.  A `*` inside an element is refused in source alone
+-- (`wildcardProblems`).
 export
 effectParamProblems : String -> Param -> EffParamTy -> List String
 effectParamProblems l PUnit (EPName _) = [atomicLabelParamText l]

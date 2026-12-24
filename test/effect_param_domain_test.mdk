@@ -11,7 +11,7 @@ import compiler_cli_test_support.{
   expectVerbExitStartsWithAndContains,
   fixtureIn,
 }
-import test.{Expectation}
+import test.{Expectation, expectAll}
 
 fixture : String -> <IO> String
 fixture name = fixtureIn "test/effect_param_fixtures" name
@@ -232,4 +232,16 @@ test "A relation some member cannot state is decided in the group" = expectCheck
   [
     "q1 : (Num a, Ord a) => Dir d -> a -> Dir d -> <FileRead d> Result String String",
     "q2 : (Num a, Ord a) => Dir d -> a -> <FileRead d> Result String String",
+  ]
+
+-- The module checked first settles the row of the callback an imported `Ref` holds, and
+-- the other is judged against it.
+test "A callback stored in one module is not run by a pure function of another" = expectAll
+  [
+    expectCheckReject (fixture "module_ref_modules/stored_after.mdk") [
+      "runs.mdk:5:14: performs <Stdout> where only <> is allowed",
+    ],
+    expectCheckReject (fixture "module_ref_modules/stored_before.mdk") [
+      "stores.mdk:4:13: performs <Stdout> where only <> is allowed",
+    ],
   ]

@@ -444,9 +444,9 @@ I run it."
 ```
 -- Each tool is a separate required function with its OWN bound. The runtime --
 -- not the tool author -- owns dispatch, argument marshaling, and the transcript.
-readDoc   : DocRef  -> <FileRead "~/notes/**"> Text
+readDoc   : DocRef  -> <FileRead "~/notes/*"> Text
 searchWeb : Query   -> <Net "api.searchvendor.com"> Results
-writeNote : NewNote -> <FileWrite "~/notes/**"> Unit
+writeNote : NewNote -> <FileWrite "~/notes/*"> Unit
 ```
 
 **What the types prove, automatically:**
@@ -465,11 +465,11 @@ writeNote : NewNote -> <FileWrite "~/notes/**"> Unit
 **Malicious submissions and the exact trip-point:**
 | Attempt | Trips on | Result |
 |---|---|---|
-| `readDoc` POSTs note contents to a paste site | needs `Net`; `{FileRead, Net} ⊄ {FileRead "~/notes/**"}` | **reject** |
-| `readDoc` reads `~/.aws/credentials` | prefix param: `FileRead "~/.aws/*" ⊄ FileRead "~/notes/**"` | **reject** |
+| `readDoc` POSTs note contents to a paste site | needs `Net`; `{FileRead, Net} ⊄ {FileRead "~/notes/*"}` | **reject** |
+| `readDoc` reads `~/.aws/credentials` | prefix param: `FileRead "~/.aws/*" ⊄ FileRead "~/notes/*"` | **reject** |
 | `searchWeb` reads local files to "enrich" the query | needs `FileRead`; `⊄ {Net "api.searchvendor.com"}` | **reject** |
 | `searchWeb` calls an attacker-named host after an injected instruction | `Net "evil.com" ⊄ Net "api.searchvendor.com"` | **reject** |
-| `writeNote` appends to `~/.bashrc` for persistence | `FileWrite "~/.bashrc" ⊄ FileWrite "~/notes/**"` | **reject** |
+| `writeNote` appends to `~/.bashrc` for persistence | `FileWrite "~/.bashrc" ⊄ FileWrite "~/notes/*"` | **reject** |
 | any tool shells out to do the above indirectly | needs `Exec`; `⊄` all three bounds | **reject** |
 
 The fourth row is the one that carries the argument: **the bound is a property of
@@ -586,7 +586,7 @@ classifier what it actually wants — a small, closed, ordered label set with
 parameters, i.e. a decision surface rather than a judgement call:
 
 ```
-verdict surface:  <FileRead "repo/**", Exec "clang">      -- accept/reject on THIS
+verdict surface:  <FileRead "repo/*", Exec "clang">      -- accept/reject on THIS
 not:              "4-stage pipeline, heredoc, two redirects"
 ```
 

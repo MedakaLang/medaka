@@ -395,6 +395,71 @@ test "a property's effects are judged as a function's body's are" = expectEach [
   ),
 ]
 
+-- A cell of a callback, and the ways a module can reach it, without the prelude.
+holding : String
+holding =
+  """
+extern say : Int -> <Stdout> Int
+extern warn : Int -> <Stderr> Int
+extern cell : Int -> Cell a
+extern held : Cell a -> a
+extern store : Cell a -> a -> Int
+data Cell a = Cell (a -> a)
+"""
+
+test "a callback in a module-level cell runs only where its row is declared" = expectEach
+  [
+    (
+      "a pure function that runs it",
+      expectEqual
+        ["T-EFFECT-LEAK"]
+        (errorsOf
+          "\{holding}r = cell 0\nput _ = store r say\nrun : Int -> Int\nrun n = held r n\n"),
+    ),
+    (
+      "whichever is written first",
+      expectEqual
+        ["T-EFFECT-LEAK"]
+        (errorsOf
+          "\{holding}r = cell 0\nrun : Int -> Int\nrun n = held r n\nput _ = store r say\n"),
+    ),
+    (
+      "a function that declares one of two rows",
+      expectEqual
+        ["T-EFFECT-LEAK"]
+        (errorsOf
+          "\{holding}r = cell 0\nput _ = store r say\nput2 _ = store r warn\nrun : Int -> <Stdout> Int\nrun n = held r n\n"),
+    ),
+    (
+      "a function that declares its row",
+      expectEqual
+        []
+        (errorsOf
+          "\{holding}r = cell 0\nput _ = store r say\nrun : Int -> <Stdout> Int\nrun n = held r n\n"),
+    ),
+    (
+      "a pure callback",
+      expectEqual
+        []
+        (errorsOf
+          "\{holding}r = cell 0\nput : (Int -> Int) -> Int\nput f = store r f\nrun : Int -> Int\nrun n = held r n\n"),
+    ),
+    (
+      "a caller-chosen row",
+      expectEqual
+        ["T-TYPE-TOO-GENERAL", "T-EFFECT-LAUNDER"]
+        (errorsOf
+          "\{holding}r = cell 0\nput : (Int -> <e> Int) -> Int\nput f = store r f\n"),
+    ),
+    (
+      "a store an instance makes",
+      expectEqual
+        ["T-EFFECT-LEAK"]
+        (errorsOf
+          "\{holding}r = cell 0\nrun : Int -> Int\nrun n = held r n\ninterface Go a where\n  go : a -> Int\nimpl Go Int where\n  go _ = store r say\n"),
+    ),
+  ]
+
 test "a call of an extern is checked against its declared type, which the module publishes" =
   expectEqual
     (Checked [("foo", "Int -> Int"), ("y", "Int")] ["T-TYPE-MISMATCH"] [])

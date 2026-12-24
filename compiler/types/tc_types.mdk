@@ -2202,6 +2202,10 @@ public export data ModuleCells = ModuleCells {
   -- newest first; held until the outermost effect scope closes
   -- (`finishFileValueScope`)
   fileBoundCandidates : Ref (List FileBoundCandidate),
+  -- those whose row the outermost effect scope left open too, newest first: a
+  -- row no binding owns is solved once every body of the module is inferred
+  -- (`settleModuleFileBounds`)
+  moduleBoundCandidates : Ref (List FileBoundCandidate),
   rigidEffvarsRef : Ref (Map Int Unit),
   rigidAuthvarsRef : Ref (Map Int Unit),
   -- Effect provenance: for each (binding, label key), the sites in that
@@ -2210,6 +2214,10 @@ public export data ModuleCells = ModuleCells {
   -- body or its last arm (`effectSiteOf`).  Keyed `fn\tlabelKey`; the bodies
   -- of one method share a key, and their spans tell them apart.
   effectSitesRef : Ref (OrdMap (List (Authority, Option Loc))),
+  -- The rows performed while no more than an open tail, newest first, each with
+  -- its binding: a failure about a row solved once the module is inferred points
+  -- at the call that performed it (`openSiteOf`).
+  openRowSites : Ref (List (String, EffRow, Loc)),
   -- Binding names for which the scoped solver already reported a row
   -- failure, so the retained post-hoc escape walk does not report the same
   -- leak a second time.
@@ -3288,7 +3296,8 @@ public export data MethodBodyKind = ImplBody ImplBodySite | DefaultBody
 -- the function's type; [ForcedBody] is the body of a top-level value and
 -- the row forcing it performs; [InstanceOf] is a name, its scheme's body and the
 -- type it is used at; [ComposedOf] is a composition, its two functions' types and
--- its own.
+-- its own.  [PackedFlow] is no expression's bound but a type flowing from [Mono] to
+-- [Mono], upper first, that may change the bound of a function inside a container.
 public export data FileBoundCandidate =
   | FunctionInSlot Expr Mono Mono ScopeId
   | InstanceOf Expr Mono Mono ScopeId
@@ -3296,6 +3305,7 @@ public export data FileBoundCandidate =
   | CalledAtRow Expr EffRow ScopeId Bool
   | FunctionBody Expr Int Mono ScopeId
   | ForcedBody Expr EffRow ScopeId
+  | PackedFlow (Option Loc) Mono Mono
 
 -- What an instance head settles for the goal it was selected for.  [HeadHolds]
 -- carries the head's variables as the goal gives them, type and row variables

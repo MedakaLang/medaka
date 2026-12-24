@@ -49,6 +49,7 @@ import types.tc_grants.{
   fileBoundSite,
   fileValueKey,
   finishFileValueScope,
+  settleModuleFileBounds,
   grantOccOf,
   grantOrder,
   hasFileBoundValue,
@@ -418,6 +419,7 @@ test "a value met at a slot that is still a variable is bound by the arrow the s
   let unshaped = valueBoundKeys m
   unify m slot (arrowOver (EffRow [narrowRead] None))
   finishFileValueScope m ()
+  settleModuleFileBounds m
   expectAll [
     expectEqual [] unshaped,
     expectEqual [fileValueKey "probe" e] (valueBoundKeys m),
@@ -458,10 +460,28 @@ test "a call at an open row is bound only while a top-level value is forced" =
     beginEffectSummaryScope m ()
     recordCallFileBound m forcing callee open
     finishFileValueScope m ()
+    settleModuleFileBounds m
     valueBoundKeys m
   expectAll [
     expectEqual [] (keysWhen False),
     expectEqual [fileValueKey "probe" callee] (keysWhen True),
+  ]
+
+-- A row no binding owns is still open when its use's scope closes.
+test "a call at a row the module settles is bound once, by the settled row" =
+  let m = scoped ()
+  let callee = ELoc here (EVar "f")
+  let tail = Ref (EUnbound 834 0)
+  let settled = EffRow [narrowRead] None
+  beginEffectSummaryScope m ()
+  recordCallFileBound m False callee (EffRow [] (Some tail))
+  finishFileValueScope m ()
+  let unsettled = valueBoundKeys m
+  tail := ELink 834 settled
+  settleModuleFileBounds m
+  expectAll [
+    expectEqual [] unsettled,
+    expectEqual [fileValueKey "probe" callee] (valueBoundKeys m),
   ]
 
 -- ── method grants ─────────────────────────────────────────────────────────

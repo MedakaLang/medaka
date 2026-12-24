@@ -19,7 +19,8 @@
 -- A key that puts a module in front of a label, `"m.Store"`, grants the label
 -- that module declares and no other.  The bare `Store` grants the label of
 -- every module that has no key of its own.  `medaka manifest` writes the
--- longer key where one row holds two labels of one name.
+-- longer key where one row holds two labels of one name.  The module is named
+-- as the project names it (`driver.loader.moduleNameOf`).
 --
 -- A label with no key is not granted.  Every other table of the file is left
 -- alone, so the policy can live in a project's `medaka.toml`; a table under
@@ -155,7 +156,8 @@ readableKey key = match splitKey key
   (None, label) if isIndex label =>
     Err
       "`[[agent.capabilities]]` is an array of tables, and a policy has one table of grants; write `[agent.capabilities]`"
-  (Some mid, label) if label == "" || any (== "") (split "." mid) =>
+  (Some mid, label) if label == ""
+    || isNone (stringIndexOf "/" mid) && any (== "") (split "." mid) =>
     Err
       "`\{tomlQuoted key}` under `[agent.capabilities]` is no label a policy grants: a key with a `.` is a module and the label it declares, `\"module.Label\"`"
   _ => Ok ()

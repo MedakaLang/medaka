@@ -464,8 +464,10 @@ finishFileValueScope mctx _ = match mctx.mcCells.openEffectScopes.value
     wRestore mctx.mcCells.fileValueFlows saved
     each
       (flow =>
-        if isEmptyL rest || not (unsettledFileValueFlow flow) then
-          checkFileValueFlow mctx flow)
+        if not (unsettledFileValueFlow flow) then
+          checkFileValueFlow mctx flow
+        else if isEmptyL rest then
+          holdForModule mctx (packedFlow flow))
       flows
     -- A local result can be shaped by a later use in its enclosing scope.
     -- Keep its producer evidence until that receiving type is determined.
@@ -483,27 +485,77 @@ finishFileValueScope mctx _ = match mctx.mcCells.openEffectScopes.value
 -- constructor's field at `<e>` takes its row from the `Effect` index the
 -- result is declared at.  So a function met at an open row waits for the
 -- outermost scope to close, when every row the scope can solve is solved, and
--- is bound by the row its slot ended with.  A row still open then is one a
--- declaration quantifies: the bound belongs to whoever instantiates it.
+-- is bound by the row its slot ended with.  A row still open then belongs to a
+-- declaration that quantifies it or to no binding at all, as the row of a
+-- callback a module-level `Ref` holds does, and is read again when the module
+-- closes (`settleModuleFileBounds`).
 settleFileBoundCandidates : ModuleCtx -> Unit -> Unit
 settleFileBoundCandidates mctx _ = match mctx.mcCells.fileBoundCandidates.value
   [] => ()
   candidates =>
     mctx.mcCells.fileBoundCandidates := []
     each
-      (candidate => match candidate
-        FunctionInSlot e ty actual scope =>
-          recordSlotBoundAt mctx scope e ty actual
-        InstanceOf e scheme ty scope =>
-          recordInstanceBoundAt mctx scope e scheme ty
-        ComposedOf e parts ty scope =>
-          recordCompositionBoundAt mctx scope e parts ty
-        FunctionBody body arity ty scope =>
-          recordFunctionBoundAt mctx scope body arity ty
-        CalledAtRow callee row scope forcing =>
-          recordCallBoundAt mctx scope callee (callBoundRow forcing row)
-        ForcedBody body row scope => recordForcedBoundAt mctx scope body row)
+      (candidate =>
+        if candidateOpen candidate then
+          holdForModule mctx candidate
+        else
+          recordCandidate mctx candidate)
       (reverseL candidates)
+
+holdForModule : ModuleCtx -> FileBoundCandidate -> Unit
+holdForModule mctx candidate =
+  mctx.mcCells.moduleBoundCandidates :=
+    candidate :: mctx.mcCells.moduleBoundCandidates.value
+
+-- Every row of the module is solved (`closeModuleRows`).  A row still open is one a
+-- declaration quantifies: the bound belongs to whoever instantiates it.
+export
+settleModuleFileBounds : ModuleCtx -> Unit
+settleModuleFileBounds mctx =
+  let candidates = mctx.mcCells.moduleBoundCandidates.value
+  mctx.mcCells.moduleBoundCandidates := []
+  each (recordCandidate mctx) (reverseL candidates)
+
+recordCandidate : ModuleCtx -> FileBoundCandidate -> Unit
+recordCandidate mctx (FunctionInSlot e ty actual scope) =
+  recordSlotBoundAt mctx scope e ty actual
+recordCandidate mctx (InstanceOf e scheme ty scope) =
+  recordInstanceBoundAt mctx scope e scheme ty
+recordCandidate mctx (ComposedOf e parts ty scope) =
+  recordCompositionBoundAt mctx scope e parts ty
+recordCandidate mctx (FunctionBody body arity ty scope) =
+  recordFunctionBoundAt mctx scope body arity ty
+recordCandidate mctx (CalledAtRow callee row scope forcing) =
+  recordCallBoundAt mctx scope callee (callBoundRow forcing row)
+recordCandidate mctx (ForcedBody body row scope) =
+  recordForcedBoundAt mctx scope body row
+recordCandidate mctx (PackedFlow loc upper lower) =
+  checkFileValueFlow mctx (loc, upper, lower)
+
+-- A row the bound of a candidate is read from still has a tail.
+candidateOpen : FileBoundCandidate -> Bool
+candidateOpen (FunctionInSlot _ ty actual _) = arrowOpen ty || arrowOpen actual
+candidateOpen (InstanceOf _ _ ty _) = arrowOpen ty
+candidateOpen (ComposedOf _ parts ty _) = any arrowOpen parts || arrowOpen ty
+candidateOpen (FunctionBody _ _ ty _) = arrowOpen ty
+candidateOpen (CalledAtRow _ row _ _) = rowOpen row
+candidateOpen (ForcedBody _ row _) = rowOpen row
+candidateOpen (PackedFlow loc upper lower) =
+  unsettledFileValueFlow (loc, upper, lower)
+
+-- Some arrow [t] ends with has an open row, or [t] can still become a function.
+arrowOpen : Mono -> Bool
+arrowOpen t = match normalize t
+  TFun _ row result => rowOpen row || arrowOpen result
+  TQual inner _ => arrowOpen inner
+  TVar _ => True
+  TCon _ _ | TRigid _ | TApp _ _ | TEff _ | TAuth _ => False
+
+rowOpen : EffRow -> Bool
+rowOpen row = isNonEmptyL (snd (rowFlat row))
+
+packedFlow : (Option Loc, Mono, Mono) -> FileBoundCandidate
+packedFlow (loc, upper, lower) = PackedFlow loc upper lower
 
 unsettledFileValueFlow : (Option Loc, Mono, Mono) -> Bool
 unsettledFileValueFlow (_, upper, lower) =

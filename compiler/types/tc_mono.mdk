@@ -54,6 +54,8 @@ import types.effect_authority.{
   authJoinAll,
   authNorm,
   authSub,
+  authTop,
+  authvarDomain,
   authvarId,
   authVars,
   renderAuthorityWith,
@@ -577,6 +579,27 @@ unquantifiedAuthIds (Forall _ _ auths residual force mono) =
       (authIdsIn mono (rowAuthIds force Map.empty))
       residual)
     auths
+
+-- The effect rows a published type holds unquantified.
+export
+unquantifiedRowIds : Scheme -> Map Int Unit
+unquantifiedRowIds (Forall _ rows _ _ force mono) =
+  fold
+    (acc id => IdMap.delete id acc)
+    (effectRoots mono (effectRowRoots force Map.empty))
+    rows
+
+-- [atom] with each authority variable it names read as the whole domain.
+export
+atomAtTop : Atom -> Atom
+atomAtTop (atom@(Atom label auth)) = match authVars auth
+  [] => atom
+  vars =>
+    Atom
+      label
+      (substAuth
+        (map (v => (authvarId v, authTop (authvarDomain v))) vars)
+        auth)
 
 -- collect the TVar ids of those entries in tvs that normalize to a TVar
 -- (concrete-grounded entries are skipped — only same-TVar collapses are an error)

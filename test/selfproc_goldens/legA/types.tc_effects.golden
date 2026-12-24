@@ -1,6 +1,7 @@
 alphaEnvOf : (Mono -> String -> Option Mono) -> TcEnv -> AlphaEnv
 argPerformableOccs : ModuleCtx -> List (String, List Kind) -> Bool -> Ty -> List (String, List Atom)
 argumentAuthority : (Mono -> String -> Option Mono) -> TcEnv -> Param -> Option Expr -> Mono -> Authority
+atOpenSite : ModuleCtx -> Map String (List (EffRow, Loc)) -> SummaryFailure ObligationSite -> SummaryFailure ObligationSite
 atomsAbsorbedInto : Int -> List AbsorptionEvent -> List Atom
 beginEffectContract : ModuleCtx -> EffRow -> Mono -> (Map Int Unit, Map Int Unit)
 beginEffectSummaryScope : ModuleCtx -> Unit -> Unit
@@ -18,6 +19,7 @@ checkIndexOnlyGo : ModuleCtx -> String -> Option Loc -> List String -> Unit
 checkMethodEffVarRigidity : ModuleCtx -> String -> List Mono -> List (String, List Kind) -> Ty -> List (String, Ref Effvar) -> Bool -> List String -> Option Loc -> Unit
 checkUndeterminedRetEffVars : ModuleCtx -> List Decl -> Unit
 checkUndeterminedRetEffVarsDecl : ModuleCtx -> Decl -> Unit
+closeModuleRows : ModuleCtx -> List (String, Scheme) -> List (String, Scheme) -> Unit
 collectProducedSummary : ModuleCtx -> List EffRow -> EffRow
 concreteAtom : Atom -> Bool
 declaredArgEffNames : ModuleCtx -> Ty -> List String
@@ -28,6 +30,7 @@ deferEscapes : GroupCtx -> String -> List Atom -> Unit
 deferredOf : GroupCtx -> String -> List Atom
 displayIsPrelude : TcEnv -> Bool
 displayOperands : Expr -> List Expr
+dropOpenSites : ModuleCtx -> Unit
 eagerIndexOnlyVars : List String -> List (String, Ref Effvar) -> List EffRow -> Mono -> Mono -> List String
 effVarCellPerformed : String -> List (String, Ref Effvar) -> List (Int, Int) -> List Int -> Bool
 effVarChargedOccs : GraphCtx -> Ty -> List (String, List Atom)
@@ -64,6 +67,8 @@ methodRet : Ty -> Ty
 noteArgumentShape : TcEnv -> Param -> AlphaEnv -> Authority -> Expr -> Mono -> Unit
 notePerformSite : TcEnv -> EffRow -> Unit
 occsOfTails : GraphCtx -> List String -> List EffAtomTy -> List (String, List Atom)
+openSiteOf : ModuleCtx -> Map String (List (EffRow, Loc)) -> SummaryFailure ObligationSite -> Option Loc
+openSitesByBinding : ModuleCtx -> Map String (List (EffRow, Loc))
 pairRowCells : Mono -> Mono -> List (Int, Int)
 pairRows : EffRow -> EffRow -> List (Int, Int)
 passedRow : ModuleCtx -> Ty -> Option String

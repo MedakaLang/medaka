@@ -51,8 +51,9 @@ import frontend.desugar.{desugarIn}
 import driver.loader.{
   loadProgramFilesUsing, stdinEntry, readStdinProgram, stdinReadOverride,
   typedFile, targetEntryRoots, dropPathTriple, modIdToPath, projectTrust,
-  heldTrust, foreignFiles, heldEntryTrust, stdlibOwnership, scratchOwnership,
-  LoadedDecls, loadedSourceOf, loadedSourceDigest, readTargetE, stdinPath
+  heldTrust, foreignFiles, heldEntryTrust, moduleNameOf, stdlibOwnership,
+  scratchOwnership, LoadedDecls, loadedSourceOf, loadedSourceDigest,
+  noteStandIn, readTargetE, stdinPath
 }
 import driver.front_gate.{cliStdlibExports, loadFailureDiag, loadFailureText}
 import driver.diagnostics.{
@@ -623,6 +624,10 @@ prepareInvocation invocation sourcesMatch argv =
             if not jsonMode then emitOverrideNotes notes
             mp
       let mods = map dropPathTriple modsWithPath
+      match (invocation, last mods)
+        (ProbeBuild { sourceTarget }, Some (mid, _)) =>
+          noteStandIn stdlibDir mid sourceTarget
+        _ => ()
       let pathMap = map modIdToPath modsWithPath
       modulePathMap := pathMap
       match (invocation, terms.policy)
@@ -630,7 +635,9 @@ prepareInvocation invocation sourcesMatch argv =
           remarkLoaded target (map snd pathMap ++ manifestsOf roots) held
           each
             (remark => ePutStrLn "warning: \{held.file}: \{remark}")
-            (labelRemarks mods held)
+            (labelRemarks
+              (map ((mid, decls) => (moduleNameOf mid, decls)) mods)
+              held)
         _ => ()
       -- A prelude-shaped entry meets the prelude it is run over in the check, so
       -- one with no `main` to run is refused for that first, as `build` does.

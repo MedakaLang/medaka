@@ -117,6 +117,7 @@ import types.tc_effects.{
   borrowedEffectCells,
   checkEffectEscape,
   checkUndeterminedRetEffVars,
+  closeModuleRows,
   finishEffectContract,
   finishEffectSummaryScopeKeeping,
   flushPendingEscapes,
@@ -126,7 +127,7 @@ import types.tc_effects.{
 }
 import types.tc_grants.{
   clausesOf, recordForcedBound, recordForcedFileBound, recordMethodGrants,
-  recordTopGrants
+  recordTopGrants, settleModuleFileBounds
 }
 import types.tc_state.{
   mctxAtIfSome, callUOblsWindow, checkRunResidue, currentScopeStore,
@@ -969,6 +970,8 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   inferPropBodies tailEnv progOut
   enterPass "inferTestBodies"
   inferTestBodies tailEnv progOut
+  closeModuleRows mctx seed topSchemes
+  settleModuleFileBounds mctx
   -- (#3) cross-module dict-threading SNAPSHOT — MODULE ONLY (flat SKIPS: running it would
   -- pollute the cross-module accumulators with a phantom single-file attribution).
 

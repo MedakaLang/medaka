@@ -2648,6 +2648,7 @@ test "a label of the file's own is no effect of the runner's, so its policy must
     [
       ("rand_test.mdk", ownRandSrc),
       ("rand.toml", "[agent.capabilities]\nRand = \"public/*\"\n"),
+      ("own.toml", "[agent.capabilities]\n\"rand_test.Rand\" = \"secret/*\"\n"),
       ("read_only.toml", readOnlyPolicySrc),
     ]
     (dir =>
@@ -2666,6 +2667,7 @@ test "a label of the file's own is no effect of the runner's, so its policy must
         ]
       expectAll [
         withSpawn (under "rand.toml") refused,
+        withSpawn (under "own.toml") ((code, _, _) => expectEqual 0 code),
         withSpawn (under "read_only.toml") refused,
       ])
 
