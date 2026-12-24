@@ -157,6 +157,7 @@ mismatchSides : (String -> TyConOrigin -> Bool) -> Mono -> Mono -> (String, Stri
 missingArgNames : List String
 missingFieldMsg : String -> String -> String
 missingImplMethodMsg : String -> List Ty -> String -> String
+mixedVariableMsg : String -> String
 msgAtKey : String -> Option Loc -> String
 nameNotAuthorityMsg : String -> String
 namedParameters : Option (List String) -> String

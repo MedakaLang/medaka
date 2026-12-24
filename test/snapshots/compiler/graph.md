@@ -2,7 +2,7 @@
 source_lines=19
 stages=DESUGAR,MARK
 # SOURCE
--- Worklist closure over a `HashMap String (List String)` graph, shared by wasm_reach and test_runner.
+-- Worklist closure over a `HashMap String (List String)` graph.
 
 import hash_map.{HashMap, insertInPlace, has, getOr}
 

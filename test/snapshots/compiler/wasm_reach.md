@@ -1,8 +1,8 @@
 # META
-source_lines=64
+source_lines=65
 stages=DESUGAR,MARK
 # SOURCE
-import backend.dispatch_reach.{reachProgram}
+import ir.dispatch_reach.{reachProgram}
 import backend.extern_catalog.{RuntimeExternDomain}
 import backend.emit_plan.{EmitPlan, prepareReachedWasmPlan}
 import ir.core_ir.{CProgram}
@@ -16,9 +16,10 @@ import ir.core_pass.{
 import support.ordmap.{OrdMap}
 import support.util.{filterList}
 
--- Native LLVM emission relies on clang for dead-code removal.  The Wasm modules
--- route drops what a run of the program cannot reach before its emit plan is built,
--- as a named Core pass whose context is the strict value-initializer roots.
+-- The Wasm modules route drops what a run of the program cannot reach before its
+-- emit plan is built, as a named Core pass whose context is the strict
+-- value-initializer roots.  Its identities are planned over the unfiltered program.
+-- Native emission filters inside the lowering instead (`PassConfig.closedRoots`).
 
 export
 wasmReachPass : CorePass (List String)
@@ -67,7 +68,7 @@ buildEmitPlanReachedWith config valueRoots domain ctorFields prog =
     prepareReachedWasmPlan domain ctorFields prog run.program
   (plan, { run | program = prepared })
 # DESUGAR
-(DUse false (UseGroup ("backend" "dispatch_reach") ((mem "reachProgram" false))))
+(DUse false (UseGroup ("ir" "dispatch_reach") ((mem "reachProgram" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "RuntimeExternDomain" false))))
 (DUse false (UseGroup ("backend" "emit_plan") ((mem "EmitPlan" false) (mem "prepareReachedWasmPlan" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" false))))
@@ -83,7 +84,7 @@ buildEmitPlanReachedWith config valueRoots domain ctorFields prog =
 (DTypeSig true "buildEmitPlanReachedWith" (TyFun (TyCon "PassConfig") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "RuntimeExternDomain") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "CProgram") (TyTuple (TyCon "EmitPlan") (TyCon "PassRun"))))))))
 (DFunDef false "buildEmitPlanReachedWith" ((PVar "config") (PVar "valueRoots") (PVar "domain") (PVar "ctorFields") (PVar "prog")) (EBlock (DoLet false false (PVar "run") (EApp (EApp (EApp (EApp (EVar "runPasses") (ERecordUpdate (EVar "config") ((fa "dumpAfter" (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "input"))))) (EFieldAccess (EVar "config") "dumpAfter")))))) (EVar "valueRoots")) (EListLit (EVar "wasmReachPass"))) (EVar "prog"))) (DoLet false false (PTuple (PVar "plan") (PVar "prepared")) (EApp (EApp (EApp (EApp (EVar "prepareReachedWasmPlan") (EVar "domain")) (EVar "ctorFields")) (EVar "prog")) (EFieldAccess (EVar "run") "program"))) (DoExpr (ETuple (EVar "plan") (ERecordUpdate (EVar "run") ((fa "program" (EVar "prepared"))))))))
 # MARK
-(DUse false (UseGroup ("backend" "dispatch_reach") ((mem "reachProgram" false))))
+(DUse false (UseGroup ("ir" "dispatch_reach") ((mem "reachProgram" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "RuntimeExternDomain" false))))
 (DUse false (UseGroup ("backend" "emit_plan") ((mem "EmitPlan" false) (mem "prepareReachedWasmPlan" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" false))))

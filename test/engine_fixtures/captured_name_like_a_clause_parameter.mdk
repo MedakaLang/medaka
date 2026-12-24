@@ -1,0 +1,23 @@
+-- A lambda or a local function that matches a parameter against a pattern reads
+-- that parameter, whatever the variables it captures are called.
+twice : Int -> Int
+twice a0 =
+  let rec go (n, m) = if n <= 0 then m + a0 else go (n - 1, m * 2 + a0)
+  go (3, 1)
+
+pick : List (Int, Int) -> Int -> Int -> List Int
+pick xs a0 a1 =
+  let near (x, y) (z, _) = x * a0 + y * a1 + z
+  let far = ((x, y), k) => near (x, y) (x, k)
+  map (p => far (p, a1)) xs
+
+steps : Int -> Int -> List Int
+steps a1 a0 = [go (Some a0) 0, go None 2]
+  where
+    go (Some n) k = if n <= 0 then k + a1 else go (Some (n - 1)) (k + a0)
+    go None k = k * a0
+
+main =
+  println (debug (twice 7))
+  println (debug (pick [(1, 2), (3, 4)] 10 100))
+  println (debug (steps 5 3))

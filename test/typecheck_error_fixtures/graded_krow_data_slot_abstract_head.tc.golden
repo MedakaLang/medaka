@@ -1,2 +1,3 @@
 TYPE ERROR: type parameter `e` of `D` is declared `(e : Effect)` but is used as an ordinary type; drop the annotation, or move `e` into an effect position such as `Unit -> <e> a`
 TYPE ERROR: type parameter `f` of `D` is declared with kind `Effect -> Type -> Type`, but an arrow kind containing `Effect` is allowed on interface heads only; declare it `Effect` or an Effect-free kind
+TYPE ERROR: `e` is written both as an effect row and as a type; a variable has one kind, so give the row or the type another name

@@ -15,7 +15,7 @@ frontend.parse_cache	1
 frontend.resolve	1
 support.opcount	2
 support.scc	6
-support.stage_count	2
+support.stage_count	3
 support.timer	3
 tools.lint_cmd	1
 tools.lsp	2

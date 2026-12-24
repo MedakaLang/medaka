@@ -230,7 +230,7 @@ The tables below stay as narrative.
 | `T-EFFECT-ARG-UNCOVERED` | live | effect arg-occurrence uncovered |
 | `T-EFFECT-INDEX-EAGER` | live | effect index eager |
 | `T-EFFECT-INDEX-MISMATCH` | live | effect index mismatch |
-| `T-EFFECT-KIND-MISMATCH` | live | an effect row and an ordinary type written in each other's slot |
+| `T-EFFECT-KIND-MISMATCH` | live | an effect row and an ordinary type written in each other's slot, or one variable written as both in one type |
 | `T-EFFECT-LAUNDER` | live | effect launder (impl body) |
 | `T-EFFECT-LEAK` | live | effect leak |
 | `T-EFFECT-PARAM` | live | effect param |

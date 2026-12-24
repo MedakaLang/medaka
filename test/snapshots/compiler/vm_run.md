@@ -46,7 +46,7 @@ import backend.package_plan.{
   planPackage, PackagePlan(..), PackageInstance(..), instanceRows, methodRows
 }
 import backend.emit_target.{Backend(..)}
-import backend.dispatch_reach.{reachProgram}
+import ir.dispatch_reach.{reachProgram}
 import backend.extern_catalog.{runtimeDomain}
 import frontend.ast.{Decl(..), Expr(..), Lit(..), externDecls, declBinderNames}
 import types.program_facts.{ProgramFacts(..), withSymbolOrigins}
@@ -1268,7 +1268,7 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DUse false (UseGroup ("tools" "stdlib_fingerprint") ((mem "stdlibFingerprint" false))))
 (DUse false (UseGroup ("backend" "package_plan") ((mem "planPackage" false) (mem "PackagePlan" true) (mem "PackageInstance" true) (mem "instanceRows" false) (mem "methodRows" false))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
-(DUse false (UseGroup ("backend" "dispatch_reach") ((mem "reachProgram" false))))
+(DUse false (UseGroup ("ir" "dispatch_reach") ((mem "reachProgram" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "runtimeDomain" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Lit" true) (mem "externDecls" false) (mem "declBinderNames" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true) (mem "withSymbolOrigins" false))))
@@ -1475,7 +1475,7 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DUse false (UseGroup ("tools" "stdlib_fingerprint") ((mem "stdlibFingerprint" false))))
 (DUse false (UseGroup ("backend" "package_plan") ((mem "planPackage" false) (mem "PackagePlan" true) (mem "PackageInstance" true) (mem "instanceRows" false) (mem "methodRows" false))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
-(DUse false (UseGroup ("backend" "dispatch_reach") ((mem "reachProgram" false))))
+(DUse false (UseGroup ("ir" "dispatch_reach") ((mem "reachProgram" false))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "runtimeDomain" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Lit" true) (mem "externDecls" false) (mem "declBinderNames" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true) (mem "withSymbolOrigins" false))))

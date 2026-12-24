@@ -1,7 +1,7 @@
 -- #784 (S0, review follow-up): phantom-parameter variant of the kind-aware case.
 -- `Box`'s param is Type-kinded (it appears in no effect-tail position), so a
--- `Box e` argument does NOT pin the Row-kinded return effect `<e>` — the two `e`s
--- are unrelated. Must reject T-EFFECT-UNDETERMINED at the interface, symmetric
+-- `Box e` argument does NOT pin the Row-kinded return effect `<e>` — one name
+-- at two kinds. Must reject T-EFFECT-UNDETERMINED at the interface, symmetric
 -- with the `List e` variant. check == run == build all REJECT via a diagnostic.
 data Box a = Box
 

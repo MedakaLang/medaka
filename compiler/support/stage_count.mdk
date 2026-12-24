@@ -9,9 +9,18 @@
 -- Counting is off unless MEDAKA_STAGE_COUNTS is set non-empty, read once by
 -- `stageCountInit`.  The dump goes to stderr only, as `[stage]<TAB>key<TAB>n`; the
 -- prefix differs from MEDAKA_STATS's `[stats]` so a filtered read never mixes them.
+--
+-- The type-error trace obeys the same rule and leaves with the same dump.  It is off
+-- unless MEDAKA_TC_TRACE is set non-empty.  On, every error the typechecker records
+-- adds the line
+--
+--   [tc-trace]<TAB>code<TAB>pass<TAB>module.binding<TAB>[file:]line:col<TAB>message
+--
+-- where the pass is the function of `types/tc_module.mdk` that was running, and the
+-- binding the one being inferred (`-` outside every binding).
 
-import list.{partition}
-import string.{split, startsWith}
+import list.{partition, reverse}
+import string.{split, startsWith, takeWhile}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omKeys}
 import support.util.{joinNl}
 
@@ -31,12 +40,15 @@ stageBump key = match !stageCountOn
 countOf : String -> Int
 countOf key = optionOr 0 (omLookup key !stageCounts)
 
--- Turn counting on when MEDAKA_STAGE_COUNTS is set and non-empty.
+-- Turn counting on when MEDAKA_STAGE_COUNTS is set and non-empty, and the
+-- type-error trace on when MEDAKA_TC_TRACE is.
 export
 stageCountInit : Unit -> <IO> Unit
-stageCountInit () = match getEnv "MEDAKA_STAGE_COUNTS"
-  Some v => stageCountOn := v /= ""
-  None => ()
+stageCountInit () =
+  typeTraceInit ()
+  match getEnv "MEDAKA_STAGE_COUNTS"
+    Some v => stageCountOn := v /= ""
+    None => ()
 
 -- One `[stage]` line per key, sorted; "" when counting is off.
 export
@@ -49,10 +61,10 @@ stageReport () = match !stageCountOn
         (omKeys !stageCounts))
   False => ""
 
--- Print `stageReport` to stderr.
+-- Print `stageReport`, then the type-error trace, to stderr.
 export
 stageDump : Unit -> <IO> Unit
-stageDump () = match stageReport ()
+stageDump () = match stageReport () ++ typeTraceReport ()
   "" => ()
   report => ePutStr report
 
@@ -74,14 +86,14 @@ failWith msg =
 stagePrefix : String
 stagePrefix = "[stage]\t"
 
--- True for a line `stageDump` printed; the build driver separates a child's
--- stage lines from its other stderr with it.
+-- True for a line `stageDump` printed, a stage's or the trace's; the build driver
+-- separates a child's from its other stderr with it.
 export
 isStageLine : String -> Bool
-isStageLine l = startsWith stagePrefix l
+isStageLine l = startsWith stagePrefix l || isTypeTraceLine l
 
--- A child process's `[stage]` lines belong to this process's stderr on every
--- route, `--json` included, so they are lifted out of the child's captured
+-- A child process's `[stage]` and `[tc-trace]` lines belong to this process's stderr
+-- on every route, `--json` included, so they are lifted out of the child's captured
 -- stderr before any route decides what to embed or forward.  The rest of the
 -- child's stream is returned unchanged when it has no stage lines.
 export
@@ -92,3 +104,44 @@ forwardStageLines err =
     [] => ()
     _ => ePutStrLn (joinNl stage)
   joinNl rest
+
+-- The pass now running and the lines so far, newest first; `None` when off.
+typeTrace : Ref (Option (String, List String))
+typeTrace = Ref None
+
+typeTraceInit : Unit -> <IO> Unit
+typeTraceInit () = match getEnv "MEDAKA_TC_TRACE"
+  Some v if v /= "" => typeTrace := Some ("graph", [])
+  _ => ()
+
+-- Names the pass that runs from here on.
+export
+enterPass : String -> Unit
+enterPass pass = match !typeTrace
+  None => ()
+  Some (_, lines) => typeTrace := Some (pass, lines)
+
+-- Notes one recorded error; [describe] gives its line without the pass.
+export
+noteTypeError : (Unit -> (String, String)) -> Unit
+noteTypeError describe = match !typeTrace
+  None => ()
+  Some (pass, lines) =>
+    let (code, rest) = describe ()
+    let line = "\{tracePrefix}\{code}\t\{pass}\t\{firstLine rest}"
+    typeTrace := Some (pass, line :: lines)
+
+firstLine : String -> String
+firstLine = takeWhile (/= '\n')
+
+-- The lines in the order the errors were recorded, "" when there are none.
+typeTraceReport : Unit -> String
+typeTraceReport () = match !typeTrace
+  None => ""
+  Some (_, lines) => stringConcat (map (l => "\{l}\n") (reverse lines))
+
+tracePrefix : String
+tracePrefix = "[tc-trace]\t"
+
+isTypeTraceLine : String -> Bool
+isTypeTraceLine l = startsWith tracePrefix l

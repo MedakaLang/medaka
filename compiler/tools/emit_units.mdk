@@ -37,7 +37,8 @@ import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 import driver.loader.{loadedSourceDigest, loadedSourceOf}
 import driver.prelude_write.{writeAllAtomically}
 import frontend.ast.{
-  BinderId(..), Decl(..), LetBind(..), Loc(..), bareDecl, noDeclLoc
+  BinderId(..), Decl(..), LetBind(..), Loc(..), bareDecl, noBinderId, noDeclLoc,
+  unminted
 }
 import frontend.marker.{declRefs}
 import frontend.observed_decls.{
@@ -123,6 +124,7 @@ import types.capability_manifest.{ManifestRequirement(..)}
 import types.dispatch_keys.{buildCtorToType}
 import types.extern_source.{ExternSource}
 import types.interface_frame.{sha256Hex}
+import types.prelude_elab.{mapTreeIds}
 import types.program_facts.{ProgramFacts}
 import types.runtime_types.{BinderRow, addBinderRows, binderRowIn}
 import types.target_profile.{targetProfileEnv}
@@ -798,12 +800,15 @@ headItems mid rows =
 -- parts: the signatures that stand alone, each under `signatureRead` of the
 -- name the module declares, the text of the rest, and the names the bodies in
 -- the rest mention (`frontend.observed_decls.observedParts`).  `core` has no
--- signature that stands alone.
+-- signature that stands alone.  None of it holds an id: an ordinal counts what
+-- the process gave out before, and a prelude id names no module for
+-- `frontend.observed_decls` to know it by.
 toldDecls : UnitRun ->
   String ->
   List Decl ->
   (List (String, String), String, List String)
-toldDecls run mid decls =
+toldDecls run mid decls0 =
+  let decls = mapTreeIds (_ => noBinderId) (_ => unminted) decls0
   if mid == "core" then
     ([], observedDecls run.runAmong mid decls, [])
   else

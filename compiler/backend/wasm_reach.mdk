@@ -1,4 +1,4 @@
-import backend.dispatch_reach.{reachProgram}
+import ir.dispatch_reach.{reachProgram}
 import backend.extern_catalog.{RuntimeExternDomain}
 import backend.emit_plan.{EmitPlan, prepareReachedWasmPlan}
 import ir.core_ir.{CProgram}
@@ -12,9 +12,10 @@ import ir.core_pass.{
 import support.ordmap.{OrdMap}
 import support.util.{filterList}
 
--- Native LLVM emission relies on clang for dead-code removal.  The Wasm modules
--- route drops what a run of the program cannot reach before its emit plan is built,
--- as a named Core pass whose context is the strict value-initializer roots.
+-- The Wasm modules route drops what a run of the program cannot reach before its
+-- emit plan is built, as a named Core pass whose context is the strict
+-- value-initializer roots.  Its identities are planned over the unfiltered program.
+-- Native emission filters inside the lowering instead (`PassConfig.closedRoots`).
 
 export
 wasmReachPass : CorePass (List String)

@@ -2,8 +2,8 @@
 --
 -- Each mutation demands its own defect from the registry, beside a control that
 -- uses the same names validly, so the mutation is what the defect answers.  The
--- last rows drive whole prelude-free programs through `emitProgram` and
--- `emitProgramRecord`, as `compiler/entries/wasm_emit_main.mdk` does.
+-- last rows drive whole prelude-free programs, lowered without typechecking,
+-- through `emitProgram` and `emitProgramRecord`.
 
 import support.diag_codes.{codeText}
 import backend.extern_catalog.{RuntimeExternDomain(..)}

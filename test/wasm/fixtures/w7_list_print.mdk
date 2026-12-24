@@ -5,3 +5,4 @@ sumL xs = match xs
   h :: t => h + sumL t
 
 main = putStrLn (intToString (sumL [3, 4, 5, 6]))
+-- prelude: core

@@ -1,0 +1,34 @@
+-- A `()` pattern has one value to match, so it tests nothing, also where a
+-- pattern is tested outside the decision tree: beside a range, in a guard bind
+-- and in one alternative of a guarded or-pattern.
+data P = A Int Unit | B Unit Int | C
+
+besideRange : (Int, Unit, Int) -> Int
+besideRange t = match t
+  (1..=5, (), 2) => 1
+  (_, (), 3) => 2
+  _ => 3
+
+guardBind : Int -> Option Unit -> Int
+guardBind n o
+  | () <- (), n > 5 = 1
+  | Some () <- o = 2
+  | otherwise = 3
+
+armBind : Option Unit -> Int
+armBind o = match o
+  x if Some () <- x, () <- () => 10
+  _ => 20
+
+alternatives : P -> Int
+alternatives p = match p
+  A n () | B () n if n > 3 => n
+  A (1..=2) () => 100
+  B () 1 => 200
+  _ => 0
+
+main =
+  println (debug (map besideRange [(1, (), 2), (9, (), 2), (9, (), 3), (4, (), 3)]))
+  println (debug [guardBind 9 None, guardBind 1 (Some ()), guardBind 1 None])
+  println (debug [armBind None, armBind (Some ())])
+  println (debug (map alternatives [A 5 (), B () 7, A 1 (), B () 1, C, A 3 ()]))

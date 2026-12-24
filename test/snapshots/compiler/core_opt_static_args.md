@@ -1,9 +1,9 @@
 # META
-source_lines=948
+source_lines=985
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
-  Addr(..), BinderId(..), Pat(..), Route(..), noBinderId, noDeclLoc
+  Addr(..), BinderId(..), Loc(..), Pat(..), Route(..), noBinderId, noDeclLoc
 }
 import ir.core_ir.{
   BinderSite(..),
@@ -13,8 +13,11 @@ import ir.core_ir.{
   CImplEntry,
   CProgram(..),
   CStmt(..),
+  CTBranch(..),
+  CTree(..),
   CallSite,
   DeclFacts(..),
+  FailSite(..),
   LinkedRows(..),
   LinkedTables(..),
   MethodEvidence(..),
@@ -31,7 +34,7 @@ import ir.core_ir.{
   linkedEntryBody,
   mapProgramBinders,
 }
-import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
+import ir.core_ir_sexp.{cexprSexp, faithfulSexpMode}
 import ir.core_opt_inline.{entryClause}
 import ir.occurrence_work.{OccurrenceWork, occurrenceWork, occurrenceRuns}
 import ir.core_walk.{
@@ -45,7 +48,7 @@ import ir.core_walk.{
   rewriteExprScoped,
   rewriteProgramScoped,
 }
-import list.{get, indexed, partition, removeAt, reverse}
+import list.{get, indexed, partition, removeAt, reverse, take}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -846,12 +849,46 @@ selfLabel : SelfRef -> String
 selfLabel (SelfBind name) = name
 selfLabel (SelfEntry method _) = method
 
+-- A value as a key holds it.  The routes are written whole: `Ord (Pair Int Text)`
+-- and `Ord (Pair Text Int)` name one instance and differ in the dictionaries it
+-- is given.  The dump leaves out where a division or a match is written, which is
+-- what the runtime error it raises names, so those places are added.
+valueSexp : Value -> String
+valueSexp value =
+  let places = foldExpr (acc e => raisePlaces e ++ acc) [] value.vaTemplate
+  cexprSexp faithfulSexpMode value.vaTemplate ++ joinWith "" places
+
+raisePlaces : CExpr -> List String
+raisePlaces (CBinPrim op _ _ _ site)
+  | elem op ["/", "%"] = [placeKey site]
+raisePlaces (CDecision _ _ tree) = missPlace tree
+raisePlaces _ = []
+
+-- Every miss of one decision tree raises the same error.
+missPlace : CTree -> List String
+missPlace (CTFail (NoArm site)) = [placeKey site]
+missPlace (CTFail (LetRefuted site)) = [placeKey site]
+missPlace (CTFail (VariantMiss site _)) = [placeKey site]
+missPlace (CTLeaf _) = []
+missPlace (CTGuard _ onFail) = missPlace onFail
+missPlace (CTDrop rest) = missPlace rest
+missPlace (CTSwitch branches fallback) = match missPlace fallback
+  [] => take 1 (flatMap branchPlace branches)
+  place => place
+
+branchPlace : CTBranch -> List String
+branchPlace (CTBranch _ tree) = missPlace tree
+
+placeKey : Loc -> String
+placeKey (Loc file line column _ _) =
+  "@\{lenKey file}\{intToString line}:\{intToString column}"
+
 -- Two values reuse a copy when they are the same expression with the same free
 -- locals' binder ids.
 copyKey : Target -> Int -> Value -> String
 copyKey tgt p value =
   let ids = joinWith "," (map (fv => bidKey (snd fv)) value.vaFree)
-  "\{lenKey tgt.tgName}\{intToString p}|\{ids}|\{cexprSexp defaultSexpMode value.vaTemplate}"
+  "\{lenKey tgt.tgName}\{intToString p}|\{ids}|\{valueSexp value}"
 
 -- What a copy is named from.  A binder id is an ordinal over the whole program,
 -- so a name made from `copyKey` would change in every later module when an
@@ -864,7 +901,7 @@ siteKey tgt p value site = match value.vaFree
   [] => copyKey tgt p value
   free =>
     let names = joinWith "" (map (fv => lenKey (fst fv)) free)
-    "\{lenKey tgt.tgName}\{intToString p}|\{lenKey site}\{names}|\{cexprSexp defaultSexpMode value.vaTemplate}"
+    "\{lenKey tgt.tgName}\{intToString p}|\{lenKey site}\{names}|\{valueSexp value}"
 
 bidKey : BinderId -> String
 bidKey (BinderId file n) = "\{lenKey file}\{intToString n}"
@@ -952,13 +989,13 @@ applied (CApp f partial _) args site = CApp f (partial ++ args) site
 applied f args site = CApp f args site
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "BinderId" true) (mem "Pat" true) (mem "Route" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "BinderSite" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplEntry" false) (mem "CProgram" true) (mem "CStmt" true) (mem "CallSite" false) (mem "DeclFacts" true) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "MethodEvidence" true) (mem "unitTag" false) (mem "entryArityKey" false) (mem "entryKey" false) (mem "entryParts" false) (mem "entryMethod" false) (mem "implOwner" false) (mem "givenNames" false) (mem "instanceWord" false) (mem "leadingDictParams" false) (mem "linkedBody" false) (mem "linkedEntryBody" false) (mem "mapProgramBinders" false))))
-(DUse false (UseGroup ("ir" "core_ir_sexp") ((mem "cexprSexp" false) (mem "defaultSexpMode" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "BinderId" true) (mem "Loc" true) (mem "Pat" true) (mem "Route" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "BinderSite" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplEntry" false) (mem "CProgram" true) (mem "CStmt" true) (mem "CTBranch" true) (mem "CTree" true) (mem "CallSite" false) (mem "DeclFacts" true) (mem "FailSite" true) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "MethodEvidence" true) (mem "unitTag" false) (mem "entryArityKey" false) (mem "entryKey" false) (mem "entryParts" false) (mem "entryMethod" false) (mem "implOwner" false) (mem "givenNames" false) (mem "instanceWord" false) (mem "leadingDictParams" false) (mem "linkedBody" false) (mem "linkedEntryBody" false) (mem "mapProgramBinders" false))))
+(DUse false (UseGroup ("ir" "core_ir_sexp") ((mem "cexprSexp" false) (mem "faithfulSexpMode" false))))
 (DUse false (UseGroup ("ir" "core_opt_inline") ((mem "entryClause" false))))
 (DUse false (UseGroup ("ir" "occurrence_work") ((mem "OccurrenceWork" false) (mem "occurrenceWork" false) (mem "occurrenceRuns" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindName" false) (mem "bindPats" false) (mem "foldExpr" false) (mem "freeNames" false) (mem "nodeCount" false) (mem "patBinders" false) (mem "renameBinders" false) (mem "rewriteExprScoped" false) (mem "rewriteProgramScoped" false))))
-(DUse false (UseGroup ("list") ((mem "get" false) (mem "indexed" false) (mem "partition" false) (mem "removeAt" false) (mem "reverse" false))))
+(DUse false (UseGroup ("list") ((mem "get" false) (mem "indexed" false) (mem "partition" false) (mem "removeAt" false) (mem "reverse" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("support" "util") ((mem "dedup" false) (mem "joinWith" false) (mem "lenKey" false) (mem "startsWith" false))))
@@ -1091,10 +1128,28 @@ applied f args site = CApp f args site
 (DTypeSig false "selfLabel" (TyFun (TyCon "SelfRef") (TyCon "String")))
 (DFunDef false "selfLabel" ((PCon "SelfBind" (PVar "name"))) (EVar "name"))
 (DFunDef false "selfLabel" ((PCon "SelfEntry" (PVar "method") PWild)) (EVar "method"))
+(DTypeSig false "valueSexp" (TyFun (TyCon "Value") (TyCon "String")))
+(DFunDef false "valueSexp" ((PVar "value")) (EBlock (DoLet false false (PVar "places") (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "acc") (PVar "e")) (EBinOp "++" (EApp (EVar "raisePlaces") (EVar "e")) (EVar "acc")))) (EListLit)) (EFieldAccess (EVar "value") "vaTemplate"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "cexprSexp") (EVar "faithfulSexpMode")) (EFieldAccess (EVar "value") "vaTemplate")) (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EVar "places"))))))
+(DTypeSig false "raisePlaces" (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "raisePlaces" ((PCon "CBinPrim" (PVar "op") PWild PWild PWild (PVar "site"))) (EIf (EApp (EApp (EVar "elem") (EVar "op")) (EListLit (ELit (LString "/")) (ELit (LString "%")))) (EListLit (EApp (EVar "placeKey") (EVar "site"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "raisePlaces" ((PCon "CDecision" PWild PWild (PVar "tree"))) (EApp (EVar "missPlace") (EVar "tree")))
+(DFunDef false "raisePlaces" (PWild) (EListLit))
+(DTypeSig false "missPlace" (TyFun (TyCon "CTree") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "missPlace" ((PCon "CTFail" (PCon "NoArm" (PVar "site")))) (EListLit (EApp (EVar "placeKey") (EVar "site"))))
+(DFunDef false "missPlace" ((PCon "CTFail" (PCon "LetRefuted" (PVar "site")))) (EListLit (EApp (EVar "placeKey") (EVar "site"))))
+(DFunDef false "missPlace" ((PCon "CTFail" (PCon "VariantMiss" (PVar "site") PWild))) (EListLit (EApp (EVar "placeKey") (EVar "site"))))
+(DFunDef false "missPlace" ((PCon "CTLeaf" PWild)) (EListLit))
+(DFunDef false "missPlace" ((PCon "CTGuard" PWild (PVar "onFail"))) (EApp (EVar "missPlace") (EVar "onFail")))
+(DFunDef false "missPlace" ((PCon "CTDrop" (PVar "rest"))) (EApp (EVar "missPlace") (EVar "rest")))
+(DFunDef false "missPlace" ((PCon "CTSwitch" (PVar "branches") (PVar "fallback"))) (EMatch (EApp (EVar "missPlace") (EVar "fallback")) (arm (PList) () (EApp (EApp (EVar "take") (ELit (LInt 1))) (EApp (EApp (EVar "flatMap") (EVar "branchPlace")) (EVar "branches")))) (arm (PVar "place") () (EVar "place"))))
+(DTypeSig false "branchPlace" (TyFun (TyCon "CTBranch") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "branchPlace" ((PCon "CTBranch" PWild (PVar "tree"))) (EApp (EVar "missPlace") (EVar "tree")))
+(DTypeSig false "placeKey" (TyFun (TyCon "Loc") (TyCon "String")))
+(DFunDef false "placeKey" ((PCon "Loc" (PVar "file") (PVar "line") (PVar "column") PWild PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "file")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "column")))) (ELit (LString ""))))
 (DTypeSig false "copyKey" (TyFun (TyCon "Target") (TyFun (TyCon "Int") (TyFun (TyCon "Value") (TyCon "String")))))
-(DFunDef false "copyKey" ((PVar "tgt") (PVar "p") (PVar "value")) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EApp (EVar "map") (ELam ((PVar "fv")) (EApp (EVar "bidKey") (EApp (EVar "snd") (EVar "fv"))))) (EFieldAccess (EVar "value") "vaFree")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EFieldAccess (EVar "tgt") "tgName")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "p")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EVar "ids"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "cexprSexp") (EVar "defaultSexpMode")) (EFieldAccess (EVar "value") "vaTemplate")))) (ELit (LString ""))))))
+(DFunDef false "copyKey" ((PVar "tgt") (PVar "p") (PVar "value")) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EApp (EVar "map") (ELam ((PVar "fv")) (EApp (EVar "bidKey") (EApp (EVar "snd") (EVar "fv"))))) (EFieldAccess (EVar "value") "vaFree")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EFieldAccess (EVar "tgt") "tgName")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "p")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EVar "ids"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "valueSexp") (EVar "value")))) (ELit (LString ""))))))
 (DTypeSig false "siteKey" (TyFun (TyCon "Target") (TyFun (TyCon "Int") (TyFun (TyCon "Value") (TyFun (TyCon "String") (TyCon "String"))))))
-(DFunDef false "siteKey" ((PVar "tgt") (PVar "p") (PVar "value") (PVar "site")) (EMatch (EFieldAccess (EVar "value") "vaFree") (arm (PList) () (EApp (EApp (EApp (EVar "copyKey") (EVar "tgt")) (EVar "p")) (EVar "value"))) (arm (PVar "free") () (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EVar "map") (ELam ((PVar "fv")) (EApp (EVar "lenKey") (EApp (EVar "fst") (EVar "fv"))))) (EVar "free")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EFieldAccess (EVar "tgt") "tgName")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "p")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "site")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "names"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "cexprSexp") (EVar "defaultSexpMode")) (EFieldAccess (EVar "value") "vaTemplate")))) (ELit (LString ""))))))))
+(DFunDef false "siteKey" ((PVar "tgt") (PVar "p") (PVar "value") (PVar "site")) (EMatch (EFieldAccess (EVar "value") "vaFree") (arm (PList) () (EApp (EApp (EApp (EVar "copyKey") (EVar "tgt")) (EVar "p")) (EVar "value"))) (arm (PVar "free") () (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EVar "map") (ELam ((PVar "fv")) (EApp (EVar "lenKey") (EApp (EVar "fst") (EVar "fv"))))) (EVar "free")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EFieldAccess (EVar "tgt") "tgName")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "p")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "site")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "names"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "valueSexp") (EVar "value")))) (ELit (LString ""))))))))
 (DTypeSig false "bidKey" (TyFun (TyCon "BinderId") (TyCon "String")))
 (DFunDef false "bidKey" ((PCon "BinderId" (PVar "file") (PVar "n"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "file")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))
 (DTypeSig false "workerSize" (TyFun (TyCon "CBind") (TyCon "Int")))
@@ -1115,13 +1170,13 @@ applied f args site = CApp f args site
 (DFunDef false "applied" ((PVar "f") (PVar "args") (PVar "site")) (EApp (EApp (EApp (EVar "CApp") (EVar "f")) (EVar "args")) (EVar "site")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "BinderId" true) (mem "Pat" true) (mem "Route" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "BinderSite" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplEntry" false) (mem "CProgram" true) (mem "CStmt" true) (mem "CallSite" false) (mem "DeclFacts" true) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "MethodEvidence" true) (mem "unitTag" false) (mem "entryArityKey" false) (mem "entryKey" false) (mem "entryParts" false) (mem "entryMethod" false) (mem "implOwner" false) (mem "givenNames" false) (mem "instanceWord" false) (mem "leadingDictParams" false) (mem "linkedBody" false) (mem "linkedEntryBody" false) (mem "mapProgramBinders" false))))
-(DUse false (UseGroup ("ir" "core_ir_sexp") ((mem "cexprSexp" false) (mem "defaultSexpMode" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "BinderId" true) (mem "Loc" true) (mem "Pat" true) (mem "Route" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "BinderSite" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplEntry" false) (mem "CProgram" true) (mem "CStmt" true) (mem "CTBranch" true) (mem "CTree" true) (mem "CallSite" false) (mem "DeclFacts" true) (mem "FailSite" true) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "MethodEvidence" true) (mem "unitTag" false) (mem "entryArityKey" false) (mem "entryKey" false) (mem "entryParts" false) (mem "entryMethod" false) (mem "implOwner" false) (mem "givenNames" false) (mem "instanceWord" false) (mem "leadingDictParams" false) (mem "linkedBody" false) (mem "linkedEntryBody" false) (mem "mapProgramBinders" false))))
+(DUse false (UseGroup ("ir" "core_ir_sexp") ((mem "cexprSexp" false) (mem "faithfulSexpMode" false))))
 (DUse false (UseGroup ("ir" "core_opt_inline") ((mem "entryClause" false))))
 (DUse false (UseGroup ("ir" "occurrence_work") ((mem "OccurrenceWork" false) (mem "occurrenceWork" false) (mem "occurrenceRuns" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindName" false) (mem "bindPats" false) (mem "foldExpr" false) (mem "freeNames" false) (mem "nodeCount" false) (mem "patBinders" false) (mem "renameBinders" false) (mem "rewriteExprScoped" false) (mem "rewriteProgramScoped" false))))
-(DUse false (UseGroup ("list") ((mem "get" false) (mem "indexed" false) (mem "partition" false) (mem "removeAt" false) (mem "reverse" false))))
+(DUse false (UseGroup ("list") ((mem "get" false) (mem "indexed" false) (mem "partition" false) (mem "removeAt" false) (mem "reverse" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("support" "util") ((mem "dedup" false) (mem "joinWith" false) (mem "lenKey" false) (mem "startsWith" false))))
@@ -1254,10 +1309,28 @@ applied f args site = CApp f args site
 (DTypeSig false "selfLabel" (TyFun (TyCon "SelfRef") (TyCon "String")))
 (DFunDef false "selfLabel" ((PCon "SelfBind" (PVar "name"))) (EVar "name"))
 (DFunDef false "selfLabel" ((PCon "SelfEntry" (PVar "method") PWild)) (EVar "method"))
+(DTypeSig false "valueSexp" (TyFun (TyCon "Value") (TyCon "String")))
+(DFunDef false "valueSexp" ((PVar "value")) (EBlock (DoLet false false (PVar "places") (EApp (EApp (EApp (EVar "foldExpr") (ELam ((PVar "acc") (PVar "e")) (EBinOp "++" (EApp (EVar "raisePlaces") (EVar "e")) (EVar "acc")))) (EListLit)) (EFieldAccess (EVar "value") "vaTemplate"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "cexprSexp") (EVar "faithfulSexpMode")) (EFieldAccess (EVar "value") "vaTemplate")) (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EVar "places"))))))
+(DTypeSig false "raisePlaces" (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "raisePlaces" ((PCon "CBinPrim" (PVar "op") PWild PWild PWild (PVar "site"))) (EIf (EApp (EApp (EDictApp "elem") (EVar "op")) (EListLit (ELit (LString "/")) (ELit (LString "%")))) (EListLit (EApp (EVar "placeKey") (EVar "site"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "raisePlaces" ((PCon "CDecision" PWild PWild (PVar "tree"))) (EApp (EVar "missPlace") (EVar "tree")))
+(DFunDef false "raisePlaces" (PWild) (EListLit))
+(DTypeSig false "missPlace" (TyFun (TyCon "CTree") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "missPlace" ((PCon "CTFail" (PCon "NoArm" (PVar "site")))) (EListLit (EApp (EVar "placeKey") (EVar "site"))))
+(DFunDef false "missPlace" ((PCon "CTFail" (PCon "LetRefuted" (PVar "site")))) (EListLit (EApp (EVar "placeKey") (EVar "site"))))
+(DFunDef false "missPlace" ((PCon "CTFail" (PCon "VariantMiss" (PVar "site") PWild))) (EListLit (EApp (EVar "placeKey") (EVar "site"))))
+(DFunDef false "missPlace" ((PCon "CTLeaf" PWild)) (EListLit))
+(DFunDef false "missPlace" ((PCon "CTGuard" PWild (PVar "onFail"))) (EApp (EVar "missPlace") (EVar "onFail")))
+(DFunDef false "missPlace" ((PCon "CTDrop" (PVar "rest"))) (EApp (EVar "missPlace") (EVar "rest")))
+(DFunDef false "missPlace" ((PCon "CTSwitch" (PVar "branches") (PVar "fallback"))) (EMatch (EApp (EVar "missPlace") (EVar "fallback")) (arm (PList) () (EApp (EApp (EVar "take") (ELit (LInt 1))) (EApp (EApp (EDictApp "flatMap") (EVar "branchPlace")) (EVar "branches")))) (arm (PVar "place") () (EVar "place"))))
+(DTypeSig false "branchPlace" (TyFun (TyCon "CTBranch") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "branchPlace" ((PCon "CTBranch" PWild (PVar "tree"))) (EApp (EVar "missPlace") (EVar "tree")))
+(DTypeSig false "placeKey" (TyFun (TyCon "Loc") (TyCon "String")))
+(DFunDef false "placeKey" ((PCon "Loc" (PVar "file") (PVar "line") (PVar "column") PWild PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "file")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "column")))) (ELit (LString ""))))
 (DTypeSig false "copyKey" (TyFun (TyCon "Target") (TyFun (TyCon "Int") (TyFun (TyCon "Value") (TyCon "String")))))
-(DFunDef false "copyKey" ((PVar "tgt") (PVar "p") (PVar "value")) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "fv")) (EApp (EVar "bidKey") (EApp (EVar "snd") (EVar "fv"))))) (EFieldAccess (EVar "value") "vaFree")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EFieldAccess (EVar "tgt") "tgName")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "p")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EVar "ids"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "cexprSexp") (EVar "defaultSexpMode")) (EFieldAccess (EVar "value") "vaTemplate")))) (ELit (LString ""))))))
+(DFunDef false "copyKey" ((PVar "tgt") (PVar "p") (PVar "value")) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "fv")) (EApp (EVar "bidKey") (EApp (EVar "snd") (EVar "fv"))))) (EFieldAccess (EVar "value") "vaFree")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EFieldAccess (EVar "tgt") "tgName")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "p")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EVar "ids"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "valueSexp") (EVar "value")))) (ELit (LString ""))))))
 (DTypeSig false "siteKey" (TyFun (TyCon "Target") (TyFun (TyCon "Int") (TyFun (TyCon "Value") (TyFun (TyCon "String") (TyCon "String"))))))
-(DFunDef false "siteKey" ((PVar "tgt") (PVar "p") (PVar "value") (PVar "site")) (EMatch (EFieldAccess (EVar "value") "vaFree") (arm (PList) () (EApp (EApp (EApp (EVar "copyKey") (EVar "tgt")) (EVar "p")) (EVar "value"))) (arm (PVar "free") () (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "fv")) (EApp (EVar "lenKey") (EApp (EVar "fst") (EVar "fv"))))) (EVar "free")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EFieldAccess (EVar "tgt") "tgName")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "p")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "site")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "names"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "cexprSexp") (EVar "defaultSexpMode")) (EFieldAccess (EVar "value") "vaTemplate")))) (ELit (LString ""))))))))
+(DFunDef false "siteKey" ((PVar "tgt") (PVar "p") (PVar "value") (PVar "site")) (EMatch (EFieldAccess (EVar "value") "vaFree") (arm (PList) () (EApp (EApp (EApp (EVar "copyKey") (EVar "tgt")) (EVar "p")) (EVar "value"))) (arm (PVar "free") () (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "fv")) (EApp (EVar "lenKey") (EApp (EVar "fst") (EVar "fv"))))) (EVar "free")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EFieldAccess (EVar "tgt") "tgName")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "p")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "site")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "names"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EVar "valueSexp") (EVar "value")))) (ELit (LString ""))))))))
 (DTypeSig false "bidKey" (TyFun (TyCon "BinderId") (TyCon "String")))
 (DFunDef false "bidKey" ((PCon "BinderId" (PVar "file") (PVar "n"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "file")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))
 (DTypeSig false "workerSize" (TyFun (TyCon "CBind") (TyCon "Int")))
