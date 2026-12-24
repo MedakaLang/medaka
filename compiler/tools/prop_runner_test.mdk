@@ -375,10 +375,8 @@ missingHelperIsRuntimeResult = match missingHelperPlan
 test "a missing selected helper binding is a runtime result" =
   missingHelperIsRuntimeResult
 
--- The row is the effect row of the `Value` this reads: `lookupEnv`
--- runs the row of its value type. A written arrow row does not unify
--- with it, so the signature is left to inference.
--- lint-disable-next-line rule-missing-signature
+-- `lookupEnv` runs the row of its value type, so the row is the caller's.
+runtimeShadowResults : Unit -> <e> ((Int, Int, Int), (Int, Int, Int))
 runtimeShadowResults () =
   let canonical = runtimeCellsOf [
     ("randomState", VInt 19),
