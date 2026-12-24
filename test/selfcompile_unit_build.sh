@@ -48,9 +48,12 @@ emit() {
     "$1" "$RUNTIME" "$CORE" "$CLI" "$SELFHOST" "$STDLIB"
 }
 
-echo "step 1: the CLI linked from units, every unit lowered ..."
+# MEDAKA_UNIT_READ_CHECK=1: each unit is lowered a second time against only the rows
+# and facts its key names, and the build fails on one that comes out otherwise
+# (docs/design/SEPARATE-COMPILATION-DESIGN.md, 2.6).
+echo "step 1: the CLI linked from units, every unit lowered, and lowered again against what it read ..."
 if ! MEDAKA_BUILD_UNITS=1 MEDAKA_BUILD_CACHE_DIR= MEDAKA_UNIT_STORE="$WORK/units" MEDAKA_MODULE_STORE= \
-     MEDAKA_UNIT_IMPORTS="$WORK/imports" \
+     MEDAKA_UNIT_IMPORTS="$WORK/imports" MEDAKA_UNIT_READ_CHECK=1 \
      sh "$ROOT/test/build_native_medaka.sh" "$OUT" > "$WORK/build.log" 2>&1; then
   echo "FAIL (unit build):"; tail -n 40 "$WORK/build.log"; exit 1
 fi

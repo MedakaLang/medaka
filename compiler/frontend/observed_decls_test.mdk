@@ -2,7 +2,7 @@
 
 import test.{Expectation, expectAll, expectEqual, expectNotEqual, labelFail}
 import frontend.desugar.{desugarIn}
-import frontend.observed_decls.{observedDecls}
+import frontend.observed_decls.{ObservedParts, observedDecls, observedParts}
 import frontend.parser.{parse}
 import string.{replaceAll}
 import support.ordmap.{omEmpty, omFromNames}
@@ -147,3 +147,92 @@ test "a test sibling reads the names the module keeps to itself" = expectAll [
     "the sibling's text holds the importer's"
     (expectNotEqual (seenBySibling observedSource) (seen observedSource)),
 ]
+
+-- `observedParts`: the same text with the signatures that are read by name
+-- taken out of it.
+
+partsOf : String -> ObservedParts
+partsOf text = observedParts omEmpty "m" (desugarIn "m" (parse text))
+
+partsSource : String
+partsSource =
+  """
+export
+describe : Int -> String
+describe n = "n=" ++ intToString n
+
+export
+helped : Int -> Int
+helped n = n + 1
+
+export
+unsigned n = helped n
+
+export
+limit : Int
+limit = 6
+
+hidden : Int -> String
+hidden n = intToString n
+"""
+
+test "a signature stands alone when no body another module reads names it" = expectAll
+  [
+    labelFail
+      "the exported functions that have a signature and parameters, less the one an unsigned body calls"
+      (expectEqual ["describe"] (map fst (partsOf partsSource).opSigned)),
+    labelFail
+      "a signature that stands alone is no part of the rest"
+      (expectEqual
+        (partsOf partsSource).opRest
+        (partsOf
+          (replaceAll
+            "describe : Int -> String"
+            "describe : Int -> Int"
+            partsSource)).opRest),
+    labelFail
+      "and its own text follows it"
+      (expectNotEqual
+        (partsOf partsSource).opSigned
+        (partsOf
+          (replaceAll
+            "describe : Int -> String"
+            "describe : Int -> Int"
+            partsSource)).opSigned),
+    labelFail
+      "a new exported function leaves the rest and the other signatures"
+      (expectEqual
+        ((partsOf partsSource).opRest, ["describe", "extra"])
+        (
+          (partsOf
+            (partsSource
+              ++ "\nexport\nextra : Int -> Int\nextra n = n\n")).opRest,
+          map
+            fst
+            (partsOf
+              (partsSource
+                ++ "\nexport\nextra : Int -> Int\nextra n = n\n")).opSigned,
+        )),
+    labelFail
+      "the signature of a function an unsigned body calls stays in the rest"
+      (expectNotEqual
+        (partsOf partsSource).opRest
+        (partsOf
+          (replaceAll
+            "helped : Int -> Int"
+            "helped : Int -> Bool"
+            partsSource)).opRest),
+    labelFail
+      "the bodies the rest keeps mention the names they are read against"
+      (expectEqual
+        ["helped"]
+        (filter (== "helped") (partsOf partsSource).opMentions)),
+  ]
+
+test "no signature stands alone in a module whose test sibling the program holds" =
+  expectEqual
+    []
+    (observedParts
+      (omFromNames ["m", "m_test"] omEmpty)
+      "m"
+      (desugarIn "m" (parse partsSource))).opSigned

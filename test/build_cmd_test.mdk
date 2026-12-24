@@ -357,6 +357,7 @@ unitKnobs = [
   "MEDAKA_UNIT_BODY_LIMIT",
   "MEDAKA_UNIT_COMPILER",
   "MEDAKA_UNIT_JOBS",
+  "MEDAKA_UNIT_READ_CHECK",
   "MEDAKA_UNIT_ROUNDTRIP",
   "MEDAKA_UNIT_SITES",
   "MEDAKA_UNIT_STORE",
@@ -978,12 +979,19 @@ edits = [
     "spare : Int -> Int\nspare n = n + 2\n\nexport\nbig : Int -> Int\nbig n = spare n +"
     "circle square n=2 box-name/box-tag/6/822/2"
     (Some 1),
-  -- a small body is handed on, and with it the private function it calls
+  -- a small body is handed on, and with it the private function it calls, to
+  -- the units that call it: the entry calls `describe`, and `mid` calls `plain`
   Edit
-    "a new private function that a small body calls"
+    "a new private function that a small body the entry alone calls calls"
     "export\ndescribe : Int -> String\ndescribe n = \"n=\" ++ intToString n"
     "spare : Int -> Int\nspare n = n + 2\n\nexport\ndescribe : Int -> String\ndescribe n = \"n=\" ++ intToString (spare n)"
     "circle square n=4 box-name/box-tag/6/820/2"
+    (Some 1),
+  Edit
+    "a new private function that a small body the importer calls calls"
+    "export\nplain : Int -> Int\nplain n = if n > 9 then n - 9 else n\n"
+    "spare : Int -> Int\nspare n = n + 2\n\nexport\nplain : Int -> Int\nplain n = if n > 9 then n - 9 else spare n - 2\n"
+    baseOutput
     (Some 2),
   -- `later` is small, so `shapes` hands on its body, which names its local
   -- function: the edit must not rename that one
@@ -993,6 +1001,35 @@ edits = [
     "    pace k = if k < 0 then pace (k + 1) else k\n    walk k = if k <= 0 then 0 else pace k"
     baseOutput
     (Some 1),
+  -- what `shapes` tells of one function is read by that function's name, so a
+  -- function the importer does not name is no part of what it is lowered from
+  Edit
+    "a new exported function"
+    "export\nscale"
+    "export\nspare : Int -> Int\nspare n = n + 2\n\nexport\nscale"
+    baseOutput
+    (Some 1),
+  Edit
+    "the signature of a function the importer does not name"
+    "later : Int -> Int"
+    "later : (Ord a, Num a) => a -> a"
+    baseOutput
+    (Some 1),
+  -- `mid` calls `plain`, which now takes two dictionaries
+  Edit
+    "the signature of a function the importer calls"
+    "plain : Int -> Int"
+    "plain : (Ord a, Num a) => a -> a"
+    baseOutput
+    (Some 2),
+  -- an importer is checked against the signature of every name it writes,
+  -- whichever module it means by it: `mid` binds `parts`
+  Edit
+    "a new exported function of a name the importer binds"
+    "export\nscale"
+    "export\nparts : Int -> Int\nparts n = n + 2\n\nexport\nscale"
+    baseOutput
+    (Some 2),
 ]
 
 -- Build the sources at [work] over its warm store and check what the program
@@ -1047,6 +1084,93 @@ test "unit build: a stored unit is reused exactly when what it reads is unchange
             expectEach
               (("the empty store", expectEqual "\{baseOutput}\n" out)
                 :: editRows work edits))
+
+test "unit build: a unit lowers the same against what it read by name alone" = withScratchDir
+  (work => match writeTree work [
+    ("shapes.mdk", shapesSrc),
+    ("mid.mdk", midSrc),
+    ("main.mdk", entrySrc),
+  ]
+    Err e => fail e
+    Ok () =>
+      let checked = "\{work}/checked.bin"
+      let sets = ["MEDAKA_UNIT_READ_CHECK=1"]
+      match unitBuildWith sets "\{work}/store" "\{work}/main.mdk" checked
+        Err e => fail e
+        Ok () => expectEqual (Ok "\{baseOutput}\n") (printed checked))
+
+-- # A signature read through a function that has none
+
+-- `through` has no signature, so its type is the type of what it calls: `user`
+-- is checked against `far`'s signature, a function of a module it does not
+-- import and whose name it does not write.  A String and a List are both
+-- pointers, so nothing `near` tells of `through` by name changes with the
+-- signature: its row, its body and its emitter facts stay as they were.
+farSrc : String
+farSrc = """
+export
+far : Int -> String
+far n = intToString (n + 1)
+"""
+
+nearSrc : String
+nearSrc = """
+import far.{far}
+
+export
+through n = far n
+"""
+
+userSrc : String
+userSrc =
+  """
+import near.{through}
+
+export
+shown : Unit -> String
+shown () = debug (through 1)
+"""
+
+userMainSrc : String
+userMainSrc =
+  """
+import user.{shown}
+
+main : <IO> Unit
+main = println (shown ())
+"""
+
+test "unit build: a unit follows a signature it reads through an unsigned function" = withScratchDir
+  (work => match writeTree work [
+    ("far.mdk", farSrc),
+    ("near.mdk", nearSrc),
+    ("user.mdk", userSrc),
+    ("main.mdk", userMainSrc),
+  ]
+    Err e => fail e
+    Ok () =>
+      match unitBuild "\{work}/store" "\{work}/main.mdk" "\{work}/base.bin"
+        Err e => fail e
+        Ok () => expectEach [
+          (
+            "the empty store",
+            expectEqual (Ok "\"2\"\n") (printed "\{work}/base.bin"),
+          ),
+          (
+            "the signature changes its result",
+            match writeTree work [
+              (
+                "far.mdk",
+                replaceAll
+                  "far : Int -> String\nfar n = intToString (n + 1)"
+                  "far : Int -> List Int\nfar n = [n + 1]"
+                  farSrc,
+              ),
+            ]
+              Err e => fail e
+              Ok () => warmBuild work "[2]" (Some 3),
+          ),
+        ])
 
 -- # A unit and its module's test sibling
 

@@ -668,10 +668,12 @@ export data ExposedBodies = ExposedBodies {
   exReads : Option BodyReads,
 }
 
--- The names asked of `linkedBody` and the keys asked of `linkedEntryBody`.
+-- The names asked of `linkedBody`, the keys asked of `linkedEntryBody` and the
+-- binders noted by `noteBinderAsked`.
 data BodyReads = BodyReads {
   readFunctions : Ref (OrdMap Unit),
   readEntries : Ref (OrdMap Unit),
+  readBinders : Ref (OrdMap Unit),
 }
 
 noBodies : ExposedBodies
@@ -746,6 +748,7 @@ notingReads rows =
       exReads = Some BodyReads {
         readFunctions = Ref omEmpty,
         readEntries = Ref omEmpty,
+        readBinders = Ref omEmpty,
       },
     },
   }
@@ -757,6 +760,37 @@ bodyReads : LinkedRows -> (List String, List String)
 bodyReads rows = match rows.linkedExposed.exReads
   Some reads => (omKeys !reads.readFunctions, omKeys !reads.readEntries)
   None => ([], [])
+
+-- The bodies [rows] gave since `notingReads`: each function asked for that a
+-- unit exposes, and the entries under each key asked for.
+export
+bodiesRead : LinkedRows -> (List CBind, List CImplEntry)
+bodiesRead rows =
+  let exposed = rows.linkedExposed
+  let (functions, entries) = bodyReads rows
+  (
+    filterMap (name => omLookup name exposed.exFunctions) functions,
+    flatMap (key => optionOr [] (omLookup key exposed.exEntries)) entries,
+  )
+
+-- Note that a pass asked whether the local binder [name] spells a head of an
+-- unfolding the rows hold (`core_opt_unfold.renameCapturingLocals`).  That
+-- pass reads every unfolding a unit sees, where every other reader of a row
+-- asks by a name the program holds: the binders it asks about are what a
+-- unit's key holds of the heads (`tools.emit_units`).
+export
+noteBinderAsked : LinkedRows -> String -> Unit
+noteBinderAsked rows name =
+  noteRead
+    (map (reads => (reads : BodyReads).readBinders) rows.linkedExposed.exReads)
+    name
+
+-- The binders noted by `noteBinderAsked` since `notingReads`, in name order.
+export
+bindersAsked : LinkedRows -> List String
+bindersAsked rows = match rows.linkedExposed.exReads
+  Some reads => omKeys !reads.readBinders
+  None => []
 
 -- The body another unit exposes for the function [f], when one does.
 export

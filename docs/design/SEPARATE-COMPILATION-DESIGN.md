@@ -46,22 +46,25 @@ the key is the same. The key is made in two steps.
 The **weak key** (`weakKey`) is a digest of the compiler, the run's configuration, the
 module's id and source, whether the program holds the module's test sibling (§2.4), the
 ids the program gives its types and file, and the **interface digest** of every other
-unit it sees. An interface digest covers what the unit hands on except the bodies it
-exposes, and the declarations of its module as an importer reads them
-(`frontend.observed_decls.observedDecls`). It does not cover the module's source.
+unit it sees (`restDigest`). An interface digest covers what the unit hands on, and the
+declarations of its module as an importer reads them
+(`frontend.observed_decls.observedDecls`), except what the unit tells **by name**: the
+bodies it exposes (§2.5) and what it tells of one function or value (§2.6). It does not
+cover the module's source.
 
-The **key** (`strongKey`) adds the bodies: for each body of another unit that the
-lowering asked for, the body's digest, or a mark that no unit exposes one. Which bodies a
-lowering asks for is not known before it runs, so the store keeps them: beside each
-stored unit the names its lowering asked for (`<key>.reads`), and under each weak key
-the keys the unit was last stored under (`<weak key>.keys`, at most eight). A unit is a
-hit when one of those keys is the digest of its weak key and of the answers its reads
-get now (`heldKey`). §2.5 says why that is enough.
+The **key** (`strongKey`) adds what the lowering read by name: for each name, the digest
+of what the units it sees tell under it, or a mark that none tells anything. Which names
+a lowering reads is not known before it runs, so the store keeps them: beside each
+stored unit the names its lowering read (`<key>.reads`), and under each weak key the
+keys the unit was last stored under (`<weak key>.keys`, at most eight). A unit is a hit
+when one of those keys is the digest of its weak key and of the answers its reads get
+now (`heldKey`). §2.5 and §2.6 say why that is enough.
 
 So an edit that changes nothing a unit hands on (a comment, a moved line, the body of
 a function too large to expose, a function the module keeps to itself) changes the
-edited unit's key and no other, and an edit to an exposed body changes the key of the
-units whose lowering asked for that body and no other.
+edited unit's key and no other; an edit to an exposed body changes the key of the units
+whose lowering asked for that body and no other; and a new exported function, or a
+changed signature of one, changes the key of the units that name it and no other.
 
 Two things had to be true for that to hold in practice, and neither was at first:
 
@@ -189,6 +192,64 @@ The keys under a weak key are several because a store is shared: two trees that 
 in one body of a hub each store every unit that read it, under one weak key and two
 keys, and each finds its own again.
 
+### 2.6 A key holds what a unit read of each function
+
+Until 2026-12-25 an interface digest covered every row, every emitter fact and every
+signature of a module, so a new exported function lowered every unit that saw the
+module again. Measured on such an edit to `compiler/support/util.mdk`: 369 of 460 units
+lowered, 368 of them byte for byte what they were, their IR, their rows, their facts and
+their interface digests. Among sessions building on this box the median build lowered
+202 units to compile 3.
+
+A unit now tells four more things by name, each with a digest, and a reader's key holds
+the ones it read:
+
+| Read | What the owner tells under it | When a unit reads it |
+|---|---|---|
+| `r:<Core name>` | the binding row, the unfolding and the emitter facts of one function or value (`namedItems`) | for each Core name of another module that its program held before the passes, after the optimising ones or at the end, that a body it read holds, or that an unfolding of one of those forwards to (`namesRead`) |
+| `s:<symbol>` | the prototype of one exported symbol | for each symbol its text declares (`llvm_emit.declareForeign`) |
+| `t:<name>` | one signature, by the name the module declares (`toldDecls`) | for each identifier of its source, each name in its program, and each name the bodies in its own interface digest mention (`readsOf`) |
+| `h:<head>` | the unfoldings that forward to one head (`headItems`) | for each local binder the renaming pass asks about (`ir.core_ir.noteBinderAsked`) |
+
+What makes these reads sound, kind by kind:
+
+1. **Rows and facts are looked up by a name the program holds.** Every reader of a
+   linked row asks by a name in the program it is working on: the arity and dictionary
+   tables, the unfolding table at a call site, the emitter's function and value tables.
+   The names a program can hold are the ones it starts with, the ones in the bodies it
+   copies, and the heads its calls are forwarded to, so those are the reads. This is a
+   statement about the passes that no type enforces, and `MEDAKA_UNIT_READ_CHECK=1`
+   tests it: every unit is lowered a second time against only the rows and facts its
+   reads name, and must come out the same. `test/selfcompile_unit_build.sh` runs the
+   compiler's own units under it.
+2. **One pass reads every unfolding.** `renameCapturingLocals` renames a local binder
+   that spells the head of any unfolding the unit sees. It notes each binder it asks
+   about, and the unit reads the unfoldings by that head.
+3. **A symbol is read where it is declared.** The emitter declares another unit's
+   symbol only when the unit's text names it, and reports the ones it declared. A name
+   no unit exports is an error, so there is no read that found nothing.
+4. **A signature is read where its name is written.** The check of a module resolves a
+   name the source writes, and the answer to `t:<name>` holds every module the unit
+   sees that declares the name, so a second module that comes to export it moves the
+   key too. Lowering can write names the source does not (an operator's function, a
+   desugared form), so the names in the program are read as well.
+5. **An unsigned body carries the signatures it was checked against.** The type of a
+   function with no signature is the type of its body, which depends on the signatures
+   of the names in it, in whatever module they are. So a signature that a body in the
+   interface digest mentions stays in the digest when it is the module's own, and the
+   digest holds the answer the module gets for each such name (`restDigest`).
+   `test/build_cmd_test.mdk` has a unit that follows a signature two modules away
+   through an unsigned function, with nothing told by name changing.
+6. **Only an owner's names are told by name.** A Core name `m<module>__<name>` is one
+   module's. A pass makes copies under names that several units share, and those stay
+   in the interface digest. `core` tells nothing by name: lowering names its functions
+   whatever the program holds (`ir.core_ir_lower.siteTrapCalls`).
+7. **A read that found nothing is in the key**, as for bodies: a function that comes to
+   exist under a name a unit read moves that unit's key.
+
+Types, constructors, interfaces, instances, effects and externs are not told by name:
+they stay in the interface digest, whole.
+
 ## 3. The module store's cutoff
 
 `MEDAKA_STORE_CUTOFF=1` gives the front end the same property. A checked module is
@@ -224,11 +285,14 @@ differs and the importer is checked again.
   (`types.tc_mark.freshLocalAbsName`), so no other declaration's exposed body changes.
 - An emission that cannot use the program record (§7) lowers the entry unit and runs the
   front end over every module: about 11 s with nothing else to do.
-- A new exported name, a changed signature of one, a new type or a new import changes
-  what its module hands on, so its importers are lowered again and the emission is of
-  the whole program. So does a private function that a small exported body comes to
-  call, since its row is handed on. Rows, facts and declarations are still keyed as a
-  whole: a unit that reads one row of a module is keyed on all of them.
+- A new exported function or a changed signature lowers only the units that name it
+  (§2.6), but the emission is of the whole program and the front end checks every
+  importer of the module again (§3): 99 G instructions of the 248 G such an edit to
+  `compiler/support/util.mdk` cost before, of which 96 G is the front end. The module
+  store's identity still covers a module's declarations whole.
+- A new type, constructor, interface, instance or import, an exported value, and a
+  function with no signature change the interface digest, so every unit that sees the
+  module is lowered again.
 - The first stage of a two-stage build does not use units.
 
 ## 5. Switches
@@ -242,6 +306,7 @@ differs and the importer is checked again.
 | `MEDAKA_STORE_CUTOFF=1` | The module store serves a module by identity (§3). `make medaka` sets it for its builder whenever it builds units. |
 | `MEDAKA_UNIT_PART=0` | The emitter never emits from the program record (§7): every emission runs the front end over the whole program. |
 | `MEDAKA_UNIT_HIDE=0` | A unit hands on every binding, private or not (§2.4). It is in the key. For comparing what units read. |
+| `MEDAKA_UNIT_READ_CHECK=1` | Every unit lowered is lowered again against only what it read by name, and must come out the same (§2.6). Twice the lowering. |
 
 ## 6. The default
 
