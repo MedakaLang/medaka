@@ -419,6 +419,33 @@ declined PREFLIGHT_SKIP_INLANG=1 >/dev/null ||
 printf 'compiler/entries/lex_main.mdk\n' > "$WORK/helper_changed.txt"
 declined >/dev/null || fail "PREFLIGHT_NO_FULL=1 fails for a diff with no in-language test"
 
+# ── A path a row names selects that row's gate ──────────────────────────────────
+#
+# A gate's manifest and its own script select it without widening the run. Under a
+# blast-radius path, whose catch-all is the diff_compiler_* gates, the gates of
+# another name that list the file are selected as well.
+dry_run_of() {
+  printf '%s\n' "$@" > "$WORK/helper_changed.txt"
+  (cd "$ROOT" || exit 1; PREFLIGHT_DRY=1 PREFLIGHT_CHANGED_FILE="$WORK/helper_changed.txt" sh test/preflight.sh 2>&1)
+}
+selects() {
+  printf '%s\n' "$1" | grep -Fqx "  GATE      $2" || fail "$3 does not select $2"
+}
+named_out="$(dry_run_of test/rejection_parity_fixtures.txt test/wasm/diff_gzip.sh)"
+selects "$named_out" test/diff_compiler_rejection_parity.sh "its manifest"
+selects "$named_out" test/wasm/diff_gzip.sh "its own script"
+if printf '%s\n' "$named_out" | grep -Eq '^  (UNMAPPED|FULL) '; then
+  fail "a gate's manifest or script widens the run to the full suite"
+fi
+selects "$(dry_run_of compiler/types/typecheck.mdk)" \
+  test/diff_compiler_error_quality_baseline_test.mdk "a typechecker edit"
+blast_out="$(dry_run_of compiler/support/manifest.mdk stdlib/toml.mdk docs/ops/LINT-RULES.md)"
+selects "$blast_out" test/target_fixtures_test.mdk "compiler/support/manifest.mdk"
+selects "$blast_out" test/cross_project_deps_test.mdk "compiler/support/manifest.mdk"
+selects "$blast_out" test/stdlib_wasm_suite_test.mdk "stdlib/toml.mdk"
+printf '%s\n' "$blast_out" | grep -q '^  INLANG .* compiler/tools/lint_test\.mdk$' ||
+  fail "an edit of docs/ops/LINT-RULES.md does not select the test that compares it with the registry"
+
 # ── The denominator counts native gates as well as scripts ───────────────────────
 printf 'stdlib/list.mdk\n' > "$WORK/helper_changed.txt"
 count_line="$(cd "$ROOT" || exit 1; PREFLIGHT_DRY=1 PREFLIGHT_CHANGED_FILE="$WORK/helper_changed.txt" sh test/preflight.sh 2>&1 | sed -n 's/^── would run \([0-9]*\) of \([0-9]*\) gate(s).*/\1 \2/p')"

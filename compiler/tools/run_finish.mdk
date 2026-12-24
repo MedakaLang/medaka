@@ -20,6 +20,7 @@ import driver.diagnostics.{
   peekRunEnvelopeFields, mkDiag
 }
 import support.diag_codes.{DiagCode(..)}
+import support.stage_count.{stageReport}
 import frontend.ast.{Decl, SiblingPair}
 import string.{join}
 
@@ -29,12 +30,15 @@ import string.{join}
 -- (`runLinkVerdict`) and the stdlib modules that drive served, if it did.
 -- [keep] is handed the warnings a VM run printed and the object it prepared,
 -- before the program starts.  [confine] is the driver's last step before the
--- program's first: it hands the run's policy to the kernel.
+-- program's first: it hands the run's policy to the kernel.  [perfSince] is when
+-- the run started, if its `[perf]` table is printed as it goes and still lacks its
+-- total row.
 public export data RunOptions = RunOptions {
   engine : RunEngine,
   saveProbe : Option (PreparedVm -> <IO> Result String Unit),
   keep : String -> PreparedVm -> <IO> Unit,
   confine : Unit -> <IO, FFI "c"> Unit,
+  perfSince : Option Float,
   stdlibRoot : String,
   arguments : List String,
   target : String,
@@ -42,6 +46,23 @@ public export data RunOptions = RunOptions {
   link : Result String LinkVerdict,
   served : Option ServedStdlib,
 }
+
+-- The runtime's entries (runtime/medaka_rt.c) around a program run in this process.
+-- A panic, a division by zero, a stack overflow and `exit` end the process there,
+-- so the runtime prints what the driver prints after a program that returns: the
+-- total row, counted from the second argument unless that is negative, and the
+-- first argument, the `[stage]` lines.
+extern medakaRunStarts : String -> Float -> <FFI "c"> Unit
+
+extern medakaRunEnded : Unit -> <FFI "c"> Unit
+
+-- Runs [start], the program, with the run's report left to the runtime meanwhile.
+reportingAtExit : RunOptions -> (Unit -> <IO, FFI "c"> a) -> <IO, FFI "c"> a
+reportingAtExit options start =
+  medakaRunStarts (stageReport ()) (optionOr (0.0 - 1.0) options.perfSince)
+  let result = start ()
+  medakaRunEnded ()
+  result
 
 -- A full redrive and a served drive both execute the trees and use the facts
 -- from their own report.  [held] gives, from the program's effect domains, the
@@ -120,7 +141,11 @@ finishRun options program entry warnings abort abortJson postPerf =
       _ =>
         options.confine ()
         putStr
-          (evalModulesOutputRunFacts program.facts program.core program.modules)
+          (reportingAtExit options (_ =>
+            evalModulesOutputRunFacts
+              program.facts
+              program.core
+              program.modules))
     VmEngine =>
       let reporting =
         if jsonMode && isNone options.saveProbe then
@@ -133,7 +158,8 @@ finishRun options program entry warnings abort abortJson postPerf =
           vm =>
             options.keep warningText vm
             options.confine ()
-            runPreparedReporting reporting options.arguments vm
+            reportingAtExit options (_ =>
+              runPreparedReporting reporting options.arguments vm)
       let prepared =
         prepareRunVm
           options.stdlibRoot

@@ -2319,6 +2319,22 @@ static void mdk_flush_run_stdout_on_abort(void) {
   }
 }
 
+/* What `medaka run` owes standard error when its program ends the process
+ * instead of returning: the total row of the `[perf]` table and the `[stage]`
+ * counts, which the driver prints itself after a program that returns.
+ * mdk_run_end is set between medakaRunStarts and medakaRunEnded. */
+static void (*volatile mdk_run_end)(void);
+static char *mdk_run_end_lines;
+static double mdk_run_end_since;
+
+/* Async-signal-safe, as mdk_flush_run_stdout_on_abort is: a stack overflow and an
+ * exhausted heap leave by _exit, which runs no exit handler. */
+static void mdk_run_end_fatal(void) {
+  void (*report)(void) = mdk_run_end;
+  mdk_run_end = NULL;
+  if (report) report();
+}
+
 /* Boehm calls this from inside its allocator when a request cannot be met, so it
    must not allocate or take a lock: it reports through the write(2)-only abort
    emitter and leaves with _exit. A returned NULL would be dereferenced and
@@ -2330,6 +2346,7 @@ static void *mdk_gc_oom(size_t bytes) {
   mdk_flush_build_stdout_on_fatal_signal();
   mdk_abort_coded(0, "E-OUT-OF-MEMORY", "out of memory (could not allocate ", a.b, a.n,
                   " bytes)");
+  mdk_run_end_fatal();
   _exit(1);
 }
 
@@ -8557,6 +8574,48 @@ __attribute__((constructor)) static void mdk_stdout_exit_init(void) {
   atexit(mdk_stdout_report_at_exit);
 }
 
+static void mdk_run_end_report(void) {
+  if (mdk_run_end_since >= 0) {
+    struct timespec now;
+    clock_gettime(CLOCK_REALTIME, &now);
+    double seconds = (double)now.tv_sec + (double)now.tv_nsec * 1e-9 - mdk_run_end_since;
+    unsigned long long micros = seconds > 0 ? (unsigned long long)(seconds * 1e6) : 0;
+    struct mdk_abort_buf row = MDK_ABORT_BUF_INIT;
+    mdk_abuf_str(&row, "[perf] total\t");
+    mdk_abuf_u64(&row, micros / 1000000);
+    mdk_abuf_str(&row, ".");
+    /* The leading 1 keeps the zeros of the six digits after the point. */
+    size_t one = row.n;
+    mdk_abuf_u64(&row, 1000000 + micros % 1000000);
+    memmove(row.b + one, row.b + one + 1, row.n - one);
+    row.n--;
+    mdk_abuf_str(&row, "s\n");
+    mdk_abort_write(row.b, row.n);
+  }
+  if (mdk_run_end_lines) mdk_abort_write(mdk_run_end_lines, strlen(mdk_run_end_lines));
+}
+
+static void mdk_run_end_at_exit(void) {
+  if (!mdk_run_end) return;
+  mdk_stdout_sync();
+  mdk_run_end_fatal();
+}
+
+/* Bound by the run driver through the C FFI (compiler/tools/run_finish.mdk): the
+ * program is about to start.  [lines] is written as given if the program ends the
+ * process, after a total row counted from [since], or none when that is negative. */
+void medakaRunStarts(const char *lines, double since) {
+  static int registered;
+  if (!registered) registered = !atexit(mdk_run_end_at_exit);
+  free(mdk_run_end_lines);
+  mdk_run_end_lines = strdup(lines);
+  mdk_run_end_since = since;
+  mdk_run_end = mdk_run_end_report;
+}
+
+/* The program returned, and the driver prints both itself. */
+void medakaRunEnded(void) { mdk_run_end = NULL; }
+
 /* Whether getaddrinfo would read [host] as an IPv4 number that is not written
  * as one.  It takes inet_aton's spellings: `010.0.0.1` is 8.0.0.1 and `127.1`,
  * `0x7f.0.0.1` and `2130706433` are 127.0.0.1.  The `Net` label is charged at
@@ -9807,6 +9866,7 @@ static void mdk_fault_handler(int sig, siginfo_t *info, void *uctx) {
     /* No frame below this handler can be resumed. */
     mdk_active_recover = NULL;
     mdk_abort_coded(0, "E-STACK-OVERFLOW", "stack overflow (recursion too deep)", 0, 0, 0);
+    mdk_run_end_fatal();
     _exit(134);
   }
   mdk_chain_previous(sig, info, uctx);

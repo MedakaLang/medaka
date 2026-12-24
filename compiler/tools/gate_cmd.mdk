@@ -45,7 +45,9 @@ import driver.loader.{
   moduleFileOf,
   readDeps,
 }
-import list.{isSortedBy}
+import array.{sliceClamped}
+import int.{parse as parseInt}
+import list.{isSortedBy, reverse}
 import path.{normalize}
 import fs.{makeDirAll}
 import io.{runCommandOk}
@@ -93,7 +95,7 @@ import tools.gate_source.{
   stripComments
 }
 import support.char.{isIdentChar}
-import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey, omInsert}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omKeys}
 import support.util.{
   envOr,
   anyList,
@@ -117,8 +119,9 @@ import string.{
   split as strSplit,
   stripPrefix,
   trimAscii,
+  words,
 }
-import char.{isAlphaAscii, isDigit}
+import char.{isAlphaAscii, isDigit, isLowerAscii}
 
 -- `withStrictDash` (`args`): every `ArgSpec` in this file wraps its spec with
 -- it so an undeclared `-x`-shaped token is rejected as an unknown flag rather
@@ -1925,6 +1928,7 @@ rawSpawnMarkers = [
 -- comparison against a code-shaped binding, or the code interpolated into a
 -- signature the gate diffs (the shape `diff_compiler_import_order_test.mdk`
 -- uses, where `\{intToString checkCode}` is what actually gets compared).
+-- A binding of the exit code under any other name is read by `gradesExitName`.
 gradeEvidenceMarkers : List String
 gradeEvidenceMarkers = [
   "binaryRanClean",
@@ -1941,6 +1945,8 @@ gradeEvidenceMarkers = [
   "code ==",
   "Code}",
   "code}",
+  "expectEqual 0 code",
+  "expectEqual 1 code",
 ]
 
 anyMarker : List String -> String -> Bool
@@ -2040,12 +2046,105 @@ afterIntLiteral cs n i0 = go i0
       | i < n && isDigit (arrayGetUnsafe i cs) = go (i + 1)
       | otherwise = i < n && arrayGetUnsafe i cs == ','
 
--- Grading evidence, either register: a textual marker, or the structural
--- `Ok (<int>, ...)` shape. The three call sites below all reduce to this
--- one predicate so the two registers can never drift apart between them.
+{- | Does `text` take a spawn's result apart under some name for the exit code,
+   and compare or interpolate that name? The binding is the first component of
+   the tuple in `Ok (rc, ...) =>`, `f (Ok (rc, ...)) =` or `(rc, ...) <-`; the
+   comparison is `rc ==`, `/= rc`, `expectEqual <int> rc` or `rc}` inside an
+   interpolation. Binding the name alone, or passing it on, grades nothing.
+
+   > gradesExitName "  Ok (rc, out, _) => expectEqual 0 rc"
+   True
+   > gradesExitName "  (st, _, _) <- run ()\n  if st /= 0 then fail out else pass"
+   True
+   > gradesExitName "  Ok (rc, out, err) => Ok (rc, out, err)"
+   False -}
+gradesExitName : String -> Bool
+gradesExitName text =
+  let cs = stringToChars text
+  anyList (comparesName cs) (exitNames cs)
+
+-- Each lowercase name a tuple pattern of [cs] gives its first component, once.
+exitNames : Array Char -> List String
+exitNames cs = omKeys (go 0 omEmpty)
+  where
+    n = arrayLength cs
+    go i seen
+      | i >= n = seen
+      | arrayGetUnsafe i cs == '"' = go (skipStrLit cs n (i + 1)) seen
+      | arrayGetUnsafe i cs == '(' = match exitNameAt cs n i
+        Some name => go (i + 1) (omInsert name () seen)
+        None => go (i + 1) seen
+      | otherwise = go (i + 1) seen
+
+-- The name after the `(` at [i], when the tuple there is a pattern.
+exitNameAt : Array Char -> Int -> Int -> Option String
+exitNameAt cs n i =
+  let start = skipLayout cs n (i + 1)
+  let name = fromChars (identPrefixGo cs n start)
+  let close = closeParen cs n (i + 1) 0
+  if name /= ""
+    && isLowerAscii (arrayGetUnsafe start cs)
+    && charAtOr cs n (start + stringLength name) == ','
+    && bindsTuple cs n (i >= 3 && okOpenAt cs (i - 3)) close then
+    Some name
+  else
+    None
+
+-- What follows a tuple's own `)` when the tuple is a pattern: `<-` always, and
+-- `=>` or a clause's `=` after `Ok (...)`, whose brackets may close first.
+bindsTuple : Array Char -> Int -> Bool -> Int -> Bool
+bindsTuple cs n afterOk close =
+  let i = skipClosers cs n close
+  let c = charAtOr cs n i
+  let next = charAtOr cs n (i + 1)
+  c == '<' && next == '-' || afterOk && c == '=' && next /= '='
+
+skipClosers : Array Char -> Int -> Int -> Int
+skipClosers cs n i0 = go i0
+  where
+    go i =
+      let c = charAtOr cs n i
+      if i < n && (c == ' ' || c == '\n' || c == ')') then go (i + 1) else i
+
+-- Is [name] an operand of `==` or `/=`, the actual of an `expectEqual` whose
+-- expected value is an integer literal, or the end of an interpolation?
+comparesName : Array Char -> String -> Bool
+comparesName cs name = go 0
+  where
+    n = arrayLength cs
+    width = stringLength name
+    go i
+      | i + width > n = False
+      | wordAt i && (comparedAfter (i + width) || comparedBefore i) = True
+      | otherwise = go (i + 1)
+    first = charAtOr (stringToChars name) width 0
+    wordAt i =
+      arrayGetUnsafe i cs == first
+        && textAt cs i width == name
+        && (i == 0 || not (isIdentChar (arrayGetUnsafe (i - 1) cs)))
+        && not (isIdentChar (charAtOr cs n (i + width)))
+    comparedAfter i =
+      charAtOr cs n i == '}'
+        || contains (textAt cs (skipLayout cs n i) 2) ["==", "/="]
+    comparedBefore i = match reverse (words (textAt cs (i - 40) 40))
+      op :: _ if op == "==" || op == "/=" => True
+      expected :: verb :: _ =>
+        isSome (parseInt expected) && endsWith "expectEqual" verb
+      _ => False
+
+-- The characters of [cs] from [i], at most [width], clipped at both ends.
+textAt : Array Char -> Int -> Int -> String
+textAt cs i width = stringFromChars (sliceClamped i (i + width) cs)
+
+-- Grading evidence, in any register: a textual marker, the structural
+-- `Ok (<int>, ...)` shape, or a comparison of the name the exit code was bound
+-- to. The three call sites below all reduce to this one predicate so the
+-- registers can never drift apart between them.
 hasGradingEvidence : String -> Bool
 hasGradingEvidence text =
-  anyMarker gradeEvidenceMarkers text || hasOkIntTuple text
+  anyMarker gradeEvidenceMarkers text
+    || hasOkIntTuple text
+    || gradesExitName text
 
 {- | One top-level binding of a gate module: the comment-stripped lines from
    a column-0 identifier down to the next one, with a binding's signature and
@@ -2821,6 +2920,9 @@ blastHit (p :: ps) path = if globMatch p path then Some p else blastHit ps path
    > isProsePath "docs/spec/SYNTAX.md"
    False
 
+   > isProsePath "docs/ops/LINT-RULES.md"
+   False
+
    > isProsePath "docs/advanced/effects-1-rows.md"
    False
 
@@ -2835,6 +2937,7 @@ isProsePath p
   | startsWith "test/" p = False
   | p == "docs/spec/SYNTAX.md" = False
   | p == "compiler/DIAGNOSTIC-CODES-DESIGN.md" = False
+  | p == "docs/ops/LINT-RULES.md" = False
   | startsWith "docs/guide/" p && endsWith ".md" p = False
   | startsWith "docs/advanced/" p && endsWith ".md" p = False
   | startsWith "docs/" p = True

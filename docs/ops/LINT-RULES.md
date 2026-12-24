@@ -44,6 +44,7 @@ Every rule `medaka lint` knows. `universal` rules are meaningful in any Medaka p
 | [`rule-duplicate-body`](#rule-duplicate-body) | universal | complexity | gated | not-fixable | file, cross |
 | [`rule-directive-reason`](#rule-directive-reason) | internal | style | gated | not-fixable | file |
 | [`rule-regex-literal`](#rule-regex-literal) | universal | correctness | gated | not-fixable | file |
+| [`rule-shell-interpolation`](#rule-shell-interpolation) | universal | suspicious | gated | fixable-unsafe | file |
 | [`rule-test-bool-literal-equal`](#rule-test-bool-literal-equal) | internal | style | gated | fixable | file |
 | [`rule-test-bool-helper`](#rule-test-bool-helper) | internal | style | gated | not-fixable | file |
 | [`rule-test-equal-in-true`](#rule-test-equal-in-true) | internal | style | gated | fixable | file |
@@ -620,6 +621,19 @@ Before:
   compileOrPanic "(unclosed"
 After:
   compileOrPanic "(closed)"
+```
+
+## rule-shell-interpolation
+
+`${x}` in a string literal prints as written. Prefer the interpolation `\{x}`
+
+Medaka interpolates with `\{x}`; `${x}`, the form of the shell and of JavaScript, is ordinary text and prints as written. The rule reads a one-line literal whose `${...}` holds a name, or a field path, that the file binds before it. It leaves alone a name the file does not bind, a raw string, a literal of several lines, and a name the literal itself assigns, as a shell command does. The fix changes what the program prints, so it needs `--unsafe-fixes`.
+
+```
+Before:
+  "exit ${code}"
+After:
+  "exit \{code}"
 ```
 
 ## rule-test-bool-literal-equal

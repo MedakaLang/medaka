@@ -1,5 +1,5 @@
 # META
-source_lines=89
+source_lines=94
 stages=DESUGAR,MARK
 # SOURCE
 -- Deterministic per-stage CALL counter: how many times each pipeline stage ran in
@@ -42,12 +42,23 @@ stageCountInit () = match getEnv "MEDAKA_STAGE_COUNTS"
   Some v => stageCountOn := v /= ""
   None => ()
 
--- Print one `[stage]` line per key, sorted, to stderr; silent when counting is off.
+-- One `[stage]` line per key, sorted; "" when counting is off.
+export
+stageReport : Unit -> <e> String
+stageReport () = match !stageCountOn
+  True =>
+    stringConcat
+      (map
+        (key => "\{stagePrefix}\{key}\t\{countOf key}\n")
+        (omKeys !stageCounts))
+  False => ""
+
+-- Print `stageReport` to stderr.
 export
 stageDump : Unit -> <IO> Unit
-stageDump () = match !stageCountOn
-  True => stageDumpKeys (omKeys !stageCounts)
-  False => ()
+stageDump () = match stageReport ()
+  "" => ()
+  report => ePutStr report
 
 -- Every process exit goes through here, so the dump runs on error exits too.
 -- `stageDump` is the only dump, so each process prints its counts exactly once.
@@ -85,12 +96,6 @@ forwardStageLines err =
     [] => ()
     _ => ePutStrLn (joinNl stage)
   joinNl rest
-
-stageDumpKeys : List String -> <IO> Unit
-stageDumpKeys [] = ()
-stageDumpKeys (k :: rest) =
-  ePutStrLn "\{stagePrefix}\{k}\t\{countOf k}"
-  stageDumpKeys rest
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "partition" false))))
@@ -107,8 +112,10 @@ stageDumpKeys (k :: rest) =
 (DFunDef false "countOf" ((PVar "key")) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "key")) (EUnOp "!" (EVar "stageCounts")))))
 (DTypeSig true "stageCountInit" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "stageCountInit" ((PLit LUnit)) (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_STAGE_COUNTS"))) (arm (PCon "Some" (PVar "v")) () (EApp (EApp (EVar "$setRef") (EVar "stageCountOn")) (EBinOp "/=" (EVar "v") (ELit (LString ""))))) (arm (PCon "None") () (ELit LUnit))))
+(DTypeSig true "stageReport" (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "String"))))
+(DFunDef false "stageReport" ((PLit LUnit)) (EMatch (EUnOp "!" (EVar "stageCountOn")) (arm (PCon "True") () (EApp (EVar "stringConcat") (EApp (EApp (EVar "map") (ELam ((PVar "key")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stagePrefix"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "countOf") (EVar "key")))) (ELit (LString "\n"))))) (EApp (EVar "omKeys") (EUnOp "!" (EVar "stageCounts")))))) (arm (PCon "False") () (ELit (LString "")))))
 (DTypeSig true "stageDump" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "stageDump" ((PLit LUnit)) (EMatch (EUnOp "!" (EVar "stageCountOn")) (arm (PCon "True") () (EApp (EVar "stageDumpKeys") (EApp (EVar "omKeys") (EUnOp "!" (EVar "stageCounts"))))) (arm (PCon "False") () (ELit LUnit))))
+(DFunDef false "stageDump" ((PLit LUnit)) (EMatch (EApp (EVar "stageReport") (ELit LUnit)) (arm (PLit (LString "")) () (ELit LUnit)) (arm (PVar "report") () (EApp (EVar "ePutStr") (EVar "report")))))
 (DTypeSig true "stageExit" (TyFun (TyCon "Int") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "stageExit" ((PVar "code")) (EBlock (DoExpr (EApp (EVar "stageDump") (ELit LUnit))) (DoExpr (EApp (EVar "exit") (EVar "code")))))
 (DTypeSig true "failWith" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -119,9 +126,6 @@ stageDumpKeys (k :: rest) =
 (DFunDef false "isStageLine" ((PVar "l")) (EApp (EApp (EVar "startsWith") (EVar "stagePrefix")) (EVar "l")))
 (DTypeSig true "forwardStageLines" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "forwardStageLines" ((PVar "err")) (EBlock (DoLet false false (PTuple (PVar "stage") (PVar "rest")) (EApp (EApp (EVar "partition") (EVar "isStageLine")) (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "err")))) (DoLet false false PWild (EMatch (EVar "stage") (arm (PList) () (ELit LUnit)) (arm PWild () (EApp (EVar "ePutStrLn") (EApp (EVar "joinNl") (EVar "stage")))))) (DoExpr (EApp (EVar "joinNl") (EVar "rest")))))
-(DTypeSig false "stageDumpKeys" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "stageDumpKeys" ((PList)) (ELit LUnit))
-(DFunDef false "stageDumpKeys" ((PCons (PVar "k") (PVar "rest"))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stagePrefix"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "k"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "countOf") (EVar "k")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "stageDumpKeys") (EVar "rest")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "partition" false))))
@@ -138,8 +142,10 @@ stageDumpKeys (k :: rest) =
 (DFunDef false "countOf" ((PVar "key")) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "key")) (EUnOp "!" (EVar "stageCounts")))))
 (DTypeSig true "stageCountInit" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "stageCountInit" ((PLit LUnit)) (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_STAGE_COUNTS"))) (arm (PCon "Some" (PVar "v")) () (EApp (EApp (EVar "$setRef") (EVar "stageCountOn")) (EBinOp "/=" (EVar "v") (ELit (LString ""))))) (arm (PCon "None") () (ELit LUnit))))
+(DTypeSig true "stageReport" (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "String"))))
+(DFunDef false "stageReport" ((PLit LUnit)) (EMatch (EUnOp "!" (EVar "stageCountOn")) (arm (PCon "True") () (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "map") (ELam ((PVar "key")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stagePrefix"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "countOf") (EVar "key")))) (ELit (LString "\n"))))) (EApp (EVar "omKeys") (EUnOp "!" (EVar "stageCounts")))))) (arm (PCon "False") () (ELit (LString "")))))
 (DTypeSig true "stageDump" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "stageDump" ((PLit LUnit)) (EMatch (EUnOp "!" (EVar "stageCountOn")) (arm (PCon "True") () (EApp (EVar "stageDumpKeys") (EApp (EVar "omKeys") (EUnOp "!" (EVar "stageCounts"))))) (arm (PCon "False") () (ELit LUnit))))
+(DFunDef false "stageDump" ((PLit LUnit)) (EMatch (EApp (EVar "stageReport") (ELit LUnit)) (arm (PLit (LString "")) () (ELit LUnit)) (arm (PVar "report") () (EApp (EVar "ePutStr") (EVar "report")))))
 (DTypeSig true "stageExit" (TyFun (TyCon "Int") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "stageExit" ((PVar "code")) (EBlock (DoExpr (EApp (EVar "stageDump") (ELit LUnit))) (DoExpr (EApp (EVar "exit") (EVar "code")))))
 (DTypeSig true "failWith" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -150,6 +156,3 @@ stageDumpKeys (k :: rest) =
 (DFunDef false "isStageLine" ((PVar "l")) (EApp (EApp (EVar "startsWith") (EVar "stagePrefix")) (EVar "l")))
 (DTypeSig true "forwardStageLines" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "forwardStageLines" ((PVar "err")) (EBlock (DoLet false false (PTuple (PVar "stage") (PVar "rest")) (EApp (EApp (EVar "partition") (EVar "isStageLine")) (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "err")))) (DoLet false false PWild (EMatch (EVar "stage") (arm (PList) () (ELit LUnit)) (arm PWild () (EApp (EVar "ePutStrLn") (EApp (EVar "joinNl") (EVar "stage")))))) (DoExpr (EApp (EVar "joinNl") (EVar "rest")))))
-(DTypeSig false "stageDumpKeys" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "stageDumpKeys" ((PList)) (ELit LUnit))
-(DFunDef false "stageDumpKeys" ((PCons (PVar "k") (PVar "rest"))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stagePrefix"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "k"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "countOf") (EVar "k")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "stageDumpKeys") (EVar "rest")))))

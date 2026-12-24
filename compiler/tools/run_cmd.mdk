@@ -713,6 +713,7 @@ prepareInvocation invocation sourcesMatch argv =
               ProbeBuild { output } => Some (writeVmProbe output),
             keep = keepRun slot,
             confine = confine,
+            perfSince = if perfOn && not jsonMode then Some perfT0 else None,
             stdlibRoot = stdlibDir,
             arguments = !progArgsRef,
             target = target,

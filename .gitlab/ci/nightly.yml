@@ -26,7 +26,7 @@ nightly-check-removed-constructs:
   extends: .nightly
   timeout: 30 minutes
   script:
-    - bash test/check_removed_constructs.sh
+    - ./medaka test --native test/check_removed_constructs_test.mdk
 
 nightly-perf-scaling-deep:
   extends: .nightly

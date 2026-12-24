@@ -38,12 +38,23 @@ stageCountInit () = match getEnv "MEDAKA_STAGE_COUNTS"
   Some v => stageCountOn := v /= ""
   None => ()
 
--- Print one `[stage]` line per key, sorted, to stderr; silent when counting is off.
+-- One `[stage]` line per key, sorted; "" when counting is off.
+export
+stageReport : Unit -> <e> String
+stageReport () = match !stageCountOn
+  True =>
+    stringConcat
+      (map
+        (key => "\{stagePrefix}\{key}\t\{countOf key}\n")
+        (omKeys !stageCounts))
+  False => ""
+
+-- Print `stageReport` to stderr.
 export
 stageDump : Unit -> <IO> Unit
-stageDump () = match !stageCountOn
-  True => stageDumpKeys (omKeys !stageCounts)
-  False => ()
+stageDump () = match stageReport ()
+  "" => ()
+  report => ePutStr report
 
 -- Every process exit goes through here, so the dump runs on error exits too.
 -- `stageDump` is the only dump, so each process prints its counts exactly once.
@@ -81,9 +92,3 @@ forwardStageLines err =
     [] => ()
     _ => ePutStrLn (joinNl stage)
   joinNl rest
-
-stageDumpKeys : List String -> <IO> Unit
-stageDumpKeys [] = ()
-stageDumpKeys (k :: rest) =
-  ePutStrLn "\{stagePrefix}\{k}\t\{countOf k}"
-  stageDumpKeys rest

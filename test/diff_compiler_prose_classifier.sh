@@ -81,6 +81,8 @@ printf '%s\n' \
   'docs/spec/SYNTAX.md' \
   'docs/spec/SYNTAX.md.bak' \
   'compiler/DIAGNOSTIC-CODES-DESIGN.md' \
+  'docs/ops/LINT-RULES.md' \
+  'docs/ops/MCP.md' \
   'docs/spec/LAYOUT-SEMANTICS.md' \
   'docs/README.md' \
   'docs/ops/CI-ARCHITECTURE.md' \
