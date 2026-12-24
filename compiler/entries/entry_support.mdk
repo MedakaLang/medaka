@@ -674,10 +674,12 @@ emitLoaded runEmit srcs shipped store frontOf coreP entry roots mods runtimeD co
   if isNone store then holdShippedPrelude shipped
   -- Only a `medaka test` scratch entry stands for another file: the
   -- `scratchEntryName` prefixes of native_test_decls, native_props and
-  -- native_doctest.
+  -- native_doctest, and `mergedEntryPath`'s of native_probe.
   let standsFor = do
     real <- getEnv siblingTargetEnv
-    if anyList (p => startsWith p (baseOf entry)) ["ts_", "prop_", "dt_"] then
+    if anyList
+      (p => startsWith p (baseOf entry))
+      ["ts_", "prop_", "dt_", "np_"] then
       Some real
     else
       None
