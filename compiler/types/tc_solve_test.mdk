@@ -621,16 +621,16 @@ test "a goal window holds each open predicate once, in order, and no closed goal
   let b = freshVar m ()
   let linked = freshVar m ()
   unify m linked a
-  let num = ifaceOf "Num"
+  let ord = ifaceOf "Ord"
   let goals = [
-    oblOver num [a],
-    oblOver num [intM],
-    oblOver num [b],
-    oblOver num [linked],
+    oblOver ord [a],
+    oblOver ord [intM],
+    oblOver ord [b],
+    oblOver ord [linked],
     oblOver (ifaceOf "Eq") [a],
-    oblOver num [TApp (tconBuiltin "List") a],
-    oblOver num [a],
-    { oblOver num [a] | uoScope = ScopeId 1 },
+    oblOver ord [TApp (tconBuiltin "List") a],
+    oblOver ord [a],
+    { oblOver ord [a] | uoScope = ScopeId 1 },
   ]
   let window = goalWindowOf m.mcGraph goals
   let shown =
@@ -638,4 +638,15 @@ test "a goal window holds each open predicate once, in order, and no closed goal
       ((_, o) =>
         "\{o.pred.iface.irName} \{joinNl (map ppMono (uOblArgs m.mcGraph o))}")
       window.gwGoals
-  expectEqual ["Num a", "Num a", "Eq a", "Num List a", "Num a"] shown
+  expectEqual ["Ord a", "Ord a", "Eq a", "Ord List a", "Ord a"] shown
+
+-- A literal records a `Num` goal even where no prelude declares the class.  No instance
+-- answers it, and it must not refute the candidates of the goals beside it.
+test "with no `Num` class a literal's goal is no part of the window" =
+  let m = fresh ()
+  let a = freshVar m ()
+  let window = goalWindowOf m.mcGraph [
+    oblOver (ifaceOf "Num") [a],
+    oblOver (ifaceOf "Fmt") [a],
+  ]
+  expectEqual ["Fmt"] (map ((_, o) => o.pred.iface.irName) window.gwGoals)

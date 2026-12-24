@@ -1,5 +1,5 @@
 # META
-source_lines=4327
+source_lines=4346
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -112,6 +112,7 @@ import list.{
   mapWithIndex,
   partition,
   somes,
+  take,
 }
 import support.util.{
   allList,
@@ -370,9 +371,8 @@ tyTabKey o n = tabKeyOf NsType o n
 --     an interface that is genuinely not in scope is reported by RESOLVE
 --     (`R-*`), so a second complaint here would be a worse-worded duplicate.
 --   * `checkGradedImplTys`' `_ =>` arm is `()`, and its own doc-comment
---     already enumerates the legitimate misses (a NON-graded interface, which
---     records an all-`KType` row and is filtered by `anyKRow`; an interface
---     with fewer parameters than the impl has type arguments).
+--     already names the legitimate miss (a NON-graded interface, which
+--     records an all-`KType` row and is filtered by `anyKRow`).
 -- "Miss ⇒ hard diagnostic" is therefore not available for either, and it is
 -- not a residual: with an identity key the ONLY new miss is "this impl's
 -- interface resolved to a module that declares no such interface", which
@@ -905,6 +905,27 @@ malformedHeadReaches aliases env iface args =
         ieRowOfIface iface row && openHeadMatches aliases (ieRowTys row) args)
       (ieRowsAll env)
 
+-- Whether the goal [args] of [iface] is one a wrong number of interface arguments
+-- explains: the goal has another number than [iface] has parameters, as a refused
+-- constraint poses it, or a head with another number agrees with it on the
+-- arguments both have.
+export
+wrongCountReaches : ClassEnv -> ImplEnv -> IfaceRef -> List Mono -> Bool
+wrongCountReaches ce env iface args =
+  match ceLookupGraph (regKeyOfTab (ifaceTabKey iface.irOrigin iface.irName)) ce
+    None => False
+    Some row =>
+      let count = listLen (ceRowTyparams row)
+      let agrees =
+        tys =>
+          let shared = min (listLen tys) (listLen args)
+          listLen tys /= count
+            && isSome (matchTyMonos (take shared tys) (take shared args))
+      listLen args /= count
+        || anyList
+          (r => ieRowOfIface iface r && agrees (ieRowTys r))
+          (ieRowsAll env)
+
 openHeadMatches : List (TabKey, AliasDecl) -> List Ty -> List Mono -> Bool
 openHeadMatches aliases tys args = match openedHead aliases tys
   Some opened => isSome (matchTyMonos opened args)
@@ -1318,9 +1339,7 @@ ceRowsOwnedBy cur env = filterList (r => ceRowOrd r == cur) env.ceRows
 -- module's ordinal.  `ceRowParamKinds` is POSITIONAL with the interface's type parameters and
 -- holds each parameter's resolved slot kinds (`ifaceParamKindsDecl`).  An
 -- out-of-range slot ABSTAINS
--- (`None`), which is the pre-existing miss policy: `checkGradedImplTys`' own
--- `_ => ()` arm already covered "an interface with fewer parameters than the
--- impl has type arguments".
+-- (`None`): the wrong number of interface arguments is `reportIfaceArity`'s error.
 export
 ceSlotKindsAt : RegKey -> Int -> Int -> ClassEnv -> Option (List Kind)
 ceSlotKindsAt key cur i env = do
@@ -4343,7 +4362,7 @@ methodRowSameNameView rows =
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ExportView" true) (mem "directUnder" false) (mem "nsIfaceMethods" false) (mem "nsValues" false) (mem "plainUsePaths" false) (mem "subjectOf" false) (mem "viewFor" false) (mem "writtenImportsOf" false) (mem "useModId" false) (mem "pubUsePaths" false) (mem "declExportsIn" false) (mem "declExportsCtors" false) (mem "nsInterfaces" false) (mem "nsTypes" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseAlias ("map") "ScopeMap"))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "filterMap" false) (mem "findMap" false) (mem "last" false) (mem "mapWithIndex" false) (mem "partition" false) (mem "somes" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "filterMap" false) (mem "findMap" false) (mem "last" false) (mem "mapWithIndex" false) (mem "partition" false) (mem "somes" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "selfBinding" false) (mem "zipL" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyTag" false) (mem "mregAppendK" false) (mem "mregLookupK" false) (mem "regInsertK" false) (mem "Registry" false) (mem "RegKey" false) (mem "regKeyNTab" false) (mem "regKeyOfTab" false) (mem "regKeyRender" false) (mem "regLookupK" false) (mem "SpellingPop" false) (mem "spInsert" false) (mem "spLookup" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false))))
@@ -4467,6 +4486,8 @@ methodRowSameNameView rows =
 (DFunDef false "tyHoldsAlias" ((PVar "aliases") (PVar "ty")) (EApp (EVar "snd") (EApp (EApp (EVar "mapTyFull") (ELam ((PVar "t")) (EMatch (EVar "t") (arm (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false) () (ETuple (EVar "t") (EApp (EVar "isSome") (EApp (EApp (EVar "lookupTab") (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (EVar "aliases"))))) (arm PWild () (ETuple (EVar "t") (EVar "False")))))) (EVar "ty"))))
 (DTypeSig true "malformedHeadReaches" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl"))) (TyFun (TyCon "ImplEnv") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))))
 (DFunDef false "malformedHeadReaches" ((PVar "aliases") (PVar "env") (PVar "iface") (PVar "args")) (EBinOp "&&" (EFieldAccess (EVar "env") "ieMalformedHeads") (EApp (EApp (EVar "anyList") (ELam ((PVar "row")) (EBinOp "&&" (EApp (EApp (EVar "ieRowOfIface") (EVar "iface")) (EVar "row")) (EApp (EApp (EApp (EVar "openHeadMatches") (EVar "aliases")) (EApp (EVar "ieRowTys") (EVar "row"))) (EVar "args"))))) (EApp (EVar "ieRowsAll") (EVar "env")))))
+(DTypeSig true "wrongCountReaches" (TyFun (TyCon "ClassEnv") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))))
+(DFunDef false "wrongCountReaches" ((PVar "ce") (PVar "env") (PVar "iface") (PVar "args")) (EMatch (EApp (EApp (EVar "ceLookupGraph") (EApp (EVar "regKeyOfTab") (EApp (EApp (EVar "ifaceTabKey") (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")))) (EVar "ce")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "row")) () (EBlock (DoLet false false (PVar "count") (EApp (EVar "listLen") (EApp (EVar "ceRowTyparams") (EVar "row")))) (DoLet false false (PVar "agrees") (ELam ((PVar "tys")) (EBlock (DoLet false false (PVar "shared") (EApp (EApp (EVar "min") (EApp (EVar "listLen") (EVar "tys"))) (EApp (EVar "listLen") (EVar "args")))) (DoExpr (EBinOp "&&" (EBinOp "/=" (EApp (EVar "listLen") (EVar "tys")) (EVar "count")) (EApp (EVar "isSome") (EApp (EApp (EVar "matchTyMonos") (EApp (EApp (EVar "take") (EVar "shared")) (EVar "tys"))) (EApp (EApp (EVar "take") (EVar "shared")) (EVar "args"))))))))) (DoExpr (EBinOp "||" (EBinOp "/=" (EApp (EVar "listLen") (EVar "args")) (EVar "count")) (EApp (EApp (EVar "anyList") (ELam ((PVar "r")) (EBinOp "&&" (EApp (EApp (EVar "ieRowOfIface") (EVar "iface")) (EVar "r")) (EApp (EVar "agrees") (EApp (EVar "ieRowTys") (EVar "r")))))) (EApp (EVar "ieRowsAll") (EVar "env")))))))))
 (DTypeSig false "openHeadMatches" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl"))) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))))
 (DFunDef false "openHeadMatches" ((PVar "aliases") (PVar "tys") (PVar "args")) (EMatch (EApp (EApp (EVar "openedHead") (EVar "aliases")) (EVar "tys")) (arm (PCon "Some" (PVar "opened")) () (EApp (EVar "isSome") (EApp (EApp (EVar "matchTyMonos") (EVar "opened")) (EVar "args")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "openedHead" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl"))) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Ty"))))))
@@ -5205,7 +5226,7 @@ methodRowSameNameView rows =
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ExportView" true) (mem "directUnder" false) (mem "nsIfaceMethods" false) (mem "nsValues" false) (mem "plainUsePaths" false) (mem "subjectOf" false) (mem "viewFor" false) (mem "writtenImportsOf" false) (mem "useModId" false) (mem "pubUsePaths" false) (mem "declExportsIn" false) (mem "declExportsCtors" false) (mem "nsInterfaces" false) (mem "nsTypes" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseAlias ("map") "ScopeMap"))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "filterMap" false) (mem "findMap" false) (mem "last" false) (mem "mapWithIndex" false) (mem "partition" false) (mem "somes" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "filterMap" false) (mem "findMap" false) (mem "last" false) (mem "mapWithIndex" false) (mem "partition" false) (mem "somes" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "selfBinding" false) (mem "zipL" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyTag" false) (mem "mregAppendK" false) (mem "mregLookupK" false) (mem "regInsertK" false) (mem "Registry" false) (mem "RegKey" false) (mem "regKeyNTab" false) (mem "regKeyOfTab" false) (mem "regKeyRender" false) (mem "regLookupK" false) (mem "SpellingPop" false) (mem "spInsert" false) (mem "spLookup" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false))))
@@ -5329,6 +5350,8 @@ methodRowSameNameView rows =
 (DFunDef false "tyHoldsAlias" ((PVar "aliases") (PVar "ty")) (EApp (EVar "snd") (EApp (EApp (EVar "mapTyFull") (ELam ((PVar "t")) (EMatch (EVar "t") (arm (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false) () (ETuple (EVar "t") (EApp (EVar "isSome") (EApp (EApp (EVar "lookupTab") (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (EVar "aliases"))))) (arm PWild () (ETuple (EVar "t") (EVar "False")))))) (EVar "ty"))))
 (DTypeSig true "malformedHeadReaches" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl"))) (TyFun (TyCon "ImplEnv") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))))
 (DFunDef false "malformedHeadReaches" ((PVar "aliases") (PVar "env") (PVar "iface") (PVar "args")) (EBinOp "&&" (EFieldAccess (EVar "env") "ieMalformedHeads") (EApp (EApp (EVar "anyList") (ELam ((PVar "row")) (EBinOp "&&" (EApp (EApp (EVar "ieRowOfIface") (EVar "iface")) (EVar "row")) (EApp (EApp (EApp (EVar "openHeadMatches") (EVar "aliases")) (EApp (EVar "ieRowTys") (EVar "row"))) (EVar "args"))))) (EApp (EVar "ieRowsAll") (EVar "env")))))
+(DTypeSig true "wrongCountReaches" (TyFun (TyCon "ClassEnv") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))))
+(DFunDef false "wrongCountReaches" ((PVar "ce") (PVar "env") (PVar "iface") (PVar "args")) (EMatch (EApp (EApp (EVar "ceLookupGraph") (EApp (EVar "regKeyOfTab") (EApp (EApp (EVar "ifaceTabKey") (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")))) (EVar "ce")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "row")) () (EBlock (DoLet false false (PVar "count") (EApp (EVar "listLen") (EApp (EVar "ceRowTyparams") (EVar "row")))) (DoLet false false (PVar "agrees") (ELam ((PVar "tys")) (EBlock (DoLet false false (PVar "shared") (EApp (EApp (EMethodRef "min") (EApp (EVar "listLen") (EVar "tys"))) (EApp (EVar "listLen") (EVar "args")))) (DoExpr (EBinOp "&&" (EBinOp "/=" (EApp (EVar "listLen") (EVar "tys")) (EDictApp "count")) (EApp (EVar "isSome") (EApp (EApp (EVar "matchTyMonos") (EApp (EApp (EVar "take") (EVar "shared")) (EVar "tys"))) (EApp (EApp (EVar "take") (EVar "shared")) (EVar "args"))))))))) (DoExpr (EBinOp "||" (EBinOp "/=" (EApp (EVar "listLen") (EVar "args")) (EDictApp "count")) (EApp (EApp (EVar "anyList") (ELam ((PVar "r")) (EBinOp "&&" (EApp (EApp (EVar "ieRowOfIface") (EVar "iface")) (EVar "r")) (EApp (EVar "agrees") (EApp (EVar "ieRowTys") (EVar "r")))))) (EApp (EVar "ieRowsAll") (EVar "env")))))))))
 (DTypeSig false "openHeadMatches" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl"))) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))))
 (DFunDef false "openHeadMatches" ((PVar "aliases") (PVar "tys") (PVar "args")) (EMatch (EApp (EApp (EVar "openedHead") (EVar "aliases")) (EVar "tys")) (arm (PCon "Some" (PVar "opened")) () (EApp (EVar "isSome") (EApp (EApp (EVar "matchTyMonos") (EVar "opened")) (EVar "args")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "openedHead" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl"))) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Ty"))))))

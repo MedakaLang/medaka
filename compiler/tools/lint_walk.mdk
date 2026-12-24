@@ -19,6 +19,7 @@ import frontend.ast.{
   Pat,
   bareDecl,
 }
+import frontend.import_qualifier.{importedModule}
 import frontend.ast_walk.{
   BodyOwner(..),
   DeclBody(..),
@@ -92,13 +93,15 @@ import support.util.{
 }
 import hash_map.{HashMap, new, get, insertInPlace, has}
 import hash_set as HS
-import list.{take, drop, indexed, unique, uniqueBy}
+import list.{take, drop, indexed, last, unique, uniqueBy}
 import string.{indexOf, lines, split as splitString, stripPrefix}
 import array.{fromList}
 import tools.printer.{declToString}
-import support.path.{dirOf, canonicalOrSelf}
+import support.path.{baseOf, chopExt, dirOf, canonicalOrSelf}
 import frontend.marker.{declRefs}
 import frontend.exhaust.{Oracle, buildOracle}
+import frontend.resolve.{usePathsOf}
+import frontend.visibility.{useMemberName}
 import support.stage_count.{stageBump}
 import frontend.lexer.{
   Comment,
@@ -112,7 +115,10 @@ import tools.lint_core.{
   DirScope(..),
   Directive(..),
   FileFacts(..),
+  FixPlace(..),
+  SiblingReads(..),
   Finding(..),
+  Memo,
   Fix(..),
   Fixability(..),
   ProjectRule(..),
@@ -133,6 +139,7 @@ import tools.lint_core.{
   memoGet,
   memoMap,
   memoNew,
+  memoReady,
   mkStdlibIndex,
   mkStdlibIndexDeps,
   projectIndexOf,
@@ -205,6 +212,7 @@ mkFileFacts src prog pos =
     ffLocalMods = [],
     ffCanonPath = "",
     ffStdlibRel = None,
+    ffSiblingReads = memoReady (SiblingNames []),
   }
 
 -- The dotted names of the program's `import m.*` modules that resolve to a file
@@ -274,11 +282,76 @@ export
 underStdlibDir : String -> <IO> Bool
 underStdlibDir path = isSome (stdlibRelOf path)
 
--- `facts` knowing the canonical path of the file at `path` and its place in the
--- stdlib.
+-- `facts` knowing the canonical path of the file at `path`, its place in the
+-- stdlib and what its test sibling reads.
 withFilePlace : String -> FileFacts -> <IO> FileFacts
 withFilePlace path ff =
-  withStdlibRel path (withCanonPath (canonicalOrSelf path) ff)
+  let canon = canonicalOrSelf path
+  let sibling = testSiblingSource path
+  withStdlibRel path (withCanonPath canon ff)
+    |> withSiblingReads (memoNew (_ => siblingReadsOf canon sibling))
+
+-- The source of the test sibling of the file at `path`, "" when it has none.
+-- The loader pairs the two by canonical directory (`loader.siblingSubjectId`).
+export
+testSiblingSource : String -> <IO> String
+testSiblingSource path =
+  let stem = chopExt (canonicalOrSelf path)
+  if endsWith "_test" stem then
+    ""
+  else
+    resultOr "" (readFile "\{stem}_test.mdk")
+
+-- What the test sibling whose source is `sibling` reads through the file at
+-- the canonical `path`.  A sibling that does not parse may read anything.
+export
+siblingReadsOf : String -> String -> SiblingReads
+siblingReadsOf path sibling = match lintParseSource sibling
+  Err _ => SiblingAny
+  Ok (decls, _) =>
+    let subject = baseOf (chopExt path)
+    decls
+      |> map bareDecl
+      |> usePathsOf
+      |> filter (importsFrom subject)
+      |> fold (seen path => joinReads seen (readsOfPath path)) (SiblingNames [])
+
+readsOfPath : UsePath -> SiblingReads
+readsOfPath (UseGroup _ members) = SiblingNames (map useMemberName members)
+readsOfPath _ = SiblingAny
+
+joinReads : SiblingReads -> SiblingReads -> SiblingReads
+joinReads (SiblingNames a) (SiblingNames b) = SiblingNames (a ++ b)
+joinReads _ _ = SiblingAny
+
+-- Whether an import may read the module whose last path segment is `subject`.
+-- `import a.b` reads `a.b` or the name `b` of `a`, so either segment counts.
+importsFrom : String -> UsePath -> Bool
+importsFrom subject (UseName ns) = elem subject ns
+importsFrom subject path = last (importedModule path) == Some subject
+
+withSiblingReads : Memo SiblingReads -> FileFacts -> FileFacts
+withSiblingReads reads ff = { ff | ffSiblingReads = reads }
+
+-- What a fix of the source `src` at `path` has to know about the files around
+-- it.  A source that does not parse has nothing to fix.
+export
+fixPlaceOf : String -> String -> <IO> FixPlace
+fixPlaceOf path src = FixPlace {
+  fpLocalMods = match lintParseSource src
+    Ok (decls, _) => projectWildMods path decls
+    Err _ => [],
+  fpSiblingReads =
+    siblingReadsOf (canonicalOrSelf path) (testSiblingSource path),
+}
+
+-- `facts` knowing the files around their source.
+export
+withFixPlace : FixPlace -> FileFacts -> FileFacts
+withFixPlace place ff =
+  withSiblingReads
+    (memoReady place.fpSiblingReads)
+    (withLocalMods place.fpLocalMods ff)
 
 -- `mkFileFacts` for a file on disk, reading which wildcard imports are the
 -- project's own modules.

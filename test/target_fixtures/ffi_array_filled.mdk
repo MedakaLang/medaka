@@ -1,0 +1,8 @@
+-- An array the foreign code fills is a parameter, which crosses.
+extern fillSquares : Array Int -> Int -> <FFI "c"> Unit
+
+main : <Stdout, FFI "c"> Unit
+main =
+  let squares = arrayMake 3 0
+  fillSquares squares 3
+  println (arrayLength squares)

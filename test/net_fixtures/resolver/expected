@@ -1,0 +1,6 @@
+resolved: Ok [IpAddr 127.0.0.2, IpAddr 127.0.0.1]
+two addresses: connected
+limited: TimedOut about Some "slow-lookup.invalid:80"
+gave up at its limit: True
+the timer ran meanwhile: True
+unlimited: EAI_AGAIN

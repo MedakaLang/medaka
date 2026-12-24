@@ -2,7 +2,9 @@ import tools.run_args.{
   RunEngine(..), runEngine, runArgvFilter, runTargetFlag, runFlagGiven,
   runPolicyFlag
 }
-import tools.run_finish.{finishRun, RunOptions(..), checkedRunProgram}
+import tools.run_finish.{
+  finishRun, refuseMain, RunOptions(..), checkedRunProgram
+}
 import tools.run_cache.{
   CachedRun(..), runCacheDir, runCacheKey, framedFields, binaryIdentity,
   readCachedRun, writeCachedRun
@@ -43,7 +45,7 @@ import tools.run_policy.{
 }
 import support.path.{hostTextAt}
 import args.{ArgSpec, spec, switch, value, unknownFlagMessage}
-import frontend.ast.{Decl(..), SiblingPair(..)}
+import frontend.ast.{Decl(..), SiblingPair(..), programIsCore}
 import frontend.parser.{parseResult}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.desugar.{desugarIn}
@@ -587,6 +589,10 @@ prepareInvocation invocation sourcesMatch argv =
       let mods = map dropPathTriple modsWithPath
       let pathMap = map modIdToPath modsWithPath
       modulePathMap := pathMap
+      -- A prelude-shaped entry meets the prelude it is run over in the check, so
+      -- one with no `main` to run is refused for that first, as `build` does.
+      if any (entry => programIsCore (snd entry)) (last mods) then
+        refuseMain target jsonMode (last mods) runAbort runAbortJson
       -- A run that reports, measures or builds a probe prepares its program
       -- itself, and a program read from standard input has no file to key.
       let cacheable = match (invocation, engine)
@@ -729,8 +735,8 @@ prepareInvocation invocation sourcesMatch argv =
                     target
                     (PerfMarks perfT0 perfTCheck allocCheck opCheck))
           -- An import graph reports paths relative to the root.
-          match mods
-            [_] =>
+          match modsWithPath
+            [(_, file, _)] =>
               let tsrc = if isStdin then stdinText else readFileSafe target
               let diags = flatMap snd front.foDiags
               match (filter diagIsError diags, front.foDriven)
@@ -752,13 +758,13 @@ prepareInvocation invocation sourcesMatch argv =
                         pathMap
                         mods
                         analysis
-                      execute (allWarnTriples tsrc target diags)
+                      execute (allWarnTriples tsrc file diags)
                 (errs, _) => match jsonMode
                   True => rejectedJson [(target, tsrc, diags)]
                   False =>
                     rejected
                       (joinNl
-                        (map (ppDiagCliLines (srcLinesArr tsrc) target) errs))
+                        (map (ppDiagCliLines (srcLinesArr tsrc) file) errs))
             _ => match front.foDriven
               None => match jsonMode
                 True =>

@@ -19,7 +19,7 @@
 -- (`Box Int` vs `Box String`) are indistinguishable by arg tag, so only a route can
 -- select between them — and only this driver stamps one.
 --
--- Structure mirrors eval_typed_modules_main.mdk EXACTLY (loadProgram → desugar per
+-- Structure mirrors eval_typed_modules_main.mdk EXACTLY (loadModulesLocated → desugar per
 -- module → elaborateModules → per-module-frame evaluation), with the single
 -- terminal call swapped from eval.mdk's `evalModulesOutput` to
 -- ir.core_ir_eval's `cevalModulesOutput` — i.e. the ONLY variable between the two
@@ -30,16 +30,15 @@
 -- Graded by test/diff_compiler_core_ir_typed_modules.sh.
 
 import frontend.ast.{Decl}
-import frontend.parser.{parse}
+import frontend.parser.{parseLocated}
 import frontend.desugar.{desugar}
-import driver.loader.{loadProgram}
 import frontend.resolve.{openWalk, resolveGraph}
-import types.typecheck.{elaborateModules}
 import ir.core_ir_eval.{cevalModulesOutputFacts}
 import types.program_facts.{factsOfElab}
 import types.tc_types.{DriveInputs}
 import entries.entry_support.{
-  failWith, usageModules, rootsOrDefault, desugarPair, loadedInputs
+  elaborateAccepted, failWith, usageModules, loadModulesLocated, rootsOrDefault,
+  desugarPair, loadedInputs
 }
 
 export
@@ -54,12 +53,12 @@ run runtimeP coreP entry roots =
   let r = do
     rsrc <- readFile runtimeP
     csrc <- readFile coreP
-    mods <- loadProgram entry roots
+    mods <- loadModulesLocated entry roots
     Ok
       (runElab
         (loadedInputs coreP entry roots mods)
-        (desugar (parse rsrc))
-        (desugar (parse csrc))
+        (desugar (parseLocated rsrc))
+        (desugar (parseLocated csrc))
         (map desugarPair mods))
   match r
     Err e => failWith e
@@ -71,12 +70,11 @@ runElab : DriveInputs ->
   List (String, List Decl) ->
   <IO> Unit
 runElab inputs runtimeDecls coreDecls modules =
-  let elab =
-    elaborateModules
-      inputs
-      (resolveGraph (openWalk runtimeDecls coreDecls) modules)
-  let coreE = elab.erCore
-  let modulesE = elab.erModules
-  putStr (cevalModulesOutputFacts (factsOfElab elab) coreE modulesE)
+  let resolved = resolveGraph (openWalk runtimeDecls coreDecls) modules
+  match elaborateAccepted inputs resolved
+    Err e => failWith e
+    Ok elab =>
+      putStr
+        (cevalModulesOutputFacts (factsOfElab elab) elab.erCore elab.erModules)
 
 main = oracleMain ()

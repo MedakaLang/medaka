@@ -1093,6 +1093,7 @@ faultKey (ShadowingName l what) =
   "shadow \{l.dlManifest} \{l.dlName} \{what.shPath}"
 faultKey (MissingDirectory l) = "missing \{l.dlManifest} \{l.dlName}"
 faultKey (NotADirectory l) = "file \{l.dlManifest} \{l.dlName}"
+faultKey (LinkedEntry l) = "link \{l.dlManifest} \{l.dlName}"
 faultKey (BadForm l why) = "form \{l.dlManifest} \{l.dlName} \{debug why}"
 faultKey (NotFetched l) = "unfetched \{l.dlManifest} \{l.dlName}"
 faultKey (NoCacheDirectory l) = "nocache \{l.dlManifest} \{l.dlName}"

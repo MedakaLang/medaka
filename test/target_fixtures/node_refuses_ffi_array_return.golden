@@ -1,0 +1,7 @@
+exit=1
+--- stdout
+--- stderr
+error: <fixtures>/ffi_array_return.mdk:3:7: the extern `firstSquares` is reached via `main → firstSquares`, and returns an `Array Int`, which the target `wasmgc/node` cannot receive: a foreign call returns one value, so the array would come with no length; take the array as a parameter and have the foreign code fill it in place, since its elements are copied back when the call returns
+  |
+3 | extern firstSquares : Int -> <FFI "c", FFI "js"> Array Int
+  |        ^

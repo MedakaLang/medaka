@@ -2,7 +2,8 @@
 
 import frontend.ast.{
   ConPayload(..), Decl(..), Expr(..), Field(..), FieldAssign(..), Loc(..),
-  UseMember(..), UsePath(..), Variant(..), bareDecl, useMemberLoc
+  UseMember(..), UsePath(..), Variant(..), bareDecl, useMemberLoc,
+  useMemberLocal
 }
 import frontend.ast_walk.{DeclBody(..), childExprs, declBodies}
 import frontend.import_qualifier.{
@@ -25,6 +26,7 @@ import tools.lint_core.{
   FixEdit(..),
   Fixability(..),
   Need(..),
+  SiblingReads,
   Ratchet(..),
   Rule,
   RuleMeta(..),
@@ -33,8 +35,10 @@ import tools.lint_core.{
   factComments,
   factScopes,
   fixLater,
+  memoGet,
   mkRule,
   noFix,
+  siblingMayRead,
   projectIndexOf,
 }
 import tools.lint_fix.{removeListItem}
@@ -50,7 +54,7 @@ rule =
       name = ruleNameUnusedImport,
       summary = "an imported name that nothing in the file uses",
       doc =
-        "A name listed in `import m.{…}` that no expression, signature, constraint, pattern, doctest, `test` or `prop` body of the file uses is dead weight and hides which imports matter. `public import` re-exports, `import m.*`, bare `import m` and `import m as A` list no names and are not checked, and a `T(..)` member is never reported, since a constructor use is not tied to `T`. The fix drops the name and its comma. When no name of the line is used it leaves the bare `import m` if the file writes the module's qualifier (`M.name`), and removes the whole line otherwise. A bare `import m` that the file itself writes is never touched. An import also brings in the record fields of its module, which `{ r | f = v }` and `r.f` read without naming the type, so a line that would be removed whole is not reported when the file writes a field that neither its own types nor the modules it still imports are known to declare.\n\nBefore:\n  import list.{sort, unique}\n  main = sort [2, 1]\nAfter:\n  import list.{sort}\n  main = sort [2, 1]",
+        "A name listed in `import m.{…}` that no expression, signature, constraint, pattern, doctest, `test` or `prop` body of the file uses is dead weight and hides which imports matter. `public import` re-exports, `import m.*`, bare `import m` and `import m as A` list no names and are not checked, and a `T(..)` member is never reported, since a constructor use is not tied to `T`. The fix drops the name and its comma. `--fix` leaves a name that the file's `*_test.mdk` sibling imports through the file: import it there from its defining module first. When no name of the line is used it leaves the bare `import m` if the file writes the module's qualifier (`M.name`), and removes the whole line otherwise. A bare `import m` that the file itself writes is never touched. An import also brings in the record fields of its module, which `{ r | f = v }` and `r.f` read without naming the type, so a line that would be removed whole is not reported when the file writes a field that neither its own types nor the modules it still imports are known to declare.\n\nBefore:\n  import list.{sort, unique}\n  main = sort [2, 1]\nAfter:\n  import list.{sort}\n  main = sort [2, 1]",
       category = Style,
       scope = Universal,
       ratchet = Gated,
@@ -81,7 +85,8 @@ ruleUnusedImport idx _ facts _ decls =
         (u => (fst u).binderId)
         (filter (u => not (elem (fst u).binderName seen)) silent)
     let written = usedQualifiers prog ++ seen
-    let checked = map (d => (d, checkLine fs dead written d)) decls
+    let reads = memoGet facts.ffSiblingReads
+    let checked = map (d => (d, checkLine fs dead written reads d)) decls
     let (gone, kept) = partition ((_, (rest, _)) => rest == NoLine) checked
     let keptModules = filterMap (writtenModule << fst) kept
     let replaceable d = any (m => elem m keptModules) (writtenModule d)
@@ -101,7 +106,8 @@ ruleUnusedImport idx _ facts _ decls =
 -- the bare import of the module, or nothing.
 data Remainder = OtherNames | BareImport String | NoLine deriving (Eq)
 
--- What is left of a line, and a finding for each of its dead names.  A `public
+-- What is left of a line, and a finding for each of its dead names.  A line
+-- keeps a dead name that the test sibling may read ([reads]).  A `public
 -- import` re-exports its names, so none of them is dead.  [written] holds the
 -- qualifiers the file writes, doctest inputs included.  The fix of a line that
 -- goes whole is withheld under an attribute, which would be left standing over
@@ -109,20 +115,23 @@ data Remainder = OtherNames | BareImport String | NoLine deriving (Eq)
 checkLine : FileScopes ->
   List Int ->
   List String ->
+  SiblingReads ->
   Decl ->
   (Remainder, List Finding)
-checkLine fs dead written d = match bareDecl d
+checkLine fs dead written reads d = match bareDecl d
   DUse False (path@(UseGroup quals members)) groupLoc =>
     let gone = filter (m => memberDead fs dead (snd m)) (indexed members)
+    let shared = m => siblingMayRead (useMemberLocal (snd m)) reads
     let rest =
-      if length gone < length members then
+      if length gone < length members || any shared gone then
         OtherNames
       else if any (q => elem q written) (derivedQualifier path) then
         BareImport (stringJoin "." quals)
       else
         NoLine
     let locs = map useMemberLoc members
-    let found = flatMap (m => memberFinding groupLoc locs rest m) gone
+    let found =
+      flatMap (m => memberFinding (shared m) groupLoc locs rest m) gone
     match (d, rest)
       (DAttrib _ _, NoLine) => (rest, map (f => { f | fix = noFix }) found)
       _ => (rest, found)
@@ -226,17 +235,34 @@ memberDead fs dead (UseMember _ allCtors loc _) = match binderOf fs loc
   Some b => not allCtors && elem b.binderId dead
   None => False
 
-memberFinding : Loc -> List Loc -> Remainder -> (Int, UseMember) -> List Finding
-memberFinding groupLoc locs rest (ix, UseMember n _ loc alias) = [
-  Finding {
-    rule = ruleNameUnusedImport,
-    message =
-      "imported name '\{optionOr n alias}' is never used. Remove it from the import list",
-    severity = SevWarning,
-    loc = Some loc,
-    fix = fixLater (_ => removalFix groupLoc locs rest ix),
-  },
-]
+-- A name the file's test sibling may read through it (`shared`) is still unused
+-- in the file, but dropping it would break the sibling, so it has no fix.
+memberFinding : Bool ->
+  Loc ->
+  List Loc ->
+  Remainder ->
+  (Int, UseMember) ->
+  List Finding
+memberFinding shared groupLoc locs rest (ix, m@(UseMember _ _ loc _)) =
+  let advice =
+    if shared then siblingAdvice else "Remove it from the import list"
+  [
+    Finding {
+      rule = ruleNameUnusedImport,
+      message = "imported name '\{useMemberLocal m}' is never used. \{advice}",
+      severity = SevWarning,
+      loc = Some loc,
+      fix =
+        if shared then
+          noFix
+        else
+          fixLater (_ => removalFix groupLoc locs rest ix),
+    },
+  ]
+
+siblingAdvice : String
+siblingAdvice =
+  "The file's test sibling may read it through this module: import it there from the module that defines it, then remove it here"
 
 -- A line whose names are all dead keeps its module only for the qualifier:
 -- the bare `import m` stays when the file writes `M.name`, and otherwise the

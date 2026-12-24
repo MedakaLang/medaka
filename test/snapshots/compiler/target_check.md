@@ -1,5 +1,5 @@
 # META
-source_lines=1171
+source_lines=1210
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -25,7 +25,8 @@ import tools.run_policy.{
 -- becomes one located `T-TARGET-CAPABILITY` diagnostic.  Every user extern
 -- the program reaches must be bound for the host the profile calls foreign
 -- code through, else it is a `T-TARGET-NO-BINDING` diagnostic located at the
--- declaration.  And every built-in the program reaches must be provided by the
+-- declaration, and must not return an `Array Int`, which no target can receive
+-- (`T-FFI-NONCROSSABLE`).  And every built-in the program reaches must be provided by the
 -- profile's column of the extern catalog, else it is a `T-TARGET-NOT-PROVIDED`
 -- diagnostic located at the binding that names it.
 import backend.emit_target.{Backend(..), profileColumn}
@@ -68,6 +69,9 @@ import types.effect_policy.{
   viaChain
 }
 import types.repr.{Scheme}
+import types.typecheck.{checkedFfiExternTypeNames}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
+import support.symbol_encoding.{encodePair}
 import tools.check_policy.{TargetInputs(..)}
 import types.tc_types.{DriveOutputs(..)}
 import driver.diagnostics.{
@@ -680,7 +684,15 @@ bindingRefusals profile paths analysis =
           None
           analysis.tiCore
           analysis.tiModules
-      filterMap (unboundReached profile paths chains) userExterns
+      let arrayReturns =
+        omFromNames
+          (flatMap
+            arrayReturnKeys
+            (filter
+              ((_, decls) => isNonEmptyL (externDecls decls))
+              analysis.tiModules))
+          omEmpty
+      filterMap (unboundReached profile paths arrayReturns chains) userExterns
 
 externDecls : List Decl -> List ExternDecl
 externDecls [] = []
@@ -688,22 +700,49 @@ externDecls ((DAttrib _ d) :: rest) = externDecls (d :: rest)
 externDecls ((DExtern ed) :: rest) = ed :: externDecls rest
 externDecls (_ :: rest) = externDecls rest
 
--- The refusal of a declaration of the module `mid` that is reached and not
--- bound for the profile's host, located in the module's file.
+-- The refusal of a declaration of the module `mid` that is reached and either
+-- not bound for the profile's host or declared to return an `Array Int`,
+-- located in the module's file.
 unboundReached : TargetProfile ->
   List (String, String) ->
+  OrdMap Unit ->
   List ((String, String), List String) ->
   (String, ExternDecl) ->
   Option Diag
-unboundReached profile paths chains (mid, ed) = do
+unboundReached profile paths arrayReturns chains (mid, ed) = do
   chain <- lookup (mid, ed.edName) chains
   let bound = match profileBindingHost profile
     Some h => anyList (b => b.ebHost == h) (externBindings ed)
     None => False
   if bound then
-    None
+    if omHasKey (encodePair mid ed.edName) arrayReturns then
+      Some (arrayReturnDiag profile (lookupAssoc mid paths) (ed, chain))
+    else
+      None
   else
     Some (noBindingDiag profile (lookupAssoc mid paths) (ed, chain))
+
+-- The keys of the externs of the module `mid` declared to return an
+-- `Array Int`, written out or through an alias the module declares.  A foreign
+-- call returns one value, so the array would come with no length and no host
+-- can hand one back (compiler/FFI-ABI.md section 2.4).
+arrayReturnKeys : (String, List Decl) -> List String
+arrayReturnKeys (mid, decls) =
+  filterMap
+    ((name, (_, (_, result))) =>
+      if result == "Array" then Some (encodePair mid name) else None)
+    (checkedFfiExternTypeNames decls)
+
+arrayReturnDiag : TargetProfile ->
+  Option String ->
+  (ExternDecl, List String) ->
+  Diag
+arrayReturnDiag profile path (ed, chain) =
+  mkDiag
+    SevError
+    TFfiNoncrossable
+    "the extern `\{ed.edName}` is reached\{reachRoute chain}, and returns an `Array Int`, which the target `\{profileName profile}` cannot receive: a foreign call returns one value, so the array would come with no length; take the array as a parameter and have the foreign code fill it in place, since its elements are copied back when the call returns"
+    (Some (inFile path ed.edLoc))
 
 noBindingDiag : TargetProfile ->
   Option String ->
@@ -1192,6 +1231,9 @@ mainDefLoc (_ :: rest) = mainDefLoc rest
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false))))
 (DUse false (UseGroup ("types" "effect_policy") ((mem "PolicyVerdict" true) (mem "buildCallGraph" false) (mem "fnEffectsTable" false) (mem "ofLabel" false) (mem "refusedLike" false) (mem "viaChain" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" false))))
+(DUse false (UseGroup ("types" "typecheck") ((mem "checkedFfiExternTypeNames" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
+(DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("tools" "check_policy") ((mem "TargetInputs" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "Severity" true) (mem "mkDiag" false) (mem "cjFoldIntoFile" false) (mem "ppDiagCliLines" false) (mem "ppDiagCliOfFile" false) (mem "readFileSafe" false) (mem "srcLinesArr" false))))
@@ -1302,14 +1344,18 @@ mainDefLoc (_ :: rest) = mainDefLoc rest
 (DTypeSig false "grantedEntries" (TyFun (TyCon "RunPolicy") (TyFun (TyCon "String") (TyFun (TyCon "FrozenAtom") (TyCon "String")))))
 (DFunDef false "grantedEntries" ((PVar "policy") (PVar "key") (PVar "atom")) (EBlock (DoLet false false (PVar "count") (EApp (EApp (EVar "entryCount") (EVar "policy")) (EVar "atom"))) (DoExpr (EIf (EBinOp "<=" (EVar "count") (EVar "shownEntries")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EVar "policyLabels") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EVar "key") (EVar "p")))) (EApp (EApp (EVar "policyEntries") (EVar "policy")) (EVar "atom"))))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString " in "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "count")))) (ELit (LString " entries")))))))
 (DTypeSig false "bindingRefusals" (TyFun (TyCon "TargetProfile") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "TargetInputs") (TyApp (TyCon "List") (TyCon "Diag"))))))
-(DFunDef false "bindingRefusals" ((PVar "profile") (PVar "paths") (PVar "analysis")) (EBlock (DoLet false false (PVar "builtins") (EApp (EApp (EVar "map") (ELam ((PVar "ed")) (EFieldAccess (EVar "ed") "edName"))) (EApp (EVar "externDecls") (EFieldAccess (EVar "analysis") "tiRuntime")))) (DoLet false false (PVar "userExterns") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (EApp (EApp (EVar "map") (ELam ((PVar "ed")) (ETuple (EVar "mid") (EVar "ed")))) (EApp (EApp (EVar "filter") (ELam ((PVar "ed")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EFieldAccess (EVar "ed") "edName")) (EVar "builtins"))))) (EApp (EVar "externDecls") (EVar "decls")))))) (EFieldAccess (EVar "analysis") "tiModules"))) (DoExpr (EMatch (EVar "userExterns") (arm (PList) () (EListLit)) (arm PWild () (EBlock (DoLet false false (PVar "chains") (EApp (EApp (EApp (EApp (EVar "reachedExternChains") (EApp (EVar "externRootsOf") (EApp (EVar "profileColumn") (EVar "profile")))) (EVar "None")) (EFieldAccess (EVar "analysis") "tiCore")) (EFieldAccess (EVar "analysis") "tiModules"))) (DoExpr (EApp (EApp (EVar "filterMap") (EApp (EApp (EApp (EVar "unboundReached") (EVar "profile")) (EVar "paths")) (EVar "chains"))) (EVar "userExterns")))))))))
+(DFunDef false "bindingRefusals" ((PVar "profile") (PVar "paths") (PVar "analysis")) (EBlock (DoLet false false (PVar "builtins") (EApp (EApp (EVar "map") (ELam ((PVar "ed")) (EFieldAccess (EVar "ed") "edName"))) (EApp (EVar "externDecls") (EFieldAccess (EVar "analysis") "tiRuntime")))) (DoLet false false (PVar "userExterns") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (EApp (EApp (EVar "map") (ELam ((PVar "ed")) (ETuple (EVar "mid") (EVar "ed")))) (EApp (EApp (EVar "filter") (ELam ((PVar "ed")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EFieldAccess (EVar "ed") "edName")) (EVar "builtins"))))) (EApp (EVar "externDecls") (EVar "decls")))))) (EFieldAccess (EVar "analysis") "tiModules"))) (DoExpr (EMatch (EVar "userExterns") (arm (PList) () (EListLit)) (arm PWild () (EBlock (DoLet false false (PVar "chains") (EApp (EApp (EApp (EApp (EVar "reachedExternChains") (EApp (EVar "externRootsOf") (EApp (EVar "profileColumn") (EVar "profile")))) (EVar "None")) (EFieldAccess (EVar "analysis") "tiCore")) (EFieldAccess (EVar "analysis") "tiModules"))) (DoLet false false (PVar "arrayReturns") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (EVar "arrayReturnKeys")) (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "decls"))) (EApp (EVar "isNonEmptyL") (EApp (EVar "externDecls") (EVar "decls"))))) (EFieldAccess (EVar "analysis") "tiModules")))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterMap") (EApp (EApp (EApp (EApp (EVar "unboundReached") (EVar "profile")) (EVar "paths")) (EVar "arrayReturns")) (EVar "chains"))) (EVar "userExterns")))))))))
 (DTypeSig false "externDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ExternDecl"))))
 (DFunDef false "externDecls" ((PList)) (EListLit))
 (DFunDef false "externDecls" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "externDecls") (EBinOp "::" (EVar "d") (EVar "rest"))))
 (DFunDef false "externDecls" ((PCons (PCon "DExtern" (PVar "ed")) (PVar "rest"))) (EBinOp "::" (EVar "ed") (EApp (EVar "externDecls") (EVar "rest"))))
 (DFunDef false "externDecls" ((PCons PWild (PVar "rest"))) (EApp (EVar "externDecls") (EVar "rest")))
-(DTypeSig false "unboundReached" (TyFun (TyCon "TargetProfile") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyTuple (TyCon "String") (TyCon "ExternDecl")) (TyApp (TyCon "Option") (TyCon "Diag")))))))
-(DFunDef false "unboundReached" ((PVar "profile") (PVar "paths") (PVar "chains") (PTuple (PVar "mid") (PVar "ed"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookup") (ETuple (EVar "mid") (EFieldAccess (EVar "ed") "edName"))) (EVar "chains"))) (ELam ((PVar "chain")) (ELet false (PVar "bound") (EMatch (EApp (EVar "profileBindingHost") (EVar "profile")) (arm (PCon "Some" (PVar "h")) () (EApp (EApp (EVar "anyList") (ELam ((PVar "b")) (EBinOp "==" (EFieldAccess (EVar "b") "ebHost") (EVar "h")))) (EApp (EVar "externBindings") (EVar "ed")))) (arm (PCon "None") () (EVar "False"))) (EIf (EVar "bound") (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "noBindingDiag") (EVar "profile")) (EApp (EApp (EVar "lookupAssoc") (EVar "mid")) (EVar "paths"))) (ETuple (EVar "ed") (EVar "chain")))))))))
+(DTypeSig false "unboundReached" (TyFun (TyCon "TargetProfile") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyTuple (TyCon "String") (TyCon "ExternDecl")) (TyApp (TyCon "Option") (TyCon "Diag"))))))))
+(DFunDef false "unboundReached" ((PVar "profile") (PVar "paths") (PVar "arrayReturns") (PVar "chains") (PTuple (PVar "mid") (PVar "ed"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookup") (ETuple (EVar "mid") (EFieldAccess (EVar "ed") "edName"))) (EVar "chains"))) (ELam ((PVar "chain")) (ELet false (PVar "bound") (EMatch (EApp (EVar "profileBindingHost") (EVar "profile")) (arm (PCon "Some" (PVar "h")) () (EApp (EApp (EVar "anyList") (ELam ((PVar "b")) (EBinOp "==" (EFieldAccess (EVar "b") "ebHost") (EVar "h")))) (EApp (EVar "externBindings") (EVar "ed")))) (arm (PCon "None") () (EVar "False"))) (EIf (EVar "bound") (EIf (EApp (EApp (EVar "omHasKey") (EApp (EApp (EVar "encodePair") (EVar "mid")) (EFieldAccess (EVar "ed") "edName"))) (EVar "arrayReturns")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "arrayReturnDiag") (EVar "profile")) (EApp (EApp (EVar "lookupAssoc") (EVar "mid")) (EVar "paths"))) (ETuple (EVar "ed") (EVar "chain")))) (EVar "None")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "noBindingDiag") (EVar "profile")) (EApp (EApp (EVar "lookupAssoc") (EVar "mid")) (EVar "paths"))) (ETuple (EVar "ed") (EVar "chain")))))))))
+(DTypeSig false "arrayReturnKeys" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "arrayReturnKeys" ((PTuple (PVar "mid") (PVar "decls"))) (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "name") (PTuple PWild (PTuple PWild (PVar "result"))))) (EIf (EBinOp "==" (EVar "result") (ELit (LString "Array"))) (EApp (EVar "Some") (EApp (EApp (EVar "encodePair") (EVar "mid")) (EVar "name"))) (EVar "None")))) (EApp (EVar "checkedFfiExternTypeNames") (EVar "decls"))))
+(DTypeSig false "arrayReturnDiag" (TyFun (TyCon "TargetProfile") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyTuple (TyCon "ExternDecl") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "Diag")))))
+(DFunDef false "arrayReturnDiag" ((PVar "profile") (PVar "path") (PTuple (PVar "ed") (PVar "chain"))) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "TFfiNoncrossable")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the extern `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "ed") "edName"))) (ELit (LString "` is reached"))) (EApp (EVar "$core.display") (EApp (EVar "reachRoute") (EVar "chain")))) (ELit (LString ", and returns an `Array Int`, which the target `"))) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "profile")))) (ELit (LString "` cannot receive: a foreign call returns one value, so the array would come with no length; take the array as a parameter and have the foreign code fill it in place, since its elements are copied back when the call returns")))) (EApp (EVar "Some") (EApp (EApp (EVar "inFile") (EVar "path")) (EFieldAccess (EVar "ed") "edLoc")))))
 (DTypeSig false "noBindingDiag" (TyFun (TyCon "TargetProfile") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyTuple (TyCon "ExternDecl") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "Diag")))))
 (DFunDef false "noBindingDiag" ((PVar "profile") (PVar "path") (PTuple (PVar "ed") (PVar "chain"))) (EBlock (DoLet false false (PVar "hosts") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "b") "ebHost"))) (ELit (LString "`"))))) (EApp (EVar "externBindings") (EVar "ed"))))) (DoLet false false (PVar "target") (EApp (EVar "profileName") (EVar "profile"))) (DoLet false false (PVar "why") (EMatch (EApp (EVar "profileBindingHost") (EVar "profile")) (arm (PCon "Some" (PVar "h")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "has no binding for the host `")) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString "`, which the target `"))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "` calls foreign code through (it binds "))) (EApp (EVar "$core.display") (EVar "hosts"))) (ELit (LString "); add a `bind "))) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString "` clause or build for a target whose host it binds")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the target `")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "` calls foreign code through no host (it binds "))) (EApp (EVar "$core.display") (EVar "hosts"))) (ELit (LString "); build for a target whose host it binds")))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "targetNoBindingCode")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the extern `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "ed") "edName"))) (ELit (LString "` is reached"))) (EApp (EVar "$core.display") (EApp (EVar "reachRoute") (EVar "chain")))) (ELit (LString ", and "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))) (EApp (EVar "Some") (EApp (EApp (EVar "inFile") (EVar "path")) (EFieldAccess (EVar "ed") "edLoc")))))))
 (DTypeSig false "builtinRefusals" (TyFun (TyCon "RunTerms") (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "TargetInputs") (TyApp (TyCon "List") (TyCon "Diag"))))))))
@@ -1441,6 +1487,9 @@ mainDefLoc (_ :: rest) = mainDefLoc rest
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false))))
 (DUse false (UseGroup ("types" "effect_policy") ((mem "PolicyVerdict" true) (mem "buildCallGraph" false) (mem "fnEffectsTable" false) (mem "ofLabel" false) (mem "refusedLike" false) (mem "viaChain" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" false))))
+(DUse false (UseGroup ("types" "typecheck") ((mem "checkedFfiExternTypeNames" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
+(DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("tools" "check_policy") ((mem "TargetInputs" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "Severity" true) (mem "mkDiag" false) (mem "cjFoldIntoFile" false) (mem "ppDiagCliLines" false) (mem "ppDiagCliOfFile" false) (mem "readFileSafe" false) (mem "srcLinesArr" false))))
@@ -1551,14 +1600,18 @@ mainDefLoc (_ :: rest) = mainDefLoc rest
 (DTypeSig false "grantedEntries" (TyFun (TyCon "RunPolicy") (TyFun (TyCon "String") (TyFun (TyCon "FrozenAtom") (TyCon "String")))))
 (DFunDef false "grantedEntries" ((PVar "policy") (PVar "key") (PVar "atom")) (EBlock (DoLet false false (PVar "count") (EApp (EApp (EVar "entryCount") (EVar "policy")) (EVar "atom"))) (DoExpr (EIf (EBinOp "<=" (EDictApp "count") (EVar "shownEntries")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EVar "policyLabels") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EVar "key") (EVar "p")))) (EApp (EApp (EVar "policyEntries") (EVar "policy")) (EVar "atom"))))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString " in "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EDictApp "count")))) (ELit (LString " entries")))))))
 (DTypeSig false "bindingRefusals" (TyFun (TyCon "TargetProfile") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "TargetInputs") (TyApp (TyCon "List") (TyCon "Diag"))))))
-(DFunDef false "bindingRefusals" ((PVar "profile") (PVar "paths") (PVar "analysis")) (EBlock (DoLet false false (PVar "builtins") (EApp (EApp (EMethodRef "map") (ELam ((PVar "ed")) (EFieldAccess (EVar "ed") "edName"))) (EApp (EVar "externDecls") (EFieldAccess (EVar "analysis") "tiRuntime")))) (DoLet false false (PVar "userExterns") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "ed")) (ETuple (EVar "mid") (EVar "ed")))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "ed")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EFieldAccess (EVar "ed") "edName")) (EVar "builtins"))))) (EApp (EVar "externDecls") (EVar "decls")))))) (EFieldAccess (EVar "analysis") "tiModules"))) (DoExpr (EMatch (EVar "userExterns") (arm (PList) () (EListLit)) (arm PWild () (EBlock (DoLet false false (PVar "chains") (EApp (EApp (EApp (EApp (EVar "reachedExternChains") (EApp (EVar "externRootsOf") (EApp (EVar "profileColumn") (EVar "profile")))) (EVar "None")) (EFieldAccess (EVar "analysis") "tiCore")) (EFieldAccess (EVar "analysis") "tiModules"))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (EApp (EApp (EApp (EVar "unboundReached") (EVar "profile")) (EVar "paths")) (EVar "chains"))) (EVar "userExterns")))))))))
+(DFunDef false "bindingRefusals" ((PVar "profile") (PVar "paths") (PVar "analysis")) (EBlock (DoLet false false (PVar "builtins") (EApp (EApp (EMethodRef "map") (ELam ((PVar "ed")) (EFieldAccess (EVar "ed") "edName"))) (EApp (EVar "externDecls") (EFieldAccess (EVar "analysis") "tiRuntime")))) (DoLet false false (PVar "userExterns") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "ed")) (ETuple (EVar "mid") (EVar "ed")))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "ed")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EFieldAccess (EVar "ed") "edName")) (EVar "builtins"))))) (EApp (EVar "externDecls") (EVar "decls")))))) (EFieldAccess (EVar "analysis") "tiModules"))) (DoExpr (EMatch (EVar "userExterns") (arm (PList) () (EListLit)) (arm PWild () (EBlock (DoLet false false (PVar "chains") (EApp (EApp (EApp (EApp (EVar "reachedExternChains") (EApp (EVar "externRootsOf") (EApp (EVar "profileColumn") (EVar "profile")))) (EVar "None")) (EFieldAccess (EVar "analysis") "tiCore")) (EFieldAccess (EVar "analysis") "tiModules"))) (DoLet false false (PVar "arrayReturns") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (EVar "arrayReturnKeys")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "decls"))) (EApp (EVar "isNonEmptyL") (EApp (EVar "externDecls") (EVar "decls"))))) (EFieldAccess (EVar "analysis") "tiModules")))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (EApp (EApp (EApp (EApp (EVar "unboundReached") (EVar "profile")) (EVar "paths")) (EVar "arrayReturns")) (EVar "chains"))) (EVar "userExterns")))))))))
 (DTypeSig false "externDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ExternDecl"))))
 (DFunDef false "externDecls" ((PList)) (EListLit))
 (DFunDef false "externDecls" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "externDecls") (EBinOp "::" (EVar "d") (EVar "rest"))))
 (DFunDef false "externDecls" ((PCons (PCon "DExtern" (PVar "ed")) (PVar "rest"))) (EBinOp "::" (EVar "ed") (EApp (EVar "externDecls") (EVar "rest"))))
 (DFunDef false "externDecls" ((PCons PWild (PVar "rest"))) (EApp (EVar "externDecls") (EVar "rest")))
-(DTypeSig false "unboundReached" (TyFun (TyCon "TargetProfile") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyTuple (TyCon "String") (TyCon "ExternDecl")) (TyApp (TyCon "Option") (TyCon "Diag")))))))
-(DFunDef false "unboundReached" ((PVar "profile") (PVar "paths") (PVar "chains") (PTuple (PVar "mid") (PVar "ed"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookup") (ETuple (EVar "mid") (EFieldAccess (EVar "ed") "edName"))) (EVar "chains"))) (ELam ((PVar "chain")) (ELet false (PVar "bound") (EMatch (EApp (EVar "profileBindingHost") (EVar "profile")) (arm (PCon "Some" (PVar "h")) () (EApp (EApp (EVar "anyList") (ELam ((PVar "b")) (EBinOp "==" (EFieldAccess (EVar "b") "ebHost") (EVar "h")))) (EApp (EVar "externBindings") (EVar "ed")))) (arm (PCon "None") () (EVar "False"))) (EIf (EVar "bound") (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "noBindingDiag") (EVar "profile")) (EApp (EApp (EVar "lookupAssoc") (EVar "mid")) (EVar "paths"))) (ETuple (EVar "ed") (EVar "chain")))))))))
+(DTypeSig false "unboundReached" (TyFun (TyCon "TargetProfile") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyTuple (TyCon "String") (TyCon "ExternDecl")) (TyApp (TyCon "Option") (TyCon "Diag"))))))))
+(DFunDef false "unboundReached" ((PVar "profile") (PVar "paths") (PVar "arrayReturns") (PVar "chains") (PTuple (PVar "mid") (PVar "ed"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookup") (ETuple (EVar "mid") (EFieldAccess (EVar "ed") "edName"))) (EVar "chains"))) (ELam ((PVar "chain")) (ELet false (PVar "bound") (EMatch (EApp (EVar "profileBindingHost") (EVar "profile")) (arm (PCon "Some" (PVar "h")) () (EApp (EApp (EVar "anyList") (ELam ((PVar "b")) (EBinOp "==" (EFieldAccess (EVar "b") "ebHost") (EVar "h")))) (EApp (EVar "externBindings") (EVar "ed")))) (arm (PCon "None") () (EVar "False"))) (EIf (EVar "bound") (EIf (EApp (EApp (EVar "omHasKey") (EApp (EApp (EVar "encodePair") (EVar "mid")) (EFieldAccess (EVar "ed") "edName"))) (EVar "arrayReturns")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "arrayReturnDiag") (EVar "profile")) (EApp (EApp (EVar "lookupAssoc") (EVar "mid")) (EVar "paths"))) (ETuple (EVar "ed") (EVar "chain")))) (EVar "None")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "noBindingDiag") (EVar "profile")) (EApp (EApp (EVar "lookupAssoc") (EVar "mid")) (EVar "paths"))) (ETuple (EVar "ed") (EVar "chain")))))))))
+(DTypeSig false "arrayReturnKeys" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "arrayReturnKeys" ((PTuple (PVar "mid") (PVar "decls"))) (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "name") (PTuple PWild (PTuple PWild (PVar "result"))))) (EIf (EBinOp "==" (EVar "result") (ELit (LString "Array"))) (EApp (EVar "Some") (EApp (EApp (EVar "encodePair") (EVar "mid")) (EVar "name"))) (EVar "None")))) (EApp (EVar "checkedFfiExternTypeNames") (EVar "decls"))))
+(DTypeSig false "arrayReturnDiag" (TyFun (TyCon "TargetProfile") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyTuple (TyCon "ExternDecl") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "Diag")))))
+(DFunDef false "arrayReturnDiag" ((PVar "profile") (PVar "path") (PTuple (PVar "ed") (PVar "chain"))) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "TFfiNoncrossable")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the extern `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "ed") "edName"))) (ELit (LString "` is reached"))) (EApp (EVar "$core.display") (EApp (EVar "reachRoute") (EVar "chain")))) (ELit (LString ", and returns an `Array Int`, which the target `"))) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "profile")))) (ELit (LString "` cannot receive: a foreign call returns one value, so the array would come with no length; take the array as a parameter and have the foreign code fill it in place, since its elements are copied back when the call returns")))) (EApp (EVar "Some") (EApp (EApp (EVar "inFile") (EVar "path")) (EFieldAccess (EVar "ed") "edLoc")))))
 (DTypeSig false "noBindingDiag" (TyFun (TyCon "TargetProfile") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyTuple (TyCon "ExternDecl") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "Diag")))))
 (DFunDef false "noBindingDiag" ((PVar "profile") (PVar "path") (PTuple (PVar "ed") (PVar "chain"))) (EBlock (DoLet false false (PVar "hosts") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "b") "ebHost"))) (ELit (LString "`"))))) (EApp (EVar "externBindings") (EVar "ed"))))) (DoLet false false (PVar "target") (EApp (EVar "profileName") (EVar "profile"))) (DoLet false false (PVar "why") (EMatch (EApp (EVar "profileBindingHost") (EVar "profile")) (arm (PCon "Some" (PVar "h")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "has no binding for the host `")) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString "`, which the target `"))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "` calls foreign code through (it binds "))) (EApp (EVar "$core.display") (EVar "hosts"))) (ELit (LString "); add a `bind "))) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString "` clause or build for a target whose host it binds")))) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the target `")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "` calls foreign code through no host (it binds "))) (EApp (EVar "$core.display") (EVar "hosts"))) (ELit (LString "); build for a target whose host it binds")))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "targetNoBindingCode")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the extern `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "ed") "edName"))) (ELit (LString "` is reached"))) (EApp (EVar "$core.display") (EApp (EVar "reachRoute") (EVar "chain")))) (ELit (LString ", and "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))) (EApp (EVar "Some") (EApp (EApp (EVar "inFile") (EVar "path")) (EFieldAccess (EVar "ed") "edLoc")))))))
 (DTypeSig false "builtinRefusals" (TyFun (TyCon "RunTerms") (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "TargetInputs") (TyApp (TyCon "List") (TyCon "Diag"))))))))

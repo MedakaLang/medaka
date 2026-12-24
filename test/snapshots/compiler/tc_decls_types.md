@@ -1,5 +1,5 @@
 # META
-source_lines=3115
+source_lines=3151
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls_types: the written-type layer of declaration analysis: AST types to `Mono`
@@ -968,15 +968,15 @@ checkSuperKinds : ModuleCtx ->
 checkSuperKinds mctx sc prog name own methods xs0 = go xs0
   where
     go [] = ()
-    go ((Super { superHead = sh, superParams = sps, superOrigin = so }) :: rest) =
-      if declaresIface prog sh then
+    go ((Super { superHead = sh, superParams = sps, superOrigin = so, superLoc = loc }) :: rest) =
+      if not (reportIfaceArity mctx sc so sh loc (listLen sps))
+        && declaresIface prog sh then
         let subKinds = map (p => optionOr KType (lookupAssoc p own)) sps
         let superKinds = optionOr [] (sc.ksIfaces so sh)
-        if listLen subKinds == listLen superKinds
-          && not
-            (allList
-              (pair => kindEq (fst pair) (snd pair))
-              (zipL subKinds superKinds)) then
+        if not
+          (allList
+            (pair => kindEq (fst pair) (snd pair))
+            (zipL subKinds superKinds)) then
           pushTypeErrorOnceAt
             mctx
             TEffectKindMismatch
@@ -2845,15 +2845,51 @@ formKindError kj want (TyNamed _ t _) = kindErrorIn kj want t
 formKindError kj want (TyQual t _ _) = kindErrorIn kj want t
 formKindError _ _ _ = None
 
--- A constraint's arguments at its interface's parameter kinds, but for the variables
--- [clashing].
+-- A constraint's argument count, else its arguments at its interface's parameter
+-- kinds, but for the variables [clashing].
 constraintKindError : KindJudge -> List String -> Constraint -> Option KindError
 constraintKindError kj clashing c =
   let judge =
     (k, arg) => match arg
       TyVar v if contains v clashing => None
       _ => kindErrorIn kj k arg
-  findMap judge (constraintArgKinds kj c)
+  orElseWith (ifaceArityError
+    kj.kjScope
+    c.constraintOrigin
+    c.constraintHead
+    c.constraintLoc
+    (listLen c.constraintArgs)) (_ =>
+    findMap judge (constraintArgKinds kj c))
+
+-- The error of interface [o]/[n] written at [loc] with [nArgs] arguments, when
+-- that is not how many parameters it declares.  An interface not known here has
+-- none; resolve reports it.
+ifaceArityError : KindScope ->
+  TyConOrigin ->
+  String ->
+  Option Loc ->
+  Int ->
+  Option KindError
+ifaceArityError sc o n loc nArgs = match sc.ksIfaces o n
+  Some params if listLen params /= nArgs =>
+    Some (KindError loc (writtenKindArityMsg n (listLen params) nArgs []))
+  _ => None
+
+-- Reports an interface named in a head or a `requires` clause with the wrong
+-- number of arguments, and says whether it did.
+export
+reportIfaceArity : ModuleCtx ->
+  KindScope ->
+  TyConOrigin ->
+  String ->
+  Option Loc ->
+  Int ->
+  Bool
+reportIfaceArity mctx sc o n loc nArgs = match ifaceArityError sc o n loc nArgs
+  Some (KindError at msg) =>
+    pushTypeErrorOncePerSite mctx TWrittenKindMismatch at msg
+    True
+  None => False
 
 -- The arguments of [c], each at the kind its interface's parameter has.
 constraintArgKinds : KindJudge -> Constraint -> List (Option Kind, Ty)
@@ -3263,7 +3299,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DFunDef false "firstIfaceMethodLoc" ((PList)) (EVar "None"))
 (DFunDef false "firstIfaceMethodLoc" ((PCons (PCon "IfaceMethod" PWild (PVar "mty") PWild PWild) PWild)) (EApp (EVar "firstTyLoc") (EVar "mty")))
 (DTypeSig false "checkSuperKinds" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindScope") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))) (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyFun (TyApp (TyCon "List") (TyCon "Super")) (TyCon "Unit")))))))))
-(DFunDef false "checkSuperKinds" ((PVar "mctx") (PVar "sc") (PVar "prog") (PVar "name") (PVar "own") (PVar "methods") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PRec "Super" ((rf "superHead" (PVar "sh")) (rf "superParams" (PVar "sps")) (rf "superOrigin" (PVar "so"))) false) (PVar "rest"))) (EBlock (DoExpr (EIf (EApp (EApp (EVar "declaresIface") (EVar "prog")) (EVar "sh")) (EBlock (DoLet false false (PVar "subKinds") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EApp (EApp (EVar "optionOr") (EVar "KType")) (EApp (EApp (EVar "lookupAssoc") (EVar "p")) (EVar "own"))))) (EVar "sps"))) (DoLet false false (PVar "superKinds") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EFieldAccess (EVar "sc") "ksIfaces") (EVar "so")) (EVar "sh")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "listLen") (EVar "subKinds")) (EApp (EVar "listLen") (EVar "superKinds"))) (EApp (EVar "not") (EApp (EApp (EVar "allList") (ELam ((PVar "pair")) (EApp (EApp (EVar "kindEq") (EApp (EVar "fst") (EVar "pair"))) (EApp (EVar "snd") (EVar "pair"))))) (EApp (EApp (EVar "zipL") (EVar "subKinds")) (EVar "superKinds"))))) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "TEffectKindMismatch")) (EApp (EVar "firstIfaceMethodLoc") (EVar "methods"))) (EApp (EApp (EVar "requiresKindMsg") (EVar "name")) (EVar "sh"))) (ELit LUnit)))) (ELit LUnit))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "checkSuperKinds" ((PVar "mctx") (PVar "sc") (PVar "prog") (PVar "name") (PVar "own") (PVar "methods") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PRec "Super" ((rf "superHead" (PVar "sh")) (rf "superParams" (PVar "sps")) (rf "superOrigin" (PVar "so")) (rf "superLoc" (PVar "loc"))) false) (PVar "rest"))) (EBlock (DoExpr (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "reportIfaceArity") (EVar "mctx")) (EVar "sc")) (EVar "so")) (EVar "sh")) (EVar "loc")) (EApp (EVar "listLen") (EVar "sps")))) (EApp (EApp (EVar "declaresIface") (EVar "prog")) (EVar "sh"))) (EBlock (DoLet false false (PVar "subKinds") (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EApp (EApp (EVar "optionOr") (EVar "KType")) (EApp (EApp (EVar "lookupAssoc") (EVar "p")) (EVar "own"))))) (EVar "sps"))) (DoLet false false (PVar "superKinds") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EFieldAccess (EVar "sc") "ksIfaces") (EVar "so")) (EVar "sh")))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "allList") (ELam ((PVar "pair")) (EApp (EApp (EVar "kindEq") (EApp (EVar "fst") (EVar "pair"))) (EApp (EVar "snd") (EVar "pair"))))) (EApp (EApp (EVar "zipL") (EVar "subKinds")) (EVar "superKinds")))) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "TEffectKindMismatch")) (EApp (EVar "firstIfaceMethodLoc") (EVar "methods"))) (EApp (EApp (EVar "requiresKindMsg") (EVar "name")) (EVar "sh"))) (ELit LUnit)))) (ELit LUnit))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "declaresIface" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "declaresIface" ((PList) PWild) (EVar "False"))
 (DFunDef false "declaresIface" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "n")) (EApp (EApp (EVar "declaresIface") (EBinOp "::" (EVar "d") (EVar "rest"))) (EVar "n")))
@@ -3666,7 +3702,11 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DFunDef false "formKindError" ((PVar "kj") (PVar "want") (PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EVar "want")) (EVar "t")))
 (DFunDef false "formKindError" (PWild PWild PWild) (EVar "None"))
 (DTypeSig false "constraintKindError" (TyFun (TyCon "KindJudge") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Constraint") (TyApp (TyCon "Option") (TyCon "KindError"))))))
-(DFunDef false "constraintKindError" ((PVar "kj") (PVar "clashing") (PVar "c")) (EBlock (DoLet false false (PVar "judge") (ELam ((PTuple (PVar "k") (PVar "arg"))) (EMatch (EVar "arg") (arm (PCon "TyVar" (PVar "v")) ((GBool (EApp (EApp (EVar "contains") (EVar "v")) (EVar "clashing")))) (EVar "None")) (arm PWild () (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EVar "k")) (EVar "arg")))))) (DoExpr (EApp (EApp (EVar "findMap") (EVar "judge")) (EApp (EApp (EVar "constraintArgKinds") (EVar "kj")) (EVar "c"))))))
+(DFunDef false "constraintKindError" ((PVar "kj") (PVar "clashing") (PVar "c")) (EBlock (DoLet false false (PVar "judge") (ELam ((PTuple (PVar "k") (PVar "arg"))) (EMatch (EVar "arg") (arm (PCon "TyVar" (PVar "v")) ((GBool (EApp (EApp (EVar "contains") (EVar "v")) (EVar "clashing")))) (EVar "None")) (arm PWild () (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EVar "k")) (EVar "arg")))))) (DoExpr (EApp (EApp (EVar "orElseWith") (EApp (EApp (EApp (EApp (EApp (EVar "ifaceArityError") (EFieldAccess (EVar "kj") "kjScope")) (EFieldAccess (EVar "c") "constraintOrigin")) (EFieldAccess (EVar "c") "constraintHead")) (EFieldAccess (EVar "c") "constraintLoc")) (EApp (EVar "listLen") (EFieldAccess (EVar "c") "constraintArgs")))) (ELam (PWild) (EApp (EApp (EVar "findMap") (EVar "judge")) (EApp (EApp (EVar "constraintArgKinds") (EVar "kj")) (EVar "c"))))))))
+(DTypeSig false "ifaceArityError" (TyFun (TyCon "KindScope") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "KindError"))))))))
+(DFunDef false "ifaceArityError" ((PVar "sc") (PVar "o") (PVar "n") (PVar "loc") (PVar "nArgs")) (EMatch (EApp (EApp (EFieldAccess (EVar "sc") "ksIfaces") (EVar "o")) (EVar "n")) (arm (PCon "Some" (PVar "params")) ((GBool (EBinOp "/=" (EApp (EVar "listLen") (EVar "params")) (EVar "nArgs")))) (EApp (EVar "Some") (EApp (EApp (EVar "KindError") (EVar "loc")) (EApp (EApp (EApp (EApp (EVar "writtenKindArityMsg") (EVar "n")) (EApp (EVar "listLen") (EVar "params"))) (EVar "nArgs")) (EListLit))))) (arm PWild () (EVar "None"))))
+(DTypeSig true "reportIfaceArity" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindScope") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Int") (TyCon "Bool"))))))))
+(DFunDef false "reportIfaceArity" ((PVar "mctx") (PVar "sc") (PVar "o") (PVar "n") (PVar "loc") (PVar "nArgs")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "ifaceArityError") (EVar "sc")) (EVar "o")) (EVar "n")) (EVar "loc")) (EVar "nArgs")) (arm (PCon "Some" (PCon "KindError" (PVar "at") (PVar "msg"))) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "TWrittenKindMismatch")) (EVar "at")) (EVar "msg"))) (DoExpr (EVar "True")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "constraintArgKinds" (TyFun (TyCon "KindJudge") (TyFun (TyCon "Constraint") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "Kind")) (TyCon "Ty"))))))
 (DFunDef false "constraintArgKinds" ((PVar "kj") (PRec "Constraint" ((rf "constraintHead" (PVar "n")) (rf "constraintOrigin" (PVar "o")) (rf "constraintArgs" (PVar "args"))) false)) (EBlock (DoLet false false (PVar "kinds") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EFieldAccess (EFieldAccess (EVar "kj") "kjScope") "ksIfaces") (EVar "o")) (EVar "n")))) (DoExpr (EApp (EApp (EVar "mapWithIndex") (ELam ((PVar "i") (PVar "arg")) (ETuple (EApp (EApp (EVar "get") (EVar "i")) (EVar "kinds")) (EVar "arg")))) (EVar "args")))))
 (DTypeSig false "clashingVars" (TyFun (TyCon "KindJudge") (TyFun (TyApp (TyCon "List") (TyCon "Constraint")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -3869,7 +3909,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DFunDef false "firstIfaceMethodLoc" ((PList)) (EVar "None"))
 (DFunDef false "firstIfaceMethodLoc" ((PCons (PCon "IfaceMethod" PWild (PVar "mty") PWild PWild) PWild)) (EApp (EVar "firstTyLoc") (EVar "mty")))
 (DTypeSig false "checkSuperKinds" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindScope") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))) (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyFun (TyApp (TyCon "List") (TyCon "Super")) (TyCon "Unit")))))))))
-(DFunDef false "checkSuperKinds" ((PVar "mctx") (PVar "sc") (PVar "prog") (PVar "name") (PVar "own") (PVar "methods") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PRec "Super" ((rf "superHead" (PVar "sh")) (rf "superParams" (PVar "sps")) (rf "superOrigin" (PVar "so"))) false) (PVar "rest"))) (EBlock (DoExpr (EIf (EApp (EApp (EVar "declaresIface") (EVar "prog")) (EVar "sh")) (EBlock (DoLet false false (PVar "subKinds") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EApp (EApp (EVar "optionOr") (EVar "KType")) (EApp (EApp (EVar "lookupAssoc") (EVar "p")) (EVar "own"))))) (EVar "sps"))) (DoLet false false (PVar "superKinds") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EFieldAccess (EVar "sc") "ksIfaces") (EVar "so")) (EVar "sh")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "listLen") (EVar "subKinds")) (EApp (EVar "listLen") (EVar "superKinds"))) (EApp (EVar "not") (EApp (EApp (EVar "allList") (ELam ((PVar "pair")) (EApp (EApp (EVar "kindEq") (EApp (EVar "fst") (EVar "pair"))) (EApp (EVar "snd") (EVar "pair"))))) (EApp (EApp (EVar "zipL") (EVar "subKinds")) (EVar "superKinds"))))) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "TEffectKindMismatch")) (EApp (EVar "firstIfaceMethodLoc") (EVar "methods"))) (EApp (EApp (EVar "requiresKindMsg") (EVar "name")) (EVar "sh"))) (ELit LUnit)))) (ELit LUnit))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "checkSuperKinds" ((PVar "mctx") (PVar "sc") (PVar "prog") (PVar "name") (PVar "own") (PVar "methods") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PRec "Super" ((rf "superHead" (PVar "sh")) (rf "superParams" (PVar "sps")) (rf "superOrigin" (PVar "so")) (rf "superLoc" (PVar "loc"))) false) (PVar "rest"))) (EBlock (DoExpr (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "reportIfaceArity") (EVar "mctx")) (EVar "sc")) (EVar "so")) (EVar "sh")) (EVar "loc")) (EApp (EVar "listLen") (EVar "sps")))) (EApp (EApp (EVar "declaresIface") (EVar "prog")) (EVar "sh"))) (EBlock (DoLet false false (PVar "subKinds") (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EApp (EApp (EVar "optionOr") (EVar "KType")) (EApp (EApp (EVar "lookupAssoc") (EVar "p")) (EVar "own"))))) (EVar "sps"))) (DoLet false false (PVar "superKinds") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EFieldAccess (EVar "sc") "ksIfaces") (EVar "so")) (EVar "sh")))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "allList") (ELam ((PVar "pair")) (EApp (EApp (EVar "kindEq") (EApp (EVar "fst") (EVar "pair"))) (EApp (EVar "snd") (EVar "pair"))))) (EApp (EApp (EVar "zipL") (EVar "subKinds")) (EVar "superKinds")))) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "TEffectKindMismatch")) (EApp (EVar "firstIfaceMethodLoc") (EVar "methods"))) (EApp (EApp (EVar "requiresKindMsg") (EVar "name")) (EVar "sh"))) (ELit LUnit)))) (ELit LUnit))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "declaresIface" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "declaresIface" ((PList) PWild) (EVar "False"))
 (DFunDef false "declaresIface" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "n")) (EApp (EApp (EVar "declaresIface") (EBinOp "::" (EVar "d") (EVar "rest"))) (EVar "n")))
@@ -4272,7 +4312,11 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DFunDef false "formKindError" ((PVar "kj") (PVar "want") (PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EVar "want")) (EVar "t")))
 (DFunDef false "formKindError" (PWild PWild PWild) (EVar "None"))
 (DTypeSig false "constraintKindError" (TyFun (TyCon "KindJudge") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Constraint") (TyApp (TyCon "Option") (TyCon "KindError"))))))
-(DFunDef false "constraintKindError" ((PVar "kj") (PVar "clashing") (PVar "c")) (EBlock (DoLet false false (PVar "judge") (ELam ((PTuple (PVar "k") (PVar "arg"))) (EMatch (EVar "arg") (arm (PCon "TyVar" (PVar "v")) ((GBool (EApp (EApp (EVar "contains") (EVar "v")) (EVar "clashing")))) (EVar "None")) (arm PWild () (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EVar "k")) (EVar "arg")))))) (DoExpr (EApp (EApp (EVar "findMap") (EVar "judge")) (EApp (EApp (EVar "constraintArgKinds") (EVar "kj")) (EVar "c"))))))
+(DFunDef false "constraintKindError" ((PVar "kj") (PVar "clashing") (PVar "c")) (EBlock (DoLet false false (PVar "judge") (ELam ((PTuple (PVar "k") (PVar "arg"))) (EMatch (EVar "arg") (arm (PCon "TyVar" (PVar "v")) ((GBool (EApp (EApp (EVar "contains") (EVar "v")) (EVar "clashing")))) (EVar "None")) (arm PWild () (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EVar "k")) (EVar "arg")))))) (DoExpr (EApp (EApp (EMethodRef "orElseWith") (EApp (EApp (EApp (EApp (EApp (EVar "ifaceArityError") (EFieldAccess (EVar "kj") "kjScope")) (EFieldAccess (EVar "c") "constraintOrigin")) (EFieldAccess (EVar "c") "constraintHead")) (EFieldAccess (EVar "c") "constraintLoc")) (EApp (EVar "listLen") (EFieldAccess (EVar "c") "constraintArgs")))) (ELam (PWild) (EApp (EApp (EVar "findMap") (EVar "judge")) (EApp (EApp (EVar "constraintArgKinds") (EVar "kj")) (EVar "c"))))))))
+(DTypeSig false "ifaceArityError" (TyFun (TyCon "KindScope") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "KindError"))))))))
+(DFunDef false "ifaceArityError" ((PVar "sc") (PVar "o") (PVar "n") (PVar "loc") (PVar "nArgs")) (EMatch (EApp (EApp (EFieldAccess (EVar "sc") "ksIfaces") (EVar "o")) (EVar "n")) (arm (PCon "Some" (PVar "params")) ((GBool (EBinOp "/=" (EApp (EVar "listLen") (EVar "params")) (EVar "nArgs")))) (EApp (EVar "Some") (EApp (EApp (EVar "KindError") (EVar "loc")) (EApp (EApp (EApp (EApp (EVar "writtenKindArityMsg") (EVar "n")) (EApp (EVar "listLen") (EVar "params"))) (EVar "nArgs")) (EListLit))))) (arm PWild () (EVar "None"))))
+(DTypeSig true "reportIfaceArity" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindScope") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Int") (TyCon "Bool"))))))))
+(DFunDef false "reportIfaceArity" ((PVar "mctx") (PVar "sc") (PVar "o") (PVar "n") (PVar "loc") (PVar "nArgs")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "ifaceArityError") (EVar "sc")) (EVar "o")) (EVar "n")) (EVar "loc")) (EVar "nArgs")) (arm (PCon "Some" (PCon "KindError" (PVar "at") (PVar "msg"))) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "TWrittenKindMismatch")) (EVar "at")) (EVar "msg"))) (DoExpr (EVar "True")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "constraintArgKinds" (TyFun (TyCon "KindJudge") (TyFun (TyCon "Constraint") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "Kind")) (TyCon "Ty"))))))
 (DFunDef false "constraintArgKinds" ((PVar "kj") (PRec "Constraint" ((rf "constraintHead" (PVar "n")) (rf "constraintOrigin" (PVar "o")) (rf "constraintArgs" (PVar "args"))) false)) (EBlock (DoLet false false (PVar "kinds") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EFieldAccess (EFieldAccess (EVar "kj") "kjScope") "ksIfaces") (EVar "o")) (EVar "n")))) (DoExpr (EApp (EApp (EVar "mapWithIndex") (ELam ((PVar "i") (PVar "arg")) (ETuple (EApp (EApp (EVar "get") (EVar "i")) (EVar "kinds")) (EVar "arg")))) (EVar "args")))))
 (DTypeSig false "clashingVars" (TyFun (TyCon "KindJudge") (TyFun (TyApp (TyCon "List") (TyCon "Constraint")) (TyApp (TyCon "List") (TyCon "String")))))

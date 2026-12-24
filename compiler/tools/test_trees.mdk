@@ -25,8 +25,9 @@ import frontend.resolve.{
   resolvedErrorsByModule, resolvedModules
 }
 import driver.loader.{
-  loadProgramFilesLocatedCachedSourcesNotesE, stdlibOwnership, fileOwnership,
-  dropPathTriple, modIdToPath, canonicalPathId, readDeps, findProjectRootOrSelf
+  entryFileOf, loadProgramFilesLocatedCachedSourcesNotesE, stdlibOwnership,
+  fileOwnership, dropPathTriple, modIdToPath, canonicalPathId, readDeps,
+  findProjectRootOrSelf
 }
 import driver.package_graph.{entryDirOfRoots}
 import driver.interface_files.{
@@ -259,7 +260,8 @@ singleFileGate prelude target =
       front.foDiags
   let diags = flatMap snd judged
   if isNonEmptyL (filter diagIsError diags) then
-    Err (TestDiagnosticError [(target.path, target.source, diags)])
+    let file = entryFileOf target.roots target.path
+    Err (TestDiagnosticError [(file, target.source, diags)])
   else
     Ok (map fst front.foDriven)
 

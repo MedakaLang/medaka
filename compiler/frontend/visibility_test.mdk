@@ -175,6 +175,14 @@ test "a public extern is named" =
     ["foo"]
     (exportedValueNames (declsOf "export extern foo : Int -> Int"))
 
+test "a declaration of a name only desugar writes is no export" =
+  let program =
+    "export extern __setRef__ : Ref a -> a -> Unit\nexport extern __fallthrough__ : Unit -> a\nexport extern foo : Int -> Int"
+  expectAll [
+    expectEqual ["foo"] (exportedValueNames (declsOf program)),
+    expectEqual ["foo"] (flatMap nsValues.nsFullOf (declsOf program)),
+  ]
+
 test "an attribute over a public definition is looked through" =
   expectEqual
     ["h"]

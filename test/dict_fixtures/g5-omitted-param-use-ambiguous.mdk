@@ -1,0 +1,31 @@
+-- §4.1 G5 and §3 Reject: `top : K a b => a -> String`, and two instances of `K Foo`
+-- differ only at `b`.  The use leaves `?b` undetermined, so it is the use that is
+-- ambiguous.  Hand-derived: REJECT on all three verbs, T-AMBIGUOUS-INSTANCE at the
+-- `top` in `main`.
+interface K a b where
+  k : a -> String
+  mk : b -> a
+
+data Box a = Box a
+
+data Foo = Foo
+
+impl K (Box Int) Bool where
+  k _ = "box int"
+  mk _ = Box 2
+
+impl K (Box String) Int where
+  k _ = "box string"
+  mk _ = Box "s"
+
+impl K Foo Int where
+  k _ = "foo"
+  mk _ = Foo
+
+impl K Foo Bool where
+  k _ = "other"
+  mk _ = Foo
+
+top x = k x
+
+main = println (top (Box "s") ++ top Foo)

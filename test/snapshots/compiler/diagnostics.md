@@ -1,5 +1,5 @@
 # META
-source_lines=4096
+source_lines=4097
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -2759,6 +2759,7 @@ isRawPassCode RCannotDerive = True
 isRawPassCode WGuardInexhaustive = True
 isRawPassCode WNonexhaustiveClauses = True
 isRawPassCode WPreludeMethodShadow = True
+isRawPassCode WUnreachableClause = True
 isRawPassCode _ = False
 
 -- The rows of [diags] that `rawTreeDiags` gave, in the form a file carries.
@@ -3411,9 +3412,9 @@ renderTripleWarnings (path, src, diags) =
 -- returns every diagnostic the elaboration left standing, each with its own `Loc` —
 -- so this renders it located, through the same face `check` uses.
 --
--- The `analyzeProject` re-run this used to prefer over the residual is gone with the
--- second typecheck it belonged to: the per-module errors the caller already rendered
--- ARE that pass's output, and they were empty on every path that reaches here.
+-- No second typecheck is consulted: the per-module errors the caller already
+-- rendered are that pass's output, and they are empty on every path that
+-- reaches here.
 export
 residualOrGeneric : List (String, String) ->
   String ->
@@ -4530,6 +4531,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "isRawPassCode" ((PCon "WGuardInexhaustive")) (EVar "True"))
 (DFunDef false "isRawPassCode" ((PCon "WNonexhaustiveClauses")) (EVar "True"))
 (DFunDef false "isRawPassCode" ((PCon "WPreludeMethodShadow")) (EVar "True"))
+(DFunDef false "isRawPassCode" ((PCon "WUnreachableClause")) (EVar "True"))
 (DFunDef false "isRawPassCode" (PWild) (EVar "False"))
 (DTypeSig true "rawPassRows" (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))
 (DFunDef false "rawPassRows" () (EApp (EVar "filterMap") (EVar "rawPassRow")))
@@ -5239,6 +5241,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "isRawPassCode" ((PCon "WGuardInexhaustive")) (EVar "True"))
 (DFunDef false "isRawPassCode" ((PCon "WNonexhaustiveClauses")) (EVar "True"))
 (DFunDef false "isRawPassCode" ((PCon "WPreludeMethodShadow")) (EVar "True"))
+(DFunDef false "isRawPassCode" ((PCon "WUnreachableClause")) (EVar "True"))
 (DFunDef false "isRawPassCode" (PWild) (EVar "False"))
 (DTypeSig true "rawPassRows" (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))
 (DFunDef false "rawPassRows" () (EApp (EMethodRef "filterMap") (EVar "rawPassRow")))

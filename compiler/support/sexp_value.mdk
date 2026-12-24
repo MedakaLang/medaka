@@ -38,7 +38,7 @@ isBackslashByte : Int -> Bool
 isBackslashByte b = b == 92
 
 isWsByte : Int -> Bool
-isWsByte b = b == 32 || b == 10 || b == 9 || b == 13
+isWsByte b = b == 32 || b == 10 || b == 9
 
 -- Bytes that end a bare atom or force quoting.
 isSpecialByte : Int -> Bool
@@ -122,9 +122,10 @@ bareEnd b n p0 = go p0
       | p < n && not (isSpecialByte (byteBlockGetUnsafe p b)) = go (p + 1)
       | otherwise = p
 
--- A bare atom may not run into a quote, `;` or `\`.
+-- A bare atom may not run into a quote, `;`, `\` or a carriage return, which the
+-- renderer writes only escaped.
 isStrayByte : Int -> Bool
-isStrayByte b = isQuoteByte b || isSemiByte b || isBackslashByte b
+isStrayByte b = isQuoteByte b || isSemiByte b || isBackslashByte b || b == 13
 
 -- From just after an opening quote: the index of the closing quote and whether
 -- an escape occurred, or `(-1, _)` when the string never closes, or
@@ -480,13 +481,14 @@ expectAtom : String -> SExp -> Result SexpError String
 expectAtom _ (SAtom s) = Ok s
 expectAtom path _ = shapeError path "expected an atom"
 
+-- An integer in the one spelling the encoders write (`intToString`).
 export
 atomInt : String -> SExp -> Result SexpError Int
 atomInt path node = do
   s <- expectAtom path node
   match stringToInt s
-    Some n => Ok n
-    None => shapeError path "expected an integer"
+    Some n if intToString n == s => Ok n
+    _ => shapeError path "expected an integer"
 
 export
 atomBool : String -> SExp -> Result SexpError Bool

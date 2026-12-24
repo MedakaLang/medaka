@@ -1719,8 +1719,7 @@ runtimeRoots ctx acc loc symbol args =
     Some key if contains key ["shiftRight", "intShiftRight"] =>
       needInt acc "right"
     Some "panic" => locatedTrap acc loc
-    Some "stringSliceBytes" if sitePackable loc =>
-      need (needSite acc) "strSliceAtRuntimeLines"
+    Some "stringSliceBytes" => need (needSite acc) "strSliceAtRuntimeLines"
     Some "indexError" => locatedTrap acc loc
     Some key if key == "indexErrorAt" || key == "sliceError" =>
       need (locatedTrap acc loc) "trapIntRuntimeLines"
@@ -2447,7 +2446,7 @@ helperNamedUses _ "ioRuntimeLines" = [(WasmType "boxint", 3)]
 helperNamedUses _ "ioStrRuntimeLines" =
   [(WasmType "str", 5), (WasmType "u8arr", 6)]
 helperNamedUses _ "strLeafRuntimeLines" =
-  [(WasmType "str", 52), (WasmType "u8arr", 83)]
+  [(WasmType "str", 52), (WasmType "u8arr", 81)]
 helperNamedUses _ "strConcatRuntimeLines" =
   [(WasmType "C_Cons", 9), (WasmType "str", 8), (WasmType "u8arr", 5)]
 helperNamedUses _ "appendRuntimeLines" =

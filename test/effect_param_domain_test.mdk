@@ -202,3 +202,26 @@ test "IO cannot be declared as an effect" = expectCheckReject (fixture
   "declare_io_reject.mdk") [
   "duplicate definition of `IO`; rename this built-in effect label",
 ]
+
+test "Every member of a recursive group keeps the relation both mention" = expectCheckTypes
+  "recursive_group_shared_relation.mdk"
+  [
+    "even : (Num a, Ord a, b <= d) => Dir d -> a -> Dir b -> <FileRead d> Result String String",
+    "odd : (Num a, Ord a, b <= d) => Dir d -> a -> Dir b -> <FileRead d> Result String String",
+    "viaLocal : Unit -> <FileRead \"cfg/*\"> Result String String",
+  ]
+
+test "A use of any member owes the relation the group keeps" = expectCheckReject
+  (fixture "recursive_group_shared_relation_reject.mdk")
+  [
+    "`outer` needs \"etc/passwd\" to lie within \"cfg/*\" here",
+    "`even` needs \"etc/passwd\" to lie within \"cfg/*\" here",
+    "`odd` needs \"etc/passwd\" to lie within \"cfg/*\" here",
+  ]
+
+test "A relation some member cannot state is decided in the group" = expectCheckTypes
+  "recursive_group_partial_relation.mdk"
+  [
+    "q1 : (Num a, Ord a) => Dir d -> a -> Dir d -> <FileRead d> Result String String",
+    "q2 : (Num a, Ord a) => Dir d -> a -> <FileRead d> Result String String",
+  ]

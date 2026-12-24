@@ -964,15 +964,15 @@ checkSuperKinds : ModuleCtx ->
 checkSuperKinds mctx sc prog name own methods xs0 = go xs0
   where
     go [] = ()
-    go ((Super { superHead = sh, superParams = sps, superOrigin = so }) :: rest) =
-      if declaresIface prog sh then
+    go ((Super { superHead = sh, superParams = sps, superOrigin = so, superLoc = loc }) :: rest) =
+      if not (reportIfaceArity mctx sc so sh loc (listLen sps))
+        && declaresIface prog sh then
         let subKinds = map (p => optionOr KType (lookupAssoc p own)) sps
         let superKinds = optionOr [] (sc.ksIfaces so sh)
-        if listLen subKinds == listLen superKinds
-          && not
-            (allList
-              (pair => kindEq (fst pair) (snd pair))
-              (zipL subKinds superKinds)) then
+        if not
+          (allList
+            (pair => kindEq (fst pair) (snd pair))
+            (zipL subKinds superKinds)) then
           pushTypeErrorOnceAt
             mctx
             TEffectKindMismatch
@@ -2841,15 +2841,51 @@ formKindError kj want (TyNamed _ t _) = kindErrorIn kj want t
 formKindError kj want (TyQual t _ _) = kindErrorIn kj want t
 formKindError _ _ _ = None
 
--- A constraint's arguments at its interface's parameter kinds, but for the variables
--- [clashing].
+-- A constraint's argument count, else its arguments at its interface's parameter
+-- kinds, but for the variables [clashing].
 constraintKindError : KindJudge -> List String -> Constraint -> Option KindError
 constraintKindError kj clashing c =
   let judge =
     (k, arg) => match arg
       TyVar v if contains v clashing => None
       _ => kindErrorIn kj k arg
-  findMap judge (constraintArgKinds kj c)
+  orElseWith (ifaceArityError
+    kj.kjScope
+    c.constraintOrigin
+    c.constraintHead
+    c.constraintLoc
+    (listLen c.constraintArgs)) (_ =>
+    findMap judge (constraintArgKinds kj c))
+
+-- The error of interface [o]/[n] written at [loc] with [nArgs] arguments, when
+-- that is not how many parameters it declares.  An interface not known here has
+-- none; resolve reports it.
+ifaceArityError : KindScope ->
+  TyConOrigin ->
+  String ->
+  Option Loc ->
+  Int ->
+  Option KindError
+ifaceArityError sc o n loc nArgs = match sc.ksIfaces o n
+  Some params if listLen params /= nArgs =>
+    Some (KindError loc (writtenKindArityMsg n (listLen params) nArgs []))
+  _ => None
+
+-- Reports an interface named in a head or a `requires` clause with the wrong
+-- number of arguments, and says whether it did.
+export
+reportIfaceArity : ModuleCtx ->
+  KindScope ->
+  TyConOrigin ->
+  String ->
+  Option Loc ->
+  Int ->
+  Bool
+reportIfaceArity mctx sc o n loc nArgs = match ifaceArityError sc o n loc nArgs
+  Some (KindError at msg) =>
+    pushTypeErrorOncePerSite mctx TWrittenKindMismatch at msg
+    True
+  None => False
 
 -- The arguments of [c], each at the kind its interface's parameter has.
 constraintArgKinds : KindJudge -> Constraint -> List (Option Kind, Ty)

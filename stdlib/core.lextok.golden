@@ -8148,33 +8148,33 @@ IDENT "lo"
 IDENT "hi"
 EQUAL
 INDENT
-IF
+LET
+IDENT "refused"
+EQUAL
+UPPER "Ref"
+UPPER "False"
+NEWLINE
+LET
+IDENT "kept"
+EQUAL
+IDENT "sliceListWithin"
+IDENT "refused"
+IDENT "xs"
 IDENT "lo"
-LT
-INT 0
-OR
 IDENT "hi"
-LT
-IDENT "lo"
+NEWLINE
+IF
+BANG
+IDENT "refused"
 THEN
-INDENT
 IDENT "sliceError"
 IDENT "lo"
 LPAREN
 IDENT "sliceLastIndex"
 IDENT "hi"
 RPAREN
-NEWLINE
-DEDENT
 ELSE
-INDENT
-IDENT "sliceListGo"
-IDENT "xs"
-INT 0
-IDENT "lo"
-IDENT "hi"
-NEWLINE
-DEDENT
+IDENT "kept"
 NEWLINE
 DEDENT
 NEWLINE
@@ -8291,8 +8291,63 @@ IDENT "hi"
 PLUS
 INT 1
 NEWLINE
+IDENT "sliceListWithin"
+COLON
+UPPER "Ref"
+UPPER "Bool"
+ARROW
+UPPER "List"
+IDENT "a"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "List"
+IDENT "a"
+NEWLINE
+IDENT "sliceListWithin"
+IDENT "refused"
+IDENT "xs"
+IDENT "lo"
+IDENT "hi"
+INDENT
+PIPE
+IDENT "lo"
+LT
+INT 0
+OR
+IDENT "hi"
+LT
+IDENT "lo"
+EQUAL
+INDENT
+IDENT "refused"
+COLONEQ
+UPPER "True"
+NEWLINE
+LBRACKET
+RBRACKET
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "sliceListGo"
+IDENT "refused"
+IDENT "xs"
+INT 0
+IDENT "lo"
+IDENT "hi"
+NEWLINE
+DEDENT
+NEWLINE
 IDENT "sliceListGo"
 COLON
+UPPER "Ref"
+UPPER "Bool"
+ARROW
 UPPER "List"
 IDENT "a"
 ARROW
@@ -8306,10 +8361,11 @@ UPPER "List"
 IDENT "a"
 NEWLINE
 IDENT "sliceListGo"
+IDENT "refused"
 LBRACKET
 RBRACKET
 IDENT "i"
-IDENT "lo"
+UNDERSCORE
 IDENT "hi"
 INDENT
 PIPE
@@ -8323,16 +8379,20 @@ NEWLINE
 PIPE
 IDENT "otherwise"
 EQUAL
-IDENT "sliceError"
-IDENT "lo"
-LPAREN
-IDENT "sliceLastIndex"
-IDENT "hi"
-RPAREN
+INDENT
+IDENT "refused"
+COLONEQ
+UPPER "True"
+NEWLINE
+LBRACKET
+RBRACKET
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
 IDENT "sliceListGo"
+IDENT "refused"
 LPAREN
 IDENT "x"
 CONS
@@ -8358,6 +8418,7 @@ EQUAL
 IDENT "x"
 CONS
 IDENT "sliceListGo"
+IDENT "refused"
 IDENT "xs"
 LPAREN
 IDENT "i"
@@ -8371,6 +8432,7 @@ PIPE
 IDENT "otherwise"
 EQUAL
 IDENT "sliceListGo"
+IDENT "refused"
 IDENT "xs"
 LPAREN
 IDENT "i"

@@ -108,6 +108,7 @@ import list.{
   mapWithIndex,
   partition,
   somes,
+  take,
 }
 import support.util.{
   allList,
@@ -366,9 +367,8 @@ tyTabKey o n = tabKeyOf NsType o n
 --     an interface that is genuinely not in scope is reported by RESOLVE
 --     (`R-*`), so a second complaint here would be a worse-worded duplicate.
 --   * `checkGradedImplTys`' `_ =>` arm is `()`, and its own doc-comment
---     already enumerates the legitimate misses (a NON-graded interface, which
---     records an all-`KType` row and is filtered by `anyKRow`; an interface
---     with fewer parameters than the impl has type arguments).
+--     already names the legitimate miss (a NON-graded interface, which
+--     records an all-`KType` row and is filtered by `anyKRow`).
 -- "Miss ⇒ hard diagnostic" is therefore not available for either, and it is
 -- not a residual: with an identity key the ONLY new miss is "this impl's
 -- interface resolved to a module that declares no such interface", which
@@ -901,6 +901,27 @@ malformedHeadReaches aliases env iface args =
         ieRowOfIface iface row && openHeadMatches aliases (ieRowTys row) args)
       (ieRowsAll env)
 
+-- Whether the goal [args] of [iface] is one a wrong number of interface arguments
+-- explains: the goal has another number than [iface] has parameters, as a refused
+-- constraint poses it, or a head with another number agrees with it on the
+-- arguments both have.
+export
+wrongCountReaches : ClassEnv -> ImplEnv -> IfaceRef -> List Mono -> Bool
+wrongCountReaches ce env iface args =
+  match ceLookupGraph (regKeyOfTab (ifaceTabKey iface.irOrigin iface.irName)) ce
+    None => False
+    Some row =>
+      let count = listLen (ceRowTyparams row)
+      let agrees =
+        tys =>
+          let shared = min (listLen tys) (listLen args)
+          listLen tys /= count
+            && isSome (matchTyMonos (take shared tys) (take shared args))
+      listLen args /= count
+        || anyList
+          (r => ieRowOfIface iface r && agrees (ieRowTys r))
+          (ieRowsAll env)
+
 openHeadMatches : List (TabKey, AliasDecl) -> List Ty -> List Mono -> Bool
 openHeadMatches aliases tys args = match openedHead aliases tys
   Some opened => isSome (matchTyMonos opened args)
@@ -1314,9 +1335,7 @@ ceRowsOwnedBy cur env = filterList (r => ceRowOrd r == cur) env.ceRows
 -- module's ordinal.  `ceRowParamKinds` is POSITIONAL with the interface's type parameters and
 -- holds each parameter's resolved slot kinds (`ifaceParamKindsDecl`).  An
 -- out-of-range slot ABSTAINS
--- (`None`), which is the pre-existing miss policy: `checkGradedImplTys`' own
--- `_ => ()` arm already covered "an interface with fewer parameters than the
--- impl has type arguments".
+-- (`None`): the wrong number of interface arguments is `reportIfaceArity`'s error.
 export
 ceSlotKindsAt : RegKey -> Int -> Int -> ClassEnv -> Option (List Kind)
 ceSlotKindsAt key cur i env = do

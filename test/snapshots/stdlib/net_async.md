@@ -1,5 +1,5 @@
 # META
-source_lines=523
+source_lines=522
 stages=DESUGAR,MARK
 # SOURCE
 {- | TCP under the async scheduler: the `net` operations in a form that
@@ -105,10 +105,9 @@ about _ ok = ok
 
 {- | Connects to `host` on `port`, parking until the connection is made.
 
-   Looking up the address of `host` still blocks. Only the connection
-   attempt parks, which is the part an unreachable or overloaded peer can
-   hold up for a long time. When the result is an `Err`, the socket has
-   already been closed, so the caller has nothing to release. -}
+   Looking up `host` parks the task too, so a slow name server holds up no
+   other task, and the addresses it resolves to are tried in turn. When the result is an `Err`, the socket has already
+   been closed, so the caller has nothing to release. -}
 export
 connect : (host : String) ->
   Int ->
@@ -133,7 +132,7 @@ connectPending : Connection h ->
 connectPending conn =
   deferThen (liftIO (u => netConnectCheck conn)) (step => connectStep conn step)
 
--- `Ok None` is a handshake still in flight, which is why the check is asked
+-- `Ok None` is a lookup or a handshake still in flight, which is why the check is asked
 -- again after every wake rather than trusted to mean readiness: a woken task
 -- retries (stdlib/async.mdk's `Wait`), and an unconnected socket reports a
 -- zero `SO_ERROR` exactly like a connected one.
@@ -145,8 +144,8 @@ connectStep conn (Ok None) =
 connectStep conn (Ok (Some _)) = deferPure (Ok conn)
 connectStep conn (Err e) = abandonConnect conn (fromHostText e)
 
--- | `connect` that gives up after `d` with an error of kind
--- `io_error.TimedOut`.
+-- | `connect` that gives up after `d`, the lookup of `host` included, with an
+-- error of kind `io_error.TimedOut`.
 export
 connectWithin : Duration ->
   (host : String) ->

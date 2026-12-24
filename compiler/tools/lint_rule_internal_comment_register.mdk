@@ -176,17 +176,10 @@ hasHistoryPhrase l =
 -- A line that says "is used to" (and kin) describes present use, not history.
 isHistoryLine : String -> Bool
 isHistoryLine l =
-  hasHistoryPhrase l
-    && not
-      (anyInfix
-        [
-          "is used to",
-          "are used to",
-          "was used to",
-          "be used to",
-          "been used to",
-        ]
-        l)
+  hasHistoryPhrase l && not (contains "used to" l && isMatch presentUseRe l)
+
+presentUseRe : Regex
+presentUseRe = compileOrPanic "(^|[^A-Za-z0-9_])(is|are|was|be|been) used to"
 
 isRulingLine : String -> Bool
 isRulingLine = anyInfix ["refuted", "ratified", "withdrawn", "\"ruling\""]

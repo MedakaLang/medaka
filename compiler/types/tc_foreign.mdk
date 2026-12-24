@@ -21,6 +21,7 @@ import types.tc_types.{
   ModuleCtx,
 }
 import types.tc_diag_text.{ffiArrowNote}
+import types.route_key.{ifaceWordOf}
 import types.tc_diag.{pushTypeErrorAt}
 import types.tc_unify.{atomsEscape, freshAuthvar}
 import types.tc_decls_types.{
@@ -31,6 +32,7 @@ import types.tc_decls_types.{
 }
 import types.effect_authority.{Authvar(..)}
 import frontend.ast.{
+  Constraint(..),
   Decl(..),
   EffAtomTy(..),
   EffParamTy(..),
@@ -362,16 +364,44 @@ ffiSigInstance mctx cat decl =
         (namedArgOrder (signatureSpine mctx decl))))
 
 -- Two written signatures are the same type up to renaming: each an instance of
--- the other, with the same row on every arrow of the spine (`ffiSigInstance`
--- reads only the shape, and lets a declaration widen the row each arrow's
--- result carries).
+-- the other, with the same row on every arrow of the spine and the same class
+-- constraints in the same order (`ffiSigInstance` reads only the shape, and lets a
+-- declaration widen the row each arrow's result carries).
 export
 ffiSigAlphaEqual : ModuleCtx -> Ty -> Ty -> Bool
 ffiSigAlphaEqual mctx a b =
   let aliases = mctx.mcCells.aliasTableRef.value
-  isSome (ffiSigInstance mctx a b)
-    && isSome (ffiSigInstance mctx b a)
-    && sameSpineRows (ffiSpineRows aliases a) (ffiSpineRows aliases b)
+  match (ffiSigInstance mctx a b, ffiSigInstance mctx b a)
+    (Some renaming, Some _) =>
+      sameSpineRows (ffiSpineRows aliases a) (ffiSpineRows aliases b)
+        && sameConstraints
+          aliases
+          renaming
+          (ffiSigConstraints aliases a)
+          (ffiSigConstraints aliases b)
+    _ => False
+
+-- The class constraints a signature writes, in order.
+ffiSigConstraints : List (TabKey, (List String, Ty)) -> Ty -> List Constraint
+ffiSigConstraints aliases t = match expandAliasHeadTyWith aliases t
+  TyConstrained cs inner => cs ++ ffiSigConstraints aliases inner
+  TyNamed _ inner _ => ffiSigConstraints aliases inner
+  _ => []
+
+-- Whether each constraint of the first list is its counterpart in the second under
+-- [renaming], the variables of the first signature against those of the second.
+sameConstraints : List (TabKey, (List String, Ty)) ->
+  List (String, Ty) ->
+  List Constraint ->
+  List Constraint ->
+  Bool
+sameConstraints aliases renaming xs ys =
+  let same x y =
+    ifaceWordOf x.constraintOrigin x.constraintHead
+        == ifaceWordOf y.constraintOrigin y.constraintHead
+      && isSome
+        (ffiMatchTys aliases x.constraintArgs y.constraintArgs (Some renaming))
+  listLen xs == listLen ys && allList (p => same (fst p) (snd p)) (zipL xs ys)
 
 sameSpineRows : List (List EffAtomTy, List String) ->
   List (List EffAtomTy, List String) ->

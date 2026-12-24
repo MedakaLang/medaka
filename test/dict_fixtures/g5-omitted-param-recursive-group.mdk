@@ -1,0 +1,36 @@
+-- §4.1 G5 over a recursive group: `ev` and `od` share the one dictionary for
+-- `K a ?b`, with `?b` in neither type.  Two uses at types whose instances differ at
+-- `b` must not share a `?b`.  Hand-derived: ACCEPT on all three verbs; the top-level
+-- pair and the local pair print the same two lines.
+interface K a b where
+  k : a -> String
+  mk : b -> a
+
+data Box a = Box a
+
+data Foo = Foo
+
+impl K (Box Int) Bool where
+  k _ = "box int"
+  mk _ = Box 2
+
+impl K (Box String) Int where
+  k _ = "box string"
+  mk _ = Box "s"
+
+impl K Foo Int where
+  k _ = "foo"
+  mk _ = Foo
+
+ev n x = if n == 0 then k x else od (n - 1) x
+
+od n x = if n == 0 then "odd " ++ k x else ev (n - 1) x
+
+main =
+  println (ev 2 Foo)
+  println (ev 3 (Box 1))
+  println (evL 2 Foo)
+  println (evL 3 (Box 1))
+  where
+    evL n x = if n == 0 then k x else odL (n - 1) x
+    odL n x = if n == 0 then "odd " ++ k x else evL (n - 1) x

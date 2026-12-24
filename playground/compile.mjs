@@ -238,10 +238,19 @@ function nativeOnlyMessage(text) {
   return null;
 }
 
+// The compiler recurses on the nesting of what it compiles, and each statement of a
+// `defer` block nests the ones after it, so a long block runs out of the browser's
+// stack.
+const TOO_DEEP_MSG =
+  'the compiler ran out of stack on this program, which a browser keeps small: split its longest ' +
+  '`defer` block or most deeply nested expression into several functions, or build it with ' +
+  '`medaka build`, whose stack is larger';
+
 function trapDiagnostic(e) {
   const err = e && e.guestStderr ? String(e.guestStderr).trim() : '';
   const named = nativeOnlyMessage(err);
   if (named) return synthErr(named);
+  if (isStackOverflow(e)) return synthErr(TOO_DEEP_MSG);
   const msg = 'compiler trap: ' + (e && e.message || e);
   return synthErr(err ? msg + '\n' + err : msg);
 }

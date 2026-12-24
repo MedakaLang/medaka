@@ -11,7 +11,7 @@ import tools.lint_walk.{
   lintParseSource,
   lintProgramFacts,
   mkFileFacts,
-  withLocalMods,
+  withFixPlace,
 }
 import tools.lint_registry.{selectRules}
 import tools.lint_core.{memoGet}
@@ -25,12 +25,14 @@ export import tools.lint_core.{
   Finding(..),
   Fix(..),
   FixEdit(..),
+  FixPlace(..),
   Fixability(..),
   Need(..),
   Ratchet(..),
   Rule(..),
   RuleMeta(..),
   Scope(..),
+  SiblingReads(..),
   StdlibIndex(..),
   StdlibIndexError(..),
   Summary(..),
@@ -38,6 +40,7 @@ export import tools.lint_core.{
   emptyStdlibIndex,
   maxApplicability,
   mkStdlibIndex,
+  noPlace,
   projectIndexOf,
   ruleMetaName,
 }
@@ -64,6 +67,7 @@ export import tools.lint_walk.{
   factDirectives,
   fileSummaries,
   findingToDiag,
+  fixPlaceOf,
   indexForRoster,
   indexForRun,
   indexKeyFor,
@@ -75,6 +79,8 @@ export import tools.lint_walk.{
   lintProgramFacts,
   lintProgramRanked,
   lintToLines,
+  siblingReadsOf,
+  testSiblingSource,
   mergeProjectIntoTriples,
   mkFileFacts,
   mkFileFactsAt,
@@ -98,25 +104,25 @@ export import tools.lint_walk.{
 -- A source fixed to its fixed point: the span edits of the active rules first,
 -- then the whole-declaration fixers over the result.  Returns the fixed source
 -- and the number of fixes made, or why it was left alone.  The CLI's `--fix` and
--- the fixture drivers share this one path.  `localMods` names the source's
--- `import m.*` modules that are files of the project (`projectWildMods`).
+-- the fixture drivers share this one path.  `place` holds what the
+-- rules read of the files around the source (`fixPlaceOf`).
 export
 fixSource : StdlibIndex ->
   Applicability ->
   List String ->
   List String ->
-  List String ->
+  FixPlace ->
   String ->
   String ->
   Result String LF.FixRun
-fixSource idx limit only disable localMods path src = match lintParseSource src
+fixSource idx limit only disable place path src = match lintParseSource src
   Err e => Err (parseFailure src path e)
   Ok parsed =>
     let editRules = filter emitsEdits (selectRules only disable)
     if isEmpty editRules then
       wholeDeclFix only disable (LF.Settled src 0) parsed
     else match (LF.applyFixes
-      (editLinter idx editRules localMods src parsed)
+      (editLinter idx editRules place src parsed)
       limit
       path
       src)
@@ -161,15 +167,15 @@ export
 fixLeftovers : StdlibIndex ->
   List String ->
   List String ->
-  List String ->
+  FixPlace ->
   String ->
   String ->
   List (Option Applicability)
-fixLeftovers idx only disable localMods path src = match lintParseSource src
+fixLeftovers idx only disable place path src = match lintParseSource src
   Err _ => []
   Ok parsed =>
     let found =
-      editFindings idx (selectRules only disable) localMods path src parsed
+      editFindings idx (selectRules only disable) place path src parsed
     map
       (f => map (fx => fx.fixApplicability) (memoGet f.fix))
       (LF.demoteOverComments path src found)
@@ -188,26 +194,26 @@ emitsEdits r = match r.meta.fixability
 -- reads again.
 editLinter : StdlibIndex ->
   List Rule ->
-  List String ->
+  FixPlace ->
   String ->
   (List Decl, Positions) ->
   String ->
   String ->
   Result String (List Finding)
-editLinter idx rules localMods first parsed path src =
+editLinter idx rules place first parsed path src =
   if src == first then
-    Ok (editFindings idx rules localMods path src parsed)
+    Ok (editFindings idx rules place path src parsed)
   else match lintParseSource src
     Err e => Err (parseFailure src path e)
-    Ok reparsed => Ok (editFindings idx rules localMods path src reparsed)
+    Ok reparsed => Ok (editFindings idx rules place path src reparsed)
 
 editFindings : StdlibIndex ->
   List Rule ->
-  List String ->
+  FixPlace ->
   String ->
   String ->
   (List Decl, Positions) ->
   List Finding
-editFindings idx rules localMods path src (decls, pos) =
-  let facts = withLocalMods localMods (mkFileFacts src decls pos)
+editFindings idx rules place path src (decls, pos) =
+  let facts = withFixPlace place (mkFileFacts src decls pos)
   applySuppressions facts (lintProgramFacts idx rules path facts pos decls)

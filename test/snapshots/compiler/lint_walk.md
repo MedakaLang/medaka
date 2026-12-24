@@ -1,5 +1,5 @@
 # META
-source_lines=1936
+source_lines=2009
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_walk.mdk — the lint runner: `lintProgram*` and the one
@@ -23,6 +23,7 @@ import frontend.ast.{
   Pat,
   bareDecl,
 }
+import frontend.import_qualifier.{importedModule}
 import frontend.ast_walk.{
   BodyOwner(..),
   DeclBody(..),
@@ -96,13 +97,15 @@ import support.util.{
 }
 import hash_map.{HashMap, new, get, insertInPlace, has}
 import hash_set as HS
-import list.{take, drop, indexed, unique, uniqueBy}
+import list.{take, drop, indexed, last, unique, uniqueBy}
 import string.{indexOf, lines, split as splitString, stripPrefix}
 import array.{fromList}
 import tools.printer.{declToString}
-import support.path.{dirOf, canonicalOrSelf}
+import support.path.{baseOf, chopExt, dirOf, canonicalOrSelf}
 import frontend.marker.{declRefs}
 import frontend.exhaust.{Oracle, buildOracle}
+import frontend.resolve.{usePathsOf}
+import frontend.visibility.{useMemberName}
 import support.stage_count.{stageBump}
 import frontend.lexer.{
   Comment,
@@ -116,7 +119,10 @@ import tools.lint_core.{
   DirScope(..),
   Directive(..),
   FileFacts(..),
+  FixPlace(..),
+  SiblingReads(..),
   Finding(..),
+  Memo,
   Fix(..),
   Fixability(..),
   ProjectRule(..),
@@ -137,6 +143,7 @@ import tools.lint_core.{
   memoGet,
   memoMap,
   memoNew,
+  memoReady,
   mkStdlibIndex,
   mkStdlibIndexDeps,
   projectIndexOf,
@@ -209,6 +216,7 @@ mkFileFacts src prog pos =
     ffLocalMods = [],
     ffCanonPath = "",
     ffStdlibRel = None,
+    ffSiblingReads = memoReady (SiblingNames []),
   }
 
 -- The dotted names of the program's `import m.*` modules that resolve to a file
@@ -278,11 +286,76 @@ export
 underStdlibDir : String -> <IO> Bool
 underStdlibDir path = isSome (stdlibRelOf path)
 
--- `facts` knowing the canonical path of the file at `path` and its place in the
--- stdlib.
+-- `facts` knowing the canonical path of the file at `path`, its place in the
+-- stdlib and what its test sibling reads.
 withFilePlace : String -> FileFacts -> <IO> FileFacts
 withFilePlace path ff =
-  withStdlibRel path (withCanonPath (canonicalOrSelf path) ff)
+  let canon = canonicalOrSelf path
+  let sibling = testSiblingSource path
+  withStdlibRel path (withCanonPath canon ff)
+    |> withSiblingReads (memoNew (_ => siblingReadsOf canon sibling))
+
+-- The source of the test sibling of the file at `path`, "" when it has none.
+-- The loader pairs the two by canonical directory (`loader.siblingSubjectId`).
+export
+testSiblingSource : String -> <IO> String
+testSiblingSource path =
+  let stem = chopExt (canonicalOrSelf path)
+  if endsWith "_test" stem then
+    ""
+  else
+    resultOr "" (readFile "\{stem}_test.mdk")
+
+-- What the test sibling whose source is `sibling` reads through the file at
+-- the canonical `path`.  A sibling that does not parse may read anything.
+export
+siblingReadsOf : String -> String -> SiblingReads
+siblingReadsOf path sibling = match lintParseSource sibling
+  Err _ => SiblingAny
+  Ok (decls, _) =>
+    let subject = baseOf (chopExt path)
+    decls
+      |> map bareDecl
+      |> usePathsOf
+      |> filter (importsFrom subject)
+      |> fold (seen path => joinReads seen (readsOfPath path)) (SiblingNames [])
+
+readsOfPath : UsePath -> SiblingReads
+readsOfPath (UseGroup _ members) = SiblingNames (map useMemberName members)
+readsOfPath _ = SiblingAny
+
+joinReads : SiblingReads -> SiblingReads -> SiblingReads
+joinReads (SiblingNames a) (SiblingNames b) = SiblingNames (a ++ b)
+joinReads _ _ = SiblingAny
+
+-- Whether an import may read the module whose last path segment is `subject`.
+-- `import a.b` reads `a.b` or the name `b` of `a`, so either segment counts.
+importsFrom : String -> UsePath -> Bool
+importsFrom subject (UseName ns) = elem subject ns
+importsFrom subject path = last (importedModule path) == Some subject
+
+withSiblingReads : Memo SiblingReads -> FileFacts -> FileFacts
+withSiblingReads reads ff = { ff | ffSiblingReads = reads }
+
+-- What a fix of the source `src` at `path` has to know about the files around
+-- it.  A source that does not parse has nothing to fix.
+export
+fixPlaceOf : String -> String -> <IO> FixPlace
+fixPlaceOf path src = FixPlace {
+  fpLocalMods = match lintParseSource src
+    Ok (decls, _) => projectWildMods path decls
+    Err _ => [],
+  fpSiblingReads =
+    siblingReadsOf (canonicalOrSelf path) (testSiblingSource path),
+}
+
+-- `facts` knowing the files around their source.
+export
+withFixPlace : FixPlace -> FileFacts -> FileFacts
+withFixPlace place ff =
+  withSiblingReads
+    (memoReady place.fpSiblingReads)
+    (withLocalMods place.fpLocalMods ff)
 
 -- `mkFileFacts` for a file on disk, reading which wildcard imports are the
 -- project's own modules.
@@ -1941,6 +2014,7 @@ appendIfPath file diag (path, src, diags) =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Ty" true) (mem "UsePath" true) (mem "UseMember" true) (mem "useMemberLocal" false) (mem "IfaceMethod" true) (mem "Decl" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Pat" false) (mem "bareDecl" false))))
+(DUse false (UseGroup ("frontend" "import_qualifier") ((mem "importedModule" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "ExprKind" true) (mem "childExprs" false) (mem "declBodies" false) (mem "exprKind" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false) (mem "declPosEndLine" false) (mem "parseWithPositions" false) (mem "parseResultPairs" false) (mem "parseWithPositionsOptPairs" false) (mem "prescanErrorPairs" false) (mem "ParseError" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false) (mem "canonicalPathId" false) (mem "loadErrorMessage" false) (mem "loadErrorSite" false) (mem "moduleFileOf" false) (mem "packageFaultsOf" false) (mem "projectRootOfPath" false) (mem "readDeps" false) (mem "readSourceE" false) (mem "sourceNotUtf8Message" false) (mem "targetSearchRoots" false))))
@@ -1952,23 +2026,25 @@ appendIfPath file diag (path, src, diags) =
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "joinNl" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "reverseL" false) (mem "splitNl" false) (mem "joinWith" false) (mem "startsWith" false) (mem "endsWith" false) (mem "dedup" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "insertInPlace" false) (mem "has" false))))
 (DUse false (UseAlias ("hash_set") "HS"))
-(DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false) (mem "indexed" false) (mem "unique" false) (mem "uniqueBy" false))))
+(DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false) (mem "indexed" false) (mem "last" false) (mem "unique" false) (mem "uniqueBy" false))))
 (DUse false (UseGroup ("string") ((mem "indexOf" false) (mem "lines" false) (mem "split" false "splitString") (mem "stripPrefix" false))))
 (DUse false (UseGroup ("array") ((mem "fromList" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "declToString" false))))
-(DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "canonicalOrSelf" false))))
+(DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "chopExt" false) (mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "Oracle" false) (mem "buildOracle" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "usePathsOf" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "useMemberName" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "collectComments" false) (mem "tokenizeWithOffsetPairs" false) (mem "commentLine" false) (mem "commentText" false))))
-(DUse false (UseGroup ("tools" "lint_core") ((mem "Ctx" true) (mem "DirScope" true) (mem "Directive" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fix" true) (mem "Fixability" true) (mem "ProjectRule" true) (mem "Rule" true) (mem "RuleCheck" true) (mem "RuleMeta" false) (mem "StdlibIndex" true) (mem "Summary" false) (mem "StdlibIndexError" true) (mem "Visitor" true) (mem "factDeclLocs" false) (mem "fixToDiagFix" false) (mem "findingFixOf" false) (mem "factScopes" false) (mem "clampApplicability" false) (mem "emptyStdlibIndex" false) (mem "maxApplicability" false) (mem "memoGet" false) (mem "memoMap" false) (mem "memoNew" false) (mem "mkStdlibIndex" false) (mem "mkStdlibIndexDeps" false) (mem "projectIndexOf" false) (mem "stdlibIndexFingerprint" false) (mem "stdlibLocalModAsked" false) (mem "withStdlibLocalMods" false) (mem "needsProjectIndex" false) (mem "needsScopes" false) (mem "needsStdlibIndex" false) (mem "needsWildIndex" false) (mem "readsIndex" false))))
+(DUse false (UseGroup ("tools" "lint_core") ((mem "Ctx" true) (mem "DirScope" true) (mem "Directive" true) (mem "FileFacts" true) (mem "FixPlace" true) (mem "SiblingReads" true) (mem "Finding" true) (mem "Memo" false) (mem "Fix" true) (mem "Fixability" true) (mem "ProjectRule" true) (mem "Rule" true) (mem "RuleCheck" true) (mem "RuleMeta" false) (mem "StdlibIndex" true) (mem "Summary" false) (mem "StdlibIndexError" true) (mem "Visitor" true) (mem "factDeclLocs" false) (mem "fixToDiagFix" false) (mem "findingFixOf" false) (mem "factScopes" false) (mem "clampApplicability" false) (mem "emptyStdlibIndex" false) (mem "maxApplicability" false) (mem "memoGet" false) (mem "memoMap" false) (mem "memoNew" false) (mem "memoReady" false) (mem "mkStdlibIndex" false) (mem "mkStdlibIndexDeps" false) (mem "projectIndexOf" false) (mem "stdlibIndexFingerprint" false) (mem "stdlibLocalModAsked" false) (mem "withStdlibLocalMods" false) (mem "needsProjectIndex" false) (mem "needsScopes" false) (mem "needsStdlibIndex" false) (mem "needsWildIndex" false) (mem "readsIndex" false))))
 (DUse false (UseGroup ("tools" "lint_scope") ((mem "Binder" true) (mem "BinderKind" true) (mem "FileScopes" false) (mem "Use" true) (mem "bindersNamed" false) (mem "bindersNamedIn" false) (mem "buildScopes" false) (mem "usesNamedIn" false) (mem "wildImports" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "codePortions" false) (mem "collectDirectives" false) (mem "collectDirectivesIn" false) (mem "signatureHeads" false) (mem "declPosSpan" false) (mem "commentBlocks" false) (mem "declLocList" false) (mem "proseComments" false) (mem "sortUniqS" false) (mem "zipDeclPos" false))))
 (DUse false (UseGroup ("tools" "lint_fix") ((mem "demoteOverComments" false))))
 (DUse false (UseGroup ("tools" "lint_dup") ((mem "dupClauseOfDecl" false))))
 (DUse false (UseGroup ("tools" "lint_registry") ((mem "allProjectRules" false) (mem "allRules" false) (mem "projectRuleActive" false) (mem "selectRules" false))))
 (DTypeSig true "mkFileFacts" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Positions") (TyCon "FileFacts")))))
-(DFunDef false "mkFileFacts" ((PVar "src") (PVar "prog") (PVar "pos")) (EBlock (DoLet false false (PVar "declLocs") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "declLocList") (EVar "pos")) (EVar "prog"))))) (DoLet false false (PVar "comments") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "collectComments") (EVar "src"))))) (DoLet false false (PVar "directives") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EApp (EVar "collectDirectivesIn") (EApp (EApp (EVar "map") (EVar "declPosSpan")) (EApp (EVar "positionsDecls") (EVar "pos")))) (EApp (EApp (EVar "signatureHeads") (EVar "prog")) (EVar "pos"))) (EApp (EVar "memoGet") (EVar "comments")))))) (DoLet false false (PVar "srcLineList") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "splitNl") (EVar "src"))))) (DoLet false false (PVar "srcLines") (EApp (EApp (EVar "memoMap") (EVar "fromList")) (EVar "srcLineList"))) (DoLet false false (PVar "codeLines") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "fromList") (EApp (EApp (EApp (EVar "codePortions") (EApp (EVar "memoGet") (EVar "srcLineList"))) (EApp (EVar "memoGet") (EVar "comments"))) (ELit (LInt 1))))))) (DoExpr (ERecordCreate "FileFacts" ((fa "ffSrc" (EVar "src")) (fa "ffComments" (EVar "comments")) (fa "ffCodeLines" (EVar "codeLines")) (fa "ffCommentBlocks" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "commentBlocks") (EApp (EVar "memoGet") (EVar "comments"))) (EApp (EVar "memoGet") (EVar "codeLines")))))) (fa "ffProseComments" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "proseComments") (EApp (EVar "memoGet") (EVar "srcLines"))) (EApp (EVar "memoGet") (EVar "comments")))))) (fa "ffOracle" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "buildOracle") (EVar "prog"))))) (fa "ffDeclLocs" (EVar "declLocs")) (fa "ffDirectives" (EVar "directives")) (fa "ffDupClauses" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "flatMap") (EVar "dupClauseOfDecl")) (EApp (EVar "memoGet") (EVar "declLocs")))))) (fa "ffScopes" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "buildScopes") (EVar "prog"))))) (fa "ffLines" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "fromList") (EApp (EVar "lines") (EVar "src")))))) (fa "ffLocalMods" (EListLit)) (fa "ffCanonPath" (ELit (LString ""))) (fa "ffStdlibRel" (EVar "None")))))))
+(DFunDef false "mkFileFacts" ((PVar "src") (PVar "prog") (PVar "pos")) (EBlock (DoLet false false (PVar "declLocs") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "declLocList") (EVar "pos")) (EVar "prog"))))) (DoLet false false (PVar "comments") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "collectComments") (EVar "src"))))) (DoLet false false (PVar "directives") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EApp (EVar "collectDirectivesIn") (EApp (EApp (EVar "map") (EVar "declPosSpan")) (EApp (EVar "positionsDecls") (EVar "pos")))) (EApp (EApp (EVar "signatureHeads") (EVar "prog")) (EVar "pos"))) (EApp (EVar "memoGet") (EVar "comments")))))) (DoLet false false (PVar "srcLineList") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "splitNl") (EVar "src"))))) (DoLet false false (PVar "srcLines") (EApp (EApp (EVar "memoMap") (EVar "fromList")) (EVar "srcLineList"))) (DoLet false false (PVar "codeLines") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "fromList") (EApp (EApp (EApp (EVar "codePortions") (EApp (EVar "memoGet") (EVar "srcLineList"))) (EApp (EVar "memoGet") (EVar "comments"))) (ELit (LInt 1))))))) (DoExpr (ERecordCreate "FileFacts" ((fa "ffSrc" (EVar "src")) (fa "ffComments" (EVar "comments")) (fa "ffCodeLines" (EVar "codeLines")) (fa "ffCommentBlocks" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "commentBlocks") (EApp (EVar "memoGet") (EVar "comments"))) (EApp (EVar "memoGet") (EVar "codeLines")))))) (fa "ffProseComments" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "proseComments") (EApp (EVar "memoGet") (EVar "srcLines"))) (EApp (EVar "memoGet") (EVar "comments")))))) (fa "ffOracle" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "buildOracle") (EVar "prog"))))) (fa "ffDeclLocs" (EVar "declLocs")) (fa "ffDirectives" (EVar "directives")) (fa "ffDupClauses" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "flatMap") (EVar "dupClauseOfDecl")) (EApp (EVar "memoGet") (EVar "declLocs")))))) (fa "ffScopes" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "buildScopes") (EVar "prog"))))) (fa "ffLines" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "fromList") (EApp (EVar "lines") (EVar "src")))))) (fa "ffLocalMods" (EListLit)) (fa "ffCanonPath" (ELit (LString ""))) (fa "ffStdlibRel" (EVar "None")) (fa "ffSiblingReads" (EApp (EVar "memoReady") (EApp (EVar "SiblingNames") (EListLit)))))))))
 (DTypeSig true "projectWildMods" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "projectWildMods" ((PVar "path") (PVar "prog")) (EMatch (EApp (EVar "wildModsOf") (EVar "prog")) (arm (PList) () (EListLit)) (arm (PVar "wild") () (EApp (EApp (EVar "localModsIn") (EApp (EApp (EVar "targetEntryRoots") (EApp (EVar "lintStdlibDir") (ELit LUnit))) (EVar "path"))) (EVar "wild")))))
 (DTypeSig true "wildModsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
@@ -1994,7 +2070,26 @@ appendIfPath file diag (path, src, diags) =
 (DTypeSig true "underStdlibDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "underStdlibDir" ((PVar "path")) (EApp (EVar "isSome") (EApp (EVar "stdlibRelOf") (EVar "path"))))
 (DTypeSig false "withFilePlace" (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyEffect ("IO") None (TyCon "FileFacts")))))
-(DFunDef false "withFilePlace" ((PVar "path") (PVar "ff")) (EApp (EApp (EVar "withStdlibRel") (EVar "path")) (EApp (EApp (EVar "withCanonPath") (EApp (EVar "canonicalOrSelf") (EVar "path"))) (EVar "ff"))))
+(DFunDef false "withFilePlace" ((PVar "path") (PVar "ff")) (EBlock (DoLet false false (PVar "canon") (EApp (EVar "canonicalOrSelf") (EVar "path"))) (DoLet false false (PVar "sibling") (EApp (EVar "testSiblingSource") (EVar "path"))) (DoExpr (EBinOp "|>" (EApp (EApp (EVar "withStdlibRel") (EVar "path")) (EApp (EApp (EVar "withCanonPath") (EVar "canon")) (EVar "ff"))) (EApp (EVar "withSiblingReads") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "siblingReadsOf") (EVar "canon")) (EVar "sibling")))))))))
+(DTypeSig true "testSiblingSource" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
+(DFunDef false "testSiblingSource" ((PVar "path")) (EBlock (DoLet false false (PVar "stem") (EApp (EVar "chopExt") (EApp (EVar "canonicalOrSelf") (EVar "path")))) (DoExpr (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "_test"))) (EVar "stem")) (ELit (LString "")) (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "readFile") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stem"))) (ELit (LString "_test.mdk")))))))))
+(DTypeSig true "siblingReadsOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "SiblingReads"))))
+(DFunDef false "siblingReadsOf" ((PVar "path") (PVar "sibling")) (EMatch (EApp (EVar "lintParseSource") (EVar "sibling")) (arm (PCon "Err" PWild) () (EVar "SiblingAny")) (arm (PCon "Ok" (PTuple (PVar "decls") PWild)) () (EBlock (DoLet false false (PVar "subject") (EApp (EVar "baseOf") (EApp (EVar "chopExt") (EVar "path")))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "decls") (EApp (EVar "map") (EVar "bareDecl"))) (EVar "usePathsOf")) (EApp (EVar "filter") (EApp (EVar "importsFrom") (EVar "subject")))) (EApp (EApp (EVar "fold") (ELam ((PVar "seen") (PVar "path")) (EApp (EApp (EVar "joinReads") (EVar "seen")) (EApp (EVar "readsOfPath") (EVar "path"))))) (EApp (EVar "SiblingNames") (EListLit)))))))))
+(DTypeSig false "readsOfPath" (TyFun (TyCon "UsePath") (TyCon "SiblingReads")))
+(DFunDef false "readsOfPath" ((PCon "UseGroup" PWild (PVar "members"))) (EApp (EVar "SiblingNames") (EApp (EApp (EVar "map") (EVar "useMemberName")) (EVar "members"))))
+(DFunDef false "readsOfPath" (PWild) (EVar "SiblingAny"))
+(DTypeSig false "joinReads" (TyFun (TyCon "SiblingReads") (TyFun (TyCon "SiblingReads") (TyCon "SiblingReads"))))
+(DFunDef false "joinReads" ((PCon "SiblingNames" (PVar "a")) (PCon "SiblingNames" (PVar "b"))) (EApp (EVar "SiblingNames") (EBinOp "++" (EVar "a") (EVar "b"))))
+(DFunDef false "joinReads" (PWild PWild) (EVar "SiblingAny"))
+(DTypeSig false "importsFrom" (TyFun (TyCon "String") (TyFun (TyCon "UsePath") (TyCon "Bool"))))
+(DFunDef false "importsFrom" ((PVar "subject") (PCon "UseName" (PVar "ns"))) (EApp (EApp (EVar "elem") (EVar "subject")) (EVar "ns")))
+(DFunDef false "importsFrom" ((PVar "subject") (PVar "path")) (EBinOp "==" (EApp (EVar "last") (EApp (EVar "importedModule") (EVar "path"))) (EApp (EVar "Some") (EVar "subject"))))
+(DTypeSig false "withSiblingReads" (TyFun (TyApp (TyCon "Memo") (TyCon "SiblingReads")) (TyFun (TyCon "FileFacts") (TyCon "FileFacts"))))
+(DFunDef false "withSiblingReads" ((PVar "reads") (PVar "ff")) (ERecordUpdate (EVar "ff") ((fa "ffSiblingReads" (EVar "reads")))))
+(DTypeSig true "fixPlaceOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FixPlace")))))
+(DFunDef false "fixPlaceOf" ((PVar "path") (PVar "src")) (ERecordCreate "FixPlace" ((fa "fpLocalMods" (EMatch (EApp (EVar "lintParseSource") (EVar "src")) (arm (PCon "Ok" (PTuple (PVar "decls") PWild)) () (EApp (EApp (EVar "projectWildMods") (EVar "path")) (EVar "decls"))) (arm (PCon "Err" PWild) () (EListLit)))) (fa "fpSiblingReads" (EApp (EApp (EVar "siblingReadsOf") (EApp (EVar "canonicalOrSelf") (EVar "path"))) (EApp (EVar "testSiblingSource") (EVar "path")))))))
+(DTypeSig true "withFixPlace" (TyFun (TyCon "FixPlace") (TyFun (TyCon "FileFacts") (TyCon "FileFacts"))))
+(DFunDef false "withFixPlace" ((PVar "place") (PVar "ff")) (EApp (EApp (EVar "withSiblingReads") (EApp (EVar "memoReady") (EFieldAccess (EVar "place") "fpSiblingReads"))) (EApp (EApp (EVar "withLocalMods") (EFieldAccess (EVar "place") "fpLocalMods")) (EVar "ff"))))
 (DTypeSig true "mkFileFactsAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Positions") (TyEffect ("IO") None (TyCon "FileFacts")))))))
 (DFunDef false "mkFileFactsAt" ((PVar "path") (PVar "src") (PVar "prog") (PVar "pos")) (EApp (EApp (EVar "withFilePlace") (EVar "path")) (EApp (EApp (EVar "withLocalMods") (EApp (EApp (EVar "projectWildMods") (EVar "path")) (EVar "prog"))) (EApp (EApp (EApp (EVar "mkFileFacts") (EVar "src")) (EVar "prog")) (EVar "pos")))))
 (DTypeSig true "mkFileFactsIn" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Positions") (TyEffect ("IO") None (TyTuple (TyCon "StdlibIndex") (TyCon "FileFacts")))))))))
@@ -2358,6 +2453,7 @@ appendIfPath file diag (path, src, diags) =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Ty" true) (mem "UsePath" true) (mem "UseMember" true) (mem "useMemberLocal" false) (mem "IfaceMethod" true) (mem "Decl" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Pat" false) (mem "bareDecl" false))))
+(DUse false (UseGroup ("frontend" "import_qualifier") ((mem "importedModule" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "ExprKind" true) (mem "childExprs" false) (mem "declBodies" false) (mem "exprKind" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false) (mem "declPosEndLine" false) (mem "parseWithPositions" false) (mem "parseResultPairs" false) (mem "parseWithPositionsOptPairs" false) (mem "prescanErrorPairs" false) (mem "ParseError" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false) (mem "canonicalPathId" false) (mem "loadErrorMessage" false) (mem "loadErrorSite" false) (mem "moduleFileOf" false) (mem "packageFaultsOf" false) (mem "projectRootOfPath" false) (mem "readDeps" false) (mem "readSourceE" false) (mem "sourceNotUtf8Message" false) (mem "targetSearchRoots" false))))
@@ -2369,23 +2465,25 @@ appendIfPath file diag (path, src, diags) =
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "joinNl" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "reverseL" false) (mem "splitNl" false) (mem "joinWith" false) (mem "startsWith" false) (mem "endsWith" false) (mem "dedup" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "insertInPlace" false) (mem "has" false))))
 (DUse false (UseAlias ("hash_set") "HS"))
-(DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false) (mem "indexed" false) (mem "unique" false) (mem "uniqueBy" false))))
+(DUse false (UseGroup ("list") ((mem "take" false) (mem "drop" false) (mem "indexed" false) (mem "last" false) (mem "unique" false) (mem "uniqueBy" false))))
 (DUse false (UseGroup ("string") ((mem "indexOf" false) (mem "lines" false) (mem "split" false "splitString") (mem "stripPrefix" false))))
 (DUse false (UseGroup ("array") ((mem "fromList" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "declToString" false))))
-(DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "canonicalOrSelf" false))))
+(DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "chopExt" false) (mem "dirOf" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "Oracle" false) (mem "buildOracle" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "usePathsOf" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "useMemberName" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "collectComments" false) (mem "tokenizeWithOffsetPairs" false) (mem "commentLine" false) (mem "commentText" false))))
-(DUse false (UseGroup ("tools" "lint_core") ((mem "Ctx" true) (mem "DirScope" true) (mem "Directive" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fix" true) (mem "Fixability" true) (mem "ProjectRule" true) (mem "Rule" true) (mem "RuleCheck" true) (mem "RuleMeta" false) (mem "StdlibIndex" true) (mem "Summary" false) (mem "StdlibIndexError" true) (mem "Visitor" true) (mem "factDeclLocs" false) (mem "fixToDiagFix" false) (mem "findingFixOf" false) (mem "factScopes" false) (mem "clampApplicability" false) (mem "emptyStdlibIndex" false) (mem "maxApplicability" false) (mem "memoGet" false) (mem "memoMap" false) (mem "memoNew" false) (mem "mkStdlibIndex" false) (mem "mkStdlibIndexDeps" false) (mem "projectIndexOf" false) (mem "stdlibIndexFingerprint" false) (mem "stdlibLocalModAsked" false) (mem "withStdlibLocalMods" false) (mem "needsProjectIndex" false) (mem "needsScopes" false) (mem "needsStdlibIndex" false) (mem "needsWildIndex" false) (mem "readsIndex" false))))
+(DUse false (UseGroup ("tools" "lint_core") ((mem "Ctx" true) (mem "DirScope" true) (mem "Directive" true) (mem "FileFacts" true) (mem "FixPlace" true) (mem "SiblingReads" true) (mem "Finding" true) (mem "Memo" false) (mem "Fix" true) (mem "Fixability" true) (mem "ProjectRule" true) (mem "Rule" true) (mem "RuleCheck" true) (mem "RuleMeta" false) (mem "StdlibIndex" true) (mem "Summary" false) (mem "StdlibIndexError" true) (mem "Visitor" true) (mem "factDeclLocs" false) (mem "fixToDiagFix" false) (mem "findingFixOf" false) (mem "factScopes" false) (mem "clampApplicability" false) (mem "emptyStdlibIndex" false) (mem "maxApplicability" false) (mem "memoGet" false) (mem "memoMap" false) (mem "memoNew" false) (mem "memoReady" false) (mem "mkStdlibIndex" false) (mem "mkStdlibIndexDeps" false) (mem "projectIndexOf" false) (mem "stdlibIndexFingerprint" false) (mem "stdlibLocalModAsked" false) (mem "withStdlibLocalMods" false) (mem "needsProjectIndex" false) (mem "needsScopes" false) (mem "needsStdlibIndex" false) (mem "needsWildIndex" false) (mem "readsIndex" false))))
 (DUse false (UseGroup ("tools" "lint_scope") ((mem "Binder" true) (mem "BinderKind" true) (mem "FileScopes" false) (mem "Use" true) (mem "bindersNamed" false) (mem "bindersNamedIn" false) (mem "buildScopes" false) (mem "usesNamedIn" false) (mem "wildImports" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "codePortions" false) (mem "collectDirectives" false) (mem "collectDirectivesIn" false) (mem "signatureHeads" false) (mem "declPosSpan" false) (mem "commentBlocks" false) (mem "declLocList" false) (mem "proseComments" false) (mem "sortUniqS" false) (mem "zipDeclPos" false))))
 (DUse false (UseGroup ("tools" "lint_fix") ((mem "demoteOverComments" false))))
 (DUse false (UseGroup ("tools" "lint_dup") ((mem "dupClauseOfDecl" false))))
 (DUse false (UseGroup ("tools" "lint_registry") ((mem "allProjectRules" false) (mem "allRules" false) (mem "projectRuleActive" false) (mem "selectRules" false))))
 (DTypeSig true "mkFileFacts" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Positions") (TyCon "FileFacts")))))
-(DFunDef false "mkFileFacts" ((PVar "src") (PVar "prog") (PVar "pos")) (EBlock (DoLet false false (PVar "declLocs") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "declLocList") (EVar "pos")) (EVar "prog"))))) (DoLet false false (PVar "comments") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "collectComments") (EVar "src"))))) (DoLet false false (PVar "directives") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EApp (EVar "collectDirectivesIn") (EApp (EApp (EMethodRef "map") (EVar "declPosSpan")) (EApp (EVar "positionsDecls") (EVar "pos")))) (EApp (EApp (EVar "signatureHeads") (EVar "prog")) (EVar "pos"))) (EApp (EVar "memoGet") (EVar "comments")))))) (DoLet false false (PVar "srcLineList") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "splitNl") (EVar "src"))))) (DoLet false false (PVar "srcLines") (EApp (EApp (EVar "memoMap") (EVar "fromList")) (EVar "srcLineList"))) (DoLet false false (PVar "codeLines") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "fromList") (EApp (EApp (EApp (EVar "codePortions") (EApp (EVar "memoGet") (EVar "srcLineList"))) (EApp (EVar "memoGet") (EVar "comments"))) (ELit (LInt 1))))))) (DoExpr (ERecordCreate "FileFacts" ((fa "ffSrc" (EVar "src")) (fa "ffComments" (EVar "comments")) (fa "ffCodeLines" (EVar "codeLines")) (fa "ffCommentBlocks" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "commentBlocks") (EApp (EVar "memoGet") (EVar "comments"))) (EApp (EVar "memoGet") (EVar "codeLines")))))) (fa "ffProseComments" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "proseComments") (EApp (EVar "memoGet") (EVar "srcLines"))) (EApp (EVar "memoGet") (EVar "comments")))))) (fa "ffOracle" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "buildOracle") (EVar "prog"))))) (fa "ffDeclLocs" (EVar "declLocs")) (fa "ffDirectives" (EVar "directives")) (fa "ffDupClauses" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EDictApp "flatMap") (EVar "dupClauseOfDecl")) (EApp (EVar "memoGet") (EVar "declLocs")))))) (fa "ffScopes" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "buildScopes") (EVar "prog"))))) (fa "ffLines" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "fromList") (EApp (EVar "lines") (EVar "src")))))) (fa "ffLocalMods" (EListLit)) (fa "ffCanonPath" (ELit (LString ""))) (fa "ffStdlibRel" (EVar "None")))))))
+(DFunDef false "mkFileFacts" ((PVar "src") (PVar "prog") (PVar "pos")) (EBlock (DoLet false false (PVar "declLocs") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "declLocList") (EVar "pos")) (EVar "prog"))))) (DoLet false false (PVar "comments") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "collectComments") (EVar "src"))))) (DoLet false false (PVar "directives") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EApp (EVar "collectDirectivesIn") (EApp (EApp (EMethodRef "map") (EVar "declPosSpan")) (EApp (EVar "positionsDecls") (EVar "pos")))) (EApp (EApp (EVar "signatureHeads") (EVar "prog")) (EVar "pos"))) (EApp (EVar "memoGet") (EVar "comments")))))) (DoLet false false (PVar "srcLineList") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "splitNl") (EVar "src"))))) (DoLet false false (PVar "srcLines") (EApp (EApp (EVar "memoMap") (EVar "fromList")) (EVar "srcLineList"))) (DoLet false false (PVar "codeLines") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "fromList") (EApp (EApp (EApp (EVar "codePortions") (EApp (EVar "memoGet") (EVar "srcLineList"))) (EApp (EVar "memoGet") (EVar "comments"))) (ELit (LInt 1))))))) (DoExpr (ERecordCreate "FileFacts" ((fa "ffSrc" (EVar "src")) (fa "ffComments" (EVar "comments")) (fa "ffCodeLines" (EVar "codeLines")) (fa "ffCommentBlocks" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "commentBlocks") (EApp (EVar "memoGet") (EVar "comments"))) (EApp (EVar "memoGet") (EVar "codeLines")))))) (fa "ffProseComments" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "proseComments") (EApp (EVar "memoGet") (EVar "srcLines"))) (EApp (EVar "memoGet") (EVar "comments")))))) (fa "ffOracle" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "buildOracle") (EVar "prog"))))) (fa "ffDeclLocs" (EVar "declLocs")) (fa "ffDirectives" (EVar "directives")) (fa "ffDupClauses" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EDictApp "flatMap") (EVar "dupClauseOfDecl")) (EApp (EVar "memoGet") (EVar "declLocs")))))) (fa "ffScopes" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "buildScopes") (EVar "prog"))))) (fa "ffLines" (EApp (EVar "memoNew") (ELam (PWild) (EApp (EVar "fromList") (EApp (EVar "lines") (EVar "src")))))) (fa "ffLocalMods" (EListLit)) (fa "ffCanonPath" (ELit (LString ""))) (fa "ffStdlibRel" (EVar "None")) (fa "ffSiblingReads" (EApp (EVar "memoReady") (EApp (EVar "SiblingNames") (EListLit)))))))))
 (DTypeSig true "projectWildMods" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "projectWildMods" ((PVar "path") (PVar "prog")) (EMatch (EApp (EVar "wildModsOf") (EVar "prog")) (arm (PList) () (EListLit)) (arm (PVar "wild") () (EApp (EApp (EVar "localModsIn") (EApp (EApp (EVar "targetEntryRoots") (EApp (EVar "lintStdlibDir") (ELit LUnit))) (EVar "path"))) (EVar "wild")))))
 (DTypeSig true "wildModsOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
@@ -2411,7 +2509,26 @@ appendIfPath file diag (path, src, diags) =
 (DTypeSig true "underStdlibDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "underStdlibDir" ((PVar "path")) (EApp (EVar "isSome") (EApp (EVar "stdlibRelOf") (EVar "path"))))
 (DTypeSig false "withFilePlace" (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyEffect ("IO") None (TyCon "FileFacts")))))
-(DFunDef false "withFilePlace" ((PVar "path") (PVar "ff")) (EApp (EApp (EVar "withStdlibRel") (EVar "path")) (EApp (EApp (EVar "withCanonPath") (EApp (EVar "canonicalOrSelf") (EVar "path"))) (EVar "ff"))))
+(DFunDef false "withFilePlace" ((PVar "path") (PVar "ff")) (EBlock (DoLet false false (PVar "canon") (EApp (EVar "canonicalOrSelf") (EVar "path"))) (DoLet false false (PVar "sibling") (EApp (EVar "testSiblingSource") (EVar "path"))) (DoExpr (EBinOp "|>" (EApp (EApp (EVar "withStdlibRel") (EVar "path")) (EApp (EApp (EVar "withCanonPath") (EVar "canon")) (EVar "ff"))) (EApp (EVar "withSiblingReads") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "siblingReadsOf") (EVar "canon")) (EVar "sibling")))))))))
+(DTypeSig true "testSiblingSource" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
+(DFunDef false "testSiblingSource" ((PVar "path")) (EBlock (DoLet false false (PVar "stem") (EApp (EVar "chopExt") (EApp (EVar "canonicalOrSelf") (EVar "path")))) (DoExpr (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "_test"))) (EVar "stem")) (ELit (LString "")) (EApp (EApp (EVar "resultOr") (ELit (LString ""))) (EApp (EVar "readFile") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stem"))) (ELit (LString "_test.mdk")))))))))
+(DTypeSig true "siblingReadsOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "SiblingReads"))))
+(DFunDef false "siblingReadsOf" ((PVar "path") (PVar "sibling")) (EMatch (EApp (EVar "lintParseSource") (EVar "sibling")) (arm (PCon "Err" PWild) () (EVar "SiblingAny")) (arm (PCon "Ok" (PTuple (PVar "decls") PWild)) () (EBlock (DoLet false false (PVar "subject") (EApp (EVar "baseOf") (EApp (EVar "chopExt") (EVar "path")))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "decls") (EApp (EMethodRef "map") (EVar "bareDecl"))) (EVar "usePathsOf")) (EApp (EMethodRef "filter") (EApp (EVar "importsFrom") (EVar "subject")))) (EApp (EApp (EMethodRef "fold") (ELam ((PVar "seen") (PVar "path")) (EApp (EApp (EVar "joinReads") (EVar "seen")) (EApp (EVar "readsOfPath") (EVar "path"))))) (EApp (EVar "SiblingNames") (EListLit)))))))))
+(DTypeSig false "readsOfPath" (TyFun (TyCon "UsePath") (TyCon "SiblingReads")))
+(DFunDef false "readsOfPath" ((PCon "UseGroup" PWild (PVar "members"))) (EApp (EVar "SiblingNames") (EApp (EApp (EMethodRef "map") (EVar "useMemberName")) (EVar "members"))))
+(DFunDef false "readsOfPath" (PWild) (EVar "SiblingAny"))
+(DTypeSig false "joinReads" (TyFun (TyCon "SiblingReads") (TyFun (TyCon "SiblingReads") (TyCon "SiblingReads"))))
+(DFunDef false "joinReads" ((PCon "SiblingNames" (PVar "a")) (PCon "SiblingNames" (PVar "b"))) (EApp (EVar "SiblingNames") (EBinOp "++" (EVar "a") (EVar "b"))))
+(DFunDef false "joinReads" (PWild PWild) (EVar "SiblingAny"))
+(DTypeSig false "importsFrom" (TyFun (TyCon "String") (TyFun (TyCon "UsePath") (TyCon "Bool"))))
+(DFunDef false "importsFrom" ((PVar "subject") (PCon "UseName" (PVar "ns"))) (EApp (EApp (EDictApp "elem") (EVar "subject")) (EVar "ns")))
+(DFunDef false "importsFrom" ((PVar "subject") (PVar "path")) (EBinOp "==" (EApp (EVar "last") (EApp (EVar "importedModule") (EVar "path"))) (EApp (EVar "Some") (EVar "subject"))))
+(DTypeSig false "withSiblingReads" (TyFun (TyApp (TyCon "Memo") (TyCon "SiblingReads")) (TyFun (TyCon "FileFacts") (TyCon "FileFacts"))))
+(DFunDef false "withSiblingReads" ((PVar "reads") (PVar "ff")) (ERecordUpdate (EVar "ff") ((fa "ffSiblingReads" (EVar "reads")))))
+(DTypeSig true "fixPlaceOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FixPlace")))))
+(DFunDef false "fixPlaceOf" ((PVar "path") (PVar "src")) (ERecordCreate "FixPlace" ((fa "fpLocalMods" (EMatch (EApp (EVar "lintParseSource") (EVar "src")) (arm (PCon "Ok" (PTuple (PVar "decls") PWild)) () (EApp (EApp (EVar "projectWildMods") (EVar "path")) (EVar "decls"))) (arm (PCon "Err" PWild) () (EListLit)))) (fa "fpSiblingReads" (EApp (EApp (EVar "siblingReadsOf") (EApp (EVar "canonicalOrSelf") (EVar "path"))) (EApp (EVar "testSiblingSource") (EVar "path")))))))
+(DTypeSig true "withFixPlace" (TyFun (TyCon "FixPlace") (TyFun (TyCon "FileFacts") (TyCon "FileFacts"))))
+(DFunDef false "withFixPlace" ((PVar "place") (PVar "ff")) (EApp (EApp (EVar "withSiblingReads") (EApp (EVar "memoReady") (EFieldAccess (EVar "place") "fpSiblingReads"))) (EApp (EApp (EVar "withLocalMods") (EFieldAccess (EVar "place") "fpLocalMods")) (EVar "ff"))))
 (DTypeSig true "mkFileFactsAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Positions") (TyEffect ("IO") None (TyCon "FileFacts")))))))
 (DFunDef false "mkFileFactsAt" ((PVar "path") (PVar "src") (PVar "prog") (PVar "pos")) (EApp (EApp (EVar "withFilePlace") (EVar "path")) (EApp (EApp (EVar "withLocalMods") (EApp (EApp (EVar "projectWildMods") (EVar "path")) (EVar "prog"))) (EApp (EApp (EApp (EVar "mkFileFacts") (EVar "src")) (EVar "prog")) (EVar "pos")))))
 (DTypeSig true "mkFileFactsIn" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Positions") (TyEffect ("IO") None (TyTuple (TyCon "StdlibIndex") (TyCon "FileFacts")))))))))

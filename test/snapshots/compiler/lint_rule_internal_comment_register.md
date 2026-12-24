@@ -1,5 +1,5 @@
 # META
-source_lines=268
+source_lines=261
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rules rule-comment-history, rule-comment-ruling, rule-comment-tombstone, rule-comment-emoji, rule-comment-draft, rule-comment-deictic, rule-comment-dead-path, rule-comment-shout, rule-comment-provenance-id: comment lines in a register that goes stale.
@@ -180,17 +180,10 @@ hasHistoryPhrase l =
 -- A line that says "is used to" (and kin) describes present use, not history.
 isHistoryLine : String -> Bool
 isHistoryLine l =
-  hasHistoryPhrase l
-    && not
-      (anyInfix
-        [
-          "is used to",
-          "are used to",
-          "was used to",
-          "be used to",
-          "been used to",
-        ]
-        l)
+  hasHistoryPhrase l && not (contains "used to" l && isMatch presentUseRe l)
+
+presentUseRe : Regex
+presentUseRe = compileOrPanic "(^|[^A-Za-z0-9_])(is|are|was|be|been) used to"
 
 isRulingLine : String -> Bool
 isRulingLine = anyInfix ["refuted", "ratified", "withdrawn", "\"ruling\""]
@@ -305,7 +298,9 @@ isUpperAt arr i = i < arrayLength arr && isUpper (arrayGetUnsafe i arr)
 (DTypeSig false "hasHistoryPhrase" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "hasHistoryPhrase" ((PVar "l")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString "Until 2026-"))) (EVar "l")) (EApp (EApp (EVar "contains") (ELit (LString "The old "))) (EVar "l"))) (EBinOp "&&" (EApp (EApp (EVar "anyInfix") (EListLit (ELit (LString "formerly")) (ELit (LString "withdrawn")) (ELit (LString "used to")))) (EVar "l")) (EApp (EApp (EVar "isMatch") (EVar "historyWordRe")) (EVar "l")))))
 (DTypeSig false "isHistoryLine" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isHistoryLine" ((PVar "l")) (EBinOp "&&" (EApp (EVar "hasHistoryPhrase") (EVar "l")) (EApp (EVar "not") (EApp (EApp (EVar "anyInfix") (EListLit (ELit (LString "is used to")) (ELit (LString "are used to")) (ELit (LString "was used to")) (ELit (LString "be used to")) (ELit (LString "been used to")))) (EVar "l")))))
+(DFunDef false "isHistoryLine" ((PVar "l")) (EBinOp "&&" (EApp (EVar "hasHistoryPhrase") (EVar "l")) (EApp (EVar "not") (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "used to"))) (EVar "l")) (EApp (EApp (EVar "isMatch") (EVar "presentUseRe")) (EVar "l"))))))
+(DTypeSig false "presentUseRe" (TyCon "Regex"))
+(DFunDef false "presentUseRe" () (EApp (EVar "compileOrPanic") (ELit (LString "(^|[^A-Za-z0-9_])(is|are|was|be|been) used to"))))
 (DTypeSig false "isRulingLine" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isRulingLine" () (EApp (EVar "anyInfix") (EListLit (ELit (LString "refuted")) (ELit (LString "ratified")) (ELit (LString "withdrawn")) (ELit (LString "\"ruling\"")))))
 (DTypeSig false "isTombstoneLine" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -373,7 +368,9 @@ isUpperAt arr i = i < arrayLength arr && isUpper (arrayGetUnsafe i arr)
 (DTypeSig false "hasHistoryPhrase" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "hasHistoryPhrase" ((PVar "l")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString "Until 2026-"))) (EVar "l")) (EApp (EApp (EVar "contains") (ELit (LString "The old "))) (EVar "l"))) (EBinOp "&&" (EApp (EApp (EVar "anyInfix") (EListLit (ELit (LString "formerly")) (ELit (LString "withdrawn")) (ELit (LString "used to")))) (EVar "l")) (EApp (EApp (EVar "isMatch") (EVar "historyWordRe")) (EVar "l")))))
 (DTypeSig false "isHistoryLine" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isHistoryLine" ((PVar "l")) (EBinOp "&&" (EApp (EVar "hasHistoryPhrase") (EVar "l")) (EApp (EVar "not") (EApp (EApp (EVar "anyInfix") (EListLit (ELit (LString "is used to")) (ELit (LString "are used to")) (ELit (LString "was used to")) (ELit (LString "be used to")) (ELit (LString "been used to")))) (EVar "l")))))
+(DFunDef false "isHistoryLine" ((PVar "l")) (EBinOp "&&" (EApp (EVar "hasHistoryPhrase") (EVar "l")) (EApp (EVar "not") (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "used to"))) (EVar "l")) (EApp (EApp (EVar "isMatch") (EVar "presentUseRe")) (EVar "l"))))))
+(DTypeSig false "presentUseRe" (TyCon "Regex"))
+(DFunDef false "presentUseRe" () (EApp (EVar "compileOrPanic") (ELit (LString "(^|[^A-Za-z0-9_])(is|are|was|be|been) used to"))))
 (DTypeSig false "isRulingLine" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isRulingLine" () (EApp (EVar "anyInfix") (EListLit (ELit (LString "refuted")) (ELit (LString "ratified")) (ELit (LString "withdrawn")) (ELit (LString "\"ruling\"")))))
 (DTypeSig false "isTombstoneLine" (TyFun (TyCon "String") (TyCon "Bool")))

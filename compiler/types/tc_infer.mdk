@@ -373,15 +373,19 @@ import types.effect_infer.{captureEffects}
 import frontend.exhaust.{
   desugarPat,
   Oracle,
+  headKey,
+  isKeyedPat,
+  noteHeadCtor,
   oracleForPats,
   patHasRange,
   patUnreachable,
   renderWitness,
+  respelledWitness,
   unreachableAlts,
   useful,
   usefulWitness,
 }
-import frontend.desugar.{exprSpanLoc}
+import frontend.desugar.{exprSpanLoc, joinLocs}
 import types.module_interface.{forgetLocalRows}
 import list.{last, somes}
 import types.effect_values.{joinProducedEnvelope}
@@ -422,10 +426,11 @@ infer env (ETuple es) = inferTuple env es
 infer env (EListLit es) = inferListLit env es
 infer env (EAnnot e ty) = inferAnnot env e ty
 infer env (EBinOp op l r (OpPlace _ ev)) = inferBinopE env ev op l r
--- An operator or a field access the parser leaves unwrapped names its own span
--- (its operand's: the operator and the field name carry none).
-infer env (EUnOp op e (OpPlace _ ev)) =
-  inferUnopE (envAtIfSome (exprSpanLoc e) env) ev op e
+-- An operator or a field access the parser leaves unwrapped names its own span:
+-- from the operator to its operand's end, and the receiver's, as the field name
+-- carries none.
+infer env (EUnOp op e (OpPlace at ev)) =
+  inferUnopE (envAtIfSome (unopSpanLoc at e) env) ev op e
 infer env (EInfix op l r) = inferInfix env op l r
 infer env (ERecordCreate name org fields) =
   inferRecordCreate env name org fields
@@ -1265,6 +1270,13 @@ operandSpan : Expr -> Option Loc
 operandSpan (e@(EApp _ _)) = exprSpanLoc e
 operandSpan e = exprLoc e
 
+-- The span of the operator written at [at] with its operand [e], or [e]'s when the
+-- source writes no operator.
+unopSpanLoc : Loc -> Expr -> Option Loc
+unopSpanLoc at e
+  | at == noDeclLoc = exprSpanLoc e
+  | otherwise = joinLocs (at :: toList (exprSpanLoc e))
+
 -- The EUnOp analogue of inferBinopE: infer the single operand, record its
 -- pending unop site (for `-`), then dispatch to inferUnop for the actual
 -- obligation/unification work (negateOp for `-`, Bool-unify for `!`).
@@ -2100,9 +2112,10 @@ buildTupleCallHint name es f x = match renderCallArgs es
 
 -- detect the tuple-call shape on the PRISTINE ft (before inferApp) and return the
 -- (help, fix) to record against the residual result type, else None.  Fires only
--- when the argument is a tuple literal of arity N ≥ 2, the callee has curried arity
--- EXACTLY N (spreading the tuple would saturate it), and its first param is not
--- itself an N-tuple (the genuine tuple-arg case), and the callee is a named spine.
+-- when the argument is a tuple literal of arity N ≥ 2, the callee takes N arguments,
+-- or more and its first param is of a known type (one that takes any type accepts the
+-- tuple), and its first param is not itself an N-tuple (the genuine tuple-arg case),
+-- and the callee is a named spine.
 tupleCallShapeHint : Expr ->
   Expr ->
   Mono ->
@@ -2110,14 +2123,21 @@ tupleCallShapeHint : Expr ->
 tupleCallShapeHint f x ft = do
   es <- tupleArgElems x
   let n = listLen es
-  if n < 2 then
+  let arity = funArity ft
+  if n < 2 || arity < n then
     None
-  else if funArity ft /= n then
+  else if arity > n && isNone (domainHeadName ft) then
     None
   else if domainIsTupleOfArity ft n then
     None
   else
     map (name => buildTupleCallHint name es f x) (appSpineName f)
+
+-- The type constructor of [ft]'s first parameter, when it is known.
+domainHeadName : Mono -> Option String
+domainHeadName ft = match normalize ft
+  TFun dom _ _ => headTyconNameMono dom
+  _ => None
 
 -- True iff the head variable of [ft]'s next parameter (`m` in `m a`) is
 -- constrained by a recorded `Thenable` obligation, read off the module's call
@@ -3018,28 +3038,6 @@ armUnreachable oracle col0 prec heads offCol dp = match headKey dp
   Some key if not offCol && not (omHasKey key heads) => False
   _ => patUnreachable oracle col0 prec dp
 
-noteHeadCtor : Pat -> OrdMap Unit -> OrdMap Unit
-noteHeadCtor (POr alts) heads = fold (h a => noteHeadCtor a h) heads alts
-noteHeadCtor p heads = match headKey p
-  Some key => omInsert key () heads
-  None => heads
-
-isKeyedPat : Pat -> Bool
-isKeyedPat (POr alts) = allList isKeyedPat alts
-isKeyedPat p = isSome (headKey p)
-
--- What a value must be headed by to match [p].  A float literal has none: `0.0` and
--- `-0.0` match each other and do not print alike.
-headKey : Pat -> Option String
-headKey (PCon c _ _) = Some "con \{c}"
-headKey (PLit (LInt n)) = Some "int \{intToString n}"
-headKey (PLit (LByte n)) = Some "byte \{intToString n}"
-headKey (PLit (LChar c)) = Some "char \{c}"
-headKey (PLit (LString s)) = Some "string \{s}"
-headKey (PLit (LFloat _ | LBool _ | LUnit | LU64 _ _ | LI64 _ _)) = None
-headKey (PVar _ _ _ | PWild | PCons _ _ | PTuple _ | PList _ | PAs _ _ _ _ | PRng _ _ _ | PRec _ _ _ _ | PAnn _ _ | POr _) =
-  None
-
 -- Only UNGUARDED arms contribute to the covered set (a guarded arm may not fire).
 armIsUnguarded : List Guard -> Bool
 armIsUnguarded [] = True
@@ -3068,7 +3066,8 @@ nonExhaustiveMsg mctx _oracle scrutTy rows binder =
     rows
     1)
     Some (w :: _) =>
-      let witnessStr = renderWitness w
+      let witnessStr =
+        renderWitness (respelledWitness mctx.mcCells.matchOracle.value w)
       if binder then
         let (msg, hint) =
           binderNonExhaustiveMsg (matchCol0Type scrutTy) witnessStr

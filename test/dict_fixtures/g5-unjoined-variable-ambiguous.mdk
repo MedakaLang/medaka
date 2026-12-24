@@ -1,0 +1,26 @@
+-- §4.1 G5: `closed` poses `K ?a Int`.  `?a` is in no type and nothing joins it to a
+-- variable `closed`'s type quantifies, so no use could determine it.  Hand-derived:
+-- REJECT on all three verbs, T-AMBIGUOUS-INSTANCE in `closed`, used or not.
+interface K a b where
+  k : a -> String
+  mk : b -> a
+
+data Box a = Box a
+
+data Foo = Foo
+
+impl K (Box Int) Bool where
+  k _ = "box int"
+  mk _ = Box 2
+
+impl K (Box String) Int where
+  k _ = "box string"
+  mk _ = Box "s"
+
+impl K Foo Int where
+  k _ = "foo"
+  mk _ = Foo
+
+closed u = k (mk 3)
+
+main = println "unused"

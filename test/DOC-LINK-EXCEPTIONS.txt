@@ -258,7 +258,6 @@ REF	test/construct_fixtures/let_else.mdk	test/check_removed_constructs.sh narrat
 REF	test/must_fail_fixtures/1154-multi-entry-requires-decl-order-decides/main.mdk	drained must-fail pin; test/dict_fixtures/s3-nary-requires-multi-entry-swapped.mdk records which pin its control was cut from
 REF	test/must_fail_fixtures/1161-sig-constraint-unsatisfiable-accepted/main.mdk	drained must-fail pin; test/dict_fixtures/s3-sig-constraint-unsatisfiable-rejects.mdk records which pin its control was cut from
 REF	test/must_fail_fixtures/1216-xmod-record-field-name-collision/claim.txt	drained must-fail pin; a test/llvm_fixtures_modules/ fixture records which pin it was cut from
-REF	test/must_fail_fixtures/1311-newtype-ctor-import-bare-unbound/claim.txt	drained must-fail pin; a test/llvm_fixtures_modules/ fixture records which pin it was cut from
 REF	test/must_fail_fixtures/1369-export-import-constrained-callee-no-dict/control.mdk	drained must-fail pin; test/dict_fixtures/s8-xmod-reexport-direct-import-constrained-control/main.mdk records which pin its control was cut from
 REF	test/must_fail_fixtures/1376-value-only-import-record-floor/claim.txt	drained must-fail pin; a test/llvm_fixtures_modules/ fixture records which pin it was cut from
 

@@ -26,6 +26,7 @@ import types.tc_env.{
   ieRowTys,
   importerMethodRows,
   malformedHeadReaches,
+  wrongCountReaches,
 }
 import types.iface_spelling.{
   ifaceHome, IfaceView(..), WrittenIface(..), writtenIface
@@ -686,16 +687,16 @@ ifaceLabelHere mctx iface =
   let rows = mctx.mcGraph.declEnvsRef.value.deIfaces.ceRows
   ifaceLabelAmong (map ceRowIface rows) iface
 
--- An impl whose head misapplies an alias is rejected where it is written, and a goal
--- it may have been meant for is not reported a second time.
+-- An impl whose head misapplies an alias, or gives its interface the wrong number of
+-- types, is rejected where it is written, and so is such a constraint.  A goal either
+-- may have been meant for is not reported a second time.
 export
 malformedImplAnswers : ModuleCtx -> IfaceRef -> List Mono -> Bool
 malformedImplAnswers mctx iface args =
-  malformedHeadReaches
-    mctx.mcGraph.declEnvsRef.value.deData.deAliases
-    mctx.mcCells.bodyImplEnvRef.value
-    iface
-    args
+  let envs = mctx.mcGraph.declEnvsRef.value
+  let impls = mctx.mcCells.bodyImplEnvRef.value
+  malformedHeadReaches envs.deData.deAliases impls iface args
+    || wrongCountReaches envs.deIfaces impls iface args
 
 -- Leaves the goal at [loc] unreported, for `malformedImplAnswers`.  Its span is kept,
 -- so the evidence hole it leaves is dropped beside the impl's own diagnostic too.

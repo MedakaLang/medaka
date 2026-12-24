@@ -4014,3 +4014,100 @@ test "an unknown interface is located at its own name wherever it is written" = 
         (interfaceSpans "f = (x : Int => x)\n"),
     ),
   ]
+
+-- The code and message of each error of [src].
+codedMessages : String -> List (String, String)
+codedMessages src =
+  map
+    (e => (codeText (resErrorCode e), ppResError e))
+    (resolveProgram [] [] (desugar (parseLocated src)))
+
+test "a type variable a declaration's head does not bind is an error" =
+  let unbound =
+    v name fix => (
+      "R-UNBOUND-TYPE-VAR",
+      "type variable `\{v}` is not a parameter of `\{name}`; declare it on the head, `\{fix} = ...`",
+    )
+  let wrap = "data Wrap a = W a\n"
+  expectEach [
+    (
+      "a constructor's field",
+      expectEqual [unbound "a" "T" "data T a"] (codedMessages "data T = T a\n"),
+    ),
+    (
+      "beside a parameter, once",
+      expectEqual
+        [unbound "b" "T" "data T a b"]
+        (codedMessages "data T a = T a b | U b\n"),
+    ),
+    (
+      "a record field",
+      expectEqual
+        [unbound "a" "R" "data R a"]
+        (codedMessages "data R = R { x : a }\n"),
+    ),
+    (
+      "a name spelled as the built-in pair's constructor",
+      expectEqual
+        [unbound "__tuple2__" "Bad" "data Bad __tuple2__"]
+        (codedMessages "data Bad = Bad (__tuple2__ Int Int)\n"),
+    ),
+    (
+      "a newtype",
+      expectEqual
+        [unbound "a" "N" "newtype N a"]
+        (codedMessages "newtype N = N a\n"),
+    ),
+    (
+      "an alias",
+      expectEqual
+        [unbound "a" "Q" "type Q a"]
+        (codedMessages "\{wrap}type Q = Wrap a\n"),
+    ),
+  ]
+
+test "a type variable of an impl's requires clause that its head does not bind is an error" =
+  let src =
+    v =>
+      """
+      data B a = B a
+      interface Sup a where
+        sup : a -> a
+      interface Sub a where
+        sub : a -> a
+      impl Sub (B c) requires Sup \{v} where
+        sub x = x
+      """
+  expectEach [
+    (
+      "not in the head",
+      expectEqual
+        [
+          (
+            "R-UNBOUND-TYPE-VAR",
+            "type variable `b` of `requires Sup` is not in the head of this `impl Sub`; a `requires` clause can only name the head's type variables",
+          ),
+        ]
+        (codedMessages (src "b")),
+    ),
+    ("in the head", expectEqual [] (codedMessages (src "c"))),
+  ]
+
+test "a phantom parameter, a named argument and an effect parameter are bound" = expectEach
+  [
+    ("a phantom", expectEqual [] (codedMessages "data T a = T\n")),
+    (
+      "a named argument read to its right",
+      expectEqual
+        []
+        (codedMessages "data T = T ((p : String) -> <FileRead p> Bool)\n"
+          |> filter ((code, _) => code == "R-UNBOUND-TYPE-VAR")),
+    ),
+    (
+      "a declared effect parameter",
+      expectEqual
+        []
+        (codedMessages "data Box (e : Effect) a = Mk (Unit -> <e> a)\n"
+          |> filter ((code, _) => code == "R-UNBOUND-TYPE-VAR")),
+    ),
+  ]

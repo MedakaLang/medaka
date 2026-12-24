@@ -2,7 +2,7 @@
 -- (`[P-TEST-SIBLING]`, AGENTS.md).  Each row parses a small program, takes the
 -- first `let _ =` of its first block and checks the verdict and the block kind.
 
-import test.{expectEqual, expectTrue, expectFalse}
+import test.{expectEqual}
 import frontend.ast.{
   Decl(..), DoStmt(..), Expr(..), Loc, Pat(..), Ty, noDeclLoc
 }
@@ -16,9 +16,7 @@ import tools.lint_calls.{
   discardClass,
   discardOf,
   discardVerdict,
-  inPlainBlock,
 }
-import tools.lint_core.{Ctx(..)}
 import list.{findMap}
 import tools.lint_index.{ProjectIndex, stdlibKeptRows}
 import tools.lint_index_test.{mkProjectIndex, declRows}
@@ -290,12 +288,6 @@ test "a let underscore of a Unit call is a Unit discard" =
 test "a let underscore with a zero-width span is no discard" =
   expectEqual None (discardClassOf (withLoc noDeclLoc))
 
-test "the ctx fact says plain block for a bare-block parent" =
-  expectTrue (inPlainBlock (ctxWithParent (Some KBlock)))
-
-test "the ctx fact says do for a do-block parent" =
-  expectFalse (inPlainBlock (ctxWithParent (Some KDo)))
-
 test "result and option and unit classify" =
   expectEqual
     [ClassUnit, ClassResult, ClassOption, ClassOther]
@@ -305,18 +297,6 @@ classOfSig : String -> DiscardClass
 classOfSig t = match tyOfSig t
   Some ty => discardClass ty
   None => ClassOther
-
-ctxWithParent : Option ExprKind -> Ctx
-ctxWithParent parent = Ctx {
-  ctxDeclName = "",
-  ctxParams = [],
-  ctxInTest = False,
-  ctxParent = parent,
-  ctxSpan = None,
-  ctxOwn = None,
-  ctxDeclLoc = None,
-  ctxBinding = None,
-}
 
 -- The verdict of the first `let _ =` of `src`, a module `m` of a project whose
 -- other modules are `others` (module id, source).
@@ -352,6 +332,54 @@ step : Int -> Unit
 step _ = ()
 """,
 )
+
+-- A project that declares its own `Result`: the discard rules read the prelude's
+-- by name, so a call whose result may be the project's own abstains.
+test "a result type the callee's module declares itself abstains" =
+  expectEqual
+    (Some (Abstain OwnType))
+    (probeProject
+      []
+      """
+data Result = Good | Bad Int
+
+f : Int -> Result
+f n = Bad n
+
+main =
+  let _ = f 1
+  ()
+""")
+
+test "a result type another module exports abstains" =
+  expectEqual
+    (Some (Abstain OwnType))
+    (probeProject
+      [("own", "public export data Result = Good | Bad Int\n")]
+      """
+import own.{Result(..)}
+
+f : Int -> Result
+f n = Bad n
+
+main =
+  let _ = f 1
+  ()
+""")
+
+test "a type another module keeps private does not make the callee abstain" =
+  expectEqual
+    (map Discard (tyOfSig "Result String Int"))
+    (probeProject
+      [("own", "data Result = Good | Bad Int\n")]
+      """
+f : Int -> Result String Int
+f n = Ok n
+
+main =
+  let _ = f 1
+  ()
+""")
 
 test "a wildcard import from a module the index lacks abstains despite a same-named row elsewhere" =
   expectEqual (Some (Abstain NoRows)) (probeProject [unrelatedStep] wildCaller)

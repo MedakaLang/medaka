@@ -59,6 +59,8 @@ import tools.lint.{
   projectRuleMetaProblems,
   emptyStdlibIndex,
   fixSource,
+  FixPlace(..),
+  noPlace,
   lintParseSource,
   lintProgram,
   lintProgramFacts,
@@ -1016,7 +1018,7 @@ hits xs = count even xs
           Safe
           ["rule-fuse-list-pipeline"]
           []
-          []
+          noPlace
           "t.mdk"
           lengthOfFilter)
 
@@ -1031,7 +1033,7 @@ test "a wildcard import of a project module named like a stdlib module withholds
           Safe
           ["rule-fuse-list-pipeline"]
           []
-          ["hex"]
+          { noPlace | fpLocalMods = ["hex"] }
           "t.mdk"
           lengthOfFilter)
 

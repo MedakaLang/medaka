@@ -13,10 +13,5 @@ export newtype NTW = Wrapw Int
 export mkNTW : Int -> NTW
 mkNTW n = Wrapw n
 
--- the trailing wildcard clause is only here to keep this module diagnostic-free: a
--- single-constructor `newtype` match is not recognised exhaustive, though the
--- identical single-constructor `data` shape is (an unrelated known gap, noted in
--- test/must_fail_fixtures/1311-newtype-ctor-import-bare-unbound/claim.txt).
 export unNTW : NTW -> Int
 unNTW (Wrapw n) = n
-unNTW _ = 0

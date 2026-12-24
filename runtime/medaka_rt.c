@@ -7748,13 +7748,21 @@ _Static_assert(INT_MAX < MDK_SOCKET_FIRST_TOKEN, "a descriptor number could be a
 typedef struct {
   mdk_handle handle; /* first, so that an entry is its socket */
   int fd;
+  /* The lookup of the name this socket dials, until it is connected; NULL for
+   * any other socket. While `looking_up`, `fd` is the read end of the pipe the
+   * lookup writes to when it ends. Both change with the table's lock held. */
+  struct mdk_lookup *lookup;
+  int looking_up;
 } mdk_socket;
+
+static void mdk_lookup_release(struct mdk_lookup *lookup);
 
 static mdk_handle_table mdk_sockets = MDK_HANDLE_TABLE(mdk_sockets, MDK_SOCKET_FIRST_TOKEN);
 
-/* The tagged handle of a new socket, which owns `fd` from here on. On failure
- * `fd` is closed, errno says why, and the answer is 0. */
-static long long mdk_socket_open(int fd) {
+/* The tagged handle of a new socket, which owns `fd` from here on, and a
+ * reference to `lookup` when it is not NULL. On failure `fd` is closed, errno
+ * says why, the answer is 0, and the reference stays the caller's. */
+static long long mdk_socket_open_dialing(int fd, struct mdk_lookup *lookup) {
   mdk_socket *s = (mdk_socket *)malloc(sizeof *s);
   long long token = s ? mdk_handle_new_token(&mdk_sockets) : 0;
   if (!token) {
@@ -7765,10 +7773,14 @@ static long long mdk_socket_open(int fd) {
     return 0;
   }
   s->fd = fd;
+  s->lookup = lookup;
+  s->looking_up = lookup != NULL;
   s->handle.token = token;
   mdk_handle_insert(&mdk_sockets, &s->handle);
   return MDK_NET_TAG(token);
 }
+
+static long long mdk_socket_open(int fd) { return mdk_socket_open_dialing(fd, NULL); }
 
 static mdk_socket *mdk_socket_acquire(long long tagged_token) {
   return (mdk_socket *)mdk_handle_acquire(&mdk_sockets, tagged_token);
@@ -7780,6 +7792,7 @@ static mdk_socket *mdk_socket_acquire(long long tagged_token) {
 static int mdk_socket_drop(mdk_socket *s, int *closed) {
   if (!mdk_handle_release(&mdk_sockets, &s->handle, closed)) return 0;
   int err = close(s->fd) != 0 ? errno : 0;
+  if (s->lookup) mdk_lookup_release(s->lookup);
   free(s);
   return err;
 }
@@ -7866,9 +7879,18 @@ long long mdk_net_resolve_granted(long long host_cell, long long grant) {
   hints.ai_socktype = SOCK_STREAM;
   int gai = getaddrinfo(host, NULL, &hints, &res);
   if (gai != 0) return mdk_err_gai(gai);
+  /* The list keeps the resolver's order (RFC 6724), the order a dial of the
+   * same name tries, so its cells are made from the last address back. */
+  size_t n = 0;
+  for (ai = res; ai; ai = ai->ai_next) n++;
+  const struct addrinfo **found = (const struct addrinfo **)malloc(n * sizeof *found);
+  if (!found) { freeaddrinfo(res); return mdk_err_errno(ENOMEM); }
+  n = 0;
+  for (ai = res; ai; ai = ai->ai_next) found[n++] = ai;
   long long acc = mdk_nil();
   char buf[INET6_ADDRSTRLEN];
-  for (ai = res; ai; ai = ai->ai_next) {
+  while (n > 0) {
+    ai = (struct addrinfo *)found[--n];
     const char *s = NULL;
     if (ai->ai_family == AF_INET)
       s = inet_ntop(AF_INET, &((struct sockaddr_in *)ai->ai_addr)->sin_addr, buf, sizeof buf);
@@ -7876,6 +7898,7 @@ long long mdk_net_resolve_granted(long long host_cell, long long grant) {
       s = inet_ntop(AF_INET6, &((struct sockaddr_in6 *)ai->ai_addr)->sin6_addr, buf, sizeof buf);
     if (s) acc = mdk_cons(mdk_str_cstr(s), acc);
   }
+  free(found);
   freeaddrinfo(res);
   return mdk_ok(acc);
 }
@@ -8439,7 +8462,8 @@ long long mdk_io_poll(long long fds_arr, long long ints_arr, long long timeout_t
     if (gone) timeout = 0;
     cell[i + 1] = gone ? 3 : 0;
     pfds[i].fd = held[i] ? held[i]->fd : fd < 0 || gone ? -1 : (int)fd;
-    pfds[i].events = (short)(((interest & 1) ? POLLIN : 0) | ((interest & 2) ? POLLOUT : 0));
+    pfds[i].events = held[i] && held[i]->looking_up ? POLLIN
+      : (short)(((interest & 1) ? POLLIN : 0) | ((interest & 2) ? POLLOUT : 0));
     pfds[i].revents = 0;
   }
   pthread_mutex_unlock(&mdk_sockets.lock);
@@ -8477,14 +8501,142 @@ static int mdk_net_would_block(int e) {
   return e == EAGAIN || e == EWOULDBLOCK || e == EINPROGRESS || e == EINTR;
 }
 
-/* netConnectStart : host -> port -> Result String Int (a handshake under way)
- * O_NONBLOCK goes on BEFORE connect(2), so EINPROGRESS is the ordinary answer
- * and an immediate success (common on loopback) is the other; both hand back the
- * descriptor, and netConnectCheck below is what tells them apart.  Resolution is
- * still getaddrinfo and still blocks: only the handshake is deferred.
- * Unlike mdk_net_tcp_connect this does NOT walk the whole address list to
- * completion — a caller cannot park on a descriptor it was never handed, so the
- * first address whose connect either succeeds or starts is the one returned. */
+/* The lookup of a host name on a thread of its own, so that the wait for a slow
+ * resolver is a wait on a descriptor like any other: the program's other tasks
+ * run, and a dial's time limit covers it. The thread is not one of the
+ * collector's: everything it touches is malloc'd, and no signal reaches it. It
+ * cannot be stopped, so an abandoned dial leaves it to the resolver's own
+ * timeout; it holds one of the two references, and the last one frees. */
+struct mdk_lookup {
+  atomic_int refs;
+  atomic_int done; /* the fields below it are the thread's until this is set */
+  int gai, failure;
+  struct addrinfo *found;
+  const struct addrinfo *next; /* the socket's: the first address not dialed yet */
+  int wake;
+  char port[16];
+  char host[];
+};
+
+static void mdk_lookup_release(struct mdk_lookup *lookup) {
+  if (atomic_fetch_sub(&lookup->refs, 1) != 1) return;
+  if (lookup->found) freeaddrinfo(lookup->found);
+  free(lookup);
+}
+
+static int mdk_lookup_addresses(const char *host, const char *port, int flags,
+                                struct addrinfo **found) {
+  struct addrinfo hints = {0};
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  hints.ai_flags = flags;
+  return getaddrinfo(host, port, &hints, found);
+}
+
+static void *mdk_lookup_thread(void *arg) {
+  struct mdk_lookup *lookup = (struct mdk_lookup *)arg;
+  lookup->gai = mdk_lookup_addresses(lookup->host, lookup->port, 0, &lookup->found);
+  lookup->failure = errno;
+  if (lookup->gai != 0) lookup->found = NULL;
+  lookup->next = lookup->found;
+  int wake = lookup->wake;
+  atomic_store(&lookup->done, 1);
+  /* The byte wakes the reader even where a child still holds this end. */
+  ssize_t written = write(wake, "", 1);
+  (void)written;
+  close(wake);
+  mdk_lookup_release(lookup);
+  return NULL;
+}
+
+/* A pipe no started program inherits. Answers an errno or 0. */
+static int mdk_lookup_pipe(int ends[2]) {
+#ifdef __linux__
+  return pipe2(ends, O_CLOEXEC) != 0 ? errno : 0;
+#else
+  if (pipe(ends) != 0) return errno;
+  mdk_keep_from_children(ends[0]);
+  mdk_keep_from_children(ends[1]);
+  return 0;
+#endif
+}
+
+/* `pthread_create` itself: <gc.h> renames it to the call that would make the
+ * collector stop the thread and scan its stack. */
+#pragma push_macro("pthread_create")
+#undef pthread_create
+static int mdk_lookup_spawn(struct mdk_lookup *lookup) {
+  pthread_attr_t attr;
+  pthread_t thread;
+  sigset_t every, before;
+  int err = pthread_attr_init(&attr);
+  if (err) return err;
+  pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+  sigfillset(&every);
+  pthread_sigmask(SIG_SETMASK, &every, &before);
+  err = pthread_create(&thread, &attr, mdk_lookup_thread, lookup);
+  pthread_sigmask(SIG_SETMASK, &before, NULL);
+  pthread_attr_destroy(&attr);
+  return err;
+}
+#pragma pop_macro("pthread_create")
+
+/* A socket that will dial the port at the addresses of `host`, once found. */
+static long long mdk_dial_by_name(const char *host, const char *port) {
+  int ends[2];
+  size_t length = strlen(host) + 1;
+  struct mdk_lookup *lookup = (struct mdk_lookup *)malloc(sizeof *lookup + length);
+  if (!lookup) return mdk_err_errno(ENOMEM);
+  int err = mdk_lookup_pipe(ends);
+  if (err) { free(lookup); return mdk_err_errno(err); }
+  atomic_init(&lookup->refs, 2);
+  atomic_init(&lookup->done, 0);
+  lookup->gai = lookup->failure = 0;
+  lookup->found = NULL;
+  lookup->next = NULL;
+  lookup->wake = ends[1];
+  memcpy(lookup->host, host, length);
+  snprintf(lookup->port, sizeof lookup->port, "%s", port);
+  err = mdk_lookup_spawn(lookup);
+  if (err) {
+    close(ends[0]); close(ends[1]); free(lookup);
+    return mdk_err_errno(err);
+  }
+  long long opened = mdk_socket_open_dialing(ends[0], lookup);
+  if (opened) return mdk_ok(opened);
+  err = errno;
+  mdk_lookup_release(lookup);
+  return mdk_err_errno(err);
+}
+
+/* A non-blocking socket whose connect to one of the addresses from `*next` on
+ * has succeeded or started, or -1 with errno set; `*next` moves past the ones
+ * tried. O_NONBLOCK goes on BEFORE connect(2), so EINPROGRESS is the ordinary
+ * answer and an immediate success is the other; netConnectCheck tells them
+ * apart, and comes back here when the handshake fails. */
+static int mdk_dial_addresses(const struct addrinfo **next) {
+  int fd = -1, last = 0;
+  while (fd < 0 && *next) {
+    const struct addrinfo *ai = *next;
+    *next = ai->ai_next;
+    fd = mdk_open_socket(ai);
+    if (fd < 0) { last = errno; continue; }
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) >= 0 &&
+        (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0 || mdk_net_would_block(errno)))
+      break;
+    last = errno; close(fd); fd = -1;
+  }
+  if (fd < 0) { errno = last; return -1; }
+#ifdef SO_NOSIGPIPE
+  { int on = 1; setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on); }
+#endif
+  return fd;
+}
+
+/* netConnectStart : host -> port -> Result String Int (a dial under way)
+ * A host written as an address is dialed here; a name is looked up first, on a
+ * thread, and netConnectCheck dials what that finds. */
 long long mdk_net_connect_start_granted(long long host_cell, long long port_tagged,
                                         long long grant) {
   mdk_performed_extern("netConnectStart", 1, host_cell);
@@ -8496,33 +8648,73 @@ long long mdk_net_connect_start_granted(long long host_cell, long long port_tagg
   if (mdk_host_is_disguised_ipv4(host)) return mdk_err_disguised_ipv4();
   char port[16];
   if (!mdk_port_text(port_tagged, port, sizeof port)) return mdk_err_port();
-  struct addrinfo hints = {0}, *res, *ai;
-  hints.ai_family = AF_UNSPEC;
-  hints.ai_socktype = SOCK_STREAM;
-  int gai = getaddrinfo(host, port, &hints, &res);
-  if (gai != 0) return mdk_err_gai(gai);
-  int fd = -1, last = 0;
-  for (ai = res; ai; ai = ai->ai_next) {
-    fd = mdk_open_socket(ai);
-    if (fd < 0) { last = errno; continue; }
-    int flags = fcntl(fd, F_GETFL, 0);
-    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
-      last = errno; close(fd); fd = -1; continue;
-    }
-    if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0) break;
-    if (mdk_net_would_block(errno)) break;
-    last = errno; close(fd); fd = -1;
-  }
-  freeaddrinfo(res);
-  if (fd < 0) return mdk_err_errno(last);
-#ifdef SO_NOSIGPIPE
-  { int on = 1; setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on); }
-#endif
+  struct addrinfo *found;
+  if (mdk_lookup_addresses(host, port, AI_NUMERICHOST, &found) != 0)
+    return mdk_dial_by_name(host, port);
+  const struct addrinfo *next = found;
+  int fd = mdk_dial_addresses(&next);
+  int err = errno;
+  freeaddrinfo(found);
+  if (fd < 0) return mdk_err_errno(err);
   long long opened = mdk_socket_open(fd);
   return opened ? mdk_ok(opened) : mdk_err_errno(errno);
 }
 long long mdk_net_connect_start(long long host_cell, long long port_tagged) {
   return mdk_net_connect_start_granted(host_cell, port_tagged, mdk_nil());
+}
+
+/* Dials the next address of the borrowed socket's lookup under the descriptor
+ * number the socket has, which other calls may be polling. Called with the
+ * table's lock held; answers an errno or 0. */
+static int mdk_dial_next_locked(mdk_socket *s) {
+  int fd = mdk_dial_addresses(&s->lookup->next);
+  if (fd < 0) return errno;
+#ifdef __linux__
+  int err = dup3(fd, s->fd, O_CLOEXEC) < 0 ? errno : 0;
+#else
+  int err = dup2(fd, s->fd) < 0 ? errno : 0;
+  if (!err) mdk_keep_from_children(s->fd);
+#endif
+  close(fd);
+  if (!err) s->looking_up = 0;
+  return err;
+}
+
+/* Answers whether the borrowed socket's lookup still runs. Once it has ended
+ * the first address is dialed, and a failure of either is the `Result` cell put
+ * in `*failed`. */
+static int mdk_dial_looking_up(mdk_socket *s, long long *failed) {
+  pthread_mutex_lock(&mdk_sockets.lock);
+  int looking_up = s->looking_up, err = 0;
+  int running = looking_up && !atomic_load(&s->lookup->done);
+  int gai = looking_up && !running ? s->lookup->gai : 0;
+  int failure = gai ? s->lookup->failure : 0;
+  if (looking_up && !running && !gai) err = mdk_dial_next_locked(s);
+  pthread_mutex_unlock(&mdk_sockets.lock);
+  if (gai) {
+    errno = failure;
+    *failed = mdk_err_gai(gai);
+  } else if (err) {
+    *failed = mdk_err_errno(err);
+  }
+  return running;
+}
+
+/* What a handshake of the borrowed socket that ended with `err`, or 0, leaves:
+ * EINPROGRESS when it failed and another address of the name is now dialed. */
+static int mdk_dial_answered(mdk_socket *s, int err) {
+  struct mdk_lookup *connected = NULL;
+  pthread_mutex_lock(&mdk_sockets.lock);
+  if (s->lookup && err && s->lookup->next) {
+    err = mdk_dial_next_locked(s);
+    if (!err) err = EINPROGRESS;
+  } else if (!err) {
+    connected = s->lookup;
+    s->lookup = NULL;
+  }
+  pthread_mutex_unlock(&mdk_sockets.lock);
+  if (connected) mdk_lookup_release(connected);
+  return err;
 }
 
 /* netConnectCheck : fd -> Result String (Option Unit) — None = still in flight.
@@ -8536,6 +8728,11 @@ long long mdk_net_connect_check(long long fd_tagged) {
   mdk_performed_extern("netConnectCheck", 0);
   mdk_socket *s = mdk_socket_acquire(fd_tagged);
   if (!s) return mdk_err_errno(EBADF);
+  long long failed = 0;
+  if (mdk_dial_looking_up(s, &failed) || failed) {
+    int closed = mdk_socket_release(s, 0);
+    return closed ? mdk_err_errno(closed) : failed ? failed : mdk_ok(mdk_none());
+  }
   struct pollfd pfd = {.fd = s->fd, .events = POLLOUT};
   int rc = poll(&pfd, 1, 0), err = 0, answered = 0;
   if (rc < 0) {
@@ -8544,8 +8741,9 @@ long long mdk_net_connect_check(long long fd_tagged) {
     err = EINPROGRESS;
   } else {
     socklen_t len = sizeof err;
-    answered = 1;
     if (getsockopt(s->fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0) err = errno;
+    err = mdk_dial_answered(s, err);
+    answered = err != EINPROGRESS;
   }
   err = mdk_socket_release(s, err);
   if (!answered && mdk_net_would_block(err)) return mdk_ok(mdk_none());

@@ -1,11 +1,11 @@
 -- `a.T` has the constructors `T`, `U _ _` and `P _ _`; `b.T` has `U`, `P _ _` and
 -- `T _`.  Each function leaves out constructors of one of them, and its warning
 -- names those, at that module's arity:
---   missingU     `U _ _` of a (b's `U` has no field)
---   missingT     `T _` of b (a's `T` has no field)
+--   missingU     `A.U _ _` of a (b's `U` has no field)
+--   missingT     `B.T _` of b (a's `T` has no field)
 --   clausesOfA   `A.P _ _`, as a clause here would write it
 --   clausesOfB   `B.P _ _`
---   pairs        `(U _ _, P _ _)`: a's `U` beside b's `P`
+--   pairs        `(A.U _ _, B.P _ _)`: a's `U` beside b's `P`
 --   total        nothing: every constructor of both is covered
 import a as A
 import b as B

@@ -143,6 +143,7 @@ import types.tc_env.{
   methodSlotKey,
   oblIfaceKey,
   sameIfaceDecl,
+  superLookup,
 }
 import types.tc_diag.{
   boundaryOwnsOpen,
@@ -317,11 +318,22 @@ predicateSlotTableWithoutArgs entries = map predicateSlotRowWithoutArgs entries
 oblAsTuple : GraphCtx -> UObligation -> (IfaceRef, List Mono, Option Loc)
 oblAsTuple gctx o = (o.pred.iface, uOblArgs gctx o, o.loc)
 
--- the call channel's window, in the `oblAsTuple` shape.
+-- the call channel's window, in the `oblAsTuple` shape, less its projections: the
+-- receiver position of a method occurrence's goal, or a slot recorded without its
+-- vector.  The whole goal is recorded beside each one, and a context that listed the
+-- projection too would ask every use for a dictionary no goal needs, one that several
+-- instances can answer.
 export
 callOblsWindow : ModuleCtx -> Int -> List (IfaceRef, List Mono, Option Loc)
 callOblsWindow mctx mark =
-  map (oblAsTuple mctx.mcGraph) (wWindow mctx.mcCells.obls mark)
+  wWindow mctx.mcCells.obls mark
+    |> map (oblAsTuple mctx.mcGraph)
+    |> filterList ((iface, args, _) => isWholeVector mctx.mcGraph iface args)
+
+isWholeVector : GraphCtx -> IfaceRef -> List Mono -> Bool
+isWholeVector gctx iface args = match superLookup gctx iface
+  Some (typarams, _) => listLen args >= listLen typarams
+  None => True
 
 -- Whether this drive traces numeric predicates; reads the sink in place.
 numericPredicateTraceOn : GraphCtx -> Unit -> Bool
@@ -1584,9 +1596,9 @@ checkOneCallObligationNoImpl mctx iface args loc scope =
   --   * `monoHeadIsDecl` — §8 I6.1's rigid-variable forgery.  `headTyconMono` hands a
   --     bare `TRigid n` out as `HkRigid n`, so `allConcreteHeads` reads `Q zzz` (an
   --     UNDECLARED data-field variable, quantified by nothing) as concrete.  Without
-  --     this conjunct that program becomes a SILENT ACCEPT — MEASURED: `check` exit 0,
-  --     0 errors, on `test/typecheck_error_fixtures/rigid_mono_head_key.mdk`, whose
-  --     golden is exactly this reject.  [W-QUIETER]: that is a severity INCREASE, not
+  --     this conjunct such a goal becomes a SILENT ACCEPT; resolve refuses the
+  --     declaration (`R-UNBOUND-TYPE-VAR`), so a drive over a refused program alone
+  --     poses it.  [W-QUIETER]: that is a severity INCREASE, not
   --     a fix, and it is the reason this arm is not the one-line `not
   --     (monoVectorClosed args)`.
   --   * `deferrableVarIds` — the scheme exemption's own test, one arm up in
@@ -1971,8 +1983,8 @@ prerequisiteOnWalk mctx walk g =
     None => []
 
 -- The verdict on the goals on a variable D3 clause 3 withheld, once the second
--- determination has run.  The boundary owns that variable and nothing after it
--- can choose it, so a goal on it that two or more candidates still unify with is
+-- determination has run.  The boundary owns that variable and, unless a scheme
+-- quantifies it, nothing after it can choose it, so a goal on it that two or more candidates still unify with is
 -- `T-AMBIGUOUS-INSTANCE`, even when it also mentions a rigid variable: the
 -- candidates are counted with [rigidIds] held rigid, and an instantiation of a
 -- rigid variable can only add candidates, never remove one.  Zero candidates is

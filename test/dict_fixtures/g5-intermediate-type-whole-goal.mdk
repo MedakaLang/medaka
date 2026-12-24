@@ -1,0 +1,67 @@
+-- §4.1 G5: a goal enters the scheme whole.  `via` poses `J ?m Bool ?b` at the type
+-- `c x` has, so its context is `(C a b, J b Bool c)`; `J ?m`, the goal's first position
+-- alone, is no goal of it.  At `Foo`, `?m` is `Int`: two instances of `J` begin with
+-- `Int` and one has `Bool` second.  `sup` does the same through `D`, whose
+-- superinterface needs both positions.  Hand-derived: ACCEPT on all three verbs, the
+-- top-level bindings and the local ones alike.
+interface C a b where
+  c : a -> b
+
+interface J a c b where
+  j : a -> c -> String
+  mkJ : b -> a -> c -> Int
+
+interface K a b where
+  k : a -> String
+  mkK : b -> a -> Int
+
+interface D a b requires K a b where
+  d : a -> String
+  mkD : b -> a -> Int
+
+data Foo = Foo
+
+impl C Foo Int where
+  c _ = 1
+
+impl C Int Foo where
+  c _ = Foo
+
+impl J Int (List t) Char where
+  j _ _ = "int list"
+  mkJ _ _ _ = 0
+
+impl J Int Bool Int where
+  j _ _ = "int bool"
+  mkJ _ _ _ = 0
+
+impl J Foo Bool Int where
+  j _ _ = "foo bool"
+  mkJ _ _ _ = 0
+
+impl K Foo Char where
+  k _ = "k foo"
+  mkK _ _ = 0
+
+impl K Int Bool where
+  k _ = "k int"
+  mkK _ _ = 0
+
+impl D Foo Char where
+  d _ = "d foo"
+  mkD _ _ = 0
+
+impl D Int Bool where
+  d _ = "d int"
+  mkD _ _ = 0
+
+via x = j (c x) True
+
+sup x = d (c x)
+
+main =
+  println "\{via Foo}, \{via (1 : Int)}, \{sup Foo}, \{sup (1 : Int)}"
+  println "\{viaL Foo}, \{viaL (1 : Int)}, \{supL Foo}, \{supL (1 : Int)}"
+  where
+    viaL x = j (c x) True
+    supL x = d (c x)

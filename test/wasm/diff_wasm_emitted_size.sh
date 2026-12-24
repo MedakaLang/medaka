@@ -55,16 +55,20 @@
 set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-RUNTIME="$ROOT/stdlib/runtime.mdk"
-CORE="$ROOT/stdlib/core.mdk"
+# A program's trap-site file table spells each source path as the emitter was
+# given it, so the emitter runs from the root on relative paths: the same source
+# then measures the same bytes in every checkout.
+cd "$ROOT" || exit 2
+RUNTIME="stdlib/runtime.mdk"
+CORE="stdlib/core.mdk"
 
 EMITBIN_MAIN="$ROOT/test/bin/wasm_emit_main"
 EMITBIN_TYPED="$ROOT/test/bin/wasm_emit_typed_main"
 EMITBIN_MODULES="$ROOT/test/bin/wasm_emit_modules_main"
 
-FIXDIR_PLAIN="$ROOT/test/wasm/fixtures"
-FIXDIR_TYPED="$ROOT/test/wasm/fixtures_typed"
-FIXDIR_MODULES="$ROOT/test/wasm/fixtures_modules"
+FIXDIR_PLAIN="test/wasm/fixtures"
+FIXDIR_TYPED="test/wasm/fixtures_typed"
+FIXDIR_MODULES="test/wasm/fixtures_modules"
 
 # ── absolute ceilings (S5 landing measurement, post S1-S4, sprint-branch head
 #    6a93aae55 + this slice's stats-hook commit) — headroom ~15-20% over the
@@ -100,8 +104,7 @@ FIXDIR_MODULES="$ROOT/test/wasm/fixtures_modules"
 #    funcs over the modules corpus).  A function declares only the W7 scratch
 #    locals its own body references (#3882), which removes about 14% of the
 #    bytes.  The bytes include each program's trap-site file table, which
-#    spells the fixture and core.mdk paths as given, i.e. absolute, so they
-#    depend on the checkout root (#3879).
+#    spells the fixture and core.mdk paths as the emitter was given them.
 #    Re-baselined to the measured 3206970 B / 5858 funcs (F1-floor ratio 3859),
 #    with no headroom, for one new fixture: `tail_sites.mdk` (the tail-call
 #    shapes of #1349 and #2577 at a depth that needs constant stack) is 101544 B
@@ -137,8 +140,8 @@ FIXDIR_MODULES="$ROOT/test/wasm/fixtures_modules"
 #    funcs (was 3610); the plain bytes stay inside their ceiling.
 # Descriptor spelling migration: on identical writer-tree inputs the 61 old
 # modules grew from 2991434 to 3136797 bytes with 6613 functions unchanged.
-# physical_local_identity adds 46886 bytes and 104 functions. Absolute trap
-# paths affect bytes, so round the measured 3183683 up to the next 10000.
+# physical_local_identity adds 46886 bytes and 104 functions. The
+# ceiling is the measured 3183683 rounded up to the next 10000.
 #
 # Method tables (interp-v0-1-method-tables, S-method-table-wasm): a dictionary is a
 # table of slot functions and a dictionary-routed call is a slot load, so the
@@ -174,7 +177,7 @@ FIXDIR_MODULES="$ROOT/test/wasm/fixtures_modules"
 # function is in the string-leaf group every modules fixture carries, so the
 # corpus grows by about 285 B a fixture: 1610058 -> 1628268 B.  No function is
 # added, so the counts and the ratio stand.
-MODULES_BYTES_CEIL=1720000   # measured 1707820 B; the bytes include absolute trap paths, so the ceiling keeps room
+MODULES_BYTES_CEIL=1700000   # measured 1688958 B with root-relative trap paths, the same in every checkout
 # `map`, `set` and `string` import `seq` for their `toSeq` / `toSeqFrom`
 # adapters, which pulls `seq`'s instances and the private tree enumerations of
 # `map` and `set` into the modules corpus: 7062 -> 7085 funcs (+23).  `Eq` and
@@ -213,7 +216,7 @@ MODULES_RATIO_CEIL_X1000=150   # ratio * 1000, integer-only arithmetic (no bc/aw
 
 # Descriptor migration measured 508888 plain bytes and 3685 functions; the
 # merged corpus measures 509264 bytes and 3689 functions. Four RNG fixtures
-# add one mdk_rng_ensure each; absolute paths also affect emitted bytes.
+# add one mdk_rng_ensure each.
 #
 # Value globals initialise at startup in per-module `$f.init.*` functions and carry
 # no force function.  The ceilings below were set when a call-bearing global carried
@@ -310,7 +313,7 @@ mod_bytes=0; mod_funcs=0; mod_reach_total=0; mod_reach_kept=0; mod_ok=0; mod_gap
 process_modules_one() {
   name="$1"; entry="$2"; root="$3"
   wat="$WORK/mod.$name.wat"; err="$WORK/mod.$name.err"; wasm="$WORK/mod.$name.wasm"
-  if ! MEDAKA_STATS=1 "$EMITBIN_MODULES" "$RUNTIME" "$CORE" "$entry" "$root" "$ROOT/stdlib" > "$wat" 2>"$err"; then mod_gap=$((mod_gap+1)); return; fi
+  if ! MEDAKA_STATS=1 "$EMITBIN_MODULES" "$RUNTIME" "$CORE" "$entry" "$root" stdlib > "$wat" 2>"$err"; then mod_gap=$((mod_gap+1)); return; fi
   if ! wasm-tools parse "$wat" -o "$wasm" 2>>"$err"; then mod_gap=$((mod_gap+1)); return; fi
   if ! wasm-tools validate --features=all "$wasm" 2>>"$err"; then mod_gap=$((mod_gap+1)); return; fi
   sz=$(wc -c < "$wasm")

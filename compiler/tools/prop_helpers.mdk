@@ -47,7 +47,6 @@ customCarrierMap [] acc = acc
 customCarrierMap ((custom@(CustomPlan _ _ word)) :: rest) acc
   | omHasKey word acc = customCarrierMap rest acc
   | otherwise = customCarrierMap rest (omInsert word custom acc)
-customCarrierMap _ acc = acc
 
 propHelpersFromWords : List String ->
   OrdMap CustomPlan ->
@@ -68,8 +67,6 @@ propHelpersFromWords (word :: rest) carriers i helpers decls =
         (i + 1)
         (helperForCustom i custom :: helpers)
         (prependDecls (helperDecls i custom) decls)
-propHelpersFromWords _ _ _ helpers decls =
-  PropHelpers (reverseL helpers) (coreAliasDecl :: reverseL decls)
 
 helperForCustom : Int -> CustomPlan -> PropHelper
 helperForCustom i (CustomPlan _ _ word) =
@@ -108,7 +105,6 @@ helperDecls i (CustomPlan _ carrier _) =
 prependDecls : List Decl -> List Decl -> List Decl
 prependDecls [] acc = acc
 prependDecls (decl :: rest) acc = prependDecls rest (decl :: acc)
-prependDecls _ acc = acc
 
 helperLoc : Int -> Loc
 helperLoc i = Loc "<property-helper:\{intToString i}>" 1 1 1 1
