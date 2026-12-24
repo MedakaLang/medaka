@@ -28,7 +28,7 @@ import string.{
   startsWith, lines, trimAscii, drop, fromChars, stripPrefix, stripSuffix,
   chars, toUpperAscii, join
 }
-import support.char.{isControlChar}
+import support.char.{hiddenAlone, isControlChar}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import support.util.{escOneHex2}
 
@@ -367,6 +367,39 @@ controlsEscaped text = stringConcat (map spelled (chars text))
     unquoted quoted =
       let inner = L.drop 1 (chars quoted)
       fromChars (L.take (length inner - 1) inner)
+
+{- | [text] as a TOML basic string, its quotes included. A control character
+   is written as its escape, and so is every character a reader cannot see
+   (`hiddenAlone`): the string is read by whoever grants what it names, and a
+   direction override or a zero-width character makes it display as other
+   text.
+
+   > tomlQuoted "in/a b.txt"
+   "\"in/a b.txt\""
+
+   > tomlQuoted "a\u{202e}b\u{9b}"
+   "\"a\\u202eb\\u009b\""
+
+   > tomlQuoted "\u{e0061}"
+   "\"\\U000e0061\"" -}
+export
+tomlQuoted : String -> String
+tomlQuoted text = "\"\{stringConcat (map tomlChar (chars text))}\""
+
+tomlChar : Char -> String
+tomlChar c
+  | c == '\\' = "\\\\"
+  | c == '"' = "\\\""
+  | isControlChar c || hiddenAlone (charCode c) = codeEscape (charCode c)
+  | otherwise = fromChars [c]
+
+-- TOML's escape for the code point [n]: four hexadecimal digits, or eight
+-- where four do not hold it.
+codeEscape : Int -> String
+codeEscape n
+  | n < 0x10000 = "\\u\{escOneHex2 (n / 256)}\{escOneHex2 (n % 256)}"
+  | otherwise =
+    "\\U00\{escOneHex2 (n / 65536)}\{escOneHex2 (n / 256 % 256)}\{escOneHex2 (n % 256)}"
 
 {- | The lines of `<dir>/medaka.toml`, or `None` when there is no manifest or
    it cannot be read. -}

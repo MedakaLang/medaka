@@ -1,5 +1,5 @@
 # META
-source_lines=502
+source_lines=505
 stages=DESUGAR,MARK
 # SOURCE
 import list.{elemIndex, get}
@@ -21,6 +21,7 @@ import ir.core_ir.{
   LinkedTables(..),
   LinkedUnfolding(..),
   MethodEvidence(..),
+  noteBinderAsked,
   UnfoldHead(..),
   UnfoldTarget(..),
   Unfolding(..),
@@ -86,11 +87,13 @@ renameCapturingLocals prog =
   let table = unfoldingTable [] prog
   let heads =
     flatMap (key => tableHeadNames (omLookup key table)) (omKeys table)
-  let (CProgram binds _ _ impls _ _) = prog
+  let (CProgram binds _ _ impls _ facts) = prog
   let capturable =
     omFromNames (bindNames binds ++ map implName impls ++ heads) omEmpty
   renameProgramBinders
-    (x => if omHasKey x capturable then Some "\{x}$rn" else None)
+    (x =>
+      noteBinderAsked facts.factLinked x
+      if omHasKey x capturable then Some "\{x}$rn" else None)
     prog
 
 export
@@ -510,7 +513,7 @@ keepHead _ key head u acc =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Lit" true) (mem "Pat" true) (mem "Route" true) (mem "Loc" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CallSite" true) (mem "DeclFacts" true) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "LinkedUnfolding" true) (mem "MethodEvidence" true) (mem "UnfoldHead" true) (mem "UnfoldTarget" true) (mem "Unfolding" true) (mem "entryParts" false) (mem "leadingDictParams" false) (mem "originOf" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CallSite" true) (mem "DeclFacts" true) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "LinkedUnfolding" true) (mem "MethodEvidence" true) (mem "noteBinderAsked" false) (mem "UnfoldHead" true) (mem "UnfoldTarget" true) (mem "Unfolding" true) (mem "entryParts" false) (mem "leadingDictParams" false) (mem "originOf" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "declaredCtorArity" false) (mem "planConstructors" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindNames" false) (mem "implName" false) (mem "renameProgramBinders" false) (mem "rewriteProgramScoped" false))))
@@ -518,7 +521,7 @@ keepHead _ key head u acc =
 (DFunDef false "targetKey" ((PCon "TopLevel" (PVar "name"))) (EBinOp "++" (EBinOp "++" (ELit (LString "g")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))))
 (DFunDef false "targetKey" ((PCon "ImplEntry" (PVar "method") (PVar "word"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "e")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "method")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "word"))) (ELit (LString ""))))
 (DTypeSig true "renameCapturingLocals" (TyFun (TyCon "CProgram") (TyCon "CProgram")))
-(DFunDef false "renameCapturingLocals" ((PVar "prog")) (EBlock (DoLet false false (PVar "table") (EApp (EApp (EVar "unfoldingTable") (EListLit)) (EVar "prog"))) (DoLet false false (PVar "heads") (EApp (EApp (EVar "flatMap") (ELam ((PVar "key")) (EApp (EVar "tableHeadNames") (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "table"))))) (EApp (EVar "omKeys") (EVar "table")))) (DoLet false false (PCon "CProgram" (PVar "binds") PWild PWild (PVar "impls") PWild PWild) (EVar "prog")) (DoLet false false (PVar "capturable") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EBinOp "++" (EApp (EVar "bindNames") (EVar "binds")) (EApp (EApp (EVar "map") (EVar "implName")) (EVar "impls"))) (EVar "heads"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "renameProgramBinders") (ELam ((PVar "x")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "capturable")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "$rn")))) (EVar "None")))) (EVar "prog")))))
+(DFunDef false "renameCapturingLocals" ((PVar "prog")) (EBlock (DoLet false false (PVar "table") (EApp (EApp (EVar "unfoldingTable") (EListLit)) (EVar "prog"))) (DoLet false false (PVar "heads") (EApp (EApp (EVar "flatMap") (ELam ((PVar "key")) (EApp (EVar "tableHeadNames") (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "table"))))) (EApp (EVar "omKeys") (EVar "table")))) (DoLet false false (PCon "CProgram" (PVar "binds") PWild PWild (PVar "impls") PWild (PVar "facts")) (EVar "prog")) (DoLet false false (PVar "capturable") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EBinOp "++" (EApp (EVar "bindNames") (EVar "binds")) (EApp (EApp (EVar "map") (EVar "implName")) (EVar "impls"))) (EVar "heads"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "renameProgramBinders") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "noteBinderAsked") (EFieldAccess (EVar "facts") "factLinked")) (EVar "x"))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "capturable")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "$rn")))) (EVar "None")))))) (EVar "prog")))))
 (DTypeSig true "tableHeadNames" (TyFun (TyApp (TyCon "Option") (TyCon "Unfolding")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "tableHeadNames" ((PCon "Some" (PCon "Forward" PWild (PVar "head") PWild))) (EListLit (EApp (EVar "headName") (EVar "head"))))
 (DFunDef false "tableHeadNames" ((PCon "Some" (PCon "ForwardWithLiteral" PWild PWild (PVar "head") PWild))) (EListLit (EApp (EVar "headName") (EVar "head"))))
@@ -658,7 +661,7 @@ keepHead _ key head u acc =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Lit" true) (mem "Pat" true) (mem "Route" true) (mem "Loc" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CallSite" true) (mem "DeclFacts" true) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "LinkedUnfolding" true) (mem "MethodEvidence" true) (mem "UnfoldHead" true) (mem "UnfoldTarget" true) (mem "Unfolding" true) (mem "entryParts" false) (mem "leadingDictParams" false) (mem "originOf" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "CallSite" true) (mem "DeclFacts" true) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "LinkedUnfolding" true) (mem "MethodEvidence" true) (mem "noteBinderAsked" false) (mem "UnfoldHead" true) (mem "UnfoldTarget" true) (mem "Unfolding" true) (mem "entryParts" false) (mem "leadingDictParams" false) (mem "originOf" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "declaredCtorArity" false) (mem "planConstructors" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindNames" false) (mem "implName" false) (mem "renameProgramBinders" false) (mem "rewriteProgramScoped" false))))
@@ -666,7 +669,7 @@ keepHead _ key head u acc =
 (DFunDef false "targetKey" ((PCon "TopLevel" (PVar "name"))) (EBinOp "++" (EBinOp "++" (ELit (LString "g")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))))
 (DFunDef false "targetKey" ((PCon "ImplEntry" (PVar "method") (PVar "word"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "e")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "method")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "word"))) (ELit (LString ""))))
 (DTypeSig true "renameCapturingLocals" (TyFun (TyCon "CProgram") (TyCon "CProgram")))
-(DFunDef false "renameCapturingLocals" ((PVar "prog")) (EBlock (DoLet false false (PVar "table") (EApp (EApp (EVar "unfoldingTable") (EListLit)) (EVar "prog"))) (DoLet false false (PVar "heads") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "key")) (EApp (EVar "tableHeadNames") (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "table"))))) (EApp (EVar "omKeys") (EVar "table")))) (DoLet false false (PCon "CProgram" (PVar "binds") PWild PWild (PVar "impls") PWild PWild) (EVar "prog")) (DoLet false false (PVar "capturable") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EBinOp "++" (EApp (EVar "bindNames") (EVar "binds")) (EApp (EApp (EMethodRef "map") (EVar "implName")) (EVar "impls"))) (EVar "heads"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "renameProgramBinders") (ELam ((PVar "x")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "capturable")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "$rn")))) (EVar "None")))) (EVar "prog")))))
+(DFunDef false "renameCapturingLocals" ((PVar "prog")) (EBlock (DoLet false false (PVar "table") (EApp (EApp (EVar "unfoldingTable") (EListLit)) (EVar "prog"))) (DoLet false false (PVar "heads") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "key")) (EApp (EVar "tableHeadNames") (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "table"))))) (EApp (EVar "omKeys") (EVar "table")))) (DoLet false false (PCon "CProgram" (PVar "binds") PWild PWild (PVar "impls") PWild (PVar "facts")) (EVar "prog")) (DoLet false false (PVar "capturable") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EBinOp "++" (EApp (EVar "bindNames") (EVar "binds")) (EApp (EApp (EMethodRef "map") (EVar "implName")) (EVar "impls"))) (EVar "heads"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "renameProgramBinders") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "noteBinderAsked") (EFieldAccess (EVar "facts") "factLinked")) (EVar "x"))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "capturable")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "$rn")))) (EVar "None")))))) (EVar "prog")))))
 (DTypeSig true "tableHeadNames" (TyFun (TyApp (TyCon "Option") (TyCon "Unfolding")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "tableHeadNames" ((PCon "Some" (PCon "Forward" PWild (PVar "head") PWild))) (EListLit (EApp (EVar "headName") (EVar "head"))))
 (DFunDef false "tableHeadNames" ((PCon "Some" (PCon "ForwardWithLiteral" PWild PWild (PVar "head") PWild))) (EListLit (EApp (EVar "headName") (EVar "head"))))

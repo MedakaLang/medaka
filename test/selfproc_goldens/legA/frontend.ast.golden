@@ -1,3 +1,4 @@
+arithDispatchMethod : String -> Option String
 armCandidates : Pat -> List Guard -> List (Pat, List Guard)
 armHasOr : Pat -> List Guard -> Bool
 authTermNames : List EffParamTy -> List String
@@ -7,6 +8,8 @@ bareDecl : Decl -> Decl
 binderDomainSurface : Option EffAtomTy -> String
 bindersListOnto : List Pat -> List (String, BinderId) -> List (String, BinderId)
 bindersOnto : Pat -> List (String, BinderId) -> List (String, BinderId)
+binopDispatchMethod : String -> Option String
+binopMethod : String -> Option String
 constraintTakesSlot : Constraint -> Bool
 constraintUnresolved : String -> List Ty -> Option Loc -> Constraint
 ctorBindersSource : List (String, KindAnn) -> String
@@ -170,6 +173,7 @@ tyConUnresolved : String -> Option Loc -> Ty
 tyParamSource : String -> Option KindAnn -> String
 tyParamSources : List String -> List (Option KindAnn) -> List String
 unminted : EvId
+unopMethod : String -> Option String
 unwrittenOp : OpPlace
 useMemberAlias : UseMember -> Option String
 useMemberLoc : UseMember -> Loc

@@ -115,6 +115,7 @@ import frontend.parser.{
   declPosEndLine,
 }
 import driver.loader.{
+  siblingPairsOf,
   loadProgramFilesLocatedCached,
   canonicalPathId,
 }
@@ -127,7 +128,6 @@ import frontend.visibility.{
   isSubjectIn,
   ExportView(..),
 }
-import driver.diagnostics.{siblingPairsOf}
 import support.util.{zipL, startsWith, endsWith, splitOnChar}
 import support.path.{joinPath}
 import support.ordmap.{omEmpty}
@@ -3364,10 +3364,9 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DUse false (UseGroup ("frontend" "ast") ((mem "guardMissName" false) (mem "implIfaceLoc" false) (mem "patAnnotTys" false) (mem "variantName" false) (mem "Loc" true) (mem "Ty" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "GuardArm" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLoc" false) (mem "useMemberOrigin" false) (mem "useMemberLocal" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "SiblingPair" false) (mem "FieldAssign" true) (mem "Constraint" true) (mem "Require" true) (mem "Super" true) (mem "DeriveRef" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "Attr" true) (mem "ExternBind" true) (mem "OpPlace" true) (mem "Section" true))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositionsOpt" false) (mem "positionsDecls" false) (mem "DeclPos" false) (mem "Positions" false) (mem "declPosNameLoc" false) (mem "declPosChildLocs" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedCached" false) (mem "canonicalPathId" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "siblingPairsOf" false) (mem "loadProgramFilesLocatedCached" false) (mem "canonicalPathId" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "qualifierAliases" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "explicitOverWild" false) (mem "useModId" false) (mem "useModuleIds" false) (mem "viewFor" false) (mem "isSubjectIn" false) (mem "ExportView" true))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "siblingPairsOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "zipL" false) (mem "startsWith" false) (mem "endsWith" false) (mem "splitOnChar" false))))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false))))
@@ -4096,10 +4095,9 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DUse false (UseGroup ("frontend" "ast") ((mem "guardMissName" false) (mem "implIfaceLoc" false) (mem "patAnnotTys" false) (mem "variantName" false) (mem "Loc" true) (mem "Ty" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "GuardArm" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLoc" false) (mem "useMemberOrigin" false) (mem "useMemberLocal" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "SiblingPair" false) (mem "FieldAssign" true) (mem "Constraint" true) (mem "Require" true) (mem "Super" true) (mem "DeriveRef" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "Attr" true) (mem "ExternBind" true) (mem "OpPlace" true) (mem "Section" true))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositionsOpt" false) (mem "positionsDecls" false) (mem "DeclPos" false) (mem "Positions" false) (mem "declPosNameLoc" false) (mem "declPosChildLocs" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedCached" false) (mem "canonicalPathId" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "siblingPairsOf" false) (mem "loadProgramFilesLocatedCached" false) (mem "canonicalPathId" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "qualifierAliases" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "explicitOverWild" false) (mem "useModId" false) (mem "useModuleIds" false) (mem "viewFor" false) (mem "isSubjectIn" false) (mem "ExportView" true))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "siblingPairsOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "zipL" false) (mem "startsWith" false) (mem "endsWith" false) (mem "splitOnChar" false))))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false))))

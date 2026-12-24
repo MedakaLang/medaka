@@ -958,7 +958,7 @@ deliberateMessage terms profile file analysis name why alike route =
       "; no frame of your code is on the route, so this is located at the nearest frame"
   let (reason, help) =
     if not (contains name policyHeld) then
-      (why, buildHelp profile file)
+      (why, buildHelp profile file ++ unheldByPolicy terms)
     else match terms.policy
       None => (why, "\{policyHelp file}, or \{buildHelp profile file}")
       Some _ => (
@@ -1029,6 +1029,14 @@ policyHelp : String -> String
 policyHelp file =
   let entry = if file == stdinEntry then "-" else file
   "run it under a policy that grants it, `medaka run --policy <file> \{entry}`"
+
+-- What the build help owes a run under a policy: the binary it points to is
+-- not held to that policy.
+unheldByPolicy : RunTerms -> String
+unheldByPolicy terms = match terms.policy
+  Some _ =>
+    "; the binary takes no policy: it is held to the row of its own `main`, which `medaka manifest` prints"
+  None => ""
 
 buildHelp : TargetProfile -> String -> String
 buildHelp profile file

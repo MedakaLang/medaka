@@ -1,5 +1,5 @@
 # META
-source_lines=2385
+source_lines=2382
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_elab: dict-passing elaboration (`dictPass`), the grant rewrite (`grantWholeDomain`),
@@ -92,14 +92,11 @@ import types.tc_grants.{
   methodGrantOf,
   moduleValueBounds,
 }
-import types.tc_occurrence.{
-  binopDispatchMethod,
-  isGrantOnlyEv,
-  mintMethodCellRaw,
-  unopMethod,
-}
+import types.tc_occurrence.{isGrantOnlyEv, mintMethodCellRaw}
 import types.tc_groups.{sigConstraints}
 import frontend.ast.{
+  binopDispatchMethod,
+  unopMethod,
   methodLevelConstraints,
   OpPlace(..),
   Arm(..),
@@ -2403,9 +2400,9 @@ sigPredicateSlot (iface, _) =
 (DUse false (UseGroup ("types" "tc_mark") ((mem "constrainedSigNames" false))))
 (DUse false (UseGroup ("types" "tc_shadow") ((mem "methodCellOf" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "evOrdinal" false) (mem "refuseLostFileBounds" false) (mem "refuseUnplacedFileBounds" false) (mem "fileValueKey" false) (mem "grantOccOf" false) (mem "hasFileBoundValue" false) (mem "isFallthrough" false) (mem "isLambda" false) (mem "methodGrantOf" false) (mem "moduleValueBounds" false))))
-(DUse false (UseGroup ("types" "tc_occurrence") ((mem "binopDispatchMethod" false) (mem "isGrantOnlyEv" false) (mem "mintMethodCellRaw" false) (mem "unopMethod" false))))
+(DUse false (UseGroup ("types" "tc_occurrence") ((mem "isGrantOnlyEv" false) (mem "mintMethodCellRaw" false))))
 (DUse false (UseGroup ("types" "tc_groups") ((mem "sigConstraints" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "methodLevelConstraints" false) (mem "OpPlace" true) (mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "EvVal" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EvTable" false) (mem "isI32Head" false) (mem "isI64Head" false) (mem "isU64Head" false) (mem "isUnminted" false) (mem "mapFunClause" false) (mem "mkIdent" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "taggedFixedRange" false) (mem "tyConBuiltin" false) (mem "unwrittenOp" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "binopDispatchMethod" false) (mem "unopMethod" false) (mem "methodLevelConstraints" false) (mem "OpPlace" true) (mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "EvVal" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EvTable" false) (mem "isI32Head" false) (mem "isI64Head" false) (mem "isU64Head" false) (mem "isUnminted" false) (mem "mapFunClause" false) (mem "mkIdent" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "taggedFixedRange" false) (mem "tyConBuiltin" false) (mem "unwrittenOp" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "GrantShape" true) (mem "authGrantShape" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "ClassPredicate" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "atomAuth" false) (mem "atomLabel" false) (mem "narrowFileAtom" false) (mem "rowFlat" false))))
@@ -2834,9 +2831,9 @@ sigPredicateSlot (iface, _) =
 (DUse false (UseGroup ("types" "tc_mark") ((mem "constrainedSigNames" false))))
 (DUse false (UseGroup ("types" "tc_shadow") ((mem "methodCellOf" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "evOrdinal" false) (mem "refuseLostFileBounds" false) (mem "refuseUnplacedFileBounds" false) (mem "fileValueKey" false) (mem "grantOccOf" false) (mem "hasFileBoundValue" false) (mem "isFallthrough" false) (mem "isLambda" false) (mem "methodGrantOf" false) (mem "moduleValueBounds" false))))
-(DUse false (UseGroup ("types" "tc_occurrence") ((mem "binopDispatchMethod" false) (mem "isGrantOnlyEv" false) (mem "mintMethodCellRaw" false) (mem "unopMethod" false))))
+(DUse false (UseGroup ("types" "tc_occurrence") ((mem "isGrantOnlyEv" false) (mem "mintMethodCellRaw" false))))
 (DUse false (UseGroup ("types" "tc_groups") ((mem "sigConstraints" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "methodLevelConstraints" false) (mem "OpPlace" true) (mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "EvVal" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EvTable" false) (mem "isI32Head" false) (mem "isI64Head" false) (mem "isU64Head" false) (mem "isUnminted" false) (mem "mapFunClause" false) (mem "mkIdent" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "taggedFixedRange" false) (mem "tyConBuiltin" false) (mem "unwrittenOp" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "binopDispatchMethod" false) (mem "unopMethod" false) (mem "methodLevelConstraints" false) (mem "OpPlace" true) (mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "EvVal" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EvTable" false) (mem "isI32Head" false) (mem "isI64Head" false) (mem "isU64Head" false) (mem "isUnminted" false) (mem "mapFunClause" false) (mem "mkIdent" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "taggedFixedRange" false) (mem "tyConBuiltin" false) (mem "unwrittenOp" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "GrantShape" true) (mem "authGrantShape" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "ClassPredicate" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "atomAuth" false) (mem "atomLabel" false) (mem "narrowFileAtom" false) (mem "rowFlat" false))))

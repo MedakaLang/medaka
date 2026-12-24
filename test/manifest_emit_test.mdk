@@ -166,6 +166,13 @@ importLocated rel =
 
 test "manifest_emit: golden TOML renderings" = expectEach [
   (
+    "a character a reader cannot see is written as its escape",
+    golden
+      "manifest_hidden_chars.mdk"
+      "main"
+      "[package.capabilities]\nFileRead = \"in/\\u202egnp.\\u202c/a\\u009b.txt\"\nStdout = true",
+  ),
+  (
     "net-golden (Prefix param renders as string)",
     golden
       "net_param_plugin.mdk"

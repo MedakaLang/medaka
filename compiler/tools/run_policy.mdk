@@ -35,7 +35,7 @@
 -- array is one set on a Set domain and one entry per element on any other.
 
 import toml.{Toml(..), TomlValue(..), keySegments, parseKeepingRepeats}
-import string.{join, split}
+import string.{chars, join, split}
 import char.{isDigit}
 import list.{findMap, head, init, last, reverse, take, unique}
 import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
@@ -48,6 +48,8 @@ import types.effect_param_decode.{dtopIn, effectParamProblems, writtenParam}
 import types.effect_authority.{Authority(..), GrantShape(..), authGrantShape}
 import types.effect_rows.{EffLabel(..), runtimeBoundLabels}
 import support.util.{lookupAssoc, endsWith, contains}
+import support.char.{isHexDigit}
+import support.manifest.{tomlQuoted}
 import map as M
 
 -- The axes one table names, each with some of its elements, or `None` for an
@@ -149,7 +151,7 @@ readableKey key = match splitKey key
       "`[[agent.capabilities]]` is an array of tables, and a policy has one table of grants; write `[agent.capabilities]`"
   (Some mid, label) if label == "" || any (== "") (split "." mid) =>
     Err
-      "`\"\{key}\"` under `[agent.capabilities]` is no label a policy grants: a key with a `.` is a module and the label it declares, `\"module.Label\"`"
+      "`\{tomlQuoted key}` under `[agent.capabilities]` is no label a policy grants: a key with a `.` is a module and the label it declares, `\"module.Label\"`"
   _ => Ok ()
 
 -- A key's module, when it names one, and its label.
@@ -487,6 +489,7 @@ policyRemarks absolute entry policy =
     ++ startedWriteRemarks policy
     ++ startedDirRemarks policy
     ++ hostRemarks policy
+    ++ starRemarks policy
 
 -- What `medaka manifest` says about the manifest it printed as [toml], to
 -- whoever decides whether to grant it: where a grant hands authority to
@@ -509,6 +512,7 @@ manifestRemarks absolute entry toml = match readPolicy "" (asGrants toml)
       ++ startedWriteRemarks needs
       ++ startedDirRemarks needs
       ++ hostRemarks needs
+      ++ starRemarks needs
 
 -- A manifest's text with its tables named as a policy names them, so that the
 -- policy reader gives what a policy of the same lines would grant.
@@ -587,7 +591,7 @@ startedDirRemarks policy =
     map (write => (read, write)) (find (pathWithin read) writes)
   match (lookupAssoc "Exec" policy.grants, filterMap replaced reads)
     (Some _, (read, write) :: _) => [
-      "`FileRead` \"\{read}\" names one file, and `FileWrite` \"\{write}\" lets the run put another in its place: the kernel holds a started program to the file's directory, so it can read every file there; read what the run rewrites from a directory of its own",
+      "`FileRead` \{tomlQuoted read} names one file, and `FileWrite` \{tomlQuoted write} lets the run put another in its place: the kernel holds a started program to the file's directory, so it can read every file there; read what the run rewrites from a directory of its own",
     ]
     _ => []
 
@@ -601,7 +605,7 @@ startedWriteRemarks policy =
     None => []
   match (lookupAssoc "Exec" policy.grants, exact)
     (Some _, element :: _) => [
-      "`FileWrite` \"\{element}\" names one file, but a program the run starts can write every file in its directory: the kernel holds a started program to a directory at the finest; give what the run writes a directory of its own",
+      "`FileWrite` \{tomlQuoted element} names one file, but a program the run starts can write every file in its directory: the kernel holds a started program to a directory at the finest; give what the run writes a directory of its own",
     ]
     _ => []
 
@@ -668,7 +672,7 @@ writeOverlapping absolute program writes
 
 execWriteRemark : String -> String -> String
 execWriteRemark program write =
-  "`Exec` \"\{program}\" and `FileWrite` \"\{write}\" overlap: the program can write a file that this `Exec` grant admits and start it, so the grant does not limit which program runs; keep the programs it may start outside every directory it may write"
+  "`Exec` \{tomlQuoted program} and `FileWrite` \{tomlQuoted write} overlap: the program can write a file that this `Exec` grant admits and start it, so the grant does not limit which program runs; keep the programs it may start outside every directory it may write"
 
 -- Whether a `FileWrite` element of [policy] admits [path].  A whole grant
 -- admits every path and is not an element.
@@ -682,7 +686,7 @@ policyFileRemarks : (String -> String) -> RunPolicy -> List String
 policyFileRemarks absolute policy =
   if writeAdmits absolute policy policy.file then
     [
-      "`FileWrite` admits this policy file (`\{policy.file}`): a run can change what the next run is granted; keep the policy outside every write grant",
+      "`FileWrite` admits this policy file (\{tomlQuoted policy.file}): a run can change what the next run is granted; keep the policy outside every write grant",
     ]
   else
     []
@@ -691,7 +695,7 @@ policyFileRemarks absolute policy =
 sourceRemarks : (String -> String) -> Option String -> RunPolicy -> List String
 sourceRemarks absolute (Some source) policy
   | writeAdmits absolute policy source = [
-    "`FileWrite` admits the program's source file (`\{source}`): a run can change the program the next run starts; keep the source outside every write grant",
+    "`FileWrite` admits the program's source file (\{tomlQuoted source}): a run can change the program the next run starts; keep the source outside every write grant",
   ]
   | otherwise = []
 sourceRemarks _ None _ = []
@@ -707,7 +711,7 @@ loadedRemarks absolute paths policy =
   match filter (writeAdmits absolute policy) paths
     [] => []
     admitted =>
-      let named = join ", " (map (path => "`\{path}`") (take 3 admitted))
+      let named = join ", " (map tomlQuoted (take 3 admitted))
       let rest = length admitted - 3
       let more = if rest > 0 then " and \{intToString rest} more" else ""
       [
@@ -739,7 +743,7 @@ machineRemark absolute policy (what, spellings) =
       || writeAdmits absolute policy (path ++ "/*")
   map
     (path =>
-      "`FileWrite` admits \{what} (`\{path}`): a run can change what every later run and build on this machine does, of any program and under any policy; keep it outside every write grant")
+      "`FileWrite` admits \{what} (\{tomlQuoted path}): a run can change what every later run and build on this machine does, of any program and under any policy; keep it outside every write grant")
     (find admitted spellings)
 
 -- The warnings `medaka test --policy` prints.  The kernel holds a test run
@@ -757,6 +761,7 @@ testRemarks absolute policy =
   execWriteRemarks absolute policy
     ++ policyFileRemarks absolute policy
     ++ hostRemarks policy
+    ++ starRemarks policy
     ++ started
 
 -- The host elements [policy] grants `Net`, on the key or on the `Host` axis.
@@ -771,15 +776,111 @@ grantedHosts policy =
     Some (Tables tables) => flatMap onAxis (M.values tables)
     _ => []
 
--- A `Net` pattern with a `/` before its `*` is a URL whose host is complete.
+-- A `Net` pattern whose `*` follows a complete host says nothing of other
+-- hosts.  The host ends at a `/`, `?` or `#` and at the `]` of a bracketed
+-- address; in a bare host it ends at the `:` of a port.  In a URL a `:` ends
+-- no host, since `user:password@` may stand before one.  An address written
+-- in hexadecimal groups is complete where a group is.  The `//` after a URL's
+-- scheme ends no host, and a pattern that is the whole of the host is no
+-- bound on it to mistake.
 hostRemarks : RunPolicy -> List String
-hostRemarks policy =
-  let open host =
-    host /= "*" && endsWith "*" host && isNone (stringIndexOf "/" host)
-  map hostRemark (unique (filter open (grantedHosts policy)))
+hostRemarks policy = filterMap hostRemarkOf (unique (grantedHosts policy))
+
+hostRemarkOf : String -> Option String
+hostRemarkOf pattern =
+  let host = afterScheme pattern
+  let stem = stringSlice 0 (stringLength host - 1) host
+  let closed =
+    any (mark => isSome (stringIndexOf mark host)) ["/", "?", "#", "]"]
+  if host == "*" || not (endsWith "*" host) || closed then
+    None
+  else if isNone (stringIndexOf ":" host) then
+    Some (hostRemark pattern)
+  else if groupsOnly stem then
+    if endsInsideGroup stem then Some (addressRemark pattern) else None
+  else if host /= pattern then
+    Some (userinfoRemark pattern)
+  else
+    None
+
+-- Whether [stem] is hexadecimal groups and `:` alone, after the `[` that may
+-- open an address: the text of an IPv6 address, or of its beginning.
+groupsOnly : String -> Bool
+groupsOnly stem =
+  let bare =
+    if stringStartsWith "[" stem then
+      stringSlice 1 (stringLength stem) stem
+    else
+      stem
+  bare /= "" && all (c => isHexDigit c || c == ':') (chars bare)
+
+-- Whether [stem] stops inside a group: one to three digits after its last
+-- `:`.  A fourth digit completes the group, and so does the `:` itself.
+endsInsideGroup : String -> Bool
+endsInsideGroup stem =
+  let digits = match last (split ":" stem)
+    Some group => stringLength group
+    None => 0
+  digits >= 1 && digits <= 3
+
+-- A URL without its scheme, `a.com/x` of `https://a.com/x`; any other text as
+-- it is.
+afterScheme : String -> String
+afterScheme text = match stringIndexOf "://" text
+  Some at => stringSlice (at + 3) (stringLength text) text
+  None => text
+
+-- An element with a `*` that is an ordinary character: one before the
+-- element's last character, at a built-in label whose elements are patterns,
+-- and any at all at `Env`, whose elements are names.  A label a program
+-- declares is not remarked: its domain is not the policy's to know.
+starRemarks : RunPolicy -> List String
+starRemarks policy =
+  let named label = match lookupAssoc label policy.grants
+    Some (Elements elements) => elements
+    _ => []
+  let patterned label =
+    if label == "Net" then grantedHosts policy else named label
+  flatMap
+      (label =>
+        map (starRemark label) (unique (filter innerStar (patterned label))))
+      runtimeBoundLabels
+    ++ map
+      envStarRemark
+      (unique
+        (filter (element => isSome (stringIndexOf "*" element)) (named "Env")))
+
+-- Whether [element] has a `*` before its last character.
+innerStar : String -> Bool
+innerStar "" = False
+innerStar element =
+  isSome (stringIndexOf "*" (stringSlice 0 (stringLength element - 1) element))
+
+starRemark : String -> String -> String
+starRemark label element
+  | endsWith "*" element =
+    "`\{label}` \{tomlQuoted element} is a pattern by its last `*` alone: a `*` before the end of an element is an ordinary character"
+  | otherwise =
+    "`\{label}` \{tomlQuoted element} is the one name it spells: only a `*` that ends an element makes a pattern"
+
+envStarRemark : String -> String
+envStarRemark element =
+  "`Env` \{tomlQuoted element} is the one variable of that name: `Env` takes exact names and no pattern; `Env = true` grants every variable"
+
+addressRemark : String -> String
+addressRemark pattern =
+  let longer = tomlQuoted "\{stringSlice 0 (stringLength pattern - 1) pattern}f"
+  "`Net` \{tomlQuoted pattern} is a text prefix that stops inside a group of an address, and also admits an address that begins \{longer}; end the pattern at a `:`, or grant the exact addresses"
+
+userinfoRemark : String -> String
+userinfoRemark pattern =
+  let other =
+    tomlQuoted "\{stringSlice 0 (stringLength pattern - 1) pattern}@other.net"
+  "`Net` \{tomlQuoted pattern} is a text prefix, and also admits a URL such as \{other}, whose host is `other.net`; end the pattern after the `/` that follows the host"
 
 hostRemark : String -> String
 hostRemark pattern =
   let stem = stringSlice 0 (stringLength pattern - 1) pattern
   let dot = if endsWith "." stem then "" else "."
-  "`Net` \"\{pattern}\" is a text prefix, and also admits a host such as `\{stem}\{dot}other.net`; grant the exact host names"
+  let other = tomlQuoted "\{stem}\{dot}other.net"
+  "`Net` \{tomlQuoted pattern} is a text prefix, and also admits a host such as \{other}; grant the exact host names"

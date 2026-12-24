@@ -32,10 +32,11 @@ import frontend.resolved_check.{
   refFaultMessage,
 }
 import frontend.ast.{
-  BinderId(..), ConPayload(..), NameRef(..), Decl(..), Expr(..), FunClause(..),
-  Ident(..), LetBind(..), Loc(..), Ns(..), Pat(..), PropParam(..), Super(..),
-  Ty(..), TyConOrigin(..), UseMember(..), UsePath(..), Variant(..), identModule,
-  identityName, ifaceIdentity, mkIdent, orElseLoc
+  binopDispatchMethod, unopMethod, BinderId(..), ConPayload(..), NameRef(..),
+  Decl(..), Expr(..), FunClause(..), Ident(..), LetBind(..), Loc(..), Ns(..),
+  Pat(..), PropParam(..), Super(..), Ty(..), TyConOrigin(..), UseMember(..),
+  UsePath(..), Variant(..), identModule, identityName, ifaceIdentity, mkIdent,
+  orElseLoc
 }
 import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
@@ -95,9 +96,7 @@ import support.util.{
   allList, anyList, contains, dedupBy, filterList, isEmptyL, isNonEmptyL,
   listLen, orElseOpt, reverseL, zipL
 }
-import types.tc_occurrence.{
-  argDispatchIndicesById, binopDispatchMethod, dropResolvedNumlits, unopMethod
-}
+import types.tc_occurrence.{argDispatchIndicesById, dropResolvedNumlits}
 import types.tc_init.{
   InitViolation(..), aliasImports, bindsValue, initInputsAt, initOrder,
   initRulesAndOrder, initValueGraphOf, narrowSolvedSites, narrowablePart

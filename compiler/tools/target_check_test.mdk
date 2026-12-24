@@ -13,7 +13,9 @@
 -- Native-only: each pair spawns the `medaka` binary.
 
 import backend.emit_target.{Backend(..), profileColumn}
-import test_process.{medakaBin, boundedVerb, withScratchDir}
+import test_process.{
+  medakaBin, boundedVerb, expectSpawnFailsAll, withScratchDir
+}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectTextContainsAll, fail
 }
@@ -416,6 +418,52 @@ main =
   println (length (runCommandBatch "printf" 1 [["two"]]))
 """,
 )
+
+-- A program that opens a socket, and a policy that grants it the host.
+dialer : (String, String)
+dialer = (
+  "dial.mdk",
+  """
+main = match netTcpConnect "127.0.0.1" 9
+  Ok _ => println "connected"
+  Err e => println e
+""",
+)
+
+dialerPolicy : (String, String)
+dialerPolicy = (
+  "dial.toml",
+  """
+[agent.capabilities]
+Net = "127.0.0.1"
+Stdout = true
+""",
+)
+
+test "target_check: the build help for a socket refused under a policy says the binary takes no policy" = withScratchDir
+  (dir => match writeAll dir [dialer, dialerPolicy]
+    Err e => fail "could not write \{dir}: \{e}"
+    Ok _ => expectEach [
+      (
+        "under a policy",
+        expectSpawnFailsAll
+          (medakaBin ())
+          ["run", "--policy", "\{dir}/dial.toml", "\{dir}/dial.mdk"]
+          [
+            "sockets work only in a built program",
+            "the binary takes no policy: it is held to the row of its own `main`, which `medaka manifest` prints",
+          ],
+      ),
+      (
+        "with no policy",
+        match boundedVerb (medakaBin ()) ["run", "\{dir}/dial.mdk"]
+          Err e => fail "could not spawn: \{e}"
+          Ok (code, out, err) => expectAll [
+            expectEqual 1 code,
+            expectEqual 0 (countOccurrences "takes no policy" "\{out}\{err}"),
+          ],
+      ),
+    ])
 
 test "target_check: built-ins refused for one reason are told once, the rest by name" = withScratchDir
   (dir => match writeAll dir [twoHeld]

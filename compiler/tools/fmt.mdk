@@ -35,7 +35,6 @@ import frontend.ast.{
   declNameLoc
 }
 import tools.printer.{
-  hiddenInSource,
   render,
   printDecl,
   printDataDeclCommented,
@@ -72,6 +71,7 @@ import frontend.parse_result.{
   ParsedSource, parsedDecls, parsedPositions, parsedMetadata,
   metadataTrailingCommas, metadataUnitStarts, parseErrorMessage
 }
+import support.char.{hiddenInSource}
 import support.util.{
   anyList,
   listLen,

@@ -1,5 +1,5 @@
 # META
-source_lines=1918
+source_lines=1924
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/agent_symbols.mdk — symbol search and navigation over one snapshot
@@ -34,7 +34,9 @@ import driver.loader.{
   rekeyImports,
 }
 import driver.diagnostic_value.{Diag}
-import frontend.ast.{Decl(..), Loc(..), locLine}
+import frontend.ast.{
+  Decl(..), Loc(..), binopDispatchMethod, locLine, unopMethod
+}
 import frontend.import_qualifier.{moduleQualifier}
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import frontend.parser.{parseWithPositionsOptPairs}
@@ -49,7 +51,6 @@ import string.{
 }
 import support.char.{isIdentChar}
 import support.path.{canonicalOrSelf, dirOf}
-import types.tc_occurrence.{binopDispatchMethod, unopMethod}
 import support.source_index.{
   SourceIndex,
   indexSource,
@@ -57,7 +58,6 @@ import support.source_index.{
   sourcePositionToOffset,
   utf16PositionToOffset,
 }
-import tools.doc.{docsAbove}
 import tools.index_entry.{ExternalUse(..), Extra(..)}
 import tools.index_store.{Store, loadEntry, openStore, pruneStore, saveEntry}
 import tools.packed_index.{
@@ -1833,10 +1833,16 @@ public export data Detail = Detail {
   dtDoc : String,
 }
 
--- The details of [symbols], reading each file's comments once.
+-- The details of [symbols], reading each file's comments once.  [docsAbove] gives the
+-- doc comment above each of some lines of a source (`tools/doc.mdk`): the caller
+-- hands it in, since what this module imports is what a kept entry is made by
+-- (`tools/index_maker.mdk`), and the renderer of docs is no part of that.
 export
-detailsOf : Snapshot -> List Symbol -> List Detail
-detailsOf snap symbols =
+detailsOf : (String -> List Int -> List String) ->
+  Snapshot ->
+  List Symbol ->
+  List Detail
+detailsOf docsAbove snap symbols =
   let docs = hmNew ()
   let byFile = hmNew ()
   each
@@ -1925,7 +1931,7 @@ sliceLines rows first last =
 (DUse false (UseGroup ("array") ((mem "get" false "arrayAt"))))
 (DUse false (UseGroup ("driver" "loader") ((mem "DerivedProject" true) (mem "canonicalPathId" false) (mem "deriveProject" false) (mem "importSpellings" false) (mem "moduleFileOf" false) (mem "projectDirOf" false) (mem "readDeps" false) (mem "rekeyImports" false))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true) (mem "locLine" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true) (mem "binopDispatchMethod" false) (mem "locLine" false) (mem "unopMethod" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "moduleQualifier" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositionsOptPairs" false))))
@@ -1935,9 +1941,7 @@ sliceLines rows first last =
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "endsWith" false) (mem "join" false) (mem "lines" false "textLines") (mem "split" false) (mem "startsWith" false) (mem "toLower" false) (mem "trim" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false))))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "dirOf" false))))
-(DUse false (UseGroup ("types" "tc_occurrence") ((mem "binopDispatchMethod" false) (mem "unopMethod" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "offsetToSourcePosition" false) (mem "sourcePositionToOffset" false) (mem "utf16PositionToOffset" false))))
-(DUse false (UseGroup ("tools" "doc") ((mem "docsAbove" false))))
 (DUse false (UseGroup ("tools" "index_entry") ((mem "ExternalUse" true) (mem "Extra" true))))
 (DUse false (UseGroup ("tools" "index_store") ((mem "Store" false) (mem "loadEntry" false) (mem "openStore" false) (mem "pruneStore" false) (mem "saveEntry" false))))
 (DUse false (UseGroup ("tools" "packed_index") ((mem "PackedIndex" false) (mem "assemble" false) (mem "bindersAtToken" false) (mem "defsOf" false) (mem "importSitesOf" false) (mem "looseUsesNamed" false) (mem "looseUsesOf" false) (mem "packFile" false) (mem "usesOf" false))))
@@ -2256,8 +2260,8 @@ sliceLines rows first last =
 (DTypeSig true "symbolKinds" (TyApp (TyCon "List") (TyCon "SymbolKind")))
 (DFunDef false "symbolKinds" () (EListLit (EVar "KindValue") (EVar "KindType") (EVar "KindInterface") (EVar "KindConstructor") (EVar "KindField") (EVar "KindMethod") (EVar "KindEffect")))
 (DData Public "Detail" () ((variant "Detail" (ConNamed (field "dtSymbol" (TyCon "Symbol")) (field "dtSite" (TyCon "Site")) (field "dtSignature" (TyCon "String")) (field "dtDoc" (TyCon "String"))))) ())
-(DTypeSig true "detailsOf" (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "List") (TyCon "Symbol")) (TyApp (TyCon "List") (TyCon "Detail")))))
-(DFunDef false "detailsOf" ((PVar "snap") (PVar "symbols")) (EBlock (DoLet false false (PVar "docs") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "byFile") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "s")) (EBlock (DoLet false false (PCon "Site" (PVar "path") PWild) (EFieldAccess (EVar "s") "sySite")) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "path")) (EBinOp "::" (EVar "s") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "byFile"))))) (EVar "byFile")))))) (EVar "symbols"))) (DoLet false false (PVar "paths") (EApp (EVar "unique") (EApp (EApp (EVar "map") (ELam ((PVar "s")) (ELet false (PCon "Site" (PVar "path") PWild) (EFieldAccess (EVar "s") "sySite") (EVar "path")))) (EVar "symbols")))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "path")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "byFile")))) (DoLet false false (PVar "sites") (EApp (EApp (EVar "map") (ELam ((PVar "s")) (ETuple (EVar "s") (EApp (EApp (EVar "optionOr") (EFieldAccess (EVar "s") "sySite")) (EApp (EApp (EVar "definitionSite") (EVar "snap")) (EApp (EVar "OfSymbol") (EVar "s"))))))) (EVar "own"))) (DoLet false false (PVar "texts") (EApp (EApp (EVar "docsAbove") (EApp (EApp (EVar "textOf") (EVar "snap")) (EVar "path"))) (EApp (EApp (EVar "map") (EVar "docLine")) (EVar "sites")))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PTuple (PVar "s") (PVar "site")) (PVar "doc"))) (EApp (EApp (EApp (EVar "hmSet") (EFieldAccess (EVar "s") "syOrdinal")) (EApp (EApp (EApp (EApp (EVar "detail") (EVar "snap")) (EVar "s")) (EVar "site")) (EVar "doc"))) (EVar "docs")))) (EApp (EApp (EVar "zipDocs") (EVar "sites")) (EVar "texts"))))))) (EVar "paths"))) (DoExpr (EApp (EApp (EVar "filterMap") (ELam ((PVar "s")) (EApp (EApp (EVar "hmGet") (EFieldAccess (EVar "s") "syOrdinal")) (EVar "docs")))) (EVar "symbols")))))
+(DTypeSig true "detailsOf" (TyFun (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "List") (TyCon "Symbol")) (TyApp (TyCon "List") (TyCon "Detail"))))))
+(DFunDef false "detailsOf" ((PVar "docsAbove") (PVar "snap") (PVar "symbols")) (EBlock (DoLet false false (PVar "docs") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "byFile") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "s")) (EBlock (DoLet false false (PCon "Site" (PVar "path") PWild) (EFieldAccess (EVar "s") "sySite")) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "path")) (EBinOp "::" (EVar "s") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "byFile"))))) (EVar "byFile")))))) (EVar "symbols"))) (DoLet false false (PVar "paths") (EApp (EVar "unique") (EApp (EApp (EVar "map") (ELam ((PVar "s")) (ELet false (PCon "Site" (PVar "path") PWild) (EFieldAccess (EVar "s") "sySite") (EVar "path")))) (EVar "symbols")))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "path")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "byFile")))) (DoLet false false (PVar "sites") (EApp (EApp (EVar "map") (ELam ((PVar "s")) (ETuple (EVar "s") (EApp (EApp (EVar "optionOr") (EFieldAccess (EVar "s") "sySite")) (EApp (EApp (EVar "definitionSite") (EVar "snap")) (EApp (EVar "OfSymbol") (EVar "s"))))))) (EVar "own"))) (DoLet false false (PVar "texts") (EApp (EApp (EVar "docsAbove") (EApp (EApp (EVar "textOf") (EVar "snap")) (EVar "path"))) (EApp (EApp (EVar "map") (EVar "docLine")) (EVar "sites")))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PTuple (PVar "s") (PVar "site")) (PVar "doc"))) (EApp (EApp (EApp (EVar "hmSet") (EFieldAccess (EVar "s") "syOrdinal")) (EApp (EApp (EApp (EApp (EVar "detail") (EVar "snap")) (EVar "s")) (EVar "site")) (EVar "doc"))) (EVar "docs")))) (EApp (EApp (EVar "zipDocs") (EVar "sites")) (EVar "texts"))))))) (EVar "paths"))) (DoExpr (EApp (EApp (EVar "filterMap") (ELam ((PVar "s")) (EApp (EApp (EVar "hmGet") (EFieldAccess (EVar "s") "syOrdinal")) (EVar "docs")))) (EVar "symbols")))))
 (DTypeSig false "zipDocs" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyVar "a") (TyCon "String"))))))
 (DFunDef false "zipDocs" ((PCons (PVar "a") (PVar "as'")) (PCons (PVar "d") (PVar "ds"))) (EBinOp "::" (ETuple (EVar "a") (EVar "d")) (EApp (EApp (EVar "zipDocs") (EVar "as'")) (EVar "ds"))))
 (DFunDef false "zipDocs" (PWild PWild) (EListLit))
@@ -2282,7 +2286,7 @@ sliceLines rows first last =
 (DUse false (UseGroup ("array") ((mem "get" false "arrayAt"))))
 (DUse false (UseGroup ("driver" "loader") ((mem "DerivedProject" true) (mem "canonicalPathId" false) (mem "deriveProject" false) (mem "importSpellings" false) (mem "moduleFileOf" false) (mem "projectDirOf" false) (mem "readDeps" false) (mem "rekeyImports" false))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true) (mem "locLine" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true) (mem "binopDispatchMethod" false) (mem "locLine" false) (mem "unopMethod" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "moduleQualifier" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositionsOptPairs" false))))
@@ -2292,9 +2296,7 @@ sliceLines rows first last =
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "endsWith" false) (mem "join" false) (mem "lines" false "textLines") (mem "split" false) (mem "startsWith" false) (mem "toLower" false) (mem "trim" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false))))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "dirOf" false))))
-(DUse false (UseGroup ("types" "tc_occurrence") ((mem "binopDispatchMethod" false) (mem "unopMethod" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "offsetToSourcePosition" false) (mem "sourcePositionToOffset" false) (mem "utf16PositionToOffset" false))))
-(DUse false (UseGroup ("tools" "doc") ((mem "docsAbove" false))))
 (DUse false (UseGroup ("tools" "index_entry") ((mem "ExternalUse" true) (mem "Extra" true))))
 (DUse false (UseGroup ("tools" "index_store") ((mem "Store" false) (mem "loadEntry" false) (mem "openStore" false) (mem "pruneStore" false) (mem "saveEntry" false))))
 (DUse false (UseGroup ("tools" "packed_index") ((mem "PackedIndex" false) (mem "assemble" false) (mem "bindersAtToken" false) (mem "defsOf" false) (mem "importSitesOf" false) (mem "looseUsesNamed" false) (mem "looseUsesOf" false) (mem "packFile" false) (mem "usesOf" false))))
@@ -2613,8 +2615,8 @@ sliceLines rows first last =
 (DTypeSig true "symbolKinds" (TyApp (TyCon "List") (TyCon "SymbolKind")))
 (DFunDef false "symbolKinds" () (EListLit (EVar "KindValue") (EVar "KindType") (EVar "KindInterface") (EVar "KindConstructor") (EVar "KindField") (EVar "KindMethod") (EVar "KindEffect")))
 (DData Public "Detail" () ((variant "Detail" (ConNamed (field "dtSymbol" (TyCon "Symbol")) (field "dtSite" (TyCon "Site")) (field "dtSignature" (TyCon "String")) (field "dtDoc" (TyCon "String"))))) ())
-(DTypeSig true "detailsOf" (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "List") (TyCon "Symbol")) (TyApp (TyCon "List") (TyCon "Detail")))))
-(DFunDef false "detailsOf" ((PVar "snap") (PVar "symbols")) (EBlock (DoLet false false (PVar "docs") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "byFile") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "s")) (EBlock (DoLet false false (PCon "Site" (PVar "path") PWild) (EFieldAccess (EVar "s") "sySite")) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "path")) (EBinOp "::" (EVar "s") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "byFile"))))) (EVar "byFile")))))) (EVar "symbols"))) (DoLet false false (PVar "paths") (EApp (EVar "unique") (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (ELet false (PCon "Site" (PVar "path") PWild) (EFieldAccess (EVar "s") "sySite") (EVar "path")))) (EVar "symbols")))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "path")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "byFile")))) (DoLet false false (PVar "sites") (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (ETuple (EVar "s") (EApp (EApp (EVar "optionOr") (EFieldAccess (EVar "s") "sySite")) (EApp (EApp (EVar "definitionSite") (EVar "snap")) (EApp (EVar "OfSymbol") (EVar "s"))))))) (EVar "own"))) (DoLet false false (PVar "texts") (EApp (EApp (EVar "docsAbove") (EApp (EApp (EVar "textOf") (EVar "snap")) (EVar "path"))) (EApp (EApp (EMethodRef "map") (EVar "docLine")) (EVar "sites")))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PTuple (PVar "s") (PVar "site")) (PVar "doc"))) (EApp (EApp (EApp (EVar "hmSet") (EFieldAccess (EVar "s") "syOrdinal")) (EApp (EApp (EApp (EApp (EVar "detail") (EVar "snap")) (EVar "s")) (EVar "site")) (EVar "doc"))) (EVar "docs")))) (EApp (EApp (EVar "zipDocs") (EVar "sites")) (EVar "texts"))))))) (EVar "paths"))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "s")) (EApp (EApp (EVar "hmGet") (EFieldAccess (EVar "s") "syOrdinal")) (EVar "docs")))) (EVar "symbols")))))
+(DTypeSig true "detailsOf" (TyFun (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "List") (TyCon "Symbol")) (TyApp (TyCon "List") (TyCon "Detail"))))))
+(DFunDef false "detailsOf" ((PVar "docsAbove") (PVar "snap") (PVar "symbols")) (EBlock (DoLet false false (PVar "docs") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "byFile") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "s")) (EBlock (DoLet false false (PCon "Site" (PVar "path") PWild) (EFieldAccess (EVar "s") "sySite")) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "path")) (EBinOp "::" (EVar "s") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "byFile"))))) (EVar "byFile")))))) (EVar "symbols"))) (DoLet false false (PVar "paths") (EApp (EVar "unique") (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (ELet false (PCon "Site" (PVar "path") PWild) (EFieldAccess (EVar "s") "sySite") (EVar "path")))) (EVar "symbols")))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "path")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "byFile")))) (DoLet false false (PVar "sites") (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (ETuple (EVar "s") (EApp (EApp (EVar "optionOr") (EFieldAccess (EVar "s") "sySite")) (EApp (EApp (EVar "definitionSite") (EVar "snap")) (EApp (EVar "OfSymbol") (EVar "s"))))))) (EVar "own"))) (DoLet false false (PVar "texts") (EApp (EApp (EVar "docsAbove") (EApp (EApp (EVar "textOf") (EVar "snap")) (EVar "path"))) (EApp (EApp (EMethodRef "map") (EVar "docLine")) (EVar "sites")))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PTuple (PVar "s") (PVar "site")) (PVar "doc"))) (EApp (EApp (EApp (EVar "hmSet") (EFieldAccess (EVar "s") "syOrdinal")) (EApp (EApp (EApp (EApp (EVar "detail") (EVar "snap")) (EVar "s")) (EVar "site")) (EVar "doc"))) (EVar "docs")))) (EApp (EApp (EVar "zipDocs") (EVar "sites")) (EVar "texts"))))))) (EVar "paths"))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "s")) (EApp (EApp (EVar "hmGet") (EFieldAccess (EVar "s") "syOrdinal")) (EVar "docs")))) (EVar "symbols")))))
 (DTypeSig false "zipDocs" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyVar "a") (TyCon "String"))))))
 (DFunDef false "zipDocs" ((PCons (PVar "a") (PVar "as'")) (PCons (PVar "d") (PVar "ds"))) (EBinOp "::" (ETuple (EVar "a") (EVar "d")) (EApp (EApp (EVar "zipDocs") (EVar "as'")) (EVar "ds"))))
 (DFunDef false "zipDocs" (PWild PWild) (EListLit))

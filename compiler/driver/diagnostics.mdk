@@ -170,15 +170,13 @@ import driver.loader.{
   availableModuleIds,
   moduleFileOf,
   modIdToPath,
-  siblingSubjectId,
-  readDeps,
   findProjectRootOrSelf,
+  siblingPairFor,
 }
 import support.path.{dirOf, canonicalOrSelf}
-import driver.package_graph.{entryDirOfRoots}
+export import driver.loader.{siblingPairsOf}
 import driver.main_autoprint.{valueMainCandidate}
 import support.util.{
-  endsWith,
   joinNl,
   splitNl,
   listLen,
@@ -4055,16 +4053,6 @@ checkJsonText stdlibDir rsrc csrc src =
           (map dropPathTriple modsWithPath)
           analysis.paDiags
 
--- The graph's test sibling pairs: every module, wherever it
--- sits in the graph, whose file is the test sibling of a module the graph loaded
--- (`siblingSubjectId`, with the dependency roots the loader read for it).
-export
-siblingPairsOf : List String ->
-  List (String, String, List Decl) ->
-  <IO> List SiblingPair
-siblingPairsOf roots mods =
-  flatMap ((mid, path, _) => siblingPairFor roots mods mid path) mods
-
 -- The inputs of a drive under [profile] when the graph's stdlib ownership is
 -- known ([flatEntry], [owned]) and its prelude decls were desugared from the
 -- sources [rsrc] and [csrc]; [sibling] is the graph's test sibling pairs.
@@ -4109,27 +4097,6 @@ siblingPairsAt path roots mods = match last mods
       ((mid, own, _) =>
         siblingPairFor roots mods mid (if mid == entry then path else own))
       mods
-
--- Module [mid]'s pair when the file at [path] is a test sibling whose subject is
--- among [mods].  Only a `_test.mdk` file reads its project's dependency roots.
-siblingPairFor : List String ->
-  List (String, String, List Decl) ->
-  String ->
-  String ->
-  <IO> List SiblingPair
-siblingPairFor roots mods mid path =
-  if endsWith "_test.mdk" (canonicalOrSelf path) then
-    let home = entryDirOfRoots roots path
-    let deps = readDeps (findProjectRootOrSelf home)
-    match siblingSubjectId deps roots path
-      Some subject =>
-        if anyList ((m, _, _) => m == subject) mods then
-          [SiblingPair { spSibling = mid, spSubject = subject }]
-        else
-          []
-      None => []
-  else
-    []
 
 -- The environment variable that hands an emitter child the real target path of a
 -- scratch build (see `siblingPairsAt`).
