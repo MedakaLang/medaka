@@ -1,0 +1,13 @@
+-- `step` is the subject's own, through each import form.  `loud` is accepted and
+-- both `quiet` functions are rejected.
+import phide.*
+import phide as P
+
+loud : Int -> <Stdout> Int
+loud n = step (P.step n)
+
+quietName : Int -> <> Int
+quietName n = step n
+
+quietAlias : Int -> <> Int
+quietAlias n = P.step n

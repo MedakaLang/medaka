@@ -1538,12 +1538,8 @@ export
 methodEnvGo : GraphCtx -> List DeclEnvModule -> MethodEnv -> MethodEnv
 methodEnvGo _gctx [] env = env
 methodEnvGo gctx (m :: rest) env =
-  let ifaceRow =
-    ifaceMethodRows m.demDecls
-      ++ reexportedIfaceMethods env.meIfaceExports m.demDecls
-  let exportRow =
-    declMethodIdents m.demDecls ++ reexportedMethodIdents env m.demDecls
-  let carried = if isSome m.demSiblingOrd then plainUsePaths m.demDecls else []
+  let ifaceRow = ifaceRowUnder ExportedView env.meIfaceExports m.demDecls
+  let exportRow = methodRowUnder ExportedView env m.demDecls
   methodEnvGo gctx rest MethodEnv {
     meByName = methodRowsInto gctx m.demOrd m.demDecls env.meByName,
     meExports = omInsert m.demId exportRow env.meExports,
@@ -1554,18 +1550,20 @@ methodEnvGo gctx (m :: rest) env =
       else
         env.meCoreIfaceSet,
     meSubjectExports =
-      insertUnlessEmpty
-        m.demId
-        exportRow
-        (withoutOwnValues
-          m.demDecls
-          (flatMap (reexportedMethodIdentsOf env) carried))
+      if isSome m.demSiblingOrd then
+        omInsert
+          m.demId
+          (methodRowUnder FullView env m.demDecls)
+          env.meSubjectExports
+      else
         env.meSubjectExports,
     meSubjectIfaceExports =
-      insertUnlessEmpty
-        m.demId
-        ifaceRow
-        (flatMap (reexportedIfaceMethodsOf env.meIfaceExports) carried)
+      if isSome m.demSiblingOrd then
+        omInsert
+          m.demId
+          (ifaceRowUnder FullView env.meIfaceExports m.demDecls)
+          env.meSubjectIfaceExports
+      else
         env.meSubjectIfaceExports,
   }
 
@@ -1580,15 +1578,31 @@ withoutOwnValues decls rows =
       omEmpty
   filterList (r => not (omHasKey (fst r) own)) rows
 
--- [idx] with [mid]'s row [own] ++ [extra], unless [extra] adds nothing: a subject
--- whose plain imports carry nothing reads its exported row.
-insertUnlessEmpty : String ->
-  List a ->
-  List a ->
-  OrdMap (List a) ->
-  OrdMap (List a)
-insertUnlessEmpty _ _ [] idx = idx
-insertUnlessEmpty mid own extra idx = omInsert mid (own ++ extra) idx
+-- The method identities [decls] carry to an importer that reads them under [view]:
+-- the interfaces of their own that the view shows, their re-exports, and under the
+-- full view what their plain imports bring.
+methodRowUnder : ExportView -> MethodEnv -> List Decl -> List (String, Ident)
+methodRowUnder ExportedView env decls =
+  declMethodIdentsUnder ExportedView decls ++ reexportedMethodIdents env decls
+methodRowUnder FullView env decls =
+  declMethodIdentsUnder FullView decls
+    ++ reexportedMethodIdents env decls
+    ++ withoutOwnValues
+      decls
+      (flatMap (reexportedMethodIdentsOf env) (plainUsePaths decls))
+
+-- `methodRowUnder` for the interface rows, out of the folded index [ifaces].
+ifaceRowUnder : ExportView ->
+  OrdMap (List (String, List String)) ->
+  List Decl ->
+  List (String, List String)
+ifaceRowUnder ExportedView ifaces decls =
+  directUnder ExportedView nsIfaceMethods decls
+    ++ reexportedIfaceMethods ifaces decls
+ifaceRowUnder FullView ifaces decls =
+  directUnder FullView nsIfaceMethods decls
+    ++ reexportedIfaceMethods ifaces decls
+    ++ flatMap (reexportedIfaceMethodsOf ifaces) (plainUsePaths decls)
 
 methodRowsInto : GraphCtx ->
   Int ->
@@ -3819,24 +3833,29 @@ qualKey mid origin = (if mid == "core" then "" else mid, origin)
 -- index is not on `CrossRun` (`mintGraphCtx` cleared it between write and read: F1).  Both
 -- halves, or neither.
 --
--- No `pub` filter: a private interface's methods are carried too (F3), unlike
--- resolve's direct interface-method export table.  Under a wildcard import `usePathBindsName` is
--- True for every name, so such a declaration can be admitted beside the one the
--- module names.  The same absence lets `usePathWitnesses` drop a separate
--- declaring-module witness: `import dep.{mth}` where `dep` declares the interface is
--- the row `dep` seeds itself with.
+-- A private interface's methods are in no importer's row, as in resolve's
+-- interface-method export table: no import form binds one, and under a wildcard
+-- import or an alias it would be admitted beside the declaration the name means.
+-- The declaring module reads its own (`ownMethodIdent`), and its test sibling the
+-- full view.
 --
--- The (method name, declaring identity) pairs [decls] DECLARES.  Only `DInterface`
--- contributes, and a declaration with no module id contributes nothing (honest
--- absence, §8 I6.3), as in `methodRowsOfIface`.
-declMethodIdents : List Decl -> List (String, Ident)
-declMethodIdents decls = flatMap declMethodIdentsOf decls
+-- The (method name, declaring identity) pairs [decls] declare, as [view] shows them.
+-- Only `DInterface` contributes, and a declaration with no module id contributes
+-- nothing (honest absence, §8 I6.3), as in `methodRowsOfIface`.
+declMethodIdentsUnder : ExportView -> List Decl -> List (String, Ident)
+declMethodIdentsUnder view decls = flatMap (declMethodIdentsOf view) decls
 
-declMethodIdentsOf : Decl -> List (String, Ident)
-declMethodIdentsOf (DAttrib _ d) = declMethodIdentsOf d
-declMethodIdentsOf (DInterface { methods, ifaceOrigin, ... }) =
-  flatMap (m => ifaceMethodIdentPair ifaceOrigin m) methods
-declMethodIdentsOf _ = []
+declMethodIdentsOf : ExportView -> Decl -> List (String, Ident)
+declMethodIdentsOf view (DAttrib _ d) = declMethodIdentsOf view d
+declMethodIdentsOf view (DInterface { pub, methods, ifaceOrigin, ... }) =
+  let shown = match view
+    ExportedView => pub
+    FullView => True
+  if shown then
+    flatMap (m => ifaceMethodIdentPair ifaceOrigin m) methods
+  else
+    []
+declMethodIdentsOf _ _ = []
 
 ifaceMethodIdentPair : TyConOrigin -> IfaceMethod -> List (String, Ident)
 ifaceMethodIdentPair origin (IfaceMethod mname _ _ _) =
@@ -4020,11 +4039,11 @@ reexportedMethodsOf acc ifaces path =
 -- import and the re-export side.
 --
 -- Built here rather than taken from resolve for the same reason as `meExports` (every
--- driver builds it from the stamped decls).  No `pub` filter either; for this
--- predicate that is the fail-open direction (it can only add shadow-hood), which is
--- the direction the nameable-interface filter argues for.
+-- driver builds it from the stamped decls), and like it without the private
+-- interfaces, which no importer can name.
 --
--- The (interface name, its method names) pairs [decls] DECLARES.
+-- The (interface name, its method names) pairs [decls] DECLARES, private ones
+-- included: a module reads its own.
 export
 ifaceMethodRows : List Decl -> List (String, List String)
 ifaceMethodRows decls = flatMap ifaceMethodRowOf decls

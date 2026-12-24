@@ -18,6 +18,7 @@ checkModuleFullDiags : GraphCtx -> String -> ModuleSeed -> OracleAcc -> List Dec
 checkModuleFullImpl : GraphCtx -> CheckRunSeed -> String -> ModuleSeed -> List Decl -> List Decl -> (ModuleBindings -> List Decl -> ModuleCtx -> Option ((EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String)))) -> (ModuleBindings, List Decl, ModuleCtx)
 checkOneIfaceCycle : ModuleCtx -> List Decl -> ClassEnv -> Int -> Ref (Map String Unit) -> CeRow -> Unit
 childScope : ModuleCtx -> ScopeId -> ScopeOwner -> ScopeId
+claimModuleSymbols : GraphCtx -> String -> List Decl -> Bool
 clauseSpans : (Expr -> Option Loc) -> Map String (List (List Pat, Expr)) -> List String -> List Loc
 containsRowKey : String -> List CeRow -> Bool
 contextIn : Map String (List VecObl) -> String -> List VecObl

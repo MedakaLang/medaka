@@ -396,11 +396,7 @@ import types.tc_decls.{
   tagModuleExports,
   withDeclParamKinds,
 }
-import types.tc_foreign.{
-  externDecls,
-  addExternNames,
-  ffiExternTypeRowsWith,
-}
+import types.tc_foreign.{externDecls, addExternNames, ffiExternTypeRowsWith}
 import types.tc_solve_entail.{
   directSuperGoals,
 }
@@ -433,6 +429,7 @@ import types.tc_global.{
   graphCoherenceConflict,
 }
 import types.tc_module.{
+  claimModuleSymbols,
   checkBodyImpl,
   checkGraphFinish,
   checkModuleFull,
@@ -1281,8 +1278,8 @@ foldModules plan serve base oracleAcc priorIfaces prev modules =
 -- accumulators, the record and the serve policy, and returns each module's payload,
 -- newest first.  The recursive call is a tail call: a frame waiting on the rest would
 -- keep its module's record reachable until the graph end.  Beside each module's
--- export bindings it keeps the private bindings of the drive's test subject, which
--- only the subject's sibling is seeded with (`siblingDepEnv`).
+-- export bindings it keeps the full view's bindings of the drive's test subject,
+-- which only the subject's sibling is seeded with (`siblingDepEnv`).
 workModules : FoldPlan e acc ->
   Option (ModuleServe e) ->
   (List (String, List (String, ExportBinding)), List (String, List (String, ExportBinding))) ->
@@ -1298,9 +1295,9 @@ workModules plan serve envs oracleAcc priorIfaces done prev [(mid, prog)] =
   let seed = moduleSeedFor prev plan.fpBaseSeed plan.fpCoreV mid prog seen
   let (_, extra, next) = plan.fpWorker prev mid seed oracleAcc priorIfaces prog
   ((mid, extra) :: done, serve, next)
-workModules plan serve (depEnv, privEnv) oracleAcc priorIfaces done prev ((mid, prog) :: rest) =
+workModules plan serve (depEnv, fullEnv) oracleAcc priorIfaces done prev ((mid, prog) :: rest) =
   let step = map (policy => policy.msStep mid prog prev) serve
-  let seen = siblingDepEnv prev mid (depEnv, privEnv)
+  let seen = siblingDepEnv prev mid (depEnv, fullEnv)
   let (own, priv, done2, serve2, next) = match step
     Some (ServeHit own priv extra policy) =>
       (own, priv, (mid, extra) :: done, Some policy, prev)
@@ -1319,16 +1316,17 @@ workModules plan serve (depEnv, privEnv) oracleAcc priorIfaces done prev ((mid, 
           let (done3, policy) = after next own priv ((mid, extra) :: done)
           (own, priv, done3, Some policy, next)
         _ => (own, priv, (mid, extra) :: done, serve, next)
-  let carried = reexportSeed prev.mcGraph plan.fpCoreV prog depEnv
+  -- First row wins: what a module declares, private or not, hides what it carries.
+  let carried = flatMap (reexportSeed prev.mcGraph plan.fpCoreV prog depEnv)
   workModules
     plan
     serve2
     (
-      (mid, own ++ carried pubUsePaths) :: depEnv,
+      (mid, own ++ carried [pubUsePaths]) :: depEnv,
       if isSubject prev mid then
-        (mid, priv ++ carried plainUsePaths) :: privEnv
+        (mid, own ++ priv ++ carried [pubUsePaths, plainUsePaths]) :: fullEnv
       else
-        privEnv,
+        fullEnv,
     )
     (match plan.fpAccumulate
       AccumulateBoth => oracleAccExtend oracleAcc (publicDataDecls prog)
@@ -2141,7 +2139,7 @@ checkModulesChainReportForGraph inputs valueMain chainKey stepKeys resolved =
 
 -- ── serving modules from their interfaces ───────────────────────────────────
 
--- The drain and open-variable test the serve policy (`types/serve_policy.mdk`) calls.
+-- What the serve policy (`types/serve_policy.mdk`) calls.
 serveOps : ServeOps
 serveOps = ServeOps {
   soDrain =
@@ -2149,6 +2147,7 @@ serveOps = ServeOps {
       [] => rows
       findings => attachDrainFindings findings rows,
   soUnboundIds = monoUnboundIds,
+  soClaimSymbols = claimModuleSymbols,
 }
 
 -- [rows] with every row past the oldest [n] frozen: the oldest [n] were frozen when

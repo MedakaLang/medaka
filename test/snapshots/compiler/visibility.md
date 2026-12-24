@@ -1,5 +1,5 @@
 # META
-source_lines=1708
+source_lines=1710
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's export surface, built from its declarations and the surfaces of
@@ -187,7 +187,7 @@ explicitImportNames namesOf decls =
     decls
 
 -- `explicitOverWild` against a name set built once for several row kinds
--- (`explicitImportNames`).
+-- (`explicitImportNames`), over the imports the source wrote like it.
 export
 withoutShadowedWild : OrdMap Unit ->
   (r -> String) ->
@@ -196,7 +196,9 @@ withoutShadowedWild : OrdMap Unit ->
   List r
 withoutShadowedWild explicit nameOf rowsOf decls =
   let forms = importFormsOf decls
-  flatMap (d => dropShadowedWild explicit nameOf (forms d, rowsOf d)) decls
+  flatMap
+    (d => dropShadowedWild explicit nameOf (forms d, rowsOf d))
+    (writtenImportsOf decls)
 
 dropShadowedWild : OrdMap Unit ->
   (r -> String) ->
@@ -1768,7 +1770,7 @@ overPubUse coreExp known f path =
 (DTypeSig true "explicitImportNames" (TyFun (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "explicitImportNames" ((PVar "namesOf") (PVar "decls")) (EBlock (DoLet false false (PVar "forms") (EApp (EVar "importFormsOf") (EVar "decls"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "d")) (EIf (EBinOp "==" (EApp (EVar "forms") (EVar "d")) (EVar "ExplicitImport")) (EApp (EApp (EVar "omFromNames") (EApp (EVar "namesOf") (EVar "d"))) (EVar "acc")) (EVar "acc")))) (EVar "omEmpty")) (EVar "decls")))))
 (DTypeSig true "withoutShadowedWild" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyFun (TyVar "r") (TyCon "String")) (TyFun (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyVar "r"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyVar "r")))))))
-(DFunDef false "withoutShadowedWild" ((PVar "explicit") (PVar "nameOf") (PVar "rowsOf") (PVar "decls")) (EBlock (DoLet false false (PVar "forms") (EApp (EVar "importFormsOf") (EVar "decls"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EApp (EApp (EApp (EVar "dropShadowedWild") (EVar "explicit")) (EVar "nameOf")) (ETuple (EApp (EVar "forms") (EVar "d")) (EApp (EVar "rowsOf") (EVar "d")))))) (EVar "decls")))))
+(DFunDef false "withoutShadowedWild" ((PVar "explicit") (PVar "nameOf") (PVar "rowsOf") (PVar "decls")) (EBlock (DoLet false false (PVar "forms") (EApp (EVar "importFormsOf") (EVar "decls"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EApp (EApp (EApp (EVar "dropShadowedWild") (EVar "explicit")) (EVar "nameOf")) (ETuple (EApp (EVar "forms") (EVar "d")) (EApp (EVar "rowsOf") (EVar "d")))))) (EApp (EVar "writtenImportsOf") (EVar "decls"))))))
 (DTypeSig false "dropShadowedWild" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyFun (TyVar "r") (TyCon "String")) (TyFun (TyTuple (TyCon "ImportForm") (TyApp (TyCon "List") (TyVar "r"))) (TyApp (TyCon "List") (TyVar "r"))))))
 (DFunDef false "dropShadowedWild" ((PVar "explicit") (PVar "nameOf") (PTuple (PVar "form") (PVar "rows"))) (EIf (EBinOp "==" (EVar "form") (EVar "WildImport")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "nameOf") (EVar "r"))) (EVar "explicit"))))) (EVar "rows")) (EVar "rows")))
 (DData Private "ImportForm" () ((variant "ExplicitImport" (ConPos)) (variant "WildImport" (ConPos)) (variant "NoBareImport" (ConPos))) ())
@@ -2097,7 +2099,7 @@ overPubUse coreExp known f path =
 (DTypeSig true "explicitImportNames" (TyFun (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "explicitImportNames" ((PVar "namesOf") (PVar "decls")) (EBlock (DoLet false false (PVar "forms") (EApp (EVar "importFormsOf") (EVar "decls"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "d")) (EIf (EBinOp "==" (EApp (EVar "forms") (EVar "d")) (EVar "ExplicitImport")) (EApp (EApp (EVar "omFromNames") (EApp (EVar "namesOf") (EVar "d"))) (EVar "acc")) (EVar "acc")))) (EVar "omEmpty")) (EVar "decls")))))
 (DTypeSig true "withoutShadowedWild" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyFun (TyVar "r") (TyCon "String")) (TyFun (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyVar "r"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyVar "r")))))))
-(DFunDef false "withoutShadowedWild" ((PVar "explicit") (PVar "nameOf") (PVar "rowsOf") (PVar "decls")) (EBlock (DoLet false false (PVar "forms") (EApp (EVar "importFormsOf") (EVar "decls"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EApp (EApp (EApp (EVar "dropShadowedWild") (EVar "explicit")) (EVar "nameOf")) (ETuple (EApp (EVar "forms") (EVar "d")) (EApp (EVar "rowsOf") (EVar "d")))))) (EVar "decls")))))
+(DFunDef false "withoutShadowedWild" ((PVar "explicit") (PVar "nameOf") (PVar "rowsOf") (PVar "decls")) (EBlock (DoLet false false (PVar "forms") (EApp (EVar "importFormsOf") (EVar "decls"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EApp (EApp (EApp (EVar "dropShadowedWild") (EVar "explicit")) (EVar "nameOf")) (ETuple (EApp (EVar "forms") (EVar "d")) (EApp (EVar "rowsOf") (EVar "d")))))) (EApp (EVar "writtenImportsOf") (EVar "decls"))))))
 (DTypeSig false "dropShadowedWild" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyFun (TyVar "r") (TyCon "String")) (TyFun (TyTuple (TyCon "ImportForm") (TyApp (TyCon "List") (TyVar "r"))) (TyApp (TyCon "List") (TyVar "r"))))))
 (DFunDef false "dropShadowedWild" ((PVar "explicit") (PVar "nameOf") (PTuple (PVar "form") (PVar "rows"))) (EIf (EBinOp "==" (EVar "form") (EVar "WildImport")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "nameOf") (EVar "r"))) (EVar "explicit"))))) (EVar "rows")) (EVar "rows")))
 (DData Private "ImportForm" () ((variant "ExplicitImport" (ConPos)) (variant "WildImport" (ConPos)) (variant "NoBareImport" (ConPos))) ())

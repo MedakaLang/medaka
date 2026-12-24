@@ -2957,21 +2957,20 @@ privateModuleExports dictionaries prog bindings own =
       prog
       bindings)
 
--- [envs]' export bindings, with the private bindings of [mid]'s test subject
--- beside its exports when [mid] is a test sibling.
+-- The export bindings of the modules so far, with [mid]'s test subject's under the
+-- full view when [mid] is a test sibling.
 export
 siblingDepEnv : ModuleCtx ->
   String ->
   (List (String, List (String, ExportBinding)), List (String, List (String, ExportBinding))) ->
   List (String, List (String, ExportBinding))
-siblingDepEnv prev mid (depEnv, privEnv) =
-  match subjectOf prev.mcGraph.config.value.tcSibling mid
-    Some subject => match (
-      lookupAssoc subject depEnv,
-      lookupAssoc subject privEnv,
-    )
-      (Some own, Some priv) => (subject, own ++ priv) :: depEnv
-      _ => depEnv
+siblingDepEnv prev mid (depEnv, fullEnv) =
+  let full = do
+    subject <- subjectOf prev.mcGraph.config.value.tcSibling mid
+    rows <- lookupAssoc subject fullEnv
+    Some (subject, rows)
+  match full
+    Some row => row :: depEnv
     None => depEnv
 
 -- [prog]'s value bindings under [view], [fns] the functions among them whose

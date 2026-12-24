@@ -814,12 +814,12 @@ public export data MethodRow = MethodRow {
 
 -- `meExports` / `meIfaceExports` are module id → what that module's row CARRIES,
 -- folded dependency-first so an `export import` chain of any depth resolves.  Neither
--- has a `pub` filter (a private interface contributes, see `declMethodIdentsOf`), and
+-- holds a private interface (see `declMethodIdentsOf`), and
 -- the prelude is keyed under `"core"`.  `meIfaceExports` keeps each row's method LIST
 -- rather than a `CE` key because `selectIfaceRows` narrows a row to the methods a
 -- member list names (S1-NS, per method), which a key cannot express.
--- `meSubjectExports` / `meSubjectIfaceExports` hold, for each test subject with a
--- plain import, its row under `frontend.visibility.FullView`: the exported row plus
+-- `meSubjectExports` / `meSubjectIfaceExports` hold, for each test subject, its row
+-- under `frontend.visibility.FullView`: the exported row, its private interfaces and
 -- what its written plain imports carry.  Only its sibling reads them
 -- (`importerMethodRows`, `importerIfaceIndex`).
 public export data MethodEnv = MethodEnv {
@@ -1795,8 +1795,9 @@ public export data CrossRun = CrossRun {
   -- prelude's under `core`, from the core pass or the prelude interface, then each
   -- module's as its check ends or as a tree record replays it.
   initOrdersRef : Ref (List (String, List String)),
-  -- The first extern checked for each C symbol: one symbol is one C function, so a
-  -- later extern that binds it has to declare the same signature.
+  -- The first extern met for each C symbol, in a checked or a served module: one
+  -- symbol is one C function, so a later extern that binds it has to declare the
+  -- same signature.
   foreignSymbolsRef : Ref (OrdMap ForeignSymbol),
 }
 
