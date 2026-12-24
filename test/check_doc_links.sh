@@ -121,7 +121,12 @@ trap 'rm -rf "$WORK"' EXIT
 command -v git >/dev/null 2>&1 || { echo "FAIL: git not found (needed to enumerate the tracked citing corpus)"; exit 2; }
 command -v awk >/dev/null 2>&1 || { echo "FAIL: awk not found"; exit 2; }
 
-# ── 1. Enumerate every tracked citing file. ─────────────────────────────────
+# ── 1. Enumerate every citing file: tracked, or untracked and not ignored. ──
+# A page is checked before `git add`, not first in CI (MedakaLang/medaka#5334).
+repo_files() { # [pathspec...] -> tracked and untracked unignored paths, once each
+  { git ls-files "$@"; git ls-files --others --exclude-standard "$@"; } | sort -u
+}
+
 # git ls-files (not `find`) so gitignored/generated trees (playground/dist,
 # node_modules, …) never enter the corpus, and so a filename containing
 # spaces comes through as a whole line, not word-split. No tracked markdown
@@ -152,7 +157,7 @@ command -v awk >/dev/null 2>&1 || { echo "FAIL: awk not found"; exit 2; }
 # exception cite its own excused path, and each new REF line would need a
 # second REF line to excuse the first. Neither file is documentation citing a
 # path; both are inventories of paths already known dead.
-git ls-files '*.md' '*.sh' '*.mdk' '*.txt' \
+repo_files '*.md' '*.sh' '*.mdk' '*.txt' \
   ':!:test/snapshots/**' \
   ':!:test/DOC-LINK-EXCEPTIONS.txt' \
   ':!:test/AGENT-DOC-SYMBOL-EXCEPTIONS.txt' > "$WORK/citing_files.txt"
@@ -426,14 +431,14 @@ BEGIN {
 #
 # The probe names three things that do not exist, so a tier that stopped reading
 # fails instead of passing.
-git ls-files '*AGENTS.md' '.claude/*.md' 'docs/ops/*.md' 'docs/spec/*.md' 'test/*README.md' \
+repo_files '*AGENTS.md' '.claude/*.md' 'docs/ops/*.md' 'docs/spec/*.md' 'test/*README.md' \
   ':!:test/snapshots/**' ':!:sqlite*/**' ':!:docs/spec/archive/**' \
   ':!:docs/ops/TESTING-INVENTORY.md' > "$WORK/gate_docs.txt"
 NAME_PROBE="$WORK/name_probe.md"
 printf '%s\n' '`run_gates.sh`, `diff_compiler_no_such_gate.sh`, `no_such_fixtures/`' \
   'Run `sh test/run_gates.sh diff_compiler_no_such_*` first.' > "$NAME_PROBE"
 printf '%s\n' "$NAME_PROBE" >> "$WORK/gate_docs.txt"
-git ls-files > "$WORK/tracked.txt"
+repo_files > "$WORK/tracked.txt"
 LC_ALL=C awk -v TRACKED="$WORK/tracked.txt" -v DOCS="$WORK/gate_docs.txt" '
 function known(tok,    stem, k) {
   if (tok ~ /\*$/) {
@@ -670,6 +675,30 @@ if [ -s "$WORK/exc_file.tsv" ]; then
       STALE=$((STALE + 1))
     fi
   done < "$WORK/exc_file.tsv"
+fi
+
+# ── 5c. Control: an untracked page is read, an ignored one is not. ──────────
+# This script over a scratch repository whose only dead references are in an
+# uncommitted page and an ignored one.
+if [ -z "${DOC_LINKS_IN_CONTROL:-}" ]; then
+  CTL="$WORK/control"
+  mkdir -p "$CTL/test" "$CTL/docs"
+  cp "$ROOT/test/check_doc_links.sh" "$CTL/test/check_doc_links.sh"
+  printf 'IGNORED.md\n' > "$CTL/.gitignore"
+  printf '[a page](docs/NEW.md)\n' > "$CTL/README.md"
+  # The bare-name control of step 2b counts on run_gates.sh being a real script.
+  : > "$CTL/test/gates.toml"; : > "$CTL/test/run_gates.sh"
+  git -C "$CTL" init -q && git -C "$CTL" add .gitignore README.md || exit 2
+  printf 'See `docs/absent.md`.\n' > "$CTL/docs/NEW.md"
+  printf 'See `docs/unseen.md`.\n' > "$CTL/docs/IGNORED.md"
+  DOC_LINKS_IN_CONTROL=1 sh "$CTL/test/check_doc_links.sh" > "$WORK/control.out" 2>&1
+  CTL_RC=$?
+  if [ "$CTL_RC" -ne 1 ] || ! grep -q '^docs/NEW.md:1: DEAD -> docs/absent.md ' "$WORK/control.out" \
+    || grep -q 'IGNORED.md:' "$WORK/control.out"; then
+    echo "FAIL: control — an untracked page's dead reference must be reported and an ignored page's not (exit $CTL_RC):"
+    sed 's/^/    /' "$WORK/control.out"
+    exit 1
+  fi
 fi
 
 # ── 6. Report. ────────────────────────────────────────────────────────────
