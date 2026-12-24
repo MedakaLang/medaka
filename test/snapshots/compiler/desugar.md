@@ -1,5 +1,5 @@
 # META
-source_lines=1847
+source_lines=1848
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -1326,7 +1326,7 @@ mergeIfaceDefaults prog = map mergeIfaceDecl prog
 mergeIfaceDecl : Decl -> Decl
 mergeIfaceDecl (d@(DInterface { methods, ... })) =
   DInterface { d | methods = mergeIfaceMethods methods }
-mergeIfaceDecl (d@(DAttrib _ _ | DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DImpl {} | DTypeAlias {} | DNewtype {} | DLetGroup _ _)) =
+mergeIfaceDecl (d@(DAttrib _ _ | DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ _ | DTest _ _ _ _ | DImpl {} | DTypeAlias {} | DNewtype {} | DLetGroup _ _)) =
   d
 
 -- `OrdMap` iterates key-sorted, not insertion order, so "first-seen position"
@@ -1725,9 +1725,10 @@ stampDecl mid (d@(DInterface { methods, ... })) =
   DInterface { d | methods = map (stampIfaceMethod mid) methods }
 stampDecl mid (d@(DImpl { methods, ... })) =
   DImpl { d | methods = map (stampImplMethod mid) methods }
-stampDecl mid (DProp pub name params body) =
-  DProp pub name (map (stampPropParam mid) params) (stampExpr mid body)
-stampDecl mid (DTest pub name body) = DTest pub name (stampExpr mid body)
+stampDecl mid (DProp pub name params loc body) =
+  DProp pub name (map (stampPropParam mid) params) loc (stampExpr mid body)
+stampDecl mid (DTest pub name loc body) =
+  DTest pub name loc (stampExpr mid body)
 stampDecl mid (DAttrib attrs d) = DAttrib attrs (stampDecl mid d)
 stampDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
   d
@@ -2284,7 +2285,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "mergeIfaceDefaults" ((PVar "prog")) (EApp (EApp (EVar "map") (EVar "mergeIfaceDecl")) (EVar "prog")))
 (DTypeSig false "mergeIfaceDecl" (TyFun (TyCon "Decl") (TyCon "Decl")))
 (DFunDef false "mergeIfaceDecl" ((PAs "d" (PRec "DInterface" ((rf "methods" None)) true))) (EVariantUpdate "DInterface" (EVar "d") ((fa "methods" (EApp (EVar "mergeIfaceMethods") (EVar "methods"))))))
-(DFunDef false "mergeIfaceDecl" ((PAs "d" (POr (PCon "DAttrib" PWild PWild) (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PCon "DFunDef" PWild PWild PWild PWild PWild PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild) (PRec "DImpl" () false) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false) (PCon "DLetGroup" PWild PWild)))) (EVar "d"))
+(DFunDef false "mergeIfaceDecl" ((PAs "d" (POr (PCon "DAttrib" PWild PWild) (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PCon "DFunDef" PWild PWild PWild PWild PWild PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild PWild) (PRec "DImpl" () false) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false) (PCon "DLetGroup" PWild PWild)))) (EVar "d"))
 (DTypeSig false "mergeIfaceMethods" (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyCon "IfaceMethod"))))
 (DFunDef false "mergeIfaceMethods" ((PVar "methods")) (EBlock (DoLet false false (PVar "merged") (EApp (EApp (EApp (EVar "fold") (EVar "insertMethod")) (ERecordCreate "MergedMethods" ((fa "byName" (EVar "omEmpty")) (fa "order" (EListLit)) (fa "lastDefault" (ELit (LString ""))) (fa "apart" (EListLit))))) (EVar "methods"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "methodAt") (EFieldAccess (EVar "merged") "byName"))) (EApp (EVar "reverseL") (EFieldAccess (EVar "merged") "order"))) (EApp (EVar "reverseL") (EFieldAccess (EVar "merged") "apart"))))))
 (DData Private "MergedMethods" () ((variant "MergedMethods" (ConNamed (field "byName" (TyApp (TyCon "OrdMap") (TyCon "IfaceMethod"))) (field "order" (TyApp (TyCon "List") (TyCon "String"))) (field "lastDefault" (TyCon "String")) (field "apart" (TyApp (TyCon "List") (TyCon "IfaceMethod")))))) ())
@@ -2419,8 +2420,8 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "stampDecl" ((PVar "mid") (PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EApp (EApp (EVar "map") (EApp (EVar "stampLetBind") (EVar "mid"))) (EVar "binds"))))
 (DFunDef false "stampDecl" ((PVar "mid") (PAs "d" (PRec "DInterface" ((rf "methods" None)) true))) (EVariantUpdate "DInterface" (EVar "d") ((fa "methods" (EApp (EApp (EVar "map") (EApp (EVar "stampIfaceMethod") (EVar "mid"))) (EVar "methods"))))))
 (DFunDef false "stampDecl" ((PVar "mid") (PAs "d" (PRec "DImpl" ((rf "methods" None)) true))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EApp (EApp (EVar "map") (EApp (EVar "stampImplMethod") (EVar "mid"))) (EVar "methods"))))))
-(DFunDef false "stampDecl" ((PVar "mid") (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EApp (EApp (EVar "map") (EApp (EVar "stampPropParam") (EVar "mid"))) (EVar "params"))) (EApp (EApp (EVar "stampExpr") (EVar "mid")) (EVar "body"))))
-(DFunDef false "stampDecl" ((PVar "mid") (PCon "DTest" (PVar "pub") (PVar "name") (PVar "body"))) (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EApp (EApp (EVar "stampExpr") (EVar "mid")) (EVar "body"))))
+(DFunDef false "stampDecl" ((PVar "mid") (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "loc") (PVar "body"))) (EApp (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EApp (EApp (EVar "map") (EApp (EVar "stampPropParam") (EVar "mid"))) (EVar "params"))) (EVar "loc")) (EApp (EApp (EVar "stampExpr") (EVar "mid")) (EVar "body"))))
+(DFunDef false "stampDecl" ((PVar "mid") (PCon "DTest" (PVar "pub") (PVar "name") (PVar "loc") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EVar "loc")) (EApp (EApp (EVar "stampExpr") (EVar "mid")) (EVar "body"))))
 (DFunDef false "stampDecl" ((PVar "mid") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "stampDecl") (EVar "mid")) (EVar "d"))))
 (DFunDef false "stampDecl" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
 (DTypeSig false "stampPropParam" (TyFun (TyCon "String") (TyFun (TyCon "PropParam") (TyCon "PropParam"))))
@@ -2925,7 +2926,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "mergeIfaceDefaults" ((PVar "prog")) (EApp (EApp (EMethodRef "map") (EVar "mergeIfaceDecl")) (EVar "prog")))
 (DTypeSig false "mergeIfaceDecl" (TyFun (TyCon "Decl") (TyCon "Decl")))
 (DFunDef false "mergeIfaceDecl" ((PAs "d" (PRec "DInterface" ((rf "methods" None)) true))) (EVariantUpdate "DInterface" (EVar "d") ((fa "methods" (EApp (EVar "mergeIfaceMethods") (EVar "methods"))))))
-(DFunDef false "mergeIfaceDecl" ((PAs "d" (POr (PCon "DAttrib" PWild PWild) (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PCon "DFunDef" PWild PWild PWild PWild PWild PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild) (PRec "DImpl" () false) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false) (PCon "DLetGroup" PWild PWild)))) (EVar "d"))
+(DFunDef false "mergeIfaceDecl" ((PAs "d" (POr (PCon "DAttrib" PWild PWild) (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PCon "DFunDef" PWild PWild PWild PWild PWild PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild PWild) (PRec "DImpl" () false) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false) (PCon "DLetGroup" PWild PWild)))) (EVar "d"))
 (DTypeSig false "mergeIfaceMethods" (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyCon "IfaceMethod"))))
 (DFunDef false "mergeIfaceMethods" ((PVar "methods")) (EBlock (DoLet false false (PVar "merged") (EApp (EApp (EApp (EMethodRef "fold") (EVar "insertMethod")) (ERecordCreate "MergedMethods" ((fa "byName" (EVar "omEmpty")) (fa "order" (EListLit)) (fa "lastDefault" (ELit (LString ""))) (fa "apart" (EListLit))))) (EVar "methods"))) (DoExpr (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "methodAt") (EFieldAccess (EVar "merged") "byName"))) (EApp (EVar "reverseL") (EFieldAccess (EVar "merged") "order"))) (EApp (EVar "reverseL") (EFieldAccess (EVar "merged") "apart"))))))
 (DData Private "MergedMethods" () ((variant "MergedMethods" (ConNamed (field "byName" (TyApp (TyCon "OrdMap") (TyCon "IfaceMethod"))) (field "order" (TyApp (TyCon "List") (TyCon "String"))) (field "lastDefault" (TyCon "String")) (field "apart" (TyApp (TyCon "List") (TyCon "IfaceMethod")))))) ())
@@ -3060,8 +3061,8 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "stampDecl" ((PVar "mid") (PCon "DLetGroup" (PVar "pub") (PVar "binds"))) (EApp (EApp (EVar "DLetGroup") (EVar "pub")) (EApp (EApp (EMethodRef "map") (EApp (EVar "stampLetBind") (EVar "mid"))) (EVar "binds"))))
 (DFunDef false "stampDecl" ((PVar "mid") (PAs "d" (PRec "DInterface" ((rf "methods" None)) true))) (EVariantUpdate "DInterface" (EVar "d") ((fa "methods" (EApp (EApp (EMethodRef "map") (EApp (EVar "stampIfaceMethod") (EVar "mid"))) (EVar "methods"))))))
 (DFunDef false "stampDecl" ((PVar "mid") (PAs "d" (PRec "DImpl" ((rf "methods" None)) true))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EApp (EApp (EMethodRef "map") (EApp (EVar "stampImplMethod") (EVar "mid"))) (EVar "methods"))))))
-(DFunDef false "stampDecl" ((PVar "mid") (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EApp (EApp (EMethodRef "map") (EApp (EVar "stampPropParam") (EVar "mid"))) (EVar "params"))) (EApp (EApp (EVar "stampExpr") (EVar "mid")) (EVar "body"))))
-(DFunDef false "stampDecl" ((PVar "mid") (PCon "DTest" (PVar "pub") (PVar "name") (PVar "body"))) (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EApp (EApp (EVar "stampExpr") (EVar "mid")) (EVar "body"))))
+(DFunDef false "stampDecl" ((PVar "mid") (PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "loc") (PVar "body"))) (EApp (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EApp (EApp (EMethodRef "map") (EApp (EVar "stampPropParam") (EVar "mid"))) (EVar "params"))) (EVar "loc")) (EApp (EApp (EVar "stampExpr") (EVar "mid")) (EVar "body"))))
+(DFunDef false "stampDecl" ((PVar "mid") (PCon "DTest" (PVar "pub") (PVar "name") (PVar "loc") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EVar "loc")) (EApp (EApp (EVar "stampExpr") (EVar "mid")) (EVar "body"))))
 (DFunDef false "stampDecl" ((PVar "mid") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "stampDecl") (EVar "mid")) (EVar "d"))))
 (DFunDef false "stampDecl" (PWild (PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false)))) (EVar "d"))
 (DTypeSig false "stampPropParam" (TyFun (TyCon "String") (TyFun (TyCon "PropParam") (TyCon "PropParam"))))

@@ -1093,7 +1093,7 @@ childScope mctx parent owner =
 inferTestBodies : TcEnv -> List Decl -> Unit
 inferTestBodies env prog = each go prog
   where
-    go (DTest _ name body) =
+    go (DTest _ name _ body) =
       inferClosedBody
         env
         (TestOwner name)
@@ -1105,7 +1105,7 @@ inferTestBodies env prog = each go prog
 inferPropBodies : TcEnv -> List Decl -> Unit
 inferPropBodies env prog = each go prog
   where
-    go (DProp _ name params body) =
+    go (DProp _ name params _ body) =
       inferClosedBody env (PropOwner name) params body (tconBuiltin "Bool")
     go _ = ()
 
@@ -1113,7 +1113,7 @@ inferPropBodies env prog = each go prog
 -- authorities are solved where it ends as a top-level binding's are.
 inferClosedBody : TcEnv -> ScopeOwner -> List PropParam -> Expr -> Mono -> Unit
 inferClosedBody outer owner params body bodyTy =
-  -- The body's checks are located at the body (the declaration has no span),
+  -- The body's checks are located at the body (the declaration's span is its keyword),
   -- and its type at the value it returns.
   let env = withoutCaller (envAtIfSome (exprSpanLoc body) outer)
   let mctx = env.teDyn.dcModule

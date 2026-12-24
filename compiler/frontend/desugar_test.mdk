@@ -223,7 +223,7 @@ literalKinds e = match exprKind e
 -- parameter, so none keeps `noBinderId` and no two share one.
 propOrdinals : List Decl -> List Int
 propOrdinals [] = []
-propOrdinals ((DProp _ _ params _) :: rest) =
+propOrdinals ((DProp _ _ params _ _) :: rest) =
   map paramOrdinal params ++ propOrdinals rest
 propOrdinals (_ :: rest) = propOrdinals rest
 

@@ -92,16 +92,17 @@ import types.tc_env.{
 }
 import types.tc_diag.{
   firstTupleCallHint, pushTypeError, pushTypeErrorAt, pushTypeErrorHelp,
-  pushTypeErrorHelpFixAt, recordTypeError
+  pushTypeErrorHelpFixAt, recordTypeError, typeScopeHere
 }
 import types.tc_diag_text.{
   authorityCoverMsg, authorityIndexMsg, authorityPathRefusal,
   authorityTermTextIn, closedJoinMismatchMsg, closedRowMismatchMsg,
   constrainedApplicationText, contraRowMsg, deferRequiresMonadMsg,
-  doRequiresMonadMsg, elselessIfHelp, indexRowMismatchMsg, joinMismatchMsg,
-  paramVarianceMismatchMsg, pathRefusalClause, pathRefusalText, patternIndexMsg,
-  renderFlatRow, residualFailureMsg, mismatchSides, sameSpellingHint,
-  sharedLabelClause, shapeMismatchHint, typeMismatchMsg, starSpelling
+  doRequiresMonadMsg, elselessIfHelp, appendsNumber, interpolateHelp,
+  indexRowMismatchMsg, joinMismatchMsg, paramVarianceMismatchMsg,
+  pathRefusalClause, pathRefusalText, patternIndexMsg, renderFlatRow,
+  residualFailureMsg, mismatchSides, sameSpellingHint, sharedLabelClause,
+  shapeMismatchHint, typeMismatchMsg, starSpelling
 }
 import types.effect_domain.{PathRefusal(..)}
 import types.effect_authority.{
@@ -1775,10 +1776,13 @@ activeDo dyn = do
   doCtx <- dyn.dcDo
   if doCtx.doReported.value then None else Some doCtx
 
+mismatchHere : ModuleCtx -> Mono -> Mono -> String
+mismatchHere mctx a b = typeMismatchMsg (typeScopeHere mctx) a b
+
 typeMismatchReport : DynCtx -> Mono -> Mono -> Unit
 typeMismatchReport dyn a b = match dyn.dcMethodMismatch
   Some mname =>
-    let (declared, written) = mismatchSides a b
+    let (declared, written) = mismatchSides (typeScopeHere dyn.dcModule) a b
     pushTypeError
       dyn.dcModule
       TMethodMismatch
@@ -1789,7 +1793,7 @@ typeMismatchReport dyn a b = match dyn.dcMethodMismatch
         dyn.dcModule
         TTypeMismatch
         dyn.dcModule.mcLoc
-        (typeMismatchMsg a b)
+        (mismatchHere dyn.dcModule a b)
         help
         fix
     None => typeMismatchReportJoin dyn a b
@@ -1805,8 +1809,16 @@ typeMismatchReportJoin dyn a b = match dyn.dcJoin
       dyn.dcModule
       TTypeMismatch
       dyn.dcModule.mcLoc
-      (typeMismatchMsg a b)
+      (mismatchHere dyn.dcModule a b)
       elselessIfHelp
+      None
+  Some JoinAppend if appendsNumber a b =>
+    pushTypeErrorHelpFixAt
+      dyn.dcModule
+      TTypeMismatch
+      dyn.dcModule.mcLoc
+      (mismatchHere dyn.dcModule a b)
+      interpolateHelp
       None
   _ => match (activeDo dyn, constrainedApplicationHelp dyn.dcModule a b)
     (None, Some help) =>
@@ -1814,7 +1826,7 @@ typeMismatchReportJoin dyn a b = match dyn.dcJoin
         dyn.dcModule
         TTypeMismatch
         dyn.dcModule.mcLoc
-        (typeMismatchMsg a b)
+        (mismatchHere dyn.dcModule a b)
         help
         None
     _ => typeMismatchReportRest dyn a b
@@ -1828,7 +1840,9 @@ typeMismatchReportJoin dyn a b = match dyn.dcJoin
 constrainedApplicationHelp : ModuleCtx -> Mono -> Mono -> Option String
 constrainedApplicationHelp mctx a b =
   map
-    ((app, plain, ifaces) => constrainedApplicationText app plain ifaces)
+    ((app, plain, ifaces) =>
+      let (applied, bare) = mismatchSides (typeScopeHere mctx) app plain
+      constrainedApplicationText applied bare ifaces)
     (orElseOpt (appliedVarIfaces mctx a b) (appliedVarIfaces mctx b a))
 
 appliedVarIfaces : ModuleCtx -> Mono -> Mono -> Option (Mono, Mono, List String)
@@ -1862,35 +1876,43 @@ typeMismatchReportRest dyn a b = match activeDo dyn
         dyn.dcModule
         TTypeMismatch
         dyn.dcModule.mcLoc
-        (typeMismatchMsg a b)
+        (mismatchHere dyn.dcModule a b)
         help
         fix
-    None => match sameSpellingHint a b
-      Some help =>
-        pushTypeErrorHelp dyn.dcModule TTypeMismatch (typeMismatchMsg a b) help
-      None => match (
-        argumentNote dyn a b,
-        orElseOpt (shapeMismatchHint a b) (importedCalleeHelp dyn),
-      )
-        (Some note, Some help) =>
+    None =>
+      match sameSpellingHint dyn.dcModule.mcCells.currentModuleRef.value a b
+        Some help =>
           pushTypeErrorHelp
             dyn.dcModule
             TTypeMismatch
-            "\{typeMismatchMsg a b}; \{note}"
+            (mismatchHere dyn.dcModule a b)
             help
-        (None, Some help) =>
-          pushTypeErrorHelp
-            dyn.dcModule
-            TTypeMismatch
-            (typeMismatchMsg a b)
-            help
-        (Some note, None) =>
-          pushTypeError
-            dyn.dcModule
-            TTypeMismatch
-            "\{typeMismatchMsg a b}; \{note}"
-        (None, None) =>
-          pushTypeError dyn.dcModule TTypeMismatch (typeMismatchMsg a b)
+        None => match (
+          argumentNote dyn a b,
+          orElseOpt (shapeMismatchHint a b) (importedCalleeHelp dyn),
+        )
+          (Some note, Some help) =>
+            pushTypeErrorHelp
+              dyn.dcModule
+              TTypeMismatch
+              "\{mismatchHere dyn.dcModule a b}; \{note}"
+              help
+          (None, Some help) =>
+            pushTypeErrorHelp
+              dyn.dcModule
+              TTypeMismatch
+              (mismatchHere dyn.dcModule a b)
+              help
+          (Some note, None) =>
+            pushTypeError
+              dyn.dcModule
+              TTypeMismatch
+              "\{mismatchHere dyn.dcModule a b}; \{note}"
+          (None, None) =>
+            pushTypeError
+              dyn.dcModule
+              TTypeMismatch
+              (mismatchHere dyn.dcModule a b)
 
 -- The mismatch is inside an argument and the slot it fills: the pair reported is
 -- a part of each (`List` and `Array`), which does not say what the argument is.
@@ -1906,7 +1928,8 @@ argumentNote dyn a b = do
     || whole == (snd part, fst part) then
     None
   else
-    Some (argumentText dyn.dcCallee (fst whole) (snd whole))
+    let (takes, given) = mismatchSides (typeScopeHere dyn.dcModule) slot arg
+    Some (argumentText dyn.dcCallee takes given)
 
 -- Desugar's own references start with `$`, which no surface name can.
 generatedHead : Option String -> Bool
@@ -1961,7 +1984,7 @@ typeMismatchInDo : ModuleCtx -> Mono -> Mono -> DoCtx -> Unit
 typeMismatchInDo mctx a b doCtx
   | monoIsApp (normalize a) /= monoIsApp (normalize b) =
     recordDoMonadError mctx doCtx
-  | otherwise = pushTypeError mctx TTypeMismatch (typeMismatchMsg a b)
+  | otherwise = pushTypeError mctx TTypeMismatch (mismatchHere mctx a b)
 
 -- This push site routes through `recordTypeError` like every other push, so this
 -- path's detection reaches the counter too.  (The counter is not equal to the

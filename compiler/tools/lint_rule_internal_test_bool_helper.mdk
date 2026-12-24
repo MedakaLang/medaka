@@ -120,7 +120,7 @@ endsInBool (TyCon { tyConName = n }) = n == "Bool"
 endsInBool _ = False
 
 propBodyOf : Decl -> List Expr
-propBodyOf (DProp _ _ _ body) = [body]
+propBodyOf (DProp _ _ _ _ body) = [body]
 propBodyOf (DAttrib _ d) = propBodyOf d
 propBodyOf _ = []
 

@@ -21,7 +21,7 @@ import types.effect_param_decode.{decodeSetParam}
 import types.effect_policy as EP
 import types.effect_policy.{
   PolicyVerdict(..), Permit(..), buildCallGraph, fnEffectsTable, refusedLike,
-  viaChain, allOk
+  topNames, viaChain, allOk
 }
 import types.effect_rows.{atomKey, atomLabel, atomAuth, Atom(..)}
 import ir.dce.{ReachRoots(..), reachedExternRoutes, runtimeUnit}
@@ -35,7 +35,7 @@ import ir.dce.{ReachRoots(..), reachedExternRoutes, runtimeUnit}
 --      what `check` refuses; `analyzeProgram` elaborates the loaded program once,
 --      and `manifest` reads its row from the same analysis;
 --   2. build a call graph (name → set of called top-level names) from the
---      entry module's DESUGARED AST (conservative EVar collection);
+--      DESUGARED ASTs of the program's own modules (conservative EVar collection);
 --   3. the inferred schemes include prelude names -- `--fn <name>` is arbitrary
 --      user input looked up DIRECTLY in the effect table (see `analyzeProgram`);
 --   4. read each fn's inferred effect row → its concrete labels
@@ -44,7 +44,7 @@ import ir.dce.{ReachRoots(..), reachedExternRoutes, runtimeUnit}
 --      (WS-1a = BARE-LABEL compare — see the `-- WS-1b:` seam below; parameter-
 --      level compare `--allow 'Net=host/*'` is the later WS-1b task);
 --   6. if any forbidden label → REJECT with the call chain that introduces the
---      first forbidden effect; else ACCEPT and run the plugin on a sample
+--      forbidden effects (`effectRoute`); else ACCEPT and run the plugin on a sample
 --      request with stub platform capabilities (cacheGet/cacheSet/logEvent).
 --
 -- Divergence note vs the OCaml oracle: OCaml runs the accepted plugin via
@@ -63,8 +63,10 @@ import driver.main_autoprint.{shouldAutoPrintMain}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import types.repr.{Scheme(..), Mono(..), normalize}
-import types.private_mangle.{mangleCtorCollisionsPair}
-import types.publish.{TcReport}
+import types.private_mangle.{
+  ScopedUnit(..), mangleCtorCollisionsPair, scopeUnitNames
+}
+import types.publish.{TcReport, moduleSchemes}
 import types.tc_types.{
   ElabResult, DriveInputs(..), DriveOutputs(..), StepKeys, DeclEnvModule(..)
 }
@@ -85,10 +87,12 @@ import eval.eval.{
 }
 import support.util.{
   sortUniqS, joinWith, escStr, lookupAssoc, filterList, listLen, escOneHex2,
-  anyList
+  anyList, contains, zipL
 }
-import list.{replicate, unique}
-import support.ordmap.{omEmpty, omFromNames, omKeys, omHasKey}
+import list.{last, replicate, unique}
+import support.ordmap.{
+  omEmpty, omFromNames, omFromPairs, omHasKey, omKeys, omLookup
+}
 
 -- ── policy args ──────────────────────────────────────────────────────────
 public export data PolicyArgs = PolicyArgs (Option String) String String
@@ -406,7 +410,55 @@ public export data TargetInputs = TargetInputs {
   tiRuntime : List Decl,
   tiOutputs : DriveOutputs,
   tiStdlibOwned : List String,
+  tiModuleSchemes : List (String, List (String, Scheme)),
 }
+
+-- The route from the entry module's [start] to what performs [wanted]
+-- (`viaChain`), each step as (module, name).  A step into a module of the
+-- standard library ends it: what a library function calls is not the program's.
+export
+effectRoute : TargetInputs ->
+  String ->
+  List (Atom -> Bool) ->
+  List (String, String)
+effectRoute analysis start wanted =
+  let entry = option "" fst (last analysis.tiModules)
+  let (_, units) = scopeUnitNames None analysis.tiCore analysis.tiModules
+  let steps = flatMap unitSteps units
+  let named = omFromPairs (map ((step, key) => (key, step)) steps) omEmpty
+  let keyOf =
+    omFromPairs (map ((step, key) => (stepText step, key)) steps) omEmpty
+  let own = filter (u => not (contains u.unitId analysis.tiStdlibOwned)) units
+  let graph =
+    buildCallGraph
+      (omFromNames (map snd steps) omEmpty)
+      (flatMap (u => map u.scopeDecl u.unitDecls) own)
+  let table =
+    fnEffectsTable
+      (flatMap
+        ((mid, schemes) =>
+          filterMap
+            ((name, scheme) =>
+              map
+                (key => (key, scheme))
+                (omLookup (stepText (mid, name)) keyOf))
+            schemes)
+        analysis.tiModuleSchemes)
+  match omLookup (stepText (entry, start)) keyOf
+    None => [(entry, start)]
+    Some key =>
+      filterMap (k => omLookup k named) (viaChain graph table key wanted)
+
+-- Each top-level name of a unit with the one `scopeUnitNames` gives it.
+unitSteps : ScopedUnit -> List ((String, String), String)
+unitSteps u =
+  flatMap
+    (d =>
+      zipL (map (n => (u.unitId, n)) (topNames d)) (topNames (u.scopeDecl d)))
+    u.unitDecls
+
+stepText : (String, String) -> String
+stepText (mid, name) = "\{mid}\t\{name}"
 
 public export data EntryAnalysis = EntryAnalysis {
   eaElab : ElabResult,
@@ -489,6 +541,7 @@ analyzeKeyedReport keyed inputs valueMain executes resolved =
         tiRuntime = rtD,
         tiOutputs = outputs,
         tiStdlibOwned = omKeys inputs.diStdlibOwned,
+        tiModuleSchemes = moduleSchemes report,
       },
     },
     report,
@@ -559,21 +612,16 @@ policyVerdict policy analysis fnName =
                     "'\{fnName}' reaches \{joinWith ", " (map (n => "`\{n}`") names)}, which the sample run does not provide"
           PolicyAccept header pluginOutput
         PolicyRefused _ lines =>
-          let callGraph = buildCallGraph analysis.eaTarget.tiEntryDecls
-          let effTable = fnEffectsTable schemes
           let domains = outputs.doEffectDomains
+          let refused = filter (a => not (admits domains policy a)) fnEffects
           let chain =
-            viaChain
-              callGraph
-              effTable
+            effectRoute
+              analysis.eaTarget
               fnName
-              (option
-                []
-                (refusedLike domains (a => entriesFor a policy))
-                (find (a => not (admits domains policy a)) fnEffects))
+              (map (refusedLike domains (a => entriesFor a policy)) refused)
           let header =
             "rejected. \{fnName} requires <\{joinWith ", " (map frozenAtomText fnEffects)}>. Not permitted by policy {\{joinWith ", " (policyLabels policy)}}\n"
-          let via = "   reached via: " ++ joinWith " → " chain ++ "\n"
+          let via = "   reached via: " ++ joinWith " → " (map snd chain) ++ "\n"
           PolicyReject (header ++ via ++ stringConcat lines)
 
     (_, Err message) => PolicyReject ("rejected. " ++ message ++ "\n")

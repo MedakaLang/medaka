@@ -1952,11 +1952,11 @@ walkDeclBody w x0 loc = go x0
       recordInstances w loc d
       each (walkRequire w loc) reqs
       walkImplMethods w loc methods
-    go (DProp _ _ params body) =
+    go (DProp _ _ params _ body) =
       each ((PropParam _ _ _ ty) => walkTy w loc ty) params
       let frame = mkNamedFrame w (map ppNameLoc params)
       walkExpr w [frame] loc body
-    go (DTest _ _ body) = walkExpr w [] loc body
+    go (DTest _ _ _ body) = walkExpr w [] loc body
     go (DLetGroup _ binds) = walkBinds w [] loc binds
     go (DAttrib attrs inner) =
       each (attributeName >> recordInert w) attrs

@@ -8,6 +8,7 @@
 import test.{Expectation, expectAll, expectEqual, expectTrue, labelFail}
 import frontend.ast.{
   noBinderId,
+  noDeclLoc,
   Attr(..),
   ConPayload(..),
   DataVis(..),
@@ -201,8 +202,8 @@ test "DCE preserves unrelated declarations but does not root prop or test bodies
     funDecl "main" [],
     funDecl "propOnly" [],
     funDecl "testOnly" [],
-    DProp False "property" [] (EVar "propOnly"),
-    DTest False "test" (EVar "testOnly"),
+    DProp False "property" [] noDeclLoc (EVar "propOnly"),
+    DTest False "test" noDeclLoc (EVar "testOnly"),
   ]
   let kept = dceFilter decls
   expectAll [

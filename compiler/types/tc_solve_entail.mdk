@@ -134,6 +134,7 @@ import types.tc_diag.{
   pushAmbiguityAt,
   pushTypeErrorOnceAt,
   typeErrorsArmed,
+  typesHere,
 }
 import types.tc_scope.{methodAdmissionHere, methodEntryHere, methodIfaceHere}
 import types.tc_unify.{atomsEscape, wantAuthority}
@@ -865,7 +866,7 @@ reportOverlapForIface sx iface goals cands =
     sx.sxModule
     True
     sx.sxSite
-    (ambiguousOverlapMsg iface goals cands)
+    (ambiguousOverlapMsg iface (typesHere sx.sxModule goals) cands)
 
 -- §6.2 T3's "closed": every variable of the goal is *"either quantified by the scheme
 -- just produced or already ground"* — the ground goals PLUS the rigid-variable ones.

@@ -45,8 +45,8 @@ import types.typecheck.{
   checkOneToLinesWithRuntimeK,
   checkOneErrorsWithRuntime,
   entryReportFromDiags,
-  ModDiags,
 }
+import types.publish.{TcReport}
 
 -- exported so the batch typecheck harness's synthetic entry can pull this
 -- module into a single union closure (does not change its inferred schemes),
@@ -133,8 +133,8 @@ checkHasErrors rsrc csrc tsrc =
 -- per-module diagnostics.  Imports are RESOLVED (vs the single-file path's
 -- `UnknownModule`), mirroring how `build`/`run` route through loadProgram → the
 -- multi-module typecheck.  Output mirrors runCheck's shape over the entry module.
--- The entry report is a projection of `perMod`, never a second graph pass; its
+-- The entry report is a projection of the drive's, never a second graph pass; its
 -- warnings are rendered located by the caller from the same diagnostics.
 export
-checkModulesReport : List ModDiags -> String
-checkModulesReport perMod = entryReportFromDiags perMod
+checkModulesReport : TcReport -> String
+checkModulesReport report = entryReportFromDiags report

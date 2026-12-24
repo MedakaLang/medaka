@@ -102,7 +102,8 @@ import types.tc_env.{
   seedAlphaLets,
 }
 import types.tc_diag.{
-  boundaryOwnsOpen, pushTypeError, pushTypeErrorAt, pushTypeErrorOnceAt
+  boundaryOwnsOpen, ppTypeHere, pushTypeError, pushTypeErrorAt,
+  pushTypeErrorOnceAt
 }
 import types.route_key.{ifaceWordOf}
 import types.tc_unify.{
@@ -1997,7 +1998,7 @@ checkSigTooGeneral mctx name ty tvs =
         mctx
         TTypeTooGeneral
         (firstTyLoc ty)
-        (groundedSigVarMsg vname name actual)
+        (groundedSigVarMsg vname name (ppTypeHere mctx actual))
     None =>
       if hasDupI tvarIds then
         pushTypeError mctx TTypeTooGeneral (sigTooGeneralMsg name ty)
@@ -2414,9 +2415,9 @@ export
 declRefNames : Decl -> List String
 declRefNames (DAttrib _ d) = declRefNames d
 declRefNames (DFunDef _ _ ps body _ _) = clauseRefsUnder omEmpty (ps, body)
-declRefNames (DProp _ _ params body) =
+declRefNames (DProp _ _ params _ body) =
   freeEVars (namesToSet (propParamNamesTc params) omEmpty) body
-declRefNames (DTest _ _ body) = freeEVars omEmpty body
+declRefNames (DTest _ _ _ body) = freeEVars omEmpty body
 declRefNames (DLetGroup _ binds) = flatMap (freeLetBindEVars omEmpty) binds
 declRefNames (DImpl { methods, ... }) = flatMap implMethodEVars methods
 declRefNames (DInterface { methods, ... }) = flatMap ifaceMethodEVars methods

@@ -121,7 +121,7 @@ import frontend.marker.{
 import types.repr.{Scheme}
 import types.publish.{
   PubScheme(..), pubSchemes, TcReport(..), PartialAnalysis(..), partialAnalysis,
-  noEntryTables, publishedEntrySchemes
+  noEntryTables, publishedEntrySchemes, pubSchemeIn, schemeLines, moduleSchemes
 }
 import types.typecheck.{
   TcDiag(..),
@@ -133,7 +133,6 @@ import types.typecheck.{
   dropModSchemes,
   entrySplit,
   ModDiags,
-  schemeLines,
   tcMsg,
 }
 import types.tc_types.{
@@ -490,7 +489,8 @@ ppDiagCliLines srcLines file (Diag sev _ msg (Some (Loc _ sl sc _ _)) help _) =
   match nthLineArr srcLines sl
     None => header ++ helpLine help
     Some lineText =>
-      "\{header}\n  |\n\{intToString sl} | \{lineText}\n  | \{spaces sc}^\{helpLine help}"
+      let (shown, caret) = echoWindow lineText sc
+      "\{header}\n  |\n\{intToString sl} | \{shown}\n  | \{spaces caret}^\{helpLine help}"
 -- An unlocated diagnostic keeps `<unknown location>` in the POSITION
 -- a `file:L:C:` would occupy, but takes the severity prefix like every other
 -- human diagnostic — so `grep -E '^(error|warning):'` over stderr finds ALL of
@@ -500,6 +500,31 @@ ppDiagCliLines srcLines file (Diag sev _ msg (Some (Loc _ sl sc _ _)) help _) =
 -- `Decl` carries no `Loc` at all), and `--json` still reports `"range":null`.
 ppDiagCliLines _ _ (Diag sev _ msg None help _) =
   "\{ppSeverity sev}: <unknown location>: \{msg}\{helpLine help}"
+
+-- The part of a source line to echo with the caret under column [col], and the
+-- caret's column in it: the whole line, or for a very long one the text around
+-- the caret, `...` standing for what is left out on either side.
+echoWindow : String -> Int -> (String, Int)
+echoWindow lineText col
+  | len <= echoLimit = (lineText, col)
+  | otherwise =
+    let from = max 0 (min (col - echoWidth / 2) (len - echoWidth))
+    let to = from + echoWidth
+    let before = if from > 0 then "..." else ""
+    let after = if to < len then "..." else ""
+    (
+      "\{before}\{stringSlice from to lineText}\{after}",
+      col - from + stringLength before,
+    )
+  where
+    len = stringLength lineText
+
+-- The longest line echoed whole, and the length echoed of a longer one.
+echoLimit : Int
+echoLimit = 200
+
+echoWidth : Int
+echoWidth = 160
 
 -- A diagnostic with no position that is about `file` as a whole, for a caller
 -- that knows which file that is: the file stands where the position would.
@@ -767,13 +792,16 @@ fileFront exportsFor modName ofStdlib allowInternal cls runtimeSrc coreSrc raw =
 -- (separate, so the caller picks the lookup order), the outputs of THAT drive
 -- (its invocation view, its `main` shape), the desugared graph it read
 -- (the entry last), and each module's file as the loader named it (`[]` for a
--- single-file drive, whose one module is the entry file).
+-- single-file drive, whose one module is the entry file), every module's own
+-- schemes, and the modules the standard library owns.
 public export data CheckDrive = CheckDrive {
   cdEntrySchemes : List (String, Scheme),
   cdCoreSchemes : List (String, Scheme),
   cdOutputs : DriveOutputs,
   cdMods : List (String, List Decl),
   cdPaths : List (String, String),
+  cdModuleSchemes : List (String, List (String, Scheme)),
+  cdStdlibOwned : List String,
 }
 
 -- The single-file drive's report lines and its `CheckDrive`.
@@ -797,6 +825,8 @@ graphCheckDrive r outputs modPairs paths = CheckDrive {
   cdOutputs = outputs,
   cdMods = modPairs,
   cdPaths = paths,
+  cdModuleSchemes = moduleSchemes r,
+  cdStdlibOwned = [],
 }
 
 modOwnSchemes : ModDiags -> (String, List (String, PubScheme))
@@ -847,17 +877,31 @@ checkDriveReport : String ->
   (CheckDrive, TcReport, DriveOutputs)
 checkDriveReport chainKey d =
   let (r, outputs) = checkReportOf NoSteps chainKey d
-  (checkDriveOf d.fdMods d.fdResolved r outputs, r, outputs)
+  (
+    checkDriveOf
+      (omKeys d.fdInputs.diStdlibOwned)
+      d.fdMods
+      d.fdResolved
+      r
+      outputs,
+    r,
+    outputs,
+  )
 
 -- The `CheckDrive` of a drive over [resolved] that returned [r] and [outputs];
--- [mods] is the loaded graph, `[]` for a single file no loader read.
+-- [mods] is the loaded graph, `[]` for a single file no loader read, and [owned]
+-- the modules of it that are the standard library's.
 export
-checkDriveOf : List LoadedDecls ->
+checkDriveOf : List String ->
+  List LoadedDecls ->
   ResolvedProgram ->
   TcReport ->
   DriveOutputs ->
   CheckDrive
-checkDriveOf mods resolved r outputs = match (mods, resolvedModules resolved)
+checkDriveOf owned mods resolved r outputs = match (
+  mods,
+  resolvedModules resolved,
+)
   ([], [up]) =>
     let (coreSchemes, schemes, _, _) = entrySplit r
     CheckDrive {
@@ -866,8 +910,12 @@ checkDriveOf mods resolved r outputs = match (mods, resolvedModules resolved)
       cdOutputs = outputs,
       cdMods = [up],
       cdPaths = [],
+      cdModuleSchemes = moduleSchemes r,
+      cdStdlibOwned = owned,
     }
-  (_, pairs) => graphCheckDrive r outputs pairs (map modIdToPath mods)
+  (_, pairs) => { graphCheckDrive r outputs pairs (map modIdToPath mods) |
+    cdStdlibOwned = owned,
+  }
 
 -- `check`'s drive, the arm `frontEnd` runs for it.  A single file's renders the
 -- entry's `name : scheme` lines inside the drive, before any later elaboration:
@@ -884,7 +932,7 @@ checkFrontDrive target roots d =
   let lines = match (d.fdMods, resolvedModules d.fdResolved)
     ([], [_]) =>
       let (_, schemes, _, tcWarns) = entrySplit r
-      schemeLines schemes ++ map tcMsg tcWarns
+      schemeLines r.trPartial.paTypeScope schemes ++ map tcMsg tcWarns
     _ => []
   (CheckDump { cdLines = lines, cdDrive = drive }, r, outputs)
 
@@ -1969,7 +2017,13 @@ projectKeyedFromLoad exportsFor query staleRef (Ok (mods, notes)) =
     paResolved = front.foDriven,
     paDrive =
       map
-        (resolved => checkDriveOf mods resolved front.foReport front.foOutputs)
+        (resolved =>
+          checkDriveOf
+            (omKeys inputs.diStdlibOwned)
+            mods
+            resolved
+            front.foReport
+            front.foOutputs)
         front.foDriven,
     paDiags = appendStale staleRef (withOverrideNotes notes front.foDiags),
   }
@@ -2040,14 +2094,20 @@ bucketsResolveRejected buckets = anyList (b => resolveRejected (snd b)) buckets
 -- fallback there too for cycle/ambiguous).
 
 -- Load the graph rooted at `entry` (the same loader + cache + read disk-fallback
--- analyzeProject uses) and return the ENTRY module's own top-level schemes, taken
+-- analyzeProject uses) and return the ENTRY module's own top-level schemes, as that
+-- module reads their type names, taken
 -- from `projectEntryAnalysis`'s `PartialAnalysis`; the rest of that analysis (the
 -- prelude's schemes, the entry's locals and seed) is dropped.  None on a load
 -- error (a buffer with an unresolved import).
 export
 projectEntrySchemes : ProjectLoad -> <IO> Option (List (String, PubScheme))
 projectEntrySchemes load =
-  map (pa => publishedEntrySchemes pa.paSchemes) (projectEntryAnalysis load)
+  map
+    (pa =>
+      map
+        ((n, p) => (n, pubSchemeIn pa.paTypeScope p))
+        (publishedEntrySchemes pa.paSchemes))
+    (projectEntryAnalysis load)
 
 -- `projectEntrySchemes` handing back its drive's `PartialAnalysis`: every
 -- module's schemes, the prelude's, and the last-checked module's locals and seed.

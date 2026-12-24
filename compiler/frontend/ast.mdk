@@ -2408,8 +2408,10 @@ public export data Decl =
   -- declaration's, so a diagnostic about its domain or axes points at it;
   -- `None` for a declaration a tool synthesises.
   | DEffect Bool String (Option String) (List (String, String)) TyConOrigin (Option Loc)
-  | DProp Bool String (List PropParam) Expr
-  | DTest Bool String Expr
+  -- pub? name params keyword body, and pub? name keyword body: the span is the
+  -- `prop` or `test` keyword's, which is where a report places the declaration.
+  | DProp Bool String (List PropParam) Loc Expr
+  | DTest Bool String Loc Expr
   | DInterface {
     pub : Bool,
     def : Bool,
@@ -2817,13 +2819,13 @@ mapTyInDecl f (d@(DData { dataCtors })) =
   (DData { d | dataCtors = vs2 }, c)
 mapTyInDecl _ (DUse pub path loc) = (DUse pub path loc, False)
 mapTyInDecl _ (DEffect pub n dom axes o l) = (DEffect pub n dom axes o l, False)
-mapTyInDecl f (DProp pub n params body) =
+mapTyInDecl f (DProp pub n params loc body) =
   let (params2, c1) = mapPropParamsB f params
   let (body2, c2) = mapTyInExpr f body
-  (DProp pub n params2 body2, c1 || c2)
-mapTyInDecl f (DTest pub n body) =
+  (DProp pub n params2 loc body2, c1 || c2)
+mapTyInDecl f (DTest pub n loc body) =
   let (b2, c) = mapTyInExpr f body
-  (DTest pub n b2, c)
+  (DTest pub n loc b2, c)
 -- ⚠️ PARTIAL record patterns, NO `...` rest marker.  This file's own `TyCon`
 -- comment prefers it that way, and #1217 is the history: the
 -- `desugarPat _ (PRec _ _ True) = PWild` arm USED TO collapse a `...` pattern to a

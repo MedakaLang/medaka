@@ -24,6 +24,7 @@ authorityParamNames : List String -> List (Option KindAnn) -> List String
 authorityUsesOf : ModuleCtx -> Ty -> List (String, Param)
 axisAtomBinders : GraphCtx -> EffAtomTy -> List (String, Param)
 axisNamesArgument : List (String, EffParamTy) -> Bool
+binderAtDomain : Param -> String -> SigVars -> Option (Ref Authvar)
 binderDomainsIn : GraphCtx -> Ty -> List (String, Param)
 bindingForceFromAst : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> EffRow
 checkAliasPatternSlots : ModuleCtx -> List (String, Option KindAnn) -> Ty -> Unit
@@ -93,6 +94,7 @@ isStringTy : Ty -> Bool
 isTypeNotRow : Ty -> Bool
 isWrittenKindError : TcDiag -> Bool
 joinDomainProblems : (String -> Option Param) -> Ty -> List (Option Loc, String)
+joinsAuthority : String -> (List EffParamTy, Option Loc) -> Bool
 judgedAt : Option Kind -> Bool
 kauthArgVarNames : GraphCtx -> List Kind -> List Ty -> List (String, Param)
 kindAgainst : KindJudge -> Bool -> Option Loc -> (Unit -> String) -> Int -> Kind -> Option Kind -> Option KindError
@@ -124,6 +126,7 @@ qualifiedConstraintKinds : ModuleCtx -> Option Loc -> List (String, List Kind) -
 qualifiedKindScope : ModuleCtx -> List (String, List Kind) -> Ty -> List (String, List Kind)
 qualifierDomainTop : List Param -> List EffParamTy -> Param
 qualifierLiteralProblems : (String -> Option Param) -> List EffParamTy -> List String
+qualifierTermProblems : List String -> Param -> List EffParamTy -> List String
 qualifyBy : SigVars -> String -> Mono -> Mono
 qualifyByAll : SigVars -> List String -> Mono -> Mono
 qualifyByTerms : ModuleCtx -> SigVars -> List EffParamTy -> Option Loc -> Mono -> Mono
@@ -154,6 +157,7 @@ rowArgOf : ModuleCtx -> SigVars -> Ty -> EffRow
 rowSlotArgMono : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Mono
 sameDomainTop : Param -> Param -> Bool
 seedEffectDomains : GraphCtx -> Unit -> Unit
+shapeOf : Param -> String
 sigConstraintsOf : Ty -> List Constraint
 sigVarsUnion : SigVars -> SigVars -> SigVars
 sigVarsWithAuths : List (String, Ref Authvar) -> SigVars -> SigVars
@@ -182,10 +186,10 @@ writtenAtomsOf : Ty -> List EffAtomTy
 writtenAxisTerm : SigVars -> List (String, EffParamTy) -> (String, Param) -> (String, Authority)
 writtenBindingForce : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Option EffRow
 writtenElement : Param -> EffAtomTy -> List Param
-writtenQualifierTerms : Ty -> List (List EffParamTy, Option Loc)
-writtenQualifiers : Ty -> List (List String, Option Loc)
+writtenQualifiers : Ty -> List (List EffParamTy, Option Loc)
 writtenRowE : ModuleCtx -> SigVars -> List EffAtomTy -> List String -> EffRow
 writtenTermProblems : String -> Param -> List EffParamTy -> List String
 writtenTypeSpan : Option Loc -> Ty -> Option Loc
+wrongShape : Param -> EffParamTy -> Bool
 zipCtorBinders : List Variant -> List (List (String, KindAnn)) -> List (Variant, List (String, KindAnn))
 zipParamKinds : List String -> List (Option KindAnn) -> List (String, Option KindAnn)

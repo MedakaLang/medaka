@@ -237,9 +237,9 @@ declHeads cands acc decl = go decl
         dataDerives
     go (DUse _ _ _) = acc
     go (DEffect _ _ _ _ _ _) = acc
-    go (DProp _ _ params body) =
+    go (DProp _ _ params _ body) =
       exprHeads cands (fold (propParamHeads cands) acc params) body
-    go (DTest _ _ body) = exprHeads cands acc body
+    go (DTest _ _ _ body) = exprHeads cands acc body
     go (DInterface { supers, methods, ... }) =
       fold (ifaceMethodHeads cands) (fold (superHeads cands) acc supers) methods
     go (DImpl { iface, tys, reqs, methods, ... }) =

@@ -1,5 +1,5 @@
 # META
-source_lines=2063
+source_lines=2079
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -20,6 +20,7 @@ stages=DESUGAR,MARK
 -- `tc_grants`, `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`,
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.type_spelling.{TypeScope, qualifyTypes}
 import types.tc_mono.{
   cohPpPair,
   dedupI,
@@ -33,7 +34,6 @@ import types.tc_mono.{
   isUnboundTvar,
   recordOwnerModule,
   recordResultMono,
-  tconFrom,
 }
 import frontend.ast.{
   authTermsSurface,
@@ -69,7 +69,6 @@ import types.repr.{
   ppPredArgsShared,
   ppTy,
   ppTyAtom,
-  qualifiedLabel,
   tupleHeadTagTc,
 }
 import types.registry.{headKeyOfCon}
@@ -202,8 +201,16 @@ authorityAtomicLabelMsg l =
   "`Authority \{l}` needs a domain, but `\{l}` is an atomic label and declares none; declare it `effect \{l} Prefix`"
 
 export
-phantomExportMsg : String -> String -> String -> String
-phantomExportMsg tyName ctor p =
+qualifierShapeMsg : String -> String -> String
+qualifierShapeMsg n shape = "`\{n}` ranges over \{shape}"
+
+-- [joined]: a field names the parameter, but only as one term of a join, whose value may
+-- come from any other term.
+export
+phantomExportMsg : String -> String -> String -> Bool -> String
+phantomExportMsg tyName ctor p True =
+  "constructor `\{ctor}` of public type `\{tyName}` names its authority parameter `\{p}` only inside a join, which carries none of its terms, so another module could invent an authority; export `\{tyName}` abstractly with `export data`, or give `\{ctor}` a field that carries `\{p}` alone"
+phantomExportMsg tyName ctor p False =
   "constructor `\{ctor}` of public type `\{tyName}` carries its authority parameter `\{p}` in no field, so another module could invent an authority; export `\{tyName}` abstractly with `export data`, or give `\{ctor}` a field that carries `\{p}`"
 
 export
@@ -542,11 +549,26 @@ elselessIfHelp : String
 elselessIfHelp =
   "an `if` without `else` has type Unit, so add an `else` branch or make the `then` branch Unit"
 
+-- One side of a `++` is a String and the other a number.
 export
-constrainedApplicationText : Mono -> Mono -> List String -> String
+appendsNumber : Mono -> Mono -> Bool
+appendsNumber a b =
+  builtinHeadIs "String" a && isNumber b
+    || isNumber a && builtinHeadIs "String" b
+
+isNumber : Mono -> Bool
+isNumber t = builtinHeadIs "Int" t || builtinHeadIs "Float" t
+
+export
+interpolateHelp : String
+interpolateHelp =
+  "`++` joins two strings; to put a number in one, interpolate it, as in `\"total: \\{n}\"`"
+
+export
+constrainedApplicationText : String -> String -> List String -> String
 constrainedApplicationText app plain ifaces =
   let names = joinWith " and " (map (i => "`\{i}`") ifaces)
-  "`\{ppMono app}` is a value whose type implements \{names}, and `\{ppMono plain}` is not"
+  "`\{app}` is a value whose type implements \{names}, and `\{plain}` is not"
 
 -- ── same-spelling mismatch hint ─────────────────────────────
 -- Fires ONLY when the two sides RENDER identically and some head inside them
@@ -566,8 +588,8 @@ constrainedApplicationText app plain ifaces =
 -- heads share a spelling but not an identity can also differ in shape
 -- (`Result vs Result a b`): their heads are compared as well.
 export
-sameSpellingHint : Mono -> Mono -> Option String
-sameSpellingHint a b = map idConflictHelp (sameSpelledTypes a b)
+sameSpellingHint : String -> Mono -> Mono -> Option String
+sameSpellingHint here a b = map (idConflictHelp here) (sameSpelledTypes a b)
 
 sameSpelledTypes : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
 sameSpelledTypes a b
@@ -575,27 +597,17 @@ sameSpelledTypes a b
   | otherwise = firstIdConflict a b
 
 export
-typeMismatchMsg : Mono -> Mono -> String
-typeMismatchMsg a b =
-  let (left, right) = mismatchSides a b
+typeMismatchMsg : TypeScope -> Mono -> Mono -> String
+typeMismatchMsg scope a b =
+  let (left, right) = mismatchSides scope a b
   "type mismatch: \{left} vs \{right}"
 
--- The two sides of a mismatch as a message prints them.  A type name that means
--- a different declaration on each side is qualified by its module (`a.R`).
+-- The two sides of a mismatch as a message prints them (`qualifyTypes`).
 export
-mismatchSides : Mono -> Mono -> (String, String)
-mismatchSides a b = match sameSpelledTypes a b
-  None => (ppMono a, ppMono b)
-  Some (name, _, _) =>
-    (ppMono (withQualifiedHead name a), ppMono (withQualifiedHead name b))
-
-withQualifiedHead : String -> Mono -> Mono
-withQualifiedHead name t = match normalize t
-  TApp f x => TApp (withQualifiedHead name f) (withQualifiedHead name x)
-  TFun d row r => TFun (withQualifiedHead name d) row (withQualifiedHead name r)
-  TQual inner q => TQual (withQualifiedHead name inner) q
-  TCon n o => if n == name then tconFrom o (qualifiedLabel o n) else t
-  TVar _ | TRigid _ | TEff _ | TAuth _ => t
+mismatchSides : TypeScope -> Mono -> Mono -> (String, String)
+mismatchSides scope a b = match qualifyTypes scope [a, b]
+  [left, right] => (ppMono left, ppMono right)
+  _ => (ppMono a, ppMono b)
 
 -- One side is an `Option` of the other, as where what a lookup such as `head` or `get`
 -- returns fills a slot for the value it may hold.  `unify` has no expected/actual
@@ -640,14 +652,18 @@ isPreludeOrUnstamped : TyConOrigin -> Bool
 isPreludeOrUnstamped (OriginModule m) = m == "core"
 isPreludeOrUnstamped _ = True
 
-idConflictHelp : (String, TyConOrigin, TyConOrigin) -> String
-idConflictHelp (name, o1, o2) =
+-- [here] is the module being checked.
+idConflictHelp : String -> (String, TyConOrigin, TyConOrigin) -> String
+idConflictHelp here (name, o1, o2) =
+  let phrase origin = match origin
+    OriginModule m if m == here => "this module"
+    _ => originPhrase origin
   let remedy =
     if isPreludeOrigin o1 || isPreludeOrigin o2 then
-      "build this value with the constructors of the type this position expects"
+      "build this value with a constructor or function of the type this position expects"
     else
       "import the one you mean instead of declaring a second type with that name"
-  "two different types share the name `\{name}`: one comes from \{originPhrase o1}, the other from \{originPhrase o2}; \{remedy}"
+  "two different types share the name `\{name}`: one comes from \{phrase o1}, the other from \{phrase o2}; \{remedy}"
 
 -- What tells apart two effect labels of one spelling in a message that prints both
 -- rows: where each is declared.  [one] and [other] say which row is which.
@@ -1697,9 +1713,9 @@ sigTooGeneralMsg name ty =
   "the signature of `\{name}` is more general than its body: `\{ppTy ty}` claims type variables that inference makes the same type"
 
 export
-groundedSigVarMsg : String -> String -> Mono -> String
+groundedSigVarMsg : String -> String -> String -> String
 groundedSigVarMsg vname name actual =
-  "type variable `\{vname}` in the signature of `\{name}` must remain universal, but the body requires `\{ppMono actual}`; write that type in the signature or make the body work for every `\{vname}`"
+  "type variable `\{vname}` in the signature of `\{name}` must remain universal, but the body requires `\{actual}`; write that type in the signature or make the body work for every `\{vname}`"
 
 export
 siblingSharedSigVarMsg : String -> String -> String -> String
@@ -2067,10 +2083,11 @@ helpedKey msg None = msg
 helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "monoUnboundIds" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "isUnboundTvar" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "tconFrom" false))))
+(DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "qualifyTypes" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "monoUnboundIds" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "isUnboundTvar" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "authTermsSurface" false) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Expr" true) (mem "isI64Head" false) (mem "KindAnn" true) (mem "kindAnnSource" false) (mem "Lit" true) (mem "Loc" true) (mem "patternMark" false) (mem "qualifierSource" false) (mem "TabKey" true) (mem "tabKeyName" false) (mem "Ty" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "DeadAlt" true))))
-(DUse false (UseGroup ("types" "repr") ((mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "qualifiedLabel" false) (mem "tupleHeadTagTc" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "tupleHeadTagTc" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "headKeyOfCon" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DeclaringBinder" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodBodyKind" true) (mem "RecordInfo" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false) (mem "lookup" false) (mem "take" false))))
@@ -2109,8 +2126,11 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "patternDomainMsg" ((PVar "written") (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "` ranges over patterns, but `"))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` is not a `Prefix` domain and has none; drop the `*`"))))
 (DTypeSig true "authorityAtomicLabelMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "authorityAtomicLabelMsg" ((PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`Authority ")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` needs a domain, but `"))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` is an atomic label and declares none; declare it `effect "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " Prefix`"))))
-(DTypeSig true "phantomExportMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
-(DFunDef false "phantomExportMsg" ((PVar "tyName") (PVar "ctor") (PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "constructor `")) (EApp (EVar "$core.display") (EVar "ctor"))) (ELit (LString "` of public type `"))) (EApp (EVar "$core.display") (EVar "tyName"))) (ELit (LString "` carries its authority parameter `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` in no field, so another module could invent an authority; export `"))) (EApp (EVar "$core.display") (EVar "tyName"))) (ELit (LString "` abstractly with `export data`, or give `"))) (EApp (EVar "$core.display") (EVar "ctor"))) (ELit (LString "` a field that carries `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "`"))))
+(DTypeSig true "qualifierShapeMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "qualifierShapeMsg" ((PVar "n") (PVar "shape")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` ranges over "))) (EApp (EVar "$core.display") (EVar "shape"))) (ELit (LString ""))))
+(DTypeSig true "phantomExportMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyCon "String"))))))
+(DFunDef false "phantomExportMsg" ((PVar "tyName") (PVar "ctor") (PVar "p") (PCon "True")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "constructor `")) (EApp (EVar "$core.display") (EVar "ctor"))) (ELit (LString "` of public type `"))) (EApp (EVar "$core.display") (EVar "tyName"))) (ELit (LString "` names its authority parameter `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` only inside a join, which carries none of its terms, so another module could invent an authority; export `"))) (EApp (EVar "$core.display") (EVar "tyName"))) (ELit (LString "` abstractly with `export data`, or give `"))) (EApp (EVar "$core.display") (EVar "ctor"))) (ELit (LString "` a field that carries `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` alone"))))
+(DFunDef false "phantomExportMsg" ((PVar "tyName") (PVar "ctor") (PVar "p") (PCon "False")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "constructor `")) (EApp (EVar "$core.display") (EVar "ctor"))) (ELit (LString "` of public type `"))) (EApp (EVar "$core.display") (EVar "tyName"))) (ELit (LString "` carries its authority parameter `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` in no field, so another module could invent an authority; export `"))) (EApp (EVar "$core.display") (EVar "tyName"))) (ELit (LString "` abstractly with `export data`, or give `"))) (EApp (EVar "$core.display") (EVar "ctor"))) (ELit (LString "` a field that carries `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "`"))))
 (DTypeSig true "authorityParamAsRowMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "authorityParamAsRowMsg" ((PVar "name") (PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` declares `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` as an authority, but a field uses it as an effect row; write a different variable for the row"))))
 (DTypeSig true "authorityParamAsTypeMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -2207,18 +2227,22 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "givenQualifiersDifferMsg" ((PVar "iface") (PVar "given") (PVar "goals")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "held") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "given")))) (DoLet false false (PVar "goal") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "goals")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the constraint `")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "held"))) (ELit (LString "` answers `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "goal"))) (ELit (LString "`, and its dictionary holds only at the type the constraint writes; the two differ in an authority qualifier, so use it at `"))) (EApp (EVar "$core.display") (EVar "held"))) (ELit (LString "` or write the constraint at this type"))))))
 (DTypeSig true "elselessIfHelp" (TyCon "String"))
 (DFunDef false "elselessIfHelp" () (ELit (LString "an `if` without `else` has type Unit, so add an `else` branch or make the `then` branch Unit")))
-(DTypeSig true "constrainedApplicationText" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "constrainedApplicationText" ((PVar "app") (PVar "plain") (PVar "ifaces")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "joinWith") (ELit (LString " and "))) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "`"))))) (EVar "ifaces")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "app")))) (ELit (LString "` is a value whose type implements "))) (EApp (EVar "$core.display") (EVar "names"))) (ELit (LString ", and `"))) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "plain")))) (ELit (LString "` is not"))))))
-(DTypeSig true "sameSpellingHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "sameSpellingHint" ((PVar "a") (PVar "b")) (EApp (EApp (EVar "map") (EVar "idConflictHelp")) (EApp (EApp (EVar "sameSpelledTypes") (EVar "a")) (EVar "b"))))
+(DTypeSig true "appendsNumber" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
+(DFunDef false "appendsNumber" ((PVar "a") (PVar "b")) (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "String"))) (EVar "a")) (EApp (EVar "isNumber") (EVar "b"))) (EBinOp "&&" (EApp (EVar "isNumber") (EVar "a")) (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "String"))) (EVar "b")))))
+(DTypeSig false "isNumber" (TyFun (TyCon "Mono") (TyCon "Bool")))
+(DFunDef false "isNumber" ((PVar "t")) (EBinOp "||" (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "Int"))) (EVar "t")) (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "Float"))) (EVar "t"))))
+(DTypeSig true "interpolateHelp" (TyCon "String"))
+(DFunDef false "interpolateHelp" () (ELit (LString "`++` joins two strings; to put a number in one, interpolate it, as in `\"total: \\{n}\"`")))
+(DTypeSig true "constrainedApplicationText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "constrainedApplicationText" ((PVar "app") (PVar "plain") (PVar "ifaces")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "joinWith") (ELit (LString " and "))) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "`"))))) (EVar "ifaces")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "app"))) (ELit (LString "` is a value whose type implements "))) (EApp (EVar "$core.display") (EVar "names"))) (ELit (LString ", and `"))) (EApp (EVar "$core.display") (EVar "plain"))) (ELit (LString "` is not"))))))
+(DTypeSig true "sameSpellingHint" (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "sameSpellingHint" ((PVar "here") (PVar "a") (PVar "b")) (EApp (EApp (EVar "map") (EApp (EVar "idConflictHelp") (EVar "here"))) (EApp (EApp (EVar "sameSpelledTypes") (EVar "a")) (EVar "b"))))
 (DTypeSig false "sameSpelledTypes" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "TyConOrigin") (TyCon "TyConOrigin"))))))
 (DFunDef false "sameSpelledTypes" ((PVar "a") (PVar "b")) (EIf (EBinOp "/=" (EApp (EVar "ppMono") (EVar "a")) (EApp (EVar "ppMono") (EVar "b"))) (EApp (EApp (EVar "headIdConflict") (EVar "a")) (EVar "b")) (EIf (EVar "otherwise") (EApp (EApp (EVar "firstIdConflict") (EVar "a")) (EVar "b")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "typeMismatchMsg" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "String"))))
-(DFunDef false "typeMismatchMsg" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PTuple (PVar "left") (PVar "right")) (EApp (EApp (EVar "mismatchSides") (EVar "a")) (EVar "b"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type mismatch: ")) (EApp (EVar "$core.display") (EVar "left"))) (ELit (LString " vs "))) (EApp (EVar "$core.display") (EVar "right"))) (ELit (LString ""))))))
-(DTypeSig true "mismatchSides" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "mismatchSides" ((PVar "a") (PVar "b")) (EMatch (EApp (EApp (EVar "sameSpelledTypes") (EVar "a")) (EVar "b")) (arm (PCon "None") () (ETuple (EApp (EVar "ppMono") (EVar "a")) (EApp (EVar "ppMono") (EVar "b")))) (arm (PCon "Some" (PTuple (PVar "name") PWild PWild)) () (ETuple (EApp (EVar "ppMono") (EApp (EApp (EVar "withQualifiedHead") (EVar "name")) (EVar "a"))) (EApp (EVar "ppMono") (EApp (EApp (EVar "withQualifiedHead") (EVar "name")) (EVar "b")))))))
-(DTypeSig false "withQualifiedHead" (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "Mono"))))
-(DFunDef false "withQualifiedHead" ((PVar "name") (PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "f") (PVar "x")) () (EApp (EApp (EVar "TApp") (EApp (EApp (EVar "withQualifiedHead") (EVar "name")) (EVar "f"))) (EApp (EApp (EVar "withQualifiedHead") (EVar "name")) (EVar "x")))) (arm (PCon "TFun" (PVar "d") (PVar "row") (PVar "r")) () (EApp (EApp (EApp (EVar "TFun") (EApp (EApp (EVar "withQualifiedHead") (EVar "name")) (EVar "d"))) (EVar "row")) (EApp (EApp (EVar "withQualifiedHead") (EVar "name")) (EVar "r")))) (arm (PCon "TQual" (PVar "inner") (PVar "q")) () (EApp (EApp (EVar "TQual") (EApp (EApp (EVar "withQualifiedHead") (EVar "name")) (EVar "inner"))) (EVar "q"))) (arm (PCon "TCon" (PVar "n") (PVar "o")) () (EIf (EBinOp "==" (EVar "n") (EVar "name")) (EApp (EApp (EVar "tconFrom") (EVar "o")) (EApp (EApp (EVar "qualifiedLabel") (EVar "o")) (EVar "n"))) (EVar "t"))) (arm (POr (PCon "TVar" PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EVar "t"))))
+(DTypeSig true "typeMismatchMsg" (TyFun (TyCon "TypeScope") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "String")))))
+(DFunDef false "typeMismatchMsg" ((PVar "scope") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PTuple (PVar "left") (PVar "right")) (EApp (EApp (EApp (EVar "mismatchSides") (EVar "scope")) (EVar "a")) (EVar "b"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type mismatch: ")) (EApp (EVar "$core.display") (EVar "left"))) (ELit (LString " vs "))) (EApp (EVar "$core.display") (EVar "right"))) (ELit (LString ""))))))
+(DTypeSig true "mismatchSides" (TyFun (TyCon "TypeScope") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "mismatchSides" ((PVar "scope") (PVar "a") (PVar "b")) (EMatch (EApp (EApp (EVar "qualifyTypes") (EVar "scope")) (EListLit (EVar "a") (EVar "b"))) (arm (PList (PVar "left") (PVar "right")) () (ETuple (EApp (EVar "ppMono") (EVar "left")) (EApp (EVar "ppMono") (EVar "right")))) (arm PWild () (ETuple (EApp (EVar "ppMono") (EVar "a")) (EApp (EVar "ppMono") (EVar "b"))))))
 (DTypeSig false "optionOfOtherHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "optionOfOtherHint" ((PVar "a") (PVar "b")) (EIf (EBinOp "||" (EApp (EApp (EVar "isOptionOf") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "isOptionOf") (EVar "b")) (EVar "a"))) (EApp (EVar "Some") (ELit (LString "one side is an `Option` of the other, a value that may be absent; match on `Some` and `None`, or give a default with `optionOr`"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "isOptionOf" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
@@ -2232,8 +2256,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig false "isPreludeOrUnstamped" (TyFun (TyCon "TyConOrigin") (TyCon "Bool")))
 (DFunDef false "isPreludeOrUnstamped" ((PCon "OriginModule" (PVar "m"))) (EBinOp "==" (EVar "m") (ELit (LString "core"))))
 (DFunDef false "isPreludeOrUnstamped" (PWild) (EVar "True"))
-(DTypeSig false "idConflictHelp" (TyFun (TyTuple (TyCon "String") (TyCon "TyConOrigin") (TyCon "TyConOrigin")) (TyCon "String")))
-(DFunDef false "idConflictHelp" ((PTuple (PVar "name") (PVar "o1") (PVar "o2"))) (EBlock (DoLet false false (PVar "remedy") (EIf (EBinOp "||" (EApp (EVar "isPreludeOrigin") (EVar "o1")) (EApp (EVar "isPreludeOrigin") (EVar "o2"))) (ELit (LString "build this value with the constructors of the type this position expects")) (ELit (LString "import the one you mean instead of declaring a second type with that name")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "two different types share the name `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: one comes from "))) (EApp (EVar "$core.display") (EApp (EVar "originPhrase") (EVar "o1")))) (ELit (LString ", the other from "))) (EApp (EVar "$core.display") (EApp (EVar "originPhrase") (EVar "o2")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))))
+(DTypeSig false "idConflictHelp" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "TyConOrigin") (TyCon "TyConOrigin")) (TyCon "String"))))
+(DFunDef false "idConflictHelp" ((PVar "here") (PTuple (PVar "name") (PVar "o1") (PVar "o2"))) (EBlock (DoLet false true (PVar "phrase") (ELam ((PVar "origin")) (EMatch (EVar "origin") (arm (PCon "OriginModule" (PVar "m")) ((GBool (EBinOp "==" (EVar "m") (EVar "here")))) (ELit (LString "this module"))) (arm PWild () (EApp (EVar "originPhrase") (EVar "origin")))))) (DoLet false false (PVar "remedy") (EIf (EBinOp "||" (EApp (EVar "isPreludeOrigin") (EVar "o1")) (EApp (EVar "isPreludeOrigin") (EVar "o2"))) (ELit (LString "build this value with a constructor or function of the type this position expects")) (ELit (LString "import the one you mean instead of declaring a second type with that name")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "two different types share the name `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: one comes from "))) (EApp (EVar "$core.display") (EApp (EVar "phrase") (EVar "o1")))) (ELit (LString ", the other from "))) (EApp (EVar "$core.display") (EApp (EVar "phrase") (EVar "o2")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))))
 (DTypeSig true "sharedLabelClause" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String"))))))
 (DFunDef false "sharedLabelClause" ((PVar "one") (PVar "xs") (PVar "other") (PVar "ys")) (EMatch (EApp (EApp (EVar "findMap") (ELam ((PVar "x")) (EApp (EApp (EVar "map") (ELam ((PVar "y")) (ETuple (EVar "x") (EVar "y")))) (EApp (EApp (EVar "find") (EApp (EVar "sharesLabelSpelling") (EVar "x"))) (EVar "ys"))))) (EVar "xs")) (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" (PTuple (PVar "x") (PVar "y"))) () (EBlock (DoLet false false (PVar "lead") (EIf (EBinOp "==" (EVar "one") (ELit (LString "one"))) (EVar "one") (EBinOp "++" (EBinOp "++" (ELit (LString "the ")) (EApp (EVar "$core.display") (EVar "one"))) (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; two different effects share the name `")) (EApp (EVar "$core.display") (EApp (EVar "atomLabel") (EVar "x")))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "lead"))) (ELit (LString " comes from "))) (EApp (EVar "$core.display") (EApp (EVar "labelOriginPhrase") (EVar "x")))) (ELit (LString ", the "))) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString " from "))) (EApp (EVar "$core.display") (EApp (EVar "labelOriginPhrase") (EVar "y")))) (ELit (LString ""))))))))
 (DTypeSig true "pathRefusalClause" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String"))))
@@ -2561,8 +2585,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "mainContextMsg" ((PVar "ty")) (EBinOp "++" (EBinOp "++" (ELit (LString "the signature of `main` writes a context (`")) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "ty")))) (ELit (LString "`), but nothing passes `main` a dictionary; leave the context out of the signature"))))
 (DTypeSig true "sigTooGeneralMsg" (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyCon "String"))))
 (DFunDef false "sigTooGeneralMsg" ((PVar "name") (PVar "ty")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the signature of `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is more general than its body: `"))) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "ty")))) (ELit (LString "` claims type variables that inference makes the same type"))))
-(DTypeSig true "groundedSigVarMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "String")))))
-(DFunDef false "groundedSigVarMsg" ((PVar "vname") (PVar "name") (PVar "actual")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type variable `")) (EApp (EVar "$core.display") (EVar "vname"))) (ELit (LString "` in the signature of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` must remain universal, but the body requires `"))) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "actual")))) (ELit (LString "`; write that type in the signature or make the body work for every `"))) (EApp (EVar "$core.display") (EVar "vname"))) (ELit (LString "`"))))
+(DTypeSig true "groundedSigVarMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "groundedSigVarMsg" ((PVar "vname") (PVar "name") (PVar "actual")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type variable `")) (EApp (EVar "$core.display") (EVar "vname"))) (ELit (LString "` in the signature of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` must remain universal, but the body requires `"))) (EApp (EVar "$core.display") (EVar "actual"))) (ELit (LString "`; write that type in the signature or make the body work for every `"))) (EApp (EVar "$core.display") (EVar "vname"))) (ELit (LString "`"))))
 (DTypeSig true "siblingSharedSigVarMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "siblingSharedSigVarMsg" ((PVar "vname") (PVar "name") (PVar "sibling")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type variable `")) (EApp (EVar "$core.display") (EVar "vname"))) (ELit (LString "` in the signature of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` must remain universal, but the zero-argument sibling `"))) (EApp (EVar "$core.display") (EVar "sibling"))) (ELit (LString "` shares it and is evaluated once; give `"))) (EApp (EVar "$core.display") (EVar "sibling"))) (ELit (LString "` a parameter or declare its monomorphic type"))))
 (DTypeSig true "escapedSigVarsMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
@@ -2692,10 +2716,11 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "helpedKey" ((PVar "msg") (PCon "Some" (PVar "help"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "\t+help\t"))) (EApp (EVar "$core.display") (EVar "help"))) (ELit (LString ""))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "monoUnboundIds" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "isUnboundTvar" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "tconFrom" false))))
+(DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "qualifyTypes" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "monoUnboundIds" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "isUnboundTvar" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "authTermsSurface" false) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Expr" true) (mem "isI64Head" false) (mem "KindAnn" true) (mem "kindAnnSource" false) (mem "Lit" true) (mem "Loc" true) (mem "patternMark" false) (mem "qualifierSource" false) (mem "TabKey" true) (mem "tabKeyName" false) (mem "Ty" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "DeadAlt" true))))
-(DUse false (UseGroup ("types" "repr") ((mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "qualifiedLabel" false) (mem "tupleHeadTagTc" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "tupleHeadTagTc" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "headKeyOfCon" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DeclaringBinder" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodBodyKind" true) (mem "RecordInfo" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false) (mem "lookup" false) (mem "take" false))))
@@ -2734,8 +2759,11 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "patternDomainMsg" ((PVar "written") (PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "` ranges over patterns, but `"))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` is not a `Prefix` domain and has none; drop the `*`"))))
 (DTypeSig true "authorityAtomicLabelMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "authorityAtomicLabelMsg" ((PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`Authority ")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` needs a domain, but `"))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString "` is an atomic label and declares none; declare it `effect "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString " Prefix`"))))
-(DTypeSig true "phantomExportMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
-(DFunDef false "phantomExportMsg" ((PVar "tyName") (PVar "ctor") (PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "constructor `")) (EApp (EVar "$core.display") (EVar "ctor"))) (ELit (LString "` of public type `"))) (EApp (EVar "$core.display") (EVar "tyName"))) (ELit (LString "` carries its authority parameter `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` in no field, so another module could invent an authority; export `"))) (EApp (EVar "$core.display") (EVar "tyName"))) (ELit (LString "` abstractly with `export data`, or give `"))) (EApp (EVar "$core.display") (EVar "ctor"))) (ELit (LString "` a field that carries `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "`"))))
+(DTypeSig true "qualifierShapeMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "qualifierShapeMsg" ((PVar "n") (PVar "shape")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` ranges over "))) (EApp (EVar "$core.display") (EVar "shape"))) (ELit (LString ""))))
+(DTypeSig true "phantomExportMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyCon "String"))))))
+(DFunDef false "phantomExportMsg" ((PVar "tyName") (PVar "ctor") (PVar "p") (PCon "True")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "constructor `")) (EApp (EVar "$core.display") (EVar "ctor"))) (ELit (LString "` of public type `"))) (EApp (EVar "$core.display") (EVar "tyName"))) (ELit (LString "` names its authority parameter `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` only inside a join, which carries none of its terms, so another module could invent an authority; export `"))) (EApp (EVar "$core.display") (EVar "tyName"))) (ELit (LString "` abstractly with `export data`, or give `"))) (EApp (EVar "$core.display") (EVar "ctor"))) (ELit (LString "` a field that carries `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` alone"))))
+(DFunDef false "phantomExportMsg" ((PVar "tyName") (PVar "ctor") (PVar "p") (PCon "False")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "constructor `")) (EApp (EVar "$core.display") (EVar "ctor"))) (ELit (LString "` of public type `"))) (EApp (EVar "$core.display") (EVar "tyName"))) (ELit (LString "` carries its authority parameter `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` in no field, so another module could invent an authority; export `"))) (EApp (EVar "$core.display") (EVar "tyName"))) (ELit (LString "` abstractly with `export data`, or give `"))) (EApp (EVar "$core.display") (EVar "ctor"))) (ELit (LString "` a field that carries `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "`"))))
 (DTypeSig true "authorityParamAsRowMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "authorityParamAsRowMsg" ((PVar "name") (PVar "p")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` declares `"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "` as an authority, but a field uses it as an effect row; write a different variable for the row"))))
 (DTypeSig true "authorityParamAsTypeMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -2832,18 +2860,22 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "givenQualifiersDifferMsg" ((PVar "iface") (PVar "given") (PVar "goals")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "held") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "given")))) (DoLet false false (PVar "goal") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "goals")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the constraint `")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "held"))) (ELit (LString "` answers `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "goal"))) (ELit (LString "`, and its dictionary holds only at the type the constraint writes; the two differ in an authority qualifier, so use it at `"))) (EApp (EVar "$core.display") (EVar "held"))) (ELit (LString "` or write the constraint at this type"))))))
 (DTypeSig true "elselessIfHelp" (TyCon "String"))
 (DFunDef false "elselessIfHelp" () (ELit (LString "an `if` without `else` has type Unit, so add an `else` branch or make the `then` branch Unit")))
-(DTypeSig true "constrainedApplicationText" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "constrainedApplicationText" ((PVar "app") (PVar "plain") (PVar "ifaces")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "joinWith") (ELit (LString " and "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "`"))))) (EVar "ifaces")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "app")))) (ELit (LString "` is a value whose type implements "))) (EApp (EVar "$core.display") (EVar "names"))) (ELit (LString ", and `"))) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "plain")))) (ELit (LString "` is not"))))))
-(DTypeSig true "sameSpellingHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "sameSpellingHint" ((PVar "a") (PVar "b")) (EApp (EApp (EMethodRef "map") (EVar "idConflictHelp")) (EApp (EApp (EVar "sameSpelledTypes") (EVar "a")) (EVar "b"))))
+(DTypeSig true "appendsNumber" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
+(DFunDef false "appendsNumber" ((PVar "a") (PVar "b")) (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "String"))) (EVar "a")) (EApp (EVar "isNumber") (EVar "b"))) (EBinOp "&&" (EApp (EVar "isNumber") (EVar "a")) (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "String"))) (EVar "b")))))
+(DTypeSig false "isNumber" (TyFun (TyCon "Mono") (TyCon "Bool")))
+(DFunDef false "isNumber" ((PVar "t")) (EBinOp "||" (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "Int"))) (EVar "t")) (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "Float"))) (EVar "t"))))
+(DTypeSig true "interpolateHelp" (TyCon "String"))
+(DFunDef false "interpolateHelp" () (ELit (LString "`++` joins two strings; to put a number in one, interpolate it, as in `\"total: \\{n}\"`")))
+(DTypeSig true "constrainedApplicationText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "constrainedApplicationText" ((PVar "app") (PVar "plain") (PVar "ifaces")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "joinWith") (ELit (LString " and "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "`"))))) (EVar "ifaces")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "app"))) (ELit (LString "` is a value whose type implements "))) (EApp (EVar "$core.display") (EVar "names"))) (ELit (LString ", and `"))) (EApp (EVar "$core.display") (EVar "plain"))) (ELit (LString "` is not"))))))
+(DTypeSig true "sameSpellingHint" (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "sameSpellingHint" ((PVar "here") (PVar "a") (PVar "b")) (EApp (EApp (EMethodRef "map") (EApp (EVar "idConflictHelp") (EVar "here"))) (EApp (EApp (EVar "sameSpelledTypes") (EVar "a")) (EVar "b"))))
 (DTypeSig false "sameSpelledTypes" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "TyConOrigin") (TyCon "TyConOrigin"))))))
 (DFunDef false "sameSpelledTypes" ((PVar "a") (PVar "b")) (EIf (EBinOp "/=" (EApp (EVar "ppMono") (EVar "a")) (EApp (EVar "ppMono") (EVar "b"))) (EApp (EApp (EVar "headIdConflict") (EVar "a")) (EVar "b")) (EIf (EVar "otherwise") (EApp (EApp (EVar "firstIdConflict") (EVar "a")) (EVar "b")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "typeMismatchMsg" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "String"))))
-(DFunDef false "typeMismatchMsg" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PTuple (PVar "left") (PVar "right")) (EApp (EApp (EVar "mismatchSides") (EVar "a")) (EVar "b"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type mismatch: ")) (EApp (EVar "$core.display") (EVar "left"))) (ELit (LString " vs "))) (EApp (EVar "$core.display") (EVar "right"))) (ELit (LString ""))))))
-(DTypeSig true "mismatchSides" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "mismatchSides" ((PVar "a") (PVar "b")) (EMatch (EApp (EApp (EVar "sameSpelledTypes") (EVar "a")) (EVar "b")) (arm (PCon "None") () (ETuple (EApp (EVar "ppMono") (EVar "a")) (EApp (EVar "ppMono") (EVar "b")))) (arm (PCon "Some" (PTuple (PVar "name") PWild PWild)) () (ETuple (EApp (EVar "ppMono") (EApp (EApp (EVar "withQualifiedHead") (EVar "name")) (EVar "a"))) (EApp (EVar "ppMono") (EApp (EApp (EVar "withQualifiedHead") (EVar "name")) (EVar "b")))))))
-(DTypeSig false "withQualifiedHead" (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "Mono"))))
-(DFunDef false "withQualifiedHead" ((PVar "name") (PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "f") (PVar "x")) () (EApp (EApp (EVar "TApp") (EApp (EApp (EVar "withQualifiedHead") (EVar "name")) (EVar "f"))) (EApp (EApp (EVar "withQualifiedHead") (EVar "name")) (EVar "x")))) (arm (PCon "TFun" (PVar "d") (PVar "row") (PVar "r")) () (EApp (EApp (EApp (EVar "TFun") (EApp (EApp (EVar "withQualifiedHead") (EVar "name")) (EVar "d"))) (EVar "row")) (EApp (EApp (EVar "withQualifiedHead") (EVar "name")) (EVar "r")))) (arm (PCon "TQual" (PVar "inner") (PVar "q")) () (EApp (EApp (EVar "TQual") (EApp (EApp (EVar "withQualifiedHead") (EVar "name")) (EVar "inner"))) (EVar "q"))) (arm (PCon "TCon" (PVar "n") (PVar "o")) () (EIf (EBinOp "==" (EVar "n") (EVar "name")) (EApp (EApp (EVar "tconFrom") (EVar "o")) (EApp (EApp (EVar "qualifiedLabel") (EVar "o")) (EVar "n"))) (EVar "t"))) (arm (POr (PCon "TVar" PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EVar "t"))))
+(DTypeSig true "typeMismatchMsg" (TyFun (TyCon "TypeScope") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "String")))))
+(DFunDef false "typeMismatchMsg" ((PVar "scope") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PTuple (PVar "left") (PVar "right")) (EApp (EApp (EApp (EVar "mismatchSides") (EVar "scope")) (EVar "a")) (EVar "b"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type mismatch: ")) (EApp (EVar "$core.display") (EVar "left"))) (ELit (LString " vs "))) (EApp (EVar "$core.display") (EVar "right"))) (ELit (LString ""))))))
+(DTypeSig true "mismatchSides" (TyFun (TyCon "TypeScope") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "mismatchSides" ((PVar "scope") (PVar "a") (PVar "b")) (EMatch (EApp (EApp (EVar "qualifyTypes") (EVar "scope")) (EListLit (EVar "a") (EVar "b"))) (arm (PList (PVar "left") (PVar "right")) () (ETuple (EApp (EVar "ppMono") (EVar "left")) (EApp (EVar "ppMono") (EVar "right")))) (arm PWild () (ETuple (EApp (EVar "ppMono") (EVar "a")) (EApp (EVar "ppMono") (EVar "b"))))))
 (DTypeSig false "optionOfOtherHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "optionOfOtherHint" ((PVar "a") (PVar "b")) (EIf (EBinOp "||" (EApp (EApp (EVar "isOptionOf") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "isOptionOf") (EVar "b")) (EVar "a"))) (EApp (EVar "Some") (ELit (LString "one side is an `Option` of the other, a value that may be absent; match on `Some` and `None`, or give a default with `optionOr`"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "isOptionOf" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
@@ -2857,8 +2889,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig false "isPreludeOrUnstamped" (TyFun (TyCon "TyConOrigin") (TyCon "Bool")))
 (DFunDef false "isPreludeOrUnstamped" ((PCon "OriginModule" (PVar "m"))) (EBinOp "==" (EVar "m") (ELit (LString "core"))))
 (DFunDef false "isPreludeOrUnstamped" (PWild) (EVar "True"))
-(DTypeSig false "idConflictHelp" (TyFun (TyTuple (TyCon "String") (TyCon "TyConOrigin") (TyCon "TyConOrigin")) (TyCon "String")))
-(DFunDef false "idConflictHelp" ((PTuple (PVar "name") (PVar "o1") (PVar "o2"))) (EBlock (DoLet false false (PVar "remedy") (EIf (EBinOp "||" (EApp (EVar "isPreludeOrigin") (EVar "o1")) (EApp (EVar "isPreludeOrigin") (EVar "o2"))) (ELit (LString "build this value with the constructors of the type this position expects")) (ELit (LString "import the one you mean instead of declaring a second type with that name")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "two different types share the name `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: one comes from "))) (EApp (EVar "$core.display") (EApp (EVar "originPhrase") (EVar "o1")))) (ELit (LString ", the other from "))) (EApp (EVar "$core.display") (EApp (EVar "originPhrase") (EVar "o2")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))))
+(DTypeSig false "idConflictHelp" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "TyConOrigin") (TyCon "TyConOrigin")) (TyCon "String"))))
+(DFunDef false "idConflictHelp" ((PVar "here") (PTuple (PVar "name") (PVar "o1") (PVar "o2"))) (EBlock (DoLet false true (PVar "phrase") (ELam ((PVar "origin")) (EMatch (EVar "origin") (arm (PCon "OriginModule" (PVar "m")) ((GBool (EBinOp "==" (EVar "m") (EVar "here")))) (ELit (LString "this module"))) (arm PWild () (EApp (EVar "originPhrase") (EVar "origin")))))) (DoLet false false (PVar "remedy") (EIf (EBinOp "||" (EApp (EVar "isPreludeOrigin") (EVar "o1")) (EApp (EVar "isPreludeOrigin") (EVar "o2"))) (ELit (LString "build this value with a constructor or function of the type this position expects")) (ELit (LString "import the one you mean instead of declaring a second type with that name")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "two different types share the name `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: one comes from "))) (EApp (EVar "$core.display") (EApp (EVar "phrase") (EVar "o1")))) (ELit (LString ", the other from "))) (EApp (EVar "$core.display") (EApp (EVar "phrase") (EVar "o2")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))))
 (DTypeSig true "sharedLabelClause" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String"))))))
 (DFunDef false "sharedLabelClause" ((PVar "one") (PVar "xs") (PVar "other") (PVar "ys")) (EMatch (EApp (EApp (EVar "findMap") (ELam ((PVar "x")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "y")) (ETuple (EVar "x") (EVar "y")))) (EApp (EApp (EDictApp "find") (EApp (EVar "sharesLabelSpelling") (EVar "x"))) (EVar "ys"))))) (EVar "xs")) (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" (PTuple (PVar "x") (PVar "y"))) () (EBlock (DoLet false false (PVar "lead") (EIf (EBinOp "==" (EVar "one") (ELit (LString "one"))) (EVar "one") (EBinOp "++" (EBinOp "++" (ELit (LString "the ")) (EApp (EVar "$core.display") (EVar "one"))) (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; two different effects share the name `")) (EApp (EVar "$core.display") (EApp (EVar "atomLabel") (EVar "x")))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "lead"))) (ELit (LString " comes from "))) (EApp (EVar "$core.display") (EApp (EVar "labelOriginPhrase") (EVar "x")))) (ELit (LString ", the "))) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString " from "))) (EApp (EVar "$core.display") (EApp (EVar "labelOriginPhrase") (EVar "y")))) (ELit (LString ""))))))))
 (DTypeSig true "pathRefusalClause" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String"))))
@@ -3186,8 +3218,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "mainContextMsg" ((PVar "ty")) (EBinOp "++" (EBinOp "++" (ELit (LString "the signature of `main` writes a context (`")) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "ty")))) (ELit (LString "`), but nothing passes `main` a dictionary; leave the context out of the signature"))))
 (DTypeSig true "sigTooGeneralMsg" (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyCon "String"))))
 (DFunDef false "sigTooGeneralMsg" ((PVar "name") (PVar "ty")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the signature of `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is more general than its body: `"))) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "ty")))) (ELit (LString "` claims type variables that inference makes the same type"))))
-(DTypeSig true "groundedSigVarMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "String")))))
-(DFunDef false "groundedSigVarMsg" ((PVar "vname") (PVar "name") (PVar "actual")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type variable `")) (EApp (EVar "$core.display") (EVar "vname"))) (ELit (LString "` in the signature of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` must remain universal, but the body requires `"))) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "actual")))) (ELit (LString "`; write that type in the signature or make the body work for every `"))) (EApp (EVar "$core.display") (EVar "vname"))) (ELit (LString "`"))))
+(DTypeSig true "groundedSigVarMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
+(DFunDef false "groundedSigVarMsg" ((PVar "vname") (PVar "name") (PVar "actual")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type variable `")) (EApp (EVar "$core.display") (EVar "vname"))) (ELit (LString "` in the signature of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` must remain universal, but the body requires `"))) (EApp (EVar "$core.display") (EVar "actual"))) (ELit (LString "`; write that type in the signature or make the body work for every `"))) (EApp (EVar "$core.display") (EVar "vname"))) (ELit (LString "`"))))
 (DTypeSig true "siblingSharedSigVarMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "siblingSharedSigVarMsg" ((PVar "vname") (PVar "name") (PVar "sibling")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type variable `")) (EApp (EVar "$core.display") (EVar "vname"))) (ELit (LString "` in the signature of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` must remain universal, but the zero-argument sibling `"))) (EApp (EVar "$core.display") (EVar "sibling"))) (ELit (LString "` shares it and is evaluated once; give `"))) (EApp (EVar "$core.display") (EVar "sibling"))) (ELit (LString "` a parameter or declare its monomorphic type"))))
 (DTypeSig true "escapedSigVarsMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))

@@ -74,3 +74,4 @@ types.solver_contract
 types.symbol_origins
 types.target_profile
 types.tc_types
+types.type_spelling

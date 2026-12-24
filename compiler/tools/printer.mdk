@@ -2912,7 +2912,7 @@ printDecl (DEffect pub name domain axes _ _) =
   Cat
     (effDeclHead pub)
     (Cat (text name) (Cat (effDomainDoc domain) (effAxesDoc axes)))
-printDecl (DProp pub propName propParams propBody) =
+printDecl (DProp pub propName propParams _ propBody) =
   Cat
     (if pub then text "export " else Nil)
     (Cat
@@ -2920,7 +2920,7 @@ printDecl (DProp pub propName propParams propBody) =
       (Cat
         (text (escStringLit propName))
         (Cat (concatD (map propParamDoc propParams)) (printDefRhs propBody))))
-printDecl (DTest pub testName testBody) =
+printDecl (DTest pub testName _ testBody) =
   Cat
     (if pub then text "export " else Nil)
     (Cat

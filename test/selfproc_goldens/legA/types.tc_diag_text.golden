@@ -17,6 +17,7 @@ ambiguousShadowHelp : String
 annotTooGeneralMsg : Ty -> String
 annotationRowMsg : Ty -> String
 appSpineName : Expr -> Option String
+appendsNumber : Mono -> Mono -> Bool
 appliedArgs : Mono -> Int
 argAtomsMsgFor : Option String -> String -> String -> List Atom -> String
 argAtomsUncoveredFnMsg : String -> String -> List Atom -> String
@@ -58,7 +59,7 @@ cohPreludeOverlapMsg : String -> List Mono -> List Mono -> String
 cohUnrelatedMsg : String -> List Mono -> List Mono -> String -> String -> String
 collapsesEffvarsMsg : String -> Ty -> String
 collapsesTyvarsMsg : String -> Ty -> String
-constrainedApplicationText : Mono -> Mono -> List String -> String
+constrainedApplicationText : String -> String -> List String -> String
 containerArgHint : Option String -> String -> String
 containerArgMsg : Option String -> String -> String
 contextOverExpansiveMsg : String -> Ty -> String
@@ -107,13 +108,13 @@ findSigTvMap : String -> List (String, Ty, List (String, Mono)) -> Option (List 
 findTupleCand : String -> List (Mono, String, Option (Loc, String)) -> Option (String, Option (Loc, String))
 firstMid : List String -> String
 givenQualifiersDifferMsg : String -> List Mono -> List Mono -> String
-groundedSigVarMsg : String -> String -> Mono -> String
+groundedSigVarMsg : String -> String -> String -> String
 headL : List String -> String
 headLabel : String -> List Ty -> String
 helpText : String -> Option String
 helpedKey : String -> Option String -> String
 i64RangeText : String
-idConflictHelp : (String, TyConOrigin, TyConOrigin) -> String
+idConflictHelp : String -> (String, TyConOrigin, TyConOrigin) -> String
 ifaceParamAuthorityKindMsg : String -> String -> String
 ifaceParamEffectKindMsg : String -> String -> String
 ifaceSlotDeclaredTypeMsg : String -> String -> KindAnn -> String
@@ -131,6 +132,8 @@ indexEagerMsg : String -> String -> String
 indexRowMismatchMsg : List Atom -> List Atom -> String
 instanceQualifiersDifferMsg : String -> List Mono -> List Mono -> String
 instanceRowsDifferMsg : String -> List Mono -> List Mono -> String
+interpolateHelp : String
+isNumber : Mono -> Bool
 isOptionOf : Mono -> Mono -> Bool
 isPreludeOrUnstamped : TyConOrigin -> Bool
 isTupleTyName : String -> Bool
@@ -150,7 +153,7 @@ localCyclicValueMsg : String -> List String -> String
 mainContextMsg : Ty -> String
 methodBodyLaunderMsg : MethodBodyKind -> String -> String -> List Atom -> String
 methodBodySubject : MethodBodyKind -> String -> String -> String
-mismatchSides : Mono -> Mono -> (String, String)
+mismatchSides : (String -> TyConOrigin -> Bool) -> Mono -> Mono -> (String, String)
 missingArgNames : List String
 missingFieldMsg : String -> String -> String
 missingImplMethodMsg : String -> List Ty -> String -> String
@@ -186,13 +189,14 @@ pathRefusalText : PathRefusal -> String
 patternArityMsg : String -> Int -> Int -> String
 patternDomainMsg : String -> String -> String
 patternIndexMsg : Authority -> String
-phantomExportMsg : String -> String -> String -> String
+phantomExportMsg : String -> String -> String -> Bool -> String
 pinsTyvarMsg : String -> Ty -> List String -> String
 ppHeadArg : Ty -> String
 prependConflict : Option String -> List TcDiag -> List TcDiag
 prependDiagOpt : DiagCode -> Int -> Option String -> Option String -> List TcDiag -> List TcDiag
 prependIncomparable : Option String -> List TcDiag -> List TcDiag
 qualifierBinderTypeMsg : String -> String -> String
+qualifierShapeMsg : String -> String -> String
 quotedNames : List String -> String
 renderAtomsOrEmpty : List Atom -> String
 renderCallArg : Expr -> Option String
@@ -207,7 +211,7 @@ residualFailureMsg : String -> String -> String -> String
 rowKindMismatchMsg : List EffAtomTy -> List String -> String
 rowText : String -> String
 sameSpelledTypes : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
-sameSpellingHint : Mono -> Mono -> Option String
+sameSpellingHint : String -> Mono -> Mono -> Option String
 shadowIfaceLabel : IfaceRef -> String
 shapeMismatchHint : Mono -> Mono -> Option String
 sharedLabelClause : String -> List Atom -> String -> List Atom -> String
@@ -235,7 +239,7 @@ tyOfMsg : Option TabKey -> String
 tyVarNoun : List String -> String
 typeAsAuthorityMsg : String -> String -> String
 typeInRowSlotMsg : Ty -> String
-typeMismatchMsg : Mono -> Mono -> String
+typeMismatchMsg : (String -> TyConOrigin -> Bool) -> Mono -> Mono -> String
 typeParamAsRowMsg : String -> String -> String
 typeVarAsAuthorityMsg : String -> String -> String
 u64RangeText : String
@@ -255,7 +259,6 @@ updateMultiCtorMsg : String -> String -> String -> List String -> List String ->
 varNameForId : List (String, Ty, List (String, Mono)) -> String -> Int -> String
 whichImpl : String -> List (List Ty) -> String
 wideAnnotateHelp : String -> Bool -> String
-withQualifiedHead : String -> Mono -> Mono
 writtenDiag : TcDiag -> TcDiag
 writtenKindArityFix : String -> Int -> Int -> List String -> String
 writtenKindArityMsg : String -> Int -> Int -> List String -> String

@@ -1105,15 +1105,21 @@ sexpDecl (DEffect a0 a1 a2 a3 a4 a5) = SList [
   sexpTyConOrigin a4,
   sexpOpt sexpLoc a5,
 ]
-sexpDecl (DProp a0 a1 a2 a3) = SList [
+sexpDecl (DProp a0 a1 a2 a3 a4) = SList [
   tagAtom (tagDProp ()),
   sexpBool a0,
   sexpString a1,
   sexpList sexpPropParam a2,
+  sexpLoc a3,
+  sexpExpr a4,
+]
+sexpDecl (DTest a0 a1 a2 a3) = SList [
+  tagAtom (tagDTest ()),
+  sexpBool a0,
+  sexpString a1,
+  sexpLoc a2,
   sexpExpr a3,
 ]
-sexpDecl (DTest a0 a1 a2) =
-  SList [tagAtom (tagDTest ()), sexpBool a0, sexpString a1, sexpExpr a2]
 sexpDecl (DInterface { pub = a0, def = a1, name = a2, typarams = a3, typaramKinds = a4, supers = a5, methods = a6, ifaceOrigin = a7, ifaceNameLoc = a8 }) = SList
   [
     tagAtom (tagDInterface ()),
@@ -2152,13 +2158,15 @@ readDeclTagged t cur
     let a0 = readBool cur
     let a1 = readString cur
     let a2 = cursorList readPropParam cur
-    let a3 = readExpr cur
-    DProp a0 a1 a2 a3
+    let a3 = readLoc cur
+    let a4 = readExpr cur
+    DProp a0 a1 a2 a3 a4
   | t == tagDTest () =
     let a0 = readBool cur
     let a1 = readString cur
-    let a2 = readExpr cur
-    DTest a0 a1 a2
+    let a2 = readLoc cur
+    let a3 = readExpr cur
+    DTest a0 a1 a2 a3
   | t == tagDInterface () =
     let a0 = readBool cur
     let a1 = readBool cur

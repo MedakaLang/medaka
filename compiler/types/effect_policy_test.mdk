@@ -5,14 +5,17 @@ import frontend.ast.{EffParamTy(..)}
 import types.effect_authority.{Authority(..), Authvar(..), plainBinder}
 import types.effect_domain.{Param(..)}
 import types.effect_policy.{
-  PolicyVerdict(..), policyRefusals, viaChain, CallGraph, EffectTable
+  PolicyVerdict(..), buildCallGraph, policyRefusals, viaChain, CallGraph,
+  EffectTable
 }
 import types.effect_rows.{Atom(..), EffLabel(..), atomBuiltin, atomLabel}
 import types.effect_param_decode.{atomOfLabel}
 import types.typecheck.{ioJoinAtoms}
 import types.target_profile.{hostLabels}
 import list.{drop, take, sort}
-import support.ordmap.{omEmpty, omFromPairs}
+import support.ordmap.{omEmpty, omFromNames, omFromPairs, omLookup}
+import frontend.desugar.{desugar}
+import frontend.parser.{parse}
 
 -- The effect domains before any drive registered one: what no-drive callers read.
 noDomains : List (String, Param)
@@ -122,6 +125,20 @@ test "the via-chain takes a later callee that fits better" =
     ["a", "c"]
     (viaChain callGraph table "a" [named "FFI", named "Net"])
 
+test "the via-chain takes the callee that performs the most of what is refused" =
+  let calls =
+    omFromPairs
+      [("a", ["cacheSet", "send"]), ("cacheSet", []), ("send", [])]
+      omEmpty
+  let performs =
+    omFromPairs [("cacheSet", [ffiAtom]), ("send", ffiAtom :: netAtoms)] omEmpty
+  expectAll [
+    expectEqual
+      ["a", "send"]
+      (viaChain calls performs "a" [named "FFI", named "Net"]),
+    expectEqual ["a", "cacheSet"] (viaChain calls performs "a" [named "FFI"]),
+  ]
+
 test "the via-chain follows the smallest effectful callee and stops on a cycle" = expectAll
   [
     expectEqual ["a", "c", "a"] (viaChain callGraph effTable "a" [named "Net"]),
@@ -155,3 +172,13 @@ test "the typechecker's IO join over the full profile is hostLabels" = expectAll
       ])
       (sort hostLabels),
   ]
+
+test "the call graph joins a name's clauses and reads the body of a `do` block" =
+  let source = "f [] = 1\nf xs = g xs\n\nh x = do\n  y <- g x\n  Some y\n"
+  let graph =
+    buildCallGraph
+      (omFromNames ["f", "g", "h"] omEmpty)
+      (desugar (parse source))
+  expectEqual
+    [Some ["g"], Some ["g"], None]
+    (map (n => omLookup n graph) ["f", "h", "g"])

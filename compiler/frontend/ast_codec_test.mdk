@@ -1180,15 +1180,21 @@ dumpDecl (DEffect a0 a1 a2 a3 a4 a5) = SList [
   dumpTyConOrigin a4,
   dumpOpt dumpLoc a5,
 ]
-dumpDecl (DProp a0 a1 a2 a3) = SList [
+dumpDecl (DProp a0 a1 a2 a3 a4) = SList [
   SAtom "ctor:Decl.DProp",
   dumpBool a0,
   dumpString a1,
   dumpList dumpPropParam a2,
+  dumpLoc a3,
+  dumpExpr a4,
+]
+dumpDecl (DTest a0 a1 a2 a3) = SList [
+  SAtom "ctor:Decl.DTest",
+  dumpBool a0,
+  dumpString a1,
+  dumpLoc a2,
   dumpExpr a3,
 ]
-dumpDecl (DTest a0 a1 a2) =
-  SList [SAtom "ctor:Decl.DTest", dumpBool a0, dumpString a1, dumpExpr a2]
 dumpDecl (DInterface { pub = a0, def = a1, name = a2, typarams = a3, typaramKinds = a4, supers = a5, methods = a6, ifaceOrigin = a7, ifaceNameLoc = a8 }) = SList
   [
     SAtom "ctor:Decl.DInterface",

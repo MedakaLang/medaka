@@ -405,6 +405,7 @@ test "the binder counters describe the minted ids of a tree whose property param
           False
           "p"
           [PropParam "x" noDeclLoc (BinderId "" 4) (TyVar "a")]
+          noDeclLoc
           (EVar "x"),
       ]
       []
@@ -499,8 +500,8 @@ declRows = [
       implSource = WrittenImpl None,
     },
   ),
-  ("DProp", DProp False "p" [] binding),
-  ("DTest", DTest False "t" binding),
+  ("DProp", DProp False "p" [] noDeclLoc binding),
+  ("DTest", DTest False "t" noDeclLoc binding),
   ("DAttrib", DAttrib [] (paramOf boundVar)),
 ]
 
@@ -652,11 +653,13 @@ test "a tree whose minted binder ordinals have a gap is refused on read" =
           False
           "p"
           [PropParam "x" noDeclLoc (BinderId "" 1) (TyVar "a")]
+          noDeclLoc
           (EVar "x"),
         DProp
           False
           "q"
           [PropParam "y" noDeclLoc (BinderId "" 4) (TyVar "a")]
+          noDeclLoc
           (EVar "y"),
       ]
       []
@@ -786,8 +789,9 @@ everyKind = [
     False
     "p"
     [PropParam "x" noDeclLoc (BinderId "" 2) (TyVar "a")]
+    noDeclLoc
     (ELam [siteVar "y" 3] var),
-  DTest False "t" (ELam [siteVar "x" 4] var),
+  DTest False "t" noDeclLoc (ELam [siteVar "x" 4] var),
   interfaceWith (Some (MethodDefault [FunClause [siteVar "x" 5] var])),
   DImpl {
     pub = False,

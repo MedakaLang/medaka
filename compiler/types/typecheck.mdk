@@ -159,7 +159,7 @@ export import types.publish.{
 import types.publish.{
   PubScheme(..),
   tcLoc,
-  TcReport,
+  TcReport(..),
   PartialAnalysis,
   EntryTables(..),
   noEntryTables,
@@ -173,8 +173,9 @@ import types.publish.{
   publishWithContexts,
   publishedCore,
   publishedEntrySchemes,
-  ppPubScheme,
+  schemeLines,
 }
+import types.type_spelling.{anyScope}
 import types.entry_outcome.{
   printlnIface,
   mainBodySpan,
@@ -348,6 +349,7 @@ import types.tc_env.{
   ordOfIndex,
   publicDataDecls,
 }
+import types.tc_diag.{typeScopeIn}
 import types.tc_diag_text.{
   prependConflict,
   prependIncomparable,
@@ -624,6 +626,7 @@ captureEntryTables mctx coreContexts modules = match last modules
         mctx.mcCells.localSchemesOut.value,
     etSeed = freezeRows (seedRows mctx coreContexts),
     etImported = mctx.mcCells.seedOut.value.msImportedNames,
+    etTypeScope = typeScopeIn mctx.mcGraph mid,
   }
 
 -- How many grants a top-level binding with this scheme takes ahead of its value
@@ -1106,7 +1109,7 @@ deAliasMethodMembers rows (DAttrib attrs d) =
   DAttrib attrs (deAliasMethodMembers rows d)
 deAliasMethodMembers rows (DUse pub (UseGroup quals ms) loc) =
   DUse pub (UseGroup quals (filterList (keepsMember rows) ms)) loc
-deAliasMethodMembers _ (d@(DUse _ _ _ | DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {} | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DInterface {} | DImpl {} | DTypeAlias {} | DNewtype {} | DLetGroup _ _)) =
+deAliasMethodMembers _ (d@(DUse _ _ _ | DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {} | DEffect _ _ _ _ _ _ | DProp _ _ _ _ _ | DTest _ _ _ _ | DInterface {} | DImpl {} | DTypeAlias {} | DNewtype {} | DLetGroup _ _)) =
   d
 
 keepsMember : List (String, String) -> UseMember -> Bool
@@ -1977,13 +1980,13 @@ checkModulesEntryFromDiags ((_, (_, e, _)) :: rest) =
   let (eS, eE, eW) = checkModulesEntryFromDiags rest
   (eS, e ++ eE, eW)
 
--- `checkModulesEntryReport`'s renderer, over per-module diagnostics a driver already
--- produced.  Both must render identically or `check`'s multi-module report changes
--- shape, which is why the match below is `checkModulesEntryReport`'s verbatim.
+-- The one renderer of an entry report: the entry's schemes and warnings, or the type
+-- errors of every module.
 export
-entryReportFromDiags : List ModDiags -> String
-entryReportFromDiags perMod = match checkModulesEntryFromDiags perMod
-  (schemes, [], warns) => joinNl (schemeLines schemes ++ map tcMsg warns)
+entryReportFromDiags : TcReport -> String
+entryReportFromDiags r = match checkModulesEntryFromDiags r.trDiagnostics
+  (schemes, [], warns) =>
+    joinNl (schemeLines r.trPartial.paTypeScope schemes ++ map tcMsg warns)
   (_, errs, _) => joinNl (typeErrorLines (map tcMsg errs))
 
 -- The SET-OR-CLEAR write itself, on the terminal (entry) module only.  Split out of
@@ -2853,10 +2856,7 @@ checkModulesEntryReportOut : DriveInputs ->
   (String, DriveOutputs)
 checkModulesEntryReportOut inputs resolved =
   let (report, outputs) = entryReportOut inputs False None resolved
-  let (_, schemes, errs, warns) = entrySplit report
-  match errs
-    [] => (joinNl (schemeLines schemes ++ map tcMsg warns), outputs)
-    _ => (joinNl (typeErrorLines (map tcMsg errs)), outputs)
+  (entryReportFromDiags report, outputs)
 
 -- exit-code predicate analog of checkHasErrors: any type error in ANY module of
 -- the resolved graph (entry or imported — see checkModulesEntryFromDiags).
@@ -2978,11 +2978,8 @@ checkOneToLinesWithRuntime inputs resolved =
 export
 checkOneToLinesWithRuntimeK : DriveInputs -> ResolvedProgram -> String
 checkOneToLinesWithRuntimeK inputs resolved =
-  let (schemes, errs, warns) =
-    checkModulesEntryFullK inputs (resolvedPreludeKey resolved) resolved
-  match errs
-    [] => joinNl (schemeLines schemes ++ map tcMsg warns)
-    _ => joinNl (typeErrorLines (map tcMsg errs))
+  entryReportFromDiags
+    (entryReport inputs False (resolvedPreludeKey resolved) resolved)
 
 export
 checkOneToLines : DriveInputs -> ResolvedProgram -> String
@@ -3018,7 +3015,10 @@ checkOneMatchToLines inputs resolved =
 export
 checkModulesEntryLines : DriveInputs -> ResolvedProgram -> String
 checkModulesEntryLines inputs resolved =
-  joinNl (schemeLines (publishedEntrySchemes (checkModules inputs resolved)))
+  joinNl
+    (schemeLines
+      anyScope
+      (publishedEntrySchemes (checkModules inputs resolved)))
 
 -- Emit EVERY module's bindings in one pass, each section preceded by a
 -- `## MODULE <mid>` marker line.  A single full-closure run can then cover many
@@ -3034,7 +3034,7 @@ checkModulesAllLines inputs resolved =
 allModuleLines : List (String, List (String, PubScheme)) -> List String
 allModuleLines [] = []
 allModuleLines ((mid, ss) :: rest) =
-  "## MODULE " ++ mid :: schemeLines ss ++ allModuleLines rest
+  "## MODULE " ++ mid :: schemeLines anyScope ss ++ allModuleLines rest
 
 -- The multi-module analog of single-module elaboration: the composition of `checkModules`
 -- (per-module-frame typecheck, dependency-first) and the EMethodAt route-
@@ -3204,8 +3204,3 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
   pmfArgDispatchById = argDispatchIndicesById coreDecls,
   pmfConstrainedNames = constrainedSigNames coreDecls,
 }
-
-export
-schemeLines : List (String, PubScheme) -> List String
-schemeLines [] = []
-schemeLines ((n, p) :: rest) = "\{n} : \{ppPubScheme p}" :: schemeLines rest

@@ -245,9 +245,9 @@ annotateSection fr (SecLeft e op at) = SecLeft (annotateExpr fr e) op at
 annotateDecl : Decl -> Decl
 annotateDecl (DFunDef p n pats body site bid) =
   DFunDef p n pats (annotateExpr (paramFrames pats) body) site bid
-annotateDecl (DProp p n params body) =
-  DProp p n params (annotateExpr [map propParamName params] body)
-annotateDecl (DTest p n body) = DTest p n (annotateExpr [] body)
+annotateDecl (DProp p n params loc body) =
+  DProp p n params loc (annotateExpr [map propParamName params] body)
+annotateDecl (DTest p n loc body) = DTest p n loc (annotateExpr [] body)
 annotateDecl (DLetGroup p binds) =
   DLetGroup p (map (annotateLetBind (map letBindName binds :: [])) binds)
 -- #1110: record UPDATE, not re-construction.  A total literal here would have

@@ -231,8 +231,8 @@ bodiless (DAttrib attrs inner) = DAttrib attrs (bodiless inner)
 bodiless (d@(DFunDef pub name pats _ loc binder)) =
   if isDriverPin name then d else DFunDef pub name pats droppedBody loc binder
 bodiless (d@(DImpl {})) = DImpl { d | methods = [] }
-bodiless (DTest pub name _) = DTest pub name droppedBody
-bodiless (DProp pub name params _) = DProp pub name params droppedBody
+bodiless (DTest pub name loc _) = DTest pub name loc droppedBody
+bodiless (DProp pub name params loc _) = DProp pub name params loc droppedBody
 -- Every other declaration is kept whole: none has a body the linked lowering
 -- drops, and naming its import form would make this module an import reader.
 -- lint-disable-next-line rule-walker-wildcard
@@ -1315,8 +1315,8 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DFunDef false "bodiless" ((PCon "DAttrib" (PVar "attrs") (PVar "inner"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EVar "bodiless") (EVar "inner"))))
 (DFunDef false "bodiless" ((PAs "d" (PCon "DFunDef" (PVar "pub") (PVar "name") (PVar "pats") PWild (PVar "loc") (PVar "binder")))) (EIf (EApp (EVar "isDriverPin") (EVar "name")) (EVar "d") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "name")) (EVar "pats")) (EVar "droppedBody")) (EVar "loc")) (EVar "binder"))))
 (DFunDef false "bodiless" ((PAs "d" (PRec "DImpl" () false))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EListLit)))))
-(DFunDef false "bodiless" ((PCon "DTest" (PVar "pub") (PVar "name") PWild)) (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EVar "droppedBody")))
-(DFunDef false "bodiless" ((PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") PWild)) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EVar "droppedBody")))
+(DFunDef false "bodiless" ((PCon "DTest" (PVar "pub") (PVar "name") (PVar "loc") PWild)) (EApp (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EVar "loc")) (EVar "droppedBody")))
+(DFunDef false "bodiless" ((PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "loc") PWild)) (EApp (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EVar "loc")) (EVar "droppedBody")))
 (DFunDef false "bodiless" ((PVar "d")) (EVar "d"))
 (DTypeSig false "droppedBody" (TyCon "Expr"))
 (DFunDef false "droppedBody" () (EApp (EVar "ELit") (EApp (EVar "LInt") (ELit (LInt 0)))))
@@ -1522,8 +1522,8 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DFunDef false "bodiless" ((PCon "DAttrib" (PVar "attrs") (PVar "inner"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EVar "bodiless") (EVar "inner"))))
 (DFunDef false "bodiless" ((PAs "d" (PCon "DFunDef" (PVar "pub") (PVar "name") (PVar "pats") PWild (PVar "loc") (PVar "binder")))) (EIf (EApp (EVar "isDriverPin") (EVar "name")) (EVar "d") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EVar "name")) (EVar "pats")) (EVar "droppedBody")) (EVar "loc")) (EVar "binder"))))
 (DFunDef false "bodiless" ((PAs "d" (PRec "DImpl" () false))) (EVariantUpdate "DImpl" (EVar "d") ((fa "methods" (EListLit)))))
-(DFunDef false "bodiless" ((PCon "DTest" (PVar "pub") (PVar "name") PWild)) (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EVar "droppedBody")))
-(DFunDef false "bodiless" ((PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") PWild)) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EVar "droppedBody")))
+(DFunDef false "bodiless" ((PCon "DTest" (PVar "pub") (PVar "name") (PVar "loc") PWild)) (EApp (EApp (EApp (EApp (EVar "DTest") (EVar "pub")) (EVar "name")) (EVar "loc")) (EVar "droppedBody")))
+(DFunDef false "bodiless" ((PCon "DProp" (PVar "pub") (PVar "name") (PVar "params") (PVar "loc") PWild)) (EApp (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "pub")) (EVar "name")) (EVar "params")) (EVar "loc")) (EVar "droppedBody")))
 (DFunDef false "bodiless" ((PVar "d")) (EVar "d"))
 (DTypeSig false "droppedBody" (TyCon "Expr"))
 (DFunDef false "droppedBody" () (EApp (EVar "ELit") (EApp (EVar "LInt") (ELit (LInt 0)))))

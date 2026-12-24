@@ -286,8 +286,8 @@ declBodies : Decl -> List Expr
 declBodies (DFunDef _ _ _ body _ _) = [body]
 declBodies (DImpl { methods, ... }) = map implMethodBody methods
 declBodies (DInterface { methods, ... }) = flatMap ifaceMethodBodies methods
-declBodies (DProp _ _ _ body) = [body]
-declBodies (DTest _ _ body) = [body]
+declBodies (DProp _ _ _ _ body) = [body]
+declBodies (DTest _ _ _ body) = [body]
 -- OBS5: a `@attr…`-wrapped decl carries its body in the INNER decl; without this
 -- arm declRefs of e.g. `@inline f = … helper …` is [] → a helper referenced ONLY
 -- through an attributed function would be DCE'd (unbound-variable miscompile).
@@ -755,8 +755,8 @@ markerFor preludeProg =
 (DFunDef false "declBodies" ((PCon "DFunDef" PWild PWild PWild (PVar "body") PWild PWild)) (EListLit (EVar "body")))
 (DFunDef false "declBodies" ((PRec "DImpl" ((rf "methods" None)) true)) (EApp (EApp (EVar "map") (EVar "implMethodBody")) (EVar "methods")))
 (DFunDef false "declBodies" ((PRec "DInterface" ((rf "methods" None)) true)) (EApp (EApp (EVar "flatMap") (EVar "ifaceMethodBodies")) (EVar "methods")))
-(DFunDef false "declBodies" ((PCon "DProp" PWild PWild PWild (PVar "body"))) (EListLit (EVar "body")))
-(DFunDef false "declBodies" ((PCon "DTest" PWild PWild (PVar "body"))) (EListLit (EVar "body")))
+(DFunDef false "declBodies" ((PCon "DProp" PWild PWild PWild PWild (PVar "body"))) (EListLit (EVar "body")))
+(DFunDef false "declBodies" ((PCon "DTest" PWild PWild PWild (PVar "body"))) (EListLit (EVar "body")))
 (DFunDef false "declBodies" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declBodies") (EVar "d")))
 (DFunDef false "declBodies" ((PCon "DLetGroup" PWild (PVar "binds"))) (EApp (EApp (EVar "flatMap") (EVar "letBindBodies")) (EVar "binds")))
 (DFunDef false "declBodies" (PWild) (EListLit))
@@ -1068,8 +1068,8 @@ markerFor preludeProg =
 (DFunDef false "declBodies" ((PCon "DFunDef" PWild PWild PWild (PVar "body") PWild PWild)) (EListLit (EVar "body")))
 (DFunDef false "declBodies" ((PRec "DImpl" ((rf "methods" None)) true)) (EApp (EApp (EMethodRef "map") (EVar "implMethodBody")) (EVar "methods")))
 (DFunDef false "declBodies" ((PRec "DInterface" ((rf "methods" None)) true)) (EApp (EApp (EDictApp "flatMap") (EVar "ifaceMethodBodies")) (EVar "methods")))
-(DFunDef false "declBodies" ((PCon "DProp" PWild PWild PWild (PVar "body"))) (EListLit (EVar "body")))
-(DFunDef false "declBodies" ((PCon "DTest" PWild PWild (PVar "body"))) (EListLit (EVar "body")))
+(DFunDef false "declBodies" ((PCon "DProp" PWild PWild PWild PWild (PVar "body"))) (EListLit (EVar "body")))
+(DFunDef false "declBodies" ((PCon "DTest" PWild PWild PWild (PVar "body"))) (EListLit (EVar "body")))
 (DFunDef false "declBodies" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declBodies") (EVar "d")))
 (DFunDef false "declBodies" ((PCon "DLetGroup" PWild (PVar "binds"))) (EApp (EApp (EDictApp "flatMap") (EVar "letBindBodies")) (EVar "binds")))
 (DFunDef false "declBodies" (PWild) (EListLit))

@@ -4,7 +4,7 @@ import test.{
 }
 import test_process.{medakaBin, boundedVerb, withScratchDir}
 import io.{runVerb}
-import string.{contains, join}
+import string.{contains, join, split}
 import frontend.parser.{parse}
 import frontend.ast.{Decl}
 import frontend.desugar.{desugar}
@@ -789,3 +789,16 @@ test "a dotted module of the project and one of a dependency are imported at the
           "",
         ))
         (replInApp dir dottedSession))
+
+test "a stdlib name the prompt has not imported is answered with the import, and a misspelt one is not" =
+  let source = "hasPrefix 1\ngroupBy (/= 0) [1]\nimport list.{groupBy}\n"
+  match prompt source
+    Err e => fail e
+    Ok (_, _, err) =>
+      expectEqual
+        [
+          "<repl>: unbound variable `hasPrefix`",
+          "<repl>: unbound variable `groupBy`",
+          "  help: add `import list.{groupBy}` or `import non_empty.{groupBy}`",
+        ]
+        (filter (/= "") (split "\n" err))
