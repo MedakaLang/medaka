@@ -52,3 +52,4 @@ main =
     && adder 10 5 == 15
     && second 1 21 == 42
     && countTo (spaced 1 40000 2) 0 == 20000
+-- prelude: core

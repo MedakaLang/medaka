@@ -301,8 +301,8 @@ test "(c) eval: the catalog binds exactly the externs the interpreter's tables b
     (map rowName (filter (r => isBound (rowEval r)) catalogRows))
     (filter isCatalogName tableKeys)
 
--- The WAT of a prelude-free program, through the pipeline of
--- `compiler/entries/wasm_emit_main.mdk`, with the emitter's gap log.
+-- The WAT of a prelude-free program lowered without typechecking, with the
+-- emitter's gap log.
 emitWat : String -> (String, List String)
 emitWat src =
   let decls = grantWholeDomain (desugar (parse src))

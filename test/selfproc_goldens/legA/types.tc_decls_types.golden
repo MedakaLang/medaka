@@ -150,6 +150,7 @@ registerEffectDomain : GraphCtx -> EffLabel -> Option String -> List (String, St
 rejectedAlias : ModuleCtx -> KindJudge -> TyConOrigin -> String -> List Kind -> List Ty -> Bool
 reportBinderDomains : ModuleCtx -> Ty -> List (String, Param) -> Unit
 reportIfaceArity : ModuleCtx -> KindScope -> TyConOrigin -> String -> Option Loc -> Int -> Bool
+reportMixedVariables : ModuleCtx -> List (String, Kind) -> Option Loc -> List Ty -> Unit
 reportUnboundAuthorityNames : ModuleCtx -> Ty -> SigVars -> Unit
 reportUnboundAuthorityNamesAs : (String -> String) -> ModuleCtx -> Ty -> (String -> Option Param) -> List (String, Option Loc) -> Unit
 reportUnboundAuthorityNamesIn : ModuleCtx -> List Ty -> SigVars -> Unit
@@ -181,8 +182,8 @@ substTyVars : List (String, Ty) -> Ty -> Ty
 tailCell : GraphCtx -> SigVars -> List String -> Option (Ref Effvar)
 tailCellsOf : SigVars -> List String -> List (Ref Effvar)
 tyCarries : ModuleCtx -> List TabKey -> String -> Ty -> Bool
-tyVarTypeOcc : ModuleCtx -> String -> Ty -> Bool
-tyVarTypeOccSlots : ModuleCtx -> String -> List Kind -> List Ty -> Bool
+tyVarTypeOcc : ModuleCtx -> List (String, List Kind) -> String -> Ty -> Bool
+tyVarTypeOccSlots : ModuleCtx -> List (String, List Kind) -> String -> List Kind -> List Ty -> Bool
 typeHeadsOf : Ty -> List TabKey
 unlabelledBeside : List Param -> Param -> List EffParamTy -> List String
 varArgKindErrors : KindJudge -> List Kind -> List Ty -> Option KindError

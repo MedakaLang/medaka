@@ -1455,7 +1455,10 @@ patterns other than `⊤`. Two kinds agree only when both or neither carry the
 Kind annotations bind parameters on `data`, `newtype`, type-alias and
 `interface` heads. Impl heads and `requires` clauses apply constructors;
 their kinds follow from those constructors and the interface declaration.
-Signature variables likewise obtain kinds from their uses.
+Signature variables likewise obtain kinds from their uses. All the uses of one
+variable in one signature, annotation, method type or impl head give it one kind:
+a name written both as a row, `<e>` or `<Stdout | e>`, and as a type, the parameter
+in `(Unit -> <e> Int) -> e -> <e> e`, is refused with `T-EFFECT-KIND-MISMATCH`.
 
 ### 6.3 Partial annotations
 

@@ -318,7 +318,7 @@ core_ir_main core_ir_prelude_main core_ir_typed_main core_ir_roundtrip_main core
 core_ir_typed_modules_main \
 core_ir_dict_pp_main \
 llvm_emit_main llvm_emit_typed_main llvm_emit_modules_main \
-wasm_emit_main wasm_emit_typed_main wasm_emit_modules_main playground_main \
+wasm_emit_typed_main wasm_emit_modules_main playground_main \
 llvm_bootstrap_lex_main \
 lex_main parse_main parse_result_main \
 resolve_main resolve_batch resolve_modules_main \
@@ -645,7 +645,7 @@ if [ "${1:-}" = "--for" ]; then
         *" $_o "*) case " $_sel " in *" $_o "*) ;; *) _sel="$_sel $_o" ;; esac ;;
         # A test/bin/<name> this script does NOT know how to build. Until 2026-07-13 we
         # DROPPED these silently — and that is a phantom-FAIL generator, because the gate
-        # still READS them. The emit probes (llvm_emit_main, wasm_emit_main,
+        # still READS them. The emit probes (llvm_emit_main, wasm_emit_typed_main,
         # wasm_emit_modules_main) are not in ENTRIES at all; they are built by
         # test/wasm/build_wasm_oracle.sh. So the documented fresh-worktree recipe
         # (`--for 'diff_compiler_*'`) left diff_compiler_tmc_parity with no probes and it

@@ -10,8 +10,8 @@
    missing from a backend's SHIPPING set (reported as PINFAIL by the census), and if
    the census emits nothing (zero comparisons is never a pass).
 
-   Mechanism: this test self-provisions the three emit probes (llvm_emit_main,
-   wasm_emit_main, wasm_emit_modules_main) if missing, runs test/tmc_census.sh into a
+   Mechanism: this test self-provisions the three emit probes (llvm_emit_typed_main,
+   wasm_emit_typed_main, wasm_emit_modules_main) if missing, runs test/tmc_census.sh into a
    scratch dir (the census helper stays a shell script, invoked via runCommand), and
    reads its SUMMARY. Exit-code mapping of the old script: 0 = all items compared
    and no DIFF (test passes); 1 = DIFF, PINFAIL, or census emit error (test fails,
@@ -33,12 +33,12 @@ import string.{join, lines, startsWith}
 import list.{drop}
 
 -- The emit probes the census reads. Each is checked and, if missing, provisioned
--- from its actual producer (build_oracles.sh for llvm_emit_main; build_wasm_oracle.sh
+-- from its actual producer (build_oracles.sh for llvm_emit_typed_main; build_wasm_oracle.sh
 -- for the two wasm probes).
 probes : Unit -> <IO> List (String, String)
 probes () = [
-  ("llvm_emit_main", underRoot "test/bin/llvm_emit_main"),
-  ("wasm_emit_main", underRoot "test/bin/wasm_emit_main"),
+  ("llvm_emit_typed_main", underRoot "test/bin/llvm_emit_typed_main"),
+  ("wasm_emit_typed_main", underRoot "test/bin/wasm_emit_typed_main"),
   ("wasm_emit_modules_main", underRoot "test/bin/wasm_emit_modules_main"),
 ]
 
@@ -55,7 +55,7 @@ missingProbes ((name, path) :: rest) =
   if probeIsExe path then missingProbes rest else name :: missingProbes rest
 
 wantsLlvm : List String -> Bool
-wantsLlvm need = match filter (== "llvm_emit_main") need
+wantsLlvm need = match filter (== "llvm_emit_typed_main") need
   [] => False
   _ => True
 
@@ -79,7 +79,7 @@ buildLlvm need =
       "sh",
       underRoot "test/build_oracles.sh",
       "--build-one",
-      "llvm_emit_main",
+      "llvm_emit_typed_main",
     ]
   else
     Ok (0, "", "")
@@ -92,7 +92,7 @@ buildWasm need =
     Ok (0, "", "")
 
 buildAll : List String -> <Exec, IO> Result String Unit
-buildAll need = match exitOk "llvm_emit_main build" (buildLlvm need)
+buildAll need = match exitOk "llvm_emit_typed_main build" (buildLlvm need)
   Err e => Err e
   Ok _ => exitOk "wasm probe build" (buildWasm need)
 

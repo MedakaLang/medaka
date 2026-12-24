@@ -8,3 +8,4 @@ loop n =
 main =
   let _ = loop 10
   intToString counter.value
+-- prelude: core

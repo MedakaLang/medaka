@@ -16,6 +16,7 @@ import set.{Set, fromList as setOf, has}
 import string.{join}
 import support.path.{hostTextAt}
 import support.pinned_paths.{pinnedRefusal}
+import support.replace_file.{rewriteSource}
 import support.source_index.{SourceIndex, indexSource}
 import tools.agent_rename.{
   Refusal(..), Rename(..), otherMentions, planRename, readersOf, withProse
@@ -536,7 +537,7 @@ fieldCheck check =
 written : List FileEdit -> <IO> List (String, String)
 written edits =
   filterMap
-    (e => match writeFile e.fePath e.feAfter
+    (e => match rewriteSource e.fePath e.feAfter
       Ok _ => None
       Err why => Some (e.fePath, hostTextAt e.fePath why))
     edits

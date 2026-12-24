@@ -269,7 +269,6 @@ buildEntry dir name =
 -- supplied entry fails the copy; local runs without that contract build it.
 sharedEntries : List String
 sharedEntries = [
-  "test/bin/wasm_emit_main",
   "test/bin/wasm_emit_typed_main",
   "test/bin/wasm_emit_modules_main",
   "test/bin/playground_main",
@@ -278,9 +277,7 @@ sharedEntries = [
 
 entryArgs : String -> String -> <IO> List String
 entryArgs route source =
-  if route == "raw" then
-    [source]
-  else if route == "typed" then
+  if route == "typed" then
     [underRoot "stdlib/runtime.mdk", source]
   else if route == "modules" then
     [underRoot "stdlib/runtime.mdk", underRoot "stdlib/core.mdk", source]
@@ -293,7 +290,6 @@ entryArgs route source =
     ]
 
 entryName : String -> String
-entryName "raw" = "wasm_emit_main"
 entryName "typed" = "wasm_emit_typed_main"
 entryName "modules" = "wasm_emit_modules_main"
 entryName _ = "playground_main"
@@ -410,7 +406,6 @@ refusalRow dir route name src kind needle =
     ]
 
 abiName : String -> Bool -> String
-abiName "raw" _ = "f.user.70726f6265"
 abiName "typed" _ = "f.user.6d356635663735373336353732356635665f5f70726f6265"
 abiName "modules" True =
   "f.user.6d3631363236393264366436663634373536633635373332643732363536365f5f70726f6265"
@@ -472,19 +467,11 @@ slotFunctionRow wat name localCount needles =
     expectTextContainsAll needles (join "" chunks),
   ]
 
-slotLifetimeRow : String -> String -> <IO, Exec, FileWrite> Expectation
-slotLifetimeRow dir route =
-  let path = "\{dir}/\{route}-function-reset.wat"
-  let probe =
-    if route == "typed" then
-      "f.user.6d356635663735373336353732356635665f5f70726f6265"
-    else
-      "f.user.70726f6265"
-  let other =
-    if route == "typed" then
-      "f.user.6d356635663735373336353732356635665f5f6f74686572"
-    else
-      "f.user.6f74686572"
+slotLifetimeRow : String -> <IO, Exec, FileWrite> Expectation
+slotLifetimeRow dir =
+  let path = "\{dir}/typed-function-reset.wat"
+  let probe = "f.user.6d356635663735373336353732356635665f5f70726f6265"
+  let other = "f.user.6d356635663735373336353732356635665f5f6f74686572"
   match readFile path
     Err e => fail e
     Ok wat => expectAll [
@@ -513,57 +500,55 @@ trapRow dir route name src needle =
 
 baseline : String -> <IO, Exec, FileWrite> Expectation
 baseline dir =
-  expectEach
-    (flatMap
-      (route => [
-        (
-          route ++ "/Unit-C3",
-          refusalRow
-            dir
-            route
-            "unit"
-            "main = ()"
-            "E-PANIC"
-            "scalar-mode: Unit main has no scalar value to print",
-        ),
-        (
-          route ++ "/CLetGroup-C3",
-          refusalRow
-            dir
-            route
-            "where"
-            """
+  let route = "typed"
+  expectEach [
+    (
+      route ++ "/Unit-C3",
+      refusalRow
+        dir
+        route
+        "unit"
+        "main = ()"
+        "E-PANIC"
+        "scalar-mode: Unit main has no scalar value to print",
+    ),
+    (
+      route ++ "/CLetGroup-C3",
+      refusalRow
+        dir
+        route
+        "where"
+        """
 probe : Int -> Int
 probe n = v
   where
     v = n + 1
 main = probe 8
 """
-            "E-PANIC"
-            "scalar-mode: unsupported Core IR node CLetGroup",
-        ),
-        (route ++ "/raw-ABI", abiRow dir route False),
-        (route ++ "/ref-ABI", abiRow dir route True),
-        (
-          route ++ "/overflow-first",
-          trapRow
-            dir
-            route
-            "overflow-first"
-            "main = (4611686018427387903 + 1) + (9 / 0)"
-            "E-INT-OVERFLOW",
-        ),
-        (
-          route ++ "/division-first",
-          trapRow
-            dir
-            route
-            "division-first"
-            "main = (9 / 0) + (4611686018427387903 + 1)"
-            "E-DIV-ZERO",
-        ),
-      ])
-      ["raw", "typed"])
+        "E-PANIC"
+        "scalar-mode: unsupported Core IR node CLetGroup",
+    ),
+    (route ++ "/raw-ABI", abiRow dir route False),
+    (route ++ "/ref-ABI", abiRow dir route True),
+    (
+      route ++ "/overflow-first",
+      trapRow
+        dir
+        route
+        "overflow-first"
+        "main = (4611686018427387903 + 1) + (9 / 0)"
+        "E-INT-OVERFLOW",
+    ),
+    (
+      route ++ "/division-first",
+      trapRow
+        dir
+        route
+        "division-first"
+        "main = (9 / 0) + (4611686018427387903 + 1)"
+        "E-DIV-ZERO",
+    ),
+  ]
 
 dictionaryBaseline : String
 dictionaryBaseline =
@@ -577,6 +562,37 @@ floatBaseline = """
 f n = if n > 0 then 1.25 else 2.5
 main = f 0 + f 1
 """
+
+-- Programs no signature types: the prelude supplies the `Num` dictionaries, and
+-- the printer of `main` is the one its inferred type selects.
+unannotatedCases : List ValueCase
+unannotatedCases = [
+  ValueCase "Float-conditional" floatBaseline "3.75",
+  ValueCase "Float-main" "addSelf z = z + z\nmain = addSelf 4.5" "9.0",
+  ValueCase "extern-value" "apply f x = f x\nmain = apply intToString 5" "5",
+  ValueCase
+    "extern-in-tuple"
+    "pick (f, _) x = f x\nmain = pick (intToString, 1) 5"
+    "5",
+  ValueCase
+    "as-lambda"
+    """
+f x = x + 1
+main =
+  let (g@f) = x => f
+  g 0 41
+"""
+    "42",
+  ValueCase
+    "plain-lambda"
+    """
+f x = x + 1
+main =
+  let g = x => f
+  g 0 41
+"""
+    "42",
+]
 
 fallthroughWitness : String
 fallthroughWitness =
@@ -635,64 +651,25 @@ runJudges dir =
     expectEach
       (map
         (name => (name, buildEntry dir name))
-        [
-          "wasm_emit_main", "wasm_emit_typed_main", "wasm_emit_modules_main",
-          "playground_main"
-        ])
+        ["wasm_emit_typed_main", "wasm_emit_modules_main", "playground_main"])
   if expectationTag built == "Fail" then
     built
   else
     expectAll [
       expectAtLeast 15 (length valueCases),
       expectEach
-        (flatMap
-          (route =>
-            map
-              ((row@(ValueCase name _ _)) =>
-                ("\{route}/\{name}", valueRow dir route row))
-              valueCases)
-          ["raw", "typed"]),
-      valueRow
-        dir
-        "raw"
-        (ValueCase
-          "as-lambda"
-          """
-f x = x + 1
-main =
-  let (g@f) = x => f
-  g 0 41
-"""
-          "42"),
-      valueRow
-        dir
-        "raw"
-        (ValueCase
-          "plain-lambda"
-          """
-f x = x + 1
-main =
-  let g = x => f
-  g 0 41
-"""
-          "42"),
-      valueRow dir "raw" (ValueCase "unrelated" "main = 42" "42"),
-      valueRow
-        dir
-        "raw"
-        (ValueCase
-          "as-lambda-again"
-          """
-f x = x + 1
-main =
-  let (g@f) = x => f
-  g 0 41
-"""
-          "42"),
+        (map
+          ((row@(ValueCase name _ _)) =>
+            ("typed/\{name}", valueRow dir "typed" row))
+          valueCases),
+      expectEach
+        (map
+          ((row@(ValueCase name _ _)) =>
+            ("modules/\{name}", valueRow dir "modules" row))
+          unannotatedCases),
       baseline dir,
       fallthroughControls dir,
-      expectEach
-        (map (route => (route, slotLifetimeRow dir route)) ["raw", "typed"]),
+      slotLifetimeRow dir,
       refusalRow
         dir
         "typed"
@@ -700,7 +677,6 @@ main =
         dictionaryBaseline
         "REFUSED"
         "this call to `f` is missing the dictionary for its `Num` constraint",
-      trapRow dir "raw" "unannotated-Float" floatBaseline "illegal cast",
       refusalRow
         dir
         "typed"

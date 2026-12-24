@@ -89,9 +89,9 @@ It has happened three times:
 The discriminating test lives in the ledger header — **run it before adding a row:**
 
 ```sh
-./test/bin/llvm_emit_main <fixture>    # does the OTHER backend manage it?
-./test/bin/wasm_emit_main  <fixture>
-# BOTH fail the same way -> NOT a backend gap (a prelude-free-corpus fact). Do NOT write the row.
+./test/bin/llvm_emit_typed_main stdlib/runtime.mdk stdlib/core.mdk <fixture>    # does the OTHER backend manage it?
+./test/bin/wasm_emit_typed_main stdlib/runtime.mdk stdlib/core.mdk <fixture>
+# BOTH fail the same way -> NOT a backend gap (the program is refused). Do NOT write the row.
 # ONLY wasm fails         -> a genuine wasm gap.
 ```
 

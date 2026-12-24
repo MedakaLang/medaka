@@ -3,32 +3,18 @@ import types.capability_manifest.{ManifestRequirement(..)}
 import backend.emit_plan.{prepareWasmPlan}
 import backend.wasm_emit.{inputCtorFloatFieldsW}
 import types.typecheck.{checkedFfiExternTypeNamesModules}
--- WasmGC TYPED driver for slice W5 (typeclass dispatch) — the WasmGC peer of
--- entries/llvm_emit_typed_main.mdk.  Where wasm_emit_main.mdk (the W1–W4 scalar/
--- ADT/closure spike) runs the PRELUDE-FREE annotate path (annotateProgram), which
--- never marks/typechecks and so NEVER produces CMethod/CDict, THIS driver runs the
--- typed front end `medaka build` ships (desugar → elaborateModules: RKey/EDictAt
--- route stamping + dict_pass leading-dict params → mangleUnitsEv → lower to Core
--- IR), then emits a WasmGC WAT module.  It is the ONLY WasmGC driver that
--- produces dispatch nodes.
+-- The single-file WasmGC driver, the peer of entries/llvm_emit_typed_main.mdk.
+-- It runs the typed front end `medaka build` ships (desugar → elaborateModules:
+-- RKey/EDictAt route stamping + dict_pass leading-dict params → mangleUnitsEv →
+-- lower to Core IR), then emits a WasmGC WAT module on stdout.
 --
---   medaka run compiler/entries/wasm_emit_typed_main.mdk <runtime.mdk> <prelude.mdk>... <file.mdk>
---   (or, OCaml-free: the compiled binary test/bin/wasm_emit_typed_main <runtime.mdk> <file.mdk>)
+--   test/bin/wasm_emit_typed_main <runtime.mdk> [<prelude.mdk>...] <file.mdk>
+--   test/bin/wasm_emit_typed_main --reemit <runtime.mdk> <file.mdk>...
 --
--- ENTRY STRATEGY (W5, reported in the slice writeup): DUAL-ENTRY.  The W1–W4
--- scalar/ADT fixtures keep wasm_emit_main; the W5 dispatch fixtures use THIS typed
--- single-file entry, mirroring the LLVM dispatch spike (test/diff_compiler_llvm_typed.sh
--- drives llvm_emit_typed_main passing ONLY runtime.mdk).  WHY NOT the modules+DCE
--- build path: the WasmGC emitter only covers W1–W4 (scalar/ADT/closure) — it has
--- explicit gaps for strings/Float/Char/tuples (W6/W7).  DCE retains every
--- impl/interface WHOLE (dispatch is runtime dict-passing, pruning an impl would be a
--- silent miscompile), so the real `medaka build` of even a minimal `Eq Color`
--- fixture emits ~274 prelude impl functions — Debug/Display (strings), Num Float
--- (Float arith), Char impls, tuple impls — every one an out-of-slice WasmGC gap.
--- The prelude-free typed entry sidesteps this exactly as the LLVM spike did:
--- fixtures define their own minimal interfaces (Eq/Ord/Num-shaped), elaboration
--- resolves every route, and the lowered program pulls in NOTHING but scalar/ADT/
--- dispatch nodes the emitter can lower.
+-- A program that names its own interfaces and annotates its numbers needs no
+-- prelude: with <runtime.mdk> alone the module holds the program and nothing
+-- else, which keeps the scalar mode reachable and an IR-shape assertion small.
+-- This entry never prunes, so a prelude given here is emitted whole.
 
 import backend.extern_catalog.{RuntimeExternDomain(..), runtimeDomain}
 import backend.emit_target.{Backend(..)}
@@ -87,13 +73,15 @@ import backend.wasm_emit.{
   inputRuntimeExternsW,
 }
 import entries.entry_support.{
-  driveRuntime, refuseIllTypedFile, wholeProgramConfigOfEnv
+  driveRuntime, failWith, refuseIllTypedFile, wholeProgramConfigOfEnv
 }
 import ir.core_pass.{PassConfig, asJitted, defaultPassConfig}
 import driver.diagnostics.{renderSymbolDefects}
 import driver.emit_diagnostics.{refuseSymbolDefects}
 import backend.wasm_symbols.{SymbolDefect}
 import support.util.{joinNl}
+import list.{zip}
+import string.{unwords}
 import backend.emit_plan.{EmitPlan(..)}
 import ir.extern_lower.{externVar, implicitRuntimeFacts}
 import ir.extern_types.{ExternDeclFact(..)}
@@ -154,6 +142,7 @@ main = oracleMain ()
 export
 oracleMain : Unit -> <IO> Unit
 oracleMain () = match args ()
+  "--reemit" :: runtimePath :: paths => reemitAll runtimePath paths
   "--reemit-trmc-state" :: _ => reemitTrmcState ()
   "--reemit-impl-self-state" :: _ => reemitImplSelfState ()
   "--reemit-input" :: runtimePath :: pPath :: uPath :: _ =>
@@ -184,6 +173,44 @@ emit runtimeDecls preludeDecls userDecls =
   match runEmit config runtimeDecls preludeDecls userDecls
     Ok wat => putStr wat
     Err defects => refuseSymbolDefects "" defects
+
+-- Emits every file in order and then every file again, all in this process, and
+-- names each file whose second module is not its first: an emission that reads what
+-- an earlier one left behind.
+reemitAll : String -> List String -> <IO> Unit
+reemitAll _ [] = failWith "reemit: no file"
+reemitAll runtimePath paths = match readFile runtimePath
+  Err msg => failWith msg
+  Ok runtimeSrc =>
+    let runtimeDecls = desugar (parse runtimeSrc)
+    let reemitted = do
+      first <- traverse (moduleAt runtimeDecls) paths
+      second <- traverse (moduleAt runtimeDecls) paths
+      Ok (map fst (filter (snd >> notSame) (zip paths (zip first second))))
+    match reemitted
+      Err msg => failWith msg
+      Ok [] =>
+        putStrLn
+          "reemit: \{length paths} modules, each the same the second time"
+      Ok changed =>
+        failWith
+          "reemit: emitted differently the second time in one process: \{unwords changed}"
+
+notSame : (String, String) -> Bool
+notSame (before, after) = before /= after
+
+-- The module of the file at [path], with no prelude.
+moduleAt : List Decl -> String -> <IO> Result String String
+moduleAt runtimeDecls path =
+  andThen (readFile path) (src => moduleOf runtimeDecls path src)
+
+moduleOf : List Decl -> String -> String -> <IO> Result String String
+moduleOf runtimeDecls path src =
+  let decls = desugar (parse src)
+  refuseIllTypedFile runtimeDecls [] decls
+  mapErr
+    (defects => joinNl (renderSymbolDefects path defects))
+    (runEmit (asJitted (wholeProgramConfigOfEnv ())) runtimeDecls [] decls)
 
 runEmit : PassConfig ->
   List Decl ->

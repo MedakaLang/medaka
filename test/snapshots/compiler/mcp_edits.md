@@ -1,5 +1,5 @@
 # META
-source_lines=704
+source_lines=705
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/mcp_edits.mdk — the MCP tool that changes sources, medaka_rename: its
@@ -20,6 +20,7 @@ import set.{Set, fromList as setOf, has}
 import string.{join}
 import support.path.{hostTextAt}
 import support.pinned_paths.{pinnedRefusal}
+import support.replace_file.{rewriteSource}
 import support.source_index.{SourceIndex, indexSource}
 import tools.agent_rename.{
   Refusal(..), Rename(..), otherMentions, planRename, readersOf, withProse
@@ -540,7 +541,7 @@ fieldCheck check =
 written : List FileEdit -> <IO> List (String, String)
 written edits =
   filterMap
-    (e => match writeFile e.fePath e.feAfter
+    (e => match rewriteSource e.fePath e.feAfter
       Ok _ => None
       Err why => Some (e.fePath, hostTextAt e.fePath why))
     edits
@@ -717,6 +718,7 @@ editedLine e = "  \{e.fePath} (\{intToString (length e.feEdits)})"
 (DUse false (UseGroup ("string") ((mem "join" false))))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DUse false (UseGroup ("support" "pinned_paths") ((mem "pinnedRefusal" false))))
+(DUse false (UseGroup ("support" "replace_file") ((mem "rewriteSource" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false))))
 (DUse false (UseGroup ("tools" "agent_rename") ((mem "Refusal" true) (mem "Rename" true) (mem "otherMentions" false) (mem "planRename" false) (mem "readersOf" false) (mem "withProse" false))))
 (DUse false (UseGroup ("tools" "agent_symbols") ((mem "Coverage" true) (mem "Session" false) (mem "Site" false) (mem "Snapshot" false) (mem "Target" false) (mem "coverageOf" false) (mem "isCurrent" false) (mem "snapshotRoot" false) (mem "sourceText" false))))
@@ -804,7 +806,7 @@ editedLine e = "  \{e.fePath} (\{intToString (length e.feEdits)})"
 (DTypeSig false "fieldCheck" (TyFun (TyCon "ChangeCheck") (TyCon "FieldCheck")))
 (DFunDef false "fieldCheck" ((PVar "check")) (EBlock (DoLet false false (PVar "delta") (EFieldAccess (EVar "check") "ccDelta")) (DoLet false false (PVar "before") (EApp (EVar "errorsAmong") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (EVar "fst")) (EFieldAccess (EVar "delta") "dlKept")) (EFieldAccess (EVar "delta") "dlGone")) (EFieldAccess (EVar "check") "ccUnknown")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "u")) (EFieldAccess (EVar "u") "ucBefore"))) (EFieldAccess (EVar "delta") "dlUnclear"))))) (DoLet false false (PVar "errors") (EApp (EVar "errorsAmong") (EBinOp "++" (EFieldAccess (EVar "delta") "dlNew") (EApp (EApp (EVar "flatMap") (ELam ((PVar "u")) (EFieldAccess (EVar "u") "ucAfter"))) (EFieldAccess (EVar "delta") "dlUnclear"))))) (DoLet false false (PVar "untyped") (EIf (EApp (EVar "isEmpty") (EVar "errors")) (EBinOp "++" (EFieldAccess (EVar "check") "ccUntypedBefore") (EFieldAccess (EVar "check") "ccUntypedAfter")) (EListLit))) (DoLet false false (PVar "whyNot") (EIf (EApp (EVar "isEmpty") (EVar "before")) (EVar "None") (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "the project has ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EApp (EVar "length") (EVar "before"))) (ELit (LString "error"))))) (ELit (LString " now, so the errors of a check would not tell: correct them and call again")))))) (DoExpr (ERecordCreate "FieldCheck" ((fa "fcErrors" (EVar "errors")) (fa "fcWhyNot" (EVar "whyNot")) (fa "fcUnread" (EBinOp "++" (EFieldAccess (EVar "check") "ccUnchecked") (EVar "untyped"))))))))
 (DTypeSig false "written" (TyFun (TyApp (TyCon "List") (TyCon "FileEdit")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "written" ((PVar "edits")) (EApp (EApp (EVar "filterMap") (ELam ((PVar "e")) (EMatch (EApp (EApp (EVar "writeFile") (EFieldAccess (EVar "e") "fePath")) (EFieldAccess (EVar "e") "feAfter")) (arm (PCon "Ok" PWild) () (EVar "None")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "e") "fePath") (EApp (EApp (EVar "hostTextAt") (EFieldAccess (EVar "e") "fePath")) (EVar "why")))))))) (EVar "edits")))
+(DFunDef false "written" ((PVar "edits")) (EApp (EApp (EVar "filterMap") (ELam ((PVar "e")) (EMatch (EApp (EApp (EVar "rewriteSource") (EFieldAccess (EVar "e") "fePath")) (EFieldAccess (EVar "e") "feAfter")) (arm (PCon "Ok" PWild) () (EVar "None")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "e") "fePath") (EApp (EApp (EVar "hostTextAt") (EFieldAccess (EVar "e") "fePath")) (EVar "why")))))))) (EVar "edits")))
 (DTypeSig false "formattedText" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "formattedText" ((PVar "text")) (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "text")) (arm (PTuple (PVar "toks") (PVar "pairs")) () (EMatch (EApp (EApp (EApp (EVar "formatSourceChecked") (EVar "text")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Ok" (PVar "formatted")) () (EApp (EVar "Some") (EVar "formatted"))) (arm (PCon "Err" PWild) () (EVar "None"))))))
 (DTypeSig false "tidied" (TyFun (TyApp (TyCon "Set") (TyCon "String")) (TyFun (TyCon "FileEdit") (TyEffect ("IO") None (TyTuple (TyCon "FileEdit") (TyCon "Bool"))))))
@@ -828,6 +830,7 @@ editedLine e = "  \{e.fePath} (\{intToString (length e.feEdits)})"
 (DUse false (UseGroup ("string") ((mem "join" false))))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DUse false (UseGroup ("support" "pinned_paths") ((mem "pinnedRefusal" false))))
+(DUse false (UseGroup ("support" "replace_file") ((mem "rewriteSource" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false))))
 (DUse false (UseGroup ("tools" "agent_rename") ((mem "Refusal" true) (mem "Rename" true) (mem "otherMentions" false) (mem "planRename" false) (mem "readersOf" false) (mem "withProse" false))))
 (DUse false (UseGroup ("tools" "agent_symbols") ((mem "Coverage" true) (mem "Session" false) (mem "Site" false) (mem "Snapshot" false) (mem "Target" false) (mem "coverageOf" false) (mem "isCurrent" false) (mem "snapshotRoot" false) (mem "sourceText" false))))
@@ -915,7 +918,7 @@ editedLine e = "  \{e.fePath} (\{intToString (length e.feEdits)})"
 (DTypeSig false "fieldCheck" (TyFun (TyCon "ChangeCheck") (TyCon "FieldCheck")))
 (DFunDef false "fieldCheck" ((PVar "check")) (EBlock (DoLet false false (PVar "delta") (EFieldAccess (EVar "check") "ccDelta")) (DoLet false false (PVar "before") (EApp (EVar "errorsAmong") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "fst")) (EFieldAccess (EVar "delta") "dlKept")) (EFieldAccess (EVar "delta") "dlGone")) (EFieldAccess (EVar "check") "ccUnknown")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "u")) (EFieldAccess (EVar "u") "ucBefore"))) (EFieldAccess (EVar "delta") "dlUnclear"))))) (DoLet false false (PVar "errors") (EApp (EVar "errorsAmong") (EBinOp "++" (EFieldAccess (EVar "delta") "dlNew") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "u")) (EFieldAccess (EVar "u") "ucAfter"))) (EFieldAccess (EVar "delta") "dlUnclear"))))) (DoLet false false (PVar "untyped") (EIf (EApp (EMethodRef "isEmpty") (EVar "errors")) (EBinOp "++" (EFieldAccess (EVar "check") "ccUntypedBefore") (EFieldAccess (EVar "check") "ccUntypedAfter")) (EListLit))) (DoLet false false (PVar "whyNot") (EIf (EApp (EMethodRef "isEmpty") (EVar "before")) (EVar "None") (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "the project has ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EApp (EMethodRef "length") (EVar "before"))) (ELit (LString "error"))))) (ELit (LString " now, so the errors of a check would not tell: correct them and call again")))))) (DoExpr (ERecordCreate "FieldCheck" ((fa "fcErrors" (EVar "errors")) (fa "fcWhyNot" (EVar "whyNot")) (fa "fcUnread" (EBinOp "++" (EFieldAccess (EVar "check") "ccUnchecked") (EVar "untyped"))))))))
 (DTypeSig false "written" (TyFun (TyApp (TyCon "List") (TyCon "FileEdit")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "written" ((PVar "edits")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "e")) (EMatch (EApp (EApp (EVar "writeFile") (EFieldAccess (EVar "e") "fePath")) (EFieldAccess (EVar "e") "feAfter")) (arm (PCon "Ok" PWild) () (EVar "None")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "e") "fePath") (EApp (EApp (EVar "hostTextAt") (EFieldAccess (EVar "e") "fePath")) (EVar "why")))))))) (EVar "edits")))
+(DFunDef false "written" ((PVar "edits")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "e")) (EMatch (EApp (EApp (EVar "rewriteSource") (EFieldAccess (EVar "e") "fePath")) (EFieldAccess (EVar "e") "feAfter")) (arm (PCon "Ok" PWild) () (EVar "None")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "e") "fePath") (EApp (EApp (EVar "hostTextAt") (EFieldAccess (EVar "e") "fePath")) (EVar "why")))))))) (EVar "edits")))
 (DTypeSig false "formattedText" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "formattedText" ((PVar "text")) (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "text")) (arm (PTuple (PVar "toks") (PVar "pairs")) () (EMatch (EApp (EApp (EApp (EVar "formatSourceChecked") (EVar "text")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Ok" (PVar "formatted")) () (EApp (EVar "Some") (EVar "formatted"))) (arm (PCon "Err" PWild) () (EVar "None"))))))
 (DTypeSig false "tidied" (TyFun (TyApp (TyCon "Set") (TyCon "String")) (TyFun (TyCon "FileEdit") (TyEffect ("IO") None (TyTuple (TyCon "FileEdit") (TyCon "Bool"))))))

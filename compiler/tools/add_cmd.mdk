@@ -59,8 +59,8 @@ import support.char.{isHexDigit}
 import support.manifest.{
   ManifestLine(..), linesOfKey, manifestThere, readManifestAt
 }
-import support.path.{canonicalOrSelf, dirOf, hostText, hostTextAt}
-import temp.{createFileIn}
+import support.path.{canonicalOrSelf, hostText, hostTextAt}
+import support.replace_file.{replaceWith}
 
 export
 addHelpText : String
@@ -501,28 +501,8 @@ withoutNotFetched e = e
 -- renamed over it, so the manifest is the old text or the new and never part
 -- of either.  A manifest that changed since it was read is left as it is.
 replaceText : String -> String -> String -> <IO> Result String Unit
-replaceText file seen text = mapErr hostText (stageReplace file seen text)
-
-stageReplace : String -> String -> String -> <IO> Result String Unit
-stageReplace file seen text = do
-  mode <- fileMode file
-  staged <- mapErr display (createFileIn (dirOf file))
-  tidy staged (staging file seen text mode staged)
-
--- [result] of staging in [staged], and when it failed that file removed.
-tidy : String -> Result String Unit -> <IO> Result String Unit
-tidy staged (Err why) =
-  dropFile staged
-  Err why
-tidy _ done = done
-
-staging : String -> String -> String -> Int -> String -> <IO> Result String Unit
-staging file seen text mode staged = do
-  () <- writeFileMode staged mode text
-  () <- fsync staged
-  () <- unchanged file seen
-  () <- rename staged file
-  Ok (syncDir (dirOf file))
+replaceText file seen text =
+  mapErr hostText (replaceWith file text (_ => unchanged file seen))
 
 -- Whether [file] still holds [seen].
 unchanged : String -> String -> <IO> Result String Unit
@@ -533,14 +513,3 @@ unchanged file seen = match readFile file
     else
       Err "\{file} changed while medaka add ran; nothing was written"
   Err why => Err "could not read \{file} again: \{why}"
-
--- Cleanup is best effort: the write's own result stands.
-dropFile : String -> <IO> Unit
-dropFile path = match removeFile path
-  Ok _ => ()
-  Err _ => ()
-
-syncDir : String -> <IO> Unit
-syncDir dir = match fsync dir
-  Ok _ => ()
-  Err _ => ()

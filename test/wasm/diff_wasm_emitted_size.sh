@@ -31,16 +31,18 @@
 # `statsEnabled`: OFF by default, so every other gate that diffs this entry's
 # stdout stays byte-identical).
 #
-# The PLAIN (`wasm_emit_main`, W1-W4) and TYPED (`wasm_emit_typed_main`, W5)
-# entries never call `wasmReachPass` at all — that filter's documented
-# SCOPE is "called ONLY from wasm_emit_modules_main.mdk" (each of those two
-# entries builds its own minimal, already-small impl set, no real prelude, no
-# DCE).  There is no "reachable" notion to re-derive there without inventing
+# The PLAIN (test/wasm/fixtures) and TYPED (test/wasm/fixtures_typed) corpora are
+# emitted by `wasm_emit_typed_main` with runtime.mdk alone; a plain fixture that
+# declares `-- prelude: core` is left out, since its module is mostly the prelude,
+# which the modules corpus measures.  That entry never calls `wasmReachPass` at all:
+# that filter's documented SCOPE is "called ONLY from wasm_emit_modules_main.mdk", and
+# a module without a prelude is already small.  There is no "reachable" notion to
+# re-derive there without inventing
 # one S1 never computed — which the contract's constraint forbids — so their
 # ratio is the mechanically true fact for an unfiltered path: emitted /
 # emitted = 1.0 exactly.  Asserted (not skipped) as a fixed tautology print —
 # it computes nothing today, and would only start being a real ceiling if one
-# of these entries were ever wired to an actual reachability filter, which
+# of these corpora were ever wired to an actual reachability filter, which
 # would require real code changes at that point (not just this line "starting
 # to be real" on its own).
 #
@@ -65,7 +67,6 @@ cd "$ROOT" || exit 2
 RUNTIME="stdlib/runtime.mdk"
 CORE="stdlib/core.mdk"
 
-EMITBIN_MAIN="$ROOT/test/bin/wasm_emit_main"
 EMITBIN_TYPED="$ROOT/test/bin/wasm_emit_typed_main"
 EMITBIN_MODULES="$ROOT/test/bin/wasm_emit_modules_main"
 
@@ -225,22 +226,11 @@ MODULES_BYTES_CEIL=660000   # measured 644108 B; relative trap paths, the same i
 MODULES_FUNCS_CEIL=3803   # measured, exact
 MODULES_RATIO_CEIL_X1000=30   # ratio * 1000, integer-only arithmetic (no bc/awk float compare)
 
-# Descriptor migration measured 508888 plain bytes and 3685 functions; the
-# merged corpus measures 509264 bytes and 3689 functions. Four RNG fixtures
-# add one mdk_rng_ensure each.
-#
-# Value globals initialise at startup in per-module `$f.init.*` functions and carry
-# no force function.  The ceilings below were set when a call-bearing global carried
-# a `$force_` function plus the checked-arithmetic helpers and trap texts its body
-# calls; they stand, with room.  The Num Int fromInt fold shrinks the modules corpus
-# to 1368797 B (CI) / 6310 funcs; its ceilings stand.
-# `str_extern_in_guard_only.mdk` and `clos_call_in_guard_only.mdk` measure 62 funcs and
-# 8981 B together; the corpus without them is 3713 funcs and 523139 B.
-# `$mdk_write_err_word` is one function in each module that writes a trap text: 105 of
-# the plain fixtures and 12 of the typed ones.
-# The same functions add 20 to the plain fixtures: 3903 -> 3923.
-PLAIN_BYTES_CEIL=520000   # measured 516263 B
-PLAIN_FUNCS_CEIL=3923   # measured, exact
+# The fixtures without `-- prelude: core`.  Four RNG fixtures carry one
+# mdk_rng_ensure each, and `$mdk_write_err_word` is one function in each module that
+# writes a trap text.
+PLAIN_BYTES_CEIL=460000   # measured 448931 B
+PLAIN_FUNCS_CEIL=3308   # measured, exact
 
 # The three sentinel_param_* fixtures (a user binder spelled like a generated
 # sentinel) measure 2763 + 2353 + 2739 = 7855 B and 19 + 18 + 19 = 56 funcs;
@@ -261,7 +251,7 @@ TYPED_FUNCS_CEIL=237   # measured, exact
 # counting as a gap: 62 ok / 1 gap became 64 ok / 0 gap, 1249673 B / 5817 funcs
 # became 1388078 B / 6300 funcs, inside the ceilings above.
 MODULES_OK_EXACT=66
-PLAIN_OK_EXACT=175
+PLAIN_OK_EXACT=155
 TYPED_OK_EXACT=13
 
 # ── F1's wasm-opt-derived function-count floor (F2/S2-4) ───────────────────
@@ -285,7 +275,6 @@ if [ "$major" -lt 24 ]; then
   major=$("$NODE" -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
 fi
 [ "$major" -ge 24 ] || { echo "S5 SKIP  Node >= 24 required (have $($NODE --version 2>/dev/null))"; exit 2; }
-[ -x "$EMITBIN_MAIN" ]    || { echo "build the wasm emitter oracles first: sh test/wasm/build_wasm_oracle.sh (missing $EMITBIN_MAIN)"; exit 2; }
 [ -x "$EMITBIN_TYPED" ]   || { echo "build the wasm emitter oracles first: sh test/wasm/build_wasm_oracle.sh (missing $EMITBIN_TYPED)"; exit 2; }
 [ -x "$EMITBIN_MODULES" ] || { echo "build the wasm emitter oracles first: sh test/wasm/build_wasm_oracle.sh (missing $EMITBIN_MODULES)"; exit 2; }
 
@@ -300,7 +289,8 @@ for f in "$FIXDIR_PLAIN"/*.mdk; do
   [ -f "$f" ] || continue
   name="$(basename "$f")"
   wat="$WORK/plain.$name.wat"; err="$WORK/plain.$name.err"; wasm="$WORK/plain.$name.wasm"
-  if ! "$EMITBIN_MAIN" "$f" > "$wat" 2>"$err"; then plain_gap=$((plain_gap+1)); continue; fi
+  grep -qx -- '-- prelude: core' "$f" && continue
+  if ! "$EMITBIN_TYPED" "$RUNTIME" "$f" > "$wat" 2>"$err"; then plain_gap=$((plain_gap+1)); continue; fi
   if ! wasm-tools parse "$wat" -o "$wasm" 2>>"$err"; then plain_gap=$((plain_gap+1)); continue; fi
   if ! wasm-tools validate --features=all "$wasm" 2>>"$err"; then plain_gap=$((plain_gap+1)); continue; fi
   sz=$(wc -c < "$wasm")

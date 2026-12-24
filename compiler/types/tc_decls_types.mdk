@@ -63,6 +63,7 @@ import types.tc_diag_text.{
   ifaceParamEffectKindMsg,
   ifaceSlotDeclaredTypeMsg,
   joinDomainMsg,
+  mixedVariableMsg,
   fieldBinderMsg,
   nameNotAuthorityMsg,
   nestedBinderMsg,
@@ -579,7 +580,8 @@ zipParamKinds _ _ = []
 --     SAME module: the parameter's resolved kinds must equal the super's.
 -- (e) every written type the declaration holds (a signature, a field, an alias
 --     right-hand side, a method, an extern) agrees with the kinds of what it
---     applies (`reportWrittenKinds`), [sc] the module's.  An annotation in a
+--     applies (`reportWrittenKinds`), and gives each variable one kind
+--     (`reportMixedVariables`), [sc] the module's.  An annotation in a
 --     body is judged where it converts (`astTypeFreshTbl`).
 export
 checkDeclaredKinds : ModuleCtx -> KindScope -> List Decl -> Unit
@@ -643,11 +645,14 @@ checkDeclaredKindsDecl mctx sc prog x0 = go x0
       checkSuperKinds mctx sc prog name declared methods supers
       each
         ((IfaceMethod _ mty _ mloc) =>
+          reportMixedVariables mctx declared mloc [mty]
           reportWrittenKinds mctx sc declared mloc [(Some KType, mty)])
         methods
     go (DTypeSig _ _ ty loc) =
+      reportMixedVariables mctx [] (Some loc) [ty]
       reportWrittenKinds mctx sc [] (Some loc) [(Some KType, ty)]
     go (DExtern (ExternDecl { edTy = ty, edLoc = loc })) =
+      reportMixedVariables mctx [] (Some loc) [ty]
       reportWrittenKinds mctx sc [] (Some loc) [(Some KType, ty)]
     go _ = ()
 
@@ -870,7 +875,7 @@ checkHeadKindsGo mctx name rowNames fieldTys xs0 xs1 = go xs0 xs1
               loc
               (unannotatedRowParamMsg name p)
         Some KindEffect =>
-          if anyList (tyVarTypeOcc mctx p) fieldTys then
+          if anyList (tyVarTypeOcc mctx [] p) fieldTys then
             pushTypeErrorOnceAt
               mctx
               TEffectKindMismatch
@@ -897,7 +902,7 @@ checkHeadKindsGo mctx name rowNames fieldTys xs0 xs1 = go xs0 xs1
               TAuthorityKind
               loc
               (authorityParamAsRowMsg name p)
-          else if anyList (tyVarTypeOcc mctx p) fieldTys then
+          else if anyList (tyVarTypeOcc mctx [] p) fieldTys then
             pushTypeErrorOnceAt
               mctx
               TAuthorityKind
@@ -907,9 +912,10 @@ checkHeadKindsGo mctx name rowNames fieldTys xs0 xs1 = go xs0 xs1
     go _ [] = ()
 
 -- does the type variable [p] occur in a TYPE position of [t] — anywhere but an
--- effect tail or an `Effect`-kinded argument slot of a registered head?
-tyVarTypeOcc : ModuleCtx -> String -> Ty -> Bool
-tyVarTypeOcc mctx p x0 = go x0
+-- effect tail or an `Effect`-kinded argument slot of a head whose kinds are known:
+-- a registered one, or a variable of [scope]?
+tyVarTypeOcc : ModuleCtx -> List (String, List Kind) -> String -> Ty -> Bool
+tyVarTypeOcc mctx scope p x0 = go x0
   where
     go (TyVar n) = n == p
     go (TyEffect _ _ t) = go t
@@ -917,28 +923,70 @@ tyVarTypeOcc mctx p x0 = go x0
     go (TyNamed _ t _) = go t
     go (TyQual t _ _) = go t
     go (TyFun a b) = go a || go b
-    go (TyTuple ts) = anyList (tyVarTypeOcc mctx p) ts
+    go (TyTuple ts) = anyList (tyVarTypeOcc mctx scope p) ts
     go (TyConstrained _ t) = go t
     go (TyApp a b) = match tyAppSpine (TyApp a b)
       (TyCon { tyConName = n, tyConOrigin = o }, args) =>
-        match (tabNameLookup
-          mctx.mcCells.dataParamNameIndexRef.value
-          (tyTabKey o n))
-          Some kinds if listLen kinds == listLen args =>
-            tyVarTypeOccSlots mctx p kinds args
-          _ => anyList (tyVarTypeOcc mctx p) args
-      (hd, args) => go hd || anyList (tyVarTypeOcc mctx p) args
+        occursIn
+          (tabNameLookup
+            mctx.mcCells.dataParamNameIndexRef.value
+            (tyTabKey o n))
+          args
+      (TyVar h, args) => h == p || occursIn (lookupAssoc h scope) args
+      (hd, args) => go hd || occursIn None args
     go (TyCon {} | TyAuth _ _) = False
+    occursIn kinds args = match kinds
+      Some ks if listLen ks == listLen args =>
+        tyVarTypeOccSlots mctx scope p ks args
+      _ => anyList (tyVarTypeOcc mctx scope p) args
 
 -- per slot: a bare `p` at a KRow slot is a ROW occurrence (skipped); anything
 -- else is walked as a type.
-tyVarTypeOccSlots : ModuleCtx -> String -> List Kind -> List Ty -> Bool
-tyVarTypeOccSlots mctx p xs0 xs1 = go xs0 xs1
+tyVarTypeOccSlots : ModuleCtx ->
+  List (String, List Kind) ->
+  String ->
+  List Kind ->
+  List Ty ->
+  Bool
+tyVarTypeOccSlots mctx scope p xs0 xs1 = go xs0 xs1
   where
     go (KRow :: ks) ((TyVar _) :: ts) = go ks ts
     go ((KAuth _ _) :: ks) ((TyVar _) :: ts) = go ks ts
-    go (_ :: ks) (t :: ts) = tyVarTypeOcc mctx p t || go ks ts
+    go (_ :: ks) (t :: ts) = tyVarTypeOcc mctx scope p t || go ks ts
     go _ _ = False
+
+-- A variable has one kind (EFFECTS-SEMANTICS §6.2), so a name written as an
+-- effect row and as a type is refused, in the types [tys] of one signature,
+-- annotation or impl head.  [declared] are the kinds of an interface's parameters
+-- around a method: one of kind `Type` is a type wherever the method writes it.
+-- A data type's or an alias's own parameters are `checkHeadKinds`'s.
+export
+reportMixedVariables : ModuleCtx ->
+  List (String, Kind) ->
+  Option Loc ->
+  List Ty ->
+  Unit
+reportMixedVariables mctx declared site tys =
+  let scope =
+    fold
+      (qualifiedKindScope mctx)
+      (map ((n, k) => (n, kindParams k)) declared)
+      tys
+  let written =
+    tys ++ flatMap (c => c.constraintArgs) (flatMap sigConstraintsOf tys)
+  let isType n = match lookupAssoc n declared
+    Some KType => True
+    _ => anyList (tyVarTypeOcc mctx scope n) written
+  each
+    (n =>
+      pushTypeErrorOncePerSite
+        mctx
+        TEffectKindMismatch
+        (orElseLoc (findMap (writtenTypeSpan site) tys) mctx.mcLoc)
+        (mixedVariableMsg n))
+    (filterList
+      isType
+      (dedup (flatMap (t => effTailNames t ++ rowArgNamesIn mctx scope t) tys)))
 
 -- interface heads (c): the retired co-occurrence inference is the EVIDENCE.
 checkIfaceHeadKinds : ModuleCtx ->

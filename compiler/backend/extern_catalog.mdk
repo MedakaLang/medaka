@@ -284,6 +284,17 @@ envImportKeys _ = []
 wasmHelperKeyIndex : OrdMap (List String)
 wasmHelperKeyIndex = omFromPairs wasmHelperKeyRows omEmpty
 
+-- The host imports that only a host running the program as a process installs:
+-- its argument list and its exit status.  They stand for no effect, so no label
+-- of an extern's row says that it calls one.
+processHostKeys : List String
+processHostKeys = ["mdk_args_count", "mdk_arg_len", "mdk_arg_byte", "mdk_exit"]
+
+-- Does the extern read or end the process it runs in?
+export
+needsProcess : String -> Bool
+needsProcess name = any (k => elem k processHostKeys) (wasmHostKeys name)
+
 -- The `Inline` externs whose WAT runtime helpers call `env` host imports, with
 -- every import those helpers call, transitively: a helper's keys include the
 -- keys of each helper it calls.  An `EnvImport` row's own key is read from its

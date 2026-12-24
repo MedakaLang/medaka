@@ -70,6 +70,6 @@ today's string messages — would enable LSP error codes and quickfixes properly
 churns the hottest in-graph file (`compiler/types/typecheck.mdk`, ~34 raise sites) and needs a
 `selfcompile_fixpoint` + seed re-mint. `PLAN.md:1303`.
 
-**`MEDAKA_TC_TRACE=1` (#69) is the cheap thing that pays now, and does not depend on it.** Do the cheap
-thing first.
+**`MEDAKA_TC_TRACE=1` names the pass and binding that recorded each type error**, and does not depend
+on it: see `[D-TC-TRACE]` in the `debug-pipeline` skill.
 </content>

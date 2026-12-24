@@ -109,6 +109,28 @@ test "two calls passing the same function share one copy" =
     "23"
     (passCase "again" mapSrc)
 
+-- The error a division raises names the place it is written at.
+test "two lambdas that divide at different places get a copy each" =
+  expectCase
+    "(CApp (CVar \"mapL\" AGlobal) ((CLam ((PVar \"x\")) (CBinPrim \"/\" (CLit (LInt 10)) (CVar \"x\" AGlobal) \"Int\")) (CVar \"xs\" AGlobal)) CallExact true)"
+    "(CApp (CVar \"$static$1$mapL\" AGlobal) ((CVar \"xs\" AGlobal)) CallExact true)"
+    "[5]"
+    (passCase
+      "second"
+      """
+mapL : (Int -> Int) -> List Int -> List Int
+mapL f (x :: xs) = f x :: mapL f xs
+mapL _ [] = []
+
+first : List Int -> List Int
+first xs = mapL (x => 10 / x) xs
+
+second : List Int -> List Int
+second xs = mapL (x => 10 / x) xs
+
+main = first (second [5])
+""")
+
 test "a function that passes its parameter to another function is not copied" =
   expectKept
     "(CApp (CVar \"walk\" AGlobal) ((CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CLit (LInt 1)) \"Int\")) (CVar \"xs\" AGlobal)) CallExact true)"

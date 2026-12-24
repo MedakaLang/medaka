@@ -13,3 +13,4 @@ lenAcc acc xs = match xs
   _ :: t => lenAcc (acc + 1) t
 
 main = lenAcc 0 (upto 1 2000000)
+-- prelude: core

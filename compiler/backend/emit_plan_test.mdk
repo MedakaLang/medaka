@@ -758,7 +758,7 @@ emitRoutes : List String
 emitRoutes = [
   "llvm_bootstrap_lex_main.mdk", "llvm_emit_main.mdk",
   "llvm_emit_typed_main.mdk", "playground_main.mdk", "profile_main.mdk",
-  "wasm_emit_gaps_main.mdk", "wasm_emit_main.mdk", "wasm_emit_modules_main.mdk",
+  "wasm_emit_gaps_main.mdk", "wasm_emit_modules_main.mdk",
   "wasm_emit_typed_main.mdk"
 ]
 

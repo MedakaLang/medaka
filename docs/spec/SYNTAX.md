@@ -1672,8 +1672,8 @@ manifest key, and the manifest path — not a raw linker wall. A project with no
 
 A foreign call runs through the binding of the host the target calls foreign
 code through: `c` for a native build, `js` for `--target wasm`. A reached extern
-with no binding for that host is refused by `check --target`
-(`T-TARGET-NO-BINDING`), and `medaka run` (the tree-walking interpreter), which
+with no binding for that host is refused at its declaration, with the hosts it does
+bind, by `check --target`, `build` and `test --native` (`T-TARGET-NO-BINDING`), and `medaka run` (the tree-walking interpreter), which
 calls foreign code through no host, refuses every reached user FFI extern.
 
 ⚠️ `<FFI "c*">` tracks **authority, not memory safety**. A foreign function shares the
