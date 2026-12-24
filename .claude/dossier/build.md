@@ -235,3 +235,27 @@ Measured the day it landed (4 codegen jobs, shared box at load 8-10): a leaf edi
 4:47 / 699 CPU-s on `main` to 1:22 / 101 CPU-s; a type error reported in 6 to 30 s where
 the old path fell through to a seed bootstrap. Report: `archive/perf/` under
 `2026-12-22-build-speed`.
+
+## [B-UNITS] Units by default outside CI, 2026-12-24
+
+`test/build_native_medaka.sh` builds the CLI a unit a source module and turns the module
+store's cutoff on unless it runs in CI or `MEDAKA_BUILD_UNITS=0` is set
+(`docs/design/SEPARATE-COMPILATION-DESIGN.md` §6 has the reasoning). Measured on
+`6b78930e0e04`, `make medaka` after a one-string edit to `types/tc_unify.mdk`: 21 to 23 s
+against 52 to 53 s whole-program; after a comment in `support/util.mdk`: 19 to 20 s against
+55 to 56 s; every cache empty: 184 s against 208 s
+(`archive/perf/2026-12-24-units-by-default.sjsdVF/REPORT.md`).
+
+What to know when something looks off:
+
+- The box's `./medaka` and CI's are two links of one source. A defect that shows only on
+  the box may be the unit path: rebuild with `MEDAKA_BUILD_UNITS=0` and compare before
+  suspecting the change.
+- The first build after a two-stage build lowers every unit, since a unit's key holds the
+  compiler that lowered it. The build lowers in two processes, which peak near 6 GB
+  together; `MEDAKA_UNIT_JOBS=4` is 16 s faster there and peaks near 10 GB.
+- The unit store is one directory for the box (`$MEDAKA_SCRATCH/medaka-unit-store`), swept
+  of what no build read for two days. Deleting it costs the next build its time only.
+- A build that names another entry (`MEDAKA_LINK_ENTRY`, the oracles) is one module as
+  before, emitted by the tree's own emitter, which reads no store.
+

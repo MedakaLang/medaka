@@ -1,0 +1,37 @@
+== whole-cold: 342.67 wall 310.00 user 39.24 sys
+ 134.3 make: Entering directory '<tree>'
+ 135.8 stage B: builder -> medaka_cli.ll ...
+ 190.3 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <tree>/medaka ...
+ 342.3   codegen: partition 5s; compile 73s (0 of 1613 partitions from the partition cache); ThinLTO link 74s.
+ 342.3 stage B: link done (thinlto-mod-auto-hot, 1613 partitions, 152s).
+ 342.5 BUILT <tree>/medaka
+== units-cold: 184.32 wall 348.51 user 22.08 sys
+   0.0 make: Entering directory '<tree>'
+   1.4 stage B: builder -> medaka_cli.ll ...
+  68.2 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <tree>/medaka ...
+ 183.7   codegen: 453 units and the entry; 453 lowered, 453 compiled, the entry hit, in 41s; ThinLTO link 75s.
+ 183.7 stage B: link done (thinlto-mod-auto-hot, 453 partitions, 116s).
+ 184.2 BUILT <tree>/medaka
+== units-cold-j2: 238.50 wall 352.17 user 16.43 sys
+  38.1 make: Entering directory '<tree>'
+  39.5 stage B: builder -> medaka_cli.ll ...
+ 117.9 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <tree>/medaka ...
+ 231.7   codegen: 453 units and the entry; 453 lowered, 453 compiled, the entry compiled, in 38s; ThinLTO link 76s.
+ 231.7 stage B: link done (thinlto-mod-auto-hot, 453 partitions, 114s).
+ 238.5 BUILT <tree>/medaka
+== units-warm: 16.05 wall 14.47 user 3.41 sys
+   0.0 make: Entering directory '<tree>'
+   1.5 stage B: builder -> medaka_cli.ll ...
+  13.7 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <tree>/medaka ...
+  15.5   codegen: 453 units and the entry; 0 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 2s.
+  15.5 stage B: link done (thinlto-mod-auto-hot, 453 partitions, 2s).
+  16.0 BUILT <tree>/medaka
+== whole-warm: 50.92 wall 53.10 user 5.02 sys
+   0.0 make: Entering directory '<tree>'
+   1.5 stage B: builder -> medaka_cli.ll ...
+  34.2 stage B: thinlto-mod-auto-hot codegen (2 jobs, /usr/local/bin) -> <tree>/medaka ...
+  42.9   codegen: partition 4s; compile 2s (1613 of 1613 partitions from the partition cache); ThinLTO link 2s.
+  42.9 stage B: link done (thinlto-mod-auto-hot, 1613 partitions, 8s).
+  50.7 BUILT <tree>/medaka
+== peak memory of each build's cgroup (memory.peak, all processes together), MiB
+whole-cold 3964; units-cold (4 lowering processes) 10078; units-cold-j2 (2 lowering processes) 5808; units-warm 2709; whole-warm 3655

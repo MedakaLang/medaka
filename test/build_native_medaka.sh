@@ -251,11 +251,17 @@ esac
 # machine reran it. Setting it to 1 is not the same as MEDAKA_PARALLEL_CODEGEN=0 —
 # the module is still partitioned and still linked through ThinLTO, just serially.
 MEDAKA_CODEGEN_JOBS="${MEDAKA_CODEGEN_JOBS:-8}"
-# How many processes lower units at once in a unit build (MEDAKA_BUILD_UNITS=1).
-# The emitter forks them after its front end, so each costs the pages it
-# writes, not a front end of its own.  Four is where the gain flattens: a
-# unit waits for the units it imports.
-MEDAKA_UNIT_JOBS="${MEDAKA_UNIT_JOBS:-4}"
+# How many processes lower units at once in a unit build (see UNITS). The emitter
+# forks them after its front end, so each costs the pages it writes, not a front
+# end of its own. Four is where the gain flattens: a unit waits for the units it
+# imports. The default is two, for memory: with every unit to lower, four processes
+# peaked at 10.1 GB together and two at 5.8 GB, for 184 s against 200 s
+# (2026-12-23, archive/perf/2026-12-24-units-by-default.sjsdVF), and a build that
+# lowers every unit is the rare one.
+if [ -z "${MEDAKA_UNIT_JOBS:-}" ]; then
+  MEDAKA_UNIT_JOBS=2
+  [ "$MEDAKA_CODEGEN_JOBS" = 1 ] && MEDAKA_UNIT_JOBS=1
+fi
 
 # lld is the ONLY external tool this path needs, and it is where the parallel
 # ThinLTO backend and --thinlto-jobs come from, so every non-Darwin candidate
@@ -1444,8 +1450,20 @@ pcg_link() {
 
 # ---- UNITS: one LLVM module a source module, lowered only when its key is new ----
 #
-# MEDAKA_BUILD_UNITS=1 asks a one-stage build's builder for the CLI a unit at a time
-# (compiler/tools/emit_units.mdk). The builder prints the entry unit, writes every
+# UNITS: the builder is asked for the CLI a unit at a time
+# (compiler/tools/emit_units.mdk), and its module store serves a module whose
+# imports hand on what they did when it was checked (MEDAKA_STORE_CUTOFF,
+# compiler/driver/module_store.mdk). A build outside CI does both unless
+# MEDAKA_BUILD_UNITS=0 or MEDAKA_STORE_CUTOFF=0 says otherwise; CI, which keeps
+# no store between runs and links what is released, does neither unless
+# MEDAKA_BUILD_UNITS=1 asks. After an edit to one module the build then lowers
+# and compiles that module's unit and the units that read what it changed, where
+# a whole-program build lowers every module again. The ./medaka it links runs
+# the same passes and prints the same IR for the compiler; LLVM inlines nothing
+# across its units, which costs it about half a percent in instructions
+# (archive/perf/2026-12-23-unit-built-compiler-speed.*).
+#
+# The builder prints the entry unit, writes every
 # other unit under the key of what it was lowered from into the store
 # MEDAKA_UNIT_STORE names, lowering only the units whose key the store does not
 # hold, and lists every unit's IR file in $UNIT_DIR/manifest. A builder that
@@ -1476,12 +1494,21 @@ UNIT_STORE_DAYS=2
 UNIT_DIR="$WORK/units"
 UNITS=0
 UNIT_STORE=""
-if [ "${MEDAKA_BUILD_UNITS:-0}" = "1" ] && [ -n "$PCG_BIN" ]; then
+UNITS_ASKED="${MEDAKA_BUILD_UNITS:-}"
+if [ -z "$UNITS_ASKED" ]; then
+  UNITS_ASKED=1
+  [ -z "${CI:-}" ] || UNITS_ASKED=0
+fi
+if [ "$UNITS_ASKED" = "1" ] && [ -n "$PCG_BIN" ]; then
   UNITS=1
   UNIT_STORE="${MEDAKA_UNIT_STORE-$UNIT_STORE_SHARED}"
   # The link reads the objects' paths from a response file, which splits at blanks.
   case "$UNIT_STORE$UNIT_DIR" in *[!A-Za-z0-9_./+,:@=-]*) UNITS=0 ;; esac
 fi
+# The cutoff goes with units: without it an edit to a module many others import
+# has each of them checked again, and a unit build waits on that. It is the
+# builder's alone (builder_emit), the one emit that reads a module store.
+STORE_CUTOFF="${MEDAKA_STORE_CUTOFF:-$UNITS}"
 # A CLI built a unit at a time is not the binary a whole-program build of the
 # same sources links, so the build cache keeps the two apart.
 if [ "$UNITS" = "1" ]; then
@@ -1906,7 +1933,7 @@ builder_emit() {
     _be_units=1
     unit_dirs
   fi
-  MEDAKA_MODULE_STORE="${MEDAKA_MODULE_STORE-$MODULE_STORE_SHARED}" \
+  MEDAKA_MODULE_STORE="${MEDAKA_MODULE_STORE-$MODULE_STORE_SHARED}" MEDAKA_STORE_CUTOFF="$STORE_CUTOFF" \
     MEDAKA_EMIT_UNITS="$_be_units" MEDAKA_UNIT_DIR="$UNIT_DIR" MEDAKA_UNIT_STORE="$UNIT_STORE" MEDAKA_UNIT_COMPILER= \
     MEDAKA_UNIT_JOBS="$MEDAKA_UNIT_JOBS" \
     MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-0}" MEDAKA_EMIT_AUDIT="${MEDAKA_EMIT_AUDIT:-0}" \

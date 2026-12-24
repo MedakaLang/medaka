@@ -817,6 +817,19 @@ the native `medaka` binary itself drives compilation and execution with no OCaml
 - Mega-build (`run` wired) native-compiles clean; combined toolchain binary ~1.59 MB.
 - Seed `compiler/seed/emitter.ll.gz` byte-identical; `selfcompile_fixpoint.sh` C3a/C3b YES.
 
+## Outside CI, `./medaka` is linked from units
+
+`test/build_native_medaka.sh` asks its emitter for the CLI one LLVM module a source module
+(`compiler/tools/emit_units.mdk`) unless it runs in CI or `MEDAKA_BUILD_UNITS=0` is set, and
+has the builder's module store serve a module whose imports hand on what they did when it
+was checked (`MEDAKA_STORE_CUTOFF`). A unit is stored under the key of what it was lowered
+from, in one store for the machine (`$MEDAKA_SCRATCH/medaka-unit-store`), so an edit lowers
+and compiles the edited module's unit and the units that read what the edit changed.
+CI keeps no store between runs and links what a release ships, so it builds the whole
+program, as `MEDAKA_BUILD_UNITS=0` does anywhere. The two binaries run the same passes,
+and the unit-built one prints the compiler's own IR byte for byte as the whole-program
+emitter does. Design and switches: `docs/design/SEPARATE-COMPILATION-DESIGN.md`.
+
 ## Prelude interface (`stdlib/core.mdki`) is written by every build
 
 After stage B, `test/build_native_medaka.sh` runs `./medaka interface write stdlib/core.mdk` and

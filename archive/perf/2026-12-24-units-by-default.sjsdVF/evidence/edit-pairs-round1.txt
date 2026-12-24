@@ -1,0 +1,18 @@
+load average: 3.89, 5.09, 6.73
+base rc=0: build 21.3 s (waited 0.0 s for a slot);   codegen: 453 units and the entry; 0 lowered, 0 compiled, the entry hit, in 1s; ThinLTO link 1s.
+leaf-default rc=0: build 21.4 s (waited 0.0 s for a slot);   codegen: 453 units and the entry; 1 lowered, 1 compiled, the entry hit, in 1s; ThinLTO link 3s.
+base2 rc=0: build 2.0 s (waited 0.1 s for a slot); 
+leaf-whole rc=0: build 52.9 s (waited 0.1 s for a slot);   codegen: partition 5s; compile 2s (1611 of 1613 partitions from the partition cache); ThinLTO link 3s.
+base3 rc=0: build 1.8 s (waited 0.1 s for a slot); 
+hub-default rc=0: build 20.2 s (waited 0.1 s for a slot);   codegen: 453 units and the entry; 1 lowered, 0 compiled, the entry hit, in 0s; ThinLTO link 2s.
+base4 rc=0: build 2.0 s (waited 96.3 s for a slot); 
+hub-whole rc=0: build 54.5 s (waited 0.0 s for a slot);   codegen: partition 4s; compile 2s (1613 of 1613 partitions from the partition cache); ThinLTO link 1s.
+base5 rc=0: build 1.6 s (waited 0.0 s for a slot); 
+load average: 5.50, 4.64, 6.05
+ M .github/workflows/nightly.yml
+ M AGENTS.md
+ M compiler/BOOTSTRAP.md
+ M docs/design/SEPARATE-COMPILATION-DESIGN.md
+ M docs/ops/TOOLING-REFERENCE.md
+
+[exited with code 0]

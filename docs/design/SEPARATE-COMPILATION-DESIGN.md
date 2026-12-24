@@ -1,10 +1,11 @@
 # Separate compilation of the compiler: units and stored checks
 
-**Status:** EXPERIMENTAL, opt-in (2026-12-23). Direction chosen by Val on 2026-12-23
-(option C of the build-speed discussion: GHC-style separate native compilation, with
-function bodies in interfaces). Two switches turn it on for a compiler build:
-`MEDAKA_BUILD_UNITS=1` and `MEDAKA_STORE_CUTOFF=1`. Neither is a default, and no CI job
-sets either. Measurements are in `archive/perf/` under `separate-compilation`.
+**Status:** the default of a compiler build outside CI since 2026-12-24 (adopted under
+decision-triage, see §6). Direction chosen by Val on 2026-12-23 (option C of the
+build-speed discussion: GHC-style separate native compilation, with function bodies in
+interfaces). CI and a release link the whole program; `MEDAKA_BUILD_UNITS=0` and
+`MEDAKA_STORE_CUTOFF=0` give that build anywhere. Measurements are in `archive/perf/`
+under `separate-compilation`, `unit-built-compiler-speed` and `units-by-default`.
 
 ## 1. The problem
 
@@ -123,8 +124,33 @@ differs and the importer is checked again.
 
 | Variable | Meaning |
 |---|---|
-| `MEDAKA_BUILD_UNITS=1` | `make medaka` and `medaka build` lower one unit a module. A build that is also offered `MEDAKA_PRELUDE_OBJ` ignores it. |
+| `MEDAKA_BUILD_UNITS=1` | `make medaka` and `medaka build` lower one unit a module. A build that is also offered `MEDAKA_PRELUDE_OBJ` ignores it. `make medaka` takes it as set outside CI, and as `0` in CI; `medaka build` takes it as unset. |
 | `MEDAKA_UNIT_STORE=<absolute dir>` | Where units are stored. `make medaka` defaults to `$MEDAKA_SCRATCH/medaka-unit-store`. |
-| `MEDAKA_UNIT_JOBS=<n>` | How many processes lower units. `make medaka` defaults to 4. |
+| `MEDAKA_UNIT_JOBS=<n>` | How many processes lower units. `make medaka` defaults to 2: four are 16 s faster when every unit is lowered and peak at 10 GB together. |
 | `MEDAKA_UNIT_BODY_LIMIT=<n>` | The largest body a unit exposes, in Core nodes. The default is the inliner's budget. |
-| `MEDAKA_STORE_CUTOFF=1` | The module store serves a module by identity (§3). |
+| `MEDAKA_STORE_CUTOFF=1` | The module store serves a module by identity (§3). `make medaka` sets it for its builder whenever it builds units. |
+
+## 6. The default
+
+A build outside CI builds units and uses the cutoff since 2026-12-24. The choice was made
+under decision-triage and can be undone by one default in `test/build_native_medaka.sh`
+(`UNITS_ASKED`).
+
+- Settled by the first question (a principled fix with no blocker): units are the design
+  chosen in §2, and the measured costs are none in time and bounded in memory. After a
+  one-string edit to a leaf module `make medaka` took 21 to 23 s against 52 to 53 s, after
+  a comment in a module most others import 19 to 20 s against 55 to 56 s, and with every
+  cache empty 184 s against 208 s. Lowering every unit in four processes peaked at 10.1 GB
+  against 4.0 GB for the whole-program build, so the build lowers in two (5.8 GB, 200 s)
+  unless `MEDAKA_UNIT_JOBS` says otherwise.
+  `archive/perf/2026-12-24-units-by-default.sjsdVF/REPORT.md` holds the figures.
+- Precedent agrees: GHC and OCaml compile separately by default and keep whole-program
+  optimisation as the opt-in for a release.
+- CI and a release stay whole-program. CI keeps no unit store between runs, so every unit
+  would be lowered there, and the release binary keeps the half percent that inlining
+  across modules is worth. The alternative, units everywhere, is not ruled out; it waits
+  on a store CI can keep.
+- Two binaries of one source are a way for a defect to show on the box and not in CI. The
+  unit-built CLI printed the compiler's own IR byte for byte as the whole-program emitter
+  does when this was adopted; the check that repeats the comparison nightly is filed apart
+  from the change of default.
