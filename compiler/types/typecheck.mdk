@@ -184,7 +184,7 @@ import types.entry_outcome.{
   driveOutputsNow,
   entryOutcomeNow,
   mainIsAsyncNow,
-  mainAsyncPayloadIsUnitNow,
+  asyncPayloadDiags,
   mainIsUnitNow,
 }
 import frontend.desugar.{mapProg}
@@ -2623,11 +2623,10 @@ asyncDriverFindings : ModuleCtx ->
   List ModDiags ->
   List DrainFinding
 asyncDriverFindings mctx executes mid entry scheme perMod =
-  let published = match lookupAssoc "async" perMod
-    Some (rows, _, _) => rows
-    None => []
+  let published = option [] ((rows, _, _) => rows) (lookupAssoc "async" perMod)
+  let shape = asyncPayloadDiags mctx entry
   match option None (d => lookupAssoc d published) executes
-    Some driver if mainAsyncPayloadIsUnitNow mctx.mcGraph () =>
+    Some driver if isEmpty shape =>
       let scope =
         Scopes.freshScope
           (currentScopeStore mctx.mcGraph ())
@@ -2642,7 +2641,7 @@ asyncDriverFindings mctx executes mid entry scheme perMod =
         ())
       closeScope mctx ()
       map (verdictFinding mid False) diags
-    _ => []
+    _ => map (verdictFinding mid False) shape
 
 -- The driver's parameter unified with `main`'s instance, the driver's context
 -- posed at its own.
