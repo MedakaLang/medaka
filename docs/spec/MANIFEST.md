@@ -547,8 +547,13 @@ The identity of a git source is its cache entry, and it is the same whether or n
 entry exists. So I2 below is judged on git lines before anything is fetched, and two
 URLs that make the same `<repo>` at one commit are one source.
 
-An entry is created only by `medaka fetch` and `medaka add`, and is never changed
-afterwards. Delete one and the next `medaka fetch` makes it again.
+An entry is created only by `medaka fetch` and `medaka add`, and no verb changes it
+afterwards. Its files are read-only, so that an editor or a script that opens one to
+write is refused; its directories are not, so an entry can be deleted, and the next
+`medaka fetch` makes it again. Nothing compares an entry with its commit after the
+fetch: a file changed all the same, by `chmod`, by another file put in its place or by
+a process of the root user, is compiled as it stands. Delete the entry and fetch it
+again to be sure of its text.
 
 #### Faults of a source
 
