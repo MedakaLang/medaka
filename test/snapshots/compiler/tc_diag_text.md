@@ -1,5 +1,5 @@
 # META
-source_lines=2099
+source_lines=2063
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -1746,42 +1746,6 @@ annotTooGeneralMsg ty =
     ++ ppTy ty
     ++ "` is more polymorphic than the expression: a type variable in it is a specific type, or two of its variables are the same type"
 
--- `T-REQUIRES-UNROUTED` (issue 1564).  Root-cause-honest: it must NOT say the impl is
--- missing, because it is not — saying so would send the reader off to write an `impl`
--- that already exists.  It names the impl as present, names the limitation as the
--- compiler's, and gives the edit that actually works today: import the defining module
--- (MEASURED on 1564's fixture — adding `import wrapimpl` to `nest.mdk` alone restores the
--- dict parameter and the program prints `wrap(int)`).
---
--- One string, two call sites, and that sharing is load-BEARING — see
--- `unroutedGroundReqs`.  `pushTypeErrorOnceAt` dedups on MESSAGE TEXT and a DEFERRED goal
--- reaches both guards, so any wording that differs between them DOUBLE-REPORTS at one
--- span (MEASURED: two `T-REQUIRES-UNROUTED` diagnostics at range 2:16-2:21, and #1564's
--- must-fail pin flipped to DRAINED on a live bug).  Reword it here or not at all.
---
--- ⚖️ SA-5 (RUN-055) — two clauses were wrong, and both were measured wrong, not argued:
---  1. *"route its evidence into the module where this binding is GENERALIZED"* is false
---     at the ground site: nothing is generalized at a fully-concrete use site, and that
---     site has reached this text since SA-1.  It now says "to this code".
---  2. The remedy sent the DECLARED-GIVEN shape to a dead end.  MEASURED on
---     `export nest : Tag (Wrap a) => a -> String`: adding the advised `import wrapimpl`
---     to `nest.mdk` does not make the program compile — it produces a DIFFERENT error,
---     *"Could not deduce 'Tag a' from the signature of 'nest' … add 'Tag a =>'"*.  The
---     import is necessary and is real progress; it is just not sufficient when the
---     signature is hand-written, because a declared context must carry every constraint
---     the body needs.  Saying only the first half reads as "do this and it works", so the
---     reader concludes the advice failed.  The text now says the import may not be enough
---     for a signatured binding and that the next error names the missing constraint —
---     which is what actually happens.
--- Do NOT fix (2) by splitting the text per shape.  That is exactly the double-report
--- above.  The wording must be true of the residual, ground and declared-given shapes at
--- once, which is why it is conditional ("if this binding carries a signature") rather
--- than shape-specific.
-export
-requiresUnroutedMsg : IfaceRef -> List Mono -> String
-requiresUnroutedMsg iface args =
-  "cannot pass a dictionary for `\{iface.irName} \{ppPredArgsShared args}`: a matching `impl \{iface.irName} ...` exists but is declared in a module this one does not import; import that module here, and if this binding has a signature, declare the constraint there too"
-
 -- recover the sig-tyvar NAME for a constraint var id (for a readable message);
 -- falls back to "a" if the id isn't found among the member's sig tyvars.
 export
@@ -2617,8 +2581,6 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "annotationRowMsg" ((PVar "ty")) (EBinOp "++" (EBinOp "++" (ELit (LString "the row of `")) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "ty")))) (ELit (LString "` bounds nothing here: a row bounds the calls of a function, and the annotated expression is not one; write the row on the signature of the function around it, or annotate a function and call it"))))
 (DTypeSig true "annotTooGeneralMsg" (TyFun (TyCon "Ty") (TyCon "String")))
 (DFunDef false "annotTooGeneralMsg" ((PVar "ty")) (EBinOp "++" (EBinOp "++" (ELit (LString "type annotation `")) (EApp (EVar "ppTy") (EVar "ty"))) (ELit (LString "` is more polymorphic than the expression: a type variable in it is a specific type, or two of its variables are the same type"))))
-(DTypeSig true "requiresUnroutedMsg" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String"))))
-(DFunDef false "requiresUnroutedMsg" ((PVar "iface") (PVar "args")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot pass a dictionary for `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "iface") "irName"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "ppPredArgsShared") (EVar "args")))) (ELit (LString "`: a matching `impl "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "iface") "irName"))) (ELit (LString " ...` exists but is declared in a module this one does not import; import that module here, and if this binding has a signature, declare the constraint there too"))))
 (DTypeSig true "varNameForId" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "varNameForId" ((PVar "sigTvMaps") (PVar "m") (PVar "id")) (EMatch (EApp (EApp (EVar "findSigTvMap") (EVar "m")) (EVar "sigTvMaps")) (arm (PCon "None") () (ELit (LString "a"))) (arm (PCon "Some" (PVar "tvMap")) () (EApp (EApp (EVar "optionOr") (ELit (LString "a"))) (EApp (EApp (EVar "findTvName") (EVar "id")) (EVar "tvMap"))))))
 (DTypeSig false "findSigTvMap" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))))
@@ -3244,8 +3206,6 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "annotationRowMsg" ((PVar "ty")) (EBinOp "++" (EBinOp "++" (ELit (LString "the row of `")) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "ty")))) (ELit (LString "` bounds nothing here: a row bounds the calls of a function, and the annotated expression is not one; write the row on the signature of the function around it, or annotate a function and call it"))))
 (DTypeSig true "annotTooGeneralMsg" (TyFun (TyCon "Ty") (TyCon "String")))
 (DFunDef false "annotTooGeneralMsg" ((PVar "ty")) (EBinOp "++" (EBinOp "++" (ELit (LString "type annotation `")) (EApp (EVar "ppTy") (EVar "ty"))) (ELit (LString "` is more polymorphic than the expression: a type variable in it is a specific type, or two of its variables are the same type"))))
-(DTypeSig true "requiresUnroutedMsg" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String"))))
-(DFunDef false "requiresUnroutedMsg" ((PVar "iface") (PVar "args")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot pass a dictionary for `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "iface") "irName"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "ppPredArgsShared") (EVar "args")))) (ELit (LString "`: a matching `impl "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "iface") "irName"))) (ELit (LString " ...` exists but is declared in a module this one does not import; import that module here, and if this binding has a signature, declare the constraint there too"))))
 (DTypeSig true "varNameForId" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "varNameForId" ((PVar "sigTvMaps") (PVar "m") (PVar "id")) (EMatch (EApp (EApp (EVar "findSigTvMap") (EVar "m")) (EVar "sigTvMaps")) (arm (PCon "None") () (ELit (LString "a"))) (arm (PCon "Some" (PVar "tvMap")) () (EApp (EApp (EVar "optionOr") (ELit (LString "a"))) (EApp (EApp (EVar "findTvName") (EVar "id")) (EVar "tvMap"))))))
 (DTypeSig false "findSigTvMap" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))))
