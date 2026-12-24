@@ -112,6 +112,7 @@ emitGapIsolation () =
         factEntryOutcome = None,
         factExterns = noDeclFacts.factExterns,
         factLinked = noDeclFacts.factLinked,
+        factConstructors = None,
         factManifests = [],
         factBinders = [
           BinderRow {

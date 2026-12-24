@@ -1,8 +1,8 @@
-import ir.core_ir.{CProgram(..), noDeclFacts}
+import ir.core_ir.{CProgram(..), PlannedConstructors(..), noDeclFacts}
 import ir.constructor_facts.{
   ConstructorFacts(..), planConstructors, declaredCtorArity, declaredCtorOwner,
   declaredCtorOrdinal, declaredRuntimeType, declaredTypeCtors,
-  validateConstructorFacts
+  validateConstructorFacts, withConstructorPlan
 }
 import frontend.runtime_constructors.{
   RuntimeCtorId(..), namedRuntimeCtor, runtimeCtorFact
@@ -267,3 +267,70 @@ test "a type is a runtime type only when it declares exactly that type's constru
     (map (declaredRuntimeType facts) [
       "m.Option", "Result", "m.Mixed", "m.Partial", "absent"
     ])
+
+-- A pass keeps a program's facts and may give it other constructor lists, so
+-- the plan the facts carry is the program's only while the lists are the ones
+-- it was planned from.
+test "a carried plan answers for the lists it was planned from and for no others" =
+  let ars = [("A", 0), ("B", 1)]
+  let tys = [("A", "T"), ("B", "T")]
+  let planned = withConstructorPlan (program ars tys)
+  let (CProgram binds _ _ impls contexts facts) = planned
+  let grown =
+    CProgram
+      binds
+      (ars ++ [("C", 2)])
+      (tys ++ [("C", "U")])
+      impls
+      contexts
+      facts
+  let moved = CProgram binds ars [("A", "T"), ("B", "U")] impls contexts facts
+  let rearranged = CProgram binds [("A", 5), ("B", 1)] tys impls contexts facts
+  expectEach [
+    ("carried", expectEqual ["T"] (planConstructors planned).typeOrder),
+    (
+      "carried is what a plan made here holds",
+      expectEqual
+        []
+        (validateConstructorFacts planned (planConstructors planned)),
+    ),
+    ("grown types", expectEqual ["T", "U"] (planConstructors grown).typeOrder),
+    (
+      "grown arity",
+      expectEqual (Some 2) (declaredCtorArity (planConstructors grown) "C"),
+    ),
+    (
+      "moved owner",
+      expectEqual (Some "U") (declaredCtorOwner (planConstructors moved) "B"),
+    ),
+    (
+      "changed arity",
+      expectEqual (Some 5) (declaredCtorArity (planConstructors rearranged) "A"),
+    ),
+  ]
+
+test "a carried plan that is not the plan of its lists is a finding" =
+  let ars = [("A", 0), ("B", 1)]
+  let tys = [("A", "T"), ("B", "T")]
+  let (CProgram binds _ _ impls contexts facts) =
+    withConstructorPlan (program ars tys)
+  let other = planConstructors (program [("A", 3), ("B", 1)] tys)
+  let forged = CProgram binds ars tys impls contexts { facts |
+    factConstructors = Some PlannedConstructors {
+      plannedArities = ars,
+      plannedTypes = tys,
+      plannedFacts = other,
+    },
+  }
+  expectEach [
+    (
+      "the forged plan is the one answered",
+      expectEqual (Some 3) (declaredCtorArity (planConstructors forged) "A"),
+    ),
+    (
+      "and the validator, which plans the lists itself, refuses it",
+      expectFindings
+        "arity projection"
+        (Ok (validateConstructorFacts forged (planConstructors forged))),
+    ),
+  ]
