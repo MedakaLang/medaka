@@ -422,8 +422,8 @@ about elements as warnings, on every run. A note refuses nothing.
 | `FileRead` by element beside `Exec` with no element | a started program can read any file. |
 | an exact `FileWrite` element beside `Exec` | a started program can write every file in that directory. |
 | an exact `FileRead` element that a `FileWrite` element admits, beside `Exec` | a started program can read every file in that directory. |
-| a `Net` pattern whose `*` ends the host, with no `/` after the host | the pattern also admits a host in another domain. |
-| a `*` before the end of an element, or any `*` in an `Env` element | the element is the one name it spells: only a final `*` makes a pattern, and `Env` takes exact names. |
+| a `Net` pattern whose `*` ends the host, with no port, path or query after the host | the pattern also admits a host in another domain. |
+| a `*` before the end of a `FileRead`, `FileWrite`, `Exec` or `Net` element, or any `*` in an `Env` element | that `*` is an ordinary character: only a final `*` makes a pattern, and `Env` takes exact names. |
 
 The notes read the manifest and the path of the source file, and nothing else
 of the host. They do not see that a write grant covers a directory of `PATH`,
@@ -476,9 +476,11 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   inherits the working directory, the environment and the standard input of a
   caller that uses `runCommand`, which reads the child's output back through two
   temporary files under `/tmp`, or two unnamed files where it can make none,
-  and needs no file label to do it. On Linux it inherits no other open file: a
-  descriptor the caller was itself started with is closed in the child. On
-  macOS it inherits them all. A child started by the `process` module with
+  and needs no file label to do it. Under the kernel's profile it inherits no
+  other open file: a descriptor the caller was itself started with is closed
+  in the child, so a path such as `/dev/fd/7` in its arguments names nothing
+  there. Where no profile holds the caller it inherits them all, as it opens
+  any file by name there. A child started by the `process` module with
   `Inherit`, which `spawnOptions` starts from, shares the caller's standard
   streams, so a program with `Exec` and no `Stdout` can still put text on
   standard output through the program it starts. The working directory given

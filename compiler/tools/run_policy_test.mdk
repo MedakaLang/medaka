@@ -390,33 +390,63 @@ test "a write grant apart from the policy and the source is not remarked" = expe
 test "a `Net` URL pattern is remarked when its `*` ends the host" = expectAll [
   expectEqual
     [
-      "`Net` \"https://a.com*\" is a text prefix, and also admits a host such as `https://a.com.other.net`; grant the exact host names",
+      "`Net` \"https://a.com*\" is a text prefix, and also admits a host such as \"https://a.com.other.net\"; grant the exact host names",
     ]
     (remarksOf [("Net", Elements ["https://a.com*"])]),
   expectEqual
     []
-    (remarksOf [("Net", Elements ["https://a.com/api/*", "https://*", "*"])]),
+    (remarksOf [
+      (
+        "Net",
+        Elements [
+          "https://a.com/api/*",
+          "https://*",
+          "*",
+          "https://a.com:8080*",
+          "a.com:*",
+          "https://a.com?q=*",
+          "https://[::1]*",
+        ],
+      ),
+    ]),
 ]
 
-test "a `*` that makes no pattern is remarked" = expectAll [
+test "a `*` that is an ordinary character is remarked" = expectAll [
   expectEqual
     [
-      "`Net` \"*.a.com\" is the one name it spells: only a `*` that ends an element makes a pattern, and one before the end is an ordinary character",
+      "`Net` \"*.a.com\" is the one name it spells: only a `*` that ends an element makes a pattern",
     ]
     (remarksOf [("Net", Elements ["*.a.com"])]),
+  expectEqual
+    [
+      "`Net` \"*.a.com\" is the one name it spells: only a `*` that ends an element makes a pattern",
+    ]
+    (remarksOf [("Net", Axes [("Host", Some ["*.a.com"])])]),
+  expectEqual
+    [
+      "`FileRead` \"in/**\" is a pattern by its last `*` alone: a `*` before the end of an element is an ordinary character",
+    ]
+    (remarksOf [("FileRead", Elements ["in/**", "in/*", "", "*"])]),
   expectEqual
     [
       "`Env` \"HOME*\" is the one variable of that name: `Env` takes exact names and no pattern; `Env = true` grants every variable",
     ]
     (remarksOf [("Env", Elements ["HOME*", "PATH"])]),
-  expectEqual [] (remarksOf [("FileRead", Elements ["in/*", "", "*"])]),
+  expectEqual [] (remarksOf [("Var", Elements ["a*b", "a*"])]),
 ]
+
+test "a remark writes a character a reader cannot see as its escape" =
+  expectEqual
+    [
+      "`FileRead` \"in/\\u202e*x\" is the one name it spells: only a `*` that ends an element makes a pattern",
+    ]
+    (remarksOf [("FileRead", Elements ["in/\u{202e}*x"])])
 
 test "a `Net` host pattern is remarked once, on the key and on the axis" = expectAll
   [
     expectEqual
       [
-        "`Net` \"api.example.com*\" is a text prefix, and also admits a host such as `api.example.com.other.net`; grant the exact host names",
+        "`Net` \"api.example.com*\" is a text prefix, and also admits a host such as \"api.example.com.other.net\"; grant the exact host names",
       ]
       (remarksOf [("Net", Elements ["api.example.com*"])]),
     expectEqual
