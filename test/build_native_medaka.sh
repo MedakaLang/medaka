@@ -102,12 +102,12 @@ SKIP_CLI_LINK_IF_FRESH="${SKIP_CLI_LINK_IF_FRESH:-0}"
 #
 # What differs from two stages is the machine code of ./medaka: it is the work of the
 # builder's code generator, where two stages give the tree's own. So two stages are
-# taken whenever that could matter or one cannot be:
+# taken whenever that is asked for, is found to matter, or one cannot be:
 #   MEDAKA_TWO_STAGE=1, or CI set (the fixpoint, the seed and a release are two-stage);
 #   FORCE_EMITTER_REBUILD=1, an explicit output path, MEDAKA_LINK_ENTRY;
-#   compiler/backend or compiler/ir differs from the builder's (FP_BACKEND). An
-#     edit under runtime/ alone takes one stage unless it changes the stdlib package
-#     the new binary emits (see THE RUNTIME IN ONE STAGE);
+#   the builder's code generator (compiler/backend, compiler/ir, runtime/) is not
+#     this tree's and the two print different IR for the stdlib package (see THE
+#     CODE GENERATOR IN ONE STAGE);
 #   no builder is kept yet, or it crashed, or its IR does not fit the runtime's ABI.
 # A two-stage build leaves its ./medaka as the builder of the builds after it, so the
 # builder changes only then. That is deliberate: what the builder keeps between runs
@@ -127,7 +127,7 @@ BUILDER_BACKEND_STAMP="$BUILDER_DIR/backend.srcstamp"
 # one-stage link needs a package before the binary that emits this tree's exists.
 PKG_KEEP_DIR="$ROOT/.medaka/package"
 # The digest of the runtime/ the kept package's emitter was linked with (see THE
-# RUNTIME IN ONE STAGE).
+# CODE GENERATOR IN ONE STAGE).
 PKG_KEEP_RUNTIME="$PKG_KEEP_DIR/runtime"
 
 # ---- PARALLEL CODEGEN: ThinLTO on BOTH links (issues #2681, #2725) --------------
@@ -1035,36 +1035,37 @@ FROM_SEED=0
 [ "${MEDAKA_EMITTER_FROM_SEED:-}" = "1" ] && [ -x "$EMITTER" ] && FROM_SEED=1
 SEED_STAGE=0
 
-# ---- THE RUNTIME IN ONE STAGE ---------------------------------------------------
+# ---- THE CODE GENERATOR IN ONE STAGE --------------------------------------------
 #
-# A builder whose runtime/ is not this tree's is still taken for one stage
-# (builder_fits). What that assumes is that it prints the IR this tree's own emitter
-# would, and an emitter is a program on the runtime: it prints a float literal with
-# the runtime's `floatToString`, for one. So the assumption is checked on a program
-# the build emits anyway. The binary a one-stage build links is this tree's emitter,
-# runtime included, and it emits the stdlib package; the builder emits the package
-# too, beside the link, from the same sources. When the two texts differ the build
-# starts again with two stages. When they are the same, 20 MB of IR came out the
-# same on both runtimes, and $PKG_KEEP_RUNTIME then names this tree's, so the builds
-# after this one do not ask again.
+# A builder whose code generator is not this tree's is still taken for one stage.
+# What that assumes is that it prints the IR this tree's own emitter would, and the
+# assumption is checked on a program the build emits anyway. The binary a one-stage
+# build links is this tree's emitter, passes and runtime included, and it emits the
+# stdlib package; the builder emits the package too, beside the link, from the same
+# sources. When the two texts differ the build starts again with two stages. When
+# they are the same, 20 MB of IR came out the same from both code generators, the
+# package linked is the text both print, and ./medaka stands: its behaviour is this
+# tree's source, and its own machine code is the builder's, as after any one-stage
+# build.
+#
+# The check is made in every build whose builder has other passes (compiler/backend,
+# compiler/ir) than this tree's: a stdlib edit may bring the first use of what the
+# two lower differently. For a builder that differs in runtime/ alone it is made
+# once: an emitter is a program on the runtime (it prints a float literal with the
+# runtime's `floatToString`, for one), and $PKG_KEEP_RUNTIME names the runtime the
+# two last printed the same package on.
 #
 # The texts also differ when the builder's front end and this tree's lower the
-# stdlib differently, which is no fault of the runtime. Two stages are right then
-# too: they are what gives the tree's own lowering.
+# stdlib differently, which is no fault of the code generator. Two stages are right
+# then too: they are what gives the tree's own lowering.
 #
-# runtime_unvouched: the builder's runtime/ is not this tree's, and the two have
-# not yet printed the same package.
-runtime_unvouched() {
-  [ "$(cat "$BUILDER_STAMP" 2>/dev/null)" != "$FP_CODEGEN" ] \
-    && [ "$(cat "$PKG_KEEP_RUNTIME" 2>/dev/null)" != "$FP_RUNTIME" ]
-}
-
-# builder_fits: the kept builder prints this tree's IR. Its compiler/backend and
-# compiler/ir are this tree's; its runtime/ need not be: the link takes this tree's
-# runtime, and the package says whether the runtime changed what an emitter prints
-# (THE RUNTIME IN ONE STAGE). A builder whose stamp names the whole code generator gets
-# the stamp of the half.
-builder_fits() {
+# What one stage leaves untried is this tree's code generator on the compiler's own
+# source. MEDAKA_TWO_STAGE=1 asks for that, and CI always takes it.
+#
+# builder_same_passes: the kept builder's compiler/backend and compiler/ir are this
+# tree's. A builder whose stamp names the whole code generator gets the stamp of the
+# half.
+builder_same_passes() {
   [ -x "$BUILDER" ] || return 1
   if [ "$(cat "$BUILDER_STAMP" 2>/dev/null)" = "$FP_CODEGEN" ]; then
     [ "$(cat "$BUILDER_BACKEND_STAMP" 2>/dev/null)" = "$FP_BACKEND" ] \
@@ -1074,13 +1075,23 @@ builder_fits() {
   [ "$(cat "$BUILDER_BACKEND_STAMP" 2>/dev/null)" = "$FP_BACKEND" ]
 }
 
+# codegen_unvouched: the builder's code generator is not this tree's, and nothing
+# yet says the two print the same package from these sources.
+BUILDER_SAME_PASSES=0
+builder_same_passes && BUILDER_SAME_PASSES=1
+codegen_unvouched() {
+  [ "$(cat "$BUILDER_STAMP" 2>/dev/null)" != "$FP_CODEGEN" ] || return 1
+  [ "$BUILDER_SAME_PASSES" != "1" ] || [ "$(cat "$PKG_KEEP_RUNTIME" 2>/dev/null)" != "$FP_RUNTIME" ]
+}
+
 # A tree with no builder for its code generator takes the box's (see BUILDER_KEY).
 # Not when two stages were asked for, and not in CI, which keeps no builder.
 if [ "$MEDAKA_TWO_STAGE" != "1" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -z "${CI:-}" ] \
    && [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] && [ -n "$PCG_BIN" ] \
-   && ! builder_fits \
+   && [ "$BUILDER_SAME_PASSES" != "1" ] \
    && [ -n "$CACHE_DIR" ] && [ -f "$CACHE_DIR/$BUILDER_KEY.bin" ]; then
   if builder_take; then
+    BUILDER_SAME_PASSES=1
     echo "builder: taken from the build cache ($BUILDER_KEY), a medaka built from a tested commit of main with this tree's code generator."
   fi
 fi
@@ -1090,7 +1101,7 @@ fi
 ONE_STAGE=0
 if [ "$MEDAKA_TWO_STAGE" != "1" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] \
    && [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] && [ -n "$PCG_BIN" ] \
-   && [ -s "$PKG_KEEP_DIR/package.o" ] && builder_fits; then
+   && [ -s "$PKG_KEEP_DIR/package.o" ] && [ -x "$BUILDER" ]; then
   ONE_STAGE=1
 fi
 [ "$ONE_STAGE" = "1" ] || cold_start
@@ -1843,6 +1854,8 @@ case "$(uname -s)" in
 esac
 
 # pkg_build <dir> <-O level>: leaves <dir>/package.o, or the reason in <dir>/error.
+# 2, with nothing compiled, when the builder is printing the package too
+# (BUILDER_PKG_PID) and its text is not this one: see THE CODE GENERATOR IN ONE STAGE.
 # PKG_WITH, when set, is a `medaka` to emit it with in place of $EMITTER.
 PKG_WITH=""
 # No collection headroom for this emit (runtime/medaka_gc_headroom.c says why).
@@ -1932,6 +1945,11 @@ pkg_build() {
   if ! abi_matches "$_pk_dir/package"; then
     echo "package IR does not match runtime ABI $ABI_VERSION" > "$_pk_dir/error"
     return 1
+  fi
+  # Compared before it is compiled: text that differs is compiled by the two-stage
+  # build that follows, beside its CLI emit.
+  if [ -n "${BUILDER_PKG_PID:-}" ]; then
+    wait "$BUILDER_PKG_PID" && cmp -s "$_pk_dir/builder.package" "$_pk_dir/package" || return 2
   fi
   _pk_t1="$(date +%s)"
   ( cd "$_pk_dir" || exit 1
@@ -2023,10 +2041,10 @@ module_store_evict() {
 # diagnostic, in ERR_FILE). 4: it crashed, or its IR is for another ABI.
 #
 # The builder runs without the Core lint unless MEDAKA_CORE_LINT says otherwise. The
-# lint checks the passes of the compiler that runs it, and a one-stage build's
-# builder has this tree's passes (FP_BACKEND) from an earlier build: a two-stage
-# build, which CI takes, lints the same passes over the same program in the
-# tree's own compiler (emit_graph). Off, the emit of
+# lint checks the passes of the compiler that runs it, which are the builder's
+# here. This tree's passes are linted where they run: over the stdlib package the
+# new binary emits in every one-stage build, and over the same program in the
+# tree's own compiler in a two-stage build, which CI takes (emit_graph). Off, the emit of
 # the CLI graph took 47.7 s and 62.5 CPU-s against 55.2 s and 71 with it on
 # (2026-12-22, two alternating pairs), and printed the same IR.
 #
@@ -2320,7 +2338,11 @@ fi
 EMITTER_CURRENT=1
 }
 if [ "$ONE_STAGE" = "1" ]; then
-  echo "stage A: not taken — $BUILDER compiles this tree (one stage; MEDAKA_TWO_STAGE=1 for two)."
+  if [ "$BUILDER_SAME_PASSES" = "1" ]; then
+    echo "stage A: not taken — $BUILDER compiles this tree (one stage; MEDAKA_TWO_STAGE=1 for two)."
+  else
+    echo "stage A: not taken — $BUILDER compiles this tree, and its code generator is an earlier one: one stage stands if both print the same stdlib package (MEDAKA_TWO_STAGE=1 for two)."
+  fi
 else
   stage_a
 fi
@@ -2432,10 +2454,10 @@ else
       stage_a
     fi
   fi
-  # See THE RUNTIME IN ONE STAGE: the builder's text of the package, for the
+  # See THE CODE GENERATOR IN ONE STAGE: the builder's text of the package, for the
   # comparison after the link.
   BUILDER_PKG_PID=""
-  if [ "$ONE_STAGE" = "1" ] && [ "$PKG_KEPT" != "1" ] && runtime_unvouched; then
+  if [ "$ONE_STAGE" = "1" ] && [ "$PKG_KEPT" != "1" ] && codegen_unvouched; then
     ( PKG_WITH="$BUILDER"; pkg_emit > "$PKG_DIR/builder.package" 2>"$PKG_DIR/builder.error" ) &
     BUILDER_PKG_PID=$!
   fi
@@ -2566,25 +2588,25 @@ else
     # so they run side by side.
     iface_begin "$OUT_NEW"
     PKG_WITH="$OUT_NEW"
-    if ! pkg_build "$PKG_DIR" "$CLI_OPT"; then
+    pkg_build "$PKG_DIR" "$CLI_OPT"
+    _pb_rc=$?
+    # See THE CODE GENERATOR IN ONE STAGE. The emitter is the binary this build linked.
+    if [ "$_pb_rc" = 2 ]; then
+      echo "stage B: package: the builder, whose code generator is not this tree's, prints other IR for it than this tree's emitter, so this build starts again with two stages."
+      iface_drop
+      rm -f "$OUT_NEW"
+      rm -rf "$WORK"
+      exec env MEDAKA_TWO_STAGE=1 sh "$ROOT/test/build_native_medaka.sh"
+    fi
+    if [ "$_pb_rc" != 0 ]; then
       iface_drop
       rm -f "$OUT_NEW"
       echo "FAIL (stdlib package, emitted by the new binary): $(cat "$PKG_DIR/error" 2>/dev/null)"; exit 1
     fi
     PKG_WITH=""
     echo "stage B: package: $(cat "$PKG_DIR/summary")."
-    # See THE RUNTIME IN ONE STAGE. The emitter is the binary this build linked.
-    if [ -n "$BUILDER_PKG_PID" ]; then
-      if wait "$BUILDER_PKG_PID" && cmp -s "$PKG_DIR/builder.package" "$PKG_DIR/package"; then
-        echo "stage B: package: the builder, linked with another runtime/, prints the same IR for it as this tree's emitter."
-      else
-        echo "stage B: package: the builder, linked with another runtime/, prints other IR for it than this tree's emitter, so this build starts again with two stages."
-        iface_drop
-        rm -f "$OUT_NEW"
-        rm -rf "$WORK"
-        exec env MEDAKA_TWO_STAGE=1 sh "$ROOT/test/build_native_medaka.sh"
-      fi
-    fi
+    [ -z "$BUILDER_PKG_PID" ] \
+      || echo "stage B: package: the builder, whose code generator is not this tree's, prints the same IR for it as this tree's emitter, so one stage stands."
     if cmp -s "$PKG_DIR/package.o" "$PKG_O"; then
       echo "stage B: package: the same object as the one linked."
     else
@@ -2612,7 +2634,11 @@ else
   fi
   echo "stage B: built $OUT ($PCG_MODE_USED, $(( $(date +%s) - STAGE_B_T0 ))s for emit + link)."
   if [ -n "$CLI_KEY" ]; then
-    if [ "$ONE_STAGE" = "1" ]; then cache_put "$CLI_KEY_ONE" "$OUT"; else cache_put "$CLI_KEY" "$OUT"; fi
+    # A one-stage binary is shared under the code generator that printed it, which
+    # the key names as this tree's: one a builder with other passes printed stays
+    # in its tree.
+    if [ "$ONE_STAGE" != "1" ]; then cache_put "$CLI_KEY" "$OUT"
+    elif [ "$BUILDER_SAME_PASSES" = "1" ]; then cache_put "$CLI_KEY_ONE" "$OUT"; fi
   fi
   # Keep the package for the next one-stage link, under its key only when this
   # tree's emitter made it from sources that did not move.
