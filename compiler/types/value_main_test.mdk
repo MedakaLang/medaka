@@ -8,7 +8,7 @@ import frontend.ast.{
   Decl(..), Expr(..), Ident(..), Loc(..), NameRef(..), Ns(..),
   identOriginBuiltin, noBinderId
 }
-import types.value_main.{MainSpelling(..), mainUseSite}
+import types.value_main.{MainSpelling(..), MainUser(..), mainUseSite}
 
 ownMain : List MainSpelling
 ownMain = [MainSpelling { msName = "main", msOwner = None }]
@@ -27,7 +27,9 @@ declUsing occurrence =
 -- Where the first use of the module's own `main` is reported, as `line:column`.
 useAt : Expr -> Option (Option String)
 useAt occurrence =
-  map (fst >> map lineColumn) (mainUseSite ownMain [declUsing occurrence])
+  map
+    ((at, _, _) => map lineColumn at)
+    (mainUseSite ownMain [declUsing occurrence])
 
 lineColumn : Loc -> String
 lineColumn (Loc _ line col _ _) = "\{line}:\{col}"
@@ -65,4 +67,32 @@ test "a local of that name is no use, and does not hide a use beside it" = expec
     labelFail
       "the local, then the top-level main"
       (expectEqual (Some (Some "5:2")) (useAt shadowThenUse)),
+  ]
+
+-- Whose use the first one among [decls] is.
+userIn : List Decl -> Option (Option String, Bool)
+userIn decls =
+  map
+    ((at, _, user) => match user
+      MainItself => (map lineColumn at, True)
+      AnotherBinding => (map lineColumn at, False))
+    (mainUseSite ownMain decls)
+
+mainUsing : Expr -> Decl
+mainUsing occurrence =
+  DFunDef False "main" [] (ELoc useSite occurrence) declSite noBinderId
+
+test "main's own body is a user of main, told apart from another binding" = expectAll
+  [
+    labelFail
+      "main reads main"
+      (expectEqual (Some (Some "4:10", True)) (userIn [mainUsing stampedMain])),
+    labelFail
+      "another binding reads main"
+      (expectEqual
+        (Some (Some "4:10", False))
+        (userIn [declUsing stampedMain])),
+    labelFail
+      "a local named main inside main"
+      (expectEqual None (userIn [mainUsing (ERef "main" (Local noBinderId))])),
   ]
