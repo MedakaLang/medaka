@@ -24,6 +24,7 @@ static long long fail(int kind, int err, const char *message) {
   long long *tuple = mdk_alloc(4 * sizeof(long long));
   tuple[0] = MDK_TUPLE_TAG; tuple[1] = box_int(kind); tuple[2] = box_int(err);
   tuple[3] = mdk_runtime_string(message);
+  mdk_gc_wb(tuple);
   return mdk_err((long long)tuple);
 }
 static long long stale(void) { return fail(MDK_STDIO_CLOSED, 0, "stdio channel closed"); }

@@ -1,0 +1,18 @@
+-- A list built front to back: each cell is allocated with its tail unset, and
+-- the tail is stored once the next cell exists, after the allocations of the
+-- next element. A collection between the two has marked the cell by then.
+build : Int -> List Int -> List Int
+build 0 acc = acc
+build n acc = build (n - 1) (n :: acc)
+
+expand : Int -> List (List Int)
+expand n = if n <= 0 then [] else build 3 [n] :: expand (n - 1)
+
+pairs : List (List Int) -> List (Int, Int)
+pairs [] = []
+pairs (xs :: rest) = (length xs, sum xs) :: pairs rest
+
+main =
+  let rows = pairs (expand 30000)
+  println (length rows)
+  println (sum (map ((n, s) => n + s) rows))
