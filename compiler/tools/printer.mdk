@@ -86,7 +86,7 @@ import frontend.ast.{
 import frontend.ast_walk.{childExprs}
 import support.util.{
   u64HalvesHex, i64HalvesLiteral, zipL, joinWith, listLen, allList, isEmptyL,
-  isNonEmptyL, escOneHex2, dedup, lookupAssoc, reverseL
+  isNonEmptyL, escOneHex2, dedup, initList, lookupAssoc, reverseL
 }
 import array.{partitionPoint}
 import list.{last, sortBy}
@@ -1399,13 +1399,8 @@ isHuggableArg e = match stripLocE e
 appHugsLast : Expr -> Bool
 appHugsLast e = match collectApp [] e
   (_, args) => match last args
-    Some lastArg => isHuggableArg lastArg && allList isSimpleArg (initOf args)
+    Some lastArg => isHuggableArg lastArg && allList isSimpleArg (initList args)
     None => False
-
-initOf : List a -> List a
-initOf [] = []
-initOf [_] = []
-initOf (x :: xs) = x :: initOf xs
 
 isSimpleArg : Expr -> Bool
 isSimpleArg e = not (isHuggableArg e)
@@ -1645,7 +1640,7 @@ interpPartDoc (InterpStr s) = text (stringEscaped s)
 interpPartDoc (InterpExpr e) =
   Cat (text "\\{") (Cat (flatDoc (printExpr precTop e)) (text "}"))
 
--- OCaml `String.escaped`: backslash, quote, \n \t \r (printable passthrough).
+-- Escapes backslash, quote, \n, \t and \r; a printable character is itself.
 stringEscaped : String -> String
 stringEscaped s = stringConcat (escSChars hiddenInSource (stringToChars s))
 
@@ -2309,7 +2304,7 @@ printAppSpine e = match collectApp [] e
     let headD = printExpr precPostfix head
     let ps = argPiecesIndexed head args
     if appHugsLast e && not (anyCommented ps) then
-      let initOuts = pieceDocs noSep (argPiecesIndexed head (initOf args))
+      let initOuts = pieceDocs noSep (argPiecesIndexed head (initList args))
       let initDocs = map pieceOutDoc initOuts
       match last args
         Some lastArg => match lastArgDocs head (argBefore head args) lastArg
@@ -2338,7 +2333,7 @@ printAppSpine e = match collectApp [] e
 
 -- What the spine prints just ahead of its last argument.
 argBefore : Expr -> List Expr -> Expr
-argBefore head args = optionOr head (last (initOf args))
+argBefore head args = optionOr head (last (initList args))
 
 -- The last argument of a hugging application, as (open, closed): the open
 -- form renders broken (`(x =>` with the body below, `[` with the elements
