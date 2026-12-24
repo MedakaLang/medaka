@@ -10,3 +10,4 @@ sign n
   | True = "zero"
 
 main = sign 5 ++ sign (0 - 3) ++ sign 0
+-- prelude: core

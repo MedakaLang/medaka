@@ -1,0 +1,16 @@
+-- A list builder whose recursive call sits under the local values its guards
+-- share runs in constant stack: the list is longer than any engine's stack is
+-- deep.
+
+doubled : Int -> List Int
+doubled n
+  | n <= 0 = []
+  | n % 3 == 0 = doubled m
+  | otherwise = y :: doubled m
+  where
+    y = n * 2
+    m = n - 1
+
+main =
+  println (debug (doubled 5))
+  println (debug (length (doubled 300000)))

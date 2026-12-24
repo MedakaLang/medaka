@@ -10,8 +10,9 @@ import driver.build_cmd.{
   BuildProfile(..), ScratchManifestError(..), ScratchProbe(..), cleanupTempDir,
   makeTempDir, profileClang, gcStaticLibs, gcSharedLibs, scratchCandidatesFrom,
   missingLibMsg, scratchManifestText, scratchProbeManifest, detectGC,
-  detectGCPrefix, keptBySystem
+  detectGCPrefix, keptBySystem, lldBeside, makeScratchIn
 }
+import driver.cc_version.{installedDir}
 import string.{contains}
 import support.path.{hostText}
 import support.util.{envOr}
@@ -324,3 +325,48 @@ test "a directory of /dev or /proc holds the system's links, and no other does" 
       [False, False, False, False]
       (map keptBySystem ["/", "/devices", "/home/u/dev", "/procedures/x"]),
   ]
+
+clangText : String -> String
+clangText dir =
+  "Debian clang version 21.1.8\nTarget: x86_64-pc-linux-gnu\nThread model: posix\nInstalledDir: \{dir}\n"
+
+test "the installed directory of a clang is read off its version text, and a gcc names none" = expectAll
+  [
+    expectEqual
+      (Some "/usr/lib/llvm-21/bin")
+      (installedDir (clangText "/usr/lib/llvm-21/bin")),
+    expectEqual None (installedDir "gcc (Debian 14.2.0-19) 14.2.0\n"),
+  ]
+
+test "lld is taken unasked only when a program of that name stands beside clang" =
+  match makeTempDir ()
+    Err e => fail e
+    Ok dir =>
+      let absent = lldBeside (clangText dir)
+      let staged = writeFile "\{dir}/ld.lld" "#!/bin/sh\n"
+      let unrunnable = lldBeside (clangText dir)
+      let mode = runCommand "chmod" ["755", "\{dir}/ld.lld"]
+      let present = lldBeside (clangText dir)
+      let unnamed = lldBeside "gcc (Debian 14.2.0-19) 14.2.0\n"
+      cleanupTempDir dir
+      match (staged, mode)
+        (Ok _, Ok (0, _, _)) =>
+          expectEqual
+            [False, False, True, False]
+            [absent, unrunnable, present, unnamed]
+        _ => fail "could not stage the linker"
+
+test "a scratch root is made when absent, and one that cannot be is named" =
+  match makeTempDir ()
+    Err e => fail e
+    Ok dir =>
+      let made = makeScratchIn "\{dir}/new/root"
+      let exists = fileExists (optionOr "" (toOption made))
+      let staged = writeFile "\{dir}/file" ""
+      let refused = makeScratchIn "\{dir}/file"
+      cleanupTempDir dir
+      expectAll [
+        expectEqual (Ok ()) staged,
+        expectTrue exists,
+        expectEqual (Err "cannot use scratch root \{dir}/file") refused,
+      ]

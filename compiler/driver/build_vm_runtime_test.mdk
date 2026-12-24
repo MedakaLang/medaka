@@ -1,4 +1,6 @@
-import driver.build_vm_runtime.{linkVmRuntime, archiveValid, runtimeUnitArchive}
+import driver.build_vm_runtime.{
+  linkVmRuntime, archiveValid, runtimeUnitArchive, touchEach
+}
 import io.{runCommandOk}
 import test_process.{withScratchDir}
 import test.{expectAll, expectEqual, expectNotEqual, expectTrue, fail}
@@ -110,6 +112,26 @@ test "runtime unit archive is reused until the unit's source or header changes" 
           expectEqual header repaired,
           expectEqual "43\n" repairedOutput,
           expectEqual (temporary ++ "/probe.a") uncached,
+        ])
+    match check
+      Ok result => result
+      Err reason => fail reason)
+
+test "touching cache entries moves their time to now and stops at a missing one" = withScratchDir
+  (directory =>
+    let old = directory ++ "/old"
+    let check = do
+      _ <- writeFile old "kept"
+      _ <- setModifiedTime old 1000.0
+      let started = wallTimeSec ()
+      _ <- touchEach [old]
+      (_, _, _, touched) <- statFile old
+      text <- readFile old
+      Ok
+        (expectAll [
+          expectTrue (touched >= started - 2.0),
+          expectEqual "kept" text,
+          expectTrue (isErr (touchEach [directory ++ "/none", old])),
         ])
     match check
       Ok result => result

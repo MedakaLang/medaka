@@ -378,6 +378,10 @@ bounds in force, as it holds a file operation, by the real file that would run:
   outside it is refused.
 - What is executed is the file that was judged, by its canonical path, with
   `argv[0]` as the call wrote it. The name is not looked up again.
+- A program written with a trailing `/` is judged as the path it is and then
+  starts nothing, as it starts nothing under no bound: the system takes such
+  a name for a directory, and the canonical form, which has lost the `/`,
+  would name a program.
 - A name that `PATH` gives no program for has no file to judge. It is judged by
   its text: an exact name admits itself, a name pattern the names it begins, and
   `*` every name. When every authority admits it the call has the result it has
@@ -1424,7 +1428,10 @@ patterns other than `⊤`. Two kinds agree only when both or neither carry the
 Kind annotations bind parameters on `data`, `newtype`, type-alias and
 `interface` heads. Impl heads and `requires` clauses apply constructors;
 their kinds follow from those constructors and the interface declaration.
-Signature variables likewise obtain kinds from their uses.
+Signature variables likewise obtain kinds from their uses. All the uses of one
+variable in one signature, annotation, method type or impl head give it one kind:
+a name written both as a row, `<e>` or `<Stdout | e>`, and as a type, the parameter
+in `(Unit -> <e> Int) -> e -> <e> e`, is refused with `T-EFFECT-KIND-MISMATCH`.
 
 ### 6.3 Partial annotations
 

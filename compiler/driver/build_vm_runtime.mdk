@@ -110,8 +110,16 @@ reused : String -> <IO> String
 reused path =
   bestEffort
     "a stale mtime only lets the entry age out early; the next build repopulates it"
-    (runCommandOk "touch" [path])
+    (touchEach [path])
   path
+
+-- Sets each file's modification time to now, stopping at the first that refuses.
+export
+touchEach : List String -> <IO> Result String Unit
+touchEach [] = Ok ()
+touchEach (path :: rest) = do
+  _ <- setModifiedTime path (wallTimeSec ())
+  touchEach rest
 
 -- VM objects have their own cache: the ordinary runtime object does not include them.
 -- Hash every C source and header, including generated adapters, before reusing an archive.

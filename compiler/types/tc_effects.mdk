@@ -950,8 +950,8 @@ methodEffRetOccs mctx scope t0 = go t0
 -- The predicate: return-position effect tail vars minus argument-carried ones.
 -- An effect var is argument-carried — hence soundly pinned at every call site —
 -- ONLY by a ROW-KINDED occurrence in an argument. The test is kind-aware, NOT
--- name-based: a Row-kinded effect var and a Type-kinded type var may share a
--- spelling yet be independent variables, so a Type-kinded `e` in `List e` /
+-- name-based: a signature that writes one name at both kinds is refused where it is
+-- declared (`reportMixedVariables`), and here a Type-kinded `e` in `List e` /
 -- `Box e` pins NOTHING about the return row `<e>` — counting it would relaunder
 -- the effect (#784). The two sound argument-carriers:
 --   * a callback's latent arrow effect (`(a -> <e> b)`) — a Row-kinded effect

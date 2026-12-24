@@ -10,3 +10,4 @@ applyAll f xs = match xs
 unboxAll bs = applyAll ((Box x) => x) bs
 
 main = intToString (unboxAll [Box 5, Box 7, Box 11])
+-- prelude: core

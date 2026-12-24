@@ -37,7 +37,7 @@ import tools.probe_transcript.{testRecordEnv}
 -- as the run names them, how the build compared with its sources
 -- when the run began, and how to compare them again. [prelude] is what every load
 -- reads besides its imports, by path.
-data TestRecord = TestRecord {
+export data TestRecord = TestRecord {
   path : String,
   target : String,
   stdlibDir : String,
@@ -157,7 +157,7 @@ readJson sources =
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
 (DUse false (UseGroup ("tools" "mcp_identity") ((mem "workerIdentity" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "testRecordEnv" false))))
-(DData Private "TestRecord" () ((variant "TestRecord" (ConNamed (field "path" (TyCon "String")) (field "target" (TyCon "String")) (field "stdlibDir" (TyCon "String")) (field "began" (TyCon "BuildSources")) (field "compare" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "BuildSources")))) (field "selected" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int"))))) (field "prelude" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))) ())
+(DData Abstract "TestRecord" () ((variant "TestRecord" (ConNamed (field "path" (TyCon "String")) (field "target" (TyCon "String")) (field "stdlibDir" (TyCon "String")) (field "began" (TyCon "BuildSources")) (field "compare" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "BuildSources")))) (field "selected" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int"))))) (field "prelude" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))) ())
 (DTypeSig false "sourcesRead" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyCon "OrdMap") (TyCon "String")))))
 (DFunDef false "sourcesRead" () (EApp (EVar "Ref") (EVar "None")))
 (DTypeSig true "openTestRecord" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "BuildSources"))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "TestRecord")))))))
@@ -186,7 +186,7 @@ readJson sources =
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
 (DUse false (UseGroup ("tools" "mcp_identity") ((mem "workerIdentity" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "testRecordEnv" false))))
-(DData Private "TestRecord" () ((variant "TestRecord" (ConNamed (field "path" (TyCon "String")) (field "target" (TyCon "String")) (field "stdlibDir" (TyCon "String")) (field "began" (TyCon "BuildSources")) (field "compare" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "BuildSources")))) (field "selected" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int"))))) (field "prelude" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))) ())
+(DData Abstract "TestRecord" () ((variant "TestRecord" (ConNamed (field "path" (TyCon "String")) (field "target" (TyCon "String")) (field "stdlibDir" (TyCon "String")) (field "began" (TyCon "BuildSources")) (field "compare" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "BuildSources")))) (field "selected" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int"))))) (field "prelude" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))) ())
 (DTypeSig false "sourcesRead" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyCon "OrdMap") (TyCon "String")))))
 (DFunDef false "sourcesRead" () (EApp (EVar "Ref") (EVar "None")))
 (DTypeSig true "openTestRecord" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "BuildSources"))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "TestRecord")))))))

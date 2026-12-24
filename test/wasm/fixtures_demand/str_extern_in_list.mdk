@@ -5,3 +5,4 @@ hd xs = match xs
   f :: _ => f
 
 main = hd [stringLength (intToString 99)]
+-- prelude: core

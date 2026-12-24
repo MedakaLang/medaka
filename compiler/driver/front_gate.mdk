@@ -40,8 +40,9 @@ import driver.diagnostics.{
   relDiagPath,
   hintResErrorPairs,
   mainEntryError,
+  ppDiagOrBare,
   ppDiagCliLines,
-  loadErrorText,
+  loadErrorDiag,
   ppDiagCliSrc,
   ppMainEntryError,
   ppResolveErrorsByFile,
@@ -84,11 +85,26 @@ ppParseError src file e =
 -- parse error first.
 export
 loadFailureText : String -> String -> String -> LoadError -> <IO> String
-loadFailureText stdlibDir tsrc target (lerr@(LoadParseFailed _ _ _)) =
-  loadErrorText (Some stdlibDir) tsrc target lerr
-loadFailureText stdlibDir tsrc target lerr = match parseResult tsrc
-  Err e => ppParseError tsrc target e
-  Ok _ => loadErrorText (Some stdlibDir) tsrc target lerr
+loadFailureText stdlibDir tsrc target lerr =
+  let (file, src, d) = loadFailureDiag stdlibDir tsrc target lerr
+  ppDiagOrBare (ppDiagCliSrc src file) d
+
+-- The same failure as the diagnostic a `--json` envelope carries, with the file it
+-- belongs to and that file's source.
+export
+loadFailureDiag : String ->
+  String ->
+  String ->
+  LoadError ->
+  <IO> (String, String, Diag)
+loadFailureDiag stdlibDir tsrc target lerr = match (lerr, parseResult tsrc)
+  (LoadParseFailed _ _ _, _) => loadErrorDiag (Some stdlibDir) tsrc target lerr
+  (_, Err e) => (
+    target,
+    tsrc,
+    parseDiagnosticToDiag target (parseErrorDiagnostic e),
+  )
+  _ => loadErrorDiag (Some stdlibDir) tsrc target lerr
 
 -- The text of the parse error [e] of [target], for a verb that parses its target
 -- before it loads one: what `loadFailureText` prints for the load.

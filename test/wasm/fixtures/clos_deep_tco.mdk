@@ -4,3 +4,4 @@
 -- agrees exactly. The IR-shape gate asserts $loop's tail emits return_call.
 loop n acc = if n == 0 then acc else loop (n - 1) (if acc >= 1000000 then 0 else acc + 1)
 main = loop 5000000 0
+-- prelude: core

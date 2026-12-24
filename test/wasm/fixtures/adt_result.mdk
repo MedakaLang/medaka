@@ -4,3 +4,4 @@ collapse r = match r
   Err e => 0 - e
 
 main = collapse (Err 5)
+-- prelude: core

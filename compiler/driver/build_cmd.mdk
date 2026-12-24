@@ -25,7 +25,7 @@
 -- the emitter's own diagnostic surfaced.
 
 import support.path.{hostTextAt}
-import fs.{makeDirAll}
+import fs.{findProgram, makeDirAll}
 import support.diag_codes.{DiagCode(..)}
 import support.util.{joinWith, joinNl, envOr, splitOnChar, gitAsksOnly}
 import string.{
@@ -34,9 +34,9 @@ import string.{
 import support.stage_count.{forwardStageLines}
 import io.{runCommandOk}
 import driver.build_vm_runtime.{
-  fileDigest, inputDigest, linkVmRuntime, runtimeUnitArchive
+  fileDigest, inputDigest, linkVmRuntime, runtimeUnitArchive, touchEach
 }
-import driver.cc_version.{ccVersion, ccVersionText}
+import driver.cc_version.{ccVersion, ccVersionText, installedDir}
 import driver.interface_files.{
   PreludeInputs(..),
   preludeCompilerEnv,
@@ -394,24 +394,34 @@ firstScratchDir (root :: rest) = match makeScratchIn root
 rootedDir : String -> <IO> String
 rootedDir dir = if startsWith "/" dir then dir else canonicalOrSelf dir
 
+-- A root that exists and can be written to takes the directory at once; any
+-- other is made first, or refused by name.
+makeScratchIn : String -> <IO> Result String String
+makeScratchIn root = match scratchDirIn root
+  Ok dir => Ok dir
+  Err _ => makeRootedScratch root
+
 -- `mkdir -p` alone succeeds on a directory the user cannot write to, so the
 -- write test is part of the same probe.
-makeScratchIn : String -> <IO> Result String String
-makeScratchIn root = match runCommand "sh" [
+makeRootedScratch : String -> <IO> Result String String
+makeRootedScratch root = match runCommand "sh" [
   "-c",
   "mkdir -p \"$1\" 2>/dev/null && test -w \"$1\" || { echo \"cannot use scratch root $1\" >&2; exit 1; }",
   "sh",
   root,
 ]
   Err e => Err e
-  Ok (0, _, _) => do
-    (out, _) <- runCommandOk "mktemp" [
-      "-d",
-      joinPath root "medaka_build_XXXXXX",
-    ]
-    let dir = trimAscii out
-    if dir == "" then Err "mktemp -d printed no path" else Ok (rootedDir dir)
+  Ok (0, _, _) => scratchDirIn root
   Ok (_, _, err) => Err (trimAscii err)
+
+scratchDirIn : String -> <IO> Result String String
+scratchDirIn root = do
+  (out, _) <- runCommandOk "mktemp" [
+    "-d",
+    joinPath root "medaka_build_XXXXXX",
+  ]
+  let dir = trimAscii out
+  if dir == "" then Err "mktemp -d printed no path" else Ok (rootedDir dir)
 
 -- `mktemp -d` ignores TMPDIR once its template names a directory, so the root
 -- is spelled into the template.  Mirrors test/lib_scratch.sh's routing.
@@ -895,22 +905,36 @@ detectLto cc =
   if envOr "MEDAKA_NO_LTO" "" /= "" then
     None
   else match ccVersion cc
-    Ok (0, out, _) => if contains "clang" out then ltoLinker cc else None
+    Ok (0, out, _) => if contains "clang" out then ltoLinker cc out else None
     -- fail-open-by-design: a compiler that cannot report its version gets the
     -- plain link, which is what it got before ThinLTO existed.
     _ => None
 
-ltoLinker : String -> <IO> Option (List String)
-ltoLinker cc = if onDarwin () then Some [] else lldFlags cc
+ltoLinker : String -> String -> <IO> Option (List String)
+ltoLinker cc version =
+  if onDarwin () then
+    Some []
+  else if lldBeside version then
+    Some lldLinkFlags
+  else
+    lldFlags cc
+
+lldLinkFlags : List String
+lldLinkFlags = ["-fuse-ld=lld"]
+
+-- Whether an `ld.lld` stands in the directory the clang of [version] is
+-- installed in.  Clang always searches that directory, so it then resolves some
+-- `ld.lld`, and `-print-prog-name`, a clang start of about 20 ms, need not ask.
+lldBeside : String -> <IO> Bool
+lldBeside version = match installedDir version
+  Some dir if startsWith "/" dir => isSome (findProgram (joinPath dir "ld.lld"))
+  _ => False
 
 lldFlags : String -> <IO> Option (List String)
 lldFlags cc = match runCommand cc ["-print-prog-name=ld.lld"]
   Ok (0, out, _) =>
     let path = trimAscii out
-    if startsWith "/" path && fileExists path then
-      Some ["-fuse-ld=lld"]
-    else
-      None
+    if startsWith "/" path && fileExists path then Some lldLinkFlags else None
   -- fail-open-by-design: no lld is the plain link, not an error.
   _ => None
 
@@ -1073,6 +1097,8 @@ public export data BuildPaths = BuildPaths {
 --   boConfine = the binary holds itself to the manifest of its `main` before
 --              `main` runs (`driver.confine_profile`); the build verb alone
 --              sets it, and `--no-confine` unsets it.  Native only.
+--   boHostProfile = the profile the emitter child checks the program against,
+--              when it is not the selected one: a test probe's own host.
 public export data BuildOptions = BuildOptions {
   boKeepIr : Bool,
   boQuietEmit : Bool,
@@ -1083,6 +1109,7 @@ public export data BuildOptions = BuildOptions {
   boRealTarget : Option String,
   boStandIns : Option String,
   boConfine : Bool,
+  boHostProfile : Option TargetProfile,
 }
 
 -- Every switch off; a caller overrides only what it needs.
@@ -1098,6 +1125,7 @@ defaultBuildOptions = BuildOptions {
   boRealTarget = None,
   boStandIns = None,
   boConfine = False,
+  boHostProfile = None,
 }
 
 -- The `BuildPaths` of a compiled engine's probe build: root, `medaka` and `cc`
@@ -2256,7 +2284,7 @@ cachedRtObj cc rtC optFlag rtCflags =
         -- every build.
         bestEffort
           "refreshing the cache entry's mtime; a stale mtime only lets the entry age out early and the next build repopulates it"
-          (runCommand "touch" [objPath, rtObjDigestPath objPath])
+          (touchEach [objPath, rtObjDigestPath objPath])
         objPath
       else
         populateRtObj cc rtC optFlag rtCflags dir objPath
@@ -2639,8 +2667,9 @@ withPreludeCompiler prog args = match buildFingerprint ()
 -- front-end gate request by the same `env` idiom.  The child checks the program
 -- against that profile before it lowers anything
 -- (`entries/entry_support.runEmitWith`), so a program `check` would refuse
--- never reaches an emitter.  With no profile selected (a caller other than the
--- `build` verb) the child checks nothing.
+-- never reaches an emitter.  The profile is the one the options name
+-- (`boHostProfile`), else the selected one; with neither the child checks
+-- nothing.
 runEmitterFor : Option GateAsk ->
   BuildOptions ->
   String ->
@@ -2648,7 +2677,7 @@ runEmitterFor : Option GateAsk ->
   List String ->
   <IO> Result String (Int, String, String)
 runEmitterFor frontGate options diagPath prog args =
-  let profileSet = match !selectedProfile
+  let profileSet = match orElse options.boHostProfile !selectedProfile
     Some p => ["\{targetProfileEnv}=\{profileName p}"]
     None => []
   -- A build with no sibling pair must not inherit one: the child would drive an

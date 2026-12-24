@@ -1,5 +1,5 @@
 # META
-source_lines=448
+source_lines=461
 stages=DESUGAR,MARK
 # SOURCE
 {- fetch_cmd.mdk: `medaka fetch [<path>]`, the verb that fills the package cache
@@ -339,11 +339,24 @@ run program argv = do
   (code, out, err) <- runCommand program argv
   if code == 0 then Ok out else Err (trimAscii err)
 
--- Rename the finished scratch tree to [entry].  A rename that fails because the
+-- Rename the finished scratch tree to [entry], its files read-only, since a
+-- commit's text never changes; its directories stay writable, so that an entry
+-- can be removed and fetched again.  A rename that fails because the
 -- entry is fetched means it was there already, or another fetch made it first.
 place : String -> String -> <IO> Result String Fetched
 place scratch entry = do
   run "chmod" ["755", "--", scratch]
+  run "find" [
+    scratch,
+    "-type",
+    "f",
+    "-exec",
+    "chmod",
+    "a-w",
+    "--",
+    "{}",
+    "+",
+  ]
   placeAt scratch entry
 
 -- The repository's directory is made at each try, because another fetch of the
@@ -534,7 +547,7 @@ gitConfig = [
 (DTypeSig false "run" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
 (DFunDef false "run" ((PVar "program") (PVar "argv")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommand") (EVar "program")) (EVar "argv"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "code") (PVar "out") (PVar "err")) () (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EApp (EVar "Ok") (EVar "out")) (EApp (EVar "Err") (EApp (EVar "trimAscii") (EVar "err")))))))))
 (DTypeSig false "place" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Fetched"))))))
-(DFunDef false "place" ((PVar "scratch") (PVar "entry")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "run") (ELit (LString "chmod"))) (EListLit (ELit (LString "755")) (ELit (LString "--")) (EVar "scratch")))) (ELam (PWild) (EApp (EApp (EVar "placeAt") (EVar "scratch")) (EVar "entry")))))
+(DFunDef false "place" ((PVar "scratch") (PVar "entry")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "run") (ELit (LString "chmod"))) (EListLit (ELit (LString "755")) (ELit (LString "--")) (EVar "scratch")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "run") (ELit (LString "find"))) (EListLit (EVar "scratch") (ELit (LString "-type")) (ELit (LString "f")) (ELit (LString "-exec")) (ELit (LString "chmod")) (ELit (LString "a-w")) (ELit (LString "--")) (ELit (LString "{}")) (ELit (LString "+"))))) (ELam (PWild) (EApp (EApp (EVar "placeAt") (EVar "scratch")) (EVar "entry")))))))
 (DTypeSig false "placeAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Fetched"))))))
 (DFunDef false "placeAt" ((PVar "scratch") (PVar "entry")) (ELetGroup ((lgb "go" (clause ((PVar "attempts")) (EMatch (EApp (EApp (EVar "renameInto") (EVar "scratch")) (EVar "entry")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (EVar "Made"))) (arm (PCon "Err" (PVar "why")) () (EIf (EApp (EVar "entryFetched") (EVar "entry")) (EApp (EVar "Ok") (EVar "AlreadyThere")) (EIf (EBinOp ">" (EVar "attempts") (ELit (LInt 1))) (EApp (EVar "go") (EBinOp "-" (EVar "attempts") (ELit (LInt 1)))) (EApp (EVar "Err") (EVar "why"))))))))) (EApp (EVar "go") (ELit (LInt 8)))))
 (DTypeSig false "renameInto" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
@@ -637,7 +650,7 @@ gitConfig = [
 (DTypeSig false "run" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
 (DFunDef false "run" ((PVar "program") (PVar "argv")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommand") (EVar "program")) (EVar "argv"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "code") (PVar "out") (PVar "err")) () (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EApp (EVar "Ok") (EVar "out")) (EApp (EVar "Err") (EApp (EVar "trimAscii") (EVar "err")))))))))
 (DTypeSig false "place" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Fetched"))))))
-(DFunDef false "place" ((PVar "scratch") (PVar "entry")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "run") (ELit (LString "chmod"))) (EListLit (ELit (LString "755")) (ELit (LString "--")) (EVar "scratch")))) (ELam (PWild) (EApp (EApp (EVar "placeAt") (EVar "scratch")) (EVar "entry")))))
+(DFunDef false "place" ((PVar "scratch") (PVar "entry")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "run") (ELit (LString "chmod"))) (EListLit (ELit (LString "755")) (ELit (LString "--")) (EVar "scratch")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "run") (ELit (LString "find"))) (EListLit (EVar "scratch") (ELit (LString "-type")) (ELit (LString "f")) (ELit (LString "-exec")) (ELit (LString "chmod")) (ELit (LString "a-w")) (ELit (LString "--")) (ELit (LString "{}")) (ELit (LString "+"))))) (ELam (PWild) (EApp (EApp (EVar "placeAt") (EVar "scratch")) (EVar "entry")))))))
 (DTypeSig false "placeAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Fetched"))))))
 (DFunDef false "placeAt" ((PVar "scratch") (PVar "entry")) (ELetGroup ((lgb "go" (clause ((PVar "attempts")) (EMatch (EApp (EApp (EVar "renameInto") (EVar "scratch")) (EVar "entry")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (EVar "Made"))) (arm (PCon "Err" (PVar "why")) () (EIf (EApp (EVar "entryFetched") (EVar "entry")) (EApp (EVar "Ok") (EVar "AlreadyThere")) (EIf (EBinOp ">" (EVar "attempts") (ELit (LInt 1))) (EApp (EVar "go") (EBinOp "-" (EVar "attempts") (ELit (LInt 1)))) (EApp (EVar "Err") (EVar "why"))))))))) (EApp (EVar "go") (ELit (LInt 8)))))
 (DTypeSig false "renameInto" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))

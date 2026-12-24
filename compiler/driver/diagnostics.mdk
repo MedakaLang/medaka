@@ -144,6 +144,7 @@ import types.target_profile.{TargetProfile, selectedProfile}
 import types.chain_key.{interfaceRows, moduleRows}
 import types.module_interface.{retainModuleInterfaces, moduleSourceKey}
 import driver.loader.{
+  sourceNotUtf8Message,
   GraphJudged,
   JudgedLoad(..),
   LoadError(..),
@@ -1753,6 +1754,16 @@ loadErrorDiag _ tsrc target le = match loadErrorSite target le
   Some (code, e, file, fsrc, loc) =>
     (file, optionOr tsrc fsrc, mkDiag SevError code e loc)
   None => (target, tsrc, mkDiag SevError RModuleLoad (loadErrorMessage le) None)
+
+-- A target the entry read refused, as `readTargetE` gives the reason:
+-- `R-FILE-NOT-UTF8` for a file that exists but is not UTF-8 text, else
+-- `R-FILE-NOT-FOUND`.
+export
+sourceReadDiag : String -> Option String -> Diag
+sourceReadDiag target (Some why) =
+  mkDiag SevError RFileNotFound "cannot read file `\{target}`: \{why}" None
+sourceReadDiag target None =
+  mkDiag SevError RFileNotUtf8 (sourceNotUtf8Message target) None
 
 -- A load fault with no location prints as its message alone, as `medaka check`
 -- prints it; every other diagnostic takes [render]'s located envelope.
@@ -4190,11 +4201,16 @@ checkJsonLoadErr : String ->
 checkJsonLoadErr _ _ _ (LoadParseFailed mpath msrc pe) =
   (CjRendered (cjParseErrJson mpath msrc pe), True)
 checkJsonLoadErr target src stdlibDir le =
-  let (file, fsrc, Diag sev code msg loc _ fix) =
-    loadErrorDiag (Some stdlibDir) src target le
-  let help = match le
-    LoadUnknownModule _ _ _ => match availableModulesText stdlibDir
-      "" => None
-      txt => Some txt
-    _ => None
-  (CjParts target [(file, fsrc, [Diag sev code msg loc help fix])], True)
+  let (file, fsrc, d) = loadErrorDiag (Some stdlibDir) src target le
+  (CjParts target [(file, fsrc, [withModulesHelp stdlibDir le d])], True)
+
+-- [d], the diagnostic of the load fault [le], as a `--json` envelope carries it:
+-- an unknown module's has the available modules as its `help`.
+export
+withModulesHelp : String -> LoadError -> Diag -> <IO> Diag
+withModulesHelp stdlibDir (LoadUnknownModule _ _ _) (Diag sev (Coded RModuleLoad) msg loc None fix) =
+  let help = match availableModulesText stdlibDir
+    "" => None
+    txt => Some txt
+  Diag sev (Coded RModuleLoad) msg loc help fix
+withModulesHelp _ _ d = d

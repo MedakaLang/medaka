@@ -1,4 +1,4 @@
-import backend.dispatch_reach.{reachProgram}
+import ir.dispatch_reach.{reachProgram}
 import frontend.ast.{Addr(..), Route(..), Lit(..)}
 import ir.core_ir.{
   CProgram(..), CBind(..), CClause(..), CExpr(..), CImplEntry(..),

@@ -1,5 +1,5 @@
 # META
-source_lines=546
+source_lines=515
 stages=DESUGAR,MARK
 # SOURCE
 {- add_cmd.mdk: `medaka add <url>[@<ref>]`, the one verb that writes a git
@@ -63,8 +63,8 @@ import support.char.{isHexDigit}
 import support.manifest.{
   ManifestLine(..), linesOfKey, manifestThere, readManifestAt
 }
-import support.path.{canonicalOrSelf, dirOf, hostText, hostTextAt}
-import temp.{createFileIn}
+import support.path.{canonicalOrSelf, hostText, hostTextAt}
+import support.replace_file.{replaceWith}
 
 export
 addHelpText : String
@@ -505,28 +505,8 @@ withoutNotFetched e = e
 -- renamed over it, so the manifest is the old text or the new and never part
 -- of either.  A manifest that changed since it was read is left as it is.
 replaceText : String -> String -> String -> <IO> Result String Unit
-replaceText file seen text = mapErr hostText (stageReplace file seen text)
-
-stageReplace : String -> String -> String -> <IO> Result String Unit
-stageReplace file seen text = do
-  mode <- fileMode file
-  staged <- mapErr display (createFileIn (dirOf file))
-  tidy staged (staging file seen text mode staged)
-
--- [result] of staging in [staged], and when it failed that file removed.
-tidy : String -> Result String Unit -> <IO> Result String Unit
-tidy staged (Err why) =
-  dropFile staged
-  Err why
-tidy _ done = done
-
-staging : String -> String -> String -> Int -> String -> <IO> Result String Unit
-staging file seen text mode staged = do
-  () <- writeFileMode staged mode text
-  () <- fsync staged
-  () <- unchanged file seen
-  () <- rename staged file
-  Ok (syncDir (dirOf file))
+replaceText file seen text =
+  mapErr hostText (replaceWith file text (_ => unchanged file seen))
 
 -- Whether [file] still holds [seen].
 unchanged : String -> String -> <IO> Result String Unit
@@ -537,17 +517,6 @@ unchanged file seen = match readFile file
     else
       Err "\{file} changed while medaka add ran; nothing was written"
   Err why => Err "could not read \{file} again: \{why}"
-
--- Cleanup is best effort: the write's own result stands.
-dropFile : String -> <IO> Unit
-dropFile path = match removeFile path
-  Ok _ => ()
-  Err _ => ()
-
-syncDir : String -> <IO> Unit
-syncDir dir = match fsync dir
-  Ok _ => ()
-  Err _ => ()
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false))))
@@ -559,8 +528,8 @@ syncDir dir = match fsync dir
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "indexOf" false) (mem "lastIndexOf" false) (mem "replaceAll" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "toChars" false) (mem "trimAscii" false) (mem "unwords" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isHexDigit" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "linesOfKey" false) (mem "manifestThere" false) (mem "readManifestAt" false))))
-(DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "dirOf" false) (mem "hostText" false) (mem "hostTextAt" false))))
-(DUse false (UseGroup ("temp") ((mem "createFileIn" false))))
+(DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "hostText" false) (mem "hostTextAt" false))))
+(DUse false (UseGroup ("support" "replace_file") ((mem "replaceWith" false))))
 (DTypeSig true "addHelpText" (TyCon "String"))
 (DFunDef false "addHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka add — Pin a git dependency in the project's medaka.toml and fetch it\n\n")) (ELit (LString "Usage:\n  medaka add <url>[@<ref>]\n\n")) (ELit (LString "  <url>  an https://, ssh:// or file:// repository (a leading `git+` is accepted)\n")) (ELit (LString "  <ref>  HEAD (the default), a branch, a tag, refs/heads/<name>, refs/tags/<name>,\n")) (ELit (LString "         or a full 40-digit commit\n\n")) (ELit (LString "Writes `<name> = \"git+<url>#<commit>\"` under `[dependencies]` of the\n")) (ELit (LString "medaka.toml at or above the working directory, <name> being the package's own\n")) (ELit (LString "`[package] name`, and fetches the commit and what it needs, as `medaka fetch`\n")) (ELit (LString "does. A branch or tag is looked up in the repository and written as the commit\n")) (ELit (LString "it names; an annotated tag names the commit it tags. A ref written in full,\n")) (ELit (LString "refs/heads/<name> or refs/tags/<name>, names exactly that ref. The commit is\n")) (ELit (LString "fetched from <url> even when the cache holds it, so a URL that does not serve\n")) (ELit (LString "it is refused. A dependency already on that name is moved to the new commit.\n")) (ELit (LString "A package whose name is not a dependency name or is a reserved\n")) (ELit (LString "word is refused, and the line is left for you to write under a name you choose.\n\n")) (ELit (LString "While it writes and fills the cache, `add` holds the directory\n")) (ELit (LString "medaka.toml.lock beside the manifest; a second `add` is refused, before it\n")) (ELit (LString "touches the network, until it is given back. An `add` killed by a signal can\n")) (ELit (LString "leave that directory (remove it with rmdir) and a .fetch@... directory under\n")) (ELit (LString "the cache's pkg/ (both are safe to remove). The manifest is put back as it\n")) (ELit (LString "was when the project's graph finds a fault at the line, or when the project\n")) (ELit (LString "had no fault before and has one after, as the graph reads it once the cache\n")) (ELit (LString "is filled (a dependency not fetched yet is no fault).\n")) (ELit (LString "Exit 0 when the project has no fault left, else 1.\n\n")) (ELit (LString "Nothing a package contains runs: only https://, ssh:// and file:// sources\n")) (ELit (LString "reach git, no hook or submodule is used, and git never prompts.\n")))))
 (DTypeSig true "addArgSpec" (TyCon "ArgSpec"))
@@ -666,20 +635,9 @@ syncDir dir = match fsync dir
 (DFunDef false "withoutNotFetched" ((PCon "LoadPackages" (PVar "errs") (PVar "notes"))) (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "err")) (EApp (EVar "not") (EApp (EVar "isNotFetched") (EVar "err"))))) (EVar "errs")) (arm (PList) () (EApp (EApp (EVar "LoadPackages") (EVar "errs")) (EVar "notes"))) (arm (PVar "shown") () (EApp (EApp (EVar "LoadPackages") (EVar "shown")) (EVar "notes")))))
 (DFunDef false "withoutNotFetched" ((PVar "e")) (EVar "e"))
 (DTypeSig false "replaceText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
-(DFunDef false "replaceText" ((PVar "file") (PVar "seen") (PVar "text")) (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EApp (EApp (EVar "stageReplace") (EVar "file")) (EVar "seen")) (EVar "text"))))
-(DTypeSig false "stageReplace" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
-(DFunDef false "stageReplace" ((PVar "file") (PVar "seen") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fileMode") (EVar "file"))) (ELam ((PVar "mode")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "display")) (EApp (EVar "createFileIn") (EApp (EVar "dirOf") (EVar "file"))))) (ELam ((PVar "staged")) (EApp (EApp (EVar "tidy") (EVar "staged")) (EApp (EApp (EApp (EApp (EApp (EVar "staging") (EVar "file")) (EVar "seen")) (EVar "text")) (EVar "mode")) (EVar "staged"))))))))
-(DTypeSig false "tidy" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "tidy" ((PVar "staged") (PCon "Err" (PVar "why"))) (EBlock (DoExpr (EApp (EVar "dropFile") (EVar "staged"))) (DoExpr (EApp (EVar "Err") (EVar "why")))))
-(DFunDef false "tidy" (PWild (PVar "done")) (EVar "done"))
-(DTypeSig false "staging" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))))
-(DFunDef false "staging" ((PVar "file") (PVar "seen") (PVar "text") (PVar "mode") (PVar "staged")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeFileMode") (EVar "staged")) (EVar "mode")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fsync") (EVar "staged"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "unchanged") (EVar "file")) (EVar "seen"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "rename") (EVar "staged")) (EVar "file"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (EApp (EVar "syncDir") (EApp (EVar "dirOf") (EVar "file")))))))))))))))))))))
+(DFunDef false "replaceText" ((PVar "file") (PVar "seen") (PVar "text")) (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EApp (EApp (EVar "replaceWith") (EVar "file")) (EVar "text")) (ELam (PWild) (EApp (EApp (EVar "unchanged") (EVar "file")) (EVar "seen"))))))
 (DTypeSig false "unchanged" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "unchanged" ((PVar "file") (PVar "seen")) (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Ok" (PVar "now")) () (EIf (EBinOp "==" (EVar "now") (EVar "seen")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString " changed while medaka add ran; nothing was written")))))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not read ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString " again: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))))))
-(DTypeSig false "dropFile" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "dropFile" ((PVar "path")) (EMatch (EApp (EVar "removeFile") (EVar "path")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" PWild) () (ELit LUnit))))
-(DTypeSig false "syncDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "syncDir" ((PVar "dir")) (EMatch (EApp (EVar "fsync") (EVar "dir")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" PWild) () (ELit LUnit))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false))))
@@ -691,8 +649,8 @@ syncDir dir = match fsync dir
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "indexOf" false) (mem "lastIndexOf" false) (mem "replaceAll" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "toChars" false) (mem "trimAscii" false) (mem "unwords" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isHexDigit" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "linesOfKey" false) (mem "manifestThere" false) (mem "readManifestAt" false))))
-(DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "dirOf" false) (mem "hostText" false) (mem "hostTextAt" false))))
-(DUse false (UseGroup ("temp") ((mem "createFileIn" false))))
+(DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "hostText" false) (mem "hostTextAt" false))))
+(DUse false (UseGroup ("support" "replace_file") ((mem "replaceWith" false))))
 (DTypeSig true "addHelpText" (TyCon "String"))
 (DFunDef false "addHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka add — Pin a git dependency in the project's medaka.toml and fetch it\n\n")) (ELit (LString "Usage:\n  medaka add <url>[@<ref>]\n\n")) (ELit (LString "  <url>  an https://, ssh:// or file:// repository (a leading `git+` is accepted)\n")) (ELit (LString "  <ref>  HEAD (the default), a branch, a tag, refs/heads/<name>, refs/tags/<name>,\n")) (ELit (LString "         or a full 40-digit commit\n\n")) (ELit (LString "Writes `<name> = \"git+<url>#<commit>\"` under `[dependencies]` of the\n")) (ELit (LString "medaka.toml at or above the working directory, <name> being the package's own\n")) (ELit (LString "`[package] name`, and fetches the commit and what it needs, as `medaka fetch`\n")) (ELit (LString "does. A branch or tag is looked up in the repository and written as the commit\n")) (ELit (LString "it names; an annotated tag names the commit it tags. A ref written in full,\n")) (ELit (LString "refs/heads/<name> or refs/tags/<name>, names exactly that ref. The commit is\n")) (ELit (LString "fetched from <url> even when the cache holds it, so a URL that does not serve\n")) (ELit (LString "it is refused. A dependency already on that name is moved to the new commit.\n")) (ELit (LString "A package whose name is not a dependency name or is a reserved\n")) (ELit (LString "word is refused, and the line is left for you to write under a name you choose.\n\n")) (ELit (LString "While it writes and fills the cache, `add` holds the directory\n")) (ELit (LString "medaka.toml.lock beside the manifest; a second `add` is refused, before it\n")) (ELit (LString "touches the network, until it is given back. An `add` killed by a signal can\n")) (ELit (LString "leave that directory (remove it with rmdir) and a .fetch@... directory under\n")) (ELit (LString "the cache's pkg/ (both are safe to remove). The manifest is put back as it\n")) (ELit (LString "was when the project's graph finds a fault at the line, or when the project\n")) (ELit (LString "had no fault before and has one after, as the graph reads it once the cache\n")) (ELit (LString "is filled (a dependency not fetched yet is no fault).\n")) (ELit (LString "Exit 0 when the project has no fault left, else 1.\n\n")) (ELit (LString "Nothing a package contains runs: only https://, ssh:// and file:// sources\n")) (ELit (LString "reach git, no hook or submodule is used, and git never prompts.\n")))))
 (DTypeSig true "addArgSpec" (TyCon "ArgSpec"))
@@ -798,17 +756,6 @@ syncDir dir = match fsync dir
 (DFunDef false "withoutNotFetched" ((PCon "LoadPackages" (PVar "errs") (PVar "notes"))) (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "err")) (EApp (EVar "not") (EApp (EVar "isNotFetched") (EVar "err"))))) (EVar "errs")) (arm (PList) () (EApp (EApp (EVar "LoadPackages") (EVar "errs")) (EVar "notes"))) (arm (PVar "shown") () (EApp (EApp (EVar "LoadPackages") (EVar "shown")) (EVar "notes")))))
 (DFunDef false "withoutNotFetched" ((PVar "e")) (EVar "e"))
 (DTypeSig false "replaceText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
-(DFunDef false "replaceText" ((PVar "file") (PVar "seen") (PVar "text")) (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EApp (EApp (EVar "stageReplace") (EVar "file")) (EVar "seen")) (EVar "text"))))
-(DTypeSig false "stageReplace" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
-(DFunDef false "stageReplace" ((PVar "file") (PVar "seen") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fileMode") (EVar "file"))) (ELam ((PVar "mode")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EMethodRef "display")) (EApp (EVar "createFileIn") (EApp (EVar "dirOf") (EVar "file"))))) (ELam ((PVar "staged")) (EApp (EApp (EVar "tidy") (EVar "staged")) (EApp (EApp (EApp (EApp (EApp (EVar "staging") (EVar "file")) (EVar "seen")) (EVar "text")) (EVar "mode")) (EVar "staged"))))))))
-(DTypeSig false "tidy" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "tidy" ((PVar "staged") (PCon "Err" (PVar "why"))) (EBlock (DoExpr (EApp (EVar "dropFile") (EVar "staged"))) (DoExpr (EApp (EVar "Err") (EVar "why")))))
-(DFunDef false "tidy" (PWild (PVar "done")) (EVar "done"))
-(DTypeSig false "staging" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))))
-(DFunDef false "staging" ((PVar "file") (PVar "seen") (PVar "text") (PVar "mode") (PVar "staged")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeFileMode") (EVar "staged")) (EVar "mode")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fsync") (EVar "staged"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "unchanged") (EVar "file")) (EVar "seen"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "rename") (EVar "staged")) (EVar "file"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (EApp (EVar "syncDir") (EApp (EVar "dirOf") (EVar "file")))))))))))))))))))))
+(DFunDef false "replaceText" ((PVar "file") (PVar "seen") (PVar "text")) (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EApp (EApp (EVar "replaceWith") (EVar "file")) (EVar "text")) (ELam (PWild) (EApp (EApp (EVar "unchanged") (EVar "file")) (EVar "seen"))))))
 (DTypeSig false "unchanged" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "unchanged" ((PVar "file") (PVar "seen")) (EMatch (EApp (EVar "readFile") (EVar "file")) (arm (PCon "Ok" (PVar "now")) () (EIf (EBinOp "==" (EVar "now") (EVar "seen")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString " changed while medaka add ran; nothing was written")))))) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not read ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString " again: "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "")))))))
-(DTypeSig false "dropFile" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "dropFile" ((PVar "path")) (EMatch (EApp (EVar "removeFile") (EVar "path")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" PWild) () (ELit LUnit))))
-(DTypeSig false "syncDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "syncDir" ((PVar "dir")) (EMatch (EApp (EVar "fsync") (EVar "dir")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" PWild) () (ELit LUnit))))

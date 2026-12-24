@@ -11,20 +11,21 @@ import map.{Map}
 import types.target_profile.{isGatedLabel}
 import types.effect_domain.{renderAxisVal}
 import frontend.ast.{TyConOrigin(..)}
-import string.{trimLeft}
+import string.{replaceAll, stripPrefix, trim, trimLeft}
+import toml.{Toml(..), TomlValue(..), keySegments, parseKeepingRepeats}
 import support.manifest.{tomlQuoted}
 import types.effect_domain.{
   canonParam, drender, isSubTop, Param(..), pathClimbs, pathSpelling,
   programSpelling
 }
 import types.effect_authority.{authConsts}
-import types.effect_param_decode.{decodeSetParam}
+import types.effect_param_decode.{decodeSetParam, dtopIn}
 import types.effect_policy as EP
 import types.effect_policy.{
   PolicyVerdict(..), Permit(..), buildCallGraph, fnEffectsTable, refusedLike,
   topNames, viaChain, allOk
 }
-import types.effect_rows.{atomKey, atomLabel, atomAuth, Atom(..)}
+import types.effect_rows.{atomKey, atomLabel, atomAuth, Atom(..), EffLabel(..)}
 import ir.dce.{
   ReachRoots(..), declaresBuiltins, reachedExternRoutes, runtimeUnit
 }
@@ -88,7 +89,7 @@ import support.util.{
   sortUniqS, joinWith, escStr, lookupAssoc, filterList, listLen, anyList,
   contains, zipL
 }
-import list.{last, replicate, unique}
+import list.{last, replicate, reverse, unique}
 import support.ordmap.{
   omEmpty, omFromNames, omFromPairs, omHasKey, omKeys, omLookup
 }
@@ -116,9 +117,24 @@ splitCommaGo cs n start i depth
     splitCommaGo cs n start (afterQuote cs n (i + 1)) depth
   | arrayGetUnsafe i cs == '{' = splitCommaGo cs n start (i + 1) (depth + 1)
   | arrayGetUnsafe i cs == '}' = splitCommaGo cs n start (i + 1) (depth - 1)
+  | arrayGetUnsafe i cs == '[' && opensValue cs start i =
+    splitCommaGo cs n start (i + 1) (depth + 1)
+  | arrayGetUnsafe i cs == ']' && depth > 0 =
+    splitCommaGo cs n start (i + 1) (depth - 1)
   | arrayGetUnsafe i cs == ',' && depth == 0 =
     sliceStr cs start i :: splitCommaGo cs n (i + 1) (i + 1) depth
   | otherwise = splitCommaGo cs n start (i + 1) depth
+
+-- Whether the `[` at [i] opens an entry's value: nothing but spaces lies
+-- between it and the `=` before it.  Any other `[` is a character of a bare
+-- pattern, and no comma after it is held back.
+opensValue : Array Char -> Int -> Int -> Bool
+opensValue cs start i0 = go (i0 - 1)
+  where
+    go i
+      | i < start = False
+      | arrayGetUnsafe i cs == ' ' = go (i - 1)
+      | otherwise = arrayGetUnsafe i cs == '='
 
 sliceStr : Array Char -> Int -> Int -> String
 sliceStr cs a b = stringFromChars (arrayFromList (sliceGo cs a b))
@@ -146,24 +162,68 @@ filterNonEmpty (x :: xs) =
 -- domain does not admit (`Method=GET` on a Set axis) is refused, never read
 -- as the whole domain.  A label may have several entries; together they admit
 -- what any one of them admits, as a row's atoms of one label do.
-parsePolicy : String -> Result String (List (String, EffParamTy))
-parsePolicy s = allOk (map parsePolicyTok (splitComma s))
+--
+-- A rhs that opens with `"` or `[` is a value as `medaka manifest` prints one
+-- and is read as TOML reads it: a basic string with its escapes, or an array
+-- of them.  An array is one entry for each element, or one set where [isSet]
+-- says the label's domain is a Set.  A manifest's `L = true` is the bare `L`
+-- here: `Exec=true` is the program of that name.
+parsePolicy : (String -> Bool) ->
+  String ->
+  Result String (List (String, EffParamTy))
+parsePolicy isSet s =
+  map (flatMap identity) (allOk (map (parsePolicyTok isSet) (splitComma s)))
 
-parsePolicyTok : String -> Result String (String, EffParamTy)
-parsePolicyTok tok =
+parsePolicyTok : (String -> Bool) ->
+  String ->
+  Result String (List (String, EffParamTy))
+parsePolicyTok isSet spelled =
+  let tok = trim spelled
   match splitOnFirstEq (stringToChars tok) (arrayLength (stringToChars tok)) 0
-    None => if tok == "IO" then Err ioNotGranted else Ok (tok, EPTop)
+    None => if tok == "IO" then Err ioNotGranted else Ok [(tok, EPTop)]
     Some i =>
       let cs = stringToChars tok
       let n = arrayLength cs
-      let label = sliceStr cs 0 i
-      let rhs = sliceStr cs (i + 1) n
-      if rhsIsProduct rhs then
-        productEntry tok label rhs
+      let label = trim (sliceStr cs 0 i)
+      let rhs = trim (sliceStr cs (i + 1) n)
+      if isManifestValue rhs then
+        manifestEntries isSet tok label rhs
+      else if rhsIsProduct rhs then
+        map (entry => [entry]) (productEntry tok label rhs)
       else if rhsIsSet rhs then
-        Ok (label, EPSet (map unquote (decodeSetParam rhs)))
+        Ok [(label, EPSet (map unquote (decodeSetParam rhs)))]
       else
-        Ok (label, EPLit (unquote rhs))
+        Ok [(label, EPLit rhs)]
+
+isManifestValue : String -> Bool
+isManifestValue rhs =
+  stringStartsWith "\"" rhs
+    || stringStartsWith "[" rhs
+    || stringStartsWith "{" rhs && rhsIsProduct rhs
+
+-- The entries of a value written as a manifest writes it.
+manifestEntries : (String -> Bool) ->
+  String ->
+  String ->
+  String ->
+  Result String (List (String, EffParamTy))
+manifestEntries isSet tok label rhs = match parseKeepingRepeats "value = \{rhs}"
+  Ok (Toml [(_, TString element)]) => Ok [(label, EPLit element)]
+  Ok (Toml [(_, TArray elements)]) =>
+    if isSet label then
+      Ok [(label, EPSet elements)]
+    else
+      Ok (map (element => (label, EPLit element)) elements)
+  Ok (Toml rows) => match axisTables rows
+    Some (tables@(_ :: _)) => Ok (map (axes => (label, EPProduct axes)) tables)
+    _ =>
+      Err
+        "policy entry '\{tok}': a value is one string, an array of strings, or a table of axes"
+  -- The reader names the key and the line it was handed, which are not the
+  -- user's.
+  Err why =>
+    let said = replaceAll " for key 'value'" "" why
+    Err "policy entry '\{tok}': \{optionOr said (stripPrefix "line 1: " said)}"
 
 -- One product axis `Axis=value`: a set `{a,b}` or a pattern, quoted or bare.
 policyAxis : String -> Result String (String, EffParamTy)
@@ -186,6 +246,32 @@ productEntry : String -> String -> String -> Result String (String, EffParamTy)
 productEntry tok label rhs = match allOk (map policyAxis (splitSemi rhs))
   Ok axes => Ok (label, EPProduct axes)
   Err m => Err "policy entry '\{tok}': \{m}"
+
+-- The Product elements a manifest's value states, as the reader gives its
+-- rows: one table `{ Host = "a.com/*", Method = ["GET"] }`, or an array of
+-- them, each row keyed by its table's index.  An axis granted whole
+-- (`Host = true`) is left out, as `--allow`'s own form leaves it.  None for a
+-- row that is no axis of a table.
+axisTables : List (String, TomlValue) ->
+  Option (List (List (String, EffParamTy)))
+axisTables rows = map (tables => map snd tables) (go rows [])
+  where
+    go [] tables = Some (reverse tables)
+    go ((key, value) :: rest) tables = match (keySegments key, axisTerm value)
+      ([_, axis], Some term) => go rest (inTable "" axis term tables)
+      ([_, index, axis], Some term) => go rest (inTable index axis term tables)
+      _ => None
+    inTable index axis term tables = match tables
+      (i, axes) :: older if i == index =>
+        (i, axes ++ toList (map (t => (axis, t)) term)) :: older
+      _ => (index, toList (map (t => (axis, t)) term)) :: tables
+
+-- One axis of a table: its term, `Some None` for the whole axis.
+axisTerm : TomlValue -> Option (Option EffParamTy)
+axisTerm (TString element) = Some (Some (EPLit element))
+axisTerm (TArray elements) = Some (Some (EPSet elements))
+axisTerm (TBool True) = Some None
+axisTerm _ = None
 
 -- A pattern written quoted (`Host="a.com/*"`) or bare (`a.com/*`).
 unquote : String -> String
@@ -227,13 +313,15 @@ rhsIsSet rhs =
 
 -- The index after the `"` that closes a quoted pattern opened before [i], or
 -- [n] when none does.  A separator inside the quotes is part of the pattern:
--- `FileRead="in/a=b,c"` is one entry.
+-- `FileRead="in/a=b,c"` is one entry.  A backslash takes the character after
+-- it, as in a TOML string, so `\"` closes nothing.
 afterQuote : Array Char -> Int -> Int -> Int
 afterQuote cs n i0 = go i0
   where
     go i
       | i >= n = n
       | arrayGetUnsafe i cs == '"' = i + 1
+      | arrayGetUnsafe i cs == '\\' = go (i + 2)
       | otherwise = go (i + 1)
 
 -- Index of the first '=' outside quotes in the char array, or None.
@@ -583,9 +671,27 @@ public export data PolicyOutcome =
 -- sets the exit code (0 accept / 1 reject).
 export
 runCheckPolicy : EntryAnalysis -> String -> String -> PolicyOutcome
-runCheckPolicy analysis allowStr fnName = match parsePolicy allowStr
-  Err m => PolicyReject "rejected. \{m}\n"
-  Ok policy => policyVerdict policy analysis fnName
+runCheckPolicy analysis allowStr fnName =
+  match parsePolicy (namesSetLabel analysis fnName) allowStr
+    Err m => PolicyReject "rejected. \{m}\n"
+    Ok policy => policyVerdict policy analysis fnName
+
+-- Whether [key] is a policy key of a label in the row of [fnName] whose
+-- domain is a Set: an array under it is one set, not an entry for each
+-- element.  A key of no label in the row is compared with nothing.
+namesSetLabel : EntryAnalysis -> String -> String -> Bool
+namesSetLabel analysis fnName key =
+  let domains = analysis.eaTarget.tiOutputs.doEffectDomains
+  let isSet atom = match dtopIn domains (EffLabel atom.label atom.origin)
+    PSet _ => True
+    _ => False
+  match hostManifest analysis fnName
+    Ok manifest =>
+      anyList
+        (atom =>
+          (atom.label == key || qualifiedLabel atom == key) && isSet atom)
+        manifest.atoms
+    Err _ => False
 
 admits : List (String, Param) -> List (String, EffParamTy) -> FrozenAtom -> Bool
 admits domains policy atom = match permitFrozen domains atom policy

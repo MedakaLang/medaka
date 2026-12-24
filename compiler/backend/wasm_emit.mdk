@@ -7505,7 +7505,7 @@ emitRefTail prog env arity e = match (progFnCtx prog).trmc
     WDispOn root loopLbl rootArity members entries =>
       -- Stage-2/3 (b′) active: descend the structural tail wrappers with the dispatch
       -- context LIVE; redirect SPINE cons leaves + base leaves to the dest globals.
-      if isWTrmcWrapper e then
+      if isWDispWrapper e then
         emitRefTailWrap prog env arity e
       else
         emitWDispLeaf prog env root loopLbl rootArity members entries e
@@ -7638,17 +7638,22 @@ emitRefTailWrap prog env _arity (e@(CVar x _)) =
 emitRefTailWrap prog env _arity other =
   emitRefExpr prog env 0 other ++ ["return"]
 
--- a structural tail WRAPPER (if/let/block/decision) whose tail descends to leaves —
--- vs a LEAF (cons/ctor/self-call/base) that TMC redirects.  These are emitRefTailWrap's
--- wrapper arms less a let-group and a recursive or destructuring let, which TMC
--- takes as a base leaf: computed as a value and stored into the destination.
+-- Whether a self-recursive loop's leaves lie below [e]: the wrapper arms of
+-- `emitRefTailWrap`, which are the wrappers `trmc_analysis.trmcBodyOk` descends.
+-- A self-call under a wrapper this left out would be a call and not a jump.
 isWTrmcWrapper : CExpr -> Bool
-isWTrmcWrapper (CIf _ _ _) = True
-isWTrmcWrapper (CLet False (PVar _ _ _) _ _) = True
-isWTrmcWrapper (CLet False PWild _ _) = True
-isWTrmcWrapper (CBlock _) = True
-isWTrmcWrapper (CDecision _ _ _) = True
-isWTrmcWrapper _ = False
+isWTrmcWrapper (CLet _ _ _ _ | CLetGroup _ _) = True
+isWTrmcWrapper e = isWDispWrapper e
+
+-- Whether a dispatch group's leaves lie below [e]: the wrappers
+-- `trmc_analysis.dispLeavesOk` descends.
+isWDispWrapper : CExpr -> Bool
+isWDispWrapper (CIf _ _ _) = True
+isWDispWrapper (CLet False (PVar _ _ _) _ _) = True
+isWDispWrapper (CLet False PWild _ _) = True
+isWDispWrapper (CBlock _) = True
+isWDispWrapper (CDecision _ _ _) = True
+isWDispWrapper _ = False
 
 -- a TMC tail leaf: an eligible cons/ctor-tail conses into the destination + loops; a
 -- bare saturated plain self-call recomputes its args + loops (iterate-on-shorter-list);
@@ -8014,36 +8019,22 @@ wTrmcDedupCtors ((n, i) :: rest) seen =
 snd : (a, b) -> b
 snd (_, b) = b
 
--- collect the (ctor name, selfIdx) of every cons/ctor-tail leaf reachable through
--- the tail wrappers (if/let/block/decision).  Mirrors trmcBodyHasCons's descent.
+-- The (constructor, recursive field) of each leaf of `wTrmcCtorTailExprs`.
 wTrmcCtorTailsOf : Prog -> SelfRef -> Int -> CExpr -> List (String, Int)
-wTrmcCtorTailsOf prog self arity ex0 = go ex0
-  where
-    go (CIf _ t f) = go t ++ go f
-    go (CLet _ _ _ b) = go b
-    go (CBlock stmts) = match lastStmtExpr stmts
-      Some ex => go ex
-      None => []
-    go (CDecision _ arms _) = flatMap (a => go (armBody a)) arms
-    go ex =
-      if isCtorTail
-        (c => isCtor prog c)
-        (c => ctorArity prog c)
-        self
-        arity
-        ex then
-        [(ctorTailName ex, ctorTailSelfIdx ex)]
-      else
-        []
+wTrmcCtorTailsOf prog self arity ex0 =
+  map
+    (ex => (ctorTailName ex, ctorTailSelfIdx ex))
+    (wTrmcCtorTailExprs prog self arity ex0)
 
--- #712: the ctor-tail LEAF exprs (same descent as wTrmcCtorTailsOf), so the caller
--- can ask `ctorTailIsCons` per leaf.  Used to decide whether a fn builds the
--- built-in list (`::` → `$C_Cons`) or a user ADT (`$C_<ctor>` / `$CU_Cons`).
+-- The cons and constructor leaves of [ex0] whose last field is the self-call:
+-- the leaves `trmc_analysis.trmcBodyHasCons` finds one of, and the ones
+-- `emitRefTail` reaches below the wrappers of `isWTrmcWrapper`.
 wTrmcCtorTailExprs : Prog -> SelfRef -> Int -> CExpr -> List CExpr
 wTrmcCtorTailExprs prog self arity ex0 = go ex0
   where
     go (CIf _ t f) = go t ++ go f
     go (CLet _ _ _ b) = go b
+    go (CLetGroup _ b) = go b
     go (CBlock stmts) = match lastStmtExpr stmts
       Some ex => go ex
       None => []

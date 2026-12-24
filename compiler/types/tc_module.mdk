@@ -18,6 +18,7 @@ import types.tc_mark.{
   markRecursiveOccurrences, preludeDictNamesIn, scopeClassIn
 }
 import support.diag_codes.{DiagCode(..)}
+import support.stage_count.{enterPass}
 import frontend.resolved_check.{
   GlobalStanding(..),
   RefFault,
@@ -653,10 +654,12 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- (BREAK #3) effect domains: FLAT populates inline; MODULE relies on the driver
   -- preamble (graphPreamble / elaborateModules) populating ONCE over the whole
   -- import graph — a per-module populate would wipe another module's domains.
+  enterPass "checkEffectParams"
   checkEffectParams mctx prog
   -- D2: reject non-function members of a top-level `let rec` group (the LetRecNonFunction
   -- guard, which fires for the is_letrec=true groups that come from DLetGroup) before the
   -- DFunDef groups are typechecked.
+  enterPass "checkLetRecDecls"
   checkLetRecDecls mctx prog
   -- On the Module path, grow the persistent universe accumulators by THIS module's decls
   -- BEFORE the shadow/key reads below consult them — so they see the same universe
@@ -849,14 +852,17 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- MUST run AFTER `dataEnv` above populated `dataParamKindsRef` — the kind-aware
   -- predicate (rowArgNames) reads that table to distinguish a row-kinded ctor arg
   -- (`Async e a`, pins the effect) from a type-kinded one (`List e`, does not).
+  enterPass "checkUndeterminedRetEffVars"
   checkUndeterminedRetEffVars mctx prog
   -- EFFECTS-SEMANTICS §6.4/§6.5: declared-kind consistency.  Same placement — the
   -- slot-kind reads consult the table `dataEnv` just populated.
   -- One module's kinds, as the written-type checks below read them.
   let kinds = kindScopeOf mctx
+  enterPass "checkDeclaredKinds"
   checkDeclaredKinds mctx kinds prog
   -- One authority, one domain, for a declaration's `Authority` parameters.
   -- Same placement: an index slot's domain is read from that table.
+  enterPass "checkDeclAuthorityUses"
   checkDeclAuthorityUses mctx prog
   -- #822: instance-head kind check for graded interfaces.  Same placement rationale
   -- as the line above for the HEAD-constructor half, which still reads
@@ -868,8 +874,11 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   let classEnvHere =
     let envs = gctx.declEnvsRef.value
     (envs.deIfaces, declEnvsOrdOf mid envs)
+  enterPass "checkGradedImplHeads"
   checkGradedImplHeads mctx kinds (fst classEnvHere) (snd classEnvHere) prog
+  enterPass "rejectCyclicAliases"
   rejectCyclicAliases mctx prog
+  enterPass "checkExternAliases"
   checkExternAliases mctx prog
   -- `prog`'s externs' heads and labels already carry what the module's scope
   -- answers (the graph stamp); nothing here stamps them again.
@@ -888,6 +897,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- `rejectCyclicAliases` (`tc_decls`) so `expandAliasHeadTy` cannot recurse forever on a
   -- cyclic alias.  Order between them is not significant: diagnostics
   -- accumulate ([T-ERRORS-ACCUM]) and a signature can honestly fail more than one.
+  enterPass "ffiCheckExterns"
   ffiCheckExternsCrossable mctx (ffiStampMode gctx mid) prog
   ffiCheckExternsLabelled mctx (ffiStampMode gctx mid) prog
   ffiCheckExternSymbols mctx (ffiStampMode gctx mid) prog
@@ -911,6 +921,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   let envGlobal =
     extendVars (extendMethodRows envImported currentMethodRows) externS
   let defs = funDefs progS
+  enterPass "processTopGroups"
   let (topSchemes, groupedOut) =
     processTopGroups
       envGlobal
@@ -943,14 +954,18 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- (interfaces + accumulated impls) grounds the field types. See
   -- compiler/TYPECHECK-TARGET-ARCHITECTURE.md § "SA-10a. Landing log" (#2546, ARCH Q3a).
 
+  enterPass "inferUserImplBodies"
   inferUserImplBodies
     tailEnv
     implDecls
     (fst classEnvHere)
     (snd classEnvHere)
     progOut
+  enterPass "inferDefaultBodies"
   inferDefaultBodies tailEnv progOut
+  enterPass "inferPropBodies"
   inferPropBodies tailEnv progOut
+  enterPass "inferTestBodies"
   inferTestBodies tailEnv progOut
   -- (#3) cross-module dict-threading SNAPSHOT — MODULE ONLY (flat SKIPS: running it would
   -- pollute the cross-module accumulators with a phantom single-file attribution).
@@ -1005,6 +1020,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- module's ordinal.  The miss arm of `ceRequiredAt` is `[]`, so an envelope that lacks an
   -- interface's row turns every live rejection here into a silent accept: `declEnvsRef` must
   -- hold the graph envelope of this run before the first module is checked.
+  enterPass "checkImplCompletenessMap"
   checkImplCompletenessMap mctx (fst classEnvHere) (snd classEnvHere) prog
   -- (#5 / BREAK #2) obligation channels.  FLAT runs both channels + setNumlitFloatsGo
   -- here so the per-module pass can
@@ -1025,6 +1041,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- reach codegen through `build`'s own elaboration.  `setNumlitFloatsGo` is not called
   -- here on any driver any more: the Float literal stamp is `SSNumlitFloats`,
   -- first step of the graph-end drain every Module-arm driver now runs.
+  enterPass "settleLiveGoals"
   settleFieldReads mctx True
   settleLiveGoals mctx ()
   let heldWritten =
@@ -1036,10 +1053,14 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   recordLiveRoots mctx heldWritten
   judgeQuiescentGoals mctx ()
   refileDeterminedRows mctx ()
+  enterPass "checkCallObligationsU"
   checkCallObligationsU mctx True obUniv mctx.mcCells.implObls.items.value
   checkCallObligationsU mctx False obUniv mctx.mcCells.obls.items.value
+  enterPass "settleDeferredPatLits"
   settleDeferredPatLits mctx ()
+  enterPass "checkDeferredMatches"
   checkDeferredMatches mctx (reverseL mctx.mcCells.matchChecksDeferred.value)
+  enterPass "checkFixedWidthLiterals"
   checkFixedWidthLiterals mctx mctx.mcCells.numlitRanges.value
   checkWideLiterals mctx mctx.mcCells.wideLitRanges.value
   mctx.mcCells.localSchemesOut :=
@@ -1060,6 +1081,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
     progOut,
     mctx,
   )
+  enterPass "graph"
   closeScope mctx ()
   result
 

@@ -3,7 +3,7 @@ import test.{
   Expectation, expectAll, expectEqual, expectFalse, expectTrue, labelFail
 }
 import frontend.ast.{Decl, Lit(..), Addr(..), noDeclLoc}
-import frontend.parser.{parse}
+import frontend.parser.{parse, parseLocated}
 import frontend.desugar.{desugar}
 import frontend.resolve.{openWalk, resolveFile}
 import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
@@ -98,7 +98,7 @@ elaboratedWith pre name src =
     (resolveFile
       (openWalk [] (desugar (parse pre)))
       name
-      (grantWholeDomain (desugar (parse src))))
+      (grantWholeDomain (desugar (parseLocated src))))
 
 -- The program [src] lowers to over the prelude source [pre], without a pass.
 export

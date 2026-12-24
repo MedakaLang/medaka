@@ -1,0 +1,5 @@
+-- The control for `reject_5941_async_main_payload`: an `Async` main whose
+-- payload is `Unit` runs.
+import async.{liftIO}
+
+main = liftIO (_ => println "ran")

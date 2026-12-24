@@ -6,7 +6,7 @@ import driver.cli_diagnostics.{
   orExit, emitWarningLines, locatedProjectDiags
 }
 import tools.run_args.{runFlagGiven}
-import support.diag_codes.{DiagCode(..), codeText}
+import support.diag_codes.{DiagCode(..)}
 import fs.{errCode, isDir}
 import types.capability_manifest.{
   EntryKey(..), ManifestSelector(..), InvocationProtocol(..)
@@ -78,6 +78,7 @@ import support.path.{
   pathFailure
 }
 import support.pinned_paths.{pinnedRefusal}
+import support.replace_file.{rewriteSource}
 import support.timer.{
   perfEnabled, now, emitPhase, emitTotal, perfArm, emitAbortTotal
 }
@@ -150,15 +151,14 @@ import driver.diagnostics.{
   FrontOutput(..), FrontDriveIn(..), ppDiagCliSrc, ppDiagCliLines,
   ppDiagBuckets, stdlibExportsReader, srcLinesArr, Diag(..), DiagId(..),
   diagIdIsSyntax, Severity(..), Severity(..), cjAllToJson, pendingStaleNotice,
-  pendingEnvelopeExtras, checkJsonFileParts, emitOverrideNotes, siblingPairsOf,
-  CheckJson(..), ppCheckJson, diagIsError, diagIsWarn, joinedOrNone,
-  readDiagSrc, renderTripleErrors, renderTripleWarnings, residualOrGeneric,
-  mainShapeWarnings
+  sourceReadDiag, pendingEnvelopeExtras, checkJsonFileParts, emitOverrideNotes,
+  siblingPairsOf, CheckJson(..), ppCheckJson, diagIsError, diagIsWarn,
+  joinedOrNone, readDiagSrc, renderTripleErrors, renderTripleWarnings,
+  residualOrGeneric, mainShapeWarnings
 }
 import json.{
   Json(..),
   jObject,
-  jArray,
   render,
   parse as parseJson,
   asString,
@@ -180,6 +180,8 @@ import tools.test_options.{
   parseTestIntFlag, parseTestQuiet, adoptTestPolicy, Report(..), PhaseScope(..),
   TestOptions(..)
 }
+import tools.test_gate.{TestReportError(..)}
+import tools.test_report.{GradedReport}
 import tools.test_seed.{initTestSeed, printTestSeedLine}
 import tools.test_selection.{
   filterMatchedNothing, filterMatchedNothingText, selectedCounts
@@ -195,7 +197,9 @@ import tools.repl_vm.{openHost, newSession, sessionLoop}
 import tools.lsp.{runServer}
 import tools.mcp.{checkChangedText, runMcpServer}
 import tools.index_maker.{noteMaker}
-import tools.test_record.{closeTestRecord, openTestRecord, recordSelected}
+import tools.test_record.{
+  TestRecord, closeTestRecord, openTestRecord, recordSelected
+}
 import tools.doc.{
   runDoc,
   docHelpText,
@@ -1316,36 +1320,11 @@ withPreludeFields notices envelope = match parseJson envelope
         (toList pairs ++ map ((field, msg) => (field, JString msg)) notices))
   _ => envelope
 
--- The `{"files":[...]}` envelope for a target that could not be read at all —
--- a file-not-found/unreadable-path diagnostic, unlocated (no source to point
--- into), carrying its own stable code so a caller keying off `code` (per
--- AGENTS.md) can distinguish "the file doesn't exist" from "the module
--- doesn't exist" (R-MODULE-LOAD).
-cjFileNotFoundJson : String -> String -> String
-cjFileNotFoundJson target err =
-  cjUnlocatedJson target RFileNotFound "cannot read file `\{target}`: \{err}"
-
--- The envelope for a target the entry read refused: `R-FILE-NOT-UTF8` for a
--- file that exists but is not UTF-8 text, else `R-FILE-NOT-FOUND`.
+-- The envelope for a target the entry read refused, unlocated, whose code tells a
+-- file that does not exist from a module that does not (`R-MODULE-LOAD`).
 cjSourceReadJson : String -> Option String -> String
-cjSourceReadJson target (Some e) = cjFileNotFoundJson target e
-cjSourceReadJson target None =
-  cjUnlocatedJson target RFileNotUtf8 (sourceNotUtf8Message target)
-
--- A one-diagnostic, unlocated `{"files":[...]}` envelope for `target`.
-cjUnlocatedJson : String -> DiagCode -> String -> String
-cjUnlocatedJson target code msg =
-  let diagJson = jObject [
-    ("code", JString (codeText code)),
-    ("kind", JString "resolve"),
-    ("message", JString msg),
-    ("range", JNull),
-    ("severity", JInt 1),
-    ("source", JString "medaka"),
-  ]
-  let filesJson =
-    jObject [("file", JString target), ("diagnostics", jArray [diagJson])]
-  render (jObject [("files", jArray [filesJson])])
+cjSourceReadJson target why =
+  cjAllToJson [(target, "", [sourceReadDiag target why])]
 
 -- Drop the loc-free "Warning: …" lines the scheme dump carries, so
 -- the located re-render (emitLocatedWarnings) is the single warning surface —
@@ -1608,7 +1587,7 @@ fmtOneReport mode file = match readForFmt mode file
               Some fault =>
                 ePutStrLn (fmtFaultLine file fault)
                 (True, False)
-              None => match writeFile file formatted
+              None => match rewriteSource file formatted
                 Err msg =>
                   ePutStrLn "\{file}: \{hostTextAt file msg}"
                   (True, False)
@@ -1681,7 +1660,7 @@ fmtOne mode file = match readForFmt mode file
             Some refusal => dieMsg refusal
             None => match formattedParseFault formatted
               Some fault => dieMsg (fmtFaultLine file fault)
-              None => match writeFile file formatted
+              None => match rewriteSource file formatted
                 Err msg => dieMsg "\{file}: \{hostTextAt file msg}"
                 Ok _ => putStrLn "formatted 1 file"
 
@@ -1866,7 +1845,7 @@ codemodOneReport mode xf warnFn file = match readSourceE file
             Some refusal =>
               ePutStrLn refusal
               True
-            None => match writeFile file out
+            None => match rewriteSource file out
               Err msg =>
                 ePutStrLn "\{file}: \{hostTextAt file msg}"
                 True
@@ -2443,47 +2422,69 @@ runTestJsonCmd options path =
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let stdlibDir = root ++ "/stdlib"
   let record = openTestRecord stdlibDir path buildSources
-  let r = do
+  let outcome = do
     inputs <- readPreludeSources stdlibDir
     let _ = seedCheckPrelude inputs
-    source <- readKeptTarget "test" path
-    _ <- parseTargetOrRefuse stdlibDir path source
-    let target = parsedTarget stdlibDir path source
-    let _ =
-      recordSelected
-        record
-        [
-          ("\{stdlibDir}/runtime.mdk", inputs.pnRuntimeSrc),
-          ("\{stdlibDir}/core.mdk", inputs.pnCoreSrc),
-        ]
-        source
-        (_ => selectedCounts options.filter target)
-    if filterMatchedNothing options.filter target then
-      Err (filterMatchedNothingText path)
-    else
-      let outcome = runTestGradedReport options inputs target
-      let report = cliGradedTestReportJson path options.engines outcome
-      putStrLn (render (cliSeedOnFailure outcome report))
-      Ok (cliGradedTestReportOk outcome)
+    match testSourceOrRefusal stdlibDir path
+      Err refusal => Ok (Err refusal)
+      Ok source => testJsonOutcome options record inputs stdlibDir path source
+  let r = map (printTestJson options path) outcome
   closeTestRecord record
   match r
     Err e => testDie e
     Ok ok => if ok then flushStaleNoticeProse () else testExit 1
 
--- The located parse refusal the human arm prints (`runTestUnderProfile`), as an
--- `Err`, so a parse error under `--json` never reaches the panicking
--- `parsedTarget`.
-parseTargetOrRefuse : String -> String -> String -> <IO> Result String Unit
-parseTargetOrRefuse stdlibDir target tsrc = match parseTargetResult tsrc
-  Err e =>
-    Err
-      (entryParseErrorText
-        stdlibDir
-        tsrc
-        target
-        (targetSearchRoots stdlibDir target)
-        e)
-  Ok _ => Ok ()
+-- Prints the report of [path] and answers whether it passed.
+printTestJson : TestOptions ->
+  String ->
+  Result TestReportError GradedReport ->
+  <IO> Bool
+printTestJson options path outcome =
+  let report = cliGradedTestReportJson path options.engines outcome
+  putStrLn (render (cliSeedOnFailure outcome report))
+  cliGradedTestReportOk outcome
+
+-- The report of the target [path] whose text [source] parses, or why no part of it
+-- was selected.
+testJsonOutcome : TestOptions ->
+  Option TestRecord ->
+  PreludeInputs ->
+  String ->
+  String ->
+  String ->
+  <IO> Result String (Result TestReportError GradedReport)
+testJsonOutcome options record inputs stdlibDir path source =
+  let target = parsedTarget stdlibDir path source
+  recordSelected
+    record
+    [
+      ("\{stdlibDir}/runtime.mdk", inputs.pnRuntimeSrc),
+      ("\{stdlibDir}/core.mdk", inputs.pnCoreSrc),
+    ]
+    source
+    (_ => selectedCounts options.filter target)
+  if filterMatchedNothing options.filter target then
+    Err (filterMatchedNothingText path)
+  else
+    Ok (runTestGradedReport options inputs target)
+
+-- The text of the test target [path], or the refusal of one that cannot be read or
+-- does not parse, in the words the human arm prints (`runTestUnderProfile`).  The
+-- report carries it as it carries a failed typecheck.
+testSourceOrRefusal : String -> String -> <IO> Result TestReportError String
+testSourceOrRefusal stdlibDir path = do
+  source <- mapErr TestSetupError (readKeptTarget "test" path)
+  match parseTargetResult source
+    Err e =>
+      Err
+        (TestSetupError
+          (entryParseErrorText
+            stdlibDir
+            source
+            path
+            (targetSearchRoots stdlibDir path)
+            e))
+    Ok _ => Ok source
 
 -- Directory/project/multi-target path: expand every target to concrete .mdk
 -- files (SAME walk as lint/fmt), then run+aggregate.  C3

@@ -3,13 +3,9 @@
 # the OCaml-free `medaka build`, so the W2/W5 diff gates run without OCaml.  Peer of
 # the ENTRIES rows in test/build_oracles.sh.
 #
-# DUAL-ENTRY (W5): two emitter binaries are built —
-#   * test/bin/wasm_emit_main        — the W1–W4 PRELUDE-FREE scalar/ADT/closure
-#     spike entry (annotateProgram path; never produces CMethod/CDict).  Gate:
-#     test/wasm/diff_wasm.sh.
-#   * test/bin/wasm_emit_typed_main  — the W5 TYPED dispatch entry (elaborateModules
-#     path; produces CMethod/CDict/CImplEntry from prelude-free fixtures that define
-#     their own minimal interfaces).  Gate: test/wasm/diff_wasm_typed.sh.
+# Two emitter binaries are built —
+#   * test/bin/wasm_emit_typed_main  — the single-file entry.  Gates:
+#     test/wasm/diff_wasm.sh, test/wasm/diff_wasm_typed.sh.
 #   * test/bin/wasm_emit_modules_main — the MULTI-MODULE entry.  Gates:
 #     test/wasm/diff_wasm_modules.sh, test/wasm/diff_sqlite.sh, test/build_wasm_cmd.sh,
 #     and (the only one it needs) test/lib_engines_differential.sh, the body of the
@@ -19,7 +15,7 @@
 # --modules-only builds only wasm_emit_modules_main. lib_engines_differential.sh reads
 # exactly that binary and would otherwise pay ~2.6x for binaries its runner never opens.
 # --typed-only builds only wasm_emit_typed_main for targeted diff_wasm_typed.sh recovery.
-# The default remains unchanged and builds all three for the `wasm:` job's full gate set.
+# The default remains unchanged and builds both for the `wasm:` job's full gate set.
 # Under another shell (`sh <script>`), start again in bash: dash stops at bash syntax
 # with exit 2, the code of a toolchain skip.
 [ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"
@@ -43,10 +39,8 @@ done
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 MEDAKA="$ROOT/medaka"
 EMITTER="$ROOT/medaka_emitter"
-ENTRY="$ROOT/compiler/entries/wasm_emit_main.mdk"
 ENTRY_TYPED="$ROOT/compiler/entries/wasm_emit_typed_main.mdk"
 ENTRY_MODULES="$ROOT/compiler/entries/wasm_emit_modules_main.mdk"
-OUT="$ROOT/test/bin/wasm_emit_main"
 OUT_TYPED="$ROOT/test/bin/wasm_emit_typed_main"
 OUT_MODULES="$ROOT/test/bin/wasm_emit_modules_main"
 
@@ -100,7 +94,6 @@ _run() { # <entry> <out>
     _build_one "$1" "$2" || exit 1
   fi
 }
-if [ "$MODE" = all ]; then _run "$ENTRY" "$OUT"; fi
 if [ "$MODE" = all ] || [ "$MODE" = typed ]; then _run "$ENTRY_TYPED" "$OUT_TYPED"; fi
 if [ "$MODE" = all ] || [ "$MODE" = modules ]; then _run "$ENTRY_MODULES" "$OUT_MODULES"; fi
 for _pid in $_pids; do wait "$_pid" || _rc=1; done

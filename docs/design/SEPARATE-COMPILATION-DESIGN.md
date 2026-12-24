@@ -73,7 +73,9 @@ Two things had to be true for that to hold in practice, and neither was at first
   defines (`@mdk.sites.<hex>`). An importer that inlines the body loads the site from
   the owner's table, so a moved line changes the owner's table and nothing else.
 - **No binder id of the module's own.** `observedDecls` writes each location and each
-  of the module's own binder ids as one atom.
+  of the module's own binder ids as one atom. The prelude's ids name no module, so the
+  interface digest is taken over declarations whose every id is one constant
+  (`toldDecls` in `compiler/tools/emit_units.mdk`).
 
 The link has the same property only while a unit's object reads no other unit's. lld
 keys the object it caches for a module on the whole of every module it took a definition
@@ -134,7 +136,8 @@ handed on when a handed-on body calls it.
 `observedDecls` follows the same rule for the checker's half: it leaves out the
 signature and the definition of a private name unless a body an importer reads mentions
 it (the body of an exported definition with no signature, an interface default, an impl
-method with no parameter).
+method with no parameter, a definition with no parameter whose signature writes a
+context).
 
 Three kinds of module hide nothing. The entry's unit is seen by no unit. `core` has
 private functions that lowering names itself (`ir.core_ir_lower.siteTrapCalls`). A module
@@ -249,6 +252,21 @@ What makes these reads sound, kind by kind:
 
 Types, constructors, interfaces, instances, effects and externs are not told by name:
 they stay in the interface digest, whole.
+
+**A definition with no parameter.** An importer's check reads one thing of such a
+definition beyond its type: whether it is a value, which decides what a `let` bound to a
+use of the name generalizes over, and only when the use takes a dictionary
+(`types/tc_groups.identIsValue`). A name whose signature writes no context takes none.
+So `observedDecls` leaves out the definition of a name with such a signature, as it does
+the definition of a signed function with parameters, and the signature stands alone like
+a function's: an edit to the body of an exported constant, or a new one, changes the
+module's unit and the keys of the units that read the constant's body, row or name.
+Until 2026-12-24 every definition with no parameter was written whole: one character in
+a string constant of `compiler/support/util.mdk` that no other module names lowered 369
+of 460 units. A definition with no parameter whose signature writes a context, at its
+head or under its effect row, is still written whole, and so is one with no signature.
+A module whose signature promises more than its body gives (a polymorphic signature
+over a body that is not a value) is refused by its own check, which every path runs.
 
 **An import, as another module reads it.** `observedDecls` writes a module's imports,
 since they say which modules it sees and how the names in the declarations read of it

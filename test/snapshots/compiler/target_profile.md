@@ -1,5 +1,5 @@
 # META
-source_lines=248
+source_lines=268
 stages=DESUGAR,MARK
 # SOURCE
 -- The one table of target profiles: a profile is a backend, the host ABI that
@@ -22,24 +22,32 @@ public export data Backend =
   | BackendEval
   deriving (Eq, Debug)
 
--- name, backend, host ABI, grants.
+-- Whether the host runs a program as a process: one with an argument list and
+-- an exit status.  Neither is an effect, so no label states it.
+public export data HostRuns = AsProcess | AsGuest deriving (Eq, Debug)
+
+-- name, backend, host ABI, how the host runs a program, grants.
 public export data TargetProfile =
-  TargetProfile String Backend String (List (String, EffParamTy))
+  TargetProfile String Backend String HostRuns (List (String, EffParamTy))
 
 export
 profileName : TargetProfile -> String
-profileName (TargetProfile n _ _ _) = n
+profileName (TargetProfile n _ _ _ _) = n
 
 export
 profileBackend : TargetProfile -> Backend
-profileBackend (TargetProfile _ b _ _) = b
+profileBackend (TargetProfile _ b _ _ _) = b
 
 profileAbi : TargetProfile -> String
-profileAbi (TargetProfile _ _ a _) = a
+profileAbi (TargetProfile _ _ a _ _) = a
+
+export
+profileHostRuns : TargetProfile -> HostRuns
+profileHostRuns (TargetProfile _ _ _ r _) = r
 
 export
 profileGrants : TargetProfile -> List (String, EffParamTy)
-profileGrants (TargetProfile _ _ _ g) = g
+profileGrants (TargetProfile _ _ _ _ g) = g
 
 -- The host a foreign call is bound to under the profile, as an extern's bind
 -- clause names it: `c` on llvm, `js` on wasmgc.  The interpreter binds foreign
@@ -107,12 +115,14 @@ profileRows = [
     "llvm/native-posix"
     BackendLlvm
     "C symbols"
+    AsProcess
     (wholeDomain (hostLabels ++ ["FFI"])),
   evalRunProfile,
   TargetProfile
     "wasmgc/node"
     BackendWasmgc
     "env"
+    AsProcess
     (wholeDomain [
       "Stdout",
       "Stderr",
@@ -129,6 +139,7 @@ profileRows = [
     "wasmgc/browser-worker"
     BackendWasmgc
     "env"
+    AsGuest
     (wholeDomain [
       "Stdout",
       "Stderr",
@@ -143,8 +154,14 @@ profileRows = [
     "wasmgc/edge"
     BackendWasmgc
     "env"
+    AsGuest
     (wholeDomain ["Stdout", "Stderr", "Clock", "Rand", "Net", "FFI"]),
-  TargetProfile "wasmgc/wasi-p2" BackendWasmgc "WIT" (wholeDomain ["FFI"]),
+  TargetProfile
+    "wasmgc/wasi-p2"
+    BackendWasmgc
+    "WIT"
+    AsGuest
+    (wholeDomain ["FFI"]),
 ]
 
 evalRunProfile : TargetProfile
@@ -153,6 +170,7 @@ evalRunProfile =
     "eval/run"
     BackendEval
     "ioExternBindings"
+    AsProcess
     (wholeDomain hostLabels)
 
 aliasRows : List (String, String)
@@ -222,7 +240,8 @@ isGatedLabel : String -> Bool
 isGatedLabel l = l == "FFI" || any (== l) hostLabels
 
 -- What `medaka run` checks against: the interpreter's grants, narrowed to the
--- labels the selected profile also grants.  `eval/run` grants each of its
+-- labels the selected profile also grants, and to the way its host runs a
+-- program.  `eval/run` grants each of its
 -- labels over the whole domain, so the selected profile's own entries for
 -- those labels are the intersection.
 export
@@ -236,6 +255,7 @@ runProfile (Some p) =
       "\{profileName evalRunProfile} ∩ \{profileName p}"
       BackendEval
       (profileAbi evalRunProfile)
+      (profileHostRuns p)
       (filter (g => grantsLabel evalRunProfile (fst g)) (profileGrants p))
 
 -- The profile `check`, `run` and `build` resolved from `--target` or the
@@ -260,15 +280,20 @@ targetProfileEnv = "MEDAKA_TARGET_PROFILE"
 (DData Public "Backend" () ((variant "BackendLlvm" (ConPos)) (variant "BackendWasmgc" (ConPos)) (variant "BackendEval" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "Backend")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "BackendLlvm") (PCon "BackendLlvm")) () (EVar "True")) (arm (PTuple (PCon "BackendWasmgc") (PCon "BackendWasmgc")) () (EVar "True")) (arm (PTuple (PCon "BackendEval") (PCon "BackendEval")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "Backend")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "BackendLlvm") () (ELit (LString "BackendLlvm"))) (arm (PCon "BackendWasmgc") () (ELit (LString "BackendWasmgc"))) (arm (PCon "BackendEval") () (ELit (LString "BackendEval")))))))
-(DData Public "TargetProfile" () ((variant "TargetProfile" (ConPos (TyCon "String") (TyCon "Backend") (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))) ())
+(DData Public "HostRuns" () ((variant "AsProcess" (ConPos)) (variant "AsGuest" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "HostRuns")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "AsProcess") (PCon "AsProcess")) () (EVar "True")) (arm (PTuple (PCon "AsGuest") (PCon "AsGuest")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "HostRuns")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "AsProcess") () (ELit (LString "AsProcess"))) (arm (PCon "AsGuest") () (ELit (LString "AsGuest")))))))
+(DData Public "TargetProfile" () ((variant "TargetProfile" (ConPos (TyCon "String") (TyCon "Backend") (TyCon "String") (TyCon "HostRuns") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))) ())
 (DTypeSig true "profileName" (TyFun (TyCon "TargetProfile") (TyCon "String")))
-(DFunDef false "profileName" ((PCon "TargetProfile" (PVar "n") PWild PWild PWild)) (EVar "n"))
+(DFunDef false "profileName" ((PCon "TargetProfile" (PVar "n") PWild PWild PWild PWild)) (EVar "n"))
 (DTypeSig true "profileBackend" (TyFun (TyCon "TargetProfile") (TyCon "Backend")))
-(DFunDef false "profileBackend" ((PCon "TargetProfile" PWild (PVar "b") PWild PWild)) (EVar "b"))
+(DFunDef false "profileBackend" ((PCon "TargetProfile" PWild (PVar "b") PWild PWild PWild)) (EVar "b"))
 (DTypeSig false "profileAbi" (TyFun (TyCon "TargetProfile") (TyCon "String")))
-(DFunDef false "profileAbi" ((PCon "TargetProfile" PWild PWild (PVar "a") PWild)) (EVar "a"))
+(DFunDef false "profileAbi" ((PCon "TargetProfile" PWild PWild (PVar "a") PWild PWild)) (EVar "a"))
+(DTypeSig true "profileHostRuns" (TyFun (TyCon "TargetProfile") (TyCon "HostRuns")))
+(DFunDef false "profileHostRuns" ((PCon "TargetProfile" PWild PWild PWild (PVar "r") PWild)) (EVar "r"))
 (DTypeSig true "profileGrants" (TyFun (TyCon "TargetProfile") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))
-(DFunDef false "profileGrants" ((PCon "TargetProfile" PWild PWild PWild (PVar "g"))) (EVar "g"))
+(DFunDef false "profileGrants" ((PCon "TargetProfile" PWild PWild PWild PWild (PVar "g"))) (EVar "g"))
 (DTypeSig true "profileBindingHost" (TyFun (TyCon "TargetProfile") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "profileBindingHost" ((PVar "p")) (EMatch (EApp (EVar "profileBackend") (EVar "p")) (arm (PCon "BackendLlvm") () (EApp (EVar "Some") (ELit (LString "c")))) (arm (PCon "BackendWasmgc") () (EApp (EVar "Some") (ELit (LString "js")))) (arm (PCon "BackendEval") () (EVar "None"))))
 (DTypeSig false "grantsLabel" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -290,9 +315,9 @@ targetProfileEnv = "MEDAKA_TARGET_PROFILE"
 (DFunDef false "ioJoinGrants" ((PCon "None")) (EApp (EVar "wholeDomain") (EVar "hostLabels")))
 (DFunDef false "ioJoinGrants" ((PCon "Some" (PVar "p"))) (EApp (EApp (EVar "filter") (ELam ((PVar "g")) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "fst") (EVar "g"))))) (EVar "hostLabels")))) (EApp (EVar "profileGrants") (EVar "p"))))
 (DTypeSig false "profileRows" (TyApp (TyCon "List") (TyCon "TargetProfile")))
-(DFunDef false "profileRows" () (EListLit (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "llvm/native-posix"))) (EVar "BackendLlvm")) (ELit (LString "C symbols"))) (EApp (EVar "wholeDomain") (EBinOp "++" (EVar "hostLabels") (EListLit (ELit (LString "FFI")))))) (EVar "evalRunProfile") (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/node"))) (EVar "BackendWasmgc")) (ELit (LString "env"))) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Stdin")) (ELit (LString "Clock")) (ELit (LString "Env")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FileLink")) (ELit (LString "FFI"))))) (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/browser-worker"))) (EVar "BackendWasmgc")) (ELit (LString "env"))) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Clock")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FileLink")) (ELit (LString "FFI"))))) (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/edge"))) (EVar "BackendWasmgc")) (ELit (LString "env"))) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Clock")) (ELit (LString "Rand")) (ELit (LString "Net")) (ELit (LString "FFI"))))) (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/wasi-p2"))) (EVar "BackendWasmgc")) (ELit (LString "WIT"))) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "FFI")))))))
+(DFunDef false "profileRows" () (EListLit (EApp (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "llvm/native-posix"))) (EVar "BackendLlvm")) (ELit (LString "C symbols"))) (EVar "AsProcess")) (EApp (EVar "wholeDomain") (EBinOp "++" (EVar "hostLabels") (EListLit (ELit (LString "FFI")))))) (EVar "evalRunProfile") (EApp (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/node"))) (EVar "BackendWasmgc")) (ELit (LString "env"))) (EVar "AsProcess")) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Stdin")) (ELit (LString "Clock")) (ELit (LString "Env")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FileLink")) (ELit (LString "FFI"))))) (EApp (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/browser-worker"))) (EVar "BackendWasmgc")) (ELit (LString "env"))) (EVar "AsGuest")) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Clock")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FileLink")) (ELit (LString "FFI"))))) (EApp (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/edge"))) (EVar "BackendWasmgc")) (ELit (LString "env"))) (EVar "AsGuest")) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Clock")) (ELit (LString "Rand")) (ELit (LString "Net")) (ELit (LString "FFI"))))) (EApp (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/wasi-p2"))) (EVar "BackendWasmgc")) (ELit (LString "WIT"))) (EVar "AsGuest")) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "FFI")))))))
 (DTypeSig false "evalRunProfile" (TyCon "TargetProfile"))
-(DFunDef false "evalRunProfile" () (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "eval/run"))) (EVar "BackendEval")) (ELit (LString "ioExternBindings"))) (EApp (EVar "wholeDomain") (EVar "hostLabels"))))
+(DFunDef false "evalRunProfile" () (EApp (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "eval/run"))) (EVar "BackendEval")) (ELit (LString "ioExternBindings"))) (EVar "AsProcess")) (EApp (EVar "wholeDomain") (EVar "hostLabels"))))
 (DTypeSig false "aliasRows" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "aliasRows" () (EListLit (ETuple (ELit (LString "native")) (ELit (LString "llvm/native-posix"))) (ETuple (ELit (LString "wasm")) (ELit (LString "wasmgc/node")))))
 (DTypeSig false "profileIndex" (TyApp (TyCon "OrdMap") (TyCon "TargetProfile")))
@@ -319,7 +344,7 @@ targetProfileEnv = "MEDAKA_TARGET_PROFILE"
 (DFunDef false "isGatedLabel" ((PVar "l")) (EBinOp "||" (EBinOp "==" (EVar "l") (ELit (LString "FFI"))) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "l")))) (EVar "hostLabels"))))
 (DTypeSig true "runProfile" (TyFun (TyApp (TyCon "Option") (TyCon "TargetProfile")) (TyCon "TargetProfile")))
 (DFunDef false "runProfile" ((PCon "None")) (EVar "evalRunProfile"))
-(DFunDef false "runProfile" ((PCon "Some" (PVar "p"))) (EIf (EBinOp "==" (EApp (EVar "profileName") (EVar "p")) (EApp (EVar "profileName") (EVar "evalRunProfile"))) (EVar "p") (EApp (EApp (EApp (EApp (EVar "TargetProfile") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "evalRunProfile")))) (ELit (LString " ∩ "))) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "p")))) (ELit (LString "")))) (EVar "BackendEval")) (EApp (EVar "profileAbi") (EVar "evalRunProfile"))) (EApp (EApp (EVar "filter") (ELam ((PVar "g")) (EApp (EApp (EVar "grantsLabel") (EVar "evalRunProfile")) (EApp (EVar "fst") (EVar "g"))))) (EApp (EVar "profileGrants") (EVar "p"))))))
+(DFunDef false "runProfile" ((PCon "Some" (PVar "p"))) (EIf (EBinOp "==" (EApp (EVar "profileName") (EVar "p")) (EApp (EVar "profileName") (EVar "evalRunProfile"))) (EVar "p") (EApp (EApp (EApp (EApp (EApp (EVar "TargetProfile") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "evalRunProfile")))) (ELit (LString " ∩ "))) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "p")))) (ELit (LString "")))) (EVar "BackendEval")) (EApp (EVar "profileAbi") (EVar "evalRunProfile"))) (EApp (EVar "profileHostRuns") (EVar "p"))) (EApp (EApp (EVar "filter") (ELam ((PVar "g")) (EApp (EApp (EVar "grantsLabel") (EVar "evalRunProfile")) (EApp (EVar "fst") (EVar "g"))))) (EApp (EVar "profileGrants") (EVar "p"))))))
 (DTypeSig true "selectedProfile" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "TargetProfile"))))
 (DFunDef false "selectedProfile" () (EApp (EVar "Ref") (EVar "None")))
 (DTypeSig true "targetProfileEnv" (TyCon "String"))
@@ -334,15 +359,20 @@ targetProfileEnv = "MEDAKA_TARGET_PROFILE"
 (DData Public "Backend" () ((variant "BackendLlvm" (ConPos)) (variant "BackendWasmgc" (ConPos)) (variant "BackendEval" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "Backend")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "BackendLlvm") (PCon "BackendLlvm")) () (EVar "True")) (arm (PTuple (PCon "BackendWasmgc") (PCon "BackendWasmgc")) () (EVar "True")) (arm (PTuple (PCon "BackendEval") (PCon "BackendEval")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "Backend")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "BackendLlvm") () (ELit (LString "BackendLlvm"))) (arm (PCon "BackendWasmgc") () (ELit (LString "BackendWasmgc"))) (arm (PCon "BackendEval") () (ELit (LString "BackendEval")))))))
-(DData Public "TargetProfile" () ((variant "TargetProfile" (ConPos (TyCon "String") (TyCon "Backend") (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))) ())
+(DData Public "HostRuns" () ((variant "AsProcess" (ConPos)) (variant "AsGuest" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "HostRuns")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "AsProcess") (PCon "AsProcess")) () (EVar "True")) (arm (PTuple (PCon "AsGuest") (PCon "AsGuest")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "HostRuns")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "AsProcess") () (ELit (LString "AsProcess"))) (arm (PCon "AsGuest") () (ELit (LString "AsGuest")))))))
+(DData Public "TargetProfile" () ((variant "TargetProfile" (ConPos (TyCon "String") (TyCon "Backend") (TyCon "String") (TyCon "HostRuns") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))) ())
 (DTypeSig true "profileName" (TyFun (TyCon "TargetProfile") (TyCon "String")))
-(DFunDef false "profileName" ((PCon "TargetProfile" (PVar "n") PWild PWild PWild)) (EVar "n"))
+(DFunDef false "profileName" ((PCon "TargetProfile" (PVar "n") PWild PWild PWild PWild)) (EVar "n"))
 (DTypeSig true "profileBackend" (TyFun (TyCon "TargetProfile") (TyCon "Backend")))
-(DFunDef false "profileBackend" ((PCon "TargetProfile" PWild (PVar "b") PWild PWild)) (EVar "b"))
+(DFunDef false "profileBackend" ((PCon "TargetProfile" PWild (PVar "b") PWild PWild PWild)) (EVar "b"))
 (DTypeSig false "profileAbi" (TyFun (TyCon "TargetProfile") (TyCon "String")))
-(DFunDef false "profileAbi" ((PCon "TargetProfile" PWild PWild (PVar "a") PWild)) (EVar "a"))
+(DFunDef false "profileAbi" ((PCon "TargetProfile" PWild PWild (PVar "a") PWild PWild)) (EVar "a"))
+(DTypeSig true "profileHostRuns" (TyFun (TyCon "TargetProfile") (TyCon "HostRuns")))
+(DFunDef false "profileHostRuns" ((PCon "TargetProfile" PWild PWild PWild (PVar "r") PWild)) (EVar "r"))
 (DTypeSig true "profileGrants" (TyFun (TyCon "TargetProfile") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))
-(DFunDef false "profileGrants" ((PCon "TargetProfile" PWild PWild PWild (PVar "g"))) (EVar "g"))
+(DFunDef false "profileGrants" ((PCon "TargetProfile" PWild PWild PWild PWild (PVar "g"))) (EVar "g"))
 (DTypeSig true "profileBindingHost" (TyFun (TyCon "TargetProfile") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "profileBindingHost" ((PVar "p")) (EMatch (EApp (EVar "profileBackend") (EVar "p")) (arm (PCon "BackendLlvm") () (EApp (EVar "Some") (ELit (LString "c")))) (arm (PCon "BackendWasmgc") () (EApp (EVar "Some") (ELit (LString "js")))) (arm (PCon "BackendEval") () (EVar "None"))))
 (DTypeSig false "grantsLabel" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -364,9 +394,9 @@ targetProfileEnv = "MEDAKA_TARGET_PROFILE"
 (DFunDef false "ioJoinGrants" ((PCon "None")) (EApp (EVar "wholeDomain") (EVar "hostLabels")))
 (DFunDef false "ioJoinGrants" ((PCon "Some" (PVar "p"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "g")) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "fst") (EVar "g"))))) (EVar "hostLabels")))) (EApp (EVar "profileGrants") (EVar "p"))))
 (DTypeSig false "profileRows" (TyApp (TyCon "List") (TyCon "TargetProfile")))
-(DFunDef false "profileRows" () (EListLit (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "llvm/native-posix"))) (EVar "BackendLlvm")) (ELit (LString "C symbols"))) (EApp (EVar "wholeDomain") (EBinOp "++" (EVar "hostLabels") (EListLit (ELit (LString "FFI")))))) (EVar "evalRunProfile") (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/node"))) (EVar "BackendWasmgc")) (ELit (LString "env"))) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Stdin")) (ELit (LString "Clock")) (ELit (LString "Env")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FileLink")) (ELit (LString "FFI"))))) (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/browser-worker"))) (EVar "BackendWasmgc")) (ELit (LString "env"))) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Clock")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FileLink")) (ELit (LString "FFI"))))) (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/edge"))) (EVar "BackendWasmgc")) (ELit (LString "env"))) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Clock")) (ELit (LString "Rand")) (ELit (LString "Net")) (ELit (LString "FFI"))))) (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/wasi-p2"))) (EVar "BackendWasmgc")) (ELit (LString "WIT"))) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "FFI")))))))
+(DFunDef false "profileRows" () (EListLit (EApp (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "llvm/native-posix"))) (EVar "BackendLlvm")) (ELit (LString "C symbols"))) (EVar "AsProcess")) (EApp (EVar "wholeDomain") (EBinOp "++" (EVar "hostLabels") (EListLit (ELit (LString "FFI")))))) (EVar "evalRunProfile") (EApp (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/node"))) (EVar "BackendWasmgc")) (ELit (LString "env"))) (EVar "AsProcess")) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Stdin")) (ELit (LString "Clock")) (ELit (LString "Env")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FileLink")) (ELit (LString "FFI"))))) (EApp (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/browser-worker"))) (EVar "BackendWasmgc")) (ELit (LString "env"))) (EVar "AsGuest")) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Clock")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FileLink")) (ELit (LString "FFI"))))) (EApp (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/edge"))) (EVar "BackendWasmgc")) (ELit (LString "env"))) (EVar "AsGuest")) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Clock")) (ELit (LString "Rand")) (ELit (LString "Net")) (ELit (LString "FFI"))))) (EApp (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "wasmgc/wasi-p2"))) (EVar "BackendWasmgc")) (ELit (LString "WIT"))) (EVar "AsGuest")) (EApp (EVar "wholeDomain") (EListLit (ELit (LString "FFI")))))))
 (DTypeSig false "evalRunProfile" (TyCon "TargetProfile"))
-(DFunDef false "evalRunProfile" () (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "eval/run"))) (EVar "BackendEval")) (ELit (LString "ioExternBindings"))) (EApp (EVar "wholeDomain") (EVar "hostLabels"))))
+(DFunDef false "evalRunProfile" () (EApp (EApp (EApp (EApp (EApp (EVar "TargetProfile") (ELit (LString "eval/run"))) (EVar "BackendEval")) (ELit (LString "ioExternBindings"))) (EVar "AsProcess")) (EApp (EVar "wholeDomain") (EVar "hostLabels"))))
 (DTypeSig false "aliasRows" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "aliasRows" () (EListLit (ETuple (ELit (LString "native")) (ELit (LString "llvm/native-posix"))) (ETuple (ELit (LString "wasm")) (ELit (LString "wasmgc/node")))))
 (DTypeSig false "profileIndex" (TyApp (TyCon "OrdMap") (TyCon "TargetProfile")))
@@ -393,7 +423,7 @@ targetProfileEnv = "MEDAKA_TARGET_PROFILE"
 (DFunDef false "isGatedLabel" ((PVar "l")) (EBinOp "||" (EBinOp "==" (EVar "l") (ELit (LString "FFI"))) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "l")))) (EVar "hostLabels"))))
 (DTypeSig true "runProfile" (TyFun (TyApp (TyCon "Option") (TyCon "TargetProfile")) (TyCon "TargetProfile")))
 (DFunDef false "runProfile" ((PCon "None")) (EVar "evalRunProfile"))
-(DFunDef false "runProfile" ((PCon "Some" (PVar "p"))) (EIf (EBinOp "==" (EApp (EVar "profileName") (EVar "p")) (EApp (EVar "profileName") (EVar "evalRunProfile"))) (EVar "p") (EApp (EApp (EApp (EApp (EVar "TargetProfile") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "evalRunProfile")))) (ELit (LString " ∩ "))) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "p")))) (ELit (LString "")))) (EVar "BackendEval")) (EApp (EVar "profileAbi") (EVar "evalRunProfile"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "g")) (EApp (EApp (EVar "grantsLabel") (EVar "evalRunProfile")) (EApp (EVar "fst") (EVar "g"))))) (EApp (EVar "profileGrants") (EVar "p"))))))
+(DFunDef false "runProfile" ((PCon "Some" (PVar "p"))) (EIf (EBinOp "==" (EApp (EVar "profileName") (EVar "p")) (EApp (EVar "profileName") (EVar "evalRunProfile"))) (EVar "p") (EApp (EApp (EApp (EApp (EApp (EVar "TargetProfile") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "evalRunProfile")))) (ELit (LString " ∩ "))) (EApp (EVar "$core.display") (EApp (EVar "profileName") (EVar "p")))) (ELit (LString "")))) (EVar "BackendEval")) (EApp (EVar "profileAbi") (EVar "evalRunProfile"))) (EApp (EVar "profileHostRuns") (EVar "p"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "g")) (EApp (EApp (EVar "grantsLabel") (EVar "evalRunProfile")) (EApp (EVar "fst") (EVar "g"))))) (EApp (EVar "profileGrants") (EVar "p"))))))
 (DTypeSig true "selectedProfile" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "TargetProfile"))))
 (DFunDef false "selectedProfile" () (EApp (EVar "Ref") (EVar "None")))
 (DTypeSig true "targetProfileEnv" (TyCon "String"))

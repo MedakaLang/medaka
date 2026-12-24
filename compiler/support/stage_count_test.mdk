@@ -1,0 +1,62 @@
+-- Tests of the type-error trace, MEDAKA_TC_TRACE: what `medaka check` prints with
+-- it, and that nothing else it prints moves.  Runs native: each case spawns the
+-- `medaka` binary.
+
+import string.{lines, split, startsWith}
+import test.{expectAll, expectEqual, fail}
+import test_process.{boundedVerb, medakaBin, withScratchDir}
+
+-- A kind error in a signature, and a type error in the body of `g`.
+source : String
+source =
+  """
+f : (Unit -> <e> Int) -> e -> <e> Int
+f g _ = g ()
+
+h : Int -> Int
+h n = n + "a"
+
+main = println 1
+"""
+
+-- The exit code, stdout and stderr of `medaka check` of [source] under
+-- [setting].
+checked : String -> String -> <IO> Result String (Int, String, String)
+checked dir setting = do
+  () <- writeFile "\{dir}/t.mdk" source
+  boundedVerb "env" [setting, medakaBin (), "check", "\{dir}/t.mdk"]
+
+isTrace : String -> Bool
+isTrace = startsWith "[tc-trace]\t"
+
+-- The code, pass and binding of a trace line.
+recorded : String -> List String
+recorded line = match split "\t" line
+  _ :: code :: pass :: binding :: _ => [code, pass, binding]
+  _ => [line]
+
+test "MEDAKA_TC_TRACE names the pass and the binding that recorded each type error" = withScratchDir
+  (dir => match checked dir "MEDAKA_TC_TRACE=1"
+    Ok (code, _, err) => expectAll [
+      expectEqual 1 code,
+      expectEqual
+        [
+          ["T-EFFECT-KIND-MISMATCH", "checkDeclaredKinds", "__user__.-"],
+          ["T-TYPE-MISMATCH", "processTopGroups", "__user__.h"],
+        ]
+        (map recorded (filter isTrace (lines err))),
+    ]
+    Err why => fail why)
+
+test "the trace adds lines to stderr and moves nothing else" = withScratchDir
+  (dir => match (
+    checked dir "MEDAKA_TC_TRACE=",
+    checked dir "MEDAKA_TC_TRACE=1",
+  )
+    (Ok (offCode, offOut, offErr), Ok (onCode, onOut, onErr)) => expectAll [
+      expectEqual offCode onCode,
+      expectEqual offOut onOut,
+      expectEqual [] (filter isTrace (lines offErr)),
+      expectEqual (lines offErr) (filter (not << isTrace) (lines onErr)),
+    ]
+    other => fail "could not spawn: \{debug other}")

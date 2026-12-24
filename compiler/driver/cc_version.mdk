@@ -2,7 +2,8 @@
 -- reads it to probe for the compiler, to decide on ThinLTO and to key three
 -- object caches, and each clang start costs about 20 ms of CPU.
 
-import list.{lookup}
+import list.{filterMap, head, lookup}
+import string.{lines, stripPrefix, trimAscii}
 
 versions : Ref (List (String, Result String (Int, String, String)))
 versions = Ref []
@@ -24,3 +25,13 @@ ccVersionText cc = match ccVersion cc
   Ok (0, out, _) => Ok out
   Ok (code, _, err) => Err "\{cc} --version exited \{display code}: \{err}"
   Err e => Err e
+
+-- The directory a clang's `--version` text says it is installed in.  Clang
+-- looks there for the programs it runs, whatever else it also searches.
+export
+installedDir : String -> Option String
+installedDir text =
+  head
+    (filterMap
+      (line => map trimAscii (stripPrefix "InstalledDir:" line))
+      (lines text))

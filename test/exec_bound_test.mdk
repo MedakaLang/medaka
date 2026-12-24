@@ -138,6 +138,8 @@ bounds = unlines [
   "missing under a pattern: exit 127: \"\"",
   "missing path: exit 127: \"\"",
   "missing path outside: \{refused "./bin/../other/absent" "\"./bin/*\""}",
+  "a program named as a directory: exit 127: \"\"",
+  "a directory: exit 127: \"\"",
   "batch refused: \{refused "./bin/leak" "\"./bin/*\""}; \{refused "./bin/leak" "\"./bin/*\""}",
   "batch: bin/tool a; bin/tool b",
   "planted earlier in PATH: \{refused "solo" "\"solo\""}",

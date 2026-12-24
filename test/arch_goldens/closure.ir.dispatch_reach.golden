@@ -1,16 +1,11 @@
-backend.emit_support
-backend.trmc_analysis
 frontend.ast
 ir.core_ir
 ir.core_walk
 ir.extern_types
-support.graph
 support.opcount
 support.ordmap
 support.path
-support.scc
 support.symbol_encoding
-support.symbol_origin
 support.util
 types.capability_manifest
 types.effect_authority

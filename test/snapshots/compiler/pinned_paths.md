@@ -1,5 +1,5 @@
 # META
-source_lines=115
+source_lines=117
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/support/pinned_paths.mdk — the one reader of `test/pinned_paths.txt`.
@@ -19,9 +19,11 @@ stages=DESUGAR,MARK
 -- unreadable list, a `test/` directory it cannot look into, and a target
 -- `canonicalizePath` cannot resolve all refuse.
 --
--- The guard compares paths, not files: a hard link or a bind mount to a listed
--- file has its own canonical path and is not covered, because `statFile`
--- reports no inode or device.
+-- The guard compares paths, not files.  Another hard link to a listed file is
+-- rewritten without it: the verbs replace a file rather than write into it
+-- (`support/replace_file.mdk`), so the link gets a file of its own.  A bind mount
+-- of a listed file has its own canonical path and is not covered, because
+-- `statFile` reports no inode or device.
 --
 -- No argv and no verb names live here; flag vocabulary stays with each verb.
 

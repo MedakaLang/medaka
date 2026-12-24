@@ -212,9 +212,9 @@ category propagated into ledgers, docs, and agent prompts, where each copy read 
 **The discriminating test — run it before you write a `wasm:emitter-gap` row:**
 
 ```sh
-./test/bin/llvm_emit_main <fixture>    # does the OTHER backend manage it?
-./test/bin/wasm_emit_main  <fixture>
-# BOTH fail the same way -> NOT a backend gap (a prelude-free-corpus fact). Do NOT write the row.
+./test/bin/llvm_emit_typed_main stdlib/runtime.mdk stdlib/core.mdk <fixture>    # does the OTHER backend manage it?
+./test/bin/wasm_emit_typed_main stdlib/runtime.mdk stdlib/core.mdk <fixture>
+# BOTH fail the same way -> NOT a backend gap (the program is refused). Do NOT write the row.
 # ONLY wasm fails         -> a genuine wasm gap.
 ```
 
@@ -331,7 +331,7 @@ test, every candidate through native build AND wasm build AND `medaka run`). The
      "discriminating test" above compared llvm vs wasm on the UNROOTED fixture — i.e. two panics —
      and the published "llvm is linear (2.02×)" came from that.** It pointed the right way for the
      wrong reason. **Root the fixture; assert exit 0 and non-empty output.**
-  3. **A probe that skips `dceFilter` may time emission a real build never performs.** `wasm_emit_main`
+  3. **A probe that skips `dceFilter` may time emission a real build never performs.** `wasm_emit_typed_main`
      runs **no DCE**; `wasm_emit_modules_main` does. But **"does it survive DCE?" is a per-FIXTURE
      question, not a per-probe one**: `xref` puts the cost in N *unreferenced* decls (DCE prunes all
      N ⇒ dead measurement), while `gen_match` concentrates it in ONE function `main` roots (DCE

@@ -265,7 +265,7 @@ inlang-support-symbol-origin-test:
 	./medaka test compiler/support/symbol_origin_test.mdk compiler/support/symbol_encoding_test.mdk
 
 inlang-support-diag-tests:
-	./medaka test compiler/support/diag_codes_test.mdk compiler/support/diag_codes_doc_test.mdk compiler/support/pinned_paths_test.mdk
+	./medaka test compiler/support/diag_codes_test.mdk compiler/support/diag_codes_doc_test.mdk compiler/support/pinned_paths_test.mdk compiler/support/replace_file_test.mdk compiler/support/stage_count_test.mdk
 
 inlang-ir-dce-test:
 	./medaka test compiler/ir/dce_test.mdk compiler/ir/constructor_facts_test.mdk
@@ -329,7 +329,7 @@ inlang-backend-bytecode-isa-test:
 	./medaka test compiler/backend/bc_isa_test.mdk compiler/backend/bc_object_test.mdk compiler/backend/bc_listing_test.mdk compiler/backend/bc_asm_test.mdk compiler/backend/bc_validate_test.mdk compiler/backend/bc_extern_test.mdk compiler/backend/bc_emit_test.mdk compiler/backend/bc_emit_prim_test.mdk compiler/backend/bc_emit_data_test.mdk compiler/backend/bc_emit_pattern_test.mdk compiler/backend/bc_emit_match_test.mdk compiler/backend/bc_emit_bindings_test.mdk compiler/backend/bc_emit_globals_test.mdk compiler/backend/bc_emit_extern_test.mdk compiler/backend/native_call_plan_test.mdk compiler/backend/bc_extern_table_test.mdk compiler/backend/bc_native_exports_test.mdk compiler/backend/bc_vm_test.mdk
 
 inlang-backend-bytecode-frames-test:
-	./medaka test compiler/backend/dispatch_reach_test.mdk compiler/backend/bc_frames_test.mdk
+	./medaka test compiler/ir/dispatch_reach_test.mdk compiler/backend/bc_frames_test.mdk
 
 ## Char comparisons inline as tagged-word compares (RScalar "Char", #2356 family).
 ## Native-only: the claim is about the emitted icmp.

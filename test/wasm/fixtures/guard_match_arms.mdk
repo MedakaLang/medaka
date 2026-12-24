@@ -9,3 +9,4 @@ grade n =
     _ => "F"
 
 main = grade 95 ++ grade 70 ++ grade 10
+-- prelude: core

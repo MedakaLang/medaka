@@ -1,5 +1,5 @@
 # META
-source_lines=2644
+source_lines=2649
 stages=DESUGAR,MARK
 # SOURCE
 -- Unit emission: each module of a program lowered on its own, against what the
@@ -41,7 +41,8 @@ import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 import driver.loader.{loadedSourceDigest, loadedSourceOf}
 import driver.prelude_write.{writeAllAtomically}
 import frontend.ast.{
-  BinderId(..), Decl(..), LetBind(..), Loc(..), bareDecl, noDeclLoc
+  BinderId(..), Decl(..), LetBind(..), Loc(..), bareDecl, noBinderId, noDeclLoc,
+  unminted
 }
 import frontend.marker.{declRefs}
 import frontend.observed_decls.{
@@ -127,6 +128,7 @@ import types.capability_manifest.{ManifestRequirement(..)}
 import types.dispatch_keys.{buildCtorToType}
 import types.extern_source.{ExternSource}
 import types.interface_frame.{sha256Hex}
+import types.prelude_elab.{mapTreeIds}
 import types.program_facts.{ProgramFacts}
 import types.runtime_types.{BinderRow, addBinderRows, binderRowIn}
 import types.target_profile.{targetProfileEnv}
@@ -802,12 +804,15 @@ headItems mid rows =
 -- parts: the signatures that stand alone, each under `signatureRead` of the
 -- name the module declares, the text of the rest, and the names the bodies in
 -- the rest mention (`frontend.observed_decls.observedParts`).  `core` has no
--- signature that stands alone.
+-- signature that stands alone.  None of it holds an id: an ordinal counts what
+-- the process gave out before, and a prelude id names no module for
+-- `frontend.observed_decls` to know it by.
 toldDecls : UnitRun ->
   String ->
   List Decl ->
   (List (String, String), String, List String)
-toldDecls run mid decls =
+toldDecls run mid decls0 =
+  let decls = mapTreeIds (_ => noBinderId) (_ => unminted) decls0
   if mid == "core" then
     ([], observedDecls run.runAmong mid decls, [])
   else
@@ -2659,7 +2664,7 @@ finishPart run plan state =
 (DUse false (UseGroup ("driver" "emit_diagnostics") ((mem "refuseLlvmSymbolDefects" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadedSourceDigest" false) (mem "loadedSourceOf" false))))
 (DUse false (UseGroup ("driver" "prelude_write") ((mem "writeAllAtomically" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "Decl" true) (mem "LetBind" true) (mem "Loc" true) (mem "bareDecl" false) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "Decl" true) (mem "LetBind" true) (mem "Loc" true) (mem "bareDecl" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "unminted" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
 (DUse false (UseGroup ("frontend" "observed_decls") ((mem "ObservedParts" false) (mem "observedDecls" false) (mem "observedParts" false) (mem "readWhole" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "freshBinderId" false))))
@@ -2687,6 +2692,7 @@ finishPart run plan state =
 (DUse false (UseGroup ("types" "dispatch_keys") ((mem "buildCtorToType" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "ExternSource" false))))
 (DUse false (UseGroup ("types" "interface_frame") ((mem "sha256Hex" false))))
+(DUse false (UseGroup ("types" "prelude_elab") ((mem "mapTreeIds" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" false) (mem "addBinderRows" false) (mem "binderRowIn" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "targetProfileEnv" false))))
@@ -2793,7 +2799,7 @@ finishPart run plan state =
 (DTypeSig false "headItems" (TyFun (TyCon "String") (TyFun (TyCon "UnitRows") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "headItems" ((PVar "mid") (PVar "rows")) (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EListLit) (EBlock (DoLet false false (PVar "byHead") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "row")) (ELet false PWild (EAnnot (EVar "row") (TyCon "LinkedUnfolding")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "inner") (PVar "head")) (EApp (EApp (EApp (EVar "omInsert") (EVar "head")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "head")) (EVar "inner"))) (EListLit (EVar "row")))) (EVar "inner")))) (EVar "acc")) (EApp (EVar "tableHeadNames") (EApp (EVar "Some") (EFieldAccess (EVar "row") "luUnfolding"))))))) (EVar "omEmpty")) (EFieldAccess (EVar "rows") "urUnfoldings"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "head")) (ETuple (EApp (EVar "headRead") (EVar "head")) (EApp (EVar "sha256Hex") (EApp (EVar "encodeUnitRows") (ERecordUpdate (EVar "noRows") ((fa "urUnfoldings" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "head")) (EVar "byHead"))))))))))) (EApp (EVar "omKeys") (EVar "byHead")))))))
 (DTypeSig false "toldDecls" (TyFun (TyCon "UnitRun") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "toldDecls" ((PVar "run") (PVar "mid") (PVar "decls")) (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (ETuple (EListLit) (EApp (EApp (EApp (EVar "observedDecls") (EFieldAccess (EVar "run") "runAmong")) (EVar "mid")) (EVar "decls")) (EListLit)) (EBlock (DoLet false false (PVar "parts") (EAnnot (EApp (EApp (EApp (EVar "observedParts") (EFieldAccess (EVar "run") "runAmong")) (EVar "mid")) (EVar "decls")) (TyCon "ObservedParts"))) (DoExpr (ETuple (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "name") (PVar "text"))) (ETuple (EApp (EVar "signatureRead") (EApp (EVar "bareName") (EVar "name"))) (EApp (EVar "sha256Hex") (EVar "text"))))) (EFieldAccess (EVar "parts") "opSigned")) (EFieldAccess (EVar "parts") "opRest") (EApp (EVar "omKeys") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "bareName")) (EFieldAccess (EVar "parts") "opMentions"))) (EVar "omEmpty"))))))))
+(DFunDef false "toldDecls" ((PVar "run") (PVar "mid") (PVar "decls0")) (EBlock (DoLet false false (PVar "decls") (EApp (EApp (EApp (EVar "mapTreeIds") (ELam (PWild) (EVar "noBinderId"))) (ELam (PWild) (EVar "unminted"))) (EVar "decls0"))) (DoExpr (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (ETuple (EListLit) (EApp (EApp (EApp (EVar "observedDecls") (EFieldAccess (EVar "run") "runAmong")) (EVar "mid")) (EVar "decls")) (EListLit)) (EBlock (DoLet false false (PVar "parts") (EAnnot (EApp (EApp (EApp (EVar "observedParts") (EFieldAccess (EVar "run") "runAmong")) (EVar "mid")) (EVar "decls")) (TyCon "ObservedParts"))) (DoExpr (ETuple (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "name") (PVar "text"))) (ETuple (EApp (EVar "signatureRead") (EApp (EVar "bareName") (EVar "name"))) (EApp (EVar "sha256Hex") (EVar "text"))))) (EFieldAccess (EVar "parts") "opSigned")) (EFieldAccess (EVar "parts") "opRest") (EApp (EVar "omKeys") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (EVar "bareName")) (EFieldAccess (EVar "parts") "opMentions"))) (EVar "omEmpty"))))))))))
 (DTypeSig false "bodyDigests" (TyFun (TyCon "UnitRows") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "bodyDigests" ((PVar "rows")) (EBlock (DoLet false false (PVar "byOrdinal") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "row")) (ELet false PWild (EAnnot (EVar "row") (TyCon "BinderRow")) (EMatch (EFieldAccess (EVar "row") "brId") (arm (PCon "BinderId" PWild (PVar "n")) () (EApp (EApp (EApp (EVar "BM.insert") (EVar "n")) (EVar "row")) (EVar "acc"))))))) (EVar "BM.empty")) (EFieldAccess (EVar "rows") "urBinders"))) (DoLet false true (PVar "digest") (ELam ((PVar "binds")) (ELam ((PVar "entries")) (EApp (EVar "sha256Hex") (EApp (EVar "encodeUnitRows") (EApp (EVar "canonical") (ERecordCreate "UnitRows" ((fa "urBindings" (EListLit)) (fa "urInstances" (EListLit)) (fa "urUnfoldings" (EListLit)) (fa "urBinds" (EVar "binds")) (fa "urEntries" (EVar "entries")) (fa "urBinders" (EApp (EApp (EVar "filterMap") (ELam ((PCon "BinderId" PWild (PVar "n"))) (EApp (EApp (EVar "BM.get") (EVar "n")) (EVar "byOrdinal")))) (EApp (EApp (EVar "bodyBinderIds") (EVar "binds")) (EVar "entries")))))))))))) (DoLet false false (PVar "named") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "bind")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "bindName") (EVar "bind"))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "acc"))) (EListLit (EVar "bind")))) (EVar "acc")))))) (EVar "omEmpty")) (EFieldAccess (EVar "rows") "urBinds"))) (DoLet false false (PVar "groups") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "ent")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "entryArityKey") (EApp (EVar "entryMethod") (EVar "ent"))) (EApp (EVar "entryKey") (EVar "ent")))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "acc"))) (EListLit (EVar "ent")))) (EVar "acc")))))) (EVar "omEmpty")) (EFieldAccess (EVar "rows") "urEntries"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "name")) (ETuple (EApp (EVar "functionRead") (EVar "name")) (EApp (EApp (EVar "digest") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "named")))) (EListLit))))) (EApp (EVar "omKeys") (EVar "named"))) (EApp (EApp (EVar "map") (ELam ((PVar "key")) (ETuple (EApp (EVar "entryRead") (EVar "key")) (EApp (EApp (EVar "digest") (EListLit)) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "groups"))))))) (EApp (EVar "omKeys") (EVar "groups")))))))
 (DTypeSig false "identityRows" (TyFun (TyCon "PackageIdentity") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))))
@@ -2953,7 +2959,7 @@ finishPart run plan state =
 (DUse false (UseGroup ("driver" "emit_diagnostics") ((mem "refuseLlvmSymbolDefects" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadedSourceDigest" false) (mem "loadedSourceOf" false))))
 (DUse false (UseGroup ("driver" "prelude_write") ((mem "writeAllAtomically" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "Decl" true) (mem "LetBind" true) (mem "Loc" true) (mem "bareDecl" false) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "Decl" true) (mem "LetBind" true) (mem "Loc" true) (mem "bareDecl" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "unminted" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declRefs" false))))
 (DUse false (UseGroup ("frontend" "observed_decls") ((mem "ObservedParts" false) (mem "observedDecls" false) (mem "observedParts" false) (mem "readWhole" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "freshBinderId" false))))
@@ -2981,6 +2987,7 @@ finishPart run plan state =
 (DUse false (UseGroup ("types" "dispatch_keys") ((mem "buildCtorToType" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "ExternSource" false))))
 (DUse false (UseGroup ("types" "interface_frame") ((mem "sha256Hex" false))))
+(DUse false (UseGroup ("types" "prelude_elab") ((mem "mapTreeIds" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" false) (mem "addBinderRows" false) (mem "binderRowIn" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "targetProfileEnv" false))))
@@ -3087,7 +3094,7 @@ finishPart run plan state =
 (DTypeSig false "headItems" (TyFun (TyCon "String") (TyFun (TyCon "UnitRows") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "headItems" ((PVar "mid") (PVar "rows")) (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (EListLit) (EBlock (DoLet false false (PVar "byHead") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "row")) (ELet false PWild (EAnnot (EVar "row") (TyCon "LinkedUnfolding")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "inner") (PVar "head")) (EApp (EApp (EApp (EVar "omInsert") (EVar "head")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "head")) (EVar "inner"))) (EListLit (EVar "row")))) (EVar "inner")))) (EVar "acc")) (EApp (EVar "tableHeadNames") (EApp (EVar "Some") (EFieldAccess (EVar "row") "luUnfolding"))))))) (EVar "omEmpty")) (EFieldAccess (EVar "rows") "urUnfoldings"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "head")) (ETuple (EApp (EVar "headRead") (EVar "head")) (EApp (EVar "sha256Hex") (EApp (EVar "encodeUnitRows") (ERecordUpdate (EVar "noRows") ((fa "urUnfoldings" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "head")) (EVar "byHead"))))))))))) (EApp (EVar "omKeys") (EVar "byHead")))))))
 (DTypeSig false "toldDecls" (TyFun (TyCon "UnitRun") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "toldDecls" ((PVar "run") (PVar "mid") (PVar "decls")) (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (ETuple (EListLit) (EApp (EApp (EApp (EVar "observedDecls") (EFieldAccess (EVar "run") "runAmong")) (EVar "mid")) (EVar "decls")) (EListLit)) (EBlock (DoLet false false (PVar "parts") (EAnnot (EApp (EApp (EApp (EVar "observedParts") (EFieldAccess (EVar "run") "runAmong")) (EVar "mid")) (EVar "decls")) (TyCon "ObservedParts"))) (DoExpr (ETuple (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "name") (PVar "text"))) (ETuple (EApp (EVar "signatureRead") (EApp (EVar "bareName") (EVar "name"))) (EApp (EVar "sha256Hex") (EVar "text"))))) (EFieldAccess (EVar "parts") "opSigned")) (EFieldAccess (EVar "parts") "opRest") (EApp (EVar "omKeys") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "bareName")) (EFieldAccess (EVar "parts") "opMentions"))) (EVar "omEmpty"))))))))
+(DFunDef false "toldDecls" ((PVar "run") (PVar "mid") (PVar "decls0")) (EBlock (DoLet false false (PVar "decls") (EApp (EApp (EApp (EVar "mapTreeIds") (ELam (PWild) (EVar "noBinderId"))) (ELam (PWild) (EVar "unminted"))) (EVar "decls0"))) (DoExpr (EIf (EBinOp "==" (EVar "mid") (ELit (LString "core"))) (ETuple (EListLit) (EApp (EApp (EApp (EVar "observedDecls") (EFieldAccess (EVar "run") "runAmong")) (EVar "mid")) (EVar "decls")) (EListLit)) (EBlock (DoLet false false (PVar "parts") (EAnnot (EApp (EApp (EApp (EVar "observedParts") (EFieldAccess (EVar "run") "runAmong")) (EVar "mid")) (EVar "decls")) (TyCon "ObservedParts"))) (DoExpr (ETuple (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "name") (PVar "text"))) (ETuple (EApp (EVar "signatureRead") (EApp (EVar "bareName") (EVar "name"))) (EApp (EVar "sha256Hex") (EVar "text"))))) (EFieldAccess (EVar "parts") "opSigned")) (EFieldAccess (EVar "parts") "opRest") (EApp (EVar "omKeys") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (EVar "bareName")) (EFieldAccess (EVar "parts") "opMentions"))) (EVar "omEmpty"))))))))))
 (DTypeSig false "bodyDigests" (TyFun (TyCon "UnitRows") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "bodyDigests" ((PVar "rows")) (EBlock (DoLet false false (PVar "byOrdinal") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "row")) (ELet false PWild (EAnnot (EVar "row") (TyCon "BinderRow")) (EMatch (EFieldAccess (EVar "row") "brId") (arm (PCon "BinderId" PWild (PVar "n")) () (EApp (EApp (EApp (EVar "BM.insert") (EVar "n")) (EVar "row")) (EVar "acc"))))))) (EVar "BM.empty")) (EFieldAccess (EVar "rows") "urBinders"))) (DoLet false true (PVar "digest") (ELam ((PVar "binds")) (ELam ((PVar "entries")) (EApp (EVar "sha256Hex") (EApp (EVar "encodeUnitRows") (EApp (EVar "canonical") (ERecordCreate "UnitRows" ((fa "urBindings" (EListLit)) (fa "urInstances" (EListLit)) (fa "urUnfoldings" (EListLit)) (fa "urBinds" (EVar "binds")) (fa "urEntries" (EVar "entries")) (fa "urBinders" (EApp (EApp (EMethodRef "filterMap") (ELam ((PCon "BinderId" PWild (PVar "n"))) (EApp (EApp (EVar "BM.get") (EVar "n")) (EVar "byOrdinal")))) (EApp (EApp (EVar "bodyBinderIds") (EVar "binds")) (EVar "entries")))))))))))) (DoLet false false (PVar "named") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "bind")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "bindName") (EVar "bind"))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "acc"))) (EListLit (EVar "bind")))) (EVar "acc")))))) (EVar "omEmpty")) (EFieldAccess (EVar "rows") "urBinds"))) (DoLet false false (PVar "groups") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "ent")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "entryArityKey") (EApp (EVar "entryMethod") (EVar "ent"))) (EApp (EVar "entryKey") (EVar "ent")))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "acc"))) (EListLit (EVar "ent")))) (EVar "acc")))))) (EVar "omEmpty")) (EFieldAccess (EVar "rows") "urEntries"))) (DoExpr (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (ETuple (EApp (EVar "functionRead") (EVar "name")) (EApp (EApp (EVar "digest") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "named")))) (EListLit))))) (EApp (EVar "omKeys") (EVar "named"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "key")) (ETuple (EApp (EVar "entryRead") (EVar "key")) (EApp (EApp (EVar "digest") (EListLit)) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "groups"))))))) (EApp (EVar "omKeys") (EVar "groups")))))))
 (DTypeSig false "identityRows" (TyFun (TyCon "PackageIdentity") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))))

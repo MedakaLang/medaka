@@ -1,5 +1,5 @@
 # META
-source_lines=91
+source_lines=100
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Route(..)}
@@ -38,17 +38,26 @@ import support.util.{dedupBy}
 -- the caller runs this pass on whole programs only.
 
 -- Every occurrence of [prog] that qualifies names its sole entry's instance key.
+-- [declared] is every entry of the program as declared: an interface keeps its
+-- dictionaries when a reach pass left one of its instances in [prog], so a call's
+-- shape does not depend on which other instances a program happens to use.
 export
-directSoleImpl : CProgram -> CProgram
-directSoleImpl (prog@(CProgram _ _ _ impls _ _)) =
-  rewriteProgram (devirtSite (entriesByMethod impls)) prog
+directSoleImpl : List CImplEntry -> CProgram -> CProgram
+directSoleImpl declared (prog@(CProgram _ _ _ impls _ _)) =
+  rewriteProgram
+    (devirtSite (entriesByMethod declared) (entriesByMethod impls))
+    prog
 
-devirtSite : OrdMap (List CImplEntry) -> CExpr -> CExpr
-devirtSite table (CMethod name ev)
-  | isGivenRooted ev.meDispatch = match soleEntry table name ev
+devirtSite : OrdMap (List CImplEntry) ->
+  OrdMap (List CImplEntry) ->
+  CExpr ->
+  CExpr
+devirtSite declared kept (CMethod name ev)
+  | isGivenRooted ev.meDispatch
+    && isSome (soleEntry declared name ev) = match soleEntry kept name ev
     Some key => CMethod name { ev | meDispatch = RKey key [] [] }
     None => CMethod name ev
-devirtSite _ e = e
+devirtSite _ _ e = e
 
 -- The instance key of the one entry [ev] can reach, when it needs nothing from a
 -- dictionary.
@@ -100,11 +109,11 @@ entryDeclaredArity (CImplEntry _ _ declared _) = declared
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "util") ((mem "dedupBy" false))))
-(DTypeSig true "directSoleImpl" (TyFun (TyCon "CProgram") (TyCon "CProgram")))
-(DFunDef false "directSoleImpl" ((PAs "prog" (PCon "CProgram" PWild PWild PWild (PVar "impls") PWild PWild))) (EApp (EApp (EVar "rewriteProgram") (EApp (EVar "devirtSite") (EApp (EVar "entriesByMethod") (EVar "impls")))) (EVar "prog")))
-(DTypeSig false "devirtSite" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry"))) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
-(DFunDef false "devirtSite" ((PVar "table") (PCon "CMethod" (PVar "name") (PVar "ev"))) (EIf (EApp (EVar "isGivenRooted") (EFieldAccess (EVar "ev") "meDispatch")) (EMatch (EApp (EApp (EApp (EVar "soleEntry") (EVar "table")) (EVar "name")) (EVar "ev")) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "CMethod") (EVar "name")) (ERecordUpdate (EVar "ev") ((fa "meDispatch" (EApp (EApp (EApp (EVar "RKey") (EVar "key")) (EListLit)) (EListLit))))))) (arm (PCon "None") () (EApp (EApp (EVar "CMethod") (EVar "name")) (EVar "ev")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "devirtSite" (PWild (PVar "e")) (EVar "e"))
+(DTypeSig true "directSoleImpl" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
+(DFunDef false "directSoleImpl" ((PVar "declared") (PAs "prog" (PCon "CProgram" PWild PWild PWild (PVar "impls") PWild PWild))) (EApp (EApp (EVar "rewriteProgram") (EApp (EApp (EVar "devirtSite") (EApp (EVar "entriesByMethod") (EVar "declared"))) (EApp (EVar "entriesByMethod") (EVar "impls")))) (EVar "prog")))
+(DTypeSig false "devirtSite" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry"))) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
+(DFunDef false "devirtSite" ((PVar "declared") (PVar "kept") (PCon "CMethod" (PVar "name") (PVar "ev"))) (EIf (EBinOp "&&" (EApp (EVar "isGivenRooted") (EFieldAccess (EVar "ev") "meDispatch")) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "soleEntry") (EVar "declared")) (EVar "name")) (EVar "ev")))) (EMatch (EApp (EApp (EApp (EVar "soleEntry") (EVar "kept")) (EVar "name")) (EVar "ev")) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "CMethod") (EVar "name")) (ERecordUpdate (EVar "ev") ((fa "meDispatch" (EApp (EApp (EApp (EVar "RKey") (EVar "key")) (EListLit)) (EListLit))))))) (arm (PCon "None") () (EApp (EApp (EVar "CMethod") (EVar "name")) (EVar "ev")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "devirtSite" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "soleEntry" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry"))) (TyFun (TyCon "String") (TyFun (TyCon "MethodEvidence") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "soleEntry" ((PVar "table") (PVar "name") (PVar "ev")) (EMatch (EApp (EApp (EApp (EVar "narrowedEntries") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "table")))) (EFieldAccess (EVar "ev") "meIface")) (EFieldAccess (EVar "ev") "meArity")) (arm (PList (PVar "ent")) () (EIf (EBinOp "<=" (EApp (EVar "leadingDictParams") (EApp (EVar "fst") (EApp (EVar "entryParts") (EVar "ent")))) (ELit (LInt 0))) (EApp (EVar "Some") (EApp (EVar "entryKey") (EVar "ent"))) (EVar "None"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "narrowedEntries" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "CImplEntry"))))))
@@ -120,11 +129,11 @@ entryDeclaredArity (CImplEntry _ _ declared _) = declared
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "util") ((mem "dedupBy" false))))
-(DTypeSig true "directSoleImpl" (TyFun (TyCon "CProgram") (TyCon "CProgram")))
-(DFunDef false "directSoleImpl" ((PAs "prog" (PCon "CProgram" PWild PWild PWild (PVar "impls") PWild PWild))) (EApp (EApp (EVar "rewriteProgram") (EApp (EVar "devirtSite") (EApp (EVar "entriesByMethod") (EVar "impls")))) (EVar "prog")))
-(DTypeSig false "devirtSite" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry"))) (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
-(DFunDef false "devirtSite" ((PVar "table") (PCon "CMethod" (PVar "name") (PVar "ev"))) (EIf (EApp (EVar "isGivenRooted") (EFieldAccess (EVar "ev") "meDispatch")) (EMatch (EApp (EApp (EApp (EVar "soleEntry") (EVar "table")) (EVar "name")) (EVar "ev")) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "CMethod") (EVar "name")) (ERecordUpdate (EVar "ev") ((fa "meDispatch" (EApp (EApp (EApp (EVar "RKey") (EVar "key")) (EListLit)) (EListLit))))))) (arm (PCon "None") () (EApp (EApp (EVar "CMethod") (EVar "name")) (EVar "ev")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "devirtSite" (PWild (PVar "e")) (EVar "e"))
+(DTypeSig true "directSoleImpl" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
+(DFunDef false "directSoleImpl" ((PVar "declared") (PAs "prog" (PCon "CProgram" PWild PWild PWild (PVar "impls") PWild PWild))) (EApp (EApp (EVar "rewriteProgram") (EApp (EApp (EVar "devirtSite") (EApp (EVar "entriesByMethod") (EVar "declared"))) (EApp (EVar "entriesByMethod") (EVar "impls")))) (EVar "prog")))
+(DTypeSig false "devirtSite" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry"))) (TyFun (TyCon "CExpr") (TyCon "CExpr")))))
+(DFunDef false "devirtSite" ((PVar "declared") (PVar "kept") (PCon "CMethod" (PVar "name") (PVar "ev"))) (EIf (EBinOp "&&" (EApp (EVar "isGivenRooted") (EFieldAccess (EVar "ev") "meDispatch")) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "soleEntry") (EVar "declared")) (EVar "name")) (EVar "ev")))) (EMatch (EApp (EApp (EApp (EVar "soleEntry") (EVar "kept")) (EVar "name")) (EVar "ev")) (arm (PCon "Some" (PVar "key")) () (EApp (EApp (EVar "CMethod") (EVar "name")) (ERecordUpdate (EVar "ev") ((fa "meDispatch" (EApp (EApp (EApp (EVar "RKey") (EVar "key")) (EListLit)) (EListLit))))))) (arm (PCon "None") () (EApp (EApp (EVar "CMethod") (EVar "name")) (EVar "ev")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "devirtSite" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "soleEntry" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "CImplEntry"))) (TyFun (TyCon "String") (TyFun (TyCon "MethodEvidence") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "soleEntry" ((PVar "table") (PVar "name") (PVar "ev")) (EMatch (EApp (EApp (EApp (EVar "narrowedEntries") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "table")))) (EFieldAccess (EVar "ev") "meIface")) (EFieldAccess (EVar "ev") "meArity")) (arm (PList (PVar "ent")) () (EIf (EBinOp "<=" (EApp (EVar "leadingDictParams") (EApp (EVar "fst") (EApp (EVar "entryParts") (EVar "ent")))) (ELit (LInt 0))) (EApp (EVar "Some") (EApp (EVar "entryKey") (EVar "ent"))) (EVar "None"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "narrowedEntries" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "CImplEntry"))))))

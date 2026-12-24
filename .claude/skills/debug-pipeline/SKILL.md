@@ -218,6 +218,11 @@ shown with what they name (`compiler/backend/bc_listing.mdk`). A linked run list
 program's own functions; add `MEDAKA_VM_LINK=closed` to list the library's as well. The loader
 fuses some instruction pairs afterwards, so the VM can execute fewer than a block lists.
 
+**[D-TC-TRACE]** `MEDAKA_TC_TRACE=1 medaka check <file>` prints to stderr one `[tc-trace]` line
+for each type error recorded, in the order recorded: code, the pass of
+`compiler/types/tc_module.mdk` that was running, `module.binding`, position, message
+(`compiler/support/stage_count.mdk`). Start there when you do not know who raised an error.
+
 **[D-RUN-VS-BUILD]** `run`/`build` share the typechecker; differ only in engine. **NOT** two
 independent observations of resolve/typecheck behavior.
 
