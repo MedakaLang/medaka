@@ -7,7 +7,7 @@ index 4361be066..46ef26528 100644
   * The hit path copies libgc 8.2's free-list encoding, so other versions use
   * GC_malloc. */
 +#ifdef MDK_SHADOW_RC
-+/* A shadow-count build (runtime/medaka_shadow_rc.c): the three allocators below
++/* A shadow-count build (medaka_shadow_rc.c, beside this file): the three allocators below
 + * are compiled under other names, and the public ones, defined after them,
 + * register each cell in the count table. */
 +#if defined(MDK_SRC_TIME) || defined(MDK_SRC_TIME_NULL)

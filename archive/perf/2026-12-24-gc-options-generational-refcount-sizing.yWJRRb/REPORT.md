@@ -2,14 +2,20 @@
 
 **Status:** CLOSED RECORD.
 **Date:** 2026-12-24
-**Outcome:** three rejected or parked attempts and one repaired tool. Boehm's
-generational mode with a write barrier saves CPU and memory on `check` but not
-wall-clock, and is parked. Reference counting would cost more CPU than the
-collector it replaces. No heap-sizing setting returns memory cheaply. The
-retention census (`make retain-census`) failed on `main` and is repaired here.
+**Outcome:** three rejected or parked attempts, one repaired tool and one small
+change. Boehm's generational mode with a write barrier saves CPU and memory on
+`check` but not wall-clock, and is parked. Reference counting would cost more
+CPU than the collector it replaces. No heap-sizing setting returns memory
+cheaply. Stack allocation after escape analysis could reach about 6% of
+`check`'s allocations. The retention census (`make retain-census`) failed on
+`main` and is repaired here. One thing it found is changed here: the
+typechecker's end-of-graph queue no longer keeps every module's hover locals
+and import seed, which lowers live data late in a whole-compiler `check` by 5
+to 9%.
 **Sources:** `main` `6602904113535b0d9d127db83ceb04755e1a4e35` for the three
 screens, with the prototypes attached as patches and sources (none is merged).
-`main` `9c676fa7261c97d7d9e9b7b1ff978f947aaf9d5c` for the census.
+`main` `9c676fa7261c97d7d9e9b7b1ff978f947aaf9d5c` for the two censuses and as
+the base of the retention change.
 **Related work:** #4090 (retention census of `check`), #4093 (box throughput),
 #5068 (retention census of the emitter), #5072 (bump allocator screen, not run),
 [collector knobs](../2026-12-19-collector-and-convention-knobs.8jgBYK/REPORT.md),
@@ -60,7 +66,26 @@ collector takes 33% of cycles with one marker thread, and the heap reaches
    freed cells in use and exited 1. It now registers the offset as a
    displacement. On
    current `main` the whole graph's syntax trees are 355 of the 465 MB live when
-   typechecking starts, and typecheck state adds 250 MB by the peak of 722 MB.
+   typechecking starts, and typecheck state adds 250 MB by the peak of 722 MB
+   (with the census's header on every cell; the collector's own figure for the
+   same point is about 550 MB).
+5. **The end-of-graph queue held what it never reads (changed).** A module's
+   typecheck state stays reachable until the graph's last module is checked,
+   because the queue of stamping contexts (`StampCtx`) keeps each module's
+   record. Three of its cells are read only from the last module's record: the
+   locals a hover shows and the import seed. The queued copy now leaves them
+   out. On a whole-compiler `check` the live data at the last five collections
+   falls by 2 to 9% (472 to 429 MB of pointer-bearing cells at the last one);
+   on a medium `check` peak RSS falls 5% and instructions 0.8%. The
+   whole-compiler run shows no gain in CPU or RSS: its 15th collection now
+   falls just inside the run where it fell just outside.
+6. **Escape analysis (small).** The allocation census classifies each
+   allocation site of the emitted IR by where the cell goes. On `check` of the
+   compiler 5.7% of allocations (5.1% of bytes) never leave the function that
+   made them, and another 5.1% (3.6% of bytes) are returned to a caller that
+   drops them. Stack allocation could reach the first group; the second needs
+   inlining or unboxed returns first. The largest single site is 2.5% of
+   allocations.
 
 ## Method and controls
 
@@ -165,11 +190,28 @@ The `./medaka` built from `6602904113`, each setting from the environment
 three runs with the default markers for CPU-seconds, wall-clock and peak RSS,
 settings interleaved.
 
-### Retention census
+### Retention census, referrers and the allocation census
 
 `sh test/retain_census.sh` on `9c676fa726` with this PR's change, in a
 memory-capped scope. The referrer runs used `RETAIN_REF_SITES` with the sites of
-one allocating function.
+one allocating function ([whoholds.sh.txt](whoholds.sh.txt) for the later ones).
+`sh test/alloc_census.sh` on the same commit gave the escape classes.
+
+### Marker threads
+
+`./medaka` of `9c676fa726` with `GC_MARKERS` at 1, 2, 3, 4, 6 and unset (12 cores,
+so 11 helper threads), four interleaved runs of each on both checks
+([gcmark.sh.txt](gcmark.sh.txt)). Other sessions held the box's load between 8
+and 20 during these runs.
+
+### Stamping contexts without the entry cells
+
+Base `9c676fa726` against the same tree with the change to
+`compiler/types/tc_state.mdk` and `compiler/types/tc_stamp.mdk`, each binary in
+its own worktree, runs interleaved, `GC_MARKERS=1`
+([ab.sh.txt](ab.sh.txt), [abtab.py.txt](abtab.py.txt)). Live data per
+collection is the collector's own `In-use heap` line under `GC_PRINT_STATS=1`
+([gcstat.py.txt](gcstat.py.txt)), which counts no census header.
 
 ## Results
 
@@ -273,6 +315,25 @@ headroom. Full table: [raw/heap-sizing-table.txt](raw/heap-sizing-table.txt).
 `d=3, k=1` is libgc's own policy from the same initial heap: half the memory
 for two and a half times the CPU.
 
+### Marker threads
+
+Medians of four runs against the default (11 helper threads).
+
+| `GC_MARKERS` | `check` of the compiler: CPU-s | wall | medium check: CPU-s | wall |
+|---|---:|---:|---:|---:|
+| 1 | 21.3 (−6%) | 21.4 s (+21%) | 4.12 (−5%) | 4.17 s (+13%) |
+| 2 | 22.2 (−2%) | 19.4 s (+10%) | 4.51 (+4%) | 4.14 s (+12%) |
+| 3 | 22.0 (−3%) | 18.3 s (+4%) | 4.15 (−5%) | 3.67 s (−1%) |
+| 4 | 22.4 (−1%) | 18.2 s (+3%) | 4.11 (−6%) | 3.54 s (−4%) |
+| 6 | 22.1 (−2%) | 17.5 s (−1%) | 4.10 (−6%) | 3.54 s (−4%) |
+| default | 22.6 | 17.7 s | 4.35 | 3.69 s |
+
+Peak RSS is the same at every count. Helper threads buy about 4 s of wall-clock
+on the large check for about 1 CPU-second, and nothing past four. The gate
+harness already runs its compilers with one marker (`test/run_gates.sh`). On a
+box this loaded the differences between 3, 4, 6 and 11 threads are inside the
+spread of the runs. Rows: [raw/marker-threads.txt](raw/marker-threads.txt).
+
 ### Retention census of `check`, current `main`
 
 Live bytes include the census's 8-byte header per cell.
@@ -299,6 +360,79 @@ The front end has loaded, parsed, desugared and resolved the whole graph by
 
 Output: [raw/retain-census.txt](raw/retain-census.txt).
 
+Of the 722 MB at the peak, 334 MB is gone at the last census. By allocating
+function, the largest of what is live at the peak and not at the end:
+
+| Allocated by | MB | Cells | Held until the graph ends by |
+|---|---:|---:|---|
+| `resolve.unqualExpr` | 41.1 | 1,240,000 | the resolved program |
+| `tc_pat.recordLocalBind` | 21.2 | 482,000 | each module's `localBindRefs` cell |
+| `tc_occurrence.pushSiteGoal` | 14.2 | 273,000 | the graph's goal list, which the drain reads |
+| `map` nodes (`buildRange`, `bin`, `balanceL`, `balanceR`, `insert`) | 45 | 950,000 | name scopes and export indexes of resolve; about fourteen cells of each module's typecheck record |
+| `typecheck.moduleSeedFor` | 10.8 | 336,000 | each module's `seedOut` cell |
+| `tc_pat.inferPatNode` | 10.4 | 325,000 | the local-binder records and the schemes made from them |
+| `tc_occurrence.pushPendingObl` | 9.8 | 222,000 | the graph's goal list |
+| a lambda of `tc_module` (`mapLocalSchemes`) | 9.6 | 241,000 | each module's `localSchemesOut` cell |
+| `tc_unify.quantifyFree` | 9.1 | 143,000 | the same schemes |
+
+The cells of a module's typecheck record are reachable from the stamping
+context the module queues for the end-of-graph drain (415 modules, one context
+each). Referrer tables: [raw/retain-referrers.txt](raw/retain-referrers.txt).
+
+### Stamping contexts without the entry cells
+
+Pointer-bearing live data at each of the last collections of
+`check compiler/driver/medaka_cli.mdk`, one marker:
+
+| Collection | 10 | 11 | 12 | 13 | 14 | 15 |
+|---|---:|---:|---:|---:|---:|---:|
+| Base: live (MB) | 307 | 347 | 389 | 430 | 472 | none |
+| Change: live (MB) | 302 | 331 | 365 | 400 | 429 | 270 |
+| Base: heap (MB) | 1,264 | 1,536 | 1,664 | 1,808 | 1,920 | |
+| Change: heap (MB) | 1,256 | 1,520 | 1,624 | 1,728 | 1,824 | 1,968 |
+
+The change reaches its 15th collection at 9.79 GB allocated, shortly before the
+run ends; the base's would fall after the end. That one collection costs what
+the smaller live set saved:
+
+| | Base | Change | |
+|---|---:|---:|---:|
+| `check` of the compiler: instructions | 58.60 G | 59.28 G | +1.2% |
+| CPU-seconds (median of 4) | 22.38 | 22.11 | −1.2% |
+| peak RSS | 2,129 MB | 2,146 MB | +0.8% |
+| collections | 14 | 15 | |
+| Medium check (`tc_infer.mdk`): instructions | 12.32 G | 12.22 G | −0.8% |
+| CPU-seconds (median of 3) | 4.15 | 3.73 | −10% |
+| peak RSS | 825 MB | 780 MB | −5.4% |
+| collections | 8 | 8 | |
+| live at the last collection | 121 MB | 109 MB | −10% |
+
+The medium check's CPU-seconds spread over 0.6 s in the base arm, so the −10%
+is not established; the instruction count and RSS repeat to four digits.
+`check` prints the same bytes in both arms on both targets. Rows:
+[raw/stamp-context-ab.txt](raw/stamp-context-ab.txt),
+[raw/stamp-context-live.txt](raw/stamp-context-live.txt).
+
+### Escape classes of `check`'s allocations
+
+`sh test/alloc_census.sh`, `check compiler/driver/medaka_cli.mdk`: 319.0 M
+allocations, 10.66 GB.
+
+| Where the cell goes | Allocations | Bytes |
+|---|---:|---:|
+| Stored into another cell | 43.5% | 38.9% |
+| Returned | 26.0% | 27.9% |
+| Does not escape its function | 5.7% | 5.1% |
+| Returned to a caller that does not let it escape | 5.1% | 3.6% |
+| Passed to a callee that lets it escape | 4.3% | 4.6% |
+| Passed to an unknown call | 1.8% | 2.1% |
+| Allocated by the runtime's C code | 12.8% | 14.5% |
+
+By kind: constructor and record cells 31%, list cells 26%, tuples 10%, `Some`
+10%, closures 6%. The largest sites are `map.get`'s `Some` (8.1 M, 2.5%),
+`map.balanceR` and `map.balanceL` (8.0 M and 6.9 M) and `List.andThen`'s cells
+(two sites of 3.8 M). Output: [raw/alloc-census.txt](raw/alloc-census.txt).
+
 ## Evidence and validation
 
 - Generational mode: output identity in every arm, the stress run and the
@@ -312,6 +446,12 @@ Output: [raw/retain-census.txt](raw/retain-census.txt).
 - Timing: the timed arm's count of freed cells equals the statistics build's;
   stdout identical in all 60 timed runs.
 - Heap sizing: stdout identical in all 80 runs.
+- Stamping contexts: a `test` in `compiler/types/tc_stamp_test.mdk` holds a
+  queued context to none of the three cells, and fails when the context is given
+  the module's own; `medaka test` of `tc_state_test.mdk`, `tc_stamp_test.mdk` and
+  `test/diff_compiler_lsp_test.mdk` (123 tests, hover included) pass; the
+  self-processing golden of `types.tc_state` moves by the two changed
+  signatures only.
 - Census: `python3 test/alloc_census/report_names_test.py` passes; the
   instrumented and plain `check` print the same bytes, where before the change
   the instrumented run exited 1 with a non-exhaustive match in
@@ -337,18 +477,26 @@ Output: [raw/retain-census.txt](raw/retain-census.txt).
   - `resolve.unqualExpr` rebuilds the whole tree of every module that declares
     an import alias, 159 of the compiler's 503 modules outside tests, changing
     almost none of it: 1.24 M nodes, 41 MB, live from resolve to the end of typechecking.
-    `ast_walk.mapChildExprs` under desugar's binder stamping rebuilds every
+    `ast_walk.mapChildExprs` under desugar's sugar lowering rebuilds every
     expression node the same way: 1.62 M nodes, 54 MB, live to the end. A walk
     that returns its argument when no child changed needs either an
     `Option`-returning rewrite of each walker or a physical-equality primitive.
+    The alias walk also fills the head of every constructor pattern and record
+    expression, so the spine above each of those would still be rebuilt: the
+    part that could be shared was not measured.
   - The trees of the whole graph stay reachable to the end of the run from the
     driver's own values and from the desugar memo
     (`moduleDesugarCacheRef` in `compiler/driver/diagnostics.mdk`), which
     spares a later call from desugaring a module again. Releasing a module's trees when its typecheck ends
     is the redesign #4090 describes; it would remove most of 355 MB.
-  - `tc_pat.recordLocalBind` keeps a record of every local binder for hover
-    (241,000 records, 21 MB at the peak) on a plain `check` that never reads
-    them.
+  - The rest of what the stamping contexts hold. After this PR a queued context
+    still shares about a hundred cells with its module's record. The drain reads
+    some of them (an experiment that queued an empty record failed with an
+    evidence hole in the stdlib), and for each of the others the claim that
+    nothing the drain runs reads it rests on the drain's call graph. The goals
+    themselves, about 40 MB, are the drain's input. A `check` builds no tree,
+    yet it still generalizes every local binder for hover and queues every
+    binder's type for the emitter's runtime-type table.
   - 839,000 strings made by `mdk_string_from_chars` are live from parsing on:
     41 MB. Their callers were not traced; if they are one per token, interning
     would reduce them to the distinct spellings.

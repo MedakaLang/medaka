@@ -3,7 +3,7 @@
 
 A measurement tool, not part of any build.  Input is the text IR the emitter
 writes, after `hoist` (below) and `opt -passes=mem2reg,early-cse`.  Output is
-the same program with calls into runtime/medaka_shadow_rc.c where a
+the same program with calls into medaka_shadow_rc.c (in runtime/ on the prototype branch) where a
 reference-counted Medaka would count: every function owns its parameters and
 what it is handed back, the last use of a value moves it, an earlier use
 copies the reference, and a value nothing uses any more is dropped.
@@ -32,7 +32,7 @@ Conventions:
 the cell is unique, where a compiler that counts would put them: a unique cell
 then gives its fields away and nothing is copied.  `--time` leaves out what
 only the statistics need (the reuse slot, the per-call marks), for a program
-linked with runtime/medaka_shadow_rc_time.c and timed.
+linked with medaka_shadow_rc_time.c and timed.
 
 A value read out of a cell that is itself borrowed is borrowed too, unless the
 cell is mutable (a `Ref`, an array): the read then takes a reference of its
