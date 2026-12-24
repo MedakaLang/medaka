@@ -74,6 +74,7 @@ import types.tc_mono.{
   cohOverlap,
   cohOverlapGo,
   dedupI,
+  headTyconNameMono,
   headsUnifier,
   matchEqMono,
   matchOneSided,
@@ -1655,7 +1656,9 @@ goalWindowOf gctx obls =
 --
 -- PERF: a long chain of one operator, or a long list literal, poses one predicate per
 -- element on one variable, and each goal in the window is tested against every
--- sibling on its variables.  A group of N functions poses one in N scopes.
+-- sibling on its variables.  A group of N functions poses one in N scopes, or N of one
+-- interface at N types over one variable, so a goal is compared only with those of its
+-- variables and its heads.
 distinctOpenGoals : GraphCtx -> List UObligation -> List (UObligation, Bool)
 distinctOpenGoals gctx obls = go Map.empty obls
   where
@@ -1664,10 +1667,18 @@ distinctOpenGoals gctx obls = go Map.empty obls
       let args = uOblArgs gctx o
       match flatMap monoUnboundIds args
         [] => go seen rest
-        id :: _ => match posing o args (optionOr [] (IdMap.get id seen))
-          None => go seen rest
-          Some (onVar, isNew) =>
-            (o, isNew) :: go (IdMap.insert id onVar seen) rest
+        ids =>
+          let key = (ids, predicateHeads o.pred.iface args)
+          match posing o args (optionOr [] (Map.get key seen))
+            None => go seen rest
+            Some (alike, isNew) =>
+              (o, isNew) :: go (Map.insert key alike seen) rest
+
+-- The names one predicate shares with every other `walkGoalSame` calls the same: the
+-- interface's and each argument's head constructor's.
+predicateHeads : IfaceRef -> List Mono -> List String
+predicateHeads iface args =
+  iface.irName :: map (a => optionOr "" (headTyconNameMono a)) args
 
 -- A predicate and the scopes that pose it.
 data PosedPredicate = PosedPredicate IfaceRef (List Mono) (Map ScopeId Unit)

@@ -642,8 +642,10 @@ finalizeNumBoundary dyn boundary =
           dyn
           defaultOwnerPolicy
           guard
-          boundary.nbSurvivingIds
           boundary.nbDefaultObls
+          (unprotectedNumCandidates
+            boundary.nbSurvivingIds
+            boundary.nbDefaultObls)
           member
         handOffNumVars
           dyn.dcModule
@@ -738,17 +740,19 @@ handOffPartialVars mctx owner members goals =
         (flatMap monoVarCells (uOblArgs mctx.mcGraph o)))
     goals
 
+-- The member rule: ground each of [candidates] (`unprotectedNumCandidates` of [obls])
+-- that [t] mentions outside its arguments.  A candidate grounded since they were read
+-- is in no type, so members may share one reading.
 defaultAmbiguousNumWith : DynCtx ->
   Option Int ->
   ArmedGuard ->
-  OrdMap Unit ->
   List UObligation ->
+  List Int ->
   Mono ->
   Unit
-defaultAmbiguousNumWith dyn ownerPolicy guard protectedIds obls t =
+defaultAmbiguousNumWith dyn ownerPolicy guard obls candidates t =
   let argIds = monoArgUnboundIds t
   let inT = monoUnboundIds t
-  let candidates = unprotectedNumCandidates protectedIds obls
   groundNumVarsWith
     dyn
     ownerPolicy
@@ -927,12 +931,9 @@ defaultEachMemberWith : DynCtx ->
   List UObligation ->
   List Mono ->
   Unit
-defaultEachMemberWith dyn ownerPolicy guard protectedIds obls xs0 = go xs0
-  where
-    go [] = ()
-    go (m :: rest) =
-      defaultAmbiguousNumWith dyn ownerPolicy guard protectedIds obls m
-      go rest
+defaultEachMemberWith dyn ownerPolicy guard protectedIds obls members =
+  let candidates = unprotectedNumCandidates protectedIds obls
+  each (defaultAmbiguousNumWith dyn ownerPolicy guard obls candidates) members
 
 -- RETPOS soundness — ambiguous interface constraint (run≠build hole).
 -- A method obligation recorded inside a binding whose discriminating tyvar is
