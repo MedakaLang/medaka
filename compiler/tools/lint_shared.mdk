@@ -158,6 +158,10 @@ ruleNameDiscardedResult : String
 ruleNameDiscardedResult = "rule-discarded-result"
 
 export
+ruleNameFoldableOnResult : String
+ruleNameFoldableOnResult = "rule-foldable-on-result"
+
+export
 ruleNameAccumulatorAppend : String
 ruleNameAccumulatorAppend = "rule-accumulator-append"
 

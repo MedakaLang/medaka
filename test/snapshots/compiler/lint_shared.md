@@ -1,5 +1,5 @@
 # META
-source_lines=1380
+source_lines=1384
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_shared.mdk — helpers used by more than one lint module:
@@ -160,6 +160,10 @@ ruleNameLetUnderscoreUnit = "rule-let-underscore-unit"
 export
 ruleNameDiscardedResult : String
 ruleNameDiscardedResult = "rule-discarded-result"
+
+export
+ruleNameFoldableOnResult : String
+ruleNameFoldableOnResult = "rule-foldable-on-result"
 
 export
 ruleNameAccumulatorAppend : String
@@ -1462,6 +1466,8 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "ruleNameLetUnderscoreUnit" () (ELit (LString "rule-let-underscore-unit")))
 (DTypeSig true "ruleNameDiscardedResult" (TyCon "String"))
 (DFunDef false "ruleNameDiscardedResult" () (ELit (LString "rule-discarded-result")))
+(DTypeSig true "ruleNameFoldableOnResult" (TyCon "String"))
+(DFunDef false "ruleNameFoldableOnResult" () (ELit (LString "rule-foldable-on-result")))
 (DTypeSig true "ruleNameAccumulatorAppend" (TyCon "String"))
 (DFunDef false "ruleNameAccumulatorAppend" () (ELit (LString "rule-accumulator-append")))
 (DTypeSig true "ruleNamePreferAssignOp" (TyCon "String"))
@@ -1905,6 +1911,8 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "ruleNameLetUnderscoreUnit" () (ELit (LString "rule-let-underscore-unit")))
 (DTypeSig true "ruleNameDiscardedResult" (TyCon "String"))
 (DFunDef false "ruleNameDiscardedResult" () (ELit (LString "rule-discarded-result")))
+(DTypeSig true "ruleNameFoldableOnResult" (TyCon "String"))
+(DFunDef false "ruleNameFoldableOnResult" () (ELit (LString "rule-foldable-on-result")))
 (DTypeSig true "ruleNameAccumulatorAppend" (TyCon "String"))
 (DFunDef false "ruleNameAccumulatorAppend" () (ELit (LString "rule-accumulator-append")))
 (DTypeSig true "ruleNamePreferAssignOp" (TyCon "String"))
