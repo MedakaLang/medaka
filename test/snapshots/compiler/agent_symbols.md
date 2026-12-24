@@ -1,5 +1,5 @@
 # META
-source_lines=1813
+source_lines=1822
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/agent_symbols.mdk — symbol search and navigation over one snapshot
@@ -995,6 +995,8 @@ resolveHandle session stdlibDir handle = match split ":" handle
 tokensOf : Snapshot -> String -> List Tok
 tokensOf snap = recall snap snap.snTokens codeTokens
 
+-- The lines of a source, kept for the file last asked for.
+export
 linesOf : Snapshot -> String -> Array String
 linesOf snap = recall snap snap.snLines (textLines >> arrayFromList)
 
@@ -1670,6 +1672,7 @@ search snap wanted =
     |> sortOn ((r, s) => (r, s.syOrdinal))
     |> map snd
 
+export
 inScope : Scope -> Symbol -> Bool
 inScope Everywhere _ = True
 inScope InProject s = not s.syLibrary
@@ -1770,22 +1773,28 @@ docLine (s, Site _ loc) =
   if isMemberKind s.syKind then locLine loc else s.syFirst
 
 detail : Snapshot -> Symbol -> Site -> String -> Detail
-detail snap s site doc =
-  let (Site path loc) = site
+detail snap s site doc = Detail {
+  dtSymbol = s,
+  dtSite = site,
+  dtSignature = writtenAt snap s site,
+  dtDoc = doc,
+}
+
+{- | What a search shows of [s] beside its name: a value's signature, a member's
+   line, and the first lines of any other declaration. -}
+export
+signatureOf : Snapshot -> Symbol -> String
+signatureOf snap s = writtenAt snap s s.sySite
+
+writtenAt : Snapshot -> Symbol -> Site -> String
+writtenAt snap s (Site path loc) =
   let text = linesOf snap path
-  let written =
-    if isMemberKind s.syKind then
-      sliceLines text (locLine loc) (locLine loc)
-    else if s.syKind == KindValue then
-      sliceLines text s.syFirst (signatureEnd text s)
-    else
-      sliceLines text s.syFirst (min s.syLast (s.syFirst + 11))
-  Detail {
-    dtSymbol = s,
-    dtSite = site,
-    dtSignature = trim written,
-    dtDoc = doc,
-  }
+  trim (if isMemberKind s.syKind then
+    sliceLines text (locLine loc) (locLine loc)
+  else if s.syKind == KindValue then
+    sliceLines text s.syFirst (signatureEnd text s)
+  else
+    sliceLines text s.syFirst (min s.syLast (s.syFirst + 11)))
 
 -- A signature is shown whole; a function without one shows its first clause's line.
 signatureEnd : Array String -> Symbol -> Int
@@ -1980,7 +1989,7 @@ sliceLines rows first last =
 (DFunDef false "resolveHandle" ((PVar "session") (PVar "stdlibDir") (PVar "handle")) (EMatch (EApp (EApp (EVar "split") (ELit (LString ":"))) (EVar "handle")) (arm (PCons (PVar "id") (PCons (PVar "place") (PVar "name"))) () (EMatch (EApp (EVar "stringToInt") (EVar "place")) (arm (PCon "None") () (EApp (EVar "Err") (EVar "MalformedHandle"))) (arm (PCon "Some" (PVar "i")) () (EMatch (EApp (EApp (EVar "find") (ELam ((PVar "s")) (EBinOp "==" (EFieldAccess (EVar "s") "snId") (EVar "id")))) (EUnOp "!" (EVar "session"))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EVar "StaleHandle") (EApp (EApp (EVar "join") (ELit (LString ":"))) (EVar "name"))))) (arm (PCon "Some" (PVar "held")) () (EBlock (DoLet false false (PVar "now") (EApp (EApp (EApp (EVar "snapshotOf") (EVar "session")) (EVar "stdlibDir")) (EFieldAccess (EVar "held") "snRoot"))) (DoExpr (EIf (EBinOp "/=" (EFieldAccess (EVar "now") "snId") (EVar "id")) (EApp (EVar "Err") (EApp (EVar "StaleHandle") (EApp (EApp (EVar "join") (ELit (LString ":"))) (EVar "name")))) (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EFieldAccess (EVar "now") "snSymbols")))) (EApp (EVar "Err") (EVar "MalformedHandle")) (EBlock (DoLet false false (PVar "symbol") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "now") "snSymbols"))) (DoExpr (EIf (EBinOp "==" (EFieldAccess (EVar "symbol") "syName") (EApp (EApp (EVar "join") (ELit (LString ":"))) (EVar "name"))) (EApp (EVar "Ok") (ETuple (EVar "now") (EVar "symbol"))) (EApp (EVar "Err") (EVar "MalformedHandle")))))))))))))) (arm PWild () (EApp (EVar "Err") (EVar "MalformedHandle")))))
 (DTypeSig false "tokensOf" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Tok")))))
 (DFunDef false "tokensOf" ((PVar "snap")) (EApp (EApp (EApp (EVar "recall") (EVar "snap")) (EFieldAccess (EVar "snap") "snTokens")) (EVar "codeTokens")))
-(DTypeSig false "linesOf" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyApp (TyCon "Array") (TyCon "String")))))
+(DTypeSig true "linesOf" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyApp (TyCon "Array") (TyCon "String")))))
 (DFunDef false "linesOf" ((PVar "snap")) (EApp (EApp (EApp (EVar "recall") (EVar "snap")) (EFieldAccess (EVar "snap") "snLines")) (EBinOp ">>" (EVar "textLines") (EVar "arrayFromList"))))
 (DTypeSig true "lineAt" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Site") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "lineAt" ((PVar "snap") (PCon "Site" (PVar "path") (PVar "loc"))) (EApp (EApp (EVar "arrayAt") (EBinOp "-" (EApp (EVar "locLine") (EVar "loc")) (ELit (LInt 1)))) (EApp (EApp (EVar "linesOf") (EVar "snap")) (EVar "path"))))
@@ -2124,7 +2133,7 @@ sliceLines rows first last =
 (DData Public "Filter" () ((variant "Filter" (ConNamed (field "fiText" (TyCon "String")) (field "fiKind" (TyApp (TyCon "Option") (TyCon "SymbolKind"))) (field "fiScope" (TyCon "Scope"))))) ())
 (DTypeSig true "search" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Filter") (TyApp (TyCon "List") (TyCon "Symbol")))))
 (DFunDef false "search" ((PVar "snap") (PVar "wanted")) (EBlock (DoLet false false (PTuple (PVar "inModule") (PVar "name")) (EApp (EVar "splitQuery") (EFieldAccess (EVar "wanted") "fiText"))) (DoLet false false (PVar "lowered") (EApp (EVar "toLower") (EVar "name"))) (DoLet false true (PVar "rank") (ELam ((PVar "s")) (EIf (EBinOp "==" (EFieldAccess (EVar "s") "syName") (EVar "name")) (ELit (LInt 0)) (EBlock (DoLet false false (PVar "own") (EApp (EVar "toLower") (EFieldAccess (EVar "s") "syName"))) (DoExpr (EIf (EBinOp "==" (EVar "own") (EVar "lowered")) (ELit (LInt 1)) (EIf (EApp (EApp (EVar "startsWith") (EVar "lowered")) (EVar "own")) (ELit (LInt 2)) (EIf (EApp (EApp (EVar "contains") (EVar "lowered")) (EVar "own")) (ELit (LInt 3)) (ELit (LInt 4)))))))))) (DoLet false true (PVar "keep") (ELam ((PVar "s")) (EBinOp "&&" (EBinOp "&&" (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "wanted") "fiKind") (EVar "None")) (EBinOp "==" (EFieldAccess (EVar "wanted") "fiKind") (EApp (EVar "Some") (EFieldAccess (EVar "s") "syKind")))) (EApp (EApp (EVar "inScope") (EFieldAccess (EVar "wanted") "fiScope")) (EVar "s"))) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "inModule") (ELit (LString ""))) (EBinOp "==" (EFieldAccess (EVar "s") "syModule") (EVar "inModule"))) (EApp (EApp (EVar "endsWith") (EBinOp "++" (EBinOp "++" (ELit (LString ".")) (EApp (EVar "$core.display") (EVar "inModule"))) (ELit (LString "")))) (EFieldAccess (EVar "s") "syModule")))))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EVar "toList") (EFieldAccess (EVar "snap") "snSymbols")) (EApp (EVar "filterMap") (ELam ((PVar "s")) (EIf (EApp (EVar "keep") (EVar "s")) (EBlock (DoLet false false (PVar "r") (EApp (EVar "rank") (EVar "s"))) (DoExpr (EIf (EBinOp "<" (EVar "r") (ELit (LInt 4))) (EApp (EVar "Some") (ETuple (EVar "r") (EVar "s"))) (EVar "None")))) (EVar "None"))))) (EApp (EVar "sortOn") (ELam ((PTuple (PVar "r") (PVar "s"))) (ETuple (EVar "r") (EFieldAccess (EVar "s") "syOrdinal"))))) (EApp (EVar "map") (EVar "snd"))))))
-(DTypeSig false "inScope" (TyFun (TyCon "Scope") (TyFun (TyCon "Symbol") (TyCon "Bool"))))
+(DTypeSig true "inScope" (TyFun (TyCon "Scope") (TyFun (TyCon "Symbol") (TyCon "Bool"))))
 (DFunDef false "inScope" ((PCon "Everywhere") PWild) (EVar "True"))
 (DFunDef false "inScope" ((PCon "InProject") (PVar "s")) (EApp (EVar "not") (EFieldAccess (EVar "s") "syLibrary")))
 (DFunDef false "inScope" ((PCon "InLibrary") (PVar "s")) (EFieldAccess (EVar "s") "syLibrary"))
@@ -2145,7 +2154,11 @@ sliceLines rows first last =
 (DTypeSig false "docLine" (TyFun (TyTuple (TyCon "Symbol") (TyCon "Site")) (TyCon "Int")))
 (DFunDef false "docLine" ((PTuple (PVar "s") (PCon "Site" PWild (PVar "loc")))) (EIf (EApp (EVar "isMemberKind") (EFieldAccess (EVar "s") "syKind")) (EApp (EVar "locLine") (EVar "loc")) (EFieldAccess (EVar "s") "syFirst")))
 (DTypeSig false "detail" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Symbol") (TyFun (TyCon "Site") (TyFun (TyCon "String") (TyCon "Detail"))))))
-(DFunDef false "detail" ((PVar "snap") (PVar "s") (PVar "site") (PVar "doc")) (EBlock (DoLet false false (PCon "Site" (PVar "path") (PVar "loc")) (EVar "site")) (DoLet false false (PVar "text") (EApp (EApp (EVar "linesOf") (EVar "snap")) (EVar "path"))) (DoLet false false (PVar "written") (EIf (EApp (EVar "isMemberKind") (EFieldAccess (EVar "s") "syKind")) (EApp (EApp (EApp (EVar "sliceLines") (EVar "text")) (EApp (EVar "locLine") (EVar "loc"))) (EApp (EVar "locLine") (EVar "loc"))) (EIf (EBinOp "==" (EFieldAccess (EVar "s") "syKind") (EVar "KindValue")) (EApp (EApp (EApp (EVar "sliceLines") (EVar "text")) (EFieldAccess (EVar "s") "syFirst")) (EApp (EApp (EVar "signatureEnd") (EVar "text")) (EVar "s"))) (EApp (EApp (EApp (EVar "sliceLines") (EVar "text")) (EFieldAccess (EVar "s") "syFirst")) (EApp (EApp (EVar "min") (EFieldAccess (EVar "s") "syLast")) (EBinOp "+" (EFieldAccess (EVar "s") "syFirst") (ELit (LInt 11)))))))) (DoExpr (ERecordCreate "Detail" ((fa "dtSymbol" (EVar "s")) (fa "dtSite" (EVar "site")) (fa "dtSignature" (EApp (EVar "trim") (EVar "written"))) (fa "dtDoc" (EVar "doc")))))))
+(DFunDef false "detail" ((PVar "snap") (PVar "s") (PVar "site") (PVar "doc")) (ERecordCreate "Detail" ((fa "dtSymbol" (EVar "s")) (fa "dtSite" (EVar "site")) (fa "dtSignature" (EApp (EApp (EApp (EVar "writtenAt") (EVar "snap")) (EVar "s")) (EVar "site"))) (fa "dtDoc" (EVar "doc")))))
+(DTypeSig true "signatureOf" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Symbol") (TyCon "String"))))
+(DFunDef false "signatureOf" ((PVar "snap") (PVar "s")) (EApp (EApp (EApp (EVar "writtenAt") (EVar "snap")) (EVar "s")) (EFieldAccess (EVar "s") "sySite")))
+(DTypeSig false "writtenAt" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Symbol") (TyFun (TyCon "Site") (TyCon "String")))))
+(DFunDef false "writtenAt" ((PVar "snap") (PVar "s") (PCon "Site" (PVar "path") (PVar "loc"))) (EBlock (DoLet false false (PVar "text") (EApp (EApp (EVar "linesOf") (EVar "snap")) (EVar "path"))) (DoExpr (EApp (EVar "trim") (EIf (EApp (EVar "isMemberKind") (EFieldAccess (EVar "s") "syKind")) (EApp (EApp (EApp (EVar "sliceLines") (EVar "text")) (EApp (EVar "locLine") (EVar "loc"))) (EApp (EVar "locLine") (EVar "loc"))) (EIf (EBinOp "==" (EFieldAccess (EVar "s") "syKind") (EVar "KindValue")) (EApp (EApp (EApp (EVar "sliceLines") (EVar "text")) (EFieldAccess (EVar "s") "syFirst")) (EApp (EApp (EVar "signatureEnd") (EVar "text")) (EVar "s"))) (EApp (EApp (EApp (EVar "sliceLines") (EVar "text")) (EFieldAccess (EVar "s") "syFirst")) (EApp (EApp (EVar "min") (EFieldAccess (EVar "s") "syLast")) (EBinOp "+" (EFieldAccess (EVar "s") "syFirst") (ELit (LInt 11)))))))))))
 (DTypeSig false "signatureEnd" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "Symbol") (TyCon "Int"))))
 (DFunDef false "signatureEnd" ((PVar "text") (PVar "s")) (EBlock (DoLet false false (PCon "Site" PWild (PVar "loc")) (EFieldAccess (EVar "s") "sySite")) (DoLet false false (PVar "head") (EApp (EApp (EApp (EVar "sliceLines") (EVar "text")) (EApp (EVar "locLine") (EVar "loc"))) (EApp (EVar "locLine") (EVar "loc")))) (DoLet false false (PVar "after") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EApp (EVar "min") (EApp (EVar "stringLength") (EVar "head"))) (EBinOp "+" (EApp (EVar "locCol") (EVar "loc")) (EApp (EVar "stringLength") (EFieldAccess (EVar "s") "syName"))))) (EApp (EVar "stringLength") (EVar "head"))) (EVar "head"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString ":"))) (EApp (EVar "trim") (EVar "after"))) (EFieldAccess (EVar "s") "syLast") (EApp (EVar "locLine") (EVar "loc"))))))
 (DTypeSig true "declarationText" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Symbol") (TyCon "String"))))
@@ -2317,7 +2330,7 @@ sliceLines rows first last =
 (DFunDef false "resolveHandle" ((PVar "session") (PVar "stdlibDir") (PVar "handle")) (EMatch (EApp (EApp (EVar "split") (ELit (LString ":"))) (EVar "handle")) (arm (PCons (PVar "id") (PCons (PVar "place") (PVar "name"))) () (EMatch (EApp (EVar "stringToInt") (EVar "place")) (arm (PCon "None") () (EApp (EVar "Err") (EVar "MalformedHandle"))) (arm (PCon "Some" (PVar "i")) () (EMatch (EApp (EApp (EDictApp "find") (ELam ((PVar "s")) (EBinOp "==" (EFieldAccess (EVar "s") "snId") (EVar "id")))) (EUnOp "!" (EVar "session"))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EVar "StaleHandle") (EApp (EApp (EVar "join") (ELit (LString ":"))) (EVar "name"))))) (arm (PCon "Some" (PVar "held")) () (EBlock (DoLet false false (PVar "now") (EApp (EApp (EApp (EVar "snapshotOf") (EVar "session")) (EVar "stdlibDir")) (EFieldAccess (EVar "held") "snRoot"))) (DoExpr (EIf (EBinOp "/=" (EFieldAccess (EVar "now") "snId") (EVar "id")) (EApp (EVar "Err") (EApp (EVar "StaleHandle") (EApp (EApp (EVar "join") (ELit (LString ":"))) (EVar "name")))) (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EFieldAccess (EVar "now") "snSymbols")))) (EApp (EVar "Err") (EVar "MalformedHandle")) (EBlock (DoLet false false (PVar "symbol") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "now") "snSymbols"))) (DoExpr (EIf (EBinOp "==" (EFieldAccess (EVar "symbol") "syName") (EApp (EApp (EVar "join") (ELit (LString ":"))) (EVar "name"))) (EApp (EVar "Ok") (ETuple (EVar "now") (EVar "symbol"))) (EApp (EVar "Err") (EVar "MalformedHandle")))))))))))))) (arm PWild () (EApp (EVar "Err") (EVar "MalformedHandle")))))
 (DTypeSig false "tokensOf" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Tok")))))
 (DFunDef false "tokensOf" ((PVar "snap")) (EApp (EApp (EApp (EVar "recall") (EVar "snap")) (EFieldAccess (EVar "snap") "snTokens")) (EVar "codeTokens")))
-(DTypeSig false "linesOf" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyApp (TyCon "Array") (TyCon "String")))))
+(DTypeSig true "linesOf" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyApp (TyCon "Array") (TyCon "String")))))
 (DFunDef false "linesOf" ((PVar "snap")) (EApp (EApp (EApp (EVar "recall") (EVar "snap")) (EFieldAccess (EVar "snap") "snLines")) (EBinOp ">>" (EVar "textLines") (EVar "arrayFromList"))))
 (DTypeSig true "lineAt" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Site") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "lineAt" ((PVar "snap") (PCon "Site" (PVar "path") (PVar "loc"))) (EApp (EApp (EVar "arrayAt") (EBinOp "-" (EApp (EVar "locLine") (EVar "loc")) (ELit (LInt 1)))) (EApp (EApp (EVar "linesOf") (EVar "snap")) (EVar "path"))))
@@ -2461,7 +2474,7 @@ sliceLines rows first last =
 (DData Public "Filter" () ((variant "Filter" (ConNamed (field "fiText" (TyCon "String")) (field "fiKind" (TyApp (TyCon "Option") (TyCon "SymbolKind"))) (field "fiScope" (TyCon "Scope"))))) ())
 (DTypeSig true "search" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Filter") (TyApp (TyCon "List") (TyCon "Symbol")))))
 (DFunDef false "search" ((PVar "snap") (PVar "wanted")) (EBlock (DoLet false false (PTuple (PVar "inModule") (PVar "name")) (EApp (EVar "splitQuery") (EFieldAccess (EVar "wanted") "fiText"))) (DoLet false false (PVar "lowered") (EApp (EVar "toLower") (EVar "name"))) (DoLet false true (PVar "rank") (ELam ((PVar "s")) (EIf (EBinOp "==" (EFieldAccess (EVar "s") "syName") (EVar "name")) (ELit (LInt 0)) (EBlock (DoLet false false (PVar "own") (EApp (EVar "toLower") (EFieldAccess (EVar "s") "syName"))) (DoExpr (EIf (EBinOp "==" (EVar "own") (EVar "lowered")) (ELit (LInt 1)) (EIf (EApp (EApp (EVar "startsWith") (EVar "lowered")) (EVar "own")) (ELit (LInt 2)) (EIf (EApp (EApp (EVar "contains") (EVar "lowered")) (EVar "own")) (ELit (LInt 3)) (ELit (LInt 4)))))))))) (DoLet false true (PVar "keep") (ELam ((PVar "s")) (EBinOp "&&" (EBinOp "&&" (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "wanted") "fiKind") (EVar "None")) (EBinOp "==" (EFieldAccess (EVar "wanted") "fiKind") (EApp (EVar "Some") (EFieldAccess (EVar "s") "syKind")))) (EApp (EApp (EVar "inScope") (EFieldAccess (EVar "wanted") "fiScope")) (EVar "s"))) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "inModule") (ELit (LString ""))) (EBinOp "==" (EFieldAccess (EVar "s") "syModule") (EVar "inModule"))) (EApp (EApp (EVar "endsWith") (EBinOp "++" (EBinOp "++" (ELit (LString ".")) (EApp (EVar "$core.display") (EVar "inModule"))) (ELit (LString "")))) (EFieldAccess (EVar "s") "syModule")))))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EMethodRef "toList") (EFieldAccess (EVar "snap") "snSymbols")) (EApp (EMethodRef "filterMap") (ELam ((PVar "s")) (EIf (EApp (EVar "keep") (EVar "s")) (EBlock (DoLet false false (PVar "r") (EApp (EVar "rank") (EVar "s"))) (DoExpr (EIf (EBinOp "<" (EVar "r") (ELit (LInt 4))) (EApp (EVar "Some") (ETuple (EVar "r") (EVar "s"))) (EVar "None")))) (EVar "None"))))) (EApp (EVar "sortOn") (ELam ((PTuple (PVar "r") (PVar "s"))) (ETuple (EVar "r") (EFieldAccess (EVar "s") "syOrdinal"))))) (EApp (EMethodRef "map") (EVar "snd"))))))
-(DTypeSig false "inScope" (TyFun (TyCon "Scope") (TyFun (TyCon "Symbol") (TyCon "Bool"))))
+(DTypeSig true "inScope" (TyFun (TyCon "Scope") (TyFun (TyCon "Symbol") (TyCon "Bool"))))
 (DFunDef false "inScope" ((PCon "Everywhere") PWild) (EVar "True"))
 (DFunDef false "inScope" ((PCon "InProject") (PVar "s")) (EApp (EVar "not") (EFieldAccess (EVar "s") "syLibrary")))
 (DFunDef false "inScope" ((PCon "InLibrary") (PVar "s")) (EFieldAccess (EVar "s") "syLibrary"))
@@ -2482,7 +2495,11 @@ sliceLines rows first last =
 (DTypeSig false "docLine" (TyFun (TyTuple (TyCon "Symbol") (TyCon "Site")) (TyCon "Int")))
 (DFunDef false "docLine" ((PTuple (PVar "s") (PCon "Site" PWild (PVar "loc")))) (EIf (EApp (EVar "isMemberKind") (EFieldAccess (EVar "s") "syKind")) (EApp (EVar "locLine") (EVar "loc")) (EFieldAccess (EVar "s") "syFirst")))
 (DTypeSig false "detail" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Symbol") (TyFun (TyCon "Site") (TyFun (TyCon "String") (TyCon "Detail"))))))
-(DFunDef false "detail" ((PVar "snap") (PVar "s") (PVar "site") (PVar "doc")) (EBlock (DoLet false false (PCon "Site" (PVar "path") (PVar "loc")) (EVar "site")) (DoLet false false (PVar "text") (EApp (EApp (EVar "linesOf") (EVar "snap")) (EVar "path"))) (DoLet false false (PVar "written") (EIf (EApp (EVar "isMemberKind") (EFieldAccess (EVar "s") "syKind")) (EApp (EApp (EApp (EVar "sliceLines") (EVar "text")) (EApp (EVar "locLine") (EVar "loc"))) (EApp (EVar "locLine") (EVar "loc"))) (EIf (EBinOp "==" (EFieldAccess (EVar "s") "syKind") (EVar "KindValue")) (EApp (EApp (EApp (EVar "sliceLines") (EVar "text")) (EFieldAccess (EVar "s") "syFirst")) (EApp (EApp (EVar "signatureEnd") (EVar "text")) (EVar "s"))) (EApp (EApp (EApp (EVar "sliceLines") (EVar "text")) (EFieldAccess (EVar "s") "syFirst")) (EApp (EApp (EMethodRef "min") (EFieldAccess (EVar "s") "syLast")) (EBinOp "+" (EFieldAccess (EVar "s") "syFirst") (ELit (LInt 11)))))))) (DoExpr (ERecordCreate "Detail" ((fa "dtSymbol" (EVar "s")) (fa "dtSite" (EVar "site")) (fa "dtSignature" (EApp (EVar "trim") (EVar "written"))) (fa "dtDoc" (EVar "doc")))))))
+(DFunDef false "detail" ((PVar "snap") (PVar "s") (PVar "site") (PVar "doc")) (ERecordCreate "Detail" ((fa "dtSymbol" (EVar "s")) (fa "dtSite" (EVar "site")) (fa "dtSignature" (EApp (EApp (EApp (EVar "writtenAt") (EVar "snap")) (EVar "s")) (EVar "site"))) (fa "dtDoc" (EVar "doc")))))
+(DTypeSig true "signatureOf" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Symbol") (TyCon "String"))))
+(DFunDef false "signatureOf" ((PVar "snap") (PVar "s")) (EApp (EApp (EApp (EVar "writtenAt") (EVar "snap")) (EVar "s")) (EFieldAccess (EVar "s") "sySite")))
+(DTypeSig false "writtenAt" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Symbol") (TyFun (TyCon "Site") (TyCon "String")))))
+(DFunDef false "writtenAt" ((PVar "snap") (PVar "s") (PCon "Site" (PVar "path") (PVar "loc"))) (EBlock (DoLet false false (PVar "text") (EApp (EApp (EVar "linesOf") (EVar "snap")) (EVar "path"))) (DoExpr (EApp (EVar "trim") (EIf (EApp (EVar "isMemberKind") (EFieldAccess (EVar "s") "syKind")) (EApp (EApp (EApp (EVar "sliceLines") (EVar "text")) (EApp (EVar "locLine") (EVar "loc"))) (EApp (EVar "locLine") (EVar "loc"))) (EIf (EBinOp "==" (EFieldAccess (EVar "s") "syKind") (EVar "KindValue")) (EApp (EApp (EApp (EVar "sliceLines") (EVar "text")) (EFieldAccess (EVar "s") "syFirst")) (EApp (EApp (EVar "signatureEnd") (EVar "text")) (EVar "s"))) (EApp (EApp (EApp (EVar "sliceLines") (EVar "text")) (EFieldAccess (EVar "s") "syFirst")) (EApp (EApp (EMethodRef "min") (EFieldAccess (EVar "s") "syLast")) (EBinOp "+" (EFieldAccess (EVar "s") "syFirst") (ELit (LInt 11)))))))))))
 (DTypeSig false "signatureEnd" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "Symbol") (TyCon "Int"))))
 (DFunDef false "signatureEnd" ((PVar "text") (PVar "s")) (EBlock (DoLet false false (PCon "Site" PWild (PVar "loc")) (EFieldAccess (EVar "s") "sySite")) (DoLet false false (PVar "head") (EApp (EApp (EApp (EVar "sliceLines") (EVar "text")) (EApp (EVar "locLine") (EVar "loc"))) (EApp (EVar "locLine") (EVar "loc")))) (DoLet false false (PVar "after") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EApp (EMethodRef "min") (EApp (EVar "stringLength") (EVar "head"))) (EBinOp "+" (EApp (EVar "locCol") (EVar "loc")) (EApp (EVar "stringLength") (EFieldAccess (EVar "s") "syName"))))) (EApp (EVar "stringLength") (EVar "head"))) (EVar "head"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString ":"))) (EApp (EVar "trim") (EVar "after"))) (EFieldAccess (EVar "s") "syLast") (EApp (EVar "locLine") (EVar "loc"))))))
 (DTypeSig true "declarationText" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Symbol") (TyCon "String"))))
