@@ -25,6 +25,7 @@ import compiler_cli_test_support.{expectNoSymbols, fixtureStems, boundedInTree}
 import test.{
   Expectation,
   expectTrue,
+  expectFalse,
   expectAll,
   expectEach,
   expectAtLeast,
@@ -430,6 +431,7 @@ wholeInitsOf : (Result String String, Result String String) -> Expectation
 wholeInitsOf built = match built
   (Ok helloLl, Ok xmodLl) => expectAll [
     noLazySymbol "hello" helloLl,
+    noLabelRow helloLl,
     noLazySymbol "init_order_xmod" xmodLl,
     wholeInits "hello" ["core"] helloLl,
     wholeInits
@@ -451,8 +453,22 @@ halfInitRow w =
     Ok 0 =>
       let src = underRoot "test/engine_fixtures/init_order_xmod.mdk"
       let half = keptIr w "xmod_half" ["MEDAKA_PRELUDE_OBJ=\{pobj}"] src
-      halfInits half
+      expectAll [halfInits half, partialIrRow half]
     Ok code => fail "prelude object build exited \{intToString code}"
+
+-- The kept file of a split build names, under its ABI line, the object that holds
+-- the rest; `noLabelRow` is the whole build's.
+partialIrRow : Result String String -> Expectation
+partialIrRow half = match map lines half
+  Ok (_ :: label :: _) =>
+    expectTextContainsAll
+      ["; the program half only: the prelude's code is in ", "/init_prelude.o"]
+      label
+  Ok _ => fail "the kept program half is empty"
+  Err e => fail e
+
+noLabelRow : String -> Expectation
+noLabelRow ll = expectFalse (contains "; the program half only" ll)
 
 halfInits : Result String String -> Expectation
 halfInits half = match half

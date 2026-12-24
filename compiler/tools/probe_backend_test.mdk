@@ -89,6 +89,7 @@ test "a build failure names the target, not the scratch copy, and says whose pos
     (probeBuildFailure NativeProbe paths noSplice "/p/t_test.mdk" BuildReport {
       status = "linking /t/generated.mdk failed",
       keptIr = None,
+      keptIrScope = None,
       emitterStderr = "/t/generated.mdk:3:7: boom",
       notes = [],
       diagEnvelope = None,
