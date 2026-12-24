@@ -581,6 +581,70 @@ guard A Bash 'pgrep -f x'
 guard A Bash 'until ! pgrep x; do sleep 1; done'
 
 # ---------------------------------------------------------------------------
+# scripts/sprint-resync.sh — a run that reports success has re-derived and pushed
+# ---------------------------------------------------------------------------
+
+# A throwaway origin and clone whose `make medaka`, LEG A capture and snapshot check
+# are stubs. The capture stub records each run in the ignored file `derived`.
+RS="$WORK/resync"
+mkdir -p "$RS/seed/test/snapshots"
+(
+  set -e
+  cd "$RS/seed"
+  git init -q -b main .
+  git config user.email t@example.invalid
+  git config user.name t
+  printf 'medaka:\n\t@:\nsnapshot-check:\n\t@test ! -f stale\n' >Makefile
+  printf 'echo run >>derived\n' >test/capture_goldens.sh
+  printf 'derived\nstale\n' >.gitignore
+  echo base >test/snapshots/a.md
+  git add -A
+  git commit -qm base
+  git clone -q --bare . ../origin.git
+  git clone -q ../origin.git ../clone
+  echo main >test/snapshots/a.md
+  git commit -qam main
+  git push -q ../origin.git main
+  cd ../clone
+  git config user.email t@example.invalid
+  git config user.name t
+  git checkout -q -b sprint/x
+  echo sprint >test/snapshots/a.md
+  git commit -qam sprint
+) >/dev/null 2>&1 || echo "FAIL: sprint-resync fixture repository" >&2
+
+# resync <name> <expect_exit> <expect_derivations> <expect_pushed yes|no>
+resync() {
+  rm -f "$RS/clone/derived"
+  (cd "$RS/clone" && sh "$ROOT/scripts/sprint-resync.sh" sprint/x --push) >"$WORK/resync.log" 2>&1
+  rc=$?
+  derived=0
+  [ ! -f "$RS/clone/derived" ] || derived=$(($(wc -l <"$RS/clone/derived")))
+  pushed=no
+  [ "$(git -C "$RS/origin.git" rev-parse -q --verify refs/heads/sprint/x)" != "$(git -C "$RS/clone" rev-parse HEAD)" ] || pushed=yes
+  if [ "$rc $derived $pushed" = "$2 $3 $4" ]; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1))
+    echo "FAIL: sprint-resync $1 — want exit/derivations/pushed '$2 $3 $4', got '$rc $derived $pushed'" >&2
+    cat "$WORK/resync.log" >&2
+  fi
+}
+# The merge commit is refused by a hook, which leaves the merge in progress.
+set +e
+printf '#!/bin/sh\nexit 1\n' >"$RS/clone/.git/hooks/pre-commit"
+chmod +x "$RS/clone/.git/hooks/pre-commit"
+resync "refused merge commit" 2 0 no
+resync "merge still in progress" 2 0 no
+rm "$RS/clone/.git/hooks/pre-commit"
+git -C "$RS/clone" commit -q --no-edit
+# The branch now contains origin/main but nothing was re-derived.
+touch "$RS/clone/stale"
+resync "stale snapshots after a partial run" 4 1 no
+rm "$RS/clone/stale"
+resync "re-run after a partial run" 0 1 yes
+
+# ---------------------------------------------------------------------------
 # The GitLab twin, scripts/mr.sh, has its own suite (mocked curl plus throwaway git repos). It runs here
 # so the two helpers share one gate and one shard.
 if sh "$ROOT/test/mr_helper_test.sh"; then
