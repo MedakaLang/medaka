@@ -267,10 +267,10 @@ and the compiler requires that every such constructor carry its authority
 parameter in some field:
 
 ```
-error: data.mdk:3:55: constructor `Token` of public type `Token` carries its authority parameter `p` in no field, so another module could invent an authority; export `Token` abstractly with `export data`, or give `Token` a field that carries `p`
+error: data.mdk:3:49: constructor `Token` of public type `Token` carries its authority parameter `p` in no field, so another module could invent an authority; export `Token` abstractly with `export data`, or give `Token` a field that carries `p`
   |
 3 | public export data Token (p : Authority Store) = Token Int
-  |                                                        ^
+  |                                                  ^
 ```
 
 A field *carries* the parameter when every value of the field's type holds a

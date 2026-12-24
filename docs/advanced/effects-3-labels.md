@@ -41,10 +41,11 @@ that. `Audit` above is pure Medaka, and it still tracks: a function that calls
 `audit` without declaring `Audit` is refused,
 
 ```
-error: labels.mdk:8:18: performs <Audit> where only <Stdout> is allowed
+error: labels.mdk:8:8: performs <Audit> where only <Stdout> is allowed
   |
 8 |   audit "transfer \{amount}"
-  |                   ^
+  |         ^
+  help: `transfer`'s signature declares <Stdout>, and a signature names every effect its body performs
 ```
 
 and so is a row that mentions a label nobody declared:
@@ -164,8 +165,9 @@ the rows of every primitive the entry can reach, and the escape check has alread
 refused every attempt to hide a label. Adding a dependency that quietly opens a
 network connection changes the manifest, and a manifest checked into a repository
 would show the change in review. What it can still get wrong is a *parameter*:
-[chapter 4](effects-4-authority.md) shows two places where a path bound is
-narrower than what the program reaches, each with an open issue.
+[chapter 4](effects-4-authority.md) lists the places where a bound is
+narrower than what the program reaches, and
+[the threat model](effects-8-threat-model.md) the ones that are still open.
 
 ## Checking a policy
 
