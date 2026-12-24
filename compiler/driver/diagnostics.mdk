@@ -140,6 +140,7 @@ import types.tc_types.{
   DriveInputs(..), DriveOutputs(..), StepKeys(..), TraceSink, emptyDriveOutputs
 }
 import types.target_profile.{TargetProfile, selectedProfile}
+import types.chain_key.{interfaceRows, moduleRows}
 import types.module_interface.{retainModuleInterfaces, moduleSourceKey}
 import driver.loader.{
   GraphJudged,
@@ -2297,11 +2298,12 @@ typecheckPassReport steps inputs carried chainKey mods resolved buckets =
   -- The blocked set is closed under importers, so what remains is closed under
   -- imports and still checks in dependency order.
   -- A rejected graph still records the interfaces and pass entries of the modules
-  -- it checks, and a later accepted graph serves them.  That is sound because a
-  -- served module's key carries the graph part: the subset's `chainGraphKey`
-  -- equals the full graph's only when the blocked modules declare no impl, no
-  -- constrained signature and no interface, which are the only things they could add
-  -- to what a checked module reads (the key's interface prefix rows are the third).
+  -- it checks, and a later accepted graph serves them, when the blocked modules
+  -- declare no impl and no interface: the key of a module the drive checks then
+  -- holds what the whole graph's would.  When they declare one, a module's key holds
+  -- rows this drive does not read, so the drive serves what a drive of the whole
+  -- graph recorded and records nothing (`ServingWithin`), and the interfaces of the
+  -- blocked modules are kept for the graph that is accepted again.
   let blocked = resolveBlockedMods buckets omEmpty mods
   let checkedMods = filterList ((mid, _, _) => not (omHasKey mid blocked)) mods
   let checkedResolved = restrictResolved (map modIdOf checkedMods) resolved
@@ -2310,8 +2312,34 @@ typecheckPassReport steps inputs carried chainKey mods resolved buckets =
   -- module.
   let rejected = bucketsResolveRejected buckets
   let valueMain = not rejected && valueMainCandidate coreP modPairs
-  let (driven, outputs) =
-    checkChainReport steps inputs valueMain chainKey checkedMods checkedResolved
+  let seeded = match steps
+    RecordSteps => Some omEmpty
+    RecordFiles files => Some files
+    NoSteps => None
+  let keyedApart =
+    anyList
+      (m =>
+        omHasKey (fst m) blocked
+          && not
+            (isEmpty (moduleRows m) && isEmpty (interfaceRows (fst m) (snd m))))
+      modPairs
+  let (driven, outputs) = match seeded
+    Some files if keyedApart =>
+      narrowInterfaces steps mods
+      checkModulesChainReportFor
+        inputs
+        valueMain
+        chainKey
+        (ServingWithin (map moduleStepKey checkedMods) files (map modIdOf mods))
+        checkedResolved
+    _ =>
+      checkChainReport
+        steps
+        inputs
+        valueMain
+        chainKey
+        checkedMods
+        checkedResolved
   -- The drive covers only the modules resolve let through, so on a rejected graph
   -- its report checks a program that is not the one loaded.
   let report = if rejected then { driven | trChecked = None } else driven

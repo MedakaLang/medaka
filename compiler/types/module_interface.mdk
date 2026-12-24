@@ -788,14 +788,33 @@ privateBindingsOf mi = map (b => (fst b, thawExport (snd b))) mi.miPrivate
 
 -- ── the process cache ───────────────────────────────────────────────────────
 
--- [mcSerial] is the last serial handed out.
+-- [mcSerial] is the last serial handed out.  [mcRows] holds, for each module of the
+-- last recording drive it was in, the rows it gave that drive's graph key and its
+-- interface rows.
 data ModuleCache = ModuleCache {
   mcEntries : OrdMap ModuleInterface,
+  mcRows : OrdMap (List String, List String),
   mcSerial : Int,
 }
 
 moduleCacheRef : Ref ModuleCache
-moduleCacheRef = Ref ModuleCache { mcEntries = omEmpty, mcSerial = 0 }
+moduleCacheRef =
+  Ref ModuleCache { mcEntries = omEmpty, mcRows = omEmpty, mcSerial = 0 }
+
+-- Keeps the graph-key rows and interface rows of each module of a recording drive.
+export
+noteGraphRows : List (String, (List String, List String)) -> Unit
+noteGraphRows rows =
+  let cache = moduleCacheRef.value
+  moduleCacheRef := { cache | mcRows = omFromPairs rows cache.mcRows }
+
+-- The rows [mid] gave the last recording drive it was in: none for a module no
+-- such drive has read.
+export
+graphRowsOf : String -> (List String, List String)
+graphRowsOf mid = match omLookup mid moduleCacheRef.value.mcRows
+  Some rows => rows
+  None => ([], [])
 
 -- A serial no earlier call returned: the serial of an interface about to be recorded,
 -- or the identity of a module checked and not recorded, which no key recorded before
@@ -833,7 +852,10 @@ export
 retainModuleInterfaces : List String -> Unit
 retainModuleInterfaces mids =
   let cache = moduleCacheRef.value
-  moduleCacheRef := { cache | mcEntries = omRestrict mids cache.mcEntries }
+  moduleCacheRef := { cache |
+    mcEntries = omRestrict mids cache.mcEntries,
+    mcRows = omRestrict mids cache.mcRows,
+  }
 
 -- A server's next drive must miss any file its current load could not seed.
 export
@@ -855,6 +877,7 @@ seedModuleInterfaces mis =
 withInterface : ModuleCache -> ModuleInterface -> ModuleCache
 withInterface cache mi = ModuleCache {
   mcEntries = omInsert mi.miKey.mkModule mi cache.mcEntries,
+  mcRows = cache.mcRows,
   mcSerial = max cache.mcSerial mi.miSerial,
 }
 
