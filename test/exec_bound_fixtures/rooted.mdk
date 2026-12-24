@@ -1,0 +1,17 @@
+import fs.{errCode}
+
+-- Writes the file in `/` its row names exactly, and starts a shell that
+-- writes that file and tries one in another directory.  The directory that
+-- holds an entry of `/` is every file, so the kernel's rule for the element is
+-- the file alone.
+shown : Result String a -> String
+shown (Ok _) = "done"
+shown (Err e) = errCode e
+
+main : <FileWrite "/exact.txt", Exec "/bin/sh", Stdout> Unit
+main =
+  let tried = "echo started > /exact.txt; echo beside > /data/other.txt"
+  match runCommand "/bin/sh" ["-c", tried]
+    Ok (code, _, _) => println "a started program: \{code}"
+    Err e => println "a started program: \{e}"
+  println "write the file: \{shown (writeFile "/exact.txt" "own\n")}"
