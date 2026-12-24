@@ -9,7 +9,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 
 from external import digest
 from package import assemble
@@ -17,23 +16,9 @@ from protocol import validate_sequence
 
 sys.path.append(str(Path(__file__).resolve().parents[3] / 'agent-service/test'))
 from offline import offline
+from processes import await_killed
 
 transcript = []
-
-
-def assert_child_exited(pid, timeout=2):
-    deadline = time.monotonic() + timeout
-    stat = Path(f'/proc/{pid}/stat')
-    while True:
-        try:
-            state = stat.read_text().rsplit(') ', 1)[1].split()[0]
-        except (FileNotFoundError, ProcessLookupError):
-            return
-        if state == 'Z':
-            return
-        if time.monotonic() >= deadline:
-            raise AssertionError(f'worker or child survived shutdown: {pid} (state {state})')
-        time.sleep(0.01)
 
 
 def exchange(process, message):
@@ -172,7 +157,7 @@ for line in sys.stdin:
             child_pid = int((root / 'child-worker.pid').read_text())
             dying = {'id': str(dead), 'digest': digest(dead)}
             assert exchange(process, {'type': 'replace', 'id': 'dead', 'workspace': 'B', 'artifact': dying})['status'] == 'switched'
-            assert_child_exited(child_pid)
+            await_killed([child_pid])
             dead_child_pid = int((root / 'dead-worker.pid').read_text())
             pids.append(exchange(process, request('dead-status', 'B', 'status', {}))['result']['pid'])
             died = exchange(process, request('dead-check', 'B', 'check', {'source': 'main = 1'}))
@@ -182,8 +167,7 @@ for line in sys.stdin:
             validate_sequence(transcript)
             assert process.wait(timeout=10) == 0
             assert process.stdout.read() == '' and process.stderr.read() == ''
-            for pid in pids + [child_pid, dead_child_pid]:
-                assert_child_exited(pid)
+            await_killed(pids + [child_pid, dead_child_pid])
         finally:
             if process.poll() is None:
                 process.kill(); process.wait()
