@@ -143,7 +143,6 @@ eagerVarsStmts b ((CSLet _ pat ex) :: rest) =
   eagerVars b ex ++ eagerVarsStmts (omFromNames (patBinders pat) b) rest
 eagerVarsStmts b ((CSAssign _ ex) :: rest) =
   eagerVars b ex ++ eagerVarsStmts b rest
-eagerVarsStmts b (_ :: rest) = eagerVarsStmts b rest
 
 eagerVarsBinds : OrdMap Unit -> List CBind -> List String
 eagerVarsBinds _ [] = []

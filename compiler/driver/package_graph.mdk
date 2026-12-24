@@ -982,7 +982,8 @@ public export data Shadowed = Shadowed {
 -- require one name at two directories; `ShadowingName` a line whose name is
 -- also the module file or directory it carries; `MissingDirectory` a path line
 -- whose directory does not exist; `NotADirectory` one that names a file, or a
--- git line whose cache entry is a file; `BadForm` a line that names nothing;
+-- git line whose cache entry is a file; `LinkedEntry` a git line whose cache
+-- entry is reached through a symbolic link; `BadForm` a line that names nothing;
 -- `NotFetched` a git line whose cache entry does not exist or is an empty
 -- directory; `NoCacheDirectory` a git line when no cache directory
 -- applies; `LeavesEntry` a path line of a package inside a cache entry (the
@@ -998,6 +999,7 @@ public export data PackageError =
   | ShadowingName DepLine Shadowed
   | MissingDirectory DepLine
   | NotADirectory DepLine
+  | LinkedEntry DepLine
   | BadForm DepLine FormFault
   | NotFetched DepLine
   | NoCacheDirectory DepLine
@@ -1024,6 +1026,7 @@ faultSites (TwoRoots a b) = [siteOf a, siteOf b]
 faultSites (ShadowingName l _) = [siteOf l]
 faultSites (MissingDirectory l) = [siteOf l]
 faultSites (NotADirectory l) = [siteOf l]
+faultSites (LinkedEntry l) = [siteOf l]
 faultSites (BadForm l _) = [siteOf l]
 faultSites (NotFetched l) = [siteOf l]
 faultSites (NoCacheDirectory l) = [siteOf l]
@@ -1058,6 +1061,7 @@ rootDependent (ShadowingName _ what) = match what.shOwner
 rootDependent (MissingDirectory _) = True
 -- replaced when the root names it too; a git line clashing in the root's graph is not judged
 rootDependent (NotADirectory _) = True
+rootDependent (LinkedEntry _) = True
 -- a named line is replaced when the root names it too; one whose name is only guessed never is
 rootDependent (BadForm l _) = not (guessesName l)
 -- replaced when the root names it too; a git line clashing in the root's graph is not judged
@@ -1078,8 +1082,9 @@ siteOf l = (l.dlManifest, l.dlLine)
 
 -- ── what the disk says ───────────────────────────────────────────────────────
 
--- What is at a line's directory.
-data OnDisk = Absent | AFile | ADirectory deriving (Eq, Debug)
+-- What is at a line's directory.  `ALink` is a git line's alone: a cache entry
+-- under a symbolic link is another directory's files, and is not read.
+data OnDisk = Absent | AFile | ALink | ADirectory deriving (Eq, Debug)
 
 -- One dependency line, with its directory's identity, whether the graph can
 -- place it, what is there, and the module or directory its name shadows.  The
@@ -1302,13 +1307,17 @@ lineFact cachePkg dir rootDir stdlib roots l =
   match (l.dlSource, cachePkg)
     (BadSource _, _) => unplaced l shadows
     (GitSource _ _, None) => unplaced l shadows
-    (GitSource url commit, Some pkg) => LineFact {
-      lfLine = l,
-      lfCanon = gitCacheEntry pkg url commit,
-      lfPlaced = True,
-      lfOnDisk = entryOnDisk l.dlRoot,
-      lfShadows = shadows,
-    }
+    (GitSource url commit, Some pkg) =>
+      let entry = gitCacheEntry pkg url commit
+      LineFact {
+        lfLine = l,
+        lfCanon = entry,
+        lfPlaced = True,
+        lfOnDisk = match entryOnDisk l.dlRoot
+          ADirectory if canonicalOrSelf l.dlRoot /= entry => ALink
+          other => other,
+        lfShadows = shadows,
+      }
     (PathSource, _) =>
       let onDisk = onDiskAt l.dlRoot
       LineFact {
@@ -1654,6 +1663,8 @@ sourceFaults facts clashing c lf =
         []
       else if lf.lfOnDisk == AFile then
         [NotADirectory l]
+      else if lf.lfOnDisk == ALink then
+        [LinkedEntry l]
       else
         [NotFetched l]
     PathSource => match entryLeft facts c lf
@@ -1661,6 +1672,7 @@ sourceFaults facts clashing c lf =
       None => match lf.lfOnDisk
         ADirectory => namingFault facts clashing lf
         AFile => [NotADirectory l]
+        ALink => [LinkedEntry l]
         Absent => [MissingDirectory l]
 
 -- The fault of the line [lf] whose directory is no package a dependency can be

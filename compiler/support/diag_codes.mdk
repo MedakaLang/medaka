@@ -243,6 +243,7 @@ public export data DiagCode =
   | WPreludeMethodShadow
   | WUnreachableAlt
   | WUnreachableArm
+  | WUnreachableClause
   deriving (Eq, Debug)
 
 -- The text of [c], as it appears in `--json` output, the LSP and the interface cache.
@@ -463,6 +464,7 @@ codeText WPackageOverride = "W-PACKAGE-OVERRIDE"
 codeText WPreludeMethodShadow = "W-PRELUDE-METHOD-SHADOW"
 codeText WUnreachableAlt = "W-UNREACHABLE-ALT"
 codeText WUnreachableArm = "W-UNREACHABLE-ARM"
+codeText WUnreachableClause = "W-UNREACHABLE-CLAUSE"
 
 -- The JSON `kind` text of [k].
 export
@@ -543,7 +545,7 @@ allDiagCodes = [
   TWrittenKindMismatch, WFfiLibDirUnused, WGuardInexhaustive,
   WIncomparableImpls, WKeepIrFailed, WMainMissing, WMainShape, WNonexhaustive,
   WNonexhaustiveClauses, WPackageOverride, WPreludeMethodShadow,
-  WUnreachableAlt, WUnreachableArm
+  WUnreachableAlt, WUnreachableArm, WUnreachableClause
 ]
 
 -- The code whose text is [t], or `None` when [t] is no live code.

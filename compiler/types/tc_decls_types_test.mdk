@@ -1344,3 +1344,79 @@ test "a constructor that carries no authority is reported at its own name" = exp
           """),
     ),
   ]
+
+test "an interface given the wrong number of types is one kind error" = expectEach
+  [
+    (
+      "an impl head",
+      rejectsOnceWith
+        "`Foo` expects 1 type argument, got 2; remove the extra argument"
+        """
+        interface Foo a where
+          foo : a -> Int
+        impl Foo Int Int where
+          foo x = x
+        """,
+    ),
+    (
+      "an impl head with too few, and a use it was meant for",
+      rejectsOnceWith
+        "`Foo` expects 2 type arguments, got 1; supply the missing argument"
+        """
+        interface Foo a b where
+          foo : a -> b -> Int
+        impl Foo Int where
+          foo _ _ = 1
+        main = foo 1 2
+        """,
+    ),
+    (
+      "a constraint, and a use of what it constrains",
+      rejectsOnceWith
+        "`Foo` expects 2 type arguments, got 1; supply the missing argument"
+        """
+        interface Foo a b where
+          foo : a -> b -> Int
+        g : Foo a => a -> Int
+        g _ = 1
+        main = g 1
+        """,
+    ),
+    (
+      "an interface's requires",
+      rejectsOnceWith
+        "`Foo` expects 1 type argument, got 2; remove the extra argument"
+        """
+        interface Foo a where
+          foo : a -> Int
+        interface Bar a requires Foo a a where
+          bar : a -> Int
+        """,
+    ),
+    (
+      "an impl's requires",
+      rejectsOnceWith
+        "`Foo` expects 1 type argument, got 2; remove the extra argument"
+        """
+        interface Foo a where
+          foo : a -> Int
+        data D a = D a
+        impl Foo (D a) requires Foo a a where
+          foo _ = 1
+        """,
+    ),
+  ]
+
+test "a goal another type poses is reported beside a head with the wrong number of types" =
+  expectEqual
+    ["T-WRITTEN-KIND-MISMATCH", "T-NO-IMPL"]
+    (map
+      fst
+      (checkedErrors
+        """
+        interface Foo a b where
+          foo : a -> b -> Int
+        impl Foo Int where
+          foo _ _ = 1
+        main = foo "x" 2
+        """))

@@ -117,6 +117,7 @@ registerReceiverGiven : GraphCtx -> IfaceRef -> List String -> MethodBodyInstanc
 reportImplHeadResidual : ModuleCtx -> String -> List (String, Int) -> Option Loc -> (IfaceRef, List Mono) -> Unit
 reportMissingSuperImpl : ModuleCtx -> SuperCheck -> IfaceRef -> List Mono -> Unit
 reportSuperContextLeaf : ModuleCtx -> SuperCheck -> IfaceRef -> List Mono -> (IfaceRef, List Mono) -> Unit
+requireArityWrong : ModuleCtx -> KindScope -> Require -> Bool
 requirePredicateSlot : ModuleCtx -> SigVars -> List (String, Mono) -> Require -> PredicateSlot
 requireSlotKinds : KindScope -> Require -> List (Option Kind, Ty)
 rowInPartialType : ModuleCtx -> Mono -> Bool

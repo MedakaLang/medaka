@@ -88,7 +88,8 @@ import string.{contains, endsWith, join, lines, split, startsWith, unlines}
 import regex.{escape, compileOrPanic, isFullMatch}
 import test.{Expectation, fail, pass}
 import test_process.{
-  boundedVerb, medakaBin, medakaRoot, scratchDir, spawnTimeoutSeconds
+  boundedVerb, medakaBin, medakaRoot, scratchDir, spawnTimeoutSeconds,
+  withScratchDir
 }
 
 {- | What one fixture of a row's corpus IS, and where its expected value
@@ -747,3 +748,44 @@ ffiEngineWall () = match ffiScratch ()
 
 test "a reached FFI extern walls off both engines, and resets between fixtures" =
   ffiEngineWall ()
+
+-- # The typed oracle on a program `check` rejects
+
+-- | Three rejected programs: one refused by the type checker for how a module
+-- uses an entry's `main`, one for a type error, one by resolve.  A tree of a
+-- rejected program has a value all the same, so the oracle has to say it was
+-- refused rather than grade it.
+rejectedPrograms : List (String, String, String)
+rejectedPrograms = [
+  (
+    "main_used",
+    "import a.{main as amain}\n\nsame = amain == amain\n\nmain = println same\n",
+    "`main`",
+  ),
+  ("type_error", "main = println (1 + \"x\")\n", "String"),
+  ("unbound", "main = println 1\n\nf x = missing\n", "`missing`"),
+]
+
+typedModulesOracle : String
+typedModulesOracle = "test/bin/eval_typed_modules_main"
+
+refusal : String -> (String, String, String) -> <Exec, IO> Option String
+refusal scratch (name, src, needle) =
+  let entry = "\{scratch}/\{name}.mdk"
+  let args = map (m => "\{medakaRoot ()}/\{m}") [runtimeMod, coreMod]
+  let ran = do
+    writeAll [(entry, src), ("\{scratch}/a.mdk", pureSrc)]
+    strictly "\{medakaRoot ()}/\{typedModulesOracle}" (args ++ [entry, scratch])
+  match ran
+    Err e => Some "\{name}: \{e}"
+    Ok (code, out, err) =>
+      if code == 1 && out == "" && contains needle err then
+        None
+      else
+        Some
+          "\{name}: expected exit 1 and \{needle} on stderr, got exit \{intToString code}: \{debug (out, err)}"
+
+test "the typed oracle refuses a program check rejects, and does not run it" = withScratchDir
+  (dir => match somes (map (refusal dir) rejectedPrograms)
+    [] => pass
+    fs => fail (unlines fs))

@@ -605,7 +605,7 @@ Adopted under decision-triage, 2026-11-27, for step b (§5.4 holds the evidence)
 - A namespace's rule (constructors, types, interfaces and effect labels against the value
   ladder) is decided (N13: Rust's rule, option B, Val 2026-11-28); its slice landed in §5.5's second sprint (NM10), constructor row (i) deferred. The record head's rule landed as names-nm14 (§5.5, Sixth).
 - #5263: every front door resolves (§5.3) and every drive takes a `ResolvedProgram` (§3.8).
-  Open: the stamp move, the prelude target's double resolve (MedakaLang/medaka#5430) and the playground's single-module double resolve (MedakaLang/medaka#5432).
+  Open: the stamp move, the playground's single-module double resolve (MedakaLang/medaka#5432).
 - #5270: the grammar is §7.3; the "before the format freezes" constraint is restated in
   §7.1.
 - #4080 is not a scope fault (§3.7): it is desugar and moves to `Names: NM1`.

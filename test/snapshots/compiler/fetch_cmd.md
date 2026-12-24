@@ -1,5 +1,5 @@
 # META
-source_lines=433
+source_lines=448
 stages=DESUGAR,MARK
 # SOURCE
 {- fetch_cmd.mdk: `medaka fetch [<path>]`, the verb that fills the package cache
@@ -346,11 +346,13 @@ place scratch entry = do
   run "chmod" ["755", "--", scratch]
   placeAt scratch entry
 
--- The repository's directory is made at the rename and again at the retry,
--- because another fetch of the same repository that failed removes it when it
--- is empty, which can be between the two.
+-- The repository's directory is made at each try, because another fetch of the
+-- same repository that failed removes it when it is empty, which can be between
+-- the making and the rename.  Each lost try is another fetch that failed in that
+-- window, so a few tries outlast any run of them; a rename that fails for a
+-- reason of its own fails every time.
 placeAt : String -> String -> <IO> Result String Fetched
-placeAt scratch entry = go 2
+placeAt scratch entry = go 8
   where
     go attempts = match renameInto scratch entry
       Ok _ => Ok Made
@@ -373,6 +375,7 @@ renameInto scratch entry = do
 fillScratch : String -> Pin -> <IO> Result String Unit
 fillScratch dir pin = do
   git dir ["init", "-q", "--template="]
+  verbatimCheckout dir
   fetchCommit dir pin.pinUrl pin.pinCommit
   git dir ["checkout", "-q", "--detach", pin.pinCommit, "--"]
   out <- git dir ["rev-parse", "HEAD"]
@@ -382,6 +385,18 @@ fillScratch dir pin = do
     Ok ()
   else
     Err "the checkout is at \{head}, not the pinned commit"
+
+-- Has [dir] check files out with the bytes the commit holds.  This file is the
+-- attribute source git reads over every other, so no filter the user configured
+-- runs on a package's files, and the entry is the same on every machine.
+verbatimCheckout : String -> <IO> Result String Unit
+verbatimCheckout dir = do
+  run "mkdir" ["-p", "--", "\{dir}/.git/info"]
+  mapErr
+    hostText
+    (writeFile
+      "\{dir}/.git/info/attributes"
+      "* -filter -text -ident -working-tree-encoding\n")
 
 fetchCommit : String -> String -> String -> <IO> Result String Unit
 fetchCommit dir url commit =
@@ -521,11 +536,13 @@ gitConfig = [
 (DTypeSig false "place" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Fetched"))))))
 (DFunDef false "place" ((PVar "scratch") (PVar "entry")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "run") (ELit (LString "chmod"))) (EListLit (ELit (LString "755")) (ELit (LString "--")) (EVar "scratch")))) (ELam (PWild) (EApp (EApp (EVar "placeAt") (EVar "scratch")) (EVar "entry")))))
 (DTypeSig false "placeAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Fetched"))))))
-(DFunDef false "placeAt" ((PVar "scratch") (PVar "entry")) (ELetGroup ((lgb "go" (clause ((PVar "attempts")) (EMatch (EApp (EApp (EVar "renameInto") (EVar "scratch")) (EVar "entry")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (EVar "Made"))) (arm (PCon "Err" (PVar "why")) () (EIf (EApp (EVar "entryFetched") (EVar "entry")) (EApp (EVar "Ok") (EVar "AlreadyThere")) (EIf (EBinOp ">" (EVar "attempts") (ELit (LInt 1))) (EApp (EVar "go") (EBinOp "-" (EVar "attempts") (ELit (LInt 1)))) (EApp (EVar "Err") (EVar "why"))))))))) (EApp (EVar "go") (ELit (LInt 2)))))
+(DFunDef false "placeAt" ((PVar "scratch") (PVar "entry")) (ELetGroup ((lgb "go" (clause ((PVar "attempts")) (EMatch (EApp (EApp (EVar "renameInto") (EVar "scratch")) (EVar "entry")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (EVar "Made"))) (arm (PCon "Err" (PVar "why")) () (EIf (EApp (EVar "entryFetched") (EVar "entry")) (EApp (EVar "Ok") (EVar "AlreadyThere")) (EIf (EBinOp ">" (EVar "attempts") (ELit (LInt 1))) (EApp (EVar "go") (EBinOp "-" (EVar "attempts") (ELit (LInt 1)))) (EApp (EVar "Err") (EVar "why"))))))))) (EApp (EVar "go") (ELit (LInt 8)))))
 (DTypeSig false "renameInto" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "renameInto" ((PVar "scratch") (PVar "entry")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "run") (ELit (LString "mkdir"))) (EListLit (ELit (LString "-p")) (ELit (LString "--")) (EApp (EVar "dirOf") (EVar "entry"))))) (ELam (PWild) (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EApp (EVar "rename") (EVar "scratch")) (EVar "entry"))))))
 (DTypeSig false "fillScratch" (TyFun (TyCon "String") (TyFun (TyCon "Pin") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "fillScratch" ((PVar "dir") (PVar "pin")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "git") (EVar "dir")) (EListLit (ELit (LString "init")) (ELit (LString "-q")) (ELit (LString "--template="))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "fetchCommit") (EVar "dir")) (EFieldAccess (EVar "pin") "pinUrl")) (EFieldAccess (EVar "pin") "pinCommit"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "git") (EVar "dir")) (EListLit (ELit (LString "checkout")) (ELit (LString "-q")) (ELit (LString "--detach")) (EFieldAccess (EVar "pin") "pinCommit") (ELit (LString "--"))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "git") (EVar "dir")) (EListLit (ELit (LString "rev-parse")) (ELit (LString "HEAD"))))) (ELam ((PVar "out")) (ELet false (PVar "head") (EApp (EVar "trimAscii") (EVar "out")) (EIf (EBinOp "==" (EVar "head") (EFieldAccess (EVar "pin") "pinCommit")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "run") (ELit (LString "rm"))) (EListLit (ELit (LString "-rf")) (ELit (LString "--")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/.git")))))) (ELam (PWild) (EApp (EVar "Ok") (ELit LUnit)))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "the checkout is at ")) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString ", not the pinned commit")))))))))))))))
+(DFunDef false "fillScratch" ((PVar "dir") (PVar "pin")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "git") (EVar "dir")) (EListLit (ELit (LString "init")) (ELit (LString "-q")) (ELit (LString "--template="))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "verbatimCheckout") (EVar "dir"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "fetchCommit") (EVar "dir")) (EFieldAccess (EVar "pin") "pinUrl")) (EFieldAccess (EVar "pin") "pinCommit"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "git") (EVar "dir")) (EListLit (ELit (LString "checkout")) (ELit (LString "-q")) (ELit (LString "--detach")) (EFieldAccess (EVar "pin") "pinCommit") (ELit (LString "--"))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "git") (EVar "dir")) (EListLit (ELit (LString "rev-parse")) (ELit (LString "HEAD"))))) (ELam ((PVar "out")) (ELet false (PVar "head") (EApp (EVar "trimAscii") (EVar "out")) (EIf (EBinOp "==" (EVar "head") (EFieldAccess (EVar "pin") "pinCommit")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "run") (ELit (LString "rm"))) (EListLit (ELit (LString "-rf")) (ELit (LString "--")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/.git")))))) (ELam (PWild) (EApp (EVar "Ok") (ELit LUnit)))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "the checkout is at ")) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString ", not the pinned commit")))))))))))))))))
+(DTypeSig false "verbatimCheckout" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DFunDef false "verbatimCheckout" ((PVar "dir")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "run") (ELit (LString "mkdir"))) (EListLit (ELit (LString "-p")) (ELit (LString "--")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/.git/info")))))) (ELam (PWild) (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EApp (EVar "writeFile") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/.git/info/attributes")))) (ELit (LString "* -filter -text -ident -working-tree-encoding\n")))))))
 (DTypeSig false "fetchCommit" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
 (DFunDef false "fetchCommit" ((PVar "dir") (PVar "url") (PVar "commit")) (EMatch (EApp (EApp (EVar "git") (EVar "dir")) (EListLit (ELit (LString "fetch")) (ELit (LString "-q")) (ELit (LString "--no-tags")) (ELit (LString "--depth")) (ELit (LString "1")) (ELit (LString "--")) (EVar "url") (EVar "commit"))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" PWild) () (EApp (EApp (EVar "fetchEverything") (EVar "dir")) (EVar "url")))))
 (DTypeSig false "fetchEverything" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
@@ -622,11 +639,13 @@ gitConfig = [
 (DTypeSig false "place" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Fetched"))))))
 (DFunDef false "place" ((PVar "scratch") (PVar "entry")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "run") (ELit (LString "chmod"))) (EListLit (ELit (LString "755")) (ELit (LString "--")) (EVar "scratch")))) (ELam (PWild) (EApp (EApp (EVar "placeAt") (EVar "scratch")) (EVar "entry")))))
 (DTypeSig false "placeAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Fetched"))))))
-(DFunDef false "placeAt" ((PVar "scratch") (PVar "entry")) (ELetGroup ((lgb "go" (clause ((PVar "attempts")) (EMatch (EApp (EApp (EVar "renameInto") (EVar "scratch")) (EVar "entry")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (EVar "Made"))) (arm (PCon "Err" (PVar "why")) () (EIf (EApp (EVar "entryFetched") (EVar "entry")) (EApp (EVar "Ok") (EVar "AlreadyThere")) (EIf (EBinOp ">" (EVar "attempts") (ELit (LInt 1))) (EApp (EVar "go") (EBinOp "-" (EVar "attempts") (ELit (LInt 1)))) (EApp (EVar "Err") (EVar "why"))))))))) (EApp (EVar "go") (ELit (LInt 2)))))
+(DFunDef false "placeAt" ((PVar "scratch") (PVar "entry")) (ELetGroup ((lgb "go" (clause ((PVar "attempts")) (EMatch (EApp (EApp (EVar "renameInto") (EVar "scratch")) (EVar "entry")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (EVar "Made"))) (arm (PCon "Err" (PVar "why")) () (EIf (EApp (EVar "entryFetched") (EVar "entry")) (EApp (EVar "Ok") (EVar "AlreadyThere")) (EIf (EBinOp ">" (EVar "attempts") (ELit (LInt 1))) (EApp (EVar "go") (EBinOp "-" (EVar "attempts") (ELit (LInt 1)))) (EApp (EVar "Err") (EVar "why"))))))))) (EApp (EVar "go") (ELit (LInt 8)))))
 (DTypeSig false "renameInto" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "renameInto" ((PVar "scratch") (PVar "entry")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "run") (ELit (LString "mkdir"))) (EListLit (ELit (LString "-p")) (ELit (LString "--")) (EApp (EVar "dirOf") (EVar "entry"))))) (ELam (PWild) (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EApp (EVar "rename") (EVar "scratch")) (EVar "entry"))))))
 (DTypeSig false "fillScratch" (TyFun (TyCon "String") (TyFun (TyCon "Pin") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "fillScratch" ((PVar "dir") (PVar "pin")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "git") (EVar "dir")) (EListLit (ELit (LString "init")) (ELit (LString "-q")) (ELit (LString "--template="))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "fetchCommit") (EVar "dir")) (EFieldAccess (EVar "pin") "pinUrl")) (EFieldAccess (EVar "pin") "pinCommit"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "git") (EVar "dir")) (EListLit (ELit (LString "checkout")) (ELit (LString "-q")) (ELit (LString "--detach")) (EFieldAccess (EVar "pin") "pinCommit") (ELit (LString "--"))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "git") (EVar "dir")) (EListLit (ELit (LString "rev-parse")) (ELit (LString "HEAD"))))) (ELam ((PVar "out")) (ELet false (PVar "head") (EApp (EVar "trimAscii") (EVar "out")) (EIf (EBinOp "==" (EVar "head") (EFieldAccess (EVar "pin") "pinCommit")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "run") (ELit (LString "rm"))) (EListLit (ELit (LString "-rf")) (ELit (LString "--")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/.git")))))) (ELam (PWild) (EApp (EVar "Ok") (ELit LUnit)))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "the checkout is at ")) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString ", not the pinned commit")))))))))))))))
+(DFunDef false "fillScratch" ((PVar "dir") (PVar "pin")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "git") (EVar "dir")) (EListLit (ELit (LString "init")) (ELit (LString "-q")) (ELit (LString "--template="))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "verbatimCheckout") (EVar "dir"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "fetchCommit") (EVar "dir")) (EFieldAccess (EVar "pin") "pinUrl")) (EFieldAccess (EVar "pin") "pinCommit"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "git") (EVar "dir")) (EListLit (ELit (LString "checkout")) (ELit (LString "-q")) (ELit (LString "--detach")) (EFieldAccess (EVar "pin") "pinCommit") (ELit (LString "--"))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "git") (EVar "dir")) (EListLit (ELit (LString "rev-parse")) (ELit (LString "HEAD"))))) (ELam ((PVar "out")) (ELet false (PVar "head") (EApp (EVar "trimAscii") (EVar "out")) (EIf (EBinOp "==" (EVar "head") (EFieldAccess (EVar "pin") "pinCommit")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "run") (ELit (LString "rm"))) (EListLit (ELit (LString "-rf")) (ELit (LString "--")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/.git")))))) (ELam (PWild) (EApp (EVar "Ok") (ELit LUnit)))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "the checkout is at ")) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString ", not the pinned commit")))))))))))))))))
+(DTypeSig false "verbatimCheckout" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
+(DFunDef false "verbatimCheckout" ((PVar "dir")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "run") (ELit (LString "mkdir"))) (EListLit (ELit (LString "-p")) (ELit (LString "--")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/.git/info")))))) (ELam (PWild) (EApp (EApp (EVar "mapErr") (EVar "hostText")) (EApp (EApp (EVar "writeFile") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/.git/info/attributes")))) (ELit (LString "* -filter -text -ident -working-tree-encoding\n")))))))
 (DTypeSig false "fetchCommit" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
 (DFunDef false "fetchCommit" ((PVar "dir") (PVar "url") (PVar "commit")) (EMatch (EApp (EApp (EVar "git") (EVar "dir")) (EListLit (ELit (LString "fetch")) (ELit (LString "-q")) (ELit (LString "--no-tags")) (ELit (LString "--depth")) (ELit (LString "1")) (ELit (LString "--")) (EVar "url") (EVar "commit"))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" PWild) () (EApp (EApp (EVar "fetchEverything") (EVar "dir")) (EVar "url")))))
 (DTypeSig false "fetchEverything" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))

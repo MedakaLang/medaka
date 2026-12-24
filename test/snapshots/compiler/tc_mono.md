@@ -1,5 +1,5 @@
 # META
-source_lines=2480
+source_lines=2479
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -1366,8 +1366,8 @@ cohGoR _ (TCon a oa) (TCon b ob) = sameTyConHead a oa b ob
 -- #1110: name equality, exactly as the shared `TCon` arm gave, for the
 -- cross-population pairs ONLY — A-2.10 deliberately left these two alone.  A
 -- `TRigid` carries no origin at all, so routing them through `sameTyConHead`
--- would compute "no conflict" and answer the same thing; the preserved forgery
--- is #1243 / §8 I6.2(b), a different clause.  not separately probed — armed
+-- would compute "no conflict" and answer the same thing; that preserved forgery
+-- is §8 I6.2(b), a different clause.  not separately probed — armed
 -- because the pre-split `TCon` arm answered these pairings with the same
 -- `a == b`, and a rigid and a real head CAN share the name `__tupleN__` (see
 -- `Mono.TRigid`).  Whether a coherence sweep can actually be reached with such a
@@ -1938,7 +1938,6 @@ matchStep (TyAuth _ _) m = match peelQual m
 matchStep (TyRow _ _ _) m = match peelQual m
   TEff _ => MOk
   _ => MFail
-matchStep _ _ = MFail
 
 -- the tyvar in [t] whose id is [id], if any (mirrors the reference's
 -- find_tvar_in_mono): recovers the enclosing constraint var the body unified into
@@ -3009,7 +3008,6 @@ implDeclWithReqs _ = []
 (DFunDef false "matchStep" ((PCon "TyQual" (PVar "t") PWild PWild) (PVar "m")) (EApp (EVar "MKids") (EListLit (ETuple (EVar "t") (EApp (EVar "peelQual") (EVar "m"))))))
 (DFunDef false "matchStep" ((PCon "TyAuth" PWild PWild) (PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TAuth" PWild) () (EVar "MOk")) (arm PWild () (EVar "MFail"))))
 (DFunDef false "matchStep" ((PCon "TyRow" PWild PWild PWild) (PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TEff" PWild) () (EVar "MOk")) (arm PWild () (EVar "MFail"))))
-(DFunDef false "matchStep" (PWild PWild) (EVar "MFail"))
 (DTypeSig true "findTvarInMono" (TyFun (TyCon "Mono") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Mono")))))
 (DFunDef false "findTvarInMono" ((PVar "t") (PVar "id")) (EApp (EApp (EVar "findTvarN") (EApp (EVar "normalize") (EVar "t"))) (EVar "id")))
 (DTypeSig false "findTvarN" (TyFun (TyCon "Mono") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Mono")))))
@@ -3661,7 +3659,6 @@ implDeclWithReqs _ = []
 (DFunDef false "matchStep" ((PCon "TyQual" (PVar "t") PWild PWild) (PVar "m")) (EApp (EVar "MKids") (EListLit (ETuple (EVar "t") (EApp (EVar "peelQual") (EVar "m"))))))
 (DFunDef false "matchStep" ((PCon "TyAuth" PWild PWild) (PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TAuth" PWild) () (EVar "MOk")) (arm PWild () (EVar "MFail"))))
 (DFunDef false "matchStep" ((PCon "TyRow" PWild PWild PWild) (PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TEff" PWild) () (EVar "MOk")) (arm PWild () (EVar "MFail"))))
-(DFunDef false "matchStep" (PWild PWild) (EVar "MFail"))
 (DTypeSig true "findTvarInMono" (TyFun (TyCon "Mono") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Mono")))))
 (DFunDef false "findTvarInMono" ((PVar "t") (PVar "id")) (EApp (EApp (EVar "findTvarN") (EApp (EVar "normalize") (EVar "t"))) (EVar "id")))
 (DTypeSig false "findTvarN" (TyFun (TyCon "Mono") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Mono")))))

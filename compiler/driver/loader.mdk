@@ -761,6 +761,8 @@ packageErrorBody _ (MissingDirectory l) =
 packageErrorBody notes (NotADirectory l)
   | isGitLine l =
     "\{lineRef l}: dependency `\{l.dlName}` (`\{l.dlPath}`) has a file where its cache entry belongs: `\{l.dlRoot}` is not a directory. Remove the file, and run `medaka fetch` in \{dirOf notes.pnRootManifest} to fetch the entry."
+packageErrorBody notes (LinkedEntry l) =
+  "\{lineRef l}: dependency `\{l.dlName}` (`\{l.dlPath}`) has a symbolic link where its cache entry belongs: `\{l.dlRoot}` is another directory. Remove the link, and run `medaka fetch` in \{dirOf notes.pnRootManifest} to fetch the entry; to build against a working copy, name its directory in the root manifest."
 packageErrorBody _ (NotADirectory l) =
   "\{lineRef l}: dependency `\{l.dlName}` names a file, not a directory: `\{l.dlPath}` (as written), `\{l.dlRoot}` (resolved). A dependency is the directory of a package."
 packageErrorBody _ (BadForm l why) = "\{lineRef l}: \{formFaultText l why}"
@@ -2910,6 +2912,7 @@ lineNotesIn cache (NamesNoPackage l _) = copyNote cache l
 lineNotesIn cache (ShadowingName l _) = copyNote cache l
 lineNotesIn _ (MissingDirectory l) = [(lineRef l, DirectoryAbsent)]
 lineNotesIn _ (NotADirectory l) = [(lineRef l, DirectoryAbsent)]
+lineNotesIn _ (LinkedEntry l) = [(lineRef l, DirectoryAbsent)]
 lineNotesIn _ _ = []
 
 -- `InFetchedCopy` for the line [l], when its manifest lies in the cache.

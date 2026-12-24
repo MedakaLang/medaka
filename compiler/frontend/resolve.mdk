@@ -103,7 +103,7 @@ import support.ordmap.{
   omMapValues,
 }
 import frontend.ast_walk.{firstExprLoc}
-import list.{findMap, groupBy, take}
+import list.{findMap, groupBy, replicate, take, zip}
 import support.opcount.{opBump}
 import support.util.{
   contains, editDistance, minI, maxI, listLen, escStr, joinNl, joinWith,
@@ -340,10 +340,9 @@ public export data ResError =
   -- OWN signature).  Second String = this occurrence's loc (for the
   -- diagnostic's own position); third = the EARLIER signature's loc (so the
   -- message can name where the first definition is).  A duplicate WITHOUT a
-  -- repeated signature (both clauses unsignatured) is deliberately NOT
-  -- flagged here — see dupSignatureErrors' doc comment for why that is a
-  -- distinct, out-of-scope feature (redundant-clause/exhaustiveness
-  -- analysis, not name resolution).
+  -- repeated signature (both clauses unsignatured) is not an error: the clause
+  -- the earlier ones cover gets `W-UNREACHABLE-CLAUSE`
+  -- (`compiler/frontend/exhaust.mdk`).
   | DuplicateSignature String (Option Loc) (Option Loc)
   -- A top-level type signature whose name no declaration in the same module
   -- binds (`total : List Int -> Int` beside `totl xs = …`).  Fields: the
@@ -417,6 +416,14 @@ public export data ResError =
   -- interface's parameters: interface, variable, parameters.  A dictionary of the
   -- interface has no type to build that superinterface's dictionary at.
   | UnboundSuperVariable String String (List String) (Option Loc)
+  -- a type variable of a type declaration's right-hand side that its head does
+  -- not declare: keyword, type, parameters, variable.  Only an `Authority` may be
+  -- bound by a constructor (EFFECTS-SEMANTICS §4.1).
+  | UnboundHeadVariable String String (List String) String (Option Loc)
+  -- a type variable of an impl's `requires` clause that its head does not
+  -- mention: the required interface, the implemented one, the variable.  No use
+  -- of the impl gives it a type.
+  | UnboundRequireVariable String String String (Option Loc)
   -- a `(name : T)` binder somewhere other than an arrow's domain.
   | MisplacedAuthorityBinder String (Option Loc)
   -- an internal-only array-kernel extern (arrayGetUnsafe, …) referenced from a
@@ -582,6 +589,8 @@ resErrorLoc (AmbiguousInterface _ _ l) = l
 resErrorLoc (AmbiguousEffect _ _ l) = l
 resErrorLoc (UnboundAuthority _ l) = l
 resErrorLoc (UnboundSuperVariable _ _ _ l) = l
+resErrorLoc (UnboundHeadVariable _ _ _ _ l) = l
+resErrorLoc (UnboundRequireVariable _ _ _ l) = l
 resErrorLoc (MisplacedAuthorityBinder _ l) = l
 resErrorLoc (InternalExternAccess _ _ l) = l
 resErrorLoc (InternalExternWrapped _ _ _ l) = l
@@ -2536,24 +2545,86 @@ checkDecl env (DLetGroup _ binds) =
   flatMap (checkLetBind None env (mkScope (map letBindName binds))) binds
 checkDecl env (DTypeSig _ _ t _) = checkType None env t
 checkDecl env (DExtern (ExternDecl { edTy = t, ... })) = checkType None env t
-checkDecl env (DData { dataParams = ps, dataParamKinds = ks, dataCtors = vs, dataCtorBinders = bs }) =
+checkDecl env (DData { dataName = n, dataParams = ps, dataParamKinds = ks, dataCtors = vs, dataCtorBinders = bs, dataNameLoc = loc, dataCtorLocs = locs }) =
   checkKindLabels env ks
     ++ checkVariants env (authorityParams ps ks) vs (padBinders vs bs)
+    ++ unboundHeadVariables
+      "data"
+      n
+      ps
+      (variantFreeVars loc ps vs (padBinders vs bs) locs)
 checkDecl env (DProp _ _ params body) = checkProp env params body
 checkDecl env (DTest _ _ body) = checkExpr None env emptyScope body
 checkDecl env (DInterface { name, typarams, supers, methods, ... }) =
   checkInterfaceDecl env name typarams supers methods
 checkDecl env (DImpl { iface, tys, reqs, methods, implSource, ... }) =
   checkImplDecl env iface (implIfaceLoc implSource) tys reqs methods
-checkDecl env (DTypeAlias { tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs }) =
-  checkKindLabels env ks ++ checkTypeIn (authorityParams ps ks) None env rhs
-checkDecl env (DNewtype { newtypeParams = ps, newtypeParamKinds = ks, newtypeCtorBinders = bs, newtypeFieldTy = fty }) =
+checkDecl env (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs, tyAliasNameLoc = loc }) =
+  checkKindLabels env ks
+    ++ checkTypeIn (authorityParams ps ks) None env rhs
+    ++ unboundHeadVariables "type" n ps (freeTyVarsAt loc ps [rhs])
+checkDecl env (DNewtype { newtypeName = n, newtypeParams = ps, newtypeParamKinds = ks, newtypeCtorBinders = bs, newtypeFieldTy = fty, newtypeNameLoc = loc }) =
   checkKindLabels env ks
     ++ checkBinderLabels env bs
     ++ duplicateCtorBinders (authorityParams ps ks) bs (firstTyLoc fty)
     ++ checkTypeIn (map fst bs ++ authorityParams ps ks) None env fty
+    ++ unboundHeadVariables
+      "newtype"
+      n
+      ps
+      (freeTyVarsAt loc (map fst bs ++ ps) [fty])
 checkDecl env (DAttrib _ inner) = checkDecl env inner
 checkDecl _ _ = []
+
+-- One error per variable of [free], at its first occurrence.
+unboundHeadVariables : String ->
+  String ->
+  List String ->
+  List (String, Option Loc) ->
+  List ResError
+unboundHeadVariables keyword name params free =
+  map
+    ((v, loc) => UnboundHeadVariable keyword name params v loc)
+    (dedupBy fst free)
+
+-- The type variables each constructor's fields leave free of [params] and the
+-- constructor's own binders, at the constructor's name, else at [declLoc].
+variantFreeVars : Option Loc ->
+  List String ->
+  List Variant ->
+  List (List (String, KindAnn)) ->
+  List (Option Loc) ->
+  List (String, Option Loc)
+variantFreeVars declLoc params vs binders locs =
+  let ats = map (l => orElseLoc l declLoc) locs ++ replicate (length vs) declLoc
+  flatMap
+    (((v, bs), at) =>
+      freeTyVarsAt at (map fst bs ++ params) (variantFieldTys v))
+    (zip (zip vs binders) ats)
+
+freeTyVarsAt : Option Loc -> List String -> List Ty -> List (String, Option Loc)
+freeTyVarsAt loc bound tys =
+  map (v => (v, loc)) (flatMap (freeTyVars bound) tys)
+
+-- The type variables of [ty] that neither [bound] nor a named argument to their
+-- left binds.
+freeTyVars : List String -> Ty -> List String
+freeTyVars bound (TyVar v) = if contains v bound then [] else [v]
+freeTyVars bound (TyApp f x) = freeTyVars bound f ++ freeTyVars bound x
+freeTyVars bound (TyFun (TyNamed n a _) b) =
+  freeTyVars bound a ++ filterList (/= n) (freeTyVars bound b)
+freeTyVars bound (TyFun a b) = freeTyVars bound a ++ freeTyVars bound b
+freeTyVars bound (TyTuple ts) = flatMap (freeTyVars bound) ts
+freeTyVars bound (TyEffect _ _ t) = freeTyVars bound t
+freeTyVars bound (TyConstrained cs t) =
+  flatMap
+      ((Constraint { constraintArgs = args }) =>
+        flatMap (freeTyVars bound) args)
+      cs
+    ++ freeTyVars bound t
+freeTyVars bound (TyNamed _ t _) = freeTyVars bound t
+freeTyVars bound (TyQual t _ _) = freeTyVars bound t
+freeTyVars _ (TyCon {} | TyRow _ _ _ | TyAuth _ _) = []
 
 -- The binder list is positional with the variants; a short list (a decl
 -- synthesised without one) reads as "no binders" rather than truncating.
@@ -2666,19 +2737,42 @@ checkImplDecl env iface loc tyargs reqs methods =
   let membership = match ambiguous
     [] => checkImplIface env iface loc methods
     _ => []
+  let headVars = flatMap tyNames tyargs
   flatMap (checkType None env) tyargs
-    ++ flatMap (checkRequire env) reqs
+    ++ flatMap (checkRequire env iface headVars) reqs
     ++ flatMap (checkImplMethod env) methods
     ++ membership
     ++ ambiguous
 
-checkRequire : Env -> Require -> List ResError
-checkRequire env (Require { requireHead = iface, requireArgs = tys, requireLoc = loc }) =
+-- The variables an impl head type binds: its type variables, its row tails and
+-- the authorities it names.
+tyNames : Ty -> List String
+tyNames ty = freeTyVars [] ty ++ rowNames ty
+
+rowNames : Ty -> List String
+rowNames (TyRow _ tails _) = tails
+rowNames (TyAuth ps _) = authTermNames ps
+rowNames (TyApp f x) = rowNames f ++ rowNames x
+rowNames (TyFun a b) = rowNames a ++ rowNames b
+rowNames (TyTuple ts) = flatMap rowNames ts
+rowNames (TyEffect _ tails t) = tails ++ rowNames t
+rowNames (TyConstrained _ t) = rowNames t
+rowNames (TyNamed _ t _) = rowNames t
+rowNames (TyQual t ps _) = authTermNames ps ++ rowNames t
+rowNames (TyVar _ | TyCon {}) = []
+
+-- [implIface] and [headVars] are the interface and the variables of the impl's
+-- head.
+checkRequire : Env -> String -> List String -> Require -> List ResError
+checkRequire env implIface headVars (Require { requireHead = iface, requireArgs = tys, requireLoc = loc }) =
   (if contains iface env.interfaces then
       ambiguousIfaceErrors env iface loc
     else
       [UnknownInterface iface loc])
     ++ flatMap (checkType None env) tys
+    ++ map
+      (v => UnboundRequireVariable iface implIface v loc)
+      (dedup (flatMap (freeTyVars headVars) tys))
 
 checkImplMethod : Env -> ImplMethod -> List ResError
 checkImplMethod env (ImplMethod _ pats body) = checkClauseBody env pats body
@@ -2974,14 +3068,9 @@ filterOutNamesIn names nameOf errs =
 -- by all its clauses.  Flags every occurrence from the 2nd onward, keeping
 -- the loc of the FIRST occurrence to name in the message.
 --
--- Deliberately does NOT flag two same-named clause-groups that share zero
--- signatures (`greet name = "a"` … `greet name = "b"`, no `greet : …`
--- anywhere): telling those two apart (a mistakenly-duplicated definition vs.
--- a legal-but-redundant extra clause whose pattern is unreachable) needs
--- pattern-redundancy/exhaustiveness reasoning over top-level clause groups,
--- which is a distinct, not-yet-built feature — not name resolution. Scoped
--- out of this fix; see AGENTS.md's harden-typechecker/debug-pipeline skills
--- for where that would eventually land (exhaust.mdk-adjacent).
+-- Two same-named clause groups without a signature (`greet name = "a"` …
+-- `greet name = "b"`) read as one group whose later clause is redundant, which is
+-- the warning `W-UNREACHABLE-CLAUSE` (`compiler/frontend/exhaust.mdk`).
 dupSignatureErrors : List Decl -> List ResError
 dupSignatureErrors prog = dupSigGo prog omEmpty
 
@@ -3516,6 +3605,10 @@ resErrorSexp (AmbiguousEffect n mods _) =
 resErrorSexp (UnboundAuthority n _) = "(UnboundAuthority " ++ escStr n ++ ")"
 resErrorSexp (UnboundSuperVariable iface v _ _) =
   "(UnboundSuperVariable \{escStr iface} \{escStr v})"
+resErrorSexp (UnboundHeadVariable _ name _ v _) =
+  "(UnboundHeadVariable \{escStr name} \{escStr v})"
+resErrorSexp (UnboundRequireVariable req _ v _) =
+  "(UnboundRequireVariable \{escStr req} \{escStr v})"
 resErrorSexp (MisplacedAuthorityBinder n _) =
   "(MisplacedAuthorityBinder " ++ escStr n ++ ")"
 resErrorSexp (ReassignImmutable n _) = "(ReassignImmutable " ++ escStr n ++ ")"
@@ -3805,6 +3898,10 @@ ppResError (UnboundAuthority n _) =
   "unknown authority `\{n}`: an authority name must be bound to its left in the same signature, such as `(\{n} : String) -> <FileRead \{n}>`; bind it there or write the label bare"
 ppResError (UnboundSuperVariable iface v params _) =
   "`\{v}` in the `requires` clause of interface `\{iface}` is not one of its type parameters; a superinterface takes the parameters of the interface that requires it (here \{S.join ", " (map (p => "`\{p}`") params)})"
+ppResError (UnboundHeadVariable keyword name params v _) =
+  "type variable `\{v}` is not a parameter of `\{name}`; declare it on the head, `\{keyword} \{joinWith " " (name :: params ++ [v])} = ...`"
+ppResError (UnboundRequireVariable req iface v _) =
+  "type variable `\{v}` of `requires \{req}` is not in the head of this `impl \{iface}`; a `requires` clause can only name the head's type variables"
 ppResError (MisplacedAuthorityBinder n _) =
   "a named argument `(\{n} : ...)` can only be the argument of an arrow; move it to an arrow's argument position or drop the name"
 ppResError (AmbiguousEffect n mods _) =
@@ -3890,6 +3987,8 @@ resErrorCode (AmbiguousInterface _ _ _) = RAmbiguousInterface
 resErrorCode (AmbiguousEffect _ _ _) = RAmbiguousEffect
 resErrorCode (UnboundAuthority _ _) = RUnboundAuthority
 resErrorCode (UnboundSuperVariable _ _ _ _) = RUnboundTypeVar
+resErrorCode (UnboundHeadVariable _ _ _ _ _) = RUnboundTypeVar
+resErrorCode (UnboundRequireVariable _ _ _ _) = RUnboundTypeVar
 resErrorCode (MisplacedAuthorityBinder _ _) = RMisplacedAuthorityBinder
 resErrorCode (InternalExternAccess _ _ _) = RInternalExtern
 resErrorCode (InternalExternWrapped _ _ _ _) = RInternalExtern

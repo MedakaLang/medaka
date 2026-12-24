@@ -321,6 +321,15 @@ test "a rigid variable is not closed and is not the given of a distinct rigid on
     expectTrue (monoClosed (TApp (tconBuiltin "List") (tconBuiltin "Int"))),
   ]
 
+-- A rigid variable at the head of a goal names it, so the goal is decided where it
+-- is posed and not left for a later binding.
+test "a rigid variable is the head of the spine it is applied in" = expectAll [
+  expectEqual (Some "zzz") (headTyconNameMono (TRigid "zzz")),
+  expectEqual
+    (Some "zzz")
+    (headTyconNameMono (TApp (TRigid "zzz") (tconBuiltin "Int"))),
+]
+
 test "tupleMono builds the saturated tuple spine that tupleSpine reads back" =
   let parts = [tconBuiltin "Int", tconBuiltin "Bool", tconBuiltin "List"]
   let spine = tupleMono parts

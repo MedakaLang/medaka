@@ -1,5 +1,5 @@
 # META
-source_lines=3203
+source_lines=3214
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_global: the whole-graph and declaration-level checks that need inference: the coherence scan,
@@ -187,6 +187,7 @@ import types.tc_decls_types.{
   fromAstTypeE,
   kindsEq,
   recoveredScope,
+  reportIfaceArity,
   reportWrittenKinds,
   rowArgNamesIn,
   sigConstraintsOf,
@@ -346,7 +347,8 @@ import map as IdMap
 --
 -- Every impl head is also judged as a written type (EFFECTS-SEMANTICS §6.2): each
 -- head type at its interface slot's kind, and each `requires` argument at its
--- interface's, a graded slot excepted (`reportWrittenKinds`), [sc] the module's.
+-- interface's, a graded slot excepted (`reportWrittenKinds`), [sc] the module's.  An
+-- interface given the wrong number of arguments is that error alone.
 export
 checkGradedImplHeads : ModuleCtx ->
   KindScope ->
@@ -370,15 +372,24 @@ checkGradedImplHeadDecl mctx sc ce cur x0 = go x0
   where
     go (DAttrib _ d) = go d
     go (DImpl { iface, tys, reqs, implOrigin = o, implSource, ... }) =
-      checkGradedImplTys mctx ce cur o iface 0 tys
-      reportWrittenKinds
-        mctx
-        sc
-        []
-        (implIfaceLoc implSource)
-        (implSlotKinds ce cur o iface 0 tys
-          ++ flatMap (requireSlotKinds sc) reqs)
+      let site = implIfaceLoc implSource
+      let wellFormed = filterList (r => not (requireArityWrong mctx sc r)) reqs
+      if reportIfaceArity mctx sc o iface site (listLen tys) then
+        ()
+      else
+        checkGradedImplTys mctx ce cur o iface 0 tys
+        reportWrittenKinds
+          mctx
+          sc
+          []
+          site
+          (implSlotKinds ce cur o iface 0 tys
+            ++ flatMap (requireSlotKinds sc) wellFormed)
     go _ = ()
+
+requireArityWrong : ModuleCtx -> KindScope -> Require -> Bool
+requireArityWrong mctx sc (Require { requireHead = n, requireArgs = args, requireOrigin = o, requireLoc = loc }) =
+  reportIfaceArity mctx sc o n loc (listLen args)
 
 -- Each impl head type with its interface slot's kind, `None` for a slot not known.
 implSlotKinds : ClassEnv ->
@@ -729,7 +740,7 @@ cohStep g0 s0 =
     -- The cross-population ones are not separately probed — armed
     -- because the pre-split arm answered them, and because a rigid and a real
     -- head CAN both spell `__tupleN__` (see `Mono.TRigid`).  Measured instances
-    -- of that forgery: `unifyN`, `matchStep` (§8 I6.2(b), OWED-#1243).
+    -- of that forgery: `unifyN`, `matchStep` (§8 I6.2(b)).
     TCon a oa => match s
       TCon b ob => if sameTyConHead a oa b ob then MOk else MFail
       TRigid b => if a == b then MOk else MFail
@@ -3215,7 +3226,7 @@ numDictObls gctx (app :: rest) =
 (DUse false (UseGroup ("types" "tc_env") ((mem "tabNameLookup" false) (mem "anyKRow" false) (mem "builtinIfaceRef" false) (mem "ceLookupAt" false) (mem "ceMethodTyAt" false) (mem "ceRequiredAt" false) (mem "ceRowIfaceName" false) (mem "ceRowLoc" false) (mem "ceRowMethods" false) (mem "ceRowsOwnedBy" false) (mem "ceRowSupers" false) (mem "ceRowTyparams" false) (mem "ceSlotKindsAt" false) (mem "kindOfParams" false) (mem "declGradedScope" false) (mem "extendVars" false) (mem "ieRowIface" false) (mem "ieRowInst" false) (mem "ieRowLoc" false) (mem "ieRowOrd" false) (mem "ieRowsAll" false) (mem "ieRowsOwnedBy" false) (mem "ieRowTriple" false) (mem "ieScopedFor" false) (mem "ifaceTabKey" false) (mem "instRefMid" false) (mem "methodLevelConstraintVarNames" false) (mem "openedHead" false) (mem "removeAllS" false) (mem "tyTabKey" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "erredDuring" false) (mem "pushNamingIface" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnceAt" false) (mem "pushTypeErrorOncePerSite" false) (mem "writtenIfaceHere" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "captureScope" false) (mem "closeScope" false) (mem "enterLevel" false) (mem "escapedVariables" false) (mem "exitLevel" false) (mem "freshTvMap" false) (mem "instantiateMethodTracked" false) (mem "rowInto" false) (mem "settlePatLitsDeclared" false) (mem "unifyInto" false))))
-(DUse false (UseGroup ("types" "tc_decls_types") ((mem "KindScope" false) (mem "bindingForceFromAst" false) (mem "fromAstTypeE" false) (mem "kindsEq" false) (mem "recoveredScope" false) (mem "reportWrittenKinds" false) (mem "rowArgNamesIn" false) (mem "sigConstraintsOf" false))))
+(DUse false (UseGroup ("types" "tc_decls_types") ((mem "KindScope" false) (mem "bindingForceFromAst" false) (mem "fromAstTypeE" false) (mem "kindsEq" false) (mem "recoveredScope" false) (mem "reportIfaceArity" false) (mem "reportWrittenKinds" false) (mem "rowArgNamesIn" false) (mem "sigConstraintsOf" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "declaredVarMonos" false) (mem "implHeadScope" false) (mem "methodSchemesPure" false) (mem "sigToSchemeTvsIn" false) (mem "signatureNames" false) (mem "sigVarsForWith" false) (mem "tyConNamesInTy" false))))
 (DUse false (UseGroup ("types" "tc_solve_givens") ((mem "givenAnswers" false) (mem "knownPredicateSlot" false) (mem "methodLevelPredicateSlots" false) (mem "predicateSlotKnownSupers" false) (mem "publishMethodPredGivens" false) (mem "registerSlotPredGivens" false) (mem "stateContext" false))))
 (DUse false (UseGroup ("types" "tc_solve_entail") ((mem "goalCandidates" false) (mem "goalRows" false) (mem "reqWalkEnter" false) (mem "reqWalkStart" false) (mem "superParamsOf" false))))
@@ -3249,7 +3260,9 @@ numDictObls gctx (app :: rest) =
 (DTypeSig true "checkGradedImplHeads" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindScope") (TyFun (TyCon "ClassEnv") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit")))))))
 (DFunDef false "checkGradedImplHeads" ((PVar "mctx") (PVar "sc") (PVar "ce") (PVar "cur") (PVar "prog")) (EApp (EApp (EVar "each") (EApp (EApp (EApp (EApp (EVar "checkGradedImplHeadDecl") (EVar "mctx")) (EVar "sc")) (EVar "ce")) (EVar "cur"))) (EVar "prog")))
 (DTypeSig false "checkGradedImplHeadDecl" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindScope") (TyFun (TyCon "ClassEnv") (TyFun (TyCon "Int") (TyFun (TyCon "Decl") (TyCon "Unit")))))))
-(DFunDef false "checkGradedImplHeadDecl" ((PVar "mctx") (PVar "sc") (PVar "ce") (PVar "cur") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause ((PRec "DImpl" ((rf "iface" None) (rf "tys" None) (rf "reqs" None) (rf "implOrigin" (PVar "o")) (rf "implSource" None)) true)) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkGradedImplTys") (EVar "mctx")) (EVar "ce")) (EVar "cur")) (EVar "o")) (EVar "iface")) (ELit (LInt 0))) (EVar "tys"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "reportWrittenKinds") (EVar "mctx")) (EVar "sc")) (EListLit)) (EApp (EVar "implIfaceLoc") (EVar "implSource"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "implSlotKinds") (EVar "ce")) (EVar "cur")) (EVar "o")) (EVar "iface")) (ELit (LInt 0))) (EVar "tys")) (EApp (EApp (EVar "flatMap") (EApp (EVar "requireSlotKinds") (EVar "sc"))) (EVar "reqs"))))))) (clause (PWild) (ELit LUnit)))) (EApp (EVar "go") (EVar "x0"))))
+(DFunDef false "checkGradedImplHeadDecl" ((PVar "mctx") (PVar "sc") (PVar "ce") (PVar "cur") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause ((PRec "DImpl" ((rf "iface" None) (rf "tys" None) (rf "reqs" None) (rf "implOrigin" (PVar "o")) (rf "implSource" None)) true)) (EBlock (DoLet false false (PVar "site") (EApp (EVar "implIfaceLoc") (EVar "implSource"))) (DoLet false false (PVar "wellFormed") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "requireArityWrong") (EVar "mctx")) (EVar "sc")) (EVar "r"))))) (EVar "reqs"))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EApp (EApp (EVar "reportIfaceArity") (EVar "mctx")) (EVar "sc")) (EVar "o")) (EVar "iface")) (EVar "site")) (EApp (EVar "listLen") (EVar "tys"))) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkGradedImplTys") (EVar "mctx")) (EVar "ce")) (EVar "cur")) (EVar "o")) (EVar "iface")) (ELit (LInt 0))) (EVar "tys"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "reportWrittenKinds") (EVar "mctx")) (EVar "sc")) (EListLit)) (EVar "site")) (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "implSlotKinds") (EVar "ce")) (EVar "cur")) (EVar "o")) (EVar "iface")) (ELit (LInt 0))) (EVar "tys")) (EApp (EApp (EVar "flatMap") (EApp (EVar "requireSlotKinds") (EVar "sc"))) (EVar "wellFormed")))))))))) (clause (PWild) (ELit LUnit)))) (EApp (EVar "go") (EVar "x0"))))
+(DTypeSig false "requireArityWrong" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindScope") (TyFun (TyCon "Require") (TyCon "Bool")))))
+(DFunDef false "requireArityWrong" ((PVar "mctx") (PVar "sc") (PRec "Require" ((rf "requireHead" (PVar "n")) (rf "requireArgs" (PVar "args")) (rf "requireOrigin" (PVar "o")) (rf "requireLoc" (PVar "loc"))) false)) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "reportIfaceArity") (EVar "mctx")) (EVar "sc")) (EVar "o")) (EVar "n")) (EVar "loc")) (EApp (EVar "listLen") (EVar "args"))))
 (DTypeSig false "implSlotKinds" (TyFun (TyCon "ClassEnv") (TyFun (TyCon "Int") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "Kind")) (TyCon "Ty"))))))))))
 (DFunDef false "implSlotKinds" ((PVar "ce") (PVar "cur") (PVar "o") (PVar "iface") (PVar "i0") (PVar "tys0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PVar "t") (PVar "rest"))) (EBinOp "::" (ETuple (EApp (EApp (EVar "map") (EVar "kindOfParams")) (EApp (EApp (EApp (EApp (EVar "ceSlotKindsAt") (EApp (EVar "regKeyOfTab") (EApp (EApp (EVar "ifaceTabKey") (EVar "o")) (EVar "iface")))) (EVar "cur")) (EVar "i")) (EVar "ce"))) (EVar "t")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "tys0"))))
 (DTypeSig false "requireSlotKinds" (TyFun (TyCon "KindScope") (TyFun (TyCon "Require") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "Kind")) (TyCon "Ty"))))))
@@ -3571,7 +3584,7 @@ numDictObls gctx (app :: rest) =
 (DUse false (UseGroup ("types" "tc_env") ((mem "tabNameLookup" false) (mem "anyKRow" false) (mem "builtinIfaceRef" false) (mem "ceLookupAt" false) (mem "ceMethodTyAt" false) (mem "ceRequiredAt" false) (mem "ceRowIfaceName" false) (mem "ceRowLoc" false) (mem "ceRowMethods" false) (mem "ceRowsOwnedBy" false) (mem "ceRowSupers" false) (mem "ceRowTyparams" false) (mem "ceSlotKindsAt" false) (mem "kindOfParams" false) (mem "declGradedScope" false) (mem "extendVars" false) (mem "ieRowIface" false) (mem "ieRowInst" false) (mem "ieRowLoc" false) (mem "ieRowOrd" false) (mem "ieRowsAll" false) (mem "ieRowsOwnedBy" false) (mem "ieRowTriple" false) (mem "ieScopedFor" false) (mem "ifaceTabKey" false) (mem "instRefMid" false) (mem "methodLevelConstraintVarNames" false) (mem "openedHead" false) (mem "removeAllS" false) (mem "tyTabKey" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "erredDuring" false) (mem "pushNamingIface" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnceAt" false) (mem "pushTypeErrorOncePerSite" false) (mem "writtenIfaceHere" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "captureScope" false) (mem "closeScope" false) (mem "enterLevel" false) (mem "escapedVariables" false) (mem "exitLevel" false) (mem "freshTvMap" false) (mem "instantiateMethodTracked" false) (mem "rowInto" false) (mem "settlePatLitsDeclared" false) (mem "unifyInto" false))))
-(DUse false (UseGroup ("types" "tc_decls_types") ((mem "KindScope" false) (mem "bindingForceFromAst" false) (mem "fromAstTypeE" false) (mem "kindsEq" false) (mem "recoveredScope" false) (mem "reportWrittenKinds" false) (mem "rowArgNamesIn" false) (mem "sigConstraintsOf" false))))
+(DUse false (UseGroup ("types" "tc_decls_types") ((mem "KindScope" false) (mem "bindingForceFromAst" false) (mem "fromAstTypeE" false) (mem "kindsEq" false) (mem "recoveredScope" false) (mem "reportIfaceArity" false) (mem "reportWrittenKinds" false) (mem "rowArgNamesIn" false) (mem "sigConstraintsOf" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "declaredVarMonos" false) (mem "implHeadScope" false) (mem "methodSchemesPure" false) (mem "sigToSchemeTvsIn" false) (mem "signatureNames" false) (mem "sigVarsForWith" false) (mem "tyConNamesInTy" false))))
 (DUse false (UseGroup ("types" "tc_solve_givens") ((mem "givenAnswers" false) (mem "knownPredicateSlot" false) (mem "methodLevelPredicateSlots" false) (mem "predicateSlotKnownSupers" false) (mem "publishMethodPredGivens" false) (mem "registerSlotPredGivens" false) (mem "stateContext" false))))
 (DUse false (UseGroup ("types" "tc_solve_entail") ((mem "goalCandidates" false) (mem "goalRows" false) (mem "reqWalkEnter" false) (mem "reqWalkStart" false) (mem "superParamsOf" false))))
@@ -3605,7 +3618,9 @@ numDictObls gctx (app :: rest) =
 (DTypeSig true "checkGradedImplHeads" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindScope") (TyFun (TyCon "ClassEnv") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit")))))))
 (DFunDef false "checkGradedImplHeads" ((PVar "mctx") (PVar "sc") (PVar "ce") (PVar "cur") (PVar "prog")) (EApp (EApp (EDictApp "each") (EApp (EApp (EApp (EApp (EVar "checkGradedImplHeadDecl") (EVar "mctx")) (EVar "sc")) (EVar "ce")) (EVar "cur"))) (EVar "prog")))
 (DTypeSig false "checkGradedImplHeadDecl" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindScope") (TyFun (TyCon "ClassEnv") (TyFun (TyCon "Int") (TyFun (TyCon "Decl") (TyCon "Unit")))))))
-(DFunDef false "checkGradedImplHeadDecl" ((PVar "mctx") (PVar "sc") (PVar "ce") (PVar "cur") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause ((PRec "DImpl" ((rf "iface" None) (rf "tys" None) (rf "reqs" None) (rf "implOrigin" (PVar "o")) (rf "implSource" None)) true)) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkGradedImplTys") (EVar "mctx")) (EVar "ce")) (EVar "cur")) (EVar "o")) (EVar "iface")) (ELit (LInt 0))) (EVar "tys"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "reportWrittenKinds") (EVar "mctx")) (EVar "sc")) (EListLit)) (EApp (EVar "implIfaceLoc") (EVar "implSource"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "implSlotKinds") (EVar "ce")) (EVar "cur")) (EVar "o")) (EVar "iface")) (ELit (LInt 0))) (EVar "tys")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "requireSlotKinds") (EVar "sc"))) (EVar "reqs"))))))) (clause (PWild) (ELit LUnit)))) (EApp (EVar "go") (EVar "x0"))))
+(DFunDef false "checkGradedImplHeadDecl" ((PVar "mctx") (PVar "sc") (PVar "ce") (PVar "cur") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause ((PRec "DImpl" ((rf "iface" None) (rf "tys" None) (rf "reqs" None) (rf "implOrigin" (PVar "o")) (rf "implSource" None)) true)) (EBlock (DoLet false false (PVar "site") (EApp (EVar "implIfaceLoc") (EVar "implSource"))) (DoLet false false (PVar "wellFormed") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "requireArityWrong") (EVar "mctx")) (EVar "sc")) (EVar "r"))))) (EVar "reqs"))) (DoExpr (EIf (EApp (EApp (EApp (EApp (EApp (EApp (EVar "reportIfaceArity") (EVar "mctx")) (EVar "sc")) (EVar "o")) (EVar "iface")) (EVar "site")) (EApp (EVar "listLen") (EVar "tys"))) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkGradedImplTys") (EVar "mctx")) (EVar "ce")) (EVar "cur")) (EVar "o")) (EVar "iface")) (ELit (LInt 0))) (EVar "tys"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "reportWrittenKinds") (EVar "mctx")) (EVar "sc")) (EListLit)) (EVar "site")) (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "implSlotKinds") (EVar "ce")) (EVar "cur")) (EVar "o")) (EVar "iface")) (ELit (LInt 0))) (EVar "tys")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "requireSlotKinds") (EVar "sc"))) (EVar "wellFormed")))))))))) (clause (PWild) (ELit LUnit)))) (EApp (EVar "go") (EVar "x0"))))
+(DTypeSig false "requireArityWrong" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindScope") (TyFun (TyCon "Require") (TyCon "Bool")))))
+(DFunDef false "requireArityWrong" ((PVar "mctx") (PVar "sc") (PRec "Require" ((rf "requireHead" (PVar "n")) (rf "requireArgs" (PVar "args")) (rf "requireOrigin" (PVar "o")) (rf "requireLoc" (PVar "loc"))) false)) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "reportIfaceArity") (EVar "mctx")) (EVar "sc")) (EVar "o")) (EVar "n")) (EVar "loc")) (EApp (EVar "listLen") (EVar "args"))))
 (DTypeSig false "implSlotKinds" (TyFun (TyCon "ClassEnv") (TyFun (TyCon "Int") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "Kind")) (TyCon "Ty"))))))))))
 (DFunDef false "implSlotKinds" ((PVar "ce") (PVar "cur") (PVar "o") (PVar "iface") (PVar "i0") (PVar "tys0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PVar "t") (PVar "rest"))) (EBinOp "::" (ETuple (EApp (EApp (EMethodRef "map") (EVar "kindOfParams")) (EApp (EApp (EApp (EApp (EVar "ceSlotKindsAt") (EApp (EVar "regKeyOfTab") (EApp (EApp (EVar "ifaceTabKey") (EVar "o")) (EVar "iface")))) (EVar "cur")) (EVar "i")) (EVar "ce"))) (EVar "t")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "tys0"))))
 (DTypeSig false "requireSlotKinds" (TyFun (TyCon "KindScope") (TyFun (TyCon "Require") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "Kind")) (TyCon "Ty"))))))

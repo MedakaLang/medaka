@@ -1600,9 +1600,9 @@ checkOneCallObligationNoImpl mctx iface args loc scope =
   --   * `monoHeadIsDecl` — §8 I6.1's rigid-variable forgery.  `headTyconMono` hands a
   --     bare `TRigid n` out as `HkRigid n`, so `allConcreteHeads` reads `Q zzz` (an
   --     UNDECLARED data-field variable, quantified by nothing) as concrete.  Without
-  --     this conjunct that program becomes a SILENT ACCEPT — MEASURED: `check` exit 0,
-  --     0 errors, on `test/typecheck_error_fixtures/rigid_mono_head_key.mdk`, whose
-  --     golden is exactly this reject.  [W-QUIETER]: that is a severity INCREASE, not
+  --     this conjunct such a goal becomes a SILENT ACCEPT; resolve refuses the
+  --     declaration (`R-UNBOUND-TYPE-VAR`), so a drive over a refused program alone
+  --     poses it.  [W-QUIETER]: that is a severity INCREASE, not
   --     a fix, and it is the reason this arm is not the one-line `not
   --     (monoVectorClosed args)`.
   --   * `deferrableVarIds` — the scheme exemption's own test, one arm up in

@@ -1,5 +1,5 @@
 # META
-source_lines=4096
+source_lines=4097
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -2759,6 +2759,7 @@ isRawPassCode RCannotDerive = True
 isRawPassCode WGuardInexhaustive = True
 isRawPassCode WNonexhaustiveClauses = True
 isRawPassCode WPreludeMethodShadow = True
+isRawPassCode WUnreachableClause = True
 isRawPassCode _ = False
 
 -- The rows of [diags] that `rawTreeDiags` gave, in the form a file carries.
@@ -4530,6 +4531,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "isRawPassCode" ((PCon "WGuardInexhaustive")) (EVar "True"))
 (DFunDef false "isRawPassCode" ((PCon "WNonexhaustiveClauses")) (EVar "True"))
 (DFunDef false "isRawPassCode" ((PCon "WPreludeMethodShadow")) (EVar "True"))
+(DFunDef false "isRawPassCode" ((PCon "WUnreachableClause")) (EVar "True"))
 (DFunDef false "isRawPassCode" (PWild) (EVar "False"))
 (DTypeSig true "rawPassRows" (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))
 (DFunDef false "rawPassRows" () (EApp (EVar "filterMap") (EVar "rawPassRow")))
@@ -5239,6 +5241,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "isRawPassCode" ((PCon "WGuardInexhaustive")) (EVar "True"))
 (DFunDef false "isRawPassCode" ((PCon "WNonexhaustiveClauses")) (EVar "True"))
 (DFunDef false "isRawPassCode" ((PCon "WPreludeMethodShadow")) (EVar "True"))
+(DFunDef false "isRawPassCode" ((PCon "WUnreachableClause")) (EVar "True"))
 (DFunDef false "isRawPassCode" (PWild) (EVar "False"))
 (DTypeSig true "rawPassRows" (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))
 (DFunDef false "rawPassRows" () (EApp (EMethodRef "filterMap") (EVar "rawPassRow")))

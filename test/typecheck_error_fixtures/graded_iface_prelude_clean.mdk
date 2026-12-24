@@ -1,17 +1,27 @@
--- #822 S0 REGRESSION PIN (adversarial review of PR #1011).  Declaring a graded
--- interface must leave the PRELUDE typed exactly as it always was.
---
--- The first cut of #822 published `f ↦ [KRow]` under the bare name, which collides
--- with every arity-1 `f a` in Mappable / Applicative / Thenable / Foldable, so this
--- four-line file produced 45 `Type mismatch` and `No impl` errors — all of them
--- mislocated at the user's own `interface` line, none of them mentioning the prelude.
---
--- ⚠️ COVERAGE GAP (#2033, 2026-08-26): this golden USED TO be the whole prelude
--- scheme dump, which made a #822 recurrence visible as a wall of errors here. The
--- `one-check-driver` sprint (E-1/#1115) moved this gate's driver (`check_main`) onto
--- a front door that no longer emits the folded prelude, so the golden below is now
--- just the user's own declared scheme — a #822 recurrence would NOT be caught by
--- this file unless it also breaks `h` itself. See #2033 to re-home this pin onto a
--- driver that still dumps the folded prelude.
+-- #822: a graded interface's parameter `f` is `Effect -> Type` in that interface
+-- alone.  The prelude's `Mappable`, `Applicative`, `Thenable` and `Foldable`
+-- also call theirs `f`, `m` or `t`, and the functions below write `f` as each of
+-- them; a kind published under the bare name would refuse every one of these.
+-- The functions without a signature read the prelude's own schemes.
 interface H (f : Effect -> Type) where
   h : f e -> <e> Int
+
+mapped : Mappable f => (a -> b) -> f a -> f b
+mapped g x = map g x
+
+paired : Applicative f => f a -> f b -> f (a, b)
+paired x y = ap (map (a b => (a, b)) x) y
+
+bound : Thenable f => f a -> (a -> f b) -> f b
+bound x k = andThen x k
+
+total : Foldable f => f Int -> Int
+total xs = fold (+) 0 xs
+
+mapInferred g x = map g x
+
+pureInferred x = pure x
+
+thenInferred x k = andThen x k
+
+foldInferred g z xs = fold g z xs

@@ -58,7 +58,7 @@ import frontend.ast.{
   lookupTab,
   guardMissName,
 }
-import list.{drop, findMap, indexed, last, replicate, take, updateAt}
+import list.{drop, findMap, indexed, last, replicate, take, updateAt, zipWith}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -187,11 +187,12 @@ public export data Oracle = Oracle {
   -- a head gets no coverage claim, only resolve's error.  Every oracle but the
   -- guard pass's knows of none.
   rejectedCtor : String -> Bool,
-  -- The key of the constructor a pattern resolve has not stamped spells, and the
-  -- spelling the module under check has for a key.  Only the guard pass, which
-  -- reads such patterns, fills them.
+  -- The key of the constructor a pattern resolve has not stamped spells.  Only the
+  -- guard pass, which reads such patterns, fills it.
   spelledKeys : OrdMap String,
-  keySpellings : OrdMap String,
+  -- The spelling the module under check has for a constructor's key, for a message;
+  -- the key itself where the module has none.
+  keySpelling : String -> String,
 }
 
 -- The answer for a module known not to bind `otherwise`: a guard spelled
@@ -249,7 +250,7 @@ buildOracle decls =
     otherwiseBound = otherwiseUnbound,
     rejectedCtor = _ => False,
     spelledKeys = omEmpty,
-    keySpellings = omEmpty,
+    keySpelling = identity,
   }
 
 hasConstructors : Decl -> Bool
@@ -327,7 +328,7 @@ buildOracleOver acc front =
     otherwiseBound = otherwiseUnbound,
     rejectedCtor = _ => False,
     spelledKeys = omEmpty,
-    keySpellings = omEmpty,
+    keySpelling = identity,
   }
 
 -- [oracle] for a match whose patterns are [pats]: when none holds an or-pattern,
@@ -761,6 +762,32 @@ patUnreachable _ _ _ (PVar _ _ _) = False
 patUnreachable oracle col0 precMatrix qpat =
   not (useful oracle col0 precMatrix [qpat])
 
+-- [heads] with the head keys of [p] added.
+export
+noteHeadCtor : Pat -> OrdMap Unit -> OrdMap Unit
+noteHeadCtor (POr alts) heads = fold (h a => noteHeadCtor a h) heads alts
+noteHeadCtor p heads = match headKey p
+  Some key => omInsert key () heads
+  None => heads
+
+export
+isKeyedPat : Pat -> Bool
+isKeyedPat (POr alts) = allList isKeyedPat alts
+isKeyedPat p = isSome (headKey p)
+
+-- What a value must be headed by to match [p].  A float literal has none: `0.0` and
+-- `-0.0` match each other and do not print alike.
+export
+headKey : Pat -> Option String
+headKey (PCon c _ _) = Some "con \{c}"
+headKey (PLit (LInt n)) = Some "int \{intToString n}"
+headKey (PLit (LByte n)) = Some "byte \{intToString n}"
+headKey (PLit (LChar c)) = Some "char \{c}"
+headKey (PLit (LString s)) = Some "string \{s}"
+headKey (PLit (LFloat _ | LBool _ | LUnit | LU64 _ _ | LI64 _ _)) = None
+headKey (PVar _ _ _ | PWild | PCons _ _ | PTuple _ | PList _ | PAs _ _ _ _ | PRng _ _ _ | PRec _ _ _ _ | PAnn _ _ | POr _) =
+  None
+
 -- An alternative of an or-pattern no value reaches: its position, counted from 1, and
 -- whether the or-pattern stands inside a larger pattern.
 public export data DeadAlt = DeadAlt Bool Int deriving (Eq, Debug)
@@ -1008,12 +1035,17 @@ guardArmTotal bound (GuardArm gs _) = guardsDecidablyExhaustive bound gs
 
 -- a clause is (params, body); decide guard totality / guarded-partiality
 clauseGuardsTotal : (Unit -> Bool) -> (List Pat, Expr) -> Bool
-clauseGuardsTotal bound (_, EGuards arms) = guardArmsTotal bound arms
-clauseGuardsTotal _ _ = True
+clauseGuardsTotal bound c = not (clauseIsGuardedPartial bound c)
 
 clauseIsGuardedPartial : (Unit -> Bool) -> (List Pat, Expr) -> Bool
-clauseIsGuardedPartial bound (_, EGuards arms) = not (guardArmsTotal bound arms)
-clauseIsGuardedPartial _ _ = False
+clauseIsGuardedPartial bound (_, body) = match underWhere body
+  EGuards arms => not (guardArmsTotal bound arms)
+  _ => False
+
+-- A clause's body without its `where` bindings, which its guards can read.
+underWhere : Expr -> Expr
+underWhere (ELetGroup _ body) = underWhere body
+underWhere body = body
 
 clausePats : (List Pat, Expr) -> List Pat
 clausePats (pats, _) = pats
@@ -1024,8 +1056,9 @@ guardWarning = "Warning: guards may not be exhaustive"
 
 -- Variables and wildcards accept every argument. A guard can still fall through.
 plainCatchAll : (List Pat, Expr) -> Bool
-plainCatchAll (_, EGuards _) = False
-plainCatchAll (pats, _) = allList plainParameter pats
+plainCatchAll (pats, body) = match underWhere body
+  EGuards _ => False
+  _ => allList plainParameter pats
 
 plainParameter : Pat -> Bool
 plainParameter (PVar _ _ _) = True
@@ -1049,6 +1082,15 @@ checkGroup oracle name clauses
   -- error is the one the group gets.
   | anyList (c => anyList (holdsRejectedCtor oracle) (clausePats c)) clauses =
     []
+  | otherwise =
+    checkGroupCoverage oracle name clauses
+      ++ unreachableClauses oracle name clauses
+
+checkGroupCoverage : Oracle ->
+  String ->
+  List (List Pat, Expr) ->
+  List (DiagCode, String, Option Loc)
+checkGroupCoverage oracle name clauses
   -- A group with a *guarded partial* clause → the guard may fall through; keep
   -- the flat "guards may not be exhaustive" wording (guard gaps aren't named by a
   -- constructor witness).
@@ -1057,6 +1099,91 @@ checkGroup oracle name clauses
   -- Otherwise a plain constructor-matching group: warn when its patterns don't
   -- cover every constructor, naming the missing case like the `match` path.
   | otherwise = checkGroupClauses oracle name clauses
+
+-- A clause is unreachable when the earlier clauses whose guards cannot fall
+-- through accept every argument list it does.  A clause without parameters is a
+-- repeated definition, not a case of one.
+unreachableClauses : Oracle ->
+  String ->
+  List (List Pat, Expr) ->
+  List (DiagCode, String, Option Loc)
+unreachableClauses oracle name clauses
+  | groupArity clauses == 0 = []
+  | otherwise = go [] (replicate (groupArity clauses) (omEmpty, False)) clauses
+  where
+    -- [prec] is the rows of the clauses passed, newest first (`useful` reads
+    -- them as a set), and [cols] what heads each of their columns.
+    go _ _ [] = []
+    go prec cols ((c@(pats, body)) :: rest) =
+      let row = map (desugarPat oracle) pats
+      let covers =
+        clauseGuardsTotal oracle.otherwiseBound c
+          && allList (coversWhatItMatches oracle) pats
+      let later =
+        if covers then
+          go (row :: prec) (zipWith noteColumn row cols) rest
+        else
+          go prec cols rest
+      if anyNewHead row cols || useful oracle None prec row then
+        later
+      else
+        (
+            WUnreachableClause,
+            unreachableClauseMsg name,
+            leftmostLoc (underWhere body),
+          )
+          :: later
+
+unreachableClauseMsg : String -> String
+unreachableClauseMsg name =
+  "Warning: unreachable clause of `\{name}`; earlier clauses already cover it"
+
+-- Whether the canonical form of [p] matches no more than [p] does: a range has
+-- none, and a record pattern of a constructor whose fields are not known reads
+-- as a wildcard.
+coversWhatItMatches : Oracle -> Pat -> Bool
+coversWhatItMatches oracle p =
+  not (patHasRange p) && allList (knownFields oracle) (patRecCtors p)
+
+knownFields : Oracle -> (TyConOrigin, String) -> Bool
+knownFields oracle (org, c) =
+  isSome (oGetCtorFields oracle (patCtorKey oracle org c))
+
+-- The constructors of the record patterns in [p].
+patRecCtors : Pat -> List (TyConOrigin, String)
+patRecCtors (PRec c org fields _) = (org, c) :: flatMap recFieldCtors fields
+patRecCtors (PCon _ _ ps) = flatMap patRecCtors ps
+patRecCtors (PCons h t) = patRecCtors h ++ patRecCtors t
+patRecCtors (PTuple ps) = flatMap patRecCtors ps
+patRecCtors (PList ps) = flatMap patRecCtors ps
+patRecCtors (POr ps) = flatMap patRecCtors ps
+patRecCtors (PAs _ _ _ p) = patRecCtors p
+patRecCtors (PAnn p _) = patRecCtors p
+patRecCtors (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = []
+
+recFieldCtors : RecPatField -> List (TyConOrigin, String)
+recFieldCtors (RecPatField _ _ _ mPat) = match mPat
+  Some p => patRecCtors p
+  None => []
+
+-- PERF: `useful` scans every row of [prec].  A clause with a column whose head no
+-- earlier row has there is reachable without asking it, which keeps a group with
+-- one constructor or literal per clause linear.
+anyNewHead : List Pat -> List (OrdMap Unit, Bool) -> Bool
+anyNewHead (p :: ps) ((heads, unkeyed) :: cols) =
+  not unkeyed && newHead heads (headKey p) || anyNewHead ps cols
+anyNewHead _ _ = False
+
+newHead : OrdMap Unit -> Option String -> Bool
+newHead heads (Some key) = not (omHasKey key heads)
+newHead _ None = False
+
+-- A column's heads with [p] added, and whether one of them has no key.
+noteColumn : Pat -> (OrdMap Unit, Bool) -> (OrdMap Unit, Bool)
+noteColumn p (heads, unkeyed) = (
+  noteHeadCtor p heads,
+  unkeyed || not (isKeyedPat p),
+)
 
 checkGroupCovered : Oracle ->
   List (List Pat, Expr) ->
@@ -1119,13 +1246,12 @@ nonExhaustiveClausesMsg oracle name arity rows =
     _ =>
       "Warning: non-exhaustive clauses of `\{name}`: not all cases are covered"
 
--- [w] with each constructor as the module under check spells it.
+-- [w] with each constructor as the module under check spells it, for a message
+-- alone: a spelling is no key.
+export
 respelledWitness : Oracle -> Pat -> Pat
 respelledWitness oracle (PCon c org args) =
-  PCon
-    (optionOr c (omLookup c oracle.keySpellings))
-    org
-    (map (respelledWitness oracle) args)
+  PCon (oracle.keySpelling c) org (map (respelledWitness oracle) args)
 -- A witness holds only constructors and wildcards.
 -- lint-disable-next-line rule-walker-wildcard
 respelledWitness _ p = p
@@ -1151,6 +1277,14 @@ clauseBodyLoc (ELoc l _) = Some l
 clauseBodyLoc (EDoOrigin l _) = Some l
 clauseBodyLoc (EGuards arms) = guardArmsLoc arms
 clauseBodyLoc _ = None
+
+-- The span of [e], or of its leftmost operand when it is an operator's
+-- application, which has none of its own.
+leftmostLoc : Expr -> Option Loc
+leftmostLoc (EBinOp _ l _ _) = leftmostLoc l
+leftmostLoc (EInfix _ l _) = leftmostLoc l
+leftmostLoc (EApp f _) = leftmostLoc f
+leftmostLoc e = clauseBodyLoc e
 
 guardArmsLoc : List GuardArm -> Option Loc
 guardArmsLoc [] = None
@@ -1363,13 +1497,47 @@ checkGuardExhaustivenessWith bound rejected oracleDecls checkDecls =
     otherwiseBound = bound,
     rejectedCtor = rejected,
   }
+  let split = splitNames (flatMap declRunName checkDecls)
   flatMap
       ((name, clauses) =>
-        map
-          (locatedAt (_ => topBindingSite name checkDecls))
-          (checkGroup oracle name clauses))
+        checkGroup oracle name clauses
+          |> inOneRun split name
+          |> map (locatedAt (_ => topBindingSite name checkDecls)))
       (groupByName (topFunDefClauses checkDecls))
     ++ flatMap (declBodyWarnings oracle) checkDecls
+
+-- The names whose clauses [runs] holds in more than one run, [runs] being the name
+-- each declaration gives a clause of and `None` for one that gives none.
+splitNames : List (Option String) -> OrdMap Unit
+splitNames runs = go None omEmpty omEmpty runs
+  where
+    go _ _ split [] = split
+    go _ seen split (None :: rest) = go None seen split rest
+    go prev seen split ((Some n) :: rest) =
+      let again = prev /= Some n && omHasKey n seen
+      go
+        (Some n)
+        (omInsert n () seen)
+        (if again then omInsert n () split else split)
+        rest
+
+declRunName : Decl -> List (Option String)
+declRunName (DFunDef _ n _ _ _ _) = [Some n]
+declRunName (DLetGroup _ binds) = map ((LetBind n _ _ _) => Some n) binds
+declRunName (DAttrib _ d) = declRunName d
+declRunName _ = [None]
+
+-- [warnings] of the group [name].  One whose clauses stand apart is two
+-- definitions, which is resolve's error, so none of them is an unreachable clause
+-- of the other.
+inOneRun : OrdMap Unit ->
+  String ->
+  List (DiagCode, String, Option Loc) ->
+  List (DiagCode, String, Option Loc)
+inOneRun split name warnings
+  | omHasKey name split =
+    filter ((code, _, _) => code /= WUnreachableClause) warnings
+  | otherwise = warnings
 
 -- [oracle] reading a pattern's constructor by the spelling a decl of [decls] gives
 -- it, the first decl of a spelling answering.  A constructor of several spellings
@@ -1380,9 +1548,10 @@ withSpellings decls oracle =
     flatMap declSpellings (filter hasConstructors (map bareDecl decls))
   let keys = oracleMap pairs
   let denoting = filter ((s, k) => omLookup s keys == Some k) pairs
+  let spellings = oracleMap (map ((s, k) => (k, s)) denoting)
   { oracle |
     spelledKeys = keys,
-    keySpellings = oracleMap (map ((s, k) => (k, s)) denoting),
+    keySpelling = k => optionOr k (omLookup k spellings),
   }
 
 -- (spelling, key) for each constructor of [d].
@@ -1472,7 +1641,11 @@ declBodyWarnings oracle (DFunDef _ _ _ body _ _) = letGroupWarnings oracle body
 declBodyWarnings oracle (DLetGroup _ binds) =
   flatMap (checkLetBind oracle) (flatMap collectLetBindInner binds)
 declBodyWarnings oracle (DImpl { methods, ... }) =
-  flatMap (checkNamedGroup oracle) (groupByName (implClauses methods))
+  let clauses = implClauses methods
+  let split = splitNames (map (c => Some (fst c)) clauses)
+  flatMap
+      ((name, cs) => inOneRun split name (checkGroup oracle name cs))
+      (groupByName clauses)
     ++ flatMap (implMethodBodyWarnings oracle) methods
 declBodyWarnings oracle (DInterface { methods, ... }) =
   flatMap (checkNamedGroup oracle) (groupByName (ifaceDefaultClauses methods))

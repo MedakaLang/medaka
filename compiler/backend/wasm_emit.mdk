@@ -5632,13 +5632,6 @@ emitBlockRef prog env0 d xs0 = go env0 xs0
         emitRefExpr prog env d ex ++ ["local.set " ++ localTargetW prog env x]
       prependValueW prefix (go env rest)
     go env [] = emitValueW prog env d (CLit LUnit)
-    go _ _ =
-      programValueW
-        prog
-        (gapLP prog (if rawProgramW prog then
-          "scalar-mode: unsupported block statement"
-        else
-          "ref-mode: unsupported block statement"))
 
 emitBlockBindingW : Prog ->
   Env ->
@@ -8690,10 +8683,6 @@ emitBlockTail prog env0 arity ss0 = go env0 ss0
         ++ ["local.set " ++ localTargetW prog env x]
         ++ go env rest
     go env [] = emitRefTail prog env arity (CLit LUnit)
-    go _ _ = gapLP prog (if rawProgramW prog then
-      "scalar-mode: unsupported block statement"
-    else
-      "ref-mode: unsupported block statement in tail position")
 
 -- a CDecision in tail position: each arm body is itself in tail position.  Reuse the
 -- W3 decision machinery but route arm bodies through emitRefTail (so a tail call in

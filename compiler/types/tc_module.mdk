@@ -32,8 +32,8 @@ import frontend.resolved_check.{
 import frontend.ast.{
   BinderId(..), ConPayload(..), NameRef(..), Decl(..), Expr(..), FunClause(..),
   Ident(..), LetBind(..), Loc(..), Ns(..), Pat(..), PropParam(..), Super(..),
-  Ty(..), TyConOrigin(..), UseMember(..), UsePath(..), Variant(..), mkIdent,
-  orElseLoc
+  Ty(..), TyConOrigin(..), UseMember(..), UsePath(..), Variant(..), identModule,
+  identityName, ifaceIdentity, mkIdent, orElseLoc
 }
 import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
@@ -170,7 +170,7 @@ import types.tc_diag_text.{
   cyclicSuperIfaceMsg, cyclicValueMsg, ordinalSentinelMsg, topLevelEffectMsg
 }
 import types.effect_rows.{effrowNorm, pureRow}
-import frontend.desugar.{exprSpanLoc, joinLocs}
+import frontend.desugar.{exprSpanLoc, joinLocs, moduleAliases}
 import types.tc_foreign.{
   directExternSigs, externDecls, ffiCheckExternsCatalogRow,
   ffiCheckExternsCrossable, ffiCheckExternsLabelled, ffiCheckExternsShadow,
@@ -2967,12 +2967,13 @@ checkModuleFullDiags gctx mid seedVars oracleAcc accAll prog =
   let declEnvsHere = gctx.declEnvsRef.value
   let runSeed =
     seedCheckRunOver
-      oracleAcc
-      (prog
-        ++ importedCtorTypeDecls
-          prog
-          (declEnvsOrdOf mid declEnvsHere)
-          declEnvsHere)
+        oracleAcc
+        (prog
+          ++ importedCtorTypeDecls
+            prog
+            (declEnvsOrdOf mid declEnvsHere)
+            declEnvsHere)
+      |> spelledFor gctx mid (moduleAliases prog)
   -- The interface prefix includes the current module in declaration order.
   -- #749: thread the REAL module id (not "") so this module's constrained fns are
   -- attributed into crossModuleFunConstraintsQualRef under their OWN source module —
@@ -3420,3 +3421,24 @@ reportRefFaults mctx faults =
     (f =>
       pushTypeErrorAt mctx TInternalStamp (refFaultLoc f) (refFaultMessage f))
     (clauseOneIn mid (not (contains mid mctx.mcGraph.graphRejected)) faults)
+
+-- [seed] whose oracle spells a constructor as module [mid] does, [aliases] being its
+-- import aliases.
+spelledFor : GraphCtx -> String -> List String -> CheckRunSeed -> CheckRunSeed
+spelledFor gctx mid aliases seed = { seed |
+  crsOracle = { seed.crsOracle | keySpelling = ctorSpelling gctx mid aliases },
+}
+
+-- The spelling module [mid] has for the constructor whose key is [key], the bare name
+-- first; [key] itself when it has none.
+ctorSpelling : GraphCtx -> String -> List String -> String -> String
+ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
+  None => key
+  Some ms =>
+    let name = identityName key
+    let denotesKey =
+      spelled => match ms.msNamespace mid NsCtor spelled
+        Some (Global i) =>
+          ifaceIdentity (OriginModule (identModule i)) name == key
+        _ => False
+    optionOr key (find denotesKey (name :: map (a => "\{a}.\{name}") aliases))
