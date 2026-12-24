@@ -5013,16 +5013,25 @@ static int mdk_confine_baseline(int exec) {
  *   the two terminal calls that put input in front of whoever reads the
  *   terminal next;
  *   io_uring, which makes its calls where the filter does not see them;
+ *   System V shared memory, semaphores and message queues, POSIX message
+ *   queues and the kernel's key rings, which are shared with every process
+ *   of the same user and which no label names;
+ *   without `reads` (FileRead granted whole), a watch on a file or a
+ *   directory, which reports the names used in a directory the run cannot
+ *   list;
  *   without `net`, every socket but a Unix one.
- * A system call made through another calling convention of the machine is
- * refused whole, since the filter reads one. */
-static int mdk_confine_filter(int net) {
+ * Each of these is answered as a kernel built without it answers (ENOSYS),
+ * which is the answer programs fall back from.  A system call made through
+ * another calling convention of the machine is refused whole, since the
+ * filter reads one. */
+static int mdk_confine_filter(int net, int reads) {
 #if defined(__x86_64__)
 #define MDK_SECCOMP_ARCH AUDIT_ARCH_X86_64
 #elif defined(__aarch64__)
 #define MDK_SECCOMP_ARCH AUDIT_ARCH_AARCH64
 #else
   (void)net;
+  (void)reads;
   errno = ENOTSUP;
   return 0;
 #endif
@@ -5038,7 +5047,37 @@ static int mdk_confine_filter(int net) {
     /* x32 numbers on x86-64 carry this bit; no other machine's reach it. */
     BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000, 0, 1),
     MDK_SECCOMP_REFUSE(ENOSYS),
+    /* The watch rule, from `watch_rule`: `watch_tests` tests, then the refusal.
+     * With `reads` the first is made a jump past them all. */
+#ifdef __NR_inotify_init
+    MDK_SECCOMP_IS(__NR_inotify_init, 2, 0),
+#endif
+    MDK_SECCOMP_IS(__NR_inotify_init1, 1, 0),
+    MDK_SECCOMP_IS(__NR_fanotify_init, 0, 1),
+    MDK_SECCOMP_REFUSE(ENOSYS),
     MDK_SECCOMP_IS(__NR_io_uring_setup, 0, 1),
+    MDK_SECCOMP_REFUSE(ENOSYS),
+    MDK_SECCOMP_IS(__NR_shmget, 20, 0),
+    MDK_SECCOMP_IS(__NR_shmat, 19, 0),
+    MDK_SECCOMP_IS(__NR_shmctl, 18, 0),
+    MDK_SECCOMP_IS(__NR_shmdt, 17, 0),
+    MDK_SECCOMP_IS(__NR_msgget, 16, 0),
+    MDK_SECCOMP_IS(__NR_msgsnd, 15, 0),
+    MDK_SECCOMP_IS(__NR_msgrcv, 14, 0),
+    MDK_SECCOMP_IS(__NR_msgctl, 13, 0),
+    MDK_SECCOMP_IS(__NR_semget, 12, 0),
+    MDK_SECCOMP_IS(__NR_semop, 11, 0),
+    MDK_SECCOMP_IS(__NR_semctl, 10, 0),
+    MDK_SECCOMP_IS(__NR_semtimedop, 9, 0),
+    MDK_SECCOMP_IS(__NR_mq_open, 8, 0),
+    MDK_SECCOMP_IS(__NR_mq_unlink, 7, 0),
+    MDK_SECCOMP_IS(__NR_mq_timedsend, 6, 0),
+    MDK_SECCOMP_IS(__NR_mq_timedreceive, 5, 0),
+    MDK_SECCOMP_IS(__NR_mq_notify, 4, 0),
+    MDK_SECCOMP_IS(__NR_mq_getsetattr, 3, 0),
+    MDK_SECCOMP_IS(__NR_add_key, 2, 0),
+    MDK_SECCOMP_IS(__NR_request_key, 1, 0),
+    MDK_SECCOMP_IS(__NR_keyctl, 0, 1),
     MDK_SECCOMP_REFUSE(ENOSYS),
     MDK_SECCOMP_IS(__NR_ptrace, 3, 0),
     MDK_SECCOMP_IS(__NR_process_vm_readv, 2, 0),
@@ -5065,9 +5104,20 @@ static int mdk_confine_filter(int net) {
     MDK_SECCOMP_REFUSE(EACCES),
     MDK_SECCOMP_ALLOW,
   };
-  enum { whole = sizeof filter / sizeof filter[0], socket_rule = whole - 5 };
+  enum {
+    whole = sizeof filter / sizeof filter[0],
+    socket_rule = whole - 5,
+    watch_rule = 6,
+#ifdef __NR_inotify_init
+    watch_tests = 3,
+#else
+    watch_tests = 2,
+#endif
+  };
   struct sock_filter allow = MDK_SECCOMP_ALLOW;
+  struct sock_filter past_watches = BPF_STMT(BPF_JMP | BPF_JA, watch_tests);
   if (net) filter[socket_rule] = allow;
+  if (reads) filter[watch_rule] = past_watches;
   struct sock_fprog prog = {net ? socket_rule + 1 : whole, filter};
   long set = syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, &prog);
   /* A positive answer names a thread that could not take the filter. */
@@ -5447,7 +5497,8 @@ static const char *mdk_confine_install(const char *profile, int temp) {
     return mdk_confine_failed("landlock_restrict_self");
   }
   if (stacked) {
-    if (!mdk_confine_filter(net)) return mdk_confine_failed("seccomp");
+    if (!mdk_confine_filter(net, mdk_profile_has(profile, 'R') || mdk_profile_has(profile, 'X')))
+      return mdk_confine_failed("seccomp");
     mdk_confined = 1;
   }
   if (mdk_process_launch_thread_make && (errno = mdk_process_launch_thread_make()))
