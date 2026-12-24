@@ -17,6 +17,7 @@ atomsOfWritten : GraphCtx -> List EffAtomTy -> List Atom
 atomsOfWrittenIn : GraphCtx -> SigVars -> List EffAtomTy -> List Atom
 authArgBindersIn : ModuleCtx -> Ty -> List (String, Param)
 authArgOf : ModuleCtx -> SigVars -> List (String, Mono) -> EffLabel -> Bool -> Ty -> Authority
+authBinderDomain : SigVars -> String -> Option Param
 authTermOf : ModuleCtx -> SigVars -> List (String, Mono) -> EffLabel -> Bool -> EffParamTy -> Authority
 authorityBinderBound : List (String, Ty) -> List String -> String -> Bool
 authorityNamesWritten : GraphCtx -> Ty -> List (String, Option Loc)
@@ -144,7 +145,7 @@ rejectedAlias : ModuleCtx -> KindJudge -> TyConOrigin -> String -> List Kind -> 
 reportBinderDomains : ModuleCtx -> Ty -> List (String, Param) -> Unit
 reportIfaceArity : ModuleCtx -> KindScope -> TyConOrigin -> String -> Option Loc -> Int -> Bool
 reportUnboundAuthorityNames : ModuleCtx -> Ty -> SigVars -> Unit
-reportUnboundAuthorityNamesAs : (String -> String) -> ModuleCtx -> Ty -> SigVars -> Unit
+reportUnboundAuthorityNamesAs : (String -> String) -> ModuleCtx -> Ty -> (String -> Option Param) -> List (String, Option Loc) -> Unit
 reportUnboundAuthorityNamesIn : ModuleCtx -> List Ty -> SigVars -> Unit
 reportWrittenKinds : ModuleCtx -> KindScope -> List (String, Kind) -> Option Loc -> List (Option Kind, Ty) -> Unit
 reqTyToMono : ModuleCtx -> List (String, Mono) -> Ty -> Mono

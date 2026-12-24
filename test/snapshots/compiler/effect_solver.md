@@ -1,5 +1,5 @@
 # META
-source_lines=1911
+source_lines=2024
 stages=DESUGAR,MARK
 # SOURCE
 -- Binding-owned effect equations. Operational lower bounds and compatibility
@@ -957,31 +957,32 @@ binderAuth scope rigid outward roles cell = match roles.rlTyped
     ALink _ _ _ => False
   None => localRigidAuth scope rigid cell
 
--- Every owned flexible variable takes the join of its lower bounds, its
--- least solution.  Variables bounded by each other collapse to one
+-- The solve in which every owned flexible variable takes the join of its lower bounds,
+-- its least solution.  Variables bounded by each other collapse to one
 -- representative first, so no solution can refer back to itself.  [widen]
 -- is the checker's policy for a solution that names something a variable of
 -- the given level may not see (an existential opened in a scope younger than
 -- the variable); it is applied to every solution written.
-solveOwnedAuthorities : SummaryScope c ->
+ownedSolve : SummaryScope c ->
   Map Int Unit ->
   Map Int Unit ->
   Map Int (List Int) ->
   (Ref Authvar -> Bool) ->
   (Int -> Authority -> Authority) ->
-  Unit
-solveOwnedAuthorities scope rigid outward held internal widen =
+  AuthSolve
+ownedSolve scope rigid outward held internal widen =
   let owned =
     cell =>
       ownedFlexibleAuth scope rigid cell
         && not (M.has (authvarId cell) held)
         && not (M.has (authvarId cell) outward)
-  solveAuthorities
-    owned
-    (cell => M.has (authvarId cell) rigid)
-    (cell => owned cell && internal cell)
-    widen
-    (reverseL scope.essAuthorities.value)
+  AuthSolve {
+    asOwned = owned,
+    asFixed = cell => M.has (authvarId cell) rigid,
+    asHeld = held,
+    asDefaultable = cell => owned cell && internal cell,
+    asWiden = widen,
+  }
 
 -- A universal is never outward: it is rigid in the scope that declared it,
 -- which decides every obligation over it.
@@ -1007,7 +1008,9 @@ outsideAuth scope outward cell = match !cell
 -- choice between two quantified authorities (a callee's instantiated binder)
 -- takes its least solution in terms of them; eligibility is then decided on
 -- what remains, and a quantifiable variable that is not eligible is solved as
--- any owned variable is.  Returns the eligible variables.
+-- any owned variable is.  Solving those no joined bound reaches can leave another
+-- eligible, so eligibility is decided again before a joined bound fixes any.  Returns
+-- the eligible variables.
 solveOwnedStaged : SummaryScope c ->
   Map Int Unit ->
   ScopeRoles ->
@@ -1015,40 +1018,42 @@ solveOwnedStaged : SummaryScope c ->
   Map Int (List Int)
 solveOwnedStaged scope rigid roles widen =
   let quantifiable = roles.rlQuantified ()
+  let outward = withoutRigid rigid roles.rlOutward
+  let holding held =
+    ownedSolve scope rigid outward held (internalAuth roles) widen
+  let wanteds = reverseL scope.essAuthorities.value
+  solveAuthorities (holding quantifiable) wanteds
   if M.isEmpty quantifiable then
-    solveOwnedAuthorities
-      scope
-      rigid
-      (withoutRigid rigid roles.rlOutward)
-      M.empty
-      (internalAuth roles)
-      widen
     M.empty
   else
-    let outward = withoutRigid rigid roles.rlOutward
-    solveOwnedAuthorities
-      scope
-      rigid
-      outward
-      quantifiable
-      (internalAuth roles)
-      widen
-    let eligible =
-      residualEligible
-        scope
-        (roles.rlQuantified ())
-        outward
-        rigid
-        (roles.rlMemberAuths ())
-        scope.essAuthorities.value
-    solveOwnedAuthorities
-      scope
-      rigid
-      outward
+    let eligible = eligibleAuths scope rigid roles outward
+    if solveUnjoined (holding eligible) wanteds then
+      let stillEligible = eligibleAuths scope rigid roles outward
+      solveAuthorities (holding stillEligible) wanteds
+      stillEligible
+    else
       eligible
-      (internalAuth roles)
-      widen
-    eligible
+
+-- The variables to keep for residuals (`residualEligible`), once those that bound each
+-- other are linked: two members that hold them then hold one variable.
+eligibleAuths : SummaryScope c ->
+  Map Int Unit ->
+  ScopeRoles ->
+  Map Int Unit ->
+  Map Int (List Int)
+eligibleAuths scope rigid roles outward =
+  linkCycles
+    (cell =>
+      ownedFlexibleAuth scope rigid cell
+        && not (M.has (authvarId cell) outward))
+    scope.essAuthorities.value
+  residualEligible
+    scope
+    (roles.rlQuantified ())
+    outward
+    rigid
+    (roles.rlMemberAuths ())
+    scope.essAuthorities.value
 
 -- The quantifiable variables whose obligations become residuals rather than
 -- being solved, each with the members that keep them: those whose whole
@@ -1191,35 +1196,101 @@ mentioningMembers mentions ids = go 0 mentions
 lowerBoundsOf : (Ref Authvar -> Bool) ->
   (Ref Authvar -> Bool) ->
   AuthWanted c ->
-  List (Ref Authvar, Authority)
+  List LowerBound
 lowerBoundsOf owned fixed w = match authNorm w.awUpper
-  AVar cell if owned cell => [(cell, w.awLower)]
+  AVar cell if owned cell => [
+    LowerBound {
+      lbCell = cell,
+      lbLower = w.awLower,
+      lbJoined = False,
+    },
+  ]
   AJoin ms =>
     let settled = m => allList fixed (authVars m)
     match filter (m => not (settled m)) ms
       [AVar cell] if owned cell =>
         map
-          (lower => (cell, lower))
+          (lower => LowerBound {
+            lbCell = cell,
+            lbLower = lower,
+            lbJoined = True,
+          })
           (filter settled (authBeyond w.awLower (AJoin (filter settled ms))))
       _ => []
   _ => []
 
-solveAuthorities : (Ref Authvar -> Bool) ->
-  (Ref Authvar -> Bool) ->
-  (Ref Authvar -> Bool) ->
-  (Int -> Authority -> Authority) ->
-  List (AuthWanted c) ->
-  Unit
-solveAuthorities owned fixed defaultable widen wanteds =
+-- A lower bound of one variable; [lbJoined] when its upper side was a join.
+data LowerBound = LowerBound {
+  lbCell : Ref Authvar,
+  lbLower : Authority,
+  lbJoined : Bool,
+}
+
+-- What one solve of a set of obligations may do: solve the [asOwned] variables, give
+-- the unbounded [asDefaultable] ones the empty authority, and rely on the [asFixed]
+-- ones, which no solve changes.  [asHeld] are the variables a later solve decides.
+data AuthSolve = AuthSolve {
+  asOwned : Ref Authvar -> Bool,
+  asFixed : Ref Authvar -> Bool,
+  asHeld : Map Int (List Int),
+  asDefaultable : Ref Authvar -> Bool,
+  asWiden : Int -> Authority -> Authority,
+}
+
+-- A variable bounded below by a held one is solved from its unjoined bounds alone: the
+-- rest of each joined bound is then an obligation on the held variable, which a scheme
+-- can keep.  The variables no joined bound reaches are solved first, so a chain of them
+-- reads through to a held one.
+solveAuthorities : AuthSolve -> List (AuthWanted c) -> Unit
+solveAuthorities solve wanteds =
+  if solveUnjoined solve wanteds then
+    let bounds = flatMap (lowerBoundsOf solve.asOwned solve.asFixed) wanteds
+    let mentionsHeld b =
+      not b.lbJoined
+        && anyList
+          (cell => M.has (authvarId cell) solve.asHeld)
+          (authVars b.lbLower)
+    let underHeld = boundedIds (filter mentionsHeld bounds)
+    solveLowerBounds
+      solve
+      wanteds
+      (filter
+        (b => not (b.lbJoined && M.has (authvarId b.lbCell) underHeld))
+        bounds)
+
+-- Solve the variables no joined bound reaches.  Whether any variable is left; until none
+-- is, a variable without a bound may still be given one, so none takes the empty
+-- authority.
+solveUnjoined : AuthSolve -> List (AuthWanted c) -> Bool
+solveUnjoined solve wanteds =
+  let bounds = flatMap (lowerBoundsOf solve.asOwned solve.asFixed) wanteds
+  let joined = boundedIds (filter (b => b.lbJoined) bounds)
+  let pending = not (M.isEmpty joined)
+  let unjoined cell = not (M.has (authvarId cell) joined)
+  solveLowerBounds
+    { solve |
+      asOwned = cell => solve.asOwned cell && unjoined cell,
+      asDefaultable = cell => not pending && solve.asDefaultable cell,
+    }
+    wanteds
+    (filter (b => unjoined b.lbCell) bounds)
+  pending
+
+boundedIds : List LowerBound -> Map Int Unit
+boundedIds bounds =
+  fold (acc b => M.insert (authvarId b.lbCell) () acc) M.empty bounds
+
+solveLowerBounds : AuthSolve -> List (AuthWanted c) -> List LowerBound -> Unit
+solveLowerBounds solve wanteds bounds =
   let lowers =
     fold
-      (acc bound =>
-        let id = authvarId (fst bound)
-        M.insert id (fst bound, snd bound :: lowersOf id acc) acc)
+      (acc b =>
+        let id = authvarId b.lbCell
+        M.insert id (b.lbCell, b.lbLower :: lowersOf id acc) acc)
       M.empty
-      (flatMap (lowerBoundsOf owned fixed) wanteds)
+      bounds
   match M.keys lowers
-    [] => bottomUnbounded defaultable wanteds
+    [] => bottomUnbounded solve.asDefaultable wanteds
     ids =>
       let names = map intToString ids
       let idOfName =
@@ -1231,15 +1302,15 @@ solveAuthorities owned fixed defaultable widen wanteds =
               (intToString id)
               (map
                 intToString
-                (dependencies owned lowers (snd (nodeOf id lowers))))
+                (dependencies solve.asOwned lowers (snd (nodeOf id lowers))))
               acc)
           M.empty
           ids
       fold
-        (_ members => solveClass lowers idOfName widen members)
+        (_ members => solveClass lowers idOfName solve.asWiden members)
         ()
         (tarjanSCCs names edges)
-      bottomUnbounded defaultable wanteds
+      bottomUnbounded solve.asDefaultable wanteds
 
 -- An owned variable no obligation bounds below (it only ever appears on the
 -- lower side, or every lower bound it had was itself unbounded) is still
@@ -1270,9 +1341,7 @@ lowersOf id m = match M.get id m
   Some (_, ls) => ls
   None => []
 
-nodeOf : Int ->
-  Map Int (Ref Authvar, List Authority) ->
-  (Ref Authvar, List Authority)
+nodeOf : Int -> Map Int (Ref Authvar, List a) -> (Ref Authvar, List a)
 nodeOf id m = optionOrPanic "missing authority equation vertex" (M.get id m)
 
 dependencies : (Ref Authvar -> Bool) ->
@@ -1296,39 +1365,79 @@ solveClass : Map Int (Ref Authvar, List Authority) ->
   (Int -> Authority -> Authority) ->
   List String ->
   Unit
-solveClass _ _ _ [] = ()
-solveClass nodes idOfName widen (first :: rest) =
-  let repId = idOfVertex idOfName first
-  let (rep, _) = nodeOf repId nodes
-  let members = map (idOfVertex idOfName) rest
-  -- every member will read the representative's solution, so it is widened
-  -- for the oldest of them, found before the members are linked (a linked
-  -- cell reports its target's level)
-  let oldest =
-    fold
-      (acc id =>
-        let (cell, _) = nodeOf id nodes
-        min acc (authvarLevel cell))
-      (authvarLevel rep)
-      members
-  -- one pattern-ranging member makes the class pattern-ranging: every member
-  -- reads the representative, so its solution is the least pattern above the
-  -- lower bounds (`linkAuthvar`)
-  if anyList
-    (id => authvarIsPattern (fst (nodeOf id nodes)))
-    (repId :: members) then
-    markAuthvarPattern rep
-  fold
-    (_ id =>
-      let (cell, _) = nodeOf id nodes
-      linkAuthvar cell (AVar rep))
-    ()
-    members
-  let all = flatMap (id => snd (nodeOf id nodes)) (repId :: members)
-  let kept = filter (q => not (isVar repId q)) (joinMembers (authJoinAll all))
-  match kept
+solveClass nodes idOfName widen members =
+  let ids = map (idOfVertex idOfName) members
+  match map (id => fst (nodeOf id nodes)) ids
     [] => ()
-    _ => linkAuthvar rep (widen oldest (authJoinAll kept))
+    rep :: rest =>
+      linkCycle rep rest
+      let all = flatMap (id => snd (nodeOf id nodes)) ids
+      let kept =
+        filter
+          (q => not (isVar (authvarId rep) q))
+          (joinMembers (authJoinAll all))
+      match kept
+        [] => ()
+        _ => linkAuthvar rep (widen (authvarLevel rep) (authJoinAll kept))
+
+-- Variables bounded by each other are one variable: the others link to [rep].  Each
+-- reads its solution, so it takes the level of the oldest, and it is pattern-ranging
+-- when any is, since its solution is then the least pattern above the lower bounds
+-- (`linkAuthvar`).
+linkCycle : Ref Authvar -> List (Ref Authvar) -> Unit
+linkCycle rep others =
+  let oldest =
+    fold (acc cell => min acc (authvarLevel cell)) (authvarLevel rep) others
+  retainAuthAt M.empty oldest rep
+  if anyList authvarIsPattern (rep :: others) then markAuthvarPattern rep
+  each (cell => linkAuthvar cell (AVar rep)) others
+
+-- Link the variables of [owned] that the unjoined bounds of [wanteds] make equal, and
+-- solve none.
+linkCycles : (Ref Authvar -> Bool) -> List (AuthWanted c) -> Unit
+linkCycles owned wanteds =
+  let cells =
+    fold
+      (acc w => match authNorm w.awUpper
+        AVar cell if owned cell =>
+          fold
+            (m lower => match lower
+              AVar other if owned other => insertBound cell other m
+              _ => m)
+            acc
+            (joinMembers w.awLower)
+        _ => acc)
+      M.empty
+      wanteds
+  let edges =
+    M.foldWithKey
+      (acc id node =>
+        M.insert
+          (intToString id)
+          (map (lower => intToString (authvarId lower)) (snd node))
+          acc)
+      M.empty
+      cells
+  let idOfName =
+    M.foldWithKey (acc id _ => M.insert (intToString id) id acc) M.empty cells
+  each
+    (names => match map (n => fst (nodeOf (idOfVertex idOfName n) cells)) names
+      rep :: others if isNonEmptyL others => linkCycle rep others
+      _ => ())
+    (tarjanSCCs (M.keys edges) edges)
+
+-- [lower] among the lower bounds of [cell], itself a vertex.
+insertBound : Ref Authvar ->
+  Ref Authvar ->
+  Map Int (Ref Authvar, List (Ref Authvar)) ->
+  Map Int (Ref Authvar, List (Ref Authvar))
+insertBound cell lower cells =
+  let lowers = option [] snd (M.get (authvarId cell) cells)
+  let bounded = M.insert (authvarId cell) (cell, lower :: lowers) cells
+  if M.has (authvarId lower) bounded then
+    bounded
+  else
+    M.insert (authvarId lower) (lower, []) bounded
 
 idOfVertex : Map String Int -> String -> Int
 idOfVertex idOfName name =
@@ -1489,10 +1598,14 @@ closeRootAuthorities solver rigid exported widen =
   let wanteds = reverseL solver.essRoot.value
   let owned = cell => not (M.has (authvarId cell) rigid)
   solveAuthorities
-    owned
-    (cell => M.has (authvarId cell) rigid)
-    (cell => owned cell && not (M.has (authvarId cell) exported))
-    widen
+    AuthSolve {
+      asOwned = owned,
+      asFixed = cell => M.has (authvarId cell) rigid,
+      asHeld = M.empty,
+      asDefaultable =
+        cell => owned cell && not (M.has (authvarId cell) exported),
+      asWiden = widen,
+    }
     wanteds
   solver.essRoot := []
   distinctFailures
@@ -2041,14 +2154,16 @@ relationProven escape rel =
 (DFunDef false "localRigidAuth" (PWild (PVar "rigid") (PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") PWild PWild PWild PWild) () (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "rigid"))) (arm (PCon "ALink" PWild PWild PWild) () (EVar "False"))))
 (DTypeSig false "binderAuth" (TyFun (TyApp (TyCon "SummaryScope") (TyVar "c")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyCon "ScopeRoles") (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")))))))
 (DFunDef false "binderAuth" ((PVar "scope") (PVar "rigid") (PVar "outward") (PVar "roles") (PVar "cell")) (EMatch (EFieldAccess (EVar "roles") "rlTyped") (arm (PCon "Some" (PVar "typed")) () (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "level") PWild PWild PWild) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "typed")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "outward")))) (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "rigid")) (EBinOp ">=" (EVar "level") (EFieldAccess (EVar "scope") "essLevel"))) (EApp (EApp (EApp (EVar "ownedFlexibleAuth") (EVar "scope")) (EVar "rigid")) (EVar "cell"))))) (arm (PCon "ALink" PWild PWild PWild) () (EVar "False")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "localRigidAuth") (EVar "scope")) (EVar "rigid")) (EVar "cell")))))
-(DTypeSig false "solveOwnedAuthorities" (TyFun (TyApp (TyCon "SummaryScope") (TyVar "c")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Authority") (TyCon "Authority"))) (TyCon "Unit"))))))))
-(DFunDef false "solveOwnedAuthorities" ((PVar "scope") (PVar "rigid") (PVar "outward") (PVar "held") (PVar "internal") (PVar "widen")) (EBlock (DoLet false false (PVar "owned") (ELam ((PVar "cell")) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EApp (EVar "ownedFlexibleAuth") (EVar "scope")) (EVar "rigid")) (EVar "cell")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "held")))) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "outward")))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "solveAuthorities") (EVar "owned")) (ELam ((PVar "cell")) (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "rigid")))) (ELam ((PVar "cell")) (EBinOp "&&" (EApp (EVar "owned") (EVar "cell")) (EApp (EVar "internal") (EVar "cell"))))) (EVar "widen")) (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EVar "scope") "essAuthorities") "value"))))))
+(DTypeSig false "ownedSolve" (TyFun (TyApp (TyCon "SummaryScope") (TyVar "c")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Authority") (TyCon "Authority"))) (TyCon "AuthSolve"))))))))
+(DFunDef false "ownedSolve" ((PVar "scope") (PVar "rigid") (PVar "outward") (PVar "held") (PVar "internal") (PVar "widen")) (EBlock (DoLet false false (PVar "owned") (ELam ((PVar "cell")) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EApp (EVar "ownedFlexibleAuth") (EVar "scope")) (EVar "rigid")) (EVar "cell")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "held")))) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "outward")))))) (DoExpr (ERecordCreate "AuthSolve" ((fa "asOwned" (EVar "owned")) (fa "asFixed" (ELam ((PVar "cell")) (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "rigid")))) (fa "asHeld" (EVar "held")) (fa "asDefaultable" (ELam ((PVar "cell")) (EBinOp "&&" (EApp (EVar "owned") (EVar "cell")) (EApp (EVar "internal") (EVar "cell"))))) (fa "asWiden" (EVar "widen")))))))
 (DTypeSig false "withoutRigid" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))))
 (DFunDef false "withoutRigid" ((PVar "rigid") (PVar "outward")) (EApp (EApp (EApp (EVar "M.foldWithKey") (ELam ((PVar "acc") (PVar "id") PWild) (EIf (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "rigid")) (EVar "acc") (EApp (EApp (EApp (EVar "M.insert") (EVar "id")) (ELit LUnit)) (EVar "acc"))))) (EVar "M.empty")) (EVar "outward")))
 (DTypeSig false "outsideAuth" (TyFun (TyApp (TyCon "SummaryScope") (TyVar "c")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")))))
 (DFunDef false "outsideAuth" ((PVar "scope") (PVar "outward") (PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "level") PWild PWild PWild) () (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "outward")) (EBinOp "<" (EVar "level") (EFieldAccess (EVar "scope") "essLevel"))) (EBinOp "<=" (EVar "id") (EFieldAccess (EVar "scope") "essEffvarFloor")))) (arm (PCon "ALink" PWild PWild PWild) () (EVar "False"))))
 (DTypeSig false "solveOwnedStaged" (TyFun (TyApp (TyCon "SummaryScope") (TyVar "c")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyCon "ScopeRoles") (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Authority") (TyCon "Authority"))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))))
-(DFunDef false "solveOwnedStaged" ((PVar "scope") (PVar "rigid") (PVar "roles") (PVar "widen")) (EBlock (DoLet false false (PVar "quantifiable") (EApp (EFieldAccess (EVar "roles") "rlQuantified") (ELit LUnit))) (DoExpr (EIf (EApp (EVar "M.isEmpty") (EVar "quantifiable")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "solveOwnedAuthorities") (EVar "scope")) (EVar "rigid")) (EApp (EApp (EVar "withoutRigid") (EVar "rigid")) (EFieldAccess (EVar "roles") "rlOutward"))) (EVar "M.empty")) (EApp (EVar "internalAuth") (EVar "roles"))) (EVar "widen"))) (DoExpr (EVar "M.empty"))) (EBlock (DoLet false false (PVar "outward") (EApp (EApp (EVar "withoutRigid") (EVar "rigid")) (EFieldAccess (EVar "roles") "rlOutward"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "solveOwnedAuthorities") (EVar "scope")) (EVar "rigid")) (EVar "outward")) (EVar "quantifiable")) (EApp (EVar "internalAuth") (EVar "roles"))) (EVar "widen"))) (DoLet false false (PVar "eligible") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "residualEligible") (EVar "scope")) (EApp (EFieldAccess (EVar "roles") "rlQuantified") (ELit LUnit))) (EVar "outward")) (EVar "rigid")) (EApp (EFieldAccess (EVar "roles") "rlMemberAuths") (ELit LUnit))) (EFieldAccess (EFieldAccess (EVar "scope") "essAuthorities") "value"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "solveOwnedAuthorities") (EVar "scope")) (EVar "rigid")) (EVar "outward")) (EVar "eligible")) (EApp (EVar "internalAuth") (EVar "roles"))) (EVar "widen"))) (DoExpr (EVar "eligible")))))))
+(DFunDef false "solveOwnedStaged" ((PVar "scope") (PVar "rigid") (PVar "roles") (PVar "widen")) (EBlock (DoLet false false (PVar "quantifiable") (EApp (EFieldAccess (EVar "roles") "rlQuantified") (ELit LUnit))) (DoLet false false (PVar "outward") (EApp (EApp (EVar "withoutRigid") (EVar "rigid")) (EFieldAccess (EVar "roles") "rlOutward"))) (DoLet false true (PVar "holding") (ELam ((PVar "held")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "ownedSolve") (EVar "scope")) (EVar "rigid")) (EVar "outward")) (EVar "held")) (EApp (EVar "internalAuth") (EVar "roles"))) (EVar "widen")))) (DoLet false false (PVar "wanteds") (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EVar "scope") "essAuthorities") "value"))) (DoExpr (EApp (EApp (EVar "solveAuthorities") (EApp (EVar "holding") (EVar "quantifiable"))) (EVar "wanteds"))) (DoExpr (EIf (EApp (EVar "M.isEmpty") (EVar "quantifiable")) (EVar "M.empty") (EBlock (DoLet false false (PVar "eligible") (EApp (EApp (EApp (EApp (EVar "eligibleAuths") (EVar "scope")) (EVar "rigid")) (EVar "roles")) (EVar "outward"))) (DoExpr (EIf (EApp (EApp (EVar "solveUnjoined") (EApp (EVar "holding") (EVar "eligible"))) (EVar "wanteds")) (EBlock (DoLet false false (PVar "stillEligible") (EApp (EApp (EApp (EApp (EVar "eligibleAuths") (EVar "scope")) (EVar "rigid")) (EVar "roles")) (EVar "outward"))) (DoExpr (EApp (EApp (EVar "solveAuthorities") (EApp (EVar "holding") (EVar "stillEligible"))) (EVar "wanteds"))) (DoExpr (EVar "stillEligible"))) (EVar "eligible"))))))))
+(DTypeSig false "eligibleAuths" (TyFun (TyApp (TyCon "SummaryScope") (TyVar "c")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyCon "ScopeRoles") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))))
+(DFunDef false "eligibleAuths" ((PVar "scope") (PVar "rigid") (PVar "roles") (PVar "outward")) (EBlock (DoExpr (EApp (EApp (EVar "linkCycles") (ELam ((PVar "cell")) (EBinOp "&&" (EApp (EApp (EApp (EVar "ownedFlexibleAuth") (EVar "scope")) (EVar "rigid")) (EVar "cell")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "outward")))))) (EFieldAccess (EFieldAccess (EVar "scope") "essAuthorities") "value"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "residualEligible") (EVar "scope")) (EApp (EFieldAccess (EVar "roles") "rlQuantified") (ELit LUnit))) (EVar "outward")) (EVar "rigid")) (EApp (EFieldAccess (EVar "roles") "rlMemberAuths") (ELit LUnit))) (EFieldAccess (EFieldAccess (EVar "scope") "essAuthorities") "value")))))
 (DTypeSig false "residualEligible" (TyFun (TyApp (TyCon "SummaryScope") (TyVar "c")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "AuthWanted") (TyVar "c"))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))))))
 (DFunDef false "residualEligible" (PWild (PVar "quantifiable") PWild PWild PWild PWild) (EIf (EApp (EVar "M.isEmpty") (EVar "quantifiable")) (EVar "M.empty") (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "residualEligible" ((PVar "scope") (PVar "quantifiable") (PVar "outward") (PVar "rigid") (PVar "mentions") (PVar "wanteds")) (EBlock (DoLet false false (PVar "cells") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "w")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PVar "c")) (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "authvarId") (EVar "c"))) (EVar "c")) (EVar "m")))) (EVar "acc")) (EBinOp "++" (EApp (EVar "authVars") (EFieldAccess (EVar "w") "awLower")) (EApp (EVar "authVars") (EFieldAccess (EVar "w") "awUpper")))))) (EVar "M.empty")) (EVar "wanteds"))) (DoLet false false (PVar "forced") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "w")) (EIf (EApp (EVar "authIsTop") (EFieldAccess (EVar "w") "awLower")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PVar "c")) (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "authvarId") (EVar "c"))) (ELit LUnit)) (EVar "m")))) (EVar "acc")) (EApp (EVar "authVars") (EFieldAccess (EVar "w") "awUpper"))) (EVar "acc")))) (EVar "M.empty")) (EVar "wanteds"))) (DoLet false false (PVar "outside") (ELam ((PVar "id")) (EMatch (EApp (EApp (EVar "M.get") (EVar "id")) (EVar "cells")) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EApp (EVar "outsideAuth") (EVar "scope")) (EVar "outward")) (EVar "c"))) (arm (PCon "None") () (EVar "False"))))) (DoLet false false (PVar "edges") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "w")) (EApp (EApp (EVar "linkIds") (EApp (EApp (EVar "filter") (ELam ((PVar "id")) (EApp (EVar "not") (EApp (EVar "outside") (EVar "id"))))) (EApp (EVar "wantedVarIds") (EVar "w")))) (EVar "acc")))) (EVar "M.empty")) (EVar "wanteds"))) (DoExpr (EApp (EVar "snd") (EApp (EApp (EApp (EVar "M.foldWithKey") (ELam ((PTuple (PVar "seen") (PVar "acc")) (PVar "id") PWild) (EIf (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "seen")) (ETuple (EVar "seen") (EVar "acc")) (EBlock (DoLet false false (PVar "comp") (EApp (EApp (EApp (EVar "componentOf") (EVar "edges")) (EListLit (EVar "id"))) (EVar "M.empty"))) (DoLet false false (PVar "seen2") (EApp (EApp (EApp (EVar "M.foldWithKey") (ELam ((PVar "m") (PVar "k") PWild) (EApp (EApp (EApp (EVar "M.insert") (EVar "k")) (ELit LUnit)) (EVar "m")))) (EVar "seen")) (EVar "comp"))) (DoLet false false (PVar "ids") (EApp (EVar "M.keys") (EVar "comp"))) (DoLet false false (PVar "members") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "componentKeepers") (EVar "quantifiable")) (EVar "rigid")) (EVar "outside")) (EVar "forced")) (EVar "mentions")) (EVar "ids"))) (DoExpr (ETuple (EVar "seen2") (EIf (EApp (EVar "isEmptyL") (EVar "members")) (EVar "acc") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PVar "k")) (EIf (EApp (EVar "outside") (EVar "k")) (EVar "m") (EApp (EApp (EApp (EVar "M.insert") (EVar "k")) (EVar "members")) (EVar "m"))))) (EVar "acc")) (EVar "ids"))))))))) (ETuple (EVar "M.empty") (EVar "M.empty"))) (EVar "edges"))))))
@@ -2065,23 +2180,36 @@ relationProven escape rel =
 (DFunDef false "componentKeepers" ((PVar "quantifiable") (PVar "rigid") (PVar "outside") (PVar "forced") (PVar "mentions") (PVar "ids")) (EBlock (DoLet false false (PVar "locals") (EApp (EApp (EVar "filter") (ELam ((PVar "id")) (EApp (EVar "not") (EApp (EVar "outside") (EVar "id"))))) (EVar "ids"))) (DoLet false false (PVar "isForced") (EApp (EApp (EVar "anyList") (ELam ((PVar "id")) (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "forced")))) (EVar "ids"))) (DoExpr (EMatch (EVar "locals") (arm (PCons PWild PWild) ((GBool (EApp (EVar "not") (EVar "isForced")))) (EBlock (DoLet false false (PVar "keepers") (EApp (EApp (EVar "mentioningMembers") (EVar "mentions")) (EVar "locals"))) (DoLet false false (PVar "quantifiedByAll") (ELam ((PVar "id")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "rigid"))) (EBinOp "==" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EVar "id")) (EVar "quantifiable"))) (EVar "keepers"))))) (DoExpr (EIf (EApp (EApp (EVar "allList") (EVar "quantifiedByAll")) (EVar "locals")) (EVar "keepers") (EListLit))))) (arm PWild () (EListLit))))))
 (DTypeSig false "mentioningMembers" (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "mentioningMembers" ((PVar "mentions") (PVar "ids")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "index") (PCons (PVar "auths") (PVar "rest"))) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "id")) (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "auths")))) (EVar "ids")) (EBinOp "::" (EVar "index") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "index") (ELit (LInt 1)))) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "index") (ELit (LInt 1)))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "mentions"))))
-(DTypeSig false "lowerBoundsOf" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyApp (TyCon "AuthWanted") (TyVar "c")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Authority")))))))
-(DFunDef false "lowerBoundsOf" ((PVar "owned") (PVar "fixed") (PVar "w")) (EMatch (EApp (EVar "authNorm") (EFieldAccess (EVar "w") "awUpper")) (arm (PCon "AVar" (PVar "cell")) ((GBool (EApp (EVar "owned") (EVar "cell")))) (EListLit (ETuple (EVar "cell") (EFieldAccess (EVar "w") "awLower")))) (arm (PCon "AJoin" (PVar "ms")) () (EBlock (DoLet false false (PVar "settled") (ELam ((PVar "m")) (EApp (EApp (EVar "allList") (EVar "fixed")) (EApp (EVar "authVars") (EVar "m"))))) (DoExpr (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EVar "settled") (EVar "m"))))) (EVar "ms")) (arm (PList (PCon "AVar" (PVar "cell"))) ((GBool (EApp (EVar "owned") (EVar "cell")))) (EApp (EApp (EVar "map") (ELam ((PVar "lower")) (ETuple (EVar "cell") (EVar "lower")))) (EApp (EApp (EVar "filter") (EVar "settled")) (EApp (EApp (EVar "authBeyond") (EFieldAccess (EVar "w") "awLower")) (EApp (EVar "AJoin") (EApp (EApp (EVar "filter") (EVar "settled")) (EVar "ms"))))))) (arm PWild () (EListLit)))))) (arm PWild () (EListLit))))
-(DTypeSig false "solveAuthorities" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Authority") (TyCon "Authority"))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "AuthWanted") (TyVar "c"))) (TyCon "Unit")))))))
-(DFunDef false "solveAuthorities" ((PVar "owned") (PVar "fixed") (PVar "defaultable") (PVar "widen") (PVar "wanteds")) (EBlock (DoLet false false (PVar "lowers") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "bound")) (EBlock (DoLet false false (PVar "id") (EApp (EVar "authvarId") (EApp (EVar "fst") (EVar "bound")))) (DoExpr (EApp (EApp (EApp (EVar "M.insert") (EVar "id")) (ETuple (EApp (EVar "fst") (EVar "bound")) (EBinOp "::" (EApp (EVar "snd") (EVar "bound")) (EApp (EApp (EVar "lowersOf") (EVar "id")) (EVar "acc"))))) (EVar "acc")))))) (EVar "M.empty")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "lowerBoundsOf") (EVar "owned")) (EVar "fixed"))) (EVar "wanteds")))) (DoExpr (EMatch (EApp (EVar "M.keys") (EVar "lowers")) (arm (PList) () (EApp (EApp (EVar "bottomUnbounded") (EVar "defaultable")) (EVar "wanteds"))) (arm (PVar "ids") () (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "map") (EVar "intToString")) (EVar "ids"))) (DoLet false false (PVar "idOfName") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "id")) (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "intToString") (EVar "id"))) (EVar "id")) (EVar "acc")))) (EVar "M.empty")) (EVar "ids"))) (DoLet false false (PVar "edges") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "id")) (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "intToString") (EVar "id"))) (EApp (EApp (EVar "map") (EVar "intToString")) (EApp (EApp (EApp (EVar "dependencies") (EVar "owned")) (EVar "lowers")) (EApp (EVar "snd") (EApp (EApp (EVar "nodeOf") (EVar "id")) (EVar "lowers")))))) (EVar "acc")))) (EVar "M.empty")) (EVar "ids"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "members")) (EApp (EApp (EApp (EApp (EVar "solveClass") (EVar "lowers")) (EVar "idOfName")) (EVar "widen")) (EVar "members")))) (ELit LUnit)) (EApp (EApp (EVar "tarjanSCCs") (EVar "names")) (EVar "edges")))) (DoExpr (EApp (EApp (EVar "bottomUnbounded") (EVar "defaultable")) (EVar "wanteds")))))))))
+(DTypeSig false "lowerBoundsOf" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyApp (TyCon "AuthWanted") (TyVar "c")) (TyApp (TyCon "List") (TyCon "LowerBound"))))))
+(DFunDef false "lowerBoundsOf" ((PVar "owned") (PVar "fixed") (PVar "w")) (EMatch (EApp (EVar "authNorm") (EFieldAccess (EVar "w") "awUpper")) (arm (PCon "AVar" (PVar "cell")) ((GBool (EApp (EVar "owned") (EVar "cell")))) (EListLit (ERecordCreate "LowerBound" ((fa "lbCell" (EVar "cell")) (fa "lbLower" (EFieldAccess (EVar "w") "awLower")) (fa "lbJoined" (EVar "False")))))) (arm (PCon "AJoin" (PVar "ms")) () (EBlock (DoLet false false (PVar "settled") (ELam ((PVar "m")) (EApp (EApp (EVar "allList") (EVar "fixed")) (EApp (EVar "authVars") (EVar "m"))))) (DoExpr (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EVar "settled") (EVar "m"))))) (EVar "ms")) (arm (PList (PCon "AVar" (PVar "cell"))) ((GBool (EApp (EVar "owned") (EVar "cell")))) (EApp (EApp (EVar "map") (ELam ((PVar "lower")) (ERecordCreate "LowerBound" ((fa "lbCell" (EVar "cell")) (fa "lbLower" (EVar "lower")) (fa "lbJoined" (EVar "True")))))) (EApp (EApp (EVar "filter") (EVar "settled")) (EApp (EApp (EVar "authBeyond") (EFieldAccess (EVar "w") "awLower")) (EApp (EVar "AJoin") (EApp (EApp (EVar "filter") (EVar "settled")) (EVar "ms"))))))) (arm PWild () (EListLit)))))) (arm PWild () (EListLit))))
+(DData Private "LowerBound" () ((variant "LowerBound" (ConNamed (field "lbCell" (TyApp (TyCon "Ref") (TyCon "Authvar"))) (field "lbLower" (TyCon "Authority")) (field "lbJoined" (TyCon "Bool"))))) ())
+(DData Private "AuthSolve" () ((variant "AuthSolve" (ConNamed (field "asOwned" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool"))) (field "asFixed" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool"))) (field "asHeld" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))) (field "asDefaultable" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool"))) (field "asWiden" (TyFun (TyCon "Int") (TyFun (TyCon "Authority") (TyCon "Authority"))))))) ())
+(DTypeSig false "solveAuthorities" (TyFun (TyCon "AuthSolve") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "AuthWanted") (TyVar "c"))) (TyCon "Unit"))))
+(DFunDef false "solveAuthorities" ((PVar "solve") (PVar "wanteds")) (EIf (EApp (EApp (EVar "solveUnjoined") (EVar "solve")) (EVar "wanteds")) (EBlock (DoLet false false (PVar "bounds") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "lowerBoundsOf") (EFieldAccess (EVar "solve") "asOwned")) (EFieldAccess (EVar "solve") "asFixed"))) (EVar "wanteds"))) (DoLet false true (PVar "mentionsHeld") (ELam ((PVar "b")) (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "b") "lbJoined")) (EApp (EApp (EVar "anyList") (ELam ((PVar "cell")) (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EFieldAccess (EVar "solve") "asHeld")))) (EApp (EVar "authVars") (EFieldAccess (EVar "b") "lbLower")))))) (DoLet false false (PVar "underHeld") (EApp (EVar "boundedIds") (EApp (EApp (EVar "filter") (EVar "mentionsHeld")) (EVar "bounds")))) (DoExpr (EApp (EApp (EApp (EVar "solveLowerBounds") (EVar "solve")) (EVar "wanteds")) (EApp (EApp (EVar "filter") (ELam ((PVar "b")) (EApp (EVar "not") (EBinOp "&&" (EFieldAccess (EVar "b") "lbJoined") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EFieldAccess (EVar "b") "lbCell"))) (EVar "underHeld")))))) (EVar "bounds"))))) (ELit LUnit)))
+(DTypeSig false "solveUnjoined" (TyFun (TyCon "AuthSolve") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "AuthWanted") (TyVar "c"))) (TyCon "Bool"))))
+(DFunDef false "solveUnjoined" ((PVar "solve") (PVar "wanteds")) (EBlock (DoLet false false (PVar "bounds") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "lowerBoundsOf") (EFieldAccess (EVar "solve") "asOwned")) (EFieldAccess (EVar "solve") "asFixed"))) (EVar "wanteds"))) (DoLet false false (PVar "joined") (EApp (EVar "boundedIds") (EApp (EApp (EVar "filter") (ELam ((PVar "b")) (EFieldAccess (EVar "b") "lbJoined"))) (EVar "bounds")))) (DoLet false false (PVar "pending") (EApp (EVar "not") (EApp (EVar "M.isEmpty") (EVar "joined")))) (DoLet false true (PVar "unjoined") (ELam ((PVar "cell")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "joined"))))) (DoExpr (EApp (EApp (EApp (EVar "solveLowerBounds") (ERecordUpdate (EVar "solve") ((fa "asOwned" (ELam ((PVar "cell")) (EBinOp "&&" (EApp (EFieldAccess (EVar "solve") "asOwned") (EVar "cell")) (EApp (EVar "unjoined") (EVar "cell"))))) (fa "asDefaultable" (ELam ((PVar "cell")) (EBinOp "&&" (EApp (EVar "not") (EVar "pending")) (EApp (EFieldAccess (EVar "solve") "asDefaultable") (EVar "cell")))))))) (EVar "wanteds")) (EApp (EApp (EVar "filter") (ELam ((PVar "b")) (EApp (EVar "unjoined") (EFieldAccess (EVar "b") "lbCell")))) (EVar "bounds")))) (DoExpr (EVar "pending"))))
+(DTypeSig false "boundedIds" (TyFun (TyApp (TyCon "List") (TyCon "LowerBound")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))))
+(DFunDef false "boundedIds" ((PVar "bounds")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "b")) (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "authvarId") (EFieldAccess (EVar "b") "lbCell"))) (ELit LUnit)) (EVar "acc")))) (EVar "M.empty")) (EVar "bounds")))
+(DTypeSig false "solveLowerBounds" (TyFun (TyCon "AuthSolve") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "AuthWanted") (TyVar "c"))) (TyFun (TyApp (TyCon "List") (TyCon "LowerBound")) (TyCon "Unit")))))
+(DFunDef false "solveLowerBounds" ((PVar "solve") (PVar "wanteds") (PVar "bounds")) (EBlock (DoLet false false (PVar "lowers") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "b")) (EBlock (DoLet false false (PVar "id") (EApp (EVar "authvarId") (EFieldAccess (EVar "b") "lbCell"))) (DoExpr (EApp (EApp (EApp (EVar "M.insert") (EVar "id")) (ETuple (EFieldAccess (EVar "b") "lbCell") (EBinOp "::" (EFieldAccess (EVar "b") "lbLower") (EApp (EApp (EVar "lowersOf") (EVar "id")) (EVar "acc"))))) (EVar "acc")))))) (EVar "M.empty")) (EVar "bounds"))) (DoExpr (EMatch (EApp (EVar "M.keys") (EVar "lowers")) (arm (PList) () (EApp (EApp (EVar "bottomUnbounded") (EFieldAccess (EVar "solve") "asDefaultable")) (EVar "wanteds"))) (arm (PVar "ids") () (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "map") (EVar "intToString")) (EVar "ids"))) (DoLet false false (PVar "idOfName") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "id")) (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "intToString") (EVar "id"))) (EVar "id")) (EVar "acc")))) (EVar "M.empty")) (EVar "ids"))) (DoLet false false (PVar "edges") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "id")) (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "intToString") (EVar "id"))) (EApp (EApp (EVar "map") (EVar "intToString")) (EApp (EApp (EApp (EVar "dependencies") (EFieldAccess (EVar "solve") "asOwned")) (EVar "lowers")) (EApp (EVar "snd") (EApp (EApp (EVar "nodeOf") (EVar "id")) (EVar "lowers")))))) (EVar "acc")))) (EVar "M.empty")) (EVar "ids"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "members")) (EApp (EApp (EApp (EApp (EVar "solveClass") (EVar "lowers")) (EVar "idOfName")) (EFieldAccess (EVar "solve") "asWiden")) (EVar "members")))) (ELit LUnit)) (EApp (EApp (EVar "tarjanSCCs") (EVar "names")) (EVar "edges")))) (DoExpr (EApp (EApp (EVar "bottomUnbounded") (EFieldAccess (EVar "solve") "asDefaultable")) (EVar "wanteds")))))))))
 (DTypeSig false "bottomUnbounded" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "AuthWanted") (TyVar "c"))) (TyCon "Unit"))))
 (DFunDef false "bottomUnbounded" ((PVar "owned") (PVar "wanteds")) (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "w")) (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "cell")) (EIf (EBinOp "&&" (EApp (EVar "isUnboundAuth") (EVar "cell")) (EApp (EVar "owned") (EVar "cell"))) (EApp (EApp (EVar "linkAuthvar") (EVar "cell")) (EApp (EVar "AJoin") (EListLit))) (ELit LUnit)))) (ELit LUnit)) (EBinOp "++" (EApp (EVar "authVars") (EApp (EVar "authNorm") (EFieldAccess (EVar "w") "awLower"))) (EApp (EVar "authVars") (EApp (EVar "authNorm") (EFieldAccess (EVar "w") "awUpper"))))))) (ELit LUnit)) (EVar "wanteds")))
 (DTypeSig false "isUnboundAuth" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")))
 (DFunDef false "isUnboundAuth" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" PWild PWild PWild PWild PWild) () (EVar "True")) (arm (PCon "ALink" PWild PWild PWild) () (EVar "False"))))
 (DTypeSig false "lowersOf" (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyCon "Authority")))) (TyApp (TyCon "List") (TyCon "Authority")))))
 (DFunDef false "lowersOf" ((PVar "id") (PVar "m")) (EMatch (EApp (EApp (EVar "M.get") (EVar "id")) (EVar "m")) (arm (PCon "Some" (PTuple PWild (PVar "ls"))) () (EVar "ls")) (arm (PCon "None") () (EListLit))))
-(DTypeSig false "nodeOf" (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyCon "Authority")))) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyCon "Authority"))))))
+(DTypeSig false "nodeOf" (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyVar "a")))) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "nodeOf" ((PVar "id") (PVar "m")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "missing authority equation vertex"))) (EApp (EApp (EVar "M.get") (EVar "id")) (EVar "m"))))
 (DTypeSig false "dependencies" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyCon "Authority")))) (TyFun (TyApp (TyCon "List") (TyCon "Authority")) (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "dependencies" ((PVar "owned") (PVar "nodes") (PVar "ls")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "q")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "cell")) (EIf (EBinOp "&&" (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "nodes")) (EApp (EVar "owned") (EVar "cell"))) (EListLit (EApp (EVar "authvarId") (EVar "cell"))) (EListLit)))) (EApp (EVar "authVars") (EVar "q"))))) (EVar "ls")))
 (DTypeSig false "solveClass" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyCon "Authority")))) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyCon "Int")) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Authority") (TyCon "Authority"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "solveClass" (PWild PWild PWild (PList)) (ELit LUnit))
-(DFunDef false "solveClass" ((PVar "nodes") (PVar "idOfName") (PVar "widen") (PCons (PVar "first") (PVar "rest"))) (EBlock (DoLet false false (PVar "repId") (EApp (EApp (EVar "idOfVertex") (EVar "idOfName")) (EVar "first"))) (DoLet false false (PTuple (PVar "rep") PWild) (EApp (EApp (EVar "nodeOf") (EVar "repId")) (EVar "nodes"))) (DoLet false false (PVar "members") (EApp (EApp (EVar "map") (EApp (EVar "idOfVertex") (EVar "idOfName"))) (EVar "rest"))) (DoLet false false (PVar "oldest") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "id")) (EBlock (DoLet false false (PTuple (PVar "cell") PWild) (EApp (EApp (EVar "nodeOf") (EVar "id")) (EVar "nodes"))) (DoExpr (EApp (EApp (EVar "min") (EVar "acc")) (EApp (EVar "authvarLevel") (EVar "cell"))))))) (EApp (EVar "authvarLevel") (EVar "rep"))) (EVar "members"))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "id")) (EApp (EVar "authvarIsPattern") (EApp (EVar "fst") (EApp (EApp (EVar "nodeOf") (EVar "id")) (EVar "nodes")))))) (EBinOp "::" (EVar "repId") (EVar "members"))) (EApp (EVar "markAuthvarPattern") (EVar "rep")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "id")) (EBlock (DoLet false false (PTuple (PVar "cell") PWild) (EApp (EApp (EVar "nodeOf") (EVar "id")) (EVar "nodes"))) (DoExpr (EApp (EApp (EVar "linkAuthvar") (EVar "cell")) (EApp (EVar "AVar") (EVar "rep"))))))) (ELit LUnit)) (EVar "members"))) (DoLet false false (PVar "all") (EApp (EApp (EVar "flatMap") (ELam ((PVar "id")) (EApp (EVar "snd") (EApp (EApp (EVar "nodeOf") (EVar "id")) (EVar "nodes"))))) (EBinOp "::" (EVar "repId") (EVar "members")))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "filter") (ELam ((PVar "q")) (EApp (EVar "not") (EApp (EApp (EVar "isVar") (EVar "repId")) (EVar "q"))))) (EApp (EVar "joinMembers") (EApp (EVar "authJoinAll") (EVar "all"))))) (DoExpr (EMatch (EVar "kept") (arm (PList) () (ELit LUnit)) (arm PWild () (EApp (EApp (EVar "linkAuthvar") (EVar "rep")) (EApp (EApp (EVar "widen") (EVar "oldest")) (EApp (EVar "authJoinAll") (EVar "kept")))))))))
+(DFunDef false "solveClass" ((PVar "nodes") (PVar "idOfName") (PVar "widen") (PVar "members")) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EVar "map") (EApp (EVar "idOfVertex") (EVar "idOfName"))) (EVar "members"))) (DoExpr (EMatch (EApp (EApp (EVar "map") (ELam ((PVar "id")) (EApp (EVar "fst") (EApp (EApp (EVar "nodeOf") (EVar "id")) (EVar "nodes"))))) (EVar "ids")) (arm (PList) () (ELit LUnit)) (arm (PCons (PVar "rep") (PVar "rest")) () (EBlock (DoExpr (EApp (EApp (EVar "linkCycle") (EVar "rep")) (EVar "rest"))) (DoLet false false (PVar "all") (EApp (EApp (EVar "flatMap") (ELam ((PVar "id")) (EApp (EVar "snd") (EApp (EApp (EVar "nodeOf") (EVar "id")) (EVar "nodes"))))) (EVar "ids"))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "filter") (ELam ((PVar "q")) (EApp (EVar "not") (EApp (EApp (EVar "isVar") (EApp (EVar "authvarId") (EVar "rep"))) (EVar "q"))))) (EApp (EVar "joinMembers") (EApp (EVar "authJoinAll") (EVar "all"))))) (DoExpr (EMatch (EVar "kept") (arm (PList) () (ELit LUnit)) (arm PWild () (EApp (EApp (EVar "linkAuthvar") (EVar "rep")) (EApp (EApp (EVar "widen") (EApp (EVar "authvarLevel") (EVar "rep"))) (EApp (EVar "authJoinAll") (EVar "kept")))))))))))))
+(DTypeSig false "linkCycle" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyCon "Unit"))))
+(DFunDef false "linkCycle" ((PVar "rep") (PVar "others")) (EBlock (DoLet false false (PVar "oldest") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "cell")) (EApp (EApp (EVar "min") (EVar "acc")) (EApp (EVar "authvarLevel") (EVar "cell"))))) (EApp (EVar "authvarLevel") (EVar "rep"))) (EVar "others"))) (DoExpr (EApp (EApp (EApp (EVar "retainAuthAt") (EVar "M.empty")) (EVar "oldest")) (EVar "rep"))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (EVar "authvarIsPattern")) (EBinOp "::" (EVar "rep") (EVar "others"))) (EApp (EVar "markAuthvarPattern") (EVar "rep")) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "cell")) (EApp (EApp (EVar "linkAuthvar") (EVar "cell")) (EApp (EVar "AVar") (EVar "rep"))))) (EVar "others")))))
+(DTypeSig false "linkCycles" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "AuthWanted") (TyVar "c"))) (TyCon "Unit"))))
+(DFunDef false "linkCycles" ((PVar "owned") (PVar "wanteds")) (EBlock (DoLet false false (PVar "cells") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "w")) (EMatch (EApp (EVar "authNorm") (EFieldAccess (EVar "w") "awUpper")) (arm (PCon "AVar" (PVar "cell")) ((GBool (EApp (EVar "owned") (EVar "cell")))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PVar "lower")) (EMatch (EVar "lower") (arm (PCon "AVar" (PVar "other")) ((GBool (EApp (EVar "owned") (EVar "other")))) (EApp (EApp (EApp (EVar "insertBound") (EVar "cell")) (EVar "other")) (EVar "m"))) (arm PWild () (EVar "m"))))) (EVar "acc")) (EApp (EVar "joinMembers") (EFieldAccess (EVar "w") "awLower")))) (arm PWild () (EVar "acc"))))) (EVar "M.empty")) (EVar "wanteds"))) (DoLet false false (PVar "edges") (EApp (EApp (EApp (EVar "M.foldWithKey") (ELam ((PVar "acc") (PVar "id") (PVar "node")) (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "intToString") (EVar "id"))) (EApp (EApp (EVar "map") (ELam ((PVar "lower")) (EApp (EVar "intToString") (EApp (EVar "authvarId") (EVar "lower"))))) (EApp (EVar "snd") (EVar "node")))) (EVar "acc")))) (EVar "M.empty")) (EVar "cells"))) (DoLet false false (PVar "idOfName") (EApp (EApp (EApp (EVar "M.foldWithKey") (ELam ((PVar "acc") (PVar "id") PWild) (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "intToString") (EVar "id"))) (EVar "id")) (EVar "acc")))) (EVar "M.empty")) (EVar "cells"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "names")) (EMatch (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EVar "fst") (EApp (EApp (EVar "nodeOf") (EApp (EApp (EVar "idOfVertex") (EVar "idOfName")) (EVar "n"))) (EVar "cells"))))) (EVar "names")) (arm (PCons (PVar "rep") (PVar "others")) ((GBool (EApp (EVar "isNonEmptyL") (EVar "others")))) (EApp (EApp (EVar "linkCycle") (EVar "rep")) (EVar "others"))) (arm PWild () (ELit LUnit))))) (EApp (EApp (EVar "tarjanSCCs") (EApp (EVar "M.keys") (EVar "edges"))) (EVar "edges"))))))
+(DTypeSig false "insertBound" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar")))))))))
+(DFunDef false "insertBound" ((PVar "cell") (PVar "lower") (PVar "cells")) (EBlock (DoLet false false (PVar "lowers") (EApp (EApp (EApp (EVar "option") (EListLit)) (EVar "snd")) (EApp (EApp (EVar "M.get") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "cells")))) (DoLet false false (PVar "bounded") (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "authvarId") (EVar "cell"))) (ETuple (EVar "cell") (EBinOp "::" (EVar "lower") (EVar "lowers")))) (EVar "cells"))) (DoExpr (EIf (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "lower"))) (EVar "bounded")) (EVar "bounded") (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "authvarId") (EVar "lower"))) (ETuple (EVar "lower") (EListLit))) (EVar "bounded"))))))
 (DTypeSig false "idOfVertex" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyCon "Int")) (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "idOfVertex" ((PVar "idOfName") (PVar "name")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "missing authority vertex name"))) (EApp (EApp (EVar "M.get") (EVar "name")) (EVar "idOfName"))))
 (DTypeSig false "joinMembers" (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyCon "Authority"))))
@@ -2101,7 +2229,7 @@ relationProven escape rel =
 (DFunDef false "distinctFailuresGo" ((PList) PWild) (EListLit))
 (DFunDef false "distinctFailuresGo" ((PCons (PVar "f") (PVar "rest")) (PVar "seen")) (EMatch (EFieldAccess (EVar "f") "esfAuthority") (arm (PCon "Some" (PTuple (PVar "lo") (PVar "hi"))) () (EBlock (DoLet false false (PVar "a") (EApp (EVar "renderAuthority") (EVar "lo"))) (DoLet false false (PVar "b") (EApp (EVar "renderAuthority") (EVar "hi"))) (DoLet false false (PVar "key") (EIf (EApp (EVar "not") (EFieldAccess (EVar "f") "esfExact")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString ""))) (EIf (EBinOp "<=" (EVar "a") (EVar "b")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "=")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "=")) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "")))))) (DoExpr (EIf (EApp (EApp (EVar "M.has") (EVar "key")) (EVar "seen")) (EApp (EApp (EVar "distinctFailuresGo") (EVar "rest")) (EVar "seen")) (EBinOp "::" (EVar "f") (EApp (EApp (EVar "distinctFailuresGo") (EVar "rest")) (EApp (EApp (EApp (EVar "M.insert") (EVar "key")) (ELit LUnit)) (EVar "seen")))))))) (arm (PCon "None") () (EBinOp "::" (EVar "f") (EApp (EApp (EVar "distinctFailuresGo") (EVar "rest")) (EVar "seen"))))))
 (DTypeSig true "closeRootAuthorities" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Authority") (TyCon "Authority"))) (TyApp (TyCon "List") (TyApp (TyCon "SummaryFailure") (TyVar "c"))))))))
-(DFunDef false "closeRootAuthorities" ((PVar "solver") (PVar "rigid") (PVar "exported") (PVar "widen")) (EBlock (DoLet false false (PVar "wanteds") (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EVar "solver") "essRoot") "value"))) (DoLet false false (PVar "owned") (ELam ((PVar "cell")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "rigid"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "solveAuthorities") (EVar "owned")) (ELam ((PVar "cell")) (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "rigid")))) (ELam ((PVar "cell")) (EBinOp "&&" (EApp (EVar "owned") (EVar "cell")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "exported")))))) (EVar "widen")) (EVar "wanteds"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "solver") "essRoot")) (EListLit))) (DoExpr (EApp (EVar "distinctFailures") (EApp (EApp (EVar "flatMap") (ELam ((PVar "w")) (EBlock (DoLet false false (PVar "lo") (EApp (EVar "authNorm") (EFieldAccess (EVar "w") "awLower"))) (DoLet false false (PVar "hi") (EApp (EVar "authNorm") (EFieldAccess (EVar "w") "awUpper"))) (DoExpr (EIf (EApp (EApp (EVar "authSub") (EVar "lo")) (EVar "hi")) (EListLit) (EListLit (EApp (EApp (EApp (EVar "authorityFailure") (EVar "w")) (EVar "lo")) (EVar "hi")))))))) (EVar "wanteds"))))))
+(DFunDef false "closeRootAuthorities" ((PVar "solver") (PVar "rigid") (PVar "exported") (PVar "widen")) (EBlock (DoLet false false (PVar "wanteds") (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EVar "solver") "essRoot") "value"))) (DoLet false false (PVar "owned") (ELam ((PVar "cell")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "rigid"))))) (DoExpr (EApp (EApp (EVar "solveAuthorities") (ERecordCreate "AuthSolve" ((fa "asOwned" (EVar "owned")) (fa "asFixed" (ELam ((PVar "cell")) (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "rigid")))) (fa "asHeld" (EVar "M.empty")) (fa "asDefaultable" (ELam ((PVar "cell")) (EBinOp "&&" (EApp (EVar "owned") (EVar "cell")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "exported")))))) (fa "asWiden" (EVar "widen"))))) (EVar "wanteds"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "solver") "essRoot")) (EListLit))) (DoExpr (EApp (EVar "distinctFailures") (EApp (EApp (EVar "flatMap") (ELam ((PVar "w")) (EBlock (DoLet false false (PVar "lo") (EApp (EVar "authNorm") (EFieldAccess (EVar "w") "awLower"))) (DoLet false false (PVar "hi") (EApp (EVar "authNorm") (EFieldAccess (EVar "w") "awUpper"))) (DoExpr (EIf (EApp (EApp (EVar "authSub") (EVar "lo")) (EVar "hi")) (EListLit) (EListLit (EApp (EApp (EApp (EVar "authorityFailure") (EVar "w")) (EVar "lo")) (EVar "hi")))))))) (EVar "wanteds"))))))
 (DTypeSig false "authorityFailure" (TyFun (TyApp (TyCon "AuthWanted") (TyVar "c")) (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyApp (TyCon "SummaryFailure") (TyVar "c"))))))
 (DFunDef false "authorityFailure" ((PVar "w") (PVar "lo") (PVar "hi")) (ERecordCreate "SummaryFailure" ((fa "esfLower" (EApp (EApp (EVar "EffRow") (EListLit)) (EVar "None"))) (fa "esfUpper" (EApp (EApp (EVar "EffRow") (EListLit)) (EVar "None"))) (fa "esfExact" (EFieldAccess (EVar "w") "awExact")) (fa "esfContext" (EFieldAccess (EVar "w") "awContext")) (fa "esfAuthority" (EApp (EVar "Some") (ETuple (EVar "lo") (EVar "hi")))) (fa "esfWrittenUpper" (EApp (EVar "Some") (EFieldAccess (EVar "w") "awUpper"))) (fa "esfLabel" (EFieldAccess (EVar "w") "awLabel")) (fa "esfResidualOf" (EFieldAccess (EVar "w") "awResidualOf")))))
 (DTypeSig false "outerLeaf" (TyFun (TyApp (TyCon "SummaryScope") (TyVar "c")) (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "Bool"))))
@@ -2282,14 +2410,16 @@ relationProven escape rel =
 (DFunDef false "localRigidAuth" (PWild (PVar "rigid") (PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") PWild PWild PWild PWild) () (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "rigid"))) (arm (PCon "ALink" PWild PWild PWild) () (EVar "False"))))
 (DTypeSig false "binderAuth" (TyFun (TyApp (TyCon "SummaryScope") (TyVar "c")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyCon "ScopeRoles") (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")))))))
 (DFunDef false "binderAuth" ((PVar "scope") (PVar "rigid") (PVar "outward") (PVar "roles") (PVar "cell")) (EMatch (EFieldAccess (EVar "roles") "rlTyped") (arm (PCon "Some" (PVar "typed")) () (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "level") PWild PWild PWild) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "typed")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "outward")))) (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "rigid")) (EBinOp ">=" (EVar "level") (EFieldAccess (EVar "scope") "essLevel"))) (EApp (EApp (EApp (EVar "ownedFlexibleAuth") (EVar "scope")) (EVar "rigid")) (EVar "cell"))))) (arm (PCon "ALink" PWild PWild PWild) () (EVar "False")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "localRigidAuth") (EVar "scope")) (EVar "rigid")) (EVar "cell")))))
-(DTypeSig false "solveOwnedAuthorities" (TyFun (TyApp (TyCon "SummaryScope") (TyVar "c")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Authority") (TyCon "Authority"))) (TyCon "Unit"))))))))
-(DFunDef false "solveOwnedAuthorities" ((PVar "scope") (PVar "rigid") (PVar "outward") (PVar "held") (PVar "internal") (PVar "widen")) (EBlock (DoLet false false (PVar "owned") (ELam ((PVar "cell")) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EApp (EVar "ownedFlexibleAuth") (EVar "scope")) (EVar "rigid")) (EVar "cell")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "held")))) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "outward")))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "solveAuthorities") (EVar "owned")) (ELam ((PVar "cell")) (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "rigid")))) (ELam ((PVar "cell")) (EBinOp "&&" (EApp (EVar "owned") (EVar "cell")) (EApp (EVar "internal") (EVar "cell"))))) (EVar "widen")) (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EVar "scope") "essAuthorities") "value"))))))
+(DTypeSig false "ownedSolve" (TyFun (TyApp (TyCon "SummaryScope") (TyVar "c")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Authority") (TyCon "Authority"))) (TyCon "AuthSolve"))))))))
+(DFunDef false "ownedSolve" ((PVar "scope") (PVar "rigid") (PVar "outward") (PVar "held") (PVar "internal") (PVar "widen")) (EBlock (DoLet false false (PVar "owned") (ELam ((PVar "cell")) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EApp (EVar "ownedFlexibleAuth") (EVar "scope")) (EVar "rigid")) (EVar "cell")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "held")))) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "outward")))))) (DoExpr (ERecordCreate "AuthSolve" ((fa "asOwned" (EVar "owned")) (fa "asFixed" (ELam ((PVar "cell")) (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "rigid")))) (fa "asHeld" (EVar "held")) (fa "asDefaultable" (ELam ((PVar "cell")) (EBinOp "&&" (EApp (EVar "owned") (EVar "cell")) (EApp (EVar "internal") (EVar "cell"))))) (fa "asWiden" (EVar "widen")))))))
 (DTypeSig false "withoutRigid" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))))
 (DFunDef false "withoutRigid" ((PVar "rigid") (PVar "outward")) (EApp (EApp (EApp (EVar "M.foldWithKey") (ELam ((PVar "acc") (PVar "id") PWild) (EIf (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "rigid")) (EVar "acc") (EApp (EApp (EApp (EVar "M.insert") (EVar "id")) (ELit LUnit)) (EVar "acc"))))) (EVar "M.empty")) (EVar "outward")))
 (DTypeSig false "outsideAuth" (TyFun (TyApp (TyCon "SummaryScope") (TyVar "c")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")))))
 (DFunDef false "outsideAuth" ((PVar "scope") (PVar "outward") (PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" (PVar "id") (PVar "level") PWild PWild PWild) () (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "outward")) (EBinOp "<" (EVar "level") (EFieldAccess (EVar "scope") "essLevel"))) (EBinOp "<=" (EVar "id") (EFieldAccess (EVar "scope") "essEffvarFloor")))) (arm (PCon "ALink" PWild PWild PWild) () (EVar "False"))))
 (DTypeSig false "solveOwnedStaged" (TyFun (TyApp (TyCon "SummaryScope") (TyVar "c")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyCon "ScopeRoles") (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Authority") (TyCon "Authority"))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))))
-(DFunDef false "solveOwnedStaged" ((PVar "scope") (PVar "rigid") (PVar "roles") (PVar "widen")) (EBlock (DoLet false false (PVar "quantifiable") (EApp (EFieldAccess (EVar "roles") "rlQuantified") (ELit LUnit))) (DoExpr (EIf (EApp (EVar "M.isEmpty") (EVar "quantifiable")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "solveOwnedAuthorities") (EVar "scope")) (EVar "rigid")) (EApp (EApp (EVar "withoutRigid") (EVar "rigid")) (EFieldAccess (EVar "roles") "rlOutward"))) (EVar "M.empty")) (EApp (EVar "internalAuth") (EVar "roles"))) (EVar "widen"))) (DoExpr (EVar "M.empty"))) (EBlock (DoLet false false (PVar "outward") (EApp (EApp (EVar "withoutRigid") (EVar "rigid")) (EFieldAccess (EVar "roles") "rlOutward"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "solveOwnedAuthorities") (EVar "scope")) (EVar "rigid")) (EVar "outward")) (EVar "quantifiable")) (EApp (EVar "internalAuth") (EVar "roles"))) (EVar "widen"))) (DoLet false false (PVar "eligible") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "residualEligible") (EVar "scope")) (EApp (EFieldAccess (EVar "roles") "rlQuantified") (ELit LUnit))) (EVar "outward")) (EVar "rigid")) (EApp (EFieldAccess (EVar "roles") "rlMemberAuths") (ELit LUnit))) (EFieldAccess (EFieldAccess (EVar "scope") "essAuthorities") "value"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "solveOwnedAuthorities") (EVar "scope")) (EVar "rigid")) (EVar "outward")) (EVar "eligible")) (EApp (EVar "internalAuth") (EVar "roles"))) (EVar "widen"))) (DoExpr (EVar "eligible")))))))
+(DFunDef false "solveOwnedStaged" ((PVar "scope") (PVar "rigid") (PVar "roles") (PVar "widen")) (EBlock (DoLet false false (PVar "quantifiable") (EApp (EFieldAccess (EVar "roles") "rlQuantified") (ELit LUnit))) (DoLet false false (PVar "outward") (EApp (EApp (EVar "withoutRigid") (EVar "rigid")) (EFieldAccess (EVar "roles") "rlOutward"))) (DoLet false true (PVar "holding") (ELam ((PVar "held")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "ownedSolve") (EVar "scope")) (EVar "rigid")) (EVar "outward")) (EVar "held")) (EApp (EVar "internalAuth") (EVar "roles"))) (EVar "widen")))) (DoLet false false (PVar "wanteds") (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EVar "scope") "essAuthorities") "value"))) (DoExpr (EApp (EApp (EVar "solveAuthorities") (EApp (EVar "holding") (EVar "quantifiable"))) (EVar "wanteds"))) (DoExpr (EIf (EApp (EVar "M.isEmpty") (EVar "quantifiable")) (EVar "M.empty") (EBlock (DoLet false false (PVar "eligible") (EApp (EApp (EApp (EApp (EVar "eligibleAuths") (EVar "scope")) (EVar "rigid")) (EVar "roles")) (EVar "outward"))) (DoExpr (EIf (EApp (EApp (EVar "solveUnjoined") (EApp (EVar "holding") (EVar "eligible"))) (EVar "wanteds")) (EBlock (DoLet false false (PVar "stillEligible") (EApp (EApp (EApp (EApp (EVar "eligibleAuths") (EVar "scope")) (EVar "rigid")) (EVar "roles")) (EVar "outward"))) (DoExpr (EApp (EApp (EVar "solveAuthorities") (EApp (EVar "holding") (EVar "stillEligible"))) (EVar "wanteds"))) (DoExpr (EVar "stillEligible"))) (EVar "eligible"))))))))
+(DTypeSig false "eligibleAuths" (TyFun (TyApp (TyCon "SummaryScope") (TyVar "c")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyCon "ScopeRoles") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))))
+(DFunDef false "eligibleAuths" ((PVar "scope") (PVar "rigid") (PVar "roles") (PVar "outward")) (EBlock (DoExpr (EApp (EApp (EVar "linkCycles") (ELam ((PVar "cell")) (EBinOp "&&" (EApp (EApp (EApp (EVar "ownedFlexibleAuth") (EVar "scope")) (EVar "rigid")) (EVar "cell")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "outward")))))) (EFieldAccess (EFieldAccess (EVar "scope") "essAuthorities") "value"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "residualEligible") (EVar "scope")) (EApp (EFieldAccess (EVar "roles") "rlQuantified") (ELit LUnit))) (EVar "outward")) (EVar "rigid")) (EApp (EFieldAccess (EVar "roles") "rlMemberAuths") (ELit LUnit))) (EFieldAccess (EFieldAccess (EVar "scope") "essAuthorities") "value")))))
 (DTypeSig false "residualEligible" (TyFun (TyApp (TyCon "SummaryScope") (TyVar "c")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "AuthWanted") (TyVar "c"))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))))))
 (DFunDef false "residualEligible" (PWild (PVar "quantifiable") PWild PWild PWild PWild) (EIf (EApp (EVar "M.isEmpty") (EVar "quantifiable")) (EVar "M.empty") (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "residualEligible" ((PVar "scope") (PVar "quantifiable") (PVar "outward") (PVar "rigid") (PVar "mentions") (PVar "wanteds")) (EBlock (DoLet false false (PVar "cells") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "w")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PVar "c")) (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "authvarId") (EVar "c"))) (EVar "c")) (EVar "m")))) (EVar "acc")) (EBinOp "++" (EApp (EVar "authVars") (EFieldAccess (EVar "w") "awLower")) (EApp (EVar "authVars") (EFieldAccess (EVar "w") "awUpper")))))) (EVar "M.empty")) (EVar "wanteds"))) (DoLet false false (PVar "forced") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "w")) (EIf (EApp (EVar "authIsTop") (EFieldAccess (EVar "w") "awLower")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PVar "c")) (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "authvarId") (EVar "c"))) (ELit LUnit)) (EVar "m")))) (EVar "acc")) (EApp (EVar "authVars") (EFieldAccess (EVar "w") "awUpper"))) (EVar "acc")))) (EVar "M.empty")) (EVar "wanteds"))) (DoLet false false (PVar "outside") (ELam ((PVar "id")) (EMatch (EApp (EApp (EVar "M.get") (EVar "id")) (EVar "cells")) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EApp (EVar "outsideAuth") (EVar "scope")) (EVar "outward")) (EVar "c"))) (arm (PCon "None") () (EVar "False"))))) (DoLet false false (PVar "edges") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "w")) (EApp (EApp (EVar "linkIds") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "id")) (EApp (EVar "not") (EApp (EVar "outside") (EVar "id"))))) (EApp (EVar "wantedVarIds") (EVar "w")))) (EVar "acc")))) (EVar "M.empty")) (EVar "wanteds"))) (DoExpr (EApp (EVar "snd") (EApp (EApp (EApp (EVar "M.foldWithKey") (ELam ((PTuple (PVar "seen") (PVar "acc")) (PVar "id") PWild) (EIf (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "seen")) (ETuple (EVar "seen") (EVar "acc")) (EBlock (DoLet false false (PVar "comp") (EApp (EApp (EApp (EVar "componentOf") (EVar "edges")) (EListLit (EVar "id"))) (EVar "M.empty"))) (DoLet false false (PVar "seen2") (EApp (EApp (EApp (EVar "M.foldWithKey") (ELam ((PVar "m") (PVar "k") PWild) (EApp (EApp (EApp (EVar "M.insert") (EVar "k")) (ELit LUnit)) (EVar "m")))) (EVar "seen")) (EVar "comp"))) (DoLet false false (PVar "ids") (EApp (EVar "M.keys") (EVar "comp"))) (DoLet false false (PVar "members") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "componentKeepers") (EVar "quantifiable")) (EVar "rigid")) (EVar "outside")) (EVar "forced")) (EVar "mentions")) (EVar "ids"))) (DoExpr (ETuple (EVar "seen2") (EIf (EApp (EVar "isEmptyL") (EVar "members")) (EVar "acc") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PVar "k")) (EIf (EApp (EVar "outside") (EVar "k")) (EVar "m") (EApp (EApp (EApp (EVar "M.insert") (EVar "k")) (EVar "members")) (EVar "m"))))) (EVar "acc")) (EVar "ids"))))))))) (ETuple (EVar "M.empty") (EVar "M.empty"))) (EVar "edges"))))))
@@ -2306,23 +2436,36 @@ relationProven escape rel =
 (DFunDef false "componentKeepers" ((PVar "quantifiable") (PVar "rigid") (PVar "outside") (PVar "forced") (PVar "mentions") (PVar "ids")) (EBlock (DoLet false false (PVar "locals") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "id")) (EApp (EVar "not") (EApp (EVar "outside") (EVar "id"))))) (EVar "ids"))) (DoLet false false (PVar "isForced") (EApp (EApp (EVar "anyList") (ELam ((PVar "id")) (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "forced")))) (EVar "ids"))) (DoExpr (EMatch (EVar "locals") (arm (PCons PWild PWild) ((GBool (EApp (EVar "not") (EVar "isForced")))) (EBlock (DoLet false false (PVar "keepers") (EApp (EApp (EVar "mentioningMembers") (EVar "mentions")) (EVar "locals"))) (DoLet false false (PVar "quantifiedByAll") (ELam ((PVar "id")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "rigid"))) (EBinOp "==" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "M.get") (EVar "id")) (EVar "quantifiable"))) (EVar "keepers"))))) (DoExpr (EIf (EApp (EApp (EVar "allList") (EVar "quantifiedByAll")) (EVar "locals")) (EVar "keepers") (EListLit))))) (arm PWild () (EListLit))))))
 (DTypeSig false "mentioningMembers" (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "mentioningMembers" ((PVar "mentions") (PVar "ids")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "index") (PCons (PVar "auths") (PVar "rest"))) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "id")) (EApp (EApp (EVar "M.has") (EVar "id")) (EVar "auths")))) (EVar "ids")) (EBinOp "::" (EMethodRef "index") (EApp (EApp (EVar "go") (EBinOp "+" (EMethodRef "index") (ELit (LInt 1)))) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EBinOp "+" (EMethodRef "index") (ELit (LInt 1)))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "mentions"))))
-(DTypeSig false "lowerBoundsOf" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyApp (TyCon "AuthWanted") (TyVar "c")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Authority")))))))
-(DFunDef false "lowerBoundsOf" ((PVar "owned") (PVar "fixed") (PVar "w")) (EMatch (EApp (EVar "authNorm") (EFieldAccess (EVar "w") "awUpper")) (arm (PCon "AVar" (PVar "cell")) ((GBool (EApp (EVar "owned") (EVar "cell")))) (EListLit (ETuple (EVar "cell") (EFieldAccess (EVar "w") "awLower")))) (arm (PCon "AJoin" (PVar "ms")) () (EBlock (DoLet false false (PVar "settled") (ELam ((PVar "m")) (EApp (EApp (EVar "allList") (EVar "fixed")) (EApp (EVar "authVars") (EVar "m"))))) (DoExpr (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EVar "settled") (EVar "m"))))) (EVar "ms")) (arm (PList (PCon "AVar" (PVar "cell"))) ((GBool (EApp (EVar "owned") (EVar "cell")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "lower")) (ETuple (EVar "cell") (EVar "lower")))) (EApp (EApp (EMethodRef "filter") (EVar "settled")) (EApp (EApp (EVar "authBeyond") (EFieldAccess (EVar "w") "awLower")) (EApp (EVar "AJoin") (EApp (EApp (EMethodRef "filter") (EVar "settled")) (EVar "ms"))))))) (arm PWild () (EListLit)))))) (arm PWild () (EListLit))))
-(DTypeSig false "solveAuthorities" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Authority") (TyCon "Authority"))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "AuthWanted") (TyVar "c"))) (TyCon "Unit")))))))
-(DFunDef false "solveAuthorities" ((PVar "owned") (PVar "fixed") (PVar "defaultable") (PVar "widen") (PVar "wanteds")) (EBlock (DoLet false false (PVar "lowers") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "bound")) (EBlock (DoLet false false (PVar "id") (EApp (EVar "authvarId") (EApp (EVar "fst") (EVar "bound")))) (DoExpr (EApp (EApp (EApp (EVar "M.insert") (EVar "id")) (ETuple (EApp (EVar "fst") (EVar "bound")) (EBinOp "::" (EApp (EVar "snd") (EVar "bound")) (EApp (EApp (EVar "lowersOf") (EVar "id")) (EVar "acc"))))) (EVar "acc")))))) (EVar "M.empty")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "lowerBoundsOf") (EVar "owned")) (EVar "fixed"))) (EVar "wanteds")))) (DoExpr (EMatch (EApp (EVar "M.keys") (EVar "lowers")) (arm (PList) () (EApp (EApp (EVar "bottomUnbounded") (EVar "defaultable")) (EVar "wanteds"))) (arm (PVar "ids") () (EBlock (DoLet false false (PVar "names") (EApp (EApp (EMethodRef "map") (EVar "intToString")) (EVar "ids"))) (DoLet false false (PVar "idOfName") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "id")) (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "intToString") (EVar "id"))) (EVar "id")) (EVar "acc")))) (EVar "M.empty")) (EVar "ids"))) (DoLet false false (PVar "edges") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "id")) (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "intToString") (EVar "id"))) (EApp (EApp (EMethodRef "map") (EVar "intToString")) (EApp (EApp (EApp (EVar "dependencies") (EVar "owned")) (EVar "lowers")) (EApp (EVar "snd") (EApp (EApp (EVar "nodeOf") (EVar "id")) (EVar "lowers")))))) (EVar "acc")))) (EVar "M.empty")) (EVar "ids"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "members")) (EApp (EApp (EApp (EApp (EVar "solveClass") (EVar "lowers")) (EVar "idOfName")) (EVar "widen")) (EVar "members")))) (ELit LUnit)) (EApp (EApp (EVar "tarjanSCCs") (EVar "names")) (EVar "edges")))) (DoExpr (EApp (EApp (EVar "bottomUnbounded") (EVar "defaultable")) (EVar "wanteds")))))))))
+(DTypeSig false "lowerBoundsOf" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyApp (TyCon "AuthWanted") (TyVar "c")) (TyApp (TyCon "List") (TyCon "LowerBound"))))))
+(DFunDef false "lowerBoundsOf" ((PVar "owned") (PVar "fixed") (PVar "w")) (EMatch (EApp (EVar "authNorm") (EFieldAccess (EVar "w") "awUpper")) (arm (PCon "AVar" (PVar "cell")) ((GBool (EApp (EVar "owned") (EVar "cell")))) (EListLit (ERecordCreate "LowerBound" ((fa "lbCell" (EVar "cell")) (fa "lbLower" (EFieldAccess (EVar "w") "awLower")) (fa "lbJoined" (EVar "False")))))) (arm (PCon "AJoin" (PVar "ms")) () (EBlock (DoLet false false (PVar "settled") (ELam ((PVar "m")) (EApp (EApp (EVar "allList") (EVar "fixed")) (EApp (EVar "authVars") (EVar "m"))))) (DoExpr (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EVar "settled") (EVar "m"))))) (EVar "ms")) (arm (PList (PCon "AVar" (PVar "cell"))) ((GBool (EApp (EVar "owned") (EVar "cell")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "lower")) (ERecordCreate "LowerBound" ((fa "lbCell" (EVar "cell")) (fa "lbLower" (EVar "lower")) (fa "lbJoined" (EVar "True")))))) (EApp (EApp (EMethodRef "filter") (EVar "settled")) (EApp (EApp (EVar "authBeyond") (EFieldAccess (EVar "w") "awLower")) (EApp (EVar "AJoin") (EApp (EApp (EMethodRef "filter") (EVar "settled")) (EVar "ms"))))))) (arm PWild () (EListLit)))))) (arm PWild () (EListLit))))
+(DData Private "LowerBound" () ((variant "LowerBound" (ConNamed (field "lbCell" (TyApp (TyCon "Ref") (TyCon "Authvar"))) (field "lbLower" (TyCon "Authority")) (field "lbJoined" (TyCon "Bool"))))) ())
+(DData Private "AuthSolve" () ((variant "AuthSolve" (ConNamed (field "asOwned" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool"))) (field "asFixed" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool"))) (field "asHeld" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))) (field "asDefaultable" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool"))) (field "asWiden" (TyFun (TyCon "Int") (TyFun (TyCon "Authority") (TyCon "Authority"))))))) ())
+(DTypeSig false "solveAuthorities" (TyFun (TyCon "AuthSolve") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "AuthWanted") (TyVar "c"))) (TyCon "Unit"))))
+(DFunDef false "solveAuthorities" ((PVar "solve") (PVar "wanteds")) (EIf (EApp (EApp (EVar "solveUnjoined") (EVar "solve")) (EVar "wanteds")) (EBlock (DoLet false false (PVar "bounds") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "lowerBoundsOf") (EFieldAccess (EVar "solve") "asOwned")) (EFieldAccess (EVar "solve") "asFixed"))) (EVar "wanteds"))) (DoLet false true (PVar "mentionsHeld") (ELam ((PVar "b")) (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "b") "lbJoined")) (EApp (EApp (EVar "anyList") (ELam ((PVar "cell")) (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EFieldAccess (EVar "solve") "asHeld")))) (EApp (EVar "authVars") (EFieldAccess (EVar "b") "lbLower")))))) (DoLet false false (PVar "underHeld") (EApp (EVar "boundedIds") (EApp (EApp (EMethodRef "filter") (EVar "mentionsHeld")) (EVar "bounds")))) (DoExpr (EApp (EApp (EApp (EVar "solveLowerBounds") (EVar "solve")) (EVar "wanteds")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "b")) (EApp (EVar "not") (EBinOp "&&" (EFieldAccess (EVar "b") "lbJoined") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EFieldAccess (EVar "b") "lbCell"))) (EVar "underHeld")))))) (EVar "bounds"))))) (ELit LUnit)))
+(DTypeSig false "solveUnjoined" (TyFun (TyCon "AuthSolve") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "AuthWanted") (TyVar "c"))) (TyCon "Bool"))))
+(DFunDef false "solveUnjoined" ((PVar "solve") (PVar "wanteds")) (EBlock (DoLet false false (PVar "bounds") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "lowerBoundsOf") (EFieldAccess (EVar "solve") "asOwned")) (EFieldAccess (EVar "solve") "asFixed"))) (EVar "wanteds"))) (DoLet false false (PVar "joined") (EApp (EVar "boundedIds") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "b")) (EFieldAccess (EVar "b") "lbJoined"))) (EVar "bounds")))) (DoLet false false (PVar "pending") (EApp (EVar "not") (EApp (EVar "M.isEmpty") (EVar "joined")))) (DoLet false true (PVar "unjoined") (ELam ((PVar "cell")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "joined"))))) (DoExpr (EApp (EApp (EApp (EVar "solveLowerBounds") (ERecordUpdate (EVar "solve") ((fa "asOwned" (ELam ((PVar "cell")) (EBinOp "&&" (EApp (EFieldAccess (EVar "solve") "asOwned") (EVar "cell")) (EApp (EVar "unjoined") (EVar "cell"))))) (fa "asDefaultable" (ELam ((PVar "cell")) (EBinOp "&&" (EApp (EVar "not") (EVar "pending")) (EApp (EFieldAccess (EVar "solve") "asDefaultable") (EVar "cell")))))))) (EVar "wanteds")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "b")) (EApp (EVar "unjoined") (EFieldAccess (EVar "b") "lbCell")))) (EVar "bounds")))) (DoExpr (EVar "pending"))))
+(DTypeSig false "boundedIds" (TyFun (TyApp (TyCon "List") (TyCon "LowerBound")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))))
+(DFunDef false "boundedIds" ((PVar "bounds")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "b")) (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "authvarId") (EFieldAccess (EVar "b") "lbCell"))) (ELit LUnit)) (EVar "acc")))) (EVar "M.empty")) (EVar "bounds")))
+(DTypeSig false "solveLowerBounds" (TyFun (TyCon "AuthSolve") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "AuthWanted") (TyVar "c"))) (TyFun (TyApp (TyCon "List") (TyCon "LowerBound")) (TyCon "Unit")))))
+(DFunDef false "solveLowerBounds" ((PVar "solve") (PVar "wanteds") (PVar "bounds")) (EBlock (DoLet false false (PVar "lowers") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "b")) (EBlock (DoLet false false (PVar "id") (EApp (EVar "authvarId") (EFieldAccess (EVar "b") "lbCell"))) (DoExpr (EApp (EApp (EApp (EVar "M.insert") (EVar "id")) (ETuple (EFieldAccess (EVar "b") "lbCell") (EBinOp "::" (EFieldAccess (EVar "b") "lbLower") (EApp (EApp (EVar "lowersOf") (EVar "id")) (EVar "acc"))))) (EVar "acc")))))) (EVar "M.empty")) (EVar "bounds"))) (DoExpr (EMatch (EApp (EVar "M.keys") (EVar "lowers")) (arm (PList) () (EApp (EApp (EVar "bottomUnbounded") (EFieldAccess (EVar "solve") "asDefaultable")) (EVar "wanteds"))) (arm (PVar "ids") () (EBlock (DoLet false false (PVar "names") (EApp (EApp (EMethodRef "map") (EVar "intToString")) (EVar "ids"))) (DoLet false false (PVar "idOfName") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "id")) (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "intToString") (EVar "id"))) (EVar "id")) (EVar "acc")))) (EVar "M.empty")) (EVar "ids"))) (DoLet false false (PVar "edges") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "id")) (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "intToString") (EVar "id"))) (EApp (EApp (EMethodRef "map") (EVar "intToString")) (EApp (EApp (EApp (EVar "dependencies") (EFieldAccess (EVar "solve") "asOwned")) (EVar "lowers")) (EApp (EVar "snd") (EApp (EApp (EVar "nodeOf") (EVar "id")) (EVar "lowers")))))) (EVar "acc")))) (EVar "M.empty")) (EVar "ids"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "members")) (EApp (EApp (EApp (EApp (EVar "solveClass") (EVar "lowers")) (EVar "idOfName")) (EFieldAccess (EVar "solve") "asWiden")) (EVar "members")))) (ELit LUnit)) (EApp (EApp (EVar "tarjanSCCs") (EVar "names")) (EVar "edges")))) (DoExpr (EApp (EApp (EVar "bottomUnbounded") (EFieldAccess (EVar "solve") "asDefaultable")) (EVar "wanteds")))))))))
 (DTypeSig false "bottomUnbounded" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "AuthWanted") (TyVar "c"))) (TyCon "Unit"))))
 (DFunDef false "bottomUnbounded" ((PVar "owned") (PVar "wanteds")) (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "w")) (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "cell")) (EIf (EBinOp "&&" (EApp (EVar "isUnboundAuth") (EVar "cell")) (EApp (EVar "owned") (EVar "cell"))) (EApp (EApp (EVar "linkAuthvar") (EVar "cell")) (EApp (EVar "AJoin") (EListLit))) (ELit LUnit)))) (ELit LUnit)) (EBinOp "++" (EApp (EVar "authVars") (EApp (EVar "authNorm") (EFieldAccess (EVar "w") "awLower"))) (EApp (EVar "authVars") (EApp (EVar "authNorm") (EFieldAccess (EVar "w") "awUpper"))))))) (ELit LUnit)) (EVar "wanteds")))
 (DTypeSig false "isUnboundAuth" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")))
 (DFunDef false "isUnboundAuth" ((PVar "cell")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "AUnbound" PWild PWild PWild PWild PWild) () (EVar "True")) (arm (PCon "ALink" PWild PWild PWild) () (EVar "False"))))
 (DTypeSig false "lowersOf" (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyCon "Authority")))) (TyApp (TyCon "List") (TyCon "Authority")))))
 (DFunDef false "lowersOf" ((PVar "id") (PVar "m")) (EMatch (EApp (EApp (EVar "M.get") (EVar "id")) (EVar "m")) (arm (PCon "Some" (PTuple PWild (PVar "ls"))) () (EVar "ls")) (arm (PCon "None") () (EListLit))))
-(DTypeSig false "nodeOf" (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyCon "Authority")))) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyCon "Authority"))))))
+(DTypeSig false "nodeOf" (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyVar "a")))) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "nodeOf" ((PVar "id") (PVar "m")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "missing authority equation vertex"))) (EApp (EApp (EVar "M.get") (EVar "id")) (EVar "m"))))
 (DTypeSig false "dependencies" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyCon "Authority")))) (TyFun (TyApp (TyCon "List") (TyCon "Authority")) (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "dependencies" ((PVar "owned") (PVar "nodes") (PVar "ls")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "q")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "cell")) (EIf (EBinOp "&&" (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "nodes")) (EApp (EVar "owned") (EVar "cell"))) (EListLit (EApp (EVar "authvarId") (EVar "cell"))) (EListLit)))) (EApp (EVar "authVars") (EVar "q"))))) (EVar "ls")))
 (DTypeSig false "solveClass" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyCon "Authority")))) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyCon "Int")) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Authority") (TyCon "Authority"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "solveClass" (PWild PWild PWild (PList)) (ELit LUnit))
-(DFunDef false "solveClass" ((PVar "nodes") (PVar "idOfName") (PVar "widen") (PCons (PVar "first") (PVar "rest"))) (EBlock (DoLet false false (PVar "repId") (EApp (EApp (EVar "idOfVertex") (EVar "idOfName")) (EVar "first"))) (DoLet false false (PTuple (PVar "rep") PWild) (EApp (EApp (EVar "nodeOf") (EVar "repId")) (EVar "nodes"))) (DoLet false false (PVar "members") (EApp (EApp (EMethodRef "map") (EApp (EVar "idOfVertex") (EVar "idOfName"))) (EVar "rest"))) (DoLet false false (PVar "oldest") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "id")) (EBlock (DoLet false false (PTuple (PVar "cell") PWild) (EApp (EApp (EVar "nodeOf") (EVar "id")) (EVar "nodes"))) (DoExpr (EApp (EApp (EMethodRef "min") (EVar "acc")) (EApp (EVar "authvarLevel") (EVar "cell"))))))) (EApp (EVar "authvarLevel") (EVar "rep"))) (EVar "members"))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "id")) (EApp (EVar "authvarIsPattern") (EApp (EVar "fst") (EApp (EApp (EVar "nodeOf") (EVar "id")) (EVar "nodes")))))) (EBinOp "::" (EVar "repId") (EVar "members"))) (EApp (EVar "markAuthvarPattern") (EVar "rep")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "id")) (EBlock (DoLet false false (PTuple (PVar "cell") PWild) (EApp (EApp (EVar "nodeOf") (EVar "id")) (EVar "nodes"))) (DoExpr (EApp (EApp (EVar "linkAuthvar") (EVar "cell")) (EApp (EVar "AVar") (EVar "rep"))))))) (ELit LUnit)) (EVar "members"))) (DoLet false false (PVar "all") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "id")) (EApp (EVar "snd") (EApp (EApp (EVar "nodeOf") (EVar "id")) (EVar "nodes"))))) (EBinOp "::" (EVar "repId") (EVar "members")))) (DoLet false false (PVar "kept") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "q")) (EApp (EVar "not") (EApp (EApp (EVar "isVar") (EVar "repId")) (EVar "q"))))) (EApp (EVar "joinMembers") (EApp (EVar "authJoinAll") (EDictApp "all"))))) (DoExpr (EMatch (EVar "kept") (arm (PList) () (ELit LUnit)) (arm PWild () (EApp (EApp (EVar "linkAuthvar") (EVar "rep")) (EApp (EApp (EVar "widen") (EVar "oldest")) (EApp (EVar "authJoinAll") (EVar "kept")))))))))
+(DFunDef false "solveClass" ((PVar "nodes") (PVar "idOfName") (PVar "widen") (PVar "members")) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EMethodRef "map") (EApp (EVar "idOfVertex") (EVar "idOfName"))) (EVar "members"))) (DoExpr (EMatch (EApp (EApp (EMethodRef "map") (ELam ((PVar "id")) (EApp (EVar "fst") (EApp (EApp (EVar "nodeOf") (EVar "id")) (EVar "nodes"))))) (EVar "ids")) (arm (PList) () (ELit LUnit)) (arm (PCons (PVar "rep") (PVar "rest")) () (EBlock (DoExpr (EApp (EApp (EVar "linkCycle") (EVar "rep")) (EVar "rest"))) (DoLet false false (PVar "all") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "id")) (EApp (EVar "snd") (EApp (EApp (EVar "nodeOf") (EVar "id")) (EVar "nodes"))))) (EVar "ids"))) (DoLet false false (PVar "kept") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "q")) (EApp (EVar "not") (EApp (EApp (EVar "isVar") (EApp (EVar "authvarId") (EVar "rep"))) (EVar "q"))))) (EApp (EVar "joinMembers") (EApp (EVar "authJoinAll") (EDictApp "all"))))) (DoExpr (EMatch (EVar "kept") (arm (PList) () (ELit LUnit)) (arm PWild () (EApp (EApp (EVar "linkAuthvar") (EVar "rep")) (EApp (EApp (EVar "widen") (EApp (EVar "authvarLevel") (EVar "rep"))) (EApp (EVar "authJoinAll") (EVar "kept")))))))))))))
+(DTypeSig false "linkCycle" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyCon "Unit"))))
+(DFunDef false "linkCycle" ((PVar "rep") (PVar "others")) (EBlock (DoLet false false (PVar "oldest") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "cell")) (EApp (EApp (EMethodRef "min") (EVar "acc")) (EApp (EVar "authvarLevel") (EVar "cell"))))) (EApp (EVar "authvarLevel") (EVar "rep"))) (EVar "others"))) (DoExpr (EApp (EApp (EApp (EVar "retainAuthAt") (EVar "M.empty")) (EVar "oldest")) (EVar "rep"))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (EVar "authvarIsPattern")) (EBinOp "::" (EVar "rep") (EVar "others"))) (EApp (EVar "markAuthvarPattern") (EVar "rep")) (ELit LUnit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "cell")) (EApp (EApp (EVar "linkAuthvar") (EVar "cell")) (EApp (EVar "AVar") (EVar "rep"))))) (EVar "others")))))
+(DTypeSig false "linkCycles" (TyFun (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "AuthWanted") (TyVar "c"))) (TyCon "Unit"))))
+(DFunDef false "linkCycles" ((PVar "owned") (PVar "wanteds")) (EBlock (DoLet false false (PVar "cells") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "w")) (EMatch (EApp (EVar "authNorm") (EFieldAccess (EVar "w") "awUpper")) (arm (PCon "AVar" (PVar "cell")) ((GBool (EApp (EVar "owned") (EVar "cell")))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PVar "lower")) (EMatch (EVar "lower") (arm (PCon "AVar" (PVar "other")) ((GBool (EApp (EVar "owned") (EVar "other")))) (EApp (EApp (EApp (EVar "insertBound") (EVar "cell")) (EVar "other")) (EVar "m"))) (arm PWild () (EVar "m"))))) (EVar "acc")) (EApp (EVar "joinMembers") (EFieldAccess (EVar "w") "awLower")))) (arm PWild () (EVar "acc"))))) (EVar "M.empty")) (EVar "wanteds"))) (DoLet false false (PVar "edges") (EApp (EApp (EApp (EVar "M.foldWithKey") (ELam ((PVar "acc") (PVar "id") (PVar "node")) (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "intToString") (EVar "id"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "lower")) (EApp (EVar "intToString") (EApp (EVar "authvarId") (EVar "lower"))))) (EApp (EVar "snd") (EVar "node")))) (EVar "acc")))) (EVar "M.empty")) (EVar "cells"))) (DoLet false false (PVar "idOfName") (EApp (EApp (EApp (EVar "M.foldWithKey") (ELam ((PVar "acc") (PVar "id") PWild) (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "intToString") (EVar "id"))) (EVar "id")) (EVar "acc")))) (EVar "M.empty")) (EVar "cells"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "names")) (EMatch (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EVar "fst") (EApp (EApp (EVar "nodeOf") (EApp (EApp (EVar "idOfVertex") (EVar "idOfName")) (EVar "n"))) (EVar "cells"))))) (EVar "names")) (arm (PCons (PVar "rep") (PVar "others")) ((GBool (EApp (EVar "isNonEmptyL") (EVar "others")))) (EApp (EApp (EVar "linkCycle") (EVar "rep")) (EVar "others"))) (arm PWild () (ELit LUnit))))) (EApp (EApp (EVar "tarjanSCCs") (EApp (EVar "M.keys") (EVar "edges"))) (EVar "edges"))))))
+(DTypeSig false "insertBound" (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyApp (TyCon "Ref") (TyCon "Authvar")) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar")))))))))
+(DFunDef false "insertBound" ((PVar "cell") (PVar "lower") (PVar "cells")) (EBlock (DoLet false false (PVar "lowers") (EApp (EApp (EApp (EVar "option") (EListLit)) (EVar "snd")) (EApp (EApp (EVar "M.get") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "cells")))) (DoLet false false (PVar "bounded") (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "authvarId") (EVar "cell"))) (ETuple (EVar "cell") (EBinOp "::" (EVar "lower") (EVar "lowers")))) (EVar "cells"))) (DoExpr (EIf (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "lower"))) (EVar "bounded")) (EVar "bounded") (EApp (EApp (EApp (EVar "M.insert") (EApp (EVar "authvarId") (EVar "lower"))) (ETuple (EVar "lower") (EListLit))) (EVar "bounded"))))))
 (DTypeSig false "idOfVertex" (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyCon "Int")) (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "idOfVertex" ((PVar "idOfName") (PVar "name")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "missing authority vertex name"))) (EApp (EApp (EVar "M.get") (EVar "name")) (EVar "idOfName"))))
 (DTypeSig false "joinMembers" (TyFun (TyCon "Authority") (TyApp (TyCon "List") (TyCon "Authority"))))
@@ -2342,7 +2485,7 @@ relationProven escape rel =
 (DFunDef false "distinctFailuresGo" ((PList) PWild) (EListLit))
 (DFunDef false "distinctFailuresGo" ((PCons (PVar "f") (PVar "rest")) (PVar "seen")) (EMatch (EFieldAccess (EVar "f") "esfAuthority") (arm (PCon "Some" (PTuple (PVar "lo") (PVar "hi"))) () (EBlock (DoLet false false (PVar "a") (EApp (EVar "renderAuthority") (EVar "lo"))) (DoLet false false (PVar "b") (EApp (EVar "renderAuthority") (EVar "hi"))) (DoLet false false (PVar "key") (EIf (EApp (EVar "not") (EFieldAccess (EVar "f") "esfExact")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString ""))) (EIf (EBinOp "<=" (EVar "a") (EVar "b")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "=")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "=")) (EApp (EVar "$core.display") (EVar "b"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "")))))) (DoExpr (EIf (EApp (EApp (EVar "M.has") (EVar "key")) (EVar "seen")) (EApp (EApp (EVar "distinctFailuresGo") (EVar "rest")) (EVar "seen")) (EBinOp "::" (EVar "f") (EApp (EApp (EVar "distinctFailuresGo") (EVar "rest")) (EApp (EApp (EApp (EVar "M.insert") (EVar "key")) (ELit LUnit)) (EVar "seen")))))))) (arm (PCon "None") () (EBinOp "::" (EVar "f") (EApp (EApp (EVar "distinctFailuresGo") (EVar "rest")) (EVar "seen"))))))
 (DTypeSig true "closeRootAuthorities" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Authority") (TyCon "Authority"))) (TyApp (TyCon "List") (TyApp (TyCon "SummaryFailure") (TyVar "c"))))))))
-(DFunDef false "closeRootAuthorities" ((PVar "solver") (PVar "rigid") (PVar "exported") (PVar "widen")) (EBlock (DoLet false false (PVar "wanteds") (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EVar "solver") "essRoot") "value"))) (DoLet false false (PVar "owned") (ELam ((PVar "cell")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "rigid"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "solveAuthorities") (EVar "owned")) (ELam ((PVar "cell")) (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "rigid")))) (ELam ((PVar "cell")) (EBinOp "&&" (EApp (EVar "owned") (EVar "cell")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "exported")))))) (EVar "widen")) (EVar "wanteds"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "solver") "essRoot")) (EListLit))) (DoExpr (EApp (EVar "distinctFailures") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "w")) (EBlock (DoLet false false (PVar "lo") (EApp (EVar "authNorm") (EFieldAccess (EVar "w") "awLower"))) (DoLet false false (PVar "hi") (EApp (EVar "authNorm") (EFieldAccess (EVar "w") "awUpper"))) (DoExpr (EIf (EApp (EApp (EVar "authSub") (EVar "lo")) (EVar "hi")) (EListLit) (EListLit (EApp (EApp (EApp (EVar "authorityFailure") (EVar "w")) (EVar "lo")) (EVar "hi")))))))) (EVar "wanteds"))))))
+(DFunDef false "closeRootAuthorities" ((PVar "solver") (PVar "rigid") (PVar "exported") (PVar "widen")) (EBlock (DoLet false false (PVar "wanteds") (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EVar "solver") "essRoot") "value"))) (DoLet false false (PVar "owned") (ELam ((PVar "cell")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "rigid"))))) (DoExpr (EApp (EApp (EVar "solveAuthorities") (ERecordCreate "AuthSolve" ((fa "asOwned" (EVar "owned")) (fa "asFixed" (ELam ((PVar "cell")) (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "rigid")))) (fa "asHeld" (EVar "M.empty")) (fa "asDefaultable" (ELam ((PVar "cell")) (EBinOp "&&" (EApp (EVar "owned") (EVar "cell")) (EApp (EVar "not") (EApp (EApp (EVar "M.has") (EApp (EVar "authvarId") (EVar "cell"))) (EVar "exported")))))) (fa "asWiden" (EVar "widen"))))) (EVar "wanteds"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "solver") "essRoot")) (EListLit))) (DoExpr (EApp (EVar "distinctFailures") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "w")) (EBlock (DoLet false false (PVar "lo") (EApp (EVar "authNorm") (EFieldAccess (EVar "w") "awLower"))) (DoLet false false (PVar "hi") (EApp (EVar "authNorm") (EFieldAccess (EVar "w") "awUpper"))) (DoExpr (EIf (EApp (EApp (EVar "authSub") (EVar "lo")) (EVar "hi")) (EListLit) (EListLit (EApp (EApp (EApp (EVar "authorityFailure") (EVar "w")) (EVar "lo")) (EVar "hi")))))))) (EVar "wanteds"))))))
 (DTypeSig false "authorityFailure" (TyFun (TyApp (TyCon "AuthWanted") (TyVar "c")) (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyApp (TyCon "SummaryFailure") (TyVar "c"))))))
 (DFunDef false "authorityFailure" ((PVar "w") (PVar "lo") (PVar "hi")) (ERecordCreate "SummaryFailure" ((fa "esfLower" (EApp (EApp (EVar "EffRow") (EListLit)) (EVar "None"))) (fa "esfUpper" (EApp (EApp (EVar "EffRow") (EListLit)) (EVar "None"))) (fa "esfExact" (EFieldAccess (EVar "w") "awExact")) (fa "esfContext" (EFieldAccess (EVar "w") "awContext")) (fa "esfAuthority" (EApp (EVar "Some") (ETuple (EVar "lo") (EVar "hi")))) (fa "esfWrittenUpper" (EApp (EVar "Some") (EFieldAccess (EVar "w") "awUpper"))) (fa "esfLabel" (EFieldAccess (EVar "w") "awLabel")) (fa "esfResidualOf" (EFieldAccess (EVar "w") "awResidualOf")))))
 (DTypeSig false "outerLeaf" (TyFun (TyApp (TyCon "SummaryScope") (TyVar "c")) (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "Bool"))))

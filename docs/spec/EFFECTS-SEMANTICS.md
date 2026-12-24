@@ -848,6 +848,8 @@ labels shares a variable; sources of incompatible domains are ill-formed
 (`T-AUTHORITY-DOMAIN`), and so is a qualifier naming a named argument that none
 of the three sources gives a domain (`(a : String) -> String @a`): nothing
 says which domain `a` is an element of, so the qualifier would bound nothing.
+A type alias's right-hand side is held to the same rules for the qualifiers it writes,
+where it is declared.
 A written domain needs a `String` binder (`T-AUTHORITY-BINDER`) and a label
 whose domain has elements (`T-EFFECT-PARAM` for an atomic label). Product
 domains retain their declared axis schema, `effect L Product (Host : Prefix,
@@ -927,7 +929,10 @@ member below by the operands of the lower side the others do not cover: a value 
 `"b.com/x"` at `String @(p | q)`, `p` written `"a.com/*"`, gives `"b.com/x" ⊑ q`. With
 two flexible members it has no single least solution, and no member is chosen for it:
 the obligation is decided once the members are known, so such a value is built
-against written or otherwise determined indices. A solution for a variable older than a match arm or a
+against written or otherwise determined indices. Where that member also lies above an
+authority the binding quantifies, its joined bounds are not solved: they are
+obligations on the quantified authority, and the scheme keeps them. A solution
+for a variable older than a match arm or a
 clause that opened an existential names the opened authority as its domain's
 top, as an inferred row publishes it: the opened authority cannot leave the
 arm through the solve. An obligation over a variable no binding owns — a value binding kept
@@ -971,7 +976,8 @@ outside authority links nothing: two members may each owe a relation to one
 monomorphic cell, and each keeps its own residual over it: a local helper that uses a captured handle,
 `let inner (Dir p) = sub h p`, keeps `p <= d_h` and each use of `inner`
 owes it. A component that reaches a local variable the binding does not quantify
-is decided in the group. Sharing a residual among recursive members is permitted
+is decided in the group. Variables bounded by each other are one variable before this
+is asked. Sharing a residual among recursive members is permitted
 when there is a mention-closed set of members: every member in the set mentions
 and quantifies every local variable of the component, and no member outside it
 mentions any. Attach the complete residual to each member, instantiated by that

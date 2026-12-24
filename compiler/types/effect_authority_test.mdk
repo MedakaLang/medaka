@@ -4122,6 +4122,65 @@ test "a joined index is solved from the index, not from the argument beside it" 
         """),
     ]
 
+-- EFFECTS-SEMANTICS §4.1: `f` holds `"c/z"` to `p | "a/*"` and `x0` to `p`.  `x0`'s
+-- authority is the caller's to choose, so the member keeps `"c/z" <= p | "a/*"` rather
+-- than fixing `p` at `"c/z"`, and two members that recurse on each other hold one `p`.
+test "a joined bound beside a quantified authority is kept, not solved" =
+  let f =
+    """
+      data Slot (p : Authority Store) = Slot
+      f : Slot p -> (Int, String @p) -> String @(p | "a/*") -> <Store "a/*", Store p> Int
+      f _ (_, s) _ = load s
+
+      """
+  let mutual =
+    """
+      u x0 = if True then f Slot x0 "c/z" else w x0
+      w x0 = u x0
+
+      """
+  let kept =
+    "(\"c/z\" <= (\"a/*\" | p)) => (Int, String @p) -> <Store \"a/*\", Store p> Int"
+  let use row = """
+    g : (Int, String @"b/*") -> <\{row}> Int
+    g x0 = w x0
+    """
+  expectAll
+    [
+      expectEqual kept (schemeOf (f ++ mutual) "u"),
+      expectEqual kept (schemeOf (f ++ mutual) "w"),
+      expectEqual
+        "(\"c/z\" <= (\"a/*\" | a)) => (Int, String @a) -> <Store \"a/*\", Store a> Int"
+        (schemeOf
+          (f ++ "u x0 = if True then f Slot x0 \"c/z\" else u x0\n")
+          "u"),
+      accepts
+        (f ++ mutual ++ use "Store \"a/*\", Store \"b/*\", Store \"c/z\""),
+      diagnosed (f ++ mutual ++ use "Store \"a/*\", Store \"b/*\""),
+      -- `w`'s argument has a variable of its own until `x0`'s joined type solves it
+      expectEqual
+        "(\"c/z\" <= (\"a/*\" | p)) => (Int, String @(\"a/*\" | p)) -> <Store \"a/*\", Store p> Int"
+        (schemeOf
+          ("""
+            data Slot (p : Authority Store) = Slot
+            f : Slot p -> (Int, String @(p | "a/*")) -> String @(p | "a/*") -> <Store "a/*", Store p> Int
+            f _ _ s = load s
+
+            """
+            ++ mutual)
+          "w"),
+      -- the unjoined relation of a mutual group is kept the same way
+      expectEqual
+        "(\"cfg/*\" <= d) => Dir d -> Dir d"
+        (schemeOf
+          (residual
+            """
+              s1 h = if True then sub h "cfg/*" else s2 h
+              s2 h = s1 h
+              """)
+          "s2"),
+    ]
+
 test "what a bound leaves uncovered is decided operand by operand" =
   let prefix s = AConst (PPrefix (Some s))
   let set xs = AConst (PSet (Some xs))
