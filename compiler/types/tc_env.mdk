@@ -2534,6 +2534,21 @@ tabNameLookup : OrdMap (List (TabKey, v)) -> TabKey -> Option v
 tabNameLookup index key =
   lookupTab key (optionOr [] (omLookup (tabKeyName key) index))
 
+-- The declared kinds of the data type [key] where it is written applied to
+-- [args], no more of them than it has parameters.  A partial application
+-- (`Lz <Stdout>` where a `Type -> Type` is wanted) has its arguments read at
+-- their parameters' kinds as a saturated one has; every reader of a written
+-- application asks here, so none reads a row or an authority slot the others
+-- took for a type.
+export
+appliedKinds : OrdMap (List (TabKey, List Kind)) ->
+  TabKey ->
+  List a ->
+  Option (List Kind)
+appliedKinds index key args = match tabNameLookup index key
+  Some kinds if listLen args <= listLen kinds => Some kinds
+  _ => None
+
 paramKindsFrom : List (String, Kind) ->
   List String ->
   List (Option Kind) ->

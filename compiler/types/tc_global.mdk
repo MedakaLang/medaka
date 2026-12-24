@@ -124,6 +124,7 @@ import types.tc_state.{
   wWindow,
 }
 import types.tc_env.{
+  appliedKinds,
   tabNameLookup,
   anyKRow,
   builtinIfaceRef,
@@ -608,8 +609,11 @@ implHeadMonos mctx tys =
 checkImplHeadIndices : ModuleCtx -> Ty -> Unit
 checkImplHeadIndices mctx (TyApp a b) = match tyAppSpine (TyApp a b)
   (TyCon { tyConName = n, tyConOrigin = o }, args) =>
-    match tabNameLookup mctx.mcCells.dataParamNameIndexRef.value (tyTabKey o n)
-      Some kinds if listLen kinds == listLen args =>
+    match (appliedKinds
+      mctx.mcCells.dataParamNameIndexRef.value
+      (tyTabKey o n)
+      args)
+      Some kinds =>
         fold
           (_ ka => match ka
             (KAuth _ _, TyAuth ps loc) =>

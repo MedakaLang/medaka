@@ -89,7 +89,7 @@ import types.tc_state.{
   currentScopeStore,
 }
 import types.tc_env.{
-  declTopFnNames, domainHasPatterns, qualKey, tabNameLookup, tyTabKey
+  appliedKinds, declTopFnNames, domainHasPatterns, qualKey, tyTabKey
 }
 import types.tc_diag.{
   firstTupleCallHint, pushTypeError, pushTypeErrorAt, pushTypeErrorHelp,
@@ -2380,8 +2380,11 @@ authSlotNamesIn : ModuleCtx -> (List Kind -> List Ty -> List a) -> Ty -> List a
 -- lint-disable-next-line rule-threaded-invariant
 authSlotNamesIn mctx readSlots (TyApp a b) = match tyAppSpine (TyApp a b)
   (TyCon { tyConName = n, tyConOrigin = o }, args) =>
-    match tabNameLookup mctx.mcCells.dataParamNameIndexRef.value (tyTabKey o n)
-      Some kinds if listLen kinds == listLen args =>
+    match (appliedKinds
+      mctx.mcCells.dataParamNameIndexRef.value
+      (tyTabKey o n)
+      args)
+      Some kinds =>
         readSlots kinds args ++ flatMap (authSlotNamesIn mctx readSlots) args
       _ => authSlotNamesIn mctx readSlots a ++ authSlotNamesIn mctx readSlots b
   _ => authSlotNamesIn mctx readSlots a ++ authSlotNamesIn mctx readSlots b

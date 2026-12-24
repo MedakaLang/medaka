@@ -211,6 +211,22 @@ test "A label is declared once in a module" = expectCheckReject (fixture
   "3:7: duplicate definition of `Store`; rename this effect",
 ]
 
+test "A partial application keeps its row and its authority" = expectCheckTypes
+  "partial_application_row.mdk"
+  [
+    "w : Wr (Lz <Stdout>) Int",
+    "d : Wr (Dir \"a/*\") Int",
+    "main : <Stdout> Unit",
+  ]
+
+test "A partial application's row and authority are held" = expectCheckReject
+  (fixture "partial_application_row_reject.mdk")
+  [
+    "partial_application_row_reject.mdk:16:17: performs <Stdout> where only <> is allowed",
+    "partial_application_row_reject.mdk:19:12: `d` reaches \"b/x\" where its declared bound admits only \"a/*\"",
+    "partial_application_row_reject.mdk:25:15: `run` runs the caller-chosen row <e> where only <Stdout> is allowed",
+  ]
+
 test "Every member of a recursive group keeps the relation both mention" = expectCheckTypes
   "recursive_group_shared_relation.mdk"
   [
