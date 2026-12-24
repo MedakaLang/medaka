@@ -366,6 +366,7 @@ scopeMem : String -> Scope -> Bool
 scopeNames : Scope -> List String
 scoreCand : SugQuery -> String -> Option (String, Int) -> Option (String, Int)
 sigEntryOf : Decl -> List (String, Option Loc)
+signedMember : IfaceMethod -> Option String
 singleFileImportErrors : List Decl -> List ResError
 siteOrBody : Loc -> Expr -> Option Loc
 spannedLine : Loc -> Option Int
@@ -472,6 +473,7 @@ unqualSection : AliasCtx -> Section -> Section
 unqualStmt : AliasCtx -> DoStmt -> DoStmt
 unqualStmts : AliasCtx -> List DoStmt -> List DoStmt
 unqualSuper : AliasCtx -> Super -> Super
+unsignedDefaultErrors : String -> List IfaceMethod -> List ResError
 useImportNames : UsePath -> List String
 useLocalName : UsePath -> String -> String
 usePathLocsOf : List Decl -> List (UsePath, Loc)

@@ -1208,7 +1208,8 @@ Function definitions). A clause may have equation guards, as a function's may. A
 of a member after another member's default is an error (`clauses of ... must be
 contiguous`); signatures between the clauses do not separate them.
 The clauses of an `impl`'s method are held to the same rule, and an interface member has
-one signature.
+one signature. A default needs it: a member with a default body and no signature is
+refused (`R-DEFAULT-WITHOUT-SIGNATURE`).
 
 The arguments of a superinterface are type parameters of the interface that requires it:
 `interface Sub a requires Sup b` is refused (`R-UNBOUND-TYPE-VAR`), and so is an `impl`'s

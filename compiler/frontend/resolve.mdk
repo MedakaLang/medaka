@@ -348,6 +348,10 @@ public export data ResError =
   -- the earlier ones cover gets `W-UNREACHABLE-CLAUSE`
   -- (`compiler/frontend/exhaust.mdk`).
   | DuplicateSignature String (Option Loc) (Option Loc)
+  -- A default body of an interface member that the interface gives no
+  -- signature (`helloI x = …` with no `helloI : …`).  Fields: the member, the
+  -- interface, the member's name site.
+  | DefaultWithoutSignature String String (Option Loc)
   -- A top-level type signature whose name no declaration in the same module
   -- binds (`total : List Int -> Int` beside `totl xs = …`).  Fields: the
   -- signature's name, the span of that name, and the nearest same-module
@@ -590,6 +594,7 @@ resErrorLoc (DuplicateValueBinding _ l) = l
 resErrorLoc (ClauseArityMismatch _ _ _ l) = l
 resErrorLoc (DuplicateSignature _ l _) = l
 resErrorLoc (OrphanSignature _ l _) = l
+resErrorLoc (DefaultWithoutSignature _ _ l) = l
 resErrorLoc (DuplicateBinder _ _ l) = l
 resErrorLoc (AsPatternMisplaced l) = l
 resErrorLoc (OrPatternMisplaced l) = l
@@ -2377,12 +2382,14 @@ reopenedGroupErrors runs = go omEmpty runs
       | otherwise = go (omInsert n () seen) rest
 
 -- The members of an interface or an impl whose clauses another member's
--- interrupt, and a second signature of one interface member.  `mergeIfaceMethods`
--- (desugar.mdk) leaves both kinds apart; an impl holds one entry per clause.
+-- interrupt, a second signature of one interface member, and a default of a
+-- member with no signature.  `mergeIfaceMethods` (desugar.mdk) leaves the first
+-- two kinds apart; an impl holds one entry per clause.
 splitMemberErrors : Decl -> List ResError
 splitMemberErrors (DAttrib _ d) = splitMemberErrors d
-splitMemberErrors (DInterface { methods, ... }) =
+splitMemberErrors (DInterface { name, methods, ... }) =
   repeatedSignatureErrors methods
+    ++ unsignedDefaultErrors name methods
     ++ reopenedGroupErrors
       (filterMap
         (m => match m
@@ -2400,6 +2407,28 @@ splitMemberErrors _ = []
 
 sameMember : ImplMethod -> ImplMethod -> Bool
 sameMember (ImplMethod a _ _) (ImplMethod b _ _) = a == b
+
+-- One error per member of [iface] that has a default and no signature.  The
+-- parser gives a default clause the type `_` and `mergeIfaceMethods` replaces it
+-- with the member's signature, so a member none of whose entries has another
+-- type was never given one.
+unsignedDefaultErrors : String -> List IfaceMethod -> List ResError
+unsignedDefaultErrors iface methods =
+  let signed = omFromNames (filterMap signedMember methods) omEmpty
+  map
+    ((n, loc) => DefaultWithoutSignature n iface loc)
+    (dedupBy
+      fst
+      (filterMap
+        (m => match m
+          IfaceMethod n (TyVar "_") (Some _) loc =>
+            if omHasKey n signed then None else Some (n, loc)
+          _ => None)
+        methods))
+
+signedMember : IfaceMethod -> Option String
+signedMember (IfaceMethod _ (TyVar "_") _ _) = None
+signedMember (IfaceMethod n _ _ _) = Some n
 
 repeatedSignatureErrors : List IfaceMethod -> List ResError
 repeatedSignatureErrors methods = go omEmpty methods
@@ -3670,6 +3699,8 @@ resErrorSexp (ClauseArityMismatch n a b _) =
 resErrorSexp (DuplicateSignature n _ _) =
   "(DuplicateSignature " ++ escStr n ++ ")"
 resErrorSexp (OrphanSignature n _ _) = "(OrphanSignature " ++ escStr n ++ ")"
+resErrorSexp (DefaultWithoutSignature n i _) =
+  "(DefaultWithoutSignature \{escStr n} \{escStr i})"
 resErrorSexp (DuplicateBinder k n _) =
   "(DuplicateBinder \{escStr k} \{escStr n})"
 resErrorSexp (AsPatternMisplaced _) = "AsPatternMisplaced"
@@ -3955,6 +3986,8 @@ ppResError (OrphanSignature n _ (Some _)) =
   "type signature for `\{n}` has no binding in this module"
 ppResError (OrphanSignature n _ None) =
   "type signature for `\{n}` has no binding in this module; define `\{n}` or remove the signature"
+ppResError (DefaultWithoutSignature n i _) =
+  "interface `\{i}` gives `\{n}` a default body but no signature; an interface declares the type of each member: add `\{n} : <type>` above the default"
 ppResError (DuplicateBinder k n _) =
   "`\{n}` is bound more than once in this \{k}; rename one occurrence"
 -- `mods` holds one importing module per distinct declaration, so a module
@@ -4076,6 +4109,7 @@ resErrorCode (DuplicateValueBinding _ _) = RDupBinding
 resErrorCode (ClauseArityMismatch _ _ _ _) = RClauseArity
 resErrorCode (DuplicateSignature _ _ _) = RDuplicateSignature
 resErrorCode (OrphanSignature _ _ _) = ROrphanSignature
+resErrorCode (DefaultWithoutSignature _ _ _) = RDefaultWithoutSignature
 resErrorCode (DuplicateBinder _ _ _) = RDupBinder
 resErrorCode (AsPatternMisplaced _) = RAsPatternMisplaced
 resErrorCode (OrPatternMisplaced _) = ROrPatternMisplaced

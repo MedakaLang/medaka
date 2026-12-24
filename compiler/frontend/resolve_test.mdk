@@ -4236,6 +4236,56 @@ test "a context is read at the start of a signature and refused anywhere else" =
     ),
   ]
 
+-- The errors of the interface [header] with body [members]: each one's site,
+-- as (line, column), and its s-expression.
+memberErrors : String -> String -> List (Option (Int, Int), String)
+memberErrors header members =
+  map
+    (e => (
+      map ((Loc _ line col _ _) => (line, col)) (resErrorLoc e),
+      resErrorSexp e,
+    ))
+    (resolveProgram [] [] (desugar (parseLocated "\{header}\n\{members}")))
+
+test "an interface default with no signature is refused once, at the member" = expectAll
+  [
+    expectEqual
+      [(Some (3, 2), "(DefaultWithoutSignature \"hello\" \"G\")")]
+      (memberErrors
+        "interface G a where"
+        "  name : a -> String\n  hello x = name x\n"),
+    expectEqual
+      [(Some (2, 2), "(DefaultWithoutSignature \"size\" \"G\")")]
+      (memberErrors "interface G a where" "  size 0 = 1\n  size _ = 2\n"),
+    expectEqual
+      [(Some (2, 2), "(DefaultWithoutSignature \"tick\" \"T\")")]
+      (memberErrors "interface T where" "  tick = 1\n"),
+    expectEqual
+      []
+      (memberErrors
+        "interface G a where"
+        "  name : a -> String\n  hello : a -> String\n  hello x = name x\n"),
+    expectEqual
+      []
+      (memberErrors
+        "interface G a where"
+        "  name : a -> String\n  hello x = name x\n  hello : a -> String\n"),
+  ]
+
+test "the refusal of a default with no signature names the line to add" =
+  expectEqual
+    [
+      "interface `G` gives `hello` a default body but no signature; an interface declares the type of each member: add `hello : <type>` above the default",
+    ]
+    (map
+      ppResError
+      (resolveProgram
+        []
+        []
+        (desugar
+          (parseLocated
+            "interface G a where\n  name : a -> String\n  hello x = name x\n"))))
+
 test "a misplaced context is located at its first interface" =
   let errs =
     resolveProgram
