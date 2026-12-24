@@ -71,6 +71,7 @@ import frontend.resolve.{
   ppResError,
   resErrorCode,
   resErrorDidYouMean,
+  resErrorAroundName,
   resErrorText,
   resErrorLoc,
   resErrorSexp,
@@ -3835,6 +3836,38 @@ a o = toResult 0 o
 b r = fromResult r
 """)))
 
+test "an unknown constructor is answered with the nearest one in scope, and in a pattern says its location is the construct around it" =
+  let errs =
+    resolveProgram
+      []
+      []
+      (desugar
+        (parse
+          """
+data Shape = Circle Int | Square { side : Int }
+
+area sh = match sh
+  Circel r => r
+  Sqare { side } => side
+  Zzz => 0
+
+double (Sqaure { side }) = side * 2
+
+mk n = Squar { side = n }
+"""))
+  expectAll [
+    expectEqual
+      [
+        "unknown constructor `Circel`\n  help: did you mean `Circle`?",
+        "unknown constructor `Sqare`\n  help: did you mean `Square`?",
+        "unknown constructor `Zzz`",
+        "unknown constructor `Sqaure`\n  help: did you mean `Square`?",
+        "unknown constructor `Squar`\n  help: did you mean `Square`?",
+      ]
+      (map resErrorText errs),
+    expectEqual [True, True, True, True, False] (map resErrorAroundName errs),
+  ]
+
 helperCore : List Decl
 helperCore =
   desugar
@@ -4131,3 +4164,178 @@ test "a phantom parameter, a named argument and an effect parameter are bound" =
           |> filter ((code, _) => code == "R-UNBOUND-TYPE-VAR")),
     ),
   ]
+
+-- The errors of [decls] after two interfaces `A` and `B` and a type `Box`, as
+-- s-expressions.
+contextErrors : String -> List String
+contextErrors decls =
+  let prelude =
+    """interface A a where
+  aa : a -> String
+
+interface B a where
+  bb : a -> String
+
+data Box a = Box a
+
+"""
+  map
+    resErrorSexp
+    (resolveProgram [] [] (desugar (parseLocated (prelude ++ decls))))
+
+test "a context is read at the start of a signature and refused anywhere else" =
+  let inside = ifaces => ["(MisplacedContext InsideType \{ifaces})"]
+  expectEach [
+    (
+      "a type alias",
+      expectEqual
+        ["(MisplacedContext OnAlias \"A\")"]
+        (contextErrors "type Sh a = A a => a -> String\n"),
+    ),
+    (
+      "a constructor's field",
+      expectEqual
+        ["(MisplacedContext OnField \"A\")"]
+        (contextErrors "data Held a = Held (A a => a)\n"),
+    ),
+    (
+      "a record field",
+      expectEqual
+        ["(MisplacedContext OnField \"A\")"]
+        (contextErrors "data Rec a = Rec { held : A a => a }\n"),
+    ),
+    (
+      "after an arrow",
+      expectEqual
+        (inside "\"A\"")
+        (contextErrors "f : Int -> A a => a -> String\nf n x = \"s\"\n"),
+    ),
+    (
+      "a type argument",
+      expectEqual
+        (inside "\"A\"")
+        (contextErrors "f : Box (A a => a) -> Int\nf b = 1\n"),
+    ),
+    (
+      "a tuple component, naming two interfaces",
+      expectEqual
+        (inside "\"A\" \"B\"")
+        (contextErrors "f : ((A a, B a) => a, Int) -> Int\nf p = 1\n"),
+    ),
+    (
+      "a parenthesised result",
+      expectEqual
+        (inside "\"A\"")
+        (contextErrors "f : Int -> (A a => a -> String)\nf n x = \"s\"\n"),
+    ),
+    (
+      "an alias's argument, once",
+      expectEqual
+        (inside "\"B\"")
+        (contextErrors "type Sh a = Box (B a => a)\n"),
+    ),
+    (
+      "inside an impl's head",
+      expectEqual
+        (inside "\"B\"")
+        (contextErrors "impl A (Box (B x => Int)) where\n  aa _ = \"s\"\n"),
+    ),
+    (
+      "an impl head's own qualifier",
+      expectEqual
+        []
+        (contextErrors "impl A (B x => Int) where\n  aa _ = \"s\"\n"),
+    ),
+    (
+      "the start of a signature",
+      expectEqual [] (contextErrors "f : A a => a -> String\nf x = aa x\n"),
+    ),
+    (
+      "chained contexts at the start",
+      expectEqual
+        []
+        (contextErrors "f : A a => B a => a -> String\nf x = aa x\n"),
+    ),
+    (
+      "a parenthesised signature",
+      expectEqual [] (contextErrors "f : (A a => a -> String)\nf x = aa x\n"),
+    ),
+    (
+      "a method's own context",
+      expectEqual
+        []
+        (contextErrors "interface C a where\n  cc : B b => a -> b -> String\n"),
+    ),
+  ]
+
+-- The errors of the interface [header] with body [members]: each one's site,
+-- as (line, column), and its s-expression.
+memberErrors : String -> String -> List (Option (Int, Int), String)
+memberErrors header members =
+  map
+    (e => (
+      map ((Loc _ line col _ _) => (line, col)) (resErrorLoc e),
+      resErrorSexp e,
+    ))
+    (resolveProgram [] [] (desugar (parseLocated "\{header}\n\{members}")))
+
+test "an interface default with no signature is refused once, at the member" = expectAll
+  [
+    expectEqual
+      [(Some (3, 2), "(DefaultWithoutSignature \"hello\" \"G\")")]
+      (memberErrors
+        "interface G a where"
+        "  name : a -> String\n  hello x = name x\n"),
+    expectEqual
+      [(Some (2, 2), "(DefaultWithoutSignature \"size\" \"G\")")]
+      (memberErrors "interface G a where" "  size 0 = 1\n  size _ = 2\n"),
+    expectEqual
+      [(Some (2, 2), "(DefaultWithoutSignature \"tick\" \"T\")")]
+      (memberErrors "interface T where" "  tick = 1\n"),
+    expectEqual
+      []
+      (memberErrors
+        "interface G a where"
+        "  name : a -> String\n  hello : a -> String\n  hello x = name x\n"),
+    expectEqual
+      []
+      (memberErrors
+        "interface G a where"
+        "  name : a -> String\n  hello x = name x\n  hello : a -> String\n"),
+  ]
+
+test "the refusal of a default with no signature names the line to add" =
+  expectEqual
+    [
+      "interface `G` gives `hello` a default body but no signature; an interface declares the type of each member: add `hello : <type>` above the default",
+    ]
+    (map
+      ppResError
+      (resolveProgram
+        []
+        []
+        (desugar
+          (parseLocated
+            "interface G a where\n  name : a -> String\n  hello x = name x\n"))))
+
+test "a misplaced context is located at its first interface" =
+  let errs =
+    resolveProgram
+      []
+      []
+      (desugar
+        (parseLocated
+          "interface Q a where\n  q : a -> a\n\ntype Sh a = Q a => a -> a\n"))
+  expectEqual
+    [
+      (
+        Some (4, 12),
+        "the `Q` context is written in a type alias, which cannot carry one: a signature that names the alias would not have it; write the context on each signature that uses the alias",
+      ),
+    ]
+    (map
+      (e => (
+        map ((Loc _ line col _ _) => (line, col)) (resErrorLoc e),
+        ppResError e,
+      ))
+      errs)

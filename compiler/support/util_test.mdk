@@ -11,6 +11,7 @@ import support.util.{
   sentinelExternName,
   sortUniqS,
 }
+import support.char.{containsWord}
 import list.{take}
 import array
 import test.{expectAll, expectEqual, expectNotEqual}
@@ -126,6 +127,24 @@ test "a generated extern name maps back to the spelling runtime.mdk declares it 
     expectEqual
       (Some "__setRef__")
       (generatedExternSpelling (sentinelExternName "__setRef__")),
+  ]
+
+test "containsWord finds a name only where it is a word of its own" = expectAll
+  [
+    expectEqual
+      ["len : Int", "x = len", "f (len) + len2", "lenlen len"]
+      (filter (containsWord "len") [
+        "len : Int",
+        "x = len",
+        "f (len) + len2",
+        "lenlen len",
+        "length xs + filterLen ys + len2",
+        "my_len + len' + a'len",
+        "lenlen",
+        "xlenlenlen lenlenx",
+        "",
+      ]),
+    expectEqual [] (filter (containsWord "aa") ["aaa", "aaaa", "xaa"]),
   ]
 
 test "sortUniqS gives each string once, in order" = expectAll [

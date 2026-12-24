@@ -1,0 +1,31 @@
+issue: 5795
+what: an unsigned function in one module reads a `Ref` exported by another while
+what: the Ref's element type is still open, and passes the element to a
+what: constrained function. A third module then fixes the element type
+what: (`r := Some 1`) and calls the function. The one-module form of the same
+what: program is accepted and prints "BI"; split over three modules, the middle
+what: module is refused with "ambiguous instance for `Cv`" at the constrained
+what: call, although the program as a whole determines the impl.
+what: Measured on the tree this pin was added in: `check --json main.mdk` exits 1
+what: with the one diagnostic pinned below, in mid.mdk; `run main.mdk` exits 1
+what: with the same diagnostic.
+cmd: check-json main.mdk
+exit: 1
+diag-code: T-AMBIGUOUS-INSTANCE 3:12-3:15
+control: check-json control.mdk
+why-verb: `check-json` for a pin on `code` + `range` that no path enters, and
+why-verb: `diag-code:` rather than `diag:` (docs/ops/TESTING-DESIGN.md 4.5): the
+why-verb: message lists the candidate impls and may be reworded; the defect is that
+why-verb: the goal is judged in `mid` at all.
+why-diag-code: the range is 0-based and is in mid.mdk: its line 4
+why-diag-code: (`  Some y => cvS x y`), the name `cvS`. mid.mdk carries no comment
+why-diag-code: header, so that no line above the call can move the range.
+why-control: control.mdk is the same declarations in one module, in the order
+why-control: lib, mid, main, with the imports and `export` lines removed and nothing
+why-control: else changed. Measured: `check --json` exits 0 with no diagnostic and
+why-control: `run` prints "BI". That isolates the defect to the module boundary: the
+why-control: same goal over the same open variable is left for `main` to settle
+why-control: when all three live in one module.
+why-note: what counts as fixed: main.mdk checks clean (exit 0, no diagnostic) and
+why-note: runs printing "BI". A fix that refuses the one-module form too breaks
+why-note: the control and has not drained this pin.

@@ -198,18 +198,32 @@ Two things had to follow for a unit's object to depend on its own text alone
   which is the one thing that stops it. `MEDAKA_UNIT_IMPORTS=<file>` lists what each unit's
   object still reads; `test/selfcompile_unit_build.sh` requires the list to be empty.
 
-Why the code generator's directories force two stages: the package object and the CLI
-image must come from one code generator, since they share the layout of what the runtime
-reads from both. An edit under `runtime/` alone takes one stage, and the build checks what
-that assumes. An emitter is a program on the runtime (it prints a float literal with the
-runtime's `floatToString`), so a runtime edit can change the IR it prints. The binary a
-one-stage build links is the tree's emitter, and it emits the stdlib package; the builder,
-on the earlier runtime, emits the package beside the link from the same sources. When the
-two texts differ the build starts again with two stages (`runtime_unvouched` in the build
-script); when they are the same, the builds after it do not ask again. The comparison
-used to be with the package linked, which an earlier build made from earlier sources, so a
-merge of `main` that brought a runtime edit and a stdlib edit took one stage and then two
-(183 s; a runtime edit beside a stdlib edit is 60 s now).
+When the code generator forces two stages (changed 2026-12-24): the package object and
+the CLI image must come from one code generator, since they share the layout of what the
+runtime reads from both. Until then any edit under `compiler/backend` or `compiler/ir`
+took two stages. Now a builder whose code generator is not the tree's is still taken for
+one stage, and the build checks what that assumes. The binary a one-stage build links is
+the tree's emitter, passes and runtime included, and it emits the stdlib package; the
+builder emits the package beside the link from the same sources. When the two texts
+differ the build starts again with two stages (`codegen_unvouched` in the build script).
+When they are the same, the package linked is the text both code generators print, so
+image and package still come from one, and one stage stands.
+
+The check is made in every build whose builder has other passes than the tree's, because
+a stdlib edit may bring the first use of something the two lower differently. For a
+builder that differs in `runtime/` alone it is made once: an emitter is a program on the
+runtime (it prints a float literal with the runtime's `floatToString`), and the builds
+after an equal comparison do not ask again. The comparison is with the builder's text
+from the same sources, not with the package linked, which an earlier build made from
+earlier sources (a merge of `main` that brought a runtime edit and a stdlib edit once
+took one stage and then two, 183 s; it is 60 s).
+
+What one stage leaves untried is the tree's code generator on the compiler's own source:
+an edit that changes how the compiler's code is compiled and not how the stdlib's is
+leaves `./medaka`'s machine code the builder's. `MEDAKA_TWO_STAGE=1` asks for the tree's
+own, CI always takes it, and the fixpoint gates compile the compiler with the tree's
+emitter whatever built `./medaka`. A one-stage binary that a builder with other passes
+printed is not stored in the shared build cache.
 
 Stage A of a two-stage build outside CI is the builder's work too
 (`stage_a_by_builder`): it compiles the tree's CLI a unit at a time and that binary is

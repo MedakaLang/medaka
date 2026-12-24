@@ -160,10 +160,10 @@ its own arrow. Declare `callIt : (Unit -> <e> Unit) -> Unit` instead and the
 compiler points at the application:
 
 ```
-error: poly.mdk:2:13: `callIt` runs the caller-chosen row <e> where only <> is allowed; declare it on the arrow that runs it, `-> <e> ...`
+error: poly.mdk:2:11: `callIt` runs the caller-chosen row <e> where only <> is allowed; declare it on the arrow that runs it, `-> <e> ...`
   |
 2 | callIt f = f ()
-  |              ^
+  |            ^
 ```
 
 ## Composition and pipes
