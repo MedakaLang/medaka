@@ -1645,16 +1645,6 @@ effVarLaunderMsg : String -> String -> List Atom -> String
 effVarLaunderMsg subject evar escaping =
   "\{subject} launders an effect: the body performs <\{renderAtoms escaping}> inside the effect variable <\{evar}> at a position whose declared row does not include it; declare <\{renderAtoms escaping}> at that position, or perform it through an argument"
 
--- Which arrow a spine row belongs to, for a signature with more than one: a
--- row written on another arrow of the declaration does not cover it.
-export
-ffiArrowNote : Int -> Int -> String
-ffiArrowNote i arrows =
-  if arrows > 1 then
-    " on the result of argument \{display i} of \{display arrows}"
-  else
-    ""
-
 -- #797: [tail] renders alongside the atoms so an argument-carried open row —
 -- the one shape that still reaches this message with a tail — reports the row
 -- that was actually written (`<e>`, `<Stdout | e>`) instead of the false `<>`.

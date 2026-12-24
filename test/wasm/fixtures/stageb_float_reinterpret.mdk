@@ -2,9 +2,6 @@
 -- 8-byte big-endian IEEE-754, must match runtime/medaka_rt.c byte order exactly.
 import array
 
-extern floatToBytes64 : Float -> Array Int
-extern bytesToFloat64 : Array Int -> Int -> Float
-
 main =
   -- big-endian byte extraction: 3.14 -> [64, 9, 30, 184, 81, 235, 133, 31].
   let b = floatToBytes64 3.14

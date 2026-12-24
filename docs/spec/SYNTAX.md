@@ -1567,9 +1567,7 @@ Each `FFI` atom in the extern's own row must have a binding for its host
 (`T-FFI-UNBOUND-HOST`); a host bound twice is `T-FFI-DUPLICATE-HOST`; a host
 other than `c` or `js` is `T-FFI-UNKNOWN-HOST`. A C symbol is
 `[A-Za-z_][A-Za-z0-9_]*` (`T-FFI-C-SYMBOL`), a JavaScript name
-`[A-Za-z_$][A-Za-z0-9_$]*` (`T-FFI-JS-NAME`). A `bind` clause on a redeclared
-`stdlib/runtime.mdk` catalog name is `T-FFI-BUILTIN-BIND`, since the built-in
-always runs. A bound written `<FFI "c*", FFI "js*">` on a non-extern signature is
+`[A-Za-z_$][A-Za-z0-9_$]*` (`T-FFI-JS-NAME`). A bound written `<FFI "c*", FFI "js*">` on a non-extern signature is
 unchanged.
 
 Rules, each a located error when broken:
@@ -1588,9 +1586,8 @@ Rules, each a located error when broken:
 - C symbols beginning `mdk_` are reserved for the runtime's own symbols
   (`T-FFI-RESERVED-NAME`); the rule judges the bound symbol, so an extern named
   `mdk_shim` may bind `shim_word`, and one named `nilWord` may not bind `mdk_nil`.
-- Redeclaring a `stdlib/runtime.mdk` catalog name may not **narrow** its effect
-  row (`T-FFI-CATALOG-NARROW`). The declared row must cover the catalog's own;
-  wider is fine, equal is fine, missing an atom the catalog names is not.
+- `__setRef__` and `__fallthrough__` are the runtime's own names, and no program
+  may declare them (`T-FFI-RESERVED-NAME`).
 - One C symbol has one signature program-wide; two declarations binding the same
   symbol (by name or by a `bind c` clause) with different shapes is refused.
 
@@ -1598,26 +1595,24 @@ Rules, each a located error when broken:
 admit `<FFI "c*">`, so a boundary has to say `FFI` literally to let a foreign call
 through.
 
-The externs in `stdlib/runtime.mdk` are the compiler's own catalog and are exempt —
-they are the effect vocabulary rather than foreign declarations. That is why the two
-below are legal without an `FFI` label: both names are catalog rows.
+The externs in `stdlib/runtime.mdk` are the compiler's own catalog and are exempt:
+they are the effect vocabulary rather than foreign declarations.
+
+An `extern` spelled like one of them is the program's own foreign function, and
+beats the prelude's name as any own definition does:
 
 ```medaka
-extern putStrLn : String -> <Stdout, Stderr> Unit
-extern pi : Float
+extern log : Float -> <FFI "c"> Float
+
+main = println (log 1.0)   -- libm's `log`, not the prelude's
 ```
 
-⚠️ Redeclaring a catalog name is **not** a way to bind your own C function — such a
-name is always lowered as the builtin, whatever your local row says. Because of
-that, the redeclaration must not **narrow** what the builtin performs
-(`T-FFI-CATALOG-NARROW`, #2163): `extern writeFile : String -> String -> <> Result
-Unit String` used to typecheck its callers as pure while the emitter still wrote
-to disk. A row that COVERS the catalog's own is accepted, and it may be wider —
-`extern putStrLn : String -> <Stdout, Stderr> Unit` above is legal against the
-catalog's narrower `<Stdout>`, because over-declaring what a caller must permit is
-the safe direction. An `extern` spells its labels out: `IO` is shorthand for what
-a target grants, and an extern's row is the same on every target
-(`T-FFI-IO-ROW`).
+It meets every rule above, so a prelude extern cannot be restated: `extern putStrLn
+: String -> <Stdout> Unit` is `T-FFI-UNLABELLED`. A program that wants the
+prelude's function calls it without declaring it.
+
+An `extern` spells its labels out: `IO` is shorthand for what a target grants, and
+an extern's row is the same on every target (`T-FFI-IO-ROW`).
 
 ### Extern types
 
@@ -1635,8 +1630,7 @@ the externs that return one are its only proof sources, and an
 (`netTcpConnect : (host : String) -> Int -> <Net host> Result String (Socket
 host)`). At runtime a value is whatever the C side returned, one tagged word;
 nothing is boxed. A foreign extern cannot return one, since its types must cross
-the C boundary and an extern type does not, and a redeclared catalog extern must
-be an instance of the catalog's signature. So an `extern data` a program
+the C boundary and an extern type does not. So an `extern data` a program
 declares for itself names a type with no values.
 
 ### Linking a C library

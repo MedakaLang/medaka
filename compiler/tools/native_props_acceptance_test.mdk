@@ -1385,7 +1385,6 @@ test "structural floats stay bounded and reach fractional values on both sides o
       (
         "main.mdk",
         unlines [
-          "extern floor : Float -> Float",
           "prop \"float domain\" (value : Float) = value >= (0.0 - 1.0) && value <= 1.0",
           "prop \"only integral floats\" (value : Float) = value == floor value",
           "prop \"only nonpositive floats\" (value : Float) = value <= 0.0",

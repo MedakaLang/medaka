@@ -33,9 +33,6 @@ test "application spines normalize links along the spine but leave arguments int
     expectTrue linkedArgument,
   ]
 
-extern allocBytes : Unit ->
-  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Float
-
 spineAllocation : Int -> <IO> Float
 spineAllocation n =
   let t = fold (t _ => TApp t (TRigid "arg")) (TRigid "head") [1..=n]

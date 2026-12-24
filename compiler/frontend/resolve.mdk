@@ -634,7 +634,6 @@ public export data Env = Env {
   typeOnlyCtorTable : List (String, (String, String)),  -- `typeOnlyCtorRows`
   refusedCtors : OrdMap Unit,  -- `refusedAbstractCtors`
   internalGuard : OrdMap Unit,
-  ownExterns : OrdMap Unit,  -- the externs the module itself declares
   internalClass : TrustClass,
   sugValuesMemo : Ref (Option (List SugCand)),  -- the did-you-mean candidate POOLS, built at most
   sugTypesMemo : Ref (Option (List SugCand)),  -- ONCE per `Env` — see `sugValuePool` (#1016, #2800).
@@ -745,39 +744,18 @@ openGuard = InternalGuard TrustNoProject []
 
 -- The guarded primitive the occurrence [n] resolves to, by the primitive's own
 -- name.  An occurrence is judged by the declaration its scope answers with, not
--- by its spelling (docs/spec/SHADOW-SEMANTICS.md L2, L3): a definition spelled
--- like a primitive, own or imported, is not one, and a primitive reached under
--- a rename or a qualifier is.
+-- by its spelling (docs/spec/SHADOW-SEMANTICS.md L2, L3): a definition or an
+-- `extern` a module declares under a primitive's spelling is not one.
 guardedPrimitive : Env -> String -> Option String
 guardedPrimitive env n
   | omSize env.internalGuard == 0 = None
   | otherwise = match occurrenceBinding env.bareScope n
     Some (Bound rung i) =>
       let (Ident _ _ name) = i
-      let guarded = omHasKey name env.internalGuard && bindsPrimitive env rung i
+      let primitive = rung == RungPrelude && identModule i == "runtime"
+      let guarded = primitive && omHasKey name env.internalGuard
       if guarded then Some name else None
     _ => None
-
--- Whether the declaration [i], answered by [rung], is an extern: the runtime
--- catalog's own, or an `extern` a module declares, which binds the primitive of
--- its spelling.
-bindsPrimitive : Env -> NameRung -> Ident -> Bool
-bindsPrimitive env RungOwn (Ident _ _ name) = omHasKey name env.ownExterns
-bindsPrimitive _ RungPrelude i = identModule i == "runtime"
-bindsPrimitive env _ (i@(Ident _ _ name)) =
-  option
-    False
-    (exp => omHasKey name exp.expExterns)
-    (env.exportsOf (identModule i))
-
--- The extern names of a decl, through any attribute wrapping it: an attributed
--- own `extern` still binds the primitive, so it stays guarded.  `externNames`
--- is the unwrapped twin; the two agree on `stdlib/runtime.mdk` (255 externs, 0
--- attributed) and differ only on an attributed user extern.
-externSpelling : Decl -> List String
-externSpelling (DExtern (ExternDecl { edName = n, ... })) = [n]
-externSpelling (DAttrib _ d) = externSpelling d
-externSpelling _ = []
 
 -- Build the field-name -> owners index from the flat (field, owner) multimap.
 -- Owners are PREPENDED per bucket (O(1)) then every bucket is reversed once
@@ -2964,7 +2942,6 @@ buildEnv scope runtimeDecls coreExp prog (InternalGuard cls guardedNames) =
     typeOnlyCtorTable = [],
     refusedCtors = omEmpty,
     internalGuard = omFromNames guardedNames omEmpty,
-    ownExterns = omFromNames (flatMap externSpelling prog) omEmpty,
     internalClass = cls,
     sugValuesMemo = Ref None,
     sugTypesMemo = Ref None,
@@ -4713,7 +4690,6 @@ buildEnvMM scope ps known prog adds (InternalGuard cls guardedNames) =
     typeOnlyCtorTable = typeOnlyCtorRows known prog,
     refusedCtors = omFromNames (refusedAbstractCtors known prog) omEmpty,
     internalGuard = omFromNames guardedNames omEmpty,
-    ownExterns = omFromNames (flatMap externSpelling prog) omEmpty,
     internalClass = cls,
     sugValuesMemo = Ref None,
     sugTypesMemo = Ref None,

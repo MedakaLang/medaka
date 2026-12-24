@@ -169,9 +169,6 @@ public export data DiagCode =
   | TEffectParamVariance
   | TEffectUndetermined
   | TExportUnsolvedAuthority
-  | TFfiBuiltinBind
-  | TFfiBuiltinShadow
-  | TFfiCatalogNarrow
   | TFfiCSymbol
   | TFfiDuplicateHost
   | TFfiIoRow
@@ -389,9 +386,6 @@ codeText TEffectParam = "T-EFFECT-PARAM"
 codeText TEffectParamVariance = "T-EFFECT-PARAM-VARIANCE"
 codeText TEffectUndetermined = "T-EFFECT-UNDETERMINED"
 codeText TExportUnsolvedAuthority = "T-EXPORT-UNSOLVED-AUTHORITY"
-codeText TFfiBuiltinBind = "T-FFI-BUILTIN-BIND"
-codeText TFfiBuiltinShadow = "T-FFI-BUILTIN-SHADOW"
-codeText TFfiCatalogNarrow = "T-FFI-CATALOG-NARROW"
 codeText TFfiCSymbol = "T-FFI-C-SYMBOL"
 codeText TFfiDuplicateHost = "T-FFI-DUPLICATE-HOST"
 codeText TFfiIoRow = "T-FFI-IO-ROW"
@@ -526,24 +520,23 @@ allDiagCodes = [
   TDoNotMonad, TEffectArgUncovered, TEffectIndexEager, TEffectIndexMismatch,
   TEffectKindMismatch, TEffectLaunder, TEffectLeak, TEffectParam,
   TEffectParamVariance, TEffectUndetermined, TExportUnsolvedAuthority,
-  TFfiBuiltinBind, TFfiBuiltinShadow, TFfiCatalogNarrow, TFfiCSymbol,
-  TFfiDuplicateHost, TFfiIoRow, TFfiJsName, TFfiNoHost, TFfiNoncrossable,
-  TFfiNullary, TFfiReservedName, TFfiUnboundHost, TFfiUnknownHost,
-  TFfiUnlabelled, TFieldNotInAllCtors, TFieldPositionDiffers, TFieldTypeDiffers,
-  TFileBoundValue, TImplKindMismatch, TImplMissingRequires, TImplTooSpecific,
-  TIncompleteImpl, TInfiniteType, TInternalOrdinal, TInternalStamp, TMainUsed,
-  TManifestEntry, TManifestInvalid, TManifestWrapper, TMethodMismatch,
-  TMissingConstraint, TMissingField, TMissingSuperImpl, TNoImpl,
-  TNonrecValueLet, TNotAFunction, TOrPatternBinderTypes, TOrPatternTooMany,
-  TOrphanImpl, TPatternArity, TPhantomMethod, TRecursiveAlias, TRepeatedField,
-  TRequiresCycle, TRequiresDepth, TResidual, TRunPolicy, TSigOverExpansive,
-  TTargetCapability, TTargetNoBinding, TTargetNotProvided, TToplevelEffect,
-  TTypeMismatch, TTypeTooGeneral, TUnbound, TUnknownCtor, TUnknownField,
-  TUnknownRecord, TUnroutedDispatch, TUpdateMultiCtor, TWrittenKindMismatch,
-  WFfiLibDirUnused, WGuardInexhaustive, WIncomparableImpls, WKeepIrFailed,
-  WMainMissing, WMainShape, WNonexhaustive, WNonexhaustiveClauses,
-  WPackageOverride, WPreludeMethodShadow, WUnreachableAlt, WUnreachableArm,
-  WUnreachableClause
+  TFfiCSymbol, TFfiDuplicateHost, TFfiIoRow, TFfiJsName, TFfiNoHost,
+  TFfiNoncrossable, TFfiNullary, TFfiReservedName, TFfiUnboundHost,
+  TFfiUnknownHost, TFfiUnlabelled, TFieldNotInAllCtors, TFieldPositionDiffers,
+  TFieldTypeDiffers, TFileBoundValue, TImplKindMismatch, TImplMissingRequires,
+  TImplTooSpecific, TIncompleteImpl, TInfiniteType, TInternalOrdinal,
+  TInternalStamp, TMainUsed, TManifestEntry, TManifestInvalid, TManifestWrapper,
+  TMethodMismatch, TMissingConstraint, TMissingField, TMissingSuperImpl,
+  TNoImpl, TNonrecValueLet, TNotAFunction, TOrPatternBinderTypes,
+  TOrPatternTooMany, TOrphanImpl, TPatternArity, TPhantomMethod,
+  TRecursiveAlias, TRepeatedField, TRequiresCycle, TRequiresDepth, TResidual,
+  TRunPolicy, TSigOverExpansive, TTargetCapability, TTargetNoBinding,
+  TTargetNotProvided, TToplevelEffect, TTypeMismatch, TTypeTooGeneral, TUnbound,
+  TUnknownCtor, TUnknownField, TUnknownRecord, TUnroutedDispatch,
+  TUpdateMultiCtor, TWrittenKindMismatch, WFfiLibDirUnused, WGuardInexhaustive,
+  WIncomparableImpls, WKeepIrFailed, WMainMissing, WMainShape, WNonexhaustive,
+  WNonexhaustiveClauses, WPackageOverride, WPreludeMethodShadow,
+  WUnreachableAlt, WUnreachableArm, WUnreachableClause
 ]
 
 -- The code whose text is [t], or `None` when [t] is no live code.

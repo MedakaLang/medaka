@@ -1,5 +1,5 @@
 # META
-source_lines=974
+source_lines=972
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_grants: capability grant recording: which grants a binding records (the top, recursive,
@@ -121,18 +121,16 @@ grantsEnabled : GraphCtx -> Unit -> Bool
 grantsEnabled gctx _ = isSome gctx.markSetsRef.value
 
 -- What a use of [name] in the module being marked denotes.  An extern the module
--- declares or imports is a foreign declaration, and one spelled like a catalog
--- file extern binds that same runtime operation (a redeclaration must agree with
--- the catalog row); any other value the module defines or imports is a source
--- binding; a name the module neither defines nor imports is the catalog extern
--- when the catalog declares it.
+-- declares or imports is a foreign call, which takes no grant; any other value the
+-- module defines or imports is a source binding; a name the module neither defines
+-- nor imports is the catalog extern when the catalog declares it.
 grantCalleeOf : ModuleCtx -> String -> GrantCallee
 grantCalleeOf mctx name
   | isLocalAbsName name = SourceCallee
   | otherwise = match mctx.mcCells.markingRef.value
     Some mm =>
       if omHasKey name mm.mmExterns then
-        externCallee name
+        NoGrantCallee
       else if omHasKey name mm.mmUserNames then
         SourceCallee
       else
@@ -1012,7 +1010,7 @@ clausesOf n m = reverse (clausesAt n m)
 (DTypeSig false "grantsEnabled" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
 (DFunDef false "grantsEnabled" ((PVar "gctx") PWild) (EApp (EVar "isSome") (EFieldAccess (EFieldAccess (EVar "gctx") "markSetsRef") "value")))
 (DTypeSig false "grantCalleeOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "GrantCallee"))))
-(DFunDef false "grantCalleeOf" ((PVar "mctx") (PVar "name")) (EIf (EApp (EVar "isLocalAbsName") (EVar "name")) (EVar "SourceCallee") (EIf (EVar "otherwise") (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "markingRef") "value") (arm (PCon "Some" (PVar "mm")) () (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "mm") "mmExterns")) (EApp (EVar "externCallee") (EVar "name")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "mm") "mmUserNames")) (EVar "SourceCallee") (EApp (EApp (EVar "catalogCallee") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "name"))))) (arm (PCon "None") () (EApp (EApp (EVar "catalogCallee") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "name")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "grantCalleeOf" ((PVar "mctx") (PVar "name")) (EIf (EApp (EVar "isLocalAbsName") (EVar "name")) (EVar "SourceCallee") (EIf (EVar "otherwise") (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "markingRef") "value") (arm (PCon "Some" (PVar "mm")) () (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "mm") "mmExterns")) (EVar "NoGrantCallee") (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "mm") "mmUserNames")) (EVar "SourceCallee") (EApp (EApp (EVar "catalogCallee") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "name"))))) (arm (PCon "None") () (EApp (EApp (EVar "catalogCallee") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "name")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "catalogCallee" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "GrantCallee"))))
 (DFunDef false "catalogCallee" ((PVar "gctx") (PVar "name")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EFieldAccess (EVar "gctx") "builtinExternNamesRef") "value")) (EApp (EVar "externCallee") (EVar "name")) (EVar "SourceCallee")))
 (DTypeSig false "externCallee" (TyFun (TyCon "String") (TyCon "GrantCallee")))
@@ -1217,7 +1215,7 @@ clausesOf n m = reverse (clausesAt n m)
 (DTypeSig false "grantsEnabled" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
 (DFunDef false "grantsEnabled" ((PVar "gctx") PWild) (EApp (EVar "isSome") (EFieldAccess (EFieldAccess (EVar "gctx") "markSetsRef") "value")))
 (DTypeSig false "grantCalleeOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "GrantCallee"))))
-(DFunDef false "grantCalleeOf" ((PVar "mctx") (PVar "name")) (EIf (EApp (EVar "isLocalAbsName") (EVar "name")) (EVar "SourceCallee") (EIf (EVar "otherwise") (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "markingRef") "value") (arm (PCon "Some" (PVar "mm")) () (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "mm") "mmExterns")) (EApp (EVar "externCallee") (EVar "name")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "mm") "mmUserNames")) (EVar "SourceCallee") (EApp (EApp (EVar "catalogCallee") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "name"))))) (arm (PCon "None") () (EApp (EApp (EVar "catalogCallee") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "name")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "grantCalleeOf" ((PVar "mctx") (PVar "name")) (EIf (EApp (EVar "isLocalAbsName") (EVar "name")) (EVar "SourceCallee") (EIf (EVar "otherwise") (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "markingRef") "value") (arm (PCon "Some" (PVar "mm")) () (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "mm") "mmExterns")) (EVar "NoGrantCallee") (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "mm") "mmUserNames")) (EVar "SourceCallee") (EApp (EApp (EVar "catalogCallee") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "name"))))) (arm (PCon "None") () (EApp (EApp (EVar "catalogCallee") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "name")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "catalogCallee" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "GrantCallee"))))
 (DFunDef false "catalogCallee" ((PVar "gctx") (PVar "name")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EFieldAccess (EVar "gctx") "builtinExternNamesRef") "value")) (EApp (EVar "externCallee") (EVar "name")) (EVar "SourceCallee")))
 (DTypeSig false "externCallee" (TyFun (TyCon "String") (TyCon "GrantCallee")))

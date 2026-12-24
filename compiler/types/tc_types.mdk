@@ -868,7 +868,7 @@ public export data GraphCtx = GraphCtx {
   argDispatchIdxByIdRef : Ref (List ((IfaceRef, String), Int)),
   dictEligibleRef : Ref (List String),
   dictEligibleSetRef : Ref (OrdMap Unit),
-  builtinExternNamesRef : Ref (OrdMap (Ty, List (String, Int))),
+  builtinExternNamesRef : Ref (OrdMap Unit),
   promotionHarvestRef : Ref (OrdMap (List String)),
   mainSchemeRef : Ref (Option Scheme),
   -- The graph's mark sets (`markSetsOf`), written by the Module-arm driver
@@ -2076,7 +2076,7 @@ public export data Lineage = Lineage {
 -- Both are the objects of the graph record most recently minted or restored.
 public export data Interners = Interners {
   lineage : Lineage,
-  externCatalog : Ref (OrdMap (Ty, List (String, Int))),
+  externCatalog : Ref (OrdMap Unit),
 }
 
 -- One binder awaiting the drain: its id, source name, type cell, for a

@@ -798,9 +798,10 @@ ownDefTestSource =
 ownExternSource : String
 ownExternSource =
   """
-  extern arrayGetUnsafe : Int -> Array a -> a
+  extern arrayGetUnsafe : Int -> <FFI "c"> Int
+    bind c "abs"
 
-  main = println (arrayGetUnsafe 0 [|1|])
+  main = println (arrayGetUnsafe 1)
   """
 
 noGrant : String
@@ -855,7 +856,7 @@ ownDefRefused tmp file src = match runInProject tmp noGrant "check" file src
     "`arrayGetUnsafe` is an internal-only primitive",
   ]
 
-test "internal-extern 29-32: an own definition shadows the primitive; an own extern does not" = withScratchDir
+test "internal-extern 29-32: an own definition or extern shadows the primitive" = withScratchDir
   (tmp => expectEach [
     ("29 own-def check", ownDefAccepted tmp "check" "own.mdk" ownDefSource),
     (
@@ -866,45 +867,42 @@ test "internal-extern 29-32: an own definition shadows the primitive; an own ext
       "31 primitive still refused",
       ownDefRefused tmp "prim.mdk" "main = println (arrayGetUnsafe 0 [|1|])\n",
     ),
-    ("32 own extern refused", ownDefRefused tmp "ext.mdk" ownExternSource),
+    (
+      "32 own-extern check",
+      ownDefAccepted tmp "check" "ext.mdk" ownExternSource,
+    ),
   ])
 
 -- 50-56. A reference is judged by the declaration it resolves to.  An import is
 -- above the runtime on the ladder (docs/spec/SHADOW-SEMANTICS.md L3), so an
--- imported definition spelled like a primitive is not one; an imported `extern`
--- of that spelling binds the primitive, under whatever name the importer gives it.
+-- imported definition or foreign function spelled like a primitive is not one.
 importerOf : String -> String -> String
 importerOf imp callee = "import \{imp}\n\nmain = println (\{callee} 0 [|7|])\n"
 
 importedRow : String ->
   String ->
-  Bool ->
   String ->
   String ->
   <Exec, IO, FileRead, FileWrite> Expectation
-importedRow tmp decl accepted imp callee = match writeFile "\{tmp}/h.mdk" decl
+importedRow tmp decl imp callee = match writeFile "\{tmp}/h.mdk" decl
   Err e => fail "could not write h.mdk: \{e}"
-  Ok _ =>
-    let src = importerOf imp callee
-    if accepted then
-      ownDefAccepted tmp "check" "main.mdk" src
-    else
-      ownDefRefused tmp "main.mdk" src
+  Ok _ => ownDefAccepted tmp "check" "main.mdk" (importerOf imp callee)
 
-test "internal-extern 50-56: an imported definition is not the primitive its name spells; an imported extern is" = withScratchDir
+test "internal-extern 50-56: an imported definition or extern is not the primitive its name spells" = withScratchDir
   (tmp =>
     let ownDef = "export arrayGetUnsafe _ xs = arrayLength xs\n"
-    let ownExt = "export extern arrayGetUnsafe : Int -> Array a -> a\n"
-    let accepted = importedRow tmp ownDef True
-    let refused = importedRow tmp ownExt False
+    let ownExt =
+      "export extern arrayGetUnsafe : Int -> Array Int -> <FFI \"c\"> Int\n"
+    let accepted = importedRow tmp ownDef
+    let foreign = importedRow tmp ownExt
     expectEach [
       ("50 definition, member", accepted "h.{arrayGetUnsafe}" "arrayGetUnsafe"),
       ("51 definition, wildcard", accepted "h.*" "arrayGetUnsafe"),
       ("52 definition, alias", accepted "h as H" "H.arrayGetUnsafe"),
-      ("53 extern, member", refused "h.{arrayGetUnsafe}" "arrayGetUnsafe"),
-      ("54 extern, wildcard", refused "h.*" "arrayGetUnsafe"),
-      ("55 extern, alias", refused "h as H" "H.arrayGetUnsafe"),
-      ("56 extern, renamed", refused "h.{arrayGetUnsafe as at}" "at"),
+      ("53 extern, member", foreign "h.{arrayGetUnsafe}" "arrayGetUnsafe"),
+      ("54 extern, wildcard", foreign "h.*" "arrayGetUnsafe"),
+      ("55 extern, alias", foreign "h as H" "H.arrayGetUnsafe"),
+      ("56 extern, renamed", foreign "h.{arrayGetUnsafe as at}" "at"),
     ])
 
 -- 33-34. doctest-reject: `medaka test` on a module whose only call of an internal

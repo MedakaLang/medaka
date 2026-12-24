@@ -1,5 +1,5 @@
 # META
-source_lines=126
+source_lines=107
 stages=DESUGAR,MARK
 # SOURCE
 -- type_spelling: how a diagnostic or a signature writes the name of a type.  Two modules
@@ -8,8 +8,7 @@ stages=DESUGAR,MARK
 -- where not.
 
 import frontend.ast.{
-  Ident(..), NameRef(..), Ty(..), TyConOrigin, identOriginOf, mapTyFull,
-  sameTyConHead
+  Ident(..), NameRef(..), Ty(..), TyConOrigin, identOriginOf, sameTyConHead
 }
 import types.repr.{Mono(..), Scheme(..), VecObl(..), normalize, qualifiedLabel}
 import list.{drop, take}
@@ -42,24 +41,6 @@ qualifyTypes : TypeScope -> List Mono -> List Mono
 qualifyTypes scope ts = match mistakenNames scope (fold typeOrigins omEmpty ts)
   [] => ts
   names => map (withQualified (omFromNames names omEmpty)) ts
-
--- `qualifyTypes` for written types.
-export
-qualifyWritten : TypeScope -> List Ty -> List Ty
-qualifyWritten scope ts =
-  let heads = flatMap writtenHeads ts
-  let origins = fold (acc (n, o) => noteOrigin n o acc) omEmpty heads
-  match mistakenNames scope origins
-    [] => ts
-    names =>
-      let mistaken = omFromNames names omEmpty
-      let requalify t = match t
-        TyCon { tyConName = n, tyConOrigin = o } if omHasKey n mistaken => (
-          TyCon { t | tyConName = qualifiedLabel o n },
-          True,
-        )
-        _ => (t, False)
-      map (t => fst (mapTyFull requalify t)) ts
 
 -- Every type constructor a written type names, with its declaration.
 export
@@ -129,7 +110,7 @@ withArgs (o :: rest) args =
   let n = listLen o.voArgs
   { o | voArgs = take n args } :: withArgs rest (drop n args)
 # DESUGAR
-(DUse false (UseGroup ("frontend" "ast") ((mem "Ident" true) (mem "NameRef" true) (mem "Ty" true) (mem "TyConOrigin" false) (mem "identOriginOf" false) (mem "mapTyFull" false) (mem "sameTyConHead" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Ident" true) (mem "NameRef" true) (mem "Ty" true) (mem "TyConOrigin" false) (mem "identOriginOf" false) (mem "sameTyConHead" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "normalize" false) (mem "qualifiedLabel" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
@@ -141,8 +122,6 @@ withArgs (o :: rest) args =
 (DFunDef false "typeScopeOf" ((PVar "meaning") (PVar "n") (PVar "o")) (EMatch (ETuple (EApp (EVar "meaning") (EVar "n")) (EApp (EVar "identOriginOf") (EVar "o"))) (arm (PTuple (PCon "Some" (PCon "Global" (PCon "Ident" PWild (PVar "meant") PWild))) (PCon "Some" (PVar "origin"))) () (EBinOp "/=" (EVar "meant") (EVar "origin"))) (arm PWild () (EVar "False"))))
 (DTypeSig true "qualifyTypes" (TyFun (TyCon "TypeScope") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Mono")))))
 (DFunDef false "qualifyTypes" ((PVar "scope") (PVar "ts")) (EMatch (EApp (EApp (EVar "mistakenNames") (EVar "scope")) (EApp (EApp (EApp (EVar "fold") (EVar "typeOrigins")) (EVar "omEmpty")) (EVar "ts"))) (arm (PList) () (EVar "ts")) (arm (PVar "names") () (EApp (EApp (EVar "map") (EApp (EVar "withQualified") (EApp (EApp (EVar "omFromNames") (EVar "names")) (EVar "omEmpty")))) (EVar "ts")))))
-(DTypeSig true "qualifyWritten" (TyFun (TyCon "TypeScope") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Ty")))))
-(DFunDef false "qualifyWritten" ((PVar "scope") (PVar "ts")) (EBlock (DoLet false false (PVar "heads") (EApp (EApp (EVar "flatMap") (EVar "writtenHeads")) (EVar "ts"))) (DoLet false false (PVar "origins") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "n") (PVar "o"))) (EApp (EApp (EApp (EVar "noteOrigin") (EVar "n")) (EVar "o")) (EVar "acc")))) (EVar "omEmpty")) (EVar "heads"))) (DoExpr (EMatch (EApp (EApp (EVar "mistakenNames") (EVar "scope")) (EVar "origins")) (arm (PList) () (EVar "ts")) (arm (PVar "names") () (EBlock (DoLet false false (PVar "mistaken") (EApp (EApp (EVar "omFromNames") (EVar "names")) (EVar "omEmpty"))) (DoLet false true (PVar "requalify") (ELam ((PVar "t")) (EMatch (EVar "t") (arm (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false) ((GBool (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "mistaken")))) (ETuple (EVariantUpdate "TyCon" (EVar "t") ((fa "tyConName" (EApp (EApp (EVar "qualifiedLabel") (EVar "o")) (EVar "n"))))) (EVar "True"))) (arm PWild () (ETuple (EVar "t") (EVar "False")))))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "t")) (EApp (EVar "fst") (EApp (EApp (EVar "mapTyFull") (EVar "requalify")) (EVar "t"))))) (EVar "ts")))))))))
 (DTypeSig true "writtenHeads" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TyConOrigin")))))
 (DFunDef false "writtenHeads" ((PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false)) (EListLit (ETuple (EVar "n") (EVar "o"))))
 (DFunDef false "writtenHeads" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "writtenHeads") (EVar "a")) (EApp (EVar "writtenHeads") (EVar "b"))))
@@ -167,7 +146,7 @@ withArgs (o :: rest) args =
 (DFunDef false "withArgs" ((PList) PWild) (EListLit))
 (DFunDef false "withArgs" ((PCons (PVar "o") (PVar "rest")) (PVar "args")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "listLen") (EFieldAccess (EVar "o") "voArgs"))) (DoExpr (EBinOp "::" (ERecordUpdate (EVar "o") ((fa "voArgs" (EApp (EApp (EVar "take") (EVar "n")) (EVar "args"))))) (EApp (EApp (EVar "withArgs") (EVar "rest")) (EApp (EApp (EVar "drop") (EVar "n")) (EVar "args")))))))
 # MARK
-(DUse false (UseGroup ("frontend" "ast") ((mem "Ident" true) (mem "NameRef" true) (mem "Ty" true) (mem "TyConOrigin" false) (mem "identOriginOf" false) (mem "mapTyFull" false) (mem "sameTyConHead" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Ident" true) (mem "NameRef" true) (mem "Ty" true) (mem "TyConOrigin" false) (mem "identOriginOf" false) (mem "sameTyConHead" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "normalize" false) (mem "qualifiedLabel" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
@@ -179,8 +158,6 @@ withArgs (o :: rest) args =
 (DFunDef false "typeScopeOf" ((PVar "meaning") (PVar "n") (PVar "o")) (EMatch (ETuple (EApp (EVar "meaning") (EVar "n")) (EApp (EVar "identOriginOf") (EVar "o"))) (arm (PTuple (PCon "Some" (PCon "Global" (PCon "Ident" PWild (PVar "meant") PWild))) (PCon "Some" (PVar "origin"))) () (EBinOp "/=" (EVar "meant") (EVar "origin"))) (arm PWild () (EVar "False"))))
 (DTypeSig true "qualifyTypes" (TyFun (TyCon "TypeScope") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Mono")))))
 (DFunDef false "qualifyTypes" ((PVar "scope") (PVar "ts")) (EMatch (EApp (EApp (EVar "mistakenNames") (EVar "scope")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "typeOrigins")) (EVar "omEmpty")) (EVar "ts"))) (arm (PList) () (EVar "ts")) (arm (PVar "names") () (EApp (EApp (EMethodRef "map") (EApp (EVar "withQualified") (EApp (EApp (EVar "omFromNames") (EVar "names")) (EVar "omEmpty")))) (EVar "ts")))))
-(DTypeSig true "qualifyWritten" (TyFun (TyCon "TypeScope") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Ty")))))
-(DFunDef false "qualifyWritten" ((PVar "scope") (PVar "ts")) (EBlock (DoLet false false (PVar "heads") (EApp (EApp (EDictApp "flatMap") (EVar "writtenHeads")) (EVar "ts"))) (DoLet false false (PVar "origins") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "n") (PVar "o"))) (EApp (EApp (EApp (EVar "noteOrigin") (EVar "n")) (EVar "o")) (EVar "acc")))) (EVar "omEmpty")) (EVar "heads"))) (DoExpr (EMatch (EApp (EApp (EVar "mistakenNames") (EVar "scope")) (EVar "origins")) (arm (PList) () (EVar "ts")) (arm (PVar "names") () (EBlock (DoLet false false (PVar "mistaken") (EApp (EApp (EVar "omFromNames") (EVar "names")) (EVar "omEmpty"))) (DoLet false true (PVar "requalify") (ELam ((PVar "t")) (EMatch (EVar "t") (arm (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false) ((GBool (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "mistaken")))) (ETuple (EVariantUpdate "TyCon" (EVar "t") ((fa "tyConName" (EApp (EApp (EVar "qualifiedLabel") (EVar "o")) (EVar "n"))))) (EVar "True"))) (arm PWild () (ETuple (EVar "t") (EVar "False")))))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "t")) (EApp (EVar "fst") (EApp (EApp (EVar "mapTyFull") (EVar "requalify")) (EVar "t"))))) (EVar "ts")))))))))
 (DTypeSig true "writtenHeads" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TyConOrigin")))))
 (DFunDef false "writtenHeads" ((PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false)) (EListLit (ETuple (EVar "n") (EVar "o"))))
 (DFunDef false "writtenHeads" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "writtenHeads") (EVar "a")) (EApp (EVar "writtenHeads") (EVar "b"))))
