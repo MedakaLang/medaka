@@ -1,5 +1,5 @@
 # META
-source_lines=1088
+source_lines=1093
 stages=DESUGAR,MARK
 # SOURCE
 -- Concrete authority domains: the lattice each effect label's parameter is
@@ -1084,11 +1084,16 @@ pathClimbs _ = False
 
 -- A Prefix term read at a label of [top]'s domain takes that label's order: a
 -- constant written without a label (a qualifier's literal) becomes a path
--- element at a path label and a program element at a program one.
+-- element at a path label and a program element at a program one.  A text
+-- pattern with no `/` holds names and paths alike (`"usr*"` holds `"usr-x"`
+-- and `"usr/x"`), and no program element does, a name pattern admitting no
+-- path: at a program label it is the whole domain.
 export
 retagParam : Param -> Param -> Param
 retagParam (PPath _) (PPrefix (Some s)) = canonParam (PPath (Some s))
-retagParam (PProgram _) (PPrefix (Some s)) = canonParam (PProgram (Some s))
+retagParam (PProgram _) (PPrefix (Some s))
+  | s /= "*" && isProgramName s && isPrefixPattern s = PProgram None
+  | otherwise = canonParam (PProgram (Some s))
 retagParam _ p = p
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
@@ -1457,7 +1462,7 @@ retagParam _ p = p
 (DFunDef false "pathClimbs" (PWild) (EVar "False"))
 (DTypeSig true "retagParam" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "Param"))))
 (DFunDef false "retagParam" ((PCon "PPath" PWild) (PCon "PPrefix" (PCon "Some" (PVar "s")))) (EApp (EVar "canonParam") (EApp (EVar "PPath") (EApp (EVar "Some") (EVar "s")))))
-(DFunDef false "retagParam" ((PCon "PProgram" PWild) (PCon "PPrefix" (PCon "Some" (PVar "s")))) (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "Some") (EVar "s")))))
+(DFunDef false "retagParam" ((PCon "PProgram" PWild) (PCon "PPrefix" (PCon "Some" (PVar "s")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "s") (ELit (LString "*"))) (EApp (EVar "isProgramName") (EVar "s"))) (EApp (EVar "isPrefixPattern") (EVar "s"))) (EApp (EVar "PProgram") (EVar "None")) (EIf (EVar "otherwise") (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "Some") (EVar "s")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "retagParam" (PWild (PVar "p")) (EVar "p"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
@@ -1826,5 +1831,5 @@ retagParam _ p = p
 (DFunDef false "pathClimbs" (PWild) (EVar "False"))
 (DTypeSig true "retagParam" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "Param"))))
 (DFunDef false "retagParam" ((PCon "PPath" PWild) (PCon "PPrefix" (PCon "Some" (PVar "s")))) (EApp (EVar "canonParam") (EApp (EVar "PPath") (EApp (EVar "Some") (EVar "s")))))
-(DFunDef false "retagParam" ((PCon "PProgram" PWild) (PCon "PPrefix" (PCon "Some" (PVar "s")))) (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "Some") (EVar "s")))))
+(DFunDef false "retagParam" ((PCon "PProgram" PWild) (PCon "PPrefix" (PCon "Some" (PVar "s")))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "s") (ELit (LString "*"))) (EApp (EVar "isProgramName") (EVar "s"))) (EApp (EVar "isPrefixPattern") (EVar "s"))) (EApp (EVar "PProgram") (EVar "None")) (EIf (EVar "otherwise") (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "Some") (EVar "s")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "retagParam" (PWild (PVar "p")) (EVar "p"))

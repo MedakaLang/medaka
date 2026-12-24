@@ -1081,9 +1081,9 @@ pathClimbs _ = False
 -- A Prefix term read at a label of [top]'s domain takes that label's order: a
 -- constant written without a label (a qualifier's literal) becomes a path
 -- element at a path label and a program element at a program one.  A text
--- pattern with no `/` holds names and paths alike (`usr*` holds `usrx` and
--- `usr/x`), and no program element does, a name pattern admitting no path: at
--- a program label it is the whole domain.
+-- pattern with no `/` holds names and paths alike (`"usr*"` holds `"usr-x"`
+-- and `"usr/x"`), and no program element does, a name pattern admitting no
+-- path: at a program label it is the whole domain.
 export
 retagParam : Param -> Param -> Param
 retagParam (PPath _) (PPrefix (Some s)) = canonParam (PPath (Some s))
