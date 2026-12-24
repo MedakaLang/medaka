@@ -369,8 +369,8 @@ bodyLimitOfEnv () = match getEnv "MEDAKA_UNIT_BODY_LIMIT"
 
 -- ── the unit store ───────────────────────────────────────────────────────────
 
--- A unit store: its directory, the identity of the compiler writing to it and
--- the digest of the source each module was loaded from, `core` standing for
+-- A unit store: its directory, the identity of the compiler writing to it with the
+-- externs it is given (`externsDigest`), and the digest of the source each module was loaded from, `core` standing for
 -- the two prelude texts.
 public export data UnitStore = UnitStore {
   storeDir : String,
@@ -401,7 +401,7 @@ unitStoreOfEnv prelude mods =
       let (runtimeText, coreText) = texts
       Some UnitStore {
         storeDir = dir,
-        storeCompiler = compiler,
+        storeCompiler = "\{compiler} \{externsDigest runtimeText}",
         storeSources =
           fold
             (acc (mid, path, _) => match loadedSourceOf path
@@ -414,6 +414,14 @@ unitStoreOfEnv prelude mods =
             mods,
       }
     _ => None
+
+-- The digest of the extern declarations of [runtimeText].  Any unit may call an extern,
+-- by its declared type, and no unit's interface names them.  A line that is only a
+-- comment is left out, so an edit to the catalog's text keeps every unit.
+externsDigest : String -> String
+externsDigest runtimeText =
+  sha256Hex
+    (joinNl (filter (l => not (startsWith "--" l)) (fileLines runtimeText)))
 
 -- A unit's key is made in two steps.  Its weak key holds everything its IR and
 -- what it hands on are a function of, except the bodies other units expose.
