@@ -349,10 +349,11 @@ latest_queue_run() {
     2>/dev/null | head -1
 }
 
+# One row per job of run $1 that did not succeed: NAME JOBID CONCLUSION
 failed_jobs() {
   $GH api "repos/$REPO/actions/runs/$1/jobs?per_page=100" --paginate \
-    --jq '.jobs[] | select(.conclusion != null and .conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral") | "\(.name)=\(.conclusion)"' \
-    2>/dev/null | tr '\n' ' '
+    --jq '.jobs[] | select(.conclusion != null and .conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral") | [.name, .id, .conclusion] | @tsv' \
+    2>/dev/null
 }
 
 # The names of the checks in file $1 that have not completed, comma-separated;
@@ -362,41 +363,110 @@ unfinished_checks() {
     printf "%s%s", sep, $1; sep = ", " }' "$1"
 }
 
-# The gates that a failed shard's log names as failed: run_gates.sh ends with
-# one `FAILED: a b c` line. $1 is the check's job id. Prints nothing when the log
-# cannot be read or the job is not a gate shard.
-failing_gates() {
+# The log of job $1. `gh api` refuses to print a response that holds terminal
+# escape sequences, as a shard's log does, unless it is told to; a `gh` too old to
+# refuse does not know the option.
+job_log() {
   [ -n "$1" ] || return 0
-  $GH api "repos/$REPO/actions/jobs/$1/logs" 2>/dev/null |
-    sed -n 's/^\([0-9TZ:.-]* \)\{0,1\}FAILED: *//p' | tail -1 | tr -d '\r'
+  $GH api --allow-escape-sequences "repos/$REPO/actions/jobs/$1/logs" 2>/dev/null ||
+    $GH api "repos/$REPO/actions/jobs/$1/logs" 2>/dev/null
 }
 
-# Prints the open `known-red` issues whose title names one of $1, a
-# space-separated list of gates and checks. A title often drops the
-# `diff_compiler_` prefix, so that is tried without it too.
-known_red_naming() {
-  $GH issue list --repo "$REPO" --label known-red --state open --limit 200 \
-    --json number,title --jq '.[] | "#\(.number) (\(.title))"' 2>/dev/null |
-    awk -v names="$1" '
-      BEGIN { n = split(names, name, /[ ,]+/) }
-      # w is in t with no name character on either side
-      function has(t, w,   at, off, b, a) {
-        off = 0
-        while ((at = index(substr(t, off + 1), w)) > 0) {
-          at += off
-          b = at == 1 ? " " : substr(t, at - 1, 1)
-          a = substr(t, at + length(w), 1)
-          if (b !~ /[A-Za-z0-9_]/ && a !~ /[A-Za-z0-9_]/) return 1
-          off = at
-        }
-        return 0
-      }
-      { for (i = 1; i <= n; i++) {
-          if (name[i] == "") continue
-          short = name[i]; sub(/^diff_compiler_/, "", short)
-          if (has($0, name[i]) || has($0, short)) { print; next }
-        } }'
+# What the job log on stdin names as failed, one name a line: the gates of a
+# shard, from the `FAILED: a b c` line run_gates.sh ends with, or the test files of
+# an in-language shard, from its `FAIL path.mdk:LINE: name` lines. Nothing when it is
+# the log of another kind of job.
+failing_names() {
+  tr -d '\r' | sed 's/^[0-9][0-9TZ:.-]* //' | awk '
+    /^FAILED: / { gates = substr($0, 9) }
+    /^ *FAIL [^ ]*\.mdk:[0-9]/ {
+      f = $2; sub(/:[0-9].*$/, "", f); sub(/^\/home\/runner\/work\/[^\/]*\/[^\/]*\//, "", f)
+      if (!(f in seen)) { seen[f] = 1; files = files f "\n" }
+    }
+    END {
+      n = split(gates, gate, " ")
+      for (i = 1; i <= n; i++) print gate[i]
+      if (n == 0) printf "%s", files
+    }'
 }
+
+# The open `known-red` issues, one row each: NUMBER SIGHTINGS TITLE CELL...
+# A sighting is a workflow run that the issue or a comment on it names. A cell is
+# the text of a `Cell:` line of the issue's body.
+known_red_issues() {
+  $GH issue list --repo "$REPO" --label known-red --state open --limit 200 \
+    --json number,title,body,comments \
+    --jq '.[] | [.number,
+        ([.body, .comments[].body] | map(scan("(?:actions/runs/|\\brun )([0-9]{9,})")[0]) | unique | length),
+        .title]
+      + [(.body | scan("(?m)^Cell: *([^\r\n]+)")[0])] | @tsv' 2>/dev/null
+}
+
+# The issues in file $1 that $2, a gate, test file or check, is a sighting of:
+# the title names it, and when the issue lists cells, the job log $3 holds one.
+# A log spells a gate's name with `_` for `/` and `-`, and a title often drops the
+# `diff_compiler_` prefix.
+known_red_naming() {
+  awk -F "$TAB" -v name="$2" -v log_file="$3" '
+    # w is in t with no name character on either side
+    function has(t, w,   at, off, b, a) {
+      off = 0
+      while ((at = index(substr(t, off + 1), w)) > 0) {
+        at += off
+        b = at == 1 ? " " : substr(t, at - 1, 1)
+        a = substr(t, at + length(w), 1)
+        if (b !~ /[A-Za-z0-9_]/ && a !~ /[A-Za-z0-9_]/) return 1
+        off = at
+      }
+      return 0
+    }
+    function spelled(t) { gsub(/[\/-]/, "_", t); return t }
+    function in_log(cell,   l, found) {
+      while ((getline l < log_file) > 0) if (index(l, cell)) { found = 1; break }
+      close(log_file)
+      return found
+    }
+    BEGIN { bare = name; sub(/^diff_compiler_/, "", bare) }
+    {
+      if (!has($3, name) && !has($3, bare) && !has(spelled($3), spelled(name))) next
+      hit = NF < 4
+      for (i = 4; i <= NF && !hit; i++) hit = in_log($i)
+      if (!hit) next
+      printf "#%s (%s): %d sighting%s%s\n", $1, $3, $2, $2 == 1 ? "" : "s",
+        $2 >= 3 ? "; flake fix due: cut it now" : ""
+    }' "$1"
+}
+
+# Reads failed jobs (NAME JOBID) from file $1. Prints what each one names as failed
+# and the known-red issues that match. Leaves the issues in `known` ("#1 #2") and
+# what no issue covers in `unknown`.
+explain_failures() {
+  known=''; unknown=''
+  issues="$wdir/issues"; hits="$wdir/hits"; joblog="$wdir/joblog"; things="$wdir/things"
+  known_red_issues >"$issues"
+  : >"$hits"
+  while IFS="$TAB" read -r cname job _; do
+    job_log "$job" >"$joblog"
+    failing_names <"$joblog" >"$things"
+    if [ -s "$things" ]; then
+      echo "check $cname: failed gates: $(tr '\n' ' ' <"$things" | sed 's/ $//')"
+    # A job that only reports on its shards fails with them.
+    elif grep -q "^$cname-shard" "$1"; then
+      continue
+    else
+      printf '%s\n' "$cname" >"$things"
+    fi
+    while IFS= read -r thing; do
+      known_red_naming "$issues" "$thing" "$joblog" >"$wdir/hit"
+      if [ -s "$wdir/hit" ]; then cat "$wdir/hit" >>"$hits"; else unknown="$unknown $thing"; fi
+    done <"$things"
+  done <"$1"
+  sort -u "$hits" | sed 's/^/known-red: /'
+  known="$(sort -u "$hits" | sed 's/ .*//' | tr '\n' ' ' | sed 's/ $//')"
+}
+
+# `known-red #1 #2` as part of a verdict's word, when `known` holds any.
+known_mark() { [ -z "$known" ] || printf ' (known-red %s)' "$known"; }
 
 # Seconds from ISO instant $1 to ISO instant $2, both UTC. `date` spells the
 # parse differently on Linux and macOS.
@@ -503,6 +573,7 @@ cmd_wait() {
   rearms=0
   armed_now=0
   waiting_run=''
+  requeued=''
   removal_seen=''
   prev_queue=''
   mergeable_elapsed=0
@@ -624,18 +695,9 @@ cmd_wait() {
           rerun="a re-run is refused until run $run completes: gh run watch $run --repo $REPO >/dev/null; $rerun"
         fi
         if grep '^fail	' "$eval_out" | cut -f3 | grep -qv '^cancelled$'; then
-          reds=''
-          while IFS= read -r line; do
-            [ "$(printf '%s' "$line" | cut -f3)" != cancelled ] || continue
-            cname="$(printf '%s' "$line" | cut -f2)"
-            gates="$(failing_gates "$(printf '%s' "$line" | cut -f5)")"
-            [ -z "$gates" ] || echo "check $cname: failed gates: $gates"
-            reds="$reds ${gates:-$cname}"
-          done <<EOF
-$(grep '^fail	' "$eval_out")
-EOF
-          known_red_naming "$reds" | sed 's/^/known-red: /'
-          verdict 1 RED "required check failed: $names$progress" \
+          grep '^fail	' "$eval_out" | awk -F "$TAB" '$3 != "cancelled" { print $2 FS $5 }' >"$wdir/reds"
+          explain_failures "$wdir/reds"
+          verdict 1 "RED$(known_mark)" "required check failed: $names$progress" \
             "gh run view ${run:-<run>} --repo $REPO --log-failed | tail -80" \
             "gh issue list --label known-red  (a red gate is usually not your break)" \
             "to re-run the failed jobs once, after reading them: $rerun"
@@ -745,19 +807,33 @@ EOF
               waiting_run="$qid"
             fi
           else
+            bounced=''
             case "$qcon" in
               failure|timed_out|startup_failure)
-                verdict 3 QUEUE_FAILED "merge_group run $qid concluded $qcon: $(failed_jobs "$qid")" \
-                  "the queue runs the FULL suite; PR CI ran a diff-narrowed subset" \
-                  "gh run view $qid --repo $REPO --log-failed | tail -80; check gh issue list --label known-red before re-arming"
+                reds="$wdir/reds"
+                failed_jobs "$qid" >"$reds"
+                explain_failures "$reds"
+                failed="$(awk -F "$TAB" '{ printf "%s%s=%s", sep, $1, $3; sep = " " }' "$reds")"
+                if [ -n "$known" ] && [ -z "$unknown" ] && [ -z "$requeued" ]; then
+                  bounced=yes
+                  requeued="$qid"
+                  echo "pr $num: merge_group run $qid failed only where a known-red issue is open ($known): $failed; re-enqueuing once"
+                else
+                  verdict 3 "QUEUE_FAILED$(known_mark)" \
+                    "merge_group run $qid concluded $qcon: $failed${requeued:+; run $requeued failed before it and was re-enqueued}${unknown:+; no known-red issue names:$unknown}" \
+                    "the queue runs the FULL suite; PR CI ran a diff-narrowed subset" \
+                    "gh run view $qid --repo $REPO --log-failed | tail -80; check gh issue list --label known-red before re-arming"
+                fi
                 ;;
             esac
-            if [ "$rearms" -ge "$max_rearm" ]; then
+            if [ -z "$bounced" ] && [ "$rearms" -ge "$max_rearm" ]; then
               verdict 6 STUCK "dropped out of the queue $rearms times with no failing run (last: ${qid:-none} ${qcon:-})" \
                 "read the queue: gh api graphql -f query='{repository(owner:\"$owner\",name:\"$name\"){mergeQueue(branch:\"main\"){entries(first:10){nodes{position state pullRequest{number}}}}}}'"
             fi
-            rearms=$((rearms + 1))
-            echo "pr $num: left the queue without a failing run (${qid:-no run} ${qcon:-}); re-arming ($rearms/$max_rearm)"
+            if [ -z "$bounced" ]; then
+              rearms=$((rearms + 1))
+              echo "pr $num: left the queue without a failing run (${qid:-no run} ${qcon:-}); re-arming ($rearms/$max_rearm)"
+            fi
             arm
             seen_queued=0
             idle_green=0

@@ -281,17 +281,42 @@ also "RED says when a re-run is possible" \
 { open_row; ck a COMPLETED FAILURE; } >"$WORK/s"
 MOCK_SNAPS="$WORK/s" MOCK_RUN_STATUS=in_progress run_contains "RED asks the run whether it is done" 1 \
   "run 555 is STILL IN PROGRESS" watch --number 7 --required a $W
+# known NUMBER SIGHTINGS TITLE [CELL...]: one row as `gh issue list` gives them.
+known() { (IFS="$(printf '\t')"; printf '%s\n' "$*"); }
+ESC="$(printf '\033')"
 MOCK_SNAPS="$WORK/s" \
-  MOCK_JOB_LOG='2026-10-22T00:09:00.1234567Z FAILED: diff_compiler_perf_scaling check_x' \
-  MOCK_KNOWN_RED='#11 (known-red: perf_scaling DEEP)
-#12 (known-red: diff_compiler_perf_scaling_more)
-#13 (known-red: MCP replays)' \
+  MOCK_JOB_LOG="2026-10-22T00:08:59.1234567Z ${ESC}[36;1mrun${ESC}[0m
+2026-10-22T00:09:00.1234567Z FAILED: diff_compiler_perf_scaling check_x a-b_test_c" \
+  MOCK_KNOWN_RED="$(known 11 2 'known-red: perf_scaling DEEP'
+    known 12 1 'known-red: diff_compiler_perf_scaling_more'
+    known 13 1 'known-red: MCP replays'
+    known 14 3 'known-red: a_b/test/c flakes')" \
   run_contains "RED names the failed gates of a shard" 1 \
-  "check a: failed gates: diff_compiler_perf_scaling check_x" watch --number 7 --required a $W
-also "RED names the known-red issue of a failed gate" "known-red: #11 (known-red: perf_scaling DEEP)"
+  "check a: failed gates: diff_compiler_perf_scaling check_x a-b_test_c" watch --number 7 --required a $W
+also "RED names the known-red issue of a failed gate, with its sightings" \
+  "known-red: #11 (known-red: perf_scaling DEEP): 2 sightings"
+also "the third sighting is a call to fix it" \
+  "known-red: #14 (known-red: a_b/test/c flakes): 3 sightings; flake fix due: cut it now"
+also "the RED verdict names the issues" "verdict: RED (known-red #11 #14) — PR 7"
 also_not "RED does not name an issue for another gate" "#12"
 also_not "RED does not name an unrelated known-red issue" "#13"
 also_not "RED of a finished run says nothing about progress" "STILL IN PROGRESS"
+# An issue that lists cells is about those failures of its gate, and no others.
+MOCK_SNAPS="$WORK/s" \
+  MOCK_JOB_LOG='FAILED: process_runtime
+fixture alarm(30) fired' \
+  MOCK_KNOWN_RED="$(known 21 1 'process_runtime: owner' 'alarm(30) fired' 'other'
+    known 22 1 'process_runtime: linkage' 'linkage.py')" \
+  run_contains "RED names the issue whose cell the log holds" 1 "verdict: RED (known-red #21) —" \
+  watch --number 7 --required a $W
+# An in-language shard names test files, not gates.
+MOCK_SNAPS="$WORK/s" \
+  MOCK_JOB_LOG='2026-10-22T00:09:00.1234567Z   FAIL /home/runner/work/medaka/medaka/x/y_test.mdk:3: one [native]
+2026-10-22T00:09:00.1234567Z   FAIL /home/runner/work/medaka/medaka/x/y_test.mdk:9: two [native]' \
+  MOCK_KNOWN_RED="$(known 31 1 'x/y_test.mdk:3 fails under load')" \
+  run_contains "RED names the failed test file of a shard" 1 "check a: failed gates: x/y_test.mdk" \
+  watch --number 7 --required a $W
+also "RED names the known-red issue of a test file" "verdict: RED (known-red #31) —"
 
 # A required check with no check-run yet (a `needs:` job) blocks GREEN even
 # when everything visible is green; transitions print once each.
@@ -469,8 +494,58 @@ MOCK_SNAPS="$WORK/s" MOCK_REPO_URL="$BARE" run_contains "land reports a merged h
 { green_row; ck a COMPLETED SUCCESS; echo --
   q_row; ck a COMPLETED SUCCESS; echo --
   green_row ''; ck a COMPLETED SUCCESS; } >"$WORK/s"
-MOCK_SNAPS="$WORK/s" MOCK_QUEUE_RUN="901	completed	failure" MOCK_JOBS="gates_3=failure" run_contains \
+MOCK_SNAPS="$WORK/s" MOCK_QUEUE_RUN="901	completed	failure" MOCK_JOBS="gates_3	77	failure" run_contains \
   "land reports a failed merge-queue run" 3 "merge_group run 901 concluded failure: gates_3=failure" \
+  land --number 7 --required a $W
+
+# A failure that a known-red issue covers is tried once more, and only once.
+bounces() {
+  : >"$MOCK_LOG"
+  { green_row; ck a COMPLETED SUCCESS; echo --
+    q_row; ck a COMPLETED SUCCESS; echo --
+    green_row ''; ck a COMPLETED SUCCESS; echo --
+    q_row; ck a COMPLETED SUCCESS; echo --
+    "$1"; ck a COMPLETED SUCCESS; } >"$WORK/s"
+  printf '901\tcompleted\tfailure\n902\tcompleted\tfailure\n' >"$WORK/queue_runs"
+}
+# armed <name> <count>: how often the last land asked for the merge.
+armed() {
+  arms="$(grep -c 'pr merge 7' "$MOCK_LOG" || true)"
+  if [ "$arms" -eq "$2" ]; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1)); echo "FAIL: $1 — $arms arm requests, expected $2" >&2
+  fi
+}
+KNOWN="$(known 41 1 'known-red: flaky_gate')"
+bounces merged_row
+MOCK_SNAPS="$WORK/s" MOCK_REPO_URL="$BARE" MOCK_QUEUE_RUNS="$WORK/queue_runs" MOCK_KNOWN_RED="$KNOWN" \
+  MOCK_JOBS="gates_3	77	failure" MOCK_JOB_LOG='FAILED: flaky_gate' run_contains \
+  "land re-enqueues after a known-red queue failure" 0 \
+  "merge_group run 901 failed only where a known-red issue is open (#41): gates_3=failure; re-enqueuing once" \
+  land --number 7 --required a $W
+armed "a known-red bounce" 2
+bounces green_row
+MOCK_SNAPS="$WORK/s" MOCK_QUEUE_RUNS="$WORK/queue_runs" MOCK_KNOWN_RED="$KNOWN" \
+  MOCK_JOBS="gates_3	77	failure" MOCK_JOB_LOG='FAILED: flaky_gate' run_contains \
+  "land stops at a second known-red queue failure" 3 \
+  "verdict: QUEUE_FAILED (known-red #41) — PR 7" land --number 7 --required a $W
+also "the second failure names both runs" \
+  "merge_group run 902 concluded failure: gates_3=failure; run 901 failed before it and was re-enqueued"
+armed "a second known-red bounce" 2
+bounces merged_row
+MOCK_SNAPS="$WORK/s" MOCK_QUEUE_RUNS="$WORK/queue_runs" MOCK_KNOWN_RED="$KNOWN" \
+  MOCK_JOBS="gates_3	77	failure" MOCK_JOB_LOG='FAILED: flaky_gate broken_gate' run_contains \
+  "land stops when one failed gate is not known" 3 "no known-red issue names: broken_gate" \
+  land --number 7 --required a $W
+armed "a bounce with an unknown failure" 1
+# The job that only reports on its shards is not a failure of its own.
+bounces merged_row
+MOCK_SNAPS="$WORK/s" MOCK_REPO_URL="$BARE" MOCK_QUEUE_RUNS="$WORK/queue_runs" \
+  MOCK_KNOWN_RED="$(known 42 1 'x/y_test.mdk flakes')" \
+  MOCK_JOBS="inlang-shard 2/5	77	failure
+inlang	78	failure" MOCK_JOB_LOG='  FAIL x/y_test.mdk:3: one [native]' run_contains \
+  "land re-enqueues when only a shard and its summary failed" 0 "is open (#42)" \
   land --number 7 --required a $W
 
 # A rejected candidate need not create a workflow. No retry is useful until

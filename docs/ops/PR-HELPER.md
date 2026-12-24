@@ -117,9 +117,9 @@ and does not end the wait.
 |---|---|---|
 | 0 | `GREEN` | (`watch`) every required check completed `success`/`neutral`/`skipped` |
 | 0 | `MERGED` | (`land`) `state == MERGED` **and** the head is an ancestor of `main` (fetched from `--repo`, as `complete` does) |
-| 1 | `RED` | any required check completed with any other conclusion, **as soon as it does**. When the rest of the run is not finished, the verdict says `run N is STILL IN PROGRESS`, with its unfinished checks, and the re-run hint starts by waiting for it: GitHub refuses to re-run a job until its whole run completes. The failed gates of a shard are read from its log, and each open `known-red` issue whose title names one is printed. A `cancelled` check is flagged as infra, with the rerun-once hint |
+| 1 | `RED` | any required check completed with any other conclusion, **as soon as it does**. When the rest of the run is not finished, the verdict says `run N is STILL IN PROGRESS`, with its unfinished checks, and the re-run hint starts by waiting for it: GitHub refuses to re-run a job until its whole run completes. What a shard names as failed (gates, or test files of an `inlang-shard`) is read from its log, and each open `known-red` issue that covers one is printed and named in the verdict: `RED (known-red #N)`; see below. A `cancelled` check is flagged as infra, with the rerun-once hint |
 | 2 | `CONFLICT` | `mergeable == CONFLICTING` or `mergeStateStatus == DIRTY` on two reads in a row (one read can be GitHub's stale cache), checked every poll so a conflict that appears mid-run ends the wait |
-| 3 | `QUEUE_FAILED` | (`land`) the PR left the queue while OPEN and its own `merge_group` run concluded `failure`/`timed_out`/`startup_failure`; prints the failed jobs |
+| 3 | `QUEUE_FAILED` | (`land`) the PR left the queue while OPEN and its own `merge_group` run concluded `failure`/`timed_out`/`startup_failure`, and it was not one to try again (see below); prints the failed jobs, and names the `known-red` issues that cover them as `RED` does |
 | 4 | `HEAD_MOVED` | the head SHA changed; the verdict so far was for the old one. The old head's unfinished checks are listed as `cancelled by HEAD_MOVED` |
 | 5 | `CLOSED` | closed without merging |
 | 6 | `STUCK` | a draft (`land`); candidate rejected with `invalid_merge_commit` or `stack_out_of_order`; no checks registered within `--no-checks-grace` (default 600s); every check finished but a required one never reported; the PR is first in the queue and has read `MERGEABLE` for over `--queue-grace` (default 1200s); or the re-arm budget is spent |
@@ -146,11 +146,21 @@ ignored), then follows the PR:
 - **Otherwise out of the queue while OPEN.** It finds the PR's own run: `merge_group` runs on
   `gh-readonly-queue/main/pr-N-…`, created since that enqueue. Never "the latest merge_group run".
   - Still running: it waits.
-  - Failed: `QUEUE_FAILED`.
+  - Failed, and an open `known-red` issue covers every gate, test file and job that failed:
+    it says so and re-enqueues, once in one `land`.
+  - Failed otherwise, or a second time: `QUEUE_FAILED`.
   - Otherwise (cancelled, succeeded or absent): a **lapse**. It re-arms and keeps going.
 - **Green and armed, but not queued for three polls.** That is the "armed while BLOCKED never
   enqueued" lapse, so it re-arms too.
 - **Budget.** Re-arms are capped at three, then `STUCK`.
+
+**Known-red issues.** An open issue labelled `known-red` covers a failure when its title names
+the gate, test file or check that failed (`_`, `/` and `-` in a gate's name are read as one, and
+`diff_compiler_` may be left out). When the issue's body has lines `Cell: <text>`, the job's log
+must hold one of the texts too. Write a `Cell:` line whenever the gate has more than one test:
+without it the issue also covers a real break of that gate, and `land` spends a second queue run
+on it. Each issue is printed with its number of sightings, the workflow runs that it and its
+comments name; from three on the line ends `flake fix due: cut it now`.
 
 Do not arm a PR you still intend to review: the queue does not wait for a review.
 
