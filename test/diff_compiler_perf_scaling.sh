@@ -343,23 +343,11 @@ WIDERECORDS_N="${PERF_WIDERECORDS_N:-$N}"
 # other shapes' 1000. See gen_consfam.
 CONSFAM_N="${PERF_CONSFAM_N:-200}"
 
-# `conlocal` (issue #2030) samples at 400/800/1600, NOT the default 250/500/1000, and
-# the band is FORCED by the defect's own curve rather than by a floor. MEASURED op
-# counts for typecheck on this box (deterministic, single run):
-#     100/200/400    20 491 ->   37 741 ->   102 241   r1 1.84 r2 2.71  — MISSES it
-#     400/800/1600  102 241 ->  351 241 -> 1 329 241   r1 3.44 r2 3.78  — RED
-# i.e. at the default band the rule in force when this band was chosen
-# (both doublings) would have read `ok` and this shape would pin nothing. Since
-# #2173 the op arm grades r2 alone, so 100/200/400's r2=2.71 would STILL read `ok`
-# and the band choice below is unchanged by the flip — it is now the smallest base
-# that reddens r2 with margin rather than the smallest that reddens both. 400 is
-# chosen deliberately over 800 (which reads 3.78/3.92) because
-# cost scales with the band: 400/800/1600 costs ~13 s of native profiler time here
-# (1.4 + 3.0 + 9.1 s), 800/1600/3200 costs ~55 s. Do not raise it without re-pricing.
-#
-# ⚠️ THE CEILINGS BELOW ARE BAND-SPECIFIC. A ratio measured at 400/800/1600 does not
-# transfer — moving this knob invalidates KNOWN_OCEIL_conlocal_typecheck /
-# KNOWN_OCEIL_conlocal_mark and both must be re-derived, not scaled.
+# `conlocal` samples at 400/800/1600, NOT the default 250/500/1000: the quadratic it
+# was built for (#2030, fixed) read r2 2.71 at 100/200/400, under the 3.0 threshold,
+# and r2 3.78 here. Cost scales with the band: 400/800/1600 costs ~13 s of native
+# profiler time, 800/1600/3200 costs ~55 s. Do not raise it without re-pricing. A ratio
+# measured at one band does not transfer to another.
 CONLOCAL_N="${PERF_CONLOCAL_N:-400}"
 
 # `wrapchain` (#3514) samples at 200/400/800. The variance fixpoint was cubic on a
@@ -536,24 +524,6 @@ TIME_HEAP="${PERF_TIME_HEAP:-2147483648}"
 #           discharged only by a lowering that stops materialising one branch per
 #           head with the full wildcard tail (e.g. sharing the guard chain), which
 #           is a codegen change, not a data-structure swap.
-#   conlocal — HISTORICAL, DRAINED 2026-09-26. Was the CONSTRAINED-BINDING shape's
-#           WHOLE-RUN allocation (issue #2030), attributed to `localPinPairs`
-#           (`compiler/types/typecheck.mdk`) walking constrained top-level bindings
-#           times their locals — the same mechanism its `conlocal:typecheck` /
-#           `conlocal:elaborate` OP rows were ledgered for in KNOWN_SLOW_OPS.
-#           `localPinPairs` and the local-dict pin it served are DELETED tree-wide
-#           under #1082 (dictionary-abstracted locals, owner ruling D1): there is no
-#           pin bookkeeping left to walk. MEASURED on this box, net alloc after
-#           BASE_ALLOC subtraction, N=400/800/1600, at the #1082 landing:
-#               379.1 -> 863.9 MB (band r2 2.47) — LINEAR, PROMOTED and removed.
-#           Prior history, for context: OBSERVED RED before first ledgering:
-#               $ PERF_ONLY=conlocal sh test/diff_compiler_perf_scaling.sh
-#               conlocal  400  561.7 MB  1500.9 MB  4504.0 MB  2.67  3.00 \
-#                 ** SUPERLINEAR (ALLOC) ** (r2 > 3.0x)
-#           CEILING was 3.30 (measured r2 3.00 + 10%), FIXED 2.60 (file-wide
-#           convention). It self-drained with the two OP rows exactly as this note
-#           predicted: indexing the pin bookkeeping (here, deleting it outright)
-#           drops all three under 2.60 and each row PROMOTES, demanding removal.
 KNOWN_SUPERLINEAR="
 guardwild
 "
@@ -742,13 +712,11 @@ trap 'rm -rf "$WORK"' EXIT
 #              See gen_widerecords.
 #   conlocal — the CONSTRAINED-BINDING shape (issue #2030). N constrained top-level fns,
 #              each with exactly ONE local. Co-scales the two dimensions typecheck's
-#              local-pin bookkeeping multiplies (constrained top-level bindings x local
+#              handling of constrained locals multiplies (constrained top-level bindings x local
 #              bindings), which no other shape does: `bindings`/`xref` have no
 #              constraints at all, `manyifaces` grows the METHOD POOL against a fixed
-#              site count, and `marksweep` does the same. OP-ONLY. Ledgers
-#              conlocal:typecheck (#2030, mechanism known: localPinPairs).
-#              conlocal:mark (#2143) was a second quadratic this shape surfaced —
-#              FIXED as a side effect of slice 5's #1017 marker.mdk fix; de-ledgered.
+#              site count, and `marksweep` does the same. OP-ONLY, a linear
+#              regression guard for `typecheck` and `mark`.
 #              See gen_conlocal.
 #   consfam  — the BACKEND shape (issue #1029). N mutually cons-tail-recursive fns — the
 #              only thing in this corpus that reaches trmc_analysis's dispatch-TMC group
@@ -915,7 +883,7 @@ gen_wasm_dispatch() {
   #   * every `shI CI` element is a distinct RKey/RDict dispatch site, so the number of
   #     dispatch sites AND the number of impls both grow with N. wasm_emit inlines a
   #     dispatch chain per call site (llvm outlines one), and each site scanned the WHOLE
-  #     `progImpls` list (implForW / methodImpls / implArityFor / gatherImplGroup) → the
+  #     list of impls (`implForWSite` and its siblings) → the
   #     per-site scan is O(impls) ⇒ O(N^2) allocation as those flatMaps rebuild per site;
   #   * the results are combined by a LIST LITERAL + fold, NOT an N-wide `+` chain — so
   #     emitBinRef / the arithmetic-chain path does NOT confound the dispatch signal
@@ -1126,8 +1094,8 @@ gen_marksweep() {
 #     forces a ledger decision" this note predicted — then #973 drained it.
 #   * elaborate — FIXED (#2189). Was `manyifaces:elaborate` (op r1=2.52 r2=3.04 at
 #     250/500/1000). A THIRD instance of the same class, in the retired flat elaborator's AST
-#     prepass rather than in interface registration: `rewriteRPDictArg` /
-#     `rewriteArgScoped` (typecheck.mdk) probed `rpNames`/`argNames`/`dictNames` with
+#     prepass rather than in interface registration: the rewrite of
+#     argument-dispatched names probed `rpNames`/`argNames`/`dictNames` with
 #     `util.contains` at EVERY `EVar` node, and this shape's `argNames` IS the
 #     O(N) arg-dispatch method pool — so the R*N non-method `base` refs each walked
 #     it in full, exactly the O(sites x pool) read #975 drained out of the marker.
@@ -1150,7 +1118,7 @@ gen_marksweep() {
 # (field,owner) multimap (N long), so the 2N field mentions cost O(N^2) — visible ONLY on
 # resolve TIME (~180 ms at N=2000, UNDER the 200ms floor; barely allocates, so alloc was
 # blind, and the scan called neither util.contains nor util.lookupAssoc so the OP counter
-# was structurally blind too). #984 indexed `fieldOwners` by field name (O(log N) probe,
+# was structurally blind too). #984 indexed the owners by field name (O(log N) probe,
 # resolve TIME now LINEAR) AND routes each probe through `opBump`, so `ownersOf` is now
 # COUNTED: resolve op = 2N (one per probe; the head-field verdict's owner comparison is an
 # uncounted `anyList`), a flat r=2.0, under OP_FLOOR at N=250 (500 < 1000), so only the
@@ -1279,18 +1247,18 @@ gen_consfam() {
 #     main = println (f0 1)
 #
 # WHY NO OTHER SHAPE SEES IT, and why that is a property of the SHAPE, not the band:
-# the cost is in typecheck's local-pin bookkeeping (`localPinPairs`), which multiplies
+# the cost it guards against is bookkeeping in typecheck that multiplies
 # CONSTRAINED TOP-LEVEL BINDINGS by LOCAL BINDINGS. Nothing else in this corpus
 # co-scales those two. `bindings`/`xref` generate N top-level fns with NO constraint
-# and no local, so the pin table stays empty; `manyifaces` and `marksweep` grow the
+# and no local, so there is nothing to multiply; `manyifaces` and `marksweep` grow the
 # METHOD POOL against a FIXED number of sites — the opposite axis. One constraint per
 # fn plus one local per fn is the minimum shape that grows both together.
 #
 # ⚠️ IT IS 0-DIAGNOSTIC, and that is load-bearing. A resolve-broken fixture measures a
 # different mechanism entirely (the same trap gen_modules and gen_typos carry). The
 # `Display a =>` constraint and the `display v` body must both stay: drop the
-# constraint and the binding is unconstrained, so the pin table it stresses is never
-# populated. Re-derive with:
+# constraint and the binding is unconstrained, so the product it stresses stays
+# empty. Re-derive with:
 #     ./medaka check /tmp/conlocal.mdk    # must print "N declaration(s) checked, 0 errors"
 #
 # GRADED BY THE OP ARM, on the shared deterministic runs — this shape adds NO profiler
@@ -2478,205 +2446,21 @@ OP_FLOOR="${PERF_OP_FLOOR:-1000}"
 #         alone, `manyifaces:elaborate` went over the line and WAS ledgered as
 #         #2189. This is what the flip was for — and #2189 has since been localised
 #         and FIXED, so the row is drained; see the elaborate bullet above.)
-#   conlocal:typecheck — issue #2030, and the MECHANISM IS KNOWN: `localPinPairs`
-#         (compiler/types/typecheck.mdk) is O(constrained top-level bindings x locals),
-#         so a program of N constrained fns each holding one local walks it O(N^2)
-#         times. The `conlocal` shape co-scales exactly those two dimensions — see
-#         gen_conlocal for why nothing else in this corpus does. MEASURED on this box
-#         (deterministic single run, N=400/800/1600): 102 241 -> 351 241 -> 1 329 241,
-#         r1=3.44 r2=3.78, both doublings over the 3.0 threshold. TIME does grade
-#         typecheck on this shape (0.20/0.52/1.45 s) but reads r1 2.56 r2 2.78 — UNDER
-#         threshold, because the band is sized for the op curve, not the time curve;
-#         and total ALLOC reads r1 2.57 r2 2.89, also under. So the op arm is the only
-#         arm that pins this at an affordable band. Ledgered (not shipped red) because
-#         #2030 is OPEN and unfixed; it self-drains — the row PROMOTES and fails
-#         demanding removal the moment the pin bookkeeping is indexed and r2 drops
-#         under 2.60.
-#         ⚠️ The Ir arm (diff_compiler_stage_ir_scaling.sh) reddens on the identical
-#         shape at the identical band — and costs 415 s of callgrind to do it, on the
-#         shard ci.yml already names as the CI pole, against ~13 s of native runtime
-#         here. That is why this pin lives on this gate and not that one. Do not
-#         "improve coverage" by duplicating it there.
-#
-#   conlocal:mark — FIXED (#2143). Was NOT attributed to #2030's `localPinPairs`
-#         (that term is typecheck-only and says nothing about the marker), but
-#         `markWithPrelude` reddened on the same shape at the same band via a
-#         DIFFERENT mechanism: marker's own `contains x constrained` List-as-set
-#         scan — the same site `frontend-breadth` slice 5's #1017 fix (marker.mdk's
-#         `constrained` List->OrdMap) indexed, draining this row as a side effect
-#         since both bugs were the same site. MEASURED (pre-fix) N=400/800/1600:
-#         685 805 -> 2 207 005 -> 8 129 405, r1=3.22 r2=3.68; MEASURED (post-fix,
-#         this row's promotion) 164 961 -> 205 361 -> 286 161, r1=1.245 r2=1.393 —
-#         linear. De-ledgered.
-#
-#   conlocal:elaborate — issue #2030, and it is STILL LEDGERED, in KNOWN_SLOW_OPS
-#         below — but for a DIFFERENT reason than when it was first written, and the
-#         residual is now LOCALISED.
-#         ⚠️ THE OWNING ISSUE MOVED, AND THIS LINE USED TO NAME THE OLD ONE. It read
-#         "issue #2189" until 2026-08-31 (#2331 item 4, sprint hold-the-gains S-2).
-#         #2189 is CLOSED: its bulk — the retired flat elaborator's AST prepass probing
-#         `rpNames`/`argNames`/`dictNames` with `util.contains` — was fixed and is
-#         gone, as the paragraph below already says. What is left is `localPinPairs`,
-#         which is #2030's term and #2030 is OPEN. A row whose only citation is a
-#         CLOSED issue reads as a stale skip-list entry to the next reader; the drain
-#         condition below is #2030's, so the citation is #2030's too. #2189 still
-#         appears below in its HISTORICAL role, which is correct.
-#         History: the row was first ledgered at
-#         3 162 359 -> 8 788 559 -> 28 200 959 (r1=2.78 r2=3.21) when #2173 flipped
-#         this arm to grade r2 alone.
-#         ⚠️ THIS NOTE ALSO USED TO SAY THE OPPOSITE — "NOT LEDGERED, but WATCH … a
-#         ledger entry asserts a row is ALREADY over threshold on both doublings, and
-#         this one is not" — a live instruction to DELETE the row a few lines below,
-#         which would have turned a real quadratic silent again.
-#         #2189's SITE was then localised by sub-bracketing the retired flat elaborator's op
-#         counter (S-3): 83% of the count was the AST prepass
-#         (`prePassDict`/`prePassDictArg` -> `rewriteRPDict`/`rewriteArgScoped`)
-#         probing `rpNames`/`argNames`/`dictNames` with `util.contains` at every
-#         `EVar`, with `dictNames` = the N `=>`-constrained top-level names this
-#         shape generates. That term is FIXED (OrdMap sets) and is gone: the row now
-#         reads 373 231 -> 1 010 431 -> 3 244 831, r1=2.71 r2=3.21.
-#         ⚠️ THE RATIO BARELY MOVED (3.209 -> 3.212) BECAUSE THE FIX REMOVED A
-#         QUADRATIC TERM, NOT A LINEAR ONE — the row is 88% smaller in absolute ops
-#         but the same shape. What is left is 94% the TWO `checkProgramSeeded` calls
-#         inside that retired driver (1 531 210 + 1 530 741 of 3 244 831 at N=1600), i.e.
-#         `localPinPairs` — the SAME term as conlocal:typecheck, issue #2030. So the
-#         old "plausibly rides the same localPinPairs term" guess is now MEASURED and
-#         TRUE OF THE RESIDUAL (it was false of the bulk). This row drains with
-#         #2030, not before it. Total ALLOC on this
-# shape is the other near-miss: r1 2.57 r2 2.89 against a 3.0 ceiling (and against the
-# `climbing` heuristic's 2.96 trip point), which is why the shape is not additionally
-# ledgered on the alloc arm — it is under, deterministically, at this band.
 # One entry per line so draining a single row is a conflict-free one-line deletion
 # (see #880 follow-up; the var is word-split by `for k in $VAR`, newlines are IFS).
 #
-# conlocal:typecheck / conlocal:elaborate — HISTORICAL, DRAINED 2026-09-26. Both rode
-# `localPinPairs`, deleted tree-wide under #1082 (dictionary-abstracted locals); with
-# no pin bookkeeping left to walk, both op rows PROMOTED (r2 under 2.60) the same run
-# the WHOLE-RUN alloc row above did. See the `conlocal` bullet above for the mechanism
-# and the alloc measurement; the prose below this var (through the `#2189`/elaborate
-# history) is kept as the record of how each row got here, not a live ledger entry.
+# The list is empty: every row it held has been fixed. `conlocal` still runs as a
+# linear guard on the op arm.
 KNOWN_SLOW_OPS="
 "
-# Ceilings follow this file's op-arm convention (the drained manyifaces:mark /
-# match:resolve / manydefs:typecheck / conlocal:mark entries all used the same pair):
-# OCEIL 4.3 — ~14% over the measured r2 of 3.78 and above the pure-quadratic asymptote
-# of 4.0, so unrelated compiler-source drift cannot flap it while a CUBIC regression
-# (r2 ~8) trips it immediately; OFIXED 2.60 — the file-wide "this is linear again,
-# promote me" mark, 1.2 under the measured band, so no drift can false-PROMOTE either
-# row. Op counts are DETERMINISTIC, so these absorb source drift only, never runner
-# noise. Tied to CONLOCAL_N=400 — see that knob before moving the band.
-# DRAINED 2026-09-26 with the rest of `conlocal` (#1082) — ceiling pair removed.
+# A NEW ROW'S CEILING. Op counts are a pure function of the input program, so a margin
+# is a stated policy about growth, never noise. A row whose failure mode is CUBIC takes
+# OCEIL 4.3, above the pure-quadratic asymptote of 4.0. A row that is ALREADY quadratic
+# cannot use it, because it could then never catch the row getting worse: fit
+# net = a*N + b*N^2 at the row's own band and put the ceiling where b has grown by a
+# quarter. OFIXED 2.60 is the file-wide promote mark. A ceiling holds at one band only,
+# so a change of band re-derives it.
 #
-# ── #2189: elaborate was quadratic on two independent shapes; ONE ROW LEFT ────
-#
-# HISTORY. Both rows are what the #2173 verdict flip (r2 alone, not r1 && r2)
-# newly turned red, and they were REAL superlinearity, not bands chosen under the
-# old rule. Established by extending each shape's ladder past the gate's own band
-# — the direction of the ratio, not one number:
-#
-#   gen_conlocal   elaborate  400 ->  3162359    800 ->  8788559   r=2.779
-#                             1600 -> 28200959   3200 -> 99665759  r=3.209 / 3.534
-#   gen_manyifaces elaborate  250 ->  1420288    500 ->  3584288   r=2.524
-#                             1000 -> 10912288   2000 -> 37568288  r=3.044 / 3.443
-#                             4000 -> 138880288                    r=3.697
-#
-# A linear stage holds 2.0. A ratio climbing monotonically toward 4.0 is a
-# quadratic term that has not yet swamped the linear one. Two shapes with no
-# shared generator code did it, so the property was elaborate's, not a fixture's.
-#
-# THE SITE, LOCALISED (S-3). The op counter was sub-bracketed inside
-# the retired flat elaborator (types/typecheck.mdk) with a throw-away per-region counter, so
-# each of its steps was priced separately. One family carried the bulk on BOTH
-# shapes: the EVar prepass — `prePassDict`/`prePassDictArg` ->
-# `rewriteRPDict`/`rewriteRPDictArg`/`rewriteArgScoped` — probed the three name
-# sets (`rpNames`, `argNames`, `dictNames`) with `util.contains`, a List-as-set,
-# once per `EVar` node, plus `dictPass`'s `contains n names` once per decl. Each
-# set grows with the program, so both reads are O(nodes x names). The thirteenth
-# and fourteenth instances of this file's one recurring shape. (It is NOT in
-# `ir/core_ir_lower.mdk`, which #2189's body guessed, and it is NOT the
-# `:527` wildcard-row residual from #2125 — a different pass and a different
-# mechanism.) Measured share of the pre-fix count, at each row's own top rung:
-#   conlocal N=1600:   prepass 23 532 136 of 28 200 959  = 83%
-#   manyifaces N=1000: prepass 10 165 053 of 10 912 288  = 93%
-# FIX: index all four sets to OrdMaps (`omFromNames` / `omHasKey`), exactly the
-# treatment `bound` in the same function already had from #1031. Membership
-# semantics are unchanged, so the rewrite is parity (verified run == native build
-# on a fixture exercising the rp / arg / dict / method-shadowing-local arms).
-#
-#   manyifaces:elaborate  109378 -> 162628 -> 269128   r1=1.487 r2=1.655  LINEAR
-#                         => PROMOTEs, DRAINED, row and ceilings deleted.
-#   conlocal:elaborate    373231 -> 1010431 -> 3244831 r1=2.707 r2=3.212  STAYS.
-#
-# ⚠️ WHY conlocal's RATIO DID NOT MOVE (3.209 -> 3.212) THOUGH THE ROW SHRANK 88%.
-# The prepass term was itself quadratic, so removing it removed numerator and
-# denominator together. What remains is a SECOND quadratic, and it is now fully
-# attributed: 3 061 951 of the residual 3 244 831 at N=1600 (94%) is the two
-# `checkProgramSeeded` calls inside that retired driver — i.e. `localPinPairs`, the
-# SAME term as conlocal:typecheck, issue #2030. The pre-existing "elaborate
-# re-checks the program through checkProgramSeeded, so it plausibly rides the
-# same localPinPairs term" note was therefore FALSE OF THE BULK and TRUE OF THE
-# RESIDUAL. This row drains WITH #2030 and cannot drain before it.
-#
-# ⚠️ THE CEILING ARITHMETIC (#2160 rule 3: derive the margin, do not fit it to
-# the number it bounds, and show the work).
-#
-# Step 1 — what is the variance? ZERO. These are the deterministic op counts of
-# `MEDAKA_PERF=1` (field 5), a pure function of the input program: two
-# independent recordings of the pre-fix conlocal:elaborate, weeks apart, agreed
-# to the byte (3162359 / 8788559 / 28200959). Measured drift 0.00%. So the margin
-# CANNOT be derived from noise, and any margin here is a stated policy about how
-# much coefficient growth is tolerated before the gate shouts.
-#
-# Step 2 — state the policy in the units that matter. Fit net = a*N + b*N^2 at
-# the row's own band and ask what multiplier k on the quadratic coefficient b
-# pushes r2 over a candidate ceiling. POST-FIX conlocal, from N=800/1600
-# (1010431, 3244831): a=498.058125, b=0.95622578125.
-#
-#       k=0.50 -> r2=2.8688   k=1.00 -> 3.2113   k=1.25 -> 3.3150
-#       k=1.50 -> 3.3947      k=2.00 -> 3.5088
-#
-# Recompute rather than trusting the table (the k=0.5 and conlocal k=2 cells were
-# WRONG in the first version of this block, and an independent review of the PR
-# caught it):
-#
-#   python3 -c 'f=lambda a,b,k,N: a*N+k*b*N*N; \
-#     print(f(498.058125,0.95622578125,1.25,1600)/f(498.058125,0.95622578125,1.25,800))'
-#
-# The policy adopted, unchanged: FAIL once the quadratic coefficient grows by a
-# quarter. k=1.25 gives 3.3150, so the file's 2-dp convention keeps OCEIL 3.31 —
-# it now trips at k >= ~1.236 (was ~1.245 against the pre-fix coefficients: a
-# slightly TIGHTER gate, from rounding down, which is the safe direction). THE
-# CEILING IS THEREFORE UNCHANGED AT 3.31 — re-derived, not carried over, and not
-# fitted to the 3.212 it bounds. Note how flat r2 is in k: this is exactly why a
-# ceiling on an ALREADY-quadratic row has to sit close. The file's usual 4.3
-# convention is ABOVE the pure-quadratic asymptote of 4.0 and therefore could
-# never catch an already-quadratic row getting worse at all; 4.3 is right for a
-# row whose measured r2 is 3.78 and whose failure mode is CUBIC, and is the wrong
-# instrument here.
-#
-# OFIXED 2.60, the file-wide promote mark. Check it discriminates: draining #2030
-# drives r2 -> ~2.0 and PROMOTEs (correct); merely halving what is left gives
-# k=0.5 -> r2=2.8688, which stays ledgered (correct — a half-fix is not a fix).
-# The margin above the promote mark is 0.27, so no source drift can false-PROMOTE
-# this row, and a genuine #2030 fix cannot fail to.
-#
-# 🚨 THE CEILING IS PER-BAND. It is derived at CONLOCAL_N=400 and is meaningless
-# at any other N — r2 itself is a function of the band on a quadratic row (the
-# pre-fix manyifaces row read 3.044 at 250 and 3.443 at 1000). Moving the knob
-# invalidates the ceiling: RE-DERIVE from a fresh ladder, do not scale. This is
-# the #2172 lesson (KNOWN_CEIL_scoperefs=3.26 is a 3000-only number; at 6000 the
-# same tree reads 3.438) written down before it bites again.
-#
-# ── 2026-08-31, sprint hold-the-gains S-2 (#2331): THE SPRINT-WIDE HEADROOM
-# CONVENTION WAS DELIBERATELY NOT APPLIED HERE. That convention is "10% over a
-# freshly measured r2, capped below the measured reading of the defect the row
-# guards" (see NOTES.md; S-3 and S-4 apply it). It is a FALLBACK for rows with no
-# cost model. THIS row has one — the coefficient-growth derivation above — and the
-# paragraph above already states why a flat percentage is the wrong instrument for
-# an already-quadratic row. 3.31 stands, re-derived and unchanged. Do not "unify"
-# it with the flat-percentage rows; that would loosen it from 3.31 toward 3.5+.
-# DRAINED 2026-09-26 with `conlocal:typecheck` and the whole-run alloc row (#1082
-# deleted `localPinPairs`) — ceiling pair removed.
 # reexports:resolve was HERE (op ceiling 8.9) — the cubic (r2=7.92) counted `util.contains`
 # scans over a re-export export list that grows with depth. #925/#926 FIXED it: the three
 # scans are OrdMap-set membership now (uncounted) and `findExports`/provenance are Maps, so
@@ -2699,7 +2483,7 @@ KNOWN_SLOW_OPS="
 # (GC bytes), so this absorbs only compiler-source drift, not runner noise.
 KNOWN_ACEIL_reexports_resolve="4.0"; KNOWN_AFIXED_reexports_resolve="2.30"
 # widerecords:typecheck was HERE (op ceiling 4.3) — an O(record-fields x field-accesses)
-# quadratic in typecheck's record-field inference: inferFieldOfRecord re-`instantiateRecord`d
+# quadratic in typecheck's record-field inference: `inferFieldOfRecord` re-instantiated
 # ALL N fields and `lookupAssoc`-scanned the N-field assoc list per access, and
 # inferRecordUpdatePicked/-With did the same per update (the typecheck sibling of resolve's
 # `ownersOf` record scan this shape was built to stress). #980 FIXED it: RecordInfo
@@ -3007,13 +2791,8 @@ grade_op_stage() {
   # conlocal:elaborate     r1=2.78  r2=3.21   (N=400->800->1600)
   #
   # Every other graded op row in the file reads r2 <= 2.20 except the already
-  # ledgered conlocal:typecheck (r1=3.44 r2=3.78, #2030). Both new rows were ledgered
-  # below against measured ceilings — see KNOWN_SLOW_OPS.
-  #
-  # ⚠️ THAT IS A 2026-08-28 SNAPSHOT, NOT THE CURRENT LEDGER. #2189 has since been
-  # localised and half-drained: `manyifaces:elaborate` is FIXED and its row is gone
-  # (r2=1.66), `conlocal:elaborate` remains, now attributed to #2030's localPinPairs.
-  # Derive the live set from KNOWN_SLOW_OPS below, never from this paragraph.
+  # ledgered conlocal:typecheck (r1=3.44 r2=3.78). All three have since been fixed;
+  # the live set is KNOWN_SLOW_OPS below.
   bad="$(awk -v r2="$or2" -v th="$THRESH" 'BEGIN{print (r2 > th) ? 1 : 0}')"
 
   if is_known_ops "${shape}:${st}"; then
@@ -3354,13 +3133,10 @@ unset _cc_t _cc_c
 # `widerecords` is the record shape — a LINEAR resolve-op regression guard whose
 # `ownersOf` target is now COUNTED and O(log N) indexed (#984), so a reintroduced
 # per-mention scan turns it superlinear (see gen_widerecords).
-# `conlocal` (issue #2030 / #2143) is the third OP-ONLY single-file shape, at its OWN
-# band (400/1600 — see CONLOCAL_N). It remains the op arm's money-shot for `typecheck`
-# (#2030, still open — graded by NO other arm at an affordable band on this shape: TIME
-# reads 2.56/2.78 and total alloc reads 2.57/2.89). `mark` (#2143) was ALSO pinned here
-# until this same slice's #1017 marker.mdk fix drained it as a side effect (now watch-
-# only, reads linear). Its ~13 s is the whole reason #2030's pin is here and not on the
-# callgrind Ir gate, which needs 415 s for the same verdict.
+# `conlocal` is the third OP-ONLY single-file shape, at its OWN band (400/1600 — see
+# CONLOCAL_N): a linear guard for `typecheck` and `mark`, whose old quadratics there
+# (#2030, #2143) no other arm saw at an affordable band. It runs here because the
+# callgrind Ir gate needs 415 s for the verdict this arm gives in ~13 s.
 SHAPES="bindings match listlit nesting xref comments marksweep manyifaces widerecords typos consfam conlocal guardwild wrapchain"
 if [ "$PERF_DEEP" = "1" ]; then
   SHAPES="$SHAPES manydefs nestedparens"
@@ -3424,11 +3200,11 @@ for shape in $SHAPES; do
   # runs the full TIME arm.
   #
   # ⚠️ `conlocal` (#2030) is OP-ONLY for a DIFFERENT reason, and the difference matters
-  # if anyone reconsiders it: one of its two pinned stages (`mark`) is under the floor
-  # as usual, but the other (`typecheck`) is comfortably OVER it — 1.45 s at N=1600 —
-  # and TIME still grades it 2.56/2.78, i.e. UNDER threshold. So the TIME arm here would
-  # not be blind, it would be WRONG-BANDED: it would cost ~13 s x K and certify as `ok`
-  # the very row the op arm ledgers. Sizing the band for TIME instead means N>=3200,
+  # if anyone reconsiders it: one of its two guarded stages (`mark`) is under the floor
+  # as usual, but the other (`typecheck`) is comfortably OVER it —
+  # and TIME read #2030's quadratic there as 2.56/2.78, i.e. UNDER threshold. So the TIME
+  # arm here would not be blind, it would be WRONG-BANDED: it would cost ~13 s x K and
+  # certify as `ok` a row the op arm reds. Sizing the band for TIME instead means N>=3200,
   # where one profiler run alone is 43 s. OP-ONLY is the cheap AND the correct answer.
   case "$shape" in
     marksweep|manyifaces|widerecords|typos)
@@ -3436,7 +3212,7 @@ for shape in $SHAPES; do
 "
     ;;
     conlocal)
-    time_lines="           time: (OP-ONLY shape — TIME min-of-K arm skipped, #2030. \`mark\` is under the ${TIME_FLOOR}s floor as usual; \`typecheck\` is OVER it here yet still reads r1 2.56 r2 2.78 at this band, i.e. TIME would certify as ok the row the op arm ledgers. The op arm below is this shape's only correct arm.)
+    time_lines="           time: (OP-ONLY shape — TIME min-of-K arm skipped, #2030. \`mark\` is under the ${TIME_FLOOR}s floor as usual; \`typecheck\` is OVER it here, but TIME read the #2030 quadratic as r2 2.78 at this band and would have passed it. The op arm below is this shape's only correct arm.)
 "
     ;;
     guardwild)
@@ -3867,8 +3643,8 @@ fi   # end PERF_ONLY unit: wasm-listlit
 #
 # THE HOLE THIS CLOSES: wasm_emit inlines a typeclass dispatch chain PER call site (the
 # LLVM backend outlines one dispatcher per method), and each site scanned the WHOLE flat
-# `progImpls` list — implForW / methodImpls / implArityFor / gatherImplGroup all
-# `flatMap`/`findByTagW` over every impl entry per RKey/RDict site. On code with many
+# list of impls — `implForWSite` and its siblings all
+# walked every impl entry per RKey/RDict site. On code with many
 # interfaces × many dispatch sites that is O(sites · impls) ⇒ O(N^2), and the flatMaps
 # REBUILD an O(impls) list per site ⇒ superlinear wasm-emit ALLOCATION. The ALLOC arm
 # above strips wasm (`env -u MEDAKA_PERF_WASM`) and the wasm TIME arm grades only the
@@ -4057,10 +3833,10 @@ fi   # end PERF_ONLY unit: wasm-dispatch
 # call sites) grade:
 #   • `implMethodNames` — an O(N^2) `dedupS` of every tagged impl's method name, rebuilt per
 #     `isImplMethod` (emitVar/emitApp) call site — the LLVM twin of the #382 impl scan;
-#   • `nubStr`/`distinctTypeNames` — a one-time O(types^2) ctor->type nub;
+#   • a one-time O(types^2) ctor->type nub;
 #   • `cellTag`'s `ctorTypeId`/`ctorOrdinal` — an O(types) ctor->type `lookupAssoc` per ctor.
-# #990 indexes each into an OrdMap memo built ONCE (implMethodSetRef / ctorTypeMapRef /
-# nubStr's OrdMap seen-set). A pure SCAN that allocates nothing but `opBump`s once per step,
+# #990 indexes each into an OrdMap memo built ONCE (the impl method set, the constructor-to-type map and
+# the type nub's seen-set). A pure SCAN that allocates nothing but `opBump`s once per step,
 # so ONLY the deterministic OP-COUNT sees it — exactly the axis #986 established for its twin.
 #
 # Reads the LLVM `emit` op-delta (tab-field 5) from a fresh wasm-OFF profile_run over the
