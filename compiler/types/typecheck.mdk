@@ -1176,9 +1176,7 @@ identKeysByName : OrdMap (List String) ->
   OrdMap (List String)
 identKeysByName acc [] = acc
 identKeysByName acc ((n, ident) :: rest) =
-  let seen = match omLookup n acc
-    Some keys => keys
-    None => []
+  let seen = optionOr [] (omLookup n acc)
   identKeysByName (omInsert n (identKey ident :: seen) acc) rest
 
 isAliasPath : UsePath -> Bool
