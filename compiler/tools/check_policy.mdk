@@ -11,14 +11,15 @@ import map.{Map}
 import types.target_profile.{isGatedLabel}
 import types.effect_domain.{renderAxisVal}
 import frontend.ast.{TyConOrigin(..)}
-import string.{trimLeft}
+import string.{contains as hasText, lines, trimLeft}
 import support.manifest.{tomlQuoted}
 import types.effect_domain.{
   canonParam, drender, isSubTop, Param(..), pathClimbs, pathSpelling,
   programSpelling
 }
 import types.effect_authority.{authConsts}
-import types.effect_param_decode.{decodeSetParam}
+import types.effect_param_decode.{atomOfLabel, decodeSetParam}
+import backend.core_validate.{externLabels}
 import types.effect_policy as EP
 import types.effect_policy.{
   PolicyVerdict(..), Permit(..), buildCallGraph, fnEffectsTable, refusedLike,
@@ -88,7 +89,7 @@ import support.util.{
   sortUniqS, joinWith, escStr, lookupAssoc, filterList, listLen, anyList,
   contains, zipL
 }
-import list.{last, replicate, unique}
+import list.{last, partition, replicate, unique}
 import support.ordmap.{
   omEmpty, omFromNames, omFromPairs, omHasKey, omKeys, omLookup
 }
@@ -319,9 +320,11 @@ stubSource = stringConcat
     "netSetTimeout fd ms = Err \"\"\n",
   ]
 
--- Run `fn` on the sample request "X-Forwarded-For: 192.168.1.1" with stub
--- platform impls, returning the captured stdout (LOG lines) ++ the transform
--- line.  An entry whose type
+sampleRequest : String
+sampleRequest = "X-Forwarded-For: 192.168.1.1"
+
+-- Run `fn` on the sample request with stub platform impls, returning the
+-- captured stdout (LOG lines) ++ the transform line.  An entry whose type
 -- quantifies authorities first takes one grant per authority
 -- (EFFECTS-SEMANTICS §8); the sample run grants each the whole domain.
 runPlugin : String -> Int -> ElabResult -> String
@@ -343,11 +346,10 @@ runPlugin fnName grants elab =
   match lookupValue fnName rootEnv
     None => "   (no '" ++ fnName ++ "' binding in output)\n"
     Some fnVal =>
-      let sample = "X-Forwarded-For: 192.168.1.1"
       let granted = fold (f _ => apply f (VList [])) fnVal (replicate grants ())
-      let result = apply granted (VString sample)
+      let result = apply granted (VString sampleRequest)
       let logged = readOutput ()
-      "\{logged}   \{fnName} \{escStr sample} = \{ppValue result}\n"
+      "\{logged}   \{fnName} \{escStr sampleRequest} = \{ppValue result}\n"
 
 -- The externs the sample run of [fnName] reaches and has no binding for: a
 -- foreign function of the plugin's own, or a primitive neither the interpreter
@@ -389,8 +391,8 @@ startingAt fnName [(mid, decls)] =
 startingAt fnName (m :: rest) = m :: startingAt fnName rest
 
 -- The report's line when no sample is run.
-noSampleRun : String -> String
-noSampleRun why = "   no sample run: \{why}\n"
+noSampleRun : String -> Sample
+noSampleRun why = NoSample "   no sample run: \{why}\n"
 
 lookupValue : String -> List (String, Value e) -> Option (Value e)
 lookupValue _ [] = None
@@ -438,15 +440,22 @@ effectRoute : TargetInputs ->
   List (String, String)
 effectRoute analysis start wanted =
   let entry = option "" fst (last analysis.tiModules)
-  let (_, units) = scopeUnitNames None analysis.tiCore analysis.tiModules
-  let steps = flatMap unitSteps units
+  let (_, units) =
+    scopeUnitNames
+      (Some (runtimeUnit, analysis.tiRuntime))
+      analysis.tiCore
+      analysis.tiModules
+  let (builtins, modules) = partition (u => u.unitId == runtimeUnit) units
+  let primitives =
+    flatMap (primitiveAtoms analysis.tiOutputs.doEffectDomains) builtins
+  let steps = flatMap unitSteps modules
   let named = omFromPairs (map ((step, key) => (key, step)) steps) omEmpty
   let keyOf =
     omFromPairs (map ((step, key) => (stepText step, key)) steps) omEmpty
-  let own = filter (u => not (contains u.unitId analysis.tiStdlibOwned)) units
+  let own = filter (u => not (contains u.unitId analysis.tiStdlibOwned)) modules
   let graph =
     buildCallGraph
-      (omFromNames (map snd steps) omEmpty)
+      (omFromNames (map fst primitives ++ map snd steps) omEmpty)
       (flatMap (u => map u.scopeDecl u.unitDecls) own)
   let table =
     fnEffectsTable
@@ -459,10 +468,27 @@ effectRoute analysis start wanted =
                 (omLookup (stepText (mid, name)) keyOf))
             schemes)
         analysis.tiModuleSchemes)
+  let performs = omFromPairs primitives table
   match omLookup (stepText (entry, start)) keyOf
     None => [(entry, start)]
     Some key =>
-      filterMap (k => omLookup k named) (viaChain graph table key wanted)
+      filterMap
+        (k => omLookup k named)
+        (viaChain
+          (omFromNames (map fst primitives) omEmpty)
+          graph
+          performs
+          key
+          wanted)
+
+-- The built-ins of the runtime's [unit], each under the name `scopeUnitNames`
+-- gives it, with what its declared type performs: every label over its whole
+-- domain, since what a call passes is not read here.
+primitiveAtoms : List (String, Param) -> ScopedUnit -> List (String, List Atom)
+primitiveAtoms domains unit =
+  map
+    ((name, labels) => (name, map (atomOfLabel domains) labels))
+    (externLabels (map unit.scopeDecl unit.unitDecls))
 
 -- Each top-level name of a unit with the one `scopeUnitNames` gives it.
 unitSteps : ScopedUnit -> List ((String, String), String)
@@ -571,12 +597,38 @@ entryModuleDecls (_ :: rest) = entryModuleDecls rest
 
 -- ── driver ──────────────────────────────────────────────────────────────────
 -- The outcome of a policy check.  Accept carries the verdict header and the
--- sample run as a thunk: the verdict is decided from the static analysis alone,
--- so the caller prints it BEFORE forcing the run, and a sample that panics
--- cannot hide it.  Reject carries the full report; the run never happens.
+-- sample.  Reject carries the full report; the run never happens.
 public export data PolicyOutcome =
-  | PolicyAccept String (Unit -> String)
+  | PolicyAccept String Sample
   | PolicyReject String
+
+-- The run of an accepted entry on the sample request: the report's line when
+-- there is none, or the run.  The verdict is the static analysis' alone, and a
+-- run-time error ends the process that meets it, so the run belongs in a
+-- process whose status the verdict does not take (`sampleReport`).  An entry with
+-- no sample is as accepted as one with it.
+-- lint-disable-next-line rule-clone-type
+public export data Sample = NoSample String | Sample (Unit -> String)
+
+-- The variable that asks a process for the sample run alone, and the target it
+-- asks it of.
+export
+sampleRunEnv : String
+sampleRunEnv = "MEDAKA_POLICY_SAMPLE"
+
+-- The report's text for a sample run of [fnName] in [target] that ended as
+-- [ended]: what the run printed, or one line that says which run failed and why.
+export
+sampleReport : String -> String -> Result String (Int, String, String) -> String
+sampleReport _ _ (Ok (0, out, _)) = out
+sampleReport target fnName ended =
+  let why = match ended
+    Err e => "\{target}: \{e}"
+    Ok (code, _, err) =>
+      optionOr
+        "\{target}: it ended with status \{intToString code}"
+        (find (hasText "runtime error [") (lines err))
+  "   the sample run of '\{fnName}' on \{escStr sampleRequest} failed: \{why}\n"
 
 -- The verdict for `fnName` under the `--allow` policy, over an analysis the
 -- caller already found free of diagnostics.  The caller prints the report and
@@ -611,21 +663,20 @@ policyVerdict policy analysis fnName =
               "<" ++ joinWith ", " (map frozenAtomText fnEffects) ++ ">"
           let header = "accepted. \{fnName} requires only \{effStr}\n"
           -- The sample is a String; only an entry taking and returning one is
-          -- run.  It stays a thunk so the verdict prints first.
-          let pluginOutput =
-            _ =>
-              if not (takesAndReturnsString fnScheme) then
-                noSampleRun "'\{fnName}' is not a String -> String entry"
-              else match unprovidedExterns fnName analysis.eaTarget
-                [] =>
-                  runPlugin
-                    fnName
-                    (bindingGrantArity outputs fnName fnScheme)
-                    analysis.eaElab
-                names =>
-                  noSampleRun
-                    "'\{fnName}' reaches \{joinWith ", " (map (n => "`\{n}`") names)}, which the sample run does not provide"
-          PolicyAccept header pluginOutput
+          -- run.
+          let sample =
+            if not (takesAndReturnsString fnScheme) then
+              noSampleRun "'\{fnName}' is not a String -> String entry"
+            else match unprovidedExterns fnName analysis.eaTarget
+              [] => Sample (_ =>
+                runPlugin
+                  fnName
+                  (bindingGrantArity outputs fnName fnScheme)
+                  analysis.eaElab)
+              names =>
+                noSampleRun
+                  "'\{fnName}' reaches \{joinWith ", " (map (n => "`\{n}`") names)}, which the sample run does not provide"
+          PolicyAccept header sample
         PolicyRefused _ lines =>
           let domains = outputs.doEffectDomains
           let refused = filter (a => not (admits domains policy a)) fnEffects

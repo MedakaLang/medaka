@@ -598,7 +598,8 @@ startsWithAt : String -> Bool
 statTuple : (Int, Bool, Bool, Float) -> Value e
 streamAnswer : Option String -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
 streamConfined : Bool -> Value <IO> -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
-streamPaths : HashMap Int String
+streamIsOpen : Value <IO> -> Bool
+streamPaths : HashMap Int (Option String)
 streamResult : (a -> Value e) -> Result (Int, String) a -> Value e
 stripBody : Value e -> Value e -> <e> Value e
 stripResolved : Value e -> <e> Value e

@@ -472,6 +472,7 @@ unqualSection : AliasCtx -> Section -> Section
 unqualStmt : AliasCtx -> DoStmt -> DoStmt
 unqualStmts : AliasCtx -> List DoStmt -> List DoStmt
 unqualSuper : AliasCtx -> Super -> Super
+unreserved : List String -> List (String, Option Loc) -> List (String, Option Loc)
 unsignedDefaultErrors : String -> List IfaceMethod -> List ResError
 useImportNames : UsePath -> List String
 useLocalName : UsePath -> String -> String

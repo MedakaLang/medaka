@@ -774,10 +774,19 @@ source in that directory. For a path, a change to the library is picked up by th
 `check`, `run` or `build` of the application; for a commit, the source cannot change,
 because the commit names it.
 
-`medaka test` in the application runs the tests of every `.mdk` file under the
-application's directory. A library that is kept elsewhere is not under it, and
-its tests are run from its own directory. A library kept inside the
-application's directory, such as `vendor/money`, is under it, so its tests run
-too, with what `medaka test` lets any test do; `medaka test main.mdk` runs one
-file's tests and no library's. A repository that holds several projects side
-by side runs `medaka test` in each.
+`medaka test` in the application runs the tests of every `.mdk` file of the
+application: the files under its directory, short of any directory below it that has
+a `medaka.toml` of its own. Such a directory is another project, so a library kept
+inside the application's directory, such as `vendor/money`, runs none of its tests
+with the application's. `medaka test` names the projects it passed over:
+
+```
+$ medaka test
+medaka test: no target given; testing the project at /home/ada/till
+medaka test: `/home/ada/till/vendor/money` is a project of its own, and its tests were not run; name it as a target to run them
+```
+
+`medaka test vendor/money` runs them, as `medaka test` in that directory does. A
+directory that is in no project itself and holds several side by side, as the
+directory above `till` and `money` does, has the tests of each run by one
+`medaka test` on it.

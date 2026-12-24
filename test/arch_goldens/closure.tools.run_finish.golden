@@ -111,6 +111,7 @@ ir.sexp
 support.char
 support.content_digest
 support.diag_codes
+support.display_text
 support.foreign_names
 support.manifest
 support.opcount

@@ -4,10 +4,12 @@
 import tools.doctest.{Engine(..)}
 import tools.test_walk.{
   childJobsPrefix, childGcMarkersPrefix, childDied, testChildArgs, walkAckLine,
-  childAckPrefix
+  childAckPrefix, unenteredNote
 }
 import tools.test_options.{PhaseScope(..), TestOptions(..), Report(..)}
-import test.{expectAll, expectEqual, expectFalse, expectTrue}
+import test.{
+  expectAll, expectEqual, expectFalse, expectTextContainsAll, expectTrue
+}
 
 closedReport : String
 closedReport =
@@ -119,4 +121,20 @@ test "a directory child is told --quiet only when the run is quiet" = expectAll
       (count
         (== "--quiet")
         (testChildArgs evalRun OmitPlainPasses None "f.mdk")),
+  ]
+
+test "a project that was passed over is named, unless a target covers it" = expectAll
+  [
+    expectEqual None (unenteredNote ["app/a.mdk"] []),
+    expectEqual
+      None
+      (unenteredNote ["app/a.mdk", "app/dep/src/d.mdk"] ["app/dep"]),
+    expectTextContainsAll
+      ["`app/dep` is a project of its own"]
+      (optionOr
+        ""
+        (unenteredNote ["app/a.mdk", "app/depot/d.mdk"] ["app/dep"])),
+    expectTextContainsAll
+      ["`a`, `b`, `c` and 2 more are projects of their own"]
+      (optionOr "" (unenteredNote [] ["a", "b", "c", "d", "e"])),
   ]

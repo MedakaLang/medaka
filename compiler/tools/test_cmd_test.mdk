@@ -3224,3 +3224,107 @@ test "a test sibling's tests and properties share one probe build" = withScratch
           expectEqual (Ok "run\n") (readFile "\{dir}/runs"),
           expectTrue (contains "total 2/2 passed" out),
         ])
+
+-- A git project `app` with a library of its own manifest in `vendor/dep`, and a
+-- test in each.  [hidden] adds a tracked test the walk passes over.
+stageNested : String -> Bool -> <Exec, FileWrite> Result String Unit
+stageNested dir hidden =
+  let passes =
+    name => "import test.{expectEqual}\n\ntest \"\{name}\" = expectEqual 1 1\n"
+  do
+    _ <- runVerb "mkdir" ["-p", "\{dir}/app/vendor/dep", "\{dir}/app/.kept"]
+    _ <- writeFile "\{dir}/app/medaka.toml" "[package]\nname = \"app\"\n"
+    _ <- writeFile
+      "\{dir}/app/vendor/dep/medaka.toml"
+      "[package]\nname = \"dep\"\n"
+    _ <- writeFile "\{dir}/app/own_test.mdk" (passes "own")
+    _ <- writeFile "\{dir}/app/vendor/dep/dep_test.mdk" (passes "dep")
+    _ <- if hidden then
+      writeFile "\{dir}/app/.kept/hid_test.mdk" (passes "hid")
+    else
+      Ok ()
+    _ <- runVerb "git" ["-C", dir, "init", "-q"]
+    _ <- runVerb "git" ["-C", dir, "add", "-A"]
+    Ok ()
+
+-- `medaka test` on [targets] under [dir]: the exit code, the files that ran and
+-- the standard error.
+nestedRun : String ->
+  List String ->
+  <Exec, IO> Result String (Int, List String, String)
+nestedRun dir targets =
+  map
+    ((code, out, err) => (
+      code,
+      filter
+        (name => contains "\{name}: 1/1 passed" out)
+        ["own_test.mdk", "dep_test.mdk", "hid_test.mdk"],
+      err,
+    ))
+    (runVerb
+      (medakaBin ())
+      ("test"
+        :: "--engines"
+        :: "eval"
+        :: map (target => "\{dir}/\{target}") targets))
+
+test "a directory run stops at a project nested in it, and names it" = withScratchDir
+  (dir => match stageNested dir False
+    Err e => fail e
+    Ok _ => match (
+      nestedRun dir ["app"],
+      nestedRun dir ["app", "app/vendor/dep"],
+      nestedRun dir ["app/vendor/dep"],
+    )
+      (Ok (0, alone, note), Ok (0, both, quiet), Ok (0, named, _)) => expectAll
+        [
+          expectEqual ["own_test.mdk"] alone,
+          expectTextContainsAll
+            ["`\{dir}/app/vendor/dep` is a project of its own"]
+            note,
+          expectEqual ["own_test.mdk", "dep_test.mdk"] both,
+          expectFalse (contains "project of its own" quiet),
+          expectEqual ["dep_test.mdk"] named,
+        ]
+      other => fail (debug other))
+
+test "projects side by side are run together, each without what is nested in it" = withScratchDir
+  (dir =>
+    let staged = do
+      _ <- stageNested dir False
+      _ <- runVerb "mkdir" ["\{dir}/tool"]
+      _ <- writeFile "\{dir}/tool/medaka.toml" "[package]\nname = \"tool\"\n"
+      writeFile
+        "\{dir}/tool/hid_test.mdk"
+        "import test.{expectEqual}\n\ntest \"tool\" = expectEqual 1 1\n"
+    match staged
+      Err e => fail e
+      Ok _ => match nestedRun dir ["."]
+        Ok (0, ran, note) => expectAll [
+          expectEqual ["own_test.mdk", "hid_test.mdk"] ran,
+          expectTextContainsAll ["app/vendor/dep` is a project of its own"] note,
+        ]
+        other => fail (debug other))
+
+test "a tracked test the walk passes over fails the run, in any repository" = withScratchDir
+  (dir => match stageNested dir True
+    Err e => fail e
+    Ok _ => match nestedRun dir ["app"]
+      Ok (1, ran, err) => expectAll [
+        expectEqual ["own_test.mdk"] ran,
+        expectTextContainsAll
+          ["not discovered: \{dir}/app/.kept/hid_test.mdk\n"]
+          err,
+      ]
+      other => fail (debug other))
+
+test "a tracked test that was deleted does not fail the run" = withScratchDir
+  (dir =>
+    let staged = do
+      _ <- stageNested dir True
+      runVerb "rm" ["\{dir}/app/.kept/hid_test.mdk"]
+    match staged
+      Err e => fail e
+      Ok _ => match nestedRun dir ["app"]
+        Ok (0, ran, _) => expectEqual ["own_test.mdk"] ran
+        other => fail (debug other))

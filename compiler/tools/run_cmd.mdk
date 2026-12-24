@@ -40,8 +40,8 @@ import tools.target_check.{
 }
 import tools.probe_transcript.{PolicySource(..)}
 import tools.run_policy.{
-  RunPolicy, readPolicy, policyFileBounds, policyRemarks, loadedRemarks,
-  machineRemarks, absoluteIn, policyProfile
+  RunPolicy, labelRemarks, readPolicy, policyFileBounds, policyRemarks,
+  loadedRemarks, machineRemarks, absoluteIn, policyProfile
 }
 import support.path.{hostTextAt, joinPath}
 import args.{ArgSpec, spec, switch, value, unknownFlagMessage}
@@ -628,6 +628,9 @@ prepareInvocation invocation sourcesMatch argv =
       match (invocation, terms.policy)
         (UserRun, Some held) if not jsonMode =>
           remarkLoaded target (map snd pathMap ++ manifestsOf roots) held
+          each
+            (remark => ePutStrLn "warning: \{held.file}: \{remark}")
+            (labelRemarks mods held)
         _ => ()
       -- A prelude-shaped entry meets the prelude it is run over in the check, so
       -- one with no `main` to run is refused for that first, as `build` does.

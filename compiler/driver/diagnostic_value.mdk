@@ -1,4 +1,5 @@
 import frontend.ast.{Loc}
+import support.display_text.{displayText}
 import support.diag_codes.{DiagCode, DiagKind(..), codeKind, codeText, kindText}
 
 public export data Severity = SevError | SevWarning deriving (Eq)
@@ -58,3 +59,11 @@ diagIdKind (LintRule _) = "lint"
 export
 mkDiag : Severity -> DiagCode -> String -> Option Loc -> Diag
 mkDiag sev code msg loc = Diag sev (Coded code) msg loc None None
+
+-- [d] as every face prints it: its message and help with each character a
+-- reader cannot see escaped.  A fix is text to write into a file and keeps its
+-- own.
+export
+shownDiag : Diag -> Diag
+shownDiag (Diag sev code msg loc help fix) =
+  Diag sev code (displayText msg) loc (map displayText help) fix

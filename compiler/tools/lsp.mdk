@@ -135,6 +135,7 @@ import frontend.parser.{
 import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
 import frontend.resolve.{userModuleId, resolveFile, TrustClass(..)}
 import support.char.{isIdentChar}
+import support.display_text.{displayText}
 import support.util.{utf8Len, startsWith, allList}
 import string.{stripCR, indexOf}
 import int as Int
@@ -728,7 +729,8 @@ hoverFor runtimeSrc coreSrc stdlibDir uri src params docs =
         None => JNull
         Some env => match hoverSchemeAt (scopesOf src) env name
           None => JNull
-          Some hit => jHover name.wnText (ppHoverScheme env.heTypeScope hit)
+          Some hit =>
+            jHover name.wnText (displayText (ppHoverScheme env.heTypeScope hit))
     _ => JNull
 
 -- Stateless type-at-point for the `medaka mcp` medaka_explain tool (#251) — and
@@ -813,7 +815,9 @@ typeAtPointsWithIndex index runtimeSrc coreSrc stdlibDir filePath src line cols 
         map
           (flatMap (name =>
             map
-              (hit => "\{name.wnText} : \{ppHoverScheme env.heTypeScope hit}")
+              (hit =>
+                displayText
+                  "\{name.wnText} : \{ppHoverScheme env.heTypeScope hit}")
               (hoverSchemeAt scopes env name)))
           names
 

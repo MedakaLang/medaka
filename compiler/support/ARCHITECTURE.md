@@ -17,7 +17,8 @@ algorithm, the late-bound hooks seam (A6) and the process-wide counters (A7).
 | `ordmap.mdk` | `OrdMap a`, a transparent alias for `Map String a`, with String-keyed helpers | `omEmpty`, `omInsert`, `omLookup` |
 | `scc.mdk` | Tarjan's strongly connected components, used to order top-level groups and effect equalities | `tarjanSCCs` |
 | `manifest.mdk` | The one reader of a `medaka.toml` text: its lines (headers, keys, refused lines, each with its line number), read through `stdlib/toml.mdk`; it knows TOML and not the schema, and the `[target]` profile accessor lives here, not in `stdlib/toml.mdk` | `readManifestText`, `readManifestAt`, `targetProfile` |
-| `cli_targets.mdk` | The shared walk from a CLI path argument to the `.mdk` files a verb works on (lint, fmt, codemod, test, snapshot) | `expandLintTarget` |
+| `cli_targets.mdk` | The shared walk from a CLI path argument to the `.mdk` files a verb works on (lint, fmt, codemod, test, snapshot); `test` goes into no project from inside another | `expandLintTarget`, `expandTestTarget` |
+| `display_text.mdk` | A program's own text as a report prints it: the characters a terminal hides or reorders are escaped | `displayText`, `displaySource` |
 | `pinned_paths.mdk` | The one reader of `test/pinned_paths.txt`: whether a target is byte-pinned, and the shared refusal message | `pinnedRefusal`, `parsePinnedList` |
 | `replace_file.mdk` | Replacing a file's text by a rename, so that no reader sees part of it and another hard link keeps the old text; what `fmt --write`, `lint --fix`, `codemod --write` and `medaka add` write with | `rewriteSource`, `replaceWith` |
 | `sexp_value.mdk` | S-expression values, one rendering, a fail-closed reader | `renderSExp`, `parseSExp` |

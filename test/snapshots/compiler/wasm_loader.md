@@ -1,5 +1,5 @@
 # META
-source_lines=79
+source_lines=89
 stages=DESUGAR,MARK
 # SOURCE
 -- The ES-module loader `medaka build --target wasmgc/edge` writes beside the wasm.
@@ -13,6 +13,7 @@ stages=DESUGAR,MARK
 -- runtime compilation).  Both install exactly the edge slice set, never by user
 -- agent, and export `run` and a default `{ fetch }`.
 
+import string.{contains}
 import support.util.{escStr, escOneHex2}
 import types.target_profile.{TargetProfile, profileName}
 
@@ -49,11 +50,20 @@ isUrlSafe n =
     || n >= 97 && n <= 122
     || any (== n) [33, 39, 40, 41, 42, 45, 46, 47, 95, 126]
 
+hostImport : String
+hostImport =
+  "import { runToResult, textResponse } from \"./medaka_host.mjs\";\n"
+
+-- Whether [text] is a loader this module wrote, for any wasm file: a rebuild
+-- replaces it, and a build replaces no other file of its name.
+export
+isEdgeLoader : String -> Bool
+isEdgeLoader text = contains hostImport text
+
 -- The part of the loader both forms share: the profile and the two exports.
 loaderBody : String
 loaderBody =
-  "import { runToResult, textResponse } from \"./medaka_host.mjs\";\n"
-    ++ "const profile = \"\{edgeProfileName}\";\n"
+  "\{hostImport}const profile = \"\{edgeProfileName}\";\n"
     ++ "export const run = (opts = {}) => runToResult(wasmModule, profile, opts);\n"
     ++ "export default {\n"
     ++ "  async fetch(request) {\n"
@@ -83,6 +93,7 @@ edgeBytesLoader p wasmFile
   | otherwise = None
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("string") ((mem "contains" false))))
 (DUse false (UseGroup ("support" "util") ((mem "escStr" false) (mem "escOneHex2" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "profileName" false))))
 (DTypeSig false "edgeProfileName" (TyCon "String"))
@@ -97,14 +108,19 @@ edgeBytesLoader p wasmFile
 (DFunDef false "urlPathChar" ((PVar "c")) (EIf (EBinOp ">=" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 128))) (EApp (EVar "charToStr") (EVar "c")) (EIf (EApp (EVar "isUrlSafe") (EApp (EVar "charCode") (EVar "c"))) (EApp (EVar "charToStr") (EVar "c")) (EIf (EVar "otherwise") (EBinOp "++" (ELit (LString "%")) (EApp (EVar "escOneHex2") (EApp (EVar "charCode") (EVar "c")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "isUrlSafe" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "isUrlSafe" ((PVar "n")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 48))) (EBinOp "<=" (EVar "n") (ELit (LInt 57)))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 65))) (EBinOp "<=" (EVar "n") (ELit (LInt 90))))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 97))) (EBinOp "<=" (EVar "n") (ELit (LInt 122))))) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "n")))) (EListLit (ELit (LInt 33)) (ELit (LInt 39)) (ELit (LInt 40)) (ELit (LInt 41)) (ELit (LInt 42)) (ELit (LInt 45)) (ELit (LInt 46)) (ELit (LInt 47)) (ELit (LInt 95)) (ELit (LInt 126))))))
+(DTypeSig false "hostImport" (TyCon "String"))
+(DFunDef false "hostImport" () (ELit (LString "import { runToResult, textResponse } from \"./medaka_host.mjs\";\n")))
+(DTypeSig true "isEdgeLoader" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isEdgeLoader" ((PVar "text")) (EApp (EApp (EVar "contains") (EVar "hostImport")) (EVar "text")))
 (DTypeSig false "loaderBody" (TyCon "String"))
-(DFunDef false "loaderBody" () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import { runToResult, textResponse } from \"./medaka_host.mjs\";\n")) (EBinOp "++" (EBinOp "++" (ELit (LString "const profile = \"")) (EApp (EVar "$core.display") (EVar "edgeProfileName"))) (ELit (LString "\";\n")))) (ELit (LString "export const run = (opts = {}) => runToResult(wasmModule, profile, opts);\n"))) (ELit (LString "export default {\n"))) (ELit (LString "  async fetch(request) {\n"))) (ELit (LString "    const result = await run();\n"))) (ELit (LString "    if (result.stderr) console.error(result.stderr);\n"))) (ELit (LString "    return textResponse(result);\n"))) (ELit (LString "  },\n"))) (ELit (LString "};\n"))))
+(DFunDef false "loaderBody" () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "hostImport"))) (ELit (LString "const profile = \""))) (EApp (EVar "$core.display") (EVar "edgeProfileName"))) (ELit (LString "\";\n"))) (ELit (LString "export const run = (opts = {}) => runToResult(wasmModule, profile, opts);\n"))) (ELit (LString "export default {\n"))) (ELit (LString "  async fetch(request) {\n"))) (ELit (LString "    const result = await run();\n"))) (ELit (LString "    if (result.stderr) console.error(result.stderr);\n"))) (ELit (LString "    return textResponse(result);\n"))) (ELit (LString "  },\n"))) (ELit (LString "};\n"))))
 (DTypeSig true "edgeLoader" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "edgeLoader" ((PVar "p") (PVar "wasmFile")) (EIf (EBinOp "==" (EApp (EVar "profileName") (EVar "p")) (EVar "edgeProfileName")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import source wasmModule from ")) (EApp (EVar "$core.display") (EApp (EVar "wasmPathLiteral") (EVar "wasmFile")))) (ELit (LString ";\n"))) (EApp (EVar "$core.display") (EVar "loaderBody"))) (ELit (LString "")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "edgeBytesLoader" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "edgeBytesLoader" ((PVar "p") (PVar "wasmFile")) (EIf (EBinOp "==" (EApp (EVar "profileName") (EVar "p")) (EVar "edgeProfileName")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import { readFile } from \"node:fs/promises\";\nconst wasmModule = await WebAssembly.compile(await readFile(new URL(")) (EApp (EVar "$core.display") (EApp (EVar "wasmPathLiteral") (EVar "wasmFile")))) (ELit (LString ", import.meta.url)));\n"))) (EApp (EVar "$core.display") (EVar "loaderBody"))) (ELit (LString "")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("string") ((mem "contains" false))))
 (DUse false (UseGroup ("support" "util") ((mem "escStr" false) (mem "escOneHex2" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "profileName" false))))
 (DTypeSig false "edgeProfileName" (TyCon "String"))
@@ -119,8 +135,12 @@ edgeBytesLoader p wasmFile
 (DFunDef false "urlPathChar" ((PVar "c")) (EIf (EBinOp ">=" (EApp (EVar "charCode") (EVar "c")) (ELit (LInt 128))) (EApp (EVar "charToStr") (EVar "c")) (EIf (EApp (EVar "isUrlSafe") (EApp (EVar "charCode") (EVar "c"))) (EApp (EVar "charToStr") (EVar "c")) (EIf (EVar "otherwise") (EBinOp "++" (ELit (LString "%")) (EApp (EVar "escOneHex2") (EApp (EVar "charCode") (EVar "c")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "isUrlSafe" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "isUrlSafe" ((PVar "n")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 48))) (EBinOp "<=" (EVar "n") (ELit (LInt 57)))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 65))) (EBinOp "<=" (EVar "n") (ELit (LInt 90))))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 97))) (EBinOp "<=" (EVar "n") (ELit (LInt 122))))) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "n")))) (EListLit (ELit (LInt 33)) (ELit (LInt 39)) (ELit (LInt 40)) (ELit (LInt 41)) (ELit (LInt 42)) (ELit (LInt 45)) (ELit (LInt 46)) (ELit (LInt 47)) (ELit (LInt 95)) (ELit (LInt 126))))))
+(DTypeSig false "hostImport" (TyCon "String"))
+(DFunDef false "hostImport" () (ELit (LString "import { runToResult, textResponse } from \"./medaka_host.mjs\";\n")))
+(DTypeSig true "isEdgeLoader" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "isEdgeLoader" ((PVar "text")) (EApp (EApp (EVar "contains") (EVar "hostImport")) (EVar "text")))
 (DTypeSig false "loaderBody" (TyCon "String"))
-(DFunDef false "loaderBody" () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import { runToResult, textResponse } from \"./medaka_host.mjs\";\n")) (EBinOp "++" (EBinOp "++" (ELit (LString "const profile = \"")) (EApp (EVar "$core.display") (EVar "edgeProfileName"))) (ELit (LString "\";\n")))) (ELit (LString "export const run = (opts = {}) => runToResult(wasmModule, profile, opts);\n"))) (ELit (LString "export default {\n"))) (ELit (LString "  async fetch(request) {\n"))) (ELit (LString "    const result = await run();\n"))) (ELit (LString "    if (result.stderr) console.error(result.stderr);\n"))) (ELit (LString "    return textResponse(result);\n"))) (ELit (LString "  },\n"))) (ELit (LString "};\n"))))
+(DFunDef false "loaderBody" () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "hostImport"))) (ELit (LString "const profile = \""))) (EApp (EVar "$core.display") (EVar "edgeProfileName"))) (ELit (LString "\";\n"))) (ELit (LString "export const run = (opts = {}) => runToResult(wasmModule, profile, opts);\n"))) (ELit (LString "export default {\n"))) (ELit (LString "  async fetch(request) {\n"))) (ELit (LString "    const result = await run();\n"))) (ELit (LString "    if (result.stderr) console.error(result.stderr);\n"))) (ELit (LString "    return textResponse(result);\n"))) (ELit (LString "  },\n"))) (ELit (LString "};\n"))))
 (DTypeSig true "edgeLoader" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "edgeLoader" ((PVar "p") (PVar "wasmFile")) (EIf (EBinOp "==" (EApp (EVar "profileName") (EVar "p")) (EVar "edgeProfileName")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import source wasmModule from ")) (EApp (EVar "$core.display") (EApp (EVar "wasmPathLiteral") (EVar "wasmFile")))) (ELit (LString ";\n"))) (EApp (EVar "$core.display") (EVar "loaderBody"))) (ELit (LString "")))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "edgeBytesLoader" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))

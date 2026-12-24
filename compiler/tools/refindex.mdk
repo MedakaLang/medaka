@@ -2769,8 +2769,8 @@ noOverride _ = None
 
 -- Recursively enumerate every `.mdk` file under `root`, depth-first, skipping
 -- dot-entries (dotfiles/dot-dirs, e.g. `.git`) — mirrors
--- `medaka_cli.mdk`'s `collectMdkFiles`/`collectMdkFilesRec` idiom (that
--- module doesn't export it, hence this scoped copy). `listDir` on an entry
+-- `support/cli_targets.mdk`'s `collectMdkFiles`, which reports a directory it
+-- cannot list. `listDir` on an entry
 -- doubles as the dir/file discriminator: `Ok` = directory (recurse), `Err` =
 -- a file (or unreadable — either way, no further recursion). Best-effort
 -- (F2): an unlistable directory just contributes nothing, never aborts the

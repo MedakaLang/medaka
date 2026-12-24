@@ -1,0 +1,8 @@
+-- Two entries whose rows are pure and whose sample run ends in an error.
+export
+divides : String -> String
+divides s = debug (1 / (stringLength s - stringLength s))
+
+export
+descends : String -> String
+descends s = s ++ descends s
