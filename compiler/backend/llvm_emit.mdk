@@ -1205,7 +1205,7 @@ defineHeaderAs e head site sym proto =
       registerL e (defineSymbol (Generated sym) proto origin)
       if head == "define internal" then
         e.internalDefines := omInsert sym proto !e.internalDefines
-      else if unitMode e.input then
+      else if toldOrigin e.input origin then
         e.exported := omInsert sym proto !e.exported
   emit e "\{head} \{prototypeText sym proto} {"
 
@@ -7139,24 +7139,40 @@ data UnitInput = UnitInput {
   -- The site tables the unit defines: a name and the sites it holds, in order
   -- (`siteTableLines`).
   unitSites : List (String, List Loc),
+  -- The unit's bindings that no other unit can name, by Core name: the facts
+  -- it tells hold none of them.
+  unitHidden : OrdMap Unit,
 }
 
 -- [input] for one unit: [entry] says it holds the program's `main`, [foreign]
--- holds the facts of the units emitted before it, and [sites] are the site
--- tables it defines for the bodies it hands on.
+-- holds the facts of the units emitted before it, [sites] are the site
+-- tables it defines for the bodies it hands on, and [hidden] are its bindings
+-- that the units after it are not told of.
 export
 withUnit : Bool ->
   UnitFacts ->
   List (String, List Loc) ->
+  OrdMap Unit ->
   EmitInput ->
   EmitInput
-withUnit entry foreign sites input = { input |
+withUnit entry foreign sites hidden input = { input |
   unitInput = Some UnitInput {
     unitEntry = entry,
     unitForeign = foreign,
     unitSites = sites,
+    unitHidden = hidden,
   },
 }
+
+-- Whether the unit tells the units after it of its binding [name].
+toldBinding : EmitInput -> String -> Bool
+toldBinding input name = match input.unitInput
+  Some unit => not (omHasKey name unit.unitHidden)
+  None => False
+
+-- Whether the unit tells the units after it of a symbol written for [origin].
+toldOrigin : EmitInput -> SymbolOrigin -> Bool
+toldOrigin input (SymbolOrigin binding _ _ _) = toldBinding input binding
 
 unitMode : EmitInput -> Bool
 unitMode input = isSome input.unitInput
@@ -7273,7 +7289,10 @@ unitFactsOf e plan groups implEntries = UnitFacts {
           }
           acc)
       omEmpty
-      (filter (b => not (internalBind e (bindName b))) (fnBinds groups)),
+      (filter
+        (b =>
+          not (internalBind e (bindName b)) && toldBinding e.input (bindName b))
+        (fnBinds groups)),
   ufValues =
     fold
       (acc b =>
@@ -7283,7 +7302,7 @@ unitFactsOf e plan groups implEntries = UnitFacts {
           _ => LTInt
         omInsert name (ty, omLookup name e.globalTys) acc)
       omEmpty
-      (valBinds groups),
+      (filter (b => toldBinding e.input (bindName b)) (valBinds groups)),
   ufSymbols = !e.exported,
   ufImpls =
     map
@@ -13279,7 +13298,7 @@ emitGlobalDecls e ((CBind name _ site _) :: rest) =
   -- prelude.o, so the program half only declares it (issue #118).
   let external = hiddenBind e name
   registerGlobal e external (LN.llvmName (LN.LUserGlobal name)) "i64"
-  if unitMode e.input then
+  if toldBinding e.input name then
     e.exported :=
       omInsert (LN.llvmName (LN.LUserGlobal name)) (DataProto "i64") !e.exported
   let linkage = packageLinkage e "global"

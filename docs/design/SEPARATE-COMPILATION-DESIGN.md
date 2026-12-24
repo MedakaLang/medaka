@@ -5,8 +5,8 @@ decision-triage, see §6). Direction chosen by Val on 2026-12-23 (option C of th
 build-speed discussion: GHC-style separate native compilation, with function bodies in
 interfaces). CI and a release link the whole program; `MEDAKA_BUILD_UNITS=0` and
 `MEDAKA_STORE_CUTOFF=0` give that build anywhere. Measurements are in `archive/perf/`
-under `separate-compilation`, `unit-built-compiler-speed`, `units-by-default` and
-`emit-from-record`.
+under `separate-compilation`, `unit-built-compiler-speed`, `units-by-default`,
+`emit-from-record` and `private-names`.
 
 ## 1. The problem
 
@@ -36,17 +36,21 @@ It is lowered from its own declarations and from what the units of its import cl
 The entry module is the last unit. It sees every unit, holds `@mdk_program_main`, and
 is lowered on every build.
 
+A unit hands on what another unit can name, and no more (§2.4).
+
 ### 2.1 The key and early cutoff
 
 With `MEDAKA_UNIT_STORE` set, a unit is stored under a key and not lowered again while
 the key is the same (`unitKey`). The key is a digest of the compiler, the run's
-configuration, the module's id and source, the ids the program gives its types and
-file, and the **interface digest** of every other unit it sees. An interface digest
+configuration, the module's id and source, whether the program holds the module's test
+sibling (§2.4), the ids the program gives its types and file, and the **interface
+digest** of every other unit it sees. An interface digest
 covers what the unit hands on and the declarations of its module as an importer reads
 them (`frontend.observed_decls.observedDecls`). It does not cover the module's source.
 
 So an edit that changes nothing a unit hands on (a comment, a moved line, the body of
-a function too large to expose) changes the edited unit's key and no other.
+a function too large to expose, a function the module keeps to itself) changes the
+edited unit's key and no other.
 
 Two things had to be true for that to hold in practice, and neither was at first:
 
@@ -84,6 +88,44 @@ left, the first process reads the store as an ordinary serial run would and lowe
 entry. The stores, manifests and entry IR are byte-identical to a serial run's. A
 process that dies makes the run refuse.
 
+### 2.4 What a unit keeps to itself
+
+A module's importers cannot name a function it does not export, so the unit hands on
+nothing of one: no row, no exposed body, no unfolding, no emitter fact and no symbol
+(`hiddenOf`). The exception is a private binding that something handed on mentions,
+since the unit that reads that thing then calls the binding:
+
+- a body the unit exposes, of an exported function or of any impl entry, and the bodies
+  of the bindings found that way;
+- a forward (a trivial unfolding) of a binding that is handed on;
+- the default method of an interface the module declares: the unit of an impl that
+  omits the method lowers the default itself.
+
+The copies the optimiser makes (a worker, a specialisation) follow the same rule: one is
+handed on when a handed-on body calls it.
+
+`observedDecls` follows the same rule for the checker's half: it leaves out the
+signature and the definition of a private name unless a body an importer reads mentions
+it (the body of an exported definition with no signature, an interface default, an impl
+method with no parameter).
+
+Three kinds of module hide nothing. The entry's unit is seen by no unit. `core` has
+private functions that lowering names itself (`ir.core_ir_lower.siteTrapCalls`). A module
+whose test sibling is in the program is seen whole by the sibling (`readWhole`: the
+sibling of `m` is `m_test`), and since that changes what the unit hands on, it is in the
+unit's key.
+
+The rule fails loudly when it is wrong in the direction that matters. A unit that names
+a hidden binding has no fact for it, and the emitter refuses the unit ("unbound
+variable", or an undefined reference). The opposite mistake, handing on a binding no
+unit reads, costs a cutoff and nothing else.
+
+What it buys: adding a private function to `types/tc_unify.mdk`, which 158 units see,
+used to lower those 158 again and run the front end over the program; now it lowers one
+unit. Rows and facts in the store fall from 16.2 MB and 6.9 MB to 7.5 MB and 3.2 MB for
+the compiler's 453 units, and a unit defines a site table only for a body it hands on
+(11,531 tables against 23,750).
+
 ## 3. The module store's cutoff
 
 `MEDAKA_STORE_CUTOFF=1` gives the front end the same property. A checked module is
@@ -119,8 +161,10 @@ differs and the importer is checked again.
   (`types.tc_mark.freshLocalAbsName`), so no other declaration's exposed body changes.
 - An emission that cannot use the program record (§7) lowers the entry unit and runs the
   front end over every module: about 11 s with nothing else to do.
-- A new top-level name, private or not, changes what its module hands on, so its
-  importers are lowered again and the emission is of the whole program.
+- A new exported name, a changed signature of one, a new type or a new import changes
+  what its module hands on, so its importers are lowered again and the emission is of
+  the whole program. So does a private function that a small exported body comes to
+  call, since the body is handed on.
 - The first stage of a two-stage build does not use units.
 
 ## 5. Switches
@@ -133,6 +177,7 @@ differs and the importer is checked again.
 | `MEDAKA_UNIT_BODY_LIMIT=<n>` | The largest body a unit exposes, in Core nodes. The default is the inliner's budget. |
 | `MEDAKA_STORE_CUTOFF=1` | The module store serves a module by identity (§3). `make medaka` sets it for its builder whenever it builds units. |
 | `MEDAKA_UNIT_PART=0` | The emitter never emits from the program record (§7): every emission runs the front end over the whole program. |
+| `MEDAKA_UNIT_HIDE=0` | A unit hands on every binding, private or not (§2.4). It is in the key. For comparing what units read. |
 
 ## 6. The default
 
@@ -211,7 +256,7 @@ Why the result is the whole emission's result:
 
 What holds it to that: `test/build_cmd_test.mdk` ("unit emit: an emission from the
 record leaves what an emission of the whole leaves") emits a small program after each of
-eight edits twice, over a store with the record and over one whose emitter emits the
+eleven edits twice, over a store with the record and over one whose emitter emits the
 whole, and compares the manifests, every unit file, the entry's IR, the exit status and
 the diagnostics; it also pins which edits take which path. The same comparison over the
 compiler's own source, twelve edits, is in

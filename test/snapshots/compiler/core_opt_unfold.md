@@ -1,5 +1,5 @@
 # META
-source_lines=501
+source_lines=502
 stages=DESUGAR,MARK
 # SOURCE
 import list.{elemIndex, get}
@@ -93,6 +93,7 @@ renameCapturingLocals prog =
     (x => if omHasKey x capturable then Some "\{x}$rn" else None)
     prog
 
+export
 tableHeadNames : Option Unfolding -> List String
 tableHeadNames (Some (Forward _ head _)) = [headName head]
 tableHeadNames (Some (ForwardWithLiteral _ _ head _)) = [headName head]
@@ -518,7 +519,7 @@ keepHead _ key head u acc =
 (DFunDef false "targetKey" ((PCon "ImplEntry" (PVar "method") (PVar "word"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "e")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "method")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "word"))) (ELit (LString ""))))
 (DTypeSig true "renameCapturingLocals" (TyFun (TyCon "CProgram") (TyCon "CProgram")))
 (DFunDef false "renameCapturingLocals" ((PVar "prog")) (EBlock (DoLet false false (PVar "table") (EApp (EApp (EVar "unfoldingTable") (EListLit)) (EVar "prog"))) (DoLet false false (PVar "heads") (EApp (EApp (EVar "flatMap") (ELam ((PVar "key")) (EApp (EVar "tableHeadNames") (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "table"))))) (EApp (EVar "omKeys") (EVar "table")))) (DoLet false false (PCon "CProgram" (PVar "binds") PWild PWild (PVar "impls") PWild PWild) (EVar "prog")) (DoLet false false (PVar "capturable") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EBinOp "++" (EApp (EVar "bindNames") (EVar "binds")) (EApp (EApp (EVar "map") (EVar "implName")) (EVar "impls"))) (EVar "heads"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "renameProgramBinders") (ELam ((PVar "x")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "capturable")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "$rn")))) (EVar "None")))) (EVar "prog")))))
-(DTypeSig false "tableHeadNames" (TyFun (TyApp (TyCon "Option") (TyCon "Unfolding")) (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig true "tableHeadNames" (TyFun (TyApp (TyCon "Option") (TyCon "Unfolding")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "tableHeadNames" ((PCon "Some" (PCon "Forward" PWild (PVar "head") PWild))) (EListLit (EApp (EVar "headName") (EVar "head"))))
 (DFunDef false "tableHeadNames" ((PCon "Some" (PCon "ForwardWithLiteral" PWild PWild (PVar "head") PWild))) (EListLit (EApp (EVar "headName") (EVar "head"))))
 (DFunDef false "tableHeadNames" ((PCon "Some" (PCon "ForwardAtLeast" PWild PWild PWild (PVar "head") PWild))) (EListLit (EApp (EVar "headName") (EVar "head"))))
@@ -666,7 +667,7 @@ keepHead _ key head u acc =
 (DFunDef false "targetKey" ((PCon "ImplEntry" (PVar "method") (PVar "word"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "e")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "method")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "word"))) (ELit (LString ""))))
 (DTypeSig true "renameCapturingLocals" (TyFun (TyCon "CProgram") (TyCon "CProgram")))
 (DFunDef false "renameCapturingLocals" ((PVar "prog")) (EBlock (DoLet false false (PVar "table") (EApp (EApp (EVar "unfoldingTable") (EListLit)) (EVar "prog"))) (DoLet false false (PVar "heads") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "key")) (EApp (EVar "tableHeadNames") (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "table"))))) (EApp (EVar "omKeys") (EVar "table")))) (DoLet false false (PCon "CProgram" (PVar "binds") PWild PWild (PVar "impls") PWild PWild) (EVar "prog")) (DoLet false false (PVar "capturable") (EApp (EApp (EVar "omFromNames") (EBinOp "++" (EBinOp "++" (EApp (EVar "bindNames") (EVar "binds")) (EApp (EApp (EMethodRef "map") (EVar "implName")) (EVar "impls"))) (EVar "heads"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "renameProgramBinders") (ELam ((PVar "x")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "capturable")) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "$rn")))) (EVar "None")))) (EVar "prog")))))
-(DTypeSig false "tableHeadNames" (TyFun (TyApp (TyCon "Option") (TyCon "Unfolding")) (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig true "tableHeadNames" (TyFun (TyApp (TyCon "Option") (TyCon "Unfolding")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "tableHeadNames" ((PCon "Some" (PCon "Forward" PWild (PVar "head") PWild))) (EListLit (EApp (EVar "headName") (EVar "head"))))
 (DFunDef false "tableHeadNames" ((PCon "Some" (PCon "ForwardWithLiteral" PWild PWild (PVar "head") PWild))) (EListLit (EApp (EVar "headName") (EVar "head"))))
 (DFunDef false "tableHeadNames" ((PCon "Some" (PCon "ForwardAtLeast" PWild PWild PWild (PVar "head") PWild))) (EListLit (EApp (EVar "headName") (EVar "head"))))

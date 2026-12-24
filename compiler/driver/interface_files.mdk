@@ -1036,10 +1036,11 @@ observedFileKeys : PreludeInputs ->
   List LoadedModule ->
   (OrdMap String, List FileKey)
 observedFileKeys inputs declarations mods =
+  let among = omFromNames (omKeys declarations) omEmpty
   let digests =
     map
       (m => match omLookup m.lmId declarations
-        Some decls => sha256Hex (observedDecls m.lmId decls)
+        Some decls => sha256Hex (observedDecls among m.lmId decls)
         None => loadedSourceDigest m.lmPath m.lmSource)
       mods
   let observed =
