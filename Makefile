@@ -265,7 +265,7 @@ inlang-support-symbol-origin-test:
 	./medaka test compiler/support/symbol_origin_test.mdk compiler/support/symbol_encoding_test.mdk
 
 inlang-support-diag-tests:
-	./medaka test compiler/support/diag_codes_test.mdk compiler/support/diag_codes_doc_test.mdk compiler/support/pinned_paths_test.mdk
+	./medaka test compiler/support/diag_codes_test.mdk compiler/support/diag_codes_doc_test.mdk compiler/support/pinned_paths_test.mdk compiler/support/replace_file_test.mdk compiler/support/stage_count_test.mdk
 
 inlang-ir-dce-test:
 	./medaka test compiler/ir/dce_test.mdk compiler/ir/constructor_facts_test.mdk

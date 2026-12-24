@@ -77,6 +77,7 @@ import support.path.{
   baseOf, chopExt, joinPath, canonicalOrSelf, hostTextAt, pathFailure
 }
 import support.pinned_paths.{pinnedRefusal}
+import support.replace_file.{rewriteSource}
 import support.timer.{
   perfEnabled, now, emitPhase, emitTotal, perfArm, emitAbortTotal
 }
@@ -1603,7 +1604,7 @@ fmtOneReport mode file = match readForFmt mode file
               Some fault =>
                 ePutStrLn (fmtFaultLine file fault)
                 (True, False)
-              None => match writeFile file formatted
+              None => match rewriteSource file formatted
                 Err msg =>
                   ePutStrLn "\{file}: \{hostTextAt file msg}"
                   (True, False)
@@ -1676,7 +1677,7 @@ fmtOne mode file = match readForFmt mode file
             Some refusal => dieMsg refusal
             None => match formattedParseFault formatted
               Some fault => dieMsg (fmtFaultLine file fault)
-              None => match writeFile file formatted
+              None => match rewriteSource file formatted
                 Err msg => dieMsg "\{file}: \{hostTextAt file msg}"
                 Ok _ => putStrLn "formatted 1 file"
 
@@ -1861,7 +1862,7 @@ codemodOneReport mode xf warnFn file = match readSourceE file
             Some refusal =>
               ePutStrLn refusal
               True
-            None => match writeFile file out
+            None => match rewriteSource file out
               Err msg =>
                 ePutStrLn "\{file}: \{hostTextAt file msg}"
                 True

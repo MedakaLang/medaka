@@ -131,6 +131,7 @@ import frontend.parser.{
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import tools.fmt.{formatSourceChecked, formattedParseFault}
 import support.pinned_paths.{pinnedRefusal}
+import support.replace_file.{rewriteSource}
 import tools.lint.{
   Finding,
   allProjectRules,
@@ -1563,7 +1564,7 @@ formatFile check path = match readFile path
         (None, Some fault) =>
           Unformattable
             "was not rewritten: the formatted text does not parse (\{fault}). This is a fault in the formatter, and the file is unchanged"
-        (None, None) => match writeFile path formatted
+        (None, None) => match rewriteSource path formatted
           Err e => Unformattable "cannot be written: \{hostTextAt path e}"
           Ok _ => Reformatted runs
 
