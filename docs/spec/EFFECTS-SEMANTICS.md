@@ -265,8 +265,12 @@ refuses a path unless some granted element admits the path's canonical form:
   the bound. On Linux an extern that acts on an entry opens the entry's
   directory, judges the entry by where the system says that directory is, and
   makes its call in the open directory, so a name that changes between the
-  check and the call cannot carry the call outside the bound. An extern that
-  asks what a file is, or sets its time, does the same with the file.
+  check and the call does not carry the call outside the bound. An extern that
+  asks what a file is, or sets its time, does the same with the file, and so
+  does one that inspects an entry or sets its mode through a path that ends
+  in `/` or `.`. Where the system gives no path for what is open (no `/proc`),
+  the name is read again and compared with what is held; the threat model
+  lists that and the other limits.
 - A path has no canonical form, and is refused, when the file it reaches is
   not the file its canonical name reaches. On Linux a link such as
   `/proc/<pid>/root` leads into the file tree another process sees, and its

@@ -647,38 +647,76 @@ test "a primitive that opens a file judges the file it opened, not the name" =
 -- before the runtime holds the directory of the entry, or the file: the call
 -- is refused and nothing outside changes. In a `late-` case the name changes
 -- once the directory or file is held, and the call is made on what is held,
--- inside the grant. A `steady-` case leaves the name alone.
+-- inside the grant. A `steady-` case leaves the name alone. What is inside
+-- and what is outside differ in size, mode or kind, so a call made by the
+-- name after the hold prints another line. `framed-remove` grants one exact
+-- name under a bound entered before the name changes, and in `leaf-chmod`
+-- the entry is a link, a file and a link out of the grant in turn.
 heldEntryCases : List (String, String)
 heldEntryCases = [
   (
     "early-remove",
-    "removeFile: Err ENOTCAPABLE\ninside: a file, mode 644\noutside: a file, mode 644\n",
+    "removeFile: Err ENOTCAPABLE\ninside: a file, mode 644, 5 bytes\noutside: a file, mode 644, 7 bytes\n",
   ),
   (
     "late-remove",
-    "removeFile: Ok\ninside: absent\noutside: a file, mode 644\n",
+    "removeFile: Ok\ninside: absent\noutside: a file, mode 644, 7 bytes\n",
   ),
   (
     "steady-remove",
-    "removeFile: Ok\ninside: absent\noutside: a file, mode 644\n",
+    "removeFile: Ok\ninside: absent\noutside: a file, mode 644, 7 bytes\n",
+  ),
+  (
+    "framed-remove",
+    "removeFile: Err ENOTCAPABLE\ninside: a file, mode 644, 5 bytes\noutside: a file, mode 644, 7 bytes\n",
   ),
   (
     "early-rmdir",
-    "removeDir: Err ENOTCAPABLE\ninside: a directory\noutside: a directory\n",
+    "removeDir: Err ENOTCAPABLE\ninside: a directory, mode 755\noutside: a directory, mode 750\n",
   ),
-  ("late-rmdir", "removeDir: Ok\ninside: absent\noutside: a directory\n"),
+  (
+    "late-rmdir",
+    "removeDir: Ok\ninside: absent\noutside: a directory, mode 750\n",
+  ),
+  (
+    "early-rmdir-slash",
+    "removeDir: Err ENOTCAPABLE\ninside: a directory, mode 755\noutside: a directory, mode 750\n",
+  ),
+  (
+    "late-rmdir-slash",
+    "removeDir: Ok\ninside: absent\noutside: a directory, mode 750\n",
+  ),
   (
     "early-mkdir",
     "makeDir: Err ENOTCAPABLE\ninside: absent\noutside: absent\n",
   ),
-  ("late-mkdir", "makeDir: Ok\ninside: a directory\noutside: absent\n"),
+  (
+    "late-mkdir",
+    "makeDir: Ok\ninside: a directory, mode 755\noutside: absent\n",
+  ),
+  (
+    "early-mkdir-slash",
+    "makeDir: Err ENOTCAPABLE\ninside: absent\noutside: absent\n",
+  ),
+  (
+    "late-mkdir-slash",
+    "makeDir: Ok\ninside: a directory, mode 755\noutside: absent\n",
+  ),
   (
     "early-private",
     "createPrivateEntryRaw: Err ENOTCAPABLE\ninside: absent\noutside: absent\n",
   ),
   (
     "late-private",
-    "createPrivateEntryRaw: Ok\ninside: a file, mode 600\noutside: absent\n",
+    "createPrivateEntryRaw: Ok\ninside: a file, mode 600, 0 bytes\noutside: absent\n",
+  ),
+  (
+    "early-private-dir",
+    "createPrivateEntryRaw: Err ENOTCAPABLE\ninside: absent\noutside: absent\n",
+  ),
+  (
+    "late-private-dir",
+    "createPrivateEntryRaw: Ok\ninside: a directory, mode 700\noutside: absent\n",
   ),
   (
     "early-symlink",
@@ -690,20 +728,27 @@ heldEntryCases = [
   ),
   (
     "early-rename-from",
-    "rename: Err ENOTCAPABLE\nmoved: absent\ninside: a file, mode 644\noutside: a file, mode 644\n",
+    "rename: Err ENOTCAPABLE\nmoved: absent\ninside: a file, mode 644, 5 bytes\noutside: a file, mode 644, 7 bytes\n",
   ),
   (
     "late-rename-from",
-    "rename: Ok\nmoved: a file, mode 644\ninside: absent\noutside: a file, mode 644\n",
+    "rename: Ok\nmoved: a file, mode 644, 5 bytes\ninside: absent\noutside: a file, mode 644, 7 bytes\n",
   ),
   (
     "early-rename-to",
-    "rename: Err ENOTCAPABLE\nsource: a file, mode 644\noutside: a file, mode 644\n",
+    "rename: Err ENOTCAPABLE\nsource: a file, mode 644, 2 bytes\ninside: a file, mode 644, 5 bytes\noutside: a file, mode 644, 7 bytes\n",
   ),
-  ("late-rename-to", "rename: Ok\nsource: absent\noutside: a file, mode 644\n"),
+  (
+    "late-rename-to",
+    "rename: Ok\nsource: absent\ninside: a file, mode 644, 2 bytes\noutside: a file, mode 644, 7 bytes\n",
+  ),
   (
     "early-rename-link",
     "renameLink: Err ENOTCAPABLE\nmoved: absent\noutside: a link to outside-text\n",
+  ),
+  (
+    "late-rename-link",
+    "renameLink: Ok\nmoved: a link to inside-text\noutside: a link to outside-text\n",
   ),
   (
     "steady-rename-link",
@@ -711,33 +756,51 @@ heldEntryCases = [
   ),
   (
     "early-chmod",
-    "setFileMode: Err ENOTCAPABLE\ninside: a file, mode 644\noutside: a file, mode 644\n",
+    "setFileMode: Err ENOTCAPABLE\ninside: a file, mode 644, 5 bytes\noutside: a file, mode 644, 7 bytes\n",
   ),
   (
     "late-chmod",
-    "setFileMode: Ok\ninside: a file, mode 600\noutside: a file, mode 644\n",
+    "setFileMode: Ok\ninside: a file, mode 600, 5 bytes\noutside: a file, mode 644, 7 bytes\n",
+  ),
+  (
+    "steady-chmod-link",
+    "setFileMode: Err ENOTSUP\ninside: a link to inside-text\n",
+  ),
+  ("leaf-chmod", "setFileMode: Ok\noutside: a file, mode 640, 4 bytes\n"),
+  (
+    "early-chmod-slash",
+    "setFileMode: Err ENOTCAPABLE\ninside: a directory, mode 755\noutside: a directory, mode 750\n",
+  ),
+  (
+    "late-chmod-slash",
+    "setFileMode: Ok\ninside: a directory, mode 700\noutside: a directory, mode 750\n",
   ),
   ("early-is-link", "isSymlink: Err ENOTCAPABLE\n"),
+  ("late-is-link", "isSymlink: Ok True\n"),
   ("steady-is-link", "isSymlink: Ok True\n"),
+  ("early-is-link-slash", "isSymlink: Err ENOTCAPABLE\n"),
+  ("late-is-link-slash", "isSymlink: Ok False\n"),
   ("early-read-link", "readLink: Err ENOTCAPABLE\n"),
   ("late-read-link", "readLink: Ok inside-text\n"),
   ("late-entry-exists", "pathEntryExists: True\n"),
   ("steady-entry-exists", "pathEntryExists: True\n"),
   ("early-stat", "statFile: Err ENOTCAPABLE\n"),
-  ("steady-stat", "statFile: Ok\n"),
+  ("late-stat", "statFile: Ok 2 bytes\n"),
+  ("steady-stat", "statFile: Ok 2 bytes\n"),
   ("early-mode", "fileMode: Err ENOTCAPABLE\n"),
-  ("steady-mode", "fileMode: Ok\n"),
+  ("late-mode", "fileMode: Ok 644\n"),
+  ("steady-mode", "fileMode: Ok 644\n"),
   (
     "early-times",
-    "setModifiedTime: Err ENOTCAPABLE\ninside: a file, mode 644\noutside: a file, mode 644\n",
+    "setModifiedTime: Err ENOTCAPABLE\ninside: a file, mode 644, 2 bytes\noutside: a file, mode 640, 4 bytes\n",
   ),
   (
     "late-times",
-    "setModifiedTime: Ok\ninside: a file, mode 644, time set\noutside: a file, mode 644\n",
+    "setModifiedTime: Ok\ninside: a file, mode 644, 2 bytes, time set\noutside: a file, mode 640, 4 bytes\n",
   ),
   (
     "steady-times",
-    "setModifiedTime: Ok\ninside: a file, mode 644, time set\noutside: a file, mode 644\n",
+    "setModifiedTime: Ok\ninside: a file, mode 644, 2 bytes, time set\noutside: a file, mode 640, 4 bytes\n",
   ),
   ("early-canonical", "canonicalizePath: Err ENOTCAPABLE\n"),
   ("late-canonical", "canonicalizePath: Ok /in/name.was\n"),
@@ -745,6 +808,11 @@ heldEntryCases = [
   ("late-exists", "fileExists: True\n"),
   ("steady-exists", "fileExists: True\n"),
 ]
+
+-- The cases whose call answers with a `Bool`, and so stops the program when
+-- what it holds is outside the grant.
+heldEntryStops : List String
+heldEntryStops = ["early-exists", "early-entry-exists"]
 
 -- The probe at `<dir>/probe` run for [name] in a fresh directory `<dir>/<name>`.
 heldEntryCase : String -> String -> <Exec> Result String (Int, String, String)
@@ -755,6 +823,16 @@ heldEntryCase dir name = boundedVerb "sh" [
   dir,
   name,
 ]
+
+-- A run that stopped on the refusal and printed nothing before it.
+expectStopsRefused : Result String (Int, String, String) -> Expectation
+expectStopsRefused ran = match ran
+  Err e => fail e
+  Ok (0, out, _) => fail "the call was made: \{out}"
+  Ok (_, out, err) => expectAll [
+    expectEqual "" out,
+    expectTextContainsAll ["E-PANIC", "is outside the granted authority"] err,
+  ]
 
 heldEntry : String -> <Exec, IO> Expectation
 heldEntry dir =
@@ -767,7 +845,7 @@ heldEntry dir =
     "\{root}/runtime/medaka_rt.c",
     "\{root}/runtime/medaka_process.c",
     "\{root}/runtime/medaka_stdio.c",
-    "-Wl,--wrap=open",
+    "-Wl,--wrap=open,--wrap=openat,--wrap=fstatat",
     "-o",
     "\{dir}/probe",
   ]
@@ -776,11 +854,14 @@ heldEntry dir =
     Ok (0, _, _) =>
       expectEach
         (map
-          ((name, printed) => (
-            name,
-            expectEqual (Ok (0, printed, "")) (heldEntryCase dir name),
-          ))
-          heldEntryCases)
+            ((name, printed) => (
+              name,
+              expectEqual (Ok (0, printed, "")) (heldEntryCase dir name),
+            ))
+            heldEntryCases
+          ++ map
+            (name => (name, expectStopsRefused (heldEntryCase dir name)))
+            heldEntryStops)
     Ok (_, out, err) => fail "held-entry probe did not link: \{out}\{err}"
 
 test "a primitive that acts on an entry acts in the directory it judged, and one that reads what a file is on the file it judged" =

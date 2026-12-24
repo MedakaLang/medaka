@@ -489,15 +489,23 @@ These are open, and each is the thing to search the tracker for.
   whether it exists, its canonical path) or set its time do the same with the
   file. The system says where an open file or directory is, so a name that
   came to lead elsewhere after it was checked is refused with nothing read,
-  written, made or removed. What is left on Linux: a path that ends in `/`,
-  `.` or `..` names no entry of a directory that can be held, and the entry
-  calls use it as written; a write whose name is swapped can still leave a
-  new, empty file there; and when the system gives no path for what is open
-  (no `/proc`, or a path too long for it to report), the name is read again
-  and compared with what is held, which a name swapped twice can pass. On
-  macOS the entry calls hold nothing, and a link swapped in between the check
-  and the call can take one outside the bound; the calls that open a file
-  compare it with the name read again. Where a file system ignores
+  written, made or removed. What is left on Linux:
+  - A write whose name is swapped can still leave a new, empty file there.
+  - A directory or file that someone else moves once it is held takes the
+    call with it: the call lands on what was judged, wherever that now is.
+  - When the system gives no path for what is open (no `/proc`, or a path too
+    long for it to report), the name is read again and compared with what is
+    held, which a name swapped twice can pass.
+  - `rename` looks at whether its source is a link and then moves it, so a
+    link put there in between is moved without `FileLink`, inside the bound.
+  - A grant with no bound around the call names what its elements lead to
+    when the call is made. A bound keeps naming what they led to when it was
+    entered, which is what holds when a directory on the grant's own path is
+    swapped.
+
+  On macOS the entry calls hold nothing, and a link swapped in between the
+  check and the call can take one outside the bound; the calls that open a
+  file compare it with the name read again. Where a file system ignores
   case, an open file is judged under the spelling the file system stores, so
   a grant has to use that spelling.
   [#3585](https://github.com/MedakaLang/medaka/issues/3585)
