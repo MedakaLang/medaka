@@ -423,8 +423,11 @@ about elements as warnings, on every run. A note refuses nothing.
 | a `Net` pattern with no `/` before its `*` | the pattern also admits a host in another domain. |
 
 The notes read the manifest and the path of the source file, and nothing else
-of the host. They do not see that a write grant covers a directory of `PATH`,
-or a file some other program reads and trusts.
+of the host. `run --policy` and `test --policy` know the machine they run on,
+and also warn when a write element admits the compiler, the standard library,
+the runtime's sources or the cache directory there. None of them sees that a
+write grant covers a directory of `PATH`, or a file some other program reads
+and trusts.
 
 ## What the guarantee rests on
 
@@ -450,9 +453,12 @@ system:
 
 - **Medaka's own files.** The compiler binary, the standard library's source
   and the run cache (`~/.cache/medaka`, or `MEDAKA_CACHE_DIR`) decide what a
-  later run does. A program that is granted `FileWrite` over any of them can
-  change that, as a program that may write a shell script can. Its manifest
-  shows the grant.
+  later run does, of any program and under any policy: a kept program in the
+  cache is run as it is found, and a build links the runtime kept there. A
+  program that is granted `FileWrite` over any of them can change that, as a
+  program that may write a shell script can. Its manifest shows the grant,
+  and `run --policy` warns when a write element admits one of them. A grant
+  over a home directory does.
 - **The policy file and the program's source.** A run reads both once, when it
   starts, so a program cannot change what it is held to. One that is granted
   `FileWrite` over either changes what the next run is granted, or what it

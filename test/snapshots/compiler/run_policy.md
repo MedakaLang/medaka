@@ -1,5 +1,5 @@
 # META
-source_lines=757
+source_lines=785
 stages=DESUGAR,MARK
 # SOURCE
 -- The policy file `medaka run --policy <file>` reads: what the run may perform,
@@ -718,6 +718,34 @@ loadedRemarks absolute paths policy =
         "`FileWrite` admits files the program is made of (\{named}\{more}): a run can change what later runs in this project do; keep imported modules and `medaka.toml` outside every write grant",
       ]
 
+-- Every later run and build on this machine reads these again, whatever
+-- program it is for: the compiler, its library and the directory where it
+-- keeps the programs it prepared and the runtime it compiled.  A kept program
+-- is run as it is found, so whoever can write that directory chooses what the
+-- next `medaka run` of an unchanged source executes.  [places] pairs what each
+-- is called with the spellings of its path; a write element admits a place
+-- when it admits that path or one beneath it.
+export
+machineRemarks : (String -> String) ->
+  List (String, List String) ->
+  RunPolicy ->
+  List String
+machineRemarks absolute places policy =
+  filterMap (machineRemark absolute policy) places
+
+machineRemark : (String -> String) ->
+  RunPolicy ->
+  (String, List String) ->
+  Option String
+machineRemark absolute policy (what, spellings) =
+  let admitted path =
+    writeAdmits absolute policy path
+      || writeAdmits absolute policy (path ++ "/*")
+  map
+    (path =>
+      "`FileWrite` admits \{what} (`\{path}`): a run can change what every later run and build on this machine does, of any program and under any policy; keep it outside every write grant")
+    (find admitted spellings)
+
 -- The warnings `medaka test --policy` prints.  The kernel holds a test run
 -- to nothing, so the remarks about how wide its rules are for a started
 -- program do not apply; what applies is that such a program is not held at
@@ -908,6 +936,10 @@ hostRemark pattern =
 (DFunDef false "sourceRemarks" (PWild (PCon "None") PWild) (EListLit))
 (DTypeSig true "loadedRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "loadedRemarks" ((PVar "absolute") (PVar "paths") (PVar "policy")) (EMatch (EApp (EApp (EVar "filter") (EApp (EApp (EVar "writeAdmits") (EVar "absolute")) (EVar "policy"))) (EVar "paths")) (arm (PList) () (EListLit)) (arm (PVar "admitted") () (EBlock (DoLet false false (PVar "named") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "path")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`"))))) (EApp (EApp (EVar "take") (ELit (LInt 3))) (EVar "admitted"))))) (DoLet false false (PVar "rest") (EBinOp "-" (EApp (EVar "length") (EVar "admitted")) (ELit (LInt 3)))) (DoLet false false (PVar "more") (EIf (EBinOp ">" (EVar "rest") (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString " and ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "rest")))) (ELit (LString " more"))) (ELit (LString "")))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`FileWrite` admits files the program is made of (")) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "more"))) (ELit (LString "): a run can change what later runs in this project do; keep imported modules and `medaka.toml` outside every write grant")))))))))
+(DTypeSig true "machineRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "machineRemarks" ((PVar "absolute") (PVar "places") (PVar "policy")) (EApp (EApp (EVar "filterMap") (EApp (EApp (EVar "machineRemark") (EVar "absolute")) (EVar "policy"))) (EVar "places")))
+(DTypeSig false "machineRemark" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "machineRemark" ((PVar "absolute") (PVar "policy") (PTuple (PVar "what") (PVar "spellings"))) (EBlock (DoLet false true (PVar "admitted") (ELam ((PVar "path")) (EBinOp "||" (EApp (EApp (EApp (EVar "writeAdmits") (EVar "absolute")) (EVar "policy")) (EVar "path")) (EApp (EApp (EApp (EVar "writeAdmits") (EVar "absolute")) (EVar "policy")) (EBinOp "++" (EVar "path") (ELit (LString "/*"))))))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`FileWrite` admits ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " (`"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`): a run can change what every later run and build on this machine does, of any program and under any policy; keep it outside every write grant"))))) (EApp (EApp (EVar "find") (EVar "admitted")) (EVar "spellings"))))))
 (DTypeSig true "testRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "testRemarks" ((PVar "absolute") (PVar "policy")) (EBlock (DoLet false false (PVar "started") (EMatch (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Exec"))) (EFieldAccess (EVar "policy") "grants")) (arm (PCon "Some" PWild) () (EListLit (ELit (LString "`Exec`: the kernel does not hold a test run, so a program a test starts is held by nothing and reads and writes what this user can; `medaka run --policy` holds what it starts on Linux")))) (arm (PCon "None") () (EListLit)))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "execWriteRemarks") (EVar "absolute")) (EVar "policy")) (EApp (EApp (EVar "policyFileRemarks") (EVar "absolute")) (EVar "policy"))) (EApp (EVar "hostRemarks") (EVar "policy"))) (EVar "started")))))
 (DTypeSig false "grantedHosts" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))
@@ -1065,6 +1097,10 @@ hostRemark pattern =
 (DFunDef false "sourceRemarks" (PWild (PCon "None") PWild) (EListLit))
 (DTypeSig true "loadedRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "loadedRemarks" ((PVar "absolute") (PVar "paths") (PVar "policy")) (EMatch (EApp (EApp (EMethodRef "filter") (EApp (EApp (EVar "writeAdmits") (EVar "absolute")) (EVar "policy"))) (EVar "paths")) (arm (PList) () (EListLit)) (arm (PVar "admitted") () (EBlock (DoLet false false (PVar "named") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "path")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`"))))) (EApp (EApp (EVar "take") (ELit (LInt 3))) (EVar "admitted"))))) (DoLet false false (PVar "rest") (EBinOp "-" (EApp (EMethodRef "length") (EVar "admitted")) (ELit (LInt 3)))) (DoLet false false (PVar "more") (EIf (EBinOp ">" (EVar "rest") (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString " and ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "rest")))) (ELit (LString " more"))) (ELit (LString "")))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`FileWrite` admits files the program is made of (")) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "more"))) (ELit (LString "): a run can change what later runs in this project do; keep imported modules and `medaka.toml` outside every write grant")))))))))
+(DTypeSig true "machineRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "machineRemarks" ((PVar "absolute") (PVar "places") (PVar "policy")) (EApp (EApp (EMethodRef "filterMap") (EApp (EApp (EVar "machineRemark") (EVar "absolute")) (EVar "policy"))) (EVar "places")))
+(DTypeSig false "machineRemark" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "String"))))))
+(DFunDef false "machineRemark" ((PVar "absolute") (PVar "policy") (PTuple (PVar "what") (PVar "spellings"))) (EBlock (DoLet false true (PVar "admitted") (ELam ((PVar "path")) (EBinOp "||" (EApp (EApp (EApp (EVar "writeAdmits") (EVar "absolute")) (EVar "policy")) (EVar "path")) (EApp (EApp (EApp (EVar "writeAdmits") (EVar "absolute")) (EVar "policy")) (EBinOp "++" (EVar "path") (ELit (LString "/*"))))))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`FileWrite` admits ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " (`"))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`): a run can change what every later run and build on this machine does, of any program and under any policy; keep it outside every write grant"))))) (EApp (EApp (EDictApp "find") (EVar "admitted")) (EVar "spellings"))))))
 (DTypeSig true "testRemarks" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "testRemarks" ((PVar "absolute") (PVar "policy")) (EBlock (DoLet false false (PVar "started") (EMatch (EApp (EApp (EVar "lookupAssoc") (ELit (LString "Exec"))) (EFieldAccess (EVar "policy") "grants")) (arm (PCon "Some" PWild) () (EListLit (ELit (LString "`Exec`: the kernel does not hold a test run, so a program a test starts is held by nothing and reads and writes what this user can; `medaka run --policy` holds what it starts on Linux")))) (arm (PCon "None") () (EListLit)))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "execWriteRemarks") (EVar "absolute")) (EVar "policy")) (EApp (EApp (EVar "policyFileRemarks") (EVar "absolute")) (EVar "policy"))) (EApp (EVar "hostRemarks") (EVar "policy"))) (EVar "started")))))
 (DTypeSig false "grantedHosts" (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String"))))

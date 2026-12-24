@@ -7,7 +7,7 @@ import tools.run_finish.{
 }
 import tools.run_cache.{
   CachedRun(..), runCacheDir, runCacheKey, framedFields, binaryIdentity,
-  readCachedRun, writeCachedRun
+  readCachedRun, writeCachedRun, machinePlaces
 }
 import tools.vm_run.{PreparedVm(..), runPreparedVm}
 import tools.vm_test_probe.{executeVmProbe, writeVmProbe}
@@ -41,7 +41,7 @@ import tools.target_check.{
 import tools.probe_transcript.{PolicySource(..)}
 import tools.run_policy.{
   RunPolicy, readPolicy, policyFileBounds, policyRemarks, loadedRemarks,
-  absoluteIn, policyProfile
+  machineRemarks, absoluteIn, policyProfile
 }
 import support.path.{hostTextAt, joinPath}
 import args.{ArgSpec, spec, switch, value, unknownFlagMessage}
@@ -420,7 +420,8 @@ keepRun (Some (dir, key)) warnings prepared =
       object = prepared.bytes,
     }
 
--- Prints what `policyRemarks` says about the policy the run is held to.
+-- Prints what `policyRemarks` says about the policy the run is held to, and
+-- what `machineRemarks` says about it and this install.
 remarkPolicy : Option String -> RunPolicy -> <IO> Unit
 remarkPolicy entry policy =
   let absolute = match currentDir ()
@@ -428,7 +429,8 @@ remarkPolicy entry policy =
     Err _ => path => path
   each
     (remark => ePutStrLn "warning: \{policy.file}: \{remark}")
-    (policyRemarks absolute entry policy)
+    (policyRemarks absolute entry policy
+      ++ machineRemarks absolute (machinePlaces ()) policy)
 
 -- Prints what `loadedRemarks` says about [paths], the files the program was
 -- loaded from, without its [entry], which `policyRemarks` speaks of.

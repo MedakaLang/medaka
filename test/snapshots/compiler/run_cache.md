@@ -1,5 +1,5 @@
 # META
-source_lines=189
+source_lines=216
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/run_cache.mdk — the object `run` prepared for a program, kept
@@ -24,12 +24,12 @@ import bytes as B
 import hex as Hex
 import crypto.sha256_fast as Sha256Fast
 import fs.{makeDirAll}
-import list.{sortBy, take}
+import list.{sortBy, take, unique}
 import path as Path
 import string.{endsWith, join, split}
 import int as Int
 import support.content_digest.{sha256Hex}
-import support.path.{cacheRootOf}
+import support.path.{cacheRootOf, canonicalOrSelf, dirOf}
 import support.util.{envOr}
 
 -- What a run keeps of the program it prepared: the index of its entry
@@ -70,6 +70,33 @@ runCacheDir _ =
         (getEnv "MEDAKA_CACHE_DIR")
         (getEnv "XDG_CACHE_HOME")
         (getEnv "HOME"))
+
+-- What every run and build on this machine reads, whatever program it is for,
+-- each with what a warning calls it and the spellings of its path: the running
+-- binary, the library and the runtime's sources under the install's root
+-- (`MEDAKA_ROOT`, else the binary's directory), and the cache directory.  A
+-- place has its canonical path as a second spelling, which is the one the
+-- runtime judges a write by.
+export
+machinePlaces : Unit -> <IO> List (String, List String)
+machinePlaces _ =
+  let exe = executablePath ()
+  let root = envOr "MEDAKA_ROOT" (dirOf exe)
+  let spelt path = unique [path, canonicalOrSelf path]
+  let kept =
+    cacheRootOf
+      (getEnv "MEDAKA_CACHE_DIR")
+      (getEnv "XDG_CACHE_HOME")
+      (getEnv "HOME")
+  let cache = match kept
+    Some dir => [("medaka's cache directory", spelt dir)]
+    None => []
+  [
+      ("the compiler", spelt exe),
+      ("the standard library", spelt (Path.join root "stdlib")),
+      ("the runtime's sources", spelt (Path.join root "runtime")),
+    ]
+    ++ cache
 
 -- The running binary as a key names it: the sources it was built from and its
 -- file's path, size and modification time, so a rebuilt or replaced binary
@@ -197,12 +224,12 @@ headerAge file = match statFile file
 (DUse false (UseAlias ("hex") "Hex"))
 (DUse false (UseAlias ("crypto" "sha256_fast") "Sha256Fast"))
 (DUse false (UseGroup ("fs") ((mem "makeDirAll" false))))
-(DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "take" false) (mem "unique" false))))
 (DUse false (UseAlias ("path") "Path"))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "join" false) (mem "split" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
-(DUse false (UseGroup ("support" "path") ((mem "cacheRootOf" false))))
+(DUse false (UseGroup ("support" "path") ((mem "cacheRootOf" false) (mem "canonicalOrSelf" false) (mem "dirOf" false))))
 (DUse false (UseAlias ("support" "path") "Path"))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false))))
 (DData Public "CachedRun" () ((variant "CachedRun" (ConNamed (field "entry" (TyCon "Int")) (field "warnings" (TyCon "String")) (field "object" (TyCon "B.Bytes"))))) ())
@@ -214,6 +241,8 @@ headerAge file = match statFile file
 (DFunDef false "framed" ((PVar "field")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EVar "field"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "field"))) (ELit (LString ""))))
 (DTypeSig true "runCacheDir" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "runCacheDir" (PWild) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_RUN_CACHE"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EApp (EApp (EVar "map") (ELam ((PVar "root")) (EApp (EApp (EVar "Path.join") (EVar "root")) (ELit (LString "run"))))) (EApp (EApp (EApp (EVar "cacheRootOf") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_CACHE_DIR")))) (EApp (EVar "getEnv") (ELit (LString "XDG_CACHE_HOME")))) (EApp (EVar "getEnv") (ELit (LString "HOME")))))))
+(DTypeSig true "machinePlaces" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "machinePlaces" (PWild) (EBlock (DoLet false false (PVar "exe") (EApp (EVar "executablePath") (ELit LUnit))) (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "dirOf") (EVar "exe")))) (DoLet false true (PVar "spelt") (ELam ((PVar "path")) (EApp (EVar "unique") (EListLit (EVar "path") (EApp (EVar "canonicalOrSelf") (EVar "path")))))) (DoLet false false (PVar "kept") (EApp (EApp (EApp (EVar "cacheRootOf") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_CACHE_DIR")))) (EApp (EVar "getEnv") (ELit (LString "XDG_CACHE_HOME")))) (EApp (EVar "getEnv") (ELit (LString "HOME"))))) (DoLet false false (PVar "cache") (EMatch (EVar "kept") (arm (PCon "Some" (PVar "dir")) () (EListLit (ETuple (ELit (LString "medaka's cache directory")) (EApp (EVar "spelt") (EVar "dir"))))) (arm (PCon "None") () (EListLit)))) (DoExpr (EBinOp "++" (EListLit (ETuple (ELit (LString "the compiler")) (EApp (EVar "spelt") (EVar "exe"))) (ETuple (ELit (LString "the standard library")) (EApp (EVar "spelt") (EApp (EApp (EVar "Path.join") (EVar "root")) (ELit (LString "stdlib"))))) (ETuple (ELit (LString "the runtime's sources")) (EApp (EVar "spelt") (EApp (EApp (EVar "Path.join") (EVar "root")) (ELit (LString "runtime")))))) (EVar "cache")))))
 (DTypeSig true "binaryIdentity" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "binaryIdentity" (PWild) (EBlock (DoLet false false (PVar "exe") (EApp (EVar "executablePath") (ELit LUnit))) (DoExpr (EMatch (EApp (EVar "statFile") (EVar "exe")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PTuple (PVar "size") PWild PWild (PVar "mtime"))) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "buildFingerprint") (ELit LUnit)))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "exe"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "size")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "floatToInt") (EVar "mtime"))))) (ELit (LString "")))))))))
 (DTypeSig false "objectPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -256,12 +285,12 @@ headerAge file = match statFile file
 (DUse false (UseAlias ("hex") "Hex"))
 (DUse false (UseAlias ("crypto" "sha256_fast") "Sha256Fast"))
 (DUse false (UseGroup ("fs") ((mem "makeDirAll" false))))
-(DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "take" false) (mem "unique" false))))
 (DUse false (UseAlias ("path") "Path"))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "join" false) (mem "split" false))))
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
-(DUse false (UseGroup ("support" "path") ((mem "cacheRootOf" false))))
+(DUse false (UseGroup ("support" "path") ((mem "cacheRootOf" false) (mem "canonicalOrSelf" false) (mem "dirOf" false))))
 (DUse false (UseAlias ("support" "path") "Path"))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false))))
 (DData Public "CachedRun" () ((variant "CachedRun" (ConNamed (field "entry" (TyCon "Int")) (field "warnings" (TyCon "String")) (field "object" (TyCon "B.Bytes"))))) ())
@@ -273,6 +302,8 @@ headerAge file = match statFile file
 (DFunDef false "framed" ((PVar "field")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EVar "field"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "field"))) (ELit (LString ""))))
 (DTypeSig true "runCacheDir" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "runCacheDir" (PWild) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_RUN_CACHE"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EApp (EApp (EMethodRef "map") (ELam ((PVar "root")) (EApp (EApp (EVar "Path.join") (EVar "root")) (ELit (LString "run"))))) (EApp (EApp (EApp (EVar "cacheRootOf") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_CACHE_DIR")))) (EApp (EVar "getEnv") (ELit (LString "XDG_CACHE_HOME")))) (EApp (EVar "getEnv") (ELit (LString "HOME")))))))
+(DTypeSig true "machinePlaces" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "machinePlaces" (PWild) (EBlock (DoLet false false (PVar "exe") (EApp (EVar "executablePath") (ELit LUnit))) (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "dirOf") (EVar "exe")))) (DoLet false true (PVar "spelt") (ELam ((PVar "path")) (EApp (EVar "unique") (EListLit (EVar "path") (EApp (EVar "canonicalOrSelf") (EVar "path")))))) (DoLet false false (PVar "kept") (EApp (EApp (EApp (EVar "cacheRootOf") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_CACHE_DIR")))) (EApp (EVar "getEnv") (ELit (LString "XDG_CACHE_HOME")))) (EApp (EVar "getEnv") (ELit (LString "HOME"))))) (DoLet false false (PVar "cache") (EMatch (EVar "kept") (arm (PCon "Some" (PVar "dir")) () (EListLit (ETuple (ELit (LString "medaka's cache directory")) (EApp (EVar "spelt") (EVar "dir"))))) (arm (PCon "None") () (EListLit)))) (DoExpr (EBinOp "++" (EListLit (ETuple (ELit (LString "the compiler")) (EApp (EVar "spelt") (EVar "exe"))) (ETuple (ELit (LString "the standard library")) (EApp (EVar "spelt") (EApp (EApp (EVar "Path.join") (EVar "root")) (ELit (LString "stdlib"))))) (ETuple (ELit (LString "the runtime's sources")) (EApp (EVar "spelt") (EApp (EApp (EVar "Path.join") (EVar "root")) (ELit (LString "runtime")))))) (EVar "cache")))))
 (DTypeSig true "binaryIdentity" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "binaryIdentity" (PWild) (EBlock (DoLet false false (PVar "exe") (EApp (EVar "executablePath") (ELit LUnit))) (DoExpr (EMatch (EApp (EVar "statFile") (EVar "exe")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PTuple (PVar "size") PWild PWild (PVar "mtime"))) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "buildFingerprint") (ELit LUnit)))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "exe"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "size")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "floatToInt") (EVar "mtime"))))) (ELit (LString "")))))))))
 (DTypeSig false "objectPath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))

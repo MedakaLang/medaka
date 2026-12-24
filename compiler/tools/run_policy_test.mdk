@@ -1,7 +1,7 @@
 import tools.run_policy.{
   RunPolicy(..), Grant(..), decidingEntries, entryCount, readPolicy,
   policyEntries, policyFileBounds, policyRemarks, policyProfile, absoluteIn,
-  manifestRemarks, loadedRemarks, testRemarks
+  manifestRemarks, loadedRemarks, machineRemarks, testRemarks
 }
 import frontend.ast.{TyConOrigin(..), effParamSurface}
 import types.effect_domain.{Param(..)}
@@ -334,6 +334,79 @@ test "a write grant that admits an imported module or a manifest is remarked" = 
         ["a/*"]
         ["a/1.mdk", "a/2.mdk", "a/3.mdk", "a/4.mdk", "a/5.mdk"]),
     expectEqual [] (loadedUnder ["out/*"] ["lib/x.mdk", "medaka.toml"]),
+  ]
+
+-- The places of an install under `/opt/medaka` whose user keeps a cache under
+-- a home that is a link to `/data/u`.
+installPlaces : List (String, List String)
+installPlaces = [
+  ("the compiler", ["/opt/medaka/medaka"]),
+  ("the standard library", ["/opt/medaka/stdlib"]),
+  (
+    "medaka's cache directory",
+    ["/home/u/.cache/medaka", "/data/u/.cache/medaka"],
+  ),
+]
+
+-- What `machineRemarks` says of those places under a `FileWrite` grant of
+-- [written].
+machineUnder : List String -> List String
+machineUnder written = machineRemarks (absoluteIn
+  "/home/u/proj") installPlaces RunPolicy {
+  file = "pol.toml",
+  grants = [("FileWrite", Elements written)],
+  declared = [],
+}
+
+machineRemarkOf : String -> String -> String
+machineRemarkOf what path =
+  "`FileWrite` admits \{what} (`\{path}`): a run can change what every later run and build on this machine does, of any program and under any policy; keep it outside every write grant"
+
+test "a write grant that admits the cache, the library or the compiler is remarked" = expectEach
+  [
+    (
+      "a home directory holds the cache",
+      expectEqual
+        [machineRemarkOf "medaka's cache directory" "/home/u/.cache/medaka"]
+        (machineUnder ["/home/u/*"]),
+    ),
+    (
+      "the canonical spelling of the cache",
+      expectEqual
+        [machineRemarkOf "medaka's cache directory" "/data/u/.cache/medaka"]
+        (machineUnder ["/data/u/.cache/*"]),
+    ),
+    (
+      "one kept program",
+      expectEqual
+        [machineRemarkOf "medaka's cache directory" "/home/u/.cache/medaka"]
+        (machineUnder ["/home/u/.cache/medaka/run/k.bco"]),
+    ),
+    (
+      "a relative grant that leaves the project",
+      expectEqual
+        [machineRemarkOf "medaka's cache directory" "/home/u/.cache/medaka"]
+        (machineUnder ["../.cache/*"]),
+    ),
+    (
+      "the install",
+      expectEqual
+        [
+          machineRemarkOf "the compiler" "/opt/medaka/medaka",
+          machineRemarkOf "the standard library" "/opt/medaka/stdlib",
+        ]
+        (machineUnder ["/opt/medaka/*"]),
+    ),
+    (
+      "one module of the library, and a file beside the compiler",
+      expectEqual
+        [machineRemarkOf "the standard library" "/opt/medaka/stdlib"]
+        (machineUnder ["/opt/medaka/stdlib/list.mdk", "/opt/medaka/notes.txt"]),
+    ),
+    (
+      "the project's own output",
+      expectEqual [] (machineUnder ["out/*", "/home/u/proj/*"]),
+    ),
   ]
 
 -- What `testRemarks` says of [grants] in the policy file `pol.toml`.

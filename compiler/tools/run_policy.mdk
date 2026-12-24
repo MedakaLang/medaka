@@ -714,6 +714,34 @@ loadedRemarks absolute paths policy =
         "`FileWrite` admits files the program is made of (\{named}\{more}): a run can change what later runs in this project do; keep imported modules and `medaka.toml` outside every write grant",
       ]
 
+-- Every later run and build on this machine reads these again, whatever
+-- program it is for: the compiler, its library and the directory where it
+-- keeps the programs it prepared and the runtime it compiled.  A kept program
+-- is run as it is found, so whoever can write that directory chooses what the
+-- next `medaka run` of an unchanged source executes.  [places] pairs what each
+-- is called with the spellings of its path; a write element admits a place
+-- when it admits that path or one beneath it.
+export
+machineRemarks : (String -> String) ->
+  List (String, List String) ->
+  RunPolicy ->
+  List String
+machineRemarks absolute places policy =
+  filterMap (machineRemark absolute policy) places
+
+machineRemark : (String -> String) ->
+  RunPolicy ->
+  (String, List String) ->
+  Option String
+machineRemark absolute policy (what, spellings) =
+  let admitted path =
+    writeAdmits absolute policy path
+      || writeAdmits absolute policy (path ++ "/*")
+  map
+    (path =>
+      "`FileWrite` admits \{what} (`\{path}`): a run can change what every later run and build on this machine does, of any program and under any policy; keep it outside every write grant")
+    (find admitted spellings)
+
 -- The warnings `medaka test --policy` prints.  The kernel holds a test run
 -- to nothing, so the remarks about how wide its rules are for a started
 -- program do not apply; what applies is that such a program is not held at

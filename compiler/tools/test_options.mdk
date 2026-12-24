@@ -9,7 +9,8 @@
 import tools.doctest.{Engine(..), engineName}
 import tools.probe_backend.{ProbeBackend(..), probeBackendOf, probeBackendReady}
 import tools.probe_transcript.{PolicySource(..), testPolicyRef}
-import tools.run_policy.{absoluteIn, readPolicy, testRemarks}
+import tools.run_policy.{absoluteIn, machineRemarks, readPolicy, testRemarks}
+import tools.run_cache.{machinePlaces}
 import support.util.{filterList, joinWith}
 import support.path.{hostTextAt}
 import args.{
@@ -227,7 +228,8 @@ adoptTestPolicy None a engines = match flagValues "--policy" a
             Err _ => identity
           each
             (remark => ePutStrLn "warning: \{path}: \{remark}")
-            (testRemarks absolute policy)
+            (testRemarks absolute policy
+              ++ machineRemarks absolute (machinePlaces ()) policy)
           testPolicyRef := Some PolicySource { psFile = path, psText = text }
           Ok ()
 
