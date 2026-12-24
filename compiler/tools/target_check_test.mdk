@@ -403,7 +403,7 @@ test "target_check: the build help for a socket refused under a policy says the 
           ["run", "--policy", "\{dir}/dial.toml", "\{dir}/dial.mdk"]
           [
             "sockets work only in a built program",
-            "the binary takes no policy and is held to the row of its own `main`, which `medaka check-policy` compares with a policy",
+            "the binary takes no policy: it is held to the row of its own `main`, which `medaka manifest` prints",
           ],
       ),
       (
