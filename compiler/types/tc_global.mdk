@@ -1909,13 +1909,16 @@ inferUserImplBodies env allProg ce cur decls =
   wPushAll env.teDyn.dcModule.mcCells.obls (reverseL keptCall)
   ()
 
--- `implHeadMonos` for the check of an impl's bodies.  A misapplied alias in the head
--- is reported here, and says nothing of the type its writer meant, so the bodies are
--- checked at any type there: it is an open variable no goal is reported on.
-implBodyHead : ModuleCtx -> List Ty -> (List (String, Mono), SigVars, List Mono)
-implBodyHead mctx tys =
+-- `implHeadMonos` for the check of an impl's bodies.  A misapplied alias or constructor
+-- in the head has its own report, and says nothing of the type its writer meant, so the
+-- bodies are checked at any type there: it is an open variable no goal is reported on.
+implBodyHead : ModuleCtx ->
+  IfaceRef ->
+  List Ty ->
+  (List (String, Mono), SigVars, List Mono)
+implBodyHead mctx iface tys =
   let written = implHeadMonos mctx tys
-  match openedHead mctx.mcGraph.declEnvsRef.value.deData.deAliases tys
+  match openedHead mctx iface tys
     None => written
     Some opened =>
       let names = flatMap tyVarNames tys
@@ -1983,7 +1986,8 @@ inferPlainImpl env ce cur iface tys methods source =
   -- The head's variables live at a level of their own, below the module's
   -- bindings and above each body, so one that leaves the impl shows it.
   enterLevel env.teDyn.dcModule ()
-  let (implTvMap, headSig, headMonos) = implBodyHead env.teDyn.dcModule tys
+  let (implTvMap, headSig, headMonos) =
+    implBodyHead env.teDyn.dcModule iface tys
   let scopedMethods =
     scopeImplMethods
       env.teDyn.dcModule
@@ -2034,7 +2038,8 @@ inferRequiresImpl : TcEnv ->
   Unit
 inferRequiresImpl env rpNames ce cur iface tys reqs methods source =
   enterLevel env.teDyn.dcModule ()
-  let (implTvMap, headSig, headMonos) = implBodyHead env.teDyn.dcModule tys
+  let (implTvMap, headSig, headMonos) =
+    implBodyHead env.teDyn.dcModule iface tys
   let scopedMethods =
     scopeImplMethods
       env.teDyn.dcModule

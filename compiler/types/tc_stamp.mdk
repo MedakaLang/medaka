@@ -321,11 +321,15 @@ stampCtxOf mctx mid implDecls init goals numlits =
   }
 
 -- The spans of [goals] and of the module's admitted-set occurrences whose types
--- mention a variable of a live root (`GraphRun.liveRoots`): their evidence and
--- verdicts rest on what quiescence leaves that variable.
+-- mention a variable of a live root (`GraphRun.liveRoots`), whose evidence and verdicts
+-- rest on what quiescence leaves that variable, or a variable an error already explains
+-- (`ModuleCells.poisonedVars`), whose goal no check refuses: the error can be another
+-- module's, so this module's own list need not hold one.
 liveLocsOf : ModuleCtx -> List Obligation -> List String
 liveLocsOf mctx goals =
-  let ids = flatMap monoUnboundIds mctx.mcGraph.graphRun.liveRoots.value
+  let ids =
+    flatMap monoUnboundIds mctx.mcGraph.graphRun.liveRoots.value
+      ++ mctx.mcCells.poisonedVars.value
   if isEmptyL ids then
     []
   else

@@ -1653,7 +1653,7 @@ paramVarianceGuard dyn hd b1 b2
 --
 -- Exactly two seeds, not four.  `Vector`/`HashMap` are ordinary Medaka
 -- types declared OVER these, so they inherit invariance transitively through
--- `paramOccPolarities`' `TyApp` composition and must NOT be listed: a hardcoded
+-- `paramOccurrences`' `TyApp` composition and must NOT be listed: a hardcoded
 -- entry would be a second, unkeyed source of the same fact.
 paramPolaritiesOf : ModuleCtx -> TabKey -> Option (List Polarity)
 paramPolaritiesOf mctx key =
@@ -2166,16 +2166,32 @@ freshSubst : ModuleCtx -> List Int -> List (Int, Mono)
 freshSubst _mctx [] = []
 freshSubst mctx (id :: rest) =
   let v = freshVar mctx ()
-  if id == ambiguousImportTyvarId then poisonMismatchVars mctx v v
+  if id < 0 || containsI id mctx.mcCells.poisonedVars.value then
+    poisonMismatchVars mctx v v
   (id, v) :: freshSubst mctx rest
 
--- The one quantified id no allocation ever mints (`newTyvarId` counts up from
--- zero). A scheme quantifying it is an error-recovery scheme for an ambiguous
--- import: each occurrence instantiates to a fresh variable that is poisoned on
--- arrival, so no secondary obligation diagnostic is raised on it.
+-- The quantified id of an error-recovery scheme for an ambiguous import.
+-- `newTyvarId` counts up from zero, so a negative id stands for what a reported
+-- error left unknown: each occurrence instantiates to a variable that is poisoned
+-- on arrival, and no secondary obligation diagnostic is raised on it, in the
+-- module of the error or in one that imports the scheme.
 export
 ambiguousImportTyvarId : Int
 ambiguousImportTyvarId = 0 - 1
+
+-- [names], each with a variable for a written type the program's error refuses:
+-- poisoned here, and through its negative id (`ambiguousImportTyvarId`) in every
+-- instance of a scheme that quantifies it.
+export
+refusedTvMap : ModuleCtx -> List String -> List (String, Mono)
+refusedTvMap mctx names = map (n => (n, refusedVar mctx)) names
+
+refusedVar : ModuleCtx -> Mono
+refusedVar mctx =
+  let id = ambiguousImportTyvarId - 1 - newTyvarId mctx.mcGraph ()
+  let v = TVar (Ref (Unbound id mctx.mcCells.currentLevel.value))
+  poisonMismatchVars mctx v v
+  v
 
 export
 freshEffSubst : ModuleCtx -> List Int -> List (Int, Ref Effvar)

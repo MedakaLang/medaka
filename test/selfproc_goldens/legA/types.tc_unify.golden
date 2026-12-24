@@ -168,6 +168,8 @@ recordOblAt : ModuleCtx -> Predicate -> Int -> Provenance -> Option Loc -> Scope
 recordSchemeCallObligations : ModuleCtx -> Int -> List VecObl -> MethodInstantiationSubst -> Unit
 refReadClosing : Int -> HeldFieldRead -> Bool
 refStored : DynCtx -> Mono -> Mono
+refusedTvMap : ModuleCtx -> List String -> List (String, Mono)
+refusedVar : ModuleCtx -> Mono
 reportAuthorityFailure : ModuleCtx -> Option Loc -> Option String -> Authority -> Authority -> Unit
 reportIndexFailure : ModuleCtx -> Bool -> Option Loc -> Authority -> Authority -> Unit
 resolvePendingJoin : DynCtx -> PendingJoin -> Unit

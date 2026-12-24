@@ -118,7 +118,9 @@ import types.tc_unify.{
   unifyInto,
   wantAuthorityWith,
 }
-import types.tc_decls_types.{fromAstTypeE, sigConstraintsOf}
+import types.tc_decls_types.{
+  fromAstTypeE, sigConstraintsOf, writtenTypeRecovers
+}
 import types.tc_decls.{constraintNameMonos}
 import types.tc_solve_givens.{
   goalGivenAt, lookupPredicateSlots, predicateSlotKnownArgs
@@ -1818,17 +1820,24 @@ sccSchemes env _sigs _isLetrec residuals index0 members =
           (memberForce member)
           member.smMono
       let published =
-        if isVal && isNonEmptyL (escapedSigVariables env member) then
+        if isVal && isNonEmptyL (escapedSigVariables env member)
+          || signatureRecovers env.teDyn.dcModule member then
           optionOr inferred (contractSchemeOf member)
         else
           inferred
       (m, published) :: go (index + 1) rest
 
 -- The scheme a signature states.  A member `checkSigsEscaped` rejects is
--- published at it, so its uses are not reported for the same mistake.
+-- published at it, so its uses are not reported for the same mistake; so is one whose
+-- signature writes a refused type (`signatureRecovers`), which its body may have fixed.
 contractSchemeOf : ScopedMember -> Option Scheme
 contractSchemeOf member =
   map (binding => binding.ebValue.vsScheme) member.smRecursive.value
+
+signatureRecovers : ModuleCtx -> ScopedMember -> Bool
+signatureRecovers mctx member =
+  member.smSigned.value
+    && any (writtenTypeRecovers mctx) (declaredTypeOf mctx member.smName)
 
 -- The authority variables each member of a group will quantify, keyed to the
 -- member's index: the argument-position authorities of an unsigned value

@@ -72,6 +72,7 @@ domainParamWith : Option String -> List (String, String) -> Param
 expandAliasHeadTy : ModuleCtx -> Ty -> Ty
 expandAliasHeadTyWith : List (TabKey, (List String, Ty)) -> Ty -> Ty
 fieldTypeE : ModuleCtx -> SigVars -> List (String, Mono) -> Field -> Mono
+fieldWithType : Field -> Ty -> Field
 firstIfaceMethodLoc : List IfaceMethod -> Option Loc
 firstKindError : List (Unit -> Option KindError) -> Option KindError
 foldAppFallback : ModuleCtx -> SigVars -> List (String, Mono) -> Mono -> List Ty -> Mono
@@ -94,7 +95,6 @@ isOrdinaryBinder : SigVars -> String -> Bool
 isRowSlotArg : SigVars -> List (String, Mono) -> Ty -> Bool
 isStringTy : Ty -> Bool
 isTypeNotRow : Ty -> Bool
-isWrittenKindError : TcDiag -> Bool
 joinDomainProblems : (String -> Option Param) -> Ty -> List (Option Loc, String)
 joinsAuthority : String -> (List EffParamTy, Option Loc) -> Bool
 judgedAt : Option Kind -> Bool
@@ -120,6 +120,7 @@ paramCarries : ModuleCtx -> List TabKey -> TabKey -> Int -> Bool
 patternArgVarNames : List Kind -> List Ty -> List String
 patternSlotNamesIn : ModuleCtx -> Ty -> List String
 payloadTypesE : ModuleCtx -> SigVars -> List (String, Mono) -> ConPayload -> List Mono
+payloadWithTypes : List Ty -> ConPayload -> ConPayload
 populateEffectDomainsGraph : GraphCtx -> List Decl -> List (String, List Decl) -> Unit
 populateGo : GraphCtx -> List Decl -> Unit
 populateUnitsGo : GraphCtx -> List (String, List Decl) -> Unit
@@ -137,9 +138,11 @@ recoverAll : ModuleCtx -> KindJudge -> Int -> List Ty -> (List Ty, Int)
 recoverArgs : ModuleCtx -> KindJudge -> Ty -> List (Option Kind) -> Int -> List Ty -> (Ty, Int)
 recoverForm : ModuleCtx -> KindJudge -> Option Kind -> Int -> Ty -> (Ty, Int)
 recoverIn : ModuleCtx -> KindJudge -> Option Kind -> Int -> Ty -> (Ty, Int)
+recoverVariants : ModuleCtx -> KindJudge -> Int -> List Variant -> (List Variant, Int)
 recoveredName : Int -> String
 recoveredNames : Int -> List String
 recoveredScope : ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mono))
+recoveredVariants : ModuleCtx -> TyConOrigin -> String -> List String -> List Variant -> (List Variant, List String)
 recoveredWrittenType : ModuleCtx -> Ty -> (Ty, List String)
 registerEffectDomain : GraphCtx -> EffLabel -> Option String -> List (String, String) -> Unit
 rejectedAlias : ModuleCtx -> KindJudge -> TyConOrigin -> String -> List Kind -> List Ty -> Bool
@@ -191,6 +194,7 @@ writtenElement : Param -> EffAtomTy -> List Param
 writtenQualifiers : Ty -> List (List EffParamTy, Option Loc)
 writtenRowE : ModuleCtx -> SigVars -> List EffAtomTy -> List String -> EffRow
 writtenTermProblems : String -> Param -> List EffParamTy -> List String
+writtenTypeRecovers : ModuleCtx -> Ty -> Bool
 writtenTypeSpan : Option Loc -> Ty -> Option Loc
 wrongShape : Param -> EffParamTy -> Bool
 zipCtorBinders : List Variant -> List (List (String, KindAnn)) -> List (Variant, List (String, KindAnn))
