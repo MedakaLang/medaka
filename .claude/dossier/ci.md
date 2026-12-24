@@ -795,6 +795,13 @@ so the ruleset was not edited. `test/diff_compiler_ci_guard_failsafe.sh` checks 
 required context counts as passing. It also holds the step-guard floor on `inlang-shard`, where
 the guarded steps now live.
 
+Since 2026-12-24 the steps outside `INLANG_SOLO` are dealt by cost, not round-robin: the
+dearest first, each onto the shard that holds least. Round-robin had put 500 to 740 s on
+shard 3 of 5 while shard 5 took 310, so that shard ended last of every test job in 7 of 16
+green PR runs. Each step prints `inlang-step <name>: <seconds>s`
+(`test/inlang_step_shell.sh`), and `python3 scripts/inlang_costs.py <run id>` rewrites
+`test/inlang_step_costs.txt` from a finished run's logs; a step with no row costs the mean.
+
 ## Library-project gates leave the compiler's pull requests and queue entries (2026-12-17)
 
 Val's decision, taken as the first step of moving the library projects to their own

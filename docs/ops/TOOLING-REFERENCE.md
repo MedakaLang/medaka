@@ -75,6 +75,14 @@ object produced by `--emit-rt-obj` follows the same switch, so `MEDAKA_RT_OBJ`
 must be paired with the matching link mode: set `MEDAKA_NO_LTO` for both the
 build that emits the object and the build that links it, or for neither.
 
+A binary `medaka build` makes carries the manifest of its `main` and, on Linux,
+gives it to the kernel before `main` runs
+([What the kernel holds](../advanced/effects-8-threat-model.md#what-the-kernel-holds)).
+`medaka build --no-confine` makes one that does not. `MEDAKA_CONFINE=off` in a
+binary's environment runs it once without the kernel's part, and
+`MEDAKA_CONFINE=require` makes it refuse to run where the kernel cannot hold
+it. The compiler's own binaries and `medaka test` probes carry no manifest.
+
 `medaka test --native` compiles each test file into a throwaway probe binary,
 which takes its own settings:
 

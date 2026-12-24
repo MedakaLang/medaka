@@ -3790,6 +3790,23 @@ prepare = []
 link = "production"
 
 [[gate]]
+name = "selfcompile_unit_build"
+area = "backend"
+shard = "other-job"
+project = "compiler"
+tiers = ["nightly"]
+cost = "heavy"
+kind = "exec"
+migration = "shell:trust-anchor"
+run = "test/selfcompile_unit_build.sh"
+oracles = []
+sources = []
+corpus = []
+toolchain = ["clang"]
+prepare = []
+link = "production"
+
+[[gate]]
 name = "typecheck_compiler_source"
 area = "types"
 shard = "other-job"

@@ -1,0 +1,3 @@
+-- Starts no program and calls no foreign code, so a built copy of it is given
+-- no temporary directory of its own: it prints the `TMPDIR` it was started with.
+main = println (optionOr "" (getEnv "TMPDIR"))
