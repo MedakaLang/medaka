@@ -408,6 +408,7 @@ fi
 # is deliberately mixed: two gates at `samples = 1` and two above the
 # threshold, in ordinary (non-`--check`) output, which is where this must be
 # visible — not buried behind a flag.
+# Its fifth baseline row names no registered gate and must be in neither count.
 if _bal thin_evidence "$TMP/t.txt"; then
   if grep -q '2 of 4 gates are scheduled off a single sample' "$TMP/t.txt"; then
     ok "thin-evidence count is a real count, not every-gate-or-none"
