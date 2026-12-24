@@ -580,6 +580,105 @@ test "unit build: a unit calls the worker of a wrapped function another unit def
         callsForeignWorker "\{work}/store",
       ])
 
+-- `phrases` are literals of a unit that never names the VM.  One program over
+-- it hosts the VM and one does not.
+phrasesSrc : String
+phrasesSrc =
+  """
+export
+phrases : List String
+phrases = ["quoll", "two"]
+
+export
+template : String
+template = "a report"
+"""
+
+phrasesMain : String
+phrasesMain =
+  """
+import phrases.{phrases, template}
+
+main : <IO> Unit
+main = println (debug (template :: phrases))
+"""
+
+hostSrc : String
+hostSrc =
+  """
+import bytes.{encodeUtf8, lendByteBlockUnsafe}
+
+export
+opens : List String -> <IO> String
+opens arguments = match vmOpenSession arguments
+  Ok _ => "opened"
+  Err why => why
+
+export
+executes : List String -> String -> <IO> String
+executes arguments report =
+  let code = lendByteBlockUnsafe (encodeUtf8 "not bytecode")
+  match vmExecuteReported code arguments 0 [|report|] report report report
+    Ok _ => "ran"
+    Err why => why
+"""
+
+hostMain : String
+hostMain =
+  """
+import host.{opens, executes}
+import phrases.{phrases, template}
+
+main : <IO> Unit
+main =
+  println (opens ["here"])
+  println (opens phrases)
+  println (executes phrases template)
+"""
+
+-- The VM takes a literal only when the binary has registered its cell, and it
+-- judges the bytecode after the texts it is given, so the last line refuses
+-- "not bytecode" for its length alone (`mdk_vm_link_object`).  The store holds
+-- the unit of `phrases` from a program without the VM, and the program that
+-- hosts it takes that unit, known by the bytes of "quoll" in its IR.
+hostOutput : String
+hostOutput =
+  "opened\nopened\nload: invalid input or collector not initialized at 4294967295:0\n"
+
+test "unit build: a program hosting the VM hands it literals of every unit" = withScratchDir
+  (work => match writeTree work [
+    ("medaka.toml", "allow-internal = true\n"),
+    ("phrases.mdk", phrasesSrc),
+    ("host.mdk", hostSrc),
+    ("plain.mdk", phrasesMain),
+    ("main.mdk", hostMain),
+  ]
+    Err e => fail e
+    Ok () =>
+      let store = "\{work}/store"
+      let built = do
+        _ <- unitBuild store "\{work}/plain.mdk" "\{work}/plain.bin"
+        phrasesUnits <- unitsMatching store "71.75.6F.6C.6C.00"
+        both <- bothBuilds work "\{work}/main.mdk"
+        after <- unitsMatching store "71.75.6F.6C.6C.00"
+        Ok (phrasesUnits, both, after)
+      match built
+        Err e => fail e
+        Ok (before, (whole, units), after) => expectAll [
+          labelFail
+            "what the whole build prints"
+            (expectEqual (Ok (0, hostOutput, "")) (runWith [] whole)),
+          labelFail
+            "what the unit build prints"
+            (expectEqual (Ok (0, hostOutput, "")) (runWith [] units)),
+          labelFail
+            "one unit holds the phrases"
+            (expectEqual 1 (length before)),
+          labelFail
+            "the stored unit is the one linked"
+            (expectEqual before after),
+        ])
+
 genericTrap : String ->
   String ->
   List String ->

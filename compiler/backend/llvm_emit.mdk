@@ -4665,7 +4665,9 @@ siteFileTable e =
     [] => []
     files =>
       let n = intToString (listLen files)
-      let linkage = if !e.loadsObjects then "global" else "constant"
+      -- the entry's unit does not see whether another unit loads objects
+      let linkage =
+        if !e.loadsObjects || unitMode e.input then "global" else "constant"
       let rowsTy = "[\{n} x { i32, ptr, i32 }]"
       let tableTy = "{ i32, ptr, ptr, i32, ptr }"
       registerGlobal e False ".siterows" rowsTy
@@ -14932,13 +14934,17 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
   let foreign = withoutOwn groups (foreignFacts input)
   -- Bytecode entry checks the storage bounds of native literals just as it
   -- checks collector-owned cells. Record the literals of a program hosting it.
-  let hostsVm =
-    anyList
-      (row => match row.selectedBinding
-        RuntimeRequirement ("vmLoadInput" | "vmOpenSession" | "vmLoadObject" | "vmExecuteReported") =>
-          True
-        _ => False)
-      cfg.externRequirements.rows
+  -- A unit cannot tell whether its program does: another unit may name the
+  -- entry points, and a stored unit serves programs of both kinds. So every
+  -- unit records its own.
+  let recordsCells =
+    unitMode input
+      || anyList
+        (row => match row.selectedBinding
+          RuntimeRequirement ("vmLoadInput" | "vmOpenSession" | "vmLoadObject" | "vmExecuteReported") =>
+            True
+          _ => False)
+        cfg.externRequirements.rows
   let e = Emit {
     input = input,
     implNames = Ref omEmpty,
@@ -15009,7 +15015,7 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     sharedCallHelpers = Ref omEmpty,
     vectorArities = Ref [],
     dictConstCache = Ref omEmpty,
-    staticCells = if hostsVm then Some (Ref []) else None,
+    staticCells = if recordsCells then Some (Ref []) else None,
     strLitCache = Ref omEmpty,
     closConstCache = Ref omEmpty,
     floatFwSet = Ref [],
