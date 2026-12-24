@@ -1029,6 +1029,42 @@ test "a qualifier's literal is text, and a label reads it in its own domain" = e
       expectCheckAccept (fixture "qualifier_text_into_path_accept.mdk"),
     ),
     (
+      "one cell at a text index and, through a local function, a path index",
+      expectCheckRejectLine (fixture "qualifier_order_local_view_reject.mdk") [
+        "qualifier_order_local_view_reject.mdk:35:",
+        "performs <Store> where only <Stdout, Store \"a/*\"> is allowed",
+      ],
+    ),
+    (
+      "a text variable at a path index fits its own type and a written bound",
+      expectCheckAccept (fixture "qualifier_text_variable_into_path.mdk"),
+    ),
+    (
+      "a text variable at a path index is the whole domain",
+      expectCheckRejectLine (fixture
+        "qualifier_text_variable_into_path_reject.mdk") [
+        "qualifier_text_variable_into_path_reject.mdk:15:",
+        "authority index mismatch: \"a/*\" vs the whole domain",
+      ],
+    ),
+    (
+      "two written bounds of different orders in an invariant slot",
+      expectCheckRejectLine (fixture
+        "qualifier_order_written_invariant_reject.mdk") [
+        "qualifier_order_written_invariant_reject.mdk:4:",
+        "authority index mismatch: \"a/*\" compares program names and \"a/*\" compares paths",
+      ],
+    ),
+    (
+      "an unlabelled literal beside a labelled one",
+      expectCheckRejectLine (fixture
+        "qualifier_label_unlabelled_beside_reject.mdk") [
+        "qualifier_label_unlabelled_beside_reject.mdk:2:",
+        "the literal \"b/*\" has no label, so it compares text",
+        "write `FileRead \"b/*\"`",
+      ],
+    ),
+    (
       "a labelled bound refuses what lies outside it",
       expectCheckReject (fixture "qualifier_label_bound_reject.mdk") [
         "`narrower` reaches \"a/*\" where its declared bound admits only \"a/b/*\"",
