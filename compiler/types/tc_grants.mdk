@@ -580,7 +580,7 @@ checkFileValueFlow mctx (loc, upper, lower) =
       mctx
       TFileBoundValue
       loc
-      ("a function's file bound cannot change inside a container or a function's parameter: "
+      ("a function's bound cannot change inside a container or a function's parameter: "
         ++ ppMonosShared [lower, upper]
         ++ "; annotate the function with the FileRead, FileWrite, Exec or Net bound it is used at, where it is written, before it is packed or passed")
 
