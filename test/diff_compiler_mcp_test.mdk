@@ -2570,6 +2570,9 @@ nearNamesRun dir =
         "a library name the project does not use",
         expectTextContainsAll
           [
+            "A name of the library, declared at ",
+            "The library's own files are not listed.",
+            "  intersperse : a -> List a -> List a",
             "No file of the project uses the value `intersperse` of the library's `list`.",
           ]
           (resultText unused),
@@ -3607,6 +3610,121 @@ renameProseRun dir =
 
 test "mcp medaka_rename edits the doctests, comments and test titles that name the binder" =
   withScratchDir renameProseRun
+
+-- A session's directory is often above the project it works on.  A name that the
+-- directory's own files do not declare is answered from the one project below with
+-- the name in a file; with two such projects the caller is told which.
+projectBelowRun : String -> <Exec, IO, FileRead> Expectation
+projectBelowRun dir =
+  let find args = ("medaka_find", jObject args)
+  let staged = do
+    _ <- mapErr display (makeDirAll "\{dir}/app")
+    _ <- mapErr display (makeDirAll "\{dir}/tool")
+    _ <- writeOk "\{dir}/notes.mdk" "export\nloose : Int\nloose = 1\n"
+    _ <- writeOk "\{dir}/app/medaka.toml" "[project]\nname = \"app\"\n"
+    _ <- writeOk
+      "\{dir}/app/lib.mdk"
+      "export\ngreet : String -> String\ngreet who = who\n\nexport\nshared : Int\nshared = 1\n"
+    _ <- writeOk
+      "\{dir}/app/main.mdk"
+      "import lib.{greet}\n\nmain = println (greet \"you\")\n"
+    _ <- writeOk "\{dir}/tool/medaka.toml" "[project]\nname = \"tool\"\n"
+    _ <- writeOk
+      "\{dir}/tool/x.mdk"
+      "-- nowhere is a word of this comment.\nexport\nshared : Int\nshared = 2\n"
+    sessionAnswers dir [
+      find [("name", JString "greet")],
+      find [("name", JString "shared")],
+      find [("name", JString "nowhere")],
+      find [("query", JString "gree")],
+      (
+        "medaka_rename",
+        jObject [
+          ("name", JString "greet"),
+          ("newName", JString "salute"),
+          ("dryRun", JBool True),
+        ],
+      ),
+      find [("name", JString "loose")],
+      find [("name", JString "greet"), ("file", JString "tool")],
+      find [("query", JString "shared int"), ("scope", JString "project")],
+    ]
+  match staged
+    Err e => fail e
+    Ok [one, two, none, part, rename, own, named, words] => expectEach [
+      (
+        "the one project below that holds the name answers",
+        expectTextContainsAll
+          [
+            "4 references in 2 files",
+            "./app/lib.mdk",
+            "./app/main.mdk",
+            "3:16  main = println (greet \"you\")",
+          ]
+          (resultText one),
+      ),
+      (
+        "two projects hold it: they are named and none is searched",
+        expectTextContainsAll
+          [
+            "nothing is declared with the name `shared` in the project at . or in the library. `shared` is in files of 2 projects below it, which were not searched: ./app, ./tool. Pass one as `file`",
+          ]
+          (resultText two),
+      ),
+      (
+        "a word of a comment is no name",
+        expectAll [
+          expectTextContainsAll
+            ["nothing is declared with the name `nowhere` in the project at ."]
+            (resultText none),
+          expectFalse (contains "below it" (resultText none)),
+        ],
+      ),
+      (
+        "a part of a name too",
+        expectTextContainsAll
+          ["1 symbol found", "greet (value) in lib at ./app/lib.mdk:2:0-2:5"]
+          (resultText part),
+      ),
+      (
+        "a rename is of that project",
+        expectTextContainsAll
+          [
+            "Would rename the value `greet` of `lib` to `salute`: 4 edits in 2 files.",
+            "./app/main.mdk",
+          ]
+          (resultText rename),
+      ),
+      (
+        "a name the directory's own files declare is theirs",
+        expectTextContainsAll
+          ["2 references in 1 file", "./notes.mdk"]
+          (resultText own),
+      ),
+      (
+        "a `file` says which project, and no other is looked in",
+        expectAll [
+          expectTextContainsAll
+            ["nothing is declared with the name `greet` in the project at tool"]
+            (resultText named),
+          expectFalse (contains "below it" (resultText named)),
+        ],
+      ),
+      (
+        "a search that found something says which projects below hold the words too",
+        expectTextContainsAll
+          [
+            "No declaration has all of `shared`, `int`",
+            "Not searched: the projects below this one. Of them, these have it in a file: ./app, ./tool. Pass one as `file`.",
+            "loose (value) in notes",
+          ]
+          (resultText words),
+      ),
+    ]
+    Ok _ => fail "expected eight answers"
+
+test "mcp a name the session's directory does not declare is answered from the project below that holds it" =
+  withScratchDir projectBelowRun
 
 -- A longer name moves a line past the width.  The file that was formatted is written
 -- formatted; the one that was not keeps the text of the edits alone.

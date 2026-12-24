@@ -14,7 +14,8 @@ import json.{Json(..), asInt, get, jArray, jObject}
 import list.{drop, last, lookup, sortOn, span, take, unique}
 import char.{toUpperAscii}
 import string.{
-  chars, contains, fromChars, join, lines, split, stripSuffix, trim
+  capitalize, chars, contains, fromChars, join, lines, split, stripSuffix,
+  toLower, trim
 }
 import support.path.{hostTextAt}
 import support.source_index.{
@@ -28,7 +29,7 @@ import tools.agent_symbols.{
   implSubjects, isUnaccounted, manifests, kindName, lineAt, named, openSnapshot,
   pathInSnapshot, references, resolveHandle, search, siteOrder, snapshotId,
   snapshotRoot, sourceText, symbolKinds, targetAt, tokenAt, tokensOnLine,
-  unaccounted, allSymbols
+  unaccounted, allSymbols, hasIdentifier, othersWith
 }
 import tools.lsp.{fieldStr, mcpDocumentKey, uriOfPath}
 import tools.lsp_positions.{jRangeOfLoc}
@@ -155,12 +156,61 @@ subjectOf tool session stdlibDir args = match textField "handle" args
         ([], Some file) => unqualified snap file written
         _ => written
       match declaredIn snap (textField "file" args) (named snap name)
-        [] =>
-          Err
-            "\{tool}: nothing is declared with the name `\{trim name}` in the project at \{snapshotRoot snap} or in the library. \{nearNames snap name}"
+        [] => match textField "file" args
+          None => below tool session stdlibDir snap name
+          Some _ => Err (missed tool snap name (nearNames snap name))
         [symbol] => Ok (BySymbol snap symbol)
         several => Ok (Undecided snap (trim name) several)
     _ => map ByPlace (placeOf tool session stdlibDir args)
+
+missed : String -> Snapshot -> String -> String -> String
+missed tool snap name more =
+  "\{tool}: nothing is declared with the name `\{trim name}` in the project at \{snapshotRoot snap} or in the library. \{more}"
+
+-- What [name] is when [snap], the project of a call that named no file, does not
+-- declare it: the declaration in the one project below it with the name in a file.
+-- With several such projects the caller is told which, and none is opened.
+below : String ->
+  Session ->
+  String ->
+  Snapshot ->
+  String ->
+  <IO> Result String Subject
+below tool session stdlibDir snap name =
+  -- `value lib.greet` is the kind, the module and the word a file holds.
+  let written = trim name
+  let segment = optionOr written (last (split "." written))
+  let word = optionOr segment (last (split " " segment))
+  match othersWith snap (hasIdentifier word)
+    [] => Err (missed tool snap name (nearNames snap name))
+    [dir] =>
+      let inner = openSnapshot session stdlibDir dir
+      match named inner name
+        [] =>
+          Err
+            (missed
+              tool
+              snap
+              name
+              "Nor in the project at \{dir}, the one project below it with `\{word}` in a file. \{nearNames inner name}")
+        [symbol] => Ok (BySymbol inner symbol)
+        several => Ok (Undecided inner (trim name) several)
+    dirs =>
+      let more =
+        if length dirs > mostOthers then
+          ", and \{intToString (length dirs - mostOthers)} more"
+        else
+          ""
+      Err
+        (missed
+          tool
+          snap
+          name
+          "`\{word}` is in files of \{intToString (length dirs)} projects below it, which were not searched: \{join ", " (take mostOthers dirs)}\{more}. Pass one as `file`")
+
+-- How many projects a miss names.
+mostOthers : Int
+mostOthers = 6
 
 -- What to say beside a name that nothing declares: the declared names that hold it, as
 -- a search by part finds them, each written as the `name` that means it.
@@ -858,11 +908,20 @@ referencesOf snap limit target found elsewhere =
       ),
     ]
     _ => []
-  if isEmpty missing && isEmpty decided && isEmpty unused then
+  -- The library's own files are not listed, so the answer says where the name is.
+  let declared = match target
+    OfSymbol s if s.syLibrary =>
+      [("libraryDeclaration", location snap documentUri s.sySite)]
+    _ => []
+  if isEmpty missing
+    && isEmpty decided
+    && isEmpty unused
+    && isEmpty declared then
     rows
   else
     jObject
       ([("locations", rows)]
+        ++ declared
         ++ unused
         ++ decided
         ++ (if isEmpty missing then [] else [("incomplete", jObject missing)]))
@@ -979,10 +1038,32 @@ searchReply session stdlibDir args = do
   let scope =
     if described && isNone (fieldStr "scope" args) then Everywhere else asked
   kind <- kindOf (textField "kind" args)
-  let snap =
-    openSnapshot session stdlibDir (optionOr "." (textField "file" args))
-  start <- startOf snap (textField "cursor" args)
   let wanted = Filter { fiText = text, fiKind = kind, fiScope = scope }
+  let home =
+    openSnapshot session stdlibDir (optionOr "." (textField "file" args))
+  -- The projects below that of a call with no file are not searched, and their files
+  -- are read for what is asked: a part of a name as written, with a capital, or in
+  -- small letters; each word of a description.
+  let part = optionOr text (last (split "." (trim text)))
+  let spelled body w = contains w body || contains (capitalize w) body
+  let holds body =
+    if described then
+      all (spelled body) words
+    else
+      spelled body part || contains (toLower part) body
+  let below =
+    if isSome (textField "file" args) || part == "" || scope == InLibrary then
+      []
+    else
+      othersWith home holds
+  -- A part of a name that the call's own project does not hold is answered from the
+  -- one project below whose files do.
+  let snap = match below
+    [dir] if not described && isEmpty (search home wanted) =>
+      openSnapshot session stdlibDir dir
+    _ => home
+  let heldBelow = if snapshotId snap == snapshotId home then below else []
+  start <- startOf snap (textField "cursor" args)
   let named = if described then [] else search snap wanted
   -- A word that is part of no name may still be in a signature or a doc comment.
   let byWords =
@@ -1017,6 +1098,10 @@ searchReply session stdlibDir args = do
           [("nextCursor", JString "\{snapshotId snap}:\{intToString end}")]
         else
           [])
+        ++ (if isEmpty heldBelow then
+          []
+        else
+          [("heldBelow", jArray (map JString heldBelow))])
         ++ incompleteFields
           (unparsedFields snap ++ otherProjectFields snap scope)))
 

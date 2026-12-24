@@ -81,7 +81,7 @@ import tools.refindex.{
 export import tools.source_tokens.{Tok(..), identifierTokens}
 export import tools.doctest_code.{codeTokens}
 import tools.doctest_code.{doctestSources, doctestTokens, withDoctests}
-import tools.source_tokens.{identifiersAmong, lastLineOf}
+import tools.source_tokens.{identifierTokens, identifiersAmong, lastLineOf}
 import tools.token_account.{
   accountFile, applyMoves, memberTokens, newAccounts, placeKey
 }
@@ -319,6 +319,28 @@ keptSnapshots = 2
 walkLimit : Int
 walkLimit = 100000
 
+{- | The projects below [snap]'s own, which it does not search, with a file whose text
+   [holds] accepts.  The files are read and nothing of them is kept, so a call that
+   found nothing in [snap] can ask where else to look: a session's directory is often
+   above the project it works on. -}
+export
+othersWith : Snapshot -> (String -> Bool) -> <IO> List String
+othersWith snap holds =
+  let closed dir = fileExists "\{dir}/medaka.toml"
+  let accepted path = match readFile path
+    Ok text => holds text
+    Err _ => False
+  filter
+    (dir => any accepted (fst (enumerateWithin walkLimit closed dir)))
+    snap.snOthers
+
+{- | Whether [word] is an identifier of the source [text], outside its comments and
+   strings. -}
+export
+hasIdentifier : String -> String -> Bool
+hasIdentifier word text =
+  contains word text && any (t => t.tkText == word) (identifierTokens text)
+
 -- The snapshot of the project the file or directory [path] is in, over the library at
 -- [stdlibDir], as its files are now.  The session's own snapshot answers when no file
 -- changed.
@@ -413,15 +435,18 @@ gatherFiles stdlibDir root =
     dir =>
       let real = canonicalOrSelf dir
       any (p => canonicalOrSelf p.pkRoot == real) deps
+  let libraryReal = canonicalOrSelf stdlibDir
   -- The imports of another project are read from its own directory, so its files
-  -- would be indexed wrongly from here.
+  -- would be indexed wrongly from here.  The library below a project is left to the
+  -- walk that reads it as the library: a file is in a snapshot once, and as the
+  -- project's it would be no answer to a search of the library.
   let isOther =
     dir =>
       if fileExists "\{dir}/medaka.toml" && not (isDependency dir) then
         others := dir :: !others
         True
       else
-        False
+        canonicalOrSelf dir == libraryReal
   let project = filesOf seen whole isOther False own
   let read = flatMap (filesOf seen whole (_ => False) True) (deps ++ [library])
   let nested = allNested whole isDependency (reverse !others)
@@ -1685,7 +1710,8 @@ splitQuery text = match reverse (split "." (trim text))
    [text] is a name, and before it, to narrow, the dotted path of its module, of
    its owner (a field's record, a method's interface) or of both, and a kind
    word: `get`, `map.get`, `Gate.name`, `field tools.gate.Gate.name`.  A module
-   may be written as code qualifies by it: `HashMap.get` for `hash_map.get`. -}
+   may be written as code qualifies by it: `HashMap.get` for `hash_map.get`.  A
+   module's whole id means that module before one whose id ends in it. -}
 export
 named : Snapshot -> String -> List Symbol
 named snap text =
@@ -1705,8 +1731,13 @@ named snap text =
         || qualifies s
         || option False (o => isUnder "\{s.syModule}.\{o}") s.syOwner)
   let found = filter keep (toList snap.snSymbols)
-  match filter (s => not s.syLibrary) found
+  -- A module written whole is that module: `list.get` is the library's `list`, and
+  -- not the `fixtures.list` of a project.
+  let whole = match filter (s => s.syModule == within) found
     [] => found
+    exact => exact
+  match filter (s => not s.syLibrary) whole
+    [] => whole
     own => own
 
 {- | Every kind of symbol, in the order a caller is told of them. -}
