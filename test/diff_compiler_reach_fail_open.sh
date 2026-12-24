@@ -14,7 +14,7 @@
 # of ci.yml (never retyped), so what runs here is the actual script, not a
 # paraphrase of it.
 #
-# Three designed answers, checked first so the faults below are measured
+# Four designed answers, checked first so the faults below are measured
 # against a step that does narrow:
 #
 #   PROJECT DIFF         a diff inside one project answers that project (and
@@ -24,6 +24,8 @@
 #   MIXED DIFF           a compiler path beside a project path answers the
 #                         project: the compiler path neither widens to `full`
 #                         nor narrows to `none`.
+#   RUNTIME DIFF         the C under runtime/ that every built program links
+#                         answers `full`; the VM's sources alone answer `none`.
 #
 # Five fail-open triggers, named in the step's own banner comment
 # (`.github/workflows/ci.yml`, just above `id: reach`):
@@ -162,6 +164,20 @@ out0m="$(cat "$rt0m/out.txt" 2>/dev/null || true)"
 case "$out0m" in
   project_reach=gzip) note "OK  a mixed diff answers the project its project path reaches: $out0m" ;;
   *) red "mixed-diff arm: expected exactly project_reach=gzip, got: $out0m (log: $(cat "$rt0m/log.txt"))" ;;
+esac
+
+# The C every built program links is in every project's binaries; the VM's is not.
+rt0r="$(printf 'compiler/frontend/lexer.mdk\nruntime/medaka_rt.c\n' | run_reach "$WORK/reach_body.sh")"
+out0r="$(cat "$rt0r/out.txt" 2>/dev/null || true)"
+case "$out0r" in
+  project_reach=full) note "OK  a runtime diff answers full" ;;
+  *) red "runtime arm: expected exactly project_reach=full, got: $out0r (log: $(cat "$rt0r/log.txt"))" ;;
+esac
+rt0v="$(printf 'runtime/vm/loop.c\n' | run_reach "$WORK/reach_body.sh")"
+out0v="$(cat "$rt0v/out.txt" 2>/dev/null || true)"
+case "$out0v" in
+  project_reach=none) note "OK  a VM-only runtime diff answers none" ;;
+  *) red "VM arm: expected exactly project_reach=none, got: $out0v (log: $(cat "$rt0v/log.txt"))" ;;
 esac
 
 # ── arm U: unscoped event — schedule, workflow_dispatch and push run it all ──

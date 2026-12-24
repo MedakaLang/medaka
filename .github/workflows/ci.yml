@@ -583,6 +583,10 @@ jobs:
       # change runs the compiler's wasm/diff_gzip) concerns a COMPILER gate, which
       # this step never drops.
       #
+      # A path under `runtime/`, except the VM's `runtime/vm/`, answers `full`
+      # (`isLinkedRuntimePath`): every built program links that C, so the change is
+      # in every library's binaries.
+      #
       # A path that decides this scoping — `.github/**`, test/gates.toml,
       # test/preflight.sh, the same three `medaka gate reach` names in
       # `isScopingPath` — answers `full`, so the scoping can never scope itself
@@ -644,16 +648,20 @@ jobs:
           # Rule 1, and the scoping-path half of fail-open. See the banner above.
           : > "$RUNNER_TEMP/project_changed.txt"
           scoping=""
+          linked=""
           while IFS= read -r f; do
             [ -n "$f" ] || continue
             case "$f" in
               .github/*|test/gates.toml|test/preflight.sh) scoping="$scoping $f"; continue ;;
+              runtime/vm/*) ;;
+              runtime/*) linked="$linked $f"; continue ;;
             esac
             for p in $projects; do
               case "$f" in "$p"/*) printf '%s\n' "$f" >> "$RUNNER_TEMP/project_changed.txt"; break ;; esac
             done
           done < "$RUNNER_TEMP/changed.txt"
           [ -z "$scoping" ] || full "this diff touches a path that decides the scoping:$scoping"
+          [ -z "$linked" ] || full "this diff changes the runtime every built program links:$linked"
 
           if [ ! -s "$RUNNER_TEMP/project_changed.txt" ]; then
             echo "project_reach=none" >> "$GITHUB_OUTPUT"

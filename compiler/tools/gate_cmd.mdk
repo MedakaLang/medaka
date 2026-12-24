@@ -3208,11 +3208,29 @@ isScopingPath path =
     || path == "test/preflight.sh"
 
 failsOpen : String -> Bool
-failsOpen path = path == "" || startsWith "/" path || isScopingPath path
+failsOpen path =
+  path == ""
+    || startsWith "/" path
+    || isScopingPath path
+    || isLinkedRuntimePath path
+
+{- | Is this path C that every built program links?  A change to it is in every
+   library's binaries.  The VM's sources are linked into `medaka` alone.
+
+   > isLinkedRuntimePath "runtime/medaka_rt.c"
+   True
+
+   > isLinkedRuntimePath "runtime/vm/loop.c"
+   False
+-}
+isLinkedRuntimePath : String -> Bool
+isLinkedRuntimePath path =
+  underDir "runtime" path && not (underDir "runtime/vm" path)
 
 {- | Must the answer for this changed-path list be the WHOLE project universe?
    True for an empty list, and true as soon as ONE path is malformed (an empty
-   string, an absolute path) or decides the scoping (`isScopingPath`).  A
+   string, an absolute path), decides the scoping (`isScopingPath`) or is linked
+   into every built program (`isLinkedRuntimePath`).  A
    `compiler/` or `stdlib/` path, a `test/` path and a doc are none of those.
 
    > reachIsFailOpen []
