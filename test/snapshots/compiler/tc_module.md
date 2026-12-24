@@ -1,5 +1,5 @@
 # META
-source_lines=3482
+source_lines=3499
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
@@ -69,12 +69,13 @@ import types.publish.{PubScheme(..), TcDiag(..)}
 import types.tc_env.{
   ordinaryEnvBinding, addCtor, bindingWithStandalone, ceLookupAt, ceRowDoneKey,
   ceRowIface, ceRowIfaceName, ceRowLoc, ceRowOrd, ceRowSupers, ceRowsVisibleAt,
-  declEnvRowVisible, declEnvSiblingSees, declEnvVisibleTo, declEnvsOrdOf,
-  declTopFnNames, emptyMethodModulePredicateSlots, extendBindings,
-  extendLocalVar, extendMethodRows, extendTermBindings, extendVars, funDefs,
-  ieUniverse, ieScopedFor, ifaceMethodNames, ifaceTabKey, importedBindings,
-  importLocFor, legacyMethodSchemes, methodRowsByIdentity, methodSlotKey,
-  namesToSet, publicDataDecl, publicDataDecls, withCtors
+  aliasOwnAt, aliasUniverseAt, declEnvRowVisible, declEnvSiblingSees,
+  declEnvVisibleTo, declEnvsOrdOf, declTopFnNames,
+  emptyMethodModulePredicateSlots, extendBindings, extendLocalVar,
+  extendMethodRows, extendTermBindings, extendVars, funDefs, ieUniverse,
+  ieScopedFor, ifaceMethodNames, ifaceTabKey, importedBindings, importLocFor,
+  legacyMethodSchemes, methodRowsByIdentity, methodSlotKey, namesToSet,
+  publicDataDecl, publicDataDecls, withCtors
 }
 import types.tc_decls.{
   addFieldOwners, astTypeFreshTbl, builtinClassesGo, builtinClassesOf,
@@ -177,9 +178,9 @@ import types.tc_diag_text.{
 import types.effect_rows.{effrowNorm, pureRow}
 import frontend.desugar.{exprSpanLoc, joinLocs, moduleAliases}
 import types.tc_foreign.{
-  directExternSigs, externDecls, ffiCheckExternsCrossable,
-  ffiCheckExternsLabelled, ffiCheckExternSymbols, ffiStampMode,
-  nonGeneratedExternDecls
+  claimSymbols, directExternSigs, externDecls, foreignSymbolsOf,
+  ffiCheckExternsCrossable, ffiCheckExternsLabelled, ffiCheckExternSymbols,
+  ffiStampMode, nonGeneratedExternDecls
 }
 import frontend.ast_walk.{firstExprLoc}
 import frontend.resolve.{stampDeclWith, stampTopScope}
@@ -3383,6 +3384,22 @@ checkGraphFinish mctx =
   arm ()
   holes
 
+-- Claims the C symbols module [mid] binds for it before its check is run or skipped,
+-- read as its check reads them: through the aliases it sees, and none for a module
+-- the foreign-declaration rules leave out.  `False` when another module owns one of
+-- them at another signature.
+export
+claimModuleSymbols : GraphCtx -> String -> List Decl -> Bool
+claimModuleSymbols gctx mid prog
+  | isEmptyL (foreignSymbolsOf [] mid prog) || not (ffiStampMode gctx mid) =
+    True
+  | otherwise =
+    let envs = gctx.declEnvsRef.value
+    let cur = declEnvsOrdOf mid envs
+    let aliases = envs.deData.deAliases
+    let seen = aliasOwnAt cur aliases ++ aliasUniverseAt cur aliases
+    claimSymbols gctx (foreignSymbolsOf seen mid prog)
+
 -- The scope invariants of the bodies stamping produced, reported as internal errors.
 -- A binding group's clauses and the tail declarations are checked; a `DFunDef` and a
 -- `DLetGroup` in the tail list are checked with their group, so the tail check skips them.
@@ -3500,7 +3517,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DUse false (UseGroup ("types" "registry") ((mem "identKey" false) (mem "regEmpty" false) (mem "regKeyOfTab" false) (mem "regKeyRender" false) (mem "SpellingPop" false) (mem "spEmpty" false) (mem "spInsert" false) (mem "spLookupIdent" false))))
 (DUse false (UseGroup ("types" "effect_solver") ((mem "SummaryFailure" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "PubScheme" true) (mem "TcDiag" true))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "ordinaryEnvBinding" false) (mem "addCtor" false) (mem "bindingWithStandalone" false) (mem "ceLookupAt" false) (mem "ceRowDoneKey" false) (mem "ceRowIface" false) (mem "ceRowIfaceName" false) (mem "ceRowLoc" false) (mem "ceRowOrd" false) (mem "ceRowSupers" false) (mem "ceRowsVisibleAt" false) (mem "declEnvRowVisible" false) (mem "declEnvSiblingSees" false) (mem "declEnvVisibleTo" false) (mem "declEnvsOrdOf" false) (mem "declTopFnNames" false) (mem "emptyMethodModulePredicateSlots" false) (mem "extendBindings" false) (mem "extendLocalVar" false) (mem "extendMethodRows" false) (mem "extendTermBindings" false) (mem "extendVars" false) (mem "funDefs" false) (mem "ieUniverse" false) (mem "ieScopedFor" false) (mem "ifaceMethodNames" false) (mem "ifaceTabKey" false) (mem "importedBindings" false) (mem "importLocFor" false) (mem "legacyMethodSchemes" false) (mem "methodRowsByIdentity" false) (mem "methodSlotKey" false) (mem "namesToSet" false) (mem "publicDataDecl" false) (mem "publicDataDecls" false) (mem "withCtors" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "ordinaryEnvBinding" false) (mem "addCtor" false) (mem "bindingWithStandalone" false) (mem "ceLookupAt" false) (mem "ceRowDoneKey" false) (mem "ceRowIface" false) (mem "ceRowIfaceName" false) (mem "ceRowLoc" false) (mem "ceRowOrd" false) (mem "ceRowSupers" false) (mem "ceRowsVisibleAt" false) (mem "aliasOwnAt" false) (mem "aliasUniverseAt" false) (mem "declEnvRowVisible" false) (mem "declEnvSiblingSees" false) (mem "declEnvVisibleTo" false) (mem "declEnvsOrdOf" false) (mem "declTopFnNames" false) (mem "emptyMethodModulePredicateSlots" false) (mem "extendBindings" false) (mem "extendLocalVar" false) (mem "extendMethodRows" false) (mem "extendTermBindings" false) (mem "extendVars" false) (mem "funDefs" false) (mem "ieUniverse" false) (mem "ieScopedFor" false) (mem "ifaceMethodNames" false) (mem "ifaceTabKey" false) (mem "importedBindings" false) (mem "importLocFor" false) (mem "legacyMethodSchemes" false) (mem "methodRowsByIdentity" false) (mem "methodSlotKey" false) (mem "namesToSet" false) (mem "publicDataDecl" false) (mem "publicDataDecls" false) (mem "withCtors" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "addFieldOwners" false) (mem "astTypeFreshTbl" false) (mem "builtinClassesGo" false) (mem "builtinClassesOf" false) (mem "declEnvSeedDataUniverse" false) (mem "ifaceMethodSchemeRows" false) (mem "importerDefiners" false) (mem "isAliasDecl" false) (mem "loadDataUniverse" false) (mem "recordDeclKinds" false) (mem "registerAllData" false) (mem "registerAllDataScoped" false) (mem "registerData" false) (mem "rejectCyclicAliases" false) (mem "seedNumLitFromIntAnchor" false) (mem "sigToScheme" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "withoutAliasRows" false) (mem "isAliasRowName" false) (mem "aliasConstraintEntries" false) (mem "aliasMethodSpellings" false) (mem "aliasQualifiedMethodEntries" false) (mem "annotateImportedMethodRows" false) (mem "declCtorNamed" false) (mem "importedMemberBindingNames" false) (mem "insertCtorPop" false) (mem "insertRecordPop" false) (mem "isPreludeMid" false) (mem "nameableIfaceMethodSet" false) (mem "nameableIfaceRows" false) (mem "reportAmbiguousImportsIn" false) (mem "resolveMemberRows" false) (mem "schemeOblEntriesFor" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "containsI" false) (mem "dedupI" false) (mem "findTvarInMonos" false) (mem "groupArgUnboundIds" false) (mem "monoScheme" false) (mem "monoUnboundIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "tconUnresolved" false) (mem "unquantifiedAuthIds" false))))
@@ -3524,7 +3541,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "cyclicSuperIfaceMsg" false) (mem "cyclicValueMsg" false) (mem "ordinalSentinelMsg" false) (mem "topLevelEffectMsg" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "effrowNorm" false) (mem "pureRow" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "exprSpanLoc" false) (mem "joinLocs" false) (mem "moduleAliases" false))))
-(DUse false (UseGroup ("types" "tc_foreign") ((mem "directExternSigs" false) (mem "externDecls" false) (mem "ffiCheckExternsCrossable" false) (mem "ffiCheckExternsLabelled" false) (mem "ffiCheckExternSymbols" false) (mem "ffiStampMode" false) (mem "nonGeneratedExternDecls" false))))
+(DUse false (UseGroup ("types" "tc_foreign") ((mem "claimSymbols" false) (mem "directExternSigs" false) (mem "externDecls" false) (mem "foreignSymbolsOf" false) (mem "ffiCheckExternsCrossable" false) (mem "ffiCheckExternsLabelled" false) (mem "ffiCheckExternSymbols" false) (mem "ffiStampMode" false) (mem "nonGeneratedExternDecls" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "stampDeclWith" false) (mem "stampTopScope" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "updateAt" false))))
@@ -3788,6 +3805,8 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DFunDef false "placeOrderRow" ((PVar "older") (PVar "row") (PVar "rows")) (EBlock (DoLet false false (PVar "newer") (EBinOp "-" (EBinOp "-" (EApp (EVar "listLen") (EVar "rows")) (EVar "older")) (ELit (LInt 1)))) (DoExpr (EIf (EBinOp "<" (EVar "newer") (ELit (LInt 0))) (EApp (EVar "panic") (ELit (LString "internal error: an initialisation order row with no slot"))) (EApp (EApp (EApp (EVar "updateAt") (EVar "newer")) (EVar "row")) (EVar "rows"))))))
 (DTypeSig true "checkGraphFinish" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyCon "DrainFinding"))))
 (DFunDef false "checkGraphFinish" ((PVar "mctx")) (EBlock (DoLet false false (PVar "savedSticky") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky") "value")) (DoLet false false (PVar "savedStickyDiags") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags") "value")) (DoLet false false (PTuple (PVar "holes") (PVar "arm")) (EApp (EVar "drainStampQueueArming") (EVar "mctx"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky")) (EVar "savedSticky"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags")) (EVar "savedStickyDiags"))) (DoExpr (EApp (EVar "arm") (ELit LUnit))) (DoExpr (EVar "holes"))))
+(DTypeSig true "claimModuleSymbols" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))))
+(DFunDef false "claimModuleSymbols" ((PVar "gctx") (PVar "mid") (PVar "prog")) (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EApp (EApp (EApp (EVar "foreignSymbolsOf") (EListLit)) (EVar "mid")) (EVar "prog"))) (EApp (EVar "not") (EApp (EApp (EVar "ffiStampMode") (EVar "gctx")) (EVar "mid")))) (EVar "True") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "envs") (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value")) (DoLet false false (PVar "cur") (EApp (EApp (EVar "declEnvsOrdOf") (EVar "mid")) (EVar "envs"))) (DoLet false false (PVar "aliases") (EFieldAccess (EFieldAccess (EVar "envs") "deData") "deAliases")) (DoLet false false (PVar "seen") (EBinOp "++" (EApp (EApp (EVar "aliasOwnAt") (EVar "cur")) (EVar "aliases")) (EApp (EApp (EVar "aliasUniverseAt") (EVar "cur")) (EVar "aliases")))) (DoExpr (EApp (EApp (EVar "claimSymbols") (EVar "gctx")) (EApp (EApp (EApp (EVar "foreignSymbolsOf") (EVar "seen")) (EVar "mid")) (EVar "prog"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "groupRefFaults" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyCon "GlobalStanding"))) (TyFun (TyApp (TyCon "Option") (TyCon "ModuleMarking")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyApp (TyCon "List") (TyCon "RefFault")))))))
 (DFunDef false "groupRefFaults" (PWild (PCon "None") PWild PWild) (EListLit))
 (DFunDef false "groupRefFaults" ((PVar "declared") (PCon "Some" PWild) (PVar "members") (PVar "grouped")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EApp (EApp (EVar "memberRefFaults") (EVar "declared")) (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "grouped"))))) (EVar "members")))
@@ -3828,7 +3847,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DUse false (UseGroup ("types" "registry") ((mem "identKey" false) (mem "regEmpty" false) (mem "regKeyOfTab" false) (mem "regKeyRender" false) (mem "SpellingPop" false) (mem "spEmpty" false) (mem "spInsert" false) (mem "spLookupIdent" false))))
 (DUse false (UseGroup ("types" "effect_solver") ((mem "SummaryFailure" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "PubScheme" true) (mem "TcDiag" true))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "ordinaryEnvBinding" false) (mem "addCtor" false) (mem "bindingWithStandalone" false) (mem "ceLookupAt" false) (mem "ceRowDoneKey" false) (mem "ceRowIface" false) (mem "ceRowIfaceName" false) (mem "ceRowLoc" false) (mem "ceRowOrd" false) (mem "ceRowSupers" false) (mem "ceRowsVisibleAt" false) (mem "declEnvRowVisible" false) (mem "declEnvSiblingSees" false) (mem "declEnvVisibleTo" false) (mem "declEnvsOrdOf" false) (mem "declTopFnNames" false) (mem "emptyMethodModulePredicateSlots" false) (mem "extendBindings" false) (mem "extendLocalVar" false) (mem "extendMethodRows" false) (mem "extendTermBindings" false) (mem "extendVars" false) (mem "funDefs" false) (mem "ieUniverse" false) (mem "ieScopedFor" false) (mem "ifaceMethodNames" false) (mem "ifaceTabKey" false) (mem "importedBindings" false) (mem "importLocFor" false) (mem "legacyMethodSchemes" false) (mem "methodRowsByIdentity" false) (mem "methodSlotKey" false) (mem "namesToSet" false) (mem "publicDataDecl" false) (mem "publicDataDecls" false) (mem "withCtors" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "ordinaryEnvBinding" false) (mem "addCtor" false) (mem "bindingWithStandalone" false) (mem "ceLookupAt" false) (mem "ceRowDoneKey" false) (mem "ceRowIface" false) (mem "ceRowIfaceName" false) (mem "ceRowLoc" false) (mem "ceRowOrd" false) (mem "ceRowSupers" false) (mem "ceRowsVisibleAt" false) (mem "aliasOwnAt" false) (mem "aliasUniverseAt" false) (mem "declEnvRowVisible" false) (mem "declEnvSiblingSees" false) (mem "declEnvVisibleTo" false) (mem "declEnvsOrdOf" false) (mem "declTopFnNames" false) (mem "emptyMethodModulePredicateSlots" false) (mem "extendBindings" false) (mem "extendLocalVar" false) (mem "extendMethodRows" false) (mem "extendTermBindings" false) (mem "extendVars" false) (mem "funDefs" false) (mem "ieUniverse" false) (mem "ieScopedFor" false) (mem "ifaceMethodNames" false) (mem "ifaceTabKey" false) (mem "importedBindings" false) (mem "importLocFor" false) (mem "legacyMethodSchemes" false) (mem "methodRowsByIdentity" false) (mem "methodSlotKey" false) (mem "namesToSet" false) (mem "publicDataDecl" false) (mem "publicDataDecls" false) (mem "withCtors" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "addFieldOwners" false) (mem "astTypeFreshTbl" false) (mem "builtinClassesGo" false) (mem "builtinClassesOf" false) (mem "declEnvSeedDataUniverse" false) (mem "ifaceMethodSchemeRows" false) (mem "importerDefiners" false) (mem "isAliasDecl" false) (mem "loadDataUniverse" false) (mem "recordDeclKinds" false) (mem "registerAllData" false) (mem "registerAllDataScoped" false) (mem "registerData" false) (mem "rejectCyclicAliases" false) (mem "seedNumLitFromIntAnchor" false) (mem "sigToScheme" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "withoutAliasRows" false) (mem "isAliasRowName" false) (mem "aliasConstraintEntries" false) (mem "aliasMethodSpellings" false) (mem "aliasQualifiedMethodEntries" false) (mem "annotateImportedMethodRows" false) (mem "declCtorNamed" false) (mem "importedMemberBindingNames" false) (mem "insertCtorPop" false) (mem "insertRecordPop" false) (mem "isPreludeMid" false) (mem "nameableIfaceMethodSet" false) (mem "nameableIfaceRows" false) (mem "reportAmbiguousImportsIn" false) (mem "resolveMemberRows" false) (mem "schemeOblEntriesFor" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "containsI" false) (mem "dedupI" false) (mem "findTvarInMonos" false) (mem "groupArgUnboundIds" false) (mem "monoScheme" false) (mem "monoUnboundIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "tconUnresolved" false) (mem "unquantifiedAuthIds" false))))
@@ -3852,7 +3871,7 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "cyclicSuperIfaceMsg" false) (mem "cyclicValueMsg" false) (mem "ordinalSentinelMsg" false) (mem "topLevelEffectMsg" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "effrowNorm" false) (mem "pureRow" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "exprSpanLoc" false) (mem "joinLocs" false) (mem "moduleAliases" false))))
-(DUse false (UseGroup ("types" "tc_foreign") ((mem "directExternSigs" false) (mem "externDecls" false) (mem "ffiCheckExternsCrossable" false) (mem "ffiCheckExternsLabelled" false) (mem "ffiCheckExternSymbols" false) (mem "ffiStampMode" false) (mem "nonGeneratedExternDecls" false))))
+(DUse false (UseGroup ("types" "tc_foreign") ((mem "claimSymbols" false) (mem "directExternSigs" false) (mem "externDecls" false) (mem "foreignSymbolsOf" false) (mem "ffiCheckExternsCrossable" false) (mem "ffiCheckExternsLabelled" false) (mem "ffiCheckExternSymbols" false) (mem "ffiStampMode" false) (mem "nonGeneratedExternDecls" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "stampDeclWith" false) (mem "stampTopScope" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "updateAt" false))))
@@ -4116,6 +4135,8 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DFunDef false "placeOrderRow" ((PVar "older") (PVar "row") (PVar "rows")) (EBlock (DoLet false false (PVar "newer") (EBinOp "-" (EBinOp "-" (EApp (EVar "listLen") (EVar "rows")) (EVar "older")) (ELit (LInt 1)))) (DoExpr (EIf (EBinOp "<" (EVar "newer") (ELit (LInt 0))) (EApp (EVar "panic") (ELit (LString "internal error: an initialisation order row with no slot"))) (EApp (EApp (EApp (EVar "updateAt") (EVar "newer")) (EVar "row")) (EVar "rows"))))))
 (DTypeSig true "checkGraphFinish" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "List") (TyCon "DrainFinding"))))
 (DFunDef false "checkGraphFinish" ((PVar "mctx")) (EBlock (DoLet false false (PVar "savedSticky") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky") "value")) (DoLet false false (PVar "savedStickyDiags") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags") "value")) (DoLet false false (PTuple (PVar "holes") (PVar "arm")) (EApp (EVar "drainStampQueueArming") (EVar "mctx"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsSticky")) (EVar "savedSticky"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "typeErrorsStickyDiags")) (EVar "savedStickyDiags"))) (DoExpr (EApp (EVar "arm") (ELit LUnit))) (DoExpr (EVar "holes"))))
+(DTypeSig true "claimModuleSymbols" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))))
+(DFunDef false "claimModuleSymbols" ((PVar "gctx") (PVar "mid") (PVar "prog")) (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EApp (EApp (EApp (EVar "foreignSymbolsOf") (EListLit)) (EVar "mid")) (EVar "prog"))) (EApp (EVar "not") (EApp (EApp (EVar "ffiStampMode") (EVar "gctx")) (EVar "mid")))) (EVar "True") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "envs") (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value")) (DoLet false false (PVar "cur") (EApp (EApp (EVar "declEnvsOrdOf") (EVar "mid")) (EVar "envs"))) (DoLet false false (PVar "aliases") (EFieldAccess (EFieldAccess (EVar "envs") "deData") "deAliases")) (DoLet false false (PVar "seen") (EBinOp "++" (EApp (EApp (EVar "aliasOwnAt") (EVar "cur")) (EVar "aliases")) (EApp (EApp (EVar "aliasUniverseAt") (EVar "cur")) (EVar "aliases")))) (DoExpr (EApp (EApp (EVar "claimSymbols") (EVar "gctx")) (EApp (EApp (EApp (EVar "foreignSymbolsOf") (EVar "seen")) (EVar "mid")) (EVar "prog"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "groupRefFaults" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Ident") (TyCon "GlobalStanding"))) (TyFun (TyApp (TyCon "Option") (TyCon "ModuleMarking")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyApp (TyCon "List") (TyCon "RefFault")))))))
 (DFunDef false "groupRefFaults" (PWild (PCon "None") PWild PWild) (EListLit))
 (DFunDef false "groupRefFaults" ((PVar "declared") (PCon "Some" PWild) (PVar "members") (PVar "grouped")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EApp (EApp (EVar "memberRefFaults") (EVar "declared")) (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "grouped"))))) (EVar "members")))
