@@ -1,5 +1,5 @@
 # META
-source_lines=946
+source_lines=948
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -27,6 +27,8 @@ import ir.core_ir.{
   givenNames,
   instanceWord,
   leadingDictParams,
+  linkedBody,
+  linkedEntryBody,
   mapProgramBinders,
 }
 import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
@@ -183,14 +185,14 @@ noteRead acc _ = acc
 
 -- [table] with the target another unit's function or method row is, when the
 -- program holds none of that key and the unit exposes its body
--- (`LinkedRows.linkedBodies`).  A copy another unit made is no target: a copy
+-- (`core_ir.linkedBody`).  A copy another unit made is no target: a copy
 -- of it would bind `freeParam` names it already binds, and a whole program
 -- never copies a copy either.
 foreignTarget : LinkedRows -> OrdMap Target -> Read -> OrdMap Target
 foreignTarget linked table (ReadName f) =
   if omHasKey f table || startsWith copyPrefix f then
     table
-  else match omLookup f linked.linkedBodies
+  else match linkedBody linked f
     Some (CBind _ clauses _ _) =>
       addTarget (unitTag linked) f (SelfBind f) clauses table
     None => table
@@ -198,7 +200,7 @@ foreignTarget linked table (ReadRow m word) =
   let key = rowKey m word
   if omHasKey key table then
     table
-  else match omLookup (entryArityKey m word) linked.linkedEntryBodies
+  else match linkedEntryBody linked (entryArityKey m word)
     Some row =>
       addTarget
         (unitTag linked)
@@ -951,7 +953,7 @@ applied f args site = CApp f args site
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "BinderId" true) (mem "Pat" true) (mem "Route" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "BinderSite" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplEntry" false) (mem "CProgram" true) (mem "CStmt" true) (mem "CallSite" false) (mem "DeclFacts" true) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "MethodEvidence" true) (mem "unitTag" false) (mem "entryArityKey" false) (mem "entryKey" false) (mem "entryParts" false) (mem "entryMethod" false) (mem "implOwner" false) (mem "givenNames" false) (mem "instanceWord" false) (mem "leadingDictParams" false) (mem "mapProgramBinders" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "BinderSite" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplEntry" false) (mem "CProgram" true) (mem "CStmt" true) (mem "CallSite" false) (mem "DeclFacts" true) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "MethodEvidence" true) (mem "unitTag" false) (mem "entryArityKey" false) (mem "entryKey" false) (mem "entryParts" false) (mem "entryMethod" false) (mem "implOwner" false) (mem "givenNames" false) (mem "instanceWord" false) (mem "leadingDictParams" false) (mem "linkedBody" false) (mem "linkedEntryBody" false) (mem "mapProgramBinders" false))))
 (DUse false (UseGroup ("ir" "core_ir_sexp") ((mem "cexprSexp" false) (mem "defaultSexpMode" false))))
 (DUse false (UseGroup ("ir" "core_opt_inline") ((mem "entryClause" false))))
 (DUse false (UseGroup ("ir" "occurrence_work") ((mem "OccurrenceWork" false) (mem "occurrenceWork" false) (mem "occurrenceRuns" false))))
@@ -971,8 +973,8 @@ applied f args site = CApp f args site
 (DFunDef false "noteRead" ((PVar "acc") (PCon "CMethod" (PVar "m") (PVar "ev"))) (EMatch (EFieldAccess (EVar "ev") "meDispatch") (arm (PCon "RKey" (PVar "word") PWild PWild) () (EBinOp "::" (EApp (EApp (EVar "ReadRow") (EVar "m")) (EVar "word")) (EVar "acc"))) (arm PWild () (EVar "acc"))))
 (DFunDef false "noteRead" ((PVar "acc") PWild) (EVar "acc"))
 (DTypeSig false "foreignTarget" (TyFun (TyCon "LinkedRows") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Target")) (TyFun (TyCon "Read") (TyApp (TyCon "OrdMap") (TyCon "Target"))))))
-(DFunDef false "foreignTarget" ((PVar "linked") (PVar "table") (PCon "ReadName" (PVar "f"))) (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "table")) (EApp (EApp (EVar "startsWith") (EVar "copyPrefix")) (EVar "f"))) (EVar "table") (EMatch (EApp (EApp (EVar "omLookup") (EVar "f")) (EFieldAccess (EVar "linked") "linkedBodies")) (arm (PCon "Some" (PCon "CBind" PWild (PVar "clauses") PWild PWild)) () (EApp (EApp (EApp (EApp (EApp (EVar "addTarget") (EApp (EVar "unitTag") (EVar "linked"))) (EVar "f")) (EApp (EVar "SelfBind") (EVar "f"))) (EVar "clauses")) (EVar "table"))) (arm (PCon "None") () (EVar "table")))))
-(DFunDef false "foreignTarget" ((PVar "linked") (PVar "table") (PCon "ReadRow" (PVar "m") (PVar "word"))) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "rowKey") (EVar "m")) (EVar "word"))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "table")) (EVar "table") (EMatch (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "entryArityKey") (EVar "m")) (EVar "word"))) (EFieldAccess (EVar "linked") "linkedEntryBodies")) (arm (PCon "Some" (PVar "row")) () (EApp (EApp (EApp (EApp (EApp (EVar "addTarget") (EApp (EVar "unitTag") (EVar "linked"))) (EVar "key")) (EApp (EApp (EVar "SelfEntry") (EVar "m")) (EVar "word"))) (EApp (EApp (EVar "map") (EVar "entryClause")) (EVar "row"))) (EVar "table"))) (arm (PCon "None") () (EVar "table")))))))
+(DFunDef false "foreignTarget" ((PVar "linked") (PVar "table") (PCon "ReadName" (PVar "f"))) (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "table")) (EApp (EApp (EVar "startsWith") (EVar "copyPrefix")) (EVar "f"))) (EVar "table") (EMatch (EApp (EApp (EVar "linkedBody") (EVar "linked")) (EVar "f")) (arm (PCon "Some" (PCon "CBind" PWild (PVar "clauses") PWild PWild)) () (EApp (EApp (EApp (EApp (EApp (EVar "addTarget") (EApp (EVar "unitTag") (EVar "linked"))) (EVar "f")) (EApp (EVar "SelfBind") (EVar "f"))) (EVar "clauses")) (EVar "table"))) (arm (PCon "None") () (EVar "table")))))
+(DFunDef false "foreignTarget" ((PVar "linked") (PVar "table") (PCon "ReadRow" (PVar "m") (PVar "word"))) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "rowKey") (EVar "m")) (EVar "word"))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "table")) (EVar "table") (EMatch (EApp (EApp (EVar "linkedEntryBody") (EVar "linked")) (EApp (EApp (EVar "entryArityKey") (EVar "m")) (EVar "word"))) (arm (PCon "Some" (PVar "row")) () (EApp (EApp (EApp (EApp (EApp (EVar "addTarget") (EApp (EVar "unitTag") (EVar "linked"))) (EVar "key")) (EApp (EApp (EVar "SelfEntry") (EVar "m")) (EVar "word"))) (EApp (EApp (EVar "map") (EVar "entryClause")) (EVar "row"))) (EVar "table"))) (arm (PCon "None") () (EVar "table")))))))
 (DTypeSig false "foreignArity" (TyFun (TyCon "LinkedRows") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "Read") (TyApp (TyCon "OrdMap") (TyCon "Int"))))))
 (DFunDef false "foreignArity" ((PVar "linked") (PVar "arities") (PCon "ReadName" (PVar "f"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "arities")) (EVar "arities") (EMatch (EApp (EApp (EVar "omLookup") (EVar "f")) (EFieldAccess (EFieldAccess (EVar "linked") "linkedTables") "ltArities")) (arm (PCon "Some" (PVar "arity")) () (EApp (EApp (EApp (EVar "omInsert") (EVar "f")) (EVar "arity")) (EVar "arities"))) (arm (PCon "None") () (EVar "arities")))))
 (DFunDef false "foreignArity" (PWild (PVar "arities") (PCon "ReadRow" PWild PWild)) (EVar "arities"))
@@ -1114,7 +1116,7 @@ applied f args site = CApp f args site
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "BinderId" true) (mem "Pat" true) (mem "Route" true) (mem "noBinderId" false) (mem "noDeclLoc" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "BinderSite" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplEntry" false) (mem "CProgram" true) (mem "CStmt" true) (mem "CallSite" false) (mem "DeclFacts" true) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "MethodEvidence" true) (mem "unitTag" false) (mem "entryArityKey" false) (mem "entryKey" false) (mem "entryParts" false) (mem "entryMethod" false) (mem "implOwner" false) (mem "givenNames" false) (mem "instanceWord" false) (mem "leadingDictParams" false) (mem "mapProgramBinders" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "BinderSite" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplEntry" false) (mem "CProgram" true) (mem "CStmt" true) (mem "CallSite" false) (mem "DeclFacts" true) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "MethodEvidence" true) (mem "unitTag" false) (mem "entryArityKey" false) (mem "entryKey" false) (mem "entryParts" false) (mem "entryMethod" false) (mem "implOwner" false) (mem "givenNames" false) (mem "instanceWord" false) (mem "leadingDictParams" false) (mem "linkedBody" false) (mem "linkedEntryBody" false) (mem "mapProgramBinders" false))))
 (DUse false (UseGroup ("ir" "core_ir_sexp") ((mem "cexprSexp" false) (mem "defaultSexpMode" false))))
 (DUse false (UseGroup ("ir" "core_opt_inline") ((mem "entryClause" false))))
 (DUse false (UseGroup ("ir" "occurrence_work") ((mem "OccurrenceWork" false) (mem "occurrenceWork" false) (mem "occurrenceRuns" false))))
@@ -1134,8 +1136,8 @@ applied f args site = CApp f args site
 (DFunDef false "noteRead" ((PVar "acc") (PCon "CMethod" (PVar "m") (PVar "ev"))) (EMatch (EFieldAccess (EVar "ev") "meDispatch") (arm (PCon "RKey" (PVar "word") PWild PWild) () (EBinOp "::" (EApp (EApp (EVar "ReadRow") (EVar "m")) (EVar "word")) (EVar "acc"))) (arm PWild () (EVar "acc"))))
 (DFunDef false "noteRead" ((PVar "acc") PWild) (EVar "acc"))
 (DTypeSig false "foreignTarget" (TyFun (TyCon "LinkedRows") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Target")) (TyFun (TyCon "Read") (TyApp (TyCon "OrdMap") (TyCon "Target"))))))
-(DFunDef false "foreignTarget" ((PVar "linked") (PVar "table") (PCon "ReadName" (PVar "f"))) (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "table")) (EApp (EApp (EVar "startsWith") (EVar "copyPrefix")) (EVar "f"))) (EVar "table") (EMatch (EApp (EApp (EVar "omLookup") (EVar "f")) (EFieldAccess (EVar "linked") "linkedBodies")) (arm (PCon "Some" (PCon "CBind" PWild (PVar "clauses") PWild PWild)) () (EApp (EApp (EApp (EApp (EApp (EVar "addTarget") (EApp (EVar "unitTag") (EVar "linked"))) (EVar "f")) (EApp (EVar "SelfBind") (EVar "f"))) (EVar "clauses")) (EVar "table"))) (arm (PCon "None") () (EVar "table")))))
-(DFunDef false "foreignTarget" ((PVar "linked") (PVar "table") (PCon "ReadRow" (PVar "m") (PVar "word"))) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "rowKey") (EVar "m")) (EVar "word"))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "table")) (EVar "table") (EMatch (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "entryArityKey") (EVar "m")) (EVar "word"))) (EFieldAccess (EVar "linked") "linkedEntryBodies")) (arm (PCon "Some" (PVar "row")) () (EApp (EApp (EApp (EApp (EApp (EVar "addTarget") (EApp (EVar "unitTag") (EVar "linked"))) (EVar "key")) (EApp (EApp (EVar "SelfEntry") (EVar "m")) (EVar "word"))) (EApp (EApp (EMethodRef "map") (EVar "entryClause")) (EVar "row"))) (EVar "table"))) (arm (PCon "None") () (EVar "table")))))))
+(DFunDef false "foreignTarget" ((PVar "linked") (PVar "table") (PCon "ReadName" (PVar "f"))) (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "table")) (EApp (EApp (EVar "startsWith") (EVar "copyPrefix")) (EVar "f"))) (EVar "table") (EMatch (EApp (EApp (EVar "linkedBody") (EVar "linked")) (EVar "f")) (arm (PCon "Some" (PCon "CBind" PWild (PVar "clauses") PWild PWild)) () (EApp (EApp (EApp (EApp (EApp (EVar "addTarget") (EApp (EVar "unitTag") (EVar "linked"))) (EVar "f")) (EApp (EVar "SelfBind") (EVar "f"))) (EVar "clauses")) (EVar "table"))) (arm (PCon "None") () (EVar "table")))))
+(DFunDef false "foreignTarget" ((PVar "linked") (PVar "table") (PCon "ReadRow" (PVar "m") (PVar "word"))) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "rowKey") (EVar "m")) (EVar "word"))) (DoExpr (EIf (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "table")) (EVar "table") (EMatch (EApp (EApp (EVar "linkedEntryBody") (EVar "linked")) (EApp (EApp (EVar "entryArityKey") (EVar "m")) (EVar "word"))) (arm (PCon "Some" (PVar "row")) () (EApp (EApp (EApp (EApp (EApp (EVar "addTarget") (EApp (EVar "unitTag") (EVar "linked"))) (EVar "key")) (EApp (EApp (EVar "SelfEntry") (EVar "m")) (EVar "word"))) (EApp (EApp (EMethodRef "map") (EVar "entryClause")) (EVar "row"))) (EVar "table"))) (arm (PCon "None") () (EVar "table")))))))
 (DTypeSig false "foreignArity" (TyFun (TyCon "LinkedRows") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "Read") (TyApp (TyCon "OrdMap") (TyCon "Int"))))))
 (DFunDef false "foreignArity" ((PVar "linked") (PVar "arities") (PCon "ReadName" (PVar "f"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "arities")) (EVar "arities") (EMatch (EApp (EApp (EVar "omLookup") (EVar "f")) (EFieldAccess (EFieldAccess (EVar "linked") "linkedTables") "ltArities")) (arm (PCon "Some" (PVar "arity")) () (EApp (EApp (EApp (EVar "omInsert") (EVar "f")) (EVar "arity")) (EVar "arities"))) (arm (PCon "None") () (EVar "arities")))))
 (DFunDef false "foreignArity" (PWild (PVar "arities") (PCon "ReadRow" PWild PWild)) (EVar "arities"))

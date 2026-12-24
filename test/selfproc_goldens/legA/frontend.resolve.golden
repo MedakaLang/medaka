@@ -20,6 +20,7 @@ ambiguousBinding : Env -> String -> Option (NameRung, List Ident)
 ambiguousCtorErrors : Env -> String -> Option Loc -> List ResError
 ambiguousIfaceErrors : Env -> String -> Option Loc -> List ResError
 ambiguousTypeErrors : Env -> String -> Option Loc -> List ResError
+aroundPattern : ResError -> ResError
 assembleResolved : ResolveWalk -> List ResolvedModule -> ResolvedProgram
 assignedField : FieldAssign -> String
 authorityParams : List String -> List (Option KindAnn) -> List String
@@ -79,8 +80,9 @@ checkStmt : Option Loc -> Env -> Scope -> DoStmt -> (List ResError, Scope)
 checkStmts : Option Loc -> Env -> Scope -> List DoStmt -> List ResError
 checkSuper : Env -> String -> List String -> Super -> List ResError
 checkType : Option Loc -> Env -> Ty -> List ResError
-checkTypeGo : List String -> Option Loc -> Env -> Ty -> (List ResError, List String)
+checkTypeGo : Option ContextPlace -> List String -> Option Loc -> Env -> Ty -> (List ResError, List String)
 checkTypeIn : List String -> Option Loc -> Env -> Ty -> List ResError
+checkTypeLost : ContextPlace -> List String -> Option Loc -> Env -> Ty -> List ResError
 checkTypesGo : List String -> Option Loc -> Env -> List Ty -> (List ResError, List String)
 checkVar : Option Loc -> Env -> Scope -> String -> List ResError
 checkVariant : Env -> List String -> Variant -> List ResError
@@ -88,6 +90,8 @@ checkVariantUpdate : Option Loc -> Env -> Scope -> String -> List FieldAssign ->
 checkVariants : Env -> List String -> List Variant -> List (List (String, KindAnn)) -> List ResError
 clauseArityErrors : String -> List (Int, Option Loc) -> List ResError
 collectImports : Map String ModuleExports -> List Decl -> ImportAdds
+contextPhrase : List String -> String
+contextPlaceWord : ContextPlace -> String
 contigGo : Int -> Map String Int -> List Decl -> List ResError
 contiguityErrors : List Decl -> List ResError
 copiesPrelude : List String -> List Decl -> Bool
@@ -144,6 +148,7 @@ filterOutNamesIn : List String -> (ResError -> String) -> List ResError -> List 
 findDups : List String -> List String -> List String
 findDupsGo : Map String Unit -> List String -> List String
 firstClauseLoc : List FunClause -> Option Loc
+firstConstraintLoc : List Constraint -> Option Loc
 firstDeclaringIface : String -> List (String, List String) -> Option String
 firstOwnDecl : String -> List Decl -> Option OwnDecl
 foldImports : Map String ModuleExports -> List (UsePath, Loc) -> ImportAdds
@@ -301,6 +306,7 @@ renamedIn : Env -> String -> Option (String, List String)
 renderBinderSet : List String -> String
 reopenedGroupErrors : List (String, Option Loc) -> List ResError
 repeatedSignatureErrors : List IfaceMethod -> List ResError
+resErrorAroundName : ResError -> Bool
 resErrorCode : ResError -> DiagCode
 resErrorDedupKey : ResError -> String
 resErrorDidYouMean : ResError -> Option (String, String)
@@ -360,6 +366,7 @@ scopeMem : String -> Scope -> Bool
 scopeNames : Scope -> List String
 scoreCand : SugQuery -> String -> Option (String, Int) -> Option (String, Int)
 sigEntryOf : Decl -> List (String, Option Loc)
+signedMember : IfaceMethod -> Option String
 singleFileImportErrors : List Decl -> List ResError
 siteOrBody : Loc -> Expr -> Option Loc
 spannedLine : Loc -> Option Int
@@ -405,13 +412,15 @@ startsUpper : String -> Bool
 storeSugPool : Ref (Option (List SugCand)) -> List SugCand -> List SugCand
 stubOrUnknown : Map String ModuleExports -> UsePath -> String -> Loc -> ImportAdds
 sugCandOf : String -> SugCand
+sugCtorPool : Env -> List SugCand
 sugPoolOf : List String -> List SugCand
 sugQueryOf : String -> SugQuery
 sugRejects : SugQuery -> String -> Int -> Int -> Int -> Int -> Bool -> Bool
 sugRejectsName : SugQuery -> String -> Int -> Bool -> Bool
 sugTypePool : Env -> List SugCand
 sugValuePool : Env -> List SugCand
-suggestCtor : String -> Option String
+suggestCtor : Env -> String -> Option String
+suggestCtorFuzzy : Env -> String -> Option String
 suggestExportName : ModuleExports -> String -> Option String
 suggestName : Env -> Scope -> String -> Option String
 suggestNameFuzzy : Env -> Scope -> String -> Option String
@@ -465,6 +474,7 @@ unqualSection : AliasCtx -> Section -> Section
 unqualStmt : AliasCtx -> DoStmt -> DoStmt
 unqualStmts : AliasCtx -> List DoStmt -> List DoStmt
 unqualSuper : AliasCtx -> Super -> Super
+unsignedDefaultErrors : String -> List IfaceMethod -> List ResError
 useImportNames : UsePath -> List String
 useLocalName : UsePath -> String -> String
 usePathLocsOf : List Decl -> List (UsePath, Loc)

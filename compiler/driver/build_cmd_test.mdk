@@ -10,7 +10,7 @@ import driver.build_cmd.{
   BuildProfile(..), ScratchManifestError(..), ScratchProbe(..), cleanupTempDir,
   makeTempDir, profileClang, gcStaticLibs, gcSharedLibs, scratchCandidatesFrom,
   missingLibMsg, scratchManifestText, scratchProbeManifest, detectGC,
-  detectGCPrefix
+  detectGCPrefix, keptBySystem
 }
 import string.{contains}
 import support.path.{hostText}
@@ -314,3 +314,13 @@ test "the teardown removes a subdirectory with its files and a link without ente
           expectEqual (Ok "kept") kept,
         ]
     _ => fail "could not make the scratch directories"
+
+test "a directory of /dev or /proc holds the system's links, and no other does" = expectAll
+  [
+    expectEqual
+      [True, True, True, True]
+      (map keptBySystem ["/dev", "/dev/fd", "/proc", "/proc/4127/fd"]),
+    expectEqual
+      [False, False, False, False]
+      (map keptBySystem ["/", "/devices", "/home/u/dev", "/procedures/x"]),
+  ]

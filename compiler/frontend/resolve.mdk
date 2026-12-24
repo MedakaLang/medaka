@@ -200,6 +200,11 @@ public export data AmbigDecl = AmbigDecl {
   adAlone : Bool,
 }
 
+-- What the location of an unknown-constructor error starts at.  A pattern
+-- carries no location, so an error for one is placed on the construct around
+-- it (a clause's body, a `match`'s scrutinee): text other than the constructor.
+public export data CtorPlace = AtConstructor | AroundPattern
+
 -- Stage B (WS-4 / F6): every ctor carries a trailing `Option Loc` — the source
 -- span of the offending node, paired with the current location as tracked
 -- during the walk.  Expression-position errors carry the enclosing `ELoc` span
@@ -245,11 +250,10 @@ public export data ResError =
   -- name, the aliased module's id, bare member name, and the nearest name the
   -- module does export, spelled with the alias.
   | UnboundQualifiedMember String String String (Option Loc) (Option String)
-  -- trailing `Option String` = suggested constructor name: today ONLY a
-  -- curated Haskell-alias exact match (`Just`→`Some`, …; see
-  -- `haskellCtorAliases`), None otherwise — there is no general edit-distance
-  -- fallback for constructor patterns.
-  | UnknownConstructor String (Option Loc) (Option String)
+  -- `Option String` = suggested constructor name (`suggestCtor`): a curated
+  -- alias (`Just`→`Some`, …; see `haskellCtorAliases`), else the nearest
+  -- constructor in scope.  The `CtorPlace` says what the location is.
+  | UnknownConstructor String (Option Loc) (Option String) CtorPlace
   -- trailing `Option String` = nearest in-scope TYPE name suggestion (same
   -- did-you-mean policy as UnboundVariable, candidates drawn from env.types)
   | UnknownType String (Option Loc) (Option String)
@@ -345,6 +349,10 @@ public export data ResError =
   -- the earlier ones cover gets `W-UNREACHABLE-CLAUSE`
   -- (`compiler/frontend/exhaust.mdk`).
   | DuplicateSignature String (Option Loc) (Option Loc)
+  -- A default body of an interface member that the interface gives no
+  -- signature (`helloI x = …` with no `helloI : …`).  Fields: the member, the
+  -- interface, the member's name site.
+  | DefaultWithoutSignature String String (Option Loc)
   -- A top-level type signature whose name no declaration in the same module
   -- binds (`total : List Int -> Int` beside `totl xs = …`).  Fields: the
   -- signature's name, the span of that name, and the nearest same-module
@@ -427,6 +435,9 @@ public export data ResError =
   | UnboundRequireVariable String String String (Option Loc)
   -- a `(name : T)` binder somewhere other than an arrow's domain.
   | MisplacedAuthorityBinder String (Option Loc)
+  -- a context (`C a =>`) written where no declaration reads it, with the
+  -- interfaces it names.
+  | MisplacedContext ContextPlace (List String) (Option Loc)
   -- an internal-only array-kernel extern (arrayGetUnsafe, …) referenced from a
   -- module that is neither in the standard library nor compiled with
   -- `--allow-internal` (see internalExterns / Env.internalGuard); the class says
@@ -476,7 +487,7 @@ resErrorDidYouMean (UnboundVariable n _ (Some sug)) = Some (n, sug)
 resErrorDidYouMean (UnboundVariableRenamed n sug _ _) = Some (n, sug)
 resErrorDidYouMean (UnboundQualifiedMember n _ _ _ (Some sug)) = Some (n, sug)
 resErrorDidYouMean (PrivateNameAccess n _ _ (Some sug)) = Some (n, sug)
-resErrorDidYouMean (UnknownConstructor n _ (Some sug)) = Some (n, sug)
+resErrorDidYouMean (UnknownConstructor n _ (Some sug) _) = Some (n, sug)
 resErrorDidYouMean (UnknownType n _ (Some sug)) = Some (n, sug)
 resErrorDidYouMean (OrphanSignature n _ (Some sug)) = Some (n, sug)
 resErrorDidYouMean (UnknownInterface n _) =
@@ -520,11 +531,18 @@ resSuggestionAdvice : ResError -> String -> String -> String
 resSuggestionAdvice (UnboundVariableRenamed _ _ ms _) _ sug =
   " add \{importChoices sug ms}"
 resSuggestionAdvice (UnboundVariable _ _ _) bad sug = haskellNote bad sug
-resSuggestionAdvice (UnknownConstructor _ _ _) bad sug = haskellNote bad sug
+resSuggestionAdvice (UnknownConstructor _ _ _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice (UnknownType _ _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice (PrivateNameAccess _ _ _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice (UnknownInterface _ _) bad sug = haskellNote bad sug
 resSuggestionAdvice _ _ _ = ""
+
+-- True when [e] is placed on the construct around the name it reports, not on
+-- the name: an edit anchored at its location would overwrite other text.
+export
+resErrorAroundName : ResError -> Bool
+resErrorAroundName (UnknownConstructor _ _ _ AroundPattern) = True
+resErrorAroundName _ = False
 
 -- True for a PrivateNameAccess, the one did-you-mean error whose location can
 -- be the whole import statement rather than the misspelled name.
@@ -544,7 +562,7 @@ resErrorLoc (UnboundVariableIsModule _ l) = l
 resErrorLoc (UnboundVariableIsUnimportedModule _ _ l) = l
 resErrorLoc (UnboundQualifiedElsewhere _ _ _ l) = l
 resErrorLoc (UnboundQualifiedMember _ _ _ l _) = l
-resErrorLoc (UnknownConstructor _ l _) = l
+resErrorLoc (UnknownConstructor _ l _ _) = l
 resErrorLoc (UnknownType _ l _) = l
 resErrorLoc (UnknownTypeExported _ _ l) = l
 resErrorLoc (UnknownEffect _ l) = l
@@ -577,6 +595,7 @@ resErrorLoc (DuplicateValueBinding _ l) = l
 resErrorLoc (ClauseArityMismatch _ _ _ l) = l
 resErrorLoc (DuplicateSignature _ l _) = l
 resErrorLoc (OrphanSignature _ l _) = l
+resErrorLoc (DefaultWithoutSignature _ _ l) = l
 resErrorLoc (DuplicateBinder _ _ l) = l
 resErrorLoc (AsPatternMisplaced l) = l
 resErrorLoc (OrPatternMisplaced l) = l
@@ -593,6 +612,7 @@ resErrorLoc (UnboundSuperVariable _ _ _ l) = l
 resErrorLoc (UnboundHeadVariable _ _ _ _ l) = l
 resErrorLoc (UnboundRequireVariable _ _ _ l) = l
 resErrorLoc (MisplacedAuthorityBinder _ l) = l
+resErrorLoc (MisplacedContext _ _ l) = l
 resErrorLoc (InternalExternAccess _ _ l) = l
 resErrorLoc (InternalExternWrapped _ _ _ l) = l
 resErrorLoc (ReassignImmutable _ l) = l
@@ -638,6 +658,7 @@ public export data Env = Env {
   internalClass : TrustClass,
   sugValuesMemo : Ref (Option (List SugCand)),  -- the did-you-mean candidate POOLS, built at most
   sugTypesMemo : Ref (Option (List SugCand)),  -- ONCE per `Env` — see `sugValuePool` (#1016, #2800).
+  sugCtorsMemo : Ref (Option (List SugCand)),
   localValues : OrdMap Unit,  -- this file's own top-level value names only — never
 -- prelude/imported; lets `localBinding` tell "own binding" apart from "elsewhere".
 }  -- imported module (needs a selective import, not a typo fix; audit #5).
@@ -812,10 +833,35 @@ patGroupDupErrors loc kind ps =
   map (n => DuplicateBinder kind n loc) (findDups [] (patsBindings ps))
 
 -- ── check_type ────────────────────────────────────────────────────────────
+-- Where a context was written that no declaration reads.
+public export data ContextPlace = InsideType | OnAlias | OnField
+
+contextPlaceWord : ContextPlace -> String
+contextPlaceWord InsideType = "InsideType"
+contextPlaceWord OnAlias = "OnAlias"
+contextPlaceWord OnField = "OnField"
+
+-- "`A` context" for one interface, "`A`, `B` context" for more.
+contextPhrase : List String -> String
+contextPhrase ifaces = "\{joinWith ", " (map (i => "`\{i}`") ifaces)} context"
+
 -- `cur` (Stage B) is the enclosing `ELoc` span threaded from the expr walk (or
 -- `None` at decl level).
 checkType : Option Loc -> Env -> Ty -> List ResError
 checkType cur env t = checkTypeIn [] cur env t
+
+-- [t] somewhere a context is not read: [place] says where.  A declaration
+-- reads the contexts at the start of a written type, through the effect rows
+-- and contexts before it (`sigConstraintsOf`, types/tc_decls_types.mdk); the
+-- elaborator drops one anywhere else, so one written there is refused.
+checkTypeLost : ContextPlace ->
+  List String ->
+  Option Loc ->
+  Env ->
+  Ty ->
+  List ResError
+checkTypeLost place bound cur env t =
+  fst (checkTypeGo (Some place) bound cur env t)
 
 -- [bound] is the authority binders in scope: every `(p : T)` arrow domain and
 -- every bare name (`Handle p`) written to the LEFT in this signature, plus the
@@ -825,20 +871,23 @@ checkType cur env t = checkTypeIn [] cur env t
 -- a type variable is the elaborator's question (`Handle`'s declared kind);
 -- this pass only knows what was written where.
 checkTypeIn : List String -> Option Loc -> Env -> Ty -> List ResError
-checkTypeIn bound cur env t = fst (checkTypeGo bound cur env t)
+checkTypeIn bound cur env t = fst (checkTypeGo None bound cur env t)
 
 -- One left-to-right pass: every bare name and every named argument the walk
 -- passes joins the scope the names to its right may refer to, so the whole
 -- signature is walked once (a re-walk of the left operand at every node was
 -- quadratic in the type's size).
-checkTypeGo : List String ->
+-- The first argument is where a context at this node would be lost, and `None`
+-- while the walk is still at the start of the written type.
+checkTypeGo : Option ContextPlace ->
+  List String ->
   Option Loc ->
   Env ->
   Ty ->
   (List ResError, List String)
-checkTypeGo bound0 cur env x0 = go bound0 x0
+checkTypeGo at0 bound0 cur env x0 = go at0 bound0 x0
   where
-    go bound (TyCon { tyConName = n, tyConLoc = loc }) =
+    go _ bound (TyCon { tyConName = n, tyConLoc = loc }) =
       let errs =
         if hasType env n || omHasKey n env.imported || isTupleCtorTyName n then
           -- in scope — but a cross-module duplicate TYPE name (≥2 explicitly-importing
@@ -856,31 +905,31 @@ checkTypeGo bound0 cur env x0 = go bound0 x0
     -- `__tupleN__` head there makes it try to emit a `Bimappable` default at a tuple
     -- with no `bimap` impl.  Kept in sync with the parser's `tupleCtorTyName` and
     -- typecheck's `tupleHeadTagTc`.
-    go bound (TyVar n) = ([], n :: bound)
-    go bound (TyApp a b) =
-      let (e1, b1) = go bound a
-      let (e2, b2) = go b1 b
+    go _ bound (TyVar n) = ([], n :: bound)
+    go _ bound (TyApp a b) =
+      let (e1, b1) = go inside bound a
+      let (e2, b2) = go inside b1 b
       (e1 ++ e2, b2)
     -- A written domain names a label as a row atom does, and is checked as one.
-    go bound (TyFun (TyNamed n a d) b) =
-      let (e1, b1) = go bound a
+    go _ bound (TyFun (TyNamed n a d) b) =
+      let (e1, b1) = go inside bound a
       let ed = match d
         Some atom => checkEffAtoms b1 cur env [atom]
         None => []
-      let (e2, b2) = go (n :: b1) b
+      let (e2, b2) = go inside (n :: b1) b
       (e1 ++ ed ++ e2, b2)
-    go bound (TyFun a b) =
-      let (e1, b1) = go bound a
-      let (e2, b2) = go b1 b
+    go _ bound (TyFun a b) =
+      let (e1, b1) = go inside bound a
+      let (e2, b2) = go inside b1 b
       (e1 ++ e2, b2)
-    go bound (TyTuple ts) = checkTypesGo bound cur env ts
-    go bound (TyEffect labels _ t) =
+    go _ bound (TyTuple ts) = checkTypesGo bound cur env ts
+    go at bound (TyEffect labels _ t) =
       let errs = checkEffAtoms bound cur env labels
-      let (e2, b2) = go bound t
+      let (e2, b2) = go at bound t
       (errs ++ e2, b2)
-    go bound (TyNamed n _ _) = ([MisplacedAuthorityBinder n cur], bound)
-    go bound (TyQual t ps l) =
-      let (e1, b1) = go bound t
+    go _ bound (TyNamed n _ _) = ([MisplacedAuthorityBinder n cur], bound)
+    go _ bound (TyQual t ps l) =
+      let (e1, b1) = go inside bound t
       (
         e1
           ++ flatMap
@@ -889,16 +938,31 @@ checkTypeGo bound0 cur env x0 = go bound0 x0
           ++ flatMap (checkEffect (orElseLoc l cur) env) (qualTermLabels ps),
         b1,
       )
-    go bound (TyConstrained cs t) =
+    go at bound (TyConstrained cs t) =
+      let lost = match at
+        None => []
+        Some place => [
+          MisplacedContext
+            place
+            (map (c => c.constraintHead) cs)
+            (orElseLoc (firstConstraintLoc cs) cur),
+        ]
       let errs = flatMap (checkConstraint cur env) cs
-      let (e2, b2) = go bound t
-      (errs ++ e2, b2)
+      let (e2, b2) = go at bound t
+      (lost ++ errs ++ e2, b2)
     -- A bare row atom (#997) wraps no inner type, but its labels are the same
     -- written effect labels a `TyEffect` carries — validate them the same way.
-    go bound (TyRow labels _ _) = (checkEffAtoms bound cur env labels, bound)
+    go _ bound (TyRow labels _ _) = (checkEffAtoms bound cur env labels, bound)
     -- A written authority term binds the names it joins, as a bare index name
     -- (`Handle p`) does; its literals name nothing.
-    go bound (TyAuth ps _) = ([], authTermNames ps ++ bound)
+    go _ bound (TyAuth ps _) = ([], authTermNames ps ++ bound)
+    -- below the start of the written type
+    inside = Some InsideType
+
+firstConstraintLoc : List Constraint -> Option Loc
+firstConstraintLoc [] = None
+firstConstraintLoc (c :: rest) =
+  orElseLoc c.constraintLoc (firstConstraintLoc rest)
 
 -- Tuple components bind left to right, as arrow domains do.
 checkTypesGo : List String ->
@@ -910,7 +974,7 @@ checkTypesGo bound0 cur env xs0 = go bound0 xs0
   where
     go bound [] = ([], bound)
     go bound (t :: ts) =
-      let (e1, b1) = checkTypeGo bound cur env t
+      let (e1, b1) = checkTypeGo (Some InsideType) bound cur env t
       let (e2, b2) = go b1 ts
       (e1 ++ e2, b2)
 
@@ -1019,7 +1083,7 @@ refusedCtorOccurrence env n =
 -- the import that would bind it, when a module the file imports has it.
 unknownCtorErrors : Env -> String -> Option Loc -> List ResError
 unknownCtorErrors env n cur = match ctorHomes env n
-  [] => [UnknownConstructor n cur (suggestCtor n)]
+  [] => [UnknownConstructor n cur (suggestCtor env n) AtConstructor]
   homes => [CtorTypeNotImported n homes cur]
 
 -- (declaring module, type) for each type with a constructor [n] that a module
@@ -1059,14 +1123,15 @@ checkConstraint cur env (Constraint { constraintHead = iface, constraintArgs = a
       [TypeAsInterface iface loc]
     else
       [UnknownInterface iface loc])
-    ++ flatMap (checkType cur env) args
+    ++ flatMap (checkTypeLost InsideType [] cur env) args
 
 -- ── check_pat ─────────────────────────────────────────────────────────────
 checkPat : Option Loc -> Env -> Pat -> List ResError
 checkPat cur env x0 = go x0
   where
     go (PCon c _ ps) =
-      ctorOccurrenceErrs env c cur ++ flatMap (checkPat cur env) ps
+      map aroundPattern (ctorOccurrenceErrs env c cur)
+        ++ flatMap (checkPat cur env) ps
     go (PCons a b) = go a ++ go b
     go (PTuple ps) = flatMap (checkPat cur env) ps
     go (PList ps) = flatMap (checkPat cur env) ps
@@ -1075,6 +1140,13 @@ checkPat cur env x0 = go x0
     go (PRec name _ fields _) = checkRecPat cur env name fields
     go (PAnn p _) = go p
     go (PVar _ _ _ | PWild | PLit _ | PRng _ _ _) = []
+
+-- An error for a constructor a pattern writes: [cur] is the construct around
+-- the pattern, which the error says of its location.
+aroundPattern : ResError -> ResError
+aroundPattern (UnknownConstructor n loc sug _) =
+  UnknownConstructor n loc sug AroundPattern
+aroundPattern e = e
 
 -- Every alternative of an or-pattern binds the same names (order and
 -- repetition aside).  One error per or-pattern: the first alternative that
@@ -1101,10 +1173,11 @@ renderBinderSet [] = "no names"
 renderBinderSet xs = joinWith ", " (map (x => "`\{x}`") xs)
 
 checkRecPat : Option Loc -> Env -> String -> List RecPatField -> List ResError
-checkRecPat cur env name fields = match ctorOccurrenceErrs env name cur
-  [] => flatMap (checkRecField cur env name (headOwner env name)) fields
-  -- The fields of a head that names no constructor are not judged against it.
-  errs => errs ++ flatMap (recFieldSub cur env) fields
+checkRecPat cur env name fields =
+  match map aroundPattern (ctorOccurrenceErrs env name cur)
+    [] => flatMap (checkRecField cur env name (headOwner env name)) fields
+    -- The fields of a head that names no constructor are not judged against it.
+    errs => errs ++ flatMap (recFieldSub cur env) fields
 
 checkRecField : Option Loc ->
   Env ->
@@ -1686,7 +1759,7 @@ typeSpelledCtorErrs env n cur
   | anyList (d => snd d == DeclNewtype) decls = [NewtypeCtorUnbound n cur]
   | (d, DeclAbstractData) :: _ <- withCtor = [AbstractCtorUnbound n d cur]
   | (d, DeclData) :: _ <- withCtor = [TypeOnlyCtor n t d cur]
-  | otherwise = [UnknownConstructor n cur (suggestCtor n)]
+  | otherwise = [UnknownConstructor n cur (suggestCtor env n) AtConstructor]
   where
     t = dottedBare n
     decls =
@@ -1887,11 +1960,19 @@ suggestTypeFuzzy env n
   | stringLength n < 3 = None
   | otherwise = bestOfPool (sugQueryOf n) (sugTypePool env)
 
--- "did you mean" for an unknown CONSTRUCTOR (pattern position): today ONLY an
--- exact curated Haskell-alias match (e.g. `Just`→`Some`) — there is no
--- general edit-distance fallback for constructors yet.
-suggestCtor : String -> Option String
-suggestCtor n = lookupAssoc n (haskellCtorAliases ++ foreignCtorAliases)
+-- "did you mean" for an unknown constructor: an exact curated alias match
+-- (e.g. `Just`→`Some`) takes priority; otherwise the nearest constructor in
+-- scope, by `suggestName`'s policy.
+suggestCtor : Env -> String -> Option String
+suggestCtor env n =
+  match lookupAssoc n (haskellCtorAliases ++ foreignCtorAliases)
+    Some sug => Some sug
+    None => suggestCtorFuzzy env n
+
+suggestCtorFuzzy : Env -> String -> Option String
+suggestCtorFuzzy env n
+  | stringLength n < 3 = None
+  | otherwise = bestOfPool (sugQueryOf n) (sugCtorPool env)
 
 -- ── the did-you-mean candidate pool (#1016) ───────────────────────────────
 -- Rebuilding `omKeys env.values ++ omKeys env.ctors ++
@@ -2000,6 +2081,14 @@ sugTypePool env = match !env.sugTypesMemo
     storeSugPool
       env.sugTypesMemo
       (sugPoolOf (layerKeys env.types env.preludeTypes ++ omKeys env.imported))
+
+sugCtorPool : Env -> List SugCand
+sugCtorPool env = match !env.sugCtorsMemo
+  Some pool => pool
+  None =>
+    storeSugPool
+      env.sugCtorsMemo
+      (sugPoolOf (layerKeys env.ctors env.preludeCtors))
 
 storeSugPool : Ref (Option (List SugCand)) -> List SugCand -> List SugCand
 storeSugPool cell pool =
@@ -2273,12 +2362,14 @@ reopenedGroupErrors runs = go omEmpty runs
       | otherwise = go (omInsert n () seen) rest
 
 -- The members of an interface or an impl whose clauses another member's
--- interrupt, and a second signature of one interface member.  `mergeIfaceMethods`
--- (desugar.mdk) leaves both kinds apart; an impl holds one entry per clause.
+-- interrupt, a second signature of one interface member, and a default of a
+-- member with no signature.  `mergeIfaceMethods` (desugar.mdk) leaves the first
+-- two kinds apart; an impl holds one entry per clause.
 splitMemberErrors : Decl -> List ResError
 splitMemberErrors (DAttrib _ d) = splitMemberErrors d
-splitMemberErrors (DInterface { methods, ... }) =
+splitMemberErrors (DInterface { name, methods, ... }) =
   repeatedSignatureErrors methods
+    ++ unsignedDefaultErrors name methods
     ++ reopenedGroupErrors
       (filterMap
         (m => match m
@@ -2296,6 +2387,28 @@ splitMemberErrors _ = []
 
 sameMember : ImplMethod -> ImplMethod -> Bool
 sameMember (ImplMethod a _ _) (ImplMethod b _ _) = a == b
+
+-- One error per member of [iface] that has a default and no signature.  The
+-- parser gives a default clause the type `_` and `mergeIfaceMethods` replaces it
+-- with the member's signature, so a member none of whose entries has another
+-- type was never given one.
+unsignedDefaultErrors : String -> List IfaceMethod -> List ResError
+unsignedDefaultErrors iface methods =
+  let signed = omFromNames (filterMap signedMember methods) omEmpty
+  map
+    ((n, loc) => DefaultWithoutSignature n iface loc)
+    (dedupBy
+      fst
+      (filterMap
+        (m => match m
+          IfaceMethod n (TyVar "_") (Some _) loc =>
+            if omHasKey n signed then None else Some (n, loc)
+          _ => None)
+        methods))
+
+signedMember : IfaceMethod -> Option String
+signedMember (IfaceMethod _ (TyVar "_") _ _) = None
+signedMember (IfaceMethod n _ _ _) = Some n
 
 repeatedSignatureErrors : List IfaceMethod -> List ResError
 repeatedSignatureErrors methods = go omEmpty methods
@@ -2539,13 +2652,13 @@ checkDecl env (DImpl { iface, tys, reqs, methods, implSource, ... }) =
   checkImplDecl env iface (implIfaceLoc implSource) tys reqs methods
 checkDecl env (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs, tyAliasNameLoc = loc }) =
   checkKindLabels env ks
-    ++ checkTypeIn (authorityParams ps ks) None env rhs
+    ++ checkTypeLost OnAlias (authorityParams ps ks) None env rhs
     ++ unboundHeadVariables "type" n ps (freeTyVarsAt loc ps [rhs])
 checkDecl env (DNewtype { newtypeName = n, newtypeParams = ps, newtypeParamKinds = ks, newtypeCtorBinders = bs, newtypeFieldTy = fty, newtypeNameLoc = loc }) =
   checkKindLabels env ks
     ++ checkBinderLabels env bs
     ++ duplicateCtorBinders (authorityParams ps ks) bs (firstTyLoc fty)
-    ++ checkTypeIn (map fst bs ++ authorityParams ps ks) None env fty
+    ++ checkTypeLost OnField (map fst bs ++ authorityParams ps ks) None env fty
     ++ unboundHeadVariables
       "newtype"
       n
@@ -2642,12 +2755,12 @@ duplicateCtorBinders bound binders loc =
 
 checkVariant : Env -> List String -> Variant -> List ResError
 checkVariant env bound (Variant _ (ConPos tys)) =
-  flatMap (checkTypeIn bound None env) tys
+  flatMap (checkTypeLost OnField bound None env) tys
 checkVariant env bound (Variant _ (ConNamed fs _)) =
   flatMap (checkFieldType env bound) fs
 
 checkFieldType : Env -> List String -> Field -> List ResError
-checkFieldType env bound (Field _ t) = checkTypeIn bound None env t
+checkFieldType env bound (Field _ t) = checkTypeLost OnField bound None env t
 
 checkProp : Env -> List PropParam -> Expr -> List ResError
 checkProp env params body =
@@ -2716,7 +2829,9 @@ checkImplDecl env iface loc tyargs reqs methods =
     [] => checkImplIface env iface loc methods
     _ => []
   let headVars = flatMap tyNames tyargs
-  flatMap (checkType None env) tyargs
+  -- A head's own qualifier stands: a qualified head is the type under the
+  -- qualifier (docs/spec/DICT-SEMANTICS.md §3).
+  flatMap (checkTypeIn [] None env) tyargs
     ++ flatMap (checkRequire env iface headVars) reqs
     ++ flatMap (checkImplMethod env) methods
     ++ membership
@@ -2747,7 +2862,7 @@ checkRequire env implIface headVars (Require { requireHead = iface, requireArgs 
       ambiguousIfaceErrors env iface loc
     else
       [UnknownInterface iface loc])
-    ++ flatMap (checkType None env) tys
+    ++ flatMap (checkTypeLost InsideType [] None env) tys
     ++ map
       (v => UnboundRequireVariable iface implIface v loc)
       (dedup (flatMap (freeTyVars headVars) tys))
@@ -2955,6 +3070,7 @@ buildEnv scope runtimeDecls coreExp prog (InternalGuard cls guardedNames) =
     internalClass = cls,
     sugValuesMemo = Ref None,
     sugTypesMemo = Ref None,
+    sugCtorsMemo = Ref None,
     localValues = ownM,
   }
 
@@ -3513,7 +3629,7 @@ resErrorSexp (UnboundQualifiedElsewhere n a b _) =
   "(UnboundQualifiedElsewhere \{escStr n} \{escStr a} \{escStr b})"
 resErrorSexp (UnboundQualifiedMember n m b _ _) =
   "(UnboundQualifiedMember \{escStr n} \{escStr m} \{escStr b})"
-resErrorSexp (UnknownConstructor n _ _) =
+resErrorSexp (UnknownConstructor n _ _ _) =
   "(UnknownConstructor " ++ escStr n ++ ")"
 -- NOTE: the suggestion field is deliberately NOT serialized here either (mirrors
 -- UnboundVariable above) — keeps the resolve_modules gate's sexp stable.
@@ -3573,6 +3689,8 @@ resErrorSexp (ClauseArityMismatch n a b _) =
 resErrorSexp (DuplicateSignature n _ _) =
   "(DuplicateSignature " ++ escStr n ++ ")"
 resErrorSexp (OrphanSignature n _ _) = "(OrphanSignature " ++ escStr n ++ ")"
+resErrorSexp (DefaultWithoutSignature n i _) =
+  "(DefaultWithoutSignature \{escStr n} \{escStr i})"
 resErrorSexp (DuplicateBinder k n _) =
   "(DuplicateBinder \{escStr k} \{escStr n})"
 resErrorSexp (AsPatternMisplaced _) = "AsPatternMisplaced"
@@ -3608,6 +3726,8 @@ resErrorSexp (UnboundRequireVariable req _ v _) =
   "(UnboundRequireVariable \{escStr req} \{escStr v})"
 resErrorSexp (MisplacedAuthorityBinder n _) =
   "(MisplacedAuthorityBinder " ++ escStr n ++ ")"
+resErrorSexp (MisplacedContext place ifaces _) =
+  "(MisplacedContext \{contextPlaceWord place} \{joinWith " " (map escStr ifaces)})"
 resErrorSexp (ReassignImmutable n _) = "(ReassignImmutable " ++ escStr n ++ ")"
 resErrorSexp (DuplicateInterfaceMethod m a b _) =
   "(DuplicateInterfaceMethod \{escStr m} \{escStr a} \{escStr b})"
@@ -3771,7 +3891,7 @@ ppResError (UnboundQualifiedElsewhere n a b _) =
   "unbound variable `\{n}`: the module aliased as `\{a}` does not define `\{b}`; write `\{b}` unqualified"
 ppResError (UnboundQualifiedMember n m b _ _) =
   "unbound variable `\{n}`: module `\{m}` has no export `\{b}`"
-ppResError (UnknownConstructor n _ _) = "unknown constructor `\{n}`"
+ppResError (UnknownConstructor n _ _ _) = "unknown constructor `\{n}`"
 ppResError (UnknownTypeExported n _ _) = "unknown type `\{n}`"
 ppResError (UnknownType n _ _) = "unknown type `\{n}`"
 ppResError (UnknownEffect n _) =
@@ -3856,6 +3976,8 @@ ppResError (OrphanSignature n _ (Some _)) =
   "type signature for `\{n}` has no binding in this module"
 ppResError (OrphanSignature n _ None) =
   "type signature for `\{n}` has no binding in this module; define `\{n}` or remove the signature"
+ppResError (DefaultWithoutSignature n i _) =
+  "interface `\{i}` gives `\{n}` a default body but no signature; an interface declares the type of each member: add `\{n} : <type>` above the default"
 ppResError (DuplicateBinder k n _) =
   "`\{n}` is bound more than once in this \{k}; rename one occurrence"
 -- `mods` holds one importing module per distinct declaration, so a module
@@ -3901,6 +4023,12 @@ ppResError (UnboundRequireVariable req iface v _) =
   "type variable `\{v}` of `requires \{req}` is not in the head of this `impl \{iface}`; a `requires` clause can only name the head's type variables"
 ppResError (MisplacedAuthorityBinder n _) =
   "a named argument `(\{n} : ...)` can only be the argument of an arrow; move it to an arrow's argument position or drop the name"
+ppResError (MisplacedContext InsideType ifaces _) =
+  "the \{contextPhrase ifaces} is written inside a type, where it constrains nothing; a context goes at the start of a signature, before the whole type"
+ppResError (MisplacedContext OnAlias ifaces _) =
+  "the \{contextPhrase ifaces} is written in a type alias, which cannot carry one: a signature that names the alias would not have it; write the context on each signature that uses the alias"
+ppResError (MisplacedContext OnField ifaces _) =
+  "the \{contextPhrase ifaces} is written on a constructor's field, which cannot carry one; write it on the signatures of the functions that use the field"
 ppResError (AmbiguousEffect n mods _) =
   "ambiguous effect label: `\{n}` is declared by \{ambigModPhrase mods}, and both are in scope; import only one of those modules here"
 ppResError (AmbiguousInterface n mods _) =
@@ -3938,7 +4066,7 @@ resErrorCode (UnboundVariableIsModule _ _) = RUnbound
 resErrorCode (UnboundVariableIsUnimportedModule _ _ _) = RUnbound
 resErrorCode (UnboundQualifiedElsewhere _ _ _ _) = RUnbound
 resErrorCode (UnboundQualifiedMember _ _ _ _ _) = RUnbound
-resErrorCode (UnknownConstructor _ _ _) = RUnknownCtor
+resErrorCode (UnknownConstructor _ _ _ _) = RUnknownCtor
 resErrorCode (UnknownType _ _ _) = RUnknownType
 resErrorCode (UnknownTypeExported _ _ _) = RUnknownType
 resErrorCode (UnknownEffect _ _) = RUnknownEffect
@@ -3971,6 +4099,7 @@ resErrorCode (DuplicateValueBinding _ _) = RDupBinding
 resErrorCode (ClauseArityMismatch _ _ _ _) = RClauseArity
 resErrorCode (DuplicateSignature _ _ _) = RDuplicateSignature
 resErrorCode (OrphanSignature _ _ _) = ROrphanSignature
+resErrorCode (DefaultWithoutSignature _ _ _) = RDefaultWithoutSignature
 resErrorCode (DuplicateBinder _ _ _) = RDupBinder
 resErrorCode (AsPatternMisplaced _) = RAsPatternMisplaced
 resErrorCode (OrPatternMisplaced _) = ROrPatternMisplaced
@@ -3987,6 +4116,7 @@ resErrorCode (UnboundSuperVariable _ _ _ _) = RUnboundTypeVar
 resErrorCode (UnboundHeadVariable _ _ _ _ _) = RUnboundTypeVar
 resErrorCode (UnboundRequireVariable _ _ _ _) = RUnboundTypeVar
 resErrorCode (MisplacedAuthorityBinder _ _) = RMisplacedAuthorityBinder
+resErrorCode (MisplacedContext _ _ _) = RMisplacedContext
 resErrorCode (InternalExternAccess _ _ _) = RInternalExtern
 resErrorCode (InternalExternWrapped _ _ _ _) = RInternalExtern
 resErrorCode (ReassignImmutable _ _) = RImmutableAssign
@@ -4706,6 +4836,7 @@ buildEnvMM scope ps known prog adds (InternalGuard cls guardedNames) =
     internalClass = cls,
     sugValuesMemo = Ref None,
     sugTypesMemo = Ref None,
+    sugCtorsMemo = Ref None,
     localValues = ownM,
   }
 

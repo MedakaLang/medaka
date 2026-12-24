@@ -1,0 +1,20 @@
+#!/bin/sh
+# The one-stage rule's other paths, in order: sources back at main; a runtime/ comment (asked
+# once); a compiler comment after it (not asked again); an ir comment after that (asked,
+# since the builder's passes are then not the tree's); everything restored.
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0; W=/root/medaka/.claude/worktrees/silly-noodling-ullman
+show() { grep -v "build cache: \|toolchain" | cut -c1-210; }
+cp $S/llvm_emit.main.orig $W/compiler/backend/llvm_emit.mdk
+echo "== 0 sources at main"; JOBS=3 sh $S/edit_time.sh $W os-c0 | show
+cp $W/runtime/medaka_rt.c $S/medaka_rt.c.orig; cp $W/compiler/support/util.mdk $S/util.main.orig; cp $W/compiler/ir/core_ir.mdk $S/core_ir.main.orig
+printf '\n/* a note that changes nothing */\n' >> $W/runtime/medaka_rt.c
+echo "== 1 runtime comment"; JOBS=3 sh $S/edit_time.sh $W os-c1 | show
+sed -i '1i -- a note that changes nothing' $W/compiler/support/util.mdk
+echo "== 2 compiler comment after it"; JOBS=3 sh $S/edit_time.sh $W os-c2 | show
+sed -i '1i -- a note that changes nothing' $W/compiler/ir/core_ir.mdk
+echo "== 3 ir comment after that"; JOBS=3 sh $S/edit_time.sh $W os-c3 | show
+sed -i '1i -- a second note' $W/compiler/support/util.mdk
+echo "== 4 compiler comment with the ir comment standing"; JOBS=3 sh $S/edit_time.sh $W os-c4 | show
+cp $S/medaka_rt.c.orig $W/runtime/medaka_rt.c; cp $S/util.main.orig $W/compiler/support/util.mdk; cp $S/core_ir.main.orig $W/compiler/ir/core_ir.mdk
+echo "== 5 restored"; JOBS=3 sh $S/edit_time.sh $W os-c5 | show
+cd $W && git status --short

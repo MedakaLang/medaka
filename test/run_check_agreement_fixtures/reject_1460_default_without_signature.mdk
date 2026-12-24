@@ -1,0 +1,11 @@
+-- Issue 1460: an interface member with a default body and no signature.
+-- check, run and build must each reject it with R-DEFAULT-WITHOUT-SIGNATURE,
+-- at the member, and say nothing of the parser's placeholder type `_`.
+interface GreetI a where
+  nameI : a -> String
+  helloI x = "Hello " ++ nameI x
+
+impl GreetI Int where
+  nameI _ = "World"
+
+main = println (helloI 0)

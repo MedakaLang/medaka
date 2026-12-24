@@ -20,12 +20,12 @@ import bytes as B
 import hex as Hex
 import crypto.sha256_fast as Sha256Fast
 import fs.{makeDirAll}
-import list.{sortBy, take}
+import list.{sortBy, take, unique}
 import path as Path
 import string.{endsWith, join, split}
 import int as Int
 import support.content_digest.{sha256Hex}
-import support.path.{cacheRootOf}
+import support.path.{cacheRootOf, canonicalOrSelf, dirOf}
 import support.util.{envOr}
 
 -- What a run keeps of the program it prepared: the index of its entry
@@ -66,6 +66,33 @@ runCacheDir _ =
         (getEnv "MEDAKA_CACHE_DIR")
         (getEnv "XDG_CACHE_HOME")
         (getEnv "HOME"))
+
+-- What every run and build on this machine reads, whatever program it is for,
+-- each with what a warning calls it and the spellings of its path: the running
+-- binary, the library and the runtime's sources under the install's root
+-- (`MEDAKA_ROOT`, else the binary's directory), and the cache directory.  A
+-- place has its canonical path as a second spelling, which is the one the
+-- runtime judges a write by.
+export
+machinePlaces : Unit -> <IO> List (String, List String)
+machinePlaces _ =
+  let exe = executablePath ()
+  let root = envOr "MEDAKA_ROOT" (dirOf exe)
+  let spelt path = unique [path, canonicalOrSelf path]
+  let kept =
+    cacheRootOf
+      (getEnv "MEDAKA_CACHE_DIR")
+      (getEnv "XDG_CACHE_HOME")
+      (getEnv "HOME")
+  let cache = match kept
+    Some dir => [("medaka's cache directory", spelt dir)]
+    None => []
+  [
+      ("the compiler", spelt exe),
+      ("the standard library", spelt (Path.join root "stdlib")),
+      ("the runtime's sources", spelt (Path.join root "runtime")),
+    ]
+    ++ cache
 
 -- The running binary as a key names it: the sources it was built from and its
 -- file's path, size and modification time, so a rebuilt or replaced binary

@@ -238,6 +238,13 @@ main =
   let _ = try "/relative/path"
   let _ = try "http://stub.test/ok"
   let _ = try "https://stub.test/ok"
+  let _ = try "http://127.1/x"
+  let _ = try "http://010.0.0.1/"
+  let _ = try "http://2130706433/"
+  let _ = try "http://0x7f.0.0.1:8080/x"
+  let _ = try "http://%31%32%37.0.0.1/"
+  let _ = try "http://127.0.0.1./"
+  let _ = try "http://u@127.0.0.1:8080/x"
   try "https://stub.test/bare500"
 `,
   fetchbounds: String.raw`show r = match r
@@ -802,6 +809,35 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), initial: initial.kind, secon
     checks.every(Boolean), JSON.stringify(checks));
 }
 
+// A name is the bytes the program wrote.  A decoder that drops a leading U+FEFF makes the
+// element `\u{feff}*` the whole label and the name `\u{feff}secret.txt` another file; an
+// embedder's lookup that stops at a NUL answers for the variable named before it.
+{
+  const v = new MemoryVfs([['secret.txt', new Uint8Array([83])]]);
+  const getEnv = (name) => (name.split('\0')[0] === 'HOME' ? '/h' : undefined);
+  const host = createHost('wasmgc/node', { vfs: v, getEnv });
+  const env = host.imports.env;
+  const bytes = (s) => new TextEncoder().encode(s);
+  const named = (path) => { env.mdk_path_reset(); for (const b of bytes(path)) env.mdk_path_push(b); };
+  const read = (path, element) => {
+    env.mdk_grant_reset();
+    for (const b of bytes(element)) env.mdk_grant_push(b);
+    env.mdk_grant_push(-1);
+    named(path);
+    return env.mdk_read_file();
+  };
+  const variable = (name) => { named(name); return env.mdk_get_env(); };
+  const checks = [
+    read('secret.txt', 'secret.txt') === 1,
+    read('\u{feff}secret.txt', '\u{feff}secret.txt') === 0,
+    read('secret.txt', '\u{feff}*') === 0,
+    variable('HOME') === 1,
+    variable('HOME\0x') === 0,
+  ];
+  check('host: a leading U+FEFF is part of a name and of a grant element, and no variable is named with a NUL',
+    checks.every(Boolean), JSON.stringify(checks));
+}
+
 // Exercise the public temporary-entry API through the browser worker.
 {
   const messages = await runInWorker(build('temporary', 'wasmgc/browser-worker'));
@@ -1110,6 +1146,7 @@ console.log(JSON.stringify({ kind: r.kind, out: host.sink.text('stdout'), calls 
   let got;
   try { got = JSON.parse(r.stdout); } catch (e) { got = { raw: r.stdout + r.stderr }; }
   const refused = (u, why) => `${u} -> err: EINVAL: fetchText: unsupported URL ${why}\n`;
+  const disguised = (u, address) => `${u} -> err: EINVAL: fetchText: the host of ${JSON.stringify(u)} is the address ${address} under another spelling: write four decimal numbers from 0 to 255 with no leading zeros\n`;
   const want = refused('file:///etc/hostname', 'scheme "file:" (only http and https)')
     + refused('data:text/plain,hi', 'scheme "data:" (only http and https)')
     + refused('ftp://stub.test/x', 'scheme "ftp:" (only http and https)')
@@ -1118,10 +1155,17 @@ console.log(JSON.stringify({ kind: r.kind, out: host.sink.text('stdout'), calls 
     + refused('not a url', '"not a url" (only absolute http and https URLs)')
     + refused('/relative/path', '"/relative/path" (only absolute http and https URLs)')
     + 'http://stub.test/ok -> ok: hello\nhttps://stub.test/ok -> ok: hello\n'
+    + disguised('http://127.1/x', '127.0.0.1')
+    + disguised('http://010.0.0.1/', '8.0.0.1')
+    + disguised('http://2130706433/', '127.0.0.1')
+    + disguised('http://0x7f.0.0.1:8080/x', '127.0.0.1')
+    + disguised('http://%31%32%37.0.0.1/', '127.0.0.1')
+    + disguised('http://127.0.0.1./', '127.0.0.1')
+    + 'http://u@127.0.0.1:8080/x -> ok: hello\n'
     + 'https://stub.test/bare500 -> err: 500\n';
-  check('(v1) fetchText: only http(s) URLs reach fetch; others are Err naming the scheme; empty statusText gives the bare status',
+  check('(v1) fetchText: only http(s) URLs reach fetch; others are Err naming the scheme; an address under another spelling is Err naming the address; empty statusText gives the bare status',
     got.kind === 'done' && got.out === want
-      && JSON.stringify(got.calls) === JSON.stringify(['http://stub.test/ok', 'https://stub.test/ok', 'https://stub.test/bare500']),
+      && JSON.stringify(got.calls) === JSON.stringify(['http://stub.test/ok', 'https://stub.test/ok', 'http://u@127.0.0.1:8080/x', 'https://stub.test/bare500']),
     JSON.stringify(got));
 }
 

@@ -58,6 +58,7 @@ import frontend.resolve.{
   resErrorLoc,
   resErrorCode,
   resErrorDidYouMean,
+  resErrorAroundName,
   resErrorHelp,
   resErrorText,
   resErrorIsPrivateName,
@@ -94,6 +95,7 @@ import frontend.visibility.{
   useModuleIds,
 }
 import list.{last, partition}
+import support.char.{isIdentChar, containsWord}
 import string.{split}
 import support.ordmap.{
   omFromNames,
@@ -210,11 +212,13 @@ export import driver.diagnostic_value.{
 -- The edit for a did-you-mean at [loc].  A PrivateNameAccess carries the
 -- statement's span when the dotted import form (`import m.name`) has no member
 -- location, and an edit anchored there would overwrite the wrong text; it gets
--- a fix only when its span is exactly the misspelled name.
+-- a fix only when its span is exactly the misspelled name.  An error placed on
+-- the construct around its name (`resErrorAroundName`) gets none.
 didYouMeanFix : ResError -> String -> String -> Loc -> Option Fix
 didYouMeanFix e bad sug (Loc f sl sc el ec) =
-  if resErrorIsPrivateName e
-    && not (el == sl && ec == sc + stringLength bad) then
+  if resErrorAroundName e
+    || resErrorIsPrivateName e
+      && not (el == sl && ec == sc + stringLength bad) then
     None
   else
     Some (Fix (Loc f sl sc sl (sc + stringLength bad)) sug)
@@ -274,16 +278,35 @@ noStdlibExports _ = []
 export
 stdlibExportsReader : String -> List String -> <IO> List (String, List String)
 stdlibExportsReader stdlibDir names =
-  exportsAmong
-    names
+  flatMap
+    ((mid, src) =>
+      exportsNamed names mid (keptExports "\{stdlibDir}/\{mid}" src))
     (sourcesMentioning stdlibDir (availableModuleIds stdlibDir) names)
+
+-- What each stdlib file was last found to export, by root and module id, beside
+-- the text that was parsed.  The language server and `medaka mcp` ask for an
+-- import hint at every analysis that reports an unbound name, and parsing the
+-- modules that spell the name is all the answer costs.  An entry answers only
+-- for the text it holds, so a file that changed is parsed again.
+stdlibExportsRef : Ref (OrdMap (String, Option (List String)))
+stdlibExportsRef = Ref omEmpty
+
+keptExports : String -> String -> Option (List String)
+keptExports key src =
+  let parse _ =
+    let exported = moduleExports src
+    stdlibExportsRef := omInsert key (src, exported) !stdlibExportsRef
+    exported
+  match omLookup key !stdlibExportsRef
+    Some (parsed, exported) => if parsed == src then exported else parse ()
+    None => parse ()
 
 -- The source of each module of `ids` under `root` whose text mentions one of
 -- `names`, keyed by module id.  This is how an unbound name's import hint reads
 -- the stdlib, so it runs only after resolve has reported an unbound name: a
--- program that resolves reads none of these files.  A module whose text never
--- spells a name cannot export it, so the substring test spares the parser that
--- module; an unreadable file contributes nothing.
+-- program that resolves reads none of these files.  A module exports a name
+-- only if its text spells the name as a word of its own, so a module that does
+-- not is spared the parser; an unreadable file contributes nothing.
 export
 sourcesMentioning : String ->
   List String ->
@@ -297,12 +320,19 @@ sourceMentioning root names mid = match moduleFileOf [] [root] mid
   None => []
   Some file => match readFile file
     Ok src =>
-      if contains mid names
-        || any (n => isSome (stringIndexOf n src)) names then
+      if contains mid names || any (n => spellsName n src) names then
         [(mid, src)]
       else
         []
     Err _ => []
+
+-- Whether `src` can hold a declaration of `n`.  The substring search answers
+-- for most modules without reading them twice; a name that is not written as
+-- one identifier (an operator) has no word boundary to look for.
+spellsName : String -> String -> Bool
+spellsName n src =
+  isSome (stringIndexOf n src)
+    && (not (all isIdentChar (stringToChars n)) || containsWord n src)
 
 -- (module id, which of `names` it exports) for each module source given, with
 -- modules that export none of them, or fail to parse, left out.  A module whose
@@ -317,13 +347,24 @@ exportsAmong names srcs = flatMap (moduleExportsAmong names) srcs
 moduleExportsAmong : List String ->
   (String, String) ->
   List (String, List String)
-moduleExportsAmong names (mid, src) = match parseResult src
-  Err _ => []
-  Ok decls =>
-    let exported = exportedValueNames decls ++ exportedTypeNames decls
-    match filterList (n => contains n names) exported
-      [] => if contains mid names then [(mid, [])] else []
-      found => [(mid, found)]
+moduleExportsAmong names (mid, src) = exportsNamed names mid (moduleExports src)
+
+-- The value and type names a module's source exports, or `None` when it does
+-- not parse.
+moduleExports : String -> Option (List String)
+moduleExports src = match parseResult src
+  Err _ => None
+  Ok decls => Some (exportedValueNames decls ++ exportedTypeNames decls)
+
+exportsNamed : List String ->
+  String ->
+  Option (List String) ->
+  List (String, List String)
+exportsNamed _ _ None = []
+exportsNamed names mid (Some exported) =
+  match filterList (n => contains n names) exported
+    [] => if contains mid names then [(mid, [])] else []
+    found => [(mid, found)]
 
 -- Convert a typecheck error `TcDiag` to a Diag.  #159: the code, span, and any
 -- structured help/fix (e.g. the record-field did-you-mean that
@@ -994,7 +1035,7 @@ checkedGuardWarnings resErrs oracleDecls checked =
 
 -- The spelling of the constructor occurrence [e] rejects.
 rejectedCtorSpelling : ResError -> List String
-rejectedCtorSpelling (UnknownConstructor n _ _) = [n]
+rejectedCtorSpelling (UnknownConstructor n _ _ _) = [n]
 rejectedCtorSpelling (TypeOnlyCtor n _ _ _) = [n]
 rejectedCtorSpelling (NewtypeCtorUnbound n _) = [n]
 rejectedCtorSpelling (AbstractCtorUnbound n _ _) = [n]

@@ -1,0 +1,15 @@
+interface Cv a b where
+  cv : a -> b -> String
+impl Cv Bool Int where
+  cv _ _ = "BI"
+impl Cv Bool Bool where
+  cv _ _ = "BB"
+cvS : Cv c d => c -> d -> String
+cvS z w = cv z w
+r = Ref None
+f x = match r.value
+  Some y => cvS x y
+  None => "none"
+main =
+  r := Some 1
+  println (f True)

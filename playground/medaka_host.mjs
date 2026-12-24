@@ -177,6 +177,20 @@ export const KEY_EXTERN = {
   mdk_result_len: 'readFile/getEnv result', mdk_result_byte: 'readFile/getEnv result',
 };
 
+// The IPv4 address a URL's host is read as when the URL does not spell that address:
+// `http://127.1/`, `http://010.0.0.1/` (octal: 8.0.0.1), `http://2130706433/`, a host
+// with percent escapes or full-width digits.  `Net` is charged at the URL's text, so
+// such a host is refused and not reached under another name, as the native socket
+// calls refuse it.  `null` for a host that is a name, an IPv6 address, or an IPv4
+// address spelled as itself.
+export function disguisedAddress(url) {
+  let host;
+  try { host = new URL(url).hostname; } catch (_) { return null; }
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return null;
+  const written = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/(?:[^/?#@]*@)?([^/?#:]*)/.exec(url);
+  return written !== null && written[1] === host ? null : host;
+}
+
 // ── errors ───────────────────────────────────────────────────────────────────
 // A call into a withheld slice.  `capability` is the slice name.
 export class CapabilityError extends Error {
@@ -426,7 +440,11 @@ function mdkHexFloat(ip, fp, pexp) {
 }
 
 const enc = (s) => new TextEncoder().encode(s);
-const dec = (a) => new TextDecoder('utf-8').decode(a instanceof Uint8Array ? a : new Uint8Array(a));
+// `ignoreBOM` keeps a leading U+FEFF: without it the decoder drops one, and a name, a
+// grant element or a URL that begins with it would be another name here than the one
+// the program's row and the native runtime read.
+const utf8 = new TextDecoder('utf-8', { ignoreBOM: true });
+const dec = (a) => utf8.decode(a instanceof Uint8Array ? a : new Uint8Array(a));
 // A byte string holds one char per byte (Node's `latin1`), so `===`, `startsWith` and
 // `length` on two of them compare and count bytes, as strcmp, strncmp and strlen do.
 const byteString = (bytes) => { let s = ''; for (const b of bytes) s += String.fromCharCode(b); return s; };
@@ -1301,8 +1319,11 @@ export function createHost(profile, opts = {}) {
       if (refused !== null) return refuseErr(refused);
       try { host.vfs.fsync(p); return 1; } catch (e) { return fail(e); }
     },
+    // No variable's name holds a NUL, and the embedder's lookup would stop at one and
+    // answer for the name before it; the native runtime answers `None`.
     mdk_get_env: () => {
-      const v = host.getEnv(takePath());
+      const name = takePath();
+      const v = name.includes('\0') ? undefined : host.getEnv(name);
       if (v === undefined) { host.resultBuf = new Uint8Array(0); return 0; }
       host.resultBuf = enc(v); return 1;
     },
@@ -1433,6 +1454,11 @@ export function createHost(profile, opts = {}) {
           : `EINVAL: fetchText: unsupported URL scheme "${scheme}" (only http and https)`);
         return 0;
       }
+      const address = disguisedAddress(url);
+      if (address !== null) {
+        host.resultBuf = enc(`EINVAL: fetchText: the host of ${JSON.stringify(url)} is the address ${address} under another spelling: write four decimal numbers from 0 to 255 with no leading zeros`);
+        return 0;
+      }
       try {
         const fetch = host.fetch || globalThis.fetch;
         const res = await (bounded ? fetch(url, { redirect: 'manual' }) : fetch(url));
@@ -1514,7 +1540,7 @@ function decodeJsArgs(params, wire, bytes) {
     if (p === 'Unit') continue;
     const w = wire[wi++];
     if (p === 'String') {
-      args.push(new TextDecoder().decode(bytes.subarray(at, at + w)));
+      args.push(utf8.decode(bytes.subarray(at, at + w)));
       at += w;
     } else if (p === 'Array') {
       const a = new BigInt64Array(w);

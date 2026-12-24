@@ -698,8 +698,11 @@ and `medaka fetch` fills it.
 `build`, `test`, the language server and the MCP server read the cache and start no
 networked `git`, so an editor that checks on every save never waits on a network, and
 the answer to `medaka check` depends only on the files on disk. (`medaka test <dir>`
-does run a local `git ls-files`, and `medaka build --stamp-build` a local
-`git rev-parse` for its stamp; neither reaches a remote.) `medaka fetch` finds the
+does run a local `git ls-files`, `medaka build --stamp-build` a local
+`git rev-parse` and `git status` for its stamp, and `medaka check --changed` and
+the MCP server's check a local `git diff`; none reaches a remote. Each is run
+with the repository's file-system monitor and hooks turned off, since a
+directory that arrives as an archive brings its own `.git/config`.) `medaka fetch` finds the
 project from any directory inside it: `medaka fetch`, `medaka fetch .` and
 `medaka fetch <path>` give the same answer from a subdirectory.
 
@@ -771,6 +774,10 @@ source in that directory. For a path, a change to the library is picked up by th
 `check`, `run` or `build` of the application; for a commit, the source cannot change,
 because the commit names it.
 
-`medaka test` in the application runs the application's tests. It does not run
-the library's, which are run from the library's own directory. A repository that
-holds several projects runs `medaka test` in each.
+`medaka test` in the application runs the tests of every `.mdk` file under the
+application's directory. A library that is kept elsewhere is not under it, and
+its tests are run from its own directory. A library kept inside the
+application's directory, such as `vendor/money`, is under it, so its tests run
+too, with what `medaka test` lets any test do; `medaka test main.mdk` runs one
+file's tests and no library's. A repository that holds several projects side
+by side runs `medaka test` in each.
