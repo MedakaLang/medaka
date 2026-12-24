@@ -45,7 +45,8 @@
 # Exit:  0 clean (zero error-severity diagnostics, entries count > 0);
 #        1 an error-severity diagnostic was found (offending FILE + lines printed),
 #          the oracle crashed, an entry was not analysed, or the entries glob matched zero files;
-#        2 oracle missing (build it first: FORCE=1 JOBS=1 sh test/build_oracles.sh),
+#        2 oracle missing, or older than its source outside CI (build it first:
+#          FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one diagnostics_project_main),
 #          or ./medaka + ./medaka_emitter missing for pass 3 (run `make medaka`).
 #
 # ⚠️ TWO DRIVERS, NOT ONE (issue #1811). Passes 1 and 2 below run the CHECK
@@ -70,6 +71,8 @@ ENTRY="compiler/driver/medaka_cli.mdk"
   echo "SKIP: build the oracle first: FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one $(basename "$SELF") (missing $SELF)"
   exit 2
 }
+. "$ROOT/test/lib_stale_warning.sh"
+mdk_refuse_stale_oracle "$(basename "$SELF")"
 
 # ── Passes 1+2: ONE aggregate closure (medaka_cli + every compiler/entries/*.mdk) ──
 # Typechecking each entry as its own root re-checked the shared ~300-module compiler
