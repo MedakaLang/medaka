@@ -63,8 +63,8 @@ the program could not be run (no such file or directory)
 refused: the program is not an absolute path; `fs.findProgram` looks a name up in PATH
 ```
 
-Every field of the record is required, and the reason is the rule the module is
-built on: **a child inherits nothing.**
+Every field of the record says something, and the reason is the rule the module
+is built on: **a child inherits nothing it is not given.**
 
 - The program is an absolute path. There is no search of `PATH` and no shell, so
   the second call above is refused before anything is started.
@@ -73,7 +73,10 @@ built on: **a child inherits nothing.**
 - `environment` is the child's entire environment. The empty list means no variables at
   all, not a copy of this program's.
 - `stdin`, `stdout` and `stderr` are each `Piped`, a pipe this program reads or
-  writes, or `Null`. The child never shares this program's terminal.
+  writes, `Null`, or `Inherit`, this program's own stream. `spawnOptions` starts
+  from `Inherit` for all three, so a child started from it reads this program's
+  input and writes to its terminal until a field says otherwise. No other open
+  file reaches the child.
 
 What a child can see and touch is written down at the place it is started.
 Nothing arrives by accident.

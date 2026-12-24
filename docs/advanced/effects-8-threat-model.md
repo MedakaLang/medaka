@@ -156,7 +156,10 @@ literal has such a row, and its manifest shows the `*`. Grant exact names. The
 check also says nothing of the port, or of whether the program dials or
 listens: `Net "localhost"` admits every port of that name, either way.
 
-The same check runs in a built binary and under `medaka run`. The tree
+The same check runs in a built binary and under `medaka run`, with one
+exception: `medaka run` opens no socket. A program that reaches a socket
+built-in is refused before it starts, whatever its policy grants, so the host
+check is a built binary's. The tree
 evaluator, `medaka run --engine eval`, compares text where the others compare
 bytes, and so it refuses every path that passes through a name that is not valid
 UTF-8.
@@ -419,7 +422,8 @@ about elements as warnings, on every run. A note refuses nothing.
 | `FileRead` by element beside `Exec` with no element | a started program can read any file. |
 | an exact `FileWrite` element beside `Exec` | a started program can write every file in that directory. |
 | an exact `FileRead` element that a `FileWrite` element admits, beside `Exec` | a started program can read every file in that directory. |
-| a `Net` pattern with no `/` before its `*` | the pattern also admits a host in another domain. |
+| a `Net` pattern whose `*` ends the host, with no `/` after the host | the pattern also admits a host in another domain. |
+| a `*` before the end of an element, or any `*` in an `Env` element | the element is the one name it spells: only a final `*` makes a pattern, and `Env` takes exact names. |
 
 The notes read the manifest and the path of the source file, and nothing else
 of the host. They do not see that a write grant covers a directory of `PATH`,
@@ -472,14 +476,22 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   inherits the working directory, the environment and the standard input of a
   caller that uses `runCommand`, which reads the child's output back through two
   temporary files under `/tmp`, or two unnamed files where it can make none,
-  and needs no file label to do it. Granting
+  and needs no file label to do it. On Linux it inherits no other open file: a
+  descriptor the caller was itself started with is closed in the child. On
+  macOS it inherits them all. A child started by the `process` module with
+  `Inherit`, which `spawnOptions` starts from, shares the caller's standard
+  streams, so a program with `Exec` and no `Stdout` can still put text on
+  standard output through the program it starts. The working directory given
+  to such a child is entered with no file label, and the error says whether
+  that path exists and whether it is a directory. Granting
   `Exec "git"` grants whatever `git` can do, with any arguments: many tools
   have an option that runs another program. The caller also chooses the child's
   environment, and a tool may read a variable that does the same
   (`PYTHONPATH`, `GIT_SSH_COMMAND`). The variables by which the loader and the
   C library load code into a program (`LD_*`, `DYLD_*`, `GCONV_PATH`) are
   refused, unless the caller was itself started with the same value, so
-  `Exec "/usr/bin/true"` runs only `true`. Those three are a list and not a
+  `Exec "/usr/bin/true"` runs only `true`. That exception tells a program with
+  `Exec` and no `Env` whether one of those variables has the value it tried. Those three are a list and not a
   rule: a library can read a variable of its own that names code to load, and
   a program that uses such a library is one the caller can hand code to.
 - **A program the run may write.** A write grant and an `Exec` grant that share

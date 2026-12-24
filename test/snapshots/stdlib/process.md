@@ -1,5 +1,5 @@
 # META
-source_lines=1246
+source_lines=1247
 stages=DESUGAR,MARK
 # SOURCE
 {- | Child processes: starting a program, exchanging bytes with it, and
@@ -15,11 +15,12 @@ stages=DESUGAR,MARK
    `Process` and `LaunchTicket` are prelude types, in scope without an
    import. Each carries the program's path, the one its `Exec` effect names.
 
-   The child inherits nothing. The program is an absolute path, run directly
-   with no shell and no search of `PATH`. Its environment is exactly the
-   `environment` list, and each of its standard streams is either a pipe to this
-   program or the null device. An `Exec` bound holds of the file that would
-   run, with links resolved.
+   The child inherits nothing it is not given. The program is an absolute
+   path, run directly with no shell and no search of `PATH`. Its environment is
+   exactly the `environment` list, and each of its standard streams is a pipe to
+   this program, the null device, or with `Inherit` this program's own stream,
+   which is what `spawnOptions` starts from. No other open file reaches it. An
+   `Exec` bound holds of the file that would run, with links resolved.
 
    To run a command and collect its output in one call, `runCommand` and
    `io.runCommandOk` are simpler. Use this module when the child is long
